@@ -117,6 +117,10 @@ type FakeClient struct {
 	// InspectKubernetesCertificatesHook, when set, produces the response for
 	// InspectKubernetesCertificates. Without it the fake returns an error.
 	InspectKubernetesCertificatesHook func(ctx context.Context, node db.Node) (*nvkeproto.InspectKubernetesCertificatesResponse, error)
+
+	// ReconfigureNodeAgentArgsHook produces the response for that RPC. Like the
+	// spire hooks above it records no calls; a hook that needs to must synchronize itself.
+	ReconfigureNodeAgentArgsHook func(ctx context.Context, node db.Node, args []string) (*nvkeproto.ReconfigureNodeAgentArgsResponse, error)
 }
 
 // SupportsKubeadmInitExternalPKI implements agent.Client from ExternalPKIUnsupported and ExternalPKISupportErr.
@@ -382,6 +386,14 @@ func (f *FakeClient) ReconfigureSpireAgent(ctx context.Context, node db.Node, re
 		return nil, errors.New("ReconfigureSpireAgentHook is nil")
 	}
 	return f.ReconfigureSpireAgentHook(ctx, node, req)
+}
+
+// ReconfigureNodeAgentArgs implements agent.Client through ReconfigureNodeAgentArgsHook.
+func (f *FakeClient) ReconfigureNodeAgentArgs(ctx context.Context, node db.Node, args []string) (*nvkeproto.ReconfigureNodeAgentArgsResponse, error) {
+	if f.ReconfigureNodeAgentArgsHook == nil {
+		return nil, errors.New("ReconfigureNodeAgentArgsHook is nil")
+	}
+	return f.ReconfigureNodeAgentArgsHook(ctx, node, args)
 }
 
 // GetSpireAgentStatus implements agent.Client through GetSpireAgentStatusHook.
