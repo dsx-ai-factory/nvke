@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -113,6 +114,26 @@ type AgentConfig struct {
 	ControlPlaneEndpointGate server.ControlPlaneEndpointGate
 }
 
+// validateConfig rejects settings this agent cannot start with, so a
+// misconfiguration fails here rather than at the listener or the first
+// handshake.
+func validateConfig(cfg AgentConfig) error {
+	if err := validateListenPort(cfg.NodeServerListenPort); err != nil {
+		return err
+	}
+	return validateAuthConfig(cfg)
+}
+
+// validateListenPort rejects a port net.Listen could not bind, and port 0,
+// which would bind an arbitrary port the controller cannot find.
+func validateListenPort(port string) error {
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("--secure-server-port must be a number from 1 to 65535, got %q", port)
+	}
+	return nil
+}
+
 // validateAuthConfig rejects authentication settings that cannot work, so a
 // misconfigured agent fails at startup with a readable message instead of
 // failing every handshake.
@@ -156,6 +177,11 @@ func validateAuthConfig(cfg AgentConfig) error {
 		if cfg.DSXIdentityMetadataURL != "" && cfg.ControllerClientCABundle == "" {
 			return errors.New("--dsx-identity-metadata-url requires --nvke-controller-client-ca-bundle: " +
 				"there is no SPIRE agent to provide the agent's server certificate")
+		}
+		// The exchange client applies these checks when the server starts, where
+		// a rejection costs the node its connection to the controller.
+		if err := dsxidentity.ValidateExchangeConfig(cfg.DSXIdentityExchangeURL, cfg.DSXIdentityTimeout); err != nil {
+			return err
 		}
 		return nil
 	default:
@@ -725,7 +751,7 @@ func validateAgentArgs(args []string) error {
 		return errors.New("--version prints the version and exits instead of serving")
 	}
 	cfg := agentConfigFromFlags(f)
-	if err := validateAuthConfig(cfg); err != nil {
+	if err := validateConfig(cfg); err != nil {
 		return err
 	}
 	return validateEndpointGateConfig(cfg.ControlPlaneEndpointGate)
@@ -783,7 +809,7 @@ func main() {
 	cfg.AuditLogger = auditLogger
 	cfg.ScriptExecutionLogger = scriptExecutionLogger
 
-	if err := validateAuthConfig(cfg); err != nil {
+	if err := validateConfig(cfg); err != nil {
 		slog.Error("invalid authentication configuration", "err", err)
 		os.Exit(1)
 	}
