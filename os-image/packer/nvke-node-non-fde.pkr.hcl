@@ -40,7 +40,6 @@ source "qemu" "nvke-non-fde" {
       luks_passphrase           = ""
       nvidia_kernel_package     = local.nvidia_kernel_package
       ubuntu_series             = var.ubuntu_series
-      serial_console            = local.serial_console
       capture_apt_acquisitions  = var.capture_apt_acquisitions
       apt_capture_configuration = file("${local.project_root}/cidata/apt-capture.conf")
       ubuntu_snapshot_uri       = local.ubuntu_snapshot_uri
@@ -162,7 +161,7 @@ build {
   }
 
   provisioner "shell" {
-    environment_vars = ["ROOT_FS_LABEL=${var.root_fs_label}", "KERNEL_PACKAGE=${local.nvidia_kernel_package}", "UBUNTU_SERIES=${var.ubuntu_series}", "UBUNTU_SNAPSHOT_URI=${local.ubuntu_snapshot_uri}"]
+    environment_vars = ["ROOT_FS_LABEL=${var.root_fs_label}", "KERNEL_PACKAGE=${local.nvidia_kernel_package}", "UBUNTU_SERIES=${var.ubuntu_series}", "UBUNTU_SNAPSHOT_URI=${local.ubuntu_snapshot_uri}", "SERIAL_CONSOLE=${local.serial_console}"]
     script           = "${local.project_root}/scripts/provision.sh"
   }
 

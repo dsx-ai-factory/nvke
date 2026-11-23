@@ -312,6 +312,8 @@ class GuestUpdaterTest(unittest.TestCase):
                 self.assertIn("OCI_BIN=podman", ovn[0])
                 self.assertIn(f"-C {repo}/os-image/packages/nvke-node-sysconfig debs", calls[6])
                 self.assertIn(f"OUT_DIR={artifacts}/debs", calls[6])
+                self.assertIn(f"-C {repo}/os-image/packages/nvke-node-boot debs", calls[7])
+                self.assertIn(f"OUT_DIR={artifacts}/debs", calls[7])
                 self.assertTrue((artifacts / "00-dhcp-all.yaml").is_file())
                 self.assertTrue((artifacts / "99-disable-network-config.cfg").is_file())
                 self.assertTrue((artifacts / "nvke-agent-spire.conf").is_file())
