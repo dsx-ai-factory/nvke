@@ -174,3 +174,44 @@ esac
 		})
 	}
 }
+
+// A node container must use containerd's default snapshotter on its /var volume.
+// Under fuse-overlayfs, containerd reports an image filesystem path that does not
+// exist, so the kubelet's /stats/summary, image GC and eviction fail (#2136).
+func TestUnit_CreateInstanceUsesDefaultSnapshotter(t *testing.T) {
+	dir := t.TempDir()
+	createArgs := filepath.Join(dir, "create-args")
+	docker := filepath.Join(dir, "docker")
+	inspect := `[{"Config":{"Labels":{"nvidia.com/nico-containers.instance-id":"instance","nvidia.com/nico-containers.site-id":"site","nvidia.com/nico-containers.vpc-id":"vpc","nvidia.com/nico-containers.instance-type-id":"instance-type","nvidia.com/nico-containers.tenant-id":"tenant","nvidia.com/nico-containers.spire-attestation-method":"tpm"}},"State":{"Running":true},"NetworkSettings":{"Networks":{"kind":{"IPAddress":"192.0.2.10"}}}}]`
+	fakeDocker := fmt.Sprintf(`#!/bin/sh
+case "$1" in
+  create) printf '%%s\n' "$@" > '%s'; printf 'container' ;;
+  inspect) printf '%%s' '%s' ;;
+  exec)
+    case "$5" in
+      *'%s'*) echo ready; exit 0 ;;
+    esac
+    cat >/dev/null
+    ;;
+esac
+`, createArgs, inspect, systemdControlSocketPath)
+	require.NoError(t, os.WriteFile(docker, []byte(fakeDocker), 0o755))
+	service, err := New(Config{
+		OrgID: "org", TenantID: "tenant", SiteID: "site", VPCID: "vpc", SubnetID: "subnet",
+		SSHKeyGroupID: "ssh-group", InstanceTypeID: "instance-type", NodeNetwork: "kind", DockerBinary: docker,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	require.NoError(t, err)
+	req := nicosdk.InstanceCreateRequest{}
+	req.SetName("node")
+
+	_, err = service.createInstance(context.Background(), "instance-0001", req)
+	require.NoError(t, err)
+
+	recorded, err := os.ReadFile(createArgs)
+	require.NoError(t, err)
+	args := strings.Split(strings.TrimSpace(string(recorded)), "\n")
+	require.NotContains(t, string(recorded), "KIND_EXPERIMENTAL_CONTAINERD_SNAPSHOTTER",
+		"the node must use containerd's default snapshotter, not an override")
+	require.Contains(t, strings.Join(args, " "), "--volume /var ",
+		"containerd's default snapshotter needs /var on a volume rather than the overlayfs rootfs")
+}
