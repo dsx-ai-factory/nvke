@@ -1019,12 +1019,14 @@ func TestControlPlaneConfigSpecFromCreateAPI_NestedProviders(t *testing.T) {
 	})
 
 	t.Run("nested infra lands on the stored provider payload", func(t *testing.T) {
+		metadataService := api.NodeIdentityMetadataService
 		cfg := &api.CreateClusterControlPlaneConfig{
 			DesiredCount: 3,
 			NodeLabels:   map[string]string{"role": "cp"},
 			Infra: &api.InfraControlPlaneProvider{
 				MachineTemplate:    tmpl,
 				PreKubeadmCommands: []string{"prep"},
+				NodeIdentity:       &metadataService,
 			},
 		}
 
@@ -1036,6 +1038,8 @@ func TestControlPlaneConfigSpecFromCreateAPI_NestedProviders(t *testing.T) {
 		assert.JSONEq(t, `{"kind":"DockerMachineTemplate"}`, string(spec.Capi.InfraMachineTemplatePreferences[0]))
 		assert.Empty(t, spec.Capi.SpireAttestationMethod)
 		assert.Equal(t, []string{"prep"}, spec.Capi.PreKubeadmCommands)
+		assert.Equal(t, db.NodeIdentityMetadataService, spec.NodeIdentity())
+		assert.Equal(t, &metadataService, apiInfraControlPlaneProviderFromDB(spec.Capi).NodeIdentity)
 	})
 }
 
