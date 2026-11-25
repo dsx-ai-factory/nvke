@@ -77,7 +77,7 @@ func TestNewNodeResolverDistinguishesNodesWithSameIP(t *testing.T) {
 func newTestTransport(t *testing.T) *agent.Transport {
 	t.Helper()
 
-	transport, err := agent.NewTransport(t.Context(), config.Config{NodeAgent: config.NodeAgentConfig{Port: "15005"}}, "example.org", nil)
+	transport, err := agent.NewTransport(t.Context(), config.Config{NodeAgent: config.NodeAgentConfig{Port: "15005"}}, "example.org", nil, nil)
 	require.NoError(t, err)
 	return transport
 }

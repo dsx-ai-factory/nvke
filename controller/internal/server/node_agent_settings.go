@@ -9,9 +9,29 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/api"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 )
 
-var ErrNodeAgentAuthenticationNotExclusive = errors.New("node-agent tlsJWT authentication takes at most one of tokenExchange or metadataService")
+var (
+	ErrNodeAgentAuthenticationNotExclusive = errors.New("node-agent tlsJWT authentication takes at most one of tokenExchange or metadataService")
+	ErrNodeAgentDialAddressNotExclusive    = errors.New("node-agent dialAddress takes at most one of machineAddress or machineAnnotation")
+)
+
+func validateNodeAgentSettings(settings *api.NodeAgentSettings) error {
+	if settings == nil {
+		return nil
+	}
+	if err := validateNodeAgentAuthentication(settings.Authentication); err != nil {
+		return err
+	}
+	if settings.DialAddress == nil {
+		return nil
+	}
+	if settings.DialAddress.MachineAddress != nil && settings.DialAddress.MachineAnnotation != nil {
+		return ErrNodeAgentDialAddressNotExclusive
+	}
+	return nil
+}
 
 // validateNodeAgentAuthentication runs before conversion, so the converter
 // can pick a source without validating.
@@ -37,22 +57,63 @@ func dbNodeAgentSettingsFromAPI(settings *api.NodeAgentSettings) *db.NodeAgentSe
 	if settings == nil {
 		return nil
 	}
-	authentication := dbNodeAgentAuthenticationFromAPI(settings.Authentication)
-	if authentication == nil {
+	out := &db.NodeAgentSettings{
+		Authentication: dbNodeAgentAuthenticationFromAPI(settings.Authentication),
+		DialAddress:    dbNodeAgentDialAddressFromAPI(settings.DialAddress),
+	}
+	if out.Authentication == nil && out.DialAddress == nil {
 		return nil
 	}
-	return &db.NodeAgentSettings{Authentication: authentication}
+	return out
+}
+
+// dbNodeAgentDialAddressFromAPI resolves the annotation the caller left out,
+// so the node is pinned to the key it was created against.
+func dbNodeAgentDialAddressFromAPI(dialAddress *api.NodeAgentDialAddress) *db.NodeAgentDialAddress {
+	if dialAddress == nil {
+		return nil
+	}
+	switch {
+	case dialAddress.MachineAnnotation != nil:
+		key := keys.MachineAgentDialAddress.String()
+		if requested := dialAddress.MachineAnnotation.Key; requested != nil && *requested != "" {
+			key = *requested
+		}
+		return &db.NodeAgentDialAddress{MachineAnnotation: &db.NodeAgentMachineAnnotationDial{Key: key}}
+	case dialAddress.MachineAddress != nil:
+		return &db.NodeAgentDialAddress{MachineAddress: &db.NodeAgentMachineAddressDial{}}
+	default:
+		return nil
+	}
+}
+
+func apiNodeAgentDialAddressFromDB(dialAddress *db.NodeAgentDialAddress) *api.NodeAgentDialAddress {
+	if dialAddress == nil {
+		return nil
+	}
+	switch {
+	case dialAddress.MachineAnnotation != nil:
+		key := dialAddress.MachineAnnotation.Key
+		return &api.NodeAgentDialAddress{MachineAnnotation: &api.NodeAgentMachineAnnotationDial{Key: &key}}
+	case dialAddress.MachineAddress != nil:
+		return &api.NodeAgentDialAddress{MachineAddress: &api.NodeAgentMachineAddressDial{}}
+	default:
+		return nil
+	}
 }
 
 func apiNodeAgentSettingsFromDB(settings *db.NodeAgentSettings) *api.NodeAgentSettings {
 	if settings == nil {
 		return nil
 	}
-	authentication := apiNodeAgentAuthenticationFromDB(settings.Authentication)
-	if authentication == nil {
+	out := &api.NodeAgentSettings{
+		Authentication: apiNodeAgentAuthenticationFromDB(settings.Authentication),
+		DialAddress:    apiNodeAgentDialAddressFromDB(settings.DialAddress),
+	}
+	if out.Authentication == nil && out.DialAddress == nil {
 		return nil
 	}
-	return &api.NodeAgentSettings{Authentication: authentication}
+	return out
 }
 
 // dbNodeAgentAuthenticationFromAPI resolves what the caller left out, so the
