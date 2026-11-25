@@ -855,6 +855,80 @@ func TestActivities_WaitForCAPIMachineReady_FinishesFailureDomainMoveWithIP(t *t
 	mockTx.AssertExpectations(t)
 }
 
+// A pool whose nodes the controller cannot route to is dialed at the address
+// its infrastructure publishes on the Machine. The pool says so, so this path
+// never asks what infrastructure created the node, and nothing is copied onto
+// the node record, where it would freeze while the annotation kept moving.
+func TestActivities_WaitForCAPIMachineReady_WaitsForThePublishedDialAddress(t *testing.T) {
+	nodeID := uuid.MustParse("71000000-0000-0000-0000-000000000031")
+	clusterID := uuid.MustParse("71000000-0000-0000-0000-000000000032")
+
+	type parameters struct {
+		dialKey    string
+		annotation string
+		wantErr    string
+	}
+	tests := map[string]parameters{
+		"an annotation pool waits until the address is published": {
+			dialKey: keys.MachineAgentDialAddress.String(),
+			wantErr: "no node agent dial address yet",
+		},
+		"an annotation pool proceeds once it is published": {
+			dialKey:    keys.MachineAgentDialAddress.String(),
+			annotation: "10.90.0.42",
+		},
+		// Without this the guard would stall every pool, not just unroutable ones.
+		"a node-IP pool does not wait for an address": {},
+	}
+
+	for name, params := range tests {
+		t.Run(name, func(t *testing.T) {
+			node := db.Node{ID: nodeID, ClusterID: clusterID, ControlPlane: true, Name: "worker-0"}
+			if params.dialKey != "" {
+				node.NodeAgent = &db.NodeAgentSettings{DialAddress: &db.NodeAgentDialAddress{
+					MachineAnnotation: &db.NodeAgentMachineAnnotationDial{Key: params.dialKey},
+				}}
+			}
+			cluster := db.Cluster{ID: clusterID, Name: "cluster-a", ProviderType: db.ProviderTypeCAPI}
+			cluster.ControlPlaneConfig.KubernetesVersion = "1.32.1"
+			cluster.ControlPlaneConfig.SetCapi(db.CAPIControlPlaneProvider{})
+
+			machine := testCAPIMachineWithNicoInfraRef(clusterv1.MachineAddresses{{
+				Type: clusterv1.MachineInternalIP, Address: "10.0.0.10",
+			}})
+			if params.annotation != "" {
+				machine.Annotations = map[string]string{
+					keys.MachineAgentDialAddress.String(): params.annotation,
+				}
+			}
+			k8sClient := newCAPIMachineReadyClient(t, machine)
+
+			mockDB, mockTx := newCAPIMachineReadyDB(t, node, cluster)
+			mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil).Maybe()
+			mockTx.On("GetNodeForUpdate", mock.Anything, node.ID).Return(node, nil).Maybe()
+			// The provisioning condition update, which runs before the IP is read.
+			mockTx.On("UpdateNode", mock.Anything, mock.MatchedBy(func(nodeForUpdate *db.Node) bool {
+				return nodeForUpdate.IP == ""
+			})).Return(node, nil).Maybe()
+			mockTx.On("UpdateNode", mock.Anything, mock.MatchedBy(func(nodeForUpdate *db.Node) bool {
+				return nodeForUpdate.IP == "10.0.0.10"
+			})).Return(node, nil).Maybe()
+
+			a := &Activities{db: mockDB, k8sClient: k8sClient}
+
+			ipAddress, err := executeWaitForCAPIMachineReadyActivity(t, a, WaitForCAPIMachineReadyInput{NodeID: nodeID})
+			if params.wantErr != "" {
+				require.ErrorContains(t, err, params.wantErr)
+				assert.Empty(t, ipAddress)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "10.0.0.10", ipAddress)
+			mockTx.AssertExpectations(t)
+		})
+	}
+}
+
 func newCAPIMachineReadyClient(t *testing.T, objects ...client.Object) client.Client {
 	t.Helper()
 

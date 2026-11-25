@@ -1341,6 +1341,32 @@ type NodeAgentConfig struct {
 	Version *string `json:"version,omitempty"`
 }
 
+// NodeAgentDialAddress Where the controller looks for the address to reach a node's agent. Exactly
+// one source may be set. Defaults to machineAddress.
+type NodeAgentDialAddress struct {
+	// MachineAddress The controller reaches the node's agent at the address its Machine reports,
+	// which is the node's own IP. This is the default. It carries no settings.
+	MachineAddress *NodeAgentMachineAddressDial `json:"machineAddress,omitempty"`
+
+	// MachineAnnotation The controller reads the address from an annotation the node's infrastructure
+	// publishes on the CAPI Machine. For pools whose nodes the controller cannot
+	// route to at their own IP, such as VMs reached through a load balancer.
+	MachineAnnotation *NodeAgentMachineAnnotationDial `json:"machineAnnotation,omitempty"`
+}
+
+// NodeAgentMachineAddressDial The controller reaches the node's agent at the address its Machine reports,
+// which is the node's own IP. This is the default. It carries no settings.
+type NodeAgentMachineAddressDial = struct{}
+
+// NodeAgentMachineAnnotationDial The controller reads the address from an annotation the node's infrastructure
+// publishes on the CAPI Machine. For pools whose nodes the controller cannot
+// route to at their own IP, such as VMs reached through a load balancer.
+type NodeAgentMachineAnnotationDial struct {
+	// Key Annotation to read the address from. Defaults to the annotation NVKE's
+	// own publisher writes.
+	Key *string `json:"key,omitempty"`
+}
+
 // NodeAgentMetadataServiceAuth The node runs no SPIRE agent: its node agent reads an already-exchanged token
 // from the DSX metadata service, which the node's infrastructure must provide.
 // Requires TLS/JWT with external mTLS, because without a SPIRE agent there is no
@@ -1358,6 +1384,10 @@ type NodeAgentSettings struct {
 	// deployment's configured method is resolved at creation and pinned to the node.
 	// Set at creation and cannot be changed.
 	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
+
+	// DialAddress Where the controller looks for the address to reach a node's agent. Exactly
+	// one source may be set. Defaults to machineAddress.
+	DialAddress *NodeAgentDialAddress `json:"dialAddress,omitempty"`
 }
 
 // NodeAgentTLSJWTAuth Where a node's agent gets the TLS/JWT token it authenticates to the controller

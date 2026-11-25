@@ -1933,6 +1933,42 @@ components:
       properties:
         tlsJWT:
           $ref: "#/components/schemas/NodeAgentTLSJWTAuth"
+    NodeAgentMachineAddressDial:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: |
+        The controller reaches the node's agent at the address its Machine reports,
+        which is the node's own IP. This is the default. It carries no settings.
+      properties: {}
+      x-go-type: "struct{}"
+    NodeAgentMachineAnnotationDial:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: |
+        The controller reads the address from an annotation the node's infrastructure
+        publishes on the CAPI Machine. For pools whose nodes the controller cannot
+        route to at their own IP, such as VMs reached through a load balancer.
+      properties:
+        key:
+          type: string
+          maxLength: 316
+          description: |
+            Annotation to read the address from. Defaults to the annotation NVKE's
+            own publisher writes.
+    NodeAgentDialAddress:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: |
+        Where the controller looks for the address to reach a node's agent. Exactly
+        one source may be set. Defaults to machineAddress.
+      properties:
+        machineAddress:
+          $ref: "#/components/schemas/NodeAgentMachineAddressDial"
+        machineAnnotation:
+          $ref: "#/components/schemas/NodeAgentMachineAnnotationDial"
     NodeAgentSettings:
       x-fern-ignore: true
       type: object
@@ -1943,6 +1979,8 @@ components:
       properties:
         authentication:
           $ref: "#/components/schemas/NodeAgentAuthentication"
+        dialAddress:
+          $ref: "#/components/schemas/NodeAgentDialAddress"
     CloudInitFile:
       x-fern-ignore: true
       description: A file written by cloud-init on CAPI-backed nodes.
