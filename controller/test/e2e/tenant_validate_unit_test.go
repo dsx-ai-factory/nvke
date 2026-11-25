@@ -213,6 +213,11 @@ func TestUnit_TenantClusterNamed(t *testing.T) {
 	require.ErrorContains(t, err, "2 clusters named")
 }
 
+func withKubeVIP(cluster api.Cluster, vip string) api.Cluster {
+	cluster.ControlPlaneConfig = &api.ControlPlaneConfig{LoadBalancer: &api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{Vip: vip}}}
+	return cluster
+}
+
 func TestUnit_TenantRESTConfig(t *testing.T) {
 	secret := func(data map[string]string) *corev1.Secret {
 		s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "runner", Name: "blue-reader"}, Data: map[string][]byte{}}
@@ -221,7 +226,7 @@ func TestUnit_TenantRESTConfig(t *testing.T) {
 		}
 		return s
 	}
-	withVIP := api.Cluster{Name: "blue", ControlPlaneVIP: ptr.To("10.0.0.10")}
+	withVIP := withKubeVIP(api.Cluster{Name: "blue"}, "10.0.0.10")
 
 	config, err := tenantRESTConfig(withVIP, secret(map[string]string{tenantTokenKey: " tok\n", tenantCAKey: "CA"}))
 	require.NoError(t, err)
@@ -243,15 +248,15 @@ func TestUnit_TenantRESTConfig(t *testing.T) {
 
 func TestUnit_TenantExpectations(t *testing.T) {
 	expect := tenantExpectations(siteExpectations{components: map[string]string{componentCertManager: "cert-manager"}},
-		api.Cluster{EtcdEncrypted: true, ControlPlaneVIP: ptr.To("10.0.0.10")})
+		withKubeVIP(api.Cluster{EtcdEncrypted: true}, "10.0.0.10"))
 	require.True(t, expect.etcdEncrypted)
 	require.Equal(t, map[string]string{componentCertManager: "cert-manager", componentKubeVIP: kubeSystemNamespace}, expect.components)
 
 	listed := siteExpectations{components: map[string]string{componentKubeVIP: "vip"}}
-	require.Equal(t, "vip", tenantExpectations(listed, api.Cluster{ControlPlaneVIP: ptr.To("10.0.0.10")}).components[componentKubeVIP],
+	require.Equal(t, "vip", tenantExpectations(listed, withKubeVIP(api.Cluster{}, "10.0.0.10")).components[componentKubeVIP],
 		"the run's namespace for kube-vip wins")
 
-	plain := tenantExpectations(siteExpectations{etcdEncrypted: true}, api.Cluster{ControlPlaneVIP: ptr.To(" ")})
+	plain := tenantExpectations(siteExpectations{etcdEncrypted: true}, withKubeVIP(api.Cluster{}, " "))
 	require.True(t, plain.etcdEncrypted, "the record adds to the run's expectations, never removes")
 	require.Nil(t, plain.components)
 }

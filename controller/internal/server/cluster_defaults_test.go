@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/utils/ptr"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
@@ -375,6 +376,130 @@ func TestDbNodePoolFromAPI_TeleportDefault(t *testing.T) {
 	}
 }
 
+func TestDBClusterFromAPI_LegacyControlPlaneVIP(t *testing.T) {
+	tests := []struct {
+		name         string
+		legacyVIP    string
+		loadBalancer *api.LoadBalancer
+		wantVIP      string
+		wantErr      string
+	}{
+		{
+			name:         "kubeVIP sets the column",
+			loadBalancer: &api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{Vip: "172.31.0.12"}},
+			wantVIP:      "172.31.0.12",
+		},
+		{
+			name:         "external leaves the column empty",
+			loadBalancer: &api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: "172.31.0.11"}},
+		},
+		{
+			name:         "firstMachineIP leaves the column empty",
+			loadBalancer: &api.LoadBalancer{FirstMachineIP: &api.FirstMachineIPLoadBalancer{}},
+		},
+		{
+			name:      "the deprecated controlPlaneVIP alone sets the column",
+			legacyVIP: "172.31.0.10",
+			wantVIP:   "172.31.0.10",
+		},
+		{
+			name: "no endpoint leaves the column empty",
+		},
+		{
+			name:         "kubeVIP with a matching controlPlaneVIP sets the column",
+			legacyVIP:    "172.31.0.12",
+			loadBalancer: &api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{Vip: "172.31.0.12"}},
+			wantVIP:      "172.31.0.12",
+		},
+		{
+			name:         "external with a matching controlPlaneVIP leaves the column empty",
+			legacyVIP:    "172.31.0.11",
+			loadBalancer: &api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: "172.31.0.11"}},
+		},
+		{
+			name:         "a controlPlaneVIP that differs from the loadBalancer is an error",
+			legacyVIP:    "172.31.0.10",
+			loadBalancer: &api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{Vip: "172.31.0.12"}},
+			wantErr:      "must equal the address",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cluster, err := DBClusterFromAPI(lbForgeRequest(tt.loadBalancer, tt.legacyVIP))
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantVIP, cluster.LegacyControlPlaneVIP)
+		})
+	}
+}
+
+func TestAPIClusterFromDB_EndpointFields(t *testing.T) {
+	newCluster := func(vip string, lb *db.LoadBalancer) *db.Cluster {
+		return &db.Cluster{
+			ID:                    uuid.New(),
+			ProviderType:          db.ProviderTypeCAPI,
+			LegacyControlPlaneVIP: vip,
+			ControlPlaneConfig: db.ControlPlaneConfig{
+				DesiredCount:           1,
+				ControlPlaneConfigSpec: db.ControlPlaneConfigSpec{LoadBalancer: lb},
+			},
+		}
+	}
+
+	tests := []struct {
+		name         string
+		legacyVIP    string
+		loadBalancer *db.LoadBalancer
+		wantVIP      *string
+		wantLB       *api.LoadBalancer
+	}{
+		{
+			name:         "kubeVIP returns both",
+			legacyVIP:    "172.31.0.12",
+			loadBalancer: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "172.31.0.12"}},
+			wantVIP:      ptr.To("172.31.0.12"),
+			wantLB:       &api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{Vip: "172.31.0.12"}},
+		},
+		{
+			name:         "external returns only loadBalancer",
+			loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "172.31.0.11"}},
+			wantLB:       &api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: "172.31.0.11"}},
+		},
+		{
+			name:         "firstMachineIP returns only loadBalancer",
+			loadBalancer: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}},
+			wantLB:       &api.LoadBalancer{FirstMachineIP: &api.FirstMachineIPLoadBalancer{}},
+		},
+		{
+			name:      "the deprecated column alone is never reported",
+			legacyVIP: "172.31.0.10",
+		},
+		{
+			name: "no endpoint reports neither",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := APIClusterFromDB(newCluster(tt.legacyVIP, tt.loadBalancer))
+			assert.Equal(t, tt.wantVIP, got.ControlPlaneVIP)
+			require.NotNil(t, got.ControlPlaneConfig)
+			assert.Equal(t, tt.wantLB, got.ControlPlaneConfig.LoadBalancer)
+		})
+	}
+}
+
 func dbClusterWithSiteID(siteID uuid.UUID) db.Cluster {
 	return db.Cluster{Nico: &db.NicoClusterProvider{SiteID: siteID}}
+}
+
+func lbForgeRequest(lb *api.LoadBalancer, legacyVIP string) *api.CreateClusterRequest {
+	req := validForgeCreateClusterRequest()
+	req.ControlPlaneConfig = validForgeControlPlaneConfig()
+	req.ControlPlaneConfig.LoadBalancer = lb
+	req.ControlPlaneVIP = legacyVIP
+	return req
 }

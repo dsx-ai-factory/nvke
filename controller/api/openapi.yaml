@@ -1025,7 +1025,7 @@ paths:
         Returns 400 when deletion would leave no joined control-plane node or
         `machineHealthIssue` is invalid. Delete the cluster to remove its last
         joined control-plane node.
-        Deleting a control-plane node requires controlPlaneVIP because the controller
+        Deleting a control-plane node requires an API endpoint (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) because the controller
         replaces it, unless allowControlPlaneWithoutVIP is enabled for development.
         Worker node deletion is unaffected.
 
@@ -1217,7 +1217,9 @@ components:
         controlPlaneVIP:
           type: string
           format: ipv4
+          deprecated: true
           description: |
+            Deprecated: use `controlPlaneConfig.loadBalancer.kubeVIP.vip`, which has identical behavior.
             Virtual IP for the API server through kube-vip. Omit to skip kube-vip and
             use the first control-plane node's IP as the API server endpoint. Must not
             fall inside the pod or service CIDR. An explicit empty string is rejected.
@@ -1376,7 +1378,7 @@ components:
         desiredCount:
           type: integer
           minimum: 1
-          description: The desired number of cluster-level control plane nodes. Creating a cluster with or increasing this count above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
+          description: The desired number of cluster-level control plane nodes. Creating a cluster with or increasing this count above 1 requires an API endpoint on the cluster (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) unless the development-only allowControlPlaneWithoutVIP setting is enabled.
           x-go-type-skip-optional-pointer: true
         maxSurge:
           type: integer
@@ -1450,6 +1452,10 @@ components:
           $ref: "#/components/schemas/ControlPlaneComponentConfig"
         scheduler:
           $ref: "#/components/schemas/ControlPlaneComponentConfig"
+        loadBalancer:
+          allOf:
+            - $ref: "#/components/schemas/LoadBalancer"
+          description: Determines how the Kubernetes API endpoint is configured. A cluster created with neither `controlPlaneVIP` nor `loadBalancer` reports `firstMachineIP`.
     ClusterControlPlane:
       type: object
       additionalProperties: false
@@ -1548,7 +1554,7 @@ components:
         desiredCount:
           type: integer
           minimum: 1
-          description: The desired number of cluster-level control plane nodes. Must be at least 1. Values above 1 require controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
+          description: The desired number of cluster-level control plane nodes. Must be at least 1. Values above 1 require an API endpoint on the cluster (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) unless the development-only allowControlPlaneWithoutVIP setting is enabled.
           x-go-type-skip-optional-pointer: true
         maxSurge:
           type: integer
@@ -1623,6 +1629,67 @@ components:
           $ref: "#/components/schemas/ControlPlaneComponentConfig"
         scheduler:
           $ref: "#/components/schemas/ControlPlaneComponentConfig"
+        loadBalancer:
+          $ref: "#/components/schemas/LoadBalancer"
+    LoadBalancer:
+      type: object
+      additionalProperties: false
+      description: |
+        Determines how the Kubernetes API endpoint is configured. Set exactly one
+        of `external`, `kubeVIP` or `firstMachineIP` during cluster creation.
+        The deprecated top-level `controlPlaneVIP` may be sent with `kubeVIP` or
+        `external` only when it equals their address. When neither `controlPlaneVIP`
+        nor `controlPlaneConfig.loadBalancer` is provided, the first control-plane
+        node's IP is the API endpoint.
+      properties:
+        external:
+          $ref: "#/components/schemas/ExternalLoadBalancer"
+        kubeVIP:
+          $ref: "#/components/schemas/KubeVIPLoadBalancer"
+        firstMachineIP:
+          $ref: "#/components/schemas/FirstMachineIPLoadBalancer"
+    ExternalLoadBalancer:
+      type: object
+      additionalProperties: false
+      required:
+        - host
+      description: |
+        An address that forwards traffic to each control-plane node, which the operator
+        is responsible for managing. With this mode, NVKE uses the address as the API
+        server endpoint and does not configure kube-vip. This mode permits scaling up above
+        one node, upgrades, and node replacement.
+      properties:
+        host:
+          type: string
+          format: ipv4
+          description: |
+            IPv4 address of the endpoint. Must be a routable unicast address, so not loopback, unspecified,
+            multicast, link-local or broadcast, and must not fall inside the pod or service CIDR.
+    KubeVIPLoadBalancer:
+      type: object
+      additionalProperties: false
+      required:
+        - vip
+      description: |
+        A virtual IP that NVKE uses as the API server endpoint and advertises over
+        BGP with a managed kube-vip instance. This mode has the same behavior as the deprecated
+        `controlPlaneVIP` setting and permits scaling up above one node, upgrades, and node replacement.
+      properties:
+        vip:
+          type: string
+          format: ipv4
+          description: |
+            IPv4 address of the virtual IP. Must be a routable unicast address, so not loopback, unspecified,
+            multicast, link-local or broadcast, and must not fall inside the pod or service CIDR.
+    FirstMachineIPLoadBalancer:
+      type: object
+      additionalProperties: false
+      description: |
+        Use the first control-plane node's IP as the API server endpoint and do not configure
+        kube-vip. Creating a cluster with more than one control-plane node, scaling up
+        beyond one node, upgrading, and replacing nodes require `external` or `kubeVIP`
+        unless the controller deployment enables the development-only
+        `allowControlPlaneWithoutVIP` setting.
     UpdateClusterControlPlaneConfig:
       type: object
       additionalProperties: false
@@ -1640,16 +1707,16 @@ components:
         component left out keeps its arguments. When the version or any arguments
         change, all arguments, including unchanged ones, are validated as on
         create against the target version.
-        Rollout-triggering changes require controlPlaneVIP unless the development-only
+        Rollout-triggering changes require an API endpoint (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) unless the development-only
         allowControlPlaneWithoutVIP setting is enabled. maxSurge alone does not
-        trigger a rollout and remains mutable without a VIP.
+        trigger a rollout and remains mutable without an API endpoint.
       properties:
         desiredCount:
           type: integer
           minimum: 1
           description: |
             The desired number of cluster-level control plane nodes. Must be at least 1.
-            Increasing the count above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
+            Increasing the count above 1 requires an API endpoint on the cluster (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) unless the development-only allowControlPlaneWithoutVIP setting is enabled.
         maxSurge:
           type: integer
           minimum: 0
@@ -1730,7 +1797,9 @@ components:
         controlPlaneVIP:
           type: string
           format: ipv4
-          description: API server VIP, if configured.
+          deprecated: true
+          description: |
+            Deprecated: use `controlPlaneConfig.loadBalancer.kubeVIP.vip`, which has identical behavior.
           x-order: 10
         enableCPNodeRecycling:
           type: boolean
@@ -2122,7 +2191,7 @@ components:
         desiredNodeCount:
           type: integer
           minimum: 0
-          description: The desired number of nodes in the pool. For control-plane pools, aggregate capacity above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
+          description: The desired number of nodes in the pool. For control-plane pools, aggregate capacity above 1 requires an API endpoint on the cluster (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) unless the development-only allowControlPlaneWithoutVIP setting is enabled.
           x-order: 15
         description:
           type: string
@@ -2179,9 +2248,9 @@ components:
         All fields are optional. A provider payload that does not match the node pool's
         cluster is rejected with 400.
         Updating a control-plane pool in a way that creates a replacement node set
-        requires controlPlaneVIP unless the development-only allowControlPlaneWithoutVIP
+        requires an API endpoint (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) unless the development-only allowControlPlaneWithoutVIP
         setting is enabled. maxSurge alone does not create a replacement
-        and remains mutable without a VIP.
+        and remains mutable without an API endpoint.
       # No required fields since all fields are optional
       properties:
         autoProvisionDisabled:
@@ -2205,7 +2274,7 @@ components:
         desiredNodeCount:
           type: integer
           minimum: 0
-          description: The desired number of nodes in the pool. Increasing aggregate control-plane capacity above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
+          description: The desired number of nodes in the pool. Increasing aggregate control-plane capacity above 1 requires an API endpoint on the cluster (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) unless the development-only allowControlPlaneWithoutVIP setting is enabled.
         recycleBudget:
           type: integer
           minimum: 0
