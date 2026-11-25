@@ -12,6 +12,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -560,6 +561,24 @@ func tenantRoleLabelKeys(monitoring int, runSpecs []string) []string {
 func requireNoMonitoringWithGPURuntime(plan tenantGPURuntimePlan, monitoring int) error {
 	if monitoring > 0 && plan.installs() {
 		return fmt.Errorf("-e2e.monitoring-workers is %d, and a tenant with monitoring nodes cannot take the GPU runtime -e2e.tenant-gpu-runtime installs for this run", monitoring)
+	}
+	return nil
+}
+
+// requireControlPlaneVIP refuses more than one control-plane node on a site with no VIP.
+func requireControlPlaneVIP(controlPlaneNodes int, vip string) error {
+	if controlPlaneNodes > 1 && strings.TrimSpace(vip) == "" {
+		return fmt.Errorf("-e2e.tenant-control-plane-nodes is %d, and more than one control-plane node needs the site's controlPlaneVIP, "+
+			"which forge-perf reads from FORGE_PERF_CONTROL_PLANE_VIP", controlPlaneNodes)
+	}
+	return nil
+}
+
+// requireControlPlaneNodesOnForge refuses more than one control-plane node on a provider other than Forge.
+func requireControlPlaneNodesOnForge(controlPlaneNodes int, provider string) error {
+	if controlPlaneNodes > 1 && provider != forge.ProviderName {
+		return fmt.Errorf("-e2e.tenant-control-plane-nodes is %d, and provider %q builds one control-plane node: only the Forge tenant takes more",
+			controlPlaneNodes, provider)
 	}
 	return nil
 }
@@ -1852,6 +1871,8 @@ func nicoForgeSpec(_ config.Config, name string, shape clusterShape) nvke.Cluste
 	// Pools come from -e2e.tenant-workers and -e2e.monitoring-workers rather than shape.workerPools.
 	pools, err := tenantWorkerPools(tenantWorkers, monitoringWorkers, kapsBenchRunSpecs)
 	Expect(err).NotTo(HaveOccurred(), "should build the tenant's worker pool")
+	controlPlane, err := forgeControlPlane(shape, site, controlPlaneType, tenantControlPlaneNodes)
+	Expect(err).NotTo(HaveOccurred(), "should build the tenant's control plane")
 
 	return nvke.ClusterSpec{
 		Name:              name,
@@ -1868,18 +1889,29 @@ func nicoForgeSpec(_ config.Config, name string, shape clusterShape) nvke.Cluste
 		SiteID:       site.ID,
 		VpcID:        site.VpcID,
 		NodePayloads: payloads,
-		ControlPlane: nvke.ControlPlane{
-			Config:        forgeControlPlaneConfig(shape.controlPlaneConfig, site, controlPlaneType),
-			EtcdEncrypted: shape.etcdEncrypted,
-			// Empty unless an entry asks for one, which the controller reads as "do not
-			// configure kube-vip". The Forge tenants were created without one,
-			// and so is every Forge create in this repository. The simulator
-			// backends advertise theirs through a BGP speaker the runner
-			// hosts, and a real site has no equivalent to borrow from.
-			ControlPlaneVIP: shape.controlPlaneVIP,
-		},
-		Workers: forgeNodePoolSpecs(pools, "worker", "w", site, workerType),
+		ControlPlane: controlPlane,
+		Workers:      forgeNodePoolSpecs(pools, "worker", "w", site, workerType),
 	}
+}
+
+// forgeControlPlane returns a control plane of controlPlaneNodes nodes behind the entry's VIP, else the site's above one node, or an error.
+func forgeControlPlane(shape clusterShape, site forge.Site, instanceType forge.InstanceType, controlPlaneNodes int) (nvke.ControlPlane, error) {
+	if controlPlaneNodes < 1 {
+		return nvke.ControlPlane{}, fmt.Errorf("-e2e.tenant-control-plane-nodes is %d, and a hardware tenant needs at least 1", controlPlaneNodes)
+	}
+	cfg := forgeControlPlaneConfig(shape.controlPlaneConfig, site, instanceType)
+	if cfg != nil {
+		cfg.DesiredCount = controlPlaneNodes
+	}
+	vip := shape.controlPlaneVIP
+	if controlPlaneNodes > 1 {
+		vip = cmp.Or(vip, site.ControlPlaneVIP)
+	}
+	return nvke.ControlPlane{
+		Config:          cfg,
+		EtcdEncrypted:   shape.etcdEncrypted,
+		ControlPlaneVIP: vip,
+	}, nil
 }
 
 // forgeControlPlaneConfig fills a cluster-level control-plane config from the
@@ -2154,9 +2186,8 @@ func nicoDSXSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterS
 		ControlPlane: nvke.ControlPlane{
 			Config:        dsxControlPlaneConfig(shape.controlPlaneConfig, site, controlPlaneType),
 			EtcdEncrypted: shape.etcdEncrypted,
-			// Empty, as on Forge, and here it is also the only option: each
-			// instance consumes a /31 and lands on the odd address, so the
-			// prefix has no spare address for a VIP to take.
+			// Empty is the only option here: each instance consumes a /31 and
+			// lands on the odd address, so the prefix has no spare address for a VIP to take.
 			ControlPlaneVIP: shape.controlPlaneVIP,
 		},
 		Workers: dsxNodePoolSpecs(pools, "worker", "w", site, workerType),

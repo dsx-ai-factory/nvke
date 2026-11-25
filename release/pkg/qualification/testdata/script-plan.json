@@ -126,6 +126,7 @@
             "environment": "forge-perf",
             "tenantWorkers": 3,
             "monitoringWorkers": 1,
+            "tenantControlPlaneNodes": 3,
             "suiteTimeoutMinutes": 215,
             "kapsBenchRunSpecs": [
               "smoke/smoke.yaml",
