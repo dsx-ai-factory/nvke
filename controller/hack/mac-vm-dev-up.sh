@@ -232,7 +232,7 @@ step "6. Create a tenant cluster" \
 pause
 created="$(CLUSTER_NAME="${CLUSTER_NAME}" RELEASE="${RELEASE}" run "${CONTROLLER_DIR}/hack/create-nico-vms-cluster.sh")"
 cluster_id="$(jq -r .id <<<"${created}")"
-vip="$(jq -r .controlPlaneVIP <<<"${created}")"
+vip="$(jq -r .controlPlaneConfig.loadBalancer.kubeVIP.vip <<<"${created}")"
 note "cluster ${CLUSTER_NAME}: id ${cluster_id}, VIP ${vip}"
 note "Each VM iPXE-boots the image, runs cloud-init, attests to SPIRE with its TPM," \
   "then NVKE drives kubeadm through nvke-agent. Progress:"

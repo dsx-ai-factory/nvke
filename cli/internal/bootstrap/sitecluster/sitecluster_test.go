@@ -5,6 +5,7 @@ package sitecluster
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -425,4 +426,100 @@ func TestClusterRequest_NicoRejectsInvalidSpecs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClusterRequest_APIEndpoint(t *testing.T) {
+	tests := []struct {
+		name    string
+		vip     string
+		lb      *sitespec.LoadBalancer
+		wantVIP any
+		wantLB  any
+	}{
+		{
+			name: "no endpoint set",
+		},
+		{
+			name:    "deprecated controlPlaneVIP only",
+			vip:     "10.0.0.100",
+			wantVIP: "10.0.0.100",
+		},
+		{
+			name:   "loadBalancer external",
+			lb:     &sitespec.LoadBalancer{External: &sitespec.ExternalLoadBalancer{Host: "10.0.0.101"}},
+			wantLB: map[string]any{"external": map[string]any{"host": "10.0.0.101"}},
+		},
+		{
+			name:   "loadBalancer kubeVIP",
+			lb:     &sitespec.LoadBalancer{KubeVIP: &sitespec.KubeVIPLoadBalancer{VIP: "10.0.0.102"}},
+			wantLB: map[string]any{"kubeVIP": map[string]any{"vip": "10.0.0.102"}},
+		},
+		{
+			name:   "loadBalancer firstMachineIP",
+			lb:     &sitespec.LoadBalancer{FirstMachineIP: &sitespec.FirstMachineIPLoadBalancer{}},
+			wantLB: map[string]any{"firstMachineIP": map[string]any{}},
+		},
+		{
+			name:   "loadBalancer wins over controlPlaneVIP",
+			vip:    "10.0.0.100",
+			lb:     &sitespec.LoadBalancer{KubeVIP: &sitespec.KubeVIPLoadBalancer{VIP: "10.0.0.102"}},
+			wantLB: map[string]any{"kubeVIP": map[string]any{"vip": "10.0.0.102"}},
+		},
+	}
+
+	infrastructures := []struct {
+		name string
+		spec func() *sitespec.SiteSpec
+	}{
+		{name: "provisioned", spec: testSiteSpec},
+		{name: "nico", spec: nicoSiteSpec},
+	}
+
+	for _, infra := range infrastructures {
+		for _, tc := range tests {
+			t.Run(infra.name+"/"+tc.name, func(t *testing.T) {
+				inv := infra.spec()
+				inv.Cluster.ControlPlaneVIP = tc.vip
+				inv.Cluster.LoadBalancer = tc.lb
+				req, err := ClusterRequest(inv)
+				if err != nil {
+					t.Fatalf("ClusterRequest: %v", err)
+				}
+
+				body := requestBody(t, req)
+				if got := body["controlPlaneVIP"]; !reflect.DeepEqual(got, tc.wantVIP) {
+					t.Errorf("body controlPlaneVIP = %v, want %v", got, tc.wantVIP)
+				}
+				config := controlPlaneConfigBody(t, body)
+				if got := config["loadBalancer"]; !reflect.DeepEqual(got, tc.wantLB) {
+					t.Errorf("controlPlaneConfig.loadBalancer = %v, want %v", got, tc.wantLB)
+				}
+				if got := config["desiredCount"]; got != float64(3) {
+					t.Errorf("controlPlaneConfig.desiredCount = %v, want 3", got)
+				}
+			})
+		}
+	}
+}
+
+func requestBody(t *testing.T, req api.CreateClusterJSONRequestBody) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(req)
+	if err != nil {
+		t.Fatalf("marshalling the request: %v", err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("decoding the request body: %v", err)
+	}
+	return body
+}
+
+func controlPlaneConfigBody(t *testing.T, body map[string]any) map[string]any {
+	t.Helper()
+	config, ok := body["controlPlaneConfig"].(map[string]any)
+	if !ok {
+		t.Fatalf("controlPlaneConfig is missing or not an object in %v", body)
+	}
+	return config
 }

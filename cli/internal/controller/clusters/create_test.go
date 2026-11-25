@@ -250,3 +250,122 @@ nodePools:
 		}
 	}
 }
+
+func TestCreateClusterIncludesEndpoint(t *testing.T) {
+	tests := []struct {
+		name    string
+		vip     string
+		block   string
+		wantVIP any
+		wantLB  any
+	}{
+		{
+			name:   "external",
+			block:  "    external:\n      host: 10.0.0.101\n",
+			wantLB: map[string]any{"external": map[string]any{"host": "10.0.0.101"}},
+		},
+		{
+			name:   "kubeVIP",
+			block:  "    kubeVIP:\n      vip: 10.0.0.102\n",
+			wantLB: map[string]any{"kubeVIP": map[string]any{"vip": "10.0.0.102"}},
+		},
+		{
+			name:   "firstMachineIP",
+			block:  "    firstMachineIP: {}\n",
+			wantLB: map[string]any{"firstMachineIP": map[string]any{}},
+		},
+		{
+			name:    "deprecated controlPlaneVIP only",
+			vip:     "10.0.0.100",
+			wantVIP: "10.0.0.100",
+		},
+		{
+			name:    "controlPlaneVIP equal to the kubeVIP address",
+			vip:     "10.0.0.102",
+			block:   "    kubeVIP:\n      vip: 10.0.0.102\n",
+			wantVIP: "10.0.0.102",
+			wantLB:  map[string]any{"kubeVIP": map[string]any{"vip": "10.0.0.102"}},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fake, clientFn := newFakeCWE(t)
+
+			cmd := NewCreateCmd(clientFn)
+			cmd.SetIn(strings.NewReader(createSpec(tc.vip, tc.block)))
+			if _, err := run(t, cmd, "-f", "-"); err != nil {
+				t.Fatalf("create cluster: %v", err)
+			}
+
+			var body struct {
+				ControlPlaneVIP    any `json:"controlPlaneVIP"`
+				ControlPlaneConfig struct {
+					LoadBalancer any `json:"loadBalancer"`
+				} `json:"controlPlaneConfig"`
+			}
+			if err := json.Unmarshal(fake.lastRequestBody(), &body); err != nil {
+				t.Fatalf("decoding the create body: %v", err)
+			}
+			if !reflect.DeepEqual(body.ControlPlaneVIP, tc.wantVIP) {
+				t.Errorf("body controlPlaneVIP = %v, want %v", body.ControlPlaneVIP, tc.wantVIP)
+			}
+			if !reflect.DeepEqual(body.ControlPlaneConfig.LoadBalancer, tc.wantLB) {
+				t.Errorf("controlPlaneConfig.loadBalancer = %v, want %v", body.ControlPlaneConfig.LoadBalancer, tc.wantLB)
+			}
+		})
+	}
+}
+
+func TestCreateClusterRejectsUnknownLoadBalancerKeys(t *testing.T) {
+	tests := []struct {
+		name    string
+		block   string
+		wantKey string
+	}{
+		{
+			name:    "under external",
+			block:   "    external:\n      host: 10.0.0.101\n      port: 6443\n",
+			wantKey: "port",
+		},
+		{
+			name:    "under kubeVIP",
+			block:   "    kubeVIP:\n      vip: 10.0.0.102\n      vipp: 10.0.0.103\n",
+			wantKey: "vipp",
+		},
+		{
+			name:    "an unknown option",
+			block:   "    typo:\n      host: 10.0.0.101\n",
+			wantKey: "typo",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fake, clientFn := newFakeCWE(t)
+
+			cmd := NewCreateCmd(clientFn)
+			cmd.SetIn(strings.NewReader(createSpec("", tc.block)))
+			_, err := run(t, cmd, "-f", "-")
+			if err == nil {
+				t.Fatal("create cluster accepted an unknown loadBalancer key; want error")
+			}
+			if !strings.Contains(err.Error(), tc.wantKey) {
+				t.Errorf("error %q does not name the unknown key %q", err, tc.wantKey)
+			}
+			if seen := fake.seen(); len(seen) != 0 {
+				t.Errorf("requests = %v, want none: the spec must fail before reaching the API", seen)
+			}
+		})
+	}
+}
+
+func createSpec(vip, block string) string {
+	spec := "\nname: my-cluster\ncontrolPlaneKubernetesVersion: \"1.30.0\"\ncniPlugin: calico\netcdEncrypted: false\n"
+	if vip != "" {
+		spec += "controlPlaneVIP: " + vip + "\n"
+	}
+	spec += "controlPlaneConfig:\n  desiredCount: 3\n"
+	if block != "" {
+		spec += "  loadBalancer:\n" + block
+	}
+	return spec
+}

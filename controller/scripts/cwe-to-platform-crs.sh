@@ -157,7 +157,7 @@ for cluster_id in "${CLUSTER_IDS[@]}"; do
     vpc_id=$(uuid_from_json "$(echo "$cluster_json" | jq -c '.nico.vpcID')")
     control_plane_k8s_version=$(echo "$cluster_json" | jq -r '.controlPlaneKubernetesVersion')
     cni_plugin=$(normalize_cni "$(echo "$cluster_json" | jq -r '.cniPlugin')")
-    control_plane_vip=$(echo "$cluster_json" | jq -r '.controlPlaneVIP // empty')
+    control_plane_vip=$(echo "$cluster_json" | jq -r '.controlPlaneConfig.loadBalancer.kubeVIP.vip // empty')
     enable_cp_recycling=$(echo "$cluster_json" | jq -r '.enableCPNodeRecycling // false')
 
     # Forge site name and nativeNetworking from forge-console /forge/site

@@ -68,7 +68,7 @@ The site spec is a YAML file that lists the nodes and the Kubernetes settings fo
    ```bash
    nvkectl generate sitespec <CLUSTER_NAME> --nodes hosts.csv \
      --set cluster.k8sVersion=<K8S_VERSION> \
-     --set cluster.controlPlaneVIP=<API_VIP> \
+     --set cluster.loadBalancer.kubeVIP.vip=<API_VIP> \
      --set cluster.podCidr=<POD_CIDR> \
      --set cluster.serviceCidr=<SERVICE_CIDR> \
      --set cluster.kubeletConfig.systemReservedMemory=<RESERVED_MEMORY> \

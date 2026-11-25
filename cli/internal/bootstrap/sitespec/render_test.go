@@ -47,9 +47,10 @@ func TestExampleMatchesTemplate(t *testing.T) {
 		t.Fatalf("decode cli/internal/bootstrap/sitespec/template.yaml: %v", err)
 	}
 	fromTemplate.SetDefaults()
-	// The generator template leaves this optional because Build also supports a
-	// single node. The shipped three-node example must set it.
+	// The generator template leaves these optional because Build also supports a
+	// single node. The shipped three-node example must set one.
 	fromTemplate.Cluster.ControlPlaneVIP = fromExample.Cluster.ControlPlaneVIP
+	fromTemplate.Cluster.LoadBalancer = fromExample.Cluster.LoadBalancer
 
 	if diff := specDiff(fromTemplate, fromExample); diff != "" {
 		t.Errorf("cli/internal/bootstrap/sitespec/template.yaml and cli/examples/sitespec.yaml describe different site specs.\n"+
@@ -465,5 +466,85 @@ func TestBuildUpstreamCA(t *testing.T) {
 	}
 	if _, err := Build("my-tier0-site", oneNode(), []string{"spire.upstreamCA=maybe"}); err == nil {
 		t.Error("--set spire.upstreamCA=maybe was accepted")
+	}
+}
+
+func TestBuildLoadBalancerFromSet(t *testing.T) {
+	tests := []struct {
+		name    string
+		sets    []string
+		get     func(*SiteSpec) string
+		wantErr string
+	}{
+		{
+			name: "kubeVIP",
+			sets: []string{"cluster.loadBalancer.kubeVIP.vip=10.0.0.100"},
+			get:  func(s *SiteSpec) string { return s.Cluster.LoadBalancer.KubeVIP.VIP },
+		},
+		{
+			name: "external",
+			sets: []string{"cluster.loadBalancer.external.host=10.0.0.100"},
+			get:  func(s *SiteSpec) string { return s.Cluster.LoadBalancer.External.Host },
+		},
+		{
+			name:    "kubeVIP with controlPlaneVIP",
+			sets:    []string{"cluster.loadBalancer.kubeVIP.vip=10.0.0.100", "cluster.controlPlaneVIP=10.0.0.100"},
+			wantErr: "cannot be combined",
+		},
+		{
+			name:    "external with controlPlaneVIP",
+			sets:    []string{"cluster.loadBalancer.external.host=10.0.0.100", "cluster.controlPlaneVIP=10.0.0.100"},
+			wantErr: "cannot be combined",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			built, err := Build("my-tier0-site", oneNode(), tc.sets)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Build error = %v, want one containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			if got := tc.get(built); got != "10.0.0.100" {
+				t.Errorf("address = %q, want 10.0.0.100", got)
+			}
+			rendered, err := built.Render()
+			if err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			reloaded, err := decodeBytes(rendered)
+			if err != nil {
+				t.Fatalf("rendered file does not load: %v\n%s", err, rendered)
+			}
+			if got := tc.get(reloaded); got != "10.0.0.100" {
+				t.Errorf("reloaded address = %q, want 10.0.0.100", got)
+			}
+		})
+	}
+}
+
+func TestRenderFirstMachineIP(t *testing.T) {
+	built, err := Build("my-tier0-site", oneNode(), nil)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	built.Cluster.LoadBalancer = &LoadBalancer{FirstMachineIP: &FirstMachineIPLoadBalancer{}}
+	rendered, err := built.Render()
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if !strings.Contains(string(rendered), "firstMachineIP: {}") {
+		t.Errorf("rendered file does not contain firstMachineIP: {}\n%s", rendered)
+	}
+	reloaded, err := decodeBytes(rendered)
+	if err != nil {
+		t.Fatalf("rendered file does not load: %v\n%s", err, rendered)
+	}
+	if reloaded.Cluster.LoadBalancer == nil || reloaded.Cluster.LoadBalancer.FirstMachineIP == nil {
+		t.Errorf("reloaded spec lost firstMachineIP:\n%s", rendered)
 	}
 }

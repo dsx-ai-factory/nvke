@@ -11,6 +11,8 @@ cluster:
   cniName: "ovn-kubernetes"
   podCidr: "192.168.0.0/16"
   serviceCidr: "10.96.0.0/12"
-  controlPlaneVIP: "@VIP@"
+  loadBalancer:
+    kubeVIP:
+      vip: "@VIP@"
 spire:
   trustDomain: "@CLUSTER@.nvke.local"

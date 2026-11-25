@@ -80,7 +80,7 @@ nvkectl generate sitespec my-tier0-site --nodes hosts.csv > sitespec.yaml
 
 # Override fields the CSV does not carry
 nvkectl generate sitespec my-tier0-site --nodes hosts.csv \
-  --set cluster.controlPlaneVIP=10.10.50.10 \
+  --set cluster.loadBalancer.kubeVIP.vip=10.10.50.10 \
   --set cluster.podCidr=10.244.0.0/16 > sitespec.yaml
 ```
 

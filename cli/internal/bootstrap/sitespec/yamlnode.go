@@ -188,6 +188,8 @@ func applySpec(root *yaml.Node, spec *SiteSpec) error {
 	for _, f := range []field{
 		{pathCniVersion, spec.Cluster.CniVersion},
 		{pathControlPlaneVIP, spec.Cluster.ControlPlaneVIP},
+		{pathLoadBalancerExternalHost, spec.Cluster.loadBalancerExternalHost()},
+		{pathLoadBalancerKubeVIPVIP, spec.Cluster.loadBalancerKubeVIP()},
 		{pathNodeAgentPort, nodeAgentPort},
 		{pathSpireTrustDomain, spec.Spire.TrustDomain},
 	} {
@@ -197,6 +199,15 @@ func applySpec(root *yaml.Node, spec *SiteSpec) error {
 		if err := setScalar(root, f.path, f.value); err != nil {
 			return err
 		}
+	}
+	// firstMachineIP has no value, so the loop above cannot write it. It is
+	// written as an empty mapping.
+	if spec.Cluster.LoadBalancer != nil && spec.Cluster.LoadBalancer.FirstMachineIP != nil {
+		node, leaf, err := leafMapping(root, pathLoadBalancerFirstMachineIP)
+		if err != nil {
+			return err
+		}
+		putMapping(node, leaf, &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle})
 	}
 	// Same reasoning as nodeAgentPort: on is the default, so only an explicit
 	// off is worth writing down.

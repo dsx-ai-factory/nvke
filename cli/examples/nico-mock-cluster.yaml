@@ -26,10 +26,6 @@ controlPlaneKubernetesVersion: 1.37.0
 cniPlugin: ovn-kubernetes
 etcdEncrypted: false
 
-# Advertised by the bgp-containers provider. A kubelet is pointed at this, so it
-# has to route, not merely be reported.
-controlPlaneVIP: 172.31.2.1
-
 infra:
   cluster:
     apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
@@ -42,6 +38,11 @@ infra:
 controlPlaneConfig:
   desiredCount: 1
   systemReservedMemory: "1Gi"
+  # Advertised by the bgp-containers provider. A kubelet is pointed at this, so
+  # it has to route, not merely be reported.
+  loadBalancer:
+    kubeVIP:
+      vip: 172.31.2.1
   infra:
     preKubeadmCommands:
       - "mkdir -p /run/cluster-api"

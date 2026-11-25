@@ -29,10 +29,6 @@ controlPlaneKubernetesVersion: 1.37.4
 cniPlugin: ovn-kubernetes
 etcdEncrypted: false
 
-# Required because this example creates three control-plane nodes. Replace it
-# with an unused, routable address from the site's control-plane network.
-controlPlaneVIP: 10.0.0.100
-
 nico:
   orgID: dipfedrcvjiw
   siteID: 00000000-0000-0000-0000-000000000000
@@ -45,6 +41,11 @@ nico:
 controlPlaneConfig:
   desiredCount: 3
   systemReservedMemory: "1Gi"
+  # Required because this example creates three control-plane nodes. Replace the
+  # vip with an unused, routable address from the site's control-plane network.
+  loadBalancer:
+    kubeVIP:
+      vip: 10.0.0.100
   nico:
     instanceTypePreference:
       - 00000000-0000-0000-0000-000000000000

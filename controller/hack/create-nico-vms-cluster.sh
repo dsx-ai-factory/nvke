@@ -140,12 +140,12 @@ BODY=$(cat <<EOF
     "vpcID": "${VPC_ID}"
   },
   "controlPlaneKubernetesVersion": "${KUBERNETES_VERSION}",
-  "controlPlaneVIP": "${CONTROL_PLANE_VIP}",
   "cniPlugin": "${CNI_PLUGIN}"${CNI_VERSION_JSON}${NETWORK_JSON},
   "etcdEncrypted": ${ETCD_ENCRYPTED},
   "teleportEnabled": false,
   "controlPlaneConfig": {
     "desiredCount": ${CONTROL_PLANE_DESIRED_COUNT},
+    "loadBalancer": {"kubeVIP": {"vip": "${CONTROL_PLANE_VIP}"}},
     "systemReservedMemory": "${SYSTEM_RESERVED_MEMORY}",
     "teleportEnabled": false,
     "nico": {

@@ -93,6 +93,67 @@ func TestGenerateSiteSpecThenBootstrapDryRun(t *testing.T) {
 	}
 }
 
+func TestGenerateSiteSpecLoadBalancer(t *testing.T) {
+	tests := []struct {
+		name    string
+		sets    []string
+		want    []string
+		wantErr string
+	}{
+		{
+			name: "kubeVIP",
+			sets: []string{"cluster.loadBalancer.kubeVIP.vip=10.10.50.10"},
+			want: []string{"loadBalancer:", "kubeVIP:", `vip: "10.10.50.10"`},
+		},
+		{
+			name: "external",
+			sets: []string{"cluster.loadBalancer.external.host=10.10.50.10"},
+			want: []string{"loadBalancer:", "external:", `host: "10.10.50.10"`},
+		},
+		{
+			name:    "kubeVIP with the deprecated controlPlaneVIP",
+			sets:    []string{"cluster.loadBalancer.kubeVIP.vip=10.10.50.10", "cluster.controlPlaneVIP=10.10.50.10"},
+			wantErr: "cannot be combined",
+		},
+		{
+			name:    "kubeVIP with external",
+			sets:    []string{"cluster.loadBalancer.kubeVIP.vip=10.10.50.10", "cluster.loadBalancer.external.host=10.10.50.11"},
+			wantErr: "exactly one",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"generate", "sitespec", "my-tier0-site", "--nodes", writeCSV(t, threeHostCSV)}
+			for _, set := range tc.sets {
+				args = append(args, "--set", set)
+			}
+			stdout, _, err := runGenerate(t, args...)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("generate sitespec error = %v, want one containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("generate sitespec: %v", err)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(stdout, want) {
+					t.Errorf("generated site spec is missing %q:\n%s", want, stdout)
+				}
+			}
+
+			path := filepath.Join(t.TempDir(), "sitespec.yaml")
+			if err := os.WriteFile(path, []byte(stdout), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := runGenerate(t, "bootstrap", "site", "-f", path, "--dry-run"); err != nil {
+				t.Fatalf("bootstrap site rejected the generated site spec: %v\n%s", err, stdout)
+			}
+		})
+	}
+}
+
 func TestGenerateSiteSpecSetReachesTheFile(t *testing.T) {
 	stdout, _, err := runGenerate(t, "generate", "sitespec", "my-tier0-site",
 		"--nodes", writeCSV(t, threeHostCSV),
