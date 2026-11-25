@@ -55,3 +55,7 @@ SPDX-License-Identifier: Apache-2.0
 {{- end -}}
 {{- dict "componentUsers" (toJson (uniq $users)) "componentGroups" (toJson (uniq $groups)) | toYaml -}}
 {{- end -}}
+
+{{- define "management-engine.infraTemplateNamespace" -}}
+{{- default (include "management-engine.stateNamespace" .) .Values.manager.infrastructureTemplateNamespace -}}
+{{- end -}}
