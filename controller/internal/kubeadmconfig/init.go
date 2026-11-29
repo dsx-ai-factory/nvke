@@ -69,6 +69,12 @@ type InitConfig struct {
 	// ExtraArgs holds the operator's flags for each control-plane component,
 	// merged after the flags NVKE sets.
 	ExtraArgs ExtraArgs
+	// APIServerCertSANs are names for the API server certificate, in addition
+	// to the ones kubeadm adds by itself. NVKE names the host of an external
+	// control-plane endpoint here. kubeadm adds the host of its
+	// controlPlaneEndpoint too, but the explicit entry keeps certificate
+	// renewal and control-plane joins correct if that default changes.
+	APIServerCertSANs []string
 }
 
 // Render generates the bootstrap artifacts for kubeadm init.
@@ -276,6 +282,7 @@ func clusterConfiguration(config *InitConfig) kubeadmv1beta3.ClusterConfiguratio
 			},
 		},
 		TimeoutForControlPlane: &metav1.Duration{Duration: 4 * time.Minute},
+		CertSANs:               config.APIServerCertSANs,
 	}
 
 	// KEP-4639 image volumes are stripped during admission when the gate is off,
