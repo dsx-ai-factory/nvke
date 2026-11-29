@@ -6,7 +6,7 @@ This page describes how to get the admin kubeconfig for a workload cluster, give
 
 - You have completed [Create a workload cluster](create.md), and `nvkectl get clusters <WORKLOAD_CLUSTER>` shows the cluster with status `Provisioned`.
 - The operator has configured `nvkectl` for the management plane with `nvkectl config set-site`, as described in [Install the management plane](../operate/install-management-plane.md). `nvkectl get kubeconfig` reads a Secret on the management cluster with the kubeconfig given to `set-site --kubeconfig`, which must allow `get` on Secrets in the `nvke-system` namespace. The management cluster's admin kubeconfig, `<CLUSTER_NAME>.kubeconfig`, allows it. The OIDC kubeconfig from [Secure the NVKE API](../operate/api-authentication.md) does not, because the bootstrap does not configure the management cluster's Kubernetes API server to accept tokens from your identity provider; with API authentication on, use the `kubectl` alternative in step 1.
-- The machine where you run `kubectl` has a network route to the cluster's Kubernetes API address on port 6443. See [How clients reach the Kubernetes API](#how-clients-reach-the-kubernetes-api).
+- The machine where you run `kubectl` has a network route to the cluster's Kubernetes API address on port 6443, or on the port of `controlPlaneEndpoint` if the cluster was created with one that names another port. See [How clients reach the Kubernetes API](#how-clients-reach-the-kubernetes-api).
 - `kubectl` is installed on that machine.
 
 ## Get the admin kubeconfig
@@ -45,7 +45,7 @@ The operator runs these steps.
    kubectl --kubeconfig <WORKLOAD_CLUSTER>.kubeconfig config view --minify -o jsonpath='{.clusters[0].cluster.server}'
    ```
 
-   The output is `https://<API_ADDRESS>:6443`, where `<API_ADDRESS>` is the cluster's `controlPlaneVIP`, or the first control-plane node's IP address if the cluster has no virtual IP address (VIP).
+   The output is `https://<API_ADDRESS>:6443`, where `<API_ADDRESS>` is the cluster's `controlPlaneVIP`, or the first control-plane node's IP address if the cluster has no virtual IP address (VIP). For a cluster created with `controlPlaneEndpoint`, the output names the host of that endpoint and its port, which is 6443 unless `external.port` names another port.
 
 3. Confirm that the kubeconfig works.
 
@@ -112,13 +112,13 @@ The operator manages the rest through the NVKE API, and the customer asks the op
 
 The kubeconfig that NVKE publishes connects directly to its API address. Neither the management plane nor `nvkectl` proxies Kubernetes API traffic.
 
-When the cluster has a `controlPlaneVIP`, every control-plane node runs `kube-vip`, which advertises the VIP over Border Gateway Protocol (BGP) and withdraws it when that node's API server fails its readiness check. Traffic to the VIP on port 6443 reaches a healthy control-plane node. Without a VIP, the API address is the first control-plane node's IP address, and the API is unavailable whenever that node is.
+When the cluster has a `controlPlaneVIP`, every control-plane node runs `kube-vip`, which advertises the VIP over Border Gateway Protocol (BGP) and withdraws it when that node's API server fails its readiness check. Traffic to the VIP on port 6443 reaches a healthy control-plane node. A cluster created with `controlPlaneEndpoint` runs no `kube-vip`: the API address is the host of that endpoint, on port 6443 unless `external.port` names another port, and whatever you operate behind it decides which control-plane node receives the traffic. NVKE does not take a node out of that endpoint before it restarts the API server or etcd on the node, so the endpoint must stop sending traffic to that node through its own health check. Without a VIP or a `controlPlaneEndpoint`, the API address is the first control-plane node's IP address, and the API is unavailable whenever that node is.
 
-NVKE does not create a public endpoint or an external load balancer for the API. Your network decides who can reach the API address. The management cluster must also reach it on port 6443 to operate the cluster.
+NVKE does not create a public endpoint or an external load balancer for the API. Your network decides who can reach the API address. The management cluster must also reach it on the same port to operate the cluster.
 
 ## Access through a proxy
 
-When a customer's workstation cannot route to the private API address, the operator can provide a proxy that connects the customer to it. The proxy must be reachable from the customer's network and must either reach the API address on port 6443 or run a component inside the workload cluster. NVKE does not include, install or manage an access proxy. Choose and operate one that meets your network, identity, authorization and audit requirements.
+When a customer's workstation cannot route to the private API address, the operator can provide a proxy that connects the customer to it. The proxy must be reachable from the customer's network and must either reach the API address on the port that the kubeconfig names or run a component inside the workload cluster. NVKE does not include, install or manage an access proxy. Choose and operate one that meets your network, identity, authorization and audit requirements.
 
 ### Example: Teleport
 
