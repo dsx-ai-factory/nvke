@@ -411,8 +411,10 @@ out of a load balancer it does not run: create the gate file → wait the settle
 time → close established remote `backend:6443` sockets → verify the same quiet
 window. `StartKubeVipRestore` then also removes the gate file.
 `KubeadmUpgradeApply` takes the node out the same way between
-`kubeadm upgrade plan` and `kubeadm upgrade apply`, and removes the gate file
-itself when the command returns. See
+`kubeadm upgrade plan` and `kubeadm upgrade apply`. When the command returns it
+removes the gate file, but only one that it wrote: a gate that a caller closed
+stays closed until `StartKubeVipRestore`. It does not use the gate when etcd
+has one voting member or when it cannot list the members. See
 [Control plane endpoint gate](../README.md#control-plane-endpoint-gate).
 
 ### 9.5 Bundles / packages / collections

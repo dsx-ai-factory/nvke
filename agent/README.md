@@ -90,10 +90,19 @@ after `kubeadm upgrade plan` and before `kubeadm upgrade apply`, which restarts
 etcd and the API server of the node. It removes the gate file when
 `kubeadm upgrade apply` returns, also when that command fails. A withdrawal
 that fails stops the call before `kubeadm upgrade apply`. This call does not
-withdraw kube-vip. On a cluster with one control plane node, which the agent
-reads as one voting member of etcd, the gate stays open: `kubeadm` reaches the
-cluster through the load balancer, and no other node is behind it. The gate
-also stays open when the agent cannot list the members of etcd.
+withdraw kube-vip.
+
+The call removes only a gate file that it wrote. It writes the file when the
+gate is open, and when the file names the agent as the one that opens the gate.
+A gate that a caller closed stays closed during the call and after it, until
+the caller opens it with `StartKubeVipRestore`. The call then waits no settle
+time and closes no connection.
+
+On a cluster with one control plane node, which the agent reads as one voting
+member of etcd, the call does not use the gate: `kubeadm` reaches the cluster
+through the load balancer, and no other node is behind it. The call does not
+use the gate either when the agent cannot list the members of etcd. In both
+cases it creates no gate file, and it leaves a gate file that exists as it is.
 
 Other calls that restart the API server, such as the certificate renewal, do
 not touch the gate. Their caller closes it first with
