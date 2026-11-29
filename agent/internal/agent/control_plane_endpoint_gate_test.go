@@ -742,6 +742,45 @@ func TestReconcileInterruptedStaticPodParksOpensAStaleControlPlaneEndpointGate(t
 	})
 }
 
+// A defragmentation that gives up on the member hands the gate and the parked
+// manifests to the caller together. When the gate cannot name the caller, the
+// manifests stay with the defragmentation too. The next start of the agent then
+// settles both, and it does not open the gate over manifests that a caller holds.
+func TestRunEtcdDefragKeepsTheGateAndTheManifestsWithOneOwner(t *testing.T) {
+	// The gate closes for the defragmentation, and its file cannot be written
+	// again from the moment the member is down.
+	gateWriteFailsOnceTheMemberIsDown := func(t *testing.T, s *NodeAgentServer, n *endpointGateNode) {
+		etcdNeverHealthyAfterRestart(t, s, n)
+		client := s.etcdClient.(*fakeEtcdMemberClient)
+		unhealthy := client.statusFn
+		client.statusFn = func(ctx context.Context, call int) (*clientv3.StatusResponse, error) {
+			if call >= 3 {
+				gateWriteFails(t, s, n)
+			}
+			return unhealthy(ctx, call)
+		}
+	}
+	s, node := endpointGateTestServer(t, false, true, gateWriteFailsOnceTheMemberIsDown)
+	progress := &fakeOperationProgress{}
+
+	err := s.runEtcdDefrag(context.Background(), progress)
+
+	require.Error(t, err)
+	result := decodeDefragResult(t, progress)
+	assert.Equal(t, int32(pb.GetEtcdDefragStatusResponse_OUTCOME_FAILED_NOT_RESTORED), result.Outcome)
+	assert.Contains(t, result.ErrorMessage, "hand the control plane endpoint gate to the caller")
+	assert.Contains(t, result.ErrorMessage, "disk full")
+	assert.Equal(t, []string{"stop-etcd gate=" + defragGate}, node.events)
+	assert.Equal(t, defragGate, node.gateState(), "the gate stays with the defragmentation")
+	assert.True(t, manifestIsParkedIn(t, s, defaultEtcdDefragParkDir, defaultKubeAPIServerManifestName), "kube-apiserver stays with the defragmentation")
+	assert.False(t, manifestIsParkedIn(t, s, defaultStaticPodBackupDir, defaultKubeAPIServerManifestName), "kube-apiserver must not move to the caller")
+
+	require.NoError(t, s.ReconcileInterruptedStaticPodParks(context.Background()))
+	assert.Empty(t, node.gateState(), "the next start opens the gate that the defragmentation owes")
+	assert.True(t, staticPodManifestIsActive(t, s, defaultKubeAPIServerManifestName), "the next start puts kube-apiserver back before it opens the gate")
+	assert.False(t, manifestIsParkedIn(t, s, defaultStaticPodBackupDir, defaultKubeAPIServerManifestName), "no caller holds kube-apiserver behind an open gate")
+}
+
 // Who may take a closed gate over. The caller's hold is the stronger one: it
 // keeps the node out of service until a caller asks for it back.
 func TestCloseControlPlaneEndpointGateOwnership(t *testing.T) {

@@ -800,11 +800,19 @@ func (s *NodeAgentServer) restartStaticPodContainer(
 // the node stays down either way; what this guarantees is that it stays down
 // deliberately rather than being handed back by the next restart.
 func (s *NodeAgentServer) handOffParkedManifestsToCaller() error {
+	// A control plane endpoint gate the defragmentation closed goes with the
+	// manifests, and it goes first. StartKubeVipRestore opens it.
+	//
+	// A gate that cannot name the caller stops the hand-off before a manifest
+	// moves. The gate and the manifests then all stay with the defragmentation,
+	// and the startup reconciler puts the manifests back before it opens the
+	// gate. Manifests that moved past such a gate would be a caller's, behind a
+	// gate that the next start opens.
+	if err := s.handOffControlPlaneEndpointGateToCaller(); err != nil {
+		return err
+	}
 	var moved []string
 	var errs []error
-	// A control plane endpoint gate the defragmentation closed goes with the
-	// manifests. StartKubeVipRestore opens it.
-	errs = append(errs, s.handOffControlPlaneEndpointGateToCaller())
 	for _, manifestName := range []string{defaultKubeAPIServerManifestName, defaultKubeVipManifestName} {
 		src := s.rootedPath(filepath.Join(defaultEtcdDefragParkDir, manifestName))
 		dst := s.rootedPath(filepath.Join(defaultStaticPodBackupDir, manifestName))
