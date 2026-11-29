@@ -774,3 +774,73 @@ func TestClusterHasStableControlPlaneEndpoint(t *testing.T) {
 		})
 	}
 }
+
+// The endpoint is given once, at creation. Its type, host and port must come
+// back from a read and stay in the row through a later update of the cluster.
+// A cluster without one stores NULL in the three columns, the value every
+// cluster from before the columns has.
+func TestClusterControlPlaneEndpointIsStored(t *testing.T) {
+	tests := []struct {
+		name         string
+		endpointType db.ControlPlaneEndpointType
+		host         string
+		port         int
+		wantNullRows int64
+	}{
+		{
+			name:         "an external endpoint with an IPv4 host",
+			endpointType: db.ControlPlaneEndpointTypeExternal,
+			host:         "172.18.255.200",
+			port:         6443,
+		},
+		{
+			name:         "an external endpoint with a DNS name and another port",
+			endpointType: db.ControlPlaneEndpointTypeExternal,
+			host:         "api.tenant-a.example.internal",
+			port:         8443,
+		},
+		{
+			name:         "no endpoint",
+			wantNullRows: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			bunDB := testutil.SetupDB(ctx, t, (*db.Cluster)(nil), (*db.ControlPlaneConfiguration)(nil))
+			q := db.NewDB(bunDB)
+
+			cluster := newValidCluster()
+			cluster.ControlPlaneEndpointType = tt.endpointType
+			cluster.ControlPlaneEndpointHost = tt.host
+			cluster.ControlPlaneEndpointPort = tt.port
+			created, err := q.CreateCluster(ctx, &cluster)
+			require.NoError(t, err)
+
+			requireStored := func(got db.Cluster) {
+				t.Helper()
+				assert.Equal(t, tt.endpointType, got.ControlPlaneEndpointType)
+				assert.Equal(t, tt.host, got.ControlPlaneEndpointHost)
+				assert.Equal(t, tt.port, got.ControlPlaneEndpointPort)
+			}
+
+			stored, err := q.GetCluster(ctx, created.ID)
+			require.NoError(t, err)
+			requireStored(stored)
+
+			stored.KubernetesVersion = "1.30"
+			_, err = q.UpdateCluster(ctx, &stored)
+			require.NoError(t, err)
+			updated, err := q.GetCluster(ctx, created.ID)
+			require.NoError(t, err)
+			requireStored(updated)
+
+			for _, column := range []string{"control_plane_endpoint_type", "control_plane_endpoint_host", "control_plane_endpoint_port"} {
+				nullRows, err := bunDB.NewSelect().TableExpr("clusters").Where(column + " IS NULL").Count(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, tt.wantNullRows, nullRows, column)
+			}
+		})
+	}
+}
