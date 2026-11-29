@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -558,7 +559,8 @@ func TestKubeadmUpgradeApplyClosesTheControlPlaneEndpointGate(t *testing.T) {
 	}
 	// The local member is the second of the three.
 	oneControlPlaneNode := etcdMembers(func(c *fakeEtcdMemberClient) { c.members = c.members[1:2] })
-	// The apply runs under staticPodMutationMu only when it runs behind the gate.
+	// The apply runs under staticPodMutationMu when the agent has a gate, also on
+	// the paths that leave the gate open.
 	applyHoldsTheLock := func(want bool) gateSetup {
 		return func(t *testing.T, s *NodeAgentServer, n *endpointGateNode) {
 			n.duringApply = func() {
@@ -616,12 +618,12 @@ func TestKubeadmUpgradeApplyClosesTheControlPlaneEndpointGate(t *testing.T) {
 		},
 		{
 			name:       "a cluster with one control plane node keeps the gate open, because kubeadm reaches the cluster through the load balancer",
-			setup:      []gateSetup{oneControlPlaneNode, applyHoldsTheLock(false)},
+			setup:      []gateSetup{oneControlPlaneNode, applyHoldsTheLock(true)},
 			wantEvents: []string{plan, apply},
 		},
 		{
 			name:       "etcd members that cannot be listed keep the gate open",
-			setup:      []gateSetup{etcdMembers(func(c *fakeEtcdMemberClient) { c.listErr = errors.New("context deadline exceeded") })},
+			setup:      []gateSetup{etcdMembers(func(c *fakeEtcdMemberClient) { c.listErr = errors.New("context deadline exceeded") }), applyHoldsTheLock(true)},
 			wantEvents: []string{plan, apply},
 		},
 		{
@@ -688,6 +690,59 @@ func TestKubeadmUpgradeApplyClosesTheControlPlaneEndpointGate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A caller sends a second call when the first one outlives its deadline. The
+// apply of the first call restarts the local etcd, so the second call cannot
+// list the members while the first one runs. It must wait for the first call,
+// and not start a second kubeadm upgrade apply next to it.
+func TestKubeadmUpgradeApplyWaitsForACallThatIsRunning(t *testing.T) {
+	s, node := endpointGateTestServer(t, false, true)
+	etcd := s.etcdClient.(*fakeEtcdMemberClient)
+
+	var applies, overlaps atomic.Int32
+	var firstIsRunning atomic.Bool
+	firstIsInApply, firstMayReturn := make(chan struct{}), make(chan struct{})
+	node.duringApply = func() {
+		if applies.Add(1) > 1 {
+			if firstIsRunning.Load() {
+				overlaps.Add(1)
+			}
+			return
+		}
+		firstIsRunning.Store(true)
+		etcd.listErr = errors.New("connection refused")
+		close(firstIsInApply)
+		<-firstMayReturn
+		etcd.listErr = nil
+		firstIsRunning.Store(false)
+	}
+	results := make(chan error, 2)
+	call := func() {
+		_, err := s.KubeadmUpgradeApply(context.Background(), &pb.KubeadmUpgradeApplyRequest{TargetVersion: "1.34.2"})
+		results <- err
+	}
+
+	go call()
+	<-firstIsInApply
+	go call()
+	// The second call waits here for the first one. A call that does not wait
+	// has run its own apply and returned by now.
+	returned := 0
+	select {
+	case err := <-results:
+		require.NoError(t, err)
+		returned++
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(firstMayReturn)
+	for ; returned < 2; returned++ {
+		require.NoError(t, <-results)
+	}
+
+	assert.Zero(t, overlaps.Load(), "a second kubeadm upgrade apply started while the first one was running")
+	assert.Equal(t, int32(2), applies.Load(), "each call runs its own apply")
+	assert.Empty(t, node.gateState())
 }
 
 // memberListCounter counts the calls that list the etcd members.

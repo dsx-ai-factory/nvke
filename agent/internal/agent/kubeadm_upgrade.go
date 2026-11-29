@@ -93,14 +93,22 @@ func (s *NodeAgentServer) KubeadmUpgradeApply(
 // control plane endpoint, so with the only node out of the load balancer the
 // apply could not read the configuration it applies.
 //
-// staticPodMutationMu is held from the close to the open, as the gate helpers
-// require. That also keeps a second call, which a caller sends when the first
-// one outlives its deadline, from opening the gate under the first.
+// staticPodMutationMu is held from before the members are listed to the open.
+// The gate helpers require it from the close to the open. A second call, which
+// a caller sends when the first one outlives its deadline, waits for the first.
+// It does not open the gate under the first call. It also lists the members
+// only when the first apply is over: that apply restarts the local etcd, and a
+// second call that could not list the members next to it would run its own
+// kubeadm upgrade apply at the same time.
 func (s *NodeAgentServer) runKubeadmUpgradeApply(ctx context.Context, args []string) ([]byte, error) {
 	apply := func() ([]byte, error) { return s.Runner.Run("kubeadm", args, &utils.CommandOptions{}) }
 	if s.ControlPlaneEndpointGate.File == "" {
 		return apply()
 	}
+
+	s.staticPodMutationMu.Lock()
+	defer s.staticPodMutationMu.Unlock()
+
 	switch another, err := s.etcdHasAnotherVotingMember(ctx); {
 	case err != nil:
 		slog.WarnContext(ctx, "cannot tell whether this is the only control plane node; kubeadm upgrade apply runs with the control plane endpoint gate open", "err", err)
@@ -109,9 +117,6 @@ func (s *NodeAgentServer) runKubeadmUpgradeApply(ctx context.Context, args []str
 		slog.InfoContext(ctx, "this is the only control plane node; kubeadm upgrade apply runs with the control plane endpoint gate open")
 		return apply()
 	}
-
-	s.staticPodMutationMu.Lock()
-	defer s.staticPodMutationMu.Unlock()
 
 	progress := loggingOperationProgress{reason: "kubeadm-upgrade-apply"}
 	var output []byte
