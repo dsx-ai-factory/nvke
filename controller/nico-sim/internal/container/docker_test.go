@@ -112,6 +112,8 @@ func TestUnit_ApplyCloudConfig_WaitsForSystemd(t *testing.T) {
 		wantCalls    []string      // every recorded call, where the number of checks is fixed
 		wantErr      string
 		wantErrIs    error
+		checkWarns   bool   // the check also writes a warning line to stderr and exits 0
+		wantErrCause string // what the failed check wrote to stderr
 	}
 	tests := map[string]parameters{
 		"systemd ready at once": {
@@ -121,6 +123,11 @@ func TestUnit_ApplyCloudConfig_WaitsForSystemd(t *testing.T) {
 		"systemd ready after some checks": {
 			readyAtCheck: 3, timeout: time.Minute,
 			wantCalls: []string{"status running", "check", "check", "check", "runner"},
+		},
+		"systemd ready with a warning on stderr": {
+			readyAtCheck: 1, timeout: 10 * time.Second,
+			wantCalls:  []string{"status running", "check", "runner"},
+			checkWarns: true,
 		},
 		"systemd never ready": {
 			timeout: 300 * time.Millisecond,
@@ -133,7 +140,7 @@ func TestUnit_ApplyCloudConfig_WaitsForSystemd(t *testing.T) {
 		"check fails in Docker": {
 			checkExit: 1, timeout: time.Minute,
 			wantCalls: []string{"status running", "check", "status error"},
-			wantErr:   "check systemd in container node",
+			wantErr:   "check systemd in container node", wantErrCause: "container is not running",
 		},
 	}
 	for name, params := range tests {
@@ -159,10 +166,11 @@ case "$5" in
     echo "$checks" >"$calls.checks"
     echo check >>"$calls"
     if [ %d -ne 0 ]; then echo 'container is not running' >&2; exit %d; fi
+    if %t; then echo 'WARNING: this line is not part of the answer' >&2; fi
     if [ %d -gt 0 ] && [ "$checks" -ge %d ]; then echo ready; else echo waiting; fi
     ;;
 esac
-`, calls, systemdControlSocketPath, params.checkExit, params.checkExit, params.readyAtCheck, params.readyAtCheck)
+`, calls, systemdControlSocketPath, params.checkExit, params.checkExit, params.checkWarns, params.readyAtCheck, params.readyAtCheck)
 			require.NoError(t, os.WriteFile(docker, []byte(fakeDocker), 0o755))
 			service := &Service{
 				cfg:                  Config{DockerBinary: docker},
@@ -197,6 +205,9 @@ esac
 			require.ErrorContains(t, err, params.wantErr)
 			if params.wantErrIs != nil {
 				require.ErrorIs(t, err, params.wantErrIs)
+			}
+			if params.wantErrCause != "" {
+				require.ErrorContains(t, err, params.wantErrCause)
 			}
 			if params.wantCalls != nil {
 				require.Equal(t, params.wantCalls, got)
