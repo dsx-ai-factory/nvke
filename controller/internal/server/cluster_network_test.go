@@ -292,6 +292,7 @@ func TestResolvedClusterNetworkValidateControlPlaneEndpoint(t *testing.T) {
 		{name: "a single-label DNS name with the highest port", endpoint: externalEndpoint("api-1", 65535)},
 		{name: "the lowest port", endpoint: externalEndpoint("lb.example.com", 1)},
 		{name: "a DNS name of 253 characters", endpoint: externalEndpoint(longestName, 6443)},
+		{name: "a DNS name with a label of 63 characters", endpoint: externalEndpoint(strings.Repeat("a", 63)+".example.com", 6443)},
 		{name: "a DNS name is not checked against the CIDRs", endpoint: externalEndpoint("in-the-pod-cidr.example.com", 6443)},
 
 		{
@@ -335,6 +336,9 @@ func TestResolvedClusterNetworkValidateControlPlaneEndpoint(t *testing.T) {
 		{name: "a DNS name with a trailing dot", endpoint: externalEndpoint("lb.example.com.", 6443), wantErr: []string{"IPv4 address or a DNS name"}},
 		{name: "a wildcard DNS name", endpoint: externalEndpoint("*.example.com", 6443), wantErr: []string{"IPv4 address or a DNS name"}},
 		{name: "a DNS name of 254 characters", endpoint: externalEndpoint("a"+longestName, 6443), wantErr: []string{"IPv4 address or a DNS name", "253"}},
+		{name: "a DNS name with a label of 64 characters", endpoint: externalEndpoint(strings.Repeat("a", 64)+".example.com", 6443), wantErr: []string{"IPv4 address or a DNS name", "at most 63 characters"}},
+		{name: "a single-label DNS name of 64 characters", endpoint: externalEndpoint(strings.Repeat("a", 64), 0), wantErr: []string{"IPv4 address or a DNS name", "at most 63 characters"}},
+		{name: "a DNS name with a last label of 64 characters", endpoint: externalEndpoint("lb."+strings.Repeat("a", 64), 0), wantErr: []string{"IPv4 address or a DNS name", "at most 63 characters"}},
 		{name: "a space before the host", endpoint: externalEndpoint(" lb.example.com", 0), wantErr: []string{"IPv4 address or a DNS name"}},
 		{name: "a blank host", endpoint: externalEndpoint(" ", 0), wantErr: []string{"IPv4 address or a DNS name"}},
 		{name: "a path after the host", endpoint: externalEndpoint("lb.example.com/api", 0), wantErr: []string{"IPv4 address or a DNS name"}},

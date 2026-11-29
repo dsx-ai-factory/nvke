@@ -865,9 +865,9 @@ type EtcdKeyRotationStatusState string
 // created.
 type ExternalControlPlaneEndpoint struct {
 	// Host A lowercase DNS name or an IPv4 address. A DNS name has at most 253
-	// characters, no trailing dot and no wildcard. An IPv4 address must be
-	// unicast, not loopback and not link-local, and outside the pod and
-	// service CIDRs.
+	// characters, and each label has at most 63. It has no trailing dot
+	// and no wildcard. An IPv4 address must be unicast, not loopback and
+	// not link-local, and outside the pod and service CIDRs.
 	Host string `json:"host"`
 
 	// Port The port of the endpoint. It can differ from the port that the API

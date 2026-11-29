@@ -325,8 +325,9 @@ func (n resolvedClusterNetwork) validateOutsideClusterCIDRs(field, value string,
 
 // parseControlPlaneEndpointHost checks the host of an external endpoint. The
 // host is an IPv4 address or an RFC 1123 DNS subdomain: lowercase, at most 253
-// characters, with no trailing dot and no wildcard. It returns the address of
-// an IPv4 host and true, or false when the host is a DNS name.
+// characters, at most 63 characters in each label, with no trailing dot and no
+// wildcard. It returns the address of an IPv4 host and true, or false when the
+// host is a DNS name.
 func parseControlPlaneEndpointHost(host string) (netip.Addr, bool, error) {
 	if host == "" {
 		return netip.Addr{}, false, errors.New("the host is empty")
@@ -346,6 +347,13 @@ func parseControlPlaneEndpointHost(host string) (netip.Addr, bool, error) {
 	}
 	if problems := validation.IsDNS1123Subdomain(host); len(problems) > 0 {
 		return netip.Addr{}, false, fmt.Errorf("must be an IPv4 address or a DNS name: %s", strings.Join(problems, "; "))
+	}
+	// IsDNS1123Subdomain checks the whole length and the form of the name, and
+	// not the length of each label.
+	for label := range strings.SplitSeq(host, ".") {
+		if len(label) > validation.DNS1123LabelMaxLength {
+			return netip.Addr{}, false, fmt.Errorf("must be an IPv4 address or a DNS name: a label of a DNS name has at most %d characters", validation.DNS1123LabelMaxLength)
+		}
 	}
 	return netip.Addr{}, false, nil
 }
