@@ -194,11 +194,22 @@ func validateEndpointGateConfig(gate server.ControlPlaneEndpointGate) error {
 	case !filepath.IsAbs(gate.File):
 		// The health check has to mean the same file whatever directory the agent starts in.
 		return fmt.Errorf("--control-plane-endpoint-gate-file must be an absolute path, got %q", gate.File)
+	case isDirectory(gate.File):
+		// The agent renames the gate file into place, and a rename cannot replace a directory.
+		return fmt.Errorf("--control-plane-endpoint-gate-file must not be a directory, got %q", gate.File)
 	case gate.BackendInterface == "":
 		// The agent could close the gate, but not the connections, and it could not verify the quiet window.
 		return errors.New("--control-plane-endpoint-gate-file requires --control-plane-endpoint-backend-interface")
 	}
 	return nil
+}
+
+// isDirectory reports whether path exists and is a directory. A path that does
+// not exist is not one: no gate file is the open gate, which is what the agent
+// finds at a normal start.
+func isDirectory(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 func Bootstrap(kubeVersion string) error {

@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -430,6 +431,9 @@ func TestControlPlaneEndpointGateFlags(t *testing.T) {
 	gate := func(file, backendInterface string, settle time.Duration) server.ControlPlaneEndpointGate {
 		return server.ControlPlaneEndpointGate{File: file, BackendInterface: backendInterface, Settle: settle}
 	}
+	// A folder that exists, as the folder of the gate file does on a node.
+	existingDir := t.TempDir()
+	absentFile := filepath.Join(existingDir, "control-plane-endpoint.gate")
 
 	tests := []struct {
 		name    string
@@ -451,6 +455,17 @@ func TestControlPlaneEndpointGateFlags(t *testing.T) {
 			wantErr: `--control-plane-endpoint-gate-file must be an absolute path, got "gate"`,
 		},
 		{name: "a settle time must not be negative", args: []string{file, iface, settle + "-1s"}, wantErr: "--control-plane-endpoint-gate-settle must not be negative"},
+		{
+			name:    "a gate file must not be an existing directory",
+			args:    []string{"--control-plane-endpoint-gate-file=" + existingDir, iface},
+			wantErr: `--control-plane-endpoint-gate-file must not be a directory, got "` + existingDir + `"`,
+		},
+		// No file is the open gate, so the file is absent on each normal start.
+		{
+			name: "a gate file that does not exist yet in an existing directory is accepted",
+			args: []string{"--control-plane-endpoint-gate-file=" + absentFile, iface},
+			want: gate(absentFile, "eth0", 10*time.Second),
+		},
 	}
 
 	for _, tc := range tests {
