@@ -249,6 +249,9 @@ type NodeAgentServer struct {
 	// ControlPlaneEndpointGate takes this node out of a control-plane load
 	// balancer the node does not run. The zero value means no gate.
 	ControlPlaneEndpointGate ControlPlaneEndpointGate
+	// controlPlaneEndpointGateAtomicWrite overrides the write of the gate file
+	// in tests. Nil means atomicWriteFile.
+	controlPlaneEndpointGateAtomicWrite func(string, []byte, os.FileMode) error
 }
 
 // Real implementations

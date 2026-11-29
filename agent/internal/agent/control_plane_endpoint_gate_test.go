@@ -157,7 +157,6 @@ func endpointGateTestServer(t *testing.T, kubeVip, gate bool, setup ...gateSetup
 		listings:             map[string]int{},
 	}
 	s.Runner = node
-	s.FileWriter = &nvkeutils.OSFileWriter{}
 	for _, apply := range setup {
 		apply(t, s, node)
 	}
@@ -197,16 +196,10 @@ func parkedIn(parkDir string, manifestNames ...string) gateSetup {
 	}
 }
 
-// gateWriteFails makes each write fail the way a full disk does: the file is
-// there and empty. A gate file in that state is closed and names no owner.
+// gateWriteFails makes each write of the gate file fail the way a full disk
+// does: nothing reaches the gate path, so the gate stays as it was.
 func gateWriteFails(_ *testing.T, s *NodeAgentServer, _ *endpointGateNode) {
-	s.FileWriter = fullDiskWriter{}
-}
-
-type fullDiskWriter struct{}
-
-func (fullDiskWriter) WriteFile(filename string, _ []byte, perm os.FileMode) error {
-	return errors.Join(os.WriteFile(filename, nil, perm), errors.New("disk full"))
+	s.controlPlaneEndpointGateAtomicWrite = func(string, []byte, os.FileMode) error { return errors.New("disk full") }
 }
 
 // gateCase is a node, and what a flow must leave of it.
@@ -787,10 +780,49 @@ func TestCloseControlPlaneEndpointGateOwnership(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantClosed, closed)
 			assert.Equal(t, tc.wantGate, node.gateState())
-			assert.NoFileExists(t, node.gatePath+".tmp", "the staged file must not stay behind")
+			if entries, err := os.ReadDir(filepath.Dir(node.gatePath)); err == nil {
+				for _, entry := range entries {
+					assert.Equal(t, filepath.Base(node.gatePath), entry.Name(), "the staged file must not stay behind")
+				}
+			}
 			if tc.wantClosed {
 				assertPathMode(t, node.gatePath, 0o644)
 			}
+		})
+	}
+}
+
+// The agent writes the gate file as root. A name in the folder of the gate that
+// another user could have put there must not decide where that write lands.
+func TestCloseControlPlaneEndpointGateDoesNotWriteThroughALink(t *testing.T) {
+	tests := []struct {
+		name string
+		link string // where the link is, as a suffix of the gate path
+	}{
+		{name: "a link at the name the gate file was once staged under", link: ".tmp"},
+		{name: "a link at the gate path"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, node := endpointGateTestServer(t, false, true)
+			target := filepath.Join(t.TempDir(), "file-of-root")
+			require.NoError(t, os.WriteFile(target, []byte("untouched\n"), 0o600))
+			require.NoError(t, os.MkdirAll(filepath.Dir(node.gatePath), 0o755))
+			require.NoError(t, os.Symlink(target, node.gatePath+tc.link))
+
+			closed, err := s.closeControlPlaneEndpointGate(callerGate)
+
+			require.NoError(t, err)
+			assert.True(t, closed)
+			content, err := os.ReadFile(target)
+			require.NoError(t, err)
+			assert.Equal(t, "untouched\n", string(content), "the write must not go through the link")
+			info, err := os.Lstat(node.gatePath)
+			require.NoError(t, err)
+			assert.True(t, info.Mode().IsRegular(), "the gate file must be a file of the agent, not the link: %s", info.Mode())
+			assert.Equal(t, callerGate, node.gateState())
+			assertPathMode(t, node.gatePath, 0o644)
 		})
 	}
 }

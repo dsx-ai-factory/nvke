@@ -124,6 +124,11 @@ func (s *NodeAgentServer) withdrawThroughControlPlaneEndpointGate(
 // The file is staged and renamed into place. The health check only asks whether
 // the file exists, so a write that failed halfway would leave a closed gate
 // with no owner, which nothing but a caller would open.
+//
+// atomicWriteFile stages it in a file that it creates itself, under a name that
+// nobody knows before. The agent writes as root, and a write to a fixed name
+// would follow a link that another user of the folder left at that name. The
+// rename replaces a link at the gate path and does not follow it.
 func (s *NodeAgentServer) closeControlPlaneEndpointGate(parkDir string) (bool, error) {
 	path := s.rootedPath(s.ControlPlaneEndpointGate.File)
 	if agentOpensControlPlaneEndpointGate(parkDir) {
@@ -141,12 +146,12 @@ func (s *NodeAgentServer) closeControlPlaneEndpointGate(parkDir string) (bool, e
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return false, err
 	}
-	staged := path + ".tmp"
-	if err := s.FileWriter.WriteFile(staged, []byte(parkDir+"\n"), 0o644); err != nil {
-		return false, fmt.Errorf("write %s: %w", staged, err)
+	write := s.controlPlaneEndpointGateAtomicWrite
+	if write == nil {
+		write = atomicWriteFile
 	}
-	if err := os.Rename(staged, path); err != nil {
-		return false, err
+	if err := write(path, []byte(parkDir+"\n"), 0o644); err != nil {
+		return false, fmt.Errorf("write %s: %w", path, err)
 	}
 	slog.Info("closed the control plane endpoint gate", "gateFile", path, "owner", parkDir)
 	return true, nil

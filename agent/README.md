@@ -112,6 +112,9 @@ The agent cannot see the load balancer, so the deployment has to provide:
   them `ss -K` closes nothing and reports no error. The withdrawal then fails
   at the check for new connections, which also sees a connection that stayed.
 - A settle time longer than the health check needs to take the node out.
+- A folder for the gate file that only root can write to. A user who can write
+  to that folder can close and open the gate without the agent. The agent does
+  not check the folder.
 
 The content of the gate file says who opens the gate:
 
