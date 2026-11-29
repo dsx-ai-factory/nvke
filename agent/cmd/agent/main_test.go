@@ -460,6 +460,22 @@ func TestControlPlaneEndpointGateFlags(t *testing.T) {
 			args:    []string{"--control-plane-endpoint-gate-file=" + existingDir, iface},
 			wantErr: `--control-plane-endpoint-gate-file must not be a directory, got "` + existingDir + `"`,
 		},
+		// A path of this form names a directory also when nothing exists there.
+		{
+			name:    "a gate file must not end with a separator",
+			args:    []string{"--control-plane-endpoint-gate-file=" + absentFile + "/", iface},
+			wantErr: `--control-plane-endpoint-gate-file must not be a directory, got "` + absentFile + `/"`,
+		},
+		{
+			name:    "a gate file must not end with a dot element",
+			args:    []string{"--control-plane-endpoint-gate-file=" + absentFile + "/.", iface},
+			wantErr: `--control-plane-endpoint-gate-file must not be a directory, got "` + absentFile + `/."`,
+		},
+		{
+			name:    "a gate file must not end with a parent element",
+			args:    []string{"--control-plane-endpoint-gate-file=" + absentFile + "/..", iface},
+			wantErr: `--control-plane-endpoint-gate-file must not be a directory, got "` + absentFile + `/.."`,
+		},
 		// No file is the open gate, so the file is absent on each normal start.
 		{
 			name: "a gate file that does not exist yet in an existing directory is accepted",

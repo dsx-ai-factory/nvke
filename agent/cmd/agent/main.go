@@ -194,7 +194,7 @@ func validateEndpointGateConfig(gate server.ControlPlaneEndpointGate) error {
 	case !filepath.IsAbs(gate.File):
 		// The health check has to mean the same file whatever directory the agent starts in.
 		return fmt.Errorf("--control-plane-endpoint-gate-file must be an absolute path, got %q", gate.File)
-	case isDirectory(gate.File):
+	case namesDirectory(gate.File) || isDirectory(gate.File):
 		// The agent renames the gate file into place, and a rename cannot replace a directory.
 		return fmt.Errorf("--control-plane-endpoint-gate-file must not be a directory, got %q", gate.File)
 	case gate.BackendInterface == "":
@@ -202,6 +202,18 @@ func validateEndpointGateConfig(gate server.ControlPlaneEndpointGate) error {
 		return errors.New("--control-plane-endpoint-gate-file requires --control-plane-endpoint-backend-interface")
 	}
 	return nil
+}
+
+// namesDirectory reports whether path can only name a directory: it ends with a
+// separator, or its last element is "." or "..". Nothing has to exist there. The
+// first close of the gate would make a directory at such a path, because the
+// agent creates the folder of the gate file before it renames the file into place.
+func namesDirectory(path string) bool {
+	if strings.HasSuffix(path, string(filepath.Separator)) {
+		return true
+	}
+	last := filepath.Base(path)
+	return last == "." || last == ".."
 }
 
 // isDirectory reports whether path exists and is a directory. A path that does
