@@ -20,8 +20,13 @@ import (
 )
 
 func TestClusterService_UpdateCluster_UpgradeWithoutVIP(t *testing.T) {
-	for _, allow := range []bool{false, true} {
-		t.Run(fmt.Sprintf("override=%t", allow), func(t *testing.T) {
+	for _, tc := range []struct {
+		override     bool
+		endpointType db.ControlPlaneEndpointType
+	}{{}, {override: true}, {endpointType: db.ControlPlaneEndpointTypeExternal}} {
+		// The upgrade is accepted with the override or with an external controlPlaneEndpoint.
+		allow := tc.override || tc.endpointType != ""
+		t.Run(fmt.Sprintf("override=%t endpointType=%s", tc.override, tc.endpointType), func(t *testing.T) {
 			clusterID := uuid.New()
 			oldConfigID := uuid.New()
 			newConfigID := uuid.New()
@@ -44,6 +49,7 @@ func TestClusterService_UpdateCluster_UpgradeWithoutVIP(t *testing.T) {
 					MaxSurge:               1,
 					ControlPlaneConfigSpec: currentSpec,
 				},
+				ControlPlaneEndpointType: tc.endpointType,
 			}
 
 			mockDB := &mockDB{MockTx: &mockTx{}}
@@ -88,7 +94,7 @@ func TestClusterService_UpdateCluster_UpgradeWithoutVIP(t *testing.T) {
 				},
 			}, nil).Maybe()
 
-			svc := server.NewServerImpl(config.Config{AllowControlPlaneWithoutVIP: allow}, discardLogger(), mockDB, nil, nil)
+			svc := server.NewServerImpl(config.Config{AllowControlPlaneWithoutVIP: tc.override}, discardLogger(), mockDB, nil, nil)
 			resp, err := svc.UpdateCluster(context.Background(), api.UpdateClusterRequestObject{
 				ClusterID: clusterID,
 				Body: &api.UpdateClusterRequest{

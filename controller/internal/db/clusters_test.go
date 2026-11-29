@@ -766,6 +766,25 @@ func TestClusterHasStableControlPlaneEndpoint(t *testing.T) {
 			cluster: db.Cluster{ControlPlaneVIP: "  "},
 			want:    false,
 		},
+		{
+			name: "an external endpoint, which NVKE does not manage, is set",
+			cluster: db.Cluster{
+				ControlPlaneEndpointType: db.ControlPlaneEndpointTypeExternal,
+				ControlPlaneEndpointHost: "lb.example.com",
+				ControlPlaneEndpointPort: 6443,
+			},
+			want: true,
+		},
+		{
+			name:    "a host and a port with no endpoint type count as unset",
+			cluster: db.Cluster{ControlPlaneEndpointHost: "lb.example.com", ControlPlaneEndpointPort: 6443},
+			want:    false,
+		},
+		{
+			name:    "an endpoint type that this controller does not know counts as unset",
+			cluster: db.Cluster{ControlPlaneEndpointType: "Unknown", ControlPlaneEndpointHost: "lb.example.com", ControlPlaneEndpointPort: 6443},
+			want:    false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -828,6 +847,7 @@ func TestClusterControlPlaneEndpointIsStored(t *testing.T) {
 			stored, err := q.GetCluster(ctx, created.ID)
 			require.NoError(t, err)
 			requireStored(stored)
+			assert.Equal(t, tt.endpointType != "", stored.HasStableControlPlaneEndpoint())
 
 			stored.KubernetesVersion = "1.30"
 			_, err = q.UpdateCluster(ctx, &stored)
