@@ -99,10 +99,10 @@ func TestUnit_DecodeCloudConfigContent(t *testing.T) {
 	}
 }
 
-// docker start returns before systemd in the node can take commands. The
-// runner must not start earlier, and a node whose systemd never comes up must
-// fail the create. The fake Docker command records each call it gets and finds
-// the control socket from a chosen check on.
+// The runner must not start before systemd in the node is ready, and a node
+// whose systemd never comes up must fail the create. The fake Docker command
+// records each call it gets and finds the control socket from a chosen check
+// on.
 func TestUnit_ApplyCloudConfig_WaitsForSystemd(t *testing.T) {
 	type parameters struct {
 		readyAtCheck int           // first check that finds the control socket; 0 is never
@@ -173,10 +173,9 @@ esac
 `, calls, systemdControlSocketPath, params.checkExit, params.checkExit, params.checkWarns, params.readyAtCheck, params.readyAtCheck)
 			require.NoError(t, os.WriteFile(docker, []byte(fakeDocker), 0o755))
 			service := &Service{
-				cfg:                  Config{DockerBinary: docker},
-				logger:               slog.New(slog.NewTextHandler(io.Discard, nil)),
-				systemdReadyTimeout:  params.timeout,
-				systemdReadyInterval: 10 * time.Millisecond,
+				cfg:                 Config{DockerBinary: docker},
+				logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+				systemdReadyTimeout: params.timeout,
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

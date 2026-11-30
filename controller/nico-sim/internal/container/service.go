@@ -112,10 +112,9 @@ func (c Config) validate() error {
 type Service struct {
 	cfg    Config
 	logger *slog.Logger
-	// How long, and how often, a create checks for systemd before it starts the
-	// simulated cloud-init commands. Tests shorten both.
-	systemdReadyTimeout  time.Duration
-	systemdReadyInterval time.Duration
+	// How long a create waits for systemd before it starts the simulated
+	// cloud-init commands. Tests shorten it.
+	systemdReadyTimeout time.Duration
 }
 
 func New(cfg Config, logger *slog.Logger) (*Service, error) {
@@ -124,10 +123,9 @@ func New(cfg Config, logger *slog.Logger) (*Service, error) {
 		return nil, err
 	}
 	return &Service{
-		cfg:                  cfg,
-		logger:               logger.With("component", "nico-containers"),
-		systemdReadyTimeout:  defaultSystemdReadyTimeout,
-		systemdReadyInterval: defaultSystemdReadyInterval,
+		cfg:                 cfg,
+		logger:              logger.With("component", "nico-containers"),
+		systemdReadyTimeout: defaultSystemdReadyTimeout,
 	}, nil
 }
 

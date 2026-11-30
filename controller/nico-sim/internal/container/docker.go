@@ -24,6 +24,7 @@ const (
 	mockCloudInitStatusPath = "/var/lib/nico-containers/cloud-init/status"
 	mockCloudInitScriptPath = "/var/lib/nico-containers/cloud-init/runcmd.sh"
 	statusUpdateTimeout     = 5 * time.Second
+	systemdReadyInterval    = 100 * time.Millisecond
 
 	// systemctl run as root reaches systemd through this socket. systemd makes
 	// it while it starts, some time after docker start has returned.
@@ -32,8 +33,7 @@ const (
 	// A healthy node opens the socket within about a second of docker start.
 	// The limit only ends the wait for a node whose systemd never comes up, and
 	// it stays far inside the time the API handler allows a create.
-	defaultSystemdReadyTimeout  = 60 * time.Second
-	defaultSystemdReadyInterval = 100 * time.Millisecond
+	defaultSystemdReadyTimeout = 60 * time.Second
 )
 
 type cloudConfig struct {
@@ -200,10 +200,6 @@ func (s *Service) applyCloudConfig(ctx context.Context, containerID, userData st
 	if err := s.copyFileToContainer(ctx, containerID, mockCloudInitScriptPath, cloudConfigScript(cfg.RunCmd)); err != nil {
 		return fmt.Errorf("write cloud-init runner: %w", err)
 	}
-	// On a real node cloud-init runs runcmd from a systemd unit, so a command
-	// never finds systemd unreachable. Here docker start returns before systemd
-	// is up, and a systemctl call that loses that race leaves the status at
-	// error for the life of the container.
 	if err := s.waitForSystemd(ctx, containerID); err != nil {
 		return err
 	}
@@ -215,10 +211,9 @@ func (s *Service) applyCloudConfig(ctx context.Context, containerID, userData st
 	return nil
 }
 
-// waitForSystemd blocks until systemd in the container has opened its control
-// socket, which is what a systemctl call in runcmd needs. It gives up after
-// s.systemdReadyTimeout, and the caller then fails the create instead of
-// running commands that cannot reach systemd.
+// waitForSystemd waits for systemd to open its control socket. docker start
+// returns before systemd is up, and on a real node runcmd runs from a systemd
+// unit.
 func (s *Service) waitForSystemd(ctx context.Context, containerID string) error {
 	waitCtx, cancel := context.WithTimeout(ctx, s.systemdReadyTimeout)
 	defer cancel()
@@ -245,7 +240,7 @@ func (s *Service) waitForSystemd(ctx context.Context, containerID string) error 
 			}
 			return fmt.Errorf("systemd in container %s did not open its control socket %s within %s",
 				containerID, systemdControlSocketPath, s.systemdReadyTimeout)
-		case <-time.After(s.systemdReadyInterval):
+		case <-time.After(systemdReadyInterval):
 		}
 	}
 }

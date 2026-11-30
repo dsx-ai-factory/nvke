@@ -83,10 +83,9 @@ esac
 `, inspect, systemdControlSocketPath, release)
 	require.NoError(t, os.WriteFile(docker, []byte(fakeDocker), 0o755))
 	service := &Service{
-		cfg:                  Config{DockerBinary: docker, NodeNetwork: "kind", SiteID: "site", VPCID: "vpc", TenantID: "tenant"},
-		logger:               slog.New(slog.NewTextHandler(io.Discard, nil)),
-		systemdReadyTimeout:  defaultSystemdReadyTimeout,
-		systemdReadyInterval: defaultSystemdReadyInterval,
+		cfg:                 Config{DockerBinary: docker, NodeNetwork: "kind", SiteID: "site", VPCID: "vpc", TenantID: "tenant"},
+		logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+		systemdReadyTimeout: defaultSystemdReadyTimeout,
 	}
 	req := &nicosdk.InstanceCreateRequest{}
 	req.SetUserData("#cloud-config\nruncmd:\n  - block-until-release\n")
