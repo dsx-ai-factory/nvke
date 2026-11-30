@@ -408,7 +408,7 @@ jobs:
           version: ${{ steps.versions.outputs.oras_version }}
 
       - name: Set up syft
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: ${{ steps.versions.outputs.syft_version }}
 
@@ -630,7 +630,7 @@ jobs:
         id: cache_aws
         if: vars.NVKE_GHA_CACHE_READ_ROLE_ARN != ''
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ vars.NVKE_GHA_CACHE_READ_ROLE_ARN }}
           aws-region: ${{ env.BUILD_CACHE_REGION }}
@@ -1140,7 +1140,7 @@ jobs:
           echo "verified ${#disks[@]} disk(s) against ${sums}"
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ steps.meta.outputs.role_arn }}
           aws-region: ${{ steps.meta.outputs.region }}
