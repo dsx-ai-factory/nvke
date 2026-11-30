@@ -212,8 +212,9 @@ the runtime and datastore clusters.
 `state.namespace` selects the namespace for state-side election permissions and
 defaults to the Helm release namespace. `manager.stateNamespace` selects the
 manager's election namespace, defaulting to `state.namespace` or the release
-namespace. They must agree in a combined installation. Tenant requests and
-templates remain in tenant namespaces; release catalog resources are cluster-scoped.
+namespace. They must agree in a combined installation. NVKECluster resources
+remain in tenant namespaces. Infrastructure templates use the configured shared
+namespace; release catalog resources are cluster-scoped.
 Any overridden namespace must exist. Rendering validates references and namespace
 agreement; external objects and caller permissions require installation checks.
 
