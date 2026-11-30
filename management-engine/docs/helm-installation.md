@@ -119,9 +119,10 @@ discovery, rather than proving every RBAC operation succeeds. Additional `args`
 cannot override namespace, listen address or datastore connection settings.
 
 With local state enabled, the chart automatically binds the tenant ServiceAccount
-to its namespace-scoped cluster permissions and read-only catalog role. It binds
-the separate operator ServiceAccount to the operator catalog role. Existing
-subjects in `state.rbac.tenantAPIBindings` and `operatorAPISubjects` are preserved.
+to cluster permissions across tenant namespaces and its read-only catalog role.
+It binds the separate operator ServiceAccount to the operator catalog role.
+Existing subjects in `state.rbac.tenantAPISubjects` and `operatorAPISubjects` are
+preserved.
 With `state.enabled=false`, configure those bindings in the state release instead.
 `state`-only installations can bind existing API identities without installing API
 workloads. Tenant and operator APIs must use distinct ServiceAccounts.
@@ -191,6 +192,34 @@ Other operators provide their own Gateway or proxy and the equivalent inputs.
 The current DSX values example configures the co-located manager/state deployment;
 the tenant entry point is delivered by the follow-up API exposure work.
 
+## Component permissions
+
+Each component uses its own identity for datastore access. Identities are shared
+across tenants; no per-tenant ServiceAccounts or dynamically created bindings
+are needed.
+
+| Component | Datastore permissions |
+| --- | --- |
+| Tenant API | Get/create Namespaces; create/get/list/patch/delete NVKEClusters across namespaces; retain the existing public catalog reads. No status or catalog writes, Secret access or RBAC changes. |
+| Operator API | Create/get/list/patch/delete the five cluster-scoped catalog kinds. No NVKECluster, Namespace or Secret access. |
+| Manager | Watch/read NVKEClusters and catalog kinds; patch cluster finalizers and update/patch status. Get only the configured shared template ConfigMap; use Leases and Events in its election namespace. No catalog writes, Namespace creation or Secret access. |
+
+Kubernetes RBAC grants component permissions; it does not isolate HTTP callers
+or enforce namespace labels. The [auth design](https://docs.google.com/document/d/1e6HSaCmmSkwa4mj45w5ofqj-VT0QN8OcVSY51MxAOtg/edit)
+combines API authorization ([CLI-169](https://linear.app/nvidia/issue/CLI-169))
+with admission guards ([CLI-170](https://linear.app/nvidia/issue/CLI-170)). Install
+those guards before deploying the expanded tenant API binding. Namespace creation
+logic is tracked in [CLI-172](https://linear.app/nvidia/issue/CLI-172); this chart
+packages its permissions.
+
+For upgrades, replace non-empty `state.rbac.tenantAPIBindings` with
+`state.rbac.tenantAPISubjects`, listing each service identity once. The chart
+rejects the old configuration rather than silently expanding its permissions
+from one namespace to all namespaces. Retire separately managed tenant RoleBindings
+after upgrading the state release. This changes datastore permissions; the tenant
+server's temporary `--namespace` option still selects its request namespace
+until caller-derived routing is deployed.
+
 ## Separate installations
 
 Render state on its destination cluster:
@@ -206,12 +235,11 @@ use a ServiceAccount name and namespace. An authenticated external SPIFFE
 identity can use a Kubernetes `User` subject, according to the datastore's
 authentication mapping. A SPIFFE URI in a binding does not itself establish trust.
 Bindings grant the generated manager permissions and namespace-scoped leader
-election permissions. `state.rbac.tenantAPIBindings` accepts a namespace and
-subjects per tenant; `state.rbac.operatorAPISubjects` binds existing operator API
-identities. These bindings reuse the canonical API roles; enabled local API
-workloads add their own subjects. With APIs disabled, empty lists grant no API
-permissions. Use one tenant
-binding entry per namespace and list all its identities together.
+election permissions. `state.rbac.tenantAPISubjects` and
+`state.rbac.operatorAPISubjects` bind the existing API identities to their
+cluster-wide roles. These bindings reuse the canonical API roles; enabled local
+API workloads add their own subjects. With APIs disabled, empty lists grant no
+API permissions.
 
 For a controller in the same cluster, disable state, set
 `manager.stateNamespace`, and bind its ServiceAccount in the state release.

@@ -434,16 +434,6 @@ func TestChartValidation(t *testing.T) {
               "namespace": "runtime"
             }
           ]
-        },
-        {
-          "namespace": "tenant-a",
-          "subjects": [
-            {
-              "kind": "ServiceAccount",
-              "name": "second",
-              "namespace": "runtime"
-            }
-          ]
         }
       ]
     }
@@ -790,7 +780,8 @@ func TestChartAPIBindings(t *testing.T) {
 		}
 		resources, _, _ := unstructured.NestedStringSlice(rules[0].(map[string]any), "resources")
 		if strings.HasSuffix(role.GetName(), "tenant-api") {
-			tenantRole = role.GetKind() == "ClusterRole" && role.GetNamespace() == "" && len(resources) == 1 && resources[0] == "nvkeclusters"
+			tenantRole = role.GetKind() == "ClusterRole" && role.GetNamespace() == "" &&
+				len(resources) == 1 && resources[0] == "nvkeclusters"
 		} else {
 			wantResources := "clusterreleases,machineimages,controlplaneclasses,clusterreleasechannels,nodeprofiles"
 			operatorRole = role.GetKind() == "ClusterRole" && strings.Join(resources, ",") == wantResources
@@ -1087,28 +1078,11 @@ func TestChartArgumentValues(t *testing.T) {
 
 func TestChartNumericNamespaces(t *testing.T) {
 	objects, output, err := renderChart(t, `{
-  "controller": {
-    "enabled": false
-  },
-  "state": {
-    "namespace": "123",
-    "rbac": {
-      "subjects": [
-        {
-          "kind": "User",
-          "name": "manager",
-          "apiGroup": "rbac.authorization.k8s.io"
-        }
-      ],
-      "tenantAPISubjects": [
-        {
-          "kind": "User",
-          "name": "tenant-api",
-          "apiGroup": "rbac.authorization.k8s.io"
-        }
-      ]
-    }
-  }
+  "controller":{"enabled":false},
+  "state":{"namespace":"123","rbac":{
+    "subjects":[{"kind":"User","name":"manager","apiGroup":"rbac.authorization.k8s.io"}],
+    "tenantAPISubjects":[{"kind":"User","name":"tenant-api","apiGroup":"rbac.authorization.k8s.io"}]
+  }}
 }`)
 	if err != nil {
 		t.Fatalf("numeric namespaces failed to render: %v\n%s", err, output)

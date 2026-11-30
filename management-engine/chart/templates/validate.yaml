@@ -4,10 +4,8 @@
 {{- if not (or .Values.state.enabled (and .Values.controller.enabled .Values.manager.enabled) .Values.tenantAPI.enabled .Values.operatorAPI.enabled) -}}
 {{- fail "enable state.enabled or controller.enabled or an API component" -}}
 {{- end -}}
-{{- $tenantNamespaces := dict -}}
-{{- range .Values.state.rbac.tenantAPIBindings -}}
-{{- if hasKey $tenantNamespaces .namespace -}}{{- fail "use one state.rbac.tenantAPIBindings entry per namespace; combine its subjects" -}}{{- end -}}
-{{- $_ := set $tenantNamespaces .namespace true -}}
+{{- if .Values.state.rbac.tenantAPIBindings -}}
+{{- fail "state.rbac.tenantAPIBindings is replaced by state.rbac.tenantAPISubjects; review cluster-wide tenant API permissions before migrating" -}}
 {{- end -}}
 {{- if and .Values.controller.enabled .Values.manager.enabled -}}
 {{- $_ := required "manager.image.repository is required" .Values.manager.image.repository -}}

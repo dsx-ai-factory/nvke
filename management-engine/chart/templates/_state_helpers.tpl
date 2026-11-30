@@ -17,7 +17,7 @@ SPDX-License-Identifier: Apache-2.0
 {{- $rules := list -}}
 {{- range splitList "\n---\n" (.root.Files.Get (printf "files/%s.yaml" .file)) -}}
 {{- $role := fromYaml . -}}
-{{- if eq $role.kind $.kind -}}{{- $rules = $role.rules -}}{{- end -}}
+{{- if and (eq $role.kind $.kind) (or (empty $.name) (eq $role.metadata.name $.name)) -}}{{- $rules = $role.rules -}}{{- end -}}
 {{- end -}}
 {{- required (printf "missing %s rules in %s" .kind .file) $rules | toYaml -}}
 {{- end -}}

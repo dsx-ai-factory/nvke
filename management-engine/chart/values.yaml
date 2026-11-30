@@ -129,7 +129,7 @@ state:
     metricsAuth: false
     operatorAPISubjects: []
     subjects: []
-    tenantAPIBindings: []
+    tenantAPISubjects: []
 tenantAPI:
   affinity: {}
   args: []
