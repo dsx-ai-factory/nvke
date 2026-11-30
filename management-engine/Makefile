@@ -94,9 +94,9 @@ test-unit: fmt vet ## Run unit tests without a Kubernetes API server.
 
 .PHONY: test-integration
 test-integration: ENVTEST_K8S_VERSION=1.37.0
-test-integration: fmt vet setup-envtest ginkgo ## Run resource, public API and chart RBAC integration tests with isolated API servers.
+test-integration: fmt vet setup-envtest ginkgo ## Run resource and public API integration tests with an isolated envtest API server.
 	@$(COVERAGE_MKDIR)
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" $(GINKGO_FLAGS) --tags=integration_test --race --procs=$(TEST_PROCS) --cover --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,integration) ./pkg/resource ./pkg/publicapi ./hack
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" $(GINKGO_FLAGS) --tags=integration_test --race --procs=$(TEST_PROCS) --cover --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,integration) ./pkg/resource ./pkg/publicapi
 
 .PHONY: test-api
 # Separate test invocations need distinct profiles to avoid overwriting coverage.
@@ -321,10 +321,10 @@ helm-uninstall: require-host-context ## Uninstall the Helm release from the K8s 
 	$(HELM) --kube-context "$(HOST_CONTEXT)" uninstall $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
 
 .PHONY: chart-check
-chart-check: manifests kubebuilder ## Check generation, lint and test every installation mode.
+chart-check: manifests kubebuilder setup-envtest ## Check generation, rendering and Kubernetes RBAC authorization.
 	$(GO) run ./hack/chartgen -kubebuilder "$(KUBEBUILDER)" -check
 	$(HELM) lint chart -f config/samples/runtime-values.yaml
-	HELM="$(HELM)" KUBEBUILDER="$(KUBEBUILDER)" KUSTOMIZE="$(KUSTOMIZE)" $(GO) test $(GO_TEST_FLAGS) ./hack/... -run 'TestChart|TestGeneration|TestFilterManagerArgs' -count=1
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" HELM="$(HELM)" KUBEBUILDER="$(KUBEBUILDER)" KUSTOMIZE="$(KUSTOMIZE)" $(GO) test $(GO_TEST_FLAGS) -tags=integration_test ./hack/... -run 'TestChart|TestGeneration|TestFilterManagerArgs' -count=1
 
 .PHONY: chart-assets-check
 chart-assets-check: manifests kubebuilder ## Verify the complete generated chart is current.

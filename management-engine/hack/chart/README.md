@@ -25,7 +25,8 @@ State schemas and RBAC are packaged from canonical files, with one maintained
 copy of each definition.
 
 Run `make chart-check chart-assets-check` to verify generation and installation
-modes. The propagation test changes source resources, an environment variable,
+modes. `chart-check` also starts an isolated envtest API server to verify the
+rendered RBAC permissions. The propagation test changes source resources, an environment variable,
 a probe, a volume, `envFrom` and a permission, then verifies the final Helm
 rendering for the manager and both APIs. Source connection flags are replaced by
 named chart settings, so Kustomize-specific endpoints and paths do not become duplicate Helm arguments.

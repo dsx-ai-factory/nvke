@@ -27,7 +27,7 @@ make generate manifests # after API or RBAC changes
 git diff --exit-code -- apis/v1 config/crd/bases chart # check generated-file drift
 make test-controller # controller integration tests (envtest)
 make chart # regenerate the Helm chart with the pinned Kubebuilder plugin
-make chart-check # verify generation and test all Helm installation modes
+make chart-check # generation, Helm installation modes and RBAC authorization (envtest)
 make chart-assets-check # verify the complete generated chart is current
 ```
 
