@@ -151,7 +151,7 @@ func TestPrepareContainerNetwork(t *testing.T) {
 			link := `[{"ifname":"eth0","mtu":1500,"address":"02:42:ac:12:00:04"}]`
 			require.NoError(t, os.WriteFile(filepath.Join(state, "link.json"), []byte(link), 0o600))
 
-			config := filepath.Join(dir, "netplan", "50-nke-container.yaml")
+			config := filepath.Join(dir, "netplan/50-nke-container.yaml")
 			if tt.persisted != "" {
 				require.NoError(t, os.MkdirAll(filepath.Dir(config), 0o700))
 				require.NoError(t, os.WriteFile(config, []byte(tt.persisted), 0o600))

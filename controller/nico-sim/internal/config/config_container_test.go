@@ -21,6 +21,7 @@ func TestParseContainerNodeSettings(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Setenv("NICO_VMS_VM_BACKEND", "mock")
 			t.Setenv("NICO_CONTAINERS_NODE_GPUS", tt.gpus)
 			cfg, err := Parse(slog.Default())
 			require.NoError(t, err)
