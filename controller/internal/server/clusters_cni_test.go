@@ -37,6 +37,7 @@ func TestClusterService_CreateClusterCNIPlugin(t *testing.T) {
 		name              string
 		plugin            api.CreateClusterRequestCniPlugin
 		cniVersion        *string
+		network           *api.ClusterNetworkCreateConfig
 		allowLegacyCalico bool
 		wantStatus        int
 		wantMessage       string
@@ -58,6 +59,13 @@ func TestClusterService_CreateClusterCNIPlugin(t *testing.T) {
 			wantVersion: ovnVersion,
 		},
 		{
+			name:        "an omitted plugin accepts custom CIDRs",
+			network:     &api.ClusterNetworkCreateConfig{PodCIDR: "10.64.0.0/16", ServiceCIDR: "10.200.0.0/16"},
+			wantStatus:  http.StatusCreated,
+			wantPlugin:  db.CNIOvnKubernetes,
+			wantVersion: db.DefaultOvnKubernetesCNIVersion,
+		},
+		{
 			name:              "calico is stored with its default version when legacy creation is enabled",
 			plugin:            api.CreateClusterRequestCniPluginCalico,
 			allowLegacyCalico: true,
@@ -70,6 +78,14 @@ func TestClusterService_CreateClusterCNIPlugin(t *testing.T) {
 			plugin:      api.CreateClusterRequestCniPluginCalico,
 			wantStatus:  http.StatusBadRequest,
 			wantMessage: "calico cluster creation is disabled",
+		},
+		{
+			name:              "calico is refused custom CIDRs",
+			plugin:            api.CreateClusterRequestCniPluginCalico,
+			network:           &api.ClusterNetworkCreateConfig{PodCIDR: "10.64.0.0/16"},
+			allowLegacyCalico: true,
+			wantStatus:        http.StatusBadRequest,
+			wantMessage:       "custom pod or service CIDRs require CNI plugin",
 		},
 	}
 
@@ -92,6 +108,7 @@ func TestClusterService_CreateClusterCNIPlugin(t *testing.T) {
 			request := baseNicoClusterCreateRequest()
 			request.CniPlugin = tt.plugin
 			request.CniVersion = tt.cniVersion
+			request.Network = tt.network
 			resp, err := service.CreateCluster(context.Background(), api.CreateClusterRequestObject{Body: request})
 			require.NoError(t, err)
 
