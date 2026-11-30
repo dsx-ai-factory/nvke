@@ -168,11 +168,9 @@ var baseResources = map[string]string{
 		"kind": "NVKECluster",
 		"metadata": {"name": "demo", "namespace": "org-demo"},
 		"spec": {
-			"apiServerAccess": {"publicAccessEnabled": false},
 			"clusterNetwork": {
 				"pods": {"cidrBlocks": ["192.168.0.0/16"]},
-				"services": {"cidrBlocks": ["10.96.0.0/12"]},
-				"serviceDomain": "cluster.local"
+				"services": {"cidrBlocks": ["10.96.0.0/12"]}
 			},
 			"release": {"channel": {"name": "stable"}},
 			"controlPlaneClass": "standard"
@@ -197,7 +195,10 @@ var baseResources = map[string]string{
 		"spec": {
 			"kubernetes": {"version": "1.36.3"},
 			"machineImageRef": {"name": "nvke-nico-vms-24.04-amd64-fde"},
-			"machineInit": {"userDataTemplate": "#cloud-config\nhostname: {{ .Hostname }}\n"}
+			"machineInit": {"bootstrap": {
+				"bootstrapFiles": [{"path": "/etc/nvke/release", "content": "control-plane"}],
+				"preBootstrapCommands": ["echo control-plane"]
+			}}
 		}
 	}`,
 	"nodeprofiles": `{
@@ -208,7 +209,10 @@ var baseResources = map[string]string{
 			"profile": "ubuntu",
 			"tag": "24.04",
 			"machineImageRef": {"name": "nvke-nico-vms-24.04-amd64-fde"},
-			"machineInit": {"userDataTemplate": "#cloud-config\nhostname: {{ .Hostname }}\n"}
+			"machineInit": {"bootstrap": {
+				"bootstrapFiles": [{"path": "/etc/nvke/release", "content": "worker"}],
+				"preBootstrapCommands": ["echo worker"]
+			}}
 		}
 	}`,
 	"controlplaneclasses": `{
@@ -257,8 +261,21 @@ func ipxe(script string) map[string]any {
 	return map[string]any{"ipxeScript": script}
 }
 
-func userData(template string) map[string]any {
-	return map[string]any{"userDataTemplate": template}
+// bootstrap builds spec.machineInit with a bootstrap group. A nil files or
+// commands argument leaves that list absent rather than null.
+func bootstrap(files []any, commands ...any) map[string]any {
+	group := map[string]any{}
+	if files != nil {
+		group["bootstrapFiles"] = files
+	}
+	if commands != nil {
+		group["preBootstrapCommands"] = commands
+	}
+	return map[string]any{"bootstrap": group}
+}
+
+func bootstrapFile(fields map[string]any) []any {
+	return []any{fields}
 }
 
 // mutate copies the base resource and applies change to its spec.
@@ -311,10 +328,23 @@ func deleteField(obj map[string]any, path []string) {
 	delete(parent, key)
 }
 
+// TestGeneratedResourceSchemas validates generated schemas and excludes deferred cluster fields.
 func TestGeneratedResourceSchemas(t *testing.T) {
 	for _, resource := range []string{"nvkeclusters", "machineimages", "clusterreleases", "nodeprofiles", "controlplaneclasses"} {
 		t.Run(resource, func(t *testing.T) {
-			loadResourceSchema(t, resource).admit(t, baseResource(t, resource), nil)
+			schema := loadResourceSchema(t, resource)
+			schema.admit(t, baseResource(t, resource), nil)
+			if resource == "nvkeclusters" {
+				spec := schema.structural.Properties["spec"]
+				for _, name := range []string{"apiServerAccess", "acceleratedRuntime"} {
+					if _, exists := spec.Properties[name]; exists {
+						t.Errorf("deferred field spec.%s is still published", name)
+					}
+				}
+				if _, exists := spec.Properties["clusterNetwork"].Properties["serviceDomain"]; exists {
+					t.Error("deferred field spec.clusterNetwork.serviceDomain is still published")
+				}
+			}
 		})
 	}
 }
@@ -429,60 +459,66 @@ func TestControlPlaneClassSpecMutable(t *testing.T) {
 	schema.admit(t, updated, previous)
 }
 
+// TestNVKEClusterSchemaAdmission verifies cluster fields and node-pool rollout validation.
 func TestNVKEClusterSchemaAdmission(t *testing.T) {
 	channelVersion := []string{"spec", "release", "channel", "version"}
+	schema := loadResourceSchema(t, "nvkeclusters")
 
-	loadResourceSchema(t, "nvkeclusters").runCreate(t, "nvkeclusters", []fieldCase{
+	schema.runCreate(t, "nvkeclusters", []fieldCase{
 		{name: "channel with preferred version", path: channelVersion, value: "1.35"},
 		{name: "missing channel", path: []string{"spec", "release", "channel"}, remove: true, invalid: true},
 		{name: "empty channel name", path: []string{"spec", "release", "channel", "name"}, value: "", invalid: true},
 		{name: "empty channel version", path: channelVersion, value: "", invalid: true},
 		{name: "invalid network CIDR", path: []string{"spec", "clusterNetwork", "pods", "cidrBlocks"}, value: []any{"invalid"}, invalid: true},
 	})
-}
 
-func TestNVKEClusterAcceleratedRuntimeAdmission(t *testing.T) {
-	path := []string{"spec", "acceleratedRuntime"}
-	loadResourceSchema(t, "nvkeclusters").runCreate(t, "nvkeclusters", []fieldCase{
-		{name: "omitted runtime", path: path, remove: true},
-		{name: "runtime with version", path: path, value: map[string]any{"name": "gb200-ubuntu", "version": "1.2.3"}},
-		{name: "explicit opt out", path: path, value: map[string]any{"name": "none"}},
-		{name: "missing name", path: path, value: map[string]any{"version": "1.2.3"}, invalid: true},
-		{name: "missing version", path: path, value: map[string]any{"name": "gb200-ubuntu"}, invalid: true},
-		{name: "empty version", path: path, value: map[string]any{"name": "gb200-ubuntu", "version": ""}, invalid: true},
-		{name: "oversized version", path: path, value: map[string]any{"name": "gb200-ubuntu", "version": strings.Repeat("a", 129)}, invalid: true},
-		{name: "opt out with version", path: path, value: map[string]any{"name": "none", "version": "1.2.3"}, invalid: true},
-	})
-}
-
-func TestAcceleratedRuntimeTags(t *testing.T) {
-	schema := loadResourceSchema(t, "nvkeclusters")
-	for _, tt := range []struct {
-		tag     string
-		invalid bool
+	for _, tc := range []struct {
+		name     string
+		nodes    []string
+		strategy string
+		invalid  bool
 	}{
-		{tag: "1.2.3"},
-		{tag: "v1.2.3-rc.1"},
-		{tag: "GB200_ubuntu-24.04"},
-		{tag: "_preview"},
-		{tag: "latest"},
-		{tag: "x.y.z"},
-		{tag: strings.Repeat("a", 128)},
-		{tag: strings.Repeat("a", 129), invalid: true},
-		{tag: "", invalid: true},
-		{tag: " ", invalid: true},
-		{tag: "not a tag", invalid: true},
-		{tag: "1.2.3+build", invalid: true},
-		{tag: "-preview", invalid: true},
-		{tag: ".preview", invalid: true},
-		{tag: "repo:tag", invalid: true},
-		{tag: "repo/tag", invalid: true},
-		{tag: "café", invalid: true},
+		{name: "zero count", nodes: []string{"0"}},
+		{name: "zero percentage", nodes: []string{"0%"}},
+		{name: "full percentage", nodes: []string{"100%"}},
+		{name: "maximum count", nodes: []string{"2147483647"}},
+		{name: "mixed budgets", nodes: []string{"3", "10%"}},
+		{name: "negative count", nodes: []string{"-1"}, invalid: true},
+		{name: "overflow", nodes: []string{"2147483648"}, invalid: true},
+		{name: "empty count", nodes: []string{""}, invalid: true},
+		{name: "percentage above 100", nodes: []string{"101%"}, invalid: true},
+		{name: "negative percentage", nodes: []string{"-1%"}, invalid: true},
+		{name: "fractional percentage", nodes: []string{"1.5%"}, invalid: true},
+		{name: "missing percentage", nodes: []string{"%"}, invalid: true},
+		{name: "invalid count", nodes: []string{"one"}, invalid: true},
+		{name: "invalid count after zero", nodes: []string{"0", "invalid"}, invalid: true},
+		{name: "no budgets", invalid: true},
+		{name: "unknown strategy", nodes: []string{"1"}, strategy: "OnDelete", invalid: true},
 	} {
-		t.Run(tt.tag, func(t *testing.T) {
+		t.Run("rollout/"+tc.name, func(t *testing.T) {
+			budgets := make([]any, len(tc.nodes))
+			for i, nodes := range tc.nodes {
+				budgets[i] = map[string]any{"nodes": nodes}
+			}
+			strategy := tc.strategy
+			if strategy == "" {
+				strategy = "RollingUpdate"
+			}
+			pool := map[string]any{
+				"name":         "workers",
+				"instanceType": "gpu",
+				"replicas":     int64(1),
+				"vpcSubnetID":  "44444444-4444-4444-8444-444444444444",
+				"nodeProfile":  "example:1.36.1",
+				"rollout": map[string]any{"strategy": map[string]any{
+					"type":       strategy,
+					"disruption": map[string]any{"budgets": budgets},
+				}},
+			}
 			obj := baseResource(t, "nvkeclusters")
-			setField(obj, []string{"spec", "acceleratedRuntime"}, map[string]any{"name": "gb200-ubuntu", "version": tt.tag})
-			schema.check(t, tt.invalid, obj, nil)
+			setField(obj, []string{"spec", "network", "vpcID"}, "22222222-2222-4222-8222-222222222222")
+			setField(obj, []string{"spec", "nodePools"}, []any{pool})
+			schema.check(t, tc.invalid, obj, nil)
 		})
 	}
 }
@@ -656,6 +692,7 @@ func clusterWithAPIServerAddress(t *testing.T, address string) map[string]any {
 	return obj
 }
 
+// TestResourceCollectionUniqueness rejects duplicate entries in map and set collections.
 func TestResourceCollectionUniqueness(t *testing.T) {
 	schema := loadResourceSchema(t, "nvkeclusters")
 	serviceCIDRs := []string{"spec", "clusterNetwork", "services", "cidrBlocks"}
@@ -670,11 +707,6 @@ func TestResourceCollectionUniqueness(t *testing.T) {
 			name: "duplicate condition type", path: []string{"status", "conditions"},
 			items: `[{"type":"Ready","status":"True","reason":"Ready","message":"","lastTransitionTime":"2026-01-01T00:00:00Z"},
 			         {"type":"Ready","status":"False","reason":"Pending","message":"","lastTransitionTime":"2026-01-01T00:00:00Z"}]`,
-			invalid: true,
-		},
-		{
-			name: "duplicate access CIDR", path: []string{"spec", "apiServerAccess", "publicAccessCidrs"},
-			items:   `[{"cidr":"10.0.0.0/8"},{"cidr":"10.0.0.0/8","description":"duplicate"}]`,
 			invalid: true,
 		},
 		{
@@ -818,20 +850,33 @@ func TestReleaseAdmission(t *testing.T) {
 				{name: "missing image reference", change: func(s map[string]any) { delete(s, "machineImageRef") }, invalid: true},
 				{name: "image reference not a DNS name", change: func(s map[string]any) { s["machineImageRef"] = map[string]any{"name": "Not A Name"} }, invalid: true},
 				{name: "missing machine init", change: func(s map[string]any) { delete(s, "machineInit") }, invalid: true},
-				{name: "empty user data", change: func(s map[string]any) { s["machineInit"] = userData("") }, invalid: true},
-				{name: "blank user data", change: func(s map[string]any) { s["machineInit"] = userData("  \n ") }, invalid: true},
-				{name: "user data without a cloud-init header", change: func(s map[string]any) { s["machineInit"] = userData("hostname: {{ .Hostname }}\n") }, invalid: true},
-				{name: "include file user data", change: func(s map[string]any) { s["machineInit"] = userData("#include\nhttp://example.test/init\n") }},
-				{name: "multipart user data", change: func(s map[string]any) {
-					s["machineInit"] = userData("Content-Type: multipart/mixed; boundary=BOUNDARY\n")
+				// The image and the NVKE controller's own steps can be enough on their own.
+				{name: "empty machine init", change: func(s map[string]any) { s["machineInit"] = map[string]any{} }},
+				{name: "empty bootstrap lists", change: func(s map[string]any) { s["machineInit"] = bootstrap([]any{}) }},
+				{name: "bootstrap commands only", change: func(s map[string]any) { s["machineInit"] = bootstrap(nil, "systemctl enable nvke-agent") }},
+				{name: "bootstrap file with owner and permissions", change: func(s map[string]any) {
+					s["machineInit"] = bootstrap(bootstrapFile(map[string]any{
+						"path": "/etc/nvke/release", "owner": "root:root", "permissions": "0644", "content": "release",
+					}))
 				}},
-				{name: "user data template action left open", change: func(s map[string]any) { s["machineInit"] = userData("#cloud-config\nhostname: {{ .Hostname\n") }, invalid: true},
-				{name: "user data template action never opened", change: func(s map[string]any) { s["machineInit"] = userData("#cloud-config\nhostname: .Hostname }}\n") }, invalid: true},
-				// User data is not required to be cloud-config: cloud-init also
-				// accepts a script, an include file and MIME multipart.
-				{name: "shell script user data", change: func(s map[string]any) {
-					s["machineInit"] = userData("#!/bin/bash\nhostnamectl set-hostname {{ .Hostname }}\n")
-				}},
+				{name: "bootstrap file without path", change: func(s map[string]any) {
+					s["machineInit"] = bootstrap(bootstrapFile(map[string]any{"content": "release"}))
+				}, invalid: true},
+				{name: "bootstrap file with empty path", change: func(s map[string]any) {
+					s["machineInit"] = bootstrap(bootstrapFile(map[string]any{"path": "", "content": "release"}))
+				}, invalid: true},
+				{name: "bootstrap file without content", change: func(s map[string]any) {
+					s["machineInit"] = bootstrap(bootstrapFile(map[string]any{"path": "/etc/nvke/release"}))
+				}, invalid: true},
+				{name: "bootstrap file with empty content", change: func(s map[string]any) {
+					s["machineInit"] = bootstrap(bootstrapFile(map[string]any{"path": "/etc/nvke/release", "content": ""}))
+				}, invalid: true},
+				{name: "bootstrap file with empty owner", change: func(s map[string]any) {
+					s["machineInit"] = bootstrap(bootstrapFile(map[string]any{"path": "/etc/nvke/release", "owner": "", "content": "release"}))
+				}, invalid: true},
+				{name: "bootstrap file with empty permissions", change: func(s map[string]any) {
+					s["machineInit"] = bootstrap(bootstrapFile(map[string]any{"path": "/etc/nvke/release", "permissions": "", "content": "release"}))
+				}, invalid: true},
 			} {
 				t.Run(tt.name, func(t *testing.T) {
 					schema.check(t, tt.invalid, mutate(t, resource, tt.change), nil)
@@ -859,7 +904,8 @@ func TestReleaseImmutabilityBoundary(t *testing.T) {
 				{name: "deprecate", change: func(s map[string]any) { s["lifecycle"] = map[string]any{"deprecated": true} }},
 				{name: "undeprecate", change: func(s map[string]any) { s["lifecycle"] = map[string]any{"deprecated": false} }},
 				{name: "change image reference", change: func(s map[string]any) { s["machineImageRef"] = map[string]any{"name": "other-image"} }, invalid: true},
-				{name: "change user data", change: func(s map[string]any) { s["machineInit"] = userData("#cloud-config\nhostname: other\n") }, invalid: true},
+				{name: "change bootstrap commands", change: func(s map[string]any) { s["machineInit"] = bootstrap(nil, "echo other") }, invalid: true},
+				{name: "clear machine init", change: func(s map[string]any) { s["machineInit"] = map[string]any{} }, invalid: true},
 			} {
 				t.Run(tt.name, func(t *testing.T) {
 					schema.check(t, tt.invalid, mutate(t, resource, tt.change), runtime.DeepCopyJSON(published))

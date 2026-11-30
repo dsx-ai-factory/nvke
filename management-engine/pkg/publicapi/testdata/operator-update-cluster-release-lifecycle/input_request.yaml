@@ -11,11 +11,16 @@ body:
   spec:
     kubernetes:
       version: "1.36.3"
-    machineImageRef:
+    machine_image_ref:
       name: ubuntu-2404-amd64
-    machineInit:
-      userDataTemplate: |
-        #cloud-config
-        hostname: nvke-control-plane
+    machine_init:
+      bootstrap:
+        bootstrap_files:
+          - path: /etc/nvke/release
+            owner: root:root
+            permissions: "0644"
+            content: control-plane-v1
+        pre_bootstrap_commands:
+          - hostnamectl set-hostname nvke-control-plane
     lifecycle:
       deprecated: true

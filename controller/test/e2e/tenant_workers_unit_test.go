@@ -233,7 +233,7 @@ func TestAllowTenantNodeLabels(t *testing.T) {
 	t.Cleanup(func() { monitoringWorkers, kapsBenchRunSpecs = saved, savedRunSpecs })
 
 	t.Log("Doing: building the stack of a run with no monitoring node")
-	monitoringWorkers = 0
+	monitoringWorkers, kapsBenchRunSpecs = 0, nil
 	stack := allowTenantNodeLabels(site.Stack{Arch: "x86_64"})
 
 	t.Log("Testing: the stack keeps the chart's allowlist and its other fields")
@@ -241,7 +241,7 @@ func TestAllowTenantNodeLabels(t *testing.T) {
 	require.Equal(t, "x86_64", stack.Arch)
 
 	t.Log("Doing: building the stack of a run with one monitoring node, as -e2e.monitoring-workers=1 sets")
-	monitoringWorkers = 1
+	monitoringWorkers, kapsBenchRunSpecs = 1, nil
 	stack = allowTenantNodeLabels(site.Stack{Arch: "x86_64"})
 
 	t.Log("Testing: the stack allowlists exactly the two node-role keys")
