@@ -966,6 +966,12 @@ a broken site does not wait out every later check.
 In either lane the tenant gets one worker, or N with `-e2e.tenant-workers=N`,
 and the site lane's capacity check asks for the same N.
 
+On Forge the tenant gets one control-plane node, or C with
+`-e2e.tenant-control-plane-nodes=C`, and the site lane's capacity check asks for
+1 + C CPU machines. C above 1 needs the site's `controlPlaneVIP`, which
+`environments/forge-perf.yaml` reads from `FORGE_PERF_CONTROL_PLANE_VIP`.
+At the full stage, any other provider refuses C above 1 before a machine is taken.
+
 `-e2e.monitoring-workers=M`, 0 by default, adds a second pool, `monitoring`, of
 M nodes labeled `node-role.kubernetes.io/monitoring` and tainted
 `monitoring=true:NoSchedule`, so only Pods that tolerate the taint land there,

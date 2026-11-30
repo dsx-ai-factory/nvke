@@ -43,6 +43,8 @@ var (
 	tenantWorkers int
 	// monitoringWorkers is how many monitoring nodes the hardware tenant on Forge or DSX gets beside its workers.
 	monitoringWorkers int
+	// tenantControlPlaneNodes is how many control-plane nodes the hardware tenant on Forge gets.
+	tenantControlPlaneNodes int
 
 	// artifactsDir is where specs write files for the run to keep, such as
 	// kube-bench scan results. Empty writes none.
@@ -61,6 +63,7 @@ func init() {
 	flag.StringVar(&capabilitiesFlag, "e2e.capabilities", "", "capabilities the run requires, e.g. gpu=gb200,arch=amd64,kube=1.37")
 	flag.IntVar(&tenantWorkers, "e2e.tenant-workers", 1, "worker nodes in the hardware tenant the nico-forge, nico-dsx and site lanes create")
 	flag.IntVar(&monitoringWorkers, "e2e.monitoring-workers", 0, "monitoring nodes, labeled and tainted for monitoring only, in the hardware tenant those lanes create")
+	flag.IntVar(&tenantControlPlaneNodes, "e2e.tenant-control-plane-nodes", 1, "control-plane nodes in the Forge hardware tenant the nico-forge and site lanes create")
 	flag.StringVar(&artifactsDir, "e2e.artifacts-dir", "", "directory specs write artifacts to, such as kube-bench scan results; empty writes none")
 	flag.Func("e2e.kaps-bench-run-specs", "comma separated kaps-bench run specs to run on the hardware tenant after its checks, e.g. smoke/smoke.yaml",
 		func(value string) error {
