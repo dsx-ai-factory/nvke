@@ -1,0 +1,76 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: operator-system
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: infra-template
+  namespace: operator-system
+data:
+  clusterTmpl: ""
+  nodepoolTmpl: "{}"
+  controlplaneTmpl: "{}"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-a
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: infra-template
+  namespace: tenant-a
+data:
+  clusterTmpl: "tenant-local template must not be used"
+---
+apiVersion: service.nvke.nvidia.com/v1
+kind: NVKECluster
+metadata:
+  name: cluster-1
+  namespace: tenant-a
+spec:
+  clusterNetwork:
+    pods:
+      cidrBlocks:
+        - 10.244.0.0/16
+    services:
+      cidrBlocks:
+        - 10.96.0.0/12
+  release:
+    channel:
+      name: stable
+  controlPlaneClass: standard
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-b
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: infra-template
+  namespace: tenant-b
+data:
+  clusterTmpl: "tenant-local template must not be used"
+---
+apiVersion: service.nvke.nvidia.com/v1
+kind: NVKECluster
+metadata:
+  name: cluster-1
+  namespace: tenant-b
+spec:
+  clusterNetwork:
+    pods:
+      cidrBlocks:
+        - 10.244.0.0/16
+    services:
+      cidrBlocks:
+        - 10.96.0.0/12
+  release:
+    channel:
+      name: stable
+  controlPlaneClass: standard
