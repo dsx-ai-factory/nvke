@@ -340,11 +340,14 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 			// cpu2-mem2gb was sized against ovnkube-node.
 			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3, InstanceTypeID: nicoVMSLargeInstanceID},
 			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1, InstanceTypeID: nicoVMSLargeInstanceID}},
+			// Encrypted, as CAPD core is, so the CIS scans check the encryption
+			// configuration NVKE renders.
+			etcdEncrypted: true,
 		},
 		options: nvke.Options{Provision: 30 * time.Minute, Delete: 10 * time.Minute, Poll: 10 * time.Second},
 		// This lane installs the branch-built agent on real systemd hosts, so it
 		// can verify both the durable audit file and its journald mirror.
-		validate: validations{scale: true, reboot: true, agentTrace: true},
+		validate: validations{scale: true, reboot: true, agentTrace: true, cisBenchmark: true, cisBenchmarkAfterScale: true},
 	}),
 	Entry("nico-vms k8s upgrade", Ordered, ContinueOnFailure, Label("nico-vms", "happy-path", "upgrade"), testSpec{
 		buildSpec: nicoVMSSpec,
@@ -352,9 +355,13 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 			kubernetesVersion:  upgradeStartingKubernetesVersion,
 			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3, InstanceTypeID: nicoVMSLargeInstanceID},
 			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1, InstanceTypeID: nicoVMSLargeInstanceID}},
+			// Encrypted, so the CIS scans check the encryption configuration
+			// NVKE renders, and the upgrade carries it to the replaced
+			// control plane.
+			etcdEncrypted: true,
 		},
 		options:  nvke.Options{Provision: 30 * time.Minute, Upgrade: 90 * time.Minute, Delete: 10 * time.Minute, Poll: 10 * time.Second},
-		validate: validations{upgrade: true},
+		validate: validations{upgrade: true, cisBenchmark: true, cisBenchmarkAfterUpgrade: true},
 	}),
 	// OVN-Kubernetes is the default CNI for nico-vms entries, so most entries
 	// exercise it implicitly through NKE_E2E_NICO_VMS_CNI. This entry is the
@@ -512,18 +519,22 @@ func nicoForgeTenant() testSpec {
 }
 
 // tenantWorkerPools returns the hardware tenant's worker pool, a tainted monitoring pool above 0, or an error.
-func tenantWorkerPools(workers, monitoring int) ([]nvke.NodePoolSpec, error) {
+func tenantWorkerPools(workers, monitoring int, runSpecs []string) ([]nvke.NodePoolSpec, error) {
 	if workers < 1 {
 		return nil, fmt.Errorf("-e2e.tenant-workers is %d, and a hardware tenant needs at least 1", workers)
 	}
 	if monitoring < 0 {
 		return nil, fmt.Errorf("-e2e.monitoring-workers is %d, which is not a number of nodes", monitoring)
 	}
-	if monitoring == 0 {
+	if monitoring == 0 && len(runSpecs) == 0 {
 		return []nvke.NodePoolSpec{{DesiredNodeCount: workers}}, nil
 	}
+	worker := nvke.NodePoolSpec{DesiredNodeCount: workers, NodeLabels: map[string]string{workerRoleLabelKey: ""}}
+	if monitoring == 0 {
+		return []nvke.NodePoolSpec{worker}, nil
+	}
 	return []nvke.NodePoolSpec{
-		{DesiredNodeCount: workers, NodeLabels: map[string]string{workerRoleLabelKey: ""}},
+		worker,
 		{
 			Name:             "monitoring",
 			NodeNamePrefix:   "m",
@@ -535,9 +546,12 @@ func tenantWorkerPools(workers, monitoring int) ([]nvke.NodePoolSpec, error) {
 }
 
 // tenantRoleLabelKeys returns the node-role label keys tenantWorkerPools sets, which the site controller must allowlist.
-func tenantRoleLabelKeys(monitoring int) []string {
-	if monitoring == 0 {
+func tenantRoleLabelKeys(monitoring int, runSpecs []string) []string {
+	if monitoring == 0 && len(runSpecs) == 0 {
 		return nil
+	}
+	if monitoring == 0 {
+		return []string{workerRoleLabelKey}
 	}
 	return []string{workerRoleLabelKey, monitoringRoleLabelKey}
 }
@@ -633,7 +647,7 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			}
 			validateNodeReadinessPostCreate(&test)
 			if spec.validate.cisBenchmark {
-				validateCISBenchmarkPostCreate(&test)
+				validateCISBenchmark(&test, "after creation")
 			}
 			if spec.validate.tpmAttestation {
 				validateTPMAttestationPostCreate(&test)
@@ -673,13 +687,20 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				validateBrownfieldOIDC(&test)
 			}
 			if spec.validate.scale {
-				validateNodePoolScale(&test)
+				var whileScaledUp func()
+				if spec.validate.cisBenchmarkAfterScale {
+					whileScaledUp = func() { validateCISBenchmark(&test, "with the node pools scaled up") }
+				}
+				validateNodePoolScale(&test, whileScaledUp)
 			}
 			if spec.validate.reboot {
 				validateLabelReboot(&test)
 			}
 			if spec.validate.upgrade {
 				validateK8sUpgrade(&test)
+				if spec.validate.cisBenchmarkAfterUpgrade {
+					validateCISBenchmark(&test, "after the upgrade")
+				}
 			}
 			if !spec.validate.provisioningOnly {
 				validatePodCIDRPostCreate(&test)
@@ -1032,6 +1053,12 @@ type validations struct {
 	// before other specs scale, reboot or replace its nodes, and judges the
 	// result against the exception register (internal/kubebench).
 	cisBenchmark bool
+	// cisBenchmarkAfterUpgrade scans the cluster again once upgrade has
+	// replaced its control plane, against the same register.
+	cisBenchmarkAfterUpgrade bool
+	// cisBenchmarkAfterScale scans the cluster while scale has added a node to
+	// each worker pool, before scaling them back down.
+	cisBenchmarkAfterScale bool
 }
 
 // managementCluster is the cluster the controller runs on, which a tenant test reaches
@@ -1189,6 +1216,9 @@ func setupTenantTest(ctx context.Context, mgmt managementCluster, timeouts nvke.
 func (t *tenantTest) initCluster(ctx context.Context, b testSpec) {
 	GinkgoHelper()
 	t.spec = b.buildSpec(t.cfg, clusterNamePrefix, b.shape)
+	// The CLI-driven entry sets enableCPNodeRecycling at create, so the create-time
+	// flag goes through `nvkectl create cluster`. validateNvkectlPostCreate checks it.
+	t.spec.EnableCPNodeRecycling = b.createVia == clientNvkectl
 	Expect(validateCAPDFailureDomainReuse(t.spec, b.validate.controlPlaneController, t.cfg.Lifecycle.ReuseCluster)).To(Succeed())
 	if b.validate.controlPlaneController && t.spec.Backend == nvke.BackendCAPD {
 		Expect(t.spec.CAPDFailureDomains).NotTo(BeEmpty(), "CAPD control-plane-controller rows must advertise failure domains")
@@ -1820,7 +1850,7 @@ func nicoForgeSpec(_ config.Config, name string, shape clusterShape) nvke.Cluste
 	Expect(err).NotTo(HaveOccurred(), "should render the Forge node payloads")
 
 	// Pools come from -e2e.tenant-workers and -e2e.monitoring-workers rather than shape.workerPools.
-	pools, err := tenantWorkerPools(tenantWorkers, monitoringWorkers)
+	pools, err := tenantWorkerPools(tenantWorkers, monitoringWorkers, kapsBenchRunSpecs)
 	Expect(err).NotTo(HaveOccurred(), "should build the tenant's worker pool")
 
 	return nvke.ClusterSpec{
@@ -2108,7 +2138,7 @@ func nicoDSXSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterS
 	Expect(err).NotTo(HaveOccurred(), "should render the node payloads")
 
 	// Pools come from -e2e.tenant-workers and -e2e.monitoring-workers rather than shape.workerPools.
-	pools, err := tenantWorkerPools(tenantWorkers, monitoringWorkers)
+	pools, err := tenantWorkerPools(tenantWorkers, monitoringWorkers, kapsBenchRunSpecs)
 	Expect(err).NotTo(HaveOccurred(), "should build the tenant's worker pool")
 
 	return nvke.ClusterSpec{

@@ -13,8 +13,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
@@ -306,9 +308,9 @@ func (r *NVKEClusterReconciler) resolveReleaseTemplateVariables(ctx context.Cont
 func releaseTemplateVariables(machineInit internalv1.MachineInit, image *internalv1.MachineImage) (map[string]any, error) {
 	files := []internalv1.BootstrapFile{}
 	commands := []string{}
-	if bootstrap := machineInit.Infra; bootstrap != nil {
+	if bootstrap := machineInit.Bootstrap; bootstrap != nil {
 		files = append(files, bootstrap.BootstrapFiles...)
-		commands = append(commands, bootstrap.PreKubeadmCommands...)
+		commands = append(commands, bootstrap.PreBootstrapCommands...)
 	}
 	filesJSON, err := json.Marshal(files)
 	if err != nil {
@@ -316,7 +318,7 @@ func releaseTemplateVariables(machineInit internalv1.MachineInit, image *interna
 	}
 	commandsJSON, err := json.Marshal(commands)
 	if err != nil {
-		return nil, fmt.Errorf("marshal release pre-kubeadm commands: %w", err)
+		return nil, fmt.Errorf("marshal release pre-bootstrap commands: %w", err)
 	}
 	// JSON encoding preserves the script's newlines and quotes inside the infra template.
 	ipxeScript, err := json.Marshal(image.Spec.NICo.IPXEScript)
@@ -324,9 +326,9 @@ func releaseTemplateVariables(machineInit internalv1.MachineInit, image *interna
 		return nil, fmt.Errorf("marshal image iPXE script: %w", err)
 	}
 	return map[string]any{
-		"BootstrapFilesJSON":     string(filesJSON),
-		"PreKubeadmCommandsJSON": string(commandsJSON),
-		"IPXEScript":             string(ipxeScript),
+		"BootstrapFilesJSON":       string(filesJSON),
+		"PreBootstrapCommandsJSON": string(commandsJSON),
+		"IPXEScript":               string(ipxeScript),
 	}, nil
 }
 
@@ -575,6 +577,8 @@ func infraTemplateVariables(cluster *internalv1.NVKECluster, pool *internalv1.No
 	return variables
 }
 
+// reconcileNodePool creates or updates a worker pool and reports its observed state.
+// Existing pools can receive scaling and rollout changes even if profile resolution fails.
 func (r *NVKEClusterReconciler) reconcileNodePool(ctx context.Context, cluster *internalv1.NVKECluster, pool *internalv1.NodePool, nodePoolTemplate string, observedCluster *api.Cluster) error {
 	var status *internalv1.NodePoolStatus
 	for i := range cluster.Status.NodePools {
@@ -610,6 +614,7 @@ func (r *NVKEClusterReconciler) reconcileNodePool(ctx context.Context, cluster *
 			return fmt.Errorf("create nvke controller node pool %q: %w", pool.Name, err)
 		}
 		status.ID = observedPool.ID.String()
+		propagateNodePoolCounts(status, observedPool)
 		status.CurrentRelease = &internalv1.ReleaseReference{Name: internalv1.ResourceName(release.Name), Version: release.Spec.Tag}
 		propagateNodePoolConditions(target, observedPool)
 		return setNodePoolConditions(target)
@@ -622,6 +627,7 @@ func (r *NVKEClusterReconciler) reconcileNodePool(ctx context.Context, cluster *
 		return fmt.Errorf("node pool %q does not belong to cluster %q", pool.Name, observedCluster.Name)
 	}
 	status.ID = observedPool.ID.String()
+	propagateNodePoolCounts(status, observedPool)
 	if observedPool.Conditions.Deleting.Status == api.ConditionStatus("True") {
 		propagateNodePoolConditions(target, observedPool)
 		return setNodePoolConditions(target)
@@ -629,10 +635,26 @@ func (r *NVKEClusterReconciler) reconcileNodePool(ctx context.Context, cluster *
 	if pool.Replicas == nil || *pool.Replicas < 0 {
 		return invalidNVKEControllerRequest("Node pool replicas must be a nonnegative count")
 	}
+	recycleBudget, err := nodePoolRecycleBudget(pool.Rollout, *pool.Replicas)
+	if err != nil {
+		return err
+	}
 	desiredCount := int(*pool.Replicas)
 	var update api.UpdateNodePoolRequest
 	if observedPool.DesiredNodeCount != desiredCount {
 		update.DesiredNodeCount = &desiredCount
+	}
+	if observedPool.RecycleBudget != recycleBudget {
+		update.RecycleBudget = &recycleBudget
+	}
+	if pool.Rollout != nil {
+		if recycleBudget > 0 && observedPool.AutoModeDisabled {
+			update.AutoModeDisabled = new(false)
+		}
+		// First-cut worker rollouts use no surge capacity.
+		if observedPool.MaxSurge != nil && *observedPool.MaxSurge != 0 {
+			update.MaxSurge = new(0)
+		}
 	}
 	resolved, infra, resolveErr := r.resolveExistingNodeProfile(ctx, cluster, pool, nodePoolTemplate, status, observedPool)
 	if infra != nil {
@@ -648,9 +670,10 @@ func (r *NVKEClusterReconciler) reconcileNodePool(ctx context.Context, cluster *
 			return errors.Join(fmt.Errorf("update infra of nvke controller node pool %q for release %q: %w", pool.Name, resolved.Name, err), resolveErr)
 		}
 		if err != nil {
-			return errors.Join(fmt.Errorf("scale nvke controller node pool %q to %d replicas: %w", pool.Name, desiredCount, err), resolveErr)
+			return errors.Join(fmt.Errorf("update nvke controller node pool %q: %w", pool.Name, err), resolveErr)
 		}
 		observedPool = updatedPool
+		propagateNodePoolCounts(status, observedPool)
 	}
 	if resolved != nil {
 		status.CurrentRelease = resolved
@@ -702,6 +725,7 @@ func (r *NVKEClusterReconciler) reconcileNodePoolDelete(ctx context.Context, clu
 		return false, fmt.Errorf("node pool %q does not belong to cluster %q", pool.Name, observedCluster.Name)
 	}
 	pool.ID = observedPool.ID.String()
+	propagateNodePoolCounts(pool, observedPool)
 	if observedPool.Conditions.Deleting.Status != api.ConditionStatus("True") {
 		if err := r.NVKEController.DeleteNodePool(ctx, observedPool.ID.String()); err != nil {
 			return false, fmt.Errorf("delete nvke controller node pool %q: %w", pool.Name, err)
@@ -758,6 +782,8 @@ func (r *NVKEClusterReconciler) ensureCluster(ctx context.Context, cluster *inte
 		if update == (api.UpdateClusterRequest{}) {
 			return observedCluster, nil
 		}
+		// Recycling is initialized only on creation. Keep the
+		// existing gate even when a control-plane update requires replacement.
 		updatedCluster, err := r.NVKEController.Update(ctx, observedCluster.ID.String(), update)
 		if err != nil {
 			return observedCluster, fmt.Errorf("update nvke controller cluster %q: %w", name, err)
@@ -799,7 +825,7 @@ func (r *NVKEClusterReconciler) ensureCluster(ctx context.Context, cluster *inte
 	return observedCluster, nil
 }
 
-// ClusterRemoteName returns the backing cluster name used by the management engine.
+// ClusterRemoteName returns the backing cluster name used by the service.
 func ClusterRemoteName(cluster *internalv1.NVKECluster) string {
 	hash := sha256.Sum256([]byte(cluster.Namespace + "/" + cluster.Name))
 	suffix := fmt.Sprintf("-%x%s", hash[:4], clusterNameSuffix)
@@ -856,6 +882,7 @@ func (r *NVKEClusterReconciler) resolveNVKEControllerRequest(ctx context.Context
 
 	request.CniPlugin = api.CreateClusterRequestCniPluginOvnKubernetes
 	request.EtcdEncrypted = true
+	request.EnableCPNodeRecycling = new(true)
 	request.ControlPlaneKubernetesVersion = kubernetesVersion
 	if endpoint := cluster.Spec.APIServerEndpoint; endpoint != nil {
 		request.ControlPlaneVIP = endpoint.Address
@@ -877,6 +904,8 @@ func (r *NVKEClusterReconciler) resolveNVKEControllerRequest(ctx context.Context
 	return request, nil
 }
 
+// resolveNodePoolRequest validates a pool's desired state and builds its creation request.
+// The caller supplies infrastructure after rendering the resolved node profile.
 func resolveNodePoolRequest(clusterID uuid.UUID, pool *internalv1.NodePool) (api.CreateNodePoolRequest, error) {
 	var request api.CreateNodePoolRequest
 	if clusterID == uuid.Nil {
@@ -885,6 +914,10 @@ func resolveNodePoolRequest(clusterID uuid.UUID, pool *internalv1.NodePool) (api
 	if pool.Replicas == nil || *pool.Replicas < 0 {
 		return request, invalidNVKEControllerRequest("Node pool replicas must be a nonnegative count")
 	}
+	recycleBudget, err := nodePoolRecycleBudget(pool.Rollout, *pool.Replicas)
+	if err != nil {
+		return request, err
+	}
 	request = api.CreateNodePoolRequest{
 		ClusterID:                   clusterID,
 		Name:                        string(pool.Name),
@@ -892,6 +925,9 @@ func resolveNodePoolRequest(clusterID uuid.UUID, pool *internalv1.NodePool) (api
 		NodeNamePrefix:              string(pool.Name),
 		ProvisioningMonitorDisabled: new(true),
 		SystemReservedMemory:        "1Gi",
+	}
+	if pool.Rollout != nil {
+		request.RecycleBudget = &recycleBudget
 	}
 	if params := pool.UserParams; params != nil {
 		request.NodeLabels = make(map[string]string, len(params.Labels))
@@ -910,20 +946,41 @@ func resolveNodePoolRequest(clusterID uuid.UUID, pool *internalv1.NodePool) (api
 	return request, nil
 }
 
+// nodePoolRecycleBudget resolves the smallest continuous budget against desired replicas.
+// Omission or zero stops selecting further nodes for recycling.
+func nodePoolRecycleBudget(rollout *internalv1.Rollout, desiredReplicas int32) (int, error) {
+	if rollout == nil {
+		return 0, nil
+	}
+	strategy := rollout.Strategy
+	if strategy.Type != "RollingUpdate" || len(strategy.Disruption.Budgets) == 0 {
+		return 0, invalidNVKEControllerRequest("Node pool rollout requires RollingUpdate with at least one disruption budget")
+	}
+	recycleBudget := int64(math.MaxInt32)
+	for _, budget := range strategy.Disruption.Budgets {
+		numericPart := strings.TrimSuffix(budget.Nodes, "%")
+		value, err := strconv.ParseUint(numericPart, 10, 31)
+		if err != nil || strconv.FormatUint(value, 10) != numericPart {
+			return 0, invalidNVKEControllerRequest("Node pool rollout budget nodes must be a nonnegative integer count or a percentage from 0% to 100%")
+		}
+		limit := int64(value)
+		if strings.HasSuffix(budget.Nodes, "%") {
+			if value > 100 {
+				return 0, invalidNVKEControllerRequest("Node pool rollout budget percentage must be from 0% to 100%")
+			}
+			limit = (int64(desiredReplicas)*int64(value) + 99) / 100
+		}
+		recycleBudget = min(recycleBudget, limit)
+	}
+	return int(recycleBudget), nil
+}
+
 func invalidNVKEControllerRequest(message string) error { return &InvalidSpecError{Message: message} }
 
+// validateNVKEControllerSpec rejects authentication configuration unsupported by the NVKE controller integration.
 func validateNVKEControllerSpec(cluster *internalv1.NVKECluster) error {
 	if cluster.Spec.Authentication != nil {
 		return invalidNVKEControllerRequest("Custom authentication is not supported")
-	}
-	if cluster.Spec.APIServerAccess.PublicAccessEnabled || len(cluster.Spec.APIServerAccess.PublicAccessCIDRs) != 0 {
-		return invalidNVKEControllerRequest("Public API access configuration is not supported")
-	}
-	if runtime := cluster.Spec.AcceleratedRuntime; runtime != nil && (runtime.Name != "none" || runtime.Version != "") {
-		return invalidNVKEControllerRequest("Accelerated runtime configuration is not supported")
-	}
-	if cluster.Spec.ClusterNetwork.ServiceDomain != "cluster.local" {
-		return invalidNVKEControllerRequest("Only the cluster.local service domain is supported")
 	}
 	return nil
 }
@@ -983,6 +1040,19 @@ func propagateNVKEControllerConditions(cluster *internalv1.NVKECluster, observed
 type nodePoolConditionTarget struct {
 	metav1.Object
 	conditions.Setter
+}
+
+func propagateNodePoolCounts(status *internalv1.NodePoolStatus, observedPool *api.NodePool) {
+	status.Replicas = nodePoolReplicaCount(observedPool.ObservedNodeCount)
+	status.ReadyReplicas = nodePoolReplicaCount(observedPool.ReadyNodeCount)
+	status.UpdatedReplicas = nodePoolReplicaCount(observedPool.UpdatedNodeCount)
+}
+
+func nodePoolReplicaCount(count *int) *int32 {
+	if count == nil || *count < 0 || *count > math.MaxInt32 {
+		return nil
+	}
+	return new(int32(*count))
 }
 
 func propagateNodePoolConditions(pool conditions.Setter, observedPool *api.NodePool) {

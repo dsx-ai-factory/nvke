@@ -10,13 +10,10 @@ items:
     name: cluster-1
     namespace: default
   spec:
-    apiServerAccess:
-      publicAccessEnabled: false
     clusterNetwork:
       pods:
         cidrBlocks:
         - 10.244.0.0/16
-      serviceDomain: cluster.local
       services:
         cidrBlocks:
         - 10.96.0.0/12
@@ -149,5 +146,8 @@ items:
         version: 1.36.1
       id: bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
       name: workers
+      readyReplicas: 3
+      replicas: 4
+      updatedReplicas: 4
     observedGeneration: 2
 metadata: {}
