@@ -337,10 +337,10 @@ jobs:
         with:
           registry: nvcr.io
           username: "$oauthtoken"
-          password: ${{ secrets[matrix.destination == 'dsx' && 'NGC_REGISTRY_TOKEN_DSX' || 'NGC_REGISTRY_TOKEN_NVKE'] }}
+          password: ${{ matrix.destination == 'dsx' && secrets.NGC_REGISTRY_TOKEN_DSX || matrix.destination != 'dsx' && secrets.NGC_REGISTRY_TOKEN_NVKE || '' }}
       - name: Log Helm into the same destination
         env:
-          NGC_TOKEN: ${{ secrets[matrix.destination == 'dsx' && 'NGC_REGISTRY_TOKEN_DSX' || 'NGC_REGISTRY_TOKEN_NVKE'] }}
+          NGC_TOKEN: ${{ matrix.destination == 'dsx' && secrets.NGC_REGISTRY_TOKEN_DSX || matrix.destination != 'dsx' && secrets.NGC_REGISTRY_TOKEN_NVKE || '' }}
         run: |
           # shellcheck disable=SC2016
           printf '%s' "$NGC_TOKEN" | helm registry login nvcr.io --username '$oauthtoken' --password-stdin

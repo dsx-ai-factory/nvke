@@ -94,14 +94,10 @@ jobs:
         include:
           - destination: nke
             org_var: NVKE_NGC_ORG
-            # The new secret first, the existing one until it is created; an
-            # unset secret reads as empty, so || falls through.
             token_secret_var_name: "NGC_REGISTRY_TOKEN_NVKE"
-            token_secret_fallback_var_name: "NGC_REGISTRY_TOKEN_NVKE"
           - destination: dsx
             org_var: DSX_NGC_ORG_TEAM
             token_secret_var_name: "NGC_REGISTRY_TOKEN_DSX"
-            token_secret_fallback_var_name: "NGC_REGISTRY_TOKEN_DSX"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -193,13 +189,12 @@ jobs:
         if: env.SKIP_PUBLISH != 'true'
         shell: bash
         env:
-          NGC_TOKEN: ${{ secrets[matrix.token_secret_var_name] || secrets[matrix.token_secret_fallback_var_name] }}
+          NGC_TOKEN: ${{ matrix.destination == 'dsx' && secrets.NGC_REGISTRY_TOKEN_DSX || matrix.destination != 'dsx' && secrets.NGC_REGISTRY_TOKEN_NVKE || '' }}
           TOKEN_SECRET_VAR_NAME: ${{ matrix.token_secret_var_name }}
-          TOKEN_SECRET_FALLBACK_VAR_NAME: ${{ matrix.token_secret_fallback_var_name }}
         run: |
           set -euo pipefail
           if [[ -z "${NGC_TOKEN}" ]]; then
-            echo "::error::neither ${TOKEN_SECRET_VAR_NAME} nor ${TOKEN_SECRET_FALLBACK_VAR_NAME} is set in the nvcr environment"
+            echo "::error::${TOKEN_SECRET_VAR_NAME} is not set in the nvcr environment"
             exit 1
           fi
           # shellcheck disable=SC2016
