@@ -26,16 +26,20 @@ var _ = fixture.DescribeCaseSet(controllerCaseSet(
 	func(tc *fixture.Case, _ fixture.CaseSet) {
 		ginkgo.It("reconciles the initial NVKECluster", func(ctx ginkgo.SpecContext) {
 			gomega.Eventually(func(g gomega.Gomega) {
-				cluster := &internalv1.NVKECluster{}
-				g.Expect(tc.Client.Get(ctx, client.ObjectKey{Namespace: testNamespace, Name: testCluster}, cluster)).To(gomega.Succeed())
-				g.Expect(cluster.Generation).To(gomega.Equal(int64(1)))
-				if conditions.IsTrue(cluster, internalv1.SyncedCondition) {
-					g.Expect(cluster.Status.ObservedGeneration).To(gomega.Equal(cluster.Generation))
+				var clusters internalv1.NVKEClusterList
+				g.Expect(tc.Client.List(ctx, &clusters)).To(gomega.Succeed())
+				g.Expect(clusters.Items).NotTo(gomega.BeEmpty())
+				for i := range clusters.Items {
+					cluster := &clusters.Items[i]
+					g.Expect(cluster.Generation).To(gomega.Equal(int64(1)))
+					if conditions.IsTrue(cluster, internalv1.SyncedCondition) {
+						g.Expect(cluster.Status.ObservedGeneration).To(gomega.Equal(cluster.Generation))
+					}
+					synced := conditions.Get(cluster, internalv1.SyncedCondition)
+					g.Expect(synced).NotTo(gomega.BeNil())
+					g.Expect(synced.Status).NotTo(gomega.Equal(metav1.ConditionUnknown))
+					g.Expect(synced.ObservedGeneration).To(gomega.Equal(cluster.Generation))
 				}
-				synced := conditions.Get(cluster, internalv1.SyncedCondition)
-				g.Expect(synced).NotTo(gomega.BeNil())
-				g.Expect(synced.Status).NotTo(gomega.Equal(metav1.ConditionUnknown))
-				g.Expect(synced.ObservedGeneration).To(gomega.Equal(cluster.Generation))
 			}).WithContext(ctx).WithTimeout(timeout).WithPolling(pollInterval).Should(gomega.Succeed())
 		})
 	},

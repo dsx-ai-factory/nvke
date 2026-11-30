@@ -18,6 +18,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -120,7 +121,14 @@ func controllerCaseSet(description, dirPrefix string, defineSteps func(*fixture.
 }
 
 func setupWithManager(ctx SpecContext, tc *fixture.Case, nvkeControllerClient NVKEControllerClient, completed chan struct{}) {
+	var clusters internalv1.NVKEClusterList
+	Expect(tc.Client.List(ctx, &clusters)).To(Succeed())
+	tenantNamespaces := make(map[string]cache.Config)
+	for _, cluster := range clusters.Items {
+		tenantNamespaces[cluster.Namespace] = cache.Config{}
+	}
 	mgr, err := ctrl.NewManager(tc.Config, ctrl.Options{
+		Cache:      cache.Options{DefaultNamespaces: tenantNamespaces},
 		Scheme:     tc.Scheme,
 		Metrics:    metricsserver.Options{BindAddress: "0"},
 		Controller: config.Controller{SkipNameValidation: new(true)},
@@ -131,6 +139,16 @@ func setupWithManager(ctx SpecContext, tc *fixture.Case, nvkeControllerClient NV
 		NVKEController:             nvkeControllerClient,
 		PollInterval:               pollInterval,
 		InfraTemplateConfigMapName: "infra-template",
+		InfraTemplateNamespace:     testNamespace,
+		InfraTemplateReader:        mgr.GetAPIReader(),
+	}
+	if input, exists := tc.Input("input_config.yaml"); exists {
+		var fixtureConfig struct {
+			InfraTemplateNamespace string `json:"infraTemplateNamespace"`
+		}
+		Expect(yaml.UnmarshalStrict([]byte(input), &fixtureConfig)).To(Succeed())
+		Expect(fixtureConfig.InfraTemplateNamespace).NotTo(BeEmpty())
+		reconciler.InfraTemplateNamespace = fixtureConfig.InfraTemplateNamespace
 	}
 	wrap := func(next reconcile.Reconciler) reconcile.Reconciler {
 		return reconcile.Func(func(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
