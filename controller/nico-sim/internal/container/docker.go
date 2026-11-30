@@ -24,6 +24,16 @@ const (
 	mockCloudInitStatusPath = "/var/lib/nico-containers/cloud-init/status"
 	mockCloudInitScriptPath = "/var/lib/nico-containers/cloud-init/runcmd.sh"
 	statusUpdateTimeout     = 5 * time.Second
+	systemdReadyInterval    = 100 * time.Millisecond
+
+	// systemctl run as root reaches systemd through this socket. systemd makes
+	// it while it starts, some time after docker start has returned.
+	systemdControlSocketPath = "/run/systemd/private"
+	systemdReadyProbe        = "if [ -S " + systemdControlSocketPath + " ]; then echo ready; else echo waiting; fi"
+	// A healthy node opens the socket within about a second of docker start.
+	// The limit only ends the wait for a node whose systemd never comes up, and
+	// it stays far inside the time the API handler allows a create.
+	defaultSystemdReadyTimeout = 60 * time.Second
 )
 
 type cloudConfig struct {
@@ -190,12 +200,48 @@ func (s *Service) applyCloudConfig(ctx context.Context, containerID, userData st
 	if err := s.copyFileToContainer(ctx, containerID, mockCloudInitScriptPath, cloudConfigScript(cfg.RunCmd)); err != nil {
 		return fmt.Errorf("write cloud-init runner: %w", err)
 	}
+	if err := s.waitForSystemd(ctx, containerID); err != nil {
+		return err
+	}
 	// The node owns cloud-init, just as it does on NICo. A blocking runcmd must
 	// not hold the create response; removing the container stops it naturally.
 	if _, err := s.runDocker(ctx, "exec", "--detach", containerID, "sh", mockCloudInitScriptPath, mockCloudInitStatusPath); err != nil {
 		return fmt.Errorf("start cloud-init runner: %w", err)
 	}
 	return nil
+}
+
+// waitForSystemd waits for systemd to open its control socket. docker start
+// returns before systemd is up, and on a real node runcmd runs from a systemd
+// unit.
+func (s *Service) waitForSystemd(ctx context.Context, containerID string) error {
+	waitCtx, cancel := context.WithTimeout(ctx, s.systemdReadyTimeout)
+	defer cancel()
+
+	started := time.Now()
+	for checks := 1; ; checks++ {
+		// Only stdout is the answer of the probe; runDocker keeps stderr apart.
+		out, err := s.runDocker(waitCtx, "exec", containerID, "sh", "-c", systemdReadyProbe)
+		switch {
+		case err == nil && out == "ready":
+			s.logger.Info("systemd is ready for cloud-init commands",
+				"container_id", containerID, "checks", checks, "waited", time.Since(started).Round(time.Millisecond))
+			return nil
+		case err != nil && waitCtx.Err() == nil:
+			// The probe always exits 0, so this is Docker or the container failing.
+			return fmt.Errorf("check systemd in container %s: %w", containerID, err)
+		}
+
+		select {
+		case <-waitCtx.Done():
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("wait for systemd in container %s: %w", containerID, err)
+			}
+			return fmt.Errorf("systemd in container %s did not open its control socket %s within %s",
+				containerID, systemdControlSocketPath, s.systemdReadyTimeout)
+		case <-time.After(systemdReadyInterval):
+		}
+	}
 }
 
 func cloudConfigScript(commands []string) string {
@@ -299,13 +345,19 @@ func (s *Service) runDocker(ctx context.Context, args ...string) (string, error)
 	trimmed := strings.TrimSpace(stdout.String())
 	if err != nil {
 		message := strings.TrimSpace(stderr.String() + "\n" + stdout.String())
-		if message == "" {
-			message = err.Error()
-		}
-		if errors.Is(err, exec.ErrNotFound) {
-			return "", fmt.Errorf("%w: %s", apierr.ErrUnavailable, message)
-		}
-		return "", fmt.Errorf("%s %s: %s", s.cfg.DockerBinary, strings.Join(args, " "), message)
+		return "", s.dockerError(args, message, err)
 	}
 	return trimmed, nil
+}
+
+// dockerError makes the error of a failed Docker command from the text the
+// command printed, or from err when it printed nothing.
+func (s *Service) dockerError(args []string, printed string, err error) error {
+	if printed == "" {
+		printed = err.Error()
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return fmt.Errorf("%w: %s", apierr.ErrUnavailable, printed)
+	}
+	return fmt.Errorf("%s %s: %s", s.cfg.DockerBinary, strings.Join(args, " "), printed)
 }

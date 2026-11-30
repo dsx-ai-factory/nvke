@@ -24,7 +24,7 @@ notices-check` verifies it is up to date.
 | `github.com/beorn7/perks/quantile` | MIT | `github.com/beorn7/perks@v1.0.1` | https://github.com/beorn7/perks/blob/v1.0.1/LICENSE |
 | `github.com/blang/semver/v4` | MIT | `github.com/blang/semver/v4@v4.0.0` | https://github.com/blang/semver/blob/v4.0.0/LICENSE |
 | `github.com/caarlos0/env/v11` | MIT | `github.com/caarlos0/env/v11@v11.4.2` | https://github.com/caarlos0/env/blob/v11.4.2/LICENSE.md |
-| `github.com/cedar-policy/cedar-go` | Apache-2.0 | `github.com/cedar-policy/cedar-go@v1.9.2` | https://github.com/cedar-policy/cedar-go/blob/v1.9.2/LICENSE |
+| `github.com/cedar-policy/cedar-go` | Apache-2.0 | `github.com/cedar-policy/cedar-go@v1.9.3` | https://github.com/cedar-policy/cedar-go/blob/v1.9.3/LICENSE |
 | `github.com/cenkalti/backoff/v5` | MIT | `github.com/cenkalti/backoff/v5@v5.0.3` | https://github.com/cenkalti/backoff/blob/v5.0.3/LICENSE |
 | `github.com/cespare/xxhash/v2` | MIT | `github.com/cespare/xxhash/v2@v2.3.0` | https://github.com/cespare/xxhash/blob/v2.3.0/LICENSE.txt |
 | `github.com/charlievieth/strcase` | MIT | `github.com/charlievieth/strcase@v0.0.6` | https://github.com/charlievieth/strcase/blob/v0.0.6/LICENSE |
@@ -132,7 +132,7 @@ notices-check` verifies it is up to date.
 | `go.temporal.io/api` | MIT | `go.temporal.io/api@v1.64.3` | https://github.com/temporalio/api-go/blob/v1.64.3/LICENSE |
 | `go.temporal.io/api/internal/protojson` | BSD-3-Clause | `go.temporal.io/api@v1.64.3` | https://github.com/temporalio/api-go/blob/v1.64.3/internal/protojson/LICENSE |
 | `go.temporal.io/sdk` | MIT | `go.temporal.io/sdk@v1.51.0` | https://github.com/temporalio/sdk-go/blob/v1.51.0/LICENSE |
-| `go.temporal.io/sdk/contrib/opentelemetry` | MIT | `go.temporal.io/sdk/contrib/opentelemetry@v0.8.1` | https://github.com/temporalio/sdk-go/blob/contrib/opentelemetry/v0.8.1/contrib/opentelemetry/LICENSE |
+| `go.temporal.io/sdk/contrib/opentelemetry` | MIT | `go.temporal.io/sdk/contrib/opentelemetry@v0.9.0` | https://github.com/temporalio/sdk-go/blob/contrib/opentelemetry/v0.9.0/contrib/opentelemetry/LICENSE |
 | `go.temporal.io/sdk/contrib/tally` | MIT | `go.temporal.io/sdk/contrib/tally@v0.2.0` | https://github.com/temporalio/sdk-go/blob/contrib/tally/v0.2.0/contrib/tally/LICENSE |
 | `go.uber.org/atomic` | MIT | `go.uber.org/atomic@v1.11.0` | https://github.com/uber-go/atomic/blob/v1.11.0/LICENSE.txt |
 | `go.uber.org/automaxprocs` | MIT | `go.uber.org/automaxprocs@v1.6.0` | https://github.com/uber-go/automaxprocs/blob/v1.6.0/LICENSE |
@@ -141,7 +141,7 @@ notices-check` verifies it is up to date.
 | `go.yaml.in/yaml/v4` | Apache-2.0 | `go.yaml.in/yaml/v4@v4.0.0` | https://github.com/yaml/go-yaml/blob/v4.0.0/LICENSE |
 | `golang.org/x/crypto` | BSD-3-Clause | `golang.org/x/crypto@v0.59.0` | https://cs.opensource.google/go/x/crypto/+/v0.59.0:LICENSE |
 | `golang.org/x/exp/constraints` | BSD-3-Clause | `golang.org/x/exp@v0.0.0-20261014143641-f0251eb4aa3e` | https://cs.opensource.google/go/x/exp/+/f0251eb4:LICENSE |
-| `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.62.0` | https://cs.opensource.google/go/x/net/+/v0.62.0:LICENSE |
+| `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.63.0` | https://cs.opensource.google/go/x/net/+/v0.63.0:LICENSE |
 | `golang.org/x/oauth2` | BSD-3-Clause | `golang.org/x/oauth2@v0.38.0` | https://cs.opensource.google/go/x/oauth2/+/v0.38.0:LICENSE |
 | `golang.org/x/sync` | BSD-3-Clause | `golang.org/x/sync@v0.25.0` | https://cs.opensource.google/go/x/sync/+/v0.25.0:LICENSE |
 | `golang.org/x/sys` | BSD-3-Clause | `golang.org/x/sys@v0.50.0` | https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE |
@@ -149,8 +149,8 @@ notices-check` verifies it is up to date.
 | `golang.org/x/text` | BSD-3-Clause | `golang.org/x/text@v0.44.0` | https://cs.opensource.google/go/x/text/+/v0.44.0:LICENSE |
 | `golang.org/x/time/rate` | BSD-3-Clause | `golang.org/x/time@v0.16.0` | https://cs.opensource.google/go/x/time/+/v0.16.0:LICENSE |
 | `gomodules.xyz/jsonpatch/v2` | Apache-2.0 | `gomodules.xyz/jsonpatch/v2@v2.5.0` | https://github.com/gomodules/jsonpatch/blob/v2.5.0/LICENSE |
-| `google.golang.org/genproto/googleapis/api` | Apache-2.0 | `google.golang.org/genproto/googleapis/api@v0.0.0-20261012220534-4341edf3f941` | https://github.com/googleapis/go-genproto/blob/4341edf3f941/googleapis/api/LICENSE |
-| `google.golang.org/genproto/googleapis/rpc` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261104224025-d1e00e9f33ab` | https://github.com/googleapis/go-genproto/blob/d1e00e9f33ab/googleapis/rpc/LICENSE |
+| `google.golang.org/genproto/googleapis/api` | Apache-2.0 | `google.golang.org/genproto/googleapis/api@v0.0.0-20261110000943-09e21b237f2c` | https://github.com/googleapis/go-genproto/blob/09e21b237f2c/googleapis/api/LICENSE |
+| `google.golang.org/genproto/googleapis/rpc` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261110000943-09e21b237f2c` | https://github.com/googleapis/go-genproto/blob/09e21b237f2c/googleapis/rpc/LICENSE |
 | `google.golang.org/grpc` | Apache-2.0 | `google.golang.org/grpc@v1.85.0` | https://github.com/grpc/grpc-go/blob/v1.85.0/LICENSE |
 | `google.golang.org/protobuf` | BSD-3-Clause | `google.golang.org/protobuf@v1.36.12` | https://github.com/protocolbuffers/protobuf-go/blob/v1.36.12/LICENSE |
 | `gopkg.in/evanphx/json-patch.v4` | BSD-3-Clause | `gopkg.in/evanphx/json-patch.v4@v4.13.0` | https://github.com/evanphx/json-patch/blob/v4.13.0/LICENSE |
@@ -176,7 +176,7 @@ notices-check` verifies it is up to date.
 | `k8s.io/utils/third_party/forked/golang/btree` | Apache-2.0 | `k8s.io/utils@v0.0.0-20260626114624-be93311217bd` | https://github.com/kubernetes/utils/blob/be93311217bd/third_party/forked/golang/btree/LICENSE |
 | `mellium.im/sasl` | BSD-2-Clause | `mellium.im/sasl@v0.3.2` | https://codeberg.org/mellium/sasl/src/tag/v0.3.2/LICENSE |
 | `sigs.k8s.io/cluster-api` | Apache-2.0 | `sigs.k8s.io/cluster-api@v1.13.7` | https://github.com/kubernetes-sigs/cluster-api/blob/v1.13.7/LICENSE |
-| `sigs.k8s.io/controller-runtime` | Apache-2.0 | `sigs.k8s.io/controller-runtime@v0.25.2` | https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.2/LICENSE |
+| `sigs.k8s.io/controller-runtime` | Apache-2.0 | `sigs.k8s.io/controller-runtime@v0.25.3` | https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.3/LICENSE |
 | `sigs.k8s.io/json` | Apache-2.0 / BSD-3-Clause | `sigs.k8s.io/json@v0.0.0-20250730193827-2d320260d730` | https://github.com/kubernetes-sigs/json/blob/2d320260d730/LICENSE |
 | `sigs.k8s.io/randfill` | Apache-2.0 | `sigs.k8s.io/randfill@v1.0.0` | https://github.com/kubernetes-sigs/randfill/blob/v1.0.0/LICENSE |
 | `sigs.k8s.io/structured-merge-diff/v6` | Apache-2.0 | `sigs.k8s.io/structured-merge-diff/v6@v6.4.2` | https://github.com/kubernetes-sigs/structured-merge-diff/blob/v6.4.2/LICENSE |
@@ -380,7 +380,7 @@ SOFTWARE.
 
 ### github.com/cedar-policy/cedar-go
 
-_Apache-2.0 — github.com/cedar-policy/cedar-go@v1.9.2_
+_Apache-2.0 — github.com/cedar-policy/cedar-go@v1.9.3_
 
 #### LICENSE
 
@@ -13949,7 +13949,7 @@ THE SOFTWARE.
 
 ### go.temporal.io/sdk/contrib/opentelemetry
 
-_MIT — go.temporal.io/sdk/contrib/opentelemetry@v0.8.1_
+_MIT — go.temporal.io/sdk/contrib/opentelemetry@v0.9.0_
 
 #### LICENSE
 
@@ -14692,7 +14692,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### golang.org/x/net
 
-_BSD-3-Clause — golang.org/x/net@v0.62.0_
+_BSD-3-Clause — golang.org/x/net@v0.63.0_
 
 #### LICENSE
 
@@ -15163,7 +15163,7 @@ _Apache-2.0 — gomodules.xyz/jsonpatch/v2@v2.5.0_
 
 ### google.golang.org/genproto/googleapis/api
 
-_Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261012220534-4341edf3f941_
+_Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261110000943-09e21b237f2c_
 
 #### LICENSE
 
@@ -15375,7 +15375,7 @@ _Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261012220534-
 
 ### google.golang.org/genproto/googleapis/rpc
 
-_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261104224025-d1e00e9f33ab_
+_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261110000943-09e21b237f2c_
 
 #### LICENSE
 
@@ -19548,7 +19548,7 @@ _Apache-2.0 — sigs.k8s.io/cluster-api@v1.13.7_
 
 ### sigs.k8s.io/controller-runtime
 
-_Apache-2.0 — sigs.k8s.io/controller-runtime@v0.25.2_
+_Apache-2.0 — sigs.k8s.io/controller-runtime@v0.25.3_
 
 #### LICENSE
 

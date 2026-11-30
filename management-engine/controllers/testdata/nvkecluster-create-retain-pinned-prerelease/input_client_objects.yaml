@@ -39,13 +39,11 @@ spec:
   machineImageRef:
     name: test-image
   machineInit:
-    userDataTemplate: |
-      #cloud-config
-    infra:
+    bootstrap:
       bootstrapFiles:
         - path: /etc/nvke-release
           content: release-a
-      preKubeadmCommands:
+      preBootstrapCommands:
         - echo release-a
 ---
 apiVersion: service.nvke.nvidia.com/v1
@@ -58,13 +56,11 @@ spec:
   machineImageRef:
     name: test-image
   machineInit:
-    userDataTemplate: |
-      #cloud-config
-    infra:
+    bootstrap:
       bootstrapFiles:
         - path: /etc/nvke-release
           content: release-b
-      preKubeadmCommands:
+      preBootstrapCommands:
         - echo release-b
 ---
 apiVersion: v1
@@ -86,7 +82,7 @@ data:
   controlplaneTmpl: &machineTemplate |
     {
       "bootstrapFiles": {{ .BootstrapFilesJSON }},
-      "preKubeadmCommands": {{ .PreKubeadmCommandsJSON }},
+      "preKubeadmCommands": {{ .PreBootstrapCommandsJSON }},
       "machineTemplate": {
         "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
         "kind": "NicoMachineTemplate",
@@ -128,8 +124,6 @@ metadata:
   name: cluster-1
   namespace: default
 spec:
-  apiServerAccess:
-    publicAccessEnabled: false
   clusterNetwork:
     pods:
       cidrBlocks:
@@ -137,7 +131,6 @@ spec:
     services:
       cidrBlocks:
         - 10.96.0.0/12
-    serviceDomain: cluster.local
   release:
     channel:
       name: pinned

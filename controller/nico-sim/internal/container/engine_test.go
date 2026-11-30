@@ -81,7 +81,7 @@ func TestUnit_CreateInstanceEngineArguments(t *testing.T) {
     echo container-1
     ;;
   inspect) printf '%%s' '%s' ;;
-  exec) cat >/dev/null ;;
+  exec) cat >/dev/null; echo ready ;; # answers the systemd probe
 esac
 `, createArgs, inspect))
 	service, err := New(Config{

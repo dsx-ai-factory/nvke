@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	nicosdk "github.com/NVIDIA/infra-controller/rest-api/sdk/standard"
 
@@ -112,6 +113,9 @@ func (c Config) validate() error {
 type Service struct {
 	cfg    Config
 	logger *slog.Logger
+	// How long a create waits for systemd before it starts the simulated
+	// cloud-init commands. Tests shorten it.
+	systemdReadyTimeout time.Duration
 }
 
 func New(cfg Config, logger *slog.Logger) (*Service, error) {
@@ -120,8 +124,9 @@ func New(cfg Config, logger *slog.Logger) (*Service, error) {
 		return nil, err
 	}
 	return &Service{
-		cfg:    cfg,
-		logger: logger.With("component", "nico-containers"),
+		cfg:                 cfg,
+		logger:              logger.With("component", "nico-containers"),
+		systemdReadyTimeout: defaultSystemdReadyTimeout,
 	}, nil
 }
 
