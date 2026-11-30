@@ -245,7 +245,9 @@ can find the tag triggers, destinations and publication controls in the
 Every commit on `main` and every `vX.Y.Z` release tag publishes the binaries to
 GHCR as OCI artifacts, joined by a multi-arch index
 (`.github/workflows/agent-artifact.yml`). Tags are `edge`, `sha-<commit>`, and
-`vX.Y.Z`, each with `-amd64` / `-arm64` single-platform variants underneath.
+`vX.Y.Z`, each with `-amd64` / `-arm64` single-platform variants underneath. A
+release tag gets the `vX.Y.Z` tag unless `NVKE_GITHUB_PUBLISH` leaves out
+`agent`; the `sha-<commit>` tag is pushed either way.
 These are binaries, **not** container images: the layer is the executable
 itself, so `docker pull` is not the way in.
 
