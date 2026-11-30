@@ -1113,7 +1113,9 @@ components:
           type: string
           enum: [calico, ovn-kubernetes]
           example: "ovn-kubernetes"
-          description: CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default legacy override.
+          description: |
+            CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default
+            legacy override. Custom `network` CIDRs require ovn-kubernetes to be set explicitly.
           x-go-type-skip-optional-pointer: true
           x-order: 6
         cniVersion:
@@ -1689,7 +1691,10 @@ components:
     ClusterNetworkCreateConfig:
       type: object
       additionalProperties: false
-      description: Pod and service network. Immutable after creation. Defaults apply when omitted.
+      description: |
+        Pod and service network. Immutable after creation. Defaults apply when omitted.
+        Custom values require `cniPlugin` to be set to `ovn-kubernetes` explicitly; with
+        `cniPlugin` omitted or set to another plugin, only the defaults are accepted.
       properties:
         podCIDR:
           type: string
