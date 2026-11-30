@@ -2441,12 +2441,15 @@ func TestApiClusterFromDB_OmitsMissingProviderPayload(t *testing.T) {
 
 func TestClusterService_UpdateCluster_RefusesControlPlaneWorkOnAdoptedCluster(t *testing.T) {
 	version := "1.37.0"
+	enable := true
 	tests := []struct {
 		name string
 		body api.UpdateClusterRequest
 		want string
 	}{
 		{name: "Kubernetes upgrade", body: api.UpdateClusterRequest{ControlPlaneKubernetesVersion: &version}, want: "controlPlaneKubernetesVersion"},
+		{name: "enabling etcd encryption", body: api.UpdateClusterRequest{EnableEtcdEncryption: &enable}, want: "enableEtcdEncryption"},
+		{name: "enabling OIDC", body: api.UpdateClusterRequest{EnableOidc: &enable}, want: "enableOidc"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2467,6 +2470,7 @@ func TestClusterService_UpdateCluster_RefusesControlPlaneWorkOnAdoptedCluster(t 
 			assert.Contains(t, badRequest.Message, tc.want)
 			assert.Contains(t, badRequest.Message, "adopted control plane")
 			mockDB.MockTx.AssertNotCalled(t, "UpdateCluster", mock.Anything, mock.Anything)
+			mockDB.MockTx.AssertNotCalled(t, "CreateWorkflowOutboxEntry", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		})
 	}
 }

@@ -81,6 +81,11 @@ func (m *MockDB) UpdateCluster(ctx context.Context, cluster *db.Cluster) (db.Clu
 	return v, args.Error(1)
 }
 
+func (m *MockDB) LockSelfAdoption(ctx context.Context) error {
+	args := m.Called(ctx)
+	return args.Error(0)
+}
+
 func (m *MockDB) UpdateClusterNextCertRenewalDue(ctx context.Context, clusterID uuid.UUID, nextDue time.Time) error {
 	args := m.Called(ctx, clusterID, nextDue)
 	return args.Error(0)
@@ -336,6 +341,11 @@ func (m *MockTx) UpdateCluster(ctx context.Context, cluster *db.Cluster) (db.Clu
 		return db.Cluster{}, args.Error(1)
 	}
 	return v, args.Error(1)
+}
+
+func (m *MockTx) LockSelfAdoption(ctx context.Context) error {
+	args := m.Called(ctx)
+	return args.Error(0)
 }
 
 func (m *MockTx) UpdateClusterNextCertRenewalDue(ctx context.Context, clusterID uuid.UUID, nextDue time.Time) error {

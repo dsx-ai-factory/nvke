@@ -616,6 +616,11 @@ type ClusterQueries interface {
 	CreateCluster(ctx context.Context, cluster *Cluster) (Cluster, error)
 	UpdateCluster(ctx context.Context, cluster *Cluster) (Cluster, error)
 	UpdateClusterNextCertRenewalDue(ctx context.Context, clusterID uuid.UUID, nextDue time.Time) error
+	// LockSelfAdoption takes a transaction-scoped advisory lock that serializes
+	// self-adoptions, so a check for an adopted cluster and the insert that
+	// follows it run as one step. Use only inside RunInTx: the lock is released
+	// when the transaction ends.
+	LockSelfAdoption(ctx context.Context) error
 	// UpdateClusterConditions writes only the conditions column and leaves
 	// updated_at alone, for periodic observations that are not cluster changes.
 	UpdateClusterConditions(ctx context.Context, cluster *Cluster) error
@@ -701,6 +706,13 @@ func (q *queriesImpl) UpdateCluster(ctx context.Context, cluster *Cluster) (Clus
 		return Cluster{}, err
 	}
 	return *cluster, notFoundErrIfNoRowsAffected(res)
+}
+
+func (q *queriesImpl) LockSelfAdoption(ctx context.Context) error {
+	if _, err := q.db.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext(?))`, "nvke/self-adopt"); err != nil {
+		return fmt.Errorf("lock self-adoption: %w", err)
+	}
+	return nil
 }
 
 func (q *queriesImpl) UpdateClusterNextCertRenewalDue(ctx context.Context, clusterID uuid.UUID, nextDue time.Time) error {

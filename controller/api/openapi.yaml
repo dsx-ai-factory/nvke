@@ -315,12 +315,14 @@ paths:
         identity. Until then, workers cannot join the cluster.
 
         The operator keeps managing the control plane outside NVKE: NVKE never
-        upgrades, replaces, remediates or deletes an adopted control-plane node.
+        upgrades, reconfigures, renews certificates on, replaces, remediates or
+        deletes an adopted control-plane node.
         Adopt sets `enableCPNodeRecycling` to false and
         `controlPlaneConfig.autoScaleDownDisabled` and
         `controlPlaneConfig.nodeRebalanceDisabled` to true, and
         `PATCH /clusters/{clusterID}` refuses changing them back. It also
-        refuses `controlPlaneKubernetesVersion`, any
+        refuses `controlPlaneKubernetesVersion`, turning on `enableEtcdEncryption`
+        or `enableOidc`, any
         `controlPlaneConfig.desiredCount` change, `controlPlaneConfig.nico` and
         any other change to a field that replaces nodes. `DELETE /nodes/{nodeID}`
         refuses an adopted node. `DELETE /clusters/{clusterID}` removes only

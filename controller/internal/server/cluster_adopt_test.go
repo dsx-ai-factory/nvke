@@ -192,6 +192,8 @@ func TestSelfAdoptClusterRecordsAdoptedNodes(t *testing.T) {
 	store := &testutil.MockDB{MockTx: tx}
 	store.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
 	store.On("ListClusters", mock.Anything, mock.Anything).Return([]db.Cluster{{ID: uuid.New(), Name: "tenant"}}, nil)
+	locked := tx.On("LockSelfAdoption", mock.Anything).Return(nil).Once()
+	tx.On("ListClusters", mock.Anything, mock.Anything).Return([]db.Cluster{{ID: uuid.New(), Name: "tenant"}}, nil).Once().NotBefore(locked)
 	tx.On("CreateCluster", mock.Anything, mock.MatchedBy(func(c *db.Cluster) bool {
 		return c.IsAdopted() && !c.OIDCAuthEnabled && !c.EnableCPNodeRecycling &&
 			c.ControlPlaneConfig.DesiredCount == 2 && c.ControlPlaneConfig.AutoScaleDownDisabled && c.ControlPlaneConfig.NodeRebalanceDisabled &&
@@ -229,6 +231,31 @@ func TestSelfAdoptClusterRefusesASecondAdoption(t *testing.T) {
 	require.True(t, ok, "expected SelfAdoptCluster400JSONResponse, got %T", resp)
 	assert.Contains(t, bad.Message, "already adopted")
 	tx.AssertNotCalled(t, "CreateCluster", mock.Anything, mock.Anything)
+}
+
+// TestSelfAdoptClusterRefusesAnAdoptionCommittedAfterTheCheck pins that the
+// one-adopted-cluster rule holds across concurrent requests: an adoption that
+// commits after this request's early check is found again under the
+// self-adoption lock, and this request gets a 400 without recording anything.
+func TestSelfAdoptClusterRefusesAnAdoptionCommittedAfterTheCheck(t *testing.T) {
+	tx := &testutil.MockTx{}
+	store := &testutil.MockDB{MockTx: tx}
+	store.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+	store.On("ListClusters", mock.Anything, mock.Anything).Return([]db.Cluster{}, nil)
+	locked := tx.On("LockSelfAdoption", mock.Anything).Return(nil).Once()
+	tx.On("ListClusters", mock.Anything, mock.Anything).Return([]db.Cluster{
+		{ID: uuid.New(), Name: "site-b", Conditions: db.ClusterConditions{Adopted: db.NewCondition(true, "Adopted")}},
+	}, nil).Once().NotBefore(locked)
+
+	resp, err := newAdoptTestService(store).SelfAdoptCluster(t.Context(), api.SelfAdoptClusterRequestObject{Body: adoptTestRequest()})
+
+	require.NoError(t, err)
+	bad, ok := resp.(api.SelfAdoptCluster400JSONResponse)
+	require.True(t, ok, "expected SelfAdoptCluster400JSONResponse, got %T", resp)
+	assert.Contains(t, bad.Message, "already adopted")
+	tx.AssertExpectations(t)
+	tx.AssertNotCalled(t, "CreateCluster", mock.Anything, mock.Anything)
+	tx.AssertNotCalled(t, "CreateNode", mock.Anything, mock.Anything)
 }
 
 func TestSelfAdoptClusterIsRefusedWhileDisabled(t *testing.T) {

@@ -68,6 +68,11 @@ func (s *clusterService) SelfAdoptCluster(ctx context.Context, req api.SelfAdopt
 	var created db.Cluster
 	if err == nil {
 		err = s.db.RunInTx(ctx, func(ctx context.Context, tx db.Tx) error {
+			// Re-check under a lock held to commit: two adoptions with different
+			// names could both pass the earlier check.
+			if err := refuseSecondAdoption(ctx, tx); err != nil {
+				return err
+			}
 			dbCluster, err := DBClusterFromAPI(body)
 			if err != nil {
 				return fmt.Errorf("failed to convert cluster request: %w", err)
@@ -102,6 +107,27 @@ func (s *clusterService) SelfAdoptCluster(ctx context.Context, req api.SelfAdopt
 	return api.SelfAdoptCluster201JSONResponse(APIClusterFromDB(&created)), nil
 }
 
+func errSecondAdoption() error {
+	return newBadRequestErrorf("a cluster is already adopted: this controller adopts only the cluster it runs on")
+}
+
+// refuseSecondAdoption takes the self-adoption lock in tx and refuses when a
+// cluster is already adopted. Holding the lock until tx commits makes the check
+// and the insert after it one step across concurrent requests.
+func refuseSecondAdoption(ctx context.Context, tx db.Tx) error {
+	if err := tx.LockSelfAdoption(ctx); err != nil {
+		return err
+	}
+	recorded, err := tx.ListClusters(ctx, db.ClusterFilters{})
+	if err != nil {
+		return fmt.Errorf("listing clusters: %w", err)
+	}
+	if slices.ContainsFunc(recorded, db.Cluster.IsAdopted) {
+		return errSecondAdoption()
+	}
+	return nil
+}
+
 // readAdoption validates the request, reads the cluster the controller runs on,
 // and returns the createCluster body that records it. A request or cluster NVKE
 // cannot adopt is a *badRequestError.
@@ -121,13 +147,14 @@ func (s *clusterService) readAdoption(ctx context.Context, req *api.SelfAdoptClu
 	if s.k8sClient == nil {
 		return nil, nil, errors.New("adopting a cluster needs a Kubernetes client")
 	}
-	// The controller runs on one cluster, and an adopted record cannot be deleted.
+	// The controller runs on one cluster, so it adopts at most one. This early
+	// check spares reading the cluster. SelfAdoptCluster repeats it under a lock.
 	recorded, err := s.db.ListClusters(ctx, db.ClusterFilters{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing clusters: %w", err)
 	}
 	if slices.ContainsFunc(recorded, db.Cluster.IsAdopted) {
-		return nil, nil, newBadRequestErrorf("a cluster is already adopted: this controller adopts only the cluster it runs on")
+		return nil, nil, errSecondAdoption()
 	}
 
 	// ProvisionCluster force-applies the Cluster API scaffold under the cluster's
