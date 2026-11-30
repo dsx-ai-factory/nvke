@@ -21,6 +21,7 @@ func TestDefaultCNIVersion(t *testing.T) {
 		{name: "calico has a default", plugin: db.CNICalico, wantVersion: db.DefaultCalicoCNIVersion, wantOK: true},
 		{name: "ovn-kubernetes has a default", plugin: db.CNIOvnKubernetes, wantVersion: db.DefaultOvnKubernetesCNIVersion, wantOK: true},
 		{name: "an unknown plugin has no default", plugin: db.CniPlugin("cilium")},
+		{name: "an empty plugin is not defaulted to ovn-kubernetes", plugin: db.CniPlugin("")},
 	}
 
 	for _, tt := range tests {
@@ -44,6 +45,7 @@ func TestEffectiveCNIVersion(t *testing.T) {
 		{name: "a blank version falls back to the default", plugin: db.CNIOvnKubernetes, version: "  ", want: db.DefaultOvnKubernetesCNIVersion},
 		{name: "an explicit version wins and is trimmed", plugin: db.CNIOvnKubernetes, version: " 1.4.0 ", want: "1.4.0"},
 		{name: "an unknown plugin has no default version", plugin: db.CniPlugin("cilium")},
+		{name: "an empty plugin has no default version", plugin: db.CniPlugin("")},
 		{name: "an unknown plugin keeps a version it was given", plugin: db.CniPlugin("cilium"), version: "1.0.0", want: "1.0.0"},
 	}
 
