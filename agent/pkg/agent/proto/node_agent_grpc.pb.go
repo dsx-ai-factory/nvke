@@ -75,6 +75,9 @@ const (
 	NodeAgent_ConfigureAptRepo_FullMethodName                             = "/proto.NodeAgent/ConfigureAptRepo"
 	NodeAgent_RemoveAptRepo_FullMethodName                                = "/proto.NodeAgent/RemoveAptRepo"
 	NodeAgent_PatchAPIServerManifest_FullMethodName                       = "/proto.NodeAgent/PatchAPIServerManifest"
+	NodeAgent_InitControlPlane_FullMethodName                             = "/proto.NodeAgent/InitControlPlane"
+	NodeAgent_JoinControlPlane_FullMethodName                             = "/proto.NodeAgent/JoinControlPlane"
+	NodeAgent_GetControlPlaneBootstrapStatus_FullMethodName               = "/proto.NodeAgent/GetControlPlaneBootstrapStatus"
 )
 
 // NodeAgentClient is the client API for NodeAgent service.
@@ -382,6 +385,23 @@ type NodeAgentClient interface {
 	//	                     non-canonical file path, content over 1 MiB, or a
 	//	                     malformed flag op).
 	PatchAPIServerManifest(ctx context.Context, in *PatchAPIServerManifestRequest, opts ...grpc.CallOption) (*PatchAPIServerManifestResponse, error)
+	// InitControlPlane starts bootstrapping the first control-plane host of a
+	// cluster as an asynchronous operation and returns its status. Retrying with
+	// the same operation_id returns the existing operation. A request whose CA
+	// material differs from PKI already installed on the host is rejected with
+	// FailedPrecondition and the host is not modified.
+	InitControlPlane(ctx context.Context, in *InitControlPlaneRequest, opts ...grpc.CallOption) (*InitControlPlaneResponse, error)
+	// JoinControlPlane starts bootstrapping an additional control-plane host. The
+	// agent adds the host's etcd member as a learner through
+	// existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
+	// and the operation succeeds after the learner is promoted to a voter. Retry
+	// and conflict behavior match InitControlPlane.
+	JoinControlPlane(ctx context.Context, in *JoinControlPlaneRequest, opts ...grpc.CallOption) (*JoinControlPlaneResponse, error)
+	// GetControlPlaneBootstrapStatus returns the status of an InitControlPlane or
+	// JoinControlPlane operation. It returns NotFound for an unknown operation_id
+	// and FailedPrecondition when the operation was interrupted by an agent
+	// restart; retry the bootstrap with a new operation_id in that case.
+	GetControlPlaneBootstrapStatus(ctx context.Context, in *GetControlPlaneBootstrapStatusRequest, opts ...grpc.CallOption) (*GetControlPlaneBootstrapStatusResponse, error)
 }
 
 type nodeAgentClient struct {
@@ -970,6 +990,36 @@ func (c *nodeAgentClient) PatchAPIServerManifest(ctx context.Context, in *PatchA
 	return out, nil
 }
 
+func (c *nodeAgentClient) InitControlPlane(ctx context.Context, in *InitControlPlaneRequest, opts ...grpc.CallOption) (*InitControlPlaneResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InitControlPlaneResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_InitControlPlane_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) JoinControlPlane(ctx context.Context, in *JoinControlPlaneRequest, opts ...grpc.CallOption) (*JoinControlPlaneResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(JoinControlPlaneResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_JoinControlPlane_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) GetControlPlaneBootstrapStatus(ctx context.Context, in *GetControlPlaneBootstrapStatusRequest, opts ...grpc.CallOption) (*GetControlPlaneBootstrapStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetControlPlaneBootstrapStatusResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_GetControlPlaneBootstrapStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NodeAgentServer is the server API for NodeAgent service.
 // All implementations must embed UnimplementedNodeAgentServer
 // for forward compatibility
@@ -1275,6 +1325,23 @@ type NodeAgentServer interface {
 	//	                     non-canonical file path, content over 1 MiB, or a
 	//	                     malformed flag op).
 	PatchAPIServerManifest(context.Context, *PatchAPIServerManifestRequest) (*PatchAPIServerManifestResponse, error)
+	// InitControlPlane starts bootstrapping the first control-plane host of a
+	// cluster as an asynchronous operation and returns its status. Retrying with
+	// the same operation_id returns the existing operation. A request whose CA
+	// material differs from PKI already installed on the host is rejected with
+	// FailedPrecondition and the host is not modified.
+	InitControlPlane(context.Context, *InitControlPlaneRequest) (*InitControlPlaneResponse, error)
+	// JoinControlPlane starts bootstrapping an additional control-plane host. The
+	// agent adds the host's etcd member as a learner through
+	// existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
+	// and the operation succeeds after the learner is promoted to a voter. Retry
+	// and conflict behavior match InitControlPlane.
+	JoinControlPlane(context.Context, *JoinControlPlaneRequest) (*JoinControlPlaneResponse, error)
+	// GetControlPlaneBootstrapStatus returns the status of an InitControlPlane or
+	// JoinControlPlane operation. It returns NotFound for an unknown operation_id
+	// and FailedPrecondition when the operation was interrupted by an agent
+	// restart; retry the bootstrap with a new operation_id in that case.
+	GetControlPlaneBootstrapStatus(context.Context, *GetControlPlaneBootstrapStatusRequest) (*GetControlPlaneBootstrapStatusResponse, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }
 
@@ -1440,6 +1507,15 @@ func (UnimplementedNodeAgentServer) RemoveAptRepo(context.Context, *RemoveAptRep
 }
 func (UnimplementedNodeAgentServer) PatchAPIServerManifest(context.Context, *PatchAPIServerManifestRequest) (*PatchAPIServerManifestResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method PatchAPIServerManifest not implemented")
+}
+func (UnimplementedNodeAgentServer) InitControlPlane(context.Context, *InitControlPlaneRequest) (*InitControlPlaneResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method InitControlPlane not implemented")
+}
+func (UnimplementedNodeAgentServer) JoinControlPlane(context.Context, *JoinControlPlaneRequest) (*JoinControlPlaneResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method JoinControlPlane not implemented")
+}
+func (UnimplementedNodeAgentServer) GetControlPlaneBootstrapStatus(context.Context, *GetControlPlaneBootstrapStatusRequest) (*GetControlPlaneBootstrapStatusResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetControlPlaneBootstrapStatus not implemented")
 }
 func (UnimplementedNodeAgentServer) mustEmbedUnimplementedNodeAgentServer() {}
 
@@ -2419,6 +2495,60 @@ func _NodeAgent_PatchAPIServerManifest_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeAgent_InitControlPlane_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InitControlPlaneRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).InitControlPlane(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_InitControlPlane_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).InitControlPlane(ctx, req.(*InitControlPlaneRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_JoinControlPlane_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(JoinControlPlaneRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).JoinControlPlane(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_JoinControlPlane_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).JoinControlPlane(ctx, req.(*JoinControlPlaneRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_GetControlPlaneBootstrapStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetControlPlaneBootstrapStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).GetControlPlaneBootstrapStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_GetControlPlaneBootstrapStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).GetControlPlaneBootstrapStatus(ctx, req.(*GetControlPlaneBootstrapStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NodeAgent_ServiceDesc is the grpc.ServiceDesc for NodeAgent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2629,6 +2759,18 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PatchAPIServerManifest",
 			Handler:    _NodeAgent_PatchAPIServerManifest_Handler,
+		},
+		{
+			MethodName: "InitControlPlane",
+			Handler:    _NodeAgent_InitControlPlane_Handler,
+		},
+		{
+			MethodName: "JoinControlPlane",
+			Handler:    _NodeAgent_JoinControlPlane_Handler,
+		},
+		{
+			MethodName: "GetControlPlaneBootstrapStatus",
+			Handler:    _NodeAgent_GetControlPlaneBootstrapStatus_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

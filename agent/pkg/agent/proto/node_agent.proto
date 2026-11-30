@@ -361,6 +361,26 @@ service NodeAgent {
   //                        non-canonical file path, content over 1 MiB, or a
   //                        malformed flag op).
   rpc PatchAPIServerManifest(PatchAPIServerManifestRequest) returns (PatchAPIServerManifestResponse) {}
+
+  // InitControlPlane starts bootstrapping the first control-plane host of a
+  // cluster as an asynchronous operation and returns its status. Retrying with
+  // the same operation_id returns the existing operation. A request whose CA
+  // material differs from PKI already installed on the host is rejected with
+  // FailedPrecondition and the host is not modified.
+  rpc InitControlPlane(InitControlPlaneRequest) returns (InitControlPlaneResponse) {}
+
+  // JoinControlPlane starts bootstrapping an additional control-plane host. The
+  // agent adds the host's etcd member as a learner through
+  // existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
+  // and the operation succeeds after the learner is promoted to a voter. Retry
+  // and conflict behavior match InitControlPlane.
+  rpc JoinControlPlane(JoinControlPlaneRequest) returns (JoinControlPlaneResponse) {}
+
+  // GetControlPlaneBootstrapStatus returns the status of an InitControlPlane or
+  // JoinControlPlane operation. It returns NotFound for an unknown operation_id
+  // and FailedPrecondition when the operation was interrupted by an agent
+  // restart; retry the bootstrap with a new operation_id in that case.
+  rpc GetControlPlaneBootstrapStatus(GetControlPlaneBootstrapStatusRequest) returns (GetControlPlaneBootstrapStatusResponse) {}
 }
 
 message GetSupportBundleRequest {
@@ -1481,4 +1501,113 @@ message KubernetesCertificateObservation {
 
 message InspectKubernetesCertificatesResponse {
   repeated KubernetesCertificateObservation certificates = 1;
+}
+
+// ControlPlaneBootstrap carries the inputs InitControlPlane and
+// JoinControlPlane share. Fields marked secret are redacted from logs and
+// error details.
+message ControlPlaneBootstrap {
+  ControlPlaneCluster cluster = 1;
+  ControlPlaneHost host = 2;
+  ControlPlanePKI pki = 3;
+  // Secret. The cluster's Kubernetes API encryption key.
+  string api_encryption_key = 4;
+  // Name of the encryption provider key. Must match the name already in use on
+  // the cluster's other control-plane hosts.
+  string api_encryption_key_name = 5;
+  // kubeadm configuration the controller rendered for this host, in the
+  // v1beta4 schema: InitConfiguration, ClusterConfiguration and
+  // KubeletConfiguration. For JoinControlPlane the agent adds the etcd
+  // initial-cluster settings from the live member list.
+  string kubeadm_config = 6;
+  // Written in request order before kubeadm runs, and left on the host.
+  repeated File staged_files = 7;
+}
+
+// ControlPlaneCluster identifies the cluster a control-plane host belongs to.
+message ControlPlaneCluster {
+  string cluster_id = 1;
+  // Kubernetes version with a leading v, for example v1.36.3. Must match
+  // kubernetesVersion in kubeadm_config.
+  string kubernetes_version = 2;
+  // When true, the kubelet runs static pods without API credentials and never
+  // registers a Node, and the cluster publishes no kubeadm ConfigMaps.
+  bool isolated = 3;
+}
+
+// ControlPlaneHost describes the host being bootstrapped.
+message ControlPlaneHost {
+  // Host name. kubeadm also uses it as the etcd member name.
+  string name = 1;
+  // Address the API server and etcd advertise on.
+  string advertise_address = 2;
+}
+
+// ControlPlanePKI carries the cluster PKI in one of the supported modes.
+message ControlPlanePKI {
+  oneof mode {
+    LocalPKI local = 1;
+  }
+  // Secret private key. Sent in every mode, because service-account tokens are
+  // signed on the host.
+  KeyPair service_account = 3;
+  // External PKI mode.
+  reserved 2;
+}
+
+// LocalPKI carries the CA key pairs the agent signs host certificates with.
+message LocalPKI {
+  CertificateAuthority cluster_ca = 1;
+  CertificateAuthority etcd_ca = 2;
+  CertificateAuthority front_proxy_ca = 3;
+}
+
+// CertificateAuthority is a PEM-encoded CA certificate and its private key.
+message CertificateAuthority {
+  bytes certificate_pem = 1;
+  // Secret.
+  bytes private_key_pem = 2;
+}
+
+// KeyPair is a PEM-encoded public and private key.
+message KeyPair {
+  bytes public_key_pem = 1;
+  // Secret.
+  bytes private_key_pem = 2;
+}
+
+message InitControlPlaneRequest {
+  // Idempotency key for the operation. After an agent restart interrupts an
+  // operation, retry with a new value.
+  string operation_id = 1;
+  ControlPlaneBootstrap bootstrap = 2;
+}
+
+message InitControlPlaneResponse {
+  NodeAgentOperationStatus operation = 1;
+}
+
+message JoinControlPlaneRequest {
+  // Idempotency key for the operation. After an agent restart interrupts an
+  // operation, retry with a new value.
+  string operation_id = 1;
+  ControlPlaneBootstrap bootstrap = 2;
+  // Client URLs of current etcd members, for example https://10.0.0.1:2379.
+  repeated string existing_etcd_endpoints = 3;
+  // Peer URL of this host's etcd member, for example https://10.0.0.2:2380.
+  string etcd_peer_url = 4;
+}
+
+message JoinControlPlaneResponse {
+  NodeAgentOperationStatus operation = 1;
+}
+
+message GetControlPlaneBootstrapStatusRequest {
+  string operation_id = 1;
+}
+
+message GetControlPlaneBootstrapStatusResponse {
+  NodeAgentOperationStatus operation = 1;
+  // Hex ID of this host's etcd member, set once the member exists.
+  string etcd_member_id = 2;
 }
