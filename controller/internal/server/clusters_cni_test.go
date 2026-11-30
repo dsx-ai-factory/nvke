@@ -59,7 +59,14 @@ func TestClusterService_CreateClusterCNIPlugin(t *testing.T) {
 			wantVersion: ovnVersion,
 		},
 		{
-			name:        "an omitted plugin accepts custom CIDRs",
+			name:        "an omitted plugin is refused custom CIDRs",
+			network:     &api.ClusterNetworkCreateConfig{PodCIDR: "10.64.0.0/16", ServiceCIDR: "10.200.0.0/16"},
+			wantStatus:  http.StatusBadRequest,
+			wantMessage: "custom pod or service CIDRs require CNI plugin",
+		},
+		{
+			name:        "an explicit ovn-kubernetes accepts custom CIDRs",
+			plugin:      api.CreateClusterRequestCniPluginOvnKubernetes,
 			network:     &api.ClusterNetworkCreateConfig{PodCIDR: "10.64.0.0/16", ServiceCIDR: "10.200.0.0/16"},
 			wantStatus:  http.StatusCreated,
 			wantPlugin:  db.CNIOvnKubernetes,

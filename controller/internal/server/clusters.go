@@ -197,7 +197,7 @@ func (s *clusterService) CreateCluster(ctx context.Context, req api.CreateCluste
 		}
 		return nil, err
 	}
-	if err := network.validateCNI(db.EffectiveCNIPlugin(db.CniPlugin(req.Body.CniPlugin))); err != nil {
+	if err := network.validateCNI(db.CniPlugin(req.Body.CniPlugin)); err != nil {
 		return api.CreateCluster400JSONResponse{Message: err.Error()}, nil
 	}
 
