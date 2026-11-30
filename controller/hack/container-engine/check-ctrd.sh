@@ -11,6 +11,8 @@ set -uo pipefail
 # shellcheck source=lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 ce_init || exit 1
+# shellcheck source=check-lib.sh
+source "${CE_DIR}/check-lib.sh"
 
 CNI_DEFAULT_DIRS=(/opt/cni/bin /usr/local/libexec/cni /usr/local/lib/cni /usr/libexec/cni /usr/lib/cni)
 # The plugins the networks ctrd writes use. kind's IPv6 subnet is configured on
@@ -19,20 +21,7 @@ CNI_DEFAULT_DIRS=(/opt/cni/bin /usr/local/libexec/cni /usr/local/lib/cni /usr/li
 CNI_PLUGINS=(bridge portmap firewall host-local loopback)
 namespace="${CTRD_NAMESPACE:-ctrd}"
 
-failures=0
-ok() { echo "[container-engine] ok: $*"; }
-warn() { echo "[container-engine] WARN: $*" >&2; }
-fail() {
-  echo "[container-engine] FAIL: $*" >&2
-  failures=$((failures + 1))
-}
-
-if (( EUID != 0 )) && ! sudo -n true 2>/dev/null; then
-  fail "passwordless sudo is required: containerd is a rootful service, and ctrd makes network namespaces and CNI interfaces, so every ctrd call runs through 'sudo -n'," \
-    "and a prompt would hang the tools that call it. Grant it (a NOPASSWD sudoers rule for this user), then run this again."
-  # Nothing below can run as root without it.
-  exit 1
-fi
+check_sudo ctrd "and ctrd makes network namespaces and CNI interfaces"
 
 real="${CTRD_REAL:-${CE_DIR}/../../bin/ctrd}"
 if [[ ! -x "${real}" ]]; then
@@ -56,22 +45,7 @@ if [[ -n "${CNI_PATH:-}" ]]; then
 else
   cni_dirs=("${CNI_DEFAULT_DIRS[@]}")
 fi
-missing=()
-for plugin in "${CNI_PLUGINS[@]}"; do
-  found=false
-  for dir in "${cni_dirs[@]}"; do
-    if [[ -x "${dir}/${plugin}" ]]; then
-      found=true
-      break
-    fi
-  done
-  [[ "${found}" == true ]] || missing+=("${plugin}")
-done
-if (( ${#missing[@]} > 0 )); then
-  fail "CNI plugins missing from ${cni_dirs[*]}: ${missing[*]}. Install the containernetworking plugins, or set CNI_PATH."
-else
-  ok "CNI plugins in ${cni_dirs[*]}"
-fi
+check_cni_plugins "${CNI_PLUGINS[*]}" "${cni_dirs[@]}"
 
 # ctrd build drives buildkitd through buildctl, both looked up as root.
 if ! ce_as_root sh -c 'command -v buildctl >/dev/null'; then
@@ -98,14 +72,7 @@ command -v iptables >/dev/null 2>&1 || fail "iptables is required to allow forwa
 # The nodes' /var, and so their containerd, live in ctrd's state directory, where
 # the node's own containerd needs a filesystem it can mount overlay on.
 root="${CTRD_ROOT:-/var/lib/ctrd}"
-probe="${root}"
-while [[ ! -e "${probe}" && "${probe}" != / ]]; do probe="$(dirname "${probe}")"; done
-fstype="$(stat -f -c %T "${probe}" 2>/dev/null || true)"
-if [[ "${fstype}" == overlay* ]]; then
-  fail "ctrd's state directory ${root} is on ${fstype}: the nodes' containerd cannot mount overlay there. Set CTRD_ROOT to a path on a disk filesystem."
-else
-  ok "ctrd state directory ${root} is on ${fstype:-an unknown filesystem}"
-fi
+check_not_overlay "ctrd state directory" "${root}" "Set CTRD_ROOT to a path on a disk filesystem."
 
 # Containers get the host's real upstream resolvers, not a loopback stub.
 if [[ -n "${CTRD_DNS:-}" ]]; then

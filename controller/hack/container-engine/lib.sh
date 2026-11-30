@@ -40,20 +40,15 @@ ce_cli() { printf '%s\n' "${CONTAINER_CLI:-docker}"; }
 ce_init() {
   case "$(ce_cli)" in
     docker) ;;
-    nerdctl)
+    nerdctl | ctrd)
+      local shim="${CE_SHIM_DIR}"
+      [[ "$(ce_cli)" != ctrd ]] || shim="${CE_SHIM_DIR}/ctrd"
       case ":${PATH}:" in
-        ":${CE_SHIM_DIR}:"*) ;;
-        *) export PATH="${CE_SHIM_DIR}:${PATH}" ;;
+        ":${shim}:"*) ;;
+        *) export PATH="${shim}:${PATH}" ;;
       esac
-      export KIND_EXPERIMENTAL_PROVIDER=nerdctl
-      ;;
-    ctrd)
-      case ":${PATH}:" in
-        ":${CE_SHIM_DIR}/ctrd:"*) ;;
-        *) export PATH="${CE_SHIM_DIR}/ctrd:${PATH}" ;;
-      esac
-      # kind's provider for this engine is its nerdctl one, and the shim directory
-      # holds the binary of that name that kind runs.
+      # kind's provider for either is its nerdctl one; the shim directory holds
+      # the binary of that name that kind runs.
       export KIND_EXPERIMENTAL_PROVIDER=nerdctl
       ;;
     *)

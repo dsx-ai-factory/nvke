@@ -35,22 +35,10 @@ if [[ -z "${real}" ]]; then
   exit 127
 fi
 
-if (( EUID == 0 )); then
-  exec "${real}" "$@"
-fi
+# shellcheck source=../exec-as-root.sh
+source "${here}/../exec-as-root.sh"
 
 # What nerdctl reads from the environment to find containerd, buildkitd and the
 # CNI configuration, and to pull through a proxy. sudo drops all of it.
-keep=()
-for name in CONTAINERD_ADDRESS CONTAINERD_NAMESPACE BUILDKIT_HOST NETCONFPATH CNI_PATH NERDCTL_TOML \
-  HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
-  if [[ -n "${!name:-}" ]]; then
-    keep+=("${name}")
-  fi
-done
-
-sudo_args=(-n)
-if (( ${#keep[@]} > 0 )); then
-  sudo_args+=("--preserve-env=$(IFS=,; echo "${keep[*]}")")
-fi
-exec sudo "${sudo_args[@]}" "${real}" "$@"
+exec_as_root "CONTAINERD_ADDRESS CONTAINERD_NAMESPACE BUILDKIT_HOST NETCONFPATH CNI_PATH NERDCTL_TOML \
+  HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy" "${real}" "$@"

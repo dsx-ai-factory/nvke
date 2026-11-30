@@ -27,20 +27,8 @@ if [[ ! -x "${real}" ]]; then
   exit 127
 fi
 
-if (( EUID == 0 )); then
-  exec "${real}" "$@"
-fi
+# shellcheck source=../../exec-as-root.sh
+source "${here}/../../exec-as-root.sh"
 
 # What ctrd reads from the environment; sudo drops all of it.
-keep=()
-for name in CTRD_ROOT CTRD_NAMESPACE CTRD_DNS CONTAINERD_ADDRESS BUILDKIT_HOST CNI_PATH; do
-  if [[ -n "${!name:-}" ]]; then
-    keep+=("${name}")
-  fi
-done
-
-sudo_args=(-n)
-if (( ${#keep[@]} > 0 )); then
-  sudo_args+=("--preserve-env=$(IFS=,; echo "${keep[*]}")")
-fi
-exec sudo "${sudo_args[@]}" "${real}" "$@"
+exec_as_root "CTRD_ROOT CTRD_NAMESPACE CTRD_DNS CONTAINERD_ADDRESS BUILDKIT_HOST CNI_PATH" "${real}" "$@"

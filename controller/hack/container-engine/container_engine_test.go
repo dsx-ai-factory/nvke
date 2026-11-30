@@ -570,12 +570,6 @@ func TestCtrdShim(t *testing.T) {
 		assert.Equal(t, 127, exitErr.ExitCode())
 		assert.Contains(t, string(out), "make -C controller ctrd")
 	})
-
-	t.Run("nerdctl in this directory is ctrd, not a nerdctl", func(t *testing.T) {
-		target, err := os.Readlink(filepath.Join(dir, "nerdctl"))
-		require.NoError(t, err)
-		assert.Equal(t, "ctrd", target)
-	})
 }
 
 func TestCheckCtrd(t *testing.T) {

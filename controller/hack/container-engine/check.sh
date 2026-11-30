@@ -20,6 +20,8 @@ case "$(ce_cli)" in
   ctrd) exec bash "${CE_DIR}/check-ctrd.sh" ;;
   *) exit 0 ;;
 esac
+# shellcheck source=check-lib.sh
+source "${CE_DIR}/check-lib.sh"
 
 # Where nerdctl looks for CNI plugins, in its order (pkg/defaults), and the
 # plugins its default bridge network and kind's need.
@@ -29,22 +31,9 @@ CNI_PLUGINS=(bridge portmap firewall tuning host-local loopback)
 # kind's own floor for its nerdctl provider.
 MIN_NERDCTL_VERSION=1.7.0
 
-failures=0
-ok() { echo "[container-engine] ok: $*"; }
-warn() { echo "[container-engine] WARN: $*" >&2; }
-fail() {
-  echo "[container-engine] FAIL: $*" >&2
-  failures=$((failures + 1))
-}
-
 version_at_least() { [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" == "$2" ]]; }
 
-if (( EUID != 0 )) && ! sudo -n true 2>/dev/null; then
-  fail "passwordless sudo is required: containerd is a rootful service, so every nerdctl call runs through 'sudo -n'," \
-    "and a prompt would hang the tools that call it. Grant it (a NOPASSWD sudoers rule for this user), then run this again."
-  # Nothing below can run as root without it.
-  exit 1
-fi
+check_sudo nerdctl
 
 version_out="$(nerdctl --version 2>&1)" || {
   fail "nerdctl did not run: ${version_out}"
@@ -79,22 +68,7 @@ else
   done
   [[ ${#cni_dirs[@]} -gt 0 ]] || cni_dirs=("${CNI_DEFAULT_DIRS[0]}")
 fi
-missing=()
-for plugin in "${CNI_PLUGINS[@]}"; do
-  found=false
-  for dir in "${cni_dirs[@]}"; do
-    if [[ -x "${dir}/${plugin}" ]]; then
-      found=true
-      break
-    fi
-  done
-  [[ "${found}" == true ]] || missing+=("${plugin}")
-done
-if (( ${#missing[@]} > 0 )); then
-  fail "CNI plugins missing from ${cni_dirs[*]}: ${missing[*]}. Install the containernetworking plugins, or set CNI_PATH."
-else
-  ok "CNI plugins in ${cni_dirs[*]}"
-fi
+check_cni_plugins "${CNI_PLUGINS[*]}" "${cni_dirs[@]}"
 
 # nerdctl build drives buildkitd through buildctl, both looked up as root.
 if ! ce_as_root sh -c 'command -v buildctl >/dev/null'; then
@@ -136,14 +110,7 @@ if [[ -r "${toml}" ]]; then
   configured="$(sed -n 's/^data_root *= *"\(.*\)".*/\1/p' "${toml}" | head -n1)"
   [[ -z "${configured}" ]] || data_root="${configured}"
 fi
-probe="${data_root}"
-while [[ ! -e "${probe}" && "${probe}" != / ]]; do probe="$(dirname "${probe}")"; done
-fstype="$(stat -f -c %T "${probe}" 2>/dev/null || true)"
-if [[ "${fstype}" == overlay* ]]; then
-  fail "nerdctl's data root ${data_root} is on ${fstype}: the nodes' containerd cannot mount overlay there. Set data_root in ${toml} to a path on a disk filesystem."
-else
-  ok "nerdctl data root ${data_root} is on ${fstype:-an unknown filesystem}"
-fi
+check_not_overlay "nerdctl data root" "${data_root}" "Set data_root in ${toml} to a path on a disk filesystem."
 
 for tool in iptables ip; do
   command -v "${tool}" >/dev/null 2>&1 || fail "${tool} is required to allow forwarding on the kind bridge"
