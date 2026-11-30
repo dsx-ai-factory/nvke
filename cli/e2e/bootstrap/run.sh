@@ -27,6 +27,12 @@
 #      and the suite fails at the end, naming the scan.
 #   5. Traefik serves a whoami Deployment on that cluster: hosts that already
 #      existed now serve traffic like any other cluster.
+#   6. With NVKECTL_E2E_SELF_ADOPT=1, after this suite deletes the bootstrap
+#      cluster: the operator installs the NVKE stack on the site the documented
+#      way (clusterctl init, then deploy/nvke-deploy-local.sh), and that
+#      controller adopts the cluster it runs on and adds NICo workers to it
+#      (TestE2E_SelfAdopt). nico-sim, on the node network, is the NICo the
+#      stack and the workers need: an adopted cluster is a NICo cluster.
 #
 # The EXIT trap also scans what the run printed and saved, the bootstrap log and
 # the diagnostics bundle, for credentials with gitleaks and gitleaks.toml. It
@@ -76,6 +82,9 @@ CONTROLLER_NAME=nvke-controller
 NODE_COUNT="${NVKECTL_E2E_NODES:-3}"
 NODE_PREFIX="${NVKECTL_E2E_NAME_PREFIX:-node}"
 NODE_NETWORK="${NVKECTL_E2E_NETWORK:-nvkectl-e2e-nodes}"
+NODE_SUBNET="${NVKECTL_E2E_SUBNET:-172.26.0.0/24}"
+# Stage 6, the self-adoption, runs only with NVKECTL_E2E_SELF_ADOPT=1.
+SELF_ADOPT="${NVKECTL_E2E_SELF_ADOPT:-0}"
 NODE1="nvkectl-e2e-${NODE_PREFIX}1"
 # The port nvke-agent listens on, as the site spec's nodeAgentPort defaults it.
 NODE_AGENT_PORT=15005
@@ -123,6 +132,14 @@ if [ -z "${CONTROL_PLANE_VIP}" ] && [ "${NODE_COUNT}" -gt 1 ]; then
   printf 'FAIL: NVKECTL_E2E_CONTROL_PLANE_VIP may be empty only when NVKECTL_E2E_NODES=1; multi-node control planes require kube-vip\n' >&2
   exit 1
 fi
+if [ "${SELF_ADOPT}" = 1 ]; then
+  [ -n "${CONTROL_PLANE_VIP}" ] || { printf 'FAIL: NVKECTL_E2E_SELF_ADOPT=1 needs the control-plane VIP\n' >&2; exit 1; }
+  # gcc: nico-sim stores its state in SQLite through cgo, and Go builds without
+  # cgo, silently, when it finds no C compiler.
+  for tool in clusterctl helm gcc jq ss; do
+    command -v "${tool}" >/dev/null 2>&1 || { printf 'FAIL: %s is required with NVKECTL_E2E_SELF_ADOPT=1\n' "${tool}" >&2; exit 1; }
+  done
+fi
 if [ -n "${CONTROL_PLANE_VIP}" ] && ! command -v jq >/dev/null 2>&1; then
   printf 'FAIL: jq is required for the control-plane VIP checks\n' >&2
   exit 1
@@ -166,9 +183,38 @@ CNI_BUNDLE_DIR="$(mktemp -d)"
 # KUBECACHEDIR moves that cache into the same scratch directory.
 export KUBECACHEDIR="${KUBECONFIG_DIR}/cache"
 
+# Stage 6, the self-adoption.
+NICO_SIM_DIR="${REPO_ROOT}/controller/nico-sim"
+PROFILES_FIXTURE_DIR="${REPO_ROOT}/controller/test/fixtures"
+SIM_PORT="${NVKECTL_E2E_NICO_SIM_PORT:-18080}"
+SIM_BIN="${CLI_DIR}/.local/nico-sim"
+SIM_STATE_DIR="$(mktemp -d)"
+SIM_LOG="${SIM_STATE_DIR}/nico-sim.log"
+# nico-sim's managed-container label, which is how teardown finds its workers.
+SIM_LABEL="nvidia.com/nico-containers.managed=true"
+# nico-sim's workers run the image the fake nodes are built from.
+SIM_NODE_IMAGE="${NVKECTL_E2E_BASE_IMAGE:-cwe-capd-kindest-node:local}"
+PROFILES_IMAGE="${NVKECTL_E2E_PROFILES_IMAGE:-cwe-profiles:nvkectl-e2e}"
+# nico-sim's seeded org. TestE2E_SelfAdopt names the same org and the seeded
+# site, VPC and subnet, so change them together.
+NICO_ORG_ID="novxwn552ssc"
+# The release the workers boot, from the releases fixture.
+WORKER_OS_PROFILE="nvke-local-dev-kindest-arm64"
+# The site controller's API NodePort, which deploy/nico sets.
+SITE_API_PORT=30080
+SELF_ADOPT_DIAGNOSTICS_DIR="${DIAGNOSTICS_DIR}/self-adopt"
+
 # ── Helpers ────────────────────────────────────────────────────────────────
 
 log() { printf '[nvkectl-bootstrap-e2e] %s\n' "$*"; }
+
+# Throwaway credentials for the site's stack install, distinct and unguessable,
+# so finding one in a log means it leaked. nico-sim accepts any token.
+random_hex() { od -An -N8 -tx1 /dev/urandom | tr -d ' \n'; }
+NICO_TOKEN_VALUE="e2e-nico-token-$(random_hex)"
+NODE_USER_VALUE="nvke-e2e"
+NODE_PASSWORD_VALUE="e2e-node-password-$(random_hex)"
+DATABASE_PASSWORD_VALUE="e2e-db-password-$(random_hex)"
 
 # fail logs one or more lines as a failure and exits 1. The EXIT trap then
 # collects diagnostics and tears down whatever was created.
@@ -247,6 +293,9 @@ scan_output_for_secrets() {
   printf 'spec:\n  usePassword: true\n  password: null\n' >"${work}/clean/password-state.txt"
   printf '{"env":[{"name":"POSTGRES_PASSWORD","valueFrom":{"secretKeyRef":{"name":"pg","key":"password"}}}]}\n' >"${work}/clean/env-secretref.txt"
   printf 'time=x level=INFO msg="chart values" usePassword=true\n' >"${work}/clean/password-flag.txt"
+  # The Bitnami postgresql chart's install notes, which the self-adopt stage's stack install prints.
+  # shellcheck disable=SC2016 # the command substitution is the sample's literal text
+  printf '    export POSTGRES_PASSWORD=$(kubectl get secret --namespace postgres pg -o jsonpath="{.data.password}" | base64 -d)\n' >"${work}/clean/helm-notes.txt"
   printf 'time=x level=WARN msg="OTEL_EXPORTER_OTLP_HEADERS is sent to the OTLP endpoint without TLS; use an https endpoint if the headers hold a credential"\n' >"${work}/clean/otlp-warning.txt"
   # The one line the rules allow, and the same line under another message, which
   # they must not allow. The hash is computed here, not written in this file: a
@@ -488,7 +537,7 @@ cleanup() {
   fi
 
   rm -f "${TENANT_KUBECONFIG}" "${ETCD_KEY_FILE}" "${BOOTSTRAP_LOG}" "${KNOWN_SECRETS_FILE}"
-  rm -rf "${KUBECONFIG_DIR}" "${CNI_BUNDLE_DIR}" "${BGP_RENDER_DIR}"
+  rm -rf "${KUBECONFIG_DIR}" "${CNI_BUNDLE_DIR}" "${BGP_RENDER_DIR}" "${SIM_STATE_DIR}"
   if [ "${scan_failed}" -ne 0 ] && [ "${status}" -eq 0 ]; then
     exit 1
   fi
@@ -541,6 +590,27 @@ remove_spire_vip() {
 remove_vip_forward_rule() {
   iptables -D FORWARD -i "$1" -o "$1" -j ACCEPT 2>/dev/null || true
 }
+stop_sim() {
+  log "stopping nico-sim"
+  if [ -s "${SIM_STATE_DIR}/nico-sim.pid" ]; then
+    kill "$(cat "${SIM_STATE_DIR}/nico-sim.pid")" 2>/dev/null || true
+  fi
+}
+remove_sim_nodes() {
+  local ids
+  ids="$(nerdctl ps -aq --filter "label=${SIM_LABEL}" 2>/dev/null || true)"
+  if [ -n "${ids}" ]; then
+    log "removing the worker containers nico-sim created"
+    # shellcheck disable=SC2086
+    nerdctl rm -f ${ids} >/dev/null 2>&1 || true
+  fi
+}
+# node_bridge prints the host bridge of the fake nodes' network.
+node_bridge() {
+  local id
+  id="$(nerdctl network inspect --format '{{.Id}}' "${NODE_NETWORK}")" || return 1
+  printf 'br-%s\n' "${id:0:12}"
+}
 
 # check_api_server accepts a VIP, server URL, and whitespace-separated node IPs.
 # Without a VIP, any control-plane node may be the API endpoint.
@@ -568,6 +638,21 @@ registry_routing() {
   nerdctl exec "${NODE1}" cat /etc/containerd/certs.d/docker.io/hosts.toml
   echo "### ${BOOTSTRAP_CONTROL_PLANE}: /etc/containerd/certs.d/docker.io/hosts.toml"
   nerdctl exec "${BOOTSTRAP_CONTROL_PLANE}" cat /etc/containerd/certs.d/docker.io/hosts.toml
+}
+
+# collect_site_stack_logs saves the logs of the stack stage 6 installs on the
+# site, and nico-sim's, where the credential scans at exit search them.
+site_stack_started=false
+collect_site_stack_logs() {
+  local ns pod
+  mkdir -p "${SELF_ADOPT_DIAGNOSTICS_DIR}" || return 0
+  for ns in "${CONTROLLER_NAME}" capnico-system; do
+    for pod in $(kubectl --kubeconfig "${TENANT_KUBECONFIG}" -n "${ns}" get pods -o name 2>/dev/null); do
+      kubectl --kubeconfig "${TENANT_KUBECONFIG}" -n "${ns}" logs "${pod}" --all-containers --tail=-1 \
+        >"${SELF_ADOPT_DIAGNOSTICS_DIR}/${ns}-${pod#pod/}.log" 2>&1 || true
+    done
+  done
+  cp "${SIM_LOG}" "${SELF_ADOPT_DIAGNOSTICS_DIR}/nico-sim.log" 2>/dev/null || true
 }
 
 # collect_diagnostics writes what a failed run needs once the containers are
@@ -648,6 +733,10 @@ collect_diagnostics() {
         --all-containers --tail=2000 >"${DIAGNOSTICS_DIR}/provisioned-controller.log" 2>&1 || true
     fi
     rm -f "${kubeconfig}"
+  fi
+  if [ "${site_stack_started}" = true ]; then
+    log "collecting the site stack's and nico-sim's logs"
+    collect_site_stack_logs
   fi
 }
 
@@ -1281,6 +1370,154 @@ if kind_lists_bootstrap_cluster; then
   fail "kind cluster ${BOOTSTRAP_KIND_CLUSTER} is still registered after this suite deleted it"
 fi
 log "PASS: this suite's teardown left no ${BOOTSTRAP_KIND_CLUSTER} cluster behind"
+
+# ── Stage 6 (NVKECTL_E2E_SELF_ADOPT=1): the site's own controller adopts it ──
+#
+# What an operator does next on a site whose bootstrap cluster is gone: install
+# the NVKE stack on it the documented way, then have that controller adopt the
+# cluster it runs on. An adopted cluster is a NICo cluster, so nico-sim stands
+# in for the site's NICo: the stack install needs its endpoint, and the worker
+# pool TestE2E_SelfAdopt creates comes from it. Its workers join the fake
+# nodes' network, so they reach the VIP the way the nodes do.
+
+if [ "${SELF_ADOPT}" = 1 ]; then
+  bridge="$(node_bridge)" || fail "could not find the bridge of ${NODE_NETWORK}"
+  # The bootstrap SPIRE behind it is gone, and a worker must not get the address.
+  remove_spire_vip "${bridge}"
+  GATEWAY="$(nerdctl network inspect "${NODE_NETWORK}" \
+    --format '{{range .IPAM.Config}}{{.Gateway}} {{end}}' |
+    awk '{for (i=1;i<=NF;i++) if ($i ~ /^[0-9]+(\.[0-9]+){3}$/) {print $i; exit}}')"
+  [ -n "${GATEWAY}" ] || fail "could not read the ${NODE_NETWORK} gateway"
+
+  # Before anything holds them: the exit search for known values covers the
+  # stack install's credentials from here on.
+  mkdir -p "${SELF_ADOPT_DIAGNOSTICS_DIR}"
+  (
+    umask 077
+    export NICO_TOKEN_VALUE NODE_PASSWORD_VALUE DATABASE_PASSWORD_VALUE
+    jq '.values += [env.NICO_TOKEN_VALUE, env.NODE_PASSWORD_VALUE, env.DATABASE_PASSWORD_VALUE]' \
+      "${KNOWN_SECRETS_FILE}" >"${KNOWN_SECRETS_FILE}.new" && mv "${KNOWN_SECRETS_FILE}.new" "${KNOWN_SECRETS_FILE}"
+  ) || fail "could not add the stack install's credentials to ${KNOWN_SECRETS_FILE}"
+
+  log "building the CWE profiles image ${PROFILES_IMAGE} from ${PROFILES_FIXTURE_DIR}"
+  mapfile -t profiles_mirror_args < <(dockerhub_build_args "${PROFILES_FIXTURE_DIR}/Dockerfile")
+  nerdctl build --file "${PROFILES_FIXTURE_DIR}/Dockerfile" --tag "${PROFILES_IMAGE}" \
+    "${profiles_mirror_args[@]}" "${PROFILES_FIXTURE_DIR}" >/dev/null || fail "could not build ${PROFILES_IMAGE}"
+
+  log "building nico-sim"
+  mkdir -p "$(dirname "${SIM_BIN}")"
+  (cd "${NICO_SIM_DIR}" && CGO_ENABLED=1 "${GO}" build -o "${SIM_BIN}" ./cmd/nico-sim) || fail "could not build nico-sim"
+
+  # The environment mirrors controller/hack/nico-provider/run-nico-sim.sh, with
+  # the container CLI swapped for nerdctl and the node network named explicitly.
+  # Registered after teardown_nodes, so the workers go before their network.
+  log "starting nico-sim on ${GATEWAY}:${SIM_PORT}"
+  defer remove_sim_nodes
+  defer stop_sim
+  (
+    cd "${NICO_SIM_DIR}"
+    mkdir -p "${SIM_STATE_DIR}/files"
+    # Only the node network's gateway. nico-sim accepts any bearer token and runs
+    # a request's commands as root in privileged containers, so it must not
+    # listen on every interface of a host that may share a network with others.
+    export NICO_SIM_LISTEN_ADDR="${GATEWAY}:${SIM_PORT}"
+    export NICO_SIM_DB_PATH="${SIM_STATE_DIR}/nico-sim.db"
+    export NICO_SIM_FILES_DIR="${SIM_STATE_DIR}/files"
+    export NICO_VMS_VM_BACKEND=mock
+    export NICO_VMS_BGP_ENABLED=false
+    export NICO_VMS_BRIDGE_CIDR=172.30.0.0/24
+    export NICO_VMS_BGP_VIP_CIDRS=172.31.0.0/24
+    export NICO_VMS_VM_DISK_GIB=40
+    export NICO_CONTAINERS_ENABLED=true
+    export NICO_CONTAINERS_NODE_IMAGE="${SIM_NODE_IMAGE}"
+    export NICO_CONTAINERS_NODE_NETWORK="${NODE_NETWORK}"
+    export NICO_CONTAINERS_DOCKER_BINARY=nerdctl
+    export NICO_CONTAINERS_REQUIRE_HEALTHY=true
+    setsid "${SIM_BIN}" >"${SIM_LOG}" 2>&1 &
+    echo $! >"${SIM_STATE_DIR}/nico-sim.pid"
+  )
+  sim_up() {
+    kill -0 "$(cat "${SIM_STATE_DIR}/nico-sim.pid")" 2>/dev/null || fail "nico-sim exited" "$(tail -n 20 "${SIM_LOG}")"
+    (exec 3<>"/dev/tcp/${GATEWAY}/${SIM_PORT}") 2>/dev/null
+  }
+  wait_until 120 1 sim_up || fail "nico-sim did not listen on ${GATEWAY}:${SIM_PORT} within 120s" "$(tail -n 20 "${SIM_LOG}")"
+  # Every listening socket on the port is the gateway's: none on a wildcard or
+  # loopback address, which anything that can reach the host could dial.
+  sim_listeners="$(ss -Hltn "sport = :${SIM_PORT}" | awk '{print $4}' | sort -u)"
+  [ "${sim_listeners}" = "${GATEWAY}:${SIM_PORT}" ] ||
+    fail "nico-sim listens on $(echo "${sim_listeners}" | tr '\n' ' '), expected only ${GATEWAY}:${SIM_PORT}"
+  log "PASS: nico-sim is up on ${GATEWAY}:${SIM_PORT} and listens nowhere else"
+
+  # The site's nodes pull the stack's other images themselves. These two are
+  # built here and in no registry, so each node gets them imported. The tags
+  # name no registry, and the chart pulls only when the image is missing.
+  site_images_archive="${SIM_STATE_DIR}/site-images.tar"
+  nerdctl save --output "${site_images_archive}" "${NVKECTL_NVKE_CONTROLLER_IMAGE}" "${PROFILES_IMAGE}" ||
+    fail "could not save the controller and profiles images"
+  for ((i = 1; i <= NODE_COUNT; i++)); do
+    node="nvkectl-e2e-${NODE_PREFIX}${i}"
+    # nerdctl cp, not exec -i: exec truncates a large stdin.
+    if ! nerdctl cp "${site_images_archive}" "${node}:/site-images.tar" ||
+      ! nerdctl exec "${node}" ctr -n k8s.io images import /site-images.tar >/dev/null; then
+      fail "could not import the controller and profiles images into ${node}"
+    fi
+    nerdctl exec "${node}" rm -f /site-images.tar || true
+  done
+  log "imported the controller and profiles images into ${NODE_COUNT} node(s)"
+
+  log "installing Cluster API on the site"
+  capi_version="$(make -C "${REPO_ROOT}" --no-print-directory print-CAPI_VERSION)"
+  [ -n "${capi_version}" ] || fail "make print-CAPI_VERSION returned nothing"
+  site_stack_started=true
+  clusterctl init --kubeconfig "${TENANT_KUBECONFIG}" --core "cluster-api:${capi_version}" \
+    --bootstrap "kubeadm:${capi_version}" --control-plane "kubeadm:${capi_version}" --wait-providers ||
+    fail "clusterctl init on the site failed"
+
+  # Its output goes to the diagnostics bundle, which is scanned for
+  # credentials before CI publishes it, rather than to the public CI log.
+  log "installing the NVKE stack on the site with deploy/nvke-deploy-local.sh"
+  SITE_STACK_CONFIG="${SIM_STATE_DIR}/site-stack-config.json"
+  cat >"${SITE_STACK_CONFIG}" <<EOF
+{
+  "nico": {"endpoint": "http://${GATEWAY}:${SIM_PORT}", "orgID": "${NICO_ORG_ID}", "apiName": "forge"},
+  "images": {"controller": "${NVKECTL_NVKE_CONTROLLER_IMAGE}", "profiles": "${PROFILES_IMAGE}"},
+  "mirror": ""
+}
+EOF
+  stack_install_log="${SELF_ADOPT_DIAGNOSTICS_DIR}/stack-install.log"
+  (
+    export NVKECTL_NICO_TOKEN="${NICO_TOKEN_VALUE}" NVKECTL_NODE_USER="${NODE_USER_VALUE}"
+    export NVKECTL_NODE_PASSWORD="${NODE_PASSWORD_VALUE}" NVKECTL_DATABASE_PASSWORD="${DATABASE_PASSWORD_VALUE}"
+    NVKECTL="${NVKECTL}" NVKE_SITESPEC="${RENDERED_SITESPEC}" NVKE_STACK_CONFIG="${SITE_STACK_CONFIG}" \
+      NVKE_KUBECONFIG="${TENANT_KUBECONFIG}" bash "${REPO_ROOT}/deploy/nvke-deploy-local.sh" install
+  ) >"${stack_install_log}" 2>&1 ||
+    fail "deploy/nvke-deploy-local.sh install failed on the site; its output is in the diagnostics bundle"
+  # As on the local site: the NetworkPolicy admitting this host to the API, and
+  # the releases the worker pool resolves its machine image from.
+  sed -e "s|REPLACE_HOST_CIDR|${NODE_SUBNET}|" -e "s|REPLACE_TENANT_CIDR|${NODE_SUBNET}|" \
+    "${REPO_ROOT}/deploy/examples/local-site/nvke-api-clients.yaml" |
+    kubectl --kubeconfig "${TENANT_KUBECONFIG}" apply -f - || fail "could not admit the host to the site's API"
+  for kind in machineimage clusterrelease; do
+    kubectl --kubeconfig "${TENANT_KUBECONFIG}" apply \
+      -f "${PROFILES_FIXTURE_DIR}/releases/${WORKER_OS_PROFILE}-${kind}.yaml" ||
+      fail "could not apply the ${WORKER_OS_PROFILE} ${kind} to the site"
+  done
+  log "PASS: the NVKE stack is installed on the site"
+
+  log "running TestE2E_SelfAdopt against the site"
+  self_adopt_log="${SELF_ADOPT_DIAGNOSTICS_DIR}/go-test.log"
+  status=0
+  NVKECTL_E2E_SELF_ADOPT_KUBECONFIG="${TENANT_KUBECONFIG}" NVKECTL_E2E_SITESPEC="${RENDERED_SITESPEC}" \
+    NVKECTL_E2E_SELF_ADOPT_URL="http://${CONTROL_PLANE_VIP}:${SITE_API_PORT}/api" \
+    "${GO}" test -C "${CLI_DIR}" -tags e2e_bootstrap -timeout 120m -count=1 -v \
+    ./e2e/bootstrap/bootstraptest/ -run '^TestE2E_SelfAdopt$' 2>&1 | tee "${self_adopt_log}" || status=$?
+  [ "${status}" -eq 0 ] || fail "TestE2E_SelfAdopt failed"
+  # A skip exits 0 too.
+  grep -q -- "--- PASS: TestE2E_SelfAdopt" "${self_adopt_log}" || fail "TestE2E_SelfAdopt did not run"
+  # On the passing path too, so the scans at exit cover what the stack logged.
+  collect_site_stack_logs
+  log "PASS: the site's own controller adopted the site and managed a NICo worker pool on it"
+fi
 
 if [ -n "${cis_scan_result}" ]; then
   fail "stage 4d: the CIS benchmark scan ${cis_scan_result}"
