@@ -14,7 +14,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unsafe"
 )
 
 // A container with a tty needs a console that is read for as long as it runs:
@@ -233,30 +232,6 @@ func (e *engine) restartCount(id string) int {
 	}
 	count, _ := strconv.Atoi(strings.TrimSpace(string(data)))
 	return count
-}
-
-// openPty opens a pseudo-terminal pair.
-func openPty() (*os.File, *os.File, error) {
-	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
-	if err != nil {
-		return nil, nil, err
-	}
-	var number, unlock uint32
-	for _, request := range []struct {
-		code uintptr
-		arg  *uint32
-	}{{syscall.TIOCSPTLCK, &unlock}, {syscall.TIOCGPTN, &number}} {
-		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, master.Fd(), request.code, uintptr(unsafe.Pointer(request.arg))); errno != 0 {
-			master.Close()
-			return nil, nil, fmt.Errorf("opening a pseudo-terminal: %w", errno)
-		}
-	}
-	slave, err := os.OpenFile("/dev/pts/"+strconv.Itoa(int(number)), os.O_RDWR|syscall.O_NOCTTY, 0)
-	if err != nil {
-		master.Close()
-		return nil, nil, err
-	}
-	return master, slave, nil
 }
 
 // leaveCallerCgroup moves the calling process into a cgroup of its own, as far

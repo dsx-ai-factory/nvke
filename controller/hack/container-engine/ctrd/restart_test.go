@@ -43,9 +43,7 @@ func TestRestartPolicy(t *testing.T) {
 // startedWithPolicy is a harness with a running container named c created with --restart POLICY.
 func startedWithPolicy(t *testing.T, policy string) (*harness, string) {
 	t.Helper()
-	if _, err := os.Stat("/dev/ptmx"); err != nil {
-		t.Skip("no pseudo-terminals here")
-	}
+	requirePty(t)
 	h := newHarness(t)
 	h.kindNetwork()
 	h.setFile("images", "docker.io/library/img:latest application/vnd.oci.image.manifest.v1+json sha256:aaa 1.0_MiB linux/arm64 -\n")

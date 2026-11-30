@@ -18,7 +18,7 @@
 # What nerdctl and ctrd change, all of it here or in the callers' one-line uses of it:
 #   - shim/nerdctl runs the real nerdctl through `sudo -n`, because containerd is
 #     rootful. ce_init puts it first on PATH. shim/ctrd/ctrd does the same for
-#     bin/ctrd, and shim/ctrd/nerdctl is the same script under the name kind
+#     bin/ctrd, and shim/ctrd/nerdctl wraps that script under the name kind
 #     looks up: kind has providers for docker, podman and nerdctl only, and
 #     runs a binary called nerdctl. No nerdctl is installed or executed.
 #   - kind runs on its nerdctl provider, which has no `kind load docker-image`.

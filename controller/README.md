@@ -491,7 +491,7 @@ host-up` and `make kind-up` do that for you.
 **Kind is still the cluster tool, and it runs its nerdctl provider.** Kind has
 providers for docker, podman and nerdctl only, and runs a binary it looks up by
 the name `nerdctl` on `PATH`. `hack/container-engine/shim/ctrd` is first on
-`PATH` and holds `ctrd` and, beside it, `nerdctl`, a link to the same script that
+`PATH` and holds `ctrd` and, beside it, `nerdctl`, a wrapper of the script that
 runs `bin/ctrd` through `sudo -n`. **No nerdctl is installed or executed:
 `nerdctl` is the name Kind looks up, and what runs under it is `ctrd`.** `make`
 and Tilt put the directory on `PATH` and set `KIND_EXPERIMENTAL_PROVIDER=nerdctl`.

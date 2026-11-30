@@ -232,9 +232,7 @@ func TestInfoAndVersion(t *testing.T) {
 }
 
 func TestSupervise(t *testing.T) {
-	if _, err := os.Stat("/dev/ptmx"); err != nil {
-		t.Skip("no pseudo-terminals here")
-	}
+	requirePty(t)
 	h, id := started(t)
 	require.Equal(t, 0, h.run("_supervise", id), h.stderr.String())
 
