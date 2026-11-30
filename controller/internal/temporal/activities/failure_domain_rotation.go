@@ -48,7 +48,8 @@ func (a *Activities) rotateFailureDomain(
 	}
 
 	if node.FailureDomain != current {
-		return false, a.recordFailureDomainMove(ctx, cluster.ID, node, current, appendTried(node.FailureDomainsTried, node.FailureDomain))
+		_, err := a.finishFailureDomainMove(ctx, cluster.ID, node, machine)
+		return false, err
 	}
 
 	switch {
@@ -79,7 +80,7 @@ func (a *Activities) rotateFailureDomain(
 		}
 		return false, fmt.Errorf("moving CAPI machine %s from failure domain %q to %q: %w", machine.Name, current, next, err)
 	}
-	if err := a.recordFailureDomainMove(ctx, cluster.ID, node, next, tried); err != nil {
+	if _, err := a.recordFailureDomainMove(ctx, cluster.ID, node, next, tried); err != nil {
 		return false, err
 	}
 
@@ -148,11 +149,29 @@ func (a *Activities) setFailureDomainUnavailableSince(ctx context.Context, node 
 	})
 }
 
+// finishFailureDomainMove records a move whose Machine patch landed but whose row
+// update did not, and returns the node as stored. It returns node unchanged when
+// the Machine and the row agree.
+func (a *Activities) finishFailureDomainMove(ctx context.Context, clusterID uuid.UUID, node db.Node, machine *clusterv1.Machine) (db.Node, error) {
+	current := machine.Spec.FailureDomain
+	if !node.ControlPlane || current == "" || node.FailureDomain == current {
+		return node, nil
+	}
+	tried := appendTried(node.FailureDomainsTried, node.FailureDomain)
+	// Only a restarted walk moves onto a tried domain; it persisted just the departed one.
+	if slices.Contains(node.FailureDomainsTried, current) {
+		tried = appendTried(nil, node.FailureDomain)
+	}
+	return a.recordFailureDomainMove(ctx, clusterID, node, current, tried)
+}
+
 // recordFailureDomainMove records node's move to domain and marks the domain it
-// left unplaceable for the cluster, in one transaction. On failure the Machine and
-// row still disagree, so the next poll retries both writes.
-func (a *Activities) recordFailureDomainMove(ctx context.Context, clusterID uuid.UUID, node db.Node, domain string, tried []string) error {
-	return a.db.RunInTx(ctx, func(ctx context.Context, tx db.Tx) error {
+// left unplaceable for the cluster, in one transaction, and returns the updated
+// node. On failure the Machine and row still disagree, so the next poll retries
+// both writes.
+func (a *Activities) recordFailureDomainMove(ctx context.Context, clusterID uuid.UUID, node db.Node, domain string, tried []string) (db.Node, error) {
+	var updated db.Node
+	err := a.db.RunInTx(ctx, func(ctx context.Context, tx db.Tx) error {
 		// Cluster before node: the control-plane reconciler takes the locks in that order.
 		cluster, err := tx.GetClusterForUpdate(ctx, clusterID)
 		if err != nil {
@@ -171,11 +190,12 @@ func (a *Activities) recordFailureDomainMove(ctx context.Context, clusterID uuid
 		n.FailureDomain = domain
 		n.FailureDomainsTried = tried
 		n.FailureDomainUnavailableSince = nil
-		if _, err := tx.UpdateNode(ctx, &n); err != nil {
+		if updated, err = tx.UpdateNode(ctx, &n); err != nil {
 			return fmt.Errorf("recording failure-domain move of node %s: %w", node.ID, err)
 		}
 		return nil
 	})
+	return updated, err
 }
 
 func appendTried(tried []string, domain string) []string {

@@ -242,6 +242,10 @@ func (a *Activities) waitForCAPIMachineReady(ctx context.Context, input WaitForC
 	}, machine); err != nil {
 		return "", fmt.Errorf("failed to get CAPI machine: %w", err)
 	}
+	// Before the IP check: once the Machine has an IP, no later poll reaches the rotation path.
+	if node, err = a.finishFailureDomainMove(ctx, cluster.ID, node, machine); err != nil {
+		return "", err
+	}
 	advanceDeps := shared.MachineAdvanceDeps{
 		K8sClient:                  a.k8sClient,
 		ControlPlaneConfigSnapshot: a.controlPlaneConfigSnapshot,

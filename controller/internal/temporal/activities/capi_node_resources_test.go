@@ -6,7 +6,9 @@ package activities
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -30,6 +32,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/failuredomains"
 	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
@@ -799,6 +802,50 @@ func TestActivities_WaitForCAPIMachineReady_StampsLaunchLayerIdentity(t *testing
 			nodeForUpdate.LaunchLayer != nil &&
 			*nodeForUpdate.LaunchLayer == db.LaunchLayerNodeProvider{InstanceID: "instance-123", MachineID: "machine-456", RackID: "rack-7"}
 	})).Return(node, nil).Once()
+
+	a := &Activities{db: mockDB, k8sClient: k8sClient}
+
+	ipAddress, err := executeWaitForCAPIMachineReadyActivity(t, a, WaitForCAPIMachineReadyInput{NodeID: nodeID})
+	require.NoError(t, err)
+	assert.Equal(t, "10.0.0.10", ipAddress)
+	mockTx.AssertExpectations(t)
+}
+
+// Regression: a move whose row update failed was never recorded once the Machine had an IP.
+func TestActivities_WaitForCAPIMachineReady_FinishesFailureDomainMoveWithIP(t *testing.T) {
+	nodeID := uuid.MustParse("71000000-0000-0000-0000-000000000021")
+	clusterID := uuid.MustParse("71000000-0000-0000-0000-000000000022")
+	node := db.Node{
+		ID:            nodeID,
+		ClusterID:     clusterID,
+		ControlPlane:  true,
+		Name:          "worker-0",
+		FailureDomain: "fd-a",
+		Nico:          &db.NicoNodeProvider{InstanceTypeID: uuid.MustParse("71000000-0000-0000-0000-000000000023")},
+	}
+	cluster := db.Cluster{ID: clusterID, Name: "cluster-a", ProviderType: db.ProviderTypeNico}
+	cluster.ControlPlaneConfig.KubernetesVersion = "1.32.1"
+	cluster.ControlPlaneConfig.SetNico(db.NicoControlPlaneProvider{})
+
+	machine := testCAPIMachineWithNicoInfraRef(clusterv1.MachineAddresses{{Type: clusterv1.MachineInternalIP, Address: "10.0.0.10"}})
+	machine.Spec.FailureDomain = "fd-b"
+	k8sClient := newCAPIMachineReadyClient(t, machine, testNicoMachineForCAPIMachineReady(nicoMachineRotationParameters{}))
+
+	mockDB, mockTx := newCAPIMachineReadyDB(t, node, cluster)
+	mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+	mockTx.On("GetClusterForUpdate", mock.Anything, clusterID).Return(cluster, nil).Once()
+	mockTx.On("UpdateCluster", mock.Anything, mock.MatchedBy(func(c *db.Cluster) bool {
+		return failuredomains.IsMarkedUnplaceable(c.Conditions.UnplaceableFailureDomains, "fd-a", time.Now())
+	})).Return(cluster, nil).Once()
+	mockTx.On("GetNodeForUpdate", mock.Anything, nodeID).Return(node, nil)
+	moved := node
+	moved.FailureDomain, moved.FailureDomainsTried = "fd-b", []string{"fd-a"}
+	mockTx.On("UpdateNode", mock.Anything, mock.MatchedBy(func(n *db.Node) bool {
+		return n.FailureDomain == "fd-b" && slices.Equal(n.FailureDomainsTried, []string{"fd-a"})
+	})).Return(moved, nil).Once()
+	mockTx.On("UpdateNode", mock.Anything, mock.MatchedBy(func(n *db.Node) bool {
+		return n.FailureDomain == "fd-a"
+	})).Return(node, nil).Maybe()
 
 	a := &Activities{db: mockDB, k8sClient: k8sClient}
 

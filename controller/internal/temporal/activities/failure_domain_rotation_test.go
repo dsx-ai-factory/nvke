@@ -193,6 +193,16 @@ func TestRotateFailureDomain(t *testing.T) {
 			wantMachine: "fd-b",
 		},
 		{
+			// Regression: rebuilding [fd-b fd-c fd-a] instead of [fd-a] sends the next move back to fd-a.
+			name:        "a restarted walk moved before the row update restarts the tried list",
+			node:        db.Node{FailureDomain: "fd-a", FailureDomainUnavailableSince: &pastGrace, FailureDomainsTried: []string{"fd-b", "fd-c"}},
+			machineFD:   "fd-b",
+			unavailable: true,
+			wantDomain:  "fd-b",
+			wantTried:   []string{"fd-a"},
+			wantMachine: "fd-b",
+		},
+		{
 			name:       "a worker node is ignored",
 			worker:     true,
 			node:       db.Node{FailureDomain: "fd-a"},
