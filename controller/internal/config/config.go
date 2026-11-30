@@ -433,6 +433,9 @@ type Config struct {
 
 	// KubeVip configures kube-vip BGP ASNs.
 	KubeVip KubeVipConfig
+
+	// ClusterSelfAdoptionEnabled serves POST /clusters/self-adopt. Off, the endpoint answers 400.
+	ClusterSelfAdoptionEnabled bool `controllerconfig:"clusterSelfAdoptionEnabled"`
 }
 
 // KubeVipConfig configures kube-vip on workload control-plane nodes.
