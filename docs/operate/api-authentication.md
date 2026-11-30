@@ -286,7 +286,7 @@ Upgrade the chart and the controller image together. Helm deletes the chart-owne
 NVKE logs one `Audit` event at Info level for each `POST`, `PUT`, `PATCH` and `DELETE` to the API, in every mode.
 
 ```bash
-kubectl -n nvke-controller logs deploy/nvke-controller | grep '"event":"api.audit"'
+kubectl -n nvke-controller logs deploy/nvke-controller --all-pods=true | grep '"event":"api.audit"'
 ```
 
 | Field | Value |
