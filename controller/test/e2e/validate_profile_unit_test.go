@@ -55,6 +55,7 @@ controller:
 managementCluster:
   namespaces: [kube-system, cert-manager, nvke-controller]
   scope: namespaces
+  probe: {namespace: nvke-validate}
   kubernetesVersion: 1.30
   components: [argocd, {name: cnpg, namespace: databases}]
   apiServer:

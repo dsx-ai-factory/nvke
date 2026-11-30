@@ -254,6 +254,12 @@ func runValidate(ctx context.Context, out io.Writer, o validateOptions) error {
 	}
 	fmt.Fprintf(out, "run directory: %s\n", o.out)
 
+	transit, err := transitDir()
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(transit)
+
 	if err := waitForDocker(ctx); err != nil {
 		return err
 	}
@@ -277,7 +283,7 @@ func runValidate(ctx context.Context, out io.Writer, o validateOptions) error {
 		case <-connCtx.Done():
 		}
 	}()
-	source, stopped, err := connect(connCtx, o, kept)
+	source, stopped, err := connect(connCtx, o, kept, transit)
 	defer func() {
 		connStop()
 		stopped()
@@ -293,7 +299,7 @@ func runValidate(ctx context.Context, out io.Writer, o validateOptions) error {
 	if err != nil {
 		return err
 	}
-	kubeconfig, err := writePrivateTemp(o.out, "container-*.kubeconfig", inContainer)
+	kubeconfig, err := writePrivateTemp(transit, "container-*.kubeconfig", inContainer)
 	if err != nil {
 		return err
 	}
@@ -412,10 +418,10 @@ func buildValidateImage(ctx context.Context, out io.Writer) (string, error) {
 	return image, nil
 }
 
-// connect reaches the management cluster and returns a kubeconfig the host can use. What
-// it starts in the background ends with ctx; the returned func waits for that
-// after ctx is done.
-func connect(ctx context.Context, o validateOptions, kept keptRecord) (string, func(), error) {
+// connect reaches the management cluster and returns a kubeconfig the host can use,
+// written to transit. What it starts in the background ends with ctx; the
+// returned func waits for that after ctx is done.
+func connect(ctx context.Context, o validateOptions, kept keptRecord, transit string) (string, func(), error) {
 	switch {
 	case o.runDir != "":
 		remotePort, err := kubeconfigPort(kept.Kubeconfig)
@@ -428,7 +434,7 @@ func connect(ctx context.Context, o validateOptions, kept keptRecord) (string, f
 		if err != nil {
 			return "", func() {}, err
 		}
-		kubeconfig, err := kubeconfigOnPort(kept.Kubeconfig, o.out, localPort)
+		kubeconfig, err := kubeconfigOnPort(kept.Kubeconfig, transit, localPort)
 		if err != nil {
 			return "", func() {}, err
 		}
@@ -448,7 +454,7 @@ func connect(ctx context.Context, o validateOptions, kept keptRecord) (string, f
 		proxy := exec.CommandContext(ctx, "tsh", "proxy", "kube", o.teleportCluster, "--port", strconv.Itoa(port), "--format=unix")
 		// tsh writes its kubeconfig to TELEPORT_KUBECONFIG where that is set,
 		// and removes it on exit, so a workstation's own is never the one used.
-		tshConfig := filepath.Join(o.out, fmt.Sprintf("tsh-proxy-%d.kubeconfig", port))
+		tshConfig := filepath.Join(transit, fmt.Sprintf("tsh-proxy-%d.kubeconfig", port))
 		proxy.Env = append(os.Environ(), "TELEPORT_KUBECONFIG="+tshConfig)
 		proxy.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		// Interrupted rather than killed, so tsh removes its kubeconfig; one
@@ -1037,6 +1043,22 @@ func withMessage(name, message string) string {
 // dockerTag is what a Docker tag may hold, so a tag from git describe cannot
 // reach the shell in the make recipe it is passed to.
 var dockerTag = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+
+// transitDir is a new private directory for the kubeconfigs a run passes on,
+// which carry credentials that --out promises not to keep. It is under the
+// user's cache rather than the system's temporary directory so that Docker
+// runtimes that share only the home directory can mount from it.
+func transitDir() (string, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	base := filepath.Join(cache, "nvke", "validate")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(base, ".transit-*")
+}
 
 // writePrivateTemp writes data to a new file in dir, readable only by the
 // owner, and returns its path. A fixed name could overwrite an input, or keep

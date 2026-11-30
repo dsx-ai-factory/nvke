@@ -55,7 +55,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "namespace": { "type": "string", "description": "The probe pods' namespace. Default: the suite's own." },
+            "namespace": { "type": "string", "description": "The probe pods' namespace. Default: the suite's own, else default. Required with scope namespaces outside a pod." },
             "image": { "$ref": "#/$defs/probeImage" },
             "pullSecrets": { "$ref": "#/$defs/pullSecrets" }
           }

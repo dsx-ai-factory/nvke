@@ -92,6 +92,12 @@ func siteValidateFromProfile(p profileManagementCluster, getenv func(string) str
 	if err != nil {
 		return siteValidateSettings{}, err
 	}
+	// Outside a pod the probe namespace would fall back to default, which a
+	// run scoped to its namespaces never named.
+	if scoped && strings.TrimSpace(p.Probe.Namespace) == "" && ownNamespace == "" {
+		return siteValidateSettings{}, fmt.Errorf("%s is %s and the run is not in a pod, so set %s.probe.namespace to where the probe pods may go",
+			fieldScope, siteScopeNamespaces, sectionManagementCluster)
+	}
 	var scope siteScope
 	if scoped {
 		scope = newSiteScope(namespaces, expect, controllerNamespace)

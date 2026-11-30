@@ -92,6 +92,20 @@ func TestUnit_SiteValidateProbeDefaultsToOwnNamespace(t *testing.T) {
 	require.Equal(t, "validation-runner", settings.checks.excusedNamespace)
 }
 
+func TestUnit_SiteValidateNamespacesScopeProbeNamespace(t *testing.T) {
+	scoped := profileManagementCluster{Scope: "namespaces"}
+	file := filepath.Join(t.TempDir(), "namespace")
+	require.NoError(t, os.WriteFile(file, []byte("validation-runner\n"), 0o600))
+	settings, err := siteValidateFromProfile(scoped, envMap(nil), file)
+	require.NoError(t, err, "in a pod the probe goes to its own namespace")
+	require.Equal(t, "validation-runner", settings.checks.probeNamespace)
+
+	scoped.Probe.Namespace = "probes"
+	settings, err = siteValidateFromProfile(scoped, envMap(nil), filepath.Join(t.TempDir(), "absent"))
+	require.NoError(t, err, "outside a pod a named probe namespace is used")
+	require.Equal(t, "probes", settings.checks.probeNamespace)
+}
+
 func TestUnit_SiteValidateFromProfileRejects(t *testing.T) {
 	for name, tc := range map[string]struct {
 		profile profileManagementCluster
@@ -101,6 +115,7 @@ func TestUnit_SiteValidateFromProfileRejects(t *testing.T) {
 		"not a boolean":   {env: map[string]string{siteValidateEnv: "yes please"}, want: siteValidateEnv},
 		"empty namespace": {profile: profileManagementCluster{profileExpectations: profileExpectations{Namespaces: []string{" "}}}, want: "managementCluster.namespaces names no namespace"},
 		"unknown scope":   {profile: profileManagementCluster{Scope: "namespace"}, want: `managementCluster.scope: want cluster or namespaces, got "namespace"`},
+		"namespaces scope with no probe namespace outside a pod": {profile: profileManagementCluster{Scope: "namespaces"}, want: "set managementCluster.probe.namespace"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := siteValidateFromProfile(tc.profile, envMap(tc.env), filepath.Join(t.TempDir(), "absent"))
@@ -119,6 +134,7 @@ func TestUnit_SiteValidateScope(t *testing.T) {
 
 	settings, err := siteValidateFromProfile(profileManagementCluster{
 		Scope: "namespaces",
+		Probe: profileManagementProbe{Namespace: "nvke-validate"},
 		profileExpectations: profileExpectations{
 			Namespaces: []string{"kube-system", "nvke-controller"},
 			Components: []profileComponent{{Name: componentArgoCD}, {Name: componentCNPG, Namespace: "databases"}},
@@ -131,6 +147,7 @@ func TestUnit_SiteValidateScope(t *testing.T) {
 
 	settings, err = siteValidateFromProfile(profileManagementCluster{
 		Scope:               "namespaces",
+		Probe:               profileManagementProbe{Namespace: "team-a"},
 		profileExpectations: profileExpectations{Namespaces: []string{"team-a"}},
 	}, envMap(nil), absent)
 	require.NoError(t, err)

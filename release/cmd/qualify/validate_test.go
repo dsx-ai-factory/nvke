@@ -421,6 +421,33 @@ func TestContainerKubeconfigRefusesTokenFile(t *testing.T) {
 	}
 }
 
+func TestTransitDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	first, err := transitDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := transitDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatal("two runs share a transit directory")
+	}
+	if !strings.HasPrefix(first, home+string(filepath.Separator)) {
+		t.Errorf("transit directory %s is not under the user's cache in %s", first, home)
+	}
+	info, err := os.Stat(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Errorf("mode %v, want 0700", info.Mode().Perm())
+	}
+}
+
 func TestWritePrivateTemp(t *testing.T) {
 	dir := t.TempDir()
 	input := filepath.Join(dir, "container.kubeconfig")

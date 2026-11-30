@@ -331,6 +331,12 @@ them.
 make -C controller/test/e2e validate-image   # VALIDATE_IMAGE, VALIDATE_PLATFORM
 ```
 
+By default the image runs every `mgmt-cluster-validate` check, the `creates`
+ones included, under `docker run` and as the Job alike: the equivalent of
+`qualify validate --full`. For a run that creates only the DNS probe pod, as
+`qualify validate` does by default, pass
+`-ginkgo.label-filter=mgmt-cluster-validate && !creates` after the image.
+
 The pod needs no kubeconfig: with `KUBECONFIG` unset the suite uses its service
 account. That account needs:
 
@@ -461,7 +467,7 @@ Every field but `apiVersion` and `kind` is optional; one left out keeps its
 | `managementCluster.namespaces` | Namespaces that must each run a ready pod, replacing the default list: `kube-system`, `cert-manager`, `capi-system` and those `deploy/nico` installs into. | The `deploy/nico` list |
 | `managementCluster.scope` | `cluster` or `namespaces`. `namespaces` holds checks 2, 3, 4, 12 and 13 to `managementCluster.namespaces` and each declared component's namespace, an Argo CD Application by the namespace it deploys to. What those checks find elsewhere goes in the report and fails nothing. The other checks stay cluster-wide. See [a shared management cluster](#a-shared-management-cluster). | `cluster` |
 | `managementCluster.kubernetesVersion` | The Kubernetes version the cluster was built with. | Unset: fails |
-| `managementCluster.probe.namespace` | Where the probe pods and every `creates` object go. | The pod's own namespace, else `default` |
+| `managementCluster.probe.namespace` | Where the probe pods and every `creates` object go. Required with `scope: namespaces` outside a pod, as from a workstation. | The pod's own namespace, else `default` |
 | `.probe.image` | The probe and server pods' image, which needs `sh`, `nslookup`, `wget`, `curl` and `nc`. Point it at a mirror on a cluster without internet access. | The suite's kubectl image |
 | `.probe.pullSecrets` | Secrets in the probe namespace that the probe and server pods pull their image with. They run as the namespace's `default` service account, not the runner's, so a pull Secret on the runner's account does not reach them. | None |
 | `.components` | Optional components the cluster runs, each a name, or `{name, namespace}` where it is not in its usual namespace: `argocd` (`argocd`), `cnpg` (`cnpg-system`), `teleport` (`teleport-agent`), `kube-vip` (`kube-system`) and `cert-manager` (`cert-manager`). A name listed twice fails. Every management cluster runs cert-manager and checks 2, 4 and 31 cover it; listing it adds check 15. | None |
@@ -559,6 +565,8 @@ controller's namespace, which are always in scope. List there any namespace
 nvke relies on but does not install, such as the CNI's or the one its database
 clusters run in, or it goes unchecked. Problems outside the scope go in the
 report as `... outside managementCluster.scope` entries.
+Run outside a pod, as from a workstation, such a profile must also set
+`managementCluster.probe.namespace`, or the probe pods would go to `default`.
 Nodes, the API server, CoreDNS, admission webhooks and RBAC stay cluster-wide,
 because a broken one breaks nvke whoever owns it.
 
@@ -687,7 +695,8 @@ The kubeconfig's identity needs the permissions
 [running the image](#running-the-image) lists for the service account. In a
 read-only run, that includes creating and deleting the DNS probe pod in the
 probe namespace. From a workstation that namespace is `default` unless
-`managementCluster.probe.namespace` names another. Where the controller
+`managementCluster.probe.namespace` names another, which `scope: namespaces`
+requires. Where the controller
 authenticates its API, the identity also needs `create` on
 `serviceaccounts/token` for the `NKE_E2E_TOKEN_*` service account.
 
