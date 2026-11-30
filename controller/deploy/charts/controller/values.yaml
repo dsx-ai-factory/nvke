@@ -30,7 +30,8 @@ image:
   # `imagePullSecrets` entry. Not to be confused with
   # `profiles.image.repository` below, a separate optional content image. The
   # default image is private today and is not a public download. Build it with
-  # `make -C cli images` and set `image.repository`.
+  # `make -C cli images` (tagged `latest`), push it to your registry, and set
+  # `image.repository` and `image.tag` to match.
   repository: ghcr.io/dsx-ai-factory/nvke/nvke-controller
   # -- This sets the pull policy for images.
   pullPolicy: IfNotPresent
@@ -57,9 +58,10 @@ image:
 #
 # ⚠️ The default image is private today and is not a public download: the GHCR
 # package is `internal`, so only members of the dsx-ai-factory organization can
-# pull it. Everyone else builds the image and sets `image.repository`, adding a
-# pull secret for their own registry if it needs one. Members create the GHCR
-# pull secret from a GitHub token that has `read:packages` and set it here:
+# pull it. Everyone else builds the image and sets `image.repository` and
+# `image.tag`, adding a pull secret for their own registry if it needs one.
+# Members create the GHCR pull secret from a GitHub token that has
+# `read:packages` and set it here:
 #
 #   kubectl create secret docker-registry ghcr-imagepull \
 #     --docker-server=ghcr.io --docker-username=<user> --docker-password=<token>

@@ -250,11 +250,12 @@ These are binaries, **not** container images: the layer is the executable
 itself, so `docker pull` is not the way in.
 
 Every `vX.Y.Z` and `vX.Y.Z-beta.N` tag also builds native amd64 and arm64
-`.deb`s and uploads them to the apt-publisher S3 intake
+`.deb`s, uploads them to the apt-publisher S3 intake
 (`.github/workflows/agent-deb-publish.yml`, via
-`scripts/upload-s3-apt-intake.sh`); a beta does not enter the intake's
-`index.json`. Main merges and branch workflow runs do not ingest — only
-`refs/tags/v*`.
+`scripts/upload-s3-apt-intake.sh`) and pushes them to NVCR. A `vX.Y.Z` tag also
+pushes them to GHCR unless `NVKE_GITHUB_PUBLISH` leaves out `agent`. A beta does
+not enter the intake's `index.json`. Main merges and branch workflow runs do
+not ingest — only `refs/tags/v*`.
 
 The intake destination comes from the GitHub `apt-intake` environment
 (`APT_INTAKE_S3_URI`, `APT_INTAKE_AWS_ROLE_ARN`, …) — nothing bucket-specific
