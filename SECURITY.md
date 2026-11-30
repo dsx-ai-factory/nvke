@@ -91,6 +91,9 @@ issues resolved under our coordinated vulnerability disclosure policy.
 **The container images published to GHCR are attested by digest. Verify the
 attestation, and treat an image that fails it as unverified.**
 
+Those GHCR images are private today, so this applies to people with access to
+them. An image you build from source carries no such attestation.
+
 Those images carry
 [GitHub build-provenance attestations](https://docs.github.com/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds):
 keyless Sigstore, signed against the GitHub Actions OIDC token, recording the
