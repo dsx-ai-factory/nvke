@@ -307,6 +307,8 @@ type ClusterNetwork struct {
 }
 
 // ClusterNetworkCreateConfig Pod and service network. Immutable after creation. Defaults apply when omitted.
+// Custom values require `cniPlugin` to be set to `ovn-kubernetes` explicitly; with
+// `cniPlugin` omitted or set to another plugin, only the defaults are accepted.
 type ClusterNetworkCreateConfig struct {
 	// PodCIDR Comma-separated IPv4 pod CIDRs. Each must be private, with a prefix length from
 	// /12 to /23, and must not overlap the others or the service CIDR. Must have room
@@ -600,7 +602,8 @@ type CreateClusterRequest struct {
 	// ControlPlaneKubernetesVersion Kubernetes version for the cluster, as X.Y.Z with no leading "v".
 	ControlPlaneKubernetesVersion string `json:"controlPlaneKubernetesVersion"`
 
-	// CniPlugin CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default legacy override.
+	// CniPlugin CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default
+	// legacy override. Custom `network` CIDRs require ovn-kubernetes to be set explicitly.
 	CniPlugin CreateClusterRequestCniPlugin `json:"cniPlugin,omitempty"`
 
 	// CniVersion CNI version, as X.Y.Z. Defaults to 3.30.1 for legacy calico or 2.4.2 for ovn-kubernetes.
@@ -632,6 +635,11 @@ type CreateClusterRequest struct {
 	// for a NICo cluster. `launchLayer` is required for a LaunchLayer cluster.
 	ControlPlaneConfig *CreateClusterControlPlaneConfig `json:"controlPlaneConfig,omitempty"`
 
+	// EnableCPNodeRecycling When true, control-plane upgrades and configuration changes replace nodes
+	// automatically. When false, the default, nodes needing replacement are reported as
+	// pending and wait for an operator.
+	EnableCPNodeRecycling *bool `json:"enableCPNodeRecycling,omitempty"`
+
 	// Infra CAPI infrastructure fields for a cluster: the caller supplies the CAPI manifests
 	// directly. Not to be used merely because a cluster is provisioned through CAPI —
 	// `nico` clusters may be too. Mutually exclusive with `nico`.
@@ -642,13 +650,16 @@ type CreateClusterRequest struct {
 	LaunchLayer *LaunchLayerClusterProvider `json:"launchLayer,omitempty"`
 
 	// Network Pod and service network. Immutable after creation. Defaults apply when omitted.
+	// Custom values require `cniPlugin` to be set to `ovn-kubernetes` explicitly; with
+	// `cniPlugin` omitted or set to another plugin, only the defaults are accepted.
 	Network *ClusterNetworkCreateConfig `json:"network,omitempty"`
 
 	// Nico NICo identifiers for the cluster. Fixed at creation.
 	Nico *NicoClusterProvider `json:"nico,omitempty"`
 }
 
-// CreateClusterRequestCniPlugin CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default legacy override.
+// CreateClusterRequestCniPlugin CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default
+// legacy override. Custom `network` CIDRs require ovn-kubernetes to be set explicitly.
 type CreateClusterRequestCniPlugin string
 
 // CreateNodePoolRequest defines model for CreateNodePoolRequest.
