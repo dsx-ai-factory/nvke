@@ -361,9 +361,12 @@ parts required by node bootstrap:
    `/var/lib/nico-containers/cloud-init/status`.
 2. It parses `write_files` entries, creates their parent directories, writes
    their contents, and applies optional permissions and ownership.
-3. It starts a detached runner inside the container, which runs each `runcmd`
+3. It waits up to 60 seconds for systemd to open `/run/systemd/private`, so a
+   `systemctl` call in `runcmd` reaches systemd as on a real node. If the wait
+   times out, the create fails and the container is removed.
+4. It starts a detached runner inside the container, which runs each `runcmd`
    string in order with `sh -lc`. Creation returns without waiting for these commands.
-4. It writes `done`, or `error` when parsing or execution fails. Command output
+5. It writes `done`, or `error` when parsing or execution fails. Command output
    is saved in `/var/lib/nico-containers/cloud-init/output.log`.
 
 The runner survives simulator restarts. Deleting the node container stops it.
