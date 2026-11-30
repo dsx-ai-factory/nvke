@@ -6,6 +6,10 @@
 #
 #   provisioned   cli/e2e/bootstrap/run.sh, `infra.provider: provisioned`: the
 #                 control-plane hosts are a fixed list of fake node containers.
+#                 With NVKECTL_E2E_SELF_ADOPT=1, set on this suite, the NVKE
+#                 stack is then installed on the site and its controller adopts
+#                 the cluster it runs on and adds nico-sim workers to it
+#                 (TestE2E_SelfAdopt).
 #   nico          cli/e2e/bootstrap/run-nico.sh, `infra.provider: nico`: CAPNICo
 #                 allocates the machines from nico-sim.
 #
@@ -61,6 +65,8 @@ on:
       # change has to run it too.
       - 'controller/**'
       - 'auth/**'
+      # The provisioned suite installs the site's stack from deploy/nico.
+      - 'deploy/**'
       # The controller image uses the root Go workspace, so changes to its
       # workspace files can break the image as well as controller source changes.
       - 'go.work'
@@ -114,8 +120,9 @@ jobs:
         arch: [amd64, arm64]
         # One job per suite and architecture, so a failure names the suite and
         # the suites do not share a host: each leaves its own images, networks
-        # and several GB of snapshots behind. The nico suite's release fixture
-        # is named for arm64 on both architectures, as the nico-e2e lane's is:
+        # and several GB of snapshots behind. The release fixture the nico
+        # suite and the provisioned suite's self-adopt workers use is named
+        # for arm64 on both architectures, as the nico-e2e lane's is:
         # the name is a label, and the nodes are built from the host's own.
         suite: [provisioned, nico]
         include:
@@ -139,7 +146,9 @@ jobs:
     # the node image build and the controller's three sequential control-plane
     # joins. The margin covers a cold image cache and a slow mirror; queue time
     # does not count.
-    timeout-minutes: 45
+    # The provisioned suite adds the site's stack install, the adoption and
+    # two NICo workers to that.
+    timeout-minutes: ${{ matrix.suite == 'provisioned' && 75 || 45 }}
     permissions:
       contents: read
     env:
@@ -404,6 +413,7 @@ jobs:
           # Without it a runner that lost gitleaks would skip the scan and
           # still pass, and the check would protect nothing.
           NVKECTL_E2E_REQUIRE_SECRET_SCAN: "1"
+          NVKECTL_E2E_SELF_ADOPT: "1"
         run: sudo -E env "PATH=$PATH" ./e2e/bootstrap/run.sh
 
       # Three control-plane nodes, as run.sh builds, so the two suites cover the
