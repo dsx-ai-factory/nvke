@@ -56,7 +56,11 @@
             "operatorAPISubjects": {
               "$ref": "#/definitions/subjects"
             },
+            "tenantAPISubjects": {
+              "$ref": "#/definitions/subjects"
+            },
             "tenantAPIBindings": {
+              "deprecated": true,
               "type": "array",
               "items": {
                 "type": "object",

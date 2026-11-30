@@ -448,7 +448,7 @@ func TestChartValidation(t *testing.T) {
       ]
     }
   }
-}`, "one state.rbac.tenantAPIBindings entry per namespace"},
+}`, "state.rbac.tenantAPIBindings is replaced"},
 		{`{"manager":{"nvkeController":{"endpoint":""}}}`, "manager.nvkeController.endpoint"},
 		{`{"manager":{"nvkeController":{"endpoint":"invalid"}}}`, "endpoint"},
 		{`{
@@ -756,23 +756,18 @@ func TestChartAPIBindings(t *testing.T) {
   },
   "state": {
     "rbac": {
-      "tenantAPIBindings": [
-        {
-          "namespace": "tenant-a",
-          "subjects": [
-            {
-              "kind": "ServiceAccount",
-              "name": "tenant-api",
-              "namespace": "runtime"
-            }
-          ]
-        }
-      ],
       "operatorAPISubjects": [
         {
           "kind": "User",
           "apiGroup": "rbac.authorization.k8s.io",
           "name": "spiffe://example.org/operator-api"
+        }
+      ],
+      "tenantAPISubjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "tenant-api",
+          "namespace": "runtime"
         }
       ]
     }
@@ -790,18 +785,18 @@ func TestChartAPIBindings(t *testing.T) {
 			continue
 		}
 		rules, _, _ := unstructured.NestedSlice(role.Object, "rules")
-		if len(rules) != 1 {
-			t.Fatalf("unexpected API rules: %v", rules)
+		if len(rules) == 0 {
+			t.Fatalf("missing API rules: %v", rules)
 		}
 		resources, _, _ := unstructured.NestedStringSlice(rules[0].(map[string]any), "resources")
 		if strings.HasSuffix(role.GetName(), "tenant-api") {
-			tenantRole = role.GetNamespace() == "tenant-a" && len(resources) == 1 && resources[0] == "nvkeclusters"
+			tenantRole = role.GetKind() == "ClusterRole" && role.GetNamespace() == "" && len(resources) == 1 && resources[0] == "nvkeclusters"
 		} else {
 			wantResources := "clusterreleases,machineimages,controlplaneclasses,clusterreleasechannels,nodeprofiles"
 			operatorRole = role.GetKind() == "ClusterRole" && strings.Join(resources, ",") == wantResources
 		}
 	}
-	if len(objectsOfKind(objects, "RoleBinding")) != 1 || len(objectsOfKind(objects, "ClusterRoleBinding")) != 2 {
+	if len(objectsOfKind(objects, "RoleBinding")) != 0 || len(objectsOfKind(objects, "ClusterRoleBinding")) != 3 {
 		t.Fatal("missing or excessive API bindings")
 	}
 	assertTenantCatalogPermissions(t, objects)
@@ -816,7 +811,7 @@ func TestChartAPIBindings(t *testing.T) {
 			subjects, _, _ := unstructured.NestedSlice(binding.Object, "subjects")
 			subject := subjects[0].(map[string]any)
 			if strings.HasSuffix(binding.GetName(), "tenant-api") {
-				if binding.GetNamespace() != "tenant-a" ||
+				if binding.GetNamespace() != "" ||
 					subject["kind"] != "ServiceAccount" || subject["namespace"] != "runtime" {
 					t.Fatalf("wrong tenant binding: %v", binding)
 				}
@@ -1092,13 +1087,28 @@ func TestChartArgumentValues(t *testing.T) {
 
 func TestChartNumericNamespaces(t *testing.T) {
 	objects, output, err := renderChart(t, `{
-  "controller":{"enabled":false},
-  "state":{"namespace":"123","rbac":{
-    "subjects":[{"kind":"User","name":"manager","apiGroup":"rbac.authorization.k8s.io"}],
-    "tenantAPIBindings":[{"namespace":"456","subjects":[
-      {"kind":"User","name":"tenant-api","apiGroup":"rbac.authorization.k8s.io"}
-    ]}]
-  }}
+  "controller": {
+    "enabled": false
+  },
+  "state": {
+    "namespace": "123",
+    "rbac": {
+      "subjects": [
+        {
+          "kind": "User",
+          "name": "manager",
+          "apiGroup": "rbac.authorization.k8s.io"
+        }
+      ],
+      "tenantAPISubjects": [
+        {
+          "kind": "User",
+          "name": "tenant-api",
+          "apiGroup": "rbac.authorization.k8s.io"
+        }
+      ]
+    }
+  }
 }`)
 	if err != nil {
 		t.Fatalf("numeric namespaces failed to render: %v\n%s", err, output)
@@ -1112,7 +1122,7 @@ func TestChartNumericNamespaces(t *testing.T) {
 			}
 			namespaces[namespace]++
 		}
-		if len(namespaces) != 2 || namespaces["123"] != 1 || namespaces["456"] != 1 {
+		if len(namespaces) != 1 || namespaces["123"] != 1 {
 			t.Fatalf("%s namespaces changed: %v", kind, namespaces)
 		}
 	}

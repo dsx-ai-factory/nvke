@@ -94,12 +94,12 @@ func TestChartAPIModes(t *testing.T) {
 				checkAPIService(t, objects, deployment)
 			}
 			if tc.state && tc.tenant {
-				role := apiObject(t, objects, "Role", "cluster-service-tenant-api")
-				if role.GetNamespace() != "tenant-one" {
+				role := apiObject(t, objects, "ClusterRole", "cluster-service-tenant-api")
+				if role.GetNamespace() != "" {
 					t.Fatal(role.GetNamespace())
 				}
 				apiObject(t, objects, "ClusterRoleBinding", "cluster-service-tenant-catalog")
-				binding := apiObject(t, objects, "RoleBinding", "cluster-service-tenant-api")
+				binding := apiObject(t, objects, "ClusterRoleBinding", "cluster-service-tenant-api")
 				subjects := binding.Object["subjects"].([]any)
 				if len(subjects) != 1 || subjects[0].(map[string]any)["name"] != "cluster-service-tenant-api" {
 					t.Fatal(subjects)
@@ -411,21 +411,34 @@ func TestChartAPIExamples(t *testing.T) {
 
 func TestChartAPIBindingMerge(t *testing.T) {
 	objects, out, err := renderChart(t, `{
- "controller":{"enabled":false},
- "tenantAPI":{"enabled":true,"namespace":"tenant-one"},
- "state":{"rbac":{"tenantAPIBindings":[{"namespace":"tenant-one","subjects":[
- {"kind":"ServiceAccount","name":"existing","namespace":"other"}
- ]}]}}
- }`)
+  "controller": {
+    "enabled": false
+  },
+  "tenantAPI": {
+    "enabled": true,
+    "namespace": "tenant-one"
+  },
+  "state": {
+    "rbac": {
+      "tenantAPISubjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "existing",
+          "namespace": "other"
+        }
+      ]
+    }
+  }
+}`)
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	binding := apiObject(t, objects, "RoleBinding", "cluster-service-tenant-api")
+	binding := apiObject(t, objects, "ClusterRoleBinding", "cluster-service-tenant-api")
 	if len(binding.Object["subjects"].([]any)) != 2 {
 		t.Fatal(binding.Object["subjects"])
 	}
 	count := 0
-	for _, role := range objectsOfKind(objects, "Role") {
+	for _, role := range objectsOfKind(objects, "ClusterRole") {
 		if role.GetName() == "cluster-service-tenant-api" {
 			count++
 		}
