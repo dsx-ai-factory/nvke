@@ -530,6 +530,9 @@ func (s *clusterService) validateCNIChoice(plugin string, version *string) error
 	}
 	if version != nil {
 		cniVersion := strings.TrimSpace(*version)
+		if cniVersion != "" && dbCniPlugin == db.CNINone {
+			return errors.New("cniVersion cannot be set when cniPlugin is none")
+		}
 		if cniVersion != "" && !cniVersionPattern.MatchString(cniVersion) {
 			return fmt.Errorf("invalid CNI version: %s, expected semver version core X.Y.Z without leading v", *version)
 		}

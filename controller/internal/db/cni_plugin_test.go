@@ -80,5 +80,5 @@ func TestEffectiveCNIPlugin(t *testing.T) {
 }
 
 func TestListCNIPlugins(t *testing.T) {
-	assert.ElementsMatch(t, []db.CniPlugin{db.CNICalico, db.CNIOvnKubernetes}, db.ListCNIPlugins())
+	assert.ElementsMatch(t, []db.CniPlugin{db.CNICalico, db.CNIOvnKubernetes, db.CNINone}, db.ListCNIPlugins())
 }

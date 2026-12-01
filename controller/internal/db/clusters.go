@@ -615,7 +615,7 @@ const (
 )
 
 func ListCNIPlugins() []CniPlugin {
-	return []CniPlugin{CNICalico, CNIOvnKubernetes}
+	return []CniPlugin{CNICalico, CNIOvnKubernetes, CNINone}
 }
 
 func DefaultCNIVersion(plugin CniPlugin) (string, bool) {
