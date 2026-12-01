@@ -51,6 +51,8 @@ RUN mkdir -p /out/nvkr/licenses \
 ARG COSIGN_VERSION=v3.1.6
 ARG COSIGN_SHA256_AMD64=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
 ARG COSIGN_SHA256_ARM64=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
+# The Apache-2.0 LICENSE at COSIGN_VERSION, shipped in /licenses/nvkr.
+ARG COSIGN_LICENSE_SHA256=c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
 ARG COSIGN_DEVIATION="owner=@Birdrock review=2027-01-31 NVKR pins cosign v3.1.3, whose release binaries are built with Go 1.26.4 and golang.org/x/net v0.56.0 (critical advisories GO-2026-6604 and GO-2026-6612, which fail the image scan); v3.1.6 is built with Go 1.27.3 and x/net v0.62.0."
 COPY controller/hack/nvkr-cosign-pin-check.sh /usr/local/bin/nvkr-cosign-pin-check.sh
 RUN case "${TARGETARCH}" in \
@@ -66,6 +68,7 @@ RUN case "${TARGETARCH}" in \
  && echo "${sum}  /out/nvkr/cosign" | sha256sum -c - \
  && curl -fsSL -o /out/nvkr/licenses/cosign-LICENSE \
       "https://raw.githubusercontent.com/sigstore/cosign/${COSIGN_VERSION}/LICENSE" \
+ && echo "${COSIGN_LICENSE_SHA256}  /out/nvkr/licenses/cosign-LICENSE" | sha256sum -c - \
  && chmod 0555 /out/nvkr/nvkr /out/nvkr/cosign
 
 # Set up golang build container. It runs on the build platform and
