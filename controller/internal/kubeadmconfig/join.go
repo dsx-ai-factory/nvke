@@ -64,10 +64,7 @@ type JoinConfig struct {
 	// KubeReservedMemory is the memory reserved for Kubernetes processes by the
 	// kubelet configuration patch. It defaults to 2Gi when empty.
 	KubeReservedMemory string
-	// ProviderID is the node's provider ID, from its Cluster API Machine or
-	// infrastructure machine. When set, the kubelet registers the Node with it,
-	// so Cluster API can match the Machine to its Node without a cloud
-	// controller manager.
+	// ProviderID is the node's provider ID; when set, the kubelet registers the Node with it.
 	ProviderID string
 }
 
