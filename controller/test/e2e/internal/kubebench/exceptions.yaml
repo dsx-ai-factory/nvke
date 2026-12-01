@@ -92,16 +92,6 @@ exceptions:
       when that name differs from the host's hostname. The kubelet's serving
       certificate is issued for the registered name through serverTLSBootstrap
       (controller/internal/kubeadmconfig/render.go).
-  - id: "4.2.12"
-    title: Kubelet TLS cipher suites
-    reason: >-
-      kubeletTLSCipherSuites in controller/internal/kubeadmconfig/render.go
-      restricts the kubelet's serving endpoint to AEAD cipher suites with forward
-      secrecy, and names the ChaCha20 suites by their IANA names, ending in
-      _SHA256. The cis-2.0 check's allowlist spells those two suites only
-      without the suffix, so it reports a warning for suites it means to allow.
-      kube-bench's own API server check (1.2.29) accepts both spellings, which is
-      why the API server's identical list passes.
 
   # Section 5: policy for the workloads a cluster runs. A tenant cluster belongs
   # to the customer, and what runs in it, under which policy, is theirs to
