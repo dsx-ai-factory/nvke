@@ -15,7 +15,7 @@ A qualification run that installs the GPU runtime with AICR (`-e2e.tenant-gpu-ru
 
 ## What a scan does
 
-1. Runs the pinned image (`Image`) in `default` with `kube-bench --benchmark cis-1.12 run --json`:
+1. Runs the pinned image (`Image`) in `default` with `kube-bench --benchmark cis-2.0 run --json`:
    - First, alone, the `policies` target, on the first control-plane node by name, through that node's admin kubeconfig. Section 5 lists the cluster's pods, so this pod carries none of what it checks for: it does not share the host's PID namespace, and runs as a service account of its own that mounts no token. If its audits return no rows, kubectl could not read the cluster, and the scan stops rather than report every section 5 check as a finding.
    - Then one pod per node, sharing the host's PID namespace and mounting the host's `/etc/passwd` and `/etc/group`, so kube-bench names file owners as the host does: control-plane nodes run the `master`, `controlplane`, `etcd` and `node` targets, and workers run `node`.
 2. Reads each pod's report from its log, deletes the pods and the service account, and evaluates the reports. Section 5 counts as the first control-plane node's:
@@ -26,7 +26,7 @@ A qualification run that installs the GPU runtime with AICR (`-e2e.tenant-gpu-ru
 
 ## The benchmark
 
-`Benchmark` is `cis-1.12`, the newest CIS Kubernetes benchmark the pinned kube-bench release ships. The scan names the benchmark because the release maps no Kubernetes version after 1.34.
+`Benchmark` is `cis-2.0`, the newest CIS Kubernetes benchmark the pinned kube-bench release, v0.17.0, ships. The scan names the benchmark because the release maps no Kubernetes version after 1.35.
 
 ## Scanning a cluster by hand
 

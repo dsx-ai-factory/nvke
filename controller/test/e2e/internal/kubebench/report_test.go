@@ -43,7 +43,7 @@ func TestParseLog(t *testing.T) {
 
 	report := fixtureLine(t, "report_control_plane.json")
 	glog := "I1105 10:00:00.000000       1 util.go:100] Kubernetes version: 1.36\n" +
-		"W1105 10:00:00.000001       1 util.go:200] Using benchmark version cis-1.12\n"
+		"W1105 10:00:00.000001       1 util.go:200] Using benchmark version cis-2.0\n"
 
 	tests := []struct {
 		name    string
@@ -58,7 +58,7 @@ func TestParseLog(t *testing.T) {
 				t.Helper()
 				require.Len(t, got.Controls, 2)
 				assert.Equal(t, "1", got.Controls[0].ID)
-				assert.Equal(t, "cis-1.12", got.Controls[0].Version)
+				assert.Equal(t, "cis-2.0", got.Controls[0].Version)
 				assert.Equal(t, "master", got.Controls[0].NodeType)
 				result, ok := findResult(got, "1.1.12")
 				require.True(t, ok)
