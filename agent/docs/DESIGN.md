@@ -287,10 +287,16 @@ write, with automatic restore-from-snapshot on failure.
 
 A call that only rewrites the file that `--authentication-config` names does not
 restart the apiserver: the apiserver reloads that file by itself, and `/readyz`
-answers 200 the whole time. The agent therefore also waits, for up to two minutes,
-until the apiserver reports the hash of the written content as its loaded
-authentication configuration (Kubernetes 1.34 and later), and restores the file if
-it does not.
+answers 200 the whole time. The agent therefore reads from the metrics of the
+apiserver, before it writes the file, the hash of the authentication configuration
+that the apiserver has loaded (Kubernetes 1.34 and later publish it). When that
+read succeeds, the agent also waits, for up to two minutes, until the apiserver
+reports the hash of the written content, and restores the file if it does not.
+When that read fails, on any Kubernetes version, or the hash is not published, the
+agent logs the warning `PatchAPIServerManifest: kube-apiserver does not report its
+loaded authentication config; not waiting for its reload, only for /readyz` with
+the cause, waits for `/readyz` alone, and can return `OUTCOME_APPLIED` before the
+apiserver has loaded the written content.
 
 ### 7.4 WAL-style resumability for encryption
 
