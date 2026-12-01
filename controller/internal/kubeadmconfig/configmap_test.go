@@ -515,7 +515,102 @@ kubernetesVersion: v1.30.9
 	require.ErrorContains(t, err, "expected X.Y.Z")
 }
 
-func TestSetKubernetesVersionInClusterConfiguration_RejectsInvalidVersions(t *testing.T) {
+func TestNormalizeKubernetesVersion(t *testing.T) {
+	tests := []struct {
+		name    string
+		version string
+		want    string
+		wantErr bool
+	}{
+		{
+			name:    "plain release gains v prefix",
+			version: "1.31.4",
+			want:    "v1.31.4",
+		},
+		{
+			name:    "v-prefixed release is unchanged",
+			version: "v1.31.4",
+			want:    "v1.31.4",
+		},
+		{
+			name:    "all-zero version",
+			version: "0.0.0",
+			want:    "v0.0.0",
+		},
+		{
+			name:    "single zero components",
+			version: "v1.0.10",
+			want:    "v1.0.10",
+		},
+		{
+			name:    "zero-prefixed major",
+			version: "00.0.0",
+			wantErr: true,
+		},
+		{
+			name:    "v-prefixed zero-prefixed major",
+			version: "v01.31.4",
+			wantErr: true,
+		},
+		{
+			name:    "zero-prefixed minor",
+			version: "1.031.4",
+			wantErr: true,
+		},
+		{
+			name:    "zero-prefixed patch",
+			version: "1.31.04",
+			wantErr: true,
+		},
+		{
+			name:    "empty version",
+			version: "",
+			wantErr: true,
+		},
+		{
+			name:    "two components",
+			version: "v1.31",
+			wantErr: true,
+		},
+		{
+			name:    "four components",
+			version: "1.31.4.1",
+			wantErr: true,
+		},
+		{
+			name:    "empty component",
+			version: "1..4",
+			wantErr: true,
+		},
+		{
+			name:    "non-numeric component",
+			version: "1.31.x",
+			wantErr: true,
+		},
+		{
+			name:    "pre-release suffix",
+			version: "v1.31.4-rc.1",
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := normalizeKubernetesVersion(tt.version)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "invalid Kubernetes version")
+				require.ErrorContains(t, err, "expected X.Y.Z or vX.Y.Z")
+				assert.Empty(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+			_, err = k8sversion.ParseGeneric(got)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestSetKubernetesVersionInClusterConfiguration_AcceptsAndRejectsVersions(t *testing.T) {
 	const input = `apiVersion: kubeadm.k8s.io/v1beta4
 kind: ClusterConfiguration
 kubernetesVersion: v1.30.9
@@ -527,16 +622,36 @@ kubernetesVersion: v1.30.9
 		want    string
 		wantErr bool
 	}{
-		{name: "zero-prefixed major", version: "00.0.0", wantErr: true},
-		{name: "v-prefixed zero-prefixed major", version: "v01.31.4", wantErr: true},
-		{name: "zero-prefixed minor", version: "1.031.4", wantErr: true},
-		{name: "zero-prefixed patch", version: "1.31.04", wantErr: true},
-		{name: "two components", version: "v1.31", wantErr: true},
-		{name: "empty component", version: "1..4", wantErr: true},
-		{name: "non-numeric component", version: "1.31.x", wantErr: true},
-		{name: "all-zero version", version: "0.0.0", want: "v0.0.0"},
-		{name: "single zero components", version: "v1.0.10", want: "v1.0.10"},
-		{name: "plain release", version: "1.31.4", want: "v1.31.4"},
+		{
+			name:    "plain release",
+			version: "1.31.4",
+			want:    "v1.31.4",
+		},
+		{
+			name:    "v-prefixed release",
+			version: "v1.31.4",
+			want:    "v1.31.4",
+		},
+		{
+			name:    "single zero components",
+			version: "v1.0.10",
+			want:    "v1.0.10",
+		},
+		{
+			name:    "zero-prefixed major",
+			version: "00.0.0",
+			wantErr: true,
+		},
+		{
+			name:    "zero-prefixed patch",
+			version: "1.31.04",
+			wantErr: true,
+		},
+		{
+			name:    "two components",
+			version: "v1.31",
+			wantErr: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -548,14 +663,13 @@ kubernetesVersion: v1.30.9
 				return
 			}
 			require.NoError(t, err)
+			assert.True(t, changed)
 
 			var cfg struct {
 				KubernetesVersion string `json:"kubernetesVersion"`
 			}
 			require.NoError(t, yaml.Unmarshal(updated, &cfg))
 			assert.Equal(t, tt.want, cfg.KubernetesVersion)
-			_, err = k8sversion.ParseGeneric(cfg.KubernetesVersion)
-			require.NoError(t, err)
 		})
 	}
 }
