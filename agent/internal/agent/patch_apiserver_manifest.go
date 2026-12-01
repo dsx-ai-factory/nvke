@@ -331,9 +331,10 @@ func (s *NodeAgentServer) buildPatchRestoreResponse(
 
 // planFileStaging inspects the requested files and remove_files against their
 // on-disk state WITHOUT changing anything, returning the write/remove plan and
-// the rollback record. A file that already matches is skipped; a file that does
-// not exist is recorded as newly-created; a file that exists with different
-// content is recorded with its prior state so a rollback can restore it. A
+// the rollback record. A file whose content, mode and owner all match is
+// skipped; a file that does not exist is recorded as newly-created; a file that
+// exists with different content, mode or owner is recorded with its prior state
+// so a rollback can restore it. A
 // remove_files path that currently exists is recorded for deletion. The bool
 // reports whether any file would change — a write OR a removal — so a re-run that
 // still has files to delete is not mistaken for a no-op.
@@ -344,8 +345,8 @@ func (s *NodeAgentServer) planFileStaging(files []*pb.File, removeFiles []string
 		existing, readErr := os.ReadFile(resolved)
 		switch {
 		case readErr == nil:
-			if bytes.Equal(existing, f.GetContent()) {
-				continue // already matches; leave it untouched
+			if bytes.Equal(existing, f.GetContent()) && s.fileAttributesMatch(resolved, f) {
+				continue // content, mode and owner already match; leave it untouched
 			}
 			prior, perr := capturePriorFile(resolved, existing)
 			if perr != nil {
@@ -371,6 +372,26 @@ func (s *NodeAgentServer) planFileStaging(files []*pb.File, removeFiles []string
 
 	changed := len(staging.toWrite) > 0 || len(staging.toRemove) > 0
 	return staging, changed, nil
+}
+
+// fileAttributesMatch reports whether the existing file at path already has the
+// mode and owner f requests. A requested mode or owner that does not resolve, or
+// a file that cannot be statted, reports false so the file stays in the plan and
+// the commit step surfaces the error exactly as it does for a content change.
+func (s *NodeAgentServer) fileAttributesMatch(path string, f *pb.File) bool {
+	wantMode, err := validateKubeadmFileMode(f.GetMode())
+	if err != nil {
+		return false
+	}
+	wantUID, wantGID, err := s.resolveKubeadmFileOwner(f.GetOwner())
+	if err != nil {
+		return false
+	}
+	prior, err := capturePriorFile(path, nil)
+	if err != nil {
+		return false
+	}
+	return prior.mode == wantMode && prior.uid == wantUID && prior.gid == wantGID
 }
 
 // commitFileStaging writes the planned files to disk. On error some files may
