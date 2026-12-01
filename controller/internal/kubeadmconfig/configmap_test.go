@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	k8sversion "k8s.io/apimachinery/pkg/util/version"
 	"sigs.k8s.io/yaml"
 
 	kubeadmv1beta3 "github.com/dsx-ai-factory/nvke/controller/internal/kubeadmconfig/thirdparty/kubeadmtypes/v1beta3"
@@ -512,4 +513,45 @@ kubernetesVersion: v1.30.9
 
 	_, _, err = SetKubernetesVersionInClusterConfiguration([]byte(input), "v1.31")
 	require.ErrorContains(t, err, "expected X.Y.Z")
+}
+
+func TestSetKubernetesVersionInClusterConfiguration_RejectsInvalidVersions(t *testing.T) {
+	const input = `apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+kubernetesVersion: v1.30.9
+`
+
+	tests := []struct {
+		name    string
+		version string
+		wantErr bool
+	}{
+		{name: "zero-prefixed major", version: "00.0.0", wantErr: true},
+		{name: "v-prefixed zero-prefixed major", version: "v01.31.4", wantErr: true},
+		{name: "zero-prefixed minor", version: "1.031.4", wantErr: true},
+		{name: "zero-prefixed patch", version: "1.31.04", wantErr: true},
+		{name: "two components", version: "v1.31", wantErr: true},
+		{name: "empty component", version: "1..4", wantErr: true},
+		{name: "non-numeric component", version: "1.31.x", wantErr: true},
+		{name: "all-zero version", version: "0.0.0"},
+		{name: "single zero components", version: "v1.0.10"},
+		{name: "plain release", version: "1.31.4"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			updated, _, err := SetKubernetesVersionInClusterConfiguration([]byte(input), tt.version)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "invalid Kubernetes version")
+				return
+			}
+			require.NoError(t, err)
+
+			var cfg struct {
+				KubernetesVersion string `json:"kubernetesVersion"`
+			}
+			require.NoError(t, yaml.Unmarshal(updated, &cfg))
+			_, err = k8sversion.ParseGeneric(cfg.KubernetesVersion)
+			require.NoError(t, err)
+		})
+	}
 }
