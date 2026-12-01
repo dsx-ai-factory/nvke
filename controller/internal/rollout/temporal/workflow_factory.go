@@ -207,11 +207,13 @@ func withRolloutOptions(ctx workflow.Context) workflow.Context {
 // blocks on kube-apiserver readiness — e.g. EnableAPIServerAuthenticationConfig.
 // That RPC gates on a mutation-aware readiness wait: ~200s for the forward
 // apply, and on failure re-runs the same wait for the restore, ~400s worst
-// case before the business Outcome can ride the response back. StartToCloseTimeout
+// case before the business Outcome can ride the response back. A files-only
+// change of the authentication config also waits for the reload on both
+// passes, ~440s worst case. StartToCloseTimeout
 // must exceed that, or a slow-but-healthy apiserver restart times the activity
 // out, cancels the agent ctx mid-wait, and is misclassified as an apply
 // failure that cascade-rolls-back the whole control plane. Layering: agent
-// internal (~400s worst) < StartToClose (8m) < ScheduleToClose (20m). Applied to
+// internal (~440s worst) < StartToClose (8m) < ScheduleToClose (20m). Applied to
 // every activity the rollout dispatches; fast activities (preflights, guards)
 // finish well inside the larger cap. HeartbeatTimeout bounds crash recovery: the
 // long agent activities emit heartbeats, so a lost worker is detected within
