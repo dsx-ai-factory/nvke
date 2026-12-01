@@ -98,7 +98,7 @@ exceptions:
       kubeletTLSCipherSuites in controller/internal/kubeadmconfig/render.go
       restricts the kubelet's serving endpoint to AEAD cipher suites with forward
       secrecy, and names the ChaCha20 suites by their IANA names, ending in
-      _SHA256. The cis-1.12 check's allowlist spells those two suites only
+      _SHA256. The cis-2.0 check's allowlist spells those two suites only
       without the suffix, so it reports a warning for suites it means to allow.
       kube-bench's own API server check (1.2.29) accepts both spellings, which is
       why the API server's identical list passes.
