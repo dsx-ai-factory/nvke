@@ -765,6 +765,7 @@ func TestPatchAPIServerManifest_FileAttributeChangesWithUnchangedContent(t *test
 		wantOutcome  pb.PatchAPIServerManifestResponse_Outcome
 		wantMode     os.FileMode
 		wantChownUID int
+		wantChownGID int
 		wantChowned  bool
 	}{
 		{
@@ -775,6 +776,7 @@ func TestPatchAPIServerManifest_FileAttributeChangesWithUnchangedContent(t *test
 			wantOutcome:  pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED,
 			wantMode:     0o644,
 			wantChownUID: callerUID,
+			wantChownGID: callerGID,
 			wantChowned:  true,
 		},
 		{
@@ -785,6 +787,7 @@ func TestPatchAPIServerManifest_FileAttributeChangesWithUnchangedContent(t *test
 			wantOutcome:  pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED,
 			wantMode:     0o600,
 			wantChownUID: callerUID,
+			wantChownGID: callerGID,
 			wantChowned:  true,
 		},
 		{
@@ -795,6 +798,18 @@ func TestPatchAPIServerManifest_FileAttributeChangesWithUnchangedContent(t *test
 			wantOutcome:  pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED,
 			wantMode:     0o600,
 			wantChownUID: callerUID + 1,
+			wantChownGID: callerGID,
+			wantChowned:  true,
+		},
+		{
+			name:         "group change alone is applied",
+			priorMode:    0o600,
+			reqMode:      0o600,
+			reqOwner:     "root:othergrp",
+			wantOutcome:  pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED,
+			wantMode:     0o600,
+			wantChownUID: callerUID,
+			wantChownGID: callerGID + 1,
 			wantChowned:  true,
 		},
 		{
@@ -814,8 +829,8 @@ func TestPatchAPIServerManifest_FileAttributeChangesWithUnchangedContent(t *test
 			srv.apiServerReadyPollInterval = 5 * time.Millisecond
 
 			// "root" resolves to the test caller so the seeded file's real owner
-			// matches it; "other" resolves to a different uid.
-			var chownedUID []int
+			// matches it; "other" and "othergrp" resolve to a different uid and gid.
+			var chowned [][2]int
 			srv.kubeadmFileOps = fileOps{
 				lookupUser: func(name string) (*user.User, error) {
 					switch name {
@@ -827,10 +842,16 @@ func TestPatchAPIServerManifest_FileAttributeChangesWithUnchangedContent(t *test
 					return nil, user.UnknownUserError(name)
 				},
 				lookupGroup: func(name string) (*user.Group, error) {
-					return &user.Group{Name: name, Gid: strconv.Itoa(callerGID)}, nil
+					switch name {
+					case "root":
+						return &user.Group{Name: name, Gid: strconv.Itoa(callerGID)}, nil
+					case "othergrp":
+						return &user.Group{Name: name, Gid: strconv.Itoa(callerGID + 1)}, nil
+					}
+					return nil, user.UnknownGroupError(name)
 				},
-				chown: func(_ string, uid, _ int) error {
-					chownedUID = append(chownedUID, uid)
+				chown: func(_ string, uid, gid int) error {
+					chowned = append(chowned, [2]int{uid, gid})
 					return nil
 				},
 			}
@@ -855,9 +876,9 @@ func TestPatchAPIServerManifest_FileAttributeChangesWithUnchangedContent(t *test
 			assert.Equal(t, "same", string(content))
 
 			if tc.wantChowned {
-				assert.Equal(t, []int{tc.wantChownUID}, chownedUID, "the file is rewritten with the requested owner")
+				assert.Equal(t, [][2]int{{tc.wantChownUID, tc.wantChownGID}}, chowned, "the file is rewritten with the requested owner")
 			} else {
-				assert.Empty(t, chownedUID, "an UNCHANGED call must not rewrite the file")
+				assert.Empty(t, chowned, "an UNCHANGED call must not rewrite the file")
 			}
 			assert.Empty(t, listPatchBackups(t, srv), "a files-only change never snapshots the manifest")
 		})
@@ -899,6 +920,44 @@ func TestPatchAPIServerManifest_ModeOnlyChangeRollsBackOnReadinessFailure(t *tes
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "a rolled-back mode change must restore the prior mode")
+}
+
+func TestPatchAPIServerManifest_SymlinkDestinationIsNotReplacedOnRollback(t *testing.T) {
+	// A staged path that is a symlink to a file with identical content but a
+	// different mode is refused at planning time, before anything is written, so
+	// neither the apiserver restore nor the file rollback can replace the link
+	// with a regular file.
+	srv := newPatchTestServer(t, okReadyzHandler(http.StatusOK))
+	seedPatchManifest(t, srv, baselinePatchManifest)
+	srv.kubeadmFileOps.lookupUser = func(name string) (*user.User, error) {
+		return &user.User{Username: name, Uid: strconv.Itoa(os.Getuid())}, nil
+	}
+	srv.kubeadmFileOps.lookupGroup = func(name string) (*user.Group, error) {
+		return &user.Group{Name: name, Gid: strconv.Itoa(os.Getgid())}, nil
+	}
+
+	dir := filepath.Join(srv.RootPath, "/etc/kubernetes/oidc")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	target := filepath.Join(dir, "real.yaml")
+	link := filepath.Join(dir, "config.yaml")
+	require.NoError(t, os.WriteFile(target, []byte("same"), 0o600))
+	require.NoError(t, os.Chmod(target, 0o600))
+	require.NoError(t, os.Symlink(target, link))
+
+	req := &pb.PatchAPIServerManifestRequest{
+		Files: []*pb.File{{Path: "/etc/kubernetes/oidc/config.yaml", Content: []byte("same"), Mode: 0o644, Owner: "root:root"}},
+	}
+	_, err := srv.PatchAPIServerManifest(context.Background(), req)
+	require.Error(t, err)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Contains(t, err.Error(), "destination is a symlink")
+
+	info, err := os.Lstat(link)
+	require.NoError(t, err)
+	assert.NotZero(t, info.Mode()&os.ModeSymlink, "the symlink must survive a refused request")
+	targetInfo, err := os.Stat(target)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), targetInfo.Mode().Perm())
 }
 
 // ── test helpers ─────────────────────────────────────────────────────────────

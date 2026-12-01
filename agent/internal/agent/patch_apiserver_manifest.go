@@ -348,6 +348,12 @@ func (s *NodeAgentServer) planFileStaging(files []*pb.File, removeFiles []string
 			if bytes.Equal(existing, f.GetContent()) && s.fileAttributesMatch(resolved, f) {
 				continue // content, mode and owner already match; leave it untouched
 			}
+			// Reject a destination the commit step would refuse (a symlink, say)
+			// before recording prior state: rollback rewrites every recorded
+			// overwrite, and would replace such a symlink with a regular file.
+			if derr := validateKubeadmFileDestination(resolved); derr != nil {
+				return staging, false, fmt.Errorf("invalid destination %s: %w", f.GetPath(), derr)
+			}
 			prior, perr := capturePriorFile(resolved, existing)
 			if perr != nil {
 				return staging, false, fmt.Errorf("capturing prior state of %s: %w", resolved, perr)
@@ -375,9 +381,11 @@ func (s *NodeAgentServer) planFileStaging(files []*pb.File, removeFiles []string
 }
 
 // fileAttributesMatch reports whether the existing file at path already has the
-// mode and owner f requests. A requested mode or owner that does not resolve, or
-// a file that cannot be statted, reports false so the file stays in the plan and
-// the commit step surfaces the error exactly as it does for a content change.
+// mode and owner f requests. A requested mode or owner that does not resolve
+// reports false so the file stays in the plan and the commit step surfaces the
+// error as it does for a content change. A file that cannot be statted also
+// reports false; planFileStaging then fails on the same stat, as it does for a
+// content change.
 func (s *NodeAgentServer) fileAttributesMatch(path string, f *pb.File) bool {
 	wantMode, err := validateKubeadmFileMode(f.GetMode())
 	if err != nil {
