@@ -15,9 +15,15 @@ set -euo pipefail
 #   - the attempt that was triaged is the first, and still the latest: a re-run
 #     is the one automatic retry, so a second failure is left to a person, and a
 #     run someone already re-run is not re-run again;
-#   - every failed job's rule names the action rerun-failed. A job the rules do
-#     not know, or want a person to read, keeps the whole run from being
-#     re-run, because re-running the failed jobs re-runs it too.
+#   - every failed job's rule names the action rerun-failed or rerun-image-build.
+#     A job the rules do not know, or want a person to read, keeps the whole run
+#     from being re-run, because re-running the failed jobs re-runs it too.
+#
+# A failure that names rerun-image-build is the OS image for the tag not being
+# published, so the build is fixed first. The OS image run of the same tag and
+# commit is found. One still running is waited for. One that failed is re-run
+# once, and waited for; one that failed after someone re-ran it is left to a
+# person. The run is re-run only when the OS image run passed and published.
 #
 # Environment:
 #   RUN_ID    the run (required)
@@ -26,6 +32,9 @@ set -euo pipefail
 #   GH_TOKEN  a token that can write Actions, for gh; not read on a dry run
 #   RUN_URL   the run's URL, which the message links to (required)
 #   DRY_RUN   true says what it would do and re-runs nothing (default: true)
+#   OS_IMAGE_WORKFLOW  the OS image workflow's file (default: os-image-artifact.yml)
+#   WAIT_MINUTES       how long to wait for the OS image run (default: 75)
+#   POLL_SECONDS       how often to look while waiting (default: 60)
 #   NOTIFY    the notify command (required, as for triage-post.sh)
 #   NOTIFY_CONFIG, STATE_DIR, NOTIFY_STATE_KEY, SLACK_BOT_TOKEN
 #             as for triage-post.sh; the message is sent as a dry run unless
@@ -68,6 +77,16 @@ for v in "${dry}" "${notify_dry}"; do
     fi
 done
 
+for v in "${WAIT_MINUTES:-75}" "${POLL_SECONDS:-60}"; do
+    if [[ ! "${v}" =~ ^[0-9]+$ ]]; then
+        echo "WAIT_MINUTES and POLL_SECONDS must be numbers, got '${v}'" >&2
+        exit 2
+    fi
+done
+wait_minutes="${WAIT_MINUTES:-75}"
+poll="${POLL_SECONDS:-60}"
+os_workflow="${OS_IMAGE_WORKFLOW:-os-image-artifact.yml}"
+
 read -r -a notify <<<"${NOTIFY}"
 state="${STATE_DIR:-.notify/cache}"
 config="${NOTIFY_CONFIG:-release/notify.yml}"
@@ -94,12 +113,15 @@ fi
 # The run itself, from the API and not from anything the caller says about it.
 # The conclusion is last because a run that has not finished has none, and read
 # collapses adjacent tabs, so an empty field anywhere else would shift the rest.
-if ! info="$(gh api "repos/${repo}/actions/runs/${run}" \
-    --jq '[.status, .event, .run_attempt, .head_branch, .conclusion // ""] | @tsv')"; then
-    echo "Not re-run: run ${run} could not be read from the API, so nothing was decided."
-    exit 1
-fi
-IFS=$'\t' read -r status event latest head conclusion <<<"${info}"
+read_run() {
+    if ! info="$(gh api "repos/${repo}/actions/runs/${run}" \
+        --jq '[.status, .event, .run_attempt, .head_branch, .head_sha, .conclusion // ""] | @tsv')"; then
+        echo "Not re-run: run ${run} could not be read from the API, so nothing was decided."
+        exit 1
+    fi
+    IFS=$'\t' read -r status event latest head sha conclusion <<<"${info}"
+}
+read_run
 
 if [[ "${event}" != push || ! "${head}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
     decline "the run is not a push of a version tag."
@@ -120,12 +142,12 @@ fi
 # Every failed job must be one a re-run has fixed before. Only the class and the
 # action are read from the rows, and the action only to compare it with one
 # word; the evidence, which is log text, is never used.
-if jq -es 'any(.[]; .action != "rerun-failed")' "${work}/rows.jsonl" >/dev/null; then
+if jq -es 'any(.[]; .action != "rerun-failed" and .action != "rerun-image-build")' "${work}/rows.jsonl" >/dev/null; then
     echo "Not re-run: a failed job is not one a re-run has fixed before, and re-running the failed jobs re-runs it too."
     echo
     # A job's name comes from the workflow and may hold anything, so it goes
     # through jq to one line with no backtick.
-    jq -r 'select(.action != "rerun-failed")
+    jq -r 'select(.action != "rerun-failed" and .action != "rerun-image-build")
            | "- `\(.job | gsub("[`<>\r\n]"; " "))`: \(.class | gsub("[`<>\r\n]"; " ")), left to a person"' "${work}/rows.jsonl"
     exit 0
 fi
@@ -133,28 +155,154 @@ fi
 classes="$(jq -rs '[.[].class] | unique | join(", ")' "${work}/rows.jsonl")"
 next=$((attempt + 1))
 
+# tell_thread sends one notification to the run's thread, as a dry run unless
+# NOTIFY_DRY_RUN is false. The thread is told after the thing it describes, or
+# before a wait it would not otherwise hear about; a message that cannot be sent
+# never undoes anything.
+tell_thread() {
+    local event="$1" data="$2"
+    local args=(trigger "${event}" --config "${config}" --state-dir "${state}" --reply-only)
+    if [[ "${notify_dry}" == true ]]; then
+        args+=(--dry-run)
+    fi
+    printf '%s' "${data}" >"${work}/data.json"
+    "${notify[@]}" "${args[@]}" --data-file "${work}/data.json" ||
+        echo "The thread could not be told; what was started carries on." >&2
+}
+
+# rerun_run re-runs this run's failed jobs, once. It reads the run again first:
+# a wait is long enough for someone to have re-run it, and a second re-run would
+# break the one-retry limit.
+rerun_run() {
+    read_run
+    if [[ "${status}" != completed || "${conclusion}" != failure || "${latest}" != "${attempt}" ]]; then
+        decline "the run changed meanwhile (${status}${conclusion:+, ${conclusion}}, attempt ${latest}), so it is left alone."
+    fi
+
+    # A refusal is written to the summary, not only to the log, so the reason is
+    # where a person looks; it is a failure of the step, and no one is told.
+    if ! gh api -X POST "repos/${repo}/actions/runs/${run}/rerun-failed-jobs" >/dev/null; then
+        echo "Not confirmed: the request to re-run the failed jobs (${classes}) failed. Check the run before retrying; it may have started."
+        exit 1
+    fi
+    echo "Re-ran the failed jobs once (attempt ${next}): ${classes}."
+
+    tell_thread qualification:triage-rerun "$(jq -nc --arg next "${next}" --arg classes "${classes}" --arg url "${RUN_URL}" \
+        '{next_attempt: $next, classes: $classes, run_url: $url}')"
+    exit 0
+}
+
+# --- The OS image chain ------------------------------------------------------
+
+# os_run prints the newest run of the OS image workflow for this tag and commit
+# as: id, status, attempt, conclusion. The conclusion is last because a run that
+# has not finished has none, and read collapses adjacent tabs. Nothing is
+# printed when there is no such run.
+os_run() {
+    gh api "repos/${repo}/actions/workflows/${os_workflow}/runs?event=push&branch=${head}&per_page=30" \
+        --jq "[.workflow_runs[] | select(.head_sha == \"${sha}\")] | sort_by(.created_at) | last
+              | if . == null then empty else [.id, .status, .run_attempt, .conclusion // \"\"] | @tsv end"
+}
+
+read_os_run() {
+    local out
+    out="$(os_run)" || return 1
+    [[ -n "${out}" ]] || return 1
+    IFS=$'\t' read -r os_id os_status os_attempt os_conclusion <<<"${out}"
+}
+
+# published says whether the OS image run published something and nothing
+# failed: a run that passed by skipping its publish jobs published nothing.
+published() {
+    [[ "$(gh api "repos/${repo}/actions/runs/${os_id}/jobs?per_page=100" \
+        --jq '[.jobs[] | select(.name | startswith("Publish to ")) | .conclusion]
+              | (map(select(. == "success")) | length) > 0
+                and (map(select(. == "failure" or . == "cancelled")) | length) == 0')" == true ]]
+}
+
+image_chain() {
+    if [[ ! "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
+        decline "the run's commit is not a full SHA, so its OS image run cannot be found."
+    fi
+    if ! read_os_run; then
+        decline "no ${os_workflow} run of ${head} at this commit was found."
+    fi
+    local os_url="https://github.com/${repo}/actions/runs/${os_id}"
+    local what=""
+
+    if [[ "${os_status}" != completed ]]; then
+        what="Waiting for"
+    elif [[ "${os_conclusion}" == success ]]; then
+        what=""
+    elif [[ "${os_conclusion}" == failure && "${os_attempt}" == 1 ]]; then
+        what="Started the failed jobs of"
+    elif [[ "${os_conclusion}" == failure ]]; then
+        decline "the OS image run ${os_id} failed again after a re-run; that is left to a person."
+    else
+        decline "the OS image run ${os_id} ended ${os_conclusion}, not a failure a re-run is known to fix."
+    fi
+
+    if [[ "${dry}" == true ]]; then
+        case "${what}" in
+            "") echo "Would re-run the failed jobs once (attempt ${next}): ${classes}, since the OS image run ${os_id} passed. Dry run: nothing was re-run." ;;
+            "Waiting for") echo "Would wait up to ${wait_minutes} minutes for the OS image run ${os_id}, then re-run the failed jobs once (attempt ${next}): ${classes}. Dry run: nothing was re-run." ;;
+            *) echo "Would re-run the failed jobs of the OS image run ${os_id}, wait up to ${wait_minutes} minutes, then re-run the failed jobs once (attempt ${next}): ${classes}. Dry run: nothing was re-run." ;;
+        esac
+        exit 0
+    fi
+
+    # stop ends the chain after the thread was told it had begun, so the thread
+    # hears that it ended, and why.
+    stop() {
+        echo "Not re-run: $1"
+        tell_thread qualification:triage-image-stopped "$(jq -nc --arg reason "$1" --arg url "${os_url}" \
+            '{reason: (($reason | .[0:1] | ascii_upcase) + $reason[1:]), os_run_url: $url}')"
+        exit 0
+    }
+
+    if [[ -n "${what}" ]]; then
+        if [[ "${what}" == "Started the failed jobs of" ]]; then
+            if ! gh api -X POST "repos/${repo}/actions/runs/${os_id}/rerun-failed-jobs" >/dev/null; then
+                echo "Not confirmed: the request to re-run the OS image run ${os_id} failed. Check it before retrying; it may have started."
+                exit 1
+            fi
+            echo "Re-ran the failed jobs of the OS image run ${os_id}."
+        else
+            echo "The OS image run ${os_id} is still running; waiting for it."
+        fi
+        tell_thread qualification:triage-image-wait "$(jq -nc --arg what "${what}" --arg os "${os_url}" --arg url "${RUN_URL}" \
+            '{what: $what, os_run_url: $os, run_url: $url}')"
+
+        local deadline=$((SECONDS + wait_minutes * 60))
+        while :; do
+            read_os_run || stop "the OS image run ${os_id} could not be read while waiting."
+            [[ "${os_status}" == completed ]] && break
+            if ((SECONDS >= deadline)); then
+                stop "the OS image run ${os_id} had not finished after ${wait_minutes} minutes."
+            fi
+            sleep "${poll}"
+        done
+        if [[ "${os_conclusion}" != success ]]; then
+            stop "the OS image run ${os_id} ended ${os_conclusion}."
+        fi
+    fi
+
+    if ! published; then
+        if [[ -n "${what}" ]]; then
+            stop "the OS image run ${os_id} passed but published nothing."
+        fi
+        decline "the OS image run ${os_id} passed but published nothing, so a re-run would fail the same way."
+    fi
+    rerun_run
+}
+
+if jq -es 'any(.[]; .action == "rerun-image-build")' "${work}/rows.jsonl" >/dev/null; then
+    image_chain
+fi
+
 if [[ "${dry}" == true ]]; then
     echo "Would re-run the failed jobs once (attempt ${next}): ${classes}. Dry run: nothing was re-run."
     exit 0
 fi
 
-# A refusal is written to the summary, not only to the log, so the reason is
-# where a person looks; it is a failure of the step, and no one is told.
-if ! gh api -X POST "repos/${repo}/actions/runs/${run}/rerun-failed-jobs" >/dev/null; then
-    echo "Not confirmed: the request to re-run the failed jobs (${classes}) failed. Check the run before retrying; it may have started."
-    exit 1
-fi
-echo "Re-ran the failed jobs once (attempt ${next}): ${classes}."
-
-# The thread is told after the re-run, not before: a message about a re-run that
-# did not start would be wrong. A message that cannot be sent does not undo it.
-args=(trigger qualification:triage-rerun --config "${config}" --state-dir "${state}" --reply-only)
-if [[ "${notify_dry}" == true ]]; then
-    args+=(--dry-run)
-fi
-
-jq -nc --arg next "${next}" --arg classes "${classes}" --arg url "${RUN_URL}" \
-    '{next_attempt: $next, classes: $classes, run_url: $url}' >"${work}/data.json"
-
-"${notify[@]}" "${args[@]}" --data-file "${work}/data.json" ||
-    echo "The thread could not be told; the re-run started." >&2
+rerun_run
