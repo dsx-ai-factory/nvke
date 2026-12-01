@@ -176,6 +176,9 @@ func TestBuildCombinedAuthenticationConfigErrors(t *testing.T) {
 	matchingOperator := combinedTestProvider("workforce")
 	matchingOperator.IssuerURL = combinedTestManagementProvider().IssuerURL
 	matchingOperator.Audiences = []string{"operator-client"}
+	duplicateOperator := combinedTestProvider("second")
+	duplicateOperator.IssuerURL = combinedTestProvider("first").IssuerURL
+	duplicateOperator.Audiences = []string{"operator-client"}
 
 	tests := []struct {
 		name        string
@@ -226,6 +229,26 @@ func TestBuildCombinedAuthenticationConfigErrors(t *testing.T) {
 			providers:   []controllerconfig.OIDCProvider{combinedTestProvider("operator-one"), matchingOperator},
 			policy:      OperatorJWTPolicy{ManagementJWTTrustDomain: "jwt.example.org"},
 			want:        []string{`operator provider at index 1 ("workforce")`, "issuer URL", matchingOperator.IssuerURL, "shared provider"},
+		},
+		{
+			name:        "operator issuer collision with different audience",
+			clusterName: "tenant-cluster",
+			providers:   []controllerconfig.OIDCProvider{combinedTestProvider("first"), duplicateOperator},
+			want: []string{
+				`operator provider at index 1 ("second")`, "issuer URL", duplicateOperator.IssuerURL,
+				`operator provider at index 0 ("first")`,
+			},
+		},
+		{
+			name:        "operator issuer collision after a distinct operator",
+			clusterName: "tenant-cluster",
+			management:  combinedTestManagementProvider(),
+			providers:   []controllerconfig.OIDCProvider{combinedTestProvider("first"), combinedTestProvider("middle"), duplicateOperator},
+			policy:      OperatorJWTPolicy{ManagementJWTTrustDomain: "jwt.example.org"},
+			want: []string{
+				`operator provider at index 2 ("second")`, "issuer URL", duplicateOperator.IssuerURL,
+				`operator provider at index 0 ("first")`,
+			},
 		},
 		{
 			name:        "operator provider error identifies index and name",

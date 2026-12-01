@@ -71,10 +71,18 @@ func BuildCombinedAuthenticationConfig(
 		}
 	}
 
+	seenIssuers := make(map[string]int, len(providers))
 	for i, provider := range providers {
 		if managementOIDC.Enabled && provider.IssuerURL == managementOIDC.IssuerURL {
 			return nil, fmt.Errorf("building operator provider at index %d (%q): issuer URL %q duplicates the shared provider", i, provider.Name, provider.IssuerURL)
 		}
+		if prev, dup := seenIssuers[provider.IssuerURL]; dup {
+			return nil, fmt.Errorf(
+				"building operator provider at index %d (%q): issuer URL %q duplicates operator provider at index %d (%q)",
+				i, provider.Name, provider.IssuerURL, prev, providers[prev].Name,
+			)
+		}
+		seenIssuers[provider.IssuerURL] = i
 		authenticator, err := BuildOperatorJWTAuthenticator(provider, operatorPolicy)
 		if err != nil {
 			return nil, fmt.Errorf("building operator provider at index %d (%q): %w", i, provider.Name, err)
