@@ -12,9 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/testsuite"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -74,6 +76,7 @@ func TestMachineProviderID(t *testing.T) {
 		objects      []client.Object
 		getErr       error
 		infraGetErr  error
+		crdGetErr    error
 		want         string
 		wantErr      bool
 	}{
@@ -119,6 +122,19 @@ func TestMachineProviderID(t *testing.T) {
 			wantErr:      true,
 		},
 		{
+			name:         "infrastructure machine read forbidden registers without an ID",
+			providerType: db.ProviderTypeCAPI,
+			objects:      []client.Object{machine(""), infraCRD, infraMachine("docker:////worker-0")},
+			infraGetErr:  apierrors.NewForbidden(schema.GroupResource{Group: "infrastructure.cluster.x-k8s.io", Resource: "testmachines"}, "worker-0", errors.New("no RBAC")),
+		},
+		{
+			name:         "infrastructure CRD read forbidden registers without an ID",
+			providerType: db.ProviderTypeCAPI,
+			objects:      []client.Object{machine(""), infraCRD, infraMachine("docker:////worker-0")},
+			crdGetErr: apierrors.NewForbidden(schema.GroupResource{Group: "apiextensions.k8s.io", Resource: "customresourcedefinitions"},
+				"testmachines.infrastructure.cluster.x-k8s.io", errors.New("no RBAC")),
+		},
+		{
 			name:         "non-string provider ID is ignored",
 			providerType: db.ProviderTypeCAPI,
 			objects:      []client.Object{machine(""), infraCRD, infraMachineWithField(int64(42))},
@@ -150,14 +166,17 @@ func TestMachineProviderID(t *testing.T) {
 			require.NoError(t, clusterv1.AddToScheme(scheme))
 			require.NoError(t, apiextensionsv1.AddToScheme(scheme))
 			builder := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tt.objects...)
-			if tt.getErr != nil || tt.infraGetErr != nil {
+			if tt.getErr != nil || tt.infraGetErr != nil || tt.crdGetErr != nil {
 				builder = builder.WithInterceptorFuncs(interceptor.Funcs{
 					Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 						if tt.getErr != nil {
 							return tt.getErr
 						}
-						if _, ok := obj.(*unstructured.Unstructured); ok {
+						if _, ok := obj.(*unstructured.Unstructured); ok && tt.infraGetErr != nil {
 							return tt.infraGetErr
+						}
+						if _, ok := obj.(*metav1.PartialObjectMetadata); ok && tt.crdGetErr != nil {
+							return tt.crdGetErr
 						}
 						return c.Get(ctx, key, obj, opts...)
 					},

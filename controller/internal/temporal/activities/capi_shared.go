@@ -134,6 +134,10 @@ func (a *Activities) machineProviderID(ctx context.Context, cluster db.Cluster, 
 					"node", node.Name, "machine", machine.Name, "error", fieldErr)
 			}
 			providerID = id
+		case apierrors.IsForbidden(err):
+			// Retrying cannot fix missing RBAC, so register the node without the ID as before.
+			logger.Warn("Not allowed to read the infrastructure machine; registering node without a provider ID",
+				"node", node.Name, "machine", machine.Name, "error", err)
 		case !apierrors.IsNotFound(err):
 			return "", fmt.Errorf("failed to get infrastructure machine for CAPI machine %s: %w", node.Name, err)
 		}
