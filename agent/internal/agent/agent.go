@@ -800,6 +800,16 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 		}
 	}
 
+	// The legacy in-init CNI install must be told which plugin to install. An
+	// empty or unknown name is refused rather than defaulted to OVN, so a caller
+	// that forgets no_cni_install cannot get a CNI it did not ask for. Refused
+	// before the goroutine starts, as a gRPC error, for the reasons below.
+	if !req.GetNoCniInstall() && !req.GetSkipCniPluginInstall() { //nolint:staticcheck // Deprecated flag the agent still honors.
+		if err := validateLegacyCNIPluginName(req.GetCniPluginName()); err != nil { //nolint:staticcheck // Legacy in-init path.
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+	}
+
 	// The legacy in-init CNI install fetches its bundle by index, so with no
 	// bundle source it cannot succeed. Refuse before the goroutine starts:
 	// kubeadm has not run yet, so recovery is a restart with the flag set rather
@@ -1188,14 +1198,21 @@ func installCNIPluginRequestFromKubeadmInit(req *pb.KubeadmInitRequest) *pb.Inst
 		}
 	case cniPluginTigera, cniPluginCalico:
 		cniReq.PluginVersion = req.GetTigeraVersion()
-	default:
-		cniReq.PluginName = cniPluginOVN
-		cniReq.PluginVersion = req.GetOvnVersion()
-		if cniReq.PluginVersion == "" {
-			cniReq.PluginVersion = defaultOvnCniChartStream
-		}
 	}
 	return cniReq
+}
+
+// validateLegacyCNIPluginName reports whether the legacy in-init CNI install was told a plugin it can
+// install. It does not default an empty name to OVN.
+func validateLegacyCNIPluginName(name string) error {
+	switch name {
+	case cniPluginOVN, cniPluginTigera, cniPluginCalico:
+		return nil
+	case "":
+		return errors.New("cni_plugin_name is required unless no_cni_install is set")
+	default:
+		return fmt.Errorf("unsupported CNI plugin %q", name)
+	}
 }
 
 func (s *NodeAgentServer) installCNIPlugin(req *pb.InstallCNIPluginRequest) error {

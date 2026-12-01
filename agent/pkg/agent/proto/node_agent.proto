@@ -600,7 +600,7 @@ enum InstallMethod {
 }
 
 enum CniVariant {
-  // Default for InstallCNI: treated as OVN when version is empty (default Debian stream suffix, e.g. 2.4.2).
+  // Not a valid choice: InstallCNI refuses it. Name OVN or Calico explicitly.
   CNI_VARIANT_UNSPECIFIED = 0;
   CNI_VARIANT_OVN = 1;
   CNI_VARIANT_CALICO = 2;

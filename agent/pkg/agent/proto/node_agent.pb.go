@@ -124,7 +124,7 @@ func (InstallMethod) EnumDescriptor() ([]byte, []int) {
 type CniVariant int32
 
 const (
-	// Default for InstallCNI: treated as OVN when version is empty (default Debian stream suffix, e.g. 2.4.2).
+	// Not a valid choice: InstallCNI refuses it. Name OVN or Calico explicitly.
 	CniVariant_CNI_VARIANT_UNSPECIFIED CniVariant = 0
 	CniVariant_CNI_VARIANT_OVN         CniVariant = 1
 	CniVariant_CNI_VARIANT_CALICO      CniVariant = 2

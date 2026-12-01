@@ -425,8 +425,9 @@ func TestProcessKubeadmInit(t *testing.T) {
 }
 
 func TestInstallCNIPluginRequestFromKubeadmInit(t *testing.T) {
-	t.Run("defaults to ovn with default version", func(t *testing.T) {
+	t.Run("ovn defaults to the default version", func(t *testing.T) {
 		out := installCNIPluginRequestFromKubeadmInit(&pb.KubeadmInitRequest{
+			CniPluginName:  "ovn", //nolint:staticcheck // Legacy in-init path.
 			PodNetworkCidr: "10.0.0.0/16",
 			ServiceCidr:    "10.96.0.0/12",
 		})
@@ -443,12 +444,12 @@ func TestInstallCNIPluginRequestFromKubeadmInit(t *testing.T) {
 		assert.Equal(t, "ovn", out.GetPluginName())
 		assert.Equal(t, "1.2.3", out.GetPluginVersion())
 	})
-	t.Run("empty plugin keeps an explicit ovn version", func(t *testing.T) {
+	t.Run("an empty plugin is not defaulted to ovn", func(t *testing.T) {
 		out := installCNIPluginRequestFromKubeadmInit(&pb.KubeadmInitRequest{
 			OvnVersion: "1.2.3",
 		})
-		assert.Equal(t, "ovn", out.GetPluginName())
-		assert.Equal(t, "1.2.3", out.GetPluginVersion())
+		assert.Empty(t, out.GetPluginName())
+		assert.Empty(t, out.GetPluginVersion())
 	})
 	t.Run("tigera uses tigera_version", func(t *testing.T) {
 		out := installCNIPluginRequestFromKubeadmInit(&pb.KubeadmInitRequest{
@@ -1524,6 +1525,7 @@ func TestExecuteKubeadmInitRefusesWithoutBundleSource(t *testing.T) {
 	}
 	validReq := func() *pb.KubeadmInitRequest {
 		return &pb.KubeadmInitRequest{
+			CniPluginName:        "ovn", //nolint:staticcheck // Legacy in-init path.
 			PodNetworkCidr:       "10.244.0.0/16",
 			ControlPlaneEndpoint: "192.168.0.1:6443",
 		}
@@ -1569,6 +1571,75 @@ func TestExecuteKubeadmInitRefusesWithoutBundleSource(t *testing.T) {
 		assert.Equal(t, ErrorStatus, resp.Status)
 		assert.Contains(t, resp.ErrorMessage, "PodNetworkCidr")
 	})
+}
+
+func TestExecuteKubeadmInitRequiresCNIPluginName(t *testing.T) {
+	newServer := func() *NodeAgentServer {
+		return &NodeAgentServer{
+			Runner:          &MockRunner{Output: []byte(initOutput)},
+			FileWriter:      &MockFileWriter{},
+			Persister:       &MockPersister{},
+			NodeStatus:      &NodeStatus{Status: NotReadyStatus},
+			BundleIndexFile: "https://example.test/index.json",
+		}
+	}
+	tests := []struct {
+		name       string
+		req        *pb.KubeadmInitRequest
+		wantCode   codes.Code
+		wantSubstr string
+	}{
+		{
+			name:       "an empty plugin is refused, not defaulted to ovn",
+			req:        &pb.KubeadmInitRequest{},
+			wantCode:   codes.InvalidArgument,
+			wantSubstr: "cni_plugin_name is required",
+		},
+		{
+			name:       "an unknown plugin is refused",
+			req:        &pb.KubeadmInitRequest{CniPluginName: "flannel"}, //nolint:staticcheck // Legacy in-init path.
+			wantCode:   codes.InvalidArgument,
+			wantSubstr: `unsupported CNI plugin "flannel"`,
+		},
+		{
+			name:     "ovn is accepted",
+			req:      &pb.KubeadmInitRequest{CniPluginName: "ovn"}, //nolint:staticcheck // Legacy in-init path.
+			wantCode: codes.OK,
+		},
+		{
+			name:     "calico is accepted",
+			req:      &pb.KubeadmInitRequest{CniPluginName: "calico"}, //nolint:staticcheck // Legacy in-init path.
+			wantCode: codes.OK,
+		},
+		{
+			name:     "tigera is accepted",
+			req:      &pb.KubeadmInitRequest{CniPluginName: "tigera"}, //nolint:staticcheck // Legacy in-init path.
+			wantCode: codes.OK,
+		},
+		{
+			name:     "no_cni_install needs no plugin name",
+			req:      &pb.KubeadmInitRequest{NoCniInstall: true},
+			wantCode: codes.OK,
+		},
+		{
+			name:     "skip_cni_plugin_install needs no plugin name",
+			req:      &pb.KubeadmInitRequest{SkipCniPluginInstall: true}, //nolint:staticcheck // Deprecated flag the agent still honors.
+			wantCode: codes.OK,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.req.PodNetworkCidr = "10.244.0.0/16"
+			tt.req.ControlPlaneEndpoint = "192.168.0.1:6443"
+			_, err := newServer().ExecuteKubeadmInit(context.Background(), tt.req)
+			assert.Equal(t, tt.wantCode, status.Code(err))
+			if tt.wantSubstr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantSubstr)
+			}
+		})
+	}
 }
 
 // The status RPC returns CurrentMessage and nothing else about a failure, so a
