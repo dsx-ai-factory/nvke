@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // threeNodes is the smallest valid node list: the validator requires an odd
@@ -303,24 +306,17 @@ func TestParseNodesCSV(t *testing.T) {
 		} {
 			t.Run(name, func(t *testing.T) {
 				got, err := ParseNodesCSV("hosts.csv", strings.NewReader(tc.in))
-				if err != nil {
-					t.Fatalf("ParseNodesCSV: %v", err)
-				}
-				if !reflect.DeepEqual(got, tc.want) {
-					t.Errorf("got %+v, want %+v", got, tc.want)
-				}
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got)
 			})
 		}
 	})
 
 	t.Run("byte-order mark is stripped only at the start of the input", func(t *testing.T) {
 		got, err := ParseNodesCSV("hosts.csv", strings.NewReader("name,ip\n\ufeffcp,10.0.0.1\n"))
-		if err != nil {
-			t.Fatalf("ParseNodesCSV: %v", err)
-		}
-		if got[0].Name != "\ufeffcp" {
-			t.Errorf("a mark inside a row was altered: got name %q", got[0].Name)
-		}
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "\ufeffcp", got[0].Name, "a mark inside a row must not be altered")
 	})
 
 	t.Run("short inputs near the byte-order mark length", func(t *testing.T) {
@@ -333,34 +329,23 @@ func TestParseNodesCSV(t *testing.T) {
 		} {
 			t.Run(name, func(t *testing.T) {
 				_, err := ParseNodesCSV("hosts.csv", strings.NewReader(in))
-				if err == nil {
-					t.Fatal("ParseNodesCSV accepted an input with no header and no rows")
-				}
-				if !strings.Contains(err.Error(), "hosts.csv") {
-					t.Errorf("error %q does not name the file", err)
-				}
+				require.Error(t, err, "an input with no header and no rows must be rejected")
+				assert.Contains(t, err.Error(), "hosts.csv")
 			})
 		}
 	})
 
 	t.Run("reader errors are reported", func(t *testing.T) {
 		_, err := ParseNodesCSV("hosts.csv", iotest.ErrReader(errors.New("disk on fire")))
-		if err == nil || !strings.Contains(err.Error(), "disk on fire") {
-			t.Fatalf("got %v, want the reader's error", err)
-		}
-		if !strings.Contains(err.Error(), "hosts.csv") {
-			t.Errorf("error %q does not name the file", err)
-		}
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "disk on fire")
+		assert.Contains(t, err.Error(), "hosts.csv")
 	})
 
 	t.Run("byte-order mark survives one-byte reads", func(t *testing.T) {
 		got, err := ParseNodesCSV("hosts.csv", iotest.OneByteReader(strings.NewReader("\ufeff\"name\",ip\ncp,10.0.0.1\n")))
-		if err != nil {
-			t.Fatalf("ParseNodesCSV: %v", err)
-		}
-		if len(got) != 1 || got[0].Name != "cp" {
-			t.Errorf("got %+v", got)
-		}
+		require.NoError(t, err)
+		assert.Equal(t, []Node{{Name: "cp", IP: "10.0.0.1"}}, got)
 	})
 
 	for name, tc := range map[string]struct{ in, wantSub string }{
