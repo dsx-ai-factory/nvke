@@ -427,7 +427,7 @@ func TestProcessKubeadmInit(t *testing.T) {
 func TestInstallCNIPluginRequestFromKubeadmInit(t *testing.T) {
 	t.Run("ovn defaults to the default version", func(t *testing.T) {
 		out := installCNIPluginRequestFromKubeadmInit(&pb.KubeadmInitRequest{
-			CniPluginName:  "ovn", //nolint:staticcheck // Legacy in-init path.
+			CniPluginName:  "ovn",
 			PodNetworkCidr: "10.0.0.0/16",
 			ServiceCidr:    "10.96.0.0/12",
 		})
@@ -1416,12 +1416,12 @@ func TestProcessKubeadmInit_CNIInstall(t *testing.T) {
 		},
 		{
 			name:          "skip_cni_plugin_install installs nothing and reports no CNI status",
-			req:           &pb.KubeadmInitRequest{SkipCniPluginInstall: true}, //nolint:staticcheck // Deprecated flag the agent still honors.
+			req:           &pb.KubeadmInitRequest{SkipCniPluginInstall: true},
 			wantCNIStatus: "",
 		},
 		{
 			name:              "neither flag attempts the legacy in-init install",
-			req:               &pb.KubeadmInitRequest{CniPluginName: "unsupported"}, //nolint:staticcheck // Legacy in-init path.
+			req:               &pb.KubeadmInitRequest{CniPluginName: "unsupported"},
 			wantCNIStatus:     ErrorStatus,
 			wantInstallCalled: true,
 		},
@@ -1525,7 +1525,7 @@ func TestExecuteKubeadmInitRefusesWithoutBundleSource(t *testing.T) {
 	}
 	validReq := func() *pb.KubeadmInitRequest {
 		return &pb.KubeadmInitRequest{
-			CniPluginName:        "ovn", //nolint:staticcheck // Legacy in-init path.
+			CniPluginName:        "ovn",
 			PodNetworkCidr:       "10.244.0.0/16",
 			ControlPlaneEndpoint: "192.168.0.1:6443",
 		}
@@ -1597,23 +1597,23 @@ func TestExecuteKubeadmInitRequiresCNIPluginName(t *testing.T) {
 		},
 		{
 			name:       "an unknown plugin is refused",
-			req:        &pb.KubeadmInitRequest{CniPluginName: "flannel"}, //nolint:staticcheck // Legacy in-init path.
+			req:        &pb.KubeadmInitRequest{CniPluginName: "flannel"},
 			wantCode:   codes.InvalidArgument,
 			wantSubstr: `unsupported CNI plugin "flannel"`,
 		},
 		{
 			name:     "ovn is accepted",
-			req:      &pb.KubeadmInitRequest{CniPluginName: "ovn"}, //nolint:staticcheck // Legacy in-init path.
+			req:      &pb.KubeadmInitRequest{CniPluginName: "ovn"},
 			wantCode: codes.OK,
 		},
 		{
 			name:     "calico is accepted",
-			req:      &pb.KubeadmInitRequest{CniPluginName: "calico"}, //nolint:staticcheck // Legacy in-init path.
+			req:      &pb.KubeadmInitRequest{CniPluginName: "calico"},
 			wantCode: codes.OK,
 		},
 		{
 			name:     "tigera is accepted",
-			req:      &pb.KubeadmInitRequest{CniPluginName: "tigera"}, //nolint:staticcheck // Legacy in-init path.
+			req:      &pb.KubeadmInitRequest{CniPluginName: "tigera"},
 			wantCode: codes.OK,
 		},
 		{
@@ -1623,7 +1623,7 @@ func TestExecuteKubeadmInitRequiresCNIPluginName(t *testing.T) {
 		},
 		{
 			name:     "skip_cni_plugin_install needs no plugin name",
-			req:      &pb.KubeadmInitRequest{SkipCniPluginInstall: true}, //nolint:staticcheck // Deprecated flag the agent still honors.
+			req:      &pb.KubeadmInitRequest{SkipCniPluginInstall: true},
 			wantCode: codes.OK,
 		},
 	}

@@ -800,8 +800,8 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 		}
 	}
 
-	if !req.GetNoCniInstall() && !req.GetSkipCniPluginInstall() { //nolint:staticcheck // Deprecated flag the agent still honors.
-		if err := validateLegacyCNIPluginName(req.GetCniPluginName()); err != nil { //nolint:staticcheck // Legacy in-init path.
+	if !req.GetNoCniInstall() && !req.GetSkipCniPluginInstall() {
+		if err := validateLegacyCNIPluginName(req.GetCniPluginName()); err != nil {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
 	}
