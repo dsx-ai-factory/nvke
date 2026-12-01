@@ -793,6 +793,7 @@ jobs:
       FORGE_PERF_SUBNET_ID: ${{ vars.FORGE_PERF_SUBNET_ID }}
       FORGE_PERF_SSH_KEY_GROUP_ID: ${{ vars.FORGE_PERF_SSH_KEY_GROUP_ID }}
       FORGE_PERF_INSTANCE_TYPE_CPU_ID: ${{ vars.FORGE_PERF_INSTANCE_TYPE_CPU_ID }}
+      FORGE_PERF_CONTROL_PLANE_VIP: ${{ vars.FORGE_PERF_CONTROL_PLANE_VIP }}
       FORGE_PERF_JUMP_HOST: ${{ secrets.FORGE_PERF_JUMP_HOST }}
       # DSX_, the second provider. Its identifiers follow the same split as
       # Forge's: the jump host is a secret, read by environments/dsx.yaml
@@ -1371,10 +1372,12 @@ jobs:
             "perf Forge subnet|FORGE_PERF_SUBNET_ID||FORGE_PERF_SUBNET_ID|FORGE_PERF_SUBNET_ID"
             "perf Forge SSH key group|FORGE_PERF_SSH_KEY_GROUP_ID||FORGE_PERF_SSH_KEY_GROUP_ID|FORGE_PERF_SSH_KEY_GROUP_ID"
             "perf CPU instance type|FORGE_PERF_INSTANCE_TYPE_CPU_ID||FORGE_PERF_INSTANCE_TYPE_CPU_ID|FORGE_PERF_INSTANCE_TYPE_CPU_ID"
+            "perf control plane VIP|FORGE_PERF_CONTROL_PLANE_VIP||FORGE_PERF_CONTROL_PLANE_VIP|FORGE_PERF_CONTROL_PLANE_VIP"
             "perf jump host|FORGE_PERF_JUMP_HOST|||"
             "stream environment|E2E_ENVIRONMENT|||"
             "tenant workers|E2E_TENANT_WORKERS|||"
             "monitoring workers|E2E_MONITORING_WORKERS|||"
+            "tenant control-plane nodes|E2E_TENANT_CONTROL_PLANE_NODES|||"
             "suite timeout minutes|SUITE_TIMEOUT_MINUTES|||"
             "kaps-bench run specs|E2E_KAPS_BENCH_RUN_SPECS|||"
             "kaps-bench digest|KAPS_BENCH_DIGEST|||"

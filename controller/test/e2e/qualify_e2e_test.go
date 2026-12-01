@@ -224,7 +224,11 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 			Skip("-e2e.site-stage is not set")
 		case siteStageProvision, siteStageBootstrap, siteStageDeployment:
 		case siteStageFull:
-			if err := fullStageSupported(expectSucceed(runEnvironment()).Provider); err != nil {
+			env := expectSucceed(runEnvironment())
+			if err := fullStageSupported(env.Provider); err != nil {
+				Fail(err.Error())
+			}
+			if err := requireControlPlaneNodesOnForge(tenantControlPlaneNodes, env.Provider); err != nil {
 				Fail(err.Error())
 			}
 		default:
@@ -254,12 +258,16 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 			var placed []string
 			stack, placed = expectSucceed2(newStack(cfg, capabilities[infra.CapabilityArch]))
 			secrets = append(secrets, placed...)
-			Expect(requireRunCapacity(context.Background(), provider, siteStage, tenantWorkers, monitoringWorkers)).To(Succeed())
+			Expect(requireRunCapacity(context.Background(), provider, siteStage, tenantControlPlaneNodes, tenantWorkers, monitoringWorkers)).To(Succeed())
 		}
 		if siteStage == siteStageFull {
 			run, runErr := runCapabilities()
 			Expect(requireNoMonitoringWithGPURuntime(planTenantGPURuntime(tenantGPURuntime, run, runErr), monitoringWorkers)).To(Succeed())
 			Expect(requireKapsBenchTools(kapsBenchRunSpecs, kapsBenchDir)).To(Succeed())
+			if env := expectSucceed(runEnvironment()); env.Provider == forge.ProviderName {
+				selection := expectSucceed(expectSucceed(forge.Decode(env.Infrastructure)).Resolve(run))
+				Expect(requireControlPlaneVIP(tenantControlPlaneNodes, selection.Site.ControlPlaneVIP)).To(Succeed())
+			}
 		}
 	})
 
@@ -551,16 +559,16 @@ func siteCapabilities(run map[string]string) map[string]string {
 }
 
 // requireRunCapacity asks the substrate whether the shapes this run will create
-// have usable allocations: the site node and, at the full stage, the tenant
-// control plane on the CPU shape, and its workers on the worker shape. A
+// have usable allocations: the site node and, at the full stage, the tenant's
+// control-plane nodes on the CPU shape, and its workers on the worker shape. A
 // deployment run builds the site node and no tenant, so it asks for one machine.
 // Monitoring nodes count as workers, since they take the worker shape.
-// A tenant run with fewer than one worker fails before the substrate is asked.
+// A tenant run with fewer than one worker or control-plane node fails before the substrate is asked.
 //
 // Duck-typed rather than part of infra.Provider: a substrate that cannot answer
 // should not have to implement a method that lies, and one that can answers the
 // same question in its own API's terms.
-func requireRunCapacity(ctx context.Context, provider infra.Provider, stage string, workers, monitoring int) error {
+func requireRunCapacity(ctx context.Context, provider infra.Provider, stage string, controlPlaneNodes, workers, monitoring int) error {
 	checker, ok := provider.(interface {
 		RequireCapacity(ctx context.Context, selector map[string]string, cpu, workers int) error
 	})
@@ -577,7 +585,10 @@ func requireRunCapacity(ctx context.Context, provider infra.Provider, stage stri
 	if _, err := tenantWorkerPools(workers, monitoring, nil); err != nil {
 		return err
 	}
-	return checker.RequireCapacity(ctx, capabilities, 2, workers+monitoring)
+	if controlPlaneNodes < 1 {
+		return fmt.Errorf("-e2e.tenant-control-plane-nodes is %d, and a hardware tenant needs at least 1", controlPlaneNodes)
+	}
+	return checker.RequireCapacity(ctx, capabilities, 1+controlPlaneNodes, workers+monitoring)
 }
 
 // newInfraProvider builds what creates this run's site node, as the run's

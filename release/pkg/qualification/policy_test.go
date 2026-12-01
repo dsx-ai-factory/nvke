@@ -130,6 +130,11 @@ func TestLoadPolicyRejects(t *testing.T) {
 			"monitoringWorkers is -1",
 		},
 		{
+			"a negative tenant control plane count",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {tenantControlPlaneNodes: -1}", 1),
+			"tenantControlPlaneNodes is -1",
+		},
+		{
 			"a negative suite timeout",
 			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {suiteTimeoutMinutes: -5}", 1),
 			"suiteTimeoutMinutes is -5",
@@ -223,7 +228,7 @@ spec:
       capabilities: {provider: forge, kube: "1.34"}
     - name: b
       capabilities: {provider: forge, profile: perf, kube: "1.34"}
-      parameters: {environment: forge-perf, tenantWorkers: 3, monitoringWorkers: 1, suiteTimeoutMinutes: 215, testGridGroup: nvke-scale, kapsBenchRunSpecs: [smoke/smoke.yaml]}
+      parameters: {environment: forge-perf, tenantWorkers: 3, monitoringWorkers: 1, tenantControlPlaneNodes: 3, suiteTimeoutMinutes: 215, testGridGroup: nvke-scale, kapsBenchRunSpecs: [smoke/smoke.yaml]}
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +236,7 @@ spec:
 	if got := p.Spec.Streams[0].Parameters; !reflect.DeepEqual(got, Parameters{}) {
 		t.Errorf("a stream naming no parameters has %+v", got)
 	}
-	want := Parameters{Environment: "forge-perf", TenantWorkers: 3, MonitoringWorkers: 1, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRunSpecs: []string{"smoke/smoke.yaml"}}
+	want := Parameters{Environment: "forge-perf", TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRunSpecs: []string{"smoke/smoke.yaml"}}
 	if got := p.Spec.Streams[1].Parameters; !reflect.DeepEqual(got, want) {
 		t.Errorf("parameters = %+v, want %+v", got, want)
 	}
@@ -291,20 +296,20 @@ func TestShippedPolicyGivesOnlyThePerfStreamItsOwnTestGridGroup(t *testing.T) {
 	}
 }
 
-// TestShippedPolicyGivesOnlyThePerfStreamAMonitoringNode checks that the perf
-// stream's tenant gets one monitoring node and no other stream's tenant gets one.
-func TestShippedPolicyGivesOnlyThePerfStreamAMonitoringNode(t *testing.T) {
+// TestShippedPolicyGivesOnlyThePerfStreamMonitoringNodes checks that the perf
+// stream's tenant gets two monitoring nodes and no other stream's tenant gets one.
+func TestShippedPolicyGivesOnlyThePerfStreamMonitoringNodes(t *testing.T) {
 	t.Log("Doing: loading the shipped policy")
 	p, err := LoadPolicy("../../policy.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	t.Log("Testing: the perf stream asks for one monitoring node and no other stream asks for any")
+	t.Log("Testing: the perf stream asks for two monitoring nodes and no other stream asks for any")
 	for _, s := range p.Spec.Streams {
 		want := 0
 		if s.Capabilities["profile"] == "perf" {
-			want = 1
+			want = 2
 		}
 		if got := s.Parameters.MonitoringWorkers; got != want {
 			t.Errorf("%s asks for %d monitoring workers, want %d", s.Name, got, want)

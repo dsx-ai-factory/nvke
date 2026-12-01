@@ -528,6 +528,7 @@ ids are set, and a GB200 stream needs it.
 | `FORGE_PERF_ORG_ID`, `FORGE_PERF_SITE_ID`, `FORGE_PERF_VPC_ID`, `FORGE_PERF_SUBNET_ID` | perf | The NVKE Scale org and site, and the VPC and subnet its machines attach to |
 | `FORGE_PERF_SSH_KEY_GROUP_ID`, `FORGE_PERF_INSTANCE_TYPE_CPU_ID` | perf | The key group, and the high memory CPU machine type the stream uses for every node |
 | `FORGE_PERF_JUMP_HOST`, `FORGE_PERF_TELEPORT_LOGIN` | perf | The jump host in front of the machines, and the login on it. The login defaults to `root`. |
+| `FORGE_PERF_CONTROL_PLANE_VIP` | perf | Address the tenant's control-plane nodes share, needed when `tenantControlPlaneNodes` is above 1 |
 
 #### Registry
 
@@ -774,7 +775,7 @@ job; `qualify local` runs the one stream you name.
 | `l40s` | Ubuntu 24.04 on L40S, amd64, at site-1 |
 | `dsx` | the DSX datahalls, except GB300 |
 | `dsx-gb300` | GB300 on the third DSX datahall |
-| `perf` | the performance stream on the NVKE Scale Forge site: CPU machines only, a three worker tenant with one monitoring node |
+| `perf` | the performance stream on the NVKE Scale Forge site: a tenant with three control-plane nodes, 50 workers and two monitoring nodes |
 | `full` | every Forge stream except the perf one: GB200 and L40S on Ubuntu 24.04 and 26.04 |
 
 The perf stream holds the NVKE Scale site for hours, so only a beta tag pushed
@@ -784,8 +785,9 @@ is `perf`, such as a `qualify-e2e` label run, runs it, and `full` leaves it
 out. A stream can also carry
 `parameters` in `release/policy.yaml`: the environment file it runs against,
 the workers its tenant gets, the monitoring nodes beside them
-(`monitoringWorkers`, one on the perf stream, kept for the benchmark's
-Prometheus), the suite's timeout, the TestGrid group it
+(`monitoringWorkers`, two on the perf stream, kept for the benchmark's
+Prometheus), the control-plane nodes its tenant gets (`tenantControlPlaneNodes`,
+one when unset, and above 1 only on Forge with `FORGE_PERF_CONTROL_PLANE_VIP` set), the suite's timeout, the TestGrid group it
 publishes to, which is `nvke-scale` for the perf stream, and the kaps-bench run
 specs (`kapsBenchRunSpecs`, such as `smoke/smoke-prometheus.yaml`) the suite runs on the
 tenant once its checks pass, where kaps-bench installs Prometheus in

@@ -31,7 +31,7 @@ const resultTestPlan = `{
         {
           "name": "amd64-1.34",
           "capabilities": {"arch": "amd64", "gpu": "h100", "kube": "1.34"},
-          "parameters": {"tenantWorkers": 3, "suiteTimeoutMinutes": 215},
+          "parameters": {"tenantWorkers": 3, "tenantControlPlaneNodes": 3, "suiteTimeoutMinutes": 215},
           "dependencies": [{"name": "kube", "version": "1.34.2"}]
         }
       ]
@@ -120,7 +120,7 @@ func TestResultCmdSucceeds(t *testing.T) {
 	if stream.Capabilities["gpu"] != "h100" || stream.Capabilities["kube"] != "1.34" {
 		t.Errorf("capabilities = %v, want gpu=h100 kube=1.34 stamped from plan.json", stream.Capabilities)
 	}
-	if want := (qualification.Parameters{TenantWorkers: 3, SuiteTimeoutMinutes: 215}); !reflect.DeepEqual(stream.Parameters, want) {
+	if want := (qualification.Parameters{TenantWorkers: 3, TenantControlPlaneNodes: 3, SuiteTimeoutMinutes: 215}); !reflect.DeepEqual(stream.Parameters, want) {
 		t.Errorf("parameters = %+v, want %+v stamped from plan.json", stream.Parameters, want)
 	}
 	if len(stream.Dependencies) != 1 || stream.Dependencies[0].Name != "kube" || stream.Dependencies[0].Version != "1.34.2" {
