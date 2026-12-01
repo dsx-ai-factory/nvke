@@ -228,9 +228,20 @@ func (s *NodeAgentServer) PatchAPIServerManifest(
 		// (the apiserver reloads back) and re-verify. A removes-only change falls
 		// through to the removal below with no write, wait, or rollback: deleting
 		// files the manifest no longer references cannot affect the apiserver.
+		//
+		// /readyz answers 200 while the apiserver reloads its authentication
+		// config, so it does not show that the staged content is in use. When
+		// that file is staged, the agent also waits until the apiserver reports
+		// the staged content as loaded. It reads the state of the apiserver
+		// before the write, so that it can tell afterwards what changed.
+		authnReload := s.planAuthenticationConfigReload(ctx, origJSON, staging.toWrite)
 		if err := s.commitFileStaging(staging); err != nil {
 			slog.Error("failed to stage files for PatchAPIServerManifest", "err", err)
 			return s.buildPatchRestoreResponse(ctx, false, "", manifestPath, manifestRaw, staging, fmt.Sprintf("stage files: %v", err)), nil
+		}
+		if err := s.waitForAuthenticationConfigReload(ctx, authnReload); err != nil {
+			slog.Error("kube-apiserver did not load the staged authentication config after files-only patch", "err", err)
+			return s.buildPatchRestoreResponse(ctx, false, "", manifestPath, manifestRaw, staging, fmt.Sprintf("authentication config reload not confirmed after files-only change: %v", err)), nil
 		}
 		if err := s.waitForAPIServerReady(ctx); err != nil {
 			slog.Error("kube-apiserver not Ready after files-only patch", "err", err)

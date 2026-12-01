@@ -1,0 +1,297 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package agent
+
+// Confirmation that the local kube-apiserver loaded an authentication
+// configuration that the agent wrote while kube-apiserver kept running.
+//
+// kube-apiserver reloads the file that --authentication-config names by itself.
+// It builds the new authenticators, checks their health every 10 seconds, and
+// puts them in use once they are healthy. /readyz answers 200 before, during
+// and after that, so it cannot show which content is in use.
+//
+// From Kubernetes 1.34 kube-apiserver publishes a hash of the content it has
+// loaded. It sets the hash at its start, and again after it has put the
+// authenticators of a reloaded file in use. The agent waits for the hash of the
+// bytes it wrote.
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"time"
+
+	"github.com/prometheus/common/expfmt"
+	"github.com/prometheus/common/model"
+
+	pb "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
+)
+
+const (
+	// authenticationConfigFlag is the kube-apiserver flag that names the
+	// authentication configuration file.
+	authenticationConfigFlag = "authentication-config"
+
+	// authenticationConfigLoadedMetric has one series. Its "hash" label is the
+	// hash of the authentication configuration that kube-apiserver has loaded.
+	authenticationConfigLoadedMetric = "apiserver_authentication_config_controller_last_config_info"
+
+	// authenticationConfigReloadsMetric counts the reloads of the authentication
+	// configuration. Its "status" label is "success" or "failure".
+	authenticationConfigReloadsMetric = "apiserver_authentication_config_controller_automatic_reloads_total"
+
+	// authenticationConfigReloadTimeout is how long the agent waits for
+	// kube-apiserver to load a staged authentication configuration.
+	//
+	// kube-apiserver learns of a change from a file watch, and it also reads the
+	// file once a minute in case the watch missed the change. It then gives the
+	// new authenticators up to one minute to become healthy. Two minutes cover
+	// both. A reload normally ends about 10 seconds after the write.
+	//
+	// The wait comes before the readiness wait of a files-only change. With it
+	// that change can take 2m plus 100s, and 100s more for a restore. This is
+	// less than the 400s that a manifest change can take, and callers already
+	// size their deadline for that.
+	authenticationConfigReloadTimeout = 2 * time.Minute
+)
+
+// errAuthenticationConfigHashNotExposed means that kube-apiserver does not
+// publish the hash of its loaded authentication configuration. Kubernetes
+// before 1.34 does not publish it.
+var errAuthenticationConfigHashNotExposed = errors.New("kube-apiserver does not publish the hash of its loaded authentication configuration")
+
+// authenticationConfigState is what the local kube-apiserver reports about its
+// authentication configuration.
+type authenticationConfigState struct {
+	// loadedHash is the hash of the configuration that kube-apiserver has
+	// loaded.
+	loadedHash string
+	// failedReloads is how many reloads kube-apiserver has given up on since
+	// its start.
+	failedReloads float64
+}
+
+// authenticationConfigReload is one staged authentication configuration that
+// kube-apiserver must load.
+type authenticationConfigReload struct {
+	// path is the staged file, as the request names it.
+	path string
+	// hash is what kube-apiserver publishes once it has loaded the staged
+	// content.
+	hash string
+	// failedReloadsBefore is the count of failed reloads before the write.
+	failedReloadsBefore float64
+}
+
+// authenticationConfigHash returns the hash that kube-apiserver publishes for
+// an authentication configuration file with this content. It is "sha256:"
+// followed by the SHA-256 of the bytes of the file in hex.
+func authenticationConfigHash(content []byte) string {
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(content))
+}
+
+// stagedAuthenticationConfig returns the staged file that the
+// --authentication-config flag of the kube-apiserver manifest names. It returns
+// nil when the manifest has no such flag, and when no staged file is that file.
+//
+// The flag holds a path in the kube-apiserver pod. NVKE mounts the directory of
+// the file at the same path in the pod, so the flag is also the path on the
+// node.
+func stagedAuthenticationConfig(manifestJSON []byte, files []*pb.File) (*pb.File, error) {
+	flagPath, found, err := readFlagValue(manifestJSON, kubeAPIServerContainerName, authenticationConfigFlag)
+	if err != nil {
+		return nil, fmt.Errorf("reading --%s from the kube-apiserver manifest: %w", authenticationConfigFlag, err)
+	}
+	if !found || flagPath == "" {
+		return nil, nil
+	}
+	for _, file := range files {
+		if filepath.Clean(file.GetPath()) == filepath.Clean(flagPath) {
+			return file, nil
+		}
+	}
+	return nil, nil
+}
+
+// parseAuthenticationConfigState reads the state of the authentication
+// configuration from the Prometheus text of kube-apiserver. The error does not
+// quote the text.
+func parseAuthenticationConfigState(raw []byte) (authenticationConfigState, error) {
+	parser := expfmt.NewTextParser(model.LegacyValidation)
+	families, err := parser.TextToMetricFamilies(bytes.NewReader(raw))
+	if err != nil {
+		return authenticationConfigState{}, errors.New("kube-apiserver metrics are not valid Prometheus text")
+	}
+
+	// The label and value helpers are the ones of the encryption reload, which
+	// reads the same endpoint.
+	loaded := families[authenticationConfigLoadedMetric].GetMetric()
+	if len(loaded) != 1 {
+		return authenticationConfigState{}, errAuthenticationConfigHashNotExposed
+	}
+	loadedLabels, ok := encryptionMetricLabels(loaded[0])
+	if !ok || loadedLabels["hash"] == "" {
+		return authenticationConfigState{}, errAuthenticationConfigHashNotExposed
+	}
+	state := authenticationConfigState{loadedHash: loadedLabels["hash"]}
+
+	// kube-apiserver creates the series of a status with the first reload that
+	// ends in that status. No series means that no reload has failed.
+	for _, reloads := range families[authenticationConfigReloadsMetric].GetMetric() {
+		reloadLabels, ok := encryptionMetricLabels(reloads)
+		if !ok || reloadLabels["status"] != "failure" {
+			continue
+		}
+		if count, ok := encryptionMetricValue(reloads); ok {
+			state.failedReloads += count
+		}
+	}
+	return state, nil
+}
+
+// readAuthenticationConfigState asks the kube-apiserver of this node for the
+// state of its authentication configuration. It uses the client of the
+// readiness probe, which carries the client certificate of the kubeadm admin
+// kubeconfig. A reload of the authentication configuration does not change how
+// kube-apiserver checks that certificate.
+func (s *NodeAgentServer) readAuthenticationConfigState(ctx context.Context) (authenticationConfigState, error) {
+	if s.clientRegistry == nil {
+		return authenticationConfigState{}, errors.New("k8s client registry is not configured")
+	}
+	client, err := s.clientRegistry.LocalClient()
+	if err != nil {
+		return authenticationConfigState{}, fmt.Errorf("building the client of the local kube-apiserver: %w", err)
+	}
+	if client == nil {
+		return authenticationConfigState{}, errors.New("the client of the local kube-apiserver is nil")
+	}
+	ctx, cancel := context.WithTimeout(ctx, apiserverMetricsProbeTimeout)
+	defer cancel()
+	raw, err := client.RESTClient().Get().AbsPath("/metrics").DoRaw(ctx)
+	if err != nil {
+		return authenticationConfigState{}, fmt.Errorf("reading the metrics of the local kube-apiserver: %w", err)
+	}
+	return parseAuthenticationConfigState(raw)
+}
+
+// planAuthenticationConfigReload runs before the staged files are written. It
+// returns what waitForAuthenticationConfigReload needs when one of the files is
+// the authentication configuration of kube-apiserver, and nil otherwise.
+//
+// It also returns nil when kube-apiserver does not say which configuration it
+// has loaded: Kubernetes before 1.34 does not publish the hash, and the
+// credentials of the agent may not be allowed to read the metrics. The agent
+// then has nothing to wait for, so the caller keeps the readiness wait alone,
+// as it did before this wait existed. Reading the state before the write is
+// what tells this case apart from a kube-apiserver that does not load the file.
+func (s *NodeAgentServer) planAuthenticationConfigReload(ctx context.Context, manifestJSON []byte, files []*pb.File) *authenticationConfigReload {
+	file, err := stagedAuthenticationConfig(manifestJSON, files)
+	if err != nil {
+		slog.Warn("PatchAPIServerManifest: cannot tell whether a staged file is the kube-apiserver authentication config; not waiting for its reload", "err", err)
+		return nil
+	}
+	if file == nil {
+		return nil
+	}
+	state, err := s.readAuthenticationConfigState(ctx)
+	if err != nil {
+		slog.Warn("PatchAPIServerManifest: kube-apiserver does not report its loaded authentication config; not waiting for its reload, only for /readyz",
+			"path", file.GetPath(), "err", err)
+		return nil
+	}
+	return &authenticationConfigReload{
+		path:                file.GetPath(),
+		hash:                authenticationConfigHash(file.GetContent()),
+		failedReloadsBefore: state.failedReloads,
+	}
+}
+
+// waitForAuthenticationConfigReload blocks until the local kube-apiserver
+// reports the staged authentication configuration as loaded. A nil reload means
+// that there is nothing to wait for.
+//
+// Only the hash ends the wait with success. kube-apiserver handles one change of
+// the file at a time, so a reload that fails during the wait can be a reload of
+// the content that was there before. kube-apiserver reads the file again after
+// it. A failed reload therefore does not end the wait. It decides what the error
+// says when the limit passes.
+func (s *NodeAgentServer) waitForAuthenticationConfigReload(ctx context.Context, reload *authenticationConfigReload) error {
+	if reload == nil {
+		return nil
+	}
+	limit := authenticationConfigReloadTimeout
+	if s.authenticationConfigReloadTimeout > 0 {
+		limit = s.authenticationConfigReloadTimeout
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+
+	slog.Info("PatchAPIServerManifest: waiting for kube-apiserver to load the staged authentication config",
+		"path", reload.path, "hash", reload.hash, "limit", limit)
+	start := time.Now()
+	var (
+		// observed means that a read after the write has succeeded.
+		observed bool
+		// failedReloads is how many reloads have failed since the write, as of
+		// the last read that succeeded.
+		failedReloads float64
+		// readErr is why no read after the write has succeeded. It stays nil
+		// once one has.
+		readErr error
+	)
+	for {
+		state, err := s.readAuthenticationConfigState(waitCtx)
+		switch {
+		case err == nil && state.loadedHash == reload.hash:
+			slog.Info("PatchAPIServerManifest: kube-apiserver loaded the staged authentication config",
+				"path", reload.path, "hash", reload.hash, "waited", time.Since(start).Round(time.Millisecond))
+			return nil
+		case err == nil:
+			observed = true
+			readErr = nil
+			failedReloads = state.failedReloads - reload.failedReloadsBefore
+		case waitCtx.Err() == nil:
+			// A read that the end of the wait cut short says nothing about
+			// kube-apiserver, so only a read that failed by itself counts here.
+			slog.Warn("PatchAPIServerManifest: cannot read the loaded authentication config from kube-apiserver (will retry)",
+				"path", reload.path, "err", err)
+			if !observed {
+				readErr = err
+			}
+		}
+
+		timer := time.NewTimer(s.reloadPoll())
+		select {
+		case <-waitCtx.Done():
+			timer.Stop()
+			return authenticationConfigReloadError(ctx, reload.path, limit, failedReloads, readErr)
+		case <-timer.C:
+		}
+	}
+}
+
+// authenticationConfigReloadError says why the wait for the staged
+// authentication configuration ended without success. ctx is the context of the
+// caller, not the context that carries the limit of the wait. failedReloads is
+// how many reloads failed after the write. readErr is set when the agent could
+// not read the state of kube-apiserver at all after the write.
+func authenticationConfigReloadError(ctx context.Context, path string, limit time.Duration, failedReloads float64, readErr error) error {
+	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("waiting for kube-apiserver to load the authentication config %s: %w", path, ctx.Err())
+	case failedReloads > 0:
+		return fmt.Errorf(
+			"kube-apiserver rejected the authentication config %s: its count of failed reloads rose by %.0f after the write and it did not load the file within %s; the kube-apiserver log has the reason",
+			path, failedReloads, limit,
+		)
+	case readErr != nil:
+		return fmt.Errorf("cannot confirm that kube-apiserver loaded the authentication config %s within %s: %w", path, limit, readErr)
+	default:
+		return fmt.Errorf("kube-apiserver did not load the authentication config %s within %s", path, limit)
+	}
+}

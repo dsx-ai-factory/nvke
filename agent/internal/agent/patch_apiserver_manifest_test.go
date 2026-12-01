@@ -671,6 +671,209 @@ func TestPatchAPIServerManifest_FilesOnlyFailureRollsBackAndRestores(t *testing.
 	assert.Equal(t, manifestBefore, manifestAfter, "a files-only change never touches the manifest")
 }
 
+func TestPatchAPIServerManifest_FilesOnlyAuthenticationConfigReload(t *testing.T) {
+	// A files-only change leaves kube-apiserver running. It reloads its
+	// authentication config by itself while /readyz answers 200, so the handler
+	// must wait until kube-apiserver reports the staged content as loaded.
+	oldHash := authenticationConfigHash([]byte(authnTestOldConfig))
+	newHash := authenticationConfigHash([]byte(authnTestNewConfig))
+	const (
+		otherStagedPath = "/etc/kubernetes/oidc/issuer-ca.pem"
+		// shortLimit lets the cases that never see the staged content end soon.
+		shortLimit = 100 * time.Millisecond
+	)
+
+	tests := []struct {
+		name string
+		// manifest is the kube-apiserver manifest of the node.
+		manifest string
+		// stagedPath is the file that the request writes authnTestNewConfig to.
+		stagedPath string
+		// respond answers the /metrics requests of the fake kube-apiserver.
+		respond func(request int) (int, string)
+		// limit is the limit of the reload wait.
+		limit       time.Duration
+		wantOutcome pb.PatchAPIServerManifestResponse_Outcome
+		wantError   string
+		// wantAuthnConfig is the content of the authentication config after the
+		// call.
+		wantAuthnConfig string
+		// The handler reads /metrics once before the write. Each later request
+		// is one poll of the reload wait.
+		minMetricsRequests int
+		maxMetricsRequests int
+	}{
+		{
+			name:       "waits until kube-apiserver has loaded the staged authentication config",
+			manifest:   authnTestManifest(),
+			stagedPath: authnTestConfigPath,
+			respond: func(request int) (int, string) {
+				if request < 4 {
+					return http.StatusOK, authnTestMetrics(oldHash, 0)
+				}
+				return http.StatusOK, authnTestMetrics(newHash, 0)
+			},
+			limit:              time.Minute,
+			wantOutcome:        pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED,
+			wantAuthnConfig:    authnTestNewConfig,
+			minMetricsRequests: 4,
+			maxMetricsRequests: 4,
+		},
+		{
+			name:       "restores the file when kube-apiserver rejects it",
+			manifest:   authnTestManifest(),
+			stagedPath: authnTestConfigPath,
+			respond: func(request int) (int, string) {
+				if request == 1 {
+					return http.StatusOK, authnTestMetrics(oldHash, 0)
+				}
+				return http.StatusOK, authnTestMetrics(oldHash, 1)
+			},
+			limit:              shortLimit,
+			wantOutcome:        pb.PatchAPIServerManifestResponse_OUTCOME_FAILED_RESTORED,
+			wantError:          "kube-apiserver rejected the authentication config " + authnTestConfigPath,
+			wantAuthnConfig:    authnTestOldConfig,
+			minMetricsRequests: 2,
+			maxMetricsRequests: 1000,
+		},
+		{
+			name:               "restores the file when kube-apiserver does not load it within the limit",
+			manifest:           authnTestManifest(),
+			stagedPath:         authnTestConfigPath,
+			respond:            func(int) (int, string) { return http.StatusOK, authnTestMetrics(oldHash, 0) },
+			limit:              shortLimit,
+			wantOutcome:        pb.PatchAPIServerManifestResponse_OUTCOME_FAILED_RESTORED,
+			wantError:          "kube-apiserver did not load the authentication config " + authnTestConfigPath,
+			wantAuthnConfig:    authnTestOldConfig,
+			minMetricsRequests: 2,
+			maxMetricsRequests: 1000,
+		},
+		{
+			name:       "does not wait when kube-apiserver does not publish the hash of its config",
+			manifest:   authnTestManifest(),
+			stagedPath: authnTestConfigPath,
+			respond: func(int) (int, string) {
+				return http.StatusOK, authenticationConfigReloadsMetric + `{status="success"} 1` + "\n"
+			},
+			limit:              shortLimit,
+			wantOutcome:        pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED,
+			wantAuthnConfig:    authnTestNewConfig,
+			minMetricsRequests: 1,
+			maxMetricsRequests: 1,
+		},
+		{
+			name:               "does not wait when the agent is not allowed to read the metrics",
+			manifest:           authnTestManifest(),
+			stagedPath:         authnTestConfigPath,
+			respond:            func(int) (int, string) { return http.StatusForbidden, "" },
+			limit:              shortLimit,
+			wantOutcome:        pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED,
+			wantAuthnConfig:    authnTestNewConfig,
+			minMetricsRequests: 1,
+			maxMetricsRequests: 1,
+		},
+		{
+			name:            "does not wait when the staged file is not the authentication config",
+			manifest:        authnTestManifest(),
+			stagedPath:      otherStagedPath,
+			respond:         func(int) (int, string) { return http.StatusOK, authnTestMetrics(oldHash, 0) },
+			limit:           shortLimit,
+			wantOutcome:     pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED,
+			wantAuthnConfig: authnTestOldConfig,
+		},
+		{
+			name:            "does not wait when the manifest does not name an authentication config",
+			manifest:        baselinePatchManifest,
+			stagedPath:      authnTestConfigPath,
+			respond:         func(int) (int, string) { return http.StatusOK, authnTestMetrics(oldHash, 0) },
+			limit:           shortLimit,
+			wantOutcome:     pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED,
+			wantAuthnConfig: authnTestNewConfig,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			apiServer := &fakeAuthnAPIServer{respond: tc.respond}
+			srv := newPatchTestServer(t, apiServer)
+			seedPatchManifest(t, srv, tc.manifest)
+			srv.apiServerReadyMaxAttempts = 2
+			srv.apiServerReadyPollInterval = 5 * time.Millisecond
+			srv.reloadPollInterval = time.Millisecond
+			srv.authenticationConfigReloadTimeout = tc.limit
+
+			authnPath := filepath.Join(srv.RootPath, authnTestConfigPath)
+			require.NoError(t, os.MkdirAll(filepath.Dir(authnPath), 0o755))
+			require.NoError(t, os.WriteFile(authnPath, []byte(authnTestOldConfig), 0o600))
+			manifestPath := filepath.Join(srv.RootPath, kubeAPIServerManifestPath)
+			manifestBefore, err := os.ReadFile(manifestPath)
+			require.NoError(t, err)
+
+			resp, err := srv.PatchAPIServerManifest(context.Background(), &pb.PatchAPIServerManifestRequest{
+				Files: []*pb.File{{
+					Path:    tc.stagedPath,
+					Content: []byte(authnTestNewConfig),
+					Mode:    0o600,
+					Owner:   "root:root",
+				}},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOutcome, resp.GetOutcome())
+			if tc.wantError == "" {
+				assert.Empty(t, resp.GetErrorMessage())
+			} else {
+				assert.Contains(t, resp.GetErrorMessage(), tc.wantError)
+			}
+
+			authnConfig, err := os.ReadFile(authnPath)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantAuthnConfig, string(authnConfig))
+			assert.GreaterOrEqual(t, apiServer.metricsRequests(), tc.minMetricsRequests)
+			assert.LessOrEqual(t, apiServer.metricsRequests(), tc.maxMetricsRequests)
+
+			manifestAfter, err := os.ReadFile(manifestPath)
+			require.NoError(t, err)
+			assert.Equal(t, manifestBefore, manifestAfter, "a files-only change never touches the manifest")
+			assert.Empty(t, listPatchBackups(t, srv), "a files-only change never snapshots the manifest")
+		})
+	}
+}
+
+func TestPatchAPIServerManifest_ManifestChangeDoesNotWaitForAuthenticationConfigReload(t *testing.T) {
+	// A manifest change restarts kube-apiserver, which reads the authentication
+	// config at its start. That branch keeps its own wait for the new pod and
+	// never asks the old kube-apiserver which config it has loaded.
+	apiServer := &fakeAuthnAPIServer{respond: func(int) (int, string) {
+		return http.StatusOK, authnTestMetrics(authenticationConfigHash([]byte(authnTestOldConfig)), 0)
+	}}
+	srv := newPatchTestServer(t, apiServer)
+	seedPatchManifest(t, srv, authnTestManifest())
+	seedPatchMirrorPodSequence(t, srv, "uid-OLD", "uid-NEW")
+	srv.authenticationConfigReloadTimeout = 100 * time.Millisecond
+	srv.reloadPollInterval = time.Millisecond
+
+	authnPath := filepath.Join(srv.RootPath, authnTestConfigPath)
+	require.NoError(t, os.MkdirAll(filepath.Dir(authnPath), 0o755))
+	require.NoError(t, os.WriteFile(authnPath, []byte(authnTestOldConfig), 0o600))
+
+	resp, err := srv.PatchAPIServerManifest(context.Background(), &pb.PatchAPIServerManifestRequest{
+		FlagOps: []*pb.FlagOp{{Op: &pb.FlagOp_Set{Set: &pb.SetFlag{Name: "profiling", Value: "false"}}}},
+		Files: []*pb.File{{
+			Path:    authnTestConfigPath,
+			Content: []byte(authnTestNewConfig),
+			Mode:    0o600,
+			Owner:   "root:root",
+		}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED, resp.GetOutcome())
+	assert.NotEmpty(t, resp.GetBackupManifestPath(), "a manifest change snapshots the manifest")
+	assert.Zero(t, apiServer.metricsRequests(), "a manifest change must not read the reload state of kube-apiserver")
+
+	authnConfig, err := os.ReadFile(authnPath)
+	require.NoError(t, err)
+	assert.Equal(t, authnTestNewConfig, string(authnConfig))
+}
+
 func TestPatchAPIServerManifest_FilesNotStagedWhenComputeFails(t *testing.T) {
 	// Staging happens only after the in-memory manifest computation succeeds, so a
 	// compute failure — here an unparseable strategic-merge patch — stages no file.

@@ -252,6 +252,11 @@ type NodeAgentServer struct {
 	// controlPlaneEndpointGateAtomicWrite overrides the write of the gate file
 	// in tests. Nil means atomicWriteFile.
 	controlPlaneEndpointGateAtomicWrite func(string, []byte, os.FileMode) error
+
+	// authenticationConfigReloadTimeout overrides how long
+	// PatchAPIServerManifest waits for kube-apiserver to load a staged
+	// authentication configuration. Zero means the production default.
+	authenticationConfigReloadTimeout time.Duration
 }
 
 // Real implementations
