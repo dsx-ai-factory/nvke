@@ -255,7 +255,8 @@ type NodeAgentServer struct {
 
 	// authenticationConfigReloadTimeout overrides how long
 	// PatchAPIServerManifest waits for kube-apiserver to load a staged
-	// authentication configuration. Zero means the production default.
+	// authentication configuration, and to report its previous one after a
+	// rollback. Zero means the production default.
 	authenticationConfigReloadTimeout time.Duration
 }
 

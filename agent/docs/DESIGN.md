@@ -292,11 +292,18 @@ apiserver, before it writes the file, the hash of the authentication configurati
 that the apiserver has loaded (Kubernetes 1.34 and later publish it). When that
 read succeeds, the agent also waits, for up to two minutes, until the apiserver
 reports the hash of the written content, and restores the file if it does not.
+After any restore of that file it waits in the same way until the apiserver
+reports the hash from before the write again. It returns `OUTCOME_FAILED_RESTORED`
+only then. When the apiserver does not report that hash within two minutes, the
+call returns `OUTCOME_FAILED_NOT_RESTORED`: the file is back, but the apiserver
+may still use the written content.
+
 When that read fails, on any Kubernetes version, or the hash is not published, the
 agent logs the warning `PatchAPIServerManifest: kube-apiserver does not report its
 loaded authentication config; not waiting for its reload, only for /readyz` with
-the cause, waits for `/readyz` alone, and can return `OUTCOME_APPLIED` before the
-apiserver has loaded the written content.
+the cause. It then waits for `/readyz` alone, after the write and after a restore,
+and can return `OUTCOME_APPLIED` before the apiserver has loaded the written
+content.
 
 ### 7.4 WAL-style resumability for encryption
 

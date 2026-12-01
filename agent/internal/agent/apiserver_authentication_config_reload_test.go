@@ -58,17 +58,32 @@ func authnTestMetrics(loadedHash string, failedReloads int) string {
 }
 
 // fakeAuthnAPIServer stands in for the local kube-apiserver. It answers /readyz
-// with 200. It passes each /metrics request to respond with the number of that
-// request, which starts at 1.
+// with 200, or with 503 for as long as the function given to notReadyWhile
+// returns true. It passes each /metrics request to respond with the number of
+// that request, which starts at 1.
 type fakeAuthnAPIServer struct {
 	mu       sync.Mutex
 	requests int
 	respond  func(request int) (int, string)
+	notReady func() bool
+}
+
+func (f *fakeAuthnAPIServer) notReadyWhile(notReady func() bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.notReady = notReady
 }
 
 func (f *fakeAuthnAPIServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/readyz":
+		f.mu.Lock()
+		notReady := f.notReady
+		f.mu.Unlock()
+		if notReady != nil && notReady() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	case "/metrics":
 		f.mu.Lock()
@@ -232,24 +247,54 @@ func TestParseAuthenticationConfigState(t *testing.T) {
 	}
 }
 
+// authnWaitCase is one case of a wait on the fake kube-apiserver.
+type authnWaitCase struct {
+	name string
+	// reload is what the wait is for. Nil means that no wait is needed.
+	reload *authenticationConfigReload
+	// respond answers the /metrics requests of the fake kube-apiserver.
+	respond func(request int) (int, string)
+	// limit is the limit of the wait.
+	limit time.Duration
+	// cancel ends the context of the caller before the wait starts.
+	cancel       bool
+	wantErr      string
+	wantRequests int
+}
+
+// runAuthnWaitCases runs wait against a fake kube-apiserver for each case.
+func runAuthnWaitCases(t *testing.T, tests []authnWaitCase, wait func(*NodeAgentServer, context.Context, *authenticationConfigReload) error) {
+	t.Helper()
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			apiServer := &fakeAuthnAPIServer{respond: tc.respond}
+			srv := newReadinessTestServer(t, apiServer)
+			srv.reloadPollInterval = time.Millisecond
+			srv.authenticationConfigReloadTimeout = tc.limit
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancel {
+				cancel()
+			}
+
+			err := wait(srv, ctx, tc.reload)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantRequests, apiServer.metricsRequests())
+		})
+	}
+}
+
 func TestWaitForAuthenticationConfigReload(t *testing.T) {
 	oldHash := authenticationConfigHash([]byte(authnTestOldConfig))
 	newHash := authenticationConfigHash([]byte(authnTestNewConfig))
 	staged := &authenticationConfigReload{path: authnTestConfigPath, hash: newHash}
 
-	tests := []struct {
-		name string
-		// reload is what the wait is for. Nil means that no wait is needed.
-		reload *authenticationConfigReload
-		// respond answers the /metrics requests of the fake kube-apiserver.
-		respond func(request int) (int, string)
-		// limit is the limit of the wait.
-		limit time.Duration
-		// cancel ends the context of the caller before the wait starts.
-		cancel       bool
-		wantErr      string
-		wantRequests int
-	}{
+	tests := []authnWaitCase{
 		{
 			name:    "returns at once when there is nothing to wait for",
 			respond: func(int) (int, string) { return http.StatusOK, authnTestMetrics(oldHash, 0) },
@@ -324,28 +369,77 @@ func TestWaitForAuthenticationConfigReload(t *testing.T) {
 			wantErr: context.Canceled.Error(),
 		},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			apiServer := &fakeAuthnAPIServer{respond: tc.respond}
-			srv := newReadinessTestServer(t, apiServer)
-			srv.reloadPollInterval = time.Millisecond
-			srv.authenticationConfigReloadTimeout = tc.limit
+	runAuthnWaitCases(t, tests, (*NodeAgentServer).waitForAuthenticationConfigReload)
+}
 
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			if tc.cancel {
-				cancel()
-			}
+func TestWaitForAuthenticationConfigRestore(t *testing.T) {
+	oldHash := authenticationConfigHash([]byte(authnTestOldConfig))
+	newHash := authenticationConfigHash([]byte(authnTestNewConfig))
+	// kube-apiserver had the old content loaded before the agent staged the new
+	// content. The agent has rolled the file back.
+	rolledBack := &authenticationConfigReload{path: authnTestConfigPath, hash: newHash, hashBefore: oldHash}
 
-			err := srv.waitForAuthenticationConfigReload(ctx, tc.reload)
-			if tc.wantErr != "" {
-				require.ErrorContains(t, err, tc.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tc.wantRequests, apiServer.metricsRequests())
-		})
+	tests := []authnWaitCase{
+		{
+			name:    "returns at once when there is nothing to confirm",
+			respond: func(int) (int, string) { return http.StatusOK, authnTestMetrics(newHash, 0) },
+			limit:   time.Minute,
+		},
+		{
+			name:         "returns with the first read when kube-apiserver never loaded the staged content",
+			reload:       rolledBack,
+			respond:      func(int) (int, string) { return http.StatusOK, authnTestMetrics(oldHash, 1) },
+			limit:        time.Minute,
+			wantRequests: 1,
+		},
+		{
+			name:   "waits until kube-apiserver has loaded its previous content again",
+			reload: rolledBack,
+			respond: func(request int) (int, string) {
+				if request < 3 {
+					return http.StatusOK, authnTestMetrics(newHash, 0)
+				}
+				return http.StatusOK, authnTestMetrics(oldHash, 0)
+			},
+			limit:        time.Minute,
+			wantRequests: 3,
+		},
+		{
+			name:   "reads again when the metrics cannot be read",
+			reload: rolledBack,
+			respond: func(request int) (int, string) {
+				if request < 3 {
+					return http.StatusInternalServerError, "not now"
+				}
+				return http.StatusOK, authnTestMetrics(oldHash, 0)
+			},
+			limit:        time.Minute,
+			wantRequests: 3,
+		},
+		{
+			name:    "fails when kube-apiserver keeps the staged content until the limit",
+			reload:  rolledBack,
+			respond: func(int) (int, string) { return http.StatusOK, authnTestMetrics(newHash, 0) },
+			limit:   50 * time.Millisecond,
+			wantErr: "kube-apiserver did not report its previous authentication config within 50ms",
+		},
+		{
+			name:    "says that it could not read when the metrics stay unreadable",
+			reload:  rolledBack,
+			respond: func(int) (int, string) { return http.StatusInternalServerError, "not now" },
+			limit:   50 * time.Millisecond,
+			wantErr: "cannot read which authentication config kube-apiserver has loaded within 50ms",
+		},
+		{
+			name:    "stops when the caller gives up",
+			reload:  rolledBack,
+			respond: func(int) (int, string) { return http.StatusOK, authnTestMetrics(newHash, 0) },
+			limit:   time.Minute,
+			cancel:  true,
+			wantErr: context.Canceled.Error(),
+		},
 	}
+	runAuthnWaitCases(t, tests, (*NodeAgentServer).waitForAuthenticationConfigRestore)
 }
 
 // The other tests write the metrics by hand. This test takes them from the
@@ -373,6 +467,9 @@ func TestWaitForAuthenticationConfigReload_KubernetesMetrics(t *testing.T) {
 			authenticationconfigmetrics.RecordAuthenticationConfigAutomaticReloadFailure(apiServerID)
 		case 4:
 			authenticationconfigmetrics.RecordAuthenticationConfigAutomaticReloadSuccess(apiServerID, authnTestNewConfig)
+		case 7:
+			// kube-apiserver has loaded the file again that the agent rolled back.
+			authenticationconfigmetrics.RecordAuthenticationConfigAutomaticReloadSuccess(apiServerID, authnTestOldConfig)
 		}
 		metrics.ServeHTTP(w, r)
 	}))
@@ -387,6 +484,7 @@ func TestWaitForAuthenticationConfigReload_KubernetesMetrics(t *testing.T) {
 		path:                authnTestConfigPath,
 		hash:                authenticationConfigHash([]byte(authnTestNewConfig)),
 		failedReloadsBefore: before.failedReloads,
+		hashBefore:          before.loadedHash,
 	}
 	require.NoError(t, srv.waitForAuthenticationConfigReload(t.Context(), reload))
 	assert.EqualValues(t, 4, requests.Load(), "the wait ends with the read that sees the hash of the staged content")
@@ -394,4 +492,9 @@ func TestWaitForAuthenticationConfigReload_KubernetesMetrics(t *testing.T) {
 	after, err := srv.readAuthenticationConfigState(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, authenticationConfigState{loadedHash: reload.hash, failedReloads: 1}, after)
+
+	// After a rollback kube-apiserver loads the old content again, and
+	// publishes the hash that it had before the write.
+	require.NoError(t, srv.waitForAuthenticationConfigRestore(t.Context(), reload))
+	assert.EqualValues(t, 7, requests.Load(), "the wait ends with the read that sees the hash from before the write")
 }

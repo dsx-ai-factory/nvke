@@ -691,7 +691,11 @@ func TestPatchAPIServerManifest_FilesOnlyAuthenticationConfigReload(t *testing.T
 		stagedPath string
 		// respond answers the /metrics requests of the fake kube-apiserver.
 		respond func(request int) (int, string)
-		// limit is the limit of the reload wait.
+		// notReadyWhileStaged makes /readyz fail for as long as the staged
+		// content is in the authentication config file.
+		notReadyWhileStaged bool
+		// limit is the limit of the reload wait, and of the wait after a
+		// rollback.
 		limit       time.Duration
 		wantOutcome pb.PatchAPIServerManifestResponse_Outcome
 		wantError   string
@@ -699,7 +703,7 @@ func TestPatchAPIServerManifest_FilesOnlyAuthenticationConfigReload(t *testing.T
 		// call.
 		wantAuthnConfig string
 		// The handler reads /metrics once before the write. Each later request
-		// is one poll of the reload wait.
+		// is one poll of the reload wait or of the wait after a rollback.
 		minMetricsRequests int
 		maxMetricsRequests int
 	}{
@@ -719,6 +723,9 @@ func TestPatchAPIServerManifest_FilesOnlyAuthenticationConfigReload(t *testing.T
 			minMetricsRequests: 4,
 			maxMetricsRequests: 4,
 		},
+		// kube-apiserver never loads the staged content in the next two cases.
+		// It still reports its previous config after the rollback, so the node
+		// is confirmed as restored with the first read.
 		{
 			name:       "restores the file when kube-apiserver rejects it",
 			manifest:   authnTestManifest(),
@@ -747,6 +754,62 @@ func TestPatchAPIServerManifest_FilesOnlyAuthenticationConfigReload(t *testing.T
 			wantAuthnConfig:    authnTestOldConfig,
 			minMetricsRequests: 2,
 			maxMetricsRequests: 1000,
+		},
+		// kube-apiserver loads the staged content in the next two cases, and
+		// /readyz fails then. After the rollback kube-apiserver must load its
+		// previous config again before the node counts as restored.
+		{
+			name:       "after a rollback waits until kube-apiserver reports its previous config again",
+			manifest:   authnTestManifest(),
+			stagedPath: authnTestConfigPath,
+			respond: func(request int) (int, string) {
+				// Read 1 is before the write and read 2 sees the staged content.
+				// Reads 3 and 4 come after the rollback and still see it.
+				if request == 1 || request > 4 {
+					return http.StatusOK, authnTestMetrics(oldHash, 0)
+				}
+				return http.StatusOK, authnTestMetrics(newHash, 0)
+			},
+			notReadyWhileStaged: true,
+			limit:               time.Minute,
+			wantOutcome:         pb.PatchAPIServerManifestResponse_OUTCOME_FAILED_RESTORED,
+			wantError:           "apiserver readiness wait failed after files-only change",
+			wantAuthnConfig:     authnTestOldConfig,
+			minMetricsRequests:  5,
+			maxMetricsRequests:  5,
+		},
+		{
+			name:       "reports the node as not restored when kube-apiserver keeps the staged config after a rollback",
+			manifest:   authnTestManifest(),
+			stagedPath: authnTestConfigPath,
+			respond: func(request int) (int, string) {
+				if request == 1 {
+					return http.StatusOK, authnTestMetrics(oldHash, 0)
+				}
+				return http.StatusOK, authnTestMetrics(newHash, 0)
+			},
+			notReadyWhileStaged: true,
+			limit:               shortLimit,
+			wantOutcome:         pb.PatchAPIServerManifestResponse_OUTCOME_FAILED_NOT_RESTORED,
+			wantError:           "node not confirmed restored: node rolled back but apiserver did not return to its previous authentication config",
+			wantAuthnConfig:     authnTestOldConfig,
+			minMetricsRequests:  3,
+			maxMetricsRequests:  1000,
+		},
+		{
+			name:       "after a rollback does not wait when kube-apiserver does not publish the hash of its config",
+			manifest:   authnTestManifest(),
+			stagedPath: authnTestConfigPath,
+			respond: func(int) (int, string) {
+				return http.StatusOK, authenticationConfigReloadsMetric + `{status="success"} 1` + "\n"
+			},
+			notReadyWhileStaged: true,
+			limit:               shortLimit,
+			wantOutcome:         pb.PatchAPIServerManifestResponse_OUTCOME_FAILED_RESTORED,
+			wantError:           "apiserver readiness wait failed after files-only change",
+			wantAuthnConfig:     authnTestOldConfig,
+			minMetricsRequests:  1,
+			maxMetricsRequests:  1,
 		},
 		{
 			name:       "does not wait when kube-apiserver does not publish the hash of its config",
@@ -804,6 +867,12 @@ func TestPatchAPIServerManifest_FilesOnlyAuthenticationConfigReload(t *testing.T
 			authnPath := filepath.Join(srv.RootPath, authnTestConfigPath)
 			require.NoError(t, os.MkdirAll(filepath.Dir(authnPath), 0o755))
 			require.NoError(t, os.WriteFile(authnPath, []byte(authnTestOldConfig), 0o600))
+			if tc.notReadyWhileStaged {
+				apiServer.notReadyWhile(func() bool {
+					content, _ := os.ReadFile(authnPath)
+					return string(content) == authnTestNewConfig
+				})
+			}
 			manifestPath := filepath.Join(srv.RootPath, kubeAPIServerManifestPath)
 			manifestBefore, err := os.ReadFile(manifestPath)
 			require.NoError(t, err)
