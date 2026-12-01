@@ -58,8 +58,15 @@ The entry installs the charts with `helm`, so the suite's runner needs it; both 
 ## What it does not prove
 
 - **CUDA, NCCL and RDMA.** Mokka simulates the driver's interfaces, not GPU execution. The CUDA validator passes because the values skip its CUDA workload (`WITH_WORKLOAD=false`).
-- **Distinct GPU identities across nodes.** Every Mokka node with the same profile reports the same GPU UUIDs, which matters for consumers that track GPUs across a cluster.
+- **Distinct GPU identities across nodes.** Every Mokka node with the same profile reports the same GPU UUIDs, which matters for consumers that track GPUs across a cluster, such as monitoring that deduplicates GPUs by UUID. Mokka tracks this in [k8s-test-infra#1402](https://github.com/NVIDIA/k8s-test-infra/issues/1402).
 - **Performance and thermals.** Telemetry values come from the profile, not from load.
+- **NVSentinel's fault cycle.** NVKE does not test it, because it leaves cordon and drain policy to the customer or to a break-fix system such as NVSentinel. Mokka's [NVSentinel guide](https://github.com/NVIDIA/k8s-test-infra/tree/main/docs/guides/nv-sentinel) runs that cycle against simulated GPUs on a Kind cluster.
+
+## Other limits
+
+- **CI coverage.** CI runs these checks only in pull-request runs, on the Docker backend (Cluster API Provider Docker, CAPD). Runs on `main`, on a schedule and by hand skip them, and no NICo or LaunchLayer run includes them.
+- **Node pool status.** On a `Provisioned` cluster, a node pool reports `Provisioned` before its nodes join (see [Manage node pools](../../docs/workload-clusters/node-pools.md)), so automation must wait for the nodes to be Ready, as `demo.sh` does.
+- **AWS.** NVKE supports the NVIDIA Infra Controller (NICo) and LaunchLayer infrastructure providers (see [Infrastructure Providers](../../docs/site-bootstrap/infrastructure-providers.md)), not Cluster API Provider AWS (CAPA), so the demo cannot run on EC2.
 
 ## Clean up
 
