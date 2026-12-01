@@ -152,6 +152,30 @@ func (op *DefragOperation) IsSatisfied(ctx context.Context, cluster rollout.Clus
 	return true, nil
 }
 
+// defragAttempt separates a first attempt on a node that is still in service
+// from one restarting a defragmentation an agent restart interrupted, which may
+// have left kube-apiserver and kube-vip parked. The agent puts those back on
+// startup but only logs when it cannot, and nothing in the API reports whether
+// it managed to, so the controller has to treat that node's service state as
+// unknown until the agent finishes a full sequence over it.
+type defragAttempt bool
+
+const (
+	freshAttempt    defragAttempt = false
+	recoveryAttempt defragAttempt = true
+)
+
+// refusalOutcome is the verdict for a refusal, which the agent produces in
+// preflight before touching anything. On a first attempt that leaves the node
+// exactly as it was, so the rollout can stop cleanly. Recovering, it leaves the
+// node however the interrupted attempt left it, which nothing here can read.
+func (a defragAttempt) refusalOutcome() rollout.Outcome {
+	if a == recoveryAttempt {
+		return rollout.OutcomeFailedNotRestored
+	}
+	return rollout.OutcomeFailedRestored
+}
+
 // ApplyToNode defragments this node's etcd member, resuming an attempt already
 // in flight rather than starting a second one.
 func (op *DefragOperation) ApplyToNode(ctx context.Context, node rollout.Node, payload rollout.ApplyToNodePayload) (rollout.Outcome, error) {
@@ -198,45 +222,59 @@ func (op *DefragOperation) ApplyToNode(ctx context.Context, node rollout.Node, p
 	// restored.
 	operationID := artifact.OperationIDBase + "/" + node.Name()
 	resp, probeErr := client.GetEtcdDefragStatus(ctx, &nvkeproto.GetEtcdDefragStatusRequest{OperationId: operationID})
+	attempt := freshAttempt
 	switch {
 	case probeErr == nil && isTerminalPhase(resp.GetOperation().GetPhase()):
 		// The verdict is already in hand. Polling for it again would discard
 		// it, and polls failing from there to the deadline would report
 		// unknown state over an answer the agent has already given.
-		return defragOutcome(ctx, resp, node)
+		return defragOutcome(ctx, resp, node, freshAttempt)
 	case probeErr == nil:
+		// A worker is behind this record and will run the sequence to the end,
+		// restoring the node on its way out whichever way it goes, so its
+		// verdict can be taken at face value.
 		slog.InfoContext(ctx, "resuming an etcd defragmentation already recorded by the agent", "node", node.Name(), "operationID", operationID)
-		return op.awaitDefrag(ctx, client, node, operationID)
+		return op.awaitDefrag(ctx, client, node, operationID, freshAttempt)
 	case status.Code(probeErr) == codes.FailedPrecondition:
 		// An agent restart left the record non-terminal with no worker behind
 		// it. StartEtcdDefrag is the only thing that clears a stale record, so
 		// falling through to start again is the recovery; returning here would
 		// wedge the node, because every retry would be answered the same way.
-		// The agent tries to put back whatever that attempt parked before it
-		// serves, but it logs and carries on when that fails, so this is not
-		// proof the node is back -- which is why the start that follows is
-		// still gated on the agent's own preconditions.
 		slog.WarnContext(ctx, "an earlier etcd defragmentation was interrupted by an agent restart; starting again",
 			"node", node.Name(), "operationID", operationID, "err", probeErr)
+		attempt = recoveryAttempt
 	case status.Code(probeErr) != codes.NotFound:
 		return rollout.OutcomeFailedNotRestored, fmt.Errorf("read etcd defragmentation state for node %s: %w", node.Name(), probeErr)
 	}
 
-	// Ask before telling. The agent refuses an unhealthy member, a cluster too
-	// small to lose one, and a member below its threshold through the single
-	// OUTCOME_REFUSED, so a refusal alone cannot say whether the rollout should
-	// shrug or stop. Reading the status first separates them: a member that is
-	// simply not worth restarting never reaches StartEtcdDefrag, which leaves a
-	// refusal to mean a genuine precondition failure.
-	worth, reason, err := op.worthDefragmenting(ctx, client, node)
-	if err != nil {
-		return rollout.OutcomeFailedRestored, err
+	// Ask before telling, but only on a node that is still in service. The
+	// agent refuses an unhealthy member, a cluster too small to lose one, and a
+	// member below its threshold through the single OUTCOME_REFUSED, so a
+	// refusal alone cannot say whether the rollout should shrug or stop.
+	// Reading the status first separates them: a member that is simply not
+	// worth restarting never reaches StartEtcdDefrag, which leaves a refusal to
+	// mean a genuine precondition failure.
+	//
+	// Recovering, that gate is the wrong question and both of its answers
+	// overclaim. etcd is never parked, so it can report healthy and below
+	// threshold on a node whose kube-apiserver and kube-vip the interrupted
+	// attempt left parked -- the very case where the member is small because
+	// that attempt already defragmented it. Unchanged would call that node
+	// untouched, and a failed read would report a node nothing here can see as
+	// restored. Running the sequence is what puts the manifests back: the agent
+	// restores them whether it finishes or fails, and parking one that is
+	// already parked is a no-op for it.
+	if attempt == freshAttempt {
+		worth, reason, err := op.worthDefragmenting(ctx, client, node)
+		if err != nil {
+			return rollout.OutcomeFailedRestored, err
+		}
+		if !worth {
+			slog.InfoContext(ctx, "skipping etcd defragmentation", "node", node.Name(), "reason", reason)
+			return rollout.OutcomeUnchanged, nil
+		}
 	}
-	if !worth {
-		slog.InfoContext(ctx, "skipping etcd defragmentation", "node", node.Name(), "reason", reason)
-		return rollout.OutcomeUnchanged, nil
-	}
-	return op.startDefrag(ctx, client, node, operationID)
+	return op.startDefrag(ctx, client, node, operationID, attempt)
 }
 
 // startDefrag asks the agent to begin and follows the result, retrying the
@@ -256,13 +294,14 @@ func (op *DefragOperation) startDefrag(
 	client nodeAgentDefragClient,
 	node rollout.Node,
 	operationID string,
+	attempt defragAttempt,
 ) (rollout.Outcome, error) {
 	_, err := client.StartEtcdDefrag(ctx, &nvkeproto.StartEtcdDefragRequest{OperationId: operationID})
 	switch {
 	case err == nil:
-		return op.awaitDefrag(ctx, client, node, operationID)
+		return op.awaitDefrag(ctx, client, node, operationID, attempt)
 	case agentDeclined(err):
-		return rollout.OutcomeFailedRestored, fmt.Errorf("start etcd defragmentation on node %s: %w", node.Name(), err)
+		return attempt.refusalOutcome(), fmt.Errorf("start etcd defragmentation on node %s: %w", node.Name(), err)
 	}
 
 	slog.WarnContext(ctx, "start etcd defragmentation failed ambiguously, retrying to establish whether the agent acted",
@@ -270,7 +309,7 @@ func (op *DefragOperation) startDefrag(
 
 	_, retryErr := client.StartEtcdDefrag(ctx, &nvkeproto.StartEtcdDefragRequest{OperationId: operationID})
 	if retryErr == nil {
-		return op.awaitDefrag(ctx, client, node, operationID)
+		return op.awaitDefrag(ctx, client, node, operationID, attempt)
 	}
 	// No answer to the retry restores the claim the first attempt gave up.
 	// agentDeclined proves a handler ran, but not that it was the first start's
@@ -301,6 +340,7 @@ func (op *DefragOperation) awaitDefrag(
 	client nodeAgentDefragClient,
 	node rollout.Node,
 	operationID string,
+	attempt defragAttempt,
 ) (rollout.Outcome, error) {
 	ticker := time.NewTicker(op.pollInterval)
 	defer ticker.Stop()
@@ -315,7 +355,7 @@ func (op *DefragOperation) awaitDefrag(
 		// from a status field the agent did not populate at all; polling on is
 		// correct for both, and the timeout is the backstop.
 		case isTerminalPhase(resp.GetOperation().GetPhase()):
-			return defragOutcome(ctx, resp, node)
+			return defragOutcome(ctx, resp, node, attempt)
 		}
 
 		select {
@@ -344,7 +384,12 @@ func isTerminalPhase(phase nvkeproto.NodeAgentOperationPhase) bool {
 // total: an unrecognized value is treated as unknown node state rather than
 // quietly passing, because the alternative is reporting success for a member
 // whose etcd may still be down.
-func defragOutcome(ctx context.Context, resp *nvkeproto.GetEtcdDefragStatusResponse, node rollout.Node) (rollout.Outcome, error) {
+func defragOutcome(
+	ctx context.Context,
+	resp *nvkeproto.GetEtcdDefragStatusResponse,
+	node rollout.Node,
+	attempt defragAttempt,
+) (rollout.Outcome, error) {
 	switch resp.GetOutcome() {
 	case nvkeproto.GetEtcdDefragStatusResponse_OUTCOME_RECLAIMED:
 		slog.InfoContext(ctx, "etcd defragmented",
@@ -364,10 +409,12 @@ func defragOutcome(ctx context.Context, resp *nvkeproto.GetEtcdDefragStatusRespo
 		return rollout.OutcomeUnchanged, nil
 
 	case nvkeproto.GetEtcdDefragStatusResponse_OUTCOME_REFUSED:
-		// The pre-check already filtered the benign refusals, so reaching here
-		// means the cluster changed underneath us: a member went unhealthy, or
-		// too few voters answered to survive this one restarting.
-		return rollout.OutcomeFailedRestored, fmt.Errorf("agent refused etcd defragmentation on node %s: %s", node.Name(), resp.GetErrorMessage())
+		// On a first attempt the pre-check already filtered the benign
+		// refusals, so reaching here means the cluster changed underneath us: a
+		// member went unhealthy, or too few voters answered to survive this one
+		// restarting. Recovering there is no pre-check, and either way a
+		// refusal restores nothing an interrupted attempt parked.
+		return attempt.refusalOutcome(), fmt.Errorf("agent refused etcd defragmentation on node %s: %s", node.Name(), resp.GetErrorMessage())
 
 	case nvkeproto.GetEtcdDefragStatusResponse_OUTCOME_FAILED_RESTORED:
 		return rollout.OutcomeFailedRestored, fmt.Errorf("etcd defragmentation on node %s failed and the node was restored: %s", node.Name(), resp.GetErrorMessage())

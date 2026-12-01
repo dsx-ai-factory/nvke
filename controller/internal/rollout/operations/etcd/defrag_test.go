@@ -476,25 +476,96 @@ func TestDefragOperationRecoversFromAnInterruptedAttempt(t *testing.T) {
 	assert.Len(t, client.startReqs, 1, "recovery is a fresh start, which is what clears the stale record")
 }
 
-// Recovery is not a blind restart. The interrupted attempt may have got as far
-// as restarting etcd, in which case the member is already compact and the
-// eligibility check leaves it alone.
-func TestDefragOperationInterruptedAttemptThatAlreadyShrankTheMemberIsUnchanged(t *testing.T) {
+// A member that is already compact is the signature of an interrupted attempt
+// that got as far as restarting etcd -- and so of one that may not have got as
+// far as putting kube-apiserver and kube-vip back. etcd is never parked, so it
+// answers healthy either way and cannot distinguish them. Skipping here would
+// report a possibly-parked node as untouched, and running the sequence is what
+// restores it.
+func TestDefragOperationRecoveryIgnoresEligibility(t *testing.T) {
 	client := &fakeDefragClient{
 		etcdStatus: &nvkeproto.GetEtcdStatusResponse{
 			BootstrapDefragThresholdBytes: testDefragThresholdBytes,
 			ReclaimableBytes:              1,
 			Healthy:                       true,
 		},
-		resolveErr: interruptedOperationErr(),
+		resolveErr:  interruptedOperationErr(),
+		statusQueue: []*nvkeproto.GetEtcdDefragStatusResponse{terminal(nvkeproto.GetEtcdDefragStatusResponse_OUTCOME_NOT_RECLAIMED)},
 	}
 	op := newDefragOperationForTest(client)
 
 	outcome, err := op.ApplyToNode(context.Background(), controlPlaneNode("cp-0"), defragPayload(t, "base"))
 
 	require.NoError(t, err)
-	assert.Equal(t, rollout.OutcomeUnchanged, outcome)
-	assert.Empty(t, client.startReqs, "a member that no longer needs restarting must not be restarted")
+	assert.Equal(t, rollout.OutcomeUnchanged, outcome, "the agent ran the full sequence, so its own verdict stands")
+	assert.Len(t, client.startReqs, 1)
+	assert.Zero(t, client.etcdStatusHit, "the eligibility gate is a first-attempt question and must not be asked here")
+}
+
+// The same reasoning covers an eligibility read that fails rather than one that
+// answers: on a first attempt that is a node provably untouched, but recovering
+// it would report a node nothing here can see as restored. Bypassing the gate
+// removes both verdicts from this path by construction.
+func TestDefragOperationRecoveryStartsDespiteAnUnreadableMember(t *testing.T) {
+	client := &fakeDefragClient{
+		etcdStatusErr: status.Error(codes.Unavailable, "etcd is unreachable"),
+		resolveErr:    interruptedOperationErr(),
+		statusQueue:   []*nvkeproto.GetEtcdDefragStatusResponse{terminal(nvkeproto.GetEtcdDefragStatusResponse_OUTCOME_RECLAIMED)},
+	}
+	op := newDefragOperationForTest(client)
+
+	outcome, err := op.ApplyToNode(context.Background(), controlPlaneNode("cp-0"), defragPayload(t, "base"))
+
+	require.NoError(t, err)
+	assert.Equal(t, rollout.OutcomeApplied, outcome)
+	assert.Len(t, client.startReqs, 1)
+}
+
+// A refusal is produced in preflight, before the agent touches anything. That
+// leaves a first attempt's node exactly as it was, so the rollout halts
+// cleanly; it leaves a recovering node however the interrupted attempt left it,
+// which is unknown and has to cascade.
+func TestDefragOperationRefusalDoesNotClaimRestorationWhileRecovering(t *testing.T) {
+	tests := []struct {
+		name       string
+		resolveErr error
+		want       rollout.Outcome
+	}{
+		{name: "a first attempt refused is a node left untouched", want: rollout.OutcomeFailedRestored},
+		{name: "a recovery refused leaves the earlier attempt's parks in place", resolveErr: interruptedOperationErr(), want: rollout.OutcomeFailedNotRestored},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &fakeDefragClient{
+				etcdStatus:  fragmentedStatus(),
+				resolveErr:  tc.resolveErr,
+				statusQueue: []*nvkeproto.GetEtcdDefragStatusResponse{terminal(nvkeproto.GetEtcdDefragStatusResponse_OUTCOME_REFUSED)},
+			}
+			op := newDefragOperationForTest(client)
+
+			outcome, err := op.ApplyToNode(context.Background(), controlPlaneNode("cp-0"), defragPayload(t, "base"))
+
+			require.Error(t, err)
+			assert.Equal(t, tc.want, outcome)
+			assert.Contains(t, err.Error(), "agent refused etcd defragmentation on node cp-0")
+		})
+	}
+}
+
+// The agent can also refuse by rejecting the start call outright, which has to
+// be read the same way.
+func TestDefragOperationDeclinedStartDoesNotClaimRestorationWhileRecovering(t *testing.T) {
+	client := &fakeDefragClient{
+		resolveErr: interruptedOperationErr(),
+		startErrs:  []error{status.Error(codes.FailedPrecondition, "etcd defragmentation is already running")},
+	}
+	op := newDefragOperationForTest(client)
+
+	outcome, err := op.ApplyToNode(context.Background(), controlPlaneNode("cp-0"), defragPayload(t, "base"))
+
+	require.Error(t, err)
+	assert.Equal(t, rollout.OutcomeFailedNotRestored, outcome)
+	assert.Len(t, client.startReqs, 1, "a refusal is unambiguous, so there is nothing for a retry to establish")
 }
 
 // The eligibility read only runs once the resolve has established that nothing
