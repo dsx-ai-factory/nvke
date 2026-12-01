@@ -106,28 +106,7 @@ func renderUserData(
 		}
 	}
 
-	// Exactly one CNI Plugin must be enabled
-	calicoEnabled := false
-	ovnEnabled := false
-
-	switch cluster.CniPlugin {
-	case db.CNICalico:
-		calicoEnabled = true
-	case db.CNIOvnKubernetes:
-		ovnEnabled = true
-	case db.CNINone:
-		// Listed so the exhaustive linter sees every plugin; it behaves as default.
-		return "", fmt.Errorf("unsupported CNI plugin: %s", cluster.CniPlugin)
-	default:
-		return "", fmt.Errorf("unsupported CNI plugin: %s", cluster.CniPlugin)
-	}
-	cniVersion := db.EffectiveCNIVersion(cluster.CniPlugin, strings.TrimSpace(cluster.CniVersion))
-	cniPrefix := nodecontract.ForAgentVersion(node.AgentVersion).CNIPackagePrefix
-	cniImagePackage, err := cniImagePackageName(cniPrefix, cluster.CniPlugin, cniVersion)
-	if err != nil {
-		return "", err
-	}
-	cniChartsPackage, err := cniChartsPackageName(cniPrefix, cluster.CniPlugin, cniVersion)
+	cni, err := cniUserDataFor(cluster, node)
 	if err != nil {
 		return "", err
 	}
@@ -172,16 +151,16 @@ func renderUserData(
 	// Note: Adding the trust bundle into the user data template does not present a security risk.
 	// Only public certs are included in the trust bundle, and this is how zero-trust systems are intended to bootstrap.
 	userDataTemplateData := UserData{
-		CalicoEnabled:         calicoEnabled,
-		CNIChartsPackage:      cniChartsPackage,
-		CNIImagePackage:       cniImagePackage,
+		CalicoEnabled:         cni.calicoEnabled,
+		CNIChartsPackage:      cni.chartsPackage,
+		CNIImagePackage:       cni.imagePackage,
 		DiskSelectionStrategy: string(diskSelectionStrategy),
 		Files:                 files,
 		HashedPassword:        hashedPassword,
 		Hostname:              node.Name,
 		KubernetesVersion:     kubernetesVersion,
 		NodeAgentPort:         deps.Config.NodeAgent.Port,
-		OvnEnabled:            ovnEnabled,
+		OvnEnabled:            cni.ovnEnabled,
 		SpiffeEnabled:         node.SpiffeEnabled,
 		SpireServerAddress:    deps.Config.SpireServerAddress,
 		SpireServerPort:       deps.Config.SpireServerPort,
@@ -206,6 +185,43 @@ func renderUserData(
 	return userDataByteBuffer.String(), nil
 }
 
+// cniUserData is what the node's first-boot template is told about the CNI.
+type cniUserData struct {
+	calicoEnabled bool
+	ovnEnabled    bool
+	imagePackage  string
+	chartsPackage string
+}
+
+// cniUserDataFor says which CNI the node installs at first boot. At most one plugin is enabled.
+// A cluster with no CNI enables none and names no packages, so a template that installs them
+// only for an enabled plugin installs nothing.
+func cniUserDataFor(cluster db.Cluster, node db.Node) (cniUserData, error) {
+	var cni cniUserData
+	switch cluster.CniPlugin {
+	case db.CNICalico:
+		cni.calicoEnabled = true
+	case db.CNIOvnKubernetes:
+		cni.ovnEnabled = true
+	case db.CNINone:
+		return cni, nil
+	default:
+		return cniUserData{}, fmt.Errorf("unsupported CNI plugin: %s", cluster.CniPlugin)
+	}
+
+	version := db.EffectiveCNIVersion(cluster.CniPlugin, strings.TrimSpace(cluster.CniVersion))
+	prefix := nodecontract.ForAgentVersion(node.AgentVersion).CNIPackagePrefix
+
+	var err error
+	if cni.imagePackage, err = cniImagePackageName(prefix, cluster.CniPlugin, version); err != nil {
+		return cniUserData{}, err
+	}
+	if cni.chartsPackage, err = cniChartsPackageName(prefix, cluster.CniPlugin, version); err != nil {
+		return cniUserData{}, err
+	}
+	return cni, nil
+}
+
 func validateDgxcTenantCredentials(cfg config.Config) error {
 	if strings.TrimSpace(cfg.DgxcTenantUser) == "" {
 		return fmt.Errorf("DGXC_TENANT_USER is required for Forge release user-data rendering")
@@ -223,7 +239,8 @@ func cniImagePackageName(prefix string, plugin db.CniPlugin, version string) (st
 	case db.CNIOvnKubernetes:
 		return prefix + "ovn-images-" + version, nil
 	case db.CNINone:
-		// Listed so the exhaustive linter sees every plugin; it behaves as default.
+		// A cluster with no CNI has no CNI packages, and cniUserDataFor does not ask. Listed so the exhaustive
+		// linter sees every plugin; it behaves as default.
 		return "", fmt.Errorf("unsupported CNI plugin: %s", plugin)
 	default:
 		return "", fmt.Errorf("unsupported CNI plugin: %s", plugin)
@@ -245,7 +262,8 @@ func cniChartsPackageName(prefix string, plugin db.CniPlugin, version string) (s
 	case db.CNIOvnKubernetes:
 		return prefix + "ovn-charts-" + version, nil
 	case db.CNINone:
-		// Listed so the exhaustive linter sees every plugin; it behaves as default.
+		// A cluster with no CNI has no CNI packages, and cniUserDataFor does not ask. Listed so the exhaustive
+		// linter sees every plugin; it behaves as default.
 		return "", fmt.Errorf("unsupported CNI plugin: %s", plugin)
 	default:
 		return "", fmt.Errorf("unsupported CNI plugin: %s", plugin)
