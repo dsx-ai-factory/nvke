@@ -235,8 +235,9 @@ func (s *NodeAgentServer) PatchAPIServerManifest(
 		// the staged content as loaded. It reads the state of the apiserver
 		// before the write, so that it can tell afterwards what changed. A
 		// rollback of that file waits in the same way until the apiserver
-		// reports the config that it had before the write.
-		staging.authnReload = s.planAuthenticationConfigReload(ctx, origJSON, staging.toWrite)
+		// reports the config that it had before the write, or the file that
+		// the rollback wrote back.
+		staging.authnReload = s.planAuthenticationConfigReload(ctx, origJSON, staging)
 		if err := s.commitFileStaging(staging); err != nil {
 			slog.Error("failed to stage files for PatchAPIServerManifest", "err", err)
 			return s.buildPatchRestoreResponse(ctx, false, "", manifestPath, manifestRaw, staging, fmt.Sprintf("stage files: %v", err)), nil
@@ -458,7 +459,8 @@ func (s *NodeAgentServer) snapshotAPIServerManifest(manifestPath string, manifes
 // needs one more proof. If the apiserver had loaded the staged content, the
 // rollback starts another reload, and the staged authenticators stay in use
 // until it ends while /readyz answers 200. So before the readiness wait the
-// apiserver must report the config that it had loaded before the call.
+// apiserver must report the config that it had loaded before the call, or the
+// file that the rollback wrote back.
 func (s *NodeAgentServer) restoreNode(
 	ctx context.Context,
 	restoreManifest bool,

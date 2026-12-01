@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/prometheus/common/expfmt"
@@ -92,8 +93,13 @@ type authenticationConfigReload struct {
 	// failedReloadsBefore is the count of failed reloads before the write.
 	failedReloadsBefore float64
 	// hashBefore is what kube-apiserver had loaded before the write. After a
-	// rollback, kube-apiserver must report it again.
+	// rollback, kube-apiserver must report it again, or restoredHash.
 	hashBefore string
+	// restoredHash is the hash of the file that a rollback writes back. It is
+	// empty when the call creates the file, because a rollback then removes
+	// it. It differs from hashBefore when kube-apiserver had not loaded the
+	// file that was on the node.
+	restoredHash string
 }
 
 // authenticationConfigHash returns the hash that kube-apiserver publishes for
@@ -198,8 +204,8 @@ func (s *NodeAgentServer) readAuthenticationConfigState(ctx context.Context) (au
 // then has nothing to wait for, so the caller keeps the readiness wait alone,
 // as it did before this wait existed. Reading the state before the write is
 // what tells this case apart from a kube-apiserver that does not load the file.
-func (s *NodeAgentServer) planAuthenticationConfigReload(ctx context.Context, manifestJSON []byte, files []*pb.File) *authenticationConfigReload {
-	file, err := stagedAuthenticationConfig(manifestJSON, files)
+func (s *NodeAgentServer) planAuthenticationConfigReload(ctx context.Context, manifestJSON []byte, staging fileStaging) *authenticationConfigReload {
+	file, err := stagedAuthenticationConfig(manifestJSON, staging.toWrite)
 	if err != nil {
 		slog.Warn("PatchAPIServerManifest: cannot tell whether a staged file is the kube-apiserver authentication config; not waiting for its reload", "err", err)
 		return nil
@@ -213,12 +219,18 @@ func (s *NodeAgentServer) planAuthenticationConfigReload(ctx context.Context, ma
 			"path", file.GetPath(), "err", err)
 		return nil
 	}
-	return &authenticationConfigReload{
+	reload := &authenticationConfigReload{
 		path:                file.GetPath(),
 		hash:                authenticationConfigHash(file.GetContent()),
 		failedReloadsBefore: state.failedReloads,
 		hashBefore:          state.loadedHash,
 	}
+	// planFileStaging keeps the file that the write replaces under the same
+	// resolved path. No entry means that the call creates the file.
+	if prior, overwritten := staging.overwritten[s.resolveFilePath(file.GetPath())]; overwritten {
+		reload.restoredHash = authenticationConfigHash(prior.content)
+	}
+	return reload
 }
 
 // waitForAuthenticationConfigReload blocks until the local kube-apiserver
@@ -251,19 +263,22 @@ func (s *NodeAgentServer) waitForAuthenticationConfigReload(ctx context.Context,
 }
 
 // waitForAuthenticationConfigRestore runs after the staged files are rolled
-// back. It blocks until the local kube-apiserver reports again the
-// authentication configuration that it had loaded before the write. A nil
+// back. It blocks until the local kube-apiserver no longer has the staged
+// authentication configuration: it reports the configuration that it had
+// loaded before the write, or the file that the rollback wrote back. A nil
 // reload means that there is nothing to confirm.
 //
-// When kube-apiserver never loaded the staged content, it still reports that
-// configuration, and the wait ends with the first read. When it had loaded the
-// staged content, the rollback starts another reload. The staged authenticators
-// stay in use until that reload ends, and /readyz answers 200 all the time.
+// When kube-apiserver never loaded the staged content, it still reports the
+// configuration from before the write, and the wait ends with the first read.
+// When it had loaded the staged content, the rollback starts another reload.
+// The staged authenticators stay in use until that reload ends, and /readyz
+// answers 200 all the time.
 //
-// The wait is for the hash from before the write and not for the hash of the
-// restored file. The two are the same when kube-apiserver had loaded the file
-// that was on the node. The hash from before the write is also right when it
-// had not, and when the call created the file, so that the rollback removed it.
+// The two hashes are the same when kube-apiserver had loaded the file that
+// was on the node. When it had not, the reload after the rollback leaves it
+// with the restored file and not with what it had loaded before, so the hash
+// of the restored file counts too. When the call created the file, the
+// rollback removes it, and only the hash from before the write counts.
 //
 // The wait cannot see a reload of the staged content that kube-apiserver
 // started before the rollback and that ends after this wait. kube-apiserver
@@ -276,14 +291,22 @@ func (s *NodeAgentServer) waitForAuthenticationConfigRestore(ctx context.Context
 	waitCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 
+	accepted := []string{reload.hashBefore}
+	if reload.restoredHash != "" {
+		accepted = append(accepted, reload.restoredHash)
+	}
 	slog.Info("PatchAPIServerManifest: waiting for kube-apiserver to report its previous authentication config after the rollback",
-		"path", reload.path, "hash", reload.hashBefore, "limit", limit)
+		"path", reload.path, "hash", reload.hashBefore, "restoredFileHash", reload.restoredHash, "limit", limit)
 	start := time.Now()
-	loaded, _, readErr := s.pollAuthenticationConfigUntilLoaded(waitCtx, reload.path, reload.hashBefore)
+	loaded, state, readErr := s.pollAuthenticationConfigUntilLoaded(waitCtx, reload.path, accepted...)
 	switch {
-	case loaded:
+	case loaded && state.loadedHash == reload.hashBefore:
 		slog.Info("PatchAPIServerManifest: kube-apiserver reports its previous authentication config",
-			"path", reload.path, "hash", reload.hashBefore, "waited", time.Since(start).Round(time.Millisecond))
+			"path", reload.path, "hash", state.loadedHash, "waited", time.Since(start).Round(time.Millisecond))
+		return nil
+	case loaded:
+		slog.Info("PatchAPIServerManifest: kube-apiserver loaded the authentication config file that the rollback wrote back",
+			"path", reload.path, "hash", state.loadedHash, "waited", time.Since(start).Round(time.Millisecond))
 		return nil
 	case ctx.Err() != nil:
 		return fmt.Errorf("waiting for kube-apiserver to report its previous authentication config: %w", ctx.Err())
@@ -304,13 +327,14 @@ func (s *NodeAgentServer) authenticationConfigReloadLimit() time.Duration {
 }
 
 // pollAuthenticationConfigUntilLoaded reads the state of the local
-// kube-apiserver at the poll interval until kube-apiserver reports hash as its
-// loaded authentication configuration, or until ctx ends. The bool says whether
-// kube-apiserver reported the hash.
+// kube-apiserver at the poll interval until kube-apiserver reports one of
+// hashes as its loaded authentication configuration, or until ctx ends. The
+// bool says whether kube-apiserver reported one of them, and the state then
+// says which.
 //
 // When ctx ends first, the state is the one of the last read that succeeded,
 // and the error is why no read has succeeded. The error is nil once one has.
-func (s *NodeAgentServer) pollAuthenticationConfigUntilLoaded(ctx context.Context, path, hash string) (bool, authenticationConfigState, error) {
+func (s *NodeAgentServer) pollAuthenticationConfigUntilLoaded(ctx context.Context, path string, hashes ...string) (bool, authenticationConfigState, error) {
 	var (
 		// observed means that a read has succeeded.
 		observed bool
@@ -322,7 +346,7 @@ func (s *NodeAgentServer) pollAuthenticationConfigUntilLoaded(ctx context.Contex
 	for {
 		state, err := s.readAuthenticationConfigState(ctx)
 		switch {
-		case err == nil && state.loadedHash == hash:
+		case err == nil && slices.Contains(hashes, state.loadedHash):
 			return true, state, nil
 		case err == nil:
 			observed = true

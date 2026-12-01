@@ -293,10 +293,12 @@ that the apiserver has loaded (Kubernetes 1.34 and later publish it). When that
 read succeeds, the agent also waits, for up to two minutes, until the apiserver
 reports the hash of the written content, and restores the file if it does not.
 After any restore of that file it waits in the same way until the apiserver
-reports the hash from before the write again. It returns `OUTCOME_FAILED_RESTORED`
-only then. When the apiserver does not report that hash within two minutes, the
-call returns `OUTCOME_FAILED_NOT_RESTORED`: the file is back, but the apiserver
-may still use the written content.
+reports the hash from before the write again, or the hash of the file that the
+restore wrote back. The two differ when the apiserver had not loaded the file that
+was on the node. It returns `OUTCOME_FAILED_RESTORED` only then. When the apiserver
+reports neither hash within two minutes, the call returns
+`OUTCOME_FAILED_NOT_RESTORED`: the file is back, but the apiserver may still use
+the written content.
 
 When that read fails, on any Kubernetes version, or the hash is not published, the
 agent logs the warning `PatchAPIServerManifest: kube-apiserver does not report its
