@@ -604,9 +604,12 @@ type ClusterFilters struct {
 
 type CniPlugin string
 
+// The CNI plugins a cluster can use. CNINone is a cluster with no CNI installed:
+// the user brings their own.
 const (
 	CNICalico                      CniPlugin = "calico"
 	CNIOvnKubernetes               CniPlugin = "ovn-kubernetes"
+	CNINone                        CniPlugin = "none"
 	DefaultCalicoCNIVersion                  = "3.30.1"
 	DefaultOvnKubernetesCNIVersion           = "2.4.2"
 )
@@ -621,6 +624,9 @@ func DefaultCNIVersion(plugin CniPlugin) (string, bool) {
 		return DefaultCalicoCNIVersion, true
 	case CNIOvnKubernetes:
 		return DefaultOvnKubernetesCNIVersion, true
+	case CNINone:
+		// Listed so the exhaustive linter sees every plugin; it behaves as default.
+		return "", false
 	default:
 		return "", false
 	}

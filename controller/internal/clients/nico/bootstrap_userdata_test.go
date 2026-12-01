@@ -370,6 +370,14 @@ autoinstall:
 			cluster:           db.Cluster{CniPlugin: db.CniPlugin("flannel")},
 			wantErr:           "unsupported CNI plugin: flannel",
 		},
+		"none is refused until it is supported": {
+			config:            baseConfig,
+			template:          "files={{ len .Files }}\n",
+			node:              db.Node{Name: "test-node"},
+			kubernetesVersion: "1.33.0",
+			cluster:           db.Cluster{CniPlugin: db.CNINone},
+			wantErr:           "unsupported CNI plugin: none",
+		},
 	}
 
 	for name, params := range tests {

@@ -202,6 +202,9 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 	case db.CNICalico:
 		req.CniPluginName = "calico"   //nolint:staticcheck // Legacy in-init CNI install still switches on this deprecated agent field.
 		req.TigeraVersion = cniVersion //nolint:staticcheck // Legacy in-init CNI install still consumes deprecated version fields.
+	case db.CNINone:
+		// Listed so the exhaustive linter sees every plugin; it behaves as default.
+		return fmt.Errorf("unsupported CNI plugin: %s", cluster.CniPlugin)
 	default:
 		return fmt.Errorf("unsupported CNI plugin: %s", cluster.CniPlugin)
 	}

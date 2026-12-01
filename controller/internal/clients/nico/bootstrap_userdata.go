@@ -115,6 +115,9 @@ func renderUserData(
 		calicoEnabled = true
 	case db.CNIOvnKubernetes:
 		ovnEnabled = true
+	case db.CNINone:
+		// Listed so the exhaustive linter sees every plugin; it behaves as default.
+		return "", fmt.Errorf("unsupported CNI plugin: %s", cluster.CniPlugin)
 	default:
 		return "", fmt.Errorf("unsupported CNI plugin: %s", cluster.CniPlugin)
 	}
@@ -219,6 +222,9 @@ func cniImagePackageName(prefix string, plugin db.CniPlugin, version string) (st
 		return prefix + "calico-images-" + version, nil
 	case db.CNIOvnKubernetes:
 		return prefix + "ovn-images-" + version, nil
+	case db.CNINone:
+		// Listed so the exhaustive linter sees every plugin; it behaves as default.
+		return "", fmt.Errorf("unsupported CNI plugin: %s", plugin)
 	default:
 		return "", fmt.Errorf("unsupported CNI plugin: %s", plugin)
 	}
@@ -238,6 +244,9 @@ func cniChartsPackageName(prefix string, plugin db.CniPlugin, version string) (s
 		return prefix + "calico-manifests-" + version, nil
 	case db.CNIOvnKubernetes:
 		return prefix + "ovn-charts-" + version, nil
+	case db.CNINone:
+		// Listed so the exhaustive linter sees every plugin; it behaves as default.
+		return "", fmt.Errorf("unsupported CNI plugin: %s", plugin)
 	default:
 		return "", fmt.Errorf("unsupported CNI plugin: %s", plugin)
 	}

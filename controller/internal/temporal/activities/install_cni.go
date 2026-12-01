@@ -40,6 +40,9 @@ func postInitCNIVariant(plugin db.CniPlugin) (nvkeproto.CniVariant, bool) {
 		return nvkeproto.CniVariant_CNI_VARIANT_CALICO, true
 	case db.CNIOvnKubernetes:
 		return nvkeproto.CniVariant_CNI_VARIANT_OVN, true
+	case db.CNINone:
+		// Listed so the exhaustive linter sees every plugin; it behaves as default.
+		return nvkeproto.CniVariant_CNI_VARIANT_UNSPECIFIED, false
 	default:
 		return nvkeproto.CniVariant_CNI_VARIANT_UNSPECIFIED, false
 	}

@@ -2341,6 +2341,11 @@ func TestValidateCreateClusterRequestFields_LegacyCalicoCreationGate(t *testing.
 			wantErr: "invalid CNI plugin: flannel, valid plugins: [ovn-kubernetes]",
 		},
 		{
+			name:    "none is not accepted yet",
+			cni:     "none",
+			wantErr: "invalid CNI plugin: none, valid plugins: [ovn-kubernetes]",
+		},
+		{
 			name:    "Calico disabled by default",
 			cni:     api.CreateClusterRequestCniPluginCalico,
 			wantErr: "calico cluster creation is disabled by this controller deployment; use ovn-kubernetes",

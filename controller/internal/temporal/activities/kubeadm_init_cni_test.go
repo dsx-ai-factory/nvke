@@ -101,14 +101,18 @@ func TestKubeadmInitCNIInstall(t *testing.T) {
 }
 
 func TestKubeadmInitRefusesAnUnsupportedCNIPlugin(t *testing.T) {
-	cluster, initialNode, nodeSet, nodePool := snapshotInitRecords()
-	cluster.CniPlugin = db.CniPlugin("flannel")
-	database := snapshotInitDatabase(cluster, initialNode, nodeSet, nodePool)
-	agent := &snapshotWiringAgent{FakeClient: &agenttest.FakeClient{}, initStatus: true}
-	a := snapshotActivities(database, agent, snapshotSharedConfig())
+	for _, plugin := range []db.CniPlugin{db.CniPlugin("flannel"), db.CNINone} {
+		t.Run(string(plugin), func(t *testing.T) {
+			cluster, initialNode, nodeSet, nodePool := snapshotInitRecords()
+			cluster.CniPlugin = plugin
+			database := snapshotInitDatabase(cluster, initialNode, nodeSet, nodePool)
+			agent := &snapshotWiringAgent{FakeClient: &agenttest.FakeClient{}, initStatus: true}
+			a := snapshotActivities(database, agent, snapshotSharedConfig())
 
-	err := executeSnapshotInit(t, a, KubeadmInitInput{ClusterID: cluster.ID, InitialNodeID: initialNode.ID})
+			err := executeSnapshotInit(t, a, KubeadmInitInput{ClusterID: cluster.ID, InitialNodeID: initialNode.ID})
 
-	require.ErrorContains(t, err, "unsupported CNI plugin: flannel")
-	assert.Empty(t, agent.initRequests, "nothing is sent to the agent for a plugin that cannot be installed")
+			require.ErrorContains(t, err, "unsupported CNI plugin: "+string(plugin))
+			assert.Empty(t, agent.initRequests, "nothing is sent to the agent for a plugin that cannot be installed")
+		})
+	}
 }
