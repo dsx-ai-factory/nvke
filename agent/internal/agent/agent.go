@@ -800,10 +800,6 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 		}
 	}
 
-	// The legacy in-init CNI install must be told which plugin to install. An
-	// empty or unknown name is refused rather than defaulted to OVN, so a caller
-	// that forgets no_cni_install cannot get a CNI it did not ask for. Refused
-	// before the goroutine starts, as a gRPC error, for the reasons below.
 	if !req.GetNoCniInstall() && !req.GetSkipCniPluginInstall() { //nolint:staticcheck // Deprecated flag the agent still honors.
 		if err := validateLegacyCNIPluginName(req.GetCniPluginName()); err != nil { //nolint:staticcheck // Legacy in-init path.
 			return nil, status.Error(codes.InvalidArgument, err.Error())
@@ -1202,8 +1198,6 @@ func installCNIPluginRequestFromKubeadmInit(req *pb.KubeadmInitRequest) *pb.Inst
 	return cniReq
 }
 
-// validateLegacyCNIPluginName reports whether the legacy in-init CNI install was told a plugin it can
-// install. It does not default an empty name to OVN.
 func validateLegacyCNIPluginName(name string) error {
 	switch name {
 	case cniPluginOVN, cniPluginTigera, cniPluginCalico:

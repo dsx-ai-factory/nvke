@@ -600,7 +600,6 @@ enum InstallMethod {
 }
 
 enum CniVariant {
-  // Not a valid choice: InstallCNI refuses it. Name OVN or Calico explicitly.
   CNI_VARIANT_UNSPECIFIED = 0;
   CNI_VARIANT_OVN = 1;
   CNI_VARIANT_CALICO = 2;
