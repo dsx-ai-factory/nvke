@@ -45,7 +45,7 @@ type WorkflowConfig struct {
 	// drives the agent RPC. The default (nil) uses withRolloutOptions (a
 	// 2m ScheduleToClose budget); that is too short for operations whose
 	// per-node RPC blocks on apiserver readiness, so such operations MUST supply
-	// WithRolloutNodeAgentApplyOptions (an 8m/20m budget with heartbeat). It is
+	// WithRolloutNodeAgentApplyOptions (a 10m/20m budget with heartbeat). It is
 	// captured at registration time and applied inside the deterministic replay
 	// region, so it MUST be pure (no clock/env/globals) like Spec.
 	ActivityOptions func(workflow.Context) workflow.Context
@@ -205,15 +205,29 @@ func withRolloutOptions(ctx workflow.Context) workflow.Context {
 // WithRolloutNodeAgentApplyOptions sizes a rollout operation's activities
 // (notably ApplyToNode / RollbackNode) for a per-node agent RPC that
 // blocks on kube-apiserver readiness — e.g. EnableAPIServerAuthenticationConfig.
-// That RPC gates on a mutation-aware readiness wait: ~200s for the forward
-// apply, and on failure re-runs the same wait for the restore, ~400s worst
-// case before the business Outcome can ride the response back. A files-only
-// change of the authentication config also waits for the reload on both
-// passes, ~440s worst case. StartToCloseTimeout
-// must exceed that, or a slow-but-healthy apiserver restart times the activity
-// out, cancels the agent ctx mid-wait, and is misclassified as an apply
-// failure that cascade-rolls-back the whole control plane. Layering: agent
-// internal (~440s worst) < StartToClose (8m) < ScheduleToClose (20m). Applied to
+//
+// The agent limits each of its waits, and the business Outcome can ride the
+// response back only when they have ended. One readiness wait is up to 11
+// probes of /readyz of at most 3s each, with 10 sleeps of 10s between them:
+// 133s.
+//
+//   - A manifest change waits up to 100s for the kube-apiserver pod to change
+//     and then runs one readiness wait: 233s for the forward apply. On failure
+//     the restore runs the same waits again: 466s. That sum leaves out up to
+//     24 reads of the mirror pod. They have no time limit of their own and
+//     normally take milliseconds.
+//   - A files-only change of the authentication config reads the metrics of
+//     kube-apiserver before the write (up to 30s), waits up to 120s for the
+//     reload and runs one readiness wait: 283s for the forward apply. On
+//     failure the restore waits up to 120s for the previous config and runs
+//     one more readiness wait: 536s.
+//
+// StartToCloseTimeout must exceed both, or a slow-but-healthy apiserver
+// restart times the activity out, cancels the agent ctx mid-wait, and is
+// misclassified as an apply failure that cascade-rolls-back the whole control
+// plane. Layering: agent internal (536s for a files-only change, 466s plus
+// the mirror pod reads for a manifest change) < StartToClose (10m) <
+// ScheduleToClose (20m). Applied to
 // every activity the rollout dispatches; fast activities (preflights, guards)
 // finish well inside the larger cap. HeartbeatTimeout bounds crash recovery: the
 // long agent activities emit heartbeats, so a lost worker is detected within
@@ -221,7 +235,7 @@ func withRolloutOptions(ctx workflow.Context) workflow.Context {
 // idempotent, so that retry is safe.
 func WithRolloutNodeAgentApplyOptions(ctx workflow.Context) workflow.Context {
 	return workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-		StartToCloseTimeout:    8 * time.Minute,
+		StartToCloseTimeout:    10 * time.Minute,
 		ScheduleToCloseTimeout: 20 * time.Minute,
 		HeartbeatTimeout:       2 * time.Minute,
 		RetryPolicy: &temporal.RetryPolicy{

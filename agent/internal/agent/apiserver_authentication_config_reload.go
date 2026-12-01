@@ -54,10 +54,14 @@ const (
 	// new authenticators up to one minute to become healthy. Two minutes cover
 	// both. A reload normally ends about 10 seconds after the write.
 	//
-	// Each of the two waits comes before a readiness wait of 100s. A files-only
-	// change can therefore take 2m plus 100s, and the same again for a restore.
-	// That is 440s, where a manifest change can take 400s. The caller must give
-	// the call more time than that. The NVKE controller gives it 8 minutes.
+	// Each of the two waits comes before a readiness wait. A readiness wait is
+	// up to 11 probes of /readyz of at most 3s each with 10 sleeps of 10s, so
+	// it can take 133s. A files-only change can therefore take 120s plus 133s,
+	// and the same again for a restore. With the read of the metrics before
+	// the write, which can take 30s, that is 536s. A manifest change can take
+	// 466s plus its reads of the mirror pod, which have no time limit of their
+	// own. The caller must give the call more time than that. The NVKE
+	// controller gives it 10 minutes.
 	authenticationConfigReloadTimeout = 2 * time.Minute
 )
 
