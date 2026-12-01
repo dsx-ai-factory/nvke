@@ -164,7 +164,7 @@ requires:
 | `values` | Values files in the item directory, applied in order. A render appends `site-values.yaml`, and `release-images.yaml` when the release carries the item's images. `install --values-for <item>=<file>` adds a file after those. |
 | `requires` | Objects that must exist and reach a condition before the chart installs. `helm --wait` waits on workloads only, so a Certificate issued by an earlier item is declared here and waited on with `kubectl wait`. |
 
-The install runs `helm upgrade --install --wait` for each item, with the item's namespace and values, and retries a chart download that fails with a server error. With a release, the release decides the version of every chart it carries, and a `release.yaml` that pins another version gets a warning. The pin decides only for a chart the release lacks.
+The install runs `helm upgrade --install --wait` for each item, with the item's namespace and values, and retries a chart download that is refused with a 429, a 5xx or a 6xx: up to four tries, with waits of 5, 20 and 60 seconds. With a release, the release decides the version of every chart it carries, and a `release.yaml` that pins another version gets a warning. The pin decides only for a chart the release lacks.
 
 ## Rendering for a Site and a Release
 
