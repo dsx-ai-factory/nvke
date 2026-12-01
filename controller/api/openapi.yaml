@@ -1199,7 +1199,7 @@ components:
         cniPlugin:
           x-fern-ignore: true
           type: string
-          enum: [calico, ovn-kubernetes]
+          enum: [calico, ovn-kubernetes, none]
           example: "ovn-kubernetes"
           description: |
             CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default

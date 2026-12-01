@@ -44,6 +44,7 @@ const (
 // Defines values for CreateClusterRequestCniPlugin.
 const (
 	CreateClusterRequestCniPluginCalico        CreateClusterRequestCniPlugin = "calico"
+	CreateClusterRequestCniPluginNone          CreateClusterRequestCniPlugin = "none"
 	CreateClusterRequestCniPluginOvnKubernetes CreateClusterRequestCniPlugin = "ovn-kubernetes"
 )
 
