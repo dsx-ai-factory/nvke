@@ -87,12 +87,27 @@ assert_installed_state() {
   done
 }
 
+# Each install restarts conntrack-tune.service, and systemd stops starting a unit
+# after five starts in ten seconds. The cases below install in quick succession,
+# so clear that counter first.
+install_deb() {
+  systemctl reset-failed conntrack-tune.service >/dev/null 2>&1 || true
+  DEBIAN_FRONTEND=noninteractive dpkg -i "${deb}"
+}
+
 # 1. A node that has been running: the background apt timers are enabled and
 #    active, and /var/lib/etcd is the root:root directory an earlier kubeadm init
 #    made, holding data. On top of what provision.sh left for conntrack.
 install -d -m 0755 /usr/lib/nvke
 install -m 0755 "${files}/configure-conntrack.sh" "${script}"
-install -m 0644 "${files}/conntrack-tune.service" "${old_unit}"
+# The pre-package bytes of the unit are rebuilt from the packaged one: only two
+# comment lines changed. postinst retires the old file by this hash, so the check
+# below also fails if the two ever drift apart.
+sed -e 's#/run/sysctl.d/50-nvke-conntrack.conf#/run/sysctl.d/10-nke-conntrack.conf#' \
+  -e 's#/usr/lib/modules-load.d/50-nvke-conntrack.conf#/etc/modules-load.d/nf_conntrack.conf#' \
+  "${files}/conntrack-tune.service" >"${old_unit}"
+test "$(sha256sum "${old_unit}" | cut -d' ' -f1)" = 04ebbf9d8ff85e0b6fc1990f800d69d459722010020b5250778f28c20119bc5b ||
+  fail "the rebuilt legacy ${old_unit} does not match the file provision.sh installed"
 # The pre-package bytes of the timeouts file are rebuilt from the renamed one:
 # only its header and one comment word changed. postinst retires the old file by
 # this hash, so the check below also fails if the two ever drift apart.
@@ -114,32 +129,52 @@ systemctl enable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 |
 systemctl is-active --quiet apt-daily.timer || echo "note: apt-daily.timer is not active on this host, so the stop path is not exercised"
 
 # 2. Upgrade from that node.
-DEBIAN_FRONTEND=noninteractive dpkg -i "${deb}"
+install_deb
 assert_installed_state
 # The directory is corrected; what is inside it is not touched.
 test "$(cat "${etcd_dir}/member/data")" = wal || fail "the etcd data was changed"
 test "$(stat -c '%U' "${etcd_dir}/member/data")" = root || fail "the etcd data's owner was changed"
 
 # 3. Reinstalling the same version changes nothing.
-DEBIAN_FRONTEND=noninteractive dpkg -i "${deb}"
+install_deb
 assert_installed_state
 
 # 3b. A directory that drifted is corrected again at install, not only at boot.
 chown root:root "${etcd_dir}"
 chmod 0755 "${etcd_dir}"
-DEBIAN_FRONTEND=noninteractive dpkg -i "${deb}"
+install_deb
 assert_installed_state
 
 # 4. An edited legacy timeouts file is left alone, and says so.
 printf 'net.netfilter.nf_conntrack_tcp_timeout_time_wait = 30\n' >"${old_timeouts}"
-DEBIAN_FRONTEND=noninteractive dpkg -i "${deb}" 2>&1 | grep -F 'was edited, so it is left in place' >/dev/null ||
+install_deb 2>&1 | grep -F 'was edited, so it is left in place' >/dev/null ||
   fail "an edited ${old_timeouts} was not reported"
 test -f "${old_timeouts}" || fail "an edited ${old_timeouts} was removed"
 rm -f "${old_timeouts}"
 
+# 4a. An edited legacy unit is left alone, and says so. It replaces the packaged one.
+printf '[Unit]\nDescription=edited by an operator\n' >"${old_unit}"
+install_deb 2>&1 | grep -F 'was edited, so it is left in place' >/dev/null ||
+  fail "an edited ${old_unit} was not reported"
+grep -q 'edited by an operator' "${old_unit}" || fail "an edited ${old_unit} was removed or replaced"
+rm -f "${old_unit}"
+systemctl daemon-reload
+
+# 4c. Neither an upgrade nor a reinstall undoes an operator's choices: a unit they
+#     disabled stays disabled, and a value they set in a later-sorting sysctl.d
+#     file stays in effect.
+systemctl disable conntrack-tune.service >/dev/null 2>&1
+printf 'net.netfilter.nf_conntrack_tcp_timeout_time_wait = 120\n' >/etc/sysctl.d/99-local.conf
+/lib/systemd/systemd-sysctl /etc/sysctl.d/99-local.conf >/dev/null 2>&1 || true
+install_deb
+test "$(systemctl is-enabled conntrack-tune.service 2>&1 || true)" != enabled || fail "a reinstall re-enabled conntrack-tune.service"
+test "$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_time_wait)" = 120 || fail "a reinstall overwrote the operator's TIME_WAIT"
+rm -f /etc/sysctl.d/99-local.conf
+systemctl enable conntrack-tune.service >/dev/null 2>&1
+
 # 4b. An operator's file under the old generated name replaces nothing now, and says so.
 printf 'net.netfilter.nf_conntrack_max = 1000000\n' >"${old_operator}"
-DEBIAN_FRONTEND=noninteractive dpkg -i "${deb}" 2>&1 | grep -F 'no longer replaces the generated file' >/dev/null ||
+install_deb 2>&1 | grep -F 'no longer replaces the generated file' >/dev/null ||
   fail "a file at ${old_operator} was not reported"
 rm -f "${old_operator}"
 
@@ -161,7 +196,7 @@ id -u etcd >/dev/null || fail "remove deleted the etcd user"
 for unit in "${masked[@]}"; do
   systemctl mask "${unit}" >/dev/null 2>&1
 done
-DEBIAN_FRONTEND=noninteractive dpkg -i "${deb}"
+install_deb
 assert_installed_state
 
 # 7. Purge. Same as remove: node data stays.

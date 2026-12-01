@@ -13,6 +13,9 @@ set -e
 case "$1" in
 remove | purge)
   rm -f /run/sysctl.d/50-nvke-conntrack.conf
+  # Forget what was enabled, so the next install starts from the default.
+  deb-systemd-helper purge conntrack-tune.service >/dev/null 2>&1 || true
+  deb-systemd-helper unmask conntrack-tune.service >/dev/null 2>&1 || true
   systemctl daemon-reload >/dev/null 2>&1 || true
   ;;
 esac

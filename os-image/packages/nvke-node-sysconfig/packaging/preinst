@@ -14,7 +14,10 @@ install | upgrade) ;;
 *) exit 0 ;;
 esac
 
-systemctl disable --now multipathd.socket multipathd.service >/dev/null 2>&1 || true
-systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service >/dev/null 2>&1 || true
+# One call per unit: systemd fails a grouped disable when any unit in it is
+# absent, before it reaches the --now stop, and `|| true` would hide that.
+for unit in multipathd.socket multipathd.service apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service; do
+  systemctl disable --now "${unit}" >/dev/null 2>&1 || true
+done
 systemctl stop apt-daily.service apt-daily-upgrade.service ovs-exporter.service >/dev/null 2>&1 || true
 systemctl disable ovs-exporter.service >/dev/null 2>&1 || true

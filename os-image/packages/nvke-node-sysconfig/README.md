@@ -96,8 +96,10 @@ mask links, which have to be there.
 
 `postinst` retires what `provision.sh` left:
 
-- `/etc/systemd/system/conntrack-tune.service`, always. A unit under `/etc`
-  would mask the vendor unit.
+- `/etc/systemd/system/conntrack-tune.service`, only while it still has the
+  bytes `provision.sh` wrote. A unit under `/etc` masks the vendor unit, so an
+  edited copy, such as one from `systemctl edit --full`, stays with a message
+  and keeps replacing the packaged unit until the operator removes it.
 - `/etc/sysctl.d/10-nke-conntrack-timeouts.conf`, only while it still has the
   bytes `provision.sh` wrote. An edited copy stays, with a message, and the
   packaged `50-` file overrides it.
@@ -109,7 +111,12 @@ The masks `provision.sh` wrote are the same links the package ships, so dpkg tak
 them over. The existing `etcd` user and directory are left as they are.
 
 Where systemd is running, `postinst` also applies the conntrack settings straight
-away, so an in-place update does not wait for a reboot.
+away, so an in-place update does not wait for a reboot. It reads `sysctl.d` in the
+normal order, limited to the `net.netfilter` keys, so a value an operator set in a
+later-sorting file such as `/etc/sysctl.d/99-local.conf` stays in effect.
+
+`postinst` enables `conntrack-tune.service` on first install only. An upgrade or a
+reinstall leaves a unit the operator disabled disabled.
 
 ## Removing it
 
