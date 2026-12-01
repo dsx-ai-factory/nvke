@@ -259,20 +259,30 @@ build_chart_dependencies() {
   rm -rf "${helm_home}"
 }
 
-# helm_install retries helm upgrade --install up to 3 times when the chart download gets a 5xx.
+# helm_install runs helm upgrade --install up to 4 times when the chart
+# download is refused with a 429, a 5xx or a 6xx. GitHub's release downloads
+# have answered 5xx and "618 jwt:expired". helm downloads the chart before it
+# installs anything, so the same command is safe to repeat.
+#
+# The waits are 5, 20 and 60 seconds: a refused download has worked again a
+# second later, and one chart has also been refused four times in 3.5 minutes.
+# That is at most 85 seconds of waiting per chart, after which helm's error is
+# returned. Keep the sum small: an install that passes can wait that long for
+# every chart, and a caller can have a time limit for the whole install.
 helm_install() {
-  local attempt err rc
+  local attempt err rc code waits=(5 20 60)
   err="$(mktemp "${TMPDIR:-/tmp}/nvke-deploy.XXXXXX")"
-  for attempt in 1 2 3; do
+  for attempt in 1 2 3 4; do
     rc=0
     run helm upgrade --install "$@" 2>"${err}" || rc=$?
     cat "${err}" >&2
-    if (( rc == 0 || attempt == 3 )) || ! grep -qE 'failed to fetch .*: 5[0-9][0-9]([^0-9]|$)' "${err}"; then
+    code="$(sed -nE 's/.*failed to fetch .*: (429|[56][0-9][0-9])([^0-9].*)?$/\1/p' "${err}" | head -n 1)"
+    if (( rc == 0 || attempt == 4 )) || [[ -z "${code}" ]]; then
       rm -f "${err}"
       return "${rc}"
     fi
-    log "chart download got a server error; retrying (attempt $((attempt + 1)) of 3)"
-    sleep 5
+    log "chart download got ${code}; retrying in ${waits[attempt - 1]}s (attempt $((attempt + 1)) of 4)"
+    sleep "${waits[attempt - 1]}"
   done
 }
 

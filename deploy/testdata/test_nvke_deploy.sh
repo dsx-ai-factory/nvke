@@ -4,7 +4,8 @@
 #
 # Tests for nvke-deploy.sh against deploy/nico, committed and rendered for a
 # site, in --dry-run: the item order, where each chart comes from, and the
-# refusals, and check-site.sh against stub tools. Needs python3 and nvkectl: NVKECTL names the binary, else the
+# refusals, and check-site.sh against stub tools. The chart download retry
+# runs as an install against a stub helm. Needs python3 and nvkectl: NVKECTL names the binary, else the
 # one on PATH; make -C deploy test builds it.
 #
 # Usage: ./test_nvke_deploy.sh
@@ -693,6 +694,57 @@ reject "the dry run makes no kubectl call" 'storageclass|apply' "$(cat "${WORK}/
 out="$(PATH="${stubs}:${PATH}" STUB_LOG="${WORK}/stub.log" NVKE_STATE_DIR="${state}" NVKE_SITESPEC="${SITESPEC}" NVKE_STACK_CONFIG="${STACK}" NVKE_KUBECONFIG="${WORK}/stub.kubeconfig" bash "${LOCAL_DEPLOY}" install -- --dry-run 2>&1)" && fail "a helm --dry-run against the stub kubectl exited 0"
 reject "a --dry-run after -- is not the wrapper's" '^=== dry run:' "${out}"
 expect "the wrapper reaches the StorageClass for real" 'storageclass' "$(cat "${WORK}/stub.log")"
+
+# The chart download retry. These are installs, not dry runs, of a deploy path
+# with one chart, against a helm on PATH that answers call N with line N of
+# HELM_ANSWERS: "ok", or the status of a refused download. The last line
+# repeats. A sleep on PATH records each wait instead of waiting.
+rstubs="${WORK}/retry-stubs"
+mkdir -p "${rstubs}" "${WORK}/retry/app"
+cat >"${rstubs}/helm" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${HELM_CALLS}"
+answer="$(sed -n "$(wc -l <"${HELM_CALLS}" | tr -d ' ')p" "${HELM_ANSWERS}")"
+[[ -n "${answer}" ]] || answer="$(tail -n 1 "${HELM_ANSWERS}")"
+[[ "${answer}" != ok ]] || exit 0
+echo "Error: failed to fetch https://charts.example.test/releases/download/app-1.0.0/app-1.0.0.tgz : ${answer}" >&2
+exit 3
+STUB
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"${SLEEP_LOG}"\n' >"${rstubs}/sleep"
+chmod +x "${rstubs}"/*
+printf 'items:\n  - {name: app, type: helm}\n' >"${WORK}/retry/nvke-deploy.yaml"
+printf 'chart:\n  name: app\n  version: "1.0.0"\n  repository: https://charts.example.test\nrelease:\n  name: app\n  namespace: app\n' >"${WORK}/retry/app/release.yaml"
+# retry_install ANSWER...: one install. Sets retry_out to its output and
+# retry_state to its exit code, the number of helm calls and the waits.
+retry_install() {
+  local rc=0
+  printf '%s\n' "$@" >"${WORK}/helm.answers"
+  : >"${WORK}/helm.calls"
+  : >"${WORK}/sleep.log"
+  retry_out="$(PATH="${rstubs}:${stubs}:${PATH}" HELM_ANSWERS="${WORK}/helm.answers" HELM_CALLS="${WORK}/helm.calls" SLEEP_LOG="${WORK}/sleep.log" \
+    bash "${EXECUTOR}" install --deploy-path "${WORK}/retry" 2>&1)" || rc=$?
+  retry_state="exit ${rc}, $(wc -l <"${WORK}/helm.calls" | tr -d ' ') helm calls, waits: $(tr '\n' ' ' <"${WORK}/sleep.log")"
+}
+retry_install '618 jwt:expired' ok
+[[ "${retry_state}" == "exit 0, 2 helm calls, waits: 5 " ]] && pass "a download refused with 618 gets a second try, and the install passes" || fail "618 then success: ${retry_state}: ${retry_out}"
+expect "the retry names the code it saw and the wait" '^=== chart download got 618; retrying in 5s \(attempt 2 of 4\)$' "${retry_out}"
+retry_install '429 Too Many Requests' ok
+[[ "${retry_state}" == "exit 0, 2 helm calls, waits: 5 " ]] && pass "a download refused with 429 gets a second try" || fail "429 then success: ${retry_state}: ${retry_out}"
+expect "the retry names the 429" '^=== chart download got 429; retrying in 5s \(attempt 2 of 4\)$' "${retry_out}"
+retry_install '503 Service Unavailable' ok
+[[ "${retry_state}" == "exit 0, 2 helm calls, waits: 5 " ]] && pass "a download refused with 503 gets a second try, as before" || fail "503 then success: ${retry_state}: ${retry_out}"
+expect "the retry names the 503" '^=== chart download got 503; retrying in 5s \(attempt 2 of 4\)$' "${retry_out}"
+retry_install '503 Service Unavailable' '618 jwt:expired' '429 Too Many Requests' ok
+[[ "${retry_state}" == "exit 0, 4 helm calls, waits: 5 20 60 " ]] && pass "the waits grow, and the fourth try can still pass" || fail "three refusals then success: ${retry_state}: ${retry_out}"
+retry_install '404 Not Found'
+[[ "${retry_state}" == "exit 3, 1 helm calls, waits: " ]] && pass "a 404 gets no second try; the install ends with helm's exit code" || fail "404: ${retry_state}: ${retry_out}"
+reject "no retry is logged for a 404" 'retrying' "${retry_out}"
+retry_install '618 jwt:expired'
+[[ "${retry_state}" == "exit 3, 4 helm calls, waits: 5 20 60 " ]] && pass "a download that stays refused ends after 4 tries with helm's exit code" || fail "618 on every try: ${retry_state}: ${retry_out}"
+expect "the last try is the fourth" '^=== chart download got 618; retrying in 60s \(attempt 4 of 4\)$' "${retry_out}"
+reject "there is no fifth try" 'attempt 5' "${retry_out}"
+expect "helm's own error is shown" '^Error: failed to fetch .* : 618 jwt:expired$' "${retry_out}"
+[[ "$(sort -u "${WORK}/helm.calls")" =~ ^upgrade\ --install\ app\ app\ --repo\ https://charts\.example\.test\ --version\ 1\.0\.0\ --namespace\ app\ --wait\ --timeout\ [0-9a-z]+$ ]] && pass "every try runs the same helm command" || fail "helm calls differ: $(sort -u "${WORK}/helm.calls")"
 
 if [[ "${failures}" -eq 0 ]]; then
   echo "all nvke-deploy tests passed"
