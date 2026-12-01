@@ -524,6 +524,7 @@ kubernetesVersion: v1.30.9
 	tests := []struct {
 		name    string
 		version string
+		want    string
 		wantErr bool
 	}{
 		{name: "zero-prefixed major", version: "00.0.0", wantErr: true},
@@ -533,15 +534,17 @@ kubernetesVersion: v1.30.9
 		{name: "two components", version: "v1.31", wantErr: true},
 		{name: "empty component", version: "1..4", wantErr: true},
 		{name: "non-numeric component", version: "1.31.x", wantErr: true},
-		{name: "all-zero version", version: "0.0.0"},
-		{name: "single zero components", version: "v1.0.10"},
-		{name: "plain release", version: "1.31.4"},
+		{name: "all-zero version", version: "0.0.0", want: "v0.0.0"},
+		{name: "single zero components", version: "v1.0.10", want: "v1.0.10"},
+		{name: "plain release", version: "1.31.4", want: "v1.31.4"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			updated, _, err := SetKubernetesVersionInClusterConfiguration([]byte(input), tt.version)
+			updated, changed, err := SetKubernetesVersionInClusterConfiguration([]byte(input), tt.version)
 			if tt.wantErr {
 				require.ErrorContains(t, err, "invalid Kubernetes version")
+				assert.Nil(t, updated)
+				assert.False(t, changed)
 				return
 			}
 			require.NoError(t, err)
@@ -550,6 +553,7 @@ kubernetesVersion: v1.30.9
 				KubernetesVersion string `json:"kubernetesVersion"`
 			}
 			require.NoError(t, yaml.Unmarshal(updated, &cfg))
+			assert.Equal(t, tt.want, cfg.KubernetesVersion)
 			_, err = k8sversion.ParseGeneric(cfg.KubernetesVersion)
 			require.NoError(t, err)
 		})
