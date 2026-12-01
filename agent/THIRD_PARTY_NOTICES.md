@@ -65,7 +65,7 @@ commands are not listed, because they are not distributed.
 | [github.com/prometheus/client_model/go](https://pkg.go.dev/github.com/prometheus/client_model@v0.6.3) | Apache-2.0 | github.com/prometheus/client_model@v0.6.3 |
 | [github.com/prometheus/common](https://pkg.go.dev/github.com/prometheus/common@v0.74.0) | Apache-2.0 | github.com/prometheus/common@v0.74.0 |
 | [github.com/spf13/pflag](https://pkg.go.dev/github.com/spf13/pflag@v1.1.0) | BSD-3-Clause | github.com/spf13/pflag@v1.1.0 |
-| [github.com/spiffe/go-spiffe/v2](https://pkg.go.dev/github.com/spiffe/go-spiffe/v2@v2.9.0) | Apache-2.0 | github.com/spiffe/go-spiffe/v2@v2.9.0 |
+| [github.com/spiffe/go-spiffe/v2](https://pkg.go.dev/github.com/spiffe/go-spiffe/v2@v2.10.0) | Apache-2.0 | github.com/spiffe/go-spiffe/v2@v2.10.0 |
 | [github.com/sqids/sqids-go](https://pkg.go.dev/github.com/sqids/sqids-go@v0.4.1) | MIT | github.com/sqids/sqids-go@v0.4.1 |
 | [github.com/x448/float16](https://pkg.go.dev/github.com/x448/float16@v0.8.4) | MIT | github.com/x448/float16@v0.8.4 |
 | [go.etcd.io/etcd/api/v3](https://pkg.go.dev/go.etcd.io/etcd/api/v3@v3.7.4) | Apache-2.0 | go.etcd.io/etcd/api/v3@v3.7.4 |
@@ -88,8 +88,8 @@ commands are not listed, because they are not distributed.
 | [golang.org/x/term](https://pkg.go.dev/golang.org/x/term@v0.48.0) | BSD-3-Clause | golang.org/x/term@v0.48.0 |
 | [golang.org/x/text](https://pkg.go.dev/golang.org/x/text@v0.44.0) | BSD-3-Clause | golang.org/x/text@v0.44.0 |
 | [golang.org/x/time/rate](https://pkg.go.dev/golang.org/x/time@v0.16.0) | BSD-3-Clause | golang.org/x/time@v0.16.0 |
-| [google.golang.org/genproto/googleapis/api](https://pkg.go.dev/google.golang.org/genproto/googleapis/api@v0.0.0-20261110000943-09e21b237f2c) | Apache-2.0 | google.golang.org/genproto/googleapis/api@v0.0.0-20261110000943-09e21b237f2c |
-| [google.golang.org/genproto/googleapis/rpc/status](https://pkg.go.dev/google.golang.org/genproto/googleapis/rpc@v0.0.0-20261110000943-09e21b237f2c) | Apache-2.0 | google.golang.org/genproto/googleapis/rpc@v0.0.0-20261110000943-09e21b237f2c |
+| [google.golang.org/genproto/googleapis/api](https://pkg.go.dev/google.golang.org/genproto/googleapis/api@v0.0.0-20261118221215-c8830f628b3f) | Apache-2.0 | google.golang.org/genproto/googleapis/api@v0.0.0-20261118221215-c8830f628b3f |
+| [google.golang.org/genproto/googleapis/rpc/status](https://pkg.go.dev/google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f) | Apache-2.0 | google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f |
 | [google.golang.org/grpc](https://pkg.go.dev/google.golang.org/grpc@v1.85.0) | Apache-2.0 | google.golang.org/grpc@v1.85.0 |
 | [google.golang.org/protobuf](https://pkg.go.dev/google.golang.org/protobuf@v1.36.12) | BSD-3-Clause | google.golang.org/protobuf@v1.36.12 |
 | [gopkg.in/evanphx/json-patch.v4](https://pkg.go.dev/gopkg.in/evanphx/json-patch.v4@v4.13.0) | BSD-3-Clause | gopkg.in/evanphx/json-patch.v4@v4.13.0 |
