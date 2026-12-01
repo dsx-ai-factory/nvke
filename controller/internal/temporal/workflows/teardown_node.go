@@ -441,9 +441,10 @@ func waitForInFlightKubeadmJoin(ctx workflow.Context, node db.Node) {
 
 	var a *activities.Activities
 	options := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
-		StartToCloseTimeout: kubeadmJoinIdleTimeout + 5*time.Minute,
-		HeartbeatTimeout:    2 * time.Minute,
-		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 3},
+		// Schedule-to-close, so a retry after a lost worker doesn't restart the cap.
+		ScheduleToCloseTimeout: kubeadmJoinIdleTimeout + 5*time.Minute,
+		HeartbeatTimeout:       2 * time.Minute,
+		RetryPolicy:            &temporal.RetryPolicy{MaximumAttempts: 3},
 	})
 	if err := workflow.ExecuteActivity(options, a.WaitForKubeadmJoinIdle, activities.WaitForKubeadmJoinIdleInput{
 		NodeID:           node.ID,

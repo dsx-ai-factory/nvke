@@ -58,7 +58,16 @@ func (a *Activities) WaitForKubeadmJoinIdle(ctx context.Context, input WaitForKu
 	var failingSince time.Time
 	for {
 		callStart := time.Now()
-		callCtx, cancel := context.WithTimeout(ctx, input.UnreachableAfter)
+		// A call may run only until the agent counts as unreachable or the wait
+		// runs out, whichever comes first.
+		callDeadline := callStart.Add(input.UnreachableAfter)
+		if !failingSince.IsZero() {
+			callDeadline = failingSince.Add(input.UnreachableAfter)
+		}
+		if deadline.Before(callDeadline) {
+			callDeadline = deadline
+		}
+		callCtx, cancel := context.WithDeadline(ctx, callDeadline)
 		resp, err := a.nodeAgentClient.GetKubeadmStatus(callCtx, node)
 		cancel()
 		if ctx.Err() != nil {

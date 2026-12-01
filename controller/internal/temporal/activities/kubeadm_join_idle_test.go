@@ -6,6 +6,7 @@ package activities
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -55,6 +56,14 @@ func TestWaitForKubeadmJoinIdle(t *testing.T) {
 		// The window counts from the start of the call that hung, so the wait
 		// ends after one window, not two.
 		{name: "a hung agent", answers: []kubeadmStatusAnswer{hung}, wantOutcome: KubeadmJoinAgentUnreachable, maxElapsed: 2*unreachableAfter - 100*time.Millisecond},
+		// The window counts from the first failed call, so a call that hangs
+		// after a run of refusals gets only what is left of it.
+		{
+			name:        "an agent that refuses, then hangs",
+			answers:     append(slices.Repeat([]kubeadmStatusAnswer{refused}, 20), hung),
+			wantOutcome: KubeadmJoinAgentUnreachable,
+			maxElapsed:  unreachableAfter + 250*time.Millisecond,
+		},
 		{name: "a join still reported at the timeout", answers: []kubeadmStatusAnswer{joining}, wantOutcome: KubeadmJoinStillPending},
 	}
 
