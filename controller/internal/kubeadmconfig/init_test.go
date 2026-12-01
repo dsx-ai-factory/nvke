@@ -91,6 +91,21 @@ func TestInitConfigRender_Golden(t *testing.T) {
 			},
 		},
 		{
+			name:       "init config with an external control-plane endpoint",
+			wantConfig: "init_external_endpoint.yaml",
+			config: func() *InitConfig {
+				cfg := validInitConfig()
+				cfg.APIServerEndpoint = "api.tenant-a.example.internal:8443"
+				cfg.APIServerCertSANs = []string{"api.tenant-a.example.internal"}
+				return cfg
+			},
+			wantFiles: []fileFromFixture{
+				apiServerTerminationGracePatchFixture(),
+				apiServerAuditPolicyFixture(),
+				apiServerAuthConfigFixture("auth_config_anonymous_only.yaml"),
+			},
+		},
+		{
 			name:             "init config with custom system reserved memory",
 			wantConfig:       "init_base.yaml",
 			wantKubeletPatch: "kubelet_configuration_patch_32gi.yaml",
@@ -404,4 +419,35 @@ func TestClusterConfigurationSetsTerminatedPodGCThreshold(t *testing.T) {
 
 	assert.Equal(t, "12500", clusterConfig.ControllerManager.ExtraArgs["terminated-pod-gc-threshold"])
 	assert.NotContains(t, clusterConfig.Scheduler.ExtraArgs, "terminated-pod-gc-threshold")
+}
+
+// The host of an external control-plane endpoint is named in the API server
+// certificate explicitly. A cluster without such an endpoint names nothing, so
+// its ClusterConfiguration has no certSANs entry.
+func TestClusterConfigurationSetsAPIServerCertSANs(t *testing.T) {
+	tests := []struct {
+		name     string
+		certSANs []string
+	}{
+		{name: "the host of an external endpoint", certSANs: []string{"api.tenant-a.example.internal"}},
+		{name: "an IPv4 host of an external endpoint", certSANs: []string{"172.18.255.200"}},
+		{name: "no extra name"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := validInitConfig()
+			cfg.APIServerCertSANs = tt.certSANs
+
+			assert.Equal(t, tt.certSANs, clusterConfiguration(cfg).APIServer.CertSANs)
+
+			artifacts, err := cfg.Render()
+			require.NoError(t, err)
+			if len(tt.certSANs) == 0 {
+				assert.NotContains(t, string(artifacts.ConfigYAML), "certSANs")
+				return
+			}
+			assert.Contains(t, string(artifacts.ConfigYAML), "  certSANs:\n  - "+tt.certSANs[0]+"\n")
+		})
+	}
 }
