@@ -447,6 +447,16 @@ kubeadm:
   # -- OCI registry kubeadm uses for control-plane component images.
   imageRepository: registry.k8s.io
 
+imageVerification:
+  # -- Check each node image before its NICo machine is created, and refuse
+  # the machine when the check fails. The controller does not start unless an
+  # image verifier is configured.
+  enabled: false
+  # -- Log and count a failed check, but create the machine anyway. Watch
+  # nvke_controller_image_verification_total{result="rejected"} before turning
+  # this off. Requires `enabled`; the controller refuses it otherwise.
+  permissive: false
+
 cni:
   # -- Permit new tenant clusters to use the legacy Calico CNI. Existing Calico
   # clusters remain manageable when false. Legacy fleets that still create

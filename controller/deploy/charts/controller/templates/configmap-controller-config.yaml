@@ -177,3 +177,6 @@ data:
       authorizer:
         localBundle:
           dir: {{ if $authz.enabled }}{{ include "controller.apiAuthz.mountPath" . | quote }}{{ else }}""{{ end }}
+    imageVerification:
+      enabled: {{ .Values.imageVerification.enabled }}
+      permissive: {{ .Values.imageVerification.permissive }}

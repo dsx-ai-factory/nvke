@@ -128,6 +128,12 @@ func (c *Client) CreateMachine(ctx context.Context, deps shared.MachineCreateDep
 		return err
 	}
 
+	// Image-verification pre-flight (imageverify.go), before any object is
+	// applied.
+	if err := verifyImage(ctx, deps.Config, deps.ImageVerifier, resolved.image, node.ID.String(), cluster.ID.String()); err != nil {
+		return err
+	}
+
 	infraMachineObj, err := c.renderInfraMachine(resolved.image.Spec.NICo.IPXEScript, deps.Namespace, node, nodeSet, nodePool, cluster)
 	if err != nil {
 		return err

@@ -29,6 +29,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/agent"
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/kube"
@@ -153,6 +154,7 @@ func NewWorker(
 	nodeAgentTransport *agent.Transport,
 	trustDomain string,
 	tenantClientProvider *kube.DBClusterTenantClientProvider,
+	imageVerifier shared.ImageVerifier,
 ) (worker.Worker, error) {
 	controllerClientCABundle := ""
 	if cfg.NodeAgentExternalMTLSEnabled {
@@ -173,6 +175,7 @@ func NewWorker(
 		trustDomain,
 		tenantClientProvider,
 		controllerClientCABundle,
+		activities.WithImageVerifier(imageVerifier),
 	))
 
 	w.RegisterWorkflow(workflows.ProvisionCluster)

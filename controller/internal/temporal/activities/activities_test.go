@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/testsuite"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -79,4 +80,16 @@ func TestUnit_NodeAgentBootstrapFiles(t *testing.T) {
 			assert.Equal(t, params.wantArgs, agentFile.Content)
 		})
 	}
+}
+
+func TestUnit_ActivitiesRegisterWithATemporalWorker(t *testing.T) {
+	t.Parallel()
+
+	// worker.RegisterActivity panics on an exported method that is not an
+	// activity; the test environment validates the same way.
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	require.NotPanics(t, func() {
+		env.RegisterActivity(NewActivities(config.Config{}, nil, nil, nil, "", nil, ""))
+	})
 }

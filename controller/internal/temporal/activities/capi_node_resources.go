@@ -89,11 +89,15 @@ func (a *Activities) CreateCAPIInfraMachineForNode(ctx context.Context, input Cr
 		NodeAgentBootstrapFiles:      a.nodeAgentBootstrapFiles,
 		CreateSpireJoinToken:         a.createCAPISpireJoinToken,
 		SeedControlPlaneInstanceType: a.seedControlPlaneInstanceType,
+		ImageVerifier:                a.imageVerifier,
 	}
 
 	if err := machineClient.CreateMachine(ctx, deps, node, nodeSet, nodePool, cluster); err != nil {
 		if errors.Is(err, shared.ErrUnsupportedMachineConfig) {
 			return temporal.NewNonRetryableApplicationError("failed to create machine", "UnsupportedMachineConfig", err)
+		}
+		if errors.Is(err, shared.ErrImageRejected) {
+			return temporal.NewNonRetryableApplicationError("failed to create machine", "ImageRejected", err)
 		}
 		return err
 	}

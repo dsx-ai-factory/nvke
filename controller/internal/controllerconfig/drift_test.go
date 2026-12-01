@@ -131,6 +131,9 @@ var configMapOnly = []string{
 	"credentialMonitoring.warningDays",
 	"kubeVip.localASN",
 	"kubeVip.staticPeerASN",
+	// Node-image verification started in nvke-controller-config.
+	"imageVerification.enabled",
+	"imageVerification.permissive",
 }
 
 // chartDeployment is the template whose env block decides what the chart sets.

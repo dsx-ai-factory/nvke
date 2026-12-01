@@ -1439,3 +1439,35 @@ func TestValidateKubeVipASNs(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateImageVerification(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		section string
+		wantErr string
+	}{
+		{name: "omitted is off"},
+		{name: "enabled", section: "imageVerification:\n  enabled: true\n"},
+		{name: "enabled and permissive", section: "imageVerification:\n  enabled: true\n  permissive: true\n"},
+		{name: "permissive without enabled is refused", section: "imageVerification:\n  permissive: true\n", wantErr: "imageVerification.permissive is true but imageVerification.enabled is false"},
+		{name: "there is no mode key", section: "imageVerification:\n  mode: enforce\n", wantErr: "mode"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := controllerconfig.Load(writeConfig(t, minimalConfig+tt.section))
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			var applied config.Config
+			cfg.ApplyTo(&applied)
+			assert.Equal(t, cfg.ImageVerification.Enabled, applied.ImageVerificationEnabled)
+			assert.Equal(t, cfg.ImageVerification.Permissive, applied.ImageVerificationPermissive)
+		})
+	}
+}

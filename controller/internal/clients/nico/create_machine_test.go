@@ -5,6 +5,8 @@ package nico
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 
 	nicov1 "github.com/dsx-ai-factory/cluster-api-provider-nico/api/v1alpha1"
@@ -189,6 +191,67 @@ func TestClient_CreateMachine_NVLinkPartitionFromNodeSet(t *testing.T) {
 		assert.Empty(t, create("node-unpartitioned-set", nodeSetWithPartition(nil)), "node in a node set without a partition")
 	}
 	assert.Equal(t, partitionB.String(), create("node-new-set", nodeSetWithPartition(&partitionB)), "node in the node set created after the change")
+}
+
+// A refused image creates no NicoMachine, bootstrap Secret or Machine.
+func TestClient_CreateMachine_ImageVerification(t *testing.T) {
+	const release = "test-os"
+	rejected := fmt.Errorf("untrusted signer: %w", shared.ErrImageRejected)
+
+	tests := []struct {
+		name         string
+		permissive   bool
+		verifierErr  error
+		wantRefused  bool
+		wantRejected bool
+	}{
+		{name: "enforcing refuses a rejected image and creates nothing", verifierErr: rejected, wantRefused: true, wantRejected: true},
+		{name: "enforcing refuses during a verifier outage and creates nothing", verifierErr: errors.New("registry unreachable"), wantRefused: true},
+		{name: "permissive creates the machine for a rejected image", permissive: true, verifierErr: rejected},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			nodeSet := db.NodeSet{KubernetesVersion: "1.32.1"}
+			nodeSet.SetNico(db.NicoNodePoolProvider{Release: release, DiskSelectionStrategy: db.DiskSelectionStrategySmallest})
+			nodePool := db.NodePool{}
+			nodePool.SetNico(db.NicoNodePoolProvider{
+				InstanceTypeID: uuid.MustParse("70000000-0000-0000-0000-000000000005"),
+				VpcPrefixIDs:   []uuid.UUID{uuid.MustParse("70000000-0000-0000-0000-000000000007")},
+			})
+			cluster := db.Cluster{Name: "cluster-a", CniPlugin: db.CNICalico}
+			cluster.SetNicoProvider(db.NicoClusterProvider{VpcID: uuid.MustParse("70000000-0000-0000-0000-000000000006")})
+
+			k8sClient := newMachineCreateClient(t, testNodePoolRelease(release, "#!ipxe\n# worker image\n", "#cloud-config\n")...)
+			verifier := &stubVerifier{err: tt.verifierErr}
+			deps := testMachineCreateDeps(k8sClient)
+			deps.Config.ImageVerificationEnabled = true
+			deps.Config.ImageVerificationPermissive = tt.permissive
+			deps.ImageVerifier = verifier
+
+			err := New().CreateMachine(ctx, deps, db.Node{Name: "node-0", Nico: &db.NicoNodeProvider{}}, nodeSet, nodePool, cluster)
+			assert.Equal(t, 1, verifier.calls)
+
+			nicoMachines := &nicov1.NicoMachineList{}
+			require.NoError(t, k8sClient.List(ctx, nicoMachines))
+			machines := &clusterv1.MachineList{}
+			require.NoError(t, k8sClient.List(ctx, machines))
+			secrets := &corev1.SecretList{}
+			require.NoError(t, k8sClient.List(ctx, secrets))
+
+			if !tt.wantRefused {
+				require.NoError(t, err)
+				assert.Len(t, nicoMachines.Items, 1)
+				assert.Len(t, machines.Items, 1)
+				return
+			}
+			require.ErrorIs(t, err, ErrImageVerificationFailed)
+			assert.Equal(t, tt.wantRejected, errors.Is(err, shared.ErrImageRejected), "only a rejection is final")
+			assert.Empty(t, nicoMachines.Items, "a refused image must not reach a NicoMachine")
+			assert.Empty(t, machines.Items)
+			assert.Empty(t, secrets.Items)
+		})
+	}
 }
 
 func newMachineCreateClient(t *testing.T, objects ...ctrlclient.Object) ctrlclient.Client {

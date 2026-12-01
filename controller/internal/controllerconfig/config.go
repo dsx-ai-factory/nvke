@@ -71,6 +71,16 @@ type Config struct {
 	APIAuthz                                 APIAuthzConfig             `json:"apiAuthz"`
 	KubeVip                                  KubeVipConfig              `json:"kubeVip"`
 	ClusterSelfAdoptionEnabled               bool                       `json:"clusterSelfAdoptionEnabled"`
+	ImageVerification                        ImageVerificationConfig    `json:"imageVerification"`
+}
+
+// ImageVerificationConfig configures the node-image check that runs before a
+// NICo machine is created.
+type ImageVerificationConfig struct {
+	Enabled bool `json:"enabled"`
+
+	// Permissive logs and counts a failed check and creates the machine anyway.
+	Permissive bool `json:"permissive"`
 }
 
 // KubeVipConfig configures kube-vip BGP ASNs.
@@ -477,6 +487,10 @@ func (c *Config) Validate() error {
 		if errs := validation.IsDNS1123Subdomain(c.RBACConfigMapName); len(errs) > 0 {
 			return fmt.Errorf("rbacConfigMapName %q is not a valid ConfigMap name: %s", c.RBACConfigMapName, strings.Join(errs, "; "))
 		}
+	}
+
+	if c.ImageVerification.Permissive && !c.ImageVerification.Enabled {
+		return errors.New("imageVerification.permissive is true but imageVerification.enabled is false; permissive applies only while verification is on, so set enabled to true or permissive to false")
 	}
 
 	if c.Spire.JoinTokenTTL.Duration <= 0 {
