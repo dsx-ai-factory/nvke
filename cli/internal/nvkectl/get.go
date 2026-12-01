@@ -41,8 +41,9 @@ func newGetBootstrapManifestCmd() *cobra.Command {
 
 The manifest lists the charts "nvkectl bootstrap site" fetches and installs
 with Helm, and the images the bootstrap runs. nvkectl installs each chart at
-the listed version. The digests are a record for mirroring. The bootstrap
-does not verify them.
+the listed version, and runs each image listed with a digest at that digest.
+The chart digests are a record for mirroring. The bootstrap does not verify
+them.
 
 Not listed: the controller chart, the Postgres chart and the provisioned
 provider's manifest, which ship inside nvkectl. Also not listed: the
