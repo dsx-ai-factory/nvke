@@ -285,6 +285,13 @@ result differs (snapshot first). A re-run against an already-applied manifest is
 `OUTCOME_UNCHANGED`. Readiness against the local apiserver is verified after the
 write, with automatic restore-from-snapshot on failure.
 
+A call that only rewrites the file that `--authentication-config` names does not
+restart the apiserver: the apiserver reloads that file by itself, and `/readyz`
+answers 200 the whole time. The agent therefore also waits, for up to two minutes,
+until the apiserver reports the hash of the written content as its loaded
+authentication configuration (Kubernetes 1.34 and later), and restores the file if
+it does not.
+
 ### 7.4 WAL-style resumability for encryption
 
 `UpdateEncryptionConfig` (key rotation) writes a **write-ahead state file before
