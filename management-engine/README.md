@@ -59,6 +59,8 @@ make tilt-up
 
 ## API conventions
 
+Resources can be addressed by name or UID. Canonical lowercase UUIDs are reserved for UIDs
+
 The tenant and operator HTTP APIs default to snake_case. Start either server
 with `--field-naming=camelCase` to select camelCase for that entire API.
 Helm deployments pass this flag through `tenantAPI.args` or `operatorAPI.args`.

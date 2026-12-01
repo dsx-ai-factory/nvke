@@ -48,7 +48,8 @@ type ResourceHandler[T any] interface {
 // ResourceReader provides HTTP-independent named and paginated reads of external resources.
 // A reader owns its pagination contract. Callers pass PageKey unchanged to continue.
 type ResourceReader[E any] interface {
-	// Get returns one public resource within the host-resolved scope.
+	// Get returns one public resource by name or canonical lowercase UUID within the host-resolved scope.
+	// UID resolution scans at most 10,000 objects in Kubernetes snapshot pages. Incomplete scans fail with 503.
 	Get(context.Context, string) (E, error)
 	// List returns a page of public resources. The reader defines filtering and continuation validity.
 	List(context.Context, ListOptions) (List[E], error)
@@ -60,10 +61,12 @@ type ResourceWriter[E any] interface {
 	// Datastore admission supplies defaults, and the configured field manager owns the supplied fields.
 	Create(context.Context, E) (E, error)
 	// Update requires RequestOptions.IfMatch from a prior ETag, attached with WithOptions.
+	// Its identifier accepts a name or UID. The body's name must match the resolved resource's name.
 	// It applies the manager's complete writable intent without forcing ownership conflicts.
 	// Omitted fields owned only by this manager are removed or reset to datastore defaults.
 	Update(context.Context, string, E) (E, error)
 	// Delete requires RequestOptions.IfMatch from a prior ETag, attached with WithOptions.
+	// Its identifier accepts a name or UID. UID deletes pin both UID and resourceVersion.
 	// Success acknowledges deletion without waiting for finalizers or dependent resources to disappear.
 	Delete(context.Context, string, DeleteOptions) error
 }

@@ -63,7 +63,8 @@ func checkResource(cfg *rest.Config, client *http.Client, info ResourceInfo) err
 				verb = "patch"
 			}
 			if !slices.Contains(r.Verbs, verb) ||
-				(op == OpUpdate && !slices.Contains(r.Verbs, "get")) {
+				(op == OpUpdate && !slices.Contains(r.Verbs, "get")) ||
+				((op == OpGet || op == OpUpdate || op == OpDelete) && !slices.Contains(r.Verbs, "list")) {
 				return fmt.Errorf("resource does not support %s and its required reads", op)
 			}
 		}

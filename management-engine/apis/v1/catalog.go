@@ -13,6 +13,7 @@ type CatalogEntry[Spec any] struct {
 // +kubebuilder:object:generate=false
 type CatalogMetadata struct {
 	Name string `json:"name"`
+	UID  string `json:"uid"`
 }
 
 // GetName returns the stable public handle used for catalog ordering and continuation.

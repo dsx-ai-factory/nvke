@@ -172,6 +172,7 @@ type NVKEClusterStatus struct {
 
 // NVKECluster manages a Kubernetes control plane and its node pools as one cluster.
 // +kubebuilder:object:root=true
+// +kubebuilder:validation:XValidation:rule="!self.metadata.name.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')",message="resource names must not use the reserved UID format"
 // +kubebuilder:resource:scope=Namespaced,path=nvkeclusters,singular=nvkecluster
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
