@@ -20,13 +20,23 @@ PACKAGE="nvke-node-sysconfig"
 systemd-sysusers /usr/lib/sysusers.d/50-nvke-etcd.conf
 systemd-tmpfiles --create /usr/lib/tmpfiles.d/50-nvke-etcd.conf
 
-# Images built before this package existed carry these from provision.sh. The
-# unit under /etc would mask the vendor unit in /lib, so it always goes. The
-# two drop-ins are removed only while they are the bytes provision.sh wrote;
-# an operator's edit is left alone, and the packaged copy applies beside it.
-if [ -f /etc/systemd/system/conntrack-tune.service ]; then
-  echo "${PACKAGE}: removing /etc/systemd/system/conntrack-tune.service so the vendor unit in /lib applies."
-  rm -f /etc/systemd/system/conntrack-tune.service
+# Images built before this package existed carry these from provision.sh. All
+# three are removed only while they are the bytes provision.sh wrote; an
+# operator's edit is left alone. The unit under /etc masks the vendor unit in
+# /lib, so an edited copy keeps applying until the operator removes it.
+old_unit=/etc/systemd/system/conntrack-tune.service
+if [ -f "${old_unit}" ]; then
+  case "$(sha256sum "${old_unit}" | cut -d' ' -f1)" in
+  # The unit as provision.sh installed it, in each version it has had.
+  04ebbf9d8ff85e0b6fc1990f800d69d459722010020b5250778f28c20119bc5b | \
+    ca8e373854fba9b3124723ebd95f236e00282036b1ed5e42755bc211ab153e26 | 5b55f6006ceb3a5fc0d45c9c814cca6b1a767939cb53dc470b94799ff5f87690)
+    echo "${PACKAGE}: removing ${old_unit} so the vendor unit in /lib applies."
+    rm -f "${old_unit}"
+    ;;
+  *)
+    echo "${PACKAGE}: ${old_unit} was edited, so it is left in place and replaces the packaged unit in /lib. Remove it to use the packaged one." >&2
+    ;;
+  esac
 fi
 
 old_timeouts=/etc/sysctl.d/10-nke-conntrack-timeouts.conf
@@ -54,9 +64,16 @@ if [ -f "${old_modules}" ] && [ "$(cat "${old_modules}")" = nf_conntrack ]; then
   rm -f "${old_modules}"
 fi
 
-# Enabled for the next boot. Starting it is done below, and only where systemd
-# is running.
-systemctl enable conntrack-tune.service
+# Enabled for the next boot, the way debhelper does it: deb-systemd-helper
+# enables the unit on first install and on a reinstall after remove, and leaves
+# it disabled on an upgrade or reinstall if the operator disabled it since.
+# Starting it is done below, and only where systemd is running.
+deb-systemd-helper unmask conntrack-tune.service >/dev/null || true
+if deb-systemd-helper --quiet was-enabled conntrack-tune.service; then
+  deb-systemd-helper enable conntrack-tune.service >/dev/null
+else
+  deb-systemd-helper update-state conntrack-tune.service >/dev/null
+fi
 
 # Apply now where systemd is running: an in-place update, not the Packer build
 # VM's first boot. Failures are not fatal; the next boot applies the same files.
@@ -64,6 +81,10 @@ if [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
   modprobe nf_conntrack || true
   systemctl restart conntrack-tune.service || true
-  /lib/systemd/systemd-sysctl /usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf \
-    /run/sysctl.d/50-nvke-conntrack.conf 2>/dev/null || true
+  # No file arguments: systemd-sysctl then reads every sysctl.d file in the
+  # normal order, so an operator's later-sorting override, such as
+  # /etc/sysctl.d/99-local.conf, still wins over ours. The prefix limits it to
+  # the net.netfilter keys, which holds every key this package sets. The prefix
+# matches whole path components, so it cannot name nf_conntrack_* alone.
+  /lib/systemd/systemd-sysctl --prefix=net/netfilter 2>/dev/null || true
 fi

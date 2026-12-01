@@ -63,14 +63,19 @@ How the values are applied:
   so it is not NATed; the file's comment explains when that happens. The UDP
   stream timeout stays at the kernel's default of 120s.
 - `sysctl.d` files apply in file-name order, and the last value set for a key
-  wins. Both files use the `10-` prefix so that they sort before the files
-  operators normally add: a value in any later-sorting file, such as
-  `60-conntrack.conf` or `99-local.conf`, overrides them, higher or lower. A
-  same-named file in `/etc/sysctl.d` replaces the generated one outright.
+  wins. Both files use the `50-` prefix, which sorts after Ubuntu's `10-` to
+  `49-` files and before the `60-` to `99-` files operators normally add: a
+  value in any later-sorting file, such as `60-conntrack.conf` or
+  `99-local.conf`, overrides them, higher or lower. A same-named file in
+  `/etc/sysctl.d` replaces the packaged one outright.
 
-These files ship only in this image. Packer installs them as loose files, not
-from a package, so nodes built from another image, or imaged before this
-change, do not get them, and package updates cannot change them.
+The `nvke-node-sysconfig` package ships these files, so an in-place package
+update changes them and a node imaged before the package existed gets them when
+the package is installed. The package removes the copies `provision.sh` used to
+install under `/etc` while they still have the bytes it wrote, and leaves an
+edited copy in place. See
+[the package README](packages/nvke-node-sysconfig/README.md#upgrading-an-image-built-before-this-package).
+Nodes built from another image do not have them.
 
 The image cannot know which CNI a node will run, so the value it sets is the
 same for both; what happens next depends on whether the cluster runs
