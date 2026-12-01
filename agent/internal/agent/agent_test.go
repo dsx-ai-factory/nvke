@@ -1530,8 +1530,9 @@ func TestInstallCollectionJoinsBundleURL(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotNil(t, resp)
-	require.Len(t, server.NodeStatus.Bundles, 1)
-	assert.Equal(t, srv.URL+"/"+bundlePath, server.NodeStatus.Bundles[0].Source)
+	entries := server.GetBundleStatusByRequestID(resp.RequestId)
+	require.Len(t, entries, 1)
+	assert.Equal(t, srv.URL+"/"+bundlePath, entries[0].Source)
 }
 
 func TestInstallCollectionJSONRequiresIndex(t *testing.T) {
