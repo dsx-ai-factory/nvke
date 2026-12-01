@@ -765,8 +765,8 @@ func TestPatchAPIServerManifest_FileAttributeChangesWithUnchangedContent(t *test
 		wantOutcome  pb.PatchAPIServerManifestResponse_Outcome
 		wantMode     os.FileMode
 		wantChownUID int
-		wantChownGID int
 		wantChowned  bool
+		wantChownGID int
 	}{
 		{
 			name:         "mode 0600 to 0644 is applied",
@@ -776,8 +776,8 @@ func TestPatchAPIServerManifest_FileAttributeChangesWithUnchangedContent(t *test
 			wantOutcome:  pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED,
 			wantMode:     0o644,
 			wantChownUID: callerUID,
-			wantChownGID: callerGID,
 			wantChowned:  true,
+			wantChownGID: callerGID,
 		},
 		{
 			name:         "mode 0644 to 0600 is applied",
@@ -787,8 +787,8 @@ func TestPatchAPIServerManifest_FileAttributeChangesWithUnchangedContent(t *test
 			wantOutcome:  pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED,
 			wantMode:     0o600,
 			wantChownUID: callerUID,
-			wantChownGID: callerGID,
 			wantChowned:  true,
+			wantChownGID: callerGID,
 		},
 		{
 			name:         "owner change alone is applied",
@@ -798,8 +798,8 @@ func TestPatchAPIServerManifest_FileAttributeChangesWithUnchangedContent(t *test
 			wantOutcome:  pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED,
 			wantMode:     0o600,
 			wantChownUID: callerUID + 1,
-			wantChownGID: callerGID,
 			wantChowned:  true,
+			wantChownGID: callerGID,
 		},
 		{
 			name:         "group change alone is applied",
@@ -809,8 +809,8 @@ func TestPatchAPIServerManifest_FileAttributeChangesWithUnchangedContent(t *test
 			wantOutcome:  pb.PatchAPIServerManifestResponse_OUTCOME_APPLIED,
 			wantMode:     0o600,
 			wantChownUID: callerUID,
-			wantChownGID: callerGID + 1,
 			wantChowned:  true,
+			wantChownGID: callerGID + 1,
 		},
 		{
 			name:        "content, mode and owner all match is unchanged",
