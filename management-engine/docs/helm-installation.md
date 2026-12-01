@@ -202,13 +202,16 @@ are needed.
 | --- | --- |
 | Tenant API | Get/create Namespaces; create/get/list/patch/delete NVKEClusters across namespaces; retain the existing public catalog reads. No status or catalog writes, Secret access or RBAC changes. |
 | Operator API | Create/get/list/patch/delete the five cluster-scoped catalog kinds. No NVKECluster, Namespace or Secret access. |
-| Manager | Watch/read NVKEClusters and catalog kinds; patch cluster finalizers and update/patch status. Get only the configured shared template ConfigMap; use Leases and Events in its election namespace. No catalog writes, Namespace creation or Secret access. |
+| Manager | Watch/read NVKEClusters and catalog kinds; patch cluster finalizers and update/patch status. Delete Namespaces for tenant cleanup. Get only the configured shared template ConfigMap; use Leases and Events in its election namespace. No catalog writes, other Namespace operations or Secret access. |
 
 Kubernetes RBAC grants component permissions; it does not isolate HTTP callers
 or enforce namespace labels. The [auth design](https://docs.google.com/document/d/1e6HSaCmmSkwa4mj45w5ofqj-VT0QN8OcVSY51MxAOtg/edit)
 combines API authorization ([CLI-169](https://linear.app/nvidia/issue/CLI-169))
 with admission guards ([CLI-170](https://linear.app/nvidia/issue/CLI-170)). Install
-those guards before deploying the expanded tenant API binding. Namespace creation
+those guards before deploying the expanded tenant API binding or manager role.
+The [proposed tenant namespace design](https://github.com/dsx-ai-factory/nvke/pull/2399)
+also requires an admission guard that limits the manager's Namespace deletes to
+tenant-labeled namespaces; RBAC cannot enforce that label restriction. Namespace creation
 logic is tracked in [CLI-172](https://linear.app/nvidia/issue/CLI-172); this chart
 packages its permissions.
 

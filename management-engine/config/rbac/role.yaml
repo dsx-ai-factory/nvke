@@ -7,6 +7,12 @@ metadata:
   name: manager-role
 rules:
 - apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - delete
+- apiGroups:
   - service.nvke.nvidia.com
   resources:
   - clusterreleasechannels

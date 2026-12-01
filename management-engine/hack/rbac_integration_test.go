@@ -75,7 +75,7 @@ func TestChartRBACAuthorization(t *testing.T) {
 		{"tenant", group, "clusterreleases", "", "release", "get create patch delete", false},
 		{"tenant", group, "machineimages", "", "image", "get create patch delete", false},
 		{"operator", group, "nvkeclusters", "org-a", "cluster", "create get list patch delete", false},
-		{"operator", "", "namespaces", "", "org-a", "get create", false},
+		{"operator", "", "namespaces", "", "org-a", "get list watch create patch update delete", false},
 		{"manager", group, "nvkeclusters", "org-a", "cluster", "get list watch patch", true},
 		{"manager", group, "nvkeclusters", "org-b", "cluster", "get list watch patch", true},
 		{"manager", group, "nvkeclusters/status", "org-a", "cluster", "update patch", true},
@@ -87,7 +87,8 @@ func TestChartRBACAuthorization(t *testing.T) {
 		{"manager", "coordination.k8s.io", "leases", "state", "leader", "get create update", true},
 		{"manager", "coordination.k8s.io", "leases", "org-a", "leader", "get create update", false},
 		{"manager", "", "events", "state", "event", "create patch", true},
-		{"manager", "", "namespaces", "", "org-a", "create", false},
+		{"manager", "", "namespaces", "", "org-a", "delete", true},
+		{"manager", "", "namespaces", "", "org-a", "get list watch create patch update deletecollection", false},
 	}
 	catalogResources := []string{
 		"clusterreleases", "machineimages", "controlplaneclasses", "clusterreleasechannels", "nodeprofiles",
