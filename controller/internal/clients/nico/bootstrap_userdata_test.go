@@ -676,6 +676,9 @@ func TestUnit_RenderUserData_ProfileFixturesRenderPerPlugin(t *testing.T) {
 				if plugin.wantNamed != "" {
 					assert.Equal(t, installsCNIPackages[fixtureName], strings.Contains(userData, plugin.wantNamed))
 				}
+				for _, line := range strings.Split(userData, "\n") {
+					assert.False(t, strings.HasSuffix(strings.TrimSpace(line), "apt-get install -y -o DPkg::Lock::Timeout=600"), "an install with no packages: %q", line)
+				}
 			})
 		}
 	}
