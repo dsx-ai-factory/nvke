@@ -143,10 +143,6 @@ token:nke-auth-|nkeOIDCAuth|NKE_OIDC_AUTH|nke-oidc|nke-spire-client
 # The pull secret is an NGC service account that keeps its name.
 token:^svc-nke-ngc
 
-# The agent sample is from the GitLab era and names an image this repository
-# does not publish.
-token:^nvcr\.io/nvidian/nke/
-
 # The old metric names, queried beside the new ones (D9). Removable with the
 # legacy half of the two reference dashboards' queries once Mimir retention has
 # aged the series out; no release is scheduled to do it. Nothing in the tree

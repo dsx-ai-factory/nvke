@@ -871,7 +871,7 @@ For one-shot nico-vms integration tests, sync just this tree and run on the remo
 | `scripts/run-dnsmasq.sh`           | Start dnsmasq for VM DHCP/DNS on the bridge (used by Tilt)        |
 | `scripts/get-kubeconfig.sh`        | Extract kubeconfig from a running NVKE cluster via the nvke-controller API + SSH   |
 | `scripts/inspect-vm-ips.sh`        | Compare DB IPs vs actual ARP IPs to detect IP drift               |
-| `scripts/create-prod-vm.sh`        | Create a production FDE VM with iPXE + LUKS + kubeadm             |
+| `scripts/create-prod-vm.sh`        | Create a production FDE VM with iPXE + LUKS + kubeadm (internal maintainers; uses the private production image) |
 | `scripts/nico-vms-console-log.sh` | View VM console output from disk                                  |
 | `scripts/setup-linux.sh`           | Full Linux environment setup (bridge, dnsmasq, iptables, swtpm)   |
 | `scripts/teardown-linux.sh`        | Tear down bridge + iptables + dnsmasq and wipe the nico-vms DB    |

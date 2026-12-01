@@ -406,6 +406,11 @@ This is a separate workflow from the normal daily Tilt loop. Use it when you
 want to exercise CAPNico against real Forge/NICo instead of the local
 container-backed nico-sim flow that Tilt sets up by default.
 
+The script uses a private internal node image and apt repository, so it works
+only for internal maintainers with access to them. For your own node image,
+[build it from source](../os-image/README.md#build-the-os-image) and
+[host it for your site](../docs/operate/build-node-images.md).
+
 The helper script lives at `./hack/create-forge-nico-cluster.sh`. It assumes:
 
 - CWE is reachable through a port-forward to the in-cluster service

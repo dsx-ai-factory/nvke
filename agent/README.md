@@ -222,50 +222,42 @@ Version comes from `git describe --tags --always --dirty --match 'v*'`, the
 repository's release tags (see [AGENTS.md](AGENTS.md)). Override with
 `VERSION=...` when needed.
 
-## Published artifacts
+## Get the agent
 
-### Binaries (GHCR)
+The supported way to obtain the agent is to build it from source:
+`make -C agent package` for the release tarballs, or `make -C agent deb-amd64`
+(`deb-arm64`) for the Debian package. Prebuilt agent binaries and packages in
+GHCR, NVCR and the apt intake are private internal artifacts today, not public
+downloads.
 
-Every commit on `main` and every `vX.Y.Z` release tag publishes the binaries to
-`ghcr.io/dsx-ai-factory/nvke/agent` as OCI artifacts, joined by a multi-arch index
-(`.github/workflows/agent-artifact.yml`). Pull one by platform:
-
-```bash
-oras pull ghcr.io/dsx-ai-factory/nvke/agent:v0.3.0 --platform linux/arm64   # release
-oras pull ghcr.io/dsx-ai-factory/nvke/agent:edge   --platform linux/amd64   # tip of main
-```
-
-These are binaries, **not** container images — `docker pull` will fetch one but
-there is nothing to run. Use `oras`.
-
-⚠️ **The path changed twice.** Releases `agent/v0.2.1-rc.1` to `agent/v0.2.1-rc.4`
-were published before the repository moved to `dsx-ai-factory` on 2026-09-12 and
-are at `ghcr.io/nvidia/nke/agent`. Releases up to and including `agent/v0.2.1-rc.0`
-are at the older `ghcr.io/nvidia/nvke-agent`. Both are frozen and still serve them.
-
-Tags are `edge`, `sha-<commit>`, and `vX.Y.Z`, each with `-amd64` / `-arm64`
-single-platform variants underneath. These are artifacts, not container images
-— the layer is the executable itself, so `docker pull` is not the way in.
-
-### Debian packages (apt intake)
-
-Every `vX.Y.Z` and `vX.Y.Z-beta.N` tag also builds native amd64 and arm64
-`.deb`s and uploads them to the apt-publisher S3 intake
-(`.github/workflows/agent-deb-publish.yml`, via
-`scripts/upload-s3-apt-intake.sh`); a beta does not enter the intake's
-`index.json`. Main merges and branch workflow runs do not ingest — only
-`refs/tags/v*`. A release's packages are also published to GHCR as an OCI
-artifact:
-
-```bash
-oras pull ghcr.io/dsx-ai-factory/nvke/agent-deb:v0.3.0 --platform linux/amd64
-```
-
-Apt remains the node install path; the OCI binary above is the same executable
-without the packaging/systemd unit. The reference OS image (`os-image/`) installs the
-`.deb` built from this checkout. The package spec and maintainer scripts live in
+The reference OS image (`os-image/`) installs the `.deb` built from this
+checkout. The package spec and maintainer scripts live in
 `os-image/packages/nvke-agent/packaging/`; `make -C agent deb-amd64` or
 `deb-arm64` builds it with the shared pinned nfpm.
+
+### Internal maintainer publication
+
+The publication pipeline's artifacts are private today. Its registries and
+apt intake are not a supported download path for external users. Maintainers
+can find the tag triggers, destinations and publication controls in the
+[artifact publication reference](../docs/artifact-publication.md).
+
+Every commit on `main` and every `vX.Y.Z` release tag publishes the binaries to
+GHCR as OCI artifacts, joined by a multi-arch index
+(`.github/workflows/agent-artifact.yml`). Tags are `edge`, `sha-<commit>`, and
+`vX.Y.Z`, each with `-amd64` / `-arm64` single-platform variants underneath. A
+release tag gets the `vX.Y.Z` tag unless `NVKE_GITHUB_PUBLISH` leaves out
+`agent`; the `sha-<commit>` tag is pushed either way.
+These are binaries, **not** container images: the layer is the executable
+itself, so `docker pull` is not the way in.
+
+Every `vX.Y.Z` and `vX.Y.Z-beta.N` tag also builds native amd64 and arm64
+`.deb`s, uploads them to the apt-publisher S3 intake
+(`.github/workflows/agent-deb-publish.yml`, via
+`scripts/upload-s3-apt-intake.sh`) and pushes them to NVCR. A `vX.Y.Z` tag also
+pushes them to GHCR unless `NVKE_GITHUB_PUBLISH` leaves out `agent`. A beta does
+not enter the intake's `index.json`. Main merges and branch workflow runs do
+not ingest — only `refs/tags/v*`.
 
 The intake destination comes from the GitHub `apt-intake` environment
 (`APT_INTAKE_S3_URI`, `APT_INTAKE_AWS_ROLE_ARN`, …) — nothing bucket-specific
