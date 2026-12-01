@@ -19,6 +19,45 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:debug-nonroot@sha256:d5563cc
 
 FROM ghcr.io/spiffe/k8s-spiffe-workload-jwt-exec-auth:1.0.1@sha256:ac41337c043e986596dcabc961d569daf9f16a261fe307e665e0562238c30fb3 AS spiffe-jwt-exec-auth
 
+# The node-image verifier's tools (internal/imageprovenance), in their own
+# stage so they build beside the controller and stay cached.
+FROM --platform=${BUILDPLATFORM} ${GOLANG_IMAGE} AS nvkr-tools
+ENV GOPROXY=https://proxy.golang.org|direct
+ARG TARGETOS
+ARG TARGETARCH
+
+# nvkr, built from a pinned version: NVKR publishes no binaries.
+ARG NVKR_VERSION=v0.1.1-0.20261123224825-2b27954b0682
+RUN mkdir -p /out/nvkr/licenses \
+ && cd /tmp \
+ && GOWORK=off CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
+    go install -trimpath -ldflags='-s -w -buildid=' "github.com/dsx-ai-factory/nvkr/cmd/nvkr@${NVKR_VERSION}" \
+ && bin="$(go env GOPATH)/bin" \
+ && if [ -x "${bin}/nvkr" ]; then cp "${bin}/nvkr" /out/nvkr/nvkr; \
+    else cp "${bin}/${TARGETOS:-linux}_${TARGETARCH}/nvkr" /out/nvkr/nvkr; fi \
+ && src="$(go env GOMODCACHE)/github.com/dsx-ai-factory/nvkr@${NVKR_VERSION}" \
+ && cp "${src}/LICENSE" "${src}/NOTICE" "${src}/THIRD_PARTY_NOTICES.md" /out/nvkr/licenses/
+
+# cosign: sigstore's release binary, checked by sha256. Newer than the v3.1.3
+# NVKR pins, whose release binaries are built with a Go and golang.org/x/net
+# that have critical advisories; nvkr checks the digest it is given, not the
+# version. The chart's imageVerification.nvkr.cosignDigests must match
+# (TestChartNVKRDefaultsMatchTheImage).
+ARG COSIGN_VERSION=v3.1.6
+ARG COSIGN_SHA256_AMD64=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+ARG COSIGN_SHA256_ARM64=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
+RUN case "${TARGETARCH}" in \
+      amd64) sum="${COSIGN_SHA256_AMD64}" ;; \
+      arm64) sum="${COSIGN_SHA256_ARM64}" ;; \
+      *) echo "no pinned cosign for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /out/nvkr/cosign \
+      "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-${TARGETARCH}" \
+ && echo "${sum}  /out/nvkr/cosign" | sha256sum -c - \
+ && curl -fsSL -o /out/nvkr/licenses/cosign-LICENSE \
+      "https://raw.githubusercontent.com/sigstore/cosign/${COSIGN_VERSION}/LICENSE" \
+ && chmod 0555 /out/nvkr/nvkr /out/nvkr/cosign
+
 # Set up golang build container. It runs on the build platform and
 # cross-compiles for the target, so an image for the other architecture is
 # not built under emulation.
@@ -54,6 +93,9 @@ FROM ${RUNTIME_IMAGE}
 WORKDIR /
 COPY --from=builder /workspace/controller/bin/controller /usr/local/bin/controller
 COPY --from=spiffe-jwt-exec-auth /ko-app/cmd /opt/spiffe/bin/k8s-spiffe-workload-jwt-exec-auth
+# The node-image verifier's tools, run only when the chart enables it.
+COPY --from=nvkr-tools /out/nvkr/nvkr /out/nvkr/cosign /opt/nvkr/bin/
+COPY --from=nvkr-tools /out/nvkr/licenses/ /licenses/nvkr/
 
 # OS/config profiles are operator-supplied at runtime (profilesDir), not baked
 # into the image.

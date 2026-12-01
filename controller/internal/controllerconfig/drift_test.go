@@ -134,6 +134,12 @@ var configMapOnly = []string{
 	// Node-image verification started in nvke-controller-config.
 	"imageVerification.enabled",
 	"imageVerification.permissive",
+	"imageVerification.imagers",
+	"imageVerification.nvkr.identity",
+	"imageVerification.nvkr.issuer",
+	"imageVerification.nvkr.minimumDiskEvidence",
+	"imageVerification.nvkr.workspace",
+	"imageVerification.nvkr.dockerConfig",
 }
 
 // chartDeployment is the template whose env block decides what the chart sets.

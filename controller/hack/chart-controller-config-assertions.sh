@@ -43,7 +43,6 @@ render kube-vip-empty \
 render kube-vip-null --set kubeVip.localASN=null --set kubeVip.staticPeerASN=null
 render kube-vip-null-section --set kubeVip=null
 render dev-without-vip --set allowControlPlaneWithoutVIP=true
-render image-verification-permissive --set imageVerification.enabled=true --set imageVerification.permissive=true
 render readiness-custom \
   --set nodeAgent.readiness.workers=4 \
   --set-string nodeAgent.readiness.timeout=10s \
@@ -250,6 +249,31 @@ render api-authz -f "${values}/api-auth-inline.yaml" -f "${values}/api-authz.yam
 render api-authz-permissive -f "${values}/api-auth-inline.yaml" -f "${values}/api-authz.yaml" \
   --set apiAuth.permissive=true \
   --set apiAuthz.permissive=true
+
+# The image verifier, from a values file: --set would eat the identity's backslashes.
+cat > "${values}/image-verification-nvkr.yaml" <<'YAML'
+imageVerification:
+  enabled: true
+  imagers:
+    amd64: ["https://boot.example.test/qcow-imager-amd64.efi"]
+  nvkr:
+    identity: '^https://github\.com/example/nvkr/\.github/workflows/nvkr-run-nvke\.yml@refs/heads/main$'
+    registryCredentialsSecret: nvkr-registry
+YAML
+render image-verification-nvkr -f "${values}/image-verification-nvkr.yaml"
+render image-verification-nvkr-anonymous -f "${values}/image-verification-nvkr.yaml" \
+  --set imageVerification.permissive=true \
+  --set-string imageVerification.nvkr.registryCredentialsSecret=
+refuse "read only when imageVerification.enabled is true" \
+  --set-string imageVerification.nvkr.identity=x
+refuse "read only when imageVerification.enabled is true" \
+  --set 'imageVerification.imagers.amd64={https://boot.example.test/imager.efi}'
+refuse "imageVerification.nvkr.identity is required" \
+  --set imageVerification.enabled=true \
+  --set 'imageVerification.imagers.amd64={https://boot.example.test/imager.efi}'
+refuse "imageVerification.imagers is required" \
+  --set imageVerification.enabled=true --set-string 'imageVerification.nvkr.identity=^x$'
+printf '  the image verifier renders with its workspace and credentials, and incomplete settings are refused\n'
 
 # Empty strings fall back to Go defaults, which the template must render.
 render empty-strings \

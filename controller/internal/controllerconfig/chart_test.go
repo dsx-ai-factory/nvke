@@ -127,6 +127,21 @@ func TestRenderedChart(t *testing.T) {
 					Workers: 4, Timeout: 10 * time.Second, Interval: 90 * time.Second,
 				}, cfg.AgentReadiness)
 			}
+			checkVerifierMounted(t, deployment, cfg.ImageVerificationEnabled, cfg.ImageVerificationNVKR)
+			if filepath.Base(render) == "image-verification-nvkr.yaml" {
+				// The identity regexp's backslashes must survive rendering.
+				require.Equal(t, `^https://github\.com/example/nvkr/\.github/workflows/nvkr-run-nvke\.yml@refs/heads/main$`,
+					cfg.ImageVerificationNVKR.Identity)
+				require.Equal(t, map[string][]string{"amd64": {"https://boot.example.test/qcow-imager-amd64.efi"}}, cfg.ImageVerificationImagers)
+				require.True(t, cfg.ImageVerificationEnabled)
+				require.NotEmpty(t, cfg.ImageVerificationNVKR.Workspace)
+				require.NotEmpty(t, cfg.ImageVerificationNVKR.DockerConfig)
+			}
+			if filepath.Base(render) == "image-verification-nvkr-anonymous.yaml" {
+				require.True(t, cfg.ImageVerificationEnabled)
+				require.True(t, cfg.ImageVerificationPermissive)
+				require.Empty(t, cfg.ImageVerificationNVKR.DockerConfig, "no Secret, so nvkr reads the registry anonymously")
+			}
 
 			switch filepath.Base(render) {
 			case "kube-vip-custom.yaml":
@@ -139,10 +154,6 @@ func TestRenderedChart(t *testing.T) {
 
 			if filepath.Base(render) == "dev-without-vip.yaml" {
 				require.True(t, cfg.AllowControlPlaneWithoutVIP)
-			}
-			if filepath.Base(render) == "image-verification-permissive.yaml" {
-				require.True(t, cfg.ImageVerificationEnabled)
-				require.True(t, cfg.ImageVerificationPermissive)
 			}
 			if filepath.Base(render) == "defaults.yaml" {
 				require.False(t, cfg.AllowControlPlaneWithoutVIP)
@@ -227,6 +238,44 @@ func checkBundleMounted(t *testing.T, deployment *appsv1.Deployment, authz contr
 		}
 	}
 	t.Fatalf("nothing is mounted at authorizer.localBundle.dir %q", authz.Authorizer.LocalBundle.Dir)
+}
+
+// checkVerifierMounted requires a configured verifier's writable workspace and
+// read-only registry credentials to be mounted where the configuration says.
+func checkVerifierMounted(t *testing.T, deployment *appsv1.Deployment, enabled bool, nvkr config.ImageVerificationNVKRConfig) {
+	t.Helper()
+
+	pod := deployment.Spec.Template.Spec
+	volumeAt := func(path string) (corev1.VolumeMount, corev1.Volume) {
+		for _, m := range pod.Containers[0].VolumeMounts {
+			if m.MountPath != path {
+				continue
+			}
+			for _, v := range pod.Volumes {
+				if v.Name == m.Name {
+					return m, v
+				}
+			}
+		}
+		t.Fatalf("nothing is mounted at %q", path)
+		return corev1.VolumeMount{}, corev1.Volume{}
+	}
+	if !enabled {
+		for _, v := range pod.Volumes {
+			require.NotContains(t, v.Name, "nvkr", "a volume for the image verifier, which is not configured")
+		}
+		return
+	}
+	mount, volume := volumeAt(nvkr.Workspace)
+	require.False(t, mount.ReadOnly, "the nvkr workspace is mounted read-only")
+	require.NotNil(t, volume.EmptyDir, "the nvkr workspace is not an emptyDir")
+	if nvkr.DockerConfig == "" {
+		return
+	}
+	mount, volume = volumeAt(nvkr.DockerConfig)
+	require.True(t, mount.ReadOnly, "registry credentials are mounted writable")
+	require.NotNil(t, volume.Secret, "registry credentials are not a Secret")
+	require.Equal(t, []corev1.KeyToPath{{Key: ".dockerconfigjson", Path: "config.json"}}, volume.Secret.Items)
 }
 
 // checkMounted requires the Deployment to mount nvke-controller-config, read-only

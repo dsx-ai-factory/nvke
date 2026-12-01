@@ -46,6 +46,24 @@ const (
 // SpireAttestationMethod selects the SPIRE node attestation method pinned at node creation.
 type SpireAttestationMethod string
 
+// ImageVerificationNVKRConfig configures the NVKR release verifier
+// (internal/imageprovenance). nvkr and cosign come from the controller image.
+type ImageVerificationNVKRConfig struct {
+	// Identity is the signer identity, a regexp matched against the whole
+	// identity.
+	Identity string `controllerconfig:"imageVerification.nvkr.identity"`
+	// Issuer is the identity's OIDC issuer. Empty means GitHub Actions.
+	Issuer string `controllerconfig:"imageVerification.nvkr.issuer"`
+
+	MinimumDiskEvidence string `controllerconfig:"imageVerification.nvkr.minimumDiskEvidence"`
+
+	// Workspace is a writable directory for nvkr's runs and temporary files.
+	Workspace string `controllerconfig:"imageVerification.nvkr.workspace"`
+	// DockerConfig holds the registry credentials' config.json. Empty reads
+	// anonymously.
+	DockerConfig string `controllerconfig:"imageVerification.nvkr.dockerConfig"`
+}
+
 // DSXImdsConfig configures the external dsx_imds SPIRE node attestor.
 type DSXImdsConfig struct {
 	// Endpoint is the metadata endpoint used by the external node attestor.
@@ -445,6 +463,13 @@ type Config struct {
 	// machine anyway. nvke-controller-config refuses it while
 	// imageVerification.enabled is false.
 	ImageVerificationPermissive bool `controllerconfig:"imageVerification.permissive"`
+
+	// ImageVerificationImagers lists, per architecture, the imager URLs a
+	// verified iPXE script may chain.
+	ImageVerificationImagers map[string][]string `controllerconfig:"imageVerification.imagers"`
+
+	// ImageVerificationNVKR configures the NVKR release verifier.
+	ImageVerificationNVKR ImageVerificationNVKRConfig
 }
 
 // KubeVipConfig configures kube-vip on workload control-plane nodes.

@@ -63,6 +63,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db/migrations"
 	"github.com/dsx-ai-factory/nvke/controller/internal/dbmetrics"
+	"github.com/dsx-ai-factory/nvke/controller/internal/imageprovenance"
 	"github.com/dsx-ai-factory/nvke/controller/internal/kube"
 	"github.com/dsx-ai-factory/nvke/controller/internal/machinerelease"
 	"github.com/dsx-ai-factory/nvke/controller/internal/metrics"
@@ -113,9 +114,18 @@ func main() {
 		}
 	}
 
-	// The NICo machine pre-flight's verifier. None is wired yet, so enabling
-	// verification is refused here, before migrations run.
+	// The NICo machine pre-flight's verifier: the NVKR release verifier, built
+	// when image verification is on. A bad configuration stops startup here,
+	// before migrations run.
 	var imageVerifier shared.ImageVerifier
+	if cfg.ImageVerificationEnabled {
+		verifier, err := imageprovenance.FromConfig(cfg.ImageVerificationImagers, cfg.ImageVerificationNVKR)
+		if err != nil {
+			logger.Error("Invalid node-image verification configuration", "error", err)
+			os.Exit(1)
+		}
+		imageVerifier = verifier
+	}
 	if err := nico.RequireImageVerifier(cfg.ImageVerificationEnabled, imageVerifier); err != nil {
 		logger.Error("Invalid node-image verification configuration", "error", err)
 		os.Exit(1)

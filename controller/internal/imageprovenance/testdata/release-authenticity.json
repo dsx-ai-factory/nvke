@@ -1,0 +1,63 @@
+{
+  "artifacts": [
+    {
+      "arch": "amd64",
+      "buildDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "components": ["nvke-node-image-amd64"],
+      "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "disk": {
+        "component": "nvke-node-image-amd64",
+        "encryption": "none",
+        "evidenceMode": "build-provenance-v1",
+        "format": "qcow2",
+        "outcome": "succeeded",
+        "payloadDigest": "sha256:abababababababababababababababababababababababababababababababab",
+        "planDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+        "producer": "build-nvke-node-image-amd64",
+        "size": 7057244160
+      },
+      "kind": "disk-image",
+      "name": "nvke-node-image-amd64",
+      "os": "linux",
+      "reference": "ghcr.io/example/nvkr/nvke-node-image-amd64@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "arch": "arm64",
+      "buildDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "components": ["nvke-node-fde-arm64"],
+      "digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "disk": {
+        "component": "nvke-node-fde-arm64",
+        "encryption": "luks2",
+        "evidenceMode": "build-provenance-v1",
+        "format": "qcow2",
+        "outcome": "succeeded",
+        "payloadDigest": "sha256:efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+        "planDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+        "producer": "build-nvke-node-fde-arm64",
+        "size": 7057244160
+      },
+      "kind": "disk-image",
+      "name": "nvke-node-fde-arm64",
+      "os": "linux",
+      "reference": "ghcr.io/example/nvkr/nvke-node-fde-arm64@sha256:5555555555555555555555555555555555555555555555555555555555555555"
+    },
+    {
+      "arch": "amd64",
+      "buildDigest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+      "components": ["capi-controller-image"],
+      "digest": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+      "kind": "oci",
+      "name": "capi-controller-image",
+      "os": "linux",
+      "reference": "ghcr.io/example/nvkr/capi-controller-image@sha256:8888888888888888888888888888888888888888888888888888888888888888"
+    }
+  ],
+  "contentSubject": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+  "lane": "pipeline-attested",
+  "payloadIntegrityVerified": false,
+  "policyDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "schemaVersion": "nvkr.dev/release-authenticity/v1",
+  "scope": "authenticity",
+  "subject": "ghcr.io/example/nvkr/releases@sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+}

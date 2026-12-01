@@ -27,6 +27,7 @@ the site-bootstrap and tenant-cluster pages below, which it will replace.
 | [operate/provider-launchlayer.md](operate/provider-launchlayer.md) | Confirming the management plane can request machines from LaunchLayer, its credentials, and the LaunchLayer IDs a cluster request needs |
 | [operate/api-authentication.md](operate/api-authentication.md) | Turning on OIDC authentication for the NVKE API |
 | [operate/api-authorization.md](operate/api-authorization.md) | Giving NVKE API callers the `admin` or `viewer` role, and enforcing it |
+| [operate/verify-node-images.md](operate/verify-node-images.md) | Making NVKE refuse to provision a node image that is not a disk a signed NVKR Release published, and authoring `MachineImage` objects that pass |
 | [workload-clusters/ovn-kubernetes.md](workload-clusters/ovn-kubernetes.md) | Building, self-hosting and deploying OVN-Kubernetes artifacts |
 | [workload-clusters/create.md](workload-clusters/create.md) | Creating a workload cluster |
 | [workload-clusters/access.md](workload-clusters/access.md) | Getting a workload cluster's admin kubeconfig, giving the customer access, and connecting with `kubectl` |

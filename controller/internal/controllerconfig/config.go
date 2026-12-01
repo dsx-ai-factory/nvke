@@ -81,6 +81,28 @@ type ImageVerificationConfig struct {
 
 	// Permissive logs and counts a failed check and creates the machine anyway.
 	Permissive bool `json:"permissive"`
+
+	Imagers map[string][]string         `json:"imagers"`
+	NVKR    ImageVerificationNVKRConfig `json:"nvkr"`
+}
+
+// ImageVerificationNVKRConfig mirrors config.ImageVerificationNVKRConfig.
+type ImageVerificationNVKRConfig struct {
+	Identity            string `json:"identity"`
+	Issuer              string `json:"issuer"`
+	MinimumDiskEvidence string `json:"minimumDiskEvidence"`
+	Workspace           string `json:"workspace"`
+	DockerConfig        string `json:"dockerConfig"`
+}
+
+// validateVerifier refuses verifier settings while verification is off,
+// where nothing reads them.
+func (v ImageVerificationConfig) validateVerifier() error {
+	n := v.NVKR
+	if !v.Enabled && (len(v.Imagers) > 0 || n.Identity != "" || n.Issuer != "" || n.MinimumDiskEvidence != "" || n.Workspace != "" || n.DockerConfig != "") {
+		return errors.New("imageVerification.imagers and imageVerification.nvkr are read only when imageVerification.enabled is true")
+	}
+	return nil
 }
 
 // KubeVipConfig configures kube-vip BGP ASNs.
@@ -491,6 +513,9 @@ func (c *Config) Validate() error {
 
 	if c.ImageVerification.Permissive && !c.ImageVerification.Enabled {
 		return errors.New("imageVerification.permissive is true but imageVerification.enabled is false; permissive applies only while verification is on, so set enabled to true or permissive to false")
+	}
+	if err := c.ImageVerification.validateVerifier(); err != nil {
+		return err
 	}
 
 	if c.Spire.JoinTokenTTL.Duration <= 0 {

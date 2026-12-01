@@ -17,6 +17,19 @@
 {{- fail (printf "oidc.providers has %d entries; at most 5 are allowed" (len $oidcProviders)) }}
 {{- end }}
 {{- include "controller.validateCredentialMonitoring" . }}
+{{- $imageVerification := .Values.imageVerification | default dict }}
+{{- $nvkr := $imageVerification.nvkr | default dict }}
+{{- /* What the controller would refuse at startup, refused at render. */}}
+{{- if $imageVerification.enabled }}
+{{- if not $nvkr.identity }}
+{{- fail "imageVerification.nvkr.identity is required when imageVerification.enabled is true" }}
+{{- end }}
+{{- if empty $imageVerification.imagers }}
+{{- fail "imageVerification.imagers is required when imageVerification.enabled is true" }}
+{{- end }}
+{{- else if or (not (empty $imageVerification.imagers)) $nvkr.identity $nvkr.issuer $nvkr.minimumDiskEvidence $nvkr.registryCredentialsSecret }}
+{{- fail "imageVerification.imagers and imageVerification.nvkr settings are read only when imageVerification.enabled is true" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -178,5 +191,12 @@ data:
         localBundle:
           dir: {{ if $authz.enabled }}{{ include "controller.apiAuthz.mountPath" . | quote }}{{ else }}""{{ end }}
     imageVerification:
-      enabled: {{ .Values.imageVerification.enabled }}
-      permissive: {{ .Values.imageVerification.permissive }}
+      enabled: {{ $imageVerification.enabled }}
+      permissive: {{ $imageVerification.permissive }}
+      imagers: {{ $imageVerification.imagers | default dict | toJson }}
+      nvkr:
+        identity: {{ $nvkr.identity | default "" | quote }}
+        issuer: {{ $nvkr.issuer | default "" | quote }}
+        minimumDiskEvidence: {{ $nvkr.minimumDiskEvidence | default "" | quote }}
+        workspace: {{ if $imageVerification.enabled }}{{ include "controller.nvkr.workspace" . | quote }}{{ else }}""{{ end }}
+        dockerConfig: {{ if and $imageVerification.enabled $nvkr.registryCredentialsSecret }}{{ include "controller.nvkr.dockerConfig" . | quote }}{{ else }}""{{ end }}
