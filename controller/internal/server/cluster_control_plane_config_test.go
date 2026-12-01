@@ -171,6 +171,17 @@ func TestValidateCreateClusterRequestFields_ControlPlaneConfig(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("accepts multiple control-plane nodes with an external controlPlaneEndpoint", func(t *testing.T) {
+		svc := clusterService{}
+		req := validForgeCreateClusterRequest()
+		req.ControlPlaneEndpoint = externalEndpoint("lb.example.com", 6443)
+		req.ControlPlaneConfig = validForgeControlPlaneConfig()
+		require.Greater(t, req.ControlPlaneConfig.DesiredCount, 1)
+
+		err := svc.ValidateCreateClusterRequestFields(req)
+		require.NoError(t, err)
+	})
+
 	t.Run("rejects a nil instance type ID in instanceTypePreference", func(t *testing.T) {
 		svc := clusterService{}
 		req := validForgeCreateClusterRequest()
@@ -361,6 +372,20 @@ func TestApplyClusterLevelControlPlaneSpecUpdate_DesiredCount(t *testing.T) {
 		require.Equal(t, 5, cluster.ControlPlaneConfig.DesiredCount)
 	})
 
+	t.Run("allows scale-up with an external controlPlaneEndpoint", func(t *testing.T) {
+		cluster := newCAPICluster(3, "")
+		cluster.ControlPlaneEndpointType = db.ControlPlaneEndpointTypeExternal
+		cluster.ControlPlaneEndpointHost = "172.31.0.20"
+		cluster.ControlPlaneEndpointPort = 6443
+		spec := db.ConfigSpecFromFull(cluster.ControlPlaneConfig)
+		desired := 5
+		err := svc.applyClusterLevelControlPlaneSpecUpdate(ctx, cluster, &api.UpdateClusterControlPlaneConfig{
+			DesiredCount: &desired,
+		}, &spec)
+		require.NoError(t, err)
+		require.Equal(t, 5, cluster.ControlPlaneConfig.DesiredCount)
+	})
+
 	t.Run("rejects desiredCount below 1", func(t *testing.T) {
 		cluster := newCAPICluster(3, "")
 		spec := db.ConfigSpecFromFull(cluster.ControlPlaneConfig)
@@ -436,10 +461,12 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 		controlPlaneVIP string
 		wantBadRequest  bool
 		allowWithoutVIP bool
+		endpointType    db.ControlPlaneEndpointType
 	}{
 		{name: "without VIP", wantBadRequest: true},
 		{name: "with VIP", controlPlaneVIP: "172.31.0.10"},
 		{name: "dev override without VIP", allowWithoutVIP: true},
+		{name: "with an external controlPlaneEndpoint", endpointType: db.ControlPlaneEndpointTypeExternal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			oldConfigID := uuid.New()
@@ -462,6 +489,7 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 					DesiredCount:           1,
 					ControlPlaneConfigSpec: currentSpec,
 				},
+				ControlPlaneEndpointType: tc.endpointType,
 			}
 			newProfile := "cfg-v2"
 			tx := &testutil.MockTx{}

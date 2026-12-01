@@ -5,6 +5,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -591,6 +592,167 @@ func TestClusterService_CreateClusterRejectsControlPlaneVIPOverlap(t *testing.T)
 	assert.Contains(t, badRequest.Message, "controlPlaneVIP")
 	assert.Contains(t, badRequest.Message, "network.podCIDR")
 	mockDB.AssertNotCalled(t, "RunInTx", mock.Anything, mock.Anything)
+}
+
+// A request for three control-plane nodes with controlPlaneEndpoint and no VIP
+// must fail before the transaction when the value is wrong. When the value is
+// right, the row gets the type, the host and the resolved port, and the
+// response returns them.
+func TestClusterService_CreateClusterControlPlaneEndpoint(t *testing.T) {
+	siteID := uuid.MustParse("550e8400-e29b-41d4-a716-446655440001")
+	clusterID := uuid.MustParse("550e8400-e29b-41d4-a716-446655440000")
+	otherPort := 8443
+
+	tests := []struct {
+		name     string
+		endpoint *api.ControlPlaneEndpointCreateConfig
+		// wantHost and wantPort are what the row and the response must hold.
+		wantHost string
+		wantPort int
+		// wantMessage lists the parts of the 400 message. Empty means 201.
+		wantMessage []string
+	}{
+		{
+			name: "an IPv4 host outside the cluster CIDRs gets the default port",
+			endpoint: &api.ControlPlaneEndpointCreateConfig{
+				Type:     api.ControlPlaneEndpointTypeExternal,
+				External: &api.ExternalControlPlaneEndpoint{Host: "172.31.1.20"},
+			},
+			wantHost: "172.31.1.20",
+			wantPort: 6443,
+		},
+		{
+			name: "a DNS name with another port",
+			endpoint: &api.ControlPlaneEndpointCreateConfig{
+				Type:     api.ControlPlaneEndpointTypeExternal,
+				External: &api.ExternalControlPlaneEndpoint{Host: "api.tenant-a.example.internal", Port: &otherPort},
+			},
+			wantHost: "api.tenant-a.example.internal",
+			wantPort: 8443,
+		},
+		{
+			name: "an IPv4 host inside the service CIDR",
+			endpoint: &api.ControlPlaneEndpointCreateConfig{
+				Type:     api.ControlPlaneEndpointTypeExternal,
+				External: &api.ExternalControlPlaneEndpoint{Host: "10.96.0.10"},
+			},
+			wantMessage: []string{"controlPlaneEndpoint.external.host", "network.serviceCIDR"},
+		},
+		{
+			name:        "the type External without the external block",
+			endpoint:    &api.ControlPlaneEndpointCreateConfig{Type: api.ControlPlaneEndpointTypeExternal},
+			wantMessage: []string{"controlPlaneEndpoint.external is required"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockDB := &mockDB{MockTx: &mockTx{}}
+			var stored db.Cluster
+			if len(tt.wantMessage) == 0 {
+				mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+				mockDB.MockTx.On("CreateCluster", mock.Anything, mock.MatchedBy(func(c *db.Cluster) bool {
+					stored = *c
+					return c.ControlPlaneVIP == "" && c.ControlPlaneConfig.DesiredCount == 3
+				})).Return(forgeDBCluster(db.Cluster{
+					ID:                       clusterID,
+					Name:                     "test-cluster",
+					PodCIDR:                  "192.168.0.0/16",
+					ServiceCIDR:              "10.96.0.0/12",
+					Nico:                     &db.NicoClusterProvider{OrgID: testOrgID, SiteID: siteID},
+					ControlPlaneEndpointType: db.ControlPlaneEndpointTypeExternal,
+					ControlPlaneEndpointHost: tt.wantHost,
+					ControlPlaneEndpointPort: tt.wantPort,
+				}), nil)
+				mockDB.MockTx.On("CreateWorkflowOutboxEntry", mock.Anything, "ProvisionCluster", mock.Anything, mock.Anything).
+					Return(db.WorkflowOutbox{}, nil)
+				expectControlPlaneConfigCreate(mockDB.MockTx, clusterID)
+			}
+
+			service := newTestClusterService(discardLogger(), mockDB)
+			resp, err := service.CreateCluster(context.Background(), api.CreateClusterRequestObject{
+				Body: &api.CreateClusterRequest{
+					Name:                          "test-cluster",
+					Nico:                          nicoClusterProvider(siteID, uuid.New()),
+					CniPlugin:                     "ovn-kubernetes",
+					ControlPlaneKubernetesVersion: "1.29.0",
+					ControlPlaneConfig:            nicoCreateControlPlaneConfig(3, false),
+					ControlPlaneEndpoint:          tt.endpoint,
+				},
+			})
+			require.NoError(t, err)
+
+			if len(tt.wantMessage) > 0 {
+				badRequest, ok := resp.(api.CreateCluster400JSONResponse)
+				require.True(t, ok, "expected CreateCluster400JSONResponse, got %T", resp)
+				for _, part := range tt.wantMessage {
+					assert.Contains(t, badRequest.Message, part)
+				}
+				mockDB.AssertNotCalled(t, "RunInTx", mock.Anything, mock.Anything)
+				return
+			}
+
+			created, ok := resp.(api.CreateCluster201JSONResponse)
+			require.True(t, ok, "expected CreateCluster201JSONResponse, got %T", resp)
+			assert.Equal(t, db.ControlPlaneEndpointTypeExternal, stored.ControlPlaneEndpointType)
+			assert.Equal(t, tt.wantHost, stored.ControlPlaneEndpointHost)
+			assert.Equal(t, tt.wantPort, stored.ControlPlaneEndpointPort)
+			assert.Equal(t, &api.ControlPlaneEndpoint{
+				Type: api.ControlPlaneEndpointTypeExternal,
+				Host: tt.wantHost,
+				Port: tt.wantPort,
+			}, created.ControlPlaneEndpoint)
+			assert.Nil(t, created.ControlPlaneVIP)
+			mockDB.MockTx.AssertExpectations(t)
+		})
+	}
+}
+
+// The cluster response reports the type and the resolved host and port of the
+// endpoint, and leaves the field out for a cluster created without one.
+func TestAPIClusterFromDB_ControlPlaneEndpoint(t *testing.T) {
+	tests := []struct {
+		name    string
+		cluster db.Cluster
+		// wantJSON is the controlPlaneEndpoint member of the response. Empty
+		// means that the response has no such member.
+		wantJSON string
+	}{
+		{
+			name: "an external endpoint",
+			cluster: db.Cluster{
+				ControlPlaneEndpointType: db.ControlPlaneEndpointTypeExternal,
+				ControlPlaneEndpointHost: "api.tenant-a.example.internal",
+				ControlPlaneEndpointPort: 6443,
+			},
+			wantJSON: `{"host":"api.tenant-a.example.internal","port":6443,"type":"External"}`,
+		},
+		{
+			name:    "a cluster with a VIP",
+			cluster: db.Cluster{ControlPlaneVIP: "172.31.0.10"},
+		},
+		{
+			name:    "a cluster with neither",
+			cluster: db.Cluster{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body, err := json.Marshal(server.APIClusterFromDB(&tt.cluster))
+			require.NoError(t, err)
+			var members map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(body, &members))
+
+			got, ok := members["controlPlaneEndpoint"]
+			if tt.wantJSON == "" {
+				assert.False(t, ok, "controlPlaneEndpoint is %s", got)
+				return
+			}
+			require.True(t, ok)
+			assert.JSONEq(t, tt.wantJSON, string(got))
+		})
+	}
 }
 
 func TestClusterService_CreateClusterRejectsCustomNetworkForCalico(t *testing.T) {

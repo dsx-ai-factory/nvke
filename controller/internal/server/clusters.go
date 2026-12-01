@@ -352,11 +352,8 @@ func (s *clusterService) preflightCheckCreateClusterRequest(
 	if err := validatePodCIDRCapacity(network.podCIDRPrefixes, desiredNodes, cpSurge); err != nil {
 		return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
 	}
-	controlPlaneVIP := strings.TrimSpace(req.ControlPlaneVIP)
-	if controlPlaneVIP != "" {
-		if err := network.validateControlPlaneVIP(controlPlaneVIP); err != nil {
-			return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
-		}
+	if err := network.validateAPIServerEndpointFields(strings.TrimSpace(req.ControlPlaneVIP), req.ControlPlaneEndpoint); err != nil {
+		return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
 	}
 
 	// When the control plane is configured at the cluster level for a Forge
@@ -480,7 +477,11 @@ func (s *clusterService) ValidateCreateClusterRequestFields(req *api.CreateClust
 	}); err != nil {
 		return fmt.Errorf("controlPlaneConfig: %w", err)
 	}
-	if err := s.validateControlPlaneCapacityChange(req.ControlPlaneVIP, 0, req.ControlPlaneConfig.DesiredCount); err != nil {
+	// The cluster row does not exist yet, so ask the endpoint question of the
+	// endpoint fields the request would store.
+	requested := db.Cluster{ControlPlaneVIP: req.ControlPlaneVIP}
+	setControlPlaneEndpointFromAPI(&requested, req.ControlPlaneEndpoint)
+	if err := s.validateControlPlaneCapacityChange(&requested, 0, req.ControlPlaneConfig.DesiredCount); err != nil {
 		return err
 	}
 
@@ -751,7 +752,7 @@ func (s *clusterService) UpdateCluster(ctx context.Context, req api.UpdateCluste
 			if err := ValidateKubernetesVersionSkewWithControlPlane(dbCluster.KubernetesVersion, *req.Body.ControlPlaneKubernetesVersion); err != nil {
 				return err
 			}
-			if err := s.validateControlPlaneUpgrade(dbCluster.ControlPlaneVIP); err != nil {
+			if err := s.validateControlPlaneUpgrade(&dbCluster); err != nil {
 				return err
 			}
 
@@ -1046,7 +1047,7 @@ func (s *clusterService) applyClusterControlPlaneConfigUpdate(ctx context.Contex
 		}
 	}
 	if err := s.validateControlPlaneRollout(
-		cluster.ControlPlaneVIP,
+		cluster,
 		db.IsControlPlaneRolloutRequired(cluster.ControlPlaneConfig.ControlPlaneConfigSpec, controlPlaneConfigSpec),
 	); err != nil {
 		return err
@@ -1192,7 +1193,7 @@ func (s *clusterService) applyClusterLevelControlPlaneSpecUpdate(
 			return newBadRequestErrorf("controlPlaneConfig.desiredCount must be at least 1")
 		}
 		if err := s.validateControlPlaneCapacityChange(
-			cluster.ControlPlaneVIP,
+			cluster,
 			cluster.ControlPlaneConfig.DesiredCount,
 			*req.DesiredCount,
 		); err != nil {
@@ -1587,6 +1588,38 @@ func APIClusterFromDB(dbCluster *db.Cluster) api.Cluster {
 
 		Conditions:       conditions,
 		NodeAgentUpgrade: apiNodeAgentUpgradeFromDB(dbCluster.NodeAgentUpgrade),
+
+		ControlPlaneEndpoint: apiControlPlaneEndpointFromDB(dbCluster),
+	}
+}
+
+// apiControlPlaneEndpointFromDB returns the controlPlaneEndpoint of a cluster
+// response: the type and the resolved host and port. It is nil for a cluster
+// created without the field.
+func apiControlPlaneEndpointFromDB(dbCluster *db.Cluster) *api.ControlPlaneEndpoint {
+	if dbCluster.ControlPlaneEndpointType == "" {
+		return nil
+	}
+	return &api.ControlPlaneEndpoint{
+		Type: api.ControlPlaneEndpointType(dbCluster.ControlPlaneEndpointType),
+		Host: dbCluster.ControlPlaneEndpointHost,
+		Port: dbCluster.ControlPlaneEndpointPort,
+	}
+}
+
+// setControlPlaneEndpointFromAPI copies the controlPlaneEndpoint of a create
+// request into the cluster row: the type, the host and the resolved port, which
+// is the default port when the request names none. It does not check the
+// values, see resolvedClusterNetwork.validateControlPlaneEndpoint. A request
+// without the field, or with a type that has no row form, leaves the row as it is.
+func setControlPlaneEndpointFromAPI(cluster *db.Cluster, endpoint *api.ControlPlaneEndpointCreateConfig) {
+	if endpoint == nil || endpoint.Type != api.ControlPlaneEndpointTypeExternal {
+		return
+	}
+	cluster.ControlPlaneEndpointType = db.ControlPlaneEndpointTypeExternal
+	if endpoint.External != nil {
+		cluster.ControlPlaneEndpointHost = endpoint.External.Host
+		cluster.ControlPlaneEndpointPort = externalControlPlaneEndpointPort(endpoint.External)
 	}
 }
 
@@ -1680,6 +1713,7 @@ func DBClusterFromAPI(req *api.CreateClusterRequest) (db.Cluster, error) {
 			ControlPlaneUpgrading: db.NewCondition(false, "No upgrade in progress"),
 		},
 	}
+	setControlPlaneEndpointFromAPI(&cluster, req.ControlPlaneEndpoint)
 
 	switch {
 	case req.Nico != nil:
