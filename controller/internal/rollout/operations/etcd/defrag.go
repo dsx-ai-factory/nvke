@@ -31,11 +31,23 @@ const (
 	// etcd and waits for the member to come back, which takes seconds rather
 	// than milliseconds, so polling faster only adds RPCs.
 	defaultDefragPollInterval = 5 * time.Second
-	// defaultDefragTimeout bounds one node. The agent parks kube-apiserver,
-	// transfers leadership, restarts etcd and waits for the member to rejoin;
-	// past this the node is not coming back on its own and the rollout should
-	// stop rather than keep a control-plane node out of service.
-	defaultDefragTimeout = 10 * time.Minute
+	// defaultDefragTimeout bounds one node. It has to dominate the agent's own
+	// budget for the same sequence, which is close to twenty minutes of serial
+	// waits: the static-pod parks and the etcd container restart, then ten
+	// minutes for the member to report healthy again, then restoring
+	// kube-apiserver, waiting on its /readyz and bringing kube-vip back.
+	//
+	// Expiring sooner buys nothing. The agent owns the node and decides for
+	// itself when to give up and put it back; this deadline only decides when
+	// the controller stops waiting for that verdict, so cutting it short turns
+	// a slow success into a cascade without returning the node any earlier.
+	//
+	// By the same argument whatever drives this operation has to give its
+	// ApplyToNode activity a budget that dominates this one in turn. The
+	// shared WithRolloutNodeAgentApplyOptions is sized for a ~400s agent RPC
+	// and caps a single attempt at eight minutes, so this operation needs
+	// activity options of its own rather than that one.
+	defaultDefragTimeout = 30 * time.Minute
 )
 
 // DefragOperation defragments one control-plane etcd member per node by asking
