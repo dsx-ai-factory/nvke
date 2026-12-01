@@ -18,6 +18,7 @@ const (
 	nodeNameLabel      = "node_name"
 	resultLabel        = "result"
 	siteIDLabel        = "site_id"
+	modeLabel          = "mode"
 )
 
 var (

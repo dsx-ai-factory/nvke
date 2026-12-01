@@ -43,6 +43,7 @@ render kube-vip-empty \
 render kube-vip-null --set kubeVip.localASN=null --set kubeVip.staticPeerASN=null
 render kube-vip-null-section --set kubeVip=null
 render dev-without-vip --set allowControlPlaneWithoutVIP=true
+render image-verification-permissive --set imageVerification.enabled=true --set imageVerification.permissive=true
 render readiness-custom \
   --set nodeAgent.readiness.workers=4 \
   --set-string nodeAgent.readiness.timeout=10s \

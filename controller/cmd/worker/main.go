@@ -34,6 +34,8 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/agent"
 	"github.com/dsx-ai-factory/nvke/controller/internal/apiauthz"
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/nico"
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllerconfig"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllers/automode"
@@ -109,6 +111,18 @@ func main() {
 			logger.Error("Invalid config-profile runbook bundle", "error", err)
 			os.Exit(1)
 		}
+	}
+
+	// The NICo machine pre-flight's verifier. None is wired yet, so enabling
+	// verification is refused here, before migrations run.
+	var imageVerifier shared.ImageVerifier
+	if err := nico.RequireImageVerifier(cfg.ImageVerificationEnabled, imageVerifier); err != nil {
+		logger.Error("Invalid node-image verification configuration", "error", err)
+		os.Exit(1)
+	}
+	if cfg.ImageVerificationEnabled {
+		// Logged once: verification changes what a machine creation can do.
+		logger.Info("node-image verification pre-flight is enabled", "permissive", cfg.ImageVerificationPermissive)
 	}
 
 	if _, err := maxprocs.Set(maxprocs.Logger(func(message string, args ...interface{}) {
@@ -700,6 +714,7 @@ func main() {
 		nodeAgentTransport,
 		trustDomain,
 		tenantClientProvider,
+		imageVerifier,
 	)
 	if err != nil {
 		logger.Error("Failed to create Temporal worker", "error", err)

@@ -122,6 +122,8 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 	cfg.NodeAgent.TLSJWT.SubjectTenant = c.NodeAgent.TLSJWT.SubjectTenant
 	cfg.NodeAgent.TLSJWT.SubjectService = c.NodeAgent.TLSJWT.SubjectService
 	cfg.NodeAgentExternalMTLSEnabled = c.NodeAgent.ExternalMTLSEnabled
+	cfg.ImageVerificationEnabled = c.ImageVerification.Enabled
+	cfg.ImageVerificationPermissive = c.ImageVerification.Permissive
 
 	shared := c.OIDC.ManagementOIDCAuth
 	cfg.NvkeOIDCAuth.Enabled = shared.Enabled

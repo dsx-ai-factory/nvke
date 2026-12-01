@@ -120,6 +120,10 @@ type MachineCreateDeps struct {
 	// type when the controller didn't set one, returning the (possibly updated) node
 	// pool. Only the nico client calls this.
 	SeedControlPlaneInstanceType func(ctx context.Context, node db.Node, nodePool db.NodePool) (db.NodePool, error)
+
+	// ImageVerifier is the nico CreateMachine pre-flight's verifier. Nil means
+	// none is configured.
+	ImageVerifier ImageVerifier
 }
 
 // MachineAdvanceDeps bundles what Activities supplies so a provider client's

@@ -6,6 +6,8 @@ package activities
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -27,6 +29,7 @@ import (
 
 	internalv1 "github.com/dsx-ai-factory/nvke/controller/k8s-apis/v1"
 
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -1025,6 +1028,83 @@ func TestCreateCAPIInfraMachineForNode_UnsupportedMachineConfigIsNonRetryable(t 
 	require.True(t, applicationErr.NonRetryable(),
 		"a node configured for an attestation method its provider rejects cannot succeed by retrying")
 	mockDB.AssertExpectations(t)
+}
+
+// TestCreateCAPIInfraMachineForNode_ImageVerification runs the real activity
+// for a NICo node with image verification on: the verifier set with
+// WithImageVerifier reaches CreateMachine, a rejection is not retried and
+// creates nothing, and an outage stays retryable.
+func TestCreateCAPIInfraMachineForNode_ImageVerification(t *testing.T) {
+	tests := []struct {
+		name          string
+		verifierErr   error
+		wantRetryable bool
+	}{
+		{name: "a rejected image is not retried", verifierErr: fmt.Errorf("untrusted signer: %w", shared.ErrImageRejected)},
+		{name: "a verifier outage is retried", verifierErr: errors.New("registry unreachable"), wantRetryable: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			nodeID := uuid.MustParse("70000000-0000-0000-0000-000000000011")
+			clusterID := uuid.MustParse("70000000-0000-0000-0000-000000000012")
+			nodePoolID := uuid.MustParse("70000000-0000-0000-0000-000000000013")
+			nodeSetID := uuid.MustParse("70000000-0000-0000-0000-000000000014")
+			node := db.Node{ID: nodeID, NodePoolID: nodePoolID, NodeSetID: nodeSetID, ClusterID: clusterID, Name: "worker-0", Nico: &db.NicoNodeProvider{}}
+			nodeSet := db.NodeSet{ID: nodeSetID, NodePoolID: nodePoolID, KubernetesVersion: "1.32.1"}
+			nodeSet.SetNico(db.NicoNodePoolProvider{Release: "test-os", DiskSelectionStrategy: db.DiskSelectionStrategySmallest})
+			nodePool := db.NodePool{ID: nodePoolID, ClusterID: clusterID}
+			nodePool.SetNico(db.NicoNodePoolProvider{
+				InstanceTypeID: uuid.MustParse("70000000-0000-0000-0000-000000000015"),
+				VpcPrefixIDs:   []uuid.UUID{uuid.MustParse("70000000-0000-0000-0000-000000000017")},
+			})
+			cluster := db.Cluster{ID: clusterID, Name: "cluster-a", CniPlugin: db.CNICalico, ProviderType: db.ProviderTypeNico}
+			cluster.SetNicoProvider(db.NicoClusterProvider{OrgID: "org-1", SiteID: uuid.MustParse("70000000-0000-0000-0000-000000000018"), VpcID: uuid.MustParse("70000000-0000-0000-0000-000000000016")})
+			k8sClient := newCAPIMachineCreateClient(t, testNicoWorkerRelease("test-os", "#!ipxe\n{{ .DiskSelectionStrategy }}", "#cloud-config\n")...)
+
+			mockDB := &testutil.MockDB{}
+			mockDB.On("GetNode", mock.Anything, nodeID).Return(node, nil)
+			mockDB.On("GetNodeSet", mock.Anything, nodeSetID).Return(nodeSet, nil)
+			mockDB.On("GetNodePool", mock.Anything, nodePoolID).Return(nodePool, nil)
+			mockDB.On("GetCluster", mock.Anything, clusterID).Return(cluster, nil)
+
+			cfg := testTemplateLessForgeCAPICfg(t)
+			cfg.ImageVerificationEnabled = true
+			verifier := &countingVerifier{err: tt.verifierErr}
+			a := NewActivities(cfg, nil, nil, nil, "", nil, "", WithImageVerifier(verifier))
+			a.db, a.k8sClient = mockDB, k8sClient
+
+			testSuite := &testsuite.WorkflowTestSuite{}
+			env := testSuite.NewTestActivityEnvironment()
+			env.RegisterActivity(a.CreateCAPIInfraMachineForNode)
+
+			_, err := env.ExecuteActivity(a.CreateCAPIInfraMachineForNode, CreateCAPIInfraMachineForNodeInput{NodeID: nodeID})
+			require.Error(t, err)
+			assert.Equal(t, 1, verifier.calls, "the verifier set with WithImageVerifier runs")
+			var applicationErr *temporal.ApplicationError
+			require.ErrorAs(t, err, &applicationErr)
+			assert.Equal(t, tt.wantRetryable, !applicationErr.NonRetryable())
+			if !tt.wantRetryable {
+				assert.Equal(t, "ImageRejected", applicationErr.Type())
+				assert.Equal(t, 1, strings.Count(err.Error(), "untrusted signer"), "the refusal is reported once")
+			}
+
+			nicoMachineList := &nicov1.NicoMachineList{}
+			require.NoError(t, k8sClient.List(ctx, nicoMachineList))
+			assert.Empty(t, nicoMachineList.Items, "a refused image must not reach a NicoMachine")
+		})
+	}
+}
+
+// countingVerifier counts calls and returns a fixed error.
+type countingVerifier struct {
+	calls int
+	err   error
+}
+
+func (c *countingVerifier) VerifyImage(context.Context, *internalv1.MachineImage) error {
+	c.calls++
+	return c.err
 }
 
 // TestApplyCAPIMachineRebootAnnotation_LaunchLayerUsesCAPLLKey proves the

@@ -14,6 +14,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/agent"
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/credentialaudit"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -37,6 +38,17 @@ type Activities struct {
 	// certificateRenewalReleaseBackoff overrides the first release retry wait
 	// when non-zero, so tests need not wait the real backoff.
 	certificateRenewalReleaseBackoff time.Duration
+	imageVerifier                    shared.ImageVerifier
+}
+
+// Option configures an optional Activities dependency. A setter method would
+// not do: worker.RegisterActivity refuses exported methods that are not
+// activities.
+type Option func(*Activities)
+
+// WithImageVerifier sets the nico CreateMachine pre-flight's verifier.
+func WithImageVerifier(v shared.ImageVerifier) Option {
+	return func(a *Activities) { a.imageVerifier = v }
 }
 
 func NewActivities(
@@ -47,8 +59,9 @@ func NewActivities(
 	trustDomain string,
 	tenantClientProvider TenantClientProvider,
 	controllerClientCABundle string,
+	opts ...Option,
 ) *Activities {
-	return &Activities{
+	a := &Activities{
 		cfg:                      cfg,
 		db:                       database,
 		k8sClient:                k8sClient,
@@ -59,6 +72,10 @@ func NewActivities(
 		getTrustDomainBundle:     spiffe.GetTrustDomainAndBundle,
 		credentialAudit:          credentialaudit.NewRecorder(database, nil, metrics.RecordCredentialAuditWrite),
 	}
+	for _, opt := range opts {
+		opt(a)
+	}
+	return a
 }
 
 func (a *Activities) nodeAgentBootstrapFiles(node db.Node) ([]db.CloudInitFile, error) {

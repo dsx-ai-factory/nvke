@@ -140,8 +140,13 @@ func TestRenderedChart(t *testing.T) {
 			if filepath.Base(render) == "dev-without-vip.yaml" {
 				require.True(t, cfg.AllowControlPlaneWithoutVIP)
 			}
+			if filepath.Base(render) == "image-verification-permissive.yaml" {
+				require.True(t, cfg.ImageVerificationEnabled)
+				require.True(t, cfg.ImageVerificationPermissive)
+			}
 			if filepath.Base(render) == "defaults.yaml" {
 				require.False(t, cfg.AllowControlPlaneWithoutVIP)
+				require.False(t, cfg.ImageVerificationEnabled)
 				checkLocalAgreesWithChart(t, fromFile)
 			}
 		})

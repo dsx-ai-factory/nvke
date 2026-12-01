@@ -436,6 +436,15 @@ type Config struct {
 
 	// ClusterSelfAdoptionEnabled serves POST /clusters/self-adopt. Off, the endpoint answers 400.
 	ClusterSelfAdoptionEnabled bool `controllerconfig:"clusterSelfAdoptionEnabled"`
+
+	// ImageVerificationEnabled checks each node image before its NICo machine
+	// is created, and refuses the machine when the check fails.
+	ImageVerificationEnabled bool `controllerconfig:"imageVerification.enabled"`
+
+	// ImageVerificationPermissive logs and counts a failed check and creates the
+	// machine anyway. nvke-controller-config refuses it while
+	// imageVerification.enabled is false.
+	ImageVerificationPermissive bool `controllerconfig:"imageVerification.permissive"`
 }
 
 // KubeVipConfig configures kube-vip on workload control-plane nodes.
