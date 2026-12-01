@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -434,4 +435,63 @@ func TestToolsMatchTheImage(t *testing.T) {
 	require.Equal(t, path.Dir(imageNVKRBinary), path.Dir(imageCosignBinary))
 	assert.Contains(t, dockerfile, "COPY --from=nvkr-tools /out/nvkr/nvkr /out/nvkr/cosign "+path.Dir(imageNVKRBinary)+"/",
 		"nvkr and cosign are not where the image puts them")
+
+	// A deviation from NVKR's cosign names an owner and expires.
+	match := regexp.MustCompile(`(?m)^ARG COSIGN_DEVIATION="(.*)"$`).FindStringSubmatch(dockerfile)
+	require.NotNil(t, match, "controller/Dockerfile declares no COSIGN_DEVIATION")
+	if match[1] == "" {
+		return
+	}
+	record := regexp.MustCompile(`^owner=(@\S+) review=(\d{4}-\d{2}-\d{2}) \S`).FindStringSubmatch(match[1])
+	require.NotNil(t, record, `COSIGN_DEVIATION must read "owner=@<handle> review=<YYYY-MM-DD> <why>"`)
+	review, err := time.Parse(time.DateOnly, record[2])
+	require.NoError(t, err)
+	assert.False(t, time.Now().After(review.AddDate(0, 0, 1)),
+		"the cosign deviation's review date %s has passed: %s should check whether NVKR has moved its pin, then renew or drop it", record[2], record[1])
+}
+
+// TestNVKRCosignPinCheck runs controller/hack/nvkr-cosign-pin-check.sh, which
+// the image build runs against NVKR's qualification policy.
+func TestNVKRCosignPinCheck(t *testing.T) {
+	const (
+		amd64Digest = "sha256:" + "aa"
+		arm64Digest = "sha256:" + "bb"
+		deviation   = "owner=@example review=2027-01-31 why"
+	)
+	policy := func(version string) string {
+		return "name: nvke\ncosign:\n  version: " + version + "\n  platformDigests:\n    linux/amd64: " + amd64Digest +
+			"\n    linux/arm64: " + arm64Digest + "\nsmoke:\n  version: v9.9.9\n"
+	}
+	tests := []struct {
+		name      string
+		policy    string
+		ours      string
+		digest    string
+		deviation string
+		wantErr   string
+	}{
+		{name: "NVKR's pin passes", policy: policy("v3.1.3"), ours: "v3.1.3", digest: arm64Digest},
+		{name: "NVKR's pin with a deviation recorded fails", policy: policy("v3.1.3"), ours: "v3.1.3", digest: arm64Digest, deviation: deviation, wantErr: "remove COSIGN_DEVIATION"},
+		{name: "another version without a deviation fails", policy: policy("v3.1.3"), ours: "v3.1.6", digest: "sha256:cc", wantErr: "record why in COSIGN_DEVIATION"},
+		{name: "a newer patch with a deviation passes", policy: policy("v3.1.3"), ours: "v3.1.6", digest: "sha256:cc", deviation: deviation},
+		{name: "a deviation NVKR has caught up with fails", policy: policy("v3.1.6"), ours: "v3.1.6", digest: "sha256:cc", deviation: deviation, wantErr: "at or past v3.1.6"},
+		{name: "a deviation NVKR has passed fails", policy: policy("v3.1.7"), ours: "v3.1.6", digest: "sha256:cc", deviation: deviation, wantErr: "at or past v3.1.6"},
+		{name: "a deviation to another minor line fails", policy: policy("v3.1.3"), ours: "v3.2.0", digest: "sha256:cc", deviation: deviation, wantErr: "newer patch of NVKR's v3.1 line"},
+		{name: "an older version fails", policy: policy("v3.1.3"), ours: "v3.1.2", digest: "sha256:cc", deviation: deviation, wantErr: "at or past v3.1.2"},
+		{name: "NVKR's version with another digest fails", policy: policy("v3.1.3"), ours: "v3.1.3", digest: "sha256:cc", wantErr: "is not NVKR's v3.1.3"},
+		{name: "a policy without a cosign pin fails", policy: "name: nvke\nsmoke:\n  version: v9.9.9\n", ours: "v3.1.3", digest: arm64Digest, wantErr: "pins no cosign"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "policy.yaml")
+			require.NoError(t, os.WriteFile(file, []byte(tt.policy), 0o600))
+			out, err := exec.CommandContext(t.Context(), "sh", "../../hack/nvkr-cosign-pin-check.sh", file, "arm64", tt.ours, tt.digest, tt.deviation).CombinedOutput()
+			if tt.wantErr == "" {
+				require.NoError(t, err, "%s", out)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, string(out), tt.wantErr)
+		})
+	}
 }

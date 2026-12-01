@@ -38,19 +38,29 @@ RUN mkdir -p /out/nvkr/licenses \
  && src="$(go env GOMODCACHE)/github.com/dsx-ai-factory/nvkr@${NVKR_VERSION}" \
  && cp "${src}/LICENSE" "${src}/NOTICE" "${src}/THIRD_PARTY_NOTICES.md" /out/nvkr/licenses/
 
-# cosign: sigstore's release binary, checked by sha256. Newer than the v3.1.3
-# NVKR pins, whose release binaries are built with a Go and golang.org/x/net
-# that have critical advisories; nvkr checks the digest it is given, not the
-# version. The chart's imageVerification.nvkr.cosignDigests must match
-# (TestChartNVKRDefaultsMatchTheImage).
+# cosign: sigstore's release binary, checked by sha256. nvkr checks the digest it
+# is given, not the version. imageprovenance's constants must match these digests
+# (TestToolsMatchTheImage).
+#
+# It is the cosign NVKR qualifies for NVKR_VERSION, unless COSIGN_DEVIATION
+# records why not: nvkr-cosign-pin-check.sh reads NVKR's pin from the nvkr module
+# and fails the build on an unrecorded difference, on a deviation beyond a newer
+# patch of NVKR's minor line, and on a deviation NVKR's pin has caught up with.
+# COSIGN_DEVIATION is "owner=@<handle> review=<YYYY-MM-DD> <why>"; tests fail
+# past the review date.
 ARG COSIGN_VERSION=v3.1.6
 ARG COSIGN_SHA256_AMD64=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
 ARG COSIGN_SHA256_ARM64=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
+ARG COSIGN_DEVIATION="owner=@Birdrock review=2027-01-31 NVKR pins cosign v3.1.3, whose release binaries are built with Go 1.26.4 and golang.org/x/net v0.56.0 (critical advisories GO-2026-6604 and GO-2026-6612, which fail the image scan); v3.1.6 is built with Go 1.27.3 and x/net v0.62.0."
+COPY controller/hack/nvkr-cosign-pin-check.sh /usr/local/bin/nvkr-cosign-pin-check.sh
 RUN case "${TARGETARCH}" in \
       amd64) sum="${COSIGN_SHA256_AMD64}" ;; \
       arm64) sum="${COSIGN_SHA256_ARM64}" ;; \
       *) echo "no pinned cosign for ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
+ && sh /usr/local/bin/nvkr-cosign-pin-check.sh \
+      "$(go env GOMODCACHE)/github.com/dsx-ai-factory/nvkr@${NVKR_VERSION}/inputs/policies/nvke-composite-qualification.yaml" \
+      "${TARGETARCH}" "${COSIGN_VERSION}" "sha256:${sum}" "${COSIGN_DEVIATION}" \
  && curl -fsSL -o /out/nvkr/cosign \
       "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-${TARGETARCH}" \
  && echo "${sum}  /out/nvkr/cosign" | sha256sum -c - \

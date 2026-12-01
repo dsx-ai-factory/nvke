@@ -177,6 +177,8 @@ The controller runs the `nvkr` and `cosign` that its image ships, so the set of 
 - `nvkr`, built from source at a pinned commit, as NVKR's release notes direct.
 - `cosign` v3.1.6, sigstore's release binary, checked by sha256. NVKR documents and tests v3.1.3, whose release binaries are built with a Go and a `golang.org/x/net` that have critical advisories. `nvkr` checks the `cosign` digest it is given, not the version.
 
+The image build keeps `cosign` on the version NVKR qualifies for the pinned `nvkr`, which it reads from the `nvkr` module. It allows a different `cosign` only when `controller/Dockerfile` records the deviation with an owner and a review date, and only as a newer patch of NVKR's minor line. The build fails once NVKR's own pin reaches or passes the deviation, so the controller returns to NVKR's `cosign` as soon as NVKR moves.
+
 NVKE also departs from NVKR's error contract in one place: it retries exit code 19 (`NVKR-E-SIGNATURE-INVALID`), because `nvkr` reports a registry it cannot reach with the same code.
 
 ## Refusal messages
