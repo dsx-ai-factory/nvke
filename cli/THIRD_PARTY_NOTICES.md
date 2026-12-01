@@ -87,8 +87,8 @@ notices-check` verifies it is up to date.
 | `golang.org/x/term` | BSD-3-Clause | `golang.org/x/term@v0.48.0` | https://cs.opensource.google/go/x/term/+/v0.48.0:LICENSE |
 | `golang.org/x/text` | BSD-3-Clause | `golang.org/x/text@v0.44.0` | https://cs.opensource.google/go/x/text/+/v0.44.0:LICENSE |
 | `golang.org/x/time/rate` | BSD-3-Clause | `golang.org/x/time@v0.16.0` | https://cs.opensource.google/go/x/time/+/v0.16.0:LICENSE |
-| `google.golang.org/genproto/googleapis/api/httpbody` | Apache-2.0 | `google.golang.org/genproto/googleapis/api@v0.0.0-20261110000943-09e21b237f2c` | https://github.com/googleapis/go-genproto/blob/09e21b237f2c/googleapis/api/LICENSE |
-| `google.golang.org/genproto/googleapis/rpc` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261110000943-09e21b237f2c` | https://github.com/googleapis/go-genproto/blob/09e21b237f2c/googleapis/rpc/LICENSE |
+| `google.golang.org/genproto/googleapis/api/httpbody` | Apache-2.0 | `google.golang.org/genproto/googleapis/api@v0.0.0-20261118221215-c8830f628b3f` | https://github.com/googleapis/go-genproto/blob/c8830f628b3f/googleapis/api/LICENSE |
+| `google.golang.org/genproto/googleapis/rpc` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f` | https://github.com/googleapis/go-genproto/blob/c8830f628b3f/googleapis/rpc/LICENSE |
 | `google.golang.org/grpc` | Apache-2.0 | `google.golang.org/grpc@v1.85.0` | https://github.com/grpc/grpc-go/blob/v1.85.0/LICENSE |
 | `google.golang.org/protobuf` | BSD-3-Clause | `google.golang.org/protobuf@v1.36.12` | https://github.com/protocolbuffers/protobuf-go/blob/v1.36.12/LICENSE |
 | `gopkg.in/evanphx/json-patch.v4` | BSD-3-Clause | `gopkg.in/evanphx/json-patch.v4@v4.13.0` | https://github.com/evanphx/json-patch/blob/v4.13.0/LICENSE |
@@ -9967,7 +9967,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### google.golang.org/genproto/googleapis/api/httpbody
 
-_Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261110000943-09e21b237f2c_
+_Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261118221215-c8830f628b3f_
 
 #### LICENSE
 
@@ -10179,7 +10179,7 @@ _Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261110000943-
 
 ### google.golang.org/genproto/googleapis/rpc
 
-_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261110000943-09e21b237f2c_
+_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f_
 
 #### LICENSE
 
