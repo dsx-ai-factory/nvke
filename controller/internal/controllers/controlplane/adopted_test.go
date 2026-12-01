@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/failuredomains"
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
 
@@ -67,13 +68,13 @@ func TestAdoptedControlPlaneIsNeverReplaced(t *testing.T) {
 			run: func(r *reconciler) (bool, error) {
 				cp := controlPlaneOf(adopted(oldConfigID))
 				require.Len(t, cp.nodesNeedingRollout(cluster.ControlPlaneConfig.ControlPlaneConfigSpec), 3, "drifted adopted nodes still count as needing rollout")
-				return r.reconcileNodesNeedingRollout(context.Background(), cluster, cp, domainAllocator{}, newNodeProviderFor(t, cluster))
+				return r.reconcileNodesNeedingRollout(context.Background(), cluster, cp, failuredomains.Allocator{}, newNodeProviderFor(t, cluster))
 			},
 		},
 		{
 			name: "rebalance does not surge past adopted nodes on no instance type",
 			run: func(r *reconciler) (bool, error) {
-				return r.reconcileControlPlaneRebalance(context.Background(), cluster, controlPlaneOf(adopted(configID)), domainAllocator{}, newNodeProviderFor(t, cluster))
+				return r.reconcileControlPlaneRebalance(context.Background(), cluster, controlPlaneOf(adopted(configID)), failuredomains.Allocator{}, newNodeProviderFor(t, cluster))
 			},
 		},
 		{
