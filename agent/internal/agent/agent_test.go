@@ -1638,8 +1638,12 @@ func TestExecuteKubeadmInitRequiresCNIPluginName(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.req.PodNetworkCidr = "10.244.0.0/16"
 			tt.req.ControlPlaneEndpoint = "192.168.0.1:6443"
-			_, err := newServer().ExecuteKubeadmInit(context.Background(), tt.req)
+			resp, err := newServer().ExecuteKubeadmInit(context.Background(), tt.req)
 			assert.Equal(t, tt.wantCode, status.Code(err))
+			if tt.wantCode == codes.OK {
+				require.NotNil(t, resp)
+				assert.Equal(t, PendingStatus, resp.Status)
+			}
 			if tt.wantSubstr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tt.wantSubstr)
