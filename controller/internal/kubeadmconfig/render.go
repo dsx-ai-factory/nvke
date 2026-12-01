@@ -441,6 +441,16 @@ spec:
 	}
 }
 
+// kubeletExtraArgs returns the per-node kubelet flags. provider-id is left out
+// when providerID is empty, so the Node registers as before.
+func kubeletExtraArgs(nodeIP, providerID string) map[string]string {
+	args := map[string]string{"node-ip": nodeIP}
+	if providerID != "" {
+		args["provider-id"] = providerID
+	}
+	return args
+}
+
 func kubeletConfigurationPatch(systemReservedMemory, kubeReservedMemory string) File {
 	if systemReservedMemory == "" {
 		systemReservedMemory = defaultSystemReservedMemory

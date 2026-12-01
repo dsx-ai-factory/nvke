@@ -90,6 +90,12 @@ func (a *Activities) kubeadmJoin(ctx context.Context, node db.Node) (KubeadmJoin
 	if err != nil {
 		return KubeadmJoinResult{}, fmt.Errorf("failed to get cluster: %w", err)
 	}
+	// Read the provider ID before the node agent calls below, so a failed read
+	// does not repeat them on every retry.
+	providerID, err := a.machineProviderID(ctx, cluster, node)
+	if err != nil {
+		return KubeadmJoinResult{}, err
+	}
 	cpNode, err := a.findJoinedControlPlaneNode(ctx, node.ClusterID)
 	if err != nil {
 		return KubeadmJoinResult{}, err
@@ -124,6 +130,7 @@ func (a *Activities) kubeadmJoin(ctx context.Context, node db.Node) (KubeadmJoin
 	joinConfig.KubernetesVersion = cluster.KubernetesVersion
 	joinConfig.SystemReservedMemory = nodePool.SystemReservedMemory
 	joinConfig.KubeReservedMemory = nodePool.KubeReservedMemory
+	joinConfig.ProviderID = providerID
 
 	if authn := a.clusterAuthentication(cluster); node.ControlPlane && authn.Needed() {
 		joinConfig.AuthenticationConfig, err = kubeadmconfig.BuildClusterAuthenticationConfig(ctx, a.k8sClient, authn)

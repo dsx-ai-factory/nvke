@@ -10,6 +10,9 @@ import (
 
 	"go.temporal.io/sdk/activity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	capiexternal "sigs.k8s.io/cluster-api/controllers/external"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/capi"
@@ -91,4 +94,57 @@ func waitForObjectDeleted(ctx context.Context, k8sClient client.Client, obj clie
 		case <-ticker.C:
 		}
 	}
+}
+
+// machineProviderID returns the provider ID of the node's Cluster API Machine.
+// Cluster API copies it from the infrastructure machine on a later reconcile,
+// so when the Machine does not have it yet, the infrastructure machine's
+// spec.providerID is used, as Cluster API does when it deletes a Machine.
+// It returns an empty string when the cluster's provider type is not capi, the
+// Machine or infrastructure machine does not exist, or the provider ID is not
+// known yet; the Node then registers without one, as before. Read errors are
+// returned so the activity retries: once kubeadm has started, a retry does not
+// render the configuration again, so a missed read would not be recovered.
+// Callers must not wait for it: some providers, such as CAPD, set it only after
+// kubeadm init, once they can reach the tenant API.
+func (a *Activities) machineProviderID(ctx context.Context, cluster db.Cluster, node db.Node) (string, error) {
+	logger := activity.GetLogger(ctx)
+	// Only clusters created with the generic infra block: the NICo and
+	// LaunchLayer paths already set the Node provider ID their own way.
+	if cluster.ProviderType != db.ProviderTypeCAPI {
+		return "", nil
+	}
+	machine := &clusterv1.Machine{}
+	if err := a.k8sClient.Get(ctx, client.ObjectKey{
+		Namespace: a.cfg.ManagementNamespaceOrDefault(),
+		Name:      node.Name,
+	}, machine); err != nil {
+		if apierrors.IsNotFound(err) {
+			logger.Info("No CAPI machine for node; registering it without a provider ID", "node", node.Name)
+			return "", nil
+		}
+		return "", fmt.Errorf("failed to get CAPI machine %s: %w", node.Name, err)
+	}
+	if machine.Spec.ProviderID != "" {
+		return machine.Spec.ProviderID, nil
+	}
+	providerID := ""
+	if machine.Spec.InfrastructureRef.IsDefined() {
+		infraMachine, err := capiexternal.GetObjectFromContractVersionedRef(ctx, a.k8sClient, machine.Spec.InfrastructureRef, machine.Namespace)
+		switch {
+		case err == nil:
+			id, _, fieldErr := unstructured.NestedString(infraMachine.Object, "spec", "providerID")
+			if fieldErr != nil {
+				logger.Warn("Infrastructure machine spec.providerID is not a string; registering node without one",
+					"node", node.Name, "machine", machine.Name, "error", fieldErr)
+			}
+			providerID = id
+		case !apierrors.IsNotFound(err):
+			return "", fmt.Errorf("failed to get infrastructure machine for CAPI machine %s: %w", node.Name, err)
+		}
+	}
+	if providerID == "" {
+		logger.Info("No provider ID for node yet; registering it without one", "node", node.Name, "machine", machine.Name)
+	}
+	return providerID, nil
 }

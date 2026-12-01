@@ -154,6 +154,10 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 	if err != nil {
 		return err
 	}
+	initConfig.ProviderID, err = a.machineProviderID(ctx, cluster, node)
+	if err != nil {
+		return err
+	}
 	if authn := a.clusterAuthentication(cluster); authn.Needed() {
 		initConfig.AuthenticationConfig, err = kubeadmconfig.BuildClusterAuthenticationConfig(ctx, a.k8sClient, authn)
 		if err != nil {

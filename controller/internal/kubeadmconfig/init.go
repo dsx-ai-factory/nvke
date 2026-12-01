@@ -75,6 +75,11 @@ type InitConfig struct {
 	// controlPlaneEndpoint too, but the explicit entry keeps certificate
 	// renewal and control-plane joins correct if that default changes.
 	APIServerCertSANs []string
+	// ProviderID is the node's provider ID, from its Cluster API Machine or
+	// infrastructure machine. When set, the kubelet registers the Node with it,
+	// so Cluster API can match the Machine to its Node without a cloud
+	// controller manager.
+	ProviderID string
 }
 
 // Render generates the bootstrap artifacts for kubeadm init.
@@ -187,12 +192,10 @@ func initConfiguration(config *InitConfig) (kubeadmv1beta3.InitConfiguration, er
 			BindPort:         int32(defaultBindPort),
 		},
 		NodeRegistration: kubeadmv1beta3.NodeRegistrationOptions{
-			CRISocket:       defaultCRISocket,
-			ImagePullPolicy: corev1.PullPolicy(defaultImagePullPolicy),
-			Name:            config.NodeName,
-			KubeletExtraArgs: map[string]string{
-				"node-ip": config.NodeIP,
-			},
+			CRISocket:        defaultCRISocket,
+			ImagePullPolicy:  corev1.PullPolicy(defaultImagePullPolicy),
+			Name:             config.NodeName,
+			KubeletExtraArgs: kubeletExtraArgs(config.NodeIP, config.ProviderID),
 		},
 	}
 
