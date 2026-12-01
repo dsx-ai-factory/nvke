@@ -4,11 +4,13 @@
 package sitespec
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // threeNodes is the smallest valid node list: the validator requires an odd
@@ -282,6 +284,82 @@ func TestParseNodesCSV(t *testing.T) {
 	t.Run("byte-order mark is tolerated", func(t *testing.T) {
 		if _, err := ParseNodesCSV("hosts.csv", strings.NewReader("\ufeffname,ip\ncp-01,10.0.0.1\n")); err != nil {
 			t.Errorf("a spreadsheet-exported CSV should parse: %v", err)
+		}
+	})
+
+	t.Run("byte-order mark and header quoting", func(t *testing.T) {
+		wantCP := []Node{{Name: "cp", IP: "10.0.0.1"}}
+		for name, tc := range map[string]struct {
+			in   string
+			want []Node
+		}{
+			"BOM with quoted first header":    {"\ufeff\"name\",ip\ncp,10.0.0.1\n", wantCP},
+			"BOM with all headers quoted":     {"\ufeff\"name\",\"ip\"\ncp,10.0.0.1\n", wantCP},
+			"BOM with unquoted header":        {"\ufeffname,ip\ncp,10.0.0.1\n", wantCP},
+			"BOM with CRLF line endings":      {"\ufeff\"name\",ip\r\ncp,10.0.0.1\r\n", wantCP},
+			"BOM with leading space":          {"\ufeff \"name\",ip\ncp,10.0.0.1\n", wantCP},
+			"no BOM with quoted first header": {"\"name\",ip\ncp,10.0.0.1\n", wantCP},
+			"no BOM with unquoted header":     {"name,ip\ncp,10.0.0.1\n", wantCP},
+		} {
+			t.Run(name, func(t *testing.T) {
+				got, err := ParseNodesCSV("hosts.csv", strings.NewReader(tc.in))
+				if err != nil {
+					t.Fatalf("ParseNodesCSV: %v", err)
+				}
+				if !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("got %+v, want %+v", got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("byte-order mark is stripped only at the start of the input", func(t *testing.T) {
+		got, err := ParseNodesCSV("hosts.csv", strings.NewReader("name,ip\n\ufeffcp,10.0.0.1\n"))
+		if err != nil {
+			t.Fatalf("ParseNodesCSV: %v", err)
+		}
+		if got[0].Name != "\ufeffcp" {
+			t.Errorf("a mark inside a row was altered: got name %q", got[0].Name)
+		}
+	})
+
+	t.Run("short inputs near the byte-order mark length", func(t *testing.T) {
+		for name, in := range map[string]string{
+			"empty":              "",
+			"one byte":           "n",
+			"two bytes":          "na",
+			"only a BOM":         "\ufeff",
+			"partial BOM prefix": "\xef\xbb",
+		} {
+			t.Run(name, func(t *testing.T) {
+				_, err := ParseNodesCSV("hosts.csv", strings.NewReader(in))
+				if err == nil {
+					t.Fatal("ParseNodesCSV accepted an input with no header and no rows")
+				}
+				if !strings.Contains(err.Error(), "hosts.csv") {
+					t.Errorf("error %q does not name the file", err)
+				}
+			})
+		}
+	})
+
+	t.Run("reader errors are reported", func(t *testing.T) {
+		_, err := ParseNodesCSV("hosts.csv", iotest.ErrReader(errors.New("disk on fire")))
+		if err == nil || !strings.Contains(err.Error(), "disk on fire") {
+			t.Fatalf("got %v, want the reader's error", err)
+		}
+		if !strings.Contains(err.Error(), "hosts.csv") {
+			t.Errorf("error %q does not name the file", err)
+		}
+	})
+
+	t.Run("byte-order mark survives one-byte reads", func(t *testing.T) {
+		got, err := ParseNodesCSV("hosts.csv", iotest.OneByteReader(strings.NewReader("\ufeff\"name\",ip\ncp,10.0.0.1\n")))
+		if err != nil {
+			t.Fatalf("ParseNodesCSV: %v", err)
+		}
+		if len(got) != 1 || got[0].Name != "cp" {
+			t.Errorf("got %+v", got)
 		}
 	})
 

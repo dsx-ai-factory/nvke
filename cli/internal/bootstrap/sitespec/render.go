@@ -4,6 +4,7 @@
 package sitespec
 
 import (
+	"bufio"
 	"bytes"
 	_ "embed"
 	"encoding/csv"
@@ -70,9 +71,24 @@ func SettablePaths() []string {
 // The first record is a header naming the columns in any order: name and ip are
 // required, tpm_ek_thumbprint is optional per row. An unknown column is an
 // error rather than being ignored, so a typo does not silently drop a field.
-// name identifies the file in error messages.
+// A leading UTF-8 byte-order mark is ignored. name identifies the file in error
+// messages.
 func ParseNodesCSV(name string, r io.Reader) ([]Node, error) {
-	reader := csv.NewReader(r)
+	buffered := bufio.NewReader(r)
+	// encoding/csv reads the mark as part of the first field, so it has to go
+	// before parsing: left in place it hides the opening quote of a quoted
+	// first header cell. Peek rather than read so r need not be seekable.
+	prefix, err := buffered.Peek(len(utf8BOM))
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	if bytes.Equal(prefix, utf8BOM) {
+		if _, err := buffered.Discard(len(utf8BOM)); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+
+	reader := csv.NewReader(buffered)
 	reader.TrimLeadingSpace = true
 
 	header, err := reader.Read()
@@ -117,6 +133,10 @@ func ParseNodesCSV(name string, r io.Reader) ([]Node, error) {
 	}
 	return nodes, nil
 }
+
+// utf8BOM is the UTF-8 encoding of U+FEFF, which spreadsheets write at the start
+// of a CSV file.
+var utf8BOM = []byte("\xef\xbb\xbf")
 
 // CSV column names. The thumbprint column is spelled in snake_case because a
 // CSV header is not YAML; the field it fills is cluster.nodes[].tpmEkThumbprint.
