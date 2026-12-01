@@ -1593,7 +1593,7 @@ func TestExecuteKubeadmInitRequiresCNIPluginName(t *testing.T) {
 			name:       "an empty plugin is refused, not defaulted to ovn",
 			req:        &pb.KubeadmInitRequest{},
 			wantCode:   codes.InvalidArgument,
-			wantSubstr: "cni_plugin_name is required",
+			wantSubstr: `unsupported CNI plugin ""`,
 		},
 		{
 			name:       "an unknown plugin is refused",

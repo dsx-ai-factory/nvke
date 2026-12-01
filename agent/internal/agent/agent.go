@@ -1202,8 +1202,6 @@ func validateLegacyCNIPluginName(name string) error {
 	switch name {
 	case cniPluginOVN, cniPluginTigera, cniPluginCalico:
 		return nil
-	case "":
-		return errors.New("cni_plugin_name is required unless no_cni_install is set")
 	default:
 		return fmt.Errorf("unsupported CNI plugin %q", name)
 	}
