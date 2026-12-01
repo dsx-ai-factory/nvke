@@ -547,6 +547,14 @@ type ClusterConditions struct {
 	// up on a control-plane node pinned there. Placement avoids a domain until its
 	// entry expires, so the replacement does not land in the same domain.
 	UnplaceableFailureDomains map[string]time.Time `json:"unplaceableFailureDomains,omitempty"`
+	// Adopted is True for a cluster recorded by POST /clusters/self-adopt. Its operator
+	// manages its control plane outside NVKE, which never upgrades or replaces it.
+	Adopted Condition `json:"adopted,omitempty"`
+}
+
+// IsAdopted reports whether the cluster was recorded by POST /clusters/self-adopt.
+func (c Cluster) IsAdopted() bool {
+	return c.Conditions.Adopted.Status == ConditionStatusTrue
 }
 
 type ClusterFilters struct {
@@ -608,6 +616,11 @@ type ClusterQueries interface {
 	CreateCluster(ctx context.Context, cluster *Cluster) (Cluster, error)
 	UpdateCluster(ctx context.Context, cluster *Cluster) (Cluster, error)
 	UpdateClusterNextCertRenewalDue(ctx context.Context, clusterID uuid.UUID, nextDue time.Time) error
+	// LockSelfAdoption takes a transaction-scoped advisory lock that serializes
+	// self-adoptions, so a check for an adopted cluster and the insert that
+	// follows it run as one step. Use only inside RunInTx: the lock is released
+	// when the transaction ends.
+	LockSelfAdoption(ctx context.Context) error
 	// UpdateClusterConditions writes only the conditions column and leaves
 	// updated_at alone, for periodic observations that are not cluster changes.
 	UpdateClusterConditions(ctx context.Context, cluster *Cluster) error
@@ -693,6 +706,13 @@ func (q *queriesImpl) UpdateCluster(ctx context.Context, cluster *Cluster) (Clus
 		return Cluster{}, err
 	}
 	return *cluster, notFoundErrIfNoRowsAffected(res)
+}
+
+func (q *queriesImpl) LockSelfAdoption(ctx context.Context) error {
+	if _, err := q.db.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext(?))`, "nvke/self-adopt"); err != nil {
+		return fmt.Errorf("lock self-adoption: %w", err)
+	}
+	return nil
 }
 
 func (q *queriesImpl) UpdateClusterNextCertRenewalDue(ctx context.Context, clusterID uuid.UUID, nextDue time.Time) error {

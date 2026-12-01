@@ -70,6 +70,7 @@ type Config struct {
 	APIAuth                                  APIAuthConfig              `json:"apiAuth"`
 	APIAuthz                                 APIAuthzConfig             `json:"apiAuthz"`
 	KubeVip                                  KubeVipConfig              `json:"kubeVip"`
+	ClusterSelfAdoptionEnabled               bool                       `json:"clusterSelfAdoptionEnabled"`
 }
 
 // KubeVipConfig configures kube-vip BGP ASNs.
