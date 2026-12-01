@@ -61,6 +61,19 @@ func TestKubeadmInitCNIInstall(t *testing.T) {
 			wantInInit:          inInitCNIFields{pluginName: "calico", tigeraVersion: db.DefaultCalicoCNIVersion},
 		},
 		{
+			name:              "none installs no CNI and skips kube-proxy",
+			plugin:            db.CNINone,
+			wantNoCNIInstall:  true,
+			wantSkipKubeProxy: true,
+		},
+		{
+			name:              "none passes no CNI image registry to the agent",
+			plugin:            db.CNINone,
+			cniImageRegistry:  registry,
+			wantNoCNIInstall:  true,
+			wantSkipKubeProxy: true,
+		},
+		{
 			name:              "ovn-kubernetes passes the CNI image registry to the agent",
 			plugin:            db.CNIOvnKubernetes,
 			cniImageRegistry:  registry,
@@ -101,18 +114,14 @@ func TestKubeadmInitCNIInstall(t *testing.T) {
 }
 
 func TestKubeadmInitRefusesAnUnsupportedCNIPlugin(t *testing.T) {
-	for _, plugin := range []db.CniPlugin{db.CniPlugin("flannel"), db.CNINone} {
-		t.Run(string(plugin), func(t *testing.T) {
-			cluster, initialNode, nodeSet, nodePool := snapshotInitRecords()
-			cluster.CniPlugin = plugin
-			database := snapshotInitDatabase(cluster, initialNode, nodeSet, nodePool)
-			agent := &snapshotWiringAgent{FakeClient: &agenttest.FakeClient{}, initStatus: true}
-			a := snapshotActivities(database, agent, snapshotSharedConfig())
+	cluster, initialNode, nodeSet, nodePool := snapshotInitRecords()
+	cluster.CniPlugin = db.CniPlugin("flannel")
+	database := snapshotInitDatabase(cluster, initialNode, nodeSet, nodePool)
+	agent := &snapshotWiringAgent{FakeClient: &agenttest.FakeClient{}, initStatus: true}
+	a := snapshotActivities(database, agent, snapshotSharedConfig())
 
-			err := executeSnapshotInit(t, a, KubeadmInitInput{ClusterID: cluster.ID, InitialNodeID: initialNode.ID})
+	err := executeSnapshotInit(t, a, KubeadmInitInput{ClusterID: cluster.ID, InitialNodeID: initialNode.ID})
 
-			require.ErrorContains(t, err, "unsupported CNI plugin: "+string(plugin))
-			assert.Empty(t, agent.initRequests, "nothing is sent to the agent for a plugin that cannot be installed")
-		})
-	}
+	require.ErrorContains(t, err, "unsupported CNI plugin: flannel")
+	assert.Empty(t, agent.initRequests, "nothing is sent to the agent for a plugin that cannot be installed")
 }

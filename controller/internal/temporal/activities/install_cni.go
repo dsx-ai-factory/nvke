@@ -42,6 +42,7 @@ func postInitCNIVariant(plugin db.CniPlugin) (nvkeproto.CniVariant, bool) {
 		return nvkeproto.CniVariant_CNI_VARIANT_OVN, true
 	case db.CNINone:
 		// Listed so the exhaustive linter sees every plugin; it behaves as default.
+		// The agent reads UNSPECIFIED as OVN, so a cluster with no CNI makes no InstallCNI call.
 		return nvkeproto.CniVariant_CNI_VARIANT_UNSPECIFIED, false
 	default:
 		return nvkeproto.CniVariant_CNI_VARIANT_UNSPECIFIED, false
