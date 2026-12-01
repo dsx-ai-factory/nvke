@@ -21,6 +21,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -604,6 +605,94 @@ func TestTeardownNodeSkipsGracefulShutdownWhenCPNeverJoined(t *testing.T) {
 	require.ErrorIs(t, err, db.ErrNotFound, "the surge node record must be deleted once teardown completes")
 }
 
+// The agent's kubeadm join outlives a canceled JoinNode workflow. If it hasn't
+// reached etcd-join when the member is removed, it adds the member back for a
+// machine that is about to be deleted, so teardown waits for it first. A wait
+// that ends without the join finishing must not fail the teardown.
+func TestTeardownNodeWaitsForInFlightJoinBeforeEtcdRemoval(t *testing.T) {
+	tests := []struct {
+		name    string
+		waitErr error
+	}{
+		{name: "wait completes"},
+		// Best effort: a failed wait leaves teardown as it was before the wait existed.
+		{name: "wait fails", waitErr: temporal.NewNonRetryableApplicationError("database unavailable", "test", nil)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database, res := setupTestDB(t, seedOpts{
+				clusterProvisioned:  true,
+				cpNodeJoined:        true,
+				targetCPNeverJoined: true,
+				targetReadyToJoin:   true,
+				omitConfigProfile:   true,
+			})
+			env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{joinIdleErr: tt.waitErr})
+
+			var activityNames []string
+			var waitInput activities.WaitForKubeadmJoinIdleInput
+			env.SetOnActivityStartedListener(func(activityInfo *activity.Info, _ context.Context, args converter.EncodedValues) {
+				activityNames = append(activityNames, activityInfo.ActivityType.Name)
+				if activityInfo.ActivityType.Name == "WaitForKubeadmJoinIdle" {
+					require.NoError(t, args.Get(&waitInput))
+				}
+			})
+
+			env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{NodeID: res.nodeID, AllowCPNode: true})
+
+			require.True(t, env.IsWorkflowCompleted())
+			require.NoError(t, env.GetWorkflowError())
+			waitAt := slices.Index(activityNames, "WaitForKubeadmJoinIdle")
+			removeAt := slices.Index(activityNames, "RemoveEtcdMember")
+			require.NotEqual(t, -1, waitAt, "teardown must wait for an in-flight join")
+			require.Greater(t, removeAt, waitAt, "the etcd member is removed only after the wait")
+			require.Contains(t, activityNames, "KubeadmReset")
+			require.Contains(t, activityNames, "DeleteCAPIMachineForNode")
+			require.Equal(t, res.nodeID, waitInput.NodeID)
+			require.Equal(t, kubeadmJoinIdleTimeout, waitInput.Timeout)
+		})
+	}
+}
+
+func TestTeardownNodeSkipsJoinWait(t *testing.T) {
+	neverJoined := seedOpts{clusterProvisioned: true, cpNodeJoined: true, targetCPNeverJoined: true, omitConfigProfile: true}
+	readyToJoin := neverJoined
+	readyToJoin.targetReadyToJoin = true
+
+	tests := []struct {
+		name       string
+		seed       seedOpts
+		oldHistory bool
+	}{
+		{name: "joined node", seed: seedOpts{clusterProvisioned: true, cpNodeJoined: true, omitConfigProfile: true}},
+		{name: "node that never reached ReadyToJoin", seed: neverJoined},
+		{name: "teardown recorded before the wait existed", seed: readyToJoin, oldHistory: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database, res := setupTestDB(t, tt.seed)
+			env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
+			if tt.oldHistory {
+				env.OnGetVersion(kubeadmJoinIdleChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+
+			var activityNames []string
+			env.SetOnActivityStartedListener(func(activityInfo *activity.Info, _ context.Context, _ converter.EncodedValues) {
+				activityNames = append(activityNames, activityInfo.ActivityType.Name)
+			})
+
+			env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{NodeID: res.nodeID, AllowCPNode: true})
+
+			require.True(t, env.IsWorkflowCompleted())
+			require.NoError(t, env.GetWorkflowError())
+			require.NotContains(t, activityNames, "WaitForKubeadmJoinIdle")
+			require.Contains(t, activityNames, "RemoveEtcdMember")
+		})
+	}
+}
+
 func TestTeardownNodeWorkerPoolSkipsEtcdRemoval(t *testing.T) {
 	database, res := setupTestDB(t, seedOpts{
 		clusterProvisioned: true,
@@ -744,6 +833,7 @@ type seedOpts struct {
 	cpNodeJoined              bool
 	onlyJoinedCPUnderTeardown bool // primary node is the sole joined CP; no surviving peer
 	targetCPNeverJoined       bool // the CP node under teardown never joined (e.g. a failed rebalance surge)
+	targetReadyToJoin         bool // the never-joined CP node reached ReadyToJoin, so a join may have started
 	survivingCPDeleting       bool // the peer CP is joined but is itself being torn down
 	clusterDeleting           bool // cluster is being torn down, whatever the workflow input says
 	workerNodePool            bool
@@ -878,6 +968,9 @@ func setupTestDB(t *testing.T, opts seedOpts) (db.DB, seedResult) {
 	if (opts.onlyJoinedCPUnderTeardown || opts.cpNodeJoined) && !opts.targetCPNeverJoined {
 		nodeConditions.Joined = db.NewCondition(true, "Joined")
 	}
+	if opts.targetReadyToJoin {
+		nodeConditions.ReadyToJoin = db.NewCondition(true, "ReadyToJoin")
+	}
 	node := db.Node{
 		ID:                     nodeID,
 		SpireAttestationMethod: db.SpireAttestationMethodTPM,
@@ -927,6 +1020,7 @@ type workflowEnvOpts struct {
 	omitDeleteCAPIMachineMock bool
 	omitDrainMock             bool
 	drainErr                  error
+	joinIdleErr               error
 }
 
 func setupWorkflowEnv(t *testing.T, database db.DB, profilesDir string, opts workflowEnvOpts) (*testsuite.TestWorkflowEnvironment, *activities.Activities) {
@@ -974,6 +1068,8 @@ func setupWorkflowEnv(t *testing.T, database db.DB, profilesDir string, opts wor
 	if !opts.omitDeleteCAPIMachineMock {
 		env.OnActivity(a.DeleteCAPIMachineForNode, mock.Anything, mock.Anything).Return(opts.infraDeletionErr).Maybe()
 	}
+	env.OnActivity(a.WaitForKubeadmJoinIdle, mock.Anything, mock.Anything).
+		Return(activities.KubeadmJoinIdle, opts.joinIdleErr).Maybe()
 	env.OnActivity(a.UpdateNodeConditions, mock.Anything, mock.Anything).Return(nil).Maybe()
 	env.OnRequestCancelExternalWorkflow(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 
