@@ -1514,10 +1514,13 @@ func TestInstallCollectionJSONRequiresIndex(t *testing.T) {
 
 func TestExecuteKubeadmInitRefusesWithoutBundleSource(t *testing.T) {
 	newServer := func(bundleServerURL, bundleIndexFile string) *NodeAgentServer {
+		tmp := t.TempDir()
 		return &NodeAgentServer{
 			Runner:          &MockRunner{Output: []byte(initOutput)},
 			FileWriter:      &MockFileWriter{},
 			Persister:       &MockPersister{},
+			RootPath:        tmp,
+			initConfigPath:  filepath.Join(tmp, "kubeadm-init-config.yaml"),
 			NodeStatus:      &NodeStatus{Status: NotReadyStatus},
 			BundleServerURL: bundleServerURL,
 			BundleIndexFile: bundleIndexFile,
@@ -1575,10 +1578,13 @@ func TestExecuteKubeadmInitRefusesWithoutBundleSource(t *testing.T) {
 
 func TestExecuteKubeadmInitRequiresCNIPluginName(t *testing.T) {
 	newServer := func() *NodeAgentServer {
+		tmp := t.TempDir()
 		return &NodeAgentServer{
 			Runner:          &MockRunner{Output: []byte(initOutput)},
 			FileWriter:      &MockFileWriter{},
 			Persister:       &MockPersister{},
+			RootPath:        tmp,
+			initConfigPath:  filepath.Join(tmp, "kubeadm-init-config.yaml"),
 			NodeStatus:      &NodeStatus{Status: NotReadyStatus},
 			BundleIndexFile: "https://example.test/index.json",
 		}
