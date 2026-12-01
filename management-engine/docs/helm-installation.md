@@ -205,15 +205,37 @@ are needed.
 | Manager | Watch/read NVKEClusters and catalog kinds; patch cluster finalizers and update/patch status. Delete Namespaces for tenant cleanup. Get only the configured shared template ConfigMap; use Leases and Events in its election namespace. No catalog writes, other Namespace operations or Secret access. |
 
 Kubernetes RBAC grants component permissions; it does not isolate HTTP callers
-or enforce namespace labels. The [auth design](https://docs.google.com/document/d/1e6HSaCmmSkwa4mj45w5ofqj-VT0QN8OcVSY51MxAOtg/edit)
-combines API authorization ([CLI-169](https://linear.app/nvidia/issue/CLI-169))
-with admission guards ([CLI-170](https://linear.app/nvidia/issue/CLI-170)). Install
-those guards before deploying the expanded tenant API binding or manager role.
-The [proposed tenant namespace design](https://github.com/dsx-ai-factory/nvke/pull/2399)
-also requires an admission guard that limits the manager's Namespace deletes to
-tenant-labeled namespaces; RBAC cannot enforce that label restriction. Namespace creation
-logic is tracked in [CLI-172](https://linear.app/nvidia/issue/CLI-172); this chart
-packages its permissions.
+or enforce namespace labels. The chart packages four fail-closed admission policies
+from the [tenant namespace design](https://github.com/dsx-ai-factory/nvke/pull/2399):
+
+- The tenant API may create only namespaces labeled `nvke.nvidia.com/tenant: "true"`,
+  excluding `default` and names starting with `kube-`, `nvke-` or `management-`.
+- Nobody may add, change or remove that label after namespace creation.
+- NVKEClusters may be created or updated only in tenant-labeled namespaces.
+- The manager may delete only tenant-labeled namespaces. Other identities' deletes
+  are unaffected.
+
+The identity-specific policies use the same subjects as the component RBAC,
+including external Users, Groups and ServiceAccounts. Install state policies before
+runtime workloads; Argo CD applies policies at wave `-1` and RBAC at the default
+wave. Policy enforcement is asynchronous, so verify denied requests before
+admitting traffic. With `state.crds.install=false`, the existing state installer
+must supply these policies as well as the CRDs.
+
+API caller authorization ([CLI-169](https://linear.app/nvidia/issue/CLI-169)) and
+namespace lifecycle logic ([CLI-172](https://linear.app/nvidia/issue/CLI-172))
+remain separate work. Admission does not distinguish callers behind the shared
+API identity or check that a namespace is empty before the manager deletes it.
+
+For Kustomize, the policy identity lists in `config/admission/policies` target
+the shipped development and state identities; `config/dev` adjusts the manager
+identity to its local namespace. Patch `componentUsers` and `componentGroups`
+when binding different datastore identities or changing their names or namespaces.
+
+Before upgrading existing state, label each existing tenant namespace
+`nvke.nvidia.com/tenant: "true"` and verify its name is not reserved. Do this
+before installing the label-immutability policy. Leave system and operator
+namespaces unlabeled.
 
 For upgrades, replace non-empty `state.rbac.tenantAPIBindings` with
 `state.rbac.tenantAPISubjects`, listing each service identity once. The chart

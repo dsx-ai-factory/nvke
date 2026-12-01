@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-label-immutable.service.nvke.nvidia.com
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      resources: [namespaces, namespaces/*]
+      operations: [UPDATE]
+  validations:
+  - expression: >-
+      (has(oldObject.metadata.labels) && 'nvke.nvidia.com/tenant' in oldObject.metadata.labels)
+      ? (has(object.metadata.labels) && 'nvke.nvidia.com/tenant' in object.metadata.labels &&
+         object.metadata.labels['nvke.nvidia.com/tenant'] == oldObject.metadata.labels['nvke.nvidia.com/tenant'])
+      : !(has(object.metadata.labels) && 'nvke.nvidia.com/tenant' in object.metadata.labels)
+    message: the tenant namespace label cannot be added, changed or removed
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-label-immutable.service.nvke.nvidia.com
+spec:
+  policyName: tenant-label-immutable.service.nvke.nvidia.com
+  validationActions: [Deny]
