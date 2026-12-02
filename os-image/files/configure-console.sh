@@ -45,12 +45,21 @@ fi
 
 install -d -m 0755 "${dropin_dir}"
 
-# Retire the file the late-command wrote, but only if it is that file. It sets
-# the same variable, and 99 sorts after 50, so leaving it would override this
-# one with the old device. An edited copy is the operator's, so it stays.
+# Retire the file the late-command wrote, but only if it is that file: exactly
+# the one generated line and its newline, nothing before or after. It sets the
+# same variable, and 99 sorts after 50, so leaving it would override this one
+# with the old device. An edited copy is the operator's, so it stays. The whole
+# file is compared, so a setting appended after the generated line, with or
+# without a final newline, keeps the file.
 if [[ -e "${old_dropin}" ]]; then
-  if grep -Eqx 'GRUB_CMDLINE_LINUX="console=tty0 console=tty[A-Za-z0-9]+,115200"' "${old_dropin}" &&
-    [[ "$(wc -l <"${old_dropin}")" -eq 1 ]]; then
+  # The trailing x keeps $(...) from stripping the final newline.
+  old_content="$(
+    cat "${old_dropin}"
+    printf x
+  )"
+  old_content="${old_content%x}"
+  old_pattern='^GRUB_CMDLINE_LINUX="console=tty0 console=tty[A-Za-z0-9]+,115200"'$'\n''$'
+  if [[ "${old_content}" =~ ${old_pattern} ]]; then
     rm -f "${old_dropin}"
   else
     echo "configure-console: ${old_dropin} was edited, so it is left in place." >&2
