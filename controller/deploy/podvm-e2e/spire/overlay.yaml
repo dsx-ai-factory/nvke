@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# What this target changes about spire, applied over values.yaml.
+
+# The hostnames the OIDC discovery provider will answer to, minus the two this
+# run computes. A tenant kube-apiserver fetches the discovery document by IP,
+# and the provider rejects any request whose Host header is not on this list.
+#
+# Stated here, not just in components/spire.yaml, so the deploy path describes
+# its own deployment: the chart is not part of the generated tree, so a reader
+# of podvm-e2e/ alone could not otherwise see them. deploy-stack.sh reads this
+# list and appends MANAGEMENT_VIP and the kind bridge gateway, because a values
+# file replaces a list rather than appending to it.
+spiffe-oidc-discovery-provider:
+  config:
+    additionalDomains:
+      - "nke.site-controller.internal"
+      - "localhost"
+      - "127.0.0.1"
+
+# The pod VM provider reads the kubeconfig Secret of each tenant cluster, to
+# set the provider ID on the Nodes of its Machines. With nvkeOIDCAuth that
+# kubeconfig names the SPIRE exec-auth plugin, so the pod of the provider
+# needs the service identity that the Cluster API controllers have: the tenant
+# cluster knows it by that identity. A values file replaces a list, so this
+# is the list of values.yaml again, with podvm-system at its end.
+spire-server:
+  controllerManager:
+    identities:
+      clusterSPIFFEIDs:
+        nvke-service:
+          namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  - nvke-controller
+                  - capi-system
+                  - capi-kubeadm-control-plane-system
+                  - capi-kubeadm-bootstrap-system
+                  - capd-system
+                  - podvm-system
+
+# The host cluster of this path has a control plane node with its taint, and
+# three workers. The Cluster API controllers tolerate that taint, so one of
+# their pods can run on the control plane node. With the exec-auth patch each
+# of them mounts the workload API through the CSI driver of SPIRE, and a pod
+# on a node with no driver waits for its volume and never starts. So the agent
+# and the driver run on the control plane node too. The management clusters of
+# the other paths have one node with no taint.
+spire-agent:
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
+spiffe-csi-driver:
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
