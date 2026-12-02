@@ -12,19 +12,16 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 )
 
-// reconcileKubeadmConfigApplied makes kube-system/kubeadm-config carry the
-// cluster's current control-plane snapshot, which every joining control-plane
-// node reads, and records the snapshot in ControlPlaneConfigApplied once it
-// does. Any change after a recorded snapshot runs the UpdateKubeadmConfigMap
-// workflow for the current one, even a change back to the recorded arguments:
-// a snapshot in between may have written its own before being recorded. With
-// nothing recorded, the run is needed only when the nodes' pinned snapshots,
-// which kubeadm-config was rendered from, differ from the current one.
+// reconcileKubeadmConfigApplied makes kube-system/kubeadm-config, which joining
+// control-plane nodes read, carry the current snapshot, and records it in
+// ControlPlaneConfigApplied. Once anything is recorded, every new snapshot runs
+// UpdateKubeadmConfigMap, even one that reverts the arguments, because a snapshot
+// in between may have been written but not recorded. With nothing recorded, it
+// runs only if a node's pinned snapshot differs.
 //
-// It reports whether kubeadm-config carries the current snapshot. Until it
-// does, no control-plane node may join and the rollout waits: a node joining
-// from the old kubeadm-config would run the old arguments while pinned to the
-// new snapshot, and would never be rolled again.
+// It reports whether kubeadm-config is current. Until it is, joins and the
+// rollout wait: a node joining from the old kubeadm-config would run the old
+// arguments while pinned to the new snapshot, and would never be rolled again.
 func (r *reconciler) reconcileKubeadmConfigApplied(ctx context.Context, cluster db.Cluster, cp *controlPlane) (bool, error) {
 	current := cluster.ControlPlaneConfig
 	recorded := cluster.Conditions.ControlPlaneConfigApplied
