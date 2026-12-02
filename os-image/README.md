@@ -14,6 +14,10 @@ The supported way to obtain a node OS image is to
 images in GHCR, NVCR and the release S3/CloudFront CDN are private internal
 artifacts, not public downloads.
 
+A node that the pod VM provider runs as a Kata pod uses a container image,
+not this image. [Node image for pod machines](../cluster-api-provider-podvm/node-image/README.md)
+has its build.
+
 26.04 LTS is the default. 24.04 LTS is also available as a build option, for
 consumers whose other software pins that release — see `UBUNTU_RELEASE` under
 [Build the OS image](#build-the-os-image).

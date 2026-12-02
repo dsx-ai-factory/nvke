@@ -72,6 +72,7 @@ End-to-end (E2E) tests exercise complete operations across NVKE components.
 |---|---|
 | Kubernetes lifecycle behavior | Use `nico-containers` through `nico-sim` when container nodes reproduce the required behavior. |
 | OS image boot, kernel, cloud-init, storage, or first-boot behavior | Build the changed image. Run its [boot tests](../os-image/README.md). Boot that artifact with `nico-vms` for the relevant lifecycle. |
+| Control plane nodes as pods of `cluster-api-provider-podvm` | Use the [kind host cluster for the pod VM provider](../controller/hack/podvm-kind/README.md) on one Linux machine with KVM. `make test-e2e-podvm-ci` runs it with no person, with the scenarios of that folder and then the specs of the `podvm` entry of `controller/test/e2e`. The advisory lane `PodVM E2E` runs that target on amd64 in five legs, one for each value of `PODVM_E2E_LEG`, and the legs together run the entries of the `podvm` backend but one, which [the page of the suite](../controller/test/e2e/README.md#the-podvm-backend) names. |
 | NVIDIA hardware behavior | Coordinate with [NVIDIA maintainers](../MAINTAINERS.md) or [code owners](../.github/CODEOWNERS) to arrange suitable simulation or hardware testing. |
 
 For example, test etcd defragmentation near its quota with `nico-containers`

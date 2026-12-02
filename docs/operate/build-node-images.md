@@ -6,6 +6,8 @@ The supported path is to build the node OS image from source and host it for
 your site. The prebuilt node images in GHCR, NVCR and the release CloudFront
 CDN are private internal artifacts; they are not public downloads.
 
+A node that the pod VM provider runs as a Kata pod uses a container image, not this image. [Node image for pod machines](../../cluster-api-provider-podvm/node-image/README.md) has its build.
+
 ## Before you begin
 
 - You have read [Plan your installation](plan-installation.md).

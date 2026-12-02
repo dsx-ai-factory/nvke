@@ -52,6 +52,7 @@ the site-bootstrap and tenant-cluster pages below, which it will replace.
 | [adrs/20261106-configuration-driven-jwt-authentication.md](adrs/20261106-configuration-driven-jwt-authentication.md) | Proposed bearer JWT authentication for NVKE APIs, with trusted issuers set by a versioned configuration document |
 | [adrs/20261106-pluggable-authorization.md](adrs/20261106-pluggable-authorization.md) | Proposed shared authorization library for NVKE APIs, with pluggable decision backends |
 | [adrs/20261123-adopt-own-cluster.md](adrs/20261123-adopt-own-cluster.md) | Proposed adoption, by an NVKE controller, of the cluster it runs on, so NVKE can manage its worker node pools |
+| [adrs/20261127-control-plane-nodes-as-kata-pods.md](adrs/20261127-control-plane-nodes-as-kata-pods.md) | Proposed way to run each control plane node of a workload cluster as one Kata pod on a host cluster, through a new Cluster API infrastructure provider |
 
 ## Working on the code
 
@@ -140,7 +141,10 @@ exist.
 | `nico-sim` VM and container simulator | [../controller/nico-sim/README.md](../controller/nico-sim/README.md) |
 | Reference node OS image | [../os-image/README.md](../os-image/README.md) |
 | Cluster API provider | [../cluster-api-provider-provisioned/README.md](../cluster-api-provider-provisioned/README.md) |
+| Pod VM Cluster API provider, which runs control plane nodes as Kata pods | [../cluster-api-provider-podvm/README.md](../cluster-api-provider-podvm/README.md) |
 | CAPD reboot test helper | [../controller/hack/capd-reboot-controller/README.md](../controller/hack/capd-reboot-controller/README.md) |
+| Node image of the pod VM provider, for control plane nodes as Kata pods | [../cluster-api-provider-podvm/node-image/README.md](../cluster-api-provider-podvm/node-image/README.md) |
+| Kind host cluster for the pod VM provider, the page to try control plane nodes as Kata pods on one machine | [../controller/hack/podvm-kind/README.md](../controller/hack/podvm-kind/README.md) |
 
 Deeper module documentation:
 

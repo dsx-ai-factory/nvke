@@ -527,8 +527,11 @@ controlPlaneConfig:
 
 `controlPlaneConfig` takes exactly one provider payload, `nico` or `infra`,
 matching the cluster's own. [`nico-cluster.yaml`](../cli/examples/nico-cluster.yaml),
-[`nico-mock-cluster.yaml`](../cli/examples/nico-mock-cluster.yaml) and
-[`capd-cluster.yaml`](../cli/examples/capd-cluster.yaml) are complete requests.
+[`nico-mock-cluster.yaml`](../cli/examples/nico-mock-cluster.yaml),
+[`capd-cluster.yaml`](../cli/examples/capd-cluster.yaml) and
+[`podvm-cluster.yaml`](../cli/examples/podvm-cluster.yaml) are complete requests.
+The last one is for control plane nodes as pods, on the
+[kind host cluster for the pod VM provider](../controller/hack/podvm-kind/README.md).
 
 A node pool with `controlPlane: true` is rejected.
 

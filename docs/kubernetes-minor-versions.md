@@ -11,10 +11,11 @@ order of the changes for a new minor version.
 |---|---|
 | Node OS (`os-image/`) | The node packages: follow "Bumping versions" in [`os-image/packages/kubeadm-distro/README.md`](../os-image/packages/kubeadm-distro/README.md) |
 | Controller (`controller/`) | The kubeadm configuration NVKE renders, in `internal/kubeadmconfig/`, only if the new kubeadm rejects it |
-| | The dev and test defaults: the Tiltfiles, `hack/create-*.sh`, the local test node image in `hack/capd-kindest-node/`, `test/e2e/` and `test/fixtures/releases/` |
+| | The dev and test defaults: the Tiltfiles, `hack/create-*.sh`, the local test node image in `hack/capd-kindest-node/`, the kind host cluster in `hack/podvm-kind/kind.yaml`, `test/e2e/` and `test/fixtures/releases/` |
 | Node agent (`agent/`) | The kubeadm samples in `samples/kubeadm-deploy/`, which use the supported version |
 | CLI (`cli/`) | The generated site spec default in `internal/bootstrap/sitespec/template.yaml`, and `examples/` |
 | Deploy and management engine | `deploy/examples/local-site/` and `management-engine/config/dev/` |
+| Pod VM provider (`cluster-api-provider-podvm/`) | The example values in `config/samples/` and in `README.md`: the version of the sample request and the tag of the node image |
 | Release (`release/`) | The release qualification streams in `policy.yaml` |
 | Docs (`docs/`) | [Supported platforms and versions](overview/supported-platforms.md) and [Prepare nodes](operate/prepare-nodes.md) |
 | NVIDIA Kubernetes Recipes (NVKR) | The node image build in [`dsx-ai-factory/nvkr`](https://github.com/dsx-ai-factory/nvkr), from an NVKE release |

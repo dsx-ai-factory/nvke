@@ -119,6 +119,7 @@ Before submitting a change, follow [CONTRIBUTING.md](CONTRIBUTING.md) and run
 | Create and manage customer clusters | [Create a workload cluster](docs/workload-clusters/create.md), [Manage node pools](docs/workload-clusters/node-pools.md) |
 | Give a customer access | [Access a workload cluster](docs/workload-clusters/access.md) |
 | Inspect cluster health and telemetry | [Observe NVKE and its clusters](docs/operate/observe.md) |
+| Run control plane nodes as Kata pods (not part of a release), and try it on one machine | [Pod VM Cluster API provider](cluster-api-provider-podvm/README.md), [Kind host cluster for the pod VM provider](controller/hack/podvm-kind/README.md) |
 
 The [documentation index](docs/README.md) links the remaining guides and references.
 
