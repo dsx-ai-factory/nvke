@@ -179,8 +179,8 @@ func parseChain(args []string) (bootScript, error) {
 		switch key {
 		case imageSHAArg, imageURLArg:
 			if counts[cloudInitArg] > 0 {
-				// cloudinit-url's length is unknown until boot, and the kernel
-				// drops the words after its command-line limit.
+				// cloudinit-url's length is unknown until boot; the checked
+				// arguments come first, within the command-line limit.
 				return bootScript{}, fmt.Errorf("%s must come before %s", key, cloudInitArg)
 			}
 			if key == imageSHAArg {
@@ -220,9 +220,8 @@ func isChainArg(key string) bool {
 	}
 }
 
-// imagerNames are the names the qualified imager looks for in each word of
-// its command line, by substring; the last match wins. Some replace the disk
-// (image_distro_name) or the cloud-init source.
+// imagerNames are the settings the qualified imager reads from its command
+// line. An allowed argument may carry only its own.
 func imagerNames() []string {
 	return []string{
 		"bootfs_uuid", "console", "disk_strategy", "ds=nocloud-net;s", "efifs_uuid",
