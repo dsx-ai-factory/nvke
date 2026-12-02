@@ -322,6 +322,7 @@ PREFLIGHT_MODULES := controller/hack/capd-reboot-controller \
                      agent \
                      auth \
                      cli \
+                     cluster-api-provider-podvm \
                      controller \
                      management-engine \
                      os-image \
@@ -356,6 +357,7 @@ CHARTS_DEPENDENTS := cli
 RACE_MODULES := agent \
                 auth \
                 cli \
+                cluster-api-provider-podvm \
                 cluster-api-provider-provisioned \
                 controller \
                 controller/k8s-apis \

@@ -150,6 +150,31 @@ jobs:
       - name: Verify the generated CRDs are up to date
         run: make chart-crds-check
 
+  podvm-generate-check:
+    name: Check generated pod VM provider code, CRDs, and RBAC
+    runs-on: ubuntu-latest
+    if: github.repository_id == '1323115536'
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: true
+          cache-dependency-path: |
+            go.work.sum
+            cluster-api-provider-podvm/go.sum
+
+      - name: Verify generated provider code, CRDs, and RBAC are up to date
+        run: make -C cluster-api-provider-podvm generate-check
+
   # The third generated artifact. buf downloads its two remote plugins, both
   # version-pinned in agent/buf.gen.yaml, so this needs the network the other
   # two jobs do not.

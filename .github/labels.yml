@@ -60,7 +60,7 @@
   description: The nvkectl CLI, cli/
 - name: area/controller
   color: "ededed"
-  description: The NVKE controller, its API and the provisioned Cluster API provider
+  description: The NVKE controller, its API and the provisioned and pod VM Cluster API providers
 - name: area/deps
   color: "ededed"
   description: Go module and Dependabot changes, go.mod, go.sum, go.work
