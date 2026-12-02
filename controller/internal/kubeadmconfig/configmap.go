@@ -272,6 +272,74 @@ func MergeEncryptionIntoClusterConfiguration(clusterConfigYAML []byte) ([]byte, 
 	}
 }
 
+// SetOperatorExtraArgsInClusterConfiguration returns the kubeadm
+// ClusterConfiguration with the operator's arguments replaced by args, in the
+// document's kubeadm API shape. previous holds the arguments of every snapshot
+// the cluster has had, so a flag dropped by any of them is removed even when
+// several updates land before the rewrite runs. feature-gates is recomputed for
+// kubernetesVersion. Only extraArgs change.
+func SetOperatorExtraArgsInClusterConfiguration(
+	clusterConfigYAML []byte,
+	kubernetesVersion string,
+	args ExtraArgs,
+	previous []ExtraArgs,
+) ([]byte, bool, error) {
+	apiVersion, err := clusterConfigurationAPIVersion(clusterConfigYAML)
+	if err != nil {
+		return nil, false, err
+	}
+
+	switch apiVersion {
+	case kubeadmv1beta3.APIVersion:
+		var cc kubeadmv1beta3.ClusterConfiguration
+		if err := yaml.Unmarshal(clusterConfigYAML, &cc); err != nil {
+			return nil, false, fmt.Errorf("parsing v1beta3 ClusterConfiguration: %w", err)
+		}
+		rewritten, changed, err := rewriteOperatorArgs(kubernetesVersion, args, previous, ExtraArgs{
+			APIServer:         cc.APIServer.ExtraArgs,
+			ControllerManager: cc.ControllerManager.ExtraArgs,
+			Scheduler:         cc.Scheduler.ExtraArgs,
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		cc.APIServer.ExtraArgs, cc.ControllerManager.ExtraArgs, cc.Scheduler.ExtraArgs =
+			rewritten.APIServer, rewritten.ControllerManager, rewritten.Scheduler
+		return marshalMerged(cc, changed)
+	case kubeadmv1beta4.APIVersion:
+		var cc kubeadmv1beta4.ClusterConfiguration
+		if err := yaml.Unmarshal(clusterConfigYAML, &cc); err != nil {
+			return nil, false, fmt.Errorf("parsing v1beta4 ClusterConfiguration: %w", err)
+		}
+		rewritten, changed, err := rewriteOperatorArgs(kubernetesVersion, args, previous, ExtraArgs{
+			APIServer:         argsMapV1beta4(cc.APIServer.ExtraArgs),
+			ControllerManager: argsMapV1beta4(cc.ControllerManager.ExtraArgs),
+			Scheduler:         argsMapV1beta4(cc.Scheduler.ExtraArgs),
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		if changed {
+			cc.APIServer.ExtraArgs = argsV1beta4(rewritten.APIServer)
+			cc.ControllerManager.ExtraArgs = argsV1beta4(rewritten.ControllerManager)
+			cc.Scheduler.ExtraArgs = argsV1beta4(rewritten.Scheduler)
+		}
+		return marshalMerged(cc, changed)
+	default:
+		panic("clusterConfigurationAPIVersion returned an unsupported apiVersion")
+	}
+}
+
+// argsMapV1beta4 converts a v1beta4 extraArgs list to a map. A name listed more
+// than once keeps its last value.
+func argsMapV1beta4(args []kubeadmv1beta4.Arg) map[string]string {
+	out := make(map[string]string, len(args))
+	for _, arg := range args {
+		out[arg.Name] = arg.Value
+	}
+	return out
+}
+
 // EtcdQuotaFromClusterConfiguration returns the local-etcd
 // quota-backend-bytes value from a persisted kubeadm ClusterConfiguration.
 func EtcdQuotaFromClusterConfiguration(clusterConfigYAML []byte) (string, error) {
