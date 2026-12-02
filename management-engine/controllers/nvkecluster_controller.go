@@ -469,6 +469,10 @@ func setReleaseSupportedCondition(cluster *internalv1.NVKECluster, release *inte
 		condition.Status = metav1.ConditionFalse
 		condition.Reason = internalv1.SupportExpiredReason
 		condition.Message = fmt.Sprintf("Selected ClusterRelease %q support expired at %s; select a supported release", release.Name, deadline.UTC().Format(time.RFC3339))
+	} else if release.Spec.Lifecycle.Deprecated {
+		condition.Status = metav1.ConditionFalse
+		condition.Reason = internalv1.ReleaseDeprecatedReason
+		condition.Message = fmt.Sprintf("Selected ClusterRelease %q is deprecated; select a supported release", release.Name)
 	} else if deadline != nil {
 		condition.Message = fmt.Sprintf("Selected ClusterRelease %q is supported until %s", release.Name, deadline.UTC().Format(time.RFC3339))
 	}
