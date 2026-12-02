@@ -83,6 +83,10 @@ navigation:
             path: operate/observe.md
           - page: Troubleshoot
             path: operate/troubleshoot.md
+          - page: CIS Kubernetes Benchmark compliance
+            path: operate/cis-benchmark.md
+          - page: Scan a cluster against the CIS benchmark
+            path: operate/scan-cis-benchmark.md
           - page: Debug NicoIdentity credential health
             path: operate/debug-nicoidentity-credentials.md
           - page: Change a node pool's NVLink partition
