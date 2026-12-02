@@ -40,6 +40,7 @@ func generateAPIs(binary, stage, chart string) error {
 	return os.WriteFile(filepath.Join(chart, "values.yaml"), data, 0o644)
 }
 
+// generateAPI builds an API deployment template and returns its default chart values.
 func generateAPI(binary, stage, chart, surface, key string) (map[string]any, error) {
 	data, err := os.ReadFile("config/dev/" + surface + "-api.yaml")
 	if err != nil {
@@ -122,6 +123,7 @@ func generateAPI(binary, stage, chart, surface, key string) (map[string]any, err
 		"kubeconfigSecret": map[string]any{"name": "", "key": "kubeconfig"},
 	}
 	defaults["service"] = map[string]any{"port": 8080}
+	defaults["auth"] = map[string]any{"authentication": map[string]any{}, "authorization": map[string]any{}}
 	merge(defaults, probeDefaults)
 	if surface == "tenant" {
 		defaults["namespace"] = ""
@@ -141,6 +143,7 @@ func generateAPI(binary, stage, chart, surface, key string) (map[string]any, err
 	return defaults, os.WriteFile(path, []byte(rendered), 0o644)
 }
 
+// customizeAPI adapts the plugin's manager template for a tenant or operator API.
 func customizeAPI(template, surface, key string) (string, error) {
 	oldAccount := `      serviceAccountName: {{ include "management-engine.resourceName" ` +
 		`(dict "suffix" "` + surface + `-api" "context" $) }}`
@@ -165,6 +168,20 @@ func customizeAPI(template, surface, key string) (string, error) {
 		}
 		template = strings.Replace(template, pair[0], pair[1], 1)
 	}
+	annotations := `      {{- if .Values.manager.pod.annotations }}
+      annotations:
+        {{- with .Values.manager.pod }}
+        {{- with .annotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- end }}
+      {{- end }}`
+	if strings.Count(template, annotations) != 1 {
+		return "", fmt.Errorf("API plugin pod annotations changed")
+	}
+	template = strings.Replace(template, annotations,
+		"      annotations:\n"+`{{ include "management-engine.apiPodAnnotations" `+
+			`(dict "root" $ "api" .Values.manager "surface" "`+surface+`") | indent 8 }}`, 1)
 	label := `{{ include "management-engine.name" . }}-` + surface + `-api`
 	if strings.Count(template, label) != 2 {
 		return "", fmt.Errorf("API plugin selector labels changed")
@@ -195,16 +212,15 @@ func customizeAPI(template, surface, key string) (string, error) {
 		{"volumes", "apiVolume", "      serviceAccountName:", "extraVolumes", 6},
 	} {
 		marker := strings.Repeat(" ", field.indent) + field.name + ":\n"
-		items := fmt.Sprintf(`{{ include "management-engine.%s" .Values.manager | indent %d }}`+"\n",
-			field.helper, field.indent)
+		items := fmt.Sprintf(`{{ include "management-engine.%s" `+
+			`(dict "root" $ "api" .Values.manager "surface" %q) | indent %d }}`+"\n",
+			field.helper, surface, field.indent)
 		switch strings.Count(template, marker) {
 		case 1:
 			template = strings.Replace(template, marker, marker+items, 1)
 		case 0:
-			block := fmt.Sprintf(`{{ if or (eq .Values.manager.stateAccess.mode "remote") .Values.manager.%s }}`+"\n",
-				field.extras)
-			block += marker + items + fmt.Sprintf(
-				`{{ with .Values.manager.%s }}{{ toYaml . | indent %d }}{{ end }}`+"\n{{ end }}\n",
+			block := marker + items + fmt.Sprintf(
+				`{{ with .Values.manager.%s }}{{ toYaml . | indent %d }}{{ end }}`+"\n",
 				field.extras, field.indent)
 			if strings.Count(template, field.before) != 1 {
 				return "", fmt.Errorf("API plugin template changed at %q", field.before)

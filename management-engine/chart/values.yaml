@@ -60,6 +60,9 @@ networkPolicy:
 operatorAPI:
   affinity: {}
   args: []
+  auth:
+    authentication: {}
+    authorization: {}
   enabled: false
   extraVolumeMounts: []
   extraVolumes: []
@@ -132,6 +135,9 @@ state:
 tenantAPI:
   affinity: {}
   args: []
+  auth:
+    authentication: {}
+    authorization: {}
   enabled: false
   extraVolumeMounts: []
   extraVolumes: []

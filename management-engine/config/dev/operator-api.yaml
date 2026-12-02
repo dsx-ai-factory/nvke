@@ -16,7 +16,7 @@ spec:
       labels:
         app.kubernetes.io/name: management-engine-operator-api
     spec:
-      # Workload datastore access only - caller authentication remains deferred.
+      # Tilt supplies authentication and authorization configuration.
       serviceAccountName: management-engine-operator-api
       automountServiceAccountToken: true
       securityContext:

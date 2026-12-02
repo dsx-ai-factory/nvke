@@ -6,6 +6,59 @@ load("ext://uibutton", "cmd_button", "text_input")
 # Helm 4 support requires Tilt 0.36 or newer.
 version_settings(constraint=">=0.36.0")
 
+# configure_api_auth uses the local Kubernetes issuer to exercise the shipped roles.
+def configure_api_auth(api, provider_dir, surface):
+    namespace = api["metadata"]["namespace"]
+    name = api["metadata"]["name"] + "-auth"
+    roles = ["cluster-viewer", "cluster-editor", "cluster-admin"] if surface == "tenant" else ["catalog-reader", "catalog-admin"]
+    accounts = [surface + "-" + role for role in roles]
+    auth_dir = os.path.join(provider_dir, "config/auth", surface)
+    authentication = read_yaml(os.path.join(auth_dir, "authentication.yaml"))
+    authentication["audiences"] = ["https://" + surface + ".service.tilt.local"]
+    authentication["issuers"] = [{
+        "name": "local-kubernetes",
+        "issuer": "https://kubernetes.default.svc.cluster.local",
+        "jwks": {
+            "uri": "https://kubernetes.default.svc/openid/v1/jwks",
+            "caBundlePath": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+            "bearerTokenPath": "/var/run/secrets/kubernetes.io/serviceaccount/token",
+        },
+        "algorithms": ["RS256", "ES256"],
+        "admit": {"serviceAccounts": [{"namespace": namespace, "name": account} for account in accounts]},
+    }]
+    authorization = read_yaml(os.path.join(auth_dir, "authorization.yaml"))
+    authorization["issuers"] = {"local-kubernetes": {
+        "tenant": {"fixed": "test" if surface == "tenant" else authorization["operatorTenant"]},
+        "operators": surface == "operator",
+        "serviceAccounts": [
+            {"namespace": namespace, "name": surface + "-" + role, "grants": [role]} for role in roles
+        ],
+    }}
+    data = {"authentication.yaml": str(encode_yaml(authentication)), "authorization.yaml": str(encode_yaml(authorization))}
+    for filename in ["roles.json", "policies.cedar"]:
+        data[filename] = str(read_file(os.path.join(auth_dir, filename)))
+    objects = [{
+        "apiVersion": "v1", "kind": "ConfigMap",
+        "metadata": {"name": name, "namespace": namespace}, "data": data,
+    }] + [{
+        "apiVersion": "v1", "kind": "ServiceAccount",
+        "metadata": {"name": account, "namespace": namespace}, "automountServiceAccountToken": False,
+    } for account in accounts]
+    pod = api["spec"]["template"]["spec"]
+    objects.append({
+        "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding",
+        "metadata": {"name": name + "-discovery"},
+        "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "system:service-account-issuer-discovery"},
+        "subjects": [{"kind": "ServiceAccount", "name": pod["serviceAccountName"], "namespace": namespace}],
+    })
+    pod["volumes"] = [{"name": "auth", "configMap": {"name": name}}]
+    pod["containers"][0]["volumeMounts"] = [{"name": "auth", "mountPath": "/etc/service-auth", "readOnly": True}]
+    pod["containers"][0]["args"] = ["--auth-dir=/etc/service-auth"]
+    # ConfigMaps load at startup. Changing a bundle must also replace the pod.
+    api["spec"]["template"]["metadata"]["annotations"] = {"service.nvke.nvidia.com/auth-config": encode_json(data)}
+    return objects
+
+# register adds the controller and public APIs to the shared Tilt stack.
 def register(ctx):
     for image, target in [
         ("management-engine", "manager"),
@@ -45,7 +98,9 @@ def register(ctx):
     )
 
     k8s_yaml(encode_yaml({
-        "apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "tenant-test"},
+        "apiVersion": "v1", "kind": "Namespace", "metadata": {
+            "name": "tenant-test", "labels": {"nvke.nvidia.com/tenant": "true", "nvke.nvidia.com/tenant-id": "test"},
+        },
     }))
     # Reconciliation reads the same infrastructure templates in the tenant namespace.
     template = read_yaml(os.path.join(ctx.provider_dir, "config/dev/infra-templates.yaml"))
@@ -64,6 +119,9 @@ def register(ctx):
     for surface, port in [("tenant", 8082), ("operator", 8083)]:
         api = read_yaml(os.path.join(ctx.provider_dir, "config/dev/" + surface + "-api.yaml"))
         name = api["metadata"]["name"]
+        auth_objects = configure_api_auth(api, ctx.provider_dir, surface)
+        for obj in auth_objects:
+            k8s_yaml(encode_yaml(obj))
         k8s_yaml(read_file(os.path.join(ctx.provider_dir, "config/dev/" + surface + "-api-rbac.yaml")))
         role_kind = "role" if surface == "tenant" else "clusterrole"
         k8s_resource(
@@ -72,7 +130,7 @@ def register(ctx):
                 name + ":serviceaccount:management-engine-system",
                 name + ":" + role_kind,
                 name + ":" + role_kind + "binding",
-            ],
+            ] + [obj["metadata"]["name"] + ":" + obj["kind"].lower() for obj in auth_objects],
             resource_deps=["management-engine-rest-config"] if surface == "tenant" else ["management-engine-config"],
             labels=["3-management-engine"],
         )
@@ -89,14 +147,18 @@ def register(ctx):
         argv=["bash", "-c", """
           set -euo pipefail
           : "${API_SERVER_IP:?API server IP is required}"
+          token="$(kubectl --context "$KUBERNETES_CONTEXT" -n management-engine-system \
+            create token tenant-cluster-editor --audience=https://tenant.service.tilt.local --duration=10m)"
           jq --arg name "$CLUSTER_NAME" --arg ip "$API_SERVER_IP" '
             .metadata.name = $name | .spec.api_server_endpoint.address = $ip
           ' <<< "$NVKECLUSTER_TEMPLATE" |
             curl --fail-with-body --silent --show-error --request POST \
+              --config <(printf 'header = "Authorization: Bearer %s"\\n' "$token") \
               --header 'Content-Type: application/json' \
               --data-binary @- "$CLUSTER_API_URL"
         """],
         env={
+            "KUBERNETES_CONTEXT": k8s_context(),
             "CLUSTER_API_URL": "http://127.0.0.1:8082/v1/clusters",
             "NVKECLUSTER_TEMPLATE": encode_json(read_yaml(os.path.join(ctx.provider_dir, "config/dev/nvkecluster.yaml"))),
         },

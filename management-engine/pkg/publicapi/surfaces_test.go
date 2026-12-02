@@ -1,24 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// These tests verify the routes exposed by each public API.
+// These tests verify public API registrations and default role permissions.
 
 package publicapi
 
 import (
-	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/rest"
-	"sigs.k8s.io/yaml"
 
 	"github.com/dsx-ai-factory/nvke/auth/authn"
 	"github.com/dsx-ai-factory/nvke/auth/authz"
@@ -42,13 +34,22 @@ func TestDefaultRolePolicies(t *testing.T) {
 	for _, surface := range []struct {
 		name          string
 		reads, writes []string
+		registrations []resource.Registration
 	}{
-		{"tenant", tenantReads, tenantWrites},
-		{"operator", operatorReads, operatorWrites},
+		{"tenant", tenantReads, tenantWrites, Tenant().Registrations},
+		{"operator", operatorReads, operatorWrites, Operator().Registrations},
 	} {
+		actions := slices.Concat(surface.reads, surface.writes)
+		var registeredActions []string
+		for _, registration := range surface.registrations {
+			for _, op := range registration.Info.Verbs {
+				registeredActions = append(registeredActions, operationAction(registration.Info, op))
+			}
+		}
+		require.ElementsMatch(t, actions, registeredActions, "%s actions must match registered operations", surface.name)
 		bundle, err := localbundle.New(localbundle.Options{
 			Dir: filepath.Join("../../config/auth", surface.name), Issuers: []string{"issuer"},
-			Actions: append(surface.reads, surface.writes...), ResourceTypes: []string{"Collection", "Cluster"},
+			Actions: actions, ResourceTypes: []string{"Collection", "Cluster"},
 		})
 		require.NoError(t, err)
 		bundles[surface.name] = bundle
@@ -120,94 +121,33 @@ func TestDefaultRolePolicies(t *testing.T) {
 	}
 }
 
+// TestSurfaces checks the resources and operations selected by each API surface.
 func TestSurfaces(t *testing.T) {
-	responses := map[string]any{}
-	discovery := metav1.APIResourceList{GroupVersion: "service.nvke.nvidia.com/v1"}
-	for _, name := range []string{
-		"nvkeclusters", "clusterreleases", "machineimages",
-		"controlplaneclasses", "clusterreleasechannels", "nodeprofiles",
-	} {
-		data, err := os.ReadFile("../../config/crd/bases/service.nvke.nvidia.com_" + name + ".yaml")
-		require.NoError(t, err)
-		var crd apiextensionsv1.CustomResourceDefinition
-		require.NoError(t, yaml.Unmarshal(data, &crd))
-		discovery.APIResources = append(discovery.APIResources, metav1.APIResource{
-			Name: name, Kind: crd.Spec.Names.Kind, Namespaced: crd.Spec.Scope == apiextensionsv1.NamespaceScoped,
-			Verbs: metav1.Verbs{"get", "list", "patch", "delete"},
-		})
-		for _, version := range crd.Spec.Versions {
-			if version.Storage && version.Subresources != nil && version.Subresources.Status != nil {
-				discovery.APIResources = append(discovery.APIResources, metav1.APIResource{Name: name + "/status"})
-			}
-		}
-	}
-	responses["/apis/service.nvke.nvidia.com/v1"] = discovery
-	for _, surface := range []struct {
-		Surface
-		clusters, releases, writes, images bool
-		catalog                            bool
+	crud := []resource.Operation{resource.OpCreate, resource.OpGet, resource.OpList, resource.OpUpdate, resource.OpDelete}
+	read := []resource.Operation{resource.OpGet, resource.OpList}
+	for _, tc := range []struct {
+		name          string
+		registrations []resource.Registration
+		want          map[string][]resource.Operation
 	}{
-		{Surface: Tenant(), clusters: true, catalog: true},
-		{Surface: Operator(), releases: true, writes: true, images: true},
-		{Name: "custom read-only selection", Registrations: []resource.Registration{
-			ClusterRelease(resource.OpGet, resource.OpList),
-		}, releases: true},
-		{Name: "empty selection", Registrations: []resource.Registration{ClusterRelease()}},
+		{"tenant", Tenant().Registrations, map[string][]resource.Operation{
+			"NVKECluster": crud, "ControlPlaneClass": read, "ClusterReleaseChannel": read, "NodeProfile": read,
+		}},
+		{"operator", Operator().Registrations, map[string][]resource.Operation{
+			"ClusterRelease": crud, "MachineImage": crud, "ControlPlaneClass": crud,
+			"ClusterReleaseChannel": crud, "NodeProfile": crud,
+		}},
+		{"custom read-only selection", []resource.Registration{ClusterRelease(resource.OpGet, resource.OpList)},
+			map[string][]resource.Operation{"ClusterRelease": read}},
+		{"empty selection", []resource.Registration{ClusterRelease()},
+			map[string][]resource.Operation{"ClusterRelease": nil}},
 	} {
-		t.Run(surface.Name, func(t *testing.T) {
-			mux := http.NewServeMux()
-			for _, registration := range surface.Registrations {
-				require.NoError(t, registration.Mount(mux, resource.ClientConfig{
-					Datastore: &rest.Config{Host: "https://datastore.invalid", Transport: discoveryTransport(responses)},
-					Surface:   surface.Name,
-					Namespace: func(context.Context) (string, error) { return "org", nil },
-				}))
+		t.Run(tc.name, func(t *testing.T) {
+			actual := map[string][]resource.Operation{}
+			for _, registration := range tc.registrations {
+				actual[registration.Info.GVK.Kind] = registration.Info.Verbs
 			}
-			for _, route := range []struct {
-				method, path string
-				enabled      bool
-			}{
-				{"POST", "/v1/clusters", surface.clusters},
-				{"GET", "/v1/clusters", surface.clusters},
-				{"GET", "/v1/cluster-releases", surface.releases},
-				{"POST", "/v1/cluster-releases", surface.writes},
-				{"GET", "/v1/machine-images", surface.images},
-				{"POST", "/v1/machine-images", surface.images},
-				{"GET", "/v1/control-plane-classes", surface.catalog || surface.Name == "operator"},
-				{"POST", "/v1/control-plane-classes", surface.Name == "operator"},
-				{"GET", "/v1/control-plane-classes/{identifier}", surface.catalog || surface.Name == "operator"},
-				{"PUT", "/v1/control-plane-classes/{identifier}", surface.Name == "operator"},
-				{"DELETE", "/v1/control-plane-classes/{identifier}", surface.Name == "operator"},
-				{"GET", "/v1/cluster-release-channels", surface.catalog || surface.Name == "operator"},
-				{"POST", "/v1/cluster-release-channels", surface.Name == "operator"},
-				{"GET", "/v1/cluster-release-channels/{identifier}", surface.catalog || surface.Name == "operator"},
-				{"PUT", "/v1/cluster-release-channels/{identifier}", surface.Name == "operator"},
-				{"DELETE", "/v1/cluster-release-channels/{identifier}", surface.Name == "operator"},
-				{"GET", "/v1/node-profiles", surface.catalog || surface.Name == "operator"},
-				{"POST", "/v1/node-profiles", surface.Name == "operator"},
-				{"GET", "/v1/node-profiles/{identifier}", surface.catalog || surface.Name == "operator"},
-				{"PUT", "/v1/node-profiles/{identifier}", surface.Name == "operator"},
-				{"DELETE", "/v1/node-profiles/{identifier}", surface.Name == "operator"},
-				{"GET", "/v1/node-pool-releases", false},
-			} {
-				_, pattern := mux.Handler(httptest.NewRequest(route.method, route.path, nil))
-				require.Equal(t, route.enabled, pattern == route.method+" "+route.path, "%s %s", route.method, route.path)
-			}
+			require.Equal(t, tc.want, actual)
 		})
 	}
-}
-
-// discoveryTransport serves CRD-derived discovery through the real client's HTTP boundary.
-type discoveryTransport map[string]any
-
-func (responses discoveryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	w := httptest.NewRecorder()
-	response, ok := responses[r.URL.Path]
-	if !ok {
-		http.NotFound(w, r)
-	} else {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(response)
-	}
-	return w.Result(), nil
 }

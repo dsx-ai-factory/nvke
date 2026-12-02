@@ -7,11 +7,34 @@ SPDX-License-Identifier: Apache-2.0
 {{- default (include "management-engine.resourceName" (dict "suffix" (printf "%s-api" .surface) "context" .root)) .api.serviceAccount.name -}}
 {{- end -}}
 
+{{- define "management-engine.apiAuthName" -}}
+{{- include "management-engine.resourceName" (dict "suffix" (printf "%s-api-auth" .surface) "context" .root) -}}
+{{- end -}}
+
+{{- define "management-engine.apiAuthData" -}}
+authentication.yaml: |
+  apiVersion: auth.nvke.nvidia.com/v1alpha1
+  kind: AuthenticationConfiguration
+  {{- toYaml .api.auth.authentication | nindent 2 }}
+authorization.yaml: |
+  apiVersion: auth.nvke.nvidia.com/v1alpha1
+  kind: AuthorizationConfiguration
+  {{- toYaml .api.auth.authorization | nindent 2 }}
+roles.json: |
+  {{- .root.Files.Get (printf "files/auth/%s/roles.json" .surface) | nindent 2 }}
+policies.cedar: |
+  {{- .root.Files.Get (printf "files/auth/%s/policies.cedar" .surface) | nindent 2 }}
+{{- end -}}
+
+{{- define "management-engine.apiPodAnnotations" -}}
+{{- $annotations := deepCopy (default dict (get (default dict .api.pod) "annotations")) -}}
+{{- $_ := set $annotations "checksum/api-auth" (include "management-engine.apiAuthData" . | sha256sum) -}}
+{{- toYaml $annotations -}}
+{{- end -}}
+
 {{- define "management-engine.apiArgs" -}}
 - --listen=:8080
-{{ if eq .surface "tenant" -}}
-- {{ printf "--namespace=%s" .api.namespace | quote }}
-{{ end -}}
+- --auth-dir=/etc/cluster-service-auth
 {{ if eq .api.stateAccess.mode "remote" -}}
 - --kubeconfig=/etc/cluster-service/kubeconfig
 {{ with .api.stateAccess.context -}}
@@ -24,7 +47,10 @@ SPDX-License-Identifier: Apache-2.0
 {{- end -}}
 
 {{- define "management-engine.apiMount" -}}
-{{- if eq .stateAccess.mode "remote" }}
+- name: api-auth
+  mountPath: /etc/cluster-service-auth
+  readOnly: true
+{{- if eq .api.stateAccess.mode "remote" }}
 - name: api-datastore
   mountPath: /etc/cluster-service
   readOnly: true
@@ -32,13 +58,17 @@ SPDX-License-Identifier: Apache-2.0
 {{- end -}}
 
 {{- define "management-engine.apiVolume" -}}
-{{- if eq .stateAccess.mode "remote" }}
+- name: api-auth
+  configMap:
+    name: {{ include "management-engine.apiAuthName" . | quote }}
+    defaultMode: 292
+{{- if eq .api.stateAccess.mode "remote" }}
 - name: api-datastore
   secret:
-    secretName: {{ .stateAccess.kubeconfigSecret.name | quote }}
+    secretName: {{ .api.stateAccess.kubeconfigSecret.name | quote }}
     defaultMode: 292
     items:
-    - key: {{ .stateAccess.kubeconfigSecret.key | quote }}
+    - key: {{ .api.stateAccess.kubeconfigSecret.key | quote }}
       path: kubeconfig
 {{- end }}
 {{- end -}}

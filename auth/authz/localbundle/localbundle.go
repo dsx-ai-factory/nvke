@@ -47,6 +47,7 @@ import (
 	"github.com/cedar-policy/cedar-go"
 	"github.com/cedar-policy/cedar-go/types"
 
+	"github.com/dsx-ai-factory/nvke/auth/authn"
 	"github.com/dsx-ai-factory/nvke/auth/authz"
 )
 
@@ -192,6 +193,23 @@ func (lb *LocalBundle) Authorize(_ context.Context, q authz.Query) (authz.Decisi
 	d, err := b.decide(q, b.config.rolesFor(q.Principal))
 	d.Caller = caller
 	return d, err
+}
+
+// ResolveCaller derives trusted tenancy without authorizing access.
+// Every operation must still pass Client.Check before accessing its resource.
+func (lb *LocalBundle) ResolveCaller(principal authn.Principal) (authz.Caller, error) {
+	b, err := lb.bundle()
+	if err != nil {
+		return authz.Caller{}, err
+	}
+	caller, refusal := b.config.callerOf(principal)
+	if refusal != "" {
+		return authz.Caller{}, authz.ErrDenied
+	}
+	if caller.Tenant != "" && authz.CheckTenantID(caller.Tenant) != nil {
+		return authz.Caller{}, authz.ErrNoTenant
+	}
+	return caller, nil
 }
 
 // decide evaluates q against the policies, with the principal holding roles.

@@ -26,6 +26,8 @@ make build test lint
 make generate manifests # after API or RBAC changes
 git diff --exit-code -- apis/v1 config/crd/bases chart # check generated-file drift
 make test-controller # controller integration tests (envtest)
+make test-integration # HTTP API integration tests (envtest)
+make test-update # regenerate test goldens
 make chart # regenerate the Helm chart with the pinned Kubebuilder plugin
 make chart-check # verify generation and test all Helm installation modes
 make chart-assets-check # verify the complete generated chart is current
@@ -55,6 +57,16 @@ After the controller's normal Kind/CAPI setup, run from `management-engine/`:
 
 ```sh
 make tilt-up
+```
+
+Once the APIs are ready, use your Tilt Kind context below (expect 200):
+
+```sh
+TOKEN="$(kubectl --context kind-controller-capi -n management-engine-system create token tenant-cluster-viewer \
+  --audience=https://tenant.service.tilt.local --duration=10m)"
+printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl --fail-with-body --config - \
+  http://127.0.0.1:8082/v1/clusters
+unset TOKEN
 ```
 
 ## API conventions

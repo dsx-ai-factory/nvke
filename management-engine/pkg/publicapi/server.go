@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// This file configures and runs a public API with its selected naming policy.
-
 package publicapi
 
 import (
@@ -25,7 +23,7 @@ import (
 func Run(version string, surface Surface, cfg resource.ClientConfig) error {
 	address := flag.String("listen", ":8080", "HTTP listen address")
 	contextName := flag.String("context", "", "Datastore kubeconfig context")
-	authConfig := flag.String("auth-config", "", "Authentication configuration file. Empty disables authentication.")
+	bundleDir := flag.String("auth-dir", "", "Required authentication and authorization bundle directory")
 	fieldNaming := flag.String("field-naming", "snake_case", "HTTP naming format: snake_case or camelCase")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
@@ -38,22 +36,17 @@ func Run(version string, surface Surface, cfg resource.ClientConfig) error {
 	default:
 		return fmt.Errorf("invalid --field-naming %q: use snake_case or camelCase", *fieldNaming)
 	}
+	cfg.Surface = surface.Name
 
 	if *showVersion {
 		fmt.Println(version)
 		return nil
 	}
 
-	var authenticator *authn.Authenticator
-	if *authConfig != "" {
-		var err error
-		authenticator, err = authn.Setup(context.Background(), authn.Options{ConfigPath: *authConfig}, slog.Default())
-		if err != nil {
-			return err
-		}
-		if authenticator == nil {
-			return fmt.Errorf("authentication config %q did not enable authentication", *authConfig)
-		}
+	ctx := signals.SetupSignalHandler()
+	authenticator, err := configureAuthorization(ctx, *bundleDir, &cfg, surface.Registrations)
+	if err != nil {
+		return err
 	}
 
 	datastore, err := config.GetConfigWithContext(*contextName)
@@ -61,37 +54,15 @@ func Run(version string, surface Surface, cfg resource.ClientConfig) error {
 		return fmt.Errorf("load datastore configuration: %w", err)
 	}
 	datastore.Timeout = 5 * time.Second
-	disco, err := discovery.NewDiscoveryClientForConfig(datastore)
-	if err != nil {
-		return fmt.Errorf("configure readiness discovery: %w", err)
-	}
 	cfg.Datastore = datastore
-	cfg.Surface = surface.Name
-	mux := http.NewServeMux()
-	for _, registration := range surface.Registrations {
-		if err := registration.Mount(mux, cfg); err != nil {
-			return fmt.Errorf("mount %s surface: %w", cfg.Surface, err)
-		}
-	}
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := disco.ServerResourcesForGroupVersionWithContext(r.Context(), "service.nvke.nvidia.com/v1"); err != nil {
-			http.Error(w, "datastore unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	})
-	handler := resource.WithLimits(mux, resource.ServerOptions{Naming: cfg.Naming})
-	if authenticator != nil {
-		handler = authenticator.Wrap(handler)
+	handler, err := newHandler(surface.Registrations, cfg, authenticator)
+	if err != nil {
+		return err
 	}
 	server := &http.Server{
 		Addr: *address, Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: time.Minute,
 	}
-	ctx := signals.SetupSignalHandler()
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.ListenAndServe() }()
 	slog.Info("serving REST API", "surface", cfg.Surface, "address", *address)
@@ -106,4 +77,33 @@ func Run(version string, surface Surface, cfg resource.ClientConfig) error {
 		}
 		return nil
 	}
+}
+
+// newHandler mounts the public routes and probes behind authentication and request limits.
+func newHandler(
+	registrations []resource.Registration,
+	cfg resource.ClientConfig,
+	authenticator *authn.Authenticator,
+) (http.Handler, error) {
+	disco, err := discovery.NewDiscoveryClientForConfig(cfg.Datastore)
+	if err != nil {
+		return nil, fmt.Errorf("configure readiness discovery: %w", err)
+	}
+	mux := http.NewServeMux()
+	for _, registration := range registrations {
+		if err := registration.Mount(mux, cfg); err != nil {
+			return nil, fmt.Errorf("mount %s surface: %w", cfg.Surface, err)
+		}
+	}
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := disco.ServerResourcesForGroupVersionWithContext(r.Context(), "service.nvke.nvidia.com/v1"); err != nil {
+			http.Error(w, "datastore unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	return authenticator.Wrap(resource.WithLimits(mux, resource.ServerOptions{Naming: cfg.Naming})), nil
 }

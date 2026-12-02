@@ -9,6 +9,26 @@ state:
 tenantAPI:
   enabled: true
   namespace: tenant-a
+  auth:
+    authentication:
+      audiences: [nvke.nvidia.com]
+      issuers:
+        - name: issuer
+          issuer: https://tenant-issuer.example.com
+          jwks:
+            uri: https://tenant-issuer.example.com/keys
+          algorithms: [RS256]
+          admit:
+            groups: [viewers, editors, admins]
+    authorization:
+      operatorTenant: operator-org
+      issuers:
+        issuer:
+          tenant: {claim: organization}
+          claims:
+            - {name: groups, value: viewers, grants: [cluster-viewer]}
+            - {name: groups, value: editors, grants: [cluster-editor]}
+            - {name: groups, value: admins, grants: [cluster-admin]}
   stateAccess:
     mode: remote
     kubeconfigSecret:
@@ -16,6 +36,26 @@ tenantAPI:
       key: kubeconfig
 operatorAPI:
   enabled: true
+  auth:
+    authentication:
+      audiences: [operator.nvke.nvidia.com]
+      issuers:
+        - name: issuer
+          issuer: https://operator-issuer.example.com
+          jwks:
+            uri: https://operator-issuer.example.com/keys
+          algorithms: [RS256]
+          admit:
+            groups: [catalog-readers, catalog-admins]
+    authorization:
+      operatorTenant: operator-org
+      issuers:
+        issuer:
+          tenant: {claim: organization}
+          operators: true
+          claims:
+            - {name: groups, value: catalog-readers, grants: [catalog-reader]}
+            - {name: groups, value: catalog-admins, grants: [catalog-admin]}
   stateAccess:
     mode: remote
     kubeconfigSecret:

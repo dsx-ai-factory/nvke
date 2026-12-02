@@ -1,0 +1,6 @@
+- default
+- kube-node-lease
+- kube-public
+- kube-system
+- tenant-org-a
+- tenant-org-b

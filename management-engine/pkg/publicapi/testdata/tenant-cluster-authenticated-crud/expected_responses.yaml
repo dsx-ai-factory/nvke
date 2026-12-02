@@ -1,0 +1,470 @@
+- body:
+    message: 'Authentication required: no bearer token was presented.'
+  headers:
+    Content-Length:
+    - "70"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Www-Authenticate:
+    - Bearer
+  statusCode: 401
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: shared
+      uid: UID
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks:
+          - 10.244.0.0/16
+        services:
+          cidr_blocks:
+          - 10.96.0.0/12
+      control_plane_class: standard
+      release:
+        channel:
+          name: stable
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "307"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 201
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: shared
+      uid: UID
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks:
+          - 10.244.0.0/16
+        services:
+          cidr_blocks:
+          - 10.96.0.0/12
+      control_plane_class: standard
+      release:
+        channel:
+          name: stable
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "307"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 201
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: shared
+      uid: UID
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks:
+          - 10.244.0.0/16
+        services:
+          cidr_blocks:
+          - 10.96.0.0/12
+      control_plane_class: standard
+      release:
+        channel:
+          name: stable
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "307"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 200
+- body:
+    code: forbidden
+    status: 403
+    title: The operation is not permitted.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "76"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 403
+- body:
+    code: forbidden
+    status: 403
+    title: The operation is not permitted.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "76"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 403
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: shared
+      uid: UID
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks:
+          - 10.244.0.0/16
+        services:
+          cidr_blocks:
+          - 10.96.0.0/12
+      control_plane_class: large
+      release:
+        channel:
+          name: stable
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "304"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 200
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: shared
+      uid: UID
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks:
+          - 10.244.0.0/16
+        services:
+          cidr_blocks:
+          - 10.96.0.0/12
+      control_plane_class: standard
+      release:
+        channel:
+          name: stable
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "307"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 200
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: only-b
+      uid: UID
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks:
+          - 10.244.0.0/16
+        services:
+          cidr_blocks:
+          - 10.96.0.0/12
+      control_plane_class: standard
+      release:
+        channel:
+          name: stable
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "307"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 201
+- body:
+    code: not_found
+    status: 404
+    title: The resource was not found.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "72"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 404
+- body:
+    code: not_found
+    status: 404
+    title: The resource was not found.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "72"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 404
+- body:
+    code: not_found
+    status: 404
+    title: The resource was not found.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "72"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 404
+- body:
+    code: not_found
+    status: 404
+    title: The resource was not found.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "72"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 404
+- body:
+    code: not_found
+    status: 404
+    title: The resource was not found.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "72"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 404
+- body:
+    code: not_found
+    status: 404
+    title: The resource was not found.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "72"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 404
+- body:
+    has_more: false
+    items:
+    - metadata:
+        creation_timestamp: "1970-01-01T00:00:00Z"
+        name: shared
+        uid: UID
+      spec:
+        cluster_network:
+          pods:
+            cidr_blocks:
+            - 10.244.0.0/16
+          services:
+            cidr_blocks:
+            - 10.96.0.0/12
+        control_plane_class: large
+        release:
+          channel:
+            name: stable
+    page_key: ""
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "347"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    has_more: true
+    items:
+    - metadata:
+        creation_timestamp: "1970-01-01T00:00:00Z"
+        name: only-b
+        uid: UID
+      spec:
+        cluster_network:
+          pods:
+            cidr_blocks:
+            - 10.244.0.0/16
+          services:
+            cidr_blocks:
+            - 10.96.0.0/12
+        control_plane_class: standard
+        release:
+          channel:
+            name: stable
+    page_key: PAGE_KEY
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    has_more: false
+    items:
+    - metadata:
+        creation_timestamp: "1970-01-01T00:00:00Z"
+        name: shared
+        uid: UID
+      spec:
+        cluster_network:
+          pods:
+            cidr_blocks:
+            - 10.244.0.0/16
+          services:
+            cidr_blocks:
+            - 10.96.0.0/12
+        control_plane_class: standard
+        release:
+          channel:
+            name: stable
+    page_key: ""
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "350"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    has_more: false
+    items:
+    - metadata:
+        creation_timestamp: "1970-01-01T00:00:00Z"
+        name: shared
+        uid: UID
+      spec:
+        cluster_network:
+          pods:
+            cidr_blocks:
+            - 10.244.0.0/16
+          services:
+            cidr_blocks:
+            - 10.96.0.0/12
+        control_plane_class: large
+        release:
+          channel:
+            name: stable
+    page_key: ""
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "347"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    code: invalid_request
+    errors:
+    - code: invalid_json
+      message: Use one JSON object with documented fields and unique keys.
+    status: 400
+    title: The request is invalid.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "181"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 400
+- body:
+    code: not_found
+    status: 404
+    title: The resource was not found.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "72"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 404
+- body:
+    has_more: false
+    items: []
+    page_key: ""
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "44"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body: null
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "0"
+    Date:
+    - DATE
+  statusCode: 202

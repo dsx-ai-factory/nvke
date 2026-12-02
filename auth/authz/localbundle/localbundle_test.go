@@ -31,6 +31,39 @@ func testOptions(dir string) localbundle.Options {
 
 const reader = `{"uid": {"type": "NVKE::Role", "id": "reader"}, "attrs": {}, "parents": []}`
 
+// TestResolveCaller verifies identity resolution without granting any operation.
+func TestResolveCaller(t *testing.T) {
+	f := conformanceBundle()
+	dir := t.TempDir()
+	writeBundle(t, dir, f)
+	lb, err := newConformanceBundle(dir)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name      string
+		principal authn.Principal
+		want      authz.Caller
+		wantErr   error
+	}{
+		{"tenant", keycloakIn("alice", "tenant-a"), authz.Caller{Tenant: "tenant-a"}, nil},
+		{"no tenant", keycloakIn("alice", ""), authz.Caller{}, nil},
+		{"invalid tenant", keycloakIn("alice", "bad\nvalue"), authz.Caller{}, authz.ErrNoTenant},
+		{"operator impostor", keycloakIn("alice", operatorTenant), authz.Caller{}, authz.ErrDenied},
+		{
+			"operator",
+			authn.Principal{IssuerName: "cluster-sa", Subject: "operator"},
+			authz.Caller{Tenant: operatorTenant, Operator: true},
+			nil,
+		},
+		{"unconfigured issuer", authn.Principal{IssuerName: "unknown", Subject: "alice"}, authz.Caller{}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caller, err := lb.ResolveCaller(tc.principal)
+			require.ErrorIs(t, err, tc.wantErr)
+			require.Equal(t, tc.want, caller)
+		})
+	}
+}
+
 // configHeader is the apiVersion and kind every authorization.yaml needs.
 const configHeader = `apiVersion: auth.nvke.nvidia.com/v1alpha1
 kind: AuthorizationConfiguration
@@ -318,7 +351,7 @@ func TestNewAcceptsARoleNestedInANamedRole(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-// New reads a mounted ConfigMap's files through its "..data" link.
+// TestNewReadsTheCurrentConfigMapGeneration pins files to a live ConfigMap generation.
 func TestNewReadsTheCurrentConfigMapGeneration(t *testing.T) {
 	t.Parallel()
 
@@ -332,7 +365,16 @@ func TestNewReadsTheCurrentConfigMapGeneration(t *testing.T) {
 	writeBundle(t, dir, files{"policies.cedar": "not cedar"})
 
 	_, err := localbundle.New(testOptions(dir))
-	assert.NoError(t, err)
+	require.NoError(t, err)
+
+	resolved, err := localbundle.ResolveDirectory(dir)
+	require.NoError(t, err)
+	expected, err := filepath.EvalSymlinks(generation)
+	require.NoError(t, err)
+	assert.Equal(t, expected, resolved)
+	require.NoError(t, os.RemoveAll(generation))
+	_, err = localbundle.ResolveDirectory(dir)
+	assert.Error(t, err)
 }
 
 // Authorize refuses an invalid query, a request the isolation check stops,
@@ -449,7 +491,7 @@ permit(principal, action == NVKE::Action::"deleteCluster", resource) when { cont
 	}
 }
 
-// A nil or zero LocalBundle refuses every request.
+// TestAnUnloadedLocalBundleRefuses verifies nil and zero bundles reject requests and identity resolution.
 func TestAnUnloadedLocalBundleRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -459,7 +501,9 @@ func TestAnUnloadedLocalBundleRefuses(t *testing.T) {
 
 			require.ErrorContains(t, lb.Ready(t.Context()), "no bundle is loaded")
 			_, err := lb.Authorize(t.Context(), authz.Query{})
-			assert.ErrorContains(t, err, "no bundle is loaded")
+			require.ErrorContains(t, err, "no bundle is loaded")
+			_, err = lb.ResolveCaller(keycloakIn("alice", "tenant-a"))
+			require.ErrorContains(t, err, "no bundle is loaded")
 		})
 	}
 }

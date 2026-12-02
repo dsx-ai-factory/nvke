@@ -1,0 +1,155 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Authentication is enabled for this fixture. Omitted callers remain anonymous.
+- method: GET
+  path: /v1/clusters
+
+# The same resource name can exist independently in two tenants.
+- name: created-a
+  caller: editor-a
+  method: POST
+  path: /v1/clusters
+  headers:
+    Content-Type: [application/json]
+  body: &shared
+    metadata:
+      name: shared
+    spec: &spec
+      cluster_network: &network
+        pods:
+          cidr_blocks: [10.244.0.0/16]
+        services:
+          cidr_blocks: [10.96.0.0/12]
+      release: &release
+        channel:
+          name: stable
+      control_plane_class: standard
+- name: created-b
+  caller: editor-b
+  method: POST
+  path: /v1/clusters
+  headers:
+    Content-Type: [application/json]
+  body: *shared
+
+# Viewers can read their tenant's UID, but cannot mutate it.
+- caller: viewer-a
+  method: GET
+  path: '/v1/clusters/{{uid "created-a"}}'
+- caller: viewer-a
+  method: PUT
+  path: '/v1/clusters/{{uid "created-a"}}'
+  headers:
+    Content-Type: [application/json]
+    If-Match: ['{{etag "created-a"}}']
+  body: *shared
+- caller: viewer-a
+  method: DELETE
+  path: /v1/clusters/shared
+  headers:
+    If-Match: ['{{etag "created-a"}}']
+
+# Updating tenant A by UID must leave tenant B's same-name object unchanged.
+# A bare etag performs its lookup with the request's authenticated caller.
+- caller: editor-a
+  method: PUT
+  path: '/v1/clusters/{{uid "created-a"}}'
+  headers:
+    Content-Type: [application/json]
+    If-Match: ['{{etag}}']
+  body:
+    metadata:
+      name: shared
+    spec:
+      cluster_network: *network
+      release: *release
+      control_plane_class: large
+- caller: editor-b
+  method: GET
+  path: /v1/clusters/shared
+- name: only-b
+  caller: editor-b
+  method: POST
+  path: /v1/clusters
+  headers:
+    Content-Type: [application/json]
+  body: &only-b
+    metadata:
+      name: only-b
+    spec: *spec
+
+# Another tenant's objects are absent by both name and UID for every item operation.
+- caller: editor-a
+  method: GET
+  path: /v1/clusters/only-b
+- caller: editor-a
+  method: PUT
+  path: /v1/clusters/only-b
+  headers:
+    Content-Type: [application/json]
+    If-Match: ['{{etag "only-b"}}']
+  body: *only-b
+- caller: editor-a
+  method: DELETE
+  path: /v1/clusters/only-b
+  headers:
+    If-Match: ['{{etag "only-b"}}']
+- caller: editor-a
+  method: GET
+  path: '/v1/clusters/{{uid "created-b"}}'
+- caller: editor-a
+  method: PUT
+  path: '/v1/clusters/{{uid "created-b"}}'
+  headers:
+    Content-Type: [application/json]
+    If-Match: ['{{etag "created-b"}}']
+  body: *shared
+- caller: editor-a
+  method: DELETE
+  path: '/v1/clusters/{{uid "created-b"}}'
+  headers:
+    If-Match: ['{{etag "created-b"}}']
+
+# Lists and continuation tokens must stay scoped to the current caller.
+- caller: viewer-a
+  method: GET
+  path: /v1/clusters
+- name: page-b
+  caller: editor-b
+  method: GET
+  path: /v1/clusters?page_size=1
+- caller: editor-b
+  method: GET
+  path: '/v1/clusters?page_size=1&page_key={{pageKey "page-b"}}'
+- caller: viewer-a
+  method: GET
+  path: '/v1/clusters?page_size=1&page_key={{pageKey "page-b"}}'
+
+# Callers cannot choose a namespace through the body or create one through the API.
+- caller: editor-a
+  method: POST
+  path: /v1/clusters
+  headers:
+    Content-Type: [application/json]
+  body:
+    metadata:
+      name: injected
+      namespace: tenant-org-b
+    spec: *spec
+- caller: new-tenant
+  method: POST
+  path: /v1/clusters
+  headers:
+    Content-Type: [application/json]
+  body: *shared
+- caller: viewer-a
+  method: GET
+  path: /v1/control-plane-classes
+
+# Deleting tenant B's UID must preserve tenant A and B's remaining object.
+- caller: editor-b
+  method: DELETE
+  path: '/v1/clusters/{{uid "created-b"}}'
+  headers:
+    If-Match: ['{{etag "created-b"}}']

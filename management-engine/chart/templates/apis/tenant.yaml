@@ -23,14 +23,8 @@ spec:
   {{- end }}
   template:
     metadata:
-      {{- if .Values.tenantAPI.pod.annotations }}
       annotations:
-        {{- with .Values.tenantAPI.pod }}
-        {{- with .annotations }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
-        {{- end }}
-      {{- end }}
+{{ include "management-engine.apiPodAnnotations" (dict "root" $ "api" .Values.tenantAPI "surface" "tenant") | indent 8 }}
       labels:
         app.kubernetes.io/component: tenant-api
         app.kubernetes.io/name: {{ include "management-engine.name" . | quote }}
@@ -76,11 +70,9 @@ spec:
         {{- end }}
         livenessProbe:
 {{ toYaml .Values.tenantAPI.livenessProbe | indent 10 }}
-{{ if or (eq .Values.tenantAPI.stateAccess.mode "remote") .Values.tenantAPI.extraVolumeMounts }}
         volumeMounts:
-{{ include "management-engine.apiMount" .Values.tenantAPI | indent 8 }}
+{{ include "management-engine.apiMount" (dict "root" $ "api" .Values.tenantAPI "surface" "tenant") | indent 8 }}
 {{ with .Values.tenantAPI.extraVolumeMounts }}{{ toYaml . | indent 8 }}{{ end }}
-{{ end }}
         name: api
         ports:
         - containerPort: 8080
@@ -105,11 +97,9 @@ spec:
         {{- else }}
         {}
         {{- end }}
-{{ if or (eq .Values.tenantAPI.stateAccess.mode "remote") .Values.tenantAPI.extraVolumes }}
       volumes:
-{{ include "management-engine.apiVolume" .Values.tenantAPI | indent 6 }}
+{{ include "management-engine.apiVolume" (dict "root" $ "api" .Values.tenantAPI "surface" "tenant") | indent 6 }}
 {{ with .Values.tenantAPI.extraVolumes }}{{ toYaml . | indent 6 }}{{ end }}
-{{ end }}
       serviceAccountName: {{ include "management-engine.apiServiceAccount" (dict "root" $ "api" .Values.tenantAPI "surface" "tenant") | quote }}
       {{- if and (hasKey .Values.tenantAPI "terminationGracePeriodSeconds") (ne .Values.tenantAPI.terminationGracePeriodSeconds nil) }}
       terminationGracePeriodSeconds: {{ .Values.tenantAPI.terminationGracePeriodSeconds }}

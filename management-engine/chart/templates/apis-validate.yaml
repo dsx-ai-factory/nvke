@@ -4,8 +4,17 @@
 {{- range $key, $api := dict "tenantAPI" .Values.tenantAPI "operatorAPI" .Values.operatorAPI -}}
 {{- if $api.enabled -}}
 {{- $_ := required (printf "%s.image.repository is required" $key) $api.image.repository -}}
+{{- $auth := default dict $api.auth -}}
+{{- range $kind := list "authentication" "authorization" -}}
+{{- $config := default dict (get $auth $kind) -}}
+{{- if or (hasKey $config "apiVersion") (hasKey $config "kind") -}}
+{{- fail (printf "%s.auth.%s must omit apiVersion and kind. The chart supplies them." $key $kind) -}}
+{{- end -}}
+{{- $_ := required (printf "%s.auth.%s.issuers is required" $key $kind) $config.issuers -}}
+{{- end -}}
+{{- $_ := required (printf "%s.auth.authentication.audiences is required" $key) $auth.authentication.audiences -}}
 {{- if eq $key "tenantAPI" -}}
-{{- $_ := required "tenantAPI.namespace is required while caller authentication is deferred" $api.namespace -}}
+{{- $_ := required "tenantAPI.namespace is required for datastore RBAC bindings" $api.namespace -}}
 {{- end -}}
 {{- if and (not $api.serviceAccount.create) (empty $api.serviceAccount.name) -}}
 {{- fail (printf "%s.serviceAccount.name is required when create=false" $key) -}}
@@ -24,7 +33,7 @@
 {{- range $api.args -}}
 {{- if hasPrefix "-" . -}}
 {{- $flag := trimAll "-" (first (splitList "=" .)) -}}
-{{- if has $flag (list "namespace" "kubeconfig" "context" "listen") -}}
+{{- if has $flag (list "namespace" "kubeconfig" "context" "listen" "auth-dir") -}}
 {{- fail (printf "%s: configure %s through named chart values, not args" $key $flag) -}}
 {{- end -}}
 {{- end -}}

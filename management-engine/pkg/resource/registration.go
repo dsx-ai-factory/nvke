@@ -19,6 +19,8 @@ type Registration struct {
 	// Mount checks datastore capabilities and installs the registered routes.
 	// Wrap the completed surface with WithLimits.
 	Mount func(*http.ServeMux, ClientConfig) error
+	// Info describes the registered resource and operations for host policy configuration.
+	Info ResourceInfo
 }
 
 // NewRegistration binds a public collection path to its datastore identity and enabled operations.
@@ -30,8 +32,8 @@ func NewRegistration[E ResourceHandler[I], I ResourceHandler[E]](path string, in
 		if err != nil {
 			return err
 		}
-		return Register(mux, path, server, server, nil, cfg.Naming, info.Verbs...)
-	}}
+		return register(mux, path, server, server, nil, cfg.Naming, info, cfg.WrapOperation)
+	}, Info: info}
 }
 
 // checkResource verifies served identity, scope, status and the verbs actually used by CRUDL.

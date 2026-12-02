@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# These claims are signed with a key generated for this test.
+editor-a:
+  organization: org-a
+  groups: [editors]
+editor-b:
+  organization: org-b
+  groups: [editors]
+viewer-a:
+  organization: org-a
+  groups: [viewers]
+new-tenant:
+  organization: org-new
+  groups: [editors]

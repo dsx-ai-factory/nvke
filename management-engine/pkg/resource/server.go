@@ -53,6 +53,20 @@ func Register[E any](
 	naming Naming,
 	verbs ...Operation,
 ) error {
+	return register(mux, path, reader, writer, selectorFields, naming, ResourceInfo{Verbs: verbs}, nil)
+}
+
+// register applies host authorization before executing each operation in its selected naming format.
+func register[E any](
+	mux *http.ServeMux,
+	path string,
+	reader ResourceReader[E],
+	writer ResourceWriter[E],
+	selectorFields []string,
+	naming Naming,
+	info ResourceInfo,
+	wrap func(ResourceInfo, Operation, http.Handler) http.Handler,
+) error {
 	if err := naming.Validate(); err != nil {
 		return err
 	}
@@ -75,13 +89,17 @@ func Register[E any](
 	}
 	var collection, item []string
 	for _, route := range resourceRoutes {
-		if slices.Contains(verbs, route.op) && ((route.op == OpGet || route.op == OpList) && reader != nil ||
+		if slices.Contains(info.Verbs, route.op) && ((route.op == OpGet || route.op == OpList) && reader != nil ||
 			(route.op == OpCreate || route.op == OpUpdate || route.op == OpDelete) && writer != nil) {
 			pattern := route.method + " " + path + route.suffix
-			mux.Handle(pattern, operationHandler[E]{
+			var handler http.Handler = operationHandler[E]{
 				reader: reader, writer: writer, op: route.op,
 				naming: naming, shape: shape, listShape: listShape, selectors: selectors,
-			})
+			}
+			if wrap != nil {
+				handler = wrap(info, route.op, handler)
+			}
+			mux.Handle(pattern, handler)
 			if route.op == OpCreate || route.op == OpList {
 				collection = append(collection, route.method)
 			} else {

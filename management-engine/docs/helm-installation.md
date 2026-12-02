@@ -100,13 +100,17 @@ Each `tenantAPI` and `operatorAPI` section accepts these settings:
 | `service.port` | Internal Service port, default `8080`, named `http`; targets the container's named `http` port on `8080`. |
 | `stateAccess.mode`, `stateAccess.kubeconfigSecret.name`, `.key`, `stateAccess.context` | Local ServiceAccount access or an existing remote kubeconfig reference. |
 | `args` | Additional server options, including `--field-naming=snake_case` or `--field-naming=camelCase`. |
+| `auth.authentication`, `auth.authorization` | Required issuer, audience and tenant/role mappings. Omit `apiVersion` and `kind`. |
 
-Set `tenantAPI.namespace` explicitly. The current tenant server uses this one
-namespace for every request through its temporary `--namespace` option; caller
-identity-to-tenant routing and caller authentication are not implemented here.
-The default probes are `/healthz` and `/readyz`; readiness checks datastore API
+Use distinct audiences for tenant and operator APIs. The chart mounts these settings
+with its packaged roles and policies in a ConfigMap for each API. A Helm upgrade
+that changes a bundle restarts that API's pods.
+
+`tenantAPI.namespace` selects the datastore RBAC binding. Requests route to
+`tenant-<authenticated tenant ID>`, which must already exist.
+The default probes are `/healthz` and `/readyz`. Readiness checks datastore API
 discovery, rather than proving every RBAC operation succeeds. Additional `args`
-cannot override namespace, listen address or datastore connection settings.
+cannot override namespace, listen address, datastore connection or auth settings.
 
 With local state enabled, the chart automatically binds the tenant ServiceAccount
 to its namespace-scoped cluster permissions and read-only catalog role. It binds
@@ -151,9 +155,8 @@ namespace. Names follow the chart's fullname settings with `-tenant-api` and
 `-operator-api` suffixes. Selectors include both the API component and Helm release;
 each Service targets only its corresponding Deployment. The tenant Service's
 named `http` port is the interface for subsequent route integration. Both APIs
-currently serve HTTP without caller authentication. Restrict access to trusted
-internal callers while the authentication and exposure integration is completed;
-the operator API remains internal. The chart's optional metrics NetworkPolicy
+serve authenticated HTTP. The operator API remains internal.
+The chart's optional metrics NetworkPolicy
 selects the manager, so site policy must separately control API ingress and egress.
 
 ## Tenant API integration responsibilities
@@ -162,12 +165,11 @@ The chart packages the manager, state and independently enabled tenant and opera
 APIs. Each API has a separate Deployment, ServiceAccount and internal ClusterIP
 Service. The manager also has an optional metrics Service.
 The [tenant API registration design](https://docs.google.com/document/d/1sX8NWUMMkxvXnxeamuq0xBt4GnrFiRfueu6maI9d_1I/edit)
-describes the planned exposure integration; the detailed operator contract is
-tracked in [CLI-129](https://linear.app/nvidia/issue/CLI-129).
+describes the planned exposure integration.
 
 | Requirement | Chart / API packaging | Site operator or integration |
 | --- | --- | --- |
-| Services | Current chart supplies the optional manager metrics Service. CLI-126 supplies separate tenant and operator API Services. | Choose installation namespaces and supply the existing identities and configuration referenced by the workloads. |
+| Services | The chart supplies the optional manager metrics Service and separate tenant and operator API Services. | Choose installation namespaces and supply the existing identities and configuration referenced by the workloads. |
 | Gateway or proxy | Follow-up exposure packaging adds an optional tenant HTTPRoute and Gateway ingress rule. | Supply a Gateway/listener or configure an existing proxy to target the tenant Service. |
 | Request routing | The tenant exposure contract uses `/v1/` paths, forwards the caller's `Authorization` header unchanged, and uses HTTP from the entry point to the tenant Service. | Configure the entry point to honor that contract. |
 | TLS, hostname and DNS | Site-specific public names and certificates are supplied through integration settings. | Terminate external TLS and provide the hostname, certificate and DNS record. |

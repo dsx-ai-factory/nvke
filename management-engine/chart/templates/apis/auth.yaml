@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+{{- range $surface, $api := dict "tenant" .Values.tenantAPI "operator" .Values.operatorAPI }}
+{{- if $api.enabled }}
+{{- $context := dict "root" $ "api" $api "surface" $surface }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "management-engine.apiAuthName" $context }}
+  namespace: {{ $.Release.Namespace | quote }}
+data:
+  {{- include "management-engine.apiAuthData" $context | nindent 2 }}
+{{- end }}
+{{- end }}

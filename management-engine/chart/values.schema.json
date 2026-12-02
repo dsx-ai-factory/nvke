@@ -284,6 +284,7 @@
             "namespace": {
               "type": "string",
               "maxLength": 63,
+              "description": "Namespace for the tenant API datastore RBAC binding. Request routing uses tenant-<authenticated tenant ID>.",
               "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
             }
           }
@@ -555,6 +556,20 @@
           "items": {
             "type": "object"
           }
+        },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "authentication": {
+              "type": "object",
+              "description": "Issuer, audience and admission configuration. The chart supplies apiVersion and kind."
+            },
+            "authorization": {
+              "type": "object",
+              "description": "Tenant and role mappings for the packaged policies. The chart supplies apiVersion and kind."
+            }
+          }
         }
       },
       "allOf": [
@@ -571,7 +586,8 @@
           },
           "then": {
             "required": [
-              "stateAccess"
+              "stateAccess",
+              "auth"
             ],
             "properties": {
               "stateAccess": {

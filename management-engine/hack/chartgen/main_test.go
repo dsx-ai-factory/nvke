@@ -322,18 +322,24 @@ func changeAPIDefaults(t *testing.T) {
 // checkGeneratedAPIs verifies canonical API settings and auth assets survive chart generation.
 func checkGeneratedAPIs(t *testing.T, run func(string, ...string) []byte, omitEnv bool) {
 	t.Helper()
-	values := []byte(`{
-  "controller": {
-    "enabled": false
-  },
-  "tenantAPI": {
-    "enabled": true,
-    "namespace": "tenant-one"
-  },
-  "operatorAPI": {
-    "enabled": true
-  }
-}`)
+	data, err := os.ReadFile("config/samples/all-components-values.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sample map[string]any
+	if err := yaml.Unmarshal(data, &sample); err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]any{"controller": map[string]any{"enabled": false}}
+	for _, surface := range []string{"tenantAPI", "operatorAPI"} {
+		settings[surface] = map[string]any{
+			"enabled": true, "namespace": "tenant-one", "auth": sample[surface].(map[string]any)["auth"],
+		}
+	}
+	values, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile("api-values.json", values, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -346,6 +352,12 @@ func checkGeneratedAPIs(t *testing.T, run func(string, ...string) []byte, omitEn
 			break
 		} else if err != nil {
 			t.Fatal(err)
+		}
+		if obj.GetKind() == "ConfigMap" {
+			policy, _, _ := unstructured.NestedString(obj.Object, "data", "policies.cedar")
+			if !strings.Contains(policy, "// Source propagation check.") {
+				t.Fatal("auth policy did not propagate into the ConfigMap")
+			}
 		}
 		if obj.GetKind() == "Service" {
 			port, _, _ := unstructured.NestedSlice(obj.Object, "spec", "ports")

@@ -7,6 +7,7 @@ package resource
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -100,6 +101,9 @@ type ClientConfig struct {
 	Namespace func(context.Context) (string, error)
 	// Naming selects the HTTP contract. Its zero value uses snake_case.
 	Naming Naming
+	// WrapOperation adds host authorization before parsing or executing each registered operation.
+	// Nil leaves authorization to the host's outer middleware.
+	WrapOperation func(ResourceInfo, Operation, http.Handler) http.Handler
 }
 
 // RequestOptions carries concurrency information for one operation.

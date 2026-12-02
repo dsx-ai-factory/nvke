@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
+caller: catalog-admin
 method: POST
 path: /v1/machine-images
 headers:

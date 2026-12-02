@@ -63,7 +63,7 @@ func load(opts Options) (*bundle, error) {
 	if opts.Dir == "" {
 		return nil, errors.New("the bundle directory is not set")
 	}
-	dir, err := resolveGeneration(opts.Dir)
+	dir, err := ResolveDirectory(opts.Dir)
 	if err != nil {
 		return nil, err
 	}
@@ -112,20 +112,20 @@ func load(opts Options) (*bundle, error) {
 	return b, nil
 }
 
-// resolveGeneration returns the directory that holds the current generation of
-// a mounted ConfigMap, so every file in one load comes from the same update.
-// The kubelet writes each update to a new directory, then points the "..data"
-// symlink at it. A directory with no "..data" is read as it is.
-func resolveGeneration(dir string) (string, error) {
-	resolved, err := filepath.EvalSymlinks(filepath.Join(dir, "..data"))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return dir, nil
-	case err != nil:
-		return "", fmt.Errorf("resolve the bundle directory: %w", err)
-	default:
-		return resolved, nil
+// ResolveDirectory pins a projected ConfigMap to its current directory for consistent reads.
+// Plain directories are returned unchanged. A removed generation causes subsequent reads to fail.
+func ResolveDirectory(dir string) (string, error) {
+	link := filepath.Join(dir, "..data")
+	resolved, err := filepath.EvalSymlinks(link)
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, linkErr := os.Lstat(link); errors.Is(linkErr, fs.ErrNotExist) {
+			return dir, nil
+		}
 	}
+	if err != nil {
+		return "", fmt.Errorf("resolve the bundle directory: %w", err)
+	}
+	return resolved, nil
 }
 
 // entityJSON is one role in rolesFile, as Cedar entity JSON. Attrs is here so

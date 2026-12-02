@@ -99,6 +99,7 @@ func NewSourceLister[S any](cfg ClientConfig, info ResourceInfo) (func(context.C
 	}, nil
 }
 
+// readRegistration mounts projected catalog reads with their resource metadata.
 func readRegistration[S visibleSource, E namedView](
 	path string,
 	info ResourceInfo,
@@ -127,8 +128,8 @@ func readRegistration[S visibleSource, E namedView](
 		reader := &projectedReader[S, E]{source: &datastoreSource[S]{store}, project: projectCatalog, fields: fields,
 			identity: store.cfg.Datastore.Host + "/" + cfg.Surface + "/" + path + "/" +
 				info.GVK.String() + "/" + info.Resource + "/" + string(info.Scope)}
-		return Register(mux, path, reader, nil, fields, cfg.Naming, info.Verbs...)
-	}}
+		return register(mux, path, reader, nil, fields, cfg.Naming, info, cfg.WrapOperation)
+	}, Info: info}
 }
 
 // readSource returns complete source lists and their trusted namespace for continuation binding.

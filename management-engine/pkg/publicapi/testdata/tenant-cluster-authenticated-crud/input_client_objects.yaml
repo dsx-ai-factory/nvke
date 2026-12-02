@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-org-a
+  labels:
+    nvke.nvidia.com/tenant: "true"
+    nvke.nvidia.com/tenant-id: org-a
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-org-b
+  labels:
+    nvke.nvidia.com/tenant: "true"
+    nvke.nvidia.com/tenant-id: org-b
