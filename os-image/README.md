@@ -125,7 +125,13 @@ make -C os-image/packer os-image-non-fde SERIAL_CONSOLE=ttyS1
 Only the installed system moves; the installer keeps the first UART, where the
 build VM captures its log. A locally built `ttyS1` image therefore shows nothing
 in `run-vm`/`boot-smoke`'s serial view — QEMU gives the guest one UART — but
-those tools check over SSH and still pass.
+those tools check over SSH. `boot-smoke` also checks the console on the kernel
+command line, so give it the value the image was built with, or it expects the
+architecture default and fails:
+
+```bash
+make -C os-image boot-smoke SERIAL_CONSOLE=ttyS1
+```
 
 Packer validates against `^tty[A-Za-z0-9]+$`. That is a boundary, not a typo
 check: the value is written into a file grub sources as shell. `configure-console.sh`
