@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
+	"github.com/dsx-ai-factory/nvke/controller/test/e2e/internal/nvke"
 )
 
 const upgradeStartingKubernetesVersion = "1.35.3"
@@ -37,8 +38,20 @@ func upgradeHops() []string {
 	return upgradeKubernetesVersionChain[:n]
 }
 
-func validateK8sUpgrade(test *tenantTest) {
-	for _, targetVersion := range upgradeHops() {
+// upgradeTargets returns the versions that an entry upgrades to, one after the
+// other: the chain of upgradeHops, or the one version that the entry names.
+// An entry names its own where the chain does not fit its backend. A pod VM
+// node runs the Kubernetes version of its node image, and the pod VM lane has
+// the image of one more version.
+func upgradeTargets(to string) []string {
+	if to != "" {
+		return []string{to}
+	}
+	return upgradeHops()
+}
+
+func validateK8sUpgrade(test *tenantTest, to string) {
+	for _, targetVersion := range upgradeTargets(to) {
 		It(fmt.Sprintf("upgrades the control plane Kubernetes version to %s", targetVersion),
 			upgradeControlPlaneTo(test, targetVersion),
 			Label("lifecycle", "upgrade"), NodeTimeout(2*time.Hour+15*time.Minute))
@@ -57,7 +70,7 @@ func upgradeControlPlaneTo(test *tenantTest, targetVersion string) func(context.
 		}
 
 		By(fmt.Sprintf("Upgrading the control plane from %s to %s", currentVersion, targetVersion))
-		upgraded, err := test.nvke.UpgradeClusterControlPlane(ctx, test.cluster.ID, targetVersion)
+		upgraded, err := requestControlPlaneUpgrade(ctx, test, targetVersion)
 		Expect(err).NotTo(HaveOccurred(), "should request the control-plane upgrade")
 		Expect(upgraded.ControlPlaneKubernetesVersion).To(Equal(targetVersion))
 
@@ -105,6 +118,17 @@ func upgradeControlPlaneTo(test *tenantTest, targetVersion string) func(context.
 		}
 		validateOVNLifecycleTraffic(ctx, test, "Kubernetes upgrade to "+targetVersion, replacementControlPlaneNodeNames...)
 	}
+}
+
+// requestControlPlaneUpgrade sends the upgrade request of the backend. Each
+// backend but one sends the version alone. A pod VM node runs the Kubernetes
+// version of its node image, so the request of that backend names the machine
+// template with the image of the target version beside the version.
+func requestControlPlaneUpgrade(ctx context.Context, test *tenantTest, targetVersion string) (*api.Cluster, error) {
+	if test.spec.Backend == nvke.BackendPodVM {
+		return test.nvke.UpgradePodVMClusterControlPlane(ctx, test.cluster.ID, targetVersion)
+	}
+	return test.nvke.UpgradeClusterControlPlane(ctx, test.cluster.ID, targetVersion)
 }
 
 func assertKubeadmKubernetesVersion(ctx context.Context, tenantClient client.Client, expected string) error {

@@ -442,6 +442,208 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		options:  nvke.Options{Provision: 30 * time.Minute, Delete: 10 * time.Minute, Poll: 10 * time.Second},
 		validate: validations{clusterConfig: true, nodeReplacement: true, manualScaleDown: true, nodePoolLifecycle: true, nodePoolCascade: true},
 	}),
+	// The control plane nodes of this entry are Kata pods of
+	// cluster-api-provider-podvm on the management cluster, and its worker is
+	// a container of the NICo simulator. The shape and the checks are those
+	// of the "nico-vms" happy path above, encrypted for the same reason.
+	//
+	// Its management cluster is the kind host cluster of
+	// controller/hack/podvm-kind, which only the pod VM lane builds. So the
+	// entry carries no label of another entry: "podvm" names the backend, as
+	// "capd" and "nico-vms" do, and "podvm-happy-path" names this entry. It is
+	// not "happy-path", because test-e2e-happy-path in controller/Makefile
+	// selects that label for every backend.
+	//
+	// OIDC is on in the deploy path of that host cluster
+	// (controller/deploy/podvm-e2e/controller/overlay.yaml), so the two OIDC
+	// specs run in this entry and in each other entry of the backend that is
+	// not provisioningOnly. The pod VM provider reads the kubeconfig Secret
+	// of the cluster through the SPIRE exec-auth plugin then.
+	Entry("podvm", Ordered, ContinueOnFailure, Label("podvm", "podvm-happy-path"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+			etcdEncrypted:      true,
+		},
+		options:  nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{scale: true, reboot: true, agentTrace: true, cisBenchmark: true, cisBenchmarkAfterScale: true},
+	}),
+	// The node pool operations of the "nico-containers" happy path, on a
+	// cluster of the podvm backend. None of them reaches the pod VM provider:
+	// they call the REST surface of the NVKE controller or the tenant cluster,
+	// and the workers are containers of the same simulator. They have an
+	// entry of their own, as nico-vms has, because the entry above has the
+	// scans and the reboot, and one job of the pod VM lane has about an hour.
+	// The cluster is not encrypted, as in those two entries.
+	//
+	// The entry also has the post ready checks and the certificate renewal of
+	// the "CAPD" entry. Two of them reach a control plane node of this
+	// backend: the memory that each node reserves, and the restart of the
+	// static pods of each control plane node with new certificates. The
+	// memory check wants one reservation for each node, so the entry names
+	// the reservation of the control plane, with the value that the request
+	// has without it.
+	Entry("podvm node pools", Ordered, ContinueOnFailure, Label("podvm", "podvm-nodepool"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3, SystemReservedMemory: podvmSystemReservedMemory},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+		},
+		options: nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		// In the order in which the subtree runs them.
+		validate: validations{
+			postReadyChecks: true, certificateRenewal: true,
+			csrApproval: true, clusterConfig: true,
+			nodeReplacement: true, manualScaleDown: true,
+			nodePoolLifecycle: true, nodePoolCascade: true,
+		},
+	}),
+	// Two pod ranges on a cluster of the podvm backend, with the ranges of
+	// the "nico-vms multi pod CIDRs" entry. The spec that checks them is in
+	// each entry, and it skips itself where the cluster has one range.
+	//
+	// The entry has little else to do, so it also grows the control plane to
+	// four nodes and lets the controller shed one. A fourth control plane
+	// node is one more Kata pod with two more volumes, in a failure domain
+	// that has a control plane pod already. The other specs of the
+	// control-plane controller are in the "podvm control-plane controller"
+	// entry.
+	Entry("podvm multi pod CIDRs", Ordered, ContinueOnFailure, Label("podvm", "podvm-multi-pod-cidrs"), testSpec{
+		buildSpec: podvmMultiPodCIDRSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+		},
+		options:  nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{controlPlaneController: true, controlPlaneControllerScaleDown: true},
+	}),
+	// The upgrade of the Kubernetes version on a cluster of the podvm
+	// backend. A node of that backend runs the version of its node image, so
+	// the request names the machine template with the image of the new
+	// version, see requestControlPlaneUpgrade, and the pod VM lane builds
+	// that image when PODVM_E2E_UPGRADE_VERSION names the version. The chain
+	// of the other upgrade entry needs images that no page of the backend
+	// has, so the entry names its own target.
+	//
+	// The cluster is not encrypted at its create, and the entry turns etcd
+	// encryption on before the upgrade. The upgrade then replaces each
+	// control plane node, so it also shows that a new node joins a cluster
+	// that was encrypted after its create.
+	Entry("podvm k8s upgrade", Ordered, ContinueOnFailure, Label("podvm", "podvm-upgrade"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+		},
+		options:  nvke.Options{Provision: 15 * time.Minute, Upgrade: 30 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{brownfieldEtcdEncryption: true, upgrade: true, upgradeTo: podvmUpgradeKubernetesVersion},
+	}),
+	// The CLI row of the podvm backend, in the shape of the two "via nvkectl"
+	// entries above: one control plane node, no worker at the create, and
+	// the nvkectl binary in the place of the API client. The scenarios of
+	// controller/hack/podvm-kind send the same commands by hand. Here the
+	// specs read back what each command did, and the node pool spec makes a
+	// worker pool with the request of this backend.
+	//
+	// The specs of the CLI carry the label "nvkectl" in each entry. The entry
+	// itself has "podvm-nvkectl", so that the filter of a lane of another
+	// backend never selects a part of it. The pod VM lane gives the binary to
+	// the specs in NVKECTL_BIN.
+	Entry("podvm via nvkectl", Ordered, ContinueOnFailure, Label("podvm", "podvm-nvkectl"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1},
+		},
+		options:   nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		createVia: clientNvkectl,
+		validate:  validations{provisioningOnly: true},
+	}),
+	// The control-plane controller specs that the entry with two pod ranges
+	// leaves out, on a cluster that starts with one control plane node, as
+	// the CAPD entry of that name does: the labels of the control plane
+	// nodes, the update from one node to three, and the three delete specs.
+	// One of the delete specs stops the kubelet of a node. A node of this
+	// backend is no Docker container, so the spec stops it through a pod on
+	// the node, see stopKubeletThroughPod.
+	//
+	// It has no rolling update: the spec rolls the nodes with a new version
+	// alone, and a node of this backend runs the version of its node image.
+	// The "podvm k8s upgrade" entry rolls each control plane node.
+	//
+	// Its last spec is one that only this backend has: a control plane node
+	// loses its etcd volume claim and its pod, and is replaced through NVKE.
+	// It is in this entry because the control plane has three ready nodes
+	// after the delete specs, and nothing follows it but the delete of the
+	// cluster.
+	Entry("podvm control-plane controller", Ordered, ContinueOnFailure, Label("podvm", "podvm-cp-controller"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1, NodeLabels: map[string]string{controlPlaneTestLabelKey: "true"}},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+		},
+		options: nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		// In the order in which the subtree runs them.
+		validate: validations{
+			controlPlaneController:       true,
+			controlPlaneNodeLabels:       true,
+			controlPlaneControllerUpdate: true,
+			controlPlaneControllerDelete: true,
+			podvmLostVolumeClaim:         true,
+		},
+	}),
+	// A cluster of the podvm backend that is born with etcd encryption, as
+	// the entries of that name of CAPD and nico-containers are: the checks of
+	// encryption at rest, and the rotation of the key while the API servers
+	// go on with no restart.
+	Entry("podvm with etcd encryption", Ordered, ContinueOnFailure, Label("podvm", "podvm-encryption"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+			etcdEncrypted:      true,
+		},
+		options: nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{
+			etcdEncryption: true,
+			// What no other entry checks, and what only this backend has.
+			podTrafficAfterCreate: true, podvmPlacement: true, podvmCleanup: true,
+			podvmLostPod: true,
+		},
+	}),
+	// OIDC on a cluster of the podvm backend that was created without it, as
+	// the entries of that name of CAPD and nico-containers: the update of the
+	// cluster turns it on, the API server of each control plane node gets its
+	// authentication configuration, and the kubeconfig Secret of the cluster
+	// changes to the SPIRE exec-auth plugin, which the pod VM provider then
+	// has to use too.
+	//
+	// The entry then grows the control plane to four nodes and lets the
+	// controller shed one. So a control plane node joins a cluster that got
+	// OIDC after its create, which no other entry shows: the change writes
+	// the kubeadm configuration of the cluster, and only a node that joins
+	// later reads it.
+	//
+	// It needs nvkeOIDCAuth in the deploy path of the host cluster, which
+	// controller/deploy/podvm-e2e has. The leg "encryption" of the pod VM lane
+	// selects it with "podvm-oidc-enable".
+	//
+	// It also needs a node agent that waits, after it wrote the authentication
+	// configuration of a node, until the API server of that node has loaded
+	// it. NVKE reports OIDC as enabled when the last node agent has answered,
+	// and the Service of the endpoint gives a call to any of the three API
+	// servers. An API server takes a new configuration into use about ten
+	// seconds after the file changed. So with a node agent that answers at
+	// once, the API server of the last node answers 401 to a SPIRE token for
+	// about ten seconds after that report.
+	Entry("podvm brownfield OIDC enablement", Ordered, ContinueOnFailure, Label("podvm", "podvm-oidc-enable"), testSpec{
+		buildSpec: podvmSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+		},
+		options:  nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{brownfieldOIDC: true, controlPlaneController: true, controlPlaneControllerScaleDown: true},
+	}),
 	// The only entry that runs on hardware, and so the only one needing
 	// -e2e.environment. Opt-in via the "nico-forge" label, and that label
 	// alone: everything above runs against a simulator on the runner, while
@@ -619,6 +821,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			deleteAccepted      bool
 			previousAgentMethod string
 			agentMethodChanged  bool
+			// What the pod VM cleanup spec reads while the cluster is there,
+			// for its checks after the delete.
+			podvmLeft podvmCleanup
 		)
 
 		// Record any spec failure so the cluster delete can honor preserveOnFailure.
@@ -668,6 +873,15 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				validateOIDCPostCreate(&test)
 			}
 			validateNodeReadinessPostCreate(&test, provision)
+			if spec.validate.podTrafficAfterCreate {
+				validatePodTrafficPostCreate(&test)
+			}
+			if spec.validate.podvmPlacement {
+				validatePodVMPlacementPostCreate(&test)
+			}
+			if spec.validate.podvmCleanup {
+				validatePodVMCleanupPostCreate(&test, &podvmLeft)
+			}
 			if spec.validate.cisBenchmark {
 				validateCISBenchmark(&test, "after creation")
 			}
@@ -718,8 +932,11 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			if spec.validate.reboot {
 				validateLabelReboot(&test)
 			}
+			if spec.validate.podvmLostPod {
+				validatePodVMLostPod(&test)
+			}
 			if spec.validate.upgrade {
-				validateK8sUpgrade(&test)
+				validateK8sUpgrade(&test, spec.validate.upgradeTo)
 				if spec.validate.cisBenchmarkAfterUpgrade {
 					validateCISBenchmark(&test, "after the upgrade")
 				}
@@ -767,6 +984,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			}
 			if spec.validate.controlPlaneControllerRebalance {
 				validateControllerManagedControlPlaneRebalance(&test)
+			}
+			if spec.validate.podvmLostVolumeClaim {
+				validatePodVMLostVolumeClaim(&test)
 			}
 			if spec.validate.nodePoolLifecycle {
 				validateAdditionalNodePool(&test)
@@ -836,6 +1056,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			}
 			if spec.validate.etcdEncryption {
 				validateEtcdEncryptionPostDelete(&test)
+			}
+			if spec.validate.podvmCleanup {
+				validatePodVMCleanupPostDelete(&test, &podvmLeft)
 			}
 		})
 
@@ -1084,6 +1307,28 @@ type validations struct {
 	// cisBenchmarkAfterScale scans the cluster while scale has added a node to
 	// each worker pool, before scaling them back down.
 	cisBenchmarkAfterScale bool
+	// upgradeTo is the one Kubernetes version that upgrade goes to, in place
+	// of the chain of upgradeHops. Empty means the chain. Only an entry whose
+	// backend cannot walk the chain sets it, see upgradeTargets.
+	upgradeTo string
+	// podTrafficAfterCreate checks pod and Service traffic between the nodes
+	// right after the cluster is ready, before a spec changes a node.
+	podTrafficAfterCreate bool
+	// podvmPlacement checks, on the management cluster, the Service of the
+	// control plane endpoint and the spread of the control plane pods of a
+	// cluster of the podvm backend.
+	podvmPlacement bool
+	// podvmLostPod deletes the pod of one control plane node of a cluster of
+	// the podvm backend and waits for the provider to make it again.
+	podvmLostPod bool
+	// podvmCleanup checks, after the delete of a cluster of the podvm
+	// backend, that the management cluster has no pod, volume claim, Service
+	// or provider object of the cluster, and that its volumes are free.
+	podvmCleanup bool
+	// podvmLostVolumeClaim deletes the etcd volume claim and the pod of one
+	// control plane node of a cluster of the podvm backend, checks that the
+	// provider makes no empty claim, and replaces the node through NVKE.
+	podvmLostVolumeClaim bool
 }
 
 // managementCluster is the cluster the controller runs on, which a tenant test reaches
@@ -1427,6 +1672,11 @@ func preferredControlPlaneVIP(backend nvke.Backend) string {
 		// range to pick an unused address out of, and the controller reads an empty VIP
 		// as "do not configure kube-vip". initCluster skips the search when
 		// the preference is empty.
+		return ""
+	case nvke.BackendPodVM:
+		// None. The endpoint is the control plane Service of the pod VM
+		// provider, which the request names as controlPlaneEndpoint, and the
+		// controller takes no VIP together with it.
 		return ""
 	default:
 		panic(fmt.Sprintf("no preferred control-plane VIP for backend %q", backend))
@@ -2034,6 +2284,76 @@ func nicoNodePoolSpecs(pools []nvke.NodePoolSpec, defaultName, defaultNodeNamePr
 		})
 	}
 	return out
+}
+
+// What the node image of the kind host cluster in controller/hack/podvm-kind
+// carries, as cli/examples/podvm-cluster.yaml names it. A pod VM node runs the
+// Kubernetes version and the CNI packages of its image, so the request names
+// both.
+const (
+	podvmKubernetesVersion = "1.36.4"
+	podvmCNIVersion        = "2.4.2"
+	// The version of the second node image, which scenario 7 of that folder
+	// builds from kindest/node:v1.37.0 and the pod VM lane builds for its
+	// upgrade leg.
+	podvmUpgradeKubernetesVersion = "1.37.0"
+	// The reservation of the worker pool in that example. The control plane
+	// skeleton has the same value, because the default is more memory than
+	// the guest of a pod has.
+	podvmSystemReservedMemory = "512Mi"
+)
+
+// podvmSpec builds a topology whose control plane nodes are Kata pods of
+// cluster-api-provider-podvm and whose workers are containers of the NICo
+// simulator. The workers take the seed identifiers of the nico-containers
+// entries. What belongs to the host cluster, such as the address of the
+// control plane Service and the node image, is in the skeletons of
+// internal/nvke/podvm_request.go.
+func podvmSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterSpec {
+	return nvke.ClusterSpec{
+		Name:              name,
+		Backend:           nvke.BackendPodVM,
+		KubernetesVersion: cmp.Or(shape.kubernetesVersion, podvmKubernetesVersion),
+		CNIPlugin:         cmp.Or(shape.cniPlugin, CNIPluginOVN),
+		CNIVersion:        podvmCNIVersion,
+		SiteID:            nicoSiteID,
+		VpcID:             nicoVpcID,
+		ControlPlane: nvke.ControlPlane{
+			EtcdEncrypted: shape.etcdEncrypted,
+			// The builder refuses a VIP, so an entry that names one fails
+			// at the create and not later.
+			ControlPlaneVIP: shape.controlPlaneVIP,
+			// No defaults here: the control plane skeleton has the
+			// reservation and the surge of the example.
+			Config: shape.controlPlaneConfig,
+		},
+		Workers: podvmNodePoolSpecs(shape.workerPools, "worker", "w"),
+	}
+}
+
+// podvmNodePoolSpecs fills each worker pool as nicoNodePoolSpecs does, with
+// the system reservation of the example in place of 1Gi.
+func podvmNodePoolSpecs(pools []nvke.NodePoolSpec, defaultName, defaultNodeNamePrefix string) []nvke.NodePoolSpec {
+	out := nicoNodePoolSpecs(pools, defaultName, defaultNodeNamePrefix)
+	for i := range out {
+		out[i].SystemReservedMemory = cmp.Or(pools[i].SystemReservedMemory, podvmSystemReservedMemory)
+	}
+	return out
+}
+
+// podvmMultiPodCIDRSpec is podvmSpec with the two pod ranges and the Service
+// range of nicoVMSMultiPodCIDRSpec. The suffix of the name is short: the name
+// of a control plane Machine starts with the name of the cluster, it is the
+// host name of the node, and a host name ends at 63 characters.
+func podvmMultiPodCIDRSpec(cfg config.Config, name string, shape clusterShape) nvke.ClusterSpec {
+	spec := podvmSpec(cfg, name, shape)
+	spec.Name = name + "-mpc"
+	spec.Network = &nvke.ClusterNetworkSpec{
+		PodCIDR:          nicoVMSMultiPodCIDR,
+		ServiceCIDR:      nicoVMSMultiPodServiceCIDR,
+		ExpectedPodCIDRs: []string{"10.250.0.0/23", "10.252.0.0/22"},
+	}
+	return spec
 }
 
 // nico-vms Forge emulator seed identifiers, mirroring

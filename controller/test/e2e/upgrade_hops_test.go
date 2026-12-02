@@ -23,3 +23,15 @@ func TestUpgradeHops(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradeTargets(t *testing.T) {
+	t.Setenv("NKE_E2E_UPGRADE_HOPS", "")
+	if got := upgradeTargets(""); len(got) != len(upgradeKubernetesVersionChain) || got[0] != upgradeKubernetesVersionChain[0] {
+		t.Errorf("an entry that names no version: got %v, want the chain %v", got, upgradeKubernetesVersionChain)
+	}
+	// The cap of the chain is not for an entry that names its own version.
+	t.Setenv("NKE_E2E_UPGRADE_HOPS", "1")
+	if got := upgradeTargets("1.37.0"); len(got) != 1 || got[0] != "1.37.0" {
+		t.Errorf("an entry that names 1.37.0: got %v, want that version alone", got)
+	}
+}

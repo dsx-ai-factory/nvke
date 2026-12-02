@@ -273,5 +273,12 @@ func workerNodePoolRequest(test *tenantTest, name, nodeNamePrefix string) (api.C
 		spec := nicoNodePoolSpecs([]nvke.NodePoolSpec{base}, name, nodeNamePrefix)[0]
 		return nvke.NicoNodePoolRequest(test.cluster.ID, test.cluster.Name, nicoVpcID, spec)
 	}
+	if test.spec.Backend == nvke.BackendPodVM {
+		// podvmNodePoolSpecs is what the cluster-create path uses, as
+		// nicoNodePoolSpecs is for nico-containers above. The workers of both
+		// backends are containers of the NICo simulator.
+		spec := podvmNodePoolSpecs([]nvke.NodePoolSpec{base}, name, nodeNamePrefix)[0]
+		return nvke.PodVMNodePoolRequest(test.cluster.ID, test.cluster.Name, nicoSiteID, nicoVpcID, spec)
+	}
 	return api.CreateNodePoolRequest{}, fmt.Errorf("node pool lifecycle is unsupported for backend %q", test.spec.Backend)
 }

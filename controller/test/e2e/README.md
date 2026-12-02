@@ -38,7 +38,50 @@ became configurable.
 
 When you want to run the same validations across different cluster configurations, you can use table tests (`DescribeTableSubtree`).
 
-Currently, we have tables that run against different backends (`nico-vms` and `capd`). In the future, this structure allows us to easily test across different Kubernetes versions or other infrastructure variables.
+Currently, we have tables that run against different backends (`nico-vms`, `capd` and `podvm`). In the future, this structure allows us to easily test across different Kubernetes versions or other infrastructure variables.
+
+### The podvm backend
+
+The entries of the `podvm` backend create clusters whose control plane nodes are Kata pods of [`cluster-api-provider-podvm`](../../../cluster-api-provider-podvm/README.md) on the management cluster, and whose workers are containers of the NICo simulator. The shared specs run on them through the table, as on the other backends.
+
+| Entry | Label | Leg | What it checks beside the create, the readiness and the delete |
+|---|---|---|---|
+| `podvm` | `podvm-happy-path` | `scenarios` | The checks of the `nico-vms` happy path: the CIS scans, the agent trace, a scale up and down, and a reboot of a worker |
+| `podvm node pools` | `podvm-nodepool` | `pools` | The post ready checks and the certificate renewal of the `CAPD` entry, and the node pool operations of the `nico-containers` happy path: the serving certificate of a kubelet, the configuration that the cluster reports, the replacement of a worker, a scale down, a second pool, and a pool that goes with the cluster |
+| `podvm multi pod CIDRs` | `podvm-multi-pod-cidrs` | `pools` | Two pod ranges. The control plane grows to four nodes and sheds one |
+| `podvm k8s upgrade` | `podvm-upgrade` | `upgrade` | etcd encryption on a cluster that was created without it, and then the upgrade of the control plane to Kubernetes 1.37.0 |
+| `podvm via nvkectl` | `podvm-nvkectl` | `controller` | The cluster and a worker pool through the `nvkectl` binary |
+| `podvm control-plane controller` | `podvm-cp-controller` | `controller` | A control plane that starts with one node: its node labels, the update to three nodes, and the three delete specs. Then what only this backend has: a control plane node that lost its etcd volume claim and its pod, with the replace of that node |
+| `podvm with etcd encryption` | `podvm-encryption` | `encryption` | Encryption at rest and the rotation of the key. And what no other entry checks or only this backend has: pod traffic right after the create, the endpoint and the placement of the control plane pods, a lost control plane pod, and nothing left on the management cluster after the delete |
+| `podvm brownfield OIDC enablement` | `podvm-oidc-enable` | `encryption` | OIDC on a cluster that was created without it, and then a fourth control plane node |
+
+Each entry also has the label `podvm`. A leg is one job of the lane `PodVM E2E`. `controller/hack/ci/podvm-e2e.sh` names the label filter of each leg, and `PODVM_E2E_LEG` selects one. A pull request runs the leg `scenarios`, and so the entry `podvm` alone. The nightly schedule and a run by hand run all five legs, as the other backends keep their full rows for `main`, the schedule and a run by hand.
+
+The entry `podvm brownfield OIDC enablement` needs a node agent that waits, after it wrote the authentication configuration of a node, until the API server of that node has loaded it. NVKE reports OIDC as enabled when the last node agent has answered, and the Service of the endpoint gives a call to any of the three API servers. With a node agent that answers at once, the API server of the last node answers 401 to a SPIRE token for about ten seconds after that report.
+
+Its management cluster is not the one of the other backends. It is the kind host cluster of [`controller/hack/podvm-kind`](../../hack/podvm-kind/README.md), with Kata, the node network, a load balancer, block volumes, the provider and the `podvm-e2e` deploy path. Only the pod VM lane builds it. So no label filter of another lane or of a make target selects one of these entries. With that host cluster up and its kubeconfig current, from `controller/`:
+
+```bash
+make test-e2e ARGS='--label-filter="podvm-happy-path"'
+```
+
+What differs from the other backends:
+
+- **The request.** It is the request of [`cli/examples/podvm-cluster.yaml`](../../../cli/examples/podvm-cluster.yaml). `internal/nvke/podvm_request.go` builds it from two skeletons beside it, which hold the values of that host cluster: the address of the control plane Service, the pod namespace, the runtime class, the node network, the storage class and the node image. Two unit tests compare the request with the example, so a change to one fails until the other follows.
+- **One cluster at a time.** The address of the control plane Service is fixed, so a second cluster of this backend cannot exist beside the first. A label filter that selects more than one entry needs `-ginkgo.fail-fast`: the specs keep a cluster after a failure, and the next entry would wait for the address until its limit.
+- **The versions.** A pod VM node runs the Kubernetes version and the CNI packages that its image carries. Each entry names both, and a version alone does not upgrade a node, see [Change the Kubernetes version](../../../cluster-api-provider-podvm/README.md#change-the-kubernetes-version). So the upgrade entry sends the machine template with the node image of the new version beside the version. It needs that image in each node of the host cluster: `podvm-node:v1.37.0`, which the leg `upgrade` builds and loads.
+- **The management cluster.** The specs for the placement, for a lost pod, for a lost volume claim and for the clean up read and delete objects of the provider on the management cluster: the pods, the volume claims and the Service in the pod namespace, the `PodVMCluster` and the `PodVMMachine` objects.
+- **The node of a spec.** A node of this backend is no Docker container. The spec that stops the kubelet of a control plane node does it with a pod on the node, where the other backends use `docker exec`.
+- **OIDC.** It is on in the deploy path of that host cluster, so the two OIDC specs run. The provider reads the kubeconfig Secret of a cluster, which with OIDC names the SPIRE exec-auth plugin. Its Deployment gets the plugin from `controller/hack/apply-capi-spiffe-exec-auth.sh`, its pod gets a service identity from the SPIRE values of the deploy path, and the chart gives that identity its role in the cluster when `capi.rbac.podvm` is true.
+
+What the entries of the other backends check and this backend does not run, each with its reason:
+
+- **The route withdrawal of kube-vip** (`kubeVipRouteWithdrawal`). A pod VM cluster has no kube-vip. Its endpoint is the Service that the provider makes.
+- **The two refusals without a VIP** (`noVIPControllerScale`, `noVIPUpgrade`). They are for a cluster with no VIP and no endpoint, and each pod VM cluster has the endpoint of its Service. The other side is shown: with an endpoint and no VIP the control plane grows and upgrades.
+- **A failure domain for workers only** (the CAPD entry without an eligible failure domain). The provider publishes each failure domain of the host cluster as one for control plane nodes, and has no field to say otherwise.
+- **The rolling update with the same version** (`controlPlaneControllerRollingUpdate`). The spec rolls the nodes with a new version alone, and a node of this backend runs the version of its node image. The upgrade entry rolls each control plane node, with the machine template of the new image.
+- **A reboot of a control plane node by the label.** The NVKE controller refuses the reboot label on a control plane node, for each backend. So no spec shows the answer of the provider to a reboot request: that needs a worker Machine of this provider, and the workers of these entries come from the simulator.
+- **`authn-spire`.** The deploy path leaves out the client of that spec, as the path of the NICo lane does.
 
 ## Adding New Tests
 
