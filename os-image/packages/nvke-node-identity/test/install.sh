@@ -88,9 +88,9 @@ assert_ordered_after_spire() {
   # systemd merges the drop-in in /lib with a unit in /etc, and it is the only
   # one. It reports the canonical path, /usr/lib on a merged-/usr system.
   test "$(show -p DropInPaths --value)" = "$(readlink -f "${dropin}")" || fail "DropInPaths is '$(show -p DropInPaths --value)', not just ${dropin}"
-  # spire-agent is in the ordering. (The drop-in's empty After= does not remove
-  # the unit's own After=multi-user.target on systemd 255 or 259, so this does
-  # not assert that.)
+  # spire-agent is in the ordering. The unit's own After=multi-user.target
+  # stays, as it did under the old drop-in's empty After=, so this does not
+  # assert that it is gone.
   after="$(show -p After --value)"
   case " ${after} " in *" spire-agent.service "*) ;; *) fail "nvke-agent is not ordered after spire-agent: ${after}" ;; esac
   case " $(show -p Wants --value) " in *" spire-agent.service "*) ;; *) fail "nvke-agent does not want spire-agent" ;; esac

@@ -52,11 +52,12 @@ with.
 
 ## The drop-in's `After=`
 
-The drop-in starts with an empty `After=`, with a comment saying it replaces the
-unit's `After=multi-user.target`. On systemd 255 (Ubuntu 24.04) and 259 (26.04)
-it does not: a reset does not clear dependencies, so `multi-user.target` stays in
-the unit's ordering. The file is moved here unchanged and nothing depends on the
-reset, but the comment is wrong.
+The drop-in adds `After=spire-agent.service` and nothing else. `provision.sh`'s
+copy began with an empty `After=` and a comment saying it replaced the unit's
+`After=multi-user.target`. It never did: on systemd 255 (Ubuntu 24.04) and 259
+(26.04) a reset does not clear dependencies, so `multi-user.target` stays in the
+unit's ordering either way. The packaged file leaves the line out, and the
+ordering of a node is the same as before.
 
 ## No Depends
 
