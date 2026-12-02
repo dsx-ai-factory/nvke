@@ -568,6 +568,40 @@ func TestDefragOperationDeclinedStartDoesNotClaimRestorationWhileRecovering(t *t
 	assert.Len(t, client.startReqs, 1, "a refusal is unambiguous, so there is nothing for a retry to establish")
 }
 
+// The attempt kind is a local, so it does not survive the invocation that set
+// it. An activity lost between the agent persisting a refusal and the result
+// being recorded comes back to a terminal record carrying no provenance, and a
+// recovery is the likely author of it: the agent's preflight declines a member
+// already below the threshold, which is what an interrupted attempt leaves
+// behind. Neither resolve branch may read such a record as a first attempt.
+func TestDefragOperationResolvedRefusalDoesNotClaimRestoration(t *testing.T) {
+	refused := terminal(nvkeproto.GetEtcdDefragStatusResponse_OUTCOME_REFUSED)
+	running := &nvkeproto.GetEtcdDefragStatusResponse{
+		Operation: &nvkeproto.NodeAgentOperationStatus{Phase: nvkeproto.NodeAgentOperationPhase_NODE_AGENT_OPERATION_PHASE_RUNNING},
+	}
+	tests := []struct {
+		name  string
+		queue []*nvkeproto.GetEtcdDefragStatusResponse
+	}{
+		{name: "a refusal already terminal when the resolve found it", queue: []*nvkeproto.GetEtcdDefragStatusResponse{refused}},
+		{name: "a refusal from a worker the resolve found still running", queue: []*nvkeproto.GetEtcdDefragStatusResponse{running, refused}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &fakeDefragClient{recorded: true, statusQueue: tc.queue}
+			op := newDefragOperationForTest(client)
+
+			outcome, err := op.ApplyToNode(context.Background(), controlPlaneNode("cp-0"), defragPayload(t, "base"))
+
+			require.Error(t, err)
+			assert.Equal(t, rollout.OutcomeFailedNotRestored, outcome)
+			assert.Contains(t, err.Error(), "agent refused etcd defragmentation on node cp-0")
+			assert.Empty(t, client.startReqs, "a record the agent already holds must not be started a second time")
+			assert.Zero(t, client.etcdStatusHit, "the eligibility gate runs before a start, not after resolving someone else's run")
+		})
+	}
+}
+
 // The eligibility read only runs once the resolve has established that nothing
 // is in flight under this key, so a failure there is a node this attempt has
 // provably not touched -- unlike the same failure on a retry, which the resolve
