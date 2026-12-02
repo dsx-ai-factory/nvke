@@ -2,7 +2,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Inject the SPIRE exec-auth plugin into CAPI/CAPD controller Deployments.
+# Inject the SPIRE exec-auth plugin into CAPI/CAPD controller Deployments, and
+# into the Deployment of the pod VM provider, which reads the Node of each of
+# its Machines through the same tenant kubeconfig Secret.
 # Applied after clusterctl init/upgrade. Missing Deployments are skipped so
 # capi-core-up (no CAPD) and capd-up (may omit kubeadm CP until topology is on)
 # can share this script.
@@ -86,3 +88,5 @@ patch_if_present capi-kubeadm-bootstrap-system capi-kubeadm-bootstrap-controller
   "${OVERLAY}/capi-kubeadm-bootstrap-controller-manager.yaml"
 patch_if_present capd-system capd-controller-manager \
   "${OVERLAY}/capd-controller-manager.yaml"
+patch_if_present podvm-system podvm-controller-manager \
+  "${OVERLAY}/podvm-controller-manager.yaml"

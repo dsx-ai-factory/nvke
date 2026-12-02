@@ -159,8 +159,9 @@ skips its rollout wait until `csi.spiffe.io` is registered, and that CSIDriver
 arrives with the spire item. Run before the install it patches and moves on,
 leaving the rollout unverified; run after, it is checked.
 
-The overlay includes `capd-controller-manager.yaml`, which a NICo site has no
-namespace for. The script skips Deployments that are absent, so this is fine.
+The overlay includes `capd-controller-manager.yaml` and
+`podvm-controller-manager.yaml`, which a NICo site has no namespace for. The
+script skips Deployments that are absent, so this is fine.
 
 That run's install script does none of this, because it had
 `spiffe.enabled=false` and nothing needed a workload API.
