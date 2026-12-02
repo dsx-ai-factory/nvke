@@ -18,15 +18,21 @@ OUT_DIR="$(cd "$1" && pwd)"
 
 : "${DEB_VERSION:?build-deb.sh: DEB_VERSION is required}"
 NFPM_BIN="${NFPM_BIN:-nfpm}"
-command -v "${NFPM_BIN}" >/dev/null 2>&1 || {
+NFPM_PATH="$(command -v "${NFPM_BIN}" 2>/dev/null)" || {
   echo "build-deb.sh: nfpm not found (${NFPM_BIN}); run 'make nfpm' or set NFPM_BIN" >&2
   exit 1
 }
+# A relative NFPM_BIN names a file in the caller's directory; the cd below would
+# look for it in packaging/ instead.
+case "${NFPM_PATH}" in
+/*) ;;
+*) NFPM_PATH="$(cd "$(dirname "${NFPM_PATH}")" && pwd)/$(basename "${NFPM_PATH}")" ;;
+esac
 
 PACKAGING_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export DEB_VERSION
 
 # cd into PACKAGING_DIR: nfpm.yaml's ../../../files and script entries are
 # given as paths relative to it.
-(cd "${PACKAGING_DIR}" && "${NFPM_BIN}" package -f nfpm.yaml -p deb -t "${OUT_DIR}")
+(cd "${PACKAGING_DIR}" && "${NFPM_PATH}" package -f nfpm.yaml -p deb -t "${OUT_DIR}")
 echo "wrote ${OUT_DIR}/nvke-node-identity_${DEB_VERSION}_all.deb"
