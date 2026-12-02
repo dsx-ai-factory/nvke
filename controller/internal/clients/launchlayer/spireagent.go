@@ -31,8 +31,7 @@ func (*Client) ValidateNodeAgentProfile(profile db.Node, nodePool db.NodePool) e
 			db.SpireAttestationMethodDSXIMDS, profile.SpireAttestationMethod)
 	}
 	if nodePool.LaunchLayer != nil && nodePool.LaunchLayer.VMProfile != "" && !profile.NodeAgentExternalMTLSEnabled {
-		return fmt.Errorf("SPIFFE-enabled LaunchLayer nodes without external mTLS require hostOSProfile: "+
-			"%s attestation is not available to vmProfile %q instances", db.SpireAttestationMethodDSXIMDS, nodePool.LaunchLayer.VMProfile)
+		return fmt.Errorf("SPIFFE-enabled LaunchLayer vmProfile %q requires external mTLS for the NVKE node-agent connection", nodePool.LaunchLayer.VMProfile)
 	}
 	return nil
 }

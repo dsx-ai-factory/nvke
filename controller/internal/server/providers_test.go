@@ -84,7 +84,7 @@ func TestValidateNodeAgentProfile(t *testing.T) {
 			provider: db.ProviderTypeLaunchLayer,
 			nodePool: vmPool,
 			wantErr: "this deployment's node-agent settings do not support the launchlayer provider: " +
-				`SPIFFE-enabled LaunchLayer nodes without external mTLS require hostOSProfile: dsxImds attestation is not available to vmProfile "ubuntu" instances`,
+				`SPIFFE-enabled LaunchLayer vmProfile "ubuntu" requires external mTLS for the NVKE node-agent connection`,
 		},
 		"launchLayer vmProfile pool with external mTLS is accepted": {
 			profile:  db.Node{SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS, NodeAgentExternalMTLSEnabled: true},
