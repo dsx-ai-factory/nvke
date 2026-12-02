@@ -130,6 +130,7 @@ var configMapOnly = []string{
 	"credentialMonitoring.observationMaxAge",
 	"credentialMonitoring.warningDays",
 	"controlPlaneFailureDomainFallback.gracePeriod",
+	"nodeBootRemediation.bootTimeout",
 	"kubeVip.localASN",
 	"kubeVip.staticPeerASN",
 }

@@ -235,6 +235,16 @@ Refuse a non-positive gracePeriod, as the controller does at startup.
 {{- end }}
 
 {{/*
+Refuse a negative bootTimeout, as the controller does at startup.
+*/}}
+{{- define "controller.validateNodeBootRemediation" -}}
+{{- $bootTimeout := include "controller.durationNanoseconds" (.Values.nodeBootRemediation.bootTimeout | default "0s") | int64 -}}
+{{- if lt $bootTimeout 0 -}}
+{{- fail "nodeBootRemediation.bootTimeout must not be negative" -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Refuse the credential settings the controller would refuse at startup
 (internal/config/credential_monitoring.go), so a bad value fails helm upgrade
 instead of crash-looping the new pod. The collector inputs are always checked;

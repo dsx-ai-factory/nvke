@@ -43,6 +43,8 @@ credentialMonitoring:
   warningDays: 45
 controlPlaneFailureDomainFallback:
   gracePeriod: 10m
+nodeBootRemediation:
+  bootTimeout: 0s
 kubeVip:
   localASN: 65100
   staticPeerASN: 4294967000

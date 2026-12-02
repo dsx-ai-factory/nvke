@@ -440,6 +440,9 @@ type Config struct {
 	// Zero means DefaultControlPlaneFailureDomainFallbackGracePeriod.
 	ControlPlaneFailureDomainFallbackGracePeriod time.Duration `controllerconfig:"controlPlaneFailureDomainFallback.gracePeriod"`
 
+	// NodeBootRemediationBootTimeout is how long a worker may take from allocation to ReadyToJoin.
+	NodeBootRemediationBootTimeout time.Duration `controllerconfig:"nodeBootRemediation.bootTimeout"`
+
 	// KubeVip configures kube-vip BGP ASNs.
 	KubeVip KubeVipConfig
 

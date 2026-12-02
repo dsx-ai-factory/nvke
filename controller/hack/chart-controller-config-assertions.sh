@@ -61,6 +61,7 @@ render monitoring-without-renewal \
 render monitoring-disabled --set credentialMonitoring.enabled=false
 render failure-domain-fallback-grace-period \
   --set-string controlPlaneFailureDomainFallback.gracePeriod=15m
+render node-boot-remediation --set-string nodeBootRemediation.bootTimeout=20m
 # A disabled feature's bounds do not apply, at render or at startup.
 render renewal-disabled-out-of-range \
   --set scheduledMaintenance.certRenewal.enabled=false \
@@ -133,6 +134,8 @@ refuse "credentialMonitoring.warningDays must exceed scheduledMaintenance.certRe
   --set scheduledMaintenance.certRenewal.thresholdDays=60
 refuse "controlPlaneFailureDomainFallback.gracePeriod must be greater than 0" \
   --set-string controlPlaneFailureDomainFallback.gracePeriod=0s
+refuse "nodeBootRemediation.bootTimeout must not be negative" \
+  --set-string nodeBootRemediation.bootTimeout=-5m
 printf '  credential settings the controller would refuse are refused at render\n'
 
 refuse "nodeAgent.spireAttestationMethod must be dsxImds when supportedInfraProviders includes launchLayer and spiffe.enabled is true" \

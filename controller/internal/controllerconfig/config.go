@@ -73,6 +73,7 @@ type Config struct {
 	ClusterSelfAdoptionEnabled               bool                       `json:"clusterSelfAdoptionEnabled"`
 
 	ControlPlaneFailureDomainFallback ControlPlaneFailureDomainFallbackConfig `json:"controlPlaneFailureDomainFallback"`
+	NodeBootRemediation               NodeBootRemediationConfig               `json:"nodeBootRemediation"`
 }
 
 // KubeVipConfig configures kube-vip BGP ASNs.
@@ -90,6 +91,19 @@ type ControlPlaneFailureDomainFallbackConfig struct {
 func (f ControlPlaneFailureDomainFallbackConfig) validate() error {
 	if f.GracePeriod != nil && f.GracePeriod.Duration <= 0 {
 		return errors.New("gracePeriod must be greater than 0")
+	}
+	return nil
+}
+
+// NodeBootRemediationConfig groups the NodeBootRemediation* settings in config.Config.
+type NodeBootRemediationConfig struct {
+	BootTimeout metav1.Duration `json:"bootTimeout"`
+}
+
+// validate refuses a negative bootTimeout.
+func (r NodeBootRemediationConfig) validate() error {
+	if r.BootTimeout.Duration < 0 {
+		return errors.New("bootTimeout must not be negative")
 	}
 	return nil
 }
@@ -536,6 +550,9 @@ func (c *Config) Validate() error {
 
 	if err := c.ControlPlaneFailureDomainFallback.validate(); err != nil {
 		return fmt.Errorf("controlPlaneFailureDomainFallback: %w", err)
+	}
+	if err := c.NodeBootRemediation.validate(); err != nil {
+		return fmt.Errorf("nodeBootRemediation: %w", err)
 	}
 
 	return nil

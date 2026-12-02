@@ -45,7 +45,7 @@ func NewTeleportCollector(logger *slog.Logger, db db.DB) *TeleportCollector {
 		nodePoolEnabledDesc: prometheus.NewDesc(
 			"nvke_controller_teleport_node_pool_enabled",
 			"Whether Teleport is enabled on the node pool (1=enabled, 0=disabled)",
-			[]string{siteIDLabel, clusterIDLabel, nodePoolIDLabel, "node_pool_name"},
+			[]string{siteIDLabel, clusterIDLabel, nodePoolIDLabel, nodePoolNameLabel},
 			nil,
 		),
 		nodesEligibleDesc: prometheus.NewDesc(

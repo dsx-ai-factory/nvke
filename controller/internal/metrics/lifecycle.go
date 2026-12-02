@@ -15,6 +15,7 @@ const (
 	clusterIDLabel     = "cluster_id"
 	clusterNameLabel   = "cluster_name"
 	nodePoolIDLabel    = "node_pool_id"
+	nodePoolNameLabel  = "node_pool_name"
 	nodeTypeLabel      = "node_type"
 	nodeNameLabel      = "node_name"
 	resultLabel        = "result"

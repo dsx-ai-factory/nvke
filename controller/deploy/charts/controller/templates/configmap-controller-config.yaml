@@ -18,6 +18,7 @@
 {{- end }}
 {{- include "controller.validateCredentialMonitoring" . }}
 {{- include "controller.validateControlPlaneFailureDomainFallback" . }}
+{{- include "controller.validateNodeBootRemediation" . }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -91,6 +92,8 @@ data:
     clusterSelfAdoptionEnabled: {{ include "controller.controllerConfig.orGoDefault" (list .Values.clusterSelfAdoptionEnabled false) }}
     controlPlaneFailureDomainFallback:
       gracePeriod: {{ .Values.controlPlaneFailureDomainFallback.gracePeriod | default "10m" | quote }}
+    nodeBootRemediation:
+      bootTimeout: {{ .Values.nodeBootRemediation.bootTimeout | default "0s" | quote }}
     nicoControllersEnabled: {{ include "controller.controllerConfig.orGoDefault" (list .Values.controllers.nico.enabled true) }}
     bootstrapControllersEnabled: {{ include "controller.controllerConfig.orGoDefault" (list .Values.controllers.bootstrap.enabled false) }}
     profilesDir: {{ .Values.profiles.path | default "./profiles" | quote }}

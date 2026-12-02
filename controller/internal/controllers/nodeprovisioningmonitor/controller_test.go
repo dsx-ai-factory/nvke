@@ -163,3 +163,146 @@ func TestController_Reconcile(t *testing.T) {
 		mockTx.AssertExpectations(t)
 	})
 }
+
+func TestController_ReconcileBootTimeout(t *testing.T) {
+	t.Parallel()
+
+	bootTimeout := 20 * time.Minute
+	allocatedNode := func(allocatedAgo time.Duration) db.Node {
+		allocatedAt := time.Now().Add(-allocatedAgo)
+		return db.Node{
+			ID:        uuid.New(),
+			NodeSetID: uuid.New(),
+			Name:      "worker-0",
+			CreatedAt: allocatedAt.Add(-23 * time.Minute),
+			Conditions: db.NodeConditions{
+				Pending: db.Condition{Status: db.ConditionStatusFalse, LastTransitionTime: allocatedAt},
+				Provisioning: db.Condition{
+					Status:             db.ConditionStatusTrue,
+					Message:            "Waiting for node preflight",
+					LastTransitionTime: allocatedAt,
+				},
+				ReadyToJoin: db.NewCondition(false, ""),
+				Provisioned: db.NewCondition(false, "Not yet provisioned"),
+				Deleting:    db.NewCondition(false, "Node is not being deleted"),
+			},
+		}
+	}
+
+	tests := []struct {
+		name                string
+		provisioningTimeout time.Duration
+		bootTimeout         time.Duration
+		node                func() db.Node
+		wantRequeue         time.Duration
+		wantRecycle         bool
+	}{
+		{
+			name:                "off leaves the provisioning timeout in charge",
+			provisioningTimeout: 2 * time.Hour,
+			node:                func() db.Node { return allocatedNode(30 * time.Minute) },
+			wantRequeue:         90 * time.Minute,
+		},
+		{
+			name:        "not yet allocated is not counted",
+			bootTimeout: bootTimeout,
+			node: func() db.Node {
+				node := allocatedNode(time.Hour)
+				node.Conditions.Pending = db.NewCondition(true, "Waiting for infrastructure allocation")
+				return node
+			},
+		},
+		{
+			name:        "allocated within the timeout requeues at the boot deadline",
+			bootTimeout: bootTimeout,
+			node:        func() db.Node { return allocatedNode(5 * time.Minute) },
+			wantRequeue: 15 * time.Minute,
+		},
+		{
+			name:                "boot deadline comes before the provisioning deadline",
+			provisioningTimeout: 2 * time.Hour,
+			bootTimeout:         bootTimeout,
+			node:                func() db.Node { return allocatedNode(5 * time.Minute) },
+			wantRequeue:         15 * time.Minute,
+		},
+		{
+			name:        "allocated past the timeout and not ready to join is recycled",
+			bootTimeout: bootTimeout,
+			node:        func() db.Node { return allocatedNode(2 * bootTimeout) },
+			wantRecycle: true,
+		},
+		{
+			name:        "ready to join is not recycled",
+			bootTimeout: bootTimeout,
+			node: func() db.Node {
+				node := allocatedNode(2 * bootTimeout)
+				node.Conditions.ReadyToJoin = db.NewCondition(true, "Ready to join")
+				return node
+			},
+		},
+		{
+			name:        "control plane is skipped",
+			bootTimeout: bootTimeout,
+			node: func() db.Node {
+				node := allocatedNode(2 * bootTimeout)
+				node.ControlPlane = true
+				return node
+			},
+		},
+		{
+			name:        "deleting is skipped",
+			bootTimeout: bootTimeout,
+			node: func() db.Node {
+				node := allocatedNode(2 * bootTimeout)
+				node.Conditions.Deleting = db.NewCondition(true, "Node deletion in progress")
+				return node
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			node := tc.node()
+			clusterID := uuid.New()
+			nodePool := db.NodePool{ID: uuid.New(), ClusterID: clusterID, Name: "workers", DesiredCount: 1}
+			node.NodePoolID = nodePool.ID
+
+			mockDB := &testutil.MockDB{}
+			mockTx := &testutil.MockTx{}
+			mockDB.MockTx = mockTx
+			mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+			mockTx.On("GetNodeForUpdate", mock.Anything, node.ID).Return(node, nil)
+			if tc.wantRecycle {
+				mockNodeContextFromPool(mockTx, node.NodeSetID, nodePool)
+				mockTx.On("GetCluster", mock.Anything, clusterID).Return(db.Cluster{
+					ID:   clusterID,
+					Name: "test-cluster",
+					Nico: &db.NicoClusterProvider{SiteID: uuid.New()},
+				}, nil)
+				mockTx.On("GetNode", mock.Anything, node.ID).Return(node, nil)
+				mockTx.On("UpdateNode", mock.Anything, mock.Anything).Return(node, nil)
+				mockTx.On(
+					"CreateWorkflowOutboxEntry",
+					mock.Anything,
+					constants.TeardownNodeWorkflowType,
+					constants.TeardownNodeWorkflowPrefix+node.ID.String(),
+					mock.MatchedBy(func(input workflows.TeardownNodeInput) bool {
+						return input.NodeID == node.ID && input.Reason == "Node boot exceeded timeout of 20m0s"
+					}),
+				).Return(db.WorkflowOutbox{}, nil)
+			}
+
+			controller := nodeprovisioningmonitor.NewController(
+				config.Config{NodeProvisioningTimeout: tc.provisioningTimeout, NodeBootRemediationBootTimeout: tc.bootTimeout},
+				slog.Default(),
+				dbwrapper.New(mockDB, slog.Default()),
+			)
+
+			result, err := controller.Reconcile(t.Context(), dbreconcile.NodeKey(node.ID))
+			require.NoError(t, err)
+			assert.InDelta(t, tc.wantRequeue.Seconds(), result.RequeueAfter.Seconds(), 2.0)
+			mockDB.AssertExpectations(t)
+			mockTx.AssertExpectations(t)
+		})
+	}
+}

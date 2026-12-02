@@ -1176,6 +1176,36 @@ func TestValidateControlPlaneFailureDomainFallbackGracePeriod(t *testing.T) {
 	}
 }
 
+func TestNodeBootRemediationBootTimeout(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		section string
+		want    time.Duration
+		wantErr bool
+	}{
+		{name: "absent section leaves the check off", section: ""},
+		{name: "zero leaves the check off", section: "nodeBootRemediation:\n  bootTimeout: 0s\n"},
+		{name: "positive boot timeout", section: "nodeBootRemediation:\n  bootTimeout: 20m\n", want: 20 * time.Minute},
+		{name: "negative boot timeout", section: "nodeBootRemediation:\n  bootTimeout: -1m\n", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file, err := controllerconfig.Load(writeConfig(t, minimalConfig+tc.section))
+			if tc.wantErr {
+				require.ErrorContains(t, err, "nodeBootRemediation: bootTimeout must not be negative")
+				return
+			}
+			require.NoError(t, err)
+			var cfg config.Config
+			file.ApplyTo(&cfg)
+			assert.Equal(t, tc.want, cfg.NodeBootRemediationBootTimeout)
+		})
+	}
+}
+
 // Both cases exercise metav1.Duration's own UnmarshalJSON, not custom code in
 // this package: a bare number is not the JSON string it requires, and an
 // unparsable string fails time.ParseDuration. Asserting on them here is a

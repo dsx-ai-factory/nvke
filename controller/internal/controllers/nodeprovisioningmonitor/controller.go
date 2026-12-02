@@ -31,6 +31,13 @@ type Controller struct {
 	logger *slog.Logger
 }
 
+// expiry is the timeout a provisioning node exceeded and how the monitor reports its recycle.
+type expiry struct {
+	reason       string
+	recordGiveup func(siteID, clusterID, nodePoolID, clusterName, nodePoolName string)
+	logAttrs     []any
+}
+
 func NewController(
 	cfg config.Config,
 	logger *slog.Logger,
@@ -56,7 +63,7 @@ func (c *Controller) SetupWithManager(mgr manager.Manager) error {
 }
 
 func (c *Controller) Reconcile(ctx context.Context, key dbreconcile.Key) (reconcile.Result, error) {
-	if c.cfg.NodeProvisioningTimeout <= 0 {
+	if c.cfg.NodeProvisioningTimeout <= 0 && c.cfg.NodeBootRemediationBootTimeout <= 0 {
 		c.logger.Debug("Node provisioning monitor disabled, skipping reconciliation", "nodeID", key.ID)
 		return reconcile.Result{}, nil
 	}
@@ -79,12 +86,9 @@ func (c *Controller) Reconcile(ctx context.Context, key dbreconcile.Key) (reconc
 }
 
 func (c *Controller) reconcile(ctx context.Context, tx db.Tx, dbNode db.Node) (reconcile.Result, error) {
-	provisioningAge, shouldRecycle := shouldRecycleProvisioningNode(time.Now(), dbNode, c.cfg.NodeProvisioningTimeout)
-	if !shouldRecycle {
-		if provisioningAge > 0 {
-			return reconcile.Result{RequeueAfter: c.cfg.NodeProvisioningTimeout - provisioningAge}, nil
-		}
-		return reconcile.Result{}, nil
+	exceeded, requeueAfter := c.exceededTimeout(time.Now(), dbNode)
+	if exceeded == nil {
+		return reconcile.Result{RequeueAfter: requeueAfter}, nil
 	}
 
 	_, nodePool, err := nodes.GetNodeContext(ctx, tx, dbNode)
@@ -100,9 +104,7 @@ func (c *Controller) reconcile(ctx context.Context, tx db.Tx, dbNode db.Node) (r
 		"nodeName", dbNode.Name,
 		"forgeInstanceID", dbNode.NicoForgeInstanceID(),
 		"forgeMachineID", dbNode.NicoForgeMachineID(),
-		"nodeProvisioningTimeout", c.cfg.NodeProvisioningTimeout.String(),
-		"provisioningAge", provisioningAge.String(),
-	)
+	).With(exceeded.logAttrs...)
 
 	if nodePool.ControlPlane {
 		logger.Info("Provisioning monitor does not recycle control plane nodes, skipping stuck-node recycling")
@@ -125,9 +127,8 @@ func (c *Controller) reconcile(ctx context.Context, tx db.Tx, dbNode db.Node) (r
 	}
 
 	logger.Warn("Recycling worker node stuck in provisioning")
-	reason := fmt.Sprintf("Node provisioning exceeded timeout of %s", c.cfg.NodeProvisioningTimeout)
 	err = nodes.DeleteWithTx(ctx, tx, dbNode.ID,
-		nodes.WithReason(reason),
+		nodes.WithReason(exceeded.reason),
 		// Controller already filters pool/CP; skip live-API guard so recycle
 		// does not take the cluster row lock.
 		nodes.WithSkipLiveDeleteGuard(),
@@ -136,7 +137,7 @@ func (c *Controller) reconcile(ctx context.Context, tx db.Tx, dbNode db.Node) (r
 		return reconcile.Result{}, fmt.Errorf("failed to recycle node %s stuck provisioning: %w", dbNode.ID, err)
 	}
 
-	metrics.RecordNodeProvisioningGiveup(
+	exceeded.recordGiveup(
 		cluster.NicoSiteID().String(),
 		nodePool.ClusterID.String(),
 		nodePool.ID.String(),
@@ -145,6 +146,42 @@ func (c *Controller) reconcile(ctx context.Context, tx db.Tx, dbNode db.Node) (r
 	)
 
 	return reconcile.Result{}, nil
+}
+
+// exceededTimeout returns the exceeded timeout, or nil and the time until the nearest one expires.
+func (c *Controller) exceededTimeout(now time.Time, node db.Node) (*expiry, time.Duration) {
+	var requeueAfter time.Duration
+	if timeout := c.cfg.NodeProvisioningTimeout; timeout > 0 {
+		age, expired := shouldRecycleProvisioningNode(now, node, timeout)
+		if expired {
+			return &expiry{
+				reason:       fmt.Sprintf("Node provisioning exceeded timeout of %s", timeout),
+				recordGiveup: metrics.RecordNodeProvisioningGiveup,
+				logAttrs:     []any{"nodeProvisioningTimeout", timeout.String(), "provisioningAge", age.String()},
+			}, 0
+		}
+		if age > 0 {
+			requeueAfter = timeout - age
+		}
+	}
+	if timeout := c.cfg.NodeBootRemediationBootTimeout; timeout > 0 {
+		age, expired := shouldRecycleBootingNode(now, node, timeout)
+		if expired {
+			return &expiry{
+				reason:       fmt.Sprintf("Node boot exceeded timeout of %s", timeout),
+				recordGiveup: metrics.RecordNodeBootGiveup,
+				logAttrs:     []any{"nodeBootTimeout", timeout.String(), "bootAge", age.String()},
+			}, 0
+		}
+		if age > 0 {
+			remaining := timeout - age
+			if requeueAfter > 0 {
+				remaining = min(remaining, requeueAfter)
+			}
+			requeueAfter = remaining
+		}
+	}
+	return nil, requeueAfter
 }
 
 func shouldRecycleProvisioningNode(now time.Time, node db.Node, timeout time.Duration) (time.Duration, bool) {
@@ -175,4 +212,23 @@ func shouldRecycleProvisioningNode(now time.Time, node db.Node, timeout time.Dur
 	shouldRecycle := provisioningAge > timeout
 
 	return provisioningAge, shouldRecycle
+}
+
+// shouldRecycleBootingNode returns a worker's boot age and if timeout passed before ReadyToJoin.
+func shouldRecycleBootingNode(now time.Time, node db.Node, timeout time.Duration) (time.Duration, bool) {
+	conditions := node.Conditions
+	if node.ControlPlane ||
+		conditions.Deleting.Status == db.ConditionStatusTrue ||
+		conditions.ReadyToJoin.Status == db.ConditionStatusTrue {
+		return 0, false
+	}
+
+	// Provisioning turns true and Pending false when the Machine gets its providerID.
+	allocated := conditions.Provisioning.Status == db.ConditionStatusTrue && conditions.Pending.Status == db.ConditionStatusFalse
+	if !allocated || conditions.Provisioning.LastTransitionTime.IsZero() {
+		return 0, false
+	}
+
+	bootAge := now.Sub(conditions.Provisioning.LastTransitionTime)
+	return bootAge, bootAge > timeout
 }

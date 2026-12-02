@@ -191,8 +191,8 @@ type NodePool struct {
 
 	// ProvisioningMonitorDisabled is a flag to disable the timeout-based provisioning monitor for this NodePool.
 	// When true, NodeProvisioningMonitorController will not recycle nodes in this pool that have
-	// exceeded NodeProvisioningTimeout. Operators set this to investigate stuck nodes without having
-	// them torn down, and as a noise-mute switch for known-flaky pools.
+	// exceeded NodeProvisioningTimeout or NodeBootRemediationBootTimeout. Operators set this to
+	// investigate stuck nodes without having them torn down, and to mute known-flaky pools.
 	ProvisioningMonitorDisabled bool `bun:"type:boolean,notnull,default:false"`
 
 	// RecycleBudget is the number of nodes that can be recycled at once.

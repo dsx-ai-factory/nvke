@@ -102,6 +102,7 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 	if c.ControlPlaneFailureDomainFallback.GracePeriod != nil {
 		cfg.ControlPlaneFailureDomainFallbackGracePeriod = c.ControlPlaneFailureDomainFallback.GracePeriod.Duration
 	}
+	cfg.NodeBootRemediationBootTimeout = c.NodeBootRemediation.BootTimeout.Duration
 
 	cfg.KubeadmImageRepository = c.KubeadmImageRepository
 	cfg.CNIImageRegistry = c.CNIImageRegistry

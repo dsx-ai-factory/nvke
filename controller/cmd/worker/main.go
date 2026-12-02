@@ -272,7 +272,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	enableNodeProvisioningMonitor := cfg.NodeProvisioningTimeout > 0
+	enableNodeProvisioningMonitor := cfg.NodeProvisioningTimeout > 0 || cfg.NodeBootRemediationBootTimeout > 0
 	if enableNodeProvisioningMonitor {
 		nodeProvisioningMonitorController := nodeprovisioningmonitor.NewController(
 			cfg,
