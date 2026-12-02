@@ -5,8 +5,8 @@
 #
 # Generates THIRD_PARTY_NOTICES.md: every third-party Go module linked into the
 # released cloud-workflow-engine worker binary and, for the controller's file, the
-# cluster-api-provider-provisioned manager binary, with the verbatim text of each
-# module's license.
+# cluster-api-provider-provisioned and cluster-api-provider-podvm manager
+# binaries, with the verbatim text of each module's license.
 #
 # Adapted from NVIDIA/aicr's tools/generate-notices, which produces the same
 # shape of file (module index table, then verbatim license texts) and the same
@@ -48,15 +48,18 @@ cd "${MODULE_ROOT}"
 OUTPUT="${OUTPUT:-${MODULE_ROOT}/THIRD_PARTY_NOTICES.md}"
 
 # The binaries shipped in the container images: the CWE worker, and the
-# cluster-api-provider-provisioned manager, whose image ships this same file.
+# cluster-api-provider-provisioned and cluster-api-provider-podvm managers,
+# whose images ship this same file.
 # nico-sim and nico-simctl are development tooling and are not distributed.
 # PACKAGES entries are relative to this module.
-read -r -a PACKAGES <<< "${PACKAGES:-./cmd/worker ../cluster-api-provider-provisioned/cmd/manager}"
+read -r -a PACKAGES <<< "${PACKAGES:-./cmd/worker ../cluster-api-provider-provisioned/cmd/manager ../cluster-api-provider-podvm/cmd/manager}"
 
 # What the header says the file covers. cli and os-image share this script and
-# keep the original text; only a file that also covers the provider manager names it.
+# keep the original text; only a file that also covers a provider manager names it.
 SCOPE=$'the released\n`cloud-workflow-engine` worker binary'
 case " ${PACKAGES[*]} " in
+    *cluster-api-provider-provisioned/cmd/manager*cluster-api-provider-podvm/cmd/manager*)
+        SCOPE=$'the released\n`cloud-workflow-engine` worker binary, the\n`cluster-api-provider-provisioned` manager binary and the\n`cluster-api-provider-podvm` manager binary' ;;
     *cluster-api-provider-provisioned/cmd/manager*)
         SCOPE=$'the released\n`cloud-workflow-engine` worker binary and the\n`cluster-api-provider-provisioned` manager binary' ;;
 esac
@@ -121,7 +124,7 @@ fi
 # No stdlib list is needed anyway: go-licenses already excludes the standard
 # library, verified by it emitting zero packages whose first path component
 # lacks a dot.
-IGNORE="${LOCAL_MODULE},github.com/dsx-ai-factory/nvke/agent,github.com/dsx-ai-factory/nvke/auth,github.com/dsx-ai-factory/nvke/controller/api,github.com/dsx-ai-factory/nvke/controller/deploy/charts,github.com/dsx-ai-factory/nvke/controller/k8s-apis,github.com/dsx-ai-factory/nvke/cluster-api-provider-provisioned,github.com/dsx-ai-factory/cluster-api-provider-nico"
+IGNORE="${LOCAL_MODULE},github.com/dsx-ai-factory/nvke/agent,github.com/dsx-ai-factory/nvke/auth,github.com/dsx-ai-factory/nvke/controller/api,github.com/dsx-ai-factory/nvke/controller/deploy/charts,github.com/dsx-ai-factory/nvke/controller/k8s-apis,github.com/dsx-ai-factory/nvke/cluster-api-provider-provisioned,github.com/dsx-ai-factory/nvke/cluster-api-provider-podvm,github.com/dsx-ai-factory/cluster-api-provider-nico"
 
 # Explicit mktemp templates: macOS mktemp with no template ignores TMPDIR and
 # allocates under confstr(_CS_DARWIN_USER_TEMP_DIR), which makes the scratch

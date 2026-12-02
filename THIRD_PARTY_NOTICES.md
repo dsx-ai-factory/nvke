@@ -14,7 +14,7 @@ where those notices are, and which do not yet — and why.
 | Component | Notices | Generated from | Enforced by |
 |---|---|---|---|
 | `agent/` — the node agent | [agent/THIRD_PARTY_NOTICES.md](agent/THIRD_PARTY_NOTICES.md) | the import closure of `./cmd/...` for `linux/amd64` and `linux/arm64` | the `Third-Party Notices` workflow, on every push |
-| `controller/` — the Cloud Workflow Engine | [controller/THIRD_PARTY_NOTICES.md](controller/THIRD_PARTY_NOTICES.md) — **151 modules** | the import closures of `./cmd/worker` and the provider's `./cmd/manager` for `linux/amd64` | the `Third-Party Notices` workflow, on every push |
+| `controller/` — the Cloud Workflow Engine | [controller/THIRD_PARTY_NOTICES.md](controller/THIRD_PARTY_NOTICES.md) — **151 modules** | the import closures of `./cmd/worker` and of `./cmd/manager` of the two Cluster API providers for `linux/amd64` | the `Third-Party Notices` workflow, on every push |
 | `cli/` — the `nvkectl` CLI | [cli/THIRD_PARTY_NOTICES.md](cli/THIRD_PARTY_NOTICES.md) — **24 modules** | the import closure of `./cmd/nvkectl` for `linux/amd64` | the `Third-Party Notices` workflow, on every push |
 | `os-image/` — the `nvke-os-image-check` binary | [os-image/THIRD_PARTY_NOTICES.md](os-image/THIRD_PARTY_NOTICES.md) — **9 modules** | the import closure of `./cmd/nvke-os-image-check` for `linux/amd64` | the `Third-Party Notices` workflow, on every push |
 
@@ -58,6 +58,13 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go list -deps \
 ```
 
 against the Module column of the index in `controller/THIRD_PARTY_NOTICES.md`.
+
+The `cluster-api-provider-podvm` image ships `controller/THIRD_PARTY_NOTICES.md`
+too. No workflow builds or publishes that image. The file is generated from the
+manager of that provider (`./cmd/manager`) as well, so the controller's notices
+check fails if it drifts. The closure of that manager is 68 modules, the same
+set for `linux/amd64` and `linux/arm64`, and every one is in the file. To check
+`linux/arm64`, run the command above in `cluster-api-provider-podvm`.
 
 The `management-engine` manager image and chart are not part of the initial
 open-source release. No workflow in this repository builds or publishes them, the
