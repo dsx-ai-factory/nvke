@@ -67,11 +67,12 @@ func TestKubeadmInitCNIInstall(t *testing.T) {
 			wantSkipKubeProxy: true,
 		},
 		{
-			name:              "none passes no CNI image registry to the agent",
+			name:              "none sends no CNI image registry even when one is configured",
 			plugin:            db.CNINone,
 			cniImageRegistry:  registry,
 			wantNoCNIInstall:  true,
 			wantSkipKubeProxy: true,
+			wantRegistry:      false,
 		},
 		{
 			name:              "ovn-kubernetes passes the CNI image registry to the agent",
