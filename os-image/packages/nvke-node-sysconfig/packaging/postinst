@@ -64,6 +64,17 @@ if [ -f "${old_modules}" ] && [ "$(cat "${old_modules}")" = nf_conntrack ]; then
   rm -f "${old_modules}"
 fi
 
+# DOCA enables ovs-exporter.service, and on an image baked before this package
+# provision.sh masked it afterwards. The mask hides the unit from `systemctl
+# disable`, which then leaves DOCA's enablement links behind; when the mask goes
+# on remove, the next OVS start would bring the unauthenticated exporter up.
+# Drop the links now. The unit file itself is not ours to touch.
+for wants in /etc/systemd/system/*.wants/ovs-exporter.service; do
+  if [ -L "${wants}" ]; then
+    rm -f "${wants}"
+  fi
+done
+
 # Enabled for the next boot, the way debhelper does it: deb-systemd-helper
 # enables the unit on first install and on a reinstall after remove, and leaves
 # it disabled on an upgrade or reinstall if the operator disabled it since.
