@@ -146,6 +146,34 @@ func TestConfigureConsoleRetiresTheLateCommandFile(t *testing.T) {
 		assert.Contains(t, out, "was edited")
 		assert.FileExists(t, old)
 	})
+
+	// The generated line followed by another setting with no final newline:
+	// counting lines would see one, so the whole file has to be compared.
+	t.Run("a setting after the line with no final newline stays", func(t *testing.T) {
+		dir := t.TempDir()
+		old := filepath.Join(dir, "99-console.cfg")
+		content := "GRUB_CMDLINE_LINUX=\"console=tty0 console=ttyS0,115200\"\nGRUB_TIMEOUT=30"
+		require.NoError(t, os.WriteFile(old, []byte(content), 0o644))
+
+		out, code := run(t, dir, filepath.Join(t.TempDir(), "grub.log"), "ttyS1")
+		require.Equal(t, 0, code, out)
+		assert.Contains(t, out, "was edited")
+		got, err := os.ReadFile(old)
+		require.NoError(t, err)
+		assert.Equal(t, content, string(got))
+	})
+
+	t.Run("a setting before the line stays", func(t *testing.T) {
+		dir := t.TempDir()
+		old := filepath.Join(dir, "99-console.cfg")
+		content := "GRUB_TIMEOUT=30\nGRUB_CMDLINE_LINUX=\"console=tty0 console=ttyS0,115200\"\n"
+		require.NoError(t, os.WriteFile(old, []byte(content), 0o644))
+
+		out, code := run(t, dir, filepath.Join(t.TempDir(), "grub.log"), "ttyS1")
+		require.Equal(t, 0, code, out)
+		assert.Contains(t, out, "was edited")
+		assert.FileExists(t, old)
+	})
 }
 
 func TestConfigureConsoleFailsWhenUpdateGrubFails(t *testing.T) {
