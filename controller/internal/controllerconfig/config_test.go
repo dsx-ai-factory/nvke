@@ -1471,3 +1471,27 @@ func TestValidateImageVerification(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateImageVerifierSettingsNeedVerificationOn(t *testing.T) {
+	t.Parallel()
+
+	// Verifier settings while verification is off would be ignored.
+	for name, section := range map[string]string{
+		"imagers":  "  imagers:\n    amd64: [\"https://boot.example.test/imager.efi\"]\n",
+		"identity": "  nvkr:\n    identity: \"^x$\"\n",
+	} {
+		_, err := controllerconfig.Load(writeConfig(t, minimalConfig+"imageVerification:\n  enabled: false\n"+section))
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "read only when imageVerification.enabled is true", name)
+	}
+
+	_, err := controllerconfig.Load(writeConfig(t, minimalConfig+`imageVerification:
+  enabled: true
+  permissive: true
+  imagers:
+    amd64: ["https://boot.example.test/imager.efi"]
+  nvkr:
+    identity: "^x$"
+`))
+	require.NoError(t, err)
+}

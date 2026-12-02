@@ -449,13 +449,27 @@ kubeadm:
 
 imageVerification:
   # -- Check each node image before its NICo machine is created, and refuse
-  # the machine when the check fails. The controller does not start unless an
-  # image verifier is configured.
+  # the machine when the check fails. The check authenticates the image's NVKR
+  # release with the nvkr and cosign in the controller image. Needs
+  # `nvkr.identity` and `imagers`.
   enabled: false
   # -- Log and count a failed check, but create the machine anyway. Watch
   # nvke_controller_image_verification_total{result="rejected"} before turning
   # this off. Requires `enabled`; the controller refuses it otherwise.
   permissive: false
+  # -- Imager URLs a verified iPXE script may chain, per architecture (`amd64`,
+  # `arm64`), such as `amd64: ["https://boot.example.com/qcow-imager-amd64.efi"]`.
+  imagers: {}
+  nvkr:
+    # -- Signer identity: a regexp matched against the whole identity.
+    identity: ""
+    # -- OIDC issuer of that identity. Empty means GitHub Actions.
+    issuer: ""
+    # -- build-provenance-v1 (nvkr's default when empty), packages or strict.
+    minimumDiskEvidence: ""
+    # -- kubernetes.io/dockerconfigjson Secret for a private registry. Empty
+    # reads the registry anonymously.
+    registryCredentialsSecret: ""
 
 cni:
   # -- Permit new tenant clusters to use the legacy Calico CNI. Existing Calico

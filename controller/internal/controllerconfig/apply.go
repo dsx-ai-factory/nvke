@@ -6,6 +6,7 @@ package controllerconfig
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 
@@ -124,6 +125,12 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 	cfg.NodeAgentExternalMTLSEnabled = c.NodeAgent.ExternalMTLSEnabled
 	cfg.ImageVerificationEnabled = c.ImageVerification.Enabled
 	cfg.ImageVerificationPermissive = c.ImageVerification.Permissive
+	cfg.ImageVerificationImagers = maps.Clone(c.ImageVerification.Imagers)
+	cfg.ImageVerificationNVKR.Identity = c.ImageVerification.NVKR.Identity
+	cfg.ImageVerificationNVKR.Issuer = c.ImageVerification.NVKR.Issuer
+	cfg.ImageVerificationNVKR.MinimumDiskEvidence = c.ImageVerification.NVKR.MinimumDiskEvidence
+	cfg.ImageVerificationNVKR.Workspace = c.ImageVerification.NVKR.Workspace
+	cfg.ImageVerificationNVKR.DockerConfig = c.ImageVerification.NVKR.DockerConfig
 
 	shared := c.OIDC.ManagementOIDCAuth
 	cfg.NvkeOIDCAuth.Enabled = shared.Enabled

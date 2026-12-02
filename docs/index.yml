@@ -56,6 +56,8 @@ navigation:
             path: operate/api-authentication.md
           - page: Authorize API callers by role
             path: operate/api-authorization.md
+          - page: Verify node images before provisioning
+            path: operate/verify-node-images.md
 
       - section: Networking
         contents:

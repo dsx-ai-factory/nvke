@@ -109,6 +109,20 @@ making it configurable would only create a way for the two to disagree.
 {{- end }}
 
 {{/*
+The nvkr workspace: an emptyDir, since the root filesystem is read-only.
+*/}}
+{{- define "controller.nvkr.workspace" -}}
+/var/cache/nvkr
+{{- end }}
+
+{{/*
+Where imageVerification.nvkr.registryCredentialsSecret is mounted.
+*/}}
+{{- define "controller.nvkr.dockerConfig" -}}
+/etc/nvkr/registry
+{{- end }}
+
+{{/*
 The authorization bundle ConfigMap. Not a value: the chart always renders it.
 */}}
 {{- define "controller.apiAuthz.configMapName" -}}

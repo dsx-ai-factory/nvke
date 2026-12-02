@@ -202,6 +202,10 @@ const (
 	VPCPrefixWalkStart      Key = "vpc-prefix-walk-start"
 	VPCPrefixesAllFull      Key = "vpc-prefixes-all-full"
 
+	// Annotation on MachineImages. NVKRRelease names, by digest, the NVKR
+	// release the image verifier checks image_sha against.
+	NVKRRelease Key = "nvkr-release"
+
 	// Taints.
 	MaintenanceTaint  Key = "maintenance"
 	ProvisioningTaint Key = "provisioning"

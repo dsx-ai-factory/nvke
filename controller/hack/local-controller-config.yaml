@@ -44,10 +44,18 @@ credentialMonitoring:
 kubeVip:
   localASN: 65100
   staticPeerASN: 4294967000
-# Node-image check before each NICo machine is created.
+# Node-image check before each NICo machine is created. The NVKR verifier
+# needs nvkr and cosign from the controller image, so it stays off locally.
 imageVerification:
   enabled: false
   permissive: false
+  imagers: {}
+  nvkr:
+    identity: ""
+    issuer: ""
+    minimumDiskEvidence: ""
+    workspace: ""
+    dockerConfig: ""
 kubeadmImageRepository: registry.k8s.io
 cniImageRegistry: ""
 installCNIAfterInit: false

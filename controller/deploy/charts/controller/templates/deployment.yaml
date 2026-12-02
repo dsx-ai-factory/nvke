@@ -1,4 +1,6 @@
 {{- $spireAttestationMethod := required "nodeAgent.spireAttestationMethod is required" .Values.nodeAgent.spireAttestationMethod }}
+{{- $imageVerification := .Values.imageVerification | default dict }}
+{{- $nvkr := $imageVerification.nvkr | default dict }}
 {{- if not (has $spireAttestationMethod (list "tpm" "joinToken" "dsxImds")) }}
 {{- fail (printf "nodeAgent.spireAttestationMethod must be one of tpm, joinToken, or dsxImds, got %q" $spireAttestationMethod) }}
 {{- end }}
@@ -230,6 +232,15 @@ spec:
               mountPath: /var/run/teleport
               readOnly: true
             {{- end }}
+            {{- if $imageVerification.enabled }}
+            - name: nvkr-workspace
+              mountPath: {{ include "controller.nvkr.workspace" . | quote }}
+            {{- if $nvkr.registryCredentialsSecret }}
+            - name: nvkr-registry-credentials
+              mountPath: {{ include "controller.nvkr.dockerConfig" . | quote }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
             {{- with .Values.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -353,6 +364,19 @@ spec:
         - name: nvke-authz-bundle
           configMap:
             name: {{ include "controller.apiAuthz.configMapName" . }}
+        {{- end }}
+        {{- if $imageVerification.enabled }}
+        - name: nvkr-workspace
+          emptyDir:
+            sizeLimit: 1Gi
+        {{- with $nvkr.registryCredentialsSecret }}
+        - name: nvkr-registry-credentials
+          secret:
+            secretName: {{ . }}
+            items:
+              - key: .dockerconfigjson
+                path: config.json
+        {{- end }}
         {{- end }}
         {{- with .Values.volumes }}
         {{- toYaml . | nindent 8 }}
