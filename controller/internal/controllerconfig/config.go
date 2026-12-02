@@ -73,6 +73,7 @@ type Config struct {
 	ClusterSelfAdoptionEnabled               bool                       `json:"clusterSelfAdoptionEnabled"`
 
 	ControlPlaneFailureDomainFallback ControlPlaneFailureDomainFallbackConfig `json:"controlPlaneFailureDomainFallback"`
+	KubeletProviderIDEnabled          bool                                    `json:"kubeletProviderIDEnabled"`
 }
 
 // KubeVipConfig configures kube-vip BGP ASNs.

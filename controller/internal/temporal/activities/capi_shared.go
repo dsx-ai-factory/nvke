@@ -98,15 +98,15 @@ func waitForObjectDeleted(ctx context.Context, k8sClient client.Client, obj clie
 
 // machineProviderID returns the node's provider ID from its Cluster API Machine,
 // or from the infrastructure machine when Cluster API has not copied it yet.
-// It returns "" for other provider types, a missing Machine or infrastructure
-// machine, or an ID not set yet. Read errors are returned: a retry after kubeadm
-// starts does not render the configuration again. Callers must not wait for the
-// ID; CAPD sets it only after kubeadm init.
+// It returns "" when kubeletProviderIDEnabled is off, for other provider types, for
+// a missing Machine or infrastructure machine, or for an ID not set yet. Read errors
+// are returned: a retry after kubeadm starts does not render the configuration
+// again. Callers must not wait for the ID; CAPD sets it only after kubeadm init.
 func (a *Activities) machineProviderID(ctx context.Context, cluster db.Cluster, node db.Node) (string, error) {
 	logger := activity.GetLogger(ctx)
-	// Only clusters created with the generic infra block: the NICo and
-	// LaunchLayer paths already set the Node provider ID their own way.
-	if cluster.ProviderType != db.ProviderTypeCAPI {
+	// Only clusters created with the generic infra block, and only when the operator
+	// opts in: the NICo and LaunchLayer paths already set the Node provider ID their own way.
+	if cluster.ProviderType != db.ProviderTypeCAPI || !a.cfg.KubeletProviderIDEnabled {
 		return "", nil
 	}
 	machine := &clusterv1.Machine{}

@@ -79,6 +79,7 @@ func TestMachineProviderID(t *testing.T) {
 		crdGetErr    error
 		want         string
 		wantErr      bool
+		disabled     bool
 	}{
 		{
 			name:         "returns the Machine provider ID",
@@ -144,6 +145,12 @@ func TestMachineProviderID(t *testing.T) {
 			providerType: db.ProviderTypeCAPI,
 		},
 		{
+			name:         "setting off is left alone",
+			providerType: db.ProviderTypeCAPI,
+			objects:      []client.Object{machine("docker:////worker-0")},
+			disabled:     true,
+		},
+		{
 			name:         "NICo cluster is left alone",
 			providerType: db.ProviderTypeNico,
 			objects:      []client.Object{machine("nico://worker-0")},
@@ -182,7 +189,9 @@ func TestMachineProviderID(t *testing.T) {
 					},
 				})
 			}
-			a := &Activities{k8sClient: builder.Build(), cfg: cfg}
+			testCfg := cfg
+			testCfg.KubeletProviderIDEnabled = !tt.disabled
+			a := &Activities{k8sClient: builder.Build(), cfg: testCfg}
 
 			// Run it as an activity, so activity.GetLogger has an activity context.
 			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()

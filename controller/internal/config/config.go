@@ -445,6 +445,11 @@ type Config struct {
 
 	// ClusterSelfAdoptionEnabled serves POST /clusters/self-adopt. Off, the endpoint answers 400.
 	ClusterSelfAdoptionEnabled bool `controllerconfig:"clusterSelfAdoptionEnabled"`
+
+	// KubeletProviderIDEnabled passes each Machine's provider ID to the kubelet at kubeadm
+	// init and join on the generic infra path. Leave it off when the infrastructure
+	// provider or a cloud controller manager sets the Node's provider ID.
+	KubeletProviderIDEnabled bool `controllerconfig:"kubeletProviderIDEnabled"`
 }
 
 // KubeVipConfig configures kube-vip on workload control-plane nodes.

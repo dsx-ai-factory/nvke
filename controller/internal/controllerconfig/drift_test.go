@@ -109,6 +109,7 @@ var configMapOnly = []string{
 	"allowLegacyCalicoClusterCreation",
 	"allowControlPlaneWithoutVIP",
 	"clusterSelfAdoptionEnabled",
+	"kubeletProviderIDEnabled",
 	"bootstrapControllersEnabled",
 	"nodeMetadataAllowlistedLabelKeys",
 	"machineMetadataAllowlistedLabelKeys",

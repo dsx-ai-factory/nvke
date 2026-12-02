@@ -164,6 +164,7 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 	cfg.PermissiveMode = c.APIAuth.Permissive
 	cfg.AllowControlPlaneWithoutVIP = c.AllowControlPlaneWithoutVIP
 	cfg.ClusterSelfAdoptionEnabled = c.ClusterSelfAdoptionEnabled
+	cfg.KubeletProviderIDEnabled = c.KubeletProviderIDEnabled
 	cfg.KubeVip.LocalASN = c.KubeVip.LocalASN
 	cfg.KubeVip.StaticPeerASN = c.KubeVip.StaticPeerASN
 }

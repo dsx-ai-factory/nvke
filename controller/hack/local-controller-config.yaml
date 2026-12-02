@@ -52,6 +52,7 @@ installCNIAfterInit: false
 allowLegacyCalicoClusterCreation: false
 allowControlPlaneWithoutVIP: false
 clusterSelfAdoptionEnabled: false
+kubeletProviderIDEnabled: false
 nicoControllersEnabled: false
 bootstrapControllersEnabled: false
 profilesDir: test/fixtures/profiles

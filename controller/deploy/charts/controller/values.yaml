@@ -759,6 +759,15 @@ controlPlaneFailureDomainFallback:
   # -- How long a pending control-plane node must keep reporting its failure domain out of capacity before it is moved to another eligible failure domain. Must be positive; the chart refuses other values.
   gracePeriod: "10m"
 
+# -- Generic infra path only: pass each Machine's provider ID to the kubelet
+# (`--provider-id`) at kubeadm init and join, so Cluster API can link Machines to
+# Nodes. Leave it off when the infrastructure provider or a cloud controller
+# manager sets the Node's provider ID. Applies to nodes that join after it
+# changes, so set it before creating clusters. Before Cluster API copies the ID
+# to the Machine, it is read from the infrastructure machine, which needs read
+# access to that provider's machine kind and CRD.
+kubeletProviderIDEnabled: false
+
 controllerConfig:
   # -- Name of the ConfigMap that carries the controller's settings file, and
   # that the Deployment mounts and Reloader watches. An install that predates

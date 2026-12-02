@@ -31,9 +31,12 @@ func TestKubeadmInitPassesMachineProviderID(t *testing.T) {
 	tests := []struct {
 		name       string
 		providerID string
+		disabled   bool
+		wantFlag   string
 	}{
-		{name: "Machine provider ID reaches the kubelet", providerID: "docker:////cp-0"},
+		{name: "Machine provider ID reaches the kubelet", providerID: "docker:////cp-0", wantFlag: "docker:////cp-0"},
 		{name: "no provider ID leaves the flag out"},
+		{name: "setting off leaves the flag out", providerID: "docker:////cp-0", disabled: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -43,10 +46,11 @@ func TestKubeadmInitPassesMachineProviderID(t *testing.T) {
 			allowRepeatedNodeContext(database, nodeSet, nodePool)
 			agent := &snapshotWiringAgent{FakeClient: &agenttest.FakeClient{}, initStatus: true}
 			a := providerIDActivities(t, database, agent, nil, providerIDMachine(initialNode.Name, tt.providerID))
+			a.cfg.KubeletProviderIDEnabled = !tt.disabled
 
 			require.NoError(t, executeSnapshotInit(t, a, KubeadmInitInput{ClusterID: cluster.ID, InitialNodeID: initialNode.ID}))
 
-			assertProviderIDFlag(t, requireSingleInitRequest(t, agent).GetInitConfig(), tt.providerID)
+			assertProviderIDFlag(t, requireSingleInitRequest(t, agent).GetInitConfig(), tt.wantFlag)
 		})
 	}
 }
@@ -114,7 +118,8 @@ func TestKubeadmInitStopsBeforeInitWhenMachineReadFails(t *testing.T) {
 	assert.Empty(t, agent.initRequests)
 }
 
-// providerIDActivities is snapshotActivities with Cluster API types in the client scheme.
+// providerIDActivities is snapshotActivities with Cluster API types in the client scheme
+// and kubeletProviderIDEnabled on.
 func providerIDActivities(
 	t *testing.T,
 	database *testutil.MockDB,
@@ -130,7 +135,9 @@ func providerIDActivities(
 	if funcs != nil {
 		builder = builder.WithInterceptorFuncs(*funcs)
 	}
-	a := snapshotActivities(database, agent, snapshotSharedConfig())
+	cfg := snapshotSharedConfig()
+	cfg.KubeletProviderIDEnabled = true
+	a := snapshotActivities(database, agent, cfg)
 	a.k8sClient = builder.Build()
 	return a
 }
