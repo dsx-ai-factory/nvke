@@ -170,6 +170,11 @@ release can be marked `spec.lifecycle.deprecated: true` to signal that existing
 consumers should migrate. Keep its channel reference while those consumers still
 need it; deprecation and deletion are separate operations.
 
+A cluster keeps running a release that becomes deprecated and is not upgraded.
+It reports `ReleaseSupported=False` with reason `ReleaseDeprecated` until the
+user selects a supported version or the deprecation is removed. A release past
+`spec.lifecycle.supportedUntil` reports reason `SupportExpired` instead.
+
 ## Change a cluster's release selection
 
 Use this when moving an individual cluster to another channel or version selection.
