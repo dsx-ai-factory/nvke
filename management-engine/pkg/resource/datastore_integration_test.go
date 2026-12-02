@@ -322,8 +322,10 @@ func TestScopedPagination(t *testing.T) {
 		require.NoError(t, err)
 	}
 	for _, name := range []string{"a", "b", "c"} {
-		_, err := client.Create(f.as("org-b"), input(name, "org-b"))
+		foreign, err := client.Create(f.as("org-b"), input(name, "org-b"))
 		require.NoError(t, err)
+		_, err = client.Get(ctx, foreign.Metadata.UID)
+		statusCode(t, err, http.StatusNotFound)
 	}
 	first, err := client.List(ctx, ListOptions{PageSize: 1})
 	require.NoError(t, err)
