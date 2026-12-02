@@ -1403,16 +1403,20 @@ three tools and adds 65 minutes to each clock. `qualify local` takes the same
 switch as `--tenant-gpu-runtime`, and checks the three tools and a `timeout`
 are on `PATH` before it takes a machine.
 
-`-e2e.kaps-bench-run-specs=smoke/smoke-prometheus.yaml` (a comma separated list) runs those
+`-e2e.kaps-bench-run-specs=smoke/smoke.yaml` (a comma separated list) runs those
 kaps-bench run specs, each as its own spec, on the tenant once its checks pass,
-from the kaps-bench folder `-e2e.kaps-bench-dir` names. kaps-bench installs
-Prometheus, whose images come from `quay.io` and `registry.k8s.io`, from
-`https://prometheus-community.github.io/helm-charts` with the folder's
-`bin/helm`, and Prometheus stays for the following runs.
-Besides the `kaps-bench` binary and `run-specs`, the folder holds `bin/helm`. CI sets both
+from the kaps-bench folder `-e2e.kaps-bench-dir` names. Before them, one spec
+asks the tenant for the `prometheuses.monitoring.coreos.com` CRD with `kubectl`.
+Without it, the spec installs kube-prometheus-stack as release `prometheus` in
+namespace `monitoring` with `helm install`, from
+`https://prometheus-community.github.io/helm-charts`. Its images come from
+`quay.io` and `registry.k8s.io`, and Prometheus stays for the following runs.
+With it, the spec installs nothing.
+A run needs `helm` and `kubectl` on `PATH` and, in the kaps-bench folder, the
+`kaps-bench` binary and `run-specs`. CI sets up `helm` and `kubectl` and sets both
 flags for the perf stream, and the results land in
 `kaps-bench-results.tar.gz` in this directory.
-Every lane checks the folder before it takes a machine: the site lane in its
+Every lane checks the folder and the two tools before it takes a machine: the site lane in its
 first step at stage `full`, the `nico-forge` lane at the start of the tenant create.
 Each run gets the tenant's worker count as kaps-bench's `NODE_COUNT` parameter.
 
@@ -1440,8 +1444,8 @@ providers by name. Measured against this tree with `-ginkgo.dry-run` and
 
 `-e2e.tenant-gpu-runtime` adds one spec to each lane's tenant, or two with
 `-e2e.capabilities=gpu=gb200,ubuntu=24.04`.
-`-e2e.kaps-bench-run-specs` adds one spec labeled `kaps-bench` for each run spec
-to each lane's tenant.
+`-e2e.kaps-bench-run-specs` adds one spec labeled `kaps-bench` for each run spec,
+and one more for Prometheus, to each lane's tenant.
 
 `-e2e.site-stage`, not the label, is what decides whether a machine is
 provisioned: the site lane's tenant entries are built only when it is set, so

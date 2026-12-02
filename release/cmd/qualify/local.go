@@ -163,10 +163,8 @@ func runLocal(ctx context.Context, out io.Writer, o localOptions) error {
 	if o.tenantGPURuntime {
 		tools = append(tools, "aicr", "helm", "kubectl")
 	}
-	for _, tool := range tools {
-		if _, err := exec.LookPath(tool); err != nil {
-			return fmt.Errorf("%s is not on PATH; the run needs it", tool)
-		}
+	if err := requireTools(tools); err != nil {
+		return err
 	}
 	if o.tenantGPURuntime {
 		// AICR's nvsentinel install refuses to apply its CRDs without a bounded timeout.
@@ -225,6 +223,9 @@ func runLocal(ctx context.Context, out io.Writer, o localOptions) error {
 	if err != nil {
 		return err
 	}
+	if err := requireTools(streamTools(stream)); err != nil {
+		return err
+	}
 
 	l := &steps{root: root, out: out, envFile: filepath.Join(o.runDir, "steps.env")}
 	l.env = append(os.Environ(),
@@ -272,6 +273,24 @@ func runLocal(ctx context.Context, out io.Writer, o localOptions) error {
 		return errors.Join(runErr, err)
 	}
 	return runErr
+}
+
+// requireTools returns an error naming the first of tools that is not on PATH.
+func requireTools(tools []string) error {
+	for _, tool := range tools {
+		if _, err := exec.LookPath(tool); err != nil {
+			return fmt.Errorf("%s is not on PATH; the run needs it", tool)
+		}
+	}
+	return nil
+}
+
+// streamTools returns the tools stream needs beyond the ones every run needs.
+func streamTools(stream *qualification.Stream) []string {
+	if len(stream.Parameters.KapsBenchRunSpecs) == 0 {
+		return nil
+	}
+	return []string{"helm", "kubectl"}
 }
 
 // runStream is everything after the stream is chosen, up to collecting what

@@ -124,7 +124,7 @@ func TestTenantMonitoringWorkers(t *testing.T) {
 
 	t.Run("0 with kaps-bench run specs", func(t *testing.T) {
 		t.Log("Doing: building the pools of a three worker tenant with no monitoring node that runs kaps-bench")
-		runSpecs := []string{"smoke/smoke-prometheus.yaml", "baseline/cluster-density-v2.yaml"}
+		runSpecs := []string{"smoke/smoke.yaml", "baseline/cluster-density-v2.yaml"}
 		pools, err := tenantWorkerPools(3, 0, runSpecs)
 		require.NoError(t, err)
 

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -29,13 +30,22 @@ import (
 const (
 	// kapsBenchTimeout bounds one run spec, and the token it is given outlasts it.
 	kapsBenchTimeout = 30 * time.Minute
-	// kapsBenchPrepareTimeout is the first run spec's extra time, in which kaps-bench installs Prometheus.
-	kapsBenchPrepareTimeout = 15 * time.Minute
+	// kapsBenchTokenLifetime is how long a run spec's token is asked to last.
+	kapsBenchTokenLifetime = kapsBenchTimeout + 5*time.Minute
 	// kapsBenchStopGrace is kaps-bench's time after SIGTERM to remove an unfinished install.
 	kapsBenchStopGrace = 5 * time.Minute
 	// kapsBenchResults is written next to qualify-e2e.log, so qualify local collects it with the run.
 	kapsBenchResults = "kaps-bench-results.tar.gz"
+	// prometheusInstallTimeout is how long helm waits for kube-prometheus-stack to become ready.
+	prometheusInstallTimeout = 10 * time.Minute
+	// prometheusSpecTimeout bounds the Prometheus spec, leaving helm time to report its own timeout.
+	prometheusSpecTimeout = prometheusInstallTimeout + 5*time.Minute
 )
+
+// kubePrometheusStackValues is embedded so the compiled suite needs no checkout beside it.
+//
+//go:embed testdata/kube-prometheus-stack-values.yaml
+var kubePrometheusStackValues []byte
 
 // kapsBenchSetup is the one setup a tenant's run specs share.
 type kapsBenchSetup struct {
@@ -45,9 +55,18 @@ type kapsBenchSetup struct {
 	err  error
 }
 
-// validateTenantKapsBench runs each kaps-bench run spec on the tenant as its own spec.
+// validateTenantKapsBench installs Prometheus on a tenant that has none, then runs each run spec as its own spec.
 func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 	labels := Label("kaps-bench")
+	It("installs Prometheus on the tenant unless it has one", func(ctx context.Context) {
+		skipAfterFailure(failed)
+		// Ginkgo's spec context carries no deadline, so this one lets a capped token be reported.
+		tokenCtx, cancel := context.WithTimeout(ctx, prometheusSpecTimeout)
+		defer cancel()
+		tools := newTenantToolRun(tokenCtx, test, prometheusSpecTimeout+5*time.Minute, "Prometheus install admin token")
+		By("Installing kube-prometheus-stack into namespace monitoring unless the tenant has a Prometheus")
+		Expect(installPrometheus(ctx, tools)).To(Succeed(), "the tenant should have a Prometheus for kaps-bench")
+	}, labels, NodeTimeout(prometheusSpecTimeout))
 	var setup kapsBenchSetup
 	for i, spec := range kapsBenchRunSpecs {
 		It("runs kaps-bench run spec "+spec, func(ctx context.Context) {
@@ -69,8 +88,8 @@ func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 				Expect(keepKapsBenchResults(work, kapsBenchResults, CurrentSpecReport().Failed(), test.mgmt.Secrets...)).To(Succeed(),
 					"kaps-bench's results should be archived")
 			})
-			tools := newKapsBenchToolRun(ctx, test, i)
-			runCtx, cancel := context.WithDeadline(ctx, CurrentSpecReport().StartTime.Add(kapsBenchRunTimeout(i)))
+			tools := newKapsBenchToolRun(ctx, test)
+			runCtx, cancel := context.WithDeadline(ctx, CurrentSpecReport().StartTime.Add(kapsBenchRunTimeout()))
 			defer cancel()
 			var publishTags []string
 			if len(tools.env) > 0 {
@@ -80,7 +99,35 @@ func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 			args := kapsBenchRunArgs(spec, tools.kubeconfig, filepath.Join(work, "cluster-context.yaml"), filepath.Join(work, "output"), tenantWorkers, publishTags)
 			binary := filepath.Join(kapsBenchDir, "kaps-bench")
 			Expect(tools.try(runCtx, kapsBenchDir, binary, args...)).To(Succeed(), "kaps-bench run spec %s should pass", spec)
-		}, labels, NodeTimeout(kapsBenchSpecTimeout(i)))
+		}, labels, NodeTimeout(kapsBenchTimeout))
+	}
+}
+
+// installPrometheus installs kube-prometheus-stack with helm unless the tenant has the Prometheus CRD.
+func installPrometheus(ctx context.Context, r *tenantToolRun) error {
+	crd, err := r.output(ctx, "kubectl", "get", "crd", "prometheuses.monitoring.coreos.com", "--ignore-not-found", "-o", "name")
+	if err != nil {
+		return err
+	}
+	if crd != "" {
+		GinkgoLogr.Info("the tenant already has a Prometheus, so none is installed", "crd", crd)
+		return nil
+	}
+	values := filepath.Join(r.dir, "kube-prometheus-stack-values.yaml")
+	if err := os.WriteFile(values, kubePrometheusStackValues, 0o600); err != nil {
+		return fmt.Errorf("writing the kube-prometheus-stack values: %w", err)
+	}
+	return r.try(ctx, r.dir, "helm", prometheusInstallArgs(values)...)
+}
+
+// prometheusInstallArgs returns helm's arguments for the release, chart and values kaps-bench expects.
+func prometheusInstallArgs(values string) []string {
+	return []string{
+		"install", "prometheus", "kube-prometheus-stack",
+		"--repo", "https://prometheus-community.github.io/helm-charts", "--version", "76.5.0",
+		"--namespace", "monitoring", "--create-namespace",
+		"--values", values,
+		"--wait", "--timeout", prometheusInstallTimeout.String(),
 	}
 }
 
@@ -148,13 +195,15 @@ func requireKapsBenchTools(specs []string, dir string) error {
 		if _, err := exec.LookPath(filepath.Join(dir, "kaps-bench")); err != nil {
 			errs = append(errs, fmt.Errorf("kaps-bench folder %s has no kaps-bench to run: %w", dir, err))
 		}
-		if _, err := exec.LookPath(filepath.Join(dir, "bin", "helm")); err != nil {
-			errs = append(errs, fmt.Errorf("kaps-bench folder %s has no bin/helm to run: %w", dir, err))
-		}
 		for _, spec := range specs {
 			if _, err := os.Stat(filepath.Join(dir, "run-specs", spec)); err != nil {
 				errs = append(errs, fmt.Errorf("kaps-bench has no run spec %s: %w", spec, err))
 			}
+		}
+	}
+	for _, tool := range []string{"helm", "kubectl"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			errs = append(errs, fmt.Errorf("%s is not on PATH; the suite installs Prometheus with it: %w", tool, err))
 		}
 	}
 	short := func(line string) bool { return len(line) < site.MinRedactable }
@@ -201,12 +250,12 @@ func kapsBenchClusterContext(name, uid string) ([]byte, error) {
 	return yaml.Marshal(map[string]map[string]string{"cluster": {"name": name, "uuid": uid}})
 }
 
-// newKapsBenchToolRun returns a temp dir holding a relayed admin kubeconfig whose token outlasts run spec index.
-func newKapsBenchToolRun(ctx context.Context, test *tenantTest, index int) *tenantToolRun {
+// newKapsBenchToolRun returns a temp dir holding a relayed admin kubeconfig whose token outlasts a run spec.
+func newKapsBenchToolRun(ctx context.Context, test *tenantTest) *tenantToolRun {
 	// Ginkgo's spec context carries no deadline, so this one lets a capped token be reported.
-	ctx, cancel := context.WithTimeout(ctx, kapsBenchSpecTimeout(index))
+	ctx, cancel := context.WithTimeout(ctx, kapsBenchTimeout)
 	defer cancel()
-	run := newTenantToolRun(ctx, test, kapsBenchTokenLifetime(index), "kaps-bench admin token")
+	run := newTenantToolRun(ctx, test, kapsBenchTokenLifetime, "kaps-bench admin token")
 	run.stopGrace = kapsBenchStopGrace
 	run.env = kapsBenchOpenSearchEnv(os.Getenv)
 	return run
@@ -226,24 +275,11 @@ func kapsBenchOpenSearchEnv(getenv func(string) string) []string {
 	return env
 }
 
-// kapsBenchSpecTimeout returns run spec index's time limit; the first one also installs Prometheus.
-func kapsBenchSpecTimeout(index int) time.Duration {
-	if index == 0 {
-		return kapsBenchTimeout + kapsBenchPrepareTimeout
-	}
-	return kapsBenchTimeout
-}
-
-// kapsBenchTokenLifetime returns how long run spec index's token is asked to last: five minutes past its limit.
-func kapsBenchTokenLifetime(index int) time.Duration {
-	return kapsBenchSpecTimeout(index) + 5*time.Minute
-}
-
-// kapsBenchRunTimeout returns how long spec index runs kaps-bench so its stop ends by the limit.
-func kapsBenchRunTimeout(index int) time.Duration {
+// kapsBenchRunTimeout returns how long a run spec runs kaps-bench so its stop ends by the limit.
+func kapsBenchRunTimeout() time.Duration {
 	stopping := tenantToolRun{stopGrace: kapsBenchStopGrace}
 	// aicrKillGrace also bounds the process listing that comes before SIGTERM.
-	return kapsBenchSpecTimeout(index) - aicrKillGrace - stopping.waitDelay()
+	return kapsBenchTimeout - aicrKillGrace - stopping.waitDelay()
 }
 
 // keepKapsBenchResults archives work's output dir into dest, returning the error only when the spec passed.

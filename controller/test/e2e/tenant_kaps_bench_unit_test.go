@@ -47,12 +47,12 @@ func TestParseKapsBenchRunSpecs(t *testing.T) {
 
 func TestRequireKapsBenchTools(t *testing.T) {
 	t.Setenv("KB_OPENSEARCH_URL", "")
-	t.Log("Doing: complete kaps-bench folders, and copies that each lack one piece")
+	t.Log("Doing: helm and kubectl on PATH, complete kaps-bench folders, and copies that each lack one piece")
+	t.Setenv("PATH", writeTools(t, map[string]string{"helm": "", "kubectl": ""}))
 	folder := func() string {
 		dir := t.TempDir()
 		for file, mode := range map[string]os.FileMode{
 			"kaps-bench":                 0o700,
-			"bin/helm":                   0o700,
 			"run-specs/smoke/smoke.yaml": 0o600,
 		} {
 			require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, file)), 0o700))
@@ -92,8 +92,6 @@ func TestRequireKapsBenchTools(t *testing.T) {
 		{name: "a relative folder path", specs: specs, dir: relative, expected: []string{"is not an absolute path"}},
 		{name: "no kaps-bench in the folder", specs: specs, dir: without("kaps-bench"), expected: []string{"has no kaps-bench to run"}},
 		{name: "a kaps-bench without the execute bit", specs: specs, dir: notExecutable("kaps-bench"), expected: []string{"has no kaps-bench to run", "permission denied"}},
-		{name: "no helm in the folder's bin", specs: specs, dir: without("bin/helm"), expected: []string{"has no bin/helm to run"}},
-		{name: "a helm without the execute bit", specs: specs, dir: notExecutable("bin/helm"), expected: []string{"has no bin/helm to run", "permission denied"}},
 		{name: "a run spec the folder lacks", specs: []string{"smoke/smoke.yaml", "smoke/smok.yaml"}, dir: dir, expected: []string{"kaps-bench has no run spec smoke/smok.yaml"}},
 	}
 	for _, tc := range tests {
@@ -114,11 +112,32 @@ func TestRequireKapsBenchTools(t *testing.T) {
 		})
 	}
 
-	t.Run("no helm on PATH", func(t *testing.T) {
-		t.Setenv("PATH", t.TempDir())
-		t.Log("Testing: kaps-bench brings its own helm, so the runner's PATH needs none")
-		require.NoError(t, requireKapsBenchTools(specs, dir))
-	})
+	for _, tc := range []struct {
+		name     string
+		specs    []string
+		tools    map[string]string
+		expected []string
+	}{
+		{name: "no helm on PATH", specs: specs, tools: map[string]string{"kubectl": ""}, expected: []string{"helm is not on PATH"}},
+		{name: "no kubectl on PATH", specs: specs, tools: map[string]string{"helm": ""}, expected: []string{"kubectl is not on PATH"}},
+		{name: "neither on PATH", specs: specs, expected: []string{"helm is not on PATH", "kubectl is not on PATH"}},
+		{name: "neither on PATH and no run specs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Log("Doing: a complete kaps-bench folder with only this case's tools on PATH")
+			t.Setenv("PATH", writeTools(t, tc.tools))
+			err := requireKapsBenchTools(tc.specs, dir)
+			if len(tc.expected) == 0 {
+				t.Log("Testing: a run with no kaps-bench run specs needs neither tool")
+				require.NoError(t, err)
+				return
+			}
+			t.Log("Testing: each tool missing from PATH is named, since the suite installs Prometheus with them")
+			for _, want := range tc.expected {
+				require.ErrorContains(t, err, want)
+			}
+		})
+	}
 
 	for _, tc := range []struct {
 		name     string
@@ -158,7 +177,7 @@ func TestKapsBenchRunArgs(t *testing.T) {
 		{
 			name: "no publish tags publishes locally",
 			want: []string{
-				"run", "smoke/smoke-prometheus.yaml",
+				"run", "smoke/smoke.yaml",
 				"--kubeconfig", "/w/kubeconfig",
 				"--cluster-context", "/w/cluster-context.yaml",
 				"--output-dir", "/w/output",
@@ -170,7 +189,7 @@ func TestKapsBenchRunArgs(t *testing.T) {
 			name:        "publish tags publish to OpenSearch under them",
 			publishTags: []string{"release_version=v0.24.0", "release_source=nvke"},
 			want: []string{
-				"run", "smoke/smoke-prometheus.yaml",
+				"run", "smoke/smoke.yaml",
 				"--kubeconfig", "/w/kubeconfig",
 				"--cluster-context", "/w/cluster-context.yaml",
 				"--output-dir", "/w/output",
@@ -182,7 +201,7 @@ func TestKapsBenchRunArgs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Log("Testing: kaps-bench runs the spec against the tenant's 3 workers, publishing locally only without publish tags")
-			got := kapsBenchRunArgs("smoke/smoke-prometheus.yaml", "/w/kubeconfig", "/w/cluster-context.yaml", "/w/output", 3, tc.publishTags)
+			got := kapsBenchRunArgs("smoke/smoke.yaml", "/w/kubeconfig", "/w/cluster-context.yaml", "/w/output", 3, tc.publishTags)
 			require.Equal(t, tc.want, got)
 		})
 	}
@@ -363,30 +382,83 @@ func TestKapsBenchSetupRunsOnce(t *testing.T) {
 	})
 }
 
-func TestKapsBenchSpecTimeoutAndToken(t *testing.T) {
+func TestInstallPrometheus(t *testing.T) {
+	const crd = "customresourcedefinition.apiextensions.k8s.io/prometheuses.monitoring.coreos.com"
 	tests := []struct {
 		name     string
-		index    int
-		expected time.Duration
-		run      time.Duration
+		kubectl  string
+		helm     string
+		installs bool
+		expected []string
 	}{
-		{name: "the first run spec also gives kaps-bench time to install what it needs", index: 0, expected: 45 * time.Minute, run: 39*time.Minute + 50*time.Second},
-		{name: "a later run spec", index: 1, expected: 30 * time.Minute, run: 24*time.Minute + 50*time.Second},
+		{name: "no Prometheus on the tenant", installs: true},
+		{name: "a Prometheus already on the tenant", kubectl: "echo " + crd},
+		{
+			name:     "kubectl cannot reach the tenant",
+			kubectl:  "echo 'error: You must be logged in to the server (Unauthorized)' >&2; exit 1",
+			expected: []string{"kubectl get crd prometheuses.monitoring.coreos.com --ignore-not-found -o name: exit status 1", "(Unauthorized)"},
+		},
+		{
+			name:     "helm fails the install",
+			helm:     "echo 'Error: INSTALLATION FAILED: context deadline exceeded' >&2; exit 1",
+			installs: true,
+			expected: []string{"helm install prometheus kube-prometheus-stack", "INSTALLATION FAILED"},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Log("Testing: the token outlasts the run spec's own limit by five minutes")
-			require.Equal(t, tc.expected, kapsBenchSpecTimeout(tc.index))
-			require.Equal(t, tc.expected+5*time.Minute, kapsBenchTokenLifetime(tc.index))
+			t.Log("Doing: kubectl and helm stand-ins on PATH that record their arguments in the run dir")
+			record := `printf '%s\n' "$@" > "${HOME}/${0##*/}.args"` + "\n"
+			t.Setenv("PATH", writeTools(t, map[string]string{"kubectl": record + tc.kubectl, "helm": record + tc.helm}))
+			run := &tenantToolRun{dir: t.TempDir()}
+			args := func(tool string) []string {
+				b, err := os.ReadFile(filepath.Join(run.dir, tool+".args"))
+				require.NoError(t, err)
+				return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+			}
 
-			t.Log("Testing: listing the groups, the stop grace and the pipe wait all end inside the limit")
-			tools := tenantToolRun{stopGrace: kapsBenchStopGrace}
-			stopped := kapsBenchRunTimeout(tc.index) + aicrKillGrace + tools.waitDelay()
-			require.Equal(t, tc.run, kapsBenchRunTimeout(tc.index))
-			require.LessOrEqual(t, stopped, kapsBenchSpecTimeout(tc.index))
-			require.Less(t, stopped, kapsBenchTokenLifetime(tc.index))
+			err := installPrometheus(t.Context(), run)
+			t.Log("Testing: the tenant is asked for the Prometheus Operator's CRD first")
+			require.Equal(t, []string{"get", "crd", "prometheuses.monitoring.coreos.com", "--ignore-not-found", "-o", "name"}, args("kubectl"))
+			if tc.installs {
+				values := filepath.Join(run.dir, "kube-prometheus-stack-values.yaml")
+				t.Log("Testing: with no CRD, helm installs the release kaps-bench expects and never upgrades one")
+				require.Equal(t, []string{
+					"install", "prometheus", "kube-prometheus-stack",
+					"--repo", "https://prometheus-community.github.io/helm-charts", "--version", "76.5.0",
+					"--namespace", "monitoring", "--create-namespace",
+					"--values", values,
+					"--wait", "--timeout", "10m0s",
+				}, args("helm"))
+				written, readErr := os.ReadFile(values)
+				require.NoError(t, readErr)
+				require.Equal(t, kubePrometheusStackValues, written)
+			} else {
+				t.Log("Testing: helm is never run, so a Prometheus already there is left as it is")
+				require.NoFileExists(t, filepath.Join(run.dir, "helm.args"))
+			}
+			if len(tc.expected) == 0 {
+				require.NoError(t, err)
+				return
+			}
+			t.Log("Testing: the error names the command and carries its output")
+			for _, want := range tc.expected {
+				require.ErrorContains(t, err, want)
+			}
 		})
 	}
+}
+
+func TestKapsBenchTimeoutAndToken(t *testing.T) {
+	t.Log("Testing: the token outlasts a run spec's own limit by five minutes")
+	require.Equal(t, 35*time.Minute, kapsBenchTokenLifetime)
+
+	t.Log("Testing: listing the groups, the stop grace and the pipe wait all end inside the limit")
+	tools := tenantToolRun{stopGrace: kapsBenchStopGrace}
+	stopped := kapsBenchRunTimeout() + aicrKillGrace + tools.waitDelay()
+	require.Equal(t, 24*time.Minute+50*time.Second, kapsBenchRunTimeout())
+	require.LessOrEqual(t, stopped, kapsBenchTimeout)
+	require.Less(t, stopped, kapsBenchTokenLifetime)
 }
 
 func TestArchiveKapsBenchResults(t *testing.T) {
@@ -454,4 +526,14 @@ func readKapsBenchArchive(t *testing.T, path string) map[string]string {
 			files[hdr.Name] = string(content)
 		}
 	}
+}
+
+// writeTools returns a new dir holding an executable shell script of each name with its body.
+func writeTools(t *testing.T, scripts map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range scripts {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o700))
+	}
+	return dir
 }

@@ -52,7 +52,7 @@ var (
 
 	// kapsBenchRunSpecs are the kaps-bench run specs run on the hardware tenant once its checks pass.
 	kapsBenchRunSpecs []string
-	// kapsBenchDir is the folder kaps-bench runs from, holding its binary, bin/helm and run specs.
+	// kapsBenchDir is the folder kaps-bench runs from, holding its binary and run specs.
 	kapsBenchDir string
 )
 

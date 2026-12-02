@@ -1108,8 +1108,9 @@ jobs:
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
           "${HOME}/.local/bin/aicr" --version
 
+      # helm and kubectl also install Prometheus on the tenant before kaps-bench runs.
       - name: Read the helm and kubectl versions
-        if: env.DRY_RUN != 'true' && env.TENANT_GPU_RUNTIME == 'true'
+        if: env.DRY_RUN != 'true' && (env.TENANT_GPU_RUNTIME == 'true' || env.E2E_KAPS_BENCH_RUN_SPECS != '')
         id: gpu-runtime-tools
         shell: bash
         run: |
@@ -1121,7 +1122,7 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
       - name: Set up Helm
-        if: env.DRY_RUN != 'true' && env.TENANT_GPU_RUNTIME == 'true'
+        if: env.DRY_RUN != 'true' && (env.TENANT_GPU_RUNTIME == 'true' || env.E2E_KAPS_BENCH_RUN_SPECS != '')
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ steps.gpu-runtime-tools.outputs.helm }}
@@ -1129,7 +1130,7 @@ jobs:
       # setup-kind is the repository's one checked kubectl install; kind comes
       # with it and goes unused here.
       - name: Set up kubectl
-        if: env.DRY_RUN != 'true' && env.TENANT_GPU_RUNTIME == 'true'
+        if: env.DRY_RUN != 'true' && (env.TENANT_GPU_RUNTIME == 'true' || env.E2E_KAPS_BENCH_RUN_SPECS != '')
         uses: ./.github/actions/setup-kind
         with:
           kind_version: ${{ steps.gpu-runtime-tools.outputs.kind }}

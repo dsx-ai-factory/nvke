@@ -90,6 +90,45 @@ func TestLocalSettlesTheEnvironmentFirst(t *testing.T) {
 	}
 }
 
+// A kaps-bench stream needs helm and kubectl, so both are checked before a machine is taken.
+func TestStreamToolsAreOnPath(t *testing.T) {
+	perf := &qualification.Stream{Parameters: qualification.Parameters{KapsBenchRunSpecs: []string{"smoke/smoke.yaml"}}}
+	for _, tc := range []struct {
+		name   string
+		stream *qualification.Stream
+		onPath []string
+		want   string
+	}{
+		{name: "kaps-bench run specs with both tools", stream: perf, onPath: []string{"helm", "kubectl"}},
+		{name: "kaps-bench run specs without helm", stream: perf, onPath: []string{"kubectl"}, want: "helm is not on PATH"},
+		{name: "kaps-bench run specs without kubectl", stream: perf, onPath: []string{"helm"}, want: "kubectl is not on PATH"},
+		{name: "no kaps-bench run specs needs neither", stream: &qualification.Stream{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Log("Doing: a PATH holding only this case's tools")
+			dir := t.TempDir()
+			for _, tool := range tc.onPath {
+				if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", dir)
+			err := requireTools(streamTools(tc.stream))
+			if tc.want == "" {
+				t.Log("Testing: the stream's tools are all found")
+				if err != nil {
+					t.Errorf("requireTools = %v, want nil", err)
+				}
+				return
+			}
+			t.Log("Testing: the missing tool is named")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("requireTools = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestResolveBuild(t *testing.T) {
 	all := []string{"controller", "cli", "capi-provisioned"}
 	for _, tc := range []struct {
