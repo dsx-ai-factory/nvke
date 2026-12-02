@@ -267,7 +267,7 @@ func cloneRawMessages(in []json.RawMessage) []json.RawMessage {
 // ControlPlaneRolloutChange is a single rollout-relevant field that differs
 // between two control-plane config snapshots.
 type ControlPlaneRolloutChange struct {
-	Field string // "kubernetesVersion", "release", or "configProfile"
+	Field string // for example "kubernetesVersion", "release" or "apiServer.extraArgs"
 	From  string
 	To    string
 }
@@ -282,6 +282,18 @@ func ComputeControlPlaneRolloutChanges(pinned, desired ControlPlaneConfigSpec) [
 	var changes []ControlPlaneRolloutChange
 	if pinned.KubernetesVersion != desired.KubernetesVersion {
 		changes = append(changes, ControlPlaneRolloutChange{Field: "kubernetesVersion", From: pinned.KubernetesVersion, To: desired.KubernetesVersion})
+	}
+	for _, args := range []struct {
+		field           string
+		pinned, desired map[string]string
+	}{
+		{"apiServer.extraArgs", pinned.APIServerExtraArgs, desired.APIServerExtraArgs},
+		{"controllerManager.extraArgs", pinned.ControllerManagerExtraArgs, desired.ControllerManagerExtraArgs},
+		{"scheduler.extraArgs", pinned.SchedulerExtraArgs, desired.SchedulerExtraArgs},
+	} {
+		if !maps.Equal(args.pinned, args.desired) {
+			changes = append(changes, ControlPlaneRolloutChange{Field: args.field, From: ExtraArgsJSON(args.pinned), To: ExtraArgsJSON(args.desired)})
+		}
 	}
 	// A CAPI cluster has no nico payload on either side, so both read as the
 	// zero value and the profile comparisons below are a no-op for it.
@@ -368,11 +380,21 @@ func (c ControlPlaneConfigSpec) KubeadmConfigEqual(other ControlPlaneConfigSpec)
 		maps.Equal(c.SchedulerExtraArgs, other.SchedulerExtraArgs)
 }
 
+// ExtraArgsJSON renders a component's extraArgs as JSON with sorted keys, and
+// "{}" when there are none.
+func ExtraArgsJSON(args map[string]string) string {
+	if len(args) == 0 {
+		return "{}"
+	}
+	out, _ := json.Marshal(args) //nolint:errchkjson // a map[string]string always encodes
+	return string(out)
+}
+
 // IsControlPlaneRolloutRequired reports whether two control-plane config snapshots
 // differ in a field that requires replacing (recycling) a control-plane node: the
-// Kubernetes version, the release, or the config profile. It is a thin
-// predicate over ComputeControlPlaneRolloutChanges, so the boolean and the
-// reported diff can never disagree. The common (unchanged) case allocates nothing,
+// Kubernetes version, a component's extraArgs, the release, or the config
+// profile. It is a thin predicate over ComputeControlPlaneRolloutChanges, so the
+// boolean and the reported diff can never disagree. The common (unchanged) case allocates nothing,
 // since ComputeControlPlaneRolloutChanges returns a nil slice when the snapshots
 // match.
 func IsControlPlaneRolloutRequired(a, b ControlPlaneConfigSpec) bool {

@@ -471,8 +471,8 @@ type ControlPlaneRolloutChange struct {
 	To string `json:"to"`
 }
 
-// ControlPlaneRolloutStatus Control-plane nodes only. Drift is computed on the release and
-// the Kubernetes version. Resolve pinnedConfigurationID and desiredConfigurationID
+// ControlPlaneRolloutStatus Control-plane nodes only. Drift is computed on the release, the
+// Kubernetes version and each component's extraArgs. Resolve pinnedConfigurationID and desiredConfigurationID
 // with GET /clusters/{clusterID}/control-plane/configHistory.
 type ControlPlaneRolloutStatus struct {
 	// Pending The node differs from the desired configuration.
@@ -1700,15 +1700,27 @@ type SpireServer struct {
 	Port int `json:"port"`
 }
 
-// UpdateClusterControlPlaneConfig Changes to `release` or the Kubernetes version start a control-plane
-// rollout. All fields are optional. A provider payload that does not match the
+// UpdateClusterControlPlaneConfig Changes to `release`, the Kubernetes version or a component's `extraArgs`
+// start a control-plane rollout. All fields are optional. A provider payload that does not match the
 // cluster's provider is rejected with 400.
+// `apiServer`, `controllerManager` and `scheduler` each replace that
+// component's arguments: an empty or missing `extraArgs` clears them, and a
+// component left out keeps its arguments. Whenever the Kubernetes version or
+// any component's arguments change, every component's resulting arguments
+// are checked against the target version as at creation, including those
+// carried over unchanged.
 // Rollout-triggering changes require controlPlaneVIP unless the development-only
 // allowControlPlaneWithoutVIP setting is enabled. maxSurge alone does not
 // trigger a rollout and remains mutable without a VIP.
 type UpdateClusterControlPlaneConfig struct {
+	// APIServer Arguments for one control-plane component.
+	APIServer *ControlPlaneComponentConfig `json:"apiServer,omitempty"`
+
 	// AutoScaleDownDisabled When true, automatic control-plane scale-down is disabled, so decreasing desiredCount leaves the surplus nodes in place. When scale-down is enabled it never reduces the control plane below the fault-tolerant floor of three nodes.
 	AutoScaleDownDisabled *bool `json:"autoScaleDownDisabled,omitempty"`
+
+	// ControllerManager Arguments for one control-plane component.
+	ControllerManager *ControlPlaneComponentConfig `json:"controllerManager,omitempty"`
 
 	// DesiredCount The desired number of cluster-level control plane nodes. Must be at least 1.
 	// Increasing the count above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
@@ -1740,6 +1752,9 @@ type UpdateClusterControlPlaneConfig struct {
 	// ProvisioningMonitorDisabled When true, nodes stuck in provisioning past the timeout are not replaced automatically.
 	ProvisioningMonitorDisabled *bool `json:"provisioningMonitorDisabled,omitempty"`
 
+	// Scheduler Arguments for one control-plane component.
+	Scheduler *ControlPlaneComponentConfig `json:"scheduler,omitempty"`
+
 	// SystemReservedMemory Memory reserved for system daemons.
 	SystemReservedMemory *string `json:"systemReservedMemory,omitempty"`
 
@@ -1749,9 +1764,15 @@ type UpdateClusterControlPlaneConfig struct {
 
 // UpdateClusterRequest Changes to a cluster. All fields are optional; unknown fields are rejected.
 type UpdateClusterRequest struct {
-	// ControlPlaneConfig Changes to `release` or the Kubernetes version start a control-plane
-	// rollout. All fields are optional. A provider payload that does not match the
+	// ControlPlaneConfig Changes to `release`, the Kubernetes version or a component's `extraArgs`
+	// start a control-plane rollout. All fields are optional. A provider payload that does not match the
 	// cluster's provider is rejected with 400.
+	// `apiServer`, `controllerManager` and `scheduler` each replace that
+	// component's arguments: an empty or missing `extraArgs` clears them, and a
+	// component left out keeps its arguments. Whenever the Kubernetes version or
+	// any component's arguments change, every component's resulting arguments
+	// are checked against the target version as at creation, including those
+	// carried over unchanged.
 	// Rollout-triggering changes require controlPlaneVIP unless the development-only
 	// allowControlPlaneWithoutVIP setting is enabled. maxSurge alone does not
 	// trigger a rollout and remains mutable without a VIP.
