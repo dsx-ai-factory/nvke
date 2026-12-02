@@ -8,7 +8,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
+	"strings"
 
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
@@ -19,19 +21,47 @@ type Registration struct {
 	// Mount checks datastore capabilities and installs the registered routes.
 	// Wrap the completed surface with WithLimits.
 	Mount func(*http.ServeMux, ClientConfig) error
+	// Kind is the public type name, without a Public prefix. Cedar actions are built from it.
+	Kind string
+	// Patterns maps each method-qualified route this registration mounts to its operation.
+	// The keys are the patterns ServeMux reports, including the {identifier} wildcard.
+	Patterns map[string]Operation
 }
 
 // NewRegistration binds a public collection path to its datastore identity and enabled operations.
 // Empty Verbs enables no operations. Datastore requests begin only when Mount is called.
 func NewRegistration[E ResourceHandler[I], I ResourceHandler[E]](path string, info ResourceInfo) Registration {
 	info.Verbs = slices.Clone(info.Verbs)
-	return Registration{Mount: func(mux *http.ServeMux, cfg ClientConfig) error {
-		server, err := New[E, I](cfg, info)
-		if err != nil {
-			return err
+	kind := actionKind[E]()
+	return Registration{
+		Kind: kind, Patterns: patternsFor(path, kind, info.Verbs),
+		Mount: func(mux *http.ServeMux, cfg ClientConfig) error {
+			server, err := New[E, I](cfg, info)
+			if err != nil {
+				return err
+			}
+			return Register(mux, path, server, server, nil, cfg.Naming, info.Verbs...)
+		},
+	}
+}
+
+// actionKind is the Cedar kind for a public type. PublicClusterRelease authorizes as ClusterRelease.
+func actionKind[T any]() string {
+	return strings.TrimPrefix(reflect.TypeFor[T]().Name(), "Public")
+}
+
+// patternsFor records the routes Register installs for these verbs.
+func patternsFor(path, kind string, verbs []Operation) map[string]Operation {
+	if kind == "" {
+		return nil
+	}
+	patterns := make(map[string]Operation, len(verbs))
+	for _, route := range resourceRoutes {
+		if slices.Contains(verbs, route.op) {
+			patterns[route.pattern(path)] = route.op
 		}
-		return Register(mux, path, server, server, nil, cfg.Naming, info.Verbs...)
-	}}
+	}
+	return patterns
 }
 
 // checkResource verifies served identity, scope, status and the verbs actually used by CRUDL.

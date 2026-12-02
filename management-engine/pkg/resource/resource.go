@@ -25,6 +25,16 @@ const (
 	OpDelete Operation = "delete"
 )
 
+// AllOps returns every public operation: create, get, list, update, and delete.
+func AllOps() []Operation {
+	return []Operation{OpCreate, OpGet, OpList, OpUpdate, OpDelete}
+}
+
+// ReadOps returns the get and list operations.
+func ReadOps() []Operation {
+	return []Operation{OpGet, OpList}
+}
+
 // Scope specifies the datastore scope of a resource.
 type Scope string
 

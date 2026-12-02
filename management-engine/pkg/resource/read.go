@@ -107,28 +107,31 @@ func readRegistration[S visibleSource, E namedView](
 ) Registration {
 	info.Verbs = slices.Clone(info.Verbs)
 	fields = slices.Clone(fields)
-	return Registration{Mount: func(mux *http.ServeMux, cfg ClientConfig) error {
-		for _, op := range info.Verbs {
-			if op != OpGet && op != OpList {
-				return fmt.Errorf("read registrations support only get and list")
+	kind := actionKind[S]()
+	return Registration{
+		Kind: kind, Patterns: patternsFor(path, kind, info.Verbs),
+		Mount: func(mux *http.ServeMux, cfg ClientConfig) error {
+			for _, op := range info.Verbs {
+				if op != OpGet && op != OpList {
+					return fmt.Errorf("read registrations support only get and list")
+				}
 			}
-		}
-		if err := validateFields[E](fields); err != nil {
-			return err
-		}
-		projectCatalog, err := prepareProjector(cfg)
-		if err != nil {
-			return err
-		}
-		store, err := newDatastore(cfg, info)
-		if err != nil {
-			return err
-		}
-		reader := &projectedReader[S, E]{source: &datastoreSource[S]{store}, project: projectCatalog, fields: fields,
-			identity: store.cfg.Datastore.Host + "/" + cfg.Surface + "/" + path + "/" +
-				info.GVK.String() + "/" + info.Resource + "/" + string(info.Scope)}
-		return Register(mux, path, reader, nil, fields, cfg.Naming, info.Verbs...)
-	}}
+			if err := validateFields[E](fields); err != nil {
+				return err
+			}
+			projectCatalog, err := prepareProjector(cfg)
+			if err != nil {
+				return err
+			}
+			store, err := newDatastore(cfg, info)
+			if err != nil {
+				return err
+			}
+			reader := &projectedReader[S, E]{source: &datastoreSource[S]{store}, project: projectCatalog, fields: fields,
+				identity: store.cfg.Datastore.Host + "/" + cfg.Surface + "/" + path + "/" +
+					info.GVK.String() + "/" + info.Resource + "/" + string(info.Scope)}
+			return Register(mux, path, reader, nil, fields, cfg.Naming, info.Verbs...)
+		}}
 }
 
 // readSource returns complete source lists and their trusted namespace for continuation binding.

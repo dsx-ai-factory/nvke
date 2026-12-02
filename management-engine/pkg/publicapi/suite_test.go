@@ -99,7 +99,7 @@ func publicAPICaseSet(
 
 				if data, exists := tc.Input("input_setup.yaml"); exists {
 					setupServer := server
-					if surface.Name == "tenant" {
+					if surface.Name == tenantSurface {
 						setupServer = newPublicAPIFixtureServer(tc, Operator())
 					}
 					var setup []fixtureRequest
@@ -163,7 +163,7 @@ func publicAPICaseSet(
 func newPublicAPIFixtureServer(tc *fixture.Case, surface Surface) *httptest.Server {
 	mux := http.NewServeMux()
 	config := resource.ClientConfig{Datastore: tc.Config, Surface: surface.Name}
-	if surface.Name == "tenant" {
+	if surface.Name == tenantSurface {
 		config.Namespace = func(context.Context) (string, error) { return "org-a", nil }
 	}
 	for _, registration := range surface.Registrations {

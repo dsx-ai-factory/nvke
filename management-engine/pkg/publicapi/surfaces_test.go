@@ -73,7 +73,7 @@ func TestDefaultRolePolicies(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			caller := authz.Caller{Tenant: "org-a"}
-			if tc.surface == "operator" {
+			if tc.surface == operatorSurface {
 				caller = authz.Caller{Tenant: "operator-org", Operator: true}
 			}
 			for _, action := range tc.actions {
@@ -150,7 +150,7 @@ func TestSurfaces(t *testing.T) {
 		{Surface: Tenant(), clusters: true, catalog: true},
 		{Surface: Operator(), releases: true, writes: true, images: true},
 		{Name: "custom read-only selection", Registrations: []resource.Registration{
-			ClusterRelease(resource.OpGet, resource.OpList),
+			ClusterRelease(resource.ReadOps()...),
 		}, releases: true},
 		{Name: "empty selection", Registrations: []resource.Registration{ClusterRelease()}},
 	} {
@@ -173,21 +173,21 @@ func TestSurfaces(t *testing.T) {
 				{"POST", "/v1/cluster-releases", surface.writes},
 				{"GET", "/v1/machine-images", surface.images},
 				{"POST", "/v1/machine-images", surface.images},
-				{"GET", "/v1/control-plane-classes", surface.catalog || surface.Name == "operator"},
-				{"POST", "/v1/control-plane-classes", surface.Name == "operator"},
-				{"GET", "/v1/control-plane-classes/{identifier}", surface.catalog || surface.Name == "operator"},
-				{"PUT", "/v1/control-plane-classes/{identifier}", surface.Name == "operator"},
-				{"DELETE", "/v1/control-plane-classes/{identifier}", surface.Name == "operator"},
-				{"GET", "/v1/cluster-release-channels", surface.catalog || surface.Name == "operator"},
-				{"POST", "/v1/cluster-release-channels", surface.Name == "operator"},
-				{"GET", "/v1/cluster-release-channels/{identifier}", surface.catalog || surface.Name == "operator"},
-				{"PUT", "/v1/cluster-release-channels/{identifier}", surface.Name == "operator"},
-				{"DELETE", "/v1/cluster-release-channels/{identifier}", surface.Name == "operator"},
-				{"GET", "/v1/node-profiles", surface.catalog || surface.Name == "operator"},
-				{"POST", "/v1/node-profiles", surface.Name == "operator"},
-				{"GET", "/v1/node-profiles/{identifier}", surface.catalog || surface.Name == "operator"},
-				{"PUT", "/v1/node-profiles/{identifier}", surface.Name == "operator"},
-				{"DELETE", "/v1/node-profiles/{identifier}", surface.Name == "operator"},
+				{"GET", "/v1/control-plane-classes", surface.catalog || surface.Name == operatorSurface},
+				{"POST", "/v1/control-plane-classes", surface.Name == operatorSurface},
+				{"GET", "/v1/control-plane-classes/{identifier}", surface.catalog || surface.Name == operatorSurface},
+				{"PUT", "/v1/control-plane-classes/{identifier}", surface.Name == operatorSurface},
+				{"DELETE", "/v1/control-plane-classes/{identifier}", surface.Name == operatorSurface},
+				{"GET", "/v1/cluster-release-channels", surface.catalog || surface.Name == operatorSurface},
+				{"POST", "/v1/cluster-release-channels", surface.Name == operatorSurface},
+				{"GET", "/v1/cluster-release-channels/{identifier}", surface.catalog || surface.Name == operatorSurface},
+				{"PUT", "/v1/cluster-release-channels/{identifier}", surface.Name == operatorSurface},
+				{"DELETE", "/v1/cluster-release-channels/{identifier}", surface.Name == operatorSurface},
+				{"GET", "/v1/node-profiles", surface.catalog || surface.Name == operatorSurface},
+				{"POST", "/v1/node-profiles", surface.Name == operatorSurface},
+				{"GET", "/v1/node-profiles/{identifier}", surface.catalog || surface.Name == operatorSurface},
+				{"PUT", "/v1/node-profiles/{identifier}", surface.Name == operatorSurface},
+				{"DELETE", "/v1/node-profiles/{identifier}", surface.Name == operatorSurface},
 				{"GET", "/v1/node-pool-releases", false},
 			} {
 				_, pattern := mux.Handler(httptest.NewRequest(route.method, route.path, nil))

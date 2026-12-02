@@ -18,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager/signals"
 
 	"github.com/dsx-ai-factory/nvke/auth/authn"
+	"github.com/dsx-ai-factory/nvke/auth/authz"
 	"github.com/dsx-ai-factory/nvke/management-engine/pkg/resource"
 )
 
@@ -26,6 +27,7 @@ func Run(version string, surface Surface, cfg resource.ClientConfig) error {
 	address := flag.String("listen", ":8080", "HTTP listen address")
 	contextName := flag.String("context", "", "Datastore kubeconfig context")
 	authConfig := flag.String("auth-config", "", "Authentication configuration file. Empty disables authentication.")
+	authzDir := flag.String("authz-dir", "", "Authorization bundle directory. Empty disables authorization.")
 	fieldNaming := flag.String("field-naming", "snake_case", "HTTP naming format: snake_case or camelCase")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
@@ -53,6 +55,23 @@ func Run(version string, surface Surface, cfg resource.ClientConfig) error {
 		}
 		if authenticator == nil {
 			return fmt.Errorf("authentication config %q did not enable authentication", *authConfig)
+		}
+	}
+
+	var authorizer *authz.Client
+	var actions map[string]string
+	if *authzDir != "" {
+		if authenticator == nil {
+			return fmt.Errorf("--authz-dir requires --auth-config")
+		}
+		var err error
+		actions, err = surfaceActions(surface.Registrations)
+		if err != nil {
+			return err
+		}
+		authorizer, err = newAuthorizer(*authzDir, authenticator.IssuerNames(), actionNames(actions))
+		if err != nil {
+			return err
 		}
 	}
 
@@ -84,6 +103,9 @@ func Run(version string, surface Surface, cfg resource.ClientConfig) error {
 		w.WriteHeader(http.StatusOK)
 	})
 	handler := resource.WithLimits(mux, resource.ServerOptions{Naming: cfg.Naming})
+	if authorizer != nil {
+		handler = authorize(authorizer, mux, actions, handler)
+	}
 	if authenticator != nil {
 		handler = authenticator.Wrap(handler)
 	}
