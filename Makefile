@@ -728,6 +728,10 @@ local-site-down: ## Delete the tenant clusters, nico-sim, the node and the local
 test-e2e-backend-ci: ## Run a backend E2E suite (CAPD by default) with local controller and agent source.
 	./controller/hack/ci/backend-e2e.sh
 
+.PHONY: test-e2e-podvm-ci
+test-e2e-podvm-ci: ## Run the pod VM E2E lane: control plane nodes as Kata pods on a kind host cluster. Linux with KVM.
+	./controller/hack/ci/podvm-e2e.sh
+
 .PHONY: test-e2e-backend-local
 test-e2e-backend-local: ## Run the CAPD E2E suite the way a developer does. macOS uses Colima, Linux uses the host Docker daemon.
 	./controller/hack/local-backend-e2e.sh
