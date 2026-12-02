@@ -227,8 +227,14 @@ dpkg-query -W -f='${Status}\n' nvke-node-boot | grep -Fxq 'install ok installed'
 test "$(dpkg-query -S /usr/lib/nvke/configure-console.sh | cut -d: -f1)" = nvke-node-boot
 grep -Fxq "GRUB_CMDLINE_LINUX=\"console=tty0 console=${expected_console},115200\"" /etc/default/grub.d/50-nvke-console.cfg
 test ! -e /etc/default/grub.d/99-console.cfg
-grep -Eq '(^| )console=tty0( |$)' /proc/cmdline
-grep -Fq " console=${expected_console},115200 " <<<" $(cat /proc/cmdline) "
+# Order matters: the last console= owns /dev/console. Require tty0, then the
+# serial device, and nothing after it (grub appends GRUB_CMDLINE_LINUX_DEFAULT
+# after ours, so a console there would take the console over).
+consoles="$(grep -Eo '(^| )console=[^ ]*' /proc/cmdline | tr -d ' ' | tr '\n' ' ')"
+case " ${consoles}" in
+*" console=tty0 console=${expected_console},115200 ") ;;
+*) echo "kernel consoles are not ... console=tty0 console=${expected_console},115200 last: ${consoles}" >&2; false ;;
+esac
 # Persistent upload scratch must not remain in the golden image.
 test ! -e /var/tmp/nke-image
 
