@@ -121,6 +121,18 @@ metadata:
 {{- $capllManagerSubject = $capllManagerSubject | default (printf "spiffe://%s/%s/capi-provider-launchlayer-controller-manager" $td $seg) }}
 {{- end }}
 {{- $capllManager := and (include "controller.launchLayerEnabled" .) $capllManagerSubject }}
+{{- /*
+  The pod VM provider reads each Machine's Node in the tenant cluster and sets
+  its providerID, through the same <cluster>-kubeconfig Secret. Its binding
+  follows capi.rbac.podvm, the value that says the provider is installed. As
+  for CAPLL, with exchange and no podvmManagerSubject no default could match,
+  so nothing is rendered.
+*/}}
+{{- $podvmManagerSubject := .Values.spiffe.podvmManagerSubject }}
+{{- if not .Values.spiffe.jwtExchangeEndpoint }}
+{{- $podvmManagerSubject = $podvmManagerSubject | default (printf "spiffe://%s/%s/podvm-controller-manager" $td $seg) }}
+{{- end }}
+{{- $podvmManager := and .Values.capi.rbac.create .Values.capi.rbac.podvm $podvmManagerSubject }}
 {{- $tenantRbacName := .Values.nvkeOIDCAuth.tenantRbacName }}
 {{- $rbacIdentities := dict }}
 {{- range $kind := list "ClusterRole" "ClusterRoleBinding" }}
@@ -139,6 +151,10 @@ metadata:
 {{- if $capllManager }}
 {{- $_ := set $rbacIdentities "ClusterRole//nvke:capll-manager" true }}
 {{- $_ := set $rbacIdentities "ClusterRoleBinding//nvke:capll-manager" true }}
+{{- end }}
+{{- if $podvmManager }}
+{{- $_ := set $rbacIdentities "ClusterRole//nvke:podvm-manager" true }}
+{{- $_ := set $rbacIdentities "ClusterRoleBinding//nvke:podvm-manager" true }}
 {{- end }}
 {{- range $index, $object := .Values.tenantAccess.additionalRBAC }}
 {{- if not (has ($object.kind | default "") (list "Role" "RoleBinding" "ClusterRole" "ClusterRoleBinding")) }}
@@ -418,6 +434,30 @@ data:
     roleRef:
       kind: ClusterRole
       name: nvke:capll-manager
+      apiGroup: rbac.authorization.k8s.io
+    {{- end }}
+    {{- if $podvmManager }}
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: nvke:podvm-manager
+    rules:
+      - apiGroups: [""]
+        resources: ["nodes"]
+        verbs: ["get", "patch"]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: nvke:podvm-manager
+    subjects:
+      - kind: User
+        name: {{ $podvmManagerSubject | quote }}
+        apiGroup: rbac.authorization.k8s.io
+    roleRef:
+      kind: ClusterRole
+      name: nvke:podvm-manager
       apiGroup: rbac.authorization.k8s.io
     {{- end }}
     {{- range .Values.tenantAccess.additionalRBAC }}

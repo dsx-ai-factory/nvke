@@ -56,8 +56,8 @@ def controller_subjects(rendered, tenant_rbac_name):
     return {}
 
 
-def capll_manager(rendered):
-    """Return the nvke:capll-manager ClusterRole rules and binding subjects, or None when absent."""
+def provider_manager(rendered, name):
+    """Return the ClusterRole rules and binding subjects of a provider manager, or None when absent."""
     for document in yaml.safe_load_all(rendered):
         if (
             document
@@ -67,7 +67,7 @@ def capll_manager(rendered):
             objects = {
                 obj["kind"]: obj
                 for obj in yaml.safe_load_all(document["data"]["manifest.yaml"])
-                if obj and obj["metadata"]["name"] == "nvke:capll-manager"
+                if obj and obj["metadata"]["name"] == name
             }
             if not objects:
                 return None
@@ -461,9 +461,61 @@ def main():
         if result.returncode != 0:
             sys.stderr.write(result.stderr)
             return result.returncode
-        got = capll_manager(result.stdout)
+        got = provider_manager(result.stdout, "nvke:capll-manager")
         if got != want:
             print(f"ERROR: {case}: nvke:capll-manager is {got}, want {want}", file=sys.stderr)
+            return 1
+
+    # The pod VM provider reads the Node of each Machine in the tenant cluster
+    # and sets its providerID. Its binding follows capi.rbac.podvm, the value
+    # that says the provider is installed, and the rules of CAPLL for token
+    # exchange: an explicit subject, or nothing rendered.
+    podvm_rbac = ["--set", "capi.rbac.create=true", "--set", "capi.rbac.podvm=true"]
+    podvm_rules = [{"apiGroups": [""], "resources": ["nodes"], "verbs": ["get", "patch"]}]
+    podvm_default = (podvm_rules, ["spiffe://example.test/nvke-service/podvm-controller-manager"])
+    # The grant of a site that gave the provider its right before this binding.
+    site_podvm_rbac = [
+        {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "ClusterRole",
+            "metadata": {"name": "nvke:podvm-nodes"},
+            "rules": podvm_rules,
+        },
+    ]
+    podvm_cases = [
+        ("no pod VM provider", [], None),
+        ("capi.rbac.podvm without capi.rbac.create", ["--set", "capi.rbac.podvm=true"], None),
+        ("capi.rbac.podvm", podvm_rbac, podvm_default),
+        (
+            "capi.rbac.podvm with additionalRBAC nvke:podvm-nodes",
+            [*podvm_rbac, "--set-json", f"tenantAccess.additionalRBAC={json.dumps(site_podvm_rbac)}"],
+            podvm_default,
+        ),
+        ("capi.rbac.podvm with token exchange and no subject", [*podvm_rbac, *exchange_settings], None),
+        (
+            "capi.rbac.podvm with token exchange and a subject",
+            [
+                *podvm_rbac,
+                *exchange_settings,
+                "--set",
+                "spiffe.podvmManagerSubject=spiffe://exchange.example/podvm-manager",
+            ],
+            (podvm_rules, ["spiffe://exchange.example/podvm-manager"]),
+        ),
+    ]
+    for case, settings, want in podvm_cases:
+        result = subprocess.run(
+            [*base_command, "--set", "spiffe.controllerSubject=spiffe://exchange.example/controller", *settings],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            sys.stderr.write(result.stderr)
+            return result.returncode
+        got = provider_manager(result.stdout, "nvke:podvm-manager")
+        if got != want:
+            print(f"ERROR: {case}: nvke:podvm-manager is {got}, want {want}", file=sys.stderr)
             return 1
 
     # API group, resource, verb, optional resource name, and the caller that
@@ -728,6 +780,7 @@ def main():
     print("nvke:capi-cluster-admin uses all configured CAPI controller subjects")
     print("token exchange requires explicit subjects for every CAPI controller")
     print("nvke:capll-manager follows launchLayer and, with token exchange, spiffe.capllManagerSubject")
+    print("nvke:podvm-manager follows capi.rbac.podvm and, with token exchange, spiffe.podvmManagerSubject")
     print(f"{tenant_rbac_name} bindings take spiffe.controllerSubject over spiffe.cweSubject, render the same for either, and need one with token exchange")
     print("adoption RBAC follows clusterSelfAdoptionEnabled and stays read-only")
     return 0
