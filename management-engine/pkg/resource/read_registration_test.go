@@ -272,7 +272,7 @@ func TestDependentReadRegistration(t *testing.T) {
 		case api:
 			return jsonResponse(r, http.StatusOK, &metav1.APIResourceList{
 				GroupVersion: v1.SchemeGroupVersion.String(), APIResources: []metav1.APIResource{
-					{Name: nodes.Resource, Kind: nodes.GVK.Kind, Verbs: metav1.Verbs{"get"}},
+					{Name: nodes.Resource, Kind: nodes.GVK.Kind, Verbs: metav1.Verbs{"get", "list"}},
 					{Name: images.Resource, Kind: images.GVK.Kind, Verbs: metav1.Verbs{"list"}},
 				},
 			})

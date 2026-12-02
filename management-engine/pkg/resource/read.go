@@ -140,13 +140,13 @@ type readSource[S any] interface {
 type datastoreSource[S any] struct{ *datastore }
 
 // Get retains internal fields for projection. Its result is not a public response.
-func (s *datastoreSource[S]) Get(ctx context.Context, name string) (S, error) {
+func (s *datastoreSource[S]) Get(ctx context.Context, identifier string) (S, error) {
 	var zero S
 	r, _, err := s.request(ctx, OpGet)
 	if err != nil {
 		return zero, err
 	}
-	obj, err := r.Get(ctx, name, metav1.GetOptions{})
+	obj, err := resolve(ctx, r, identifier)
 	if err != nil {
 		return zero, err
 	}
@@ -263,15 +263,15 @@ func (r *projectedReader[S, E]) WithVersionFilter(selector string) (ResourceRead
 	return &filtered, nil
 }
 
-// Get bypasses LIST visibility for callers that know a name. Projection eligibility still applies.
-func (r *projectedReader[S, E]) Get(ctx context.Context, name string) (E, error) {
+// Get bypasses LIST visibility for callers that know a name or UID. Projection eligibility still applies.
+func (r *projectedReader[S, E]) Get(ctx context.Context, identifier string) (E, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	var zero E
-	if err := validName(name); err != nil {
+	if err := validIdentifier(identifier); err != nil {
 		return zero, err
 	}
-	source, err := r.source.Get(ctx, name)
+	source, err := r.source.Get(ctx, identifier)
 	if err != nil {
 		return zero, readFailure[E](err)
 	}

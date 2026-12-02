@@ -117,5 +117,8 @@ spec:
         required:
         - spec
         type: object
+        x-kubernetes-validations:
+        - message: resource names must not use the reserved UID format
+          rule: '!self.metadata.name.matches(''^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'')'
     served: true
     storage: true

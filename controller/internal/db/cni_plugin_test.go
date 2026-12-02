@@ -20,6 +20,7 @@ func TestDefaultCNIVersion(t *testing.T) {
 	}{
 		{name: "calico has a default", plugin: db.CNICalico, wantVersion: db.DefaultCalicoCNIVersion, wantOK: true},
 		{name: "ovn-kubernetes has a default", plugin: db.CNIOvnKubernetes, wantVersion: db.DefaultOvnKubernetesCNIVersion, wantOK: true},
+		{name: "none has no default", plugin: db.CNINone},
 		{name: "an unknown plugin has no default", plugin: db.CniPlugin("cilium")},
 		{name: "an empty plugin is not defaulted to ovn-kubernetes", plugin: db.CniPlugin("")},
 	}
@@ -44,6 +45,7 @@ func TestEffectiveCNIVersion(t *testing.T) {
 		{name: "calico falls back to its default", plugin: db.CNICalico, want: db.DefaultCalicoCNIVersion},
 		{name: "a blank version falls back to the default", plugin: db.CNIOvnKubernetes, version: "  ", want: db.DefaultOvnKubernetesCNIVersion},
 		{name: "an explicit version wins and is trimmed", plugin: db.CNIOvnKubernetes, version: " 1.4.0 ", want: "1.4.0"},
+		{name: "none has no default version", plugin: db.CNINone},
 		{name: "an unknown plugin has no default version", plugin: db.CniPlugin("cilium")},
 		{name: "an empty plugin has no default version", plugin: db.CniPlugin("")},
 		{name: "an unknown plugin keeps a version it was given", plugin: db.CniPlugin("cilium"), version: "1.0.0", want: "1.0.0"},
@@ -66,6 +68,7 @@ func TestEffectiveCNIPlugin(t *testing.T) {
 		{name: "blank defaults to ovn-kubernetes", plugin: "  ", want: db.CNIOvnKubernetes},
 		{name: "ovn-kubernetes is kept", plugin: db.CNIOvnKubernetes, want: db.CNIOvnKubernetes},
 		{name: "calico is kept", plugin: db.CNICalico, want: db.CNICalico},
+		{name: "none is kept", plugin: db.CNINone, want: db.CNINone},
 		{name: "a plugin that is not listed is kept, because validation is the caller's job", plugin: db.CniPlugin("cilium"), want: db.CniPlugin("cilium")},
 	}
 
@@ -77,5 +80,5 @@ func TestEffectiveCNIPlugin(t *testing.T) {
 }
 
 func TestListCNIPlugins(t *testing.T) {
-	assert.ElementsMatch(t, []db.CniPlugin{db.CNICalico, db.CNIOvnKubernetes}, db.ListCNIPlugins())
+	assert.ElementsMatch(t, []db.CniPlugin{db.CNICalico, db.CNIOvnKubernetes, db.CNINone}, db.ListCNIPlugins())
 }

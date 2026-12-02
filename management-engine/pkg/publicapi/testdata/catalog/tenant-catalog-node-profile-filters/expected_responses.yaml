@@ -3,6 +3,7 @@
     items:
     - metadata:
         name: np-c-old
+        uid: UID
       spec:
         architecture: amd64
         lifecycle:
@@ -26,6 +27,7 @@
     items:
     - metadata:
         name: np-d-current
+        uid: UID
       spec:
         architecture: amd64
         lifecycle:
@@ -40,7 +42,7 @@
     Cache-Control:
     - no-store
     Content-Length:
-    - "241"
+    - "286"
     Content-Type:
     - application/json
     Date:

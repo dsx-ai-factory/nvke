@@ -240,19 +240,19 @@ func (c *resourceServer[E, I]) Create(ctx context.Context, in E) (E, error) {
 	return c.result(ctx, created)
 }
 
-// Get projects one resource and returns its resourceVersion.
-func (c *resourceServer[E, I]) Get(ctx context.Context, name string) (E, error) {
+// Get projects one resource by name or UID and returns its resourceVersion.
+func (c *resourceServer[E, I]) Get(ctx context.Context, identifier string) (E, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	var zero E
-	if err := validName(name); err != nil {
+	if err := validIdentifier(identifier); err != nil {
 		return zero, err
 	}
 	r, _, err := c.request(ctx, OpGet)
 	if err != nil {
 		return zero, err
 	}
-	obj, err := r.Get(ctx, name, metav1.GetOptions{})
+	obj, err := resolve(ctx, r, identifier)
 	if err != nil {
 		return zero, translate[E](err)
 	}
@@ -291,14 +291,6 @@ func (c *resourceServer[E, I]) List(ctx context.Context, opts ListOptions) (List
 	return page, nil
 }
 
-// validName rejects invalid Kubernetes object names before a datastore request is made.
-func validName(name string) error {
-	if len(validation.IsDNS1123Subdomain(name)) != 0 {
-		return Invalid(FieldError{Field: namePointer, Code: invalidCode, Message: "A valid resource name is required."})
-	}
-	return nil
-}
-
 // expectedVersion requires a concrete resourceVersion, excluding Kubernetes' unconditional zero value.
 func expectedVersion(version string) error {
 	if version == "" {
@@ -316,11 +308,11 @@ func expectedVersion(version string) error {
 // Omitted fields owned only by this manager are removed or reset to defaults.
 // Adopting other writers' spec fields is outside the PoC.
 // The fetched UID prevents apply from recreating an object deleted after the read.
-func (c *resourceServer[E, I]) Update(ctx context.Context, name string, in E) (E, error) {
+func (c *resourceServer[E, I]) Update(ctx context.Context, identifier string, in E) (E, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	var zero E
-	if err := validName(name); err != nil {
+	if err := validIdentifier(identifier); err != nil {
 		return zero, err
 	}
 	r, namespace, err := c.request(ctx, OpUpdate)
@@ -331,7 +323,7 @@ func (c *resourceServer[E, I]) Update(ctx context.Context, name string, in E) (E
 	if err := expectedVersion(version); err != nil {
 		return zero, err
 	}
-	current, err := r.Get(ctx, name, metav1.GetOptions{})
+	current, err := resolve(ctx, r, identifier)
 	if err != nil {
 		return zero, translate[E](err)
 	}
@@ -342,9 +334,10 @@ func (c *resourceServer[E, I]) Update(ctx context.Context, name string, in E) (E
 	if err != nil {
 		return zero, err
 	}
-	if obj.GetName() != name {
+	if obj.GetName() != current.GetName() {
 		return zero, Invalid(FieldError{
-			Field: namePointer, Code: identityMismatchCode, Message: "The body name must match the request path.",
+			Field: namePointer, Code: identityMismatchCode,
+			Message: "The body name must match the resource identified by the request path.",
 		})
 	}
 	if obj.GetUID() != "" && obj.GetUID() != current.GetUID() {
@@ -365,12 +358,12 @@ func (c *resourceServer[E, I]) Update(ctx context.Context, name string, in E) (E
 	return c.result(ctx, updated)
 }
 
-// Delete requests deletion at the caller's resourceVersion without rereading or retrying.
+// Delete requests deletion by name or UID at the caller's resourceVersion without retrying.
 // Success acknowledges the delete request. It does not wait for finalizers or dependent resources to disappear.
-func (c *resourceServer[E, I]) Delete(ctx context.Context, name string, opts DeleteOptions) error {
+func (c *resourceServer[E, I]) Delete(ctx context.Context, identifier string, opts DeleteOptions) error {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	if err := validName(name); err != nil {
+	if err := validIdentifier(identifier); err != nil {
 		return err
 	}
 	policy := metav1.DeletePropagationBackground
@@ -391,9 +384,20 @@ func (c *resourceServer[E, I]) Delete(ctx context.Context, name string, opts Del
 	if err := expectedVersion(version); err != nil {
 		return err
 	}
+	name := identifier
+	preconditions := &metav1.Preconditions{ResourceVersion: &version}
+	if canonicalUID.MatchString(identifier) {
+		current, err := resolve(ctx, r, identifier)
+		if err != nil {
+			return translate[E](err)
+		}
+		name = current.GetName()
+		uid := current.GetUID()
+		preconditions.UID = &uid
+	}
 	err = r.Delete(ctx, name, metav1.DeleteOptions{
 		PropagationPolicy: &policy,
-		Preconditions:     &metav1.Preconditions{ResourceVersion: &version},
+		Preconditions:     preconditions,
 	})
 	if resourceVersionConflict(err) {
 		return problem(http.StatusPreconditionFailed, preconditionFailedCode, "The resource has changed.")

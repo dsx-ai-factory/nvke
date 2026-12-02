@@ -65,6 +65,7 @@ type NICoBoot struct {
 
 // MachineImage is an immutable node image published as engine configuration.
 // +kubebuilder:object:root=true
+// +kubebuilder:validation:XValidation:rule="!self.metadata.name.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')",message="resource names must not use the reserved UID format"
 // +kubebuilder:resource:scope=Cluster,path=machineimages,singular=machineimage
 // +kubebuilder:storageversion
 // +kubebuilder:printcolumn:name="OS",type=string,JSONPath=".spec.operatingSystem.family"
