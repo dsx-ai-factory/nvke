@@ -30,6 +30,7 @@ type Register struct {
 }
 
 // Exception accepts one check's FAIL or WARN, on every node of every cluster.
+// CheckWorkloads does not apply the entries for section 5's audited checks.
 type Exception struct {
 	ID     string `json:"id"`
 	Title  string `json:"title"`

@@ -5,7 +5,9 @@
 # says how to add and retire an entry. Reasons are in our own words; where NVKE
 # meets a check by means kube-bench does not inspect, the reason points at the
 # evidence. An entry applies on every node of every cluster the scan judges, so
-# a reason that differs between the site and tenant clusters says so.
+# a reason that differs between the site and tenant clusters says so. The scan
+# after the GPU runtime install (CheckWorkloads) does not apply the entries for
+# section 5's audited checks.
 exceptions:
   - id: "1.1.9"
     title: CNI configuration file permissions
