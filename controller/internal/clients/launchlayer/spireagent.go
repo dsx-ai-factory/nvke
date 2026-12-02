@@ -88,6 +88,7 @@ func DSXImdsAgentPath(ctx context.Context, k8sClient client.Client, machine *clu
 }
 
 func agentSubstrate(machine *unstructured.Unstructured) (string, error) {
+	// Use the LaunchLayer InstanceType's spec.machineType once it is available here.
 	vmProfile, _, err := unstructured.NestedString(machine.Object, "spec", "vmProfile")
 	if err != nil {
 		return "", fmt.Errorf("read LaunchLayerMachine spec.vmProfile: %w", err)
