@@ -31,6 +31,10 @@ const (
 	// both, and differs in the identifiers it names and in the two payloads
 	// that turn a provisioned machine into an NVKE node.
 	BackendNicoForge Backend = "nico-forge"
+	// BackendPodVM is cluster-api-provider-podvm for the control plane, whose
+	// nodes are Kata pods of the management cluster, with workers from the
+	// NICo simulator. Its host cluster is the one of controller/hack/podvm-kind.
+	BackendPodVM Backend = "podvm"
 
 	capiSpecKey          = "spec"
 	capiNameKey          = "name"
@@ -238,6 +242,8 @@ func buildBackendCreateRequest(spec ClusterSpec) (api.CreateClusterRequest, erro
 		return buildNicoVMSRequest(spec)
 	case BackendNicoForge:
 		return buildNicoForgeRequest(spec)
+	case BackendPodVM:
+		return buildPodVMRequest(spec)
 	default:
 		return api.CreateClusterRequest{}, fmt.Errorf("unsupported backend %q", spec.Backend)
 	}

@@ -1,0 +1,32 @@
+{
+  "name": "PLACEHOLDER",
+  "controlPlaneKubernetesVersion": "PLACEHOLDER",
+  "cniPlugin": "ovn-kubernetes",
+  "etcdEncrypted": false,
+  "controlPlaneEndpoint": {
+    "type": "External",
+    "external": { "host": "172.28.255.220", "port": 6443 }
+  },
+  "network": {
+    "podCIDR": "10.113.0.0/16",
+    "serviceCIDR": "10.112.0.0/16"
+  },
+  "nodePools": [],
+  "infra": {
+    "cluster": {
+      "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
+      "kind": "PodVMCluster",
+      "metadata": { "name": "PLACEHOLDER" },
+      "spec": {
+        "podNamespace": "podvm-clusters",
+        "runtimeClassName": "kata-podvm",
+        "networkAttachment": { "name": "nodenet" },
+        "addressRange": { "cidr": "172.28.1.0/24", "prefixLength": 16 },
+        "failureDomainLabelKey": "topology.kubernetes.io/zone",
+        "controlPlaneService": {
+          "annotations": { "metallb.io/loadBalancerIPs": "172.28.255.220" }
+        }
+      }
+    }
+  }
+}
