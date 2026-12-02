@@ -87,6 +87,29 @@ func EnsureBootstrapDefragInClusterConfiguration(ctx context.Context, c client.C
 	return reconcileClusterConfiguration(ctx, c, "merging etcd defragmentation settings", MergeBootstrapDefragIntoClusterConfiguration, false)
 }
 
+// EnsureOperatorExtraArgsInClusterConfiguration rewrites the operator's
+// arguments in the persisted kubeadm ClusterConfiguration, as
+// SetOperatorExtraArgsInClusterConfiguration describes. Run it after
+// EnsureKubernetesVersionInClusterConfiguration, so the gates NVKE sets match
+// the version the next node joins at.
+func EnsureOperatorExtraArgsInClusterConfiguration(
+	ctx context.Context,
+	c client.Client,
+	kubernetesVersion string,
+	args ExtraArgs,
+	previous []ExtraArgs,
+) (bool, error) {
+	return reconcileClusterConfiguration(
+		ctx,
+		c,
+		"rewriting operator extraArgs",
+		func(raw []byte) ([]byte, bool, error) {
+			return SetOperatorExtraArgsInClusterConfiguration(raw, kubernetesVersion, args, previous)
+		},
+		false,
+	)
+}
+
 type clusterConfigurationMutation func([]byte) ([]byte, bool, error)
 
 func reconcileClusterConfiguration(
