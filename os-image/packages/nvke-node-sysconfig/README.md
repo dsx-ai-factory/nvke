@@ -64,6 +64,10 @@ writes, for each of:
 A mask holds if the owning package is installed or reinstalled later, and works
 before the unit exists. `preinst` stops and disables each unit first, because a
 mask does not stop a running unit and, once in place, stops us disabling it.
+On an image where DOCA enabled `ovs-exporter.service` before `provision.sh`
+masked it, the mask also hides the unit from `systemctl disable`, so `preinst`
+cannot clear the enablement. `postinst` removes those links itself, so removing
+the package leaves the exporter disabled.
 
 Install order matters for `ovs-exporter.service`: DOCA's postinst enables it,
 and a package that enables a masked unit fails to configure. `provision.sh`

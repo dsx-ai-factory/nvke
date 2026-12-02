@@ -193,11 +193,30 @@ id -u etcd >/dev/null || fail "remove deleted the etcd user"
 
 # 6. An image baked by provision.sh: the masks are the links `systemctl mask`
 #    wrote, unowned by any package. The package must take them over.
+#    ovs-exporter.service is the case that matters: DOCA enabled it before
+#    provision.sh masked it, so the enablement link survives under the mask.
+#    A stand-in vendor unit reproduces that; once the package is removed and
+#    the mask is gone, nothing may leave the exporter enabled.
+fake_exporter=/usr/lib/systemd/system/ovs-exporter.service
+printf '[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n' >"${fake_exporter}"
+systemctl daemon-reload
+systemctl enable ovs-exporter.service >/dev/null 2>&1
 for unit in "${masked[@]}"; do
   systemctl mask "${unit}" >/dev/null 2>&1
 done
+test -L /etc/systemd/system/multi-user.target.wants/ovs-exporter.service ||
+  fail "the legacy fixture has no enablement link under the mask"
 install_deb
 assert_installed_state
+test ! -e /etc/systemd/system/multi-user.target.wants/ovs-exporter.service ||
+  fail "the enablement link on ovs-exporter.service survived install"
+dpkg -r nvke-node-sysconfig
+systemctl daemon-reload
+test "$(systemctl is-enabled ovs-exporter.service 2>&1 || true)" = disabled ||
+  fail "ovs-exporter.service is not disabled after remove"
+rm -f "${fake_exporter}"
+systemctl daemon-reload
+install_deb
 
 # 7. Purge. Same as remove: node data stays.
 dpkg -P nvke-node-sysconfig
