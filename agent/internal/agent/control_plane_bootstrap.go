@@ -4,7 +4,6 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -67,7 +66,8 @@ type controlPlaneStep struct {
 func (s *NodeAgentServer) InitControlPlane(ctx context.Context, req *pb.InitControlPlaneRequest) (*pb.InitControlPlaneResponse, error) {
 	defer logRPCSpan(ctx, "InitControlPlane")()
 	b := req.GetBootstrap()
-	op, err := s.startControlPlaneBootstrap(req.GetOperationId(), b, func(ctx context.Context, progress nodeAgentOperationProgress) error {
+	spec := nodeAgentOperationSpec{ID: req.GetOperationId()}
+	op, err := s.startControlPlaneBootstrap(b, spec, func(ctx context.Context, progress nodeAgentOperationProgress) error {
 		steps := append(s.controlPlaneHostSteps(b),
 			controlPlaneStep{"etcd", s.kubeadmPhase("etcd", "local")},
 			controlPlaneStep{phaseControlPlane, s.kubeadmPhase(phaseControlPlane, "all")},
@@ -92,7 +92,8 @@ func (s *NodeAgentServer) JoinControlPlane(ctx context.Context, req *pb.JoinCont
 	}
 	b := req.GetBootstrap()
 	j := &etcdJoin{server: s, endpoints: req.GetExistingEtcdEndpoints(), peerURL: req.GetEtcdPeerUrl(), name: b.GetHost().GetName()}
-	op, err := s.startControlPlaneBootstrap(req.GetOperationId(), b, func(ctx context.Context, progress nodeAgentOperationProgress) error {
+	spec := nodeAgentOperationSpec{ID: req.GetOperationId(), Preflight: s.requireControlPlanePKI}
+	op, err := s.startControlPlaneBootstrap(b, spec, func(ctx context.Context, progress nodeAgentOperationProgress) error {
 		steps := append(s.controlPlaneHostSteps(b),
 			controlPlaneStep{"etcd-member-add", func(ctx context.Context) error { return j.addLearner(ctx, progress) }},
 			controlPlaneStep{"etcd", s.kubeadmPhase("etcd", "local")},
@@ -109,22 +110,23 @@ func (s *NodeAgentServer) JoinControlPlane(ctx context.Context, req *pb.JoinCont
 	return &pb.JoinControlPlaneResponse{Operation: nodeAgentOperationToProto(op), EtcdMemberId: op.Result}, nil
 }
 
-func (s *NodeAgentServer) startControlPlaneBootstrap(operationID string, b *pb.ControlPlaneBootstrap, fn nodeAgentOperationFunc) (NodeAgentOperation, error) {
+func (s *NodeAgentServer) startControlPlaneBootstrap(
+	b *pb.ControlPlaneBootstrap,
+	spec nodeAgentOperationSpec,
+	fn nodeAgentOperationFunc,
+) (NodeAgentOperation, error) {
 	if err := validateControlPlaneBootstrap(b); err != nil {
 		return NodeAgentOperation{}, status.Error(codes.InvalidArgument, err.Error())
-	}
-	if err := s.refuseConflictingPKI(b.GetPki()); err != nil {
-		return NodeAgentOperation{}, err
 	}
 	if err := s.dropInterruptedOperations(operationTypeControlPlaneBootstrap); err != nil {
 		return NodeAgentOperation{}, err
 	}
-	slog.Info("starting control-plane bootstrap", "operationID", operationID, "host", b.GetHost().GetName(), "cluster", b.GetCluster().GetClusterId())
-	return s.startNodeAgentOperation(nodeAgentOperationSpec{ID: operationID, Type: operationTypeControlPlaneBootstrap}, fn)
+	slog.Info("control-plane bootstrap request", "operationID", spec.ID, "host", b.GetHost().GetName(), "cluster", b.GetCluster().GetClusterId())
+	spec.Type = operationTypeControlPlaneBootstrap
+	return s.startNodeAgentOperation(spec, fn)
 }
 
 func validateControlPlaneBootstrap(b *pb.ControlPlaneBootstrap) error {
-	local := b.GetPki().GetLocal()
 	switch {
 	case b == nil:
 		return errors.New("bootstrap is required")
@@ -134,47 +136,22 @@ func validateControlPlaneBootstrap(b *pb.ControlPlaneBootstrap) error {
 		return errors.New("host name and a valid advertise_address are required")
 	case b.GetKubeadmConfig() == "":
 		return errors.New("kubeadm_config is required")
-	case local == nil || b.GetPki().GetServiceAccount() == nil:
-		return errors.New("local PKI and the service-account key pair are required")
-	}
-	for name, ca := range map[string]*pb.CertificateAuthority{"cluster_ca": local.GetClusterCa(), "etcd_ca": local.GetEtcdCa(), "front_proxy_ca": local.GetFrontProxyCa()} {
-		if len(ca.GetCertificatePem()) == 0 || len(ca.GetPrivateKeyPem()) == 0 {
-			return fmt.Errorf("%s certificate and private key are required", name)
-		}
 	}
 	return nil
 }
 
-// pkiFiles maps paths under /etc/kubernetes/pki to their contents and modes.
-func pkiFiles(p *pb.ControlPlanePKI) map[string]struct {
-	data []byte
-	mode os.FileMode
-} {
-	l, sa := p.GetLocal(), p.GetServiceAccount()
-	type f = struct {
-		data []byte
-		mode os.FileMode
-	}
-	return map[string]f{
-		"ca.crt": {l.GetClusterCa().GetCertificatePem(), 0o644}, "ca.key": {l.GetClusterCa().GetPrivateKeyPem(), 0o600},
-		"etcd/ca.crt": {l.GetEtcdCa().GetCertificatePem(), 0o644}, "etcd/ca.key": {l.GetEtcdCa().GetPrivateKeyPem(), 0o600},
-		"front-proxy-ca.crt": {l.GetFrontProxyCa().GetCertificatePem(), 0o644}, "front-proxy-ca.key": {l.GetFrontProxyCa().GetPrivateKeyPem(), 0o600},
-		"sa.pub": {sa.GetPublicKeyPem(), 0o644}, "sa.key": {sa.GetPrivateKeyPem(), 0o600},
-	}
-}
-
-// refuseConflictingPKI rejects a request whose CA or service-account material differs from what is installed.
-func (s *NodeAgentServer) refuseConflictingPKI(p *pb.ControlPlanePKI) error {
-	for name, f := range pkiFiles(p) {
-		onDisk, err := os.ReadFile(filepath.Join(s.RootPath, pkiDir, name))
+// requireControlPlanePKI prevents kubeadm from creating new shared keys on a joining host.
+func (s *NodeAgentServer) requireControlPlanePKI() error {
+	for _, name := range []string{"ca.crt", "ca.key", "etcd/ca.crt", "etcd/ca.key", "front-proxy-ca.crt", "front-proxy-ca.key", "sa.key", "sa.pub"} {
+		info, err := os.Stat(filepath.Join(s.RootPath, pkiDir, name))
 		if errors.Is(err, os.ErrNotExist) {
-			continue
+			return status.Errorf(codes.FailedPrecondition, "shared PKI file %s is missing from %s", name, pkiDir)
 		}
 		if err != nil {
-			return status.Errorf(codes.Internal, "read %s: %v", name, err)
+			return status.Errorf(codes.Internal, "stat shared PKI file %s: %v", name, err)
 		}
-		if !bytes.Equal(bytes.TrimSpace(onDisk), bytes.TrimSpace(f.data)) {
-			return status.Errorf(codes.FailedPrecondition, "%s on this host differs from the request; refusing to replace installed PKI", name)
+		if !info.Mode().IsRegular() {
+			return status.Errorf(codes.FailedPrecondition, "shared PKI path %s is not a regular file", filepath.Join(pkiDir, name))
 		}
 	}
 	return nil
@@ -217,10 +194,10 @@ func runControlPlaneSteps(ctx context.Context, progress nodeAgentOperationProgre
 	return nil
 }
 
-// controlPlaneHostSteps stages the request's material and runs the steps Init and Join share.
+// controlPlaneHostSteps stages configuration and runs the steps Init and Join share.
 func (s *NodeAgentServer) controlPlaneHostSteps(b *pb.ControlPlaneBootstrap) []controlPlaneStep {
 	return []controlPlaneStep{
-		{"stage", func(context.Context) error { return s.stageControlPlaneMaterial(b) }},
+		{"stage", func(context.Context) error { return s.stageControlPlaneConfig(b) }},
 		{phaseCerts, s.kubeadmPhase(phaseCerts, "all")},
 		{phaseKubeconfig, func(ctx context.Context) error {
 			// No kubelet kubeconfig: a system:node credential would sit unused on an isolated host.
@@ -234,16 +211,7 @@ func (s *NodeAgentServer) controlPlaneHostSteps(b *pb.ControlPlaneBootstrap) []c
 	}
 }
 
-func (s *NodeAgentServer) stageControlPlaneMaterial(b *pb.ControlPlaneBootstrap) error {
-	for name, f := range pkiFiles(b.GetPki()) {
-		path := filepath.Join(s.RootPath, pkiDir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(path, f.data, f.mode); err != nil {
-			return fmt.Errorf("write %s: %w", name, err)
-		}
-	}
+func (s *NodeAgentServer) stageControlPlaneConfig(b *pb.ControlPlaneBootstrap) error {
 	if err := s.writeFilesToDisk(b.GetStagedFiles()); err != nil {
 		return err
 	}
@@ -297,8 +265,14 @@ func (s *NodeAgentServer) recordLocalEtcdMember(ctx context.Context, progress no
 }
 
 func (s *NodeAgentServer) waitAPIServerReady(ctx context.Context, b *pb.ControlPlaneBootstrap) error {
+	caPEM, err := os.ReadFile(filepath.Join(s.RootPath, pkiDir, "ca.crt"))
+	if err != nil {
+		return fmt.Errorf("read cluster CA: %w", err)
+	}
 	roots := x509.NewCertPool()
-	roots.AppendCertsFromPEM(b.GetPki().GetLocal().GetClusterCa().GetCertificatePem())
+	if !roots.AppendCertsFromPEM(caPEM) {
+		return errors.New("cluster CA file contains no valid certificates")
+	}
 	httpClient := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}}
 	url := "https://" + net.JoinHostPort(b.GetHost().GetAdvertiseAddress(), "6443") + "/readyz"
 	return poll(ctx, func() error {

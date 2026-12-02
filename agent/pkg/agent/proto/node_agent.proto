@@ -1502,9 +1502,11 @@ message InspectKubernetesCertificatesResponse {
 // JoinControlPlane share. Fields marked secret are redacted from logs and
 // error details.
 message ControlPlaneBootstrap {
+  reserved 3;
+  reserved "pki";
+
   ControlPlaneCluster cluster = 1;
   ControlPlaneHost host = 2;
-  ControlPlanePKI pki = 3;
   // Secret. The cluster's Kubernetes API encryption key.
   string api_encryption_key = 4;
   // Name of the encryption provider key. Must match the name already in use on
@@ -1538,39 +1540,6 @@ message ControlPlaneHost {
   string advertise_address = 2;
 }
 
-// ControlPlanePKI carries the cluster PKI in one of the supported modes.
-message ControlPlanePKI {
-  oneof mode {
-    LocalPKI local = 1;
-  }
-  // Secret private key. Sent in every mode, because service-account tokens are
-  // signed on the host.
-  KeyPair service_account = 3;
-  // External PKI mode.
-  reserved 2;
-}
-
-// LocalPKI carries the CA key pairs the agent signs host certificates with.
-message LocalPKI {
-  CertificateAuthority cluster_ca = 1;
-  CertificateAuthority etcd_ca = 2;
-  CertificateAuthority front_proxy_ca = 3;
-}
-
-// CertificateAuthority is a PEM-encoded CA certificate and its private key.
-message CertificateAuthority {
-  bytes certificate_pem = 1;
-  // Secret.
-  bytes private_key_pem = 2;
-}
-
-// KeyPair is a PEM-encoded public and private key.
-message KeyPair {
-  bytes public_key_pem = 1;
-  // Secret.
-  bytes private_key_pem = 2;
-}
-
 message InitControlPlaneRequest {
   // Idempotency key for the operation. Repeat the request with the same value
   // to poll it; retry a failed operation with a new value.
@@ -1588,6 +1557,7 @@ message JoinControlPlaneRequest {
   // Idempotency key for the operation. Repeat the request with the same value
   // to poll it; retry a failed operation with a new value.
   string operation_id = 1;
+  // The shared PKI must already be installed in /etc/kubernetes/pki.
   ControlPlaneBootstrap bootstrap = 2;
   // Client URLs of current etcd members, for example https://10.0.0.1:2379.
   repeated string existing_etcd_endpoints = 3;

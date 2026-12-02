@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Drives the spike agent's control-plane bootstrap RPCs with grpcurl, standing in for the controller.
 
-Each command repeats the same request until the operation finishes, which is how the agent is polled.
+Init and join repeat the same request until the operation finishes. Relay copies the shared PKI for join.
 
 Usage:
-  rpc.py init <ip> <name> <operation-id> [--pki DIR]
-  rpc.py join <ip> <name> <seed-ip> <operation-id> [--pki DIR]
+  rpc.py init <ip> <name> <operation-id>
+  rpc.py relay <seed-ip> <joiner-ip>
+  rpc.py join <ip> <name> <seed-ip> <operation-id>
 """
 
 import argparse
@@ -30,15 +31,11 @@ def b64(path: pathlib.Path) -> str:
     return base64.b64encode(path.read_bytes()).decode()
 
 
-def ca(pki: pathlib.Path, stem: str) -> dict:
-    return {"certificatePem": b64(pki / f"{stem}.crt"), "privateKeyPem": b64(pki / f"{stem}.key")}
-
-
 def staged(path: str, src: pathlib.Path) -> dict:
     return {"path": path, "content": b64(src), "mode": 0o644, "owner": "root:root"}
 
 
-def bootstrap(ip: str, name: str, pki: pathlib.Path) -> dict:
+def bootstrap(ip: str, name: str) -> dict:
     config = (
         (HERE / "kubeadm.yaml.tmpl")
         .read_text()
@@ -51,10 +48,6 @@ def bootstrap(ip: str, name: str, pki: pathlib.Path) -> dict:
     return {
         "cluster": {"clusterId": "cp50-spike", "kubernetesVersion": f"v{K8S_PATCH}", "isolated": True},
         "host": {"name": name, "advertiseAddress": ip},
-        "pki": {
-            "local": {"clusterCa": ca(pki, "ca"), "etcdCa": ca(pki, "etcd/ca"), "frontProxyCa": ca(pki, "front-proxy-ca")},
-            "serviceAccount": {"publicKeyPem": b64(pki / "sa.pub"), "privateKeyPem": b64(pki / "sa.key")},
-        },
         "kubeadmConfig": config,
         "stagedFiles": [
             staged("/etc/kubernetes/policies/audit-policy.yaml", TESTDATA / "audit_policy.yaml"),
@@ -96,24 +89,31 @@ def run(ip: str, method: str, req: dict) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("cmd", choices=["init", "join"])
-    p.add_argument("args", nargs="+")
-    p.add_argument("--pki", default=str(REPO / "controller/nico-sim/var/spike-pki"))
+    commands = p.add_subparsers(dest="cmd", required=True)
+    for name in ("init", "join"):
+        command = commands.add_parser(name)
+        command.add_argument("ip")
+        command.add_argument("name")
+        if name == "join":
+            command.add_argument("seed_ip")
+        command.add_argument("operation_id")
+    relay = commands.add_parser("relay", help="copy the shared PKI over the spike VMs' SSH connections")
+    relay.add_argument("seed_ip")
+    relay.add_argument("joiner_ip")
     a = p.parse_args()
-    pki = pathlib.Path(a.pki)
 
+    if a.cmd == "relay":
+        subprocess.run(["bash", HERE / "bootstrap.sh", "relay", a.seed_ip, a.joiner_ip], check=True)
+        return
+
+    req = {"operationId": a.operation_id, "bootstrap": bootstrap(a.ip, a.name)}
     if a.cmd == "init":
-        ip, name, op = a.args
-        run(ip, "InitControlPlane", {"operationId": op, "bootstrap": bootstrap(ip, name, pki)})
+        run(a.ip, "InitControlPlane", req)
     else:
-        ip, name, seed, op = a.args
-        req = {
-            "operationId": op,
-            "bootstrap": bootstrap(ip, name, pki),
-            "existingEtcdEndpoints": [f"https://{seed}:2379"],
-            "etcdPeerUrl": f"https://{ip}:2380",
-        }
-        run(ip, "JoinControlPlane", req)
+        req["existingEtcdEndpoints"] = [f"https://{a.seed_ip}:2379"]
+        req["etcdPeerUrl"] = f"https://{a.ip}:2380"
+        run(a.ip, "JoinControlPlane", req)
+
 
 if __name__ == "__main__":
     main()
