@@ -181,6 +181,7 @@ func TestReconcileDoesNotScaleUpWhenFailureDomainDiscoveryFails(t *testing.T) {
 					DesiredCount:           3,
 					ControlPlaneConfigSpec: spec,
 				},
+				Conditions: db.ClusterConditions{ControlPlaneConfigApplied: configID},
 			}
 			cluster.SetNicoProvider(db.NicoClusterProvider{OrgID: "test-org", SiteID: uuid.New(), VpcID: uuid.New()})
 

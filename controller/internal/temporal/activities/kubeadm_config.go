@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -55,6 +56,9 @@ func (a *Activities) MergeEtcdEncryptionKubeadmConfig(
 type UpdateKubeadmKubernetesVersionInput struct {
 	ClusterID         uuid.UUID
 	KubernetesVersion string
+	// ConfigurationID is the snapshot the version comes from. When set and no
+	// longer the cluster's current snapshot, nothing is written.
+	ConfigurationID uuid.UUID
 }
 
 type UpdateKubeadmKubernetesVersionResult struct {
@@ -67,7 +71,14 @@ func (a *Activities) UpdateKubeadmKubernetesVersion(
 	ctx context.Context,
 	input UpdateKubeadmKubernetesVersionInput,
 ) (UpdateKubeadmKubernetesVersionResult, error) {
-	tenantClient, err := a.tenantClientForClusterID(ctx, input.ClusterID)
+	cluster, err := a.clusterForActivity(ctx, input.ClusterID)
+	if err != nil {
+		return UpdateKubeadmKubernetesVersionResult{}, err
+	}
+	if superseded(ctx, cluster, input.ConfigurationID) {
+		return UpdateKubeadmKubernetesVersionResult{}, nil
+	}
+	tenantClient, err := a.tenantClientForCluster(ctx, cluster)
 	if err != nil {
 		return UpdateKubeadmKubernetesVersionResult{}, err
 	}
@@ -106,13 +117,97 @@ func (a *Activities) MergeEtcdDefragKubeadmConfig(
 	return MergeEtcdDefragKubeadmConfigResult{Changed: changed}, nil
 }
 
+// RewriteKubeadmExtraArgsInput names the cluster and the snapshot whose
+// arguments RewriteKubeadmExtraArgs writes.
+type RewriteKubeadmExtraArgsInput struct {
+	ClusterID       uuid.UUID
+	ConfigurationID uuid.UUID
+}
+
+// RewriteKubeadmExtraArgsResult reports whether kubeadm-config changed.
+type RewriteKubeadmExtraArgsResult struct {
+	Changed bool
+}
+
+// RewriteKubeadmExtraArgs writes the operator's control-plane arguments from the
+// snapshot ConfigurationID into the tenant's kubeadm ClusterConfiguration. Flags
+// set by the cluster's other snapshots and not by this one are removed. Nothing
+// is written once ConfigurationID is no longer the cluster's current snapshot.
+func (a *Activities) RewriteKubeadmExtraArgs(ctx context.Context, input RewriteKubeadmExtraArgsInput) (RewriteKubeadmExtraArgsResult, error) {
+	cluster, err := a.clusterForActivity(ctx, input.ClusterID)
+	if err != nil {
+		return RewriteKubeadmExtraArgsResult{}, err
+	}
+	if superseded(ctx, cluster, input.ConfigurationID) {
+		return RewriteKubeadmExtraArgsResult{}, nil
+	}
+	snapshots, err := a.db.ListControlPlaneConfigurationsByCluster(ctx, input.ClusterID)
+	if err != nil {
+		return RewriteKubeadmExtraArgsResult{}, fmt.Errorf("listing control-plane configurations: %w", err)
+	}
+	var target *db.ControlPlaneConfigSpec
+	previous := make([]kubeadmconfig.ExtraArgs, 0, len(snapshots))
+	for _, snapshot := range snapshots {
+		if snapshot.ID == input.ConfigurationID {
+			target = &snapshot.Config
+			continue
+		}
+		previous = append(previous, extraArgsOf(snapshot.Config))
+	}
+	if target == nil {
+		return RewriteKubeadmExtraArgsResult{}, fmt.Errorf("control-plane configuration %s not found for cluster %s", input.ConfigurationID, input.ClusterID)
+	}
+
+	tenantClient, err := a.tenantClientForCluster(ctx, cluster)
+	if err != nil {
+		return RewriteKubeadmExtraArgsResult{}, err
+	}
+	changed, err := kubeadmconfig.EnsureOperatorExtraArgsInClusterConfiguration(
+		ctx, tenantClient, target.KubernetesVersion, extraArgsOf(*target), previous,
+	)
+	if err != nil {
+		return RewriteKubeadmExtraArgsResult{}, err
+	}
+	return RewriteKubeadmExtraArgsResult{Changed: changed}, nil
+}
+
+// extraArgsOf returns the operator's control-plane arguments stored in spec.
+func extraArgsOf(spec db.ControlPlaneConfigSpec) kubeadmconfig.ExtraArgs {
+	return kubeadmconfig.ExtraArgs{
+		APIServer:         spec.APIServerExtraArgs,
+		ControllerManager: spec.ControllerManagerExtraArgs,
+		Scheduler:         spec.SchedulerExtraArgs,
+	}
+}
+
+// superseded reports whether configurationID is set and is no longer the
+// cluster's current snapshot. UpdateKubeadmConfigMap runs once per snapshot, so a
+// run for an older snapshot can still be retrying after a newer one is applied,
+// and must not write over it.
+func superseded(ctx context.Context, cluster db.Cluster, configurationID uuid.UUID) bool {
+	if configurationID == uuid.Nil || configurationID == cluster.ControlPlaneConfig.ConfigurationID {
+		return false
+	}
+	activity.GetLogger(ctx).Info("Skipping kubeadm-config write for a superseded control-plane configuration",
+		"clusterID", cluster.ID, "configurationID", configurationID, "currentConfigurationID", cluster.ControlPlaneConfig.ConfigurationID)
+	return true
+}
+
 func (a *Activities) tenantClientForClusterID(ctx context.Context, clusterID uuid.UUID) (client.Client, error) {
+	cluster, err := a.clusterForActivity(ctx, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	return a.tenantClientForCluster(ctx, cluster)
+}
+
+func (a *Activities) clusterForActivity(ctx context.Context, clusterID uuid.UUID) (db.Cluster, error) {
 	cluster, err := a.db.GetCluster(ctx, clusterID)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
-			return nil, temporal.NewNonRetryableApplicationError("cluster not found in database", "db.ErrNotFound", err)
+			return db.Cluster{}, temporal.NewNonRetryableApplicationError("cluster not found in database", "db.ErrNotFound", err)
 		}
-		return nil, fmt.Errorf("failed to get cluster %s: %w", clusterID, err)
+		return db.Cluster{}, fmt.Errorf("failed to get cluster %s: %w", clusterID, err)
 	}
-	return a.tenantClientForCluster(ctx, cluster)
+	return cluster, nil
 }
