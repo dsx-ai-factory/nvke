@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# What differs on arm64 from kata-deploy-values.yaml. up.sh gives the chart
+# this file after that one when the machine is arm64.
+#
+# Kata Containers 4.4.0 has Cloud Hypervisor and a Rust runtime that drives it
+# on arm64 too. Two things are missing there: its kata-deploy image has no
+# configuration-clh-runtime-rs.toml, and its chart lists the shim
+# clh-runtime-rs for amd64 only. So the chart takes the image that
+# kata-deploy-image.sh builds, which is the image of Kata with that one file
+# more, and the shim counts for arm64 too. up.sh loads the image into the kind
+# nodes, so no registry has it.
+#
+# The custom runtime kata-podvm is the one of kata-deploy-values.yaml, with one
+# line more in its drop-in, the kernel parameters. The parts of this file above
+# that runtime can go when a Kata release has that configuration for arm64.
+imagePullPolicy: IfNotPresent
+image:
+  reference: docker.io/library/podvm-kata-deploy
+  tag: "4.4.0"
+shims:
+  clh-runtime-rs:
+    supportedArches:
+      - amd64
+      - arm64
+# On arm64 the guest boots with ACPI. Cloud Hypervisor tells a guest about a
+# disk that comes or goes after the boot only through ACPI, and a block volume
+# is such a disk. With the device tree, the default there, a pod with a block
+# volume does not start, and a container with one does not start again in the
+# same pod.
+#
+#   acpi=on      the kernel takes the ACPI tables and not the device tree
+#   acpi=nospcr  the kernel does not wait for the serial console that the
+#                ACPI tables name. Kata gives the guest none, and no guest
+#                starts without this parameter
+#
+# A guest with ACPI has no RTC, so its clock is wrong until its time service
+# sets it. The node image waits for that. "Kata on arm64" in
+# cluster-api-provider-podvm/node-image/README.md has the reasons.
+#
+# A drop-in is one text, so this one holds the three lines of
+# kata-deploy-values.yaml again: a change there is a change here. A value of
+# kernel_params takes the place of the value of the Kata configuration, so the
+# line starts with the two parameters that Kata 4.4.0 has there.
+customRuntimes:
+  runtimes:
+    podvm:
+      dropIn: |
+        [hypervisor.clh]
+        kernel = "/opt/kata-podvm/vmlinux"
+        image = "/opt/kata-podvm/kata-containers.img"
+        block_device_cache_direct = true
+        kernel_params = "cgroup_no_v1=all systemd.unified_cgroup_hierarchy=1 acpi=on acpi=nospcr"
