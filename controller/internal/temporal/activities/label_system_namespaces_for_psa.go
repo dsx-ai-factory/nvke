@@ -92,6 +92,9 @@ func cniNamespacesForPlugin(plugin db.CniPlugin) []string {
 		return []string{tigeraOperatorNS}
 	case db.CNIOvnKubernetes:
 		return []string{ovnKubernetesNamespace}
+	case db.CNINone:
+		// Listed so the exhaustive linter sees every plugin; it behaves as default.
+		return nil
 	default:
 		return nil
 	}

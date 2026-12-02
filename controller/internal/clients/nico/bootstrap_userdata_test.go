@@ -370,6 +370,42 @@ autoinstall:
 			cluster:           db.Cluster{CniPlugin: db.CniPlugin("flannel")},
 			wantErr:           "unsupported CNI plugin: flannel",
 		},
+		"none enables neither plugin and names no packages": {
+			config:            baseConfig,
+			template:          "calico={{ .CalicoEnabled }}\novn={{ .OvnEnabled }}\nimages={{ .CNIImagePackage }}\ncharts={{ .CNIChartsPackage }}\n",
+			node:              db.Node{Name: "test-node", AgentVersion: nodecontract.NewFormMinAgentVersion},
+			kubernetesVersion: "1.33.0",
+			cluster:           db.Cluster{CniPlugin: db.CNINone},
+			verify: func(t *testing.T, userData string) {
+				t.Helper()
+				assert.Equal(t, "calico=false\novn=false\nimages=\ncharts=\n", userData)
+			},
+		},
+		"none ignores a CNI version": {
+			config:            baseConfig,
+			template:          "images={{ .CNIImagePackage }}\ncharts={{ .CNIChartsPackage }}\n",
+			node:              db.Node{Name: "test-node", AgentVersion: nodecontract.NewFormMinAgentVersion},
+			kubernetesVersion: "1.33.0",
+			cluster:           db.Cluster{CniPlugin: db.CNINone, CniVersion: "1.4.1"},
+			verify: func(t *testing.T, userData string) {
+				t.Helper()
+				assert.Equal(t, "images=\ncharts=\n", userData)
+			},
+		},
+		"a template that guards its CNI install installs nothing for none": {
+			config: baseConfig,
+			template: "start\n" +
+				"{{- if .CalicoEnabled }}\ninstall {{ .CNIImagePackage }} {{ .CNIChartsPackage }}\n{{- end }}\n" +
+				"{{- if .OvnEnabled }}\ninstall {{ .CNIImagePackage }} {{ .CNIChartsPackage }}\n{{- end }}\n" +
+				"done\n",
+			node:              db.Node{Name: "test-node", AgentVersion: nodecontract.NewFormMinAgentVersion},
+			kubernetesVersion: "1.33.0",
+			cluster:           db.Cluster{CniPlugin: db.CNINone},
+			verify: func(t *testing.T, userData string) {
+				t.Helper()
+				assert.Equal(t, "start\ndone\n", userData)
+			},
+		},
 	}
 
 	for name, params := range tests {
@@ -590,6 +626,7 @@ func TestUnit_RenderUserData_ProfileFixturesRenderPerPlugin(t *testing.T) {
 	}{
 		"calico":         {cluster: db.Cluster{CniPlugin: db.CNICalico, CniVersion: "3.31.5"}, wantNamed: "cni-calico", wantAbsent: []string{"cni-ovn"}},
 		"ovn-kubernetes": {cluster: db.Cluster{CniPlugin: db.CNIOvnKubernetes, CniVersion: "1.4.1"}, wantNamed: "cni-ovn", wantAbsent: []string{"cni-calico"}},
+		"none":           {cluster: db.Cluster{CniPlugin: db.CNINone}, wantAbsent: []string{"cni-ovn", "cni-calico"}},
 	}
 
 	installsCNIPackages := map[string]bool{
@@ -636,7 +673,12 @@ func TestUnit_RenderUserData_ProfileFixturesRenderPerPlugin(t *testing.T) {
 				for _, absent := range plugin.wantAbsent {
 					assert.NotContains(t, userData, absent)
 				}
-				assert.Equal(t, installsCNIPackages[fixtureName], strings.Contains(userData, plugin.wantNamed))
+				if plugin.wantNamed != "" {
+					assert.Equal(t, installsCNIPackages[fixtureName], strings.Contains(userData, plugin.wantNamed))
+				}
+				for _, line := range strings.Split(userData, "\n") {
+					assert.False(t, strings.HasSuffix(strings.TrimSpace(line), "apt-get install -y -o DPkg::Lock::Timeout=600"), "an install with no packages: %q", line)
+				}
 			})
 		}
 	}
