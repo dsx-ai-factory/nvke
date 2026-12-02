@@ -41,10 +41,17 @@ fail() {
   exit 1
 }
 
+# Runs on every exit, including a failed assertion, and keeps that exit status.
+# The package is purged first: the guard above refused to run with it already
+# installed, so any copy here came from this fixture, and a failed run must not
+# leave it behind to block the next one.
 cleanup() {
+  status=$?
+  dpkg -P nvke-node-identity >/dev/null 2>&1 || true
   rm -f /etc/systemd/system/nvke-agent.service /etc/systemd/system/spire-agent.service
   rm -rf "${old_dir}"
   systemctl daemon-reload >/dev/null 2>&1 || true
+  exit "${status}"
 }
 trap cleanup EXIT
 
