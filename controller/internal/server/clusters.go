@@ -1037,6 +1037,9 @@ func (s *clusterService) applyClusterControlPlaneConfigUpdate(ctx context.Contex
 			return err
 		}
 	}
+	if err := applyControlPlaneExtraArgsUpdate(cluster.ControlPlaneConfig.ControlPlaneConfigSpec, &controlPlaneConfigSpec, req); err != nil {
+		return err
+	}
 
 	// A PATCH must not clear a required field or persist a spec that create would
 	// reject (Forge instanceTypePreference/release or the CAPI
@@ -1065,6 +1068,34 @@ func (s *clusterService) applyClusterControlPlaneConfigUpdate(ctx context.Contex
 		ChangeReason: "cluster PATCH controlPlaneConfig",
 	}); err != nil {
 		return fmt.Errorf("create control plane configuration spec row: %w", err)
+	}
+	return nil
+}
+
+// applyControlPlaneExtraArgsUpdate replaces each component's arguments the
+// request carries; a component it leaves out keeps them. When the version or any
+// arguments change, the resulting arguments are checked against the target
+// version, including those carried over: a later NVKE release may have started
+// setting one of their flags.
+func applyControlPlaneExtraArgsUpdate(current db.ControlPlaneConfigSpec, spec *db.ControlPlaneConfigSpec, req *api.UpdateClusterControlPlaneConfig) error {
+	if req.APIServer != nil {
+		spec.APIServerExtraArgs = componentExtraArgsFromAPI(req.APIServer)
+	}
+	if req.ControllerManager != nil {
+		spec.ControllerManagerExtraArgs = componentExtraArgsFromAPI(req.ControllerManager)
+	}
+	if req.Scheduler != nil {
+		spec.SchedulerExtraArgs = componentExtraArgsFromAPI(req.Scheduler)
+	}
+	if spec.KubeadmConfigEqual(current) {
+		return nil
+	}
+	if err := kubeadmconfig.ValidateExtraArgs(spec.KubernetesVersion, kubeadmconfig.ExtraArgs{
+		APIServer:         spec.APIServerExtraArgs,
+		ControllerManager: spec.ControllerManagerExtraArgs,
+		Scheduler:         spec.SchedulerExtraArgs,
+	}); err != nil {
+		return newBadRequestErrorf("controlPlaneConfig: %s", err)
 	}
 	return nil
 }
