@@ -259,13 +259,23 @@ test "$(dpkg-query -S /usr/lib/nvke/configure-console.sh | cut -d: -f1)" = nvke-
 grep -Fxq "GRUB_CMDLINE_LINUX=\"console=tty0 console=${expected_console},115200\"" /etc/default/grub.d/50-nvke-console.cfg
 test ! -e /etc/default/grub.d/99-console.cfg
 # Order matters: the last console= owns /dev/console. Require tty0, then the
-# serial device, and nothing after it (grub appends GRUB_CMDLINE_LINUX_DEFAULT
-# after ours, so a console there would take the console over).
+# serial device, and no other device after it (grub appends
+# GRUB_CMDLINE_LINUX_DEFAULT after ours, so a console there would take the
+# console over). The kernel line also ends with a repeat of the same device,
+# bare on arm64 and with the baud rate on amd64, which changes nothing, so a
+# repeat of the same device is allowed.
 consoles="$(grep -Eo '(^| )console=[^ ]*' /proc/cmdline | tr -d ' ' | tr '\n' ' ')"
+ours="console=tty0 console=${expected_console},115200 "
 case " ${consoles}" in
-*" console=tty0 console=${expected_console},115200 ") ;;
-*) echo "kernel consoles are not ... console=tty0 console=${expected_console},115200 last: ${consoles}" >&2; false ;;
+*" ${ours}"*) ;;
+*) echo "kernel consoles lack '${ours}': ${consoles}" >&2; false ;;
 esac
+after="${consoles##*"${ours}"}"
+after="${after//"console=${expected_console},115200 "/}"
+if test -n "${after//"console=${expected_console} "/}"; then
+    echo "a console other than ${expected_console} follows ours: ${consoles}" >&2
+    false
+fi
 # Persistent upload scratch must not remain in the golden image.
 test ! -e /var/tmp/nke-image
 
