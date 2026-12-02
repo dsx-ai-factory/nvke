@@ -392,6 +392,19 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		// The full runs' CIS scan: an encrypted cluster, like CAPD core's.
 		validate: validations{etcdEncryption: true, cisBenchmark: true},
 	}),
+	// hack/cis-demo/demo.sh, which no CI lane runs. The upgrade is a patch
+	// release because the CAPD node image's kubeadm serves only its own minor.
+	Entry("CAPD CIS demo", Ordered, ContinueOnFailure, Label("cis-demo"), testSpec{
+		buildSpec: capdSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+			etcdEncrypted:      true,
+			upgradeTo:          []string{controlPlaneControllerRollKubernetesVersion},
+		},
+		options:  nvke.Options{Provision: 15 * time.Minute, Upgrade: 45 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{provisioningOnly: true, cisBenchmark: true, scale: true, cisBenchmarkAfterScale: true, upgrade: true, cisBenchmarkAfterUpgrade: true},
+	}),
 	Entry("CAPD brownfield etcd encryption", Ordered, ContinueOnFailure, Label("capd", "extended", "encryption", "etcd-encryption-enable"), testSpec{
 		buildSpec: capdSpec,
 		shape: clusterShape{
@@ -719,7 +732,7 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				validateLabelReboot(&test)
 			}
 			if spec.validate.upgrade {
-				validateK8sUpgrade(&test)
+				validateK8sUpgrade(&test, upgradeTargets(spec.shape))
 				if spec.validate.cisBenchmarkAfterUpgrade {
 					validateCISBenchmark(&test, "after the upgrade")
 				}
@@ -956,6 +969,9 @@ type clusterShape struct {
 	// defaults an entry leaves unset (see capdControlPlaneConfig,
 	// nicoControlPlaneConfig, nicoVMSControlPlaneConfig, forgeControlPlaneConfig).
 	controlPlaneConfig *nvke.ControlPlaneConfigSpec
+	// upgradeTo is the versions the upgrade takes the control plane to, in
+	// order. Empty walks upgradeKubernetesVersionChain.
+	upgradeTo []string
 }
 
 type validations struct {

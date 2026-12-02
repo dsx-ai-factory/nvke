@@ -11,6 +11,8 @@ It runs in four CI lanes:
 
 None of these lanes is part of the merge gate.
 
+The CIS demo, [`hack/cis-demo/demo.sh`](../../../../../hack/cis-demo/README.md), runs the same scans on the local CAPD stack and in no lane.
+
 A qualification run that installs the GPU runtime with AICR (`-e2e.tenant-gpu-runtime`, `qualify local --tenant-gpu-runtime`) also scans its tenant, right after AICR's deployment checks, without judging it: `reportCISBenchmark` puts the summary in the spec's report entry and the log, and the results go under `qualify-e2e-artifacts/kube-bench/`, which `qualify local` moves into its run directory. The findings there belong to the components AICR installs, so they do not fail the run.
 
 ## What a scan does
