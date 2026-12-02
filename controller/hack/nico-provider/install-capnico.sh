@@ -55,6 +55,27 @@ install_released_chart() {
     --wait --timeout 5m
 }
 
+# kind load fails with the containerd image store of Docker when the store has
+# one platform of an image. docker save with the platform of the daemon, into
+# ctr of each node, works with both stores, so it is the second way.
+load_image() {
+  local node nodes platform
+  if "${KIND_BIN}" load docker-image "${CAPNICO_IMAGE}" --name "${KIND_CLUSTER_NAME}"; then
+    return 0
+  fi
+  echo "kind load failed; importing ${CAPNICO_IMAGE} into each node of ${KIND_CLUSTER_NAME} with ctr" >&2
+  nodes="$("${KIND_BIN}" get nodes --name "${KIND_CLUSTER_NAME}")"
+  if [[ -z "${nodes}" ]]; then
+    echo "kind cluster ${KIND_CLUSTER_NAME} has no node to load ${CAPNICO_IMAGE} into." >&2
+    exit 1
+  fi
+  platform="$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')"
+  for node in ${nodes}; do
+    docker save --platform "${platform}" "${CAPNICO_IMAGE}" |
+      docker exec -i "${node}" ctr -n k8s.io images import --digests - >/dev/null
+  done
+}
+
 install_source_chart() {
   source_dir="${CAPNICO_SOURCE_DIR}"
   chart_source="${source_dir}/chart"
@@ -100,7 +121,7 @@ install_source_chart() {
     echo "CAPNICo image build failed twice." >&2
     exit 1
   fi
-  "${KIND_BIN}" load docker-image "${CAPNICO_IMAGE}" --name "${KIND_CLUSTER_NAME}"
+  load_image
 
   rm -rf "${CAPNICO_STAGED_CHART_DIR}"
   mkdir -p "$(dirname "${CAPNICO_STAGED_CHART_DIR}")"
