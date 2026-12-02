@@ -44,6 +44,7 @@ const (
 // Defines values for CreateClusterRequestCniPlugin.
 const (
 	CreateClusterRequestCniPluginCalico        CreateClusterRequestCniPlugin = "calico"
+	CreateClusterRequestCniPluginNone          CreateClusterRequestCniPlugin = "none"
 	CreateClusterRequestCniPluginOvnKubernetes CreateClusterRequestCniPlugin = "ovn-kubernetes"
 )
 
@@ -669,9 +670,11 @@ type CreateClusterRequest struct {
 
 	// CniPlugin CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default
 	// legacy override. Custom `network` CIDRs require ovn-kubernetes to be set explicitly.
+	// none installs no CNI and no kube-proxy: the cluster's nodes stay NotReady until you
+	// install your own CNI. It accepts neither `cniVersion` nor custom `network` CIDRs.
 	CniPlugin CreateClusterRequestCniPlugin `json:"cniPlugin,omitempty"`
 
-	// CniVersion CNI version, as X.Y.Z. Defaults to 3.30.1 for legacy calico or 2.4.2 for ovn-kubernetes.
+	// CniVersion CNI version, as X.Y.Z. Defaults to 3.30.1 for legacy calico or 2.4.2 for ovn-kubernetes. Not allowed when cniPlugin is none.
 	CniVersion *string `json:"cniVersion,omitempty"`
 
 	// EtcdEncrypted Encrypt etcd at rest. Can be turned on later with `enableEtcdEncryption`; cannot be turned off.
@@ -739,6 +742,8 @@ type CreateClusterRequest struct {
 
 // CreateClusterRequestCniPlugin CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default
 // legacy override. Custom `network` CIDRs require ovn-kubernetes to be set explicitly.
+// none installs no CNI and no kube-proxy: the cluster's nodes stay NotReady until you
+// install your own CNI. It accepts neither `cniVersion` nor custom `network` CIDRs.
 type CreateClusterRequestCniPlugin string
 
 // CreateNodePoolRequest defines model for CreateNodePoolRequest.
