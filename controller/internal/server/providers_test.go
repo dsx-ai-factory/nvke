@@ -60,6 +60,8 @@ func TestValidateNodeAgentProfile(t *testing.T) {
 	spiffeDSXIMDS := db.Node{SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS}
 	var vmPool db.NodePool
 	vmPool.SetLaunchLayer(db.LaunchLayerNodePoolProvider{InstanceType: "vm200", VMProfile: "ubuntu"})
+	var hostPool db.NodePool
+	hostPool.SetLaunchLayer(db.LaunchLayerNodePoolProvider{InstanceType: "bare-metal", HostOSProfile: "ubuntu"})
 	tests := map[string]struct {
 		profile  db.Node
 		provider db.ProviderType
@@ -72,9 +74,10 @@ func TestValidateNodeAgentProfile(t *testing.T) {
 			wantErr: "this deployment's node-agent settings do not support the launchlayer provider: " +
 				"SPIFFE-enabled LaunchLayer nodes require dsxImds SPIRE attestation, got tpm",
 		},
-		"launchLayer on a SPIFFE dsxImds deployment is accepted": {
+		"launchLayer hostOSProfile pool on a SPIFFE dsxImds deployment is accepted": {
 			profile:  spiffeDSXIMDS,
 			provider: db.ProviderTypeLaunchLayer,
+			nodePool: hostPool,
 		},
 		"launchLayer vmProfile pool on a SPIFFE dsxImds deployment is rejected": {
 			profile:  spiffeDSXIMDS,
