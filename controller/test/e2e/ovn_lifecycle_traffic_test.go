@@ -29,6 +29,23 @@ const (
 	ovnLifecycleTrafficProbeTimeout    = 2 * time.Minute
 )
 
+// validatePodTrafficPostCreate runs the traffic check of the lifecycle specs on
+// the cluster as the create left it, before another spec changes a node.
+//
+// The NVKE controller does not check the pod network of a new cluster, and
+// the readiness spec passes when each node is Ready. Each other caller of
+// validateOVNLifecycleTraffic runs after a scale, a reboot or an upgrade, so
+// a pod network that passes no traffic between two nodes of a new cluster
+// shows there, under the name of that operation and after its node change.
+func validatePodTrafficPostCreate(test *tenantTest) {
+	It("passes pod and Service traffic between its nodes right after creation", func(ctx context.Context) {
+		// The helper does nothing for another plugin, which would be a spec
+		// that passes and checks nothing.
+		Expect(test.spec.CNIPlugin).To(Equal(CNIPluginOVN), "the traffic check is for a cluster with OVN-Kubernetes")
+		validateOVNLifecycleTraffic(ctx, test, "cluster creation")
+	}, Label("post-ready"), NodeTimeout(20*time.Minute))
+}
+
 // validateOVNLifecycleTraffic verifies fresh pod and Service connectivity from
 // every current node after a disruptive OVN lifecycle operation.
 func validateOVNLifecycleTraffic(ctx context.Context, test *tenantTest, phase string, requiredNodeNames ...string) {

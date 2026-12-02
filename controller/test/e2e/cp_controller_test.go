@@ -418,9 +418,16 @@ func validateControllerManagedControlPlaneUnreachableDelete(test *tenantTest) {
 			"a healthy node must still be held by the floor")
 
 		By(fmt.Sprintf("Stopping kubelet on %s so the node is genuinely unreachable", victim.Name))
-		container := expectSucceed(nodeContainerName(ctx, victim.Name))
-		Expect(runDockerCommand(ctx, "exec", container, "systemctl", "stop", "kubelet")).To(Succeed(),
-			"stopping kubelet is how this spec makes the node unreachable")
+		if test.spec.Backend == nvke.BackendPodVM {
+			// A node of this backend is a pod of the management cluster and no
+			// Docker container, so the same command runs in a pod on the node.
+			adminClient := expectSucceed(test.tenantClients.GetAdminClient(ctx, test.cluster.Name))
+			stopKubeletThroughPod(ctx, adminClient, victim.Name)
+		} else {
+			container := expectSucceed(nodeContainerName(ctx, victim.Name))
+			Expect(runDockerCommand(ctx, "exec", container, "systemctl", "stop", "kubelet")).To(Succeed(),
+				"stopping kubelet is how this spec makes the node unreachable")
+		}
 
 		By("Waiting for the controller to observe the node as no longer ready")
 		Eventually(func(ctx context.Context) error {

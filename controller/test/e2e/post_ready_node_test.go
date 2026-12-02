@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/dsx-ai-factory/nvke/controller/api"
 )
 
 const (
@@ -65,12 +68,9 @@ func validatePostReadyNodeOperations(test *tenantTest) {
 		tenantClient := expectSucceed(test.tenantClients.GetClient(ctx, test.cluster.Name))
 		previousRenewTime := expectSucceed(nodeLeaseRenewTime(ctx, tenantClient, worker.Name))
 
-		Expect(test.cluster.ControlPlaneVIP).NotTo(BeNil(), "CAPD cluster should report its control-plane VIP")
-		vip := strings.TrimSpace(*test.cluster.ControlPlaneVIP)
-		Expect(vip).NotTo(BeEmpty(), "CAPD cluster should report a non-empty control-plane VIP")
 		input := struct {
 			Server string `json:"server"`
-		}{Server: "https://" + net.JoinHostPort(vip, "6443")}
+		}{Server: expectSucceed(kubeletAPIServerURL(test.cluster))}
 		rawInput := expectSucceed(json.Marshal(input))
 		rawNodeID := expectSucceed(json.Marshal(worker.ID.String()))
 
@@ -97,6 +97,22 @@ func validatePostReadyNodeOperations(test *tenantTest) {
 			return assertKubeletReconfigureCompleted(ctx, tenantClient, worker.Name, previousRenewTime)
 		}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
 	}, Label("lifecycle", "post-ready", "node-reconfigure"), NodeTimeout(10*time.Minute))
+}
+
+// kubeletAPIServerURL returns the address of the API server that the kubelets
+// of a cluster use: the control-plane VIP at port 6443, or, for a cluster that
+// was created with an endpoint and no VIP, that endpoint. The API reports at
+// most one of the two.
+func kubeletAPIServerURL(cluster *api.Cluster) (string, error) {
+	if cluster.ControlPlaneVIP != nil {
+		if vip := strings.TrimSpace(*cluster.ControlPlaneVIP); vip != "" {
+			return "https://" + net.JoinHostPort(vip, "6443"), nil
+		}
+	}
+	if endpoint := cluster.ControlPlaneEndpoint; endpoint != nil && endpoint.Host != "" && endpoint.Port != 0 {
+		return "https://" + net.JoinHostPort(endpoint.Host, strconv.Itoa(endpoint.Port)), nil
+	}
+	return "", fmt.Errorf("cluster %s reports no control-plane VIP and no control-plane endpoint", cluster.Name)
 }
 
 func assertE2ENodeCondition(ctx context.Context, tenantClient client.Client, nodeName string, expected corev1.NodeCondition) error {
