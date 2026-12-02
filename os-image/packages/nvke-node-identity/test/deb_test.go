@@ -139,6 +139,9 @@ func TestDropInOrdersTheAgentAfterSpire(t *testing.T) {
 	} {
 		assert.Contains(t, lines, want)
 	}
+	// An empty After= resets nothing on the systemd releases the image ships, so
+	// it only misleads a reader about what the drop-in does.
+	assert.NotContains(t, lines, "After=")
 }
 
 // TestMaintainerScriptsParse keeps a syntax slip from reaching a node.
