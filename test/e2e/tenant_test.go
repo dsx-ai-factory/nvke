@@ -417,6 +417,22 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		// The full runs' CIS scan: an encrypted cluster, like CAPD core's.
 		validate: validations{etcdEncryption: true, cisBenchmark: true},
 	}),
+	// The CIS demo. hack/cis-demo/demo.sh runs this entry, and no CI lane
+	// selects it. The kubeadm in the CAPD node image supports only its own minor
+	// version, so the upgrade is a patch release, and the cluster starts below
+	// the roll target instead of at the default version.
+	Entry("CAPD CIS demo", Ordered, ContinueOnFailure, Label("cis-demo"), testSpec{
+		buildSpec: capdSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+			etcdEncrypted:      true,
+			kubernetesVersion:  controlPlaneControllerStartKubernetesVersion,
+			upgradeTo:          []string{controlPlaneControllerRollKubernetesVersion},
+		},
+		options:  nvke.Options{Provision: 15 * time.Minute, Upgrade: 45 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{provisioningOnly: true, cisBenchmark: true, scale: true, cisBenchmarkAfterScale: true, upgrade: true, cisBenchmarkAfterUpgrade: true, cisBenchmarkDrift: true},
+	}),
 	Entry("CAPD brownfield etcd encryption", Ordered, ContinueOnFailure, Label("capd", "extended", "encryption", "etcd-encryption-enable"), testSpec{
 		buildSpec: capdSpec,
 		shape: clusterShape{
@@ -761,10 +777,13 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				validateLabelReboot(&test)
 			}
 			if spec.validate.upgrade {
-				validateK8sUpgrade(&test)
+				validateK8sUpgrade(&test, upgradeTargets(spec.shape))
 				if spec.validate.cisBenchmarkAfterUpgrade {
 					validateCISBenchmark(&test, "after the upgrade")
 				}
+			}
+			if spec.validate.cisBenchmarkDrift {
+				validateCISBenchmarkCatchesDrift(&test)
 			}
 			if !spec.validate.provisioningOnly {
 				validatePodCIDRPostCreate(&test)
@@ -1065,6 +1084,9 @@ type clusterShape struct {
 	// bootstrapInputs provisions the NICo VMs control plane and worker pools
 	// from explicit bootstrap inputs instead of a release.
 	bootstrapInputs bool
+	// upgradeTo lists the versions the upgrade moves the control plane to, in
+	// order. When it is empty, the upgrade uses upgradeHops.
+	upgradeTo []string
 }
 
 type validations struct {
@@ -1203,6 +1225,11 @@ type validations struct {
 	// cisBenchmarkAfterScale scans the cluster while scale has added a node to
 	// each worker pool, before scaling them back down.
 	cisBenchmarkAfterScale bool
+	// cisBenchmarkDrift changes a file mode on a control-plane node and asserts
+	// that a scan reports the change. It then restores the mode and scans
+	// again. The entry must run with ContinueOnFailure, so that the mode is
+	// restored when the scan does not report the change.
+	cisBenchmarkDrift bool
 }
 
 // managementCluster is the cluster the controller runs on, which a tenant test reaches
