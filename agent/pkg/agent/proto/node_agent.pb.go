@@ -9476,8 +9476,8 @@ type InitControlPlaneRequest struct {
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
-	// Idempotency key for the operation. After an agent restart interrupts an
-	// operation, retry with a new value.
+	// Idempotency key for the operation. Repeat the request with the same value
+	// to poll it; retry a failed operation with a new value.
 	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
 	Bootstrap   *ControlPlaneBootstrap `protobuf:"bytes,2,opt,name=bootstrap,proto3" json:"bootstrap,omitempty"`
 }
@@ -9534,6 +9534,8 @@ type InitControlPlaneResponse struct {
 	unknownFields protoimpl.UnknownFields
 
 	Operation *NodeAgentOperationStatus `protobuf:"bytes,1,opt,name=operation,proto3" json:"operation,omitempty"`
+	// Hex ID of this host's etcd member, set once the member exists.
+	EtcdMemberId string `protobuf:"bytes,2,opt,name=etcd_member_id,json=etcdMemberId,proto3" json:"etcd_member_id,omitempty"`
 }
 
 func (x *InitControlPlaneResponse) Reset() {
@@ -9575,13 +9577,20 @@ func (x *InitControlPlaneResponse) GetOperation() *NodeAgentOperationStatus {
 	return nil
 }
 
+func (x *InitControlPlaneResponse) GetEtcdMemberId() string {
+	if x != nil {
+		return x.EtcdMemberId
+	}
+	return ""
+}
+
 type JoinControlPlaneRequest struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
-	// Idempotency key for the operation. After an agent restart interrupts an
-	// operation, retry with a new value.
+	// Idempotency key for the operation. Repeat the request with the same value
+	// to poll it; retry a failed operation with a new value.
 	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
 	Bootstrap   *ControlPlaneBootstrap `protobuf:"bytes,2,opt,name=bootstrap,proto3" json:"bootstrap,omitempty"`
 	// Client URLs of current etcd members, for example https://10.0.0.1:2379.
@@ -9656,6 +9665,8 @@ type JoinControlPlaneResponse struct {
 	unknownFields protoimpl.UnknownFields
 
 	Operation *NodeAgentOperationStatus `protobuf:"bytes,1,opt,name=operation,proto3" json:"operation,omitempty"`
+	// Hex ID of this host's etcd member, set once the member exists.
+	EtcdMemberId string `protobuf:"bytes,2,opt,name=etcd_member_id,json=etcdMemberId,proto3" json:"etcd_member_id,omitempty"`
 }
 
 func (x *JoinControlPlaneResponse) Reset() {
@@ -9697,103 +9708,7 @@ func (x *JoinControlPlaneResponse) GetOperation() *NodeAgentOperationStatus {
 	return nil
 }
 
-type GetControlPlaneBootstrapStatusRequest struct {
-	state         protoimpl.MessageState
-	sizeCache     protoimpl.SizeCache
-	unknownFields protoimpl.UnknownFields
-
-	OperationId string `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
-}
-
-func (x *GetControlPlaneBootstrapStatusRequest) Reset() {
-	*x = GetControlPlaneBootstrapStatusRequest{}
-	if protoimpl.UnsafeEnabled {
-		mi := &file_pkg_agent_proto_node_agent_proto_msgTypes[140]
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		ms.StoreMessageInfo(mi)
-	}
-}
-
-func (x *GetControlPlaneBootstrapStatusRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetControlPlaneBootstrapStatusRequest) ProtoMessage() {}
-
-func (x *GetControlPlaneBootstrapStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_node_agent_proto_msgTypes[140]
-	if protoimpl.UnsafeEnabled && x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetControlPlaneBootstrapStatusRequest.ProtoReflect.Descriptor instead.
-func (*GetControlPlaneBootstrapStatusRequest) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_node_agent_proto_rawDescGZIP(), []int{140}
-}
-
-func (x *GetControlPlaneBootstrapStatusRequest) GetOperationId() string {
-	if x != nil {
-		return x.OperationId
-	}
-	return ""
-}
-
-type GetControlPlaneBootstrapStatusResponse struct {
-	state         protoimpl.MessageState
-	sizeCache     protoimpl.SizeCache
-	unknownFields protoimpl.UnknownFields
-
-	Operation *NodeAgentOperationStatus `protobuf:"bytes,1,opt,name=operation,proto3" json:"operation,omitempty"`
-	// Hex ID of this host's etcd member, set once the member exists.
-	EtcdMemberId string `protobuf:"bytes,2,opt,name=etcd_member_id,json=etcdMemberId,proto3" json:"etcd_member_id,omitempty"`
-}
-
-func (x *GetControlPlaneBootstrapStatusResponse) Reset() {
-	*x = GetControlPlaneBootstrapStatusResponse{}
-	if protoimpl.UnsafeEnabled {
-		mi := &file_pkg_agent_proto_node_agent_proto_msgTypes[141]
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		ms.StoreMessageInfo(mi)
-	}
-}
-
-func (x *GetControlPlaneBootstrapStatusResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GetControlPlaneBootstrapStatusResponse) ProtoMessage() {}
-
-func (x *GetControlPlaneBootstrapStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_pkg_agent_proto_node_agent_proto_msgTypes[141]
-	if protoimpl.UnsafeEnabled && x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GetControlPlaneBootstrapStatusResponse.ProtoReflect.Descriptor instead.
-func (*GetControlPlaneBootstrapStatusResponse) Descriptor() ([]byte, []int) {
-	return file_pkg_agent_proto_node_agent_proto_rawDescGZIP(), []int{141}
-}
-
-func (x *GetControlPlaneBootstrapStatusResponse) GetOperation() *NodeAgentOperationStatus {
-	if x != nil {
-		return x.Operation
-	}
-	return nil
-}
-
-func (x *GetControlPlaneBootstrapStatusResponse) GetEtcdMemberId() string {
+func (x *JoinControlPlaneResponse) GetEtcdMemberId() string {
 	if x != nil {
 		return x.EtcdMemberId
 	}
@@ -11056,38 +10971,29 @@ var file_pkg_agent_proto_node_agent_proto_rawDesc = []byte{
 	0x61, 0x70, 0x18, 0x02, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1c, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f,
 	0x2e, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x50, 0x6c, 0x61, 0x6e, 0x65, 0x42, 0x6f, 0x6f,
 	0x74, 0x73, 0x74, 0x72, 0x61, 0x70, 0x52, 0x09, 0x62, 0x6f, 0x6f, 0x74, 0x73, 0x74, 0x72, 0x61,
-	0x70, 0x22, 0x59, 0x0a, 0x18, 0x49, 0x6e, 0x69, 0x74, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c,
+	0x70, 0x22, 0x7f, 0x0a, 0x18, 0x49, 0x6e, 0x69, 0x74, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c,
 	0x50, 0x6c, 0x61, 0x6e, 0x65, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x3d, 0x0a,
 	0x09, 0x6f, 0x70, 0x65, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0b,
 	0x32, 0x1f, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x2e, 0x4e, 0x6f, 0x64, 0x65, 0x41, 0x67, 0x65,
 	0x6e, 0x74, 0x4f, 0x70, 0x65, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x53, 0x74, 0x61, 0x74, 0x75,
-	0x73, 0x52, 0x09, 0x6f, 0x70, 0x65, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x22, 0xd4, 0x01, 0x0a,
-	0x17, 0x4a, 0x6f, 0x69, 0x6e, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x50, 0x6c, 0x61, 0x6e,
-	0x65, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x12, 0x21, 0x0a, 0x0c, 0x6f, 0x70, 0x65, 0x72,
-	0x61, 0x74, 0x69, 0x6f, 0x6e, 0x5f, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0b,
-	0x6f, 0x70, 0x65, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x49, 0x64, 0x12, 0x3a, 0x0a, 0x09, 0x62,
-	0x6f, 0x6f, 0x74, 0x73, 0x74, 0x72, 0x61, 0x70, 0x18, 0x02, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1c,
-	0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x2e, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x50, 0x6c,
-	0x61, 0x6e, 0x65, 0x42, 0x6f, 0x6f, 0x74, 0x73, 0x74, 0x72, 0x61, 0x70, 0x52, 0x09, 0x62, 0x6f,
-	0x6f, 0x74, 0x73, 0x74, 0x72, 0x61, 0x70, 0x12, 0x36, 0x0a, 0x17, 0x65, 0x78, 0x69, 0x73, 0x74,
-	0x69, 0x6e, 0x67, 0x5f, 0x65, 0x74, 0x63, 0x64, 0x5f, 0x65, 0x6e, 0x64, 0x70, 0x6f, 0x69, 0x6e,
-	0x74, 0x73, 0x18, 0x03, 0x20, 0x03, 0x28, 0x09, 0x52, 0x15, 0x65, 0x78, 0x69, 0x73, 0x74, 0x69,
-	0x6e, 0x67, 0x45, 0x74, 0x63, 0x64, 0x45, 0x6e, 0x64, 0x70, 0x6f, 0x69, 0x6e, 0x74, 0x73, 0x12,
-	0x22, 0x0a, 0x0d, 0x65, 0x74, 0x63, 0x64, 0x5f, 0x70, 0x65, 0x65, 0x72, 0x5f, 0x75, 0x72, 0x6c,
-	0x18, 0x04, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0b, 0x65, 0x74, 0x63, 0x64, 0x50, 0x65, 0x65, 0x72,
-	0x55, 0x72, 0x6c, 0x22, 0x59, 0x0a, 0x18, 0x4a, 0x6f, 0x69, 0x6e, 0x43, 0x6f, 0x6e, 0x74, 0x72,
-	0x6f, 0x6c, 0x50, 0x6c, 0x61, 0x6e, 0x65, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12,
-	0x3d, 0x0a, 0x09, 0x6f, 0x70, 0x65, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x18, 0x01, 0x20, 0x01,
-	0x28, 0x0b, 0x32, 0x1f, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x2e, 0x4e, 0x6f, 0x64, 0x65, 0x41,
-	0x67, 0x65, 0x6e, 0x74, 0x4f, 0x70, 0x65, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x53, 0x74, 0x61,
-	0x74, 0x75, 0x73, 0x52, 0x09, 0x6f, 0x70, 0x65, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x22, 0x4a,
-	0x0a, 0x25, 0x47, 0x65, 0x74, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x50, 0x6c, 0x61, 0x6e,
-	0x65, 0x42, 0x6f, 0x6f, 0x74, 0x73, 0x74, 0x72, 0x61, 0x70, 0x53, 0x74, 0x61, 0x74, 0x75, 0x73,
-	0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x12, 0x21, 0x0a, 0x0c, 0x6f, 0x70, 0x65, 0x72, 0x61,
-	0x74, 0x69, 0x6f, 0x6e, 0x5f, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0b, 0x6f,
-	0x70, 0x65, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x49, 0x64, 0x22, 0x8d, 0x01, 0x0a, 0x26, 0x47,
-	0x65, 0x74, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x50, 0x6c, 0x61, 0x6e, 0x65, 0x42, 0x6f,
-	0x6f, 0x74, 0x73, 0x74, 0x72, 0x61, 0x70, 0x53, 0x74, 0x61, 0x74, 0x75, 0x73, 0x52, 0x65, 0x73,
+	0x73, 0x52, 0x09, 0x6f, 0x70, 0x65, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x12, 0x24, 0x0a, 0x0e,
+	0x65, 0x74, 0x63, 0x64, 0x5f, 0x6d, 0x65, 0x6d, 0x62, 0x65, 0x72, 0x5f, 0x69, 0x64, 0x18, 0x02,
+	0x20, 0x01, 0x28, 0x09, 0x52, 0x0c, 0x65, 0x74, 0x63, 0x64, 0x4d, 0x65, 0x6d, 0x62, 0x65, 0x72,
+	0x49, 0x64, 0x22, 0xd4, 0x01, 0x0a, 0x17, 0x4a, 0x6f, 0x69, 0x6e, 0x43, 0x6f, 0x6e, 0x74, 0x72,
+	0x6f, 0x6c, 0x50, 0x6c, 0x61, 0x6e, 0x65, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x12, 0x21,
+	0x0a, 0x0c, 0x6f, 0x70, 0x65, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x5f, 0x69, 0x64, 0x18, 0x01,
+	0x20, 0x01, 0x28, 0x09, 0x52, 0x0b, 0x6f, 0x70, 0x65, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x49,
+	0x64, 0x12, 0x3a, 0x0a, 0x09, 0x62, 0x6f, 0x6f, 0x74, 0x73, 0x74, 0x72, 0x61, 0x70, 0x18, 0x02,
+	0x20, 0x01, 0x28, 0x0b, 0x32, 0x1c, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x2e, 0x43, 0x6f, 0x6e,
+	0x74, 0x72, 0x6f, 0x6c, 0x50, 0x6c, 0x61, 0x6e, 0x65, 0x42, 0x6f, 0x6f, 0x74, 0x73, 0x74, 0x72,
+	0x61, 0x70, 0x52, 0x09, 0x62, 0x6f, 0x6f, 0x74, 0x73, 0x74, 0x72, 0x61, 0x70, 0x12, 0x36, 0x0a,
+	0x17, 0x65, 0x78, 0x69, 0x73, 0x74, 0x69, 0x6e, 0x67, 0x5f, 0x65, 0x74, 0x63, 0x64, 0x5f, 0x65,
+	0x6e, 0x64, 0x70, 0x6f, 0x69, 0x6e, 0x74, 0x73, 0x18, 0x03, 0x20, 0x03, 0x28, 0x09, 0x52, 0x15,
+	0x65, 0x78, 0x69, 0x73, 0x74, 0x69, 0x6e, 0x67, 0x45, 0x74, 0x63, 0x64, 0x45, 0x6e, 0x64, 0x70,
+	0x6f, 0x69, 0x6e, 0x74, 0x73, 0x12, 0x22, 0x0a, 0x0d, 0x65, 0x74, 0x63, 0x64, 0x5f, 0x70, 0x65,
+	0x65, 0x72, 0x5f, 0x75, 0x72, 0x6c, 0x18, 0x04, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0b, 0x65, 0x74,
+	0x63, 0x64, 0x50, 0x65, 0x65, 0x72, 0x55, 0x72, 0x6c, 0x22, 0x7f, 0x0a, 0x18, 0x4a, 0x6f, 0x69,
+	0x6e, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x50, 0x6c, 0x61, 0x6e, 0x65, 0x52, 0x65, 0x73,
 	0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x3d, 0x0a, 0x09, 0x6f, 0x70, 0x65, 0x72, 0x61, 0x74, 0x69,
 	0x6f, 0x6e, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1f, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f,
 	0x2e, 0x4e, 0x6f, 0x64, 0x65, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x4f, 0x70, 0x65, 0x72, 0x61, 0x74,
@@ -11170,7 +11076,7 @@ var file_pkg_agent_proto_node_agent_proto_rawDesc = []byte{
 	0x5f, 0x50, 0x52, 0x45, 0x46, 0x4c, 0x49, 0x47, 0x48, 0x54, 0x5f, 0x52, 0x4f, 0x4c, 0x45, 0x5f,
 	0x49, 0x4e, 0x49, 0x54, 0x10, 0x00, 0x12, 0x1f, 0x0a, 0x1b, 0x4b, 0x55, 0x42, 0x45, 0x41, 0x44,
 	0x4d, 0x5f, 0x50, 0x52, 0x45, 0x46, 0x4c, 0x49, 0x47, 0x48, 0x54, 0x5f, 0x52, 0x4f, 0x4c, 0x45,
-	0x5f, 0x4a, 0x4f, 0x49, 0x4e, 0x10, 0x01, 0x32, 0xe6, 0x2d, 0x0a, 0x09, 0x4e, 0x6f, 0x64, 0x65,
+	0x5f, 0x4a, 0x4f, 0x49, 0x4e, 0x10, 0x01, 0x32, 0xe5, 0x2c, 0x0a, 0x09, 0x4e, 0x6f, 0x64, 0x65,
 	0x41, 0x67, 0x65, 0x6e, 0x74, 0x12, 0x4f, 0x0a, 0x10, 0x47, 0x65, 0x74, 0x4b, 0x75, 0x62, 0x65,
 	0x61, 0x64, 0x6d, 0x53, 0x74, 0x61, 0x74, 0x75, 0x73, 0x12, 0x1b, 0x2e, 0x70, 0x72, 0x6f, 0x74,
 	0x6f, 0x2e, 0x4b, 0x75, 0x62, 0x65, 0x61, 0x64, 0x6d, 0x53, 0x74, 0x61, 0x74, 0x75, 0x73, 0x52,
@@ -11528,19 +11434,11 @@ var file_pkg_agent_proto_node_agent_proto_rawDesc = []byte{
 	0x72, 0x6f, 0x74, 0x6f, 0x2e, 0x4a, 0x6f, 0x69, 0x6e, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c,
 	0x50, 0x6c, 0x61, 0x6e, 0x65, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x1f, 0x2e, 0x70,
 	0x72, 0x6f, 0x74, 0x6f, 0x2e, 0x4a, 0x6f, 0x69, 0x6e, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c,
-	0x50, 0x6c, 0x61, 0x6e, 0x65, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x22, 0x00, 0x12,
-	0x7f, 0x0a, 0x1e, 0x47, 0x65, 0x74, 0x43, 0x6f, 0x6e, 0x74, 0x72, 0x6f, 0x6c, 0x50, 0x6c, 0x61,
-	0x6e, 0x65, 0x42, 0x6f, 0x6f, 0x74, 0x73, 0x74, 0x72, 0x61, 0x70, 0x53, 0x74, 0x61, 0x74, 0x75,
-	0x73, 0x12, 0x2c, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x2e, 0x47, 0x65, 0x74, 0x43, 0x6f, 0x6e,
-	0x74, 0x72, 0x6f, 0x6c, 0x50, 0x6c, 0x61, 0x6e, 0x65, 0x42, 0x6f, 0x6f, 0x74, 0x73, 0x74, 0x72,
-	0x61, 0x70, 0x53, 0x74, 0x61, 0x74, 0x75, 0x73, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a,
-	0x2d, 0x2e, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x2e, 0x47, 0x65, 0x74, 0x43, 0x6f, 0x6e, 0x74, 0x72,
-	0x6f, 0x6c, 0x50, 0x6c, 0x61, 0x6e, 0x65, 0x42, 0x6f, 0x6f, 0x74, 0x73, 0x74, 0x72, 0x61, 0x70,
-	0x53, 0x74, 0x61, 0x74, 0x75, 0x73, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x22, 0x00,
-	0x42, 0x36, 0x5a, 0x34, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x64,
-	0x73, 0x78, 0x2d, 0x61, 0x69, 0x2d, 0x66, 0x61, 0x63, 0x74, 0x6f, 0x72, 0x79, 0x2f, 0x6e, 0x76,
-	0x6b, 0x65, 0x2f, 0x61, 0x67, 0x65, 0x6e, 0x74, 0x2f, 0x70, 0x6b, 0x67, 0x2f, 0x61, 0x67, 0x65,
-	0x6e, 0x74, 0x2f, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
+	0x50, 0x6c, 0x61, 0x6e, 0x65, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x22, 0x00, 0x42,
+	0x36, 0x5a, 0x34, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x64, 0x73,
+	0x78, 0x2d, 0x61, 0x69, 0x2d, 0x66, 0x61, 0x63, 0x74, 0x6f, 0x72, 0x79, 0x2f, 0x6e, 0x76, 0x6b,
+	0x65, 0x2f, 0x61, 0x67, 0x65, 0x6e, 0x74, 0x2f, 0x70, 0x6b, 0x67, 0x2f, 0x61, 0x67, 0x65, 0x6e,
+	0x74, 0x2f, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
 }
 
 var (
@@ -11556,7 +11454,7 @@ func file_pkg_agent_proto_node_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_pkg_agent_proto_node_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 19)
-var file_pkg_agent_proto_node_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 145)
+var file_pkg_agent_proto_node_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 143)
 var file_pkg_agent_proto_node_agent_proto_goTypes = []interface{}{
 	(NodeAgentOperationPhase)(0),                                 // 0: proto.NodeAgentOperationPhase
 	(InstallMethod)(0),                                           // 1: proto.InstallMethod
@@ -11717,11 +11615,9 @@ var file_pkg_agent_proto_node_agent_proto_goTypes = []interface{}{
 	(*InitControlPlaneResponse)(nil),                             // 156: proto.InitControlPlaneResponse
 	(*JoinControlPlaneRequest)(nil),                              // 157: proto.JoinControlPlaneRequest
 	(*JoinControlPlaneResponse)(nil),                             // 158: proto.JoinControlPlaneResponse
-	(*GetControlPlaneBootstrapStatusRequest)(nil),                // 159: proto.GetControlPlaneBootstrapStatusRequest
-	(*GetControlPlaneBootstrapStatusResponse)(nil),               // 160: proto.GetControlPlaneBootstrapStatusResponse
-	nil, // 161: proto.KubeadmInitRequest.CniConfigEntry
-	nil, // 162: proto.InstallCNIPluginRequest.CniConfigEntry
-	nil, // 163: proto.InstallCNIRequest.CniConfigEntry
+	nil,                                                          // 159: proto.KubeadmInitRequest.CniConfigEntry
+	nil,                                                          // 160: proto.InstallCNIPluginRequest.CniConfigEntry
+	nil,                                                          // 161: proto.InstallCNIRequest.CniConfigEntry
 }
 var file_pkg_agent_proto_node_agent_proto_depIdxs = []int32{
 	25,  // 0: proto.PatchAPIServerManifestRequest.flag_ops:type_name -> proto.FlagOp
@@ -11729,16 +11625,16 @@ var file_pkg_agent_proto_node_agent_proto_depIdxs = []int32{
 	26,  // 2: proto.FlagOp.set:type_name -> proto.SetFlag
 	27,  // 3: proto.FlagOp.remove:type_name -> proto.RemoveFlag
 	8,   // 4: proto.PatchAPIServerManifestResponse.outcome:type_name -> proto.PatchAPIServerManifestResponse.Outcome
-	161, // 5: proto.KubeadmInitRequest.cni_config:type_name -> proto.KubeadmInitRequest.CniConfigEntry
+	159, // 5: proto.KubeadmInitRequest.cni_config:type_name -> proto.KubeadmInitRequest.CniConfigEntry
 	23,  // 6: proto.KubeadmInitRequest.files:type_name -> proto.File
 	23,  // 7: proto.KubeadmJoinRequest.files:type_name -> proto.File
 	0,   // 8: proto.NodeAgentOperationStatus.phase:type_name -> proto.NodeAgentOperationPhase
 	37,  // 9: proto.StartK8sControlPlaneNodeGracefulShutdownResponse.operation:type_name -> proto.NodeAgentOperationStatus
 	37,  // 10: proto.GetK8sControlPlaneNodeGracefulShutdownStatusResponse.operation:type_name -> proto.NodeAgentOperationStatus
-	162, // 11: proto.InstallCNIPluginRequest.cni_config:type_name -> proto.InstallCNIPluginRequest.CniConfigEntry
+	160, // 11: proto.InstallCNIPluginRequest.cni_config:type_name -> proto.InstallCNIPluginRequest.CniConfigEntry
 	2,   // 12: proto.InstallCNIRequest.cni_variant:type_name -> proto.CniVariant
 	3,   // 13: proto.InstallCNIRequest.cni_apt_role:type_name -> proto.CniAptRole
-	163, // 14: proto.InstallCNIRequest.cni_config:type_name -> proto.InstallCNIRequest.CniConfigEntry
+	161, // 14: proto.InstallCNIRequest.cni_config:type_name -> proto.InstallCNIRequest.CniConfigEntry
 	57,  // 15: proto.UpdateEncryptionConfigRequest.add_secondary_key:type_name -> proto.AddSecondaryKeyOperation
 	58,  // 16: proto.UpdateEncryptionConfigRequest.promote_primary_key:type_name -> proto.PromotePrimaryKeyOperation
 	59,  // 17: proto.UpdateEncryptionConfigRequest.remove_old_keys:type_name -> proto.RemoveOldKeysOperation
@@ -11795,124 +11691,121 @@ var file_pkg_agent_proto_node_agent_proto_depIdxs = []int32{
 	37,  // 68: proto.InitControlPlaneResponse.operation:type_name -> proto.NodeAgentOperationStatus
 	148, // 69: proto.JoinControlPlaneRequest.bootstrap:type_name -> proto.ControlPlaneBootstrap
 	37,  // 70: proto.JoinControlPlaneResponse.operation:type_name -> proto.NodeAgentOperationStatus
-	37,  // 71: proto.GetControlPlaneBootstrapStatusResponse.operation:type_name -> proto.NodeAgentOperationStatus
-	21,  // 72: proto.NodeAgent.GetKubeadmStatus:input_type -> proto.KubeadmStatusRequest
-	145, // 73: proto.NodeAgent.InspectKubernetesCertificates:input_type -> proto.InspectKubernetesCertificatesRequest
-	110, // 74: proto.NodeAgent.ScheduleNodeReboot:input_type -> proto.ScheduleNodeRebootRequest
-	112, // 75: proto.NodeAgent.GetNodeBootInfo:input_type -> proto.GetNodeBootInfoRequest
-	29,  // 76: proto.NodeAgent.ExecuteKubeadmInit:input_type -> proto.KubeadmInitRequest
-	32,  // 77: proto.NodeAgent.ExecuteKubeadmJoin:input_type -> proto.KubeadmJoinRequest
-	35,  // 78: proto.NodeAgent.ExecuteKubeadmReset:input_type -> proto.KubeadmResetRequest
-	114, // 79: proto.NodeAgent.ReconfigureKubeletAPIServer:input_type -> proto.ReconfigureKubeletAPIServerRequest
-	116, // 80: proto.NodeAgent.ReconfigureSpireAgent:input_type -> proto.ReconfigureSpireAgentRequest
-	118, // 81: proto.NodeAgent.GetSpireAgentStatus:input_type -> proto.GetSpireAgentStatusRequest
-	140, // 82: proto.NodeAgent.StartOpenVSwitchReconciliation:input_type -> proto.StartOpenVSwitchReconciliationRequest
-	142, // 83: proto.NodeAgent.GetOpenVSwitchReconciliationStatus:input_type -> proto.GetOpenVSwitchReconciliationStatusRequest
-	120, // 84: proto.NodeAgent.KubeadmUpgradeApply:input_type -> proto.KubeadmUpgradeApplyRequest
-	122, // 85: proto.NodeAgent.ReconcileKubeVip:input_type -> proto.ReconcileKubeVipRequest
-	124, // 86: proto.NodeAgent.StartKubernetesCertificateRenewal:input_type -> proto.StartKubernetesCertificateRenewalRequest
-	125, // 87: proto.NodeAgent.StartKubernetesCertificateRenewalV2:input_type -> proto.StartKubernetesCertificateRenewalV2Request
-	128, // 88: proto.NodeAgent.GetKubernetesCertificateRenewalStatus:input_type -> proto.GetKubernetesCertificateRenewalStatusRequest
-	131, // 89: proto.NodeAgent.RemoveEtcdMember:input_type -> proto.RemoveEtcdMemberRequest
-	133, // 90: proto.NodeAgent.GetEtcdStatus:input_type -> proto.GetEtcdStatusRequest
-	135, // 91: proto.NodeAgent.StartEtcdDefrag:input_type -> proto.StartEtcdDefragRequest
-	137, // 92: proto.NodeAgent.GetEtcdDefragStatus:input_type -> proto.GetEtcdDefragStatusRequest
-	38,  // 93: proto.NodeAgent.StartK8sControlPlaneNodeGracefulShutdown:input_type -> proto.StartK8sControlPlaneNodeGracefulShutdownRequest
-	40,  // 94: proto.NodeAgent.GetK8sControlPlaneNodeGracefulShutdownStatus:input_type -> proto.GetK8sControlPlaneNodeGracefulShutdownStatusRequest
-	108, // 95: proto.NodeAgent.StartKubeVipRestore:input_type -> proto.StartKubeVipRestoreRequest
-	43,  // 96: proto.NodeAgent.InstallCNI:input_type -> proto.InstallCNIRequest
-	45,  // 97: proto.NodeAgent.UpdateAndFetchKubeAdmJoinStrings:input_type -> proto.KubeadmJoinStringRequest
-	49,  // 98: proto.NodeAgent.GetKubeconfig:input_type -> proto.KubeconfigRequest
-	51,  // 99: proto.NodeAgent.ExecuteScript:input_type -> proto.ExecuteScriptRequest
-	45,  // 100: proto.NodeAgent.GetKubeadmJoinString:input_type -> proto.KubeadmJoinStringRequest
-	53,  // 101: proto.NodeAgent.InitializeKubernetesAPIEncryption:input_type -> proto.InitializeKubernetesAPIEncryptionRequest
-	55,  // 102: proto.NodeAgent.PromoteKubernetesAPIEncryptionProviders:input_type -> proto.PromoteKubernetesAPIEncryptionProvidersRequest
-	60,  // 103: proto.NodeAgent.UpdateEncryptionConfig:input_type -> proto.UpdateEncryptionConfigRequest
-	62,  // 104: proto.NodeAgent.GetEtcdEncryptionKeyIdentity:input_type -> proto.GetEtcdEncryptionKeyIdentityRequest
-	65,  // 105: proto.NodeAgent.StartEtcdEncryptionAtRestObjectsRewrite:input_type -> proto.StartEtcdEncryptionAtRestObjectsRewriteRequest
-	67,  // 106: proto.NodeAgent.GetEtcdEncryptionAtRestObjectsRewriteStatus:input_type -> proto.GetEtcdEncryptionAtRestObjectsRewriteStatusRequest
-	69,  // 107: proto.NodeAgent.RemovePlainTextSecondaryEncryptionEntry:input_type -> proto.RemovePlainTextSecondaryEncryptionEntryRequest
-	71,  // 108: proto.NodeAgent.UploadFileBundle:input_type -> proto.FileChunk
-	73,  // 109: proto.NodeAgent.WriteNodeAgentConfig:input_type -> proto.WriteNodeAgentConfigRequest
-	51,  // 110: proto.NodeAgent.StreamExecuteScript:input_type -> proto.ExecuteScriptRequest
-	76,  // 111: proto.NodeAgent.InstallBundle:input_type -> proto.InstallBundleRequest
-	78,  // 112: proto.NodeAgent.GetBundleStatus:input_type -> proto.GetBundleStatusRequest
-	81,  // 113: proto.NodeAgent.InstallCollection:input_type -> proto.InstallCollectionRequest
-	86,  // 114: proto.NodeAgent.StartNodeAgentUpgrade:input_type -> proto.StartNodeAgentUpgradeRequest
-	88,  // 115: proto.NodeAgent.GetNodeAgentUpgradeStatus:input_type -> proto.GetNodeAgentUpgradeStatusRequest
-	83,  // 116: proto.NodeAgent.InstallPackages:input_type -> proto.InstallPackagesRequest
-	90,  // 117: proto.NodeAgent.ListPackages:input_type -> proto.ListPackagesRequest
-	93,  // 118: proto.NodeAgent.RemovePackages:input_type -> proto.RemovePackagesRequest
-	19,  // 119: proto.NodeAgent.GetSupportBundle:input_type -> proto.GetSupportBundleRequest
-	95,  // 120: proto.NodeAgent.ExecuteKubeadmPreflight:input_type -> proto.KubeadmPreflightRequest
-	98,  // 121: proto.NodeAgent.ExecuteNodePreflight:input_type -> proto.ExecuteNodePreflightRequest
-	104, // 122: proto.NodeAgent.ConfigureAptRepo:input_type -> proto.ConfigureAptRepoRequest
-	106, // 123: proto.NodeAgent.RemoveAptRepo:input_type -> proto.RemoveAptRepoRequest
-	24,  // 124: proto.NodeAgent.PatchAPIServerManifest:input_type -> proto.PatchAPIServerManifestRequest
-	155, // 125: proto.NodeAgent.InitControlPlane:input_type -> proto.InitControlPlaneRequest
-	157, // 126: proto.NodeAgent.JoinControlPlane:input_type -> proto.JoinControlPlaneRequest
-	159, // 127: proto.NodeAgent.GetControlPlaneBootstrapStatus:input_type -> proto.GetControlPlaneBootstrapStatusRequest
-	22,  // 128: proto.NodeAgent.GetKubeadmStatus:output_type -> proto.KubeadmStatusResponse
-	147, // 129: proto.NodeAgent.InspectKubernetesCertificates:output_type -> proto.InspectKubernetesCertificatesResponse
-	111, // 130: proto.NodeAgent.ScheduleNodeReboot:output_type -> proto.ScheduleNodeRebootResponse
-	113, // 131: proto.NodeAgent.GetNodeBootInfo:output_type -> proto.GetNodeBootInfoResponse
-	31,  // 132: proto.NodeAgent.ExecuteKubeadmInit:output_type -> proto.KubeadmInitStatusResponse
-	34,  // 133: proto.NodeAgent.ExecuteKubeadmJoin:output_type -> proto.KubeadmJoinStatusResponse
-	36,  // 134: proto.NodeAgent.ExecuteKubeadmReset:output_type -> proto.KubeadmResetStatusResponse
-	115, // 135: proto.NodeAgent.ReconfigureKubeletAPIServer:output_type -> proto.ReconfigureKubeletAPIServerResponse
-	117, // 136: proto.NodeAgent.ReconfigureSpireAgent:output_type -> proto.ReconfigureSpireAgentResponse
-	119, // 137: proto.NodeAgent.GetSpireAgentStatus:output_type -> proto.GetSpireAgentStatusResponse
-	141, // 138: proto.NodeAgent.StartOpenVSwitchReconciliation:output_type -> proto.StartOpenVSwitchReconciliationResponse
-	143, // 139: proto.NodeAgent.GetOpenVSwitchReconciliationStatus:output_type -> proto.GetOpenVSwitchReconciliationStatusResponse
-	121, // 140: proto.NodeAgent.KubeadmUpgradeApply:output_type -> proto.KubeadmUpgradeApplyResponse
-	123, // 141: proto.NodeAgent.ReconcileKubeVip:output_type -> proto.ReconcileKubeVipResponse
-	126, // 142: proto.NodeAgent.StartKubernetesCertificateRenewal:output_type -> proto.StartKubernetesCertificateRenewalResponse
-	127, // 143: proto.NodeAgent.StartKubernetesCertificateRenewalV2:output_type -> proto.StartKubernetesCertificateRenewalV2Response
-	129, // 144: proto.NodeAgent.GetKubernetesCertificateRenewalStatus:output_type -> proto.GetKubernetesCertificateRenewalStatusResponse
-	132, // 145: proto.NodeAgent.RemoveEtcdMember:output_type -> proto.RemoveEtcdMemberResponse
-	134, // 146: proto.NodeAgent.GetEtcdStatus:output_type -> proto.GetEtcdStatusResponse
-	136, // 147: proto.NodeAgent.StartEtcdDefrag:output_type -> proto.StartEtcdDefragResponse
-	138, // 148: proto.NodeAgent.GetEtcdDefragStatus:output_type -> proto.GetEtcdDefragStatusResponse
-	39,  // 149: proto.NodeAgent.StartK8sControlPlaneNodeGracefulShutdown:output_type -> proto.StartK8sControlPlaneNodeGracefulShutdownResponse
-	41,  // 150: proto.NodeAgent.GetK8sControlPlaneNodeGracefulShutdownStatus:output_type -> proto.GetK8sControlPlaneNodeGracefulShutdownStatusResponse
-	109, // 151: proto.NodeAgent.StartKubeVipRestore:output_type -> proto.StartKubeVipRestoreResponse
-	44,  // 152: proto.NodeAgent.InstallCNI:output_type -> proto.InstallCNIResponse
-	46,  // 153: proto.NodeAgent.UpdateAndFetchKubeAdmJoinStrings:output_type -> proto.KubeadmJoinStringResponse
-	50,  // 154: proto.NodeAgent.GetKubeconfig:output_type -> proto.KubeconfigResponse
-	52,  // 155: proto.NodeAgent.ExecuteScript:output_type -> proto.ExecuteScriptResponse
-	46,  // 156: proto.NodeAgent.GetKubeadmJoinString:output_type -> proto.KubeadmJoinStringResponse
-	54,  // 157: proto.NodeAgent.InitializeKubernetesAPIEncryption:output_type -> proto.InitializeKubernetesAPIEncryptionResponse
-	56,  // 158: proto.NodeAgent.PromoteKubernetesAPIEncryptionProviders:output_type -> proto.PromoteKubernetesAPIEncryptionProvidersResponse
-	61,  // 159: proto.NodeAgent.UpdateEncryptionConfig:output_type -> proto.UpdateEncryptionConfigResponse
-	63,  // 160: proto.NodeAgent.GetEtcdEncryptionKeyIdentity:output_type -> proto.GetEtcdEncryptionKeyIdentityResponse
-	66,  // 161: proto.NodeAgent.StartEtcdEncryptionAtRestObjectsRewrite:output_type -> proto.StartEtcdEncryptionAtRestObjectsRewriteResponse
-	68,  // 162: proto.NodeAgent.GetEtcdEncryptionAtRestObjectsRewriteStatus:output_type -> proto.GetEtcdEncryptionAtRestObjectsRewriteStatusResponse
-	70,  // 163: proto.NodeAgent.RemovePlainTextSecondaryEncryptionEntry:output_type -> proto.RemovePlainTextSecondaryEncryptionEntryResponse
-	72,  // 164: proto.NodeAgent.UploadFileBundle:output_type -> proto.UploadStatus
-	74,  // 165: proto.NodeAgent.WriteNodeAgentConfig:output_type -> proto.WriteNodeAgentConfigResponse
-	75,  // 166: proto.NodeAgent.StreamExecuteScript:output_type -> proto.ScriptOutputChunk
-	77,  // 167: proto.NodeAgent.InstallBundle:output_type -> proto.InstallBundleResponse
-	80,  // 168: proto.NodeAgent.GetBundleStatus:output_type -> proto.GetBundleStatusResponse
-	82,  // 169: proto.NodeAgent.InstallCollection:output_type -> proto.InstallCollectionResponse
-	87,  // 170: proto.NodeAgent.StartNodeAgentUpgrade:output_type -> proto.StartNodeAgentUpgradeResponse
-	89,  // 171: proto.NodeAgent.GetNodeAgentUpgradeStatus:output_type -> proto.GetNodeAgentUpgradeStatusResponse
-	84,  // 172: proto.NodeAgent.InstallPackages:output_type -> proto.InstallPackagesResponse
-	92,  // 173: proto.NodeAgent.ListPackages:output_type -> proto.ListPackagesResponse
-	94,  // 174: proto.NodeAgent.RemovePackages:output_type -> proto.RemovePackagesResponse
-	20,  // 175: proto.NodeAgent.GetSupportBundle:output_type -> proto.GetSupportBundleResponse
-	97,  // 176: proto.NodeAgent.ExecuteKubeadmPreflight:output_type -> proto.KubeadmPreflightResponse
-	102, // 177: proto.NodeAgent.ExecuteNodePreflight:output_type -> proto.ExecuteNodePreflightResponse
-	105, // 178: proto.NodeAgent.ConfigureAptRepo:output_type -> proto.ConfigureAptRepoResponse
-	107, // 179: proto.NodeAgent.RemoveAptRepo:output_type -> proto.RemoveAptRepoResponse
-	28,  // 180: proto.NodeAgent.PatchAPIServerManifest:output_type -> proto.PatchAPIServerManifestResponse
-	156, // 181: proto.NodeAgent.InitControlPlane:output_type -> proto.InitControlPlaneResponse
-	158, // 182: proto.NodeAgent.JoinControlPlane:output_type -> proto.JoinControlPlaneResponse
-	160, // 183: proto.NodeAgent.GetControlPlaneBootstrapStatus:output_type -> proto.GetControlPlaneBootstrapStatusResponse
-	128, // [128:184] is the sub-list for method output_type
-	72,  // [72:128] is the sub-list for method input_type
-	72,  // [72:72] is the sub-list for extension type_name
-	72,  // [72:72] is the sub-list for extension extendee
-	0,   // [0:72] is the sub-list for field type_name
+	21,  // 71: proto.NodeAgent.GetKubeadmStatus:input_type -> proto.KubeadmStatusRequest
+	145, // 72: proto.NodeAgent.InspectKubernetesCertificates:input_type -> proto.InspectKubernetesCertificatesRequest
+	110, // 73: proto.NodeAgent.ScheduleNodeReboot:input_type -> proto.ScheduleNodeRebootRequest
+	112, // 74: proto.NodeAgent.GetNodeBootInfo:input_type -> proto.GetNodeBootInfoRequest
+	29,  // 75: proto.NodeAgent.ExecuteKubeadmInit:input_type -> proto.KubeadmInitRequest
+	32,  // 76: proto.NodeAgent.ExecuteKubeadmJoin:input_type -> proto.KubeadmJoinRequest
+	35,  // 77: proto.NodeAgent.ExecuteKubeadmReset:input_type -> proto.KubeadmResetRequest
+	114, // 78: proto.NodeAgent.ReconfigureKubeletAPIServer:input_type -> proto.ReconfigureKubeletAPIServerRequest
+	116, // 79: proto.NodeAgent.ReconfigureSpireAgent:input_type -> proto.ReconfigureSpireAgentRequest
+	118, // 80: proto.NodeAgent.GetSpireAgentStatus:input_type -> proto.GetSpireAgentStatusRequest
+	140, // 81: proto.NodeAgent.StartOpenVSwitchReconciliation:input_type -> proto.StartOpenVSwitchReconciliationRequest
+	142, // 82: proto.NodeAgent.GetOpenVSwitchReconciliationStatus:input_type -> proto.GetOpenVSwitchReconciliationStatusRequest
+	120, // 83: proto.NodeAgent.KubeadmUpgradeApply:input_type -> proto.KubeadmUpgradeApplyRequest
+	122, // 84: proto.NodeAgent.ReconcileKubeVip:input_type -> proto.ReconcileKubeVipRequest
+	124, // 85: proto.NodeAgent.StartKubernetesCertificateRenewal:input_type -> proto.StartKubernetesCertificateRenewalRequest
+	125, // 86: proto.NodeAgent.StartKubernetesCertificateRenewalV2:input_type -> proto.StartKubernetesCertificateRenewalV2Request
+	128, // 87: proto.NodeAgent.GetKubernetesCertificateRenewalStatus:input_type -> proto.GetKubernetesCertificateRenewalStatusRequest
+	131, // 88: proto.NodeAgent.RemoveEtcdMember:input_type -> proto.RemoveEtcdMemberRequest
+	133, // 89: proto.NodeAgent.GetEtcdStatus:input_type -> proto.GetEtcdStatusRequest
+	135, // 90: proto.NodeAgent.StartEtcdDefrag:input_type -> proto.StartEtcdDefragRequest
+	137, // 91: proto.NodeAgent.GetEtcdDefragStatus:input_type -> proto.GetEtcdDefragStatusRequest
+	38,  // 92: proto.NodeAgent.StartK8sControlPlaneNodeGracefulShutdown:input_type -> proto.StartK8sControlPlaneNodeGracefulShutdownRequest
+	40,  // 93: proto.NodeAgent.GetK8sControlPlaneNodeGracefulShutdownStatus:input_type -> proto.GetK8sControlPlaneNodeGracefulShutdownStatusRequest
+	108, // 94: proto.NodeAgent.StartKubeVipRestore:input_type -> proto.StartKubeVipRestoreRequest
+	43,  // 95: proto.NodeAgent.InstallCNI:input_type -> proto.InstallCNIRequest
+	45,  // 96: proto.NodeAgent.UpdateAndFetchKubeAdmJoinStrings:input_type -> proto.KubeadmJoinStringRequest
+	49,  // 97: proto.NodeAgent.GetKubeconfig:input_type -> proto.KubeconfigRequest
+	51,  // 98: proto.NodeAgent.ExecuteScript:input_type -> proto.ExecuteScriptRequest
+	45,  // 99: proto.NodeAgent.GetKubeadmJoinString:input_type -> proto.KubeadmJoinStringRequest
+	53,  // 100: proto.NodeAgent.InitializeKubernetesAPIEncryption:input_type -> proto.InitializeKubernetesAPIEncryptionRequest
+	55,  // 101: proto.NodeAgent.PromoteKubernetesAPIEncryptionProviders:input_type -> proto.PromoteKubernetesAPIEncryptionProvidersRequest
+	60,  // 102: proto.NodeAgent.UpdateEncryptionConfig:input_type -> proto.UpdateEncryptionConfigRequest
+	62,  // 103: proto.NodeAgent.GetEtcdEncryptionKeyIdentity:input_type -> proto.GetEtcdEncryptionKeyIdentityRequest
+	65,  // 104: proto.NodeAgent.StartEtcdEncryptionAtRestObjectsRewrite:input_type -> proto.StartEtcdEncryptionAtRestObjectsRewriteRequest
+	67,  // 105: proto.NodeAgent.GetEtcdEncryptionAtRestObjectsRewriteStatus:input_type -> proto.GetEtcdEncryptionAtRestObjectsRewriteStatusRequest
+	69,  // 106: proto.NodeAgent.RemovePlainTextSecondaryEncryptionEntry:input_type -> proto.RemovePlainTextSecondaryEncryptionEntryRequest
+	71,  // 107: proto.NodeAgent.UploadFileBundle:input_type -> proto.FileChunk
+	73,  // 108: proto.NodeAgent.WriteNodeAgentConfig:input_type -> proto.WriteNodeAgentConfigRequest
+	51,  // 109: proto.NodeAgent.StreamExecuteScript:input_type -> proto.ExecuteScriptRequest
+	76,  // 110: proto.NodeAgent.InstallBundle:input_type -> proto.InstallBundleRequest
+	78,  // 111: proto.NodeAgent.GetBundleStatus:input_type -> proto.GetBundleStatusRequest
+	81,  // 112: proto.NodeAgent.InstallCollection:input_type -> proto.InstallCollectionRequest
+	86,  // 113: proto.NodeAgent.StartNodeAgentUpgrade:input_type -> proto.StartNodeAgentUpgradeRequest
+	88,  // 114: proto.NodeAgent.GetNodeAgentUpgradeStatus:input_type -> proto.GetNodeAgentUpgradeStatusRequest
+	83,  // 115: proto.NodeAgent.InstallPackages:input_type -> proto.InstallPackagesRequest
+	90,  // 116: proto.NodeAgent.ListPackages:input_type -> proto.ListPackagesRequest
+	93,  // 117: proto.NodeAgent.RemovePackages:input_type -> proto.RemovePackagesRequest
+	19,  // 118: proto.NodeAgent.GetSupportBundle:input_type -> proto.GetSupportBundleRequest
+	95,  // 119: proto.NodeAgent.ExecuteKubeadmPreflight:input_type -> proto.KubeadmPreflightRequest
+	98,  // 120: proto.NodeAgent.ExecuteNodePreflight:input_type -> proto.ExecuteNodePreflightRequest
+	104, // 121: proto.NodeAgent.ConfigureAptRepo:input_type -> proto.ConfigureAptRepoRequest
+	106, // 122: proto.NodeAgent.RemoveAptRepo:input_type -> proto.RemoveAptRepoRequest
+	24,  // 123: proto.NodeAgent.PatchAPIServerManifest:input_type -> proto.PatchAPIServerManifestRequest
+	155, // 124: proto.NodeAgent.InitControlPlane:input_type -> proto.InitControlPlaneRequest
+	157, // 125: proto.NodeAgent.JoinControlPlane:input_type -> proto.JoinControlPlaneRequest
+	22,  // 126: proto.NodeAgent.GetKubeadmStatus:output_type -> proto.KubeadmStatusResponse
+	147, // 127: proto.NodeAgent.InspectKubernetesCertificates:output_type -> proto.InspectKubernetesCertificatesResponse
+	111, // 128: proto.NodeAgent.ScheduleNodeReboot:output_type -> proto.ScheduleNodeRebootResponse
+	113, // 129: proto.NodeAgent.GetNodeBootInfo:output_type -> proto.GetNodeBootInfoResponse
+	31,  // 130: proto.NodeAgent.ExecuteKubeadmInit:output_type -> proto.KubeadmInitStatusResponse
+	34,  // 131: proto.NodeAgent.ExecuteKubeadmJoin:output_type -> proto.KubeadmJoinStatusResponse
+	36,  // 132: proto.NodeAgent.ExecuteKubeadmReset:output_type -> proto.KubeadmResetStatusResponse
+	115, // 133: proto.NodeAgent.ReconfigureKubeletAPIServer:output_type -> proto.ReconfigureKubeletAPIServerResponse
+	117, // 134: proto.NodeAgent.ReconfigureSpireAgent:output_type -> proto.ReconfigureSpireAgentResponse
+	119, // 135: proto.NodeAgent.GetSpireAgentStatus:output_type -> proto.GetSpireAgentStatusResponse
+	141, // 136: proto.NodeAgent.StartOpenVSwitchReconciliation:output_type -> proto.StartOpenVSwitchReconciliationResponse
+	143, // 137: proto.NodeAgent.GetOpenVSwitchReconciliationStatus:output_type -> proto.GetOpenVSwitchReconciliationStatusResponse
+	121, // 138: proto.NodeAgent.KubeadmUpgradeApply:output_type -> proto.KubeadmUpgradeApplyResponse
+	123, // 139: proto.NodeAgent.ReconcileKubeVip:output_type -> proto.ReconcileKubeVipResponse
+	126, // 140: proto.NodeAgent.StartKubernetesCertificateRenewal:output_type -> proto.StartKubernetesCertificateRenewalResponse
+	127, // 141: proto.NodeAgent.StartKubernetesCertificateRenewalV2:output_type -> proto.StartKubernetesCertificateRenewalV2Response
+	129, // 142: proto.NodeAgent.GetKubernetesCertificateRenewalStatus:output_type -> proto.GetKubernetesCertificateRenewalStatusResponse
+	132, // 143: proto.NodeAgent.RemoveEtcdMember:output_type -> proto.RemoveEtcdMemberResponse
+	134, // 144: proto.NodeAgent.GetEtcdStatus:output_type -> proto.GetEtcdStatusResponse
+	136, // 145: proto.NodeAgent.StartEtcdDefrag:output_type -> proto.StartEtcdDefragResponse
+	138, // 146: proto.NodeAgent.GetEtcdDefragStatus:output_type -> proto.GetEtcdDefragStatusResponse
+	39,  // 147: proto.NodeAgent.StartK8sControlPlaneNodeGracefulShutdown:output_type -> proto.StartK8sControlPlaneNodeGracefulShutdownResponse
+	41,  // 148: proto.NodeAgent.GetK8sControlPlaneNodeGracefulShutdownStatus:output_type -> proto.GetK8sControlPlaneNodeGracefulShutdownStatusResponse
+	109, // 149: proto.NodeAgent.StartKubeVipRestore:output_type -> proto.StartKubeVipRestoreResponse
+	44,  // 150: proto.NodeAgent.InstallCNI:output_type -> proto.InstallCNIResponse
+	46,  // 151: proto.NodeAgent.UpdateAndFetchKubeAdmJoinStrings:output_type -> proto.KubeadmJoinStringResponse
+	50,  // 152: proto.NodeAgent.GetKubeconfig:output_type -> proto.KubeconfigResponse
+	52,  // 153: proto.NodeAgent.ExecuteScript:output_type -> proto.ExecuteScriptResponse
+	46,  // 154: proto.NodeAgent.GetKubeadmJoinString:output_type -> proto.KubeadmJoinStringResponse
+	54,  // 155: proto.NodeAgent.InitializeKubernetesAPIEncryption:output_type -> proto.InitializeKubernetesAPIEncryptionResponse
+	56,  // 156: proto.NodeAgent.PromoteKubernetesAPIEncryptionProviders:output_type -> proto.PromoteKubernetesAPIEncryptionProvidersResponse
+	61,  // 157: proto.NodeAgent.UpdateEncryptionConfig:output_type -> proto.UpdateEncryptionConfigResponse
+	63,  // 158: proto.NodeAgent.GetEtcdEncryptionKeyIdentity:output_type -> proto.GetEtcdEncryptionKeyIdentityResponse
+	66,  // 159: proto.NodeAgent.StartEtcdEncryptionAtRestObjectsRewrite:output_type -> proto.StartEtcdEncryptionAtRestObjectsRewriteResponse
+	68,  // 160: proto.NodeAgent.GetEtcdEncryptionAtRestObjectsRewriteStatus:output_type -> proto.GetEtcdEncryptionAtRestObjectsRewriteStatusResponse
+	70,  // 161: proto.NodeAgent.RemovePlainTextSecondaryEncryptionEntry:output_type -> proto.RemovePlainTextSecondaryEncryptionEntryResponse
+	72,  // 162: proto.NodeAgent.UploadFileBundle:output_type -> proto.UploadStatus
+	74,  // 163: proto.NodeAgent.WriteNodeAgentConfig:output_type -> proto.WriteNodeAgentConfigResponse
+	75,  // 164: proto.NodeAgent.StreamExecuteScript:output_type -> proto.ScriptOutputChunk
+	77,  // 165: proto.NodeAgent.InstallBundle:output_type -> proto.InstallBundleResponse
+	80,  // 166: proto.NodeAgent.GetBundleStatus:output_type -> proto.GetBundleStatusResponse
+	82,  // 167: proto.NodeAgent.InstallCollection:output_type -> proto.InstallCollectionResponse
+	87,  // 168: proto.NodeAgent.StartNodeAgentUpgrade:output_type -> proto.StartNodeAgentUpgradeResponse
+	89,  // 169: proto.NodeAgent.GetNodeAgentUpgradeStatus:output_type -> proto.GetNodeAgentUpgradeStatusResponse
+	84,  // 170: proto.NodeAgent.InstallPackages:output_type -> proto.InstallPackagesResponse
+	92,  // 171: proto.NodeAgent.ListPackages:output_type -> proto.ListPackagesResponse
+	94,  // 172: proto.NodeAgent.RemovePackages:output_type -> proto.RemovePackagesResponse
+	20,  // 173: proto.NodeAgent.GetSupportBundle:output_type -> proto.GetSupportBundleResponse
+	97,  // 174: proto.NodeAgent.ExecuteKubeadmPreflight:output_type -> proto.KubeadmPreflightResponse
+	102, // 175: proto.NodeAgent.ExecuteNodePreflight:output_type -> proto.ExecuteNodePreflightResponse
+	105, // 176: proto.NodeAgent.ConfigureAptRepo:output_type -> proto.ConfigureAptRepoResponse
+	107, // 177: proto.NodeAgent.RemoveAptRepo:output_type -> proto.RemoveAptRepoResponse
+	28,  // 178: proto.NodeAgent.PatchAPIServerManifest:output_type -> proto.PatchAPIServerManifestResponse
+	156, // 179: proto.NodeAgent.InitControlPlane:output_type -> proto.InitControlPlaneResponse
+	158, // 180: proto.NodeAgent.JoinControlPlane:output_type -> proto.JoinControlPlaneResponse
+	126, // [126:181] is the sub-list for method output_type
+	71,  // [71:126] is the sub-list for method input_type
+	71,  // [71:71] is the sub-list for extension type_name
+	71,  // [71:71] is the sub-list for extension extendee
+	0,   // [0:71] is the sub-list for field type_name
 }
 
 func init() { file_pkg_agent_proto_node_agent_proto_init() }
@@ -13601,30 +13494,6 @@ func file_pkg_agent_proto_node_agent_proto_init() {
 				return nil
 			}
 		}
-		file_pkg_agent_proto_node_agent_proto_msgTypes[140].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GetControlPlaneBootstrapStatusRequest); i {
-			case 0:
-				return &v.state
-			case 1:
-				return &v.sizeCache
-			case 2:
-				return &v.unknownFields
-			default:
-				return nil
-			}
-		}
-		file_pkg_agent_proto_node_agent_proto_msgTypes[141].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GetControlPlaneBootstrapStatusResponse); i {
-			case 0:
-				return &v.state
-			case 1:
-				return &v.sizeCache
-			case 2:
-				return &v.unknownFields
-			default:
-				return nil
-			}
-		}
 	}
 	file_pkg_agent_proto_node_agent_proto_msgTypes[6].OneofWrappers = []interface{}{
 		(*FlagOp_Set)(nil),
@@ -13648,7 +13517,7 @@ func file_pkg_agent_proto_node_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: file_pkg_agent_proto_node_agent_proto_rawDesc,
 			NumEnums:      19,
-			NumMessages:   145,
+			NumMessages:   143,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

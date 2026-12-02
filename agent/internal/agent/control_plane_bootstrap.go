@@ -81,7 +81,7 @@ func (s *NodeAgentServer) InitControlPlane(ctx context.Context, req *pb.InitCont
 	if err != nil {
 		return nil, err
 	}
-	return &pb.InitControlPlaneResponse{Operation: nodeAgentOperationToProto(op)}, nil
+	return &pb.InitControlPlaneResponse{Operation: nodeAgentOperationToProto(op), EtcdMemberId: op.Result}, nil
 }
 
 // JoinControlPlane starts bootstrapping an additional control-plane host of an isolated cluster.
@@ -106,20 +106,7 @@ func (s *NodeAgentServer) JoinControlPlane(ctx context.Context, req *pb.JoinCont
 	if err != nil {
 		return nil, err
 	}
-	return &pb.JoinControlPlaneResponse{Operation: nodeAgentOperationToProto(op)}, nil
-}
-
-// GetControlPlaneBootstrapStatus returns the status of an InitControlPlane or JoinControlPlane operation.
-func (s *NodeAgentServer) GetControlPlaneBootstrapStatus(
-	ctx context.Context,
-	req *pb.GetControlPlaneBootstrapStatusRequest,
-) (*pb.GetControlPlaneBootstrapStatusResponse, error) {
-	defer logRPCSpan(ctx, "GetControlPlaneBootstrapStatus")()
-	op, err := s.getNodeAgentOperation(nodeAgentOperationSpec{ID: req.GetOperationId(), Type: operationTypeControlPlaneBootstrap})
-	if err != nil {
-		return nil, err
-	}
-	return &pb.GetControlPlaneBootstrapStatusResponse{Operation: nodeAgentOperationToProto(op), EtcdMemberId: op.Result}, nil
+	return &pb.JoinControlPlaneResponse{Operation: nodeAgentOperationToProto(op), EtcdMemberId: op.Result}, nil
 }
 
 func (s *NodeAgentServer) startControlPlaneBootstrap(operationID string, b *pb.ControlPlaneBootstrap, fn nodeAgentOperationFunc) (NodeAgentOperation, error) {

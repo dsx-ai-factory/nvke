@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Drives the spike agent's control-plane bootstrap RPCs with grpcurl, standing in for the controller.
 
+Each command repeats the same request until the operation finishes, which is how the agent is polled.
+
 Usage:
-  rpc.py init   <ip> <name> <operation-id> [--pki DIR]
-  rpc.py join   <ip> <name> <seed-ip> <operation-id> [--pki DIR]
-  rpc.py status <ip> <operation-id>
-  rpc.py wait   <ip> <operation-id>
+  rpc.py init <ip> <name> <operation-id> [--pki DIR]
+  rpc.py join <ip> <name> <seed-ip> <operation-id> [--pki DIR]
 """
 
 import argparse
@@ -79,9 +79,24 @@ def call(ip: str, method: str, body: dict) -> dict:
     return json.loads(out.stdout or "{}")
 
 
+def run(ip: str, method: str, req: dict) -> None:
+    last = None
+    for _ in range(120):
+        resp = call(ip, method, req)
+        o = resp.get("operation", {})
+        line = f"{o.get('phase')} step={o.get('step')} member={resp.get('etcdMemberId', '')} {o.get('errorMessage', '')}"
+        if line != last:
+            print(time.strftime("%H:%M:%S"), line, flush=True)
+            last = line
+        if o.get("phase") in ("NODE_AGENT_OPERATION_PHASE_SUCCEEDED", "NODE_AGENT_OPERATION_PHASE_FAILED"):
+            return
+        time.sleep(3)
+    sys.exit("timed out waiting for the operation")
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("cmd", choices=["init", "join", "status", "wait"])
+    p.add_argument("cmd", choices=["init", "join"])
     p.add_argument("args", nargs="+")
     p.add_argument("--pki", default=str(REPO / "controller/nico-sim/var/spike-pki"))
     a = p.parse_args()
@@ -89,8 +104,8 @@ def main() -> None:
 
     if a.cmd == "init":
         ip, name, op = a.args
-        print(json.dumps(call(ip, "InitControlPlane", {"operationId": op, "bootstrap": bootstrap(ip, name, pki)})))
-    elif a.cmd == "join":
+        run(ip, "InitControlPlane", {"operationId": op, "bootstrap": bootstrap(ip, name, pki)})
+    else:
         ip, name, seed, op = a.args
         req = {
             "operationId": op,
@@ -98,25 +113,7 @@ def main() -> None:
             "existingEtcdEndpoints": [f"https://{seed}:2379"],
             "etcdPeerUrl": f"https://{ip}:2380",
         }
-        print(json.dumps(call(ip, "JoinControlPlane", req)))
-    elif a.cmd == "status":
-        ip, op = a.args
-        print(json.dumps(call(ip, "GetControlPlaneBootstrapStatus", {"operationId": op})))
-    else:
-        ip, op = a.args
-        last = None
-        for _ in range(120):
-            st = call(ip, "GetControlPlaneBootstrapStatus", {"operationId": op})
-            o = st.get("operation", {})
-            line = f"{o.get('phase')} step={o.get('step')} member={st.get('etcdMemberId', '')} {o.get('errorMessage', '')}"
-            if line != last:
-                print(time.strftime("%H:%M:%S"), line, flush=True)
-                last = line
-            if o.get("phase") in ("NODE_AGENT_OPERATION_PHASE_SUCCEEDED", "NODE_AGENT_OPERATION_PHASE_FAILED"):
-                return
-            time.sleep(3)
-        sys.exit("timed out waiting for the operation")
-
+        run(ip, "JoinControlPlane", req)
 
 if __name__ == "__main__":
     main()

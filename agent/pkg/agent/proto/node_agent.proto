@@ -363,8 +363,9 @@ service NodeAgent {
   rpc PatchAPIServerManifest(PatchAPIServerManifestRequest) returns (PatchAPIServerManifestResponse) {}
 
   // InitControlPlane starts bootstrapping the first control-plane host of a
-  // cluster as an asynchronous operation and returns its status. Retrying with
-  // the same operation_id returns the existing operation. A request whose CA
+  // cluster as an asynchronous operation and returns its status. Repeating the
+  // request with the same operation_id returns the operation's current status,
+  // and starts it again if an agent restart interrupted it. A request whose CA
   // material differs from PKI already installed on the host is rejected with
   // FailedPrecondition and the host is not modified.
   rpc InitControlPlane(InitControlPlaneRequest) returns (InitControlPlaneResponse) {}
@@ -375,12 +376,6 @@ service NodeAgent {
   // and the operation succeeds after the learner is promoted to a voter. Retry
   // and conflict behavior match InitControlPlane.
   rpc JoinControlPlane(JoinControlPlaneRequest) returns (JoinControlPlaneResponse) {}
-
-  // GetControlPlaneBootstrapStatus returns the status of an InitControlPlane or
-  // JoinControlPlane operation. It returns NotFound for an unknown operation_id
-  // and FailedPrecondition when the operation was interrupted by an agent
-  // restart; retry the bootstrap with a new operation_id in that case.
-  rpc GetControlPlaneBootstrapStatus(GetControlPlaneBootstrapStatusRequest) returns (GetControlPlaneBootstrapStatusResponse) {}
 }
 
 message GetSupportBundleRequest {
@@ -1577,19 +1572,21 @@ message KeyPair {
 }
 
 message InitControlPlaneRequest {
-  // Idempotency key for the operation. After an agent restart interrupts an
-  // operation, retry with a new value.
+  // Idempotency key for the operation. Repeat the request with the same value
+  // to poll it; retry a failed operation with a new value.
   string operation_id = 1;
   ControlPlaneBootstrap bootstrap = 2;
 }
 
 message InitControlPlaneResponse {
   NodeAgentOperationStatus operation = 1;
+  // Hex ID of this host's etcd member, set once the member exists.
+  string etcd_member_id = 2;
 }
 
 message JoinControlPlaneRequest {
-  // Idempotency key for the operation. After an agent restart interrupts an
-  // operation, retry with a new value.
+  // Idempotency key for the operation. Repeat the request with the same value
+  // to poll it; retry a failed operation with a new value.
   string operation_id = 1;
   ControlPlaneBootstrap bootstrap = 2;
   // Client URLs of current etcd members, for example https://10.0.0.1:2379.
@@ -1599,14 +1596,6 @@ message JoinControlPlaneRequest {
 }
 
 message JoinControlPlaneResponse {
-  NodeAgentOperationStatus operation = 1;
-}
-
-message GetControlPlaneBootstrapStatusRequest {
-  string operation_id = 1;
-}
-
-message GetControlPlaneBootstrapStatusResponse {
   NodeAgentOperationStatus operation = 1;
   // Hex ID of this host's etcd member, set once the member exists.
   string etcd_member_id = 2;
