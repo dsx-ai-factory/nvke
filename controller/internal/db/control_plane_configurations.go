@@ -394,9 +394,9 @@ func ExtraArgsJSON(args map[string]string) string {
 // differ in a field that requires replacing (recycling) a control-plane node: the
 // Kubernetes version, a component's extraArgs, the release, or the config
 // profile. It is a thin predicate over ComputeControlPlaneRolloutChanges, so the
-// boolean and the reported diff can never disagree. The common (unchanged) case allocates nothing,
-// since ComputeControlPlaneRolloutChanges returns a nil slice when the snapshots
-// match.
+// boolean and the reported diff can never disagree. The common (unchanged) case
+// allocates nothing, since ComputeControlPlaneRolloutChanges returns a nil slice
+// when the snapshots match.
 func IsControlPlaneRolloutRequired(a, b ControlPlaneConfigSpec) bool {
 	return len(ComputeControlPlaneRolloutChanges(a, b)) > 0
 }

@@ -143,15 +143,14 @@ func (r *reconciler) reconcile(ctx context.Context, cluster db.Cluster) error {
 			return fmt.Errorf("reconciling k8s upgrade: %w", err)
 		}
 
-		// ConfigMap changes only. Until kubeadm-config carries the current
-		// snapshot, the rollout and joins below wait; host creation, remediation,
-		// scale-down and recorded deletes don't.
+		// Until kubeadm-config is current, the rollout and joins below wait. Host
+		// creation, remediation, scale-down and recorded deletes don't.
 		kubeadmConfigApplied, err := r.reconcileKubeadmConfigApplied(ctx, cluster, controlPlane)
 		if err != nil {
 			return fmt.Errorf("reconciling kubeadm-config: %w", err)
 		}
 
-		// Records delete intent only. Same reason to end the pass as remediation.
+		// Like remediation, a recorded delete ends the pass.
 		staleRecorded, err := r.reconcileStaleUnjoinedControlPlaneNodes(ctx, cluster, controlPlane, kubeadmConfigApplied)
 		if err != nil {
 			return fmt.Errorf("reconciling stale unjoined control plane nodes: %w", err)

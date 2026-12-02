@@ -531,8 +531,9 @@ type ControlPlaneRolloutChange struct {
 }
 
 // ControlPlaneRolloutStatus Control-plane nodes only. Drift is computed on the release, the
-// Kubernetes version and each component's extraArgs. Resolve pinnedConfigurationID and desiredConfigurationID
-// with GET /clusters/{clusterID}/control-plane/configHistory.
+// Kubernetes version and each component's extraArgs. Resolve
+// pinnedConfigurationID and desiredConfigurationID with GET
+// /clusters/{clusterID}/control-plane/configHistory.
 type ControlPlaneRolloutStatus struct {
 	// Pending The node differs from the desired configuration.
 	Pending bool `json:"pending"`
@@ -1790,14 +1791,13 @@ type SpireServer struct {
 }
 
 // UpdateClusterControlPlaneConfig Changes to `release`, the Kubernetes version or a component's `extraArgs`
-// start a control-plane rollout. All fields are optional. A provider payload that does not match the
-// cluster's provider is rejected with 400.
+// start a control-plane rollout. All fields are optional. A provider
+// payload that does not match the cluster's provider is rejected with 400.
 // `apiServer`, `controllerManager` and `scheduler` each replace that
 // component's arguments: an empty or missing `extraArgs` clears them, and a
-// component left out keeps its arguments. Whenever the Kubernetes version or
-// any component's arguments change, every component's resulting arguments
-// are checked against the target version as at creation, including those
-// carried over unchanged.
+// component left out keeps its arguments. When the version or any arguments
+// change, all arguments, including unchanged ones, are validated as on
+// create against the target version.
 // Rollout-triggering changes require controlPlaneVIP or controlPlaneEndpoint unless the development-only
 // allowControlPlaneWithoutVIP setting is enabled. maxSurge alone does not
 // trigger a rollout and remains mutable without a VIP.
@@ -1854,14 +1854,13 @@ type UpdateClusterControlPlaneConfig struct {
 // UpdateClusterRequest Changes to a cluster. All fields are optional; unknown fields are rejected.
 type UpdateClusterRequest struct {
 	// ControlPlaneConfig Changes to `release`, the Kubernetes version or a component's `extraArgs`
-	// start a control-plane rollout. All fields are optional. A provider payload that does not match the
-	// cluster's provider is rejected with 400.
+	// start a control-plane rollout. All fields are optional. A provider
+	// payload that does not match the cluster's provider is rejected with 400.
 	// `apiServer`, `controllerManager` and `scheduler` each replace that
 	// component's arguments: an empty or missing `extraArgs` clears them, and a
-	// component left out keeps its arguments. Whenever the Kubernetes version or
-	// any component's arguments change, every component's resulting arguments
-	// are checked against the target version as at creation, including those
-	// carried over unchanged.
+	// component left out keeps its arguments. When the version or any arguments
+	// change, all arguments, including unchanged ones, are validated as on
+	// create against the target version.
 	// Rollout-triggering changes require controlPlaneVIP or controlPlaneEndpoint unless the development-only
 	// allowControlPlaneWithoutVIP setting is enabled. maxSurge alone does not
 	// trigger a rollout and remains mutable without a VIP.

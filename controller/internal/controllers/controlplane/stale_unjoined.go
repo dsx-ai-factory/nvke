@@ -12,12 +12,10 @@ import (
 )
 
 // reconcileStaleUnjoinedControlPlaneNodes records a delete for one control-plane
-// node that never joined and is pinned to a snapshot it would be rolled away
-// from, such as a surge stuck on a bad argument after a corrected update. It
-// waits until the cluster is provisioned, so a node still in kubeadm init is
-// never chosen, until kubeadmConfigApplied reports the current snapshot recorded
-// as applied, so the replacement joins with the current arguments, and until no
-// other control-plane delete is in flight. It reports whether it recorded a delete.
+// node that never joined and is pinned to a replaced snapshot, such as a surge
+// node stuck on a bad argument that has since been corrected. It acts only once
+// the cluster is provisioned, kubeadm-config carries the current snapshot and no
+// other delete is in flight. It reports whether it recorded a delete.
 func (r *reconciler) reconcileStaleUnjoinedControlPlaneNodes(
 	ctx context.Context,
 	cluster db.Cluster,
