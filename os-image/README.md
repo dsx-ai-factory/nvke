@@ -373,20 +373,21 @@ packer/scripts/patch-installer-iso.sh \
 ```
 
 The `agent` binding is one bare `.deb` file. `calico`, `kubeadm-distro`, `ovn`,
-`spire-agent`, and `doca-ovs` are uncompressed GNU/USTAR archives of flat regular `.deb`
+`spire-agent`, `doca-ovs`, and `nvke-node-boot` are uncompressed GNU/USTAR archives of flat regular `.deb`
 files, with filenames unique across all bindings. Only the optional root `.`
 directory entry is accepted; omit `Packages`, subdirectories, links, and PAX/GNU
 extended metadata headers. The package builders are `packages/cni-calico`,
-`packages/kubeadm-distro`, `packages/cni-ovn`, `packages/spire-agent`, and
-`packages/doca-ovs`.
+`packages/kubeadm-distro`, `packages/cni-ovn`, `packages/spire-agent`,
+`packages/doca-ovs`, and `packages/nvke-node-boot`.
 Run their `debs` targets and archive only the resulting `.deb` files with
 `tar --format=ustar -cf component.tar -C "$OUT_DIR" <package filenames>`.
 `packages/doca-ovs` also needs `UBUNTU_SERIES`: DOCA builds each Ubuntu release
 separately and its filenames do not say which, so the composer cannot catch a
 `doca-ovs` binding fetched for the wrong release.
+`packages/nvke-node-boot`'s `debs` target needs an absolute `OUT_DIR`.
 The composer regenerates `Packages` itself. The SPIRE binding must contain
 exactly one `spire-agent_*.deb`, the inputs exactly one
-`doca-openvswitch-switch_*.deb`; Calico inputs may contain at most one
+`doca-openvswitch-switch_*.deb` and exactly one `nvke-node-boot_*.deb`; Calico inputs may contain at most one
 `nvke-cni-calico-manifests-*.deb`. Every package must declare the requested
 `--architecture` or `all`, checked with `dpkg-deb`.
 
