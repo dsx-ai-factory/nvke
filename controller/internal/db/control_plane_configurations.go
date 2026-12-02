@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"time"
 
@@ -355,6 +356,16 @@ func controlPlaneInfraTemplatesEqual(pinned, desired json.RawMessage) bool {
 		}
 	}
 	return apiequality.Semantic.DeepEqual(pinnedObject, desiredObject)
+}
+
+// KubeadmConfigEqual reports whether two snapshots agree on every field
+// kube-system/kubeadm-config holds: the Kubernetes version and each
+// component's extraArgs.
+func (c ControlPlaneConfigSpec) KubeadmConfigEqual(other ControlPlaneConfigSpec) bool {
+	return c.KubernetesVersion == other.KubernetesVersion &&
+		maps.Equal(c.APIServerExtraArgs, other.APIServerExtraArgs) &&
+		maps.Equal(c.ControllerManagerExtraArgs, other.ControllerManagerExtraArgs) &&
+		maps.Equal(c.SchedulerExtraArgs, other.SchedulerExtraArgs)
 }
 
 // IsControlPlaneRolloutRequired reports whether two control-plane config snapshots

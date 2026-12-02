@@ -208,11 +208,7 @@ func (a *Activities) controlPlaneExtraArgs(ctx context.Context, cluster db.Clust
 			return kubeadmconfig.ExtraArgs{}, err
 		}
 	}
-	return kubeadmconfig.ExtraArgs{
-		APIServer:         spec.APIServerExtraArgs,
-		ControllerManager: spec.ControllerManagerExtraArgs,
-		Scheduler:         spec.SchedulerExtraArgs,
-	}, nil
+	return extraArgsOf(spec), nil
 }
 
 func (a *Activities) waitForKubeadmInitReady(ctx context.Context, node db.Node, skipCNIStatus bool) error {

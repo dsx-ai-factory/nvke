@@ -550,6 +550,10 @@ type ClusterConditions struct {
 	// Adopted is True for a cluster recorded by POST /clusters/self-adopt. Its operator
 	// manages its control plane outside NVKE, which never upgrades or replaces it.
 	Adopted Condition `json:"adopted,omitempty"`
+	// ControlPlaneConfigApplied is the control-plane snapshot whose Kubernetes
+	// version and operator arguments kube-system/kubeadm-config carries. Nil
+	// until the controller first records one. Internal: not in the API.
+	ControlPlaneConfigApplied uuid.UUID `json:"controlPlaneConfigApplied,omitzero"`
 }
 
 // IsAdopted reports whether the cluster was recorded by POST /clusters/self-adopt.
