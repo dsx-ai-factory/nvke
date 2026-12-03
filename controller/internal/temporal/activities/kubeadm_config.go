@@ -165,7 +165,7 @@ func (a *Activities) RewriteKubeadmExtraArgs(ctx context.Context, input RewriteK
 	}
 	changed, err := kubeadmconfig.EnsureOperatorExtraArgsInClusterConfiguration(
 		ctx, tenantClient, target.KubernetesVersion, extraArgsOf(*target), previous,
-		a.stillCurrent(input.ClusterID, input.ConfigurationID),
+		a.stillCurrent(input.ClusterID, input.ConfigurationID), input.ConfigurationID.String(),
 	)
 	if err != nil {
 		return RewriteKubeadmExtraArgsResult{}, err
