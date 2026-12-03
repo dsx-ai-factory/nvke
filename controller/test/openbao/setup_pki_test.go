@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -90,6 +91,44 @@ func TestSetupIsIdempotent(t *testing.T) {
 	assert.Equal(t, first.Raw, rootCert(t, s).Raw)
 	issuers := s.do(t, s.rootToken, "nvke", "LIST", "nvke-pki/issuers", nil)
 	assert.Len(t, issuers.data["keys"], 1)
+}
+
+// assertRootUntouched fails if the script mounted nvke-pki in the root namespace.
+func assertRootUntouched(t *testing.T, s *server) {
+	t.Helper()
+	mount := s.do(t, s.rootToken, "", http.MethodGet, "sys/mounts/nvke-pki", nil)
+	assert.NotEqual(t, http.StatusOK, mount.status, "nvke-pki was mounted in the root namespace")
+}
+
+// TestSetupRefusesRootNamespace covers the VAULT_NAMESPACE values that OpenBao resolves to the root namespace.
+func TestSetupRefusesRootNamespace(t *testing.T) {
+	s := startServer(t)
+	_, args := startIssuer(t)
+
+	for _, ns := range []string{"", "/", "//", " ", "root", "/root/"} {
+		t.Run("namespace "+strconv.Quote(ns), func(t *testing.T) {
+			env := vaultEnv(s)
+			env["VAULT_NAMESPACE"] = ns
+			output, err := execScript(t, env, args...)
+			require.Error(t, err, "output:\n%s", output)
+			assert.Contains(t, string(output), "VAULT_NAMESPACE must name the NVKE namespace")
+		})
+	}
+	assertRootUntouched(t, s)
+}
+
+// TestSetupIgnoresBaoNamespace covers an inherited BAO_NAMESPACE, which bao reads before VAULT_NAMESPACE: empty, it
+// would send every write to the root namespace.
+func TestSetupIgnoresBaoNamespace(t *testing.T) {
+	s := startServer(t)
+	_, args := startIssuer(t)
+	env := vaultEnv(s)
+	env["BAO_NAMESPACE"] = ""
+
+	runScript(t, env, args...)
+
+	rootCert(t, s)
+	assertRootUntouched(t, s)
 }
 
 // TestSetupTunesExistingMount covers a PKI mount someone created beforehand, with the default 768h max_lease_ttl that

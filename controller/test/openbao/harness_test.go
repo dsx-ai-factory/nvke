@@ -134,6 +134,13 @@ func (s *server) login(t *testing.T, namespace, mount, role, jwt string) (string
 // runScript runs deploy/setup-vault-pki.sh with the OpenBao binary as its vault CLI and requires it to succeed.
 func runScript(t *testing.T, env map[string]string, args ...string) {
 	t.Helper()
+	output, err := execScript(t, env, args...)
+	require.NoError(t, err, "output:\n%s", output)
+}
+
+// execScript runs deploy/setup-vault-pki.sh with the OpenBao binary as its vault CLI and returns its output.
+func execScript(t *testing.T, env map[string]string, args ...string) ([]byte, error) {
+	t.Helper()
 	// go test runs in the package directory, three levels below the repository root.
 	script, err := filepath.Abs(filepath.Join("..", "..", "..", "deploy", "setup-vault-pki.sh"))
 	require.NoError(t, err)
@@ -146,6 +153,5 @@ func runScript(t *testing.T, env map[string]string, args ...string) {
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	output, err := cmd.CombinedOutput()
-	require.NoError(t, err, "output:\n%s", output)
+	return cmd.CombinedOutput()
 }

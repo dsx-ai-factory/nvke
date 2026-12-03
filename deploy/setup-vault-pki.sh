@@ -35,8 +35,14 @@ while [[ $# -gt 0 ]]; do
   shift 2
 done
 [[ -n "${JWKS_URL}" && -n "${BOUND_ISSUER}" && -n "${CONTROLLER_SUBJECT}" ]] || usage
-# Run in the root namespace, an escalated controller would reach the whole server.
-[[ -n "${VAULT_NAMESPACE:-}" ]] || { echo "VAULT_NAMESPACE must name the NVKE namespace" >&2; exit 2; }
+# bao reads BAO_NAMESPACE before VAULT_NAMESPACE, even when it is empty, so only the one checked below may remain.
+unset BAO_NAMESPACE
+# Run in the root namespace, an escalated controller would reach the whole server. Vault drops slashes and
+# spaces around a namespace path and reads "root" as the root namespace, so those count as root too.
+ns="${VAULT_NAMESPACE:-}"
+ns="${ns//\//}"
+ns="${ns//[[:space:]]/}"
+[[ -n "${ns}" && "${ns}" != root ]] || { echo "VAULT_NAMESPACE must name the NVKE namespace, not the root" >&2; exit 2; }
 
 vault read sys/mounts/nvke-pki >/dev/null 2>&1 || vault secrets enable -path=nvke-pki pki
 # The mount's max_lease_ttl caps the root and every cluster CA signed under it, so it is set on every run.
