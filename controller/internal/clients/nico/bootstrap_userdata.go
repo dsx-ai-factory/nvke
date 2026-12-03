@@ -27,6 +27,7 @@ func (*Client) renderBootstrapUserData(
 	ctx context.Context,
 	deps shared.MachineCreateDeps,
 	userDataTemplate string,
+	spireJoinToken string,
 	node db.Node,
 	nodeSet db.NodeSet,
 	nodePool db.NodePool,
@@ -41,7 +42,7 @@ func (*Client) renderBootstrapUserData(
 	if err != nil {
 		return "", err
 	}
-	userData, err := renderUserData(ctx, deps, userDataTemplate, node, provisioningConfig.DiskSelectionStrategy, provisioningConfig.KubernetesVersion, teleportCfg, cluster)
+	userData, err := renderUserData(ctx, deps, userDataTemplate, spireJoinToken, node, provisioningConfig.DiskSelectionStrategy, provisioningConfig.KubernetesVersion, teleportCfg, cluster)
 	if err != nil {
 		return "", fmt.Errorf("failed to render user data for release %s: %w", provisioningConfig.Release, err)
 	}
@@ -80,6 +81,7 @@ func renderUserData(
 	ctx context.Context,
 	deps shared.MachineCreateDeps,
 	userDataTemplateText string,
+	spireJoinToken string,
 	node db.Node,
 	diskSelectionStrategy db.DiskSelectionStrategy,
 	kubernetesVersion string,
@@ -122,7 +124,9 @@ func renderUserData(
 		KubernetesVersion     string
 		NodeAgentPort         string
 		OvnEnabled            bool
+		AttestationMethod     string
 		SpiffeEnabled         bool
+		SpireJoinToken        string
 		SpireServerAddress    string
 		SpireServerPort       string
 		TrustBundle           string
@@ -161,7 +165,9 @@ func renderUserData(
 		KubernetesVersion:     kubernetesVersion,
 		NodeAgentPort:         deps.Config.NodeAgent.Port,
 		OvnEnabled:            cni.ovnEnabled,
+		AttestationMethod:     string(node.SpireAttestationMethod),
 		SpiffeEnabled:         node.SpiffeEnabled,
+		SpireJoinToken:        spireJoinToken,
 		SpireServerAddress:    deps.Config.SpireServerAddress,
 		SpireServerPort:       deps.Config.SpireServerPort,
 		TrustBundle:           trustBundle,
