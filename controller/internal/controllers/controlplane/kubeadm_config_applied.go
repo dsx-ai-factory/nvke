@@ -14,10 +14,10 @@ import (
 
 // reconcileKubeadmConfigApplied makes kube-system/kubeadm-config, which joining
 // control-plane nodes read, carry the current snapshot, and records it in
-// ControlPlaneConfigApplied. Once anything is recorded, every new snapshot runs
-// UpdateKubeadmConfigMap, even one that reverts the arguments, because a snapshot
-// in between may have been written but not recorded. With nothing recorded, it
-// runs only if a node's pinned snapshot differs.
+// ControlPlaneConfigApplied. On a provisioned cluster, every snapshot runs
+// UpdateKubeadmConfigMap before it is recorded, even one that matches the nodes
+// or reverts the arguments, because a snapshot in between may have been written
+// but not recorded.
 //
 // It reports whether kubeadm-config is current. Until it is, joins and the
 // rollout wait: a node joining from the old kubeadm-config would run the old
@@ -29,16 +29,19 @@ func (r *reconciler) reconcileKubeadmConfigApplied(ctx context.Context, cluster 
 		return true, nil
 	}
 
-	rewrite := recorded != uuid.Nil
-	for _, pinned := range cp.nodePinnedControlPlaneConfigs {
-		rewrite = rewrite || !pinned.KubeadmConfigEqual(current.ControlPlaneConfigSpec)
-	}
-	if rewrite {
-		// kubeadm-config is written by kubeadm init; before that there is nothing
-		// to rewrite, and init renders from the node's pinned snapshot.
-		if cluster.Conditions.Provisioned.Status != db.ConditionStatusTrue {
+	if cluster.Conditions.Provisioned.Status != db.ConditionStatusTrue {
+		// kubeadm init writes kubeadm-config from the node's pinned snapshot, so
+		// before it there is nothing to rewrite: record a snapshot the nodes
+		// agree with, and otherwise wait.
+		if recorded != uuid.Nil {
 			return false, nil
 		}
+		for _, pinned := range cp.nodePinnedControlPlaneConfigs {
+			if !pinned.KubeadmConfigEqual(current.ControlPlaneConfigSpec) {
+				return false, nil
+			}
+		}
+	} else {
 		done, err := r.updateKubeadmConfigMap(ctx, cluster)
 		if err != nil {
 			return false, err
