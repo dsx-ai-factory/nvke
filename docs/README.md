@@ -54,6 +54,7 @@ the site-bootstrap and tenant-cluster pages below, which it will replace.
 | [adrs/20261123-adopt-own-cluster.md](adrs/20261123-adopt-own-cluster.md) | Proposed adoption, by an NVKE controller, of the cluster it runs on, so NVKE can manage its worker node pools |
 | [adrs/20261130-cluster-service-tenant-namespaces-and-component-permissions.md](adrs/20261130-cluster-service-tenant-namespaces-and-component-permissions.md) | Proposed Cluster Service tenant namespaces and component permissions: the tenant comes from the token, and each tenant has its own namespace |
 | [NVKE install](adrs/20261208-nvke-install.md) | Install Re-design |
+| [adrs/20261212-cis-scan-on-demand.md](adrs/20261212-cis-scan-on-demand.md) | Proposed on-demand CIS benchmark scans of the management cluster, with no scanner in the deploy stack |
 
 ## Working on the code
 
