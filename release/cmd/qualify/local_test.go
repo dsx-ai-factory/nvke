@@ -55,6 +55,21 @@ func TestNodeKeyDirIsSetOnlyWhenANodeIsKept(t *testing.T) {
 	}
 }
 
+// TestLocalTakesTheKapsBenchSettingsFromTheShell covers the kaps-bench folder and pinned
+// recipe package, which the workflow's job env and Stage kaps-bench set outside qualify local.
+func TestLocalTakesTheKapsBenchSettingsFromTheShell(t *testing.T) {
+	const root = "oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:8175e48dd9f0ca814caa7caf5b28ae0f5fe6a272@sha256:d6d21a3fd3d76f476e4f0f829397974ccf42dea4fe869183466d611f76d81ad5"
+	t.Setenv("E2E_KAPS_BENCH_RECIPES_ROOT", root)
+	t.Setenv("E2E_KAPS_BENCH_DIR", "")
+	os.Unsetenv("E2E_KAPS_BENCH_DIR")
+	env := shellEnv()
+	for _, want := range []string{"E2E_KAPS_BENCH_RECIPES_ROOT=" + root, "E2E_KAPS_BENCH_DIR="} {
+		if !slices.Contains(env, want) {
+			t.Errorf("shellEnv() = %q, want %s among them, set even when the shell leaves it unset", env, want)
+		}
+	}
+}
+
 func TestLocalBuildsOnlyWhatTheLaneCanBuild(t *testing.T) {
 	err := runLocal(context.Background(), io.Discard, localOptions{build: []string{"os-image"}})
 	if err == nil || !strings.Contains(err.Error(), "only controller, cli, capi-provisioned") {
@@ -92,17 +107,17 @@ func TestLocalSettlesTheEnvironmentFirst(t *testing.T) {
 
 // A kaps-bench stream needs helm and kubectl, so both are checked before a machine is taken.
 func TestStreamToolsAreOnPath(t *testing.T) {
-	perf := &qualification.Stream{Parameters: qualification.Parameters{KapsBenchRunSpecs: []string{"smoke/smoke.yaml"}}}
+	perf := &qualification.Stream{Parameters: qualification.Parameters{KapsBenchRecipes: []string{"nvke-scale/cluster-density-v2"}}}
 	for _, tc := range []struct {
 		name   string
 		stream *qualification.Stream
 		onPath []string
 		want   string
 	}{
-		{name: "kaps-bench run specs with both tools", stream: perf, onPath: []string{"helm", "kubectl"}},
-		{name: "kaps-bench run specs without helm", stream: perf, onPath: []string{"kubectl"}, want: "helm is not on PATH"},
-		{name: "kaps-bench run specs without kubectl", stream: perf, onPath: []string{"helm"}, want: "kubectl is not on PATH"},
-		{name: "no kaps-bench run specs needs neither", stream: &qualification.Stream{}},
+		{name: "kaps-bench recipes with both tools", stream: perf, onPath: []string{"helm", "kubectl"}},
+		{name: "kaps-bench recipes without helm", stream: perf, onPath: []string{"kubectl"}, want: "helm is not on PATH"},
+		{name: "kaps-bench recipes without kubectl", stream: perf, onPath: []string{"helm"}, want: "kubectl is not on PATH"},
+		{name: "no kaps-bench recipes needs neither", stream: &qualification.Stream{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Log("Doing: a PATH holding only this case's tools")

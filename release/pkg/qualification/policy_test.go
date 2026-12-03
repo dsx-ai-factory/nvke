@@ -155,24 +155,24 @@ func TestLoadPolicyRejects(t *testing.T) {
 			"not a TestGrid group's name",
 		},
 		{
-			"a kaps-bench run spec outside run-specs",
-			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRunSpecs: [../smoke.yaml]}", 1),
-			`kapsBenchRunSpecs entry "../smoke.yaml"`,
+			"a kaps-bench recipe outside the recipes root",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRecipes: [../cluster-density-v2]}", 1),
+			`kapsBenchRecipes entry "../cluster-density-v2" is not a path inside the recipes root without a comma`,
 		},
 		{
-			"a kaps-bench run spec carrying a comma",
-			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRunSpecs: [\"a,b.yaml\"]}", 1),
-			`kapsBenchRunSpecs entry "a,b.yaml"`,
+			"a kaps-bench recipe carrying a comma",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRecipes: [\"a,b.yaml\"]}", 1),
+			`kapsBenchRecipes entry "a,b.yaml"`,
 		},
 		{
-			"an empty kaps-bench run spec list",
-			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRunSpecs: []}", 1),
-			"kapsBenchRunSpecs is empty",
+			"an empty kaps-bench recipe list",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRecipes: []}", 1),
+			"kapsBenchRecipes is empty",
 		},
 		{
-			"an empty kaps-bench run spec",
-			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRunSpecs: [\"\"]}", 1),
-			`kapsBenchRunSpecs entry ""`,
+			"an empty kaps-bench recipe",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRecipes: [\"\"]}", 1),
+			`kapsBenchRecipes entry ""`,
 		},
 		{"no scopes", strings.Replace(validPolicy, "    full: {}\n", "", 1), "spec.scopes is empty"},
 	} {
@@ -228,7 +228,7 @@ spec:
       capabilities: {provider: forge, kube: "1.34"}
     - name: b
       capabilities: {provider: forge, profile: perf, kube: "1.34"}
-      parameters: {environment: forge-perf, tenantWorkers: 3, monitoringWorkers: 1, tenantControlPlaneNodes: 3, suiteTimeoutMinutes: 215, testGridGroup: nvke-scale, kapsBenchRunSpecs: [smoke/smoke.yaml]}
+      parameters: {environment: forge-perf, tenantWorkers: 3, monitoringWorkers: 1, tenantControlPlaneNodes: 3, suiteTimeoutMinutes: 215, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +236,7 @@ spec:
 	if got := p.Spec.Streams[0].Parameters; !reflect.DeepEqual(got, Parameters{}) {
 		t.Errorf("a stream naming no parameters has %+v", got)
 	}
-	want := Parameters{Environment: "forge-perf", TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRunSpecs: []string{"smoke/smoke.yaml"}}
+	want := Parameters{Environment: "forge-perf", TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRecipes: []string{"nvke-scale/cluster-density-v2"}}
 	if got := p.Spec.Streams[1].Parameters; !reflect.DeepEqual(got, want) {
 		t.Errorf("parameters = %+v, want %+v", got, want)
 	}
@@ -353,7 +353,7 @@ func TestShippedPolicyKeepsEachDSXScopeToItsStreams(t *testing.T) {
 }
 
 // TestShippedPolicyRunsKapsBenchOnThePerfStreamOnly checks that the perf stream
-// runs kaps-bench's smoke and cluster-density-v2 specs and that no other stream runs kaps-bench.
+// runs kaps-bench's cluster-density-v2 recipe and that no other stream runs kaps-bench.
 func TestShippedPolicyRunsKapsBenchOnThePerfStreamOnly(t *testing.T) {
 	t.Log("Doing: loading the shipped policy")
 	p, err := LoadPolicy("../../policy.yaml")
@@ -361,14 +361,14 @@ func TestShippedPolicyRunsKapsBenchOnThePerfStreamOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	t.Log("Testing: the perf stream runs smoke/smoke.yaml, then baseline/cluster-density-v2.yaml, and no other stream runs a run spec")
+	t.Log("Testing: the perf stream runs nvke-scale/cluster-density-v2 alone, and no other stream runs a recipe")
 	for _, s := range p.Spec.Streams {
 		var want []string
 		if s.Capabilities["profile"] == "perf" {
-			want = []string{"smoke/smoke.yaml", "baseline/cluster-density-v2.yaml"}
+			want = []string{"nvke-scale/cluster-density-v2"}
 		}
-		if got := s.Parameters.KapsBenchRunSpecs; !reflect.DeepEqual(got, want) {
-			t.Errorf("%s runs kaps-bench run specs %q, want %q", s.Name, got, want)
+		if got := s.Parameters.KapsBenchRecipes; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s runs kaps-bench recipes %q, want %q", s.Name, got, want)
 		}
 	}
 }
