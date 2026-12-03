@@ -97,7 +97,7 @@ paths:
     get:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true.
-      operationId: listClusterReleaseChannel
+      operationId: listClusterReleaseChannels
       parameters:
       - description: Number of results (default 100, maximum 500).
         in: query
@@ -194,9 +194,9 @@ paths:
         its dependents.
       operationId: deleteClusterReleaseChannel
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -251,9 +251,9 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getClusterReleaseChannel
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -296,9 +296,9 @@ paths:
         uses its UID.
       operationId: updateClusterReleaseChannel
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -368,7 +368,7 @@ paths:
     get:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true.
-      operationId: listClusterRelease
+      operationId: listClusterReleases
       parameters:
       - description: Number of results (default 100, maximum 500).
         in: query
@@ -465,9 +465,9 @@ paths:
         its dependents.
       operationId: deleteClusterRelease
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -522,9 +522,9 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getClusterRelease
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -567,9 +567,9 @@ paths:
         uses its UID.
       operationId: updateClusterRelease
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -639,7 +639,7 @@ paths:
     get:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true.
-      operationId: listControlPlaneClass
+      operationId: listControlPlaneClasses
       parameters:
       - description: Number of results (default 100, maximum 500).
         in: query
@@ -736,9 +736,9 @@ paths:
         its dependents.
       operationId: deleteControlPlaneClass
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -793,9 +793,9 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getControlPlaneClass
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -838,9 +838,9 @@ paths:
         uses its UID.
       operationId: updateControlPlaneClass
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -910,7 +910,7 @@ paths:
     get:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true.
-      operationId: listMachineImage
+      operationId: listMachineImages
       parameters:
       - description: Number of results (default 100, maximum 500).
         in: query
@@ -1007,9 +1007,9 @@ paths:
         its dependents.
       operationId: deleteMachineImage
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -1064,9 +1064,9 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getMachineImage
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -1109,9 +1109,9 @@ paths:
         uses its UID.
       operationId: updateMachineImage
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -1181,7 +1181,7 @@ paths:
     get:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true.
-      operationId: listNodeProfile
+      operationId: listNodeProfiles
       parameters:
       - description: Number of results (default 100, maximum 500).
         in: query
@@ -1278,9 +1278,9 @@ paths:
         its dependents.
       operationId: deleteNodeProfile
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -1335,9 +1335,9 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getNodeProfile
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -1380,9 +1380,9 @@ paths:
         uses its UID.
       operationId: updateNodeProfile
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -1461,28 +1461,23 @@ components:
       content:
         application/json:
           schema:
-            additionalProperties: false
-            properties:
-              message:
-                type: string
-            required:
-            - message
-            type: object
+            $ref: '#/components/schemas/GenericError'
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
       description: Authentication is missing or invalid.
+      headers:
+        WWW-Authenticate:
+          description: Bearer challenge returned when request authentication fails.
+          example: Bearer
+          required: true
+          schema:
+            type: string
     "403":
       content:
         application/json:
           schema:
-            additionalProperties: false
-            properties:
-              message:
-                type: string
-            required:
-            - message
-            type: object
+            $ref: '#/components/schemas/GenericError'
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
@@ -1547,13 +1542,7 @@ components:
       content:
         application/json:
           schema:
-            additionalProperties: false
-            properties:
-              message:
-                type: string
-            required:
-            - message
-            type: object
+            $ref: '#/components/schemas/GenericError'
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
@@ -1563,8 +1552,9 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
-      description: The service could not complete the request. Retry it, or use the
-        resource name if lookup by UID keeps failing.
+      description: The datastore could not complete the request, a UID lookup could
+        not finish within its scan limit, or a catalog source collection exceeds its
+        read limit.
     Problem:
       content:
         application/problem+json:
@@ -1646,24 +1636,26 @@ components:
       description: The body of a request to create a ClusterReleaseChannel resource.
       properties:
         metadata:
-          additionalProperties: false
-          description: The name of the resource to create.
-          properties:
-            name:
-              $ref: '#/components/schemas/ResourceName'
-            uid:
-              description: Omit or leave empty. A nonempty UID on create is rejected.
-              maxLength: 0
-              nullable: true
-              type: string
-          required:
-          - name
-          type: object
+          $ref: '#/components/schemas/ClusterReleaseChannelCreateMetadata'
         spec:
           $ref: '#/components/schemas/ClusterReleaseChannelSpec'
       required:
       - metadata
       - spec
+      type: object
+    ClusterReleaseChannelCreateMetadata:
+      additionalProperties: false
+      description: The name of the resource to create.
+      properties:
+        name:
+          $ref: '#/components/schemas/ResourceName'
+        uid:
+          description: Omit or leave empty. A nonempty UID on create is rejected.
+          maxLength: 0
+          nullable: true
+          type: string
+      required:
+      - name
       type: object
     ClusterReleaseChannelList:
       additionalProperties: false
@@ -1676,6 +1668,7 @@ components:
           description: The resources in this page.
           items:
             $ref: '#/components/schemas/ClusterReleaseChannel'
+          maxItems: 500
           type: array
         page_key:
           description: An opaque continuation for the next page. Empty on the last
@@ -1764,48 +1757,52 @@ components:
       description: The body of a request to update a ClusterReleaseChannel resource.
       properties:
         metadata:
-          additionalProperties: false
-          description: The name of the resource to update.
-          properties:
-            name:
-              $ref: '#/components/schemas/ResourceName'
-            uid:
-              description: Optional identity check. A nonempty UID must match the
-                current resource.
-              nullable: true
-              type: string
-          required:
-          - name
-          type: object
+          $ref: '#/components/schemas/ClusterReleaseChannelUpdateMetadata'
         spec:
           $ref: '#/components/schemas/ClusterReleaseChannelSpec'
       required:
       - metadata
       - spec
       type: object
+    ClusterReleaseChannelUpdateMetadata:
+      additionalProperties: false
+      description: The name of the resource to update.
+      properties:
+        name:
+          $ref: '#/components/schemas/ResourceName'
+        uid:
+          description: Optional identity check. A nonempty UID must match the current
+            resource.
+          nullable: true
+          type: string
+      required:
+      - name
+      type: object
     ClusterReleaseCreate:
       additionalProperties: false
       description: The body of a request to create a ClusterRelease resource.
       properties:
         metadata:
-          additionalProperties: false
-          description: The name of the resource to create.
-          properties:
-            name:
-              $ref: '#/components/schemas/ResourceName'
-            uid:
-              description: Omit or leave empty. A nonempty UID on create is rejected.
-              maxLength: 0
-              nullable: true
-              type: string
-          required:
-          - name
-          type: object
+          $ref: '#/components/schemas/ClusterReleaseCreateMetadata'
         spec:
           $ref: '#/components/schemas/ClusterReleaseSpec'
       required:
       - metadata
       - spec
+      type: object
+    ClusterReleaseCreateMetadata:
+      additionalProperties: false
+      description: The name of the resource to create.
+      properties:
+        name:
+          $ref: '#/components/schemas/ResourceName'
+        uid:
+          description: Omit or leave empty. A nonempty UID on create is rejected.
+          maxLength: 0
+          nullable: true
+          type: string
+      required:
+      - name
       type: object
     ClusterReleaseList:
       additionalProperties: false
@@ -1818,6 +1815,7 @@ components:
           description: The resources in this page.
           items:
             $ref: '#/components/schemas/ClusterRelease'
+          maxItems: 500
           type: array
         page_key:
           description: An opaque continuation for the next page. Empty on the last
@@ -1961,24 +1959,26 @@ components:
       description: The body of a request to update a ClusterRelease resource.
       properties:
         metadata:
-          additionalProperties: false
-          description: The name of the resource to update.
-          properties:
-            name:
-              $ref: '#/components/schemas/ResourceName'
-            uid:
-              description: Optional identity check. A nonempty UID must match the
-                current resource.
-              nullable: true
-              type: string
-          required:
-          - name
-          type: object
+          $ref: '#/components/schemas/ClusterReleaseUpdateMetadata'
         spec:
           $ref: '#/components/schemas/ClusterReleaseSpec'
       required:
       - metadata
       - spec
+      type: object
+    ClusterReleaseUpdateMetadata:
+      additionalProperties: false
+      description: The name of the resource to update.
+      properties:
+        name:
+          $ref: '#/components/schemas/ResourceName'
+        uid:
+          description: Optional identity check. A nonempty UID must match the current
+            resource.
+          nullable: true
+          type: string
+      required:
+      - name
       type: object
     ControlPlaneClass:
       additionalProperties: false
@@ -2019,24 +2019,26 @@ components:
       description: The body of a request to create a ControlPlaneClass resource.
       properties:
         metadata:
-          additionalProperties: false
-          description: The name of the resource to create.
-          properties:
-            name:
-              $ref: '#/components/schemas/ResourceName'
-            uid:
-              description: Omit or leave empty. A nonempty UID on create is rejected.
-              maxLength: 0
-              nullable: true
-              type: string
-          required:
-          - name
-          type: object
+          $ref: '#/components/schemas/ControlPlaneClassCreateMetadata'
         spec:
           $ref: '#/components/schemas/ControlPlaneClassSpec'
       required:
       - metadata
       - spec
+      type: object
+    ControlPlaneClassCreateMetadata:
+      additionalProperties: false
+      description: The name of the resource to create.
+      properties:
+        name:
+          $ref: '#/components/schemas/ResourceName'
+        uid:
+          description: Omit or leave empty. A nonempty UID on create is rejected.
+          maxLength: 0
+          nullable: true
+          type: string
+      required:
+      - name
       type: object
     ControlPlaneClassList:
       additionalProperties: false
@@ -2049,6 +2051,7 @@ components:
           description: The resources in this page.
           items:
             $ref: '#/components/schemas/ControlPlaneClass'
+          maxItems: 500
           type: array
         page_key:
           description: An opaque continuation for the next page. Empty on the last
@@ -2168,24 +2171,36 @@ components:
       description: The body of a request to update a ControlPlaneClass resource.
       properties:
         metadata:
-          additionalProperties: false
-          description: The name of the resource to update.
-          properties:
-            name:
-              $ref: '#/components/schemas/ResourceName'
-            uid:
-              description: Optional identity check. A nonempty UID must match the
-                current resource.
-              nullable: true
-              type: string
-          required:
-          - name
-          type: object
+          $ref: '#/components/schemas/ControlPlaneClassUpdateMetadata'
         spec:
           $ref: '#/components/schemas/ControlPlaneClassSpec'
       required:
       - metadata
       - spec
+      type: object
+    ControlPlaneClassUpdateMetadata:
+      additionalProperties: false
+      description: The name of the resource to update.
+      properties:
+        name:
+          $ref: '#/components/schemas/ResourceName'
+        uid:
+          description: Optional identity check. A nonempty UID must match the current
+            resource.
+          nullable: true
+          type: string
+      required:
+      - name
+      type: object
+    GenericError:
+      additionalProperties: false
+      description: An authentication or authorization error.
+      properties:
+        message:
+          description: A human-readable explanation of the error.
+          type: string
+      required:
+      - message
       type: object
     MachineImage:
       additionalProperties: false
@@ -2226,24 +2241,26 @@ components:
       description: The body of a request to create a MachineImage resource.
       properties:
         metadata:
-          additionalProperties: false
-          description: The name of the resource to create.
-          properties:
-            name:
-              $ref: '#/components/schemas/ResourceName'
-            uid:
-              description: Omit or leave empty. A nonempty UID on create is rejected.
-              maxLength: 0
-              nullable: true
-              type: string
-          required:
-          - name
-          type: object
+          $ref: '#/components/schemas/MachineImageCreateMetadata'
         spec:
           $ref: '#/components/schemas/MachineImageSpec'
       required:
       - metadata
       - spec
+      type: object
+    MachineImageCreateMetadata:
+      additionalProperties: false
+      description: The name of the resource to create.
+      properties:
+        name:
+          $ref: '#/components/schemas/ResourceName'
+        uid:
+          description: Omit or leave empty. A nonempty UID on create is rejected.
+          maxLength: 0
+          nullable: true
+          type: string
+      required:
+      - name
       type: object
     MachineImageList:
       additionalProperties: false
@@ -2256,6 +2273,7 @@ components:
           description: The resources in this page.
           items:
             $ref: '#/components/schemas/MachineImage'
+          maxItems: 500
           type: array
         page_key:
           description: An opaque continuation for the next page. Empty on the last
@@ -2343,24 +2361,26 @@ components:
       description: The body of a request to update a MachineImage resource.
       properties:
         metadata:
-          additionalProperties: false
-          description: The name of the resource to update.
-          properties:
-            name:
-              $ref: '#/components/schemas/ResourceName'
-            uid:
-              description: Optional identity check. A nonempty UID must match the
-                current resource.
-              nullable: true
-              type: string
-          required:
-          - name
-          type: object
+          $ref: '#/components/schemas/MachineImageUpdateMetadata'
         spec:
           $ref: '#/components/schemas/MachineImageSpec'
       required:
       - metadata
       - spec
+      type: object
+    MachineImageUpdateMetadata:
+      additionalProperties: false
+      description: The name of the resource to update.
+      properties:
+        name:
+          $ref: '#/components/schemas/ResourceName'
+        uid:
+          description: Optional identity check. A nonempty UID must match the current
+            resource.
+          nullable: true
+          type: string
+      required:
+      - name
       type: object
     NodeProfile:
       additionalProperties: false
@@ -2401,24 +2421,26 @@ components:
       description: The body of a request to create a NodeProfile resource.
       properties:
         metadata:
-          additionalProperties: false
-          description: The name of the resource to create.
-          properties:
-            name:
-              $ref: '#/components/schemas/ResourceName'
-            uid:
-              description: Omit or leave empty. A nonempty UID on create is rejected.
-              maxLength: 0
-              nullable: true
-              type: string
-          required:
-          - name
-          type: object
+          $ref: '#/components/schemas/NodeProfileCreateMetadata'
         spec:
           $ref: '#/components/schemas/NodeProfileSpec'
       required:
       - metadata
       - spec
+      type: object
+    NodeProfileCreateMetadata:
+      additionalProperties: false
+      description: The name of the resource to create.
+      properties:
+        name:
+          $ref: '#/components/schemas/ResourceName'
+        uid:
+          description: Omit or leave empty. A nonempty UID on create is rejected.
+          maxLength: 0
+          nullable: true
+          type: string
+      required:
+      - name
       type: object
     NodeProfileList:
       additionalProperties: false
@@ -2431,6 +2453,7 @@ components:
           description: The resources in this page.
           items:
             $ref: '#/components/schemas/NodeProfile'
+          maxItems: 500
           type: array
         page_key:
           description: An opaque continuation for the next page. Empty on the last
@@ -2579,24 +2602,26 @@ components:
       description: The body of a request to update a NodeProfile resource.
       properties:
         metadata:
-          additionalProperties: false
-          description: The name of the resource to update.
-          properties:
-            name:
-              $ref: '#/components/schemas/ResourceName'
-            uid:
-              description: Optional identity check. A nonempty UID must match the
-                current resource.
-              nullable: true
-              type: string
-          required:
-          - name
-          type: object
+          $ref: '#/components/schemas/NodeProfileUpdateMetadata'
         spec:
           $ref: '#/components/schemas/NodeProfileSpec'
       required:
       - metadata
       - spec
+      type: object
+    NodeProfileUpdateMetadata:
+      additionalProperties: false
+      description: The name of the resource to update.
+      properties:
+        name:
+          $ref: '#/components/schemas/ResourceName'
+        uid:
+          description: Optional identity check. A nonempty UID must match the current
+            resource.
+          nullable: true
+          type: string
+      required:
+      - name
       type: object
     Problem:
       additionalProperties: false

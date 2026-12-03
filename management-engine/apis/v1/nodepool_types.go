@@ -36,11 +36,11 @@ type NodePool struct {
 
 // Rollout configures the selection budget for downstream worker replacement.
 type Rollout struct {
-	// Strategy selects the replacement-selection policy.
+	// Strategy selects the recycle-selection policy.
 	Strategy RolloutStrategy `json:"strategy"`
 }
 
-// RolloutStrategy selects the replacement-selection policy.
+// RolloutStrategy selects the recycle-selection policy.
 type RolloutStrategy struct {
 	// Type of rollout strategy. Only RollingUpdate is supported.
 	// +kubebuilder:validation:Enum=RollingUpdate
@@ -48,7 +48,7 @@ type RolloutStrategy struct {
 	Disruption Disruption `json:"disruption"`
 }
 
-// Disruption governs new replacement selections, not a guarantee of workload availability.
+// Disruption governs new recycle selections, not a guarantee of workload availability.
 type Disruption struct {
 	// Budgets apply the smallest continuous limit. Percentages use desired replicas and round up.
 	// +listType=atomic
@@ -57,10 +57,10 @@ type Disruption struct {
 	Budgets []DisruptionBudget `json:"budgets"`
 }
 
-// Disruption budget continuously limits new replacement selections.
+// Disruption budget continuously limits new recycle selections.
 type DisruptionBudget struct {
 	// Nodes is a nonnegative count or a percentage from 0% to 100% of desired replicas, rounded up.
-	// Zero stops only new replacement selections after the policy is applied. Existing work may proceed.
+	// Zero stops only new recycle selections after the policy is applied. Existing work may proceed.
 	// +kubebuilder:validation:MaxLength=10
 	// +kubebuilder:validation:Pattern=`^((0|[1-9][0-9]*)|([0-9]|[1-9][0-9]|100)%)$`
 	// +kubebuilder:validation:XValidation:rule="self.endsWith('%') || int(self) <= 2147483647",message="node count must not exceed 2147483647"

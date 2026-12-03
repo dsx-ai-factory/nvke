@@ -96,9 +96,10 @@ paths:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true. Hidden entries are excluded. Eligible views
         are filtered and sorted by name before pagination. Changes to these results
-        invalidate the page key. If the catalog is too large to return, the request
-        fails with 503.
-      operationId: listClusterReleaseChannel
+        invalidate the page key. Any source or dependency collection scanned to build
+        this view is limited to 10000 items before filtering. Exceeding the limit
+        returns 503.
+      operationId: listClusterReleaseChannels
       parameters:
       - description: Number of results (default 100, maximum 500).
         in: query
@@ -154,13 +155,14 @@ paths:
     get:
       description: Returns the resource identified by name or UID. Hidden catalog
         entries remain accessible by name or UID. An entry without an eligible public
-        view returns 404 even if its backing resource exists. If the catalog is too
-        large to return, the request fails with 503.
+        view returns 404 even if its backing resource exists. Any source or dependency
+        collection scanned to build this view is limited to 10000 items before filtering.
+        Exceeding the limit returns 503.
       operationId: getClusterReleaseChannel
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -204,7 +206,7 @@ paths:
     get:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true.
-      operationId: listCluster
+      operationId: listClusters
       parameters:
       - description: Number of results (default 100, maximum 500).
         in: query
@@ -301,9 +303,9 @@ paths:
         its dependents.
       operationId: deleteCluster
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -358,9 +360,9 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getCluster
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -403,9 +405,9 @@ paths:
         uses its UID.
       operationId: updateCluster
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -476,9 +478,10 @@ paths:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true. Hidden entries are excluded. Eligible views
         are filtered and sorted by name before pagination. Changes to these results
-        invalidate the page key. If the catalog is too large to return, the request
-        fails with 503.
-      operationId: listControlPlaneClass
+        invalidate the page key. Any source or dependency collection scanned to build
+        this view is limited to 10000 items before filtering. Exceeding the limit
+        returns 503.
+      operationId: listControlPlaneClasses
       parameters:
       - description: Number of results (default 100, maximum 500).
         in: query
@@ -524,13 +527,14 @@ paths:
     get:
       description: Returns the resource identified by name or UID. Hidden catalog
         entries remain accessible by name or UID. An entry without an eligible public
-        view returns 404 even if its backing resource exists. If the catalog is too
-        large to return, the request fails with 503.
+        view returns 404 even if its backing resource exists. Any source or dependency
+        collection scanned to build this view is limited to 10000 items before filtering.
+        Exceeding the limit returns 503.
       operationId: getControlPlaneClass
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -565,9 +569,10 @@ paths:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true. Hidden entries are excluded. Eligible views
         are filtered and sorted by name before pagination. Changes to these results
-        invalidate the page key. If the catalog is too large to return, the request
-        fails with 503.
-      operationId: listNodeProfile
+        invalidate the page key. Any source or dependency collection scanned to build
+        this view is limited to 10000 items before filtering. Exceeding the limit
+        returns 503.
+      operationId: listNodeProfiles
       parameters:
       - description: Number of results (default 100, maximum 500).
         in: query
@@ -621,13 +626,14 @@ paths:
     get:
       description: Returns the resource identified by name or UID. Hidden catalog
         entries remain accessible by name or UID. An entry without an eligible public
-        view returns 404 even if its backing resource exists. If the catalog is too
-        large to return, the request fails with 503.
+        view returns 404 even if its backing resource exists. Any source or dependency
+        collection scanned to build this view is limited to 10000 items before filtering.
+        Exceeding the limit returns 503.
       operationId: getNodeProfile
       parameters:
-      - description: The resource name or canonical lowercase UUID. Lookup by UID
-          can return 503 in a very large collection, in which case retry or use the
-          name.
+      - description: The resource name or canonical lowercase UUID. UID lookup scans
+          at most 10000 resources within the same scope. An incomplete lookup returns
+          503.
         in: path
         name: identifier
         required: true
@@ -670,28 +676,23 @@ components:
       content:
         application/json:
           schema:
-            additionalProperties: false
-            properties:
-              message:
-                type: string
-            required:
-            - message
-            type: object
+            $ref: '#/components/schemas/GenericError'
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
       description: Authentication is missing or invalid.
+      headers:
+        WWW-Authenticate:
+          description: Bearer challenge returned when request authentication fails.
+          example: Bearer
+          required: true
+          schema:
+            type: string
     "403":
       content:
         application/json:
           schema:
-            additionalProperties: false
-            properties:
-              message:
-                type: string
-            required:
-            - message
-            type: object
+            $ref: '#/components/schemas/GenericError'
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
@@ -756,13 +757,7 @@ components:
       content:
         application/json:
           schema:
-            additionalProperties: false
-            properties:
-              message:
-                type: string
-            required:
-            - message
-            type: object
+            $ref: '#/components/schemas/GenericError'
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
@@ -772,8 +767,9 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
-      description: The service could not complete the request. Retry it, or use the
-        resource name if lookup by UID keeps failing.
+      description: The datastore could not complete the request, a UID lookup could
+        not finish within its scan limit, or a catalog source collection exceeds its
+        read limit.
     Problem:
       content:
         application/problem+json:
@@ -823,24 +819,26 @@ components:
       description: The body of a request to create a Cluster resource.
       properties:
         metadata:
-          additionalProperties: false
-          description: The name of the resource to create.
-          properties:
-            name:
-              $ref: '#/components/schemas/ResourceName'
-            uid:
-              description: Omit or leave empty. A nonempty UID on create is rejected.
-              maxLength: 0
-              nullable: true
-              type: string
-          required:
-          - name
-          type: object
+          $ref: '#/components/schemas/ClusterCreateMetadata'
         spec:
           $ref: '#/components/schemas/ClusterSpec'
       required:
       - metadata
       - spec
+      type: object
+    ClusterCreateMetadata:
+      additionalProperties: false
+      description: The name of the resource to create.
+      properties:
+        name:
+          $ref: '#/components/schemas/ResourceName'
+        uid:
+          description: Omit or leave empty. A nonempty UID on create is rejected.
+          maxLength: 0
+          nullable: true
+          type: string
+      required:
+      - name
       type: object
     ClusterList:
       additionalProperties: false
@@ -853,6 +851,7 @@ components:
           description: The resources in this page.
           items:
             $ref: '#/components/schemas/Cluster'
+          maxItems: 500
           type: array
         page_key:
           description: An opaque continuation for the next page. Empty on the last
@@ -898,6 +897,7 @@ components:
           description: The resources in this page.
           items:
             $ref: '#/components/schemas/ClusterReleaseChannel'
+          maxItems: 500
           type: array
         page_key:
           description: An opaque continuation for the next page. Empty on the last
@@ -1237,12 +1237,12 @@ components:
                 properties:
                   strategy:
                     additionalProperties: false
-                    description: Strategy selects the replacement-selection policy.
+                    description: Strategy selects the recycle-selection policy.
                     properties:
                       disruption:
                         additionalProperties: false
-                        description: Disruption governs new replacement selections,
-                          not a guarantee of workload availability.
+                        description: Disruption governs new recycle selections, not
+                          a guarantee of workload availability.
                         properties:
                           budgets:
                             description: Budgets apply the smallest continuous limit.
@@ -1250,12 +1250,12 @@ components:
                             items:
                               additionalProperties: false
                               description: Disruption budget continuously limits new
-                                replacement selections.
+                                recycle selections.
                               properties:
                                 nodes:
                                   description: |-
                                     Nodes is a nonnegative count or a percentage from 0% to 100% of desired replicas, rounded up.
-                                    Zero stops only new replacement selections after the policy is applied. Existing work may proceed.
+                                    Zero stops only new recycle selections after the policy is applied. Existing work may proceed.
 
                                     - node count must not exceed 2147483647
                                   maxLength: 10
@@ -1610,24 +1610,26 @@ components:
       description: The body of a request to update a Cluster resource.
       properties:
         metadata:
-          additionalProperties: false
-          description: The name of the resource to update.
-          properties:
-            name:
-              $ref: '#/components/schemas/ResourceName'
-            uid:
-              description: Optional identity check. A nonempty UID must match the
-                current resource.
-              nullable: true
-              type: string
-          required:
-          - name
-          type: object
+          $ref: '#/components/schemas/ClusterUpdateMetadata'
         spec:
           $ref: '#/components/schemas/ClusterSpec'
       required:
       - metadata
       - spec
+      type: object
+    ClusterUpdateMetadata:
+      additionalProperties: false
+      description: The name of the resource to update.
+      properties:
+        name:
+          $ref: '#/components/schemas/ResourceName'
+        uid:
+          description: Optional identity check. A nonempty UID must match the current
+            resource.
+          nullable: true
+          type: string
+      required:
+      - name
       type: object
     ControlPlaneClass:
       additionalProperties: false
@@ -1664,6 +1666,7 @@ components:
           description: The resources in this page.
           items:
             $ref: '#/components/schemas/ControlPlaneClass'
+          maxItems: 500
           type: array
         page_key:
           description: An opaque continuation for the next page. Empty on the last
@@ -1712,6 +1715,16 @@ components:
       - control_plane
       - lifecycle
       type: object
+    GenericError:
+      additionalProperties: false
+      description: An authentication or authorization error.
+      properties:
+        message:
+          description: A human-readable explanation of the error.
+          type: string
+      required:
+      - message
+      type: object
     NodeProfile:
       additionalProperties: false
       description: The public representation of a NodeProfile resource.
@@ -1747,6 +1760,7 @@ components:
           description: The resources in this page.
           items:
             $ref: '#/components/schemas/NodeProfile'
+          maxItems: 500
           type: array
         page_key:
           description: An opaque continuation for the next page. Empty on the last

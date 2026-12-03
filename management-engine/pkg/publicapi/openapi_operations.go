@@ -69,7 +69,8 @@ var errorDescriptions = map[int]string{
 	422: "The desired state fails validation. May include diagnostics identifying invalid public fields.",
 	428: "The If-Match header is missing.",
 	500: "The request could not be completed.",
-	503: "The service could not complete the request. Retry it, or use the resource name if lookup by UID keeps failing.",
+	503: "The datastore could not complete the request, a UID lookup could not finish within its scan limit, " +
+		"or a catalog source collection exceeds its read limit.",
 }
 
 func document(
@@ -143,11 +144,22 @@ func document(
 		}
 	}
 	healthOperations(spec)
+	authError := openapi3.NewObjectSchema().WithProperty("message", openapi3.NewStringSchema()).
+		WithRequired([]string{"message"}).WithoutAdditionalProperties()
+	authError.Description = "An authentication or authorization error."
+	authError.Properties["message"].Value.Description = "A human-readable explanation of the error."
 	for _, status := range []string{"401", "403", "500"} {
 		if response := spec.Components.Responses[status]; response != nil {
-			authError := openapi3.NewObjectSchema().WithProperty("message", openapi3.NewStringSchema()).
-				WithRequired([]string{"message"}).WithoutAdditionalProperties()
-			response.Value.Content[jsonMediaType] = &openapi3.MediaType{Schema: &openapi3.SchemaRef{Value: authError}}
+			spec.Components.Schemas["GenericError"] = &openapi3.SchemaRef{Value: authError}
+			response.Value.Content[jsonMediaType] = &openapi3.MediaType{Schema: schemaRef("GenericError")}
+			if status == "401" {
+				header := &openapi3.Header{}
+				header.Description = "Bearer challenge returned when request authentication fails."
+				header.Schema = &openapi3.SchemaRef{Value: openapi3.NewStringSchema()}
+				header.Example = "Bearer"
+				header.Required = true
+				response.Value.Headers = openapi3.Headers{"WWW-Authenticate": {Value: header}}
+			}
 		}
 	}
 	return spec, nameSchemas(spec, naming, published)
@@ -248,6 +260,7 @@ func resourceSchemas(spec *openapi3.T, builder *schemaBuilder, description resou
 		return err
 	}
 	listSchema.Value.Properties["items"].Value.Items = schemaRef(name)
+	listSchema.Value.Properties["items"].Value.WithMaxItems(resource.MaxPageSize)
 	listSchema.Value.Description = "One page of " + name + " resources."
 	spec.Components.Schemas[name+"List"] = listSchema
 	if !description.ReadOnly {
@@ -265,7 +278,9 @@ func resourceSchemas(spec *openapi3.T, builder *schemaBuilder, description resou
 				}
 				requestMetadata.WithProperty("uid", uid)
 			}
-			requestSchema := openapi3.NewObjectSchema().WithProperty("metadata", requestMetadata).
+			metadataName := name + action + "Metadata"
+			spec.Components.Schemas[metadataName] = &openapi3.SchemaRef{Value: requestMetadata}
+			requestSchema := openapi3.NewObjectSchema().WithPropertyRef("metadata", schemaRef(metadataName)).
 				WithPropertyRef("spec", schemaRef(name+"Spec")).
 				WithRequired([]string{"metadata", "spec"}).WithoutAdditionalProperties()
 			requestSchema.Description = "The body of a request to " + strings.ToLower(action) + " a " + name + " resource."
@@ -294,8 +309,9 @@ func operation(
 	if strings.HasSuffix(route.Path, "/{identifier}") {
 		parameter := openapi3.NewPathParameter("identifier")
 		parameter.Schema = schemaRef("ResourceIdentifier")
-		parameter.Description = "The resource name or canonical lowercase UUID. " +
-			"Lookup by UID can return 503 in a very large collection, in which case retry or use the name."
+		parameter.Description = fmt.Sprintf("The resource name or canonical lowercase UUID. "+
+			"UID lookup scans at most %d resources within the same scope. An incomplete lookup returns 503.",
+			resource.MaxUIDLookupItems)
 		operationSpec.Parameters = append(operationSpec.Parameters, &openapi3.ParameterRef{Value: parameter})
 	}
 	selectableFields := make([]string, len(description.Fields))
@@ -336,6 +352,7 @@ func operation(
 		operationSpec.RequestBody = requestBody(name + "Update")
 		result = "The resource after applying the desired state."
 	case resource.OpList:
+		operationSpec.OperationID = verb + plural(name)
 		body = schemaRef(name + "List")
 		operationSpec.Summary += " resources"
 		operationSpec.Description = fmt.Sprintf("Returns one page of resources. "+
@@ -353,7 +370,8 @@ func operation(
 		result = "Deletion was requested."
 	}
 	if description.ReadOnly {
-		operationSpec.Description += " If the catalog is too large to return, the request fails with 503."
+		operationSpec.Description += fmt.Sprintf(" Any source or dependency collection scanned to build this view "+
+			"is limited to %d items before filtering. Exceeding the limit returns 503.", resource.MaxCatalogSourceItems)
 	}
 	if route.Operation == resource.OpUpdate || route.Operation == resource.OpDelete {
 		// A quoted version with at least one character that is not a zero. Request validators cannot

@@ -321,11 +321,10 @@ spec:
                         Scaling and fault remediation are unaffected.
                       properties:
                         strategy:
-                          description: Strategy selects the replacement-selection
-                            policy.
+                          description: Strategy selects the recycle-selection policy.
                           properties:
                             disruption:
-                              description: Disruption governs new replacement selections,
+                              description: Disruption governs new recycle selections,
                                 not a guarantee of workload availability.
                               properties:
                                 budgets:
@@ -334,12 +333,12 @@ spec:
                                     up.
                                   items:
                                     description: Disruption budget continuously limits
-                                      new replacement selections.
+                                      new recycle selections.
                                     properties:
                                       nodes:
                                         description: |-
                                           Nodes is a nonnegative count or a percentage from 0% to 100% of desired replicas, rounded up.
-                                          Zero stops only new replacement selections after the policy is applied. Existing work may proceed.
+                                          Zero stops only new recycle selections after the policy is applied. Existing work may proceed.
                                         maxLength: 10
                                         pattern: ^((0|[1-9][0-9]*)|([0-9]|[1-9][0-9]|100)%)$
                                         type: string

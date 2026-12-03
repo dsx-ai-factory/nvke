@@ -348,6 +348,9 @@ func writeError(w http.ResponseWriter, err error, naming Naming, shape *jsonShap
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("Cache-Control", "no-store")
+	if public.Status == http.StatusUnauthorized {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+	}
 	w.WriteHeader(public.Status)
 	_, _ = w.Write(append(body, '\n'))
 }

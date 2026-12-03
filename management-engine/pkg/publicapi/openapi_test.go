@@ -147,10 +147,12 @@ func TestPublicProblemResponses(t *testing.T) {
 					status        int
 					failure       error
 					authorization bool
+					challenge     string
 				}{
-					{403, resource.Forbidden(), false}, {500, errors.New("private failure"), false},
-					{400, resource.Invalid(resource.FieldError{Code: "invalid", Message: "Invalid field."}), false},
-					{403, authz.ErrDenied, true}, {500, errors.New("private authorization failure"), true},
+					{401, resource.Unauthorized(), false, "Bearer"},
+					{403, resource.Forbidden(), false, ""}, {500, errors.New("private failure"), false, ""},
+					{400, resource.Invalid(resource.FieldError{Code: "invalid", Message: "Invalid field."}), false, ""},
+					{403, authz.ErrDenied, true, ""}, {500, errors.New("private authorization failure"), true, ""},
 				} {
 					response := httptest.NewRecorder()
 					contentType := "application/problem+json"
@@ -161,6 +163,7 @@ func TestPublicProblemResponses(t *testing.T) {
 						resource.WriteError(response, test.failure, naming)
 					}
 					require.Equal(t, test.status, response.Code)
+					require.Equal(t, test.challenge, response.Header().Get("WWW-Authenticate"))
 					var body map[string]any
 					require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
 					content := doc.Components.Responses[strconv.Itoa(test.status)].Value.Content[contentType]
@@ -337,6 +340,19 @@ func TestIndependentSurfaceNaming(t *testing.T) {
 				require.Equal(t, "Cluster Service "+surface+" API", doc.Info.Title)
 				require.Equal(t, openapi3.SecurityRequirements{{"bearerAuth": {}}}, doc.Security)
 				require.Contains(t, doc.Components.SecuritySchemes, "bearerAuth")
+				for _, status := range []string{"401", "403", "500"} {
+					response := doc.Components.Responses[status].Value
+					require.Equal(t, "#/components/schemas/GenericError", response.Content[jsonMediaType].Schema.Ref)
+					if status == "401" {
+						header := response.Headers["WWW-Authenticate"]
+						require.NotNil(t, header)
+						require.True(t, header.Value.Schema.Value.Type.Is("string"))
+						require.Equal(t, "Bearer", header.Value.Example)
+						require.True(t, header.Value.Required)
+					} else {
+						require.NotContains(t, response.Headers, "WWW-Authenticate")
+					}
+				}
 				require.Contains(t, doc.Info.Description, fmt.Sprintf("limited to %d bytes", resource.DefaultMaxBodyBytes))
 				require.Contains(t, doc.Info.Description, resource.MaxRequestTimeout.String()+" deadline")
 				class := doc.Components.Schemas["ControlPlaneClassSpec"].Value
@@ -348,9 +364,11 @@ func TestIndependentSurfaceNaming(t *testing.T) {
 				catalogMetadata := doc.Components.Schemas["ControlPlaneClass"].Value.Properties["metadata"].Value
 				require.True(t, catalogMetadata.Properties["uid"].Value.ReadOnly)
 				list := doc.Components.Schemas["ControlPlaneClassList"].Value
+				require.EqualValues(t, resource.MaxPageSize, *list.Properties["items"].Value.MaxItems)
 				require.Contains(t, list.Properties, field("pageKey"))
 				require.Contains(t, list.Required, field("hasMore"))
 				op := doc.Paths.Value("/v1/control-plane-classes").Get
+				require.Equal(t, "listControlPlaneClasses", op.OperationID)
 				pageSize := parameter(t, op, field("pageSize")).Schema.Value
 				require.EqualValues(t, resource.DefaultPageSize, pageSize.Default)
 				require.EqualValues(t, resource.MaxPageSize, *pageSize.Max)
@@ -379,7 +397,7 @@ func TestIndependentSurfaceNaming(t *testing.T) {
 							identifier := op.Parameters.GetByInAndName(openapi3.ParameterInPath, "identifier")
 							require.NotNil(t, identifier)
 							require.Equal(t, "#/components/schemas/ResourceIdentifier", identifier.Schema.Ref)
-							require.Contains(t, identifier.Description, "Lookup by UID")
+							require.Contains(t, identifier.Description, fmt.Sprintf("%d resources", resource.MaxUIDLookupItems))
 						}
 					}
 				}
@@ -399,6 +417,11 @@ func TestIndependentSurfaceNaming(t *testing.T) {
 					require.Equal(t, published.Replace(ref.Value.Description), ref.Value.Description, "%s%s", surface, path)
 					return nil
 				}))
+			}
+			require.Equal(t, "listClusters", docs["tenant"].Paths.Value("/v1/clusters").Get.OperationID)
+			for _, action := range []string{"Create", "Update"} {
+				metadata := docs["tenant"].Components.Schemas["Cluster"+action].Value.Properties["metadata"]
+				require.Equal(t, "#/components/schemas/Cluster"+action+"Metadata", metadata.Ref)
 			}
 			cluster := docs["tenant"].Components.Schemas["ClusterSpec"].Value
 			require.Contains(t, cluster.Properties, field("nodePools"))
