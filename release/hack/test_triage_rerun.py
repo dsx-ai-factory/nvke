@@ -28,7 +28,8 @@ REAL_OS_ID = "44854367013"
 # gh api <run>: runs the script's own --jq over the run in $STUB_RUN, or over
 # the next file of $STUB_RUN_DIR when a test needs the run to change between
 # reads, as gh would. gh api <workflow>/runs: the same over the next file of
-# $STUB_OS_RUNS. gh api <run>/jobs: over $STUB_OS_JOBS. gh api -X POST
+# $STUB_OS_RUNS. gh api <the OS image run's id>: the last run of that same next
+# file. gh api <run>/jobs: over $STUB_OS_JOBS. gh api -X POST
 # <run>/rerun-failed-jobs: records the call, and fails when $STUB_POST_FAILS is
 # set. Anything else fails.
 STUB_GH = """#!/usr/bin/env bash
@@ -56,6 +57,9 @@ case "${args}" in
     ;;
   *"/actions/runs/"*"/jobs"*)
     jq -r "${query}" "${STUB_OS_JOBS}"
+    ;;
+  *"/actions/runs/${STUB_OS_ID} "*)
+    jq '.workflow_runs[-1]' "$(pick "${STUB_OS_RUNS}" "${STUB_OS_COUNTER}")" | jq -r "${query}"
     ;;
   *"/actions/runs/"*)
     if [[ -n "${STUB_RUN_DIR:-}" ]]; then
@@ -161,6 +165,7 @@ class TriageRerunTest(unittest.TestCase):
             STUB_NOTIFY_CALLS=str(self.notify_calls),
             STUB_NOTIFY_DATA=str(self.notify_data),
             STUB_OS_RUNS=str(self.os_runs),
+            STUB_OS_ID=str(OS_ID),
             STUB_OS_COUNTER=str(self.root / "os-counter"),
             STUB_OS_JOBS=str(self.os_jobs),
             STUB_RUN_DIR=str(self.run_dir) if self.run_dir.exists() else "",
@@ -281,7 +286,8 @@ class TriageRerunTest(unittest.TestCase):
         return row(job="b", cls="os-image-not-published", action="rerun-image-build") + "\n"
 
     def test_a_failed_os_image_run_is_re_run_then_waited_for_then_the_run_is_re_run(self):
-        self.set_os_runs(os_run(), os_run(status="in_progress", conclusion=None), os_run(conclusion="success"))
+        self.set_os_runs(os_run(), os_run(status="in_progress", conclusion=None, attempt=2),
+                         os_run(conclusion="success", attempt=2))
         r = self.run_script(self.image_row(), DRY_RUN="false")
         self.assertEqual(r.returncode, 0, r.stderr)
         calls = self.rerun_calls()
@@ -341,7 +347,8 @@ class TriageRerunTest(unittest.TestCase):
         self.assertEqual(len(self.rerun_calls()), 1, r.stdout)
 
     def test_an_os_image_run_that_fails_again_stops_the_chain_and_tells_the_thread(self):
-        self.set_os_runs(os_run(), os_run(status="in_progress", conclusion=None), os_run(conclusion="failure", attempt=2))
+        self.set_os_runs(os_run(), os_run(status="in_progress", conclusion=None, attempt=2),
+                         os_run(conclusion="failure", attempt=2))
         r = self.run_script(self.image_row(), DRY_RUN="false")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Not re-run: the OS image run 500 ended failure.", r.stdout)
@@ -421,6 +428,36 @@ class TriageRerunTest(unittest.TestCase):
             json.loads(text)
             found = re.findall(r"[\w.+-]+@[\w-]+\.[A-Za-z]{2,}", text)
             self.assertEqual(found, [], f"{f.name} holds an email address")
+
+    def test_a_read_that_still_shows_the_failed_attempt_is_not_taken_for_the_retry_ending(self):
+        # Right after the request the status can still be the one that failed.
+        self.set_os_runs(os_run(), os_run(), os_run(), os_run(status="in_progress", conclusion=None, attempt=2),
+                         os_run(conclusion="success", attempt=2))
+        r = self.run_script(self.image_row(), DRY_RUN="false")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = self.rerun_calls()
+        self.assertEqual(len(calls), 2, calls)
+        self.assertIn(f"actions/runs/{OS_ID}/rerun-failed-jobs", calls[0])
+        self.assertIn("actions/runs/42/rerun-failed-jobs", calls[1])
+        self.assertEqual(self.events(), ["qualification:triage-image-wait", "qualification:triage-rerun"])
+
+    def test_a_status_that_never_moves_past_the_failed_attempt_runs_out_the_wait(self):
+        self.set_os_runs(os_run())
+        r = self.run_script(self.image_row(), DRY_RUN="false", WAIT_MINUTES="0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("had not finished after 0 minutes", r.stdout)
+        self.assertEqual(len(self.rerun_calls()), 1)
+        self.assertEqual(self.events(), ["qualification:triage-image-wait", "qualification:triage-image-stopped"])
+
+    def test_a_dry_run_checks_what_the_os_image_run_published_as_a_live_run_does(self):
+        self.set_os_runs(os_run(conclusion="success"))
+        self.os_jobs.write_text(json.dumps(publish_jobs("skipped", "skipped")))
+        dry = self.run_script(self.image_row())
+        live = self.run_script(self.image_row(), DRY_RUN="false")
+        self.assertIn("passed but published nothing", dry.stdout)
+        self.assertNotIn("Would re-run", dry.stdout)
+        self.assertEqual(live.stdout.splitlines()[-1], dry.stdout.splitlines()[-1])
+        self.assertEqual(self.rerun_calls(), [])
 
     def test_a_run_someone_re_ran_during_the_wait_is_not_re_run_again(self):
         self.set_os_runs(os_run(status="in_progress", conclusion=None), os_run(conclusion="success"))

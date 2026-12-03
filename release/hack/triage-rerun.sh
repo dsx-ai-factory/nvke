@@ -211,6 +211,16 @@ read_os_run() {
     IFS=$'\t' read -r os_id os_status os_attempt os_conclusion <<<"${out}"
 }
 
+# read_os_run_by_id reads the run found above by its id, which is fresher than
+# the listing os_run reads, and sets the same variables.
+read_os_run_by_id() {
+    local out
+    out="$(gh api "repos/${repo}/actions/runs/${os_id}" \
+        --jq '[.id, .status, .run_attempt, .conclusion // ""] | @tsv')" || return 1
+    [[ -n "${out}" ]] || return 1
+    IFS=$'\t' read -r os_id os_status os_attempt os_conclusion <<<"${out}"
+}
+
 # published says whether the OS image run published something and nothing
 # failed: a run that passed by skipping its publish jobs published nothing.
 published() {
@@ -244,9 +254,15 @@ image_chain() {
 
     if [[ "${dry}" == true ]]; then
         case "${what}" in
-            "") echo "Would re-run the failed jobs once (attempt ${next}): ${classes}, since the OS image run ${os_id} passed. Dry run: nothing was re-run." ;;
-            "Waiting for") echo "Would wait up to ${wait_minutes} minutes for the OS image run ${os_id}, then re-run the failed jobs once (attempt ${next}): ${classes}. Dry run: nothing was re-run." ;;
-            *) echo "Would re-run the failed jobs of the OS image run ${os_id}, wait up to ${wait_minutes} minutes, then re-run the failed jobs once (attempt ${next}): ${classes}. Dry run: nothing was re-run." ;;
+            "")
+                # A run that passed can be checked now, as the live run does.
+                if ! published; then
+                    decline "the OS image run ${os_id} passed but published nothing, so a re-run would fail the same way."
+                fi
+                echo "Would re-run the failed jobs once (attempt ${next}): ${classes}, since the OS image run ${os_id} passed. Dry run: nothing was re-run."
+                ;;
+            "Waiting for") echo "Would wait up to ${wait_minutes} minutes for the OS image run ${os_id}, then re-run the failed jobs once (attempt ${next}), if it published: ${classes}. Dry run: nothing was re-run." ;;
+            *) echo "Would re-run the failed jobs of the OS image run ${os_id}, wait up to ${wait_minutes} minutes, then re-run the failed jobs once (attempt ${next}), if it published: ${classes}. Dry run: nothing was re-run." ;;
         esac
         exit 0
     fi
@@ -261,11 +277,16 @@ image_chain() {
     }
 
     if [[ -n "${what}" ]]; then
+        # A finished status counts only from this attempt on. Right after the
+        # request a read can still show the attempt that failed, finished, and
+        # that must not be taken for the retry's own end.
+        local floor="${os_attempt}"
         if [[ "${what}" == "Started the failed jobs of" ]]; then
             if ! gh api -X POST "repos/${repo}/actions/runs/${os_id}/rerun-failed-jobs" >/dev/null; then
                 echo "Not confirmed: the request to re-run the OS image run ${os_id} failed. Check it before retrying; it may have started."
                 exit 1
             fi
+            floor=$((os_attempt + 1))
             echo "Re-ran the failed jobs of the OS image run ${os_id}."
         else
             echo "The OS image run ${os_id} is still running; waiting for it."
@@ -275,8 +296,8 @@ image_chain() {
 
         local deadline=$((SECONDS + wait_minutes * 60))
         while :; do
-            read_os_run || stop "the OS image run ${os_id} could not be read while waiting."
-            [[ "${os_status}" == completed ]] && break
+            read_os_run_by_id || stop "the OS image run ${os_id} could not be read while waiting."
+            [[ "${os_status}" == completed && "${os_attempt}" -ge "${floor}" ]] && break
             if ((SECONDS >= deadline)); then
                 stop "the OS image run ${os_id} had not finished after ${wait_minutes} minutes."
             fi
