@@ -295,15 +295,24 @@ func TestResolvedClusterNetworkValidateControlPlaneEndpoint(t *testing.T) {
 		{name: "a DNS name with a label of 63 characters", endpoint: externalEndpoint(strings.Repeat("a", 63)+".example.com", 6443)},
 		{name: "a DNS name is not checked against the CIDRs", endpoint: externalEndpoint("in-the-pod-cidr.example.com", 6443)},
 
+		{name: "the type Infrastructure", endpoint: &api.ControlPlaneEndpointCreateConfig{Type: api.ControlPlaneEndpointTypeInfrastructure}},
 		{
-			name:     "a type other than External",
+			name: "the type Infrastructure with an external block",
+			endpoint: &api.ControlPlaneEndpointCreateConfig{
+				Type:     api.ControlPlaneEndpointTypeInfrastructure,
+				External: &api.ExternalControlPlaneEndpoint{Host: "lb.example.com"},
+			},
+			wantErr: []string{"controlPlaneEndpoint.external is not allowed", `"Infrastructure"`},
+		},
+		{
+			name:     "an unknown type",
 			endpoint: &api.ControlPlaneEndpointCreateConfig{Type: "KubeVIP", External: &api.ExternalControlPlaneEndpoint{Host: "lb.example.com"}},
-			wantErr:  []string{"controlPlaneEndpoint.type", `"KubeVIP"`, `the only supported type is "External"`},
+			wantErr:  []string{"controlPlaneEndpoint.type", `"KubeVIP"`, `must be "External" or "Infrastructure"`},
 		},
 		{
 			name:     "no type",
 			endpoint: &api.ControlPlaneEndpointCreateConfig{External: &api.ExternalControlPlaneEndpoint{Host: "lb.example.com"}},
-			wantErr:  []string{"controlPlaneEndpoint.type", `the only supported type is "External"`},
+			wantErr:  []string{"controlPlaneEndpoint.type", `must be "External" or "Infrastructure"`},
 		},
 		{
 			name:     "the type External without the external block",
@@ -359,6 +368,30 @@ func TestResolvedClusterNetworkValidateControlPlaneEndpoint(t *testing.T) {
 	}
 }
 
+func TestValidateControlPlaneEndpointProvider(t *testing.T) {
+	infrastructure := &api.ControlPlaneEndpointCreateConfig{Type: api.ControlPlaneEndpointTypeInfrastructure}
+	tests := []struct {
+		name    string
+		req     *api.CreateClusterRequest
+		wantErr bool
+	}{
+		{name: "no endpoint", req: &api.CreateClusterRequest{}},
+		{name: "an external endpoint without infra", req: &api.CreateClusterRequest{ControlPlaneEndpoint: externalEndpoint("lb.example.com", 6443)}},
+		{name: "an infrastructure endpoint with infra", req: &api.CreateClusterRequest{ControlPlaneEndpoint: infrastructure, Infra: &api.InfraClusterProvider{}}},
+		{name: "an infrastructure endpoint without infra", req: &api.CreateClusterRequest{ControlPlaneEndpoint: infrastructure}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateControlPlaneEndpointProvider(tt.req)
+			if !tt.wantErr {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "generic Cluster API provider (infra)")
+		})
+	}
+}
+
 func TestExternalControlPlaneEndpointPort(t *testing.T) {
 	assert.Equal(t, 6443, externalControlPlaneEndpointPort(externalEndpoint("lb.example.com", 0).External), "the default port")
 	assert.Equal(t, 8443, externalControlPlaneEndpointPort(externalEndpoint("lb.example.com", 8443).External), "the port of the request")
@@ -397,4 +430,21 @@ func TestResolvedClusterNetworkValidateAPIServerEndpointFields(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestInfrastructureControlPlaneEndpointRow(t *testing.T) {
+	var cluster db.Cluster
+	setControlPlaneEndpointFromAPI(&cluster, &api.ControlPlaneEndpointCreateConfig{Type: api.ControlPlaneEndpointTypeInfrastructure})
+	assert.Equal(t, db.ControlPlaneEndpointTypeInfrastructure, cluster.ControlPlaneEndpointType)
+	assert.Empty(t, cluster.ControlPlaneEndpointHost)
+	assert.Zero(t, cluster.ControlPlaneEndpointPort)
+	assert.True(t, cluster.HasStableControlPlaneEndpoint())
+	assert.True(t, cluster.IsLoadBalancedEndpoint())
+
+	assert.Equal(t, &api.ControlPlaneEndpoint{Type: api.ControlPlaneEndpointTypeInfrastructure}, apiControlPlaneEndpointFromDB(&cluster))
+
+	cluster.ControlPlaneEndpointHost = "lb.example.com"
+	cluster.ControlPlaneEndpointPort = 6443
+	assert.Equal(t, &api.ControlPlaneEndpoint{Type: api.ControlPlaneEndpointTypeInfrastructure, Host: "lb.example.com", Port: 6443},
+		apiControlPlaneEndpointFromDB(&cluster))
 }

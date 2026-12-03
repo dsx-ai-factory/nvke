@@ -62,6 +62,34 @@ func TestValidateExtraArgs(t *testing.T) {
 			wantErr: `scheduler.extraArgs: flag "profiling" is set by NVKE`,
 		},
 		{
+			name:    "kube-apiserver shutdown delay replaces NVKE's default",
+			version: imageVolumeVersion,
+			args:    ExtraArgs{APIServer: map[string]string{shutdownDelayFlag: "45s"}},
+		},
+		{
+			name:    "kube-apiserver shutdown delay of zero",
+			version: imageVolumeVersion,
+			args:    ExtraArgs{APIServer: map[string]string{shutdownDelayFlag: "0s"}},
+		},
+		{
+			name:    "kube-apiserver shutdown delay without a unit",
+			version: imageVolumeVersion,
+			args:    ExtraArgs{APIServer: map[string]string{shutdownDelayFlag: "45"}},
+			wantErr: `apiServer.extraArgs: flag "shutdown-delay-duration" must be a duration such as 45s`,
+		},
+		{
+			name:    "negative kube-apiserver shutdown delay",
+			version: imageVolumeVersion,
+			args:    ExtraArgs{APIServer: map[string]string{shutdownDelayFlag: "-5s"}},
+			wantErr: `apiServer.extraArgs: flag "shutdown-delay-duration" must not be negative`,
+		},
+		{
+			name:    "the other shutdown flags stay NVKE's",
+			version: imageVolumeVersion,
+			args:    ExtraArgs{APIServer: map[string]string{"shutdown-watch-termination-grace-period": "5s"}},
+			wantErr: `apiServer.extraArgs: flag "shutdown-watch-termination-grace-period" is set by NVKE`,
+		},
+		{
 			name:    "underscore spelling of a flag NVKE sets",
 			version: imageVolumeVersion,
 			args:    ExtraArgs{APIServer: map[string]string{"enable_admission_plugins": "AlwaysAdmit"}},
@@ -205,8 +233,8 @@ func TestApplyExtraArgsFeatureGates(t *testing.T) {
 }
 
 // TestNVKESetFlagsMatchRenderer fails when the renderer sets a flag that
-// nvkeSetFlags doesn't list, so an operator could override it, and when
-// nvkeSetFlags lists a flag the renderer never sets, so the list has gone stale.
+// nvkeSetFlags and nvkeDefaultFlags don't list, or when they list a flag the
+// renderer never sets.
 func TestNVKESetFlagsMatchRenderer(t *testing.T) {
 	rendered := map[component]map[string]bool{}
 	record := func(c component, names ...string) {
@@ -249,14 +277,29 @@ func TestNVKESetFlagsMatchRenderer(t *testing.T) {
 			if name == featureGatesFlag {
 				continue
 			}
-			assert.Contains(t, nvkeSetFlags(c), name, "the renderer sets %s on %s, which is missing from nvkeSetFlags", name, c)
+			listed := slices.Contains(nvkeSetFlags(c), name) || slices.Contains(nvkeDefaultFlags(c), name)
+			assert.True(t, listed, "the renderer sets %s on %s, which is missing from nvkeSetFlags and nvkeDefaultFlags", name, c)
 		}
 	}
 	for _, c := range []component{componentAPIServer, componentControllerManager, componentScheduler} {
 		for _, name := range nvkeSetFlags(c) {
 			assert.True(t, rendered[c][name], "nvkeSetFlags lists %s on %s, which the renderer never sets", name, c)
 		}
+		for _, name := range nvkeDefaultFlags(c) {
+			assert.True(t, rendered[c][name], "nvkeDefaultFlags lists %s on %s, which the renderer never sets", name, c)
+			assert.NotContains(t, nvkeSetFlags(c), name, "%s on %s is in both nvkeSetFlags and nvkeDefaultFlags", name, c)
+		}
 	}
+}
+
+func TestApplyExtraArgsReplacesNVKEDefault(t *testing.T) {
+	cfg := validInitConfig()
+	cfg.LoadBalancedEndpoint = true
+	cc := clusterConfiguration(cfg)
+	require.Equal(t, loadBalancerAPIServerShutdownDelay, cc.APIServer.ExtraArgs[shutdownDelayFlag])
+
+	require.NoError(t, applyExtraArgs(&cc, cfg.KubernetesVersion, ExtraArgs{APIServer: map[string]string{shutdownDelayFlag: "60s"}}))
+	assert.Equal(t, "60s", cc.APIServer.ExtraArgs[shutdownDelayFlag])
 }
 
 // rendererConfigurations covers every input that changes the flags

@@ -14,6 +14,8 @@ import (
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	nvkeproto "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 
@@ -35,21 +37,22 @@ type KubeadmInitInput struct {
 
 // kubeadmControlPlaneEndpoint returns the address that kubeadm init records as
 // the cluster's controlPlaneEndpoint, and the names that NVKE adds to the API
-// server certificate for it. An external endpoint, which NVKE does not manage,
-// gives host:port and its host as the one certificate name. Without one the
-// address is the kube-vip VIP, then the IP of the initializing node, and NVKE
-// adds no name. Only an external endpoint and a VIP outlive that node, see
-// db.Cluster.HasStableControlPlaneEndpoint.
+// server certificate for it. An External or Infrastructure endpoint, which NVKE
+// does not manage, gives host:port and its host as the one certificate name.
+// Without one the address is the kube-vip VIP, then the IP of the initializing
+// node, and NVKE adds no name. Only such an endpoint and a VIP outlive that
+// node, see db.Cluster.HasStableControlPlaneEndpoint.
 //
 // A type that this controller does not know is an error. The address goes into
 // each certificate and each kubeconfig of the cluster, so a guess must not
 // reach kubeadm.
 func kubeadmControlPlaneEndpoint(cluster db.Cluster, nodeIP string) (string, []string, error) {
 	switch cluster.ControlPlaneEndpointType {
-	case db.ControlPlaneEndpointTypeExternal:
+	case db.ControlPlaneEndpointTypeExternal, db.ControlPlaneEndpointTypeInfrastructure:
 		host, port := cluster.ControlPlaneEndpointHost, cluster.ControlPlaneEndpointPort
 		if host == "" || port < 1 || port > 65535 {
-			return "", nil, fmt.Errorf("cluster %s has an external control-plane endpoint with host %q and port %d", cluster.Name, host, port)
+			return "", nil, fmt.Errorf("cluster %s has a control-plane endpoint of the type %s with host %q and port %d",
+				cluster.Name, cluster.ControlPlaneEndpointType, host, port)
 		}
 		return net.JoinHostPort(host, strconv.Itoa(port)), []string{host}, nil
 	case "":
@@ -107,6 +110,11 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		return err
 	}
 
+	if cluster.ControlPlaneEndpointType == db.ControlPlaneEndpointTypeInfrastructure {
+		if cluster, err = a.resolveInfrastructureEndpoint(ctx, cluster); err != nil {
+			return err
+		}
+	}
 	controlPlaneEndpoint, apiServerCertSANs, err := kubeadmControlPlaneEndpoint(cluster, node.IP)
 	if err != nil {
 		return err
@@ -149,6 +157,7 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		SystemReservedMemory:  nodePool.SystemReservedMemory,
 		KubeReservedMemory:    nodePool.KubeReservedMemory,
 		APIServerCertSANs:     apiServerCertSANs,
+		LoadBalancedEndpoint:  cluster.IsLoadBalancedEndpoint(),
 	}
 	initConfig.ExtraArgs, err = a.controlPlaneExtraArgs(ctx, cluster, node)
 	if err != nil {
@@ -293,4 +302,31 @@ func (a *Activities) waitForKubeadmInitReady(ctx context.Context, node db.Node, 
 		case <-ticker.C:
 		}
 	}
+}
+
+// resolveInfrastructureEndpoint stores and returns the endpoint on the CAPI
+// Cluster. It fails until one is reported, and the activity retry waits.
+func (a *Activities) resolveInfrastructureEndpoint(ctx context.Context, cluster db.Cluster) (db.Cluster, error) {
+	if cluster.ControlPlaneEndpointHost != "" {
+		return cluster, nil
+	}
+	if a.k8sClient == nil {
+		return cluster, fmt.Errorf("kubernetes client is not configured")
+	}
+	capiCluster := &clusterv1.Cluster{}
+	key := ctrlclient.ObjectKey{Name: cluster.Name, Namespace: a.cfg.ManagementNamespaceOrDefault()}
+	if err := a.k8sClient.Get(ctx, key, capiCluster); err != nil {
+		return cluster, fmt.Errorf("getting CAPI cluster %s: %w", cluster.Name, err)
+	}
+	endpoint := capiCluster.Spec.ControlPlaneEndpoint
+	if !endpoint.IsValid() {
+		return cluster, fmt.Errorf("the infrastructure provider has not reported a control-plane endpoint for cluster %s yet", cluster.Name)
+	}
+	port := int(endpoint.Port)
+	if err := a.db.SetClusterControlPlaneEndpoint(ctx, cluster.ID, endpoint.Host, port); err != nil {
+		return cluster, err
+	}
+	cluster.ControlPlaneEndpointHost = endpoint.Host
+	cluster.ControlPlaneEndpointPort = port
+	return cluster, nil
 }

@@ -355,6 +355,9 @@ func (s *clusterService) preflightCheckCreateClusterRequest(
 	if err := network.validateAPIServerEndpointFields(strings.TrimSpace(req.ControlPlaneVIP), req.ControlPlaneEndpoint); err != nil {
 		return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
 	}
+	if err := validateControlPlaneEndpointProvider(req); err != nil {
+		return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
+	}
 
 	// When the control plane is configured at the cluster level for a Forge
 	// cluster, enforce the same subnet/VPC-prefix native-networking rules used
@@ -1616,13 +1619,18 @@ func apiControlPlaneEndpointFromDB(dbCluster *db.Cluster) *api.ControlPlaneEndpo
 // values, see resolvedClusterNetwork.validateControlPlaneEndpoint. A request
 // without the field, or with a type that has no row form, leaves the row as it is.
 func setControlPlaneEndpointFromAPI(cluster *db.Cluster, endpoint *api.ControlPlaneEndpointCreateConfig) {
-	if endpoint == nil || endpoint.Type != api.ControlPlaneEndpointTypeExternal {
+	if endpoint == nil {
 		return
 	}
-	cluster.ControlPlaneEndpointType = db.ControlPlaneEndpointTypeExternal
-	if endpoint.External != nil {
-		cluster.ControlPlaneEndpointHost = endpoint.External.Host
-		cluster.ControlPlaneEndpointPort = externalControlPlaneEndpointPort(endpoint.External)
+	switch endpoint.Type {
+	case api.ControlPlaneEndpointTypeExternal:
+		cluster.ControlPlaneEndpointType = db.ControlPlaneEndpointTypeExternal
+		if endpoint.External != nil {
+			cluster.ControlPlaneEndpointHost = endpoint.External.Host
+			cluster.ControlPlaneEndpointPort = externalControlPlaneEndpointPort(endpoint.External)
+		}
+	case api.ControlPlaneEndpointTypeInfrastructure:
+		cluster.ControlPlaneEndpointType = db.ControlPlaneEndpointTypeInfrastructure
 	}
 }
 

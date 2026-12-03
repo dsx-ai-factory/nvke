@@ -440,3 +440,27 @@ func validControlPlaneJoinConfig() *JoinConfig {
 	cfg.NodeTaints = nil
 	return cfg
 }
+
+func TestJoinConfigRenderLoadBalancedEndpoint(t *testing.T) {
+	tests := []struct {
+		name          string
+		loadBalanced  bool
+		operatorDelay string
+		wantGrace     string
+	}{
+		{name: "a load balancer endpoint", loadBalanced: true, wantGrace: "75"},
+		{name: "any other endpoint keeps the default", wantGrace: "45"},
+		{name: "a longer operator delay behind a load balancer", loadBalanced: true, operatorDelay: "60s", wantGrace: "105"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := validControlPlaneJoinConfig()
+			cfg.LoadBalancedEndpoint = tt.loadBalanced
+			cfg.APIServerShutdownDelay = tt.operatorDelay
+
+			artifacts, err := cfg.Render()
+			require.NoError(t, err)
+			assert.Contains(t, string(fileByPath(t, artifacts.Files, defaultAPIServerPatchFile).Content), "terminationGracePeriodSeconds: "+tt.wantGrace+"\n")
+		})
+	}
+}

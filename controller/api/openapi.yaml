@@ -1339,7 +1339,9 @@ components:
             type: string
           description: >-
             Flags for this component, as a map from flag name without the leading
-            "--" to its value. A flag NVKE sets on the component is rejected.
+            "--" to its value. A flag NVKE sets on the component is rejected,
+            except the API server's shutdown-delay-duration, which replaces
+            NVKE's default.
             feature-gates is merged with the gates NVKE sets, and a gate that
             contradicts NVKE's is rejected, as are AllAlpha and AllBeta. Flags
             and gates are not checked against the Kubernetes version. A caller
@@ -1830,13 +1832,12 @@ components:
 
     ControlPlaneEndpointType:
       type: string
-      enum: [External]
+      enum: [External, Infrastructure]
       description: |
         Who manages the API server endpoint of the cluster. `External` is an
         endpoint that exists already and that NVKE does not create or manage,
-        for example a load balancer. It is the only type. Other types come
-        later, for a kube-vip address that NVKE manages and for an endpoint
-        that the Cluster API infrastructure provider manages.
+        for example a load balancer. `Infrastructure` is the endpoint that the
+        Cluster API infrastructure provider reports, for a cluster with `infra`.
 
     ControlPlaneEndpointCreateConfig:
       type: object

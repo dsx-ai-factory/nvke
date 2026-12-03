@@ -6,7 +6,9 @@ package kubeadmconfig
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -102,6 +104,11 @@ const (
 	defaultSystemReservedMemory              = "16Gi"
 	defaultKubeReservedMemory                = "2Gi"
 	defaultAPIServerTerminationGrace         = 45
+	// loadBalancerAPIServerShutdownDelay gives a load balancer health check time
+	// to take a stopping API server out of rotation.
+	loadBalancerAPIServerShutdownDelay = "30s"
+	// loadBalancerAPIServerTerminationGrace covers that delay and the drain after it.
+	loadBalancerAPIServerTerminationGrace = 75
 	// defaultEnabledAdmissionPlugins overrides kubeadm's own default
 	// enable-admission-plugins value rather than adding to it — kubeadm merges
 	// apiServer.extraArgs into its defaults by flag key, so the value supplied
@@ -133,8 +140,9 @@ const (
 	// `Name=bool` pairs.
 	featureGatesFlag = "feature-gates"
 
-	profilingFlag   = "profiling"
-	bindAddressFlag = "bind-address"
+	profilingFlag     = "profiling"
+	bindAddressFlag   = "bind-address"
+	shutdownDelayFlag = "shutdown-delay-duration"
 
 	// defaultPodPidsLimit caps PIDs per pod, which the kubelet otherwise leaves
 	// unbounded so a single runaway process can exhaust the node's PID space
@@ -424,7 +432,31 @@ func encryptionExtraArgs() (string, string) {
 	return defaultEncryptionConfigPath, "true"
 }
 
-func apiServerTerminationGracePatch() File {
+// apiServerTerminationGrace returns the API server Pod's grace period in
+// seconds, extended by however much the operator's shutdown delay exceeds NVKE's.
+func apiServerTerminationGrace(loadBalancedEndpoint bool, operatorShutdownDelay string) (int, error) {
+	grace, nvkeShutdownDelay := defaultAPIServerTerminationGrace, defaultAPIServerShutdownDelay
+	if loadBalancedEndpoint {
+		grace, nvkeShutdownDelay = loadBalancerAPIServerTerminationGrace, loadBalancerAPIServerShutdownDelay
+	}
+	if operatorShutdownDelay == "" {
+		return grace, nil
+	}
+	operator, err := parseShutdownDelay(operatorShutdownDelay)
+	if err != nil {
+		return 0, err
+	}
+	nvke, err := time.ParseDuration(nvkeShutdownDelay)
+	if err != nil {
+		return 0, fmt.Errorf("parsing NVKE's %s %q: %w", shutdownDelayFlag, nvkeShutdownDelay, err)
+	}
+	if extension := operator - nvke; extension > 0 {
+		grace += int(math.Ceil(extension.Seconds()))
+	}
+	return grace, nil
+}
+
+func apiServerTerminationGracePatch(grace int) File {
 	// terminationGracePeriodSeconds is a kube-apiserver static Pod field, not
 	// a kube-apiserver flag, so it has to be applied through a kubeadm patch.
 	return File{
@@ -437,7 +469,7 @@ metadata:
   name: kube-apiserver
 spec:
   terminationGracePeriodSeconds: %d
-`, defaultAPIServerTerminationGrace)),
+`, grace)),
 	}
 }
 
