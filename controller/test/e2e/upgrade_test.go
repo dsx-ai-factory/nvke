@@ -37,8 +37,18 @@ func upgradeHops() []string {
 	return upgradeKubernetesVersionChain[:n]
 }
 
-func validateK8sUpgrade(test *tenantTest) {
-	for _, targetVersion := range upgradeHops() {
+// upgradeTargets returns the versions an entry's upgrade walks: the shape's
+// upgradeTo when it names any, and upgradeHops otherwise.
+func upgradeTargets(shape clusterShape) []string {
+	if len(shape.upgradeTo) > 0 {
+		return shape.upgradeTo
+	}
+	return upgradeHops()
+}
+
+// validateK8sUpgrade upgrades the control plane to each of targets in turn.
+func validateK8sUpgrade(test *tenantTest, targets []string) {
+	for _, targetVersion := range targets {
 		It(fmt.Sprintf("upgrades the control plane Kubernetes version to %s", targetVersion),
 			upgradeControlPlaneTo(test, targetVersion),
 			Label("lifecycle", "upgrade"), NodeTimeout(2*time.Hour+15*time.Minute))
