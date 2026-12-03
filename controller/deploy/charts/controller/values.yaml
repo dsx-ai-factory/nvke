@@ -765,7 +765,8 @@ controlPlaneFailureDomainFallback:
 # manager sets the Node's provider ID. Applies to nodes that join after it
 # changes, so set it before creating clusters. Before Cluster API copies the ID
 # to the Machine, it is read from the infrastructure machine, which needs read
-# access to that provider's machine kind and CRD.
+# access to that provider's machine kind and CRD. The flag is passed only when
+# the ID already exists at init or join; otherwise the node registers without it.
 kubeletProviderIDEnabled: false
 
 controllerConfig:
