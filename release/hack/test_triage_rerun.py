@@ -53,6 +53,7 @@ case "${args}" in
     printf '%s\\n' "${args}" >>"${STUB_CALLS}"
     ;;
   *"/workflows/"*"/runs"*)
+    printf '%s\\n' "${args}" >>"${STUB_LISTED:-/dev/null}"
     jq -r "${query}" "$(pick "${STUB_OS_RUNS}" "${STUB_OS_COUNTER}")"
     ;;
   *"/actions/runs/"*"/jobs"*)
@@ -165,6 +166,7 @@ class TriageRerunTest(unittest.TestCase):
             STUB_NOTIFY_CALLS=str(self.notify_calls),
             STUB_NOTIFY_DATA=str(self.notify_data),
             STUB_OS_RUNS=str(self.os_runs),
+            STUB_LISTED=str(self.root / "listed"),
             STUB_OS_ID=str(OS_ID),
             STUB_OS_COUNTER=str(self.root / "os-counter"),
             STUB_OS_JOBS=str(self.os_jobs),
@@ -470,6 +472,13 @@ class TriageRerunTest(unittest.TestCase):
         # The thread was told the wait had begun, so it is told it ended, and why.
         self.assertEqual(self.events(), ["qualification:triage-image-wait", "qualification:triage-image-stopped"])
         self.assertIn("The run changed meanwhile", self.told()[1][-1]["reason"])
+
+    def test_the_os_image_runs_are_asked_for_by_the_commit(self):
+        self.set_os_runs(os_run(conclusion="success"))
+        self.run_script(self.image_row())
+        listed = (self.root / "listed").read_text()
+        self.assertIn(f"head_sha={SHA}", listed)
+        self.assertIn("event=push", listed)
 
     def test_a_run_that_changed_with_no_wait_announced_is_left_alone_quietly(self):
         self.set_run_sequence(run_json(), run_json(run_attempt=2, status="in_progress", conclusion=None))

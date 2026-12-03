@@ -210,7 +210,7 @@ rerun_run() {
 # has not finished has none, and read collapses adjacent tabs. Nothing is
 # printed when there is no such run.
 os_run() {
-    gh api "repos/${repo}/actions/workflows/${os_workflow}/runs?event=push&branch=${head}&per_page=30" \
+    gh api "repos/${repo}/actions/workflows/${os_workflow}/runs?event=push&branch=${head}&head_sha=${sha}&per_page=30" \
         --jq "[.workflow_runs[] | select(.head_sha == \"${sha}\")] | sort_by(.created_at) | last
               | if . == null then empty else [.id, .status, .run_attempt, .conclusion // \"\"] | @tsv end"
 }
