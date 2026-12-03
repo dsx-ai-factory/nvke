@@ -5,10 +5,12 @@ package kubeadmconfig
 
 import (
 	"maps"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
 	kubeadmv1beta3 "github.com/dsx-ai-factory/nvke/controller/internal/kubeadmconfig/thirdparty/kubeadmtypes/v1beta3"
@@ -141,6 +143,63 @@ func TestSetOperatorExtraArgsInClusterConfiguration(t *testing.T) {
 				assert.Equal(t, string(got), string(again))
 			})
 		}
+	}
+}
+
+func TestSetOperatorExtraArgsKeepsRepeatedV1beta4Args(t *testing.T) {
+	arg := func(name, value string) kubeadmv1beta4.Arg { return kubeadmv1beta4.Arg{Name: name, Value: value} }
+	apiServer := []kubeadmv1beta4.Arg{
+		arg("tls-sni-cert-key", "/etc/a.crt,/etc/a.key"),
+		arg("audit-log-path", "/var/log/kubernetes/audit.log"),
+		arg("tls-sni-cert-key", "/etc/b.crt,/etc/b.key"),
+	}
+	previous := []ExtraArgs{{Scheduler: map[string]string{"v": "4"}}}
+
+	tests := []struct {
+		name          string
+		scheduler     []kubeadmv1beta4.Arg
+		args          ExtraArgs
+		wantScheduler []kubeadmv1beta4.Arg
+	}{
+		{
+			name:          "a scheduler-only change leaves the API server's repeated arguments alone",
+			scheduler:     []kubeadmv1beta4.Arg{arg("bind-address", "127.0.0.1"), arg("v", "4")},
+			args:          ExtraArgs{Scheduler: map[string]string{"v": "2", "kube-api-qps": "100"}},
+			wantScheduler: []kubeadmv1beta4.Arg{arg("bind-address", "127.0.0.1"), arg("v", "2"), arg("kube-api-qps", "100")},
+		},
+		{
+			name:          "a changed name that was repeated keeps one entry in the first place",
+			scheduler:     []kubeadmv1beta4.Arg{arg("v", "4"), arg("bind-address", "127.0.0.1"), arg("v", "4")},
+			args:          ExtraArgs{Scheduler: map[string]string{"v": "2"}},
+			wantScheduler: []kubeadmv1beta4.Arg{arg("v", "2"), arg("bind-address", "127.0.0.1")},
+		},
+		{
+			name:          "a removed name loses every entry",
+			scheduler:     []kubeadmv1beta4.Arg{arg("v", "4"), arg("bind-address", "127.0.0.1"), arg("v", "4")},
+			wantScheduler: []kubeadmv1beta4.Arg{arg("bind-address", "127.0.0.1")},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cc := kubeadmv1beta4.ClusterConfiguration{
+				TypeMeta:          metav1.TypeMeta{APIVersion: kubeadmv1beta4.APIVersion, Kind: "ClusterConfiguration"},
+				KubernetesVersion: noImageVolumeVersion,
+			}
+			cc.APIServer.ExtraArgs = slices.Clone(apiServer)
+			cc.Scheduler.ExtraArgs = tt.scheduler
+			input, err := yaml.Marshal(cc)
+			require.NoError(t, err)
+
+			got, changed, err := SetOperatorExtraArgsInClusterConfiguration(input, noImageVolumeVersion, tt.args, previous)
+			require.NoError(t, err)
+			assert.True(t, changed)
+
+			var out kubeadmv1beta4.ClusterConfiguration
+			require.NoError(t, yaml.Unmarshal(got, &out))
+			assert.Equal(t, apiServer, out.APIServer.ExtraArgs)
+			assert.Equal(t, tt.wantScheduler, out.Scheduler.ExtraArgs)
+		})
 	}
 }
 

@@ -5,6 +5,8 @@ package kubeadmconfig
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -311,18 +313,19 @@ func SetOperatorExtraArgsInClusterConfiguration(
 		if err := yaml.Unmarshal(clusterConfigYAML, &cc); err != nil {
 			return nil, false, fmt.Errorf("parsing v1beta4 ClusterConfiguration: %w", err)
 		}
-		rewritten, changed, err := rewriteOperatorArgs(kubernetesVersion, args, previous, ExtraArgs{
+		existing := ExtraArgs{
 			APIServer:         argsMapV1beta4(cc.APIServer.ExtraArgs),
 			ControllerManager: argsMapV1beta4(cc.ControllerManager.ExtraArgs),
 			Scheduler:         argsMapV1beta4(cc.Scheduler.ExtraArgs),
-		})
+		}
+		rewritten, changed, err := rewriteOperatorArgs(kubernetesVersion, args, previous, existing)
 		if err != nil {
 			return nil, false, err
 		}
 		if changed {
-			cc.APIServer.ExtraArgs = argsV1beta4(rewritten.APIServer)
-			cc.ControllerManager.ExtraArgs = argsV1beta4(rewritten.ControllerManager)
-			cc.Scheduler.ExtraArgs = argsV1beta4(rewritten.Scheduler)
+			cc.APIServer.ExtraArgs = applyArgsV1beta4(cc.APIServer.ExtraArgs, existing.APIServer, rewritten.APIServer)
+			cc.ControllerManager.ExtraArgs = applyArgsV1beta4(cc.ControllerManager.ExtraArgs, existing.ControllerManager, rewritten.ControllerManager)
+			cc.Scheduler.ExtraArgs = applyArgsV1beta4(cc.Scheduler.ExtraArgs, existing.Scheduler, rewritten.Scheduler)
 		}
 		return marshalMerged(cc, changed)
 	default:
@@ -336,6 +339,36 @@ func argsMapV1beta4(args []kubeadmv1beta4.Arg) map[string]string {
 	out := make(map[string]string, len(args))
 	for _, arg := range args {
 		out[arg.Name] = arg.Value
+	}
+	return out
+}
+
+// applyArgsV1beta4 applies the change from before to after, both taken from
+// argsMapV1beta4, to a v1beta4 extraArgs list. A name whose value is unchanged
+// keeps its entries as they are, repeats included. A changed name keeps its first
+// entry's place and drops its repeats, a removed name drops every entry, and a new
+// name is appended.
+func applyArgsV1beta4(args []kubeadmv1beta4.Arg, before, after map[string]string) []kubeadmv1beta4.Arg {
+	out := make([]kubeadmv1beta4.Arg, 0, len(args)+len(after))
+	replaced := make(map[string]bool)
+	for _, arg := range args {
+		value, kept := after[arg.Name]
+		switch {
+		case !kept:
+		case value == before[arg.Name]:
+			out = append(out, arg)
+		case !replaced[arg.Name]:
+			out = append(out, kubeadmv1beta4.Arg{Name: arg.Name, Value: value})
+			replaced[arg.Name] = true
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(after)) {
+		if _, ok := before[name]; !ok {
+			out = append(out, kubeadmv1beta4.Arg{Name: name, Value: after[name]})
+		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
