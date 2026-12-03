@@ -510,6 +510,9 @@ message KubeadmInitRequest {
   string kubernetes_version = 22;
   // Empty preserves the legacy bootstrap name. Must match the existing storage identity on joins/replacements.
   string api_encryption_key_name = 23;
+  // When set, the cluster's CAs are to be intermediates signed by an operator's Vault.
+  // Not supported yet: the agent rejects the request instead of self-signing.
+  ExternalPKI external_pki = 24;
 }
 
 message KubeadmInitStatusRequest {}
@@ -1481,4 +1484,29 @@ message KubernetesCertificateObservation {
 
 message InspectKubernetesCertificatesResponse {
   repeated KubernetesCertificateObservation certificates = 1;
+}
+
+// ExternalPKI says how the agent gets the cluster's Kubernetes, etcd and front-proxy CAs
+// signed as intermediates by an operator's Vault or OpenBao before kubeadm init.
+message ExternalPKI {
+  // Vault's https:// address.
+  string vault_address = 1;
+  // The Vault namespace that holds the NVKE PKI and JWT mounts.
+  string vault_namespace = 2;
+  // PEM CA certificates for Vault's TLS. Empty uses the system roots.
+  string vault_ca_pem = 3;
+  // The JWT auth mount the agent logs in through, and the cluster's login role in it.
+  string jwt_auth_mount = 4;
+  string jwt_role = 5;
+  // The audience of the JWT-SVID the agent presents to Vault.
+  string jwt_audience = 6;
+  // The PKI mount that holds the NVKE root, and the root issuer's ID in it.
+  string pki_mount = 7;
+  string root_issuer_id = 8;
+  // The hex SHA-256 of the root certificate's DER. Every signed CA must chain to it.
+  string root_cert_sha256 = 9;
+  // The cluster's UUID, used in the CA common names.
+  string cluster_uuid = 10;
+  // The lifetime of each cluster CA.
+  int64 ca_ttl_seconds = 11;
 }

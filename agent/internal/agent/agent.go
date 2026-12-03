@@ -749,6 +749,13 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 		"api_encryption_key_sha256", encryptionKeyDigest(req.GetApiEncryptionKey()))
 	response := &pb.KubeadmInitStatusResponse{}
 
+	// External PKI is not supported yet. Refuse it rather than self-sign the CAs it asks for.
+	if req.GetExternalPki() != nil {
+		response.Status = ErrorStatus
+		response.ErrorMessage = "external PKI is not supported by this agent yet"
+		return response, nil
+	}
+
 	s.mu.Lock()
 	ns := s.NodeStatus
 	s.mu.Unlock()
