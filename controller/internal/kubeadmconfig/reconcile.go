@@ -17,6 +17,12 @@ const (
 	// clusterConfigKey is the kubeadm-config ConfigMap data key holding the
 	// ClusterConfiguration YAML that kubeadm re-renders the control plane from.
 	clusterConfigKey = "ClusterConfiguration"
+
+	// ConfigurationAnnotation names the control-plane snapshot whose arguments
+	// last rewrote kubeadm-config. Nothing reads it: it makes every rewrite change
+	// the ConfigMap, even one that leaves the arguments as they are, so a
+	// concurrent write from another snapshot fails its resourceVersion check.
+	ConfigurationAnnotation = "nvke.nvidia.com/control-plane-configuration"
 )
 
 // EnsureOIDCInClusterConfiguration reads kube-system/kubeadm-config via c, merges
@@ -61,37 +67,24 @@ func EtcdQuotaInClusterConfiguration(ctx context.Context, c client.Client) (stri
 }
 
 // WriteGuard reports whether a kubeadm-config write may still go ahead. It runs
-// after kubeadm-config is read and before it is written, so a change that lands
-// after it makes the write fail its resourceVersion check.
+// after kubeadm-config is read and just before it is written, so a change that
+// lands after it makes the write fail its resourceVersion check. When it says
+// no, nothing is written.
 type WriteGuard func(ctx context.Context) (bool, error)
-
-// guarded returns mutation behind guard: when guard says no, nothing changes.
-// A nil guard leaves mutation as it is.
-func guarded(ctx context.Context, guard WriteGuard, mutation clusterConfigurationMutation) clusterConfigurationMutation {
-	if guard == nil {
-		return mutation
-	}
-	return func(raw []byte) ([]byte, bool, error) {
-		ok, err := guard(ctx)
-		if err != nil || !ok {
-			return nil, false, err
-		}
-		return mutation(raw)
-	}
-}
 
 // EnsureKubernetesVersionInClusterConfiguration updates kubernetesVersion in
 // the persisted kubeadm ClusterConfiguration only when it differs from version,
 // and while guard, if set, allows it.
 func EnsureKubernetesVersionInClusterConfiguration(ctx context.Context, c client.Client, version string, guard WriteGuard) (bool, error) {
-	return reconcileClusterConfiguration(
+	return reconcileGuardedClusterConfiguration(
 		ctx,
 		c,
 		"updating Kubernetes version",
-		guarded(ctx, guard, func(raw []byte) ([]byte, bool, error) {
+		func(raw []byte) ([]byte, bool, error) {
 			return SetKubernetesVersionInClusterConfiguration(raw, version)
-		}),
-		false,
+		},
+		guard,
+		"",
 	)
 }
 
@@ -111,8 +104,10 @@ func EnsureBootstrapDefragInClusterConfiguration(ctx context.Context, c client.C
 // EnsureOperatorExtraArgsInClusterConfiguration rewrites the operator's
 // arguments in the persisted kubeadm ClusterConfiguration, as
 // SetOperatorExtraArgsInClusterConfiguration describes, while guard, if set,
-// allows it. Run it after EnsureKubernetesVersionInClusterConfiguration, so the
-// gates NVKE sets match the version the next node joins at.
+// allows it, and records configurationID in ConfigurationAnnotation. Run it
+// after EnsureKubernetesVersionInClusterConfiguration, so the gates NVKE sets
+// match the version the next node joins at. It reports whether the arguments
+// changed.
 func EnsureOperatorExtraArgsInClusterConfiguration(
 	ctx context.Context,
 	c client.Client,
@@ -120,19 +115,72 @@ func EnsureOperatorExtraArgsInClusterConfiguration(
 	args ExtraArgs,
 	previous []ExtraArgs,
 	guard WriteGuard,
+	configurationID string,
 ) (bool, error) {
-	return reconcileClusterConfiguration(
+	return reconcileGuardedClusterConfiguration(
 		ctx,
 		c,
 		"rewriting operator extraArgs",
-		guarded(ctx, guard, func(raw []byte) ([]byte, bool, error) {
+		func(raw []byte) ([]byte, bool, error) {
 			return SetOperatorExtraArgsInClusterConfiguration(raw, kubernetesVersion, args, previous)
-		}),
-		false,
+		},
+		guard,
+		configurationID,
 	)
 }
 
 type clusterConfigurationMutation func([]byte) ([]byte, bool, error)
+
+// reconcileGuardedClusterConfiguration is reconcileClusterConfiguration with a
+// guard and a fence. guard, if set, runs after kubeadm-config is read and before
+// it is written, and when it says no, nothing is written. fence, if set, is
+// recorded in ConfigurationAnnotation, so the ConfigMap is written even when the
+// mutation changes nothing. It reports whether the mutation changed anything.
+func reconcileGuardedClusterConfiguration(
+	ctx context.Context,
+	c client.Client,
+	operation string,
+	mutation clusterConfigurationMutation,
+	guard WriteGuard,
+	fence string,
+) (bool, error) {
+	cm, raw, err := getClusterConfiguration(ctx, c)
+	if err != nil {
+		return false, err
+	}
+
+	merged, changed, err := mutation(raw)
+	if err != nil {
+		return false, fmt.Errorf("%s in ClusterConfiguration: %w", operation, err)
+	}
+	fenceChanged := fence != "" && cm.Annotations[ConfigurationAnnotation] != fence
+	if !changed && !fenceChanged {
+		return false, nil
+	}
+	if guard != nil {
+		ok, err := guard(ctx)
+		if err != nil {
+			return false, fmt.Errorf("checking before %s: %w", operation, err)
+		}
+		if !ok {
+			return false, nil
+		}
+	}
+
+	if changed {
+		cm.Data[clusterConfigKey] = string(merged)
+	}
+	if fenceChanged {
+		if cm.Annotations == nil {
+			cm.Annotations = map[string]string{}
+		}
+		cm.Annotations[ConfigurationAnnotation] = fence
+	}
+	if err = c.Update(ctx, cm); err != nil {
+		return false, fmt.Errorf("updating %s/%s: %w", kubeadmConfigNamespace, kubeadmConfigName, err)
+	}
+	return changed, nil
+}
 
 func reconcileClusterConfiguration(
 	ctx context.Context,
