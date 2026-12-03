@@ -344,6 +344,8 @@ else
     report "conntrack-limits-sized-to-node" "FAIL" "${CONNTRACK##*check-conntrack: }"
   fi
 
+  # The shared provisioner also installs inotify defaults in FDE images.
+  # Use the non-FDE boot check, which accepts higher site limits.
   if INOTIFY="$(ssh_guest bash -s <"${ROOT}/packer/scripts/check-inotify.sh" 2>&1)"; then
     report "inotify-limits" "PASS" "${INOTIFY##*check-inotify: }"
   else
