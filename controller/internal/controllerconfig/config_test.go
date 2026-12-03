@@ -1176,6 +1176,39 @@ func TestValidateControlPlaneFailureDomainFallbackGracePeriod(t *testing.T) {
 	}
 }
 
+// sharedMaterial.defaultMode accepts sealed or legacy, and empty means sealed.
+func TestValidateSharedMaterialDefaultMode(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		section string
+		want    string
+		wantErr string
+	}{
+		{name: "absent section is sealed", section: "", want: "sealed"},
+		{name: "empty is sealed", section: "sharedMaterial:\n  defaultMode: \"\"\n", want: "sealed"},
+		{name: "sealed", section: "sharedMaterial:\n  defaultMode: sealed\n", want: "sealed"},
+		{name: "legacy", section: "sharedMaterial:\n  defaultMode: legacy\n", want: "legacy"},
+		{
+			name: "unknown mode is refused", section: "sharedMaterial:\n  defaultMode: Sealed\n",
+			wantErr: `sharedMaterial: defaultMode "Sealed" is invalid: must be "sealed" or "legacy"`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := controllerconfig.Load(writeConfig(t, minimalConfig+tc.section))
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, cfg.SharedMaterial.EffectiveDefaultMode())
+		})
+	}
+}
+
 // Both cases exercise metav1.Duration's own UnmarshalJSON, not custom code in
 // this package: a bare number is not the JSON string it requires, and an
 // unparsable string fails time.ParseDuration. Asserting on them here is a

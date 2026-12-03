@@ -183,7 +183,8 @@ func newAdoptTestService(store *testutil.MockDB) *clusterService {
 }
 
 // TestSelfAdoptClusterRecordsAdoptedNodes pins what adopt writes: an adopted cluster
-// with OIDC, recycling, scale-down and rebalancing off, a ProvisionCluster
+// with OIDC, recycling, scale-down and rebalancing off and no shared-material
+// mode, so the row stores the column default, legacy; a ProvisionCluster
 // outbox entry marked adopted, and one Adopted control-plane row per
 // control-plane node.
 func TestSelfAdoptClusterRecordsAdoptedNodes(t *testing.T) {
@@ -195,7 +196,7 @@ func TestSelfAdoptClusterRecordsAdoptedNodes(t *testing.T) {
 	locked := tx.On("LockSelfAdoption", mock.Anything).Return(nil).Once()
 	tx.On("ListClusters", mock.Anything, mock.Anything).Return([]db.Cluster{{ID: uuid.New(), Name: "tenant"}}, nil).Once().NotBefore(locked)
 	tx.On("CreateCluster", mock.Anything, mock.MatchedBy(func(c *db.Cluster) bool {
-		return c.IsAdopted() && !c.OIDCAuthEnabled && !c.EnableCPNodeRecycling &&
+		return c.IsAdopted() && !c.OIDCAuthEnabled && !c.EnableCPNodeRecycling && c.SharedMaterialMode == "" &&
 			c.ControlPlaneConfig.DesiredCount == 2 && c.ControlPlaneConfig.AutoScaleDownDisabled && c.ControlPlaneConfig.NodeRebalanceDisabled &&
 			c.KubernetesVersion == "1.36.4" && c.PodCIDR == "10.233.64.0/18" && c.ServiceCIDR == "10.233.0.0/18"
 	})).Return(db.Cluster{ID: clusterID, Name: "site", KubernetesVersion: "1.36.4"}, nil)
