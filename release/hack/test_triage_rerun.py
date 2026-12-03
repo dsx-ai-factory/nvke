@@ -467,6 +467,32 @@ class TriageRerunTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("the run changed meanwhile", r.stdout)
         self.assertEqual(self.rerun_calls(), [])
+        # The thread was told the wait had begun, so it is told it ended, and why.
+        self.assertEqual(self.events(), ["qualification:triage-image-wait", "qualification:triage-image-stopped"])
+        self.assertIn("The run changed meanwhile", self.told()[1][-1]["reason"])
+
+    def test_a_run_that_changed_with_no_wait_announced_is_left_alone_quietly(self):
+        self.set_run_sequence(run_json(), run_json(run_attempt=2, status="in_progress", conclusion=None))
+        r = self.run_script(row() + "\n", DRY_RUN="false")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("the run changed meanwhile", r.stdout)
+        self.assertEqual(self.told(), ([], []))
+
+    def test_a_wait_written_with_a_leading_zero_is_decimal_not_octal(self):
+        for value in ("08", "09", "010"):
+            shutil.rmtree(self.os_runs, ignore_errors=True)
+            self.set_os_runs(os_run(status="in_progress", conclusion=None))
+            r = self.run_script(self.image_row(), WAIT_MINUTES=value, POLL_SECONDS="00")
+            self.assertEqual(r.returncode, 0, (value, r.stderr))
+            self.assertNotIn("value too great", r.stderr, value)
+            self.assertIn(f"Would wait up to {int(value)} minutes", r.stdout, value)
+
+    def test_a_live_wait_written_with_a_leading_zero_still_ends(self):
+        self.set_os_runs(os_run(status="in_progress", conclusion=None), os_run(conclusion="success"))
+        r = self.run_script(self.image_row(), DRY_RUN="false", WAIT_MINUTES="08", POLL_SECONDS="00")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("value too great", r.stderr)
+        self.assertEqual(self.events(), ["qualification:triage-image-wait", "qualification:triage-rerun"])
 
     def test_a_dry_run_of_the_chain_says_what_it_would_do_and_does_nothing(self):
         for runs, want in (

@@ -83,8 +83,10 @@ for v in "${WAIT_MINUTES:-75}" "${POLL_SECONDS:-60}"; do
         exit 2
     fi
 done
-wait_minutes="${WAIT_MINUTES:-75}"
-poll="${POLL_SECONDS:-60}"
+# 10# reads the digits as decimal: bash takes a leading zero (08) for octal and
+# the arithmetic after the wait began would fail.
+wait_minutes=$((10#${WAIT_MINUTES:-75}))
+poll=$((10#${POLL_SECONDS:-60}))
 os_workflow="${OS_IMAGE_WORKFLOW:-os-image-artifact.yml}"
 
 read -r -a notify <<<"${NOTIFY}"
@@ -103,6 +105,11 @@ decline() {
     echo "Not re-run: $1"
     exit 0
 }
+
+# announced turns true once the thread was told a wait for the OS image began.
+# From then on an early end is reported to the thread through stop, not declined
+# quietly.
+announced=false
 
 cat >"${work}/rows.jsonl"
 
@@ -176,7 +183,11 @@ tell_thread() {
 rerun_run() {
     read_run
     if [[ "${status}" != completed || "${conclusion}" != failure || "${latest}" != "${attempt}" ]]; then
-        decline "the run changed meanwhile (${status}${conclusion:+, ${conclusion}}, attempt ${latest}), so it is left alone."
+        local why="the run changed meanwhile (${status}${conclusion:+, ${conclusion}}, attempt ${latest}), so it is left alone."
+        if [[ "${announced}" == true ]]; then
+            stop "${why}"
+        fi
+        decline "${why}"
     fi
 
     # A refusal is written to the summary, not only to the log, so the reason is
@@ -293,6 +304,7 @@ image_chain() {
         fi
         tell_thread qualification:triage-image-wait "$(jq -nc --arg what "${what}" --arg os "${os_url}" --arg url "${RUN_URL}" \
             '{what: $what, os_run_url: $os, run_url: $url}')"
+        announced=true
 
         local deadline=$((SECONDS + wait_minutes * 60))
         while :; do
