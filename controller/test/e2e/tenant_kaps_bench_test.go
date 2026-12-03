@@ -28,14 +28,16 @@ import (
 )
 
 const (
-	// kapsBenchTimeout bounds one run spec, and the token it is given outlasts it.
+	// kapsBenchTimeout bounds one recipe, and the token it is given outlasts it.
 	kapsBenchTimeout = 30 * time.Minute
-	// kapsBenchTokenLifetime is how long a run spec's token is asked to last.
+	// kapsBenchTokenLifetime is how long a recipe's token is asked to last.
 	kapsBenchTokenLifetime = kapsBenchTimeout + 5*time.Minute
 	// kapsBenchStopGrace is kaps-bench's time after SIGTERM to remove an unfinished install.
 	kapsBenchStopGrace = 5 * time.Minute
 	// kapsBenchResults is written next to qualify-e2e.log, so qualify local collects it with the run.
 	kapsBenchResults = "kaps-bench-results.tar.gz"
+	// prometheusNamespace is where the suite installs Prometheus and where kaps-bench looks for it.
+	prometheusNamespace = "monitoring"
 	// prometheusInstallTimeout is how long helm waits for kube-prometheus-stack to become ready.
 	prometheusInstallTimeout = 10 * time.Minute
 	// prometheusSpecTimeout bounds the Prometheus spec, leaving helm time to report its own timeout.
@@ -47,15 +49,15 @@ const (
 //go:embed testdata/kube-prometheus-stack-values.yaml
 var kubePrometheusStackValues []byte
 
-// kapsBenchSetup is the one setup a tenant's run specs share.
+// kapsBenchSetup is the one setup a tenant's recipes share.
 type kapsBenchSetup struct {
 	attempted bool
-	// work holds the cluster context and kaps-bench's output dir, shared by every run spec.
+	// work holds the cluster context and kaps-bench's output dir, shared by every recipe.
 	work string
 	err  error
 }
 
-// validateTenantKapsBench installs Prometheus on a tenant that has none, then runs each run spec as its own spec.
+// validateTenantKapsBench installs Prometheus on a tenant that has none, then runs each recipe as its own spec.
 func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 	labels := Label("kaps-bench")
 	It("installs Prometheus on the tenant unless it has one", func(ctx context.Context) {
@@ -68,10 +70,10 @@ func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 		Expect(installPrometheus(ctx, tools)).To(Succeed(), "the tenant should have a Prometheus for kaps-bench")
 	}, labels, NodeTimeout(prometheusSpecTimeout))
 	var setup kapsBenchSetup
-	for i, spec := range kapsBenchRunSpecs {
-		It("runs kaps-bench run spec "+spec, func(ctx context.Context) {
-			if i == len(kapsBenchRunSpecs)-1 {
-				// Only the last run spec removes the work dir every run spec shares, so it goes at most once.
+	for i, recipe := range kapsBenchRecipes {
+		It("runs kaps-bench recipe "+recipe, func(ctx context.Context) {
+			if i == len(kapsBenchRecipes)-1 {
+				// Only the last recipe removes the work dir every recipe shares, so it goes at most once.
 				DeferCleanup(func() { _ = os.RemoveAll(setup.work) })
 			}
 			if reason := setup.skipReason(failed()); reason != "" {
@@ -83,7 +85,7 @@ func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 				return dir, err
 			})
 			Expect(err).NotTo(HaveOccurred(), "kaps-bench should be set up for the tenant")
-			// Rewrites the archive after every run spec, so an interrupted run keeps what finished.
+			// Rewrites the archive after every recipe, so an interrupted run keeps what finished.
 			DeferCleanup(func() {
 				Expect(keepKapsBenchResults(work, kapsBenchResults, CurrentSpecReport().Failed(), test.mgmt.Secrets...)).To(Succeed(),
 					"kaps-bench's results should be archived")
@@ -91,14 +93,14 @@ func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 			tools := newKapsBenchToolRun(ctx, test)
 			runCtx, cancel := context.WithDeadline(ctx, CurrentSpecReport().StartTime.Add(kapsBenchRunTimeout()))
 			defer cancel()
-			var publishTags []string
+			var publishArgs []string
 			if len(tools.env) > 0 {
 				// Read only when publishing: a run against the kube context may name no controller version.
-				publishTags = kapsBenchTags(expectSucceed(requireVersion(versionController)), os.Getenv)
+				publishArgs = kapsBenchPublishArgs(expectSucceed(requireVersion(versionController)), os.Getenv)
 			}
-			args := kapsBenchRunArgs(spec, tools.kubeconfig, filepath.Join(work, "cluster-context.yaml"), filepath.Join(work, "output"), tenantWorkers, publishTags)
+			args := kapsBenchRunArgs(recipe, kapsBenchRecipesRoot, kapsBenchDir, tools.kubeconfig, filepath.Join(work, "cluster-context.yaml"), filepath.Join(work, "output"), tenantWorkers, publishArgs)
 			binary := filepath.Join(kapsBenchDir, "kaps-bench")
-			Expect(tools.try(runCtx, kapsBenchDir, binary, args...)).To(Succeed(), "kaps-bench run spec %s should pass", spec)
+			Expect(tools.try(runCtx, kapsBenchDir, binary, args...)).To(Succeed(), "kaps-bench recipe %s should pass", recipe)
 		}, labels, NodeTimeout(kapsBenchTimeout))
 	}
 }
@@ -125,7 +127,7 @@ func prometheusInstallArgs(values string) []string {
 	return []string{
 		"install", "prometheus", "kube-prometheus-stack",
 		"--repo", "https://prometheus-community.github.io/helm-charts", "--version", "76.5.0",
-		"--namespace", "monitoring", "--create-namespace",
+		"--namespace", prometheusNamespace, "--create-namespace",
 		"--values", values,
 		"--wait", "--timeout", prometheusInstallTimeout.String(),
 	}
@@ -135,14 +137,14 @@ func prometheusInstallArgs(values string) []string {
 func (p *kapsBenchSetup) ensure(step func() (string, error)) (string, error) {
 	if !p.attempted {
 		p.attempted = true
-		// Stays set if step panics, so no run spec reads a half-written work dir.
+		// Stays set if step panics, so no recipe reads a half-written work dir.
 		p.err = errors.New("the kaps-bench setup did not finish")
 		p.work, p.err = step()
 	}
 	return p.work, p.err
 }
 
-// skipReason returns why a run spec skips, or nothing when it runs.
+// skipReason returns why a recipe skips, or nothing when it runs.
 func (p *kapsBenchSetup) skipReason(earlierFailure bool) string {
 	switch {
 	case !p.attempted && earlierFailure:
@@ -155,7 +157,7 @@ func (p *kapsBenchSetup) skipReason(earlierFailure bool) string {
 
 // setUpKapsBench returns a new work dir holding the cluster context kaps-bench records each run under.
 func setUpKapsBench(ctx context.Context, test *tenantTest) string {
-	Expect(requireKapsBenchTools(kapsBenchRunSpecs, kapsBenchDir)).To(Succeed())
+	Expect(requireKapsBenchTools(kapsBenchRecipes, kapsBenchDir, kapsBenchRecipesRoot)).To(Succeed())
 
 	By("Writing the cluster context kaps-bench records each run under")
 	admin := expectSucceed(test.tenantClients.GetAdminClient(ctx, test.cluster.Name))
@@ -167,18 +169,18 @@ func setUpKapsBench(ctx context.Context, test *tenantTest) string {
 	return dir
 }
 
-// parseKapsBenchRunSpecs returns the comma separated run specs, refusing an empty one.
-func parseKapsBenchRunSpecs(value string) ([]string, error) {
-	specs := strings.Split(value, ",")
-	if slices.Contains(specs, "") {
-		return nil, fmt.Errorf("-e2e.kaps-bench-run-specs %q has an empty run spec", value)
+// parseKapsBenchRecipes returns the comma separated recipes, refusing an empty one.
+func parseKapsBenchRecipes(value string) ([]string, error) {
+	recipes := strings.Split(value, ",")
+	if slices.Contains(recipes, "") {
+		return nil, fmt.Errorf("-e2e.kaps-bench-recipes %q has an empty recipe", value)
 	}
-	return specs, nil
+	return recipes, nil
 }
 
-// requireKapsBenchTools returns an error naming each tool, folder or setting the run specs cannot run with.
-func requireKapsBenchTools(specs []string, dir string) error {
-	if len(specs) == 0 {
+// requireKapsBenchTools returns an error naming each tool, folder or setting the recipes cannot run with.
+func requireKapsBenchTools(recipes []string, dir, recipesRoot string) error {
+	if len(recipes) == 0 {
 		return nil
 	}
 	var errs []error
@@ -195,11 +197,12 @@ func requireKapsBenchTools(specs []string, dir string) error {
 		if _, err := exec.LookPath(filepath.Join(dir, "kaps-bench")); err != nil {
 			errs = append(errs, fmt.Errorf("kaps-bench folder %s has no kaps-bench to run: %w", dir, err))
 		}
-		for _, spec := range specs {
-			if _, err := os.Stat(filepath.Join(dir, "run-specs", spec)); err != nil {
-				errs = append(errs, fmt.Errorf("kaps-bench has no run spec %s: %w", spec, err))
-			}
+		if _, err := os.Stat(filepath.Join(dir, "cache")); err != nil {
+			errs = append(errs, fmt.Errorf("kaps-bench folder %s has no package cache: %w", dir, err))
 		}
+	}
+	if recipesRoot == "" {
+		errs = append(errs, errors.New("-e2e.kaps-bench-recipes-root names no recipe package, so set E2E_KAPS_BENCH_RECIPES_ROOT"))
 	}
 	for _, tool := range []string{"helm", "kubectl"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -213,36 +216,34 @@ func requireKapsBenchTools(specs []string, dir string) error {
 	return errors.Join(errs...)
 }
 
-// kapsBenchRunArgs returns run arguments publishing to OpenSearch under publishTags, else locally.
-func kapsBenchRunArgs(spec, kubeconfig, clusterContext, outputDir string, nodeCount int, publishTags []string) []string {
-	args := []string{
-		"run", spec,
+// kapsBenchRunArgs returns the run arguments for recipe, read from dir's package cache.
+func kapsBenchRunArgs(recipe, recipesRoot, dir, kubeconfig, clusterContext, outputDir string, nodeCount int, publishArgs []string) []string {
+	return append([]string{
+		"run", recipe,
+		"--recipes-root", recipesRoot,
+		"--cache-dir", filepath.Join(dir, "cache"),
 		"--kubeconfig", kubeconfig,
 		"--cluster-context", clusterContext,
 		"--output-dir", outputDir,
-		"--param", fmt.Sprintf("NODE_COUNT=%d", nodeCount),
-	}
-	if len(publishTags) == 0 {
-		return append(args, "--local-publisher")
-	}
-	for _, tag := range publishTags {
-		args = append(args, "--tags", tag)
-	}
-	return args
+		"--env", fmt.Sprintf("NODE_COUNT=%d", nodeCount),
+		"--prometheus-namespace", prometheusNamespace,
+		// A KPI miss stays in the run's verdict, so only a run that breaks fails the spec.
+		"--non-blocking",
+	}, publishArgs...)
 }
 
-// kapsBenchTags returns a published run's tags, ci_job_url only inside a GitHub Actions run.
-func kapsBenchTags(release string, getenv func(string) string) []string {
-	var tags []string
+// kapsBenchPublishArgs returns a published run's tag and subject flags, ci_job_url only in GitHub Actions.
+func kapsBenchPublishArgs(release string, getenv func(string) string) []string {
+	var args []string
 	server, repo, runID := getenv("GITHUB_SERVER_URL"), getenv("GITHUB_REPOSITORY"), getenv("GITHUB_RUN_ID")
 	if server != "" && repo != "" && runID != "" {
 		runURL := server + "/" + repo + "/actions/runs/" + runID
 		if attempt := getenv("GITHUB_RUN_ATTEMPT"); attempt != "" {
 			runURL += "/attempts/" + attempt
 		}
-		tags = append(tags, "ci_job_url="+runURL)
+		args = append(args, "--tag", "ci_job_url="+runURL)
 	}
-	return append(tags, "release_version="+release, "release_source=nvke")
+	return append(args, "--subject", "kind=release", "--subject", "release.version="+release, "--subject", "release.source=nvke")
 }
 
 // kapsBenchClusterContext returns the cluster context kaps-bench records a tenant's runs under.
@@ -250,7 +251,7 @@ func kapsBenchClusterContext(name, uid string) ([]byte, error) {
 	return yaml.Marshal(map[string]map[string]string{"cluster": {"name": name, "uuid": uid}})
 }
 
-// newKapsBenchToolRun returns a temp dir holding a relayed admin kubeconfig whose token outlasts a run spec.
+// newKapsBenchToolRun returns a temp dir holding a relayed admin kubeconfig whose token outlasts a recipe.
 func newKapsBenchToolRun(ctx context.Context, test *tenantTest) *tenantToolRun {
 	// Ginkgo's spec context carries no deadline, so this one lets a capped token be reported.
 	ctx, cancel := context.WithTimeout(ctx, kapsBenchTimeout)
@@ -275,7 +276,7 @@ func kapsBenchOpenSearchEnv(getenv func(string) string) []string {
 	return env
 }
 
-// kapsBenchRunTimeout returns how long a run spec runs kaps-bench so its stop ends by the limit.
+// kapsBenchRunTimeout returns how long a recipe runs kaps-bench so its stop ends by the limit.
 func kapsBenchRunTimeout() time.Duration {
 	stopping := tenantToolRun{stopGrace: kapsBenchStopGrace}
 	// aicrKillGrace also bounds the process listing that comes before SIGTERM.
@@ -292,7 +293,7 @@ func keepKapsBenchResults(work, dest string, specFailed bool, secrets ...string)
 	case err == nil:
 		GinkgoLogr.Info("archived kaps-bench's results", "path", dest)
 	case specFailed:
-		GinkgoLogr.Error(err, "could not archive kaps-bench's results after the run spec failed")
+		GinkgoLogr.Error(err, "could not archive kaps-bench's results after the recipe failed")
 		return nil
 	}
 	return err

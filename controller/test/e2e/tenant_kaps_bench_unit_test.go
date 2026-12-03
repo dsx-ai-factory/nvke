@@ -7,10 +7,12 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"errors"
+	"flag"
 	"io"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,29 +20,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestParseKapsBenchRunSpecs(t *testing.T) {
+// kapsRecipesRoot is a recipe package pinned the way the kaps-bench-recipes step pins one.
+const kapsRecipesRoot = "oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:8175e48dd9f0ca814caa7caf5b28ae0f5fe6a272@sha256:d6d21a3fd3d76f476e4f0f829397974ccf42dea4fe869183466d611f76d81ad5"
+
+func TestKapsBenchFlags(t *testing.T) {
+	for _, name := range []string{"e2e.kaps-bench-recipes", "e2e.kaps-bench-dir", "e2e.kaps-bench-recipes-root"} {
+		t.Log("Testing: -" + name + " is registered and empty by default, so a stream without recipes runs none")
+		f := flag.Lookup(name)
+		require.NotNil(t, f, name)
+		require.Empty(t, f.DefValue, name)
+	}
+}
+
+func TestParseKapsBenchRecipes(t *testing.T) {
 	tests := []struct {
 		name     string
 		value    string
 		expected []string
 	}{
-		{name: "one run spec", value: "smoke/smoke.yaml", expected: []string{"smoke/smoke.yaml"}},
-		{name: "two run specs in order", value: "smoke/smoke.yaml,netperf/hostnet-stream.yaml", expected: []string{"smoke/smoke.yaml", "netperf/hostnet-stream.yaml"}},
+		{name: "one recipe", value: "nvke-scale/cluster-density-v2", expected: []string{"nvke-scale/cluster-density-v2"}},
+		{name: "two recipes in order", value: "nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni", expected: []string{"nvke-scale/cluster-density-v2", "nvke-scale/scalability-node-density-cni"}},
 		{name: "an empty value", value: ""},
-		{name: "an empty entry", value: "smoke/smoke.yaml,"},
+		{name: "an empty entry", value: "nvke-scale/cluster-density-v2,"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			specs, err := parseKapsBenchRunSpecs(tc.value)
+			recipes, err := parseKapsBenchRecipes(tc.value)
 			if tc.expected == nil {
-				t.Log("Testing: an empty entry is refused, so kaps-bench is never run with an empty run spec")
+				t.Log("Testing: an empty entry is refused, so kaps-bench is never run with an empty recipe")
 				require.ErrorContains(t, err, "empty")
-				require.Nil(t, specs)
+				require.Nil(t, recipes)
 				return
 			}
-			t.Log("Testing: the run specs come back in the order given")
+			t.Log("Testing: the recipes come back in the order given")
 			require.NoError(t, err)
-			require.Equal(t, tc.expected, specs)
+			require.Equal(t, tc.expected, recipes)
 		})
 	}
 }
@@ -51,13 +65,8 @@ func TestRequireKapsBenchTools(t *testing.T) {
 	t.Setenv("PATH", writeTools(t, map[string]string{"helm": "", "kubectl": ""}))
 	folder := func() string {
 		dir := t.TempDir()
-		for file, mode := range map[string]os.FileMode{
-			"kaps-bench":                 0o700,
-			"run-specs/smoke/smoke.yaml": 0o600,
-		} {
-			require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, file)), 0o700))
-			require.NoError(t, os.WriteFile(filepath.Join(dir, file), nil, mode))
-		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "kaps-bench"), nil, 0o700))
+		require.NoError(t, os.Mkdir(filepath.Join(dir, "cache"), 0o700))
 		return dir
 	}
 	without := func(file string) string {
@@ -77,27 +86,29 @@ func TestRequireKapsBenchTools(t *testing.T) {
 	require.NoError(t, err)
 	relative, err := filepath.Rel(wd, dir)
 	require.NoError(t, err)
-	specs := []string{"smoke/smoke.yaml"}
+	recipes := []string{"nvke-scale/cluster-density-v2"}
 	tests := []struct {
 		name     string
-		specs    []string
+		recipes  []string
 		dir      string
+		root     string
 		expected []string
 	}{
-		{name: "no run specs needs nothing", dir: ""},
-		{name: "everything is here", specs: specs, dir: dir},
-		{name: "no folder named", specs: specs, dir: "", expected: []string{"E2E_KAPS_BENCH_DIR"}},
-		{name: "a folder that does not exist", specs: specs, dir: filepath.Join(dir, "absent"), expected: []string{"-e2e.kaps-bench-dir"}},
-		{name: "a file in place of the folder", specs: specs, dir: file, expected: []string{"is not a folder"}},
-		{name: "a relative folder path", specs: specs, dir: relative, expected: []string{"is not an absolute path"}},
-		{name: "no kaps-bench in the folder", specs: specs, dir: without("kaps-bench"), expected: []string{"has no kaps-bench to run"}},
-		{name: "a kaps-bench without the execute bit", specs: specs, dir: notExecutable("kaps-bench"), expected: []string{"has no kaps-bench to run", "permission denied"}},
-		{name: "a run spec the folder lacks", specs: []string{"smoke/smoke.yaml", "smoke/smok.yaml"}, dir: dir, expected: []string{"kaps-bench has no run spec smoke/smok.yaml"}},
+		{name: "no recipes needs nothing"},
+		{name: "everything is here", recipes: recipes, dir: dir, root: kapsRecipesRoot},
+		{name: "no folder named", recipes: recipes, root: kapsRecipesRoot, expected: []string{"E2E_KAPS_BENCH_DIR"}},
+		{name: "a folder that does not exist", recipes: recipes, dir: filepath.Join(dir, "absent"), root: kapsRecipesRoot, expected: []string{"-e2e.kaps-bench-dir"}},
+		{name: "a file in place of the folder", recipes: recipes, dir: file, root: kapsRecipesRoot, expected: []string{"is not a folder"}},
+		{name: "a relative folder path", recipes: recipes, dir: relative, root: kapsRecipesRoot, expected: []string{"is not an absolute path"}},
+		{name: "no kaps-bench in the folder", recipes: recipes, dir: without("kaps-bench"), root: kapsRecipesRoot, expected: []string{"has no kaps-bench to run"}},
+		{name: "a kaps-bench without the execute bit", recipes: recipes, dir: notExecutable("kaps-bench"), root: kapsRecipesRoot, expected: []string{"has no kaps-bench to run", "permission denied"}},
+		{name: "no package cache in the folder", recipes: recipes, dir: without("cache"), root: kapsRecipesRoot, expected: []string{"has no package cache"}},
+		{name: "no recipe package named", recipes: recipes, dir: dir, expected: []string{"E2E_KAPS_BENCH_RECIPES_ROOT"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Log("Testing: each missing piece is named in the one error")
-			err := requireKapsBenchTools(tc.specs, tc.dir)
+			err := requireKapsBenchTools(tc.recipes, tc.dir, tc.root)
 			if len(tc.expected) == 0 {
 				require.NoError(t, err)
 				return
@@ -105,30 +116,30 @@ func TestRequireKapsBenchTools(t *testing.T) {
 			for _, want := range tc.expected {
 				require.ErrorContains(t, err, want)
 			}
-			if tc.name != "a run spec the folder lacks" {
-				t.Log("Testing: one cause gives one error, so a missing folder names no run spec")
-				require.NotContains(t, err.Error(), "has no run spec")
+			if tc.name != "no package cache in the folder" {
+				t.Log("Testing: one cause gives one error, so a missing folder names no package cache")
+				require.NotContains(t, err.Error(), "package cache")
 			}
 		})
 	}
 
 	for _, tc := range []struct {
 		name     string
-		specs    []string
+		recipes  []string
 		tools    map[string]string
 		expected []string
 	}{
-		{name: "no helm on PATH", specs: specs, tools: map[string]string{"kubectl": ""}, expected: []string{"helm is not on PATH"}},
-		{name: "no kubectl on PATH", specs: specs, tools: map[string]string{"helm": ""}, expected: []string{"kubectl is not on PATH"}},
-		{name: "neither on PATH", specs: specs, expected: []string{"helm is not on PATH", "kubectl is not on PATH"}},
-		{name: "neither on PATH and no run specs"},
+		{name: "no helm on PATH", recipes: recipes, tools: map[string]string{"kubectl": ""}, expected: []string{"helm is not on PATH"}},
+		{name: "no kubectl on PATH", recipes: recipes, tools: map[string]string{"helm": ""}, expected: []string{"kubectl is not on PATH"}},
+		{name: "neither on PATH", recipes: recipes, expected: []string{"helm is not on PATH", "kubectl is not on PATH"}},
+		{name: "neither on PATH and no recipes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Log("Doing: a complete kaps-bench folder with only this case's tools on PATH")
 			t.Setenv("PATH", writeTools(t, tc.tools))
-			err := requireKapsBenchTools(tc.specs, dir)
+			err := requireKapsBenchTools(tc.recipes, dir, kapsRecipesRoot)
 			if len(tc.expected) == 0 {
-				t.Log("Testing: a run with no kaps-bench run specs needs neither tool")
+				t.Log("Testing: a run with no kaps-bench recipes needs neither tool")
 				require.NoError(t, err)
 				return
 			}
@@ -153,7 +164,7 @@ func TestRequireKapsBenchTools(t *testing.T) {
 			t.Log("Doing: a complete folder with this case's OpenSearch endpoint and password")
 			t.Setenv("KB_OPENSEARCH_URL", tc.url)
 			t.Setenv("KB_OPENSEARCH_PASS", tc.pass)
-			err := requireKapsBenchTools(specs, dir)
+			err := requireKapsBenchTools(recipes, dir, kapsRecipesRoot)
 			if tc.expected == "" {
 				t.Log("Testing: the password is accepted")
 				require.NoError(t, err)
@@ -169,45 +180,36 @@ func TestRequireKapsBenchTools(t *testing.T) {
 }
 
 func TestKapsBenchRunArgs(t *testing.T) {
+	local := []string{
+		"run", "nvke-scale/cluster-density-v2",
+		"--recipes-root", kapsRecipesRoot,
+		"--cache-dir", "/k/cache",
+		"--kubeconfig", "/w/kubeconfig",
+		"--cluster-context", "/w/cluster-context.yaml",
+		"--output-dir", "/w/output",
+		"--env", "NODE_COUNT=20",
+		"--prometheus-namespace", "monitoring",
+		"--non-blocking",
+	}
+	publish := []string{"--subject", "kind=release", "--subject", "release.version=v0.24.0", "--subject", "release.source=nvke"}
 	for _, tc := range []struct {
 		name        string
-		publishTags []string
+		publishArgs []string
 		want        []string
 	}{
-		{
-			name: "no publish tags publishes locally",
-			want: []string{
-				"run", "smoke/smoke.yaml",
-				"--kubeconfig", "/w/kubeconfig",
-				"--cluster-context", "/w/cluster-context.yaml",
-				"--output-dir", "/w/output",
-				"--param", "NODE_COUNT=3",
-				"--local-publisher",
-			},
-		},
-		{
-			name:        "publish tags publish to OpenSearch under them",
-			publishTags: []string{"release_version=v0.24.0", "release_source=nvke"},
-			want: []string{
-				"run", "smoke/smoke.yaml",
-				"--kubeconfig", "/w/kubeconfig",
-				"--cluster-context", "/w/cluster-context.yaml",
-				"--output-dir", "/w/output",
-				"--param", "NODE_COUNT=3",
-				"--tags", "release_version=v0.24.0",
-				"--tags", "release_source=nvke",
-			},
-		},
+		{name: "a run that does not publish", want: local},
+		{name: "a published run ends with its tag and subject flags", publishArgs: publish, want: append(slices.Clone(local), publish...)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Log("Testing: kaps-bench runs the spec against the tenant's 3 workers, publishing locally only without publish tags")
-			got := kapsBenchRunArgs("smoke/smoke.yaml", "/w/kubeconfig", "/w/cluster-context.yaml", "/w/output", 3, tc.publishTags)
+			t.Log("Testing: kaps-bench runs the pinned recipe offline from the cache against the tenant's 20 workers")
+			got := kapsBenchRunArgs("nvke-scale/cluster-density-v2", kapsRecipesRoot, "/k", "/w/kubeconfig", "/w/cluster-context.yaml", "/w/output", 20, tc.publishArgs)
 			require.Equal(t, tc.want, got)
 		})
 	}
 }
 
-func TestKapsBenchTags(t *testing.T) {
+func TestKapsBenchPublishArgs(t *testing.T) {
+	release := []string{"--subject", "kind=release", "--subject", "release.version=v0.24.0", "--subject", "release.source=nvke"}
 	for _, tc := range []struct {
 		name string
 		vars map[string]string
@@ -221,23 +223,19 @@ func TestKapsBenchTags(t *testing.T) {
 				"GITHUB_RUN_ID":      "42",
 				"GITHUB_RUN_ATTEMPT": "2",
 			},
-			want: []string{
-				"ci_job_url=https://github.com/dsx-ai-factory/nvke/actions/runs/42/attempts/2",
-				"release_version=v0.24.0",
-				"release_source=nvke",
-			},
+			want: append([]string{"--tag", "ci_job_url=https://github.com/dsx-ai-factory/nvke/actions/runs/42/attempts/2"}, release...),
 		},
 		{
 			name: "a run with no run ID has no ci_job_url",
 			vars: map[string]string{"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "dsx-ai-factory/nvke"},
-			want: []string{"release_version=v0.24.0", "release_source=nvke"},
+			want: release,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Log("Doing: the tags for release v0.24.0")
-			tags := kapsBenchTags("v0.24.0", func(name string) string { return tc.vars[name] })
-			t.Log("Testing: the run is tagged with its release and, inside GitHub Actions, its run")
-			require.Equal(t, tc.want, tags)
+			t.Log("Doing: the publish flags for release v0.24.0")
+			args := kapsBenchPublishArgs("v0.24.0", func(name string) string { return tc.vars[name] })
+			t.Log("Testing: the run's subject is the release, tagged inside GitHub Actions with its run")
+			require.Equal(t, tc.want, args)
 		})
 	}
 }
@@ -300,8 +298,8 @@ func TestKeepKapsBenchResults(t *testing.T) {
 		specFailed bool
 		expected   string
 	}{
-		{name: "the run spec passed, so lost results fail it", work: t.TempDir(), expected: "archiving"},
-		{name: "the run spec failed, so its failure stays the verdict", work: t.TempDir(), specFailed: true},
+		{name: "the recipe passed, so lost results fail it", work: t.TempDir(), expected: "archiving"},
+		{name: "the recipe failed, so its failure stays the verdict", work: t.TempDir(), specFailed: true},
 		{name: "no setup ran, so there is nothing to archive", work: ""},
 	}
 	for _, tc := range tests {
@@ -318,7 +316,7 @@ func TestKeepKapsBenchResults(t *testing.T) {
 		})
 	}
 
-	t.Run("the run spec passed, so its results are archived without the run's withheld values", func(t *testing.T) {
+	t.Run("the recipe passed, so its results are archived without the run's withheld values", func(t *testing.T) {
 		work := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(work, "output"), 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(work, "output", "preflight.json"), []byte(`{"server":"https://api.example.test:6443"}`), 0o600))
@@ -345,24 +343,24 @@ func TestKapsBenchSetupRunsOnce(t *testing.T) {
 			var setup kapsBenchSetup
 			calls := 0
 			step := func() (string, error) { calls++; return tc.step() }
-			t.Log("Testing: no earlier failure and no setup yet means the run spec runs")
+			t.Log("Testing: no earlier failure and no setup yet means the recipe runs")
 			require.Empty(t, setup.skipReason(false))
 
 			first, firstErr := setup.ensure(step)
 			second, secondErr := setup.ensure(step)
-			t.Log("Testing: two run specs set up once and see the same dir and error")
+			t.Log("Testing: two recipes set up once and see the same dir and error")
 			require.Equal(t, 1, calls)
 			require.Equal(t, first, second)
 			require.Equal(t, firstErr, secondErr)
 			if tc.expected == "" {
 				require.NoError(t, firstErr)
 				require.Equal(t, "/tmp/kaps-bench-1", first)
-				require.Empty(t, setup.skipReason(true), "a failed run spec does not skip the next one")
+				require.Empty(t, setup.skipReason(true), "a failed recipe does not skip the next one")
 				return
 			}
 			require.ErrorContains(t, firstErr, tc.expected)
 			require.Empty(t, first)
-			t.Log("Testing: later run specs skip, naming the setup failure")
+			t.Log("Testing: later recipes skip, naming the setup failure")
 			require.Contains(t, setup.skipReason(false), "kaps-bench was not set up for the tenant: ")
 		})
 	}
@@ -375,7 +373,7 @@ func TestKapsBenchSetupRunsOnce(t *testing.T) {
 	t.Run("a setup that panics", func(t *testing.T) {
 		var setup kapsBenchSetup
 		require.Panics(t, func() { _, _ = setup.ensure(func() (string, error) { panic("relay closed") }) })
-		t.Log("Testing: the stored error stays, so no run spec reads a half-written work dir")
+		t.Log("Testing: the stored error stays, so no recipe reads a half-written work dir")
 		work, err := setup.ensure(func() (string, error) { t.Fatal("set up twice"); return "", nil })
 		require.Empty(t, work)
 		require.ErrorContains(t, err, "the kaps-bench setup did not finish")
@@ -450,7 +448,7 @@ func TestInstallPrometheus(t *testing.T) {
 }
 
 func TestKapsBenchTimeoutAndToken(t *testing.T) {
-	t.Log("Testing: the token outlasts a run spec's own limit by five minutes")
+	t.Log("Testing: the token outlasts a recipe's own limit by five minutes")
 	require.Equal(t, 35*time.Minute, kapsBenchTokenLifetime)
 
 	t.Log("Testing: listing the groups, the stop grace and the pipe wait all end inside the limit")
@@ -470,7 +468,7 @@ func TestArchiveKapsBenchResults(t *testing.T) {
 	files := map[string]string{
 		run + "/preflight.json": `{"checks":[{"name":"healthz","message":"dial tcp ` + withheld + `:443: connect: connection refused"}]}`,
 		run + "/results.json":   `{"passed":true}`,
-		"summary.txt":           "1 run spec ran\n",
+		"summary.txt":           "1 recipe ran\n",
 	}
 	for name, content := range files {
 		require.NoError(t, os.WriteFile(filepath.Join(output, name), []byte(content), 0o600))

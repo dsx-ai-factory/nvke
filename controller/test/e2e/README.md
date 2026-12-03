@@ -1367,7 +1367,7 @@ M nodes labeled `node-role.kubernetes.io/monitoring` and tainted
 and labels the workers `node-role.kubernetes.io/worker`. A site the suite
 builds then allowlists both label keys in its controller, and the capacity
 check asks for N + M workers. With M at 0, a run given
-`-e2e.kaps-bench-run-specs` still labels the workers
+`-e2e.kaps-bench-recipes` still labels the workers
 `node-role.kubernetes.io/worker`, and a site the suite builds allowlists that
 key alone. A site the suite did not build, as in the
 `nico-forge` lane, answers the create with a 400 unless its
@@ -1403,29 +1403,36 @@ three tools and adds 65 minutes to each clock. `qualify local` takes the same
 switch as `--tenant-gpu-runtime`, and checks the three tools and a `timeout`
 are on `PATH` before it takes a machine.
 
-`-e2e.kaps-bench-run-specs=smoke/smoke.yaml` (a comma separated list) runs those
-kaps-bench run specs, each as its own spec, on the tenant once its checks pass,
-from the kaps-bench folder `-e2e.kaps-bench-dir` names. Before them, one spec
+`-e2e.kaps-bench-recipes=nvke-scale/cluster-density-v2` (a comma separated list) runs those
+kaps-bench recipes, each as its own spec, on the tenant once its checks pass,
+with the binary in the kaps-bench folder `-e2e.kaps-bench-dir` names and the recipe
+package `-e2e.kaps-bench-recipes-root` names, read from that folder's `cache`. Before them, one spec
 asks the tenant for the `prometheuses.monitoring.coreos.com` CRD with `kubectl`.
 Without it, the spec installs kube-prometheus-stack as release `prometheus` in
 namespace `monitoring` with `helm install`, from
 `https://prometheus-community.github.io/helm-charts`. Its images come from
 `quay.io` and `registry.k8s.io`, and Prometheus stays for the following runs.
 With it, the spec installs nothing.
-A run needs `helm` and `kubectl` on `PATH` and, in the kaps-bench folder, the
-`kaps-bench` binary and `run-specs`. CI sets up `helm` and `kubectl` and sets both
-flags for the perf stream, and the results land in
-`kaps-bench-results.tar.gz` in this directory.
-Every lane checks the folder and the two tools before it takes a machine: the site lane in its
+A run needs `helm` and `kubectl` on `PATH`, the `kaps-bench` binary and `cache`
+in the kaps-bench folder, and a recipes root. For the perf stream, CI sets up `helm` and `kubectl`,
+runs `kaps-bench validate` on each recipe before it takes a machine, and sets the three flags.
+Results land in `kaps-bench-results.tar.gz` in this directory.
+Every lane checks the folder, the recipes root and the two tools before it takes a machine: the site lane in its
 first step at stage `full`, the `nico-forge` lane at the start of the tenant create.
-Each run gets the tenant's worker count as kaps-bench's `NODE_COUNT` parameter.
+Each run passes the tenant's worker count to the recipe as `--env NODE_COUNT`, and passes
+`--prometheus-namespace monitoring` and `--non-blocking`. With `--non-blocking`, a run that fails at
+`sla_violation` or `kpi_missing` is recorded in the results and passes the spec. One failed Prometheus
+query makes the checks on its metric `invalid` instead of failing the run, so the run can end
+`kpi_missing`, which also passes the spec. A Prometheus collection that fails as a whole, a failed
+prepare teardown, or a failure at any other stage, such as preflight, recipe load or publish, still
+fails it.
 
-kaps-bench publishes its results to OpenSearch instead when the shell that runs
+kaps-bench also publishes its results to OpenSearch when the shell that runs
 the suite sets an endpoint:
 
 | Name | What it is |
 |---|---|
-| `KB_OPENSEARCH_URL` | OpenSearch endpoint. Secret. Empty keeps the results local. |
+| `KB_OPENSEARCH_URL` | OpenSearch endpoint. Secret. Empty publishes nothing. |
 | `KB_OPENSEARCH_USER`, `KB_OPENSEARCH_PASS` | Basic auth for the endpoint. Secret. Uploaded files keep the user name readable. |
 
 Both lanes create the same `nico-forge` tenant and both entries carry that
@@ -1444,7 +1451,7 @@ providers by name. Measured against this tree with `-ginkgo.dry-run` and
 
 `-e2e.tenant-gpu-runtime` adds one spec to each lane's tenant, or two with
 `-e2e.capabilities=gpu=gb200,ubuntu=24.04`.
-`-e2e.kaps-bench-run-specs` adds one spec labeled `kaps-bench` for each run spec,
+`-e2e.kaps-bench-recipes` adds one spec labeled `kaps-bench` for each recipe,
 and one more for Prometheus, to each lane's tenant.
 
 `-e2e.site-stage`, not the label, is what decides whether a machine is

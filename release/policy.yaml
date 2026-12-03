@@ -106,7 +106,7 @@ spec:
   # `parameters` are the settings of a stream's run: the environment file it
   # runs against, the workers its tenant gets, the suite's timeout, the
   # TestGrid group it publishes to in place of the subject's and the kaps-bench
-  # run specs the suite runs on the tenant. They
+  # recipes the suite runs on the tenant. They
   # configure the run and nothing selects on them, which is why they are not
   # capabilities. Only the fields declared in Parameters are accepted, and a
   # stream that names none runs as the others do.
@@ -131,13 +131,13 @@ spec:
     # may run for 400 minutes, which the timeouts around it are derived from.
     # Its results go to their own TestGrid group, nvke-scale.
     # Of those minutes, up to 15 install Prometheus on the tenant when it has
-    # none, and up to 30 each run kaps-bench's smoke and cluster-density-v2
-    # run specs, leaving 325 for the stream's own steps.
+    # none, and up to 30 run kaps-bench's cluster-density-v2 recipe, leaving
+    # 355 for the stream's own steps.
     # Its tenant create wait and readiness wait each grow with the node count,
     # 60 minutes each at 25 nodes.
     - name: forge-cpu-amd64-ubuntu-24.04-kube-1.36-perf
       capabilities: {provider: forge, machineType: cpu, arch: amd64, ubuntu: "24.04", kube: "1.36", profile: perf}
-      parameters: {environment: forge-perf, tenantWorkers: 20, monitoringWorkers: 2, tenantControlPlaneNodes: 3, suiteTimeoutMinutes: 400, testGridGroup: nvke-scale, kapsBenchRunSpecs: [smoke/smoke.yaml, baseline/cluster-density-v2.yaml]}
+      parameters: {environment: forge-perf, tenantWorkers: 20, monitoringWorkers: 2, tenantControlPlaneNodes: 3, suiteTimeoutMinutes: 400, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
 
     # The DSX datahall, which is amd64 throughout, on L40S. The gpu is matched
     # against the model the datahall's instance type provides in dsx.yaml.

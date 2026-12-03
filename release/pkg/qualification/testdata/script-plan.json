@@ -128,9 +128,9 @@
             "monitoringWorkers": 1,
             "tenantControlPlaneNodes": 3,
             "suiteTimeoutMinutes": 215,
-            "kapsBenchRunSpecs": [
-              "smoke/smoke.yaml",
-              "netperf/hostnet-stream.yaml"
+            "kapsBenchRecipes": [
+              "nvke-scale/cluster-density-v2",
+              "nvke-scale/scalability-node-density-cni"
             ]
           },
           "dependencies": [
