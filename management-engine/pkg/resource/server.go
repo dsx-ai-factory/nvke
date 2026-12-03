@@ -297,7 +297,7 @@ func (h limitsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	err := http.NewResponseController(w).SetReadDeadline(deadline)
 	if err != nil {
 		WriteError(w, problem(
-			http.StatusInternalServerError, deadlineFailedCode, "The request deadline could not be established.",
+			http.StatusInternalServerError, internalErrorCode, "The request could not be processed.",
 		), h.opts.Naming)
 		return
 	}

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/getkin/kin-openapi/openapi3"
 
@@ -94,6 +95,51 @@ func nameSchemas(spec *openapi3.T, naming resource.Naming, published *strings.Re
 			return word
 		})
 		schema.Description = published.Replace(schema.Description)
+		schema.Description = spellLeadingTypeName(schema.Description, spec.Components.Schemas)
 		return nil
 	})
+}
+
+// keptLeadingWords are product or protocol names that start a description and are not Go type names.
+var keptLeadingWords = map[string]bool{"NICo": true, "ETag": true}
+
+// spellLeadingTypeName rewrites a description that opens with a Go type name, such as NodePool or
+// ClaimMapping, as words ("Node pool"). Doc comments on struct types begin with the type name, which
+// is not part of the public contract. Names of schemas published in the document are kept.
+func spellLeadingTypeName(description string, published openapi3.Schemas) string {
+	end := strings.IndexFunc(description, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	if end < 0 {
+		// A description that is only an identifier is a reference, not a sentence about a Go type.
+		return description
+	}
+	word := description[:end]
+	if _, exists := published[word]; exists || keptLeadingWords[word] {
+		return description
+	}
+	parts := splitCamel(word)
+	if len(parts) < 2 || word == strings.ToUpper(word) || !unicode.IsUpper([]rune(word)[0]) {
+		return description
+	}
+	for i, part := range parts {
+		if i > 0 && part != strings.ToUpper(part) {
+			parts[i] = strings.ToLower(part)
+		}
+	}
+	return strings.Join(parts, " ") + description[end:]
+}
+
+// splitCamel splits an identifier into words, keeping acronyms such as JWT or CIDR together.
+func splitCamel(name string) []string {
+	runes := []rune(name)
+	var words []string
+	start := 0
+	for i := 1; i < len(runes); i++ {
+		boundary := unicode.IsUpper(runes[i]) && (unicode.IsLower(runes[i-1]) || unicode.IsDigit(runes[i-1]) ||
+			unicode.IsUpper(runes[i-1]) && i+1 < len(runes) && unicode.IsLower(runes[i+1]))
+		if boundary {
+			words = append(words, string(runes[start:i]))
+			start = i
+		}
+	}
+	return append(words, string(runes[start:]))
 }

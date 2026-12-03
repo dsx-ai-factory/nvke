@@ -61,7 +61,7 @@ func resolve(ctx context.Context, r dynamic.ResourceInterface, identifier string
 				return nil, err
 			}
 			// An unavailable collection, expired internal continuation or deadline cannot prove UID absence.
-			return nil, problem(http.StatusServiceUnavailable, datastoreUnavailableCode, "The datastore is unavailable.")
+			return nil, problem(http.StatusServiceUnavailable, serviceUnavailableCode, "The service is temporarily unavailable.")
 		}
 		for i := range page.Items {
 			if seen == MaxUIDLookupItems {
@@ -79,12 +79,13 @@ func resolve(ctx context.Context, r dynamic.ResourceInterface, identifier string
 		}
 		if len(page.Items) == 0 {
 			return nil, problem(
-				http.StatusServiceUnavailable, datastoreUnavailableCode, "The UID lookup could not be completed.",
+				http.StatusServiceUnavailable, serviceUnavailableCode, "The lookup could not be completed. Retry the request.",
 			)
 		}
 		if seen == MaxUIDLookupItems {
 			return nil, problem(
-				http.StatusServiceUnavailable, datastoreUnavailableCode, "The resource collection exceeds the UID lookup limit.",
+				http.StatusServiceUnavailable, serviceUnavailableCode,
+				"The collection is too large to look up by UID. Use the resource name.",
 			)
 		}
 	}

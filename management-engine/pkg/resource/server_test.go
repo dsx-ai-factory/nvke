@@ -114,7 +114,7 @@ func TestReadDeadlineFailure(t *testing.T) {
 			require.Equal(t, http.StatusInternalServerError, response.Code)
 			var problem Error
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &problem))
-			require.Equal(t, "deadline_failed", problem.Code)
+			require.Equal(t, "internal_error", problem.Code)
 		})
 	}
 }

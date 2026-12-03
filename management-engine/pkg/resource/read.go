@@ -188,7 +188,7 @@ func (s *datastoreSource[S]) List(ctx context.Context) ([]S, string, error) {
 		}
 		if len(items)+len(page.Items) > MaxCatalogSourceItems {
 			return nil, "", problem(
-				http.StatusServiceUnavailable, datastoreUnavailableCode, "The resource collection exceeds the read limit.",
+				http.StatusServiceUnavailable, serviceUnavailableCode, "The collection is too large to return.",
 			)
 		}
 		for _, obj := range page.Items {

@@ -102,7 +102,6 @@ spec:
                   A major.minor.patch selector fixes the Kubernetes version and may include an opaque suffix.
                   A suffixed selector names an exact published choice. Its spelling does not imply upgrade order.
                   References under any selector are alternatives in operator preference order.
-                  The selector bound keeps validation within Kubernetes' CEL cost budget.
                 maxProperties: 65536
                 minProperties: 1
                 type: object

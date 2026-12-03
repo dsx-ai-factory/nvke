@@ -22,7 +22,6 @@ type ClusterReleaseChannelSpec struct {
 	// A major.minor.patch selector fixes the Kubernetes version and may include an opaque suffix.
 	// A suffixed selector names an exact published choice. Its spelling does not imply upgrade order.
 	// References under any selector are alternatives in operator preference order.
-	// The selector bound keeps validation within Kubernetes' CEL cost budget.
 	// +kubebuilder:validation:MinProperties=1
 	// +kubebuilder:validation:MaxProperties=65536
 	// +kubebuilder:validation:XValidation:rule="self.all(version, size(version) <= 128 && version.matches('^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)([.](0|[1-9][0-9]*)([-+._][a-zA-Z0-9][a-zA-Z0-9._+-]*)?)?$'))",message="release keys must be major.minor or major.minor.patch with an optional build suffix and at most 128 characters"

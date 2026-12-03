@@ -30,13 +30,12 @@ GET routes also accept HEAD, which returns the same headers without a response b
 Authentication depends on the deployment's auth configuration.
 When enabled in enforcing mode, callers need a valid bearer token admitted by that configuration.
 Tenant and operator servers expose separate routes and may require different token audiences.
-Datastore requests use the server's credentials and tenant namespace configuration.
-The resource layer does not implement per-resource caller authorization.
+Access is granted per caller and scope, not per individual resource.
 
 Item routes accept a resource name or canonical lowercase UUID.
-Namespaced resources are resolved within the host-selected tenant namespace.
+Tenant resources are scoped to the caller's tenant.
 Catalog resources are shared across tenants. A UID does not change either scope.
-UID lookup never falls back to a resource name.
+A UUID is always treated as a UID, never as a name.
 Resource names cannot use canonical lowercase UUID syntax.
 
 Create, get, and update responses for writable resources include an ETag.
@@ -58,8 +57,8 @@ Omit other optional fields instead of sending null.`
 
 var errorDescriptions = map[int]string{
 	400: "The request is malformed: invalid JSON, an unknown or read-only field, or an unsupported query parameter.",
-	401: "Caller authentication, namespace resolution or datastore authentication failed.",
-	403: "The caller is not admitted, or the resolved namespace or datastore operation is not permitted.",
+	401: "Authentication is missing or invalid.",
+	403: "The caller is not permitted to perform this operation.",
 	404: "The resource was not found.",
 	408: "The request body was not received in time.",
 	409: "The resource already exists, or the write conflicts with fields another writer owns.",
@@ -70,8 +69,7 @@ var errorDescriptions = map[int]string{
 	422: "The desired state fails validation. May include diagnostics identifying invalid public fields.",
 	428: "The If-Match header is missing.",
 	500: "The request could not be completed.",
-	503: "The datastore could not complete the request, a UID lookup could not finish within its scan limit, " +
-		"or a catalog source collection exceeds its read limit.",
+	503: "The service could not complete the request. Retry it, or use the resource name if lookup by UID keeps failing.",
 }
 
 func document(
@@ -180,12 +178,12 @@ func healthOperations(spec *openapi3.T) {
 	readiness := &openapi3.Operation{
 		OperationID: "checkReadiness", Summary: "Check readiness", Tags: []string{tag},
 		Security:    &openapi3.SecurityRequirements{},
-		Description: "Reports whether the process can reach the datastore that holds its resources.",
+		Description: "Reports whether the service is ready to handle requests.",
 		Responses: openapi3.NewResponses(openapi3.WithStatus(http.StatusOK,
-			&openapi3.ResponseRef{Value: openapi3.NewResponse().WithDescription("The datastore is reachable.")})),
+			&openapi3.ResponseRef{Value: openapi3.NewResponse().WithDescription("The service is ready.")})),
 	}
 	readiness.Responses.Set(strconv.Itoa(http.StatusServiceUnavailable), &openapi3.ResponseRef{
-		Value: openapi3.NewResponse().WithDescription("The datastore is unreachable.").
+		Value: openapi3.NewResponse().WithDescription("The service is not ready.").
 			WithContent(openapi3.NewContentWithSchema(openapi3.NewStringSchema(), []string{"text/plain"})),
 	})
 	spec.Paths.Set(livenessPath, &openapi3.PathItem{Get: liveness})
@@ -296,9 +294,8 @@ func operation(
 	if strings.HasSuffix(route.Path, "/{identifier}") {
 		parameter := openapi3.NewPathParameter("identifier")
 		parameter.Schema = schemaRef("ResourceIdentifier")
-		parameter.Description = fmt.Sprintf("The resource name or canonical lowercase UUID. "+
-			"UID lookup scans at most %d resources within the same scope. An incomplete lookup returns 503.",
-			resource.MaxUIDLookupItems)
+		parameter.Description = "The resource name or canonical lowercase UUID. " +
+			"Lookup by UID can return 503 in a very large collection, in which case retry or use the name."
 		operationSpec.Parameters = append(operationSpec.Parameters, &openapi3.ParameterRef{Value: parameter})
 	}
 	selectableFields := make([]string, len(description.Fields))
@@ -322,7 +319,7 @@ func operation(
 	case resource.OpCreate:
 		status = http.StatusCreated
 		operationSpec.Description = "Creates the resource identified by metadata.name. " +
-			"Omitted optional fields use their datastore defaults."
+			"Omitted optional fields use their documented defaults."
 		operationSpec.RequestBody = requestBody(name + "Create")
 		result = "The created resource."
 	case resource.OpGet:
@@ -356,8 +353,7 @@ func operation(
 		result = "Deletion was requested."
 	}
 	if description.ReadOnly {
-		operationSpec.Description += fmt.Sprintf(" Any source or dependency collection scanned to build this view "+
-			"is limited to %d items before filtering. Exceeding the limit returns 503.", resource.MaxCatalogSourceItems)
+		operationSpec.Description += " If the catalog is too large to return, the request fails with 503."
 	}
 	if route.Operation == resource.OpUpdate || route.Operation == resource.OpDelete {
 		// A quoted version with at least one character that is not a zero. Request validators cannot

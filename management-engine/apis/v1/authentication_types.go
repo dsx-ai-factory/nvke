@@ -18,8 +18,11 @@ type ClusterAuthentication struct {
 
 // JWTAuthenticator maps a trusted issuer's claims to Kubernetes identities.
 type JWTAuthenticator struct {
-	Issuer        JWTIssuer        `json:"issuer"`
+	// Issuer identifies the trusted token issuer.
+	Issuer JWTIssuer `json:"issuer"`
+	// Claim mappings select the token claims used as the user name and groups.
 	ClaimMappings JWTClaimMappings `json:"claimMappings"`
+	// Claim validation rules require token claims to equal configured values.
 	// +optional
 	// +listType=atomic
 	// +kubebuilder:validation:MinItems=1
@@ -29,9 +32,11 @@ type JWTAuthenticator struct {
 
 // JWTIssuer identifies an HTTPS issuer and the audiences accepted from it.
 type JWTIssuer struct {
+	// URL is the issuer's HTTPS URL, matching the token's iss claim.
 	// +kubebuilder:validation:MaxLength=2048
 	// +kubebuilder:validation:Pattern=`^https://[^/?#]+[^#]*$`
 	URL string `json:"url"`
+	// Audiences are the token audiences accepted from this issuer.
 	// +listType=set
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
@@ -45,7 +50,9 @@ type Audience string
 
 // JWTClaimMappings maps the token's username and optional groups claims.
 type JWTClaimMappings struct {
+	// Username selects the claim used as the user name.
 	Username ClaimMapping `json:"username"`
+	// Groups selects the claim used for group membership.
 	// +optional
 	Groups *ClaimMapping `json:"groups,omitempty"`
 }
@@ -53,9 +60,12 @@ type JWTClaimMappings struct {
 // ClaimMapping selects a claim and optionally specifies its identity prefix.
 // An empty prefix is meaningful and must remain distinct from an omitted prefix.
 type ClaimMapping struct {
+	// Claim is the name of the token claim.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256
 	Claim string `json:"claim"`
+	// Prefix is prepended to the claim value to form the identity.
+	// An empty prefix is allowed and is different from an omitted one.
 	// +optional
 	// +kubebuilder:validation:MaxLength=256
 	Prefix *string `json:"prefix,omitempty"`
@@ -63,9 +73,11 @@ type ClaimMapping struct {
 
 // ClaimValidationRule requires a claim to equal a configured string.
 type ClaimValidationRule struct {
+	// Claim is the name of the token claim to check.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256
 	Claim string `json:"claim"`
+	// Required value is the exact value the claim must have.
 	// +kubebuilder:validation:MaxLength=256
 	RequiredValue string `json:"requiredValue"`
 }

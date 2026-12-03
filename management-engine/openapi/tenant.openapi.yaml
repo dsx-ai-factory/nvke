@@ -17,13 +17,12 @@ info:
     Authentication depends on the deployment's auth configuration.
     When enabled in enforcing mode, callers need a valid bearer token admitted by that configuration.
     Tenant and operator servers expose separate routes and may require different token audiences.
-    Datastore requests use the server's credentials and tenant namespace configuration.
-    The resource layer does not implement per-resource caller authorization.
+    Access is granted per caller and scope, not per individual resource.
 
     Item routes accept a resource name or canonical lowercase UUID.
-    Namespaced resources are resolved within the host-selected tenant namespace.
+    Tenant resources are scoped to the caller's tenant.
     Catalog resources are shared across tenants. A UID does not change either scope.
-    UID lookup never falls back to a resource name.
+    A UUID is always treated as a UID, never as a name.
     Resource names cannot use canonical lowercase UUID syntax.
 
     Create, get, and update responses for writable resources include an ETag.
@@ -77,18 +76,17 @@ paths:
       - Health
   /readyz:
     get:
-      description: Reports whether the process can reach the datastore that holds
-        its resources.
+      description: Reports whether the service is ready to handle requests.
       operationId: checkReadiness
       responses:
         "200":
-          description: The datastore is reachable.
+          description: The service is ready.
         "503":
           content:
             text/plain:
               schema:
                 type: string
-          description: The datastore is unreachable.
+          description: The service is not ready.
       security: []
       summary: Check readiness
       tags:
@@ -98,9 +96,8 @@ paths:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true. Hidden entries are excluded. Eligible views
         are filtered and sorted by name before pagination. Changes to these results
-        invalidate the page key. Any source or dependency collection scanned to build
-        this view is limited to 10000 items before filtering. Exceeding the limit
-        returns 503.
+        invalidate the page key. If the catalog is too large to return, the request
+        fails with 503.
       operationId: listClusterReleaseChannel
       parameters:
       - description: Number of results (default 100, maximum 500).
@@ -157,14 +154,13 @@ paths:
     get:
       description: Returns the resource identified by name or UID. Hidden catalog
         entries remain accessible by name or UID. An entry without an eligible public
-        view returns 404 even if its backing resource exists. Any source or dependency
-        collection scanned to build this view is limited to 10000 items before filtering.
-        Exceeding the limit returns 503.
+        view returns 404 even if its backing resource exists. If the catalog is too
+        large to return, the request fails with 503.
       operationId: getClusterReleaseChannel
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -252,7 +248,7 @@ paths:
       - Cluster
     post:
       description: Creates the resource identified by metadata.name. Omitted optional
-        fields use their datastore defaults.
+        fields use their documented defaults.
       operationId: createCluster
       requestBody:
         content:
@@ -305,9 +301,9 @@ paths:
         its dependents.
       operationId: deleteCluster
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -362,9 +358,9 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getCluster
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -407,9 +403,9 @@ paths:
         uses its UID.
       operationId: updateCluster
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -480,9 +476,8 @@ paths:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true. Hidden entries are excluded. Eligible views
         are filtered and sorted by name before pagination. Changes to these results
-        invalidate the page key. Any source or dependency collection scanned to build
-        this view is limited to 10000 items before filtering. Exceeding the limit
-        returns 503.
+        invalidate the page key. If the catalog is too large to return, the request
+        fails with 503.
       operationId: listControlPlaneClass
       parameters:
       - description: Number of results (default 100, maximum 500).
@@ -529,14 +524,13 @@ paths:
     get:
       description: Returns the resource identified by name or UID. Hidden catalog
         entries remain accessible by name or UID. An entry without an eligible public
-        view returns 404 even if its backing resource exists. Any source or dependency
-        collection scanned to build this view is limited to 10000 items before filtering.
-        Exceeding the limit returns 503.
+        view returns 404 even if its backing resource exists. If the catalog is too
+        large to return, the request fails with 503.
       operationId: getControlPlaneClass
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -571,9 +565,8 @@ paths:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true. Hidden entries are excluded. Eligible views
         are filtered and sorted by name before pagination. Changes to these results
-        invalidate the page key. Any source or dependency collection scanned to build
-        this view is limited to 10000 items before filtering. Exceeding the limit
-        returns 503.
+        invalidate the page key. If the catalog is too large to return, the request
+        fails with 503.
       operationId: listNodeProfile
       parameters:
       - description: Number of results (default 100, maximum 500).
@@ -628,14 +621,13 @@ paths:
     get:
       description: Returns the resource identified by name or UID. Hidden catalog
         entries remain accessible by name or UID. An entry without an eligible public
-        view returns 404 even if its backing resource exists. Any source or dependency
-        collection scanned to build this view is limited to 10000 items before filtering.
-        Exceeding the limit returns 503.
+        view returns 404 even if its backing resource exists. If the catalog is too
+        large to return, the request fails with 503.
       operationId: getNodeProfile
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -688,8 +680,7 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
-      description: Caller authentication, namespace resolution or datastore authentication
-        failed.
+      description: Authentication is missing or invalid.
     "403":
       content:
         application/json:
@@ -704,8 +695,7 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
-      description: The caller is not admitted, or the resolved namespace or datastore
-        operation is not permitted.
+      description: The caller is not permitted to perform this operation.
     "404":
       content:
         application/problem+json:
@@ -782,9 +772,8 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
-      description: The datastore could not complete the request, a UID lookup could
-        not finish within its scan limit, or a catalog source collection exceeds its
-        read limit.
+      description: The service could not complete the request. Retry it, or use the
+        resource name if lookup by UID keeps failing.
     Problem:
       content:
         application/problem+json:
@@ -1008,25 +997,27 @@ components:
               description: '- issuer URLs must be unique'
               items:
                 additionalProperties: false
-                description: JWTAuthenticator maps a trusted issuer's claims to Kubernetes
+                description: JWT authenticator maps a trusted issuer's claims to Kubernetes
                   identities.
                 properties:
                   claim_mappings:
                     additionalProperties: false
-                    description: JWTClaimMappings maps the token's username and optional
-                      groups claims.
+                    description: Claim mappings select the token claims used as the
+                      user name and groups.
                     properties:
                       groups:
                         additionalProperties: false
-                        description: |-
-                          ClaimMapping selects a claim and optionally specifies its identity prefix.
-                          An empty prefix is meaningful and must remain distinct from an omitted prefix.
+                        description: Groups selects the claim used for group membership.
                         properties:
                           claim:
+                            description: Claim is the name of the token claim.
                             maxLength: 256
                             minLength: 1
                             type: string
                           prefix:
+                            description: |-
+                              Prefix is prepended to the claim value to form the identity.
+                              An empty prefix is allowed and is different from an omitted one.
                             maxLength: 256
                             type: string
                         required:
@@ -1034,15 +1025,17 @@ components:
                         type: object
                       username:
                         additionalProperties: false
-                        description: |-
-                          ClaimMapping selects a claim and optionally specifies its identity prefix.
-                          An empty prefix is meaningful and must remain distinct from an omitted prefix.
+                        description: Username selects the claim used as the user name.
                         properties:
                           claim:
+                            description: Claim is the name of the token claim.
                             maxLength: 256
                             minLength: 1
                             type: string
                           prefix:
+                            description: |-
+                              Prefix is prepended to the claim value to form the identity.
+                              An empty prefix is allowed and is different from an omitted one.
                             maxLength: 256
                             type: string
                         required:
@@ -1052,16 +1045,21 @@ components:
                     - username
                     type: object
                   claim_validation_rules:
+                    description: Claim validation rules require token claims to equal
+                      configured values.
                     items:
                       additionalProperties: false
-                      description: ClaimValidationRule requires a claim to equal a
-                        configured string.
+                      description: Claim validation rule requires a claim to equal
+                        a configured string.
                       properties:
                         claim:
+                          description: Claim is the name of the token claim to check.
                           maxLength: 256
                           minLength: 1
                           type: string
                         required_value:
+                          description: Required value is the exact value the claim
+                            must have.
                           maxLength: 256
                           type: string
                       required:
@@ -1073,10 +1071,11 @@ components:
                     type: array
                   issuer:
                     additionalProperties: false
-                    description: JWTIssuer identifies an HTTPS issuer and the audiences
-                      accepted from it.
+                    description: Issuer identifies the trusted token issuer.
                     properties:
                       audiences:
+                        description: Audiences are the token audiences accepted from
+                          this issuer.
                         items:
                           description: Audience is a nonempty JWT audience identifier.
                           maxLength: 256
@@ -1087,6 +1086,8 @@ components:
                         type: array
                         uniqueItems: true
                       url:
+                        description: URL is the issuer's HTTPS URL, matching the token's
+                          iss claim.
                         maxLength: 2048
                         pattern: ^https://[^/?#]+[^#]*$
                         type: string
@@ -1104,7 +1105,7 @@ components:
           type: object
         cluster_network:
           additionalProperties: false
-          description: ClusterNetwork describes the pod and service networks.
+          description: Cluster network describes the pod and service networks.
           properties:
             pods:
               additionalProperties: false
@@ -1120,7 +1121,7 @@ components:
                     - CIDRs must be of different IP families
                   items:
                     description: |-
-                      NetworkCIDR is an IPv4 or IPv6 network in CIDR notation.
+                      Network CIDR is an IPv4 or IPv6 network in CIDR notation.
 
                       - must be an IPv4 or IPv6 CIDR
                     maxLength: 49
@@ -1145,7 +1146,7 @@ components:
                     - CIDRs must be of different IP families
                   items:
                     description: |-
-                      NetworkCIDR is an IPv4 or IPv6 network in CIDR notation.
+                      Network CIDR is an IPv4 or IPv6 network in CIDR notation.
 
                       - must be an IPv4 or IPv6 CIDR
                     maxLength: 49
@@ -1188,8 +1189,8 @@ components:
             - Entries must have unique combinations of these keys: name.
           items:
             additionalProperties: false
-            description: NodePool configures a named group of machines that join the
-              cluster as worker nodes.
+            description: Node pool configures a named group of machines that join
+              the cluster as worker nodes.
             properties:
               instance_type:
                 description: |-
@@ -1225,12 +1226,12 @@ components:
                 additionalProperties: false
                 description: |-
                   Rollout limits selection of outdated nodes for replacement after node profile changes.
-                  Omission stops new selections after reconciliation. Already-selected nodes may still be replaced.
+                  Omitting rollout stops new selections once the change is applied. Already-selected nodes may still be replaced.
                   Scaling and fault remediation are unaffected.
                 properties:
                   strategy:
                     additionalProperties: false
-                    description: RolloutStrategy selects the recycle-selection policy.
+                    description: Rollout strategy selects the recycle-selection policy.
                     properties:
                       disruption:
                         additionalProperties: false
@@ -1242,7 +1243,7 @@ components:
                               Percentages use desired replicas and round up.
                             items:
                               additionalProperties: false
-                              description: DisruptionBudget continuously limits new
+                              description: Disruption budget continuously limits new
                                 recycle selections.
                               properties:
                                 nodes:
@@ -1264,6 +1265,8 @@ components:
                         - budgets
                         type: object
                       type:
+                        description: Type is the rollout strategy. Only RollingUpdate
+                          is supported.
                         enum:
                         - RollingUpdate
                         type: string
@@ -1281,7 +1284,7 @@ components:
                 properties:
                   labels:
                     additionalProperties:
-                      description: LabelValue follows Kubernetes label value syntax.
+                      description: Label value follows Kubernetes label value syntax.
                       maxLength: 63
                       pattern: ^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$
                       type: string
@@ -1300,10 +1303,12 @@ components:
                       - Entries must have unique combinations of these keys: key, effect.
                     items:
                       additionalProperties: false
-                      description: NodeTaint uses Kubernetes label and scheduling
+                      description: Node taint uses Kubernetes label and scheduling
                         conventions.
                       properties:
                         effect:
+                          description: Effect is how the node treats pods that do
+                            not tolerate the taint.
                           enum:
                           - NoSchedule
                           - PreferNoSchedule
@@ -1311,7 +1316,7 @@ components:
                           type: string
                         key:
                           description: |-
-                            QualifiedName is a Kubernetes label or taint key, with an optional DNS prefix.
+                            Qualified name is a Kubernetes label or taint key, with an optional DNS prefix.
 
                             - key name must be at most 63 characters and its DNS prefix at most 253
                           maxLength: 317
@@ -1319,7 +1324,8 @@ components:
                           pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9]$
                           type: string
                         value:
-                          description: LabelValue follows Kubernetes label value syntax.
+                          description: Label value follows Kubernetes label value
+                            syntax.
                           maxLength: 63
                           pattern: ^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$
                           type: string
@@ -1347,13 +1353,13 @@ components:
           type: array
         release:
           additionalProperties: false
-          description: ReleaseSelection selects the release channel used for the control
-            plane.
+          description: Release selection selects the release channel used for the
+            control plane.
           properties:
             channel:
               additionalProperties: false
-              description: ReleaseChannelReference selects a release channel and an
-                optional version within it.
+              description: Release channel reference selects a release channel and
+                an optional version within it.
               properties:
                 name:
                   description: Name identifies the release channel.
@@ -1452,13 +1458,13 @@ components:
             for this cluster.
           properties:
             name:
-              description: ResourceName is a Kubernetes DNS subdomain name, not a
-                provider identifier.
+              description: Name identifies the release.
               maxLength: 253
               minLength: 1
               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
               type: string
             version:
+              description: Version is the release version.
               maxLength: 128
               minLength: 1
               type: string
@@ -1477,7 +1483,7 @@ components:
             - Entries must have unique combinations of these keys: name.
           items:
             additionalProperties: false
-            description: NodePoolStatus reports the observed state of a cluster's
+            description: Node pool status reports the observed state of a cluster's
               node pool.
             properties:
               conditions:
@@ -1488,28 +1494,37 @@ components:
                   - Entries must have unique combinations of these keys: type.
                 items:
                   additionalProperties: false
-                  description: NodePoolCondition reports pool state without a transition
+                  description: Node pool condition reports pool state without a transition
                     timestamp.
                   properties:
                     message:
+                      description: Message is a human-readable description of the
+                        condition's state.
                       maxLength: 32768
                       type: string
                     observed_generation:
+                      description: Observed generation is the cluster configuration
+                        revision this condition was last evaluated against.
                       format: int64
                       minimum: 0
                       type: integer
                     reason:
+                      description: Reason is a short, machine-readable identifier
+                        for the condition's state.
                       maxLength: 1024
                       minLength: 1
                       pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
                       type: string
                     status:
+                      description: 'Status is whether the condition holds: True, False
+                        or Unknown.'
                       enum:
                       - "True"
                       - "False"
                       - Unknown
                       type: string
                     type:
+                      description: Type is the condition type.
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string
@@ -1527,13 +1542,13 @@ components:
                   for this node pool.
                 properties:
                   name:
-                    description: ResourceName is a Kubernetes DNS subdomain name,
-                      not a provider identifier.
+                    description: Name identifies the release.
                     maxLength: 253
                     minLength: 1
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
                   version:
+                    description: Version is the release version.
                     maxLength: 128
                     minLength: 1
                     type: string
@@ -1750,7 +1765,7 @@ components:
         lifecycle:
           additionalProperties: false
           description: |-
-            ReleaseLifecycle is how an operator manages an already-published Release
+            Release lifecycle is how an operator manages an already-published Release
             without altering what that Release provisions.
           properties:
             deprecated:
@@ -1768,7 +1783,7 @@ components:
           type: object
         operating_system:
           additionalProperties: false
-          description: OperatingSystem identifies the distribution an image was built
+          description: Operating system identifies the distribution an image was built
             from.
           properties:
             family:
@@ -1817,8 +1832,6 @@ components:
           - already_exists
           - body_too_large
           - conflict
-          - datastore_unavailable
-          - deadline_failed
           - forbidden
           - internal_error
           - invalid_request
@@ -1828,8 +1841,8 @@ components:
           - page_expired
           - precondition_failed
           - precondition_required
-          - projection_failed
           - request_timeout
+          - service_unavailable
           - unauthorized
           - unsupported_media_type
           type: string

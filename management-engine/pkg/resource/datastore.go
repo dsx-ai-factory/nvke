@@ -105,11 +105,11 @@ func project[E ResourceHandler[I], I ResourceHandler[E]](obj *unstructured.Unstr
 	var zero E
 	internal, err := projection.JSON[I](obj.Object)
 	if err != nil {
-		return zero, problem(http.StatusInternalServerError, projectionFailedCode, "The resource cannot be represented.")
+		return zero, problem(http.StatusInternalServerError, internalErrorCode, "The resource could not be returned.")
 	}
 	value, err := internal.Convert()
 	if err != nil {
-		return zero, problem(http.StatusInternalServerError, projectionFailedCode, "The resource cannot be represented.")
+		return zero, problem(http.StatusInternalServerError, internalErrorCode, "The resource could not be returned.")
 	}
 	return value, nil
 }

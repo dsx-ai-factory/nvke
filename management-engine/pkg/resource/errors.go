@@ -31,8 +31,6 @@ const (
 	alreadyExistsCode        = "alreadyExists"
 	bodyTooLargeCode         = "bodyTooLarge"
 	conflictCode             = "conflict"
-	datastoreUnavailableCode = "datastoreUnavailable"
-	deadlineFailedCode       = "deadlineFailed"
 	forbiddenCode            = "forbidden"
 	internalErrorCode        = "internalError"
 	invalidRequestCode       = "invalidRequest"
@@ -42,8 +40,8 @@ const (
 	pageExpiredCode          = "pageExpired"
 	preconditionFailedCode   = "preconditionFailed"
 	preconditionRequiredCode = "preconditionRequired"
-	projectionFailedCode     = "projectionFailed"
 	requestTimeoutCode       = "requestTimeout"
+	serviceUnavailableCode   = "serviceUnavailable"
 	unauthorizedCode         = "unauthorized"
 	unsupportedMediaTypeCode = "unsupportedMediaType"
 
@@ -60,10 +58,10 @@ const (
 // ProblemCodes returns canonical problem identifiers for contract generation.
 func ProblemCodes() []string {
 	return []string{
-		alreadyExistsCode, bodyTooLargeCode, conflictCode, datastoreUnavailableCode, deadlineFailedCode,
-		forbiddenCode, internalErrorCode, invalidRequestCode, invalidResourceCode, methodNotAllowedCode,
-		notFoundCode, pageExpiredCode, preconditionFailedCode, preconditionRequiredCode, projectionFailedCode,
-		requestTimeoutCode, unauthorizedCode, unsupportedMediaTypeCode,
+		alreadyExistsCode, bodyTooLargeCode, conflictCode, forbiddenCode, internalErrorCode,
+		invalidRequestCode, invalidResourceCode, methodNotAllowedCode, notFoundCode, pageExpiredCode,
+		preconditionFailedCode, preconditionRequiredCode, requestTimeoutCode, serviceUnavailableCode,
+		unauthorizedCode, unsupportedMediaTypeCode,
 	}
 }
 
@@ -109,14 +107,14 @@ func listFailure[E any](err error) error {
 	public := readFailure[E](err)
 	if public.Status == http.StatusNotFound {
 		public.Status = http.StatusServiceUnavailable
-		public.Code, public.Title = datastoreUnavailableCode, "The datastore is unavailable."
+		public.Code, public.Title = serviceUnavailableCode, "The service is temporarily unavailable."
 	}
 	return public
 }
 
 // projectionFailure keeps conversion details out of public diagnostics.
 func projectionFailure(err error) error {
-	public := problem(http.StatusInternalServerError, projectionFailedCode, "The resource cannot be represented.")
+	public := problem(http.StatusInternalServerError, internalErrorCode, "The resource could not be returned.")
 	public.cause = err
 	return public
 }
@@ -178,7 +176,7 @@ func translate[E any](err error) error {
 		}
 		return e
 	default:
-		return problem(http.StatusServiceUnavailable, datastoreUnavailableCode, "The datastore is unavailable.")
+		return problem(http.StatusServiceUnavailable, serviceUnavailableCode, "The service is temporarily unavailable.")
 	}
 }
 

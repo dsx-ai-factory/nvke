@@ -79,34 +79,40 @@ spec:
                         to Kubernetes identities.
                       properties:
                         claimMappings:
-                          description: JWTClaimMappings maps the token's username
-                            and optional groups claims.
+                          description: Claim mappings select the token claims used
+                            as the user name and groups.
                           properties:
                             groups:
-                              description: |-
-                                ClaimMapping selects a claim and optionally specifies its identity prefix.
-                                An empty prefix is meaningful and must remain distinct from an omitted prefix.
+                              description: Groups selects the claim used for group
+                                membership.
                               properties:
                                 claim:
+                                  description: Claim is the name of the token claim.
                                   maxLength: 256
                                   minLength: 1
                                   type: string
                                 prefix:
+                                  description: |-
+                                    Prefix is prepended to the claim value to form the identity.
+                                    An empty prefix is allowed and is different from an omitted one.
                                   maxLength: 256
                                   type: string
                               required:
                               - claim
                               type: object
                             username:
-                              description: |-
-                                ClaimMapping selects a claim and optionally specifies its identity prefix.
-                                An empty prefix is meaningful and must remain distinct from an omitted prefix.
+                              description: Username selects the claim used as the
+                                user name.
                               properties:
                                 claim:
+                                  description: Claim is the name of the token claim.
                                   maxLength: 256
                                   minLength: 1
                                   type: string
                                 prefix:
+                                  description: |-
+                                    Prefix is prepended to the claim value to form the identity.
+                                    An empty prefix is allowed and is different from an omitted one.
                                   maxLength: 256
                                   type: string
                               required:
@@ -116,15 +122,21 @@ spec:
                           - username
                           type: object
                         claimValidationRules:
+                          description: Claim validation rules require token claims
+                            to equal configured values.
                           items:
                             description: ClaimValidationRule requires a claim to equal
                               a configured string.
                             properties:
                               claim:
+                                description: Claim is the name of the token claim
+                                  to check.
                                 maxLength: 256
                                 minLength: 1
                                 type: string
                               requiredValue:
+                                description: Required value is the exact value the
+                                  claim must have.
                                 maxLength: 256
                                 type: string
                             required:
@@ -136,10 +148,11 @@ spec:
                           type: array
                           x-kubernetes-list-type: atomic
                         issuer:
-                          description: JWTIssuer identifies an HTTPS issuer and the
-                            audiences accepted from it.
+                          description: Issuer identifies the trusted token issuer.
                           properties:
                             audiences:
+                              description: Audiences are the token audiences accepted
+                                from this issuer.
                               items:
                                 description: Audience is a nonempty JWT audience identifier.
                                 maxLength: 256
@@ -150,6 +163,8 @@ spec:
                               type: array
                               x-kubernetes-list-type: set
                             url:
+                              description: URL is the issuer's HTTPS URL, matching
+                                the token's iss claim.
                               maxLength: 2048
                               pattern: ^https://[^/?#]+[^#]*$
                               type: string
@@ -298,7 +313,7 @@ spec:
                     rollout:
                       description: |-
                         Rollout limits selection of outdated nodes for replacement after node profile changes.
-                        Omission stops new selections after reconciliation. Already-selected nodes may still be replaced.
+                        Omitting rollout stops new selections once the change is applied. Already-selected nodes may still be replaced.
                         Scaling and fault remediation are unaffected.
                       properties:
                         strategy:
@@ -339,6 +354,8 @@ spec:
                               - budgets
                               type: object
                             type:
+                              description: Type is the rollout strategy. Only RollingUpdate
+                                is supported.
                               enum:
                               - RollingUpdate
                               type: string
@@ -380,6 +397,8 @@ spec:
                               conventions.
                             properties:
                               effect:
+                                description: Effect is how the node treats pods that
+                                  do not tolerate the taint.
                                 enum:
                                 - NoSchedule
                                 - PreferNoSchedule
@@ -550,13 +569,13 @@ spec:
                   configured for this cluster.
                 properties:
                   name:
-                    description: ResourceName is a Kubernetes DNS subdomain name,
-                      not a provider identifier.
+                    description: Name identifies the release.
                     maxLength: 253
                     minLength: 1
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
                   version:
+                    description: Version is the release version.
                     maxLength: 128
                     minLength: 1
                     type: string
@@ -584,24 +603,33 @@ spec:
                           a transition timestamp.
                         properties:
                           message:
+                            description: Message is a human-readable description of
+                              the condition's state.
                             maxLength: 32768
                             type: string
                           observedGeneration:
+                            description: Observed generation is the cluster configuration
+                              revision this condition was last evaluated against.
                             format: int64
                             minimum: 0
                             type: integer
                           reason:
+                            description: Reason is a short, machine-readable identifier
+                              for the condition's state.
                             maxLength: 1024
                             minLength: 1
                             pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
                             type: string
                           status:
+                            description: 'Status is whether the condition holds: True,
+                              False or Unknown.'
                             enum:
                             - "True"
                             - "False"
                             - Unknown
                             type: string
                           type:
+                            description: Type is the condition type.
                             maxLength: 316
                             pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                             type: string
@@ -621,13 +649,13 @@ spec:
                         for this node pool.
                       properties:
                         name:
-                          description: ResourceName is a Kubernetes DNS subdomain
-                            name, not a provider identifier.
+                          description: Name identifies the release.
                           maxLength: 253
                           minLength: 1
                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                           type: string
                         version:
+                          description: Version is the release version.
                           maxLength: 128
                           minLength: 1
                           type: string

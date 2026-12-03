@@ -101,27 +101,34 @@ spec:
                   several Releases whose initialization differs.
                 properties:
                   bootstrap:
-                    description: Bootstrap supplies concrete bootstrap additions for
-                      the generic infra provider.
+                    description: Bootstrap supplies additional files and commands
+                      that run when a machine first boots.
                     properties:
                       bootstrapFiles:
+                        description: Bootstrap files are written to the machine before
+                          it bootstraps into the cluster.
                         items:
-                          description: BootstrapFile describes a cloud-init write_files
-                            entry supported by the generic infra API.
+                          description: BootstrapFile describes a file written to the
+                            machine before it bootstraps into the cluster.
                           properties:
                             content:
+                              description: Content is the file's contents.
                               maxLength: 10240
                               minLength: 1
                               type: string
                             owner:
+                              description: Owner is the file's owning user and group.
                               maxLength: 256
                               minLength: 1
                               type: string
                             path:
+                              description: Path is where the file is written on the
+                                machine.
                               maxLength: 512
                               minLength: 1
                               type: string
                             permissions:
+                              description: Permissions is the file mode, such as 0644.
                               maxLength: 16
                               minLength: 1
                               type: string

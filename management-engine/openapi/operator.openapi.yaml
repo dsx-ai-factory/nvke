@@ -17,13 +17,12 @@ info:
     Authentication depends on the deployment's auth configuration.
     When enabled in enforcing mode, callers need a valid bearer token admitted by that configuration.
     Tenant and operator servers expose separate routes and may require different token audiences.
-    Datastore requests use the server's credentials and tenant namespace configuration.
-    The resource layer does not implement per-resource caller authorization.
+    Access is granted per caller and scope, not per individual resource.
 
     Item routes accept a resource name or canonical lowercase UUID.
-    Namespaced resources are resolved within the host-selected tenant namespace.
+    Tenant resources are scoped to the caller's tenant.
     Catalog resources are shared across tenants. A UID does not change either scope.
-    UID lookup never falls back to a resource name.
+    A UUID is always treated as a UID, never as a name.
     Resource names cannot use canonical lowercase UUID syntax.
 
     Create, get, and update responses for writable resources include an ETag.
@@ -79,18 +78,17 @@ paths:
       - Health
   /readyz:
     get:
-      description: Reports whether the process can reach the datastore that holds
-        its resources.
+      description: Reports whether the service is ready to handle requests.
       operationId: checkReadiness
       responses:
         "200":
-          description: The datastore is reachable.
+          description: The service is ready.
         "503":
           content:
             text/plain:
               schema:
                 type: string
-          description: The datastore is unreachable.
+          description: The service is not ready.
       security: []
       summary: Check readiness
       tags:
@@ -143,7 +141,7 @@ paths:
       - ClusterReleaseChannel
     post:
       description: Creates the resource identified by metadata.name. Omitted optional
-        fields use their datastore defaults.
+        fields use their documented defaults.
       operationId: createClusterReleaseChannel
       requestBody:
         content:
@@ -196,9 +194,9 @@ paths:
         its dependents.
       operationId: deleteClusterReleaseChannel
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -253,9 +251,9 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getClusterReleaseChannel
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -298,9 +296,9 @@ paths:
         uses its UID.
       operationId: updateClusterReleaseChannel
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -414,7 +412,7 @@ paths:
       - ClusterRelease
     post:
       description: Creates the resource identified by metadata.name. Omitted optional
-        fields use their datastore defaults.
+        fields use their documented defaults.
       operationId: createClusterRelease
       requestBody:
         content:
@@ -467,9 +465,9 @@ paths:
         its dependents.
       operationId: deleteClusterRelease
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -524,9 +522,9 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getClusterRelease
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -569,9 +567,9 @@ paths:
         uses its UID.
       operationId: updateClusterRelease
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -685,7 +683,7 @@ paths:
       - ControlPlaneClass
     post:
       description: Creates the resource identified by metadata.name. Omitted optional
-        fields use their datastore defaults.
+        fields use their documented defaults.
       operationId: createControlPlaneClass
       requestBody:
         content:
@@ -738,9 +736,9 @@ paths:
         its dependents.
       operationId: deleteControlPlaneClass
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -795,9 +793,9 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getControlPlaneClass
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -840,9 +838,9 @@ paths:
         uses its UID.
       operationId: updateControlPlaneClass
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -956,7 +954,7 @@ paths:
       - MachineImage
     post:
       description: Creates the resource identified by metadata.name. Omitted optional
-        fields use their datastore defaults.
+        fields use their documented defaults.
       operationId: createMachineImage
       requestBody:
         content:
@@ -1009,9 +1007,9 @@ paths:
         its dependents.
       operationId: deleteMachineImage
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -1066,9 +1064,9 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getMachineImage
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -1111,9 +1109,9 @@ paths:
         uses its UID.
       operationId: updateMachineImage
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -1227,7 +1225,7 @@ paths:
       - NodeProfile
     post:
       description: Creates the resource identified by metadata.name. Omitted optional
-        fields use their datastore defaults.
+        fields use their documented defaults.
       operationId: createNodeProfile
       requestBody:
         content:
@@ -1280,9 +1278,9 @@ paths:
         its dependents.
       operationId: deleteNodeProfile
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -1337,9 +1335,9 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getNodeProfile
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -1382,9 +1380,9 @@ paths:
         uses its UID.
       operationId: updateNodeProfile
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or canonical lowercase UUID. Lookup by UID
+          can return 503 in a very large collection, in which case retry or use the
+          name.
         in: path
         name: identifier
         required: true
@@ -1473,8 +1471,7 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
-      description: Caller authentication, namespace resolution or datastore authentication
-        failed.
+      description: Authentication is missing or invalid.
     "403":
       content:
         application/json:
@@ -1489,8 +1486,7 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
-      description: The caller is not admitted, or the resolved namespace or datastore
-        operation is not permitted.
+      description: The caller is not permitted to perform this operation.
     "404":
       content:
         application/problem+json:
@@ -1567,9 +1563,8 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
-      description: The datastore could not complete the request, a UID lookup could
-        not finish within its scan limit, or a catalog source collection exceeds its
-        read limit.
+      description: The service could not complete the request. Retry it, or use the
+        resource name if lookup by UID keeps failing.
     Problem:
       content:
         application/problem+json:
@@ -1724,12 +1719,12 @@ components:
         releases:
           additionalProperties:
             description: |-
-              ClusterReleaseReferences lists alternatives for one version selector in operator preference order.
+              Cluster release references lists alternatives for one version selector in operator preference order.
 
               - Entries must have unique combinations of these keys: name.
             items:
               additionalProperties: false
-              description: ClusterReleaseReference names a cluster-scoped ClusterRelease.
+              description: Cluster release reference names a cluster-scoped ClusterRelease.
               properties:
                 minimum_upgrade_age:
                   description: |-
@@ -1757,7 +1752,6 @@ components:
             A major.minor.patch selector fixes the Kubernetes version and may include an opaque suffix.
             A suffixed selector names an exact published choice. Its spelling does not imply upgrade order.
             References under any selector are alternatives in operator preference order.
-            The selector bound keeps validation within Kubernetes' CEL cost budget.
 
             - release keys must be major.minor or major.minor.patch with an optional build suffix and at most 128 characters
           maxProperties: 65536
@@ -1844,7 +1838,7 @@ components:
         kubernetes:
           additionalProperties: false
           description: |-
-            ClusterReleaseKubernetes describes the Kubernetes the release boots.
+            Cluster release kubernetes describes the Kubernetes the release boots.
 
             - kubernetes is immutable
           properties:
@@ -1860,7 +1854,7 @@ components:
           additionalProperties: false
           default: {}
           description: |-
-            ReleaseLifecycle is how an operator manages an already-published Release
+            Release lifecycle is how an operator manages an already-published Release
             without altering what that Release provisions.
           nullable: true
           properties:
@@ -1886,7 +1880,7 @@ components:
         machine_image_ref:
           additionalProperties: false
           description: |-
-            MachineImageReference names a cluster-scoped MachineImage. Only the name is
+            Machine image reference names a cluster-scoped MachineImage. Only the name is
             selectable
 
             - machine_image_ref is immutable
@@ -1904,7 +1898,7 @@ components:
         machine_init:
           additionalProperties: false
           description: |-
-            MachineInit is the first-boot configuration a Release pairs with its image.
+            Machine init is the first-boot configuration a Release pairs with its image.
             It lives on the Release rather than the MachineImage so one image can back
             several Releases whose initialization differs.
 
@@ -1912,28 +1906,34 @@ components:
           properties:
             bootstrap:
               additionalProperties: false
-              description: Bootstrap supplies concrete bootstrap additions for the
-                generic infra provider.
+              description: Bootstrap supplies additional files and commands that run
+                when a machine first boots.
               properties:
                 bootstrap_files:
+                  description: Bootstrap files are written to the machine before it
+                    bootstraps into the cluster.
                   items:
                     additionalProperties: false
-                    description: BootstrapFile describes a cloud-init write_files
-                      entry supported by the generic infra API.
+                    description: Bootstrap file describes a file written to the machine
+                      before it bootstraps into the cluster.
                     properties:
                       content:
+                        description: Content is the file's contents.
                         maxLength: 10240
                         minLength: 1
                         type: string
                       owner:
+                        description: Owner is the file's owning user and group.
                         maxLength: 256
                         minLength: 1
                         type: string
                       path:
+                        description: Path is where the file is written on the machine.
                         maxLength: 512
                         minLength: 1
                         type: string
                       permissions:
+                        description: Permissions is the file mode, such as 0644.
                         maxLength: 16
                         minLength: 1
                         type: string
@@ -2305,7 +2305,7 @@ components:
           type: object
         operating_system:
           additionalProperties: false
-          description: OperatingSystem identifies the distribution an image was built
+          description: Operating system identifies the distribution an image was built
             from.
           properties:
             family:
@@ -2451,7 +2451,7 @@ components:
           additionalProperties: false
           default: {}
           description: |-
-            ReleaseLifecycle is how an operator manages an already-published Release
+            Release lifecycle is how an operator manages an already-published Release
             without altering what that Release provisions.
           nullable: true
           properties:
@@ -2477,7 +2477,7 @@ components:
         machine_image_ref:
           additionalProperties: false
           description: |-
-            MachineImageReference names a cluster-scoped MachineImage. Only the name is
+            Machine image reference names a cluster-scoped MachineImage. Only the name is
             selectable
 
             - machine_image_ref is immutable
@@ -2495,7 +2495,7 @@ components:
         machine_init:
           additionalProperties: false
           description: |-
-            MachineInit is the first-boot configuration a Release pairs with its image.
+            Machine init is the first-boot configuration a Release pairs with its image.
             It lives on the Release rather than the MachineImage so one image can back
             several Releases whose initialization differs.
 
@@ -2503,28 +2503,34 @@ components:
           properties:
             bootstrap:
               additionalProperties: false
-              description: Bootstrap supplies concrete bootstrap additions for the
-                generic infra provider.
+              description: Bootstrap supplies additional files and commands that run
+                when a machine first boots.
               properties:
                 bootstrap_files:
+                  description: Bootstrap files are written to the machine before it
+                    bootstraps into the cluster.
                   items:
                     additionalProperties: false
-                    description: BootstrapFile describes a cloud-init write_files
-                      entry supported by the generic infra API.
+                    description: Bootstrap file describes a file written to the machine
+                      before it bootstraps into the cluster.
                     properties:
                       content:
+                        description: Content is the file's contents.
                         maxLength: 10240
                         minLength: 1
                         type: string
                       owner:
+                        description: Owner is the file's owning user and group.
                         maxLength: 256
                         minLength: 1
                         type: string
                       path:
+                        description: Path is where the file is written on the machine.
                         maxLength: 512
                         minLength: 1
                         type: string
                       permissions:
+                        description: Permissions is the file mode, such as 0644.
                         maxLength: 16
                         minLength: 1
                         type: string
@@ -2600,8 +2606,6 @@ components:
           - already_exists
           - body_too_large
           - conflict
-          - datastore_unavailable
-          - deadline_failed
           - forbidden
           - internal_error
           - invalid_request
@@ -2611,8 +2615,8 @@ components:
           - page_expired
           - precondition_failed
           - precondition_required
-          - projection_failed
           - request_timeout
+          - service_unavailable
           - unauthorized
           - unsupported_media_type
           type: string

@@ -368,8 +368,8 @@ func TestHTTPNamingFallbackErrors(t *testing.T) {
 		naming                   Naming
 		methodCode, deadlineCode string
 	}{
-		{SnakeCase, "method_not_allowed", "deadline_failed"},
-		{CamelCase, "methodNotAllowed", "deadlineFailed"},
+		{SnakeCase, "method_not_allowed", "internal_error"},
+		{CamelCase, "methodNotAllowed", "internalError"},
 	} {
 		mux := http.NewServeMux()
 		require.NoError(t, Register[widget](mux, "/widgets", nil, nil, nil, tc.naming))

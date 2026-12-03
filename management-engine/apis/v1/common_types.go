@@ -26,7 +26,9 @@ type QualifiedName string
 // ReleaseReference identifies an operator-published release and its version.
 // Resolution and compatibility checks belong to the configuration reconciler.
 type ReleaseReference struct {
+	// Name identifies the release.
 	Name ResourceName `json:"name"`
+	// Version is the release version.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	Version string `json:"version"`
@@ -51,13 +53,14 @@ type MachineImageReference struct {
 // It lives on the Release rather than the MachineImage so one image can back
 // several Releases whose initialization differs.
 type MachineInit struct {
-	// Bootstrap supplies concrete bootstrap additions for the generic infra provider.
+	// Bootstrap supplies additional files and commands that run when a machine first boots.
 	// +optional
 	Bootstrap *MachineBootstrap `json:"bootstrap,omitempty"`
 }
 
-// MachineBootstrap carries additional cloud-init files and commands without template rendering.
+// MachineBootstrap carries additional first-boot files and commands, without template rendering.
 type MachineBootstrap struct {
+	// Bootstrap files are written to the machine before it bootstraps into the cluster.
 	// +optional
 	// +listType=atomic
 	BootstrapFiles []BootstrapFile `json:"bootstrapFiles,omitempty"`
@@ -67,19 +70,23 @@ type MachineBootstrap struct {
 	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 }
 
-// BootstrapFile describes a cloud-init write_files entry supported by the generic infra API.
+// BootstrapFile describes a file written to the machine before it bootstraps into the cluster.
 type BootstrapFile struct {
+	// Path is where the file is written on the machine.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512
 	Path string `json:"path"`
+	// Owner is the file's owning user and group.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256
 	Owner string `json:"owner,omitempty"`
+	// Permissions is the file mode, such as 0644.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=16
 	Permissions string `json:"permissions,omitempty"`
+	// Content is the file's contents.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=10240
 	Content string `json:"content"`
