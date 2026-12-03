@@ -1505,8 +1505,8 @@ message ExternalPKI {
   // The PKI mount that holds the NVKE root, and the root issuer's ID in it.
   string pki_mount = 7;
   string root_issuer_id = 8;
-  // The hex SHA-256 of the root certificate's DER. Every signed CA must chain to it.
-  string root_cert_sha256 = 9;
+  // The hex SHA-384 of the root certificate's DER (CNSA 2.0 hash). Every signed CA must chain to it.
+  string root_cert_sha384 = 9;
   // The cluster's UUID, used in the CA common names.
   string cluster_uuid = 10;
   // The lifetime of each cluster CA.
