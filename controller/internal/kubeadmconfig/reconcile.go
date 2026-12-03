@@ -60,16 +60,37 @@ func EtcdQuotaInClusterConfiguration(ctx context.Context, c client.Client) (stri
 	return quota, nil
 }
 
+// WriteGuard reports whether a kubeadm-config write may still go ahead. It runs
+// after kubeadm-config is read and before it is written, so a change that lands
+// after it makes the write fail its resourceVersion check.
+type WriteGuard func(ctx context.Context) (bool, error)
+
+// guarded returns mutation behind guard: when guard says no, nothing changes.
+// A nil guard leaves mutation as it is.
+func guarded(ctx context.Context, guard WriteGuard, mutation clusterConfigurationMutation) clusterConfigurationMutation {
+	if guard == nil {
+		return mutation
+	}
+	return func(raw []byte) ([]byte, bool, error) {
+		ok, err := guard(ctx)
+		if err != nil || !ok {
+			return nil, false, err
+		}
+		return mutation(raw)
+	}
+}
+
 // EnsureKubernetesVersionInClusterConfiguration updates kubernetesVersion in
-// the persisted kubeadm ClusterConfiguration only when it differs from version.
-func EnsureKubernetesVersionInClusterConfiguration(ctx context.Context, c client.Client, version string) (bool, error) {
+// the persisted kubeadm ClusterConfiguration only when it differs from version,
+// and while guard, if set, allows it.
+func EnsureKubernetesVersionInClusterConfiguration(ctx context.Context, c client.Client, version string, guard WriteGuard) (bool, error) {
 	return reconcileClusterConfiguration(
 		ctx,
 		c,
 		"updating Kubernetes version",
-		func(raw []byte) ([]byte, bool, error) {
+		guarded(ctx, guard, func(raw []byte) ([]byte, bool, error) {
 			return SetKubernetesVersionInClusterConfiguration(raw, version)
-		},
+		}),
 		false,
 	)
 }
@@ -89,23 +110,24 @@ func EnsureBootstrapDefragInClusterConfiguration(ctx context.Context, c client.C
 
 // EnsureOperatorExtraArgsInClusterConfiguration rewrites the operator's
 // arguments in the persisted kubeadm ClusterConfiguration, as
-// SetOperatorExtraArgsInClusterConfiguration describes. Run it after
-// EnsureKubernetesVersionInClusterConfiguration, so the gates NVKE sets match
-// the version the next node joins at.
+// SetOperatorExtraArgsInClusterConfiguration describes, while guard, if set,
+// allows it. Run it after EnsureKubernetesVersionInClusterConfiguration, so the
+// gates NVKE sets match the version the next node joins at.
 func EnsureOperatorExtraArgsInClusterConfiguration(
 	ctx context.Context,
 	c client.Client,
 	kubernetesVersion string,
 	args ExtraArgs,
 	previous []ExtraArgs,
+	guard WriteGuard,
 ) (bool, error) {
 	return reconcileClusterConfiguration(
 		ctx,
 		c,
 		"rewriting operator extraArgs",
-		func(raw []byte) ([]byte, bool, error) {
+		guarded(ctx, guard, func(raw []byte) ([]byte, bool, error) {
 			return SetOperatorExtraArgsInClusterConfiguration(raw, kubernetesVersion, args, previous)
-		},
+		}),
 		false,
 	)
 }

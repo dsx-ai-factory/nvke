@@ -145,12 +145,12 @@ kubernetesVersion: v1.30.9
 `
 	c := fake.NewClientBuilder().WithObjects(kubeadmConfigCM(config)).Build()
 
-	changed, err := EnsureKubernetesVersionInClusterConfiguration(context.Background(), c, "1.31.4")
+	changed, err := EnsureKubernetesVersionInClusterConfiguration(context.Background(), c, "1.31.4", nil)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Contains(t, readClusterConfig(t, c), "kubernetesVersion: v1.31.4")
 
-	changed, err = EnsureKubernetesVersionInClusterConfiguration(context.Background(), c, "v1.31.4")
+	changed, err = EnsureKubernetesVersionInClusterConfiguration(context.Background(), c, "v1.31.4", nil)
 	require.NoError(t, err)
 	assert.False(t, changed)
 }

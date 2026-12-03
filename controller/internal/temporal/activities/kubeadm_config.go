@@ -87,6 +87,7 @@ func (a *Activities) UpdateKubeadmKubernetesVersion(
 		ctx,
 		tenantClient,
 		input.KubernetesVersion,
+		a.stillCurrent(input.ClusterID, input.ConfigurationID),
 	)
 	if err != nil {
 		return UpdateKubeadmKubernetesVersionResult{}, err
@@ -164,6 +165,7 @@ func (a *Activities) RewriteKubeadmExtraArgs(ctx context.Context, input RewriteK
 	}
 	changed, err := kubeadmconfig.EnsureOperatorExtraArgsInClusterConfiguration(
 		ctx, tenantClient, target.KubernetesVersion, extraArgsOf(*target), previous,
+		a.stillCurrent(input.ClusterID, input.ConfigurationID),
 	)
 	if err != nil {
 		return RewriteKubeadmExtraArgsResult{}, err
@@ -191,6 +193,24 @@ func superseded(ctx context.Context, cluster db.Cluster, configurationID uuid.UU
 	activity.GetLogger(ctx).Info("Skipping kubeadm-config write for a superseded control-plane configuration",
 		"clusterID", cluster.ID, "configurationID", configurationID, "currentConfigurationID", cluster.ControlPlaneConfig.ConfigurationID)
 	return true
+}
+
+// stillCurrent returns a guard for a kubeadm-config write from the snapshot
+// configurationID, or nil when it is unset. The check before the write's tenant
+// work only saves that work: a newer snapshot's run can finish between it and
+// this run's read of kubeadm-config, so only the guard, which runs after the
+// read, keeps this run from writing over it.
+func (a *Activities) stillCurrent(clusterID, configurationID uuid.UUID) kubeadmconfig.WriteGuard {
+	if configurationID == uuid.Nil {
+		return nil
+	}
+	return func(ctx context.Context) (bool, error) {
+		cluster, err := a.clusterForActivity(ctx, clusterID)
+		if err != nil {
+			return false, err
+		}
+		return !superseded(ctx, cluster, configurationID), nil
+	}
 }
 
 func (a *Activities) tenantClientForClusterID(ctx context.Context, clusterID uuid.UUID) (client.Client, error) {
