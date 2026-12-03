@@ -23,6 +23,11 @@ import (
 // rollout wait: a node joining from the old kubeadm-config would run the old
 // arguments while pinned to the new snapshot, and would never be rolled again.
 func (r *reconciler) reconcileKubeadmConfigApplied(ctx context.Context, cluster db.Cluster, cp *controlPlane) (bool, error) {
+	// An adopted control plane's operator owns its kubeadm-config, and NVKE never
+	// joins or rolls its nodes.
+	if cluster.IsAdopted() {
+		return true, nil
+	}
 	current := cluster.ControlPlaneConfig
 	recorded := cluster.Conditions.ControlPlaneConfigApplied
 	if recorded == current.ConfigurationID {

@@ -53,6 +53,7 @@ func TestReconcileKubeadmConfigApplied(t *testing.T) {
 		recorded    uuid.UUID
 		pinned      db.ControlPlaneConfigSpec // every node's pinned snapshot
 		unprovision bool
+		adopted     bool
 		describe    func() (*tc.WorkflowExecutionDescription, error)
 		wantStart   bool
 		wantRecord  bool
@@ -123,6 +124,21 @@ func TestReconcileKubeadmConfigApplied(t *testing.T) {
 			wantStart: true,
 		},
 		{
+			name:        "an adopted cluster's kubeadm-config is left to its operator",
+			current:     withArgs,
+			pinned:      withArgs,
+			adopted:     true,
+			wantApplied: true,
+		},
+		{
+			name:        "an adopted cluster is left alone after another snapshot",
+			current:     withArgs,
+			recorded:    oldID,
+			pinned:      base,
+			adopted:     true,
+			wantApplied: true,
+		},
+		{
 			name:        "nothing is rewritten before kubeadm init",
 			current:     withArgs,
 			pinned:      base,
@@ -142,6 +158,7 @@ func TestReconcileKubeadmConfigApplied(t *testing.T) {
 				},
 				Conditions: db.ClusterConditions{
 					Provisioned:               db.NewCondition(!tt.unprovision, "provisioned"),
+					Adopted:                   db.NewCondition(tt.adopted, "adopted"),
 					ControlPlaneConfigApplied: tt.recorded,
 				},
 			}
