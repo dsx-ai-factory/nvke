@@ -269,4 +269,9 @@ timeout 60 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
     -o ConnectTimeout=5 -o BatchMode=yes \
     ubuntu@127.0.0.1 bash -s <"${ROOT}/scripts/check-conntrack.sh"
 
+timeout 30 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o ConnectTimeout=5 -o BatchMode=yes \
+    ubuntu@127.0.0.1 bash -s <"${ROOT}/scripts/check-inotify.sh"
+
 echo "boot-smoke: image contract and root-filesystem growth are satisfied"
