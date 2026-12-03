@@ -473,7 +473,7 @@ func validateSiteBehavior(resolve func() siteValidateSettings) {
 			}
 			in, other := splitScope(settings.checks.scope, clusters.Items, unstructuredNamespace)
 			outside = cnpgClusterProblems(other)
-			return joinProblems("CloudNativePG clusters", cnpgClusterProblems(in))
+			return joinProblems("CloudNativePG clusters", cnpgScopedClusterProblems(settings.checks.scope, in, other))
 		}).WithContext(ctx).WithTimeout(siteCheck).WithPolling(sitePoll).Should(Succeed())
 	}, Label("site-software", "component"), NodeTimeout(siteCheck+time.Minute))
 
@@ -1138,6 +1138,16 @@ const cnpgHealthy = "Cluster in healthy state"
 // cnpgClusterProblems requires every CloudNativePG cluster healthy with all
 // its instances ready. A site with none passes: the operator check is the
 // component's, and what databases it runs is the site's business.
+// cnpgScopedClusterProblems is cnpgClusterProblems for the clusters in scope.
+// A site with no database cluster is healthy, but a scoped run whose every
+// cluster is outside the scope has checked none, so it does not pass.
+func cnpgScopedClusterProblems(scope siteScope, in, other []unstructured.Unstructured) []string {
+	if scope != nil && len(in) == 0 && len(other) > 0 {
+		return []string{"none is in a namespace " + fieldScope + " covers"}
+	}
+	return cnpgClusterProblems(in)
+}
+
 func cnpgClusterProblems(clusters []unstructured.Unstructured) []string {
 	var problems []string
 	for _, cluster := range clusters {

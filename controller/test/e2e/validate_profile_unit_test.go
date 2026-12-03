@@ -78,6 +78,19 @@ tenant:
 	require.Equal(t, ptr.To(2), p.Tenant.GPU.Nodes)
 }
 
+func TestUnit_ValidateProfileNamespacesScopeProbeNamespace(t *testing.T) {
+	body := profileHeader + "managementCluster:\n  namespaces: [kube-system, argocd]\n  scope: namespaces\n"
+
+	inPod := filepath.Join(t.TempDir(), "namespace")
+	require.NoError(t, os.WriteFile(inPod, []byte("nvke-validate\n"), 0o600))
+	_, err := loadValidateProfileIn(writeProfile(t, body), inPod)
+	require.NoError(t, err, "in a pod the probe goes to the pod's own namespace, so probe.namespace is not required")
+
+	outside := filepath.Join(t.TempDir(), "absent")
+	_, err = loadValidateProfileIn(writeProfile(t, body), outside)
+	require.ErrorContains(t, err, "managementCluster.probe.namespace", "outside a pod the probe would go to default, which the scope never named")
+}
+
 func TestUnit_ValidateProfilePortTakesNumberOrName(t *testing.T) {
 	for body, want := range map[string]string{"port: 8443": "8443", "port: http": "http"} {
 		p, err := loadValidateProfile(writeProfile(t, profileHeader+"controller: {"+body+"}\n"))

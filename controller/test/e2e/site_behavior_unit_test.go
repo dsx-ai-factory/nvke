@@ -318,6 +318,26 @@ func TestUnit_SiteCNPGClusterProblems(t *testing.T) {
 	}, cnpgClusterProblems([]unstructured.Unstructured{healthy, degraded, failing}))
 }
 
+func TestUnit_SiteCNPGScopedClusterProblems(t *testing.T) {
+	scope := siteScope{"db": true}
+	healthy := unstructuredWith(t, "db", "a", map[string]any{"spec.instances": int64(1), "status.readyInstances": int64(1), "status.phase": cnpgHealthy})
+	elsewhere := unstructuredWith(t, "other-team", "b", map[string]any{"spec.instances": int64(1), "status.readyInstances": int64(1), "status.phase": cnpgHealthy})
+	for name, tc := range map[string]struct {
+		scope     siteScope
+		in, other []unstructured.Unstructured
+		want      []string
+	}{
+		"unscoped, no clusters":           {nil, nil, nil, nil},
+		"scoped, no clusters anywhere":    {scope, nil, nil, nil},
+		"scoped, a healthy one in scope":  {scope, []unstructured.Unstructured{healthy}, []unstructured.Unstructured{elsewhere}, nil},
+		"scoped, every one outside scope": {scope, nil, []unstructured.Unstructured{elsewhere}, []string{"none is in a namespace " + fieldScope + " covers"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.want, cnpgScopedClusterProblems(tc.scope, tc.in, tc.other))
+		})
+	}
+}
+
 func controlPlaneNode(name string) corev1.Node {
 	return corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{controlPlaneTaint: ""}}}
 }

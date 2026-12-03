@@ -171,6 +171,12 @@ func runNotes() []string {
 // loadValidateProfile reads a profile, refusing an unknown field, a value of
 // the wrong type, a second document, or another apiVersion or kind.
 func loadValidateProfile(path string) (validationProfile, error) {
+	return loadValidateProfileIn(path, serviceAccountNamespaceFile)
+}
+
+// loadValidateProfileIn is loadValidateProfile with the file that names the
+// pod's own namespace, so the precheck sees the namespace the run will see.
+func loadValidateProfileIn(path, namespaceFile string) (validationProfile, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return validationProfile{}, fmt.Errorf("%s: %w", validateProfileEnv, err)
@@ -194,21 +200,23 @@ func loadValidateProfile(path string) (validationProfile, error) {
 	if reflect.DeepEqual(p, validationProfile{APIVersion: p.APIVersion, Kind: p.Kind}) {
 		return validationProfile{}, fmt.Errorf("%s=%s sets nothing", validateProfileEnv, path)
 	}
-	if err := p.check(); err != nil {
+	if err := p.check(namespaceFile); err != nil {
 		return validationProfile{}, fmt.Errorf("%s=%s: %w", validateProfileEnv, path, err)
 	}
 	return p, nil
 }
 
 // check parses every field the way the specs will, so a bad value fails the
-// run before any spec rather than every spec that reads it.
-func (p validationProfile) check() error {
+// run before any spec rather than every spec that reads it. It reads the
+// pod's own namespace from namespaceFile as the specs do, since whether a
+// profile is valid can depend on whether the run is in a pod.
+func (p validationProfile) check(namespaceFile string) error {
 	none := func(string) string { return "" }
 	var errs []error
-	if _, err := siteValidateFromProfile(p.ManagementCluster, none, ""); err != nil {
+	if _, err := siteValidateFromProfile(p.ManagementCluster, none, namespaceFile); err != nil {
 		errs = append(errs, err)
 	}
-	if _, err := tenantValidateFromProfile(p.Tenant, none, ""); err != nil {
+	if _, err := tenantValidateFromProfile(p.Tenant, none, namespaceFile); err != nil {
 		errs = append(errs, err)
 	}
 	if p.Controller.HealthTimeout != "" {

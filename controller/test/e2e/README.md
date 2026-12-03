@@ -563,8 +563,10 @@ namespaces nvke installs into or depends on: `managementCluster.namespaces`
 and the declared components' namespaces, plus `kube-system` and the
 controller's namespace, which are always in scope. List there any namespace
 nvke relies on but does not install, such as the CNI's or the one its database
-clusters run in, or it goes unchecked. Problems outside the scope go in the
-report as `... outside managementCluster.scope` entries.
+clusters run in. Otherwise its objects go unchecked, and the Argo CD,
+CloudNativePG or certificate check fails if it finds none in scope. Problems
+outside the scope go in the report as `... outside managementCluster.scope`
+entries.
 Run outside a pod, as from a workstation, such a profile must also set
 `managementCluster.probe.namespace`, or the probe pods would go to `default`.
 Nodes, the API server, CoreDNS, admission webhooks and RBAC stay cluster-wide,
