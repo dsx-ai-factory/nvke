@@ -273,9 +273,14 @@ func (op *DefragOperation) ApplyToNode(ctx context.Context, node rollout.Node, p
 	// attempt left parked -- the very case where the member is small because
 	// that attempt already defragmented it. Unchanged would call that node
 	// untouched, and a failed read would report a node nothing here can see as
-	// restored. Running the sequence is what puts the manifests back: the agent
-	// restores them whether it finishes or fails, and parking one that is
-	// already parked is a no-op for it.
+	// restored. Starting is the only lever left: the agent restores the park
+	// directory on its way out of any sequence it actually runs, and parking a
+	// manifest that is already parked is a no-op for it. It is not a cure,
+	// because the likeliest answer here is a refusal -- the agent declines a
+	// member already below the threshold, which is what an interrupted attempt
+	// leaves behind, and it declines before taking anything out of service, so
+	// it puts nothing back either. What has to hold is that such a refusal is
+	// reported as unknown rather than as a node restored.
 	attempt := nodeUnverified
 	if !recovering {
 		worth, reason, err := op.worthDefragmenting(ctx, client, node)
