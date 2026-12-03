@@ -166,21 +166,8 @@ func responseJSON(value any, naming Naming, shape *jsonShape) ([]byte, error) {
 
 // dispatch parses the transport contract and invokes the registered CRUDL operation.
 func (h operationHandler[E]) dispatch(r *http.Request) (any, int, error) {
-	var allowed []string
 	versionReader, supportsVersionFilter := h.reader.(versionFilteredReader[E])
-	switch h.op {
-	case OpList:
-		allowed = []string{pageSizeParameter, pageKeyParameter}
-		if len(h.selectors) != 0 {
-			allowed = append(allowed, fieldSelectorParameter)
-		}
-	case OpDelete:
-		allowed = []string{propagationPolicyParameter}
-	}
-	if supportsVersionFilter && (h.op == OpGet || h.op == OpList) {
-		allowed = append(allowed, versionParameter)
-	}
-	values, err := query(r, h.naming, allowed...)
+	values, err := query(r, h.naming, queryParameters(h.op, len(h.selectors) != 0, supportsVersionFilter)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -245,8 +232,26 @@ func (h operationHandler[E]) dispatch(r *http.Request) (any, int, error) {
 	}
 }
 
+// queryParameters shares the accepted query controls with OpenAPI generation.
+func queryParameters(op Operation, hasSelectors, supportsVersionFilter bool) []string {
+	var allowed []string
+	switch op {
+	case OpList:
+		allowed = []string{pageSizeParameter, pageKeyParameter}
+		if hasSelectors {
+			allowed = append(allowed, fieldSelectorParameter)
+		}
+	case OpDelete:
+		allowed = []string{propagationPolicyParameter}
+	}
+	if supportsVersionFilter && (op == OpGet || op == OpList) {
+		allowed = append(allowed, versionParameter)
+	}
+	return allowed
+}
+
 func (h operationHandler[E]) canonicalSelector(value string) (string, error) {
-	if len(value) > maxFieldSelectorBytes {
+	if len(value) > MaxFieldSelectorBytes {
 		return "", invalidSelector()
 	}
 	selector, err := fields.ParseSelector(value)
@@ -271,10 +276,10 @@ func (h operationHandler[E]) canonicalSelector(value string) (string, error) {
 // Writers must support read deadlines or expose their underlying writer through Unwrap.
 func WithLimits(next http.Handler, opts ServerOptions) http.Handler {
 	if opts.MaxBodyBytes <= 0 {
-		opts.MaxBodyBytes = 1 << 20
+		opts.MaxBodyBytes = DefaultMaxBodyBytes
 	}
-	if opts.RequestTimeout <= 0 || opts.RequestTimeout > requestTimeout {
-		opts.RequestTimeout = requestTimeout
+	if opts.RequestTimeout <= 0 || opts.RequestTimeout > MaxRequestTimeout {
+		opts.RequestTimeout = MaxRequestTimeout
 	}
 	return limitsHandler{next: next, opts: opts}
 }

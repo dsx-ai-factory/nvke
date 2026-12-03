@@ -17,7 +17,6 @@ import (
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -65,7 +64,7 @@ func installAdmissionPolicies(ctx ginkgo.SpecContext, tc *fixture.Case, _ fixtur
 	// Wait until the policy denies a copy of every fixture profile, so the requests see them all.
 	gomega.Eventually(func(g gomega.Gomega) {
 		for _, profile := range profiles.Items {
-			duplicate := &v1.NodeProfile{ObjectMeta: metav1.ObjectMeta{Name: profile.Name + "-probe"}, Spec: profile.Spec}
+			duplicate := &v1.NodeProfile{Name: profile.Name + "-probe", Spec: profile.Spec}
 			err := tc.Client.Create(ctx, duplicate, client.DryRunAll)
 			g.Expect(apierrors.IsInvalid(err)).To(gomega.BeTrue(), "duplicate of %s admitted: %v", profile.Name, err)
 			g.Expect(err.Error()).To(gomega.ContainSubstring("already published by NodeProfile " + profile.Name))

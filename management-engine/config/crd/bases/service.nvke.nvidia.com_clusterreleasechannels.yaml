@@ -60,8 +60,8 @@ spec:
                       choices. Explicit references remain available.
                     type: boolean
                   supportedUntil:
-                    description: SupportedUntil is the time at which support for this
-                      release ends.
+                    description: Support end time indicates when support for this
+                      release ends. Omitted when unspecified.
                     format: date-time
                     type: string
                 type: object
@@ -73,9 +73,8 @@ spec:
                     description: ClusterReleaseReference names a cluster-scoped ClusterRelease.
                     properties:
                       minimumUpgradeAge:
-                        description: MinimumUpgradeAge is the minimum time since this
-                          release was created before it is eligible for automatic
-                          adoption.
+                        description: Minimum upgrade age is the time since release
+                          creation required for automatic adoption.
                         maxLength: 32
                         type: string
                         x-kubernetes-validations:

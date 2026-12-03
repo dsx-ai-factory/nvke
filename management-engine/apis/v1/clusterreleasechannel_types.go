@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// This file defines release channels and the ordering of their published versions.
+
 package v1
 
 import (
@@ -41,7 +43,7 @@ type ClusterReleaseReferences []ClusterReleaseReference
 // ClusterReleaseReference names a cluster-scoped ClusterRelease.
 type ClusterReleaseReference struct {
 	Name ResourceName `json:"name"`
-	// MinimumUpgradeAge is the minimum time since this release was created before it is eligible for automatic adoption.
+	// Minimum upgrade age is the time since release creation required for automatic adoption.
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s')",message="minimumUpgradeAge must be a nonnegative duration"

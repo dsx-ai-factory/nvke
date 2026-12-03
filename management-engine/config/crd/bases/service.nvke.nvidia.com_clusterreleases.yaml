@@ -85,8 +85,8 @@ spec:
                       choices. Explicit references remain available.
                     type: boolean
                   supportedUntil:
-                    description: SupportedUntil is the time at which support for this
-                      release ends.
+                    description: Support end time indicates when support for this
+                      release ends. Omitted when unspecified.
                     format: date-time
                     type: string
                 type: object
@@ -146,7 +146,7 @@ spec:
                         type: array
                         x-kubernetes-list-type: atomic
                       preBootstrapCommands:
-                        description: PreBootstrapCommands run on the machine before
+                        description: Pre-bootstrap commands run on the machine before
                           it bootstraps into the cluster.
                         items:
                           type: string

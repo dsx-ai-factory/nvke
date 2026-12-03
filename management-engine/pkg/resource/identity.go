@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// This file resolves resource names and UIDs within the host-selected scope.
+
 package resource
 
 import (
@@ -15,10 +17,13 @@ import (
 )
 
 // UID syntax is deliberately narrower than uuid.Parse: alternate encodings are not UIDs.
-var canonicalUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var canonicalUID = regexp.MustCompile(UIDPattern)
 
 const (
-	maxUIDLookupItems = 10000
+	// UIDPattern reserves canonical lowercase UUIDs for UID lookup.
+	UIDPattern = `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
+	// MaxUIDLookupItems bounds the collection scanned by one UID lookup.
+	MaxUIDLookupItems = 10000
 	uidLookupPageSize = 500
 )
 
@@ -49,7 +54,7 @@ func resolve(ctx context.Context, r dynamic.ResourceInterface, identifier string
 	}
 	seen, next := 0, ""
 	for {
-		remaining := maxUIDLookupItems - seen
+		remaining := MaxUIDLookupItems - seen
 		page, err := r.List(ctx, metav1.ListOptions{Limit: int64(min(uidLookupPageSize, remaining)), Continue: next})
 		if err != nil {
 			if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
@@ -59,7 +64,7 @@ func resolve(ctx context.Context, r dynamic.ResourceInterface, identifier string
 			return nil, problem(http.StatusServiceUnavailable, datastoreUnavailableCode, "The datastore is unavailable.")
 		}
 		for i := range page.Items {
-			if seen == maxUIDLookupItems {
+			if seen == MaxUIDLookupItems {
 				break
 			}
 			seen++
@@ -77,7 +82,7 @@ func resolve(ctx context.Context, r dynamic.ResourceInterface, identifier string
 				http.StatusServiceUnavailable, datastoreUnavailableCode, "The UID lookup could not be completed.",
 			)
 		}
-		if seen == maxUIDLookupItems {
+		if seen == MaxUIDLookupItems {
 			return nil, problem(
 				http.StatusServiceUnavailable, datastoreUnavailableCode, "The resource collection exceeds the UID lookup limit.",
 			)

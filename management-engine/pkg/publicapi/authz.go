@@ -73,7 +73,7 @@ func plural(authzKind string) string {
 // wildcard, so those requests resolve to a pattern in the action map instead.
 func openPattern(pattern string) bool {
 	switch pattern {
-	case "", "GET /healthz", "GET /readyz":
+	case "", "GET /healthz", "GET /readyz", "GET /openapi.yaml":
 		return true
 	}
 	// Method-less patterns are the 405 fallbacks Register installs.
@@ -96,11 +96,9 @@ func newAuthorizer(dir string, issuers, actions []string) (*authz.Client, error)
 	return client, nil
 }
 
-// authorize asks client whether the caller may perform the route ServeMux selected.
-// A pattern the registrations did not declare is refused. Probes, unmatched
-// paths, and method-less 405 fallbacks are answered by the mux. The operator
-// surface sets RequireOperator, so isolation refuses anyone the bundle did not
-// mark as the operator tenant before policy runs.
+// authorize checks the matched route's action and refuses undeclared resource routes.
+// Documentation, probes, unmatched paths and method-less fallbacks pass through to the mux.
+// Operator requests require an operator tenant before policy evaluation.
 func authorize(
 	client *authz.Client, mux *http.ServeMux, actions map[string]string, surface string, next http.Handler,
 ) http.Handler {

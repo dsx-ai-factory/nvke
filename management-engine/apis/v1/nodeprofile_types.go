@@ -10,6 +10,7 @@ import (
 
 // NodeProfileSpec is the published content of a worker release: the machine
 // image its nodes boot and the initialization applied to them.
+// The profile and tag pair must be unique across NodeProfiles.
 // +nvke:catalog:view
 type NodeProfileSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="machineImageRef is immutable"

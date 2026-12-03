@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// This file defines published machine images and their boot configuration.
+
 package v1
 
 import (
@@ -27,7 +29,7 @@ type MachineImageSpec struct {
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
 	Variant string `json:"variant,omitempty"`
-	// BuildDate is the date the image was built, as YYYY-MM-DD.
+	// Build date is the date the image was built, as YYYY-MM-DD.
 	// +kubebuilder:validation:Format=date
 	BuildDate string `json:"buildDate"`
 	// NICo holds the boot contract of the NICo infrastructure provider.
@@ -52,14 +54,14 @@ type OperatingSystem struct {
 
 // NICoBoot is how NICo boots one particular image.
 type NICoBoot struct {
-	// IPXEScript is a Go template rendered with machine-specific values, such as
+	// iPXE script is a Go template rendered with machine-specific values, such as
 	// the disk selection strategy, and the result becomes the iPXE script of the
 	// NICo machine resource.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=16384
 	// +kubebuilder:validation:XValidation:rule="self.startsWith('#!ipxe\\n') || self.startsWith('#!ipxe\\r\\n')",message="ipxeScript must begin with a #!ipxe line of its own"
 	// +kubebuilder:validation:XValidation:rule="self.replace('#!ipxe', '').trim() != ''",message="ipxeScript must contain a command after the #!ipxe line"
-	// +kubebuilder:validation:XValidation:rule="self.split('{{').size() == self.split('}}').size()",message="ipxeScript has unbalanced Go template delimiters"
+	// +kubebuilder:validation:XValidation:rule="self.split('{{').size() == self.split('}}').size()",message="Opening and closing Go template delimiter counts must match."
 	IPXEScript string `json:"ipxeScript"`
 }
 

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// This file defines worker node pool configuration and observed status.
+
 package v1
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -9,20 +11,20 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 type NodePool struct {
 	// Name uniquely identifies this pool within the cluster, including across updates.
 	Name ResourceName `json:"name"`
-	// InstanceType selects the machine type used by the pool and cannot change after creation.
+	// Instance type selects the machine type used by the pool and cannot change after creation.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="instanceType is immutable"
 	InstanceType ResourceName `json:"instanceType"`
 	// Replicas is the required number of nodes requested for this pool. Zero requests no nodes.
 	// +required
 	// +kubebuilder:validation:Minimum=0
 	Replicas *int32 `json:"replicas"`
-	// VPCSubnetID identifies an existing subnet within spec.network.vpcID for this pool's nodes.
+	// VPC subnet ID identifies an existing subnet within spec.network.vpcID for this pool's nodes.
 	// +kubebuilder:validation:Format=uuid
 	// +kubebuilder:validation:MaxLength=36
 	VPCSubnetID string `json:"vpcSubnetID"`
-	// NodeProfile selects the machine image and startup configuration as <profile>:<tag>.
+	// Node profile selects the machine image and startup configuration as <profile>:<tag>.
 	NodeProfile NodeProfileReference `json:"nodeProfile"`
-	// UserParams configures labels and taints for the pool's nodes.
+	// User parameters configure labels and taints for the pool's nodes.
 	// +optional
 	UserParams *UserParams `json:"userParams,omitempty"`
 	// Rollout limits selection of outdated nodes for replacement after node profile changes.
@@ -92,10 +94,10 @@ type UserParams struct {
 
 // NodePoolStatus reports the observed state of a cluster's node pool.
 type NodePoolStatus struct {
-	// Name identifies the corresponding pool in spec.nodePools.
+	// Name identifies the corresponding pool in the cluster configuration.
 	Name ResourceName `json:"name"`
 	// Conditions report pool readiness and progress, with details in reason and message.
-	// Each condition's observedGeneration refers to the enclosing NVKECluster's generation.
+	// Each condition's observed generation refers to the cluster's configuration revision.
 	// +optional
 	// +listType=map
 	// +listMapKey=type
@@ -105,20 +107,20 @@ type NodePoolStatus struct {
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	Replicas *int32 `json:"replicas,omitempty"`
-	// ReadyReplicas is the number of nodes that are ready. Omitted means unknown.
+	// Ready replicas is the number of nodes that are ready. Omitted means unknown.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	ReadyReplicas *int32 `json:"readyReplicas,omitempty"`
-	// UpdatedReplicas is the number of nodes matching the requested pool configuration.
+	// Updated replicas is the number of nodes matching the requested pool configuration.
 	// Omitted means unknown.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	UpdatedReplicas *int32 `json:"updatedReplicas,omitempty"`
-	// ID is the NVKE controller's node pool UUID.
+	// ID is the provisioned node pool's unique identifier.
 	// +optional
 	// +kubebuilder:validation:Format=uuid
 	ID string `json:"id,omitempty"`
-	// CurrentRelease identifies the worker release currently configured in the NVKE controller.
+	// Current release identifies the worker release configured for this node pool.
 	// +optional
 	CurrentRelease *ReleaseReference `json:"currentRelease,omitempty"`
 }

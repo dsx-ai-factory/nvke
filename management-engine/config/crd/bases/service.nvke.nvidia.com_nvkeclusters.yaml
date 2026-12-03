@@ -52,7 +52,7 @@ spec:
             properties:
               apiServerEndpoint:
                 description: |-
-                  APIServerEndpoint gives the API server a stable address that survives control-plane node changes.
+                  API server endpoint gives the API server a stable address that survives control-plane node changes.
                   Required for more than one control-plane node and for upgrades.
                 properties:
                   address:
@@ -178,7 +178,7 @@ spec:
                     properties:
                       cidrBlocks:
                         description: |-
-                          CIDRBlocks contains one address range, or one IPv4 and one IPv6 range for dual-stack.
+                          CIDR blocks contain one address range, or one IPv4 and one IPv6 range for dual-stack.
                           The first range selects the default IP family.
                           Provisioning currently supports a single IPv4 range.
                         items:
@@ -208,7 +208,7 @@ spec:
                     properties:
                       cidrBlocks:
                         description: |-
-                          CIDRBlocks contains one address range, or one IPv4 and one IPv6 range for dual-stack.
+                          CIDR blocks contain one address range, or one IPv4 and one IPv6 range for dual-stack.
                           The first range selects the default IP family.
                           Provisioning currently supports a single IPv4 range.
                         items:
@@ -237,7 +237,7 @@ spec:
                 - services
                 type: object
               controlPlaneClass:
-                description: ControlPlaneClass names the class that determines control-plane
+                description: Control plane class names the class that determines control-plane
                   sizing and configuration.
                 maxLength: 253
                 minLength: 1
@@ -247,8 +247,8 @@ spec:
                 description: Network selects the existing VPC shared by the node pools.
                 properties:
                   vpcID:
-                    description: VPCID is the ID of the VPC in which node pools are
-                      provisioned. The VPC must already exist.
+                    description: VPC ID identifies the existing VPC in which node
+                      pools are provisioned.
                     format: uuid
                     maxLength: 36
                     type: string
@@ -257,15 +257,15 @@ spec:
                 type: object
               nodePools:
                 description: |-
-                  NodePools configures groups of nodes in the cluster. Omission requests
+                  Node pools configure groups of nodes in the cluster. Omission requests
                   a control plane without worker nodes. Names identify pools across updates.
                 items:
                   description: NodePool configures a named group of machines that
                     join the cluster as worker nodes.
                   properties:
                     instanceType:
-                      description: InstanceType selects the machine type used by the
-                        pool and cannot change after creation.
+                      description: Instance type selects the machine type used by
+                        the pool and cannot change after creation.
                       maxLength: 253
                       minLength: 1
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
@@ -281,7 +281,7 @@ spec:
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                       type: string
                     nodeProfile:
-                      description: NodeProfile selects the machine image and startup
+                      description: Node profile selects the machine image and startup
                         configuration as <profile>:<tag>.
                       maxLength: 382
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$
@@ -350,8 +350,8 @@ spec:
                       - strategy
                       type: object
                     userParams:
-                      description: UserParams configures labels and taints for the
-                        pool's nodes.
+                      description: User parameters configure labels and taints for
+                        the pool's nodes.
                       properties:
                         labels:
                           additionalProperties:
@@ -416,7 +416,7 @@ spec:
                           x-kubernetes-list-type: map
                       type: object
                     vpcSubnetID:
-                      description: VPCSubnetID identifies an existing subnet within
+                      description: VPC subnet ID identifies an existing subnet within
                         spec.network.vpcID for this pool's nodes.
                       format: uuid
                       maxLength: 36
@@ -546,8 +546,8 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               currentRelease:
-                description: CurrentRelease identifies the control-plane release currently
-                  configured in the NVKE controller.
+                description: Current release identifies the control-plane release
+                  configured for this cluster.
                 properties:
                   name:
                     description: ResourceName is a Kubernetes DNS subdomain name,
@@ -565,12 +565,12 @@ spec:
                 - version
                 type: object
               id:
-                description: ID is the NVKE controller's cluster UID.
+                description: ID is the provisioned cluster's unique identifier.
                 format: uuid
                 type: string
               nodePools:
-                description: NodePools reports the observed state of each pool, identified
-                  by its name in spec.nodePools.
+                description: Node pools report the observed state of each configured
+                  pool, identified by name.
                 items:
                   description: NodePoolStatus reports the observed state of a cluster's
                     node pool.
@@ -578,7 +578,7 @@ spec:
                     conditions:
                       description: |-
                         Conditions report pool readiness and progress, with details in reason and message.
-                        Each condition's observedGeneration refers to the enclosing NVKECluster's generation.
+                        Each condition's observed generation refers to the cluster's configuration revision.
                       items:
                         description: NodePoolCondition reports pool state without
                           a transition timestamp.
@@ -617,8 +617,8 @@ spec:
                       - type
                       x-kubernetes-list-type: map
                     currentRelease:
-                      description: CurrentRelease identifies the worker release currently
-                        configured in the NVKE controller.
+                      description: Current release identifies the worker release configured
+                        for this node pool.
                       properties:
                         name:
                           description: ResourceName is a Kubernetes DNS subdomain
@@ -636,18 +636,19 @@ spec:
                       - version
                       type: object
                     id:
-                      description: ID is the NVKE controller's node pool UUID.
+                      description: ID is the provisioned node pool's unique identifier.
                       format: uuid
                       type: string
                     name:
-                      description: Name identifies the corresponding pool in spec.nodePools.
+                      description: Name identifies the corresponding pool in the cluster
+                        configuration.
                       maxLength: 253
                       minLength: 1
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                       type: string
                     readyReplicas:
-                      description: ReadyReplicas is the number of nodes that are ready.
-                        Omitted means unknown.
+                      description: Ready replicas is the number of nodes that are
+                        ready. Omitted means unknown.
                       format: int32
                       minimum: 0
                       type: integer
@@ -659,7 +660,7 @@ spec:
                       type: integer
                     updatedReplicas:
                       description: |-
-                        UpdatedReplicas is the number of nodes matching the requested pool configuration.
+                        Updated replicas is the number of nodes matching the requested pool configuration.
                         Omitted means unknown.
                       format: int32
                       minimum: 0
@@ -673,8 +674,8 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               observedGeneration:
-                description: ObservedGeneration is the latest generation observed
-                  by the controller.
+                description: Observed generation identifies the configuration revision
+                  reflected in this status.
                 format: int64
                 minimum: 1
                 type: integer

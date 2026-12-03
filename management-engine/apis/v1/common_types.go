@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// This file defines shared resource references, bootstrap settings and release lifecycle fields.
+
 package v1
 
 import (
@@ -59,7 +61,7 @@ type MachineBootstrap struct {
 	// +optional
 	// +listType=atomic
 	BootstrapFiles []BootstrapFile `json:"bootstrapFiles,omitempty"`
-	// PreBootstrapCommands run on the machine before it bootstraps into the cluster.
+	// Pre-bootstrap commands run on the machine before it bootstraps into the cluster.
 	// +optional
 	// +listType=atomic
 	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
@@ -92,7 +94,7 @@ type ReleaseLifecycle struct {
 	// +kubebuilder:default=false
 	// +nvke:catalog:include
 	Deprecated bool `json:"deprecated"`
-	// SupportedUntil is the time at which support for this release ends.
+	// Support end time indicates when support for this release ends. Omitted when unspecified.
 	// +optional
 	// +nvke:catalog:include
 	SupportedUntil *metav1.Time `json:"supportedUntil,omitempty"`

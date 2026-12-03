@@ -67,7 +67,7 @@ spec:
                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                 type: string
               buildDate:
-                description: BuildDate is the date the image was built, as YYYY-MM-DD.
+                description: Build date is the date the image was built, as YYYY-MM-DD.
                 format: date
                 type: string
               nico:
@@ -76,7 +76,7 @@ spec:
                 properties:
                   ipxeScript:
                     description: |-
-                      IPXEScript is a Go template rendered with machine-specific values, such as
+                      iPXE script is a Go template rendered with machine-specific values, such as
                       the disk selection strategy, and the result becomes the iPXE script of the
                       NICo machine resource.
                     maxLength: 16384
@@ -88,7 +88,8 @@ spec:
                     - message: 'ipxeScript must contain a command after the #!ipxe
                         line'
                       rule: self.replace('#!ipxe', '').trim() != ''
-                    - message: ipxeScript has unbalanced Go template delimiters
+                    - message: Opening and closing Go template delimiter counts must
+                        match.
                       rule: self.split('{{').size() == self.split('}}').size()
                 required:
                 - ipxeScript

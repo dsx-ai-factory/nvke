@@ -32,6 +32,9 @@ func TestNamingFields(t *testing.T) {
 	}
 	for _, naming := range []Naming{SnakeCase, CamelCase} {
 		require.NoError(t, naming.Validate())
+		parsed, err := ParseNaming(naming.String())
+		require.NoError(t, err)
+		require.Equal(t, naming, parsed)
 	}
 	require.Error(t, Naming(99).Validate())
 	shape, err := newJSONShape(reflect.TypeFor[widget](), SnakeCase)

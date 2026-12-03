@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// This file defines cluster configuration and observed status.
+
 package v1
 
 import (
@@ -17,7 +19,7 @@ type NVKEClusterSpec struct {
 	// Public API access policy is deferred.
 	// APIServerAccess APIServerAccess `json:"apiServerAccess"`
 
-	// APIServerEndpoint gives the API server a stable address that survives control-plane node changes.
+	// API server endpoint gives the API server a stable address that survives control-plane node changes.
 	// Required for more than one control-plane node and for upgrades.
 	// +optional
 	APIServerEndpoint *APIServerEndpoint `json:"apiServerEndpoint,omitempty"`
@@ -28,7 +30,7 @@ type NVKEClusterSpec struct {
 	Authentication *ClusterAuthentication `json:"authentication,omitempty"`
 	ClusterNetwork ClusterNetwork         `json:"clusterNetwork"`
 	Release        ReleaseSelection       `json:"release"`
-	// ControlPlaneClass names the class that determines control-plane sizing and configuration.
+	// Control plane class names the class that determines control-plane sizing and configuration.
 	ControlPlaneClass ResourceName `json:"controlPlaneClass"`
 	// Accelerated runtime selection is deferred.
 	// AcceleratedRuntime *AcceleratedRuntimeSelection `json:"acceleratedRuntime,omitempty"`
@@ -36,7 +38,7 @@ type NVKEClusterSpec struct {
 	// Network selects the existing VPC shared by the node pools.
 	// +optional
 	Network *Network `json:"network,omitempty"`
-	// NodePools configures groups of nodes in the cluster. Omission requests
+	// Node pools configure groups of nodes in the cluster. Omission requests
 	// a control plane without worker nodes. Names identify pools across updates.
 	// +optional
 	// +listType=map
@@ -47,7 +49,7 @@ type NVKEClusterSpec struct {
 
 // Network identifies the existing VPC used by the node pools.
 type Network struct {
-	// VPCID is the ID of the VPC in which node pools are provisioned. The VPC must already exist.
+	// VPC ID identifies the existing VPC in which node pools are provisioned.
 	// +kubebuilder:validation:Format=uuid
 	// +kubebuilder:validation:MaxLength=36
 	VPCID string `json:"vpcID"`
@@ -98,7 +100,7 @@ type ClusterNetwork struct {
 
 // NetworkRanges contains the CIDRs requested for a cluster network.
 type NetworkRanges struct {
-	// CIDRBlocks contains one address range, or one IPv4 and one IPv6 range for dual-stack.
+	// CIDR blocks contain one address range, or one IPv4 and one IPv6 range for dual-stack.
 	// The first range selects the default IP family.
 	// Provisioning currently supports a single IPv4 range.
 	// +listType=atomic
@@ -151,20 +153,20 @@ type NVKEClusterStatus struct {
 	// +listMapKey=type
 	// +kubebuilder:validation:MaxItems=32
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
-	// CurrentRelease identifies the control-plane release currently configured in the NVKE controller.
+	// Current release identifies the control-plane release configured for this cluster.
 	// +optional
 	CurrentRelease *ReleaseReference `json:"currentRelease,omitempty"`
-	// NodePools reports the observed state of each pool, identified by its name in spec.nodePools.
+	// Node pools report the observed state of each configured pool, identified by name.
 	// +optional
 	// +listType=map
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=64
 	NodePools []NodePoolStatus `json:"nodePools,omitempty"`
-	// ID is the NVKE controller's cluster UID.
+	// ID is the provisioned cluster's unique identifier.
 	// +optional
 	// +kubebuilder:validation:Format=uuid
 	ID string `json:"id,omitempty"`
-	// ObservedGeneration is the latest generation observed by the controller.
+	// Observed generation identifies the configuration revision reflected in this status.
 	// +optional
 	// +kubebuilder:validation:Minimum=1
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
