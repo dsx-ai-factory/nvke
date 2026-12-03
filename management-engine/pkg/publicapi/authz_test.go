@@ -50,7 +50,7 @@ func TestSurfaceActions(t *testing.T) {
 	} {
 		for _, registration := range surface.registrations {
 			for pattern, op := range registration.Patterns {
-				require.Equal(t, actionName(registration.Kind, op), surface.actions[pattern], pattern)
+				require.Equal(t, actionName(registration.AuthzKind, op), surface.actions[pattern], pattern)
 			}
 		}
 	}

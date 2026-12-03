@@ -51,8 +51,12 @@ type catalogProjector[S, E any] = func(context.Context, []S) ([]E, error)
 // NewReadRegistration mounts read-only CatalogView projections with explicit equality filters.
 // Named reads include hidden sources. Lists filter in name order and expire continuations when public results change.
 // Mount starts datastore access and discovery. Views omit ETags and require no write conversion or validation.
-func NewReadRegistration[S directView[E], E namedView](path string, info ResourceInfo, fields ...string) Registration {
-	return readRegistration(path, info, fields, func(_ ClientConfig) (catalogProjector[S, E], error) {
+func NewReadRegistration[S directView[E], E namedView](
+	path, authzKind string,
+	info ResourceInfo,
+	fields ...string,
+) Registration {
+	return readRegistration(path, authzKind, info, fields, func(_ ClientConfig) (catalogProjector[S, E], error) {
 		return directProjector[S, E], nil
 	})
 }
@@ -61,12 +65,12 @@ func NewReadRegistration[S directView[E], E namedView](path string, info Resourc
 // Preparation runs once at Mount and loading once per nonempty batch. Source methods own eligibility and joins.
 // Load failures discard the result. Responses and pagination follow NewReadRegistration's contract.
 func NewDependentReadRegistration[S dependentView[D, E], D any, E namedView](
-	path string,
+	path, authzKind string,
 	info ResourceInfo,
 	prepareDependencies CatalogDependencyPreparation[D],
 	fields ...string,
 ) Registration {
-	return readRegistration(path, info, fields, func(cfg ClientConfig) (catalogProjector[S, E], error) {
+	return readRegistration(path, authzKind, info, fields, func(cfg ClientConfig) (catalogProjector[S, E], error) {
 		if prepareDependencies == nil {
 			return nil, fmt.Errorf("a dependency loader is required")
 		}
@@ -100,17 +104,19 @@ func NewSourceLister[S any](cfg ClientConfig, info ResourceInfo) (func(context.C
 }
 
 func readRegistration[S visibleSource, E namedView](
-	path string,
+	path, authzKind string,
 	info ResourceInfo,
 	fields []string,
 	prepareProjector func(ClientConfig) (catalogProjector[S, E], error),
 ) Registration {
 	info.Verbs = slices.Clone(info.Verbs)
 	fields = slices.Clone(fields)
-	kind := actionKind[S]()
 	return Registration{
-		Kind: kind, Patterns: patternsFor(path, kind, info.Verbs),
+		AuthzKind: authzKind, Patterns: patternsFor(path, authzKind, info.Verbs),
 		Mount: func(mux *http.ServeMux, cfg ClientConfig) error {
+			if authzKind == "" {
+				return fmt.Errorf("authz kind is required")
+			}
 			for _, op := range info.Verbs {
 				if op != OpGet && op != OpList {
 					return fmt.Errorf("read registrations support only get and list")

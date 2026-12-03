@@ -165,6 +165,8 @@ func TestGenerate(t *testing.T) {
 			registry, err := os.ReadFile(filepath.Join(root, registryOutput))
 			require.NoError(t, err)
 			require.Contains(t, string(registry), `v1 "`+module+`/apis/v1"`)
+			require.Contains(t, string(registry),
+				`NewRegistration[v1.PublicWidget, v1.Widget]("/widgets", "Widget", resource.ResourceInfo{`)
 			require.Contains(t, string(registry), `Group: "example.test", Version: "v1", Kind: "Widget"`)
 			require.Contains(t, string(registry), `Scope: resource.Scope("Namespaced")`)
 			catalog, err := os.ReadFile(filepath.Join(root, catalogOutput))

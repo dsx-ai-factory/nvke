@@ -25,7 +25,7 @@ func surfaceActions(registrations []resource.Registration) (map[string]string, e
 	actions := make(map[string]string)
 	for _, registration := range registrations {
 		for pattern, op := range registration.Patterns {
-			action := actionName(registration.Kind, op)
+			action := actionName(registration.AuthzKind, op)
 			if previous, ok := actions[pattern]; ok && previous != action {
 				return nil, fmt.Errorf("pattern %s is claimed by %s and %s", pattern, previous, action)
 			}
@@ -49,22 +49,22 @@ func actionNames(actions map[string]string) []string {
 	return out
 }
 
-// actionName is the Cedar action for one operation on a kind.
-func actionName(kind string, op resource.Operation) string {
+// actionName joins one operation to its authz kind.
+func actionName(authzKind string, op resource.Operation) string {
 	if op == resource.OpList {
-		return "list" + plural(kind)
+		return "list" + plural(authzKind)
 	}
-	return string(op) + kind
+	return string(op) + authzKind
 }
 
 // plural is the collection name used in list actions. Class becomes Classes.
-func plural(kind string) string {
+func plural(authzKind string) string {
 	switch {
-	case strings.HasSuffix(kind, "s"), strings.HasSuffix(kind, "x"), strings.HasSuffix(kind, "z"),
-		strings.HasSuffix(kind, "ch"), strings.HasSuffix(kind, "sh"):
-		return kind + "es"
+	case strings.HasSuffix(authzKind, "s"), strings.HasSuffix(authzKind, "x"), strings.HasSuffix(authzKind, "z"),
+		strings.HasSuffix(authzKind, "ch"), strings.HasSuffix(authzKind, "sh"):
+		return authzKind + "es"
 	default:
-		return kind + "s"
+		return authzKind + "s"
 	}
 }
 

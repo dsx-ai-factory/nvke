@@ -28,16 +28,17 @@ func Tenant() Surface {
 		Name: tenantSurface,
 		Registrations: []resource.Registration{
 			NVKECluster(resource.AllOps()...),
-			resource.NewReadRegistration[v1.ControlPlaneClass]("/v1/control-plane-classes", resource.ResourceInfo{
-				GVK: v1.SchemeGroupVersion.WithKind("ControlPlaneClass"), Resource: "controlplaneclasses",
-				Scope: resource.ClusterScoped, Verbs: resource.ReadOps(),
-			}),
+			resource.NewReadRegistration[v1.ControlPlaneClass](
+				"/v1/control-plane-classes", "ControlPlaneClass", resource.ResourceInfo{
+					GVK: v1.SchemeGroupVersion.WithKind("ControlPlaneClass"), Resource: "controlplaneclasses",
+					Scope: resource.ClusterScoped, Verbs: resource.ReadOps(),
+				}),
 			resource.NewDependentReadRegistration[v1.ClusterReleaseChannel](
-				"/v1/cluster-release-channels", resource.ResourceInfo{
+				"/v1/cluster-release-channels", "ClusterReleaseChannel", resource.ResourceInfo{
 					GVK: v1.SchemeGroupVersion.WithKind("ClusterReleaseChannel"), Resource: "clusterreleasechannels",
 					Scope: resource.ClusterScoped, Verbs: resource.ReadOps(),
 				}, prepareCatalogDependencies("ClusterRelease", "clusterreleases", (*v1.ClusterRelease).GetName)),
-			resource.NewDependentReadRegistration[v1.NodeProfile]("/v1/node-profiles", resource.ResourceInfo{
+			resource.NewDependentReadRegistration[v1.NodeProfile]("/v1/node-profiles", "NodeProfile", resource.ResourceInfo{
 				GVK: v1.SchemeGroupVersion.WithKind("NodeProfile"), Resource: "nodeprofiles",
 				Scope: resource.ClusterScoped, Verbs: resource.ReadOps(),
 			}, prepareCatalogDependencies("MachineImage", "machineimages", (*v1.MachineImage).GetName),
