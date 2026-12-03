@@ -7,7 +7,7 @@ package v1
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// A node pool configures a named group of machines that join the cluster as worker nodes.
+// Node pool configures a named group of machines that join the cluster as worker nodes.
 type NodePool struct {
 	// Name uniquely identifies this pool within the cluster, including across updates.
 	Name ResourceName `json:"name"`
@@ -36,11 +36,11 @@ type NodePool struct {
 
 // Rollout configures the selection budget for downstream worker replacement.
 type Rollout struct {
-	// Strategy selects the recycle-selection policy.
+	// Strategy selects the replacement-selection policy.
 	Strategy RolloutStrategy `json:"strategy"`
 }
 
-// RolloutStrategy selects the recycle-selection policy.
+// RolloutStrategy selects the replacement-selection policy.
 type RolloutStrategy struct {
 	// Type of rollout strategy. Only RollingUpdate is supported.
 	// +kubebuilder:validation:Enum=RollingUpdate
@@ -48,7 +48,7 @@ type RolloutStrategy struct {
 	Disruption Disruption `json:"disruption"`
 }
 
-// Disruption governs new recycle selections, not a guarantee of workload availability.
+// Disruption governs new replacement selections, not a guarantee of workload availability.
 type Disruption struct {
 	// Budgets apply the smallest continuous limit. Percentages use desired replicas and round up.
 	// +listType=atomic
@@ -57,10 +57,10 @@ type Disruption struct {
 	Budgets []DisruptionBudget `json:"budgets"`
 }
 
-// A disruption budget continuously limits new recycle selections.
+// Disruption budget continuously limits new replacement selections.
 type DisruptionBudget struct {
 	// Nodes is a nonnegative count or a percentage from 0% to 100% of desired replicas, rounded up.
-	// Zero stops only new recycle selections after the policy is applied. Existing work may proceed.
+	// Zero stops only new replacement selections after the policy is applied. Existing work may proceed.
 	// +kubebuilder:validation:MaxLength=10
 	// +kubebuilder:validation:Pattern=`^((0|[1-9][0-9]*)|([0-9]|[1-9][0-9]|100)%)$`
 	// +kubebuilder:validation:XValidation:rule="self.endsWith('%') || int(self) <= 2147483647",message="node count must not exceed 2147483647"
@@ -94,7 +94,7 @@ type UserParams struct {
 	Taints []NodeTaint `json:"taints,omitempty"`
 }
 
-// The node pool status reports the observed state of a cluster's node pool.
+// Node pool status reports the observed state of a cluster's node pool.
 type NodePoolStatus struct {
 	// Name identifies the corresponding pool in the cluster configuration.
 	Name ResourceName `json:"name"`
@@ -127,7 +127,7 @@ type NodePoolStatus struct {
 	CurrentRelease *ReleaseReference `json:"currentRelease,omitempty"`
 }
 
-// A node pool condition reports pool state without a transition timestamp.
+// Node pool condition reports pool state without a transition timestamp.
 type NodePoolCondition struct {
 	// Type of condition in CamelCase or in foo.example.com/CamelCase.
 	// +kubebuilder:validation:MaxLength=316
@@ -190,12 +190,12 @@ func (p NodePoolStatus) GetLabels() map[string]string {
 	return nil
 }
 
-// A label value follows Kubernetes label value syntax.
+// Label value follows Kubernetes label value syntax.
 // +kubebuilder:validation:MaxLength=63
 // +kubebuilder:validation:Pattern=`^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$`
 type LabelValue string
 
-// A node taint uses Kubernetes label and scheduling conventions.
+// Node taint uses Kubernetes label and scheduling conventions.
 type NodeTaint struct {
 	// Key is the taint key to be applied to a node. It is a Kubernetes label or taint key, with an optional DNS prefix.
 	Key QualifiedName `json:"key"`

@@ -16,7 +16,7 @@ type ClusterAuthentication struct {
 	JWT []JWTAuthenticator `json:"jwt,omitempty"`
 }
 
-// A JWT authenticator maps a trusted issuer's claims to Kubernetes identities.
+// JWT authenticator maps a trusted issuer's claims to Kubernetes identities.
 type JWTAuthenticator struct {
 	// Issuer provides the configuration for the external provider whose tokens are trusted.
 	Issuer JWTIssuer `json:"issuer"`
@@ -54,7 +54,8 @@ type Audience string
 type JWTClaimMappings struct {
 	// Username configures the username attribute. The claim's value must be a singular string.
 	Username ClaimMapping `json:"username"`
-	// Groups configures the groups attribute. The claim's value must be a string or string array claim.
+	// Groups selects the token claim whose value lists the groups the user belongs to in the cluster.
+	// The claim's value must be a string or string array claim.
 	// +optional
 	Groups *ClaimMapping `json:"groups,omitempty"`
 }
@@ -73,7 +74,7 @@ type ClaimMapping struct {
 	Prefix *string `json:"prefix,omitempty"`
 }
 
-// A claim validation rule requires a claim to equal a configured string.
+// Claim validation rule requires a claim to equal a configured string.
 type ClaimValidationRule struct {
 	// Claim is the name of a required claim.
 	// +kubebuilder:validation:MinLength=1

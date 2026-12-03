@@ -997,8 +997,8 @@ components:
               description: '- issuer URLs must be unique'
               items:
                 additionalProperties: false
-                description: A JWT authenticator maps a trusted issuer's claims to
-                  Kubernetes identities.
+                description: JWT authenticator maps a trusted issuer's claims to Kubernetes
+                  identities.
                 properties:
                   claim_mappings:
                     additionalProperties: false
@@ -1007,8 +1007,9 @@ components:
                     properties:
                       groups:
                         additionalProperties: false
-                        description: Groups configures the groups attribute. The claim's
-                          value must be a string or string array claim.
+                        description: |-
+                          Groups selects the token claim whose value lists the groups the user belongs to in the cluster.
+                          The claim's value must be a string or string array claim.
                         properties:
                           claim:
                             description: Claim is the JWT claim to use.
@@ -1051,7 +1052,7 @@ components:
                       presented JWT. Each rule requires a claim to have a given value.
                     items:
                       additionalProperties: false
-                      description: A claim validation rule requires a claim to equal
+                      description: Claim validation rule requires a claim to equal
                         a configured string.
                       properties:
                         claim:
@@ -1126,7 +1127,7 @@ components:
                     - CIDRs must be of different IP families
                   items:
                     description: |-
-                      A network in IPv4 or IPv6 CIDR notation.
+                      Network CIDR is an IPv4 or IPv6 network in CIDR notation.
 
                       - must be an IPv4 or IPv6 CIDR
                     maxLength: 49
@@ -1151,7 +1152,7 @@ components:
                     - CIDRs must be of different IP families
                   items:
                     description: |-
-                      A network in IPv4 or IPv6 CIDR notation.
+                      Network CIDR is an IPv4 or IPv6 network in CIDR notation.
 
                       - must be an IPv4 or IPv6 CIDR
                     maxLength: 49
@@ -1194,7 +1195,7 @@ components:
             - Entries must have unique combinations of these keys: name.
           items:
             additionalProperties: false
-            description: A node pool configures a named group of machines that join
+            description: Node pool configures a named group of machines that join
               the cluster as worker nodes.
             properties:
               instance_type:
@@ -1236,25 +1237,25 @@ components:
                 properties:
                   strategy:
                     additionalProperties: false
-                    description: Strategy selects the recycle-selection policy.
+                    description: Strategy selects the replacement-selection policy.
                     properties:
                       disruption:
                         additionalProperties: false
-                        description: Disruption governs new recycle selections, not
-                          a guarantee of workload availability.
+                        description: Disruption governs new replacement selections,
+                          not a guarantee of workload availability.
                         properties:
                           budgets:
                             description: Budgets apply the smallest continuous limit.
                               Percentages use desired replicas and round up.
                             items:
                               additionalProperties: false
-                              description: A disruption budget continuously limits
-                                new recycle selections.
+                              description: Disruption budget continuously limits new
+                                replacement selections.
                               properties:
                                 nodes:
                                   description: |-
                                     Nodes is a nonnegative count or a percentage from 0% to 100% of desired replicas, rounded up.
-                                    Zero stops only new recycle selections after the policy is applied. Existing work may proceed.
+                                    Zero stops only new replacement selections after the policy is applied. Existing work may proceed.
 
                                     - node count must not exceed 2147483647
                                   maxLength: 10
@@ -1289,7 +1290,7 @@ components:
                 properties:
                   labels:
                     additionalProperties:
-                      description: A label value follows Kubernetes label value syntax.
+                      description: Label value follows Kubernetes label value syntax.
                       maxLength: 63
                       pattern: ^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$
                       type: string
@@ -1308,7 +1309,7 @@ components:
                       - Entries must have unique combinations of these keys: key, effect.
                     items:
                       additionalProperties: false
-                      description: A node taint uses Kubernetes label and scheduling
+                      description: Node taint uses Kubernetes label and scheduling
                         conventions.
                       properties:
                         effect:
@@ -1488,7 +1489,7 @@ components:
             - Entries must have unique combinations of these keys: name.
           items:
             additionalProperties: false
-            description: The node pool status reports the observed state of a cluster's
+            description: Node pool status reports the observed state of a cluster's
               node pool.
             properties:
               conditions:
@@ -1499,8 +1500,8 @@ components:
                   - Entries must have unique combinations of these keys: type.
                 items:
                   additionalProperties: false
-                  description: A node pool condition reports pool state without a
-                    transition timestamp.
+                  description: Node pool condition reports pool state without a transition
+                    timestamp.
                   properties:
                     message:
                       description: Message is a human readable message indicating

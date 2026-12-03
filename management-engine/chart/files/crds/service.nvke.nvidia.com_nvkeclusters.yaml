@@ -75,7 +75,7 @@ spec:
                 properties:
                   jwt:
                     items:
-                      description: A JWT authenticator maps a trusted issuer's claims
+                      description: JWT authenticator maps a trusted issuer's claims
                         to Kubernetes identities.
                       properties:
                         claimMappings:
@@ -83,9 +83,9 @@ spec:
                             token map to the user's username and groups attributes.
                           properties:
                             groups:
-                              description: Groups configures the groups attribute.
-                                The claim's value must be a string or string array
-                                claim.
+                              description: |-
+                                Groups selects the token claim whose value lists the groups the user belongs to in the cluster.
+                                The claim's value must be a string or string array claim.
                               properties:
                                 claim:
                                   description: Claim is the JWT claim to use.
@@ -127,8 +127,8 @@ spec:
                             in the presented JWT. Each rule requires a claim to have
                             a given value.
                           items:
-                            description: A claim validation rule requires a claim
-                              to equal a configured string.
+                            description: Claim validation rule requires a claim to
+                              equal a configured string.
                             properties:
                               claim:
                                 description: Claim is the name of a required claim.
@@ -201,7 +201,8 @@ spec:
                           The first range selects the default IP family.
                           Provisioning currently supports a single IPv4 range.
                         items:
-                          description: A network in IPv4 or IPv6 CIDR notation.
+                          description: Network CIDR is an IPv4 or IPv6 network in
+                            CIDR notation.
                           maxLength: 49
                           type: string
                           x-kubernetes-validations:
@@ -230,7 +231,8 @@ spec:
                           The first range selects the default IP family.
                           Provisioning currently supports a single IPv4 range.
                         items:
-                          description: A network in IPv4 or IPv6 CIDR notation.
+                          description: Network CIDR is an IPv4 or IPv6 network in
+                            CIDR notation.
                           maxLength: 49
                           type: string
                           x-kubernetes-validations:
@@ -277,7 +279,7 @@ spec:
                   Node pools configure groups of nodes in the cluster. Omission requests
                   a control plane without worker nodes. Names identify pools across updates.
                 items:
-                  description: A node pool configures a named group of machines that
+                  description: Node pool configures a named group of machines that
                     join the cluster as worker nodes.
                   properties:
                     instanceType:
@@ -319,10 +321,11 @@ spec:
                         Scaling and fault remediation are unaffected.
                       properties:
                         strategy:
-                          description: Strategy selects the recycle-selection policy.
+                          description: Strategy selects the replacement-selection
+                            policy.
                           properties:
                             disruption:
-                              description: Disruption governs new recycle selections,
+                              description: Disruption governs new replacement selections,
                                 not a guarantee of workload availability.
                               properties:
                                 budgets:
@@ -330,13 +333,13 @@ spec:
                                     limit. Percentages use desired replicas and round
                                     up.
                                   items:
-                                    description: A disruption budget continuously
-                                      limits new recycle selections.
+                                    description: Disruption budget continuously limits
+                                      new replacement selections.
                                     properties:
                                       nodes:
                                         description: |-
                                           Nodes is a nonnegative count or a percentage from 0% to 100% of desired replicas, rounded up.
-                                          Zero stops only new recycle selections after the policy is applied. Existing work may proceed.
+                                          Zero stops only new replacement selections after the policy is applied. Existing work may proceed.
                                         maxLength: 10
                                         pattern: ^((0|[1-9][0-9]*)|([0-9]|[1-9][0-9]|100)%)$
                                         type: string
@@ -373,7 +376,7 @@ spec:
                       properties:
                         labels:
                           additionalProperties:
-                            description: A label value follows Kubernetes label value
+                            description: Label value follows Kubernetes label value
                               syntax.
                             maxLength: 63
                             pattern: ^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$
@@ -394,7 +397,7 @@ spec:
                           description: Taints specifies node taints that control which
                             pods can be scheduled on these nodes.
                           items:
-                            description: A node taint uses Kubernetes label and scheduling
+                            description: Node taint uses Kubernetes label and scheduling
                               conventions.
                             properties:
                               effect:
@@ -594,15 +597,15 @@ spec:
                 description: Node pools report the observed state of each configured
                   pool, identified by name.
                 items:
-                  description: The node pool status reports the observed state of
-                    a cluster's node pool.
+                  description: Node pool status reports the observed state of a cluster's
+                    node pool.
                   properties:
                     conditions:
                       description: |-
                         Conditions report pool readiness and progress, with details in reason and message.
                         Each condition's observed generation refers to the cluster's configuration revision.
                       items:
-                        description: A node pool condition reports pool state without
+                        description: Node pool condition reports pool state without
                           a transition timestamp.
                         properties:
                           message:

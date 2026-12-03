@@ -107,8 +107,8 @@ spec:
                         description: Bootstrap files are written to the machine before
                           it bootstraps into the cluster.
                         items:
-                          description: A file written to the machine before it bootstraps
-                            into the cluster.
+                          description: Bootstrap file describes a cloud-init write_files
+                            entry.
                           properties:
                             content:
                               description: Content is the actual content of the file.

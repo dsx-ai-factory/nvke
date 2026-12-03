@@ -67,10 +67,11 @@ spec:
                 type: object
               releases:
                 additionalProperties:
-                  description: The alternatives for one version selector, in operator
-                    preference order.
+                  description: Cluster release references lists alternatives for one
+                    version selector in operator preference order.
                   items:
-                    description: A reference to a cluster-scoped ClusterRelease.
+                    description: Cluster release reference names a cluster-scoped
+                      ClusterRelease.
                     properties:
                       minimumUpgradeAge:
                         description: Minimum upgrade age is the time since release
@@ -81,8 +82,7 @@ spec:
                         - message: minimumUpgradeAge must be a nonnegative duration
                           rule: duration(self) >= duration('0s')
                       name:
-                        description: ResourceName is a Kubernetes DNS subdomain name,
-                          not a provider identifier.
+                        description: Name identifies the ClusterRelease.
                         maxLength: 253
                         minLength: 1
                         pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$

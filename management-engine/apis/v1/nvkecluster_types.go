@@ -113,7 +113,7 @@ type NetworkRanges struct {
 	CIDRBlocks []NetworkCIDR `json:"cidrBlocks"`
 }
 
-// A network in IPv4 or IPv6 CIDR notation.
+// Network CIDR is an IPv4 or IPv6 network in CIDR notation.
 // +kubebuilder:validation:MaxLength=49
 // +kubebuilder:validation:XValidation:rule="isCIDR(self)",message="must be an IPv4 or IPv6 CIDR"
 type NetworkCIDR string

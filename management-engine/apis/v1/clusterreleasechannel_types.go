@@ -33,14 +33,15 @@ type ClusterReleaseChannelSpec struct {
 	Lifecycle ReleaseLifecycle `json:"lifecycle"`
 }
 
-// The alternatives for one version selector, in operator preference order.
+// Cluster release references lists alternatives for one version selector in operator preference order.
 // +kubebuilder:validation:MinItems=1
 // +listType=map
 // +listMapKey=name
 type ClusterReleaseReferences []ClusterReleaseReference
 
-// A reference to a cluster-scoped ClusterRelease.
+// Cluster release reference names a cluster-scoped ClusterRelease.
 type ClusterReleaseReference struct {
+	// Name identifies the ClusterRelease.
 	Name ResourceName `json:"name"`
 	// Minimum upgrade age is the time since release creation required for automatic adoption.
 	// +kubebuilder:validation:Type=string
