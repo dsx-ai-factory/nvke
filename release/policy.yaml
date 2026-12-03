@@ -126,7 +126,7 @@ spec:
 
     # The NVKE Scale Forge site, which sits in another org: the site node, the
     # control plane and the workers all land on its high memory CPU type.
-    # The tenant has three control-plane nodes, 50 workers and two
+    # The tenant has three control-plane nodes, 20 workers and two
     # monitoring nodes, kept for the benchmark's Prometheus, and the suite
     # may run for 400 minutes, which the timeouts around it are derived from.
     # Its results go to their own TestGrid group, nvke-scale.
@@ -134,12 +134,12 @@ spec:
     # within which kaps-bench installs Prometheus, and up to 30 its
     # cluster-density-v2 run spec, leaving 325 for the stream's own steps.
     # Its tenant create wait and readiness wait each grow with the node count,
-    # 90 minutes each at 55 nodes.
+    # 60 minutes each at 25 nodes.
     # smoke-prometheus stays first, because it installs the Prometheus that
     # cluster-density-v2 reads.
     - name: forge-cpu-amd64-ubuntu-24.04-kube-1.36-perf
       capabilities: {provider: forge, machineType: cpu, arch: amd64, ubuntu: "24.04", kube: "1.36", profile: perf}
-      parameters: {environment: forge-perf, tenantWorkers: 50, monitoringWorkers: 2, tenantControlPlaneNodes: 3, suiteTimeoutMinutes: 400, testGridGroup: nvke-scale, kapsBenchRunSpecs: [smoke/smoke-prometheus.yaml, baseline/cluster-density-v2.yaml]}
+      parameters: {environment: forge-perf, tenantWorkers: 20, monitoringWorkers: 2, tenantControlPlaneNodes: 3, suiteTimeoutMinutes: 400, testGridGroup: nvke-scale, kapsBenchRunSpecs: [smoke/smoke-prometheus.yaml, baseline/cluster-density-v2.yaml]}
 
     # The DSX datahall, which is amd64 throughout, on L40S. The gpu is matched
     # against the model the datahall's instance type provides in dsx.yaml.
