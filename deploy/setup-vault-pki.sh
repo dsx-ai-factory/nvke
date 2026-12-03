@@ -43,11 +43,11 @@ vault read sys/mounts/nvke-pki >/dev/null 2>&1 || vault secrets enable -path=nvk
 vault secrets tune -max-lease-ttl=87600h nvke-pki
 vault read nvke-pki/issuer/nvke-root >/dev/null 2>&1 ||
   vault write nvke-pki/root/generate/internal common_name="NVKE cluster root CA" \
-    issuer_name=nvke-root key_type=ec key_bits=256 ttl=87600h max_path_length=1
+    issuer_name=nvke-root key_type=ec key_bits=384 ttl=87600h max_path_length=1
 
 vault read sys/auth/nvke-jwt >/dev/null 2>&1 || vault auth enable -path=nvke-jwt jwt
 vault write auth/nvke-jwt/config jwks_url="${JWKS_URL}" bound_issuer="${BOUND_ISSUER}" \
-  jwt_supported_algs=ES256,RS256 ${JWKS_CA_FILE:+jwks_ca_pem=@"${JWKS_CA_FILE}"}
+  jwt_supported_algs=ES256,ES384,RS256 ${JWKS_CA_FILE:+jwks_ca_pem=@"${JWKS_CA_FILE}"}
 
 vault policy write nvke-controller-manage - <<'POLICY'
 # nvke-controller-manage lets the NVKE controller write the per-cluster login

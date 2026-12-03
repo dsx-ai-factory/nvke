@@ -6,6 +6,8 @@
 package openbao
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/x509"
 	"net/http"
 	"os"
@@ -71,6 +73,11 @@ func TestSetupCreatesRoot(t *testing.T) {
 	assert.True(t, cert.IsCA)
 	assert.Equal(t, 1, cert.MaxPathLen)
 	assert.WithinDuration(t, time.Now().Add(10*365*24*time.Hour), cert.NotAfter, time.Hour)
+	// CNSA 1.0: P-384 roots, signed with SHA-384.
+	key, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	require.True(t, ok, "root key is %T, want ECDSA", cert.PublicKey)
+	assert.Equal(t, elliptic.P384(), key.Curve)
+	assert.Equal(t, x509.ECDSAWithSHA384, cert.SignatureAlgorithm)
 }
 
 func TestSetupIsIdempotent(t *testing.T) {

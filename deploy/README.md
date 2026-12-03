@@ -112,7 +112,7 @@ Requirements:
 - A server with namespaces: Vault Enterprise, HCP Vault, or OpenBao (the tests pin 2.7.2).
 - A namespace dedicated to NVKE, created beforehand and named by `VAULT_NAMESPACE`, which the script requires. Vault cannot constrain the policies the controller writes, so a compromised controller can act anywhere in that namespace and its child namespaces.
 
-In that namespace it creates the PKI mount `nvke-pki` with the root issuer `nvke-root` (EC P-256, 10 years, `max_path_length` 1), the JWT auth mount `nvke-jwt`, the controller's login role `nvke-controller` and its policy `nvke-controller-manage`. That policy names only the per-cluster `nvke-cluster-*` agent roles and policies. `--jwks-ca-file` is the CA for fetching the JWKS. Never add the root to a trust store.
+In that namespace it creates the PKI mount `nvke-pki` with the root issuer `nvke-root` (EC P-384, 10 years, `max_path_length` 1), the JWT auth mount `nvke-jwt`, the controller's login role `nvke-controller` and its policy `nvke-controller-manage`. That policy names only the per-cluster `nvke-cluster-*` agent roles and policies. `--jwks-ca-file` is the CA for fetching the JWKS. Never add the root to a trust store.
 
 Running it again creates whatever is missing, sets the PKI mount's `max_lease_ttl` to 10 years, and rewrites the JWT config, the policy and the role.
 
