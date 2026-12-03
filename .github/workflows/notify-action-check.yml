@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Calls the notify action in dry-run mode, the two ways it can be called, and
+# checks the tool was built. The action's own steps are allowed to fail, so a
+# build that failed would not fail the job by itself: the last step does.
+#
+# Needs no token and sends nothing. Dispatch it by hand. It exists to test the action before it merges; a copy
+# that stays should pin a commit that is on main.
+name: Notify action check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local:
+    name: Called from this checkout
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Dry run
+        uses: ./.github/actions/notify
+        with:
+          event: qualification:started
+          dry-run: "true"
+          open-thread: "true"
+          data: |
+            nvke_version=v0.0.0-check
+
+      - name: The tool was built
+        run: test -x "${RUNNER_TEMP}/notify"
+
+  by-commit:
+    name: Called by commit, with a config of its own
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # A workspace with no copy of this repository's tool: only a config file.
+      - name: A config of the caller's own
+        run: |
+          mkdir -p .github
+          cat > .github/notify.yml <<'YAML'
+          subscribers:
+            - id: check
+              name: "#check"
+              channels:
+                slack:
+                  channel_id: "C0000000000"
+          notifications:
+            - name: started
+              title: "Caller's own config: {{.Event.nvke_version}}"
+              severity: info
+              message_template: |
+                the caller's own wording
+          subscriptions:
+            - subscriber: check
+              events:
+                - name: "qualification:started"
+                  notification: started
+          YAML
+
+      - name: Dry run
+        # The commit that holds the action. A `uses` cannot read an expression.
+        uses: dsx-ai-factory/nvke/.github/actions/notify@baa39d984213fc62c5732407c87e51e035a2dd45
+        with:
+          event: qualification:started
+          config: .github/notify.yml
+          dry-run: "true"
+          open-thread: "true"
+          data: |
+            nvke_version=v0.0.0-check
+
+      - name: The tool was built
+        run: test -x "${RUNNER_TEMP}/notify"
