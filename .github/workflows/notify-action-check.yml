@@ -5,11 +5,23 @@
 # checks the tool was built. The action's own steps are allowed to fail, so a
 # build that failed would not fail the job by itself: the last step does.
 #
-# Needs no token and sends nothing. Dispatch it by hand. It exists to test the action before it merges; a copy
-# that stays should pin a commit that is on main.
+# Needs no token and sends nothing. It runs on a pull request's mirror branch
+# when the action, the tool it builds or this file changes, and can be dispatched
+# by hand once it is on main. The call by commit pins a commit that holds the
+# action; move the pin to one on main when this is kept.
 name: Notify action check
 
 on:
+  push:
+    branches:
+      - "pull-request/[0-9]+"
+    paths:
+      - .github/actions/notify/**
+      - .github/workflows/notify-action-check.yml
+      - release/cmd/notify/**
+      - release/internal/notify/**
+      - release/go.mod
+      - release/go.sum
   workflow_dispatch:
 
 permissions:
