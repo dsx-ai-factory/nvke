@@ -10,6 +10,7 @@ endif
 
 GOLANGCI_LINT_GOWORK :=
 include ../../../make/golangci.mk
+include ../../../make/coverage.mk
 
 GO_TEST_FLAGS ?=
 
@@ -22,4 +23,5 @@ lint: ## Run golangci-lint. (run by the merge gate)
 	@$(GOLANGCI_LINT_RUN) run --timeout 10m --max-same-issues 0 --max-issues-per-linter 0 ./...
 
 test: ## Run tests.
-	$(GO) test $(GO_TEST_FLAGS) ./...
+	@$(COVERAGE_MKDIR)
+	$(GO) test $(GO_TEST_FLAGS) $(GO_COVER_FLAGS) ./...

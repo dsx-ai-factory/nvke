@@ -55,6 +55,7 @@ COVERAGE_MODULES=(
 	controller
 	controller/api
 	controller/deploy/charts
+	controller/hack/capd-reboot-controller
 	controller/k8s-apis
 	controller/nico-sim
 	controller/test/e2e
@@ -66,12 +67,8 @@ COVERAGE_MODULES=(
 # Modules with no test files at all, so there is nothing to collect. `check`
 # fails when one of these gains a _test.go, because a module that starts
 # testing and does not start collecting is exactly the drift this guards.
-#
-#   controller/hack/capd-reboot-controller      a development helper for the
-#                                               CAPD backend, run by hand.
-NO_TEST_MODULES=(
-	controller/hack/capd-reboot-controller
-)
+# Every module has tests, so the list is empty.
+NO_TEST_MODULES=()
 
 # Test suites a build tag keeps out of the default build, so a coverage run
 # never compiles them and no profile can mention them. Each needs a reason, and
@@ -201,7 +198,7 @@ cmd_check() {
 	while IFS= read -r module; do
 		local collects=0 untested=0
 		in_list "${module}" "${COVERAGE_MODULES[@]}" && collects=1
-		in_list "${module}" "${NO_TEST_MODULES[@]}" && untested=1
+		in_list "${module}" ${NO_TEST_MODULES[@]+"${NO_TEST_MODULES[@]}"} && untested=1
 		if ((collects == 0 && untested == 0)); then
 			error "${module} is in go.work but in neither COVERAGE_MODULES nor NO_TEST_MODULES in hack/coverage.sh — it would collect no coverage and nothing would say so"
 		elif ((collects == 1 && untested == 1)); then
@@ -210,13 +207,13 @@ cmd_check() {
 	done <<<"${modules}"
 
 	# 2. The lists are not stale in the other direction.
-	for module in "${COVERAGE_MODULES[@]}" "${NO_TEST_MODULES[@]}"; do
+	for module in "${COVERAGE_MODULES[@]}" ${NO_TEST_MODULES[@]+"${NO_TEST_MODULES[@]}"}; do
 		has_line "${modules}" "${module}" ||
 			error "hack/coverage.sh lists ${module}, which is not a module in go.work"
 	done
 
 	# 3. A module that claims to have no tests really has none.
-	for module in "${NO_TEST_MODULES[@]}"; do
+	for module in ${NO_TEST_MODULES[@]+"${NO_TEST_MODULES[@]}"}; do
 		local found
 		found="$(git ls-files -- "${module}/*_test.go")"
 		found="${found%%$'\n'*}"
