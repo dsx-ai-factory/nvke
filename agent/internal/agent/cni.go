@@ -471,14 +471,6 @@ func aptBinaryPackageName(aptSpec string) string {
 	return aptSpec
 }
 
-// effectiveCniVariant maps UNSPECIFIED to OVN (default InstallCNI product).
-func effectiveCniVariant(v pb.CniVariant) pb.CniVariant {
-	if v == pb.CniVariant_CNI_VARIANT_UNSPECIFIED {
-		return pb.CniVariant_CNI_VARIANT_OVN
-	}
-	return v
-}
-
 // alternateCniDebName returns the other spelling of a CNI deb name.
 //
 // New images install nvke-cni-* and Provide nke-cni-*, so apt accepts either
@@ -513,7 +505,6 @@ func alternateCniDebName(binPkg string) string {
 //
 // A single leading "v" on version is stripped when non-empty.
 func nvkeCniAptSpec(variant pb.CniVariant, role pb.CniAptRole, version string) (string, error) {
-	variant = effectiveCniVariant(variant)
 	pin := strings.TrimSpace(version)
 	pin = strings.TrimPrefix(pin, "v")
 	pin = strings.TrimSpace(pin)
@@ -808,7 +799,7 @@ func (s *NodeAgentServer) runCalicoKubectlApplyFromDir(root, podNetworkCidr stri
 }
 
 func (s *NodeAgentServer) runCniChartsDeploy(ctx context.Context, req *pb.InstallCNIRequest, binPkg string, bundleStatus *Bundle) error {
-	switch effectiveCniVariant(req.GetCniVariant()) {
+	switch req.GetCniVariant() {
 	case pb.CniVariant_CNI_VARIANT_UNSPECIFIED:
 		err := errors.New("cni_variant must be OVN or CALICO")
 		bundleStatus.Status = ErrorStatus
@@ -891,7 +882,7 @@ func (s *NodeAgentServer) installCNI(ctx context.Context, req *pb.InstallCNIRequ
 		return errors.New("invalid charts package spec")
 	}
 
-	if effectiveCniVariant(req.GetCniVariant()) == pb.CniVariant_CNI_VARIANT_OVN {
+	if req.GetCniVariant() == pb.CniVariant_CNI_VARIANT_OVN {
 		if err := checkHostOpenVSwitchReady(s.Runner); err != nil {
 			slog.ErrorContext(ctx, "OVS readiness check failed", "error", err)
 			return err
@@ -915,7 +906,7 @@ func (s *NodeAgentServer) installCNI(ctx context.Context, req *pb.InstallCNIRequ
 	slog.InfoContext(ctx, "InstallCNI charts deploy",
 		"charts_spec", chartsPkgLogical,
 		"binary_package", binPkg,
-		"cni_variant", effectiveCniVariant(req.GetCniVariant()).String(),
+		"cni_variant", req.GetCniVariant().String(),
 	)
 
 	requestID := generateRequestID()

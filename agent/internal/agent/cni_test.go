@@ -16,6 +16,8 @@ import (
 	nvkeutils "github.com/dsx-ai-factory/nvke/agent/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // Sample kubeconfig YAML for testing
@@ -236,6 +238,19 @@ func TestInstallCNIApplyRequiresControlPlane(t *testing.T) {
 	assert.True(t, errors.Is(err, errCNIApplyRequiresControlPlane), "got %v", err)
 }
 
+func TestInstallCNIRefusesUnspecifiedVariant(t *testing.T) {
+	s := &NodeAgentServer{
+		Runner:     &MockRunner{},
+		Persister:  &MockPersister{},
+		NodeStatus: &NodeStatus{Role: ControlPlaneRole, Architecture: "amd64"},
+	}
+	resp, err := s.InstallCNI(t.Context(), &pb.InstallCNIRequest{Version: "1.0.0"})
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Contains(t, err.Error(), "cni_variant must be OVN or CALICO")
+	assert.Empty(t, resp.GetStatus(), "nothing is installed for an unspecified variant")
+}
+
 func TestCheckHostOpenVSwitchReady(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		r := &MockRunner{
@@ -294,13 +309,10 @@ func TestNvkeCniAptSpec(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "nvke-cni-calico-manifests-3.0=3.0", spec)
 
-	spec, err = nvkeCniAptSpec(pb.CniVariant_CNI_VARIANT_UNSPECIFIED, pb.CniAptRole_CNI_APT_ROLE_IMAGES, "1")
-	assert.NoError(t, err)
-	assert.Equal(t, "nvke-cni-ovn-images-1=1", spec)
-
-	spec, err = nvkeCniAptSpec(pb.CniVariant_CNI_VARIANT_UNSPECIFIED, pb.CniAptRole_CNI_APT_ROLE_CHARTS, "")
-	assert.NoError(t, err)
-	assert.Equal(t, "nvke-cni-ovn-charts-2.4.2", spec)
+	for _, role := range []pb.CniAptRole{pb.CniAptRole_CNI_APT_ROLE_IMAGES, pb.CniAptRole_CNI_APT_ROLE_CHARTS} {
+		_, err = nvkeCniAptSpec(pb.CniVariant_CNI_VARIANT_UNSPECIFIED, role, "1")
+		assert.EqualError(t, err, "cni_variant must be OVN or CALICO", "an unspecified variant is not defaulted to ovn")
+	}
 
 	spec, err = nvkeCniAptSpec(pb.CniVariant_CNI_VARIANT_CALICO, pb.CniAptRole_CNI_APT_ROLE_IMAGES, "")
 	assert.NoError(t, err)

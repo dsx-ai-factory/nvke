@@ -806,6 +806,12 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 		}
 	}
 
+	if !req.GetNoCniInstall() && !req.GetSkipCniPluginInstall() {
+		if err := validateLegacyCNIPluginName(req.GetCniPluginName()); err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+	}
+
 	// The legacy in-init CNI install fetches its bundle by index, so with no
 	// bundle source it cannot succeed. Refuse before the goroutine starts:
 	// kubeadm has not run yet, so recovery is a restart with the flag set rather
@@ -1194,14 +1200,17 @@ func installCNIPluginRequestFromKubeadmInit(req *pb.KubeadmInitRequest) *pb.Inst
 		}
 	case cniPluginTigera, cniPluginCalico:
 		cniReq.PluginVersion = req.GetTigeraVersion()
-	default:
-		cniReq.PluginName = cniPluginOVN
-		cniReq.PluginVersion = req.GetOvnVersion()
-		if cniReq.PluginVersion == "" {
-			cniReq.PluginVersion = defaultOvnCniChartStream
-		}
 	}
 	return cniReq
+}
+
+func validateLegacyCNIPluginName(name string) error {
+	switch name {
+	case cniPluginOVN, cniPluginTigera, cniPluginCalico:
+		return nil
+	default:
+		return fmt.Errorf("unsupported CNI plugin %q", name)
+	}
 }
 
 func (s *NodeAgentServer) installCNIPlugin(req *pb.InstallCNIPluginRequest) error {
