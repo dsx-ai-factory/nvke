@@ -52,6 +52,7 @@ the site-bootstrap and tenant-cluster pages below, which it will replace.
 | [adrs/20261106-configuration-driven-jwt-authentication.md](adrs/20261106-configuration-driven-jwt-authentication.md) | Proposed bearer JWT authentication for NVKE APIs, with trusted issuers set by a versioned configuration document |
 | [adrs/20261106-pluggable-authorization.md](adrs/20261106-pluggable-authorization.md) | Proposed shared authorization library for NVKE APIs, with pluggable decision backends |
 | [adrs/20261123-adopt-own-cluster.md](adrs/20261123-adopt-own-cluster.md) | Proposed adoption, by an NVKE controller, of the cluster it runs on, so NVKE can manage its worker node pools |
+| [adrs/20261201-cis-drift-scan.md](adrs/20261201-cis-drift-scan.md) | Proposed hourly CIS benchmark scans of the management cluster, reported through NKTP |
 
 ## Working on the code
 
