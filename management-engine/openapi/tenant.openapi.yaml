@@ -997,8 +997,8 @@ components:
               description: '- issuer URLs must be unique'
               items:
                 additionalProperties: false
-                description: JWT authenticator maps a trusted issuer's claims to Kubernetes
-                  identities.
+                description: A JWT authenticator maps a trusted issuer's claims to
+                  Kubernetes identities.
                 properties:
                   claim_mappings:
                     additionalProperties: false
@@ -1051,7 +1051,7 @@ components:
                       presented JWT. Each rule requires a claim to have a given value.
                     items:
                       additionalProperties: false
-                      description: Claim validation rule requires a claim to equal
+                      description: A claim validation rule requires a claim to equal
                         a configured string.
                       properties:
                         claim:
@@ -1126,7 +1126,7 @@ components:
                     - CIDRs must be of different IP families
                   items:
                     description: |-
-                      Network CIDR is an IPv4 or IPv6 network in CIDR notation.
+                      A network in IPv4 or IPv6 CIDR notation.
 
                       - must be an IPv4 or IPv6 CIDR
                     maxLength: 49
@@ -1151,7 +1151,7 @@ components:
                     - CIDRs must be of different IP families
                   items:
                     description: |-
-                      Network CIDR is an IPv4 or IPv6 network in CIDR notation.
+                      A network in IPv4 or IPv6 CIDR notation.
 
                       - must be an IPv4 or IPv6 CIDR
                     maxLength: 49
@@ -1194,7 +1194,7 @@ components:
             - Entries must have unique combinations of these keys: name.
           items:
             additionalProperties: false
-            description: Node pool configures a named group of machines that join
+            description: A node pool configures a named group of machines that join
               the cluster as worker nodes.
             properties:
               instance_type:
@@ -1236,7 +1236,7 @@ components:
                 properties:
                   strategy:
                     additionalProperties: false
-                    description: Rollout strategy selects the recycle-selection policy.
+                    description: Strategy selects the recycle-selection policy.
                     properties:
                       disruption:
                         additionalProperties: false
@@ -1248,8 +1248,8 @@ components:
                               Percentages use desired replicas and round up.
                             items:
                               additionalProperties: false
-                              description: Disruption budget continuously limits new
-                                recycle selections.
+                              description: A disruption budget continuously limits
+                                new recycle selections.
                               properties:
                                 nodes:
                                   description: |-
@@ -1289,7 +1289,7 @@ components:
                 properties:
                   labels:
                     additionalProperties:
-                      description: Label value follows Kubernetes label value syntax.
+                      description: A label value follows Kubernetes label value syntax.
                       maxLength: 63
                       pattern: ^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$
                       type: string
@@ -1308,7 +1308,7 @@ components:
                       - Entries must have unique combinations of these keys: key, effect.
                     items:
                       additionalProperties: false
-                      description: Node taint uses Kubernetes label and scheduling
+                      description: A node taint uses Kubernetes label and scheduling
                         conventions.
                       properties:
                         effect:
@@ -1322,7 +1322,7 @@ components:
                           type: string
                         key:
                           description: |-
-                            Qualified name is a Kubernetes label or taint key, with an optional DNS prefix.
+                            Key is the taint key to be applied to a node. It is a Kubernetes label or taint key, with an optional DNS prefix.
 
                             - key name must be at most 63 characters and its DNS prefix at most 253
                           maxLength: 317
@@ -1330,8 +1330,8 @@ components:
                           pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9]$
                           type: string
                         value:
-                          description: Label value follows Kubernetes label value
-                            syntax.
+                          description: Value is the taint value corresponding to the
+                            taint key.
                           maxLength: 63
                           pattern: ^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$
                           type: string
@@ -1359,13 +1359,12 @@ components:
           type: array
         release:
           additionalProperties: false
-          description: Release selection selects the release channel used for the
-            control plane.
+          description: Release selects the release channel used for the control plane.
           properties:
             channel:
               additionalProperties: false
-              description: Release channel reference selects a release channel and
-                an optional version within it.
+              description: Channel selects a release channel and an optional version
+                within it.
               properties:
                 name:
                   description: Name identifies the release channel.
@@ -1489,7 +1488,7 @@ components:
             - Entries must have unique combinations of these keys: name.
           items:
             additionalProperties: false
-            description: Node pool status reports the observed state of a cluster's
+            description: The node pool status reports the observed state of a cluster's
               node pool.
             properties:
               conditions:
@@ -1500,8 +1499,8 @@ components:
                   - Entries must have unique combinations of these keys: type.
                 items:
                   additionalProperties: false
-                  description: Node pool condition reports pool state without a transition
-                    timestamp.
+                  description: A node pool condition reports pool state without a
+                    transition timestamp.
                   properties:
                     message:
                       description: Message is a human readable message indicating
@@ -1771,7 +1770,7 @@ components:
         lifecycle:
           additionalProperties: false
           description: |-
-            Release lifecycle is how an operator manages an already-published Release
+            Lifecycle is how an operator manages an already-published Release
             without altering what that Release provisions.
           properties:
             deprecated:

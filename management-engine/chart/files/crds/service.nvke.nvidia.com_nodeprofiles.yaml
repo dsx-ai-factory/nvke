@@ -56,7 +56,7 @@ spec:
               lifecycle:
                 default: {}
                 description: |-
-                  ReleaseLifecycle is how an operator manages an already-published Release
+                  Lifecycle is how an operator manages an already-published Release
                   without altering what that Release provisions.
                 properties:
                   deprecated:
@@ -77,9 +77,8 @@ spec:
                     type: string
                 type: object
               machineImageRef:
-                description: |-
-                  MachineImageReference names a cluster-scoped MachineImage. Only the name is
-                  selectable
+                description: Machine image ref names a cluster-scoped MachineImage.
+                  Only the name is selectable.
                 properties:
                   name:
                     description: ResourceName is a Kubernetes DNS subdomain name,
@@ -96,7 +95,7 @@ spec:
                   rule: self == oldSelf
               machineInit:
                 description: |-
-                  MachineInit is the first-boot configuration a Release pairs with its image.
+                  Machine init is the first-boot configuration paired with the image.
                   It lives on the Release rather than the MachineImage so one image can back
                   several Releases whose initialization differs.
                 properties:
@@ -108,8 +107,8 @@ spec:
                         description: Bootstrap files are written to the machine before
                           it bootstraps into the cluster.
                         items:
-                          description: BootstrapFile describes a file written to the
-                            machine before it bootstraps into the cluster.
+                          description: A file written to the machine before it bootstraps
+                            into the cluster.
                           properties:
                             content:
                               description: Content is the actual content of the file.

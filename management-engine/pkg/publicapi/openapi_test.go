@@ -242,8 +242,7 @@ func TestSchemaRewritingPreservesContract(t *testing.T) {
 			require.Equal(t, []string{format.field}, resultItem.Required)
 			require.Equal(t, format.field+" must be present. nodeIDsSuffix is unrelated.", resultItem.Description)
 			resultField := resultItem.Properties[format.field].Value
-			// The kind is renamed, then the leading type name that is not a published schema becomes words.
-			require.Equal(t, "Cluster status from the NVKE controller.", resultField.Description)
+			require.Equal(t, "ClusterStatus from the NVKE controller.", resultField.Description)
 			require.Equal(t, "^NVKECluster/nodeIDs$", resultField.Pattern)
 			require.Equal(t, uint64(largeLimit), *resultField.MaxLength)
 			require.Equal(t, "NVKECluster nodeIDs", resultField.Default)

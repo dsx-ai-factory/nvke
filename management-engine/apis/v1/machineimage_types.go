@@ -15,6 +15,7 @@ import (
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="machine image spec is immutable; publish a new name instead"
 // +nvke:catalog:view
 type MachineImageSpec struct {
+	// Operating system identifies the distribution an image was built from.
 	// +nvke:catalog:include
 	OperatingSystem OperatingSystem `json:"operatingSystem"`
 	// Architecture is a Go/OCI architecture name such as "amd64" or "arm64".

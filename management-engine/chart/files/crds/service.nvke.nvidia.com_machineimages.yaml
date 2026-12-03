@@ -95,7 +95,7 @@ spec:
                 - ipxeScript
                 type: object
               operatingSystem:
-                description: OperatingSystem identifies the distribution an image
+                description: Operating system identifies the distribution an image
                   was built from.
                 properties:
                   family:

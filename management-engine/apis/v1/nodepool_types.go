@@ -7,7 +7,7 @@ package v1
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// NodePool configures a named group of machines that join the cluster as worker nodes.
+// A node pool configures a named group of machines that join the cluster as worker nodes.
 type NodePool struct {
 	// Name uniquely identifies this pool within the cluster, including across updates.
 	Name ResourceName `json:"name"`
@@ -36,6 +36,7 @@ type NodePool struct {
 
 // Rollout configures the selection budget for downstream worker replacement.
 type Rollout struct {
+	// Strategy selects the recycle-selection policy.
 	Strategy RolloutStrategy `json:"strategy"`
 }
 
@@ -56,7 +57,7 @@ type Disruption struct {
 	Budgets []DisruptionBudget `json:"budgets"`
 }
 
-// DisruptionBudget continuously limits new recycle selections.
+// A disruption budget continuously limits new recycle selections.
 type DisruptionBudget struct {
 	// Nodes is a nonnegative count or a percentage from 0% to 100% of desired replicas, rounded up.
 	// Zero stops only new recycle selections after the policy is applied. Existing work may proceed.
@@ -93,7 +94,7 @@ type UserParams struct {
 	Taints []NodeTaint `json:"taints,omitempty"`
 }
 
-// NodePoolStatus reports the observed state of a cluster's node pool.
+// The node pool status reports the observed state of a cluster's node pool.
 type NodePoolStatus struct {
 	// Name identifies the corresponding pool in the cluster configuration.
 	Name ResourceName `json:"name"`
@@ -126,7 +127,7 @@ type NodePoolStatus struct {
 	CurrentRelease *ReleaseReference `json:"currentRelease,omitempty"`
 }
 
-// NodePoolCondition reports pool state without a transition timestamp.
+// A node pool condition reports pool state without a transition timestamp.
 type NodePoolCondition struct {
 	// Type of condition in CamelCase or in foo.example.com/CamelCase.
 	// +kubebuilder:validation:MaxLength=316
@@ -189,14 +190,16 @@ func (p NodePoolStatus) GetLabels() map[string]string {
 	return nil
 }
 
-// LabelValue follows Kubernetes label value syntax.
+// A label value follows Kubernetes label value syntax.
 // +kubebuilder:validation:MaxLength=63
 // +kubebuilder:validation:Pattern=`^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$`
 type LabelValue string
 
-// NodeTaint uses Kubernetes label and scheduling conventions.
+// A node taint uses Kubernetes label and scheduling conventions.
 type NodeTaint struct {
+	// Key is the taint key to be applied to a node. It is a Kubernetes label or taint key, with an optional DNS prefix.
 	Key QualifiedName `json:"key"`
+	// Value is the taint value corresponding to the taint key.
 	// +optional
 	Value LabelValue `json:"value,omitempty"`
 	// Effect is the effect of the taint on pods that do not tolerate the taint.

@@ -28,8 +28,10 @@ type NVKEClusterSpec struct {
 	// It can only be set when creating the cluster.
 	// +optional
 	Authentication *ClusterAuthentication `json:"authentication,omitempty"`
-	ClusterNetwork ClusterNetwork         `json:"clusterNetwork"`
-	Release        ReleaseSelection       `json:"release"`
+	// Cluster network describes the pod and service networks.
+	ClusterNetwork ClusterNetwork `json:"clusterNetwork"`
+	// Release selects the release channel used for the control plane.
+	Release ReleaseSelection `json:"release"`
 	// Control plane class names the class that determines control-plane sizing and configuration.
 	ControlPlaneClass ResourceName `json:"controlPlaneClass"`
 	// Accelerated runtime selection is deferred.
@@ -111,13 +113,14 @@ type NetworkRanges struct {
 	CIDRBlocks []NetworkCIDR `json:"cidrBlocks"`
 }
 
-// NetworkCIDR is an IPv4 or IPv6 network in CIDR notation.
+// A network in IPv4 or IPv6 CIDR notation.
 // +kubebuilder:validation:MaxLength=49
 // +kubebuilder:validation:XValidation:rule="isCIDR(self)",message="must be an IPv4 or IPv6 CIDR"
 type NetworkCIDR string
 
 // ReleaseSelection selects the release channel used for the control plane.
 type ReleaseSelection struct {
+	// Channel selects a release channel and an optional version within it.
 	Channel ReleaseChannelReference `json:"channel"`
 }
 

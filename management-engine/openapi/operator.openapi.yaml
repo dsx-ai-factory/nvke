@@ -1719,12 +1719,12 @@ components:
         releases:
           additionalProperties:
             description: |-
-              Cluster release references lists alternatives for one version selector in operator preference order.
+              The alternatives for one version selector, in operator preference order.
 
               - Entries must have unique combinations of these keys: name.
             items:
               additionalProperties: false
-              description: Cluster release reference names a cluster-scoped ClusterRelease.
+              description: A reference to a cluster-scoped ClusterRelease.
               properties:
                 minimum_upgrade_age:
                   description: |-
@@ -1838,7 +1838,7 @@ components:
         kubernetes:
           additionalProperties: false
           description: |-
-            Cluster release kubernetes describes the Kubernetes the release boots.
+            Kubernetes describes the Kubernetes version the release boots.
 
             - kubernetes is immutable
           properties:
@@ -1854,7 +1854,7 @@ components:
           additionalProperties: false
           default: {}
           description: |-
-            Release lifecycle is how an operator manages an already-published Release
+            Lifecycle is how an operator manages an already-published Release
             without altering what that Release provisions.
           nullable: true
           properties:
@@ -1880,8 +1880,7 @@ components:
         machine_image_ref:
           additionalProperties: false
           description: |-
-            Machine image reference names a cluster-scoped MachineImage. Only the name is
-            selectable
+            Machine image ref names a cluster-scoped MachineImage. Only the name is selectable.
 
             - machine_image_ref is immutable
           properties:
@@ -1898,7 +1897,7 @@ components:
         machine_init:
           additionalProperties: false
           description: |-
-            Machine init is the first-boot configuration a Release pairs with its image.
+            Machine init is the first-boot configuration paired with the image.
             It lives on the Release rather than the MachineImage so one image can back
             several Releases whose initialization differs.
 
@@ -1914,8 +1913,8 @@ components:
                     bootstraps into the cluster.
                   items:
                     additionalProperties: false
-                    description: Bootstrap file describes a file written to the machine
-                      before it bootstraps into the cluster.
+                    description: A file written to the machine before it bootstraps
+                      into the cluster.
                     properties:
                       content:
                         description: Content is the actual content of the file.
@@ -2454,7 +2453,7 @@ components:
           additionalProperties: false
           default: {}
           description: |-
-            Release lifecycle is how an operator manages an already-published Release
+            Lifecycle is how an operator manages an already-published Release
             without altering what that Release provisions.
           nullable: true
           properties:
@@ -2480,8 +2479,7 @@ components:
         machine_image_ref:
           additionalProperties: false
           description: |-
-            Machine image reference names a cluster-scoped MachineImage. Only the name is
-            selectable
+            Machine image ref names a cluster-scoped MachineImage. Only the name is selectable.
 
             - machine_image_ref is immutable
           properties:
@@ -2498,7 +2496,7 @@ components:
         machine_init:
           additionalProperties: false
           description: |-
-            Machine init is the first-boot configuration a Release pairs with its image.
+            Machine init is the first-boot configuration paired with the image.
             It lives on the Release rather than the MachineImage so one image can back
             several Releases whose initialization differs.
 
@@ -2514,8 +2512,8 @@ components:
                     bootstraps into the cluster.
                   items:
                     additionalProperties: false
-                    description: Bootstrap file describes a file written to the machine
-                      before it bootstraps into the cluster.
+                    description: A file written to the machine before it bootstraps
+                      into the cluster.
                     properties:
                       content:
                         description: Content is the actual content of the file.

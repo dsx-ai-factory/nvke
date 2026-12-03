@@ -75,7 +75,7 @@ spec:
                 properties:
                   jwt:
                     items:
-                      description: JWTAuthenticator maps a trusted issuer's claims
+                      description: A JWT authenticator maps a trusted issuer's claims
                         to Kubernetes identities.
                       properties:
                         claimMappings:
@@ -127,8 +127,8 @@ spec:
                             in the presented JWT. Each rule requires a claim to have
                             a given value.
                           items:
-                            description: ClaimValidationRule requires a claim to equal
-                              a configured string.
+                            description: A claim validation rule requires a claim
+                              to equal a configured string.
                             properties:
                               claim:
                                 description: Claim is the name of a required claim.
@@ -190,7 +190,7 @@ spec:
                         == 1)
                 type: object
               clusterNetwork:
-                description: ClusterNetwork describes the pod and service networks.
+                description: Cluster network describes the pod and service networks.
                 properties:
                   pods:
                     description: Pods specifies the address ranges used by pods.
@@ -201,8 +201,7 @@ spec:
                           The first range selects the default IP family.
                           Provisioning currently supports a single IPv4 range.
                         items:
-                          description: NetworkCIDR is an IPv4 or IPv6 network in CIDR
-                            notation.
+                          description: A network in IPv4 or IPv6 CIDR notation.
                           maxLength: 49
                           type: string
                           x-kubernetes-validations:
@@ -231,8 +230,7 @@ spec:
                           The first range selects the default IP family.
                           Provisioning currently supports a single IPv4 range.
                         items:
-                          description: NetworkCIDR is an IPv4 or IPv6 network in CIDR
-                            notation.
+                          description: A network in IPv4 or IPv6 CIDR notation.
                           maxLength: 49
                           type: string
                           x-kubernetes-validations:
@@ -279,7 +277,7 @@ spec:
                   Node pools configure groups of nodes in the cluster. Omission requests
                   a control plane without worker nodes. Names identify pools across updates.
                 items:
-                  description: NodePool configures a named group of machines that
+                  description: A node pool configures a named group of machines that
                     join the cluster as worker nodes.
                   properties:
                     instanceType:
@@ -321,8 +319,7 @@ spec:
                         Scaling and fault remediation are unaffected.
                       properties:
                         strategy:
-                          description: RolloutStrategy selects the recycle-selection
-                            policy.
+                          description: Strategy selects the recycle-selection policy.
                           properties:
                             disruption:
                               description: Disruption governs new recycle selections,
@@ -333,8 +330,8 @@ spec:
                                     limit. Percentages use desired replicas and round
                                     up.
                                   items:
-                                    description: DisruptionBudget continuously limits
-                                      new recycle selections.
+                                    description: A disruption budget continuously
+                                      limits new recycle selections.
                                     properties:
                                       nodes:
                                         description: |-
@@ -376,7 +373,7 @@ spec:
                       properties:
                         labels:
                           additionalProperties:
-                            description: LabelValue follows Kubernetes label value
+                            description: A label value follows Kubernetes label value
                               syntax.
                             maxLength: 63
                             pattern: ^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$
@@ -397,7 +394,7 @@ spec:
                           description: Taints specifies node taints that control which
                             pods can be scheduled on these nodes.
                           items:
-                            description: NodeTaint uses Kubernetes label and scheduling
+                            description: A node taint uses Kubernetes label and scheduling
                               conventions.
                             properties:
                               effect:
@@ -410,8 +407,9 @@ spec:
                                 - NoExecute
                                 type: string
                               key:
-                                description: QualifiedName is a Kubernetes label or
-                                  taint key, with an optional DNS prefix.
+                                description: Key is the taint key to be applied to
+                                  a node. It is a Kubernetes label or taint key, with
+                                  an optional DNS prefix.
                                 maxLength: 317
                                 minLength: 1
                                 pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9]$
@@ -423,8 +421,8 @@ spec:
                                     <= 63 : self.split(''/'')[0].size() <= 253 &&
                                     self.split(''/'')[1].size() <= 63'
                               value:
-                                description: LabelValue follows Kubernetes label value
-                                  syntax.
+                                description: Value is the taint value corresponding
+                                  to the taint key.
                                 maxLength: 63
                                 pattern: ^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$
                                 type: string
@@ -458,12 +456,12 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               release:
-                description: ReleaseSelection selects the release channel used for
-                  the control plane.
+                description: Release selects the release channel used for the control
+                  plane.
                 properties:
                   channel:
-                    description: ReleaseChannelReference selects a release channel
-                      and an optional version within it.
+                    description: Channel selects a release channel and an optional
+                      version within it.
                     properties:
                       name:
                         description: Name identifies the release channel.
@@ -596,15 +594,15 @@ spec:
                 description: Node pools report the observed state of each configured
                   pool, identified by name.
                 items:
-                  description: NodePoolStatus reports the observed state of a cluster's
-                    node pool.
+                  description: The node pool status reports the observed state of
+                    a cluster's node pool.
                   properties:
                     conditions:
                       description: |-
                         Conditions report pool readiness and progress, with details in reason and message.
                         Each condition's observed generation refers to the cluster's configuration revision.
                       items:
-                        description: NodePoolCondition reports pool state without
+                        description: A node pool condition reports pool state without
                           a transition timestamp.
                         properties:
                           message:

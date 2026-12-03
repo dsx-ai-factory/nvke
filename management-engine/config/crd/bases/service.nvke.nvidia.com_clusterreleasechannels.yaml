@@ -67,10 +67,10 @@ spec:
                 type: object
               releases:
                 additionalProperties:
-                  description: ClusterReleaseReferences lists alternatives for one
-                    version selector in operator preference order.
+                  description: The alternatives for one version selector, in operator
+                    preference order.
                   items:
-                    description: ClusterReleaseReference names a cluster-scoped ClusterRelease.
+                    description: A reference to a cluster-scoped ClusterRelease.
                     properties:
                       minimumUpgradeAge:
                         description: Minimum upgrade age is the time since release

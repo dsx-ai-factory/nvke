@@ -70,7 +70,7 @@ type MachineBootstrap struct {
 	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 }
 
-// BootstrapFile describes a file written to the machine before it bootstraps into the cluster.
+// A file written to the machine before it bootstraps into the cluster.
 type BootstrapFile struct {
 	// Path specifies the full path on disk where to store the file.
 	// +kubebuilder:validation:MinLength=1
