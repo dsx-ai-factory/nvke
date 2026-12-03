@@ -65,9 +65,27 @@ func TestReconcileKubeadmConfigApplied(t *testing.T) {
 			wantApplied: true,
 		},
 		{
-			name:        "an existing cluster whose nodes agree is recorded without a rewrite",
+			// With nothing recorded, X's run can write kubeadm-config and a change
+			// back to the nodes' arguments land before X is recorded.
+			name:      "an existing cluster whose nodes agree still starts the rewrite",
+			current:   withArgs,
+			pinned:    withArgs,
+			describe:  notFound,
+			wantStart: true,
+		},
+		{
+			name:        "an unchanged cluster is recorded once the rewrite completes",
 			current:     withArgs,
 			pinned:      withArgs,
+			describe:    completed,
+			wantRecord:  true,
+			wantApplied: true,
+		},
+		{
+			name:        "a new cluster whose nodes agree is recorded before kubeadm init",
+			current:     withArgs,
+			pinned:      withArgs,
+			unprovision: true,
 			wantRecord:  true,
 			wantApplied: true,
 		},
