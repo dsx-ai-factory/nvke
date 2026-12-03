@@ -6,6 +6,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -13,6 +14,16 @@ import unittest
 
 
 SCRIPT = Path(__file__).with_name("triage-rerun.sh")
+
+# Responses GitHub really gave, for the beta.16 tag run and its OS image run,
+# with commit authors, actors, repositories and job steps removed. They are the
+# shapes the script's --jq filters meet in production, which a hand-written body
+# cannot promise. The run is the first attempt of qualification run 44854366909;
+# the OS image run 44854367013 failed its NVCR publish jobs at attempt 2 and
+# passed at attempt 4.
+FIXTURES = Path(__file__).with_name("testdata") / "github"
+REAL_RUN_ID = "44854366909"
+REAL_OS_ID = "44854367013"
 
 # gh api <run>: runs the script's own --jq over the run in $STUB_RUN, or over
 # the next file of $STUB_RUN_DIR when a test needs the run to change between
@@ -362,6 +373,54 @@ class TriageRerunTest(unittest.TestCase):
         r = self.run_script(self.image_row(), DRY_RUN="false")
         self.assertIn("published nothing", r.stdout)
         self.assertEqual(self.rerun_calls(), [])
+
+    def use_real_payloads(self, os_runs, os_jobs):
+        """The qualification run and the OS image run's listing and jobs, as GitHub gave them."""
+        self.run_file.write_text((FIXTURES / "qualification-run-attempt-1-failed.json").read_text())
+        self.os_runs.mkdir(exist_ok=True)
+        if isinstance(os_runs, dict):
+            (self.os_runs / "1.json").write_text(json.dumps({"workflow_runs": [os_runs]}))
+        else:
+            (self.os_runs / "1.json").write_text((FIXTURES / os_runs).read_text())
+        self.os_jobs.write_text((FIXTURES / os_jobs).read_text())
+
+    def test_real_payloads_a_passed_os_image_run_that_published_lets_the_run_be_re_run(self):
+        self.use_real_payloads("os-image-runs-passed.json", "os-image-jobs-passed.json")
+        r = self.run_script(self.image_row(), DRY_RUN="false", RUN_ID=REAL_RUN_ID)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = self.rerun_calls()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn(f"actions/runs/{REAL_RUN_ID}/rerun-failed-jobs", calls[0])
+        self.assertEqual(self.events(), ["qualification:triage-rerun"])
+        self.assertIn("Re-ran the failed jobs once (attempt 2)", r.stdout)
+
+    def test_real_payloads_failed_publish_jobs_are_not_enough(self):
+        # The run passed at attempt 4, but these are the jobs of its failed attempt 2.
+        self.use_real_payloads("os-image-runs-passed.json", "os-image-jobs-attempt-2-failed.json")
+        r = self.run_script(self.image_row(), DRY_RUN="false", RUN_ID=REAL_RUN_ID)
+        self.assertIn("published nothing", r.stdout)
+        self.assertEqual(self.rerun_calls(), [])
+
+    def test_real_payloads_an_os_image_run_that_failed_after_a_re_run_is_left_to_a_person(self):
+        run = json.loads((FIXTURES / "os-image-run-attempt-2-failed.json").read_text())
+        self.use_real_payloads(run, "os-image-jobs-attempt-2-failed.json")
+        r = self.run_script(self.image_row(), DRY_RUN="false", RUN_ID=REAL_RUN_ID)
+        self.assertIn(f"the OS image run {REAL_OS_ID} failed again after a re-run", r.stdout)
+        self.assertEqual(self.rerun_calls(), [])
+        self.assertEqual(self.told(), ([], []))
+
+    def test_real_payloads_no_os_image_run_for_the_tag_is_left_to_a_person(self):
+        self.use_real_payloads("os-image-runs-none.json", "os-image-jobs-passed.json")
+        r = self.run_script(self.image_row(), DRY_RUN="false", RUN_ID=REAL_RUN_ID)
+        self.assertIn("no os-image-artifact.yml run of v0.24.0-beta.16 at this commit was found", r.stdout)
+        self.assertEqual(self.rerun_calls(), [])
+
+    def test_the_real_payloads_hold_no_email_address(self):
+        for f in sorted(FIXTURES.glob("*.json")):
+            text = f.read_text()
+            json.loads(text)
+            found = re.findall(r"[\w.+-]+@[\w-]+\.[A-Za-z]{2,}", text)
+            self.assertEqual(found, [], f"{f.name} holds an email address")
 
     def test_a_run_someone_re_ran_during_the_wait_is_not_re_run_again(self):
         self.set_os_runs(os_run(status="in_progress", conclusion=None), os_run(conclusion="success"))
