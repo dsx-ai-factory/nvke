@@ -126,23 +126,25 @@ spec:
                             machine before it bootstraps into the cluster.
                           properties:
                             content:
-                              description: Content is the file's contents.
+                              description: Content is the actual content of the file.
                               maxLength: 10240
                               minLength: 1
                               type: string
                             owner:
-                              description: Owner is the file's owning user and group.
+                              description: Owner specifies the ownership of the file,
+                                for example "root:root".
                               maxLength: 256
                               minLength: 1
                               type: string
                             path:
-                              description: Path is where the file is written on the
-                                machine.
+                              description: Path specifies the full path on disk where
+                                to store the file.
                               maxLength: 512
                               minLength: 1
                               type: string
                             permissions:
-                              description: Permissions is the file mode, such as 0644.
+                              description: Permissions specifies the permissions to
+                                assign to the file, for example "0640".
                               maxLength: 16
                               minLength: 1
                               type: string

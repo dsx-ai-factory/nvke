@@ -72,21 +72,21 @@ type MachineBootstrap struct {
 
 // BootstrapFile describes a file written to the machine before it bootstraps into the cluster.
 type BootstrapFile struct {
-	// Path is where the file is written on the machine.
+	// Path specifies the full path on disk where to store the file.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512
 	Path string `json:"path"`
-	// Owner is the file's owning user and group.
+	// Owner specifies the ownership of the file, for example "root:root".
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256
 	Owner string `json:"owner,omitempty"`
-	// Permissions is the file mode, such as 0644.
+	// Permissions specifies the permissions to assign to the file, for example "0640".
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=16
 	Permissions string `json:"permissions,omitempty"`
-	// Content is the file's contents.
+	// Content is the actual content of the file.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=10240
 	Content string `json:"content"`

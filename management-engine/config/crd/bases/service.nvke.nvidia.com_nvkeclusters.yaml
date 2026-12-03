@@ -79,21 +79,22 @@ spec:
                         to Kubernetes identities.
                       properties:
                         claimMappings:
-                          description: Claim mappings select the token claims used
-                            as the user name and groups.
+                          description: Claim mappings configure how claims in the
+                            token map to the user's username and groups attributes.
                           properties:
                             groups:
-                              description: Groups selects the claim used for group
-                                membership.
+                              description: Groups configures the groups attribute.
+                                The claim's value must be a string or string array
+                                claim.
                               properties:
                                 claim:
-                                  description: Claim is the name of the token claim.
+                                  description: Claim is the JWT claim to use.
                                   maxLength: 256
                                   minLength: 1
                                   type: string
                                 prefix:
                                   description: |-
-                                    Prefix is prepended to the claim value to form the identity.
+                                    Prefix is prepended to the claim's value to prevent clashes with existing names.
                                     An empty prefix is allowed and is different from an omitted one.
                                   maxLength: 256
                                   type: string
@@ -101,17 +102,17 @@ spec:
                               - claim
                               type: object
                             username:
-                              description: Username selects the claim used as the
-                                user name.
+                              description: Username configures the username attribute.
+                                The claim's value must be a singular string.
                               properties:
                                 claim:
-                                  description: Claim is the name of the token claim.
+                                  description: Claim is the JWT claim to use.
                                   maxLength: 256
                                   minLength: 1
                                   type: string
                                 prefix:
                                   description: |-
-                                    Prefix is prepended to the claim value to form the identity.
+                                    Prefix is prepended to the claim's value to prevent clashes with existing names.
                                     An empty prefix is allowed and is different from an omitted one.
                                   maxLength: 256
                                   type: string
@@ -122,21 +123,21 @@ spec:
                           - username
                           type: object
                         claimValidationRules:
-                          description: Claim validation rules require token claims
-                            to equal configured values.
+                          description: Claim validation rules validate the claims
+                            in the presented JWT. Each rule requires a claim to have
+                            a given value.
                           items:
                             description: ClaimValidationRule requires a claim to equal
                               a configured string.
                             properties:
                               claim:
-                                description: Claim is the name of the token claim
-                                  to check.
+                                description: Claim is the name of a required claim.
                                 maxLength: 256
                                 minLength: 1
                                 type: string
                               requiredValue:
-                                description: Required value is the exact value the
-                                  claim must have.
+                                description: Required value is the value of a required
+                                  claim. Only string claim values are supported.
                                 maxLength: 256
                                 type: string
                             required:
@@ -148,11 +149,13 @@ spec:
                           type: array
                           x-kubernetes-list-type: atomic
                         issuer:
-                          description: Issuer identifies the trusted token issuer.
+                          description: Issuer provides the configuration for the external
+                            provider whose tokens are trusted.
                           properties:
                             audiences:
-                              description: Audiences are the token audiences accepted
-                                from this issuer.
+                              description: |-
+                                Audiences is the set of acceptable audiences the JWT must be issued to.
+                                At least one of the entries must match the "aud" claim in presented JWTs.
                               items:
                                 description: Audience is a nonempty JWT audience identifier.
                                 maxLength: 256
@@ -163,8 +166,9 @@ spec:
                               type: array
                               x-kubernetes-list-type: set
                             url:
-                              description: URL is the issuer's HTTPS URL, matching
-                                the token's iss claim.
+                              description: |-
+                                URL points to the issuer URL in a format https://url or https://url/path.
+                                It must match the "iss" claim in the presented JWT.
                               maxLength: 2048
                               pattern: ^https://[^/?#]+[^#]*$
                               type: string
@@ -354,7 +358,7 @@ spec:
                               - budgets
                               type: object
                             type:
-                              description: Type is the rollout strategy. Only RollingUpdate
+                              description: Type of rollout strategy. Only RollingUpdate
                                 is supported.
                               enum:
                               - RollingUpdate
@@ -397,8 +401,9 @@ spec:
                               conventions.
                             properties:
                               effect:
-                                description: Effect is how the node treats pods that
-                                  do not tolerate the taint.
+                                description: |-
+                                  Effect is the effect of the taint on pods that do not tolerate the taint.
+                                  Valid effects are NoSchedule, PreferNoSchedule and NoExecute.
                                 enum:
                                 - NoSchedule
                                 - PreferNoSchedule
@@ -603,33 +608,34 @@ spec:
                           a transition timestamp.
                         properties:
                           message:
-                            description: Message is a human-readable description of
-                              the condition's state.
+                            description: Message is a human readable message indicating
+                              details about the transition.
                             maxLength: 32768
                             type: string
                           observedGeneration:
-                            description: Observed generation is the cluster configuration
-                              revision this condition was last evaluated against.
+                            description: Observed generation represents the generation
+                              of the cluster that the condition was set based upon.
                             format: int64
                             minimum: 0
                             type: integer
                           reason:
-                            description: Reason is a short, machine-readable identifier
-                              for the condition's state.
+                            description: |-
+                              Reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                              The value should be a CamelCase string.
                             maxLength: 1024
                             minLength: 1
                             pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
                             type: string
                           status:
-                            description: 'Status is whether the condition holds: True,
-                              False or Unknown.'
+                            description: Status of the condition, one of True, False,
+                              Unknown.
                             enum:
                             - "True"
                             - "False"
                             - Unknown
                             type: string
                           type:
-                            description: Type is the condition type.
+                            description: Type of condition in CamelCase or in foo.example.com/CamelCase.
                             maxLength: 316
                             pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                             type: string

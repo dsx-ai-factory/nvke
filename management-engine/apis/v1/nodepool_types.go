@@ -41,7 +41,7 @@ type Rollout struct {
 
 // RolloutStrategy selects the recycle-selection policy.
 type RolloutStrategy struct {
-	// Type is the rollout strategy. Only RollingUpdate is supported.
+	// Type of rollout strategy. Only RollingUpdate is supported.
 	// +kubebuilder:validation:Enum=RollingUpdate
 	Type       string     `json:"type"`
 	Disruption Disruption `json:"disruption"`
@@ -128,23 +128,24 @@ type NodePoolStatus struct {
 
 // NodePoolCondition reports pool state without a transition timestamp.
 type NodePoolCondition struct {
-	// Type is the condition type.
+	// Type of condition in CamelCase or in foo.example.com/CamelCase.
 	// +kubebuilder:validation:MaxLength=316
 	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$`
 	Type string `json:"type"`
-	// Status is whether the condition holds: True, False or Unknown.
+	// Status of the condition, one of True, False, Unknown.
 	// +kubebuilder:validation:Enum=True;False;Unknown
 	Status metav1.ConditionStatus `json:"status"`
-	// Observed generation is the cluster configuration revision this condition was last evaluated against.
+	// Observed generation represents the generation of the cluster that the condition was set based upon.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
-	// Reason is a short, machine-readable identifier for the condition's state.
+	// Reason contains a programmatic identifier indicating the reason for the condition's last transition.
+	// The value should be a CamelCase string.
 	// +kubebuilder:validation:MaxLength=1024
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:Pattern=`^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`
 	Reason string `json:"reason"`
-	// Message is a human-readable description of the condition's state.
+	// Message is a human readable message indicating details about the transition.
 	// +kubebuilder:validation:MaxLength=32768
 	Message string `json:"message"`
 }
@@ -198,7 +199,8 @@ type NodeTaint struct {
 	Key QualifiedName `json:"key"`
 	// +optional
 	Value LabelValue `json:"value,omitempty"`
-	// Effect is how the node treats pods that do not tolerate the taint.
+	// Effect is the effect of the taint on pods that do not tolerate the taint.
+	// Valid effects are NoSchedule, PreferNoSchedule and NoExecute.
 	// +kubebuilder:validation:Enum=NoSchedule;PreferNoSchedule;NoExecute
 	Effect string `json:"effect"`
 }
