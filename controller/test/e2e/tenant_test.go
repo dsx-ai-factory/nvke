@@ -791,9 +791,13 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				gpuRuntime := planTenantGPURuntime(tenantGPURuntime, capabilities, capabilitiesErr)
 				tenantFailed := func() bool { return failed }
 				if tenantGPURuntime {
+					cisLabels := Label("gpu", "gpu-runtime", "cis-benchmark")
+					if gpuRuntime.installs() {
+						reportCISBenchmark(&test, "before the GPU runtime install", tenantFailed, cisLabels)
+					}
 					validateTenantGPURuntime(&test, gpuRuntime, tenantFailed)
 					if gpuRuntime.installs() {
-						reportCISBenchmark(&test, "after the GPU runtime install", tenantFailed, Label("gpu", "gpu-runtime", "cis-benchmark"))
+						reportCISBenchmark(&test, "after the GPU runtime install", tenantFailed, cisLabels)
 					}
 				}
 				validateTenant(laneTenantTarget(&test, tenantFailed, func(remove func(context.Context) error) {
