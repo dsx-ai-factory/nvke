@@ -77,7 +77,8 @@ Render all components from one values file:
 helm template cluster-service chart --namespace cluster-service-system -f config/samples/all-components-values.yaml
 ```
 
-Create `tenant-a` before installation. The sample includes the development
+Create `tenant-a` with both tenant labels described below before installation.
+The sample includes the development
 infrastructure templates from the manager example; replace those and all image
 inputs with compatible site artifacts. Both APIs are disabled by default, so
 existing manager/state values retain their behavior. To install only APIs, set
@@ -196,9 +197,10 @@ Kubernetes RBAC grants component permissions; it does not isolate HTTP callers
 or enforce namespace labels. The chart packages four fail-closed admission policies
 from the [tenant namespace design](https://github.com/dsx-ai-factory/nvke/pull/2399):
 
-- The tenant API may create only namespaces labeled `nvke.nvidia.com/tenant: "true"`,
-  excluding `default` and names starting with `kube-`, `nvke-` or `management-`.
-- Nobody may add, change or remove that label after namespace creation.
+- The tenant API may create only `tenant-<tenant ID>` namespaces labeled
+  `nvke.nvidia.com/tenant: "true"` and `nvke.nvidia.com/tenant-id: <tenant ID>`.
+  Tenant IDs cannot be `default` or start with `kube-`, `nvke-` or `management-`.
+- Nobody may add, change or remove either tenant label after namespace creation.
 - NVKEClusters may be created or updated only in tenant-labeled namespaces.
 - The manager may delete only tenant-labeled namespaces. Other identities' deletes
   are unaffected.
@@ -220,18 +222,12 @@ the shipped development and state identities; `config/dev` adjusts the manager
 identity to its local namespace. Patch `componentUsers` and `componentGroups`
 when binding different datastore identities or changing their names or namespaces.
 
-Before upgrading existing state, label each existing tenant namespace
-`nvke.nvidia.com/tenant: "true"` and verify its name is not reserved. Do this
-before installing the label-immutability policy. Leave system and operator
-namespaces unlabeled.
-
-For upgrades, replace non-empty `state.rbac.tenantAPIBindings` with
-`state.rbac.tenantAPISubjects`, listing each service identity once. The chart
-rejects the old configuration rather than silently expanding its permissions
-from one namespace to all namespaces. Retire separately managed tenant RoleBindings
-after upgrading the state release. This changes datastore permissions; the tenant
-server's temporary `--namespace` option still selects its request namespace
-until caller-derived routing is deployed.
+Create tenant namespaces with both labels before admission is installed, or let
+the tenant API create them once caller-derived routing is deployed. Leave system
+and operator namespaces unlabeled. `state.rbac.tenantAPISubjects` lists each API
+service identity once; the chart rejects the old per-namespace
+`state.rbac.tenantAPIBindings` setting. The server's temporary `--namespace`
+option still selects its request namespace until caller-derived routing is deployed.
 
 ## Separate installations
 

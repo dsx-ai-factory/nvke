@@ -63,8 +63,12 @@ func TestChartAdmissionEnforcement(t *testing.T) {
 			require.NoError(t, err)
 			ctx := t.Context()
 			const tenantLabel = "nvke.nvidia.com/tenant"
+			const tenantIDLabel = "nvke.nvidia.com/tenant-id"
+			tenantLabels := func(id string) map[string]string {
+				return map[string]string{tenantLabel: "true", tenantIDLabel: id}
+			}
 			for _, ns := range []corev1.Namespace{
-				{Name: "org-a", Labels: map[string]string{tenantLabel: "true"}},
+				{Name: "tenant-a", Labels: tenantLabels("a")},
 				{Name: "unlabeled"},
 				{Name: "operator-system"},
 				{Name: "false-label", Labels: map[string]string{tenantLabel: "false"}},
@@ -109,17 +113,27 @@ func TestChartAdmissionEnforcement(t *testing.T) {
 			createNamespace := func(c client.Client, name string, labels map[string]string) error {
 				return c.Create(ctx, &corev1.Namespace{Name: name, Labels: labels}, client.DryRunAll)
 			}
-			for _, name := range []string{"missing-label", "default", "kube-private", "nvke-private", "management-private"} {
-				labels := map[string]string{tenantLabel: "true"}
-				if name == "missing-label" {
-					labels = nil
-				}
-				denied("tenant-api may create only", func() error { return createNamespace(tenant, name, labels) })
+			for _, invalid := range []struct {
+				name   string
+				labels map[string]string
+			}{
+				{"tenant-missing-label", nil},
+				{"tenant-wrong-label", map[string]string{tenantLabel: "false", tenantIDLabel: "wrong-label"}},
+				{"tenant-missing-id", map[string]string{tenantLabel: "true"}},
+				{"tenant-empty-id", tenantLabels("")},
+				{"wrong-prefix", tenantLabels("wrong-prefix")},
+				{"tenant-wrong-id", tenantLabels("other")},
+			} {
+				denied("tenant-api may create only", func() error {
+					return createNamespace(tenant, invalid.name, invalid.labels)
+				})
 			}
-			denied("tenant-api may create only", func() error {
-				return createNamespace(tenant, "wrong-label", map[string]string{tenantLabel: "false"})
-			})
-			require.NoError(t, createNamespace(tenant, "new-org", map[string]string{tenantLabel: "true"}))
+			for _, id := range []string{"default", "kube-private", "nvke-private", "management-private"} {
+				denied("tenant-api may create only", func() error {
+					return createNamespace(tenant, "tenant-"+id, tenantLabels(id))
+				})
+			}
+			require.NoError(t, createNamespace(tenant, "tenant-new-org", tenantLabels("new-org")))
 			require.NoError(t, createNamespace(admin, "operator-owned", nil))
 			if mode == "external" {
 				for _, identity := range []struct {
@@ -130,17 +144,23 @@ func TestChartAdmissionEnforcement(t *testing.T) {
 				} {
 					c := asUser(identity.name, identity.groups)
 					denied("tenant-api may create only", func() error { return createNamespace(c, "missing-label", nil) })
-					require.NoError(t, createNamespace(c, "new-org", map[string]string{tenantLabel: "true"}))
+					require.NoError(t, createNamespace(c, "tenant-new-org", tenantLabels("new-org")))
 				}
 			}
 			for _, change := range []struct {
 				name   string
 				labels map[string]string
 			}{
-				{"org-a", nil}, {"org-a", map[string]string{tenantLabel: "false"}},
-				{"unlabeled", map[string]string{tenantLabel: "true"}}, {"false-label", map[string]string{tenantLabel: "true"}},
+				{"tenant-a", nil},
+				{"tenant-a", map[string]string{tenantLabel: "false", tenantIDLabel: "a"}},
+				{"tenant-a", tenantLabels("other")},
+				{"tenant-a", map[string]string{tenantLabel: "true"}},
+				{"tenant-a", map[string]string{tenantIDLabel: "a"}},
+				{"unlabeled", map[string]string{tenantLabel: "true"}},
+				{"unlabeled", map[string]string{tenantIDLabel: "a"}},
+				{"false-label", map[string]string{tenantLabel: "true"}},
 			} {
-				denied("tenant namespace label cannot", func() error {
+				denied("tenant namespace labels cannot", func() error {
 					var ns corev1.Namespace
 					require.NoError(t, admin.Get(ctx, client.ObjectKey{Name: change.name}, &ns))
 					ns.Labels = change.labels
@@ -148,7 +168,7 @@ func TestChartAdmissionEnforcement(t *testing.T) {
 				})
 			}
 			var ns corev1.Namespace
-			require.NoError(t, admin.Get(ctx, client.ObjectKey{Name: "org-a"}, &ns))
+			require.NoError(t, admin.Get(ctx, client.ObjectKey{Name: "tenant-a"}, &ns))
 			ns.Labels["example.invalid/other"] = "editable"
 			require.NoError(t, admin.Update(ctx, &ns, client.DryRunAll))
 			for _, namespace := range []string{"unlabeled", "false-label"} {
@@ -163,7 +183,7 @@ func TestChartAdmissionEnforcement(t *testing.T) {
 			cluster := sample.DeepCopy()
 			cluster.SetResourceVersion("")
 			cluster.SetUID("")
-			cluster.SetNamespace("org-a")
+			cluster.SetNamespace("tenant-a")
 			require.NoError(t, admin.Create(ctx, cluster))
 			require.NoError(t, admin.Update(ctx, cluster, client.DryRunAll))
 			for _, namespace := range []string{"unlabeled", "false-label", "operator-system"} {
@@ -171,7 +191,7 @@ func TestChartAdmissionEnforcement(t *testing.T) {
 					return manager.Delete(ctx, &corev1.Namespace{Name: namespace}, client.DryRunAll)
 				})
 			}
-			require.NoError(t, manager.Delete(ctx, &corev1.Namespace{Name: "org-a"}, client.DryRunAll))
+			require.NoError(t, manager.Delete(ctx, &corev1.Namespace{Name: "tenant-a"}, client.DryRunAll))
 			require.NoError(t, admin.Delete(ctx, &corev1.Namespace{Name: "unlabeled"}, client.DryRunAll))
 		})
 	}

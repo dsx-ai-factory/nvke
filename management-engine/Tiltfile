@@ -45,7 +45,10 @@ def register(ctx):
     )
 
     k8s_yaml(encode_yaml({
-        "apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "tenant-test"},
+        "apiVersion": "v1", "kind": "Namespace", "metadata": {
+            "name": "tenant-test",
+            "labels": {"nvke.nvidia.com/tenant": "true", "nvke.nvidia.com/tenant-id": "test"},
+        },
     }))
     k8s_resource(
         new_name="management-engine-rest-config",

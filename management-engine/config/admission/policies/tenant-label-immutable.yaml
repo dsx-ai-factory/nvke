@@ -16,11 +16,12 @@ spec:
       operations: [UPDATE]
   validations:
   - expression: >-
-      (has(oldObject.metadata.labels) && 'nvke.nvidia.com/tenant' in oldObject.metadata.labels)
-      ? (has(object.metadata.labels) && 'nvke.nvidia.com/tenant' in object.metadata.labels &&
-         object.metadata.labels['nvke.nvidia.com/tenant'] == oldObject.metadata.labels['nvke.nvidia.com/tenant'])
-      : !(has(object.metadata.labels) && 'nvke.nvidia.com/tenant' in object.metadata.labels)
-    message: the tenant namespace label cannot be added, changed or removed
+      ['nvke.nvidia.com/tenant', 'nvke.nvidia.com/tenant-id'].all(label,
+        (has(oldObject.metadata.labels) && label in oldObject.metadata.labels)
+        ? (has(object.metadata.labels) && label in object.metadata.labels &&
+           object.metadata.labels[label] == oldObject.metadata.labels[label])
+        : !(has(object.metadata.labels) && label in object.metadata.labels))
+    message: tenant namespace labels cannot be added, changed or removed
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

@@ -25,9 +25,12 @@ spec:
       !(request.userInfo.username in variables.componentUsers || request.userInfo.groups.exists(g, g in variables.componentGroups)) ||
       (has(object.metadata.labels) && 'nvke.nvidia.com/tenant' in object.metadata.labels &&
        object.metadata.labels['nvke.nvidia.com/tenant'] == 'true' &&
-       object.metadata.name != 'default' &&
-       !['kube-', 'nvke-', 'management-'].exists(prefix, object.metadata.name.startsWith(prefix)))
-    message: tenant-api may create only tenant-labeled, nonreserved namespaces
+       'nvke.nvidia.com/tenant-id' in object.metadata.labels &&
+       object.metadata.labels['nvke.nvidia.com/tenant-id'] != '' &&
+       object.metadata.name == 'tenant-' + object.metadata.labels['nvke.nvidia.com/tenant-id'] &&
+       object.metadata.labels['nvke.nvidia.com/tenant-id'] != 'default' &&
+       !['kube-', 'nvke-', 'management-'].exists(prefix, object.metadata.labels['nvke.nvidia.com/tenant-id'].startsWith(prefix)))
+    message: tenant-api may create only tenant-<tenant ID> namespaces with matching tenant labels and a nonreserved tenant ID
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
