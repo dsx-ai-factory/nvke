@@ -50,10 +50,12 @@ var (
 	// kube-bench scan results. Empty writes none.
 	artifactsDir string
 
-	// kapsBenchRunSpecs are the kaps-bench run specs run on the hardware tenant once its checks pass.
-	kapsBenchRunSpecs []string
-	// kapsBenchDir is the folder kaps-bench runs from, holding its binary, bin/helm and run specs.
+	// kapsBenchRecipes are the kaps-bench recipes run on the hardware tenant once its checks pass.
+	kapsBenchRecipes []string
+	// kapsBenchDir is the folder kaps-bench runs from, holding its binary and package cache.
 	kapsBenchDir string
+	// kapsBenchRecipesRoot is the pinned recipe package the recipes are read from, already in the cache.
+	kapsBenchRecipesRoot string
 )
 
 func init() {
@@ -65,13 +67,14 @@ func init() {
 	flag.IntVar(&monitoringWorkers, "e2e.monitoring-workers", 0, "monitoring nodes, labeled and tainted for monitoring only, in the hardware tenant those lanes create")
 	flag.IntVar(&tenantControlPlaneNodes, "e2e.tenant-control-plane-nodes", 1, "control-plane nodes in the Forge hardware tenant the nico-forge and site lanes create")
 	flag.StringVar(&artifactsDir, "e2e.artifacts-dir", "", "directory specs write artifacts to, such as kube-bench scan results; empty writes none")
-	flag.Func("e2e.kaps-bench-run-specs", "comma separated kaps-bench run specs to run on the hardware tenant after its checks, e.g. smoke/smoke.yaml",
+	flag.Func("e2e.kaps-bench-recipes", "comma separated kaps-bench recipes to run on the hardware tenant after its checks, e.g. nvke-scale/cluster-density-v2",
 		func(value string) error {
-			specs, err := parseKapsBenchRunSpecs(value)
-			kapsBenchRunSpecs = specs
+			recipes, err := parseKapsBenchRecipes(value)
+			kapsBenchRecipes = recipes
 			return err
 		})
-	flag.StringVar(&kapsBenchDir, "e2e.kaps-bench-dir", "", "absolute path of the folder holding the kaps-bench binary and its bin, kpis, preflight, prepare, run-specs and workloads")
+	flag.StringVar(&kapsBenchDir, "e2e.kaps-bench-dir", "", "absolute path of the folder holding the kaps-bench binary and its package cache")
+	flag.StringVar(&kapsBenchRecipesRoot, "e2e.kaps-bench-recipes-root", "", "recipe package the recipes are read from, as oci://<repo>:<commit-sha>@sha256:<digest> already in the package cache")
 }
 
 // The flags are parsed once and shared. Specs read them through the accessors

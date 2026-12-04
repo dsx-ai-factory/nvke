@@ -301,7 +301,7 @@ names another.
 | `steps.env` | What each step resolved |
 | `e2e-config.yaml`, `site-inputs/` | The suite's config, and the archives the site was given |
 | diagnostics | On a failure, what the suite collected |
-| `kaps-bench-results.tar.gz` | kaps-bench's output dir from every run spec it ran, absent when no run spec got far enough for kaps-bench to write one |
+| `kaps-bench-results.tar.gz` | kaps-bench's output dir from every recipe it ran, absent when no recipe got far enough for kaps-bench to write one |
 | `qualify-e2e-artifacts/kube-bench/` | With `--tenant-gpu-runtime`, the tenant's kube-bench scan: `results.json` with every node's report, and `summary.txt` |
 
 A run that fails once its stream is chosen still writes
@@ -506,6 +506,7 @@ Teleport login on each are your own, plus the Forge API key, which is secret.
 | `tsh` | Reaching the site's jump host through Teleport | Yes |
 | `oras` | Pulling nvkectl when it is not built | No; only that path needs it |
 | `aicr`, `helm`, `kubectl` | Installing the tenant GPU runtime, with `--tenant-gpu-runtime`. `aicr` is pinned in `make/tool-versions.mk` | Yes, with that flag |
+| `helm`, `kubectl` | Installing Prometheus on the tenant before kaps-bench runs, for a stream that lists `kapsBenchRecipes` | Yes, for that stream |
 | `timeout` or `gtimeout` | AICR's nvsentinel install, with `--tenant-gpu-runtime`. macOS has neither; `brew install coreutils` provides `gtimeout` | Yes, with that flag |
 
 #### Teleport
@@ -567,8 +568,9 @@ Planning needs `QUALIFY_E2E_NGC_ORG` whatever the registry, because
 | `QUALIFY_E2E_SITE_CONTROLLER_VERSION` | The plan's controller | The site controller version, in place of the one the plan names |
 | `SITE_DEPLOY_PATH_REF` | The controller's commit | The commit the deploy path is exported from |
 | `NVKE_CONTROLLER_NAMESPACE`, `NVKE_CONTROLLER_SERVICE` | `nvke-controller` | The name the controller is installed under. A release cut before the rename uses `nke-controller`. |
-| `E2E_KAPS_BENCH_DIR` | None | Absolute path of a kaps-bench folder holding the `kaps-bench` binary, `bin/helm` and `run-specs`. kaps-bench installs the Prometheus its run specs need, which stays for the following runs. A stream that lists `kapsBenchRunSpecs`, such as perf, needs it; at stage `full`, the only stage that runs them, the suite checks it before a machine is taken. CI stages it for the perf stream. |
-| `KB_OPENSEARCH_URL` | None | OpenSearch endpoint kaps-bench publishes its results to. Secret. Unset keeps the results local. |
+| `E2E_KAPS_BENCH_DIR` | None | Absolute path of a kaps-bench folder holding the `kaps-bench` binary and its package cache, `cache`. A stream that lists `kapsBenchRecipes`, such as perf, needs it; at stage `full`, the only stage that runs them, the suite checks it before a machine is taken. CI stages it for the perf stream. |
+| `E2E_KAPS_BENCH_RECIPES_ROOT` | None | Recipe package the recipes are read from, as `oci://<repo>:<commit-sha>@sha256:<digest>`, already in that `cache`. A stream that lists `kapsBenchRecipes` needs it. For the perf stream, CI runs `kaps-bench validate` on each recipe against `KAPS_RECIPES_ROOT` in `make/tool-versions.mk` before a machine is taken, and pins the package the first validate resolves. |
+| `KB_OPENSEARCH_URL` | None | OpenSearch endpoint kaps-bench also publishes its results to. Secret. Unset publishes nothing. |
 | `KB_OPENSEARCH_USER`, `KB_OPENSEARCH_PASS` | None | Basic auth for that endpoint. Secret. Uploaded files keep the user name readable. |
 
 ### How it stays the same run as CI
@@ -799,13 +801,13 @@ the workers its tenant gets, the monitoring nodes beside them
 (`monitoringWorkers`, two on the perf stream, kept for the benchmark's
 Prometheus), the control-plane nodes its tenant gets (`tenantControlPlaneNodes`,
 one when unset, and above 1 only on Forge with `FORGE_PERF_CONTROL_PLANE_VIP` set), the suite's timeout, the TestGrid group it
-publishes to, which is `nvke-scale` for the perf stream, and the kaps-bench run
-specs (`kapsBenchRunSpecs`, such as `smoke/smoke-prometheus.yaml`) the suite runs on the
-tenant once its checks pass, where kaps-bench installs Prometheus in
-`monitoring` itself. The plan records them,
+publishes to, which is `nvke-scale` for the perf stream, and the kaps-bench
+recipes (`kapsBenchRecipes`, such as `nvke-scale/cluster-density-v2`) the suite runs on the
+tenant once its checks pass, after it installs Prometheus in `monitoring` on a
+tenant that has none. The plan records them,
 and the stream's result says which it ran with. The job's timeout and the timeout of
 `go test` follow from the suite's, so they cannot be set to disagree.
-Each kaps-bench run gets `tenantWorkers` as its `NODE_COUNT` parameter.
+Each kaps-bench run and each validate before it gets `tenantWorkers` as `--env NODE_COUNT`, so a stream that lists `kapsBenchRecipes` sets `tenantWorkers`.
 
 ## Stages
 
