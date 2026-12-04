@@ -30,7 +30,7 @@ type route struct {
 	suffix string
 }
 
-const itemPathSuffix = "/{name}"
+const itemPathSuffix = "/{identifier}"
 
 // resourceRoutes maps CRUDL operations to collection and item HTTP routes.
 var resourceRoutes = [...]route{
@@ -206,10 +206,10 @@ func (h operationHandler[E]) dispatch(r *http.Request) (any, int, error) {
 			value, err := h.writer.Create(r.Context(), in)
 			return value, http.StatusCreated, err
 		}
-		value, err := h.writer.Update(r.Context(), r.PathValue("name"), in)
+		value, err := h.writer.Update(r.Context(), r.PathValue("identifier"), in)
 		return value, http.StatusOK, err
 	case OpGet:
-		value, err := h.reader.Get(r.Context(), r.PathValue("name"))
+		value, err := h.reader.Get(r.Context(), r.PathValue("identifier"))
 		return value, http.StatusOK, err
 	case OpList:
 		opts := ListOptions{PageKey: values.Get(pageKeyParameter), FieldSelector: values.Get(fieldSelectorParameter)}
@@ -231,7 +231,7 @@ func (h operationHandler[E]) dispatch(r *http.Request) (any, int, error) {
 		value, err := h.reader.List(r.Context(), opts)
 		return value, http.StatusOK, err
 	case OpDelete:
-		err = h.writer.Delete(r.Context(), r.PathValue("name"), DeleteOptions{
+		err = h.writer.Delete(r.Context(), r.PathValue("identifier"), DeleteOptions{
 			PropagationPolicy: values.Get(propagationPolicyParameter),
 		})
 		return nil, http.StatusAccepted, err

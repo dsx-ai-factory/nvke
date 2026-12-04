@@ -19,7 +19,9 @@ spec:
       - operator: "Exists"  # run on all nodes, even tainted ones
       containers:
       - name: agent-updater
-        image: nvcr.io/nvidian/nke/nvke-agent-installer:latest
+        # Placeholder: no public installer image exists and this repository has no
+        # recipe for one. Supply your own.
+        image: <your-registry>/nvke-agent-installer:<tag>
         imagePullPolicy: Always
         securityContext:
           privileged: true 

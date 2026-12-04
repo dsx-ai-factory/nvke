@@ -44,6 +44,7 @@ type fixtureRequest struct {
 	Path    string          `json:"path"`
 	Headers http.Header     `json:"headers"`
 	Body    json.RawMessage `json:"body,omitempty"`
+	Name    string          `json:"name,omitempty"`
 }
 
 type fixtureResponse struct {
@@ -104,7 +105,7 @@ func publicAPICaseSet(
 					var setup []fixtureRequest
 					gomega.Expect(yaml.UnmarshalStrict([]byte(data), &setup)).To(gomega.Succeed())
 					for _, input := range setup {
-						response, err := sendRequest(ctx, setupServer, input)
+						response, err := sendRequest(ctx, setupServer, input, nil)
 						gomega.Expect(err).NotTo(gomega.HaveOccurred())
 						gomega.Expect(response.StatusCode).To(gomega.BeNumerically(">=", http.StatusOK),
 							"setup %s %s", input.Method, input.Path)
@@ -119,11 +120,19 @@ func publicAPICaseSet(
 					gomega.Expect(yaml.UnmarshalStrict([]byte(data), &inputs)).To(gomega.Succeed())
 					gomega.Expect(inputs).NotTo(gomega.BeEmpty())
 					snapshots := make([]fixtureResponse, 0, len(inputs))
+					responses := map[string]fixtureResponse{}
 					for _, input := range inputs {
-						snapshot, err := sendRequest(ctx, server, input)
+						snapshot, err := sendRequest(ctx, server, input, responses)
 						gomega.Expect(err).NotTo(gomega.HaveOccurred())
-						normalizeFixtureResponse(&snapshot)
+						if input.Name != "" {
+							gomega.Expect(responses).NotTo(gomega.HaveKey(input.Name), "request names must be unique")
+							responses[input.Name] = snapshot
+						}
 						snapshots = append(snapshots, snapshot)
+					}
+					// Preserve real UIDs and ETags until all references have been used.
+					for i := range snapshots {
+						normalizeFixtureResponse(&snapshots[i])
 					}
 					tc.AddGolden("expected_responses.yaml", func(context.Context) (string, error) {
 						data, err := yaml.Marshal(snapshots)
@@ -136,7 +145,7 @@ func publicAPICaseSet(
 				gomega.Expect(exists).To(gomega.BeTrue())
 				var input fixtureRequest
 				gomega.Expect(yaml.UnmarshalStrict([]byte(data), &input)).To(gomega.Succeed())
-				snapshot, err := sendRequest(ctx, server, input)
+				snapshot, err := sendRequest(ctx, server, input, nil)
 				gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 				tc.AddGolden("expected_response.yaml", func(context.Context) (string, error) {
@@ -203,34 +212,67 @@ func normalizeFixtureResponse(snapshot *fixtureResponse) {
 }
 
 // sendRequest sends a fixture request and captures its response for golden comparison.
-// Header templates can resolve the target resource's current ETag.
-func sendRequest(ctx context.Context, server *httptest.Server, input fixtureRequest) (fixtureResponse, error) {
+// Path and header templates can use named responses. The {{etag}} template reads the target's current ETag.
+func sendRequest(
+	ctx context.Context,
+	server *httptest.Server,
+	input fixtureRequest,
+	responses map[string]fixtureResponse,
+) (fixtureResponse, error) {
 	var snapshot fixtureResponse
-	request, err := http.NewRequestWithContext(ctx, input.Method, server.URL+input.Path, bytes.NewReader(input.Body))
-	if err != nil {
-		return snapshot, fmt.Errorf("create request: %w", err)
-	}
+	path := input.Path
 	functions := template.FuncMap{
-		"etag": func() (string, error) {
-			path, _, _ := strings.Cut(input.Path, "?")
-			current, err := sendRequest(ctx, server, fixtureRequest{Method: http.MethodGet, Path: path})
+		"uid": func(name string) (string, error) {
+			body, _ := responses[name].Body.(map[string]any)
+			metadata, _ := body["metadata"].(map[string]any)
+			uid, _ := metadata["uid"].(string)
+			if uid == "" {
+				return "", fmt.Errorf("response %q has no UID", name)
+			}
+			return uid, nil
+		},
+		"etag": func(names ...string) (string, error) {
+			if len(names) != 0 {
+				if len(names) != 1 || responses[names[0]].Headers.Get("ETag") == "" {
+					return "", fmt.Errorf("etag requires one named response with an ETag: %v", names)
+				}
+				return responses[names[0]].Headers.Get("ETag"), nil
+			}
+			target, _, _ := strings.Cut(path, "?")
+			current, err := sendRequest(ctx, server, fixtureRequest{Method: http.MethodGet, Path: target}, nil)
 			if err != nil {
 				return "", fmt.Errorf("resolve ETag: %w", err)
 			}
 			return current.Headers.Get("ETag"), nil
 		},
 	}
+	render := func(name, value string) (string, error) {
+		parsed, err := template.New(name).Funcs(functions).Parse(value)
+		if err != nil {
+			return "", fmt.Errorf("parse %s: %w", name, err)
+		}
+		var rendered bytes.Buffer
+		if err := parsed.Execute(&rendered, nil); err != nil {
+			return "", fmt.Errorf("render %s: %w", name, err)
+		}
+		return rendered.String(), nil
+	}
+	var err error
+	path, err = render("path", path)
+	if err != nil {
+		return snapshot, err
+	}
+	request, err := http.NewRequestWithContext(ctx, input.Method, server.URL+path, bytes.NewReader(input.Body))
+	if err != nil {
+		return snapshot, fmt.Errorf("create request: %w", err)
+	}
 	for name, values := range input.Headers {
 		for _, value := range values {
-			header, err := template.New(name).Funcs(functions).Parse(value)
+			rendered, err := render(name, value)
 			if err != nil {
-				return snapshot, fmt.Errorf("parse header %s: %w", name, err)
+				return snapshot, err
 			}
-			var rendered bytes.Buffer
-			if err := header.Execute(&rendered, nil); err != nil {
-				return snapshot, fmt.Errorf("render header %s: %w", name, err)
-			}
-			request.Header.Add(name, rendered.String())
+			request.Header.Add(name, rendered)
 		}
 	}
 	response, err := server.Client().Do(request)

@@ -21,7 +21,7 @@ func TestTargets(t *testing.T) {
 func TestNewPod(t *testing.T) {
 	t.Parallel()
 
-	// kube-bench v0.16.0's job.yaml, then the host's user and group databases:
+	// kube-bench v0.17.0's job.yaml, then the host's user and group databases:
 	// host path to mount path, all read-only, no hostPath type.
 	wantHostMounts := map[string]string{
 		"/var/lib/cni":                     "/var/lib/cni",
@@ -67,7 +67,7 @@ func TestNewPod(t *testing.T) {
 			assert.Equal(t, Image, container.Image)
 			assert.Equal(t, []string{"kube-bench"}, container.Command)
 			assert.Equal(t, []string{
-				"--benchmark", "cis-1.12", "run", "--targets", tc.wantTargets, "--json",
+				"--benchmark", "cis-2.0", "run", "--targets", tc.wantTargets, "--json",
 			}, container.Args)
 			assert.Empty(t, container.Env)
 
@@ -115,7 +115,7 @@ func TestNewPoliciesPod(t *testing.T) {
 	assert.Equal(t, Image, container.Image)
 	assert.Equal(t, []string{"kube-bench"}, container.Command)
 	assert.Equal(t, []string{
-		"--benchmark", "cis-1.12", "run", "--targets", "policies", "--json",
+		"--benchmark", "cis-2.0", "run", "--targets", "policies", "--json",
 	}, container.Args)
 	assert.Equal(t, []corev1.EnvVar{{Name: "KUBECONFIG", Value: "/etc/kubernetes/admin.conf"}}, container.Env)
 

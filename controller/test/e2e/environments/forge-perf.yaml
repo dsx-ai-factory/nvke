@@ -25,6 +25,8 @@ infrastructure:
       jumpHost: "${FORGE_PERF_JUMP_HOST:-}"
       # Defaults to root, the CI bot's only login.
       teleportLogin: "${FORGE_PERF_TELEPORT_LOGIN:-root}"
+      # Optional: a tenant of more than one control-plane node needs it.
+      controlPlaneVIP: "${FORGE_PERF_CONTROL_PLANE_VIP:-}"
 
       # Performance runs use the high memory CPU type.
       instanceTypes:

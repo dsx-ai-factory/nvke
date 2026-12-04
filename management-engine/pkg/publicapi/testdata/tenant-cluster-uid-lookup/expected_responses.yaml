@@ -1,0 +1,200 @@
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: demo
+      uid: UID
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks:
+          - 10.244.0.0/16
+        services:
+          cidr_blocks:
+          - 10.96.0.0/12
+      control_plane_class: standard
+      release:
+        channel:
+          name: stable
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "305"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 201
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: demo
+      uid: UID
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks:
+          - 10.244.0.0/16
+        services:
+          cidr_blocks:
+          - 10.96.0.0/12
+      control_plane_class: standard
+      release:
+        channel:
+          name: stable
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "305"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 200
+- body:
+    code: invalid_request
+    errors:
+    - code: identity_mismatch
+      field: /metadata/name
+      message: The body name must match the resource identified by the request path.
+    status: 400
+    title: The request is invalid.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "221"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 400
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: demo
+      uid: UID
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks:
+          - 10.244.0.0/16
+        services:
+          cidr_blocks:
+          - 10.96.0.0/12
+      control_plane_class: large
+      release:
+        channel:
+          name: stable
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "302"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 200
+- body:
+    code: precondition_failed
+    status: 412
+    title: The resource has changed.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "80"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 412
+- body: null
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "0"
+    Date:
+    - DATE
+  statusCode: 202
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: demo
+      uid: UID
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks:
+          - 10.244.0.0/16
+        services:
+          cidr_blocks:
+          - 10.96.0.0/12
+      control_plane_class: replacement
+      release:
+        channel:
+          name: stable
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "308"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 201
+- body:
+    code: not_found
+    status: 404
+    title: The resource was not found.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "72"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 404
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: demo
+      uid: UID
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks:
+          - 10.244.0.0/16
+        services:
+          cidr_blocks:
+          - 10.96.0.0/12
+      control_plane_class: replacement
+      release:
+        channel:
+          name: stable
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "308"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 200

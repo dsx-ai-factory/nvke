@@ -50,6 +50,7 @@ type ClusterReleaseReference struct {
 
 // ClusterReleaseChannel is an operator-managed catalog of control-plane releases.
 // +kubebuilder:object:root=true
+// +kubebuilder:validation:XValidation:rule="!self.metadata.name.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')",message="resource names must not use the reserved UID format"
 // +kubebuilder:resource:scope=Cluster,path=clusterreleasechannels,singular=clusterreleasechannel
 // +kubebuilder:storageversion
 // +nvke:public:name=PublicClusterReleaseChannel

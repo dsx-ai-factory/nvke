@@ -21,13 +21,13 @@ notices-check` verifies it is up to date.
 | `github.com/go-jose/go-jose/v4` | Apache-2.0 | `github.com/go-jose/go-jose/v4@v4.1.9` | https://github.com/go-jose/go-jose/blob/v4.1.9/LICENSE |
 | `github.com/go-jose/go-jose/v4/json` | BSD-3-Clause | `github.com/go-jose/go-jose/v4@v4.1.9` | https://github.com/go-jose/go-jose/blob/v4.1.9/json/LICENSE |
 | `github.com/russross/blackfriday/v2` | BSD-2-Clause | `github.com/russross/blackfriday/v2@v2.1.0` | https://github.com/russross/blackfriday/blob/v2.1.0/LICENSE.txt |
-| `github.com/spiffe/go-spiffe/v2` | Apache-2.0 | `github.com/spiffe/go-spiffe/v2@v2.9.0` | https://github.com/spiffe/go-spiffe/blob/v2.9.0/LICENSE |
+| `github.com/spiffe/go-spiffe/v2` | Apache-2.0 | `github.com/spiffe/go-spiffe/v2@v2.10.0` | https://github.com/spiffe/go-spiffe/blob/v2.10.0/LICENSE |
 | `github.com/urfave/cli/v2` | MIT | `github.com/urfave/cli/v2@v2.27.7` | https://github.com/urfave/cli/blob/v2.27.7/LICENSE |
 | `github.com/xrash/smetrics` | MIT | `github.com/xrash/smetrics@v0.0.0-20240521201337-686a1a2994c1` | https://github.com/xrash/smetrics/blob/686a1a2994c1/LICENSE |
-| `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.62.0` | https://cs.opensource.google/go/x/net/+/v0.62.0:LICENSE |
+| `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.63.0` | https://cs.opensource.google/go/x/net/+/v0.63.0:LICENSE |
 | `golang.org/x/sys/unix` | BSD-3-Clause | `golang.org/x/sys@v0.50.0` | https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE |
 | `golang.org/x/text` | BSD-3-Clause | `golang.org/x/text@v0.44.0` | https://cs.opensource.google/go/x/text/+/v0.44.0:LICENSE |
-| `google.golang.org/genproto/googleapis/rpc/status` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261104224025-d1e00e9f33ab` | https://github.com/googleapis/go-genproto/blob/d1e00e9f33ab/googleapis/rpc/LICENSE |
+| `google.golang.org/genproto/googleapis/rpc/status` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f` | https://github.com/googleapis/go-genproto/blob/c8830f628b3f/googleapis/rpc/LICENSE |
 | `google.golang.org/grpc` | Apache-2.0 | `google.golang.org/grpc@v1.85.0` | https://github.com/grpc/grpc-go/blob/v1.85.0/LICENSE |
 | `google.golang.org/protobuf` | BSD-3-Clause | `google.golang.org/protobuf@v1.36.12` | https://github.com/protocolbuffers/protobuf-go/blob/v1.36.12/LICENSE |
 
@@ -354,7 +354,7 @@ Blackfriday is distributed under the Simplified BSD License:
 
 ### github.com/spiffe/go-spiffe/v2
 
-_Apache-2.0 — github.com/spiffe/go-spiffe/v2@v2.9.0_
+_Apache-2.0 — github.com/spiffe/go-spiffe/v2@v2.10.0_
 
 #### LICENSE
 
@@ -627,7 +627,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### golang.org/x/net
 
-_BSD-3-Clause — golang.org/x/net@v0.62.0_
+_BSD-3-Clause — golang.org/x/net@v0.63.0_
 
 #### LICENSE
 
@@ -738,7 +738,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### google.golang.org/genproto/googleapis/rpc/status
 
-_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261104224025-d1e00e9f33ab_
+_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f_
 
 #### LICENSE
 

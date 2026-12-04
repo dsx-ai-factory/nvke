@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+
+- name: created
+  method: POST
+  path: /v1/clusters
+  headers:
+    Content-Type: [application/json]
+  body:
+    metadata:
+      name: demo
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks: [10.244.0.0/16]
+        services:
+          cidr_blocks: [10.96.0.0/12]
+      release:
+        channel:
+          name: stable
+      control_plane_class: standard
+- name: fetched
+  method: GET
+  path: '/v1/clusters/{{uid "created"}}'
+- method: PUT
+  path: '/v1/clusters/{{uid "created"}}'
+  headers:
+    Content-Type: [application/json]
+    If-Match: ['{{etag "created"}}']
+  body:
+    metadata:
+      name: different
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks: [10.244.0.0/16]
+        services:
+          cidr_blocks: [10.96.0.0/12]
+      release:
+        channel:
+          name: stable
+      control_plane_class: large
+- name: updated
+  method: PUT
+  path: '/v1/clusters/{{uid "fetched"}}'
+  headers:
+    Content-Type: [application/json]
+    If-Match: ['{{etag "fetched"}}']
+  body:
+    metadata:
+      name: demo
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks: [10.244.0.0/16]
+        services:
+          cidr_blocks: [10.96.0.0/12]
+      release:
+        channel:
+          name: stable
+      control_plane_class: large
+# The create-time version is stale after the successful update.
+- method: DELETE
+  path: '/v1/clusters/{{uid "created"}}'
+  headers:
+    If-Match: ['{{etag "created"}}']
+- method: DELETE
+  path: '/v1/clusters/{{uid "updated"}}'
+  headers:
+    If-Match: ['{{etag "updated"}}']
+- method: POST
+  path: /v1/clusters
+  headers:
+    Content-Type: [application/json]
+  body:
+    metadata:
+      name: demo
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks: [10.244.0.0/16]
+        services:
+          cidr_blocks: [10.96.0.0/12]
+      release:
+        channel:
+          name: stable
+      control_plane_class: replacement
+# Old UIDs remain absent after a same-name recreation.
+- method: GET
+  path: '/v1/clusters/{{uid "created"}}'
+- method: GET
+  path: /v1/clusters/demo

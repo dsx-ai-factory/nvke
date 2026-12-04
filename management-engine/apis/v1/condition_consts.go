@@ -34,4 +34,5 @@ const (
 	ReleaseSupportedCondition = "ReleaseSupported"
 	ReleaseSupportedReason    = "ReleaseSupported"
 	SupportExpiredReason      = "SupportExpired"
+	ReleaseDeprecatedReason   = "ReleaseDeprecated"
 )

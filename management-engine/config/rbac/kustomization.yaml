@@ -7,7 +7,6 @@ resources:
 # Controller permissions generated from RBAC markers.
 - role.yaml
 # Shared template access, restricted to one ConfigMap in this namespace.
-- infra_template_reader_role.yaml
 - infra_template_reader_role_binding.yaml
 - leader_election_role.yaml
 - metrics_auth_role.yaml

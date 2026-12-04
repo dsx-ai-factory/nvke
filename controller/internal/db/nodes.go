@@ -54,6 +54,11 @@ type Node struct {
 	LaunchLayer        *LaunchLayerNodeProvider `bun:"launch_layer,type:jsonb"`
 	// CertificateInspection retains read-only public observations independently of lifecycle conditions.
 	CertificateInspection *CertificateInspection `bun:"type:jsonb,nullzero"`
+	// FailureDomainUnavailableSince is when the infrastructure provider first
+	// reported FailureDomain out of capacity for this pending node; nil otherwise.
+	FailureDomainUnavailableSince *time.Time `bun:"type:timestamptz,nullzero"`
+	// FailureDomainsTried lists the domains this pending node was moved away from.
+	FailureDomainsTried []string `bun:"type:text[],array"`
 }
 
 type NicoNodeProvider struct {
@@ -94,6 +99,12 @@ func (n Node) ValidateSecurityProfile() error {
 // IsManagedByNodePool reports whether the node is managed by a node pool controller.
 func (n Node) IsManagedByNodePool() bool {
 	return n.NodePoolID != uuid.Nil
+}
+
+// IsAdopted reports whether the node ran before NVKE adopted its cluster. Its
+// operator keeps managing it: NVKE never replaces or upgrades it.
+func (n Node) IsAdopted() bool {
+	return n.Conditions.Adopted.Status == ConditionStatusTrue
 }
 
 // IsManagedByControlPlaneController reports whether the node is a no-nodepool control plane node.
@@ -139,6 +150,9 @@ type NodeConditions struct {
 	// joins, the rebalance step sheds the old node and clears the marker; it dies
 	// with the node if the surge is abandoned.
 	ControlPlanePreferredReplacement Condition `json:"controlPlanePreferredReplacement"`
+	// Adopted marks a control-plane node that ran before NVKE adopted its
+	// cluster. NVKE did not build it. It counts toward desiredCount.
+	Adopted Condition `json:"adopted"`
 }
 
 // NamedCondition pairs a condition with the name it carries in JSON.
@@ -173,6 +187,7 @@ func (c NodeConditions) All() []NamedCondition {
 		{"teleportRegistered", c.TeleportRegistered},
 		{"controlPlaneRolloutRequired", c.ControlPlaneRolloutRequired},
 		{"controlPlanePreferredReplacement", c.ControlPlanePreferredReplacement},
+		{"adopted", c.Adopted},
 	}
 }
 

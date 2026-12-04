@@ -75,6 +75,7 @@ type ControlPlaneClassRollingUpdate struct {
 
 // ControlPlaneClass is operator-published control-plane policy selected by NVKECluster.
 // +kubebuilder:object:root=true
+// +kubebuilder:validation:XValidation:rule="!self.metadata.name.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')",message="resource names must not use the reserved UID format"
 // +kubebuilder:resource:scope=Cluster,path=controlplaneclasses,singular=controlplaneclass
 // +kubebuilder:storageversion
 // +kubebuilder:printcolumn:name="Replicas",type=integer,JSONPath=".spec.controlPlane.replicas"

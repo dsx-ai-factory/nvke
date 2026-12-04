@@ -35,6 +35,7 @@ import (
 
 const (
 	clusterIDConst  = "clusterID"
+	adoptedConst    = "adopted"
 	databaseConst   = "database"
 	failedValue     = "Failed"
 	healthz         = "/healthz"
@@ -46,6 +47,9 @@ const (
 )
 
 var (
+	errAdoptedClusterHasNodePools = errors.New(
+		"cannot delete an adopted cluster while it has node pools: delete its node pools first, so each worker is drained and released",
+	)
 	errVersionSkewViolation                     = errors.New("version skew policy violation")
 	errUpgradeInProgress                        = errors.New("cannot update Kubernetes version while an upgrade is already in progress")
 	errEtcdEncryptionDisableUnsupported         = errors.New("disabling etcd encryption is not supported")
@@ -106,6 +110,14 @@ type clusterService struct {
 	nodeAgentClient             agent.Client
 	allowControlPlaneWithoutVIP bool
 	releaseReader               ctrlclient.Reader
+	// k8sClient is the controller's own client for the cluster it runs on. Adopt
+	// reads that cluster's control-plane Nodes and kube-system/kubeadm-config
+	// with it, and checks managementNamespace for a Cluster API Cluster of the
+	// same name.
+	k8sClient           ctrlclient.Reader
+	managementNamespace string
+	// selfAdoptionEnabled serves SelfAdoptCluster (clusterSelfAdoptionEnabled). Off, it answers 400.
+	selfAdoptionEnabled bool
 }
 
 func NewClusterService(
@@ -213,54 +225,9 @@ func (s *clusterService) CreateCluster(ctx context.Context, req api.CreateCluste
 		dbCluster.PodCIDR = network.podCIDR
 		dbCluster.ServiceCIDR = network.serviceCIDR.String()
 
-		// Persist the desired count and max surge as columns up front; the config
-		// snapshot row is created after the cluster row exists (it needs the cluster ID).
-		if req.Body.ControlPlaneConfig != nil {
-			dbCluster.ControlPlaneConfig.DesiredCount = req.Body.ControlPlaneConfig.DesiredCount
-			if req.Body.ControlPlaneConfig.MaxSurge != nil {
-				dbCluster.ControlPlaneConfig.MaxSurge = *req.Body.ControlPlaneConfig.MaxSurge
-			}
-			if req.Body.ControlPlaneConfig.AutoScaleDownDisabled != nil {
-				dbCluster.ControlPlaneConfig.AutoScaleDownDisabled = *req.Body.ControlPlaneConfig.AutoScaleDownDisabled
-			}
-			if req.Body.ControlPlaneConfig.NodeRebalanceDisabled != nil {
-				dbCluster.ControlPlaneConfig.NodeRebalanceDisabled = *req.Body.ControlPlaneConfig.NodeRebalanceDisabled
-			}
-		}
-
-		createdCluster, err = tx.CreateCluster(ctx, &dbCluster)
+		createdCluster, err = s.recordCluster(ctx, tx, dbCluster, req.Body.ControlPlaneConfig, false)
 		if err != nil {
-			return fmt.Errorf("failed to create cluster: %w", err)
-		}
-
-		if req.Body.ControlPlaneConfig != nil {
-			spec := controlPlaneConfigSpecFromCreateAPI(
-				req.Body.ControlPlaneConfig,
-				createdCluster.KubernetesVersion,
-				s.teleportCfg.NodePoolTeleportDefault(true),
-				createdCluster.ProviderType,
-			)
-			if err := db.CreateControlPlaneConfigRowIfChanged(ctx, tx, &createdCluster, spec, db.CreateControlPlaneConfigRowOpts{
-				ChangeReason: "cluster create controlPlaneConfig",
-			}); err != nil {
-				return fmt.Errorf("failed to create initial control plane configuration: %w", err)
-			}
-			if _, err := tx.UpdateCluster(ctx, &createdCluster); err != nil {
-				return fmt.Errorf("failed to persist cluster control plane configuration: %w", err)
-			}
-		}
-
-		workflowID := constants.ProvisionClusterWorkflowPrefix + createdCluster.ID.String()
-		err = enqueueWorkflow(ctx, tx, otelx.WorkflowAttributes{
-			WorkflowType: "ProvisionCluster",
-			WorkflowID:   workflowID,
-			ClusterID:    createdCluster.ID,
-			ClusterName:  createdCluster.Name,
-		}, map[string]interface{}{
-			clusterIDConst: createdCluster.ID,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to create workflow outbox entry for cluster: %w", err)
+			return err
 		}
 
 		var initialNodePools []api.NodePoolCreateConfig
@@ -289,6 +256,71 @@ func (s *clusterService) CreateCluster(ctx context.Context, req api.CreateCluste
 	}
 
 	return api.CreateCluster201JSONResponse(APIClusterFromDB(&createdCluster)), nil
+}
+
+// recordCluster writes a new cluster in tx: the cluster row, its first
+// control-plane configuration snapshot, and the ProvisionCluster outbox entry.
+// CreateCluster and SelfAdoptCluster both record a cluster through it, so the two
+// records have the same shape. adopted tells ProvisionCluster to skip building a
+// control plane.
+func (s *clusterService) recordCluster(
+	ctx context.Context,
+	tx db.Tx,
+	dbCluster db.Cluster,
+	controlPlaneConfig *api.CreateClusterControlPlaneConfig,
+	adopted bool,
+) (db.Cluster, error) {
+	// Persist the desired count and max surge as columns up front; the config
+	// snapshot row is created after the cluster row exists (it needs the cluster ID).
+	if controlPlaneConfig != nil {
+		dbCluster.ControlPlaneConfig.DesiredCount = controlPlaneConfig.DesiredCount
+		if controlPlaneConfig.MaxSurge != nil {
+			dbCluster.ControlPlaneConfig.MaxSurge = *controlPlaneConfig.MaxSurge
+		}
+		if controlPlaneConfig.AutoScaleDownDisabled != nil {
+			dbCluster.ControlPlaneConfig.AutoScaleDownDisabled = *controlPlaneConfig.AutoScaleDownDisabled
+		}
+		if controlPlaneConfig.NodeRebalanceDisabled != nil {
+			dbCluster.ControlPlaneConfig.NodeRebalanceDisabled = *controlPlaneConfig.NodeRebalanceDisabled
+		}
+	}
+
+	createdCluster, err := tx.CreateCluster(ctx, &dbCluster)
+	if err != nil {
+		return db.Cluster{}, fmt.Errorf("failed to create cluster: %w", err)
+	}
+
+	if controlPlaneConfig != nil {
+		spec := controlPlaneConfigSpecFromCreateAPI(
+			controlPlaneConfig,
+			createdCluster.KubernetesVersion,
+			s.teleportCfg.NodePoolTeleportDefault(true),
+			createdCluster.ProviderType,
+		)
+		if err := db.CreateControlPlaneConfigRowIfChanged(ctx, tx, &createdCluster, spec, db.CreateControlPlaneConfigRowOpts{
+			ChangeReason: "cluster create controlPlaneConfig",
+		}); err != nil {
+			return db.Cluster{}, fmt.Errorf("failed to create initial control plane configuration: %w", err)
+		}
+		if _, err := tx.UpdateCluster(ctx, &createdCluster); err != nil {
+			return db.Cluster{}, fmt.Errorf("failed to persist cluster control plane configuration: %w", err)
+		}
+	}
+
+	workflowID := constants.ProvisionClusterWorkflowPrefix + createdCluster.ID.String()
+	err = enqueueWorkflow(ctx, tx, otelx.WorkflowAttributes{
+		WorkflowType: "ProvisionCluster",
+		WorkflowID:   workflowID,
+		ClusterID:    createdCluster.ID,
+		ClusterName:  createdCluster.Name,
+	}, map[string]interface{}{
+		clusterIDConst: createdCluster.ID,
+		adoptedConst:   adopted,
+	})
+	if err != nil {
+		return db.Cluster{}, fmt.Errorf("failed to create workflow outbox entry for cluster: %w", err)
+	}
+	return createdCluster, nil
 }
 
 func (s *clusterService) preflightCheckCreateClusterRequest(
@@ -320,11 +352,8 @@ func (s *clusterService) preflightCheckCreateClusterRequest(
 	if err := validatePodCIDRCapacity(network.podCIDRPrefixes, desiredNodes, cpSurge); err != nil {
 		return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
 	}
-	controlPlaneVIP := strings.TrimSpace(req.ControlPlaneVIP)
-	if controlPlaneVIP != "" {
-		if err := network.validateControlPlaneVIP(controlPlaneVIP); err != nil {
-			return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
-		}
+	if err := network.validateAPIServerEndpointFields(strings.TrimSpace(req.ControlPlaneVIP), req.ControlPlaneEndpoint); err != nil {
+		return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
 	}
 
 	// When the control plane is configured at the cluster level for a Forge
@@ -377,11 +406,8 @@ func validateControlPlaneNodeAgentProfile(profile db.Node, cluster db.Cluster, s
 }
 
 func (s *clusterService) ValidateCreateClusterRequestFields(req *api.CreateClusterRequest) error {
-	if err := naming.ValidateClusterNameForNodeNaming(req.Name); err != nil {
+	if err := validateClusterName(req.Name); err != nil {
 		return err
-	}
-	if len(req.Name) > capi.ClusterNameMaxLength {
-		return fmt.Errorf("cluster name must be %d characters or fewer so Kubernetes object names derived from it stay within limits", capi.ClusterNameMaxLength)
 	}
 
 	var nodePools []api.NodePoolCreateConfig
@@ -451,26 +477,16 @@ func (s *clusterService) ValidateCreateClusterRequestFields(req *api.CreateClust
 	}); err != nil {
 		return fmt.Errorf("controlPlaneConfig: %w", err)
 	}
-	if err := s.validateControlPlaneCapacityChange(req.ControlPlaneVIP, 0, req.ControlPlaneConfig.DesiredCount); err != nil {
+	// The cluster row does not exist yet, so ask the endpoint question of the
+	// endpoint fields the request would store.
+	requested := db.Cluster{ControlPlaneVIP: req.ControlPlaneVIP}
+	setControlPlaneEndpointFromAPI(&requested, req.ControlPlaneEndpoint)
+	if err := s.validateControlPlaneCapacityChange(&requested, 0, req.ControlPlaneConfig.DesiredCount); err != nil {
 		return err
 	}
 
-	dbCniPlugin := db.EffectiveCNIPlugin(db.CniPlugin(req.CniPlugin))
-	supportedCNIPlugins := db.ListCNIPlugins()
-	if !s.allowLegacyCalicoClusterCreation {
-		supportedCNIPlugins = slices.DeleteFunc(supportedCNIPlugins, func(p db.CniPlugin) bool { return p == db.CNICalico })
-	}
-	if !slices.Contains(supportedCNIPlugins, dbCniPlugin) {
-		if dbCniPlugin == db.CNICalico {
-			return errors.New("calico cluster creation is disabled by this controller deployment; use ovn-kubernetes")
-		}
-		return fmt.Errorf("invalid CNI plugin: %s, valid plugins: %v", req.CniPlugin, supportedCNIPlugins)
-	}
-	if req.CniVersion != nil {
-		cniVersion := strings.TrimSpace(*req.CniVersion)
-		if cniVersion != "" && !cniVersionPattern.MatchString(cniVersion) {
-			return fmt.Errorf("invalid CNI version: %s, expected semver version core X.Y.Z without leading v", *req.CniVersion)
-		}
+	if err := s.validateCNIChoice(string(req.CniPlugin), req.CniVersion); err != nil {
+		return err
 	}
 
 	for _, nodePool := range nodePools {
@@ -485,6 +501,42 @@ func (s *clusterService) ValidateCreateClusterRequestFields(req *api.CreateClust
 		}
 	}
 
+	return nil
+}
+
+// validateClusterName checks a cluster name for create and adopt.
+func validateClusterName(name string) error {
+	if err := naming.ValidateClusterNameForNodeNaming(name); err != nil {
+		return err
+	}
+	if len(name) > capi.ClusterNameMaxLength {
+		return fmt.Errorf("cluster name must be %d characters or fewer so Kubernetes object names derived from it stay within limits", capi.ClusterNameMaxLength)
+	}
+	return nil
+}
+
+// validateCNIChoice checks a CNI plugin and version for create and adopt.
+func (s *clusterService) validateCNIChoice(plugin string, version *string) error {
+	dbCniPlugin := db.EffectiveCNIPlugin(db.CniPlugin(plugin))
+	supportedCNIPlugins := db.ListCNIPlugins()
+	if !s.allowLegacyCalicoClusterCreation {
+		supportedCNIPlugins = slices.DeleteFunc(supportedCNIPlugins, func(p db.CniPlugin) bool { return p == db.CNICalico })
+	}
+	if !slices.Contains(supportedCNIPlugins, dbCniPlugin) {
+		if dbCniPlugin == db.CNICalico {
+			return errors.New("calico cluster creation is disabled by this controller deployment; use ovn-kubernetes")
+		}
+		return fmt.Errorf("invalid CNI plugin: %s, valid plugins: %v", plugin, supportedCNIPlugins)
+	}
+	if version != nil {
+		cniVersion := strings.TrimSpace(*version)
+		if cniVersion != "" && dbCniPlugin == db.CNINone {
+			return errors.New("cniVersion cannot be set when cniPlugin is none")
+		}
+		if cniVersion != "" && !cniVersionPattern.MatchString(cniVersion) {
+			return fmt.Errorf("invalid CNI version: %s, expected semver version core X.Y.Z without leading v", *version)
+		}
+	}
 	return nil
 }
 
@@ -675,6 +727,12 @@ func (s *clusterService) UpdateCluster(ctx context.Context, req api.UpdateCluste
 		if agentUpgradeBlocksMaintenance(dbCluster, req.Body) {
 			return errAgentUpgradeInProgress
 		}
+		if err := rejectAdoptedControlPlaneMaintenance(dbCluster, req.Body); err != nil {
+			return err
+		}
+		if err := rejectAdoptedSettingChanges(dbCluster, req.Body); err != nil {
+			return err
+		}
 		// Reject a controlPlaneConfig provider block that doesn't match the cluster before
 		// any field is touched.
 		if err := validateUpdateControlPlaneConfigProviderMatch(dbCluster.ProviderType, req.Body.ControlPlaneConfig); err != nil {
@@ -697,7 +755,7 @@ func (s *clusterService) UpdateCluster(ctx context.Context, req api.UpdateCluste
 			if err := ValidateKubernetesVersionSkewWithControlPlane(dbCluster.KubernetesVersion, *req.Body.ControlPlaneKubernetesVersion); err != nil {
 				return err
 			}
-			if err := s.validateControlPlaneUpgrade(dbCluster.ControlPlaneVIP); err != nil {
+			if err := s.validateControlPlaneUpgrade(&dbCluster); err != nil {
 				return err
 			}
 
@@ -920,6 +978,12 @@ func (s *clusterService) applyClusterControlPlaneConfigUpdate(ctx context.Contex
 	if req == nil {
 		req = &api.UpdateClusterControlPlaneConfig{}
 	}
+	previousDesiredCount := cluster.ControlPlaneConfig.DesiredCount
+	// Refuse before the capacity check, whose VIP requirement would otherwise
+	// answer first: an adopted cluster records no VIP.
+	if cluster.IsAdopted() && req.DesiredCount != nil && *req.DesiredCount != previousDesiredCount {
+		return newBadRequestErrorf("cannot change desiredCount on an adopted control plane: its operator manages it outside NVKE")
+	}
 	if req.Nico != nil {
 		if err := s.providers.require(config.InfraProviderNico); err != nil {
 			return newBadRequestErrorf("%s", err)
@@ -978,16 +1042,20 @@ func (s *clusterService) applyClusterControlPlaneConfigUpdate(ctx context.Contex
 	// reject (Forge instanceTypePreference/release or the CAPI
 	// capiInfraMachineTemplate). instanceTypePreference is merged above and is not
 	// covered by hasClusterLevelControlPlaneUpdate, so gate on it explicitly;
-	// maxSurge- and k8s-version-only updates leave these fields untouched.
-	if hasClusterLevelControlPlaneUpdate(req) || hasInstanceTypePreferences {
+	// maxSurge- and k8s-version-only updates leave these fields untouched. An
+	// adopted control plane records no machine settings, and PATCH refuses them.
+	if !cluster.IsAdopted() && (hasClusterLevelControlPlaneUpdate(req) || hasInstanceTypePreferences) {
 		if err := validateMergedClusterControlPlaneSpec(*cluster, controlPlaneConfigSpec); err != nil {
 			return err
 		}
 	}
 	if err := s.validateControlPlaneRollout(
-		cluster.ControlPlaneVIP,
+		cluster,
 		db.IsControlPlaneRolloutRequired(cluster.ControlPlaneConfig.ControlPlaneConfigSpec, controlPlaneConfigSpec),
 	); err != nil {
+		return err
+	}
+	if err := rejectAdoptedControlPlaneReplacement(*cluster, previousDesiredCount, controlPlaneConfigSpec); err != nil {
 		return err
 	}
 
@@ -999,6 +1067,86 @@ func (s *clusterService) applyClusterControlPlaneConfigUpdate(ctx context.Contex
 		return fmt.Errorf("create control plane configuration spec row: %w", err)
 	}
 	return nil
+}
+
+// rejectAdoptedControlPlaneReplacement refuses a control-plane change on an
+// adopted control plane, whose operator manages it outside NVKE. A change to
+// any rollout field (the Kubernetes version, release, configProfile, the infra
+// template or bootstrap) or a desiredCount increase would build control-plane
+// nodes through the provider, which on a cluster hosting NICo is the NICo that
+// runs on it. A decrease would let scale-down pick an adopted node once
+// autoScaleDownDisabled were cleared, and could not be raised back, so
+// desiredCount stays the adopted node count.
+func rejectAdoptedControlPlaneReplacement(cluster db.Cluster, previousDesiredCount int, spec db.ControlPlaneConfigSpec) error {
+	if !cluster.IsAdopted() {
+		return nil
+	}
+	var changes []string
+	if cluster.ControlPlaneConfig.DesiredCount != previousDesiredCount {
+		changes = append(changes, "desiredCount")
+	}
+	for _, change := range db.ComputeControlPlaneRolloutChanges(cluster.ControlPlaneConfig.ControlPlaneConfigSpec, spec) {
+		changes = append(changes, change.Field)
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	return newBadRequestErrorf("cannot change %s on an adopted control plane: its operator manages it outside NVKE",
+		strings.Join(changes, ", "))
+}
+
+// rejectAdoptedControlPlaneMaintenance refuses a PATCH that would start work on
+// an adopted control plane, whose operator manages it outside NVKE: a Kubernetes
+// version change (even to the current version, which still runs the add-on
+// upgrade), enabling etcd encryption, or enabling OIDC on the API servers.
+func rejectAdoptedControlPlaneMaintenance(cluster db.Cluster, req *api.UpdateClusterRequest) error {
+	if !cluster.IsAdopted() {
+		return nil
+	}
+	var changes []string
+	if req.ControlPlaneKubernetesVersion != nil && *req.ControlPlaneKubernetesVersion != "" {
+		changes = append(changes, "controlPlaneKubernetesVersion")
+	}
+	if req.EnableEtcdEncryption != nil && *req.EnableEtcdEncryption && !cluster.EtcdEncrypted {
+		changes = append(changes, "enableEtcdEncryption")
+	}
+	if req.EnableOidc != nil && *req.EnableOidc && !cluster.OIDCAuthEnabled {
+		changes = append(changes, "enableOidc")
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	return newBadRequestErrorf("cannot change %s on an adopted control plane: its operator manages it outside NVKE",
+		strings.Join(changes, ", "))
+}
+
+// rejectAdoptedSettingChanges refuses turning back on the replacement adopt
+// turned off (recycling, automatic scale-down and rebalancing) and
+// controlPlaneConfig.nico, which describes control-plane machines NVKE never
+// builds for an adopted control plane.
+func rejectAdoptedSettingChanges(cluster db.Cluster, req *api.UpdateClusterRequest) error {
+	if !cluster.IsAdopted() {
+		return nil
+	}
+	var fields []string
+	if req.EnableCPNodeRecycling != nil && *req.EnableCPNodeRecycling {
+		fields = append(fields, "enableCPNodeRecycling")
+	}
+	if cp := req.ControlPlaneConfig; cp != nil {
+		if cp.AutoScaleDownDisabled != nil && !*cp.AutoScaleDownDisabled {
+			fields = append(fields, "controlPlaneConfig.autoScaleDownDisabled")
+		}
+		if cp.NodeRebalanceDisabled != nil && !*cp.NodeRebalanceDisabled {
+			fields = append(fields, "controlPlaneConfig.nodeRebalanceDisabled")
+		}
+		if cp.Nico != nil {
+			fields = append(fields, "controlPlaneConfig.nico")
+		}
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	return newBadRequestErrorf("cannot change %s on an adopted control plane: its operator manages it outside NVKE", strings.Join(fields, ", "))
 }
 
 // hasClusterLevelControlPlaneUpdate reports whether the update touches any of the
@@ -1048,7 +1196,7 @@ func (s *clusterService) applyClusterLevelControlPlaneSpecUpdate(
 			return newBadRequestErrorf("controlPlaneConfig.desiredCount must be at least 1")
 		}
 		if err := s.validateControlPlaneCapacityChange(
-			cluster.ControlPlaneVIP,
+			cluster,
 			cluster.ControlPlaneConfig.DesiredCount,
 			*req.DesiredCount,
 		); err != nil {
@@ -1297,6 +1445,20 @@ func (s *clusterService) DeleteCluster(ctx context.Context, req api.DeleteCluste
 			}
 			return fmt.Errorf("failed to get cluster: %w", err)
 		}
+		// Deleting an adopted cluster removes only NVKE's records. Cluster
+		// teardown resets workers without draining them, so their pools go first
+		// through the node pool delete, which drains and releases each worker.
+		workflowInput := map[string]interface{}{clusterIDConst: dbCluster.ID}
+		if dbCluster.IsAdopted() {
+			pools, err := tx.ListNodePools(ctx, db.NodePoolFilters{ClusterID: &dbCluster.ID})
+			if err != nil {
+				return fmt.Errorf("failed to list node pools: %w", err)
+			}
+			if len(pools) > 0 {
+				return errAdoptedClusterHasNodePools
+			}
+			workflowInput[adoptedConst] = true
+		}
 
 		// Cluster deletion stops controller-side agent upgrades.
 		dbCluster.Conditions.Deleting = db.NewCondition(true, "Cluster deletion is pending")
@@ -1311,9 +1473,7 @@ func (s *clusterService) DeleteCluster(ctx context.Context, req api.DeleteCluste
 			WorkflowID:   workflowID,
 			ClusterID:    dbCluster.ID,
 			ClusterName:  dbCluster.Name,
-		}, map[string]interface{}{
-			clusterIDConst: dbCluster.ID,
-		})
+		}, workflowInput)
 		if err != nil {
 			return fmt.Errorf("failed to create workflow outbox entry: %w", err)
 		}
@@ -1323,6 +1483,9 @@ func (s *clusterService) DeleteCluster(ctx context.Context, req api.DeleteCluste
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			return api.DeleteCluster404Response{}, nil
+		}
+		if errors.Is(err, errAdoptedClusterHasNodePools) {
+			return api.DeleteCluster409JSONResponse{Message: err.Error()}, nil
 		}
 		return nil, err
 	}
@@ -1428,6 +1591,38 @@ func APIClusterFromDB(dbCluster *db.Cluster) api.Cluster {
 
 		Conditions:       conditions,
 		NodeAgentUpgrade: apiNodeAgentUpgradeFromDB(dbCluster.NodeAgentUpgrade),
+
+		ControlPlaneEndpoint: apiControlPlaneEndpointFromDB(dbCluster),
+	}
+}
+
+// apiControlPlaneEndpointFromDB returns the controlPlaneEndpoint of a cluster
+// response: the type and the resolved host and port. It is nil for a cluster
+// created without the field.
+func apiControlPlaneEndpointFromDB(dbCluster *db.Cluster) *api.ControlPlaneEndpoint {
+	if dbCluster.ControlPlaneEndpointType == "" {
+		return nil
+	}
+	return &api.ControlPlaneEndpoint{
+		Type: api.ControlPlaneEndpointType(dbCluster.ControlPlaneEndpointType),
+		Host: dbCluster.ControlPlaneEndpointHost,
+		Port: dbCluster.ControlPlaneEndpointPort,
+	}
+}
+
+// setControlPlaneEndpointFromAPI copies the controlPlaneEndpoint of a create
+// request into the cluster row: the type, the host and the resolved port, which
+// is the default port when the request names none. It does not check the
+// values, see resolvedClusterNetwork.validateControlPlaneEndpoint. A request
+// without the field, or with a type that has no row form, leaves the row as it is.
+func setControlPlaneEndpointFromAPI(cluster *db.Cluster, endpoint *api.ControlPlaneEndpointCreateConfig) {
+	if endpoint == nil || endpoint.Type != api.ControlPlaneEndpointTypeExternal {
+		return
+	}
+	cluster.ControlPlaneEndpointType = db.ControlPlaneEndpointTypeExternal
+	if endpoint.External != nil {
+		cluster.ControlPlaneEndpointHost = endpoint.External.Host
+		cluster.ControlPlaneEndpointPort = externalControlPlaneEndpointPort(endpoint.External)
 	}
 }
 
@@ -1521,6 +1716,7 @@ func DBClusterFromAPI(req *api.CreateClusterRequest) (db.Cluster, error) {
 			ControlPlaneUpgrading: db.NewCondition(false, "No upgrade in progress"),
 		},
 	}
+	setControlPlaneEndpointFromAPI(&cluster, req.ControlPlaneEndpoint)
 
 	switch {
 	case req.Nico != nil:

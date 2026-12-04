@@ -1,6 +1,7 @@
 - body:
     metadata:
       name: hidden-channel
+      uid: UID
     spec:
       default_version: "1.35"
       lifecycle:
@@ -12,7 +13,7 @@
     Cache-Control:
     - no-store
     Content-Length:
-    - "168"
+    - "213"
     Content-Type:
     - application/json
     Date:
@@ -23,6 +24,7 @@
     items:
     - metadata:
         name: deprecated-channel
+        uid: UID
       spec:
         default_version: 1.35.2
         lifecycle:
@@ -37,7 +39,7 @@
     Cache-Control:
     - no-store
     Content-Length:
-    - "267"
+    - "312"
     Content-Type:
     - application/json
     Date:
@@ -60,6 +62,7 @@
 - body:
     metadata:
       name: hidden-class
+      uid: UID
     spec:
       control_plane:
         replicas: 3
@@ -69,7 +72,7 @@
     Cache-Control:
     - no-store
     Content-Length:
-    - "110"
+    - "155"
     Content-Type:
     - application/json
     Date:
@@ -80,6 +83,7 @@
     items:
     - metadata:
         name: deprecated-class
+        uid: UID
       spec:
         control_plane:
           replicas: 3
@@ -91,7 +95,7 @@
     Cache-Control:
     - no-store
     Content-Length:
-    - "197"
+    - "242"
     Content-Type:
     - application/json
     Date:
@@ -100,6 +104,7 @@
 - body:
     metadata:
       name: hidden-profile
+      uid: UID
     spec:
       architecture: amd64
       lifecycle:
@@ -113,7 +118,7 @@
     Cache-Control:
     - no-store
     Content-Length:
-    - "200"
+    - "245"
     Content-Type:
     - application/json
     Date:

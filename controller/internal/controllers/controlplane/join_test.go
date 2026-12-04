@@ -129,6 +129,9 @@ func TestSelectControlPlaneJoin(t *testing.T) {
 	nodeA := readyNode("cp-a", base)
 	nodeB := readyNode("cp-b", base.Add(1*time.Minute))
 	nodeC := readyNode("cp-c", base.Add(2*time.Minute))
+	// A node whose delete was accepted but whose teardown hasn't started.
+	leaving := readyNode("cp-leaving", base.Add(-time.Minute))
+	leaving.Conditions.DeleteRequested = db.NewCondition(true, "Delete accepted")
 
 	tests := []struct {
 		name       string
@@ -213,6 +216,31 @@ func TestSelectControlPlaneJoin(t *testing.T) {
 			},
 			wantNodeID: nodeC.ID,
 			wantOK:     true,
+		},
+		{
+			// Retrying it would hold the slot again, and the delete queued behind
+			// the slot would never start.
+			name:       "never retries a node whose delete was accepted",
+			candidates: []joinCandidate{{node: leaving, status: joinStatusExhausted, closeTime: base}},
+			wantOK:     false,
+		},
+		{
+			name: "never starts a node whose delete was accepted",
+			candidates: []joinCandidate{
+				{node: leaving, status: joinStatusNotStarted},
+				{node: nodeB, status: joinStatusNotStarted},
+			},
+			wantNodeID: nodeB.ID,
+			wantOK:     true,
+		},
+		{
+			// Joins stay serial: its join is still changing etcd membership.
+			name: "a join in flight for a node whose delete was accepted still holds the slot",
+			candidates: []joinCandidate{
+				{node: leaving, status: joinStatusJoining},
+				{node: nodeB, status: joinStatusNotStarted},
+			},
+			wantOK: false,
 		},
 	}
 

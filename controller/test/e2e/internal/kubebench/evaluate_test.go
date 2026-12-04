@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func result(id string, status Status) Result {
@@ -140,6 +141,48 @@ func TestEvaluate(t *testing.T) {
 			for _, f := range out.Excepted {
 				assert.NotNil(t, f.Exception, "an excepted finding names its entry")
 			}
+		})
+	}
+}
+
+func manualResult(id string, status Status) Result {
+	r := result(id, status)
+	r.Type = "manual"
+	return r
+}
+
+func TestUnexceptWorkloadAudits(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		result        Result
+		wantViolation bool
+	}{
+		{"an audited section 5 check becomes a violation", result("5.1.1", StatusWarn), true},
+		{"a manual section 5 check stays excepted", manualResult("5.6.4", StatusWarn), false},
+		{"an audited check outside section 5 stays excepted", result("1.2.9", StatusFail), false},
+		{"a manual check outside section 5 stays excepted", manualResult("3.1.1", StatusWarn), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			id := tc.result.TestNumber + "@cp-a"
+			out := Evaluate(ClusterTenant, []NodeReport{nodeReport("cp-a", RoleControlPlane, tc.result)},
+				Register{Exceptions: []Exception{entry(tc.result.TestNumber)}})
+			require.Equal(t, []string{id}, findingIDs(out.Excepted), "the register excepts the finding")
+
+			got := unexceptWorkloadAudits(out)
+
+			assert.True(t, got.WorkloadAuditsWithoutRegister, "the outcome records that the register was bypassed")
+			if !tc.wantViolation {
+				assert.Empty(t, got.Violations)
+				assert.Equal(t, []string{id}, findingIDs(got.Excepted))
+				return
+			}
+			require.Equal(t, []string{id}, findingIDs(got.Violations))
+			assert.Nil(t, got.Violations[0].Exception, "a violation names no entry")
+			assert.Empty(t, got.Excepted)
 		})
 	}
 }

@@ -71,7 +71,7 @@ func testPolicy() *Policy {
 				{
 					Name:         "arm64-1.34",
 					Capabilities: map[string]string{"arch": "arm64", "kube": "1.34"},
-					Parameters:   Parameters{TenantWorkers: 3, MonitoringWorkers: 1, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRunSpecs: []string{"smoke/smoke.yaml"}},
+					Parameters:   Parameters{TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRunSpecs: []string{"smoke/smoke.yaml"}},
 				},
 				{Name: "amd64-1.35", Capabilities: map[string]string{"arch": "amd64", "kube": "1.35"}},
 			},
@@ -278,7 +278,7 @@ func TestPlanCarriesStreamParameters(t *testing.T) {
 
 	want := map[string]Parameters{
 		"amd64-1.34": {},
-		"arm64-1.34": {TenantWorkers: 3, MonitoringWorkers: 1, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRunSpecs: []string{"smoke/smoke.yaml"}},
+		"arm64-1.34": {TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRunSpecs: []string{"smoke/smoke.yaml"}},
 	}
 	for _, s := range got.Combinations[0].Streams {
 		if !reflect.DeepEqual(s.Parameters, want[s.Name]) {
@@ -306,6 +306,11 @@ func TestPlanStreamWithoutKapsBenchRunSpecs(t *testing.T) {
 			"monitoring workers",
 			Parameters{TenantWorkers: 3, MonitoringWorkers: 1},
 			`{"name":"a","capabilities":{"arch":"amd64"},"parameters":{"tenantWorkers":3,"monitoringWorkers":1}}`,
+		},
+		{
+			"tenant control-plane nodes",
+			Parameters{TenantControlPlaneNodes: 3},
+			`{"name":"a","capabilities":{"arch":"amd64"},"parameters":{"tenantControlPlaneNodes":3}}`,
 		},
 		{
 			"run specs",

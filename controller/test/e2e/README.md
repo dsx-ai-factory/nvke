@@ -966,6 +966,12 @@ a broken site does not wait out every later check.
 In either lane the tenant gets one worker, or N with `-e2e.tenant-workers=N`,
 and the site lane's capacity check asks for the same N.
 
+On Forge the tenant gets one control-plane node, or C with
+`-e2e.tenant-control-plane-nodes=C`, and the site lane's capacity check asks for
+1 + C CPU machines. C above 1 needs the site's `controlPlaneVIP`, which
+`environments/forge-perf.yaml` reads from `FORGE_PERF_CONTROL_PLANE_VIP`.
+At the full stage, any other provider refuses C above 1 before a machine is taken.
+
 `-e2e.monitoring-workers=M`, 0 by default, adds a second pool, `monitoring`, of
 M nodes labeled `node-role.kubernetes.io/monitoring` and tainted
 `monitoring=true:NoSchedule`, so only Pods that tolerate the taint land there,
@@ -985,8 +991,10 @@ installs: such a run fails before a machine is taken.
 checks 36 and 37 run there too. Before the tenant checks, two specs labeled
 `gpu` and `gpu-runtime` install the runtime with [AICR](https://github.com/NVIDIA/aicr)
 and then run AICR's deployment checks against it. The checks' results go in the
-spec's report entry. The tenant checks then expect every worker to advertise
-`nvidia.com/gpu`. The recipe is AICR's NVKE Ubuntu training recipe for the
+spec's report entry. A third spec, labeled `cis-benchmark` as well, then scans
+the tenant with kube-bench and reports the findings without failing; see
+[`internal/kubebench/README.md`](internal/kubebench/README.md). The tenant
+checks then expect every worker to advertise `nvidia.com/gpu`. The recipe is AICR's NVKE Ubuntu training recipe for the
 run's `gpu` capability ([setup guide](https://github.com/NVIDIA/aicr/blob/main/docs/integrator/nvke-gb200-setup.md)),
 without its InfiniBand fabric: [`aicr/`](aicr/) holds the overlay, passed with
 `--data`, that turns off `network-operator`, `sriov-ib-networks` and

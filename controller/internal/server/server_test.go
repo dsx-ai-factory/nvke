@@ -294,6 +294,150 @@ func TestOpenAPIValidator_CreateCluster(t *testing.T) {
 			})
 		}
 	})
+
+	// The schema bounds the shape of controlPlaneEndpoint: the type, the host
+	// length and the port range. The handler checks the rest. Both answer 400,
+	// and a valid value creates the cluster.
+	t.Run("controlPlaneEndpoint", func(t *testing.T) {
+		mockDB := &testutil.MockDB{}
+		mockDB.MockTx = &testutil.MockTx{}
+		mockDB.GetTx = func() db.Tx { return mockDB.MockTx }
+		mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil).Maybe()
+		stubOpenAPICreateClusterTx(mockDB)
+
+		handler := newTestServerWithValidator(t, mockDB)
+
+		baseBytes, err := json.Marshal(openAPIForgeCreateClusterRequest())
+		require.NoError(t, err)
+
+		// Four labels of 63, 63, 63 and 62 characters with three dots: 254 characters.
+		tooLongName := strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("a", 62)
+
+		tests := []struct {
+			name string
+			// fields are raw JSON values set on top of the base request.
+			fields       map[string]string
+			wantStatus   int
+			wantContains string
+		}{
+			{
+				name:       "an external endpoint with a DNS name and a port",
+				fields:     map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"api.tenant-a.example.internal","port":6443}}`},
+				wantStatus: http.StatusCreated,
+			},
+			{
+				name:       "an external endpoint without a port",
+				fields:     map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"172.31.0.10"}}`},
+				wantStatus: http.StatusCreated,
+			},
+			{
+				name:         "a string in place of the object",
+				fields:       map[string]string{"controlPlaneEndpoint": `"lb.example.com:6443"`},
+				wantStatus:   http.StatusBadRequest,
+				wantContains: "controlPlaneEndpoint",
+			},
+			{
+				name:         "an object without a type",
+				fields:       map[string]string{"controlPlaneEndpoint": `{"external":{"host":"lb.example.com"}}`},
+				wantStatus:   http.StatusBadRequest,
+				wantContains: "type",
+			},
+			{
+				name:         "a type that is not in the enum yet",
+				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"Infrastructure"}`},
+				wantStatus:   http.StatusBadRequest,
+				wantContains: "controlPlaneEndpoint",
+			},
+			{
+				name:         "a block of a type that is not in the schema yet",
+				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"lb.example.com"},"kubeVIP":{"address":"172.31.0.10"}}`},
+				wantStatus:   http.StatusBadRequest,
+				wantContains: "kubeVIP",
+			},
+			{
+				// The schema accepts this object. Only the handler refuses it.
+				name:         "the type External without the external block",
+				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External"}`},
+				wantStatus:   http.StatusBadRequest,
+				wantContains: "controlPlaneEndpoint.external is required",
+			},
+			{
+				name:         "an external block without a host",
+				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"port":6443}}`},
+				wantStatus:   http.StatusBadRequest,
+				wantContains: "host",
+			},
+			{
+				name:         "an explicit empty host",
+				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":""}}`},
+				wantStatus:   http.StatusBadRequest,
+				wantContains: "host",
+			},
+			{
+				name:         "a host above the length limit",
+				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"` + tooLongName + `"}}`},
+				wantStatus:   http.StatusBadRequest,
+				wantContains: "host",
+			},
+			{
+				name:         "port zero",
+				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"lb.example.com","port":0}}`},
+				wantStatus:   http.StatusBadRequest,
+				wantContains: "port",
+			},
+			{
+				name:         "a port above the range",
+				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"lb.example.com","port":65536}}`},
+				wantStatus:   http.StatusBadRequest,
+				wantContains: "port",
+			},
+			{
+				name:         "a port as a string",
+				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"lb.example.com","port":"6443"}}`},
+				wantStatus:   http.StatusBadRequest,
+				wantContains: "port",
+			},
+			{
+				// The schema accepts this host. Only the handler refuses it.
+				name:         "a loopback host",
+				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"127.0.0.1"}}`},
+				wantStatus:   http.StatusBadRequest,
+				wantContains: "loopback",
+			},
+			{
+				name: "together with controlPlaneVIP",
+				fields: map[string]string{
+					"controlPlaneEndpoint": `{"type":"External","external":{"host":"lb.example.com","port":6443}}`,
+					"controlPlaneVIP":      `"172.31.0.10"`,
+				},
+				wantStatus:   http.StatusBadRequest,
+				wantContains: "mutually exclusive",
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				var body map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(baseBytes, &body))
+				for field, value := range tt.fields {
+					body[field] = json.RawMessage(value)
+				}
+				bodyBytes, err := json.Marshal(body)
+				require.NoError(t, err)
+
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/clusters", bytes.NewReader(bodyBytes))
+				req.Header.Set("Content-Type", "application/json")
+
+				rr := httptest.NewRecorder()
+				handler.ServeHTTP(rr, req)
+
+				assert.Equal(t, tt.wantStatus, rr.Code, "body: %s", rr.Body.String())
+				if tt.wantContains != "" {
+					assert.Contains(t, rr.Body.String(), tt.wantContains)
+				}
+			})
+		}
+	})
 }
 
 // TestOpenAPIValidator_UpdateCluster verifies that the OpenAPI request validator
@@ -813,6 +957,21 @@ func TestOpenAPIValidator_MachineMetadataIsCreateOnly(t *testing.T) {
 			require.Contains(t, rr.Body.String(), field)
 		})
 	}
+}
+
+// The controlPlaneEndpoint of a cluster is fixed at creation. PATCH does not
+// have the field in its schema, so the validator rejects it before the handler
+// runs.
+func TestOpenAPIValidator_ControlPlaneEndpointIsCreateOnly(t *testing.T) {
+	handler := newTestServerWithValidator(t, &testutil.MockDB{})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPatch,
+		"/api/clusters/550e8400-e29b-41d4-a716-446655440000",
+		strings.NewReader(`{"controlPlaneEndpoint":{"type":"External","external":{"host":"lb.example.com","port":6443}}}`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "controlPlaneEndpoint")
 }
 
 func TestOpenAPIValidator_ControlPlaneMachineMetadataIsCreateOnly(t *testing.T) {

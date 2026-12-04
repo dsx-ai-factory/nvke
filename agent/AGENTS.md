@@ -30,8 +30,8 @@ the agent's publishers, but they version the agent by the nearest `v*` tag. See 
 A release tag publishes:
 
 - OCI binaries to GHCR / NVCR (`.github/workflows/agent-artifact*.yml`)
-- `.deb`s to the apt-publisher S3 intake, and to GHCR as
-  `ghcr.io/dsx-ai-factory/nvke/agent-deb`
+- `.deb`s to the apt-publisher S3 intake and NVCR, and to GHCR unless
+  `NVKE_GITHUB_PUBLISH` leaves out `agent`
   (`.github/workflows/agent-deb-publish.yml`)
 
 `make` / `./build/agent.sh` derive `VERSION` from:
