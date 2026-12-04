@@ -776,7 +776,8 @@ job; `qualify local` runs the one stream you name.
 | `dsx` | the DSX datahalls, except GB300 |
 | `dsx-gb300` | GB300 on the third DSX datahall |
 | `perf` | the performance stream on the NVKE Scale Forge site: a tenant with three control-plane nodes, 20 workers and two monitoring nodes |
-| `full` | every Forge stream except the perf one: GB200 and L40S on Ubuntu 24.04 and 26.04 |
+| `full` | every Forge stream except the perf one and the Kubernetes 1.37 pilot: GB200 and L40S on Ubuntu 24.04 and 26.04 |
+| `kube-1.37` | the Kubernetes 1.37 pilot: GB200 and L40S on Ubuntu 24.04, amd64. No other scope includes these streams yet. |
 
 The perf stream holds the NVKE Scale site for hours, so only a beta tag pushed
 on a perf day (through `Qualify perf`), a dispatch that names `perf`, or a run

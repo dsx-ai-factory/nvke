@@ -21,13 +21,27 @@ spec:
   scopes:
     # Only Ubuntu 24.04 on GB200, on every arch and minor that has a stream for
     # it.
+    #
+    # Kubernetes 1.37 is taken back until its pilot streams are green; see the
+    # kube-1.37 scope.
     golden-path:
       selector: {ubuntu: "24.04", gpu: gb200}
+      exclude: {kube: "1.37"}
     # Ubuntu 24.04 on L40S. One stream, amd64, and the only GPU shape site-1
     # offers. The qualify-e2e-l40s label selects this instead of golden-path.
     # Forge is named because the DSX L40S stream carries the same gpu.
     l40s:
       selector: {provider: forge, ubuntu: "24.04", gpu: l40s}
+      exclude: {kube: "1.37"}
+
+    # The Kubernetes 1.37 pilot on its own. A new minor is qualified on two
+    # Forge streams first, the GB200 one and the cheapest to schedule, so that
+    # it does not add lanes to the weekly run or to a label run before it has
+    # passed. golden-path, l40s and full take 1.37 back with an exclude; both
+    # the excludes and the streams below come out once 1.37 is stable, and
+    # arm64, Ubuntu 26.04 and DSX streams follow.
+    kube-1.37:
+      selector: {kube: "1.37"}
 
     # The DSX datahall on its own. A provider selector is the only one that
     # separates the two lanes: the DSX streams carry their GPU model as the
@@ -82,7 +96,7 @@ spec:
     # does not hold the NVKE Scale site. The perf scope selects it.
     full:
       selector: {provider: forge}
-      exclude: {profile: perf}
+      exclude: {profile: perf, kube: "1.37"}
 
   # A stream names capabilities, not the infrastructure that satisfies them.
   # Which runner label, site, or subnet a capability resolves to is an
@@ -123,6 +137,12 @@ spec:
       capabilities: {provider: forge, gpu: l40s, arch: amd64, ubuntu: "24.04", kube: "1.36"}
     - name: forge-l40s-amd64-ubuntu-26.04-kube-1.36
       capabilities: {provider: forge, gpu: l40s, arch: amd64, ubuntu: "26.04", kube: "1.36"}
+
+    # The Kubernetes 1.37 pilot, reached only through the kube-1.37 scope.
+    - name: forge-gb200-amd64-ubuntu-24.04-kube-1.37
+      capabilities: {provider: forge, gpu: gb200, arch: amd64, ubuntu: "24.04", kube: "1.37"}
+    - name: forge-l40s-amd64-ubuntu-24.04-kube-1.37
+      capabilities: {provider: forge, gpu: l40s, arch: amd64, ubuntu: "24.04", kube: "1.37"}
 
     # The NVKE Scale Forge site, which sits in another org: the site node, the
     # control plane and the workers all land on its high memory CPU type.
