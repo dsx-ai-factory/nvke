@@ -59,36 +59,37 @@ func TestSurfaceActions(t *testing.T) {
 func TestAuthorizeRoutes(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	tenantAuth := admitAuthenticator(t, "nke.nvidia.com", key.Public(), []string{"viewers", "editors", "unmapped"})
-	operatorAuth := admitAuthenticator(t, "operator.nke.nvidia.com", key.Public(),
+	tenantAuth := admitAuthenticator(t, "nvke.nvidia.com", key.Public(), []string{"viewers", "editors", "unmapped"})
+	operatorAuth := admitAuthenticator(t, "operator.nvke.nvidia.com", key.Public(),
 		[]string{"catalog-readers", "catalog-admins"})
 
 	tests := []struct {
 		name, surface, group, method, path string
 		authenticator                      *authn.Authenticator
 		audience, tenant                   string
-		token                              bool
+		org                                any
+		omitOrg, token                     bool
 		want                               int
 		wantTenant                         string
 		wantOperator                       bool
 	}{
-		{name: "viewer lists clusters", surface: "tenant", authenticator: tenantAuth, audience: "nke.nvidia.com",
+		{name: "viewer lists clusters", surface: "tenant", authenticator: tenantAuth, audience: "nvke.nvidia.com",
 			group: "viewers", tenant: "org-a", method: http.MethodGet, path: "/v1/clusters", token: true,
 			want: http.StatusNoContent, wantTenant: "org-a"},
-		{name: "viewer heads clusters", surface: "tenant", authenticator: tenantAuth, audience: "nke.nvidia.com",
+		{name: "viewer heads clusters", surface: "tenant", authenticator: tenantAuth, audience: "nvke.nvidia.com",
 			group: "viewers", tenant: "org-a", method: http.MethodHead, path: "/v1/clusters", token: true,
 			want: http.StatusNoContent, wantTenant: "org-a"},
 		{name: "unmapped group cannot head a cluster", surface: "tenant", authenticator: tenantAuth,
-			audience: "nke.nvidia.com", group: "unmapped", tenant: "org-a", method: http.MethodHead,
+			audience: "nvke.nvidia.com", group: "unmapped", tenant: "org-a", method: http.MethodHead,
 			path: "/v1/clusters/example", token: true,
 			want: http.StatusForbidden},
-		{name: "viewer cannot create", surface: "tenant", authenticator: tenantAuth, audience: "nke.nvidia.com",
+		{name: "viewer cannot create", surface: "tenant", authenticator: tenantAuth, audience: "nvke.nvidia.com",
 			group: "viewers", tenant: "org-a", method: http.MethodPost, path: "/v1/clusters", token: true,
 			want: http.StatusForbidden},
-		{name: "editor creates", surface: "tenant", authenticator: tenantAuth, audience: "nke.nvidia.com",
+		{name: "editor creates", surface: "tenant", authenticator: tenantAuth, audience: "nvke.nvidia.com",
 			group: "editors", tenant: "org-a", method: http.MethodPost, path: "/v1/clusters", token: true,
 			want: http.StatusNoContent, wantTenant: "org-a"},
-		{name: "unmapped group", surface: "tenant", authenticator: tenantAuth, audience: "nke.nvidia.com",
+		{name: "unmapped group", surface: "tenant", authenticator: tenantAuth, audience: "nvke.nvidia.com",
 			group: "unmapped", tenant: "org-a", method: http.MethodGet, path: "/v1/clusters", token: true,
 			want: http.StatusForbidden},
 		{name: "missing token", surface: "tenant", authenticator: tenantAuth, method: http.MethodGet, path: "/v1/clusters",
@@ -97,37 +98,56 @@ func TestAuthorizeRoutes(t *testing.T) {
 			path: "/healthz", want: http.StatusOK},
 		{name: "head health check skips authorization", surface: "tenant", authenticator: tenantAuth, method: http.MethodHead,
 			path: "/healthz", want: http.StatusOK},
-		{name: "unmounted method is not refused", surface: "tenant", authenticator: tenantAuth, audience: "nke.nvidia.com",
+		{name: "unmounted method is not refused", surface: "tenant", authenticator: tenantAuth, audience: "nvke.nvidia.com",
 			group: "viewers", tenant: "org-a", method: http.MethodPost, path: "/v1/control-plane-classes", token: true,
 			want: http.StatusMethodNotAllowed},
 		{name: "viewer cannot delete an encoded slash", surface: "tenant", authenticator: tenantAuth,
-			audience: "nke.nvidia.com", group: "viewers", tenant: "org-a", method: http.MethodDelete,
+			audience: "nvke.nvidia.com", group: "viewers", tenant: "org-a", method: http.MethodDelete,
 			path: "/v1/clusters/a%2Fb", token: true,
 			want: http.StatusForbidden},
 		{name: "viewer cannot delete an encoded dot segment", surface: "tenant", authenticator: tenantAuth,
-			audience: "nke.nvidia.com", group: "viewers", tenant: "org-a", method: http.MethodDelete,
+			audience: "nvke.nvidia.com", group: "viewers", tenant: "org-a", method: http.MethodDelete,
 			path: "/v1/clusters/%2e%2e", token: true,
 			want: http.StatusForbidden},
-		{name: "editor deletes an encoded slash", surface: "tenant", authenticator: tenantAuth, audience: "nke.nvidia.com",
+		{name: "editor deletes an encoded slash", surface: "tenant", authenticator: tenantAuth, audience: "nvke.nvidia.com",
 			group: "editors", tenant: "org-a", method: http.MethodDelete, path: "/v1/clusters/a%2Fb", token: true,
 			want: http.StatusNoContent, wantTenant: "org-a"},
-		{name: "trailing slash is not an item", surface: "tenant", authenticator: tenantAuth, audience: "nke.nvidia.com",
+		{name: "editor delete with an encoded quote is authorized", surface: "tenant", authenticator: tenantAuth,
+			audience: "nvke.nvidia.com", group: "editors", tenant: "org-a", method: http.MethodDelete,
+			path: "/v1/clusters/a%22b", token: true,
+			want: http.StatusNoContent, wantTenant: "org-a"},
+		{name: "trailing slash is not an item", surface: "tenant", authenticator: tenantAuth, audience: "nvke.nvidia.com",
 			group: "viewers", tenant: "org-a", method: http.MethodDelete, path: "/v1/clusters/foo/", token: true,
 			want: http.StatusNotFound},
 		{name: "registered route without an action is refused", surface: "tenant", authenticator: tenantAuth,
-			audience: "nke.nvidia.com", group: "viewers", tenant: "org-a", method: http.MethodGet, path: "/v1/extra",
+			audience: "nvke.nvidia.com", group: "viewers", tenant: "org-a", method: http.MethodGet, path: "/v1/extra",
 			token: true, want: http.StatusForbidden},
 		{name: "catalog reader lists releases", surface: "operator", authenticator: operatorAuth,
-			audience: "operator.nke.nvidia.com", group: "catalog-readers", tenant: "operator-org",
+			audience: "operator.nvke.nvidia.com", group: "catalog-readers", tenant: "operator-org",
 			method: http.MethodGet, path: "/v1/cluster-releases", token: true,
 			want: http.StatusNoContent, wantTenant: "operator-org", wantOperator: true},
 		{name: "catalog reader cannot create", surface: "operator", authenticator: operatorAuth,
-			audience: "operator.nke.nvidia.com", group: "catalog-readers", tenant: "operator-org",
+			audience: "operator.nvke.nvidia.com", group: "catalog-readers", tenant: "operator-org",
 			method: http.MethodPost, path: "/v1/cluster-releases", token: true, want: http.StatusForbidden},
 		{name: "catalog admin creates", surface: "operator", authenticator: operatorAuth,
-			audience: "operator.nke.nvidia.com", group: "catalog-admins", tenant: "operator-org",
+			audience: "operator.nvke.nvidia.com", group: "catalog-admins", tenant: "operator-org",
 			method: http.MethodPost, path: "/v1/cluster-releases", token: true,
 			want: http.StatusNoContent, wantTenant: "operator-org", wantOperator: true},
+		{name: "other org cannot create a release", surface: "operator", authenticator: operatorAuth,
+			audience: "operator.nvke.nvidia.com", group: "catalog-admins", tenant: "org-x",
+			method: http.MethodPost, path: "/v1/cluster-releases", token: true, want: http.StatusForbidden},
+		{name: "other org cannot delete a machine image", surface: "operator", authenticator: operatorAuth,
+			audience: "operator.nvke.nvidia.com", group: "catalog-admins", tenant: "org-x",
+			method: http.MethodDelete, path: "/v1/machine-images/img", token: true, want: http.StatusForbidden},
+		{name: "other org cannot list releases", surface: "operator", authenticator: operatorAuth,
+			audience: "operator.nvke.nvidia.com", group: "catalog-readers", tenant: "org-x",
+			method: http.MethodGet, path: "/v1/cluster-releases", token: true, want: http.StatusForbidden},
+		{name: "missing organization cannot create a release", surface: "operator", authenticator: operatorAuth,
+			audience: "operator.nvke.nvidia.com", group: "catalog-admins", omitOrg: true,
+			method: http.MethodPost, path: "/v1/cluster-releases", token: true, want: http.StatusForbidden},
+		{name: "malformed organization cannot create a release", surface: "operator", authenticator: operatorAuth,
+			audience: "operator.nvke.nvidia.com", group: "catalog-admins", org: []any{"a", "b"},
+			method: http.MethodPost, path: "/v1/cluster-releases", token: true, want: http.StatusForbidden},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -157,13 +177,19 @@ func TestAuthorizeRoutes(t *testing.T) {
 			}
 			// A route mounted beside the registrations, with no Cedar action.
 			mux.HandleFunc("GET /v1/extra", record)
-			server := httptest.NewServer(tt.authenticator.Wrap(authorize(client, mux, actions, mux)))
+			server := httptest.NewServer(tt.authenticator.Wrap(authorize(client, mux, actions, tt.surface, mux)))
 			t.Cleanup(server.Close)
 
 			request, err := http.NewRequest(tt.method, server.URL+tt.path, nil)
 			require.NoError(t, err)
 			if tt.token {
-				request.Header.Set("Authorization", "Bearer "+mintGroupToken(t, key, tt.audience, tt.group, tt.tenant))
+				organization := any(tt.tenant)
+				if tt.omitOrg {
+					organization = nil
+				} else if tt.org != nil {
+					organization = tt.org
+				}
+				request.Header.Set("Authorization", "Bearer "+mintGroupToken(t, key, tt.audience, tt.group, organization))
 			}
 			response, err := server.Client().Do(request)
 			require.NoError(t, err)
@@ -205,12 +231,16 @@ func admitAuthenticator(t *testing.T, audience string, key crypto.PublicKey, gro
 	return authenticator
 }
 
-func mintGroupToken(t *testing.T, key *ecdsa.PrivateKey, audience, group, tenant string) string {
+func mintGroupToken(t *testing.T, key *ecdsa.PrivateKey, audience, group string, organization any) string {
 	t.Helper()
-	token := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{
+	claims := jwt.MapClaims{
 		"iss": "https://issuer.example.com", "aud": []string{audience}, "sub": "alice",
-		"exp": time.Now().Add(time.Hour).Unix(), "groups": []string{group}, "organization": tenant,
-	})
+		"exp": time.Now().Add(time.Hour).Unix(), "groups": []string{group},
+	}
+	if organization != nil {
+		claims["organization"] = organization
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
 	signed, err := token.SignedString(key)
 	require.NoError(t, err)
 	return signed

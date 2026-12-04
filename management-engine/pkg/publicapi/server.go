@@ -104,7 +104,7 @@ func Run(version string, surface Surface, cfg resource.ClientConfig) error {
 	})
 	handler := resource.WithLimits(mux, resource.ServerOptions{Naming: cfg.Naming})
 	if authorizer != nil {
-		handler = authorize(authorizer, mux, actions, handler)
+		handler = authorize(authorizer, mux, actions, surface.Name, handler)
 	}
 	if authenticator != nil {
 		handler = authenticator.Wrap(handler)

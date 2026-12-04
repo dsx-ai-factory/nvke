@@ -98,8 +98,12 @@ func newAuthorizer(dir string, issuers, actions []string) (*authz.Client, error)
 
 // authorize asks client whether the caller may perform the route ServeMux selected.
 // A pattern the registrations did not declare is refused. Probes, unmatched
-// paths, and method-less 405 fallbacks are answered by the mux.
-func authorize(client *authz.Client, mux *http.ServeMux, actions map[string]string, next http.Handler) http.Handler {
+// paths, and method-less 405 fallbacks are answered by the mux. The operator
+// surface sets RequireOperator, so isolation refuses anyone the bundle did not
+// mark as the operator tenant before policy runs.
+func authorize(
+	client *authz.Client, mux *http.ServeMux, actions map[string]string, surface string, next http.Handler,
+) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, pattern := mux.Handler(r)
 		action, ok := actions[pattern]
@@ -111,10 +115,13 @@ func authorize(client *authz.Client, mux *http.ServeMux, actions map[string]stri
 			authz.WriteError(w, r, authz.ErrDenied, slog.Default())
 			return
 		}
-		ctx, err := client.Check(r.Context(), authz.Target{
-			Action:   action,
-			Resource: authz.Resource{Type: resourceType, ID: r.URL.Path, Scope: authz.ScopeGlobal},
-		})
+		// The matched pattern is the resource ID. Policies do not read it, and the
+		// request path can hold characters Query.Validate refuses.
+		resource := authz.Resource{Type: resourceType, ID: pattern, Scope: authz.ScopeGlobal}
+		if surface == operatorSurface {
+			resource.RequireOperator = true
+		}
+		ctx, err := client.Check(r.Context(), authz.Target{Action: action, Resource: resource})
 		if err != nil {
 			authz.WriteError(w, r, err, slog.Default())
 			return
