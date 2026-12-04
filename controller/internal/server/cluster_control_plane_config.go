@@ -358,8 +358,11 @@ func controlPlaneConfigSpecFromCreateAPI(
 		SchedulerExtraArgs:          componentExtraArgsFromAPI(c.Scheduler),
 	}
 
-	if c.NodeAgentConfig != nil && c.NodeAgentConfig.Version != nil {
-		spec.NodeAgentConfig.Version = *c.NodeAgentConfig.Version
+	if c.NodeAgentConfig != nil {
+		if c.NodeAgentConfig.Version != nil {
+			spec.NodeAgentConfig.Version = *c.NodeAgentConfig.Version
+		}
+		spec.NodeAgentConfig.Authentication = dbNodeAgentAuthenticationFromAPI(c.NodeAgentConfig.Authentication)
 	}
 	switch providerType {
 	case db.ProviderTypeNico:

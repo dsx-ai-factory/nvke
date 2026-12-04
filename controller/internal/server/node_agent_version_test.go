@@ -10,8 +10,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"k8s.io/utils/ptr"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
+	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
@@ -77,6 +79,65 @@ func TestNodeAgentVersionPatchPreservesOmittedAndClearsEmpty(t *testing.T) {
 	empty := ""
 	require.NoError(t, service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, &api.UpdateClusterControlPlaneConfig{NodeAgentConfig: &api.NodeAgentConfig{Version: &empty}}, &spec))
 	require.Empty(t, spec.NodeAgentConfig.Version)
+}
+
+// The update request shares the NodeAgentConfig schema with create, so a
+// tokenFrom a caller cannot change still reaches this path.
+func TestNodeAgentTokenSourceCannotBeChangedByAnUpdate(t *testing.T) {
+	service := clusterService{}
+	ctx := context.Background()
+	spec := db.ControlPlaneConfigSpec{
+		// The API layer resolved the address when the cluster was created.
+		NodeAgentConfig: db.NodeAgentConfig{
+			Authentication: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, constants.DSXMetadataServiceURL).Authentication,
+		},
+	}
+	cluster := db.Cluster{}
+
+	req := &api.UpdateClusterControlPlaneConfig{NodeAgentConfig: &api.NodeAgentConfig{
+		Authentication: nodeAgentMetadataServiceAPI(ptr.To(constants.DSXMetadataServiceURL)),
+	}}
+	require.NoError(t, service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, req, &spec))
+	require.Equal(t, db.NodeAgentTokenSourceMetadataService, spec.NodeAgentConfig.NodeAgentSettings().TokenSource())
+
+	req = &api.UpdateClusterControlPlaneConfig{NodeAgentConfig: &api.NodeAgentConfig{
+		Authentication: nodeAgentTokenExchangeAPI(),
+	}}
+	err := service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, req, &spec)
+	require.ErrorContains(t, err, "set at creation and cannot be changed")
+	require.Equal(t, db.NodeAgentTokenSourceMetadataService, spec.NodeAgentConfig.NodeAgentSettings().TokenSource())
+
+	// The address is pinned too, so repointing the agent is just as much a
+	// change as swapping the source.
+	req = &api.UpdateClusterControlPlaneConfig{NodeAgentConfig: &api.NodeAgentConfig{
+		Authentication: nodeAgentMetadataServiceAPI(ptr.To("http://10.0.0.1")),
+	}}
+	err = service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, req, &spec)
+	require.ErrorContains(t, err, "set at creation and cannot be changed")
+	require.Equal(t, constants.DSXMetadataServiceURL, spec.NodeAgentConfig.Authentication.TLSJWT.MetadataService.BaseURL)
+}
+
+// A cluster created without a tokenFrom stores the empty value, which stands
+// for tokenExchange, so resending the default is not a change and must not
+// take the version update down with it.
+func TestNodeAgentTokenSourceDefaultResentIsNotAChange(t *testing.T) {
+	service := clusterService{nodeAgentUpdateMethod: "apt"}
+	ctx := context.Background()
+	spec := db.ControlPlaneConfigSpec{}
+	cluster := db.Cluster{}
+
+	version := "v1.2.3"
+	req := &api.UpdateClusterControlPlaneConfig{
+		NodeAgentConfig: &api.NodeAgentConfig{Authentication: nodeAgentTokenExchangeAPI(), Version: &version},
+	}
+	require.NoError(t, service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, req, &spec))
+	require.Equal(t, "v1.2.3", spec.NodeAgentConfig.Version)
+
+	req = &api.UpdateClusterControlPlaneConfig{NodeAgentConfig: &api.NodeAgentConfig{
+		Authentication: nodeAgentMetadataServiceAPI(nil),
+	}}
+	err := service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, req, &spec)
+	require.ErrorContains(t, err, "set at creation and cannot be changed")
 }
 
 func TestClusterDeletionLeavesAcceptedAgentUpgradeAlone(t *testing.T) {

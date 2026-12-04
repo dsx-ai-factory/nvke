@@ -24,7 +24,7 @@ import (
 // that identity to bare-metal instances only, so a vmProfile pool is rejected
 // too, unless external mTLS carries the node-agent connection without an SVID.
 func (*Client) ValidateNodeAgentProfile(profile db.Node, nodePool db.NodePool) error {
-	if !profile.SpiffeEnabled {
+	if !profile.NeedsSpireAgent() {
 		return nil
 	}
 	if profile.SpireAttestationMethod != db.SpireAttestationMethodDSXIMDS {
@@ -42,7 +42,7 @@ func (*Client) ValidateNodeAgentProfile(profile db.Node, nodePool db.NodePool) e
 // attests with dsxImds. A node without SPIFFE, or attesting any other way, has
 // no path from here.
 func (*Client) SpireAgentPath(ctx context.Context, k8sClient client.Client, node db.Node, machine *clusterv1.Machine) (string, error) {
-	if !node.SpiffeEnabled || node.SpireAttestationMethod != db.SpireAttestationMethodDSXIMDS {
+	if !node.NeedsSpireAgent() || node.SpireAttestationMethod != db.SpireAttestationMethodDSXIMDS {
 		return "", nil
 	}
 	return DSXImdsAgentPath(ctx, k8sClient, machine)

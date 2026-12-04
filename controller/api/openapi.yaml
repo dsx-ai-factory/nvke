@@ -1328,6 +1328,11 @@ components:
         version:
           type: string
           description: Exact agent release version. An empty value disables agent convergence.
+        authentication:
+          x-fern-ignore: true
+          allOf:
+            - $ref: "#/components/schemas/NodeAgentAuthentication"
+          description: How new control-plane nodes' agents authenticate to the controller.
     ControlPlaneComponentConfig:
       description: Arguments for one control-plane component.
       type: object
@@ -1970,6 +1975,66 @@ components:
     #--------------------------------
     # Node Pool
     #--------------------------------
+    NodeAgentTokenExchangeAuth:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: |
+        The node runs a SPIRE agent, and its node agent exchanges the agent's JWT-SVID
+        for a DSX token. This is the default. It carries no settings of its own: the
+        exchange and the rest of the agent's configuration come from the controller's.
+      properties: {}
+      x-go-type: "struct{}"
+    NodeAgentMetadataServiceAuth:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: |
+        The node runs no SPIRE agent: its node agent reads an already-exchanged token
+        from the DSX metadata service, which the node's infrastructure must provide.
+        Requires TLS/JWT with external mTLS, because without a SPIRE agent there is no
+        SPIFFE mTLS to authenticate the node with.
+      properties:
+        baseURL:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: |
+            Address the node's agent reads its token from. Defaults to
+            http://169.254.169.254, which is where DSX serves it inside a VM.
+    NodeAgentTLSJWTAuth:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: |
+        Where a node's agent gets the TLS/JWT token it authenticates to the controller
+        with. Exactly one source may be set.
+      properties:
+        tokenExchange:
+          $ref: "#/components/schemas/NodeAgentTokenExchangeAuth"
+        metadataService:
+          $ref: "#/components/schemas/NodeAgentMetadataServiceAuth"
+    NodeAgentAuthentication:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: |
+        How a node's agent authenticates to the controller. When omitted, the
+        deployment's configured method is resolved at creation and pinned to the node.
+        Set at creation and cannot be changed.
+      properties:
+        tlsJWT:
+          $ref: "#/components/schemas/NodeAgentTLSJWTAuth"
+    NodeAgentSettings:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: |
+        Node-agent settings for a node pool's nodes, independent of the infrastructure
+        provider that creates them. Set at creation and cannot be changed.
+      properties:
+        authentication:
+          $ref: "#/components/schemas/NodeAgentAuthentication"
     CloudInitFile:
       x-fern-ignore: true
       description: A file written by cloud-init on CAPI-backed nodes.
@@ -2181,6 +2246,12 @@ components:
           type: boolean
           description: Whether Teleport SSH enrollment is enabled for nodes in this pool. When omitted, the server-side default for the site is applied based on pool role.
           x-order: 21
+        nodeAgentConfig:
+          x-fern-ignore: true
+          allOf:
+            - $ref: "#/components/schemas/NodeAgentSettings"
+          description: Node-agent settings for the pool's nodes.
+          x-order: 22
         nico:
           $ref: "#/components/schemas/NicoNodePoolProvider"
         launchLayer:
@@ -2419,6 +2490,12 @@ components:
           default: false
           description: Whether Teleport SSH enrollment is enabled for nodes in this pool.
           x-order: 27
+        nodeAgentConfig:
+          x-fern-ignore: true
+          allOf:
+            - $ref: "#/components/schemas/NodeAgentSettings"
+          description: Node-agent settings for the pool's nodes.
+          x-order: 28
         nico:
           allOf:
             - $ref: "#/components/schemas/NicoNodePoolProvider"
@@ -2570,6 +2647,12 @@ components:
           type: boolean
           default: false
           description: Whether Teleport SSH enrollment is enabled for nodes in this node set.
+          readOnly: true
+        nodeAgentConfig:
+          x-fern-ignore: true
+          allOf:
+            - $ref: "#/components/schemas/NodeAgentSettings"
+          description: Node-agent settings in the snapshot.
           readOnly: true
         nico:
           allOf:

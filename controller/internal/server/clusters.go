@@ -381,6 +381,12 @@ func (s *clusterService) preflightCheckCreateClusterRequest(
 // validateNodeAgentProfile rejects new nodes of nodePool that could never
 // join under this deployment's node-agent settings, profile.
 func validateNodeAgentProfile(profile db.Node, cluster db.Cluster, nodePool db.NodePool) error {
+	// The pool's token source is provider-independent, so it is checked here
+	// rather than by each provider's validator.
+	profile.NodeAgent = db.CloneNodeAgentSettings(nodePool.NodeAgent)
+	if err := profile.ValidateNodeAgentTokenSource(); err != nil {
+		return fmt.Errorf("this deployment's node-agent settings do not support the pool's token source: %w", err)
+	}
 	validator, err := clients.GetNodeAgentProfileValidator(cluster)
 	if err != nil {
 		return err
@@ -402,6 +408,7 @@ func validateControlPlaneNodeAgentProfile(profile db.Node, cluster db.Cluster, s
 	var nodeSet db.NodeSet
 	var nodePool db.NodePool
 	nodeProvider.ApplyControlPlaneConfigPayloads(db.Node{}, spec, &nodeSet, &nodePool)
+	nodePool.NodeAgent = spec.NodeAgentConfig.NodeAgentSettings()
 	return validateNodeAgentProfile(profile, cluster, nodePool)
 }
 
@@ -630,6 +637,7 @@ func (s *clusterService) createInitialNodePools(ctx context.Context, tx db.Tx, c
 			ProvisioningMonitorDisabled: nodePoolConfig.ProvisioningMonitorDisabled,
 			RecycleBudget:               nodePoolConfig.RecycleBudget,
 			TeleportEnabled:             nodePoolConfig.TeleportEnabled,
+			NodeAgentConfig:             nodePoolConfig.NodeAgentConfig,
 			Nico:                        nodePoolConfig.Nico,
 			Infra:                       nodePoolConfig.Infra,
 			MachineAnnotations:          nodePoolConfig.MachineAnnotations,
@@ -1210,6 +1218,15 @@ func (s *clusterService) applyClusterLevelControlPlaneSpecUpdate(
 		cluster.ControlPlaneConfig.DesiredCount = *req.DesiredCount
 	}
 
+	if req.NodeAgentConfig != nil && req.NodeAgentConfig.Authentication != nil {
+		if err := validateNodeAgentAuthentication(req.NodeAgentConfig.Authentication); err != nil {
+			return newBadRequestErrorf("%s", err)
+		}
+		requested := dbNodeAgentAuthenticationFromAPI(req.NodeAgentConfig.Authentication)
+		if !nodeAgentAuthenticationEquivalent(requested, spec.NodeAgentConfig.Authentication) {
+			return newBadRequestErrorf("nodeAgentConfig.authentication is set at creation and cannot be changed")
+		}
+	}
 	if req.NodeAgentConfig != nil && req.NodeAgentConfig.Version != nil {
 		version, err := canonicalNodeAgentVersion(*req.NodeAgentConfig.Version)
 		if err != nil {
@@ -1878,10 +1895,15 @@ func apiNodeAgentUpgradeFromDB(upgrade *db.NodeAgentUpgrade) *api.NodeAgentUpgra
 }
 
 func apiNodeAgentConfigFromDB(config db.NodeAgentConfig) *api.NodeAgentConfig {
-	if config.Version == "" {
+	authentication := apiNodeAgentAuthenticationFromDB(config.Authentication)
+	if config.Version == "" && authentication == nil {
 		return nil
 	}
-	return &api.NodeAgentConfig{Version: &config.Version}
+	out := &api.NodeAgentConfig{Authentication: authentication}
+	if config.Version != "" {
+		out.Version = &config.Version
+	}
+	return out
 }
 
 func agentUpgradeBlocksMaintenance(cluster db.Cluster, request *api.UpdateClusterJSONRequestBody) bool {
