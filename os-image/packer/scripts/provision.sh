@@ -20,6 +20,8 @@ if [[ "${installed_series}" != "${UBUNTU_SERIES}" ]]; then
 fi
 
 sudo install -d -m 0755 /usr/lib/nvke /etc/nke /var/lib/nke /usr/local/bin
+sudo install -d -m 0755 /usr/lib/sysctl.d
+sudo install -m 0644 "${SRC}/90-nvke-inotify.conf" /usr/lib/sysctl.d/90-nvke-inotify.conf
 sudo install -m 0755 "${SRC}/wait-spiffe-socket.sh" /usr/lib/nvke/wait-spiffe-socket.sh
 # Conntrack limits. conntrack-tune.service generates its sysctl.d file at
 # every boot from that node's RAM; nothing here computes it, so the build VM's

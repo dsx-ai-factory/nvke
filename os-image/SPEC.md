@@ -94,6 +94,24 @@ change, sets `nf_conntrack_max` back to the image's value until kube-proxy
 next restarts. On Calico nodes with 18 or fewer CPUs that is a raise; on
 nodes with 19 or more it is a reduction.
 
+## Inotify Limits
+
+The image installs `/usr/lib/sysctl.d/90-nvke-inotify.conf` with
+`fs.inotify.max_user_instances = 8192`, `fs.inotify.max_user_watches = 1048576`,
+and `fs.inotify.max_queued_events = 65536`. The normal `systemd-sysctl` boot
+pass applies these values before services start. Both image variants use the
+same defaults.
+
+A same-named file under `/etc/sysctl.d` replaces the vendor file. A
+later-sorting file can override individual keys. The boot checks verify that
+the effective values meet the image defaults and accept higher site limits.
+These files reach nodes through a rebuilt image. Existing nodes require
+configuration convergence or reimaging.
+
+Pod capacity remains part of cluster bootstrap. Size kubelet `maxPods` for
+the CNI address capacity and workload demand, including maintenance headroom.
+The image does not set a pod ceiling that kubeadm can replace.
+
 ## Must not bake (instance identity)
 
 These are **site- or node-specific**. They arrive via cloud-init (or equivalent
