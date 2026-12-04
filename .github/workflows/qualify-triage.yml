@@ -16,14 +16,23 @@ name: Qualify triage
 # with no side effect.
 #
 # ONE RE-RUN. When every failed job of a tag run's first attempt is a failure
-# whose rule says rerun-failed, this starts the run's failed jobs again, once,
-# and says so in the thread. Anything a person should read keeps the whole run
-# from being re-run, and so does a second failure. It acts only if the variable
-# QUALIFY_TRIAGE_RERUN of this environment is "true", which is a different
-# switch from the one for posting, or a dispatch sets `rerun`, and posting is on
-# too, and the run's saved thread can be restored: a re-run is never started
-# without a thread to tell. Without them it prints what it would do. A re-run started with this workflow's token does not
-# start this workflow again, so a second failure is not triaged on its own.
+# whose rule says rerun-failed or rerun-image-build, this starts the run's failed
+# jobs again, once, and says so in the thread. Anything a person should read
+# keeps the whole run from being re-run, and so does a second failure. It acts
+# only if the variable QUALIFY_TRIAGE_RERUN of this environment is "true", which
+# is a different switch from the one for posting, or a dispatch sets `rerun`,
+# and posting is on too, and the run's saved thread can be restored: a re-run is
+# never started without a thread to tell. Without them it prints what it would
+# do. A re-run started with this workflow's token does not start this workflow
+# again, so a second failure is not triaged on its own.
+#
+# THE OS IMAGE. A rerun-image-build failure is the OS image for the tag not
+# being published. This finds the OS Image Artifact run of the same tag and
+# commit: one still running is waited for, one that failed is re-run once and
+# waited for, and one that failed after a re-run is left to a person. The wait is
+# this job's, up to 75 minutes, and the thread is told when it begins and, if it
+# ends without a re-run, why. The run is re-run only after the OS image run
+# passed and published.
 #
 # THE THREAD. The qualification saves its Slack thread as the run artifact
 # notify-state-<run id>. This downloads it and only ever replies: a run with no
@@ -90,7 +99,9 @@ jobs:
     # qualification's own plan job, which uses it unattended.
     environment: ci-shared
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The re-run step may wait for an OS image build (about 35 to 60 minutes):
+    # its own limit is shorter than this one.
+    timeout-minutes: 100
     # Starting the failed jobs again writes to Actions. Nothing else here does.
     permissions:
       contents: read
@@ -249,7 +260,7 @@ jobs:
       - name: Re-run the failed jobs once
         if: steps.run.outputs.tag != ''
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 90
         env:
           RUN_ID: ${{ steps.run.outputs.run-id }}
           ATTEMPT: ${{ steps.run.outputs.post-attempt }}
