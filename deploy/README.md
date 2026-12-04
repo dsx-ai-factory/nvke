@@ -2,7 +2,7 @@
 
 Installs the NVKE management plane onto a site cluster that `nvkectl bootstrap site` left behind: Postgres, Temporal, SPIRE, the infrastructure provider, NKTP and the NVKE controller. Two scenarios, one deploy path each: NVKE with CAPNICo on a NICo site ([`nico/`](nico/)), and NVKE with CAPLL on LaunchLayer ([`launchlayer/`](launchlayer/), whose README covers what differs).
 
-Two scripts: `check-site.sh` reports what the site still needs, `nvke-deploy.sh` installs the deploy path. `nvke-deploy-local.sh` wraps the second for the local site of [Run NVKE end to end on one machine](../docs/get-started/local-site.md): the lab StorageClass before, the inputs from the environment, the SPIRE exec-auth patch after. Read them before you run them.
+Three scripts: `check-site.sh` reports what the site still needs, `nvke-deploy.sh` installs the deploy path, and `setup-vault-pki.sh` prepares a Vault or OpenBao namespace for external PKI ([setup-vault-pki.sh](#setup-vault-pkish)). `nvke-deploy-local.sh` wraps `nvke-deploy.sh` for the local site of [Run NVKE end to end on one machine](../docs/get-started/local-site.md): the lab StorageClass before, the inputs from the environment, the SPIRE exec-auth patch after. Read them before you run them.
 
 ## Inputs
 
@@ -93,8 +93,33 @@ A chart comes from `chart.path` (a checkout directory, `helm dependency build` f
 | `CAPI_VERSION` | `make/tool-versions.mk` | The Cluster API version `check-site.sh` expects and prints the `clusterctl init` for |
 | `CONTROLLER_NAMESPACE` | `nvke-controller` | Where `check-site.sh --diagnostics` reads the controller logs |
 
+## setup-vault-pki.sh
+
+```bash
+read -rs VAULT_TOKEN && export VAULT_TOKEN   # typed without echo, kept out of shell history
+export VAULT_ADDR=https://vault.example.test:8200
+vault namespace create nvke                  # once; the namespace NVKE gets to itself
+VAULT_NAMESPACE=nvke \
+  deploy/setup-vault-pki.sh --jwks-url URL --jwt-bound-issuer ISSUER --jwt-subject-for-nvke-controller ID [--jwks-ca-file FILE]
+unset VAULT_TOKEN
+```
+
+Run once by an operator with an admin token. It prepares a Vault or OpenBao namespace so the controller can give each cluster's control-plane node agents their own login role and policy there. Nothing uses it yet; the controller settings land in a later change of [#2566](https://github.com/dsx-ai-factory/nvke/issues/2566).
+
+Requirements:
+
+- The `vault` CLI, which reads `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_CACERT` and `VAULT_NAMESPACE` as usual (OpenBao's `bao` works, linked as `vault`).
+- A server with namespaces: Vault Enterprise, HCP Vault, or OpenBao (the tests pin 2.7.2).
+- A namespace dedicated to NVKE, created beforehand and named by `VAULT_NAMESPACE`, which the script requires. Vault cannot constrain the policies the controller writes, so a compromised controller can act anywhere in that namespace and its child namespaces.
+
+In that namespace it creates the PKI mount `nvke-pki` with the root issuer `nvke-root` (EC P-384, 10 years, `max_path_length` 1), the JWT auth mount `nvke-jwt`, the controller's login role `nvke-controller` and its policy `nvke-controller-manage`. That policy names only the per-cluster `nvke-cluster-*` agent roles and policies. `--jwks-ca-file` is the CA for fetching the JWKS. Never add the root to a trust store.
+
+Running it again creates whatever is missing, sets the PKI mount's `max_lease_ttl` to 10 years, and rewrites the JWT config, the policy and the role.
+
+The test suite runs against OpenBao 2.7.2, pinned in `make/tool-versions.mk`. [`make -C deploy test`](#test) runs it through `make -C controller test-vault-pki`.
+
 ## Test
 
 ```bash
-make -C deploy test   # builds nvkectl, renders deploy/nico for a site and against a fake Run, runs check-site.sh against stub tools and the executor in --dry-run
+make -C deploy test   # builds nvkectl, renders deploy/nico for a site and against a fake Run, runs check-site.sh against stub tools and the executor in --dry-run, and the Vault PKI suite against a pinned OpenBao dev server (make -C controller test-vault-pki downloads and verifies the binary on first use)
 ```

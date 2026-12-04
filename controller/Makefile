@@ -277,6 +277,15 @@ test-e2e-capd: ## Run CAPD happy-path e2e tests
 test-e2e-capd-local: ## Run all CAPD e2e tests with local controller and agent source. macOS bootstraps Colima; Linux uses the host Docker daemon.
 	./hack/local-backend-e2e.sh
 
+.PHONY: openbao-assets test-vault-pki
+openbao-assets: ## Download and verify the pinned OpenBao binary; prints its path.
+	../hack/install-openbao.sh
+
+# The path is captured in its own statement so a failed install stops the recipe
+# instead of handing the tests an empty NVKE_TEST_OPENBAO_BIN.
+test-vault-pki: ## Run the OpenBao-backed Vault PKI tests against a pinned dev server.
+	bin="$$(../hack/install-openbao.sh)" && NVKE_TEST_OPENBAO_BIN="$$bin" go test -tags=openbao_integration -count=1 ./test/openbao/...
+
 .PHONY: oidc-envtest-assets test-oidc-reference test-oidc-acceptance-live
 oidc-envtest-assets: ## Install the pinned setup-envtest and resolve the pinned Kubernetes assets.
 	@mkdir -p "$(dir $(SETUP_ENVTEST))" "$(ENVTEST_BIN_DIR)"
