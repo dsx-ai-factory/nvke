@@ -121,7 +121,7 @@ func NewTransport(
 // Dial opens a connection to the node's agent and returns it with the cleanup
 // the caller must invoke.
 func (t *Transport) Dial(ctx context.Context, node db.Node) (*grpc.ClientConn, func(), error) {
-	host := node.AgentDialHost()
+	host := node.IP
 	if host == "" {
 		return nil, nil, ErrNoAddress
 	}

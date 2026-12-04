@@ -384,7 +384,7 @@ func (s *clusterService) preflightCheckCreateClusterRequest(
 func validateNodeAgentProfile(profile db.Node, cluster db.Cluster, nodePool db.NodePool) error {
 	// The pool's token source is provider-independent, so it is checked here
 	// rather than by each provider's validator.
-	profile.NodeAgentTokenSource = nodePool.NodeAgentTokenSource()
+	profile.NodeAgent = db.CloneNodeAgentSettings(nodePool.NodeAgent)
 	if err := profile.ValidateNodeAgentTokenSource(); err != nil {
 		return fmt.Errorf("this deployment's node-agent settings do not support the pool's token source: %w", err)
 	}
@@ -1215,9 +1215,14 @@ func (s *clusterService) applyClusterLevelControlPlaneSpecUpdate(
 		cluster.ControlPlaneConfig.DesiredCount = *req.DesiredCount
 	}
 
-	if req.NodeAgentConfig != nil && req.NodeAgentConfig.TokenFrom != nil &&
-		db.NodeAgentTokenSource(*req.NodeAgentConfig.TokenFrom).Effective() != spec.NodeAgentTokenSource().Effective() {
-		return newBadRequestErrorf("nodeAgentConfig.tokenFrom is set at creation and cannot be changed")
+	if req.NodeAgentConfig != nil && req.NodeAgentConfig.Authentication != nil {
+		if err := validateNodeAgentAuthentication(req.NodeAgentConfig.Authentication); err != nil {
+			return newBadRequestErrorf("%s", err)
+		}
+		requested := dbNodeAgentAuthenticationFromAPI(req.NodeAgentConfig.Authentication)
+		if !nodeAgentAuthenticationEquivalent(requested, spec.NodeAgentConfig.Authentication) {
+			return newBadRequestErrorf("nodeAgentConfig.authentication is set at creation and cannot be changed")
+		}
 	}
 	if req.NodeAgentConfig != nil && req.NodeAgentConfig.Version != nil {
 		version, err := canonicalNodeAgentVersion(*req.NodeAgentConfig.Version)
@@ -1887,10 +1892,11 @@ func apiNodeAgentUpgradeFromDB(upgrade *db.NodeAgentUpgrade) *api.NodeAgentUpgra
 }
 
 func apiNodeAgentConfigFromDB(config db.NodeAgentConfig) *api.NodeAgentConfig {
-	if config.Version == "" && config.TokenSource == "" {
+	authentication := apiNodeAgentAuthenticationFromDB(config.Authentication)
+	if config.Version == "" && authentication == nil {
 		return nil
 	}
-	out := &api.NodeAgentConfig{TokenFrom: apiNodeAgentTokenSourceFromDB(config.TokenSource)}
+	out := &api.NodeAgentConfig{Authentication: authentication}
 	if config.Version != "" {
 		out.Version = &config.Version
 	}

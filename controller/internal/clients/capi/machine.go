@@ -75,12 +75,9 @@ func (c *Client) CreateMachine(ctx context.Context, deps shared.MachineCreateDep
 		return fmt.Errorf("failed to apply infra machine %s: %w", infraMachine.GetName(), err)
 	}
 
-	var spireJoinToken, spireAgentAlternateIDPath string
-	if !node.UsesMetadataServiceToken() {
-		spireJoinToken, spireAgentAlternateIDPath, err = deps.CreateSpireJoinToken(ctx, node)
-		if err != nil {
-			return err
-		}
+	spireJoinToken, spireAgentAlternateIDPath, err := deps.CreateSpireJoinToken(ctx, node)
+	if err != nil {
+		return err
 	}
 
 	userData, err := c.renderBootstrapUserData(ctx, deps, node, nodeSet, spireJoinToken)

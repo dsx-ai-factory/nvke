@@ -340,7 +340,9 @@ func TestUnit_RenderCAPIBootstrapUserData(t *testing.T) {
 				node = *params.node
 			}
 			if params.metadataService {
-				node.NodeAgentTokenSource = db.NodeAgentTokenSourceMetadataService
+				node.NodeAgent = db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "")
+				// As PinAgentProfile pins it: no SPIRE agent, no method.
+				node.SpireAttestationMethod = ""
 			}
 
 			userData, err := (&Client{}).renderBootstrapUserData(

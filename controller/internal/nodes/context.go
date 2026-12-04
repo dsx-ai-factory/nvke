@@ -98,8 +98,5 @@ func ControlPlaneConfigNodeContext(cluster db.Cluster, node db.Node, snapshotCfg
 // settings onto the synthetic set and pool. They are provider-independent, so
 // they are copied here rather than by each provider's payload builder.
 func controlPlaneNodeAgentSettings(snapshotCfg db.ControlPlaneConfigSpec) *db.NodeAgentSettings {
-	if snapshotCfg.NodeAgentConfig.TokenSource == "" {
-		return nil
-	}
-	return &db.NodeAgentSettings{TokenSource: snapshotCfg.NodeAgentConfig.TokenSource}
+	return snapshotCfg.NodeAgentConfig.NodeAgentSettings()
 }

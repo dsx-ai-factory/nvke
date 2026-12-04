@@ -362,7 +362,7 @@ func controlPlaneConfigSpecFromCreateAPI(
 		if c.NodeAgentConfig.Version != nil {
 			spec.NodeAgentConfig.Version = *c.NodeAgentConfig.Version
 		}
-		spec.NodeAgentConfig.TokenSource = dbNodeAgentTokenSourceFromAPI(c.NodeAgentConfig.TokenFrom)
+		spec.NodeAgentConfig.Authentication = dbNodeAgentAuthenticationFromAPI(c.NodeAgentConfig.Authentication)
 	}
 	switch providerType {
 	case db.ProviderTypeNico:
