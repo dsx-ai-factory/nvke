@@ -241,7 +241,7 @@ func TestDbNodePoolFromAPI_EveryNestedCapiFieldReachesTheStoredPool(t *testing.T
 	assert.Empty(t, pool.Capi.SpireAttestationMethod)
 	assert.Equal(t, []string{"echo hi"}, pool.Capi.PreKubeadmCommands)
 	assert.Equal(t, []db.CloudInitFile{{Path: "/tmp/a", Content: "x"}}, pool.Capi.BootstrapFiles)
-	assert.Equal(t, db.NodeAgentTokenSourceMetadataService, pool.NodeAgentTokenSource())
+	assert.Equal(t, db.NodeAgentTokenSourceMetadataService, pool.NodeAgent.TokenSource())
 
 	got := apiNodePoolFromDB(&pool, db.NodePoolCounts{})
 	require.NotNil(t, got.Infra)

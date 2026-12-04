@@ -123,11 +123,6 @@ func (c ControlPlaneConfigSpec) CAPIProvider() (CAPIControlPlaneProvider, error)
 	return *cloneCAPIControlPlaneProvider(c.Capi), nil
 }
 
-// NodeAgentTokenSource returns where new control-plane nodes' agents get their token.
-func (c ControlPlaneConfigSpec) NodeAgentTokenSource() NodeAgentTokenSource {
-	return c.NodeAgentConfig.NodeAgentSettings().TokenSource()
-}
-
 func (c ControlPlaneConfigSpec) LaunchLayerProvider() (LaunchLayerControlPlaneProvider, error) {
 	if c.LaunchLayer == nil {
 		return LaunchLayerControlPlaneProvider{}, fmt.Errorf("%w: control plane config launch_layer", ErrMissingProviderPayload)

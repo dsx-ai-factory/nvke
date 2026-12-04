@@ -30,7 +30,6 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/kubeadmconfig"
 	"github.com/dsx-ai-factory/nvke/controller/internal/naming"
-	"github.com/dsx-ai-factory/nvke/controller/internal/nodes"
 	"github.com/dsx-ai-factory/nvke/controller/internal/otelx"
 )
 
@@ -405,10 +404,14 @@ func validateNodeAgentProfile(profile db.Node, cluster db.Cluster, nodePool db.N
 // control plane, whose nodes belong to the node pool the provider builds from
 // spec.
 func validateControlPlaneNodeAgentProfile(profile db.Node, cluster db.Cluster, spec db.ControlPlaneConfigSpec) error {
-	_, nodePool, err := nodes.ControlPlaneConfigNodeContext(cluster, db.Node{}, spec)
+	nodeProvider, err := clients.GetControlPlaneConfigNodeProvider(cluster)
 	if err != nil {
 		return err
 	}
+	var nodeSet db.NodeSet
+	var nodePool db.NodePool
+	nodeProvider.ApplyControlPlaneConfigPayloads(db.Node{}, spec, &nodeSet, &nodePool)
+	nodePool.NodeAgent = spec.NodeAgentConfig.NodeAgentSettings()
 	return validateNodeAgentProfile(profile, cluster, nodePool)
 }
 

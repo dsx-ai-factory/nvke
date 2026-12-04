@@ -15,7 +15,6 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/agent"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
-	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/credentialaudit"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/metrics"
@@ -83,11 +82,7 @@ func (a *Activities) nodeAgentBootstrapFiles(node db.Node) ([]db.CloudInitFile, 
 	if node.NodeAgentTLSJWTEnabled {
 		args = append(args, "--grpc-auth-mode=tls-jwt")
 		if node.UsesMetadataServiceToken() {
-			metadataURL := node.NodeAgentMetadataServiceBaseURL()
-			if metadataURL == "" {
-				metadataURL = constants.DSXMetadataServiceURL
-			}
-			args = append(args, "--dsx-identity-metadata-url="+metadataURL)
+			args = append(args, "--dsx-identity-metadata-url="+node.NodeAgentMetadataServiceBaseURL())
 		} else {
 			args = append(args, "--dsx-identity-exchange-url="+a.cfg.NodeAgent.TLSJWT.DSXIdentityExchangeURL)
 		}

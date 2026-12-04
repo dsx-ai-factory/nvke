@@ -98,14 +98,14 @@ func TestNodeAgentTokenSourceCannotBeChangedByAnUpdate(t *testing.T) {
 		Authentication: nodeAgentMetadataServiceAPI(ptr.To(constants.DSXMetadataServiceURL)),
 	}}
 	require.NoError(t, service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, req, &spec))
-	require.Equal(t, db.NodeAgentTokenSourceMetadataService, spec.NodeAgentTokenSource())
+	require.Equal(t, db.NodeAgentTokenSourceMetadataService, spec.NodeAgentConfig.NodeAgentSettings().TokenSource())
 
 	req = &api.UpdateClusterControlPlaneConfig{NodeAgentConfig: &api.NodeAgentConfig{
 		Authentication: nodeAgentTokenExchangeAPI(),
 	}}
 	err := service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, req, &spec)
 	require.ErrorContains(t, err, "set at creation and cannot be changed")
-	require.Equal(t, db.NodeAgentTokenSourceMetadataService, spec.NodeAgentTokenSource())
+	require.Equal(t, db.NodeAgentTokenSourceMetadataService, spec.NodeAgentConfig.NodeAgentSettings().TokenSource())
 
 	// The address is pinned too, so repointing the agent is just as much a
 	// change as swapping the source.
