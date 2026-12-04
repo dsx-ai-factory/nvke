@@ -153,7 +153,7 @@ spec:
     - name: dsx-l40s-amd64-ubuntu-24.04-kube-1.36
       capabilities: {provider: dsx, gpu: l40s, arch: amd64, ubuntu: "24.04", kube: "1.36"}
 
-    # The vr200 DSX stream, arm64 because that is what the hardware is.
+    # The vr DSX stream, arm64 because that is what the hardware is.
     #
     # 26.04 where the stream above is 24.04, so the two DSX streams differ in
     # series as well as arch. The image is there: os-image-artifact builds and
