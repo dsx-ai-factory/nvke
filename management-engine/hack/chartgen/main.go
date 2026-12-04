@@ -251,7 +251,7 @@ func customizeValues(path string) error {
 // filterManagerArgs leaves connection and election settings to named chart inputs.
 func filterManagerArgs(args []string) ([]string, error) {
 	return filterNamedArgs(args, "kubeconfig", "context", "leader-election-namespace",
-		"nvke-controller-endpoint", "nvke-controller-token-file", "infra-template-configmap")
+		"nvke-controller-endpoint", "nvke-controller-token-file", "infra-template-configmap", "infra-template-namespace")
 }
 
 func filterNamedArgs(args []string, owned ...string) ([]string, error) {

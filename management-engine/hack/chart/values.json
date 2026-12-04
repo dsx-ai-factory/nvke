@@ -8,7 +8,7 @@
     "rbac": {
       "metricsAuth": false,
       "subjects": [],
-      "tenantAPIBindings": [],
+      "tenantAPISubjects": [],
       "operatorAPISubjects": []
     },
     "configMaps": []
@@ -26,6 +26,7 @@
       }
     },
     "infrastructureTemplateConfigMap": "",
+    "infrastructureTemplateNamespace": "",
     "nvkeController": {
       "endpoint": "",
       "tokenSecret": {

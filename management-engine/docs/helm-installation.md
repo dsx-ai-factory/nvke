@@ -32,13 +32,9 @@ helm template cluster-service chart --namespace cluster-service-system -f config
 
 The sample delivers a development infrastructure template ConfigMap through
 `state.configMaps`, a list of objects with `name`, `namespace` and `data`.
-Create the tenant namespace (`tenant-a` in the sample) before installation, and
-replace the contents with the templates for your provider.
-Go template expressions inside those strings remain literal for the manager to
-interpret. `manager.infrastructureTemplateConfigMap` names that ConfigMap. The manager
-looks up that name in each NVKECluster's tenant namespace. Supply one entry per
-tenant namespace, reusing the same ConfigMap name; when reusing state, publish
-those ConfigMaps on the datastore cluster before creating tenant clusters.
+Replace the contents with your provider's templates, preserving literal Go
+template expressions.
+By default, a co-located installation reads the shared ConfigMap named by `manager.infrastructureTemplateConfigMap` from the controller's namespace; publish it before creating clusters.
 
 Set `manager.image.repository` and `manager.image.tag` to a published image,
 or use a digest reference as the repository. Set `manager.nvkeController.endpoint`
@@ -58,17 +54,19 @@ Merge the working template example with site settings:
 helm template cluster-service chart --namespace cluster-service-system -f config/samples/runtime-values.yaml -f config/samples/dsx-values.yaml > dsx.yaml
 ```
 
-Replace the example registry, image tag, endpoint and tenant namespace with
-reviewed site inputs. The manager needs network access to the datastore's
+Replace the example registry, image tag, endpoint, template namespace and tenant
+namespace with reviewed site inputs. The manager needs network access to the datastore's
 Kubernetes API and the configured NVKE controller endpoint. Scrapers need access
 to the optional metrics Service. Tenant API integration responsibilities are
 summarized below. The chart owns backend, kubeconfig and election namespace
 arguments. `manager.args` supplies additional options such as `--namespace`;
-if used, that namespace must match the tenant ConfigMaps and requests.
+if used, that namespace limits tenant requests, independently of the shared
+template namespace.
 
 Use Helm's `--create-namespace` during installation, or arrange namespace creation
 through the installer; `helm template` sets namespace references but creates
-nothing. Tenant namespaces and any explicitly separate state namespace must exist.
+nothing. Tenant namespaces, the shared template namespace and any explicitly
+separate state namespace must exist.
 The examples demonstrate rendering; live reconciliation is validated separately.
 
 ## Tenant and operator APIs
@@ -79,7 +77,8 @@ Render all components from one values file:
 helm template cluster-service chart --namespace cluster-service-system -f config/samples/all-components-values.yaml
 ```
 
-Create `tenant-a` before installation. The sample includes the development
+Create `tenant-a` with both tenant labels described below before installation.
+The sample includes the development
 infrastructure templates from the manager example; replace those and all image
 inputs with compatible site artifacts. Both APIs are disabled by default, so
 existing manager/state values retain their behavior. To install only APIs, set
@@ -109,9 +108,10 @@ discovery, rather than proving every RBAC operation succeeds. Additional `args`
 cannot override namespace, listen address or datastore connection settings.
 
 With local state enabled, the chart automatically binds the tenant ServiceAccount
-to its namespace-scoped cluster permissions and read-only catalog role. It binds
-the separate operator ServiceAccount to the operator catalog role. Existing
-subjects in `state.rbac.tenantAPIBindings` and `operatorAPISubjects` are preserved.
+to cluster permissions across tenant namespaces and its read-only catalog role.
+It binds the separate operator ServiceAccount to the operator catalog role.
+Existing subjects in `state.rbac.tenantAPISubjects` and `operatorAPISubjects` are
+preserved.
 With `state.enabled=false`, configure those bindings in the state release instead.
 `state`-only installations can bind existing API identities without installing API
 workloads. Tenant and operator APIs must use distinct ServiceAccounts.
@@ -181,6 +181,53 @@ Other operators provide their own Gateway or proxy and the equivalent inputs.
 The current DSX values example configures the co-located manager/state deployment;
 the tenant entry point is delivered by the follow-up API exposure work.
 
+## Component permissions
+
+Each component uses its own identity for datastore access. Identities are shared
+across tenants; no per-tenant ServiceAccounts or dynamically created bindings
+are needed.
+
+| Component | Datastore permissions |
+| --- | --- |
+| Tenant API | Get/create Namespaces; create/get/list/patch/delete NVKEClusters across namespaces; retain the existing public catalog reads. No status or catalog writes, Secret access or RBAC changes. |
+| Operator API | Create/get/list/patch/delete the five cluster-scoped catalog kinds. No NVKECluster, Namespace or Secret access. |
+| Manager | Watch/read NVKEClusters and catalog kinds; patch cluster finalizers and update/patch status. Delete Namespaces for tenant cleanup. Get only the configured shared template ConfigMap; use Leases and Events in its election namespace. No catalog writes, other Namespace operations or Secret access. |
+
+Kubernetes RBAC grants component permissions; it does not isolate HTTP callers
+or enforce namespace labels. The chart packages four fail-closed admission policies
+from the [tenant namespace design](https://github.com/dsx-ai-factory/nvke/pull/2399):
+
+- The tenant API may create only `tenant-<tenant ID>` namespaces labeled
+  `nvke.nvidia.com/tenant: "true"` and `nvke.nvidia.com/tenant-id: <tenant ID>`.
+  Tenant IDs cannot be `default` or start with `kube-`, `nvke-` or `management-`.
+- Nobody may add, change or remove either tenant label after namespace creation.
+- NVKEClusters may be created or updated only in tenant-labeled namespaces.
+- The manager may delete only tenant-labeled namespaces. Other identities' deletes
+  are unaffected.
+
+The identity-specific policies use the same subjects as the component RBAC,
+including external Users, Groups and ServiceAccounts. Install state policies before
+runtime workloads; Argo CD applies policies at wave `-1` and RBAC at the default
+wave. Policy enforcement is asynchronous, so verify denied requests before
+admitting traffic. With `state.crds.install=false`, the existing state installer
+must supply these policies as well as the CRDs.
+
+API caller authorization ([CLI-169](https://linear.app/nvidia/issue/CLI-169)) and
+namespace lifecycle logic ([CLI-172](https://linear.app/nvidia/issue/CLI-172))
+remain separate work. Admission does not distinguish callers behind the shared
+API identity or check that a namespace is empty before the manager deletes it.
+
+For Kustomize, the policy identity lists in `config/admission/policies` target
+the shipped development and state identities; `config/dev` adjusts the manager
+identity to its local namespace. Patch `componentUsers` and `componentGroups`
+when binding different datastore identities or changing their names or namespaces.
+
+Set both labels when creating tenant namespaces. For existing development
+namespaces, set both labels before enabling immutability. Leave system and
+operator namespaces unlabeled. `state.rbac.tenantAPISubjects` lists each API
+service identity once; the chart rejects the old per-namespace
+`state.rbac.tenantAPIBindings` setting.
+
 ## Separate installations
 
 Render state on its destination cluster:
@@ -191,17 +238,22 @@ helm template cluster-service-state chart --namespace management-state-system -f
 
 The state sample installs all six CRDs for a fresh datastore.
 
+In split deployments, the template lives on the datastore cluster, independently
+of the controller's pod namespace. `manager.infrastructureTemplateNamespace`
+defaults to the datastore state namespace; override it only if the template lives
+elsewhere. Use the same template name and namespace in the state and runtime
+releases so the manager's lookup matches its scoped permissions.
+
 Set `state.rbac.subjects` to the manager's actual identity. Local identities
 use a ServiceAccount name and namespace. An authenticated external SPIFFE
 identity can use a Kubernetes `User` subject, according to the datastore's
 authentication mapping. A SPIFFE URI in a binding does not itself establish trust.
 Bindings grant the generated manager permissions and namespace-scoped leader
-election permissions. `state.rbac.tenantAPIBindings` accepts a namespace and
-subjects per tenant; `state.rbac.operatorAPISubjects` binds existing operator API
-identities. These bindings reuse the canonical API roles; enabled local API
-workloads add their own subjects. With APIs disabled, empty lists grant no API
-permissions. Use one tenant
-binding entry per namespace and list all its identities together.
+election permissions. `state.rbac.tenantAPISubjects` and
+`state.rbac.operatorAPISubjects` bind the existing API identities to their
+cluster-wide roles. These bindings reuse the canonical API roles; enabled local
+API workloads add their own subjects. With APIs disabled, empty lists grant no
+API permissions.
 
 For a controller in the same cluster, disable state, set
 `manager.stateNamespace`, and bind its ServiceAccount in the state release.
@@ -225,8 +277,9 @@ the runtime and datastore clusters.
 `state.namespace` selects the namespace for state-side election permissions and
 defaults to the Helm release namespace. `manager.stateNamespace` selects the
 manager's election namespace, defaulting to `state.namespace` or the release
-namespace. They must agree in a combined installation. Tenant requests and
-templates remain in tenant namespaces; release catalog resources are cluster-scoped.
+namespace. They must agree in a combined installation. NVKECluster resources
+remain in tenant namespaces. Infrastructure templates use the configured shared
+namespace; release catalog resources are cluster-scoped.
 Any overridden namespace must exist. Rendering validates references and namespace
 agreement; external objects and caller permissions require installation checks.
 

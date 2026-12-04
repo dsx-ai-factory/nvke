@@ -434,21 +434,11 @@ func TestChartValidation(t *testing.T) {
               "namespace": "runtime"
             }
           ]
-        },
-        {
-          "namespace": "tenant-a",
-          "subjects": [
-            {
-              "kind": "ServiceAccount",
-              "name": "second",
-              "namespace": "runtime"
-            }
-          ]
         }
       ]
     }
   }
-}`, "one state.rbac.tenantAPIBindings entry per namespace"},
+}`, "state.rbac.tenantAPIBindings is replaced"},
 		{`{"manager":{"nvkeController":{"endpoint":""}}}`, "manager.nvkeController.endpoint"},
 		{`{"manager":{"nvkeController":{"endpoint":"invalid"}}}`, "endpoint"},
 		{`{
@@ -492,26 +482,6 @@ func TestChartValidation(t *testing.T) {
     ]
   }
 }`, "manager.nvkeController"},
-		{`{
-  "controller": {
-    "enabled": false
-  },
-  "state": {
-    "rbac": {
-      "tenantAPIBindings": [
-        {
-          "subjects": [
-            {
-              "kind": "ServiceAccount",
-              "name": "api",
-              "namespace": "runtime"
-            }
-          ]
-        }
-      ]
-    }
-  }
-}`, "namespace"},
 		{`{
   "manager": {
     "image": {
@@ -756,23 +726,18 @@ func TestChartAPIBindings(t *testing.T) {
   },
   "state": {
     "rbac": {
-      "tenantAPIBindings": [
-        {
-          "namespace": "tenant-a",
-          "subjects": [
-            {
-              "kind": "ServiceAccount",
-              "name": "tenant-api",
-              "namespace": "runtime"
-            }
-          ]
-        }
-      ],
       "operatorAPISubjects": [
         {
           "kind": "User",
           "apiGroup": "rbac.authorization.k8s.io",
           "name": "spiffe://example.org/operator-api"
+        }
+      ],
+      "tenantAPISubjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "tenant-api",
+          "namespace": "runtime"
         }
       ]
     }
@@ -790,18 +755,19 @@ func TestChartAPIBindings(t *testing.T) {
 			continue
 		}
 		rules, _, _ := unstructured.NestedSlice(role.Object, "rules")
-		if len(rules) != 1 {
-			t.Fatalf("unexpected API rules: %v", rules)
+		if len(rules) == 0 {
+			t.Fatalf("missing API rules: %v", rules)
 		}
 		resources, _, _ := unstructured.NestedStringSlice(rules[0].(map[string]any), "resources")
 		if strings.HasSuffix(role.GetName(), "tenant-api") {
-			tenantRole = role.GetNamespace() == "tenant-a" && len(resources) == 1 && resources[0] == "nvkeclusters"
+			tenantRole = role.GetKind() == "ClusterRole" && role.GetNamespace() == "" &&
+				len(resources) == 1 && resources[0] == "nvkeclusters"
 		} else {
 			wantResources := "clusterreleases,machineimages,controlplaneclasses,clusterreleasechannels,nodeprofiles"
 			operatorRole = role.GetKind() == "ClusterRole" && strings.Join(resources, ",") == wantResources
 		}
 	}
-	if len(objectsOfKind(objects, "RoleBinding")) != 1 || len(objectsOfKind(objects, "ClusterRoleBinding")) != 2 {
+	if len(objectsOfKind(objects, "RoleBinding")) != 0 || len(objectsOfKind(objects, "ClusterRoleBinding")) != 3 {
 		t.Fatal("missing or excessive API bindings")
 	}
 	assertTenantCatalogPermissions(t, objects)
@@ -816,7 +782,7 @@ func TestChartAPIBindings(t *testing.T) {
 			subjects, _, _ := unstructured.NestedSlice(binding.Object, "subjects")
 			subject := subjects[0].(map[string]any)
 			if strings.HasSuffix(binding.GetName(), "tenant-api") {
-				if binding.GetNamespace() != "tenant-a" ||
+				if binding.GetNamespace() != "" ||
 					subject["kind"] != "ServiceAccount" || subject["namespace"] != "runtime" {
 					t.Fatalf("wrong tenant binding: %v", binding)
 				}
@@ -883,7 +849,7 @@ func TestChartExistingManagerIdentity(t *testing.T) {
 func TestChartOwnedFlags(t *testing.T) {
 	for _, name := range []string{
 		"leader-election-namespace", "nvke-controller-endpoint", "nvke-controller-token-file",
-		"infra-template-configmap", "kubeconfig", "context",
+		"infra-template-configmap", "infra-template-namespace", "kubeconfig", "context",
 	} {
 		for _, prefix := range []string{"-", "--"} {
 			t.Run(prefix+name, func(t *testing.T) {
@@ -1095,9 +1061,7 @@ func TestChartNumericNamespaces(t *testing.T) {
   "controller":{"enabled":false},
   "state":{"namespace":"123","rbac":{
     "subjects":[{"kind":"User","name":"manager","apiGroup":"rbac.authorization.k8s.io"}],
-    "tenantAPIBindings":[{"namespace":"456","subjects":[
-      {"kind":"User","name":"tenant-api","apiGroup":"rbac.authorization.k8s.io"}
-    ]}]
+    "tenantAPISubjects":[{"kind":"User","name":"tenant-api","apiGroup":"rbac.authorization.k8s.io"}]
   }}
 }`)
 	if err != nil {
@@ -1112,8 +1076,113 @@ func TestChartNumericNamespaces(t *testing.T) {
 			}
 			namespaces[namespace]++
 		}
-		if len(namespaces) != 2 || namespaces["123"] != 1 || namespaces["456"] != 1 {
+		if len(namespaces) != 1 || namespaces["123"] != 1 {
 			t.Fatalf("%s namespaces changed: %v", kind, namespaces)
 		}
+	}
+}
+
+func TestChartSharedInfrastructureTemplate(t *testing.T) {
+	for _, tc := range []struct {
+		name, values, namespace string
+		runtime, state          bool
+	}{
+		{"combined", `{
+  "manager": {
+    "infrastructureTemplateConfigMap": "infra"
+  }
+}`, "runtime", true, true},
+		{"operator namespace", `{
+  "manager": {
+    "infrastructureTemplateConfigMap": "infra",
+    "infrastructureTemplateNamespace": "operators"
+  }
+}`, "operators", true, true},
+		{"state only", `{
+  "controller": {
+    "enabled": false
+  },
+  "manager": {
+    "infrastructureTemplateConfigMap": "infra",
+    "infrastructureTemplateNamespace": "operators"
+  },
+  "state": {
+    "rbac": {
+      "subjects": [
+        {
+          "kind": "User",
+          "name": "remote-manager",
+          "apiGroup": "rbac.authorization.k8s.io"
+        }
+      ]
+    }
+  }
+}`, "operators", false, true},
+		{"remote", `{
+  "state": {
+    "enabled": false
+  },
+  "manager": {
+    "infrastructureTemplateConfigMap": "infra",
+    "stateNamespace": "datastore",
+    "stateAccess": {
+      "mode": "remote",
+      "kubeconfigSecret": {
+        "name": "client",
+        "key": "config"
+      }
+    }
+  }
+}`, "datastore", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			objects, output, err := renderChart(t, tc.values)
+			if err != nil {
+				t.Fatalf("render: %v\n%s", err, output)
+			}
+			if tc.runtime {
+				deployments := objectsOfKind(objects, "Deployment")
+				containers, _, _ := unstructured.NestedSlice(deployments[0].Object, "spec", "template", "spec", "containers")
+				args, _, _ := unstructured.NestedStringSlice(containers[0].(map[string]any), "args")
+				if !strings.Contains(strings.Join(args, " "), "--infra-template-namespace="+tc.namespace) {
+					t.Fatalf("wrong template namespace: %v", args)
+				}
+			}
+			found := false
+			for _, role := range objects {
+				if role.GetKind() != "Role" && role.GetKind() != "ClusterRole" {
+					continue
+				}
+				rules, _, _ := unstructured.NestedSlice(role.Object, "rules")
+				for _, raw := range rules {
+					rule := raw.(map[string]any)
+					resources, _, _ := unstructured.NestedStringSlice(rule, "resources")
+					if !strings.Contains(" "+strings.Join(resources, " ")+" ", " configmaps ") {
+						continue
+					}
+					found = true
+					names, _, _ := unstructured.NestedStringSlice(rule, "resourceNames")
+					verbs, _, _ := unstructured.NestedStringSlice(rule, "verbs")
+					if role.GetKind() != "Role" || role.GetNamespace() != tc.namespace ||
+						strings.Join(names, ",") != "infra" || strings.Join(verbs, ",") != "get" {
+						t.Fatalf("overbroad template permission: %v", role.Object)
+					}
+					bound := false
+					for _, binding := range objectsOfKind(objects, "RoleBinding") {
+						ref, _, _ := unstructured.NestedString(binding.Object, "roleRef", "name")
+						subjects, _, _ := unstructured.NestedSlice(binding.Object, "subjects")
+						if binding.GetNamespace() == tc.namespace && ref == role.GetName() && len(subjects) == 1 {
+							bound = true
+						}
+					}
+					if !bound {
+						t.Fatalf("template permission is not bound: %s/%s", tc.namespace, role.GetName())
+					}
+				}
+			}
+			if found != tc.state {
+				t.Fatalf("template role present=%v, want %v", found, tc.state)
+			}
+		})
 	}
 }

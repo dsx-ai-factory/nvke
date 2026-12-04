@@ -19,6 +19,7 @@ manager:
     repository: management-engine
     tag: dev
   infrastructureTemplateConfigMap: ""
+  infrastructureTemplateNamespace: ""
   nodeSelector: {}
   nvkeController:
     endpoint: ""
@@ -128,7 +129,7 @@ state:
     metricsAuth: false
     operatorAPISubjects: []
     subjects: []
-    tenantAPIBindings: []
+    tenantAPISubjects: []
 tenantAPI:
   affinity: {}
   args: []

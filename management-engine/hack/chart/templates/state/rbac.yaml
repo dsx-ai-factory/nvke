@@ -2,44 +2,27 @@
 # SPDX-License-Identifier: Apache-2.0
 
 {{- if .Values.state.enabled }}
-{{- $subjects := .Values.state.rbac.subjects }}
-{{- if and (empty $subjects) .Values.controller.enabled .Values.manager.enabled (eq .Values.manager.stateAccess.mode "inCluster") }}
-{{- $subjects = list (dict "kind" "ServiceAccount" "name" (include "management-engine.serviceAccountName" .) "namespace" .Release.Namespace) }}
-{{- end }}
+{{- $subjects := include "management-engine.managerSubjects" . | fromYamlArray }}
 {{- $namespace := default .Release.Namespace .Values.state.namespace }}
 {{- $roles := list
   (dict "file" "roles/role" "kind" "ClusterRole" "subjects" $subjects "namespace" $namespace "suffix" "manager-role")
   (dict "file" "roles/leader_election_role" "kind" "Role" "subjects" $subjects "namespace" $namespace "suffix" "leader-election-role") }}
+{{- if .Values.manager.infrastructureTemplateConfigMap }}
+{{- $roles = append $roles (dict "file" "roles/role" "kind" "Role" "subjects" $subjects "namespace" (include "management-engine.infraTemplateNamespace" .) "suffix" "infra-template-reader" "templateReader" true) }}
+{{- end }}
 {{- $localMetrics := and .Values.controller.enabled .Values.manager.enabled (eq .Values.manager.stateAccess.mode "inCluster") .Values.metrics.enabled .Values.metrics.secure }}
 {{- if or $localMetrics .Values.state.rbac.metricsAuth }}
 {{- $roles = append $roles (dict "file" "roles/metrics_auth_role" "kind" "ClusterRole" "subjects" $subjects "namespace" $namespace "suffix" "metrics-auth-role") }}
 {{- end }}
-{{- $tenantBindings := deepCopy .Values.state.rbac.tenantAPIBindings }}
+{{- $tenantSubjects := include "management-engine.tenantAPISubjects" . | fromYamlArray }}
 {{- $operatorSubjects := deepCopy .Values.state.rbac.operatorAPISubjects }}
-{{- if and .Values.tenantAPI.enabled (eq .Values.tenantAPI.stateAccess.mode "inCluster") }}
-{{- $subject := dict "kind" "ServiceAccount" "name" (include "management-engine.apiServiceAccount" (dict "root" $ "api" .Values.tenantAPI "surface" "tenant")) "namespace" .Release.Namespace }}
-{{- $found := false }}
-{{- range $tenantBindings }}
-{{- if eq .namespace $.Values.tenantAPI.namespace }}
-{{- $_ := set . "subjects" (uniq (append .subjects $subject)) }}
-{{- $found = true }}
-{{- end }}
-{{- end }}
-{{- if not $found }}
-{{- $tenantBindings = append $tenantBindings (dict "namespace" .Values.tenantAPI.namespace "subjects" (list $subject)) }}
-{{- end }}
-{{- end }}
 {{- if and .Values.operatorAPI.enabled (eq .Values.operatorAPI.stateAccess.mode "inCluster") }}
 {{- $subject := dict "kind" "ServiceAccount" "name" (include "management-engine.apiServiceAccount" (dict "root" $ "api" .Values.operatorAPI "surface" "operator")) "namespace" .Release.Namespace }}
 {{- $operatorSubjects = uniq (append $operatorSubjects $subject) }}
 {{- end }}
-{{- $tenantSubjects := list }}
-{{- range $tenantBindings }}
-{{- range .subjects }}{{- $tenantSubjects = append $tenantSubjects . }}{{- end }}
-{{- $roles = append $roles (dict "file" "api/tenant-api-rbac" "kind" "Role" "subjects" .subjects "namespace" .namespace "suffix" "tenant-api") }}
-{{- end }}
 {{- if $tenantSubjects }}
-{{- $roles = append $roles (dict "file" "api/tenant-api-rbac" "kind" "ClusterRole" "subjects" (uniq $tenantSubjects) "suffix" "tenant-catalog") }}
+{{- $roles = append $roles (dict "file" "api/tenant-api-rbac" "kind" "ClusterRole" "sourceName" "management-engine-tenant-api" "subjects" $tenantSubjects "suffix" "tenant-api") }}
+{{- $roles = append $roles (dict "file" "api/tenant-api-rbac" "kind" "ClusterRole" "sourceName" "management-engine-tenant-catalog" "subjects" $tenantSubjects "suffix" "tenant-catalog") }}
 {{- end }}
 {{- with $operatorSubjects }}
 {{- $roles = append $roles (dict "file" "api/operator-api-rbac" "kind" "ClusterRole" "subjects" . "suffix" "operator-api") }}
@@ -55,7 +38,13 @@ metadata:
   namespace: {{ $role.namespace | quote }}
   {{- end }}
 rules:
-  {{- include "management-engine.roleRules" (dict "root" $ "file" $role.file "kind" $role.kind) | nindent 2 }}
+  {{- if $role.templateReader }}
+  {{- $rules := include "management-engine.roleRules" (dict "root" $ "file" $role.file "kind" $role.kind "name" $role.sourceName) | fromYamlArray }}
+  {{- $_ := set (first $rules) "resourceNames" (list $.Values.manager.infrastructureTemplateConfigMap) }}
+  {{- toYaml $rules | nindent 2 }}
+  {{- else }}
+  {{- include "management-engine.roleRules" (dict "root" $ "file" $role.file "kind" $role.kind "name" $role.sourceName) | nindent 2 }}
+  {{- end }}
 {{- if $role.subjects }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
