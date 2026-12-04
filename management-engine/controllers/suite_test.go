@@ -124,6 +124,9 @@ func setupWithManager(ctx SpecContext, tc *fixture.Case, nvkeControllerClient NV
 		Scheme:     tc.Scheme,
 		Metrics:    metricsserver.Options{BindAddress: "0"},
 		Controller: config.Controller{SkipNameValidation: new(true)},
+		Client: client.Options{Cache: &client.CacheOptions{
+			DisableFor: []client.Object{&corev1.ConfigMap{}},
+		}},
 	})
 	Expect(err).NotTo(HaveOccurred())
 	reconciler := &NVKEClusterReconciler{
@@ -131,6 +134,7 @@ func setupWithManager(ctx SpecContext, tc *fixture.Case, nvkeControllerClient NV
 		NVKEController:             nvkeControllerClient,
 		PollInterval:               pollInterval,
 		InfraTemplateConfigMapName: "infra-template",
+		InfraTemplateNamespace:     testNamespace,
 	}
 	wrap := func(next reconcile.Reconciler) reconcile.Reconciler {
 		return reconcile.Func(func(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {

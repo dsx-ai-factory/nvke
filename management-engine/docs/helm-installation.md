@@ -32,13 +32,9 @@ helm template cluster-service chart --namespace cluster-service-system -f config
 
 The sample delivers a development infrastructure template ConfigMap through
 `state.configMaps`, a list of objects with `name`, `namespace` and `data`.
-Create the tenant namespace (`tenant-a` in the sample) before installation, and
-replace the contents with the templates for your provider.
-Go template expressions inside those strings remain literal for the manager to
-interpret. `manager.infrastructureTemplateConfigMap` names that ConfigMap. The manager
-looks up that name in each NVKECluster's tenant namespace. Supply one entry per
-tenant namespace, reusing the same ConfigMap name; when reusing state, publish
-those ConfigMaps on the datastore cluster before creating tenant clusters.
+Replace the contents with your provider's templates, preserving literal Go
+template expressions.
+By default, a co-located installation reads the shared ConfigMap named by `manager.infrastructureTemplateConfigMap` from the controller's namespace; publish it before creating clusters.
 
 Set `manager.image.repository` and `manager.image.tag` to a published image,
 or use a digest reference as the repository. Set `manager.nvkeController.endpoint`
@@ -58,17 +54,19 @@ Merge the working template example with site settings:
 helm template cluster-service chart --namespace cluster-service-system -f config/samples/runtime-values.yaml -f config/samples/dsx-values.yaml > dsx.yaml
 ```
 
-Replace the example registry, image tag, endpoint and tenant namespace with
-reviewed site inputs. The manager needs network access to the datastore's
+Replace the example registry, image tag, endpoint, template namespace and tenant
+namespace with reviewed site inputs. The manager needs network access to the datastore's
 Kubernetes API and the configured NVKE controller endpoint. Scrapers need access
 to the optional metrics Service. Tenant API integration responsibilities are
 summarized below. The chart owns backend, kubeconfig and election namespace
 arguments. `manager.args` supplies additional options such as `--namespace`;
-if used, that namespace must match the tenant ConfigMaps and requests.
+if used, that namespace limits tenant requests, independently of the shared
+template namespace.
 
 Use Helm's `--create-namespace` during installation, or arrange namespace creation
 through the installer; `helm template` sets namespace references but creates
-nothing. Tenant namespaces and any explicitly separate state namespace must exist.
+nothing. Tenant namespaces, the shared template namespace and any explicitly
+separate state namespace must exist.
 The examples demonstrate rendering; live reconciliation is validated separately.
 
 ## Tenant and operator APIs
@@ -191,6 +189,12 @@ helm template cluster-service-state chart --namespace management-state-system -f
 
 The state sample installs all six CRDs for a fresh datastore.
 
+In split deployments, the template lives on the datastore cluster, independently
+of the controller's pod namespace. `manager.infrastructureTemplateNamespace`
+defaults to the datastore state namespace; override it only if the template lives
+elsewhere. Use the same template name and namespace in the state and runtime
+releases so the manager's lookup matches its scoped permissions.
+
 Set `state.rbac.subjects` to the manager's actual identity. Local identities
 use a ServiceAccount name and namespace. An authenticated external SPIFFE
 identity can use a Kubernetes `User` subject, according to the datastore's
@@ -225,8 +229,9 @@ the runtime and datastore clusters.
 `state.namespace` selects the namespace for state-side election permissions and
 defaults to the Helm release namespace. `manager.stateNamespace` selects the
 manager's election namespace, defaulting to `state.namespace` or the release
-namespace. They must agree in a combined installation. Tenant requests and
-templates remain in tenant namespaces; release catalog resources are cluster-scoped.
+namespace. They must agree in a combined installation. NVKECluster resources
+remain in tenant namespaces. Infrastructure templates use the configured shared
+namespace; release catalog resources are cluster-scoped.
 Any overridden namespace must exist. Rendering validates references and namespace
 agreement; external objects and caller permissions require installation checks.
 
