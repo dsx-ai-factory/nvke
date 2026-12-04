@@ -20,7 +20,7 @@ image:
   # Pinned by digest so the deployed bytes are identified exactly -- this is
   # what the SBOM records. The tag is carried alongside for readability only;
   # the digest is what is pulled.
-  tag: "18.6"
+  tag: "19.0"
   digest: sha256:06cad38a5d9f5d24b4d83d86def30795d5e4b757fedbf5281172b576dedcd941
   pullPolicy: IfNotPresent
 
