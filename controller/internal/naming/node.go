@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 const (
@@ -57,13 +59,14 @@ func ValidateClusterNameForNodeNaming(clusterName string) error {
 	)
 }
 
-// ValidateNodeNamePrefix rejects prefixes that would produce node names longer than 63 characters.
+// ValidateNodeNamePrefix rejects prefixes that would produce node names longer than 63 characters
+// or that are not valid RFC 1123 subdomains, since FormatNodeName embeds the prefix in a node name.
+// The prefix is validated exactly as given, because callers store and format it without trimming.
 func ValidateNodeNamePrefix(clusterName, prefix string) error {
 	if err := ValidateClusterNameForNodeNaming(clusterName); err != nil {
 		return err
 	}
-	prefix = strings.TrimSpace(prefix)
-	if prefix == "" {
+	if strings.TrimSpace(prefix) == "" {
 		return fmt.Errorf("nodeNamePrefix must not be empty")
 	}
 	maxLen := MaxNodeNamePrefixLen(clusterName)
@@ -73,6 +76,12 @@ func ValidateNodeNamePrefix(clusterName, prefix string) error {
 		return fmt.Errorf(
 			"nodeNamePrefix %q is too long for cluster %q: generated node names use format %q; max prefix length is %d, but got %d (resulting name %q would be %d characters; limit is %d)",
 			prefix, clusterName, GeneratedNodeNameFormat, maxLen, len(prefix), result, len(result), MaxGeneratedNodeNameLength,
+		)
+	}
+	if problems := validation.IsDNS1123Subdomain(prefix); len(problems) > 0 {
+		return fmt.Errorf(
+			"nodeNamePrefix %q is invalid: generated node names use format %q and must be RFC 1123 subdomains: %s",
+			prefix, GeneratedNodeNameFormat, strings.Join(problems, "; "),
 		)
 	}
 	return nil
