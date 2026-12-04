@@ -53,7 +53,7 @@ func (r *reconciler) reconcileK8sUpgrade(
 	// If K8s upgrade is in progress, check if it's complete. The API raises the
 	// condition in the same write that stores the target, before the kubeadm
 	// ConfigMap carries it, so that step has to finish first. updateKubeadmConfigMap
-	// is safe to repeat: its workflow ID is fixed per cluster and version.
+	// is safe to repeat: its workflow ID is fixed per cluster and snapshot.
 	isK8sVersionUpgradeInProgress := cluster.Conditions.ControlPlaneUpgrading.Status == db.ConditionStatusTrue
 	if isK8sVersionUpgradeInProgress {
 		configMapComplete, err := r.updateKubeadmConfigMap(ctx, cluster)
@@ -241,8 +241,10 @@ func (r *reconciler) updateKubeadmConfigMap(ctx context.Context, cluster db.Clus
 		return false, fmt.Errorf("controller Temporal client not available")
 	}
 
-	// Use a stable workflow ID to track across reconciles
-	workflowID := fmt.Sprintf("%s%s-%s", constants.UpdateKubeadmCMWorkflowPrefix, cluster.ID, cluster.KubernetesVersion)
+	// One workflow per snapshot, so an argument change gets a run of its own even
+	// when the version doesn't change. The upgrade and reconcileKubeadmConfigApplied
+	// share it.
+	workflowID := fmt.Sprintf("%s%s-%s", constants.UpdateKubeadmCMWorkflowPrefix, cluster.ID, cluster.ControlPlaneConfig.ConfigurationID)
 
 	// Check if workflow is already running or completed
 	desc, err := r.controllerTemporalClient.DescribeWorkflow(ctx, workflowID, "")
@@ -381,6 +383,7 @@ func (r *reconciler) startUpdateKubeadmConfigMapWorkflow(ctx context.Context, cl
 	run, err := r.controllerTemporalClient.ExecuteWorkflow(ctx, options, workflows.UpdateKubeadmConfigMap, workflows.UpdateKubeadmConfigMapInput{
 		ClusterID:         cluster.ID,
 		KubernetesVersion: cluster.KubernetesVersion,
+		ConfigurationID:   cluster.ControlPlaneConfig.ConfigurationID,
 	})
 	otelx.EndWorkflowSpan(span, err)
 	if err != nil {

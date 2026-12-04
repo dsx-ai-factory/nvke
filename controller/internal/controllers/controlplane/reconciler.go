@@ -143,10 +143,26 @@ func (r *reconciler) reconcile(ctx context.Context, cluster db.Cluster) error {
 			return fmt.Errorf("reconciling k8s upgrade: %w", err)
 		}
 
+		// Until kubeadm-config is current, the rollout and joins below wait. Host
+		// creation, remediation, scale-down and recorded deletes don't.
+		kubeadmConfigApplied, err := r.reconcileKubeadmConfigApplied(ctx, cluster, controlPlane)
+		if err != nil {
+			return fmt.Errorf("reconciling kubeadm-config: %w", err)
+		}
+
+		// Like remediation, a recorded delete ends the pass.
+		staleRecorded, err := r.reconcileStaleUnjoinedControlPlaneNodes(ctx, cluster, controlPlane, kubeadmConfigApplied)
+		if err != nil {
+			return fmt.Errorf("reconciling stale unjoined control plane nodes: %w", err)
+		}
+		if staleRecorded {
+			return nil
+		}
+
 		// Rollout records delete intent and reconcileRequestedDeletes (below) starts
 		// the teardown, so a rollout teardown serializes in the same loop as user
 		// deletes, remediation and scale-down.
-		if placementKnown {
+		if placementKnown && kubeadmConfigApplied {
 			rolloutRecorded, err := r.reconcileNodesNeedingRollout(ctx, cluster, controlPlane, allocator, provider.NewNodeProvider())
 			if err != nil {
 				return fmt.Errorf("reconciling control plane nodes needing rollout: %w", err)
@@ -164,7 +180,7 @@ func (r *reconciler) reconcile(ctx context.Context, cluster db.Cluster) error {
 
 		// Grow before shrink: join a ready host if one is waiting, and leave any
 		// queued delete alone until that join is done.
-		joinInFlight, err := r.reconcileControlPlaneJoins(ctx, cluster, controlPlane)
+		joinInFlight, err := r.reconcileControlPlaneJoins(ctx, cluster, controlPlane, kubeadmConfigApplied)
 		if err != nil {
 			return fmt.Errorf("reconciling control plane joins: %w", err)
 		}
