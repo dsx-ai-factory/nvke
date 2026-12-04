@@ -1392,6 +1392,7 @@ func TestHelmRetriesChartDownloadServerErrors(t *testing.T) {
 		wantErr   bool
 	}{
 		{"a 500 on the download is retried", []fakeOutput{{output: fetch500, err: exit1}, {}}, 2, false},
+		{"a 618 jwt:expired on the download is retried", []fakeOutput{{output: strings.Replace(fetch500, "500 Internal Server Error", "618 jwt:expired", 1), err: exit1}, {}}, 2, false},
 		{"a 500 on every attempt gives up after three", []fakeOutput{{output: fetch500, err: exit1}}, 3, true},
 		{"any other failure is not retried", []fakeOutput{{output: "Error: INSTALLATION FAILED: timed out waiting for the condition", err: exit1}}, 1, true},
 	}

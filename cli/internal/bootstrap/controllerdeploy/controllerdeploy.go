@@ -194,8 +194,9 @@ const helmFetchAttempts = 3
 // helmFetchRetryInterval is the delay between those attempts; a var so tests can shorten it.
 var helmFetchRetryInterval = 5 * time.Second
 
-// chartFetchServerError matches helm's report of a chart download that got a 5xx, the one failure a retry fixes.
-var chartFetchServerError = regexp.MustCompile(`failed to fetch .*: 5\d\d\b`)
+// chartFetchServerError matches helm's report of a chart download that a retry fixes: a 5xx, or
+// GitHub's 618 for a release-asset URL whose signature expired before helm followed it.
+var chartFetchServerError = regexp.MustCompile(`failed to fetch .*: (5\d\d|618)\b`)
 
 const defaultTenantKubeconfigTimeout = 2 * time.Minute
 
@@ -1028,7 +1029,7 @@ func (e *Engine) helm(ctx context.Context, kubeconfigPath string, args ...string
 		if err == nil {
 			return out, nil
 		}
-		// GitHub's release downloads answer 5xx now and then; nothing was installed yet, so the same command is safe to repeat.
+		// GitHub's release downloads answer 5xx or 618 now and then; nothing was installed yet, so the same command is safe to repeat.
 		if attempt == helmFetchAttempts || !chartFetchServerError.MatchString(out) {
 			return out, fmt.Errorf("helm %s: %w\n%s", shown, err, out)
 		}
