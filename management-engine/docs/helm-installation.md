@@ -33,12 +33,8 @@ helm template cluster-service chart --namespace cluster-service-system -f config
 The sample delivers a development infrastructure template ConfigMap through
 `state.configMaps`, a list of objects with `name`, `namespace` and `data`.
 Replace the contents with your provider's templates, preserving literal Go
-template expressions. All tenants share the ConfigMap named by
-`manager.infrastructureTemplateConfigMap` in `manager.infrastructureTemplateNamespace`
-(default: the datastore state namespace); the manager has read access to that
-ConfigMap only. For separate state and runtime releases, use the same name and
-namespace in both. Publish the template before creating clusters.
-For direct runs, set `--infra-template-namespace` and `--infra-template-configmap`.
+template expressions.
+All tenants share the infrastructure-template ConfigMap selected by `manager.infrastructureTemplateConfigMap` and `manager.infrastructureTemplateNamespace`; publish it before creating clusters.
 
 Set `manager.image.repository` and `manager.image.tag` to a published image,
 or use a digest reference as the repository. Set `manager.nvkeController.endpoint`
