@@ -346,9 +346,8 @@ A **scope** is a named selection over the streams, matched on capabilities.
 `full` selects every Forge stream, `golden-path` narrows to Ubuntu 24.04 on
 GB200, `l40s` to Ubuntu 24.04 on L40S at site-1, `dsx` to the DSX datahall
 stream, `perf` to the performance stream on the NVKE Scale site, and `kube-1.37`
-to the Kubernetes 1.37 pilot streams. A scope can also leave streams out with
-`exclude`, which is how `full` skips the perf stream and the 1.37 pilot until
-it is stable. [`policy.yaml`](policy.yaml) says why each is drawn where it is. The
+to the Kubernetes 1.37 streams. A scope can also leave streams out with
+`exclude`, which is how `full` skips the perf stream. [`policy.yaml`](policy.yaml) says why each is drawn where it is. The
 set of supported Kubernetes minors is not declared anywhere,
 it is whichever minors have streams, so adding one means adding streams and
 nothing else.
