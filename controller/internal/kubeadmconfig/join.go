@@ -64,6 +64,11 @@ type JoinConfig struct {
 	// KubeReservedMemory is the memory reserved for Kubernetes processes by the
 	// kubelet configuration patch. It defaults to 2Gi when empty.
 	KubeReservedMemory string
+	// LoadBalancedEndpoint lengthens the API server termination grace period
+	// behind a load balancer.
+	LoadBalancedEndpoint bool
+	// APIServerShutdownDelay is the operator's shutdown-delay-duration, if any.
+	APIServerShutdownDelay string
 }
 
 // NewJoinConfigFromString parses the join configuration from a kubeadm join string.
@@ -200,9 +205,13 @@ func (config *JoinConfig) Render() (*BootstrapArtifacts, error) {
 	}
 
 	if config.ControlPlane {
+		terminationGrace, graceErr := apiServerTerminationGrace(config.LoadBalancedEndpoint, config.APIServerShutdownDelay)
+		if graceErr != nil {
+			return nil, fmt.Errorf("sizing the API server termination grace period: %w", graceErr)
+		}
 		artifacts.Files = append(
 			artifacts.Files,
-			apiServerTerminationGracePatch(),
+			apiServerTerminationGracePatch(terminationGrace),
 			apiServerAuditPolicyFile(),
 		)
 	}

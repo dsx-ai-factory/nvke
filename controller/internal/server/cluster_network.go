@@ -246,17 +246,26 @@ func (n resolvedClusterNetwork) validateAPIServerEndpointFields(controlPlaneVIP 
 	}
 }
 
-// validateControlPlaneEndpoint checks a controlPlaneEndpoint object. The one
-// type is External, which needs the external block: a host and an optional
-// port from 1 to 65535. The host is a DNS name or an IPv4 address. An IPv4
-// host must be a unicast address, not loopback and not link-local. It must also
-// be outside the pod and service CIDRs, which is the rule of controlPlaneVIP.
+// validateControlPlaneEndpoint checks a controlPlaneEndpoint object. The type
+// External needs the external block: a host and an optional port from 1 to
+// 65535. The host is a DNS name or an IPv4 address. An IPv4 host must be a
+// unicast address, not loopback and not link-local. It must also be outside the
+// pod and service CIDRs, which is the rule of controlPlaneVIP. The type
+// Infrastructure takes no block.
 //
 // The check reads the request only. NVKE does not resolve or dial the endpoint
 // here, because the endpoint may not answer before the first node exists.
 func (n resolvedClusterNetwork) validateControlPlaneEndpoint(endpoint *api.ControlPlaneEndpointCreateConfig) error {
-	if endpoint.Type != api.ControlPlaneEndpointTypeExternal {
-		return fmt.Errorf("invalid controlPlaneEndpoint.type %q: the only supported type is %q", endpoint.Type, api.ControlPlaneEndpointTypeExternal)
+	switch endpoint.Type {
+	case api.ControlPlaneEndpointTypeExternal:
+	case api.ControlPlaneEndpointTypeInfrastructure:
+		if endpoint.External != nil {
+			return fmt.Errorf("controlPlaneEndpoint.external is not allowed for the type %q: the infrastructure provider reports the endpoint", endpoint.Type)
+		}
+		return nil
+	default:
+		return fmt.Errorf("invalid controlPlaneEndpoint.type %q: must be %q or %q", endpoint.Type,
+			api.ControlPlaneEndpointTypeExternal, api.ControlPlaneEndpointTypeInfrastructure)
 	}
 	if endpoint.External == nil {
 		return fmt.Errorf("controlPlaneEndpoint.external is required for the type %q", endpoint.Type)
@@ -286,6 +295,15 @@ func (n resolvedClusterNetwork) validateControlPlaneEndpoint(endpoint *api.Contr
 		return fmt.Errorf("invalid %s %q: must be a unicast address", field, host)
 	}
 	return n.validateOutsideClusterCIDRs(field, host, addr)
+}
+
+// validateControlPlaneEndpointProvider requires infra for the type Infrastructure.
+func validateControlPlaneEndpointProvider(req *api.CreateClusterRequest) error {
+	endpoint := req.ControlPlaneEndpoint
+	if endpoint == nil || endpoint.Type != api.ControlPlaneEndpointTypeInfrastructure || req.Infra != nil {
+		return nil
+	}
+	return fmt.Errorf("controlPlaneEndpoint.type %q requires a cluster on the generic Cluster API provider (infra)", endpoint.Type)
 }
 
 // externalControlPlaneEndpointPort returns the port of an external endpoint,

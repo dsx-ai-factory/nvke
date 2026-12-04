@@ -776,6 +776,11 @@ func TestClusterHasStableControlPlaneEndpoint(t *testing.T) {
 			want: true,
 		},
 		{
+			name:    "an infrastructure endpoint counts before the provider reports it",
+			cluster: db.Cluster{ControlPlaneEndpointType: db.ControlPlaneEndpointTypeInfrastructure},
+			want:    true,
+		},
+		{
 			name:    "a host and a port with no endpoint type count as unset",
 			cluster: db.Cluster{ControlPlaneEndpointHost: "lb.example.com", ControlPlaneEndpointPort: 6443},
 			want:    false,
@@ -863,4 +868,63 @@ func TestClusterControlPlaneEndpointIsStored(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClusterIsLoadBalancedEndpoint(t *testing.T) {
+	tests := []struct {
+		name    string
+		cluster db.Cluster
+		want    bool
+	}{
+		{name: "no endpoint", cluster: db.Cluster{}},
+		{name: "a control-plane VIP", cluster: db.Cluster{ControlPlaneVIP: "10.0.0.10"}},
+		{name: "an external endpoint", cluster: db.Cluster{ControlPlaneEndpointType: db.ControlPlaneEndpointTypeExternal}, want: true},
+		{name: "an infrastructure endpoint", cluster: db.Cluster{ControlPlaneEndpointType: db.ControlPlaneEndpointTypeInfrastructure}, want: true},
+		{name: "an endpoint type that this controller does not know", cluster: db.Cluster{ControlPlaneEndpointType: "Unknown"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.cluster.IsLoadBalancedEndpoint())
+		})
+	}
+}
+
+func TestSetClusterControlPlaneEndpoint(t *testing.T) {
+	ctx := context.Background()
+	bunDB := testutil.SetupDB(ctx, t, (*db.Cluster)(nil), (*db.ControlPlaneConfiguration)(nil))
+	q := db.NewDB(bunDB)
+
+	infrastructure := newValidCluster()
+	infrastructure.ControlPlaneEndpointType = db.ControlPlaneEndpointTypeInfrastructure
+	created, err := q.CreateCluster(ctx, &infrastructure)
+	require.NoError(t, err)
+	readBefore, err := q.GetCluster(ctx, created.ID)
+	require.NoError(t, err)
+
+	const host = "tenant-a-apiserver.example.internal"
+	require.NoError(t, q.SetClusterControlPlaneEndpoint(ctx, created.ID, host, 6443))
+
+	readBefore.KubernetesVersion = "1.30"
+	updated, err := q.UpdateCluster(ctx, &readBefore)
+	require.NoError(t, err)
+	assert.Equal(t, host, updated.ControlPlaneEndpointHost, "UpdateCluster returns the stored endpoint")
+
+	stored, err := q.GetCluster(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "1.30", stored.KubernetesVersion)
+	assert.Equal(t, db.ControlPlaneEndpointTypeInfrastructure, stored.ControlPlaneEndpointType)
+	assert.Equal(t, host, stored.ControlPlaneEndpointHost)
+	assert.Equal(t, 6443, stored.ControlPlaneEndpointPort)
+
+	other := newValidCluster()
+	other.Name = "external"
+	other.ControlPlaneEndpointType = db.ControlPlaneEndpointTypeExternal
+	other.ControlPlaneEndpointHost = "lb.example.com"
+	other.ControlPlaneEndpointPort = 6443
+	createdOther, err := q.CreateCluster(ctx, &other)
+	require.NoError(t, err)
+	require.ErrorIs(t, q.SetClusterControlPlaneEndpoint(ctx, createdOther.ID, host, 6443), db.ErrNotFound, "only an Infrastructure cluster takes a reported endpoint")
+	storedOther, err := q.GetCluster(ctx, createdOther.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "lb.example.com", storedOther.ControlPlaneEndpointHost)
 }

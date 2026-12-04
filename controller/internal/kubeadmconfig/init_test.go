@@ -451,3 +451,73 @@ func TestClusterConfigurationSetsAPIServerCertSANs(t *testing.T) {
 		})
 	}
 }
+
+func TestInitConfigRenderLoadBalancedEndpoint(t *testing.T) {
+	tests := []struct {
+		name          string
+		loadBalanced  bool
+		operatorDelay string
+		wantDelay     string
+		wantGrace     string
+	}{
+		{name: "a load balancer endpoint", loadBalanced: true, wantDelay: "30s", wantGrace: "75"},
+		{name: "any other endpoint keeps the defaults", wantDelay: "10s", wantGrace: "45"},
+		{name: "a longer operator delay behind a load balancer", loadBalanced: true, operatorDelay: "60s", wantDelay: "60s", wantGrace: "105"},
+		{name: "a shorter operator delay behind a load balancer", loadBalanced: true, operatorDelay: "15s", wantDelay: "15s", wantGrace: "75"},
+		{name: "a longer operator delay on any other endpoint", operatorDelay: "60s", wantDelay: "60s", wantGrace: "95"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := validInitConfig()
+			cfg.LoadBalancedEndpoint = tt.loadBalanced
+			if tt.operatorDelay != "" {
+				cfg.ExtraArgs = ExtraArgs{APIServer: map[string]string{shutdownDelayFlag: tt.operatorDelay}}
+			}
+
+			artifacts, err := cfg.Render()
+			require.NoError(t, err)
+			assert.Contains(t, string(artifacts.ConfigYAML), "name: shutdown-delay-duration\n    value: "+tt.wantDelay+"\n")
+			assert.Contains(t, string(fileByPath(t, artifacts.Files, defaultAPIServerPatchFile).Content), "terminationGracePeriodSeconds: "+tt.wantGrace+"\n")
+		})
+	}
+}
+
+func TestAPIServerTerminationGrace(t *testing.T) {
+	tests := []struct {
+		name          string
+		loadBalanced  bool
+		operatorDelay string
+		want          int
+		wantErr       string
+	}{
+		{name: "NVKE's period without a load balancer", want: 45},
+		{name: "NVKE's period behind a load balancer", loadBalanced: true, want: 75},
+		{name: "an operator delay equal to NVKE's", loadBalanced: true, operatorDelay: "30s", want: 75},
+		{name: "a shorter operator delay keeps NVKE's period", loadBalanced: true, operatorDelay: "0s", want: 75},
+		{name: "a longer operator delay extends by the difference", loadBalanced: true, operatorDelay: "2m", want: 165},
+		{name: "a fraction of a second rounds up", operatorDelay: "10.2s", want: 46},
+		{name: "a value that is not a duration", operatorDelay: "soon", wantErr: `flag "shutdown-delay-duration" must be a duration`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := apiServerTerminationGrace(tt.loadBalanced, tt.operatorDelay)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func fileByPath(t *testing.T, files []File, path string) File {
+	t.Helper()
+	for _, file := range files {
+		if file.Path == path {
+			return file
+		}
+	}
+	require.Failf(t, "file not rendered", "no file at %s", path)
+	return File{}
+}

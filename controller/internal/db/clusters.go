@@ -85,6 +85,9 @@ const (
 	// of the API servers. NVKE gives it to kubeadm as the control-plane
 	// endpoint and configures no kube-vip for the cluster.
 	ControlPlaneEndpointTypeExternal ControlPlaneEndpointType = "External"
+	// ControlPlaneEndpointTypeInfrastructure is the endpoint that the CAPI
+	// infrastructure provider reports on the CAPI Cluster.
+	ControlPlaneEndpointTypeInfrastructure ControlPlaneEndpointType = "Infrastructure"
 )
 
 type Cluster struct {
@@ -210,15 +213,26 @@ func (c *Cluster) NicoSiteID() uuid.UUID {
 // HasStableControlPlaneEndpoint reports whether the cluster's API server
 // endpoint outlives each control-plane node, so that a node can be added,
 // replaced or removed without moving the endpoint. A kube-vip VIP is such an
-// endpoint, and so is an endpoint of the type External, which NVKE does not
-// manage. An empty type is a cluster created without controlPlaneEndpoint.
-// Without one the endpoint is the first control-plane node's IP, which goes
-// away with that node.
+// endpoint, and so is an endpoint of the type External or Infrastructure,
+// which NVKE does not manage. An empty type is a cluster created without
+// controlPlaneEndpoint. Without one the endpoint is the first control-plane
+// node's IP, which goes away with that node.
 //
 // Every gate that scales, upgrades or replaces control-plane nodes asks this
 // one question, so a new kind of stable endpoint is added here and nowhere else.
 func (c *Cluster) HasStableControlPlaneEndpoint() bool {
-	return strings.TrimSpace(c.ControlPlaneVIP) != "" || c.ControlPlaneEndpointType == ControlPlaneEndpointTypeExternal
+	return strings.TrimSpace(c.ControlPlaneVIP) != "" || c.IsLoadBalancedEndpoint()
+}
+
+// IsLoadBalancedEndpoint reports whether the API server endpoint is a load
+// balancer that NVKE does not manage.
+func (c *Cluster) IsLoadBalancedEndpoint() bool {
+	switch c.ControlPlaneEndpointType {
+	case ControlPlaneEndpointTypeExternal, ControlPlaneEndpointTypeInfrastructure:
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *Cluster) SetNicoProvider(provider NicoClusterProvider) {
@@ -650,6 +664,7 @@ func EffectiveCNIVersion(plugin CniPlugin, version string) string {
 	return ""
 }
 
+//nolint:interfacebloat // Data access layer interfaces commonly have many methods
 type ClusterQueries interface {
 	ListClusters(ctx context.Context, filters ClusterFilters) ([]Cluster, error)
 	GetCluster(ctx context.Context, id uuid.UUID) (Cluster, error)
@@ -661,6 +676,9 @@ type ClusterQueries interface {
 	CreateCluster(ctx context.Context, cluster *Cluster) (Cluster, error)
 	UpdateCluster(ctx context.Context, cluster *Cluster) (Cluster, error)
 	UpdateClusterNextCertRenewalDue(ctx context.Context, clusterID uuid.UUID, nextDue time.Time) error
+	// SetClusterControlPlaneEndpoint stores the reported host and port of a
+	// cluster of the type Infrastructure.
+	SetClusterControlPlaneEndpoint(ctx context.Context, clusterID uuid.UUID, host string, port int) error
 	// LockSelfAdoption takes a transaction-scoped advisory lock that serializes
 	// self-adoptions, so a check for an adopted cluster and the insert that
 	// follows it run as one step. Use only inside RunInTx: the lock is released
@@ -742,15 +760,41 @@ func (q *queriesImpl) CreateCluster(ctx context.Context, cluster *Cluster) (Clus
 	return *cluster, nil
 }
 
+// clusterColumnsSetOutsideUpdate returns the columns UpdateCluster does not
+// write, so a stale cluster cannot overwrite them.
+func clusterColumnsSetOutsideUpdate() []string {
+	return []string{
+		"oidc_providers",
+		"control_plane_endpoint_type",
+		"control_plane_endpoint_host",
+		"control_plane_endpoint_port",
+	}
+}
+
 func (q *queriesImpl) UpdateCluster(ctx context.Context, cluster *Cluster) (Cluster, error) {
 	cluster.UpdatedAt = time.Now()
+	columns := clusterColumnsSetOutsideUpdate()
 	res, err := q.db.NewUpdate().Model(cluster).
-		ExcludeColumn("oidc_providers").
-		WherePK().Returning("oidc_providers").Exec(ctx)
+		ExcludeColumn(columns...).
+		WherePK().Returning(strings.Join(columns, ", ")).Exec(ctx)
 	if err != nil {
 		return Cluster{}, err
 	}
 	return *cluster, notFoundErrIfNoRowsAffected(res)
+}
+
+func (q *queriesImpl) SetClusterControlPlaneEndpoint(ctx context.Context, clusterID uuid.UUID, host string, port int) error {
+	res, err := q.db.NewUpdate().
+		Model(&Cluster{}).
+		Set("control_plane_endpoint_host = ?", host).
+		Set("control_plane_endpoint_port = ?", port).
+		Where("id = ?", clusterID).
+		Where("control_plane_endpoint_type = ?", ControlPlaneEndpointTypeInfrastructure).
+		Exec(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to set cluster control-plane endpoint: %w", err)
+	}
+	return notFoundErrIfNoRowsAffected(res)
 }
 
 func (q *queriesImpl) LockSelfAdoption(ctx context.Context) error {

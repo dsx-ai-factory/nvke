@@ -4,13 +4,21 @@
 package activities
 
 import (
+	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/agent/agenttest"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
 
 // externalEndpointCluster returns a cluster row with an external control-plane
@@ -82,12 +90,27 @@ func TestKubeadmControlPlaneEndpoint(t *testing.T) {
 		{
 			name:    "an external endpoint without a host",
 			cluster: externalEndpointCluster("", 6443),
-			wantErr: "external control-plane endpoint",
+			wantErr: "control-plane endpoint of the type External",
 		},
 		{
 			name:    "an external endpoint without a port",
 			cluster: externalEndpointCluster("lb.example.com", 0),
-			wantErr: "external control-plane endpoint",
+			wantErr: "control-plane endpoint of the type External",
+		},
+		{
+			name: "an infrastructure endpoint that the provider reported",
+			cluster: db.Cluster{
+				ControlPlaneEndpointType: db.ControlPlaneEndpointTypeInfrastructure,
+				ControlPlaneEndpointHost: "tenant-a-apiserver.example.internal",
+				ControlPlaneEndpointPort: 6443,
+			},
+			want:         "tenant-a-apiserver.example.internal:6443",
+			wantCertSANs: []string{"tenant-a-apiserver.example.internal"},
+		},
+		{
+			name:    "an infrastructure endpoint that the provider has not reported",
+			cluster: db.Cluster{ControlPlaneEndpointType: db.ControlPlaneEndpointTypeInfrastructure},
+			wantErr: "control-plane endpoint of the type Infrastructure",
 		},
 		{
 			name:    "an endpoint type that this controller does not know",
@@ -179,6 +202,86 @@ func TestKubeadmInitSendsControlPlaneEndpoint(t *testing.T) {
 				assert.Contains(t, request.GetInitConfig(), "  certSANs:\n  - "+tt.wantCertSAN+"\n")
 			}
 			database.AssertExpectations(t)
+		})
+	}
+}
+
+func TestResolveInfrastructureEndpoint(t *testing.T) {
+	const host = "tenant-a-apiserver.example.internal"
+
+	tests := []struct {
+		name string
+		// stored is the host already in the cluster row.
+		stored string
+		// capiEndpoint is the endpoint on the CAPI Cluster; nil means no CAPI Cluster.
+		capiEndpoint *clusterv1.APIEndpoint
+		wantHost     string
+		wantPort     int
+		wantStore    bool
+		wantErr      string
+	}{
+		{
+			name:     "a stored endpoint is used without reading the CAPI Cluster",
+			stored:   host,
+			wantHost: host,
+			wantPort: 6443,
+		},
+		{
+			name:         "a reported endpoint is stored and used",
+			capiEndpoint: &clusterv1.APIEndpoint{Host: host, Port: 6443},
+			wantHost:     host,
+			wantPort:     6443,
+			wantStore:    true,
+		},
+		{
+			name:         "no reported endpoint yet is an error",
+			capiEndpoint: &clusterv1.APIEndpoint{},
+			wantErr:      "has not reported a control-plane endpoint",
+		},
+		{
+			name:    "no CAPI Cluster is an error",
+			wantErr: "getting CAPI cluster",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			cluster := db.Cluster{
+				ID:                       uuid.New(),
+				Name:                     "tenant-a",
+				ControlPlaneEndpointType: db.ControlPlaneEndpointTypeInfrastructure,
+				ControlPlaneEndpointHost: tt.stored,
+			}
+			if tt.stored != "" {
+				cluster.ControlPlaneEndpointPort = 6443
+			}
+
+			mockDB := &testutil.MockDB{}
+			a := &Activities{db: mockDB}
+			scheme := runtime.NewScheme()
+			require.NoError(t, clusterv1.AddToScheme(scheme))
+			builder := fake.NewClientBuilder().WithScheme(scheme)
+			if tt.capiEndpoint != nil {
+				builder = builder.WithObjects(&clusterv1.Cluster{
+					ObjectMeta: metav1.ObjectMeta{Name: cluster.Name, Namespace: a.cfg.ManagementNamespaceOrDefault()},
+					Spec:       clusterv1.ClusterSpec{ControlPlaneEndpoint: *tt.capiEndpoint},
+				})
+			}
+			a.k8sClient = builder.Build()
+			if tt.wantStore {
+				mockDB.On("SetClusterControlPlaneEndpoint", mock.Anything, cluster.ID, tt.wantHost, tt.wantPort).Return(nil).Once()
+			}
+
+			got, err := a.resolveInfrastructureEndpoint(ctx, cluster)
+			mockDB.AssertExpectations(t)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantHost, got.ControlPlaneEndpointHost)
+			assert.Equal(t, tt.wantPort, got.ControlPlaneEndpointPort)
 		})
 	}
 }

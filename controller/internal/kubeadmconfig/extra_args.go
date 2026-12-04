@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	kubeadmv1beta3 "github.com/dsx-ai-factory/nvke/controller/internal/kubeadmconfig/thirdparty/kubeadmtypes/v1beta3"
 )
@@ -38,7 +39,8 @@ const (
 // kubeadm-config rewrites in configmap.go. An operator argument for one of them
 // is rejected, because NVKE's security settings and its own rollouts depend on
 // them. feature-gates is not listed: operator gates are merged with NVKE's.
-// TestNVKESetFlagsMatchRenderer fails when the renderer and this list disagree.
+// Neither are the defaults in nvkeDefaultFlags, which an operator replaces.
+// TestNVKESetFlagsMatchRenderer fails when the renderer and these lists disagree.
 func nvkeSetFlags(c component) []string {
 	switch c {
 	case componentAPIServer:
@@ -55,7 +57,6 @@ func nvkeSetFlags(c component) []string {
 			bindAddressFlag,
 			"service-account-extend-token-expiration",
 			"tls-cipher-suites",
-			"shutdown-delay-duration",
 			"shutdown-send-retry-after",
 			"shutdown-watch-termination-grace-period",
 			encryptionProviderConfigFlagName,
@@ -69,6 +70,40 @@ func nvkeSetFlags(c component) []string {
 	default:
 		return nil
 	}
+}
+
+// nvkeDefaultFlags lists the flags NVKE sets that an operator argument replaces.
+func nvkeDefaultFlags(c component) []string {
+	if c == componentAPIServer {
+		return []string{shutdownDelayFlag}
+	}
+	return nil
+}
+
+// validateDefaultFlag checks an operator value for a flag in nvkeDefaultFlags.
+func validateDefaultFlag(name, value string) error {
+	if name == shutdownDelayFlag {
+		_, err := parseShutdownDelay(value)
+		return err
+	}
+	return nil
+}
+
+// parseShutdownDelay parses a shutdown-delay-duration value.
+func parseShutdownDelay(value string) (time.Duration, error) {
+	delay, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("flag %q must be a duration such as 45s: %w", shutdownDelayFlag, err)
+	}
+	if delay < 0 {
+		return 0, fmt.Errorf("flag %q must not be negative, got %q", shutdownDelayFlag, value)
+	}
+	return delay, nil
+}
+
+// APIServerShutdownDelay returns the operator's shutdown-delay-duration, or "".
+func (a ExtraArgs) APIServerShutdownDelay() string {
+	return a.APIServer[shutdownDelayFlag]
 }
 
 var (
@@ -135,6 +170,13 @@ func mergeComponentArgs(c component, kubernetesVersion string, base, operator ma
 				return nil, err
 			}
 			merged[name] = gates
+			continue
+		}
+		if slices.Contains(nvkeDefaultFlags(c), name) {
+			if err := validateDefaultFlag(name, value); err != nil {
+				return nil, err
+			}
+			merged[name] = value
 			continue
 		}
 		if slices.Contains(nvkeSetFlags(c), name) {

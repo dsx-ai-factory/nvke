@@ -75,6 +75,8 @@ type InitConfig struct {
 	// controlPlaneEndpoint too, but the explicit entry keeps certificate
 	// renewal and control-plane joins correct if that default changes.
 	APIServerCertSANs []string
+	// LoadBalancedEndpoint lengthens the API server shutdown delay behind a load balancer.
+	LoadBalancedEndpoint bool
 }
 
 // Render generates the bootstrap artifacts for kubeadm init.
@@ -119,6 +121,10 @@ func (config *InitConfig) Render() (*BootstrapArtifacts, error) {
 	if err := applyExtraArgs(&clusterConfig, cfg.KubernetesVersion, cfg.ExtraArgs); err != nil {
 		return nil, fmt.Errorf("applying control-plane extraArgs: %w", err)
 	}
+	terminationGrace, err := apiServerTerminationGrace(cfg.LoadBalancedEndpoint, cfg.ExtraArgs.APIServerShutdownDelay())
+	if err != nil {
+		return nil, fmt.Errorf("applying control-plane extraArgs: %w", err)
+	}
 
 	initDocument, clusterDocument := initKubeadmDocuments(initConfig, clusterConfig, cfg.KubernetesVersion)
 	configYAML, err := renderYAMLDocuments(
@@ -135,7 +141,7 @@ func (config *InitConfig) Render() (*BootstrapArtifacts, error) {
 		ConfigYAML: configYAML,
 		Files: []File{
 			kubeletConfigurationPatch(cfg.SystemReservedMemory, cfg.KubeReservedMemory),
-			apiServerTerminationGracePatch(),
+			apiServerTerminationGracePatch(terminationGrace),
 			apiServerAuditPolicyFile(),
 		},
 	}
@@ -283,6 +289,9 @@ func clusterConfiguration(config *InitConfig) kubeadmv1beta3.ClusterConfiguratio
 		},
 		TimeoutForControlPlane: &metav1.Duration{Duration: 4 * time.Minute},
 		CertSANs:               config.APIServerCertSANs,
+	}
+	if config.LoadBalancedEndpoint {
+		apiServer.ExtraArgs[shutdownDelayFlag] = loadBalancerAPIServerShutdownDelay
 	}
 
 	// KEP-4639 image volumes are stripped during admission when the gate is off,
