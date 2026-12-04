@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# ctrd under the name kind looks up; see ctrd. A wrapper, not a link, because the
+# stack tests export the repository from git and refuse symbolic links.
+
+exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ctrd" "$@"

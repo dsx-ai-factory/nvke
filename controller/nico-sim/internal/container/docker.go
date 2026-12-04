@@ -220,9 +220,8 @@ func (s *Service) waitForSystemd(ctx context.Context, containerID string) error 
 
 	started := time.Now()
 	for checks := 1; ; checks++ {
-		// Only stdout is the answer of the probe. A warning that Docker or the
-		// exec writes to stderr must not turn "ready" into another text.
-		out, err := s.runDockerStdout(waitCtx, "exec", containerID, "sh", "-c", systemdReadyProbe)
+		// Only stdout is the answer of the probe; runDocker keeps stderr apart.
+		out, err := s.runDocker(waitCtx, "exec", containerID, "sh", "-c", systemdReadyProbe)
 		switch {
 		case err == nil && out == "ready":
 			s.logger.Info("systemd is ready for cloud-init commands",
@@ -334,28 +333,21 @@ func (s *Service) execInContainerOutput(ctx context.Context, containerID string,
 	return out, nil
 }
 
+// runDocker returns the engine CLI's standard output. Its standard error is
+// kept apart: a warning from the engine, or from the sudo in front of it, would
+// otherwise become part of a container ID or of the IDs `ps` lists.
 func (s *Service) runDocker(ctx context.Context, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, s.cfg.DockerBinary, args...)
-	output, err := cmd.CombinedOutput()
-	trimmed := strings.TrimSpace(string(output))
-	if err != nil {
-		return "", s.dockerError(args, trimmed, err)
-	}
-	return trimmed, nil
-}
-
-// runDockerStdout runs Docker as runDocker does, but returns only what the
-// command wrote to stdout. It is for a caller that compares the output with a
-// fixed text. When the command fails, the error holds what it wrote to stderr.
-func (s *Service) runDockerStdout(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, s.cfg.DockerBinary, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", s.dockerError(args, strings.TrimSpace(stderr.String()), err)
+	err := cmd.Run()
+	trimmed := strings.TrimSpace(stdout.String())
+	if err != nil {
+		message := strings.TrimSpace(stderr.String() + "\n" + stdout.String())
+		return "", s.dockerError(args, message, err)
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return trimmed, nil
 }
 
 // dockerError makes the error of a failed Docker command from the text the
