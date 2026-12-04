@@ -83,6 +83,7 @@ func EnsureKubernetesVersionInClusterConfiguration(ctx context.Context, c client
 		func(raw []byte) ([]byte, bool, error) {
 			return SetKubernetesVersionInClusterConfiguration(raw, version)
 		},
+		false,
 		guard,
 		"",
 	)
@@ -124,12 +125,26 @@ func EnsureOperatorExtraArgsInClusterConfiguration(
 		func(raw []byte) ([]byte, bool, error) {
 			return SetOperatorExtraArgsInClusterConfiguration(raw, kubernetesVersion, args, previous)
 		},
+		false,
 		guard,
 		configurationID,
 	)
 }
 
 type clusterConfigurationMutation func([]byte) ([]byte, bool, error)
+
+// reconcileClusterConfiguration applies mutation to kubeadm-config's
+// ClusterConfiguration and writes it back when it changed, or only reports
+// whether it would with validateOnly.
+func reconcileClusterConfiguration(
+	ctx context.Context,
+	c client.Client,
+	operation string,
+	mutation clusterConfigurationMutation,
+	validateOnly bool,
+) (bool, error) {
+	return reconcileGuardedClusterConfiguration(ctx, c, operation, mutation, validateOnly, nil, "")
+}
 
 // reconcileGuardedClusterConfiguration is reconcileClusterConfiguration with a
 // guard and a fence. guard, if set, runs after kubeadm-config is read and before
@@ -141,6 +156,7 @@ func reconcileGuardedClusterConfiguration(
 	c client.Client,
 	operation string,
 	mutation clusterConfigurationMutation,
+	validateOnly bool,
 	guard WriteGuard,
 	fence string,
 ) (bool, error) {
@@ -154,8 +170,8 @@ func reconcileGuardedClusterConfiguration(
 		return false, fmt.Errorf("%s in ClusterConfiguration: %w", operation, err)
 	}
 	fenceChanged := fence != "" && cm.Annotations[ConfigurationAnnotation] != fence
-	if !changed && !fenceChanged {
-		return false, nil
+	if (!changed && !fenceChanged) || validateOnly {
+		return changed, nil
 	}
 	if guard != nil {
 		ok, err := guard(ctx)
@@ -180,33 +196,6 @@ func reconcileGuardedClusterConfiguration(
 		return false, fmt.Errorf("updating %s/%s: %w", kubeadmConfigNamespace, kubeadmConfigName, err)
 	}
 	return changed, nil
-}
-
-func reconcileClusterConfiguration(
-	ctx context.Context,
-	c client.Client,
-	operation string,
-	mutation clusterConfigurationMutation,
-	validateOnly bool,
-) (bool, error) {
-	cm, raw, err := getClusterConfiguration(ctx, c)
-	if err != nil {
-		return false, err
-	}
-
-	merged, changed, err := mutation(raw)
-	if err != nil {
-		return false, fmt.Errorf("%s in ClusterConfiguration: %w", operation, err)
-	}
-	if !changed || validateOnly {
-		return changed, nil
-	}
-
-	cm.Data[clusterConfigKey] = string(merged)
-	if err = c.Update(ctx, cm); err != nil {
-		return false, fmt.Errorf("updating %s/%s: %w", kubeadmConfigNamespace, kubeadmConfigName, err)
-	}
-	return true, nil
 }
 
 func getClusterConfiguration(ctx context.Context, c client.Client) (*corev1.ConfigMap, []byte, error) {
