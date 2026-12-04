@@ -189,6 +189,10 @@ helm template cluster-service-state chart --namespace management-state-system -f
 
 The state sample installs all six CRDs for a fresh datastore.
 
+`manager.infrastructureTemplateNamespace` defaults to the datastore state
+namespace. Use the same template name and namespace in the state and runtime
+releases so the manager's lookup matches its scoped permissions.
+
 Set `state.rbac.subjects` to the manager's actual identity. Local identities
 use a ServiceAccount name and namespace. An authenticated external SPIFFE
 identity can use a Kubernetes `User` subject, according to the datastore's
