@@ -6,8 +6,6 @@ package activities
 import (
 	"context"
 	"fmt"
-	"net"
-	"strconv"
 	"strings"
 	"time"
 
@@ -31,35 +29,6 @@ type KubeadmInitInput struct {
 	InstallCNIAfterInit bool
 
 	ClusterProvisioningConditionMessage string
-}
-
-// kubeadmControlPlaneEndpoint returns the address that kubeadm init records as
-// the cluster's controlPlaneEndpoint, and the names that NVKE adds to the API
-// server certificate for it. An external endpoint, which NVKE does not manage,
-// gives host:port and its host as the one certificate name. Without one the
-// address is the kube-vip VIP, then the IP of the initializing node, and NVKE
-// adds no name. Only an external endpoint and a VIP outlive that node, see
-// db.Cluster.HasStableControlPlaneEndpoint.
-//
-// A type that this controller does not know is an error. The address goes into
-// each certificate and each kubeconfig of the cluster, so a guess must not
-// reach kubeadm.
-func kubeadmControlPlaneEndpoint(cluster db.Cluster, nodeIP string) (string, []string, error) {
-	switch cluster.ControlPlaneEndpointType {
-	case db.ControlPlaneEndpointTypeExternal:
-		host, port := cluster.ControlPlaneEndpointHost, cluster.ControlPlaneEndpointPort
-		if host == "" || port < 1 || port > 65535 {
-			return "", nil, fmt.Errorf("cluster %s has an external control-plane endpoint with host %q and port %d", cluster.Name, host, port)
-		}
-		return net.JoinHostPort(host, strconv.Itoa(port)), []string{host}, nil
-	case "":
-		if vip := strings.TrimSpace(cluster.ControlPlaneVIP); vip != "" {
-			return vip, nil, nil
-		}
-		return nodeIP, nil, nil
-	default:
-		return "", nil, fmt.Errorf("cluster %s has the control-plane endpoint type %q, which this controller does not support", cluster.Name, cluster.ControlPlaneEndpointType)
-	}
 }
 
 func (a *Activities) KubeadmInit(ctx context.Context, input KubeadmInitInput) error {
@@ -107,9 +76,10 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		return err
 	}
 
-	controlPlaneEndpoint, apiServerCertSANs, err := kubeadmControlPlaneEndpoint(cluster, node.IP)
-	if err != nil {
-		return err
+	// Use the control plane VIP if set, otherwise fallback to the node IP
+	controlPlaneEndpoint := cluster.ControlPlaneVIP
+	if controlPlaneEndpoint == "" {
+		controlPlaneEndpoint = node.IP
 	}
 
 	status, err := a.nodeAgentClient.GetKubeadmStatus(ctx, node)
@@ -148,7 +118,6 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		KubeadmContainerMode:  kubeadmContainerMode,
 		SystemReservedMemory:  nodePool.SystemReservedMemory,
 		KubeReservedMemory:    nodePool.KubeReservedMemory,
-		APIServerCertSANs:     apiServerCertSANs,
 	}
 	initConfig.ExtraArgs, err = a.controlPlaneExtraArgs(ctx, cluster, node)
 	if err != nil {
