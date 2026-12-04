@@ -67,6 +67,9 @@ type Parameters struct {
 	// MonitoringWorkers is how many monitoring nodes the hardware tenant gets beside its workers.
 	MonitoringWorkers int `json:"monitoringWorkers,omitempty"`
 
+	// TenantControlPlaneNodes is how many control-plane nodes the hardware tenant gets.
+	TenantControlPlaneNodes int `json:"tenantControlPlaneNodes,omitzero"`
+
 	// SuiteTimeoutMinutes is how long the suite may run before Ginkgo stops it
 	// and tears the machines down. The timeouts around it are derived from
 	// this one, so they cannot be set to disagree.
@@ -99,6 +102,9 @@ func (p Parameters) validate() error {
 	}
 	if p.MonitoringWorkers < 0 {
 		return fmt.Errorf("monitoringWorkers is %d, which is not a number of nodes", p.MonitoringWorkers)
+	}
+	if p.TenantControlPlaneNodes < 0 {
+		return fmt.Errorf("tenantControlPlaneNodes is %d, and a tenant needs at least one control plane", p.TenantControlPlaneNodes)
 	}
 	if p.SuiteTimeoutMinutes < 0 {
 		return fmt.Errorf("suiteTimeoutMinutes is %d, which is not a duration", p.SuiteTimeoutMinutes)

@@ -121,6 +121,8 @@ nvkeSystemNamespace:
 #   .../nvke-controller  controller/v0.3.0-rc.1 onward (#1950)
 # The two older repositories no longer exist on GHCR, so only nvke-controller
 # resolves, and only for controller/v0.3.0-rc.1 and later.
+# The package is private today, not a public download, so the nodes do not pull
+# it: stage the image on them or set images.controller to one you built.
 #
 # This block becomes redundant once the item installs a published chart rather
 # than ../charts/controller: the chart carries the repository as its default

@@ -61,7 +61,7 @@ type ChannelCatalogVersion struct {
 // CatalogView preserves the operator's reference preference within each published selector.
 // An empty channel has no catalog entry. ListVersions determines the default and display order.
 func (in ClusterReleaseChannel) CatalogView(releases map[string]ClusterRelease) (CatalogEntry[ChannelCatalogSpec], bool, error) {
-	view := CatalogEntry[ChannelCatalogSpec]{Metadata: CatalogMetadata{Name: in.Name}}
+	view := CatalogEntry[ChannelCatalogSpec]{Metadata: CatalogMetadata{Name: in.Name, UID: string(in.UID)}}
 	projected, err := projection.JSON[CatalogClusterReleaseChannelSpec](in.Spec)
 	view.Spec.CatalogClusterReleaseChannelSpec = projected
 	if err != nil {

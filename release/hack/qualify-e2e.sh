@@ -104,7 +104,7 @@ inputs() {
       echo KEEP_SITE KEEP_TENANT DRY_RUN SITE_TENANT_EXCLUDE SITE_STAGE SITE_NVKE_CONTROLLER_VERSION CLI_VERSION \
         CAPI_PROVISIONED_VERSION OS_IMAGE_VERSIONS CAPABILITIES SITE_ENVIRONMENT \
         NVKE_CONTROLLER_NAMESPACE NVKE_CONTROLLER_SERVICE E2E_TENANT_WORKERS E2E_MONITORING_WORKERS \
-        SUITE_TIMEOUT_MINUTES TENANT_GPU_RUNTIME E2E_KAPS_BENCH_RUN_SPECS E2E_KAPS_BENCH_DIR
+        E2E_TENANT_CONTROL_PLANE_NODES SUITE_TIMEOUT_MINUTES TENANT_GPU_RUNTIME E2E_KAPS_BENCH_RUN_SPECS E2E_KAPS_BENCH_DIR
       ;;
   esac
 }
@@ -121,8 +121,12 @@ require_inputs() {
 
 # What the suite writes in its package directory, and the ones of them that
 # are text and so can carry a credential in an error message.
+# qualify-e2e-artifacts is the suite's -e2e.artifacts-dir: kube-bench results
+# from a run that installs the GPU runtime. It is collected locally, not
+# uploaded; the scan's summary is in qualify-e2e.log.
 artifacts=(qualify-e2e.log qualify-e2e.junit.xml qualify-e2e.report.json
-  nvkectl-diagnostics.tar.gz tenant-diagnostics.json site-cluster-state.txt kaps-bench-results.tar.gz)
+  nvkectl-diagnostics.tar.gz tenant-diagnostics.json site-cluster-state.txt kaps-bench-results.tar.gz
+  qualify-e2e-artifacts)
 scrubbed=(qualify-e2e.log qualify-e2e.junit.xml qualify-e2e.report.json tenant-diagnostics.json site-cluster-state.txt)
 
 # One entry per stream of every combination. A stream's parameters are what
@@ -168,6 +172,7 @@ matrix_entries() {
           environment: ($s.parameters.environment // ""),
           tenant_workers: (($s.parameters.tenantWorkers // 0) | if . == 0 then "" else tostring end),
           monitoring_workers: (($s.parameters.monitoringWorkers // 0) | if . == 0 then "" else tostring end),
+          tenant_control_plane_nodes: (($s.parameters.tenantControlPlaneNodes // 0) | if . == 0 then "" else tostring end),
           suite_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // 0) | if . == 0 then "" else tostring end),
           kaps_bench_run_specs: (($s.parameters.kapsBenchRunSpecs // []) | join(",")),
           job_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // $suite) + $overhead),
@@ -231,11 +236,12 @@ step_stream_env() {
   emit UBUNTU "$(field ubuntu)"
   emit CAPI_PROVISIONED_VERSION "$(field capi_provisioned)"
   # The stream's run settings. Empty leaves the run as it is for a stream that
-  # names none: the provider's environment, a one worker tenant with no
-  # monitoring node, the default suite timeout and no kaps-bench.
+  # names none: the provider's environment, a tenant of one control plane and
+  # one worker with no monitoring node, the default suite timeout and no kaps-bench.
   emit E2E_ENVIRONMENT "$(field environment)"
   emit E2E_TENANT_WORKERS "$(field tenant_workers)"
   emit E2E_MONITORING_WORKERS "$(field monitoring_workers)"
+  emit E2E_TENANT_CONTROL_PLANE_NODES "$(field tenant_control_plane_nodes)"
   emit SUITE_TIMEOUT_MINUTES "$(field suite_timeout_minutes)"
   emit E2E_KAPS_BENCH_RUN_SPECS "$(field kaps_bench_run_specs)"
 }
@@ -715,8 +721,9 @@ log_to() {
 step_run() {
   cd "${e2e}"
   # A run that was interrupted, or the suite run by hand, leaves its outputs
-  # here, and the artifacts step would collect them as this run's.
-  rm -f "${artifacts[@]}" site-bundle*
+  # here, and the artifacts step would collect them as this run's. -r because
+  # qualify-e2e-artifacts is a directory, which -f alone fails on.
+  rm -rf "${artifacts[@]}" site-bundle*
   # GitHub masks a secret as it is stored, so a withheld URL's host, named
   # alone in an error, would reach the job log, which this public
   # repository publishes. withhold covers the artifacts.
@@ -740,6 +747,7 @@ step_run() {
   local workers=()
   [ -z "${E2E_TENANT_WORKERS}" ] || workers=(-e2e.tenant-workers="${E2E_TENANT_WORKERS}")
   [ -z "${E2E_MONITORING_WORKERS}" ] || workers+=(-e2e.monitoring-workers="${E2E_MONITORING_WORKERS}")
+  [ -z "${E2E_TENANT_CONTROL_PLANE_NODES}" ] || workers+=(-e2e.tenant-control-plane-nodes="${E2E_TENANT_CONTROL_PLANE_NODES}")
   local gpu_runtime=()
   [ "${TENANT_GPU_RUNTIME}" != "true" ] || gpu_runtime=(-e2e.tenant-gpu-runtime)
   local kaps_bench=()
@@ -810,6 +818,7 @@ step_run() {
     -e2e.site-stage="${SITE_STAGE}" \
     -e2e.versions="${versions}" \
     -e2e.capabilities="${CAPABILITIES}" \
+    -e2e.artifacts-dir=qualify-e2e-artifacts \
     ${keep[@]+"${keep[@]}"} ${workers[@]+"${workers[@]}"} ${gpu_runtime[@]+"${gpu_runtime[@]}"} ${kaps_bench[@]+"${kaps_bench[@]}"} 2>&1 | log_to qualify-e2e.log
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"k8s.io/utils/ptr"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
@@ -165,6 +166,17 @@ func TestValidateCreateClusterRequestFields_ControlPlaneConfig(t *testing.T) {
 		req := validForgeCreateClusterRequest()
 		req.ControlPlaneVIP = "172.31.0.10"
 		req.ControlPlaneConfig = validForgeControlPlaneConfig()
+
+		err := svc.ValidateCreateClusterRequestFields(req)
+		require.NoError(t, err)
+	})
+
+	t.Run("accepts multiple control-plane nodes with an external controlPlaneEndpoint", func(t *testing.T) {
+		svc := clusterService{}
+		req := validForgeCreateClusterRequest()
+		req.ControlPlaneEndpoint = externalEndpoint("lb.example.com", 6443)
+		req.ControlPlaneConfig = validForgeControlPlaneConfig()
+		require.Greater(t, req.ControlPlaneConfig.DesiredCount, 1)
 
 		err := svc.ValidateCreateClusterRequestFields(req)
 		require.NoError(t, err)
@@ -360,6 +372,20 @@ func TestApplyClusterLevelControlPlaneSpecUpdate_DesiredCount(t *testing.T) {
 		require.Equal(t, 5, cluster.ControlPlaneConfig.DesiredCount)
 	})
 
+	t.Run("allows scale-up with an external controlPlaneEndpoint", func(t *testing.T) {
+		cluster := newCAPICluster(3, "")
+		cluster.ControlPlaneEndpointType = db.ControlPlaneEndpointTypeExternal
+		cluster.ControlPlaneEndpointHost = "172.31.0.20"
+		cluster.ControlPlaneEndpointPort = 6443
+		spec := db.ConfigSpecFromFull(cluster.ControlPlaneConfig)
+		desired := 5
+		err := svc.applyClusterLevelControlPlaneSpecUpdate(ctx, cluster, &api.UpdateClusterControlPlaneConfig{
+			DesiredCount: &desired,
+		}, &spec)
+		require.NoError(t, err)
+		require.Equal(t, 5, cluster.ControlPlaneConfig.DesiredCount)
+	})
+
 	t.Run("rejects desiredCount below 1", func(t *testing.T) {
 		cluster := newCAPICluster(3, "")
 		spec := db.ConfigSpecFromFull(cluster.ControlPlaneConfig)
@@ -435,10 +461,12 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 		controlPlaneVIP string
 		wantBadRequest  bool
 		allowWithoutVIP bool
+		endpointType    db.ControlPlaneEndpointType
 	}{
 		{name: "without VIP", wantBadRequest: true},
 		{name: "with VIP", controlPlaneVIP: "172.31.0.10"},
 		{name: "dev override without VIP", allowWithoutVIP: true},
+		{name: "with an external controlPlaneEndpoint", endpointType: db.ControlPlaneEndpointTypeExternal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			oldConfigID := uuid.New()
@@ -461,6 +489,7 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 					DesiredCount:           1,
 					ControlPlaneConfigSpec: currentSpec,
 				},
+				ControlPlaneEndpointType: tc.endpointType,
 			}
 			newProfile := "cfg-v2"
 			tx := &testutil.MockTx{}
@@ -473,6 +502,7 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 			})).Return(db.ControlPlaneConfiguration{
 				ID: newConfigID, ClusterID: cluster.ID,
 			}, nil)
+			tx.On("ListNodes", mock.Anything, mock.Anything).Return([]db.Node{}, nil).Maybe()
 			if tc.wantBadRequest {
 				currentConfigCall.Maybe()
 				createConfigCall.Maybe()
@@ -493,6 +523,71 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 			}
 			require.NoError(t, err)
 			tx.AssertExpectations(t)
+		})
+	}
+}
+
+// TestApplyClusterControlPlaneConfigUpdate_AdoptedControlPlane pins that an
+// adopted control plane refuses every rollout change, the Kubernetes version
+// included, and any desiredCount change.
+func TestApplyClusterControlPlaneConfigUpdate_AdoptedControlPlane(t *testing.T) {
+	newProfile, newRelease := "cfg-v2", "os-v2"
+	for _, tc := range []struct {
+		name       string
+		req        api.UpdateClusterControlPlaneConfig
+		version    string
+		notAdopted bool
+		asAdopted  bool
+		wantBad    string
+	}{
+		{name: "kubernetesVersion change", version: "1.37.0", wantBad: "kubernetesVersion"},
+		{name: "configProfile change", req: api.UpdateClusterControlPlaneConfig{Nico: &api.NicoControlPlaneProviderUpdate{ConfigProfile: &newProfile}}, wantBad: "configProfile"},
+		{name: "release change", req: api.UpdateClusterControlPlaneConfig{Nico: &api.NicoControlPlaneProviderUpdate{Release: &newRelease}}, wantBad: "release"},
+		{name: "desiredCount increase", req: api.UpdateClusterControlPlaneConfig{DesiredCount: ptr.To(5)}, wantBad: "desiredCount"},
+		{name: "desiredCount decrease", req: api.UpdateClusterControlPlaneConfig{DesiredCount: ptr.To(1)}, wantBad: "desiredCount"},
+		{name: "configProfile change on a cluster that was not adopted", req: api.UpdateClusterControlPlaneConfig{Nico: &api.NicoControlPlaneProviderUpdate{ConfigProfile: &newProfile}}, notAdopted: true},
+		// The record POST /clusters/self-adopt writes: no machine settings and no VIP.
+		{name: "as adopted: teleportEnabled", req: api.UpdateClusterControlPlaneConfig{TeleportEnabled: ptr.To(true)}, asAdopted: true},
+		{name: "as adopted: desiredCount increase", req: api.UpdateClusterControlPlaneConfig{DesiredCount: ptr.To(5)}, asAdopted: true, wantBad: "desiredCount"},
+		{name: "as adopted: desiredCount unchanged", req: api.UpdateClusterControlPlaneConfig{DesiredCount: ptr.To(3)}, asAdopted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configID := uuid.New()
+			spec := db.ControlPlaneConfigSpec{KubernetesVersion: "1.36.4"}
+			spec.SetNico(db.NicoControlPlaneProvider{InstanceTypePreference: []uuid.UUID{uuid.New()}, Release: "os-v1", ConfigProfile: "cfg-v1", SubnetIDs: []uuid.UUID{uuid.New()}})
+			version := tc.version
+			if version == "" {
+				version = "1.36.4"
+			}
+			vip := "172.31.0.10"
+			if tc.asAdopted {
+				spec = db.ControlPlaneConfigSpec{KubernetesVersion: "1.36.4"}
+				spec.SetNico(db.NicoControlPlaneProvider{DiskSelectionStrategy: db.DiskSelectionStrategy(api.DiskSelectionStrategyCreateSmallest)})
+				vip = ""
+			}
+			cluster := &db.Cluster{
+				ID: uuid.New(), ProviderType: db.ProviderTypeNico, Nico: &db.NicoClusterProvider{}, KubernetesVersion: version, ControlPlaneVIP: vip,
+				ControlPlaneConfig: db.ControlPlaneConfig{ConfigurationID: configID, DesiredCount: 3, ControlPlaneConfigSpec: spec},
+			}
+			if !tc.notAdopted {
+				cluster.Conditions.Adopted = db.NewCondition(true, "Adopted")
+			}
+			tx := &testutil.MockTx{}
+			tx.On("ListNodes", mock.Anything, mock.Anything).Return([]db.Node{{ControlPlane: true}}, nil).Maybe()
+			tx.On("GetControlPlaneConfiguration", mock.Anything, configID).Return(db.ControlPlaneConfiguration{ID: configID, ClusterID: cluster.ID, Config: spec}, nil).Maybe()
+			tx.On("CreateControlPlaneConfiguration", mock.Anything, mock.Anything).Return(db.ControlPlaneConfiguration{ID: uuid.New(), ClusterID: cluster.ID}, nil).Maybe()
+
+			err := (&clusterService{}).applyClusterControlPlaneConfigUpdate(context.Background(), tx, cluster, &tc.req)
+
+			if tc.wantBad == "" {
+				require.NoError(t, err)
+				return
+			}
+			var bad *badRequestError
+			require.ErrorAs(t, err, &bad)
+			assert.Contains(t, err.Error(), tc.wantBad)
+			assert.Contains(t, err.Error(), "adopted control plane")
+			tx.AssertNotCalled(t, "CreateControlPlaneConfiguration", mock.Anything, mock.Anything)
 		})
 	}
 }

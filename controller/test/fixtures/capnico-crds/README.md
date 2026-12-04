@@ -3,7 +3,7 @@
 The four `NicoCluster`, `NicoClusterTemplate`, `NicoMachine` and
 `NicoMachineTemplate` CustomResourceDefinitions, copied verbatim from
 `dsx-ai-factory/cluster-api-provider-nico` at the version this repository pins in
-`controller/go.mod` (currently **`v0.1.0`**).
+`controller/go.mod` (currently **`v0.2.0`**).
 
 ## Why they live here
 

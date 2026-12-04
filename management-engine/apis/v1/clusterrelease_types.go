@@ -32,6 +32,7 @@ type ClusterReleaseKubernetes struct {
 // ClusterRelease is what an operator publishes to make a control-plane release
 // available to the engine, and how that release is managed once published.
 // +kubebuilder:object:root=true
+// +kubebuilder:validation:XValidation:rule="!self.metadata.name.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')",message="resource names must not use the reserved UID format"
 // +kubebuilder:resource:scope=Cluster,path=clusterreleases,singular=clusterrelease
 // +kubebuilder:storageversion
 // +kubebuilder:printcolumn:name="Image",type=string,JSONPath=".spec.machineImageRef.name"

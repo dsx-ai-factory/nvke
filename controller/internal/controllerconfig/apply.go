@@ -99,6 +99,10 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 	cfg.CertificateObservationMaxAge = c.CredentialMonitoring.ObservationMaxAge.Duration
 	cfg.CertificateWarningDays = c.CredentialMonitoring.WarningDays
 
+	if c.ControlPlaneFailureDomainFallback.GracePeriod != nil {
+		cfg.ControlPlaneFailureDomainFallbackGracePeriod = c.ControlPlaneFailureDomainFallback.GracePeriod.Duration
+	}
+
 	cfg.KubeadmImageRepository = c.KubeadmImageRepository
 	cfg.CNIImageRegistry = c.CNIImageRegistry
 	cfg.InstallCNIAfterInit = c.InstallCNIAfterInit
@@ -159,6 +163,7 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 
 	cfg.PermissiveMode = c.APIAuth.Permissive
 	cfg.AllowControlPlaneWithoutVIP = c.AllowControlPlaneWithoutVIP
+	cfg.ClusterSelfAdoptionEnabled = c.ClusterSelfAdoptionEnabled
 	cfg.KubeVip.LocalASN = c.KubeVip.LocalASN
 	cfg.KubeVip.StaticPeerASN = c.KubeVip.StaticPeerASN
 }

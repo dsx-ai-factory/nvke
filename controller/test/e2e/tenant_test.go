@@ -12,6 +12,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -485,14 +486,7 @@ func nicoForgeTenant() testSpec {
 		// machine booting an OS image over the network and installing
 		// packages, none of which a container does.
 		//
-		// Provision is 45 rather than the 90 it was. A tenant that comes up
-		// takes about 16 minutes, measured across the runs that have passed,
-		// so 90 was five times the work and the whole of it was spent
-		// whenever a node could not be provisioned: the controller retries forever, so
-		// nothing flips Provisioning to False and the deadline is the only
-		// thing that ends the wait. Two runs cost two hours each to report
-		// that the time ran out. The wait also gives up when the message
-		// stops changing, which ends a stuck one sooner than either number.
+		// No Provision: tenantSubtree sizes it from the node count the flags ask for.
 		//
 		// Delete is 75 minutes because Forge takes 20 to 40 to actually
 		// release a machine, and sometimes much longer, and the cluster is not
@@ -502,7 +496,7 @@ func nicoForgeTenant() testSpec {
 		// by the suite's 150-minute -ginkgo.timeout: the delete starts about
 		// 42 minutes in, and the site sweep and release still need about 25
 		// after it.
-		options: nvke.Options{Provision: 45 * time.Minute, Delete: 75 * time.Minute, Poll: 30 * time.Second},
+		options: nvke.Options{Delete: 75 * time.Minute, Poll: 30 * time.Second},
 		// Provisioning only, because that is the path this lane exercises:
 		// a tenant is created on real hardware, its nodes reach Ready, and it
 		// is deleted. The rest assert against a running cluster and belong to
@@ -564,6 +558,29 @@ func requireNoMonitoringWithGPURuntime(plan tenantGPURuntimePlan, monitoring int
 	return nil
 }
 
+// requireControlPlaneVIP refuses more than one control-plane node on a site with no VIP.
+func requireControlPlaneVIP(controlPlaneNodes int, vip string) error {
+	if controlPlaneNodes > 1 && strings.TrimSpace(vip) == "" {
+		return fmt.Errorf("-e2e.tenant-control-plane-nodes is %d, and more than one control-plane node needs the site's controlPlaneVIP, "+
+			"which forge-perf reads from FORGE_PERF_CONTROL_PLANE_VIP", controlPlaneNodes)
+	}
+	return nil
+}
+
+// requireControlPlaneNodesOnForge refuses more than one control-plane node on a provider other than Forge.
+func requireControlPlaneNodesOnForge(controlPlaneNodes int, provider string) error {
+	if controlPlaneNodes > 1 && provider != forge.ProviderName {
+		return fmt.Errorf("-e2e.tenant-control-plane-nodes is %d, and provider %q builds one control-plane node: only the Forge tenant takes more",
+			controlPlaneNodes, provider)
+	}
+	return nil
+}
+
+// tenantProvisionTimeout returns how long a tenant of nodes machines gets to come up, a minute more per node above ten.
+func tenantProvisionTimeout(nodes int) time.Duration {
+	return 45*time.Minute + time.Duration(max(nodes-10, 0))*time.Minute
+}
+
 // nicoDSXTenant is nicoForgeTenant on a DSX datahall: one control-plane node
 // and the -e2e.tenant-workers workers, provisioned and deleted, validating
 // nothing that needs a cluster held open.
@@ -584,6 +601,11 @@ func nicoDSXTenant() testSpec {
 // can hand over a kubeconfig that did not exist at tree construction.
 func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 	return func(spec testSpec) {
+		// Only the hardware tenant takes its size from the flags, which are parsed by tree construction.
+		provision := tenantProvisionTimeout(tenantControlPlaneNodes + monitoringWorkers + tenantWorkers)
+		if spec.validate.tenantChecks {
+			spec.options.Provision = provision
+		}
 		var (
 			test    tenantTest
 			failed  bool
@@ -645,7 +667,7 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			if !spec.validate.provisioningOnly {
 				validateOIDCPostCreate(&test)
 			}
-			validateNodeReadinessPostCreate(&test)
+			validateNodeReadinessPostCreate(&test, provision)
 			if spec.validate.cisBenchmark {
 				validateCISBenchmark(&test, "after creation")
 			}
@@ -765,6 +787,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				tenantFailed := func() bool { return failed }
 				if tenantGPURuntime {
 					validateTenantGPURuntime(&test, gpuRuntime, tenantFailed)
+					if gpuRuntime.installs() {
+						reportCISBenchmark(&test, "after the GPU runtime install", tenantFailed, Label("gpu", "gpu-runtime", "cis-benchmark"))
+					}
 				}
 				validateTenant(laneTenantTarget(&test, tenantFailed), gpuRuntime.tenantSettings(laneTenantSettings, spec.shape, tenantWorkers))
 				if len(kapsBenchRunSpecs) > 0 {
@@ -1852,6 +1877,8 @@ func nicoForgeSpec(_ config.Config, name string, shape clusterShape) nvke.Cluste
 	// Pools come from -e2e.tenant-workers and -e2e.monitoring-workers rather than shape.workerPools.
 	pools, err := tenantWorkerPools(tenantWorkers, monitoringWorkers, kapsBenchRunSpecs)
 	Expect(err).NotTo(HaveOccurred(), "should build the tenant's worker pool")
+	controlPlane, err := forgeControlPlane(shape, site, controlPlaneType, tenantControlPlaneNodes)
+	Expect(err).NotTo(HaveOccurred(), "should build the tenant's control plane")
 
 	return nvke.ClusterSpec{
 		Name:              name,
@@ -1868,18 +1895,29 @@ func nicoForgeSpec(_ config.Config, name string, shape clusterShape) nvke.Cluste
 		SiteID:       site.ID,
 		VpcID:        site.VpcID,
 		NodePayloads: payloads,
-		ControlPlane: nvke.ControlPlane{
-			Config:        forgeControlPlaneConfig(shape.controlPlaneConfig, site, controlPlaneType),
-			EtcdEncrypted: shape.etcdEncrypted,
-			// Empty unless an entry asks for one, which the controller reads as "do not
-			// configure kube-vip". The Forge tenants were created without one,
-			// and so is every Forge create in this repository. The simulator
-			// backends advertise theirs through a BGP speaker the runner
-			// hosts, and a real site has no equivalent to borrow from.
-			ControlPlaneVIP: shape.controlPlaneVIP,
-		},
-		Workers: forgeNodePoolSpecs(pools, "worker", "w", site, workerType),
+		ControlPlane: controlPlane,
+		Workers:      forgeNodePoolSpecs(pools, "worker", "w", site, workerType),
 	}
+}
+
+// forgeControlPlane returns a control plane of controlPlaneNodes nodes behind the entry's VIP, else the site's above one node, or an error.
+func forgeControlPlane(shape clusterShape, site forge.Site, instanceType forge.InstanceType, controlPlaneNodes int) (nvke.ControlPlane, error) {
+	if controlPlaneNodes < 1 {
+		return nvke.ControlPlane{}, fmt.Errorf("-e2e.tenant-control-plane-nodes is %d, and a hardware tenant needs at least 1", controlPlaneNodes)
+	}
+	cfg := forgeControlPlaneConfig(shape.controlPlaneConfig, site, instanceType)
+	if cfg != nil {
+		cfg.DesiredCount = controlPlaneNodes
+	}
+	vip := shape.controlPlaneVIP
+	if controlPlaneNodes > 1 {
+		vip = cmp.Or(vip, site.ControlPlaneVIP)
+	}
+	return nvke.ControlPlane{
+		Config:          cfg,
+		EtcdEncrypted:   shape.etcdEncrypted,
+		ControlPlaneVIP: vip,
+	}, nil
 }
 
 // forgeControlPlaneConfig fills a cluster-level control-plane config from the
@@ -2154,9 +2192,8 @@ func nicoDSXSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterS
 		ControlPlane: nvke.ControlPlane{
 			Config:        dsxControlPlaneConfig(shape.controlPlaneConfig, site, controlPlaneType),
 			EtcdEncrypted: shape.etcdEncrypted,
-			// Empty, as on Forge, and here it is also the only option: each
-			// instance consumes a /31 and lands on the odd address, so the
-			// prefix has no spare address for a VIP to take.
+			// Empty is the only option here: each instance consumes a /31 and
+			// lands on the odd address, so the prefix has no spare address for a VIP to take.
 			ControlPlaneVIP: shape.controlPlaneVIP,
 		},
 		Workers: dsxNodePoolSpecs(pools, "worker", "w", site, workerType),

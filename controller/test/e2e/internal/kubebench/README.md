@@ -11,20 +11,22 @@ It runs in four CI lanes:
 
 None of these lanes is part of the merge gate.
 
+A qualification run that installs the GPU runtime with AICR (`-e2e.tenant-gpu-runtime`, `qualify local --tenant-gpu-runtime`) also scans its tenant, right after AICR's deployment checks, without judging it: `reportCISBenchmark` puts the summary in the spec's report entry and the log, and the results go under `qualify-e2e-artifacts/kube-bench/`, which `qualify local` moves into its run directory. The findings there can belong to NVKE's components or to the ones AICR installs, and they do not fail the run. NVIDIA, not a customer, chose all of them, so the scan judges section 5's audited checks without the register (`CheckWorkloads`).
+
 ## What a scan does
 
-1. Runs the pinned image (`Image`) in `default` with `kube-bench --benchmark cis-1.12 run --json`:
+1. Runs the pinned image (`Image`) in `default` with `kube-bench --benchmark cis-2.0 run --json`:
    - First, alone, the `policies` target, on the first control-plane node by name, through that node's admin kubeconfig. Section 5 lists the cluster's pods, so this pod carries none of what it checks for: it does not share the host's PID namespace, and runs as a service account of its own that mounts no token. If its audits return no rows, kubectl could not read the cluster, and the scan stops rather than report every section 5 check as a finding.
    - Then one pod per node, sharing the host's PID namespace and mounting the host's `/etc/passwd` and `/etc/group`, so kube-bench names file owners as the host does: control-plane nodes run the `master`, `controlplane`, `etcd` and `node` targets, and workers run `node`.
 2. Reads each pod's report from its log, deletes the pods and the service account, and evaluates the reports. Section 5 counts as the first control-plane node's:
-   - a `FAIL` or `WARN` is excepted when a register entry has its ID, and is a violation otherwise;
+   - a `FAIL` or `WARN` is excepted when a register entry has its ID, and is a violation otherwise. The AICR scan (`CheckWorkloads`) is the one exception: it counts a finding of section 5's audited checks as a violation even when an entry has its ID;
    - an entry is stale when kube-bench reported no check with its ID;
    - the scan passes with no violations and no stale entries. An entry whose check passed on every node is listed as unneeded and does not fail it, since the other kind of cluster may still need it.
 3. Writes `results.json` (every report and the evaluation) and `summary.txt`.
 
 ## The benchmark
 
-`Benchmark` is `cis-1.12`, the newest CIS Kubernetes benchmark the pinned kube-bench release ships. The scan names the benchmark because the release maps no Kubernetes version after 1.34.
+`Benchmark` is `cis-2.0`, the newest CIS Kubernetes benchmark the pinned kube-bench release, v0.17.0, ships. The scan names the benchmark because the release maps no Kubernetes version after 1.35.
 
 ## Scanning a cluster by hand
 
@@ -58,7 +60,7 @@ Add an entry to `exceptions.yaml`:
 
 - Write the title and reason in your own words. Do not copy benchmark text.
 - Where NVKE meets the check another way, name where: a file, a function, a pull request.
-- One entry per check. It applies on every node of every cluster, so where the reason differs between the site and tenant clusters, give both.
+- One entry per check. It applies on every node of every cluster, so where the reason differs between the site and tenant clusters, give both. An entry for one of section 5's audited checks does not apply to the AICR scan, which judges those checks without the register.
 - Quote `id`.
 
 `make test` in `controller/test/e2e` loads the register (`TestDefaultRegister`), so a malformed entry fails there before it reaches a lane.

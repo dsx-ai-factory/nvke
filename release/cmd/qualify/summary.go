@@ -228,6 +228,9 @@ func parameters(b *strings.Builder, p qualification.Parameters) {
 	if p.MonitoringWorkers != 0 {
 		parts = append(parts, "monitoring workers "+code(strconv.Itoa(p.MonitoringWorkers)))
 	}
+	if p.TenantControlPlaneNodes != 0 {
+		parts = append(parts, "tenant control-plane nodes "+code(strconv.Itoa(p.TenantControlPlaneNodes)))
+	}
 	if p.SuiteTimeoutMinutes != 0 {
 		parts = append(parts, "suite timeout "+code(strconv.Itoa(p.SuiteTimeoutMinutes)+"m"))
 	}
