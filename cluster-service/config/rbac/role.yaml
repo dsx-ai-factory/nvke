@@ -40,3 +40,18 @@ rules:
   verbs:
   - patch
   - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: manager-role
+  namespace: system
+rules:
+- apiGroups:
+  - ""
+  resourceNames:
+  - infra-templates
+  resources:
+  - configmaps
+  verbs:
+  - get

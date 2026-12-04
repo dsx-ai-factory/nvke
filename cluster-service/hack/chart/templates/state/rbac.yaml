@@ -8,7 +8,7 @@
   (dict "file" "roles/role" "kind" "ClusterRole" "subjects" $subjects "namespace" $namespace "suffix" "manager-role")
   (dict "file" "roles/leader_election_role" "kind" "Role" "subjects" $subjects "namespace" $namespace "suffix" "leader-election-role") }}
 {{- if .Values.manager.infrastructureTemplateConfigMap }}
-{{- $roles = append $roles (dict "file" "roles/infra_template_reader_role" "kind" "Role" "subjects" $subjects "namespace" (include "management-engine.infraTemplateNamespace" .) "suffix" "infra-template-reader" "templateReader" true) }}
+{{- $roles = append $roles (dict "file" "roles/role" "kind" "Role" "subjects" $subjects "namespace" (include "management-engine.infraTemplateNamespace" .) "suffix" "infra-template-reader" "templateReader" true) }}
 {{- end }}
 {{- $localMetrics := and .Values.controller.enabled .Values.manager.enabled (eq .Values.manager.stateAccess.mode "inCluster") .Values.metrics.enabled .Values.metrics.secure }}
 {{- if or $localMetrics .Values.state.rbac.metricsAuth }}
