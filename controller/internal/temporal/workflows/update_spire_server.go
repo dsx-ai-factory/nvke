@@ -16,15 +16,6 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/temporal/activities"
 )
 
-const (
-	// spireServerUpdateNodeSelectionChangeID gates which nodes the workflow
-	// schedules an update on: it skips nodes that run no SPIRE agent because
-	// they take their identity from the metadata service. Histories recorded
-	// before it scheduled ReconfigureNodeSpireAgent on every SPIFFE-enabled
-	// node that had an IP, and failed the rest.
-	spireServerUpdateNodeSelectionChangeID = "spire-server-update-node-selection"
-)
-
 // UpdateSpireServerInput is the input the PATCH /clusters/{clusterID}/spire-server
 // handler enqueues.
 type UpdateSpireServerInput struct {
@@ -76,16 +67,6 @@ func updateSpireServer(ctx workflow.Context, input UpdateSpireServerInput) error
 		},
 	})
 
-	// GetVersion checks workflow history, not the nodes it just listed. A
-	// workflow that recorded a schedule for a metadata-service node must
-	// replay that decision rather than make it again from this node selection.
-	selectsBySpireAgent := workflow.GetVersion(
-		ctx,
-		spireServerUpdateNodeSelectionChangeID,
-		workflow.DefaultVersion,
-		1,
-	) >= 1
-
 	type pending struct {
 		node   db.Node
 		future workflow.Future
@@ -93,19 +74,13 @@ func updateSpireServer(ctx workflow.Context, input UpdateSpireServerInput) error
 	var started []pending
 	var failed []string
 	for _, node := range nodes {
-		// Before the change ID, selection turned on SPIFFE alone; a replaying
-		// workflow has to keep making that call.
-		runsSpireAgent := node.SpiffeEnabled
-		if selectsBySpireAgent {
-			runsSpireAgent = node.NeedsSpireAgent()
-		}
-		if !runsSpireAgent {
+		if !node.NeedsSpireAgent() {
 			logger.Info("skipping SPIRE server update on node without a SPIRE agent", "node", node.Name)
 			continue
 		}
 		if node.IP == "" {
 			// It cannot be reached yet, so it still points at the old server.
-			logger.Error("SPIRE server update failed on node without an address", "node", node.Name)
+			logger.Error("SPIRE server update failed on node without an IP", "node", node.Name)
 			failed = append(failed, node.Name)
 			continue
 		}

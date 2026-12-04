@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	// noAddressMessage is the nodeAgentReady message for a node that has no
+	// noAddressMessage is the nodeAgentReady message for a node that has no IP
 	// address to dial.
-	noAddressMessage = "Node has no address to dial"
+	noAddressMessage = "Node has no IP address"
 )
 
 type nodeAgentProbe struct {
