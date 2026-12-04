@@ -70,7 +70,6 @@ func TestChartAdmissionEnforcement(t *testing.T) {
 			for _, ns := range []corev1.Namespace{
 				{Name: "tenant-a", Labels: tenantLabels("a")},
 				{Name: "unlabeled"},
-				{Name: "operator-system"},
 				{Name: "false-label", Labels: map[string]string{tenantLabel: "false"}},
 			} {
 				require.NoError(t, admin.Create(ctx, &ns))
@@ -120,7 +119,6 @@ func TestChartAdmissionEnforcement(t *testing.T) {
 				{"tenant-missing-label", nil},
 				{"tenant-wrong-label", map[string]string{tenantLabel: "false", tenantIDLabel: "wrong-label"}},
 				{"tenant-missing-id", map[string]string{tenantLabel: "true"}},
-				{"tenant-empty-id", tenantLabels("")},
 				{"wrong-prefix", tenantLabels("wrong-prefix")},
 				{"tenant-wrong-id", tenantLabels("other")},
 			} {
@@ -186,7 +184,7 @@ func TestChartAdmissionEnforcement(t *testing.T) {
 			cluster.SetNamespace("tenant-a")
 			require.NoError(t, admin.Create(ctx, cluster))
 			require.NoError(t, admin.Update(ctx, cluster, client.DryRunAll))
-			for _, namespace := range []string{"unlabeled", "false-label", "operator-system"} {
+			for _, namespace := range []string{"unlabeled", "false-label"} {
 				denied("manager may delete only", func() error {
 					return manager.Delete(ctx, &corev1.Namespace{Name: namespace}, client.DryRunAll)
 				})

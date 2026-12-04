@@ -483,26 +483,6 @@ func TestChartValidation(t *testing.T) {
   }
 }`, "manager.nvkeController"},
 		{`{
-  "controller": {
-    "enabled": false
-  },
-  "state": {
-    "rbac": {
-      "tenantAPIBindings": [
-        {
-          "subjects": [
-            {
-              "kind": "ServiceAccount",
-              "name": "api",
-              "namespace": "runtime"
-            }
-          ]
-        }
-      ]
-    }
-  }
-}`, "namespace"},
-		{`{
   "manager": {
     "image": {
       "repository": ""

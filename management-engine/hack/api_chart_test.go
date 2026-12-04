@@ -411,24 +411,11 @@ func TestChartAPIExamples(t *testing.T) {
 
 func TestChartAPIBindingMerge(t *testing.T) {
 	objects, out, err := renderChart(t, `{
-  "controller": {
-    "enabled": false
-  },
-  "tenantAPI": {
-    "enabled": true,
-    "namespace": "tenant-one"
-  },
-  "state": {
-    "rbac": {
-      "tenantAPISubjects": [
-        {
-          "kind": "ServiceAccount",
-          "name": "existing",
-          "namespace": "other"
-        }
-      ]
-    }
-  }
+  "controller":{"enabled":false},
+  "tenantAPI":{"enabled":true,"namespace":"tenant-one"},
+  "state":{"rbac":{"tenantAPISubjects":[
+    {"kind":"ServiceAccount","name":"existing","namespace":"other"}
+  ]}}
 }`)
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)

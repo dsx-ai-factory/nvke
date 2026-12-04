@@ -222,12 +222,11 @@ the shipped development and state identities; `config/dev` adjusts the manager
 identity to its local namespace. Patch `componentUsers` and `componentGroups`
 when binding different datastore identities or changing their names or namespaces.
 
-Create tenant namespaces with both labels before admission is installed, or let
-the tenant API create them once caller-derived routing is deployed. Leave system
-and operator namespaces unlabeled. `state.rbac.tenantAPISubjects` lists each API
+Set both labels when creating tenant namespaces. For existing development
+namespaces, set both labels before enabling immutability. Leave system and
+operator namespaces unlabeled. `state.rbac.tenantAPISubjects` lists each API
 service identity once; the chart rejects the old per-namespace
-`state.rbac.tenantAPIBindings` setting. The server's temporary `--namespace`
-option still selects its request namespace until caller-derived routing is deployed.
+`state.rbac.tenantAPIBindings` setting.
 
 ## Separate installations
 
