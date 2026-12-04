@@ -353,11 +353,6 @@ type NodePool struct {
 	NodeAgent *NodeAgentSettings `bun:"node_agent,type:jsonb"`
 }
 
-// NodeAgentTokenSource returns where the pool's nodes' agents get their token.
-func (n *NodePool) NodeAgentTokenSource() NodeAgentTokenSource {
-	return n.NodeAgent.TokenSource()
-}
-
 // NodeTaint is a Kubernetes taint stored as the desired set for every node in a pool.
 type NodeTaint struct {
 	Key    string `json:"key"`

@@ -87,11 +87,6 @@ func (n *NodeSet) CAPIProvider() (CAPINodePoolProvider, error) {
 	return *cloneCAPINodePoolProvider(*n.Capi), nil
 }
 
-// NodeAgentTokenSource returns where the node set's nodes' agents get their token.
-func (n *NodeSet) NodeAgentTokenSource() NodeAgentTokenSource {
-	return n.NodeAgent.TokenSource()
-}
-
 func (n *NodeSet) LaunchLayerProvider() (LaunchLayerNodePoolProvider, error) {
 	if n.LaunchLayer == nil {
 		return LaunchLayerNodePoolProvider{}, fmt.Errorf("%w: node set %s launch_layer", ErrMissingProviderPayload, n.ID)

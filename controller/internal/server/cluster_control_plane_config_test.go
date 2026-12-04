@@ -943,7 +943,7 @@ func TestControlPlaneConfigSpecFromCreateAPI_NestedProviders(t *testing.T) {
 		assert.JSONEq(t, `{"kind":"DockerMachineTemplate"}`, string(spec.Capi.InfraMachineTemplatePreferences[0]))
 		assert.Empty(t, spec.Capi.SpireAttestationMethod)
 		assert.Equal(t, []string{"prep"}, spec.Capi.PreKubeadmCommands)
-		assert.Equal(t, db.NodeAgentTokenSourceMetadataService, spec.NodeAgentTokenSource())
+		assert.Equal(t, db.NodeAgentTokenSourceMetadataService, spec.NodeAgentConfig.NodeAgentSettings().TokenSource())
 		assert.Equal(t, nodeAgentMetadataServiceAPI(ptr.To(constants.DSXMetadataServiceURL)),
 			apiNodeAgentConfigFromDB(spec.NodeAgentConfig).Authentication)
 	})

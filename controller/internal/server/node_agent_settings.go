@@ -65,20 +65,18 @@ func dbNodeAgentAuthenticationFromAPI(authentication *api.NodeAgentAuthenticatio
 	if authentication == nil || authentication.TLSJWT == nil {
 		return nil
 	}
-	out := &db.NodeAgentTLSJWTAuth{}
 	switch {
 	case authentication.TLSJWT.MetadataService != nil:
 		baseURL := constants.DSXMetadataServiceURL
 		if url := authentication.TLSJWT.MetadataService.BaseURL; url != nil && *url != "" {
 			baseURL = *url
 		}
-		out.MetadataService = &db.NodeAgentMetadataServiceAuth{BaseURL: baseURL}
+		return db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, baseURL).Authentication
 	case authentication.TLSJWT.TokenExchange != nil:
-		out.TokenExchange = &db.NodeAgentTokenExchangeAuth{}
+		return db.NewNodeAgentSettings(db.NodeAgentTokenSourceTokenExchange, "").Authentication
 	default:
 		return nil
 	}
-	return &db.NodeAgentAuthentication{TLSJWT: out}
 }
 
 func apiNodeAgentAuthenticationFromDB(authentication *db.NodeAgentAuthentication) *api.NodeAgentAuthentication {

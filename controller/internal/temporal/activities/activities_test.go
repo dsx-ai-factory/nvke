@@ -44,7 +44,7 @@ func TestUnit_NodeAgentBootstrapFiles(t *testing.T) {
 			tlsJWT:          true,
 			externalMTLS:    true,
 			metadataService: true,
-			wantArgs:        "AGENT_ARGS=\"--secure-server-port 15005 --nvke-controller-client-ca-bundle=/etc/nke/controller-ca.crt --grpc-auth-mode=tls-jwt --dsx-identity-metadata-url=http://169.254.169.254\"\n",
+			wantArgs:        "AGENT_ARGS=\"--secure-server-port 15005 --nvke-controller-client-ca-bundle=/etc/nke/controller-ca.crt --grpc-auth-mode=tls-jwt --dsx-identity-metadata-url=http://metadata.example.test\"\n",
 		},
 		"metadata service identity without JWT": {
 			externalMTLS:    true,
@@ -71,7 +71,7 @@ func TestUnit_NodeAgentBootstrapFiles(t *testing.T) {
 				NodeAgentTLSJWTEnabled:       params.tlsJWT,
 			}
 			if params.metadataService {
-				node.NodeAgent = db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "")
+				node.NodeAgent = db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "http://metadata.example.test")
 			}
 			files, err := activities.nodeAgentBootstrapFiles(node)
 			require.NoError(t, err)
