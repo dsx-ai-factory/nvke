@@ -66,7 +66,6 @@ func generate(binary string, check bool) (err error) {
 		{"config/dev/tenant-api-rbac.yaml", "files/api/tenant-api-rbac.yaml"},
 		{"config/dev/operator-api-rbac.yaml", "files/api/operator-api-rbac.yaml"},
 		{"config/rbac/role.yaml", "files/roles/role.yaml"},
-		{"config/rbac/infra_template_reader_role.yaml", "files/roles/infra_template_reader_role.yaml"},
 		{"config/rbac/leader_election_role.yaml", "files/roles/leader_election_role.yaml"},
 		{"config/rbac/metrics_auth_role.yaml", "files/roles/metrics_auth_role.yaml"},
 		{"hack/chart/values.schema.json", "values.schema.json"},

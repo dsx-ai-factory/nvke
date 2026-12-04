@@ -32,21 +32,13 @@ helm template cluster-service chart --namespace cluster-service-system -f config
 
 The sample delivers a development infrastructure template ConfigMap through
 `state.configMaps`, a list of objects with `name`, `namespace` and `data`.
-Replace the contents with the templates for your provider. Keep this ConfigMap
-in an operator-owned namespace on the datastore cluster.
-Go template expressions inside those strings remain literal for the manager to
-interpret. `manager.infrastructureTemplateConfigMap` names that ConfigMap. The manager
-reads it from `manager.infrastructureTemplateNamespace`, which defaults to the
-datastore state namespace. All tenants share this template; tenant-local
-ConfigMaps are ignored. The state package grants the manager `get` access to
-only this ConfigMap. For separate state and runtime releases, set the same
-ConfigMap name and namespace in both releases and publish the ConfigMap before
-creating clusters. For upgrades, publish the shared template and add its scoped
-permission before replacing the manager. Retain tenant-local access until the
-old manager is replaced, then remove the old copies and permissions. Coordinate
-state and manager upgrades when they use separate releases. When running the
-manager directly, set `--infra-template-namespace` alongside
-`--infra-template-configmap`.
+Replace the contents with your provider's templates, preserving literal Go
+template expressions. All tenants share the ConfigMap named by
+`manager.infrastructureTemplateConfigMap` in `manager.infrastructureTemplateNamespace`
+(default: the datastore state namespace); the manager has read access to that
+ConfigMap only. For separate state and runtime releases, use the same name and
+namespace in both. Publish the template before creating clusters.
+For direct runs, set `--infra-template-namespace` and `--infra-template-configmap`.
 
 Set `manager.image.repository` and `manager.image.tag` to a published image,
 or use a digest reference as the repository. Set `manager.nvkeController.endpoint`
