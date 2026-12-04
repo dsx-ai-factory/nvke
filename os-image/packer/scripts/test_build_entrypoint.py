@@ -284,7 +284,7 @@ class GuestUpdaterTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 calls = log.read_text().splitlines()
-                self.assertEqual(len(calls), 6, calls)
+                self.assertEqual(len(calls), 7, calls)
                 self.assertIn(f"-C {repo}/agent deb-arm64", calls[0])
                 self.assertIn(f"-C {repo}/os-image/packages/doca-ovs debs", calls[5])
                 self.assertIn("UBUNTU_SERIES=26.04", calls[5])
@@ -295,6 +295,8 @@ class GuestUpdaterTest(unittest.TestCase):
                 ovn = [call for call in calls if "/os-image/packages/cni-ovn debs" in call]
                 self.assertEqual(len(ovn), 1, calls)
                 self.assertIn("OCI_BIN=podman", ovn[0])
+                self.assertIn(f"-C {repo}/os-image/packages/nvke-node-boot debs", calls[6])
+                self.assertIn(f"OUT_DIR={artifacts}/debs", calls[6])
                 self.assertTrue((artifacts / "00-dhcp-all.yaml").is_file())
                 self.assertTrue((artifacts / "99-disable-network-config.cfg").is_file())
                 self.assertTrue((artifacts / "nvke-agent-spire.conf").is_file())
