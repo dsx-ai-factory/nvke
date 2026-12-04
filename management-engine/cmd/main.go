@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"os"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -169,6 +171,10 @@ func main() {
 		LeaderElectionNamespace: leaderElectionNamespace,
 		LeaderElectionID:        "management-engine.nke.nvidia.com",
 		Cache:                   cache.Options{DefaultNamespaces: watchNamespaces},
+		Client: client.Options{Cache: &client.CacheOptions{
+			// The shared template may be outside the tenant cache; its Role grants get only.
+			DisableFor: []client.Object{&corev1.ConfigMap{}},
+		}},
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
@@ -178,7 +184,6 @@ func main() {
 
 	if err := (&controllers.NVKEClusterReconciler{
 		Client:                     mgr.GetClient(),
-		InfraTemplateReader:        mgr.GetAPIReader(),
 		InfraTemplateNamespace:     infraTemplateNamespace,
 		NVKEController:             nvkeControllerClient,
 		InfraTemplateConfigMapName: infraTemplateConfigMapName,

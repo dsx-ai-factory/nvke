@@ -167,7 +167,8 @@ func changeCanonicalSources(t *testing.T, omitEnv bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	role = append(role, []byte("\n- apiGroups: [example.test]\n  resources: [sourcechecks]\n  verbs: [get]\n")...)
+	// The first rules belong to the ClusterRole, even when namespaced Roles follow.
+	role = bytes.Replace(role, []byte("\nrules:\n"), []byte("\nrules:\n- apiGroups: [example.test]\n  resources: [sourcechecks]\n  verbs: [get]\n"), 1)
 	if err := os.WriteFile("config/rbac/role.yaml", role, 0o644); err != nil {
 		t.Fatal(err)
 	}

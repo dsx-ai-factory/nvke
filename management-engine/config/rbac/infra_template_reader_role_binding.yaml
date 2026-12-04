@@ -11,7 +11,7 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: infra-template-reader
+  name: manager-role
 subjects:
 - kind: ServiceAccount
   name: controller-manager
