@@ -268,6 +268,17 @@ go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1
 `--stream` and `--stage` are required. `go run ./release/cmd/qualify local
 --help` lists every flag, and [Flags](#flags) describes them.
 
+Unless you pass `--plan`, the stream is looked up in the plan of `--scope`,
+which is `full` unless you name another. With `--plan`, it is looked up in that
+file and `--scope` is ignored. The `full` scope includes the Kubernetes 1.37 streams, so
+`--scope` is optional for them. To plan only that minor, name the `kube-1.37`
+scope. A stream outside the scope you name stops the run with
+`stream ... not found`:
+
+```bash
+go run ./release/cmd/qualify local --scope kube-1.37 --stream forge-l40s-amd64-ubuntu-24.04-kube-1.37 --stage full --from-source
+```
+
 `--from-source` builds the controller, nvkectl and capi-provisioned from your
 working tree, uncommitted changes included, and names their images under
 `localhost/nvke`, so no registry login is needed. The OS image, and the
@@ -782,12 +793,13 @@ job; `qualify local` runs the one stream you name.
 
 | Scope | Streams |
 |---|---|
-| `golden-path` | Ubuntu 24.04 on GB200, amd64 and arm64 site controllers, at site-2 |
-| `l40s` | Ubuntu 24.04 on L40S, amd64, at site-1 |
+| `golden-path` | Ubuntu 24.04 on GB200, amd64 and arm64 site controllers, at site-2, on Kubernetes 1.36 and 1.37 |
+| `l40s` | Ubuntu 24.04 on L40S, amd64, at site-1, on Kubernetes 1.36 and 1.37 |
 | `dsx` | the DSX datahalls, except GB300 |
 | `dsx-gb300` | GB300 on the third DSX datahall |
 | `perf` | the performance stream on the NVKE Scale Forge site: a tenant with three control-plane nodes, 20 workers and two monitoring nodes |
-| `full` | every Forge stream except the perf one: GB200 and L40S on Ubuntu 24.04 and 26.04 |
+| `full` | every Forge stream except the perf one: GB200 and L40S on Ubuntu 24.04 and 26.04, on Kubernetes 1.36 and 1.37 |
+| `kube-1.37` | every Forge stream on Kubernetes 1.37, without the 1.36 ones |
 
 The perf stream holds the NVKE Scale site for hours, so only a beta tag pushed
 on a perf day (through `Qualify perf`), a dispatch that names `perf`, or a run

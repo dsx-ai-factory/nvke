@@ -71,8 +71,8 @@ push also runs the `perf` scope through the
 
 | label | what it runs |
 |---|---|
-| `qualify-e2e` | `QUALIFY_E2E_SCOPE`, or `golden-path` when that is unset: Ubuntu 24.04 on GB200, both arches |
-| `qualify-e2e-l40s` | the `l40s` scope: Ubuntu 24.04 on L40S at site-1, amd64 |
+| `qualify-e2e` | `QUALIFY_E2E_SCOPE`, or `golden-path` when that is unset: Ubuntu 24.04 on GB200, both arches, on Kubernetes 1.36 and 1.37 |
+| `qualify-e2e-l40s` | the `l40s` scope: Ubuntu 24.04 on L40S at site-1, amd64, on Kubernetes 1.36 and 1.37 |
 | `qualify-e2e-dsx` | the `dsx` scope: the DSX datahalls except GB300, at stage `full` by default |
 | `qualify-e2e-dsx-gb300` | the `dsx-gb300` scope: the GB300 datahall, at stage `full` by default |
 | `qualify-e2e-dry-run` | everything except joining Teleport and running the suite |
