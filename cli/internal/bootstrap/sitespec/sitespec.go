@@ -691,13 +691,15 @@ func (v *validator) checkNode(path string, n Node, names, ips map[string]int) {
 		names[n.Name]++
 	}
 
+	ip := net.ParseIP(n.IP)
 	switch {
 	case n.IP == "":
 		v.addf("%s.ip is required", path)
-	case net.ParseIP(n.IP) == nil:
+	case ip == nil:
 		v.addf("%s.ip %q is not a valid IP address", path, n.IP)
 	default:
-		ips[n.IP]++
+		// String is canonical, so other spellings and IPv4-mapped forms of one address collide.
+		ips[ip.String()]++
 	}
 
 	// Optional, but a malformed one is worth catching here: it would otherwise
