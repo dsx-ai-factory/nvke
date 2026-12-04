@@ -355,7 +355,17 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// execs it internally. That failure surfaces as kind's own "failed to list
 	// clusters" rather than as a missing prerequisite, so check here where the
 	// error can say what is actually wrong.
-	if err := requireContainerRuntime(opts.lookPath); err != nil {
+	
+	// Before anything is stood up: resolve the container runtime once so all
+	// preflight checks, image operations, and the bootstrap engine use the same
+	// runtime. NVKECTL_RUNTIME_CLI=docker selects Docker; unset defaults to nerdctl.
+	runtimeCLI, err := bootstrapengine.ResolveRuntimeCLI()
+	if err != nil {
+		return err
+	}
+	
+	// Check that the resolved runtime is available on PATH.
+	if err := requireContainerRuntime(opts.lookPath, runtimeCLI); err != nil {
 		return err
 	}
 
@@ -431,7 +441,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	}
 	// The two images this repository builds are side-loaded, not pulled. A
 	// build that was never made fails here, before the cluster exists.
-	if err := requireLocalImages(ctx, engine, nvkeImages(cweCfg)...); err != nil {
+	if err := requireLocalImages(ctx, engine, runtimeCLI, nvkeImages(cweCfg)...); err != nil {
 		return err
 	}
 
@@ -516,7 +526,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// cluster and wait for the controller to report healthy on /readyz before going any
 	// further — there is nothing to dispatch a workflow to otherwise.
 	ctx = phases.enter(phaseEngineDeploy, nil)
-	if err := deployAndWaitForCWE(ctx, engine, cluster, cweCfg, opts.cweRunner, logger); err != nil {
+	if err := deployAndWaitForCWE(ctx, engine, cluster, cweCfg, opts.cweRunner, logger, runtimeCLI); err != nil {
 		return err
 	}
 
@@ -1196,9 +1206,10 @@ func deployAndWaitForCWE(
 	cweCfg controllerdeploy.Config,
 	cweRunner controllerdeploy.CommandRunner,
 	logger *slog.Logger,
+	runtimeCLI string,
 ) error {
 	for _, image := range nvkeImages(cweCfg) {
-		if err := ensureImageAvailable(ctx, engine, cluster, image, logger); err != nil {
+		if err := ensureImageAvailable(ctx, engine, cluster, image, logger, runtimeCLI); err != nil {
 			return fmt.Errorf("loading %s into bootstrap kind cluster: %w", image, err)
 		}
 	}
@@ -1330,14 +1341,13 @@ func waitForCWEHostEndpoint(ctx context.Context, baseURL string, timeout time.Du
 // prerequisite it is. Without this the first failure is kind's, several steps
 // in and phrased as a cluster-listing problem, because kind execs the runtime
 // itself rather than this process doing it.
-func requireContainerRuntime(lookPath func(string) (string, error)) error {
+func requireContainerRuntime(lookPath func(string) (string, error), runtimeCLI string) error {
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
-	if _, err := lookPath(bootstrapengine.RuntimeCLI); err != nil {
-		return fmt.Errorf("%s is required to bootstrap a site but was not found on PATH: %w\n"+
-			"the bootstrap cluster runs on nerdctl/containerd; Docker is not supported",
-			bootstrapengine.RuntimeCLI, err)
+	if _, err := lookPath(runtimeCLI); err != nil {
+		return fmt.Errorf("%s is required to bootstrap a site but was not found on PATH: %w",
+			runtimeCLI, err)
 	}
 	return nil
 }
@@ -1382,25 +1392,25 @@ func ensureImageAvailable(
 	cluster *bootstrapengine.Cluster,
 	image string,
 	logger *slog.Logger,
+	runtimeCLI string,
 ) error {
-	if out, err := engine.Runner.Run(ctx, nil, bootstrapengine.RuntimeCLI, "image", "inspect", image); err != nil {
+	if out, err := engine.Runner.Run(ctx, nil, runtimeCLI, "image", "inspect", image); err != nil {
 		// An absent binary is not a cache miss, and pulling cannot fix it.
 		// requireContainerRuntime catches this before any of it runs; this is
 		// defence in depth for a runtime that leaves PATH mid-bootstrap, and
 		// keeps the message the same either way.
 		if errors.Is(err, exec.ErrNotFound) {
-			return fmt.Errorf("%s is required to bootstrap a site but was not found on PATH: %w\n"+
-				"the bootstrap cluster runs on nerdctl/containerd; Docker is not supported",
-				bootstrapengine.RuntimeCLI, err)
+			return fmt.Errorf("%s is required to bootstrap a site but was not found on PATH: %w",
+				runtimeCLI, err)
 		}
 		if !hasRegistryHost(image) {
 			return missingLocalImageError(image, err, out)
 		}
-		logger.Info("image not cached locally; pulling", "image", image, "runtime", bootstrapengine.RuntimeCLI)
-		if out, err := engine.Runner.Run(ctx, nil, bootstrapengine.RuntimeCLI, "pull", image); err != nil {
+		logger.Info("image not cached locally; pulling", "image", image, "runtime", runtimeCLI)
+		if out, err := engine.Runner.Run(ctx, nil, runtimeCLI, "pull", image); err != nil {
 			return fmt.Errorf("%s pull %s: %w\n%s\n"+
 				"if this is an authentication failure, log in to the image's registry "+
-				"(e.g. `%s login nvcr.io`) and re-run", bootstrapengine.RuntimeCLI, image, err, out, bootstrapengine.RuntimeCLI)
+				"(e.g. `%s login nvcr.io`) and re-run", runtimeCLI, image, err, out, runtimeCLI)
 		}
 	}
 	return engine.LoadImage(ctx, cluster.Name, image)
@@ -1422,12 +1432,12 @@ func hasRegistryHost(image string) bool {
 // requireLocalImages checks that every image without a registry host is in
 // the local image store. Such an image cannot be pulled later, so this runs
 // before the cluster is created.
-func requireLocalImages(ctx context.Context, engine *bootstrapengine.Engine, images ...string) error {
+func requireLocalImages(ctx context.Context, engine *bootstrapengine.Engine, runtimeCLI string, images ...string) error {
 	for _, image := range images {
 		if hasRegistryHost(image) {
 			continue
 		}
-		if out, err := engine.Runner.Run(ctx, nil, bootstrapengine.RuntimeCLI, "image", "inspect", image); err != nil {
+		if out, err := engine.Runner.Run(ctx, nil, runtimeCLI, "image", "inspect", image); err != nil {
 			return missingLocalImageError(image, err, out)
 		}
 	}

@@ -24,6 +24,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -44,9 +45,9 @@ const (
 	// pins.
 	kindExperimentalProviderEnv = "KIND_EXPERIMENTAL_PROVIDER"
 
-	// RuntimeCLI is the container runtime front end, both as the value kind
-	// reads from kindExperimentalProviderEnv and as the binary callers shell
-	// out to for the image operations kind does not cover.
+	// RuntimeCLI is the default container runtime front end, both as the value
+	// kind reads from kindExperimentalProviderEnv and as the binary callers
+	// shell out to for the image operations kind does not cover.
 	RuntimeCLI = "nerdctl"
 
 	// netconfPathEnv is the environment form of nerdctl's --cni-netconfpath:
@@ -67,6 +68,27 @@ const (
 	createCleanupTimeout = 2 * time.Minute
 )
 
+// ResolveRuntimeCLI returns the container runtime front end. The default preserves
+// the upstream nerdctl workflow; NVKECTL_RUNTIME_CLI=docker selects Docker for
+// hosts where Docker is the supported runtime. Any other value is rejected
+// with an error at bootstrap time.
+func ResolveRuntimeCLI() (string, error) {
+	if cli := strings.TrimSpace(os.Getenv("NVKECTL_RUNTIME_CLI")); cli != "" {
+		switch cli {
+		case "docker", "nerdctl":
+			return cli, nil
+		default:
+			return "", fmt.Errorf("unsupported NVKECTL_RUNTIME_CLI=%q: must be docker or nerdctl", cli)
+		}
+	}
+	return RuntimeCLI, nil
+}
+
+// runtimeCLI is the internal version of ResolveRuntimeCLI.
+func runtimeCLI() (string, error) {
+	return ResolveRuntimeCLI()
+}
+
 // kindEnv returns the environment a kind invocation runs with, so kind
 // resolves clusters and images through containerd rather than its default.
 //
@@ -80,7 +102,7 @@ const (
 // CNI config on the node between kubeadm init and the CNI plugin writing its
 // own, so the first pods are sandboxed on the bootstrap bridge and keep that
 // address: CoreDNS then answers on a network the cluster's pods cannot reach.
-func kindEnv() map[string]string {
+func kindEnv() (map[string]string, error) {
 	return kindEnvAs(os.Geteuid(), os.Getenv(netconfPathEnv))
 }
 
@@ -88,15 +110,19 @@ func kindEnv() map[string]string {
 // NETCONFPATH wins unless it names SharedCNIConfDir, which is the directory this
 // exists to avoid and is replaced like an unset value. Rootless nerdctl keeps its
 // own per-user directory, which never reaches the node containerd.
-func kindEnvAs(euid int, netconfPath string) map[string]string {
-	env := map[string]string{kindExperimentalProviderEnv: RuntimeCLI}
+func kindEnvAs(euid int, netconfPath string) (map[string]string, error) {
+	cli, err := runtimeCLI()
+	if err != nil {
+		return nil, err
+	}
+	env := map[string]string{kindExperimentalProviderEnv: cli}
 	if netconfPath != "" && filepath.Clean(netconfPath) == SharedCNIConfDir {
 		netconfPath = ""
 	}
 	if euid == 0 && netconfPath == "" {
 		env[netconfPathEnv] = IsolatedCNIConfDir
 	}
-	return env
+	return env, nil
 }
 
 // NerdctlCNIConfigs returns the nerdctl network configs in dir, in name order.
@@ -281,7 +307,11 @@ func (e *Engine) Create(ctx context.Context, cfg Config) (*Cluster, error) {
 	}
 
 	e.log.Info("creating bootstrap kind cluster", "bootstrap_kind_cluster", cfg.ClusterName)
-	if out, err := e.Runner.Run(ctx, kindEnv(), "kind", args...); err != nil {
+	env, err := kindEnv()
+	if err != nil {
+		return nil, err
+	}
+	if out, err := e.Runner.Run(ctx, env, "kind", args...); err != nil {
 		// A SIGINT during `kind create` cancels ctx, and the runner execs
 		// through exec.CommandContext, so reusing ctx would skip the
 		// diagnostics and the delete and leave the retained node container
@@ -335,7 +365,11 @@ func (e *Engine) Delete(ctx context.Context, clusterName string) error {
 	}
 
 	e.log.Info("deleting bootstrap kind cluster", "bootstrap_kind_cluster", clusterName)
-	out, err := e.Runner.Run(ctx, kindEnv(), "kind", "delete", "cluster", "--name", clusterName)
+	env, err := kindEnv()
+	if err != nil {
+		return err
+	}
+	out, err := e.Runner.Run(ctx, env, "kind", "delete", "cluster", "--name", clusterName)
 	if err != nil {
 		return fmt.Errorf("kind delete cluster %s: %w\n%s", clusterName, err, out)
 	}
@@ -347,7 +381,11 @@ func (e *Engine) Delete(ctx context.Context, clusterName string) error {
 // created it, the same way create/delete/load are, so this only sees clusters
 // created through containerd.
 func (e *Engine) Exists(ctx context.Context, clusterName string) (bool, error) {
-	out, err := e.Runner.Run(ctx, kindEnv(), "kind", "get", "clusters")
+	env, err := kindEnv()
+	if err != nil {
+		return false, err
+	}
+	out, err := e.Runner.Run(ctx, env, "kind", "get", "clusters")
 	if err != nil {
 		// kind returns exit code 1 with "No kind clusters found." on stderr
 		// when none exist — that is not a failure of the query itself.
@@ -381,7 +419,11 @@ func (e *Engine) Kubeconfig(ctx context.Context, clusterName string) (string, er
 	}
 	path := filepath.Join(dir, "config")
 
-	out, err := e.Runner.Run(ctx, kindEnv(),
+	env, err := kindEnv()
+	if err != nil {
+		return "", err
+	}
+	out, err := e.Runner.Run(ctx, env,
 		"kind", "export", "kubeconfig", "--name", clusterName, "--kubeconfig", path)
 	if err != nil {
 		return "", fmt.Errorf("kind export kubeconfig %s: %w\n%s", clusterName, err, out)
@@ -418,22 +460,44 @@ func (e *Engine) LoadImage(ctx context.Context, clusterName, image string) error
 	}
 	defer cleanup()
 
-	out, err := e.Runner.Run(ctx, kindEnv(), "kind", "load", "image-archive", archivePath, "--name", clusterName)
+	env, err := kindEnv()
+	if err != nil {
+		return err
+	}
+	out, err := e.Runner.Run(ctx, env, "kind", "load", "image-archive", archivePath, "--name", clusterName)
 	if err != nil {
 		return fmt.Errorf("kind load image-archive %s into %s: %w\n%s", image, clusterName, err, out)
 	}
 	return nil
 }
 
-// saveImageArchive saves image to a temp tarball via `nerdctl save`. The
-// caller must call cleanup once done with the file.
+// saveImageArchive saves image to a temp tarball via `nerdctl save` or
+// `docker save`. The caller must call cleanup once done with the file.
 func saveImageArchive(ctx context.Context, runner CommandRunner, log *slog.Logger, image string) (path string, cleanup func(), err error) {
-	if err := flattenToHostPlatform(ctx, runner, RuntimeCLI, image); err != nil {
-		return "", nil, err
-	}
-	flags, names, err := prepareDigestRef(ctx, runner, log, RuntimeCLI, image)
+	cli, err := runtimeCLI()
 	if err != nil {
 		return "", nil, err
+	}
+	if err := flattenToHostPlatform(ctx, runner, cli, image); err != nil {
+		return "", nil, err
+	}
+	flags, names, err := prepareDigestRef(ctx, runner, log, cli, image)
+	if err != nil {
+		return "", nil, err
+	}
+
+	// For Docker with multi-platform tags, we need to pass --platform to save
+	// only the host platform's content. flattenToHostPlatform returns early for
+	// Docker, so we check here if it's a multi-platform tag.
+	var saveFlags []string
+	if cli == "docker" && !strings.Contains(image, "@sha256:") {
+		isIndex, platform, err := inspectDockerImageIndex(ctx, runner, image)
+		if err != nil {
+			log.Warn("docker image inspect failed, skipping platform flag", "image", image, "err", err)
+		} else if isIndex && platform != "" {
+			// Multi-platform tag: save only the host platform
+			saveFlags = []string{"--platform", platform}
+		}
 	}
 
 	f, err := os.CreateTemp("", "nvkectl-bootstrap-image-*.tar")
@@ -444,10 +508,10 @@ func saveImageArchive(ctx context.Context, runner CommandRunner, log *slog.Logge
 	_ = f.Close()
 	cleanup = func() { _ = os.Remove(archivePath) }
 
-	args := append(append([]string{"save"}, flags...), "-o", archivePath)
-	if out, err := runner.Run(ctx, nil, RuntimeCLI, append(args, names...)...); err != nil {
+	args := append(append(append([]string{"save"}, saveFlags...), flags...), "-o", archivePath)
+	if out, err := runner.Run(ctx, nil, cli, append(args, names...)...); err != nil {
 		cleanup()
-		return "", nil, fmt.Errorf("%s save %s: %w\n%s", RuntimeCLI, image, err, out)
+		return "", nil, fmt.Errorf("%s save %s: %w\n%s", cli, image, err, out)
 	}
 	return archivePath, cleanup, nil
 }
@@ -469,6 +533,11 @@ func saveImageArchive(ctx context.Context, runner CommandRunner, log *slog.Logge
 // `image inspect` just resolved, confirmed against a real nerdctl-provider
 // CI run: https://github.com/dsx-ai-factory/nvke/actions/runs/33088745329.
 func flattenToHostPlatform(ctx context.Context, runner CommandRunner, cli, image string) error {
+	// Docker images are already single-platform; no flattening needed.
+	if cli == "docker" {
+		return nil
+	}
+
 	repo, ok := repoOfTaggedRef(image)
 	if !ok {
 		return nil
@@ -514,7 +583,72 @@ func flattenToHostPlatform(ctx context.Context, runner CommandRunner, cli, image
 // platform the index lists. It returns the save flags and the names to save,
 // the image and that tag. Any other reference is returned under its own name
 // with no flags.
+//
+// For Docker, images are already single-platform; no special preparation needed.
 func prepareDigestRef(ctx context.Context, runner CommandRunner, log *slog.Logger, cli, image string) (flags, names []string, err error) {
+	// Docker images are already single-platform; no platform flattening needed.
+	// But for digest-pinned images, we still need to tag them so the node can resolve them.
+	if cli == "docker" {
+		tag, ok := localTagForDigestRef(image)
+		if !ok {
+			return nil, []string{image}, nil
+		}
+		// Docker's classic image store regenerates the manifest digest on export.
+		// Only allow digest-pinned images when using containerd image store.
+		if !usesContainerdImageStore(ctx, runner) {
+			return nil, nil, fmt.Errorf("digest-pinned image %q requires Docker's containerd image store; "+
+				"enable it via Docker Desktop Settings > Resources > Advanced > Use containerd for pulling and storing images, "+
+				"or configure Docker Engine with containerd snapshotter and restart daemon; "+
+				"or use a tagged reference instead", image)
+		}
+		// For digest-pinned multi-platform images, pull every platform listed
+		// First check if this is a locally cached single-manifest image.
+		// docker manifest inspect requires registry access and fails for
+		// single manifests that are only in the local store.
+		isIndex, _, err := inspectDockerImageIndex(ctx, runner, image)
+		if err != nil {
+			return nil, nil, fmt.Errorf("inspecting image %q: %w", image, err)
+		}
+		if !isIndex {
+			// Single manifest: just pull and tag, no platform enumeration needed.
+			log.Info("pulling single-manifest digest-pinned image for Docker",
+				"image", image)
+			if out, err := runner.Run(ctx, nil, cli, "pull", image); err != nil {
+				return nil, nil, fmt.Errorf("%s pull %s: %w\n%s", cli, image, err, out)
+			}
+			log.Info("tagging the digest-pinned image so the node can resolve it",
+				"image", image, "tag", tag)
+			if out, err := runner.Run(ctx, nil, cli, "tag", image, tag); err != nil {
+				return nil, nil, fmt.Errorf("%s tag %s %s: %w\n%s", cli, image, tag, err, out)
+			}
+			return nil, []string{image, tag}, nil
+		}
+
+		// Multi-platform index: fetch every child descriptor by digest to
+		// capture all content including attestation manifests with unknown
+		// platform. Pulling by platform alone misses unknown/unknown children.
+		log.Info("pulling every child of the pinned image index for Docker",
+			"image", image)
+		childDigests, err := indexChildDigests(ctx, runner, image)
+		if err != nil {
+			return nil, nil, fmt.Errorf("listing children for image %q: %w", image, err)
+		}
+		// Strip the existing @sha256:<digest> to get the repo portion,
+			// then append each child digest for pulling individually.
+			repo, _, _ := strings.Cut(image, "@sha256:")
+			for _, digest := range childDigests {
+				childRef := repo + "@" + digest
+				if out, err := runner.Run(ctx, nil, cli, "pull", childRef); err != nil {
+					return nil, nil, fmt.Errorf("%s pull %s: %w\n%s", cli, childRef, err, out)
+				}
+			}
+		log.Info("tagging the digest-pinned image so the node can resolve it",
+			"image", image, "tag", tag)
+		if out, err := runner.Run(ctx, nil, cli, "tag", image, tag); err != nil {
+			return nil, nil, fmt.Errorf("%s tag %s %s: %w\n%s", cli, image, tag, err, out)
+		}
+		return nil, []string{image, tag}, nil
+	}
 	tag, ok := localTagForDigestRef(image)
 	if !ok {
 		return nil, []string{image}, nil
@@ -551,8 +685,19 @@ func prepareDigestRef(ctx context.Context, runner CommandRunner, log *slog.Logge
 // of the manifest for this host's platform. The two differ when image is a
 // multi-arch index.
 func inspectTargetAndManifest(ctx context.Context, runner CommandRunner, cli, image string) (target, manifest string, err error) {
-	out, err := runner.Run(ctx, nil, cli, "image", "inspect", "--mode=native",
-		"--format", "{{.Image.Target.Digest}} {{.ManifestDesc.Digest}}", image)
+	args := []string{"image", "inspect"}
+	if cli == "nerdctl" {
+		args = append(args, "--mode=native")
+	}
+	// Docker uses .Descriptor for the target descriptor; nerdctl uses .Image.Target.Digest and .ManifestDesc.Digest
+	var format string
+	if cli == "docker" {
+		format = "{{.Descriptor.Digest}} {{.Manifest.Digest}}"
+	} else {
+		format = "{{.Image.Target.Digest}} {{.ManifestDesc.Digest}}"
+	}
+	args = append(args, "--format", format, image)
+	out, err := runner.Run(ctx, nil, cli, args...)
 	if err != nil {
 		return "", "", fmt.Errorf("%s image inspect %s: %w\n%s", cli, image, err, out)
 	}
@@ -563,6 +708,119 @@ func inspectTargetAndManifest(ctx context.Context, runner CommandRunner, cli, im
 		return "", "", fmt.Errorf("%s image inspect %s: want two sha256 digests, got %q", cli, image, out)
 	}
 	return target, manifest, nil
+}
+
+// inspectDockerImageIndex checks if a Docker image is a multi-platform index
+// and returns the host platform for export. Uses Docker-specific inspection.
+// Returns (isIndex, platform, error).
+func inspectDockerImageIndex(ctx context.Context, runner CommandRunner, image string) (bool, string, error) {
+	// Use Docker-specific format to get MediaType and platform info
+	// Read top-level Os, Architecture, Variant (Descriptor.Platform can be absent)
+	// and Descriptor.MediaType to detect index
+	out, err := runner.Run(ctx, nil, "docker", "image", "inspect",
+		"--format", "{{.Descriptor.MediaType}} {{.Os}} {{.Architecture}} {{.Variant}}", image)
+	if err != nil {
+		return false, "", fmt.Errorf("docker image inspect %s: %w", image, err)
+	}
+	out = strings.TrimSpace(out)
+	if out == "" {
+		return false, "", nil
+	}
+	parts := strings.Fields(out)
+	if len(parts) < 3 {
+		return false, "", nil
+	}
+	mediaType := parts[0]
+	// Build platform: os/arch[/variant] - omit trailing / when variant is empty
+	platform := parts[1] + "/" + parts[2]
+	if len(parts) >= 4 && parts[3] != "" {
+		platform += "/" + parts[3]
+	}
+	// Check if it's an OCI index or Docker manifest list (multi-platform)
+	// OCI index: application/vnd.oci.image.index.v1+json
+	// Docker manifest list: application/vnd.docker.distribution.manifest.list.v2+json
+	isIndex := mediaType == "application/vnd.oci.image.index.v1+json" ||
+		mediaType == "application/vnd.docker.distribution.manifest.list.v2+json"
+	return isIndex, platform, nil
+}
+
+// indexPlatforms enumerates all platforms listed in a multi-platform index
+// manifest using `docker manifest inspect`. Returns a list of platform strings
+// in os/arch[/variant] format, e.g. ["linux/amd64", "linux/arm64/v8"].
+func indexPlatforms(ctx context.Context, runner CommandRunner, image string) ([]string, error) {
+	// docker manifest inspect returns JSON describing all manifests in an index
+	out, err := runner.Run(ctx, nil, "docker", "manifest", "inspect", image)
+	if err != nil {
+		return nil, fmt.Errorf("docker manifest inspect %s: %w", image, err)
+	}
+	var manifest struct {
+		Manifests []struct {
+			Platform struct {
+				OS           string `json:"os"`
+				Architecture string `json:"architecture"`
+				Variant      string `json:"variant,omitempty"`
+			} `json:"Platform"`
+		} `json:"manifests"`
+	}
+	if err := json.Unmarshal([]byte(out), &manifest); err != nil {
+		return nil, fmt.Errorf("parsing manifest inspect output for %q: %w", image, err)
+	}
+	var platforms []string
+	for _, m := range manifest.Manifests {
+		platform := m.Platform.OS + "/" + m.Platform.Architecture
+		if m.Platform.Variant != "" {
+			platform += "/" + m.Platform.Variant
+		}
+		platforms = append(platforms, platform)
+	}
+	return platforms, nil
+}
+
+// indexChildDigests enumerates all child manifest digests in a multi-platform
+// index using `docker manifest inspect`. Returns a list of digest strings
+// (e.g. ["sha256:abc...", "sha256:def..."]) for pulling each child individually.
+// This captures all content including attestation manifests with unknown
+// platform, which platform-based pulls would miss.
+func indexChildDigests(ctx context.Context, runner CommandRunner, image string) ([]string, error) {
+	out, err := runner.Run(ctx, nil, "docker", "manifest", "inspect", image)
+	if err != nil {
+		return nil, fmt.Errorf("docker manifest inspect %s: %w", image, err)
+	}
+	var manifest struct {
+		Manifests []struct {
+			Digest string `json:"digest"`
+		} `json:"manifests"`
+	}
+	if err := json.Unmarshal([]byte(out), &manifest); err != nil {
+		return nil, fmt.Errorf("parsing manifest inspect output for %q: %w", image, err)
+	}
+	var digests []string
+	for _, m := range manifest.Manifests {
+		digests = append(digests, m.Digest)
+	}
+	return digests, nil
+}
+
+// usesContainerdImageStore checks if Docker is using the containerd image store.
+// The containerd image store preserves registry manifest digests on export.
+// Returns true if the store is containerd, false for the classic store.
+func usesContainerdImageStore(ctx context.Context, runner CommandRunner) bool {
+	// Check Docker's image store via DriverStatus for containerd snapshotter marker.
+	// DriverStatus is a list of [key value] pairs. Use JSON to parse reliably.
+	out, err := runner.Run(ctx, nil, "docker", "info", "--format", "{{json .DriverStatus}}")
+	if err != nil {
+		return false
+	}
+	var pairs [][]string
+	if err := json.Unmarshal([]byte(out), &pairs); err != nil {
+		return false
+	}
+	for _, p := range pairs {
+		if len(p) == 2 && p[0] == "driver-type" && p[1] == "io.containerd.snapshotter.v1" {
+			return true
+		}
+	}
+	return false
 }
 
 // localTagForDigestRef returns "<repo>:nvkectl-<first 12 hex digits>" for an
