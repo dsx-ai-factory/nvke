@@ -269,8 +269,10 @@ go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1
 --help` lists every flag, and [Flags](#flags) describes them.
 
 The stream is looked up in the plan of `--scope`, which is `full` unless you
-name another. A stream the `full` scope leaves out, such as the Kubernetes 1.37
-pilot, needs its own scope, or the run stops with `stream ... not found`:
+name another. The `full` scope includes the Kubernetes 1.37 streams, so
+`--scope` is optional for them. To plan only that minor, name the `kube-1.37`
+scope. A stream outside the scope you name stops the run with
+`stream ... not found`:
 
 ```bash
 go run ./release/cmd/qualify local --scope kube-1.37 --stream forge-l40s-amd64-ubuntu-24.04-kube-1.37 --stage full --from-source
