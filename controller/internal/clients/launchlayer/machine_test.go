@@ -45,7 +45,7 @@ func TestClient_CreateMachine_RejectsBeforeApplying(t *testing.T) {
 			node:        db.Node{SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS},
 			nodePool:    vmPool,
 			wantErrIs:   shared.ErrUnsupportedMachineConfig,
-			wantErrText: "SPIFFE-enabled LaunchLayer nodes without external mTLS require hostOSProfile",
+			wantErrText: `SPIFFE-enabled LaunchLayer vmProfile "ubuntu" requires external mTLS for the NVKE node-agent connection`,
 		},
 		"a Machine that cannot be built": {
 			nodeSet:     withoutKubernetesVersion,
