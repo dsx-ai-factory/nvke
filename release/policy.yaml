@@ -55,9 +55,9 @@ spec:
     dsx-gb300:
       selector: {provider: dsx, gpu: gb300}
 
-    # The performance stream on the NVKE Scale Forge site, on its own. Its
-    # tenant has more workers than a qualification's and a run holds the site
-    # for hours, so it is reached only by naming this scope.
+    # The performance stream on its own. Its tenant has more workers than a
+    # qualification's and a run holds the site for hours, so it is reached only
+    # by naming this scope.
     perf:
       selector: {profile: perf}
 
@@ -80,7 +80,7 @@ spec:
     # finishes a tenant, not when the spec exists.
     #
     # The perf stream is a Forge stream too and is left out, so the weekly run
-    # does not hold the NVKE Scale site. The perf scope selects it.
+    # does not hold that site. The perf scope selects it.
     full:
       selector: {provider: forge}
       exclude: {profile: perf}
@@ -125,8 +125,8 @@ spec:
     - name: forge-l40s-amd64-ubuntu-26.04-kube-1.36
       capabilities: {provider: forge, gpu: l40s, arch: amd64, ubuntu: "26.04", kube: "1.36"}
 
-    # The NVKE Scale Forge site, which sits in another org: the site node, the
-    # control plane and the workers all land on its high memory CPU type.
+    # The perf stream, which runs in another org: the site node, the control
+    # plane and the workers all land on a high memory CPU type.
     # The tenant has three control-plane nodes, 20 workers and two
     # monitoring nodes, kept for the benchmark's Prometheus, and the suite
     # may run for 400 minutes, which the timeouts around it are derived from.
