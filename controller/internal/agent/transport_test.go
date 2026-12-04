@@ -12,10 +12,9 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 )
 
-// A node with no address to dial has nothing to dial: Dial returns
-// ErrNoAddress for every authentication profile, before any credential setup
-// runs.
-func TestUnit_DialRejectsNodeWithNoAddress(t *testing.T) {
+// A node with no IP address has nothing to dial: Dial returns ErrNoAddress for
+// every authentication profile, before any credential setup runs.
+func TestUnit_DialRejectsNodeWithNoIP(t *testing.T) {
 	t.Parallel()
 	tests := map[string]db.Node{
 		"insecure node":      {},
