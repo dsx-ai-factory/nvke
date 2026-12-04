@@ -63,7 +63,7 @@ func TestValidateNodeAgentProfile(t *testing.T) {
 	var hostPool db.NodePool
 	hostPool.SetLaunchLayer(db.LaunchLayerNodePoolProvider{InstanceType: "bare-metal", HostOSProfile: "ubuntu"})
 	metadataServicePool := db.NodePool{
-		NodeAgent: &db.NodeAgentSettings{TokenSource: db.NodeAgentTokenSourceMetadataService},
+		NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
 	}
 	tests := map[string]struct {
 		profile  db.Node
@@ -133,7 +133,7 @@ func TestValidateNodeAgentProfile(t *testing.T) {
 		"tokenExchange pool without external mTLS is accepted": {
 			profile:  db.Node{SpiffeEnabled: true},
 			provider: db.ProviderTypeCAPI,
-			nodePool: db.NodePool{NodeAgent: &db.NodeAgentSettings{TokenSource: db.NodeAgentTokenSourceTokenExchange}},
+			nodePool: db.NodePool{NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceTokenExchange, "")},
 		},
 	}
 	for name, tt := range tests {

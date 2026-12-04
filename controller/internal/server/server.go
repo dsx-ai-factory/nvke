@@ -298,8 +298,10 @@ func NewServerImpl(
 	clusterService.k8sClient = k8sReader
 	clusterService.managementNamespace = cfg.ManagementNamespaceOrDefault()
 	clusterService.selfAdoptionEnabled = cfg.ClusterSelfAdoptionEnabled
-	nodes.PinAgentProfile(&clusterService.nodeAgentProfile, cfg)
-	nodes.PinAgentProfile(&nodePoolService.nodeAgentProfile, cfg)
+	// The deployment template carries no token source of its own; each request
+	// overlays the pool's before validating against it.
+	nodes.PinAgentProfile(&clusterService.nodeAgentProfile, cfg, nil)
+	nodes.PinAgentProfile(&nodePoolService.nodeAgentProfile, cfg, nil)
 
 	nodeService := NewNodeService(logger, database)
 	nodeService.allowControlPlaneWithoutVIP = cfg.AllowControlPlaneWithoutVIP

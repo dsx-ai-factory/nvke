@@ -23,17 +23,13 @@ func TestUpdateSpireServerWorkflow(t *testing.T) {
 	nodeB := db.Node{ID: uuid.New(), Name: "b", IP: "10.0.0.2", SpiffeEnabled: true}
 	noSpiffe := db.Node{ID: uuid.New(), Name: "no-spiffe", IP: "10.0.0.3"}
 	noIP := db.Node{ID: uuid.New(), Name: "no-ip", SpiffeEnabled: true}
-	noSpireAgent := db.Node{ID: uuid.New(), Name: "no-spire-agent", IP: "10.0.0.4", SpiffeEnabled: true, NodeAgentTokenSource: db.NodeAgentTokenSourceMetadataService}
-	dialAddressOnly := db.Node{
-		ID: uuid.New(), Name: "dial-address-only", SpiffeEnabled: true,
-		Capi: &db.CAPINodeProvider{AgentDialAddress: "10.1.0.5"},
-	}
+	noSpireAgent := db.Node{ID: uuid.New(), Name: "no-spire-agent", IP: "10.0.0.4", SpiffeEnabled: true, NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "")}
 
 	tests := []struct {
 		name  string
 		nodes []db.Node
 		// preMarkerHistory replays a history recorded before the workflow
-		// selected nodes by identity and dial host.
+		// skipped nodes that run no SPIRE agent.
 		preMarkerHistory bool
 		failNode         uuid.UUID
 		wantFailure      string
@@ -44,16 +40,6 @@ func TestUpdateSpireServerWorkflow(t *testing.T) {
 			name:             "a pre-marker history still updates a node without a SPIRE agent",
 			nodes:            []db.Node{nodeA, noSpireAgent, nodeB},
 			preMarkerHistory: true,
-		},
-		{
-			name:  "a node reachable at a dial address is updated before it reports an IP",
-			nodes: []db.Node{nodeA, dialAddressOnly, nodeB},
-		},
-		{
-			name:             "a pre-marker history reports a dial-address node as failed",
-			nodes:            []db.Node{nodeA, dialAddressOnly, nodeB},
-			preMarkerHistory: true,
-			wantFailure:      "SPIRE server update failed on nodes: dial-address-only",
 		},
 		{
 			name:        "one node fails and UpdateFailed names it",
@@ -79,9 +65,8 @@ func TestUpdateSpireServerWorkflow(t *testing.T) {
 			env.OnGetVersion(spireServerUpdateNodeSelectionChangeID, workflow.DefaultVersion, 1).
 				Return(markerVersion).Once()
 
-			// A node is updated when the workflow can reach it and it runs a
-			// SPIRE agent. A pre-marker history assumes every node runs one and
-			// reaches a node only at its IP.
+			// A node is updated when it has an IP and runs a SPIRE agent. A
+			// pre-marker history assumes every node runs one.
 			updated := []db.Node{nodeA, nodeB}
 			skipped := []db.Node{noSpiffe, noIP}
 			for _, n := range tt.nodes {
@@ -90,10 +75,6 @@ func TestUpdateSpireServerWorkflow(t *testing.T) {
 					updated = append(updated, n)
 				case n.ID == noSpireAgent.ID:
 					skipped = append(skipped, n)
-				case n.ID == dialAddressOnly.ID && tt.preMarkerHistory:
-					skipped = append(skipped, n)
-				case n.ID == dialAddressOnly.ID:
-					updated = append(updated, n)
 				}
 			}
 

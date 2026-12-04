@@ -1317,11 +1317,11 @@ components:
         version:
           type: string
           description: Exact agent release version. An empty value disables agent convergence.
-        tokenFrom:
+        authentication:
           x-fern-ignore: true
           allOf:
-            - $ref: "#/components/schemas/NodeAgentTokenSource"
-          description: Where new control-plane nodes' agents get their token.
+            - $ref: "#/components/schemas/NodeAgentAuthentication"
+          description: How new control-plane nodes' agents authenticate to the controller.
     ControlPlaneComponentConfig:
       description: Arguments for one control-plane component.
       type: object
@@ -1883,17 +1883,56 @@ components:
     #--------------------------------
     # Node Pool
     #--------------------------------
-    NodeAgentTokenSource:
+    NodeAgentTokenExchangeAuth:
       x-fern-ignore: true
-      type: string
-      enum: [tokenExchange, metadataService]
+      type: object
+      additionalProperties: false
       description: |
-        Where a node's agent gets the token it authenticates to the controller with.
-        tokenExchange runs a SPIRE agent on the node and exchanges its JWT-SVID.
-        metadataService runs no SPIRE agent: the agent reads an already-exchanged token
-        from the DSX metadata service, which the node's infrastructure must provide, and
-        requires TLS/JWT with external mTLS. Defaults to tokenExchange. Set at creation
-        and cannot be changed.
+        The node runs a SPIRE agent, and its node agent exchanges the agent's JWT-SVID
+        for a DSX token. This is the default. It carries no settings of its own: the
+        exchange and the rest of the agent's configuration come from the controller's.
+      properties: {}
+      x-go-type: "struct{}"
+    NodeAgentMetadataServiceAuth:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: |
+        The node runs no SPIRE agent: its node agent reads an already-exchanged token
+        from the DSX metadata service, which the node's infrastructure must provide.
+        Requires TLS/JWT with external mTLS, because without a SPIRE agent there is no
+        SPIFFE mTLS to authenticate the node with.
+      properties:
+        baseURL:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: |
+            Address the node's agent reads its token from. Defaults to
+            http://169.254.169.254, which is where DSX serves it inside a VM.
+    NodeAgentTLSJWTAuth:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: |
+        Where a node's agent gets the TLS/JWT token it authenticates to the controller
+        with. Exactly one source may be set.
+      properties:
+        tokenExchange:
+          $ref: "#/components/schemas/NodeAgentTokenExchangeAuth"
+        metadataService:
+          $ref: "#/components/schemas/NodeAgentMetadataServiceAuth"
+    NodeAgentAuthentication:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: |
+        How a node's agent authenticates to the controller. When omitted, the
+        deployment's configured method is resolved at creation and pinned to the node.
+        Set at creation and cannot be changed.
+      properties:
+        tlsJWT:
+          $ref: "#/components/schemas/NodeAgentTLSJWTAuth"
     NodeAgentSettings:
       x-fern-ignore: true
       type: object
@@ -1902,8 +1941,8 @@ components:
         Node-agent settings for a node pool's nodes, independent of the infrastructure
         provider that creates them. Set at creation and cannot be changed.
       properties:
-        tokenFrom:
-          $ref: "#/components/schemas/NodeAgentTokenSource"
+        authentication:
+          $ref: "#/components/schemas/NodeAgentAuthentication"
     CloudInitFile:
       x-fern-ignore: true
       description: A file written by cloud-init on CAPI-backed nodes.

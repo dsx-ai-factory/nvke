@@ -10,9 +10,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/utils/ptr"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
+	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 )
 
@@ -218,13 +220,13 @@ func TestDbNodePoolFromAPI_EveryNestedNicoFieldReachesTheStoredPool(t *testing.T
 func TestDbNodePoolFromAPI_EveryNestedCapiFieldReachesTheStoredPool(t *testing.T) {
 	tmpl := map[string]interface{}{"kind": "DockerMachineTemplate"}
 	files := []api.CloudInitFile{{Path: "/tmp/a", Content: "x"}}
-	metadataService := api.NodeAgentTokenSourceMetadataService
+	metadataService := nodeAgentMetadataServiceAPI(nil)
 
 	req := &api.CreateNodePoolRequest{
 		ClusterID:       uuid.New(),
 		Name:            "worker",
 		NodeNamePrefix:  "w",
-		NodeAgentConfig: &api.NodeAgentSettings{TokenFrom: &metadataService},
+		NodeAgentConfig: &api.NodeAgentSettings{Authentication: metadataService},
 		Infra: &api.InfraNodePoolProvider{
 			MachineTemplate:    tmpl,
 			BootstrapFiles:     files,
@@ -245,7 +247,8 @@ func TestDbNodePoolFromAPI_EveryNestedCapiFieldReachesTheStoredPool(t *testing.T
 	require.NotNil(t, got.Infra)
 	assert.Equal(t, "DockerMachineTemplate", got.Infra.MachineTemplate["kind"])
 	assert.Equal(t, files, got.Infra.BootstrapFiles)
-	assert.Equal(t, &metadataService, got.NodeAgentConfig.TokenFrom)
+	// The pool is stored with the address it was created against.
+	assert.Equal(t, nodeAgentMetadataServiceAPI(ptr.To(constants.DSXMetadataServiceURL)), got.NodeAgentConfig.Authentication)
 	assert.Nil(t, got.Nico)
 }
 

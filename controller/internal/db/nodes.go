@@ -39,7 +39,6 @@ type Node struct {
 	SpireAttestationMethod       SpireAttestationMethod `bun:"type:text,notnull"`
 	NodeAgentExternalMTLSEnabled bool                   `bun:"node_agent_external_mtls_enabled,type:boolean,notnull,default:false"`
 	NodeAgentTLSJWTEnabled       bool                   `bun:"node_agent_tls_jwt_enabled,type:boolean,notnull,default:false"`
-	NodeAgentTokenSource         NodeAgentTokenSource   `bun:"node_agent_token_source,type:text,notnull,default:''"`
 	Conditions                   NodeConditions         `bun:"type:jsonb"`
 	AgentVersion                 string                 `bun:"type:text,notnull,default:''"`
 	ControlPlaneConfigurationID  uuid.UUID              `bun:"configuration_id,type:uuid,nullzero"`
@@ -47,13 +46,15 @@ type Node struct {
 	// accepted but not yet started. It is set only on the control-plane-controller
 	// delete path, where the API records intent and the control-plane controller
 	// starts the teardown one node at a time; nil everywhere else.
-	DeleteRequest      json.RawMessage          `bun:"delete_request,type:jsonb,nullzero"`
-	CreatedAt          time.Time                `bun:"type:timestamptz,notnull,default:current_timestamp"`
-	UpdatedAt          time.Time                `bun:"type:timestamptz,notnull,default:current_timestamp"`
-	Nico               *NicoNodeProvider        `bun:"nico,type:jsonb"`
-	NodeAgentLifecycle *NodeAgentLifecycle      `bun:"node_agent_lifecycle,type:jsonb"`
-	LaunchLayer        *LaunchLayerNodeProvider `bun:"launch_layer,type:jsonb"`
-	Capi               *CAPINodeProvider        `bun:"capi,type:jsonb"`
+	DeleteRequest      json.RawMessage     `bun:"delete_request,type:jsonb,nullzero"`
+	CreatedAt          time.Time           `bun:"type:timestamptz,notnull,default:current_timestamp"`
+	UpdatedAt          time.Time           `bun:"type:timestamptz,notnull,default:current_timestamp"`
+	Nico               *NicoNodeProvider   `bun:"nico,type:jsonb"`
+	NodeAgentLifecycle *NodeAgentLifecycle `bun:"node_agent_lifecycle,type:jsonb"`
+	// NodeAgent is the settings block the node's pool pinned onto it, in the
+	// same shape the pool and node set carry so later settings need no column.
+	NodeAgent   *NodeAgentSettings       `bun:"node_agent,type:jsonb"`
+	LaunchLayer *LaunchLayerNodeProvider `bun:"launch_layer,type:jsonb"`
 	// CertificateInspection retains read-only public observations independently of lifecycle conditions.
 	CertificateInspection *CertificateInspection `bun:"type:jsonb,nullzero"`
 	// FailureDomainUnavailableSince is when the infrastructure provider first
@@ -80,34 +81,48 @@ type LaunchLayerNodeProvider struct {
 	RackID     string `json:"rack_id,omitempty"`
 }
 
-// CAPINodeProvider records per-node state for infra (CAPI) provider nodes.
-type CAPINodeProvider struct {
-	// AgentDialAddress overrides IP as the address the node agent is dialed at.
-	AgentDialAddress string `json:"agent_dial_address,omitempty"`
+// NodeAgentTokenSource returns where the node's agent gets its DSX token.
+func (n Node) NodeAgentTokenSource() NodeAgentTokenSource {
+	return n.NodeAgent.TokenSource()
 }
 
-// UsesMetadataServiceToken reports whether the node runs no SPIRE agent and
-// its agent reads its token from the DSX metadata service.
+// NodeAgentMetadataServiceBaseURL is the address the node's agent reads its
+// token from, resolved and pinned when the node was created.
+func (n Node) NodeAgentMetadataServiceBaseURL() string {
+	return n.NodeAgent.MetadataServiceBaseURL()
+}
+
+// UsesMetadataServiceToken reports whether the node's agent reads its token
+// from the DSX metadata service.
 func (n Node) UsesMetadataServiceToken() bool {
-	return n.NodeAgentTokenSource == NodeAgentTokenSourceMetadataService
+	return n.NodeAgentTokenSource() == NodeAgentTokenSourceMetadataService
 }
 
-// AgentDialHost returns the host the controller dials the node agent at.
-func (n Node) AgentDialHost() string {
-	if n.Capi != nil && n.Capi.AgentDialAddress != "" {
-		return n.Capi.AgentDialAddress
-	}
-	return n.IP
+// NeedsSpireAgent is the one rule for whether NVKE configures a SPIRE agent on
+// the node: the join token, the SPIRE config in cloud-init, the SPIRE server
+// updates and the attestation method all follow from it. A site stood up
+// without SPIFFE has no SPIRE server to attest to, and a node whose agent
+// reads its token from the metadata service gets its identity from DSX
+// instead, so it runs no SPIRE agent either.
+func (n Node) NeedsSpireAgent() bool {
+	return n.SpiffeEnabled && !n.UsesMetadataServiceToken()
 }
 
 // ValidateSecurityProfile rejects node records whose immutable connection and
 // attestation settings were not selected at creation time.
 func (n Node) ValidateSecurityProfile() error {
 	switch n.SpireAttestationMethod {
+	case "":
+		// A node that runs no SPIRE agent never attests, so it carries no method.
+		if n.NeedsSpireAgent() {
+			return fmt.Errorf("node %s runs a SPIRE agent and requires a SPIRE attestation method", n.ID)
+		}
 	case SpireAttestationMethodTPM:
+		// TPM needs nothing from SPIRE, and records predating the empty method
+		// carry it on nodes without an agent, where it is inert.
 	case SpireAttestationMethodJoinToken, SpireAttestationMethodDSXIMDS:
-		if !n.SpiffeEnabled {
-			return fmt.Errorf("node %s requires SPIFFE for %s attestation", n.ID, n.SpireAttestationMethod)
+		if !n.NeedsSpireAgent() {
+			return fmt.Errorf("node %s requires SPIFFE and a SPIRE agent for %s attestation", n.ID, n.SpireAttestationMethod)
 		}
 	default:
 		return fmt.Errorf("node %s has invalid SPIRE attestation method %q", n.ID, n.SpireAttestationMethod)
@@ -128,17 +143,12 @@ var ErrMetadataServiceTokenRequiresTLSJWT = errors.New("metadataService token so
 // ValidateNodeAgentTokenSource rejects a token source the node's agent
 // settings cannot support.
 func (n Node) ValidateNodeAgentTokenSource() error {
-	switch n.NodeAgentTokenSource {
-	case "", NodeAgentTokenSourceTokenExchange:
-		return nil
-	case NodeAgentTokenSourceMetadataService:
-		if !n.NodeAgentTLSJWTEnabled || !n.NodeAgentExternalMTLSEnabled {
-			return ErrMetadataServiceTokenRequiresTLSJWT
-		}
-		return nil
-	default:
-		return fmt.Errorf("invalid node agent token source %q", n.NodeAgentTokenSource)
+	// The stored shape names the source, so there is no unrecognized one to
+	// reject: either the metadata service block is there or it is not.
+	if n.UsesMetadataServiceToken() && (!n.NodeAgentTLSJWTEnabled || !n.NodeAgentExternalMTLSEnabled) {
+		return ErrMetadataServiceTokenRequiresTLSJWT
 	}
+	return nil
 }
 
 // IsManagedByNodePool reports whether the node is managed by a node pool controller.
@@ -597,8 +607,8 @@ func (q *queriesImpl) CreateNode(ctx context.Context, node *Node) (Node, error) 
 func (q *queriesImpl) UpdateNode(ctx context.Context, node *Node) (Node, error) {
 	node.UpdatedAt = time.Now()
 	res, err := q.db.NewUpdate().Model(node).
-		ExcludeColumn("spiffe_enabled", "spire_attestation_method", "node_agent_external_mtls_enabled", "node_agent_tls_jwt_enabled", "node_agent_token_source").
-		WherePK().Returning("id, spiffe_enabled, spire_attestation_method, node_agent_external_mtls_enabled, node_agent_tls_jwt_enabled, node_agent_token_source").Exec(ctx)
+		ExcludeColumn("spiffe_enabled", "spire_attestation_method", "node_agent_external_mtls_enabled", "node_agent_tls_jwt_enabled", "node_agent").
+		WherePK().Returning("id, spiffe_enabled, spire_attestation_method, node_agent_external_mtls_enabled, node_agent_tls_jwt_enabled, node_agent").Exec(ctx)
 	if err != nil {
 		return Node{}, err
 	}

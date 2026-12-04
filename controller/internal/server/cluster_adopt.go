@@ -316,6 +316,7 @@ func (s *clusterService) createAdoptedNodes(ctx context.Context, tx db.Tx, clust
 			SpireAttestationMethod:       s.nodeAgentProfile.SpireAttestationMethod,
 			NodeAgentExternalMTLSEnabled: s.nodeAgentProfile.NodeAgentExternalMTLSEnabled,
 			NodeAgentTLSJWTEnabled:       s.nodeAgentProfile.NodeAgentTLSJWTEnabled,
+			NodeAgent:                    db.CloneNodeAgentSettings(s.nodeAgentProfile.NodeAgent),
 		}
 		if _, err := tx.CreateNode(ctx, &node); err != nil {
 			return fmt.Errorf("recording adopted node %s: %w", n.Name, err)

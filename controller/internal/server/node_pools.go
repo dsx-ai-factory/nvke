@@ -261,6 +261,11 @@ func (s *nodePoolService) validateCreateNodePoolRequest(cluster db.Cluster, req 
 		return err
 	}
 
+	if req.NodeAgentConfig != nil {
+		if err := validateNodeAgentAuthentication(req.NodeAgentConfig.Authentication); err != nil {
+			return newBadRequestErrorf("%s", err)
+		}
+	}
 	nodePool, err := dbNodePoolFromAPI(req, cluster.KubernetesVersion)
 	if err != nil {
 		return err

@@ -22,8 +22,17 @@ import (
 // NodeAgentConfig stores the exact desired agent release.
 type NodeAgentConfig struct {
 	Version string `json:"version,omitempty"`
-	// TokenSource is fixed at creation and pinned onto each control-plane node.
-	TokenSource NodeAgentTokenSource `json:"token_source,omitempty"`
+	// Authentication is fixed at creation and pinned onto each control-plane node.
+	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
+}
+
+// NodeAgentSettings is the control plane's block in the shape a pool carries
+// it, so one path pins nodes whichever one they came from.
+func (n NodeAgentConfig) NodeAgentSettings() *NodeAgentSettings {
+	if n.Authentication == nil {
+		return nil
+	}
+	return &NodeAgentSettings{Authentication: n.Authentication}
 }
 
 // ControlPlaneConfigSpec is the snapshot payload stored in
@@ -116,7 +125,7 @@ func (c ControlPlaneConfigSpec) CAPIProvider() (CAPIControlPlaneProvider, error)
 
 // NodeAgentTokenSource returns where new control-plane nodes' agents get their token.
 func (c ControlPlaneConfigSpec) NodeAgentTokenSource() NodeAgentTokenSource {
-	return c.NodeAgentConfig.TokenSource
+	return c.NodeAgentConfig.NodeAgentSettings().TokenSource()
 }
 
 func (c ControlPlaneConfigSpec) LaunchLayerProvider() (LaunchLayerControlPlaneProvider, error) {

@@ -83,7 +83,7 @@ func TestCreatePendingNode_PinsNodeAgentTokenSource(t *testing.T) {
 
 	mockTx := &testutil.MockTx{}
 	mockTx.On("CreateNode", mock.Anything, mock.MatchedBy(func(node *db.Node) bool {
-		return node.NodeAgentTokenSource == db.NodeAgentTokenSourceMetadataService
+		return node.NodeAgentTokenSource() == db.NodeAgentTokenSourceMetadataService
 	})).Return(db.Node{}, nil).Once()
 
 	r := &reconciler{db: mockTx, logger: slog.Default()}
@@ -95,7 +95,7 @@ func TestCreatePendingNode_PinsNodeAgentTokenSource(t *testing.T) {
 			ConfigurationID: uuid.New(),
 			ControlPlaneConfigSpec: db.ControlPlaneConfigSpec{
 				Capi:            &db.CAPIControlPlaneProvider{},
-				NodeAgentConfig: db.NodeAgentConfig{TokenSource: db.NodeAgentTokenSourceMetadataService},
+				NodeAgentConfig: db.NodeAgentConfig{Authentication: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "").Authentication},
 			},
 		},
 	}

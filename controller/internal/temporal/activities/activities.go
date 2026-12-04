@@ -83,7 +83,11 @@ func (a *Activities) nodeAgentBootstrapFiles(node db.Node) ([]db.CloudInitFile, 
 	if node.NodeAgentTLSJWTEnabled {
 		args = append(args, "--grpc-auth-mode=tls-jwt")
 		if node.UsesMetadataServiceToken() {
-			args = append(args, "--dsx-identity-metadata-url="+constants.DSXMetadataServiceURL)
+			metadataURL := node.NodeAgentMetadataServiceBaseURL()
+			if metadataURL == "" {
+				metadataURL = constants.DSXMetadataServiceURL
+			}
+			args = append(args, "--dsx-identity-metadata-url="+metadataURL)
 		} else {
 			args = append(args, "--dsx-identity-exchange-url="+a.cfg.NodeAgent.TLSJWT.DSXIdentityExchangeURL)
 		}

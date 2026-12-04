@@ -89,7 +89,7 @@ func (n *NodeSet) CAPIProvider() (CAPINodePoolProvider, error) {
 
 // NodeAgentTokenSource returns where the node set's nodes' agents get their token.
 func (n *NodeSet) NodeAgentTokenSource() NodeAgentTokenSource {
-	return n.NodeAgent.tokenSource()
+	return n.NodeAgent.TokenSource()
 }
 
 func (n *NodeSet) LaunchLayerProvider() (LaunchLayerNodePoolProvider, error) {

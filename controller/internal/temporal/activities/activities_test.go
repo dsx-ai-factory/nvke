@@ -71,7 +71,7 @@ func TestUnit_NodeAgentBootstrapFiles(t *testing.T) {
 				NodeAgentTLSJWTEnabled:       params.tlsJWT,
 			}
 			if params.metadataService {
-				node.NodeAgentTokenSource = db.NodeAgentTokenSourceMetadataService
+				node.NodeAgent = db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "")
 			}
 			files, err := activities.nodeAgentBootstrapFiles(node)
 			require.NoError(t, err)

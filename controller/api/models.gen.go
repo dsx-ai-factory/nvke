@@ -117,12 +117,6 @@ const (
 	LaunchLayerSecurityGroupTypeVIRTUALIZED LaunchLayerSecurityGroupType = "VIRTUALIZED"
 )
 
-// Defines values for NodeAgentTokenSource.
-const (
-	NodeAgentTokenSourceMetadataService NodeAgentTokenSource = "metadataService"
-	NodeAgentTokenSourceTokenExchange   NodeAgentTokenSource = "tokenExchange"
-)
-
 // Defines values for NodeAgentUpgradeStatusPhase.
 const (
 	NodeAgentUpgradeStatusPhasePending NodeAgentUpgradeStatusPhase = "Pending"
@@ -1329,34 +1323,62 @@ type Node struct {
 	Nico *NicoNodeProvider `json:"nico,omitempty"`
 }
 
+// NodeAgentAuthentication How a node's agent authenticates to the controller. When omitted, the
+// deployment's configured method is resolved at creation and pinned to the node.
+// Set at creation and cannot be changed.
+type NodeAgentAuthentication struct {
+	// TLSJWT Where a node's agent gets the TLS/JWT token it authenticates to the controller
+	// with. Exactly one source may be set.
+	TLSJWT *NodeAgentTLSJWTAuth `json:"tlsJWT,omitempty"`
+}
+
 // NodeAgentConfig Desired control-plane node-agent configuration.
 type NodeAgentConfig struct {
-	// TokenFrom Where new control-plane nodes' agents get their token.
-	TokenFrom *NodeAgentTokenSource `json:"tokenFrom,omitempty"`
+	// Authentication How new control-plane nodes' agents authenticate to the controller.
+	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
 
 	// Version Exact agent release version. An empty value disables agent convergence.
 	Version *string `json:"version,omitempty"`
 }
 
+// NodeAgentMetadataServiceAuth The node runs no SPIRE agent: its node agent reads an already-exchanged token
+// from the DSX metadata service, which the node's infrastructure must provide.
+// Requires TLS/JWT with external mTLS, because without a SPIRE agent there is no
+// SPIFFE mTLS to authenticate the node with.
+type NodeAgentMetadataServiceAuth struct {
+	// BaseURL Address the node's agent reads its token from. Defaults to
+	// http://169.254.169.254, which is where DSX serves it inside a VM.
+	BaseURL *string `json:"baseURL,omitempty"`
+}
+
 // NodeAgentSettings Node-agent settings for a node pool's nodes, independent of the infrastructure
 // provider that creates them. Set at creation and cannot be changed.
 type NodeAgentSettings struct {
-	// TokenFrom Where a node's agent gets the token it authenticates to the controller with.
-	// tokenExchange runs a SPIRE agent on the node and exchanges its JWT-SVID.
-	// metadataService runs no SPIRE agent: the agent reads an already-exchanged token
-	// from the DSX metadata service, which the node's infrastructure must provide, and
-	// requires TLS/JWT with external mTLS. Defaults to tokenExchange. Set at creation
-	// and cannot be changed.
-	TokenFrom *NodeAgentTokenSource `json:"tokenFrom,omitempty"`
+	// Authentication How a node's agent authenticates to the controller. When omitted, the
+	// deployment's configured method is resolved at creation and pinned to the node.
+	// Set at creation and cannot be changed.
+	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
 }
 
-// NodeAgentTokenSource Where a node's agent gets the token it authenticates to the controller with.
-// tokenExchange runs a SPIRE agent on the node and exchanges its JWT-SVID.
-// metadataService runs no SPIRE agent: the agent reads an already-exchanged token
-// from the DSX metadata service, which the node's infrastructure must provide, and
-// requires TLS/JWT with external mTLS. Defaults to tokenExchange. Set at creation
-// and cannot be changed.
-type NodeAgentTokenSource string
+// NodeAgentTLSJWTAuth Where a node's agent gets the TLS/JWT token it authenticates to the controller
+// with. Exactly one source may be set.
+type NodeAgentTLSJWTAuth struct {
+	// MetadataService The node runs no SPIRE agent: its node agent reads an already-exchanged token
+	// from the DSX metadata service, which the node's infrastructure must provide.
+	// Requires TLS/JWT with external mTLS, because without a SPIRE agent there is no
+	// SPIFFE mTLS to authenticate the node with.
+	MetadataService *NodeAgentMetadataServiceAuth `json:"metadataService,omitempty"`
+
+	// TokenExchange The node runs a SPIRE agent, and its node agent exchanges the agent's JWT-SVID
+	// for a DSX token. This is the default. It carries no settings of its own: the
+	// exchange and the rest of the agent's configuration come from the controller's.
+	TokenExchange *NodeAgentTokenExchangeAuth `json:"tokenExchange,omitempty"`
+}
+
+// NodeAgentTokenExchangeAuth The node runs a SPIRE agent, and its node agent exchanges the agent's JWT-SVID
+// for a DSX token. This is the default. It carries no settings of its own: the
+// exchange and the rest of the agent's configuration come from the controller's.
+type NodeAgentTokenExchangeAuth = struct{}
 
 // NodeAgentUpgradeStatus The active agent upgrade and latest retry error.
 type NodeAgentUpgradeStatus struct {

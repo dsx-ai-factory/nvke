@@ -126,7 +126,7 @@ func TestUnit_Reconcile(t *testing.T) {
 			nodeSet: func() db.NodeSet {
 				nodeSet := baseNodeSet
 				nodeSet.SetCapi(db.CAPINodePoolProvider{})
-				nodeSet.NodeAgent = &db.NodeAgentSettings{TokenSource: db.NodeAgentTokenSourceMetadataService}
+				nodeSet.NodeAgent = db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "")
 				return nodeSet
 			}(),
 			cfg: config.Config{
@@ -136,7 +136,7 @@ func TestUnit_Reconcile(t *testing.T) {
 			setup: func(mockDB *testutil.MockDB, mockTx *testutil.MockTx, nodeSet db.NodeSet) {
 				capiNodePool := baseNodePool
 				capiNodePool.SetCapi(db.CAPINodePoolProvider{})
-				capiNodePool.NodeAgent = &db.NodeAgentSettings{TokenSource: db.NodeAgentTokenSourceMetadataService}
+				capiNodePool.NodeAgent = db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "")
 				mockDB.MockTx = mockTx
 				mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
 				mockTx.On("GetNodeSet", mock.Anything, nodeSet.ID).Return(nodeSet, nil)
@@ -145,7 +145,7 @@ func TestUnit_Reconcile(t *testing.T) {
 				mockTx.On("GetCluster", mock.Anything, clusterID).Return(db.Cluster{ID: clusterID, Name: "c", ProviderType: db.ProviderTypeCAPI}, nil).Once()
 				mockTx.On("ListClusterNodeNames", mock.Anything, clusterID).Return([]string{}, nil).Once()
 				mockTx.On("CreateNode", mock.Anything, mock.MatchedBy(func(node *db.Node) bool {
-					return node.NodeAgentTokenSource == db.NodeAgentTokenSourceMetadataService
+					return node.NodeAgentTokenSource() == db.NodeAgentTokenSourceMetadataService
 				})).Return(db.Node{}, nil).Once()
 			},
 		},

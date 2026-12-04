@@ -46,7 +46,7 @@ func newNodeAgentTokenSourceCreateMachineFixture(
 
 	nodeSet := db.NodeSet{
 		KubernetesVersion: "1.32.1",
-		NodeAgent:         &db.NodeAgentSettings{TokenSource: tokenSource},
+		NodeAgent:         db.NewNodeAgentSettings(tokenSource, ""),
 	}
 	nodeSet.SetCapi(db.CAPINodePoolProvider{InfraMachineTemplate: rawTemplate})
 
@@ -54,8 +54,11 @@ func newNodeAgentTokenSourceCreateMachineFixture(
 	joinTokenCalls := 0
 	deps := shared.MachineCreateDeps{
 		K8sClient: k8sClient, Namespace: "nke-system", FieldManagerName: "test-controller",
-		CreateSpireJoinToken: func(context.Context, db.Node) (string, string, error) {
+		CreateSpireJoinToken: func(_ context.Context, node db.Node) (string, string, error) {
 			joinTokenCalls++
+			if !node.NeedsSpireAgent() {
+				return "", "", nil
+			}
 			return "join-token", "/join-token-spire-agent/host-id/x", nil
 		},
 		NodeAgentBootstrapFiles: func(node db.Node) ([]db.CloudInitFile, error) {
@@ -81,15 +84,16 @@ func TestClient_CreateMachine_MetadataServiceToken(t *testing.T) {
 		ID:                           uuid.New(),
 		Name:                         "cp-0",
 		SpiffeEnabled:                true,
-		SpireAttestationMethod:       db.SpireAttestationMethodJoinToken,
 		NodeAgentExternalMTLSEnabled: true,
 		NodeAgentTLSJWTEnabled:       true,
-		NodeAgentTokenSource:         db.NodeAgentTokenSourceMetadataService,
+		NodeAgent:                    db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
 	}
 	require.NoError(t, New().CreateMachine(ctx, deps, node, nodeSet, db.NodePool{ControlPlane: true}, db.Cluster{Name: "cluster-a"}))
 
 	assert.Equal(t, []bool{true}, *metadataServiceArgs)
-	assert.Zero(t, *joinTokenCalls)
+	// CreateSpireJoinToken owns the rule and hands back no token for a node
+	// with no SPIRE agent, so nothing reaches the Machine.
+	assert.Equal(t, 1, *joinTokenCalls)
 	machine := &clusterv1.Machine{}
 	require.NoError(t, k8sClient.Get(ctx, client.ObjectKey{Name: node.Name, Namespace: deps.Namespace}, machine))
 	assert.Empty(t, machine.Annotations[keys.MachineSpireAgentSpiffeIDPath.String()])
