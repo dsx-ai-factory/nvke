@@ -23,9 +23,8 @@ spec:
     # it.
     golden-path:
       selector: {ubuntu: "24.04", gpu: gb200}
-    # Ubuntu 24.04 on L40S. One stream, amd64, and the only GPU shape that
-    # lane offers. The qualify-e2e-l40s label selects this instead of
-    # golden-path.
+    # Ubuntu 24.04 on L40S. One stream, amd64. The qualify-e2e-l40s label
+    # selects this instead of golden-path.
     # Forge is named because the DSX L40S stream carries the same gpu.
     l40s:
       selector: {provider: forge, ubuntu: "24.04", gpu: l40s}
@@ -40,13 +39,13 @@ spec:
       selector: {provider: dsx}
       exclude: {gpu: gb300}
 
-    # One stream each. `dsx` selects on provider, so it fans out to every DSX
-    # stream it does not exclude; these name one, which is what a run against a
-    # single stream wants -- bringing a new one up, or keeping a known-good
-    # lane off hardware that is still being proven.
+    # One arch or GPU each. `dsx` selects on provider, so it fans out to every
+    # DSX stream it does not exclude; these narrow it to one hardware shape,
+    # which is what a run against newly arrived hardware wants -- bringing it
+    # up, or keeping a known-good lane off hardware that is still being proven.
     #
-    # Two DSX streams are arm64, so dsx-arm64 leaves GB300's out to keep naming
-    # one, and dsx-gb300 names that one.
+    # Two DSX streams are arm64, so dsx-arm64 leaves GB300's out to keep
+    # naming one, and dsx-gb300 names that one.
     dsx-amd64:
       selector: {provider: dsx, arch: amd64}
     dsx-arm64:
@@ -56,8 +55,8 @@ spec:
       selector: {provider: dsx, gpu: gb300}
 
     # The performance stream on its own. Its tenant has more workers than a
-    # qualification's and a run holds the site for hours, so it is reached only
-    # by naming this scope.
+    # qualification's and a run holds its site for hours, so it is reached
+    # only by naming this scope.
     perf:
       selector: {profile: perf}
 
@@ -80,7 +79,7 @@ spec:
     # finishes a tenant, not when the spec exists.
     #
     # The perf stream is a Forge stream too and is left out, so the weekly run
-    # does not hold that site. The perf scope selects it.
+    # does not hold the perf stream's site. The perf scope selects it.
     full:
       selector: {provider: forge}
       exclude: {profile: perf}
@@ -146,15 +145,15 @@ spec:
     # instance type provides in dsx.yaml.
     #
     # amd64 because that is what the hardware is, not a choice. The arm64
-    # stream below is a second stream against a second environment, with its
-    # own ids and its own API host.
+    # stream below resolves to a different site in dsx.yaml, with its own ids
+    # and its own API host.
     #
     # kube 1.36 matches the Forge streams. The recorded DSX exercise reached
     # CoreDNS on a 1.34.2 tenant, so 1.36 is unproven on this substrate.
     - name: dsx-l40s-amd64-ubuntu-24.04-kube-1.36
       capabilities: {provider: dsx, gpu: l40s, arch: amd64, ubuntu: "24.04", kube: "1.36"}
 
-    # The vr200 DSX stream, arm64.
+    # The vr200 DSX stream, arm64 because that is what the hardware is.
     #
     # 26.04 where the stream above is 24.04, so the two DSX streams differ in
     # series as well as arch. The image is there: os-image-artifact builds and
@@ -165,7 +164,6 @@ spec:
     - name: dsx-vr200-arm64-ubuntu-26.04-kube-1.36
       capabilities: {provider: dsx, gpu: vr200, arch: arm64, ubuntu: "26.04", kube: "1.36"}
 
-    # The GB300 DSX stream: arm64, with no DPU, so a FLAT VPC whose instances
-    # attach by autoNetwork. 26.04 as above.
+    # The GB300 DSX stream, arm64. 26.04 as above.
     - name: dsx-gb300-arm64-ubuntu-26.04-kube-1.36
       capabilities: {provider: dsx, gpu: gb300, arch: arm64, ubuntu: "26.04", kube: "1.36"}
