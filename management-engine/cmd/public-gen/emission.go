@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"strings"
 )
 
 const generatedHeader = `// SPDX-License-Identifier: Apache-2.0
@@ -111,10 +112,11 @@ import (
 		fmt.Fprintf(&out, "func %s(verbs ...resource.Operation) resource.Registration {\n", r.Source)
 		fmt.Fprintf(
 			&out,
-			"return resource.NewRegistration[v1.%s, v1.%s](%q, resource.ResourceInfo{\n",
+			"return resource.NewRegistration[v1.%s, v1.%s](%q, %q, resource.ResourceInfo{\n",
 			r.Public,
 			r.Source,
 			r.Path,
+			strings.TrimPrefix(r.Public, "Public"),
 		)
 		fmt.Fprintf(&out, "GVK: schema.GroupVersionKind{Group: %q, Version: %q, Kind: %q},\n", r.Group, r.Version, r.Source)
 		fmt.Fprintf(&out, "Resource: %q, Scope: resource.Scope(%q),\n", r.Resource, r.Scope)

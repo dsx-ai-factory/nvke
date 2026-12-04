@@ -154,7 +154,7 @@ func TestGetOnlyCatalogUIDRoute(t *testing.T) {
 		})
 	}))
 	mux := http.NewServeMux()
-	require.NoError(t, NewReadRegistration[v1.ControlPlaneClass]("/classes", info).Mount(mux, cfg))
+	require.NoError(t, NewReadRegistration[v1.ControlPlaneClass]("/classes", "ControlPlaneClass", info).Mount(mux, cfg))
 	response := requestHTTP(mux, t.Context(), "GET", "/classes/"+testUID, "", "")
 	require.Equal(t, 200, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), `"uid":"`+testUID+`"`)

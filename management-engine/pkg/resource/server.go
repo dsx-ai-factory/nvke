@@ -32,6 +32,11 @@ type route struct {
 
 const itemPathSuffix = "/{identifier}"
 
+// pattern is the method-qualified path ServeMux reports for this route.
+func (r route) pattern(collection string) string {
+	return r.method + " " + collection + r.suffix
+}
+
 // resourceRoutes maps CRUDL operations to collection and item HTTP routes.
 var resourceRoutes = [...]route{
 	{OpCreate, http.MethodPost, ""},
@@ -77,7 +82,7 @@ func Register[E any](
 	for _, route := range resourceRoutes {
 		if slices.Contains(verbs, route.op) && ((route.op == OpGet || route.op == OpList) && reader != nil ||
 			(route.op == OpCreate || route.op == OpUpdate || route.op == OpDelete) && writer != nil) {
-			pattern := route.method + " " + path + route.suffix
+			pattern := route.pattern(path)
 			mux.Handle(pattern, operationHandler[E]{
 				reader: reader, writer: writer, op: route.op,
 				naming: naming, shape: shape, listShape: listShape, selectors: selectors,
