@@ -342,6 +342,7 @@ func main() {
 			k8sControllerManager.GetClient(),
 			logger.With("logger", "machine-spire-entry-controller"),
 			trustDomain,
+			dbInstance,
 		)
 		if err := machineSpireEntryController.SetupWithManager(k8sControllerManager); err != nil {
 			logger.Error("Failed to set up machine SPIRE entry controller", "error", err)
