@@ -277,7 +277,7 @@ func createOIDCAcceptanceCluster(ctx context.Context, run *oidcAcceptanceRun, su
 	}
 	spec := capdSpec(run.test.cfg, fmt.Sprintf("%s-oidc-%s", clusterNamePrefix, suffix), shape)
 	spec.Name = fmt.Sprintf("%s-%s", spec.Name, spec.Backend)
-	spec.ControlPlane.ControlPlaneVIP = expectSucceed(run.test.availableControlPlaneVIP(ctx, preferredControlPlaneVIP(spec.Backend)))
+	spec.ControlPlane.ControlPlaneVIP = expectSucceed(availableControlPlaneVIP(ctx, run.test.nvke, preferredControlPlaneVIP(spec.Backend)))
 	cluster := expectSucceed(run.test.lifecycle.CreateCluster(ctx, spec))
 	run.clusters = append(run.clusters, cluster)
 	run.clusters[len(run.clusters)-1] = expectSucceed(run.test.lifecycle.WaitForClusterReady(ctx, cluster.ID))

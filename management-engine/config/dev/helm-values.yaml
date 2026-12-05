@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+fullnameOverride: management-engine
+manager:
+  args:
+    - --leader-elect
+    - --zap-log-level=debug
+  infrastructureTemplateConfigMap: management-engine-infra-templates
+  nvkeController:
+    endpoint: http://nvke-controller.nvke-controller.svc.cluster.local:8080/api
+    serviceAccountTokenAudience: https://nke.tilt.local
+tenantAPI:
+  enabled: true
+  namespace: tenant-test
+operatorAPI:
+  enabled: true

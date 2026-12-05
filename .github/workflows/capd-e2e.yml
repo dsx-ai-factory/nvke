@@ -3,7 +3,8 @@
 
 # CAPD integration test using controller and agent source from this commit.
 # Pull-request mirror branches run a bounded core lifecycle. Main, scheduled,
-# and manual runs retain the comprehensive two-mode suite.
+# and manual runs retain the comprehensive two-mode suite. Both also run
+# Cluster Service create and view on CAPD.
 #
 # The body lives in backend-e2e.yml, shared with nico-e2e.yml. This file is the
 # CAPD trigger and configuration, nothing more.
@@ -11,8 +12,6 @@
 # Self-hosted runners do not receive pull_request events. copy-pr-bot mirrors a
 # vetted pull request head to pull-request/<number>; the push of that same commit
 # is the security boundary and trigger used by the other self-hosted checks.
-# Run this gate only when controller, agent, or root Makefile changes can affect
-# the CAPD lifecycle exercised here.
 
 name: CAPD E2E
 
@@ -23,6 +22,7 @@ on:
       - "pull-request/[0-9]+"
     paths:
       - "controller/**"
+      - "management-engine/**"
       - "auth/**"
       - "agent/**"
       - Makefile
@@ -105,7 +105,7 @@ jobs:
   capd-e2e:
     needs: changes
     if: needs.changes.outputs.run_e2e == 'true'
-    strategy:
+    strategy: &capd-platforms
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
@@ -150,3 +150,21 @@ jobs:
       use-nke-stack: ${{ github.event_name != 'workflow_dispatch' || inputs.use-nke-stack }}
       stack-chart: ${{ inputs.stack-chart || '' }}
       stack-version: ${{ inputs.stack-version || '' }}
+
+  cluster-service:
+    needs: changes
+    if: needs.changes.outputs.run_e2e == 'true'
+    strategy: *capd-platforms
+    uses: ./.github/workflows/backend-e2e.yml
+    permissions:
+      contents: read
+    with:
+      backend: capd-cluster-service
+      arch: ${{ matrix.arch }}
+      runner: ${{ matrix.runner }}
+      label-filter: cluster-service
+      # Tilt installs the Cluster Service chart with images built from this commit.
+      providers: '["capi_core", "bgp-containers", "capd", "capd-reboot-controller", "management-engine"]'
+      install-cni-after-init: true
+      needs-capnico-source: true
+      timeout-minutes: 75

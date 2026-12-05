@@ -47,6 +47,9 @@ to the existing provisioning service. If it requires a bearer token, supply
 as `/etc/nvke-controller/auth/token` and sets the corresponding argument. The
 Secret must already exist in the runtime namespace. An example credential overlay
 is in `config/samples/nvke-controller-values.yaml`.
+For a backend that trusts the manager's Kubernetes ServiceAccount, set
+`manager.nvkeController.serviceAccountTokenAudience` to the expected audience.
+Kubernetes projects and rotates that token. Choose one credential source per installation.
 
 For DSX, the intended CSC deployment co-locates Cluster Service and its APIs,
 the datastore and the existing NVKE controller in the same cluster. This uses

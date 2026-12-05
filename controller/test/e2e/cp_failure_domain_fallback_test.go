@@ -83,7 +83,7 @@ var _ = Describe("control-plane failure domain fallback", Ordered, Label("nico-c
 		test.spec.Name = fmt.Sprintf("%s-%s-fd-fallback", test.spec.Name, test.spec.Backend)
 		test.spec.NicoFailureDomainLabelKey = failureDomainLabelKey
 		if preferred := preferredControlPlaneVIP(test.spec.Backend); preferred != "" {
-			test.spec.ControlPlane.ControlPlaneVIP = expectSucceed(test.availableControlPlaneVIP(ctx, preferred))
+			test.spec.ControlPlane.ControlPlaneVIP = expectSucceed(availableControlPlaneVIP(ctx, test.nvke, preferred))
 		}
 
 		By("Creating the tenant cluster")

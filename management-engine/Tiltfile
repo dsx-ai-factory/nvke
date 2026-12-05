@@ -1,89 +1,80 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+load("ext://helm_resource", "helm_resource")
+load("ext://k8s_attach", "k8s_attach")
 load("ext://uibutton", "cmd_button", "text_input")
 
 # Helm 4 support requires Tilt 0.36 or newer.
 version_settings(constraint=">=0.36.0")
 
 def register(ctx):
-    for image, target in [
-        ("management-engine", "manager"),
-        ("management-engine-tenant-api", "tenant-api"),
-        ("management-engine-operator-api", "operator-api"),
-    ]:
+    components = [
+        ("management-engine", "manager", "manager"),
+        ("management-engine-tenant-api", "tenant-api", "tenantAPI"),
+        ("management-engine-operator-api", "operator-api", "operatorAPI"),
+    ]
+    for image, target, _ in components:
         docker_build(
             image,
             os.path.join(ctx.provider_dir, ".."),
             dockerfile=os.path.join(ctx.provider_dir, "Dockerfile"),
             target=target,
         )
-    manifests = kustomize(os.path.join(ctx.provider_dir, "config/dev"))
-    k8s_yaml(manifests)
-    # Keep the namespace and manager identity in their existing group.
-    # Moving them between Tilt groups deletes the live objects.
-    k8s_resource(
-        new_name="management-engine-config",
-        objects=[
-            obj["metadata"]["name"] + ":" + obj["kind"].lower() + (":" + obj["metadata"]["namespace"] if obj["metadata"].get("namespace") else "")
-            for obj in decode_yaml_stream(manifests)
-            if obj["kind"] != "Deployment"
-        ],
+    namespace = "management-engine-system"
+    chart = os.path.join(ctx.provider_dir, "chart")
+    values_path = os.path.join(ctx.provider_dir, "config/dev/helm-values.yaml")
+    values = read_yaml(values_path)
+    tenant = values["tenantAPI"]["namespace"]
+    k8s_yaml(encode_yaml({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": tenant}}))
+    k8s_resource(new_name="management-engine-rest-config", objects=[tenant + ":namespace"], labels=["3-management-engine"])
+
+    # The chart installs each tenant's provider templates in its own namespace.
+    templates = read_yaml(os.path.join(ctx.provider_dir, "config/dev/infra-templates.yaml"))["data"]
+    node_image = os.getenv("CAPD_NODE_IMAGE", "")
+    if node_image:
+        for key in ["controlplaneTmpl", "nodepoolTmpl"]:
+            templates[key] = templates[key].replace('"cwe-capd-kindest-node:local"', str(encode_json(node_image)).strip())
+    config_map = {"name": values["manager"]["infrastructureTemplateConfigMap"], "namespace": tenant, "data": templates}
+    helm_resource(
+        "management-engine",
+        chart=chart,
+        namespace=namespace,
+        image_deps=[image for image, _, _ in components],
+        image_keys=[(key + ".image.repository", key + ".image.tag") for _, _, key in components],
+        flags=["--create-namespace", "--values", values_path, "--set-json", "state.configMaps=" + str(encode_json([config_map]))],
+        deps=[chart, values_path],
+        resource_deps=["nvke-controller", "management-engine-rest-config"],
         labels=["3-management-engine"],
-    )
-    metrics_port = os.getenv("METRICS_LOCAL_PORT", "")
-    controller_log_url = "http://localhost:" + os.getenv("TILT_PORT", "10350") + "/r/management-engine/overview?source=runtime&term=%22controller%22%3A%22"
-    k8s_resource(
-        "management-engine-controller-manager",
-        new_name="management-engine",
-        resource_deps=["nvke-controller", "management-engine-config", "management-engine-rest-config"],
-        port_forwards=[metrics_port + ":8443"] if metrics_port else [],
-        labels=["3-management-engine"],
-        links=[
-            link(controller_log_url + "nvkecluster%22", "NVKECluster logs"),
-        ],
     )
 
-    k8s_yaml(encode_yaml({
-        "apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "tenant-test"},
-    }))
-    # Reconciliation reads the same infrastructure templates in the tenant namespace.
-    template = read_yaml(os.path.join(ctx.provider_dir, "config/dev/infra-templates.yaml"))
-    template["metadata"]["name"] = "management-engine-" + template["metadata"]["name"]
-    template["metadata"]["namespace"] = "tenant-test"
-    k8s_yaml(encode_yaml(template))
-    k8s_resource(
-        new_name="management-engine-rest-config",
-        objects=[
-            "tenant-test:namespace",
-            "management-engine-infra-templates:configmap:tenant-test",
-        ],
-        resource_deps=["management-engine-config"],
-        labels=["3-management-engine"],
-    )
-    for surface, port in [("tenant", 8082), ("operator", 8083)]:
-        api = read_yaml(os.path.join(ctx.provider_dir, "config/dev/" + surface + "-api.yaml"))
-        name = api["metadata"]["name"]
-        k8s_yaml(read_file(os.path.join(ctx.provider_dir, "config/dev/" + surface + "-api-rbac.yaml")))
-        role_kind = "role" if surface == "tenant" else "clusterrole"
-        k8s_resource(
-            new_name=name + "-config",
-            objects=[
-                name + ":serviceaccount:management-engine-system",
-                name + ":" + role_kind,
-                name + ":" + role_kind + "binding",
-            ],
-            resource_deps=["management-engine-rest-config"] if surface == "tenant" else ["management-engine-config"],
-            labels=["3-management-engine"],
-        )
-        k8s_yaml(encode_yaml(api))
-        k8s_resource(
-            name,
-            resource_deps=[name + "-config"],
-            port_forwards=[port_forward(port, 8080, host="127.0.0.1")],
-            labels=["3-management-engine"],
-            links=[link("http://localhost:%d/v1/%s" % (port, "clusters" if surface == "tenant" else "cluster-releases"), surface + " API")],
-        )
+    # Populate the development catalog once Helm has installed its CRDs.
+    catalog = read_yaml_stream(os.path.join(ctx.provider_dir, "config/dev/cluster-config.yaml"))
+    objects = []
+    for obj in catalog:
+        name = "management-engine-" + obj["metadata"]["name"]
+        obj["metadata"]["name"] = name
+        objects.append(name + ":" + obj["kind"].lower())
+    k8s_yaml(encode_yaml_stream(catalog))
+    k8s_resource(new_name="management-engine-catalog", objects=objects, resource_deps=["management-engine"], labels=["3-management-engine"])
+
+    # Attach each interactive port forward to the deployment that serves it.
+    if config.tilt_subcommand == "up":
+        for surface, port, collection in [("tenant", 8082, "clusters"), ("operator", 8083, "cluster-releases")]:
+            name = "management-engine-" + surface + "-api"
+            k8s_attach(
+                name, "deployment/" + name, namespace=namespace,
+                resource_deps=["management-engine"],
+                port_forwards=[port_forward(port, 8080, host="127.0.0.1")],
+                labels=["3-management-engine"],
+                links=[link("http://127.0.0.1:%d/v1/%s" % (port, collection), surface + " API")],
+            )
+        metrics = os.getenv("METRICS_LOCAL_PORT", "")
+        if metrics:
+            k8s_attach(
+                "management-engine-metrics", "deployment/management-engine-controller-manager", namespace=namespace,
+                resource_deps=["management-engine"], port_forwards=[metrics + ":8443"], labels=["3-management-engine"],
+            )
     cmd_button(
         "management-engine-create-nvkecluster",
         argv=["bash", "-c", """
@@ -100,7 +91,7 @@ def register(ctx):
             "CLUSTER_API_URL": "http://127.0.0.1:8082/v1/clusters",
             "NVKECLUSTER_TEMPLATE": encode_json(read_yaml(os.path.join(ctx.provider_dir, "config/dev/nvkecluster.yaml"))),
         },
-        resource="management-engine-tenant-api",
+        resource="management-engine",
         icon_name="add_box",
         text="Create NVKECluster",
         inputs=[

@@ -182,24 +182,32 @@ func validateNodesReadyInCluster(
 	}
 	sort.Strings(expectedNodeNames)
 
+	if err := workloadNodesReady(ctx, tenantClient, expectedNodeNames); err != nil {
+		return nil, err
+	}
+	return expectedNodeNames, nil
+}
+
+// workloadNodesReady checks the expected node identities directly through the workload API.
+func workloadNodesReady(ctx context.Context, tenantClient client.Reader, expectedNodeNames []string) error {
 	var tenantNodes corev1.NodeList
 	if err := tenantClient.List(ctx, &tenantNodes); err != nil {
-		return nil, fmt.Errorf("listing tenant Kubernetes nodes: %w", err)
+		return fmt.Errorf("listing tenant Kubernetes nodes: %w", err)
 	}
 	for _, nodeName := range expectedNodeNames {
 		nodeIndex := slices.IndexFunc(tenantNodes.Items, func(node corev1.Node) bool {
 			return node.Name == nodeName
 		})
 		if nodeIndex < 0 {
-			return nil, fmt.Errorf("tenant cluster does not report expected node %q", nodeName)
+			return fmt.Errorf("tenant cluster does not report expected node %q", nodeName)
 		}
 		ready, detail := kubernetesNodeReady(&tenantNodes.Items[nodeIndex])
 		if !ready {
-			return nil, fmt.Errorf("tenant Kubernetes node %q is not Ready: %s", nodeName, detail)
+			return fmt.Errorf("tenant Kubernetes node %q is not Ready: %s", nodeName, detail)
 		}
 	}
 
-	return expectedNodeNames, nil
+	return nil
 }
 
 func kubernetesNodeReady(node *corev1.Node) (bool, string) {

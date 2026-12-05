@@ -806,8 +806,13 @@ printf '%s  %s\n' "${TILT_SHA256}" "${tilt_archive}" | sha256sum -c -
 tar -xzf "${tilt_archive}" -C "${TMP_DIR}" tilt
 chmod +x "${TILT_BIN}"
 
-log "archiving the controller working tree for the inner runner"
-git -C "${WORKSPACE_ROOT}" ls-files --cached --others --exclude-standard -z controller | \
+source_dirs=(controller)
+if jq -e 'index("management-engine") != null' <<<"${NKE_E2E_PROVIDERS}" >/dev/null; then
+  # Its Dockerfile builds from the repo root and copies controller/api and auth.
+  source_dirs+=(management-engine auth)
+fi
+log "archiving ${source_dirs[*]} for the inner runner"
+git -C "${WORKSPACE_ROOT}" ls-files --cached --others --exclude-standard -z -- "${source_dirs[@]}" | \
   while IFS= read -r -d '' source_path; do
     if [[ -e "${WORKSPACE_ROOT}/${source_path}" || -L "${WORKSPACE_ROOT}/${source_path}" ]]; then
       printf '%s\0' "${source_path}"
@@ -817,7 +822,6 @@ git -C "${WORKSPACE_ROOT}" ls-files --cached --others --exclude-standard -z cont
     --directory "${WORKSPACE_ROOT}" \
     --null \
     --files-from=- \
-    --transform='s,^controller/,,' \
     --create \
     --gzip \
     --file "${SOURCE_ARCHIVE}"
@@ -970,12 +974,8 @@ if [[ "${NICO_SIM_BINARY_PREBUILT}" == "true" ]]; then
   docker cp "${NICO_SIM_BIN}" "${RUNNER_NAME}:/tmp/cwe-nico-sim"
 fi
 
-# The NICo backend builds CAPNICo from a checkout. The source archive is
-# extracted with --transform s,^controller/,, so /workspace/cloud-workflow-engine
-# holds the CONTROLLER directory, not the monorepo root. That makes the
-# Tiltfile's relative default resolve outside /workspace, so the path is passed
-# explicitly as CAPNICO_SOURCE_DIR at the tilt invocation below rather than
-# inferred. Every other backend skips this entirely.
+# The NICo backend builds CAPNICo from a separate checkout. Pass its path
+# explicitly as CAPNICO_SOURCE_DIR at the Tilt invocation below.
 if [[ -n "${CAPNICO_SOURCE_SRC:-}" ]]; then
   if [[ ! -d "${CAPNICO_SOURCE_SRC}" ]]; then
     log "CAPNICO_SOURCE_SRC is set but not a directory: ${CAPNICO_SOURCE_SRC}"
@@ -1008,12 +1008,12 @@ runner_exec sh -lc '
   fi
 '
 
-runner_exec mkdir -p /workspace/cloud-workflow-engine
-runner_exec tar -xzf /state/cwe-source.tgz -C /workspace/cloud-workflow-engine
+runner_exec mkdir -p /workspace
+runner_exec tar -xzf /state/cwe-source.tgz -C /workspace
+# Existing runner commands and release fixtures use this path for controller/.
+runner_exec ln -s /workspace/controller /workspace/cloud-workflow-engine
 
-# The source archive carries only controller/ (tar --transform), so the
-# executor and its helpers under deploy/ at the monorepo root are not in it.
-# Stage them separately. Only when the stack path is selected.
+# Stage the deploy executor and its helpers when the stack path is selected.
 if [[ "${NKE_E2E_USE_STACK:-false}" == "true" ]]; then
   # docker cp will not create a missing parent, so the root has to exist before
   # the first copy. It used to arrive as a side effect of mkdir -p on the
@@ -1243,6 +1243,7 @@ fi
   CNPG_TEMPORAL_PASSWORD=example-password \
   NVKE_CONTROLLER_PROFILES_DIR=/workspace/cloud-workflow-engine/test/fixtures/profiles \
   CAPNICO_SOURCE_DIR="${CAPNICO_SOURCE_CONTAINER_DIR}" \
+  CAPD_NODE_IMAGE="${CAPD_NODE_IMAGE}" \
   CAPD_KINDEST_NODE_IMAGE="${CAPD_NODE_IMAGE}" \
   CAPD_KINDEST_NODE_IMAGE_PREBUILT=true \
   NICO_SIM_BINARY_PREBUILT="${NICO_SIM_BINARY_PREBUILT}" \
