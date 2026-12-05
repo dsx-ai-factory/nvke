@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+# Include only Go sources, module manifests and embedded API schemas.
 **
 !management-engine/**/*.go
 !management-engine/go.mod
 !management-engine/go.sum
+!management-engine/config/crd/bases/*.yaml
 !controller/api/*.go
 !controller/api/go.mod
 !controller/api/go.sum

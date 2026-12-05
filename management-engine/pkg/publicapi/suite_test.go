@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,9 +47,10 @@ type fixtureRequest struct {
 }
 
 type fixtureResponse struct {
-	StatusCode int         `json:"statusCode"`
-	Headers    http.Header `json:"headers"`
-	Body       any         `json:"body"`
+	StatusCode   int         `json:"statusCode"`
+	Headers      http.Header `json:"headers"`
+	Body         any         `json:"body"`
+	requestError error
 }
 
 var _ = fixture.DescribeCaseSet(publicAPICaseSet("Operator API", "operator-", Operator(),
@@ -95,17 +95,17 @@ func publicAPICaseSet(
 		},
 		DefineSteps: func(tc *fixture.Case, _ fixture.CaseSet) {
 			ginkgo.It("serves the fixture request", func(ctx ginkgo.SpecContext) {
-				server := newPublicAPIFixtureServer(tc, surface)
+				api := newAPIConformance(tc.Config, surface, resource.SnakeCase)
 
 				if data, exists := tc.Input("input_setup.yaml"); exists {
-					setupServer := server
+					setupAPI := api
 					if surface.Name == tenantSurface {
-						setupServer = newPublicAPIFixtureServer(tc, Operator())
+						setupAPI = newAPIConformance(tc.Config, Operator(), resource.SnakeCase)
 					}
 					var setup []fixtureRequest
 					gomega.Expect(yaml.UnmarshalStrict([]byte(data), &setup)).To(gomega.Succeed())
 					for _, input := range setup {
-						response, err := sendRequest(ctx, setupServer, input, nil)
+						response, err := setupAPI.sendRequest(ctx, input, nil)
 						gomega.Expect(err).NotTo(gomega.HaveOccurred())
 						gomega.Expect(response.StatusCode).To(gomega.BeNumerically(">=", http.StatusOK),
 							"setup %s %s", input.Method, input.Path)
@@ -122,7 +122,7 @@ func publicAPICaseSet(
 					snapshots := make([]fixtureResponse, 0, len(inputs))
 					responses := map[string]fixtureResponse{}
 					for _, input := range inputs {
-						snapshot, err := sendRequest(ctx, server, input, responses)
+						snapshot, err := api.sendRequest(ctx, input, responses)
 						gomega.Expect(err).NotTo(gomega.HaveOccurred())
 						if input.Name != "" {
 							gomega.Expect(responses).NotTo(gomega.HaveKey(input.Name), "request names must be unique")
@@ -145,7 +145,7 @@ func publicAPICaseSet(
 				gomega.Expect(exists).To(gomega.BeTrue())
 				var input fixtureRequest
 				gomega.Expect(yaml.UnmarshalStrict([]byte(data), &input)).To(gomega.Succeed())
-				snapshot, err := sendRequest(ctx, server, input, nil)
+				snapshot, err := api.sendRequest(ctx, input, nil)
 				gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 				tc.AddGolden("expected_response.yaml", func(context.Context) (string, error) {
@@ -156,23 +156,6 @@ func publicAPICaseSet(
 			})
 		},
 	}
-}
-
-// newPublicAPIFixtureServer mounts the selected API routes with request limits.
-// It registers cleanup and leaves redirects visible to test assertions.
-func newPublicAPIFixtureServer(tc *fixture.Case, surface Surface) *httptest.Server {
-	mux := http.NewServeMux()
-	config := resource.ClientConfig{Datastore: tc.Config, Surface: surface.Name}
-	if surface.Name == tenantSurface {
-		config.Namespace = func(context.Context) (string, error) { return "org-a", nil }
-	}
-	for _, registration := range surface.Registrations {
-		gomega.Expect(registration.Mount(mux, config)).To(gomega.Succeed())
-	}
-	server := httptest.NewServer(resource.WithLimits(mux, resource.ServerOptions{Naming: config.Naming}))
-	ginkgo.DeferCleanup(server.Close)
-	server.Client().CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return server
 }
 
 // normalizeFixtureResponse replaces volatile values in place for stable goldens.
@@ -213,9 +196,8 @@ func normalizeFixtureResponse(snapshot *fixtureResponse) {
 
 // sendRequest sends a fixture request and captures its response for golden comparison.
 // Path and header templates can use named responses. The {{etag}} template reads the target's current ETag.
-func sendRequest(
+func (api *apiConformance) sendRequest(
 	ctx context.Context,
-	server *httptest.Server,
 	input fixtureRequest,
 	responses map[string]fixtureResponse,
 ) (fixtureResponse, error) {
@@ -239,7 +221,7 @@ func sendRequest(
 				return responses[names[0]].Headers.Get("ETag"), nil
 			}
 			target, _, _ := strings.Cut(path, "?")
-			current, err := sendRequest(ctx, server, fixtureRequest{Method: http.MethodGet, Path: target}, nil)
+			current, err := api.sendRequest(ctx, fixtureRequest{Method: http.MethodGet, Path: target}, nil)
 			if err != nil {
 				return "", fmt.Errorf("resolve ETag: %w", err)
 			}
@@ -262,7 +244,7 @@ func sendRequest(
 	if err != nil {
 		return snapshot, err
 	}
-	request, err := http.NewRequestWithContext(ctx, input.Method, server.URL+path, bytes.NewReader(input.Body))
+	request, err := http.NewRequestWithContext(ctx, input.Method, api.server.URL+path, bytes.NewReader(input.Body))
 	if err != nil {
 		return snapshot, fmt.Errorf("create request: %w", err)
 	}
@@ -275,7 +257,7 @@ func sendRequest(
 			request.Header.Add(name, rendered)
 		}
 	}
-	response, err := server.Client().Do(request)
+	response, err := api.server.Client().Do(request)
 	if err != nil {
 		return snapshot, fmt.Errorf("send request: %w", err)
 	}
@@ -287,6 +269,7 @@ func sendRequest(
 	if closeErr != nil {
 		return snapshot, fmt.Errorf("close response: %w", closeErr)
 	}
+	snapshot.requestError = api.validateExchange(request, response, data)
 	snapshot.StatusCode, snapshot.Headers = response.StatusCode, response.Header.Clone()
 	if len(data) != 0 {
 		if err := json.Unmarshal(data, &snapshot.Body); err != nil {

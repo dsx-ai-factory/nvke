@@ -58,7 +58,10 @@ func TestUIDLookup(t *testing.T) {
 		{name: "found-at-cap", pages: 20, items: 500, match: 10000, more: true, want: 200},
 		{name: "oversized-final-within-budget", pages: 1, items: 501, want: 404},
 		{name: "match-beyond-budget", pages: 1, items: 10001, match: 10001, want: 503},
-		{name: "empty-continued-page", pages: 1, more: true, want: 503, title: "The UID lookup could not be completed."},
+		{
+			name: "empty-continued-page", pages: 1, more: true, want: 503,
+			title: "The lookup could not be completed. Retry the request.",
+		},
 		{name: "unauthorized", pages: 1, backend: 401, want: 401},
 		{name: "forbidden", pages: 1, backend: 403, want: 403},
 		{name: "missing-collection", pages: 1, backend: 404, want: 503},
@@ -117,7 +120,7 @@ func TestUIDLookup(t *testing.T) {
 				require.ErrorAs(t, err, &public)
 				require.Equal(t, tc.want, public.Status)
 				if tc.want == http.StatusServiceUnavailable {
-					require.Equal(t, datastoreUnavailableCode, public.Code)
+					require.Equal(t, serviceUnavailableCode, public.Code)
 				}
 				if tc.title != "" {
 					require.Equal(t, tc.title, public.Title)

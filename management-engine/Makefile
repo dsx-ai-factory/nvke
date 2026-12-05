@@ -12,6 +12,7 @@ MANAGER_LDFLAGS := -X 'main.version=$(VERSION)' $(RELEASE_LDFLAGS)
 GO_TEST_FLAGS ?=
 GINKGO_FLAGS ?=
 LINT_FLAGS ?=
+OPENAPI_FIELD_NAMING ?= snake_case
 .DEFAULT_GOAL := help
 
 # Runtime target and image used by the container build/push targets.
@@ -57,14 +58,36 @@ manifests: manifests-state kustomize ## Generate canonical schemas, RBAC and run
 	mkdir -p dist chart/files
 	"$(KUSTOMIZE)" build config/default > dist/install.yaml
 
-.PHONY: generate generate-public generate-public-check
-generate: generate-public ## Generate internal schemas, public projections, and registration wiring.
+.PHONY: generate generate-check generate-public generate-public-check
+generate: generate-openapi ## Generate internal schemas, public projections, registrations, and OpenAPI specs.
+
+generate-check: controller-gen ## Verify all generated API files without rewriting them.
+	@output=$$(mktemp -d); \
+	trap 'rm -rf "$$output"' EXIT; \
+	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt" paths="./..." output:object:dir="$$output"; \
+	"$(CONTROLLER_GEN)" crd:crdVersions=v1,headerFile=hack/boilerplate.yaml.txt paths=./apis/... output:crd:dir="$$output/crds"; \
+	"$(CONTROLLER_GEN)" rbac:roleName=manager-role,headerFile=hack/boilerplate.yaml.txt paths=./controllers/... output:rbac:dir="$$output/rbac"; \
+	if ! diff -u apis/v1/zz_generated.deepcopy.go "$$output/zz_generated.deepcopy.go" || \
+	   ! diff -ru config/crd/bases "$$output/crds" || \
+	   ! diff -u config/rbac/role.yaml "$$output/rbac/role.yaml"; then \
+		echo "Generated API files are stale. Run make generate OPENAPI_FIELD_NAMING=$(OPENAPI_FIELD_NAMING)."; \
+		exit 1; \
+	fi
+	$(MAKE) --no-print-directory generate-public-check
+	$(GO) run ./cmd/openapi-gen -field-naming=$(OPENAPI_FIELD_NAMING) -check
 
 generate-public: manifests-state ## Generate the explicitly selected public resources and registrations.
 	$(GO) run ./cmd/public-gen
 
 generate-public-check: ## Verify public projections match their source types and configuration.
 	$(GO) run ./cmd/public-gen -check
+
+.PHONY: generate-openapi lint-openapi
+generate-openapi: generate-public ## Generate tenant and operator specs using OPENAPI_FIELD_NAMING.
+	$(GO) run ./cmd/openapi-gen -field-naming=$(OPENAPI_FIELD_NAMING)
+
+lint-openapi: ## Lint public specs with the controller API's rules and pinned tooling.
+	$(GO) run github.com/daveshanley/vacuum@$(VACUUM_VERSION) lint --ruleset ../controller/api/openapi-lint.yaml --details --no-banner --no-style --no-clip --min-score 0 openapi/*.openapi.yaml
 
 .PHONY: fmt
 fmt: ## Run go fmt against code.
@@ -116,7 +139,7 @@ test-update: export TESTUTIL_UPDATE_EXPECTED=true
 test-update: test-controller test-integration ## Run controller and API integration tests and update expected fixture goldens.
 
 .PHONY: lint
-lint: golangci-lint ## Run golangci-lint linter
+lint: golangci-lint lint-openapi ## Run Go and OpenAPI linters.
 	"$(GOLANGCI_LINT)" run $(LINT_FLAGS)
 
 .PHONY: lint-fix

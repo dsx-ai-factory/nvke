@@ -48,14 +48,18 @@ func widgetCRD(status bool) *extv1.CustomResourceDefinition {
 					"spec": {Type: "object", Required: []string{"value"}, Properties: map[string]extv1.JSONSchemaProps{
 						"value": {Type: "string", MinLength: new(int64(1))}, "note": {Type: "string"},
 						"count": {Type: "integer", Format: "int64"}, "enabled": {Type: "boolean"},
-						"items":       {Type: "array", Items: &extv1.JSONSchemaPropsOrArray{Schema: &extv1.JSONSchemaProps{Type: "string"}}},
+						"items": {
+							Type: "array", Items: &extv1.JSONSchemaPropsOrArray{Schema: &extv1.JSONSchemaProps{Type: "string"}},
+						},
 						"hidden":      {Type: "string", Default: &extv1.JSON{Raw: []byte(`"private-default"`)}},
 						"displayName": {Type: "string", Nullable: true},
 						"vpcID":       {Type: "string", MinLength: new(int64(1))},
 						"nodeCount":   {Type: "integer", Format: "int64"},
-						"nodeIDs":     {Type: "array", Items: &extv1.JSONSchemaPropsOrArray{Schema: &extv1.JSONSchemaProps{Type: "string"}}},
-						"nodePools":   {Type: "array", Items: &extv1.JSONSchemaPropsOrArray{Schema: &pool}},
-						"namedPools":  {Type: "object", AdditionalProperties: &extv1.JSONSchemaPropsOrBool{Allows: true, Schema: &pool}},
+						"nodeIDs": {
+							Type: "array", Items: &extv1.JSONSchemaPropsOrArray{Schema: &extv1.JSONSchemaProps{Type: "string"}},
+						},
+						"nodePools":  {Type: "array", Items: &extv1.JSONSchemaPropsOrArray{Schema: &pool}},
+						"namedPools": {Type: "object", AdditionalProperties: &extv1.JSONSchemaPropsOrBool{Allows: true, Schema: &pool}},
 					}},
 					"status": {Type: "object", Properties: map[string]extv1.JSONSchemaProps{
 						"counter": {Type: "integer", Format: "int64"},
@@ -90,7 +94,8 @@ func TestHTTPNamingPersistence(t *testing.T) {
 				`"count":0,"enabled":false,"items":[],"node_ids":[],"node_pools":[]}}`,
 			invalid:    `{"metadata":{"name":"snake"},"spec":{"value":"updated","vpc_id":""}}`,
 			alternate:  `{"metadata":{"name":"snake"},"spec":{"value":"updated","vpcID":"alternate"}}`,
-			countField: "node_count", invalidCode: "invalid_resource", invalidPath: "/spec/vpc_id", staleCode: "precondition_failed",
+			countField: "node_count", invalidCode: "invalid_resource",
+			invalidPath: "/spec/vpc_id", staleCode: "precondition_failed",
 		},
 		{
 			name: "camel", naming: CamelCase,
@@ -406,7 +411,8 @@ func TestHTTPAdmissionAndPreconditions(t *testing.T) {
 	f := setup(t, true)
 	mux := http.NewServeMux()
 	server := f.client(t)
-	require.NoError(t, Register(mux, "/widgets", server, server, nil, CamelCase, OpCreate, OpGet, OpList, OpUpdate, OpDelete))
+	require.NoError(t, Register(mux, "/widgets", server, server, nil, CamelCase,
+		OpCreate, OpGet, OpList, OpUpdate, OpDelete))
 	handler := WithLimits(mux, ServerOptions{})
 	ctx := f.as("org-a")
 	for _, tc := range []struct {

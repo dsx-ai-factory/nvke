@@ -145,6 +145,10 @@ jobs:
       - name: Verify the embedded provisioned provider manifest is up to date
         run: make -C cli provider-manifest-check
 
+      # Check before chart-crds-check rewrites the service's generated files.
+      - name: Verify service generated API files are up to date
+        run: make -C management-engine generate-check
+
       # Regenerates the CRDs of the NVKE controller (the controller chart's files/crds) and of
       # management-engine (config/crd/bases). Verify both sets of committed CRDs.
       - name: Verify the generated CRDs are up to date

@@ -11,12 +11,19 @@ import (
 // ClusterReleaseSpec is the published content of a control-plane release: the
 // machine image its nodes boot and the initialization applied to them.
 type ClusterReleaseSpec struct {
+	// Kubernetes describes the Kubernetes version the release boots.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="kubernetes is immutable"
 	Kubernetes ClusterReleaseKubernetes `json:"kubernetes"`
+	// Machine image ref names a cluster-scoped MachineImage. Only the name is selectable.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="machineImageRef is immutable"
 	MachineImageRef MachineImageReference `json:"machineImageRef"`
+	// Machine init is the first-boot configuration paired with the image.
+	// It lives on the Release rather than the MachineImage so one image can back
+	// several Releases whose initialization differs.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="machineInit is immutable"
 	MachineInit MachineInit `json:"machineInit"`
+	// Lifecycle is how an operator manages an already-published Release
+	// without altering what that Release provisions.
 	// +optional
 	// +kubebuilder:default={}
 	Lifecycle ReleaseLifecycle `json:"lifecycle"`

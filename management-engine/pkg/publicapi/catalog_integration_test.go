@@ -23,6 +23,13 @@ var _ = fixture.DescribeCaseSet(func() fixture.CaseSet {
 	set := publicAPICaseSet("Tenant catalog", "tenant-catalog-", Tenant(),
 		func() []client.ObjectList { return nil })
 	set.Setup = seedCatalogObjects
+	defineSteps := set.DefineSteps
+	set.DefineSteps = func(tc *fixture.Case, set fixture.CaseSet) {
+		defineSteps(tc, set)
+		if tc.Name == "catalog/tenant-catalog-read-views" {
+			defineOpenAPIConversions(tc)
+		}
+	}
 	return set
 }())
 

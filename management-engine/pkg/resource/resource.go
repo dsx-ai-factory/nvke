@@ -138,10 +138,27 @@ func requestOptions(ctx context.Context) *RequestOptions {
 
 // List contains one bounded public page. Its reader defines continuation consistency.
 type List[E any] struct {
-	Items   []E    `json:"items"`
-	PageKey string `json:"pageKey"`
-	HasMore bool   `json:"hasMore"`
+	Items   []E    `json:"items" description:"The resources in this page."`
+	PageKey string `json:"pageKey" description:"An opaque continuation for the next page. Empty on the last page."`
+	HasMore bool   `json:"hasMore" description:"Whether another page is available."`
 }
+
+const (
+	// DefaultMaxBodyBytes is the default limit on a public JSON request body.
+	DefaultMaxBodyBytes = 1 << 20
+	// MaxRequestTimeout is the default and maximum public request deadline.
+	MaxRequestTimeout = 30 * time.Second
+	// DefaultPageSize is the number of results returned when no page size is supplied.
+	DefaultPageSize = 100
+	// MaxPageSize is the largest permitted public page size.
+	MaxPageSize = 500
+	// MaxPageKeyBytes bounds an opaque continuation supplied by a caller.
+	MaxPageKeyBytes = 16384
+	// MaxFieldSelectorBytes bounds a public field selector before parsing it.
+	MaxFieldSelectorBytes = 4096
+	// MaxCatalogSourceItems bounds each catalog source or dependency scan before public filtering.
+	MaxCatalogSourceItems = 10000
+)
 
 // ListOptions are the only public list controls.
 type ListOptions struct {

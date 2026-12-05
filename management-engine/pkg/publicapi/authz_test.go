@@ -98,6 +98,14 @@ func TestAuthorizeRoutes(t *testing.T) {
 			path: "/healthz", want: http.StatusOK},
 		{name: "head health check skips authorization", surface: "tenant", authenticator: tenantAuth, method: http.MethodHead,
 			path: "/healthz", want: http.StatusOK},
+		{name: "tenant documentation skips authorization", surface: "tenant", authenticator: tenantAuth,
+			method: http.MethodGet, path: "/openapi.yaml", want: http.StatusOK},
+		{name: "head tenant documentation skips authorization", surface: "tenant", authenticator: tenantAuth,
+			method: http.MethodHead, path: "/openapi.yaml", want: http.StatusOK},
+		{name: "operator documentation skips authorization", surface: "operator", authenticator: operatorAuth,
+			method: http.MethodGet, path: "/openapi.yaml", want: http.StatusOK},
+		{name: "head operator documentation skips authorization", surface: "operator", authenticator: operatorAuth,
+			method: http.MethodHead, path: "/openapi.yaml", want: http.StatusOK},
 		{name: "unmounted method is not refused", surface: "tenant", authenticator: tenantAuth, audience: "nvke.nvidia.com",
 			group: "viewers", tenant: "org-a", method: http.MethodPost, path: "/v1/control-plane-classes", token: true,
 			want: http.StatusMethodNotAllowed},
@@ -168,6 +176,7 @@ func TestAuthorizeRoutes(t *testing.T) {
 			mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusOK)
 			})
+			mountDocumentation(mux, Surface{Name: tt.surface, Registrations: registrations}, resource.SnakeCase, true)
 			record := func(w http.ResponseWriter, r *http.Request) {
 				caller, saw = authz.CallerFromContext(r.Context())
 				w.WriteHeader(http.StatusNoContent)
