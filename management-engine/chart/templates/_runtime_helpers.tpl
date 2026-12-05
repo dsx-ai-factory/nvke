@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 {{ define "management-engine.managerArgs" }}
         - --leader-election-namespace=$(STATE_NAMESPACE)
         - {{ printf "--nvke-controller-endpoint=%s" .Values.manager.nvkeController.endpoint | quote }}
-        {{- if .Values.manager.nvkeController.tokenSecret.name }}
+        {{- if or .Values.manager.nvkeController.tokenSecret.name .Values.manager.nvkeController.serviceAccountTokenAudience }}
         - --nvke-controller-token-file=/etc/nvke-controller/auth/token
         {{- end }}
         {{- if eq .Values.manager.stateAccess.mode "remote" }}
@@ -40,7 +40,7 @@ SPDX-License-Identifier: Apache-2.0
           name: management-api
           readOnly: true
         {{- end }}
-        {{- if .Values.manager.nvkeController.tokenSecret.name }}
+        {{- if or .Values.manager.nvkeController.tokenSecret.name .Values.manager.nvkeController.serviceAccountTokenAudience }}
         - mountPath: /etc/nvke-controller/auth
           name: nvke-controller-token
           readOnly: true
@@ -57,13 +57,21 @@ SPDX-License-Identifier: Apache-2.0
           - key: {{ .Values.manager.stateAccess.kubeconfigSecret.key | quote }}
             path: kubeconfig
       {{- end }}
-      {{- if .Values.manager.nvkeController.tokenSecret.name }}
+      {{- if or .Values.manager.nvkeController.tokenSecret.name .Values.manager.nvkeController.serviceAccountTokenAudience }}
       - name: nvke-controller-token
+        {{- if .Values.manager.nvkeController.serviceAccountTokenAudience }}
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: {{ .Values.manager.nvkeController.serviceAccountTokenAudience | quote }}
+              path: token
+        {{- else }}
         secret:
           secretName: {{ .Values.manager.nvkeController.tokenSecret.name | quote }}
           defaultMode: 292
           items:
           - key: {{ .Values.manager.nvkeController.tokenSecret.key | quote }}
             path: token
+        {{- end }}
       {{- end }}
 {{ end }}

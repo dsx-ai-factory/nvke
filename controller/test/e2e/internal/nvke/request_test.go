@@ -58,7 +58,7 @@ func TestUnit_CAPDRequestPublishesFailureDomains(t *testing.T) {
 
 func TestUnit_ContainerCAPIReadyCommandsPreserveBundleSource(t *testing.T) {
 	t.Setenv("NKE_E2E_BUNDLE_SERVER_URL", "http://bundle-mirror/")
-	commands := containerCAPIReadyCommands()
+	commands := ContainerCAPIReadyCommands()
 	if len(commands) != 3 {
 		t.Fatalf("pre-kubeadm command count = %d, want 3", len(commands))
 	}
@@ -103,7 +103,7 @@ func TestUnit_ContainerCAPIReadyCommandsPreserveBundleSource(t *testing.T) {
 	}
 
 	t.Setenv("NKE_E2E_BUNDLE_SERVER_URL", "")
-	if got := containerCAPIReadyCommands(); len(got) != 2 {
+	if got := ContainerCAPIReadyCommands(); len(got) != 2 {
 		t.Fatalf("post-init CNI command count = %d, want 2", len(got))
 	}
 }
@@ -139,7 +139,7 @@ func TestUnit_ContainerCAPIReadyCommandsReplaceBundleSource(t *testing.T) {
 			if err := os.WriteFile(agentEnv, []byte("AGENT_ARGS=\""+params.agentArgs+"\"\nOTHER_SETTING=\"keep me\"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			command := containerCAPIReadyCommands()[0]
+			command := ContainerCAPIReadyCommands()[0]
 			command = strings.ReplaceAll(command, "/etc/default/nvke-agent", agentEnv)
 			command = strings.ReplaceAll(command, "systemctl restart nvke-agent.service", "true")
 			for range 2 {
@@ -565,7 +565,7 @@ func machineTemplateInterfaces(t *testing.T, template map[string]any) []map[stri
 
 func assertBootstrapSuccessCommands(t *testing.T, got []string) {
 	t.Helper()
-	want := containerCAPIReadyCommands()
+	want := ContainerCAPIReadyCommands()
 	if len(got) != len(want) {
 		t.Fatalf("bootstrap success command count = %d, want %d", len(got), len(want))
 	}

@@ -86,7 +86,7 @@ var _ = Describe("Parallel tenant cluster lifecycle", Ordered, ContinueOnFailure
 				spec := nicoVMSSpec(test.cfg, fmt.Sprintf("%s-par%d", clusterNamePrefix, i), parallelShape)
 				spec.Name = fmt.Sprintf("%s-%s", spec.Name, spec.Backend) // CreateCluster appends a timestamp
 				spec.ControlPlane.ControlPlaneVIP = expectSucceed(
-					test.availableControlPlaneVIP(ctx, preferredControlPlaneVIP(spec.Backend)),
+					availableControlPlaneVIP(ctx, test.nvke, preferredControlPlaneVIP(spec.Backend)),
 				)
 
 				By(fmt.Sprintf("Creating parallel cluster %d (%s)", i, shape.cniPlugin))

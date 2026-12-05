@@ -200,6 +200,9 @@
               "type": "string",
               "pattern": "^$|^https?://[^\\s]+$"
             },
+            "serviceAccountTokenAudience": {
+              "type": "string"
+            },
             "tokenSecret": {
               "type": "object",
               "properties": {

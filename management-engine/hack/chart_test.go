@@ -451,6 +451,11 @@ func TestChartValidation(t *testing.T) {
 }`, "one state.rbac.tenantAPIBindings entry per namespace"},
 		{`{"manager":{"nvkeController":{"endpoint":""}}}`, "manager.nvkeController.endpoint"},
 		{`{"manager":{"nvkeController":{"endpoint":"invalid"}}}`, "endpoint"},
+		{`{"manager":{"nvkeController":{
+			"endpoint":"https://backend.example.invalid",
+			"tokenSecret":{"name":"client"},
+			"serviceAccountTokenAudience":"backend"
+		}}}`, "choose either"},
 		{`{
   "manager": {
     "infrastructureTemplateConfigMap": "infra",
@@ -651,8 +656,13 @@ func TestChartExamples(t *testing.T) {
 }
 
 func TestChartBackendCredentials(t *testing.T) {
-	for _, mode := range []string{"inCluster", "remote"} {
-		t.Run(mode, func(t *testing.T) {
+	const tokenSecret = `"tokenSecret":{"name":"backend-client","key":"bearer"}`
+	for _, tc := range []struct{ name, stateAccess, credential string }{
+		{"inCluster", "inCluster", tokenSecret},
+		{"remote", "remote", tokenSecret},
+		{"projected", "inCluster", `"serviceAccountTokenAudience":"controller"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			values := fmt.Sprintf(`{
      "state":{"enabled":false},
      "manager":{
@@ -662,10 +672,10 @@ func TestChartBackendCredentials(t *testing.T) {
        "stateAccess":{"mode":%q,"kubeconfigSecret":{"name":"state-client","key":"config"}},
        "nvkeController":{
          "endpoint":"https://backend.example.invalid/api",
-         "tokenSecret":{"name":"backend-client","key":"bearer"}
+         %s
        }
      }
-   }`, mode)
+   }`, tc.stateAccess, tc.credential)
 			objects, output, err := renderChart(t, values)
 			if err != nil {
 				t.Fatalf("%v\n%s", err, output)
@@ -696,6 +706,17 @@ func TestChartBackendCredentials(t *testing.T) {
 					continue
 				}
 				found = true
+				if tc.name == "projected" {
+					sources, _, err := unstructured.NestedSlice(v, "projected", "sources")
+					if err != nil || len(sources) != 1 {
+						t.Fatalf("expected one projected token source, got %v (%v)", sources, err)
+					}
+					token, _, _ := unstructured.NestedStringMap(sources[0].(map[string]any), "serviceAccountToken")
+					if token["audience"] != "controller" || token["path"] != "token" {
+						t.Fatalf("wrong token projection: %v", token)
+					}
+					continue
+				}
 				secret := v["secret"].(map[string]any)
 				item := secret["items"].([]any)[0].(map[string]any)
 				if secret["secretName"] != "backend-client" || item["key"] != "bearer" || item["path"] != "token" {

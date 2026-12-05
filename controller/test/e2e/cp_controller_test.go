@@ -6,13 +6,11 @@ package e2e
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -161,13 +159,13 @@ func assertControlPlaneNodesReadyInTenant(ctx context.Context, test *tenantTest,
 	}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
 
 	Eventually(func(ctx context.Context) error {
-		return controlPlaneNodesReadyInTenant(ctx, test, tenantClient, desired)
+		return controlPlaneNodesReadyInTenant(ctx, test.nvke, test.cluster.ID, tenantClient, desired)
 	}).WithContext(ctx).WithTimeout(test.timeouts.Provision).WithPolling(5*time.Second).
 		Should(Succeed(), "controller-managed control-plane nodes should be Ready in the tenant API")
 }
 
-func controlPlaneNodesReadyInTenant(ctx context.Context, test *tenantTest, tenantClient client.Client, desired int) error {
-	names, err := test.nvke.ControlPlaneNodeNames(ctx, test.cluster.ID)
+func controlPlaneNodesReadyInTenant(ctx context.Context, controller *nvke.Client, id uuid.UUID, tenantClient client.Reader, desired int) error {
+	names, err := controller.ControlPlaneNodeNames(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -175,22 +173,7 @@ func controlPlaneNodesReadyInTenant(ctx context.Context, test *tenantTest, tenan
 		return fmt.Errorf("controller reports %d controller-managed control-plane nodes; want %d", len(names), desired)
 	}
 
-	var tenantNodes corev1.NodeList
-	if err := tenantClient.List(ctx, &tenantNodes); err != nil {
-		return fmt.Errorf("listing tenant Kubernetes nodes: %w", err)
-	}
-	for _, name := range names {
-		nodeIndex := slices.IndexFunc(tenantNodes.Items, func(node corev1.Node) bool {
-			return node.Name == name
-		})
-		if nodeIndex < 0 {
-			return fmt.Errorf("tenant cluster does not report control-plane node %q", name)
-		}
-		if ready, detail := kubernetesNodeReady(&tenantNodes.Items[nodeIndex]); !ready {
-			return fmt.Errorf("tenant control-plane node %q is not Ready: %s", name, detail)
-		}
-	}
-	return nil
+	return workloadNodesReady(ctx, tenantClient, names)
 }
 
 // controlPlaneControllerDeleteSurgeCount is the size the control plane is grown

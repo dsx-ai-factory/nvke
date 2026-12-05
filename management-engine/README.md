@@ -57,6 +57,12 @@ After the controller's normal Kind/CAPI setup, run from `management-engine/`:
 make tilt-up
 ```
 
+Tilt installs the local `chart/` as the `management-engine` Helm release using
+`config/dev/helm-values.yaml`. When moving from the older manifest-based Tilt
+installation, use a fresh Kind environment. Helm cannot adopt those existing
+resources, and the Deployment selectors differ. The tenant and operator API
+port forwards remain available on localhost ports 8082 and 8083 during `tilt up`.
+
 ## API conventions
 
 Resources can be addressed by name or UID. Canonical lowercase UUIDs are reserved for UIDs

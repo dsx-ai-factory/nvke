@@ -1141,6 +1141,97 @@ To iterate faster, run a single filter instead:
 LOCAL_NKE_E2E_LABEL_FILTER="capd && cp-controller" make test-e2e-capd-local
 ```
 
+### Cluster Service create and view on CAPD
+
+The `cluster-service` label selects two ordered specs in the existing
+[Ginkgo suite](suite_test.go). They exercise the development Cluster Service
+APIs installed by Tilt from the [Cluster Service Helm chart](../../../management-engine/chart).
+Use a fresh Kind environment for the first chart-backed run if your previous
+run installed the management-engine development manifests. The [CAPD CI workflow](../../../.github/workflows/capd-e2e.yml)
+runs both Cluster Service specs in a dedicated job on amd64 and arm64. It shares
+the controller job's triggers and PR path filter, including changes under
+`management-engine/`. Hardware qualification has its own
+[site-controller entry point](qualify_e2e_test.go).
+
+| Step | What the specs verify |
+| --- | --- |
+| Publish and discover | The operator API creates a MachineImage, ClusterRelease, ControlPlaneClass and release channel unique to the run. The tenant API returns the class's replica count and the channel's default version. |
+| Create and view | The tenant requests a cluster with one control-plane node and zero workers. The API returns `201 Created`, an ETag and a public UID. The list and get-by-UID views identify the same cluster. The detail view returns the requested class and channel, the resolved release, and `Ready=True` for the Kubernetes object's current generation. |
+| Check the running cluster | The backing ID in service status identifies an NVKE controller cluster with the requested Kubernetes version and VIP and zero node pools. Its CAPI Cluster references a `DockerCluster`. The control-plane node the controller reports is also Ready in the workload Kubernetes API. |
+| Teardown | The test deletes the cluster and its catalog through their public APIs using current ETags. It waits for the public resources, backing controller record and admin kubeconfig Secret to disappear. |
+
+The development tenant API serves `tenant-test`, and the workload check uses
+an administrative Kubernetes client. The e2e config keys
+`clusterService.namespace` and `clusterService.tenantNamespace` default to
+`management-engine-system` and `tenant-test`.
+
+#### Run and inspect locally
+
+Start in the repository root with Flox activated and `controller/.env.tilt`
+configured as described in the [controller setup guide](../../README.md#first-run).
+The runner starts its own Tilt session and needs port 10350 free. Give it a
+dedicated host kubeconfig so a second terminal can inspect the same Kind cluster.
+The example allows five minutes per download of the checksum-pinned SPIRE
+artifacts on a cold run.
+
+On macOS, use a dedicated Colima profile to keep earlier manifest-based runs
+available for inspection. Start the profile once, then reuse it for chart-backed runs.
+
+```bash
+export COLIMA_PROFILE=nvke-service-helm-e2e
+colima start --profile "$COLIMA_PROFILE" --activate=false --cpu 6 --memory 12 --disk 100
+export DOCKER_HOST="unix://$HOME/.colima/$COLIMA_PROFILE/docker.sock"
+export LOCAL_NVKE_E2E_REUSE_DOCKER_HOST=true
+export CAPD_SPIRE_ATTESTATION_METHOD=joinToken
+```
+
+Run the two specs from the repository root. Install OVN after kubeadm init
+so its Helm install can retry while kube-vip brings up the API endpoint.
+Use a separate image tag for this mode. On the first run, let the runner
+build that image with the OVN packages. On later runs with that image and
+the same CAPD providers, `LOCAL_NKE_E2E_REUSE_CAPD_SETUP=true` skips the build.
+
+```bash
+mkdir -p -m 700 controller/.local/cluster-service-inspect
+export CAPD_NODE_IMAGE=cwe-capd-kindest-node:cluster-service-post-init
+CURL_MAX_TIME=300 \
+INSTALL_CNI_AFTER_INIT=true \
+CAPD_KINDEST_NODE_IMAGE="$CAPD_NODE_IMAGE" \
+LOCAL_NKE_E2E_KUBECONFIG="$PWD/controller/.local/cluster-service-inspect/kubeconfig" \
+LOCAL_NKE_E2E_PROVIDERS='["capi_core","bgp-containers","capd","capd-reboot-controller","management-engine"]' \
+LOCAL_NKE_E2E_LABEL_FILTER=cluster-service make test-e2e-backend-local
+```
+
+In a second terminal at the repository root, start the watch once Tilt has
+installed the management-engine CRDs. Match the name to the
+`creating tenant cluster` step in the first terminal. The watch also lists
+objects preserved from earlier failed runs.
+
+```bash
+export KUBECONFIG="$PWD/controller/.local/cluster-service-inspect/kubeconfig"
+kubectl -n tenant-test get nvkeclusters --watch --output-watch-events \
+  -o 'custom-columns=EVENT:.type,NAME:.object.metadata.name,READY:.object.status.conditions[?(@.type=="Ready")].status,DELETE_REQUESTED:.object.metadata.deletionTimestamp'
+```
+
+A passing run reaches `READY=True`. When teardown starts, `DELETE_REQUESTED`
+shows a timestamp and readiness can return to `False`. The final `DELETED`
+event confirms removal. To inspect the public tenant view and backing CAPI
+resources while provisioning, stop the watch with Ctrl-C and use the **Tenant
+cluster UID** printed by the test for the item request.
+
+```bash
+clusters=/api/v1/namespaces/management-engine-system/services/http:management-engine-tenant-api:http/proxy/v1/clusters
+kubectl get --raw "$clusters" | jq '.items[] | .metadata'
+cluster_uid='paste the Tenant cluster UID here'
+kubectl get --raw "$clusters/$cluster_uid" | jq '{metadata, spec, status}'
+kubectl -n nvke-system get clusters.cluster.x-k8s.io,machines.cluster.x-k8s.io
+```
+
+On success, teardown removes the cluster and catalog. After the run,
+`controller/.local/backend-e2e/e2e.log` contains both cluster
+IDs and the assertion output. `junit.xml` in the same directory records both
+spec results. The local runner preserves resources on spec failure for inspection.
+
 ### Release provisioning matrix
 
 The `nico-vms && releases` matrix gives each supported active release an

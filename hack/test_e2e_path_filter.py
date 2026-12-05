@@ -111,7 +111,8 @@ class DecideTest(unittest.TestCase):
         # (lane, files that must run it, files that must not)
         cases = [
             ("nico-e2e.yml", ["controller/internal/workflows/provision.go"], ["cli/cmd/nvkectl/main.go", "os-image/efi/mkosi.conf"]),
-            ("capd-e2e.yml", ["cli/internal/nvkectl/create.go"], ["cli/internal/bootstrap/plan.go", "controller/docs/capd.md"]),
+            ("capd-e2e.yml", ["cli/internal/nvkectl/create.go", "management-engine/Tiltfile", "controller/test/e2e/cluster_service_test.go"],
+             ["cli/internal/bootstrap/plan.go", "controller/docs/capd.md", "management-engine/docs/helm-installation.md"]),
             ("capd-dsx-identity-exchange-e2e.yml", ["agent/cmd/agent/main.go"], ["controller/docs/identity.md", "management-engine/api/types.go"]),
             ("nico-vms-e2e.yml", ["controller/test/e2e/nico_vms_test.go"], ["controller/internal/server/server.go"]),
             ("local-entrypoint-e2e.yml", ["controller/Tiltfile"], ["controller/internal/server/server.go"]),
@@ -122,7 +123,9 @@ class DecideTest(unittest.TestCase):
         ]
         for lane, run, skip in cases:
             with self.subTest(lane=lane):
-                self.assertEqual(decide(WORKFLOWS / lane, run), "true")
+                for path in run:
+                    with self.subTest(path=path):
+                        self.assertEqual(decide(WORKFLOWS / lane, [path]), "true")
                 self.assertEqual(decide(WORKFLOWS / lane, skip), "false")
                 self.assertEqual(decide(WORKFLOWS / lane, ["docs/index.yml", "README.md"]), "false", "docs-only")
 

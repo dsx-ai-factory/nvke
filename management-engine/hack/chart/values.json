@@ -28,6 +28,7 @@
     "infrastructureTemplateConfigMap": "",
     "nvkeController": {
       "endpoint": "",
+      "serviceAccountTokenAudience": "",
       "tokenSecret": {
         "name": "",
         "key": "token"

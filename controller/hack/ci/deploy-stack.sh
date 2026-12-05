@@ -30,7 +30,7 @@
 #   * the BGP container and the image side-loads, both in backend-e2e.sh
 #
 # Layout inside the runner:
-#   /workspace/cloud-workflow-engine   the CONTROLLER directory (tar --transform)
+#   /workspace/cloud-workflow-engine   points to the extracted controller directory
 #   /workspace/nke-stack               deploy/ and controller/deploy/, copied in
 set -euo pipefail
 

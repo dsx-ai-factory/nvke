@@ -1320,7 +1320,7 @@ func (t *tenantTest) initCluster(ctx context.Context, b testSpec) {
 	// A backend with no preferred VIP wants none: the controller reads an empty one as
 	// "do not configure kube-vip", which is how a real site runs.
 	if preferred := preferredControlPlaneVIP(t.spec.Backend); preferred != "" && t.spec.ControlPlane.ControlPlaneVIP == "" && !b.shape.withoutControlPlaneVIP {
-		vip, err := t.availableControlPlaneVIP(ctx, preferred)
+		vip, err := availableControlPlaneVIP(ctx, t.nvke, preferred)
 		Expect(err).NotTo(HaveOccurred(), "should select an unused control-plane VIP")
 		t.spec.ControlPlane.ControlPlaneVIP = vip
 	}
@@ -1495,8 +1495,8 @@ func preferredControlPlaneVIP(backend nvke.Backend) string {
 	}
 }
 
-func (t *tenantTest) availableControlPlaneVIP(ctx context.Context, preferred string) (string, error) {
-	clusters, err := t.nvke.ListClusters(ctx)
+func availableControlPlaneVIP(ctx context.Context, reader *nvke.Client, preferred string) (string, error) {
+	clusters, err := reader.ListClusters(ctx)
 	if err != nil {
 		return "", err
 	}
