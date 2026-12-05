@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("ext://helm_resource", "helm_resource")
+
+# Use Kind's token issuer with the chart's normal authentication and authorization bundle.
+def auth_bundle(service_dir, surface, role, tenant, account, issuer):
+    bundle = os.path.join(service_dir, "config/auth", surface)
+    authentication = read_yaml(os.path.join(bundle, "authentication.yaml"))
+    authentication["issuers"] = [dict(issuer, admit={"serviceAccounts": [account]})]
+    authorization = read_yaml(os.path.join(bundle, "authorization.yaml"))
+    authorization["issuers"] = {issuer["name"]: {
+        "tenant": {"fixed": tenant},
+        "operators": surface == "operator",
+        "serviceAccounts": [dict(account, grants=[role])],
+    }}
+    return {
+        "authentication.yaml": str(encode_yaml(authentication)),
+        "authorization.yaml": str(encode_yaml(authorization)),
+        "policies.cedar": str(read_file(os.path.join(bundle, "policies.cedar"))),
+        "roles.json": str(read_file(os.path.join(bundle, "roles.json"))),
+    }
+
+def register(ctx):
+    service_dir = os.path.abspath(os.path.join(ctx.provider_dir, "../../.."))
+    namespace = "cluster-service-system"
+    components = [("manager", "manager"), ("tenant-api", "tenantAPI"), ("operator-api", "operatorAPI")]
+    for target, _ in components:
+        docker_build("cluster-service-" + target, os.path.dirname(service_dir),
+                     dockerfile=os.path.join(service_dir, "Dockerfile"), target=target)
+
+    # Use the same Docker infrastructure templates as the development provider, with the runner's node image.
+    templates = read_yaml(os.path.join(service_dir, "config/dev/infra-templates.yaml"))["data"]
+    node_image = os.getenv("CAPD_NODE_IMAGE", "cwe-capd-kindest-node:local")
+    for key in ["controlplaneTmpl", "nodepoolTmpl"]:
+        old = '"cwe-capd-kindest-node:local"'
+        if old not in templates[key]:
+            fail("Missing CAPD customImage in " + key)
+        templates[key] = templates[key].replace(old, str(encode_json(node_image)).strip())
+    config_maps = [{"namespace": namespace, "name": "cluster-service-infra-templates", "data": templates}]
+    controller_auth = read_yaml(os.path.join(ctx.main_dir, "hack/tilt-controller-api-auth-values.yaml"))["apiAuth"]["config"]
+    issuer = {item["name"]: item for item in controller_auth["issuers"]}["local-kubernetes"]
+    callers = []
+    for surface, role, tenant in [("tenant", "cluster-admin", "test"), ("operator", "catalog-admin", "operator-org")]:
+        account = {"name": "cluster-service-e2e-" + surface, "namespace": namespace}
+        callers.append({"apiVersion": "v1", "kind": "ServiceAccount", "metadata": account, "automountServiceAccountToken": False})
+        config_maps.append({"namespace": namespace, "name": "cluster-service-" + surface + "-auth",
+                            "data": auth_bundle(service_dir, surface, role, tenant, account, issuer)})
+
+    chart = os.path.join(service_dir, "chart")
+    values = os.path.join(ctx.provider_dir, "values.yaml")
+    helm_resource(
+        "cluster-service", chart=chart, namespace=namespace,
+        image_deps=["cluster-service-" + target for target, _ in components],
+        image_keys=[(key + ".image.repository", key + ".image.tag") for _, key in components],
+        flags=["--create-namespace", "-f", values, "--set-json", "state.configMaps=" + str(encode_json(config_maps))],
+        # Helm creates the manager ServiceAccount. The credential step below waits for the Pods.
+        deps=[chart, values], resource_deps=["nvke-controller"], pod_readiness="ignore",
+    )
+    token_script = os.path.join(ctx.provider_dir, "prepare-manager-token.sh")
+    token_secret = read_yaml(values)["manager"]["nvkeController"]["tokenSecret"]["name"]
+    local_resource("cluster-service-manager-token",
+                   cmd=["bash", token_script, k8s_context(), namespace, token_secret, controller_auth["audiences"][0]],
+                   deps=[token_script], resource_deps=["cluster-service"])
+    k8s_yaml(encode_yaml_stream(callers))
+    k8s_resource(new_name="cluster-service-e2e-callers",
+                 objects=[caller["metadata"]["name"] + ":serviceaccount:" + namespace for caller in callers],
+                 resource_deps=["cluster-service-manager-token"])
+    return struct(controller_resource_deps=[], controller_env_overrides={})

@@ -310,6 +310,16 @@ e2e_host_loads_openvswitch() (
     '
 )
 
+e2e_collect_cluster_service_logs() {
+  local providers="$1" kubectl_fn="$2" out_dir="$3" deployment
+  jq -e 'any(.[]; . == "cluster-service" or (type == "object" and has("cluster-service")))' \
+    <<<"${providers}" >/dev/null || return 0
+  for deployment in cluster-service-controller-manager cluster-service-operator-api cluster-service-tenant-api; do
+    "${kubectl_fn}" -n cluster-service-system logs "deployment/${deployment}" --all-containers --tail=-1 \
+      >"${out_dir}/${deployment}.log" 2>&1
+  done
+}
+
 # Per-node evidence: console, unit status, and the journals of the units a
 # CAPD node depends on. Without this a node whose agent never binds its port is
 # undiagnosable, and the entrypoints disagreed here too: CI collected it, local

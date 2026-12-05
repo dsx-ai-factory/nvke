@@ -15,6 +15,10 @@
 # cluster:
 #   capdNodeImage: "cwe-capd-kindest-node:local"   # CAPD backend only
 
+# clusterService:
+#   namespace: cluster-service-system   # operator and tenant API Services
+#   tenantNamespace: tenant-test        # tenant's NVKECluster resources
+
 # lifecycle:
 #   skipDelete: false         # leave the tenant cluster running after the suite
 #   preserveOnFailure: false  # keep the cluster only when a spec fails

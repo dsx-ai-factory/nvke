@@ -6,15 +6,12 @@ package e2e
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
 	"github.com/dsx-ai-factory/nvke/controller/test/e2e/internal/nvke"
@@ -52,7 +49,7 @@ func validateControllerManagedControlPlane(test *tenantTest) {
 			Should(Succeed(), "cluster-level control-plane nodes should become ready")
 
 		By("Asserting the tenant cluster reports Ready for the controller-managed control-plane nodes")
-		assertControlPlaneNodesReadyInTenant(ctx, test, desired)
+		test.assertControlPlaneNodesReadyInTenant(ctx, desired)
 		want := expectedControlPlaneFailureDomainCounts(test.spec, desired)
 		By("Verifying the control-plane Machines requested the expected failure domains")
 		assertCAPDControlPlaneFailureDomains(ctx, test, desired, want)
@@ -85,7 +82,7 @@ func validateControllerManagedControlPlaneUpdate(test *tenantTest) {
 			Should(Succeed(), "control plane should scale to the new desired count in the controller")
 
 		By("Asserting the tenant cluster reports Ready for the updated control-plane nodes")
-		assertControlPlaneNodesReadyInTenant(ctx, test, desired)
+		test.assertControlPlaneNodesReadyInTenant(ctx, desired)
 		By("Verifying scale-up balanced CAPI Machines across the eligible failure domains")
 		assertCAPDControlPlaneFailureDomains(ctx, test, desired, nil)
 	}, Label("cp-controller", "update"), NodeTimeout(90*time.Minute))
@@ -138,59 +135,15 @@ func validateControllerManagedControlPlaneRollingUpdate(test *tenantTest) {
 			"control plane should roll onto new nodes at the same desired count")
 
 		By("Asserting the tenant cluster reports Ready for the rolled control-plane nodes")
-		assertControlPlaneNodesReadyInTenant(ctx, test, desired)
+		test.assertControlPlaneNodesReadyInTenant(ctx, desired)
 		By("Verifying replacement CAPI Machines retained balanced failure-domain placement")
 		assertCAPDControlPlaneFailureDomains(ctx, test, desired, nil)
 	}, Label("cp-controller", "rolling-update"), NodeTimeout(2*time.Hour+30*time.Minute))
 }
 
-// assertControlPlaneNodesReadyInTenant builds an authenticated tenant client and
-// eventually asserts that the controller-managed control-plane nodes the controller reports
-// (NodePoolID == uuid.Nil) are present and Ready in the tenant Kubernetes API. It
-// mirrors validateNodeReadinessPostCreate's tenant-side node-list pattern, but
-// keys off the controller-reported control-plane node names rather than node pools,
-// since the controller-managed control plane has no owning pool.
-func assertControlPlaneNodesReadyInTenant(ctx context.Context, test *tenantTest, desired int) {
+func (t *tenantTest) assertControlPlaneNodesReadyInTenant(ctx context.Context, desired int) {
 	GinkgoHelper()
-
-	var tenantClient client.Client
-	Eventually(func(ctx context.Context) error {
-		var err error
-		tenantClient, err = test.tenantClients.GetClient(ctx, test.cluster.Name)
-		return err
-	}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
-
-	Eventually(func(ctx context.Context) error {
-		return controlPlaneNodesReadyInTenant(ctx, test, tenantClient, desired)
-	}).WithContext(ctx).WithTimeout(test.timeouts.Provision).WithPolling(5*time.Second).
-		Should(Succeed(), "controller-managed control-plane nodes should be Ready in the tenant API")
-}
-
-func controlPlaneNodesReadyInTenant(ctx context.Context, test *tenantTest, tenantClient client.Client, desired int) error {
-	names, err := test.nvke.ControlPlaneNodeNames(ctx, test.cluster.ID)
-	if err != nil {
-		return err
-	}
-	if len(names) != desired {
-		return fmt.Errorf("controller reports %d controller-managed control-plane nodes; want %d", len(names), desired)
-	}
-
-	var tenantNodes corev1.NodeList
-	if err := tenantClient.List(ctx, &tenantNodes); err != nil {
-		return fmt.Errorf("listing tenant Kubernetes nodes: %w", err)
-	}
-	for _, name := range names {
-		nodeIndex := slices.IndexFunc(tenantNodes.Items, func(node corev1.Node) bool {
-			return node.Name == name
-		})
-		if nodeIndex < 0 {
-			return fmt.Errorf("tenant cluster does not report control-plane node %q", name)
-		}
-		if ready, detail := kubernetesNodeReady(&tenantNodes.Items[nodeIndex]); !ready {
-			return fmt.Errorf("tenant control-plane node %q is not Ready: %s", name, detail)
-		}
-	}
-	return nil
+	assertControlPlaneNodesReadyInTenant(ctx, t.tenantClients, t.nvke, t.cluster, desired, t.timeouts.Provision)
 }
 
 // controlPlaneControllerDeleteSurgeCount is the size the control plane is grown
@@ -357,7 +310,7 @@ func validateControllerManagedControlPlaneSerializedDelete(test *tenantTest) {
 			"the cluster control-plane status should have reported the in-progress delete at least once")
 
 		By("Asserting the tenant cluster reports Ready for the surviving control-plane nodes")
-		assertControlPlaneNodesReadyInTenant(ctx, test, controlPlaneControllerUpdateDesiredCount)
+		test.assertControlPlaneNodesReadyInTenant(ctx, controlPlaneControllerUpdateDesiredCount)
 		By("Verifying the three-node control plane remains balanced after scale-down")
 		assertCAPDControlPlaneFailureDomains(ctx, test, controlPlaneControllerUpdateDesiredCount, nil)
 	}, Label("cp-controller", "cp-delete"), NodeTimeout(45*time.Minute))
@@ -476,7 +429,7 @@ func validateControllerManagedControlPlaneUnreachableDelete(test *tenantTest) {
 			Should(Succeed(), "the control plane should recover to three healthy nodes on its own")
 
 		By("Asserting the tenant cluster reports Ready for the recovered control plane")
-		assertControlPlaneNodesReadyInTenant(ctx, test, controlPlaneControllerUpdateDesiredCount)
+		test.assertControlPlaneNodesReadyInTenant(ctx, controlPlaneControllerUpdateDesiredCount)
 		if test.spec.Backend == nvke.BackendCAPD {
 			By("Verifying the replacement refilled the deleted Machine's failure domain")
 			names := expectSucceed(test.nvke.ControlPlaneNodeNames(ctx, test.cluster.ID))
@@ -605,7 +558,7 @@ func validateControllerManagedControlPlaneAutoScaleDown(test *tenantTest) {
 			"the cluster control-plane status should have reported the in-progress scale-down at least once")
 
 		By("Asserting the tenant cluster reports Ready for the surviving control-plane nodes")
-		assertControlPlaneNodesReadyInTenant(ctx, test, controlPlaneControllerUpdateDesiredCount)
+		test.assertControlPlaneNodesReadyInTenant(ctx, controlPlaneControllerUpdateDesiredCount)
 		By("Verifying the three-node control plane remains balanced after scale-down")
 		assertCAPDControlPlaneFailureDomains(ctx, test, controlPlaneControllerUpdateDesiredCount, nil)
 	}, Label("cp-controller", "cp-scaledown"), NodeTimeout(75*time.Minute))
@@ -750,7 +703,7 @@ func validateControllerManagedControlPlaneRebalance(test *tenantTest) {
 			Should(Succeed(), "one rebalance round should leave the control plane at the desired count with a single node moved to the preferred type")
 
 		By("Asserting the tenant cluster reports Ready for the rebalanced control plane")
-		assertControlPlaneNodesReadyInTenant(ctx, test, desired)
+		test.assertControlPlaneNodesReadyInTenant(ctx, desired)
 	}, Label("cp-controller", "rebalance"), NodeTimeout(45*time.Minute))
 }
 

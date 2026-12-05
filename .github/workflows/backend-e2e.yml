@@ -279,6 +279,9 @@ jobs:
             capi-kubeadm-bootstrap-controller.log
             capi-kubeadm-control-plane-controller.log
             capd-controller.log
+            cluster-service-controller-manager.log
+            cluster-service-operator-api.log
+            cluster-service-tenant-api.log
             dsx-identity-exchange.log
             cwe.log
             cwe-follow.log

@@ -16,6 +16,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/dsx-ai-factory/nvke/controller/api"
+	"github.com/dsx-ai-factory/nvke/controller/test/e2e/internal/kube"
 	"github.com/dsx-ai-factory/nvke/controller/test/e2e/internal/nvke"
 )
 
@@ -306,24 +308,64 @@ func validateNodesReadyInCluster(
 	}
 	sort.Strings(expectedNodeNames)
 
+	if err := workloadNodesReady(ctx, tenantClient, expectedNodeNames); err != nil {
+		return nil, err
+	}
+	return expectedNodeNames, nil
+}
+
+// assertControlPlaneNodesReadyInTenant checks the controller's control-plane node names
+// against Ready nodes in the workload Kubernetes API.
+func assertControlPlaneNodesReadyInTenant(
+	ctx context.Context,
+	workloadClients *kube.TenantClientFactory,
+	controller *nvke.Client,
+	cluster *api.Cluster,
+	desired int,
+	timeout time.Duration,
+) {
+	GinkgoHelper()
+
+	var workloadClient client.Client
+	Eventually(func(ctx context.Context) error {
+		var err error
+		workloadClient, err = workloadClients.GetClient(ctx, cluster.Name)
+		return err
+	}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
+
+	Eventually(func(ctx context.Context) error {
+		names, err := controller.ControlPlaneNodeNames(ctx, cluster.ID)
+		if err != nil {
+			return err
+		}
+		if len(names) != desired {
+			return fmt.Errorf("controller reports %d controller-managed control-plane nodes; want %d", len(names), desired)
+		}
+		return workloadNodesReady(ctx, workloadClient, names)
+	}).WithContext(ctx).WithTimeout(timeout).WithPolling(5*time.Second).
+		Should(Succeed(), "controller-managed control-plane nodes should be Ready in the tenant API")
+}
+
+// workloadNodesReady checks the expected node identities directly through the workload API.
+func workloadNodesReady(ctx context.Context, tenantClient client.Reader, expectedNodeNames []string) error {
 	var tenantNodes corev1.NodeList
 	if err := tenantClient.List(ctx, &tenantNodes); err != nil {
-		return nil, fmt.Errorf("listing tenant Kubernetes nodes: %w", err)
+		return fmt.Errorf("listing tenant Kubernetes nodes: %w", err)
 	}
 	for _, nodeName := range expectedNodeNames {
 		nodeIndex := slices.IndexFunc(tenantNodes.Items, func(node corev1.Node) bool {
 			return node.Name == nodeName
 		})
 		if nodeIndex < 0 {
-			return nil, fmt.Errorf("tenant cluster does not report expected node %q", nodeName)
+			return fmt.Errorf("tenant cluster does not report expected node %q", nodeName)
 		}
 		ready, detail := kubernetesNodeReady(&tenantNodes.Items[nodeIndex])
 		if !ready {
-			return nil, fmt.Errorf("tenant Kubernetes node %q is not Ready: %s", nodeName, detail)
+			return fmt.Errorf("tenant Kubernetes node %q is not Ready: %s", nodeName, detail)
 		}
 	}
 
-	return expectedNodeNames, nil
+	return nil
 }
 
 func kubernetesNodeReady(node *corev1.Node) (bool, string) {
