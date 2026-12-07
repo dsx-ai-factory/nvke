@@ -250,6 +250,9 @@ path:agent/pkg/agentupgrade/updater_test.go
 # The package qualification builds a legacy agent fixture with its old version line.
 path:os-image/packages/nvke-agent/test/install.sh
 
+# Negative assertions verify generated schemas omit internal product names.
+path:management-engine/pkg/publicapi/openapi_test.go
+
 # The NGC organisation these two workflows publish to is named NKE.
 path:.github/workflows/cli-artifact-nvcr.yml
 path:.github/workflows/agent-artifact-nvcr.yml

@@ -60,30 +60,29 @@ spec:
                       choices. Explicit references remain available.
                     type: boolean
                   supportedUntil:
-                    description: SupportedUntil is the time at which support for this
-                      release ends.
+                    description: Support end time indicates when support for this
+                      release ends. Omitted when unspecified.
                     format: date-time
                     type: string
                 type: object
               releases:
                 additionalProperties:
-                  description: ClusterReleaseReferences lists alternatives for one
+                  description: Cluster release references lists alternatives for one
                     version selector in operator preference order.
                   items:
-                    description: ClusterReleaseReference names a cluster-scoped ClusterRelease.
+                    description: Cluster release reference names a cluster-scoped
+                      ClusterRelease.
                     properties:
                       minimumUpgradeAge:
-                        description: MinimumUpgradeAge is the minimum time since this
-                          release was created before it is eligible for automatic
-                          adoption.
+                        description: Minimum upgrade age is the time since release
+                          creation required for automatic adoption.
                         maxLength: 32
                         type: string
                         x-kubernetes-validations:
                         - message: minimumUpgradeAge must be a nonnegative duration
                           rule: duration(self) >= duration('0s')
                       name:
-                        description: ResourceName is a Kubernetes DNS subdomain name,
-                          not a provider identifier.
+                        description: Name identifies the ClusterRelease.
                         maxLength: 253
                         minLength: 1
                         pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
@@ -103,7 +102,6 @@ spec:
                   A major.minor.patch selector fixes the Kubernetes version and may include an opaque suffix.
                   A suffixed selector names an exact published choice. Its spelling does not imply upgrade order.
                   References under any selector are alternatives in operator preference order.
-                  The selector bound keeps validation within Kubernetes' CEL cost budget.
                 maxProperties: 65536
                 minProperties: 1
                 type: object

@@ -48,12 +48,11 @@ spec:
               selecting this class.
             properties:
               controlPlane:
-                description: ControlPlane configures control-plane capacity and machine
-                  settings.
+                description: Control plane settings specify capacity and machine configuration.
                 properties:
                   instanceTypePreferences:
                     description: |-
-                      InstanceTypePreferences lists provider-native identifiers in preference order.
+                      Instance type preferences list provider-native identifiers in preference order.
                       NICo uses instance-type UUIDs. Providers who use instance-type strings may also use this field.
                       The deployment selects the provider and site used to interpret these values.
                     items:
@@ -69,7 +68,7 @@ spec:
                     type: integer
                   systemReservedMemory:
                     description: |-
-                      SystemReservedMemory reserves memory for system daemons on each control-plane node.
+                      System reserved memory reserves memory for system daemons on each control-plane node.
                       Zero requests no reservation.
                     minLength: 1
                     type: string
@@ -100,8 +99,8 @@ spec:
                       choices. Explicit references remain available.
                     type: boolean
                   supportedUntil:
-                    description: SupportedUntil is the time at which support for this
-                      release ends.
+                    description: Support end time indicates when support for this
+                      release ends. Omitted when unspecified.
                     format: date-time
                     type: string
                 type: object
@@ -112,12 +111,12 @@ spec:
                     description: Strategy controls replacement order and capacity.
                     properties:
                       rollingUpdate:
-                        description: RollingUpdate bounds additional capacity during
+                        description: Rolling update bounds additional capacity during
                           replacement.
                         properties:
                           maxSurge:
                             description: |-
-                              MaxSurge is the number of extra nodes allowed during replacement.
+                              Maximum surge is the number of extra nodes allowed during replacement.
                               Zero removes first. One waits for healthy replacement capacity before removal.
                             format: int32
                             maximum: 1

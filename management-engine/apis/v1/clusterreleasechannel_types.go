@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// This file defines release channels and the ordering of their published versions.
+
 package v1
 
 import (
@@ -20,7 +22,6 @@ type ClusterReleaseChannelSpec struct {
 	// A major.minor.patch selector fixes the Kubernetes version and may include an opaque suffix.
 	// A suffixed selector names an exact published choice. Its spelling does not imply upgrade order.
 	// References under any selector are alternatives in operator preference order.
-	// The selector bound keeps validation within Kubernetes' CEL cost budget.
 	// +kubebuilder:validation:MinProperties=1
 	// +kubebuilder:validation:MaxProperties=65536
 	// +kubebuilder:validation:XValidation:rule="self.all(version, size(version) <= 128 && version.matches('^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)([.](0|[1-9][0-9]*)([-+._][a-zA-Z0-9][a-zA-Z0-9._+-]*)?)?$'))",message="release keys must be major.minor or major.minor.patch with an optional build suffix and at most 128 characters"
@@ -32,16 +33,17 @@ type ClusterReleaseChannelSpec struct {
 	Lifecycle ReleaseLifecycle `json:"lifecycle"`
 }
 
-// ClusterReleaseReferences lists alternatives for one version selector in operator preference order.
+// Cluster release references lists alternatives for one version selector in operator preference order.
 // +kubebuilder:validation:MinItems=1
 // +listType=map
 // +listMapKey=name
 type ClusterReleaseReferences []ClusterReleaseReference
 
-// ClusterReleaseReference names a cluster-scoped ClusterRelease.
+// Cluster release reference names a cluster-scoped ClusterRelease.
 type ClusterReleaseReference struct {
+	// Name identifies the ClusterRelease.
 	Name ResourceName `json:"name"`
-	// MinimumUpgradeAge is the minimum time since this release was created before it is eligible for automatic adoption.
+	// Minimum upgrade age is the time since release creation required for automatic adoption.
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:MaxLength=32
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s')",message="minimumUpgradeAge must be a nonnegative duration"
