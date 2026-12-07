@@ -185,27 +185,36 @@ func TestUnit_LaunchLayerSpiffeControllerMachineWatchMapping(t *testing.T) {
 // MachineSpireEntryController turns it into the entry's parent ID.
 func TestUnit_LaunchLayerSpiffeControllerMachineGetsClusterStaticEntry(t *testing.T) {
 	t.Parallel()
-	machine := newMachineForLaunchLayerSpiffeTest("", config.SpireAttestationMethodDSXIMDS)
-	launchLayerMachine := newLaunchLayerMachineForSpiffeTest("instance-123", true, false)
-	controller := newLaunchLayerSpiffeControllerForTest(t, machine, launchLayerMachine)
-	entryController := &MachineSpireEntryController{
-		cfg:         config.Config{SpireClassName: "spire"},
-		k8sClient:   controller.k8sClient,
-		logger:      slog.New(slog.DiscardHandler),
-		trustDomain: "example.org",
+	for _, tt := range []struct {
+		profile, connection, parentPath, workloadPath string
+	}{
+		{"hostOSProfile", "spiffe", launchLayerSpiffeTestPath, "/host/" + launchLayerSpiffeTestHostID},
+		{"vmProfile", "spiffe-jwt", "/spire/agent/dsx_imds/tenant/org-1/vm/instance-123", "/tenant/nke/service/node-agent/bm/" + launchLayerSpiffeTestHostID},
+	} {
+		t.Run(tt.profile, func(t *testing.T) {
+			t.Parallel()
+			machine := newMachineForLaunchLayerSpiffeTest("", config.SpireAttestationMethodDSXIMDS)
+			machine.Annotations[keys.MachineAgentConnection.String()] = tt.connection
+			infra := newLaunchLayerMachineForSpiffeTest("instance-123", true, false)
+			infra.Object["spec"] = map[string]any{tt.profile: "ubuntu"}
+			controller := newLaunchLayerSpiffeControllerForTest(t, machine, infra)
+			cfg := config.Config{SpireClassName: "spire", NodeAgent: config.NodeAgentConfig{
+				TLSJWT: config.TLSJWTConfig{SubjectTenant: "nke", SubjectService: "node-agent"},
+			}}
+			entries := NewMachineSpireEntryController(cfg, controller.k8sClient, controller.logger, "example.org")
+
+			_, err := controller.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(infra)})
+			require.NoError(t, err)
+			_, err = entries.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(machine)})
+			require.NoError(t, err)
+
+			cse := &spirev1alpha1.ClusterStaticEntry{}
+			require.NoError(t, controller.k8sClient.Get(t.Context(), client.ObjectKey{Name: machineSpireEntryName(launchLayerSpiffeTestHostID)}, cse))
+			require.Equal(t, "spiffe://example.org"+tt.parentPath, cse.Spec.ParentID)
+			require.Equal(t, "spiffe://example.org"+tt.workloadPath, cse.Spec.SPIFFEID)
+			require.Equal(t, []string{"unix:uid:0"}, cse.Spec.Selectors)
+		})
 	}
-
-	_, err := controller.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(launchLayerMachine)})
-	require.NoError(t, err)
-	_, err = entryController.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(machine)})
-	require.NoError(t, err)
-
-	cse := &spirev1alpha1.ClusterStaticEntry{}
-	require.NoError(t, controller.k8sClient.Get(t.Context(), types.NamespacedName{
-		Name: machineSpireEntryName(launchLayerSpiffeTestHostID),
-	}, cse))
-	require.Equal(t, "spiffe://example.org"+launchLayerSpiffeTestPath, cse.Spec.ParentID)
-	require.Equal(t, "spiffe://example.org/host/"+launchLayerSpiffeTestHostID, cse.Spec.SPIFFEID)
 }
 
 func newMachineForLaunchLayerSpiffeTest(existingPath string, method config.SpireAttestationMethod) *clusterv1.Machine {
