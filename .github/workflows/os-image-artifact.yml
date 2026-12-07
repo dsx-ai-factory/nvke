@@ -463,10 +463,10 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
           echo "Publishing ${version} as: ${aliases[*]}"
 
-      # validate-packer runs the tests. Only the build that carries the shared
-      # release assets (see "Prepare release assets") needs the binary.
-      - name: Build nvke-os-image-check
-        if: matrix.arch == 'amd64' && matrix.tag_suffix == '' && matrix.variant == 'non-fde'
+      # validate-packer runs the tests. Every leg needs nvke-os, which lists
+      # the finished disk's packages beside its SBOM; only the build that
+      # carries the shared release assets ships nvke-os-image-check.
+      - name: Build the os-image binaries
         working-directory: os-image
         env:
           BUILD_VERSION: ${{ needs.matrix.outputs.version }}
@@ -852,7 +852,7 @@ jobs:
           # passphrase to the other variant would be harmless but misleading.
           passphrase=""
           [[ "${VARIANT}" == "fde" ]] && passphrase="${LUKS_PASSPHRASE}"
-          LUKS_PASSPHRASE="${passphrase}" \
+          LUKS_PASSPHRASE="${passphrase}" NVKE_OS=os-image/bin/nvke-os \
             os-image/packer/scripts/extract-image-sbom.sh \
               "dist/${DISK}" "dist/${DISK%.qcow2}.spdx.json" "dist/${DISK%.qcow2}.cdx.json"
 
