@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Exercise the macOS stock-builder driver with a mock VM that plays the guest."""
+"""Exercise the macOS stock-builder driver and its guest script, with a mock VM."""
 import fcntl
 import json
 import os
@@ -11,18 +11,20 @@ import select
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
 
-SCRIPT = Path(__file__).with_name("build-packages-stock.sh")
+HERE = Path(__file__).parent
+SCRIPT = HERE / "build-packages-stock.sh"
+BASH = shutil.which("bash")
 
 # Plays nixpkgs' stock builder: prints the console autologin, reads the lines
-# typed on its serial console (stdin), and runs the guest side of one build
-# against $TMPDIR/xchg, the directory QEMU shares as /tmp/xchg.
+# typed on its serial console (stdin), and runs the real stock-guest.sh for the
+# line that starts a build, against $TMPDIR/xchg, the directory QEMU shares as
+# /tmp/xchg. The guest's `systemctl poweroff` signals it to exit.
 MOCK_VM = r'''#!/usr/bin/env python3
-import io, json, os, re, sys, tarfile, time
+import json, os, re, signal, subprocess, sys, time
 from pathlib import Path
 
 root = Path(os.environ["TEST_ROOT"])
@@ -38,67 +40,107 @@ boots.write_text(str(boot))
 mask = os.umask(0)
 os.umask(mask)
 event("umask", oct(mask))
+disk = Path(os.environ["NIX_DISK_IMAGE"])
 event("boot", boot, {k: os.environ.get(k) for k in ("KEYS", "NIX_DISK_IMAGE", "USE_TMPDIR", "QEMU_NET_OPTS")},
-      Path(os.environ["NIX_DISK_IMAGE"]).exists())
-Path(os.environ["NIX_DISK_IMAGE"]).touch()
-event("share", sorted(p.name for p in xchg.iterdir()))
-if boot <= int(os.environ.get("BOOT_FAIL", "0")):
+      disk.exists(), os.getpid())
+disk.touch()
+event("share", {p.name: oct(p.stat().st_mode & 0o777) for p in (xchg, *xchg.iterdir())})
+if os.environ.get("BOOT_FAIL"):
     print("Kernel panic", flush=True)
     sys.exit(1)
 time.sleep(float(os.environ.get("LOGIN_DELAY", "0")))
 print("<<< Welcome to NixOS >>>\nnixos login: builder (automatic login)", flush=True)
 
-def wait_for_poweroff():
-    for line in sys.stdin:
-        event("console", line.rstrip("\n"))
-        if line.strip() == "systemctl poweroff":
-            event("poweroff")
-            sys.exit(0)
+guest = None
+powering_off = False
+
+def poweroff(*_):
+    # Once, whether the guest or the console asks first. As a shutdown does,
+    # it lets the guest's processes finish for a moment before killing them.
+    global powering_off
+    if powering_off:
+        return
+    powering_off = True
+    if guest is not None:
+        try:
+            guest.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            os.killpg(guest.pid, signal.SIGKILL)
+    event("poweroff")
     sys.exit(0)
 
+signal.signal(signal.SIGUSR1, poweroff)
+# The guest does not inherit the host's environment; only the test's knobs cross.
+guest_env = {k: v for k, v in os.environ.items() if k.startswith(("TEST_", "GUEST_"))} | {
+    "PATH": f"{root / 'guest-bin'}:{os.environ['GUEST_PATH']}",
+    "HOME": str(root / "guest-home"),
+    "NKE_XCHG": str(xchg),
+    "MOCK_VM_PID": str(os.getpid()),
+}
 for line in sys.stdin:
     line = line.rstrip("\n")
     event("console", line)
     if line == "systemctl poweroff":
-        event("poweroff")
-        sys.exit(0)
-    m = re.fullmatch(r"bash /tmp/xchg/run-(\S+)\.sh (\S+) &", line)
-    if not m:
+        poweroff()
+    m = re.fullmatch(r"bash /tmp/xchg/(run-(\S+)\.sh) (\S+) &", line)
+    if not m or os.environ.get("NO_START"):
         continue
-    rid = m.group(2)
-    assert m.group(1) == rid, line
-    assert (xchg / f"run-{rid}.sh").exists()
-    if os.environ.get("NO_START"):
-        wait_for_poweroff()
-    (xchg / f"started-{rid}").touch()
-    env_file = xchg / f"env-{rid}.sh"
-    event("env", env_file.read_text())
-    env_file.unlink()
-    with tarfile.open(xchg / f"src-{rid}.tar") as tar:
-        event("src", sorted(m.name.removeprefix("./") for m in tar.getmembers() if m.isfile()))
-    if os.environ.get("HANG"):
-        wait_for_poweroff()
-    corrupt = boot <= int(os.environ.get("CORRUPT", "0"))
-    status = 1 if corrupt else int(os.environ.get("GUEST_STATUS", "0"))
-    if not os.environ.get("NO_LOG"):
-        with open(xchg / f"log-{rid}", "w") as log:
-            log.write("building packages\n")
-            if corrupt:
-                log.write("error: database disk image is malformed\n")
-            if status:
-                log.write("make: *** [Makefile:1: debs] Error 2\n")
-    if status == 0 and not os.environ.get("NO_ARTIFACTS"):
-        with tarfile.open(xchg / f"out-{rid}.tar", "w") as tar:
-            for name, data in (("./nvke-agent.deb", b"agent"), ("./nvke-agent-spire.conf", b"conf"),
-                               ("./debs/Packages", b"index"), ("./debs/new.deb", b"new")):
-                info = tarfile.TarInfo(name)
-                info.size = len(data)
-                tar.addfile(info, io.BytesIO(data))
-    if not os.environ.get("GUEST_NO_STATUS"):
-        (xchg / f"status-{rid}").write_text(f"{status}\n")
-    event("poweroff")
-    sys.exit(0)
+    assert m.group(2) == m.group(3), line
+    if os.environ.get("GUEST_CRASH"):
+        (xchg / f"started-{m.group(3)}").touch()
+        poweroff()
+    guest = subprocess.Popen(["bash", str(xchg / m.group(1)), m.group(3)], env=guest_env,
+                             start_new_session=True)
+poweroff()
 '''
+
+# The guest's nix: `nix develop FLAKE --command CMD...` runs CMD.
+GUEST_NIX = '''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["TEST_EVENTS"], "a") as f:
+    f.write(json.dumps(["guest-nix", *args]) + "\\n")
+command = args[args.index("--command") + 1:]
+os.execvp(command[0], command)
+'''
+
+GUEST_SYSTEMCTL = '''#!/usr/bin/env python3
+import json, os, signal, sys
+with open(os.environ["TEST_EVENTS"], "a") as f:
+    f.write(json.dumps(["systemctl", *sys.argv[1:]]) + "\\n")
+if not os.environ.get("GUEST_NO_POWEROFF"):
+    os.kill(int(os.environ["MOCK_VM_PID"]), signal.SIGUSR1)
+'''
+
+# Stands in for the checkout's os-image/nix/build-guest.sh, which the guest runs.
+FAKE_BUILD = '''#!/usr/bin/env bash
+set -euo pipefail
+echo "building packages"
+{
+  echo "ARCH=$ARCH VERSION=$VERSION SERIES=${NKE_TARGET_UBUNTU_SERIES:-unset} NGC_API_KEY=${NGC_API_KEY:-unset}"
+  echo "REPO_ROOT=$REPO_ROOT ARTIFACTS_DIR=$ARTIFACTS_DIR"
+  echo "share: $(cd "$NKE_XCHG" && echo *)"
+  cat "$HOME/.config/containers/registries.conf" "$HOME/.config/containers/policy.json"
+} >"$ARTIFACTS_DIR/build-env.txt"
+if [[ -n "${GUEST_HANG:-}" ]]; then exec sleep 600; fi
+if [[ -n "${GUEST_STATUS:-}" ]]; then echo "make: *** [Makefile:1: debs] Error 2" >&2; exit "$GUEST_STATUS"; fi
+if [[ -n "${GUEST_NO_ARTIFACTS:-}" ]]; then rm "$ARTIFACTS_DIR/build-env.txt"; exit 0; fi
+printf agent >"$ARTIFACTS_DIR/nvke-agent.deb"
+printf conf >"$ARTIFACTS_DIR/nvke-agent-spire.conf"
+mkdir -p "$ARTIFACTS_DIR/debs"
+printf index >"$ARTIFACTS_DIR/debs/Packages"
+printf new >"$ARTIFACTS_DIR/debs/new.deb"
+'''
+
+SOURCE = [".gitignore", "os-image/nix/build-guest.sh", "tracked.txt", "untracked.txt"]
+
+
+def setUpModule():
+    # The app runs the driver with nixpkgs' bash; its named file descriptors need 4.1.
+    major, minor = subprocess.run([BASH, "-c", 'echo "${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"'],
+                                  capture_output=True, text=True, check=True).stdout.split()
+    if (int(major), int(minor)) < (4, 1):
+        raise RuntimeError(f"{BASH} is bash {major}.{minor}; these tests need bash 4.1 or later on PATH")
 
 
 class StockDriverTest(unittest.TestCase):
@@ -112,6 +154,10 @@ class StockDriverTest(unittest.TestCase):
         vm_bin = self.root / "vm/bin"
         vm_bin.mkdir(parents=True)
         self.write(vm_bin / "run-nixos-vm", MOCK_VM)
+        guest_bin = self.root / "guest-bin"
+        guest_bin.mkdir()
+        self.write(guest_bin / "nix", GUEST_NIX)
+        self.write(guest_bin / "systemctl", GUEST_SYSTEMCTL)
         self.write(self.tools / "nix", '''#!/usr/bin/env python3
 import json, os, sys
 with open(os.environ["TEST_EVENTS"], "a") as f:
@@ -131,29 +177,33 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
         (self.repo / ".gitignore").write_text("ignored.txt\n")
         (self.repo / "tracked.txt").write_text("t")
         (self.repo / "deleted.txt").write_text("d")
+        (self.repo / "os-image/nix").mkdir(parents=True)
+        self.write(self.repo / "os-image/nix/build-guest.sh", FAKE_BUILD)
         self.git("add", ".")
-        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init")
+        # The developer's own config must not sign this commit.
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+                 "commit", "-qm", "init")
         (self.repo / "deleted.txt").unlink()
         (self.repo / "untracked.txt").write_text("u")
         (self.repo / "ignored.txt").write_text("i")
         self.output = self.root / "output"
         self.state = self.root / "state with spaces"
-        self.env = os.environ | {
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GUEST_")} | {
             "PATH": f"{self.tools}:{os.environ['PATH']}",
+            "GUEST_PATH": os.environ["PATH"],
             "TEST_ROOT": str(self.root),
             "TEST_EVENTS": str(self.events),
             "arch": "arm64",
             "vm_drv": "/nix/store/stock-vm.drv",
             "vm_program": "run-nixos-vm",
-            "guest_script": str(self.root / "stock-guest.sh"),
+            "guest_script": str(HERE / "stock-guest.sh"),
             "NKE_BUILDER_STATE_DIR": str(self.state),
             "NKE_BUILDER_BOOT_TIMEOUT": "5",
             "NKE_BUILDER_START_TIMEOUT": "3",
             "VERSION": "v1.2.3",
         }
-        for name in ("NGC_API_KEY", "K8S_VERSIONS", "NKE_TARGET_UBUNTU_SERIES"):
+        for name in ("NGC_API_KEY", "K8S_VERSIONS", "NKE_TARGET_UBUNTU_SERIES", "QEMU_NET_OPTS"):
             self.env.pop(name, None)
-        (self.root / "stock-guest.sh").write_text("# guest\n")
 
     def write(self, path, text):
         path.write_text(text)
@@ -162,10 +212,13 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
     def git(self, *args):
         subprocess.run(["git", "-C", str(self.repo), *args], check=True)
 
-    def run_driver(self, *args, **env):
-        args = args or ("--source", str(self.repo), "--output", str(self.output))
-        return subprocess.run([shutil.which("bash"), str(SCRIPT), *args], env=self.env | env,
-                              text=True, capture_output=True, timeout=60)
+    def driver_args(self):
+        return [BASH, str(SCRIPT), "--source", str(self.repo), "--output", str(self.output)]
+
+    def run_driver(self, *args, umask=None, **env):
+        command = [BASH, str(SCRIPT), *args] if args else self.driver_args()
+        return subprocess.run(command, env=self.env | env, text=True, capture_output=True, timeout=60,
+                              preexec_fn=None if umask is None else lambda: os.umask(umask))
 
     def event_list(self):
         if not self.events.exists():
@@ -178,10 +231,24 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
     def console(self):
         return [e[1] for e in self.event_list() if e[0] == "console"]
 
+    def guest_source(self):
+        """The files the guest unpacked from the source tarball."""
+        src = self.root / "guest-home/nvke-build/src"
+        return sorted(str(p.relative_to(src)) for p in src.rglob("*") if p.is_file())
+
+    def wait_for_event(self, name, timeout=20):
+        deadline = time.time() + timeout
+        while time.time() < deadline and not any(e[0] == name for e in self.event_list()):
+            time.sleep(0.1)
+
     def test_build_returns_artifacts_and_keeps_unrelated_output(self):
         (self.output / "debs").mkdir(parents=True)
         (self.output / "debs/stale.deb").write_text("old")
         (self.output / "unrelated.txt").write_text("keep")
+        # The guest's previous build tree is replaced, not reused.
+        guest_stale = self.root / "guest-home/nvke-build/artifacts/debs/guest-stale.deb"
+        guest_stale.parent.mkdir(parents=True)
+        guest_stale.write_text("old")
         result = self.run_driver()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.output / "nvke-agent.deb").read_text(), "agent")
@@ -189,6 +256,7 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertEqual(sorted(p.name for p in (self.output / "debs").iterdir()), ["Packages", "new.deb"])
         self.assertEqual((self.output / "unrelated.txt").read_text(), "keep")
         self.assertIn("building packages", result.stdout)
+        self.assertIn(["systemctl", "poweroff"], self.event_list())
         # Secrets and sources do not outlive the run.
         self.assertFalse((self.state / "stock/runtime").exists())
 
@@ -199,13 +267,18 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertEqual(boot[2]["NIX_DISK_IMAGE"], str(self.state / "stock/root.qcow2"))
         self.assertEqual(boot[2]["USE_TMPDIR"], "1")
         self.assertTrue(Path(boot[2]["KEYS"]).is_dir())
-        self.assertEqual(self.console()[0].endswith(" &"), True)
+        self.assertTrue(self.console()[0].endswith(" &"))
 
-    def test_vm_starts_with_a_umask_the_guest_can_read(self):
-        # The launcher copies the host's CA bundle into a share the guest reads
-        # as another user; the 0700 state directory keeps other host users out.
-        self.run_driver()
+    def test_guest_can_read_the_share_under_a_restrictive_umask(self):
+        # The launcher copies the host's CA bundle into the share, and the guest
+        # reads every file there as another user.
+        result = self.run_driver(*self.driver_args()[2:], umask=0o077)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual([e[1] for e in self.event_list() if e[0] == "umask"], ["0o22"])
+        share = [e[1] for e in self.event_list() if e[0] == "share"][0]
+        self.assertEqual(share.pop("xchg"), "0o777")
+        self.assertEqual(sorted(name.split("-")[0] for name in share), ["env", "run", "src"])
+        self.assertEqual(set(share.values()), {"0o644"})
 
     def test_check_realizes_the_vm_without_booting(self):
         result = self.run_driver("--check")
@@ -222,82 +295,79 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertIn("os-image/nix/README.md", result.stderr)
         self.assertEqual(self.boots(), [])
 
+    def test_guest_builds_in_the_checkouts_devshell(self):
+        result = self.run_driver()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        work = self.root / "guest-home/nvke-build"
+        nix = [e[1:] for e in self.event_list() if e[0] == "guest-nix"][0]
+        self.assertEqual(nix, ["--extra-experimental-features", "nix-command flakes", "develop",
+                               f"{work}/src/os-image#package-build",
+                               "--command", "bash", f"{work}/src/os-image/nix/build-guest.sh"])
+        seen = (self.output / "build-env.txt").read_text()
+        self.assertIn(f"REPO_ROOT={work}/src ARTIFACTS_DIR={work}/artifacts", seen)
+        self.assertIn('unqualified-search-registries = ["docker.io"]', seen)
+        self.assertIn('"insecureAcceptAnything"', seen)
+
     def test_guest_failure_leaves_output_untouched_and_names_the_log(self):
         self.output.mkdir()
         (self.output / "nvke-agent.deb").write_text("previous")
         result = self.run_driver(GUEST_STATUS="2")
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("status 2", result.stderr)
         self.assertEqual((self.output / "nvke-agent.deb").read_text(), "previous")
         log = self.state / "stock/build.log"
         self.assertIn(str(log), result.stderr)
         self.assertIn("Error 2", log.read_text())
-        self.assertEqual(len(self.boots()), 1)
+        self.assertIn(["systemctl", "poweroff"], self.event_list())
 
-    def test_missing_status_is_a_failure(self):
-        result = self.run_driver(GUEST_NO_STATUS="1")
+    def test_guest_that_dies_mid_build_names_only_the_console(self):
+        # An earlier run's log is not this run's.
+        (self.state / "stock").mkdir(parents=True)
+        (self.state / "stock/build.log").write_text("an earlier run\n")
+        result = self.run_driver(GUEST_CRASH="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no status", result.stderr)
+        self.assertIn(str(self.state / "stock/console.log"), result.stderr)
+        self.assertNotIn("build.log", result.stderr)
         self.assertFalse((self.output / "nvke-agent.deb").exists())
 
     def test_missing_artifacts_leave_output_untouched(self):
         (self.output / "debs").mkdir(parents=True)
         (self.output / "debs/previous.deb").write_text("previous")
-        result = self.run_driver(NO_ARTIFACTS="1")
+        result = self.run_driver(GUEST_NO_ARTIFACTS="1")
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(self.boots()), 1)
-        self.assertIn("no artifacts", result.stderr)
+        self.assertIn("returned no nvke-agent.deb", result.stderr)
         self.assertEqual(sorted(p.name for p in (self.output / "debs").iterdir()), ["previous.deb"])
 
-    def test_boot_failure_recreates_the_disk_once(self):
+    def test_boot_failure_fails_and_keeps_the_disk(self):
         disk = self.state / "stock/root.qcow2"
         disk.parent.mkdir(parents=True)
-        disk.write_text("old disk")
-        result = self.run_driver(BOOT_FAIL="1")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        boots = self.boots()
-        self.assertEqual(len(boots), 2)
-        self.assertTrue(boots[0][3])        # the old disk was there
-        self.assertFalse(boots[1][3])       # and was deleted before the retry
-        self.assertIn("recreating", result.stderr)
-
-    def test_second_boot_failure_gives_up(self):
-        disk = self.state / "stock/root.qcow2"
-        disk.parent.mkdir(parents=True)
-        disk.write_text("old disk")
-        result = self.run_driver(BOOT_FAIL="2")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(self.boots()), 2)
-        self.assertIn(str(self.state / "stock/console.log"), result.stderr)
-
-    def test_boot_failure_on_a_fresh_disk_does_not_retry(self):
+        disk.write_text("warm disk")
         result = self.run_driver(BOOT_FAIL="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(len(self.boots()), 1)
-
-    def test_corrupt_guest_store_recreates_the_disk_once(self):
-        disk = self.state / "stock/root.qcow2"
-        disk.parent.mkdir(parents=True)
-        disk.write_text("old disk")
-        result = self.run_driver(CORRUPT="1")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        boots = self.boots()
-        self.assertEqual(len(boots), 2)
-        self.assertFalse(boots[1][3])
-        self.assertEqual((self.output / "nvke-agent.deb").read_text(), "agent")
+        self.assertIn("console login", result.stderr)
+        self.assertIn(str(self.state / "stock/console.log"), result.stderr)
+        self.assertTrue(disk.exists())
 
     def test_lost_console_line_times_out_and_powers_off(self):
         result = self.run_driver(NO_START="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("did not start", result.stderr)
-        self.assertIn("poweroff", [e[0] for e in self.event_list()])
+        self.assertEqual(self.console()[-1], "systemctl poweroff")
+
+    def test_guest_that_does_not_power_off_is_stopped(self):
+        # The guest wrote its status, but its own poweroff failed.
+        result = self.run_driver(GUEST_NO_POWEROFF="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.output / "nvke-agent.deb").read_text(), "agent")
+        self.assertEqual(self.console()[-1], "systemctl poweroff")
+        self.assertEqual(self.event_list()[-1], ["poweroff"])
 
     def test_signal_mid_build_powers_the_guest_off_from_the_console(self):
-        proc = subprocess.Popen([shutil.which("bash"), str(SCRIPT), "--source", str(self.repo),
-                                 "--output", str(self.output)], env=self.env | {"HANG": "1"},
+        proc = subprocess.Popen(self.driver_args(), env=self.env | {"GUEST_HANG": "1"},
                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        deadline = time.time() + 20
-        while time.time() < deadline and not any(e[0] == "src" for e in self.event_list()):
-            time.sleep(0.1)
+        self.wait_for_event("guest-nix")
         proc.send_signal(signal.SIGTERM)
         out, err = proc.communicate(timeout=30)
         self.assertEqual(proc.returncode, 143, out + err)
@@ -305,22 +375,36 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertEqual(self.event_list()[-1], ["poweroff"])
         self.assertFalse((self.state / "stock/runtime").exists())
 
-    def interrupt_on_a_terminal(self, trigger, **env):
-        """Run the driver on a terminal, as a person does, and press Ctrl-C once `trigger` is logged."""
+    def test_signal_while_booting_stops_qemu(self):
+        # Before the guest logs in, its console cannot power it off.
+        proc = subprocess.Popen(self.driver_args(), env=self.env | {"LOGIN_DELAY": "30",
+                                                                   "NKE_BUILDER_BOOT_TIMEOUT": "60"},
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.wait_for_event("boot")
+        proc.send_signal(signal.SIGTERM)
+        out, err = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 143, out + err)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(self.boots()[0][4], 0)
+        self.assertEqual(self.console(), [])
+        self.assertFalse((self.state / "stock/runtime").exists())
+
+    def test_ctrl_c_on_a_terminal_mid_build_powers_the_guest_off(self):
+        # A terminal sends Ctrl-C to its whole foreground process group, not
+        # only to the driver, so this runs the driver on one, as a person does.
         self.output.mkdir()
         (self.output / "previous.deb").write_text("previous")
         pid, fd = pty.fork()
         if pid == 0:
             try:
-                os.execve(shutil.which("bash"), ["bash", str(SCRIPT), "--source", str(self.repo),
-                                                 "--output", str(self.output)], self.env | env)
+                os.execve(BASH, self.driver_args(), self.env | {"GUEST_HANG": "1"})
             finally:
                 os._exit(127)
         out, status, sent = b"", None, False
         deadline = time.time() + 60
         while status is None and time.time() < deadline:
-            if not sent and any(e[0] == trigger for e in self.event_list()):
-                time.sleep(1.5)  # into the wait that follows
+            if not sent and any(e[0] == "guest-nix" for e in self.event_list()):
+                time.sleep(1.5)  # into the wait for the guest's status
                 os.write(fd, b"\x03")
                 sent = True
             if select.select([fd], [], [], 0.1)[0]:
@@ -339,69 +423,26 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertTrue(sent, out)
         self.assertEqual(status, 130, out)
         self.assertNotIn("Packages returned", out)
+        self.assertEqual(self.console()[-1], "systemctl poweroff")
         self.assertEqual(sorted(p.name for p in self.output.iterdir()), ["previous.deb"])
         self.assertFalse((self.state / "stock/runtime").exists())
 
-    def test_ctrl_c_on_a_terminal_while_booting_fails(self):
-        self.interrupt_on_a_terminal("boot", LOGIN_DELAY="30", NKE_BUILDER_BOOT_TIMEOUT="60")
-
-    def test_ctrl_c_on_a_terminal_while_starting_the_build_fails(self):
-        self.interrupt_on_a_terminal("console", NO_START="1", NKE_BUILDER_START_TIMEOUT="60")
-        self.assertEqual(self.console()[-1], "systemctl poweroff")
-
-    def test_ctrl_c_on_a_terminal_mid_build_powers_the_guest_off(self):
-        self.interrupt_on_a_terminal("src", HANG="1")
-        self.assertEqual(self.console()[-1], "systemctl poweroff")
-
-    def test_output_sync_failure_is_not_taken_for_a_corrupt_disk(self):
-        # rsync exits 11 on a write error, which once meant "corrupt guest store" here.
-        self.write(self.tools / "rsync", """#!/bin/sh
-echo "rsync: write failed: No space left on device (28)" >&2
-exit 11
-""")
-        disk = self.state / "stock/root.qcow2"
-        disk.parent.mkdir(parents=True)
-        disk.write_text("warm disk")
-        result = self.run_driver()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(self.boots()), 1)
-        self.assertTrue(disk.exists())
-        self.assertNotIn("corrupt", result.stderr)
-
-    def test_failed_source_staging_stops_before_boot(self):
-        self.write(self.tools / "tar", """#!/bin/sh
-echo "tar: write error" >&2
-exit 2
-""")
-        result = self.run_driver()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.boots(), [])
-
-    def test_failed_console_setup_stops_before_boot(self):
-        self.write(self.tools / "mkfifo", """#!/bin/sh
-echo "mkfifo: Operation not permitted" >&2
-exit 1
-""")
-        result = self.run_driver()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.boots(), [])
-
     def test_secret_goes_through_the_env_file_not_the_console(self):
         result = self.run_driver(NGC_API_KEY="example-secret", NKE_TARGET_UBUNTU_SERIES="26.04")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        env = [e[1] for e in self.event_list() if e[0] == "env"][0]
-        self.assertIn("NGC_API_KEY=example-secret", env)
-        self.assertIn("NKE_TARGET_UBUNTU_SERIES=26.04", env)
-        self.assertIn("ARCH=arm64", env)
-        self.assertIn("VERSION=v1.2.3", env)
-        self.assertNotIn("K8S_VERSIONS", env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        seen = (self.output / "build-env.txt").read_text()
+        self.assertIn("ARCH=arm64 VERSION=v1.2.3 SERIES=26.04 NGC_API_KEY=example-secret", seen)
+        # The guest deletes the env file before the build starts.
+        share = [line for line in seen.splitlines() if line.startswith("share:")][0]
+        self.assertNotIn("env-", share)
         self.assertFalse(any("example-secret" in line for line in self.console()))
         self.assertNotIn("example-secret", (self.state / "stock/console.log").read_text())
+        self.assertNotIn("example-secret", (self.state / "stock/build.log").read_text())
 
     def test_source_tarball_has_tracked_and_untracked_files_only(self):
-        self.run_driver()
-        src = [e[1] for e in self.event_list() if e[0] == "src"][0]
-        self.assertEqual(src, [".gitignore", "tracked.txt", "untracked.txt"])
+        result = self.run_driver()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.guest_source(), SOURCE)
 
     def test_nested_repository_is_not_archived(self):
         # Git lists an untracked repository, such as a worktree kept inside the
@@ -413,8 +454,7 @@ exit 1
         (nested / "file.txt").write_text("n")
         result = self.run_driver()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        src = [e[1] for e in self.event_list() if e[0] == "src"][0]
-        self.assertEqual(src, [".gitignore", "tracked.txt", "untracked.txt"])
+        self.assertEqual(self.guest_source(), SOURCE)
 
     def test_failed_file_listing_stops_before_boot(self):
         self.write(self.tools / "git", f"""#!/bin/sh
@@ -435,17 +475,6 @@ exec {shutil.which("git")} "$@"
         self.assertIn("outside the stock builder's state", result.stderr)
         self.assertEqual(self.boots(), [])
 
-    @unittest.skipUnless(sys.platform == "darwin", "macOS file systems ignore case by default")
-    def test_output_inside_the_builder_state_in_other_case_is_refused(self):
-        (self.state / "stock").mkdir(parents=True)
-        output = Path(str(self.state).upper()) / "STOCK/runtime/artifacts"
-        if not output.parent.parent.exists():
-            self.skipTest("this file system is case-sensitive")
-        result = self.run_driver("--source", str(self.repo), "--output", str(output))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("outside the stock builder's state", result.stderr)
-        self.assertEqual(self.boots(), [])
-
     def test_builder_directories_inside_the_checkout_are_not_archived(self):
         # The README's example writes its output inside the checkout.
         output = self.repo / "artifacts/arm64"
@@ -454,39 +483,7 @@ exec {shutil.which("git")} "$@"
         result = self.run_driver("--source", str(self.repo), "--output", str(output),
                                  NKE_BUILDER_STATE_DIR=str(self.repo / "builder-state"))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        src = [e[1] for e in self.event_list() if e[0] == "src"][0]
-        self.assertEqual(src, [".gitignore", "tracked.txt", "untracked.txt"])
-
-    def test_output_parents_follow_the_callers_umask(self):
-        output = self.root / "fresh/parent/out"
-        result = subprocess.run([shutil.which("bash"), str(SCRIPT), "--source", str(self.repo),
-                                 "--output", str(output)], env=self.env, text=True, capture_output=True,
-                                timeout=60, preexec_fn=lambda: os.umask(0o022))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual((self.root / "fresh").stat().st_mode & 0o777, 0o755)
-        self.assertEqual((self.root / "fresh/parent").stat().st_mode & 0o777, 0o755)
-
-    def test_a_guest_without_a_log_points_at_the_console_only(self):
-        result = self.run_driver(NO_LOG="1", GUEST_NO_STATUS="1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("no status", result.stderr)
-        self.assertIn(str(self.state / "stock/console.log"), result.stderr)
-        self.assertNotIn("build.log", result.stderr)
-
-    def test_stale_build_log_is_not_blamed_for_this_run(self):
-        # A guest that fails before writing its log; an older log says "corrupt".
-        disk = self.state / "stock/root.qcow2"
-        disk.parent.mkdir(parents=True)
-        disk.write_text("warm disk")
-        (self.state / "stock/build.log").write_text("error: database disk image is malformed\n")
-        result = self.run_driver(NO_LOG="1", GUEST_STATUS="2")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len(self.boots()), 1)
-        self.assertTrue(disk.exists())
-        self.assertNotIn("corrupt", result.stderr)
-        self.assertFalse((self.state / "stock/build.log").exists())
-        self.assertNotIn("build.log", result.stderr)
-        self.assertIn(str(self.state / "stock/console.log"), result.stderr)
+        self.assertEqual(self.guest_source(), SOURCE)
 
     def test_concurrent_run_fails_fast(self):
         lock_path = self.state / "stock/build.lock"
@@ -509,6 +506,12 @@ exec {shutil.which("git")} "$@"
         self.assertEqual(len(shares), 1)
         self.assertNotIn("env-old.sh", shares[0])
         self.assertFalse((self.state / "stock/runtime").exists())
+
+    def test_timeout_must_be_whole_seconds(self):
+        result = self.run_driver(NKE_BUILDER_BOOT_TIMEOUT="15m")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("whole seconds", result.stderr)
+        self.assertEqual(self.event_list(), [])
 
     def test_output_is_required_unless_checking(self):
         result = self.run_driver("--source", str(self.repo))

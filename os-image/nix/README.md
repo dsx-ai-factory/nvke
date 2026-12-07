@@ -106,9 +106,11 @@ user does not need to be trusted.
   console logs in its unprivileged `builder` user, and the build types one
   command there. Files go through the VM's shared directory: your checkout as
   a tarball, an environment file and the guest script go in; a log, the
-  artifacts and a status come back. In the guest, `builder` runs the build
-  inside `nix develop ./os-image#package-build`, with rootless podman, then
-  powers the VM off. The guest's log streams to your terminal.
+  artifacts and a status come back. `build-packages-stock.sh` lists them. In
+  the guest, `builder` runs the build inside
+  `nix develop ./os-image#package-build`, with rootless podman, then powers the
+  VM off. The guest's log streams to your terminal. A build has no time limit;
+  it ends when the guest writes its status.
 - **State** lives in `stock/` under the builder state directory, by default
   `~/.cache/nke/builders/<arch>/stock`: the persistent disk `root.qcow2`, which
   holds the guest's Nix store and build caches, plus `console.log`, the last
@@ -130,9 +132,10 @@ user does not need to be trusted.
   after a hard stop.
 - **Interrupting** a build with Ctrl-C powers the guest off from its console
   once the guest has logged in; before that, it stops QEMU.
-- **A damaged disk.** If the VM does not reach its console login, or the
-  guest's Nix database is corrupt, on a disk reused from an earlier run, the
-  build deletes the disk and retries once.
+- **A damaged disk.** A guest stopped without powering off, such as a
+  killed QEMU, can leave the disk unable to boot or its Nix database corrupt
+  (`database disk image is malformed` in `build.log`). Delete
+  `stock/root.qcow2` and build again; the next build starts from a fresh disk.
 - **amd64** packages build in nixpkgs' x86_64 builder under emulation, which is
   much slower. That path has not been tested.
 

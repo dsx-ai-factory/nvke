@@ -328,8 +328,8 @@ class GuestUpdaterTest(unittest.TestCase):
                 ovn = [call for call in calls if "/os-image/packages/cni-ovn debs" in call]
                 self.assertEqual(len(ovn), 1, calls)
                 self.assertIn("OCI_BIN=podman", ovn[0])
-                # Today's package VM installs the compiler system-wide.
-                self.assertIn("CC=/run/current-system/sw/bin/nke-ubuntu-cc", calls[0])
+                # Both guests put the compiler on PATH.
+                self.assertIn("CC=nke-ubuntu-cc", calls[0])
                 self.assertTrue((artifacts / "00-dhcp-all.yaml").is_file())
                 self.assertTrue((artifacts / "99-disable-network-config.cfg").is_file())
                 self.assertTrue((artifacts / "nvke-agent-spire.conf").is_file())
@@ -344,14 +344,14 @@ class GuestUpdaterTest(unittest.TestCase):
                     self.assertEqual(staged.read_bytes(), (files / name).read_bytes(), name)
 
 
-    def test_guest_compiler_and_cache_follow_the_environment(self):
-        """The stock builder runs the guest as a normal user, inside a devShell."""
+    def test_guest_cache_follows_home(self):
+        """The stock builder runs the guest as a normal user, not root."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             repo = root / "checkout"
             scripts = repo / "os-image/packer/scripts"
             scripts.mkdir(parents=True)
-            (scripts / "fetch-artifacts.sh").write_text('printf "CC=%s\\n" "$CC" > "$TEST_LOG"\n')
+            (scripts / "fetch-artifacts.sh").write_text("")
             for package in ("kubeadm-distro", "cni-calico", "cni-ovn", "spire-agent", "doca-ovs"):
                 (repo / "os-image/packages" / package).mkdir(parents=True)
             updater = repo / "agent/bin/linux_arm64/nvke-agent-updater"
@@ -363,14 +363,11 @@ class GuestUpdaterTest(unittest.TestCase):
                 (tools / name).write_text("#!/bin/sh\nexit 0\n")
                 (tools / name).chmod(0o755)
             home = root / "home"
-            log = root / "cc.log"
             env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(home),
-                                "REPO_ROOT": str(repo), "ARCH": "arm64", "TEST_LOG": str(log),
-                                "NKE_UBUNTU_CC": "/nix/store/shell-nke-ubuntu-cc/bin/nke-ubuntu-cc"}
+                                "REPO_ROOT": str(repo), "ARCH": "arm64"}
             result = subprocess.run([shutil.which("bash"), str(PACKER_DIR.parent / "nix/build-guest.sh")],
                                     env=env, text=True, capture_output=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(log.read_text().strip(), "CC=/nix/store/shell-nke-ubuntu-cc/bin/nke-ubuntu-cc")
             # Each package's bin/ and dist/ persist in the user's cache, as /root's do today.
             for package in ("kubeadm-distro", "spire-agent"):
                 for directory in ("bin", "dist"):
