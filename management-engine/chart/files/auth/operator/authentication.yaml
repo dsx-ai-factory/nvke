@@ -3,7 +3,7 @@
 
 apiVersion: auth.nvke.nvidia.com/v1alpha1
 kind: AuthenticationConfiguration
-audiences: [operator.nke.nvidia.com]
+audiences: [operator.nvke.nvidia.com]
 issuers:
   - name: issuer
     issuer: https://operator-issuer.example.com

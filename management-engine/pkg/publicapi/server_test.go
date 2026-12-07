@@ -56,10 +56,10 @@ func TestRunFieldNaming(t *testing.T) {
 func TestAuthentication(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	tenant := newAuthenticator(t, "nke.nvidia.com", key.Public())
-	operator := newAuthenticator(t, "operator.nke.nvidia.com", key.Public())
-	tenantToken := mintToken(t, key, "nke.nvidia.com")
-	operatorToken := mintToken(t, key, "operator.nke.nvidia.com")
+	tenant := newAuthenticator(t, "nvke.nvidia.com", key.Public())
+	operator := newAuthenticator(t, "operator.nvke.nvidia.com", key.Public())
+	tenantToken := mintToken(t, key, "nvke.nvidia.com")
+	operatorToken := mintToken(t, key, "operator.nvke.nvidia.com")
 
 	tests := []struct {
 		name          string

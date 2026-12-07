@@ -116,7 +116,7 @@ func TestPublicResourceDiscovery(t *testing.T) {
 	require.Len(t, after.Resources, 3)
 	require.Equal(t, "Widget", after.Resources[1].Source)
 	require.Contains(t, string(emitPublic(after)), "type PublicWidget struct")
-	require.Contains(t, string(emitRegistrations(after)), `]("/widgets", resource.ResourceInfo{`)
+	require.Contains(t, string(emitRegistrations(after)), `]("/widgets", "Widget", resource.ResourceInfo{`)
 }
 
 func TestPublicMarkerAssociation(t *testing.T) {

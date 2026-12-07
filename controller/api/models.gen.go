@@ -36,11 +36,6 @@ const (
 	ConditionStatusUnknown ConditionStatus = "Unknown"
 )
 
-// Defines values for ControlPlaneEndpointType.
-const (
-	ControlPlaneEndpointTypeExternal ControlPlaneEndpointType = "External"
-)
-
 // Defines values for CreateClusterRequestCniPlugin.
 const (
 	CreateClusterRequestCniPluginCalico        CreateClusterRequestCniPlugin = "calico"
@@ -253,11 +248,6 @@ type Cluster struct {
 	// ControlPlaneConfig Current control-plane configuration.
 	ControlPlaneConfig *ControlPlaneConfig `json:"controlPlaneConfig,omitempty"`
 
-	// ControlPlaneEndpoint The API server endpoint the cluster was created with: its type and the
-	// resolved host and port. Not set for a cluster created without
-	// `controlPlaneEndpoint`. Never set together with `controlPlaneVIP`.
-	ControlPlaneEndpoint *ControlPlaneEndpoint `json:"controlPlaneEndpoint,omitempty"`
-
 	// Infra Infra provider fields.
 	Infra *InfraClusterProvider `json:"infra,omitempty"`
 
@@ -386,7 +376,7 @@ type ControlPlaneConfig struct {
 	// ControllerManager Arguments for one control-plane component.
 	ControllerManager *ControlPlaneComponentConfig `json:"controllerManager,omitempty"`
 
-	// DesiredCount The desired number of cluster-level control plane nodes. Creating a cluster with or increasing this count above 1 requires controlPlaneVIP or controlPlaneEndpoint on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
+	// DesiredCount The desired number of cluster-level control plane nodes. Creating a cluster with or increasing this count above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredCount int `json:"desiredCount,omitempty"`
 
 	// Infra Infra provider control plane fields.
@@ -468,55 +458,6 @@ type ControlPlaneConfigHistory struct {
 	// configurationId both refer to entries here.
 	Changes []ControlPlaneConfigChange `json:"changes"`
 }
-
-// ControlPlaneEndpoint The API server endpoint the cluster was created with: its type and the
-// resolved host and port. Not set for a cluster created without
-// `controlPlaneEndpoint`. Never set together with `controlPlaneVIP`.
-type ControlPlaneEndpoint struct {
-	// Host The DNS name or IPv4 address of the endpoint.
-	Host string `json:"host,omitempty"`
-
-	// Port The port of the endpoint.
-	Port int `json:"port,omitempty"`
-
-	// Type Who manages the API server endpoint of the cluster. `External` is an
-	// endpoint that exists already and that NVKE does not create or manage,
-	// for example a load balancer. It is the only type. Other types come
-	// later, for a kube-vip address that NVKE manages and for an endpoint
-	// that the Cluster API infrastructure provider manages.
-	Type ControlPlaneEndpointType `json:"type"`
-}
-
-// ControlPlaneEndpointCreateConfig The API server endpoint of the cluster. `type` says who manages the
-// endpoint, and the block named after the type carries what that type
-// needs. The type `External` requires the `external` block.
-// NVKE gives the endpoint to kubeadm as the control-plane endpoint, adds
-// its host to the API server certificate, and does not configure kube-vip.
-// The cluster counts as one with a stable endpoint, the same as with
-// `controlPlaneVIP`: it can have more than one control-plane node, and
-// scale-up, upgrades and node replacement are allowed.
-// Mutually exclusive with `controlPlaneVIP`. Fixed at creation.
-type ControlPlaneEndpointCreateConfig struct {
-	// External An endpoint that exists already and reaches the API servers of the
-	// control-plane nodes without NVKE, for example a load balancer. NVKE does
-	// not create it, and does not resolve or dial it when the cluster is
-	// created.
-	External *ExternalControlPlaneEndpoint `json:"external,omitempty"`
-
-	// Type Who manages the API server endpoint of the cluster. `External` is an
-	// endpoint that exists already and that NVKE does not create or manage,
-	// for example a load balancer. It is the only type. Other types come
-	// later, for a kube-vip address that NVKE manages and for an endpoint
-	// that the Cluster API infrastructure provider manages.
-	Type ControlPlaneEndpointType `json:"type"`
-}
-
-// ControlPlaneEndpointType Who manages the API server endpoint of the cluster. `External` is an
-// endpoint that exists already and that NVKE does not create or manage,
-// for example a load balancer. It is the only type. Other types come
-// later, for a kube-vip address that NVKE manages and for an endpoint
-// that the Cluster API infrastructure provider manages.
-type ControlPlaneEndpointType string
 
 // ControlPlaneRolloutChange One rollout-relevant field whose pinned value differs from the desired value, as plain strings.
 type ControlPlaneRolloutChange struct {
@@ -613,7 +554,7 @@ type CreateClusterControlPlaneConfig struct {
 	// ControllerManager Arguments for one control-plane component.
 	ControllerManager *ControlPlaneComponentConfig `json:"controllerManager,omitempty"`
 
-	// DesiredCount The desired number of cluster-level control plane nodes. Must be at least 1. Values above 1 require controlPlaneVIP or controlPlaneEndpoint on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
+	// DesiredCount The desired number of cluster-level control plane nodes. Must be at least 1. Values above 1 require controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredCount int `json:"desiredCount"`
 
 	// Infra Infra provider fields for cluster-level control plane configuration. Mutually exclusive with `nico`.
@@ -681,14 +622,11 @@ type CreateClusterRequest struct {
 	EtcdEncrypted bool `json:"etcdEncrypted"`
 
 	// ControlPlaneVIP Virtual IP for the API server through kube-vip. Omit to skip kube-vip and
-	// use the first control-plane node's IP as the API server endpoint, or the
-	// address in `controlPlaneEndpoint` when that is set. Must not fall inside
-	// the pod or service CIDR. An explicit empty string is rejected. Mutually
-	// exclusive with `controlPlaneEndpoint`.
-	// By default, a cluster without a VIP and without `controlPlaneEndpoint`
-	// must have exactly one desired control-plane node. Scale-up above one
-	// node, upgrades and node replacement require one of the two unless the
-	// controller deployment enables the development-only
+	// use the first control-plane node's IP as the API server endpoint. Must not
+	// fall inside the pod or service CIDR. An explicit empty string is rejected.
+	// By default, a cluster without a VIP must have exactly one desired
+	// control-plane node. Scale-up above one node, upgrades and node replacement
+	// require a VIP unless the controller deployment enables the development-only
 	// allowControlPlaneWithoutVIP setting. That override keeps the initializing
 	// node's IP as the endpoint; replacing that node can break API access.
 	// Quorum, health and deletion protections still apply.
@@ -705,17 +643,6 @@ type CreateClusterRequest struct {
 	// `nico` carries the NICo settings for the control-plane nodes; it is required
 	// for a NICo cluster. `launchLayer` is required for a LaunchLayer cluster.
 	ControlPlaneConfig *CreateClusterControlPlaneConfig `json:"controlPlaneConfig,omitempty"`
-
-	// ControlPlaneEndpoint The API server endpoint of the cluster. `type` says who manages the
-	// endpoint, and the block named after the type carries what that type
-	// needs. The type `External` requires the `external` block.
-	// NVKE gives the endpoint to kubeadm as the control-plane endpoint, adds
-	// its host to the API server certificate, and does not configure kube-vip.
-	// The cluster counts as one with a stable endpoint, the same as with
-	// `controlPlaneVIP`: it can have more than one control-plane node, and
-	// scale-up, upgrades and node replacement are allowed.
-	// Mutually exclusive with `controlPlaneVIP`. Fixed at creation.
-	ControlPlaneEndpoint *ControlPlaneEndpointCreateConfig `json:"controlPlaneEndpoint,omitempty"`
 
 	// EnableCPNodeRecycling When true, control-plane upgrades and configuration changes replace nodes
 	// automatically. When false, the default, nodes needing replacement are reported as
@@ -769,7 +696,7 @@ type CreateNodePoolRequest struct {
 	// NodeTaints Taints applied to the pool's nodes at creation. Not allowed on control-plane pools. Keys under nvke.nvidia.com, nke.nvidia.com (legacy), nke.io (legacy), kubernetes.io, k8s.io and their subdomains are reserved. Each key and effect pair may appear only once.
 	NodeTaints []NodeTaint `json:"nodeTaints,omitempty"`
 
-	// DesiredNodeCount The desired number of nodes in the pool.
+	// DesiredNodeCount The desired number of nodes in the pool. For control-plane pools, aggregate capacity above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredNodeCount int `json:"desiredNodeCount"`
 
 	// Description Free-text description.
@@ -863,22 +790,6 @@ type EtcdKeyRotationStatusPhase string
 
 // EtcdKeyRotationStatusState Whether the owned rotation is running, succeeded, or failed.
 type EtcdKeyRotationStatusState string
-
-// ExternalControlPlaneEndpoint An endpoint that exists already and reaches the API servers of the
-// control-plane nodes without NVKE, for example a load balancer. NVKE does
-// not create it, and does not resolve or dial it when the cluster is
-// created.
-type ExternalControlPlaneEndpoint struct {
-	// Host A lowercase DNS name or an IPv4 address. A DNS name has at most 253
-	// characters, and each label has at most 63. It has no trailing dot
-	// and no wildcard. An IPv4 address must be unicast, not loopback and
-	// not link-local, and outside the pod and service CIDRs.
-	Host string `json:"host"`
-
-	// Port The port of the endpoint. It can differ from the port that the API
-	// servers listen on.
-	Port *int `json:"port,omitempty"`
-}
 
 // GenericError Error response body.
 type GenericError struct {
@@ -1623,7 +1534,7 @@ type NodePoolCreateConfig struct {
 	// NodeTaints Taints applied to the pool's nodes at creation. Not allowed on control-plane pools. Keys under nvke.nvidia.com, nke.nvidia.com (legacy), nke.io (legacy), kubernetes.io, k8s.io and their subdomains are reserved. Each key and effect pair may appear only once.
 	NodeTaints []NodeTaint `json:"nodeTaints,omitempty"`
 
-	// DesiredNodeCount The desired number of nodes in the pool.
+	// DesiredNodeCount The desired number of nodes in the pool. For control-plane pools, aggregate capacity above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredNodeCount int `json:"desiredNodeCount"`
 
 	// Description Free-text description.
@@ -1792,7 +1703,7 @@ type SpireServer struct {
 // UpdateClusterControlPlaneConfig Changes to `release` or the Kubernetes version start a control-plane
 // rollout. All fields are optional. A provider payload that does not match the
 // cluster's provider is rejected with 400.
-// Rollout-triggering changes require controlPlaneVIP or controlPlaneEndpoint unless the development-only
+// Rollout-triggering changes require controlPlaneVIP unless the development-only
 // allowControlPlaneWithoutVIP setting is enabled. maxSurge alone does not
 // trigger a rollout and remains mutable without a VIP.
 type UpdateClusterControlPlaneConfig struct {
@@ -1800,7 +1711,7 @@ type UpdateClusterControlPlaneConfig struct {
 	AutoScaleDownDisabled *bool `json:"autoScaleDownDisabled,omitempty"`
 
 	// DesiredCount The desired number of cluster-level control plane nodes. Must be at least 1.
-	// Increasing the count above 1 requires controlPlaneVIP or controlPlaneEndpoint on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
+	// Increasing the count above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredCount *int `json:"desiredCount,omitempty"`
 
 	// Infra The mutable infra provider control plane fields. Every field carries three states: omitted
@@ -1841,7 +1752,7 @@ type UpdateClusterRequest struct {
 	// ControlPlaneConfig Changes to `release` or the Kubernetes version start a control-plane
 	// rollout. All fields are optional. A provider payload that does not match the
 	// cluster's provider is rejected with 400.
-	// Rollout-triggering changes require controlPlaneVIP or controlPlaneEndpoint unless the development-only
+	// Rollout-triggering changes require controlPlaneVIP unless the development-only
 	// allowControlPlaneWithoutVIP setting is enabled. maxSurge alone does not
 	// trigger a rollout and remains mutable without a VIP.
 	ControlPlaneConfig *UpdateClusterControlPlaneConfig `json:"controlPlaneConfig,omitempty"`
@@ -1849,7 +1760,7 @@ type UpdateClusterRequest struct {
 	// ControlPlaneKubernetesVersion Target control-plane version, as X.Y.Z with no leading "v". Must be newer than
 	// the current version by at most one minor version and keep every worker pool
 	// within 3 minor versions.
-	// The cluster must have controlPlaneVIP or controlPlaneEndpoint configured unless the development-only
+	// The cluster must have controlPlaneVIP configured unless the development-only
 	// allowControlPlaneWithoutVIP setting is enabled.
 	ControlPlaneKubernetesVersion *string `json:"controlPlaneKubernetesVersion,omitempty"`
 
@@ -1905,7 +1816,7 @@ type UpdateInProgressType string
 // UpdateNodePoolRequest All fields are optional. A provider payload that does not match the node pool's
 // cluster is rejected with 400.
 // Updating a control-plane pool in a way that creates a replacement node set
-// requires controlPlaneVIP or controlPlaneEndpoint unless the development-only allowControlPlaneWithoutVIP
+// requires controlPlaneVIP unless the development-only allowControlPlaneWithoutVIP
 // setting is enabled. maxSurge alone does not create a replacement
 // and remains mutable without a VIP.
 type UpdateNodePoolRequest struct {
@@ -1918,7 +1829,7 @@ type UpdateNodePoolRequest struct {
 	// Description Free-text description.
 	Description *string `json:"description,omitempty"`
 
-	// DesiredNodeCount The desired number of nodes in the pool.
+	// DesiredNodeCount The desired number of nodes in the pool. Increasing aggregate control-plane capacity above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredNodeCount *int `json:"desiredNodeCount,omitempty"`
 
 	// Infra The mutable infra provider node pool fields. Every field carries three states: omitted

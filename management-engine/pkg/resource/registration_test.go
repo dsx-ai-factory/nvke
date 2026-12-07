@@ -19,7 +19,7 @@ import (
 
 func TestRegistration(t *testing.T) {
 	info := widgetInfo(OpGet)
-	api := NewRegistration[widget, internalWidget]("/widgets", info)
+	api := NewRegistration[widget, internalWidget]("/widgets", "widget", info)
 	info.Verbs[0] = OpDelete // Registration must retain its original verbs.
 
 	mux := http.NewServeMux()
@@ -116,7 +116,7 @@ func ExampleNew() {
 	fmt.Println(value.Spec.Value, opts.ETag != "")
 
 	mux := http.NewServeMux()
-	api := NewRegistration[widget, internalWidget]("/widgets", widgetInfo(OpGet))
+	api := NewRegistration[widget, internalWidget]("/widgets", "widget", widgetInfo(OpGet))
 	if err := api.Mount(mux, cfg); err != nil {
 		panic(err)
 	}
