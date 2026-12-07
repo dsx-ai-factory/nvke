@@ -146,12 +146,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	controllerNamespace := os.Getenv("POD_NAMESPACE")
-	if controllerNamespace == "" {
-		setupLog.Error(nil, "POD_NAMESPACE is required")
-		os.Exit(1)
-	}
-
 	nvkeControllerClient, err := configureNVKEController(nvkeControllerEndpoint, nvkeControllerTokenFile)
 	if err != nil {
 		setupLog.Error(err, "configure NVKE controller access")
@@ -187,7 +181,6 @@ func main() {
 		InfraTemplateNamespace:     infraTemplateNamespace,
 		NVKEController:             nvkeControllerClient,
 		InfraTemplateConfigMapName: infraTemplateConfigMapName,
-		ControllerNamespace:        controllerNamespace,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "NVKECluster")
 		os.Exit(1)
