@@ -26,7 +26,7 @@ mtime: "2026-01-01T00:00:00Z"
 description: |
   System configuration for an NVKE node
   Kernel and service settings every NVKE node carries, versioned and installed
-  the same way on a new image and by an in-place update: the nf_conntrack
+  into the node image at build time: the nf_conntrack
   settings (conntrack-tune.service, the TIME_WAIT timeout, early module
   loading), the etcd system user and its 0700 data directory, and masks for the
   units a node must not run (multipathd, the background apt timers and

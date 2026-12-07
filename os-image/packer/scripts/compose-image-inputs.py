@@ -272,7 +272,8 @@ def main() -> None:
         # provision.sh installs it by name; two versions would make the pick apt's.
         if len(list(debs.glob("doca-openvswitch-switch_*.deb"))) != 1:
             raise SystemExit("image inputs must contain exactly one doca-openvswitch-switch_*.deb across all bindings")
-        # provision.sh installs it by name, so a second version would be apt's pick.
+        # provision.sh installs the first nvke-node-sysconfig_*.deb that find returns,
+        # so a second version would be picked arbitrarily.
         if len(list(debs.glob("nvke-node-sysconfig_*.deb"))) != 1:
             raise SystemExit("image inputs must contain exactly one nvke-node-sysconfig_*.deb across all bindings")
         if len(list(debs.glob("nvke-cni-calico-manifests-*.deb"))) > 1:

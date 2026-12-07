@@ -7,8 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 System configuration for an NVKE node, as a Debian package. `provision.sh`
 used to install these files and run these commands one by one at bake time. In
-a package they are versioned, tested, and the same on a new image and after an
-in-place update.
+a package they are versioned and tested.
 
 The package is architecture-independent (`Architecture: all`). It downloads
 nothing: every file comes from [`os-image/files/`](../../files/) or is declared
@@ -46,9 +45,8 @@ the node reports, not what etcd can do.
 
 postinst runs both files, and `systemd-tmpfiles` runs the second at every boot. It
 creates a missing directory and corrects the owner and mode of an existing one,
-and never touches what is inside, so a node that got a `root:root` directory
-from an earlier `kubeadm init` ends up the same as a new image. The directory is
-not a packaged entry: its owner does not exist when dpkg unpacks.
+and never touches what is inside. The directory is not a packaged entry: its
+owner does not exist when dpkg unpacks.
 
 ### Masked units
 
@@ -64,30 +62,15 @@ writes, for each of:
 A mask holds if the owning package is installed or reinstalled later, and works
 before the unit exists. `preinst` stops and disables each unit first, because a
 mask does not stop a running unit and, once in place, stops us disabling it.
-On an image where DOCA enabled `ovs-exporter.service` before `provision.sh`
-masked it, the mask also hides the unit from `systemctl disable`, so `preinst`
-cannot clear the enablement. `postinst` removes those links itself, so removing
-the package leaves the exporter disabled.
 
 Install order matters for `ovs-exporter.service`: DOCA's postinst enables it,
 and a package that enables a masked unit fails to configure. `provision.sh`
-installs this package after DOCA. A later in-place DOCA upgrade on a node that
-already has the mask is exposed to the same thing; that was equally true of the
-mask `provision.sh` wrote before this package.
+installs this package after DOCA.
 
 ### File numbering
 
-Our drop-ins are numbered 50–59. `systemd-sysctl` reads `sysctl.d` files in
-file-name order and the last value for a key wins, so the `50-` prefix sorts
-after Ubuntu's `10-` to `49-` files and before the `60-` to `99-` files that
-operators add. To change a value, put it in a later-sorting file such as
-`/etc/sysctl.d/99-local.conf`.
-
-The file `conntrack-tune.service` generates, `/run/sysctl.d/50-nvke-conntrack.conf`,
-follows the same rule. It was `10-nke-conntrack.conf` before this package. An
-operator file of that old name in `/etc/sysctl.d` no longer replaces it, and
-sorts before it, so move such a value to a later-sorting file such as
-`/etc/sysctl.d/99-local.conf`.
+Our drop-ins are numbered 50–59; the rule is in
+[SPEC.md](../../SPEC.md#conntrack-limits).
 
 ### Where files live
 
@@ -95,32 +78,6 @@ Regular files go in `/usr/lib` or `/lib`, not `/etc`. Nothing is a conffile, and
 an operator's file of the same name in `/etc/sysctl.d`, `/etc/modules-load.d` or
 `/etc/systemd/system` always replaces ours. The only things under `/etc` are the
 mask links, which have to be there.
-
-## Upgrading an image built before this package
-
-`postinst` retires what `provision.sh` left:
-
-- `/etc/systemd/system/conntrack-tune.service`, only while it still has the
-  bytes `provision.sh` wrote. A unit under `/etc` masks the vendor unit, so an
-  edited copy, such as one from `systemctl edit --full`, stays with a message
-  and keeps replacing the packaged unit until the operator removes it.
-- `/etc/sysctl.d/10-nke-conntrack-timeouts.conf`, only while it still has the
-  bytes `provision.sh` wrote. An edited copy stays, with a message, and the
-  packaged `50-` file overrides it.
-- `/etc/modules-load.d/nf_conntrack.conf`, while it holds only `nf_conntrack`.
-- `/run/sysctl.d/10-nke-conntrack.conf`, the generated file under its old name.
-  The unit writes the new name straight away.
-
-The masks `provision.sh` wrote are the same links the package ships, so dpkg takes
-them over. The existing `etcd` user and directory are left as they are.
-
-Where systemd is running, `postinst` also applies the conntrack settings straight
-away, so an in-place update does not wait for a reboot. It reads `sysctl.d` in the
-normal order, limited to the `net.netfilter` keys, so a value an operator set in a
-later-sorting file such as `/etc/sysctl.d/99-local.conf` stays in effect.
-
-`postinst` enables `conntrack-tune.service` on first install only. An upgrade or a
-reinstall leaves a unit the operator disabled disabled.
 
 ## Removing it
 
@@ -142,13 +99,11 @@ sudo test/install.sh /absolute/path/to/nvke-node-sysconfig_<version>_all.deb
 the mask links are exactly the list above, and that the only thing under `/etc` is
 those links.
 
-`test/install.sh` needs root on a disposable systemd host. It starts from a node
-that has been running (apt timers active, a `root:root` etcd directory holding
-data, the files `provision.sh` left), then upgrades, reinstalls, repairs a drifted
-directory, leaves an edited legacy file alone, removes, takes over the links
-`systemctl mask` wrote, and purges. After each step it checks that dpkg owns every
-file, the units are masked and stopped, the etcd directory is `etcd:etcd` `0700`,
-and the etcd data was never touched.
+`test/install.sh` needs root on a disposable systemd host. It starts from a stock
+image (apt timers active, no etcd user), installs, reinstalls, repairs a drifted
+etcd directory, removes, and purges. After each step it checks that dpkg owns
+every file, the units are masked and stopped, the etcd directory is `etcd:etcd`
+`0700`, and the etcd data was never touched.
 
 `DEB_VERSION` in the Makefile is the package version. Bump it when the content
 changes.

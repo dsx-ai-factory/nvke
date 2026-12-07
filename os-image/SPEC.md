@@ -70,13 +70,8 @@ How the values are applied:
   `99-local.conf`, overrides them, higher or lower. A same-named file in
   `/etc/sysctl.d` replaces the packaged one outright.
 
-The `nvke-node-sysconfig` package ships these files, so an in-place package
-update changes them and a node imaged before the package existed gets them when
-the package is installed. The package removes the copies `provision.sh` used to
-install under `/etc` while they still have the bytes it wrote, and leaves an
-edited copy in place. See
-[the package README](packages/nvke-node-sysconfig/README.md#upgrading-an-image-built-before-this-package).
-Nodes built from another image do not have them.
+The `nvke-node-sysconfig` package ships these files and the image build installs
+it. Nodes built from another image do not have them.
 
 The image cannot know which CNI a node will run, so the value it sets is the
 same for both; what happens next depends on whether the cluster runs

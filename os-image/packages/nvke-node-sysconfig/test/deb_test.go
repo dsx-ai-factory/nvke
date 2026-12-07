@@ -128,7 +128,7 @@ func TestBuildDebContents(t *testing.T) {
 	}
 
 	// The only thing under /etc is the mask links. A regular file there would
-	// collide with the copies provision.sh left, and would be a conffile.
+	// be a conffile, and dpkg would prompt on upgrade.
 	var regular []string
 	require.NoError(t, filepath.WalkDir(filepath.Join(extract, "etc"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
