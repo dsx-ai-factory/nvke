@@ -178,3 +178,12 @@ waivers:
     owner: "Nathan Herz"
     review: "2027-06-04"
     baseline: "controller/api/v0.0.75"
+  - change: "object_removed"
+    path: "$.components.schemas['CloudInitFile']"
+    property: "x-fern-ignore"
+    reason: >
+      Publishes CloudInitFile in the docs so NICo node pools can use it for bootstrapFiles.
+      The schema is unchanged on the wire; no consumer adapts.
+    owner: "Miancheng Lin"
+    review: "2027-06-07"
+    baseline: "controller/api/v0.0.76"
