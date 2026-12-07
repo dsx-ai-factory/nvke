@@ -1506,10 +1506,12 @@ EOF
 
   log "running TestE2E_SelfAdopt against the site"
   self_adopt_log="${SELF_ADOPT_DIAGNOSTICS_DIR}/go-test.log"
+  # The timeout fits inside the job's time limit, so a hang still ends with a
+  # goroutine dump and the log collection below.
   status=0
   NVKECTL_E2E_SELF_ADOPT_KUBECONFIG="${TENANT_KUBECONFIG}" NVKECTL_E2E_SITESPEC="${RENDERED_SITESPEC}" \
     NVKECTL_E2E_SELF_ADOPT_URL="http://${CONTROL_PLANE_VIP}:${SITE_API_PORT}/api" \
-    "${GO}" test -C "${CLI_DIR}" -tags e2e_bootstrap -timeout 120m -count=1 -v \
+    "${GO}" test -C "${CLI_DIR}" -tags e2e_bootstrap -timeout 30m -count=1 -v \
     ./e2e/bootstrap/bootstraptest/ -run '^TestE2E_SelfAdopt$' 2>&1 | tee "${self_adopt_log}" || status=$?
   [ "${status}" -eq 0 ] || fail "TestE2E_SelfAdopt failed"
   # A skip exits 0 too.

@@ -530,12 +530,11 @@ func (s *siteUnderTest) controlPlaneSnapshot() string {
 	if err != nil {
 		s.t.Fatal(err)
 	}
+	// Restarts are left out: leader-election loss and liveness probes restart
+	// control-plane containers on their own. config.hash changes only when the
+	// static-pod manifest on disk does.
 	for _, p := range pods.Items {
-		var restarts int32
-		for _, c := range p.Status.ContainerStatuses {
-			restarts += c.RestartCount
-		}
-		lines = append(lines, fmt.Sprintf("%s uid=%s restarts=%d", p.Name, p.UID, restarts))
+		lines = append(lines, fmt.Sprintf("%s uid=%s config.hash=%s", p.Name, p.UID, p.Annotations["kubernetes.io/config.hash"]))
 	}
 	for _, n := range s.controlPlaneNodes() {
 		lines = append(lines, fmt.Sprintf("%s kubelet=%s", n.Name, n.Status.NodeInfo.KubeletVersion))
@@ -818,14 +817,17 @@ func (s *siteUnderTest) checkRecordsOnlyDelete(cpBefore string) {
 	if n := s.nodes(); len(n) != 0 {
 		s.t.Fatalf("node records left for the deleted cluster: %+v", n)
 	}
-	for _, kind := range []string{"clusters.cluster.x-k8s.io", "nicoclusters"} {
-		if strings.Contains(s.kubectl("", "get", kind, "-A", "-o", "name"), "/"+name) {
-			s.t.Fatalf("%s %s still exists after the DELETE", kind, name)
+	// The garbage collector removes the kubeconfig Secret after its owning Cluster
+	// is gone, so it can outlive the record by a moment.
+	s.eventually("the Cluster API Cluster, the NicoCluster and the kubeconfig Secret are gone", 3*time.Minute, func() (bool, string) {
+		for _, kind := range []string{"clusters.cluster.x-k8s.io", "nicoclusters"} {
+			if strings.Contains(s.kubectl("", "get", kind, "-A", "-o", "name"), "/"+name) {
+				return false, kind + " " + name + " still exists"
+			}
 		}
-	}
-	if out := s.kubectl("", "get", "secret", "-A", "--field-selector", "metadata.name="+name+"-kubeconfig", "-o", "name"); strings.TrimSpace(out) != "" {
-		s.t.Fatalf("the published kubeconfig Secret is still there: %s", out)
-	}
+		out := strings.TrimSpace(s.kubectl("", "get", "secret", "-A", "--field-selector", "metadata.name="+name+"-kubeconfig", "-o", "name"))
+		return out == "", "the published kubeconfig Secret is still there: " + out
+	})
 	s.t.Log("PASS: the DELETE removed the records, the Cluster API Cluster, the NicoCluster and the published kubeconfig Secret")
 	if got := s.controlPlaneSnapshot(); got != cpBefore {
 		s.t.Fatalf("the DELETE changed the control plane:\nbefore:\n%s\nafter:\n%s", cpBefore, got)
