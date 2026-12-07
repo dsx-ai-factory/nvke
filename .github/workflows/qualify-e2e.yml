@@ -245,6 +245,15 @@ concurrency:
   # of them. A qualify-e2e label run or a dispatch that overlaps the nightly is
   # then a fourth run on site-2, so avoid starting one while the nightly runs.
   #
+  # What the site had on 2026-12-07, from the Forge UI: 14 GB200 machines with 9
+  # unused, 7 cpu.x86_64 with 5 unused, and 7 cpu.arm with 4 unused. A run takes
+  # two CPU machines of its site controller's arch, so GPU is not the limit. The
+  # three streams a nightly starts first are amd64, arm64 and amd64, which take
+  # 4 x86 and 2 arm CPU machines and leave one x86 machine spare, and a second
+  # run on site-2 at the same time does not fit. Site-1, which the L40S streams of
+  # a weekly full run use, had 8 L40S machines with 7 unused and 8 cpu.himem.t1
+  # with 5 unused. Recount in the Forge UI before raising max-parallel.
+  #
   # Never cancelled. Cancelling mid-flight leaks the instance, because
   # teardown is the suite's and the runner dies with the job.
   #
