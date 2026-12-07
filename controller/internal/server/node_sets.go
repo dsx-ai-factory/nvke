@@ -149,14 +149,21 @@ func apiNicoNodeSetProviderFromDB(nicoNodeSetProvider *db.NicoNodePoolProvider) 
 	if nicoNodeSetProvider == nil {
 		return nil
 	}
-	return &api.NicoNodeSetProvider{
+	provider := &api.NicoNodeSetProvider{
 		SubnetIDs:                append([]uuid.UUID(nil), nicoNodeSetProvider.SubnetIDs...),
 		VpcPrefixIDs:             append([]uuid.UUID(nil), nicoNodeSetProvider.VpcPrefixIDs...),
 		Release:                  nicoNodeSetProvider.Release,
 		ConfigProfile:            nicoNodeSetProvider.ConfigProfile,
 		DiskSelectionStrategy:    api.DiskSelectionStrategyCreate(nicoNodeSetProvider.DiskSelectionStrategy),
 		NvLinkLogicalPartitionID: clonePtr(nicoNodeSetProvider.NvLinkLogicalPartitionID),
+		IpxeScript:               nicoNodeSetProvider.IpxeScript,
+		PreBootstrapCommands:     append([]string(nil), nicoNodeSetProvider.PreBootstrapCommands...),
+		PostBootstrapCommands:    append([]string(nil), nicoNodeSetProvider.PostBootstrapCommands...),
 	}
+	if apiFiles := apiCloudInitFilesFromDB(nicoNodeSetProvider.BootstrapFiles); apiFiles != nil {
+		provider.BootstrapFiles = *apiFiles
+	}
+	return provider
 }
 
 func truncateManifestForLog(raw []byte, limit int) string {
