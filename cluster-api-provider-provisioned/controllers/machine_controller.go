@@ -247,7 +247,8 @@ func (r *MachineReconciler) allocateHost(
 	infraCluster *infrav1.ProvisionedCluster,
 	logger *slog.Logger,
 ) (ctrl.Result, error) {
-	machines, err := r.listClusterMachines(ctx, machine.Namespace, infraCluster.Name)
+	// Machine labels name the CAPI Cluster; provider IDs name its inventory.
+	machines, err := r.listClusterMachines(ctx, machine.Namespace, ownerMachine.Spec.ClusterName)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
