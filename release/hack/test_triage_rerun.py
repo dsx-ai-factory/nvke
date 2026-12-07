@@ -31,7 +31,9 @@ REAL_OS_ID = "44854367013"
 # $STUB_OS_RUNS. gh api <the OS image run's id>: the last run of that same next
 # file. gh api <run>/jobs: over $STUB_OS_JOBS. gh api -X POST
 # <run>/rerun-failed-jobs: records the call, and fails when $STUB_POST_FAILS is
-# set. Anything else fails.
+# set. Anything else fails. $STUB_LIST_FAILS, $STUB_JOBS_FAILS, $STUB_BYID_FAILS
+# and $STUB_RUN_FAIL_FROM make the listing, the jobs, the first reads of the OS
+# image run by id and the later reads of the qualification run fail.
 STUB_GH = """#!/usr/bin/env bash
 args="$*"
 argv=("$@")
@@ -53,16 +55,26 @@ case "${args}" in
     printf '%s\\n' "${args}" >>"${STUB_CALLS}"
     ;;
   *"/workflows/"*"/runs"*)
+    if [[ -n "${STUB_LIST_FAILS:-}" ]]; then exit 1; fi
     printf '%s\\n' "${args}" >>"${STUB_LISTED:-/dev/null}"
     jq -r "${query}" "$(pick "${STUB_OS_RUNS}" "${STUB_OS_COUNTER}")"
     ;;
   *"/actions/runs/"*"/jobs"*)
+    if [[ -n "${STUB_JOBS_FAILS:-}" ]]; then exit 1; fi
     jq -r "${query}" "${STUB_OS_JOBS}"
     ;;
   *"/actions/runs/${STUB_OS_ID} "*)
+    # The first $STUB_BYID_FAILS reads of the OS image run by id fail, as a 502 would.
+    n=0; if [[ -f "${STUB_BYID_COUNTER}" ]]; then n=$(cat "${STUB_BYID_COUNTER}"); fi
+    echo $((n + 1)) >"${STUB_BYID_COUNTER}"
+    if ((n < ${STUB_BYID_FAILS:-0})); then exit 1; fi
     jq '.workflow_runs[-1]' "$(pick "${STUB_OS_RUNS}" "${STUB_OS_COUNTER}")" | jq -r "${query}"
     ;;
   *"/actions/runs/"*)
+    # The qualification run's reads from the $STUB_RUN_FAIL_FROM-th on fail.
+    r=0; if [[ -f "${STUB_RUN_READS}" ]]; then r=$(cat "${STUB_RUN_READS}"); fi
+    echo $((r + 1)) >"${STUB_RUN_READS}"
+    if [[ -n "${STUB_RUN_FAIL_FROM:-}" ]] && ((r + 1 >= STUB_RUN_FAIL_FROM)); then exit 1; fi
     if [[ -n "${STUB_RUN_DIR:-}" ]]; then
       jq -r "${query}" "$(pick "${STUB_RUN_DIR}" "${STUB_RUN_COUNTER}")"
     else
@@ -167,6 +179,8 @@ class TriageRerunTest(unittest.TestCase):
             STUB_NOTIFY_DATA=str(self.notify_data),
             STUB_OS_RUNS=str(self.os_runs),
             STUB_LISTED=str(self.root / "listed"),
+            STUB_BYID_COUNTER=str(self.root / "byid-counter"),
+            STUB_RUN_READS=str(self.root / "run-reads"),
             STUB_OS_ID=str(OS_ID),
             STUB_OS_COUNTER=str(self.root / "os-counter"),
             STUB_OS_JOBS=str(self.os_jobs),
@@ -479,6 +493,55 @@ class TriageRerunTest(unittest.TestCase):
         listed = (self.root / "listed").read_text()
         self.assertIn(f"head_sha={SHA}", listed)
         self.assertIn("event=push", listed)
+
+    def test_one_failed_read_during_the_wait_does_not_end_it(self):
+        self.set_os_runs(os_run(status="in_progress", conclusion=None), os_run(conclusion="success"))
+        r = self.run_script(self.image_row(), DRY_RUN="false", STUB_BYID_FAILS="2")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.events(), ["qualification:triage-image-wait", "qualification:triage-rerun"])
+        self.assertEqual(len(self.rerun_calls()), 1)
+
+    def test_three_failed_reads_in_a_row_during_the_wait_end_it_and_the_thread_is_told(self):
+        self.set_os_runs(os_run(status="in_progress", conclusion=None), os_run(conclusion="success"))
+        r = self.run_script(self.image_row(), DRY_RUN="false", STUB_BYID_FAILS="3")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("could not be read while waiting", r.stdout)
+        self.assertEqual(self.rerun_calls(), [])
+        self.assertEqual(self.events(), ["qualification:triage-image-wait", "qualification:triage-image-stopped"])
+
+    def test_a_failed_listing_is_not_reported_as_no_run_found(self):
+        r = self.run_script(self.image_row(), DRY_RUN="false", STUB_LIST_FAILS="1")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("could not be read from the API", r.stdout)
+        self.assertNotIn("was found", r.stdout)
+        self.assertEqual(self.rerun_calls(), [])
+        self.assertEqual(self.told(), ([], []))
+
+    def test_failed_jobs_reads_are_not_reported_as_published_nothing(self):
+        self.set_os_runs(os_run(conclusion="success"))
+        for env in ({"DRY_RUN": "false"}, {}):
+            r = self.run_script(self.image_row(), STUB_JOBS_FAILS="1", **env)
+            self.assertEqual(r.returncode, 1, (env, r.stdout))
+            self.assertIn("could not be read", r.stdout, env)
+            self.assertNotIn("published nothing", r.stdout, env)
+            self.assertEqual(self.rerun_calls(), [], env)
+
+    def test_failed_jobs_read_after_the_wait_tells_the_thread(self):
+        self.set_os_runs(os_run(status="in_progress", conclusion=None), os_run(conclusion="success"))
+        r = self.run_script(self.image_row(), DRY_RUN="false", STUB_JOBS_FAILS="1")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertNotIn("published nothing", r.stdout)
+        self.assertEqual(self.rerun_calls(), [])
+        self.assertEqual(self.events(), ["qualification:triage-image-wait", "qualification:triage-image-stopped"])
+
+    def test_a_failed_read_of_the_run_after_the_wait_tells_the_thread(self):
+        self.set_os_runs(os_run(status="in_progress", conclusion=None), os_run(conclusion="success"))
+        # The first read decides; the one just before the re-run fails.
+        r = self.run_script(self.image_row(), DRY_RUN="false", STUB_RUN_FAIL_FROM="2")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(self.rerun_calls(), [])
+        self.assertEqual(self.events(), ["qualification:triage-image-wait", "qualification:triage-image-stopped"])
+        self.assertIn("could not be read before the re-run", self.told()[1][-1]["reason"])
 
     def test_a_run_that_changed_with_no_wait_announced_is_left_alone_quietly(self):
         self.set_run_sequence(run_json(), run_json(run_attempt=2, status="in_progress", conclusion=None))

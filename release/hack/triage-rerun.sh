@@ -111,6 +111,18 @@ decline() {
 # quietly.
 announced=false
 
+# unreadable ends the script when a call to the API failed, as opposed to
+# returning what was asked for: that says nothing about the run, so it is not
+# reported as a finding about it. After an announced wait the thread is told it
+# ended; either way the step fails, so the failure is not mistaken for a decision.
+unreadable() {
+    if [[ "${announced}" == true ]]; then
+        stop "$1" 1
+    fi
+    echo "Not re-run: $1"
+    exit 1
+}
+
 cat >"${work}/rows.jsonl"
 
 if [[ ! -s "${work}/rows.jsonl" ]]; then
@@ -121,14 +133,12 @@ fi
 # The conclusion is last because a run that has not finished has none, and read
 # collapses adjacent tabs, so an empty field anywhere else would shift the rest.
 read_run() {
-    if ! info="$(gh api "repos/${repo}/actions/runs/${run}" \
-        --jq '[.status, .event, .run_attempt, .head_branch, .head_sha, .conclusion // ""] | @tsv')"; then
-        echo "Not re-run: run ${run} could not be read from the API, so nothing was decided."
-        exit 1
-    fi
+    local info
+    info="$(gh api "repos/${repo}/actions/runs/${run}" \
+        --jq '[.status, .event, .run_attempt, .head_branch, .head_sha, .conclusion // ""] | @tsv')" || return 1
     IFS=$'\t' read -r status event latest head sha conclusion <<<"${info}"
 }
-read_run
+read_run || unreadable "run ${run} could not be read from the API, so nothing was decided."
 
 if [[ "${event}" != push || ! "${head}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
     decline "the run is not a push of a version tag."
@@ -181,7 +191,7 @@ tell_thread() {
 # a wait is long enough for someone to have re-run it, and a second re-run would
 # break the one-retry limit.
 rerun_run() {
-    read_run
+    read_run || unreadable "run ${run} could not be read before the re-run, so it was not re-run."
     if [[ "${status}" != completed || "${conclusion}" != failure || "${latest}" != "${attempt}" ]]; then
         local why="the run changed meanwhile (${status}${conclusion:+, ${conclusion}}, attempt ${latest}), so it is left alone."
         if [[ "${announced}" == true ]]; then
@@ -217,7 +227,7 @@ os_run() {
 
 read_os_run() {
     local out
-    out="$(os_run)" || return 1
+    out="$(os_run)" || return 2
     [[ -n "${out}" ]] || return 1
     IFS=$'\t' read -r os_id os_status os_attempt os_conclusion <<<"${out}"
 }
@@ -233,19 +243,26 @@ read_os_run_by_id() {
 }
 
 # published says whether the OS image run published something and nothing
-# failed: a run that passed by skipping its publish jobs published nothing.
+# failed: a run that passed by skipping its publish jobs published nothing. It
+# returns 1 for that, and 2 when the jobs could not be read at all.
 published() {
-    [[ "$(gh api "repos/${repo}/actions/runs/${os_id}/jobs?per_page=100" \
+    local out
+    out="$(gh api "repos/${repo}/actions/runs/${os_id}/jobs?per_page=100" \
         --jq '[.jobs[] | select(.name | startswith("Publish to ")) | .conclusion]
               | (map(select(. == "success")) | length) > 0
-                and (map(select(. == "failure" or . == "cancelled")) | length) == 0')" == true ]]
+                and (map(select(. == "failure" or . == "cancelled")) | length) == 0')" || return 2
+    [[ "${out}" == true ]]
 }
 
 image_chain() {
     if [[ ! "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
         decline "the run's commit is not a full SHA, so its OS image run cannot be found."
     fi
-    if ! read_os_run; then
+    local rc=0
+    read_os_run || rc=$?
+    if ((rc == 2)); then
+        unreadable "the ${os_workflow} runs of ${head} could not be read from the API, so nothing was decided."
+    elif ((rc != 0)); then
         decline "no ${os_workflow} run of ${head} at this commit was found."
     fi
     local os_url="https://github.com/${repo}/actions/runs/${os_id}"
@@ -267,7 +284,11 @@ image_chain() {
         case "${what}" in
             "")
                 # A run that passed can be checked now, as the live run does.
-                if ! published; then
+                local rc=0
+                published || rc=$?
+                if ((rc == 2)); then
+                    unreadable "the jobs of the OS image run ${os_id} could not be read, so nothing was decided."
+                elif ((rc != 0)); then
                     decline "the OS image run ${os_id} passed but published nothing, so a re-run would fail the same way."
                 fi
                 echo "Would re-run the failed jobs once (attempt ${next}): ${classes}, since the OS image run ${os_id} passed. Dry run: nothing was re-run."
@@ -284,7 +305,7 @@ image_chain() {
         echo "Not re-run: $1"
         tell_thread qualification:triage-image-stopped "$(jq -nc --arg reason "$1" --arg url "${os_url}" \
             '{reason: (($reason | .[0:1] | ascii_upcase) + $reason[1:]), os_run_url: $url}')"
-        exit 0
+        exit "${2:-0}"
     }
 
     if [[ -n "${what}" ]]; then
@@ -307,9 +328,16 @@ image_chain() {
         announced=true
 
         local deadline=$((SECONDS + wait_minutes * 60))
+        # One failed read (a 502, a rate limit) is not the end of a wait that can
+        # last over an hour; three in a row is.
+        local fails=0
         while :; do
-            read_os_run_by_id || stop "the OS image run ${os_id} could not be read while waiting."
-            [[ "${os_status}" == completed && "${os_attempt}" -ge "${floor}" ]] && break
+            if read_os_run_by_id; then
+                fails=0
+                [[ "${os_status}" == completed && "${os_attempt}" -ge "${floor}" ]] && break
+            elif ((++fails >= 3)); then
+                unreadable "the OS image run ${os_id} could not be read while waiting."
+            fi
             if ((SECONDS >= deadline)); then
                 stop "the OS image run ${os_id} had not finished after ${wait_minutes} minutes."
             fi
@@ -320,7 +348,11 @@ image_chain() {
         fi
     fi
 
-    if ! published; then
+    local rc=0
+    published || rc=$?
+    if ((rc == 2)); then
+        unreadable "the jobs of the OS image run ${os_id} could not be read, so it was not re-run."
+    elif ((rc != 0)); then
         if [[ -n "${what}" ]]; then
             stop "the OS image run ${os_id} passed but published nothing."
         fi
