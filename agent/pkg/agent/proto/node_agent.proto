@@ -649,6 +649,9 @@ message InstallCNIRequest {
   string tigera_custom_resource_manifest = 9;
   // Deprecated — ignored. InstallCNI never runs apt; install debs via InstallPackages first.
   bool skip_apt = 10 [deprecated = true];
+  // OVN only: the cluster's control-plane hosts do not register as Nodes, so
+  // cluster-manager runs on workers (values-nvke-isolated.yaml in the chart).
+  bool isolated = 11;
 }
 
 message InstallCNIResponse {

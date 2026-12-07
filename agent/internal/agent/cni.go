@@ -198,6 +198,8 @@ func (s *NodeAgentServer) installCalico(version *semver.Version, operatorManifes
 const (
 	ovnValuesFilename       = "values-nvke.yaml"
 	legacyOVNValuesFilename = "values-nke.yaml"
+	// Applied only for an isolated cluster, so it stays out of helmValuesFileArgs.
+	ovnIsolatedValuesFilename = "values-nvke-isolated.yaml"
 )
 
 // helmValuesFileArgs appends -f flags for standard value files present under chartDir.
@@ -292,17 +294,24 @@ func containerOpenVSwitchDatapath(datapathType string) bool {
 
 // buildOvnKubernetesHelmInstallArgs returns argv for `helm upgrade --install` for an OVN chart
 // directory. imageRegistry is set before cniConfig so a per-request registry wins; upstreamRepo
-// is only read when one of them is set.
+// is only read when one of them is set. isolated adds the isolated-mode values file after NVKE's.
 //
 // `upgrade --install` and not `install`: this runs from a Temporal activity that retries, and
 // `install` fails once the release exists, so the second attempt could never succeed.
-func buildOvnKubernetesHelmInstallArgs(chartDir, apiServer, podNetworkCidr, serviceCidr, imageRegistry, upstreamRepo string, cniConfig map[string]string) []string {
+func buildOvnKubernetesHelmInstallArgs(
+	chartDir, apiServer, podNetworkCidr, serviceCidr, imageRegistry, upstreamRepo string,
+	cniConfig map[string]string,
+	isolated bool,
+) []string {
 	args := []string{
 		"upgrade", "--install",
 		"ovn-kubernetes",
 		chartDir,
 	}
 	args = append(args, helmValuesFileArgs(chartDir)...)
+	if isolated {
+		args = append(args, "-f", filepath.Join(chartDir, ovnIsolatedValuesFilename))
+	}
 	args = append(args,
 		"--set", "k8sAPIServer="+apiServer,
 		"--set-string", "podNetwork="+helmPodNetworkValue(podNetworkCidr),
@@ -368,7 +377,13 @@ func kubeadmPodNetworkCIDR(podNetworkCIDR string) string {
 	return strings.Join(selected, ",")
 }
 
-func (s *NodeAgentServer) runOvnKubernetesHelmInstallFromDir(chartDir, podNetworkCidr, serviceCidr string, cniConfig map[string]string) error {
+func (s *NodeAgentServer) runOvnKubernetesHelmInstallFromDir(chartDir, podNetworkCidr, serviceCidr string, cniConfig map[string]string, isolated bool) error {
+	// Without the file, cluster-manager waits for control-plane Nodes an isolated cluster never has.
+	if isolated {
+		if _, err := os.Stat(filepath.Join(chartDir, ovnIsolatedValuesFilename)); err != nil {
+			return fmt.Errorf("isolated cluster, but the OVN chart has no %s: %w", ovnIsolatedValuesFilename, err)
+		}
+	}
 	apiServer, err := getKubeAPIServer(KubeConfig)
 	if err != nil {
 		return fmt.Errorf(
@@ -384,7 +399,7 @@ func (s *NodeAgentServer) runOvnKubernetesHelmInstallFromDir(chartDir, podNetwor
 		}
 	}
 	cniConfig = ovnKubernetesCNIConfig(cniConfig, os.Getenv(openVSwitchDatapathTypeEnv))
-	args := buildOvnKubernetesHelmInstallArgs(chartDir, apiServer, podNetworkCidr, serviceCidr, s.CniImageRegistry, upstreamRepo, cniConfig)
+	args := buildOvnKubernetesHelmInstallArgs(chartDir, apiServer, podNetworkCidr, serviceCidr, s.CniImageRegistry, upstreamRepo, cniConfig, isolated)
 	stdout, err := s.Runner.Run("helm", args, &nvkeutils.CommandOptions{
 		Env: append(os.Environ(), "KUBECONFIG="+KubeConfig),
 	})
@@ -454,7 +469,7 @@ func (s *NodeAgentServer) installOvnK8sCNIPlugin(req *pb.InstallCNIPluginRequest
 		return err
 	}
 
-	if err := s.runOvnKubernetesHelmInstallFromDir(ovnKubernetesHelmChartDir, req.GetPodNetworkCidr(), req.GetServiceCidr(), req.GetCniConfig()); err != nil {
+	if err := s.runOvnKubernetesHelmInstallFromDir(ovnKubernetesHelmChartDir, req.GetPodNetworkCidr(), req.GetServiceCidr(), req.GetCniConfig(), false); err != nil {
 		bundleStatus.Status = ErrorStatus
 		bundleStatus.Error = err.Error()
 		return err
@@ -812,7 +827,7 @@ func (s *NodeAgentServer) runCniChartsDeploy(ctx context.Context, req *pb.Instal
 			bundleStatus.Error = err.Error()
 			return err
 		}
-		if err := s.runOvnKubernetesHelmInstallFromDir(chartDir, req.GetPodNetworkCidr(), req.GetServiceCidr(), req.GetCniConfig()); err != nil {
+		if err := s.runOvnKubernetesHelmInstallFromDir(chartDir, req.GetPodNetworkCidr(), req.GetServiceCidr(), req.GetCniConfig(), req.GetIsolated()); err != nil {
 			bundleStatus.Status = ErrorStatus
 			bundleStatus.Error = err.Error()
 			return err
