@@ -25,9 +25,6 @@ xchg=${NKE_XCHG:-/tmp/xchg}
   printf 'unqualified-search-registries = ["docker.io"]\n' >"$HOME/.config/containers/registries.conf"
   printf '{"default":[{"type":"insecureAcceptAnything"}]}\n' >"$HOME/.config/containers/policy.json"
   export REPO_ROOT=$work/src ARTIFACTS_DIR=$work/artifacts
-  # GNU tar keeps archive modes by default only for root, and the package VM
-  # builds as root; cni-ovn's image takes its file modes from an unpacked tree.
-  export TAR_OPTIONS=--same-permissions
   nix --extra-experimental-features 'nix-command flakes' develop "$work/src/os-image#package-build" \
     --command bash "$work/src/os-image/nix/build-guest.sh"
   tar -cf "$xchg/out-$id.tar" -C "$work/artifacts" .
