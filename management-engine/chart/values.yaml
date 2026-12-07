@@ -10,7 +10,11 @@ manager:
   args:
   - --leader-elect
   enabled: true
-  env: []
+  env:
+  - name: POD_NAMESPACE
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.namespace
   envOverrides: {}
   extraVolumeMounts: []
   extraVolumes: []
