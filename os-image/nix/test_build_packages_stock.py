@@ -118,6 +118,8 @@ set -euo pipefail
 echo "building packages"
 {
   echo "ARCH=$ARCH VERSION=$VERSION SERIES=${NKE_TARGET_UBUNTU_SERIES:-unset} NGC_API_KEY=${NGC_API_KEY:-unset}"
+  echo "IMDS=${IMDS_AGENT_FILE:-unset} ${IMDS_AGENT_SHA256:-unset} ${IMDS_AGENT_ARCH:-unset}"
+  if [[ -n "${IMDS_AGENT_FILE:-}" ]]; then echo "IMDS content: $(<"$IMDS_AGENT_FILE")"; fi
   echo "REPO_ROOT=$REPO_ROOT ARTIFACTS_DIR=$ARTIFACTS_DIR"
   echo "share: $(cd "$NKE_XCHG" && echo *)"
   cat "$HOME/.config/containers/registries.conf" "$HOME/.config/containers/policy.json"
@@ -202,7 +204,8 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
             "NKE_BUILDER_START_TIMEOUT": "3",
             "VERSION": "v1.2.3",
         }
-        for name in ("NGC_API_KEY", "K8S_VERSIONS", "NKE_TARGET_UBUNTU_SERIES", "QEMU_NET_OPTS"):
+        for name in ("NGC_API_KEY", "K8S_VERSIONS", "NKE_TARGET_UBUNTU_SERIES", "IMDS_AGENT_FILE",
+                     "IMDS_AGENT_SHA256", "IMDS_AGENT_ARCH", "QEMU_NET_OPTS"):
             self.env.pop(name, None)
 
     def write(self, path, text):
@@ -438,6 +441,23 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertFalse(any("example-secret" in line for line in self.console()))
         self.assertNotIn("example-secret", (self.state / "stock/console.log").read_text())
         self.assertNotIn("example-secret", (self.state / "stock/build.log").read_text())
+
+    def test_imds_agent_file_goes_through_the_share(self):
+        agent = self.root / "materials/imds-agent"
+        agent.parent.mkdir()
+        agent.write_text("imds binary")
+        result = self.run_driver(IMDS_AGENT_FILE=str(agent), IMDS_AGENT_SHA256="a" * 64, IMDS_AGENT_ARCH="arm64")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        seen = (self.output / "build-env.txt").read_text()
+        self.assertIn(f"IMDS={self.state}/stock/runtime/xchg/imds-agent-", seen)
+        self.assertIn(f" {'a' * 64} arm64\n", seen)
+        self.assertIn("IMDS content: imds binary", seen)
+
+    def test_missing_imds_agent_file_fails_before_boot(self):
+        result = self.run_driver(IMDS_AGENT_FILE=str(self.root / "missing"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing regular IMDS input file", result.stderr)
+        self.assertEqual(self.boots(), [])
 
     def test_source_tarball_has_tracked_and_untracked_files_only(self):
         result = self.run_driver()

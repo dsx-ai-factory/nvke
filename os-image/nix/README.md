@@ -105,12 +105,12 @@ user does not need to be trusted.
 - **How it runs.** The VM has no SSH session and no network port. Its serial
   console logs in its unprivileged `builder` user, and the build types one
   command there. Files go through the VM's shared directory: your checkout as
-  a tarball, an environment file and the guest script go in; a log, the
-  artifacts and a status come back. `build-packages-stock.sh` lists them. In
-  the guest, `builder` runs the build inside
-  `nix develop ./os-image#package-build`, with rootless podman, then powers the
-  VM off. The guest's log streams to your terminal. A build has no time limit;
-  it ends when the guest writes its status.
+  a tarball, an environment file, the guest script and, when
+  `IMDS_AGENT_FILE` is set, that file go in; a log, the artifacts and a status
+  come back. `build-packages-stock.sh` lists them. In the guest, `builder` runs
+  the build inside `nix develop ./os-image#package-build`, with rootless podman,
+  then powers the VM off. The guest's log streams to your terminal. A build has
+  no time limit; it ends when the guest writes its status.
 - **State** lives in `stock/` under the builder state directory, by default
   `~/.cache/nke/builders/<arch>/stock`: the persistent disk `root.qcow2`, which
   holds the guest's Nix store and build caches, plus `console.log`, the last

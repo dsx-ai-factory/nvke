@@ -15,6 +15,7 @@ xchg=${NKE_XCHG:-/tmp/xchg}
   # shellcheck disable=SC1090
   . "$xchg/env-$id.sh"
   rm -f -- "$xchg/env-$id.sh"  # it can hold credentials such as NGC_API_KEY
+  if [[ -e "$xchg/imds-agent-$id" ]]; then export IMDS_AGENT_FILE=$xchg/imds-agent-$id; fi
   work=$HOME/nvke-build
   rm -rf -- "$work"
   mkdir -p "$work/src" "$work/artifacts"

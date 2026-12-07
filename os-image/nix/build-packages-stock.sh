@@ -13,6 +13,7 @@
 #   src-ID.tar      this script  the checkout's tracked and untracked files
 #   env-ID.sh       this script  the build's settings, credentials included; the guest deletes it
 #   run-ID.sh       this script  stock-guest.sh
+#   imds-agent-ID   this script  IMDS_AGENT_FILE, when set
 #   started-ID      the guest    nothing; it marks the build as started
 #   log-ID          the guest    the build's output, streamed to the terminal
 #   out-ID.tar      the guest    the artifacts, on success
@@ -67,6 +68,9 @@ artifacts=$(realpath -- "$artifacts")
 case "$artifacts/" in
   "$state/"*) echo "--output must be outside the stock builder's state directory, $state" >&2; exit 2 ;;
 esac
+if [[ -n "${IMDS_AGENT_FILE:-}" && ( ! -f "$IMDS_AGENT_FILE" || -L "$IMDS_AGENT_FILE" ) ]]; then
+  die "missing regular IMDS input file: $IMDS_AGENT_FILE"
+fi
 version=${VERSION:-$(git -C "$repo" describe --tags --always --dirty --match 'v*')}
 id=$(date +%s)-$$
 disk=$state/root.qcow2
@@ -151,11 +155,12 @@ stage() {
   {
     printf 'export ARCH=%q VERSION=%q\n' "$arch" "$version"
     for name in K8S_VERSIONS CALICO_VERSIONS OVN_STREAMS NGC_API_KEY SPIRE_VERSION TPM_PLUGIN_VERSION \
-      NKE_TARGET_UBUNTU_SERIES DOCA_VERSION; do
+      NKE_TARGET_UBUNTU_SERIES DOCA_VERSION IMDS_AGENT_SHA256 IMDS_AGENT_ARCH; do
       if [[ -n "${!name+x}" ]]; then printf 'export %s=%q\n' "$name" "${!name}"; fi
     done
   } >"$xchg/env-$id.sh"
   cp "$guest_script" "$xchg/run-$id.sh"
+  if [[ -n "${IMDS_AGENT_FILE:-}" ]]; then cp -- "$IMDS_AGENT_FILE" "$xchg/imds-agent-$id"; fi
   # The guest reads them as another user, whatever this script's umask.
   chmod 0644 "$xchg"/*
 }
