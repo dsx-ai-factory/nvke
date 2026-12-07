@@ -53,3 +53,30 @@ func TestMatches(t *testing.T) {
 		}
 	}
 }
+
+func TestIsVersion(t *testing.T) {
+	for in, want := range map[string]bool{
+		"1.37.2": true, "v1.37.2": true, "24.04.5": true,
+		"": false, "1.37.2-rc.1": false, "https://example.com/a.qcow2": false, "latest": false,
+	} {
+		if got := IsVersion(in); got != want {
+			t.Errorf("IsVersion(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestMatchesIsThePartPrefixTheStrategiesUse(t *testing.T) {
+	for _, tc := range []struct {
+		version, constraint string
+		want                bool
+	}{
+		{"1.37.2", "1.37", true},
+		{"1.36.3", "1.37", false},
+		{"1.3.9", "1.3", true},
+		{"1.34.2", "1.3", false},
+	} {
+		if got := Matches(tc.version, tc.constraint); got != tc.want {
+			t.Errorf("Matches(%q, %q) = %v, want %v", tc.version, tc.constraint, got, tc.want)
+		}
+	}
+}

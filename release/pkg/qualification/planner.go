@@ -310,6 +310,10 @@ func (p *Planner) combination(s *Subject, picked []pick, streams []StreamDefinit
 		return Combination{}, err
 	}
 
+	if err := p.checkOverridesReach(s, streams); err != nil {
+		return Combination{}, err
+	}
+
 	planned := make([]Stream, 0, len(streams))
 	for _, stream := range streams {
 		perStream, err := p.resolveDependencies(s, base, &stream, true)
@@ -342,7 +346,7 @@ func (p *Planner) resolveDependencies(s *Subject, base map[string]string, stream
 		}
 		inputs := maps.Clone(base)
 		maps.Copy(inputs, declared)
-		if v, ok := p.Overrides[d.Name]; ok {
+		if v, ok := p.Overrides[d.Name]; ok && overrideApplies(d, v, declared) {
 			inputs[resolve.InputOverrideKey] = v
 		}
 
@@ -353,6 +357,51 @@ func (p *Planner) resolveDependencies(s *Subject, base map[string]string, stream
 		out = append(out, p.componentVersion(d.Name, got))
 	}
 	return out, nil
+}
+
+// overrideApplies reports whether an override is given to one resolution of a
+// dependency. A dependency that is not per stream, and an override that is not a
+// version, always take it. A version for a dependency whose constraint is the
+// stream's goes only to the streams whose constraint it matches, because a
+// patch version names exactly one minor and the others resolve as usual.
+func overrideApplies(d SubjectDependency, override string, declared map[string]string) bool {
+	if !d.perStream() || !resolve.IsVersion(override) {
+		return true
+	}
+	return resolve.Matches(override, declared[resolve.InputConstraintKey])
+}
+
+// checkOverridesReach fails when a version override for a per-stream dependency
+// matches none of the streams, so a typo such as kube=1.38.0 is an error and not
+// an override that silently changes nothing.
+func (p *Planner) checkOverridesReach(s *Subject, streams []StreamDefinition) error {
+	for _, d := range s.Spec.Dependencies {
+		v, ok := p.Overrides[d.Name]
+		if !ok || !d.perStream() || !resolve.IsVersion(v) || len(streams) == 0 {
+			continue
+		}
+		var constraints []string
+		reached := false
+		for _, stream := range streams {
+			declared, err := d.inputs(&stream)
+			if err != nil {
+				return fmt.Errorf("%s: %w", d.Name, err)
+			}
+			c := declared[resolve.InputConstraintKey]
+			if resolve.Matches(v, c) {
+				reached = true
+				break
+			}
+			if !slices.Contains(constraints, c) {
+				constraints = append(constraints, c)
+			}
+		}
+		if !reached {
+			return fmt.Errorf("override %s=%s matches no stream in the plan, whose constraints are %s",
+				d.Name, v, strings.Join(constraints, ", "))
+		}
+	}
+	return nil
 }
 
 // componentVersion records what one name resolved to, and how each half
