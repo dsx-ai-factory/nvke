@@ -100,10 +100,12 @@ func expectCISBenchmarkPasses(ctx context.Context, scanner kubebench.Scanner, cl
 }
 
 // reportCISBenchmark scans the tenant cluster with kube-bench and reports what
-// it finds without judging the spec by it. It is for the tenant after AICR
-// installs the GPU runtime, whose findings can belong to NVKE's components or
-// to AICR's. NVIDIA, not a customer, chose all of them, so it judges section
-// 5's audited checks without the register (kubebench.CheckWorkloads). The
+// it finds without judging the spec by it. It is for the tenant before and
+// after AICR installs the GPU runtime. The scan before sees only NVKE's
+// components and Kubernetes' own, so it is the baseline for the scan after,
+// whose findings can also belong to AICR's. NVIDIA, not a customer, chose all
+// of them, so both judge section 5's audited checks without the register
+// (kubebench.CheckWorkloads). The
 // summary goes in the spec's report entry and its log, and the
 // results under -e2e.artifacts-dir. A scan whose results cannot be written still
 // reports its summary, and a scan that cannot run is reported the same way, so
