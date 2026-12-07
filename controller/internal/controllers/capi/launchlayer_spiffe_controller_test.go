@@ -201,7 +201,7 @@ func TestUnit_LaunchLayerSpiffeControllerMachineGetsClusterStaticEntry(t *testin
 			cfg := config.Config{SpireClassName: "spire", NodeAgent: config.NodeAgentConfig{
 				TLSJWT: config.TLSJWTConfig{SubjectTenant: "nke", SubjectService: "node-agent"},
 			}}
-			entries := NewMachineSpireEntryController(cfg, controller.k8sClient, controller.logger, "example.org")
+			entries := NewMachineSpireEntryController(cfg, controller.k8sClient, controller.logger, "example.org", fakeNodeLister{})
 
 			_, err := controller.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(infra)})
 			require.NoError(t, err)
