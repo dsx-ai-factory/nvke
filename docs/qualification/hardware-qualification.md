@@ -803,10 +803,10 @@ job; `qualify local` runs the one stream you name.
 
 A `kube` override, such as `--overrides kube=1.36.3`, goes only to the streams on
 that version's minor, and the streams of another minor resolve as usual. An
-override that no stream in the scope is on fails the plan. An older release is
-qualified by dispatching from its release branch: the 1.37.2 lock exists only
-from v0.24.1-beta.1, so planning an older tag from `main` on a Forge scope
-fails.
+override that no stream in the scope is on fails the plan. A tag cut before the
+1.37.2 lock landed, which includes every release-0.21 to release-0.23 tag, is
+qualified by dispatching from its release branch, because planning it from
+`main` on a Forge scope fails.
 
 The perf stream holds the NVKE Scale site for hours, so only a beta tag pushed
 on a perf day (through `Qualify perf`), a dispatch that names `perf`, or a run
