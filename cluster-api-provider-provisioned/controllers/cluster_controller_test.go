@@ -8,9 +8,12 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -68,6 +71,63 @@ func TestClusterReconcilerReportsAllocations(t *testing.T) {
 	require.Equal(t, []infrav1.HostAllocation{
 		{HostName: "host-02", MachineName: testMachineName},
 	}, infraCluster.Status.AllocatedHosts)
+}
+
+func TestHostAccountingUsesReferencedInventory(t *testing.T) {
+	for _, clusterName := range []string{testClusterName, "capi-cluster"} {
+		t.Run(clusterName, func(t *testing.T) {
+			ctx := t.Context()
+			host := hostWithAddress("host-01", "10.0.0.11")
+			infra := newInfraCluster(host)
+			cluster := newCAPICluster()
+			cluster.Name = clusterName
+
+			objects := []client.Object{infra, cluster}
+			for _, name := range []string{"first", "second"} {
+				owner := newOwnerMachineNamed(name)
+				owner.Spec.ClusterName = cluster.Name
+				owner.Labels[clusterv1.ClusterNameLabel] = cluster.Name
+				machine := newInfraMachine(name, "")
+				machine.Labels[clusterv1.ClusterNameLabel] = cluster.Name
+				objects = append(objects, owner, machine)
+			}
+
+			machines, k8sClient := newMachineReconcilerForTest(t, objects...)
+			clusters := NewClusterReconciler(k8sClient, machines.logger)
+			_, err := clusters.Reconcile(ctx, clusterRequest())
+			require.NoError(t, err)
+			require.Equal(t, int32(1), getInfraCluster(t, k8sClient).Status.AvailableHosts)
+
+			for _, name := range []string{"first", "second"} {
+				_, err := machines.Reconcile(ctx, machineRequest(name))
+				require.NoError(t, err)
+			}
+
+			first := getInfraMachine(t, k8sClient, "first")
+			require.Equal(t, infrav1.FormatProviderID(infra.Name, host.IPAddress), first.Spec.ProviderID)
+			claim := &infrav1.ProvisionedHostClaim{}
+			require.NoError(t, k8sClient.Get(ctx, client.ObjectKey{Name: infrav1.HostClaimName(host.IPAddress)}, claim))
+			require.Equal(t, infra.Name, claim.Spec.ClusterName)
+			second := getInfraMachine(t, k8sClient, "second")
+			require.Empty(t, second.Spec.ProviderID)
+			ready := meta.FindStatusCondition(second.Status.Conditions, infrav1.ReadyCondition)
+			require.NotNil(t, ready)
+			assert.Equal(t, infrav1.NoHostAvailableReason, ready.Reason)
+
+			// Use the request the watch would enqueue, not an explicit reconcile
+			// of the inventory: the cluster and its inventory can have different names.
+			requests := machineToCluster(ctx, first)
+			require.Len(t, requests, 1)
+			assert.Equal(t, client.ObjectKeyFromObject(infra), requests[0].NamespacedName)
+			_, err = clusters.Reconcile(ctx, requests[0])
+			require.NoError(t, err)
+			updated := getInfraCluster(t, k8sClient)
+			assert.Equal(t, int32(0), updated.Status.AvailableHosts)
+			assert.Equal(t, []infrav1.HostAllocation{
+				{HostName: host.Hostname, MachineName: first.Name},
+			}, updated.Status.AllocatedHosts)
+		})
+	}
 }
 
 func TestClusterReconcilerRejectsARepeatedHostName(t *testing.T) {
@@ -128,15 +188,27 @@ func TestClusterReconcilerSkipsAMissingCluster(t *testing.T) {
 }
 
 func TestMachineToCluster(t *testing.T) {
-	machine := newInfraMachine(testMachineName, "")
+	for _, providerID := range []string{"", "other://test/10.0.0.11", "provisioned://test/bad-address"} {
+		require.Empty(t, machineToCluster(t.Context(), newInfraMachine(testMachineName, providerID)))
+	}
 
-	require.Equal(t, []ctrl.Request{{
-		NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: testClusterName},
-	}}, machineToCluster(context.Background(), machine))
+	// A delete event carries the last known binding. Only machines still in
+	// this inventory and namespace should count when its status is refreshed.
+	host := hostWithAddress("host-01", "10.0.0.11")
+	removed := newInfraMachine(testMachineName, infrav1.FormatProviderID(testClusterName, host.IPAddress))
+	removed.Labels[clusterv1.ClusterNameLabel] = "capi-cluster"
 
-	unlabelled := newInfraMachine("other", "")
-	unlabelled.Labels = nil
-	require.Nil(t, machineToCluster(context.Background(), unlabelled))
+	otherInventory := newInfraMachine("other-inventory", infrav1.FormatProviderID("other", host.IPAddress))
+	otherNamespace := removed.DeepCopy()
+	otherNamespace.Namespace = "other"
+	clusters, k8sClient := newClusterReconcilerForTest(t, newInfraCluster(host), otherInventory, otherNamespace)
+	requests := machineToCluster(t.Context(), removed)
+	require.Equal(t, []ctrl.Request{clusterRequest()}, requests)
+	_, err := clusters.Reconcile(t.Context(), requests[0])
+	require.NoError(t, err)
+	updated := getInfraCluster(t, k8sClient)
+	require.Equal(t, int32(1), updated.Status.AvailableHosts)
+	require.Empty(t, updated.Status.AllocatedHosts)
 }
 
 func newClusterReconcilerForTest(t *testing.T, objects ...client.Object) (*ClusterReconciler, client.Client) {
@@ -144,6 +216,7 @@ func newClusterReconcilerForTest(t *testing.T, objects ...client.Object) (*Clust
 
 	k8sClient := fake.NewClientBuilder().
 		WithScheme(newTestScheme(t)).
+		WithIndex(&infrav1.ProvisionedMachine{}, machineInventoryIndex, machineInventory).
 		WithObjects(objects...).
 		WithStatusSubresource(&infrav1.ProvisionedMachine{}, &infrav1.ProvisionedCluster{}).
 		Build()
