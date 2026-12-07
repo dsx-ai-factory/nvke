@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,7 +16,7 @@ import (
 
 // configureConsole is the script the package installs, run here against a
 // temporary drop-in directory and a stand-in for update-grub.
-var configureConsole = filepath.Join(filesDir, "configure-console.sh")
+var configureConsole = filepath.Join("..", "packaging", "configure-console.sh")
 
 // run invokes the script and returns its combined output and exit code. The
 // stand-in update-grub appends a line to grubLog, so a test can see it ran.
@@ -106,74 +107,31 @@ func TestConfigureConsoleIsIdempotentAndChangesDevice(t *testing.T) {
 	assert.NotContains(t, string(got), "ttyS0")
 }
 
-// TestConfigureConsoleRetiresTheLateCommandFile covers an image built before the
-// package: the late-command's 99-console.cfg sets the same variable and sorts
-// after 50, so it would keep the old device if left.
-func TestConfigureConsoleRetiresTheLateCommandFile(t *testing.T) {
-	t.Run("the exact line the late-command wrote is removed", func(t *testing.T) {
-		dir := t.TempDir()
-		old := filepath.Join(dir, "99-console.cfg")
-		require.NoError(t, os.WriteFile(old, []byte("GRUB_CMDLINE_LINUX=\"console=tty0 console=ttyS0,115200\"\n"), 0o644))
+// TestDropInLeavesTheSerialConsoleLast sources the drop-in the way grub does,
+// after the installer's settings, and checks the command line grub builds from
+// GRUB_CMDLINE_LINUX then GRUB_CMDLINE_LINUX_DEFAULT.
+func TestDropInLeavesTheSerialConsoleLast(t *testing.T) {
+	for name, tc := range map[string]struct {
+		def  string
+		want string
+	}{
+		"installer console on the first UART": {"quiet console=ttyS0,115200", "console=tty0 console=ttyS1,115200 quiet"},
+		"installer console alone":             {"console=ttyS0,115200", "console=tty0 console=ttyS1,115200"},
+		"bare installer console":              {"console=ttyAMA0 splash", "console=tty0 console=ttyS1,115200 splash"},
+		"no installer console":                {"quiet splash", "console=tty0 console=ttyS1,115200 quiet splash"},
+		"unset":                               {"", "console=tty0 console=ttyS1,115200"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			out, code := run(t, dir, filepath.Join(t.TempDir(), "grub.log"), "ttyS1")
+			require.Equal(t, 0, code, out)
 
-		out, code := run(t, dir, filepath.Join(t.TempDir(), "grub.log"), "ttyS1")
-		require.Equal(t, 0, code, out)
-		assert.NoFileExists(t, old)
-		assert.FileExists(t, filepath.Join(dir, "50-nvke-console.cfg"))
-	})
-
-	t.Run("an edited file stays and is reported", func(t *testing.T) {
-		dir := t.TempDir()
-		old := filepath.Join(dir, "99-console.cfg")
-		edited := "GRUB_CMDLINE_LINUX=\"console=tty0 console=ttyS0,115200 quiet\"\n"
-		require.NoError(t, os.WriteFile(old, []byte(edited), 0o644))
-
-		out, code := run(t, dir, filepath.Join(t.TempDir(), "grub.log"), "ttyS1")
-		require.Equal(t, 0, code, out)
-		assert.Contains(t, out, "was edited, so it is left in place")
-		got, err := os.ReadFile(old)
-		require.NoError(t, err)
-		assert.Equal(t, edited, string(got))
-	})
-
-	t.Run("a file with more than the one line stays", func(t *testing.T) {
-		dir := t.TempDir()
-		old := filepath.Join(dir, "99-console.cfg")
-		content := "GRUB_CMDLINE_LINUX=\"console=tty0 console=ttyS0,115200\"\nGRUB_TIMEOUT=0\n"
-		require.NoError(t, os.WriteFile(old, []byte(content), 0o644))
-
-		out, code := run(t, dir, filepath.Join(t.TempDir(), "grub.log"), "ttyS1")
-		require.Equal(t, 0, code, out)
-		assert.Contains(t, out, "was edited")
-		assert.FileExists(t, old)
-	})
-
-	// The generated line followed by another setting with no final newline:
-	// counting lines would see one, so the whole file has to be compared.
-	t.Run("a setting after the line with no final newline stays", func(t *testing.T) {
-		dir := t.TempDir()
-		old := filepath.Join(dir, "99-console.cfg")
-		content := "GRUB_CMDLINE_LINUX=\"console=tty0 console=ttyS0,115200\"\nGRUB_TIMEOUT=30"
-		require.NoError(t, os.WriteFile(old, []byte(content), 0o644))
-
-		out, code := run(t, dir, filepath.Join(t.TempDir(), "grub.log"), "ttyS1")
-		require.Equal(t, 0, code, out)
-		assert.Contains(t, out, "was edited")
-		got, err := os.ReadFile(old)
-		require.NoError(t, err)
-		assert.Equal(t, content, string(got))
-	})
-
-	t.Run("a setting before the line stays", func(t *testing.T) {
-		dir := t.TempDir()
-		old := filepath.Join(dir, "99-console.cfg")
-		content := "GRUB_TIMEOUT=30\nGRUB_CMDLINE_LINUX=\"console=tty0 console=ttyS0,115200\"\n"
-		require.NoError(t, os.WriteFile(old, []byte(content), 0o644))
-
-		out, code := run(t, dir, filepath.Join(t.TempDir(), "grub.log"), "ttyS1")
-		require.Equal(t, 0, code, out)
-		assert.Contains(t, out, "was edited")
-		assert.FileExists(t, old)
-	})
+			script := `GRUB_CMDLINE_LINUX_DEFAULT="$1"; . "$2"; echo "${GRUB_CMDLINE_LINUX} ${GRUB_CMDLINE_LINUX_DEFAULT}"`
+			got, err := exec.CommandContext(t.Context(), "bash", "-c", script, "bash", tc.def, filepath.Join(dir, "50-nvke-console.cfg")).Output()
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, strings.Join(strings.Fields(string(got)), " "))
+		})
+	}
 }
 
 func TestConfigureConsoleFailsWhenUpdateGrubFails(t *testing.T) {

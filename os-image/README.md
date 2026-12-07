@@ -122,7 +122,9 @@ make -C os-image/packer os-image-non-fde SERIAL_CONSOLE=ttyS1
 `configure-console.sh` with that device. The script writes
 `console=tty0 console=<value>,115200` to
 `/etc/default/grub.d/50-nvke-console.cfg` and runs `update-grub`. The **last** `console=` owns
-`/dev/console`, so the serial one is the owner and the getty follows it.
+`/dev/console`, so the serial one is the owner and the getty follows it. The
+installer's own `console=` (on the first UART) is removed from the command
+line, so a `ttyS1` build leaves `/dev/console` on ttyS1.
 
 Only the installed system moves; the installer keeps the first UART, where the
 build VM captures its log. A locally built `ttyS1` image therefore shows nothing
@@ -407,12 +409,12 @@ directory entry is accepted; omit `Packages`, subdirectories, links, and PAX/GNU
 extended metadata headers. The package builders are `packages/cni-calico`,
 `packages/kubeadm-distro`, `packages/cni-ovn`, `packages/spire-agent`, `packages/doca-ovs`,
 `packages/nvke-node-sysconfig`, and `packages/nvke-node-boot`.
-Run their `debs` targets and archive only the resulting `.deb` files with
+Run their `debs` targets, each of which needs an absolute `OUT_DIR`, and archive
+only the resulting `.deb` files with
 `tar --format=ustar -cf component.tar -C "$OUT_DIR" <package filenames>`.
 `packages/doca-ovs` also needs `UBUNTU_SERIES`: DOCA builds each Ubuntu release
 separately and its filenames do not say which, so the composer cannot catch a
 `doca-ovs` binding fetched for the wrong release.
-`packages/nvke-node-boot`'s `debs` target needs an absolute `OUT_DIR`.
 The composer regenerates `Packages` itself. The SPIRE binding must contain
 exactly one `spire-agent_*.deb`, the inputs exactly one
 `doca-openvswitch-switch_*.deb`, exactly one `nvke-node-sysconfig_*.deb` and exactly one `nvke-node-boot_*.deb`; Calico inputs may contain at most one

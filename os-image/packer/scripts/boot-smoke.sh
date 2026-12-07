@@ -252,18 +252,15 @@ test ! -e /etc/modules-load.d/nf_conntrack.conf
 # the script; the drop-in it generated names the device this image's
 # architecture (or SERIAL_CONSOLE) calls for, and the kernel is running with it
 # after console=tty0. A wrong default would pass a check that only looked for
-# some tty. The late-command's old file must be gone, because it sorts after the
-# new one and would win.
+# some tty.
 dpkg-query -W -f='${Status}\n' nvke-node-boot | grep -Fxq 'install ok installed'
 test "$(dpkg-query -S /usr/lib/nvke/configure-console.sh | cut -d: -f1)" = nvke-node-boot
 grep -Fxq "GRUB_CMDLINE_LINUX=\"console=tty0 console=${expected_console},115200\"" /etc/default/grub.d/50-nvke-console.cfg
-test ! -e /etc/default/grub.d/99-console.cfg
 # Order matters: the last console= owns /dev/console. Require tty0, then the
 # serial device, and no other device after it (grub appends
 # GRUB_CMDLINE_LINUX_DEFAULT after ours, so a console there would take the
-# console over). The kernel line also ends with a repeat of the same device,
-# bare on arm64 and with the baud rate on amd64, which changes nothing, so a
-# repeat of the same device is allowed.
+# console over; the drop-in removes the installer's). A repeat of the same
+# device, bare or with the baud rate, changes nothing, so it is allowed.
 consoles="$(grep -Eo '(^| )console=[^ ]*' /proc/cmdline | tr -d ' ' | tr '\n' ' ')"
 ours="console=tty0 console=${expected_console},115200 "
 case " ${consoles}" in

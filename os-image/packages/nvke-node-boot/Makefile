@@ -47,8 +47,12 @@ $(NFPM_BIN):
 ##@ Checks
 
 .PHONY: test
-test: nfpm ## Build the package and inspect it. test/install.sh covers install, upgrade and remove on a systemd host.
+test: nfpm ## Build the package and inspect it, and run configure-console.sh against a stand-in for update-grub.
 	NFPM_BIN="$(NFPM_BIN)" $(GO) test ./test/...
+
+.PHONY: clean
+clean: ## Remove the built tools.
+	$(RM) -r "$(BIN_DIR)"
 
 .PHONY: check-deb-tools
 check-deb-tools: $(NFPM_BIN) ## Fail early when the Debian packaging tools are missing.

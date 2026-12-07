@@ -305,7 +305,7 @@ class GuestUpdaterTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 calls = log.read_text().splitlines()
-                self.assertEqual(len(calls), 7, calls)
+                self.assertEqual(len(calls), 8, calls)
                 self.assertIn(f"-C {repo}/agent deb-arm64", calls[0])
                 self.assertIn(f"-C {repo}/os-image/packages/doca-ovs debs", calls[5])
                 self.assertIn("UBUNTU_SERIES=26.04", calls[5])

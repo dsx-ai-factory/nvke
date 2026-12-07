@@ -276,7 +276,8 @@ def main() -> None:
         # so a second version would be picked arbitrarily.
         if len(list(debs.glob("nvke-node-sysconfig_*.deb"))) != 1:
             raise SystemExit("image inputs must contain exactly one nvke-node-sysconfig_*.deb across all bindings")
-        # provision.sh installs it by name, like the other node packages.
+        # provision.sh installs the first nvke-node-boot_*.deb that find returns,
+        # so a second version would be picked arbitrarily.
         if len(list(debs.glob("nvke-node-boot_*.deb"))) != 1:
             raise SystemExit("image inputs must contain exactly one nvke-node-boot_*.deb across all bindings")
         if len(list(debs.glob("nvke-cni-calico-manifests-*.deb"))) > 1:

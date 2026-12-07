@@ -21,9 +21,6 @@ const debVersion = "0.1.0"
 // buildDebScript is the packaging script under test, relative to this package.
 var buildDebScript = filepath.Join("..", "packaging", "build-deb.sh")
 
-// filesDir holds the sources the package takes ownership of.
-var filesDir = filepath.Join("..", "..", "..", "files")
-
 // nfpmBin resolves the nfpm binary build-deb.sh must run against: NFPM_BIN
 // (set by `make test`, which downloads the pinned version), or nfpm on PATH.
 // It skips rather than fails when neither exists, because the merge gate runs
@@ -104,7 +101,7 @@ func TestBuildDebContents(t *testing.T) {
 
 	got, err := os.ReadFile(installed)
 	require.NoError(t, err)
-	want, err := os.ReadFile(filepath.Join(filesDir, "configure-console.sh"))
+	want, err := os.ReadFile(filepath.Join("..", "packaging", "configure-console.sh"))
 	require.NoError(t, err)
 	assert.Equal(t, string(want), string(got))
 
