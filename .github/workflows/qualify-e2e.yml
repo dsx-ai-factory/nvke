@@ -134,7 +134,7 @@ on:
         type: string
         required: false
       kubernetes-version:
-        description: "Overrides the Kubernetes version the plan resolves for every stream, e.g. 1.36.3. It selects the nvke-kubeadm-distro package on every node and the version the controller builds the cluster with, so one value decides both."
+        description: "Overrides the Kubernetes version the plan resolves for the streams on that version's minor, e.g. 1.36.3 for the 1.36 streams. The streams of another minor resolve as usual, and a version that no stream in the scope is on fails the plan. It selects the nvke-kubeadm-distro package on every node and the version the controller builds the cluster with, so one value decides both."
         type: string
         required: false
       cni-ovn-version:
@@ -238,6 +238,12 @@ concurrency:
   # mutex rather than a semaphore and cannot express that, so watch the CPU
   # count: a fourth run exhausts the site and every run in flight fails at
   # provisioning.
+  #
+  # One plan can be that many by itself. A beta tag runs golden-path, which is
+  # four GB200 streams, two arches on each of Kubernetes 1.36 and 1.37, and
+  # max-parallel below holds a plan to three at once, so the fourth waits for one
+  # of them. A qualify-e2e label run or a dispatch that overlaps the nightly is
+  # then a fourth run on site-2, so avoid starting one while the nightly runs.
   #
   # Never cancelled. Cancelling mid-flight leaks the instance, because
   # teardown is the suite's and the runner dies with the job.

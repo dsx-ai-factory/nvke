@@ -270,9 +270,9 @@ go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1
 
 Unless you pass `--plan`, the stream is looked up in the plan of `--scope`,
 which is `full` unless you name another. With `--plan`, it is looked up in that
-file and `--scope` is ignored. The `full` scope includes the Kubernetes 1.37 streams, so
-`--scope` is optional for them. To plan only that minor, name the `kube-1.37`
-scope. A stream outside the scope you name stops the run with
+file and `--scope` is ignored. The `full` scope includes the Kubernetes 1.37
+streams, so `--scope` is optional for them. To plan only that minor, name the
+`kube-1.37` scope. A stream outside the scope you name stops the run with
 `stream ... not found`:
 
 ```bash
@@ -800,6 +800,13 @@ job; `qualify local` runs the one stream you name.
 | `perf` | the performance stream on the NVKE Scale Forge site: a tenant with three control-plane nodes, 20 workers and two monitoring nodes |
 | `full` | every Forge stream except the perf one: GB200 and L40S on Ubuntu 24.04 and 26.04, on Kubernetes 1.36 and 1.37 |
 | `kube-1.37` | every Forge stream on Kubernetes 1.37, without the 1.36 ones |
+
+A `kube` override, such as `--overrides kube=1.36.3`, goes only to the streams on
+that version's minor, and the streams of another minor resolve as usual. An
+override that no stream in the scope is on fails the plan. An older release is
+qualified by dispatching from its release branch: the 1.37.2 lock exists only
+from v0.24.1-beta.1, so planning an older tag from `main` on a Forge scope
+fails.
 
 The perf stream holds the NVKE Scale site for hours, so only a beta tag pushed
 on a perf day (through `Qualify perf`), a dispatch that names `perf`, or a run
