@@ -4,15 +4,14 @@
 # nfpm package spec for nvke-node-boot. build-deb.sh exports the environment
 # this file expands: DEB_VERSION.
 #
-# The script is read straight out of ../../../files/, where the image's own
-# copy has always lived -- the .deb takes ownership of it rather than forking a
-# second copy.
+# The script is written for this package, so it lives next to this file.
 #
 # The package carries the mechanism, not the setting. The console device
 # differs by architecture and by hardware, so the image build passes it to
 # configure-console.sh, which writes /etc/default/grub.d/50-nvke-console.cfg.
-# That file is generated, not packaged: update-grub reads only /etc/default/grub.d,
-# and a packaged file there would be a conffile with a dpkg prompt on upgrade.
+# That file is generated, not packaged: its value differs by build, and
+# update-grub reads only /etc/default/grub.d, where a packaged file would be a
+# conffile.
 
 name: "nvke-node-boot"
 arch: "all"
@@ -35,6 +34,6 @@ scripts:
   postremove: "postrm"
 
 contents:
-  - src: "../../../files/configure-console.sh"
+  - src: "configure-console.sh"
     dst: "/usr/lib/nvke/configure-console.sh"
     file_info: { mode: 0755 }

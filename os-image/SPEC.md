@@ -162,7 +162,7 @@ parity is intentional.
 |---|---|
 | Root volume | Plain LVM (`ubuntu-vg`/`ubuntu-lv`), no LUKS container. The root filesystem has a configurable cloud-image label. Its default is `cloudimg-rootfs`. |
 | Storage growth | `lvm-growth-firstboot.service` grows the partition, PV, LV, and filesystem to the target disk's full size on first boot. |
-| Serial console | Same `console=tty0 console=ttyS0,115200` GRUB parameter as the FDE variant, written by `nvke-node-boot`'s `configure-console.sh` (installer-based images otherwise carry no `console=` at all). |
+| Serial console | Same `console=tty0 console=ttyS0,115200` GRUB parameter as the FDE variant, written by `nvke-node-boot`'s `configure-console.sh` (the installer's own `console=`, on the first UART, is removed from the command line, so the build's device is the last one). |
 
 ## Identity rules (runtime)
 

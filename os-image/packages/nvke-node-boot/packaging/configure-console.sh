@@ -8,11 +8,14 @@
 #   configure-console.sh <tty>      for example ttyS0, ttyS1 or ttyAMA0
 #
 # It writes /etc/default/grub.d/50-nvke-console.cfg and runs update-grub. Without
-# a console= parameter an installer-based image sends boot and kernel messages,
-# including any LUKS prompt, only to the VGA framebuffer, so -nographic tooling,
-# `virsh console` and a BMC's serial-over-LAN never see them. The last console=
+# a console= for the node's own serial device, an installer-based image sends
+# boot and kernel messages, including any LUKS prompt, to the VGA framebuffer or
+# the installer's first UART, so -nographic tooling, `virsh console` and a BMC's
+# serial-over-LAN on another device never see them. The last console=
 # on the command line owns /dev/console, so the serial one is listed last and
-# the getty follows it.
+# the getty follows it. The installer's own console= is removed from
+# GRUB_CMDLINE_LINUX_DEFAULT, which grub appends after GRUB_CMDLINE_LINUX, so
+# the serial device is last on the command line.
 #
 # The device is a parameter, not part of the package, because it differs by
 # architecture (ttyS0 on amd64, ttyAMA0 on arm64) and by hardware (CSC
@@ -26,8 +29,6 @@ set -euo pipefail
 dropin_dir="${NVKE_GRUB_DROPIN_DIR:-/etc/default/grub.d}"
 update_grub="${NVKE_UPDATE_GRUB:-update-grub}"
 dropin="${dropin_dir}/50-nvke-console.cfg"
-# What the autoinstall late-command wrote before this package existed.
-old_dropin="${dropin_dir}/99-console.cfg"
 
 if [[ $# -ne 1 ]]; then
   echo "usage: $(basename "$0") <tty>   for example ttyS0" >&2
@@ -45,38 +46,24 @@ fi
 
 install -d -m 0755 "${dropin_dir}"
 
-# Retire the file the late-command wrote, but only if it is that file: exactly
-# the one generated line and its newline, nothing before or after. It sets the
-# same variable, and 99 sorts after 50, so leaving it would override this one
-# with the old device. An edited copy is the operator's, so it stays. The whole
-# file is compared, so a setting appended after the generated line, with or
-# without a final newline, keeps the file.
-if [[ -e "${old_dropin}" ]]; then
-  # The trailing x keeps $(...) from stripping the final newline.
-  old_content="$(
-    cat "${old_dropin}"
-    printf x
-  )"
-  old_content="${old_content%x}"
-  old_pattern='^GRUB_CMDLINE_LINUX="console=tty0 console=tty[A-Za-z0-9]+,115200"'$'\n''$'
-  if [[ "${old_content}" =~ ${old_pattern} ]]; then
-    rm -f "${old_dropin}"
-  else
-    echo "configure-console: ${old_dropin} was edited, so it is left in place." >&2
-    echo "  It sorts after 50-nvke-console.cfg and its GRUB_CMDLINE_LINUX wins; move your changes to a file numbered below 50 or remove it." >&2
-  fi
-fi
-
 # Write to a temporary name and rename, so an interrupted run never leaves a
 # half-written file for update-grub to source.
 tmp="$(mktemp "${dropin_dir}/.50-nvke-console.XXXXXX")"
 trap 'rm -f "${tmp}"' EXIT
-cat >"${tmp}" <<CFG
+{
+  cat <<CFG
 # Installed by the nvke-node-boot package's configure-console.sh. See os-image/SPEC.md.
 # Send kernel and boot output to the serial console as well as the VGA console.
 # The last console= owns /dev/console, so the serial device is listed last.
 GRUB_CMDLINE_LINUX="console=tty0 console=${tty},115200"
 CFG
+  # Quoted, so the shell that sources this file expands it, not this script.
+  cat <<'CFG'
+# The installer puts its own console= in GRUB_CMDLINE_LINUX_DEFAULT, which grub
+# appends after the line above. Drop it, or it would own /dev/console instead.
+GRUB_CMDLINE_LINUX_DEFAULT="$(printf '%s\n' "${GRUB_CMDLINE_LINUX_DEFAULT-}" | sed 's/ *console=[^ ]*//g')"
+CFG
+} >"${tmp}"
 chmod 0644 "${tmp}"
 mv -f "${tmp}" "${dropin}"
 trap - EXIT

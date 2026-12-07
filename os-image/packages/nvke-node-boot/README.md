@@ -7,12 +7,11 @@ SPDX-License-Identifier: Apache-2.0
 
 Boot configuration for an NVKE node, as a Debian package. Today that is one
 tool: `configure-console.sh`, which points the kernel console at a serial
-device. Before this package the autoinstall late-command wrote the same grub
-drop-in inline, so nothing owned it and an in-place update could not change it.
+device.
 
 The package is architecture-independent (`Architecture: all`). It downloads
-nothing: the script comes from [`os-image/files/`](../../files/) and the layout
-is in [`packaging/nfpm.yaml`](packaging/nfpm.yaml).
+nothing: the script is [`packaging/configure-console.sh`](packaging/configure-console.sh)
+and the layout is in [`packaging/nfpm.yaml`](packaging/nfpm.yaml).
 
 ## What it holds
 
@@ -22,18 +21,24 @@ is in [`packaging/nfpm.yaml`](packaging/nfpm.yaml).
 
 ## Why the package carries the tool and not the setting
 
-Without a `console=` parameter an installer-based image sends boot and kernel
-messages, including any LUKS unlock prompt, only to the VGA framebuffer.
-`-nographic` tooling, `virsh console` and a BMC's serial-over-LAN never see
-them. The setting is `console=tty0 console=<tty>,115200`: the last `console=`
+Without a `console=` for the node's own serial device, an installer-based image
+sends boot and kernel messages, including any LUKS unlock prompt, to the VGA
+framebuffer or the installer's first UART. `-nographic` tooling, `virsh console`
+and a BMC's serial-over-LAN on another device never see them. The setting is `console=tty0 console=<tty>,115200`: the last `console=`
 owns `/dev/console`, so the serial device goes last and the getty follows it.
 
 The device is not the same everywhere: `ttyS0` on amd64, `ttyAMA0` on arm64, and
 `ttyS1` on CSC control-plane hardware (`SERIAL_CONSOLE`). A packaged file could
 hold only one value, and `update-grub` reads only `/etc/default/grub.d`, where a
-packaged file would be a conffile with a dpkg prompt on upgrade. So the image
-build chooses the device (`locals.pkr.hcl`) and passes it to the script from
-`provision.sh`.
+packaged file would be a conffile. So the image build chooses the device
+(`locals.pkr.hcl`) and passes it to the script from `provision.sh`. The script
+is the package's contract, which is why dpkg owns it and the drop-in it writes
+is generated.
+
+The installer also puts its own `console=` on the first UART in
+`GRUB_CMDLINE_LINUX_DEFAULT`, which grub appends after `GRUB_CMDLINE_LINUX`. The
+drop-in removes it, so on a `SERIAL_CONSOLE=ttyS1` build the serial device is
+still the last `console=` and owns `/dev/console`.
 
 `configure-console.sh`:
 
@@ -42,9 +47,6 @@ build chooses the device (`locals.pkr.hcl`) and passes it to the script from
 - writes the drop-in under a temporary name and renames it, so an interrupted
   run leaves no half-written file;
 - is safe to run again, and a later run with another device replaces the first;
-- retires `/etc/default/grub.d/99-console.cfg` if it is exactly the line the
-  autoinstall late-command wrote. It sets the same variable and sorts after 50,
-  so it would keep the old device. An edited copy stays, with a message;
 - fails if `update-grub` fails, so a node whose `grub.cfg` was not regenerated
   does not look configured.
 
@@ -56,8 +58,9 @@ distribute, and `luks-tpm-firstboot.sh` removes it after the TPM bind.
 
 ## Numbering
 
-The drop-in is `50-nvke-console.cfg`, in the 50-59 range for NVKE's own files.
-An operator's `60-` or later file that sets `GRUB_CMDLINE_LINUX` wins.
+The drop-in is `50-nvke-console.cfg`. The numbering rule is in
+[SPEC.md](../../SPEC.md#conntrack-limits). An operator's `60-` or later file that
+sets `GRUB_CMDLINE_LINUX` wins.
 
 ## Removing the package
 
@@ -79,5 +82,6 @@ make -C os-image/packages/nvke-node-boot debs OUT_DIR=/absolute/path
 
 `make test` builds the deb with the pinned nfpm, checks its metadata and
 contents, and runs `configure-console.sh` against a temporary directory and a
-stand-in for `update-grub`: valid and rejected devices, repeat runs, the old
-file, and an `update-grub` failure.
+stand-in for `update-grub`: valid and rejected devices, repeat runs, the command
+line grub builds from the drop-in with the installer's console present, and an
+`update-grub` failure.
