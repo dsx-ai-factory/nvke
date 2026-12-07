@@ -347,7 +347,7 @@ func (c *ClientCSRController) Reconcile(ctx context.Context, request ctrl.Reques
 				fmt.Sprintf("Node %s already exists", nodeName),
 			)
 		}
-		if err := approveKubeletClientCSRs(ctx, tenantClient, machine, csrDecisions.pending, c.logger, c.recorder); err != nil {
+		if err := c.approveCSRs(ctx, tenantClient, machine, csrDecisions.pending); err != nil {
 			condErr := c.reportCondition(
 				ctx, machine,
 				metav1.ConditionFalse,
@@ -411,6 +411,36 @@ func (c *ClientCSRController) Reconcile(ctx context.Context, request ctrl.Reques
 	}
 
 	return ctrl.Result{}, fmt.Errorf("kubelet client CSRs for Machine %s matched no decision", request.NamespacedName)
+}
+
+func (c *ClientCSRController) approveCSRs(
+	ctx context.Context,
+	tenantClient client.Client,
+	machine *clusterv1.Machine,
+	csrs []*certificatesv1.CertificateSigningRequest,
+) error {
+	sortCSRsByName(csrs)
+	for _, csr := range csrs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := approveCSR(ctx, tenantClient, csr, KubeletClientCSRApprovalReason,
+			"kubelet client CSR matches the Machine bootstrap identity and node name"); err != nil {
+			return err
+		}
+		if c.recorder != nil {
+			c.recorder.Eventf(machine, nil, corev1.EventTypeNormal, KubeletClientCSRApprovedReason, approveCSRAction, "Approved kubelet client CSR %s", csr.Name)
+		}
+		c.logger.Info("Approved kubelet client CSR",
+			"namespace", machine.Namespace,
+			"clusterName", machine.Spec.ClusterName,
+			"machineName", machine.Name,
+			"csrName", csr.Name,
+			"nodeName", expectedKubeletNodeName(machine),
+			"bootstrapIdentity", csr.Spec.Username,
+		)
+	}
+	return nil
 }
 
 func (c *ClientCSRController) reportCondition(ctx context.Context, machine *clusterv1.Machine, status metav1.ConditionStatus, reason, message string) error {
