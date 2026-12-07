@@ -515,14 +515,14 @@ func nicoForgeTenant() testSpec {
 }
 
 // tenantWorkerPools returns the hardware tenant's worker pool, a tainted monitoring pool above 0, or an error.
-func tenantWorkerPools(workers, monitoring int, runSpecs []string) ([]nvke.NodePoolSpec, error) {
+func tenantWorkerPools(workers, monitoring int, recipes []string) ([]nvke.NodePoolSpec, error) {
 	if workers < 1 {
 		return nil, fmt.Errorf("-e2e.tenant-workers is %d, and a hardware tenant needs at least 1", workers)
 	}
 	if monitoring < 0 {
 		return nil, fmt.Errorf("-e2e.monitoring-workers is %d, which is not a number of nodes", monitoring)
 	}
-	if monitoring == 0 && len(runSpecs) == 0 {
+	if monitoring == 0 && len(recipes) == 0 {
 		return []nvke.NodePoolSpec{{DesiredNodeCount: workers}}, nil
 	}
 	worker := nvke.NodePoolSpec{DesiredNodeCount: workers, NodeLabels: map[string]string{workerRoleLabelKey: ""}}
@@ -542,8 +542,8 @@ func tenantWorkerPools(workers, monitoring int, runSpecs []string) ([]nvke.NodeP
 }
 
 // tenantRoleLabelKeys returns the node-role label keys tenantWorkerPools sets, which the site controller must allowlist.
-func tenantRoleLabelKeys(monitoring int, runSpecs []string) []string {
-	if monitoring == 0 && len(runSpecs) == 0 {
+func tenantRoleLabelKeys(monitoring int, recipes []string) []string {
+	if monitoring == 0 && len(recipes) == 0 {
 		return nil
 	}
 	if monitoring == 0 {
@@ -634,7 +634,7 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				capabilities, capabilitiesErr := runCapabilities()
 				gpuRuntime := planTenantGPURuntime(tenantGPURuntime, capabilities, capabilitiesErr)
 				Expect(requireNoMonitoringWithGPURuntime(gpuRuntime, monitoringWorkers)).To(Succeed())
-				Expect(requireKapsBenchTools(kapsBenchRunSpecs, kapsBenchDir)).To(Succeed())
+				Expect(requireKapsBenchTools(kapsBenchRecipes, kapsBenchDir, kapsBenchRecipesRoot)).To(Succeed())
 			}
 			test = expectSucceed(setupTenantTest(ctx, expectSucceed(resolve()), spec.options))
 			if spec.createVia == clientNvkectl {
@@ -803,7 +803,7 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				validateTenant(laneTenantTarget(&test, tenantFailed, func(remove func(context.Context) error) {
 					removeProbeNamespace = remove
 				}), gpuRuntime.tenantSettings(laneTenantSettings, spec.shape, tenantWorkers))
-				if len(kapsBenchRunSpecs) > 0 {
+				if len(kapsBenchRecipes) > 0 {
 					validateTenantKapsBench(&test, tenantFailed)
 				}
 			}
@@ -1941,7 +1941,7 @@ func nicoForgeSpec(_ config.Config, name string, shape clusterShape) nvke.Cluste
 	Expect(err).NotTo(HaveOccurred(), "should render the Forge node payloads")
 
 	// Pools come from -e2e.tenant-workers and -e2e.monitoring-workers rather than shape.workerPools.
-	pools, err := tenantWorkerPools(tenantWorkers, monitoringWorkers, kapsBenchRunSpecs)
+	pools, err := tenantWorkerPools(tenantWorkers, monitoringWorkers, kapsBenchRecipes)
 	Expect(err).NotTo(HaveOccurred(), "should build the tenant's worker pool")
 	controlPlane, err := forgeControlPlane(shape, site, controlPlaneType, tenantControlPlaneNodes)
 	Expect(err).NotTo(HaveOccurred(), "should build the tenant's control plane")
@@ -2242,7 +2242,7 @@ func nicoDSXSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterS
 	Expect(err).NotTo(HaveOccurred(), "should render the node payloads")
 
 	// Pools come from -e2e.tenant-workers and -e2e.monitoring-workers rather than shape.workerPools.
-	pools, err := tenantWorkerPools(tenantWorkers, monitoringWorkers, kapsBenchRunSpecs)
+	pools, err := tenantWorkerPools(tenantWorkers, monitoringWorkers, kapsBenchRecipes)
 	Expect(err).NotTo(HaveOccurred(), "should build the tenant's worker pool")
 
 	return nvke.ClusterSpec{

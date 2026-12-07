@@ -122,17 +122,17 @@ func TestTenantMonitoringWorkers(t *testing.T) {
 		require.Nil(t, tenantRoleLabelKeys(0, nil))
 	})
 
-	t.Run("0 with kaps-bench run specs", func(t *testing.T) {
+	t.Run("0 with kaps-bench recipes", func(t *testing.T) {
 		t.Log("Doing: building the pools of a three worker tenant with no monitoring node that runs kaps-bench")
-		runSpecs := []string{"smoke/smoke-prometheus.yaml", "baseline/cluster-density-v2.yaml"}
-		pools, err := tenantWorkerPools(3, 0, runSpecs)
+		recipes := []string{"nvke-scale/cluster-density-v2", "nvke-scale/scalability-node-density-cni"}
+		pools, err := tenantWorkerPools(3, 0, recipes)
 		require.NoError(t, err)
 
 		t.Log("Testing: the one worker pool is labeled workers, and no monitoring pool exists")
 		require.Equal(t, []nvke.NodePoolSpec{{DesiredNodeCount: 3, NodeLabels: map[string]string{"node-role.kubernetes.io/worker": ""}}}, pools)
 
 		t.Log("Testing: the site allowlists the worker label key alone")
-		require.Equal(t, []string{"node-role.kubernetes.io/worker"}, tenantRoleLabelKeys(0, runSpecs))
+		require.Equal(t, []string{"node-role.kubernetes.io/worker"}, tenantRoleLabelKeys(0, recipes))
 	})
 
 	t.Run("1", func(t *testing.T) {
@@ -400,11 +400,11 @@ func TestNoMonitoringWithGPURuntime(t *testing.T) {
 }
 
 func TestAllowTenantNodeLabels(t *testing.T) {
-	saved, savedRunSpecs := monitoringWorkers, kapsBenchRunSpecs
-	t.Cleanup(func() { monitoringWorkers, kapsBenchRunSpecs = saved, savedRunSpecs })
+	saved, savedRecipes := monitoringWorkers, kapsBenchRecipes
+	t.Cleanup(func() { monitoringWorkers, kapsBenchRecipes = saved, savedRecipes })
 
 	t.Log("Doing: building the stack of a run with no monitoring node")
-	monitoringWorkers, kapsBenchRunSpecs = 0, nil
+	monitoringWorkers, kapsBenchRecipes = 0, nil
 	stack := allowTenantNodeLabels(site.Stack{Arch: "x86_64"})
 
 	t.Log("Testing: the stack keeps the chart's allowlist and its other fields")
@@ -412,15 +412,15 @@ func TestAllowTenantNodeLabels(t *testing.T) {
 	require.Equal(t, "x86_64", stack.Arch)
 
 	t.Log("Doing: building the stack of a run with one monitoring node, as -e2e.monitoring-workers=1 sets")
-	monitoringWorkers, kapsBenchRunSpecs = 1, nil
+	monitoringWorkers, kapsBenchRecipes = 1, nil
 	stack = allowTenantNodeLabels(site.Stack{Arch: "x86_64"})
 
 	t.Log("Testing: the stack allowlists exactly the two node-role keys")
 	require.Equal(t, []string{"node-role.kubernetes.io/worker", "node-role.kubernetes.io/monitoring"}, stack.NodeMetadataAllowlistedLabelKeys)
 	require.Equal(t, "x86_64", stack.Arch)
 
-	t.Log("Doing: building the stack of a run with no monitoring node that runs kaps-bench, as -e2e.kaps-bench-run-specs sets")
-	monitoringWorkers, kapsBenchRunSpecs = 0, []string{"baseline/cluster-density-v2.yaml"}
+	t.Log("Doing: building the stack of a run with no monitoring node that runs kaps-bench, as -e2e.kaps-bench-recipes sets")
+	monitoringWorkers, kapsBenchRecipes = 0, []string{"nvke-scale/cluster-density-v2"}
 	stack = allowTenantNodeLabels(site.Stack{Arch: "x86_64"})
 
 	t.Log("Testing: the stack allowlists the worker key alone")

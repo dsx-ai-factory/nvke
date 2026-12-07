@@ -266,7 +266,7 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 		if siteStage == siteStageFull {
 			run, runErr := runCapabilities()
 			Expect(requireNoMonitoringWithGPURuntime(planTenantGPURuntime(tenantGPURuntime, run, runErr), monitoringWorkers)).To(Succeed())
-			Expect(requireKapsBenchTools(kapsBenchRunSpecs, kapsBenchDir)).To(Succeed())
+			Expect(requireKapsBenchTools(kapsBenchRecipes, kapsBenchDir, kapsBenchRecipesRoot)).To(Succeed())
 			if env := expectSucceed(runEnvironment()); env.Provider == forge.ProviderName {
 				selection := expectSucceed(expectSucceed(forge.Decode(env.Infrastructure)).Resolve(run))
 				Expect(requireControlPlaneVIP(tenantControlPlaneNodes, selection.Site.ControlPlaneVIP)).To(Succeed())
@@ -1289,7 +1289,7 @@ func newStack(cfg config.Config, arch string) (site.Stack, []string, error) {
 
 // allowTenantNodeLabels returns stack allowlisting the reserved node-role labels this run's tenant pools set.
 func allowTenantNodeLabels(stack site.Stack) site.Stack {
-	stack.NodeMetadataAllowlistedLabelKeys = tenantRoleLabelKeys(monitoringWorkers, kapsBenchRunSpecs)
+	stack.NodeMetadataAllowlistedLabelKeys = tenantRoleLabelKeys(monitoringWorkers, kapsBenchRecipes)
 	return stack
 }
 
