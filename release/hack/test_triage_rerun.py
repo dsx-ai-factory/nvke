@@ -302,7 +302,7 @@ class TriageRerunTest(unittest.TestCase):
         return row(job="b", cls="os-image-not-published", action="rerun-image-build") + "\n"
 
     def test_a_failed_os_image_run_is_re_run_then_waited_for_then_the_run_is_re_run(self):
-        self.set_os_runs(os_run(), os_run(status="in_progress", conclusion=None, attempt=2),
+        self.set_os_runs(os_run(), os_run(), os_run(status="in_progress", conclusion=None, attempt=2),
                          os_run(conclusion="success", attempt=2))
         r = self.run_script(self.image_row(), DRY_RUN="false")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -363,7 +363,7 @@ class TriageRerunTest(unittest.TestCase):
         self.assertEqual(len(self.rerun_calls()), 1, r.stdout)
 
     def test_an_os_image_run_that_fails_again_stops_the_chain_and_tells_the_thread(self):
-        self.set_os_runs(os_run(), os_run(status="in_progress", conclusion=None, attempt=2),
+        self.set_os_runs(os_run(), os_run(), os_run(status="in_progress", conclusion=None, attempt=2),
                          os_run(conclusion="failure", attempt=2))
         r = self.run_script(self.image_row(), DRY_RUN="false")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -447,7 +447,7 @@ class TriageRerunTest(unittest.TestCase):
 
     def test_a_read_that_still_shows_the_failed_attempt_is_not_taken_for_the_retry_ending(self):
         # Right after the request the status can still be the one that failed.
-        self.set_os_runs(os_run(), os_run(), os_run(), os_run(status="in_progress", conclusion=None, attempt=2),
+        self.set_os_runs(os_run(), os_run(), os_run(), os_run(), os_run(status="in_progress", conclusion=None, attempt=2),
                          os_run(conclusion="success", attempt=2))
         r = self.run_script(self.image_row(), DRY_RUN="false")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -493,6 +493,43 @@ class TriageRerunTest(unittest.TestCase):
         listed = (self.root / "listed").read_text()
         self.assertIn(f"head_sha={SHA}", listed)
         self.assertIn("event=push", listed)
+
+    # The listing the run was found in can lag, so the run is read again, by id,
+    # before the request: the first look is the listing, the second that read.
+    def test_a_listing_that_lags_a_retry_that_already_failed_does_not_start_a_third_attempt(self):
+        self.set_os_runs(os_run(), os_run(conclusion="failure", attempt=2))
+        r = self.run_script(self.image_row(), DRY_RUN="false")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("failed again after a re-run", r.stdout)
+        self.assertEqual(self.rerun_calls(), [])
+        self.assertEqual(self.told(), ([], []))
+
+    def test_a_listing_that_lags_a_retry_already_running_waits_for_it_without_another_request(self):
+        self.set_os_runs(os_run(), os_run(status="in_progress", conclusion=None, attempt=2),
+                         os_run(conclusion="success", attempt=2))
+        r = self.run_script(self.image_row(), DRY_RUN="false")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = self.rerun_calls()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn("actions/runs/42/rerun-failed-jobs", calls[0])
+        self.assertEqual(self.events(), ["qualification:triage-image-wait", "qualification:triage-rerun"])
+        self.assertEqual(self.told()[1][0]["what"], "Waiting for")
+
+    def test_a_listing_that_lags_a_retry_that_already_passed_re_runs_the_qualification_only(self):
+        self.set_os_runs(os_run(), os_run(conclusion="success", attempt=2))
+        r = self.run_script(self.image_row(), DRY_RUN="false")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = self.rerun_calls()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn("actions/runs/42/rerun-failed-jobs", calls[0])
+
+    def test_a_failed_read_before_the_request_for_the_os_image_run_is_not_followed_by_one(self):
+        self.set_os_runs(os_run())
+        r = self.run_script(self.image_row(), DRY_RUN="false", STUB_BYID_FAILS="1")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("could not be read before its re-run", r.stdout)
+        self.assertEqual(self.rerun_calls(), [])
+        self.assertEqual(self.told(), ([], []))
 
     def test_one_failed_read_during_the_wait_does_not_end_it(self):
         self.set_os_runs(os_run(status="in_progress", conclusion=None), os_run(conclusion="success"))

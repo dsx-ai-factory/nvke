@@ -254,6 +254,24 @@ published() {
     [[ "${out}" == true ]]
 }
 
+# classify_os_run sets what, in image_chain, from the OS image run as last read:
+# "Waiting for" a run still going, "" for one that passed, "Started the failed
+# jobs of" for one that failed at attempt 1, which is the only one re-run. A run
+# that failed again, or ended otherwise, is left to a person.
+classify_os_run() {
+    if [[ "${os_status}" != completed ]]; then
+        what="Waiting for"
+    elif [[ "${os_conclusion}" == success ]]; then
+        what=""
+    elif [[ "${os_conclusion}" == failure && "${os_attempt}" == 1 ]]; then
+        what="Started the failed jobs of"
+    elif [[ "${os_conclusion}" == failure ]]; then
+        decline "the OS image run ${os_id} failed again after a re-run; that is left to a person."
+    else
+        decline "the OS image run ${os_id} ended ${os_conclusion}, not a failure a re-run is known to fix."
+    fi
+}
+
 image_chain() {
     if [[ ! "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
         decline "the run's commit is not a full SHA, so its OS image run cannot be found."
@@ -267,18 +285,7 @@ image_chain() {
     fi
     local os_url="https://github.com/${repo}/actions/runs/${os_id}"
     local what=""
-
-    if [[ "${os_status}" != completed ]]; then
-        what="Waiting for"
-    elif [[ "${os_conclusion}" == success ]]; then
-        what=""
-    elif [[ "${os_conclusion}" == failure && "${os_attempt}" == 1 ]]; then
-        what="Started the failed jobs of"
-    elif [[ "${os_conclusion}" == failure ]]; then
-        decline "the OS image run ${os_id} failed again after a re-run; that is left to a person."
-    else
-        decline "the OS image run ${os_id} ended ${os_conclusion}, not a failure a re-run is known to fix."
-    fi
+    classify_os_run
 
     if [[ "${dry}" == true ]]; then
         case "${what}" in
@@ -307,6 +314,15 @@ image_chain() {
             '{reason: (($reason | .[0:1] | ascii_upcase) + $reason[1:]), os_run_url: $url}')"
         exit "${2:-0}"
     }
+
+    if [[ "${what}" == "Started the failed jobs of" ]]; then
+        # The listing the run was found in can lag: someone's re-run may have
+        # started, or failed, since. The request names the run and not the attempt
+        # it was decided on, so the run is read again, by id, and judged again,
+        # and a second re-run of it is never requested.
+        read_os_run_by_id || unreadable "the OS image run ${os_id} could not be read before its re-run, so nothing was decided."
+        classify_os_run
+    fi
 
     if [[ -n "${what}" ]]; then
         # A finished status counts only from this attempt on. Right after the
