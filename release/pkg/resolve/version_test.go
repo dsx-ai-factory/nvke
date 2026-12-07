@@ -57,7 +57,8 @@ func TestMatches(t *testing.T) {
 func TestIsVersion(t *testing.T) {
 	for in, want := range map[string]bool{
 		"1.37.2": true, "v1.37.2": true, "24.04.5": true,
-		"": false, "1.37.2-rc.1": false, "https://example.com/a.qcow2": false, "latest": false,
+		"1.37.0-rc.1": true, "v1.37.0-rc.1": true, "1.37.2+build.5": true,
+		"": false, "https://example.com/a.qcow2": false, "latest": false,
 	} {
 		if got := IsVersion(in); got != want {
 			t.Errorf("IsVersion(%q) = %v, want %v", in, got, want)

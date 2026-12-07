@@ -200,6 +200,13 @@ func TestPlanScopesAVersionOverrideToTheStreamsItMatches(t *testing.T) {
 			t.Errorf("%s dependencies are %q, want %q", s.Name, g, want[s.Name])
 		}
 	}
+
+	t.Log("Testing: only the entry the override chose is marked overridden")
+	for _, s := range got.Combinations[0].Streams {
+		if want := s.Name == "amd64-1.35"; s.Dependencies[0].Overridden != want {
+			t.Errorf("%s kube overridden = %v, want %v", s.Name, s.Dependencies[0].Overridden, want)
+		}
+	}
 }
 
 // A version that names no stream's minor is a typo or the wrong scope, and a

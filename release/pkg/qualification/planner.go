@@ -297,6 +297,7 @@ func (p *Planner) combination(s *Subject, picked []pick, streams []StreamDefinit
 	base := map[string]string{}
 	for i, c := range picked {
 		components[i] = p.componentVersion(c.name, c.result)
+		_, components[i].Overridden = p.Overrides[c.name]
 		base[c.name] = c.result[resolve.ResultVersionKey]
 		for k, v := range c.result {
 			if k != resolve.ResultVersionKey {
@@ -346,15 +347,19 @@ func (p *Planner) resolveDependencies(s *Subject, base map[string]string, stream
 		}
 		inputs := maps.Clone(base)
 		maps.Copy(inputs, declared)
+		overridden := false
 		if v, ok := p.Overrides[d.Name]; ok && overrideApplies(d, v, declared) {
 			inputs[resolve.InputOverrideKey] = v
+			overridden = true
 		}
 
 		got, err := p.resolveEntry(d.Name, inputs)
 		if err != nil {
 			return nil, fmt.Errorf("resolving %s for %s: %w", d.Name, s.Spec.Subject, err)
 		}
-		out = append(out, p.componentVersion(d.Name, got))
+		cv := p.componentVersion(d.Name, got)
+		cv.Overridden = overridden
+		out = append(out, cv)
 	}
 	return out, nil
 }

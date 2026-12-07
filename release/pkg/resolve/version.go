@@ -79,10 +79,14 @@ func matches(version, constraint string) bool {
 func Matches(version, constraint string) bool { return matches(version, constraint) }
 
 // IsVersion reports whether s is a dotted version of numbers, with or without a
-// leading v, such as 1.37.2. A URL, or a version with a prerelease suffix, is
-// not.
+// leading v and a prerelease or build suffix, such as 1.37.2 or 1.37.0-rc.1. A
+// URL or a word such as latest is not. It reads the version as Matches does, so
+// a prerelease is routed by its minor like any other version.
 func IsVersion(s string) bool {
-	_, ok := numericParts(strings.TrimPrefix(s, "v"))
+	core := strings.TrimPrefix(s, "v")
+	core, _, _ = strings.Cut(core, "+")
+	core, _, _ = strings.Cut(core, "-")
+	_, ok := numericParts(core)
 	return ok
 }
 
