@@ -139,10 +139,12 @@ SOURCE = [".gitignore", "os-image/nix/build-guest.sh", "tracked.txt", "untracked
 
 def setUpModule():
     # The app runs the driver with nixpkgs' bash; its named file descriptors need 4.1.
+    # macOS's own bash is 3.2. The driver is a local build helper, so skip there
+    # rather than fail; Linux runs these tests.
     major, minor = subprocess.run([BASH, "-c", 'echo "${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"'],
                                   capture_output=True, text=True, check=True).stdout.split()
     if (int(major), int(minor)) < (4, 1):
-        raise RuntimeError(f"{BASH} is bash {major}.{minor}; these tests need bash 4.1 or later on PATH")
+        raise unittest.SkipTest(f"{BASH} is bash {major}.{minor}; these tests need bash 4.1 or later on PATH")
 
 
 class StockDriverTest(unittest.TestCase):
