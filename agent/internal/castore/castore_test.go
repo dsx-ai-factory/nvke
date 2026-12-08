@@ -4,6 +4,7 @@
 package castore
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -154,17 +155,27 @@ func TestNoTemporaryFilesLeft(t *testing.T) {
 	assert.Empty(t, leftovers)
 }
 
-func TestMkdirAllSynced(t *testing.T) {
+func TestRetrySyncsWhatAFailedWriteMissed(t *testing.T) {
 	base := t.TempDir()
-	dir := filepath.Join(base, "pki", "nested", "etcd")
+	pki := filepath.Join(base, "pki")
+	s := open(t, pki)
 
-	require.NoError(t, mkdirAllSynced(dir))
-	info, err := os.Stat(dir)
-	require.NoError(t, err)
-	assert.True(t, info.IsDir())
-	require.NoError(t, mkdirAllSynced(dir), "existing directories are fine")
+	var synced []string
+	failOnce := true
+	syncDirFunc = func(dir string) error {
+		if failOnce {
+			failOnce = false
+			return errors.New("injected sync failure")
+		}
+		synced = append(synced, dir)
+		return syncDir(dir)
+	}
+	t.Cleanup(func() { syncDirFunc = syncDir })
 
-	file := filepath.Join(base, "file")
-	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
-	assert.Error(t, mkdirAllSynced(filepath.Join(file, "sub")), "a file in the path fails")
+	require.Error(t, s.WriteKey(EtcdCA, []byte("key")), "the first directory sync fails")
+	require.NoError(t, s.WriteKey(EtcdCA, []byte("key")), "a retry with the same bytes succeeds")
+	for _, dir := range []string{filepath.Join(pki, "etcd"), pki, base, "/"} {
+		assert.Contains(t, synced, dir, "the retry syncs every directory up to the root")
+	}
+	assert.Error(t, s.WriteKey(EtcdCA, []byte("other")), "different bytes still fail")
 }

@@ -132,15 +132,24 @@ func responseFile(name string) string { return strings.ReplaceAll(name, "/", "-"
 
 // writeOnce creates path holding data. If path exists with the same bytes it succeeds and changes nothing; with
 // other bytes it fails. The data is written to a temporary file, synced and linked into place, so path never
-// holds a partial file and two writers cannot both create it.
+// holds a partial file and two writers cannot both create it. Before it succeeds, even when the file already
+// existed, it syncs every directory from path's up to the root, so a retry completes the syncs that a failed
+// attempt missed.
 func writeOnce(path string, data []byte, perm fs.FileMode) error {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
 	if existing, err := os.ReadFile(path); err == nil {
-		return sameBytes(path, existing, data)
+		if err := sameBytes(path, existing, data); err != nil {
+			return err
+		}
+		return syncParents(path)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	dir := filepath.Dir(path)
-	if err := mkdirAllSynced(dir); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".tmp-*")
@@ -152,16 +161,18 @@ func writeOnce(path string, data []byte, perm fs.FileMode) error {
 		return err
 	}
 	if err := os.Link(tmp.Name(), path); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			existing, readErr := os.ReadFile(path)
-			if readErr != nil {
-				return readErr
-			}
-			return sameBytes(path, existing, data)
+		if !errors.Is(err, fs.ErrExist) {
+			return err
 		}
-		return err
+		existing, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := sameBytes(path, existing, data); err != nil {
+			return err
+		}
 	}
-	return syncDir(dir)
+	return syncParents(path)
 }
 
 func writeAndSync(f *os.File, data []byte, perm fs.FileMode) error {
@@ -185,31 +196,22 @@ func sameBytes(path string, existing, data []byte) error {
 	return nil
 }
 
-// mkdirAllSynced creates dir and any missing parents, syncing each new directory's parent so the new entries
-// survive a power loss along with the files written into them. Directories that exist cost nothing extra.
-func mkdirAllSynced(dir string) error {
-	var missing []string
-	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
-		if _, err := os.Stat(d); err == nil {
-			break
-		} else if !errors.Is(err, fs.ErrNotExist) {
+// syncParents syncs each directory from the absolute path's parent up to the root, so the path's entry and any
+// directories created for it survive a power loss. The store writes a handful of files per cluster, so syncing
+// the whole chain is cheaper than tracking which entries an earlier attempt left unsynced.
+func syncParents(path string) error {
+	for d := filepath.Dir(path); ; d = filepath.Dir(d) {
+		if err := syncDirFunc(d); err != nil {
 			return err
 		}
-		missing = append(missing, d)
 		if filepath.Dir(d) == d {
-			break
+			return nil
 		}
 	}
-	for i := len(missing) - 1; i >= 0; i-- {
-		if err := os.Mkdir(missing[i], 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		if err := syncDir(filepath.Dir(missing[i])); err != nil {
-			return err
-		}
-	}
-	return nil
 }
+
+// syncDirFunc is syncDir, replaceable in tests.
+var syncDirFunc = syncDir
 
 func syncDir(dir string) error {
 	d, err := os.Open(dir)
