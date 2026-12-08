@@ -1,0 +1,198 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package castore keeps a cluster's CA material in kubeadm's PKI directory, for CAs that an operator's Vault
+// signs. Every file is written once: a retry that writes the same bytes succeeds, and one that writes different
+// bytes fails, so a retried init reuses its key and Vault's answer instead of signing a second intermediate.
+//
+// A marker ties the directory to one cluster. Keys are written before their certificates, so a certificate on
+// disk always has its key next to it.
+package castore
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// The CAs kubeadm reads, by their path under the PKI directory without the extension.
+const (
+	KubernetesCA = "ca"
+	EtcdCA       = "etcd/ca"
+	FrontProxyCA = "front-proxy-ca"
+)
+
+// stateDir holds the cluster marker and Vault's responses, beside kubeadm's files.
+const stateDir = "nvke-external-pki"
+
+// Store is one cluster's CA material under a PKI directory.
+type Store struct {
+	dir string
+}
+
+// Open returns the store in dir for the cluster clusterUUID. It marks a new directory as that cluster's, and
+// refuses a directory marked for another cluster or one that holds CA files it did not create.
+func Open(dir, clusterUUID string) (*Store, error) {
+	if clusterUUID == "" || strings.ContainsAny(clusterUUID, "/\n") {
+		return nil, fmt.Errorf("invalid cluster UUID %q", clusterUUID)
+	}
+	s := &Store{dir: dir}
+	marker := filepath.Join(dir, stateDir, "cluster")
+	got, err := os.ReadFile(marker)
+	switch {
+	case err == nil:
+		if string(got) != clusterUUID {
+			return nil, fmt.Errorf("%s belongs to cluster %q, not %q", dir, got, clusterUUID)
+		}
+		return s, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("reading cluster marker: %w", err)
+	}
+	for _, name := range []string{KubernetesCA, EtcdCA, FrontProxyCA} {
+		for _, ext := range []string{".key", ".crt"} {
+			if _, err := os.Lstat(filepath.Join(dir, name+ext)); !errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("%s already holds %s%s, not written by this store", dir, name, ext)
+			}
+		}
+	}
+	if err := writeOnce(marker, []byte(clusterUUID), 0o600); err != nil {
+		return nil, fmt.Errorf("marking %s for cluster %s: %w", dir, clusterUUID, err)
+	}
+	return s, nil
+}
+
+// Key returns the CA's private key PEM, or an error wrapping fs.ErrNotExist if none is stored.
+func (s *Store) Key(name string) ([]byte, error) { return s.read(name, name+".key") }
+
+// WriteKey stores the CA's private key PEM, readable only by its owner.
+func (s *Store) WriteKey(name string, keyPEM []byte) error {
+	return s.write(name, name+".key", keyPEM, 0o600)
+}
+
+// Response returns Vault's stored signing response for the CA, or an error wrapping fs.ErrNotExist.
+func (s *Store) Response(name string) ([]byte, error) {
+	return s.read(name, filepath.Join(stateDir, responseFile(name)))
+}
+
+// WriteResponse stores Vault's signing response for the CA before it is checked, so a retry checks the same
+// answer again instead of asking Vault for another certificate.
+func (s *Store) WriteResponse(name string, response []byte) error {
+	return s.write(name, filepath.Join(stateDir, responseFile(name)), response, 0o600)
+}
+
+// Cert returns the CA's certificate PEM, or an error wrapping fs.ErrNotExist if none is stored.
+func (s *Store) Cert(name string) ([]byte, error) { return s.read(name, name+".crt") }
+
+// WriteCert stores the CA's certificate PEM. The CA's key must already be stored.
+func (s *Store) WriteCert(name string, certPEM []byte) error {
+	if _, err := s.Key(name); err != nil {
+		return fmt.Errorf("writing %s.crt before its key: %w", name, err)
+	}
+	return s.write(name, name+".crt", certPEM, 0o644)
+}
+
+func (s *Store) read(name, rel string) ([]byte, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(filepath.Join(s.dir, rel))
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", rel, err)
+	}
+	return data, nil
+}
+
+func (s *Store) write(name, rel string, data []byte, perm fs.FileMode) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	if len(data) == 0 {
+		return fmt.Errorf("refusing to write an empty %s", rel)
+	}
+	if err := writeOnce(filepath.Join(s.dir, rel), data, perm); err != nil {
+		return fmt.Errorf("writing %s: %w", rel, err)
+	}
+	return nil
+}
+
+func checkName(name string) error {
+	switch name {
+	case KubernetesCA, EtcdCA, FrontProxyCA:
+		return nil
+	}
+	return fmt.Errorf("unknown CA %q", name)
+}
+
+// responseFile names a CA's response file: etcd/ca becomes etcd-ca.json.
+func responseFile(name string) string { return strings.ReplaceAll(name, "/", "-") + ".json" }
+
+// writeOnce creates path holding data. If path exists with the same bytes it succeeds and changes nothing; with
+// other bytes it fails. The data is written to a temporary file, synced and linked into place, so path never
+// holds a partial file and two writers cannot both create it.
+func writeOnce(path string, data []byte, perm fs.FileMode) error {
+	if existing, err := os.ReadFile(path); err == nil {
+		return sameBytes(path, existing, data)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if err := writeAndSync(tmp, data, perm); err != nil {
+		return err
+	}
+	if err := os.Link(tmp.Name(), path); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			existing, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return readErr
+			}
+			return sameBytes(path, existing, data)
+		}
+		return err
+	}
+	return syncDir(dir)
+}
+
+func writeAndSync(f *os.File, data []byte, perm fs.FileMode) error {
+	_, err := f.Write(data)
+	if err == nil {
+		err = f.Chmod(perm)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
+func sameBytes(path string, existing, data []byte) error {
+	if !bytes.Equal(existing, data) {
+		return fmt.Errorf("%s already exists with different content", path)
+	}
+	return nil
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	if closeErr := d.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
