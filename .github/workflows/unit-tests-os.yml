@@ -72,13 +72,16 @@ jobs:
 
       # The root Makefile refuses anything below GNU Make 4 and says so. macOS
       # ships 3.81, and brew installs 4.x as `gmake`, so put that on PATH as
-      # `make` rather than teaching the workflow two spellings.
-      - name: Install GNU Make
+      # `make` rather than teaching the workflow two spellings. macOS's bash is
+      # 3.2, and os-image's macOS package-build driver needs 4.1: its tests
+      # refuse anything older, so put brew's bash first on PATH too.
+      - name: Install GNU Make and bash
         if: runner.os == 'macOS'
         run: |
-          brew install make
+          brew install make bash
           mkdir -p "${RUNNER_TEMP}/bin"
           ln -sf "$(brew --prefix)/opt/make/libexec/gnubin/make" "${RUNNER_TEMP}/bin/make"
+          ln -sf "$(brew --prefix)/bin/bash" "${RUNNER_TEMP}/bin/bash"
           echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
 
       # Actions points TMPDIR at /Users, so t.TempDir() has no symlinked parent
@@ -92,6 +95,7 @@ jobs:
         run: |
           go version
           make --version | head -1
+          bash --version | head -1
           echo "TMPDIR=${TMPDIR:-unset}"
 
       # Same command a developer runs. -race matches the two existing unit
