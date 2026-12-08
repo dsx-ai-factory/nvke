@@ -87,14 +87,18 @@ func VerifyIntermediate(certPEM, rootPEM []byte, rootSHA384 string, key crypto.P
 	return cert, nil
 }
 
-// parseOne parses PEM that holds exactly one certificate and nothing else.
+// parseOne parses PEM that holds exactly one certificate and nothing else but surrounding whitespace.
 func parseOne(data []byte) (*x509.Certificate, error) {
+	// pem.Decode skips anything before the first BEGIN line, so check the start first.
+	if !strings.HasPrefix(strings.TrimSpace(string(data)), "-----BEGIN CERTIFICATE-----") {
+		return nil, errors.New("no PEM certificate at the start")
+	}
 	block, rest := pem.Decode(data)
 	if block == nil || block.Type != "CERTIFICATE" {
 		return nil, errors.New("no PEM certificate")
 	}
 	if len(strings.TrimSpace(string(rest))) != 0 {
-		return nil, errors.New("more than one PEM block")
+		return nil, errors.New("content after the PEM certificate")
 	}
 	cert, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
