@@ -74,3 +74,7 @@ holds exactly the two files (path, mode, bytes) and nothing under `/etc`, and th
 the drop-in keeps the lines it exists for. `test/install.sh` needs a disposable
 systemd host with root. It stands in for the two agents and covers install,
 reinstall, an operator's override in `/etc`, remove and purge, against real systemd.
+
+`make -C os-image/packages/nvke-node-identity test-container` (`UBUNTU=24.04` or
+`26.04`) builds the deb and runs `test/install.sh` in a throwaway systemd container.
+It needs Docker, not a root host. See `../test-harness/`.
