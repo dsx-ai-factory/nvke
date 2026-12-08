@@ -140,7 +140,7 @@ func writeOnce(path string, data []byte, perm fs.FileMode) error {
 		return err
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := mkdirAllSynced(dir); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".tmp-*")
@@ -181,6 +181,32 @@ func writeAndSync(f *os.File, data []byte, perm fs.FileMode) error {
 func sameBytes(path string, existing, data []byte) error {
 	if !bytes.Equal(existing, data) {
 		return fmt.Errorf("%s already exists with different content", path)
+	}
+	return nil
+}
+
+// mkdirAllSynced creates dir and any missing parents, syncing each new directory's parent so the new entries
+// survive a power loss along with the files written into them. Directories that exist cost nothing extra.
+func mkdirAllSynced(dir string) error {
+	var missing []string
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if _, err := os.Stat(d); err == nil {
+			break
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		missing = append(missing, d)
+		if filepath.Dir(d) == d {
+			break
+		}
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		if err := os.Mkdir(missing[i], 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		if err := syncDir(filepath.Dir(missing[i])); err != nil {
+			return err
+		}
 	}
 	return nil
 }

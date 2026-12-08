@@ -153,3 +153,18 @@ func TestNoTemporaryFilesLeft(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, leftovers)
 }
+
+func TestMkdirAllSynced(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "pki", "nested", "etcd")
+
+	require.NoError(t, mkdirAllSynced(dir))
+	info, err := os.Stat(dir)
+	require.NoError(t, err)
+	assert.True(t, info.IsDir())
+	require.NoError(t, mkdirAllSynced(dir), "existing directories are fine")
+
+	file := filepath.Join(base, "file")
+	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
+	assert.Error(t, mkdirAllSynced(filepath.Join(file, "sub")), "a file in the path fails")
+}
