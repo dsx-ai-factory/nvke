@@ -211,8 +211,8 @@ if test -e /usr/local/lib/spire-agent/dsx-imds-node-attestor-agent; then
 fi
 grep -Fq -- -expandEnv /lib/systemd/system/spire-agent.service
 # The node's system configuration comes from nvke-node-sysconfig. dpkg must own
-# every file in it: the same paths would also pass against the loose files
-# provision.sh used to install, which an in-place update could not replace.
+# every file in it: the same paths would also pass against loose files that
+# nothing in the package owns.
 dpkg-query -W -f='${Status}\n' nvke-node-sysconfig | grep -Fxq 'install ok installed'
 for path in /usr/lib/nvke/configure-conntrack.sh /lib/systemd/system/conntrack-tune.service \
   /usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf /usr/lib/modules-load.d/50-nvke-conntrack.conf \
@@ -221,7 +221,7 @@ for path in /usr/lib/nvke/configure-conntrack.sh /lib/systemd/system/conntrack-t
 done
 # Every masked unit is a link to /dev/null that the package owns. The
 # is-enabled checks above and below only say the unit is masked; a link left by
-# `systemctl mask` would pass them too, and an in-place update could not replace it.
+# `systemctl mask` would pass them too, and nothing in the package would own it.
 for unit in multipathd.service multipathd.socket apt-daily.timer apt-daily-upgrade.timer \
   apt-daily.service apt-daily-upgrade.service unattended-upgrades.service ovs-exporter.service; do
   test "$(readlink "/etc/systemd/system/${unit}")" = /dev/null

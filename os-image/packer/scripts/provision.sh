@@ -77,7 +77,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y doca-openvswitch-switch
 sudo systemctl enable openvswitch-switch.service
 
 # The node's system configuration, installed from a package so it is versioned
-# and an in-place update leaves a node identical to a new image: the conntrack
+# and tested: the conntrack
 # tuning, the etcd user and data directory, and the masks on multipathd, the
 # background apt timers and DOCA's ovs-exporter. The package's README says why
 # each is there.

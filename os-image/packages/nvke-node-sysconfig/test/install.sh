@@ -83,7 +83,10 @@ systemctl is-active --quiet apt-daily.timer || echo "note: apt-daily.timer is no
 install_deb
 assert_installed_state
 
-# 2b. The packaged unit starts.
+# 2b. The packaged unit starts. The package does not load nf_conntrack at install
+#     (modules-load.d applies it at boot), and configure-conntrack.sh needs it, so
+#     load it here for hosts where it is not loaded yet.
+modprobe nf_conntrack 2>/dev/null || true
 systemctl start conntrack-tune.service
 systemctl is-active --quiet conntrack-tune.service || fail "conntrack-tune.service did not start"
 
