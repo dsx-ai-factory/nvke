@@ -495,6 +495,15 @@ exec {shutil.which("git")} "$@"
         self.assertIn("outside the stock builder's state", result.stderr)
         self.assertEqual(self.boots(), [])
 
+    def test_output_holding_the_checkout_is_refused(self):
+        # The output's files are not archived, so the guest would get no source.
+        for output in (self.repo, self.root):
+            with self.subTest(output=output.name):
+                result = self.run_driver("--source", str(self.repo), "--output", str(output))
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("must not hold the checkout", result.stderr)
+                self.assertEqual(self.boots(), [])
+
     def test_builder_directories_inside_the_checkout_are_not_archived(self):
         # The README's example writes its output inside the checkout.
         output = self.repo / "artifacts/arm64"
