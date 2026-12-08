@@ -137,7 +137,13 @@ func (s *nodePoolService) CreateNodePool(
 	if err := s.validateCreateNodePoolRequest(cluster, req.Body); err != nil {
 		return api.CreateNodePool400JSONResponse{Message: err.Error()}, nil
 	}
-	if err := s.validateCreateNodePoolRelease(ctx, cluster, req.Body); err != nil {
+	// The release is read once, here. The version check runs again inside the
+	// transaction with the locked cluster, without another read.
+	release, hasRelease, err := s.createNodePoolRelease(ctx, req.Body)
+	if err == nil && hasRelease {
+		err = validateNodePoolReleaseKubernetesVersion(release, cluster, cluster.KubernetesVersion)
+	}
+	if err != nil {
 		var badRequestErr *badRequestError
 		if errors.As(err, &badRequestErr) {
 			return api.CreateNodePool400JSONResponse{Message: badRequestErr.Error()}, nil
@@ -158,10 +164,12 @@ func (s *nodePoolService) CreateNodePool(
 		if cluster.Conditions.Deleting.Status == db.ConditionStatusTrue {
 			return errClusterDeleting
 		}
-		// Check the release again with the locked cluster: a control-plane
-		// upgrade can start after the check above.
-		if err := s.validateCreateNodePoolRelease(ctx, cluster, req.Body); err != nil {
-			return err
+		// Check the release version again with the locked cluster: a
+		// control-plane upgrade can start after the check above.
+		if hasRelease {
+			if err := validateNodePoolReleaseKubernetesVersion(release, cluster, cluster.KubernetesVersion); err != nil {
+				return err
+			}
 		}
 
 		s.applyNodePoolDefaults(req.Body, cluster)

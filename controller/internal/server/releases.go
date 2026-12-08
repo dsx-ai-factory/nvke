@@ -124,14 +124,18 @@ func validateNodePoolReleaseKubernetesVersion(release *internalv1.NodePoolReleas
 	return nil
 }
 
-// validateCreateNodePoolRelease rejects a node pool create that selects a
-// NodePoolRelease that is not installed, is deprecated, or installs a fixed
-// Kubernetes version the cluster's control plane does not allow.
-func (s *nodePoolService) validateCreateNodePoolRelease(ctx context.Context, cluster db.Cluster, req *api.CreateNodePoolRequest) error {
-	if req.Nico == nil {
-		return nil
+// createNodePoolRelease returns the NodePoolRelease a node pool create
+// selects, after rejecting one that is not installed or is deprecated. ok is
+// false when the request selects no release or there is no reader.
+func (s *nodePoolService) createNodePoolRelease(ctx context.Context, req *api.CreateNodePoolRequest) (*internalv1.NodePoolRelease, bool, error) {
+	if req.Nico == nil || s.releaseReader == nil || req.Nico.Release == "" {
+		return nil, false, nil
 	}
-	return validateNodePoolRelease(ctx, s.releaseReader, req.Nico.Release, cluster, cluster.KubernetesVersion)
+	release, err := getSelectableNodePoolRelease(ctx, s.releaseReader, req.Nico.Release)
+	if err != nil {
+		return nil, false, err
+	}
+	return release, true, nil
 }
 
 // validateUpdateNodePoolRelease rejects switching a node pool to a

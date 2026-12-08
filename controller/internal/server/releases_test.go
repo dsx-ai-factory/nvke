@@ -584,7 +584,18 @@ func TestCreateNodePool_RechecksReleaseWithLockedCluster(t *testing.T) {
 	database.On("GetCluster", mock.Anything, cluster.ID).Return(cluster, nil)
 	database.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
 	service := NewNodePoolService(slog.Default(), database, config.TeleportConfig{}, nil)
-	service.releaseReader = releaseClient(t, versionedNodePoolRelease("worker-1-36", "1.36.3", "false"))
+	reads := 0
+	service.releaseReader = fake.NewClientBuilder().
+		WithScheme(releaseScheme(t)).
+		WithObjects(testImage(), versionedNodePoolRelease("worker-1-36", "1.36.3", "false")).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c ctrlclient.WithWatch, key ctrlclient.ObjectKey, obj ctrlclient.Object, opts ...ctrlclient.GetOption) error {
+				if _, ok := obj.(*internalv1.NodePoolRelease); ok {
+					reads++
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}).Build()
 
 	resp, err := service.CreateNodePool(t.Context(), api.CreateNodePoolRequestObject{Body: &api.CreateNodePoolRequest{
 		ClusterID:      cluster.ID,
@@ -603,4 +614,5 @@ func TestCreateNodePool_RechecksReleaseWithLockedCluster(t *testing.T) {
 	require.True(t, ok, "expected CreateNodePool400JSONResponse, got %T", resp)
 	require.Contains(t, badRequest.Message, "wait for the control plane upgrade to 1.37.2 to finish")
 	tx.AssertNotCalled(t, "CreateNodePool", mock.Anything, mock.Anything)
+	require.Equal(t, 1, reads, "the release is read once, before the transaction")
 }
