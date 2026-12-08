@@ -161,7 +161,12 @@ func TestGetClusterSpireServer(t *testing.T) {
 	okNode := db.Node{ID: uuid.New(), Name: "ok", IP: "10.0.0.1", SpiffeEnabled: true}
 	errNode := db.Node{ID: uuid.New(), Name: "err", IP: "10.0.0.2", SpiffeEnabled: true}
 	slowNode := db.Node{ID: uuid.New(), Name: "slow", IP: "10.0.0.3", SpiffeEnabled: true}
-	noIPNode := db.Node{ID: uuid.New(), Name: "no-ip"}
+	noIPNode := db.Node{ID: uuid.New(), Name: "no-ip", SpiffeEnabled: true}
+	// This node runs no SPIRE agent, so it has no agent status to report.
+	metadataServiceNode := db.Node{
+		ID: uuid.New(), Name: "metadata-service", IP: "10.0.0.4", SpiffeEnabled: true,
+		NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, constants.DSXMetadataServiceURL),
+	}
 	expires := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
 
 	fake := &agenttest.FakeClient{GetSpireAgentStatusHook: func(ctx context.Context, node db.Node) (*nvkeproto.GetSpireAgentStatusResponse, error) {
@@ -190,10 +195,10 @@ func TestGetClusterSpireServer(t *testing.T) {
 	}{
 		{name: "cluster not found", getErr: db.ErrNotFound, want404: true},
 		{
-			name:    "reachable, error, timeout and no IP",
+			name:    "reachable, error, timeout and no IP, skipping a node without a SPIRE agent",
 			client:  fake,
 			cluster: db.Cluster{ID: clusterID, SpireServer: &db.ClusterSpireServer{Address: "spire.example.test", Port: 8081}},
-			nodes:   []db.Node{okNode, errNode, slowNode, noIPNode},
+			nodes:   []db.Node{okNode, errNode, slowNode, noIPNode, metadataServiceNode},
 			assertion: func(t *testing.T, got api.ClusterSpireServerStatus) {
 				t.Helper()
 				require.Equal(t, &api.SpireServer{Address: "spire.example.test", Port: 8081}, got.Requested)
@@ -211,6 +216,9 @@ func TestGetClusterSpireServer(t *testing.T) {
 				}
 				assert.Contains(t, *got.Nodes[1].Message, "connection refused")
 				assert.Contains(t, *got.Nodes[2].Message, "deadline exceeded")
+				for _, n := range got.Nodes {
+					assert.NotEqual(t, metadataServiceNode.ID, n.NodeID)
+				}
 			},
 		},
 		{

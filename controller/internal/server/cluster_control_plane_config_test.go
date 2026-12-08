@@ -99,6 +99,23 @@ func TestValidateCreateClusterRequestFields_ControlPlaneConfig(t *testing.T) {
 		require.Contains(t, err.Error(), "desiredCount must be at least 1")
 	})
 
+	t.Run("rejects a control plane naming two node-agent token sources", func(t *testing.T) {
+		svc := clusterService{}
+		req := validForgeCreateClusterRequest()
+		cp := validForgeControlPlaneConfig()
+		cp.DesiredCount = 1
+		cp.NodeAgentConfig = &api.NodeAgentConfig{Authentication: &api.NodeAgentAuthentication{
+			TLSJWT: &api.NodeAgentTLSJWTAuth{
+				TokenExchange:   &api.NodeAgentTokenExchangeAuth{},
+				MetadataService: &api.NodeAgentMetadataServiceAuth{},
+			},
+		}}
+		req.ControlPlaneConfig = cp
+
+		err := svc.ValidateCreateClusterRequestFields(req)
+		require.ErrorIs(t, err, ErrNodeAgentAuthenticationNotExclusive)
+	})
+
 	t.Run("rejects a reserved control-plane label", func(t *testing.T) {
 		svc := clusterService{}
 		req := validForgeCreateClusterRequest()

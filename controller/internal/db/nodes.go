@@ -143,8 +143,6 @@ var ErrMetadataServiceTokenRequiresTLSJWT = errors.New("metadataService token so
 // ValidateNodeAgentTokenSource rejects a token source the node's agent
 // settings cannot support.
 func (n Node) ValidateNodeAgentTokenSource() error {
-	// The stored shape names the source, so there is no unrecognized one to
-	// reject: either the metadata service block is there or it is not.
 	if n.UsesMetadataServiceToken() && (!n.NodeAgentTLSJWTEnabled || !n.NodeAgentExternalMTLSEnabled) {
 		return ErrMetadataServiceTokenRequiresTLSJWT
 	}

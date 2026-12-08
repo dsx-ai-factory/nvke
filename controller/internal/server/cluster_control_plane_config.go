@@ -166,6 +166,11 @@ func validateCreateClusterLevelControlPlane(
 	if ccpc.MaxSurge != nil && *ccpc.MaxSurge > 1 {
 		return errClusterMaxSurgeTooHigh
 	}
+	if ccpc.NodeAgentConfig != nil {
+		if err := validateNodeAgentAuthentication(ccpc.NodeAgentConfig.Authentication); err != nil {
+			return err
+		}
+	}
 
 	switch providerType {
 	case db.ProviderTypeCAPI:
