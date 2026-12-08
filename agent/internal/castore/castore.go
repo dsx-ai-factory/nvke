@@ -73,14 +73,14 @@ func (s *Store) WriteKey(name string, keyPEM []byte) error {
 	return s.write(name, name+".key", keyPEM, 0o600)
 }
 
-// Response returns Vault's stored signing response for the CA, or an error wrapping fs.ErrNotExist.
-func (s *Store) Response(name string) ([]byte, error) {
+// VaultResponse returns Vault's stored signing response for the CA, or an error wrapping fs.ErrNotExist.
+func (s *Store) VaultResponse(name string) ([]byte, error) {
 	return s.read(name, filepath.Join(stateDir, responseFile(name)))
 }
 
-// WriteResponse stores Vault's signing response for the CA before it is checked, so a retry checks the same
+// WriteVaultResponse stores Vault's signing response for the CA before it is checked, so a retry checks the same
 // answer again instead of asking Vault for another certificate.
-func (s *Store) WriteResponse(name string, response []byte) error {
+func (s *Store) WriteVaultResponse(name string, response []byte) error {
 	return s.write(name, filepath.Join(stateDir, responseFile(name)), response, 0o600)
 }
 

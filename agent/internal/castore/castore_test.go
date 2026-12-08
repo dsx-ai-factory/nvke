@@ -89,7 +89,7 @@ func TestWritesAreCreateOnce(t *testing.T) {
 		perm  fs.FileMode
 	}{
 		{name: "key", write: (*Store).WriteKey, read: (*Store).Key, path: "etcd/ca.key", perm: 0o600},
-		{name: "response", write: (*Store).WriteResponse, read: (*Store).Response, path: stateDir + "/etcd-ca.json", perm: 0o600},
+		{name: "response", write: (*Store).WriteVaultResponse, read: (*Store).VaultResponse, path: stateDir + "/etcd-ca.json", perm: 0o600},
 		{name: "cert", write: (*Store).WriteCert, read: (*Store).Cert, path: "etcd/ca.crt", perm: 0o644},
 	}
 	for _, w := range writes {
@@ -128,7 +128,7 @@ func TestWriteCertNeedsKey(t *testing.T) {
 func TestReadMissingIsNotExist(t *testing.T) {
 	s := open(t, t.TempDir())
 
-	for _, read := range []func(*Store, string) ([]byte, error){(*Store).Key, (*Store).Response, (*Store).Cert} {
+	for _, read := range []func(*Store, string) ([]byte, error){(*Store).Key, (*Store).VaultResponse, (*Store).Cert} {
 		_, err := read(s, FrontProxyCA)
 		assert.ErrorIs(t, err, fs.ErrNotExist)
 	}
