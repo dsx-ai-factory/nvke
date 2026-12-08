@@ -7,10 +7,15 @@
 package release
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"reflect"
+	"strings"
 
+	yamlv3 "go.yaml.in/yaml/v3"
 	"sigs.k8s.io/yaml"
 )
 
@@ -178,8 +183,12 @@ func Load(path string) (*Release, error) {
 	return r, nil
 }
 
-// Parse decodes and validates a spec. Unknown and duplicate fields are rejected.
+// Parse decodes and validates a spec. Unknown, duplicate and wrongly cased
+// fields are rejected, as is a second YAML document.
 func Parse(data []byte) (*Release, error) {
+	if err := singleDocument(data); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
 	var head struct {
 		APIVersion string `json:"apiVersion"`
 		Kind       string `json:"kind"`
@@ -191,6 +200,14 @@ func Parse(data []byte) (*Release, error) {
 		return nil, fmt.Errorf("%w: want apiVersion %s and kind %s, got %q and %q",
 			ErrInvalid, APIVersion, Kind, head.APIVersion, head.Kind)
 	}
+	// encoding/json matches field names case-insensitively, so check exact names first.
+	var raw any
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if err := exactFields(raw, reflect.TypeFor[Release](), ""); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
 	var r Release
 	if err := yaml.UnmarshalStrict(data, &r); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -199,4 +216,62 @@ func Parse(data []byte) (*Release, error) {
 		return nil, err
 	}
 	return &r, nil
+}
+
+// singleDocument rejects input holding more than one YAML document.
+func singleDocument(data []byte) error {
+	dec := yamlv3.NewDecoder(bytes.NewReader(data))
+	var doc yamlv3.Node
+	if err := dec.Decode(&doc); err != nil {
+		return err
+	}
+	if err := dec.Decode(&doc); !errors.Is(err, io.EOF) {
+		return errors.New("a spec is a single YAML document")
+	}
+	return nil
+}
+
+// exactFields walks decoded YAML alongside t and rejects any object key that
+// is not one of the struct's json names, spelled exactly.
+func exactFields(v any, t reflect.Type, path string) error {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil // a type mismatch is left to the strict decode
+		}
+		fields := map[string]reflect.Type{}
+		for i := range t.NumField() {
+			f := t.Field(i)
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			fields[name] = f.Type
+		}
+		for _, k := range sortedKeys(m) {
+			ft, ok := fields[k]
+			if !ok {
+				return fmt.Errorf("unknown field %q", path+k)
+			}
+			if err := exactFields(m[k], ft, path+k+"."); err != nil {
+				return err
+			}
+		}
+	case reflect.Slice:
+		items, _ := v.([]any)
+		for i, item := range items {
+			if err := exactFields(item, t.Elem(), fmt.Sprintf("%s[%d].", strings.TrimSuffix(path, "."), i)); err != nil {
+				return err
+			}
+		}
+	case reflect.Map:
+		m, _ := v.(map[string]any)
+		for _, k := range sortedKeys(m) {
+			if err := exactFields(m[k], t.Elem(), path+k+"."); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

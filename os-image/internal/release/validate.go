@@ -216,6 +216,9 @@ func (v *validator) groups(s *Spec) {
 	for _, d := range s.Packages.Base.Depends {
 		taken[relationName(d)] = true
 	}
+	for _, c := range s.Packages.Base.Conflicts {
+		taken[c] = true
+	}
 	for _, c := range s.Packages.Components {
 		taken[c.Provides], taken[c.Default] = true, true
 		for _, a := range c.Alternatives {
