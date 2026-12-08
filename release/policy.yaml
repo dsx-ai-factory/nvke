@@ -29,6 +29,13 @@ spec:
     l40s:
       selector: {provider: forge, ubuntu: "24.04", gpu: l40s}
 
+    # Kubernetes 1.37 on its own: every Forge stream of that minor, for a run
+    # that wants to qualify it without the 1.36 lanes. golden-path, l40s and
+    # full select the 1.37 streams as well, because a stream is added to the
+    # scopes that match its capabilities.
+    kube-1.37:
+      selector: {kube: "1.37"}
+
     # The DSX streams on their own. A provider selector is the only one that
     # separates the two lanes: the DSX streams carry their GPU model as the
     # Forge ones do, so a scope selecting on gpu alone would reach both.
@@ -123,6 +130,21 @@ spec:
       capabilities: {provider: forge, gpu: l40s, arch: amd64, ubuntu: "24.04", kube: "1.36"}
     - name: forge-l40s-amd64-ubuntu-26.04-kube-1.36
       capabilities: {provider: forge, gpu: l40s, arch: amd64, ubuntu: "26.04", kube: "1.36"}
+
+    # Kubernetes 1.37 on the same Forge matrix as 1.36. NVKE supports 1.36 and
+    # stages 1.37, so these qualify the next minor beside the supported one.
+    - name: forge-gb200-amd64-ubuntu-24.04-kube-1.37
+      capabilities: {provider: forge, gpu: gb200, arch: amd64, ubuntu: "24.04", kube: "1.37"}
+    - name: forge-gb200-arm64-ubuntu-24.04-kube-1.37
+      capabilities: {provider: forge, gpu: gb200, arch: arm64, ubuntu: "24.04", kube: "1.37"}
+    - name: forge-gb200-amd64-ubuntu-26.04-kube-1.37
+      capabilities: {provider: forge, gpu: gb200, arch: amd64, ubuntu: "26.04", kube: "1.37"}
+    - name: forge-gb200-arm64-ubuntu-26.04-kube-1.37
+      capabilities: {provider: forge, gpu: gb200, arch: arm64, ubuntu: "26.04", kube: "1.37"}
+    - name: forge-l40s-amd64-ubuntu-24.04-kube-1.37
+      capabilities: {provider: forge, gpu: l40s, arch: amd64, ubuntu: "24.04", kube: "1.37"}
+    - name: forge-l40s-amd64-ubuntu-26.04-kube-1.37
+      capabilities: {provider: forge, gpu: l40s, arch: amd64, ubuntu: "26.04", kube: "1.37"}
 
     # The perf stream, which runs in another org: the site node, the control
     # plane and the workers all land on a high memory CPU type.

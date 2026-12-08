@@ -72,6 +72,24 @@ func matches(version, constraint string) bool {
 	return true
 }
 
+// Matches reports whether a version starts with the constraint's parts, as
+// the strategies that take a constraint compare it. A planner that is given one
+// version for a plan of several streams uses it to tell which streams the
+// version belongs to.
+func Matches(version, constraint string) bool { return matches(version, constraint) }
+
+// IsVersion reports whether s is a dotted version of numbers, with or without a
+// leading v and a prerelease or build suffix, such as 1.37.2 or 1.37.0-rc.1. A
+// URL or a word such as latest is not. It reads the version as Matches does, so
+// a prerelease is routed by its minor like any other version.
+func IsVersion(s string) bool {
+	core := strings.TrimPrefix(s, "v")
+	core, _, _ = strings.Cut(core, "+")
+	core, _, _ = strings.Cut(core, "-")
+	_, ok := numericParts(core)
+	return ok
+}
+
 // HighestMatching returns the highest of the candidates that starts with the
 // constraint's parts. It is how a strategy that is given its candidates picks
 // one, as a strategy that reads them from a source does with what it reads.

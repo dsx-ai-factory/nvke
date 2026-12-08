@@ -372,3 +372,43 @@ func TestShippedPolicyRunsKapsBenchOnThePerfStreamOnly(t *testing.T) {
 		}
 	}
 }
+
+// kube-1.37 is the scope a run uses to qualify the next minor alone, so it must
+// select the six Forge 1.37 streams and nothing else, and the perf stream, which
+// has no 1.37 counterpart, must stay on 1.36.
+func TestShippedPolicyKube137ScopeSelectsTheForge137Streams(t *testing.T) {
+	p, err := LoadPolicy("../../policy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, ok := p.Spec.Scopes["kube-1.37"]
+	if !ok {
+		t.Fatal("the policy has no kube-1.37 scope")
+	}
+
+	t.Log("Testing: kube-1.37 selects exactly the six Forge 1.37 streams")
+	var got []string
+	for _, s := range p.Spec.Streams {
+		if scope.Matches(s) {
+			got = append(got, s.Name)
+		}
+	}
+	want := []string{
+		"forge-gb200-amd64-ubuntu-24.04-kube-1.37",
+		"forge-gb200-arm64-ubuntu-24.04-kube-1.37",
+		"forge-gb200-amd64-ubuntu-26.04-kube-1.37",
+		"forge-gb200-arm64-ubuntu-26.04-kube-1.37",
+		"forge-l40s-amd64-ubuntu-24.04-kube-1.37",
+		"forge-l40s-amd64-ubuntu-26.04-kube-1.37",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("kube-1.37 selects %v, want %v", got, want)
+	}
+
+	t.Log("Testing: the perf stream is still Kubernetes 1.36 only")
+	for _, s := range p.Spec.Streams {
+		if s.Capabilities["profile"] == "perf" && s.Capabilities["kube"] != "1.36" {
+			t.Errorf("perf stream %s is on kube %s, want 1.36", s.Name, s.Capabilities["kube"])
+		}
+	}
+}

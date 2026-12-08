@@ -41,7 +41,7 @@ const summaryTestPlan = `{
           "capabilities": {"arch": "amd64", "gpu": "gb200", "kube": "1.36", "ubuntu": "24.04"},
           "dependencies": [
             {"name": "kube", "version": "1.36.3"},
-            {"name": "os-image-amd64", "url": "https://cdn.example/custom/nvke-node-non-fde-ubuntu-24.04.5-amd64.qcow2"}
+            {"name": "os-image-amd64", "url": "https://cdn.example/custom/nvke-node-non-fde-ubuntu-24.04.5-amd64.qcow2", "overridden": true}
           ]
         },
         {
@@ -173,6 +173,39 @@ func TestSummaryPlan(t *testing.T) {
 	if strings.Contains(got, "| Stream |") {
 		t.Errorf("the plan summary has a table of streams; each stream's section shows its capabilities:\n%s", got)
 	}
+}
+
+// A version override reaches only the streams on its minor, so the summary marks
+// an entry overridden where the override chose it and not on the streams it
+// skipped, though the plan names the override for all of them.
+func TestSummaryPlanMarksOnlyWhatAnOverrideChose(t *testing.T) {
+	plan := `{
+  "subject": "nvke",
+  "version": "v0.25.0-rc.1",
+  "scope": "golden-path",
+  "overrides": ["kube"],
+  "combinations": [
+    {
+      "id": "c",
+      "streams": [
+        {"name": "s-1.36", "capabilities": {"kube": "1.36"}, "dependencies": [{"name": "kube", "version": "1.36.3", "overridden": true}]},
+        {"name": "s-1.37", "capabilities": {"kube": "1.37"}, "dependencies": [{"name": "kube", "version": "1.37.2"}]}
+      ]
+    }
+  ]
+}`
+	got, err := runSummaryCmd(t, "plan", "--plan", writeFile(t, "plan.json", plan))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Log("Testing: the stream the override chose is marked, and the one it skipped is not")
+	assertLines(t, got,
+		"##### Stream `s-1.36`",
+		"| kube | `1.36.3` |  | yes |",
+		"##### Stream `s-1.37`",
+		"| kube | `1.37.2` |  |  |",
+	)
 }
 
 // TestCapabilities checks which capabilities a stream's line shows and in what
