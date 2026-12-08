@@ -165,9 +165,9 @@ A node's kubelet `featureGates` is the `kubeletFeatureGates` of its node set, me
 
 An upgrade carries the stored arguments to the target version unchanged. For the control plane, the update handler already appends a snapshot with the target version, and the arguments are copied into it. For a node pool, the node pool controller copies the pool's map into the new node set it creates for the target version. If the same request changes the arguments, the new ones go into the new snapshot or node set instead.
 
-The controller doesn't check the arguments against the target version. A flag or gate the target version has removed, or a gate it has locked to the other value, stops the new nodes' components; see [When an argument is wrong](#when-an-argument-is-wrong). The caller changes the arguments before the upgrade, or in the same request.
+Only NVKE's own rules are re-run against the target version, on the arguments carried over too: a flag NVKE has started setting since they were stored is rejected with a 400 naming it, and the caller drops it in the same request. Nothing checks whether a flag or gate exists in the target version. A flag or gate the target version has removed, or a gate it has locked to the other value, stops the new nodes' components; see [When an argument is wrong](#when-an-argument-is-wrong). The caller changes the arguments before the upgrade, or in the same request.
 
-**Control plane, today.** The upgrade reconciler (`controller/internal/controllers/controlplane/k8s_upgrade.go`) already writes the target version into `kubeadm-config` before it starts replacing control-plane nodes. It does that through the `UpdateKubeadmConfigMap` workflow, which calls `EnsureKubernetesVersionInClusterConfiguration` in `controller/internal/kubeadmconfig/reconcile.go`. In the same step, it rewrites each component's operator arguments from the new snapshot: it removes the flags the previous snapshot set and the new one doesn't, and sets the new values. Because operator arguments can't name a flag NVKE sets, this never touches NVKE's flags. `feature-gates` is recomputed from the new snapshot and the gates NVKE sets on the target version, and replaces the old value rather than adding to it, so a pre-1.36 cluster's `ImageVolume=true` is dropped. It uses the same `reconcileClusterConfiguration` helper, which already handles both the v1beta3 and v1beta4 shapes. The rest of the upgrade is unchanged: new-version nodes replace old ones, then `kubeadm upgrade apply` upgrades the add-ons.
+**Control plane, today.** The upgrade reconciler (`controller/internal/controllers/controlplane/k8s_upgrade.go`) already writes the target version into `kubeadm-config` before it starts replacing control-plane nodes. It does that through the `UpdateKubeadmConfigMap` workflow, which calls `EnsureKubernetesVersionInClusterConfiguration` in `controller/internal/kubeadmconfig/reconcile.go`. In the same step, it rewrites each component's operator arguments from the new snapshot: it removes the flags any earlier snapshot set and the new one doesn't, and sets the new values. Because operator arguments can't name a flag NVKE sets, this never touches NVKE's flags. `feature-gates` is recomputed from the new snapshot and the gates NVKE sets on the target version, and replaces the old value rather than adding to it, so a pre-1.36 cluster's `ImageVolume=true` is dropped. It uses the same `reconcileClusterConfiguration` helper, which already handles both the v1beta3 and v1beta4 shapes. The rest of the upgrade is unchanged: new-version nodes replace old ones, then `kubeadm upgrade apply` upgrades the add-ons.
 
 **Control plane, under isolation.** There is no ConfigMap to update. Each new-version host renders its configuration file from the new snapshot. A host still on the old version stays pinned to the old snapshot until it is replaced. If its file is rewritten before then, for example to update etcd membership, the rewrite renders from that snapshot too. Otherwise a phase re-run there would start old-version components with the new arguments.
 
@@ -179,7 +179,7 @@ The controller doesn't check the arguments against the target version. A flag or
 
 A control-plane update with different `extraArgs` appends a snapshot, and because they are rollout fields, the control-plane nodes are replaced one at a time, as for any other rollout change.
 
-**Today.** Before the first node is replaced, the rollout rewrites the operator arguments in `kubeadm-config` from the new snapshot, with the same step the upgrade uses. Otherwise replacement nodes would join with the old arguments.
+**Today.** Before the first node is replaced, the rollout rewrites the operator arguments in `kubeadm-config` from the new snapshot, with the same step the upgrade uses. Otherwise replacement nodes would join with the old arguments. No control-plane node joins until the rewrite is done. With `enableCPNodeRecycling: false` the rewrite still happens, so nodes added or replaced later get the new arguments, but running nodes keep the old ones until recycling is turned on or they are replaced; their rollout-required condition shows the difference.
 
 **Control-plane isolation.** Each replacement host renders from the new snapshot. No ConfigMap step is needed.
 
@@ -193,7 +193,9 @@ A flag the version doesn't know, a gate it doesn't know, a gate locked to the ot
 
 A flag can also be accepted and still break the cluster, for example one that points at a file that isn't on the host, or one that overrides a value kubeadm sets.
 
-The fix is to correct the arguments with another update. How a stuck rollout picks up the corrected snapshot is the controller's existing rollout behavior, which this design doesn't change.
+The join fails at kubeadm's `wait-control-plane` phase and is retried. With `maxSurge: 0` the old node was removed first, so the control plane is one node short until this is fixed.
+
+The fix is an update with corrected arguments. The controller rewrites `kubeadm-config` from the corrected snapshot, even while the rollout is stalled, and the stuck node's next join attempt reads the corrected arguments and joins. The node is still pinned to the bad snapshot, so the rollout then replaces it like any other node on an older snapshot.
 
 ## Security considerations
 
@@ -216,7 +218,7 @@ With today's bootstrap, the control-plane arguments live in `kube-system/kubeadm
 
 Each step is its own pull request, in this order:
 
-1. Control-plane `extraArgs` in the controller: create and update, the list of flags NVKE sets, storage in the snapshot, the rollout fields, rendering for today's bootstrap, and the `kubeadm-config` step for upgrades and argument changes.
+1. Control-plane `extraArgs` in the controller, in two pull requests: creation, with the list of flags NVKE sets, storage in the snapshot and rendering for today's bootstrap (#2395); then update, the rollout fields, the `kubeadm-config` step for upgrades and argument changes, and recovery from a bad argument.
 2. `ControlPlaneClass.featureGates` in the management engine, rendered into `extraArgs` on create and update.
 3. Node pool `kubeletFeatureGates`, with rendering and a database migration for pools and node sets, once the node pool review settles where the gates come from.
 4. The documentation and a demo script. See [Documentation](#documentation).

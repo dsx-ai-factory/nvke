@@ -108,8 +108,9 @@ func (config *InitConfig) Render() (*BootstrapArtifacts, error) {
 	// The create handler has already run ValidateExtraArgs, so this only fails
 	// if the renderer changed underneath stored arguments: a later NVKE release
 	// that starts setting a flag a cluster's arguments already set fails here.
-	// Init runs only at creation, so that can't happen yet. Anything that
-	// re-renders stored arguments later has to decide what to do about it.
+	// Init runs only at creation, so that can't happen yet. Later re-renders go
+	// through SetOperatorExtraArgsInClusterConfiguration, which fails the same
+	// way, and the update handler runs ValidateExtraArgs on carried arguments.
 	if err := applyExtraArgs(&clusterConfig, cfg.KubernetesVersion, cfg.ExtraArgs); err != nil {
 		return nil, fmt.Errorf("applying control-plane extraArgs: %w", err)
 	}

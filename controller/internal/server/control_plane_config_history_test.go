@@ -38,7 +38,7 @@ func TestGetClusterControlPlaneConfigHistory(t *testing.T) {
 		cfg1Spec.SetNico(db.NicoControlPlaneProvider{Release: "os-v1", ConfigProfile: "cfg-v1"})
 		cfg2Spec := db.ControlPlaneConfigSpec{KubernetesVersion: "1.34.2"}
 		cfg2Spec.SetNico(db.NicoControlPlaneProvider{Release: "os-v1", ConfigProfile: "cfg-v1"})
-		cfg3Spec := db.ControlPlaneConfigSpec{KubernetesVersion: "1.34.2", TeleportEnabled: true}
+		cfg3Spec := db.ControlPlaneConfigSpec{KubernetesVersion: "1.34.2", TeleportEnabled: true, SchedulerExtraArgs: map[string]string{"v": "4"}}
 		cfg3Spec.SetNico(db.NicoControlPlaneProvider{Release: "os-v2", ConfigProfile: "cfg-v1"})
 
 		mockDB := &testutil.MockDB{}
@@ -107,7 +107,7 @@ func TestGetClusterControlPlaneConfigHistory(t *testing.T) {
 		assert.Equal(t, "1.33.6", *out.Changes[1].ChangedFields[0].From)
 		assert.Equal(t, "1.34.2", out.Changes[1].ChangedFields[0].To)
 
-		// Third snapshot: release and teleport toggled; not current.
+		// Third snapshot: release, teleport and the scheduler's arguments changed; not current.
 		assert.Equal(t, cfg3, out.Changes[2].ConfigurationID)
 		assert.False(t, out.Changes[2].IsCurrent)
 		fields := map[string]string{}
@@ -116,6 +116,7 @@ func TestGetClusterControlPlaneConfigHistory(t *testing.T) {
 		}
 		assert.Equal(t, "os-v2", fields["release"])
 		assert.Equal(t, "true", fields["teleportEnabled"])
+		assert.JSONEq(t, `{"v":"4"}`, fields["scheduler.extraArgs"])
 		assert.NotContains(t, fields, "kubernetesVersion")
 
 		mockDB.AssertExpectations(t)

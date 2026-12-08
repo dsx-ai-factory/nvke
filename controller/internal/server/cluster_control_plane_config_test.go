@@ -499,6 +499,125 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 	}
 }
 
+func TestApplyClusterControlPlaneConfigUpdate_ExtraArgs(t *testing.T) {
+	const version = "1.36.3"
+	args := func(kv ...string) map[string]string {
+		out := map[string]string{}
+		for i := 0; i < len(kv); i += 2 {
+			out[kv[i]] = kv[i+1]
+		}
+		return out
+	}
+	component := func(m map[string]string) *api.ControlPlaneComponentConfig {
+		return &api.ControlPlaneComponentConfig{ExtraArgs: m}
+	}
+	maxSurge := 1
+
+	tests := []struct {
+		name    string
+		current db.ControlPlaneConfigSpec
+		target  string // the cluster's Kubernetes version after this PATCH
+		req     api.UpdateClusterControlPlaneConfig
+		want    *db.ControlPlaneConfigSpec // the snapshot written; nil writes none
+		wantErr string
+	}{
+		{
+			name:    "replaces a component and keeps the ones left out",
+			current: db.ControlPlaneConfigSpec{APIServerExtraArgs: args("v", "2"), SchedulerExtraArgs: args("v", "4")},
+			req:     api.UpdateClusterControlPlaneConfig{APIServer: component(args("max-requests-inflight", "800"))},
+			want:    &db.ControlPlaneConfigSpec{APIServerExtraArgs: args("max-requests-inflight", "800"), SchedulerExtraArgs: args("v", "4")},
+		},
+		{
+			name:    "an empty component clears it",
+			current: db.ControlPlaneConfigSpec{SchedulerExtraArgs: args("v", "4")},
+			req:     api.UpdateClusterControlPlaneConfig{Scheduler: component(nil)},
+			want:    &db.ControlPlaneConfigSpec{},
+		},
+		{
+			name:    "the same arguments again write nothing",
+			current: db.ControlPlaneConfigSpec{SchedulerExtraArgs: args("v", "4")},
+			req:     api.UpdateClusterControlPlaneConfig{Scheduler: component(args("v", "4"))},
+		},
+		{
+			name:    "a flag NVKE sets",
+			req:     api.UpdateClusterControlPlaneConfig{ControllerManager: component(args("profiling", "true"))},
+			wantErr: `controllerManager.extraArgs: flag "profiling" is set by NVKE`,
+		},
+		{
+			name:    "a gate that sets a whole stage",
+			req:     api.UpdateClusterControlPlaneConfig{APIServer: component(args("feature-gates", "AllAlpha=true"))},
+			wantErr: `apiServer.extraArgs: feature gate "AllAlpha"`,
+		},
+		{
+			// Stored before NVKE started setting the flag.
+			name:    "an upgrade re-checks carried arguments",
+			current: db.ControlPlaneConfigSpec{ControllerManagerExtraArgs: args("terminated-pod-gc-threshold", "100")},
+			target:  "1.36.4",
+			wantErr: `controllerManager.extraArgs: flag "terminated-pod-gc-threshold" is set by NVKE`,
+		},
+		{
+			name:    "the same upgrade dropping the flag",
+			current: db.ControlPlaneConfigSpec{ControllerManagerExtraArgs: args("terminated-pod-gc-threshold", "100")},
+			target:  "1.36.4",
+			req:     api.UpdateClusterControlPlaneConfig{ControllerManager: component(nil)},
+			want:    &db.ControlPlaneConfigSpec{KubernetesVersion: "1.36.4"},
+		},
+		{
+			name:    "an unrelated update doesn't re-check them",
+			current: db.ControlPlaneConfigSpec{ControllerManagerExtraArgs: args("terminated-pod-gc-threshold", "100")},
+			req:     api.UpdateClusterControlPlaneConfig{MaxSurge: &maxSurge},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			currentID := uuid.New()
+			tt.current.KubernetesVersion = version
+			target := tt.target
+			if target == "" {
+				target = version
+			}
+			cluster := &db.Cluster{
+				ID:                uuid.New(),
+				KubernetesVersion: target,
+				ControlPlaneVIP:   "172.31.0.10",
+				ControlPlaneConfig: db.ControlPlaneConfig{
+					ConfigurationID:        currentID,
+					DesiredCount:           3,
+					ControlPlaneConfigSpec: tt.current,
+				},
+			}
+			tx := &testutil.MockTx{}
+			tx.On("GetControlPlaneConfiguration", mock.Anything, currentID).
+				Return(db.ControlPlaneConfiguration{ID: currentID, ClusterID: cluster.ID, Config: tt.current}, nil).Maybe()
+			var written *db.ControlPlaneConfigSpec
+			tx.On("CreateControlPlaneConfiguration", mock.Anything, mock.Anything).Run(func(a mock.Arguments) {
+				written = &a.Get(1).(*db.ControlPlaneConfiguration).Config
+			}).Return(db.ControlPlaneConfiguration{ID: uuid.New(), ClusterID: cluster.ID}, nil).Maybe()
+
+			svc := clusterService{}
+			err := svc.applyClusterControlPlaneConfigUpdate(t.Context(), tx, cluster, &tt.req)
+			if tt.wantErr != "" {
+				var badRequest *badRequestError
+				require.ErrorAs(t, err, &badRequest)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				assert.Nil(t, written, "a rejected update writes no snapshot")
+				return
+			}
+			require.NoError(t, err)
+			if tt.want == nil {
+				assert.Nil(t, written)
+				return
+			}
+			require.NotNil(t, written)
+			if tt.want.KubernetesVersion == "" {
+				tt.want.KubernetesVersion = version
+			}
+			assert.True(t, written.KubeadmConfigEqual(*tt.want), "wrote %+v", *written)
+		})
+	}
+}
+
 // TestApplyClusterControlPlaneConfigUpdate_AdoptedControlPlane pins that an
 // adopted control plane refuses every rollout change, the Kubernetes version
 // included, and any desiredCount change.
@@ -515,6 +634,11 @@ func TestApplyClusterControlPlaneConfigUpdate_AdoptedControlPlane(t *testing.T) 
 		{name: "kubernetesVersion change", version: "1.37.0", wantBad: "kubernetesVersion"},
 		{name: "configProfile change", req: api.UpdateClusterControlPlaneConfig{Nico: &api.NicoControlPlaneProviderUpdate{ConfigProfile: &newProfile}}, wantBad: "configProfile"},
 		{name: "release change", req: api.UpdateClusterControlPlaneConfig{Nico: &api.NicoControlPlaneProviderUpdate{Release: &newRelease}}, wantBad: "release"},
+		{
+			name:    "extraArgs change",
+			req:     api.UpdateClusterControlPlaneConfig{Scheduler: &api.ControlPlaneComponentConfig{ExtraArgs: map[string]string{"v": "4"}}},
+			wantBad: "scheduler.extraArgs",
+		},
 		{name: "desiredCount increase", req: api.UpdateClusterControlPlaneConfig{DesiredCount: ptr.To(5)}, wantBad: "desiredCount"},
 		{name: "desiredCount decrease", req: api.UpdateClusterControlPlaneConfig{DesiredCount: ptr.To(1)}, wantBad: "desiredCount"},
 		{name: "configProfile change on a cluster that was not adopted", req: api.UpdateClusterControlPlaneConfig{Nico: &api.NicoControlPlaneProviderUpdate{ConfigProfile: &newProfile}}, notAdopted: true},
