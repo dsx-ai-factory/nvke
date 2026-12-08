@@ -63,6 +63,12 @@ type NodePoolSpec struct {
 	NodeLabels map[string]string
 	// NodeTaints are applied to the pool's nodes at creation by every builder but NICo VMs.
 	NodeTaints []api.NodeTaint
+	// IpxeScript, BootstrapFiles, PreBootstrapCommands and PostBootstrapCommands are a NICo VMs pool's explicit
+	// bootstrap inputs, used in place of Release.
+	IpxeScript            string
+	BootstrapFiles        []api.CloudInitFile
+	PreBootstrapCommands  []string
+	PostBootstrapCommands []string
 }
 
 // ControlPlane describes the control-plane pools plus cluster-wide knobs.
@@ -771,6 +777,10 @@ func buildNicoVMSNodePool(spec NodePoolSpec) (api.NodePoolCreateConfig, error) {
 			Release:               spec.Release,
 			ConfigProfile:         spec.ConfigProfile,
 			DiskSelectionStrategy: api.DiskSelectionStrategyCreate(spec.DiskSelectionStrategy),
+			IpxeScript:            spec.IpxeScript,
+			BootstrapFiles:        spec.BootstrapFiles,
+			PreBootstrapCommands:  spec.PreBootstrapCommands,
+			PostBootstrapCommands: spec.PostBootstrapCommands,
 		},
 	}
 	if spec.SystemReservedMemory != "" {
