@@ -101,6 +101,10 @@ func validateControllerManagedControlPlaneUpdate(test *tenantTest) {
 // supplies the kubeadm that has to serve the target.
 const controlPlaneControllerRollKubernetesVersion = "1.36.4"
 
+// controlPlaneControllerStartKubernetesVersion is the start version for rows that
+// upgrade to the roll version and must remain below it.
+const controlPlaneControllerStartKubernetesVersion = "1.36.3"
+
 // validateControllerManagedControlPlaneRollingUpdate bumps the control-plane
 // config revision and asserts the controller rolls the old nodes onto new ones at
 // the same desired count, Ready in both the controller and the tenant API (mirrors the

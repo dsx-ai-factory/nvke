@@ -190,6 +190,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		shape: clusterShape{
 			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1, NodeLabels: map[string]string{controlPlaneTestLabelKey: "true"}},
 			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+			kubernetesVersion:  controlPlaneControllerStartKubernetesVersion,
 		},
 		// 15m, matching the nico-containers entry below. The roll waits on a
 		// replacement node reaching KubernetesReady, and the local-entrypoint
@@ -209,6 +210,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		shape: clusterShape{
 			controlPlaneConfig:     &nvke.ControlPlaneConfigSpec{DesiredCount: 1},
 			withoutControlPlaneVIP: true,
+			kubernetesVersion:      controlPlaneControllerStartKubernetesVersion,
 		},
 		options:  nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
 		validate: validations{provisioningOnly: true, controlPlaneController: true, noVIPControllerScale: true, noVIPUpgrade: true},
@@ -239,6 +241,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		shape: clusterShape{
 			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
 			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+			kubernetesVersion:  controlPlaneControllerStartKubernetesVersion,
 		},
 		options: nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
 		validate: validations{
