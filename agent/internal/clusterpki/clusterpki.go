@@ -89,13 +89,18 @@ func VerifyIntermediate(certPEM, rootPEM []byte, rootSHA384 string, key crypto.P
 
 // parseOne parses PEM that holds exactly one certificate and nothing else but surrounding whitespace.
 func parseOne(data []byte) (*x509.Certificate, error) {
-	// pem.Decode skips anything before the first BEGIN line, so check the start first.
-	if !strings.HasPrefix(strings.TrimSpace(string(data)), "-----BEGIN CERTIFICATE-----") {
+	trimmed := strings.TrimSpace(string(data))
+	// pem.Decode skips text, and blocks it cannot parse, before the block it returns. So the input must start
+	// with the certificate, and the decoded part must hold no other BEGIN line.
+	if !strings.HasPrefix(trimmed, "-----BEGIN CERTIFICATE-----") {
 		return nil, errors.New("no PEM certificate at the start")
 	}
-	block, rest := pem.Decode(data)
+	block, rest := pem.Decode([]byte(trimmed))
 	if block == nil || block.Type != "CERTIFICATE" {
 		return nil, errors.New("no PEM certificate")
+	}
+	if strings.Count(trimmed[:len(trimmed)-len(rest)], "-----BEGIN") != 1 {
+		return nil, errors.New("malformed PEM block before the certificate")
 	}
 	if len(strings.TrimSpace(string(rest))) != 0 {
 		return nil, errors.New("content after the PEM certificate")

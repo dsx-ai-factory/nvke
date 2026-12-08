@@ -173,7 +173,13 @@ func TestVerifyIntermediate(t *testing.T) {
 		},
 		{name: "surrounding whitespace", cert: append(append([]byte("\n  \n"), valid...), "\n\n"...)},
 		{name: "not PEM", cert: []byte("not a certificate"), wantErr: "no PEM certificate"},
+		{name: "spaces on the BEGIN line", cert: append([]byte(" \t"), valid...)},
 		{name: "text before the certificate", cert: append([]byte("injected\n"), valid...), wantErr: "no PEM certificate at the start"},
+		{
+			name:    "malformed certificate block before the certificate",
+			cert:    append([]byte("-----BEGIN CERTIFICATE-----\n!!not base64!!\n-----END CERTIFICATE-----\n"), valid...),
+			wantErr: "malformed PEM block before the certificate",
+		},
 		{name: "two certificates", cert: append(append([]byte{}, valid...), root.pem...), wantErr: "content after the PEM certificate"},
 		{name: "text after the certificate", cert: append(append([]byte{}, valid...), "trailing"...), wantErr: "content after the PEM certificate"},
 		{name: "a private key, not a certificate", cert: []byte("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"), wantErr: "no PEM certificate"},
