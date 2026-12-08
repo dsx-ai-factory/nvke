@@ -1245,21 +1245,27 @@ func getTestNicoMachine(t *testing.T, k8sClient client.Client) *nicov1.NicoMachi
 	return nicoMachine
 }
 
-// A site stood up without SPIFFE has no SPIRE server and no trust domain, so
-// asking for a join token fails with "trust domain is missing". That error is
-// not retryable, so the node never gets a CAPI machine and the cluster sits in
-// Provisioning for good. The join token has to be skipped, not attempted.
-func TestCreateCAPISpireJoinTokenSkippedWhenSpiffeDisabled(t *testing.T) {
-	node := db.Node{ID: uuid.New()}
+// A node that runs no SPIRE agent must not reach SPIRE for a join token:
+// without a trust domain the call fails unretryably and the node never gets a
+// CAPI machine.
+func TestCreateCAPISpireJoinTokenSkippedWithoutASpireAgent(t *testing.T) {
+	tests := map[string]db.Node{
+		"SPIFFE is off":                   {ID: uuid.New(), SpireAttestationMethod: db.SpireAttestationMethodJoinToken},
+		"the agent uses metadata service": {ID: uuid.New(), SpiffeEnabled: true, NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "")},
+	}
 
-	a := &Activities{cfg: config.Config{
-		SpiffeEnabled: false,
-		NodeAgent:     config.NodeAgentConfig{SpireAttestationMethod: config.SpireAttestationMethodJoinToken},
-	}}
-	token, path, err := a.createCAPISpireJoinToken(context.Background(), node)
-	require.NoError(t, err, "must not reach SPIRE when SPIFFE is off")
-	assert.Empty(t, token)
-	assert.Empty(t, path)
+	for name, node := range tests {
+		t.Run(name, func(t *testing.T) {
+			a := &Activities{cfg: config.Config{
+				SpiffeEnabled: node.SpiffeEnabled,
+				NodeAgent:     config.NodeAgentConfig{SpireAttestationMethod: config.SpireAttestationMethodJoinToken},
+			}}
+			token, path, err := a.createCAPISpireJoinToken(context.Background(), node)
+			require.NoError(t, err, "must not reach SPIRE for a node without a SPIRE agent")
+			assert.Empty(t, token)
+			assert.Empty(t, path)
+		})
+	}
 }
 
 func TestForgeIdentityFromNode(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
+	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
@@ -96,6 +97,23 @@ func TestValidateCreateClusterRequestFields_ControlPlaneConfig(t *testing.T) {
 		err := svc.ValidateCreateClusterRequestFields(req)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "desiredCount must be at least 1")
+	})
+
+	t.Run("rejects a control plane naming two node-agent token sources", func(t *testing.T) {
+		svc := clusterService{}
+		req := validForgeCreateClusterRequest()
+		cp := validForgeControlPlaneConfig()
+		cp.DesiredCount = 1
+		cp.NodeAgentConfig = &api.NodeAgentConfig{Authentication: &api.NodeAgentAuthentication{
+			TLSJWT: &api.NodeAgentTLSJWTAuth{
+				TokenExchange:   &api.NodeAgentTokenExchangeAuth{},
+				MetadataService: &api.NodeAgentMetadataServiceAuth{},
+			},
+		}}
+		req.ControlPlaneConfig = cp
+
+		err := svc.ValidateCreateClusterRequestFields(req)
+		require.ErrorIs(t, err, ErrNodeAgentAuthenticationNotExclusive)
 	})
 
 	t.Run("rejects a reserved control-plane label", func(t *testing.T) {
@@ -1019,9 +1037,11 @@ func TestControlPlaneConfigSpecFromCreateAPI_NestedProviders(t *testing.T) {
 	})
 
 	t.Run("nested infra lands on the stored provider payload", func(t *testing.T) {
+		metadataService := nodeAgentMetadataServiceAPI(nil)
 		cfg := &api.CreateClusterControlPlaneConfig{
-			DesiredCount: 3,
-			NodeLabels:   map[string]string{"role": "cp"},
+			DesiredCount:    3,
+			NodeLabels:      map[string]string{"role": "cp"},
+			NodeAgentConfig: &api.NodeAgentConfig{Authentication: metadataService},
 			Infra: &api.InfraControlPlaneProvider{
 				MachineTemplate:    tmpl,
 				PreKubeadmCommands: []string{"prep"},
@@ -1036,6 +1056,9 @@ func TestControlPlaneConfigSpecFromCreateAPI_NestedProviders(t *testing.T) {
 		assert.JSONEq(t, `{"kind":"DockerMachineTemplate"}`, string(spec.Capi.InfraMachineTemplatePreferences[0]))
 		assert.Empty(t, spec.Capi.SpireAttestationMethod)
 		assert.Equal(t, []string{"prep"}, spec.Capi.PreKubeadmCommands)
+		assert.Equal(t, db.NodeAgentTokenSourceMetadataService, spec.NodeAgentConfig.NodeAgentSettings().TokenSource())
+		assert.Equal(t, nodeAgentMetadataServiceAPI(ptr.To(constants.DSXMetadataServiceURL)),
+			apiNodeAgentConfigFromDB(spec.NodeAgentConfig).Authentication)
 	})
 }
 

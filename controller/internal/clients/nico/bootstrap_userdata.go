@@ -99,7 +99,7 @@ func renderUserData(
 
 	var trustDomain string
 	var trustBundle string
-	if node.SpiffeEnabled {
+	if node.NeedsSpireAgent() {
 		trustDomain, trustBundle, err = deps.GetTrustDomainBundle(ctx, deps.Config)
 		if err != nil {
 			return "", fmt.Errorf("failed to get trust domain and bundle: %w", err)
@@ -161,7 +161,7 @@ func renderUserData(
 		KubernetesVersion:     kubernetesVersion,
 		NodeAgentPort:         deps.Config.NodeAgent.Port,
 		OvnEnabled:            cni.ovnEnabled,
-		SpiffeEnabled:         node.SpiffeEnabled,
+		SpiffeEnabled:         node.NeedsSpireAgent(),
 		SpireServerAddress:    deps.Config.SpireServerAddress,
 		SpireServerPort:       deps.Config.SpireServerPort,
 		TrustBundle:           trustBundle,

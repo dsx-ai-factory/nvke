@@ -67,15 +67,18 @@ func TestUnit_UpdateNodePreservesSecurityProfile(t *testing.T) {
 	created.SpireAttestationMethod = db.SpireAttestationMethodDSXIMDS
 	created.NodeAgentExternalMTLSEnabled = true
 	created.NodeAgentTLSJWTEnabled = true
+	created.NodeAgent = db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "")
 	updated, err := database.UpdateNode(ctx, &created)
 	require.NoError(t, err)
 	require.Equal(t, db.SpireAttestationMethodTPM, updated.SpireAttestationMethod)
 	require.False(t, updated.NodeAgentExternalMTLSEnabled)
 	require.False(t, updated.NodeAgentTLSJWTEnabled)
+	require.Empty(t, updated.NodeAgentTokenSource())
 
 	stored, err := database.GetNode(ctx, node.ID)
 	require.NoError(t, err)
 	require.Equal(t, updated.SpireAttestationMethod, stored.SpireAttestationMethod)
+	require.Empty(t, stored.NodeAgentTokenSource())
 }
 
 func TestUnit_NodeValidateSecurityProfile(t *testing.T) {
@@ -91,11 +94,33 @@ func TestUnit_NodeValidateSecurityProfile(t *testing.T) {
 			SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS,
 			NodeAgentExternalMTLSEnabled: true, NodeAgentTLSJWTEnabled: true,
 		}},
-		"missing attestation method": {node: db.Node{}, wantErr: "invalid SPIRE attestation method"},
-		"DSX IMDS without SPIFFE":    {node: db.Node{SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS}, wantErr: "requires SPIFFE"},
+		"no attestation method without a SPIRE agent": {node: db.Node{}},
+		"no attestation method with a SPIRE agent": {node: db.Node{
+			SpiffeEnabled: true,
+		}, wantErr: "requires a SPIRE attestation method"},
+		"unknown attestation method": {node: db.Node{
+			SpiffeEnabled: true, SpireAttestationMethod: "other",
+		}, wantErr: "invalid SPIRE attestation method"},
+		"DSX IMDS without SPIFFE": {node: db.Node{SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS}, wantErr: "requires SPIFFE"},
+		"DSX IMDS on a node whose agent uses the metadata service": {node: db.Node{
+			SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS,
+			NodeAgentExternalMTLSEnabled: true, NodeAgentTLSJWTEnabled: true,
+			NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
+		}, wantErr: "requires SPIFFE and a SPIRE agent"},
 		"TLS JWT without TLS": {node: db.Node{
 			SpireAttestationMethod: db.SpireAttestationMethodTPM, NodeAgentTLSJWTEnabled: true,
 		}, wantErr: "requires a TLS transport"},
+		"metadata service with external mTLS and TLS JWT": {node: db.Node{
+			SpiffeEnabled:                true,
+			NodeAgentExternalMTLSEnabled: true, NodeAgentTLSJWTEnabled: true, NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
+		}},
+		"metadata service without external mTLS": {node: db.Node{
+			SpiffeEnabled:          true,
+			NodeAgentTLSJWTEnabled: true, NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
+		}, wantErr: "requires TLS/JWT with external mTLS"},
+		"metadata service without TLS JWT": {node: db.Node{
+			SpireAttestationMethod: db.SpireAttestationMethodTPM, NodeAgentExternalMTLSEnabled: true, NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
+		}, wantErr: "requires TLS/JWT with external mTLS"},
 	}
 	for name, params := range tests {
 		t.Run(name, func(t *testing.T) {

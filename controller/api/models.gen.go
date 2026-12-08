@@ -712,6 +712,9 @@ type CreateNodePoolRequest struct {
 	// ProvisioningMonitorDisabled When true, nodes stuck in provisioning past the timeout are not recycled automatically.
 	ProvisioningMonitorDisabled *bool `json:"provisioningMonitorDisabled,omitempty"`
 
+	// RecycleBudget Maximum number of nodes recycled at once.
+	RecycleBudget *int `json:"recycleBudget,omitempty"`
+
 	// Infra Infra provider fields for a node pool. Mutually exclusive with `nico`.
 	Infra *InfraNodePoolProvider `json:"infra,omitempty"`
 
@@ -735,11 +738,11 @@ type CreateNodePoolRequest struct {
 	// Maximum prefix length depends on cluster name length.
 	NodeNamePrefix NodeNamePrefix `json:"nodeNamePrefix"`
 
-	// RecycleBudget Maximum number of nodes recycled at once.
-	RecycleBudget *int `json:"recycleBudget,omitempty"`
-
 	// TeleportEnabled Whether Teleport SSH enrollment is enabled for nodes in this pool. When omitted, the server-side default for the site is applied based on pool role.
 	TeleportEnabled *bool `json:"teleportEnabled,omitempty"`
+
+	// NodeAgentConfig Node-agent settings for the pool's nodes.
+	NodeAgentConfig *NodeAgentSettings `json:"nodeAgentConfig,omitempty"`
 }
 
 // DeleteNodeRequest Optional body of a node delete.
@@ -1320,11 +1323,62 @@ type Node struct {
 	Nico *NicoNodeProvider `json:"nico,omitempty"`
 }
 
+// NodeAgentAuthentication How a node's agent authenticates to the controller. When omitted, the
+// deployment's configured method is resolved at creation and pinned to the node.
+// Set at creation and cannot be changed.
+type NodeAgentAuthentication struct {
+	// TLSJWT Where a node's agent gets the TLS/JWT token it authenticates to the controller
+	// with. Exactly one source may be set.
+	TLSJWT *NodeAgentTLSJWTAuth `json:"tlsJWT,omitempty"`
+}
+
 // NodeAgentConfig Desired control-plane node-agent configuration.
 type NodeAgentConfig struct {
+	// Authentication How new control-plane nodes' agents authenticate to the controller.
+	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
+
 	// Version Exact agent release version. An empty value disables agent convergence.
 	Version *string `json:"version,omitempty"`
 }
+
+// NodeAgentMetadataServiceAuth The node runs no SPIRE agent: its node agent reads an already-exchanged token
+// from the DSX metadata service, which the node's infrastructure must provide.
+// Requires TLS/JWT with external mTLS, because without a SPIRE agent there is no
+// SPIFFE mTLS to authenticate the node with.
+type NodeAgentMetadataServiceAuth struct {
+	// BaseURL Address the node's agent reads its token from. Defaults to
+	// http://169.254.169.254, which is where DSX serves it inside a VM.
+	BaseURL *string `json:"baseURL,omitempty"`
+}
+
+// NodeAgentSettings Node-agent settings for a node pool's nodes, independent of the infrastructure
+// provider that creates them. Set at creation and cannot be changed.
+type NodeAgentSettings struct {
+	// Authentication How a node's agent authenticates to the controller. When omitted, the
+	// deployment's configured method is resolved at creation and pinned to the node.
+	// Set at creation and cannot be changed.
+	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
+}
+
+// NodeAgentTLSJWTAuth Where a node's agent gets the TLS/JWT token it authenticates to the controller
+// with. Exactly one source may be set.
+type NodeAgentTLSJWTAuth struct {
+	// MetadataService The node runs no SPIRE agent: its node agent reads an already-exchanged token
+	// from the DSX metadata service, which the node's infrastructure must provide.
+	// Requires TLS/JWT with external mTLS, because without a SPIRE agent there is no
+	// SPIFFE mTLS to authenticate the node with.
+	MetadataService *NodeAgentMetadataServiceAuth `json:"metadataService,omitempty"`
+
+	// TokenExchange The node runs a SPIRE agent, and its node agent exchanges the agent's JWT-SVID
+	// for a DSX token. This is the default. It carries no settings of its own: the
+	// exchange and the rest of the agent's configuration come from the controller's.
+	TokenExchange *NodeAgentTokenExchangeAuth `json:"tokenExchange,omitempty"`
+}
+
+// NodeAgentTokenExchangeAuth The node runs a SPIRE agent, and its node agent exchanges the agent's JWT-SVID
+// for a DSX token. This is the default. It carries no settings of its own: the
+// exchange and the rest of the agent's configuration come from the controller's.
+type NodeAgentTokenExchangeAuth = struct{}
 
 // NodeAgentUpgradeStatus The active agent upgrade and latest retry error.
 type NodeAgentUpgradeStatus struct {
@@ -1471,6 +1525,12 @@ type NodePool struct {
 	// TeleportEnabled Whether Teleport SSH enrollment is enabled for nodes in this pool.
 	TeleportEnabled *bool `json:"teleportEnabled,omitempty"`
 
+	// NodeAgentConfig Node-agent settings for the pool's nodes.
+	NodeAgentConfig *NodeAgentSettings `json:"nodeAgentConfig,omitempty"`
+
+	// ObservedNodeCount Observed number of nodes in the pool, including pending and deleting nodes. May exceed desiredNodeCount during a rollout or after a scale-down request. Omitted when not observed.
+	ObservedNodeCount *int `json:"observedNodeCount,omitempty"`
+
 	// Conditions Lifecycle conditions: provisioning, provisioned, deleting.
 	Conditions NodePoolConditions `json:"conditions"`
 
@@ -1491,9 +1551,6 @@ type NodePool struct {
 
 	// NodeNamePrefix Node names are `<cluster>-<prefix>-<NNNN>` (four-digit suffix), at most 63 characters in total.
 	NodeNamePrefix NodeNamePrefix `json:"nodeNamePrefix"`
-
-	// ObservedNodeCount Observed number of nodes in the pool, including pending and deleting nodes. May exceed desiredNodeCount during a rollout or after a scale-down request. Omitted when not observed.
-	ObservedNodeCount *int `json:"observedNodeCount,omitempty"`
 
 	// ReadyNodeCount Number of nodes in the pool whose observed Kubernetes Ready condition is True. Does not additionally require provisioning completion or schedulability. Omitted when not observed.
 	ReadyNodeCount *int `json:"readyNodeCount,omitempty"`
@@ -1547,6 +1604,9 @@ type NodePoolCreateConfig struct {
 	// AutoModeDisabled Disables auto-mode (automatic node recycling).
 	AutoModeDisabled *bool `json:"autoModeDisabled,omitempty"`
 
+	// ProvisioningMonitorDisabled When true, nodes stuck in provisioning past the timeout are not recycled automatically.
+	ProvisioningMonitorDisabled *bool `json:"provisioningMonitorDisabled,omitempty"`
+
 	// Infra Infra provider fields for a node pool. Mutually exclusive with `nico`.
 	Infra *InfraNodePoolProvider `json:"infra,omitempty"`
 
@@ -1570,14 +1630,14 @@ type NodePoolCreateConfig struct {
 	// Maximum prefix length depends on cluster name length.
 	NodeNamePrefix NodeNamePrefix `json:"nodeNamePrefix"`
 
-	// ProvisioningMonitorDisabled When true, nodes stuck in provisioning past the timeout are not recycled automatically.
-	ProvisioningMonitorDisabled *bool `json:"provisioningMonitorDisabled,omitempty"`
-
 	// RecycleBudget Maximum number of nodes recycled at once.
 	RecycleBudget *int `json:"recycleBudget,omitempty"`
 
 	// TeleportEnabled Whether Teleport SSH enrollment is enabled for nodes in this pool. When omitted, the server-side default for the site is applied based on pool role.
 	TeleportEnabled *bool `json:"teleportEnabled,omitempty"`
+
+	// NodeAgentConfig Node-agent settings for the pool's nodes.
+	NodeAgentConfig *NodeAgentSettings `json:"nodeAgentConfig,omitempty"`
 }
 
 // NodeSet Read-only, immutable snapshot of a node pool's configuration at a point in time.
@@ -1602,6 +1662,9 @@ type NodeSet struct {
 
 	// Nico NICo settings in the snapshot.
 	Nico *NicoNodeSetProvider `json:"nico,omitempty"`
+
+	// NodeAgentConfig Node-agent settings in the snapshot.
+	NodeAgentConfig *NodeAgentSettings `json:"nodeAgentConfig,omitempty"`
 
 	// NodePoolID Owning node pool.
 	NodePoolID openapi_types.UUID `json:"nodePoolID"`
