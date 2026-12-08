@@ -181,6 +181,7 @@ credential-alerts-check: ## Validate credential alert rules, fixtures and the en
 	@CHART="$(CHART)" ./controller/hack/chart-credential-alerts-assertions.sh
 
 chart-check: chart-crds-render-check lint-chart chart-rbac-check chart-package-check chart-identity-check chart-controller-config-check credential-alerts-check ## Run every chart check enforced by CI.
+	$(MAKE) -C cluster-api-provider-provisioned chart-check
 
 # Use the same tool, Go version, waiver, and stale-waiver guard as
 # CI. The helper returns 3 for an unwaived finding and preserves tool failures.

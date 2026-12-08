@@ -1,23 +1,32 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
+  "additionalProperties": false,
   "required": ["manager"],
   "properties": {
     "manager": {
       "type": "object",
+      "additionalProperties": false,
       "required": ["image"],
       "properties": {
         "image": {
           "type": "object",
+          "additionalProperties": false,
           "required": ["repository", "tag", "digest", "pullPolicy"],
+          "if": {
+            "properties": {"digest": {"const": ""}}
+          },
+          "then": {
+            "properties": {"tag": {"minLength": 1}}
+          },
           "properties": {
             "repository": {
               "type": "string",
-              "minLength": 1
+              "pattern": "^(([^/@:\\s]+|\\[[0-9A-Fa-f:]+\\])(:[0-9]+)?/)?([^/@:\\s]+/)*[^/@:\\s]+$"
             },
             "tag": {
               "type": "string",
-              "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$"
+              "pattern": "^([a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})?$"
             },
             "digest": {
               "type": "string",

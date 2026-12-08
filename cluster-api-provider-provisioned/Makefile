@@ -42,6 +42,7 @@ test: ## Run unit tests.
 	go test $(GO_TEST_FLAGS) $(GO_COVER_FLAGS) ./...
 
 chart-check: ## Lint the Helm chart and compare its packaged render with the CLI manifests.
+	@../hack/check-tool-version.sh helm "$(HELM_VERSION)"
 	helm lint config
 	go test ./hack -run TestProviderChart -count=1
 

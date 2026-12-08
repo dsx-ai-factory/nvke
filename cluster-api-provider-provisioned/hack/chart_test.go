@@ -35,7 +35,7 @@ func TestProviderChart(t *testing.T) {
 	require.NoError(t, err)
 	const (
 		customNamespace = "provider-chart-test"
-		repository      = "example.invalid/nvke/provisioned"
+		repository      = "example.invalid:5000/nvke/provisioned"
 		digest          = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	)
 	for _, tc := range []struct {
@@ -50,7 +50,7 @@ func TestProviderChart(t *testing.T) {
 			if tc.customImage {
 				args = append(args, "--set-string", "manager.image.repository="+repository,
 					"--set-string", "manager.image.digest="+digest,
-					"--set-string", "manager.image.tag=unused",
+					"--set-string", "manager.image.tag=",
 					"--set-string", "manager.imagePullSecrets[0].name=registry-pull")
 			}
 			actualYAML, err := exec.Command(helm, args...).CombinedOutput()
@@ -63,12 +63,7 @@ func TestProviderChart(t *testing.T) {
 				}
 				switch object.GetKind() {
 				case "CustomResourceDefinition":
-					annotations := object.GetAnnotations()
-					if annotations == nil {
-						annotations = make(map[string]string)
-					}
-					annotations["helm.sh/resource-policy"] = "keep"
-					object.SetAnnotations(annotations)
+					require.NoError(t, unstructured.SetNestedField(object.Object, "keep", "metadata", "annotations", "helm.sh/resource-policy"))
 				case "RoleBinding", "ClusterRoleBinding":
 					subjects, _, err := unstructured.NestedSlice(object.Object, "subjects")
 					require.NoError(t, err)
@@ -91,11 +86,24 @@ func TestProviderChart(t *testing.T) {
 			require.Equal(t, want, providerObjects(t, actualYAML))
 		})
 	}
-	t.Run("invalid digest", func(t *testing.T) {
-		output, err := exec.Command(helm, "template", "provisioned", packages[0], "--set-string", "manager.image.digest=sha256:bad").CombinedOutput()
-		require.Error(t, err)
-		require.Regexp(t, "manager[./]image[./]digest", string(output))
-	})
+	for _, tc := range []struct {
+		name, value, wantError string
+	}{
+		{name: "unknown root key", value: "manger.extra=value", wantError: "manger"},
+		{name: "unknown manager key", value: "manager.imagePullSecret=registry-pull", wantError: "imagePullSecret"},
+		{name: "unknown image key", value: "manager.image.digset=" + digest, wantError: "digset"},
+		{name: "invalid digest", value: "manager.image.digest=sha256:bad", wantError: "manager[./]image[./]digest"},
+		{name: "repository with tag", value: "manager.image.repository=example.invalid:5000/nvke/provisioned:latest", wantError: "manager[./]image[./]repository"},
+		{name: "repository with digest", value: "manager.image.repository=provisioned@" + digest, wantError: "manager[./]image[./]repository"},
+		{name: "repository with whitespace", value: "manager.image.repository=provisioned manager", wantError: "manager[./]image[./]repository"},
+		{name: "empty tag without digest", value: "manager.image.tag=", wantError: "manager[./]image[./]tag"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output, err := exec.Command(helm, "template", "provisioned", packages[0], "--set-string", tc.value).CombinedOutput()
+			require.Error(t, err)
+			require.Regexp(t, tc.wantError, string(output))
+		})
+	}
 }
 
 func providerObjects(t *testing.T, data []byte) map[string]*unstructured.Unstructured {

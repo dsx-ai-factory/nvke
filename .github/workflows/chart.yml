@@ -28,6 +28,10 @@ on:
   push:
     branches: [main]
     paths:
+      - 'cluster-api-provider-provisioned/Makefile'
+      - 'cluster-api-provider-provisioned/config/**'
+      - 'cluster-api-provider-provisioned/hack/chart_test.go'
+      - 'cli/internal/bootstrap/controllerdeploy/manifests/provisioned-provider.yaml'
       - 'management-engine/**'
       - 'controller/deploy/charts/**'
       - 'controller/deploy/monitoring/**'
