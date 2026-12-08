@@ -132,6 +132,10 @@ cleanup() {
   trap '' INT TERM  # a second signal must not orphan the VM mid-cleanup
   stop_log_stream
   stop_vm
+  # A signal can also arrive after the log's tail starts but before tail_pid=$!
+  # records it. With the VM stopped, the tail is the only job left.
+  tail_pid=$(jobs -pr)
+  stop_log_stream
   rm -rf -- "$runtime"  # the share holds the env file, credentials included
   exit "$status"
 }
