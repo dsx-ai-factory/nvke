@@ -99,11 +99,15 @@ func validateControllerManagedControlPlaneUpdate(test *tenantTest) {
 // can reach. It must stay within the minor of the CAPD node image's base
 // (KINDEST_NODE_TAG in hack/capd-kindest-node/Dockerfile), because that base
 // supplies the kubeadm that has to serve the target.
-const controlPlaneControllerRollKubernetesVersion = "1.36.4"
+// kubeadm accepts any control-plane patch in its minor (it checks only a minimum
+// control-plane version, and its kubelet check only rejects a newer minor), so
+// the v1.36.4 base serves 1.36.7.
+const controlPlaneControllerRollKubernetesVersion = "1.36.7"
 
 // controlPlaneControllerStartKubernetesVersion is the start version for rows that
-// upgrade to the roll version and must remain below it.
-const controlPlaneControllerStartKubernetesVersion = "1.36.3"
+// upgrade to the roll target; it is the base's own version, 1.36.4, and must stay
+// below the roll target.
+const controlPlaneControllerStartKubernetesVersion = "1.36.4"
 
 // validateControllerManagedControlPlaneRollingUpdate bumps the control-plane
 // config revision and asserts the controller rolls the old nodes onto new ones at
