@@ -30,8 +30,9 @@ REAL_OS_ID = "44854367013"
 # reads, as gh would. gh api <workflow>/runs: the same over the next file of
 # $STUB_OS_RUNS. gh api <the OS image run's id>: the last run of that same next
 # file. gh api <run>/jobs: over $STUB_OS_JOBS. gh api -X POST
-# <run>/rerun-failed-jobs: records the call, and fails when $STUB_POST_FAILS is
-# set. Anything else fails. $STUB_LIST_FAILS, $STUB_JOBS_FAILS, $STUB_BYID_FAILS
+# <run>/rerun-failed-jobs: records the call, and fails, saying why on stderr as gh
+# does, when $STUB_POST_FAILS is set (only for the runs in $STUB_POST_FAILS_ON,
+# when that is). Anything else fails. $STUB_LIST_FAILS, $STUB_JOBS_FAILS, $STUB_BYID_FAILS
 # and $STUB_RUN_FAIL_FROM make the listing, the jobs, the first reads of the OS
 # image run by id and the later reads of the qualification run fail.
 STUB_GH = """#!/usr/bin/env bash
@@ -51,7 +52,10 @@ pick() {
 }
 case "${args}" in
   *"-X POST"*"/rerun-failed-jobs"*)
-    if [[ -n "${STUB_POST_FAILS:-}" ]]; then exit 1; fi
+    if [[ -n "${STUB_POST_FAILS:-}" && "${args}" == *"${STUB_POST_FAILS_ON:-}"* ]]; then
+      echo "gh: This workflow run cannot be retried (HTTP 403)" >&2
+      exit 1
+    fi
     printf '%s\\n' "${args}" >>"${STUB_CALLS}"
     ;;
   *"/workflows/"*"/runs"*)
@@ -685,7 +689,30 @@ class TriageRerunTest(unittest.TestCase):
         r = self.run_script(row() + "\n", DRY_RUN="false", STUB_POST_FAILS="1")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("Not confirmed: the request to re-run the failed jobs", r.stdout)
+        self.assertIn("This workflow run cannot be retried (HTTP 403)", r.stdout)
         self.assertEqual(self.told(), ([], []))
+
+    def test_a_re_run_that_cannot_be_started_after_an_announced_wait_tells_the_thread(self):
+        self.set_os_runs(os_run(status="in_progress", conclusion=None), os_run(conclusion="success"))
+        r = self.run_script(self.image_row(), DRY_RUN="false", STUB_POST_FAILS="1", STUB_POST_FAILS_ON="actions/runs/42/")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(self.events(), ["qualification:triage-image-wait", "qualification:triage-image-stopped"])
+        self.assertIn("The request to re-run the failed jobs", self.told()[1][-1]["reason"])
+        self.assertIn("HTTP 403", self.told()[1][-1]["reason"])
+
+    def test_a_refused_request_for_the_os_image_run_says_why(self):
+        self.set_os_runs(os_run())
+        r = self.run_script(self.image_row(), DRY_RUN="false", STUB_POST_FAILS="1")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn(f"re-run the OS image run {OS_ID} failed: gh: This workflow run cannot be retried (HTTP 403)", r.stdout)
+
+    def test_reads_that_failed_when_the_wait_runs_out_are_not_a_run_that_had_not_finished(self):
+        self.set_os_runs(os_run(status="in_progress", conclusion=None))
+        # Two failed reads, then a read that shows it unfinished, then out of time.
+        r = self.run_script(self.image_row(), DRY_RUN="false", WAIT_MINUTES="0", STUB_BYID_FAILS="2")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("could not be read while waiting, and the wait ran out", r.stdout)
+        self.assertNotIn("had not finished", r.stdout)
 
     def test_a_message_that_cannot_be_sent_does_not_undo_the_re_run(self):
         r = self.run_script(row() + "\n", DRY_RUN="false", STUB_NOTIFY_FAILS="1")

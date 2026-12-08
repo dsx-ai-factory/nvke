@@ -187,6 +187,19 @@ tell_thread() {
         echo "The thread could not be told; what was started carries on." >&2
 }
 
+# request_rerun asks for the failed jobs of run $1 to be re-run. When GitHub
+# refuses, what it said is left in rerun_error, on one line: a run whose
+# artifacts have expired is refused, and nothing started, which "it may have
+# started" alone does not tell a person from a request that did go through.
+rerun_error=""
+request_rerun() {
+    rerun_error=""
+    rerun_error="$(gh api -X POST "repos/${repo}/actions/runs/$1/rerun-failed-jobs" 2>&1 >/dev/null)" || {
+        rerun_error="$(printf '%s' "${rerun_error}" | tr '\n' ' ')"
+        return 1
+    }
+}
+
 # rerun_run re-runs this run's failed jobs, once. It reads the run again first:
 # a wait is long enough for someone to have re-run it, and a second re-run would
 # break the one-retry limit.
@@ -201,9 +214,14 @@ rerun_run() {
     fi
 
     # A refusal is written to the summary, not only to the log, so the reason is
-    # where a person looks; it is a failure of the step, and no one is told.
-    if ! gh api -X POST "repos/${repo}/actions/runs/${run}/rerun-failed-jobs" >/dev/null; then
-        echo "Not confirmed: the request to re-run the failed jobs (${classes}) failed. Check the run before retrying; it may have started."
+    # where a person looks; it is a failure of the step. No one is told, unless a
+    # wait was announced: then the thread hears that the re-run did not happen.
+    if ! request_rerun "${run}"; then
+        local refused="the request to re-run the failed jobs (${classes}) failed: ${rerun_error:-no reason given}. Check the run before retrying; it may have started."
+        if [[ "${announced}" == true ]]; then
+            stop "${refused}" 1
+        fi
+        echo "Not confirmed: ${refused}"
         exit 1
     fi
     echo "Re-ran the failed jobs once (attempt ${next}): ${classes}."
@@ -291,7 +309,7 @@ image_chain() {
         case "${what}" in
             "")
                 # A run that passed can be checked now, as the live run does.
-                local rc=0
+                rc=0
                 published || rc=$?
                 if ((rc == 2)); then
                     unreadable "the jobs of the OS image run ${os_id} could not be read, so nothing was decided."
@@ -330,8 +348,8 @@ image_chain() {
         # that must not be taken for the retry's own end.
         local floor="${os_attempt}"
         if [[ "${what}" == "Started the failed jobs of" ]]; then
-            if ! gh api -X POST "repos/${repo}/actions/runs/${os_id}/rerun-failed-jobs" >/dev/null; then
-                echo "Not confirmed: the request to re-run the OS image run ${os_id} failed. Check it before retrying; it may have started."
+            if ! request_rerun "${os_id}"; then
+                echo "Not confirmed: the request to re-run the OS image run ${os_id} failed: ${rerun_error:-no reason given}. Check it before retrying; it may have started."
                 exit 1
             fi
             floor=$((os_attempt + 1))
@@ -355,6 +373,10 @@ image_chain() {
                 unreadable "the OS image run ${os_id} could not be read while waiting."
             fi
             if ((SECONDS >= deadline)); then
+                # Reads that failed up to here are not a run that had not finished.
+                if ((fails > 0)); then
+                    unreadable "the OS image run ${os_id} could not be read while waiting, and the wait ran out."
+                fi
                 stop "the OS image run ${os_id} had not finished after ${wait_minutes} minutes."
             fi
             sleep "${poll}"
@@ -364,7 +386,7 @@ image_chain() {
         fi
     fi
 
-    local rc=0
+    rc=0
     published || rc=$?
     if ((rc == 2)); then
         unreadable "the jobs of the OS image run ${os_id} could not be read, so it was not re-run."
