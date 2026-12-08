@@ -88,6 +88,8 @@ removes the machines, claims, and provider together without reusing a live host.
 
 ## Install
 
+For Helm installation and packaging, see the [chart documentation](config/README.md).
+
 Build the image and render the clusterctl artifacts from the repository root:
 
 ```bash
