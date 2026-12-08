@@ -678,7 +678,7 @@ tsh status
 # 4. The script's steps. Each is `bash $SCRIPT <step>`, with the shell's
 #    environment plus what earlier steps wrote to $RUN/steps.env.
 bash $SCRIPT stream-env <plan.json> <combination> forge-l40s-amd64-ubuntu-24.04-kube-1.36
-#    -> PROVIDER=forge ARCH=amd64 GPU=l40s KUBERNETES_VERSION=1.36.7
+#    -> PROVIDER=forge ARCH=amd64 GPU=l40s KUBERNETES_VERSION=1.36.3
 #       CNI_OVN_VERSION=2.4.2, and the plan's component versions
 
 #    --from-source empties the three built versions; empty is what the
@@ -704,7 +704,7 @@ bash $SCRIPT config
 
 bash $SCRIPT run
 #    in its own process group, so one Ctrl-C reaches Ginkgo; it runs
-go test -v -timeout 220m . -args -ginkgo.label-filter="site-controller && !nico-dsx" -ginkgo.timeout=150m -ginkgo.v -ginkgo.fail-on-empty -ginkgo.no-color -ginkgo.junit-report=qualify-e2e.junit.xml -ginkgo.json-report=qualify-e2e.report.json -e2e.config=$RUN/e2e-config.yaml -e2e.environment=forge -e2e.site-stage=full -e2e.versions="controller=<commit>,cli=<commit>,capi-provisioned=<commit>,os-image-bootloader-amd64=<url>,os-image-amd64=<url>,...,kube=1.36.7,cni-ovn=2.4.2,..." -e2e.capabilities=arch=amd64,gpu=l40s
+go test -v -timeout 220m . -args -ginkgo.label-filter="site-controller && !nico-dsx" -ginkgo.timeout=150m -ginkgo.v -ginkgo.fail-on-empty -ginkgo.no-color -ginkgo.junit-report=qualify-e2e.junit.xml -ginkgo.json-report=qualify-e2e.report.json -e2e.config=$RUN/e2e-config.yaml -e2e.environment=forge -e2e.site-stage=full -e2e.versions="controller=<commit>,cli=<commit>,capi-provisioned=<commit>,os-image-bootloader-amd64=<url>,os-image-amd64=<url>,...,kube=1.36.3,cni-ovn=2.4.2,..." -e2e.capabilities=arch=amd64,gpu=l40s
 
 bash $SCRIPT withhold
 #    scrubs the jump hosts, the token issuer and the OpenSearch endpoint and password from the log, the reports,
