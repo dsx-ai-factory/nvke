@@ -855,10 +855,8 @@ func TestActivities_WaitForCAPIMachineReady_FinishesFailureDomainMoveWithIP(t *t
 	mockTx.AssertExpectations(t)
 }
 
-// A pool whose nodes the controller cannot route to is dialed at the address
-// its infrastructure publishes on the Machine. The pool says so, so this path
-// never asks what infrastructure created the node, and nothing is copied onto
-// the node record, where it would freeze while the annotation kept moving.
+// An unroutable pool is dialed at the address published on the Machine.
+// Nothing is copied onto the node record, where it would freeze.
 func TestActivities_WaitForCAPIMachineReady_WaitsForThePublishedDialAddress(t *testing.T) {
 	nodeID := uuid.MustParse("71000000-0000-0000-0000-000000000031")
 	clusterID := uuid.MustParse("71000000-0000-0000-0000-000000000032")

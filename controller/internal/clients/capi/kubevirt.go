@@ -20,15 +20,13 @@ const (
 	KubeVirtMachineNameLabel      = "capk.cluster.x-k8s.io/kubevirt-machine-name"
 	KubeVirtMachineNamespaceLabel = "capk.cluster.x-k8s.io/kubevirt-machine-namespace"
 
-	// NodeIDLabel is what the controller labels a VM's pod with, so a node
-	// agent's Service and ClusterSPIFFEID can select one node's pod even when
-	// the node name has been reused.
+	// NodeIDLabel labels a VM's pod so a Service can select it by node even
+	// after the node name is reused.
 	NodeIDLabel = "nvke.nvidia.com/node-id"
 )
 
 // IsKubeVirtMachineRef reports whether a Machine's infrastructure is a CAPK
-// KubevirtMachine, whose node is reached through a load balancer rather than
-// at its own IP.
+// KubevirtMachine, which is reached through a load balancer.
 func IsKubeVirtMachineRef(ref clusterv1.ContractVersionedObjectReference) bool {
 	return ref.APIGroup == KubeVirtInfraGroup && ref.Kind == KubeVirtMachineKind
 }

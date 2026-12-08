@@ -94,7 +94,6 @@ type TLSJWTConfig struct {
 	DSXIdentityExchangeURL string `controllerconfig:"nodeAgent.tlsJWT.dsxIdentityExchangeURL"`
 }
 
-// KubeVirtConfig configures the controller's per-VM resources for KubeVirt VM nodes.
 type KubeVirtConfig struct {
 	SPIFFEIDClassName string `controllerconfig:"nodeAgent.kubeVirt.spiffeIDClassName"`
 	// AddressPool is the MetalLB pool for VM node agent Services. It must be
