@@ -482,8 +482,26 @@ jobs:
       - name: Install QEMU, cloud-localds, swtpm, OVMF/AAVMF, 7z, xorriso, dpkg-dev, and libguestfs
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-x86 qemu-system-arm qemu-utils cloud-image-utils genisoimage unzip swtpm ovmf qemu-efi-aarch64 p7zip-full xorriso dpkg-dev libguestfs-tools jq
+          # An Ubuntu mirror can list a package it no longer serves while it
+          # syncs. ports.ubuntu.com, which the arm64 leg uses, did on the
+          # v0.25.0-beta.4 build: the install failed with a 404 and took the
+          # leg, and every stream that needs the arm64 image, with it. The
+          # mirror was consistent again within the hour, so go back to
+          # `apt-get update` for a fresh index and try again.
+          # Acquire::Retries covers a file that fails to download; it does not
+          # help with a 404, which is what the loop is for.
+          for attempt in 1 2 3; do
+            if sudo apt-get update -qq &&
+              sudo apt-get install -y -qq -o Acquire::Retries=3 qemu-system-x86 qemu-system-arm qemu-utils cloud-image-utils genisoimage unzip swtpm ovmf qemu-efi-aarch64 p7zip-full xorriso dpkg-dev libguestfs-tools jq; then
+              break
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              echo "::error::apt could not install the build tools after ${attempt} attempts"
+              exit 1
+            fi
+            echo "apt attempt ${attempt} failed; retrying in 60s"
+            sleep 60
+          done
           qemu-system-x86_64 --version | head -1
           qemu-system-aarch64 --version | head -1
           qemu-img --version | head -1
