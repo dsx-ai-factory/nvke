@@ -1337,33 +1337,28 @@ type NodeAgentConfig struct {
 	// Authentication How new control-plane nodes' agents authenticate to the controller.
 	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
 
+	// DialAddress Where the controller reaches control-plane nodes' agents.
+	DialAddress *NodeAgentDialAddress `json:"dialAddress,omitempty"`
+
 	// Version Exact agent release version. An empty value disables agent convergence.
 	Version *string `json:"version,omitempty"`
 }
 
-// NodeAgentDialAddress Where the controller looks for the address to reach a node's agent. Exactly
-// one source may be set. Defaults to machineAddress.
+// NodeAgentDialAddress Where the controller reaches a node's agent. At most one source may be set. Defaults to machineAddress.
 type NodeAgentDialAddress struct {
-	// MachineAddress The controller reaches the node's agent at the address its Machine reports,
-	// which is the node's own IP. This is the default. It carries no settings.
+	// MachineAddress Dial the node's own IP (the default).
 	MachineAddress *NodeAgentMachineAddressDial `json:"machineAddress,omitempty"`
 
-	// MachineAnnotation The controller reads the address from an annotation the node's infrastructure
-	// publishes on the CAPI Machine. For pools whose nodes the controller cannot
-	// route to at their own IP, such as VMs reached through a load balancer.
+	// MachineAnnotation Read the agent dial address from an annotation on the CAPI Machine.
 	MachineAnnotation *NodeAgentMachineAnnotationDial `json:"machineAnnotation,omitempty"`
 }
 
-// NodeAgentMachineAddressDial The controller reaches the node's agent at the address its Machine reports,
-// which is the node's own IP. This is the default. It carries no settings.
+// NodeAgentMachineAddressDial Dial the node's own IP (the default).
 type NodeAgentMachineAddressDial = struct{}
 
-// NodeAgentMachineAnnotationDial The controller reads the address from an annotation the node's infrastructure
-// publishes on the CAPI Machine. For pools whose nodes the controller cannot
-// route to at their own IP, such as VMs reached through a load balancer.
+// NodeAgentMachineAnnotationDial Read the agent dial address from an annotation on the CAPI Machine.
 type NodeAgentMachineAnnotationDial struct {
-	// Key Annotation to read the address from. Defaults to the annotation NVKE's
-	// own publisher writes.
+	// Key Annotation key to read. Defaults to nvke.nvidia.com/agent-dial-address.
 	Key *string `json:"key,omitempty"`
 }
 
@@ -1385,8 +1380,7 @@ type NodeAgentSettings struct {
 	// Set at creation and cannot be changed.
 	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
 
-	// DialAddress Where the controller looks for the address to reach a node's agent. Exactly
-	// one source may be set. Defaults to machineAddress.
+	// DialAddress Where the controller reaches a node's agent. At most one source may be set. Defaults to machineAddress.
 	DialAddress *NodeAgentDialAddress `json:"dialAddress,omitempty"`
 }
 

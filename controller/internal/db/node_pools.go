@@ -49,31 +49,19 @@ func (n NodeAgentTokenSource) Effective() NodeAgentTokenSource {
 	return n
 }
 
-// NodeAgentSettings is what a node pool or control plane pins onto its nodes,
-// independent of the infrastructure provider.
 type NodeAgentSettings struct {
 	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
-	// DialAddress is where the controller looks for the address to reach the
-	// node's agent at. Absent means the node's own IP.
-	DialAddress *NodeAgentDialAddress `json:"dial_address,omitempty"`
+	DialAddress    *NodeAgentDialAddress    `json:"dial_address,omitempty"`
 }
 
-// NodeAgentDialAddress names where the address to reach a node's agent comes
-// from. At most one of the two is set; neither means the node's own IP.
 type NodeAgentDialAddress struct {
 	MachineAddress    *NodeAgentMachineAddressDial    `json:"machine_address,omitempty"`
 	MachineAnnotation *NodeAgentMachineAnnotationDial `json:"machine_annotation,omitempty"`
 }
 
-// NodeAgentMachineAddressDial marks the node as reachable at the address its
-// Machine reports, which is the node's own IP. It carries no settings.
 type NodeAgentMachineAddressDial struct{}
 
-// NodeAgentMachineAnnotationDial reads the address from a CAPI Machine
-// annotation, for nodes whose own IP the controller cannot route to.
 type NodeAgentMachineAnnotationDial struct {
-	// Key defaults to NVKE's own publisher's annotation, resolved at creation so
-	// the node stays pinned to it.
 	Key string `json:"key,omitempty"`
 }
 
@@ -106,6 +94,13 @@ func (n *NodeAgentSettings) authentication() *NodeAgentAuthentication {
 		return nil
 	}
 	return n.Authentication
+}
+
+func (n *NodeAgentSettings) dialAddress() *NodeAgentDialAddress {
+	if n == nil {
+		return nil
+	}
+	return n.DialAddress
 }
 
 func (n *NodeAgentSettings) tlsJWT() *NodeAgentTLSJWTAuth {

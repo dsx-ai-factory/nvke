@@ -1322,6 +1322,11 @@ components:
           allOf:
             - $ref: "#/components/schemas/NodeAgentAuthentication"
           description: How new control-plane nodes' agents authenticate to the controller.
+        dialAddress:
+          x-fern-ignore: true
+          allOf:
+            - $ref: "#/components/schemas/NodeAgentDialAddress"
+          description: Where the controller reaches control-plane nodes' agents.
     ControlPlaneComponentConfig:
       description: Arguments for one control-plane component.
       type: object
@@ -1937,33 +1942,24 @@ components:
       x-fern-ignore: true
       type: object
       additionalProperties: false
-      description: |
-        The controller reaches the node's agent at the address its Machine reports,
-        which is the node's own IP. This is the default. It carries no settings.
+      description: Dial the node's own IP (the default).
       properties: {}
       x-go-type: "struct{}"
     NodeAgentMachineAnnotationDial:
       x-fern-ignore: true
       type: object
       additionalProperties: false
-      description: |
-        The controller reads the address from an annotation the node's infrastructure
-        publishes on the CAPI Machine. For pools whose nodes the controller cannot
-        route to at their own IP, such as VMs reached through a load balancer.
+      description: Read the agent dial address from an annotation on the CAPI Machine.
       properties:
         key:
           type: string
           maxLength: 316
-          description: |
-            Annotation to read the address from. Defaults to the annotation NVKE's
-            own publisher writes.
+          description: Annotation key to read. Defaults to nvke.nvidia.com/agent-dial-address.
     NodeAgentDialAddress:
       x-fern-ignore: true
       type: object
       additionalProperties: false
-      description: |
-        Where the controller looks for the address to reach a node's agent. Exactly
-        one source may be set. Defaults to machineAddress.
+      description: Where the controller reaches a node's agent. At most one source may be set. Defaults to machineAddress.
       properties:
         machineAddress:
           $ref: "#/components/schemas/NodeAgentMachineAddressDial"

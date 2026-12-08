@@ -162,8 +162,7 @@ func main() {
 	}
 
 	// One transport for the whole worker: the node-agent client and the rollout
-	// subsystem must reach agents over the same authenticated connection. It
-	// reads Machines to resolve the address of an unroutable node's agent.
+	// subsystem must reach agents over the same authenticated connection.
 	nodeAgentTransport, err := agent.NewTransport(ctx, cfg, trustDomain, managementK8sClient, logger)
 	if err != nil {
 		logger.Error("Failed to create node-agent transport", "error", err)
@@ -389,8 +388,6 @@ func main() {
 		logger.Info("LaunchLayerMachine CRD not installed; skipping the LaunchLayer SPIFFE controller")
 	}
 
-	// Publishes a KubeVirt VM node agent's address and identity. Gated on CAPK's
-	// CRD, like the LaunchLayer controller above.
 	kubeVirtCRDInstalled, err := capi.KubeVirtMachineCRDInstalled(k8sControllerManager.GetRESTMapper())
 	if err != nil {
 		logger.Error("Failed to look up the KubevirtMachine CRD", "error", err)

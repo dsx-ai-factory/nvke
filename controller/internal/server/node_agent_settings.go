@@ -24,13 +24,22 @@ func validateNodeAgentSettings(settings *api.NodeAgentSettings) error {
 	if err := validateNodeAgentAuthentication(settings.Authentication); err != nil {
 		return err
 	}
-	if settings.DialAddress == nil {
+	return validateNodeAgentDialAddress(settings.DialAddress)
+}
+
+func validateNodeAgentDialAddress(dialAddress *api.NodeAgentDialAddress) error {
+	if dialAddress == nil {
 		return nil
 	}
-	if settings.DialAddress.MachineAddress != nil && settings.DialAddress.MachineAnnotation != nil {
+	if dialAddress.MachineAddress != nil && dialAddress.MachineAnnotation != nil {
 		return ErrNodeAgentDialAddressNotExclusive
 	}
 	return nil
+}
+
+func nodeAgentDialAddressEquivalent(a, b *db.NodeAgentDialAddress) bool {
+	left, right := &db.NodeAgentSettings{DialAddress: a}, &db.NodeAgentSettings{DialAddress: b}
+	return left.MachineAnnotationDialKey() == right.MachineAnnotationDialKey()
 }
 
 // validateNodeAgentAuthentication runs before conversion, so the converter
@@ -67,8 +76,6 @@ func dbNodeAgentSettingsFromAPI(settings *api.NodeAgentSettings) *db.NodeAgentSe
 	return out
 }
 
-// dbNodeAgentDialAddressFromAPI resolves the annotation the caller left out,
-// so the node is pinned to the key it was created against.
 func dbNodeAgentDialAddressFromAPI(dialAddress *api.NodeAgentDialAddress) *db.NodeAgentDialAddress {
 	if dialAddress == nil {
 		return nil

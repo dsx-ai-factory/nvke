@@ -291,9 +291,6 @@ func (a *Activities) waitForCAPIMachineReady(ctx context.Context, input WaitForC
 		return "", fmt.Errorf("capi machine %s has no IP addresses in status or infrastructure ref", machine.Name)
 	}
 
-	// An unroutable pool is dialed at the address its infrastructure publishes on
-	// the Machine. Wait for it before recording the IP, so a node with an IP is
-	// always one the controller can reach.
 	if key := node.MachineAnnotationDialKey(); key != "" && machine.Annotations[key] == "" {
 		return "", fmt.Errorf("capi machine %s has no node agent dial address yet", machine.Name)
 	}

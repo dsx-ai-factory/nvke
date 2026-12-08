@@ -39,8 +39,6 @@ func TestUnit_DialRejectsNodeWithNoIP(t *testing.T) {
 	}
 }
 
-// An unroutable pool publishes its address on the Machine, so Dial reads it
-// there rather than using the node's IP.
 func TestUnit_DialHostReadsThePublishedMachineAnnotation(t *testing.T) {
 	t.Parallel()
 	const dialKey = "nvke.nvidia.com/agent-dial-address"
@@ -58,18 +56,16 @@ func TestUnit_DialHostReadsThePublishedMachineAnnotation(t *testing.T) {
 		wantErr     error
 	}
 	tests := map[string]parameters{
-		"the published address wins over the node's own IP": {
+		"published annotation wins over node IP": {
 			node:        annotationNode,
 			annotations: map[string]string{dialKey: "10.90.0.42"},
 			wantHost:    "10.90.0.42",
 		},
-		"an unpublished address has nothing to dial yet": {
+		"missing annotation returns ErrNoAddress": {
 			node:    annotationNode,
 			wantErr: ErrNoAddress,
 		},
-		// Without the policy the node's IP is the address and the Machine is never
-		// read.
-		"a node-IP pool dials the node": {
+		"default dials node IP": {
 			node:        db.Node{Name: "worker-0", IP: "10.0.0.10"},
 			annotations: map[string]string{dialKey: "10.90.0.42"},
 			wantHost:    "10.0.0.10",

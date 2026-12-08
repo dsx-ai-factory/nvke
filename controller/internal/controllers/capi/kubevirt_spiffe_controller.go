@@ -44,7 +44,7 @@ const (
 	kubeVirtVMAPIVersion = "kubevirt.io/v1"
 	kubeVirtVMKind       = "VirtualMachine"
 
-	// kubeVirtSVIDHint must match the DSX metadata sidecar's --svid-hint.
+	// Must match the DSX metadata sidecar's --svid-hint.
 	kubeVirtSVIDHint = "dsx-imds-vm"
 
 	metalLBAddressPoolAnnotation = "metallb.universe.tf/address-pool"
@@ -53,14 +53,10 @@ const (
 	infraKubeconfigSecretKey = "kubeconfig"
 	infraNamespaceSecretKey  = "namespace"
 
-	// kubeVirtAgentFinalizer keeps the KubevirtMachine around long enough to
-	// delete what this controller created in the infra cluster, which no owner
-	// reference reaches.
 	kubeVirtAgentFinalizer = "nvke.nvidia.com/kubevirt-agent-endpoint"
 
-	// kubeVirtDialAddressRequeue covers the load balancer assigning an
-	// address, which happens in the infra cluster and raises no event here.
-	kubeVirtDialAddressRequeue = 15 * time.Second
+	// Infra-cluster objects (VirtualMachine, Service status) are not watched from here.
+	kubeVirtRequeueAfter = 15 * time.Second
 )
 
 func newKubeVirtMachine() *unstructured.Unstructured {
@@ -69,21 +65,14 @@ func newKubeVirtMachine() *unstructured.Unstructured {
 	return obj
 }
 
-// KubeVirtSpiffeController gives a KubeVirt VM node's agent a reachable
-// address and an identity to present at it.
-//
-// A VM's pod IP is not routable from here, so the agent is published through a
-// LoadBalancer Service and the address lands on the Machine. A node taking its
-// token from the metadata service also gets a ClusterSPIFFEID.
-//
-// Unlike LaunchLayerSpiffeController it writes to the infra cluster, which is
-// where CAPK creates the VMs.
+// KubeVirtSpiffeController creates the per-VM LoadBalancer Service (and
+// ClusterSPIFFEID for metadataService nodes) in the infra cluster where CAPK
+// runs VMs, and publishes the Service IP on the CAPI Machine.
 type KubeVirtSpiffeController struct {
 	k8sClient client.Client
 	cfg       config.Config
 	logger    *slog.Logger
 
-	// newInfraClient defaults to client.New.
 	newInfraClient func(*rest.Config, client.Options) (client.Client, error)
 }
 
@@ -160,8 +149,6 @@ func (c *KubeVirtSpiffeController) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, nil
 	}
 
-	// The finalizer goes on before the first infra-cluster write, so a VM
-	// deleted mid-reconcile still gets cleaned up.
 	if controllerutil.AddFinalizer(kubeVirtMachine, kubeVirtAgentFinalizer) {
 		if err := c.k8sClient.Update(ctx, kubeVirtMachine); err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to add finalizer to kubevirt machine: %w", err)
@@ -173,15 +160,13 @@ func (c *KubeVirtSpiffeController) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, err
 	}
 
-	// The VM owns the Service, so the Service and its MetalLB address go away
-	// with the VM even if this controller's cleanup never runs.
 	vm := &unstructured.Unstructured{}
 	vm.SetAPIVersion(kubeVirtVMAPIVersion)
 	vm.SetKind(kubeVirtVMKind)
 	if err := infraClient.Get(ctx, client.ObjectKey{Namespace: vmNamespace, Name: kubeVirtMachine.GetName()}, vm); err != nil {
 		if apierrors.IsNotFound(err) {
 			logger.Info("Waiting for CAPK to create the VirtualMachine", "vmNamespace", vmNamespace)
-			return ctrl.Result{}, nil
+			return ctrl.Result{RequeueAfter: kubeVirtRequeueAfter}, nil
 		}
 		return ctrl.Result{}, fmt.Errorf("failed to get VirtualMachine %s/%s: %w", vmNamespace, kubeVirtMachine.GetName(), err)
 	}
@@ -214,17 +199,13 @@ func (c *KubeVirtSpiffeController) Reconcile(ctx context.Context, req ctrl.Reque
 	}
 	dialAddress := loadBalancerAddress(service)
 	if dialAddress == "" {
-		// The Service event that assigns the address arrives in the infra
-		// cluster, which this controller does not watch.
 		logger.Info("Waiting for a load balancer address", "service", service.Name)
-		return ctrl.Result{RequeueAfter: kubeVirtDialAddressRequeue}, nil
+		return ctrl.Result{RequeueAfter: kubeVirtRequeueAfter}, nil
 	}
 
 	return ctrl.Result{}, c.recordDialAddress(ctx, logger, machine, dialAddress)
 }
 
-// reconcileDelete removes what this controller created in the infra cluster.
-// A missing owner Machine or cluster must still release the finalizer.
 func (c *KubeVirtSpiffeController) reconcileDelete(
 	ctx context.Context, logger *slog.Logger, kubeVirtMachine *unstructured.Unstructured, machine *clusterv1.Machine,
 ) error {
@@ -257,7 +238,6 @@ func (c *KubeVirtSpiffeController) reconcileDelete(
 	return nil
 }
 
-// recordDialAddress puts the address where the provisioning workflow reads it.
 func (c *KubeVirtSpiffeController) recordDialAddress(
 	ctx context.Context, logger *slog.Logger, machine *clusterv1.Machine, dialAddress string,
 ) error {
@@ -295,18 +275,16 @@ func loadBalancerAddress(service *corev1.Service) string {
 	return ""
 }
 
-// kubeVirtAgentObjectName must stay within the 63-character Service name limit.
+// Must stay within the 63-character Kubernetes Service name limit.
 func kubeVirtAgentObjectName(nodeID string) string {
 	return "nvke-node-agent-" + nodeID
 }
 
-// podSelector selects this node's virt-launcher pod. The node ID is what keeps
-// a reused node name from matching the previous node's pod.
 func podSelector(machineName, machineNamespace, nodeID string) map[string]string {
 	return map[string]string{
 		capiclient.KubeVirtMachineNameLabel:      machineName,
 		capiclient.KubeVirtMachineNamespaceLabel: machineNamespace,
-		capiclient.NodeIDLabel:                   nodeID,
+		keys.NodeID.String():                     nodeID,
 	}
 }
 
@@ -320,7 +298,7 @@ func (c *KubeVirtSpiffeController) buildService(machineName, machineNamespace, n
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      kubeVirtAgentObjectName(nodeID),
 			Namespace: vmNamespace,
-			Labels:    map[string]string{capiclient.NodeIDLabel: nodeID},
+			Labels:    map[string]string{keys.NodeID.String(): nodeID},
 		},
 		Spec: corev1.ServiceSpec{
 			Type:                  corev1.ServiceTypeLoadBalancer,
@@ -345,7 +323,7 @@ func (c *KubeVirtSpiffeController) buildClusterSPIFFEID(
 ) *spirev1alpha1.ClusterSPIFFEID {
 	tlsJWT := c.cfg.NodeAgent.TLSJWT
 	selector := podSelector(machineName, machineNamespace, nodeID)
-	labels := map[string]string{capiclient.NodeIDLabel: nodeID}
+	labels := map[string]string{keys.NodeID.String(): nodeID}
 	return &spirev1alpha1.ClusterSPIFFEID{
 		TypeMeta: metav1.TypeMeta{APIVersion: spirev1alpha1.SchemeGroupVersion.String(), Kind: "ClusterSPIFFEID"},
 		ObjectMeta: metav1.ObjectMeta{
@@ -363,9 +341,8 @@ func (c *KubeVirtSpiffeController) buildClusterSPIFFEID(
 	}
 }
 
-// infraCluster resolves where CAPK creates the VMs the way CAPK does: from the
-// KubevirtCluster's infraClusterSecretRef, or the management cluster when it
-// names none. The VM template namespace wins over the Secret's.
+// infraCluster mirrors CAPK's cluster resolution: KubevirtCluster's
+// infraClusterSecretRef, or the management cluster when unset.
 func (c *KubeVirtSpiffeController) infraCluster(
 	ctx context.Context, kubeVirtMachine *unstructured.Unstructured, machine *clusterv1.Machine,
 ) (client.Client, string, error) {
@@ -395,8 +372,6 @@ func (c *KubeVirtSpiffeController) infraCluster(
 	return infraClient, namespace, nil
 }
 
-// infraClusterSecretRef reports false when the VMs run in the management
-// cluster.
 func (c *KubeVirtSpiffeController) infraClusterSecretRef(
 	ctx context.Context, machine *clusterv1.Machine,
 ) (client.ObjectKey, bool, error) {

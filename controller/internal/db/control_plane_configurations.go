@@ -21,18 +21,19 @@ import (
 
 // NodeAgentConfig stores the exact desired agent release.
 type NodeAgentConfig struct {
-	Version string `json:"version,omitempty"`
-	// Authentication is fixed at creation and pinned onto each control-plane node.
+	Version        string                   `json:"version,omitempty"`
 	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
+	DialAddress    *NodeAgentDialAddress    `json:"dial_address,omitempty"`
 }
 
-// NodeAgentSettings returns the settings in the same shape a node pool
-// carries, so both share one pinning path.
 func (n NodeAgentConfig) NodeAgentSettings() *NodeAgentSettings {
-	if n.Authentication == nil {
+	if n.Authentication == nil && n.DialAddress == nil {
 		return nil
 	}
-	return &NodeAgentSettings{Authentication: n.Authentication}
+	return &NodeAgentSettings{
+		Authentication: n.Authentication,
+		DialAddress:    n.DialAddress,
+	}
 }
 
 // ControlPlaneConfigSpec is the snapshot payload stored in

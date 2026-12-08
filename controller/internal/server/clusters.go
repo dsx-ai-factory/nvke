@@ -1257,6 +1257,15 @@ func (s *clusterService) applyClusterLevelControlPlaneSpecUpdate(
 			return newBadRequestErrorf("nodeAgentConfig.authentication is set at creation and cannot be changed")
 		}
 	}
+	if req.NodeAgentConfig != nil && req.NodeAgentConfig.DialAddress != nil {
+		if err := validateNodeAgentDialAddress(req.NodeAgentConfig.DialAddress); err != nil {
+			return newBadRequestErrorf("%s", err)
+		}
+		requested := dbNodeAgentDialAddressFromAPI(req.NodeAgentConfig.DialAddress)
+		if !nodeAgentDialAddressEquivalent(requested, spec.NodeAgentConfig.DialAddress) {
+			return newBadRequestErrorf("nodeAgentConfig.dialAddress is set at creation and cannot be changed")
+		}
+	}
 	if req.NodeAgentConfig != nil && req.NodeAgentConfig.Version != nil {
 		version, err := canonicalNodeAgentVersion(*req.NodeAgentConfig.Version)
 		if err != nil {
@@ -1893,10 +1902,14 @@ func apiNodeAgentUpgradeFromDB(upgrade *db.NodeAgentUpgrade) *api.NodeAgentUpgra
 
 func apiNodeAgentConfigFromDB(config db.NodeAgentConfig) *api.NodeAgentConfig {
 	authentication := apiNodeAgentAuthenticationFromDB(config.Authentication)
-	if config.Version == "" && authentication == nil {
+	dialAddress := apiNodeAgentDialAddressFromDB(config.DialAddress)
+	if config.Version == "" && authentication == nil && dialAddress == nil {
 		return nil
 	}
-	out := &api.NodeAgentConfig{Authentication: authentication}
+	out := &api.NodeAgentConfig{
+		Authentication: authentication,
+		DialAddress:    dialAddress,
+	}
 	if config.Version != "" {
 		out.Version = &config.Version
 	}
