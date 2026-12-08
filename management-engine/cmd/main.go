@@ -104,8 +104,8 @@ func main() {
 	flag.StringVar(
 		&infraTemplateNamespace,
 		"infra-template-namespace",
-		"",
-		"Datastore namespace containing the shared infrastructure template ConfigMap",
+		os.Getenv("POD_NAMESPACE"),
+		"Datastore namespace containing the shared infrastructure template ConfigMap (defaults to POD_NAMESPACE)",
 	)
 
 	zapOpts := zap.Options{}
@@ -138,7 +138,7 @@ func main() {
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 
 	if infraTemplateNamespace == "" {
-		setupLog.Error(nil, "--infra-template-namespace is required")
+		setupLog.Error(nil, "set POD_NAMESPACE or --infra-template-namespace")
 		os.Exit(1)
 	}
 	if infraTemplateConfigMapName == "" {

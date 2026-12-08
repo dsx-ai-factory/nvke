@@ -231,8 +231,9 @@ The state sample installs all six CRDs for a fresh datastore.
 In split deployments, the template lives on the datastore cluster, independently
 of the controller's pod namespace. `manager.infrastructureTemplateNamespace`
 defaults to the datastore state namespace; override it only if the template lives
-elsewhere. Use the same template name and namespace in the state and runtime
-releases so the manager's lookup matches its scoped permissions.
+elsewhere. Direct manager runs default to `POD_NAMESPACE`; use
+`--infra-template-namespace` to override it. Use the same template name and
+namespace in the state and runtime releases so the manager's lookup matches its scoped permissions.
 
 Set `state.rbac.subjects` to the manager's actual identity. Local identities
 use a ServiceAccount name and namespace. An authenticated external SPIFFE

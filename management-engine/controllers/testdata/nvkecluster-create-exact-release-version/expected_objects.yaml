@@ -8,7 +8,7 @@ items:
     - service.nvke.nvidia.com/cluster-cleanup
     generation: 1
     name: cluster-1
-    namespace: default
+    namespace: tenant-a
   spec:
     clusterNetwork:
       pods:
