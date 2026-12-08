@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// This file translates datastore errors into public API diagnostics.
+
 package resource
 
 import (
@@ -29,8 +31,6 @@ const (
 	alreadyExistsCode        = "alreadyExists"
 	bodyTooLargeCode         = "bodyTooLarge"
 	conflictCode             = "conflict"
-	datastoreUnavailableCode = "datastoreUnavailable"
-	deadlineFailedCode       = "deadlineFailed"
 	forbiddenCode            = "forbidden"
 	internalErrorCode        = "internalError"
 	invalidRequestCode       = "invalidRequest"
@@ -40,8 +40,8 @@ const (
 	pageExpiredCode          = "pageExpired"
 	preconditionFailedCode   = "preconditionFailed"
 	preconditionRequiredCode = "preconditionRequired"
-	projectionFailedCode     = "projectionFailed"
 	requestTimeoutCode       = "requestTimeout"
+	serviceUnavailableCode   = "serviceUnavailable"
 	unauthorizedCode         = "unauthorized"
 	unsupportedMediaTypeCode = "unsupportedMediaType"
 
@@ -55,19 +55,37 @@ const (
 	unexpectedBodyCode      = "unexpectedBody"
 )
 
+// ProblemCodes returns canonical problem identifiers for contract generation.
+func ProblemCodes() []string {
+	return []string{
+		alreadyExistsCode, bodyTooLargeCode, conflictCode, forbiddenCode, internalErrorCode,
+		invalidRequestCode, invalidResourceCode, methodNotAllowedCode, notFoundCode, pageExpiredCode,
+		preconditionFailedCode, preconditionRequiredCode, requestTimeoutCode, serviceUnavailableCode,
+		unauthorizedCode, unsupportedMediaTypeCode,
+	}
+}
+
+// FieldErrorCodes returns canonical field diagnostic identifiers for contract generation.
+func FieldErrorCodes() []string {
+	return []string{
+		identityMismatchCode, invalidCode, invalidJSONCode, invalidPreconditionCode,
+		invalidQueryCode, readOnlyCode, unexpectedBodyCode,
+	}
+}
+
 // FieldError identifies a public JSON field or query parameter with an approved diagnostic.
 type FieldError struct {
-	Field   string `json:"field,omitempty"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Field   string `json:"field,omitempty" description:"A JSON pointer into the body, or a query parameter name."`
+	Code    string `json:"code" description:"A stable identifier for the kind of failure."`
+	Message string `json:"message" description:"An explanation of the failure for a person."`
 }
 
 // Error is a sanitized problem response shared by direct and HTTP clients.
 type Error struct {
-	Status int          `json:"status"`
-	Code   string       `json:"code"`
-	Title  string       `json:"title"`
-	Errors []FieldError `json:"errors,omitempty"`
+	Status int          `json:"status" description:"The HTTP status code of the response."`
+	Code   string       `json:"code" description:"A stable identifier for the kind of problem."`
+	Title  string       `json:"title" description:"A summary of the problem for a person."`
+	Errors []FieldError `json:"errors,omitempty" description:"The fields or query parameters that caused the problem."`
 	cause  error
 }
 
@@ -89,14 +107,14 @@ func listFailure[E any](err error) error {
 	public := readFailure[E](err)
 	if public.Status == http.StatusNotFound {
 		public.Status = http.StatusServiceUnavailable
-		public.Code, public.Title = datastoreUnavailableCode, "The datastore is unavailable."
+		public.Code, public.Title = serviceUnavailableCode, "The service is temporarily unavailable."
 	}
 	return public
 }
 
 // projectionFailure keeps conversion details out of public diagnostics.
 func projectionFailure(err error) error {
-	public := problem(http.StatusInternalServerError, projectionFailedCode, "The resource cannot be represented.")
+	public := problem(http.StatusInternalServerError, internalErrorCode, "The resource could not be returned.")
 	public.cause = err
 	return public
 }
@@ -158,7 +176,7 @@ func translate[E any](err error) error {
 		}
 		return e
 	default:
-		return problem(http.StatusServiceUnavailable, datastoreUnavailableCode, "The datastore is unavailable.")
+		return problem(http.StatusServiceUnavailable, serviceUnavailableCode, "The service is temporarily unavailable.")
 	}
 }
 

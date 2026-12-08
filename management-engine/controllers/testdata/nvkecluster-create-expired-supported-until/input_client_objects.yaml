@@ -46,6 +46,7 @@ spec:
       preBootstrapCommands:
         - echo first-release
   lifecycle:
+    deprecated: true
     supportedUntil: "2000-01-01T00:00:00Z"
 ---
 apiVersion: service.nvke.nvidia.com/v1

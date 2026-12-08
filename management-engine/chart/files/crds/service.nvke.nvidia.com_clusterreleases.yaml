@@ -53,8 +53,8 @@ spec:
               machine image its nodes boot and the initialization applied to them.
             properties:
               kubernetes:
-                description: ClusterReleaseKubernetes describes the Kubernetes the
-                  release boots.
+                description: Kubernetes describes the Kubernetes version the release
+                  boots.
                 properties:
                   version:
                     description: Version is the exact Kubernetes version the release
@@ -70,7 +70,7 @@ spec:
               lifecycle:
                 default: {}
                 description: |-
-                  ReleaseLifecycle is how an operator manages an already-published Release
+                  Lifecycle is how an operator manages an already-published Release
                   without altering what that Release provisions.
                 properties:
                   deprecated:
@@ -85,15 +85,14 @@ spec:
                       choices. Explicit references remain available.
                     type: boolean
                   supportedUntil:
-                    description: SupportedUntil is the time at which support for this
-                      release ends.
+                    description: Support end time indicates when support for this
+                      release ends. Omitted when unspecified.
                     format: date-time
                     type: string
                 type: object
               machineImageRef:
-                description: |-
-                  MachineImageReference names a cluster-scoped MachineImage. Only the name is
-                  selectable
+                description: Machine image ref names a cluster-scoped MachineImage.
+                  Only the name is selectable.
                 properties:
                   name:
                     description: ResourceName is a Kubernetes DNS subdomain name,
@@ -110,32 +109,41 @@ spec:
                   rule: self == oldSelf
               machineInit:
                 description: |-
-                  MachineInit is the first-boot configuration a Release pairs with its image.
+                  Machine init is the first-boot configuration paired with the image.
                   It lives on the Release rather than the MachineImage so one image can back
                   several Releases whose initialization differs.
                 properties:
                   bootstrap:
-                    description: Bootstrap supplies concrete bootstrap additions for
-                      the generic infra provider.
+                    description: Bootstrap supplies additional files and commands
+                      that run when a machine first boots.
                     properties:
                       bootstrapFiles:
+                        description: Bootstrap files are written to the machine before
+                          it bootstraps into the cluster.
                         items:
-                          description: BootstrapFile describes a cloud-init write_files
-                            entry supported by the generic infra API.
+                          description: Bootstrap file describes a cloud-init write_files
+                            entry.
                           properties:
                             content:
+                              description: Content is the actual content of the file.
                               maxLength: 10240
                               minLength: 1
                               type: string
                             owner:
+                              description: Owner specifies the ownership of the file,
+                                for example "root:root".
                               maxLength: 256
                               minLength: 1
                               type: string
                             path:
+                              description: Path specifies the full path on disk where
+                                to store the file.
                               maxLength: 512
                               minLength: 1
                               type: string
                             permissions:
+                              description: Permissions specifies the permissions to
+                                assign to the file, for example "0640".
                               maxLength: 16
                               minLength: 1
                               type: string
@@ -146,7 +154,7 @@ spec:
                         type: array
                         x-kubernetes-list-type: atomic
                       preBootstrapCommands:
-                        description: PreBootstrapCommands run on the machine before
+                        description: Pre-bootstrap commands run on the machine before
                           it bootstraps into the cluster.
                         items:
                           type: string
@@ -165,6 +173,9 @@ spec:
         required:
         - spec
         type: object
+        x-kubernetes-validations:
+        - message: resource names must not use the reserved UID format
+          rule: '!self.metadata.name.matches(''^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'')'
     served: true
     storage: true
     subresources: {}

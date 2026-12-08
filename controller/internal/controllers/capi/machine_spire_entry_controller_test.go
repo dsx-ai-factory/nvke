@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	spirev1alpha1 "github.com/spiffe/spire-controller-manager/api/v1alpha1"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
+	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 )
 
@@ -73,6 +75,7 @@ func TestMachineSpireEntryControllerReconcileCreatesClusterStaticEntry(t *testin
 				k8sClient:   fake.NewClientBuilder().WithScheme(scheme).WithObjects(machine).Build(),
 				logger:      slog.New(slog.DiscardHandler),
 				trustDomain: "example.org",
+				nodes:       fakeNodeLister{},
 			}
 
 			_, err := controller.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{
@@ -193,6 +196,31 @@ func testSpireEntry(parentID string, managed bool, created time.Time) *spirev1al
 	return entry
 }
 
+func testRenamedSpireEntry(entry *spirev1alpha1.ClusterStaticEntry, name string) *spirev1alpha1.ClusterStaticEntry {
+	entry.Name = name
+	return entry
+}
+
+func testSpiffeIDSpireEntry(entry *spirev1alpha1.ClusterStaticEntry, spiffeID string) *spirev1alpha1.ClusterStaticEntry {
+	entry.Spec.SPIFFEID = spiffeID
+	return entry
+}
+
+func testNode(id string, deleting bool) db.Node {
+	node := db.Node{ID: uuid.MustParse(id)}
+	node.Conditions.Deleting = db.NewCondition(deleting, "")
+	return node
+}
+
+type fakeNodeLister struct {
+	nodes []db.Node
+	err   error
+}
+
+func (f fakeNodeLister) ListNodes(context.Context, db.NodeFilters) ([]db.Node, error) {
+	return f.nodes, f.err
+}
+
 func testLegacyCWESpireEntry(entry *spirev1alpha1.ClusterStaticEntry) *spirev1alpha1.ClusterStaticEntry {
 	entry.Labels = map[string]string{keys.ManagedBy.Legacy(): legacyCWEManagedBy}
 	return entry
@@ -213,17 +241,6 @@ func testSpireMachine(deleting bool) *clusterv1.Machine {
 	return machine
 }
 
-// testLiveMachine is an unrelated live Machine, so the sweep sees a populated Machine list.
-func testLiveMachine() *clusterv1.Machine {
-	return &clusterv1.Machine{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        "worker-live",
-			Namespace:   "cluster-live",
-			Annotations: map[string]string{keys.MachineHostID.String(): testNewHostID},
-		},
-	}
-}
-
 func newTestSpireEntryController(t *testing.T, objs ...client.Object) *MachineSpireEntryController {
 	t.Helper()
 	return newTestSpireEntryControllerWithInterceptor(t, interceptor.Funcs{}, objs...)
@@ -239,6 +256,7 @@ func newTestSpireEntryControllerWithInterceptor(t *testing.T, funcs interceptor.
 		k8sClient:   fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithInterceptorFuncs(funcs).Build(),
 		logger:      slog.New(slog.DiscardHandler),
 		trustDomain: "example.org",
+		nodes:       fakeNodeLister{},
 	}
 }
 
@@ -258,37 +276,27 @@ func TestMachineSpireEntryControllerReconcileCleansUpSiblingEntries(t *testing.T
 
 	tests := map[string]struct {
 		objs        []client.Object
+		nodes       []db.Node
 		wantRemoved []string
 		wantKept    []string
 	}{
+		"sibling of an adopted node with a record and no Machine is kept": {
+			objs:     []client.Object{testSpireEntry(testTPMParent, true, old)},
+			nodes:    []db.Node{testNode(testOldHostID, false)},
+			wantKept: []string{machineSpireEntryName(testOldHostID)},
+		},
+		"sibling whose node record is deleting is deleted": {
+			objs:        []client.Object{testSpireEntry(testTPMParent, true, old)},
+			nodes:       []db.Node{testNode(testOldHostID, true)},
+			wantRemoved: []string{machineSpireEntryName(testOldHostID)},
+		},
 		"orphan sibling with same parent is deleted": {
 			objs:        []client.Object{testSpireEntry(testTPMParent, true, old)},
 			wantRemoved: []string{machineSpireEntryName(testOldHostID)},
 		},
-		"sibling whose Machine still exists is kept": {
-			objs: []client.Object{
-				testSpireEntry(testTPMParent, true, old),
-				testSpireMachine(false),
-			},
-			wantKept: []string{machineSpireEntryName(testOldHostID)},
-		},
-		"sibling whose Machine is deleting is deleted": {
-			objs: []client.Object{
-				testSpireEntry(testTPMParent, true, old),
-				testSpireMachine(true),
-			},
+		"sibling whose Machine exists without a node record is deleted": {
+			objs:        []client.Object{testSpireEntry(testTPMParent, true, old), testSpireMachine(false)},
 			wantRemoved: []string{machineSpireEntryName(testOldHostID)},
-		},
-		"sibling whose Machine carries the legacy host-id annotation is kept": {
-			objs: []client.Object{
-				testSpireEntry(testTPMParent, true, old),
-				&clusterv1.Machine{ObjectMeta: metav1.ObjectMeta{
-					Name:        "worker-old",
-					Namespace:   "cluster-old",
-					Annotations: map[string]string{keys.MachineHostID.Legacy(): testOldHostID},
-				}},
-			},
-			wantKept: []string{machineSpireEntryName(testOldHostID)},
 		},
 		"unmanaged entry with same parent is kept": {
 			objs:     []client.Object{testSpireEntry(testTPMParent, false, old)},
@@ -318,6 +326,7 @@ func TestMachineSpireEntryControllerReconcileCleansUpSiblingEntries(t *testing.T
 				},
 			}
 			controller := newTestSpireEntryController(t, append(test.objs, machine)...)
+			controller.nodes = fakeNodeLister{nodes: test.nodes}
 
 			_, err := controller.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{
 				Namespace: "cluster-test",
@@ -343,59 +352,79 @@ func TestMachineSpireEntryControllerSweepOrphanedEntries(t *testing.T) {
 	fresh := now.Add(-orphanEntryGracePeriod / 2)
 
 	tests := map[string]struct {
-		objs           []client.Object
-		noLiveMachines bool
-		wantRemoved    bool
+		objs        []client.Object
+		nodes       []db.Node
+		noLiveNodes bool
+		wantRemoved bool
 	}{
-		"old entry is kept when no Machine has a host ID": {
-			objs:           []client.Object{testSpireEntry(testTPMParent, true, old)},
-			noLiveMachines: true,
+		"old entry is kept when there is no node record": {
+			objs:        []client.Object{testSpireEntry(testTPMParent, true, old), testSpireMachine(false)},
+			noLiveNodes: true,
 		},
-		"old managed entry without a Machine is deleted": {
+		"old managed entry without a node record is deleted": {
 			objs:        []client.Object{testSpireEntry(testTPMParent, true, old)},
+			wantRemoved: true,
+		},
+		"old entry whose Machine exists without a node record is deleted": {
+			objs:        []client.Object{testSpireEntry(testTPMParent, true, old), testSpireMachine(false)},
 			wantRemoved: true,
 		},
 		"entry inside the grace period is kept": {
 			objs: []client.Object{testSpireEntry(testTPMParent, true, fresh)},
 		},
-		"entry with an existing Machine is kept": {
-			objs: []client.Object{
-				testSpireEntry(testTPMParent, true, old),
-				testSpireMachine(false),
-			},
+		"old entry of an adopted node with a record and no Machine is kept": {
+			objs:  []client.Object{testSpireEntry(testTPMParent, true, old)},
+			nodes: []db.Node{testNode(testOldHostID, false)},
 		},
-		"entry whose Machine is deleting is left to Reconcile": {
-			objs: []client.Object{
-				testSpireEntry(testTPMParent, true, old),
-				testSpireMachine(true),
-			},
+		"old entry whose node record is deleting is kept": {
+			objs:  []client.Object{testSpireEntry(testTPMParent, true, old)},
+			nodes: []db.Node{testNode(testOldHostID, true)},
+		},
+		"operator entry under any name is kept by the node its SPIFFE ID names": {
+			objs:  []client.Object{testRenamedSpireEntry(testSpireEntry(testTPMParent, true, old), "adopted-cp-0")},
+			nodes: []db.Node{testNode(testOldHostID, false)},
+		},
+		"TLS JWT entry of a recorded node is kept": {
+			objs: []client.Object{testSpiffeIDSpireEntry(testSpireEntry(testTPMParent, true, old),
+				"spiffe://example.org/tenant/nke/service/node-agent/bm/"+testOldHostID)},
+			nodes: []db.Node{testNode(testOldHostID, false)},
+		},
+		"entry named for a live node whose SPIFFE ID names no node is deleted": {
+			objs:        []client.Object{testSpiffeIDSpireEntry(testSpireEntry(testTPMParent, true, old), "spiffe://example.org/host/not-a-node")},
+			nodes:       []db.Node{testNode(testOldHostID, false)},
+			wantRemoved: true,
 		},
 		"unmanaged entry is kept": {
 			objs: []client.Object{testSpireEntry(testTPMParent, false, old)},
 		},
-		"old entry labeled by the pre-import CWE without a Machine is deleted": {
+		"old entry labeled by the pre-import CWE without a node record is deleted": {
 			objs:        []client.Object{testLegacyCWESpireEntry(testSpireEntry(testTPMParent, false, old))},
 			wantRemoved: true,
 		},
-		"entry labeled by the pre-import CWE with an existing Machine is kept": {
-			objs: []client.Object{
-				testLegacyCWESpireEntry(testSpireEntry(testTPMParent, false, old)),
-				testSpireMachine(false),
-			},
+		"entry labeled by the pre-import CWE with a node record is kept": {
+			objs:  []client.Object{testLegacyCWESpireEntry(testSpireEntry(testTPMParent, false, old))},
+			nodes: []db.Node{testNode(testOldHostID, false)},
 		},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			objs := test.objs
-			if !test.noLiveMachines {
-				objs = append(objs, testLiveMachine())
+			nodes := test.nodes
+			if !test.noLiveNodes {
+				nodes = append(nodes, testNode(testNewHostID, false))
 			}
-			controller := newTestSpireEntryController(t, objs...)
+			controller := newTestSpireEntryController(t, test.objs...)
+			controller.nodes = fakeNodeLister{nodes: nodes}
 
 			require.NoError(t, controller.sweepOrphanedEntries(t.Context(), now))
 
-			require.Equal(t, !test.wantRemoved, entryExists(t, controller.k8sClient, machineSpireEntryName(testOldHostID)))
+			name := machineSpireEntryName(testOldHostID)
+			for _, obj := range test.objs {
+				if entry, ok := obj.(*spirev1alpha1.ClusterStaticEntry); ok {
+					name = entry.Name
+				}
+			}
+			require.Equal(t, !test.wantRemoved, entryExists(t, controller.k8sClient, name))
 		})
 	}
 }
@@ -414,7 +443,8 @@ func TestMachineSpireEntryControllerSweepContinuesPastDeleteErrors(t *testing.T)
 			}
 			return c.Delete(ctx, obj, opts...)
 		},
-	}, failing, orphan, testLiveMachine())
+	}, failing, orphan)
+	controller.nodes = fakeNodeLister{nodes: []db.Node{testNode(testNewHostID, false)}}
 
 	err := controller.sweepOrphanedEntries(t.Context(), time.Now())
 
@@ -443,6 +473,63 @@ func TestIsManagedHostEntry(t *testing.T) {
 			t.Parallel()
 			entry := &spirev1alpha1.ClusterStaticEntry{ObjectMeta: metav1.ObjectMeta{Name: test.name, Labels: test.labels}}
 			require.Equal(t, test.want, isManagedHostEntry(entry))
+		})
+	}
+}
+
+func TestMachineSpireEntryControllerNodeListErrors(t *testing.T) {
+	t.Parallel()
+	old := time.Now().Add(-2 * orphanEntryGracePeriod)
+	errDB := errors.New("database unavailable")
+
+	t.Run("sweep deletes nothing", func(t *testing.T) {
+		t.Parallel()
+		controller := newTestSpireEntryController(t, testSpireEntry(testTPMParent, true, old))
+		controller.nodes = fakeNodeLister{err: errDB}
+
+		require.ErrorIs(t, controller.sweepOrphanedEntries(t.Context(), time.Now()), errDB)
+		require.True(t, entryExists(t, controller.k8sClient, machineSpireEntryName(testOldHostID)))
+	})
+
+	t.Run("sibling cleanup deletes nothing", func(t *testing.T) {
+		t.Parallel()
+		machine := &clusterv1.Machine{ObjectMeta: metav1.ObjectMeta{
+			Name:      "worker-0",
+			Namespace: "cluster-test",
+			Annotations: map[string]string{
+				keys.MachineHostID.String():                 testNewHostID,
+				keys.MachineSpireAgentSpiffeIDPath.String(): "/spire/agent/tpm/test-hash",
+				keys.MachineAgentConnection.String():        "spiffe",
+			},
+		}}
+		controller := newTestSpireEntryController(t, testSpireEntry(testTPMParent, true, old), machine)
+		controller.nodes = fakeNodeLister{err: errDB}
+
+		_, err := controller.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "cluster-test", Name: "worker-0"}})
+
+		require.ErrorIs(t, err, errDB)
+		require.True(t, entryExists(t, controller.k8sClient, machineSpireEntryName(testOldHostID)))
+	})
+}
+
+func TestEntryNodeID(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		spiffeID string
+		want     string
+	}{
+		"host path":                {spiffeID: "spiffe://example.org/host/" + testOldHostID, want: testOldHostID},
+		"TLS JWT path":             {spiffeID: "spiffe://example.org/tenant/nke/service/node-agent/bm/" + testOldHostID, want: testOldHostID},
+		"upper-case ID normalized": {spiffeID: "spiffe://example.org/host/0B9C1F0E-3A5D-4C55-9A51-0D6A3D2F8E11", want: testOldHostID},
+		"no node ID":               {spiffeID: "spiffe://example.org/host/worker-0"},
+		"not a SPIFFE ID":          {spiffeID: "host/" + testOldHostID},
+		"empty":                    {},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			entry := &spirev1alpha1.ClusterStaticEntry{Spec: spirev1alpha1.ClusterStaticEntrySpec{SPIFFEID: test.spiffeID}}
+			require.Equal(t, test.want, entryNodeID(entry))
 		})
 	}
 }

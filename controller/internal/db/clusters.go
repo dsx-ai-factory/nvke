@@ -76,17 +76,6 @@ type LaunchLayerClusterProvider struct {
 	SecurityGroups       []LaunchLayerSecurityGroup `json:"security_groups,omitempty"`
 }
 
-// ControlPlaneEndpointType says who manages a cluster's API server endpoint.
-type ControlPlaneEndpointType string
-
-const (
-	// ControlPlaneEndpointTypeExternal is an endpoint that exists already and
-	// that NVKE does not create or manage, for example a load balancer in front
-	// of the API servers. NVKE gives it to kubeadm as the control-plane
-	// endpoint and configures no kube-vip for the cluster.
-	ControlPlaneEndpointTypeExternal ControlPlaneEndpointType = "External"
-)
-
 type Cluster struct {
 	ID                    uuid.UUID  `bun:"type:uuid,pk,default:gen_random_uuid()"`
 	Name                  string     `bun:"type:text,notnull"`
@@ -125,20 +114,6 @@ type Cluster struct {
 	// SpireServer is the SPIRE server last requested for the cluster's nodes.
 	// Nil means none was requested.
 	SpireServer *ClusterSpireServer `bun:"spire_server,type:jsonb"`
-
-	// ControlPlaneEndpointType says who manages the API server endpoint that
-	// the cluster was created with. It is set only at creation and never
-	// together with ControlPlaneVIP. Empty means that the create request had no
-	// controlPlaneEndpoint, which is also every row from before the column
-	// existed: the endpoint is then the VIP when ControlPlaneVIP is set, and the
-	// first control-plane node's IP otherwise.
-	ControlPlaneEndpointType ControlPlaneEndpointType `bun:"control_plane_endpoint_type,type:text,nullzero"`
-	// ControlPlaneEndpointHost is the resolved host of that endpoint, a DNS name
-	// or an IPv4 address. Empty when ControlPlaneEndpointType is empty.
-	ControlPlaneEndpointHost string `bun:"control_plane_endpoint_host,type:text,nullzero"`
-	// ControlPlaneEndpointPort is the resolved port of that endpoint. Zero when
-	// ControlPlaneEndpointType is empty.
-	ControlPlaneEndpointPort int `bun:"control_plane_endpoint_port,type:integer,nullzero"`
 }
 
 // ClusterSpireServer is a SPIRE server address requested for a cluster's
@@ -205,20 +180,6 @@ func (c *Cluster) NicoSiteID() uuid.UUID {
 		return uuid.Nil
 	}
 	return c.Nico.SiteID
-}
-
-// HasStableControlPlaneEndpoint reports whether the cluster's API server
-// endpoint outlives each control-plane node, so that a node can be added,
-// replaced or removed without moving the endpoint. A kube-vip VIP is such an
-// endpoint, and so is an endpoint of the type External, which NVKE does not
-// manage. An empty type is a cluster created without controlPlaneEndpoint.
-// Without one the endpoint is the first control-plane node's IP, which goes
-// away with that node.
-//
-// Every gate that scales, upgrades or replaces control-plane nodes asks this
-// one question, so a new kind of stable endpoint is added here and nowhere else.
-func (c *Cluster) HasStableControlPlaneEndpoint() bool {
-	return strings.TrimSpace(c.ControlPlaneVIP) != "" || c.ControlPlaneEndpointType == ControlPlaneEndpointTypeExternal
 }
 
 func (c *Cluster) SetNicoProvider(provider NicoClusterProvider) {
@@ -604,15 +565,18 @@ type ClusterFilters struct {
 
 type CniPlugin string
 
+// The CNI plugins a cluster can use. CNINone is a cluster with no CNI installed:
+// the user brings their own.
 const (
 	CNICalico                      CniPlugin = "calico"
 	CNIOvnKubernetes               CniPlugin = "ovn-kubernetes"
+	CNINone                        CniPlugin = "none"
 	DefaultCalicoCNIVersion                  = "3.30.1"
 	DefaultOvnKubernetesCNIVersion           = "2.4.2"
 )
 
 func ListCNIPlugins() []CniPlugin {
-	return []CniPlugin{CNICalico, CNIOvnKubernetes}
+	return []CniPlugin{CNICalico, CNIOvnKubernetes, CNINone}
 }
 
 func DefaultCNIVersion(plugin CniPlugin) (string, bool) {
@@ -621,6 +585,9 @@ func DefaultCNIVersion(plugin CniPlugin) (string, bool) {
 		return DefaultCalicoCNIVersion, true
 	case CNIOvnKubernetes:
 		return DefaultOvnKubernetesCNIVersion, true
+	case CNINone:
+		// Listed so the exhaustive linter sees every plugin; it behaves as default.
+		return "", false
 	default:
 		return "", false
 	}

@@ -138,12 +138,8 @@ tags:
       CIDR must have room for every desired node plus surge, or one spare block
       when surge is 0. This is checked when clusters and node pools are created
       or scaled. Set `controlPlaneVIP` to use a virtual IP (kube-vip) as the API
-      server endpoint. Set `controlPlaneEndpoint` instead, with the type
-      `External`, to use an endpoint that NVKE does not manage, for example a
-      load balancer; NVKE then configures no kube-vip. When both are omitted,
-      the first control-plane node's IP is the endpoint. The VIP, and an IPv4
-      host of `controlPlaneEndpoint`, must not fall inside the pod or service
-      CIDR.
+      server endpoint; when omitted, the first control-plane node's IP is the
+      endpoint. The VIP must not fall inside the pod or service CIDR.
   - name: Control plane
     description: |
       NVKE manages each cluster's control plane through a dedicated control-plane
@@ -231,9 +227,7 @@ paths:
         missing `controlPlaneConfig.nico.release`; a
         control-plane `maxSurge` greater than 1; a pod CIDR too small for the
         requested nodes plus surge; a `controlPlaneVIP` inside the pod or
-        service CIDR; a `controlPlaneEndpoint` with no `external` block, with an
-        invalid host or port, or with an IPv4 host inside either CIDR; both of
-        these fields in one request.
+        service CIDR.
       requestBody:
         required: true
         description: The cluster to create.
@@ -1031,7 +1025,7 @@ paths:
         Returns 400 when deletion would leave no joined control-plane node or
         `machineHealthIssue` is invalid. Delete the cluster to remove its last
         joined control-plane node.
-        Deleting a control-plane node requires controlPlaneVIP or controlPlaneEndpoint because the controller
+        Deleting a control-plane node requires controlPlaneVIP because the controller
         replaces it, unless allowControlPlaneWithoutVIP is enabled for development.
         Worker node deletion is unaffected.
 
@@ -1199,11 +1193,13 @@ components:
         cniPlugin:
           x-fern-ignore: true
           type: string
-          enum: [calico, ovn-kubernetes]
+          enum: [calico, ovn-kubernetes, none]
           example: "ovn-kubernetes"
           description: |
             CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default
             legacy override. Custom `network` CIDRs require ovn-kubernetes to be set explicitly.
+            none installs no CNI and no kube-proxy: the cluster's nodes stay NotReady until you
+            install your own CNI. It accepts neither `cniVersion` nor custom `network` CIDRs.
           x-go-type-skip-optional-pointer: true
           x-order: 6
         cniVersion:
@@ -1211,7 +1207,7 @@ components:
           type: string
           pattern: '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'
           example: "2.4.2"
-          description: CNI version, as X.Y.Z. Defaults to 3.30.1 for legacy calico or 2.4.2 for ovn-kubernetes.
+          description: CNI version, as X.Y.Z. Defaults to 3.30.1 for legacy calico or 2.4.2 for ovn-kubernetes. Not allowed when cniPlugin is none.
           x-order: 7
         etcdEncrypted:
           type: boolean
@@ -1223,21 +1219,16 @@ components:
           format: ipv4
           description: |
             Virtual IP for the API server through kube-vip. Omit to skip kube-vip and
-            use the first control-plane node's IP as the API server endpoint, or the
-            address in `controlPlaneEndpoint` when that is set. Must not fall inside
-            the pod or service CIDR. An explicit empty string is rejected. Mutually
-            exclusive with `controlPlaneEndpoint`.
-            By default, a cluster without a VIP and without `controlPlaneEndpoint`
-            must have exactly one desired control-plane node. Scale-up above one
-            node, upgrades and node replacement require one of the two unless the
-            controller deployment enables the development-only
+            use the first control-plane node's IP as the API server endpoint. Must not
+            fall inside the pod or service CIDR. An explicit empty string is rejected.
+            By default, a cluster without a VIP must have exactly one desired
+            control-plane node. Scale-up above one node, upgrades and node replacement
+            require a VIP unless the controller deployment enables the development-only
             allowControlPlaneWithoutVIP setting. That override keeps the initializing
             node's IP as the endpoint; replacing that node can break API access.
             Quorum, health and deletion protections still apply.
           x-go-type-skip-optional-pointer: true
           x-order: 9
-        controlPlaneEndpoint:
-          $ref: "#/components/schemas/ControlPlaneEndpointCreateConfig"
         teleportEnabled:
           x-fern-ignore: true
           type: boolean
@@ -1380,7 +1371,7 @@ components:
         desiredCount:
           type: integer
           minimum: 1
-          description: The desired number of cluster-level control plane nodes. Creating a cluster with or increasing this count above 1 requires controlPlaneVIP or controlPlaneEndpoint on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
+          description: The desired number of cluster-level control plane nodes. Creating a cluster with or increasing this count above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
           x-go-type-skip-optional-pointer: true
         maxSurge:
           type: integer
@@ -1552,7 +1543,7 @@ components:
         desiredCount:
           type: integer
           minimum: 1
-          description: The desired number of cluster-level control plane nodes. Must be at least 1. Values above 1 require controlPlaneVIP or controlPlaneEndpoint on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
+          description: The desired number of cluster-level control plane nodes. Must be at least 1. Values above 1 require controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
           x-go-type-skip-optional-pointer: true
         maxSurge:
           type: integer
@@ -1639,7 +1630,7 @@ components:
         Changes to `release` or the Kubernetes version start a control-plane
         rollout. All fields are optional. A provider payload that does not match the
         cluster's provider is rejected with 400.
-        Rollout-triggering changes require controlPlaneVIP or controlPlaneEndpoint unless the development-only
+        Rollout-triggering changes require controlPlaneVIP unless the development-only
         allowControlPlaneWithoutVIP setting is enabled. maxSurge alone does not
         trigger a rollout and remains mutable without a VIP.
       properties:
@@ -1648,7 +1639,7 @@ components:
           minimum: 1
           description: |
             The desired number of cluster-level control plane nodes. Must be at least 1.
-            Increasing the count above 1 requires controlPlaneVIP or controlPlaneEndpoint on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
+            Increasing the count above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
         maxSurge:
           type: integer
           minimum: 0
@@ -1725,8 +1716,6 @@ components:
           format: ipv4
           description: API server VIP, if configured.
           x-order: 10
-        controlPlaneEndpoint:
-          $ref: "#/components/schemas/ControlPlaneEndpoint"
         enableCPNodeRecycling:
           type: boolean
           default: false
@@ -1798,7 +1787,7 @@ components:
             Target control-plane version, as X.Y.Z with no leading "v". Must be newer than
             the current version by at most one minor version and keep every worker pool
             within 3 minor versions.
-            The cluster must have controlPlaneVIP or controlPlaneEndpoint configured unless the development-only
+            The cluster must have controlPlaneVIP configured unless the development-only
             allowControlPlaneWithoutVIP setting is enabled.
         teleportEnabled:
           x-fern-ignore: true
@@ -1825,96 +1814,6 @@ components:
           description: |
             The cluster network cannot be changed after creation; any network value in an
             update is rejected.
-
-    ControlPlaneEndpointType:
-      type: string
-      enum: [External]
-      description: |
-        Who manages the API server endpoint of the cluster. `External` is an
-        endpoint that exists already and that NVKE does not create or manage,
-        for example a load balancer. It is the only type. Other types come
-        later, for a kube-vip address that NVKE manages and for an endpoint
-        that the Cluster API infrastructure provider manages.
-
-    ControlPlaneEndpointCreateConfig:
-      type: object
-      additionalProperties: false
-      required:
-        - type
-      description: |
-        The API server endpoint of the cluster. `type` says who manages the
-        endpoint, and the block named after the type carries what that type
-        needs. The type `External` requires the `external` block.
-        NVKE gives the endpoint to kubeadm as the control-plane endpoint, adds
-        its host to the API server certificate, and does not configure kube-vip.
-        The cluster counts as one with a stable endpoint, the same as with
-        `controlPlaneVIP`: it can have more than one control-plane node, and
-        scale-up, upgrades and node replacement are allowed.
-        Mutually exclusive with `controlPlaneVIP`. Fixed at creation.
-      properties:
-        type:
-          $ref: "#/components/schemas/ControlPlaneEndpointType"
-        external:
-          $ref: "#/components/schemas/ExternalControlPlaneEndpoint"
-      example:
-        type: External
-        external:
-          host: "api.tenant-a.example.internal"
-          port: 6443
-
-    ExternalControlPlaneEndpoint:
-      type: object
-      additionalProperties: false
-      required:
-        - host
-      description: |
-        An endpoint that exists already and reaches the API servers of the
-        control-plane nodes without NVKE, for example a load balancer. NVKE does
-        not create it, and does not resolve or dial it when the cluster is
-        created.
-      properties:
-        host:
-          type: string
-          minLength: 1
-          maxLength: 253
-          example: "api.tenant-a.example.internal"
-          description: |
-            A lowercase DNS name or an IPv4 address. A DNS name has at most 253
-            characters, and each label has at most 63. It has no trailing dot
-            and no wildcard. An IPv4 address must be unicast, not loopback and
-            not link-local, and outside the pod and service CIDRs.
-        port:
-          type: integer
-          minimum: 1
-          maximum: 65535
-          default: 6443
-          example: 6443
-          description: |
-            The port of the endpoint. It can differ from the port that the API
-            servers listen on.
-
-    ControlPlaneEndpoint:
-      type: object
-      additionalProperties: false
-      required:
-        - type
-      description: |
-        The API server endpoint the cluster was created with: its type and the
-        resolved host and port. Not set for a cluster created without
-        `controlPlaneEndpoint`. Never set together with `controlPlaneVIP`.
-      properties:
-        type:
-          $ref: "#/components/schemas/ControlPlaneEndpointType"
-        host:
-          type: string
-          example: "api.tenant-a.example.internal"
-          description: The DNS name or IPv4 address of the endpoint.
-          x-go-type-skip-optional-pointer: true
-        port:
-          type: integer
-          example: 6443
-          description: The port of the endpoint.
-          x-go-type-skip-optional-pointer: true
 
     ClusterNetworkCreateConfig:
       type: object
@@ -2147,7 +2046,7 @@ components:
         desiredNodeCount:
           type: integer
           minimum: 0
-          description: The desired number of nodes in the pool.
+          description: The desired number of nodes in the pool. For control-plane pools, aggregate capacity above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
           x-order: 15
         description:
           type: string
@@ -2198,7 +2097,7 @@ components:
         All fields are optional. A provider payload that does not match the node pool's
         cluster is rejected with 400.
         Updating a control-plane pool in a way that creates a replacement node set
-        requires controlPlaneVIP or controlPlaneEndpoint unless the development-only allowControlPlaneWithoutVIP
+        requires controlPlaneVIP unless the development-only allowControlPlaneWithoutVIP
         setting is enabled. maxSurge alone does not create a replacement
         and remains mutable without a VIP.
       # No required fields since all fields are optional
@@ -2224,7 +2123,7 @@ components:
         desiredNodeCount:
           type: integer
           minimum: 0
-          description: The desired number of nodes in the pool.
+          description: The desired number of nodes in the pool. Increasing aggregate control-plane capacity above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
         recycleBudget:
           type: integer
           minimum: 0

@@ -25,6 +25,30 @@ const (
 	CamelCase
 )
 
+// String returns the naming format used by command-line flags and documentation.
+func (n Naming) String() string {
+	switch n {
+	case SnakeCase:
+		return "snake_case"
+	case CamelCase:
+		return "camelCase"
+	default:
+		return fmt.Sprintf("Naming(%d)", uint8(n))
+	}
+}
+
+// ParseNaming accepts the HTTP naming formats supported by servers and documentation generation.
+func ParseNaming(value string) (Naming, error) {
+	switch value {
+	case SnakeCase.String():
+		return SnakeCase, nil
+	case CamelCase.String():
+		return CamelCase, nil
+	default:
+		return SnakeCase, fmt.Errorf("invalid --field-naming %q: use %s or %s", value, SnakeCase, CamelCase)
+	}
+}
+
 // Validate rejects unsupported naming formats before a surface is mounted.
 func (n Naming) Validate() error {
 	if n != SnakeCase && n != CamelCase {
@@ -40,6 +64,19 @@ func (n Naming) FieldName(canonical string) string {
 		return canonical
 	}
 	return flect.Underscore(canonical)
+}
+
+// FieldPath formats a canonical dotted path through a declared public JSON type.
+func (n Naming) FieldPath(t reflect.Type, canonical string) (string, error) {
+	shape, err := newJSONShape(t, n)
+	if err != nil {
+		return "", err
+	}
+	parts, ok := shape.path(strings.Split(canonical, "."))
+	if !ok {
+		return "", fmt.Errorf("path %q is not a declared public field", canonical)
+	}
+	return strings.Join(parts, "."), nil
 }
 
 type jsonField struct {

@@ -11,13 +11,14 @@
 #   resolve                            the controller, capi-provisioned and nvkectl, and the run's shape
 #   controller-image                   the name the published controller is under
 #   site-inputs                        build and stage what the node runs
+#   kaps-bench-recipes                 validate the stream's kaps-bench recipes and pin their package
 #   config                             write the e2e config the suite reads
 #   run                                run the suite
 #   withhold [DIR]                     scrub credentials from what the run wrote
 #   artifacts                          list what the suite wrote, for qualify local to collect
 #
 # A step reads its inputs from the environment and writes what it resolves as
-# NAME=value lines to $STEP_ENV, which is $GITHUB_ENV in a workflow. Each later
+# NAME=value lines to $STEP_ENV, by default $GITHUB_ENV in a workflow. Each later
 # step reads them back from its environment. Messages go to stderr.
 #
 # Runs on the bash macOS ships, 3.2, as well as on the runner's.
@@ -94,6 +95,7 @@ inputs() {
         SITE_ARCH SITE_CLI_BUILD CLI_VERSION SITE_IMAGES CAPI_PROVISIONED_VERSION SITE_PROVISIONED_BUILD \
         SITE_INPUTS
       ;;
+    kaps-bench-recipes) echo E2E_KAPS_BENCH_RECIPES E2E_KAPS_BENCH_DIR E2E_TENANT_WORKERS ;;
     config)
       echo NODE_USER SITE_NVKECTL SITE_DEPLOY_PATH_REF SITE_IMAGES SITE_NVKE_CONTROLLER_REPOSITORY \
         SITE_INPUTS KEEP_SITE KEEP_TENANT NODE_KEY_DIR DRY_RUN
@@ -104,7 +106,8 @@ inputs() {
       echo KEEP_SITE KEEP_TENANT DRY_RUN SITE_TENANT_EXCLUDE SITE_STAGE SITE_NVKE_CONTROLLER_VERSION CLI_VERSION \
         CAPI_PROVISIONED_VERSION OS_IMAGE_VERSIONS CAPABILITIES SITE_ENVIRONMENT \
         NVKE_CONTROLLER_NAMESPACE NVKE_CONTROLLER_SERVICE E2E_TENANT_WORKERS E2E_MONITORING_WORKERS \
-        SUITE_TIMEOUT_MINUTES TENANT_GPU_RUNTIME E2E_KAPS_BENCH_RUN_SPECS E2E_KAPS_BENCH_DIR
+        E2E_TENANT_CONTROL_PLANE_NODES SUITE_TIMEOUT_MINUTES TENANT_GPU_RUNTIME E2E_KAPS_BENCH_RECIPES E2E_KAPS_BENCH_DIR \
+        E2E_KAPS_BENCH_RECIPES_ROOT
       ;;
   esac
 }
@@ -131,7 +134,7 @@ scrubbed=(qualify-e2e.log qualify-e2e.junit.xml qualify-e2e.report.json tenant-d
 
 # One entry per stream of every combination. A stream's parameters are what
 # its run is configured with: the environment file, the tenant's workers,
-# the suite's timeout and the kaps-bench run specs. job_timeout_minutes is
+# the suite's timeout and the kaps-bench recipes. job_timeout_minutes is
 # what the job's timeout-minutes reads, so it is derived here from the suite's
 # timeout with the rest.
 matrix_entries() {
@@ -172,8 +175,9 @@ matrix_entries() {
           environment: ($s.parameters.environment // ""),
           tenant_workers: (($s.parameters.tenantWorkers // 0) | if . == 0 then "" else tostring end),
           monitoring_workers: (($s.parameters.monitoringWorkers // 0) | if . == 0 then "" else tostring end),
+          tenant_control_plane_nodes: (($s.parameters.tenantControlPlaneNodes // 0) | if . == 0 then "" else tostring end),
           suite_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // 0) | if . == 0 then "" else tostring end),
-          kaps_bench_run_specs: (($s.parameters.kapsBenchRunSpecs // []) | join(",")),
+          kaps_bench_recipes: (($s.parameters.kapsBenchRecipes // []) | join(",")),
           job_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // $suite) + $overhead),
           job_timeout_minutes_gpu_runtime: (($s.parameters.suiteTimeoutMinutes // $suite) + $overhead + $gpu_runtime)
         }
@@ -235,13 +239,14 @@ step_stream_env() {
   emit UBUNTU "$(field ubuntu)"
   emit CAPI_PROVISIONED_VERSION "$(field capi_provisioned)"
   # The stream's run settings. Empty leaves the run as it is for a stream that
-  # names none: the provider's environment, a one worker tenant with no
-  # monitoring node, the default suite timeout and no kaps-bench.
+  # names none: the provider's environment, a tenant of one control plane and
+  # one worker with no monitoring node, the default suite timeout and no kaps-bench.
   emit E2E_ENVIRONMENT "$(field environment)"
   emit E2E_TENANT_WORKERS "$(field tenant_workers)"
   emit E2E_MONITORING_WORKERS "$(field monitoring_workers)"
+  emit E2E_TENANT_CONTROL_PLANE_NODES "$(field tenant_control_plane_nodes)"
   emit SUITE_TIMEOUT_MINUTES "$(field suite_timeout_minutes)"
-  emit E2E_KAPS_BENCH_RUN_SPECS "$(field kaps_bench_run_specs)"
+  emit E2E_KAPS_BENCH_RECIPES "$(field kaps_bench_recipes)"
 }
 
 # nvkectl is a client of the controller it bootstraps, so the two have to agree
@@ -600,6 +605,34 @@ step_site_inputs() {
     SITE_INPUTS="${SITE_INPUTS}"
 }
 
+# Each recipe is validated here, filling the package cache, since the suite's
+# kaps-bench has no registry login. Later recipes and the suite read the
+# package pinned to the digest the first validate resolved.
+step_kaps_bench_recipes() {
+  [ -n "${E2E_TENANT_WORKERS}" ] || fail "kaps-bench recipes need the stream's tenantWorkers, which kaps-bench takes as NODE_COUNT"
+  local root recipe recipes verdict revision="" digest=""
+  root="$(make --no-print-directory print-KAPS_RECIPES_ROOT)"
+  IFS=, read -r -a recipes <<<"${E2E_KAPS_BENCH_RECIPES}"
+  for recipe in "${recipes[@]}"; do
+    if ! verdict="$("${E2E_KAPS_BENCH_DIR}/kaps-bench" validate "${recipe}" --recipes-root "${root}" \
+      --cache-dir "${E2E_KAPS_BENCH_DIR}/cache" --env "NODE_COUNT=${E2E_TENANT_WORKERS}")" ||
+      [ "$(jq -r '.status' <<<"${verdict}")" != ok ]; then
+      fail "kaps-bench validate ${recipe} failed: ${verdict}"
+    fi
+    if [ -z "${revision}" ]; then
+      revision="$(jq -r '.recipes.revision // empty' <<<"${verdict}")"
+      digest="$(jq -r '.recipes.digest // empty' <<<"${verdict}")"
+      if [ -z "${revision}" ] || [ -z "${digest}" ]; then
+        fail "kaps-bench validate ${recipe} named no recipe package: ${verdict}"
+      fi
+      root="${root%:*}:${revision}@${digest}"
+    fi
+  done
+  emit E2E_KAPS_BENCH_RECIPES_ROOT "${root}"
+  emit KAPS_BENCH_RECIPES_REVISION "${revision}"
+  emit KAPS_BENCH_RECIPES_DIGEST "${digest}"
+}
+
 # Where each staged image came from, and nothing else. Versions are
 # -e2e.versions keys, the jump host is the resolved site's and comes
 # from that provider's environment file, and every secret is read from
@@ -745,11 +778,13 @@ step_run() {
   local workers=()
   [ -z "${E2E_TENANT_WORKERS}" ] || workers=(-e2e.tenant-workers="${E2E_TENANT_WORKERS}")
   [ -z "${E2E_MONITORING_WORKERS}" ] || workers+=(-e2e.monitoring-workers="${E2E_MONITORING_WORKERS}")
+  [ -z "${E2E_TENANT_CONTROL_PLANE_NODES}" ] || workers+=(-e2e.tenant-control-plane-nodes="${E2E_TENANT_CONTROL_PLANE_NODES}")
   local gpu_runtime=()
   [ "${TENANT_GPU_RUNTIME}" != "true" ] || gpu_runtime=(-e2e.tenant-gpu-runtime)
   local kaps_bench=()
-  [ -z "${E2E_KAPS_BENCH_RUN_SPECS}" ] || kaps_bench+=(-e2e.kaps-bench-run-specs="${E2E_KAPS_BENCH_RUN_SPECS}")
+  [ -z "${E2E_KAPS_BENCH_RECIPES}" ] || kaps_bench+=(-e2e.kaps-bench-recipes="${E2E_KAPS_BENCH_RECIPES}")
   [ -z "${E2E_KAPS_BENCH_DIR}" ] || kaps_bench+=(-e2e.kaps-bench-dir="${E2E_KAPS_BENCH_DIR}")
+  [ -z "${E2E_KAPS_BENCH_RECIPES_ROOT}" ] || kaps_bench+=(-e2e.kaps-bench-recipes-root="${E2E_KAPS_BENCH_RECIPES_ROOT}")
   # -v so a green run keeps its output. Without it `go test` buffers a
   # passing package's stdout and throws it away, which is what run
   # 36033032946 did: the first successful bootstrap on hardware, and
@@ -903,12 +938,13 @@ require_inputs "${step}"
     resolve) step_resolve ;;
     controller-image) step_controller_image ;;
     site-inputs) step_site_inputs ;;
+    kaps-bench-recipes) step_kaps_bench_recipes ;;
     config) step_config ;;
     run) step_run ;;
     withhold) step_withhold "$@" ;;
     artifacts) step_artifacts ;;
     *)
-      sed -n '5,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+      sed -n '5,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
       exit 2
       ;;
   esac

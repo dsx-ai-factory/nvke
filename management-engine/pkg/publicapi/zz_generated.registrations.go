@@ -14,7 +14,7 @@ import (
 // NVKECluster returns a registration for Cluster with the caller's selected operations.
 // An empty selection enables no operations.
 func NVKECluster(verbs ...resource.Operation) resource.Registration {
-	return resource.NewRegistration[v1.Cluster, v1.NVKECluster]("/v1/clusters", resource.ResourceInfo{
+	return resource.NewRegistration[v1.Cluster, v1.NVKECluster]("/v1/clusters", "Cluster", resource.ResourceInfo{
 		GVK:      schema.GroupVersionKind{Group: "service.nvke.nvidia.com", Version: "v1", Kind: "NVKECluster"},
 		Resource: "nvkeclusters", Scope: resource.Scope("Namespaced"),
 		HasStatus: true, Verbs: verbs,
@@ -24,7 +24,7 @@ func NVKECluster(verbs ...resource.Operation) resource.Registration {
 // ClusterRelease returns a registration for PublicClusterRelease with the caller's selected operations.
 // An empty selection enables no operations.
 func ClusterRelease(verbs ...resource.Operation) resource.Registration {
-	return resource.NewRegistration[v1.PublicClusterRelease, v1.ClusterRelease]("/v1/cluster-releases", resource.ResourceInfo{
+	return resource.NewRegistration[v1.PublicClusterRelease, v1.ClusterRelease]("/v1/cluster-releases", "ClusterRelease", resource.ResourceInfo{
 		GVK:      schema.GroupVersionKind{Group: "service.nvke.nvidia.com", Version: "v1", Kind: "ClusterRelease"},
 		Resource: "clusterreleases", Scope: resource.Scope("Cluster"),
 		HasStatus: false, Verbs: verbs,
@@ -34,7 +34,7 @@ func ClusterRelease(verbs ...resource.Operation) resource.Registration {
 // ClusterReleaseChannel returns a registration for PublicClusterReleaseChannel with the caller's selected operations.
 // An empty selection enables no operations.
 func ClusterReleaseChannel(verbs ...resource.Operation) resource.Registration {
-	return resource.NewRegistration[v1.PublicClusterReleaseChannel, v1.ClusterReleaseChannel]("/v1/cluster-release-channels", resource.ResourceInfo{
+	return resource.NewRegistration[v1.PublicClusterReleaseChannel, v1.ClusterReleaseChannel]("/v1/cluster-release-channels", "ClusterReleaseChannel", resource.ResourceInfo{
 		GVK:      schema.GroupVersionKind{Group: "service.nvke.nvidia.com", Version: "v1", Kind: "ClusterReleaseChannel"},
 		Resource: "clusterreleasechannels", Scope: resource.Scope("Cluster"),
 		HasStatus: false, Verbs: verbs,
@@ -44,7 +44,7 @@ func ClusterReleaseChannel(verbs ...resource.Operation) resource.Registration {
 // ControlPlaneClass returns a registration for PublicControlPlaneClass with the caller's selected operations.
 // An empty selection enables no operations.
 func ControlPlaneClass(verbs ...resource.Operation) resource.Registration {
-	return resource.NewRegistration[v1.PublicControlPlaneClass, v1.ControlPlaneClass]("/v1/control-plane-classes", resource.ResourceInfo{
+	return resource.NewRegistration[v1.PublicControlPlaneClass, v1.ControlPlaneClass]("/v1/control-plane-classes", "ControlPlaneClass", resource.ResourceInfo{
 		GVK:      schema.GroupVersionKind{Group: "service.nvke.nvidia.com", Version: "v1", Kind: "ControlPlaneClass"},
 		Resource: "controlplaneclasses", Scope: resource.Scope("Cluster"),
 		HasStatus: false, Verbs: verbs,
@@ -54,7 +54,7 @@ func ControlPlaneClass(verbs ...resource.Operation) resource.Registration {
 // MachineImage returns a registration for PublicMachineImage with the caller's selected operations.
 // An empty selection enables no operations.
 func MachineImage(verbs ...resource.Operation) resource.Registration {
-	return resource.NewRegistration[v1.PublicMachineImage, v1.MachineImage]("/v1/machine-images", resource.ResourceInfo{
+	return resource.NewRegistration[v1.PublicMachineImage, v1.MachineImage]("/v1/machine-images", "MachineImage", resource.ResourceInfo{
 		GVK:      schema.GroupVersionKind{Group: "service.nvke.nvidia.com", Version: "v1", Kind: "MachineImage"},
 		Resource: "machineimages", Scope: resource.Scope("Cluster"),
 		HasStatus: false, Verbs: verbs,
@@ -64,7 +64,7 @@ func MachineImage(verbs ...resource.Operation) resource.Registration {
 // NodeProfile returns a registration for PublicNodeProfile with the caller's selected operations.
 // An empty selection enables no operations.
 func NodeProfile(verbs ...resource.Operation) resource.Registration {
-	return resource.NewRegistration[v1.PublicNodeProfile, v1.NodeProfile]("/v1/node-profiles", resource.ResourceInfo{
+	return resource.NewRegistration[v1.PublicNodeProfile, v1.NodeProfile]("/v1/node-profiles", "NodeProfile", resource.ResourceInfo{
 		GVK:      schema.GroupVersionKind{Group: "service.nvke.nvidia.com", Version: "v1", Kind: "NodeProfile"},
 		Resource: "nodeprofiles", Scope: resource.Scope("Cluster"),
 		HasStatus: false, Verbs: verbs,

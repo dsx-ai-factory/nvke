@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// This file defines shared resource references, bootstrap settings and release lifecycle fields.
+
 package v1
 
 import (
@@ -24,7 +26,9 @@ type QualifiedName string
 // ReleaseReference identifies an operator-published release and its version.
 // Resolution and compatibility checks belong to the configuration reconciler.
 type ReleaseReference struct {
+	// Name identifies the release.
 	Name ResourceName `json:"name"`
+	// Version is the release version.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	Version string `json:"version"`
@@ -49,35 +53,40 @@ type MachineImageReference struct {
 // It lives on the Release rather than the MachineImage so one image can back
 // several Releases whose initialization differs.
 type MachineInit struct {
-	// Bootstrap supplies concrete bootstrap additions for the generic infra provider.
+	// Bootstrap supplies additional files and commands that run when a machine first boots.
 	// +optional
 	Bootstrap *MachineBootstrap `json:"bootstrap,omitempty"`
 }
 
-// MachineBootstrap carries additional cloud-init files and commands without template rendering.
+// MachineBootstrap carries additional first-boot files and commands, without template rendering.
 type MachineBootstrap struct {
+	// Bootstrap files are written to the machine before it bootstraps into the cluster.
 	// +optional
 	// +listType=atomic
 	BootstrapFiles []BootstrapFile `json:"bootstrapFiles,omitempty"`
-	// PreBootstrapCommands run on the machine before it bootstraps into the cluster.
+	// Pre-bootstrap commands run on the machine before it bootstraps into the cluster.
 	// +optional
 	// +listType=atomic
 	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 }
 
-// BootstrapFile describes a cloud-init write_files entry supported by the generic infra API.
+// Bootstrap file describes a cloud-init write_files entry.
 type BootstrapFile struct {
+	// Path specifies the full path on disk where to store the file.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512
 	Path string `json:"path"`
+	// Owner specifies the ownership of the file, for example "root:root".
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256
 	Owner string `json:"owner,omitempty"`
+	// Permissions specifies the permissions to assign to the file, for example "0640".
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=16
 	Permissions string `json:"permissions,omitempty"`
+	// Content is the actual content of the file.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=10240
 	Content string `json:"content"`
@@ -92,7 +101,7 @@ type ReleaseLifecycle struct {
 	// +kubebuilder:default=false
 	// +nvke:catalog:include
 	Deprecated bool `json:"deprecated"`
-	// SupportedUntil is the time at which support for this release ends.
+	// Support end time indicates when support for this release ends. Omitted when unspecified.
 	// +optional
 	// +nvke:catalog:include
 	SupportedUntil *metav1.Time `json:"supportedUntil,omitempty"`

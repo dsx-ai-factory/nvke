@@ -18,7 +18,11 @@ import (
 	"testing"
 )
 
-const script = "../../hack/qualify-e2e.sh"
+const (
+	script = "../../hack/qualify-e2e.sh"
+	// kapsRecipesRoot is a recipe package pinned the way the kaps-bench-recipes step pins one.
+	kapsRecipesRoot = "oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:8175e48dd9f0ca814caa7caf5b28ae0f5fe6a272@sha256:d6d21a3fd3d76f476e4f0f829397974ccf42dea4fe869183466d611f76d81ad5"
+)
 
 // shells are the bashes to run the script under: whatever is on PATH, and
 // /bin/bash, which on macOS is 3.2 and is what a workstation runs it with.
@@ -222,21 +226,23 @@ func TestStreamEnvEmitsTheStreamsParameters(t *testing.T) {
 		l := newSteps(t, sh, nil)
 		l.step(true, "stream-env", p, "", "forge-cpu-amd64-perf")
 		expect(t, l.values(), map[string]string{
-			"E2E_ENVIRONMENT":          "forge-perf",
-			"E2E_TENANT_WORKERS":       "3",
-			"E2E_MONITORING_WORKERS":   "1",
-			"SUITE_TIMEOUT_MINUTES":    "215",
-			"E2E_KAPS_BENCH_RUN_SPECS": "smoke/smoke.yaml,netperf/hostnet-stream.yaml",
+			"E2E_ENVIRONMENT":                "forge-perf",
+			"E2E_TENANT_WORKERS":             "3",
+			"E2E_MONITORING_WORKERS":         "1",
+			"E2E_TENANT_CONTROL_PLANE_NODES": "3",
+			"SUITE_TIMEOUT_MINUTES":          "215",
+			"E2E_KAPS_BENCH_RECIPES":         "nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni",
 		})
 
 		l = newSteps(t, sh, nil)
 		l.step(true, "stream-env", p, "", "forge-l40s-amd64")
 		expect(t, l.values(), map[string]string{
-			"E2E_ENVIRONMENT":          "",
-			"E2E_TENANT_WORKERS":       "",
-			"E2E_MONITORING_WORKERS":   "",
-			"SUITE_TIMEOUT_MINUTES":    "",
-			"E2E_KAPS_BENCH_RUN_SPECS": "",
+			"E2E_ENVIRONMENT":                "",
+			"E2E_TENANT_WORKERS":             "",
+			"E2E_MONITORING_WORKERS":         "",
+			"E2E_TENANT_CONTROL_PLANE_NODES": "",
+			"SUITE_TIMEOUT_MINUTES":          "",
+			"E2E_KAPS_BENCH_RECIPES":         "",
 		})
 	}
 }
@@ -257,6 +263,7 @@ func TestMatrixDerivesTheJobTimeout(t *testing.T) {
 				Environment                 string `json:"environment"`
 				TenantWorkers               string `json:"tenant_workers"`
 				MonitoringWorkers           string `json:"monitoring_workers"`
+				TenantControlPlaneNodes     string `json:"tenant_control_plane_nodes"`
 				JobTimeoutMinutes           int    `json:"job_timeout_minutes"`
 				JobTimeoutMinutesGPURuntime int    `json:"job_timeout_minutes_gpu_runtime"`
 			} `json:"include"`
@@ -265,16 +272,16 @@ func TestMatrixDerivesTheJobTimeout(t *testing.T) {
 			t.Fatalf("matrix is not JSON: %v\n%s", err, out)
 		}
 		type entry struct {
-			environment, workers, monitoring string
-			timeout, gpuRuntime              int
+			environment, workers, monitoring, controlPlanes string
+			timeout, gpuRuntime                             int
 		}
 		want := map[string]entry{
-			"forge-l40s-amd64":     {"", "", "", 335, 400},
-			"dsx-cpu-arm64":        {"", "", "", 335, 400},
-			"forge-cpu-amd64-perf": {"forge-perf", "3", "1", 400, 465},
+			"forge-l40s-amd64":     {"", "", "", "", 335, 400},
+			"dsx-cpu-arm64":        {"", "", "", "", 335, 400},
+			"forge-cpu-amd64-perf": {"forge-perf", "3", "1", "3", 400, 465},
 		}
 		for _, e := range matrix.Include {
-			got := entry{e.Environment, e.TenantWorkers, e.MonitoringWorkers, e.JobTimeoutMinutes, e.JobTimeoutMinutesGPURuntime}
+			got := entry{e.Environment, e.TenantWorkers, e.MonitoringWorkers, e.TenantControlPlaneNodes, e.JobTimeoutMinutes, e.JobTimeoutMinutesGPURuntime}
 			if got != want[e.Stream] {
 				t.Errorf("%s: %s matrix entry = %+v, want %+v", sh, e.Stream, got, want[e.Stream])
 			}
@@ -568,9 +575,9 @@ func dryRun(t *testing.T, sh, copied, workers, suite, gpuRuntime string, extra .
 		"SITE_NVKE_CONTROLLER_VERSION=v0.3.0", "CLI_VERSION=v0.3.0", "CAPI_PROVISIONED_VERSION=v0.3.0",
 		"OS_IMAGE_VERSIONS=os-image-amd64=https://cdn.example/image-amd64.qcow2", "CAPABILITIES=arch=amd64",
 		"NVKE_CONTROLLER_NAMESPACE=", "NVKE_CONTROLLER_SERVICE=",
-		"E2E_TENANT_WORKERS=" + workers, "E2E_MONITORING_WORKERS=", "SUITE_TIMEOUT_MINUTES=" + suite,
+		"E2E_TENANT_WORKERS=" + workers, "E2E_MONITORING_WORKERS=", "E2E_TENANT_CONTROL_PLANE_NODES=", "SUITE_TIMEOUT_MINUTES=" + suite,
 		"TENANT_GPU_RUNTIME=" + gpuRuntime,
-		"E2E_KAPS_BENCH_RUN_SPECS=", "E2E_KAPS_BENCH_DIR=",
+		"E2E_KAPS_BENCH_RECIPES=", "E2E_KAPS_BENCH_DIR=", "E2E_KAPS_BENCH_RECIPES_ROOT=",
 	}
 	cmd.Env = append(cmd.Env, extra...)
 	out, err := cmd.CombinedOutput()
@@ -661,9 +668,9 @@ func TestRunPassesTheKapsBenchSettings(t *testing.T) {
 	}{
 		{"a stream running no kaps-bench", nil, nil, "-e2e.kaps-bench"},
 		{
-			"a stream running two run specs",
-			[]string{"E2E_KAPS_BENCH_RUN_SPECS=smoke/smoke.yaml,netperf/hostnet-stream.yaml", "E2E_KAPS_BENCH_DIR=/opt/kaps-bench"},
-			[]string{"-e2e.kaps-bench-run-specs=smoke/smoke.yaml,netperf/hostnet-stream.yaml", "-e2e.kaps-bench-dir=/opt/kaps-bench", "-ginkgo.timeout=150m -timeout 220m"},
+			"a stream running two recipes",
+			[]string{"E2E_KAPS_BENCH_RECIPES=nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni", "E2E_KAPS_BENCH_DIR=/opt/kaps-bench", "E2E_KAPS_BENCH_RECIPES_ROOT=" + kapsRecipesRoot},
+			[]string{"-e2e.kaps-bench-recipes=nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni", "-e2e.kaps-bench-dir=/opt/kaps-bench", "-e2e.kaps-bench-recipes-root=" + kapsRecipesRoot, "-ginkgo.timeout=150m -timeout 220m"},
 			"",
 		},
 	} {
@@ -698,7 +705,8 @@ func TestRunPassesTheStreamSettingsToGoTest(t *testing.T) {
 	}
 	for _, sh := range shells(t) {
 		out, err := dryRun(t, sh, copied, "3", "", "true", "DRY_RUN=false", "PATH="+bin+":"+os.Getenv("PATH"),
-			"E2E_MONITORING_WORKERS=1", "E2E_KAPS_BENCH_RUN_SPECS=smoke/smoke.yaml", "E2E_KAPS_BENCH_DIR=/opt/kaps-bench")
+			"E2E_MONITORING_WORKERS=1", "E2E_TENANT_CONTROL_PLANE_NODES=3", "E2E_KAPS_BENCH_RECIPES=nvke-scale/cluster-density-v2", "E2E_KAPS_BENCH_DIR=/opt/kaps-bench",
+			"E2E_KAPS_BENCH_RECIPES_ROOT="+kapsRecipesRoot)
 		if err != nil {
 			t.Fatalf("%s run: %v\n%s", sh, err, out)
 		}
@@ -708,13 +716,107 @@ func TestRunPassesTheStreamSettingsToGoTest(t *testing.T) {
 		}
 		args := strings.Split(string(b), "\n")
 		for _, want := range []string{
-			"-e2e.tenant-workers=3", "-e2e.monitoring-workers=1", "-e2e.tenant-gpu-runtime", "-ginkgo.timeout=215m",
-			"-e2e.kaps-bench-run-specs=smoke/smoke.yaml", "-e2e.kaps-bench-dir=/opt/kaps-bench",
+			"-e2e.tenant-workers=3", "-e2e.monitoring-workers=1", "-e2e.tenant-control-plane-nodes=3", "-e2e.tenant-gpu-runtime", "-ginkgo.timeout=215m",
+			"-e2e.kaps-bench-recipes=nvke-scale/cluster-density-v2", "-e2e.kaps-bench-dir=/opt/kaps-bench", "-e2e.kaps-bench-recipes-root=" + kapsRecipesRoot,
 		} {
 			if !slices.Contains(args, want) {
 				t.Errorf("%s run: go test got %q, want %q among them", sh, args, want)
 			}
 		}
+	}
+}
+
+// fakeKapsBench writes a kaps-bench to a new folder that records its arguments in calls and
+// answers validate with the saved verdict named for each recipe, exiting 1 unless it is ok.
+func fakeKapsBench(t *testing.T, verdicts map[string]string) (dir, calls string) {
+	t.Helper()
+	dir = t.TempDir()
+	calls = filepath.Join(dir, "calls")
+	fake := "#!/bin/sh\nprintf '%s\\n' \"$*\" >>" + calls + "\ncase \"$2\" in\n"
+	for recipe, verdict := range verdicts {
+		path, err := filepath.Abs(filepath.Join("testdata", "kaps-bench-validate", verdict+".jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		code := "1"
+		if strings.HasPrefix(verdict, "ok-") {
+			code = "0"
+		}
+		fake += recipe + ") cat " + path + "; exit " + code + " ;;\n"
+	}
+	fake += "esac\nexit 2\n"
+	if err := os.WriteFile(filepath.Join(dir, "kaps-bench"), []byte(fake), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir, calls
+}
+
+func TestKapsBenchRecipesValidatesEveryRecipeAndPinsThePackage(t *testing.T) {
+	for _, sh := range shells(t) {
+		t.Log("Doing: validating two recipes on one kube-burner shim with a kaps-bench whose verdicts are ok")
+		dir, calls := fakeKapsBench(t, map[string]string{
+			"nvke-scale/cluster-density-v2":           "ok-cluster-density-v2",
+			"nvke-scale/scalability-node-density-cni": "ok-scalability-node-density-cni",
+		})
+		l := newSteps(t, sh, map[string]string{
+			"KAPS_RECIPES_ROOT":      "oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:latest",
+			"E2E_KAPS_BENCH_RECIPES": "nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni",
+			"E2E_KAPS_BENCH_DIR":     dir,
+			"E2E_TENANT_WORKERS":     "20",
+		})
+		l.step(true, "kaps-bench-recipes")
+
+		t.Log("Testing: the step passes on the package the first validate resolved, pinned by digest")
+		expect(t, l.values(), map[string]string{
+			"E2E_KAPS_BENCH_RECIPES_ROOT": kapsRecipesRoot,
+			"KAPS_BENCH_RECIPES_REVISION": "8175e48dd9f0ca814caa7caf5b28ae0f5fe6a272",
+			"KAPS_BENCH_RECIPES_DIGEST":   "sha256:d6d21a3fd3d76f476e4f0f829397974ccf42dea4fe869183466d611f76d81ad5",
+		})
+
+		t.Log("Testing: every recipe is validated with the tenant's workers, the second against the pinned package")
+		b, err := os.ReadFile(calls)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cache := filepath.Join(dir, "cache")
+		want := "validate nvke-scale/cluster-density-v2 --recipes-root oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:latest --cache-dir " + cache + " --env NODE_COUNT=20\n" +
+			"validate nvke-scale/scalability-node-density-cni --recipes-root " + kapsRecipesRoot + " --cache-dir " + cache + " --env NODE_COUNT=20\n"
+		if string(b) != want {
+			t.Errorf("%s: kaps-bench calls = %q, want %q", sh, b, want)
+		}
+	}
+}
+
+func TestKapsBenchRecipesRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second, workers, want string
+	}{
+		{"a shim the cache lacks and the registry refuses", "ok-cluster-density-v2", "shim-pull-failed", "20", "check pull"},
+		{"a recipe kaps-bench refuses after the package pull", "select-tool-refused", "ok-scalability-node-density-cni", "20", "select.tool"},
+		{"a recipe the package does not hold", "recipe-not-found", "ok-scalability-node-density-cni", "20", "recipe: lstat"},
+		{"a stream with no tenant workers", "ok-cluster-density-v2", "ok-scalability-node-density-cni", "", "tenantWorkers"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sh := range shells(t) {
+				dir, _ := fakeKapsBench(t, map[string]string{
+					"nvke-scale/cluster-density-v2":           tc.first,
+					"nvke-scale/scalability-node-density-cni": tc.second,
+				})
+				l := newSteps(t, sh, map[string]string{
+					"KAPS_RECIPES_ROOT":      "oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:latest",
+					"E2E_KAPS_BENCH_RECIPES": "nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni",
+					"E2E_KAPS_BENCH_DIR":     dir,
+					"E2E_TENANT_WORKERS":     tc.workers,
+				})
+				t.Log("Testing: the step fails, says why, and pins no package")
+				if out := l.step(false, "kaps-bench-recipes"); !strings.Contains(out, tc.want) {
+					t.Errorf("%s: output = %q, want it to contain %q", sh, out, tc.want)
+				}
+				if root, ok := l.values()["E2E_KAPS_BENCH_RECIPES_ROOT"]; ok {
+					t.Errorf("%s: E2E_KAPS_BENCH_RECIPES_ROOT = %q, want it unset", sh, root)
+				}
+			}
+		})
 	}
 }
 

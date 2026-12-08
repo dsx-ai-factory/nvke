@@ -1,16 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// These tests check public error translation and the codes exposed to contract generation.
+
 package resource
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+func TestPublishedErrorCodes(t *testing.T) {
+	reasons := []metav1.StatusReason{
+		metav1.StatusReasonUnauthorized, metav1.StatusReasonForbidden, metav1.StatusReasonNotFound,
+		metav1.StatusReasonAlreadyExists, metav1.StatusReasonExpired, metav1.StatusReasonConflict,
+		metav1.StatusReasonInvalid, metav1.StatusReasonBadRequest, metav1.StatusReasonServiceUnavailable,
+	}
+	failures := make([]error, len(reasons), len(reasons)+6)
+	for i, reason := range reasons {
+		failures[i] = translate[widget](&apierrors.StatusError{ErrStatus: metav1.Status{Reason: reason}})
+	}
+	failures = append(failures, Invalid(), invalidSelector(), expectedVersion(""), expectedVersion("0"),
+		projectionFailure(errors.New("private projection details")), errors.New("private failure details"))
+	for _, failure := range failures {
+		response := httptest.NewRecorder()
+		WriteError(response, failure, CamelCase)
+		var problem Error
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &problem))
+		require.Contains(t, ProblemCodes(), problem.Code)
+		for _, field := range problem.Errors {
+			require.Contains(t, FieldErrorCodes(), field.Code)
+		}
+	}
+}
 
 // profile is a public shape with the field the unique-node-profile diagnostic names.
 type profile struct {

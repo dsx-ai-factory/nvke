@@ -305,6 +305,21 @@ func TestInstallKubeLocalDNSReturnsTenantClientProviderError(t *testing.T) {
 	database.AssertExpectations(t)
 }
 
+func TestInstallKubeLocalDNSSkipsClusterWithNoCNI(t *testing.T) {
+	cluster := db.Cluster{ID: uuid.New(), Name: "cluster-a", CniPlugin: db.CNINone}
+	database := &testutil.MockDB{}
+	database.On("GetCluster", mock.Anything, cluster.ID).Return(cluster, nil).Once()
+
+	a := &Activities{
+		db:                   database,
+		tenantClientProvider: &fakeTenantClientProvider{err: errors.New("the tenant API must not be used")},
+		cfg:                  config.Config{FieldManagerName: "cloud-workflow-engine"},
+	}
+
+	require.NoError(t, executeInstallKubeLocalDNSActivity(t, a, InstallKubeLocalDNSInput{ClusterID: cluster.ID}))
+	database.AssertExpectations(t)
+}
+
 func executeInstallKubeLocalDNSActivity(t *testing.T, a *Activities, input InstallKubeLocalDNSInput) error {
 	t.Helper()
 

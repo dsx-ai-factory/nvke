@@ -71,8 +71,8 @@ push also runs the `perf` scope through the
 
 | label | what it runs |
 |---|---|
-| `qualify-e2e` | `QUALIFY_E2E_SCOPE`, or `golden-path` when that is unset: Ubuntu 24.04 on GB200, both arches |
-| `qualify-e2e-l40s` | the `l40s` scope: Ubuntu 24.04 on L40S at site-1, amd64 |
+| `qualify-e2e` | `QUALIFY_E2E_SCOPE`, or `golden-path` when that is unset: Ubuntu 24.04 on GB200, both arches, on Kubernetes 1.36 and 1.37 |
+| `qualify-e2e-l40s` | the `l40s` scope: Ubuntu 24.04 on L40S at site-1, amd64, on Kubernetes 1.36 and 1.37 |
 | `qualify-e2e-dsx` | the `dsx` scope: the DSX datahalls except GB300, at stage `full` by default |
 | `qualify-e2e-dsx-gb300` | the `dsx-gb300` scope: the GB300 datahall, at stage `full` by default |
 | `qualify-e2e-dry-run` | everything except joining Teleport and running the suite |
@@ -167,7 +167,7 @@ Every run uploads the same artifacts whether it passed or failed:
 | `site-cluster-state.txt` | the controller namespace and every pod, read on the node — present after a failure past the bootstrap |
 | `site-bundle*.tar.gz` | the failure bundle: the node's state and logs, the cluster's objects, events and pod logs, and a timeline — present after a failure; a `site-bundle*.txt` note in its place says why there is none |
 | `tenant-diagnostics.json` | the tenant's nodes as the controller API reports them — present when a tenant failed |
-| `kaps-bench-results.tar.gz` | kaps-bench's output dir from every run spec it ran, absent when no run spec got far enough for kaps-bench to write one |
+| `kaps-bench-results.tar.gz` | kaps-bench's output dir from every recipe it ran, absent when no recipe got far enough for kaps-bench to write one |
 | `tbot.log` | the Teleport bot, for when nothing could be reached at all |
 
 A red run is as likely to be the site as the code. [triage.md](triage.md) is how

@@ -32,6 +32,9 @@ func TestNamingFields(t *testing.T) {
 	}
 	for _, naming := range []Naming{SnakeCase, CamelCase} {
 		require.NoError(t, naming.Validate())
+		parsed, err := ParseNaming(naming.String())
+		require.NoError(t, err)
+		require.Equal(t, naming, parsed)
 	}
 	require.Error(t, Naming(99).Validate())
 	shape, err := newJSONShape(reflect.TypeFor[widget](), SnakeCase)
@@ -365,8 +368,8 @@ func TestHTTPNamingFallbackErrors(t *testing.T) {
 		naming                   Naming
 		methodCode, deadlineCode string
 	}{
-		{SnakeCase, "method_not_allowed", "deadline_failed"},
-		{CamelCase, "methodNotAllowed", "deadlineFailed"},
+		{SnakeCase, "method_not_allowed", "internal_error"},
+		{CamelCase, "methodNotAllowed", "internalError"},
 	} {
 		mux := http.NewServeMux()
 		require.NoError(t, Register[widget](mux, "/widgets", nil, nil, nil, tc.naming))

@@ -18,8 +18,11 @@ func TestControlPlaneClassCatalogView(t *testing.T) {
 		ControlPlane: ControlPlaneClassConfig{Replicas: new(int32(3))},
 		Lifecycle:    ReleaseLifecycle{Hidden: true, SupportedUntil: &past},
 	}}
+	class.SetName("standard")
+	class.SetUID("class-uid")
 	classView, err := class.CatalogView()
 	require.NoError(t, err)
+	require.Equal(t, CatalogMetadata{Name: "standard", UID: "class-uid"}, classView.Metadata)
 	assertCatalogJSON(t, classView.Spec.Lifecycle, `{"deprecated":false,"supportedUntil":"2000-01-01T00:00:00Z"}`)
 	require.False(t, class.CatalogVisible())
 	class.Spec.Lifecycle.Hidden, class.Spec.Lifecycle.Deprecated = false, true
@@ -40,6 +43,7 @@ func TestClusterReleaseChannelCatalogView(t *testing.T) {
 	release := func(name, full string, life ReleaseLifecycle) ClusterRelease {
 		value := ClusterRelease{Spec: ClusterReleaseSpec{Kubernetes: ClusterReleaseKubernetes{Version: full}, Lifecycle: life}}
 		value.SetName(name)
+		value.SetUID("dependency-release-uid")
 		return value
 	}
 	releases := map[string]ClusterRelease{
@@ -64,13 +68,15 @@ func TestClusterReleaseChannelCatalogView(t *testing.T) {
 		},
 		Lifecycle: ReleaseLifecycle{Hidden: true, Deprecated: true, SupportedUntil: &past}}}
 	channel.SetName("stable")
+	channel.SetUID("channel-uid")
 	channelView, found, err := channel.CatalogView(releases)
 	require.NoError(t, err)
 	require.True(t, found)
 	// Operator order wins over a newer patch, and support dates come from the same advertised release.
 	assertCatalogJSON(t, channelView, `{
 		"metadata": {
-			"name": "stable"
+			"name": "stable",
+			"uid": "channel-uid"
 		},
 		"spec": {
 			"defaultVersion": "1.35.2",
@@ -171,10 +177,16 @@ func TestNodeProfileCatalogView(t *testing.T) {
 	node := NodeProfile{Spec: NodeProfileSpec{
 		Profile: "ubuntu-gpu", Tag: "2026.11", MachineImageRef: MachineImageReference{Name: "image"},
 		Lifecycle: ReleaseLifecycle{Hidden: true, Deprecated: true, SupportedUntil: &past}}}
+	node.SetName("ubuntu-gpu-2026-11")
+	node.SetUID("profile-uid")
 	images := map[string]MachineImage{"image": {}}
+	image := images["image"]
+	image.SetUID("dependency-image-uid")
+	images["image"] = image
 	nodeView, found, err := node.CatalogView(images)
 	require.NoError(t, err)
 	require.True(t, found)
+	require.Equal(t, CatalogMetadata{Name: "ubuntu-gpu-2026-11", UID: "profile-uid"}, nodeView.Metadata)
 	assertCatalogJSON(t, nodeView.Spec.Lifecycle, `{"deprecated":true,"supportedUntil":"2000-01-01T00:00:00Z"}`)
 	require.False(t, node.CatalogVisible())
 	node.Spec.Lifecycle.Hidden = false

@@ -59,9 +59,11 @@ func TestReadRegistrationTransport(t *testing.T) {
 	}))
 	mux := http.NewServeMux()
 	// Neither the source nor its catalog envelope implements write conversion or validation.
-	require.NoError(t, NewReadRegistration[v1.ControlPlaneClass]("/classes", info, "metadata.name").Mount(mux, cfg))
-	require.NoError(t, NewReadRegistration[v1.ControlPlaneClass]("/unfiltered-classes", info).Mount(mux, cfg))
-	require.NoError(t, NewRegistration[widget, internalWidget]("/widgets", widgetInfo(OpList)).Mount(mux, cfg))
+	require.NoError(t, NewReadRegistration[v1.ControlPlaneClass](
+		"/classes", "ControlPlaneClass", info, "metadata.name").Mount(mux, cfg))
+	require.NoError(t, NewReadRegistration[v1.ControlPlaneClass](
+		"/unfiltered-classes", "ControlPlaneClass", info).Mount(mux, cfg))
+	require.NoError(t, NewRegistration[widget, internalWidget]("/widgets", "widget", widgetInfo(OpList)).Mount(mux, cfg))
 	handler := WithLimits(mux, ServerOptions{MaxBodyBytes: 32, RequestTimeout: time.Second})
 	for _, tc := range []struct {
 		name, method, path, body string
@@ -194,11 +196,28 @@ func TestCatalogVersionFilterTransport(t *testing.T) {
 	}
 }
 
+func TestEmptyAuthzKind(t *testing.T) {
+	for _, tc := range []struct {
+		name, path   string
+		registration Registration
+	}{
+		{"write", "/widgets/demo", NewRegistration[widget, internalWidget]("/widgets", "", widgetInfo(OpGet))},
+		{"read", "/classes/standard", NewReadRegistration[v1.ControlPlaneClass]("/classes", "", widgetInfo(OpGet))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			require.ErrorContains(t, tc.registration.Mount(mux, ClientConfig{}), "authz kind is required")
+			_, pattern := mux.Handler(httptest.NewRequest(http.MethodGet, tc.path, nil))
+			require.Empty(t, pattern, "failed mounts must not install routes")
+		})
+	}
+}
+
 func TestReadRegistrationCapabilities(t *testing.T) {
 	for _, op := range []Operation{OpCreate, OpUpdate, OpDelete, "unknown"} {
 		t.Run(string(op), func(t *testing.T) {
 			mux := http.NewServeMux()
-			registration := NewReadRegistration[v1.ControlPlaneClass]("/classes", widgetInfo(OpGet, op))
+			registration := NewReadRegistration[v1.ControlPlaneClass]("/classes", "ControlPlaneClass", widgetInfo(OpGet, op))
 			require.ErrorContains(t, registration.Mount(mux, ClientConfig{}), "read registrations support only get and list")
 			_, pattern := mux.Handler(httptest.NewRequest(http.MethodGet, "/classes/standard", nil))
 			require.Empty(t, pattern, "failed mounts must not install routes")
@@ -232,7 +251,7 @@ func TestDependentReadRegistrationConstruction(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
 			registration := NewDependentReadRegistration[v1.NodeProfile, map[string]v1.MachineImage,
-				v1.CatalogEntry[v1.NodeProfileCatalogSpec]]("/profiles", widgetInfo(OpGet, OpList), tc.prepare)
+				v1.CatalogEntry[v1.NodeProfileCatalogSpec]]("/profiles", "NodeProfile", widgetInfo(OpGet, OpList), tc.prepare)
 			err := registration.Mount(mux, ClientConfig{})
 			require.Error(t, err)
 			if tc.cause != nil {
@@ -272,7 +291,7 @@ func TestDependentReadRegistration(t *testing.T) {
 		case api:
 			return jsonResponse(r, http.StatusOK, &metav1.APIResourceList{
 				GroupVersion: v1.SchemeGroupVersion.String(), APIResources: []metav1.APIResource{
-					{Name: nodes.Resource, Kind: nodes.GVK.Kind, Verbs: metav1.Verbs{"get"}},
+					{Name: nodes.Resource, Kind: nodes.GVK.Kind, Verbs: metav1.Verbs{"get", "list"}},
 					{Name: images.Resource, Kind: images.GVK.Kind, Verbs: metav1.Verbs{"list"}},
 				},
 			})
@@ -307,7 +326,7 @@ func TestDependentReadRegistration(t *testing.T) {
 			return byName, nil
 		}, nil
 	}
-	registration := NewDependentReadRegistration[v1.NodeProfile]("/profiles", nodes, prepare)
+	registration := NewDependentReadRegistration[v1.NodeProfile]("/profiles", "NodeProfile", nodes, prepare)
 	mux := http.NewServeMux()
 	require.NoError(t, registration.Mount(mux, cfg))
 	require.Equal(t, 1, prepares)

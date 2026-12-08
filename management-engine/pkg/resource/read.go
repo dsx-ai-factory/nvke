@@ -26,9 +26,6 @@ type versionFilteredSource[S any] interface {
 	FilterCatalogVersion(string) (S, error)
 }
 
-// maxSourceItems bounds each complete primary or dependency scan before public filtering.
-const maxSourceItems = 10000
-
 type directView[E any] interface {
 	visibleSource
 	CatalogView() (E, error)
@@ -51,8 +48,12 @@ type catalogProjector[S, E any] = func(context.Context, []S) ([]E, error)
 // NewReadRegistration mounts read-only CatalogView projections with explicit equality filters.
 // Named reads include hidden sources. Lists filter in name order and expire continuations when public results change.
 // Mount starts datastore access and discovery. Views omit ETags and require no write conversion or validation.
-func NewReadRegistration[S directView[E], E namedView](path string, info ResourceInfo, fields ...string) Registration {
-	return readRegistration(path, info, fields, func(_ ClientConfig) (catalogProjector[S, E], error) {
+func NewReadRegistration[S directView[E], E namedView](
+	path, authzKind string,
+	info ResourceInfo,
+	fields ...string,
+) Registration {
+	return readRegistration(path, authzKind, info, fields, func(_ ClientConfig) (catalogProjector[S, E], error) {
 		return directProjector[S, E], nil
 	})
 }
@@ -61,12 +62,12 @@ func NewReadRegistration[S directView[E], E namedView](path string, info Resourc
 // Preparation runs once at Mount and loading once per nonempty batch. Source methods own eligibility and joins.
 // Load failures discard the result. Responses and pagination follow NewReadRegistration's contract.
 func NewDependentReadRegistration[S dependentView[D, E], D any, E namedView](
-	path string,
+	path, authzKind string,
 	info ResourceInfo,
 	prepareDependencies CatalogDependencyPreparation[D],
 	fields ...string,
 ) Registration {
-	return readRegistration(path, info, fields, func(cfg ClientConfig) (catalogProjector[S, E], error) {
+	return readRegistration(path, authzKind, info, fields, func(cfg ClientConfig) (catalogProjector[S, E], error) {
 		if prepareDependencies == nil {
 			return nil, fmt.Errorf("a dependency loader is required")
 		}
@@ -92,7 +93,7 @@ func NewSourceLister[S any](cfg ClientConfig, info ResourceInfo) (func(context.C
 	}
 	source := &datastoreSource[S]{store}
 	return func(ctx context.Context) ([]S, error) {
-		ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+		ctx, cancel := context.WithTimeout(ctx, MaxRequestTimeout)
 		defer cancel()
 		items, _, err := source.List(ctx)
 		return items, err
@@ -100,14 +101,21 @@ func NewSourceLister[S any](cfg ClientConfig, info ResourceInfo) (func(context.C
 }
 
 func readRegistration[S visibleSource, E namedView](
-	path string,
+	path, authzKind string,
 	info ResourceInfo,
 	fields []string,
 	prepareProjector func(ClientConfig) (catalogProjector[S, E], error),
 ) Registration {
 	info.Verbs = slices.Clone(info.Verbs)
 	fields = slices.Clone(fields)
-	return Registration{Mount: func(mux *http.ServeMux, cfg ClientConfig) error {
+	registration := Registration{
+		AuthzKind: authzKind, Patterns: patternsFor(path, authzKind, info.Verbs),
+		description: describe[E, S](path, info, true, fields),
+	}
+	registration.Mount = func(mux *http.ServeMux, cfg ClientConfig) error {
+		if authzKind == "" {
+			return fmt.Errorf("authz kind is required")
+		}
 		for _, op := range info.Verbs {
 			if op != OpGet && op != OpList {
 				return fmt.Errorf("read registrations support only get and list")
@@ -128,7 +136,8 @@ func readRegistration[S visibleSource, E namedView](
 			identity: store.cfg.Datastore.Host + "/" + cfg.Surface + "/" + path + "/" +
 				info.GVK.String() + "/" + info.Resource + "/" + string(info.Scope)}
 		return Register(mux, path, reader, nil, fields, cfg.Naming, info.Verbs...)
-	}}
+	}
+	return registration
 }
 
 // readSource returns complete source lists and their trusted namespace for continuation binding.
@@ -140,13 +149,13 @@ type readSource[S any] interface {
 type datastoreSource[S any] struct{ *datastore }
 
 // Get retains internal fields for projection. Its result is not a public response.
-func (s *datastoreSource[S]) Get(ctx context.Context, name string) (S, error) {
+func (s *datastoreSource[S]) Get(ctx context.Context, identifier string) (S, error) {
 	var zero S
 	r, _, err := s.request(ctx, OpGet)
 	if err != nil {
 		return zero, err
 	}
-	obj, err := r.Get(ctx, name, metav1.GetOptions{})
+	obj, err := resolve(ctx, r, identifier)
 	if err != nil {
 		return zero, err
 	}
@@ -177,9 +186,9 @@ func (s *datastoreSource[S]) List(ctx context.Context) ([]S, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
-		if len(items)+len(page.Items) > maxSourceItems {
+		if len(items)+len(page.Items) > MaxCatalogSourceItems {
 			return nil, "", problem(
-				http.StatusServiceUnavailable, datastoreUnavailableCode, "The resource collection exceeds the read limit.",
+				http.StatusServiceUnavailable, serviceUnavailableCode, "The collection is too large to return.",
 			)
 		}
 		for _, obj := range page.Items {
@@ -263,15 +272,15 @@ func (r *projectedReader[S, E]) WithVersionFilter(selector string) (ResourceRead
 	return &filtered, nil
 }
 
-// Get bypasses LIST visibility for callers that know a name. Projection eligibility still applies.
-func (r *projectedReader[S, E]) Get(ctx context.Context, name string) (E, error) {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+// Get bypasses LIST visibility for callers that know a name or UID. Projection eligibility still applies.
+func (r *projectedReader[S, E]) Get(ctx context.Context, identifier string) (E, error) {
+	ctx, cancel := context.WithTimeout(ctx, MaxRequestTimeout)
 	defer cancel()
 	var zero E
-	if err := validName(name); err != nil {
+	if err := validIdentifier(identifier); err != nil {
 		return zero, err
 	}
-	source, err := r.source.Get(ctx, name)
+	source, err := r.source.Get(ctx, identifier)
 	if err != nil {
 		return zero, readFailure[E](err)
 	}
@@ -288,7 +297,7 @@ func (r *projectedReader[S, E]) Get(ctx context.Context, name string) (E, error)
 // List filters and sorts complete visible projections so excluded sources cannot consume page slots.
 // Continuations expire when the projected result changes. Independent resource reads are not a transactional snapshot.
 func (r *projectedReader[S, E]) List(ctx context.Context, opts ListOptions) (List[E], error) {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, MaxRequestTimeout)
 	defer cancel()
 	var zero List[E]
 	selector, err := listSelector(&opts, r.fields)

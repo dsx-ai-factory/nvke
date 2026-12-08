@@ -52,7 +52,7 @@ spec:
             properties:
               apiServerEndpoint:
                 description: |-
-                  APIServerEndpoint gives the API server a stable address that survives control-plane node changes.
+                  API server endpoint gives the API server a stable address that survives control-plane node changes.
                   Required for more than one control-plane node and for upgrades.
                 properties:
                   address:
@@ -75,38 +75,45 @@ spec:
                 properties:
                   jwt:
                     items:
-                      description: JWTAuthenticator maps a trusted issuer's claims
+                      description: JWT authenticator maps a trusted issuer's claims
                         to Kubernetes identities.
                       properties:
                         claimMappings:
-                          description: JWTClaimMappings maps the token's username
-                            and optional groups claims.
+                          description: Claim mappings configure how claims in the
+                            token map to the user's username and groups attributes.
                           properties:
                             groups:
                               description: |-
-                                ClaimMapping selects a claim and optionally specifies its identity prefix.
-                                An empty prefix is meaningful and must remain distinct from an omitted prefix.
+                                Groups selects the token claim whose value lists the groups the user belongs to in the cluster.
+                                The claim's value must be a string or string array claim.
                               properties:
                                 claim:
+                                  description: Claim is the JWT claim to use.
                                   maxLength: 256
                                   minLength: 1
                                   type: string
                                 prefix:
+                                  description: |-
+                                    Prefix is prepended to the claim's value to prevent clashes with existing names.
+                                    An empty prefix is allowed and is different from an omitted one.
                                   maxLength: 256
                                   type: string
                               required:
                               - claim
                               type: object
                             username:
-                              description: |-
-                                ClaimMapping selects a claim and optionally specifies its identity prefix.
-                                An empty prefix is meaningful and must remain distinct from an omitted prefix.
+                              description: Username configures the username attribute.
+                                The claim's value must be a singular string.
                               properties:
                                 claim:
+                                  description: Claim is the JWT claim to use.
                                   maxLength: 256
                                   minLength: 1
                                   type: string
                                 prefix:
+                                  description: |-
+                                    Prefix is prepended to the claim's value to prevent clashes with existing names.
+                                    An empty prefix is allowed and is different from an omitted one.
                                   maxLength: 256
                                   type: string
                               required:
@@ -116,15 +123,21 @@ spec:
                           - username
                           type: object
                         claimValidationRules:
+                          description: Claim validation rules validate the claims
+                            in the presented JWT. Each rule requires a claim to have
+                            a given value.
                           items:
-                            description: ClaimValidationRule requires a claim to equal
-                              a configured string.
+                            description: Claim validation rule requires a claim to
+                              equal a configured string.
                             properties:
                               claim:
+                                description: Claim is the name of a required claim.
                                 maxLength: 256
                                 minLength: 1
                                 type: string
                               requiredValue:
+                                description: Required value is the value of a required
+                                  claim. Only string claim values are supported.
                                 maxLength: 256
                                 type: string
                             required:
@@ -136,10 +149,13 @@ spec:
                           type: array
                           x-kubernetes-list-type: atomic
                         issuer:
-                          description: JWTIssuer identifies an HTTPS issuer and the
-                            audiences accepted from it.
+                          description: Issuer provides the configuration for the external
+                            provider whose tokens are trusted.
                           properties:
                             audiences:
+                              description: |-
+                                Audiences is the set of acceptable audiences the JWT must be issued to.
+                                At least one of the entries must match the "aud" claim in presented JWTs.
                               items:
                                 description: Audience is a nonempty JWT audience identifier.
                                 maxLength: 256
@@ -150,6 +166,9 @@ spec:
                               type: array
                               x-kubernetes-list-type: set
                             url:
+                              description: |-
+                                URL points to the issuer URL in a format https://url or https://url/path.
+                                It must match the "iss" claim in the presented JWT.
                               maxLength: 2048
                               pattern: ^https://[^/?#]+[^#]*$
                               type: string
@@ -171,19 +190,19 @@ spec:
                         == 1)
                 type: object
               clusterNetwork:
-                description: ClusterNetwork describes the pod and service networks.
+                description: Cluster network describes the pod and service networks.
                 properties:
                   pods:
                     description: Pods specifies the address ranges used by pods.
                     properties:
                       cidrBlocks:
                         description: |-
-                          CIDRBlocks contains one address range, or one IPv4 and one IPv6 range for dual-stack.
+                          CIDR blocks contain one address range, or one IPv4 and one IPv6 range for dual-stack.
                           The first range selects the default IP family.
                           Provisioning currently supports a single IPv4 range.
                         items:
-                          description: NetworkCIDR is an IPv4 or IPv6 network in CIDR
-                            notation.
+                          description: Network CIDR is an IPv4 or IPv6 network in
+                            CIDR notation.
                           maxLength: 49
                           type: string
                           x-kubernetes-validations:
@@ -208,12 +227,12 @@ spec:
                     properties:
                       cidrBlocks:
                         description: |-
-                          CIDRBlocks contains one address range, or one IPv4 and one IPv6 range for dual-stack.
+                          CIDR blocks contain one address range, or one IPv4 and one IPv6 range for dual-stack.
                           The first range selects the default IP family.
                           Provisioning currently supports a single IPv4 range.
                         items:
-                          description: NetworkCIDR is an IPv4 or IPv6 network in CIDR
-                            notation.
+                          description: Network CIDR is an IPv4 or IPv6 network in
+                            CIDR notation.
                           maxLength: 49
                           type: string
                           x-kubernetes-validations:
@@ -237,7 +256,7 @@ spec:
                 - services
                 type: object
               controlPlaneClass:
-                description: ControlPlaneClass names the class that determines control-plane
+                description: Control plane class names the class that determines control-plane
                   sizing and configuration.
                 maxLength: 253
                 minLength: 1
@@ -247,8 +266,8 @@ spec:
                 description: Network selects the existing VPC shared by the node pools.
                 properties:
                   vpcID:
-                    description: VPCID is the ID of the VPC in which node pools are
-                      provisioned. The VPC must already exist.
+                    description: VPC ID identifies the existing VPC in which node
+                      pools are provisioned.
                     format: uuid
                     maxLength: 36
                     type: string
@@ -257,15 +276,15 @@ spec:
                 type: object
               nodePools:
                 description: |-
-                  NodePools configures groups of nodes in the cluster. Omission requests
+                  Node pools configure groups of nodes in the cluster. Omission requests
                   a control plane without worker nodes. Names identify pools across updates.
                 items:
-                  description: NodePool configures a named group of machines that
+                  description: Node pool configures a named group of machines that
                     join the cluster as worker nodes.
                   properties:
                     instanceType:
-                      description: InstanceType selects the machine type used by the
-                        pool and cannot change after creation.
+                      description: Instance type selects the machine type used by
+                        the pool and cannot change after creation.
                       maxLength: 253
                       minLength: 1
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
@@ -281,7 +300,7 @@ spec:
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                       type: string
                     nodeProfile:
-                      description: NodeProfile selects the machine image and startup
+                      description: Node profile selects the machine image and startup
                         configuration as <profile>:<tag>.
                       maxLength: 382
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*:[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$
@@ -298,12 +317,11 @@ spec:
                     rollout:
                       description: |-
                         Rollout limits selection of outdated nodes for replacement after node profile changes.
-                        Omission stops new selections after reconciliation. Already-selected nodes may still be replaced.
+                        Omitting rollout stops new selections once the change is applied. Already-selected nodes may still be replaced.
                         Scaling and fault remediation are unaffected.
                       properties:
                         strategy:
-                          description: RolloutStrategy selects the recycle-selection
-                            policy.
+                          description: Strategy selects the recycle-selection policy.
                           properties:
                             disruption:
                               description: Disruption governs new recycle selections,
@@ -314,7 +332,7 @@ spec:
                                     limit. Percentages use desired replicas and round
                                     up.
                                   items:
-                                    description: DisruptionBudget continuously limits
+                                    description: Disruption budget continuously limits
                                       new recycle selections.
                                     properties:
                                       nodes:
@@ -339,6 +357,8 @@ spec:
                               - budgets
                               type: object
                             type:
+                              description: Type of rollout strategy. Only RollingUpdate
+                                is supported.
                               enum:
                               - RollingUpdate
                               type: string
@@ -350,12 +370,12 @@ spec:
                       - strategy
                       type: object
                     userParams:
-                      description: UserParams configures labels and taints for the
-                        pool's nodes.
+                      description: User parameters configure labels and taints for
+                        the pool's nodes.
                       properties:
                         labels:
                           additionalProperties:
-                            description: LabelValue follows Kubernetes label value
+                            description: Label value follows Kubernetes label value
                               syntax.
                             maxLength: 63
                             pattern: ^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$
@@ -376,18 +396,22 @@ spec:
                           description: Taints specifies node taints that control which
                             pods can be scheduled on these nodes.
                           items:
-                            description: NodeTaint uses Kubernetes label and scheduling
+                            description: Node taint uses Kubernetes label and scheduling
                               conventions.
                             properties:
                               effect:
+                                description: |-
+                                  Effect is the effect of the taint on pods that do not tolerate the taint.
+                                  Valid effects are NoSchedule, PreferNoSchedule and NoExecute.
                                 enum:
                                 - NoSchedule
                                 - PreferNoSchedule
                                 - NoExecute
                                 type: string
                               key:
-                                description: QualifiedName is a Kubernetes label or
-                                  taint key, with an optional DNS prefix.
+                                description: Key is the taint key to be applied to
+                                  a node. It is a Kubernetes label or taint key, with
+                                  an optional DNS prefix.
                                 maxLength: 317
                                 minLength: 1
                                 pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9]$
@@ -399,8 +423,8 @@ spec:
                                     <= 63 : self.split(''/'')[0].size() <= 253 &&
                                     self.split(''/'')[1].size() <= 63'
                               value:
-                                description: LabelValue follows Kubernetes label value
-                                  syntax.
+                                description: Value is the taint value corresponding
+                                  to the taint key.
                                 maxLength: 63
                                 pattern: ^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$
                                 type: string
@@ -416,7 +440,7 @@ spec:
                           x-kubernetes-list-type: map
                       type: object
                     vpcSubnetID:
-                      description: VPCSubnetID identifies an existing subnet within
+                      description: VPC subnet ID identifies an existing subnet within
                         spec.network.vpcID for this pool's nodes.
                       format: uuid
                       maxLength: 36
@@ -434,12 +458,12 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               release:
-                description: ReleaseSelection selects the release channel used for
-                  the control plane.
+                description: Release selects the release channel used for the control
+                  plane.
                 properties:
                   channel:
-                    description: ReleaseChannelReference selects a release channel
-                      and an optional version within it.
+                    description: Channel selects a release channel and an optional
+                      version within it.
                     properties:
                       name:
                         description: Name identifies the release channel.
@@ -546,17 +570,17 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               currentRelease:
-                description: CurrentRelease identifies the control-plane release currently
-                  configured in the NVKE controller.
+                description: Current release identifies the control-plane release
+                  configured for this cluster.
                 properties:
                   name:
-                    description: ResourceName is a Kubernetes DNS subdomain name,
-                      not a provider identifier.
+                    description: Name identifies the release.
                     maxLength: 253
                     minLength: 1
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
                   version:
+                    description: Version is the release version.
                     maxLength: 128
                     minLength: 1
                     type: string
@@ -565,43 +589,53 @@ spec:
                 - version
                 type: object
               id:
-                description: ID is the NVKE controller's cluster UID.
+                description: ID is the provisioned cluster's unique identifier.
                 format: uuid
                 type: string
               nodePools:
-                description: NodePools reports the observed state of each pool, identified
-                  by its name in spec.nodePools.
+                description: Node pools report the observed state of each configured
+                  pool, identified by name.
                 items:
-                  description: NodePoolStatus reports the observed state of a cluster's
+                  description: Node pool status reports the observed state of a cluster's
                     node pool.
                   properties:
                     conditions:
                       description: |-
                         Conditions report pool readiness and progress, with details in reason and message.
-                        Each condition's observedGeneration refers to the enclosing NVKECluster's generation.
+                        Each condition's observed generation refers to the cluster's configuration revision.
                       items:
-                        description: NodePoolCondition reports pool state without
+                        description: Node pool condition reports pool state without
                           a transition timestamp.
                         properties:
                           message:
+                            description: Message is a human readable message indicating
+                              details about the transition.
                             maxLength: 32768
                             type: string
                           observedGeneration:
+                            description: Observed generation represents the generation
+                              of the cluster that the condition was set based upon.
                             format: int64
                             minimum: 0
                             type: integer
                           reason:
+                            description: |-
+                              Reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                              The value should be a CamelCase string.
                             maxLength: 1024
                             minLength: 1
                             pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
                             type: string
                           status:
+                            description: Status of the condition, one of True, False,
+                              Unknown.
                             enum:
                             - "True"
                             - "False"
                             - Unknown
                             type: string
                           type:
+                            description: Type of condition in CamelCase or in foo.example.com/CamelCase.
                             maxLength: 316
                             pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                             type: string
@@ -617,17 +651,17 @@ spec:
                       - type
                       x-kubernetes-list-type: map
                     currentRelease:
-                      description: CurrentRelease identifies the worker release currently
-                        configured in the NVKE controller.
+                      description: Current release identifies the worker release configured
+                        for this node pool.
                       properties:
                         name:
-                          description: ResourceName is a Kubernetes DNS subdomain
-                            name, not a provider identifier.
+                          description: Name identifies the release.
                           maxLength: 253
                           minLength: 1
                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                           type: string
                         version:
+                          description: Version is the release version.
                           maxLength: 128
                           minLength: 1
                           type: string
@@ -636,18 +670,19 @@ spec:
                       - version
                       type: object
                     id:
-                      description: ID is the NVKE controller's node pool UUID.
+                      description: ID is the provisioned node pool's unique identifier.
                       format: uuid
                       type: string
                     name:
-                      description: Name identifies the corresponding pool in spec.nodePools.
+                      description: Name identifies the corresponding pool in the cluster
+                        configuration.
                       maxLength: 253
                       minLength: 1
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                       type: string
                     readyReplicas:
-                      description: ReadyReplicas is the number of nodes that are ready.
-                        Omitted means unknown.
+                      description: Ready replicas is the number of nodes that are
+                        ready. Omitted means unknown.
                       format: int32
                       minimum: 0
                       type: integer
@@ -659,7 +694,7 @@ spec:
                       type: integer
                     updatedReplicas:
                       description: |-
-                        UpdatedReplicas is the number of nodes matching the requested pool configuration.
+                        Updated replicas is the number of nodes matching the requested pool configuration.
                         Omitted means unknown.
                       format: int32
                       minimum: 0
@@ -673,8 +708,8 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               observedGeneration:
-                description: ObservedGeneration is the latest generation observed
-                  by the controller.
+                description: Observed generation identifies the configuration revision
+                  reflected in this status.
                 format: int64
                 minimum: 1
                 type: integer
@@ -682,6 +717,9 @@ spec:
         required:
         - spec
         type: object
+        x-kubernetes-validations:
+        - message: resource names must not use the reserved UID format
+          rule: '!self.metadata.name.matches(''^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'')'
     served: true
     storage: true
     subresources:

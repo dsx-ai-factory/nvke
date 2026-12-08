@@ -19,7 +19,7 @@ import (
 
 func TestRegistration(t *testing.T) {
 	info := widgetInfo(OpGet)
-	api := NewRegistration[widget, internalWidget]("/widgets", info)
+	api := NewRegistration[widget, internalWidget]("/widgets", "widget", info)
 	info.Verbs[0] = OpDelete // Registration must retain its original verbs.
 
 	mux := http.NewServeMux()
@@ -116,7 +116,7 @@ func ExampleNew() {
 	fmt.Println(value.Spec.Value, opts.ETag != "")
 
 	mux := http.NewServeMux()
-	api := NewRegistration[widget, internalWidget]("/widgets", widgetInfo(OpGet))
+	api := NewRegistration[widget, internalWidget]("/widgets", "widget", widgetInfo(OpGet))
 	if err := api.Mount(mux, cfg); err != nil {
 		panic(err)
 	}
@@ -167,6 +167,18 @@ func TestDiscoveryCapabilities(t *testing.T) {
 		},
 		{
 			name: "delete needs no get", verbs: []Operation{OpDelete},
+			change: func(r *metav1.APIResourceList) { r.APIResources[0].Verbs = []string{"delete", "list"} },
+		},
+		{
+			name: "get needs internal list", verbs: []Operation{OpGet}, want: "required reads",
+			change: func(r *metav1.APIResourceList) { r.APIResources[0].Verbs = []string{"get"} },
+		},
+		{
+			name: "update needs internal list", verbs: []Operation{OpUpdate}, want: "required reads",
+			change: func(r *metav1.APIResourceList) { r.APIResources[0].Verbs = []string{"patch", "get"} },
+		},
+		{
+			name: "delete needs internal list", verbs: []Operation{OpDelete}, want: "required reads",
 			change: func(r *metav1.APIResourceList) { r.APIResources[0].Verbs = []string{"delete"} },
 		},
 	} {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/nodes"
 	"github.com/dsx-ai-factory/nvke/controller/internal/otelx"
 	"github.com/dsx-ai-factory/nvke/controller/internal/temporal/workflows"
 )
@@ -221,9 +222,16 @@ func (r *reconciler) joinWorkflowStatus(ctx context.Context, node db.Node) (join
 // node first; only when no fresh node remains does it retry an exhausted node,
 // oldest-failure-first so exhausted nodes rotate rather than one of them
 // starving the rest.
+//
+// A node with an accepted delete is never started or retried: its join would
+// hold the slot on every pass, and its queued delete would never start. A join
+// already in flight for it still holds the slot until it ends.
 func selectControlPlaneJoin(candidates []joinCandidate) (db.Node, bool) {
 	var fresh, exhausted []joinCandidate
 	for _, c := range candidates {
+		if c.status != joinStatusJoining && nodes.IsDeleteRequested(c.node) {
+			continue
+		}
 		switch c.status {
 		case joinStatusJoining:
 			// A kubeadm join is in flight; keep joins serial.

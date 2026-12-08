@@ -14,7 +14,7 @@ type NodeProfileCatalogSpec struct {
 // CatalogView joins only the referenced image, preserving the release's Kubernetes handle.
 // Releases without a profile, tag, or referenced image have no catalog entry.
 func (in NodeProfile) CatalogView(images map[string]MachineImage) (CatalogEntry[NodeProfileCatalogSpec], bool, error) {
-	view := CatalogEntry[NodeProfileCatalogSpec]{Metadata: CatalogMetadata{Name: in.Name}}
+	view := CatalogEntry[NodeProfileCatalogSpec]{Metadata: CatalogMetadata{Name: in.Name, UID: string(in.UID)}}
 	if in.Spec.Profile == "" || in.Spec.Tag == "" {
 		return view, false, nil
 	}

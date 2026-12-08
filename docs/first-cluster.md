@@ -252,8 +252,9 @@ nerdctl rootless.** `nvkectl` and kind's nerdctl provider both exec a bare
 `nerdctl` with no `sudo`, and rootful is the only configuration CI exercises;
 run it as root.
 
-**A registry login** on that machine: `nerdctl login nvcr.io`. The images are
-pulled with nerdctl.
+**A registry login** on that machine only if you pull the two bootstrap images
+from your own registry: `nerdctl login <registry>`. The local build in
+[step 3](#3-point-at-your-images) needs none.
 
 **On the NICo side:** a site, a VPC, a subnet or VPC prefix, instance types, and
 an **allocation** against each instance type. An instance type with no allocation

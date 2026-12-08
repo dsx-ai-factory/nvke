@@ -12,6 +12,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"flag"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 
@@ -53,13 +55,13 @@ func TestRunFieldNaming(t *testing.T) {
 	}
 }
 
-func TestAuthentication(t *testing.T) {
+func TestServerRoutes(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	tenant := newAuthenticator(t, "nke.nvidia.com", key.Public())
-	operator := newAuthenticator(t, "operator.nke.nvidia.com", key.Public())
-	tenantToken := mintToken(t, key, "nke.nvidia.com")
-	operatorToken := mintToken(t, key, "operator.nke.nvidia.com")
+	tenant := newAuthenticator(t, "nvke.nvidia.com", key.Public())
+	operator := newAuthenticator(t, "operator.nvke.nvidia.com", key.Public())
+	tenantToken := mintToken(t, key, "nvke.nvidia.com")
+	operatorToken := mintToken(t, key, "operator.nvke.nvidia.com")
 
 	tests := []struct {
 		name          string
@@ -68,9 +70,32 @@ func TestAuthentication(t *testing.T) {
 		token         string
 		want          int
 		wantPrincipal bool
+		naming        resource.Naming
 	}{
 		{name: "disabled serves the route", path: "/v1/clusters", want: http.StatusNoContent},
 		{name: "health check skips authentication", authenticator: tenant, path: "/healthz", want: http.StatusOK},
+		{name: "documentation without authentication", path: "/openapi.yaml", want: http.StatusOK},
+		{name: "documentation remains anonymous", authenticator: tenant, path: "/openapi.yaml", want: http.StatusOK},
+		{
+			name: "camelCase documentation", authenticator: tenant, path: "/openapi.yaml",
+			naming: resource.CamelCase, want: http.StatusOK,
+		},
+		{
+			name: "unavailable documentation", authenticator: tenant, path: "/openapi.yaml",
+			naming: resource.Naming(255), want: http.StatusServiceUnavailable,
+		},
+		{
+			name: "unavailable documentation preserves health", authenticator: tenant, path: "/healthz",
+			naming: resource.Naming(255), want: http.StatusOK,
+		},
+		{
+			name: "unavailable documentation preserves authentication", authenticator: tenant, path: "/v1/clusters",
+			naming: resource.Naming(255), want: http.StatusUnauthorized,
+		},
+		{
+			name: "unavailable documentation preserves resource access", authenticator: tenant, path: "/v1/clusters",
+			naming: resource.Naming(255), token: tenantToken, want: http.StatusNoContent, wantPrincipal: true,
+		},
 		{name: "missing token", authenticator: tenant, path: "/v1/clusters", want: http.StatusUnauthorized},
 		{
 			name: "matching audience", authenticator: tenant, path: "/v1/clusters",
@@ -96,6 +121,7 @@ func TestAuthentication(t *testing.T) {
 				_, sawPrincipal = authn.PrincipalFromContext(r.Context())
 				w.WriteHeader(http.StatusNoContent)
 			})
+			mountDocumentation(mux, Tenant(), tt.naming, tt.authenticator != nil)
 			handler := http.Handler(mux)
 			if tt.authenticator != nil {
 				handler = tt.authenticator.Wrap(handler)
@@ -112,6 +138,21 @@ func TestAuthentication(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tt.want, response.StatusCode)
 			require.Equal(t, tt.wantPrincipal, sawPrincipal)
+			if tt.path == "/openapi.yaml" && tt.want == http.StatusOK {
+				data, err := io.ReadAll(response.Body)
+				require.NoError(t, err)
+				document, err := openapi3.NewLoader().LoadFromData(data)
+				require.NoError(t, err)
+				var security openapi3.SecurityRequirements
+				if tt.authenticator != nil {
+					security = openapi3.SecurityRequirements{{"bearerAuth": {}}}
+				}
+				require.Equal(t, security, document.Security)
+				for _, path := range []string{livenessPath, readinessPath} {
+					require.NotNil(t, document.Paths.Value(path).Get.Security)
+					require.Empty(t, *document.Paths.Value(path).Get.Security)
+				}
+			}
 			require.NoError(t, response.Body.Close())
 		})
 	}

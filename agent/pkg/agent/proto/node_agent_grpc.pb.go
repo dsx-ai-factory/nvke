@@ -264,7 +264,7 @@ type NodeAgentClient interface {
 	// installed charts package. Calico follows the Helm or static manifest layout under
 	// the manifests package install path.
 	//
-	// cni_variant UNSPECIFIED is treated as OVN. version selects the Debian stream suffix
+	// cni_variant must be OVN or CALICO; UNSPECIFIED is refused. version selects the Debian stream suffix
 	// used to derive the charts package logical name only (defaults match cni-packages).
 	InstallCNI(ctx context.Context, in *InstallCNIRequest, opts ...grpc.CallOption) (*InstallCNIResponse, error)
 	UpdateAndFetchKubeAdmJoinStrings(ctx context.Context, in *KubeadmJoinStringRequest, opts ...grpc.CallOption) (*KubeadmJoinStringResponse, error)
@@ -1157,7 +1157,7 @@ type NodeAgentServer interface {
 	// installed charts package. Calico follows the Helm or static manifest layout under
 	// the manifests package install path.
 	//
-	// cni_variant UNSPECIFIED is treated as OVN. version selects the Debian stream suffix
+	// cni_variant must be OVN or CALICO; UNSPECIFIED is refused. version selects the Debian stream suffix
 	// used to derive the charts package logical name only (defaults match cni-packages).
 	InstallCNI(context.Context, *InstallCNIRequest) (*InstallCNIResponse, error)
 	UpdateAndFetchKubeAdmJoinStrings(context.Context, *KubeadmJoinStringRequest) (*KubeadmJoinStringResponse, error)

@@ -30,7 +30,12 @@ type route struct {
 	suffix string
 }
 
-const itemPathSuffix = "/{name}"
+const itemPathSuffix = "/{identifier}"
+
+// pattern is the method-qualified path ServeMux reports for this route.
+func (r route) pattern(collection string) string {
+	return r.method + " " + collection + r.suffix
+}
 
 // resourceRoutes maps CRUDL operations to collection and item HTTP routes.
 var resourceRoutes = [...]route{
@@ -77,7 +82,7 @@ func Register[E any](
 	for _, route := range resourceRoutes {
 		if slices.Contains(verbs, route.op) && ((route.op == OpGet || route.op == OpList) && reader != nil ||
 			(route.op == OpCreate || route.op == OpUpdate || route.op == OpDelete) && writer != nil) {
-			pattern := route.method + " " + path + route.suffix
+			pattern := route.pattern(path)
 			mux.Handle(pattern, operationHandler[E]{
 				reader: reader, writer: writer, op: route.op,
 				naming: naming, shape: shape, listShape: listShape, selectors: selectors,
@@ -161,21 +166,8 @@ func responseJSON(value any, naming Naming, shape *jsonShape) ([]byte, error) {
 
 // dispatch parses the transport contract and invokes the registered CRUDL operation.
 func (h operationHandler[E]) dispatch(r *http.Request) (any, int, error) {
-	var allowed []string
 	versionReader, supportsVersionFilter := h.reader.(versionFilteredReader[E])
-	switch h.op {
-	case OpList:
-		allowed = []string{pageSizeParameter, pageKeyParameter}
-		if len(h.selectors) != 0 {
-			allowed = append(allowed, fieldSelectorParameter)
-		}
-	case OpDelete:
-		allowed = []string{propagationPolicyParameter}
-	}
-	if supportsVersionFilter && (h.op == OpGet || h.op == OpList) {
-		allowed = append(allowed, versionParameter)
-	}
-	values, err := query(r, h.naming, allowed...)
+	values, err := query(r, h.naming, queryParameters(h.op, len(h.selectors) != 0, supportsVersionFilter)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -206,10 +198,10 @@ func (h operationHandler[E]) dispatch(r *http.Request) (any, int, error) {
 			value, err := h.writer.Create(r.Context(), in)
 			return value, http.StatusCreated, err
 		}
-		value, err := h.writer.Update(r.Context(), r.PathValue("name"), in)
+		value, err := h.writer.Update(r.Context(), r.PathValue("identifier"), in)
 		return value, http.StatusOK, err
 	case OpGet:
-		value, err := h.reader.Get(r.Context(), r.PathValue("name"))
+		value, err := h.reader.Get(r.Context(), r.PathValue("identifier"))
 		return value, http.StatusOK, err
 	case OpList:
 		opts := ListOptions{PageKey: values.Get(pageKeyParameter), FieldSelector: values.Get(fieldSelectorParameter)}
@@ -231,7 +223,7 @@ func (h operationHandler[E]) dispatch(r *http.Request) (any, int, error) {
 		value, err := h.reader.List(r.Context(), opts)
 		return value, http.StatusOK, err
 	case OpDelete:
-		err = h.writer.Delete(r.Context(), r.PathValue("name"), DeleteOptions{
+		err = h.writer.Delete(r.Context(), r.PathValue("identifier"), DeleteOptions{
 			PropagationPolicy: values.Get(propagationPolicyParameter),
 		})
 		return nil, http.StatusAccepted, err
@@ -240,8 +232,26 @@ func (h operationHandler[E]) dispatch(r *http.Request) (any, int, error) {
 	}
 }
 
+// queryParameters shares the accepted query controls with OpenAPI generation.
+func queryParameters(op Operation, hasSelectors, supportsVersionFilter bool) []string {
+	var allowed []string
+	switch op {
+	case OpList:
+		allowed = []string{pageSizeParameter, pageKeyParameter}
+		if hasSelectors {
+			allowed = append(allowed, fieldSelectorParameter)
+		}
+	case OpDelete:
+		allowed = []string{propagationPolicyParameter}
+	}
+	if supportsVersionFilter && (op == OpGet || op == OpList) {
+		allowed = append(allowed, versionParameter)
+	}
+	return allowed
+}
+
 func (h operationHandler[E]) canonicalSelector(value string) (string, error) {
-	if len(value) > maxFieldSelectorBytes {
+	if len(value) > MaxFieldSelectorBytes {
 		return "", invalidSelector()
 	}
 	selector, err := fields.ParseSelector(value)
@@ -266,10 +276,10 @@ func (h operationHandler[E]) canonicalSelector(value string) (string, error) {
 // Writers must support read deadlines or expose their underlying writer through Unwrap.
 func WithLimits(next http.Handler, opts ServerOptions) http.Handler {
 	if opts.MaxBodyBytes <= 0 {
-		opts.MaxBodyBytes = 1 << 20
+		opts.MaxBodyBytes = DefaultMaxBodyBytes
 	}
-	if opts.RequestTimeout <= 0 || opts.RequestTimeout > requestTimeout {
-		opts.RequestTimeout = requestTimeout
+	if opts.RequestTimeout <= 0 || opts.RequestTimeout > MaxRequestTimeout {
+		opts.RequestTimeout = MaxRequestTimeout
 	}
 	return limitsHandler{next: next, opts: opts}
 }
@@ -287,7 +297,7 @@ func (h limitsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	err := http.NewResponseController(w).SetReadDeadline(deadline)
 	if err != nil {
 		WriteError(w, problem(
-			http.StatusInternalServerError, deadlineFailedCode, "The request deadline could not be established.",
+			http.StatusInternalServerError, internalErrorCode, "The request could not be processed.",
 		), h.opts.Naming)
 		return
 	}
@@ -338,6 +348,9 @@ func writeError(w http.ResponseWriter, err error, naming Naming, shape *jsonShap
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("Cache-Control", "no-store")
+	if public.Status == http.StatusUnauthorized {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+	}
 	w.WriteHeader(public.Status)
 	_, _ = w.Write(append(body, '\n'))
 }

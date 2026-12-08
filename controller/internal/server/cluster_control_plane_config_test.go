@@ -171,17 +171,6 @@ func TestValidateCreateClusterRequestFields_ControlPlaneConfig(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("accepts multiple control-plane nodes with an external controlPlaneEndpoint", func(t *testing.T) {
-		svc := clusterService{}
-		req := validForgeCreateClusterRequest()
-		req.ControlPlaneEndpoint = externalEndpoint("lb.example.com", 6443)
-		req.ControlPlaneConfig = validForgeControlPlaneConfig()
-		require.Greater(t, req.ControlPlaneConfig.DesiredCount, 1)
-
-		err := svc.ValidateCreateClusterRequestFields(req)
-		require.NoError(t, err)
-	})
-
 	t.Run("rejects a nil instance type ID in instanceTypePreference", func(t *testing.T) {
 		svc := clusterService{}
 		req := validForgeCreateClusterRequest()
@@ -285,11 +274,11 @@ func TestValidateCreateClusterRequestFields_LaunchLayer(t *testing.T) {
 			},
 			wantErr: `controlPlaneConfig.launchLayer.securityGroupRefs: "missing" is not one of the cluster's launchLayer.securityGroups`,
 		},
-		"rejects a vmProfile control plane whose nodes could never attest": {
+		"rejects a vmProfile control plane without external mTLS": {
 			nodeAgentProfile: db.Node{SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS},
 			mutate:           func(r *api.CreateClusterRequest) { r.ControlPlaneConfig.LaunchLayer.VMProfile = "ubuntu" },
 			wantErr: "this deployment's node-agent settings do not support the launchlayer provider: " +
-				`SPIFFE-enabled LaunchLayer nodes without external mTLS require hostOSProfile: dsxImds attestation is not available to vmProfile "ubuntu" instances`,
+				`SPIFFE-enabled LaunchLayer vmProfile "ubuntu" requires external mTLS for the NVKE node-agent connection`,
 		},
 	}
 	for name, tt := range tests {
@@ -372,20 +361,6 @@ func TestApplyClusterLevelControlPlaneSpecUpdate_DesiredCount(t *testing.T) {
 		require.Equal(t, 5, cluster.ControlPlaneConfig.DesiredCount)
 	})
 
-	t.Run("allows scale-up with an external controlPlaneEndpoint", func(t *testing.T) {
-		cluster := newCAPICluster(3, "")
-		cluster.ControlPlaneEndpointType = db.ControlPlaneEndpointTypeExternal
-		cluster.ControlPlaneEndpointHost = "172.31.0.20"
-		cluster.ControlPlaneEndpointPort = 6443
-		spec := db.ConfigSpecFromFull(cluster.ControlPlaneConfig)
-		desired := 5
-		err := svc.applyClusterLevelControlPlaneSpecUpdate(ctx, cluster, &api.UpdateClusterControlPlaneConfig{
-			DesiredCount: &desired,
-		}, &spec)
-		require.NoError(t, err)
-		require.Equal(t, 5, cluster.ControlPlaneConfig.DesiredCount)
-	})
-
 	t.Run("rejects desiredCount below 1", func(t *testing.T) {
 		cluster := newCAPICluster(3, "")
 		spec := db.ConfigSpecFromFull(cluster.ControlPlaneConfig)
@@ -417,7 +392,7 @@ func TestApplyClusterLevelControlPlaneSpecUpdate_DesiredCount(t *testing.T) {
 		require.Equal(t, 1, cluster.ControlPlaneConfig.DesiredCount)
 	})
 
-	t.Run("rejects scale-up of a vmProfile control plane whose new nodes could never attest", func(t *testing.T) {
+	t.Run("rejects scale-up of a vmProfile control plane without external mTLS", func(t *testing.T) {
 		svc := clusterService{nodeAgentProfile: db.Node{SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS}}
 		cluster := &db.Cluster{
 			ID:                 uuid.New(),
@@ -433,7 +408,7 @@ func TestApplyClusterLevelControlPlaneSpecUpdate_DesiredCount(t *testing.T) {
 		}, &spec)
 		var badRequest *badRequestError
 		require.ErrorAs(t, err, &badRequest)
-		require.ErrorContains(t, err, `dsxImds attestation is not available to vmProfile "ubuntu" instances`)
+		require.ErrorContains(t, err, `SPIFFE-enabled LaunchLayer vmProfile "ubuntu" requires external mTLS for the NVKE node-agent connection`)
 		require.Equal(t, 1, cluster.ControlPlaneConfig.DesiredCount)
 	})
 }
@@ -461,12 +436,10 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 		controlPlaneVIP string
 		wantBadRequest  bool
 		allowWithoutVIP bool
-		endpointType    db.ControlPlaneEndpointType
 	}{
 		{name: "without VIP", wantBadRequest: true},
 		{name: "with VIP", controlPlaneVIP: "172.31.0.10"},
 		{name: "dev override without VIP", allowWithoutVIP: true},
-		{name: "with an external controlPlaneEndpoint", endpointType: db.ControlPlaneEndpointTypeExternal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			oldConfigID := uuid.New()
@@ -489,7 +462,6 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 					DesiredCount:           1,
 					ControlPlaneConfigSpec: currentSpec,
 				},
-				ControlPlaneEndpointType: tc.endpointType,
 			}
 			newProfile := "cfg-v2"
 			tx := &testutil.MockTx{}

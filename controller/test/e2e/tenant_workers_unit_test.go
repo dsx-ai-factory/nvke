@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -49,7 +50,7 @@ func TestTenantWorkers(t *testing.T) {
 
 			t.Log("Testing: the capacity check asks for the same workers beside the two CPU machines")
 			var checker capacityRecorder
-			require.NoError(t, requireRunCapacity(t.Context(), &checker, siteStageFull, workers, 0))
+			require.NoError(t, requireRunCapacity(t.Context(), &checker, siteStageFull, 1, workers, 0))
 			require.Equal(t, 2, checker.cpu)
 			require.Equal(t, workers, checker.workers)
 		})
@@ -61,11 +62,11 @@ func TestTenantWorkers(t *testing.T) {
 			_, err := tenantWorkerPools(workers, 0, nil)
 			require.ErrorContains(t, err, "-e2e.tenant-workers")
 			var checker capacityRecorder
-			require.ErrorContains(t, requireRunCapacity(t.Context(), &checker, siteStageFull, workers, 0), "-e2e.tenant-workers")
+			require.ErrorContains(t, requireRunCapacity(t.Context(), &checker, siteStageFull, 1, workers, 0), "-e2e.tenant-workers")
 			require.Zero(t, checker.cpu, "the provider should not have been asked for capacity")
 
 			t.Log("Testing: a deployment run builds no tenant, so the worker count does not stop it")
-			require.NoError(t, requireRunCapacity(t.Context(), &checker, siteStageDeployment, workers, 0))
+			require.NoError(t, requireRunCapacity(t.Context(), &checker, siteStageDeployment, 1, workers, 0))
 		})
 	}
 }
@@ -113,7 +114,7 @@ func TestTenantMonitoringWorkers(t *testing.T) {
 
 		t.Log("Testing: the capacity check asks for the site node, the control plane and the three workers")
 		var checker capacityRecorder
-		require.NoError(t, requireRunCapacity(t.Context(), &checker, siteStageFull, 3, 0))
+		require.NoError(t, requireRunCapacity(t.Context(), &checker, siteStageFull, 1, 3, 0))
 		require.Equal(t, 2, checker.cpu)
 		require.Equal(t, 3, checker.workers)
 
@@ -121,17 +122,17 @@ func TestTenantMonitoringWorkers(t *testing.T) {
 		require.Nil(t, tenantRoleLabelKeys(0, nil))
 	})
 
-	t.Run("0 with kaps-bench run specs", func(t *testing.T) {
+	t.Run("0 with kaps-bench recipes", func(t *testing.T) {
 		t.Log("Doing: building the pools of a three worker tenant with no monitoring node that runs kaps-bench")
-		runSpecs := []string{"smoke/smoke-prometheus.yaml", "baseline/cluster-density-v2.yaml"}
-		pools, err := tenantWorkerPools(3, 0, runSpecs)
+		recipes := []string{"nvke-scale/cluster-density-v2", "nvke-scale/scalability-node-density-cni"}
+		pools, err := tenantWorkerPools(3, 0, recipes)
 		require.NoError(t, err)
 
 		t.Log("Testing: the one worker pool is labeled workers, and no monitoring pool exists")
 		require.Equal(t, []nvke.NodePoolSpec{{DesiredNodeCount: 3, NodeLabels: map[string]string{"node-role.kubernetes.io/worker": ""}}}, pools)
 
 		t.Log("Testing: the site allowlists the worker label key alone")
-		require.Equal(t, []string{"node-role.kubernetes.io/worker"}, tenantRoleLabelKeys(0, runSpecs))
+		require.Equal(t, []string{"node-role.kubernetes.io/worker"}, tenantRoleLabelKeys(0, recipes))
 	})
 
 	t.Run("1", func(t *testing.T) {
@@ -177,7 +178,7 @@ func TestTenantMonitoringWorkers(t *testing.T) {
 
 		t.Log("Testing: the capacity check counts the monitoring node beside the three workers")
 		var checker capacityRecorder
-		require.NoError(t, requireRunCapacity(t.Context(), &checker, siteStageFull, 3, 1))
+		require.NoError(t, requireRunCapacity(t.Context(), &checker, siteStageFull, 1, 3, 1))
 		require.Equal(t, 2, checker.cpu)
 		require.Equal(t, 4, checker.workers)
 
@@ -190,9 +191,179 @@ func TestTenantMonitoringWorkers(t *testing.T) {
 		_, err := tenantWorkerPools(3, -1, nil)
 		require.ErrorContains(t, err, "-e2e.monitoring-workers")
 		var checker capacityRecorder
-		require.ErrorContains(t, requireRunCapacity(t.Context(), &checker, siteStageFull, 3, -1), "-e2e.monitoring-workers")
+		require.ErrorContains(t, requireRunCapacity(t.Context(), &checker, siteStageFull, 1, 3, -1), "-e2e.monitoring-workers")
 		require.Zero(t, checker.cpu, "the provider should not have been asked for capacity")
 	})
+}
+
+func TestTenantControlPlaneNodes(t *testing.T) {
+	t.Log("Testing: -e2e.tenant-control-plane-nodes defaults to one control-plane node")
+	require.Equal(t, "1", flag.Lookup("e2e.tenant-control-plane-nodes").DefValue)
+
+	t.Log("Testing: the lane's shape keeps one control-plane node, which the DSX tenant takes as it is")
+	shape := nicoForgeTenant().shape
+	require.Equal(t, 1, shape.controlPlaneConfig.DesiredCount)
+
+	forgeSite := forge.Site{
+		ID:            "11111111-1111-1111-1111-111111111111",
+		VpcID:         "22222222-2222-2222-2222-222222222222",
+		SubnetID:      "33333333-3333-3333-3333-333333333333",
+		SSHKeyGroupID: "44444444-4444-4444-4444-444444444444",
+	}
+	cpu := forge.InstanceType{Name: "cpu", ID: "55555555-5555-5555-5555-555555555555"}
+
+	t.Run("default", func(t *testing.T) {
+		t.Log("Doing: building the control plane of a site with no VIP at the default count")
+		got, err := forgeControlPlane(shape, forgeSite, cpu, 1)
+		require.NoError(t, err)
+
+		t.Log("Testing: it is the lane's one-node control plane with the entry's VIP")
+		want := nvke.ControlPlane{
+			Config:          forgeControlPlaneConfig(shape.controlPlaneConfig, forgeSite, cpu),
+			EtcdEncrypted:   shape.etcdEncrypted,
+			ControlPlaneVIP: shape.controlPlaneVIP,
+		}
+		require.Equal(t, want, got)
+		require.Empty(t, got.ControlPlaneVIP)
+	})
+
+	t.Run("1 on a site with a VIP", func(t *testing.T) {
+		t.Log("Doing: building the control plane of a site that declares a VIP, at the default count")
+		withVIP := forgeSite
+		withVIP.ControlPlaneVIP = "10.180.12.10"
+		got, err := forgeControlPlane(shape, withVIP, cpu, 1)
+		require.NoError(t, err)
+
+		t.Log("Testing: one control-plane node takes no site VIP")
+		require.Empty(t, got.ControlPlaneVIP)
+	})
+
+	t.Run("3 behind the site VIP", func(t *testing.T) {
+		t.Log("Doing: building the control plane of a site that declares a VIP, at three nodes")
+		withVIP := forgeSite
+		withVIP.ControlPlaneVIP = "10.180.12.10"
+		got, err := forgeControlPlane(shape, withVIP, cpu, 3)
+		require.NoError(t, err)
+
+		t.Log("Testing: the config asks for three nodes and the spec carries the site VIP")
+		require.Equal(t, 3, got.Config.DesiredCount)
+		require.Equal(t, "10.180.12.10", got.ControlPlaneVIP)
+
+		t.Log("Testing: the lane's shape is left at one node for the next tenant built from it")
+		require.Equal(t, 1, shape.controlPlaneConfig.DesiredCount)
+	})
+
+	t.Run("an entry VIP before the site VIP", func(t *testing.T) {
+		t.Log("Doing: building the control plane of an entry that names its own VIP on a site that declares one")
+		entry := shape
+		entry.controlPlaneVIP = "10.180.12.20"
+		withVIP := forgeSite
+		withVIP.ControlPlaneVIP = "10.180.12.10"
+		got, err := forgeControlPlane(entry, withVIP, cpu, 3)
+		require.NoError(t, err)
+
+		t.Log("Testing: the spec carries the entry's VIP")
+		require.Equal(t, "10.180.12.20", got.ControlPlaneVIP)
+	})
+
+	for _, controlPlanes := range []int{1, 3} {
+		t.Run("capacity "+strconv.Itoa(controlPlanes), func(t *testing.T) {
+			t.Log("Testing: the capacity check asks for the site node beside that many control-plane nodes")
+			var checker capacityRecorder
+			require.NoError(t, requireRunCapacity(t.Context(), &checker, siteStageFull, controlPlanes, 2, 0))
+			require.Equal(t, 1+controlPlanes, checker.cpu)
+			require.Equal(t, 2, checker.workers)
+		})
+	}
+
+	for _, controlPlanes := range []int{0, -1} {
+		t.Run(strconv.Itoa(controlPlanes), func(t *testing.T) {
+			t.Log("Testing: the Forge builder refuses a tenant of fewer than one control-plane node")
+			_, err := forgeControlPlane(shape, forgeSite, cpu, controlPlanes)
+			require.ErrorContains(t, err, "-e2e.tenant-control-plane-nodes")
+
+			t.Log("Testing: so does the capacity check, before the provider is asked")
+			var checker capacityRecorder
+			require.ErrorContains(t, requireRunCapacity(t.Context(), &checker, siteStageFull, controlPlanes, 3, 0), "-e2e.tenant-control-plane-nodes")
+			require.Zero(t, checker.cpu, "the provider should not have been asked for capacity")
+		})
+	}
+}
+
+func TestControlPlaneVIP(t *testing.T) {
+	tests := []struct {
+		name          string
+		controlPlanes int
+		vip           string
+		refused       bool
+	}{
+		{name: "three control-plane nodes on a site with no VIP", controlPlanes: 3, refused: true},
+		{name: "three control-plane nodes on a site whose VIP is blank", controlPlanes: 3, vip: "  ", refused: true},
+		{name: "three control-plane nodes behind the site VIP", controlPlanes: 3, vip: "10.180.12.10"},
+		{name: "one control-plane node on a site with no VIP", controlPlanes: 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Log("Doing: checking the count against the site VIP the way the full stage does")
+			err := requireControlPlaneVIP(tc.controlPlanes, tc.vip)
+			if !tc.refused {
+				t.Log("Testing: the run goes ahead")
+				require.NoError(t, err)
+				return
+			}
+			t.Log("Testing: the run is refused, naming the flag and the variable")
+			require.ErrorContains(t, err, "-e2e.tenant-control-plane-nodes is 3")
+			require.ErrorContains(t, err, "FORGE_PERF_CONTROL_PLANE_VIP")
+		})
+	}
+}
+
+func TestControlPlaneNodesOnForge(t *testing.T) {
+	tests := []struct {
+		name          string
+		controlPlanes int
+		provider      string
+		refused       bool
+	}{
+		{name: "three control-plane nodes on DSX", controlPlanes: 3, provider: dsx.ProviderName, refused: true},
+		{name: "three control-plane nodes on a provider added later", controlPlanes: 3, provider: "some-provider-added-later", refused: true},
+		{name: "three control-plane nodes on Forge", controlPlanes: 3, provider: forge.ProviderName},
+		{name: "one control-plane node on DSX", controlPlanes: 1, provider: dsx.ProviderName},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Log("Doing: checking the count against the provider the way the full stage does")
+			err := requireControlPlaneNodesOnForge(tc.controlPlanes, tc.provider)
+			if !tc.refused {
+				t.Log("Testing: the run goes ahead")
+				require.NoError(t, err)
+				return
+			}
+			t.Log("Testing: the run is refused, naming the count and the provider")
+			require.ErrorContains(t, err, "-e2e.tenant-control-plane-nodes is 3")
+			require.ErrorContains(t, err, strconv.Quote(tc.provider))
+		})
+	}
+}
+
+func TestTenantProvisionTimeout(t *testing.T) {
+	tests := []struct {
+		name  string
+		nodes int
+		want  time.Duration
+	}{
+		{name: "one control-plane node and one worker", nodes: 2, want: 45 * time.Minute},
+		{name: "ten nodes, the largest tenant the 45 minute canary covers", nodes: 10, want: 45 * time.Minute},
+		{name: "eleven nodes", nodes: 11, want: 46 * time.Minute},
+		{name: "three control-plane nodes, two monitoring and 24 workers", nodes: 29, want: 64 * time.Minute},
+		{name: "three control-plane nodes, two monitoring and 20 workers", nodes: 25, want: 60 * time.Minute},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Log("Testing: 45 minutes up to ten nodes, and a minute more for each node above ten")
+			require.Equal(t, tc.want, tenantProvisionTimeout(tc.nodes))
+		})
+	}
 }
 
 func TestNoMonitoringWithGPURuntime(t *testing.T) {
@@ -229,11 +400,11 @@ func TestNoMonitoringWithGPURuntime(t *testing.T) {
 }
 
 func TestAllowTenantNodeLabels(t *testing.T) {
-	saved, savedRunSpecs := monitoringWorkers, kapsBenchRunSpecs
-	t.Cleanup(func() { monitoringWorkers, kapsBenchRunSpecs = saved, savedRunSpecs })
+	saved, savedRecipes := monitoringWorkers, kapsBenchRecipes
+	t.Cleanup(func() { monitoringWorkers, kapsBenchRecipes = saved, savedRecipes })
 
 	t.Log("Doing: building the stack of a run with no monitoring node")
-	monitoringWorkers, kapsBenchRunSpecs = 0, nil
+	monitoringWorkers, kapsBenchRecipes = 0, nil
 	stack := allowTenantNodeLabels(site.Stack{Arch: "x86_64"})
 
 	t.Log("Testing: the stack keeps the chart's allowlist and its other fields")
@@ -241,15 +412,15 @@ func TestAllowTenantNodeLabels(t *testing.T) {
 	require.Equal(t, "x86_64", stack.Arch)
 
 	t.Log("Doing: building the stack of a run with one monitoring node, as -e2e.monitoring-workers=1 sets")
-	monitoringWorkers, kapsBenchRunSpecs = 1, nil
+	monitoringWorkers, kapsBenchRecipes = 1, nil
 	stack = allowTenantNodeLabels(site.Stack{Arch: "x86_64"})
 
 	t.Log("Testing: the stack allowlists exactly the two node-role keys")
 	require.Equal(t, []string{"node-role.kubernetes.io/worker", "node-role.kubernetes.io/monitoring"}, stack.NodeMetadataAllowlistedLabelKeys)
 	require.Equal(t, "x86_64", stack.Arch)
 
-	t.Log("Doing: building the stack of a run with no monitoring node that runs kaps-bench, as -e2e.kaps-bench-run-specs sets")
-	monitoringWorkers, kapsBenchRunSpecs = 0, []string{"baseline/cluster-density-v2.yaml"}
+	t.Log("Doing: building the stack of a run with no monitoring node that runs kaps-bench, as -e2e.kaps-bench-recipes sets")
+	monitoringWorkers, kapsBenchRecipes = 0, []string{"nvke-scale/cluster-density-v2"}
 	stack = allowTenantNodeLabels(site.Stack{Arch: "x86_64"})
 
 	t.Log("Testing: the stack allowlists the worker key alone")

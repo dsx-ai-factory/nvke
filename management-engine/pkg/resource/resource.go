@@ -25,6 +25,16 @@ const (
 	OpDelete Operation = "delete"
 )
 
+// AllOps returns every public operation: create, get, list, update, and delete.
+func AllOps() []Operation {
+	return []Operation{OpCreate, OpGet, OpList, OpUpdate, OpDelete}
+}
+
+// ReadOps returns the get and list operations.
+func ReadOps() []Operation {
+	return []Operation{OpGet, OpList}
+}
+
 // Scope specifies the datastore scope of a resource.
 type Scope string
 
@@ -48,7 +58,8 @@ type ResourceHandler[T any] interface {
 // ResourceReader provides HTTP-independent named and paginated reads of external resources.
 // A reader owns its pagination contract. Callers pass PageKey unchanged to continue.
 type ResourceReader[E any] interface {
-	// Get returns one public resource within the host-resolved scope.
+	// Get returns one public resource by name or canonical lowercase UUID within the host-resolved scope.
+	// UID resolution scans at most 10,000 objects in Kubernetes snapshot pages. Incomplete scans fail with 503.
 	Get(context.Context, string) (E, error)
 	// List returns a page of public resources. The reader defines filtering and continuation validity.
 	List(context.Context, ListOptions) (List[E], error)
@@ -60,10 +71,12 @@ type ResourceWriter[E any] interface {
 	// Datastore admission supplies defaults, and the configured field manager owns the supplied fields.
 	Create(context.Context, E) (E, error)
 	// Update requires RequestOptions.IfMatch from a prior ETag, attached with WithOptions.
+	// Its identifier accepts a name or UID. The body's name must match the resolved resource's name.
 	// It applies the manager's complete writable intent without forcing ownership conflicts.
 	// Omitted fields owned only by this manager are removed or reset to datastore defaults.
 	Update(context.Context, string, E) (E, error)
 	// Delete requires RequestOptions.IfMatch from a prior ETag, attached with WithOptions.
+	// Its identifier accepts a name or UID. UID deletes pin both UID and resourceVersion.
 	// Success acknowledges deletion without waiting for finalizers or dependent resources to disappear.
 	Delete(context.Context, string, DeleteOptions) error
 }
@@ -125,10 +138,27 @@ func requestOptions(ctx context.Context) *RequestOptions {
 
 // List contains one bounded public page. Its reader defines continuation consistency.
 type List[E any] struct {
-	Items   []E    `json:"items"`
-	PageKey string `json:"pageKey"`
-	HasMore bool   `json:"hasMore"`
+	Items   []E    `json:"items" description:"The resources in this page."`
+	PageKey string `json:"pageKey" description:"An opaque continuation for the next page. Empty on the last page."`
+	HasMore bool   `json:"hasMore" description:"Whether another page is available."`
 }
+
+const (
+	// DefaultMaxBodyBytes is the default limit on a public JSON request body.
+	DefaultMaxBodyBytes = 1 << 20
+	// MaxRequestTimeout is the default and maximum public request deadline.
+	MaxRequestTimeout = 30 * time.Second
+	// DefaultPageSize is the number of results returned when no page size is supplied.
+	DefaultPageSize = 100
+	// MaxPageSize is the largest permitted public page size.
+	MaxPageSize = 500
+	// MaxPageKeyBytes bounds an opaque continuation supplied by a caller.
+	MaxPageKeyBytes = 16384
+	// MaxFieldSelectorBytes bounds a public field selector before parsing it.
+	MaxFieldSelectorBytes = 4096
+	// MaxCatalogSourceItems bounds each catalog source or dependency scan before public filtering.
+	MaxCatalogSourceItems = 10000
+)
 
 // ListOptions are the only public list controls.
 type ListOptions struct {

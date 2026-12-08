@@ -20,8 +20,8 @@ import (
 
 // validateNodeReadinessPostCreate checks that the complete desired topology is
 // Ready through both user-facing surfaces: the controller's API and the tenant Kubernetes
-// API itself.
-func validateNodeReadinessPostCreate(test *tenantTest) {
+// API itself, within timeout.
+func validateNodeReadinessPostCreate(test *tenantTest, timeout time.Duration) {
 	It("brings every desired node to Ready", func(ctx context.Context) {
 		expectedPools := expectedNodeCounts(test.spec)
 		expectedNodeCount := clusterNodeCount(test.spec)
@@ -64,14 +64,9 @@ func validateNodeReadinessPostCreate(test *tenantTest) {
 		}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(1 * time.Second).Should(Succeed())
 
 		test.log.Info("All desired tenant nodes are ready", "count", expectedNodeCount, "nodes", readyNodeNames)
-		// 45 minutes is a canary, not a budget. This spec took 844s, just
-		// over 14 minutes, in run 36691646226, the passing arm64 GB200 run,
-		// so a run that exceeds the cap is a 3x regression and the cap is the
-		// signal. Raising it to match Provision's 90 minutes buys longer
-		// failures and no information: the runs that hit this died at exactly
-		// 2700s, and when the cap was moved out of the way the run burned the
-		// full 90 minutes earlier in the chain instead.
-	}, Label("readiness"), SpecTimeout(45*time.Minute))
+		// A canary: a small tenant is Ready in about 14 minutes, so hitting 45 is a 3x regression.
+		// It grows a minute per node above ten, since a larger tenant takes longer to join.
+	}, Label("readiness"), SpecTimeout(timeout))
 }
 
 // expectedNodeCounts returns the desired node count of every node pool in spec,

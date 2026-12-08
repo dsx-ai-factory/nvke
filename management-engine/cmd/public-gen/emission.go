@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// This file emits public projections, catalog types and registration wiring.
+
 package main
 
 import (
 	"bytes"
 	"fmt"
+	"strings"
 )
 
 const generatedHeader = `// SPDX-License-Identifier: Apache-2.0
@@ -17,13 +20,23 @@ func emitCatalog(m model) []byte {
 	var out bytes.Buffer
 	out.WriteString(generatedHeader)
 	out.WriteString("\npackage v1\n")
+	out.WriteString("\nimport (\n\"reflect\"\n")
 	if m.CatalogUsesTime {
-		out.WriteString("\nimport metav1 \"k8s.io/apimachinery/pkg/apis/meta/v1\"\n")
+		out.WriteString("\nmetav1 \"k8s.io/apimachinery/pkg/apis/meta/v1\"\n")
 	}
+	out.WriteString(")\n")
 	for _, declaration := range m.CatalogTypes {
 		fmt.Fprintf(&out, "\n// %s contains only explicitly included source fields.\n"+
 			"// +kubebuilder:object:generate=false\ntype %s %s\n", declaration.Name, declaration.Name, declaration.Body)
 	}
+	out.WriteString("\n// CatalogSchemaSources maps projections to their source types for OpenAPI generation.\n")
+	out.WriteString("func CatalogSchemaSources() map[reflect.Type]reflect.Type {\n")
+	out.WriteString("return map[reflect.Type]reflect.Type{\n")
+	for _, declaration := range m.CatalogTypes {
+		fmt.Fprintf(&out, "reflect.TypeFor[%s](): reflect.TypeFor[%s](),\n",
+			declaration.Name, strings.TrimPrefix(declaration.Name, "Catalog"))
+	}
+	out.WriteString("}\n}\n")
 	return out.Bytes()
 }
 
@@ -111,10 +124,11 @@ import (
 		fmt.Fprintf(&out, "func %s(verbs ...resource.Operation) resource.Registration {\n", r.Source)
 		fmt.Fprintf(
 			&out,
-			"return resource.NewRegistration[v1.%s, v1.%s](%q, resource.ResourceInfo{\n",
+			"return resource.NewRegistration[v1.%s, v1.%s](%q, %q, resource.ResourceInfo{\n",
 			r.Public,
 			r.Source,
 			r.Path,
+			strings.TrimPrefix(r.Public, "Public"),
 		)
 		fmt.Fprintf(&out, "GVK: schema.GroupVersionKind{Group: %q, Version: %q, Kind: %q},\n", r.Group, r.Version, r.Source)
 		fmt.Fprintf(&out, "Resource: %q, Scope: resource.Scope(%q),\n", r.Resource, r.Scope)

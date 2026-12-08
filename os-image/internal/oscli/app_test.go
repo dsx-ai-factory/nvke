@@ -35,7 +35,6 @@ func TestCommandLine(t *testing.T) {
 		{name: "root version flag prints text", args: []string{"--version"}, wantExit: 0, wantStdoutContains: []string{"v1.2.3"}, wantStderrEmpty: true},
 		{name: "root help lists commands", args: []string{"--help"}, wantExit: 0, wantStdoutContains: []string{"version", "manifest", "verify"}},
 		{name: "command help", args: []string{"version", "--help"}, wantExit: 0, wantStdoutContains: []string{"version", "--format"}},
-		{name: "manifest is unsupported", args: []string{"manifest"}, wantExit: 10, wantStdoutEmpty: true, wantStderrContains: []string{"NVKE-OS-E-UNSUPPORTED"}},
 		{name: "verify is unsupported", args: []string{"verify"}, wantExit: 10, wantStdoutEmpty: true, wantStderrContains: []string{"NVKE-OS-E-UNSUPPORTED"}},
 		{name: "unknown format is usage error", args: []string{"version", "--format", "yaml"}, wantExit: 2, wantStdoutEmpty: true, wantStderrContains: []string{"NVKE-OS-E-USAGE"}},
 		{name: "global output flag is gone", args: []string{"-o", "json", "version"}, wantExit: 2, wantStdoutEmpty: true, wantStderrContains: []string{"NVKE-OS-E-USAGE"}},
