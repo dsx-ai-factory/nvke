@@ -60,6 +60,7 @@ func (r *Release) Validate() error {
 	v.set("spec.architectures", s.Architectures, nil)
 	v.inputs(&s.Inputs)
 	v.kernel(s.Kernel, s.Architectures)
+	v.bootloader(s.Bootloader, s.Architectures)
 	if s.Pointer != nil {
 		v.pointer(s.Pointer)
 	}
@@ -171,6 +172,19 @@ func (v *validator) kernel(kernel map[string]string, archs []string) {
 	}
 }
 
+func (v *validator) bootloader(boot map[string][]string, archs []string) {
+	for _, a := range archs {
+		pkgs, ok := boot[a]
+		v.check(ok, "spec.bootloader: no packages for architecture %q", a)
+		if ok {
+			v.relations("spec.bootloader."+a, pkgs, true)
+		}
+	}
+	for _, a := range sortedKeys(boot) {
+		v.check(slices.Contains(archs, a), "spec.bootloader: %q is not one of the spec's architectures", a)
+	}
+}
+
 func (v *validator) pointer(p *Pointer) {
 	v.check(debName.MatchString(p.Name), "spec.pointer.name: %q is not a package name", p.Name)
 	v.check(path.IsAbs(p.Sources.MirrorList), "spec.pointer.sources.mirrorList: %q is not an absolute path", p.Sources.MirrorList)
@@ -227,6 +241,11 @@ func (v *validator) groups(s *Spec) {
 	}
 	for _, l := range s.Layouts {
 		for _, d := range l.Depends {
+			taken[relationName(d)] = true
+		}
+	}
+	for _, pkgs := range s.Bootloader {
+		for _, d := range pkgs {
 			taken[relationName(d)] = true
 		}
 	}

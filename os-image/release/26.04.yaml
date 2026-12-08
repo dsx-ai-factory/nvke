@@ -32,11 +32,20 @@ spec:
     # The BOS line: distinct from linux-nvidia-64k, and the only one with Vera support.
     arm64: linux-nvidia-64k-hwe-26.04
 
+  # Installed by the installer for UEFI boot, so they are content too.
+  bootloader:
+    amd64: [grub-efi-amd64, grub-efi-amd64-signed, shim-signed, efibootmgr, mokutil]
+    arm64: [grub-efi-arm64, grub-efi-arm64-signed, shim-signed, efibootmgr, mokutil]
+
   packages:
     base:
       name: nvke-node-base
       depends:
-        # The installer's default source: the full server seed, not -minimal.
+        # The live-server installer's layered image: all four seed metapackages,
+        # not -minimal alone. ubuntu-server depends on none of the other three.
+        - ubuntu-minimal
+        - ubuntu-standard
+        - ubuntu-server-minimal
         - ubuntu-server
         - nvke-agent
         - spire-agent

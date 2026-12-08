@@ -32,6 +32,9 @@ spec:
   kernel:
     amd64: linux-nvidia
     arm64: linux-nvidia-64k
+  bootloader:
+    amd64: [grub-efi-amd64-signed, shim-signed]
+    arm64: [grub-efi-arm64-signed, shim-signed]
   pointer:
     name: nvke-release
     sources: {mirrorList: /etc/nvke/apt-mirrors.txt, components: [main, security, kubernetes]}
@@ -86,6 +89,9 @@ func TestParse(t *testing.T) {
 		{name: "duplicate layout", old: "    - name: lvm-luks", new: "    - name: lvm", wantErr: []string{`spec.layouts: "lvm" is listed twice`}},
 		{name: "no layouts", old: "  layouts:\n    - name: lvm\n    - name: lvm-luks\n      depends: [cryptsetup]\n", new: "", wantErr: []string{"spec.layouts: must not be empty"}},
 		{name: "missing kernel", old: "    arm64: linux-nvidia-64k\n", new: "", wantErr: []string{`no kernel for architecture "arm64"`}},
+		{name: "missing bootloader", old: "    arm64: [grub-efi-arm64-signed, shim-signed]\n", new: "", wantErr: []string{`spec.bootloader: no packages for architecture "arm64"`}},
+		{name: "bootloader for another architecture", old: "    arm64: [grub-efi-arm64-signed, shim-signed]\n", new: "    arm64: [grub-efi-arm64-signed, shim-signed]\n    riscv64: [grub-efi-riscv64]\n", wantErr: []string{`spec.bootloader: "riscv64" is not one of`}},
+		{name: "empty bootloader", old: "[grub-efi-amd64-signed, shim-signed]", new: "[]", wantErr: []string{"spec.bootloader.amd64: must not be empty"}},
 		{name: "unknown pocket", old: "[release, updates, security]", new: "[release, proposed-updates]", wantErr: []string{`"proposed-updates" is not one of`}},
 		{name: "pockets without release", old: "[release, updates, security]", new: "[updates]", wantErr: []string{"must include release"}},
 		{name: "components without main", old: "[main, universe]", new: "[universe]", wantErr: []string{"must include main"}},

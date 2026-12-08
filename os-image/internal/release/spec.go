@@ -49,6 +49,8 @@ type Spec struct {
 	Inputs        Inputs   `json:"inputs"`
 	// Kernel maps each architecture to its kernel package.
 	Kernel map[string]string `json:"kernel"`
+	// Bootloader maps each architecture to the boot packages the installer adds.
+	Bootloader map[string][]string `json:"bootloader"`
 	// Pointer is rendered into the pointer package; absent until a release ships one.
 	Pointer    *Pointer   `json:"pointer,omitempty"`
 	Packages   Packages   `json:"packages"`
