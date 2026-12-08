@@ -81,8 +81,8 @@ func TestNodeAgentVersionPatchPreservesOmittedAndClearsEmpty(t *testing.T) {
 	require.Empty(t, spec.NodeAgentConfig.Version)
 }
 
-// The update request shares the NodeAgentConfig schema with create, so a
-// tokenFrom a caller cannot change still reaches this path.
+// Update shares the NodeAgentConfig schema with create, so a token source
+// still reaches this path.
 func TestNodeAgentTokenSourceCannotBeChangedByAnUpdate(t *testing.T) {
 	service := clusterService{}
 	ctx := context.Background()
@@ -107,8 +107,7 @@ func TestNodeAgentTokenSourceCannotBeChangedByAnUpdate(t *testing.T) {
 	require.ErrorContains(t, err, "set at creation and cannot be changed")
 	require.Equal(t, db.NodeAgentTokenSourceMetadataService, spec.NodeAgentConfig.NodeAgentSettings().TokenSource())
 
-	// The address is pinned too, so repointing the agent is just as much a
-	// change as swapping the source.
+	// The address is pinned too, so repointing the agent is also a change.
 	req = &api.UpdateClusterControlPlaneConfig{NodeAgentConfig: &api.NodeAgentConfig{
 		Authentication: nodeAgentMetadataServiceAPI(ptr.To("http://10.0.0.1")),
 	}}
@@ -117,9 +116,8 @@ func TestNodeAgentTokenSourceCannotBeChangedByAnUpdate(t *testing.T) {
 	require.Equal(t, constants.DSXMetadataServiceURL, spec.NodeAgentConfig.Authentication.TLSJWT.MetadataService.BaseURL)
 }
 
-// A cluster created without a tokenFrom stores the empty value, which stands
-// for tokenExchange, so resending the default is not a change and must not
-// take the version update down with it.
+// The empty value stands for tokenExchange, so resending the default must not
+// fail the version update.
 func TestNodeAgentTokenSourceDefaultResentIsNotAChange(t *testing.T) {
 	service := clusterService{nodeAgentUpdateMethod: "apt"}
 	ctx := context.Background()

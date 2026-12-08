@@ -247,7 +247,6 @@ func TestDbNodePoolFromAPI_EveryNestedCapiFieldReachesTheStoredPool(t *testing.T
 	require.NotNil(t, got.Infra)
 	assert.Equal(t, "DockerMachineTemplate", got.Infra.MachineTemplate["kind"])
 	assert.Equal(t, files, got.Infra.BootstrapFiles)
-	// The pool is stored with the address it was created against.
 	assert.Equal(t, nodeAgentMetadataServiceAPI(ptr.To(constants.DSXMetadataServiceURL)), got.NodeAgentConfig.Authentication)
 	assert.Nil(t, got.Nico)
 }

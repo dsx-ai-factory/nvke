@@ -13,8 +13,6 @@ import (
 //nolint:gochecknoinits // Bun registers migrations at package initialization.
 func init() {
 	migrations.MustRegister(func(ctx context.Context, db *bun.DB) error {
-		// node_agent holds the provider-independent node-agent settings a pool
-		// pins onto its nodes, so later settings need no further migration.
 		for _, table := range []string{"nodes", "node_pools", "node_sets"} {
 			stmt := fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS node_agent jsonb`, table)
 			if _, err := db.ExecContext(ctx, stmt); err != nil {

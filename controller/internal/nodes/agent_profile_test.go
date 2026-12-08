@@ -33,8 +33,6 @@ func TestUnit_PinAgentProfile(t *testing.T) {
 	require.NoError(t, newNode.ValidateSecurityProfile())
 }
 
-// The attestation method describes how a SPIRE agent proves which machine it
-// runs on, so a node that gets no SPIRE agent is pinned without one.
 func TestUnit_PinAgentProfileLeavesAttestationEmptyWithoutASpireAgent(t *testing.T) {
 	t.Parallel()
 	spiffeCfg := config.Config{SpiffeEnabled: true, NodeAgentExternalMTLSEnabled: true, NodeAgent: config.NodeAgentConfig{

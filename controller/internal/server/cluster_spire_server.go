@@ -167,8 +167,7 @@ func (s *clusterService) GetClusterSpireServer(ctx context.Context, req api.GetC
 	if err != nil {
 		return nil, fmt.Errorf("failed to list nodes: %w", err)
 	}
-	// A node that runs no SPIRE agent has no agent status to report. Asking it
-	// anyway would report a healthy node as unreachable.
+	// Dialing a node that runs no SPIRE agent reports a healthy node as unreachable.
 	nodes = slices.DeleteFunc(nodes, func(node db.Node) bool { return !node.NeedsSpireAgent() })
 
 	resp := api.ClusterSpireServerStatus{Nodes: make([]api.NodeSpireAgentStatus, len(nodes))}

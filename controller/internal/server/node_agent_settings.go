@@ -11,12 +11,10 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 )
 
-// ErrNodeAgentAuthenticationNotExclusive rejects a request naming more than
-// one place for a node's agent to get its token.
 var ErrNodeAgentAuthenticationNotExclusive = errors.New("node-agent tlsJWT authentication takes at most one of tokenExchange or metadataService")
 
-// validateNodeAgentAuthentication runs before the request is converted, so
-// the conversion below can pick a source without rejecting anything.
+// validateNodeAgentAuthentication runs before conversion, so the converter
+// can pick a source without validating.
 func validateNodeAgentAuthentication(authentication *api.NodeAgentAuthentication) error {
 	if authentication == nil || authentication.TLSJWT == nil {
 		return nil
@@ -27,9 +25,8 @@ func validateNodeAgentAuthentication(authentication *api.NodeAgentAuthentication
 	return nil
 }
 
-// nodeAgentAuthenticationEquivalent compares two blocks by what they resolve
-// to. An omitted block and an explicit tokenExchange are the same request, so
-// resending the default must not read as a change.
+// nodeAgentAuthenticationEquivalent compares blocks by what they resolve to,
+// so resending the default does not read as a change.
 func nodeAgentAuthenticationEquivalent(a, b *db.NodeAgentAuthentication) bool {
 	left, right := &db.NodeAgentSettings{Authentication: a}, &db.NodeAgentSettings{Authentication: b}
 	return left.TokenSource().Effective() == right.TokenSource().Effective() &&
@@ -59,8 +56,7 @@ func apiNodeAgentSettingsFromDB(settings *db.NodeAgentSettings) *api.NodeAgentSe
 }
 
 // dbNodeAgentAuthenticationFromAPI resolves what the caller left out, so the
-// node is pinned to the address it was created against rather than to
-// whatever the default happens to be when it next boots.
+// node is pinned to the address it was created against.
 func dbNodeAgentAuthenticationFromAPI(authentication *api.NodeAgentAuthentication) *db.NodeAgentAuthentication {
 	if authentication == nil || authentication.TLSJWT == nil {
 		return nil

@@ -52,8 +52,7 @@ type Node struct {
 	Nico               *NicoNodeProvider        `bun:"nico,type:jsonb"`
 	NodeAgentLifecycle *NodeAgentLifecycle      `bun:"node_agent_lifecycle,type:jsonb"`
 	LaunchLayer        *LaunchLayerNodeProvider `bun:"launch_layer,type:jsonb"`
-	// NodeAgent is the settings block the node's pool pinned onto it, in the
-	// same shape the pool and node set carry so later settings need no column.
+	// NodeAgent is the settings block the node's pool pinned onto it.
 	NodeAgent *NodeAgentSettings `bun:"node_agent,type:jsonb"`
 	// CertificateInspection retains read-only public observations independently of lifecycle conditions.
 	CertificateInspection *CertificateInspection `bun:"type:jsonb,nullzero"`
@@ -81,29 +80,21 @@ type LaunchLayerNodeProvider struct {
 	RackID     string `json:"rack_id,omitempty"`
 }
 
-// NodeAgentTokenSource returns where the node's agent gets its DSX token.
 func (n Node) NodeAgentTokenSource() NodeAgentTokenSource {
 	return n.NodeAgent.TokenSource()
 }
 
-// NodeAgentMetadataServiceBaseURL is the address the node's agent reads its
-// token from, resolved and pinned when the node was created.
 func (n Node) NodeAgentMetadataServiceBaseURL() string {
 	return n.NodeAgent.MetadataServiceBaseURL()
 }
 
-// UsesMetadataServiceToken reports whether the node's agent reads its token
-// from the DSX metadata service.
 func (n Node) UsesMetadataServiceToken() bool {
 	return n.NodeAgentTokenSource() == NodeAgentTokenSourceMetadataService
 }
 
-// NeedsSpireAgent is the one rule for whether NVKE configures a SPIRE agent on
-// the node: the join token, the SPIRE config in cloud-init, the SPIRE server
-// updates and the attestation method all follow from it. A site stood up
-// without SPIFFE has no SPIRE server to attest to, and a node whose agent
-// reads its token from the metadata service gets its identity from DSX
-// instead, so it runs no SPIRE agent either.
+// NeedsSpireAgent decides whether NVKE configures a SPIRE agent on the node.
+// The join token, the cloud-init SPIRE config, the SPIRE server updates and
+// the attestation method all follow from it.
 func (n Node) NeedsSpireAgent() bool {
 	return n.SpiffeEnabled && !n.UsesMetadataServiceToken()
 }
@@ -118,8 +109,8 @@ func (n Node) ValidateSecurityProfile() error {
 			return fmt.Errorf("node %s runs a SPIRE agent and requires a SPIRE attestation method", n.ID)
 		}
 	case SpireAttestationMethodTPM:
-		// TPM needs nothing from SPIRE, and records predating the empty method
-		// carry it on nodes without an agent, where it is inert.
+		// TPM needs nothing from SPIRE, and older records carry it on nodes with no
+		// agent, where it is inert.
 	case SpireAttestationMethodJoinToken, SpireAttestationMethodDSXIMDS:
 		if !n.NeedsSpireAgent() {
 			return fmt.Errorf("node %s requires SPIFFE and a SPIRE agent for %s attestation", n.ID, n.SpireAttestationMethod)
@@ -136,12 +127,8 @@ func (n Node) ValidateSecurityProfile() error {
 	return nil
 }
 
-// ErrMetadataServiceTokenRequiresTLSJWT rejects a metadataService node whose
-// agent could not authenticate.
 var ErrMetadataServiceTokenRequiresTLSJWT = errors.New("metadataService token source requires TLS/JWT with external mTLS: the node runs no SPIRE agent")
 
-// ValidateNodeAgentTokenSource rejects a token source the node's agent
-// settings cannot support.
 func (n Node) ValidateNodeAgentTokenSource() error {
 	if n.UsesMetadataServiceToken() && (!n.NodeAgentTLSJWTEnabled || !n.NodeAgentExternalMTLSEnabled) {
 		return ErrMetadataServiceTokenRequiresTLSJWT

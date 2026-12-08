@@ -384,8 +384,8 @@ func (s *clusterService) preflightCheckCreateClusterRequest(
 // validateNodeAgentProfile rejects new nodes of nodePool that could never
 // join under this deployment's node-agent settings, profile.
 func validateNodeAgentProfile(profile db.Node, cluster db.Cluster, nodePool db.NodePool) error {
-	// The pool's token source is provider-independent, so it is checked here
-	// rather than by each provider's validator.
+	// The token source is provider-independent, so it is checked here, not per
+	// provider.
 	profile.NodeAgent = db.CloneNodeAgentSettings(nodePool.NodeAgent)
 	if err := profile.ValidateNodeAgentTokenSource(); err != nil {
 		return fmt.Errorf("this deployment's node-agent settings do not support the pool's token source: %w", err)

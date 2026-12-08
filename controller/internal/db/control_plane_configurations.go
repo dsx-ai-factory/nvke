@@ -26,8 +26,8 @@ type NodeAgentConfig struct {
 	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
 }
 
-// NodeAgentSettings is the control plane's block in the shape a pool carries
-// it, so one path pins nodes whichever one they came from.
+// NodeAgentSettings returns the settings in the same shape a node pool
+// carries, so both share one pinning path.
 func (n NodeAgentConfig) NodeAgentSettings() *NodeAgentSettings {
 	if n.Authentication == nil {
 		return nil

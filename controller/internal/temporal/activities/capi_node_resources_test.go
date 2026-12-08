@@ -1245,11 +1245,9 @@ func getTestNicoMachine(t *testing.T, k8sClient client.Client) *nicov1.NicoMachi
 	return nicoMachine
 }
 
-// A node that runs no SPIRE agent must not reach SPIRE for a join token. A
-// site stood up without SPIFFE has no SPIRE server and no trust domain, so
-// asking fails with "trust domain is missing". That error is not retryable, so
-// the node never gets a CAPI machine and the cluster sits in Provisioning for
-// good. A metadata-service node would simply never use the credential.
+// A node that runs no SPIRE agent must not reach SPIRE for a join token:
+// without a trust domain the call fails unretryably and the node never gets a
+// CAPI machine.
 func TestCreateCAPISpireJoinTokenSkippedWithoutASpireAgent(t *testing.T) {
 	tests := map[string]db.Node{
 		"SPIFFE is off":                   {ID: uuid.New(), SpireAttestationMethod: db.SpireAttestationMethodJoinToken},

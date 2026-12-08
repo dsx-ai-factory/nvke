@@ -121,8 +121,7 @@ func TestValidateNodeAgentProfile(t *testing.T) {
 			provider: db.ProviderTypeCAPI,
 			nodePool: metadataServicePool,
 		},
-		// The token source is provider-independent, so a NICo pool is checked
-		// the same way an infra pool is.
+		// The token source is provider-independent, so NICo is checked like infra.
 		"metadataService nico pool without TLS/JWT is rejected": {
 			profile:  db.Node{SpiffeEnabled: true},
 			provider: db.ProviderTypeNico,

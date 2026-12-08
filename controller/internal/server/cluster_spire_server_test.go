@@ -162,7 +162,6 @@ func TestGetClusterSpireServer(t *testing.T) {
 	errNode := db.Node{ID: uuid.New(), Name: "err", IP: "10.0.0.2", SpiffeEnabled: true}
 	slowNode := db.Node{ID: uuid.New(), Name: "slow", IP: "10.0.0.3", SpiffeEnabled: true}
 	noIPNode := db.Node{ID: uuid.New(), Name: "no-ip", SpiffeEnabled: true}
-	// This node runs no SPIRE agent, so it has no agent status to report.
 	metadataServiceNode := db.Node{
 		ID: uuid.New(), Name: "metadata-service", IP: "10.0.0.4", SpiffeEnabled: true,
 		NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, constants.DSXMetadataServiceURL),

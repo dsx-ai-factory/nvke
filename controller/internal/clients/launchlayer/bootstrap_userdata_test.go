@@ -96,8 +96,6 @@ func TestRenderBootstrapUserData_SpiffeDisabledSkipsSpireFiles(t *testing.T) {
 	assert.NotContains(t, userData, "/etc/spire-agent/initial-trust-bundle.pem")
 }
 
-// A SPIFFE node taking its token from the metadata service runs no SPIRE agent,
-// so it gets no SPIRE files either.
 func TestRenderBootstrapUserData_MetadataServiceNodeSkipsSpireFiles(t *testing.T) {
 	t.Parallel()
 

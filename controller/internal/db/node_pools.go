@@ -33,8 +33,7 @@ const (
 	SpireAttestationMethodDSXIMDS   SpireAttestationMethod = "dsxImds"
 )
 
-// NodeAgentTokenSource selects where a node's agent gets the token it
-// authenticates to the controller with. Empty means
+// NodeAgentTokenSource is where a node's agent gets its token. Empty means
 // NodeAgentTokenSourceTokenExchange.
 type NodeAgentTokenSource string
 
@@ -43,8 +42,6 @@ const (
 	NodeAgentTokenSourceMetadataService NodeAgentTokenSource = "metadataService"
 )
 
-// Effective resolves the empty value to the default it stands for, so an
-// omitted source and an explicit tokenExchange compare equal.
 func (n NodeAgentTokenSource) Effective() NodeAgentTokenSource {
 	if n == "" {
 		return NodeAgentTokenSourceTokenExchange
@@ -52,41 +49,36 @@ func (n NodeAgentTokenSource) Effective() NodeAgentTokenSource {
 	return n
 }
 
-// NodeAgentSettings holds the node-agent settings a node pool or control plane
-// pins onto its nodes, independent of the infrastructure provider that creates
-// them.
+// NodeAgentSettings is what a node pool or control plane pins onto its nodes,
+// independent of the infrastructure provider.
 type NodeAgentSettings struct {
 	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
 }
 
 // NodeAgentAuthentication is how a node's agent authenticates to the
-// controller. Only TLS/JWT is expressible today; the nesting leaves room for
-// another method without reshaping what is already stored.
+// controller. Only TLS/JWT exists today; the nesting leaves room for another
+// method.
 type NodeAgentAuthentication struct {
 	TLSJWT *NodeAgentTLSJWTAuth `json:"tls_jwt,omitempty"`
 }
 
-// NodeAgentTLSJWTAuth names where the agent gets its TLS/JWT token. At most
-// one of the two is set; which one is set is the token source.
+// NodeAgentTLSJWTAuth is where the agent gets its TLS/JWT token. At most one
+// field is set, and which one is the token source.
 type NodeAgentTLSJWTAuth struct {
 	TokenExchange   *NodeAgentTokenExchangeAuth   `json:"token_exchange,omitempty"`
 	MetadataService *NodeAgentMetadataServiceAuth `json:"metadata_service,omitempty"`
 }
 
-// NodeAgentTokenExchangeAuth marks the node as exchanging its JWT-SVID. It
-// carries no settings: the exchange comes from the controller's configuration.
+// NodeAgentTokenExchangeAuth marks the node as exchanging its JWT-SVID. The
+// exchange itself comes from the controller's configuration.
 type NodeAgentTokenExchangeAuth struct{}
 
-// NodeAgentMetadataServiceAuth configures the metadata service a node's agent
-// reads an already-exchanged token from.
 type NodeAgentMetadataServiceAuth struct {
-	// BaseURL is resolved to the DSX default when the pool omits it, so the
-	// node is pinned to the address it was created against.
+	// BaseURL is resolved to the DSX default at creation, so the node stays
+	// pinned to that address.
 	BaseURL string `json:"base_url,omitempty"`
 }
 
-// authentication reads through a nil receiver so a pool without a block hands
-// the control plane nothing rather than an empty one.
 func (n *NodeAgentSettings) authentication() *NodeAgentAuthentication {
 	if n == nil {
 		return nil
@@ -94,8 +86,6 @@ func (n *NodeAgentSettings) authentication() *NodeAgentAuthentication {
 	return n.Authentication
 }
 
-// tlsJWT reads through every nil link, so an unset block behaves as the
-// default rather than panicking on a partially filled one.
 func (n *NodeAgentSettings) tlsJWT() *NodeAgentTLSJWTAuth {
 	if n == nil || n.Authentication == nil {
 		return nil
@@ -103,8 +93,6 @@ func (n *NodeAgentSettings) tlsJWT() *NodeAgentTLSJWTAuth {
 	return n.Authentication.TLSJWT
 }
 
-// TokenSource is which of the two sources is set. An unset block and an
-// explicit tokenExchange compare equal through Effective.
 func (n *NodeAgentSettings) TokenSource() NodeAgentTokenSource {
 	switch tlsJWT := n.tlsJWT(); {
 	case tlsJWT == nil:
@@ -118,8 +106,6 @@ func (n *NodeAgentSettings) TokenSource() NodeAgentTokenSource {
 	}
 }
 
-// MetadataServiceBaseURL is where the node's agent reads its token, or empty
-// when it does not read one.
 func (n *NodeAgentSettings) MetadataServiceBaseURL() string {
 	tlsJWT := n.tlsJWT()
 	if tlsJWT == nil || tlsJWT.MetadataService == nil {
@@ -128,8 +114,6 @@ func (n *NodeAgentSettings) MetadataServiceBaseURL() string {
 	return tlsJWT.MetadataService.BaseURL
 }
 
-// NewNodeAgentSettings builds the stored block for a token source, so callers
-// do not assemble the nesting by hand.
 func NewNodeAgentSettings(tokenSource NodeAgentTokenSource, metadataServiceBaseURL string) *NodeAgentSettings {
 	tlsJWT := &NodeAgentTLSJWTAuth{}
 	switch tokenSource.Effective() {
@@ -141,8 +125,6 @@ func NewNodeAgentSettings(tokenSource NodeAgentTokenSource, metadataServiceBaseU
 	return &NodeAgentSettings{Authentication: &NodeAgentAuthentication{TLSJWT: tlsJWT}}
 }
 
-// CloneNodeAgentSettings copies settings so callers in other packages can
-// hand a pool's block to a node set without sharing it.
 func CloneNodeAgentSettings(settings *NodeAgentSettings) *NodeAgentSettings {
 	if settings == nil {
 		return nil
@@ -348,8 +330,7 @@ type NodePool struct {
 	LaunchLayer *LaunchLayerNodePoolProvider `bun:"launch_layer,type:jsonb"`
 
 	// NodeAgent is fixed at pool creation and pinned onto each node the pool
-	// creates. It is provider-independent, so it sits beside the provider
-	// payloads rather than inside one.
+	// creates. It is provider-independent.
 	NodeAgent *NodeAgentSettings `bun:"node_agent,type:jsonb"`
 }
 
