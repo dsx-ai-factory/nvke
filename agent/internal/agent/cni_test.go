@@ -273,21 +273,39 @@ func TestCheckHostOpenVSwitchReady(t *testing.T) {
 }
 
 func TestInstallCNIOVNRequiresHostOpenVSwitch(t *testing.T) {
+	// The charts check runs after the OVS check, so its error shows the OVS check passed or was skipped.
+	errChartsChecked := errors.New("charts package checked")
 	prev := chartsDebPresenceCheck
-	chartsDebPresenceCheck = func(context.Context, string) error { return nil }
+	chartsDebPresenceCheck = func(context.Context, string) error { return errChartsChecked }
 	t.Cleanup(func() { chartsDebPresenceCheck = prev })
 
-	s := &NodeAgentServer{
-		NodeStatus: &NodeStatus{Role: ControlPlaneRole, Architecture: "amd64"},
-		Runner:     &MockRunner{Err: errors.New("ovs-vsctl: not found")},
+	tests := []struct {
+		name     string
+		isolated bool
+		wantErr  error
+		wantRuns int
+	}{
+		{"default cluster requires host OVS", false, errOvnRequiresHostOpenVSwitch, 1},
+		{"isolated cluster skips the OVS check", true, errChartsChecked, 0},
 	}
-	err := s.installCNI(t.Context(), &pb.InstallCNIRequest{
-		CniVariant:     pb.CniVariant_CNI_VARIANT_OVN,
-		PodNetworkCidr: "10.244.0.0/16",
-		ServiceCidr:    "10.96.0.0/12",
-	}, "nvke-cni-ovn-charts-2.4.2")
-	assert.Error(t, err)
-	assert.True(t, errors.Is(err, errOvnRequiresHostOpenVSwitch), "got %v", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &MockRunner{Err: errors.New("ovs-vsctl: not found")}
+			s := &NodeAgentServer{
+				NodeStatus: &NodeStatus{Role: ControlPlaneRole, Architecture: "amd64"},
+				Runner:     r,
+			}
+			err := s.installCNI(t.Context(), &pb.InstallCNIRequest{
+				CniVariant:     pb.CniVariant_CNI_VARIANT_OVN,
+				PodNetworkCidr: "10.244.0.0/16",
+				ServiceCidr:    "10.96.0.0/12",
+				Isolated:       tt.isolated,
+			}, "nvke-cni-ovn-charts-2.4.2")
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, tt.wantErr), "got %v", err)
+			assert.Equal(t, tt.wantRuns, r.RunCalls)
+		})
+	}
 }
 
 func TestChartsDebPresenceFailsWhenAbsent(t *testing.T) {
