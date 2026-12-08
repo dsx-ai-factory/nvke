@@ -37,6 +37,10 @@ type NodeConfig struct {
 	IsControlPlaneRole       bool
 	InfinibandPartitionID    *uuid.UUID
 	NVLinkLogicalPartitionID *uuid.UUID
+	IpxeScript               string
+	BootstrapFiles           []db.CloudInitFile
+	PreBootstrapCommands     []string
+	PostBootstrapCommands    []string
 }
 
 // ResolveNodeConfig resolves NodeConfig from the node set's and node pool's
@@ -66,12 +70,17 @@ func ResolveNodeConfig(nodeSet db.NodeSet, nodePool db.NodePool) (NodeConfig, er
 		IsControlPlaneRole:       nodePool.ControlPlane,
 		InfinibandPartitionID:    nicoNodePoolProvider.InfinibandPartitionID,
 		NVLinkLogicalPartitionID: nicoNodeSetProvider.NvLinkLogicalPartitionID,
+		IpxeScript:               nicoNodeSetProvider.IpxeScript,
+		BootstrapFiles:           nicoNodeSetProvider.BootstrapFiles,
+		PreBootstrapCommands:     nicoNodeSetProvider.PreBootstrapCommands,
+		PostBootstrapCommands:    nicoNodeSetProvider.PostBootstrapCommands,
 	}, nil
 }
 
 // renderInfraMachine builds the NicoMachine the controller constructs for a NICo-backed
-// node. ipxeScriptTemplate is the iPXE script of the image the node's release
-// boots, which this renders with the node's disk selection strategy.
+// node. ipxeScriptTemplate is the node set's iPXE script, or that of the image
+// the node's release boots, which this renders with the node's disk selection
+// strategy.
 func (*Client) renderInfraMachine(ipxeScriptTemplate, namespace string, node db.Node, nodeSet db.NodeSet, nodePool db.NodePool, cluster db.Cluster) (client.Object, error) {
 	config, err := ResolveNodeConfig(nodeSet, nodePool)
 	if err != nil {
@@ -83,6 +92,9 @@ func (*Client) renderInfraMachine(ipxeScriptTemplate, namespace string, node db.
 	}
 
 	ipxeScript, err := renderIpxeScript(ipxeScriptTemplate, string(config.DiskSelectionStrategy))
+	if err != nil && config.IpxeScript != "" {
+		return nil, fmt.Errorf("failed to render nico.ipxeScript: %w", err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to render iPXE script for release %s: %w", config.Release, err)
 	}
@@ -108,9 +120,9 @@ func (*Client) renderInfraMachine(ipxeScriptTemplate, namespace string, node db.
 
 // CreateMachine seeds a control-plane instance type if needed, renders and
 // applies the NicoMachine, renders and applies the bootstrap secret, and
-// applies the generic CAPI Machine pointing at the NicoMachine. There's no
-// NICo-equivalent of a SPIRE join token: this path never calls
-// deps.CreateSpireJoinToken.
+// applies the generic CAPI Machine pointing at the NicoMachine. A node set with
+// bootstrap inputs boots from them; any other reads its release. There's no NICo-equivalent of a SPIRE join token: this path never
+// calls deps.CreateSpireJoinToken.
 func (c *Client) CreateMachine(ctx context.Context, deps shared.MachineCreateDeps, node db.Node, nodeSet db.NodeSet, nodePool db.NodePool, cluster db.Cluster) error {
 	nodePool, err := deps.SeedControlPlaneInstanceType(ctx, node, nodePool)
 	if err != nil {
@@ -121,14 +133,19 @@ func (c *Client) CreateMachine(ctx context.Context, deps shared.MachineCreateDep
 	if err != nil {
 		return err
 	}
-	// Resolve once for both renderers below: two GETs per node instead of four,
-	// and the iPXE script and the user data come from the same read.
-	resolved, err := resolveRelease(ctx, deps.K8sClient, config.IsControlPlaneRole, config.Release)
-	if err != nil {
-		return err
+	ipxeScriptTemplate := config.IpxeScript
+	var resolved resolvedRelease
+	if config.IpxeScript == "" {
+		// Resolve once for both renderers below: two GETs per node instead of four,
+		// and the iPXE script and the user data come from the same read.
+		resolved, err = resolveRelease(ctx, deps.K8sClient, config.IsControlPlaneRole, config.Release)
+		if err != nil {
+			return err
+		}
+		ipxeScriptTemplate = resolved.image.Spec.NICo.IPXEScript
 	}
 
-	infraMachineObj, err := c.renderInfraMachine(resolved.image.Spec.NICo.IPXEScript, deps.Namespace, node, nodeSet, nodePool, cluster)
+	infraMachineObj, err := c.renderInfraMachine(ipxeScriptTemplate, deps.Namespace, node, nodeSet, nodePool, cluster)
 	if err != nil {
 		return err
 	}
@@ -151,7 +168,12 @@ func (c *Client) CreateMachine(ctx context.Context, deps shared.MachineCreateDep
 		return fmt.Errorf("failed to apply NicoMachine %s: %w", nicoMachine.Name, err)
 	}
 
-	userData, err := c.renderBootstrapUserData(ctx, deps, resolved.userDataTemplate, node, nodeSet, nodePool, cluster)
+	var userData string
+	if config.IpxeScript != "" {
+		userData, err = renderBootstrapUserData(ctx, deps, node, config)
+	} else {
+		userData, err = c.renderBootstrapUserDataFromTemplate(ctx, deps, resolved.userDataTemplate, node, nodeSet, nodePool, cluster)
+	}
 	if err != nil {
 		return err
 	}
