@@ -85,11 +85,13 @@ func (v *validator) check(ok bool, format string, args ...any) {
 	}
 }
 
-func (v *validator) err() error {
+func (v *validator) err() error { return v.errWrap(ErrInvalid) }
+
+func (v *validator) errWrap(sentinel error) error {
 	if len(v.errs) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w:\n%w", ErrInvalid, errors.Join(v.errs...))
+	return fmt.Errorf("%w:\n%w", sentinel, errors.Join(v.errs...))
 }
 
 // builder checks that one registered builder produces the series and every
