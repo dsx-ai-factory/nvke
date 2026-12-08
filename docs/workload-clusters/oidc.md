@@ -48,6 +48,8 @@ There are two kinds of provider. Fleet-wide providers, in `oidc.providers`, let 
 
    Add `--release ../release.json` if you installed from a release. If you passed other values files before, such as `../auth-values.yaml` from [Secure the NVKE API](../operate/api-authentication.md) or a values file for the NVKE telemetry pipeline (NKTP) with `--values-for nktp=`, pass each of them again with its own `--values-for` flag: a file you leave out stops applying, and the deploy path's own values turn API authentication off and send telemetry to the bundled development backend. If you installed with `deploy/nvke-deploy-local.sh`, as in [Run NVKE end to end on one machine](../get-started/local-site.md), add the same `--values-for` flag to that command instead.
 
+   The install waits for each component to become ready. If it fails at the controller, the controller has refused the configuration; see [If the controller does not start](#if-the-controller-does-not-start).
+
 3. Confirm that the controller restarted with the new configuration. The controller reads its configuration only when it starts; the chart restarts its pods whenever the configuration it renders changes.
 
    ```bash

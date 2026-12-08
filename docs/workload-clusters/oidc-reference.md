@@ -53,7 +53,7 @@ Each entry in `oidc.providers` takes these fields.
 
 ## When a setting reaches a cluster
 
-The chart renders both kinds of provider into the controller's settings file, the `nvke-controller-config` ConfigMap in the `nvke-controller` namespace (`nke-controller-config` on an install that pins the old name, with `controllerConfig.name`). `nvkeOIDCAuth` becomes the file's `oidc.managementOIDCAuth` key, with `caBundleSecret` renamed `caBundleSecretRef`, and `oidc.providers` keeps its name. The controller reads the file only when it starts, and the chart restarts the controller's pods whenever the file it renders changes. A cluster created before the new pods are running gets the old settings.
+The chart renders both kinds of provider into the controller's settings file, the `nvke-controller-config` ConfigMap in the `nvke-controller` namespace (`nke-controller-config` on an install that pins the old name, with `controllerConfig.name`). `nvkeOIDCAuth.enabled`, `issuerURL`, `discoveryURL` and `caBundleSecret` become the file's `oidc.managementOIDCAuth` key, with `caBundleSecret` renamed `caBundleSecretRef`, and `oidc.providers` keeps its name. `nvkeOIDCAuth.tenantRbacName` goes instead into the RBAC manifest that NVKE applies in each cluster, the `nvke-rbac` ConfigMap in the `nvke-system` namespace by default. The controller reads the file only when it starts, and the chart restarts the controller's pods whenever the file it renders changes. A cluster created before the new pods are running gets the old settings.
 
 | Setting | When it reaches a cluster |
 |---|---|
@@ -89,7 +89,7 @@ The chart refuses to render, or the controller refuses to start with an error th
 
 - `oidc.providers` has more than five entries;
 - a provider lacks `name`, `issuerURL`, `audiences`, `usernameClaim` or `caBundle`, or an entry of `audiences` is empty;
-- two providers share a `name`, an `issuerURL` or a `discoveryURL`, or a provider shares one with the shared provider while it is on;
+- two providers share a `name`, an `issuerURL` or a `discoveryURL`, or a provider shares an `issuerURL` or `discoveryURL` with the shared provider while it is on;
 - `usernamePrefix` or `groupsPrefix` starts with a reserved prefix;
 - `discoveryURL` is not an absolute `https` URL, has a username, password, query or fragment, or equals `issuerURL`;
 - `nvkeOIDCAuth.enabled` is `true` without `nvkeOIDCAuth.issuerURL`, `spiffe.trustDomain` or `tenantAccess.enabled`;

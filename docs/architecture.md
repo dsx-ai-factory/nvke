@@ -123,8 +123,10 @@ the fleet-wide list into the cluster record (`clusters.oidc_providers`), and
 `kubeadm init`, later control-plane joins and the `enableOidc` rollout render
 the API server's authentication configuration from that copy, never from the
 live file. [Configure OIDC for workload clusters](workload-clusters/oidc.md)
-describes both, and the identities the API server refuses from a fleet-wide
-provider.
+describes how to set both up, and
+[Workload cluster OIDC reference](workload-clusters/oidc-reference.md)
+describes every setting and the identities the API server refuses from a
+fleet-wide provider.
 
 ## nvke-agent
 

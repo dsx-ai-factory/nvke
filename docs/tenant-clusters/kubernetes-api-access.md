@@ -142,7 +142,9 @@ trusts them:
    expiry, and any required claims.
 4. The API server maps the configured username and groups claims, with the
    provider's prefixes, to a Kubernetes username and groups, and rejects
-   identities in namespaces reserved for Kubernetes, kubeadm and NVKE.
+   identities reserved for Kubernetes, kubeadm, NVKE, NVIDIA and the
+   management plane's SPIFFE identities, as listed in
+   [Reserved identities](../workload-clusters/oidc-reference.md#reserved-identities).
 5. Kubernetes RBAC grants only the roles bound to that identity. NVKE creates
    no default tenant roles; a tenant administrator binds them.
 
