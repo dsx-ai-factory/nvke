@@ -50,7 +50,7 @@ clusters:
       kind: NicoCluster
       spec:
         siteID: 11111111-1111-4111-8111-111111111111
-  name: cluster-1-34bd578c-mgmt-eng
+  name: cluster-1-52e3cd4c-mgmt-eng
   network:
     podCIDR: 10.244.0.0/16
     serviceCIDR: 10.96.0.0/12
@@ -91,7 +91,7 @@ requests:
         kind: NicoCluster
         spec:
           siteID: 11111111-1111-4111-8111-111111111111
-    name: cluster-1-34bd578c-mgmt-eng
+    name: cluster-1-52e3cd4c-mgmt-eng
     network:
       podCIDR: 10.244.0.0/16
       serviceCIDR: 10.96.0.0/12
