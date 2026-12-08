@@ -30,7 +30,7 @@ BUILD_VERSION ?= $(shell git describe --tags --always --dirty --match 'v*' 2>/de
 
 .DEFAULT_GOAL := help
 .PHONY: help test lint controller-gen generate manifests generate-check docker-build \
-	check-img-repo docker-push-arch docker-manifest
+	check-img-repo docker-push-arch docker-manifest chart-check
 
 help: ## Show the available targets.
 	@echo "Usage: make <target>"
@@ -40,6 +40,10 @@ help: ## Show the available targets.
 test: ## Run unit tests.
 	@$(COVERAGE_MKDIR)
 	go test $(GO_TEST_FLAGS) $(GO_COVER_FLAGS) ./...
+
+chart-check: ## Lint the Helm chart and compare its packaged render with the CLI manifests.
+	helm lint config
+	go test ./hack -run TestProviderChart -count=1
 
 lint: ## Run golangci-lint.
 	@$(GOLANGCI_LINT_RUN) run --timeout 10m ./...
