@@ -48,7 +48,8 @@ type Spec struct {
 	Pointer    *Pointer   `json:"pointer,omitempty"`
 	Packages   Packages   `json:"packages"`
 	Kubernetes Kubernetes `json:"kubernetes"`
-	// Metapackages maps a group to its Depends; each renders nvke-node-<group>.
+	// Metapackages maps a group to its Depends. Each renders nvke-node-<group>,
+	// and the base depends on every group without listing it.
 	Metapackages map[string][]string `json:"metapackages,omitempty"`
 	Patch        Patch               `json:"patch"`
 	Verify       Verify              `json:"verify"`

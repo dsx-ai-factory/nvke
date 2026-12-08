@@ -65,10 +65,7 @@ func (r *Release) Validate() error {
 	}
 	v.packages(&s.Packages)
 	v.kubernetes(&s.Kubernetes)
-	for _, g := range sortedKeys(s.Metapackages) {
-		v.check(group.MatchString(g), "spec.metapackages: %q is not a group name", g)
-		v.relations("spec.metapackages."+g, s.Metapackages[g], true)
-	}
+	v.groups(s)
 	for i, p := range s.Patch.Exclude {
 		v.glob(fmt.Sprintf("spec.patch.exclude[%d]", i), p)
 	}
@@ -211,6 +208,34 @@ func (v *validator) packages(p *Packages) {
 		}
 	}
 }
+
+// groups checks each metapackage group, and that the package it renders,
+// nvke-node-<group>, is not a name the spec already uses.
+func (v *validator) groups(s *Spec) {
+	taken := map[string]bool{s.Packages.Base.Name: true}
+	for _, d := range s.Packages.Base.Depends {
+		taken[relationName(d)] = true
+	}
+	for _, c := range s.Packages.Components {
+		taken[c.Provides], taken[c.Default] = true, true
+		for _, a := range c.Alternatives {
+			taken[a] = true
+		}
+	}
+	for _, l := range s.Layouts {
+		for _, d := range l.Depends {
+			taken[relationName(d)] = true
+		}
+	}
+	for _, g := range sortedKeys(s.Metapackages) {
+		v.check(group.MatchString(g), "spec.metapackages: %q is not a group name", g)
+		v.check(!taken[GroupPackage(g)], "spec.metapackages: group %q renders %s, which the spec already names", g, GroupPackage(g))
+		v.relations("spec.metapackages."+g, s.Metapackages[g], true)
+	}
+}
+
+// GroupPackage is the metapackage a group renders.
+func GroupPackage(group string) string { return "nvke-node-" + group }
 
 func (v *validator) kubernetes(k *Kubernetes) {
 	v.streams("spec.kubernetes.streams", k.Streams)
