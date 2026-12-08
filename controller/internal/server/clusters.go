@@ -419,6 +419,9 @@ func (s *clusterService) ValidateCreateClusterRequestFields(req *api.CreateClust
 	if err := validateClusterName(req.Name); err != nil {
 		return err
 	}
+	if err := validateControlPlaneIsolation(req); err != nil {
+		return err
+	}
 
 	var nodePools []api.NodePoolCreateConfig
 	if req.NodePools != nil {
@@ -1638,7 +1641,17 @@ func APIClusterFromDB(dbCluster *db.Cluster) api.Cluster {
 
 		Conditions:       conditions,
 		NodeAgentUpgrade: apiNodeAgentUpgradeFromDB(dbCluster.NodeAgentUpgrade),
+
+		ControlPlaneIsolation: apiControlPlaneIsolationFromDB(*dbCluster),
 	}
+}
+
+func apiControlPlaneIsolationFromDB(cluster db.Cluster) *api.ClusterControlPlaneIsolation {
+	isolation := api.ClusterControlPlaneIsolationNone
+	if cluster.IsolatedControlPlane() {
+		isolation = api.ClusterControlPlaneIsolationIsolated
+	}
+	return &isolation
 }
 
 func apiLaunchLayerClusterProviderFromDB(provider *db.LaunchLayerClusterProvider) *api.LaunchLayerClusterProvider {
@@ -1698,6 +1711,25 @@ func apiInfraClusterProviderFromDB(capiClusterProvider *db.CAPIClusterProvider) 
 	return &api.InfraClusterProvider{Cluster: capiCluster}
 }
 
+// validateControlPlaneIsolation rejects an isolated control plane on any CNI but
+// ovn-kubernetes, the only chart with isolated-mode values.
+func validateControlPlaneIsolation(req *api.CreateClusterRequest) error {
+	if req.ControlPlaneIsolation == nil {
+		return nil
+	}
+	switch *req.ControlPlaneIsolation {
+	case api.CreateClusterRequestControlPlaneIsolationNone:
+		return nil
+	case api.CreateClusterRequestControlPlaneIsolationIsolated:
+		if plugin := db.EffectiveCNIPlugin(db.CniPlugin(req.CniPlugin)); plugin != db.CNIOvnKubernetes {
+			return fmt.Errorf("controlPlaneIsolation isolated requires cniPlugin ovn-kubernetes, not %s", plugin)
+		}
+		return nil
+	default:
+		return fmt.Errorf("controlPlaneIsolation must be none or isolated, not %q", *req.ControlPlaneIsolation)
+	}
+}
+
 func DBClusterFromAPI(req *api.CreateClusterRequest) (db.Cluster, error) {
 	var teleportEnabled bool
 	if req.TeleportEnabled != nil {
@@ -1713,6 +1745,10 @@ func DBClusterFromAPI(req *api.CreateClusterRequest) (db.Cluster, error) {
 	}
 	cniPlugin := db.EffectiveCNIPlugin(db.CniPlugin(req.CniPlugin))
 	controlPlaneVIP := strings.TrimSpace(req.ControlPlaneVIP)
+	controlPlaneIsolation := db.ControlPlaneIsolationNone
+	if req.ControlPlaneIsolation != nil {
+		controlPlaneIsolation = db.ControlPlaneIsolation(*req.ControlPlaneIsolation)
+	}
 
 	cluster := db.Cluster{
 		Name:                  req.Name,
@@ -1723,6 +1759,7 @@ func DBClusterFromAPI(req *api.CreateClusterRequest) (db.Cluster, error) {
 		ControlPlaneVIP:       controlPlaneVIP,
 		TeleportEnabled:       teleportEnabled,
 		EnableCPNodeRecycling: enableCPNodeRecycling,
+		ControlPlaneIsolation: controlPlaneIsolation,
 
 		Conditions: db.ClusterConditions{
 			Provisioning:          db.NewCondition(true, "Starting provisioning"),

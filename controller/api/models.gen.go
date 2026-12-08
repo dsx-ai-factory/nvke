@@ -29,6 +29,12 @@ const (
 	CertificateRenewalStatusOutcomeUnchanged CertificateRenewalStatusOutcome = "unchanged"
 )
 
+// Defines values for ClusterControlPlaneIsolation.
+const (
+	ClusterControlPlaneIsolationIsolated ClusterControlPlaneIsolation = "isolated"
+	ClusterControlPlaneIsolationNone     ClusterControlPlaneIsolation = "none"
+)
+
 // Defines values for ConditionStatus.
 const (
 	ConditionStatusFalse   ConditionStatus = "False"
@@ -41,6 +47,12 @@ const (
 	CreateClusterRequestCniPluginCalico        CreateClusterRequestCniPlugin = "calico"
 	CreateClusterRequestCniPluginNone          CreateClusterRequestCniPlugin = "none"
 	CreateClusterRequestCniPluginOvnKubernetes CreateClusterRequestCniPlugin = "ovn-kubernetes"
+)
+
+// Defines values for CreateClusterRequestControlPlaneIsolation.
+const (
+	CreateClusterRequestControlPlaneIsolationIsolated CreateClusterRequestControlPlaneIsolation = "isolated"
+	CreateClusterRequestControlPlaneIsolationNone     CreateClusterRequestControlPlaneIsolation = "none"
 )
 
 // Defines values for DiskSelectionStrategy.
@@ -248,6 +260,9 @@ type Cluster struct {
 	// ControlPlaneConfig Current control-plane configuration.
 	ControlPlaneConfig *ControlPlaneConfig `json:"controlPlaneConfig,omitempty"`
 
+	// ControlPlaneIsolation Experimental. Whether the control-plane hosts stay out of the cluster network.
+	ControlPlaneIsolation *ClusterControlPlaneIsolation `json:"controlPlaneIsolation,omitempty"`
+
 	// Infra Infra provider fields.
 	Infra *InfraClusterProvider `json:"infra,omitempty"`
 
@@ -263,6 +278,9 @@ type Cluster struct {
 	// NodeAgentUpgrade The active agent upgrade and latest retry error.
 	NodeAgentUpgrade *NodeAgentUpgradeStatus `json:"nodeAgentUpgrade,omitempty"`
 }
+
+// ClusterControlPlaneIsolation Experimental. Whether the control-plane hosts stay out of the cluster network.
+type ClusterControlPlaneIsolation string
 
 // ClusterConditions Lifecycle conditions of a cluster. Each is a Condition.
 type ClusterConditions struct {
@@ -645,6 +663,12 @@ type CreateClusterRequest struct {
 	// for a NICo cluster. `launchLayer` is required for a LaunchLayer cluster.
 	ControlPlaneConfig *CreateClusterControlPlaneConfig `json:"controlPlaneConfig,omitempty"`
 
+	// ControlPlaneIsolation Experimental, and not yet able to bring a cluster up end to end. isolated keeps
+	// the control-plane hosts out of the cluster network: they get no Open vSwitch
+	// bridge and OVN cluster-manager runs on workers. Requires ovn-kubernetes and a
+	// deployment that installs CNI after kubeadm init. Set at creation only.
+	ControlPlaneIsolation *CreateClusterRequestControlPlaneIsolation `json:"controlPlaneIsolation,omitempty"`
+
 	// EnableCPNodeRecycling When true, control-plane upgrades and configuration changes replace nodes
 	// automatically. When false, the default, nodes needing replacement are reported as
 	// pending and wait for an operator.
@@ -673,6 +697,12 @@ type CreateClusterRequest struct {
 // none installs no CNI and no kube-proxy: the cluster's nodes stay NotReady until you
 // install your own CNI. It accepts neither `cniVersion` nor custom `network` CIDRs.
 type CreateClusterRequestCniPlugin string
+
+// CreateClusterRequestControlPlaneIsolation Experimental, and not yet able to bring a cluster up end to end. isolated keeps
+// the control-plane hosts out of the cluster network: they get no Open vSwitch
+// bridge and OVN cluster-manager runs on workers. Requires ovn-kubernetes and a
+// deployment that installs CNI after kubeadm init. Set at creation only.
+type CreateClusterRequestControlPlaneIsolation string
 
 // CreateNodePoolRequest defines model for CreateNodePoolRequest.
 type CreateNodePoolRequest struct {
