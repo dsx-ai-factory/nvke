@@ -50,6 +50,15 @@ $(NFPM_BIN):
 test: nfpm ## Build the package and inspect it, and run configure-console.sh against a stand-in for update-grub.
 	NFPM_BIN="$(NFPM_BIN)" $(GO) test ./test/...
 
+# Ubuntu release for test-container: 24.04 or 26.04.
+UBUNTU ?= 24.04
+
+.PHONY: test-container
+test-container: nfpm ## Run test/install.sh in a disposable systemd container (needs Docker).
+	@set -eu; d="$$(mktemp -d)"; trap 'rm -rf "$$d"' EXIT; \
+	DEB_VERSION="$(DEB_VERSION)" NFPM_BIN="$(NFPM_BIN)" ./packaging/build-deb.sh "$$d"; \
+	UBUNTU="$(UBUNTU)" ../test-harness/run-in-container.sh test/install.sh "$$d/nvke-node-boot_$(DEB_VERSION)_all.deb"
+
 .PHONY: clean
 clean: ## Remove the built tools.
 	$(RM) -r "$(BIN_DIR)"

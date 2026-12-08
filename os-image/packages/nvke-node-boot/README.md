@@ -85,3 +85,10 @@ contents, and runs `configure-console.sh` against a temporary directory and a
 stand-in for `update-grub`: valid and rejected devices, repeat runs, the command
 line grub builds from the drop-in with the installer's console present, and an
 `update-grub` failure.
+
+`make test-container` (`UBUNTU=24.04` or `26.04`) runs `test/install.sh` in a
+throwaway systemd container and needs Docker, not a root host. It installs the
+deb, runs the tool with `NVKE_UPDATE_GRUB=true`, and checks the file's owner and
+mode, the drop-in and the command line grub builds from it, that bad device
+names are refused with status 2, and remove and purge. It cannot show what the
+kernel does with the command line: that stays with the boot smoke test.
