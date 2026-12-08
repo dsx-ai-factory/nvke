@@ -149,10 +149,8 @@ func applyNicoMachineInstanceLabels(node db.Node, cluster db.Cluster, nodePoolID
 	return nil
 }
 
-// applyKubeVirtMachinePodLabels labels a KubevirtMachine's VM pod with the
-// node ID. CAPK labels it with the node name instead, and node names are
-// reused, so a recycled name would match the previous node's pod. A no-op
-// for any other kind.
+// applyKubeVirtMachinePodLabels stamps the node UUID onto a KubevirtMachine's
+// VM pod labels so selectors do not match a predecessor pod on reused names.
 func applyKubeVirtMachinePodLabels(node db.Node, infraMachine *unstructured.Unstructured) error {
 	gv, err := schema.ParseGroupVersion(infraMachine.GetAPIVersion())
 	if err != nil {
@@ -170,7 +168,7 @@ func applyKubeVirtMachinePodLabels(node db.Node, infraMachine *unstructured.Unst
 	if labels == nil {
 		labels = map[string]string{}
 	}
-	labels[NodeIDLabel] = node.ID.String()
+	labels[keys.NodeID.String()] = node.ID.String()
 	if err := unstructured.SetNestedStringMap(infraMachine.Object, labels, path...); err != nil {
 		return fmt.Errorf("set KubevirtMachine VM pod labels: %w", err)
 	}

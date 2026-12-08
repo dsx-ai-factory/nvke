@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 )
 
 func TestClient_renderInfraMachine(t *testing.T) {
@@ -56,8 +57,6 @@ func TestClient_renderInfraMachine(t *testing.T) {
 	})
 }
 
-// The selector side of this lives in KubeVirtSpiffeController; without the
-// label it writes nothing a Service could select.
 func TestUnit_ApplyKubeVirtMachinePodLabels(t *testing.T) {
 	t.Parallel()
 	nodeID := uuid.MustParse("3f2a9c11-4b7d-4a0e-8c3f-1d2e5a6b7c80")
@@ -80,7 +79,7 @@ func TestUnit_ApplyKubeVirtMachinePodLabels(t *testing.T) {
 			"spec", "virtualMachineTemplate", "spec", "template", "metadata", "labels")
 		require.NoError(t, err)
 		require.True(t, found)
-		require.Equal(t, map[string]string{"keep": "me", NodeIDLabel: nodeID.String()}, labels)
+		require.Equal(t, map[string]string{"keep": "me", keys.NodeID.String(): nodeID.String()}, labels)
 	})
 
 	t.Run("leaves another infrastructure kind alone", func(t *testing.T) {

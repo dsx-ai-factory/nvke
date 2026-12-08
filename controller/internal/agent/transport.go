@@ -56,8 +56,7 @@ type Transport struct {
 	// externalClientCertificateNewURN carries the new-form controller URN. It is
 	// optional: nil means every node is dialed with externalClientCertificate.
 	externalClientCertificateNewURN *tls.Certificate
-	// machines reads the CAPI Machine a pool publishes its dial address on.
-	machines client.Reader
+	machines                        client.Reader
 }
 
 // NewTransport builds the node-agent transport for this deployment. When
@@ -124,9 +123,6 @@ func NewTransport(
 	}, nil
 }
 
-// dialHost is the address the node's agent answers on. For a pool the
-// controller cannot route to, it is read off the Machine at dial time, because
-// a copy on the node record would freeze at whatever it said when it joined.
 func (t *Transport) dialHost(ctx context.Context, node db.Node) (string, error) {
 	key := node.MachineAnnotationDialKey()
 	if key == "" {

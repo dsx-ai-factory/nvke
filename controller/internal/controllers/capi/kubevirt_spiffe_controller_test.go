@@ -20,6 +20,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	capiclient "github.com/dsx-ai-factory/nvke/controller/internal/clients/capi"
@@ -64,7 +65,7 @@ func TestUnit_KubeVirtSpiffeControllerReconcile(t *testing.T) {
 			wantService: true, wantRegistration: true, wantRequeue: true,
 		},
 		"waits for CAPK to create the VirtualMachine": {
-			tokenSource: db.NodeAgentTokenSourceMetadataService, noVM: true,
+			tokenSource: db.NodeAgentTokenSourceMetadataService, noVM: true, wantRequeue: true,
 		},
 		"waits for the Machine owner reference": {
 			tokenSource: db.NodeAgentTokenSourceMetadataService, noOwnerRef: true,
@@ -106,7 +107,7 @@ func TestUnit_KubeVirtSpiffeControllerReconcile(t *testing.T) {
 			})
 			require.NoError(t, err)
 			if params.wantRequeue {
-				require.Equal(t, kubeVirtDialAddressRequeue, result.RequeueAfter)
+				require.Equal(t, kubeVirtRequeueAfter, result.RequeueAfter)
 			} else {
 				require.Zero(t, result.RequeueAfter)
 			}
@@ -139,8 +140,6 @@ func TestUnit_KubeVirtSpiffeControllerReconcile(t *testing.T) {
 	}
 }
 
-// Node names are reused, so a Service selecting only CAPK's machine-name label
-// would send one node's agent traffic to its predecessor's pod.
 func TestUnit_KubeVirtSpiffeControllerSelectsThePodByNodeID(t *testing.T) {
 	t.Parallel()
 	kubeVirtMachine := newKubeVirtMachineForSpiffeTest(true)
@@ -158,16 +157,15 @@ func TestUnit_KubeVirtSpiffeControllerSelectsThePodByNodeID(t *testing.T) {
 	require.NoError(t, controller.k8sClient.Get(t.Context(), types.NamespacedName{
 		Namespace: kubeVirtTestVMNamespace, Name: kubeVirtAgentObjectName(kubeVirtTestHostID),
 	}, service))
-	require.Equal(t, kubeVirtTestHostID, service.Spec.Selector[capiclient.NodeIDLabel])
+	require.Equal(t, kubeVirtTestHostID, service.Spec.Selector[keys.NodeID.String()])
 
 	registration := &spirev1alpha1.ClusterSPIFFEID{}
 	require.NoError(t, controller.k8sClient.Get(t.Context(), types.NamespacedName{
 		Name: kubeVirtAgentObjectName(kubeVirtTestHostID),
 	}, registration))
-	require.Equal(t, kubeVirtTestHostID, registration.Spec.PodSelector.MatchLabels[capiclient.NodeIDLabel])
+	require.Equal(t, kubeVirtTestHostID, registration.Spec.PodSelector.MatchLabels[keys.NodeID.String()])
 }
 
-// Neither is reachable by owner reference from the KubevirtMachine.
 func TestUnit_KubeVirtSpiffeControllerDeletesTheEndpointItCreated(t *testing.T) {
 	t.Parallel()
 	kubeVirtMachine := newKubeVirtMachineForSpiffeTest(true)
@@ -182,7 +180,6 @@ func TestUnit_KubeVirtSpiffeControllerDeletesTheEndpointItCreated(t *testing.T) 
 	_, err := controller.Reconcile(t.Context(), request)
 	require.NoError(t, err)
 
-	// Without the finalizer, deletion completes before cleanup can run.
 	require.NoError(t, controller.k8sClient.Get(t.Context(), request.NamespacedName, kubeVirtMachine))
 	require.Contains(t, kubeVirtMachine.GetFinalizers(), kubeVirtAgentFinalizer)
 
@@ -196,8 +193,20 @@ func TestUnit_KubeVirtSpiffeControllerDeletesTheEndpointItCreated(t *testing.T) 
 	require.True(t, apierrors.IsNotFound(controller.k8sClient.Get(t.Context(), types.NamespacedName{
 		Name: kubeVirtAgentObjectName(kubeVirtTestHostID),
 	}, &spirev1alpha1.ClusterSPIFFEID{})))
-	// Dropping the finalizer lets the KubevirtMachine go.
 	require.True(t, apierrors.IsNotFound(controller.k8sClient.Get(t.Context(), request.NamespacedName, newKubeVirtMachine())))
+}
+
+func TestUnit_MachineIdentityWatchPredicateTracksTokenSource(t *testing.T) {
+	t.Parallel()
+	pred := machineIdentityWatchPredicate()
+
+	withoutTokenSource := newMachineForKubeVirtSpiffeTest("")
+	withTokenSource := newMachineForKubeVirtSpiffeTest(db.NodeAgentTokenSourceMetadataService)
+	require.True(t, pred.Update(event.UpdateEvent{ObjectOld: withoutTokenSource, ObjectNew: withTokenSource}))
+
+	withDialAddress := withTokenSource.DeepCopy()
+	withDialAddress.Annotations[keys.MachineAgentDialAddress.String()] = kubeVirtTestDialAddress
+	require.False(t, pred.Update(event.UpdateEvent{ObjectOld: withTokenSource, ObjectNew: withDialAddress}))
 }
 
 func TestUnit_KubeVirtSpiffeControllerReconcileIgnoresMissingKubeVirtMachine(t *testing.T) {

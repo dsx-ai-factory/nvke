@@ -78,12 +78,11 @@ SPIFFE-only nodes that do not use DSX Identity exchange retain the legacy
 
 ## Nodes in virtual machines
 
-CAPI nodes whose machine template is a CAPK `KubevirtMachineTemplate` run as
-KubeVirt VMs. By default a VM node runs a SPIRE agent like a bare-metal node.
-To have its node agent get its token from the DSX metadata service instead
-(`--dsx-identity-metadata-url`), and to have the controller dial it at the
-address its Machine publishes rather than at the VM's own pod IP, set both in
-the node pool's `nodeAgentConfig` block when you create it:
+CAPI nodes backed by a CAPK `KubevirtMachineTemplate` run as KubeVirt VMs.
+By default a VM node runs a SPIRE agent and is dialed at its own IP. To use
+the DSX metadata service (`--dsx-identity-metadata-url`) and dial the agent
+through the address published on the CAPI `Machine`, set both in the control
+plane or node pool `nodeAgentConfig` at creation:
 
 ```json
 "nodeAgentConfig": {
@@ -98,33 +97,28 @@ the node pool's `nodeAgentConfig` block when you create it:
 }
 ```
 
-Such a node runs no SPIRE agent and gets no join token, so it needs TLS/JWT
-with external mTLS. Neither setting can be changed after creation.
+A `metadataService` node runs no SPIRE agent and gets no join token, so it
+requires TLS/JWT with external mTLS. Neither setting can be changed after
+creation.
 
-Both are provider-independent, so a VM pool has to ask for them: nothing
-infers them from the machine template. A control plane's `nodeAgentConfig`
-takes `authentication` but not `dialAddress`, so its nodes are always dialed
-at their own address.
+For each `KubevirtMachine`, `KubeVirtSpiffeController` manages these objects
+in the cluster where CAPK runs the VMs, and deletes them with the
+`KubevirtMachine`:
 
-For each VM node, `KubeVirtSpiffeController` creates these objects in the
-cluster the VMs run in, and deletes them with the `KubevirtMachine`:
+- A `LoadBalancer` Service in front of the VM (owned by the `VirtualMachine`),
+  whose assigned IP is written to `nvke.nvidia.com/agent-dial-address` on the
+  `Machine`. `nodeAgent.kubeVirt.addressPool` sets the MetalLB pool.
+- For `metadataService` nodes, a `ClusterSPIFFEID` registering
+  `spiffe://<local-trust-domain>/tenant/<subjectTenant>/service/<subjectService>/vm/<node UUID>`.
+  `nodeAgent.kubeVirt.spiffeIDClassName` must match the SPIRE controller
+  manager serving the metadata sidecar.
 
-- A `LoadBalancer` Service in front of the VM, because its pod address is not
-  reachable from the controller. The controller dials the agent there.
-  The VM's `VirtualMachine` owns the Service, so it is also removed when the
-  VM is. `nodeAgent.kubeVirt.addressPool` sets the MetalLB pool.
-- For `metadataService` nodes, a ClusterSPIFFEID registering
-  `spiffe://<local-trust-domain>/tenant/<subjectTenant>/service/<subjectService>/vm/<node UUID>`
-  for the VM's pod. `nodeAgent.kubeVirt.spiffeIDClassName` must match the
-  SPIRE controller manager serving the metadata sidecar.
+Both select the `virt-launcher` pod by `nvke.nvidia.com/node-id`, which the
+controller stamps onto the `KubevirtMachine` pod template.
 
-Both select the pod by the node's UUID, which the controller labels the VM's
-pod with, because CAPK's own pod labels carry the node name and node names are
-reused.
-
-`capi.rbac.kubeVirt: true` grants the controller these permissions, and read
-access to `VirtualMachines`, in the management cluster. When the `KubevirtCluster` uses `infraClusterSecretRef`,
-the identity in that kubeconfig needs them instead.
+`capi.rbac.kubeVirt: true` grants these permissions in the management cluster.
+When the `KubevirtCluster` uses `infraClusterSecretRef`, the kubeconfig in
+that Secret needs them instead.
 
 The VM template must request the sidecar and use `bridge` binding (the sidecar
 does not work with `masquerade`):
