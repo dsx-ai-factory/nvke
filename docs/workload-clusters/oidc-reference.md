@@ -15,7 +15,7 @@ A workload cluster's API server trusts up to two kinds of provider. Both are set
 | Username | The `sub` claim, with no prefix | The claim and prefix you choose |
 | Groups | None from the token | The claim and prefix you choose |
 | Reserved identities refused | No | Yes, see [Reserved identities](#reserved-identities) |
-| Kubernetes version | 1.30 or later | 1.34 or later |
+| Kubernetes version | See [Supported platforms and versions](../overview/supported-platforms.md) | 1.34 or later |
 | Which clusters have it | Clusters created while `nvkeOIDCAuth.enabled` is `true`, and clusters you turn it on for with `enableOidc` | Clusters created while the provider is listed |
 
 A provider authenticates users and grants them nothing. NVKE binds Kubernetes roles only to the management plane's own identities; bind roles to a fleet-wide provider's usernames and groups in each cluster with the admin kubeconfig, as described in [Access a workload cluster](access.md#what-the-customer-manages).
@@ -53,13 +53,15 @@ Each entry in `oidc.providers` takes these fields.
 
 ## When a setting reaches a cluster
 
-The controller reads both kinds of provider from the `nvke-controller-config` ConfigMap once, when it starts. A changed value does nothing until you restart the `nvke-controller` Deployment.
+The chart renders both kinds of provider into the controller's settings file, the `nvke-controller-config` ConfigMap in the `nvke-controller` namespace (`nke-controller-config` on an install that pins the old name, with `controllerConfig.name`). `nvkeOIDCAuth` becomes the file's `oidc.managementOIDCAuth` key, with `caBundleSecret` renamed `caBundleSecretRef`, and `oidc.providers` keeps its name. The controller reads the file only when it starts, and the chart restarts the controller's pods whenever the file it renders changes. A cluster created before the new pods are running gets the old settings.
 
 | Setting | When it reaches a cluster |
 |---|---|
 | `oidc.providers` | Copied into the cluster's record when the cluster is created. Every control-plane node of that cluster, including ones that join or are replaced later, gets that copy. A later change to `oidc.providers` reaches only clusters created afterward. |
 | Whether a cluster has the shared provider | Fixed when the cluster is created, or turned on later with `enableOidc: true`, which cannot be undone. |
 | `nvkeOIDCAuth.issuerURL`, `discoveryURL` and `caBundleSecret` | Read from the controller's current configuration each time a control-plane node joins a cluster that has the shared provider. A change reaches new and replaced control-plane nodes, not existing ones. |
+
+> **Warning:** Do not change `nvkeOIDCAuth.issuerURL`, `discoveryURL` or `caBundleSecret` while workload clusters with the shared provider exist. Control-plane nodes that join afterward trust a different issuer or CA than the cluster's existing ones, so the management plane's tokens are accepted by some of the cluster's API servers and rejected by others.
 
 On each control-plane node, NVKE writes the cluster's providers to `/etc/kubernetes/oidc/auth-config.yaml` and passes that file to the API server with `--authentication-config`.
 
@@ -91,7 +93,8 @@ The chart refuses to render, or the controller refuses to start with an error th
 - `usernamePrefix` or `groupsPrefix` starts with a reserved prefix;
 - `discoveryURL` is not an absolute `https` URL, has a username, password, query or fragment, or equals `issuerURL`;
 - `nvkeOIDCAuth.enabled` is `true` without `nvkeOIDCAuth.issuerURL`, `spiffe.trustDomain` or `tenantAccess.enabled`;
-- `spiffe.enabled` is `true` and `oidc.providers` is not empty, without `spiffe.trustDomain`.
+- `spiffe.enabled` is `true` and `oidc.providers` is not empty, without `spiffe.trustDomain`;
+- the chart's `env` sets one of the `NKE_OIDC_AUTH_*` environment variables, which `oidc.managementOIDCAuth` replaced.
 
 ## Related pages
 

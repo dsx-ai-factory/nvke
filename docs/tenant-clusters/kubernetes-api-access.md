@@ -133,7 +133,8 @@ Tenant operators, users and automation can authenticate to a tenant API server
 with tokens from an identity provider the operator runs, instead of sharing the
 `nvke:breakglass` kubeconfig. The operator registers up to five such providers
 in the controller chart's `oidc.providers` values. Every tenant cluster created
-afterward on Kubernetes 1.34 or later trusts them:
+on Kubernetes 1.34 or later after the controller restarts with those values
+trusts them:
 
 1. The user authenticates to the identity provider.
 2. The client obtains an audience-scoped, time-limited OIDC JWT.

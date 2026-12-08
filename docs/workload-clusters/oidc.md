@@ -12,6 +12,7 @@ There are two kinds of provider. Fleet-wide providers, in `oidc.providers`, let 
   export KUBECONFIG="$PWD/../<CLUSTER_NAME>.kubeconfig"
   ```
 
+- The shell you run the install from has the same `NVKECTL_*` values exported as when you installed, including the same `NVKECTL_DATABASE_PASSWORD`, as described in [Set the install inputs](../operate/install-management-plane.md#set-the-install-inputs).
 - For each fleet-wide provider you have its issuer URL, the audience its tokens carry, the claims that hold the username and groups, and the certificate authority (CA) certificates that sign its HTTPS certificate. [Collect the identity provider values](../operate/api-authentication.md#collect-the-identity-provider-values) shows how to read the first three from the IdP's discovery document and a token.
 - The control-plane nodes of your workload clusters reach each provider's discovery document, and the `jwks_uri` it names, over HTTPS. NVKE does not check this.
 - The workload clusters that need fleet-wide providers run Kubernetes 1.34 or later. [Supported platforms and versions](../overview/supported-platforms.md) lists the version this release supports.
@@ -45,21 +46,19 @@ There are two kinds of provider. Fleet-wide providers, in `oidc.providers`, let 
      --values-for controller=../oidc-values.yaml
    ```
 
-   Add `--release ../release.json` if you installed from a release. If you passed other values files before, such as `../auth-values.yaml` from [Secure the NVKE API](../operate/api-authentication.md), pass each of them again with its own `--values-for` flag: a file you leave out stops applying. If you installed with `deploy/nvke-deploy-local.sh`, as in [Run NVKE end to end on one machine](../get-started/local-site.md), add the same `--values-for` flag to that command instead.
+   Add `--release ../release.json` if you installed from a release. If you passed other values files before, such as `../auth-values.yaml` from [Secure the NVKE API](../operate/api-authentication.md) or a values file for the NVKE telemetry pipeline (NKTP) with `--values-for nktp=`, pass each of them again with its own `--values-for` flag: a file you leave out stops applying, and the deploy path's own values turn API authentication off and send telemetry to the bundled development backend. If you installed with `deploy/nvke-deploy-local.sh`, as in [Run NVKE end to end on one machine](../get-started/local-site.md), add the same `--values-for` flag to that command instead.
 
-3. Restart the controller so that it reads the new configuration.
-
-   ```bash
-   kubectl -n nvke-controller rollout restart deploy/nvke-controller
-   ```
+3. Confirm that the controller restarted with the new configuration. The controller reads its configuration only when it starts; the chart restarts its pods whenever the configuration it renders changes.
 
    ```bash
    kubectl -n nvke-controller rollout status deploy/nvke-controller --timeout 5m
    ```
 
-   The output ends with `successfully rolled out`. The controller reads its configuration only when it starts, and the install does not restart it when only the configuration changes. If the rollout does not finish, the controller has refused the configuration and the NVKE API is unavailable until you fix it; see [If the controller does not start](#if-the-controller-does-not-start).
+   The output ends with `successfully rolled out`. Create no workload cluster before it does: a cluster created by the old controller keeps the old provider list. If the rollout does not finish, the controller has refused the configuration and the NVKE API is unavailable until you fix it; see [If the controller does not start](#if-the-controller-does-not-start).
 
 4. Create the workload clusters that need the providers, as described in [Create a workload cluster](create.md). Clusters that already exist keep the providers they were created with.
+
+5. Give the provider's users access. The API server authenticates them, but they have no permissions until you, or the customer, bind roles to their usernames and groups in each cluster with the admin kubeconfig, as described in [Access a workload cluster](access.md#what-the-customer-manages).
 
 ## Turn on the shared provider
 
@@ -72,7 +71,7 @@ The install configures the shared provider for the management cluster's SPIRE se
      enabled: true
    ```
 
-2. Run the install command and restart the controller, as in steps 2 and 3 of [Add fleet-wide providers](#add-fleet-wide-providers).
+2. Run the install command and confirm the controller restarted, as in steps 2 and 3 of [Add fleet-wide providers](#add-fleet-wide-providers).
 
    Every workload cluster you create from now on has the shared provider. Leave `nvkeOIDCAuth.enabled` set to `true` afterward: the chart grants the controller read access to the CA Secret only while it is set, and the controller reads that Secret whenever a control-plane node joins a cluster that has the shared provider.
 
@@ -105,8 +104,6 @@ The install configures the shared provider for the management cluster's SPIRE se
    ```
 
    The output is `spire` when the management plane reaches the cluster with SPIFFE JWTs through the shared provider, and `admin` when it uses the admin kubeconfig. NVKE switches it to `spire` after it applies its own role bindings in the cluster. If it stays `admin` after the cluster is `Provisioned` or the rollout succeeds, the controller's log says why: NVKE could not read the RBAC ConfigMap in `nvke-system` — `nvke-rbac` by default, `nke-rbac` on a site that pinned the old name — or could not apply the role bindings. The log names the namespace and ConfigMap it looked for.
-
-3. Give the provider's users access. The API server authenticates them, but they have no permissions until you bind roles to their usernames and groups in each cluster with the admin kubeconfig, as described in [Access a workload cluster](access.md#what-the-customer-manages).
 
 ## If the controller does not start
 
