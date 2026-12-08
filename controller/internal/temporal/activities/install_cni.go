@@ -58,14 +58,23 @@ func postInitCNISupported(plugin db.CniPlugin) bool {
 // rather than during it. KubeadmInit and InstallCNI both need the same answer,
 // so the workflow asks once and passes it to both.
 func (a *Activities) CNIInstallMode(ctx context.Context, clusterID uuid.UUID) (bool, error) {
-	if !a.cfg.InstallCNIAfterInit {
-		return false, nil
-	}
 	cluster, err := a.db.GetCluster(ctx, clusterID)
 	if err != nil {
 		return false, fmt.Errorf("failed to get cluster: %w", err)
 	}
-	return postInitCNISupported(cluster.CniPlugin), nil
+	return cniInstallMode(cluster, a.cfg.InstallCNIAfterInit)
+}
+
+func cniInstallMode(cluster db.Cluster, installCNIAfterInit bool) (bool, error) {
+	afterInit := installCNIAfterInit && postInitCNISupported(cluster.CniPlugin)
+	// The in-init path has no isolated mode: it needs host OVS and places cluster-manager on control-plane Nodes.
+	if cluster.IsolatedControlPlane() && cluster.CniPlugin != db.CNINone && !afterInit {
+		return false, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("cluster %s has an isolated control plane, which needs CNI installed after kubeadm init (installCNIAfterInit)", cluster.Name),
+			"IsolatedControlPlaneNeedsPostInitCNI", nil,
+		)
+	}
+	return afterInit, nil
 }
 
 // InstallCNI brings up cluster networking on the node that ran kubeadm init.
@@ -165,5 +174,6 @@ func installCNIRequest(cluster db.Cluster, cniImageRegistry string) (*nvkeproto.
 		Version:        postInitCNIVersion(cluster),
 		PodNetworkCidr: cluster.PodCIDR,
 		ServiceCidr:    cluster.ServiceCIDR,
+		Isolated:       cluster.IsolatedControlPlane(),
 	}, nil
 }

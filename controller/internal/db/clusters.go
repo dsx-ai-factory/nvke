@@ -114,6 +114,14 @@ type Cluster struct {
 	// SpireServer is the SPIRE server last requested for the cluster's nodes.
 	// Nil means none was requested.
 	SpireServer *ClusterSpireServer `bun:"spire_server,type:jsonb"`
+
+	// ControlPlaneIsolation is set at creation; UpdateCluster never writes it.
+	ControlPlaneIsolation ControlPlaneIsolation `bun:"control_plane_isolation,type:text,nullzero,notnull,default:'none'"`
+}
+
+// IsolatedControlPlane reports whether the cluster's control-plane hosts stay off the cluster network.
+func (c Cluster) IsolatedControlPlane() bool {
+	return c.ControlPlaneIsolation == ControlPlaneIsolationIsolated
 }
 
 // ClusterSpireServer is a SPIRE server address requested for a cluster's
@@ -580,6 +588,17 @@ const (
 	DefaultOvnKubernetesCNIVersion           = "2.4.2"
 )
 
+// ControlPlaneIsolation says whether a cluster's control-plane hosts join the cluster network.
+type ControlPlaneIsolation string
+
+const (
+	// ControlPlaneIsolationNone is a cluster whose control-plane hosts are ordinary Nodes on the cluster network.
+	ControlPlaneIsolationNone ControlPlaneIsolation = "none"
+	// ControlPlaneIsolationIsolated is a cluster whose control-plane hosts register no Node and
+	// stay out of the CNI dataplane.
+	ControlPlaneIsolationIsolated ControlPlaneIsolation = "isolated"
+)
+
 func ListCNIPlugins() []CniPlugin {
 	return []CniPlugin{CNICalico, CNIOvnKubernetes, CNINone}
 }
@@ -711,8 +730,8 @@ func (q *queriesImpl) CreateCluster(ctx context.Context, cluster *Cluster) (Clus
 func (q *queriesImpl) UpdateCluster(ctx context.Context, cluster *Cluster) (Cluster, error) {
 	cluster.UpdatedAt = time.Now()
 	res, err := q.db.NewUpdate().Model(cluster).
-		ExcludeColumn("oidc_providers").
-		WherePK().Returning("oidc_providers").Exec(ctx)
+		ExcludeColumn("oidc_providers", "control_plane_isolation").
+		WherePK().Returning("oidc_providers, control_plane_isolation").Exec(ctx)
 	if err != nil {
 		return Cluster{}, err
 	}

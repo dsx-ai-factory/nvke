@@ -20,13 +20,14 @@ import (
 
 func TestInstallCNIRequest(t *testing.T) {
 	tests := []struct {
-		name        string
-		cluster     db.Cluster
-		registry    string
-		wantVariant nvkeproto.CniVariant
-		wantVersion string
-		wantConfig  map[string]string
-		wantErr     string
+		name         string
+		cluster      db.Cluster
+		registry     string
+		wantVariant  nvkeproto.CniVariant
+		wantVersion  string
+		wantConfig   map[string]string
+		wantErr      string
+		wantIsolated bool
 	}{
 		{
 			// What cluster creation actually stores: server/clusters.go writes the
@@ -84,6 +85,12 @@ func TestInstallCNIRequest(t *testing.T) {
 			cluster: db.Cluster{CniPlugin: "flannel"},
 			wantErr: "CNI plugin flannel has no post-init install path",
 		},
+		{
+			name:         "an isolated control plane is passed on",
+			cluster:      db.Cluster{CniPlugin: db.CNIOvnKubernetes, ControlPlaneIsolation: db.ControlPlaneIsolationIsolated},
+			wantVariant:  nvkeproto.CniVariant_CNI_VARIANT_OVN,
+			wantIsolated: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -101,6 +108,7 @@ func TestInstallCNIRequest(t *testing.T) {
 			require.Equal(t, tt.cluster.PodCIDR, req.GetPodNetworkCidr())
 			require.Equal(t, tt.cluster.ServiceCIDR, req.GetServiceCidr())
 			require.Equal(t, tt.wantConfig, req.GetCniConfig())
+			require.Equal(t, tt.wantIsolated, req.GetIsolated())
 		})
 	}
 }
@@ -112,6 +120,42 @@ func TestPostInitCNISupported(t *testing.T) {
 	require.True(t, postInitCNISupported(db.CNICalico))
 	require.True(t, postInitCNISupported(db.CNIOvnKubernetes))
 	require.False(t, postInitCNISupported("flannel"))
+}
+
+func TestCNIInstallMode(t *testing.T) {
+	isolated := db.ControlPlaneIsolationIsolated
+	tests := []struct {
+		name          string
+		cluster       db.Cluster
+		afterInitCfg  bool
+		wantAfterInit bool
+		wantErrType   string
+	}{
+		{"post-init disabled uses the in-init path", db.Cluster{CniPlugin: db.CNIOvnKubernetes}, false, false, ""},
+		{"post-init enabled uses it", db.Cluster{CniPlugin: db.CNIOvnKubernetes}, true, true, ""},
+		{"a plugin with no post-init path falls back to in-init", db.Cluster{CniPlugin: "flannel"}, true, false, ""},
+		{"isolated with post-init uses it", db.Cluster{CniPlugin: db.CNIOvnKubernetes, ControlPlaneIsolation: isolated}, true, true, ""},
+		{
+			"isolated without post-init is refused",
+			db.Cluster{CniPlugin: db.CNIOvnKubernetes, ControlPlaneIsolation: isolated},
+			false, false, "IsolatedControlPlaneNeedsPostInitCNI",
+		},
+		{"isolated with no CNI installs nothing either way", db.Cluster{CniPlugin: db.CNINone, ControlPlaneIsolation: isolated}, false, false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			afterInit, err := cniInstallMode(tt.cluster, tt.afterInitCfg)
+			if tt.wantErrType != "" {
+				var applicationErr *temporal.ApplicationError
+				require.ErrorAs(t, err, &applicationErr)
+				require.True(t, applicationErr.NonRetryable())
+				require.Equal(t, tt.wantErrType, applicationErr.Type())
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.wantAfterInit, afterInit)
+		})
+	}
 }
 
 // The activity retries indefinitely, so anything the agent cannot be talked out
