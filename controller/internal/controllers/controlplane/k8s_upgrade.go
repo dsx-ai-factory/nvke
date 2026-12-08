@@ -250,7 +250,7 @@ func (r *reconciler) updateKubeadmConfigMap(ctx context.Context, cluster db.Clus
 	desc, err := r.controllerTemporalClient.DescribeWorkflow(ctx, workflowID, "")
 
 	if isWorkflowNotFoundError(err) {
-		if err := r.startUpdateKubeadmConfigMapWorkflow(ctx, cluster, workflowID, logger); err != nil {
+		if err := r.startUpdateKubeadmConfigMapWorkflow(ctx, cluster, workflowID, false, logger); err != nil {
 			return false, err
 		}
 		// Check status on next reconcile
@@ -271,16 +271,29 @@ func (r *reconciler) updateKubeadmConfigMap(ctx context.Context, cluster db.Clus
 
 	// Workflow completed - check if it succeeded
 	if desc.RawResponse.GetWorkflowExecutionInfo().GetStatus() == enums.WORKFLOW_EXECUTION_STATUS_COMPLETED {
-		logger.Info("UpdateKubeadmConfigMap workflow completed successfully",
-			"workflowID", workflowID)
-		return true, nil
+		applied, err := r.kubeadmConfigMapRunAppliedSnapshot(ctx, cluster, workflowID)
+		if err != nil {
+			return false, err
+		}
+		if applied {
+			logger.Info("UpdateKubeadmConfigMap workflow completed successfully",
+				"workflowID", workflowID)
+			return true, nil
+		}
+		// A worker without the arguments step, such as one left from a rolling
+		// deploy, ran it. Run it again until a current worker does.
+		logger.Warn("UpdateKubeadmConfigMap workflow completed without the snapshot's arguments - restarting", "workflowID", workflowID)
+		if err := r.startUpdateKubeadmConfigMapWorkflow(ctx, cluster, workflowID, true, logger); err != nil {
+			return false, err
+		}
+		return false, nil
 	}
 
 	// Workflow failed or timed out - start a new run to retry. DescribeWorkflow
 	// keeps returning the closed execution, so without this the ConfigMap update would
 	// stay wedged after a transient failure instead of reaching the not-found branch.
 	logger.Warn("UpdateKubeadmConfigMap workflow failed - restarting", "workflowID", workflowID, "status", desc.RawResponse.GetWorkflowExecutionInfo().GetStatus().String())
-	if err := r.startUpdateKubeadmConfigMapWorkflow(ctx, cluster, workflowID, logger); err != nil {
+	if err := r.startUpdateKubeadmConfigMapWorkflow(ctx, cluster, workflowID, false, logger); err != nil {
 		return false, err
 	}
 
@@ -359,17 +372,44 @@ func (r *reconciler) upgradeAddons(
 	return false, nil
 }
 
-// startUpdateKubeadmConfigMapWorkflow starts the controller-owned UpdateKubeadmConfigMap workflow.
-func (r *reconciler) startUpdateKubeadmConfigMapWorkflow(ctx context.Context, cluster db.Cluster, workflowID string, logger *slog.Logger) error {
+// kubeadmConfigMapRunAppliedSnapshot reports whether the completed
+// UpdateKubeadmConfigMap run wrote the cluster's current snapshot's arguments.
+func (r *reconciler) kubeadmConfigMapRunAppliedSnapshot(ctx context.Context, cluster db.Cluster, workflowID string) (bool, error) {
+	current := cluster.ControlPlaneConfig.ConfigurationID
+	if current == uuid.Nil {
+		// No snapshot, so no arguments step to wait for.
+		return true, nil
+	}
+	var result workflows.UpdateKubeadmConfigMapResult
+	if err := r.controllerTemporalClient.GetWorkflow(ctx, workflowID, "").Get(ctx, &result); err != nil {
+		return false, fmt.Errorf("reading the UpdateKubeadmConfigMap result: %w", err)
+	}
+	return result.ConfigurationID == current, nil
+}
+
+// startUpdateKubeadmConfigMapWorkflow starts the controller-owned UpdateKubeadmConfigMap
+// workflow. rerunCompleted starts it again even if a run with this ID completed.
+func (r *reconciler) startUpdateKubeadmConfigMapWorkflow(
+	ctx context.Context,
+	cluster db.Cluster,
+	workflowID string,
+	rerunCompleted bool,
+	logger *slog.Logger,
+) error {
 	logger.Info("Starting UpdateKubeadmConfigMap workflow")
 
+	reusePolicy := enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE_FAILED_ONLY
+	if rerunCompleted {
+		reusePolicy = enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE
+	}
 	options := client.StartWorkflowOptions{
 		ID:        workflowID,
 		TaskQueue: r.cfg.TemporalTaskQueue,
 		// If a workflow with this ID is already running, use it
 		WorkflowIDConflictPolicy: enums.WORKFLOW_ID_CONFLICT_POLICY_USE_EXISTING,
-		// Only allow starting a new workflow if the previous one failed
-		WorkflowIDReusePolicy: enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE_FAILED_ONLY,
+		// Only allow starting a new workflow if the previous one failed, unless
+		// rerunCompleted
+		WorkflowIDReusePolicy: reusePolicy,
 		// Must exceed activity worst-case budget (3x10m + retry backoff + overhead).
 		WorkflowRunTimeout: 35 * time.Minute,
 	}

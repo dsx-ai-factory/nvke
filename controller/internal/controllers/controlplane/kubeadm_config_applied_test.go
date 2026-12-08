@@ -23,6 +23,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/temporal/workflows"
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
 
@@ -55,7 +56,9 @@ func TestReconcileKubeadmConfigApplied(t *testing.T) {
 		unprovision bool
 		adopted     bool
 		describe    func() (*tc.WorkflowExecutionDescription, error)
+		ran         uuid.UUID // the snapshot a completed run reports
 		wantStart   bool
+		wantRerun   bool // started again over a completed run
 		wantRecord  bool
 		wantApplied bool
 	}{
@@ -79,6 +82,7 @@ func TestReconcileKubeadmConfigApplied(t *testing.T) {
 			current:     withArgs,
 			pinned:      withArgs,
 			describe:    completed,
+			ran:         currentID,
 			wantRecord:  true,
 			wantApplied: true,
 		},
@@ -102,8 +106,28 @@ func TestReconcileKubeadmConfigApplied(t *testing.T) {
 			current:     withArgs,
 			pinned:      base,
 			describe:    completed,
+			ran:         currentID,
 			wantRecord:  true,
 			wantApplied: true,
+		},
+		{
+			// A worker from before the arguments step finished the run during a
+			// rolling deploy: kubeadm-config has the old arguments.
+			name:      "a run that skipped the arguments starts again",
+			current:   withArgs,
+			pinned:    base,
+			describe:  completed,
+			wantStart: true,
+			wantRerun: true,
+		},
+		{
+			name:      "a run that wrote another snapshot's arguments starts again",
+			current:   withArgs,
+			pinned:    base,
+			describe:  completed,
+			ran:       oldID,
+			wantStart: true,
+			wantRerun: true,
 		},
 		{
 			name:      "any change after a recorded snapshot starts the rewrite",
@@ -176,11 +200,21 @@ func TestReconcileKubeadmConfigApplied(t *testing.T) {
 			if tt.describe != nil {
 				desc, err := tt.describe()
 				temporalClient.On("DescribeWorkflow", mock.Anything, workflowID, "").Return(desc, err).Once()
+				if err == nil {
+					finished := &temporalmocks.WorkflowRun{}
+					finished.On("Get", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+						*args.Get(1).(*workflows.UpdateKubeadmConfigMapResult) = workflows.UpdateKubeadmConfigMapResult{ConfigurationID: tt.ran}
+					}).Return(nil).Once()
+					temporalClient.On("GetWorkflow", mock.Anything, workflowID, "").Return(finished).Once()
+				}
 			}
+			var started tc.StartWorkflowOptions
 			if tt.wantStart {
 				run := &temporalmocks.WorkflowRun{}
 				run.On("GetRunID").Return("run").Maybe()
-				temporalClient.On("ExecuteWorkflow", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(run, nil).Once()
+				temporalClient.On("ExecuteWorkflow", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+					started = args.Get(1).(tc.StartWorkflowOptions)
+				}).Return(run, nil).Once()
 			}
 
 			r := &reconciler{
@@ -197,6 +231,11 @@ func TestReconcileKubeadmConfigApplied(t *testing.T) {
 			}
 			if tt.wantStart {
 				assert.Equal(t, upgradeWaitRequeueInterval, r.requeue)
+				wantPolicy := enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE_FAILED_ONLY
+				if tt.wantRerun {
+					wantPolicy = enums.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE
+				}
+				assert.Equal(t, wantPolicy, started.WorkflowIDReusePolicy)
 			}
 			database.AssertExpectations(t)
 			temporalClient.AssertExpectations(t)

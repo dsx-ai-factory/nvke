@@ -31,6 +31,10 @@ type UpdateKubeadmConfigMapInput struct {
 
 type UpdateKubeadmConfigMapResult struct {
 	Changed bool `json:"changed"`
+	// ConfigurationID is the snapshot whose operator arguments the run wrote. A
+	// run without the arguments step, such as one on a worker from before it,
+	// leaves it unset.
+	ConfigurationID uuid.UUID `json:"configurationID,omitempty"`
 }
 
 // UpdateKubeadmConfigMap updates the tenant's kubeadm ClusterConfiguration
@@ -79,6 +83,7 @@ func UpdateKubeadmConfigMap(ctx workflow.Context, input UpdateKubeadmConfigMapIn
 
 	// After the version, so the gates NVKE sets are the target version's.
 	var argsResult activities.RewriteKubeadmExtraArgsResult
+	var argsConfigurationID uuid.UUID
 	if workflow.GetVersion(ctx, kubeadmConfigExtraArgsChangeID, workflow.DefaultVersion, 1) != workflow.DefaultVersion &&
 		input.ConfigurationID != uuid.Nil {
 		if err := workflow.ExecuteActivity(
@@ -88,6 +93,7 @@ func UpdateKubeadmConfigMap(ctx workflow.Context, input UpdateKubeadmConfigMapIn
 		).Get(ctx, &argsResult); err != nil {
 			return UpdateKubeadmConfigMapResult{}, fmt.Errorf("failed to rewrite control-plane extraArgs: %w", err)
 		}
+		argsConfigurationID = input.ConfigurationID
 	}
 
 	logger.Info("Updated kubeadm ConfigMap",
@@ -98,6 +104,7 @@ func UpdateKubeadmConfigMap(ctx workflow.Context, input UpdateKubeadmConfigMapIn
 		"extraArgsChanged", argsResult.Changed)
 
 	return UpdateKubeadmConfigMapResult{
-		Changed: result.Changed || defragResult.Changed || argsResult.Changed,
+		Changed:         result.Changed || defragResult.Changed || argsResult.Changed,
+		ConfigurationID: argsConfigurationID,
 	}, nil
 }

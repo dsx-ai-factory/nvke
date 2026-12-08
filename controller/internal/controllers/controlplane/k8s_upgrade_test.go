@@ -91,6 +91,13 @@ func TestReconcileK8sUpgrade_UpdatesKubeadmConfigMapWhileUpgrading(t *testing.T)
 				desc = &tc.WorkflowExecutionDescription{RawResponse: resp}
 			}
 			temporalClient.On("DescribeWorkflow", mock.Anything, workflowID, "").Return(desc, err).Once()
+			if resp.GetWorkflowExecutionInfo().GetStatus() == enums.WORKFLOW_EXECUTION_STATUS_COMPLETED {
+				finished := &temporalmocks.WorkflowRun{}
+				finished.On("Get", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+					*args.Get(1).(*workflows.UpdateKubeadmConfigMapResult) = workflows.UpdateKubeadmConfigMapResult{ConfigurationID: configurationID}
+				}).Return(nil).Once()
+				temporalClient.On("GetWorkflow", mock.Anything, workflowID, "").Return(finished).Once()
+			}
 			var workflowRun *temporalmocks.WorkflowRun
 			if tt.wantStart {
 				workflowRun = &temporalmocks.WorkflowRun{}

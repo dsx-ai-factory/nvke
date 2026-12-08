@@ -46,6 +46,7 @@ func TestUpdateKubeadmConfigMapUsesTenantClientActivity(t *testing.T) {
 	var result UpdateKubeadmConfigMapResult
 	require.NoError(t, env.GetWorkflowResult(&result))
 	require.True(t, result.Changed)
+	require.Equal(t, uuid.Nil, result.ConfigurationID, "no snapshot, so no arguments written")
 	env.AssertExpectations(t)
 }
 
@@ -94,10 +95,12 @@ func TestUpdateKubeadmConfigMapOrdersItsSteps(t *testing.T) {
 	var result UpdateKubeadmConfigMapResult
 	require.NoError(t, env.GetWorkflowResult(&result))
 	require.True(t, result.Changed)
+	require.Equal(t, configurationID, result.ConfigurationID, "the run reports the snapshot whose arguments it wrote")
 	env.AssertExpectations(t)
 }
 
-// A run recorded before the extraArgs step existed replays without it.
+// A run recorded before the extraArgs step existed replays without it, and
+// reports no snapshot, so the reconciler runs it again.
 func TestUpdateKubeadmConfigMapSkipsExtraArgsOnOldHistory(t *testing.T) {
 	testSuite := &testsuite.WorkflowTestSuite{}
 	env := testSuite.NewTestWorkflowEnvironment()
@@ -116,5 +119,8 @@ func TestUpdateKubeadmConfigMapSkipsExtraArgsOnOldHistory(t *testing.T) {
 
 	require.True(t, env.IsWorkflowCompleted())
 	require.NoError(t, env.GetWorkflowError())
+	var result UpdateKubeadmConfigMapResult
+	require.NoError(t, env.GetWorkflowResult(&result))
+	require.Equal(t, uuid.Nil, result.ConfigurationID)
 	env.AssertExpectations(t)
 }
