@@ -234,7 +234,8 @@ class BootSmokeArgumentsTest(unittest.TestCase):
         for source, snapshot in (("snapshot", SNAPSHOT), ("snapshot", ""), ("archive", "")):
             with self.subTest(source=source, snapshot=snapshot):
                 env = {**os.environ, "ROOT_FS_LABEL": "root", "target_disk_bytes": "1",
-                       "UBUNTU_SOURCE": source, "UBUNTU_SNAPSHOT_URI": snapshot}
+                       "UBUNTU_SOURCE": source, "UBUNTU_SNAPSHOT_URI": snapshot,
+                       "expected_console": "ttyS0"}
                 # What ssh does: expand the words here, join them with spaces,
                 # and hand the guest's shell one string to split again.
                 joined = subprocess.run(["bash", "-c", f'set -- {words}; echo "$*"'], env=env,

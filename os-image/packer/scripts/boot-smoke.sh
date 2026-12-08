@@ -139,15 +139,17 @@ echo "boot-smoke: VM booted and completed cloud-init OK"
 timeout 30 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o ConnectTimeout=5 -o BatchMode=yes \
-    ubuntu@127.0.0.1 bash -s -- "${ROOT_FS_LABEL}" "${target_disk_bytes}" "${UBUNTU_SOURCE:-snapshot}" "${UBUNTU_SNAPSHOT_URI:-}" "${expected_console}" <<'EOF'
+    ubuntu@127.0.0.1 bash -s -- "${ROOT_FS_LABEL}" "${target_disk_bytes}" "${UBUNTU_SOURCE:-snapshot}" "${expected_console}" "${UBUNTU_SNAPSHOT_URI:-}" <<'EOF'
 set -euo pipefail
+# ssh joins these into one command string, so an empty argument disappears:
+# the optional snapshot URI must stay last.
 root_fs_label=$1
 target_disk_bytes=$2
 # ssh joins the arguments with spaces, so an empty one vanishes: the only one
 # that may be empty comes last.
 ubuntu_source=$3
-expected_snapshot=${4:-}
-expected_console=$5
+expected_console=$4
+expected_snapshot=${5:-}
 test "$(findmnt -n -o LABEL /)" = "${root_fs_label}"
 systemctl is-active lvm-growth-firstboot.service
 root_bytes=$(df -B1 --output=size / | tail -n 1 | tr -d ' ')
