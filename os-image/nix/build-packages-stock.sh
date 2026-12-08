@@ -68,6 +68,10 @@ artifacts=$(realpath -- "$artifacts")
 case "$artifacts/" in
   "$state/"*) echo "--output must be outside the stock builder's state directory, $state" >&2; exit 2 ;;
 esac
+# --output's files are not archived: one that holds the checkout would leave the guest no source.
+case "$repo/" in
+  "${artifacts%/}/"*) echo "--output must not hold the checkout, $repo" >&2; exit 2 ;;
+esac
 if [[ -n "${IMDS_AGENT_FILE:-}" && ( ! -f "$IMDS_AGENT_FILE" || -L "$IMDS_AGENT_FILE" ) ]]; then
   die "missing regular IMDS input file: $IMDS_AGENT_FILE"
 fi

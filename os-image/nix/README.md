@@ -118,7 +118,8 @@ user does not need to be trusted.
   collection. The disk does not shrink when the guest deletes files, so
   expect it to grow to most of its 32 GiB over a few builds. Delete `stock/` to
   start again from a fresh disk. The build refuses an `--output` directory
-  inside `stock/`. If this Mac ran the package VM before,
+  inside `stock/`, or one that is your checkout or holds it. If this Mac ran
+  the package VM before,
   everything else in the builder state directory is that VM's disk and keys,
   which are no longer used and can be deleted.
 - **One run at a time** can use that state; a second fails with "already in
