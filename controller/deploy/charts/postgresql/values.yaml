@@ -25,10 +25,17 @@ image:
   pullPolicy: IfNotPresent
 
 auth:
+  # Name of an operator-managed Secret in the PostgreSQL namespace, with
+  # username and password keys. When set, omit the inline credentials below.
+  # To switch an existing release, use a different Secret name from the
+  # chart-owned Secret and copy the database's current credentials into it
+  # before upgrading. An initialized database keeps its existing credentials.
+  existingSecret: ""
   username: postgres
   database: postgres
-  # Supplied at install time. Shared with temporal's two sql password fields,
-  # which is what controller/Tiltfile does with one generated secret.
+  # Required at install time when existingSecret is empty. Shared with
+  # temporal's two sql password fields, which is what controller/Tiltfile
+  # does with one generated secret.
   password: ""
 
 # Databases created on first start, by the standard postgres image entrypoint
