@@ -337,7 +337,7 @@ func TestUnit_MachineAnnotationsCarrySpireAttestation(t *testing.T) {
 				NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
 			},
 			wantMethod:   "",
-			wantSpiffeOn: "true",
+			wantSpiffeOn: "false",
 		},
 		"token exchange keeps the pinned method": {
 			node: db.Node{
