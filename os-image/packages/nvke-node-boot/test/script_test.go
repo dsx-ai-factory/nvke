@@ -120,6 +120,8 @@ func TestDropInLeavesTheSerialConsoleLast(t *testing.T) {
 		"bare installer console":              {"console=ttyAMA0 splash", "console=tty0 console=ttyS1,115200 splash"},
 		"no installer console":                {"quiet splash", "console=tty0 console=ttyS1,115200 quiet splash"},
 		"unset":                               {"", "console=tty0 console=ttyS1,115200"},
+		"netconsole is not a console":         {"quiet netconsole=@/,@10.0.0.2/ console=ttyS0,115200", "console=tty0 console=ttyS1,115200 quiet netconsole=@/,@10.0.0.2/"},
+		"two installer consoles":              {"console=ttyS0,115200 console=tty1 quiet", "console=tty0 console=ttyS1,115200 quiet"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

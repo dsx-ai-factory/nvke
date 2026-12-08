@@ -61,7 +61,8 @@ CFG
   cat <<'CFG'
 # The installer puts its own console= in GRUB_CMDLINE_LINUX_DEFAULT, which grub
 # appends after the line above. Drop it, or it would own /dev/console instead.
-GRUB_CMDLINE_LINUX_DEFAULT="$(printf '%s\n' "${GRUB_CMDLINE_LINUX_DEFAULT-}" | sed 's/ *console=[^ ]*//g')"
+# Only whole console= arguments: netconsole= and the like stay.
+GRUB_CMDLINE_LINUX_DEFAULT="$(printf '%s\n' "${GRUB_CMDLINE_LINUX_DEFAULT-}" | sed -E 's/(^| )console=[^ ]*//g')"
 CFG
 } >"${tmp}"
 chmod 0644 "${tmp}"
