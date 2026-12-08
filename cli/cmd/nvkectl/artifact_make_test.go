@@ -13,15 +13,21 @@ import (
 	"testing"
 )
 
-// TestArtifactMakeTargetInputs checks the Make target's required inputs and path handling.
+// TestArtifactMakeTargetInputs checks the Make target's required inputs and
+// path handling, with the inputs in its environment as callers pass them.
 func TestArtifactMakeTargetInputs(t *testing.T) {
+	// The recipe joins the shell's physical working directory, so a checkout
+	// reached through a symlink resolves to its target.
 	cliDir, err := filepath.Abs("../..")
+	if err == nil {
+		cliDir, err = filepath.EvalSymlinks(cliDir)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	probe := filepath.Join(dir, "probe.sh")
-	if err := os.WriteFile(probe, []byte("#!/bin/sh\nprintf '%s\\n' \"$NVKECTL\" \"$NVKECTL_EXPECTED_VERSION\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(probe, []byte("#!/bin/sh\nprintf '%s\\n' \"$NVKECTL_ARTIFACT\" \"$NVKECTL_ARTIFACT_VERSION\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -35,13 +41,14 @@ func TestArtifactMakeTargetInputs(t *testing.T) {
 		{name: "relative path", binary: "bin/nvkectl", version: "v1"},
 		{name: "absolute backtick path", binary: filepath.Join(dir, "`printf changed`", "nvkectl"), version: "v1"},
 		{name: "relative backtick path", binary: "`printf changed`/nvkectl", version: "v1"},
+		{name: "dollar path", binary: filepath.Join(dir, "a$b", "nvkectl"), version: "v1"},
 		{name: "backtick version", binary: "bin/nvkectl", version: "v1`printf changed`"},
 		{name: "missing artifact", version: "v1", wantErr: true},
 		{name: "missing version", binary: "space path/nvkectl", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := exec.Command("make", "--no-print-directory", "-C", "../..", "test-artifact",
-				"GO="+probe, "NVKECTL="+tc.binary, "NVKECTL_EXPECTED_VERSION="+tc.version)
+			cmd := exec.Command("make", "--no-print-directory", "-C", "../..", "test-artifact", "GO="+probe)
+			cmd.Env = artifactEnv(tc.binary, tc.version)
 			output, err := cmd.CombinedOutput()
 			if tc.wantErr {
 				if err == nil {
@@ -60,5 +67,34 @@ func TestArtifactMakeTargetInputs(t *testing.T) {
 				t.Fatalf("expected binary %q and version %q, got: %s", wantBinary, tc.version, output)
 			}
 		})
+	}
+}
+
+// artifactEnv is this process's environment with the target's inputs set to
+// binary and version, or removed when empty.
+func artifactEnv(binary, version string) []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "NVKECTL_ARTIFACT=") && !strings.HasPrefix(kv, "NVKECTL_ARTIFACT_VERSION=") {
+			env = append(env, kv)
+		}
+	}
+	if binary != "" {
+		env = append(env, "NVKECTL_ARTIFACT="+binary)
+	}
+	if version != "" {
+		env = append(env, "NVKECTL_ARTIFACT_VERSION="+version)
+	}
+	return env
+}
+
+// TestArtifactContractFileCompilesAlone checks what test-artifact compiles:
+// contract_test.go on its own, which breaks if it uses a helper from another
+// file of this package. The Make-target test above replaces go with a probe.
+func TestArtifactContractFileCompilesAlone(t *testing.T) {
+	cmd := exec.Command("go", "vet", "./contract_test.go")
+	cmd.Env = artifactEnv("", "")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go vet ./contract_test.go: %v\n%s", err, output)
 	}
 }

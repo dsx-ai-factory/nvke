@@ -39,28 +39,31 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// TestMain selects the binary and expected version once for this suite.
+// TestMain sets nvkectlBin and nvkectlExpectedVersion once for the suite.
 var (
 	nvkectlBin             string  //nolint:gochecknoglobals // Shared by the process-level contract tests.
 	nvkectlExpectedVersion = "dev" //nolint:gochecknoglobals // Source builds use the unstamped default.
 )
 
+// NVKECTL_ARTIFACT selects external-binary mode: the suite tests that
+// executable, which must report NVKECTL_ARTIFACT_VERSION. Without it the suite
+// builds nvkectl from source.
 func TestMain(m *testing.M) {
-	if suppliedBinary, supplied := os.LookupEnv("NVKECTL"); supplied {
-		var err error
-		nvkectlBin, err = filepath.Abs(suppliedBinary)
-		if err != nil || suppliedBinary == "" {
-			fmt.Fprintln(os.Stderr, "contract tests: NVKECTL must name an executable file")
+	if artifact, supplied := os.LookupEnv("NVKECTL_ARTIFACT"); supplied {
+		// An absolute path, so LookPath checks the file itself rather than
+		// searching PATH, and rejects a directory or a file without execute
+		// permission with its reason.
+		path, err := filepath.Abs(artifact)
+		if err == nil {
+			nvkectlBin, err = exec.LookPath(path)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "contract tests: NVKECTL_ARTIFACT selects external-binary mode; NVKECTL_ARTIFACT=%q must name an executable file: %v\n", artifact, err)
 			os.Exit(1)
 		}
-		info, err := os.Stat(nvkectlBin)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-			fmt.Fprintln(os.Stderr, "contract tests: NVKECTL must name an executable file")
-			os.Exit(1)
-		}
-		nvkectlExpectedVersion = os.Getenv("NVKECTL_EXPECTED_VERSION")
+		nvkectlExpectedVersion = os.Getenv("NVKECTL_ARTIFACT_VERSION")
 		if nvkectlExpectedVersion == "" {
-			fmt.Fprintln(os.Stderr, "contract tests: NVKECTL_EXPECTED_VERSION is required for an external binary")
+			fmt.Fprintln(os.Stderr, "contract tests: NVKECTL_ARTIFACT_VERSION is required with NVKECTL_ARTIFACT")
 			os.Exit(1)
 		}
 		fmt.Fprintf(os.Stderr, "contract tests: using external binary %s\n", nvkectlBin)
@@ -75,8 +78,7 @@ func TestMain(m *testing.M) {
 	defer os.RemoveAll(dir)
 
 	nvkectlBin = filepath.Join(dir, "nvkectl")
-	// No -ldflags: the version string is not what is under test here, and
-	// leaving it at its "dev" default keeps this independent of the Makefile.
+	// No -ldflags: a source build reports "dev", which nvkectlExpectedVersion defaults to.
 	build := exec.Command("go", "build", "-o", nvkectlBin, ".")
 	build.Stdout = os.Stderr
 	build.Stderr = os.Stderr
