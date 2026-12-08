@@ -104,7 +104,7 @@ func TestBuildDebContents(t *testing.T) {
 		mode   os.FileMode
 	}{
 		{"socket wait script", "wait-spiffe-socket.sh", "usr/lib/nvke/wait-spiffe-socket.sh", 0o755},
-		{"agent ordering drop-in", "50-nvke-agent-identity.conf", "lib/systemd/system/nvke-agent.service.d/50-nvke-identity.conf", 0o644},
+		{"agent ordering drop-in", "50-nvke-identity.conf", "lib/systemd/system/nvke-agent.service.d/50-nvke-identity.conf", 0o644},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			installed := filepath.Join(extract, tc.path)
@@ -121,14 +121,14 @@ func TestBuildDebContents(t *testing.T) {
 	}
 
 	// Nothing under /etc: a regular file there would be a conffile, and would
-	// collide with the drop-in provision.sh left.
+	// collide with a copy an operator keeps.
 	assert.NoDirExists(t, filepath.Join(extract, "etc"))
 }
 
 // TestDropInOrdersTheAgentAfterSpire pins what the drop-in is for, so an edit
 // that loses one of these lines fails here and not on a node that never attests.
 func TestDropInOrdersTheAgentAfterSpire(t *testing.T) {
-	got, err := os.ReadFile(filepath.Join(filesDir, "50-nvke-agent-identity.conf"))
+	got, err := os.ReadFile(filepath.Join(filesDir, "50-nvke-identity.conf"))
 	require.NoError(t, err)
 	lines := strings.Split(string(got), "\n")
 	for _, want := range []string{

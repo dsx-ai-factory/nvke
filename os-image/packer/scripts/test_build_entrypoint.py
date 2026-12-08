@@ -323,7 +323,7 @@ class GuestUpdaterTest(unittest.TestCase):
                     self.assertFalse((artifacts / name).exists(), name)
                 # The identity ordering travels inside the nvke-node-identity
                 # deb, so neither file is staged loose.
-                for name in ("nvke-agent-spire.conf", "50-nvke-agent-identity.conf", "wait-spiffe-socket.sh"):
+                for name in ("nvke-agent-spire.conf", "50-nvke-identity.conf", "wait-spiffe-socket.sh"):
                     self.assertFalse((artifacts / name).exists(), name)
 
 

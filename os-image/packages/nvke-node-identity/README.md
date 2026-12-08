@@ -7,8 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 How `nvke-agent` waits for the node's SPIRE identity, as a Debian package.
 `provision.sh` used to install these two files by hand at bake time. In a
-package they are versioned, tested, and the same on a new image and after an
-in-place update.
+package they are versioned and tested.
 
 The package is architecture-independent (`Architecture: all`). It downloads
 nothing: both files come from [`os-image/files/`](../../files/) and the layout
@@ -38,32 +37,24 @@ conffile and there is no dpkg prompt on upgrade. systemd merges drop-ins from
 itself lives in `/etc` as the agent's does. A same-named file in `/etc` replaces
 the packaged one.
 
-## Moving from `provision.sh`
-
-`provision.sh` wrote the same ordering to
-`/etc/systemd/system/nvke-agent.service.d/10-spire.conf`. Left beside the
-packaged file it would add every line a second time (the wait would run twice).
-postinst removes it only while it is the exact bytes `provision.sh` wrote,
-checked by hash. An edited copy stays, with a message.
+## Reload, never restart
 
 postinst and postrm run `systemctl daemon-reload` when systemd is running and
 **never restart `nvke-agent`**. A running agent keeps the ordering it started
 with.
 
-## The drop-in's `After=`
-
-The drop-in adds `After=spire-agent.service` and nothing else. `provision.sh`'s
-copy began with an empty `After=` and a comment saying it replaced the unit's
-`After=multi-user.target`. It never did: on systemd 255 (Ubuntu 24.04) and 259
-(26.04) a reset does not clear dependencies, so `multi-user.target` stays in the
-unit's ordering either way. The packaged file leaves the line out, and the
-ordering of a node is the same as before.
-
 ## No Depends
 
-The package does not depend on `nvke-agent` or `spire-agent`. The drop-in names
-both units and is inert if either is missing, and a hard dependency would turn
-the image's install order and an agent update into a question for dpkg.
+The package does not depend on `nvke-agent` or `spire-agent`, but the agent needs
+`spire-agent`. The drop-in is inert only when `nvke-agent` itself is missing. If
+`nvke-agent` is installed without `spire-agent`, it fails to start: the socket wait
+exits 1 after 60 seconds (unless the agent runs with `--disable-mtls`), and
+`/var/lib/spire-agent` does not exist for the attestation marker. The image build
+installs both. With a `Depends: spire-agent`, `provision.sh` would have to install
+`spire-agent` before this package, because it installs one package at a time with
+`dpkg -i`.
+
+Why the drop-in has no `After=` reset: [the `After=` note](../../docs/identity-dropin-after.md).
 
 ## Version
 
@@ -81,6 +72,5 @@ sudo os-image/packages/nvke-node-identity/test/install.sh /absolute/path/nvke-no
 `make test` builds the deb with the pinned nfpm and checks its metadata, that it
 holds exactly the two files (path, mode, bytes) and nothing under `/etc`, and that
 the drop-in keeps the lines it exists for. `test/install.sh` needs a disposable
-systemd host with root. It stands in for the two agents and covers upgrade from
-what `provision.sh` left, reinstall, an edited old drop-in, an operator's override
-in `/etc`, remove and purge, against real systemd.
+systemd host with root. It stands in for the two agents and covers install,
+reinstall, an operator's override in `/etc`, remove and purge, against real systemd.

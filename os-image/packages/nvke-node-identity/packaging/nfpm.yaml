@@ -4,18 +4,20 @@
 # nfpm package spec for nvke-node-identity. build-deb.sh exports the
 # environment this file expands: DEB_VERSION.
 #
-# The files are read straight out of ../../../files/, where the image's own
-# copies have always lived -- the .deb takes ownership of them rather than
-# forking a second copy.
+# The files are read straight out of ../../../files/, next to the other files the
+# image build owns, and the .deb installs them.
 #
 # Both land in a vendor directory (/usr/lib, /lib), never /etc, so nothing here
 # is a conffile. systemd merges drop-ins from /lib/systemd/system with those in
 # /etc/systemd/system, and a same-named file in /etc replaces the packaged one,
 # so an operator can still override it.
 #
-# The package has no Depends on nvke-agent or spire-agent. The drop-in names
-# both units and is inert if either is missing, and a hard dependency would
-# make the image's install order and an agent update a question for dpkg.
+# The package has no Depends on nvke-agent or spire-agent. The drop-in is inert
+# without nvke-agent, but an nvke-agent that is installed without spire-agent
+# fails to start: the socket wait exits 1 after 60 seconds unless the agent runs
+# with --disable-mtls, and the attestation marker's directory does not exist.
+# The image build installs both packages, and the package declares no Depends so
+# that install order stays free.
 
 name: "nvke-node-identity"
 arch: "all"
@@ -43,6 +45,6 @@ contents:
   - src: "../../../files/wait-spiffe-socket.sh"
     dst: "/usr/lib/nvke/wait-spiffe-socket.sh"
     file_info: { mode: 0755 }
-  - src: "../../../files/50-nvke-agent-identity.conf"
+  - src: "../../../files/50-nvke-identity.conf"
     dst: "/lib/systemd/system/nvke-agent.service.d/50-nvke-identity.conf"
     file_info: { mode: 0644 }

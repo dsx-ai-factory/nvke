@@ -41,13 +41,17 @@ debs: check-deb-tools ## Build nvke-node-identity_<version>_all.deb into OUT_DIR
 .PHONY: nfpm
 nfpm: $(NFPM_BIN) ## Build the pinned nfpm (goreleaser) into ./bin.
 
+.PHONY: clean
+clean: ## Remove the built tools.
+	rm -rf $(BIN_DIR)
+
 $(NFPM_BIN):
 	@GOBIN=$(dir $(NFPM_BIN)) $(GO) install github.com/goreleaser/nfpm/v2/cmd/nfpm@v$(NFPM_VERSION)
 
 ##@ Checks
 
 .PHONY: test
-test: nfpm ## Build the package and inspect it. test/install.sh covers install, upgrade and remove on a systemd host.
+test: nfpm ## Build the package and inspect it. test/install.sh covers install and remove on a systemd host.
 	NFPM_BIN="$(NFPM_BIN)" $(GO) test ./test/...
 
 .PHONY: check-deb-tools
