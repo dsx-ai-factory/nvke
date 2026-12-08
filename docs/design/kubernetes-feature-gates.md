@@ -195,7 +195,7 @@ A flag can also be accepted and still break the cluster, for example one that po
 
 The join fails at kubeadm's `wait-control-plane` phase and is retried. With `maxSurge: 0` the old node was removed first, so the control plane is one node short until this is fixed.
 
-The fix is an update with corrected arguments. The controller rewrites `kubeadm-config` from the corrected snapshot, even while the rollout is stalled. It then deletes the stuck node automatically, because it never joined and is pinned to a replaced snapshot. A replacement is built from the corrected snapshot and the rollout carries on. Deleting the node by hand with `DELETE /api/nodes/{id}` is a last resort.
+The fix is an update with corrected arguments. The controller rewrites `kubeadm-config` from the corrected snapshot, even while the rollout is stalled, and the stuck node's next join attempt reads the corrected arguments and joins. The node is still pinned to the bad snapshot, so the rollout then replaces it like any other node on an older snapshot.
 
 ## Security considerations
 

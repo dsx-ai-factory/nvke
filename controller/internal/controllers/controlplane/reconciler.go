@@ -150,15 +150,6 @@ func (r *reconciler) reconcile(ctx context.Context, cluster db.Cluster) error {
 			return fmt.Errorf("reconciling kubeadm-config: %w", err)
 		}
 
-		// Like remediation, a recorded delete ends the pass.
-		staleRecorded, err := r.reconcileStaleUnjoinedControlPlaneNodes(ctx, cluster, controlPlane, kubeadmConfigApplied)
-		if err != nil {
-			return fmt.Errorf("reconciling stale unjoined control plane nodes: %w", err)
-		}
-		if staleRecorded {
-			return nil
-		}
-
 		// Rollout records delete intent and reconcileRequestedDeletes (below) starts
 		// the teardown, so a rollout teardown serializes in the same loop as user
 		// deletes, remediation and scale-down.
