@@ -1646,11 +1646,12 @@ func APIClusterFromDB(dbCluster *db.Cluster) api.Cluster {
 	}
 }
 
+// apiControlPlaneIsolationFromDB omits the experimental field unless the cluster is isolated.
 func apiControlPlaneIsolationFromDB(cluster db.Cluster) *api.ClusterControlPlaneIsolation {
-	isolation := api.ClusterControlPlaneIsolationNone
-	if cluster.IsolatedControlPlane() {
-		isolation = api.ClusterControlPlaneIsolationIsolated
+	if !cluster.IsolatedControlPlane() {
+		return nil
 	}
+	isolation := api.ClusterControlPlaneIsolationIsolated
 	return &isolation
 }
 

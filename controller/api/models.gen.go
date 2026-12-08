@@ -260,7 +260,7 @@ type Cluster struct {
 	// ControlPlaneConfig Current control-plane configuration.
 	ControlPlaneConfig *ControlPlaneConfig `json:"controlPlaneConfig,omitempty"`
 
-	// ControlPlaneIsolation Experimental. Whether the control-plane hosts stay out of the cluster network.
+	// ControlPlaneIsolation Experimental. Whether the control-plane hosts stay out of the cluster network. Omitted unless isolated.
 	ControlPlaneIsolation *ClusterControlPlaneIsolation `json:"controlPlaneIsolation,omitempty"`
 
 	// Infra Infra provider fields.
@@ -279,7 +279,7 @@ type Cluster struct {
 	NodeAgentUpgrade *NodeAgentUpgradeStatus `json:"nodeAgentUpgrade,omitempty"`
 }
 
-// ClusterControlPlaneIsolation Experimental. Whether the control-plane hosts stay out of the cluster network.
+// ClusterControlPlaneIsolation Experimental. Whether the control-plane hosts stay out of the cluster network. Omitted unless isolated.
 type ClusterControlPlaneIsolation string
 
 // ClusterConditions Lifecycle conditions of a cluster. Each is a Condition.

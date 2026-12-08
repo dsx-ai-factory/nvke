@@ -2342,14 +2342,17 @@ func TestValidateCreateClusterRequestFields_ControlPlaneIsolation(t *testing.T) 
 
 func TestControlPlaneIsolationRoundTrip(t *testing.T) {
 	isolated := api.CreateClusterRequestControlPlaneIsolationIsolated
+	none := api.CreateClusterRequestControlPlaneIsolationNone
+	wantIsolated := api.ClusterControlPlaneIsolationIsolated
 	tests := []struct {
 		name      string
 		isolation *api.CreateClusterRequestControlPlaneIsolation
 		wantDB    db.ControlPlaneIsolation
-		wantAPI   api.ClusterControlPlaneIsolation
+		wantAPI   *api.ClusterControlPlaneIsolation
 	}{
-		{"omitted is none", nil, db.ControlPlaneIsolationNone, api.ClusterControlPlaneIsolationNone},
-		{"isolated is kept", &isolated, db.ControlPlaneIsolationIsolated, api.ClusterControlPlaneIsolationIsolated},
+		{"omitted is stored as none and not returned", nil, db.ControlPlaneIsolationNone, nil},
+		{"none is stored and not returned", &none, db.ControlPlaneIsolationNone, nil},
+		{"isolated is stored and returned", &isolated, db.ControlPlaneIsolationIsolated, &wantIsolated},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2361,8 +2364,7 @@ func TestControlPlaneIsolationRoundTrip(t *testing.T) {
 			require.Equal(t, tt.wantDB, cluster.ControlPlaneIsolation)
 
 			apiCluster := server.APIClusterFromDB(&cluster)
-			require.NotNil(t, apiCluster.ControlPlaneIsolation)
-			require.Equal(t, tt.wantAPI, *apiCluster.ControlPlaneIsolation)
+			require.Equal(t, tt.wantAPI, apiCluster.ControlPlaneIsolation)
 		})
 	}
 }

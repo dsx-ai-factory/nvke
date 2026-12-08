@@ -1800,7 +1800,7 @@ components:
           type: string
           enum: [none, isolated]
           default: none
-          description: Experimental. Whether the control-plane hosts stay out of the cluster network.
+          description: Experimental. Whether the control-plane hosts stay out of the cluster network. Omitted unless isolated.
         nodeAgentUpgrade:
           $ref: "#/components/schemas/NodeAgentUpgradeStatus"
     UpdateClusterRequest:
