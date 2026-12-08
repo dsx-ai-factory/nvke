@@ -30,7 +30,8 @@ the site-bootstrap and tenant-cluster pages below, which it will replace.
 | [workload-clusters/ovn-kubernetes.md](workload-clusters/ovn-kubernetes.md) | Building, self-hosting and deploying OVN-Kubernetes artifacts |
 | [workload-clusters/create.md](workload-clusters/create.md) | Creating a workload cluster |
 | [workload-clusters/access.md](workload-clusters/access.md) | Getting a workload cluster's admin kubeconfig, giving the customer access, and connecting with `kubectl` |
-| [workload-clusters/oidc.md](workload-clusters/oidc.md) | Making workload clusters accept tokens from the management plane and from your own OpenID Connect (OIDC) identity providers, and the identities they may not claim |
+| [workload-clusters/oidc.md](workload-clusters/oidc.md) | Making workload clusters accept tokens from the management plane and from your own OpenID Connect (OIDC) identity providers |
+| [workload-clusters/oidc-reference.md](workload-clusters/oidc-reference.md) | The OIDC providers workload clusters trust: every setting, when it reaches a cluster, the limits, the reserved identities and the configuration NVKE refuses |
 | [workload-clusters/node-pools.md](workload-clusters/node-pools.md) | Adding, scaling and removing node pools |
 | [workload-clusters/upgrade.md](workload-clusters/upgrade.md) | Upgrading a workload cluster's Kubernetes version: control plane, then node pools |
 | [Workload cluster Kubernetes certificate renewal](../controller/docs/certificate-renewal.md) | Scheduled and forced leaf certificate renewal, failure diagnostics and ownership-checked recovery |

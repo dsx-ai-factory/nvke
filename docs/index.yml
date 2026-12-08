@@ -131,6 +131,8 @@ navigation:
             path: ../cli/docs/sitespec.md
           - page: Configuring API Authentication
             path: ../controller/docs/configuring-api-authentication.md
+          - page: Workload cluster OIDC reference
+            path: workload-clusters/oidc-reference.md
 
   - tab: api
     layout:
