@@ -17,7 +17,7 @@ func TestPostgreSQLCredentials(t *testing.T) {
 		t.Skip("helm required for render checks")
 	}
 	chart := filepath.Join(t.TempDir(), "postgresql")
-	if err := Extract("postgresql", chart); err != nil {
+	if err := Extract(Postgresql, chart); err != nil {
 		t.Fatal(err)
 	}
 
@@ -64,6 +64,14 @@ func TestPostgreSQLCredentials(t *testing.T) {
 		output, err := exec.CommandContext(t.Context(), helm, "template", "test", chart).CombinedOutput()
 		if err == nil || !strings.Contains(string(output), "postgresql.auth.password is required") {
 			t.Fatalf("helm template without credentials: %v\n%s", err, output)
+		}
+	})
+
+	t.Run("existing Secret cannot reuse the chart-owned name", func(t *testing.T) {
+		output, err := exec.CommandContext(t.Context(), helm, "template", "test", chart, "--is-upgrade",
+			"--set-string", "auth.existingSecret=postgres-postgresql").CombinedOutput()
+		if err == nil || !strings.Contains(string(output), "postgresql.auth.existingSecret must differ from the chart-owned Secret name") {
+			t.Fatalf("helm template upgrades with the chart-owned Secret configured as external: %v\n%s", err, output)
 		}
 	})
 }
