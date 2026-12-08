@@ -69,12 +69,11 @@ type NodeAgentDialAddress struct {
 // Machine reports, which is the node's own IP. It carries no settings.
 type NodeAgentMachineAddressDial struct{}
 
-// NodeAgentMachineAnnotationDial reads the address from an annotation the
-// node's infrastructure publishes on the CAPI Machine, for nodes whose own IP
-// the controller cannot route to.
+// NodeAgentMachineAnnotationDial reads the address from a CAPI Machine
+// annotation, for nodes whose own IP the controller cannot route to.
 type NodeAgentMachineAnnotationDial struct {
-	// Key is resolved to the annotation NVKE's own publisher writes when the
-	// pool omits it, so the node is pinned to the key it was created against.
+	// Key defaults to NVKE's own publisher's annotation, resolved at creation so
+	// the node stays pinned to it.
 	Key string `json:"key,omitempty"`
 }
 

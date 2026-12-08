@@ -94,9 +94,8 @@ func TestUnit_KubeVirtSpiffeControllerReconcile(t *testing.T) {
 			if !params.noVM {
 				objects = append(objects, newVirtualMachineForSpiffeTest())
 			}
-			// Seeded only where the controller is expected to get as far as
-			// reading an address, so the cases that want no Service can tell
-			// a Service the controller never created from one it did.
+			// Seeded only where the controller should get as far as reading an address,
+			// so the other cases can tell a Service it never created from one it did.
 			if params.wantService && !params.noLoadBalancer {
 				objects = append(objects, newAgentServiceForSpiffeTest(kubeVirtTestDialAddress))
 			}
@@ -168,8 +167,7 @@ func TestUnit_KubeVirtSpiffeControllerSelectsThePodByNodeID(t *testing.T) {
 	require.Equal(t, kubeVirtTestHostID, registration.Spec.PodSelector.MatchLabels[capiclient.NodeIDLabel])
 }
 
-// The ClusterSPIFFEID is cluster-scoped and the Service lives in another
-// cluster, so neither is reachable by owner reference from the KubevirtMachine.
+// Neither is reachable by owner reference from the KubevirtMachine.
 func TestUnit_KubeVirtSpiffeControllerDeletesTheEndpointItCreated(t *testing.T) {
 	t.Parallel()
 	kubeVirtMachine := newKubeVirtMachineForSpiffeTest(true)
@@ -184,8 +182,7 @@ func TestUnit_KubeVirtSpiffeControllerDeletesTheEndpointItCreated(t *testing.T) 
 	_, err := controller.Reconcile(t.Context(), request)
 	require.NoError(t, err)
 
-	// The finalizer must be in place, or deletion would complete before the
-	// controller could clean up.
+	// Without the finalizer, deletion completes before cleanup can run.
 	require.NoError(t, controller.k8sClient.Get(t.Context(), request.NamespacedName, kubeVirtMachine))
 	require.Contains(t, kubeVirtMachine.GetFinalizers(), kubeVirtAgentFinalizer)
 
@@ -311,8 +308,7 @@ func newVirtualMachineForSpiffeTest() *unstructured.Unstructured {
 	return vm
 }
 
-// newAgentServiceForSpiffeTest stands in for MetalLB, which assigns the
-// address in a live cluster.
+// newAgentServiceForSpiffeTest stands in for MetalLB.
 func newAgentServiceForSpiffeTest(address string) *corev1.Service {
 	return &corev1.Service{
 		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Service"},
@@ -325,8 +321,7 @@ func newAgentServiceForSpiffeTest(address string) *corev1.Service {
 	}
 }
 
-// The VMs run in the management cluster, so the KubevirtCluster names no
-// infra cluster Secret and the controller writes through its own client.
+// The VMs run in the management cluster, so there is no infra cluster Secret.
 func newKubeVirtSpiffeControllerForTest(t *testing.T, objects ...client.Object) *KubeVirtSpiffeController {
 	t.Helper()
 	scheme := runtime.NewScheme()

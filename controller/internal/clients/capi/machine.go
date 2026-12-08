@@ -149,11 +149,9 @@ func applyNicoMachineInstanceLabels(node db.Node, cluster db.Cluster, nodePoolID
 	return nil
 }
 
-// applyKubeVirtMachinePodLabels labels a rendered KubevirtMachine's VM pod
-// with the node ID, so the node agent's Service and ClusterSPIFFEID can select
-// exactly this node's virt-launcher pod. CAPK's own pod labels name the
-// KubevirtMachine, whose name is the node name, and node names are reused, so
-// without this a recycled name would match the previous node's pod. A no-op
+// applyKubeVirtMachinePodLabels labels a KubevirtMachine's VM pod with the
+// node ID. CAPK labels it with the node name instead, and node names are
+// reused, so a recycled name would match the previous node's pod. A no-op
 // for any other kind.
 func applyKubeVirtMachinePodLabels(node db.Node, infraMachine *unstructured.Unstructured) error {
 	gv, err := schema.ParseGroupVersion(infraMachine.GetAPIVersion())
