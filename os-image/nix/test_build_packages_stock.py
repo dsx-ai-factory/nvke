@@ -378,6 +378,22 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertEqual(self.event_list()[-1], ["poweroff"])
         self.assertFalse((self.state / "stock/runtime").exists())
 
+    def test_signal_before_the_log_stream_is_recorded_stops_it(self):
+        # Too short a window to hit from outside, so a copy of the driver signals
+        # itself there. A log stream left running would hold its output pipes open.
+        launch = "\n  tail_pid=$!\n"
+        text = SCRIPT.read_text()
+        self.assertEqual(text.count(launch), 1)
+        script = self.root / SCRIPT.name
+        script.write_text(text.replace(launch, "\n  kill -TERM $$" + launch))
+        self.addCleanup(subprocess.run, ["pkill", "-f", f"{self.state}/stock/runtime/xchg/log-"])
+        proc = subprocess.Popen([BASH, str(script), *self.driver_args()[2:]], env=self.env | {"GUEST_HANG": "1"},
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out, err = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 143, out + err)
+        self.assertEqual(self.console()[-1], "systemctl poweroff")
+        self.assertFalse((self.state / "stock/runtime").exists())
+
     def test_signal_while_booting_stops_qemu(self):
         # Before the guest logs in, its console cannot power it off.
         proc = subprocess.Popen(self.driver_args(), env=self.env | {"LOGIN_DELAY": "30",
