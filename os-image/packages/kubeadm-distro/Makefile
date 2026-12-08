@@ -19,10 +19,8 @@ UNAME_M := $(shell uname -m)
 include ../../../make/tool-versions.mk
 
 # The newest patch of each of the three newest Kubernetes minors. Bump them
-# here; see README.md. The previous patches stay as peers until the defaults,
-# the CI scripts and the e2e suites move to the new ones and the new packages
-# are published; see docs/kubernetes-minor-versions.md.
-K8S_VERSIONS ?= v1.37.3 v1.36.7 v1.35.11 v1.37.2 v1.36.3 v1.35.3
+# here; see README.md.
+K8S_VERSIONS ?= v1.37.3 v1.36.7 v1.35.11
 
 # The bundle directories and download URLs are all leading-v, so accept
 # 1.36.3 as well as v1.36.3. Package names drop the v again.
