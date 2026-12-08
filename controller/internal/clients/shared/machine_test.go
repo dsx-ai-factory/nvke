@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
+	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 )
@@ -234,6 +235,14 @@ func TestUnit_MachineAnnotationsCarrySpireAttestation(t *testing.T) {
 			node:         db.Node{ID: id, SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS},
 			wantMethod:   "dsxImds",
 			wantSpiffeOn: "true",
+		},
+		"a metadata-service node runs no SPIRE agent": {
+			node: db.Node{
+				ID: id, SpiffeEnabled: true,
+				NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, constants.DSXMetadataServiceURL),
+			},
+			wantMethod:   "",
+			wantSpiffeOn: "false",
 		},
 		"SPIFFE off keeps the pinned method": {
 			node:         db.Node{ID: id, SpireAttestationMethod: db.SpireAttestationMethodTPM},

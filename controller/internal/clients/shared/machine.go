@@ -266,7 +266,7 @@ func MachineAnnotations(node db.Node) map[string]string {
 		keys.MachineAgentConnection.String():               mode,
 		keys.MachineHostID.String():                        node.ID.String(),
 		keys.MachineSpireAttestationMethod.String():        string(node.SpireAttestationMethod),
-		keys.MachineSpiffeEnabled.String():                 strconv.FormatBool(node.SpiffeEnabled),
+		keys.MachineSpiffeEnabled.String():                 strconv.FormatBool(node.NeedsSpireAgent()),
 		keys.MachineAgentTokenSource.String():              string(node.NodeAgentTokenSource().Effective()),
 		clusterv1.ExcludeNodeDrainingAnnotation:            "cwe-controlled",
 		clusterv1.ExcludeWaitForNodeVolumeDetachAnnotation: "cwe-controlled",
