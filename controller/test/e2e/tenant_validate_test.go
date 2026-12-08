@@ -58,6 +58,8 @@ const (
 	// fieldGPUNodes is how many nodes must advertise GPUs. Unset skips the
 	// GPU checks.
 	fieldGPUNodes = "tenant.gpu.nodes"
+	// fieldTenantScope names the tenant's health check scope in the profile.
+	fieldTenantScope = "tenant.scope"
 )
 
 const (
@@ -137,6 +139,14 @@ func tenantValidateFromProfile(p profileTenant, getenv func(string) string, name
 	if err != nil {
 		return tenantValidateSettings{}, err
 	}
+	scoped, err := scopedToNamespaces(p.Scope, fieldTenantScope)
+	if err != nil {
+		return tenantValidateSettings{}, err
+	}
+	var scope siteScope
+	if scoped {
+		scope = newSiteScope(namespaces, expect)
+	}
 	if _, err := parseRequireEnv(keepOnFailureEnv, getenv(keepOnFailureEnv)); err != nil {
 		return tenantValidateSettings{}, err
 	}
@@ -157,6 +167,8 @@ func tenantValidateFromProfile(p profileTenant, getenv func(string) string, name
 			excusedNamespace: namespace,
 			tenant:           true,
 			certManager:      certManager,
+			scope:            scope,
+			scopeField:       fieldTenantScope,
 		},
 		expect: expect,
 	}, nil
