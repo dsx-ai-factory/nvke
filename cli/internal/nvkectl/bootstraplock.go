@@ -12,10 +12,12 @@ import (
 	"syscall"
 )
 
+// Runs with different TMPDIR values can share one container runtime.
+var bootstrapLockRoot = "/tmp"
+
 func lockBootstrapCluster(name string) (*os.File, error) {
 	uid := os.Geteuid()
-	// Different TMPDIR or kubeconfig values can still target the same runtime.
-	dir := filepath.Join("/tmp", fmt.Sprintf("nvkectl-bootstrap-%d", uid))
+	dir := filepath.Join(bootstrapLockRoot, fmt.Sprintf("nvkectl-bootstrap-%d", uid))
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, fmt.Errorf("creating bootstrap lock directory: %w", err)
 	}
@@ -39,7 +41,6 @@ func lockBootstrapCluster(name string) (*os.File, error) {
 		}
 		return nil, fmt.Errorf("locking bootstrap cluster %q: %w", name, err)
 	}
-	// Closing releases the lock. Leave the inode in place so concurrent
-	// opens always contend on the same file.
+	// Leave the file in place. Unlinking would let another run lock a new inode.
 	return file, nil
 }
