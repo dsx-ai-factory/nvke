@@ -168,14 +168,10 @@ token:^oidcPrefixNKE$
 
 # ---- Development scaffolding (not site-persisted) ----
 
-# The umbrella chart, and the dev/e2e Keycloak scaffolding under
-# controller/hack/keycloak with its realm and probe. Together they are a large
-# share of the remaining hits, but neither is a name an installed site
-# persists, so neither waits on a fleet sweep and neither was in the PR4
-# rename's scope. They sat in that section as though they were, which made it
-# read unfinished; they are listed apart so it reads done.
+# The umbrella chart and the dev auth fixtures. Neither is a name an installed
+# site persists, so neither waits on a fleet sweep.
 token:nke-stack
-token:nke-auth-dev|nke-keycloak|nke-static
+token:nke-auth-dev
 
 # ---- Tier 2: the node (PR5) and the OS image and packages (PR6) ----
 
@@ -238,9 +234,7 @@ token:nke\.tilt\.local|nke\.example\.|nke\.test([:/]|$)|nke\.wrong\.invalid|^htt
 # Tilt variables and shell helpers in hack scripts.
 token:^_nke_|^nke_repo_root$
 
-# The Keycloak lab: its realm, users, clients and group, and the README
-# example and issuer URLs that quote them.
-path:controller/hack/keycloak/*
+# Example issuer URLs and the old operator group name still quoted in docs and tests.
 token:^nke-operators$|realms/nke(/|$)
 
 # The updater accepts the legacy version line for old rollback binaries.

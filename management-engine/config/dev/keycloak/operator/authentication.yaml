@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Lab issuer. Tokens keep iss on HTTP port 8180. The API fetches keys over HTTPS.
+apiVersion: auth.nvke.nvidia.com/v1alpha1
+kind: AuthenticationConfiguration
+audiences: ["https://nvke.tilt.local"]
+issuers:
+  - name: keycloak
+    issuer: http://keycloak.nvke.test:8180/realms/nvke
+    jwks:
+      uri: https://keycloak.nvke.test:8443/realms/nvke/protocol/openid-connect/certs
+      caBundlePath: /etc/operator-api/auth/ca.crt
+    algorithms: [RS256]
+    admit:
+      groups: [catalog-reader, catalog-admin]

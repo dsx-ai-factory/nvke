@@ -1,0 +1,10 @@
+# Lab certificate for keycloak.nvke.test. up.sh mints tls.crt and tls.key from this.
+[req]
+distinguished_name = dn
+x509_extensions = v3
+prompt = no
+[dn]
+CN = keycloak.nvke.test
+[v3]
+subjectAltName = DNS:keycloak.nvke.test,DNS:localhost
+basicConstraints = CA:true

@@ -50,11 +50,7 @@ keeping the infrastructure providers you use. For CAPD:
 }
 ```
 
-After the controller's normal Kind/CAPI setup, run from `management-engine/`:
-
-```sh
-make tilt-up
-```
+From the module directory, `make tilt-up` starts the CAPD Kind cluster, lab Keycloak, and Tilt. `make tilt-down` stops them. Users, tokens, and issuer wiring are in [Lab Keycloak](hack/keycloak/README.md).
 
 ## API conventions
 
