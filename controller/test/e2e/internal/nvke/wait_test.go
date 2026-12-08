@@ -4,8 +4,12 @@
 package nvke
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
 )
@@ -75,5 +79,39 @@ func TestProvisioningProgress(t *testing.T) {
 	cp := node("192.0.2.10", api.ConditionStatusTrue, "")
 	if provisioningProgress(waiting, []api.Node{cp, worker}) != provisioningProgress(waiting, []api.Node{worker, cp}) {
 		t.Error("the order the API lists nodes in is not progress")
+	}
+}
+
+func TestNodePoolNodesRolled(t *testing.T) {
+	node := func(name string, ready api.ConditionStatus) api.Node {
+		n := api.Node{ID: uuid.New(), Name: name}
+		n.Conditions.KubernetesReady.Status = ready
+		return n
+	}
+	oldNode := node("old", api.ConditionStatusTrue)
+	newReady := node("new-ready", api.ConditionStatusTrue)
+	newBooting := node("new-booting", api.ConditionStatusFalse)
+	oldIDs := map[openapi_types.UUID]struct{}{oldNode.ID: {}}
+
+	for name, tc := range map[string]struct {
+		nodes   []api.Node
+		wantErr string
+	}{
+		"every node is new and ready":     {nodes: []api.Node{newReady}},
+		"an old node is still present":    {nodes: []api.Node{newReady, oldNode}, wantErr: `old node "old" still present`},
+		"a replacement node is not ready": {nodes: []api.Node{newBooting}, wantErr: `replacement node "new-booting" not ready`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := nodePoolNodesRolled(tc.nodes, oldIDs)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("nodePoolNodesRolled() error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("nodePoolNodesRolled() error = %v, want it to contain %q", err, tc.wantErr)
+			}
+		})
 	}
 }
