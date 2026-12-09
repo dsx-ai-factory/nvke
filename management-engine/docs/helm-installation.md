@@ -101,17 +101,15 @@ Each `tenantAPI` and `operatorAPI` section accepts these settings:
 | `stateAccess.mode`, `stateAccess.kubeconfigSecret.name`, `.key`, `stateAccess.context` | Local ServiceAccount access or an existing remote kubeconfig reference. |
 | `args` | Additional server options, including `--field-naming=snake_case` or `--field-naming=camelCase`. |
 
-Set `tenantAPI.namespace` explicitly. The current tenant server uses this one
-namespace for every request through its temporary `--namespace` option; caller
-identity-to-tenant routing and caller authentication are not implemented here.
+The tenant server selects the namespace for each request. The chart binds
+the tenant ServiceAccount to one ClusterRole: create namespaces,
+manage NVKEClusters, and read the catalog. It binds the operator ServiceAccount
+to the operator role. Existing subjects in `state.rbac.tenantAPISubjects` and
+`operatorAPISubjects` are preserved.
 The default probes are `/healthz` and `/readyz`; readiness checks datastore API
 discovery, rather than proving every RBAC operation succeeds. Additional `args`
-cannot override namespace, listen address or datastore connection settings.
+cannot override listen address or datastore connection settings.
 
-With local state enabled, the chart automatically binds the tenant ServiceAccount
-to its namespace-scoped cluster permissions and read-only catalog role. It binds
-the separate operator ServiceAccount to the operator catalog role. Existing
-subjects in `state.rbac.tenantAPIBindings` and `operatorAPISubjects` are preserved.
 With `state.enabled=false`, configure those bindings in the state release instead.
 `state`-only installations can bind existing API identities without installing API
 workloads. Tenant and operator APIs must use distinct ServiceAccounts.
@@ -196,12 +194,10 @@ use a ServiceAccount name and namespace. An authenticated external SPIFFE
 identity can use a Kubernetes `User` subject, according to the datastore's
 authentication mapping. A SPIFFE URI in a binding does not itself establish trust.
 Bindings grant the generated manager permissions and namespace-scoped leader
-election permissions. `state.rbac.tenantAPIBindings` accepts a namespace and
-subjects per tenant; `state.rbac.operatorAPISubjects` binds existing operator API
-identities. These bindings reuse the canonical API roles; enabled local API
-workloads add their own subjects. With APIs disabled, empty lists grant no API
-permissions. Use one tenant
-binding entry per namespace and list all its identities together.
+election permissions. `state.rbac.tenantAPISubjects` and
+`state.rbac.operatorAPISubjects` bind existing API identities to the canonical
+API ClusterRoles. Enabled local API workloads add their own ServiceAccounts.
+With APIs disabled, empty lists grant no API permissions.
 
 For a controller in the same cluster, disable state, set
 `manager.stateNamespace`, and bind its ServiceAccount in the state release.

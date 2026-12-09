@@ -4,11 +4,6 @@
 {{- if not (or .Values.state.enabled (and .Values.controller.enabled .Values.manager.enabled) .Values.tenantAPI.enabled .Values.operatorAPI.enabled) -}}
 {{- fail "enable state.enabled or controller.enabled or an API component" -}}
 {{- end -}}
-{{- $tenantNamespaces := dict -}}
-{{- range .Values.state.rbac.tenantAPIBindings -}}
-{{- if hasKey $tenantNamespaces .namespace -}}{{- fail "use one state.rbac.tenantAPIBindings entry per namespace; combine its subjects" -}}{{- end -}}
-{{- $_ := set $tenantNamespaces .namespace true -}}
-{{- end -}}
 {{- if and .Values.controller.enabled .Values.manager.enabled -}}
 {{- $_ := required "manager.image.repository is required" .Values.manager.image.repository -}}
 {{- $_ := required "manager.nvkeController.endpoint is required" .Values.manager.nvkeController.endpoint -}}

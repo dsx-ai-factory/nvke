@@ -56,31 +56,8 @@
             "operatorAPISubjects": {
               "$ref": "#/definitions/subjects"
             },
-            "tenantAPIBindings": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "required": [
-                  "namespace",
-                  "subjects"
-                ],
-                "properties": {
-                  "namespace": {
-                    "type": "string",
-                    "maxLength": 63,
-                    "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
-                    "minLength": 1
-                  },
-                  "subjects": {
-                    "allOf": [
-                      {
-                        "$ref": "#/definitions/subjects"
-                      }
-                    ],
-                    "minItems": 1
-                  }
-                }
-              }
+            "tenantAPISubjects": {
+              "$ref": "#/definitions/subjects"
             }
           }
         },
@@ -275,20 +252,7 @@
       }
     },
     "tenantAPI": {
-      "allOf": [
-        {
-          "$ref": "#/definitions/apiComponent"
-        },
-        {
-          "properties": {
-            "namespace": {
-              "type": "string",
-              "maxLength": 63,
-              "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
-            }
-          }
-        }
-      ]
+      "$ref": "#/definitions/apiComponent"
     },
     "operatorAPI": {
       "$ref": "#/definitions/apiComponent"
