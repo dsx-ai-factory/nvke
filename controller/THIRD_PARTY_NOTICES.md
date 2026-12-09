@@ -25,7 +25,7 @@ notices-check` verifies it is up to date.
 | `github.com/blang/semver/v4` | MIT | `github.com/blang/semver/v4@v4.0.0` | https://github.com/blang/semver/blob/v4.0.0/LICENSE |
 | `github.com/caarlos0/env/v11` | MIT | `github.com/caarlos0/env/v11@v11.4.2` | https://github.com/caarlos0/env/blob/v11.4.2/LICENSE.md |
 | `github.com/cedar-policy/cedar-go` | Apache-2.0 | `github.com/cedar-policy/cedar-go@v1.9.4` | https://github.com/cedar-policy/cedar-go/blob/v1.9.4/LICENSE |
-| `github.com/cenkalti/backoff/v5` | MIT | `github.com/cenkalti/backoff/v5@v5.0.3` | https://github.com/cenkalti/backoff/blob/v5.0.3/LICENSE |
+| `github.com/cenkalti/backoff/v7` | MIT | `github.com/cenkalti/backoff/v7@v7.0.3` | https://github.com/cenkalti/backoff/blob/v7.0.3/LICENSE |
 | `github.com/cespare/xxhash/v2` | MIT | `github.com/cespare/xxhash/v2@v2.3.0` | https://github.com/cespare/xxhash/blob/v2.3.0/LICENSE.txt |
 | `github.com/charlievieth/strcase` | MIT | `github.com/charlievieth/strcase@v0.0.6` | https://github.com/charlievieth/strcase/blob/v0.0.6/LICENSE |
 | `github.com/coreos/go-semver/semver` | Apache-2.0 | `github.com/coreos/go-semver@v0.3.1` | https://github.com/coreos/go-semver/blob/v0.3.1/LICENSE |
@@ -60,7 +60,7 @@ notices-check` verifies it is up to date.
 | `github.com/gobwas/httphead` | MIT | `github.com/gobwas/httphead@v0.1.0` | https://github.com/gobwas/httphead/blob/v0.1.0/LICENSE |
 | `github.com/gobwas/ws` | MIT | `github.com/gobwas/ws@v1.5.0` | https://github.com/gobwas/ws/blob/v1.5.0/LICENSE |
 | `github.com/gogo/protobuf` | BSD-3-Clause | `github.com/gogo/protobuf@v1.3.2` | https://github.com/gogo/protobuf/blob/v1.3.2/LICENSE |
-| `github.com/golang-jwt/jwt/v5` | MIT | `github.com/golang-jwt/jwt/v5@v5.3.1` | https://github.com/golang-jwt/jwt/blob/v5.3.1/LICENSE |
+| `github.com/golang-jwt/jwt/v5` | MIT | `github.com/golang-jwt/jwt/v5@v5.4.0` | https://github.com/golang-jwt/jwt/blob/v5.4.0/LICENSE |
 | `github.com/golang/mock` | Apache-2.0 | `github.com/golang/mock@v1.7.0-rc.1` | https://github.com/golang/mock/blob/v1.7.0-rc.1/LICENSE |
 | `github.com/google/gnostic-models` | Apache-2.0 | `github.com/google/gnostic-models@v0.7.0` | https://github.com/google/gnostic-models/blob/v0.7.0/LICENSE |
 | `github.com/google/go-cmp/cmp` | BSD-3-Clause | `github.com/google/go-cmp@v0.7.0` | https://github.com/google/go-cmp/blob/v0.7.0/LICENSE |
@@ -69,7 +69,7 @@ notices-check` verifies it is up to date.
 | `github.com/gravitational/teleport/api` | Apache-2.0 | `github.com/gravitational/teleport/api@v0.0.0-20251224210154-05b9362bd4d6` | https://github.com/gravitational/teleport/blob/05b9362bd4d6/api/LICENSE |
 | `github.com/gravitational/trace` | Apache-2.0 | `github.com/gravitational/trace@v1.5.4` | https://github.com/gravitational/trace/blob/v1.5.4/LICENSE |
 | `github.com/grpc-ecosystem/go-grpc-middleware/v2/util/backoffutils` | Apache-2.0 | `github.com/grpc-ecosystem/go-grpc-middleware/v2@v2.3.3` | https://github.com/grpc-ecosystem/go-grpc-middleware/blob/v2.3.3/LICENSE |
-| `github.com/grpc-ecosystem/grpc-gateway/v2` | BSD-3-Clause | `github.com/grpc-ecosystem/grpc-gateway/v2@v2.32.0` | https://github.com/grpc-ecosystem/grpc-gateway/blob/v2.32.0/LICENSE |
+| `github.com/grpc-ecosystem/grpc-gateway/v2` | BSD-3-Clause | `github.com/grpc-ecosystem/grpc-gateway/v2@v2.34.0` | https://github.com/grpc-ecosystem/grpc-gateway/blob/v2.34.0/LICENSE |
 | `github.com/jinzhu/inflection` | MIT | `github.com/jinzhu/inflection@v1.0.0` | https://github.com/jinzhu/inflection/blob/v1.0.0/LICENSE |
 | `github.com/jonboulle/clockwork` | Apache-2.0 | `github.com/jonboulle/clockwork@v0.5.0` | https://github.com/jonboulle/clockwork/blob/v0.5.0/LICENSE |
 | `github.com/json-iterator/go` | MIT | `github.com/json-iterator/go@v1.1.12` | https://github.com/json-iterator/go/blob/v1.1.12/LICENSE |
@@ -118,29 +118,29 @@ notices-check` verifies it is up to date.
 | `github.com/vmihailenco/msgpack/v5` | BSD-2-Clause | `github.com/vmihailenco/msgpack/v5@v5.4.1` | https://github.com/vmihailenco/msgpack/blob/v5.4.1/LICENSE |
 | `github.com/vmihailenco/tagparser/v2` | BSD-2-Clause | `github.com/vmihailenco/tagparser/v2@v2.0.0` | https://github.com/vmihailenco/tagparser/blob/v2.0.0/LICENSE |
 | `github.com/x448/float16` | MIT | `github.com/x448/float16@v0.8.4` | https://github.com/x448/float16/blob/v0.8.4/LICENSE |
-| `go.opentelemetry.io/auto/sdk` | Apache-2.0 | `go.opentelemetry.io/auto/sdk@v1.2.1` | https://github.com/open-telemetry/opentelemetry-go-instrumentation/blob/sdk/v1.2.1/sdk/LICENSE |
+| `go.opentelemetry.io/auto/sdk` | Apache-2.0 | `go.opentelemetry.io/auto/sdk@v1.2.2` | https://github.com/open-telemetry/opentelemetry-go-instrumentation/blob/sdk/v1.2.2/sdk/LICENSE |
 | `go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc@v0.72.0` | https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/google.golang.org/grpc/otelgrpc/v0.72.0/instrumentation/google.golang.org/grpc/otelgrpc/LICENSE |
 | `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.72.0` | https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/net/http/otelhttp/v0.72.0/instrumentation/net/http/otelhttp/LICENSE |
-| `go.opentelemetry.io/otel` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/v1.47.0/LICENSE |
-| `go.opentelemetry.io/otel/exporters/otlp/otlptrace` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlptrace/v1.47.0/exporters/otlp/otlptrace/LICENSE |
-| `go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlptrace/otlptracegrpc/v1.47.0/exporters/otlp/otlptrace/otlptracegrpc/LICENSE |
-| `go.opentelemetry.io/otel/log` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/log@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/log/v1.47.0/log/LICENSE |
-| `go.opentelemetry.io/otel/metric` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/metric@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/metric/v1.47.0/metric/LICENSE |
-| `go.opentelemetry.io/otel/sdk` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/sdk@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/sdk/v1.47.0/sdk/LICENSE |
-| `go.opentelemetry.io/otel/trace` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/trace@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/trace/v1.47.0/trace/LICENSE |
+| `go.opentelemetry.io/otel` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/v1.48.0/LICENSE |
+| `go.opentelemetry.io/otel/exporters/otlp/otlptrace` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlptrace/v1.48.0/exporters/otlp/otlptrace/LICENSE |
+| `go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlptrace/otlptracegrpc/v1.48.0/exporters/otlp/otlptrace/otlptracegrpc/LICENSE |
+| `go.opentelemetry.io/otel/log` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/log@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/log/v1.48.0/log/LICENSE |
+| `go.opentelemetry.io/otel/metric` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/metric@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/metric/v1.48.0/metric/LICENSE |
+| `go.opentelemetry.io/otel/sdk` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/sdk@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/sdk/v1.48.0/sdk/LICENSE |
+| `go.opentelemetry.io/otel/trace` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/trace@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/trace/v1.48.0/trace/LICENSE |
 | `go.opentelemetry.io/proto/otlp` | Apache-2.0 | `go.opentelemetry.io/proto/otlp@v1.11.1` | https://github.com/open-telemetry/opentelemetry-proto-go/blob/otlp/v1.11.1/otlp/LICENSE |
-| `go.temporal.io/api` | MIT | `go.temporal.io/api@v1.64.3` | https://github.com/temporalio/api-go/blob/v1.64.3/LICENSE |
-| `go.temporal.io/api/internal/protojson` | BSD-3-Clause | `go.temporal.io/api@v1.64.3` | https://github.com/temporalio/api-go/blob/v1.64.3/internal/protojson/LICENSE |
+| `go.temporal.io/api` | MIT | `go.temporal.io/api@v1.64.4` | https://github.com/temporalio/api-go/blob/v1.64.4/LICENSE |
+| `go.temporal.io/api/internal/protojson` | BSD-3-Clause | `go.temporal.io/api@v1.64.4` | https://github.com/temporalio/api-go/blob/v1.64.4/internal/protojson/LICENSE |
 | `go.temporal.io/sdk` | MIT | `go.temporal.io/sdk@v1.52.0` | https://github.com/temporalio/sdk-go/blob/v1.52.0/LICENSE |
 | `go.temporal.io/sdk/contrib/opentelemetry` | MIT | `go.temporal.io/sdk/contrib/opentelemetry@v0.9.0` | https://github.com/temporalio/sdk-go/blob/contrib/opentelemetry/v0.9.0/contrib/opentelemetry/LICENSE |
 | `go.temporal.io/sdk/contrib/tally` | MIT | `go.temporal.io/sdk/contrib/tally@v0.2.0` | https://github.com/temporalio/sdk-go/blob/contrib/tally/v0.2.0/contrib/tally/LICENSE |
 | `go.uber.org/atomic` | MIT | `go.uber.org/atomic@v1.11.0` | https://github.com/uber-go/atomic/blob/v1.11.0/LICENSE.txt |
 | `go.uber.org/automaxprocs` | MIT | `go.uber.org/automaxprocs@v1.6.0` | https://github.com/uber-go/automaxprocs/blob/v1.6.0/LICENSE |
 | `go.yaml.in/yaml/v2` | Apache-2.0 | `go.yaml.in/yaml/v2@v2.4.5` | https://github.com/yaml/go-yaml/blob/v2.4.5/LICENSE |
-| `go.yaml.in/yaml/v3` | MIT | `go.yaml.in/yaml/v3@v3.0.5` | https://github.com/yaml/go-yaml/blob/v3.0.5/LICENSE |
+| `go.yaml.in/yaml/v3` | MIT | `go.yaml.in/yaml/v3@v3.0.6` | https://github.com/yaml/go-yaml/blob/v3.0.6/LICENSE |
 | `go.yaml.in/yaml/v4` | Apache-2.0 | `go.yaml.in/yaml/v4@v4.0.0` | https://github.com/yaml/go-yaml/blob/v4.0.0/LICENSE |
-| `golang.org/x/crypto` | BSD-3-Clause | `golang.org/x/crypto@v0.59.0` | https://cs.opensource.google/go/x/crypto/+/v0.59.0:LICENSE |
-| `golang.org/x/exp/constraints` | BSD-3-Clause | `golang.org/x/exp@v0.0.0-20261014143641-f0251eb4aa3e` | https://cs.opensource.google/go/x/exp/+/f0251eb4:LICENSE |
+| `golang.org/x/crypto` | BSD-3-Clause | `golang.org/x/crypto@v0.60.0` | https://cs.opensource.google/go/x/crypto/+/v0.60.0:LICENSE |
+| `golang.org/x/exp/constraints` | BSD-3-Clause | `golang.org/x/exp@v0.0.0-20261113113407-e3970619a1a4` | https://cs.opensource.google/go/x/exp/+/e3970619:LICENSE |
 | `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.63.0` | https://cs.opensource.google/go/x/net/+/v0.63.0:LICENSE |
 | `golang.org/x/oauth2` | BSD-3-Clause | `golang.org/x/oauth2@v0.38.0` | https://cs.opensource.google/go/x/oauth2/+/v0.38.0:LICENSE |
 | `golang.org/x/sync` | BSD-3-Clause | `golang.org/x/sync@v0.25.0` | https://cs.opensource.google/go/x/sync/+/v0.25.0:LICENSE |
@@ -149,8 +149,8 @@ notices-check` verifies it is up to date.
 | `golang.org/x/text` | BSD-3-Clause | `golang.org/x/text@v0.44.0` | https://cs.opensource.google/go/x/text/+/v0.44.0:LICENSE |
 | `golang.org/x/time/rate` | BSD-3-Clause | `golang.org/x/time@v0.16.0` | https://cs.opensource.google/go/x/time/+/v0.16.0:LICENSE |
 | `gomodules.xyz/jsonpatch/v2` | Apache-2.0 | `gomodules.xyz/jsonpatch/v2@v2.5.0` | https://github.com/gomodules/jsonpatch/blob/v2.5.0/LICENSE |
-| `google.golang.org/genproto/googleapis/api` | Apache-2.0 | `google.golang.org/genproto/googleapis/api@v0.0.0-20261118221215-c8830f628b3f` | https://github.com/googleapis/go-genproto/blob/c8830f628b3f/googleapis/api/LICENSE |
-| `google.golang.org/genproto/googleapis/rpc` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f` | https://github.com/googleapis/go-genproto/blob/c8830f628b3f/googleapis/rpc/LICENSE |
+| `google.golang.org/genproto/googleapis/api` | Apache-2.0 | `google.golang.org/genproto/googleapis/api@v0.0.0-20261202194610-22e8acf14972` | https://github.com/googleapis/go-genproto/blob/22e8acf14972/googleapis/api/LICENSE |
+| `google.golang.org/genproto/googleapis/rpc` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261202194610-22e8acf14972` | https://github.com/googleapis/go-genproto/blob/22e8acf14972/googleapis/rpc/LICENSE |
 | `google.golang.org/grpc` | Apache-2.0 | `google.golang.org/grpc@v1.85.0` | https://github.com/grpc/grpc-go/blob/v1.85.0/LICENSE |
 | `google.golang.org/protobuf` | BSD-3-Clause | `google.golang.org/protobuf@v1.36.12` | https://github.com/protocolbuffers/protobuf-go/blob/v1.36.12/LICENSE |
 | `gopkg.in/evanphx/json-patch.v4` | BSD-3-Clause | `gopkg.in/evanphx/json-patch.v4@v4.13.0` | https://github.com/evanphx/json-patch/blob/v4.13.0/LICENSE |
@@ -570,9 +570,9 @@ Copyright Cedar Contributors
 
 ```
 
-### github.com/cenkalti/backoff/v5
+### github.com/cenkalti/backoff/v7
 
-_MIT — github.com/cenkalti/backoff/v5@v5.0.3_
+_MIT — github.com/cenkalti/backoff/v7@v7.0.3_
 
 #### LICENSE
 
@@ -5038,7 +5038,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### github.com/golang-jwt/jwt/v5
 
-_MIT — github.com/golang-jwt/jwt/v5@v5.3.1_
+_MIT — github.com/golang-jwt/jwt/v5@v5.4.0_
 
 #### LICENSE
 
@@ -6224,7 +6224,7 @@ _Apache-2.0 — github.com/grpc-ecosystem/go-grpc-middleware/v2@v2.3.3_
 
 ### github.com/grpc-ecosystem/grpc-gateway/v2
 
-_BSD-3-Clause — github.com/grpc-ecosystem/grpc-gateway/v2@v2.32.0_
+_BSD-3-Clause — github.com/grpc-ecosystem/grpc-gateway/v2@v2.34.0_
 
 #### LICENSE
 
@@ -11268,7 +11268,7 @@ SOFTWARE.
 
 ### go.opentelemetry.io/auto/sdk
 
-_Apache-2.0 — go.opentelemetry.io/auto/sdk@v1.2.1_
+_Apache-2.0 — go.opentelemetry.io/auto/sdk@v1.2.2_
 
 #### LICENSE
 
@@ -11959,7 +11959,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel@v1.48.0_
 
 #### LICENSE
 
@@ -12199,7 +12199,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel/exporters/otlp/otlptrace
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.48.0_
 
 #### LICENSE
 
@@ -12439,7 +12439,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0_
 
 #### LICENSE
 
@@ -12679,7 +12679,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel/log
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/log@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/log@v1.48.0_
 
 #### LICENSE
 
@@ -12919,7 +12919,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel/metric
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/metric@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/metric@v1.48.0_
 
 #### LICENSE
 
@@ -13159,7 +13159,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel/sdk
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/sdk@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/sdk@v1.48.0_
 
 #### LICENSE
 
@@ -13399,7 +13399,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel/trace
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/trace@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/trace@v1.48.0_
 
 #### LICENSE
 
@@ -13850,7 +13850,7 @@ _Apache-2.0 — go.opentelemetry.io/proto/otlp@v1.11.1_
 
 ### go.temporal.io/api
 
-_MIT — go.temporal.io/api@v1.64.3_
+_MIT — go.temporal.io/api@v1.64.4_
 
 #### LICENSE
 
@@ -13880,7 +13880,7 @@ THE SOFTWARE.
 
 ### go.temporal.io/api/internal/protojson
 
-_BSD-3-Clause — go.temporal.io/api@v1.64.3_
+_BSD-3-Clause — go.temporal.io/api@v1.64.4_
 
 #### LICENSE
 
@@ -14300,7 +14300,7 @@ limitations under the License.
 
 ### go.yaml.in/yaml/v3
 
-_MIT — go.yaml.in/yaml/v3@v3.0.5_
+_MIT — go.yaml.in/yaml/v3@v3.0.6_
 
 #### LICENSE
 
@@ -14618,7 +14618,7 @@ http://www.apache.org/licenses/LICENSE-2.0
 
 ### golang.org/x/crypto
 
-_BSD-3-Clause — golang.org/x/crypto@v0.59.0_
+_BSD-3-Clause — golang.org/x/crypto@v0.60.0_
 
 #### LICENSE
 
@@ -14655,7 +14655,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### golang.org/x/exp/constraints
 
-_BSD-3-Clause — golang.org/x/exp@v0.0.0-20261014143641-f0251eb4aa3e_
+_BSD-3-Clause — golang.org/x/exp@v0.0.0-20261113113407-e3970619a1a4_
 
 #### LICENSE
 
@@ -15163,7 +15163,7 @@ _Apache-2.0 — gomodules.xyz/jsonpatch/v2@v2.5.0_
 
 ### google.golang.org/genproto/googleapis/api
 
-_Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261118221215-c8830f628b3f_
+_Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261202194610-22e8acf14972_
 
 #### LICENSE
 
@@ -15375,7 +15375,7 @@ _Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261118221215-
 
 ### google.golang.org/genproto/googleapis/rpc
 
-_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f_
+_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261202194610-22e8acf14972_
 
 #### LICENSE
 
