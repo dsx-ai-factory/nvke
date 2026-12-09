@@ -11,12 +11,12 @@ prometheus:
 state:
   enabled: false
 manager:
-  stateNamespace: management-state-system
+  stateNamespace: cluster-service-state-system
   infrastructureTemplateConfigMap: infra-templates
   nvkeController:
     endpoint: http://nvke-controller.nvke-controller.svc.cluster.local:8080/api
   stateAccess:
     mode: remote
     kubeconfigSecret:
-      name: management-state-client
+      name: cluster-service-state-client
       key: config

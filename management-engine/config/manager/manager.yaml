@@ -8,13 +8,13 @@ metadata:
   namespace: system
   labels:
     control-plane: controller-manager
-    app.kubernetes.io/name: management-engine
+    app.kubernetes.io/name: cluster-service
     app.kubernetes.io/managed-by: kustomize
 spec:
   selector:
     matchLabels:
       control-plane: controller-manager
-      app.kubernetes.io/name: management-engine
+      app.kubernetes.io/name: cluster-service
   replicas: 1
   template:
     metadata:
@@ -22,7 +22,7 @@ spec:
         kubectl.kubernetes.io/default-container: manager
       labels:
         control-plane: controller-manager
-        app.kubernetes.io/name: management-engine
+        app.kubernetes.io/name: cluster-service
     spec:
       securityContext:
         runAsNonRoot: true
@@ -34,12 +34,12 @@ spec:
         args:
           - --leader-elect
           - --leader-election-namespace=$(STATE_NAMESPACE)
-          - --kubeconfig=/etc/management-api/kubeconfig
+          - --kubeconfig=/etc/cluster-service/kubeconfig
           - --health-probe-bind-address=:8081
           - --metrics-bind-address=:8443
         env:
         - name: STATE_NAMESPACE
-          value: management-state-system
+          value: cluster-service-state-system
         - name: POD_NAMESPACE
           valueFrom:
             fieldRef:
@@ -79,14 +79,14 @@ spec:
             cpu: 10m
             memory: 64Mi
         volumeMounts:
-        - name: management-api
-          mountPath: /etc/management-api
+        - name: cluster-service-datastore
+          mountPath: /etc/cluster-service
           readOnly: true
       automountServiceAccountToken: false
       volumes:
-      - name: management-api
+      - name: cluster-service-datastore
         secret:
-          secretName: management-state-client
+          secretName: cluster-service-state-client
           defaultMode: 0444
       serviceAccountName: controller-manager
       terminationGracePeriodSeconds: 35

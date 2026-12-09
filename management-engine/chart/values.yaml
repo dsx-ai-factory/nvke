@@ -20,7 +20,7 @@ manager:
   extraVolumes: []
   image:
     pullPolicy: IfNotPresent
-    repository: management-engine
+    repository: cluster-service-manager
     tag: dev
   infrastructureTemplateConfigMap: ""
   nodeSelector: {}
@@ -69,7 +69,7 @@ operatorAPI:
   extraVolumes: []
   image:
     pullPolicy: IfNotPresent
-    repository: management-engine-operator-api
+    repository: cluster-service-operator-api
     tag: dev
   livenessProbe:
     httpGet:
@@ -141,7 +141,7 @@ tenantAPI:
   extraVolumes: []
   image:
     pullPolicy: IfNotPresent
-    repository: management-engine-tenant-api
+    repository: cluster-service-tenant-api
     tag: dev
   livenessProbe:
     httpGet:

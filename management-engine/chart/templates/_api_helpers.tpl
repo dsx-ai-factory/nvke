@@ -3,11 +3,11 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 */ -}}
 
-{{- define "management-engine.apiServiceAccount" -}}
-{{- default (include "management-engine.resourceName" (dict "suffix" (printf "%s-api" .surface) "context" .root)) .api.serviceAccount.name -}}
+{{- define "cluster-service.apiServiceAccount" -}}
+{{- default (include "cluster-service.resourceName" (dict "suffix" (printf "%s-api" .surface) "context" .root)) .api.serviceAccount.name -}}
 {{- end -}}
 
-{{- define "management-engine.apiArgs" -}}
+{{- define "cluster-service.apiArgs" -}}
 - --listen=:8080
 {{ if eq .api.stateAccess.mode "remote" -}}
 - --kubeconfig=/etc/cluster-service/kubeconfig
@@ -20,7 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 {{ end -}}
 {{- end -}}
 
-{{- define "management-engine.apiMount" -}}
+{{- define "cluster-service.apiMount" -}}
 {{- if eq .stateAccess.mode "remote" }}
 - name: api-datastore
   mountPath: /etc/cluster-service
@@ -28,7 +28,7 @@ SPDX-License-Identifier: Apache-2.0
 {{- end }}
 {{- end -}}
 
-{{- define "management-engine.apiVolume" -}}
+{{- define "cluster-service.apiVolume" -}}
 {{- if eq .stateAccess.mode "remote" }}
 - name: api-datastore
   secret:

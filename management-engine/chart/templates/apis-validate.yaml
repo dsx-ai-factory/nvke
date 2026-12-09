@@ -33,7 +33,7 @@
 {{- end -}}
 
 {{- if and .Values.tenantAPI.enabled .Values.operatorAPI.enabled -}}
-{{- $tenant := include "management-engine.apiServiceAccount" (dict "root" . "api" .Values.tenantAPI "surface" "tenant") -}}
-{{- $operator := include "management-engine.apiServiceAccount" (dict "root" . "api" .Values.operatorAPI "surface" "operator") -}}
+{{- $tenant := include "cluster-service.apiServiceAccount" (dict "root" . "api" .Values.tenantAPI "surface" "tenant") -}}
+{{- $operator := include "cluster-service.apiServiceAccount" (dict "root" . "api" .Values.operatorAPI "surface" "operator") -}}
 {{- if eq $tenant $operator -}}{{- fail "tenantAPI and operatorAPI must use distinct ServiceAccounts" -}}{{- end -}}
 {{- end -}}

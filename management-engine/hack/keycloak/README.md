@@ -37,9 +37,9 @@ Re-run `./up.sh` after a realm edit so Keycloak imports the users.
 When `./up.sh` replaces the certificate, restart both API processes after Tilt has applied the new `ca.crt`. Each API reads that file once at startup, and a Tilt restart does not roll the pods:
 
 ```sh
-kubectl --context kind-controller-capi -n management-engine-system rollout restart \
-  deployment/management-engine-tenant-api \
-  deployment/management-engine-operator-api
+kubectl --context kind-controller-capi -n cluster-service-system rollout restart \
+  deployment/cluster-service-tenant-api \
+  deployment/cluster-service-operator-api
 ```
 
 ## Identities
