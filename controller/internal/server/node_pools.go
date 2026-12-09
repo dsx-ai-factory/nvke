@@ -261,6 +261,11 @@ func (s *nodePoolService) validateCreateNodePoolRequest(cluster db.Cluster, req 
 		return err
 	}
 
+	if req.NodeAgentConfig != nil {
+		if err := validateNodeAgentAuthentication(req.NodeAgentConfig.Authentication); err != nil {
+			return newBadRequestErrorf("%s", err)
+		}
+	}
 	nodePool, err := dbNodePoolFromAPI(req, cluster.KubernetesVersion)
 	if err != nil {
 		return err
@@ -987,6 +992,7 @@ func apiNodePoolFromDB(dbNodePool *db.NodePool, count db.NodePoolCounts) api.Nod
 		MaxSurge:                    maxSurge,
 		CurrentNodeSetID:            dbNodePool.CurrentNodeSetID,
 		TeleportEnabled:             &dbNodePool.TeleportEnabled,
+		NodeAgentConfig:             apiNodeAgentSettingsFromDB(dbNodePool.NodeAgent),
 
 		Nico:        apiNicoNodePoolProviderFromDB(dbNodePool.Nico),
 		Infra:       apiInfraNodePoolProviderFromDB(dbNodePool.Capi),
@@ -1148,6 +1154,7 @@ func dbNodePoolFromAPI(
 		TeleportEnabled:             teleportEnabled,
 		MachineAnnotations:          db.CloneStringMap(req.MachineAnnotations),
 		MachineLabels:               db.CloneStringMap(req.MachineLabels),
+		NodeAgent:                   dbNodeAgentSettingsFromAPI(req.NodeAgentConfig),
 	}
 
 	switch {

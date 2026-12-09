@@ -384,6 +384,12 @@ func (s *clusterService) preflightCheckCreateClusterRequest(
 // validateNodeAgentProfile rejects new nodes of nodePool that could never
 // join under this deployment's node-agent settings, profile.
 func validateNodeAgentProfile(profile db.Node, cluster db.Cluster, nodePool db.NodePool) error {
+	// The token source is provider-independent, so it is checked here, not per
+	// provider.
+	profile.NodeAgent = db.CloneNodeAgentSettings(nodePool.NodeAgent)
+	if err := profile.ValidateNodeAgentTokenSource(); err != nil {
+		return fmt.Errorf("this deployment's node-agent settings do not support the pool's token source: %w", err)
+	}
 	validator, err := clients.GetNodeAgentProfileValidator(cluster)
 	if err != nil {
 		return err
@@ -405,6 +411,7 @@ func validateControlPlaneNodeAgentProfile(profile db.Node, cluster db.Cluster, s
 	var nodeSet db.NodeSet
 	var nodePool db.NodePool
 	nodeProvider.ApplyControlPlaneConfigPayloads(db.Node{}, spec, &nodeSet, &nodePool)
+	nodePool.NodeAgent = spec.NodeAgentConfig.NodeAgentSettings()
 	return validateNodeAgentProfile(profile, cluster, nodePool)
 }
 
@@ -629,6 +636,7 @@ func (s *clusterService) createInitialNodePools(ctx context.Context, tx db.Tx, c
 			ProvisioningMonitorDisabled: nodePoolConfig.ProvisioningMonitorDisabled,
 			RecycleBudget:               nodePoolConfig.RecycleBudget,
 			TeleportEnabled:             nodePoolConfig.TeleportEnabled,
+			NodeAgentConfig:             nodePoolConfig.NodeAgentConfig,
 			Nico:                        nodePoolConfig.Nico,
 			Infra:                       nodePoolConfig.Infra,
 			MachineAnnotations:          nodePoolConfig.MachineAnnotations,
@@ -1036,6 +1044,9 @@ func (s *clusterService) applyClusterControlPlaneConfigUpdate(ctx context.Contex
 			return err
 		}
 	}
+	if err := applyControlPlaneExtraArgsUpdate(cluster.ControlPlaneConfig.ControlPlaneConfigSpec, &controlPlaneConfigSpec, req); err != nil {
+		return err
+	}
 
 	// A PATCH must not clear a required field or persist a spec that create would
 	// reject (Forge instanceTypePreference/release or the CAPI
@@ -1064,6 +1075,34 @@ func (s *clusterService) applyClusterControlPlaneConfigUpdate(ctx context.Contex
 		ChangeReason: "cluster PATCH controlPlaneConfig",
 	}); err != nil {
 		return fmt.Errorf("create control plane configuration spec row: %w", err)
+	}
+	return nil
+}
+
+// applyControlPlaneExtraArgsUpdate replaces each component's arguments the
+// request carries; a component it leaves out keeps them. When the version or any
+// arguments change, the resulting arguments are checked against the target
+// version, including those carried over: a later NVKE release may have started
+// setting one of their flags.
+func applyControlPlaneExtraArgsUpdate(current db.ControlPlaneConfigSpec, spec *db.ControlPlaneConfigSpec, req *api.UpdateClusterControlPlaneConfig) error {
+	if req.APIServer != nil {
+		spec.APIServerExtraArgs = componentExtraArgsFromAPI(req.APIServer)
+	}
+	if req.ControllerManager != nil {
+		spec.ControllerManagerExtraArgs = componentExtraArgsFromAPI(req.ControllerManager)
+	}
+	if req.Scheduler != nil {
+		spec.SchedulerExtraArgs = componentExtraArgsFromAPI(req.Scheduler)
+	}
+	if spec.KubeadmConfigEqual(current) {
+		return nil
+	}
+	if err := kubeadmconfig.ValidateExtraArgs(spec.KubernetesVersion, kubeadmconfig.ExtraArgs{
+		APIServer:         spec.APIServerExtraArgs,
+		ControllerManager: spec.ControllerManagerExtraArgs,
+		Scheduler:         spec.SchedulerExtraArgs,
+	}); err != nil {
+		return newBadRequestErrorf("controlPlaneConfig: %s", err)
 	}
 	return nil
 }
@@ -1209,6 +1248,15 @@ func (s *clusterService) applyClusterLevelControlPlaneSpecUpdate(
 		cluster.ControlPlaneConfig.DesiredCount = *req.DesiredCount
 	}
 
+	if req.NodeAgentConfig != nil && req.NodeAgentConfig.Authentication != nil {
+		if err := validateNodeAgentAuthentication(req.NodeAgentConfig.Authentication); err != nil {
+			return newBadRequestErrorf("%s", err)
+		}
+		requested := dbNodeAgentAuthenticationFromAPI(req.NodeAgentConfig.Authentication)
+		if !nodeAgentAuthenticationEquivalent(requested, spec.NodeAgentConfig.Authentication) {
+			return newBadRequestErrorf("nodeAgentConfig.authentication is set at creation and cannot be changed")
+		}
+	}
 	if req.NodeAgentConfig != nil && req.NodeAgentConfig.Version != nil {
 		version, err := canonicalNodeAgentVersion(*req.NodeAgentConfig.Version)
 		if err != nil {
@@ -1844,10 +1892,15 @@ func apiNodeAgentUpgradeFromDB(upgrade *db.NodeAgentUpgrade) *api.NodeAgentUpgra
 }
 
 func apiNodeAgentConfigFromDB(config db.NodeAgentConfig) *api.NodeAgentConfig {
-	if config.Version == "" {
+	authentication := apiNodeAgentAuthenticationFromDB(config.Authentication)
+	if config.Version == "" && authentication == nil {
 		return nil
 	}
-	return &api.NodeAgentConfig{Version: &config.Version}
+	out := &api.NodeAgentConfig{Authentication: authentication}
+	if config.Version != "" {
+		out.Version = &config.Version
+	}
+	return out
 }
 
 func agentUpgradeBlocksMaintenance(cluster db.Cluster, request *api.UpdateClusterJSONRequestBody) bool {

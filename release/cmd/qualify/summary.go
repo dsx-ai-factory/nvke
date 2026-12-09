@@ -146,8 +146,11 @@ a row.`,
 
 // planSummary renders a plan as Markdown.
 func planSummary(plan *qualification.Plan, dryRun bool) string {
-	overridden := func(name string) string {
-		if contains(plan.Overrides, name) {
+	// What an override chose is read from each entry, because a version
+	// override reaches only the streams on its minor and the plan's Overrides
+	// names it for all of them.
+	overridden := func(v qualification.ComponentVersion) string {
+		if v.Overridden {
 			return "yes"
 		}
 		return ""
@@ -247,13 +250,13 @@ func parameters(b *strings.Builder, p qualification.Parameters) {
 
 // entries writes one table of resolved entries, or nothing for none rather than
 // a header over no rows.
-func entries(b *strings.Builder, kind string, versions []qualification.ComponentVersion, overridden func(string) string) {
+func entries(b *strings.Builder, kind string, versions []qualification.ComponentVersion, overridden func(qualification.ComponentVersion) string) {
 	if len(versions) == 0 {
 		return
 	}
 	fmt.Fprintf(b, "\n| %s | Version | URL | Overridden |\n|---|---|---|---|\n", kind)
 	for _, v := range versions {
-		row(b, text(v.Name), code(v.Version), code(location(v.URL)), overridden(v.Name))
+		row(b, text(v.Name), code(v.Version), code(location(v.URL)), overridden(v))
 	}
 }
 
