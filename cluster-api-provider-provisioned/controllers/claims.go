@@ -112,7 +112,8 @@ func (r *MachineReconciler) claimIPAddress(
 		existing.Spec.MachineUID == string(machine.UID) {
 		return ctrl.Result{}, nil
 	}
-	if existing.Spec.ClusterName == clusterName {
+	// A claim is stale only when its holder is in the same namespace; cluster names repeat across namespaces.
+	if existing.Spec.ClusterName == clusterName && existing.Spec.MachineNamespace == machine.Namespace {
 		return ctrl.Result{}, fmt.Errorf(
 			"%w: claim %q for IP address %q belongs to machine %s/%s with UID %q; verify the host is safe before deleting the claim",
 			errHostClaimedByStaleMachine, existing.Name, ipAddress,
