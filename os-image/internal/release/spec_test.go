@@ -48,9 +48,6 @@ spec:
       conflicts: [snapd]
     components:
       storage: {provides: nvke-node-storage, default: nvke-node-storage-lvm, alternatives: [nvke-node-storage-lvm-luks]}
-  kubernetes:
-    streams: [1.37.2, 1.36.3]
-    cni: {calico: [3.30.1], ovn: [2.4.2]}
   metapackages:
     kata: ["erofs-utils (>= 1.8.2)"]
   patch:
@@ -108,8 +105,6 @@ func TestParse(t *testing.T) {
 		{name: "depends listed twice", old: "[ubuntu-server-minimal, nvke-agent]", new: `[nvke-agent, "nvke-agent (>= 1.0)"]`, wantErr: []string{`"nvke-agent" is listed twice`}},
 		{name: "conflict that is also a depend", old: "conflicts: [snapd]", new: "conflicts: [nvke-agent]", wantErr: []string{`"nvke-agent" is also a Depends`}},
 		{name: "default among alternatives", old: "alternatives: [nvke-node-storage-lvm-luks]", new: "alternatives: [nvke-node-storage-lvm]", wantErr: []string{"is the default"}},
-		{name: "bad stream", old: "[1.37.2, 1.36.3]", new: "[1.37, v1.36.3]", wantErr: []string{`"1.37" is not a major.minor.patch`, `"v1.36.3" is not a major.minor.patch`}},
-		{name: "unknown cni", old: "ovn: [2.4.2]", new: "cilium: [1.16.0]", wantErr: []string{`"cilium" is not one of`}},
 		{name: "bad group name", old: "    kata:", new: "    Kata_VM:", wantErr: []string{`"Kata_VM" is not a group name`}},
 		{name: "group renders the base", old: "    kata:", new: "    base:", wantErr: []string{`group "base" renders nvke-node-base, which the spec already names`}},
 		{name: "group renders a component", old: "    kata:", new: "    storage:", wantErr: []string{`group "storage" renders nvke-node-storage`}},
@@ -147,14 +142,14 @@ func TestValidateReportsEveryProblem(t *testing.T) {
 	require.NoError(t, err)
 	r.Spec.Architectures = nil
 	r.Spec.Verify.ForeignPackages = ""
-	r.Spec.Kubernetes.Streams = nil
+	r.Metadata.Name = ""
 
 	err = r.Validate()
 	require.ErrorIs(t, err, ErrInvalid)
 	for _, want := range []string{
 		"spec.architectures: must not be empty",
 		"spec.verify.foreignPackages",
-		"spec.kubernetes.streams: must not be empty",
+		"metadata.name",
 	} {
 		assert.Contains(t, err.Error(), want)
 	}

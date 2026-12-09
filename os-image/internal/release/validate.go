@@ -37,7 +37,6 @@ var SeriesVersion = map[string]string{"noble": "24.04", "resolute": "26.04"}
 var (
 	pockets        = []string{"release", "updates", "backports", "security", "proposed"}
 	components     = []string{"main", "restricted", "universe", "multiverse"}
-	cnis           = []string{"calico", "ovn"}
 	foreignActions = []string{"fail", "warn"}
 	verifySets     = map[string][]string{"kubernetes": {"installed-stream"}}
 
@@ -45,7 +44,6 @@ var (
 	relation = regexp.MustCompile(`^([a-z0-9][a-z0-9+.-]+)(?: \((?:<<|<=|=|>=|>>) [0-9A-Za-z.+~:-]+\))?$`)
 	glob     = regexp.MustCompile(`^[a-z0-9*?+.-]+$`)
 	group    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
-	stream   = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 )
 
 // Validate reports every problem in the spec, joined, wrapping ErrInvalid.
@@ -65,7 +63,6 @@ func (r *Release) Validate() error {
 		v.pointer(s.Pointer)
 	}
 	v.packages(&s.Packages)
-	v.kubernetes(&s.Kubernetes)
 	v.groups(s)
 	for i, p := range s.Patch.Exclude {
 		v.glob(fmt.Sprintf("spec.patch.exclude[%d]", i), p)
@@ -258,21 +255,6 @@ func (v *validator) groups(s *Spec) {
 
 // GroupPackage is the metapackage a group renders.
 func GroupPackage(group string) string { return "nvke-node-" + group }
-
-func (v *validator) kubernetes(k *Kubernetes) {
-	v.streams("spec.kubernetes.streams", k.Streams)
-	for _, c := range sortedKeys(k.CNI) {
-		v.check(slices.Contains(cnis, c), "spec.kubernetes.cni: %q is not one of %v", c, cnis)
-		v.streams("spec.kubernetes.cni."+c, k.CNI[c])
-	}
-}
-
-func (v *validator) streams(field string, values []string) {
-	v.set(field, values, nil)
-	for _, s := range values {
-		v.check(stream.MatchString(s), "%s: %q is not a major.minor.patch version", field, s)
-	}
-}
 
 func (v *validator) verify(vf *Verify) {
 	v.check(slices.Contains(foreignActions, vf.ForeignPackages),

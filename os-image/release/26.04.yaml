@@ -63,13 +63,6 @@ spec:
       # No conflicts yet: snapd and unattended-upgrades are installed today, and
       # the build only masks unattended-upgrades.
 
-  kubernetes:
-    # erofs on 26.04 needs containerd 2.2, so 1.35 is the floor (SPEC.md).
-    streams: [1.37.2, 1.36.3, 1.35.3]
-    cni:
-      calico: [3.30.1]
-      ovn: [2.4.2]
-
   # Each group renders nvke-node-<group>, which the base depends on.
   metapackages:
     kata: ["erofs-utils (>= 1.8.2)"]   # Kata's mkfs.erofs; 24.04 has only 1.7

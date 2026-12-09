@@ -52,9 +52,8 @@ type Spec struct {
 	// Bootloader maps each architecture to the boot packages the installer adds.
 	Bootloader map[string][]string `json:"bootloader"`
 	// Pointer is rendered into the pointer package; absent until a release ships one.
-	Pointer    *Pointer   `json:"pointer,omitempty"`
-	Packages   Packages   `json:"packages"`
-	Kubernetes Kubernetes `json:"kubernetes"`
+	Pointer  *Pointer `json:"pointer,omitempty"`
+	Packages Packages `json:"packages"`
 	// Metapackages maps a group to its Depends. Each renders nvke-node-<group>,
 	// and the base depends on every group without listing it.
 	Metapackages map[string][]string `json:"metapackages,omitempty"`
@@ -144,13 +143,6 @@ type Component struct {
 	Provides     string   `json:"provides"`
 	Default      string   `json:"default"`
 	Alternatives []string `json:"alternatives,omitempty"`
-}
-
-// Kubernetes is the catalog of streams and CNI debs; the base depends on none of it.
-type Kubernetes struct {
-	Streams []string `json:"streams"`
-	// CNI maps a CNI to its streams.
-	CNI map[string][]string `json:"cni,omitempty"`
 }
 
 // Patch lists the packages only a full release may move.
