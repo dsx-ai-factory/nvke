@@ -55,8 +55,8 @@ KAPS_RECIPES_ROOT ?= oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:latest
 # runs on the lane's amd64 runner whatever the tenant's architecture, so amd64
 # is the only platform needed. aicr_<version>_linux_amd64.tar.gz.
 # 1.2.0 is the first release with the NVKE recipe (gb200-nvke-ubuntu-training).
-AICR_VERSION ?= 1.2.0
-AICR_SHA256_AMD64 ?= 3ff6935fd7988373903a2a30f1c24a74a5f8a9052a310615db19fcfec4cfe9a2
+AICR_VERSION ?= 1.4.0
+AICR_SHA256_AMD64 ?= b427d9054733b36bb077f66475189e2a3e94a9fcb58adac1d06041ae06fe1792
 
 KUBECONFORM_VERSION ?= v0.7.0
 # .github/actions/setup-kubeconform installs it for chart.yml, on ubuntu-latest,
