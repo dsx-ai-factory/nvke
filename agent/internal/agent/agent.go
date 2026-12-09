@@ -676,20 +676,18 @@ func (s *NodeAgentServer) joinRunningLocked() bool {
 	}
 }
 
-// stopKubeadmJoin cancels a running kubeadm join and waits until it has exited
-// and written its final status. It reports whether a join was running.
-func (s *NodeAgentServer) stopKubeadmJoin(ctx context.Context) (bool, error) {
-	s.joinMu.Lock()
-	running, cancel, done := s.joinRunningLocked(), s.joinCancel, s.joinDone
-	s.joinMu.Unlock()
-	if !running {
+// stopKubeadmJoinLocked cancels a running kubeadm join and waits until it has
+// exited and written its final status. It reports whether a join was running.
+// The caller holds joinMu; the join goroutine never takes it.
+func (s *NodeAgentServer) stopKubeadmJoinLocked(ctx context.Context) (bool, error) {
+	if !s.joinRunningLocked() {
 		return false, nil
 	}
 
 	slog.Info("stopping the running kubeadm join")
-	cancel()
+	s.joinCancel()
 	select {
-	case <-done:
+	case <-s.joinDone:
 		return true, nil
 	case <-ctx.Done():
 		return true, fmt.Errorf("waiting for kubeadm join to exit: %w", ctx.Err())
@@ -701,7 +699,9 @@ func (s *NodeAgentServer) stopKubeadmJoin(ctx context.Context) (bool, error) {
 // first, while its etcd still runs, and resets the node after that.
 func (s *NodeAgentServer) CancelKubeadmJoin(ctx context.Context, _ *pb.CancelKubeadmJoinRequest) (*pb.CancelKubeadmJoinResponse, error) {
 	defer logRPCSpan(ctx, "CancelKubeadmJoin")()
-	canceled, err := s.stopKubeadmJoin(ctx)
+	s.joinMu.Lock()
+	canceled, err := s.stopKubeadmJoinLocked(ctx)
+	s.joinMu.Unlock()
 	if err != nil {
 		slog.Error("failed to cancel kubeadm join", "err", err)
 		return nil, status.FromContextError(ctx.Err()).Err()
@@ -809,7 +809,8 @@ func (s *NodeAgentServer) processKubeadmJoin(ctx context.Context, args []string,
 			slog.Error("failed to tighten kubelet file modes", "err", err)
 		}
 	}
-	ns.CompletedPhases = append(ns.CompletedPhases, JoinPhase)
+	// ns shares its array with the live status; Clip makes the append copy it.
+	ns.CompletedPhases = append(slices.Clip(ns.CompletedPhases), JoinPhase)
 }
 
 // kubeadmResetArgs is the argv every kubeadm reset in this package starts from.
@@ -1381,14 +1382,24 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	slog.Info("executing kubeadm reset")
 
 	// A join left running would go on beside the reset, and its final status
-	// would overwrite the reset's.
-	if _, err := s.stopKubeadmJoin(ctx); err != nil {
+	// would overwrite the reset's. Held for the whole reset, so a join requested
+	// meanwhile waits and then sees the reset's status.
+	s.joinMu.Lock()
+	defer s.joinMu.Unlock()
+	if _, err := s.stopKubeadmJoinLocked(ctx); err != nil {
 		slog.Error("failed to stop the running kubeadm join before reset", "err", err)
 		return nil, status.FromContextError(ctx.Err()).Err()
 	}
 
-	defer s.Persister.Persist(s.NodeStatus) //nolint:all
+	defer func() {
+		s.mu.Lock()
+		statusCopy := cloneNodeStatus(s.NodeStatus)
+		s.mu.Unlock()
+		s.Persister.Persist(&statusCopy) //nolint:errcheck
+	}()
+	s.mu.Lock()
 	s.NodeStatus.Phase = ResetPhase
+	s.mu.Unlock()
 
 	cmdArgs := kubeadmResetArgs()
 
@@ -1410,7 +1421,9 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 		err := os.WriteFile("/tmp/kubeadm-reset-config.yaml", []byte(req.ResetConfig), 0o644)
 		if err != nil {
 			slog.Error("failed to write kubeadm reset config", "err", err)
+			s.mu.Lock()
 			s.NodeStatus.Status = ErrorStatus
+			s.mu.Unlock()
 			return nil, err
 		}
 		cmdArgs = append(cmdArgs, "--config", "/tmp/kubeadm-reset-config.yaml")
@@ -1428,7 +1441,8 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 		s.NodeStatus.Status = "reset"
 		s.NodeStatus.CNIPluginStatus = ""
 		s.NodeStatus.CurrentMessage = "node successfully reset/deleted"
-		s.NodeStatus.CompletedPhases = append(s.NodeStatus.CompletedPhases, string(ResetPhase))
+		// Clip so the append never writes into an array a status copy shares.
+		s.NodeStatus.CompletedPhases = append(slices.Clip(s.NodeStatus.CompletedPhases), string(ResetPhase))
 	}
 	s.mu.Unlock()
 

@@ -59,6 +59,9 @@ type MockRunner struct {
 	Err      error
 	Runners  []runner
 	RunCalls int
+
+	// mu guards RunCalls, which concurrent commands update.
+	mu sync.Mutex
 }
 
 type concurrentScriptRunner struct {
@@ -117,7 +120,9 @@ func (m *MockRunner) Run(
 	args []string,
 	opts *nvkeutils.CommandOptions,
 ) ([]byte, error) { //nolint:ireturntring
+	m.mu.Lock()
 	m.RunCalls++
+	m.mu.Unlock()
 	for _, runner := range m.Runners {
 		match, output, err := runner(name, args, opts)
 		if match {
@@ -741,7 +746,7 @@ func TestExecuteKubeadmJoinRefusesWhileAJoinRuns(t *testing.T) {
 	server.Runner = blockingJoinRunner(started, commands)
 	startBlockingJoin(t, server, started)
 	t.Cleanup(func() {
-		_, err := server.stopKubeadmJoin(context.Background())
+		_, err := server.CancelKubeadmJoin(context.Background(), &pb.CancelKubeadmJoinRequest{})
 		assert.NoError(t, err)
 	})
 	server.mu.Lock()
@@ -756,6 +761,61 @@ func TestExecuteKubeadmJoinRefusesWhileAJoinRuns(t *testing.T) {
 	assert.Equal(t, ErrorStatus, resp.Status)
 	assert.Equal(t, "node is already joined or pending join", resp.ErrorMessage)
 	assert.Equal(t, []string{"join started"}, commands.list())
+}
+
+// TestKubeadmJoinCancelResetAndStatusRunConcurrently runs joins, cancels,
+// resets and status reads against one server at once. Its checks are the race
+// detector's and the deadline: the join lock and the status lock must keep
+// them apart without deadlocking.
+func TestKubeadmJoinCancelResetAndStatusRunConcurrently(t *testing.T) {
+	server := newKubeadmFileTestServer(t)
+	server.NodeStatus = &NodeStatus{}
+	server.Runner = &MockRunner{Runners: []runner{
+		func(name string, args []string, opts *nvkeutils.CommandOptions) (bool, []byte, error) {
+			switch {
+			case name == "kubeadm" && slices.Contains(args, "join"):
+				select {
+				case <-opts.Context.Done():
+				case <-time.After(100 * time.Microsecond):
+				}
+				// A failed join lets the next request start another.
+				return true, nil, errors.New("join failed")
+			case name == "kubeadm" && slices.Contains(args, "reset"):
+				return true, []byte("ok"), nil
+			}
+			return false, nil, nil
+		},
+	}}
+	ctx := context.Background()
+	joinRequest := &pb.KubeadmJoinRequest{KubeadmJoinString: "kubeadm join 1.2.3.4:6443 --token abcdef"}
+
+	var wg sync.WaitGroup
+	repeat := func(call func()) {
+		wg.Go(func() {
+			for range 100 {
+				call()
+			}
+		})
+	}
+	for range 3 {
+		repeat(func() { _, _ = server.ExecuteKubeadmJoin(ctx, joinRequest) })
+	}
+	repeat(func() { _, _ = server.CancelKubeadmJoin(ctx, &pb.CancelKubeadmJoinRequest{}) })
+	repeat(func() { _, _ = server.ExecuteKubeadmReset(ctx, &pb.KubeadmResetRequest{}) })
+	repeat(func() { _, _ = server.GetKubeadmStatus(ctx, &pb.KubeadmStatusRequest{}) })
+
+	finished := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(30 * time.Second):
+		t.Fatal("concurrent join, cancel, reset and status calls did not finish")
+	}
+	_, err := server.CancelKubeadmJoin(ctx, &pb.CancelKubeadmJoinRequest{})
+	require.NoError(t, err)
 }
 
 func TestMarkInterruptedJoin(t *testing.T) {
