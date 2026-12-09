@@ -93,6 +93,30 @@ linters:
           deny:
             - pkg: github.com/pkg/errors
               desc: use stdlib instead
+        # material and sealing never import each other; only
+        # agent/internal/relayops composes them.
+        material:
+          list-mode: lax
+          files:
+            - "**/agent/internal/material/**"
+          deny:
+            - pkg: github.com/dsx-ai-factory/nvke/agent/internal/sealing
+              desc: material must not depend on sealing; compose them in relayops
+            - pkg: google.golang.org/grpc
+              desc: material must not depend on gRPC; map its errors to codes in the handler
+            - pkg: github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto
+              desc: material has its own types; map proto messages to them in the handler
+        sealing:
+          list-mode: lax
+          files:
+            - "**/agent/internal/sealing/**"
+          deny:
+            - pkg: github.com/dsx-ai-factory/nvke/agent/internal/material
+              desc: sealing must not depend on material; compose them in relayops
+            - pkg: google.golang.org/grpc
+              desc: sealing must not depend on gRPC; map its errors to codes in the handler
+            - pkg: github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto
+              desc: sealing has its own types; map proto messages to them in the handler
     dupl:
       threshold: 100
     funlen:
