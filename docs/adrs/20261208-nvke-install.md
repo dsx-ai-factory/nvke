@@ -10,7 +10,7 @@ either built within this repository or pulled from public sources.
 `nvkectl bootstrap site` installs from a bootstrap manifest embedded in the
 binary (`nvkectl get bootstrap-manifest`), which pins chart versions but does
 not verify digests. `--release` and `render deploy-path --release` can pin some
-images to an NVIDIA Kuberenetes Recipe (NVKR) release, but there is no process
+images to an NVIDIA Kubernetes Recipe (NVKR) release, but there is no process
 to create a repeatable, verifiable package of all artifacts.
 
 There are two install scenarios that are supported in NVKE:
@@ -30,8 +30,7 @@ NVKR.  These will define ownership boundaries for install content, install
 artifact assembly and deploy time configuration.
 
 - NVKR: artifacts required for install scenarios (recipes, catalog, config),
-  where each scenario has a different set of components.  e.g. the seed
-  scenario won't have SPIRE
+  where each scenario has a different set of components.  
 - NVKE: install manifest
 
 The NVKR artifact design is in
