@@ -1378,6 +1378,15 @@ a broken site does not wait out every later check.
 
 In either lane the tenant gets one worker, or N with `-e2e.tenant-workers=N`,
 and the site lane's capacity check asks for the same N.
+`-e2e.min-worker-ready-percent=P` (1–100, default 100) sets the minimum
+percentage of desired worker nodes that must finish deploying, rounded up
+(`ceil(N * P / 100)`). Control-plane and monitoring nodes always require 100%.
+When set below 100, the readiness check polls for 100% first and waits
+`-e2e.worker-readiness-grace` (default `15m`) after the threshold is met before
+accepting partial readiness; any workers that never finish deployment are
+recorded and excluded from downstream node and TPM checks, still-NotReady
+tolerated workers are subtracted from each DaemonSet's desired count (floor 1),
+and the Ready worker count is passed to `kaps-bench`.
 
 On Forge the tenant gets one control-plane node, or C with
 `-e2e.tenant-control-plane-nodes=C`, and the site lane's capacity check asks for

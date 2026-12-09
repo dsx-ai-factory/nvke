@@ -120,6 +120,10 @@ type siteChecks struct {
 	// on a control-plane node, kubeadm's taint; any other taint that keeps
 	// pods off a node fails.
 	declaredTaints func(ctx context.Context) (map[string][]corev1.Taint, error)
+	// toleratedUnreadyNodes, set only on a tenant run whose readiness step
+	// accepted partial worker readiness under -e2e.min-worker-ready-percent,
+	// names worker nodes to exclude from the node Ready and DaemonSet checks.
+	toleratedUnreadyNodes func() map[string]bool
 	// certManager requires cert-manager: its Certificates checked, and an
 	// Issuer tried.
 	certManager bool
@@ -279,7 +283,11 @@ func validateSitePostDeploy(resolve func() (site.Cluster, site.Spec, bool), chec
 					return err
 				}
 			}
-			return joinProblems("nodes", nodeProblems(nodes.Items, declared))
+			checkedNodes := nodes.Items
+			if checks.toleratedUnreadyNodes != nil {
+				checkedNodes, _ = filterOutToleratedK8sNodes(nodes.Items, checks.toleratedUnreadyNodes())
+			}
+			return joinProblems("nodes", nodeProblems(checkedNodes, declared))
 		}).WithContext(ctx).WithTimeout(siteCheck).WithPolling(sitePoll).Should(Succeed())
 	}, Label("readiness", "site-software"), NodeTimeout(siteCheck+time.Minute))
 
@@ -301,8 +309,18 @@ func validateSitePostDeploy(resolve func() (site.Cluster, site.Spec, bool), chec
 			d, otherD := splitScope(checks.scope, deployments.Items, func(d appsv1.Deployment) string { return d.Namespace })
 			st, otherSt := splitScope(checks.scope, statefulSets.Items, func(st appsv1.StatefulSet) string { return st.Namespace })
 			ds, otherDs := splitScope(checks.scope, daemonSets.Items, func(ds appsv1.DaemonSet) string { return ds.Namespace })
+			toleratedDSUnready := 0
+			if checks.toleratedUnreadyNodes != nil {
+				if tolerated := checks.toleratedUnreadyNodes(); len(tolerated) > 0 {
+					var nodes corev1.NodeList
+					if err := c.List(ctx, &nodes); err != nil {
+						return err
+					}
+					_, toleratedDSUnready = filterOutToleratedK8sNodes(nodes.Items, tolerated)
+				}
+			}
 			outside = workloadProblems(nil, otherD, otherSt, otherDs)
-			return joinProblems("workloads", workloadProblems(checks.namespaces, d, st, ds))
+			return joinProblems("workloads", workloadProblemsWithToleratedNodes(checks.namespaces, d, st, ds, toleratedDSUnready))
 		}).WithContext(ctx).WithTimeout(siteSettle).WithPolling(sitePoll).Should(Succeed())
 	}, Label("readiness", "site-software"), NodeTimeout(siteSettle+time.Minute))
 
@@ -589,6 +607,10 @@ func nodeReady(node corev1.Node) bool {
 // only on a ready pod: a Deployment scaled to zero, or a DaemonSet that
 // selects no node, is healthy but runs nothing.
 func workloadProblems(required []siteNamespace, deployments []appsv1.Deployment, statefulSets []appsv1.StatefulSet, daemonSets []appsv1.DaemonSet) []string {
+	return workloadProblemsWithToleratedNodes(required, deployments, statefulSets, daemonSets, 0)
+}
+
+func workloadProblemsWithToleratedNodes(required []siteNamespace, deployments []appsv1.Deployment, statefulSets []appsv1.StatefulSet, daemonSets []appsv1.DaemonSet, toleratedUnreadyNodes int) []string {
 	var problems []string
 	populated := map[string]bool{}
 	for _, d := range deployments {
@@ -612,7 +634,11 @@ func workloadProblems(required []siteNamespace, deployments []appsv1.Deployment,
 	for _, ds := range daemonSets {
 		s := ds.Status
 		populated[ds.Namespace] = populated[ds.Namespace] || s.NumberReady > 0
-		if s.ObservedGeneration < ds.Generation || s.NumberReady < s.DesiredNumberScheduled || s.NumberAvailable < s.DesiredNumberScheduled {
+		minReady := s.DesiredNumberScheduled
+		if toleratedUnreadyNodes > 0 && s.DesiredNumberScheduled > 0 {
+			minReady = max(1, s.DesiredNumberScheduled-int32(toleratedUnreadyNodes))
+		}
+		if s.ObservedGeneration < ds.Generation || s.NumberReady < minReady || s.NumberAvailable < minReady {
 			problems = append(problems, fmt.Sprintf("DaemonSet %s/%s: %d of %d ready, %d available",
 				ds.Namespace, ds.Name, s.NumberReady, s.DesiredNumberScheduled, s.NumberAvailable))
 		}
