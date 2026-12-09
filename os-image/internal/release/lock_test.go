@@ -235,3 +235,28 @@ func TestSpecDigest(t *testing.T) {
 	d3, _ := SpecDigest(r)
 	assert.NotEqual(t, d, d3)
 }
+
+// TestCommittedLocks keeps each committed lock readable and resolved from its
+// spec as it stands, so a spec edit without a relock fails here, not only in
+// the image build's lock-check.
+func TestCommittedLocks(t *testing.T) {
+	locks, err := filepath.Glob(filepath.Join("..", "..", "release", "*.lock.yaml"))
+	require.NoError(t, err)
+	for _, path := range locks {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			l, err := ParseLockStrict(data)
+			require.NoError(t, err)
+			spec, err := Load(strings.TrimSuffix(path, ".lock.yaml") + ".yaml")
+			require.NoError(t, err)
+			digest, err := SpecDigest(spec)
+			require.NoError(t, err)
+			assert.Equal(t, digest, l.Metadata.Spec, "the spec changed; run make -C os-image lock")
+			assert.Equal(t, spec.Metadata.Series, l.Metadata.Series)
+			for _, arch := range spec.Spec.Architectures {
+				assert.NotEmpty(t, l.Packages[arch], "no %s packages", arch)
+			}
+		})
+	}
+}

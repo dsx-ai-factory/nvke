@@ -1,0 +1,155 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package apt
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	oserr "github.com/dsx-ai-factory/nvke/os-image/internal/errors"
+	"github.com/dsx-ai-factory/nvke/os-image/internal/lock"
+)
+
+const sum = "ecdb6e87f94d9a9c5aa51e89c8b635b1f364476f318a92782b46542407627745"
+
+func pkg(name, version, extra string) string {
+	return "Package: " + name + "\nVersion: " + version + "\nArchitecture: amd64\nMaintainer: t\n" + extra +
+		"Filename: pool/" + name + ".deb\nSize: 10\nSHA256: " + sum + "\nDescription: t\n"
+}
+
+func needApt(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("apt-get"); err != nil {
+		t.Skip("apt-get is not on PATH")
+	}
+}
+
+func code(t *testing.T, err error) oserr.Code {
+	t.Helper()
+	var coded *oserr.Error
+	require.ErrorAs(t, err, &coded)
+	return coded.Code
+}
+
+// TestResolveFixture resolves against flat fixture repositories: no network.
+func TestResolveFixture(t *testing.T) {
+	needApt(t)
+	ctx := context.Background()
+	sources := []lock.Source{
+		{Origin: "ubuntu", Stanzas: []string{
+			pkg("base-files", "13", "Essential: yes\nPriority: required\n"),
+			pkg("libc6", "2.42", "Priority: required\n"),
+			pkg("app", "1.0", "Depends: lib (>= 1), libibverbs1\nRecommends: extra\n"),
+			pkg("lib", "1.2", ""),
+			pkg("extra", "3", ""),
+			pkg("libibverbs1", "61.0-2", ""),
+			pkg("snapd", "2.70", ""),
+		}},
+		{Origin: "lock/doca", Pin: []string{"libibverbs1"}, Stanzas: []string{pkg("libibverbs1", "2607.0.8-1", "")}},
+		{Origin: "render", Stanzas: []string{pkg("nvke-node-base", "0", "Depends: app\nConflicts: snapd\n")}},
+	}
+	s, err := Resolver{}.Open(ctx, "amd64", sources)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, s.Close()) }()
+
+	assert.Equal(t, []string{"base-files", "libc6"}, s.Required())
+	assert.Equal(t, []string{"libibverbs1"}, s.Names("lock/doca"))
+	assert.NotEmpty(t, s.Version())
+
+	got, err := s.Resolve(ctx, []string{"nvke-node-base"})
+	require.NoError(t, err)
+	by := map[string]lock.Resolved{}
+	for _, r := range got {
+		by[r.Name] = r
+	}
+	assert.ElementsMatch(t, []string{"nvke-node-base", "app", "lib", "extra", "libibverbs1"}, keys(by), "Recommends are followed")
+	// The pin wins over Ubuntu's higher version, and the collision is reported.
+	assert.Equal(t, lock.Resolved{
+		Name: "libibverbs1", Arch: "amd64", Version: "2607.0.8-1", Origin: "lock/doca",
+		Size: 10, SHA256: sum, Filename: "pool/libibverbs1.deb", Also: []string{"ubuntu"},
+	}, by["libibverbs1"])
+	assert.Equal(t, "ubuntu", by["app"].Origin)
+	assert.Empty(t, by["app"].Also)
+
+	_, err = s.Resolve(ctx, []string{"nvke-node-base", "snapd"})
+	assert.Equal(t, oserr.CodeLockUnresolvable, code(t, err), "the base conflicts with snapd")
+	_, err = s.Resolve(ctx, []string{"no-such-package"})
+	assert.Equal(t, oserr.CodeLockUnresolvable, code(t, err))
+}
+
+func TestOpenFailsOnAnUnreachableSource(t *testing.T) {
+	needApt(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusGone) }))
+	defer srv.Close()
+	_, err := Resolver{Client: srv.Client()}.Open(context.Background(), "amd64", []lock.Source{
+		{Origin: "ubuntu", URI: srv.URL + "/ubuntu/20200101T000000Z", Suites: []string{"resolute"}, Components: []string{"main"}},
+	})
+	assert.Equal(t, oserr.CodeSnapshotExpired, code(t, err))
+}
+
+func TestUpdateError(t *testing.T) {
+	status := http.StatusNotFound
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/ubuntu/20200101T000000Z/dists/noble/InRelease", r.URL.Path)
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+	r := Resolver{Client: srv.Client()}
+	sources := []lock.Source{
+		{Origin: "local/nvke", Stanzas: []string{"x"}},
+		{Origin: "ubuntu", URI: srv.URL + "/ubuntu/20200101T000000Z", Suites: []string{"noble", "noble-updates"}},
+	}
+	ctx := context.Background()
+	assert.Equal(t, oserr.CodeSnapshotExpired, code(t, r.updateError(ctx, sources, nil, errors.New("exit 100"))))
+	status = http.StatusInternalServerError
+	err := r.updateError(ctx, sources, []byte("E: 500 Internal Server Error"), errors.New("exit 100"))
+	assert.Equal(t, oserr.CodeUnavailable, code(t, err))
+	assert.Contains(t, err.Error(), "500 Internal Server Error")
+}
+
+func TestListPrefix(t *testing.T) {
+	assert.Equal(t, "snapshot.ubuntu.com_ubuntu_20261119T000000Z_", listPrefix("https://snapshot.ubuntu.com/ubuntu/20261119T000000Z"))
+	assert.Equal(t, "_tmp_root_repos_3_", listPrefix("file:/tmp/root/repos/3"))
+}
+
+func TestIndexDebs(t *testing.T) {
+	if _, err := exec.LookPath("dpkg-deb"); err != nil {
+		t.Skip("dpkg-deb is not on PATH")
+	}
+	dir := t.TempDir()
+	build := filepath.Join(t.TempDir(), "pkg")
+	require.NoError(t, os.MkdirAll(filepath.Join(build, "DEBIAN"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(build, "DEBIAN/control"),
+		[]byte("Package: nvke-agent\nVersion: 1.0\nArchitecture: amd64\nMaintainer: t\nDepends: libc6\nDescription: t\n"), 0o644))
+	out, err := exec.Command("dpkg-deb", "--build", "--root-owner-group", build, filepath.Join(dir, "nvke-agent_1.0_amd64.deb")).CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	got, err := IndexDebs(context.Background(), dir)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "nvke-agent", lock.Field(got[0], "Package"))
+	assert.Equal(t, "libc6", lock.Field(got[0], "Depends"))
+	assert.Equal(t, "./nvke-agent_1.0_amd64.deb", lock.Field(got[0], "Filename"))
+	assert.Len(t, lock.Field(got[0], "SHA256"), 64)
+
+	_, err = IndexDebs(context.Background(), t.TempDir())
+	assert.Equal(t, oserr.CodeInputMissing, code(t, err))
+}
+
+func keys(m map[string]lock.Resolved) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}

@@ -19,6 +19,14 @@ func TestExitCodeContract(t *testing.T) {
 		CodeUnsupported: 10,
 		CodeUnavailable: 30,
 		CodeTimeout:     31,
+
+		CodeLockStale:        40,
+		CodeSnapshotExpired:  41,
+		CodeLockUnresolvable: 42,
+		CodeLockSchema:       43,
+		CodeInputMoved:       44,
+		CodeLockConflict:     45,
+		CodeInputMissing:     47,
 	}
 	if len(AllCodes) != len(snapshot) || len(exitCodes) != len(snapshot) {
 		t.Fatalf("AllCodes=%d exitCodes=%d snapshot=%d; add a new code to all three", len(AllCodes), len(exitCodes), len(snapshot))
