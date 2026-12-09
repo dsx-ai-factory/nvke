@@ -200,6 +200,24 @@ func (c *Client) UpdateControlPlaneConfigProfile(ctx context.Context, id openapi
 	return resp.JSON200, nil
 }
 
+// UpdateControlPlaneNico patches the cluster-level control-plane NICo settings
+// and enables control-plane node recycling, so a change that bumps the
+// configuration revision rolls the control plane.
+func (c *Client) UpdateControlPlaneNico(ctx context.Context, id openapi_types.UUID, nico api.NicoControlPlaneProviderUpdate) (*api.Cluster, error) {
+	enableRecycling := true
+	resp, err := c.api.UpdateClusterWithResponse(ctx, id, api.UpdateClusterRequest{
+		EnableCPNodeRecycling: &enableRecycling,
+		ControlPlaneConfig:    &api.UpdateClusterControlPlaneConfig{Nico: &nico},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("updating cluster %s control-plane nico settings: %w", id, err)
+	}
+	if resp.StatusCode() != 200 || resp.JSON200 == nil {
+		return nil, fmt.Errorf("updating cluster %s control-plane nico settings: unexpected status %s: %s", id, resp.Status(), resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
 // UpdateEtcdEncryption updates whether etcd encryption is enabled for a cluster.
 func (c *Client) UpdateEtcdEncryption(ctx context.Context, id openapi_types.UUID, enable bool) (*api.UpdateClusterClientResponse, error) {
 	resp, err := c.api.UpdateClusterWithResponse(ctx, id, api.UpdateClusterRequest{
