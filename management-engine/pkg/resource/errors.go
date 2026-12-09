@@ -112,6 +112,16 @@ func listFailure[E any](err error) error {
 	return public
 }
 
+// namespaceFailure reports a namespace create by the service identity as a service failure.
+func namespaceFailure[E any](err error) error {
+	public := readFailure[E](err)
+	if public.Status == http.StatusForbidden || public.Status == http.StatusUnauthorized {
+		public.Status = http.StatusServiceUnavailable
+		public.Code, public.Title = serviceUnavailableCode, "The service is temporarily unavailable."
+	}
+	return public
+}
+
 // projectionFailure keeps conversion details out of public diagnostics.
 func projectionFailure(err error) error {
 	public := problem(http.StatusInternalServerError, internalErrorCode, "The resource could not be returned.")
