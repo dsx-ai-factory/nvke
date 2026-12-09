@@ -101,6 +101,12 @@ type ControlPlaneConfigSpec struct {
 	SSHKeyGroupIDs       []string
 	SystemReservedMemory string
 	NodeLabels           map[string]string
+	// IpxeScript, BootstrapFiles, PreBootstrapCommands and PostBootstrapCommands are a NICo VMs control plane's
+	// explicit bootstrap inputs, used in place of Release.
+	IpxeScript            string
+	BootstrapFiles        []api.CloudInitFile
+	PreBootstrapCommands  []string
+	PostBootstrapCommands []string
 }
 
 // ClusterNetworkSpec describes the non-default network configuration to pass
@@ -716,8 +722,8 @@ func buildNicoVMSControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControl
 	if len(vpcPrefixIDs) == 0 {
 		return nil, fmt.Errorf("control plane config requires vpcPrefixIDs")
 	}
-	if cp.Release == "" || cp.ConfigProfile == "" {
-		return nil, fmt.Errorf("control plane config requires release and configProfile")
+	if (cp.Release == "" && cp.IpxeScript == "") || cp.ConfigProfile == "" {
+		return nil, fmt.Errorf("control plane config requires release or ipxeScript, and configProfile")
 	}
 
 	teleportDisabled := false
@@ -734,6 +740,10 @@ func buildNicoVMSControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControl
 			SSHKeyGroupIDs:         sshKeyGroupIDs,
 			Release:                cp.Release,
 			ConfigProfile:          cp.ConfigProfile,
+			IpxeScript:             cp.IpxeScript,
+			BootstrapFiles:         cp.BootstrapFiles,
+			PreBootstrapCommands:   cp.PreBootstrapCommands,
+			PostBootstrapCommands:  cp.PostBootstrapCommands,
 		},
 		SystemReservedMemory: systemReserved,
 		TeleportEnabled:      &teleportDisabled,

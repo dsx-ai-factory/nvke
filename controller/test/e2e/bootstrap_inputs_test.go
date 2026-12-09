@@ -36,12 +36,18 @@ const (
 
 var machineImageGVK = schema.GroupVersionKind{Group: "internal.nvke.nvidia.com", Version: "v1", Kind: "MachineImage"}
 
-// withNicoVMSBootstrapInputs moves every worker pool from its release onto
-// explicit bootstrap inputs. The iPXE script is left to
-// fillNicoVMSIpxeScript, which reads it from the management cluster.
+// withNicoVMSBootstrapInputs moves the control plane and every worker pool
+// from their release onto explicit bootstrap inputs. The iPXE script is left
+// to fillNicoVMSIpxeScript, which reads it from the management cluster.
 func withNicoVMSBootstrapInputs(spec *nvke.ClusterSpec) {
 	spec.CNIPlugin = CNIPluginOVN
 	spec.CNIVersion = nicoVMSBootstrapInputsCNIVersion
+	if cp := spec.ControlPlane.Config; cp != nil {
+		cp.Release = ""
+		cp.BootstrapFiles = nicoVMSBootstrapFiles()
+		cp.PreBootstrapCommands = nicoVMSPreBootstrapCommands(spec.KubernetesVersion, spec.CNIVersion)
+		cp.PostBootstrapCommands = postBootstrapMarkerCommands("create")
+	}
 	for i := range spec.Workers {
 		worker := &spec.Workers[i]
 		worker.Release = ""
@@ -56,8 +62,8 @@ func nicoVMSBootstrapFiles() []api.CloudInitFile {
 	return []api.CloudInitFile{{Path: bootstrapFileMarker, Owner: &owner, Permissions: &permissions, Content: bootstrapFileMarkerContent}}
 }
 
-// nicoVMSPreBootstrapCommands installs what the nico-vms release's runcmd
-// installs: the node agent, the kubeadm distribution, the SPIRE agent, the
+// nicoVMSPreBootstrapCommands installs what the nico-vms releases' runcmd
+// installs, the same for the control plane and workers: the node agent, the kubeadm distribution, the SPIRE agent, the
 // branch-built agent the lane serves, and the OVN packages.
 func nicoVMSPreBootstrapCommands(kubernetesVersion, cniVersion string) []string {
 	const install = "DEBIAN_FRONTEND=noninteractive apt-get install -y -o DPkg::Lock::Timeout=600 "
@@ -78,9 +84,9 @@ func postBootstrapMarkerCommands(revision string) []string {
 	return []string{fmt.Sprintf("echo %s > %s", revision, postBootstrapMarker)}
 }
 
-// fillNicoVMSIpxeScript sets every explicit worker pool's iPXE script to the
-// one the installed nico-vms MachineImage carries, which the lane has pointed
-// at the image it serves.
+// fillNicoVMSIpxeScript sets the iPXE script of the control plane and every
+// worker pool without a release to the one the installed nico-vms
+// MachineImage carries, which the lane has pointed at the image it serves.
 func (t *tenantTest) fillNicoVMSIpxeScript(ctx context.Context) {
 	GinkgoHelper()
 
@@ -90,6 +96,9 @@ func (t *tenantTest) fillNicoVMSIpxeScript(ctx context.Context) {
 	script, found, err := unstructured.NestedString(image.Object, "spec", "nico", "ipxeScript")
 	Expect(err).NotTo(HaveOccurred())
 	Expect(found).To(BeTrue(), "MachineImage %s should carry spec.nico.ipxeScript", nicoVMSRelease)
+	if cp := t.spec.ControlPlane.Config; cp != nil && cp.Release == "" {
+		cp.IpxeScript = script
+	}
 	for i := range t.spec.Workers {
 		if t.spec.Workers[i].Release == "" {
 			t.spec.Workers[i].IpxeScript = script
@@ -97,11 +106,22 @@ func (t *tenantTest) fillNicoVMSIpxeScript(ctx context.Context) {
 	}
 }
 
-// validateBootstrapInputs provisions a worker pool from explicit bootstrap
-// inputs, scales it, then replaces its nodes after a change to them, after a
-// move onto a release, and after a move back.
+// validateBootstrapInputs provisions the control plane and a worker pool from
+// explicit bootstrap inputs and scales the pool. It then replaces the pool's
+// nodes after a change to them, after a move onto a release, and after a move
+// back, and rolls the control plane through the same changes.
 func validateBootstrapInputs(test *tenantTest) {
 	var explicit api.NicoNodePoolProvider
+	var explicitControlPlane api.NicoControlPlaneProvider
+
+	It("provisions the control plane from its bootstrap inputs", func(ctx context.Context) {
+		nico := expectControlPlaneNico(ctx, test)
+		Expect(nico.Release).To(BeEmpty(), "control plane should have no release")
+		Expect(nico.IpxeScript).NotTo(BeEmpty(), "control plane should have an iPXE script")
+		explicitControlPlane = nico
+
+		expectBootstrapMarkers(ctx, test, expectControlPlaneNodeNames(ctx, test), bootstrapFileMarkerContent, "create\n")
+	}, Label("lifecycle", "bootstrap-inputs"), NodeTimeout(10*time.Minute))
 
 	It("provisions the worker pool from its bootstrap inputs", func(ctx context.Context) {
 		pool := expectWorkerPool(ctx, test)
@@ -110,19 +130,19 @@ func validateBootstrapInputs(test *tenantTest) {
 		Expect(pool.Nico.IpxeScript).NotTo(BeEmpty(), "worker pool should have an iPXE script")
 		explicit = *pool.Nico
 
-		expectBootstrapMarkers(ctx, test, pool.ID, bootstrapFileMarkerContent, "create\n")
+		expectBootstrapMarkers(ctx, test, expectNodePoolNodeNames(ctx, test, pool.ID), bootstrapFileMarkerContent, "create\n")
 	}, Label("lifecycle", "bootstrap-inputs"), NodeTimeout(10*time.Minute))
 
 	validateNodePoolScale(test, func() {
 		It("provisions the scaled-up node from the bootstrap inputs", func(ctx context.Context) {
-			expectBootstrapMarkers(ctx, test, expectWorkerPool(ctx, test).ID, bootstrapFileMarkerContent, "create\n")
+			expectBootstrapMarkers(ctx, test, expectNodePoolNodeNames(ctx, test, expectWorkerPool(ctx, test).ID), bootstrapFileMarkerContent, "create\n")
 		}, Label("lifecycle", "bootstrap-inputs", "scale"), NodeTimeout(10*time.Minute))
 	})
 
 	It("provisions replacement nodes from changed bootstrap inputs", func(ctx context.Context) {
 		post := postBootstrapMarkerCommands("update")
 		replaceWorkerPoolNodes(ctx, test, api.NicoNodePoolProviderUpdate{PostBootstrapCommands: &post})
-		expectBootstrapMarkers(ctx, test, expectWorkerPool(ctx, test).ID, bootstrapFileMarkerContent, "update\n")
+		expectBootstrapMarkers(ctx, test, expectNodePoolNodeNames(ctx, test, expectWorkerPool(ctx, test).ID), bootstrapFileMarkerContent, "update\n")
 	}, Label("lifecycle", "bootstrap-inputs", "replacement"), NodeTimeout(time.Hour))
 
 	It("provisions replacement nodes from a release", func(ctx context.Context) {
@@ -137,7 +157,7 @@ func validateBootstrapInputs(test *tenantTest) {
 		pool := expectWorkerPool(ctx, test)
 		Expect(pool.Nico.Release).To(Equal(nicoVMSRelease))
 		Expect(pool.Nico.IpxeScript).To(BeEmpty())
-		expectBootstrapMarkers(ctx, test, pool.ID, bootstrapMarkerAbsent+"\n", bootstrapMarkerAbsent+"\n")
+		expectBootstrapMarkers(ctx, test, expectNodePoolNodeNames(ctx, test, pool.ID), bootstrapMarkerAbsent+"\n", bootstrapMarkerAbsent+"\n")
 	}, Label("lifecycle", "bootstrap-inputs", "replacement"), NodeTimeout(time.Hour))
 
 	It("provisions replacement nodes back from bootstrap inputs", func(ctx context.Context) {
@@ -152,8 +172,86 @@ func validateBootstrapInputs(test *tenantTest) {
 		})
 		pool := expectWorkerPool(ctx, test)
 		Expect(pool.Nico.Release).To(BeEmpty())
-		expectBootstrapMarkers(ctx, test, pool.ID, bootstrapFileMarkerContent, "restore\n")
+		expectBootstrapMarkers(ctx, test, expectNodePoolNodeNames(ctx, test, pool.ID), bootstrapFileMarkerContent, "restore\n")
 	}, Label("lifecycle", "bootstrap-inputs", "replacement"), NodeTimeout(time.Hour))
+
+	It("rolls the control plane when its bootstrap inputs change", func(ctx context.Context) {
+		post := postBootstrapMarkerCommands("update")
+		rollControlPlane(ctx, test, api.NicoControlPlaneProviderUpdate{PostBootstrapCommands: &post})
+		expectBootstrapMarkers(ctx, test, expectControlPlaneNodeNames(ctx, test), bootstrapFileMarkerContent, "update\n")
+	}, Label("lifecycle", "bootstrap-inputs", "rollout"), NodeTimeout(time.Hour))
+
+	It("rolls the control plane onto a release", func(ctx context.Context) {
+		release, ipxeScript := nicoVMSRelease, ""
+		rollControlPlane(ctx, test, api.NicoControlPlaneProviderUpdate{
+			Release:               &release,
+			IpxeScript:            &ipxeScript,
+			BootstrapFiles:        &[]api.CloudInitFile{},
+			PreBootstrapCommands:  &[]string{},
+			PostBootstrapCommands: &[]string{},
+		})
+		nico := expectControlPlaneNico(ctx, test)
+		Expect(nico.Release).To(Equal(nicoVMSRelease))
+		Expect(nico.IpxeScript).To(BeEmpty())
+		expectBootstrapMarkers(ctx, test, expectControlPlaneNodeNames(ctx, test), bootstrapMarkerAbsent+"\n", bootstrapMarkerAbsent+"\n")
+	}, Label("lifecycle", "bootstrap-inputs", "rollout"), NodeTimeout(time.Hour))
+
+	It("rolls the control plane back onto bootstrap inputs", func(ctx context.Context) {
+		Expect(explicitControlPlane.IpxeScript).NotTo(BeEmpty(), "the first spec should have recorded the control plane's bootstrap inputs")
+		release, post := "", postBootstrapMarkerCommands("restore")
+		rollControlPlane(ctx, test, api.NicoControlPlaneProviderUpdate{
+			Release:               &release,
+			IpxeScript:            &explicitControlPlane.IpxeScript,
+			BootstrapFiles:        &explicitControlPlane.BootstrapFiles,
+			PreBootstrapCommands:  &explicitControlPlane.PreBootstrapCommands,
+			PostBootstrapCommands: &post,
+		})
+		Expect(expectControlPlaneNico(ctx, test).Release).To(BeEmpty())
+		expectBootstrapMarkers(ctx, test, expectControlPlaneNodeNames(ctx, test), bootstrapFileMarkerContent, "restore\n")
+	}, Label("lifecycle", "bootstrap-inputs", "rollout"), NodeTimeout(time.Hour))
+}
+
+// rollControlPlane patches the control plane's NICo settings and waits for
+// every control-plane node to be replaced by a Ready one.
+func rollControlPlane(ctx context.Context, test *tenantTest, nico api.NicoControlPlaneProviderUpdate) {
+	GinkgoHelper()
+
+	oldNodeIDs := expectSucceed(test.nvke.ControlPlaneNodeIDs(ctx, test.cluster.ID))
+
+	By("Patching the nico settings of the control plane")
+	expectSucceed(test.nvke.UpdateControlPlaneNico(ctx, test.cluster.ID, nico))
+
+	By("Waiting for the control plane to roll onto new nodes")
+	Expect(test.nvke.WaitForControlPlaneNodesRolled(ctx, test.cluster.ID, len(oldNodeIDs), oldNodeIDs, test.timeouts.Provision)).
+		To(Succeed(), "control plane should roll onto replacement nodes")
+}
+
+func expectControlPlaneNico(ctx context.Context, test *tenantTest) api.NicoControlPlaneProvider {
+	GinkgoHelper()
+
+	controlPlane := expectSucceed(test.nvke.GetClusterControlPlane(ctx, test.cluster.ID))
+	Expect(controlPlane.Config.Nico).NotTo(BeNil(), "control plane should have NICo settings")
+	return *controlPlane.Config.Nico
+}
+
+func expectControlPlaneNodeNames(ctx context.Context, test *tenantTest) []string {
+	GinkgoHelper()
+
+	names := expectSucceed(test.nvke.ControlPlaneNodeNames(ctx, test.cluster.ID))
+	Expect(names).NotTo(BeEmpty(), "control plane should have nodes")
+	return names
+}
+
+func expectNodePoolNodeNames(ctx context.Context, test *tenantTest, nodePoolID openapi_types.UUID) []string {
+	GinkgoHelper()
+
+	nodes := expectSucceed(test.nvke.ListNodePoolNodes(ctx, nodePoolID))
+	Expect(nodes).NotTo(BeEmpty(), "node pool should have nodes")
+	names := make([]string, 0, len(nodes))
+	for _, node := range nodes {
+		names = append(names, node.Name)
+	}
+	return names
 }
 
 // replaceWorkerPoolNodes patches the worker pool's NICo settings, deletes its
@@ -190,19 +288,17 @@ func replaceWorkerPoolNodes(ctx context.Context, test *tenantTest, nico api.Nico
 		To(Succeed(), "worker pool should provision replacement nodes")
 }
 
-// expectBootstrapMarkers requires every node of the pool to hold the bootstrap
-// file and post-bootstrap markers with the given contents, "absent\n" for one
-// that should not exist.
-func expectBootstrapMarkers(ctx context.Context, test *tenantTest, nodePoolID openapi_types.UUID, file, post string) {
+// expectBootstrapMarkers requires every named node to hold the bootstrap file
+// and post-bootstrap markers with the given contents, "absent\n" for one that
+// should not exist.
+func expectBootstrapMarkers(ctx context.Context, test *tenantTest, nodeNames []string, file, post string) {
 	GinkgoHelper()
 
 	adminClient := expectSucceed(test.tenantClients.GetAdminClient(ctx, test.cluster.Name))
-	nodes := expectSucceed(test.nvke.ListNodePoolNodes(ctx, nodePoolID))
-	Expect(nodes).NotTo(BeEmpty(), "worker pool should have nodes")
-	for _, node := range nodes {
-		By("Reading the bootstrap markers on " + node.Name)
-		markers := expectSucceed(readBootstrapMarkers(ctx, adminClient, node.Name))
-		Expect(markers).To(Equal(file+post), "node %s bootstrap markers", node.Name)
+	for _, nodeName := range nodeNames {
+		By("Reading the bootstrap markers on " + nodeName)
+		markers := expectSucceed(readBootstrapMarkers(ctx, adminClient, nodeName))
+		Expect(markers).To(Equal(file+post), "node %s bootstrap markers", nodeName)
 	}
 }
 

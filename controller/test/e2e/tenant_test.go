@@ -24,6 +24,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -384,13 +385,13 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		options:  nvke.Options{Provision: 45 * time.Minute, Delete: 10 * time.Minute, Poll: 10 * time.Second},
 		validate: validations{openVSwitch: true, ovnNetworking: true},
 	}),
-	// The worker pool boots from explicit bootstrap inputs rather than a
-	// release. The control plane keeps its release.
+	// The control plane and the worker pool boot from explicit bootstrap inputs
+	// rather than a release. maxSurge lets the single control-plane node roll.
 	Entry("nico-vms bootstrap inputs", Ordered, ContinueOnFailure, Label("nico-vms", "happy-path", "bootstrap-inputs"), testSpec{
 		buildSpec: nicoVMSSpec,
 		shape: clusterShape{
 			kubernetesVersion:  "1.36.3",
-			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1, InstanceTypeID: nicoVMSLargeInstanceID},
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1, MaxSurge: ptr.To(1), InstanceTypeID: nicoVMSLargeInstanceID},
 			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1, InstanceTypeID: nicoVMSLargeInstanceID}},
 			bootstrapInputs:    true,
 		},
@@ -1038,8 +1039,8 @@ type clusterShape struct {
 	// defaults an entry leaves unset (see capdControlPlaneConfig,
 	// nicoControlPlaneConfig, nicoVMSControlPlaneConfig, forgeControlPlaneConfig).
 	controlPlaneConfig *nvke.ControlPlaneConfigSpec
-	// bootstrapInputs provisions the NICo VMs worker pools from explicit
-	// bootstrap inputs instead of a release.
+	// bootstrapInputs provisions the NICo VMs control plane and worker pools
+	// from explicit bootstrap inputs instead of a release.
 	bootstrapInputs bool
 }
 
@@ -1079,9 +1080,10 @@ type validations struct {
 	csrApproval bool
 	// scale exercises worker node pool scale-up and scale-down.
 	scale bool
-	// bootstrapInputs verifies a worker pool built from explicit bootstrap
-	// inputs, scales it, and replaces its nodes after an input change, after a
-	// move onto a release, and after a move back.
+	// bootstrapInputs verifies a control plane and a worker pool built from
+	// explicit bootstrap inputs, scales the pool, replaces the pool's nodes
+	// after an input change, after a move onto a release, and after a move
+	// back, and rolls the control plane through the same changes.
 	bootstrapInputs bool
 	// reboot applies nke.nvidia.com/reboot to a worker and waits for remediation.
 	reboot bool
