@@ -5,13 +5,13 @@
 
 ## Context
 
-The NVKE install process relies on charts and images either built within this
-repository or pulled from public sources.  `nvkectl bootstrap site` installs
-from a bootstrap manifest embedded in the binary (`nvkectl get
-bootstrap-manifest`), which pins chart versions but does not verify digests.
-`--release` and `render deploy-path --release` can pin some images to an NVKR
-release, but there is no process to create a repeatable, verifiable package of
-all artifacts.
+The NVIDIA Kubernetes Engine(NVKE) install process relies on charts and images
+either built within this repository or pulled from public sources.  
+`nvkectl bootstrap site` installs from a bootstrap manifest embedded in the
+binary (`nvkectl get bootstrap-manifest`), which pins chart versions but does
+not verify digests. `--release` and `render deploy-path --release` can pin some
+images to an NVIDIA Kuberenetes Recipe (NVKR) release, but there is no process
+to create a repeatable, verifiable package of all artifacts.
 
 There are two install scenarios that are supported in NVKE:
 
@@ -29,9 +29,9 @@ We will create two new sets of artifacts, one in the NVKE repository and one in
 NVKR.  These will define ownership boundaries for install content, install
 artifact assembly and deploy time configuration.
 
-- NVKR: recipes containing all artifacts required for install scenarios, where
-  a scenario is a specific set of components, e.g. not all scenarios will have
-  NKTP
+- NVKR: artifacts required for install scenarios (recipes, catalog, config),
+  where each scenario has a different set of components.  e.g. the seed
+  scenario won't have SPIRE
 - NVKE: install manifest
 
 The NVKR artifact design is in
@@ -62,8 +62,6 @@ The install manifest at the top level will also contain which Infra Provider
 is expected to be used be used to build the management plane cluster, denoted
 by `bootstrapInfraProvider`.
 
-We will not be exposing this as its own subcommand yet, that work is deferred.
-
 The first consumer of this workflow will be the bootstrap flow.  The design
 of the bootstrap flow will be updated to:
 
@@ -78,12 +76,14 @@ of the bootstrap flow will be updated to:
       - all settings that rewrite artifact selection will be rejected
       - nvkectl rejects any install-time mapping that names an unknown sitespec field
       - `--nvke-controller-image`, `--provisioned-provider-image` and their
-        `NVKECTL_*` variables are rejected when an install manifest is used
+        `NVKECTL_*` or `NVECTL_*` variables are rejected when an install manifest is
+        used
   - fetch all specified bundles
     - seed and optionally management plane
-  - verify all bundles
+  - verify all bundles and their charts
     - digest of bundle, as specified in install manifest
     - signature and signer identity, as configured by operator
+    - digest of chart as specified in bundle
   - create KinD cluster
   - install necessary secrets in cluster
   - install minimal nvke stack onto KinD as specified by install manifest

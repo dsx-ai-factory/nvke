@@ -53,7 +53,7 @@ the site-bootstrap and tenant-cluster pages below, which it will replace.
 | [adrs/20261106-pluggable-authorization.md](adrs/20261106-pluggable-authorization.md) | Proposed shared authorization library for NVKE APIs, with pluggable decision backends |
 | [adrs/20261123-adopt-own-cluster.md](adrs/20261123-adopt-own-cluster.md) | Proposed adoption, by an NVKE controller, of the cluster it runs on, so NVKE can manage its worker node pools |
 | [adrs/20261130-cluster-service-tenant-namespaces-and-component-permissions.md](adrs/20261130-cluster-service-tenant-namespaces-and-component-permissions.md) | Proposed Cluster Service tenant namespaces and component permissions: the tenant comes from the token, and each tenant has its own namespace |
-| [adrs/20261208-nvke-install](adrs/20261208-nvke-install.md) | Install Re-design |
+| [NVKE install](adrs/20261208-nvke-install.md) | Install Re-design |
 
 ## Working on the code
 
