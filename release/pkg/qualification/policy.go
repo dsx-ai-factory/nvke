@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -30,9 +31,12 @@ type PolicySpec struct {
 // scope with no selector matches everything, which is how `full` is spelled.
 // Exclude takes back the streams that carry any one of its capabilities, so a
 // scope can cover a provider without covering a stream that only shares it.
+// Streams names streams the scope covers outright, beside what its selector
+// matches, for a stream no single selector reaches together with the rest.
 type Scope struct {
 	Selector map[string]string `json:"selector,omitempty"`
 	Exclude  map[string]string `json:"exclude,omitempty"`
+	Streams  []string          `json:"streams,omitempty"`
 }
 
 // StreamDefinition is one stream as the policy declares it: a configuration a
@@ -123,8 +127,11 @@ func (p Parameters) validate() error {
 // Matches reports whether a stream satisfies this scope. Every selector key
 // must be present on the stream and equal, and a stream carrying any exclude
 // capability is left out. A scope with no selector matches every stream it
-// does not exclude.
+// does not exclude. A stream the scope names is always matched.
 func (s Scope) Matches(stream StreamDefinition) bool {
+	if slices.Contains(s.Streams, stream.Name) {
+		return true
+	}
 	for k, want := range s.Selector {
 		if stream.Capabilities[k] != want {
 			return false
@@ -206,6 +213,11 @@ func (p *Policy) validate(path string) error {
 			}
 			if v == "" {
 				return fmt.Errorf("%s: scope %q excludes capability %q with no value", path, name, k)
+			}
+		}
+		for _, stream := range scope.Streams {
+			if !seen[stream] {
+				return fmt.Errorf("%s: scope %q names stream %q, which the policy does not declare", path, name, stream)
 			}
 		}
 	}

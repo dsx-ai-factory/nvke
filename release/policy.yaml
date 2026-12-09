@@ -19,10 +19,11 @@ metadata:
   description: The streams a release can be qualified against and the scopes over them.
 spec:
   scopes:
-    # Only Ubuntu 24.04 on GB200, on every arch and minor that has a stream for
-    # it.
+    # Ubuntu 24.04 on GB200, on every arch and minor that has a stream for it,
+    # and the GB300 DSX stream.
     golden-path:
       selector: {ubuntu: "24.04", gpu: gb200}
+      streams: [dsx-gb300-arm64-ubuntu-26.04-kube-1.37]
     # Ubuntu 24.04 on L40S. One stream, amd64. The qualify-e2e-l40s label
     # selects this instead of golden-path.
     # Forge is named because the DSX L40S stream carries the same gpu.
@@ -35,6 +36,7 @@ spec:
     # scopes that match its capabilities.
     kube-1.37:
       selector: {kube: "1.37"}
+      exclude: {provider: dsx}
 
     # The DSX streams on their own. A provider selector is the only one that
     # separates the two lanes: the DSX streams carry their GPU model as the
@@ -186,5 +188,5 @@ spec:
       capabilities: {provider: dsx, gpu: vr200, arch: arm64, ubuntu: "26.04", kube: "1.36"}
 
     # The GB300 DSX stream, arm64. 26.04 as above.
-    - name: dsx-gb300-arm64-ubuntu-26.04-kube-1.36
-      capabilities: {provider: dsx, gpu: gb300, arch: arm64, ubuntu: "26.04", kube: "1.36"}
+    - name: dsx-gb300-arm64-ubuntu-26.04-kube-1.37
+      capabilities: {provider: dsx, gpu: gb300, arch: arm64, ubuntu: "26.04", kube: "1.37"}

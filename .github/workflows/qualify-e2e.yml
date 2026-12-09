@@ -593,7 +593,8 @@ jobs:
     # available in a job-level `environment`, and matrix.provider is already
     # what the env block below keys PROVIDER off.
     environment: >-
-      ${{ (matrix.provider == 'dsx' && 'dsx')
+      ${{ (matrix.provider == 'dsx' && github.event_name == 'push' && 'dsx-nightly')
+          || (matrix.provider == 'dsx' && 'dsx')
           || (github.event_name == 'push' && 'forge-nightly')
           || 'forge' }}
     # Composed of two budgets that used to be separate jobs: up to 90 minutes
