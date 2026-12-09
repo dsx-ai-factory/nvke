@@ -495,9 +495,10 @@ func validateTenantRecord(resolve func() *tenantTarget, settings tenantValidateS
 				return err
 			}
 			if len(target.toleratedUnreadyWorkers) > 0 {
-				recorded = filterOutToleratedAPINodes(recorded, target.toleratedUnreadyWorkers)
+				stillUnready := stillUnreadyToleratedWorkers(target.toleratedUnreadyWorkers, nodes.Items)
+				recorded = filterOutToleratedAPINodes(recorded, stillUnready)
 				nodes.Items = slices.DeleteFunc(nodes.Items, func(n corev1.Node) bool {
-					return target.toleratedUnreadyWorkers[n.Name]
+					return stillUnready[n.Name]
 				})
 			}
 			return joinProblems("nodes", recordedNodeProblems(recorded, nodes.Items))

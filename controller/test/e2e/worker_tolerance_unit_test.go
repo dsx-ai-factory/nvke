@@ -268,3 +268,24 @@ func TestTPMAgentIDsWithToleratedWorkers(t *testing.T) {
 		require.ErrorContains(t, err, "Machine cp-0")
 	})
 }
+
+func TestStillUnreadyToleratedWorkers(t *testing.T) {
+	tolerated := map[string]bool{
+		"w-missing":   true,
+		"w-notready":  true,
+		"w-recovered": true,
+	}
+	nodes := []corev1.Node{
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "w-notready"},
+			Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionFalse}}},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "w-recovered"},
+			Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}},
+		},
+	}
+
+	got := stillUnreadyToleratedWorkers(tolerated, nodes)
+	require.Equal(t, map[string]bool{"w-missing": true, "w-notready": true}, got)
+}

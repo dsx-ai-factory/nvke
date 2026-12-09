@@ -187,7 +187,9 @@ func (t *tenantTest) assertDesiredNodesReadyWithGate(ctx context.Context, gate *
 	t.log.Info(summary)
 	AddReportEntry("unprovisioned-workers", summary)
 	if len(unready) > 0 {
-		t.collectDiagnostics(context.WithoutCancel(ctx), t.cluster.ID)
+		diagCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+		t.collectDiagnostics(diagCtx, t.cluster.ID)
 	}
 	return nil
 }

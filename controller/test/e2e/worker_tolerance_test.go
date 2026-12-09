@@ -135,6 +135,27 @@ func filterOutToleratedK8sNodes(nodes []corev1.Node, tolerated map[string]bool) 
 	return filtered, excluded
 }
 
+// stillUnreadyToleratedWorkers returns the subset of tolerated workers that are
+// missing from nodes or not Ready, so recovered workers stay subject to checks.
+func stillUnreadyToleratedWorkers(tolerated map[string]bool, nodes []corev1.Node) map[string]bool {
+	if len(tolerated) == 0 {
+		return nil
+	}
+	ready := make(map[string]bool, len(tolerated))
+	for _, n := range nodes {
+		if tolerated[n.Name] && nodeReady(n) {
+			ready[n.Name] = true
+		}
+	}
+	stillUnready := make(map[string]bool, len(tolerated))
+	for name := range tolerated {
+		if !ready[name] {
+			stillUnready[name] = true
+		}
+	}
+	return stillUnready
+}
+
 // filterOutToleratedAPINodes removes tolerated unready worker nodes from recorded controller nodes.
 func filterOutToleratedAPINodes(nodes []api.Node, tolerated map[string]bool) []api.Node {
 	if len(tolerated) == 0 {

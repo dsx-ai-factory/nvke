@@ -102,7 +102,8 @@ func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 			if minWorkerReadyPercent < 100 {
 				if live, err := countReadyWorkersInCluster(ctx, test); err != nil {
 					GinkgoLogr.Info("could not refresh Ready worker count before kaps-bench recipe; using recorded count", "recipe", recipe, "err", err)
-				} else if live > 0 {
+				} else {
+					Expect(live).To(BeNumerically(">", 0), "no Ready worker nodes available for kaps-bench recipe %s", recipe)
 					readyWorkers = live
 					test.readyWorkers = live
 				}
