@@ -58,6 +58,8 @@ make compile            # type-check every package, no binary
 make test
 NVKE_OS_CONTAINER_RUNTIME=podman make test   # also runs the container tier; unset, the tier skips
 make lint
+make lock SERIES=26.04  # relock release/26.04.yaml in its pinned ubuntu image (Docker; debs from a bake)
+make lock-check SERIES=26.04
 ```
 
 From the repository root, `make build` links the same binaries into the

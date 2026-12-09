@@ -13,7 +13,8 @@ resolves it and writes the lock beside it (#2204). Render (#2207), publish
 [node OS from a locked repository](adrs/20261106-node-os-from-locked-repository.md).
 
 The types, reader, validator and writer are in `os-image/internal/release/lock.go`.
-Resolution and `lock --check` are not written yet.
+Resolution is in `os-image/internal/lock`, apt behind it in
+`internal/lock/apt`, and the verb is `nvke-os lock`. See [Running it](#running-it).
 
 Decisions from review are recorded inline, and the rest are settled at the end.
 
@@ -148,8 +149,15 @@ request is:
 **How apt runs.**
 - `apt-get install -s` with Recommends on, as the installer's image has them.
   Without Recommends, only about 350 of today's 719 packages match.
-- A scratch root: its own `Dir::Etc` and `Dir::State`, an empty status and
-  `APT::Architecture=<arch>`.
+- A scratch root: an empty dpkg status, `APT::Architecture=<arch>`, and all of
+  apt's configuration in one file named by `APT_CONFIG`. apt reads that file
+  before `apt.conf.d`, and it points `Dir::Etc::Parts` into the scratch root,
+  so the image's own snippets (Docker's gzipped indexes among them) never apply.
+- Our debs and the rendered metapackages are flat repositories in the scratch
+  root. Rendered packages exist only as stanzas: a simulated install never
+  downloads, so they need no `.deb`.
+- `apt-get update --error-on=any`: a source that fails to fetch fails the lock,
+  rather than resolving without it.
 - `Filename`, `Size` and `SHA256` come from the Packages stanzas in the scratch
   root's lists. `--print-uris` may report a different hash.
 
@@ -185,7 +193,10 @@ request is:
 - Catalog debs sit in the same lists, marked `component: kubernetes` and
   `stream`. They are in no layout's expected set.
 - Lock also simulates the base plus each catalog package. It fails if the
-  closure needs anything outside main and the catalog.
+  closure needs anything outside main and the catalog. A CNI deb resolves next
+  to the newest Kubernetes stream, as a node installs it: its images deb needs
+  `containerd | nvke-kubeadm-distro`, and alone apt would pick Ubuntu's
+  containerd.
 
 - The spec lists no Kubernetes or CNI versions (#2209). The catalog is exactly
   what the kubeadm-distro and CNI component locks under `inputs.locks` hold.
@@ -200,20 +211,20 @@ The check stops at the first failure:
 
 1. Parse strictly (`ParseLockStrict`). A committed lock must not carry `seal`.
 2. Compare `metadata.spec` with the spec's digest. On a mismatch it fails with
-   "spec changed; run `nvke-os lock`".
-3. Check each `inputs.locks[].sha256` against its file. The set of files must
-   match what the spec's lock directories hold.
-4. Fetch the snapshot's `InRelease`.
-   - A 404 or 410 means the snapshot is past retention.
-   - A network failure is `UNAVAILABLE` (30).
-5. Re-resolve at the pinned snapshot, mirror digests and resolver image. The
-   result must be byte-identical to the committed file. Print a per-package
-   report.
+   "the spec changed since the lock was written; run nvke-os lock".
+3. Check each `inputs.locks[].sha256` against its file. The set of `*.lock`
+   files must match what the spec's lock directories hold.
+4. Re-resolve at the pinned snapshot. The result must be byte-identical to the
+   committed file, or the check prints a per-package report. If the snapshot's
+   `InRelease` answers 404 or 410, the snapshot is past retention; any other
+   fetch failure is `UNAVAILABLE` (30).
 
-`nvke-os lock` keeps the pinned snapshot. Only `--snapshot <id|latest>` moves it,
-so a spec edit never drags in upstream churn.
+With `--arch`, steps 3 and 4 cover that architecture's packages only.
 
-**Proposed exit codes (40–47).**
+`nvke-os lock` keeps the pinned snapshot. Only `--snapshot <id>` moves it, so a
+spec edit never drags in upstream churn.
+
+**Exit codes (40–47).** 46 is reserved for publish.
 
 | Exit | Code | When |
 |---|---|---|
@@ -233,9 +244,30 @@ so a spec edit never drags in upstream churn.
   hash with one `e` as `+Inf` and `0123` as `83`; the tests pin the first case.
 - **Layout.** Key order is fixed, lines end in LF, the file ends with a newline,
   and there are no timestamps. The output is deterministic.
-- **Collapsing the diff.** Once the first lock is committed, `.gitattributes`
-  should mark `os-image/release/*.lock.yaml` as `linguist-generated`, so GitHub
-  collapses the diff.
+- **Collapsing the diff.** `.gitattributes` marks `os-image/release/*.lock.yaml`
+  as `linguist-generated`, so GitHub collapses the diff.
+
+## Running it
+
+`nvke-os lock` runs inside the series' `ubuntu` image, pinned by digest in
+`packer/scripts/lock.sh`. It needs Docker and the debs a bake builds:
+
+```bash
+make -C os-image lock SERIES=26.04                 # relock from packer/artifacts
+make -C os-image lock SERIES=26.04 LOCK_ARCHS=arm64 # one architecture; keeps the other
+make -C os-image lock SERIES=26.04 LOCK_SNAPSHOT=20261201T000000Z  # move the snapshot
+make -C os-image lock-check SERIES=26.04            # what CI runs
+```
+
+- `LOCK_DEBS` points at another directory of built debs. `lock.sh` files each
+  under its spec input by name.
+- Our debs build on their own architecture (kubeadm-distro runs `kubeadm`), so
+  each architecture is usually locked on its own host, with `LOCK_ARCHS`.
+- The base image has no CA certificates. `lock.sh` copies the host's bundle in,
+  or installs `ca-certificates` in the container. They secure the transport
+  only: apt verifies the archive by its signature.
+- CI runs `lock-check` in every non-FDE image leg, for that leg's series and
+  architecture, after the bake has built the debs.
 
 ## Compatibility
 

@@ -830,6 +830,15 @@ jobs:
               OVMF_VARS_TEMPLATE=/usr/share/OVMF/OVMF_VARS_4M.fd
           fi
 
+      # The committed release lock must reproduce from the debs this leg just
+      # built (#2204). Both variants build the same debs, so one checks.
+      - name: Check the release lock reproduces
+        if: matrix.variant == 'non-fde'
+        env:
+          UBUNTU_RELEASE: ${{ matrix.ubuntu_release }}
+          LOCK_ARCH: ${{ matrix.arch }}
+        run: make -C os-image lock-check SERIES="${UBUNTU_RELEASE%.*}" LOCK_ARCHS="${LOCK_ARCH}"
+
       # Runs regardless of outcome: this runner has no VNC/monitor access to
       # inspect a stuck or failed FDE/non-FDE build interactively, so the
       # guest's own serial console (boot + autoinstall output, see
