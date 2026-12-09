@@ -219,22 +219,24 @@ func (c *Client) do(ctx context.Context, token, path string, body any) ([]byte, 
 		return nil, fmt.Errorf("calling vault: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
-	if err != nil {
-		return nil, fmt.Errorf("reading vault response: %w", err)
-	}
-	if len(raw) > maxResponseSize {
-		return nil, fmt.Errorf("vault response exceeds %d bytes", maxResponseSize)
-	}
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
+	tooLarge := len(raw) > maxResponseSize
 	if resp.StatusCode != http.StatusOK {
+		// The status decides whether a retry can help, so keep it even when the body is unreadable or too large.
 		vaultErr := &Error{Status: resp.StatusCode}
 		var decoded struct {
 			Errors []string `json:"errors"`
 		}
-		if json.Unmarshal(raw, &decoded) == nil {
+		if readErr == nil && !tooLarge && json.Unmarshal(raw, &decoded) == nil {
 			vaultErr.Errors = decoded.Errors
 		}
 		return nil, vaultErr
+	}
+	if readErr != nil {
+		return nil, fmt.Errorf("reading vault response: %w", readErr)
+	}
+	if tooLarge {
+		return nil, fmt.Errorf("vault response exceeds %d bytes", maxResponseSize)
 	}
 	return raw, nil
 }
