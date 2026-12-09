@@ -157,20 +157,20 @@ notices-check` verifies it is up to date.
 | `gopkg.in/inf.v0` | BSD-3-Clause | `gopkg.in/inf.v0@v0.9.1` | https://github.com/go-inf/inf/blob/v0.9.1/LICENSE |
 | `gopkg.in/yaml.v2` | Apache-2.0 | `gopkg.in/yaml.v2@v2.4.0` | https://github.com/go-yaml/yaml/blob/v2.4.0/LICENSE |
 | `gopkg.in/yaml.v3` | MIT | `gopkg.in/yaml.v3@v3.0.1` | https://github.com/go-yaml/yaml/blob/v3.0.1/LICENSE |
-| `k8s.io/api` | Apache-2.0 | `k8s.io/api@v0.37.2` | https://github.com/kubernetes/api/blob/v0.37.2/LICENSE |
-| `k8s.io/apiextensions-apiserver/pkg/apis/apiextensions` | Apache-2.0 | `k8s.io/apiextensions-apiserver@v0.37.2` | https://github.com/kubernetes/apiextensions-apiserver/blob/v0.37.2/LICENSE |
-| `k8s.io/apimachinery/pkg` | Apache-2.0 | `k8s.io/apimachinery@v0.37.2` | https://github.com/kubernetes/apimachinery/blob/v0.37.2/LICENSE |
-| `k8s.io/apimachinery/third_party/forked/golang` | BSD-3-Clause | `k8s.io/apimachinery@v0.37.2` | https://github.com/kubernetes/apimachinery/blob/v0.37.2/third_party/forked/golang/LICENSE |
-| `k8s.io/apiserver/pkg` | Apache-2.0 | `k8s.io/apiserver@v0.37.2` | https://github.com/kubernetes/apiserver/blob/v0.37.2/LICENSE |
-| `k8s.io/client-go` | Apache-2.0 | `k8s.io/client-go@v0.37.2` | https://github.com/kubernetes/client-go/blob/v0.37.2/LICENSE |
+| `k8s.io/api` | Apache-2.0 | `k8s.io/api@v0.37.3` | https://github.com/kubernetes/api/blob/v0.37.3/LICENSE |
+| `k8s.io/apiextensions-apiserver/pkg/apis/apiextensions` | Apache-2.0 | `k8s.io/apiextensions-apiserver@v0.37.3` | https://github.com/kubernetes/apiextensions-apiserver/blob/v0.37.3/LICENSE |
+| `k8s.io/apimachinery/pkg` | Apache-2.0 | `k8s.io/apimachinery@v0.37.3` | https://github.com/kubernetes/apimachinery/blob/v0.37.3/LICENSE |
+| `k8s.io/apimachinery/third_party/forked/golang` | BSD-3-Clause | `k8s.io/apimachinery@v0.37.3` | https://github.com/kubernetes/apimachinery/blob/v0.37.3/third_party/forked/golang/LICENSE |
+| `k8s.io/apiserver/pkg` | Apache-2.0 | `k8s.io/apiserver@v0.37.3` | https://github.com/kubernetes/apiserver/blob/v0.37.3/LICENSE |
+| `k8s.io/client-go` | Apache-2.0 | `k8s.io/client-go@v0.37.3` | https://github.com/kubernetes/client-go/blob/v0.37.3/LICENSE |
 | `k8s.io/cluster-bootstrap/token` | Apache-2.0 | `k8s.io/cluster-bootstrap@v0.35.4` | https://github.com/kubernetes/cluster-bootstrap/blob/v0.35.4/LICENSE |
-| `k8s.io/component-base` | Apache-2.0 | `k8s.io/component-base@v0.37.2` | https://github.com/kubernetes/component-base/blob/v0.37.2/LICENSE |
+| `k8s.io/component-base` | Apache-2.0 | `k8s.io/component-base@v0.37.3` | https://github.com/kubernetes/component-base/blob/v0.37.3/LICENSE |
 | `k8s.io/klog/v2` | Apache-2.0 | `k8s.io/klog/v2@v2.140.0` | https://github.com/kubernetes/klog/blob/v2.140.0/LICENSE |
 | `k8s.io/kube-openapi/pkg` | Apache-2.0 | `k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad` | https://github.com/kubernetes/kube-openapi/blob/d427ff9ee9ad/LICENSE |
 | `k8s.io/kube-openapi/pkg/internal/third_party/go-json-experiment/json` | BSD-3-Clause | `k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad` | https://github.com/kubernetes/kube-openapi/blob/d427ff9ee9ad/pkg/internal/third_party/go-json-experiment/json/LICENSE |
 | `k8s.io/kube-openapi/pkg/validation/spec` | Apache-2.0 | `k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad` | https://github.com/kubernetes/kube-openapi/blob/d427ff9ee9ad/pkg/validation/spec/LICENSE |
-| `k8s.io/kube-proxy/config/v1alpha1` | Apache-2.0 | `k8s.io/kube-proxy@v0.37.2` | https://github.com/kubernetes/kube-proxy/blob/v0.37.2/LICENSE |
-| `k8s.io/kubelet/config/v1beta1` | Apache-2.0 | `k8s.io/kubelet@v0.37.2` | https://github.com/kubernetes/kubelet/blob/v0.37.2/LICENSE |
+| `k8s.io/kube-proxy/config/v1alpha1` | Apache-2.0 | `k8s.io/kube-proxy@v0.37.3` | https://github.com/kubernetes/kube-proxy/blob/v0.37.3/LICENSE |
+| `k8s.io/kubelet/config/v1beta1` | Apache-2.0 | `k8s.io/kubelet@v0.37.3` | https://github.com/kubernetes/kubelet/blob/v0.37.3/LICENSE |
 | `k8s.io/utils` | Apache-2.0 | `k8s.io/utils@v0.0.0-20260626114624-be93311217bd` | https://github.com/kubernetes/utils/blob/be93311217bd/LICENSE |
 | `k8s.io/utils/internal/third_party/forked/golang` | BSD-3-Clause | `k8s.io/utils@v0.0.0-20260626114624-be93311217bd` | https://github.com/kubernetes/utils/blob/be93311217bd/internal/third_party/forked/golang/LICENSE |
 | `k8s.io/utils/third_party/forked/golang/btree` | Apache-2.0 | `k8s.io/utils@v0.0.0-20260626114624-be93311217bd` | https://github.com/kubernetes/utils/blob/be93311217bd/third_party/forked/golang/btree/LICENSE |
@@ -16237,7 +16237,7 @@ limitations under the License.
 
 ### k8s.io/api
 
-_Apache-2.0 — k8s.io/api@v0.37.2_
+_Apache-2.0 — k8s.io/api@v0.37.3_
 
 #### LICENSE
 
@@ -16449,7 +16449,7 @@ _Apache-2.0 — k8s.io/api@v0.37.2_
 
 ### k8s.io/apiextensions-apiserver/pkg/apis/apiextensions
 
-_Apache-2.0 — k8s.io/apiextensions-apiserver@v0.37.2_
+_Apache-2.0 — k8s.io/apiextensions-apiserver@v0.37.3_
 
 #### LICENSE
 
@@ -16661,7 +16661,7 @@ _Apache-2.0 — k8s.io/apiextensions-apiserver@v0.37.2_
 
 ### k8s.io/apimachinery/pkg
 
-_Apache-2.0 — k8s.io/apimachinery@v0.37.2_
+_Apache-2.0 — k8s.io/apimachinery@v0.37.3_
 
 #### LICENSE
 
@@ -16873,7 +16873,7 @@ _Apache-2.0 — k8s.io/apimachinery@v0.37.2_
 
 ### k8s.io/apimachinery/third_party/forked/golang
 
-_BSD-3-Clause — k8s.io/apimachinery@v0.37.2_
+_BSD-3-Clause — k8s.io/apimachinery@v0.37.3_
 
 #### LICENSE
 
@@ -16910,7 +16910,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### k8s.io/apiserver/pkg
 
-_Apache-2.0 — k8s.io/apiserver@v0.37.2_
+_Apache-2.0 — k8s.io/apiserver@v0.37.3_
 
 #### LICENSE
 
@@ -17122,7 +17122,7 @@ _Apache-2.0 — k8s.io/apiserver@v0.37.2_
 
 ### k8s.io/client-go
 
-_Apache-2.0 — k8s.io/client-go@v0.37.2_
+_Apache-2.0 — k8s.io/client-go@v0.37.3_
 
 #### LICENSE
 
@@ -17546,7 +17546,7 @@ _Apache-2.0 — k8s.io/cluster-bootstrap@v0.35.4_
 
 ### k8s.io/component-base
 
-_Apache-2.0 — k8s.io/component-base@v0.37.2_
+_Apache-2.0 — k8s.io/component-base@v0.37.3_
 
 #### LICENSE
 
@@ -18420,7 +18420,7 @@ _Apache-2.0 — k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad_
 
 ### k8s.io/kube-proxy/config/v1alpha1
 
-_Apache-2.0 — k8s.io/kube-proxy@v0.37.2_
+_Apache-2.0 — k8s.io/kube-proxy@v0.37.3_
 
 #### LICENSE
 
@@ -18632,7 +18632,7 @@ _Apache-2.0 — k8s.io/kube-proxy@v0.37.2_
 
 ### k8s.io/kubelet/config/v1beta1
 
-_Apache-2.0 — k8s.io/kubelet@v0.37.2_
+_Apache-2.0 — k8s.io/kubelet@v0.37.3_
 
 #### LICENSE
 
