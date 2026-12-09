@@ -218,6 +218,31 @@ func (f *fixture) stored(t *testing.T, name string) *unstructured.Unstructured {
 	return obj
 }
 
+func TestCreateNamespaceOnlyOnCreate(t *testing.T) {
+	f := setup(t, false)
+	var prepared []string
+	f.cfg.CreateNamespace = func(_ context.Context, namespace string) error {
+		prepared = append(prepared, namespace)
+		return nil
+	}
+	client := f.client(t)
+	ctx := f.as("org-a")
+	_, err := client.Create(ctx, input("one", "first"))
+	require.NoError(t, err)
+	_, err = client.Get(ctx, "one")
+	require.NoError(t, err)
+	_, err = client.List(ctx, ListOptions{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"org-a"}, prepared)
+
+	f.cfg.CreateNamespace = func(context.Context, string) error { return Forbidden() }
+	client = f.client(t)
+	_, err = client.Create(ctx, input("two", "second"))
+	statusCode(t, err, http.StatusServiceUnavailable)
+	_, err = f.resource().Get(ctx, "two", metav1.GetOptions{})
+	require.True(t, apierrors.IsNotFound(err))
+}
+
 func TestResourceCRUDL(t *testing.T) {
 	for _, status := range []bool{true, false} {
 		t.Run(fmt.Sprintf("status=%t", status), func(t *testing.T) {

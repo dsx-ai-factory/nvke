@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: nvkecluster-tenant-namespace.service.nvke.nvidia.com
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["service.nvke.nvidia.com"]
+      apiVersions: [v1]
+      resources: [nvkeclusters]
+      operations: [CREATE, UPDATE]
+  validations:
+  - expression: >-
+      (namespaceObject != null && has(namespaceObject.metadata.labels) &&
+      'nvke.nvidia.com/tenant' in namespaceObject.metadata.labels &&
+      namespaceObject.metadata.labels['nvke.nvidia.com/tenant'] == 'true') ||
+      (request.operation == 'UPDATE' && has(oldObject.metadata.deletionTimestamp) &&
+       object.spec == oldObject.spec && has(oldObject.metadata.finalizers) &&
+       oldObject.metadata.finalizers.size() > 0 &&
+       (!has(object.metadata.finalizers) ||
+        (object.metadata.finalizers.size() < oldObject.metadata.finalizers.size() &&
+         object.metadata.finalizers.all(f, f in oldObject.metadata.finalizers))))
+    message: NVKEClusters require a tenant-labeled namespace
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: nvkecluster-tenant-namespace.service.nvke.nvidia.com
+spec:
+  policyName: nvkecluster-tenant-namespace.service.nvke.nvidia.com
+  validationActions: [Deny]

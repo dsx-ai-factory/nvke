@@ -46,9 +46,7 @@ func TestChartAPIModes(t *testing.T) {
 				"prometheus": map[string]any{"enabled": false},
 			}
 			if tc.tenant {
-				v := api()
-				v["namespace"] = "tenant-one"
-				values["tenantAPI"] = v
+				values["tenantAPI"] = api()
 			}
 			if tc.operator {
 				values["operatorAPI"] = api()
@@ -86,7 +84,7 @@ func TestChartAPIModes(t *testing.T) {
 				}
 				name := "cluster-service-" + surface + "-api"
 				deployment := apiObject(t, objects, "Deployment", name)
-				sa := checkAPIPod(t, objects, deployment, surface, tc.remote)
+				sa := checkAPIPod(t, objects, deployment, tc.remote)
 				if identities[sa] {
 					t.Fatal("APIs share an identity")
 				}
@@ -94,16 +92,12 @@ func TestChartAPIModes(t *testing.T) {
 				checkAPIService(t, objects, deployment)
 			}
 			if tc.state && tc.tenant {
-				role := apiObject(t, objects, "Role", "cluster-service-tenant-api")
-				if role.GetNamespace() != "tenant-one" {
-					t.Fatal(role.GetNamespace())
-				}
-				apiObject(t, objects, "ClusterRoleBinding", "cluster-service-tenant-catalog")
-				binding := apiObject(t, objects, "RoleBinding", "cluster-service-tenant-api")
+				binding := apiObject(t, objects, "ClusterRoleBinding", "cluster-service-tenant-api")
 				subjects := binding.Object["subjects"].([]any)
 				if len(subjects) != 1 || subjects[0].(map[string]any)["name"] != "cluster-service-tenant-api" {
 					t.Fatal(subjects)
 				}
+				assertTenantAPIPermissions(t, objects)
 			}
 			if tc.state && tc.operator {
 				apiObject(t, objects, "ClusterRoleBinding", "cluster-service-operator-api")
@@ -130,8 +124,11 @@ func apiObject(t *testing.T, objects []unstructured.Unstructured, kind, name str
 
 func TestChartAPIValidation(t *testing.T) {
 	for _, tc := range []struct{ name, values, want string }{
-		{"missing tenant", `{"tenantAPI":{"enabled":true}}`, "tenantAPI.namespace is required"},
-		{"invalid tenant", `{"tenantAPI":{"enabled":true,"namespace":"Bad_NS"}}`, "namespace"},
+		{"tenant namespace", `{"tenantAPI":{"enabled":true,"args":["--namespace=tenant-a"]}}`,
+			"tenantAPI does not support --namespace"},
+		{"operator namespace", `{"operatorAPI":{"enabled":true,"args":["--namespace=tenant-a"]}}`,
+			"operatorAPI does not support --namespace"},
+		{"legacy tenant bindings", `{"state":{"rbac":{"tenantAPIBindings":[]}}}`, "use state.rbac.tenantAPISubjects"},
 		{"missing image",
 			`{"operatorAPI":{"enabled":true,"image":{"repository":""}}}`,
 			"operatorAPI.image.repository is required"},
@@ -153,23 +150,13 @@ func TestChartAPIValidation(t *testing.T) {
 			"inCluster access"},
 		{"local context", `{"operatorAPI":{"enabled":true,"stateAccess":{"context":"elsewhere"}}}`, "inCluster access"},
 		{"missing mode", `{"operatorAPI":{"enabled":true,"stateAccess":{"mode":null}}}`, "missing property 'mode'"},
-		{"missing access", `{"tenantAPI":{"enabled":true,"namespace":"tenant-one","stateAccess":null}}`,
+		{"missing access", `{"tenantAPI":{"enabled":true,"stateAccess":null}}`,
 			"missing property 'stateAccess'"},
 		{"invalid mode", `{"operatorAPI":{"enabled":true,"stateAccess":{"mode":"other"}}}`, "mode"},
 		{"existing identity", `{"operatorAPI":{"enabled":true,"serviceAccount":{"create":false}}}`, "serviceAccount.name"},
 		{"invalid port", `{"operatorAPI":{"enabled":true,"service":{"port":0}}}`, "port"},
 		{"invalid replicas", `{"operatorAPI":{"enabled":true,"replicas":0}}`, "replicas"},
 		{"protected flag", `{"operatorAPI":{"enabled":true,"args":["--kubeconfig=other"]}}`, "named chart values"},
-		{"protected split flag", `{
-  "tenantAPI": {
-    "enabled": true,
-    "namespace": "tenant-one",
-    "args": [
-      "--namespace",
-      "other"
-    ]
-  }
-}`, "named chart values"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var values map[string]any
@@ -279,7 +266,6 @@ func checkAPIPod(
 	t *testing.T,
 	objects []unstructured.Unstructured,
 	deployment unstructured.Unstructured,
-	surface string,
 	remote bool,
 ) string {
 	t.Helper()
@@ -295,7 +281,7 @@ func checkAPIPod(
 	if !strings.Contains(args, "--listen=:8080") {
 		t.Fatal(args)
 	}
-	if surface == "tenant" && !strings.Contains(args, "--namespace=tenant-one") {
+	if strings.Contains(args, "--namespace") {
 		t.Fatal(args)
 	}
 	if strings.Contains(args, "tenant-test") {
@@ -405,6 +391,11 @@ func TestChartAPIExamples(t *testing.T) {
 			if len(objectsOfKind(objects, "Deployment")) != want {
 				t.Fatal("example omitted workloads")
 			}
+			tenant := apiObject(t, objects, "Deployment", "cluster-service-tenant-api")
+			containers, _, _ := unstructured.NestedSlice(tenant.Object, "spec", "template", "spec", "containers")
+			if strings.Contains(fmt.Sprint(containers[0].(map[string]any)["args"]), "--namespace") {
+				t.Fatal("example uses the removed namespace flag")
+			}
 		})
 	}
 }
@@ -412,26 +403,20 @@ func TestChartAPIExamples(t *testing.T) {
 func TestChartAPIBindingMerge(t *testing.T) {
 	objects, out, err := renderChart(t, `{
  "controller":{"enabled":false},
- "tenantAPI":{"enabled":true,"namespace":"tenant-one"},
- "state":{"rbac":{"tenantAPIBindings":[{"namespace":"tenant-one","subjects":[
+ "tenantAPI":{"enabled":true},
+ "state":{"rbac":{"tenantAPISubjects":[
  {"kind":"ServiceAccount","name":"existing","namespace":"other"}
- ]}]}}
+ ]}}
  }`)
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	binding := apiObject(t, objects, "RoleBinding", "cluster-service-tenant-api")
+	binding := apiObject(t, objects, "ClusterRoleBinding", "cluster-service-tenant-api")
 	if len(binding.Object["subjects"].([]any)) != 2 {
 		t.Fatal(binding.Object["subjects"])
 	}
-	count := 0
-	for _, role := range objectsOfKind(objects, "Role") {
-		if role.GetName() == "cluster-service-tenant-api" {
-			count++
-		}
-	}
-	if count != 1 {
-		t.Fatalf("duplicate tenant Roles: %d", count)
+	if len(objectsOfKind(objects, "Role")) != 1 {
+		t.Fatal("tenant permissions are not a single ClusterRole")
 	}
 }
 
@@ -440,7 +425,7 @@ func TestChartAPILongNamesAndDistinctIdentities(t *testing.T) {
 		"controller":       map[string]any{"enabled": false},
 		"nameOverride":     strings.Repeat("a", 63),
 		"fullnameOverride": strings.Repeat("b", 63),
-		"tenantAPI":        map[string]any{"enabled": true, "namespace": "123"},
+		"tenantAPI":        map[string]any{"enabled": true},
 		"operatorAPI":      map[string]any{"enabled": true},
 	}
 	data, err := json.Marshal(values)
@@ -464,7 +449,7 @@ func TestChartAPILongNamesAndDistinctIdentities(t *testing.T) {
 		checkAPIService(t, objects, obj)
 	}
 	shared := map[string]any{
-		"enabled": true, "namespace": "tenant-one",
+		"enabled":        true,
 		"serviceAccount": map[string]any{"name": "shared"},
 	}
 	values = map[string]any{"controller": map[string]any{"enabled": false}, "tenantAPI": shared, "operatorAPI": shared}
@@ -485,7 +470,7 @@ func TestChartAPIIdentityStrings(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%s/create=%t", key, name, create), func(t *testing.T) {
 					values := map[string]any{
 						"controller": map[string]any{"enabled": false},
-						key: map[string]any{"enabled": true, "namespace": "tenant-one",
+						key: map[string]any{"enabled": true,
 							"serviceAccount": map[string]any{"create": create, "name": name}},
 					}
 					data, err := json.Marshal(values)

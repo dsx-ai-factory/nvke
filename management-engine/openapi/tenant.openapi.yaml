@@ -96,9 +96,7 @@ paths:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true. Hidden entries are excluded. Eligible views
         are filtered and sorted by name before pagination. Changes to these results
-        invalidate the page key. Any source or dependency collection scanned to build
-        this view is limited to 10000 items before filtering. Exceeding the limit
-        returns 503.
+        invalidate the page key.
       operationId: listClusterReleaseChannels
       parameters:
       - description: Number of results (default 100, maximum 500).
@@ -155,9 +153,7 @@ paths:
     get:
       description: Returns the resource identified by name or UID. Hidden catalog
         entries remain accessible by name or UID. An entry without an eligible public
-        view returns 404 even if its backing resource exists. Any source or dependency
-        collection scanned to build this view is limited to 10000 items before filtering.
-        Exceeding the limit returns 503.
+        view returns 404 even if its backing resource exists.
       operationId: getClusterReleaseChannel
       parameters:
       - description: The resource name or UID (a lowercase UUID).
@@ -470,9 +466,7 @@ paths:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true. Hidden entries are excluded. Eligible views
         are filtered and sorted by name before pagination. Changes to these results
-        invalidate the page key. Any source or dependency collection scanned to build
-        this view is limited to 10000 items before filtering. Exceeding the limit
-        returns 503.
+        invalidate the page key.
       operationId: listControlPlaneClasses
       parameters:
       - description: Number of results (default 100, maximum 500).
@@ -519,9 +513,7 @@ paths:
     get:
       description: Returns the resource identified by name or UID. Hidden catalog
         entries remain accessible by name or UID. An entry without an eligible public
-        view returns 404 even if its backing resource exists. Any source or dependency
-        collection scanned to build this view is limited to 10000 items before filtering.
-        Exceeding the limit returns 503.
+        view returns 404 even if its backing resource exists.
       operationId: getControlPlaneClass
       parameters:
       - description: The resource name or UID (a lowercase UUID).
@@ -559,9 +551,7 @@ paths:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true. Hidden entries are excluded. Eligible views
         are filtered and sorted by name before pagination. Changes to these results
-        invalidate the page key. Any source or dependency collection scanned to build
-        this view is limited to 10000 items before filtering. Exceeding the limit
-        returns 503.
+        invalidate the page key.
       operationId: listNodeProfiles
       parameters:
       - description: Number of results (default 100, maximum 500).
@@ -616,9 +606,7 @@ paths:
     get:
       description: Returns the resource identified by name or UID. Hidden catalog
         entries remain accessible by name or UID. An entry without an eligible public
-        view returns 404 even if its backing resource exists. Any source or dependency
-        collection scanned to build this view is limited to 10000 items before filtering.
-        Exceeding the limit returns 503.
+        view returns 404 even if its backing resource exists.
       operationId: getNodeProfile
       parameters:
       - description: The resource name or UID (a lowercase UUID).

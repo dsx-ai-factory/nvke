@@ -108,6 +108,9 @@ type ClientConfig struct {
 	// Namespace is required only for namespaced resources and resolves scope once per operation.
 	// The trusted host supplies it. The namespace must not come from untrusted resource input.
 	Namespace func(context.Context) (string, error)
+	// CreateNamespace runs on Create, after Namespace and before the object is written.
+	// Reads do not call it. Nil skips it.
+	CreateNamespace func(context.Context, string) error
 	// Naming selects the HTTP contract. Its zero value uses snake_case.
 	Naming Naming
 }
