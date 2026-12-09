@@ -132,11 +132,14 @@ echo "boot-smoke: VM booted and completed cloud-init OK"
 timeout 30 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o ConnectTimeout=5 -o BatchMode=yes \
-    ubuntu@127.0.0.1 bash -s -- "${ROOT_FS_LABEL}" "${target_disk_bytes}" "${UBUNTU_SNAPSHOT_URI:-}" <<'EOF'
+    ubuntu@127.0.0.1 bash -s -- "${ROOT_FS_LABEL}" "${target_disk_bytes}" "${UBUNTU_SOURCE:-snapshot}" "${UBUNTU_SNAPSHOT_URI:-}" <<'EOF'
 set -euo pipefail
 root_fs_label=$1
 target_disk_bytes=$2
-expected_snapshot=${3:-}
+# ssh joins the arguments with spaces, so an empty one vanishes: the only one
+# that may be empty comes last.
+ubuntu_source=$3
+expected_snapshot=${4:-}
 test "$(findmnt -n -o LABEL /)" = "${root_fs_label}"
 systemctl is-active lvm-growth-firstboot.service
 root_bytes=$(df -B1 --output=size / | tail -n 1 | tr -d ' ')
@@ -226,27 +229,33 @@ sudo ovs-vsctl show >/dev/null
 
 # BEGIN apt-sources-check (test_provision.BootSmokeSourcesTest runs this block)
 # After first boot, apt still reads an Ubuntu snapshot (exactly
-# UBUNTU_SNAPSHOT_URI when the caller sets it), the local repo and nothing else
-# (#2206). apt's own parser lists them, so they count exactly as apt counts them.
+# UBUNTU_SNAPSHOT_URI when the caller sets it), or the live archive after a
+# UBUNTU_SOURCE=archive build, the local repo and nothing else (#2206). apt's
+# own parser lists them, so they count exactly as apt counts them.
 apt_uris=$(python3 -c '
 import apt_pkg
 apt_pkg.init()
 sources = apt_pkg.SourceList()
 sources.read_main_list()
 print("\n".join(sorted({index.uri for index in sources.list})))')
-if [[ -n "${expected_snapshot}" ]]; then
-    snapshot=(-F -x -e "${expected_snapshot%/}/")
+if [[ "${ubuntu_source}" == archive ]]; then
+    want="the live Ubuntu archive"
+    ubuntu=(-E -x -e 'http://(archive|security)\.ubuntu\.com/ubuntu/' -e 'http://ports\.ubuntu\.com/ubuntu-ports/')
+elif [[ -n "${expected_snapshot}" ]]; then
+    want="the Ubuntu snapshot ${expected_snapshot}"
+    ubuntu=(-F -x -e "${expected_snapshot%/}/")
 else
-    snapshot=(-E -x -e 'https?://[^[:space:]]+/[0-9]{8}T[0-9]{6}Z/')
+    want="the Ubuntu snapshot"
+    ubuntu=(-E -x -e 'https?://[^[:space:]]+/[0-9]{8}T[0-9]{6}Z/')
 fi
-foreign=$(grep -Fvx -e 'file:/usr/lib/nvke/debs/' <<<"${apt_uris}" | grep -v "${snapshot[@]}" || true)
+foreign=$(grep -Fvx -e 'file:/usr/lib/nvke/debs/' <<<"${apt_uris}" | grep -v "${ubuntu[@]}" || true)
 if [[ -n "${foreign}" ]]; then
-    echo "apt sources other than the Ubuntu snapshot and the local repo:" >&2
+    echo "apt sources other than ${want} and the local repo:" >&2
     echo "${foreign}" >&2
     exit 1
 fi
-grep -q "${snapshot[@]}" <<<"${apt_uris}" ||
-    { echo "no apt source is the Ubuntu snapshot ${expected_snapshot}; they are:" >&2; echo "${apt_uris}" >&2; exit 1; }
+grep -q "${ubuntu[@]}" <<<"${apt_uris}" ||
+    { echo "no apt source is ${want}; they are:" >&2; echo "${apt_uris}" >&2; exit 1; }
 # END apt-sources-check
 
 # The local apt repo has to offer what a node installs at cluster create.

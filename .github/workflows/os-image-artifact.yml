@@ -103,6 +103,14 @@ on:
           - both
           - amd64
           - arm64
+      ubuntu_source:
+        description: "Where the bake takes Ubuntu packages from: the pinned snapshot, or the live archive while snapshot.ubuntu.com is down. An archive bake is not reproducible, so a tag refuses it; this only applies to a manual run."
+        required: false
+        default: snapshot
+        type: choice
+        options:
+          - snapshot
+          - archive
 
 permissions: {}
 
@@ -130,6 +138,10 @@ env:
   # this workflow only reads, and os-image-cache.yml, on main, is the only
   # writer.
   BUILD_CACHE_REGION: us-east-1
+  # Where the bake takes Ubuntu from (os-image/docs/ubuntu-snapshot.md). Empty
+  # except in a manual run: the packer Makefile and boot-smoke read it, and both
+  # default to the snapshot, so it adds no -var to any other run.
+  UBUNTU_SOURCE: ${{ github.event.inputs.ubuntu_source }}
   BUILD_CACHE_ISO_PREFIX: nvke/os-image/iso
 
 jobs:
@@ -207,8 +219,13 @@ jobs:
           # Empty on a tag push, so a tag builds both.
           WANT: ${{ github.event.inputs.arch }}
           BETA: ${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-beta.') }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
         run: |
           set -euo pipefail
+          if [[ "${UBUNTU_SOURCE:-}" == archive && "${TAG:-}" == true ]]; then
+            echo "::error::a tag builds a release, which must be reproducible: run it with ubuntu_source snapshot"
+            exit 1
+          fi
           amd64='{"arch":"amd64"}'
           arm64='{"arch":"arm64"}'
           case "${WANT:-both}" in

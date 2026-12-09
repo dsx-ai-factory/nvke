@@ -9,8 +9,14 @@ set -euo pipefail
 SRC=/var/tmp/nke-image
 ROOT_FS_LABEL="${ROOT_FS_LABEL:?ROOT_FS_LABEL is required}"
 UBUNTU_SERIES="${UBUNTU_SERIES:?UBUNTU_SERIES is required}"
-# The one Ubuntu snapshot this image takes packages from (#2206).
-UBUNTU_SNAPSHOT_URI="${UBUNTU_SNAPSHOT_URI:?UBUNTU_SNAPSHOT_URI is required}"
+# Where this image takes Ubuntu packages from (#2206): "snapshot", the one
+# snapshot UBUNTU_SNAPSHOT_URI names, or "archive", the live archive.
+UBUNTU_SOURCE="${UBUNTU_SOURCE:?UBUNTU_SOURCE is required}"
+case "${UBUNTU_SOURCE}" in
+  snapshot) UBUNTU_SNAPSHOT_URI="${UBUNTU_SNAPSHOT_URI:?UBUNTU_SNAPSHOT_URI is required}" ;;
+  archive) ;;
+  *) echo "UBUNTU_SOURCE is ${UBUNTU_SOURCE}, not snapshot or archive" >&2; exit 1 ;;
+esac
 
 # autoinstall chose its release-specific packages from the caller's
 # ubuntu_series; refuse an image whose installed release disagrees.
@@ -319,8 +325,11 @@ sudo apt-get -y --purge autoremove
 sudo apt-get clean
 
 # Image tests: every Ubuntu package came from the snapshot (#2206). They read
-# the indexes removed below.
-python3 /var/tmp/test_ubuntu_snapshot.py
+# the indexes removed below. The live archive pins nothing to test against, so
+# an archive build skips them; boot-smoke still checks its sources.
+if [[ "${UBUNTU_SOURCE}" == snapshot ]]; then
+  python3 /var/tmp/test_ubuntu_snapshot.py
+fi
 sudo rm -f /var/tmp/test_ubuntu_snapshot.py
 
 # apt's downloaded package indexes and installed man/doc/translation files

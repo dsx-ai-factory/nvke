@@ -31,6 +31,9 @@ class BuildEntrypointTest(unittest.TestCase):
         make_dir.mkdir()
         shutil.copy(REPO_ROOT / "make/tool-versions.mk", make_dir)
         self.env = os.environ.copy()
+        # os-image-artifact.yml exports UBUNTU_SOURCE; each test sets its own.
+        for name in ("UBUNTU_SNAPSHOT", "UBUNTU_SNAPSHOT_BASE_URL", "UBUNTU_SOURCE"):
+            self.env.pop(name, None)
         self.env.update(
             PATH=f"{self.root}:{self.env['PATH']}",
             OVMF_CODE=str(self.root / "code.fd"),
@@ -88,17 +91,20 @@ output.mkdir(parents=True, exist_ok=True)
         # a -var only for an explicit override, so it never restates it.
         for variant, extra in (
             ("non-fde", []),
-            ("fde", ["UBUNTU_SNAPSHOT=20261119T000000Z", "UBUNTU_SNAPSHOT_BASE_URL=https://mirror.example/ubuntu"]),
+            ("fde", ["UBUNTU_SNAPSHOT=20261119T000000Z", "UBUNTU_SNAPSHOT_BASE_URL=https://mirror.example/ubuntu",
+                     "UBUNTU_SOURCE=archive"]),
         ):
             with self.subTest(variant=variant, extra=extra):
                 result = self.make(f"os-image-{variant}", *extra, skip_build_setup=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 args = json.loads(Path(self.env["PACKER_ARGS"]).read_text())
-                snapshot_args = [a for a in args if a.startswith("ubuntu_snapshot")]
+                snapshot_args = [a for a in args if a.startswith(("ubuntu_snapshot", "ubuntu_source"))]
                 if extra:
                     self.assertEqual(snapshot_args, ["ubuntu_snapshot=20261119T000000Z",
-                                                     "ubuntu_snapshot_base_url=https://mirror.example/ubuntu"])
-                    self.assertEqual(args[args.index(snapshot_args[0]) - 1], "-var")
+                                                     "ubuntu_snapshot_base_url=https://mirror.example/ubuntu",
+                                                     "ubuntu_source=archive"])
+                    for arg in snapshot_args:
+                        self.assertEqual(args[args.index(arg) - 1], "-var")
                 else:
                     self.assertEqual(snapshot_args, [])
 

@@ -172,6 +172,26 @@ class OSImageWorkflowTest(unittest.TestCase):
         )
 
     @unittest.skipUnless(shutil.which("jq"), "the matrix step needs jq")
+    def test_only_a_branch_build_may_take_ubuntu_from_the_live_archive(self):
+        # An archive bake is not reproducible, so a tag, which builds a
+        # release, refuses it before any leg starts.
+        self.assertIn("UBUNTU_SOURCE: ${{ github.event.inputs.ubuntu_source }}\n", self.workflow)
+        pick = self.step("      - name: Pick\n", "\n  validate-packer:")
+        self.assertIn("TAG: ${{ startsWith(github.ref, 'refs/tags/') }}", pick)
+        script = textwrap.dedent(pick.split("run: |\n", 1)[1])
+        for source, tag, refused in (("snapshot", "true", False), ("snapshot", "false", False),
+                                     ("archive", "false", False), ("archive", "true", True)):
+            with self.subTest(source=source, tag=tag), tempfile.NamedTemporaryFile() as output:
+                result = subprocess.run(
+                    ["bash", "-c", script],
+                    env={**os.environ, "WANT": "", "UBUNTU_SOURCE": source, "TAG": tag,
+                         "GITHUB_OUTPUT": output.name},
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode != 0, refused, result.stdout + result.stderr)
+                self.assertEqual("legs=" in Path(output.name).read_text(), not refused)
+
+    @unittest.skipUnless(shutil.which("jq"), "the matrix step needs jq")
     def test_beta_tag_bakes_every_flavor_non_fde_only(self):
         # A beta is qualified on non-FDE images alone, so baking FDE would hold
         # KVM runners for images nothing reads. It is qualified on the 26.04
