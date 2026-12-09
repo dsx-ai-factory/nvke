@@ -41,12 +41,20 @@ spec:
     base:
       name: nvke-node-base
       depends:
-        # The live-server installer's layered image: all four seed metapackages,
-        # not -minimal alone. ubuntu-server depends on none of the other three.
+        # The live-server installer's seeds, less ubuntu-server-minimal: it is
+        # the only package that hard-depends on snapd. What only it kept is named
+        # below. Entries marked "decide" change node behaviour; see #2203.
         - ubuntu-minimal
         - ubuntu-standard
-        - ubuntu-server-minimal
         - ubuntu-server
+        - cloud-init
+        - systemd-resolved
+        - apparmor
+        - unminimize
+        - fdisk
+        - cloud-guest-utils
+        - ubuntu-drivers-common   # decide: GPU driver detection
+        - kdump-tools             # decide: a recommend; reserves crashkernel memory
         - nvke-agent
         - spire-agent
         - nvke-cni-calico-manifests-3.30.1
@@ -60,8 +68,11 @@ spec:
         - conntrack
         - socat
         - ethtool
-      # No conflicts yet: snapd and unattended-upgrades are installed today, and
-      # the build only masks unattended-upgrades.
+      # Snaps install and refresh outside the repository, and dpkg records none
+      # of them, so neither the lock nor verify would see them.
+      conflicts: [snapd]
+      # Also dropped: hwctl, the seed's other recommend. It only reports Ubuntu
+      # hardware certification status, and it is amd64-only.
 
   # Each group renders nvke-node-<group>, which the base depends on.
   metapackages:
