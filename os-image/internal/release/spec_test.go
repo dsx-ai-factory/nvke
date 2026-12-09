@@ -6,6 +6,7 @@ package release
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -155,6 +156,8 @@ func TestValidateReportsEveryProblem(t *testing.T) {
 	}
 }
 
+var cniDeb = regexp.MustCompile(`^nvke-cni-([a-z]+)-(?:manifests|images)-([0-9]+\.[0-9]+\.[0-9]+)$`)
+
 // TestCommittedSpecs keeps the specs in os-image/release valid and named after their series.
 func TestCommittedSpecs(t *testing.T) {
 	paths, err := filepath.Glob(filepath.Join("..", "..", "release", "*.yaml"))
@@ -173,6 +176,20 @@ func TestCommittedSpecs(t *testing.T) {
 			for _, lock := range r.Spec.Inputs.Locks {
 				_, err := os.Stat(filepath.Join("..", "..", "..", lock))
 				assert.NoError(t, err, "lock %s", lock)
+			}
+			// A CNI deb the base names must be one its component lock builds, for every architecture.
+			for _, d := range r.Spec.Packages.Base.Depends {
+				m := cniDeb.FindStringSubmatch(relationName(d))
+				if m == nil {
+					continue
+				}
+				dir := "os-image/packages/cni-" + m[1] + "/lock"
+				assert.Contains(t, r.Spec.Inputs.Locks, dir, "%s needs its component lock", d)
+				for _, arch := range r.Spec.Architectures {
+					lock := filepath.Join("..", "..", "..", dir, arch, "v"+m[2]+".lock")
+					_, err := os.Stat(lock)
+					assert.NoError(t, err, "%s has no %s lock", d, arch)
+				}
 			}
 		})
 	}
