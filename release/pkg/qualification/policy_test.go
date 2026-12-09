@@ -135,6 +135,21 @@ func TestLoadPolicyRejects(t *testing.T) {
 			"tenantControlPlaneNodes is -1",
 		},
 		{
+			"a min worker ready percent above 100",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {minWorkerReadyPercent: 101}", 1),
+			"minWorkerReadyPercent is 101",
+		},
+		{
+			"a negative min worker ready percent",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {minWorkerReadyPercent: -5}", 1),
+			"minWorkerReadyPercent is -5",
+		},
+		{
+			"a negative worker readiness grace window",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {workerReadinessGraceMinutes: -1}", 1),
+			"workerReadinessGraceMinutes is -1",
+		},
+		{
 			"a negative suite timeout",
 			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {suiteTimeoutMinutes: -5}", 1),
 			"suiteTimeoutMinutes is -5",
@@ -228,7 +243,7 @@ spec:
       capabilities: {provider: forge, kube: "1.34"}
     - name: b
       capabilities: {provider: forge, profile: perf, kube: "1.34"}
-      parameters: {environment: forge-perf, tenantWorkers: 3, monitoringWorkers: 1, tenantControlPlaneNodes: 3, suiteTimeoutMinutes: 215, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
+      parameters: {environment: forge-perf, tenantWorkers: 3, monitoringWorkers: 1, tenantControlPlaneNodes: 3, minWorkerReadyPercent: 95, workerReadinessGraceMinutes: 15, suiteTimeoutMinutes: 215, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +251,8 @@ spec:
 	if got := p.Spec.Streams[0].Parameters; !reflect.DeepEqual(got, Parameters{}) {
 		t.Errorf("a stream naming no parameters has %+v", got)
 	}
-	want := Parameters{Environment: "forge-perf", TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRecipes: []string{"nvke-scale/cluster-density-v2"}}
+	grace15 := 15
+	want := Parameters{Environment: "forge-perf", TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, MinWorkerReadyPercent: 95, WorkerReadinessGraceMinutes: &grace15, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRecipes: []string{"nvke-scale/cluster-density-v2"}}
 	if got := p.Spec.Streams[1].Parameters; !reflect.DeepEqual(got, want) {
 		t.Errorf("parameters = %+v, want %+v", got, want)
 	}

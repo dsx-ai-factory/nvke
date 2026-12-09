@@ -108,6 +108,12 @@ chart-crds-render-check: ## Verify the controller chart renders the generated CR
 	@$(call require_tool,helm,$(HELM_VERSION))
 	$(MAKE) --no-print-directory -C controller/k8s-apis test-chart-crds
 
+.PHONY: chart-unit-test
+chart-check: chart-unit-test
+chart-unit-test: ## Run the embedded chart tests with the pinned Helm version.
+	@$(call require_tool,helm,$(HELM_VERSION))
+	go test ./controller/deploy/charts -count=1
+
 # helm lint and helm template both pass on a manifest Kubernetes would reject, so
 # kubeconform parses what was rendered. A chart that renders nothing also passes
 # helm template silently, hence the count.
@@ -181,6 +187,7 @@ credential-alerts-check: ## Validate credential alert rules, fixtures and the en
 	@CHART="$(CHART)" ./controller/hack/chart-credential-alerts-assertions.sh
 
 chart-check: chart-crds-render-check lint-chart chart-rbac-check chart-package-check chart-identity-check chart-controller-config-check credential-alerts-check ## Run every chart check enforced by CI.
+	$(MAKE) -C cluster-api-provider-provisioned chart-check
 
 # Use the same tool, Go version, waiver, and stale-waiver guard as
 # CI. The helper returns 3 for an unwaived finding and preserves tool failures.

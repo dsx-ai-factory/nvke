@@ -13,29 +13,17 @@ import (
 )
 
 func TestControlPlaneClassCatalogView(t *testing.T) {
-	past := metav1.NewTime(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
 	class := ControlPlaneClass{Spec: ControlPlaneClassSpec{
 		ControlPlane: ControlPlaneClassConfig{Replicas: new(int32(3))},
-		Lifecycle:    ReleaseLifecycle{Hidden: true, SupportedUntil: &past},
 	}}
 	class.SetName("standard")
 	class.SetUID("class-uid")
 	classView, err := class.CatalogView()
 	require.NoError(t, err)
 	require.Equal(t, CatalogMetadata{Name: "standard", UID: "class-uid"}, classView.Metadata)
-	assertCatalogJSON(t, classView.Spec.Lifecycle, `{"deprecated":false,"supportedUntil":"2000-01-01T00:00:00Z"}`)
-	require.False(t, class.CatalogVisible())
-	class.Spec.Lifecycle.Hidden, class.Spec.Lifecycle.Deprecated = false, true
-	require.True(t, class.CatalogVisible(), "deprecation/support expiration do not hide")
+	require.True(t, class.CatalogVisible())
 	*classView.Spec.ControlPlane.Replicas = 5
 	require.Equal(t, int32(3), *class.Spec.ControlPlane.Replicas, "projection owns its pointers")
-	originalTime := past
-	classView.Spec.Lifecycle.SupportedUntil.Time = classView.Spec.Lifecycle.SupportedUntil.Add(time.Hour)
-	require.Equal(t, originalTime, *class.Spec.Lifecycle.SupportedUntil, "projection owns its pointers")
-	class.Spec.Lifecycle.SupportedUntil = nil
-	classView, err = class.CatalogView()
-	require.NoError(t, err)
-	assertCatalogJSON(t, classView.Spec.Lifecycle, `{"deprecated":true}`)
 }
 
 func TestClusterReleaseChannelCatalogView(t *testing.T) {

@@ -9,10 +9,6 @@ spec:
   # Public API access policy is deferred.
   # apiServerAccess:
   #   publicAccessEnabled: false
-  # Replace with an operator-assigned IPv4 address outside pod and service CIDRs.
-  # Required for multiple control-plane nodes and upgrades. Immutable after creation.
-  apiServerEndpoint:
-    address: 10.0.0.10
   clusterNetwork:
     pods:
       cidrBlocks: [10.244.0.0/16]
@@ -33,8 +29,6 @@ spec:
       # Resolving instance-type names to downstream IDs is not implemented yet.
       instanceType: gb200-nvl72
       replicas: 8
-      # Existing subnet in the shared VPC. Replace with this pool's subnet ID.
-      vpcSubnetID: b91c0605-17aa-4ade-aa2c-6a5eb1601dcd
       nodeProfile: ubuntu-24.04:1.38.1.X
       # Labels and taints are applied during node provisioning.
       # Updates after pool creation are not supported.

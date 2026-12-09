@@ -284,30 +284,24 @@ spec:
     - name: workers-new
       instanceType: 33333333-3333-4333-8333-333333333333
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
       nodeProfile: "example:1.36.1"
     - name: workers-sibling
       instanceType: 33333333-3333-4333-8333-333333333333
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
       nodeProfile: "example:1.36.2"
     - name: workers-no-release
       instanceType: 33333333-3333-4333-8333-333333333333
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
       nodeProfile: "example:9.9.9"
     - name: workers-no-image
       instanceType: 33333333-3333-4333-8333-333333333333
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
       nodeProfile: "example:1.36.3"
     - name: workers-deprecated
       instanceType: 33333333-3333-4333-8333-333333333333
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
       nodeProfile: "example:1.36.4"
     - name: workers-ambiguous
       instanceType: 33333333-3333-4333-8333-333333333333
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
       nodeProfile: "example:1.36.5"

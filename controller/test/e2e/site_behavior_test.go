@@ -352,7 +352,7 @@ func (c siteChecks) describe() []string {
 		lines = append(lines, "probe pull secrets: "+strings.Join(secrets, ", "))
 	}
 	if c.scope != nil {
-		lines = append(lines, fieldScope+": "+siteScopeNamespaces+": "+strings.Join(slices.Sorted(maps.Keys(c.scope)), ", "))
+		lines = append(lines, c.scopeField+": "+siteScopeNamespaces+": "+strings.Join(slices.Sorted(maps.Keys(c.scope)), ", "))
 	}
 	if keepOnFailure() {
 		lines = append(lines, keepOnFailureEnv+"=true")
@@ -439,7 +439,7 @@ func validateSiteBehavior(resolve func() siteValidateSettings) {
 	It("has every Argo CD Application Synced and Healthy", func(ctx SpecContext) {
 		component(componentArgoCD)
 		var outside []string
-		reportOutsideScope("Argo CD Applications", &outside)
+		reportOutsideScope("Argo CD Applications", settings.checks.scopeField, &outside)
 		Eventually(func(ctx context.Context) error {
 			applications := &unstructured.UnstructuredList{}
 			applications.SetGroupVersionKind(schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "ApplicationList"})
@@ -452,7 +452,7 @@ func validateSiteBehavior(resolve func() siteValidateSettings) {
 				outside = argoApplicationProblems(other)
 			}
 			if settings.checks.scope != nil && len(in) == 0 {
-				return joinProblems("Argo CD Applications", []string{"none deploys to a namespace " + fieldScope + " covers"})
+				return joinProblems("Argo CD Applications", []string{"none deploys to a namespace " + settings.checks.scopeField + " covers"})
 			}
 			return joinProblems("Argo CD Applications", argoApplicationProblems(in))
 		}).WithContext(ctx).WithTimeout(siteCheck).WithPolling(sitePoll).Should(Succeed())
@@ -461,7 +461,7 @@ func validateSiteBehavior(resolve func() siteValidateSettings) {
 	It("runs the CloudNativePG operator with every database cluster healthy", func(ctx SpecContext) {
 		namespace := component(componentCNPG)
 		var outside []string
-		reportOutsideScope("CloudNativePG clusters", &outside)
+		reportOutsideScope("CloudNativePG clusters", settings.checks.scopeField, &outside)
 		Eventually(func(ctx context.Context) error {
 			if err := componentWorkloadProblems(ctx, c, settings.expect.field(fieldComponents), componentCNPG, namespace, nil); err != nil {
 				return err
@@ -473,7 +473,7 @@ func validateSiteBehavior(resolve func() siteValidateSettings) {
 			}
 			in, other := splitScope(settings.checks.scope, clusters.Items, unstructuredNamespace)
 			outside = cnpgClusterProblems(other)
-			return joinProblems("CloudNativePG clusters", cnpgScopedClusterProblems(settings.checks.scope, in, other))
+			return joinProblems("CloudNativePG clusters", cnpgScopedClusterProblems(settings.checks.scope, settings.checks.scopeField, in, other))
 		}).WithContext(ctx).WithTimeout(siteCheck).WithPolling(sitePoll).Should(Succeed())
 	}, Label("site-software", "component"), NodeTimeout(siteCheck+time.Minute))
 
@@ -1141,9 +1141,9 @@ const cnpgHealthy = "Cluster in healthy state"
 // cnpgScopedClusterProblems is cnpgClusterProblems for the clusters in scope.
 // A site with no database cluster is healthy, but a scoped run whose every
 // cluster is outside the scope has checked none, so it does not pass.
-func cnpgScopedClusterProblems(scope siteScope, in, other []unstructured.Unstructured) []string {
+func cnpgScopedClusterProblems(scope siteScope, field string, in, other []unstructured.Unstructured) []string {
 	if scope != nil && len(in) == 0 && len(other) > 0 {
-		return []string{"none is in a namespace " + fieldScope + " covers"}
+		return []string{"none is in a namespace " + field + " covers"}
 	}
 	return cnpgClusterProblems(in)
 }

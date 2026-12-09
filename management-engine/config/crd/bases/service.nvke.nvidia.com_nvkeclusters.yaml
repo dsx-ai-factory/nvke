@@ -50,23 +50,6 @@ spec:
             description: NVKEClusterSpec configures a cluster's control plane and
               node pools.
             properties:
-              apiServerEndpoint:
-                description: |-
-                  API server endpoint gives the API server a stable address that survives control-plane node changes.
-                  Required for more than one control-plane node and for upgrades.
-                properties:
-                  address:
-                    description: |-
-                      Address is the IPv4 virtual IP the control-plane nodes announce for the API server.
-                      Use an address assigned by your operator that no other cluster uses.
-                    maxLength: 15
-                    type: string
-                    x-kubernetes-validations:
-                    - message: must be a unicast IPv4 address
-                      rule: isIP(self) && ip(self).family() == 4 && ip(self).isGlobalUnicast()
-                required:
-                - address
-                type: object
               authentication:
                 description: |-
                   Authentication configures additional JWT issuers for cluster access.
@@ -439,18 +422,11 @@ spec:
                           - effect
                           x-kubernetes-list-type: map
                       type: object
-                    vpcSubnetID:
-                      description: VPC subnet ID identifies an existing subnet within
-                        spec.network.vpcID for this pool's nodes.
-                      format: uuid
-                      maxLength: 36
-                      type: string
                   required:
                   - instanceType
                   - name
                   - nodeProfile
                   - replicas
-                  - vpcSubnetID
                   type: object
                 maxItems: 64
                 type: array
@@ -494,14 +470,6 @@ spec:
                 || self.authentication == oldSelf.authentication)
             - message: network is required when nodePools are configured
               rule: '!has(self.nodePools) || self.nodePools.size() == 0 || has(self.network)'
-            - message: apiServerEndpoint is only configurable at cluster creation
-              rule: has(self.apiServerEndpoint) == has(oldSelf.apiServerEndpoint)
-                && (!has(self.apiServerEndpoint) || self.apiServerEndpoint == oldSelf.apiServerEndpoint)
-            - message: apiServerEndpoint.address must not be inside the pod or service
-                networks
-              rule: '!has(self.apiServerEndpoint) || (self.clusterNetwork.pods.cidrBlocks.all(c,
-                !cidr(c).containsIP(ip(self.apiServerEndpoint.address))) && self.clusterNetwork.services.cidrBlocks.all(c,
-                !cidr(c).containsIP(ip(self.apiServerEndpoint.address))))'
           status:
             description: NVKEClusterStatus reports the observed state of the control
               plane and node pools.

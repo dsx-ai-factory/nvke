@@ -93,6 +93,7 @@ untested_packages() {
 		controller/test/kubeadm	behind `-tags kubeadm_bringup`; needs two QEMU VMs on a self-hosted runner
 		controller/test/kubeadm/internal/cloudinit	behind `-tags kubeadm_bringup`, with the suite above
 		controller/test/oidctest/envtest/cases	behind `-tags oidc_integration`; runs with pinned Kubernetes envtest assets via `make -C controller test-oidc-reference`
+		controller/test/openbao	behind `-tags openbao_integration`; runs against a pinned OpenBao dev server via `make -C deploy test`
 		controller/nico-sim/test/integration/libvirt	behind `-tags integration`; needs libvirt and a node image
 		controller/nico-sim/test/integration/qemu	behind `-tags integration`; needs QEMU and a node image
 	EOF

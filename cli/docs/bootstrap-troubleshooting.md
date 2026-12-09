@@ -320,6 +320,11 @@ registry reference with `--nvke-controller-image` or `--provisioned-provider-ima
 (or `NVKECTL_NVKE_CONTROLLER_IMAGE` / `NVKECTL_CAPI_PROVISIONED_IMAGE`). If building
 from source, `make -C cli images` builds the default local images.
 
+**`another site bootstrap is using the Kind cluster name "nvkectl-bootstrap"`**
+
+Wait for the other invocation on this host to finish. If it retains its
+bootstrap cluster, follow the recovery guidance below before retrying.
+
 **`bootstrap cluster "nvkectl-bootstrap" from an earlier run is still running`**
 
 Inspect the retained cluster before deleting it. If the earlier run created

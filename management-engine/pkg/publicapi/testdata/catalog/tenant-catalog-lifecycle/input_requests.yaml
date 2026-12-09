@@ -5,7 +5,7 @@
 - method: GET
   path: /v1/cluster-release-channels/empty-channel
 - method: GET
-  path: /v1/control-plane-classes/hidden-class
+  path: /v1/control-plane-classes/standard-class
 - method: GET
   path: /v1/control-plane-classes
 - method: GET

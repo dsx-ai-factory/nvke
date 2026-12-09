@@ -98,11 +98,61 @@ func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 				// Read only when publishing: a run against the kube context may name no controller version.
 				publishArgs = kapsBenchPublishArgs(expectSucceed(requireVersion(versionController)), os.Getenv)
 			}
-			args := kapsBenchRunArgs(recipe, kapsBenchRecipesRoot, kapsBenchDir, tools.kubeconfig, filepath.Join(work, "cluster-context.yaml"), filepath.Join(work, "output"), tenantWorkers, publishArgs)
+			readyWorkers := test.readyWorkers
+			if minWorkerReadyPercent < 100 {
+				if live, err := countReadyWorkersInCluster(ctx, test); err != nil {
+					GinkgoLogr.Info("could not refresh Ready worker count before kaps-bench recipe; using recorded count", "recipe", recipe, "err", err)
+				} else {
+					Expect(live).To(BeNumerically(">", 0), "no Ready worker nodes available for kaps-bench recipe %s", recipe)
+					readyWorkers = live
+					test.readyWorkers = live
+				}
+			}
+			workers := effectiveKapsBenchWorkers(tenantWorkers, readyWorkers)
+			args := kapsBenchRunArgs(recipe, kapsBenchRecipesRoot, kapsBenchDir, tools.kubeconfig, filepath.Join(work, "cluster-context.yaml"), filepath.Join(work, "output"), workers, publishArgs)
 			binary := filepath.Join(kapsBenchDir, "kaps-bench")
 			Expect(tools.try(runCtx, kapsBenchDir, binary, args...)).To(Succeed(), "kaps-bench recipe %s should pass", recipe)
 		}, labels, NodeTimeout(kapsBenchTimeout))
 	}
+}
+
+// countReadyWorkersInCluster counts tenant Kubernetes worker nodes that are currently Ready.
+func countReadyWorkersInCluster(ctx context.Context, test *tenantTest) (int, error) {
+	admin, err := test.tenantClients.GetAdminClient(ctx, test.cluster.Name)
+	if err != nil {
+		return 0, err
+	}
+	var nodes corev1.NodeList
+	if listErr := admin.List(ctx, &nodes); listErr != nil {
+		return 0, listErr
+	}
+	pools, err := test.nvke.ListNodePools(ctx, test.cluster.ID)
+	if err != nil {
+		return 0, err
+	}
+	workerPoolIDs := make(map[string]bool, len(pools))
+	for _, p := range pools {
+		if p.Name != monitoringPoolName {
+			workerPoolIDs[p.ID.String()] = true
+		}
+	}
+	clusterNodes, err := test.nvke.ListClusterNodes(ctx, test.cluster.ID)
+	if err != nil {
+		return 0, err
+	}
+	workerNames := make(map[string]bool, len(clusterNodes))
+	for _, n := range clusterNodes {
+		if workerPoolIDs[n.NodePoolID.String()] {
+			workerNames[n.Name] = true
+		}
+	}
+	ready := 0
+	for _, n := range nodes.Items {
+		if workerNames[n.Name] && nodeReady(n) {
+			ready++
+		}
+	}
+	return ready, nil
 }
 
 // installPrometheus installs kube-prometheus-stack with helm unless the tenant has the Prometheus CRD.

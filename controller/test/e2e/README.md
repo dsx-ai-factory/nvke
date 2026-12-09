@@ -273,6 +273,11 @@ Each of checks 1–31 also carries `site-software` or `site-distro`, and each of
 checks 32–37 carries `tenant`. Any of these labels can be used in
 `-ginkgo.label-filter`.
 
+Checks 2, 3, 4, 12 and 13 honor `managementCluster.scope` or `tenant.scope`.
+With `namespaces`, problems outside the scope go in the report and fail
+nothing. An Argo CD Application is scoped by the namespace it deploys to.
+The other checks stay cluster-wide.
+
 **Pods the check leaves out (check 3).** On a management cluster, the runner's own namespace,
 where an earlier run's pods may be left; on a tenant, `tenant.namespace`.
 Pods an earlier run's probes left, labeled `e2e.nvidia.com/validation-probe`,
@@ -389,7 +394,7 @@ Configure it with a [validation profile](#validation-profile), the
 | `NVKE_VALIDATE_PROFILE` | Path to the [validation profile](#validation-profile), for a management cluster not laid out like `deploy/nico`. | Unset |
 | `NVKE_MGMT_CLUSTER_KUBERNETES_VERSION` | The Kubernetes version the management cluster was built with, overriding `managementCluster.kubernetesVersion` for one run. Unset in both fails the version check. | The profile's |
 | `NVKE_MGMT_CLUSTER_WORKLOAD_VERSIONS` | `namespace/workload=version`, comma-separated, replacing `managementCluster.workloadVersions` for one run. | The profile's |
-| `NVKE_E2E_KEEP_ON_FAILURE` | `true` leaves a failed `creates` spec's objects in the probe namespace to be inspected, management cluster or tenant, and logs each one kept. The pod check leaves that namespace out, but checks 2 and 4 read the whole cluster, so a kept StatefulSet or Certificate fails the next run: delete every kept object by its `e2e.nvidia.com/site-run` label first. | Unset: deleted |
+| `NVKE_E2E_KEEP_ON_FAILURE` | `true` leaves a failed `creates` spec's objects in the probe namespace to be inspected, management cluster or tenant, and logs each one kept. The pod check leaves that namespace out, but checks 2 and 4 still check it when it is in scope, so a kept StatefulSet or Certificate can fail the next run: delete every kept object by its `e2e.nvidia.com/site-run` label first. | Unset: deleted |
 
 Where the controller authenticates its API, the controller API check
 authenticates as `NKE_E2E_TOKEN_NAMESPACE`/`NKE_E2E_TOKEN_SERVICE_ACCOUNT`
@@ -452,6 +457,7 @@ managementCluster:
 tenant:
   namespace: nvke-validate
   namespaces: [kube-system, gpu-operator]
+  scope: namespaces              # or cluster, the default
   gpu: {nodes: 4}
 ```
 
@@ -465,7 +471,7 @@ Every field but `apiVersion` and `kind` is optional; one left out keeps its
 | `controller.expectedVersion` | The version the controller must report. | Unset: fails |
 | `auth.audience`, `.namespace`, `.serviceAccount` | The identity the suite presents to the controller API. Each sets `NKE_E2E_AUDIENCE`, `NKE_E2E_TOKEN_NAMESPACE` or `NKE_E2E_TOKEN_SERVICE_ACCOUNT`. | The development identity |
 | `managementCluster.namespaces` | Namespaces that must each run a ready pod, replacing the default list: `kube-system`, `cert-manager`, `capi-system` and those `deploy/nico` installs into. | The `deploy/nico` list |
-| `managementCluster.scope` | `cluster` or `namespaces`. `namespaces` holds checks 2, 3, 4, 12 and 13 to `managementCluster.namespaces` and each declared component's namespace, an Argo CD Application by the namespace it deploys to. What those checks find elsewhere goes in the report and fails nothing. The other checks stay cluster-wide. See [a shared management cluster](#a-shared-management-cluster). | `cluster` |
+| `managementCluster.scope`, `tenant.scope` | `cluster` or `namespaces`. `namespaces` holds checks 2, 3, 4, 12 and 13 to that section's namespaces and each declared component's namespace, plus `kube-system` and, on a management cluster, the controller's namespace. An Argo CD Application is scoped by the namespace it deploys to. What those checks find elsewhere goes in the report and fails nothing. The other checks stay cluster-wide. See [a shared management cluster](#a-shared-management-cluster) and [a shared tenant](#a-shared-tenant). | `cluster` |
 | `managementCluster.kubernetesVersion` | The Kubernetes version the cluster was built with. | Unset: fails |
 | `managementCluster.probe.namespace` | Where the probe pods and every `creates` object go. Required with `scope: namespaces` outside a pod, as from a workstation. | The pod's own namespace, else `default` |
 | `.probe.image` | The probe and server pods' image, which needs `sh`, `nslookup`, `wget`, `curl` and `nc`. Point it at a mirror on a cluster without internet access. | The suite's kubectl image |
@@ -511,9 +517,9 @@ rather than pick one:
 controller.namespace is "nvke-controller" in the profile but NVKE_CONTROLLER_NAMESPACE is "other-namespace"; set one
 ```
 
-A profile describes the management cluster, and the checks decide what that
-means for them: it names no checks to leave out. A check that does not apply
-skips with its reason, which the JUnit report keeps.
+A profile describes the management cluster and its tenants, and the checks
+decide what that means for them: it names no checks to leave out. A check that
+does not apply skips with its reason, which the JUnit report keeps.
 
 The run fails before any check on a field the profile does not have, a value
 of the wrong type, a second YAML document, another `apiVersion` or `kind`, or
@@ -521,6 +527,7 @@ a profile named but missing or setting nothing, naming the field:
 
 ```text
 managementCluster.scope: want cluster or namespaces, got "namespace"
+tenant.scope: want cluster or namespaces, got "namespace"
 ```
 
 A profile cannot set the switches that turn a run on (`NVKE_MGMT_CLUSTER_VALIDATE`,
@@ -571,6 +578,22 @@ Run outside a pod, as from a workstation, such a profile must also set
 `managementCluster.probe.namespace`, or the probe pods would go to `default`.
 Nodes, the API server, CoreDNS, admission webhooks and RBAC stay cluster-wide,
 because a broken one breaks nvke whoever owns it.
+
+#### A shared tenant
+
+Set `tenant.scope: namespaces` for a tenant shared with workloads NVKE neither
+installs nor depends on. Checks 2, 3, 4, 12 and 13 then judge only
+`kube-system`, `tenant.namespaces` (which defaults to `kube-system`) and the
+declared components' namespaces. No controller namespace is added.
+List every namespace the tenant depends on, including any
+database clusters' namespaces. As on a management cluster, the Argo CD or
+certificate check fails if it finds none in scope, and the CloudNativePG check
+fails if it finds database clusters but none in scope. Problems
+elsewhere go in the report as `... outside tenant.scope, not failing the check`.
+The other checks stay cluster-wide, including nodes, the API server,
+CoreDNS, admission webhooks and RBAC. `tenant.namespace` still defaults to
+`nvke-validate`, and its pods are left out of the pod check. Unset or
+`scope: cluster` keeps the checks judging the whole cluster.
 
 ### From a workstation
 
@@ -770,6 +793,7 @@ the runner passes the one that fits the tenant `NVKE_TENANT_CLUSTER` names:
 | --- | --- | --- |
 | `tenant.namespace` | The tenant namespace the probe pods and every `creates` object go in. Its pods are left out of the pod check. | `nvke-validate` |
 | `tenant.namespaces` | Namespaces that must each run a ready pod. | `kube-system` |
+| `tenant.scope` | `cluster` or `namespaces`. Scopes checks 2, 3, 4, 12 and 13 to `kube-system`, `tenant.namespaces` and the declared components' namespaces; reports problems elsewhere without failing. See [a shared tenant](#a-shared-tenant). | `cluster` |
 | `tenant.probe.image`, `.probe.pullSecrets` | As under `managementCluster`, in `tenant.namespace`. The GPU pod pulls with the Secrets too. | The suite's kubectl image, none |
 | `tenant.gpu.nodes` | How many nodes must advertise GPUs. | Unset |
 | `tenant.gpu.image` | The GPU pod's image, which needs `sh`; the NVIDIA container runtime supplies `nvidia-smi`. | `nvcr.io/nvidia/cuda:12.9.1-base-ubuntu24.04` |
@@ -1354,6 +1378,15 @@ a broken site does not wait out every later check.
 
 In either lane the tenant gets one worker, or N with `-e2e.tenant-workers=N`,
 and the site lane's capacity check asks for the same N.
+`-e2e.min-worker-ready-percent=P` (1–100, default 100) sets the minimum
+percentage of desired worker nodes that must finish deploying, rounded up
+(`ceil(N * P / 100)`). Control-plane and monitoring nodes always require 100%.
+When set below 100, the readiness check polls for 100% first and waits
+`-e2e.worker-readiness-grace` (default `15m`) after the threshold is met before
+accepting partial readiness; any workers that never finish deployment are
+recorded and excluded from downstream node and TPM checks, still-NotReady
+tolerated workers are subtracted from each DaemonSet's desired count (floor 1),
+and the Ready worker count is passed to `kaps-bench`.
 
 On Forge the tenant gets one control-plane node, or C with
 `-e2e.tenant-control-plane-nodes=C`, and the site lane's capacity check asks for

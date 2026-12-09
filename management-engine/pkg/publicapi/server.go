@@ -109,6 +109,11 @@ func Run(version string, surface Surface, cfg resource.ClientConfig) error {
 	}
 	cfg.Datastore = datastore
 	cfg.Surface = surface.Name
+	if cfg.Surface == tenantSurface {
+		if err := applyTenantNamespace(&cfg); err != nil {
+			return err
+		}
+	}
 	mux := http.NewServeMux()
 	for _, registration := range surface.Registrations {
 		if err := registration.Mount(mux, cfg); err != nil {

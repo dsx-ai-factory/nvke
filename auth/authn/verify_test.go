@@ -131,8 +131,8 @@ func TestVerifyClaims(t *testing.T) {
 		},
 		// "aud" values that are present and resolve to nothing. golang-jwt raises
 		// ErrTokenRequiredClaimMissing for each, so a reason picked by testing for
-		// the key would report bad_signature. An absent claim, a number and an
-		// object all reach the same clause as the empty array.
+		// the key would report bad_signature. An absent claim reaches the same
+		// clause as the empty array; a number or an object raises ErrInvalidType.
 		{
 			name:       "an empty aud array is audience_mismatch, not bad_signature",
 			spoil:      func(_ fixture, spec *TokenSpec) { spec.Audience = []any{} },
@@ -146,6 +146,14 @@ func TestVerifyClaims(t *testing.T) {
 			wantReason: authn.ReasonAudienceMismatch,
 			wantIssuer: k8sName,
 			wantErrIs:  jwt.ErrTokenRequiredClaimMissing,
+		},
+
+		{
+			name:       "a numeric aud is audience_mismatch, not bad_signature",
+			spoil:      func(_ fixture, spec *TokenSpec) { spec.Audience = 1234 },
+			wantReason: authn.ReasonAudienceMismatch,
+			wantIssuer: k8sName,
+			wantErrIs:  jwt.ErrInvalidType,
 		},
 
 		// GetSubject reports an absent "sub" as ("", nil) and the parser does not

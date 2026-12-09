@@ -194,9 +194,7 @@ paths:
         its dependents.
       operationId: deleteClusterReleaseChannel
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -251,9 +249,7 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getClusterReleaseChannel
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -296,9 +292,7 @@ paths:
         uses its UID.
       operationId: updateClusterReleaseChannel
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -465,9 +459,7 @@ paths:
         its dependents.
       operationId: deleteClusterRelease
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -522,9 +514,7 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getClusterRelease
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -567,9 +557,7 @@ paths:
         uses its UID.
       operationId: updateClusterRelease
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -736,9 +724,7 @@ paths:
         its dependents.
       operationId: deleteControlPlaneClass
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -793,9 +779,7 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getControlPlaneClass
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -838,9 +822,7 @@ paths:
         uses its UID.
       operationId: updateControlPlaneClass
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -1007,9 +989,7 @@ paths:
         its dependents.
       operationId: deleteMachineImage
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -1064,9 +1044,7 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getMachineImage
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -1109,9 +1087,7 @@ paths:
         uses its UID.
       operationId: updateMachineImage
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -1278,9 +1254,7 @@ paths:
         its dependents.
       operationId: deleteNodeProfile
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -1335,9 +1309,7 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getNodeProfile
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -1380,9 +1352,7 @@ paths:
         uses its UID.
       operationId: updateNodeProfile
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -1553,8 +1523,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
       description: The datastore could not complete the request, a UID lookup could
-        not finish within its scan limit, or a catalog source collection exceeds its
-        read limit.
+        not be completed, or a catalog source collection exceeds its read limit.
     Problem:
       content:
         application/problem+json:
@@ -2100,31 +2069,6 @@ components:
           - instance_type_preferences
           - replicas
           - system_reserved_memory
-          type: object
-        lifecycle:
-          additionalProperties: false
-          default: {}
-          description: Lifecycle controls catalog discovery and communicates support.
-          nullable: true
-          properties:
-            deprecated:
-              default: false
-              description: |-
-                Deprecated allows resources already depending on the Release to keep
-                using it, but rejects new cluster or node pool creation referencing it.
-              nullable: true
-              type: boolean
-            hidden:
-              default: false
-              description: Hidden omits an offering from catalog lists and channel
-                choices. Explicit references remain available.
-              nullable: true
-              type: boolean
-            supported_until:
-              description: Support end time indicates when support for this release
-                ends. Omitted when unspecified.
-              format: date-time
-              type: string
           type: object
         rollout:
           additionalProperties: false

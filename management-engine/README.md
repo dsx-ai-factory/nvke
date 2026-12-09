@@ -124,7 +124,7 @@ directly.
 
 | Concern | Contract |
 | --- | --- |
-| Tenancy | One namespace per org per datastore. Future public APIs must derive org identity from authentication and enforce resource and field authorization. |
+| Tenancy | One namespace per org per datastore, named `tenant-` plus the tenant ID. The ID must be a lowercase DNS label of at most 56 characters; any other ID is refused. Public APIs must derive org identity from authentication and enforce resource and field authorization. |
 | Identity | Immutable client-selected DNS-subdomain names (at most 253 characters). UIDs distinguish recreations. Provider names may have shorter limits. |
 | Concurrency | Preserve opaque `resourceVersion` and field ownership. Spec expresses desired state; controllers report progress through status. |
 | Conditions | Use `metav1.Condition` with per-condition `observedGeneration` matching the NVKECluster's generation. Aggregate `status.observedGeneration` records the revision processed without error. Missing or stale conditions do not establish readiness. Unknown counts are absent. Observed zero counts are explicit. |

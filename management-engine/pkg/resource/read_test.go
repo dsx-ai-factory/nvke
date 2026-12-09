@@ -47,25 +47,25 @@ func (s *sourceStub[S]) List(context.Context) ([]S, string, error) {
 }
 
 func TestDirectCatalogReads(t *testing.T) {
-	deprecated := v1.ControlPlaneClass{
-		Spec: v1.ControlPlaneClassSpec{
-			ControlPlane: v1.ControlPlaneClassConfig{Replicas: new(int32(3))}, Lifecycle: v1.ReleaseLifecycle{Deprecated: true},
-		},
-		Name: "deprecated",
+	class := func(name string) v1.ControlPlaneClass {
+		return v1.ControlPlaneClass{
+			Spec: v1.ControlPlaneClassSpec{ControlPlane: v1.ControlPlaneClassConfig{Replicas: new(int32(3))}},
+			Name: name,
+		}
 	}
-	hidden := deprecated
-	hidden.Name, hidden.Spec.Lifecycle.Hidden = "hidden", true
-	source := &sourceStub[v1.ControlPlaneClass]{items: []v1.ControlPlaneClass{hidden, deprecated}, named: hidden}
+	source := &sourceStub[v1.ControlPlaneClass]{
+		items: []v1.ControlPlaneClass{class("standard"), class("large")}, named: class("standard"),
+	}
 	reader := directReader(source)
 	page, err := reader.List(t.Context(), ListOptions{})
 	require.NoError(t, err)
-	require.Len(t, page.Items, 1)
-	require.Equal(t, "deprecated", page.Items[0].Metadata.Name)
-	require.True(t, page.Items[0].Spec.Lifecycle.Deprecated)
-	view, err := reader.Get(t.Context(), "hidden")
+	require.Len(t, page.Items, 2, "control-plane classes have no hidden state")
+	require.Equal(t, []string{"large", "standard"},
+		[]string{page.Items[0].Metadata.Name, page.Items[1].Metadata.Name}, "name order")
+	view, err := reader.Get(t.Context(), "standard")
 	require.NoError(t, err)
-	require.Equal(t, "hidden", source.requested)
-	require.Equal(t, "hidden", view.Metadata.Name)
+	require.Equal(t, "standard", source.requested)
+	require.Equal(t, "standard", view.Metadata.Name)
 }
 
 func TestDependentCatalogReads(t *testing.T) {
@@ -160,10 +160,17 @@ func TestCatalogReadErrors(t *testing.T) {
 
 	t.Run("projection", func(t *testing.T) {
 		invalidTime := metav1.NewTime(time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC))
-		invalid := v1.ControlPlaneClass{Spec: v1.ControlPlaneClassSpec{
-			Lifecycle: v1.ReleaseLifecycle{SupportedUntil: &invalidTime},
+		valid := v1.NodeProfile{Spec: v1.NodeProfileSpec{
+			Profile: "gpu", Tag: "current", MachineImageRef: v1.MachineImageReference{Name: "image"},
 		}}
-		reader := directReader(&sourceStub[v1.ControlPlaneClass]{items: []v1.ControlPlaneClass{{}, invalid}, named: invalid})
+		invalid := valid
+		invalid.Spec.Lifecycle.SupportedUntil = &invalidTime
+		reader := &projectedReader[v1.NodeProfile, v1.CatalogEntry[v1.NodeProfileCatalogSpec]]{
+			source: &sourceStub[v1.NodeProfile]{items: []v1.NodeProfile{valid, invalid}, named: invalid},
+			project: dependentProjector[v1.NodeProfile](func(context.Context) (map[string]v1.MachineImage, error) {
+				return map[string]v1.MachineImage{"image": {}}, nil
+			}),
+		}
 		page, err := reader.List(t.Context(), ListOptions{})
 		require.Error(t, err)
 		require.Nil(t, page.Items, "projection errors discard earlier successful entries")
@@ -278,7 +285,7 @@ func TestSourceListerCompleteness(t *testing.T) {
 				}}})
 		}))
 		cfg.Namespace = func(context.Context) (string, error) { scopes++; return "org-a", nil }
-		list, err := NewSourceLister[v1.ControlPlaneClass](cfg, widgetInfo())
+		list, err := NewSourceLister[v1.NodeProfile](cfg, widgetInfo())
 		require.NoError(t, err)
 		items, err := list(t.Context())
 		require.Equal(t, 2, calls)
@@ -312,7 +319,7 @@ func TestSourceListerCompleteness(t *testing.T) {
 			return jsonResponse(r, 200, map[string]any{"apiVersion": "example.test/v1", "kind": "WidgetList",
 				"metadata": map[string]any{"continue": next}, "items": items[start:end]})
 		}))
-		list, err := NewSourceLister[v1.ControlPlaneClass](cfg, widgetInfo())
+		list, err := NewSourceLister[v1.NodeProfile](cfg, widgetInfo())
 		require.NoError(t, err)
 		values, err := list(t.Context())
 		require.NoError(t, err)
