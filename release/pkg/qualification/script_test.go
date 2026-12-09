@@ -1036,6 +1036,7 @@ const (
 	insightPassword   = "open-search-pass"
 	insightGitHub     = "ghs_example-token"
 	insightJumpHost   = "jump-1.example"
+	insightIssuer     = "https://issuer.example/realms/nvke"
 )
 
 // fakeDocker writes a docker to bin that plays kaps-insight review for each run
@@ -1077,7 +1078,7 @@ start)
   id=$(cat "$state/$c/id")
   case "$id" in broken*) echo "can't read the run" >&2; exit 1 ;; esac
   mkdir -p "$state/$c/out"
-  printf '# KPI review of %s\n\nread %s as %s through %s with %s\n' "$id" "$OPENSEARCH_URL" "$OPENSEARCH_PASSWORD" "$FORGE_JUMP_HOST" "$GITHUB_TOKEN" >"$state/$c/out/summary.md"
+  printf '# KPI review of %s\n\nread %s as %s through %s with %s for %s\n' "$id" "$OPENSEARCH_URL" "$OPENSEARCH_PASSWORD" "$FORGE_JUMP_HOST" "$GITHUB_TOKEN" "$SSA_ISSUER" >"$state/$c/out/summary.md"
   printf '<testsuite name="%s" hostname="%s"/>\n' "$id" "$OPENSEARCH_URL" >"$state/$c/out/junit.xml"
   case "$id" in failed*) echo '{}' >"$state/$c/out/brief.json" ;; esac
   ;;
@@ -1141,6 +1142,7 @@ func insightSteps(t *testing.T, sh, bin string, env map[string]string) *steps {
 		"SLACK_BOT_TOKEN":     "",
 		"SLACK_CHANNEL":       "",
 		"FORGE_JUMP_HOST":     insightJumpHost,
+		"SSA_ISSUER":          insightIssuer,
 	})
 	for k, v := range env {
 		l.env[k] = v
@@ -1184,9 +1186,9 @@ func TestKapsInsightReviewsEveryRun(t *testing.T) {
 			}
 		}
 
-		t.Log("Testing: what kaps-insight wrote is scrubbed of the step's credentials and the run's jump host")
+		t.Log("Testing: what kaps-insight wrote is scrubbed of the step's credentials, the run's jump host and the issuer")
 		summary := readFile(t, filepath.Join(out, "passed-run", "summary.md"))
-		if want := "# KPI review of passed-run\n\nread [withheld] as [withheld] through [withheld] with [withheld]\n"; summary != want {
+		if want := "# KPI review of passed-run\n\nread [withheld] as [withheld] through [withheld] with [withheld] for [withheld]\n"; summary != want {
 			t.Errorf("%s: summary.md = %q, want %q", sh, summary, want)
 		}
 		if junit := readFile(t, filepath.Join(out, "passed-run", "junit.xml")); strings.Contains(junit, "opensearch.example") {
@@ -1207,10 +1209,14 @@ func TestKapsInsightReviewsEveryRun(t *testing.T) {
 				t.Errorf("%s: docker calls = %q, want -e %s", sh, calls, name)
 			}
 		}
-		for _, value := range []string{insightOpenSearch, insightPassword, insightGitHub} {
+		for _, value := range []string{insightOpenSearch, insightPassword, insightGitHub, insightIssuer} {
 			if strings.Contains(calls, value) {
 				t.Errorf("%s: docker calls = %q, want no %q", sh, calls, value)
 			}
+		}
+		// The issuer is the step's only for withhold: kaps-insight is not given it.
+		if strings.Contains(calls, " -e SSA_ISSUER ") {
+			t.Errorf("%s: docker calls = %q, want no -e SSA_ISSUER", sh, calls)
 		}
 		if want := " registry.example/kaps-insight:test review --run-dir /tmp/run --out /tmp/out\n"; strings.Count(calls, want) != 3 {
 			t.Errorf("%s: docker calls = %q, want three of %q", sh, calls, want)

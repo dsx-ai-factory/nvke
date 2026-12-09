@@ -603,7 +603,7 @@ steps in the same order, so no run logic exists twice.
 | Teleport | a `tbot` bot identity | your `tsh login` |
 | Config, suite | `qualify-e2e.sh config`, `run` | the same |
 | Scrub | `qualify-e2e.sh withhold` | the same |
-| Explain the kaps-bench runs | `qualify-e2e.sh kaps-insight`, for a stream with kaps-bench recipes | not run; see below |
+| Explain the kaps-bench runs | `qualify-e2e.sh kaps-insight`, for a stream with kaps-bench recipes | not run |
 | Record | `qualify result` | `qualify result`, in-process |
 | Publish, upload | TestGrid if trusted; workflow artifacts | nothing is published; the files are kept in the run directory |
 
@@ -614,23 +614,9 @@ then moves into the run directory.
 Two steps only the workflow calls. `kaps-bench-recipes` validates a stream's
 recipes and pins their package, which `qualify local` takes from
 `E2E_KAPS_BENCH_DIR` and `E2E_KAPS_BENCH_RECIPES_ROOT` instead. `kaps-insight`
-reviews each kaps-bench run in `kaps-bench-results.tar.gz` with the
-`KAPS_INSIGHT_IMAGE` that `make/tool-versions.mk` pins, into
-`kaps-insight/<run id>/`: `summary.md` and `junit.xml`, and `brief.json` and
-`explanations.json` when a check failed. It never fails a run. To review a
-local run's results, log in to `nvcr.io` and run it on the run directory:
-
-```bash
-OPENSEARCH_URL= OPENSEARCH_USERNAME= OPENSEARCH_PASSWORD= INFERENCE_KEY= \
-  GITHUB_TOKEN= SLACK_BOT_TOKEN= SLACK_CHANNEL= \
-  bash release/hack/qualify-e2e.sh kaps-insight <run directory>
-```
-
-Each of those may be empty, as here, and kaps-insight does without what it
-gives: the earlier runs from OpenSearch to compare a failed one with, a
-model's explanation of a failed check (`INFERENCE_KEY`), the code range from
-this repository (`GITHUB_TOKEN`), and a Slack note on a failed run, which
-needs both Slack names.
+then reviews each kaps-bench run of a stream with recipes. It never fails a
+run, and each review is in the job summary and in the run's artifact under
+`kaps-insight/<run id>/`.
 
 ### Planning from a fork
 

@@ -1045,8 +1045,9 @@ step_withhold() {
 # [redacted] before it writes a file. withhold then runs over each review
 # with the same values and the run's own, the jump hosts and the issuer
 # among them, before its summary reaches $GITHUB_STEP_SUMMARY, which this
-# public repository publishes with the run. A review withhold cannot scrub
-# is deleted rather than kept.
+# public repository publishes with the run. The workflow sets SSA_ISSUER
+# on this step for withhold alone; kaps-insight is never given it. A review
+# withhold cannot scrub is deleted rather than kept.
 step_kaps_insight() {
   local dir="${1:-${e2e}}"
   local archive="${dir}/kaps-bench-results.tar.gz" out="${dir}/kaps-insight"

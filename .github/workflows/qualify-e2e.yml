@@ -1701,6 +1701,11 @@ jobs:
       # Each is passed under the name kaps-insight reads, and scoped to the
       # stream's recipes as the suite's are, so no other stream hands this
       # step anything.
+      #
+      # SSA_ISSUER is here for withhold alone, as it is on "Withhold
+      # credentials from the run log": the script scrubs it out of each
+      # review, with the jump hosts the job already sets, and never passes it
+      # to kaps-insight.
       - name: Review the kaps-bench runs
         if: ${{ !cancelled() && env.DRY_RUN != 'true' && env.E2E_KAPS_BENCH_RECIPES != '' }}
         continue-on-error: true
@@ -1714,6 +1719,7 @@ jobs:
           SLACK_BOT_TOKEN: ${{ matrix.kaps_bench_recipes != '' && secrets.KAPS_INSIGHT_SLACK_BOT_TOKEN || '' }}
           SLACK_CHANNEL: ${{ matrix.kaps_bench_recipes != '' && secrets.KAPS_INSIGHT_SLACK_CHANNEL || '' }}
           GITHUB_TOKEN: ${{ matrix.kaps_bench_recipes != '' && github.token || '' }}
+          SSA_ISSUER: ${{ secrets.SSA_ISSUER }}
         run: release/hack/qualify-e2e.sh kaps-insight
 
       # The Ginkgo log carries every phase boundary, remote command and
