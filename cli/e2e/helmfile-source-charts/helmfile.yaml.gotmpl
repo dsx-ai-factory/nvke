@@ -18,6 +18,6 @@ releases:
     values:
       - manager:
           image:
-            repository: docker.io/library/cluster-api-provider-provisioned
-            tag: helmfile-smoke
+            repository: {{ requiredEnv "NVKE_SMOKE_PROVIDER_REPOSITORY" | quote }}
+            tag: {{ requiredEnv "NVKE_SMOKE_PROVIDER_TAG" | quote }}
             pullPolicy: Never

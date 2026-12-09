@@ -2,11 +2,25 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+# Opt-in source-chart smoke test on a disposable Kind cluster. Requires Docker,
+# GNU Make, Helm, Helmfile, kubectl, OpenSSL, and Kind and clusterctl at the
+# versions in make/tool-versions.mk. On macOS, run with MAKE=gmake.
+#
+# From the NVKE checkout, build the image and run the test:
+#   image=docker.io/library/cluster-api-provider-provisioned:helmfile-smoke
+#   docker build -t "$image" -f cluster-api-provider-provisioned/Dockerfile .
+#   cli/e2e/helmfile-source-charts/run.sh "$image"
+
 set -euo pipefail
 umask 077
 
-if [[ $# -ne 2 ]]; then
-  echo "Usage: $0 <postgres-chart-directory> <provisioned-provider-archive>" >&2
+if [[ $# -ne 1 ]]; then
+  echo "Usage: $0 <local-provisioned-provider-image:tag>" >&2
+  exit 2
+fi
+provider_image="$1"
+if [[ "${provider_image##*/}" != ?*:?* || "$provider_image" == *@* ]]; then
+  echo 'The local provisioned-provider image must have a tag.' >&2
   exit 2
 fi
 
@@ -16,10 +30,11 @@ done
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../../.." && pwd)"
-postgres_chart="$(cd "$1" && pwd)"
-provider_chart="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
-[[ -f "$postgres_chart/Chart.yaml" && -f "$provider_chart" ]] || {
-  echo "Expected a PostgreSQL chart directory and a packaged provisioned-provider chart." >&2
+postgres_chart="$repo_root/controller/deploy/charts/postgresql"
+kind_version="$("${MAKE:-make}" -C "$repo_root" --no-print-directory print-KIND_VERSION)"
+installed_kind_version="$(kind version | awk 'NR == 1 { print $2 }')"
+[[ -n "$kind_version" && "$installed_kind_version" == "$kind_version" ]] || {
+  echo "Expected Kind $kind_version, found $installed_kind_version." >&2
   exit 1
 }
 
@@ -39,15 +54,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
-kind create cluster --name "$cluster" --kubeconfig "$kubeconfig" --image kindest/node:v1.33.1 --wait 3m
-kind load docker-image docker.io/library/cluster-api-provider-provisioned:helmfile-smoke --name "$cluster"
+"${MAKE:-make}" -C "$repo_root/cluster-api-provider-provisioned" chart-package CHART_OUTPUT_DIR="$tmp/charts"
+provider_charts=("$tmp/charts/"*.tgz)
+[[ ${#provider_charts[@]} -eq 1 && -f "${provider_charts[0]}" ]] || {
+  echo 'Expected one packaged provisioned-provider chart.' >&2
+  exit 1
+}
+
+kind create cluster --name "$cluster" --kubeconfig "$kubeconfig" --wait 3m
+kind load docker-image "$provider_image" --name "$cluster"
 
 # Use only the temporary cluster and clusterctl config regardless of host defaults.
 printf 'cert-manager:\n  version: "%s"\n' "$cert_manager_version" >"$tmp/clusterctl.yaml"
 clusterctl init --kubeconfig "$kubeconfig" --config "$tmp/clusterctl.yaml" \
   --core "cluster-api:$capi_version" --bootstrap "kubeadm:$capi_version" \
   --control-plane "kubeadm:$capi_version" --wait-providers
-kubectl --kubeconfig "$kubeconfig" -n cert-manager rollout status deployment/cert-manager-webhook --timeout=2m
 
 printf '%s' nvke_smoke >"$tmp/username"
 openssl rand -hex 24 | tr -d '\n' >"$tmp/password"
@@ -61,7 +82,8 @@ secret_version() {
 }
 
 sync_and_check() {
-  NVKE_SMOKE_POSTGRES_CHART="$postgres_chart" NVKE_SMOKE_PROVIDER_CHART="$provider_chart" \
+  NVKE_SMOKE_POSTGRES_CHART="$postgres_chart" NVKE_SMOKE_PROVIDER_CHART="${provider_charts[0]}" \
+    NVKE_SMOKE_PROVIDER_REPOSITORY="${provider_image%:*}" NVKE_SMOKE_PROVIDER_TAG="${provider_image##*:}" \
     helmfile --kubeconfig "$kubeconfig" --file "$script_dir/helmfile.yaml.gotmpl" sync --skip-deps
   kubectl --kubeconfig "$kubeconfig" wait --for=condition=Established --timeout=2m \
     crd/provisionedclusters.infrastructure.cluster.x-k8s.io \
@@ -71,12 +93,21 @@ sync_and_check() {
   kubectl --kubeconfig "$kubeconfig" -n provisioned-system rollout status \
     deployment/provisioned-controller-manager --timeout=2m
   kubectl --kubeconfig "$kubeconfig" -n postgres rollout status deployment/postgres-postgresql --timeout=2m
-  # Expand the PostgreSQL environment variables in the pod.
+  local owned_secret
+  owned_secret="$(kubectl --kubeconfig "$kubeconfig" -n postgres get secret postgres-postgresql --ignore-not-found -o name)"
+  if [[ -n "$owned_secret" ]]; then
+    echo 'The PostgreSQL chart created its own Secret.' >&2
+    exit 1
+  fi
+  # Send the original test password over stdin and check the pod's credentials.
   # shellcheck disable=SC2016
-  kubectl --kubeconfig "$kubeconfig" -n postgres exec deploy/postgres-postgresql -- sh -ec '
-    export PGPASSWORD="$POSTGRES_PASSWORD"
+  kubectl --kubeconfig "$kubeconfig" -n postgres exec -i deploy/postgres-postgresql -- sh -ec '
+    test "$POSTGRES_USER" = nvke_smoke
+    PGPASSWORD="$(cat)"
+    test "$POSTGRES_PASSWORD" = "$PGPASSWORD"
+    export PGPASSWORD
     test "$(psql -h postgres-postgresql -U "$POSTGRES_USER" -d postgres -Atqc "SELECT 1")" = 1
-  '
+  ' <"$tmp/password"
 }
 
 original_secret="$(secret_version)"
