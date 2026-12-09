@@ -25,7 +25,6 @@ items:
       name: workers
       nodeProfile: example:1.36.1
       replicas: 2
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     release:
       channel:
         name: stable

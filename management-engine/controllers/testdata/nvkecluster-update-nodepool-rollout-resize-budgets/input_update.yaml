@@ -19,7 +19,6 @@ spec:
     - name: workers
       instanceType: 33333333-3333-4333-8333-333333333333
       replicas: 13
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
       nodeProfile: "example:1.36.1"
       rollout:
         strategy:
@@ -31,7 +30,6 @@ spec:
     - name: workers-max
       instanceType: 33333333-3333-4333-8333-333333333333
       replicas: 2147483647
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
       nodeProfile: "example:1.36.1"
       rollout:
         strategy:
@@ -43,7 +41,6 @@ spec:
     - name: workers-zero
       instanceType: 33333333-3333-4333-8333-333333333333
       replicas: 0
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
       nodeProfile: "example:1.36.1"
       rollout:
         strategy:

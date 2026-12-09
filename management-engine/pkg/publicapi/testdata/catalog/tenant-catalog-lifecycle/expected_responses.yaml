@@ -61,18 +61,16 @@
   statusCode: 404
 - body:
     metadata:
-      name: hidden-class
+      name: standard-class
       uid: UID
     spec:
       control_plane:
         replicas: 3
-      lifecycle:
-        deprecated: false
   headers:
     Cache-Control:
     - no-store
     Content-Length:
-    - "155"
+    - "124"
     Content-Type:
     - application/json
     Date:
@@ -82,20 +80,17 @@
     has_more: false
     items:
     - metadata:
-        name: deprecated-class
+        name: standard-class
         uid: UID
       spec:
         control_plane:
           replicas: 3
-        lifecycle:
-          deprecated: true
-          supported_until: "2027-06-30T00:00:00Z"
     page_key: ""
   headers:
     Cache-Control:
     - no-store
     Content-Length:
-    - "242"
+    - "167"
     Content-Type:
     - application/json
     Date:
