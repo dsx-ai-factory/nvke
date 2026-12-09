@@ -29,7 +29,9 @@ func TestPostgreSQLCredentials(t *testing.T) {
 		wantOwned bool
 	}{
 		{name: "chart-owned", values: "auth.username=example-user,auth.password=" + password, secret: "postgres-postgresql", wantOwned: true},
+		{name: "chart-owned with blank existing Secret name", values: "auth.existingSecret=   ,auth.username=example-user,auth.password=" + password, secret: "postgres-postgresql", wantOwned: true},
 		{name: "existing", values: "auth.existingSecret=operator-postgres", secret: "operator-postgres"},
+		{name: "existing with surrounding whitespace", values: "auth.existingSecret=  operator-postgres  ", secret: "operator-postgres"},
 		{name: "existing with numeric name", values: "auth.existingSecret=123", secret: "123"},
 		{name: "existing with unused inline values", values: "auth.existingSecret=operator-postgres,auth.username=example-user,auth.password=" + password, secret: "operator-postgres"},
 	} {

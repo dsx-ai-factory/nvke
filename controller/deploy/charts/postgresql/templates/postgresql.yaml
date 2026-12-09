@@ -4,16 +4,12 @@
      the SPDX comment above and comment out the first apiVersion. */}}
 {{- $name := include "postgresql.fullname" . }}
 {{- $ns := include "postgresql.namespace" . }}
-{{- $existingSecret := trim (toString .Values.auth.existingSecret) }}
+{{- $existingSecret := .Values.auth.existingSecret | default "" | toString | trim }}
 {{- if and $existingSecret (eq $existingSecret $name) }}
   {{- fail "postgresql.auth.existingSecret must differ from the chart-owned Secret name" }}
 {{- end }}
 {{- $credentialsSecret := default $name $existingSecret }}
 {{- if not $existingSecret }}
-  {{- fail "postgresql.auth.existingSecret must differ from the chart-owned Secret name" }}
-{{- end }}
-{{- $credentialsSecret := default $name .Values.auth.existingSecret }}
-{{- if not .Values.auth.existingSecret }}
 apiVersion: v1
 kind: Secret
 metadata:
