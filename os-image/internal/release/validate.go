@@ -246,6 +246,9 @@ func (v *validator) packages(p *Packages) {
 // nvke-node-<group>, is not a name the spec already uses.
 func (v *validator) groups(s *Spec) {
 	taken := map[string]bool{s.Packages.Base.Name: true}
+	if s.Pointer != nil {
+		taken[s.Pointer.Name] = true
+	}
 	for _, d := range s.Packages.Base.Depends {
 		taken[relationName(d)] = true
 	}

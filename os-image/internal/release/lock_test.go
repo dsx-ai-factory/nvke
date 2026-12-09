@@ -144,6 +144,12 @@ func TestParseLockStrict(t *testing.T) {
 		// The decoder reads a bare all-digit hash with one e as +Inf.
 		{"bare hash reads as a float", func(s string) string { return strings.Replace(s, `sha256: "`+sumFloat+`"`, "sha256: "+sumFloat, 1) }, "packages.amd64[0].sha256: want 64 hex"},
 		{"unknown series", func(s string) string { return strings.Replace(s, "series: resolute", "series: jammy", 1) }, `metadata.series: "jammy"`},
+		{"resolver image by tag", func(s string) string {
+			return strings.Replace(s, `image: "docker.io/library/ubuntu@sha256:`+sumB+`"`, `image: "docker.io/library/ubuntu:26.04"`, 1)
+		}, "metadata.resolver.image"},
+		{"no resolver image", func(s string) string {
+			return strings.Replace(s, `, image: "docker.io/library/ubuntu@sha256:`+sumB+`"`, "", 1)
+		}, `metadata.resolver.image: "" is not pinned by digest`},
 		{"bad spec digest", func(s string) string { return strings.Replace(s, `spec: "sha256:`, `spec: "md5:`, 1) }, "metadata.spec"},
 		{"unsorted packages", func(s string) string {
 			return strings.Replace(s, "name: nvke-node-base", "name: aaa", 1)

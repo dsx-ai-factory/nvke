@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,6 +118,7 @@ func TestParse(t *testing.T) {
 		{name: "conflict that is also a depend", old: "conflicts: [snapd]", new: "conflicts: [nvke-agent]", wantErr: []string{`"nvke-agent" is also a Depends`}},
 		{name: "default among alternatives", old: "alternatives: [nvke-node-storage-lvm-luks]", new: "alternatives: [nvke-node-storage-lvm]", wantErr: []string{"is the default"}},
 		{name: "bad group name", old: "    kata:", new: "    Kata_VM:", wantErr: []string{`"Kata_VM" is not a group name`}},
+		{name: "group renders the pointer", old: "name: nvke-release", new: "name: nvke-node-kata", wantErr: []string{`group "kata" renders nvke-node-kata, which the spec already names`}},
 		{name: "group renders the base", old: "    kata:", new: "    base:", wantErr: []string{`group "base" renders nvke-node-base, which the spec already names`}},
 		{name: "group renders a component", old: "    kata:", new: "    storage:", wantErr: []string{`group "storage" renders nvke-node-storage`}},
 		{name: "group renders a depend", old: "[cryptsetup]", new: "[nvke-node-kata]", wantErr: []string{`group "kata" renders nvke-node-kata`}},
@@ -170,8 +172,10 @@ var cniDeb = regexp.MustCompile(`^nvke-cni-([a-z]+)-(?:manifests|images)-([0-9]+
 
 // TestCommittedSpecs keeps the specs in os-image/release valid and named after their series.
 func TestCommittedSpecs(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join("..", "..", "release", "*.yaml"))
+	all, err := filepath.Glob(filepath.Join("..", "..", "release", "*.yaml"))
 	require.NoError(t, err)
+	// Locks sit beside the specs as <ver>.lock.yaml.
+	paths := slices.DeleteFunc(all, func(p string) bool { return strings.HasSuffix(p, ".lock.yaml") })
 	names := make([]string, len(paths))
 	for i, p := range paths {
 		names[i] = filepath.Base(p)

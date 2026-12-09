@@ -162,9 +162,10 @@ request is:
   of each package.
 
 **Origins.**
-- When two sources provide the same name, lock fails, unless the spec's
-  `inputs.prefer` names the package under one source. That source wins, and
-  only for the names listed:
+- When two sources provide the same name, lock fails, unless the collision is
+  with the Ubuntu archive and the spec's `inputs.prefer` names the package under
+  the other source. That source wins over Ubuntu, and only for the names listed.
+  A collision between two non-Ubuntu inputs always fails:
 
   ```yaml
   inputs:

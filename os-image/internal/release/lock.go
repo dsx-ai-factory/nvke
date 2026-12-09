@@ -107,6 +107,7 @@ type Seal struct {
 var (
 	hexSHA256   = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	gitCommit   = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	pinnedImage = regexp.MustCompile(`^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$`)
 	snapshotID  = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z$`)
 	origin      = regexp.MustCompile(`^(ubuntu|render|(mirror|lock|local)/[a-z0-9][a-z0-9-]*)$`)
 	lockStream  = regexp.MustCompile(`^(kubernetes|calico|ovn)/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
@@ -191,6 +192,7 @@ func (l *Lock) Validate() error {
 	v.check(strings.HasPrefix(m.Spec, "sha256:") && hexSHA256.MatchString(strings.TrimPrefix(m.Spec, "sha256:")),
 		"metadata.spec: want sha256:<64 hex>, got %q", m.Spec)
 	v.check(m.Resolver.Name != "" && m.Resolver.Version != "", "metadata.resolver: name and version are required")
+	v.check(pinnedImage.MatchString(m.Resolver.Image), "metadata.resolver.image: %q is not pinned by digest", m.Resolver.Image)
 
 	in := &l.Inputs
 	v.check(strings.HasPrefix(in.Ubuntu.Archive, "https://"), "inputs.ubuntu.archive: %q is not an https URL", in.Ubuntu.Archive)
@@ -280,7 +282,7 @@ func WriteLock(w io.Writer, l *Lock) error {
 	p("apiVersion: %s\nkind: %s\n", APIVersion, LockKind)
 	m := l.Metadata
 	p("metadata:\n  name: %s\n  series: %s\n  spec: %s\n", scalar(m.Name), scalar(m.Series), quote(m.Spec))
-	p("  resolver: {%s}\n", fields("name", scalar(m.Resolver.Name), "version", quote(m.Resolver.Version), "image", quoteOpt(m.Resolver.Image)))
+	p("  resolver: {%s}\n", fields("name", scalar(m.Resolver.Name), "version", quote(m.Resolver.Version), "image", quote(m.Resolver.Image)))
 	p("inputs:\n  ubuntu:\n    archive: %s\n    snapshot: %s\n", quote(l.Inputs.Ubuntu.Archive), quote(l.Inputs.Ubuntu.Snapshot))
 	if len(l.Inputs.Mirrors) > 0 {
 		p("  mirrors:\n")
