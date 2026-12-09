@@ -82,6 +82,8 @@ type steps struct {
 	shell string
 	env   map[string]string
 	file  string
+	// script is a copy of the script to run in place of this checkout's, when set.
+	script string
 }
 
 func newSteps(t *testing.T, shell string, env map[string]string) *steps {
@@ -137,7 +139,11 @@ func (l *steps) set(k, v string) {
 // the step's outcome is not the one wanted.
 func (l *steps) step(wantOK bool, args ...string) string {
 	l.t.Helper()
-	cmd := exec.CommandContext(l.t.Context(), l.shell, append([]string{script}, args...)...)
+	path := script
+	if l.script != "" {
+		path = l.script
+	}
+	cmd := exec.CommandContext(l.t.Context(), l.shell, append([]string{path}, args...)...)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "STEP_ENV=" + l.file}
 	for k, v := range l.env {
 		cmd.Env = append(cmd.Env, k+"="+v)
@@ -311,8 +317,95 @@ func TestResolveAPublishedStream(t *testing.T) {
 				"os-image-bootloader-arm64=https://cdn.example/bootloader-arm64.raw," +
 				"os-image-arm64=https://cdn.example/image-arm64.qcow2," +
 				"kube=v1.36.0,cni-ovn=1.2.3,kind=v0.30.0,clusterctl=v1.11.0,nerdctl=2.1.0",
+			// The fixture's controller is described at the plan's commit, which is HEAD.
+			"NVKE_CONTROLLER_COMMIT": git(t, "rev-parse", "HEAD"),
 		})
 	}
+}
+
+// A published controller's commit is the one its version came from: the plan's
+// for a described version, the release tag's for a tagged one, and none for a
+// described version a stream's environment swapped in, whose commit the plan
+// does not hold.
+func TestResolveNamesThePublishedControllersCommit(t *testing.T) {
+	p := plan(t)
+	tagged := taggedRepo(t, "controller/v9.9.9")
+	for _, tc := range []struct {
+		name     string
+		script   string
+		env      map[string]string
+		after    map[string]string
+		want     string
+		wantSaid string
+	}{
+		{name: "a version described at the plan's commit", want: git(t, "rev-parse", "HEAD")},
+		{
+			name:   "a release tag, annotated, peeled to its commit",
+			script: tagged.script,
+			after:  map[string]string{"SITE_NVKE_CONTROLLER_VERSION": "v9.9.9", "NVKE_CONTROLLER_VERSION_STRATEGY": "gitTag"},
+			want:   tagged.commit,
+		},
+		{
+			name:   "a release tag swapped in for the plan's controller",
+			script: tagged.script,
+			env:    map[string]string{"QUALIFY_E2E_SITE_CONTROLLER_VERSION": "v9.9.9"},
+			after:  map[string]string{"NVKE_CONTROLLER_VERSION_STRATEGY": "gitTag"},
+			want:   tagged.commit,
+		},
+		{
+			name:     "a described version swapped in for the plan's controller",
+			env:      map[string]string{"QUALIFY_E2E_SITE_CONTROLLER_VERSION": "v9.9.9-1-g0123456"},
+			want:     "",
+			wantSaid: "its commit is unknown",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sh := range shells(t) {
+				l := newSteps(t, sh, tc.env)
+				l.script = tc.script
+				l.step(true, "stream-env", p, "", "forge-l40s-amd64")
+				for k, v := range tc.after {
+					l.set(k, v)
+				}
+				out := l.step(true, "resolve")
+				got, ok := l.values()["NVKE_CONTROLLER_COMMIT"]
+				if !ok || got != tc.want {
+					t.Errorf("%s: NVKE_CONTROLLER_COMMIT = %q (set: %t), want %q", sh, got, ok, tc.want)
+				}
+				if !strings.Contains(out, tc.wantSaid) {
+					t.Errorf("%s: output = %q, want %q in it", sh, out, tc.wantSaid)
+				}
+			}
+		})
+	}
+}
+
+// tagged is a repository holding the script, with an annotated tag on its one commit.
+type tagged struct{ script, commit string }
+
+// taggedRepo copies the script into a new repository and tags its commit, so a
+// tagged controller resolves without a fetch and without touching this clone's tags.
+func taggedRepo(t *testing.T, tag string) tagged {
+	t.Helper()
+	copied := copiedScript(t)
+	root := filepath.Join(filepath.Dir(copied), "..", "..")
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{
+			"-C", root, "-c", "user.name=test", "-c", "user.email=test@example.com",
+			"-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+		}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "--quiet")
+	run("add", ".")
+	run("commit", "--quiet", "-m", "the script")
+	run("tag", "--annotate", "--message", "a release", tag)
+	return tagged{script: copied, commit: run("rev-parse", "HEAD")}
 }
 
 // An empty version is how a run asks for a component to be built from the
@@ -336,6 +429,7 @@ func TestResolveBuildsWhatNamesNoVersion(t *testing.T) {
 			"CLI_VERSION":                  head,
 			"SITE_NVKECTL":                 "cli/dist/nvkectl-linux-amd64",
 			"SITE_IMAGES":                  "ghcr.io/dsx-ai-factory/nvke",
+			"NVKE_CONTROLLER_COMMIT":       git(t, "rev-parse", "HEAD"),
 		})
 	}
 }
@@ -578,6 +672,7 @@ func dryRun(t *testing.T, sh, copied, workers, suite, gpuRuntime string, extra .
 		"E2E_TENANT_WORKERS=" + workers, "E2E_MONITORING_WORKERS=", "E2E_TENANT_CONTROL_PLANE_NODES=", "E2E_MIN_WORKER_READY_PERCENT=", "E2E_WORKER_READINESS_GRACE_MINUTES=", "SUITE_TIMEOUT_MINUTES=" + suite,
 		"TENANT_GPU_RUNTIME=" + gpuRuntime,
 		"E2E_KAPS_BENCH_RECIPES=", "E2E_KAPS_BENCH_DIR=", "E2E_KAPS_BENCH_RECIPES_ROOT=",
+		"NVKE_CONTROLLER_COMMIT=",
 	}
 	cmd.Env = append(cmd.Env, extra...)
 	out, err := cmd.CombinedOutput()
@@ -693,6 +788,37 @@ func TestRunPassesTheKapsBenchSettings(t *testing.T) {
 	}
 }
 
+// TestRunPassesTheControllerCommit checks that a dry run shows the controller's
+// commit as its own flag only when resolve named one, and never in -e2e.versions.
+func TestRunPassesTheControllerCommit(t *testing.T) {
+	const commit = "6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901"
+	copied := copiedScript(t)
+	for _, tc := range []struct {
+		name, commit, want, notWant string
+	}{
+		{"a commit resolve named", commit, "  -e2e.controller-commit=" + commit + "\n", ""},
+		{"no commit", "", "", "-e2e.controller-commit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sh := range shells(t) {
+				out, err := dryRun(t, sh, copied, "", "", "false", "NVKE_CONTROLLER_COMMIT="+tc.commit)
+				if err != nil {
+					t.Fatalf("%s run: %v\n%s", sh, err, out)
+				}
+				if !strings.Contains(out, tc.want) {
+					t.Errorf("%s run: output = %q, want %q in it", sh, out, tc.want)
+				}
+				if tc.notWant != "" && strings.Contains(out, tc.notWant) {
+					t.Errorf("%s run: output = %q, want no %q in it", sh, out, tc.notWant)
+				}
+				if _, versions, _ := strings.Cut(out, "-e2e.versions="); strings.Contains(strings.SplitN(versions, "\n", 2)[0], "commit") {
+					t.Errorf("%s run: -e2e.versions carries the commit: %q", sh, out)
+				}
+			}
+		})
+	}
+}
+
 // TestRunPassesTheStreamSettingsToGoTest checks that a run hands go test the
 // flags and timeout the dry run shows, through a go on PATH that records them.
 func TestRunPassesTheStreamSettingsToGoTest(t *testing.T) {
@@ -706,7 +832,7 @@ func TestRunPassesTheStreamSettingsToGoTest(t *testing.T) {
 	for _, sh := range shells(t) {
 		out, err := dryRun(t, sh, copied, "3", "", "true", "DRY_RUN=false", "PATH="+bin+":"+os.Getenv("PATH"),
 			"E2E_MONITORING_WORKERS=1", "E2E_TENANT_CONTROL_PLANE_NODES=3", "E2E_MIN_WORKER_READY_PERCENT=95", "E2E_WORKER_READINESS_GRACE_MINUTES=15", "E2E_KAPS_BENCH_RECIPES=nvke-scale/cluster-density-v2", "E2E_KAPS_BENCH_DIR=/opt/kaps-bench",
-			"E2E_KAPS_BENCH_RECIPES_ROOT="+kapsRecipesRoot)
+			"E2E_KAPS_BENCH_RECIPES_ROOT="+kapsRecipesRoot, "NVKE_CONTROLLER_COMMIT=6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901")
 		if err != nil {
 			t.Fatalf("%s run: %v\n%s", sh, err, out)
 		}
@@ -718,6 +844,7 @@ func TestRunPassesTheStreamSettingsToGoTest(t *testing.T) {
 		for _, want := range []string{
 			"-e2e.tenant-workers=3", "-e2e.monitoring-workers=1", "-e2e.tenant-control-plane-nodes=3", "-e2e.min-worker-ready-percent=95", "-e2e.worker-readiness-grace=15m", "-e2e.tenant-gpu-runtime", "-ginkgo.timeout=215m",
 			"-e2e.kaps-bench-recipes=nvke-scale/cluster-density-v2", "-e2e.kaps-bench-dir=/opt/kaps-bench", "-e2e.kaps-bench-recipes-root=" + kapsRecipesRoot,
+			"-e2e.controller-commit=6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901",
 		} {
 			if !slices.Contains(args, want) {
 				t.Errorf("%s run: go test got %q, want %q among them", sh, args, want)

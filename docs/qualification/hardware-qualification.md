@@ -712,7 +712,8 @@ bash $SCRIPT stream-env <plan.json> <combination> forge-l40s-amd64-ubuntu-24.04-
 
 bash $SCRIPT resolve
 #    -> SITE_NVKE_CONTROLLER_BUILD=1 SITE_PROVISIONED_BUILD=1 SITE_CLI_BUILD=1,
-#       each named <commit>; SITE_IMAGES=localhost/nvke SITE_ENVIRONMENT=forge
+#       each named <commit>; NVKE_CONTROLLER_COMMIT=<full commit>,
+#       SITE_IMAGES=localhost/nvke SITE_ENVIRONMENT=forge
 #       SITE_TENANT_EXCLUDE=nico-dsx CAPABILITIES=arch=amd64,gpu=l40s
 
 bash $SCRIPT controller-image
@@ -729,7 +730,7 @@ bash $SCRIPT config
 
 bash $SCRIPT run
 #    in its own process group, so one Ctrl-C reaches Ginkgo; it runs
-go test -v -timeout 220m . -args -ginkgo.label-filter="site-controller && !nico-dsx" -ginkgo.timeout=150m -ginkgo.v -ginkgo.fail-on-empty -ginkgo.no-color -ginkgo.junit-report=qualify-e2e.junit.xml -ginkgo.json-report=qualify-e2e.report.json -e2e.config=$RUN/e2e-config.yaml -e2e.environment=forge -e2e.site-stage=full -e2e.versions="controller=<commit>,cli=<commit>,capi-provisioned=<commit>,os-image-bootloader-amd64=<url>,os-image-amd64=<url>,...,kube=1.36.3,cni-ovn=2.4.2,..." -e2e.capabilities=arch=amd64,gpu=l40s
+go test -v -timeout 220m . -args -ginkgo.label-filter="site-controller && !nico-dsx" -ginkgo.timeout=150m -ginkgo.v -ginkgo.fail-on-empty -ginkgo.no-color -ginkgo.junit-report=qualify-e2e.junit.xml -ginkgo.json-report=qualify-e2e.report.json -e2e.config=$RUN/e2e-config.yaml -e2e.environment=forge -e2e.site-stage=full -e2e.versions="controller=<commit>,cli=<commit>,capi-provisioned=<commit>,os-image-bootloader-amd64=<url>,os-image-amd64=<url>,...,kube=1.36.3,cni-ovn=2.4.2,..." -e2e.capabilities=arch=amd64,gpu=l40s -e2e.controller-commit=<full commit>
 
 bash $SCRIPT withhold
 #    scrubs the jump hosts, the token issuer and the OpenSearch endpoint and password from the log, the reports,
