@@ -192,12 +192,30 @@ require-state-context:
 
 TILT_PORT ?= 10351
 export TILT_PORT
+KIND_CLUSTER_NAME ?= controller-capi
 
-.PHONY: dev tilt-up
+.PHONY: dev tilt-up tilt-down
 dev: tilt-up ## Start the existing Tilt development stack.
 
-tilt-up: ## Start the controller Tilt stack with providers selected in controller/tilt_config.json.
+tilt-up: ## Ensure CAPD and lab Keycloak are up, then start the controller Tilt stack.
+	@if ! kubectl --context "kind-$(KIND_CLUSTER_NAME)" get deployment/capd-controller-manager -n capd-system >/dev/null 2>&1; then \
+		$(MAKE) -C ../controller capd-up; \
+	else \
+		echo "✅ CAPD management cluster '$(KIND_CLUSTER_NAME)' is ready"; \
+	fi
+	hack/keycloak/up.sh --ensure
 	cd ../controller && tilt up --port "$(TILT_PORT)"
+
+tilt-down: ## Stop Tilt and lab Keycloak, then delete the Kind management cluster.
+	@pid="$$(lsof -ti tcp:$(TILT_PORT) -sTCP:LISTEN 2>/dev/null || true)"; \
+	if [ -n "$$pid" ]; then \
+		echo "Stopping Tilt on port $(TILT_PORT) (pid $$pid)"; \
+		kill $$pid || true; \
+	fi
+	-cd ../controller && tilt down
+	hack/keycloak/down.sh
+	$(MAKE) -C ../controller kind-down registry-mirror-down
+	@echo "✅ Lab Keycloak and Kind cluster removed"
 
 .PHONY: install install-state
 install: install-state ## Install the datastore resources using STATE_CONTEXT.
