@@ -47,6 +47,11 @@ func validateNodeReadinessPostCreate(test *tenantTest, timeout time.Duration) {
 		Eventually(test.nodesReadyWithProgress(readinessProgressEvery)).WithContext(ctx).
 			WithTimeout(test.timeouts.Provision).WithPolling(1*time.Second).
 			Should(Succeed(), "all desired nodes should become ready in the controller")
+		if len(test.toleratedUnreadyWorkers) > 0 {
+			diagCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			test.collectDiagnostics(diagCtx, test.cluster.ID)
+			cancel()
+		}
 
 		By("Asserting the tenant cluster reports Ready for every desired node")
 		test.log.Info("Building an authenticated client for the tenant cluster")
@@ -67,7 +72,8 @@ func validateNodeReadinessPostCreate(test *tenantTest, timeout time.Duration) {
 		test.log.Info("All desired tenant nodes are ready", "count", expectedNodeCount, "nodes", readyNodeNames)
 		// A canary: a small tenant is Ready in about 14 minutes, so hitting 45 is a 3x regression.
 		// It grows a minute per node above ten, since a larger tenant takes longer to join.
-	}, Label("readiness"), SpecTimeout(timeout))
+		// Extra 6m covers post-acceptance diagnostics (2m), tenant client setup (1m), and tenant node check (2m).
+	}, Label("readiness"), SpecTimeout(timeout+6*time.Minute))
 }
 
 // expectedNodeCounts returns the desired node count of every node pool in spec,
@@ -186,11 +192,6 @@ func (t *tenantTest) assertDesiredNodesReadyWithGate(ctx context.Context, gate *
 		readyWorkers, len(unready), workerReadinessGrace, minWorkerReadyPercent, strings.Join(names, ", "))
 	t.log.Info(summary)
 	AddReportEntry("unprovisioned-workers", summary)
-	if len(unready) > 0 {
-		diagCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-		defer cancel()
-		t.collectDiagnostics(diagCtx, t.cluster.ID)
-	}
 	return nil
 }
 

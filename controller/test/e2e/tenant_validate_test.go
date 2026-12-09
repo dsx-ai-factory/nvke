@@ -510,11 +510,12 @@ func validateTenantRecord(resolve func() *tenantTarget, settings tenantValidateS
 		pools := expectSucceed(target.controller.ListNodePools(ctx, target.record.ID))
 		var nodes corev1.NodeList
 		Expect(c.List(ctx, &nodes)).To(Succeed())
+		stillUnready := stillUnreadyToleratedWorkers(target.toleratedUnreadyWorkers, nodes.Items)
 		problems := make([]string, 0, len(pools))
 		for _, pool := range pools {
 			members := expectSucceed(target.controller.ListNodePoolNodes(ctx, pool.ID))
-			if len(target.toleratedUnreadyWorkers) > 0 && pool.Name != monitoringPoolName {
-				members = filterOutToleratedAPINodes(members, target.toleratedUnreadyWorkers)
+			if len(stillUnready) > 0 && pool.Name != monitoringPoolName {
+				members = filterOutToleratedAPINodes(members, stillUnready)
 			}
 			problems = append(problems, nodePoolMetadataProblems(pool, members, nodes.Items)...)
 		}
