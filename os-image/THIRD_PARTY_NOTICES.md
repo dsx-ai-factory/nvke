@@ -27,7 +27,7 @@ notices-check` verifies it is up to date.
 | `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.63.0` | https://cs.opensource.google/go/x/net/+/v0.63.0:LICENSE |
 | `golang.org/x/sys/unix` | BSD-3-Clause | `golang.org/x/sys@v0.50.0` | https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE |
 | `golang.org/x/text` | BSD-3-Clause | `golang.org/x/text@v0.44.0` | https://cs.opensource.google/go/x/text/+/v0.44.0:LICENSE |
-| `google.golang.org/genproto/googleapis/rpc/status` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f` | https://github.com/googleapis/go-genproto/blob/c8830f628b3f/googleapis/rpc/LICENSE |
+| `google.golang.org/genproto/googleapis/rpc/status` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261202194610-22e8acf14972` | https://github.com/googleapis/go-genproto/blob/22e8acf14972/googleapis/rpc/LICENSE |
 | `google.golang.org/grpc` | Apache-2.0 | `google.golang.org/grpc@v1.85.0` | https://github.com/grpc/grpc-go/blob/v1.85.0/LICENSE |
 | `google.golang.org/protobuf` | BSD-3-Clause | `google.golang.org/protobuf@v1.36.12` | https://github.com/protocolbuffers/protobuf-go/blob/v1.36.12/LICENSE |
 
@@ -738,7 +738,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### google.golang.org/genproto/googleapis/rpc/status
 
-_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f_
+_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261202194610-22e8acf14972_
 
 #### LICENSE
 

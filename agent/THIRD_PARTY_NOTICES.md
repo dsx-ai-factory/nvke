@@ -49,12 +49,12 @@ commands are not listed, because they are not distributed.
 | [github.com/go-openapi/swag/stringutils](https://pkg.go.dev/github.com/go-openapi/swag/stringutils@v0.29.2) | Apache-2.0 | github.com/go-openapi/swag/stringutils@v0.29.2 |
 | [github.com/go-openapi/swag/typeutils](https://pkg.go.dev/github.com/go-openapi/swag/typeutils@v0.29.2) | Apache-2.0 | github.com/go-openapi/swag/typeutils@v0.29.2 |
 | [github.com/go-openapi/swag/yamlutils](https://pkg.go.dev/github.com/go-openapi/swag/yamlutils@v0.29.2) | Apache-2.0 | github.com/go-openapi/swag/yamlutils@v0.29.2 |
-| [github.com/golang-jwt/jwt/v5](https://pkg.go.dev/github.com/golang-jwt/jwt/v5@v5.3.1) | MIT | github.com/golang-jwt/jwt/v5@v5.3.1 |
+| [github.com/golang-jwt/jwt/v5](https://pkg.go.dev/github.com/golang-jwt/jwt/v5@v5.4.0) | MIT | github.com/golang-jwt/jwt/v5@v5.4.0 |
 | [github.com/golang/protobuf/proto](https://pkg.go.dev/github.com/golang/protobuf@v1.5.4) | BSD-3-Clause | github.com/golang/protobuf@v1.5.4 |
 | [github.com/google/gnostic-models](https://pkg.go.dev/github.com/google/gnostic-models@v0.7.0) | Apache-2.0 | github.com/google/gnostic-models@v0.7.0 |
 | [github.com/google/logger](https://pkg.go.dev/github.com/google/logger@v1.1.2) | Apache-2.0 | github.com/google/logger@v1.1.2 |
 | [github.com/google/uuid](https://pkg.go.dev/github.com/google/uuid@v1.6.0) | BSD-3-Clause | github.com/google/uuid@v1.6.0 |
-| [github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2/options](https://pkg.go.dev/github.com/grpc-ecosystem/grpc-gateway/v2@v2.32.0) | BSD-3-Clause | github.com/grpc-ecosystem/grpc-gateway/v2@v2.32.0 |
+| [github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2/options](https://pkg.go.dev/github.com/grpc-ecosystem/grpc-gateway/v2@v2.34.0) | BSD-3-Clause | github.com/grpc-ecosystem/grpc-gateway/v2@v2.34.0 |
 | [github.com/json-iterator/go](https://pkg.go.dev/github.com/json-iterator/go@v1.1.12) | MIT | github.com/json-iterator/go@v1.1.12 |
 | [github.com/modern-go/concurrent](https://pkg.go.dev/github.com/modern-go/concurrent@v0.0.0-20180306012644-bacd9c7ef1dd) | Apache-2.0 | github.com/modern-go/concurrent@v0.0.0-20180306012644-bacd9c7ef1dd |
 | [github.com/modern-go/reflect2](https://pkg.go.dev/github.com/modern-go/reflect2@v1.0.3-0.20250322232337-35a7c28c31ee) | Apache-2.0 | github.com/modern-go/reflect2@v1.0.3-0.20250322232337-35a7c28c31ee |
@@ -71,16 +71,16 @@ commands are not listed, because they are not distributed.
 | [go.etcd.io/etcd/api/v3](https://pkg.go.dev/go.etcd.io/etcd/api/v3@v3.7.4) | Apache-2.0 | go.etcd.io/etcd/api/v3@v3.7.4 |
 | [go.etcd.io/etcd/client/pkg/v3](https://pkg.go.dev/go.etcd.io/etcd/client/pkg/v3@v3.7.4) | Apache-2.0 | go.etcd.io/etcd/client/pkg/v3@v3.7.4 |
 | [go.etcd.io/etcd/client/v3](https://pkg.go.dev/go.etcd.io/etcd/client/v3@v3.7.4) | Apache-2.0 | go.etcd.io/etcd/client/v3@v3.7.4 |
-| [go.opentelemetry.io/auto/sdk](https://pkg.go.dev/go.opentelemetry.io/auto/sdk@v1.2.1) | Apache-2.0 | go.opentelemetry.io/auto/sdk@v1.2.1 |
+| [go.opentelemetry.io/auto/sdk](https://pkg.go.dev/go.opentelemetry.io/auto/sdk@v1.2.2) | Apache-2.0 | go.opentelemetry.io/auto/sdk@v1.2.2 |
 | [go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc](https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc@v0.72.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc@v0.72.0 |
-| [go.opentelemetry.io/otel](https://pkg.go.dev/go.opentelemetry.io/otel@v1.47.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/otel@v1.47.0 |
-| [go.opentelemetry.io/otel/log](https://pkg.go.dev/go.opentelemetry.io/otel/log@v1.47.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/otel/log@v1.47.0 |
-| [go.opentelemetry.io/otel/metric](https://pkg.go.dev/go.opentelemetry.io/otel/metric@v1.47.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/otel/metric@v1.47.0 |
-| [go.opentelemetry.io/otel/trace](https://pkg.go.dev/go.opentelemetry.io/otel/trace@v1.47.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/otel/trace@v1.47.0 |
+| [go.opentelemetry.io/otel](https://pkg.go.dev/go.opentelemetry.io/otel@v1.48.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/otel@v1.48.0 |
+| [go.opentelemetry.io/otel/log](https://pkg.go.dev/go.opentelemetry.io/otel/log@v1.48.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/otel/log@v1.48.0 |
+| [go.opentelemetry.io/otel/metric](https://pkg.go.dev/go.opentelemetry.io/otel/metric@v1.48.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/otel/metric@v1.48.0 |
+| [go.opentelemetry.io/otel/trace](https://pkg.go.dev/go.opentelemetry.io/otel/trace@v1.48.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/otel/trace@v1.48.0 |
 | [go.uber.org/multierr](https://pkg.go.dev/go.uber.org/multierr@v1.11.0) | MIT | go.uber.org/multierr@v1.11.0 |
 | [go.uber.org/zap](https://pkg.go.dev/go.uber.org/zap@v1.28.0) | MIT | go.uber.org/zap@v1.28.0 |
 | [go.yaml.in/yaml/v2](https://pkg.go.dev/go.yaml.in/yaml/v2@v2.4.5) | Apache-2.0 | go.yaml.in/yaml/v2@v2.4.5 |
-| [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3@v3.0.5) | MIT | go.yaml.in/yaml/v3@v3.0.5 |
+| [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3@v3.0.6) | MIT | go.yaml.in/yaml/v3@v3.0.6 |
 | [golang.org/x/net](https://pkg.go.dev/golang.org/x/net@v0.63.0) | BSD-3-Clause | golang.org/x/net@v0.63.0 |
 | [golang.org/x/oauth2](https://pkg.go.dev/golang.org/x/oauth2@v0.38.0) | BSD-3-Clause | golang.org/x/oauth2@v0.38.0 |
 | [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync@v0.25.0) | BSD-3-Clause | golang.org/x/sync@v0.25.0 |
@@ -88,8 +88,8 @@ commands are not listed, because they are not distributed.
 | [golang.org/x/term](https://pkg.go.dev/golang.org/x/term@v0.48.0) | BSD-3-Clause | golang.org/x/term@v0.48.0 |
 | [golang.org/x/text](https://pkg.go.dev/golang.org/x/text@v0.44.0) | BSD-3-Clause | golang.org/x/text@v0.44.0 |
 | [golang.org/x/time/rate](https://pkg.go.dev/golang.org/x/time@v0.16.0) | BSD-3-Clause | golang.org/x/time@v0.16.0 |
-| [google.golang.org/genproto/googleapis/api](https://pkg.go.dev/google.golang.org/genproto/googleapis/api@v0.0.0-20261118221215-c8830f628b3f) | Apache-2.0 | google.golang.org/genproto/googleapis/api@v0.0.0-20261118221215-c8830f628b3f |
-| [google.golang.org/genproto/googleapis/rpc/status](https://pkg.go.dev/google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f) | Apache-2.0 | google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f |
+| [google.golang.org/genproto/googleapis/api](https://pkg.go.dev/google.golang.org/genproto/googleapis/api@v0.0.0-20261202194610-22e8acf14972) | Apache-2.0 | google.golang.org/genproto/googleapis/api@v0.0.0-20261202194610-22e8acf14972 |
+| [google.golang.org/genproto/googleapis/rpc/status](https://pkg.go.dev/google.golang.org/genproto/googleapis/rpc@v0.0.0-20261202194610-22e8acf14972) | Apache-2.0 | google.golang.org/genproto/googleapis/rpc@v0.0.0-20261202194610-22e8acf14972 |
 | [google.golang.org/grpc](https://pkg.go.dev/google.golang.org/grpc@v1.85.0) | Apache-2.0 | google.golang.org/grpc@v1.85.0 |
 | [google.golang.org/protobuf](https://pkg.go.dev/google.golang.org/protobuf@v1.36.12) | BSD-3-Clause | google.golang.org/protobuf@v1.36.12 |
 | [gopkg.in/evanphx/json-patch.v4](https://pkg.go.dev/gopkg.in/evanphx/json-patch.v4@v4.13.0) | BSD-3-Clause | gopkg.in/evanphx/json-patch.v4@v4.13.0 |
