@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+helmDefaults:
+  wait: true
+  timeout: 300
+
+releases:
+  - name: postgres
+    namespace: postgres
+    chart: {{ requiredEnv "NVKE_SMOKE_POSTGRES_CHART" | quote }}
+    values:
+      - auth:
+          existingSecret: nvke-smoke-postgres
+  - name: provisioned
+    namespace: provisioned-system
+    chart: {{ requiredEnv "NVKE_SMOKE_PROVIDER_CHART" | quote }}
+    values:
+      - manager:
+          image:
+            repository: docker.io/library/cluster-api-provider-provisioned
+            tag: helmfile-smoke
+            pullPolicy: Never
