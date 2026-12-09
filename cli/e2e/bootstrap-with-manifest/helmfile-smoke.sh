@@ -9,7 +9,7 @@
 # From the NVKE checkout, build the image and run the test:
 #   image=docker.io/library/cluster-api-provider-provisioned:helmfile-smoke
 #   docker build -t "$image" -f cluster-api-provider-provisioned/Dockerfile .
-#   cli/e2e/helmfile-source-charts/run.sh "$image"
+#   cli/e2e/bootstrap-with-manifest/helmfile-smoke.sh "$image"
 
 set -euo pipefail
 umask 077

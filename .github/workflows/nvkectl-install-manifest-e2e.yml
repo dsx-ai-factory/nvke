@@ -17,7 +17,7 @@ on:
       - 'make/**'
       - 'go.work'
       - 'go.work.sum'
-      - 'cli/e2e/helmfile-source-charts/**'
+      - 'cli/e2e/bootstrap-with-manifest/**'
       - 'cluster-api-provider-provisioned/**'
       - 'controller/deploy/charts/postgresql/**'
       - 'controller/THIRD_PARTY_NOTICES.md'
@@ -90,4 +90,4 @@ jobs:
         run: docker build -t "$PROVIDER_IMAGE" -f cluster-api-provider-provisioned/Dockerfile .
 
       - name: Run Helmfile source-chart smoke test
-        run: cli/e2e/helmfile-source-charts/run.sh "$PROVIDER_IMAGE"
+        run: cli/e2e/bootstrap-with-manifest/helmfile-smoke.sh "$PROVIDER_IMAGE"
