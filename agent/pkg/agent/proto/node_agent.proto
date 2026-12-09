@@ -28,6 +28,10 @@ service NodeAgent {
 
   rpc ExecuteKubeadmReset(KubeadmResetRequest) returns (KubeadmResetStatusResponse) {}
 
+  // CancelKubeadmJoin stops a kubeadm join that is still running and returns
+  // once the kubeadm process has exited. It doesn't reset the node.
+  rpc CancelKubeadmJoin(CancelKubeadmJoinRequest) returns (CancelKubeadmJoinResponse) {}
+
   // ReconfigureKubeletAPIServer updates the server endpoint in the local
   // kubelet.conf, restarts kubelet, and verifies the service is active. The
   // config update is atomic and convergent. If kubelet cannot be restarted
@@ -583,6 +587,14 @@ message KubeadmJoinStatusResponse {
   string status = 3;
   string phase = 4;
   string role = 5;
+}
+
+message CancelKubeadmJoinRequest {}
+
+message CancelKubeadmJoinResponse {
+  // canceled is true when a join was running and has now exited, and false
+  // when no join was running.
+  bool canceled = 1;
 }
 
 message KubeadmResetRequest {
