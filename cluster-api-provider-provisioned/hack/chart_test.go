@@ -53,7 +53,7 @@ func TestProviderChart(t *testing.T) {
 					"--set-string", "manager.image.tag=",
 					"--set-string", "manager.imagePullSecrets[0].name=registry-pull")
 			}
-			actualYAML, err := exec.Command(helm, args...).CombinedOutput()
+			actualYAML, err := exec.CommandContext(t.Context(), helm, args...).CombinedOutput()
 			require.NoError(t, err, "%s", actualYAML)
 			want := providerObjects(t, source)
 			delete(want, "Namespace/provisioned-system")
