@@ -2,7 +2,7 @@
 SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 SPDX-License-Identifier: Apache-2.0
 */ -}}
-{{- $deployment := .Files.Get "manager/manager.yaml" | fromYaml -}}
+{{- $deployment := required "provider manifests are missing; run make chart-package in cluster-api-provider-provisioned" (.Files.Get "manager/manager.yaml") | fromYaml -}}
 {{- $_ := set $deployment.metadata "namespace" .Release.Namespace -}}
 {{- $pod := $deployment.spec.template.spec -}}
 {{- $manager := index $pod.containers 0 -}}

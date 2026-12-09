@@ -25,7 +25,7 @@ func TestProviderChart(t *testing.T) {
 		t.Skip("helm is required to package and render the provider chart")
 	}
 	pkgDir := t.TempDir()
-	output, err := exec.Command(helm, "package", "../config", "--destination", pkgDir).CombinedOutput()
+	output, err := exec.CommandContext(t.Context(), "./package-chart.sh", pkgDir).CombinedOutput()
 	require.NoError(t, err, "%s", output)
 	packages, err := filepath.Glob(filepath.Join(pkgDir, "*.tgz"))
 	require.NoError(t, err)

@@ -21,6 +21,7 @@ IMG ?= docker.io/library/cluster-api-provider-provisioned:latest
 PLATFORMS ?= linux/amd64,linux/arm64
 OCI_ARCHIVE ?= $(CURDIR)/out/cluster-api-provider-provisioned.oci.tar
 BUILDX_OUTPUT ?= type=oci,dest=$(OCI_ARCHIVE)
+CHART_OUTPUT_DIR ?= $(CURDIR)/out
 
 include ../make/golangci.mk
 include ../make/coverage.mk
@@ -30,7 +31,7 @@ BUILD_VERSION ?= $(shell git describe --tags --always --dirty --match 'v*' 2>/de
 
 .DEFAULT_GOAL := help
 .PHONY: help test lint controller-gen generate manifests generate-check docker-build \
-	check-img-repo docker-push-arch docker-manifest chart-check
+	check-img-repo docker-push-arch docker-manifest chart-check chart-package
 
 help: ## Show the available targets.
 	@echo "Usage: make <target>"
@@ -43,8 +44,11 @@ test: ## Run unit tests.
 
 chart-check: ## Lint the Helm chart and compare its packaged render with the CLI manifests.
 	@../hack/check-tool-version.sh helm "$(HELM_VERSION)"
-	helm lint config
 	go test ./hack -run TestProviderChart -count=1
+
+chart-package: ## Package the provider Helm chart in CHART_OUTPUT_DIR.
+	@../hack/check-tool-version.sh helm "$(HELM_VERSION)"
+	./hack/package-chart.sh "$(CHART_OUTPUT_DIR)"
 
 lint: ## Run golangci-lint.
 	@$(GOLANGCI_LINT_RUN) run --timeout 10m ./...

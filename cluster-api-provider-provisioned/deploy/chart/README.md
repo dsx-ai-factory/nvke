@@ -2,10 +2,14 @@
 
 Install the provider after cert-manager, Cluster API core and the kubeadm
 bootstrap and control-plane providers are ready. Use one release per cluster.
-The chart uses fixed cluster-scoped RBAC and CRD names.
+The chart uses fixed cluster-scoped RBAC and CRD names. From the repository
+root, build the chart package and use it as the chart reference in Helmfile
+or install it with Helm:
 
 ```sh
-helm upgrade --install provisioned-provider ./cluster-api-provider-provisioned/config \
+make -C cluster-api-provider-provisioned chart-package
+helm upgrade --install provisioned-provider \
+  ./cluster-api-provider-provisioned/out/cluster-api-provider-provisioned-0.1.0.tgz \
   --namespace provisioned-system --create-namespace --wait \
   --set-string manager.image.repository=registry.example/cluster-api-provider-provisioned \
   --set-string manager.image.tag=v0.1.0
@@ -28,8 +32,8 @@ Helm retains the CRDs and their custom resources on uninstall. Install into a
 fresh seed, or migrate ownership separately before switching an existing
 Kustomize installation to Helm.
 
-The chart packages directly from this directory with
-`helm package cluster-api-provider-provisioned/config`. It reads the same
-manager, RBAC and generated CRD files as Kustomize. Run
-`make -C cluster-api-provider-provisioned chart-check` to lint the source chart
-and compare the packaged render with the nvkectl bootstrap manifest.
+`chart-package` stages the manager, RBAC and generated CRDs from `config/` into
+the chart package. Set `CHART_OUTPUT_DIR` to choose the output directory. To
+publish the archive, use `helm push <archive> oci://<registry>/<namespace>`.
+Run `make -C cluster-api-provider-provisioned chart-check` to lint the staged
+chart and compare its packaged render with the nvkectl bootstrap manifest.
