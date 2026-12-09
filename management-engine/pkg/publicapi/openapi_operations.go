@@ -367,10 +367,6 @@ func operation(
 		operationSpec.Description = "Requests deletion without waiting for cleanup of the resource and its dependents."
 		result = "Deletion was requested."
 	}
-	if description.ReadOnly {
-		operationSpec.Description += fmt.Sprintf(" Any source or dependency collection scanned to build this view "+
-			"is limited to %d items before filtering. Exceeding the limit returns 503.", resource.MaxCatalogSourceItems)
-	}
 	if route.Operation == resource.OpUpdate || route.Operation == resource.OpDelete {
 		// A quoted version with at least one character that is not a zero. Request validators cannot
 		// decode a parameter whose schema excludes the all-zero versions with "not".
