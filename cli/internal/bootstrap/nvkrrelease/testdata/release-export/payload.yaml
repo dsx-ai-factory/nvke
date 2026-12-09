@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: fixture.example/v1
+kind: ExportFixture
+metadata:
+  name: provisioned
+spec:
+  settings:
+    region: "example"
+    nodeCount: 2
