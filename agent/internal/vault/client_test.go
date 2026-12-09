@@ -98,6 +98,8 @@ func TestLoginFailures(t *testing.T) {
 		{name: "not JSON", status: 200, body: `<html>`, wantErr: "decoding vault login response"},
 		{name: "redirect is not followed", status: 307, body: ``, wantErr: "http 307", wantRetryable: ptr(false)},
 		{name: "oversized", status: 200, body: strings.Repeat("x", maxResponseSize+1), wantErr: "exceeds"},
+		{name: "oversized error keeps its status", status: 503, body: strings.Repeat("x", maxResponseSize+1), wantErr: "http 503", wantRetryable: ptr(true)},
+		{name: "oversized rate limit keeps its status", status: 429, body: strings.Repeat("x", maxResponseSize+1), wantErr: "http 429", wantRetryable: ptr(true)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -123,14 +125,20 @@ func TestLoginFailures(t *testing.T) {
 }
 
 func TestLoginRefuses(t *testing.T) {
+	tests := []struct {
+		name, mount, role, jwt, wantErr string
+	}{
+		{name: "empty JWT", mount: "nvke-jwt", role: "role", wantErr: "jwt is empty"},
+		{name: "dot-dot mount", mount: "../sys", role: "role", jwt: "jwt", wantErr: "invalid vault"},
+		{name: "role with dot-dot segments", mount: "nvke-jwt", role: "role/../../x", jwt: "jwt", wantErr: "invalid vault"},
+	}
 	c := fakeVault(t, "", func(http.ResponseWriter, *http.Request) { t.Error("no request may be sent") })
-
-	_, err := c.Login(context.Background(), "nvke-jwt", "role", "")
-	assert.ErrorContains(t, err, "jwt is empty")
-	_, err = c.Login(context.Background(), "../sys", "role", "jwt")
-	assert.ErrorContains(t, err, "invalid vault")
-	_, err = c.Login(context.Background(), "nvke-jwt", "role/../../x", "jwt")
-	assert.ErrorContains(t, err, "invalid vault")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := c.Login(context.Background(), tt.mount, tt.role, tt.jwt)
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
 }
 
 func TestRefusesAnotherServersCertificate(t *testing.T) {
@@ -207,9 +215,19 @@ func TestSignIntermediateRefuses(t *testing.T) {
 }
 
 func TestParseSignResponseRefuses(t *testing.T) {
-	for _, raw := range []string{`{}`, `{"data":{"certificate":"CERT"}}`, `{"data":{"issuing_ca":"ROOT"}}`, `nope`} {
-		_, err := ParseSignResponse([]byte(raw))
-		assert.Error(t, err, raw)
+	tests := []struct {
+		name, raw, wantErr string
+	}{
+		{name: "no data", raw: `{}`, wantErr: "lacks the certificate or its issuer"},
+		{name: "no issuing CA", raw: `{"data":{"certificate":"CERT"}}`, wantErr: "lacks the certificate or its issuer"},
+		{name: "no certificate", raw: `{"data":{"issuing_ca":"ROOT"}}`, wantErr: "lacks the certificate or its issuer"},
+		{name: "not JSON", raw: `nope`, wantErr: "decoding vault sign response"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseSignResponse([]byte(tt.raw))
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
 	}
 }
 
