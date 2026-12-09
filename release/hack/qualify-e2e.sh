@@ -106,7 +106,7 @@ inputs() {
       echo KEEP_SITE KEEP_TENANT DRY_RUN SITE_TENANT_EXCLUDE SITE_STAGE SITE_NVKE_CONTROLLER_VERSION CLI_VERSION \
         CAPI_PROVISIONED_VERSION OS_IMAGE_VERSIONS CAPABILITIES SITE_ENVIRONMENT \
         NVKE_CONTROLLER_NAMESPACE NVKE_CONTROLLER_SERVICE E2E_TENANT_WORKERS E2E_MONITORING_WORKERS \
-        E2E_TENANT_CONTROL_PLANE_NODES E2E_MIN_WORKER_READY_PERCENT SUITE_TIMEOUT_MINUTES TENANT_GPU_RUNTIME E2E_KAPS_BENCH_RECIPES E2E_KAPS_BENCH_DIR \
+        E2E_TENANT_CONTROL_PLANE_NODES E2E_MIN_WORKER_READY_PERCENT E2E_WORKER_READINESS_GRACE_MINUTES SUITE_TIMEOUT_MINUTES TENANT_GPU_RUNTIME E2E_KAPS_BENCH_RECIPES E2E_KAPS_BENCH_DIR \
         E2E_KAPS_BENCH_RECIPES_ROOT
       ;;
   esac
@@ -177,6 +177,7 @@ matrix_entries() {
           monitoring_workers: (($s.parameters.monitoringWorkers // 0) | if . == 0 then "" else tostring end),
           tenant_control_plane_nodes: (($s.parameters.tenantControlPlaneNodes // 0) | if . == 0 then "" else tostring end),
           min_worker_ready_percent: (($s.parameters.minWorkerReadyPercent // 0) | if . == 0 then "" else tostring end),
+          worker_readiness_grace_minutes: (($s.parameters.workerReadinessGraceMinutes // 0) | if . == 0 then "" else tostring end),
           suite_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // 0) | if . == 0 then "" else tostring end),
           kaps_bench_recipes: (($s.parameters.kapsBenchRecipes // []) | join(",")),
           job_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // $suite) + $overhead),
@@ -247,6 +248,7 @@ step_stream_env() {
   emit E2E_MONITORING_WORKERS "$(field monitoring_workers)"
   emit E2E_TENANT_CONTROL_PLANE_NODES "$(field tenant_control_plane_nodes)"
   emit E2E_MIN_WORKER_READY_PERCENT "$(field min_worker_ready_percent)"
+  emit E2E_WORKER_READINESS_GRACE_MINUTES "$(field worker_readiness_grace_minutes)"
   emit SUITE_TIMEOUT_MINUTES "$(field suite_timeout_minutes)"
   emit E2E_KAPS_BENCH_RECIPES "$(field kaps_bench_recipes)"
 }
@@ -782,6 +784,7 @@ step_run() {
   [ -z "${E2E_MONITORING_WORKERS}" ] || workers+=(-e2e.monitoring-workers="${E2E_MONITORING_WORKERS}")
   [ -z "${E2E_TENANT_CONTROL_PLANE_NODES}" ] || workers+=(-e2e.tenant-control-plane-nodes="${E2E_TENANT_CONTROL_PLANE_NODES}")
   [ -z "${E2E_MIN_WORKER_READY_PERCENT}" ] || workers+=(-e2e.min-worker-ready-percent="${E2E_MIN_WORKER_READY_PERCENT}")
+  [ -z "${E2E_WORKER_READINESS_GRACE_MINUTES}" ] || workers+=(-e2e.worker-readiness-grace="${E2E_WORKER_READINESS_GRACE_MINUTES}m")
   local gpu_runtime=()
   [ "${TENANT_GPU_RUNTIME}" != "true" ] || gpu_runtime=(-e2e.tenant-gpu-runtime)
   local kaps_bench=()

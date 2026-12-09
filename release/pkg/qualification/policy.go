@@ -74,6 +74,10 @@ type Parameters struct {
 	// that must finish deploying (1-100, rounded up). Zero or unset requires 100%.
 	MinWorkerReadyPercent int `json:"minWorkerReadyPercent,omitempty"`
 
+	// WorkerReadinessGraceMinutes is how many minutes to wait for 100% worker
+	// readiness after MinWorkerReadyPercent is met before accepting partial readiness.
+	WorkerReadinessGraceMinutes int `json:"workerReadinessGraceMinutes,omitempty"`
+
 	// SuiteTimeoutMinutes is how long the suite may run before Ginkgo stops it
 	// and tears the machines down. The timeouts around it are derived from
 	// this one, so they cannot be set to disagree.
@@ -112,6 +116,9 @@ func (p Parameters) validate() error {
 	}
 	if p.MinWorkerReadyPercent != 0 && (p.MinWorkerReadyPercent < 1 || p.MinWorkerReadyPercent > 100) {
 		return fmt.Errorf("minWorkerReadyPercent is %d, must be between 1 and 100", p.MinWorkerReadyPercent)
+	}
+	if p.WorkerReadinessGraceMinutes < 0 {
+		return fmt.Errorf("workerReadinessGraceMinutes is %d, which is not a duration", p.WorkerReadinessGraceMinutes)
 	}
 	if p.SuiteTimeoutMinutes < 0 {
 		return fmt.Errorf("suiteTimeoutMinutes is %d, which is not a duration", p.SuiteTimeoutMinutes)

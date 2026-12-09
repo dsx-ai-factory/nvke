@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -123,8 +124,9 @@ const readinessProgressEvery = time.Minute
 func (t *tenantTest) nodesReadyWithProgress(every time.Duration) func(context.Context) error {
 	start := time.Now()
 	var last time.Time
+	gate := newReadinessGraceGate(workerReadinessGrace, start.Add(t.timeouts.Provision))
 	return func(ctx context.Context) error {
-		err := t.assertDesiredNodesReady(ctx)
+		err := t.assertDesiredNodesReadyWithGate(ctx, gate)
 		if err != nil && time.Since(last) >= every {
 			last = time.Now()
 			t.log.Info("waiting for nodes to become ready",
@@ -135,32 +137,62 @@ func (t *tenantTest) nodesReadyWithProgress(every time.Duration) func(context.Co
 	}
 }
 
+// assertDesiredNodesReadyWithGate polls for 100% of desired nodes first. When
+// minWorkerReadyPercent < 100 and the threshold is met, it keeps polling for
+// 100% until gate's grace window expires, then accepts partial readiness and
+// records the unready workers by name.
+func (t *tenantTest) assertDesiredNodesReadyWithGate(ctx context.Context, gate *readinessGraceGate) error {
+	if err := t.assertDesiredNodesReady(ctx); err == nil {
+		t.toleratedUnreadyWorkers = nil
+		return nil
+	} else if minWorkerReadyPercent >= 100 {
+		return err
+	}
+
+	if desired := controlPlaneConfigNodeCount(t.spec); desired > 0 {
+		if err := t.nvke.AssertControlPlaneNodesReady(ctx, t.cluster.ID, desired); err != nil {
+			gate.check(time.Now(), false)
+			return err
+		}
+	}
+	pools, err := t.nvke.ListNodePools(ctx, t.cluster.ID)
+	if err != nil {
+		return err
+	}
+	nodes, err := t.nvke.ListClusterNodes(ctx, t.cluster.ID)
+	if err != nil {
+		return err
+	}
+	readyWorkers, unready, err := evaluateControllerNodeReadiness(pools, nodes, expectedNodeCounts(t.spec), minWorkerReadyPercent)
+	if err != nil {
+		gate.check(time.Now(), false)
+		return err
+	}
+	accept, remaining := gate.check(time.Now(), true)
+	if !accept {
+		return fmt.Errorf("threshold met (%d ready workers, %d still pending); waiting up to %s grace window for 100%% readiness",
+			readyWorkers, len(unready), remaining.Round(time.Second))
+	}
+
+	t.readyWorkers = readyWorkers
+	t.toleratedUnreadyWorkers = toleratedWorkerSet(unready)
+	names := make([]string, 0, len(unready))
+	for _, w := range unready {
+		names = append(names, w.Name)
+		t.log.Info("worker did not finish deployment after grace window (tolerated)",
+			"node", w.Name, "pool", w.Pool, "nodeID", w.NodeID, "ip", w.IP, "reason", w.Reason)
+	}
+	summary := fmt.Sprintf("proceeding with %d ready workers (%d did not finish deployment after %s grace window, minWorkerReadyPercent=%d%%): %s",
+		readyWorkers, len(unready), workerReadinessGrace, minWorkerReadyPercent, strings.Join(names, ", "))
+	t.log.Info(summary)
+	AddReportEntry("unprovisioned-workers", summary)
+	return nil
+}
+
 // assertDesiredNodesReady checks that the controller reports every desired node of the
 // cluster KubernetesReady, including a controller-managed control plane. The
 // caller controls retries.
 func (t *tenantTest) assertDesiredNodesReady(ctx context.Context) error {
-	if minWorkerReadyPercent < 100 {
-		if desired := controlPlaneConfigNodeCount(t.spec); desired > 0 {
-			if err := t.nvke.AssertControlPlaneNodesReady(ctx, t.cluster.ID, desired); err != nil {
-				return err
-			}
-		}
-		pools, err := t.nvke.ListNodePools(ctx, t.cluster.ID)
-		if err != nil {
-			return err
-		}
-		nodes, err := t.nvke.ListClusterNodes(ctx, t.cluster.ID)
-		if err != nil {
-			return err
-		}
-		readyWorkers, unready, err := evaluateControllerNodeReadiness(pools, nodes, expectedNodeCounts(t.spec), minWorkerReadyPercent)
-		if err != nil {
-			return err
-		}
-		t.readyWorkers = readyWorkers
-		t.unprovisionedWorkers = unready
-		return nil
-	}
 	if err := t.nvke.AssertNodeConditions(ctx, t.cluster.ID, expectedNodeCounts(t.spec), nvke.IsNodeReady); err != nil {
 		return err
 	}
@@ -179,7 +211,7 @@ func validateNodesReadyInCluster(
 	tenantClient client.Client,
 	expectedPools map[string]int,
 ) ([]string, error) {
-	if minWorkerReadyPercent < 100 {
+	if minWorkerReadyPercent < 100 && len(test.toleratedUnreadyWorkers) > 0 {
 		pools, err := test.nvke.ListNodePools(ctx, test.cluster.ID)
 		if err != nil {
 			return nil, err
@@ -224,9 +256,21 @@ func validateNodesReadyInCluster(
 			return nil, err
 		}
 		test.readyWorkers = readyWorkers
-		if len(unready) > 0 {
+		tolerated := make(map[string]bool, len(unready))
+		for name := range test.toleratedUnreadyWorkers {
+			if strings.HasPrefix(name, "<uncreated-") {
+				tolerated[name] = true
+			}
+		}
+		for _, name := range unready {
+			tolerated[name] = true
+		}
+		if len(tolerated) > 0 {
+			test.toleratedUnreadyWorkers = tolerated
 			test.log.Info("tenant cluster node readiness accepted with tolerated worker failures",
 				"readyWorkers", readyWorkers, "unready", unready)
+		} else {
+			test.toleratedUnreadyWorkers = nil
 		}
 		return readyNames, nil
 	}

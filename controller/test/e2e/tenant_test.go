@@ -89,10 +89,10 @@ type tenantTest struct {
 	// k8sClientset reads what the controller-runtime k8sClient cannot: the log
 	// of a failed verifier pod.
 	k8sClientset kubernetes.Interface
-	// readyWorkers and unprovisionedWorkers are populated when
-	// -e2e.min-worker-ready-percent < 100 accepts a partial worker deployment.
-	readyWorkers         int
-	unprovisionedWorkers []unreadyWorker
+	// readyWorkers and toleratedUnreadyWorkers are populated by the readiness
+	// step when -e2e.min-worker-ready-percent < 100 accepts partial readiness.
+	readyWorkers            int
+	toleratedUnreadyWorkers map[string]bool
 }
 
 var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
@@ -640,6 +640,7 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				Expect(requireNoMonitoringWithGPURuntime(gpuRuntime, monitoringWorkers)).To(Succeed())
 				Expect(requireKapsBenchTools(kapsBenchRecipes, kapsBenchDir, kapsBenchRecipesRoot)).To(Succeed())
 				Expect(validateMinWorkerReadyPercent(minWorkerReadyPercent)).To(Succeed())
+				Expect(validateWorkerReadinessGrace(workerReadinessGrace)).To(Succeed())
 			}
 			test = expectSucceed(setupTenantTest(ctx, expectSucceed(resolve()), spec.options))
 			if spec.createVia == clientNvkectl {
@@ -1359,67 +1360,13 @@ func (t *tenantTest) initCluster(ctx context.Context, b testSpec) {
 		// specs that would have reported anything never run, which is how a
 		// failed provision produced a log naming no node at all. Detached
 		// because the context that just expired is the one that failed.
-		detached := context.WithoutCancel(ctx)
-		t.collectDiagnostics(detached, id)
-		if minWorkerReadyPercent < 100 {
-			if partial, ok := t.tryAcceptPartialProvision(detached, id); ok {
-				t.cluster = partial
-				return
-			}
-		}
+		t.collectDiagnostics(context.WithoutCancel(ctx), id)
 	}
 	Expect(err).NotTo(HaveOccurred(), "should provision the cluster")
 	cluster = ready
 	t.log.Info("Cluster provisioned", "name", cluster.Name, "duration", time.Since(start).Round(time.Second).String())
 
 	t.cluster = cluster
-}
-
-// tryAcceptPartialProvision checks whether a cluster whose Provisioned wait
-// expired still meets -e2e.min-worker-ready-percent with 100% of control-plane
-// and monitoring nodes Ready. When it does, it records the unprovisioned
-// workers and lets the harness continue.
-func (t *tenantTest) tryAcceptPartialProvision(ctx context.Context, id uuid.UUID) (*api.Cluster, bool) {
-	if desired := controlPlaneConfigNodeCount(t.spec); desired > 0 {
-		if err := t.nvke.AssertControlPlaneNodesReady(ctx, id, desired); err != nil {
-			t.log.Info("partial provision rejected: control plane not ready", "error", err.Error())
-			return nil, false
-		}
-	}
-	pools, err := t.nvke.ListNodePools(ctx, id)
-	if err != nil {
-		t.log.Info("partial provision rejected: listing node pools", "error", err.Error())
-		return nil, false
-	}
-	nodes, err := t.nvke.ListClusterNodes(ctx, id)
-	if err != nil {
-		t.log.Info("partial provision rejected: listing cluster nodes", "error", err.Error())
-		return nil, false
-	}
-	readyWorkers, unready, err := evaluateControllerNodeReadiness(pools, nodes, expectedNodeCounts(t.spec), minWorkerReadyPercent)
-	if err != nil {
-		t.log.Info("partial provision rejected: worker threshold not met", "error", err.Error())
-		return nil, false
-	}
-	cluster, err := t.nvke.GetCluster(ctx, id)
-	if err != nil {
-		t.log.Info("partial provision rejected: getting cluster", "error", err.Error())
-		return nil, false
-	}
-
-	t.readyWorkers = readyWorkers
-	t.unprovisionedWorkers = unready
-	names := make([]string, 0, len(unready))
-	for _, w := range unready {
-		names = append(names, w.Name)
-		t.log.Info("worker did not finish deployment (tolerated)",
-			"node", w.Name, "pool", w.Pool, "nodeID", w.NodeID, "ip", w.IP, "reason", w.Reason)
-	}
-	summary := fmt.Sprintf("proceeding with %d ready workers (%d did not finish deployment, minWorkerReadyPercent=%d%%): %s",
-		readyWorkers, len(unready), minWorkerReadyPercent, strings.Join(names, ", "))
-	t.log.Info(summary)
-	AddReportEntry("unprovisioned-workers", summary)
-	return cluster, true
 }
 
 // tenantDiagnostics is written beside the run log, in the directory the suite

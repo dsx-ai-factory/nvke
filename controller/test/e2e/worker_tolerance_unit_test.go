@@ -7,19 +7,21 @@ import (
 	"flag"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
-	"github.com/dsx-ai-factory/nvke/controller/test/e2e/internal/nvke"
 )
 
 func TestMinWorkerReadyPercentFlagAndValidation(t *testing.T) {
 	require.Equal(t, "100", flag.Lookup("e2e.min-worker-ready-percent").DefValue)
+	require.Equal(t, "15m0s", flag.Lookup("e2e.worker-readiness-grace").DefValue)
 
 	require.NoError(t, validateMinWorkerReadyPercent(1))
 	require.NoError(t, validateMinWorkerReadyPercent(95))
@@ -27,6 +29,10 @@ func TestMinWorkerReadyPercentFlagAndValidation(t *testing.T) {
 	require.ErrorContains(t, validateMinWorkerReadyPercent(0), "-e2e.min-worker-ready-percent")
 	require.ErrorContains(t, validateMinWorkerReadyPercent(-1), "-e2e.min-worker-ready-percent")
 	require.ErrorContains(t, validateMinWorkerReadyPercent(101), "-e2e.min-worker-ready-percent")
+
+	require.NoError(t, validateWorkerReadinessGrace(0))
+	require.NoError(t, validateWorkerReadinessGrace(15*time.Minute))
+	require.ErrorContains(t, validateWorkerReadinessGrace(-time.Second), "-e2e.worker-readiness-grace")
 }
 
 func TestMinRequiredWorkersRoundsUp(t *testing.T) {
@@ -51,15 +57,40 @@ func TestMinRequiredWorkersRoundsUp(t *testing.T) {
 	}
 }
 
-func TestMaxToleratedWorkerFailuresIgnoresMonitoring(t *testing.T) {
-	spec := nvke.ClusterSpec{
-		Workers: []nvke.NodePoolSpec{
-			{Name: "workers", DesiredNodeCount: 50},
-			{Name: monitoringPoolName, DesiredNodeCount: 2},
-		},
-	}
-	require.Equal(t, 2, maxToleratedWorkerFailures(spec, 95))
-	require.Equal(t, 0, maxToleratedWorkerFailures(spec, 100))
+func TestReadinessGraceGate(t *testing.T) {
+	t0 := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	gate := newReadinessGraceGate(15*time.Minute, t0.Add(time.Hour))
+
+	accept, rem := gate.check(t0, false)
+	require.False(t, accept)
+	require.Zero(t, rem)
+
+	// Threshold met at t0+10m: must wait full 15m grace window for 100%.
+	accept, rem = gate.check(t0.Add(10*time.Minute), true)
+	require.False(t, accept)
+	require.Equal(t, 15*time.Minute, rem)
+
+	// 14m59s later: still holding for 100%.
+	accept, rem = gate.check(t0.Add(24*time.Minute+59*time.Second), true)
+	require.False(t, accept)
+	require.Equal(t, time.Second, rem)
+
+	// Drops below threshold: resets timer.
+	accept, rem = gate.check(t0.Add(25*time.Minute), false)
+	require.False(t, accept)
+	require.Zero(t, rem)
+
+	// Meets threshold again at t0+30m, then passes after 15m at t0+45m.
+	accept, _ = gate.check(t0.Add(30*time.Minute), true)
+	require.False(t, accept)
+	accept, rem = gate.check(t0.Add(45*time.Minute), true)
+	require.True(t, accept)
+	require.Zero(t, rem)
+
+	// Near overall deadline with threshold met: accepts instead of timing out.
+	nearDeadline := newReadinessGraceGate(15*time.Minute, t0.Add(time.Hour))
+	accept, _ = nearDeadline.check(t0.Add(59*time.Minute+56*time.Second), true)
+	require.True(t, accept)
 }
 
 func TestEffectiveKapsBenchWorkers(t *testing.T) {
@@ -159,11 +190,40 @@ func TestEvaluateTenantNodeReadiness(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 19, readyWorkers)
 	require.Len(t, readyNames, 22) // 1 cp + 2 mon + 19 workers
-	require.Len(t, unready, 1)
-	require.Contains(t, unready[0], "w-19")
+	require.Equal(t, []string{"w-19"}, unready)
 }
 
-func TestTPMAgentIDsWithTolerance(t *testing.T) {
+func TestSiteValidationExcludesToleratedWorkers(t *testing.T) {
+	tolerated := map[string]bool{"w-19": true}
+	nodes := []corev1.Node{
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "w-0"},
+			Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "w-19"},
+			Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionFalse}}},
+		},
+	}
+
+	filtered, excluded := filterOutToleratedK8sNodes(nodes, tolerated)
+	require.Equal(t, 1, excluded)
+	require.Empty(t, nodeProblems(filtered, nil))
+
+	ds := []appsv1.DaemonSet{{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: "kube-proxy", Generation: 1},
+		Status: appsv1.DaemonSetStatus{
+			ObservedGeneration:     1,
+			DesiredNumberScheduled: 20,
+			NumberReady:            19,
+			NumberAvailable:        19,
+		},
+	}}
+	require.Empty(t, workloadProblemsWithToleratedNodes(nil, nil, nil, ds, 1))
+	require.NotEmpty(t, workloadProblemsWithToleratedNodes(nil, nil, nil, ds, 0))
+}
+
+func TestTPMAgentIDsWithToleratedWorkers(t *testing.T) {
 	machine := func(name, path string, controlPlane bool) unstructured.Unstructured {
 		m := unstructured.Unstructured{}
 		m.SetName(name)
@@ -176,35 +236,35 @@ func TestTPMAgentIDsWithTolerance(t *testing.T) {
 		return m
 	}
 
-	t.Run("accepts 2 unattested worker machines within budget", func(t *testing.T) {
+	t.Run("exempts only named tolerated worker machines", func(t *testing.T) {
 		machines := []unstructured.Unstructured{
 			machine("cp-0", "/spire/agent/tpm/cp0", true),
 			machine("w-0", "/spire/agent/tpm/w0", false),
 			machine("w-1", "", false),
 			machine("w-2", "", false),
 		}
-		ids, skipped, err := tpmAgentIDsWithTolerance("example.org", machines, 4, 2)
+		ids, skipped, err := tpmAgentIDsWithToleratedWorkers("example.org", machines, 4, map[string]bool{"w-1": true, "w-2": true})
 		require.NoError(t, err)
 		require.Len(t, ids, 2)
 		require.Equal(t, []string{"w-1", "w-2"}, skipped)
 	})
 
-	t.Run("rejects unattested control-plane machine even with worker failure budget", func(t *testing.T) {
+	t.Run("rejects unattested non-tolerated worker or monitoring machine", func(t *testing.T) {
+		machines := []unstructured.Unstructured{
+			machine("cp-0", "/spire/agent/tpm/cp0", true),
+			machine("m-0", "", false),
+			machine("w-1", "/spire/agent/tpm/w1", false),
+		}
+		_, _, err := tpmAgentIDsWithToleratedWorkers("example.org", machines, 3, map[string]bool{"w-1": true})
+		require.ErrorContains(t, err, "Machine m-0")
+	})
+
+	t.Run("rejects unattested control-plane machine even if named", func(t *testing.T) {
 		machines := []unstructured.Unstructured{
 			machine("cp-0", "", true),
 			machine("w-0", "/spire/agent/tpm/w0", false),
 		}
-		_, _, err := tpmAgentIDsWithTolerance("example.org", machines, 2, 1)
+		_, _, err := tpmAgentIDsWithToleratedWorkers("example.org", machines, 2, map[string]bool{"cp-0": true})
 		require.ErrorContains(t, err, "Machine cp-0")
-	})
-
-	t.Run("rejects more unattested workers than budget allows", func(t *testing.T) {
-		machines := []unstructured.Unstructured{
-			machine("cp-0", "/spire/agent/tpm/cp0", true),
-			machine("w-0", "", false),
-			machine("w-1", "", false),
-		}
-		_, _, err := tpmAgentIDsWithTolerance("example.org", machines, 3, 1)
-		require.ErrorContains(t, err, "1/3 Machines attested by TPM (need at least 2)")
 	})
 }

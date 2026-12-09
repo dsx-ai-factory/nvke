@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	corev1 "k8s.io/api/core/v1"
@@ -33,6 +34,13 @@ func validateMinWorkerReadyPercent(pct int) error {
 	return nil
 }
 
+func validateWorkerReadinessGrace(d time.Duration) error {
+	if d < 0 {
+		return fmt.Errorf("-e2e.worker-readiness-grace is %s, must be non-negative", d)
+	}
+	return nil
+}
+
 // minRequiredWorkers returns ceil(desired * pct / 100) using exact integer math.
 func minRequiredWorkers(desired, pct int) int {
 	if desired <= 0 {
@@ -53,22 +61,6 @@ func poolMinReadyCount(poolName string, desired, pct int) int {
 	return minRequiredWorkers(desired, pct)
 }
 
-// maxToleratedWorkerFailures returns the maximum number of worker nodes across
-// non-monitoring pools allowed to fail deployment under pct.
-func maxToleratedWorkerFailures(spec nvke.ClusterSpec, pct int) int {
-	if pct >= 100 {
-		return 0
-	}
-	allowed := 0
-	for _, pool := range spec.Workers {
-		if pool.Name == monitoringPoolName {
-			continue
-		}
-		allowed += pool.DesiredNodeCount - minRequiredWorkers(pool.DesiredNodeCount, pct)
-	}
-	return allowed
-}
-
 // effectiveKapsBenchWorkers returns the actual Ready worker count when partial
 // worker tolerance recorded one, falling back to the requested count otherwise.
 func effectiveKapsBenchWorkers(requested, ready int) int {
@@ -76,6 +68,86 @@ func effectiveKapsBenchWorkers(requested, ready int) int {
 		return ready
 	}
 	return requested
+}
+
+// readinessGraceGate waits for 100% of workers first, then holds for grace
+// once the threshold is met before accepting partial readiness (or accepts
+// immediately if the overall readiness deadline is about to expire while the
+// threshold is met).
+type readinessGraceGate struct {
+	grace          time.Duration
+	deadline       time.Time
+	thresholdMetAt time.Time
+}
+
+func newReadinessGraceGate(grace time.Duration, deadline time.Time) *readinessGraceGate {
+	return &readinessGraceGate{grace: grace, deadline: deadline}
+}
+
+// check returns (acceptPartial, remainingGrace):
+//   - If thresholdMet is false, the timer resets and acceptPartial is false.
+//   - If thresholdMet is true, acceptPartial becomes true once grace has
+//     elapsed since the threshold was first met, or within 5s of deadline.
+func (g *readinessGraceGate) check(now time.Time, thresholdMet bool) (bool, time.Duration) {
+	if !thresholdMet {
+		g.thresholdMetAt = time.Time{}
+		return false, 0
+	}
+	if g.thresholdMetAt.IsZero() {
+		g.thresholdMetAt = now
+	}
+	elapsed := now.Sub(g.thresholdMetAt)
+	if elapsed >= g.grace {
+		return true, 0
+	}
+	if !g.deadline.IsZero() && g.deadline.Sub(now) <= 5*time.Second {
+		return true, 0
+	}
+	return false, g.grace - elapsed
+}
+
+func toleratedWorkerSet(unready []unreadyWorker) map[string]bool {
+	if len(unready) == 0 {
+		return nil
+	}
+	set := make(map[string]bool, len(unready))
+	for _, w := range unready {
+		set[w.Name] = true
+	}
+	return set
+}
+
+// filterOutToleratedK8sNodes removes tolerated unready worker nodes from nodes
+// and returns the remaining nodes plus how many tolerated nodes were present.
+func filterOutToleratedK8sNodes(nodes []corev1.Node, tolerated map[string]bool) ([]corev1.Node, int) {
+	if len(tolerated) == 0 {
+		return nodes, 0
+	}
+	filtered := make([]corev1.Node, 0, len(nodes))
+	excluded := 0
+	for _, n := range nodes {
+		if tolerated[n.Name] {
+			excluded++
+			continue
+		}
+		filtered = append(filtered, n)
+	}
+	return filtered, excluded
+}
+
+// filterOutToleratedAPINodes removes tolerated unready worker nodes from recorded controller nodes.
+func filterOutToleratedAPINodes(nodes []api.Node, tolerated map[string]bool) []api.Node {
+	if len(tolerated) == 0 {
+		return nodes
+	}
+	filtered := make([]api.Node, 0, len(nodes))
+	for _, n := range nodes {
+		if tolerated[n.Name] {
+			continue
+		}
+		filtered = append(filtered, n)
+	}
+	return filtered
 }
 
 // evaluateControllerNodeReadiness checks controller-reported node readiness across
@@ -165,7 +237,8 @@ func evaluateControllerNodeReadiness(
 
 // evaluateTenantNodeReadiness checks tenant Kubernetes Node Ready conditions.
 // Control-plane and monitoring nodes must all be Ready; worker pools must meet
-// poolMinReadyCount.
+// poolMinReadyCount. Any worker already marked tolerated is skipped unless it
+// has since become Ready in K8s.
 func evaluateTenantNodeReadiness(
 	expectedByPool map[string][]string,
 	desiredByPool map[string]int,
@@ -208,12 +281,12 @@ func evaluateTenantNodeReadiness(
 		for _, name := range expectedByPool[poolName] {
 			node, ok := byName[name]
 			if !ok {
-				unready = append(unready, fmt.Sprintf("%s (missing from tenant cluster)", name))
+				unready = append(unready, name)
 				continue
 			}
-			ready, detail := kubernetesNodeReady(node)
+			ready, _ := kubernetesNodeReady(node)
 			if !ready {
-				unready = append(unready, fmt.Sprintf("%s (%s)", name, detail))
+				unready = append(unready, name)
 				continue
 			}
 			readyInPool++
@@ -233,53 +306,4 @@ func evaluateTenantNodeReadiness(
 	slices.Sort(readyNames)
 	slices.Sort(unready)
 	return readyNames, readyWorkerCount, unready, nil
-}
-
-// filterToleratedNodes removes non-Ready worker nodes from recorded when pct < 100,
-// provided every pool still meets poolMinReadyCount. Control-plane and monitoring
-// nodes are never filtered out.
-func filterToleratedNodes(
-	pools []api.NodePool,
-	recorded []api.Node,
-	tenantNodes []corev1.Node,
-	pct int,
-) ([]api.Node, error) {
-	if pct >= 100 {
-		return recorded, nil
-	}
-	poolByID := make(map[openapi_types.UUID]api.NodePool, len(pools))
-	for _, p := range pools {
-		poolByID[p.ID] = p
-	}
-	readyInK8s := make(map[string]bool, len(tenantNodes))
-	for i := range tenantNodes {
-		if ok, _ := kubernetesNodeReady(&tenantNodes[i]); ok {
-			readyInK8s[tenantNodes[i].Name] = true
-		}
-	}
-
-	readyByPool := make(map[openapi_types.UUID]int)
-	filtered := make([]api.Node, 0, len(recorded))
-	for _, n := range recorded {
-		pool, inPool := poolByID[n.NodePoolID]
-		if !inPool || pool.Name == monitoringPoolName {
-			filtered = append(filtered, n)
-			continue
-		}
-		if readyInK8s[n.Name] {
-			readyByPool[n.NodePoolID]++
-			filtered = append(filtered, n)
-		}
-	}
-	for _, p := range pools {
-		if p.Name == monitoringPoolName {
-			continue
-		}
-		minReady := minRequiredWorkers(p.DesiredNodeCount, pct)
-		if readyByPool[p.ID] < minReady {
-			return nil, fmt.Errorf("node pool %q has %d/%d Ready nodes; need at least %d (minWorkerReadyPercent=%d%%)",
-				p.Name, readyByPool[p.ID], p.DesiredNodeCount, minReady, pct)
-		}
-	}
-	return filtered, nil
 }

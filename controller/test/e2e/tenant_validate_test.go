@@ -177,9 +177,10 @@ func tenantValidateFromProfile(p profileTenant, getenv func(string) string, name
 // tenantTarget is the tenant as found: the controller's record of it, the
 // controller API that holds the record, and a config that reaches it.
 type tenantTarget struct {
-	record     api.Cluster
-	controller *nvke.Client
-	restConfig *rest.Config
+	record                  api.Cluster
+	controller              *nvke.Client
+	restConfig              *rest.Config
+	toleratedUnreadyWorkers map[string]bool
 }
 
 // describe lists the settings the run resolved, for the report. It names the
@@ -365,6 +366,9 @@ func validateTenant(resolve func() *tenantTarget, settings tenantValidateSetting
 		}
 		return declared, nil
 	}
+	if minWorkerReadyPercent < 100 {
+		checks.toleratedUnreadyNodes = func() map[string]bool { return resolve().toleratedUnreadyWorkers }
+	}
 
 	validateSitePostDeploy(func() (site.Cluster, site.Spec, bool) {
 		version := settings.kubernetesVersion
@@ -437,7 +441,12 @@ func laneTenantTarget(test *tenantTest, failed func() bool, created func(remove 
 					return clientset.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{})
 				})
 			}
-			target = &tenantTarget{record: *test.cluster, controller: test.nvke, restConfig: restConfig}
+			target = &tenantTarget{
+				record:                  *test.cluster,
+				controller:              test.nvke,
+				restConfig:              restConfig,
+				toleratedUnreadyWorkers: test.toleratedUnreadyWorkers,
+			}
 			AddReportEntry("tenant validation target", strings.Join(target.describe(), "\n"))
 		}
 		return target
@@ -485,15 +494,8 @@ func validateTenantRecord(resolve func() *tenantTarget, settings tenantValidateS
 			if err := c.List(ctx, &nodes); err != nil {
 				return err
 			}
-			if minWorkerReadyPercent < 100 {
-				pools, err := target.controller.ListNodePools(ctx, target.record.ID)
-				if err != nil {
-					return err
-				}
-				recorded, err = filterToleratedNodes(pools, recorded, nodes.Items, minWorkerReadyPercent)
-				if err != nil {
-					return err
-				}
+			if len(target.toleratedUnreadyWorkers) > 0 {
+				recorded = filterOutToleratedAPINodes(recorded, target.toleratedUnreadyWorkers)
 			}
 			return joinProblems("nodes", recordedNodeProblems(recorded, nodes.Items))
 		}).WithContext(ctx).WithTimeout(siteCheck).WithPolling(sitePoll).Should(Succeed())
@@ -507,10 +509,8 @@ func validateTenantRecord(resolve func() *tenantTarget, settings tenantValidateS
 		problems := make([]string, 0, len(pools))
 		for _, pool := range pools {
 			members := expectSucceed(target.controller.ListNodePoolNodes(ctx, pool.ID))
-			if minWorkerReadyPercent < 100 && pool.Name != monitoringPoolName {
-				var err error
-				members, err = filterToleratedNodes([]api.NodePool{pool}, members, nodes.Items, minWorkerReadyPercent)
-				Expect(err).NotTo(HaveOccurred())
+			if len(target.toleratedUnreadyWorkers) > 0 && pool.Name != monitoringPoolName {
+				members = filterOutToleratedAPINodes(members, target.toleratedUnreadyWorkers)
 			}
 			problems = append(problems, nodePoolMetadataProblems(pool, members, nodes.Items)...)
 		}

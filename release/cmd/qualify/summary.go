@@ -237,6 +237,9 @@ func parameters(b *strings.Builder, p qualification.Parameters) {
 	if p.MinWorkerReadyPercent != 0 {
 		parts = append(parts, "min worker ready "+code(strconv.Itoa(p.MinWorkerReadyPercent)+"%"))
 	}
+	if p.WorkerReadinessGraceMinutes != 0 {
+		parts = append(parts, "worker readiness grace "+code(strconv.Itoa(p.WorkerReadinessGraceMinutes)+"m"))
+	}
 	if p.SuiteTimeoutMinutes != 0 {
 		parts = append(parts, "suite timeout "+code(strconv.Itoa(p.SuiteTimeoutMinutes)+"m"))
 	}
