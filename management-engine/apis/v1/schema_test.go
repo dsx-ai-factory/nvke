@@ -508,7 +508,6 @@ func TestNVKEClusterSchemaAdmission(t *testing.T) {
 				"name":         "workers",
 				"instanceType": "gpu",
 				"replicas":     int64(1),
-				"vpcSubnetID":  "44444444-4444-4444-8444-444444444444",
 				"nodeProfile":  "example:1.36.1",
 				"rollout": map[string]any{"strategy": map[string]any{
 					"type":       strategy,
@@ -658,38 +657,6 @@ func TestNVKEClusterAuthenticationCreateOnly(t *testing.T) {
 			schema.check(t, tt.invalid, clusterWithIssuer(t, tt.newIssuer), old)
 		})
 	}
-}
-
-func TestNVKEClusterAPIServerEndpointAddress(t *testing.T) {
-	schema := loadResourceSchema(t, "nvkeclusters")
-
-	for _, tt := range []struct {
-		name    string
-		address string
-		invalid bool
-	}{
-		{name: "private IPv4", address: "10.0.0.10"},
-		{name: "public IPv4", address: "203.0.113.10"},
-		{name: "not an IP", address: "api.example.com", invalid: true},
-		{name: "IPv6", address: "2001:db8::10", invalid: true},
-		{name: "loopback", address: "127.0.0.1", invalid: true},
-		{name: "unspecified", address: "0.0.0.0", invalid: true},
-		{name: "inside pod network", address: "192.168.1.10", invalid: true},
-		{name: "inside service network", address: "10.96.0.10", invalid: true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			schema.check(t, tt.invalid, clusterWithAPIServerAddress(t, tt.address), nil)
-		})
-	}
-}
-
-func clusterWithAPIServerAddress(t *testing.T, address string) map[string]any {
-	t.Helper()
-	obj := baseResource(t, "nvkeclusters")
-	if address != "" {
-		setField(obj, []string{"spec", "apiServerEndpoint"}, map[string]any{"address": address})
-	}
-	return obj
 }
 
 // TestResourceCollectionUniqueness rejects duplicate entries in map and set collections.

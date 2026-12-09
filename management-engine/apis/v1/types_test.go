@@ -53,7 +53,6 @@ func TestTypedResourcesRoundTrip(t *testing.T) {
 					},
 					NodePools: []NodePool{{
 						Name: "workers", Replicas: &zero, InstanceType: "gpu-small", NodeProfile: "ubuntu:2026.09.1",
-						VPCSubnetID: "b91c0605-17aa-4ade-aa2c-6a5eb1601dcd",
 					}},
 				},
 			},

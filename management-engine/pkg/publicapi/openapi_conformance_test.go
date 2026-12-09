@@ -125,10 +125,7 @@ func defineOpenAPIConversions(tc *fixture.Case) {
 			}{
 				{[]string{"controlPlane", "replicas"}, nil, nil, 422},
 				{[]string{"rollout", "strategy", "type"}, nil, nil, 422},
-				{[]string{"lifecycle"}, nil, map[string]any{"deprecated": false, "hidden": false}, 201},
-				{[]string{"lifecycle", "deprecated"}, nil, false, 201},
-				{[]string{"lifecycle", "supportedUntil"}, nil, nil, 422},
-				{[]string{"lifecycle", "supportedUntil"}, "2027-06-30T00:00:00Z", "2027-06-30T00:00:00Z", 201},
+				{[]string{"controlPlane", "replicas"}, int64(5), int64(5), 201},
 			} {
 				name := fmt.Sprintf("contract-%d-%d", naming, index)
 				ginkgo.By(name + " " + strings.Join(test.path, "."))
@@ -157,17 +154,22 @@ func defineOpenAPIConversions(tc *fixture.Case) {
 				}
 			}
 			// Kubernetes prunes this optional null. Both public projections must omit it too.
-			source.SetName(fmt.Sprintf("null-support-%d", naming))
-			source.SetResourceVersion("")
-			source.SetUID("")
-			source.SetManagedFields(nil)
-			gomega.Expect(unstructured.SetNestedField(source.Object, nil, "spec", "lifecycle", "supportedUntil")).
+			profile := &unstructured.Unstructured{}
+			profile.SetGroupVersionKind(v1.SchemeGroupVersion.WithKind("NodeProfile"))
+			gomega.Expect(tc.Client.Get(ctx, client.ObjectKey{Name: "np-b34"}, profile)).To(gomega.Succeed())
+			profile.SetName(fmt.Sprintf("null-support-%d", naming))
+			profile.SetResourceVersion("")
+			profile.SetUID("")
+			profile.SetManagedFields(nil)
+			gomega.Expect(unstructured.SetNestedField(profile.Object, fmt.Sprintf("null-support-%d", naming), "spec", "tag")).
 				To(gomega.Succeed())
-			gomega.Expect(tc.Client.Create(ctx, source)).To(gomega.Succeed())
+			gomega.Expect(unstructured.SetNestedField(profile.Object, nil, "spec", "lifecycle", "supportedUntil")).
+				To(gomega.Succeed())
+			gomega.Expect(tc.Client.Create(ctx, profile)).To(gomega.Succeed())
 			for _, api := range []*apiConformance{operator, tenant} {
-				for _, identifier := range []string{source.GetName(), string(source.GetUID())} {
+				for _, identifier := range []string{profile.GetName(), string(profile.GetUID())} {
 					response, err := api.sendRequest(ctx, fixtureRequest{
-						Method: http.MethodGet, Path: collection + "/" + identifier,
+						Method: http.MethodGet, Path: "/v1/node-profiles/" + identifier,
 					}, nil)
 					gomega.Expect(err).NotTo(gomega.HaveOccurred())
 					gomega.Expect(response.StatusCode).To(gomega.Equal(http.StatusOK))

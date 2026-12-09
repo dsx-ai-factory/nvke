@@ -32,7 +32,6 @@ items:
             - nodes: 10%
             - nodes: 0%
           type: RollingUpdate
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     release:
       channel:
         name: stable
