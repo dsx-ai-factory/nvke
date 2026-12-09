@@ -98,7 +98,8 @@ func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 				// Read only when publishing: a run against the kube context may name no controller version.
 				publishArgs = kapsBenchPublishArgs(expectSucceed(requireVersion(versionController)), os.Getenv)
 			}
-			args := kapsBenchRunArgs(recipe, kapsBenchRecipesRoot, kapsBenchDir, tools.kubeconfig, filepath.Join(work, "cluster-context.yaml"), filepath.Join(work, "output"), tenantWorkers, publishArgs)
+			workers := effectiveKapsBenchWorkers(tenantWorkers, test.readyWorkers)
+			args := kapsBenchRunArgs(recipe, kapsBenchRecipesRoot, kapsBenchDir, tools.kubeconfig, filepath.Join(work, "cluster-context.yaml"), filepath.Join(work, "output"), workers, publishArgs)
 			binary := filepath.Join(kapsBenchDir, "kaps-bench")
 			Expect(tools.try(runCtx, kapsBenchDir, binary, args...)).To(Succeed(), "kaps-bench recipe %s should pass", recipe)
 		}, labels, NodeTimeout(kapsBenchTimeout))

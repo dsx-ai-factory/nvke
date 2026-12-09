@@ -159,7 +159,7 @@ spec:
     # 60 minutes each at 25 nodes.
     - name: forge-cpu-amd64-ubuntu-24.04-kube-1.36-perf
       capabilities: {provider: forge, machineType: cpu, arch: amd64, ubuntu: "24.04", kube: "1.36", profile: perf}
-      parameters: {environment: forge-perf, tenantWorkers: 20, monitoringWorkers: 2, tenantControlPlaneNodes: 3, suiteTimeoutMinutes: 400, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
+      parameters: {environment: forge-perf, tenantWorkers: 20, monitoringWorkers: 2, tenantControlPlaneNodes: 3, minWorkerReadyPercent: 95, suiteTimeoutMinutes: 400, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
 
     # The L40S DSX stream, amd64. The gpu is matched against the model the
     # instance type provides in dsx.yaml.

@@ -1398,6 +1398,7 @@ jobs:
             "tenant workers|E2E_TENANT_WORKERS|||"
             "monitoring workers|E2E_MONITORING_WORKERS|||"
             "tenant control-plane nodes|E2E_TENANT_CONTROL_PLANE_NODES|||"
+            "min worker ready percent|E2E_MIN_WORKER_READY_PERCENT|||"
             "suite timeout minutes|SUITE_TIMEOUT_MINUTES|||"
             "kaps-bench recipes|E2E_KAPS_BENCH_RECIPES|||"
             "kaps-bench digest|KAPS_BENCH_DIGEST|||"

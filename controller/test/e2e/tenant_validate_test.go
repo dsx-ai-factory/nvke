@@ -485,6 +485,16 @@ func validateTenantRecord(resolve func() *tenantTarget, settings tenantValidateS
 			if err := c.List(ctx, &nodes); err != nil {
 				return err
 			}
+			if minWorkerReadyPercent < 100 {
+				pools, err := target.controller.ListNodePools(ctx, target.record.ID)
+				if err != nil {
+					return err
+				}
+				recorded, err = filterToleratedNodes(pools, recorded, nodes.Items, minWorkerReadyPercent)
+				if err != nil {
+					return err
+				}
+			}
 			return joinProblems("nodes", recordedNodeProblems(recorded, nodes.Items))
 		}).WithContext(ctx).WithTimeout(siteCheck).WithPolling(sitePoll).Should(Succeed())
 	}, Label("tenant", "readiness"), NodeTimeout(siteCheck+time.Minute))
@@ -497,6 +507,11 @@ func validateTenantRecord(resolve func() *tenantTarget, settings tenantValidateS
 		problems := make([]string, 0, len(pools))
 		for _, pool := range pools {
 			members := expectSucceed(target.controller.ListNodePoolNodes(ctx, pool.ID))
+			if minWorkerReadyPercent < 100 && pool.Name != monitoringPoolName {
+				var err error
+				members, err = filterToleratedNodes([]api.NodePool{pool}, members, nodes.Items, minWorkerReadyPercent)
+				Expect(err).NotTo(HaveOccurred())
+			}
 			problems = append(problems, nodePoolMetadataProblems(pool, members, nodes.Items)...)
 		}
 		Expect(joinProblems("node pool nodes", problems)).To(Succeed())

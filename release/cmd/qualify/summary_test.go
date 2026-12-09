@@ -240,7 +240,7 @@ func TestParameters(t *testing.T) {
 		p    qualification.Parameters
 		want string
 	}{
-		{name: "every parameter, in a fixed order", p: qualification.Parameters{KapsBenchRecipes: []string{"nvke-scale/cluster-density-v2", "nvke-scale/scalability-node-density-cni"}, SuiteTimeoutMinutes: 215, TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, Environment: "forge-perf", TestGridGroup: "nvke-scale"}, want: "\nenvironment `forge-perf` · tenant workers `3` · monitoring workers `1` · tenant control-plane nodes `3` · suite timeout `215m` · TestGrid group `nvke-scale` · kaps-bench recipes `nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni`\n"},
+		{name: "every parameter, in a fixed order", p: qualification.Parameters{KapsBenchRecipes: []string{"nvke-scale/cluster-density-v2", "nvke-scale/scalability-node-density-cni"}, SuiteTimeoutMinutes: 215, TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, MinWorkerReadyPercent: 95, Environment: "forge-perf", TestGridGroup: "nvke-scale"}, want: "\nenvironment `forge-perf` · tenant workers `3` · monitoring workers `1` · tenant control-plane nodes `3` · min worker ready `95%` · suite timeout `215m` · TestGrid group `nvke-scale` · kaps-bench recipes `nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni`\n"},
 		{name: "one the stream does not set is left out", p: qualification.Parameters{TenantWorkers: 3}, want: "\ntenant workers `3`\n"},
 		{name: "none is nothing", p: qualification.Parameters{}, want: ""},
 	}

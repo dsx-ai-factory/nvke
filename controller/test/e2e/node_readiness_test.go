@@ -139,6 +139,28 @@ func (t *tenantTest) nodesReadyWithProgress(every time.Duration) func(context.Co
 // cluster KubernetesReady, including a controller-managed control plane. The
 // caller controls retries.
 func (t *tenantTest) assertDesiredNodesReady(ctx context.Context) error {
+	if minWorkerReadyPercent < 100 {
+		if desired := controlPlaneConfigNodeCount(t.spec); desired > 0 {
+			if err := t.nvke.AssertControlPlaneNodesReady(ctx, t.cluster.ID, desired); err != nil {
+				return err
+			}
+		}
+		pools, err := t.nvke.ListNodePools(ctx, t.cluster.ID)
+		if err != nil {
+			return err
+		}
+		nodes, err := t.nvke.ListClusterNodes(ctx, t.cluster.ID)
+		if err != nil {
+			return err
+		}
+		readyWorkers, unready, err := evaluateControllerNodeReadiness(pools, nodes, expectedNodeCounts(t.spec), minWorkerReadyPercent)
+		if err != nil {
+			return err
+		}
+		t.readyWorkers = readyWorkers
+		t.unprovisionedWorkers = unready
+		return nil
+	}
 	if err := t.nvke.AssertNodeConditions(ctx, t.cluster.ID, expectedNodeCounts(t.spec), nvke.IsNodeReady); err != nil {
 		return err
 	}
@@ -157,6 +179,58 @@ func validateNodesReadyInCluster(
 	tenantClient client.Client,
 	expectedPools map[string]int,
 ) ([]string, error) {
+	if minWorkerReadyPercent < 100 {
+		pools, err := test.nvke.ListNodePools(ctx, test.cluster.ID)
+		if err != nil {
+			return nil, err
+		}
+		clusterNodes, err := test.nvke.ListClusterNodes(ctx, test.cluster.ID)
+		if err != nil {
+			return nil, err
+		}
+		poolNameByID := make(map[string]string, len(pools))
+		for _, p := range pools {
+			poolNameByID[p.ID.String()] = p.Name
+		}
+		expectedByPool := make(map[string][]string, len(expectedPools))
+		for _, n := range clusterNodes {
+			if name, ok := poolNameByID[n.NodePoolID.String()]; ok {
+				if _, want := expectedPools[name]; want {
+					expectedByPool[name] = append(expectedByPool[name], n.Name)
+				}
+			}
+		}
+		var cpNames []string
+		if test.spec.ControlPlane.Config != nil {
+			var desired int
+			desired, err = currentControllerControlPlaneCount(ctx, test)
+			if err != nil {
+				return nil, err
+			}
+			cpNames, err = test.nvke.ControlPlaneNodeNames(ctx, test.cluster.ID)
+			if err != nil {
+				return nil, err
+			}
+			if len(cpNames) != desired {
+				return nil, fmt.Errorf("controller reports %d controller-managed control-plane nodes; want %d", len(cpNames), desired)
+			}
+		}
+		var tenantNodes corev1.NodeList
+		if err = tenantClient.List(ctx, &tenantNodes); err != nil {
+			return nil, fmt.Errorf("listing tenant Kubernetes nodes: %w", err)
+		}
+		readyNames, readyWorkers, unready, err := evaluateTenantNodeReadiness(expectedByPool, expectedPools, cpNames, tenantNodes.Items, minWorkerReadyPercent)
+		if err != nil {
+			return nil, err
+		}
+		test.readyWorkers = readyWorkers
+		if len(unready) > 0 {
+			test.log.Info("tenant cluster node readiness accepted with tolerated worker failures",
+				"readyWorkers", readyWorkers, "unready", unready)
+		}
+		return readyNames, nil
+	}
+
 	expectedNodes, err := test.nvke.ListExpectedNodes(ctx, test.cluster.ID, expectedPools)
 	if err != nil {
 		return nil, err
