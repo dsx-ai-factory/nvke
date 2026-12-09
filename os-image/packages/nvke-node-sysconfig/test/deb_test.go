@@ -17,7 +17,7 @@ import (
 )
 
 // debVersion is the version every test in this file packages.
-const debVersion = "0.1.0"
+const debVersion = "0.1.1"
 
 // buildDebScript is the packaging script under test, relative to this package.
 var buildDebScript = filepath.Join("..", "packaging", "build-deb.sh")
@@ -109,6 +109,7 @@ func TestBuildDebContents(t *testing.T) {
 		{"conntrack script", "configure-conntrack.sh", "usr/lib/nvke/configure-conntrack.sh", 0o755},
 		{"conntrack unit", "conntrack-tune.service", "lib/systemd/system/conntrack-tune.service", 0o644},
 		{"TIME_WAIT timeout", "50-nvke-conntrack-timeouts.conf", "usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf", 0o644},
+		{"inotify limits", "50-nvke-inotify.conf", "usr/lib/sysctl.d/50-nvke-inotify.conf", 0o644},
 		{"module loading", "50-nvke-conntrack-modules.conf", "usr/lib/modules-load.d/50-nvke-conntrack.conf", 0o644},
 		{"etcd user", "50-nvke-etcd-sysusers.conf", "usr/lib/sysusers.d/50-nvke-etcd.conf", 0o644},
 		{"etcd directory", "50-nvke-etcd-tmpfiles.conf", "usr/lib/tmpfiles.d/50-nvke-etcd.conf", 0o644},
