@@ -5,10 +5,13 @@ package utils
 
 import (
 	"bytes"
+	"context"
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -321,6 +324,55 @@ func TestExecRunnerRunSplitOutput(t *testing.T) {
 	assert.NotContains(t, string(output.Stdout), "stderr")
 	assert.Contains(t, string(output.Stderr), "stderr")
 	assert.NotContains(t, string(output.Stderr), "stdout")
+}
+
+// A canceled Context kills the command, so a caller can stop a long-running
+// command such as kubeadm join and know it has exited once the call returns.
+func TestExecRunnerContextKillsCommand(t *testing.T) {
+	runner := &ExecRunner{}
+	// The script starts a child that would hold the output open for 30s, and
+	// records its PID so the test can check the child was killed too.
+	script := `sleep 30 & echo $! > "$1"; wait`
+	tests := []struct {
+		name string
+		run  func(opts *CommandOptions, pidFile string) error
+	}{
+		{
+			name: "Run",
+			run: func(opts *CommandOptions, pidFile string) error {
+				_, err := runner.Run("/bin/sh", []string{"-c", script, "sh", pidFile}, opts)
+				return err
+			},
+		},
+		{
+			name: "RunSplitOutput",
+			run: func(opts *CommandOptions, pidFile string) error {
+				_, err := runner.RunSplitOutput("/bin/sh", []string{"-c", script, "sh", pidFile}, opts)
+				return err
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pidFile := filepath.Join(t.TempDir(), "child.pid")
+			ctx, cancel := context.WithCancel(context.Background())
+			time.AfterFunc(300*time.Millisecond, cancel)
+
+			start := time.Now()
+			err := tt.run(&CommandOptions{Context: ctx}, pidFile)
+
+			assert.Error(t, err)
+			assert.Less(t, time.Since(start), 5*time.Second, "the call waited on after its context was canceled")
+			pid, readErr := os.ReadFile(pidFile)
+			if assert.NoError(t, readErr) {
+				child, convErr := strconv.Atoi(strings.TrimSpace(string(pid)))
+				if assert.NoError(t, convErr) {
+					assert.Eventually(t, func() bool { return syscall.Kill(child, 0) != nil }, 5*time.Second, 50*time.Millisecond,
+						"the command's child outlived the cancel")
+				}
+			}
+		})
+	}
 }
 
 func TestExecRunnerRunExitCode(t *testing.T) {
