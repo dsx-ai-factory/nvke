@@ -1504,6 +1504,11 @@ jobs:
                     source="qualification plan"
                   fi
                   ;;
+                E2E_MIN_WORKER_READY_PERCENT|E2E_WORKER_READINESS_GRACE_MINUTES)
+                  if [ "${source}" = "workflow default" ] && [ "${value}" != "<unset>" ]; then
+                    source="qualification plan"
+                  fi
+                  ;;
               esac
               if [ "${withhold}" = 1 ]; then
                 source="secret ${resolved}"

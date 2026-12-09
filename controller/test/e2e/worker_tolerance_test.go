@@ -126,7 +126,7 @@ func filterOutToleratedK8sNodes(nodes []corev1.Node, tolerated map[string]bool) 
 	filtered := make([]corev1.Node, 0, len(nodes))
 	excluded := 0
 	for _, n := range nodes {
-		if tolerated[n.Name] {
+		if tolerated[n.Name] && !nodeReady(n) {
 			excluded++
 			continue
 		}

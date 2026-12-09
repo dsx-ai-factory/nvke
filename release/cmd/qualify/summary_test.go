@@ -235,12 +235,14 @@ func TestCapabilities(t *testing.T) {
 // TestParameters checks that a stream's run settings are shown in a fixed
 // order and that the ones it does not set are left out.
 func TestParameters(t *testing.T) {
+	grace15, grace0 := 15, 0
 	tests := []struct {
 		name string
 		p    qualification.Parameters
 		want string
 	}{
-		{name: "every parameter, in a fixed order", p: qualification.Parameters{KapsBenchRecipes: []string{"nvke-scale/cluster-density-v2", "nvke-scale/scalability-node-density-cni"}, SuiteTimeoutMinutes: 215, TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, MinWorkerReadyPercent: 95, WorkerReadinessGraceMinutes: 15, Environment: "forge-perf", TestGridGroup: "nvke-scale"}, want: "\nenvironment `forge-perf` · tenant workers `3` · monitoring workers `1` · tenant control-plane nodes `3` · min worker ready `95%` · worker readiness grace `15m` · suite timeout `215m` · TestGrid group `nvke-scale` · kaps-bench recipes `nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni`\n"},
+		{name: "every parameter, in a fixed order", p: qualification.Parameters{KapsBenchRecipes: []string{"nvke-scale/cluster-density-v2", "nvke-scale/scalability-node-density-cni"}, SuiteTimeoutMinutes: 215, TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, MinWorkerReadyPercent: 95, WorkerReadinessGraceMinutes: &grace15, Environment: "forge-perf", TestGridGroup: "nvke-scale"}, want: "\nenvironment `forge-perf` · tenant workers `3` · monitoring workers `1` · tenant control-plane nodes `3` · min worker ready `95%` · worker readiness grace `15m` · suite timeout `215m` · TestGrid group `nvke-scale` · kaps-bench recipes `nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni`\n"},
+		{name: "explicit zero grace is shown", p: qualification.Parameters{MinWorkerReadyPercent: 95, WorkerReadinessGraceMinutes: &grace0}, want: "\nmin worker ready `95%` · worker readiness grace `0m`\n"},
 		{name: "one the stream does not set is left out", p: qualification.Parameters{TenantWorkers: 3}, want: "\ntenant workers `3`\n"},
 		{name: "none is nothing", p: qualification.Parameters{}, want: ""},
 	}

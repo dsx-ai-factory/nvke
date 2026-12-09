@@ -496,6 +496,9 @@ func validateTenantRecord(resolve func() *tenantTarget, settings tenantValidateS
 			}
 			if len(target.toleratedUnreadyWorkers) > 0 {
 				recorded = filterOutToleratedAPINodes(recorded, target.toleratedUnreadyWorkers)
+				nodes.Items = slices.DeleteFunc(nodes.Items, func(n corev1.Node) bool {
+					return target.toleratedUnreadyWorkers[n.Name]
+				})
 			}
 			return joinProblems("nodes", recordedNodeProblems(recorded, nodes.Items))
 		}).WithContext(ctx).WithTimeout(siteCheck).WithPolling(sitePoll).Should(Succeed())

@@ -1384,8 +1384,9 @@ percentage of desired worker nodes that must finish deploying, rounded up
 When set below 100, the readiness check polls for 100% first and waits
 `-e2e.worker-readiness-grace` (default `15m`) after the threshold is met before
 accepting partial readiness; any workers that never finish deployment are
-recorded, excluded from downstream node/DaemonSet/TPM checks, and the actual
-Ready worker count is passed to `kaps-bench`.
+recorded and excluded from downstream node and TPM checks, still-NotReady
+tolerated workers are subtracted from each DaemonSet's desired count (floor 1),
+and the Ready worker count is passed to `kaps-bench`.
 
 On Forge the tenant gets one control-plane node, or C with
 `-e2e.tenant-control-plane-nodes=C`, and the site lane's capacity check asks for

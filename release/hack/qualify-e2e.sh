@@ -177,7 +177,7 @@ matrix_entries() {
           monitoring_workers: (($s.parameters.monitoringWorkers // 0) | if . == 0 then "" else tostring end),
           tenant_control_plane_nodes: (($s.parameters.tenantControlPlaneNodes // 0) | if . == 0 then "" else tostring end),
           min_worker_ready_percent: (($s.parameters.minWorkerReadyPercent // 0) | if . == 0 then "" else tostring end),
-          worker_readiness_grace_minutes: (($s.parameters.workerReadinessGraceMinutes // 0) | if . == 0 then "" else tostring end),
+          worker_readiness_grace_minutes: (if $s.parameters.workerReadinessGraceMinutes == null then "" else ($s.parameters.workerReadinessGraceMinutes | tostring) end),
           suite_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // 0) | if . == 0 then "" else tostring end),
           kaps_bench_recipes: (($s.parameters.kapsBenchRecipes // []) | join(",")),
           job_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // $suite) + $overhead),
