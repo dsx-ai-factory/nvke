@@ -24,6 +24,7 @@ import (
 
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"github.com/spiffe/go-spiffe/v2/spiffetls/tlsconfig"
+	"github.com/spiffe/go-spiffe/v2/svid/jwtsvid"
 	"github.com/spiffe/go-spiffe/v2/workloadapi"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/otel/propagation"
@@ -38,6 +39,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/agent/internal/externalmtls"
 	"github.com/dsx-ai-factory/nvke/agent/internal/grpcserver"
 	"github.com/dsx-ai-factory/nvke/agent/internal/tlsjwt"
+	"github.com/dsx-ai-factory/nvke/agent/internal/vaultjwt"
 )
 
 const (
@@ -512,6 +514,12 @@ func initializeNodeServer(cfg AgentConfig) *server.NodeAgentServer {
 	// The SPIRE RPCs read SVIDs from the socket whether or not the gRPC server uses mTLS.
 	agentServer.SPIFFESocketPath = cfg.SPIFFESocketPath
 	agentServer.ControlPlaneEndpointGate = cfg.ControlPlaneEndpointGate
+	if fetch, source, err := buildVaultJWT(cfg); err != nil {
+		slog.Error("no vault jwt source, so external PKI inits will be refused", "err", err)
+	} else {
+		agentServer.VaultJWT = fetch
+		slog.Info("vault jwt source for external PKI", "source", source)
+	}
 	agentServer.NodeStatus.ListenStatus = "pending"
 	if err := agentServer.Persister.Persist(agentServer.NodeStatus); err != nil {
 		slog.Error("failed to persist initial status", "err", err)
@@ -519,6 +527,37 @@ func initializeNodeServer(cfg AgentConfig) *server.NodeAgentServer {
 
 	agentServer.NodeStatus.AgentVersion = cfg.Version
 	return agentServer
+}
+
+// buildVaultJWT returns where the agent gets the JWT it presents to Vault for external PKI, matching how it gets
+// the controller's token: the DSX metadata service, SPIRE's JWT-SVID exchanged through DSX Identity, or SPIRE's
+// JWT-SVID itself. Nothing is fetched until an external-PKI init asks.
+func buildVaultJWT(cfg AgentConfig) (vaultjwt.FetchFunc, string, error) {
+	svids := tlsjwt.WorkloadAPISVIDs(workloadAPIJWTSVIDs{socketPath: cfg.SPIFFESocketPath})
+	switch {
+	case cfg.DSXIdentityMetadataURL != "":
+		metadata, err := tlsjwt.NewMetadataClient(cfg.DSXIdentityMetadataURL, cfg.DSXIdentityTimeout)
+		if err != nil {
+			return nil, "", fmt.Errorf("creating dsx metadata service client: %w", err)
+		}
+		return vaultjwt.FromMetadata(metadata), "dsx-metadata", nil
+	case cfg.DSXIdentityExchangeURL != "":
+		exchanger, err := tlsjwt.NewExchangeClient(cfg.DSXIdentityExchangeURL, cfg.DSXIdentityCABundle, cfg.DSXIdentityTimeout)
+		if err != nil {
+			return nil, "", fmt.Errorf("creating dsx identity exchange client: %w", err)
+		}
+		return vaultjwt.ThroughExchange(svids, exchanger), "dsx-exchange", nil
+	default:
+		return vaultjwt.FromSPIRE(svids), "spire", nil
+	}
+}
+
+// workloadAPIJWTSVIDs fetches each JWT-SVID with its own Workload API call, so the agent holds no connection to
+// SPIRE for a token it needs only when a cluster's CAs are signed.
+type workloadAPIJWTSVIDs struct{ socketPath string }
+
+func (w workloadAPIJWTSVIDs) FetchJWTSVID(ctx context.Context, params jwtsvid.Params) (*jwtsvid.SVID, error) {
+	return workloadapi.FetchJWTSVID(ctx, params, workloadapi.WithAddr(w.socketPath))
 }
 
 func RunNodeStartup(cfg AgentConfig) (*server.NodeAgentServer, error) {

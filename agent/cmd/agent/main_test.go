@@ -347,6 +347,63 @@ func TestValidateAuthConfig(t *testing.T) {
 	}
 }
 
+func TestBuildVaultJWT(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		cfg        AgentConfig
+		wantSource string
+		wantErr    string
+	}{
+		{
+			name:       "SPIRE's JWT-SVID when no DSX Identity is configured",
+			cfg:        AgentConfig{GRPCAuthMode: authModeSPIFFEMTLS},
+			wantSource: "spire",
+		},
+		{
+			name: "exchanged through DSX Identity",
+			cfg: AgentConfig{
+				GRPCAuthMode:           authModeTLSJWT,
+				DSXIdentityExchangeURL: "https://identity.example.test/v1/exchange",
+				DSXIdentityTimeout:     time.Second,
+			},
+			wantSource: "dsx-exchange",
+		},
+		{
+			name: "from the DSX metadata service",
+			cfg: AgentConfig{
+				GRPCAuthMode:           authModeTLSJWT,
+				DSXIdentityMetadataURL: "http://169.254.169.254",
+				DSXIdentityTimeout:     time.Second,
+			},
+			wantSource: "dsx-metadata",
+		},
+		{
+			name: "an unusable exchange endpoint",
+			cfg: AgentConfig{
+				GRPCAuthMode:           authModeTLSJWT,
+				DSXIdentityExchangeURL: "http://identity.example.test",
+				DSXIdentityTimeout:     time.Second,
+			},
+			wantErr: "creating dsx identity exchange client",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fetch, source, err := buildVaultJWT(tt.cfg)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.NotNil(t, fetch)
+			assert.Equal(t, tt.wantSource, source)
+		})
+	}
+}
+
 func TestControllerAudienceCompatibility(t *testing.T) {
 	for _, audience := range []string{"", "nke-controller", "nvke-controller"} {
 		if err := validateAuthConfig(AgentConfig{ControllerAudience: audience, GRPCAuthMode: authModeSPIFFEMTLS}); err != nil {
