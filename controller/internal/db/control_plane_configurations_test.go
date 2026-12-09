@@ -303,6 +303,65 @@ func TestComputeControlPlaneRolloutChanges_CAPIBootstrapFileChange(t *testing.T)
 	assert.True(t, db.IsControlPlaneRolloutRequired(pinned, desired))
 }
 
+func TestComputeControlPlaneRolloutChanges_NicoBootstrapInputs(t *testing.T) {
+	pinned := db.ControlPlaneConfigSpec{KubernetesVersion: "1.34.8"}
+	pinned.SetNico(db.NicoControlPlaneProvider{
+		IpxeScript:            "#!ipxe\nboot\n",
+		BootstrapFiles:        []db.CloudInitFile{{Path: "/etc/custom.conf", Content: "v1"}},
+		PreBootstrapCommands:  []string{"echo pre"},
+		PostBootstrapCommands: []string{"echo post"},
+	})
+	ipxeScriptChange := db.ControlPlaneRolloutChange{Field: "ipxeScript", From: "previous script", To: "updated script"}
+	bootstrapFilesChange := db.ControlPlaneRolloutChange{Field: "bootstrapFiles", From: "previous files", To: "updated files"}
+	preBootstrapCommandsChange := db.ControlPlaneRolloutChange{Field: "preBootstrapCommands", From: "previous commands", To: "updated commands"}
+	postBootstrapCommandsChange := db.ControlPlaneRolloutChange{Field: "postBootstrapCommands", From: "previous commands", To: "updated commands"}
+
+	tests := []struct {
+		name string
+		mut  func(p *db.NicoControlPlaneProvider)
+		want []db.ControlPlaneRolloutChange
+	}{
+		{name: "identical", mut: func(*db.NicoControlPlaneProvider) {}},
+		{name: "iPXE script differs", mut: func(p *db.NicoControlPlaneProvider) { p.IpxeScript = "#!ipxe\nchain next\n" }, want: []db.ControlPlaneRolloutChange{ipxeScriptChange}},
+		{name: "bootstrap file differs", mut: func(p *db.NicoControlPlaneProvider) { p.BootstrapFiles[0].Content = "v2" }, want: []db.ControlPlaneRolloutChange{bootstrapFilesChange}},
+		{name: "pre-bootstrap commands differ", mut: func(p *db.NicoControlPlaneProvider) { p.PreBootstrapCommands = nil }, want: []db.ControlPlaneRolloutChange{preBootstrapCommandsChange}},
+		{name: "post-bootstrap commands differ", mut: func(p *db.NicoControlPlaneProvider) { p.PostBootstrapCommands = []string{"echo other"} }, want: []db.ControlPlaneRolloutChange{postBootstrapCommandsChange}},
+		{
+			name: "bootstrap files and post-bootstrap commands differ",
+			mut: func(p *db.NicoControlPlaneProvider) {
+				p.BootstrapFiles[0].Content = "v2"
+				p.PostBootstrapCommands = []string{"echo other"}
+			},
+			want: []db.ControlPlaneRolloutChange{bootstrapFilesChange, postBootstrapCommandsChange},
+		},
+		{
+			name: "switch to a release",
+			mut: func(p *db.NicoControlPlaneProvider) {
+				*p = db.NicoControlPlaneProvider{Release: "os-v1"}
+			},
+			want: []db.ControlPlaneRolloutChange{
+				{Field: "release", From: "", To: "os-v1"},
+				ipxeScriptChange,
+				bootstrapFilesChange,
+				preBootstrapCommandsChange,
+				postBootstrapCommandsChange,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider, err := pinned.NicoProvider()
+			require.NoError(t, err)
+			tt.mut(&provider)
+			desired := pinned
+			desired.SetNico(provider)
+
+			assert.Equal(t, tt.want, db.ComputeControlPlaneRolloutChanges(pinned, desired))
+			assert.Equal(t, len(tt.want) > 0, db.IsControlPlaneRolloutRequired(pinned, desired))
+		})
+	}
+}
+
 func newControlPlaneConfigTestCluster() db.Cluster {
 	now := time.Now()
 	cluster := db.Cluster{
