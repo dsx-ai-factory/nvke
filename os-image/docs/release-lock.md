@@ -213,18 +213,18 @@ The check stops at the first failure:
 `nvke-os lock` keeps the pinned snapshot. Only `--snapshot <id|latest>` moves it,
 so a spec edit never drags in upstream churn.
 
-**Proposed exit codes (40–47).**
+**Proposed exit codes (41–48).** 40 is publish's `REPOSITORY`.
 
 | Exit | Code | When |
 |---|---|---|
-| 40 | `LOCK-STALE` | `--check` found a difference |
-| 41 | `SNAPSHOT-EXPIRED` | The snapshot is gone |
-| 42 | `LOCK-UNRESOLVABLE` | apt cannot satisfy an (arch, layout) or a stream |
-| 43 | `LOCK-SCHEMA` | The lock is malformed, has an unknown major version, or a committed lock is sealed |
-| 44 | `INPUT-MOVED` | A mirror or component lock file changed |
-| 45 | `LOCK-CONFLICT` | One (name, arch) resolved to two versions |
-| 46 | `CHECKSUM` | Publish found a deb that doesn't match the lock |
-| 47 | `INPUT-MISSING` | A local deb or lock file is absent |
+| 41 | `LOCK-STALE` | `--check` found a difference |
+| 42 | `SNAPSHOT-EXPIRED` | The snapshot is gone |
+| 43 | `LOCK-UNRESOLVABLE` | apt cannot satisfy an (arch, layout) or a stream |
+| 44 | `LOCK-SCHEMA` | The lock is malformed, has an unknown major version, or a committed lock is sealed |
+| 45 | `INPUT-MOVED` | A mirror or component lock file changed |
+| 46 | `LOCK-CONFLICT` | One (name, arch) resolved to two versions |
+| 47 | `CHECKSUM` | Publish found a deb that doesn't match the lock |
+| 48 | `INPUT-MISSING` | A local deb or lock file is absent |
 
 ## Format rules
 
