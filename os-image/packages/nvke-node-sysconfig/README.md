@@ -30,6 +30,18 @@ The reasons are in the files themselves and in
 and never baked, why the generated file lives in `/run`, and what the shorter
 TIME_WAIT costs.
 
+### Inotify Limits
+
+The package owns `/usr/lib/sysctl.d/50-nvke-inotify.conf`. It sets 8192 user
+instances, 1048576 user watches, and 65536 queued events. The normal
+`systemd-sysctl` boot pass applies the values. Package installation does not
+change the running kernel's limits.
+
+A same-named file under `/etc/sysctl.d` replaces the vendor file. Later-sorting
+files override individual values. Keep higher site limits in an operator-owned
+file such as `/etc/sysctl.d/99-local.conf`. The image boot checks accept
+effective values above the defaults.
+
 ### etcd data directory
 
 | Path | What it does |

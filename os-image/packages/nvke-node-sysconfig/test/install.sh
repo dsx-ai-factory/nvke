@@ -26,6 +26,7 @@ if id -u etcd >/dev/null 2>&1 || [ -e /var/lib/etcd ]; then
 fi
 
 new_timeouts=/usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf
+inotify_conf=/usr/lib/sysctl.d/50-nvke-inotify.conf
 new_modules=/usr/lib/modules-load.d/50-nvke-conntrack.conf
 new_unit=/lib/systemd/system/conntrack-tune.service
 new_sysusers=/usr/lib/sysusers.d/50-nvke-etcd.conf
@@ -48,7 +49,7 @@ owned_by_package() {
 }
 
 assert_installed_state() {
-  for path in "${script}" "${new_unit}" "${new_timeouts}" "${new_modules}" "${new_sysusers}" "${new_tmpfiles}"; do
+  for path in "${script}" "${new_unit}" "${new_timeouts}" "${inotify_conf}" "${new_modules}" "${new_sysusers}" "${new_tmpfiles}"; do
     owned_by_package "${path}"
   done
   test -x "${script}" || fail "${script} is not executable"
@@ -107,7 +108,7 @@ test "$(cat "${etcd_dir}/member/data")" = wal || fail "the etcd data was changed
 # 4. Remove: the unit is off, the generated file is gone, the package files and the
 #    masks are gone. The etcd user and directory stay: that is node data.
 dpkg -r nvke-node-sysconfig
-for path in "${script}" "${new_unit}" "${new_timeouts}" "${new_modules}" "${new_sysusers}" "${new_tmpfiles}" "${generated}"; do
+for path in "${script}" "${new_unit}" "${new_timeouts}" "${inotify_conf}" "${new_modules}" "${new_sysusers}" "${new_tmpfiles}" "${generated}"; do
   test ! -e "${path}" || fail "${path} survived remove"
 done
 for unit in "${masked[@]}"; do
