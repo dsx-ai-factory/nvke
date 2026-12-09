@@ -17,7 +17,7 @@ import (
 type KubeadmJoinIdleOutcome string
 
 const (
-	// KubeadmJoinIdle means the agent reported no kubeadm join in flight.
+	// KubeadmJoinIdle means the agent canceled its kubeadm join, or reported none in flight.
 	KubeadmJoinIdle KubeadmJoinIdleOutcome = "Idle"
 	// KubeadmJoinAgentUnreachable means the agent didn't answer for UnreachableAfter.
 	KubeadmJoinAgentUnreachable KubeadmJoinIdleOutcome = "AgentUnreachable"
@@ -36,10 +36,13 @@ type WaitForKubeadmJoinIdleInput struct {
 	UnreachableAfter time.Duration
 }
 
-// WaitForKubeadmJoinIdle polls the node's agent until it isn't running kubeadm
-// join, stops answering for UnreachableAfter, or Timeout runs out. None of
-// these is an error; the outcome says which one happened. Overlapping joins on
-// one agent share a single status, so the wait can end before the last of them.
+// WaitForKubeadmJoinIdle makes sure the node's agent isn't running kubeadm
+// join. It first asks the agent to cancel the join, which returns once kubeadm
+// has exited. If that fails, for instance on an agent that predates
+// CancelKubeadmJoin, it polls the agent until it isn't running a join, stops
+// answering for UnreachableAfter, or Timeout runs out. None of these is an
+// error; the outcome says which one happened. Overlapping joins on an agent
+// without the RPC share a single status, so the wait can end before the last of them.
 func (a *Activities) WaitForKubeadmJoinIdle(ctx context.Context, input WaitForKubeadmJoinIdleInput) (KubeadmJoinIdleOutcome, error) {
 	heartbeatCancel := startActivityHeartbeat(ctx)
 	defer heartbeatCancel()
@@ -50,12 +53,29 @@ func (a *Activities) WaitForKubeadmJoinIdle(ctx context.Context, input WaitForKu
 		return "", fmt.Errorf("reading node: %w", err)
 	}
 
+	cancelStart := time.Now()
+	cancelCtx, cancel := context.WithTimeout(ctx, min(input.UnreachableAfter, input.Timeout))
+	canceled, err := a.nodeAgentClient.CancelKubeadmJoin(cancelCtx, node)
+	cancel()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err == nil {
+		logger.Info("No kubeadm join in flight", "nodeName", node.Name, "canceled", canceled)
+		return KubeadmJoinIdle, nil
+	}
+	logger.Info("Could not cancel the kubeadm join; waiting for it instead", "nodeName", node.Name, "error", err)
+
 	deadline := time.Now().Add(input.Timeout)
 	ticker := time.NewTicker(input.PollInterval)
 	defer ticker.Stop()
 
-	var status, phase, lastErr string
-	var failingSince time.Time
+	// A failed cancel starts the unreachable window, so an agent that doesn't
+	// answer still ends the wait after UnreachableAfter, not twice that.
+	// An answer to the first poll, as from an agent without the RPC, clears it.
+	lastErr := err.Error()
+	failingSince := cancelStart
+	var status, phase string
 	for {
 		callStart := time.Now()
 		// A call may run only until the agent counts as unreachable or the wait
