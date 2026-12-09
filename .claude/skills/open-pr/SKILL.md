@@ -1,6 +1,6 @@
 ---
 name: open-pr
-description: Open or update a pull request on dsx-ai-factory/nvke following the repository's fork, squash-merge, DCO, labeling, and CI-presence rules. Use when asked to open a PR, push a branch for review, or check why PR checks look wrong.
+description: Create commits and open or update pull requests on dsx-ai-factory/nvke following the repository's commit message, signature, DCO, fork, and CI rules.
 disable-model-invocation: true
 ---
 
@@ -8,6 +8,17 @@ disable-model-invocation: true
 
 Follow [CONTRIBUTING.md](../../../CONTRIBUTING.md) — this skill is the
 executable checklist, not a replacement for it.
+
+## Before committing
+
+- Use a Conventional Commit subject such as `fix(cli): reject an empty site name`.
+- Use `git commit -S -s`. `-S` adds a cryptographic signature and `-s` adds the
+  author's DCO `Signed-off-by:` trailer. Every contributor needs both, including
+  NVIDIA organization members. Use a signing key and author email registered
+  with GitHub.
+- Apply review suggestions locally when possible and commit them the same way.
+  A GitHub-created suggestion commit can show **Verified** and still lack a
+  DCO trailer.
 
 ## Before pushing
 
@@ -17,18 +28,27 @@ executable checklist, not a replacement for it.
    `gh pr create --repo dsx-ai-factory/nvke --head <your-user>:<branch>`.
 2. Run `make preflight` from the repository root. It lints and tests the
    modules you changed and adds workspace and license checks when relevant.
-3. Every commit carries a DCO sign-off (`git commit -s`). Missing one on an
-   existing branch: `git rebase --keep-base --signoff main` then
-   `git push --force-with-lease`. Organization members are relaxed only when
-   the commit is also verified-signed (`-S`) — relaxed, not exempt.
+3. Review the author, subject, signature and sign-off of every commit in the
+   PR range, including commits already on the fork. Fetch and use the actual
+   upstream base ref. For PRs into upstream `main`, with upstream named
+   `origin`, run:
+
+   ```sh
+   git log --format='%h %G? %an <%ae> %s%n%(trailers:key=Signed-off-by)' origin/main..HEAD
+   ```
+
+   For missing DCO on a published commit, use the exact author identity and
+   remediation wording printed by the DCO check. This preserves branch
+   history. See [DCO remediation](../../../CONTRIBUTING.md#sign-your-commits-dco)
+   and [verified signatures](../../../CONTRIBUTING.md#verified-signatures)
+   for the available fixes.
 
 ## Opening the PR
 
 4. **The PR title is the commit.** This repository squash-merges, so the title
    becomes the one commit subject on `main` and is what the `pr-title` check
    and the branch rule validate. It must be a Conventional Commit
-   (`type(scope): description`, lower case). Branch commits are discarded by
-   the squash; do not polish them.
+   (`type(scope): description`, with lower-case type and scope).
 5. Reference the issue with `Closes #<N>` for non-trivial changes (the repo is
    issue-first — open one before a significant PR).
 6. Apply exactly one change-category label: `feature`, `bug`, or
@@ -40,6 +60,10 @@ executable checklist, not a replacement for it.
    no "Generated with …" footer in the PR description.
 
 ## After opening — verify checks are PRESENT, not just green
+
+After each push, confirm GitHub verifies the commit signatures and that DCO
+passes on the new PR head. Local signature status depends on your keyring and
+can differ from GitHub's verification.
 
 Most checks build through a `pull-request/<number>` branch created by
 copy-pr-bot, which gates on **author vetting**. For unvetted authors those
