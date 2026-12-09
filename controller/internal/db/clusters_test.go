@@ -254,6 +254,31 @@ func TestControlPlaneConfigFromNodePool(t *testing.T) {
 		assert.Nil(t, cfg.Capi)
 	})
 
+	t.Run("nico_pool_carries_bootstrap_inputs", func(t *testing.T) {
+		t.Parallel()
+
+		np := &db.NodePool{ControlPlane: true, DesiredCount: 1}
+		np.SetNico(db.NicoNodePoolProvider{
+			InstanceTypeID:        uuid.New(),
+			IpxeScript:            "#!ipxe\nboot\n",
+			BootstrapFiles:        []db.CloudInitFile{{Path: "/etc/custom.conf", Content: "hello"}},
+			PreBootstrapCommands:  []string{"echo pre"},
+			PostBootstrapCommands: []string{"echo post"},
+		})
+
+		for name, cfg := range map[string]*db.ControlPlaneConfig{
+			"single pool": db.ControlPlaneConfigFromNodePool(np),
+			"merged":      db.MergeControlPlaneConfigFromNodePools([]db.NodePool{*np}),
+		} {
+			require.NotNil(t, cfg, name)
+			require.NotNil(t, cfg.Nico, name)
+			assert.Equal(t, "#!ipxe\nboot\n", cfg.Nico.IpxeScript, name)
+			assert.Equal(t, []db.CloudInitFile{{Path: "/etc/custom.conf", Content: "hello"}}, cfg.Nico.BootstrapFiles, name)
+			assert.Equal(t, []string{"echo pre"}, cfg.Nico.PreBootstrapCommands, name)
+			assert.Equal(t, []string{"echo post"}, cfg.Nico.PostBootstrapCommands, name)
+		}
+	})
+
 	t.Run("capi_pool_populates_capi_fields", func(t *testing.T) {
 		t.Parallel()
 

@@ -310,7 +310,7 @@ The install stops at the component that failed. Fix the cause and run the same c
 
 ### nvkectl create cluster returns an error
 
-- **Symptom:** `nvkectl create cluster` prints `creating cluster:` with a `400` and a message such as `controlPlaneConfig.nico.release is required for a nico cluster control plane`.
+- **Symptom:** `nvkectl create cluster` prints `creating cluster:` with a `400` and a message such as `one of controlPlaneConfig.nico.release or controlPlaneConfig.nico.ipxeScript is required for a nico cluster control plane`.
 - **Cause:** The cluster spec is invalid. Nothing was created.
 - **Fix:** Correct the field the message names. [Create a workload cluster](../workload-clusters/create.md#create-the-cluster) lists the common causes.
 
