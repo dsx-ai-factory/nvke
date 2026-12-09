@@ -31,6 +31,10 @@ func (*Client) ApplyControlPlaneConfigPayloads(node db.Node, snapshotCfg db.Cont
 		Release:               snapshotCfg.Nico.Release,
 		ConfigProfile:         snapshotCfg.Nico.ConfigProfile,
 		DiskSelectionStrategy: diskSelectionStrategy,
+		IpxeScript:            snapshotCfg.Nico.IpxeScript,
+		BootstrapFiles:        append([]db.CloudInitFile(nil), snapshotCfg.Nico.BootstrapFiles...),
+		PreBootstrapCommands:  append([]string(nil), snapshotCfg.Nico.PreBootstrapCommands...),
+		PostBootstrapCommands: append([]string(nil), snapshotCfg.Nico.PostBootstrapCommands...),
 	})
 	nodePool.SetNico(db.NicoNodePoolProvider{
 		InstanceTypeID:        node.NicoInstanceTypeID(),
