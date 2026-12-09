@@ -345,6 +345,9 @@ any difference — if it reports a change, commit the regenerated file rather th
 reverting it.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
+Before committing, follow the [open-pr commit checklist](.claude/skills/open-pr/SKILL.md#before-committing)
+and use `git commit -S -s` to add both the cryptographic signature and the DCO
+sign-off.
 Branches follow `<type>/<short-description>`, for example `fix/kubeadm-reset-timeout`.
 Push branches to a fork and open the pull request from there, never from a
 branch on `dsx-ai-factory/nvke`, even with write access
