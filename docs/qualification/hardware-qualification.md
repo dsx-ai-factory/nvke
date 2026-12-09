@@ -128,8 +128,9 @@ registry, but two still apply: `QUALIFY_E2E_SITE_CONTROLLER_VERSION` installs
 another controller in place of the plan's, while the result still records the
 plan's, and `QUALIFY_E2E_DEPLOY_PATH_REF` installs another deploy path. Unset
 both after the label run that needed them. `QUALIFY_E2E_NGC_ORG` and
-`QUALIFY_E2E_NODE_USER` apply by design. It runs in the `forge-nightly`
-environment, which needs no approval. A beta is cut once a night.
+`QUALIFY_E2E_NODE_USER` apply by design. Its Forge streams run in the
+`forge-nightly` environment and its DSX stream in `dsx-nightly`, neither of
+which needs approval. A beta is cut once a night.
 
 Every beta tag push also starts the
 [`Qualify perf`](../../.github/workflows/qualify-perf.yml) workflow, which
@@ -795,7 +796,7 @@ job; `qualify local` runs the one stream you name.
 
 | Scope | Streams |
 |---|---|
-| `golden-path` | Ubuntu 24.04 on GB200, amd64 and arm64 site controllers, at site-2, on Kubernetes 1.36 and 1.37 |
+| `golden-path` | Ubuntu 24.04 on GB200, amd64 and arm64 site controllers, at site-2, on Kubernetes 1.36 and 1.37, and GB300 on the third DSX datahall on Kubernetes 1.37 |
 | `l40s` | Ubuntu 24.04 on L40S, amd64, at site-1, on Kubernetes 1.36 and 1.37 |
 | `dsx` | the DSX datahalls, except GB300 |
 | `dsx-gb300` | GB300 on the third DSX datahall |

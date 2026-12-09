@@ -32,7 +32,9 @@ type PolicySpec struct {
 // Exclude takes back the streams that carry any one of its capabilities, so a
 // scope can cover a provider without covering a stream that only shares it.
 // Streams names streams the scope covers outright, beside what its selector
-// matches, for a stream no single selector reaches together with the rest.
+// matches, for a stream no single selector reaches together with the rest. A
+// named stream is covered even where Exclude would take it back, and a scope
+// that names streams but has no selector covers only those streams.
 type Scope struct {
 	Selector map[string]string `json:"selector,omitempty"`
 	Exclude  map[string]string `json:"exclude,omitempty"`
@@ -127,10 +129,14 @@ func (p Parameters) validate() error {
 // Matches reports whether a stream satisfies this scope. Every selector key
 // must be present on the stream and equal, and a stream carrying any exclude
 // capability is left out. A scope with no selector matches every stream it
-// does not exclude. A stream the scope names is always matched.
+// does not exclude, unless it names streams. A stream the scope names is
+// always matched.
 func (s Scope) Matches(stream StreamDefinition) bool {
 	if slices.Contains(s.Streams, stream.Name) {
 		return true
+	}
+	if len(s.Selector) == 0 && len(s.Streams) > 0 {
+		return false
 	}
 	for k, want := range s.Selector {
 		if stream.Capabilities[k] != want {

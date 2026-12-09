@@ -48,6 +48,25 @@ func TestScopeMatchesANamedStream(t *testing.T) {
 	}
 }
 
+// TestScopeNamingStreamsWithoutASelector checks that a scope with names and
+// no selector covers only the names, not every stream as an empty selector
+// otherwise would, and that a named stream wins over Exclude.
+func TestScopeNamingStreamsWithoutASelector(t *testing.T) {
+	gb300 := StreamDefinition{Name: "gb300", Capabilities: map[string]string{"gpu": "gb300"}}
+	l40s := StreamDefinition{Name: "l40s", Capabilities: map[string]string{"gpu": "l40s"}}
+
+	named := Scope{Streams: []string{"gb300"}}
+	if !named.Matches(gb300) {
+		t.Error("the named stream should be matched")
+	}
+	if named.Matches(l40s) {
+		t.Error("a scope with names and no selector should cover only the names")
+	}
+	if !(Scope{Exclude: map[string]string{"gpu": "gb300"}, Streams: []string{"gb300"}}).Matches(gb300) {
+		t.Error("a named stream should be matched even where Exclude would take it back")
+	}
+}
+
 // TestScopeExcludes checks that a scope leaves out the streams carrying a
 // capability it excludes, with a selector or without one.
 func TestScopeExcludes(t *testing.T) {

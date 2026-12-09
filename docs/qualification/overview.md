@@ -71,7 +71,7 @@ push also runs the `perf` scope through the
 
 | label | what it runs |
 |---|---|
-| `qualify-e2e` | `QUALIFY_E2E_SCOPE`, or `golden-path` when that is unset: Ubuntu 24.04 on GB200, both arches, on Kubernetes 1.36 and 1.37 |
+| `qualify-e2e` | `QUALIFY_E2E_SCOPE`, or `golden-path` when that is unset: Ubuntu 24.04 on GB200, both arches, on Kubernetes 1.36 and 1.37, and GB300 on DSX on Kubernetes 1.37 |
 | `qualify-e2e-l40s` | the `l40s` scope: Ubuntu 24.04 on L40S at site-1, amd64, on Kubernetes 1.36 and 1.37 |
 | `qualify-e2e-dsx` | the `dsx` scope: the DSX datahalls except GB300, at stage `full` by default |
 | `qualify-e2e-dsx-gb300` | the `dsx-gb300` scope: the GB300 datahall, at stage `full` by default |
@@ -99,7 +99,8 @@ A `workflow_dispatch` or a labelled pull request resolves `forge`, which
 carries a required reviewer. A beta tag push instead resolves
 `forge-nightly`, which carries the same secrets but no required reviewer --
 an unattended nightly cannot wait on a person, so the control there is the
-deployment tag policy (`v*-beta.*`) rather than a reviewer. There is no
+deployment tag policy (`v*-beta.*`) rather than a reviewer. A DSX stream
+takes `dsx` and `dsx-nightly` the same way. There is no
 ungated job and no ungated trigger left in this lane: a label or a dispatch
 alone, dry run included, cannot reach any credential without an approval.
 
