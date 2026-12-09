@@ -26,35 +26,10 @@ func runTemporalWorkflow(
 	timeout time.Duration,
 ) error {
 	temporalNamespace := envOrDefault("TEMPORAL_K8S_NAMESPACE", "temporal")
-	adminToolsDeployment := envOrDefault("TEMPORAL_ADMIN_TOOLS_DEPLOYMENT", "temporal-admintools")
-	adminToolsContainer := envOrDefault("TEMPORAL_ADMIN_TOOLS_CONTAINER", "admin-tools")
-
-	var deployment appsv1.Deployment
-	if err := managementClient.Get(ctx, client.ObjectKey{Namespace: temporalNamespace, Name: adminToolsDeployment}, &deployment); err != nil {
-		return fmt.Errorf("getting Temporal admin-tools deployment: %w", err)
+	pod, operator, err := temporalAdminToolsPod(ctx, managementClient, "e2e-temporal-workflow-")
+	if err != nil {
+		return err
 	}
-
-	pod := &corev1.Pod{
-		ObjectMeta: *deployment.Spec.Template.ObjectMeta.DeepCopy(),
-		Spec:       *deployment.Spec.Template.Spec.DeepCopy(),
-	}
-	pod.Name = ""
-	pod.GenerateName = "e2e-temporal-workflow-"
-	pod.Namespace = temporalNamespace
-	pod.Spec.RestartPolicy = corev1.RestartPolicyNever
-
-	operatorContainer := -1
-	for i := range pod.Spec.Containers {
-		if pod.Spec.Containers[i].Name == adminToolsContainer {
-			operatorContainer = i
-			break
-		}
-	}
-	if operatorContainer == -1 {
-		return fmt.Errorf("Temporal admin-tools deployment has no %q container", adminToolsContainer)
-	}
-
-	operator := &pod.Spec.Containers[operatorContainer]
 	operator.Command = []string{"temporal"}
 	operator.Args = []string{
 		"workflow", "execute",
@@ -71,8 +46,38 @@ func runTemporalWorkflow(
 	}
 	operator.TerminationMessagePolicy = corev1.TerminationMessageFallbackToLogsOnError
 
-	if _, _, err := kube.RunPod(ctx, managementClient, pod, adminToolsContainer, timeout+time.Minute); err != nil {
+	if _, _, err := kube.RunPod(ctx, managementClient, pod, operator.Name, timeout+time.Minute); err != nil {
 		return fmt.Errorf("running Temporal workflow %s (%s): %w", workflowType, workflowID, err)
 	}
 	return nil
+}
+
+// temporalAdminToolsPod returns a one-shot copy of the deployed Temporal
+// admin-tools Pod template, and its admin-tools container for the caller to
+// give a command.
+func temporalAdminToolsPod(ctx context.Context, managementClient client.Client, generateName string) (*corev1.Pod, *corev1.Container, error) {
+	temporalNamespace := envOrDefault("TEMPORAL_K8S_NAMESPACE", "temporal")
+	adminToolsDeployment := envOrDefault("TEMPORAL_ADMIN_TOOLS_DEPLOYMENT", "temporal-admintools")
+	adminToolsContainer := envOrDefault("TEMPORAL_ADMIN_TOOLS_CONTAINER", "admin-tools")
+
+	var deployment appsv1.Deployment
+	if err := managementClient.Get(ctx, client.ObjectKey{Namespace: temporalNamespace, Name: adminToolsDeployment}, &deployment); err != nil {
+		return nil, nil, fmt.Errorf("getting Temporal admin-tools deployment: %w", err)
+	}
+
+	pod := &corev1.Pod{
+		ObjectMeta: *deployment.Spec.Template.ObjectMeta.DeepCopy(),
+		Spec:       *deployment.Spec.Template.Spec.DeepCopy(),
+	}
+	pod.Name = ""
+	pod.GenerateName = generateName
+	pod.Namespace = temporalNamespace
+	pod.Spec.RestartPolicy = corev1.RestartPolicyNever
+
+	for i := range pod.Spec.Containers {
+		if pod.Spec.Containers[i].Name == adminToolsContainer {
+			return pod, &pod.Spec.Containers[i], nil
+		}
+	}
+	return nil, nil, fmt.Errorf("Temporal admin-tools deployment has no %q container", adminToolsContainer)
 }

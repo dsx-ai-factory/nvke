@@ -4,6 +4,11 @@
 package nodes
 
 import (
+	"bytes"
+	"slices"
+
+	"github.com/google/uuid"
+
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 )
 
@@ -31,4 +36,38 @@ func PickControlPlaneRunbookCandidates(controlPlaneNodes []db.Node) ([]db.Node, 
 		return healthy, true
 	}
 	return joined, false
+}
+
+// IsJoinedWithAddress reports whether the node has joined its cluster and has
+// an address the controller can reach its agent on. A node that passes can
+// serve as the source for another control-plane node's join.
+func IsJoinedWithAddress(node db.Node) bool {
+	return node.Conditions.Joined.Status == db.ConditionStatusTrue && node.IP != ""
+}
+
+// JoinSourceCandidates returns the control-plane nodes a joining node can take
+// its shared material and join command from: joined, with an address, with no
+// delete in flight, and not the joiner. Nodes whose Kubernetes components and
+// agent report ready come first, then the oldest, then by ID, so every caller
+// tries the same nodes in the same order.
+func JoinSourceCandidates(controlPlaneNodes []db.Node, joinerID uuid.UUID) []db.Node {
+	candidates := make([]db.Node, 0, len(controlPlaneNodes))
+	for _, node := range controlPlaneNodes {
+		if node.ID != joinerID && IsJoinedWithAddress(node) && !IsDeleteInFlight(node) {
+			candidates = append(candidates, node)
+		}
+	}
+	slices.SortFunc(candidates, func(a, b db.Node) int {
+		if healthyA, healthyB := isHealthyControlPlaneNode(a), isHealthyControlPlaneNode(b); healthyA != healthyB {
+			if healthyA {
+				return -1
+			}
+			return 1
+		}
+		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
+			return c
+		}
+		return bytes.Compare(a.ID[:], b.ID[:])
+	})
+	return candidates
 }

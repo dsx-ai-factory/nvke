@@ -1346,6 +1346,58 @@ trust bundle (`nvke-system/<cluster>-kubeconfig` and the trust-bundle Secret); t
 verifier pod fetches the `k8s-spiffe-workload-jwt-exec-auth` plugin itself, so no
 plugin needs to be present in the test image.
 
+## Shared-material relay e2e
+
+`validateSharedMaterial` (label `shared-material`) checks a ready cluster that got
+its shared material through the relay:
+
+- the cluster reports the requested `sharedMaterialMode`;
+- `kube-system` has no `kubeadm-certs` Secret;
+- on the `CAPD` row, a control-plane node joins while the oldest control-plane
+  node is paused (below);
+- `ca.crt`, `sa.pub`, `front-proxy-ca.crt` and `etcd/ca.crt` are byte-identical on
+  every control-plane node;
+- no sentinel taken from `ca.key`, `sa.key`, `front-proxy-ca.key` or
+  `etcd/ca.key` appears in the controller logs, a node's `nvke-agent` journal or
+  audit log, the Temporal histories of the `ProvisionCluster`, `ProvisionNode`
+  and `JoinNode` runs started since the cluster was created, or the controller
+  database rows of the cluster, its node pools, its nodes and the workflow
+  outbox. Each key gives sentinels in PEM, base64, hex and decimal form, and the
+  search decodes base64 strings in the histories and rows. A failure names the
+  key and the source, never the sentinel.
+
+The `CAPD` row runs it in the default mode, sealed. A spec with no cluster
+checks that a create with `sharedMaterialMode: legacy` returns 400. The node checks
+read files with `docker exec`, so they run only on CAPD and nico-containers. On a
+reused cluster, the mode and Secret checks skip.
+
+The Temporal search runs `temporal workflow list` and `temporal workflow show` in
+a copy of the admin-tools pod. The database search runs `psql` with the
+controller's `DB_CONNECTION_STRING`, in a pod in the controller's namespace. Its
+image is `E2E_PSQL_IMAGE`, by default the PostgreSQL image
+`controller/deploy/charts/postgresql` pins.
+
+The source-down check (label `shared-material-failure`) runs `docker pause` on
+the oldest control-plane node and raises the control-plane desired count by one.
+The new node must join within the row's provision timeout, and another node's
+`/var/log/nvke-agent-audit.log` must record a successful `ExportSharedMaterial`.
+The check then unpauses the node and returns the control plane to its desired
+count. It is labeled `scale`, so the happy-path targets skip it.
+
+The `CAPD` row also carries the label, so filter it out for a quick run of the
+legacy spec:
+
+```bash
+LOCAL_NKE_E2E_LABEL_FILTER="shared-material && !happy-path" make test-e2e-capd-local
+```
+
+To run the `CAPD` row with only the shared-material checks, the source-down
+check included:
+
+```bash
+LOCAL_NKE_E2E_LABEL_FILTER="capd && shared-material && !extended && (shared-material-failure || (lifecycle && !post-ready && !scale && !reboot && !nodepool))" make test-e2e-capd-local
+```
+
 ## Hardware qualification
 
 `qualify_e2e_test.go` (label `site-controller`) builds its own site controller

@@ -489,6 +489,7 @@ func TestUnit_JoinProvisionedNodeCoreSetup(t *testing.T) {
 				if params.controlPlane {
 					env.OnActivity(a.RemoveEtcdMember, mock.Anything, mock.Anything).Return(nil).Once()
 					env.OnActivity(a.KubeadmReset, mock.Anything, mock.Anything).Return(activities.KubeadmResetResult{}, nil).Once()
+					env.OnActivity(a.DeliverSharedMaterial, mock.Anything, activities.SharedMaterialInput{ClusterID: clusterID, NodeID: nodeID}).Return(nil).Once()
 				}
 				env.OnActivity(a.KubeadmJoin, mock.Anything, mock.Anything).Return(activities.KubeadmJoinResult{IsInitialNode: params.initialNode}, nil).Once()
 				if !params.initialNode {
@@ -521,6 +522,10 @@ func TestUnit_JoinProvisionedNodeCoreSetup(t *testing.T) {
 			if params.alreadyJoined {
 				env.AssertNotCalled(t, "KubeadmJoin", mock.Anything, mock.Anything)
 				env.AssertNotCalled(t, "KubeadmReset", mock.Anything, mock.Anything)
+				env.AssertNotCalled(t, "DeliverSharedMaterial", mock.Anything, mock.Anything)
+			}
+			if !params.controlPlane {
+				env.AssertNotCalled(t, "DeliverSharedMaterial", mock.Anything, mock.Anything)
 			}
 			env.AssertExpectations(t)
 		})

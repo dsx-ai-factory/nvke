@@ -361,6 +361,36 @@ service NodeAgent {
   //                        non-canonical file path, content over 1 MiB, or a
   //                        malformed flag op).
   rpc PatchAPIServerManifest(PatchAPIServerManifestRequest) returns (PatchAPIServerManifestResponse) {}
+
+  // BeginSharedMaterialReceive creates a one-time key on a joining
+  // control-plane node for cluster_id, replacing any pending key, and returns
+  // its public half. The node records cluster_id, and InstallSharedMaterial
+  // opens only a copy for that cluster. A request without a valid cluster_id
+  // and protection fails with InvalidArgument and changes nothing, so an empty
+  // request shows that the agent serves the relay. An agent that predates the
+  // relay returns Unimplemented for every relay RPC.
+  rpc BeginSharedMaterialReceive(BeginSharedMaterialReceiveRequest) returns (BeginSharedMaterialReceiveResponse) {}
+
+  // ExportSharedMaterial seals this node's shared material to recipient for
+  // cluster_id. It fails with FailedPrecondition when this node has pinned no
+  // cluster or another cluster, or holds no shared material, and with
+  // InvalidArgument for a recipient that doesn't fit the protection.
+  rpc ExportSharedMaterial(ExportSharedMaterialRequest) returns (ExportSharedMaterialResponse) {}
+
+  // InstallSharedMaterial opens sealed with the pending one-time key, which it
+  // destroys, checks each private key against its certificate or public key,
+  // writes the material to the PKI directory, and pins cluster_id. It fails
+  // with Aborted when no pending key opens sealed; a new
+  // BeginSharedMaterialReceive starts over. It fails with FailedPrecondition on
+  // a node pinned to another cluster, for a cluster_id other than the one
+  // BeginSharedMaterialReceive recorded, or when the material fails its checks
+  // or differs from the material already installed.
+  rpc InstallSharedMaterial(InstallSharedMaterialRequest) returns (InstallSharedMaterialResponse) {}
+
+  // GetKubeadmJoinCommand returns a worker join command with a fresh
+  // token and the CA hash. Unlike UpdateAndFetchKubeAdmJoinStrings, it
+  // uploads no certificates.
+  rpc GetKubeadmJoinCommand(GetKubeadmJoinCommandRequest) returns (GetKubeadmJoinCommandResponse) {}
 }
 
 message GetSupportBundleRequest {
@@ -513,6 +543,14 @@ message KubeadmInitRequest {
   // When set, the cluster's CAs are to be intermediates signed by an operator's Vault.
   // Not supported yet: the agent rejects the request instead of self-signing.
   ExternalPKI external_pki = 24;
+  // When true, init runs without --upload-certs, so kube-system gets no
+  // kubeadm-certs Secret. Each joining control-plane node gets the shared
+  // material through the relay instead. False keeps the legacy behavior.
+  bool relay_shared_material = 25;
+  // The cluster this node initializes, as a UUID. relay_shared_material
+  // requires it: the node pins it, and ExportSharedMaterial then serves only
+  // requests for it.
+  string cluster_id = 26;
 }
 
 message KubeadmInitStatusRequest {}
@@ -1511,4 +1549,62 @@ message ExternalPKI {
   string cluster_uuid = 10;
   // The lifetime of each cluster CA.
   int64 ca_ttl_seconds = 11;
+}
+
+enum SharedMaterialProtection {
+  // Rejected.
+  SHARED_MATERIAL_PROTECTION_UNSPECIFIED = 0;
+  // Sealed to each joining node's one-time key.
+  SHARED_MATERIAL_PROTECTION_SEALED = 1;
+}
+
+// SharedMaterialRecipient is the public half of a joining node's one-time key.
+message SharedMaterialRecipient {
+  bytes public_key = 1;
+  // Reserved for a TPM attestation of public_key. The agent sets none, and
+  // ExportSharedMaterial rejects a non-empty one with InvalidArgument.
+  bytes attestation = 2;
+}
+
+// SealedSharedMaterial is opaque to the caller. The payload carries its own
+// format version and the HPKE encapsulation. The suite is MLKEM1024-P384,
+// HKDF-SHA384 and AES-256-GCM.
+message SealedSharedMaterial {
+  bytes payload = 1;
+}
+
+// In the relay requests, cluster_id is a UUID other than the nil UUID; any
+// other value fails with InvalidArgument.
+message BeginSharedMaterialReceiveRequest {
+  string cluster_id = 1;
+  SharedMaterialProtection protection = 2;
+}
+
+message BeginSharedMaterialReceiveResponse {
+  SharedMaterialRecipient recipient = 1;
+}
+
+message ExportSharedMaterialRequest {
+  SharedMaterialRecipient recipient = 1;
+  string cluster_id = 2;
+  SharedMaterialProtection protection = 3;
+}
+
+message ExportSharedMaterialResponse {
+  SealedSharedMaterial sealed = 1;
+}
+
+message InstallSharedMaterialRequest {
+  SealedSharedMaterial sealed = 1;
+  string cluster_id = 2;
+  SharedMaterialProtection protection = 3;
+}
+
+message InstallSharedMaterialResponse {}
+
+message GetKubeadmJoinCommandRequest {}
+
+message GetKubeadmJoinCommandResponse {
+  // kubeadm join <endpoint> --token <token> --discovery-token-ca-cert-hash <hash>
+  string join_command = 1;
 }

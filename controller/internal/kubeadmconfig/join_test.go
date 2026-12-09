@@ -46,6 +46,21 @@ func TestJoinConfigRender_Golden(t *testing.T) {
 			},
 		},
 		{
+			name:       "relay control-plane join config renders controlPlane without a certificate key",
+			wantConfig: "join_control_plane_relay.yaml",
+			config: func() *JoinConfig {
+				cfg := validControlPlaneJoinConfig()
+				cfg.CertificateKey = ""
+				cfg.RelaySharedMaterial = true
+				return cfg
+			},
+			wantFiles: []fileFromFixture{
+				apiServerTerminationGracePatchFixture(),
+				apiServerAuditPolicyFixture(),
+				apiServerAuthConfigFixture("auth_config_anonymous_only.yaml"),
+			},
+		},
+		{
 			name:       "control-plane join includes auth prerequisite file",
 			wantConfig: "join_control_plane.yaml",
 			config: func() *JoinConfig {
@@ -151,12 +166,14 @@ func TestJoinConfigRenderReturnsEmptyAuthenticationConfigError(t *testing.T) {
 
 func TestNewJoinConfigFromString(t *testing.T) {
 	tests := []struct {
-		name       string
-		nodeIP     string
-		nodeName   string
-		joinString string
-		want       *JoinConfig
-		wantErr    error
+		name         string
+		nodeIP       string
+		nodeName     string
+		joinString   string
+		controlPlane bool
+		relay        bool
+		want         *JoinConfig
+		wantErr      error
 	}{
 		{
 			name:       "valid worker join string",
@@ -191,10 +208,11 @@ func TestNewJoinConfigFromString(t *testing.T) {
 			},
 		},
 		{
-			name:       "valid control-plane join string",
-			nodeIP:     "10.0.0.2",
-			nodeName:   "cp-1",
-			joinString: "kubeadm join 1.2.3.4:6443 --control-plane --certificate-key certkey123 --token abcdef --discovery-token-ca-cert-hash sha256:123456",
+			name:         "valid control-plane join string",
+			nodeIP:       "10.0.0.2",
+			nodeName:     "cp-1",
+			joinString:   "kubeadm join 1.2.3.4:6443 --control-plane --certificate-key certkey123 --token abcdef --discovery-token-ca-cert-hash sha256:123456",
+			controlPlane: true,
 			want: &JoinConfig{
 				ControlPlane:             true,
 				NodeIP:                   "10.0.0.2",
@@ -203,6 +221,58 @@ func TestNewJoinConfigFromString(t *testing.T) {
 				NodeName:                 "cp-1",
 				DiscoveryTokenCACertHash: "sha256:123456",
 				Token:                    "abcdef",
+			},
+		},
+		{
+			name:         "relay control-plane join takes its role from the node and needs no certificate key",
+			nodeIP:       "10.0.0.2",
+			nodeName:     "cp-1",
+			joinString:   "kubeadm join 1.2.3.4:6443 --token abcdef --discovery-token-ca-cert-hash sha256:123456",
+			controlPlane: true,
+			relay:        true,
+			want: &JoinConfig{
+				ControlPlane:             true,
+				NodeIP:                   "10.0.0.2",
+				APIServerEndpoint:        "1.2.3.4:6443",
+				NodeName:                 "cp-1",
+				DiscoveryTokenCACertHash: "sha256:123456",
+				Token:                    "abcdef",
+				RelaySharedMaterial:      true,
+			},
+		},
+		{
+			name:         "relay control-plane join ignores a certificate key in the join string",
+			nodeIP:       "10.0.0.2",
+			nodeName:     "cp-1",
+			joinString:   "kubeadm join 1.2.3.4:6443 --control-plane --certificate-key certkey123 --token abcdef --discovery-token-ca-cert-hash sha256:123456",
+			controlPlane: true,
+			relay:        true,
+			want: &JoinConfig{
+				ControlPlane:             true,
+				NodeIP:                   "10.0.0.2",
+				APIServerEndpoint:        "1.2.3.4:6443",
+				NodeName:                 "cp-1",
+				DiscoveryTokenCACertHash: "sha256:123456",
+				Token:                    "abcdef",
+				RelaySharedMaterial:      true,
+			},
+		},
+		{
+			name:       "relay worker join",
+			nodeIP:     "10.0.0.1",
+			nodeName:   "worker-1",
+			joinString: "kubeadm join 1.2.3.4:6443 --token abcdef --discovery-token-ca-cert-hash sha256:123456",
+			relay:      true,
+			want: &JoinConfig{
+				APIServerEndpoint:        "1.2.3.4:6443",
+				Token:                    "abcdef",
+				DiscoveryTokenCACertHash: "sha256:123456",
+				NodeName:                 "worker-1",
+				NodeIP:                   "10.0.0.1",
+				NodeTaints: []constants.NodeTaint{
+					constants.NodeTaintProvisioning(),
+				},
+				RelaySharedMaterial: true,
 			},
 		},
 		{
@@ -234,11 +304,20 @@ func TestNewJoinConfigFromString(t *testing.T) {
 			wantErr:    ErrMissingHash,
 		},
 		{
-			name:       "missing certificate key for control-plane join",
-			nodeIP:     "10.0.0.2",
-			nodeName:   "cp-1",
-			joinString: "kubeadm join 1.2.3.4:6443 --control-plane --token abcdef --discovery-token-ca-cert-hash sha256:123456",
-			wantErr:    ErrMissingCertificateKey,
+			name:         "missing certificate key for control-plane join",
+			nodeIP:       "10.0.0.2",
+			nodeName:     "cp-1",
+			joinString:   "kubeadm join 1.2.3.4:6443 --control-plane --token abcdef --discovery-token-ca-cert-hash sha256:123456",
+			controlPlane: true,
+			wantErr:      ErrMissingCertificateKey,
+		},
+		{
+			name:         "missing certificate key for a legacy control-plane node with a token-only join string",
+			nodeIP:       "10.0.0.2",
+			nodeName:     "cp-1",
+			joinString:   "kubeadm join 1.2.3.4:6443 --token abcdef --discovery-token-ca-cert-hash sha256:123456",
+			controlPlane: true,
+			wantErr:      ErrMissingCertificateKey,
 		},
 		{
 			name:       "missing node name",
@@ -251,7 +330,7 @@ func TestNewJoinConfigFromString(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := NewJoinConfigFromString(tt.nodeIP, tt.nodeName, tt.joinString)
+			got, err := NewJoinConfigFromString(tt.nodeIP, tt.nodeName, tt.joinString, tt.controlPlane, tt.relay)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 
@@ -299,7 +378,7 @@ func TestNewJoinConfigFromStringErrorsCarryNoCredentials(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := NewJoinConfigFromString("10.0.0.2", "cp-1", tt.joinString)
+			_, err := NewJoinConfigFromString("10.0.0.2", "cp-1", tt.joinString, true, false)
 
 			require.ErrorIs(t, err, ErrInvalidJoinString)
 			assert.NotContains(t, err.Error(), testJoinTokenSecret)
@@ -404,6 +483,16 @@ func TestJoinConfigValidate(t *testing.T) {
 			},
 			wantErr: "certificate key is required for control plane nodes",
 		},
+		{
+			name: "relay control-plane join without certificate key",
+			mutate: func(cfg *JoinConfig) {
+				cfg.ControlPlane = true
+				cfg.NodeIP = "10.0.0.2"
+				cfg.CertificateKey = ""
+				cfg.NodeTaints = nil
+				cfg.RelaySharedMaterial = true
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -412,6 +501,10 @@ func TestJoinConfigValidate(t *testing.T) {
 			tt.mutate(cfg)
 
 			err := cfg.Validate()
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}

@@ -270,7 +270,7 @@ func joinProvisionedNode(ctx workflow.Context, nodeID uuid.UUID, nodeCtx activit
 	// Joined so the next node can join while this one finishes post-join. A retry
 	// (e.g. a failed post-join step) must therefore never re-run the join, or it
 	// could overlap another node's join. A joined node is never the initial node.
-	alreadyJoined, err := isNodeJoined(ctx, nodeID)
+	node, alreadyJoined, err := getNodeJoinState(ctx, nodeID)
 	if err != nil {
 		return fmt.Errorf("failed to check node joined status: %w", err)
 	}
@@ -285,6 +285,15 @@ func joinProvisionedNode(ctx workflow.Context, nodeID uuid.UUID, nodeCtx activit
 		// re-joining (no-op on a freshly provisioned node).
 		if boundJoinAttempt {
 			cleanBeforeControlPlaneRejoin(ctx, nodeID)
+		}
+		// Runs after the cleanup, because its kubeadm reset empties the PKI
+		// directory, so each attempt receives the shared material again.
+		// Workflows started before the relay existed must replay without it.
+		if nodeCtx.ControlPlane && workflow.GetVersion(ctx, sharedMaterialDeliverChangeID, workflow.DefaultVersion, 1) >= 1 {
+			if err := deliverSharedMaterial(ctx, node.ClusterID, nodeID); err != nil {
+				recordPhase("join", joinStart, workflow.Now(ctx))
+				return fmt.Errorf("failed to run the shared-material relay before kubeadm join: %w", err)
+			}
 		}
 		isInitialNode, err = joinNode(ctx, nodeID, boundJoinAttempt)
 		if err != nil {
@@ -484,16 +493,16 @@ func nodeProvisioningStart(ctx workflow.Context, nodeID uuid.UUID) (time.Time, e
 	return provisioningStartedAt, nil
 }
 
-// isNodeJoined reports whether the node's Joined condition is already true, i.e.
-// kubeadm join completed on a prior attempt.
-func isNodeJoined(ctx workflow.Context, nodeID uuid.UUID) (bool, error) {
+// getNodeJoinState returns the node and reports whether its Joined condition
+// is already true, i.e. kubeadm join completed on a prior attempt.
+func getNodeJoinState(ctx workflow.Context, nodeID uuid.UUID) (db.Node, bool, error) {
 	var a *activities.Activities
 
 	var node db.Node
 	if err := workflow.ExecuteActivity(withDBOptions(ctx), a.GetNode, nodeID).Get(ctx, &node); err != nil {
-		return false, fmt.Errorf("failed to get node: %w", err)
+		return db.Node{}, false, fmt.Errorf("failed to get node: %w", err)
 	}
-	return node.Conditions.Joined.Status == db.ConditionStatusTrue, nil
+	return node, node.Conditions.Joined.Status == db.ConditionStatusTrue, nil
 }
 
 // joinNode runs the kubeadm join activity. When boundJoinAttempt is true the
