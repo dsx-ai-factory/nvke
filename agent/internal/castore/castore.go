@@ -3,7 +3,9 @@
 
 // Package castore keeps a cluster's CA material in kubeadm's PKI directory, for CAs that an operator's Vault
 // signs. Every file is written once: a retry that writes the same bytes succeeds, and one that writes different
-// bytes fails, so a retried init reuses its key and Vault's answer instead of signing a second intermediate.
+// bytes fails, so a retried init reuses its key and Vault's answer instead of signing a second intermediate. The
+// one exception is a Vault response that fails verification: DiscardVaultResponse moves it aside so the next
+// attempt asks Vault again with the same key.
 //
 // A marker ties the directory to one cluster. Keys are written before their certificates, so a certificate on
 // disk always has its key next to it.
@@ -17,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // The CAs kubeadm reads, by their path under the PKI directory without the extension.
@@ -86,6 +89,35 @@ func (s *Store) VaultResponse(name string) ([]byte, error) {
 // answer again instead of asking Vault for another certificate.
 func (s *Store) WriteVaultResponse(name string, response []byte) error {
 	return s.write(name, filepath.Join(stateDir, responseFile(name)), response, 0o600)
+}
+
+// DiscardVaultResponse moves the CA's stored Vault response aside, so the next attempt asks Vault again with the
+// same key. Call it only when the response fails verification. It refuses once the CA's certificate is stored,
+// because the response has then been accepted. The rejected response is kept beside the others for debugging.
+func (s *Store) DiscardVaultResponse(name string) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	if _, err := s.Cert(name); err == nil {
+		return fmt.Errorf("discarding the Vault response for %s: its certificate is already stored", name)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	src, err := filepath.Abs(filepath.Join(s.dir, stateDir, responseFile(name)))
+	if err != nil {
+		return err
+	}
+	// Link then remove, so an existing rejected file is never overwritten.
+	dst := fmt.Sprintf("%s.rejected-%d.json", strings.TrimSuffix(src, ".json"), time.Now().UnixNano())
+	if err := os.Link(src, dst); err == nil {
+		if err := os.Remove(src); err != nil {
+			return fmt.Errorf("discarding the Vault response for %s: %w", name, err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("discarding the Vault response for %s: %w", name, err)
+	}
+	// Also reached when no response is stored, so a retry completes the sync that a failed attempt missed.
+	return syncParents(src)
 }
 
 // Cert returns the CA's certificate PEM, or an error wrapping fs.ErrNotExist if none is stored.

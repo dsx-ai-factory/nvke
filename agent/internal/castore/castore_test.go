@@ -198,3 +198,33 @@ func TestOpenRetrySyncsTheMarker(t *testing.T) {
 	_, err = Open(pki, "another-cluster")
 	assert.ErrorContains(t, err, "belongs to cluster", "another cluster is still refused")
 }
+
+func TestDiscardVaultResponse(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir)
+	require.NoError(t, s.WriteVaultResponse(EtcdCA, []byte("bad")))
+
+	require.NoError(t, s.DiscardVaultResponse(EtcdCA))
+
+	_, err := s.VaultResponse(EtcdCA)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	rejected, err := filepath.Glob(filepath.Join(dir, stateDir, "etcd-ca.rejected-*.json"))
+	require.NoError(t, err)
+	require.Len(t, rejected, 1)
+	got, err := os.ReadFile(rejected[0])
+	require.NoError(t, err)
+	assert.Equal(t, "bad", string(got), "the rejected response is kept")
+	require.NoError(t, s.WriteVaultResponse(EtcdCA, []byte("good")), "a new response can be stored")
+	require.NoError(t, s.DiscardVaultResponse(FrontProxyCA), "discarding a missing response succeeds")
+}
+
+func TestDiscardVaultResponseRefusesAfterCert(t *testing.T) {
+	s := open(t, t.TempDir())
+	require.NoError(t, s.WriteKey(KubernetesCA, []byte("key")))
+	require.NoError(t, s.WriteVaultResponse(KubernetesCA, []byte("response")))
+	require.NoError(t, s.WriteCert(KubernetesCA, []byte("cert")))
+
+	assert.ErrorContains(t, s.DiscardVaultResponse(KubernetesCA), "certificate is already stored")
+	_, err := s.VaultResponse(KubernetesCA)
+	assert.NoError(t, err, "an accepted response stays")
+}
