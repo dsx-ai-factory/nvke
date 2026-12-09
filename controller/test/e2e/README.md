@@ -1449,7 +1449,8 @@ With it, the spec installs nothing.
 A run needs `helm` and `kubectl` on `PATH`, the `kaps-bench` binary and `cache`
 in the kaps-bench folder, and a recipes root. For the perf stream, CI sets up `helm` and `kubectl`,
 runs `kaps-bench validate` on each recipe before it takes a machine, and sets the three flags.
-Results land in `kaps-bench-results.tar.gz` in this directory.
+Results land in `kaps-bench-results.tar.gz` in this directory. After the suite,
+the workflow's `kaps-insight` step reviews each run in it into `kaps-insight/<run id>/`.
 Every lane checks the folder, the recipes root and the two tools before it takes a machine: the site lane in its
 first step at stage `full`, the `nico-forge` lane at the start of the tenant create.
 Each run passes the tenant's worker count to the recipe as `--env NODE_COUNT`, and passes

@@ -323,7 +323,9 @@ result.
 
 The jump hosts, the token issuer and the OpenSearch endpoint and password are scrubbed from the text files (the log,
 the JUnit and JSON reports, `tenant-diagnostics.json` and
-`site-cluster-state.txt`) before they are moved there. Nothing else is
+`site-cluster-state.txt`) before they are moved there, and so are
+kaps-insight's credentials when the shell sets them, `GITHUB_TOKEN` among
+them. Nothing else is
 scrubbed: those files still carry node addresses, the Forge ids, the NGC org
 and the Teleport login, and `nvkectl-diagnostics.tar.gz`,
 `kaps-bench-results.tar.gz`, `qualify-e2e-artifacts/` and the `site-bundle*`
@@ -601,12 +603,34 @@ steps in the same order, so no run logic exists twice.
 | Teleport | a `tbot` bot identity | your `tsh login` |
 | Config, suite | `qualify-e2e.sh config`, `run` | the same |
 | Scrub | `qualify-e2e.sh withhold` | the same |
+| Explain the kaps-bench runs | `qualify-e2e.sh kaps-insight`, for a stream with kaps-bench recipes | not run; see below |
 | Record | `qualify result` | `qualify result`, in-process |
 | Publish, upload | TestGrid if trusted; workflow artifacts | nothing is published; the files are kept in the run directory |
 
 The script also has an `artifacts` step that only `qualify local` calls. It
 lists what the suite wrote in `controller/test/e2e/`, which `qualify local`
 then moves into the run directory.
+
+Two steps only the workflow calls. `kaps-bench-recipes` validates a stream's
+recipes and pins their package, which `qualify local` takes from
+`E2E_KAPS_BENCH_DIR` and `E2E_KAPS_BENCH_RECIPES_ROOT` instead. `kaps-insight`
+reviews each kaps-bench run in `kaps-bench-results.tar.gz` with the
+`KAPS_INSIGHT_IMAGE` that `make/tool-versions.mk` pins, into
+`kaps-insight/<run id>/`: `summary.md` and `junit.xml`, and `brief.json` and
+`explanations.json` when a check failed. It never fails a run. To review a
+local run's results, log in to `nvcr.io` and run it on the run directory:
+
+```bash
+OPENSEARCH_URL= OPENSEARCH_USERNAME= OPENSEARCH_PASSWORD= INFERENCE_KEY= \
+  GITHUB_TOKEN= SLACK_BOT_TOKEN= SLACK_CHANNEL= \
+  bash release/hack/qualify-e2e.sh kaps-insight <run directory>
+```
+
+Each of those may be empty, as here, and kaps-insight does without what it
+gives: the earlier runs from OpenSearch to compare a failed one with, a
+model's explanation of a failed check (`INFERENCE_KEY`), the code range from
+this repository (`GITHUB_TOKEN`), and a Slack note on a failed run, which
+needs both Slack names.
 
 ### Planning from a fork
 
@@ -734,8 +758,8 @@ bash $SCRIPT run
 go test -v -timeout 220m . -args -ginkgo.label-filter="site-controller && !nico-dsx" -ginkgo.timeout=150m -ginkgo.v -ginkgo.fail-on-empty -ginkgo.no-color -ginkgo.junit-report=qualify-e2e.junit.xml -ginkgo.json-report=qualify-e2e.report.json -e2e.config=$RUN/e2e-config.yaml -e2e.environment=forge -e2e.site-stage=full -e2e.versions="controller=<commit>,cli=<commit>,capi-provisioned=<commit>,os-image-bootloader-amd64=<url>,os-image-amd64=<url>,...,kube=1.36.3,cni-ovn=2.4.2,..." -e2e.capabilities=arch=amd64,gpu=l40s -e2e.controller-commit=<full commit>
 
 bash $SCRIPT withhold
-#    scrubs the jump hosts, the token issuer and the OpenSearch endpoint and password from the log, the reports,
-#    tenant-diagnostics.json and site-cluster-state.txt
+#    scrubs the jump hosts, the token issuer, the OpenSearch endpoint and password, and kaps-insight's
+#    credentials from the log, the reports, tenant-diagnostics.json and site-cluster-state.txt
 bash $SCRIPT artifacts
 #    lists what the suite wrote in controller/test/e2e/, which is moved to $RUN
 
