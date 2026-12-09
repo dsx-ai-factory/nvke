@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
@@ -24,6 +26,9 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 )
 
+// The synthetic payload and exact OCI envelope came from NVKR's ADR-33
+// document writer at c61ccca77d1f6005d45119071733d09087f1da13. Preserve the
+// fixture bytes because the descriptors bind them by digest.
 func TestReleaseExportOCITransport(t *testing.T) {
 	const (
 		exportMediaType = "application/vnd.nvkr.release-export.v1+yaml"
@@ -51,70 +56,40 @@ func TestReleaseExportOCITransport(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
-		name          string
+		name, wantErr string
 		manifest      []byte
 		payload       []byte
-		manifestLimit int64
-		layerLimit    int64
-		tag           bool
 		cancel        bool
-		wantErr       string
-		wantDownloads int32
 	}{
+		{name: "pinned bytes", manifest: manifestBytes, payload: payloadBytes},
 		{
-			name: "pinned bytes", manifest: manifestBytes, payload: payloadBytes,
-			wantDownloads: 1,
-		},
-		{
-			name: "mutable tag", tag: true, wantErr: "requires a digest",
-		},
-		{
-			name:     "manifest digest mismatch",
+			name: "manifest digest mismatch", wantErr: "mismatched digest",
 			manifest: bytes.Replace(manifestBytes, []byte("layers"), []byte("layerz"), 1),
-			wantErr:  "mismatched digest",
 		},
 		{
-			name: "layer digest mismatch", manifest: manifestBytes,
-			payload: bytes.Replace(payloadBytes, []byte("example"), []byte("changed"), 1),
-			wantErr: "mismatched digest", wantDownloads: 1,
+			name: "layer digest mismatch", wantErr: "mismatched digest",
+			manifest: manifestBytes,
+			payload:  bytes.Replace(payloadBytes, []byte("example"), []byte("changed"), 1),
 		},
 		{
-			name: "manifest exceeds bound", manifest: manifestBytes,
-			manifestLimit: int64(len(manifestBytes) - 1), wantErr: "manifest exceeds limit",
-		},
-		{
-			name: "layer exceeds bound", manifest: manifestBytes,
-			layerLimit: int64(len(payloadBytes) - 1), wantErr: "layer exceeds limit",
-		},
-		{
-			name: "canceled while reading layer", manifest: manifestBytes, cancel: true,
-			wantErr: "context canceled", wantDownloads: 1,
+			name: "canceled while reading layer", cancel: true,
+			manifest: manifestBytes, payload: payloadBytes,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			var manifestDownloads, layerDownloads atomic.Int32
-			var requests atomic.Int32
+			var layerDownloads atomic.Int32
 
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests.Add(1)
 				var body []byte
 				switch r.URL.Path {
 				case "/v2" + repository + "/manifests/" + manifestDigest:
-					if r.Method == http.MethodGet {
-						manifestDownloads.Add(1)
-					}
 					w.Header().Set("Content-Type", ocispec.MediaTypeImageManifest)
 					w.Header().Set("Docker-Content-Digest", manifestDigest)
 					body = tc.manifest
 				case "/v2" + repository + "/blobs/" + layer.Digest.String():
 					layerDownloads.Add(1)
-					if tc.cancel {
-						cancel()
-						<-r.Context().Done()
-						return
-					}
 					w.Header().Set("Content-Type", "application/octet-stream")
 					w.Header().Set("Docker-Content-Digest", layer.Digest.String())
 					body = tc.payload
@@ -123,61 +98,66 @@ func TestReleaseExportOCITransport(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-				if r.Method == http.MethodGet {
-					_, _ = w.Write(body)
+				if r.Method != http.MethodGet {
+					return
 				}
+				if tc.cancel && r.URL.Path == "/v2"+repository+"/blobs/"+layer.Digest.String() {
+					_, _ = w.Write(body[:len(body)/2])
+					if err := http.NewResponseController(w).Flush(); err != nil {
+						return
+					}
+					select {
+					case <-r.Context().Done():
+					case <-time.After(5 * time.Second):
+					}
+					return
+				}
+				_, _ = w.Write(body)
 			}))
 			defer server.Close()
 
 			ref := strings.TrimPrefix(server.URL, "http://") + repository + "@" + manifestDigest
-			if tc.tag {
-				ref = strings.TrimPrefix(server.URL, "http://") + repository + ":latest"
+			repo, err := remote.NewRepository(ref)
+			require.NoError(t, err)
+			repo.PlainHTTP = true
+			if tc.cancel {
+				body, err := repo.Fetch(ctx, layer)
+				require.NoError(t, err)
+				defer func() { _ = body.Close() }()
+				first := make([]byte, 1)
+				_, err = io.ReadFull(body, first)
+				require.NoError(t, err)
+				require.Equal(t, payloadBytes[:1], first)
+				cancel()
+				_, err = io.ReadAll(body)
+				require.ErrorIs(t, err, context.Canceled)
+				require.EqualValues(t, 1, layerDownloads.Load())
+				return
 			}
-			manifestLimit, layerLimit := tc.manifestLimit, tc.layerLimit
-			if manifestLimit == 0 {
-				manifestLimit = int64(len(manifestBytes))
-			}
-			if layerLimit == 0 {
-				layerLimit = layer.Size
-			}
-			got, err := readExportFixture(ctx, ref, manifestLimit, layerLimit)
+
+			got, err := readExportFixture(ctx, repo, manifestDigest)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
 				require.Equal(t, payloadBytes, got)
 			} else {
 				require.ErrorContains(t, err, tc.wantErr)
 				require.Nil(t, got)
+				if tc.payload == nil {
+					require.Zero(t, layerDownloads.Load())
+					return
+				}
 			}
-			require.Equal(t, tc.wantDownloads, layerDownloads.Load())
-			if tc.manifestLimit != 0 {
-				require.Zero(t, manifestDownloads.Load())
-			}
-			if tc.tag {
-				require.Zero(t, requests.Load())
-			}
+			require.EqualValues(t, 1, layerDownloads.Load())
 		})
 	}
 }
 
-// readExportFixture exercises the existing ORAS transport with an explicit
-// bound. Fixture calls use plain HTTP to reach a test-owned loopback server.
-func readExportFixture(ctx context.Context, ref string, maxManifest, maxLayer int64) ([]byte, error) {
-	repo, err := remote.NewRepository(ref)
+// readExportFixture replays the fixture through ORAS. The loader will enforce
+// export profile, reference and size policy when it becomes a production caller.
+func readExportFixture(ctx context.Context, repo *remote.Repository, pin string) ([]byte, error) {
+	desc, err := repo.Resolve(ctx, pin)
 	if err != nil {
 		return nil, err
-	}
-	repo.PlainHTTP = true
-	pin, err := repo.Reference.Digest()
-	if err != nil {
-		return nil, fmt.Errorf("export reference requires a digest: %w", err)
-	}
-
-	desc, err := repo.Resolve(ctx, pin.String())
-	if err != nil {
-		return nil, err
-	}
-	if desc.Size > maxManifest {
-		return nil, fmt.Errorf("export manifest exceeds limit of %d bytes", maxManifest)
 	}
 	raw, err := content.FetchAll(ctx, repo, desc)
 	if err != nil {
@@ -187,12 +167,5 @@ func readExportFixture(ctx context.Context, ref string, maxManifest, maxLayer in
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return nil, err
 	}
-	if len(manifest.Layers) != 1 {
-		return nil, fmt.Errorf("expected one export layer, got %d", len(manifest.Layers))
-	}
-	layer := manifest.Layers[0]
-	if layer.Size > maxLayer {
-		return nil, fmt.Errorf("export layer exceeds limit of %d bytes", maxLayer)
-	}
-	return content.FetchAll(ctx, repo, layer)
+	return content.FetchAll(ctx, repo, manifest.Layers[0])
 }
