@@ -18,10 +18,6 @@ type NodePool struct {
 	// +required
 	// +kubebuilder:validation:Minimum=0
 	Replicas *int32 `json:"replicas"`
-	// VPC subnet ID identifies an existing subnet within spec.network.vpcID for this pool's nodes.
-	// +kubebuilder:validation:Format=uuid
-	// +kubebuilder:validation:MaxLength=36
-	VPCSubnetID string `json:"vpcSubnetID"`
 	// Node profile selects the machine image and startup configuration as <profile>:<tag>.
 	NodeProfile NodeProfileReference `json:"nodeProfile"`
 	// User parameters configure labels and taints for the pool's nodes.

@@ -59,7 +59,7 @@ type ResourceHandler[T any] interface {
 // A reader owns its pagination contract. Callers pass PageKey unchanged to continue.
 type ResourceReader[E any] interface {
 	// Get returns one public resource by name or canonical lowercase UUID within the host-resolved scope.
-	// UID resolution scans at most 10,000 objects in Kubernetes snapshot pages. Incomplete scans fail with 503.
+	// UID resolution scans bounded Kubernetes snapshot pages. Incomplete scans fail with 503.
 	Get(context.Context, string) (E, error)
 	// List returns a page of public resources. The reader defines filtering and continuation validity.
 	List(context.Context, ListOptions) (List[E], error)

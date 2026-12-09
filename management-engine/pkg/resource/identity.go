@@ -22,8 +22,9 @@ var canonicalUID = regexp.MustCompile(UIDPattern)
 const (
 	// UIDPattern reserves canonical lowercase UUIDs for UID lookup.
 	UIDPattern = `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`
-	// MaxUIDLookupItems bounds the collection scanned by one UID lookup.
-	MaxUIDLookupItems = 10000
+	// maxUIDLookupItems bounds the collection scanned by one UID lookup. It is an internal safeguard, so it is
+	// deliberately unexported and absent from the public API and OpenAPI descriptions.
+	maxUIDLookupItems = 10000
 	uidLookupPageSize = 500
 )
 
@@ -54,7 +55,7 @@ func resolve(ctx context.Context, r dynamic.ResourceInterface, identifier string
 	}
 	seen, next := 0, ""
 	for {
-		remaining := MaxUIDLookupItems - seen
+		remaining := maxUIDLookupItems - seen
 		page, err := r.List(ctx, metav1.ListOptions{Limit: int64(min(uidLookupPageSize, remaining)), Continue: next})
 		if err != nil {
 			if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
@@ -64,7 +65,7 @@ func resolve(ctx context.Context, r dynamic.ResourceInterface, identifier string
 			return nil, problem(http.StatusServiceUnavailable, serviceUnavailableCode, "The service is temporarily unavailable.")
 		}
 		for i := range page.Items {
-			if seen == MaxUIDLookupItems {
+			if seen == maxUIDLookupItems {
 				break
 			}
 			seen++
@@ -82,7 +83,7 @@ func resolve(ctx context.Context, r dynamic.ResourceInterface, identifier string
 				http.StatusServiceUnavailable, serviceUnavailableCode, "The lookup could not be completed. Retry the request.",
 			)
 		}
-		if seen == MaxUIDLookupItems {
+		if seen == maxUIDLookupItems {
 			return nil, problem(
 				http.StatusServiceUnavailable, serviceUnavailableCode,
 				"The collection is too large to look up by UID. Use the resource name.",
