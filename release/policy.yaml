@@ -131,8 +131,8 @@ spec:
     - name: forge-l40s-amd64-ubuntu-26.04-kube-1.36
       capabilities: {provider: forge, gpu: l40s, arch: amd64, ubuntu: "26.04", kube: "1.36"}
 
-    # Kubernetes 1.37 on the same Forge matrix as 1.36. NVKE supports 1.36 and
-    # stages 1.37, so these qualify the next minor beside the supported one.
+    # Kubernetes 1.37 on the same Forge matrix as 1.36. NVKE supports 1.37, and
+    # the 1.36 streams above keep qualifying the previous minor beside it.
     - name: forge-gb200-amd64-ubuntu-24.04-kube-1.37
       capabilities: {provider: forge, gpu: gb200, arch: amd64, ubuntu: "24.04", kube: "1.37"}
     - name: forge-gb200-arm64-ubuntu-24.04-kube-1.37
@@ -168,8 +168,9 @@ spec:
     # stream below resolves to a different site in dsx.yaml, with its own ids
     # and its own API host.
     #
-    # kube 1.36 matches the Forge streams. The recorded DSX exercise reached
-    # CoreDNS on a 1.34.2 tenant, so 1.36 is unproven on this substrate.
+    # kube 1.36 matches the Forge 1.36 streams; DSX has no 1.37 stream. The
+    # recorded DSX exercise reached CoreDNS on a 1.34.2 tenant, so 1.36 is
+    # unproven on this substrate.
     - name: dsx-l40s-amd64-ubuntu-24.04-kube-1.36
       capabilities: {provider: dsx, gpu: l40s, arch: amd64, ubuntu: "24.04", kube: "1.36"}
 
