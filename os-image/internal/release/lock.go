@@ -247,6 +247,10 @@ func (v *validator) lockedPackages(arch string, pkgs []LockedPackage, sealed boo
 			v.check(p.Version != "" && p.Size > 0 && p.SHA256 != "", "%s: %s needs version, size and sha256", f, p.Name)
 		case strings.HasPrefix(p.Origin, "lock/"):
 			v.check(p.Version != "", "%s: %s needs a version", f, p.Name)
+		default:
+			// Built from the commit: --check skips exactly these, so they carry nothing to skip.
+			v.check(p.Version == "" && p.Size == 0 && p.SHA256 == "",
+				"%s: %s is built from the commit and is named only until sealed", f, p.Name)
 		}
 		v.check(fetched == (p.Filename != ""), "%s.filename: set for ubuntu and mirror origins only", f)
 		v.check(p.Component == "" || group.MatchString(p.Component), "%s.component: %q is not a name", f, p.Component)

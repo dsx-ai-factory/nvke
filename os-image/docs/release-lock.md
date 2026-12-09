@@ -15,7 +15,7 @@ resolves it and writes the lock beside it (#2204). Render (#2207), publish
 The types, reader, validator and writer are in `os-image/internal/release/lock.go`.
 Resolution and `lock --check` are not written yet.
 
-Questions still open are marked **Open** below and collected at the end.
+Decisions from review are recorded inline. The questions still open are at the end.
 
 ## Shape
 
@@ -72,7 +72,8 @@ The other versions are illustrative.
 
 ## Fields
 
-C = `lock --check`, R = render, P = publish, V = verify.
+C = `lock --check`, R = render, P = publish, V = verify. Verify reads only the
+sealed lock that publish writes, never the committed one.
 
 | Field | Meaning | Read by |
 |---|---|---|
@@ -115,13 +116,21 @@ the commit that carries the lock:
     (`os-image/packages/cni-ovn/README.md`).
   - Their hashes are therefore filled at publish. Pinning them later is additive.
 
-The validator enforces the minimum for each class:
+**Decided.**
+- Per-commit debs are named only in the committed lock. Their origin
+  (`local/*` or `render`) is the mark that they are built from the commit.
+  `lock --check` skips the version and hash for those entries, and nothing else.
+- The sealed copy records them like any other package, which keeps the ADR's
+  "recorded like any other package".
+- Debs built from a component lock pin their version now. Publish seals their
+  hashes. Byte-identical rebuilds are tracked in #2612.
+
+The validator enforces each class:
 - Fetched entries need a version, size and SHA256.
 - `lock/*` entries need a version.
+- Unsealed `local/*` and `render` entries carry no version, size or SHA256, so
+  `--check` has nothing to skip.
 - A sealed lock needs all three on every entry.
-
-**Open (Q1, Q2).** This split, or a committed `VERSION` for the agent and render,
-which keeps one document but changes release mechanics.
 
 ## Resolution
 
@@ -153,12 +162,21 @@ request is:
   of each package.
 
 **Origins.**
-- Our sources (`local/*`, `lock/*`) are pinned above the snapshot in the scratch
-  root, so apt picks ours. That is how DOCA's `libibverbs1` replaces rdma-core.
-- The lock records exactly one origin per (name, arch), and publish follows it.
+- When two sources provide the same name, lock fails, unless the spec's
+  `inputs.prefer` names the package under one source. That source wins, and
+  only for the names listed:
 
-**Open (Q3).** Whether ours should win by a blanket pin, or only where the spec
-names the package.
+  ```yaml
+  inputs:
+    prefer:
+      - {source: lock/doca-ovs, packages: [libibverbs1, ibverbs-providers, libibmad5, libibumad3]}
+  ```
+
+- Those four are the only collisions today, on both series. DOCA's 2607.0.8-1
+  replaces Ubuntu's rdma-core 50.x (noble) and 61.x (resolute).
+- In the scratch root, lock pins each preferred name to its source and nothing
+  else.
+- The lock records exactly one origin per (name, arch), and publish follows it.
 
 **Kubernetes catalog.**
 - Catalog debs sit in the same lists, marked `component: kubernetes` and
@@ -166,9 +184,11 @@ names the package.
 - Lock also simulates the base plus each catalog package. It fails if the
   closure needs anything outside main and the catalog.
 
-**Open (Q4).** One component per package, so `nvke-cni-calico-manifests` would
-be in main only. And whether `spec.kubernetes` keeps its stream list, which
-#2209 says the spec should not have.
+- The spec lists no Kubernetes or CNI versions (#2209). The catalog is exactly
+  what the kubeadm-distro and CNI component locks under `inputs.locks` hold.
+
+**Open (Q1).** One component per package, so `nvke-cni-calico-manifests` would
+be in main only.
 
 ## `lock --check`
 
@@ -227,15 +247,9 @@ so a spec edit never drags in upstream churn.
 
 ## Open questions
 
-1. **Per-commit debs.** Pin the name only and seal at publish, or move to a
-   committed `VERSION`? This decides whether verify reads the committed or the
-   sealed lock.
-2. **Hashes for debs built from component locks.** Seal them at publish, or
-   require `repro-check` in CI now? cni-ovn can't pass a fresh-build check today.
-3. **Origin precedence.** Blanket "ours win", or a per-package list in the spec?
-4. **Catalog.** One component per package? Keep or drop `spec.kubernetes`?
-5. **arm64 archive path.** `/ubuntu` per [ubuntu-snapshot.md](ubuntu-snapshot.md),
+1. **Catalog.** One component per package?
+2. **arm64 archive path.** `/ubuntu` per [ubuntu-snapshot.md](ubuntu-snapshot.md),
    or `ubuntu-ports` per #2206? If they differ, `archive` becomes per arch.
-6. **Resolver.** Run in a target-series container pinned by digest? Host apt
+3. **Resolver.** Run in a target-series container pinned by digest? Host apt
    could choose differently than the builder.
-7. **File extension.** `.lock.yaml` or `.lock`. Not blocking.
+4. **File extension.** `.lock.yaml` or `.lock`. Not blocking.

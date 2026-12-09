@@ -158,6 +158,9 @@ func TestParseLockStrict(t *testing.T) {
 		{"component lock without a version", func(s string) string {
 			return strings.Replace(s, `version: "2", `, "", 1)
 		}, "nvke-kubeadm-distro-1.37.2 needs a version"},
+		{"version on a per-commit deb", func(s string) string {
+			return strings.Replace(s, "origin: local/nvke}", `origin: local/nvke, sha256: "`+sumA+`"}`, 1)
+		}, "nvke-agent is built from the commit and is named only until sealed"},
 		{"filename on a built deb", func(s string) string {
 			return strings.Replace(s, "origin: local/nvke}", "origin: local/nvke, filename: pool/x.deb}", 1)
 		}, "set for ubuntu and mirror origins only"},
