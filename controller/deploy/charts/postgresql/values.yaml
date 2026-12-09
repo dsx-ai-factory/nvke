@@ -27,6 +27,7 @@ image:
 auth:
   # An operator-managed Secret in the PostgreSQL namespace with username and
   # password keys. Its name must differ from the chart-owned Secret's name.
+  # Surrounding whitespace is ignored. Leave blank to use the chart-owned Secret.
   # When set, the chart creates no Secret and ignores username and password.
   # An initialized database keeps its credentials, so the Secret must match.
   existingSecret: ""
