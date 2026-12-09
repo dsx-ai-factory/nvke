@@ -16,6 +16,8 @@ The service:
 - initializes, joins, resets, and inspects Kubernetes nodes through `kubeadm`;
 - installs NVKE bundles, Debian packages, apt repositories, and CNI components;
 - configures Kubernetes API/etcd encryption and rotates encryption keys;
+- relays a cluster's CA and service-account key pairs to each joining
+  control-plane node;
 - changes control-plane static pod manifests and kube-vip state;
 - uploads files, executes scripts, and collects support bundles.
 
@@ -28,6 +30,12 @@ RPC implementations are under `internal/agent/`.
 - Root-level control of each NVKE node and its system configuration.
 - Kubernetes administrator kubeconfig and kubeadm join credentials.
 - Kubernetes API encryption keys and LUKS master keys passed in RPC requests.
+- The cluster's shared material in `/etc/kubernetes/pki`: the cluster CA,
+  front-proxy CA and etcd CA key pairs, and the service-account key pair. Each
+  private key gives its holder admin access to the cluster.
+- The one-time private key a joining control-plane node holds in memory for
+  one shared-material relay attempt.
+- The cluster-ID pin, in `/var/lib/nvke/shared-material-cluster-id`.
 - SPIFFE X.509 SVIDs and the SPIRE workload API trust root.
 - `/var/lib/nvke/state.json`, including lifecycle and operation state.
 - Kubernetes static pod manifests and cluster RBAC resources.
@@ -86,6 +94,27 @@ prefix checks, network segmentation, unary RPC audit logging, and
 operation-specific validation. The SPIRE control plane and authorized controller
 identities are therefore critical security dependencies.
 
+The [shared-material relay](../../controller/docs/shared-material.md) requests
+are `BeginSharedMaterialReceive`, `ExportSharedMaterial`,
+`InstallSharedMaterial` and `GetKubeadmJoinCommand`. An authorized caller
+can get a control-plane node's CA and service-account keys from
+`ExportSharedMaterial`, sealed to its own key.
+
+The cluster-ID pin limits which cluster a node serves. A node pins the
+`cluster_id` of an `ExecuteKubeadmInit` that sets `relay_shared_material`, or of
+a successful `InstallSharedMaterial`. A successful
+`ExecuteKubeadmReset` clears it. These requests return `FailedPrecondition`:
+
+- `ExportSharedMaterial` on a node with no pin, or for another cluster.
+- `InstallSharedMaterial`, or a relay `ExecuteKubeadmInit`, on a node pinned to
+  another cluster.
+- `InstallSharedMaterial` for a cluster other than the one
+  `BeginSharedMaterialReceive` recorded.
+
+The pin stops a misrouted request from moving one cluster's keys to another
+cluster's node. It does not stop an authorized caller that names the node's own
+cluster.
+
 ### 2. Plaintext gRPC enabled outside development
 
 Starting `cmd/agent/main.go` with `--disable-mtls` removes transport
@@ -126,14 +155,21 @@ trust anchors.
 ### 5. Disclosure of cluster and disk-encryption secrets
 
 Kubeadm join tokens, administrator kubeconfig, Kubernetes API encryption keys,
-and LUKS passphrases cross the gRPC boundary. Debug logging, command-line
-construction, error messages, state persistence, audit output, or support
-bundles could expose those values.
+LUKS passphrases, and a cluster's CA and service-account private keys cross the
+gRPC boundary. Debug logging, command-line construction, error messages, state
+persistence, audit output, or support bundles could expose those values.
 
 Encryption and LUKS keys are passed in memory or through process standard input
 and must not be logged. Callers must protect responses from `GetKubeconfig`,
-`GetKubeadmJoinString`, and `GetSupportBundle`, redact logs, and rotate exposed
-credentials immediately.
+`GetKubeadmJoinString`, `GetKubeadmJoinCommand`, `ExportSharedMaterial`, and
+`GetSupportBundle`, redact logs, and rotate exposed credentials immediately.
+
+The CA and service-account keys travel in `ExportSharedMaterial` responses and
+`InstallSharedMaterial` requests as HPKE ciphertext that only the joining
+node's one-time key opens. That key never leaves the node. The relay handlers
+log no request or response payload. Their errors name the file and the check
+that failed, never the contents, because the audit interceptor logs every error
+string.
 
 ### 6. Unsafe or inconsistent control-plane mutation
 
