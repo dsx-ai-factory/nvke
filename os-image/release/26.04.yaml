@@ -63,6 +63,7 @@ spec:
         - nvke-agent
         - spire-agent
         - nvke-node-sysconfig     # system settings; built from this commit (#2200)
+        - nvke-node-boot          # serial console setup; built from this commit (#2437)
         - nvke-cni-calico-manifests-3.30.1
         - doca-openvswitch-switch   # replaces Ubuntu's rdma-core libraries
         - lvm2
