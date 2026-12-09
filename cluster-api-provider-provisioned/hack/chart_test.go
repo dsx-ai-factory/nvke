@@ -99,7 +99,7 @@ func TestProviderChart(t *testing.T) {
 		{name: "empty tag without digest", value: "manager.image.tag=", wantError: "manager[./]image[./]tag"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			output, err := exec.Command(helm, "template", "provisioned", packages[0], "--set-string", tc.value).CombinedOutput()
+			output, err := exec.CommandContext(t.Context(), helm, "template", "provisioned", packages[0], "--set-string", tc.value).CombinedOutput()
 			require.Error(t, err)
 			require.Regexp(t, tc.wantError, string(output))
 		})
