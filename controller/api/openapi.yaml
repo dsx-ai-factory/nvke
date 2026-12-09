@@ -3764,7 +3764,10 @@ components:
       description: |
         NICo settings for the control-plane nodes, as reported on read. Requests use
         NicoControlPlaneProviderCreate and NicoControlPlaneProviderUpdate, which omit
-        the fields that direction cannot set.
+        the fields that direction cannot set. The control plane provisions either from
+        a release or from explicit bootstrap inputs: ipxeScript, with optional
+        bootstrapFiles, preBootstrapCommands and postBootstrapCommands. Exactly one of
+        a release or bootstrap inputs is provided.
       properties:
         instanceTypePreference:
           type: array
@@ -3811,13 +3814,38 @@ components:
             format: uuid
           description: SSH key groups for node access. Can be updated.
           x-go-type-skip-optional-pointer: true
+        ipxeScript:
+          type: string
+          description: iPXE script that boots the control-plane nodes.
+          x-go-type-skip-optional-pointer: true
+        bootstrapFiles:
+          type: array
+          items:
+            $ref: "#/components/schemas/CloudInitFile"
+          description: Files written before any command runs.
+          x-go-type-skip-optional-pointer: true
+        preBootstrapCommands:
+          type: array
+          items:
+            type: string
+          description: Commands run in order before the controller's bootstrap commands.
+          x-go-type-skip-optional-pointer: true
+        postBootstrapCommands:
+          type: array
+          items:
+            type: string
+          description: Commands run in order after the controller's bootstrap commands.
+          x-go-type-skip-optional-pointer: true
 
     NicoControlPlaneProviderCreate:
       type: object
       additionalProperties: false
       description: |
-        NICo settings for control-plane nodes at creation. release is required,
-        and exactly one of subnetIDs and vpcPrefixIDs is required.
+        NICo settings for control-plane nodes at creation. Exactly one of subnetIDs
+        and vpcPrefixIDs is required. The control plane provisions either from a
+        release or from explicit bootstrap inputs: ipxeScript, with optional
+        bootstrapFiles, preBootstrapCommands and postBootstrapCommands. Exactly
+        one of release and ipxeScript is required.
       properties:
         instanceTypePreference:
           type: array
@@ -3859,13 +3887,41 @@ components:
             format: uuid
           description: SSH key groups for node access. Can be updated.
           x-go-type-skip-optional-pointer: true
+        ipxeScript:
+          type: string
+          minLength: 1
+          maxLength: 16384
+          description: iPXE script that boots the control-plane nodes.
+          x-go-type-skip-optional-pointer: true
+        bootstrapFiles:
+          type: array
+          items:
+            $ref: "#/components/schemas/CloudInitFile"
+          description: Files written before any command runs.
+          x-go-type-skip-optional-pointer: true
+        preBootstrapCommands:
+          type: array
+          items:
+            type: string
+          description: Commands run in order before the controller's bootstrap commands.
+          x-go-type-skip-optional-pointer: true
+        postBootstrapCommands:
+          type: array
+          items:
+            type: string
+          description: Commands run in order after the controller's bootstrap commands.
+          x-go-type-skip-optional-pointer: true
 
     NicoControlPlaneProviderUpdate:
       type: object
       additionalProperties: false
       description: |
         Each field has three states: omitted leaves the stored value, a value replaces
-        it, and an empty value clears it. Clearing a required field is rejected.
+        it, and an empty value clears it. Clearing a required field is rejected. To
+        switch from a release to explicit bootstrap inputs, send release as "" with
+        ipxeScript. To switch back, send release with ipxeScript as "" and [] for any
+        bootstrapFiles, preBootstrapCommands and postBootstrapCommands the control
+        plane has.
       properties:
         instanceTypePreference:
           type: array
@@ -3890,7 +3946,9 @@ components:
           x-go-type-skip-optional-pointer: true
         release:
           type: string
-          description: Name of a release. Changing it starts a control-plane rollout.
+          description: |
+            Name of a release. Changing it starts a control-plane rollout. An empty
+            string clears it, which requires ipxeScript in the same request.
           x-go-name: Release
         configProfile:
           x-fern-ignore: true
@@ -3904,6 +3962,31 @@ components:
             format: uuid
           description: SSH key groups for node access. Can be updated.
           x-go-type-skip-optional-pointer: true
+        ipxeScript:
+          type: string
+          maxLength: 16384
+          description: Replaces the iPXE script. Changing it starts a control-plane rollout.
+        bootstrapFiles:
+          type: array
+          items:
+            $ref: "#/components/schemas/CloudInitFile"
+          description: |
+            Replaces the list; [] clears it. Files written before any command runs.
+            Changing it starts a control-plane rollout.
+        preBootstrapCommands:
+          type: array
+          items:
+            type: string
+          description: |
+            Replaces the list; [] clears it. Commands run in order before the controller's
+            bootstrap commands. Changing it starts a control-plane rollout.
+        postBootstrapCommands:
+          type: array
+          items:
+            type: string
+          description: |
+            Replaces the list; [] clears it. Commands run in order after the controller's
+            bootstrap commands. Changing it starts a control-plane rollout.
 
     LaunchLayerControlPlaneProvider:
       type: object
