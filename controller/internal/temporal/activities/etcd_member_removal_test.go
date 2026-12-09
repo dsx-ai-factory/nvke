@@ -23,30 +23,45 @@ import (
 )
 
 func TestRemoveEtcdMemberUsesSurvivingNode(t *testing.T) {
-	clusterID := uuid.New()
-	target := joinedControlPlaneNode(clusterID, "target", true)
-	executor := joinedControlPlaneNode(clusterID, "executor", true)
-	database := &testutil.MockDB{MockTx: &testutil.MockTx{}}
-	database.On("GetNode", mock.Anything, target.ID).Return(target, nil).Once()
-	database.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
-	database.MockTx.On("GetClusterForUpdate", mock.Anything, clusterID).Return(db.Cluster{ID: clusterID}, nil).Once()
-	database.MockTx.On("GetNodeForUpdate", mock.Anything, target.ID).Return(target, nil).Once()
-	database.MockTx.On("UpdateNode", mock.Anything, mock.Anything).Return(target, nil).Once()
-	database.On("ListNodes", mock.Anything, mock.Anything).Return([]db.Node{target, executor}, nil).Once()
-	fakeAgent := &agenttest.FakeClient{RemoveEtcdMemberResponse: &nvkeproto.RemoveEtcdMemberResponse{}}
-	a := &Activities{db: database, nodeAgentClient: fakeAgent}
+	tests := []struct {
+		name        string
+		targetIP    string
+		wantPeerURL string
+	}{
+		{name: "sends the peer URL of an IPv4 node", targetIP: "10.0.0.3", wantPeerURL: "https://10.0.0.3:2380"},
+		{name: "sends the peer URL of an IPv6 node", targetIP: "fd00::3", wantPeerURL: "https://[fd00::3]:2380"},
+		{name: "sends no peer URL for a node without an IP"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clusterID := uuid.New()
+			target := joinedControlPlaneNode(clusterID, "target", true)
+			target.IP = tt.targetIP
+			executor := joinedControlPlaneNode(clusterID, "executor", true)
+			database := &testutil.MockDB{MockTx: &testutil.MockTx{}}
+			database.On("GetNode", mock.Anything, target.ID).Return(target, nil).Once()
+			database.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+			database.MockTx.On("GetClusterForUpdate", mock.Anything, clusterID).Return(db.Cluster{ID: clusterID}, nil).Once()
+			database.MockTx.On("GetNodeForUpdate", mock.Anything, target.ID).Return(target, nil).Once()
+			database.MockTx.On("UpdateNode", mock.Anything, mock.Anything).Return(target, nil).Once()
+			database.On("ListNodes", mock.Anything, mock.Anything).Return([]db.Node{target, executor}, nil).Once()
+			fakeAgent := &agenttest.FakeClient{RemoveEtcdMemberResponse: &nvkeproto.RemoveEtcdMemberResponse{}}
+			a := &Activities{db: database, nodeAgentClient: fakeAgent}
 
-	err := executeEtcdRemovalActivity(t, a, EtcdMemberRemovalInput{
-		ClusterID:        clusterID,
-		TargetNodeID:     target.ID,
-		TargetMemberName: target.Name,
-	})
+			err := executeEtcdRemovalActivity(t, a, EtcdMemberRemovalInput{
+				ClusterID:        clusterID,
+				TargetNodeID:     target.ID,
+				TargetMemberName: target.Name,
+			})
 
-	require.NoError(t, err)
-	require.Equal(t, []uuid.UUID{executor.ID}, fakeAgent.RemoveEtcdMemberCalls)
-	require.Len(t, fakeAgent.RemoveEtcdMemberRequests, 1)
-	assert.Equal(t, target.Name, fakeAgent.RemoveEtcdMemberRequests[0].GetTarget())
-	database.AssertExpectations(t)
+			require.NoError(t, err)
+			require.Equal(t, []uuid.UUID{executor.ID}, fakeAgent.RemoveEtcdMemberCalls)
+			require.Len(t, fakeAgent.RemoveEtcdMemberRequests, 1)
+			assert.Equal(t, target.Name, fakeAgent.RemoveEtcdMemberRequests[0].GetTarget())
+			assert.Equal(t, tt.wantPeerURL, fakeAgent.RemoveEtcdMemberRequests[0].GetPeerUrl())
+			database.AssertExpectations(t)
+		})
+	}
 }
 
 func TestRemoveEtcdMemberFallsBackOnlyOnUnimplemented(t *testing.T) {

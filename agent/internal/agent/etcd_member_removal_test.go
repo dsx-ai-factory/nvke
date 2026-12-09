@@ -140,6 +140,7 @@ func TestRemoveEtcdMember(t *testing.T) {
 	tests := []struct {
 		name          string
 		target        string
+		peerURL       string
 		client        fakeEtcdMemberClient
 		wantCode      codes.Code
 		wantMovedTo   uint64
@@ -192,6 +193,37 @@ func TestRemoveEtcdMember(t *testing.T) {
 			wantRemovedID: 1,
 		},
 		{
+			name:          "unstarted member without a name is removed by peer URL",
+			target:        "cp-3",
+			peerURL:       "https://10.0.0.3:2380",
+			client:        fakeEtcdMemberClient{members: membersWithUnstartedLearner(), localID: 2, leaderID: 1},
+			wantRemovedID: 3,
+		},
+		{
+			name:          "name match wins over the peer URL",
+			target:        "cp-1",
+			peerURL:       "https://10.0.0.3:2380",
+			client:        fakeEtcdMemberClient{members: membersWithUnstartedLearner(), localID: 2, leaderID: 2},
+			wantRemovedID: 1,
+		},
+		{
+			name:    "peer URL does not match a started member with another name",
+			target:  "cp-3",
+			peerURL: "https://10.0.0.1:2380",
+			client:  fakeEtcdMemberClient{members: membersWithUnstartedLearner(), localID: 2, leaderID: 1},
+		},
+		{
+			name:    "peer URL does not match another member's peer URL",
+			target:  "cp-3",
+			peerURL: "https://10.0.0.4:2380",
+			client:  fakeEtcdMemberClient{members: membersWithUnstartedLearner(), localID: 2, leaderID: 1},
+		},
+		{
+			name:   "unstarted member is left alone without a peer URL",
+			target: "cp-3",
+			client: fakeEtcdMemberClient{members: membersWithUnstartedLearner(), localID: 2, leaderID: 1},
+		},
+		{
 			name:          "remove failure is returned",
 			target:        "cp-1",
 			client:        fakeEtcdMemberClient{members: testEtcdMembers(), localID: 2, removeErr: errors.New("unavailable")},
@@ -205,7 +237,7 @@ func TestRemoveEtcdMember(t *testing.T) {
 			client := tt.client
 			server := &NodeAgentServer{etcdClient: &client}
 
-			_, err := server.RemoveEtcdMember(context.Background(), &pb.RemoveEtcdMemberRequest{Target: tt.target})
+			_, err := server.RemoveEtcdMember(context.Background(), &pb.RemoveEtcdMemberRequest{Target: tt.target, PeerUrl: tt.peerURL})
 
 			if tt.wantCode == codes.OK {
 				require.NoError(t, err)
@@ -224,5 +256,16 @@ func testEtcdMembers() []*etcdserverpb.Member {
 	return []*etcdserverpb.Member{
 		{ID: 1, Name: "cp-1", ClientURLs: []string{"https://cp-1:2379"}},
 		{ID: 2, Name: "cp-2", ClientURLs: []string{"https://cp-2:2379"}},
+	}
+}
+
+// membersWithUnstartedLearner models a kubeadm join stopped after it added its
+// etcd member and before that member started: the member has a peer URL, but
+// no name and no client URLs yet.
+func membersWithUnstartedLearner() []*etcdserverpb.Member {
+	return []*etcdserverpb.Member{
+		{ID: 1, Name: "cp-1", PeerURLs: []string{"https://10.0.0.1:2380"}, ClientURLs: []string{"https://10.0.0.1:2379"}},
+		{ID: 2, Name: "cp-2", PeerURLs: []string{"https://10.0.0.2:2380"}, ClientURLs: []string{"https://10.0.0.2:2379"}},
+		{ID: 3, PeerURLs: []string{"https://10.0.0.3:2380"}, IsLearner: true},
 	}
 }

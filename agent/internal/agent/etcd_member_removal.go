@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,7 +68,10 @@ func (c *kubeadmEtcdClient) TransferLeadership(ctx context.Context, leaderEndpoi
 }
 
 // RemoveEtcdMember removes a named or hexadecimal-ID member through the local
-// kubeadm etcd endpoint. An absent target is success so retries are idempotent.
+// kubeadm etcd endpoint. When the request carries a peer URL, it also finds a
+// member that has never started: kubeadm join adds the member before its etcd
+// starts, and until then the member has no name. An absent target is success
+// so retries are idempotent.
 func (s *NodeAgentServer) RemoveEtcdMember(
 	ctx context.Context,
 	req *pb.RemoveEtcdMemberRequest,
@@ -89,7 +93,7 @@ func (s *NodeAgentServer) RemoveEtcdMember(
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list etcd members: %v", err)
 	}
-	targetID, targetEndpoints, found := findEtcdMember(members, target)
+	targetID, targetEndpoints, found := findEtcdMember(members, target, strings.TrimSpace(req.GetPeerUrl()))
 	if !found {
 		return &pb.RemoveEtcdMemberResponse{}, nil
 	}
@@ -161,10 +165,21 @@ func (s *NodeAgentServer) newEtcdMemberClient() (etcdMemberClient, error) {
 	return &kubeadmEtcdClient{Client: client, tlsConfig: tlsConfig}, nil
 }
 
-func findEtcdMember(response *clientv3.MemberListResponse, target string) (uint64, []string, bool) {
+// findEtcdMember matches target against member names and IDs. A peer URL
+// matches only a member that has never started, so it can't select another
+// node's running member that has taken over the address.
+func findEtcdMember(response *clientv3.MemberListResponse, target, peerURL string) (uint64, []string, bool) {
 	normalizedID := strings.TrimPrefix(strings.ToLower(target), "0x")
 	for _, member := range response.Members {
 		if member.GetName() == target || strconv.FormatUint(member.GetID(), 16) == normalizedID {
+			return member.GetID(), member.GetClientURLs(), true
+		}
+	}
+	if peerURL == "" {
+		return 0, nil, false
+	}
+	for _, member := range response.Members {
+		if member.GetName() == "" && slices.Contains(member.GetPeerURLs(), peerURL) {
 			return member.GetID(), member.GetClientURLs(), true
 		}
 	}
