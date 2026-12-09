@@ -6,25 +6,28 @@
 ## Context
 
 The NVKE install process relies on charts and images either built within this
-repository or pulled from public sources.  These artifacts are assembled at
-install time and there is no existing process to create a repeatable
-package of artifacts to ensure consistent builds.
+repository or pulled from public sources.  `nvkectl bootstrap site` installs
+from a bootstrap manifest embedded in the binary (`nvkectl get
+bootstrap-manifest`), which pins chart versions but does not verify digests.
+`--release` and `render deploy-path --release` can pin some images to an NVKR
+release, but there is no process to create a repeatable, verifiable package of
+all artifacts.
 
-There are two install scenarios that `nvkectl` supports:
+There are two install scenarios that are supported in NVKE:
 
-- seed: temporary, minimal install used to create the management plane cluster
-- management plane: long-term install used to create all other Kubernetes
+- seed (via `nvkectl bootstrap`): temporary, minimal install used to create the management plane cluster
+- management plane (via `deploy/nvke-deploy.sh install`): long-term install used to create all other Kubernetes
 clusters
 
 We need to define a process to create verifiably trusted bundles that still
 provide per-install flexibility for location specific details such as names,
-ip addresses, etc.
+ip addresses, etc. and a contract for NVKE to consume these bundles.
 
 ## Decision
 
-We will create two new artifacts, one in the NVKE repository and one in NVKR.
-These will define ownership boundaries for install content, install artifact
-assembly and deploy time configuration.
+We will create two new sets of artifacts, one in the NVKE repository and one in
+NVKR.  These will define ownership boundaries for install content, install
+artifact assembly and deploy time configuration.
 
 - NVKR: recipes containing all artifacts required for install scenarios, where
   a scenario is a specific set of components, e.g. not all scenarios will have
@@ -35,30 +38,29 @@ The NVKR artifact design is in
 [NVKR ADR-34](https://github.com/dsx-ai-factory/nvkr/blob/main/docs/adr/0034-management-cluster-bundle-inputs.md).
 Broadly, it will specify what components are needed for each install scenario.
 The recipes will be consumed by an external system that will be responsible
-for fetching, verifying and assembling all of the artifacts.
+for fetching, verifying and assembling all of the bundles.
 
-The install manifest has information to fetch the pre-created bundle for
-installing an nvke controller stack.  This manifest will allow for one or two
-nvke controller stacks as we will optionally install the management plane nvke
-stack.
+The install manifest has information to fetch the pre-created deploy bundles
+for installing an nvke controller stack.  The information includes the location
+of the bundles and additional metadata necessary for nvkectl to install nvke
+controller stack.
 
 Each bundle in the manifest will contain:
 
 - what is the deployment tool (e.g. helm, helmfile, argocd, etc)
-- remote location of the bundle
+- location of the bundle
+  - a signed bundle needs to be created within a CI system and will be stored
+    remotely
+  - `nvkr` can be run in a local mode to create non-signed bundles, these can
+    be used for install but will produce a warning that the install was not
+    verified
 - digest information
 - install time settings
-  - these are set from the operator's site spec
 - optional metadata about the bundle
-  - contents of bundle, name of the upstream build tool, etc
 
-The install manifest at the top level will also contain which CAPI Provider
-should be used to build the management plane cluster, denoted by
-`siteNodeProvider`.  This can also be set via the sitespec field
-`infra.provider`.  And `infra.provider` can be overridden by Env Var
-(NVKECTL_INFRA_PROVIDER).  If both sitespec (via `infra.provider` or listed
-Env Var) and install manifest set this value, they must agree or the install
-will fail.
+The install manifest at the top level will also contain which Infra Provider
+is expected to be used be used to build the management plane cluster, denoted
+by `bootstrapInfraProvider`.
 
 We will not be exposing this as its own subcommand yet, that work is deferred.
 
@@ -75,8 +77,11 @@ of the bootstrap flow will be updated to:
     - this will validate all `installTimeSettings` from the manifest file
       - all settings that rewrite artifact selection will be rejected
       - nvkectl rejects any install-time mapping that names an unknown sitespec field
-  - fetch seed bundle
-  - verify seed bundle
+      - `--nvke-controller-image`, `--provisioned-provider-image` and their
+        `NVKECTL_*` variables are rejected when an install manifest is used
+  - fetch all specified bundles
+    - seed and optionally management plane
+  - verify all bundles
     - digest of bundle, as specified in install manifest
     - signature and signer identity, as configured by operator
   - create KinD cluster
@@ -100,6 +105,11 @@ render the install manifest, such as
 This is an openly defined specification so anyone can write their own tool that
 supports rendering the install manifest and building all needed artifacts.
 
+All artifacts in the `deploy` directory will be deprecated, moved under
+`controller` and eventually deleted.   Release qualification relies on these
+files and will be moved to the new bundles once they are ready.
+
+
 ## Consequences
 
 NVKE ships no method itself for bundling its entire stack.  This creates
@@ -108,6 +118,9 @@ deployed onto a real environment.
 
 `nvkectl` needs access at install-time to the registry that contains the bytes
 specified in the bundles.
+
+All supported installers will need to be included on the host that the install
+is run from.   Currently, that is only `helmfile`.
 
 ## Options considered
 
