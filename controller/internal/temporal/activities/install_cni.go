@@ -69,10 +69,11 @@ func cniInstallMode(cluster db.Cluster, installCNIAfterInit bool) (bool, error) 
 	afterInit := installCNIAfterInit && postInitCNISupported(cluster.CniPlugin)
 	// The in-init path has no isolated mode: it needs host OVS and places cluster-manager on control-plane Nodes.
 	if cluster.IsolatedControlPlane() && cluster.CniPlugin != db.CNINone && !afterInit {
-		return false, temporal.NewNonRetryableApplicationError(
-			fmt.Sprintf("cluster %s has an isolated control plane, which needs CNI installed after kubeadm init (installCNIAfterInit)", cluster.Name),
-			"IsolatedControlPlaneNeedsPostInitCNI", nil,
-		)
+		msg := fmt.Sprintf("cluster %s has an isolated control plane, which needs CNI installed after kubeadm init (installCNIAfterInit)", cluster.Name)
+		if !postInitCNISupported(cluster.CniPlugin) {
+			msg = fmt.Sprintf("cluster %s has an isolated control plane, which CNI plugin %q does not support", cluster.Name, cluster.CniPlugin)
+		}
+		return false, temporal.NewNonRetryableApplicationError(msg, "IsolatedControlPlaneNeedsPostInitCNI", nil)
 	}
 	return afterInit, nil
 }

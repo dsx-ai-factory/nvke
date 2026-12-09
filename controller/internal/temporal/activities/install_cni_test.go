@@ -130,17 +130,23 @@ func TestCNIInstallMode(t *testing.T) {
 		afterInitCfg  bool
 		wantAfterInit bool
 		wantErrType   string
+		wantErrSubstr string
 	}{
-		{"post-init disabled uses the in-init path", db.Cluster{CniPlugin: db.CNIOvnKubernetes}, false, false, ""},
-		{"post-init enabled uses it", db.Cluster{CniPlugin: db.CNIOvnKubernetes}, true, true, ""},
-		{"a plugin with no post-init path falls back to in-init", db.Cluster{CniPlugin: "flannel"}, true, false, ""},
-		{"isolated with post-init uses it", db.Cluster{CniPlugin: db.CNIOvnKubernetes, ControlPlaneIsolation: isolated}, true, true, ""},
+		{"post-init disabled uses the in-init path", db.Cluster{CniPlugin: db.CNIOvnKubernetes}, false, false, "", ""},
+		{"post-init enabled uses it", db.Cluster{CniPlugin: db.CNIOvnKubernetes}, true, true, "", ""},
+		{"a plugin with no post-init path falls back to in-init", db.Cluster{CniPlugin: "flannel"}, true, false, "", ""},
+		{"isolated with post-init uses it", db.Cluster{CniPlugin: db.CNIOvnKubernetes, ControlPlaneIsolation: isolated}, true, true, "", ""},
 		{
 			"isolated without post-init is refused",
 			db.Cluster{CniPlugin: db.CNIOvnKubernetes, ControlPlaneIsolation: isolated},
-			false, false, "IsolatedControlPlaneNeedsPostInitCNI",
+			false, false, "IsolatedControlPlaneNeedsPostInitCNI", "installCNIAfterInit",
 		},
-		{"isolated with no CNI installs nothing either way", db.Cluster{CniPlugin: db.CNINone, ControlPlaneIsolation: isolated}, false, false, ""},
+		{
+			"isolated on a plugin with no post-init path is refused without blaming the setting",
+			db.Cluster{CniPlugin: "flannel", ControlPlaneIsolation: isolated},
+			true, false, "IsolatedControlPlaneNeedsPostInitCNI", `CNI plugin "flannel" does not support`,
+		},
+		{"isolated with no CNI installs nothing either way", db.Cluster{CniPlugin: db.CNINone, ControlPlaneIsolation: isolated}, false, false, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -150,6 +156,7 @@ func TestCNIInstallMode(t *testing.T) {
 				require.ErrorAs(t, err, &applicationErr)
 				require.True(t, applicationErr.NonRetryable())
 				require.Equal(t, tt.wantErrType, applicationErr.Type())
+				require.Contains(t, err.Error(), tt.wantErrSubstr)
 				return
 			}
 			require.NoError(t, err)
