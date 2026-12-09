@@ -19,4 +19,6 @@ cp -R "$provider_dir"/config/{crd,manager,rbac} "$chart_dir/"
 
 helm lint "$chart_dir"
 mkdir -p "$1"
-helm package "$chart_dir" --destination "$1"
+helm package "$chart_dir" --destination "$1" \
+  ${CHART_VERSION:+--version "$CHART_VERSION"} \
+  ${CHART_APP_VERSION:+--app-version "$CHART_APP_VERSION"}
