@@ -126,6 +126,8 @@ type siteChecks struct {
 	// scope, when set, holds the workload, pod, Certificate, Argo CD
 	// Application and CloudNativePG cluster checks to its namespaces.
 	scope siteScope
+	// scopeField names the profile field that sets scope, for reports.
+	scopeField string
 }
 
 // siteScope is the namespaces the scoped checks hold to. nil is the whole
@@ -155,11 +157,11 @@ func unstructuredNamespace(object unstructured.Unstructured) string {
 
 // reportOutsideScope records what a scoped check found outside its scope,
 // as problems holds it when the spec ends, failed or not. It fails nothing:
-// on a shared management cluster those namespaces are other teams'.
-func reportOutsideScope(check string, problems *[]string) {
+// on a shared cluster those namespaces are other teams'.
+func reportOutsideScope(check, field string, problems *[]string) {
 	DeferCleanup(func() {
 		if len(*problems) > 0 {
-			AddReportEntry(check+" outside "+fieldScope+", not failing the check", strings.Join(*problems, "\n"))
+			AddReportEntry(check+" outside "+field+", not failing the check", strings.Join(*problems, "\n"))
 		}
 	})
 }
@@ -284,7 +286,7 @@ func validateSitePostDeploy(resolve func() (site.Cluster, site.Spec, bool), chec
 	It("runs every workload the platform and the deploy path install", func(ctx SpecContext) {
 		connect()
 		var outside []string
-		reportOutsideScope("workloads", &outside)
+		reportOutsideScope("workloads", checks.scopeField, &outside)
 		Eventually(func(ctx context.Context) error {
 			var (
 				deployments  appsv1.DeploymentList
@@ -307,7 +309,7 @@ func validateSitePostDeploy(resolve func() (site.Cluster, site.Spec, bool), chec
 	It("has no pod failing in any namespace", func(ctx SpecContext) {
 		connect()
 		var outside []string
-		reportOutsideScope("pods", &outside)
+		reportOutsideScope("pods", checks.scopeField, &outside)
 		pods := func(ctx context.Context) error {
 			var (
 				pods corev1.PodList
@@ -337,7 +339,7 @@ func validateSitePostDeploy(resolve func() (site.Cluster, site.Spec, bool), chec
 			Skip("the cluster is not expected to run cert-manager")
 		}
 		var outside []string
-		reportOutsideScope("certificates", &outside)
+		reportOutsideScope("certificates", checks.scopeField, &outside)
 		Eventually(func(ctx context.Context) error {
 			certificates := &unstructured.UnstructuredList{}
 			certificates.SetGroupVersionKind(schema.GroupVersionKind{Group: "cert-manager.io", Version: "v1", Kind: "CertificateList"})
@@ -350,7 +352,7 @@ func validateSitePostDeploy(resolve func() (site.Cluster, site.Spec, bool), chec
 				outside = certificateProblems(other)
 			}
 			if checks.scope != nil && len(in) == 0 {
-				return joinProblems("certificates", []string{"none in a namespace " + fieldScope + " covers"})
+				return joinProblems("certificates", []string{"none in a namespace " + checks.scopeField + " covers"})
 			}
 			return joinProblems("certificates", certificateProblems(in))
 		}).WithContext(ctx).WithTimeout(siteCheck).WithPolling(sitePoll).Should(Succeed())
