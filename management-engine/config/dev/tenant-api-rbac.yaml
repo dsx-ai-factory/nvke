@@ -13,7 +13,7 @@ kind: ClusterRole
 metadata:
   name: management-engine-tenant-api
 rules:
-# Namespace creation supports the planned caller-scoped namespace resolver.
+# The tenant API creates tenant namespaces before writing resources.
 - apiGroups: [""]
   resources: [namespaces]
   verbs: [create]

@@ -26,11 +26,13 @@ spec:
       (has(object.metadata.labels) && 'nvke.nvidia.com/tenant' in object.metadata.labels &&
        object.metadata.labels['nvke.nvidia.com/tenant'] == 'true' &&
        'nvke.nvidia.com/tenant-id' in object.metadata.labels &&
-       object.metadata.labels['nvke.nvidia.com/tenant-id'] != '' &&
-       object.metadata.name == 'tenant-' + object.metadata.labels['nvke.nvidia.com/tenant-id'] &&
-       object.metadata.labels['nvke.nvidia.com/tenant-id'] != 'default' &&
-       !['kube-', 'nvke-', 'management-'].exists(prefix, object.metadata.labels['nvke.nvidia.com/tenant-id'].startsWith(prefix)))
-    message: tenant-api may create only tenant-<tenant ID> namespaces with matching tenant labels and a nonreserved tenant ID
+       ((object.metadata.name == 'default-tenant' &&
+         object.metadata.labels['nvke.nvidia.com/tenant-id'] == 'default-tenant') ||
+        (object.metadata.labels['nvke.nvidia.com/tenant-id'] != '' &&
+         object.metadata.name == 'tenant-' + object.metadata.labels['nvke.nvidia.com/tenant-id'] &&
+         object.metadata.labels['nvke.nvidia.com/tenant-id'] != 'default' &&
+         !['kube-', 'nvke-', 'management-'].exists(prefix, object.metadata.labels['nvke.nvidia.com/tenant-id'].startsWith(prefix)))))
+    message: tenant-api may create only labeled tenant-<tenant ID> namespaces with a nonreserved tenant ID, or the labeled default-tenant fallback
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

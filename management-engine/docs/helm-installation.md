@@ -32,13 +32,12 @@ helm template cluster-service chart --namespace cluster-service-system -f config
 
 The sample delivers a development infrastructure template ConfigMap through
 `state.configMaps`, a list of objects with `name`, `namespace` and `data`.
-Create the tenant namespace (`tenant-a` in the sample) before installation, and
-replace the contents with the templates for your provider.
-Go template expressions inside those strings remain literal for the manager to
-interpret. `manager.infrastructureTemplateConfigMap` names that ConfigMap. The manager
-looks up that name in each NVKECluster's tenant namespace. Supply one entry per
-tenant namespace, reusing the same ConfigMap name; when reusing state, publish
-those ConfigMaps on the datastore cluster before creating tenant clusters.
+The example puts it in the manager's operator-owned `cluster-service-system`
+namespace. Replace its contents with templates for your provider. Go template
+expressions inside those strings remain literal for the manager to interpret.
+`manager.infrastructureTemplateConfigMap` names that ConfigMap; the manager reads
+it from its pod namespace. When reusing state, publish it on the datastore before
+creating tenant clusters.
 
 Set `manager.image.repository` and `manager.image.tag` to a published image,
 or use a digest reference as the repository. Set `manager.nvkeController.endpoint`
@@ -58,17 +57,17 @@ Merge the working template example with site settings:
 helm template cluster-service chart --namespace cluster-service-system -f config/samples/runtime-values.yaml -f config/samples/dsx-values.yaml > dsx.yaml
 ```
 
-Replace the example registry, image tag, endpoint and tenant namespace with
+Replace the example registry, image tag, endpoint and installation namespaces with
 reviewed site inputs. The manager needs network access to the datastore's
 Kubernetes API and the configured NVKE controller endpoint. Scrapers need access
 to the optional metrics Service. Tenant API integration responsibilities are
 summarized below. The chart owns backend, kubeconfig and election namespace
-arguments. `manager.args` supplies additional options such as `--namespace`;
-if used, that namespace must match the tenant ConfigMaps and requests.
+arguments. `manager.args` supplies additional runtime options.
 
-Use Helm's `--create-namespace` during installation, or arrange namespace creation
-through the installer; `helm template` sets namespace references but creates
-nothing. Tenant namespaces and any explicitly separate state namespace must exist.
+The installer creates the runtime namespace and any separate state namespace.
+The chart templates do not create namespaces. The tenant API creates tenant
+namespaces on the first authorized resource create; operators do not pre-create
+them through Helm.
 The examples demonstrate rendering; live reconciliation is validated separately.
 
 ## Tenant and operator APIs
@@ -79,9 +78,8 @@ Render all components from one values file:
 helm template cluster-service chart --namespace cluster-service-system -f config/samples/all-components-values.yaml
 ```
 
-Create `tenant-a` before installation with labels `nvke.nvidia.com/tenant: "true"`
-and `nvke.nvidia.com/tenant-id: a`. The sample includes the development
-infrastructure templates from the manager example; replace those and all image
+The sample publishes development infrastructure templates in the operator-owned
+`cluster-service-system` namespace used by the manager; replace those and all image
 inputs with compatible site artifacts. Both APIs are disabled by default, so
 existing manager/state values retain their behavior. To install only APIs, set
 `controller.enabled=false` and `state.enabled=false`, with existing datastore
@@ -102,16 +100,16 @@ Each `tenantAPI` and `operatorAPI` section accepts these settings:
 | `stateAccess.mode`, `stateAccess.kubeconfigSecret.name`, `.key`, `stateAccess.context` | Local ServiceAccount access or an existing remote kubeconfig reference. |
 | `args` | Additional server options, including `--field-naming=snake_case` or `--field-naming=camelCase`. |
 
-The current tenant server uses one fixed namespace for all requests: `tenant-test`
-by default, or the value of `--namespace` in `tenantAPI.args`. Create and label
-that namespace before enabling the admission policies. The sample explicitly
-selects `tenant-a`. Caller-scoped namespace routing is separate work; this chart
-does not provide isolation between tenants sharing that fixed namespace.
+With caller authorization enabled, the tenant API derives `tenant-<tenant ID>`
+from the verified caller and creates that labeled namespace on the first cluster
+create. With `--authz-dir` unset, it uses the temporary `default-tenant` namespace,
+with tenant ID label `default-tenant`. Neither API accepts `--namespace`.
 
-The chart binds the tenant ServiceAccount to one ClusterRole: create namespaces,
-manage NVKEClusters, and read the catalog. It binds the operator ServiceAccount
-to the operator role. Existing subjects in `state.rbac.tenantAPISubjects` and
-`operatorAPISubjects` are preserved.
+The chart grants the tenant API **server's ServiceAccount** Namespace creation,
+NVKECluster lifecycle and catalog-read permissions. The manager reconciles those
+clusters and has tenant-namespace deletion permission, not creation permission.
+The operator API identity has catalog permissions. Existing external subjects in
+`state.rbac.tenantAPISubjects` and `operatorAPISubjects` are preserved.
 The default probes are `/healthz` and `/readyz`; readiness checks datastore API
 discovery, rather than proving every RBAC operation succeeds. Additional `args`
 cannot override listen address or datastore connection settings.
@@ -192,6 +190,8 @@ The chart installs four fail-closed admission policies alongside component RBAC:
 - Tenant API namespace creation requires `tenant-<tenant ID>` and labels
   `nvke.nvidia.com/tenant: "true"` and `nvke.nvidia.com/tenant-id: <tenant ID>`.
   Tenant IDs cannot be `default` or start with `kube-`, `nvke-` or `management-`.
+  The temporary authorization-disabled exception permits only `default-tenant` with both tenant
+  labels and tenant ID `default-tenant`; it does not relax other name checks.
 - Neither tenant label may be added, changed or removed after namespace creation.
 - NVKECluster creates and updates require a tenant-labeled namespace. Deleting
   clusters may remove finalizers with an unchanged spec, including in an unlabeled
@@ -201,14 +201,17 @@ The chart installs four fail-closed admission policies alongside component RBAC:
 
 Policy identities come from the same local ServiceAccount or external User/Group
 subjects as the RBAC bindings. These policies constrain component permissions;
-they do not isolate tenants from each other. Authentication and authorization
-default to off, and the current namespace resolver is fixed even when they are
-enabled. Kustomize users must patch the policy identity lists
-when changing the shipped datastore identities.
+they do not replace caller authentication and authorization in the tenant API.
+Authentication and authorization default to off; configure them before admitting
+untrusted callers. Kustomize users must patch the policy identity lists when
+changing the shipped datastore identities.
 
-Before enabling the policies, label existing tenant namespaces with both correct
-labels. Leave system and operator namespaces unlabeled. For a staged rollout,
-install policies before broader RBAC and verify enforcement before admitting
+For a fresh installation, let the API create tenant namespaces with their labels.
+Before adding policies to an existing installation, an administrator must label
+any tenant namespaces being retained. Leave system and operator namespaces
+unlabeled. The finalizer exception permits cleanup of old objects in unlabeled
+namespaces; it does not migrate them into an authenticated tenant's namespace.
+For a staged rollout, install policies before broader RBAC and verify enforcement before admitting
 traffic: Helm and Argo CD application is not atomic, and policy activation is
 asynchronous. With `state.crds.install=false`, the state installer must provide
 these policies too.
@@ -260,8 +263,9 @@ the runtime and datastore clusters.
 `state.namespace` selects the namespace for state-side election permissions and
 defaults to the Helm release namespace. `manager.stateNamespace` selects the
 manager's election namespace, defaulting to `state.namespace` or the release
-namespace. They must agree in a combined installation. Tenant requests and
-templates remain in tenant namespaces; release catalog resources are cluster-scoped.
+namespace. They must agree in a combined installation. Tenant requests use
+API-managed tenant namespaces. Infrastructure templates stay in the operator-owned
+namespace; release catalog resources are cluster-scoped.
 Any overridden namespace must exist. Rendering validates references and namespace
 agreement; external objects and caller permissions require installation checks.
 

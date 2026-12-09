@@ -122,6 +122,8 @@ func TestChartAdmissionEnforcement(t *testing.T) {
 				{"tenant-missing-id", map[string]string{tenantLabel: "true"}},
 				{"wrong-prefix", tenantLabels("wrong-prefix")},
 				{"tenant-wrong-id", tenantLabels("other")},
+				{"default-tenant", nil},
+				{"default-tenant", tenantLabels("other")},
 			} {
 				denied("tenant-api may create only", func() error {
 					return createNamespace(tenant, invalid.name, invalid.labels)
@@ -133,6 +135,7 @@ func TestChartAdmissionEnforcement(t *testing.T) {
 				})
 			}
 			require.NoError(t, createNamespace(tenant, "tenant-new-org", tenantLabels("new-org")))
+			require.NoError(t, createNamespace(tenant, "default-tenant", tenantLabels("default-tenant")))
 			require.NoError(t, createNamespace(admin, "operator-owned", nil))
 			if mode == "external" {
 				for _, identity := range []struct {
