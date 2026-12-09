@@ -13,3 +13,12 @@ resources:
 - ../crd
 - ../admission
 - ../rbac
+
+patches:
+- target:
+    kind: ValidatingAdmissionPolicy
+    name: manager-namespace-delete.service.nvke.nvidia.com
+  patch: |-
+    - op: replace
+      path: /spec/variables/0/expression
+      value: '["system:serviceaccount:management-engine-system:management-engine-controller-manager"]'

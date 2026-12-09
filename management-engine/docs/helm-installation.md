@@ -179,6 +179,37 @@ Other operators provide their own Gateway or proxy and the equivalent inputs.
 The current DSX values example configures the co-located manager/state deployment;
 the tenant entry point is delivered by the follow-up API exposure work.
 
+## Tenant admission safeguards
+
+The chart installs four fail-closed admission policies alongside component RBAC:
+
+- Tenant API namespace creation requires `tenant-<tenant ID>` and labels
+  `nvke.nvidia.com/tenant: "true"` and `nvke.nvidia.com/tenant-id: <tenant ID>`.
+  Tenant IDs cannot be `default` or start with `kube-`, `nvke-` or `management-`.
+- Neither tenant label may be added, changed or removed after namespace creation.
+- NVKECluster creates and updates require a tenant-labeled namespace. Deleting
+  clusters may remove finalizers with an unchanged spec, including in an unlabeled
+  namespace, so cleanup can finish.
+- The manager may delete only tenant-labeled namespaces. Its Namespace-delete
+  permission is delivered with this guard; the guard does not check emptiness.
+
+Policy identities come from the same local ServiceAccount or external User/Group
+subjects as the RBAC bindings. API authorization still isolates callers behind
+those component identities. Kustomize users must patch the policy identity lists
+when changing the shipped datastore identities.
+
+Before enabling the policies, label existing tenant namespaces with both correct
+labels. Leave system and operator namespaces unlabeled. For a staged rollout,
+install policies before broader RBAC and verify enforcement before admitting
+traffic: Helm and Argo CD application is not atomic, and policy activation is
+asynchronous. With `state.crds.install=false`, the state installer must provide
+these policies too.
+
+If a policy blocks recovery, a datastore administrator can pause its GitOps
+reconciliation, remove the affected ValidatingAdmissionPolicyBinding, repair the
+namespace, and restore the reviewed binding before resuming reconciliation.
+Restarting the APIs does not disable retained policies.
+
 ## Separate installations
 
 Render state on its destination cluster:

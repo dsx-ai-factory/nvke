@@ -2,10 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 {{- if .Values.state.enabled }}
-{{- $subjects := .Values.state.rbac.subjects }}
-{{- if and (empty $subjects) .Values.controller.enabled .Values.manager.enabled (eq .Values.manager.stateAccess.mode "inCluster") }}
-{{- $subjects = list (dict "kind" "ServiceAccount" "name" (include "management-engine.serviceAccountName" .) "namespace" .Release.Namespace) }}
-{{- end }}
+{{- $subjects := include "management-engine.managerSubjects" . | fromYamlArray }}
 {{- $namespace := default .Release.Namespace .Values.state.namespace }}
 {{- $roles := list
   (dict "file" "roles/role" "kind" "ClusterRole" "subjects" $subjects "namespace" $namespace "suffix" "manager-role")
@@ -14,12 +11,8 @@
 {{- if or $localMetrics .Values.state.rbac.metricsAuth }}
 {{- $roles = append $roles (dict "file" "roles/metrics_auth_role" "kind" "ClusterRole" "subjects" $subjects "namespace" $namespace "suffix" "metrics-auth-role") }}
 {{- end }}
-{{- $tenantSubjects := deepCopy .Values.state.rbac.tenantAPISubjects }}
+{{- $tenantSubjects := include "management-engine.tenantAPISubjects" . | fromYamlArray }}
 {{- $operatorSubjects := deepCopy .Values.state.rbac.operatorAPISubjects }}
-{{- if and .Values.tenantAPI.enabled (eq .Values.tenantAPI.stateAccess.mode "inCluster") }}
-{{- $subject := dict "kind" "ServiceAccount" "name" (include "management-engine.apiServiceAccount" (dict "root" $ "api" .Values.tenantAPI "surface" "tenant")) "namespace" .Release.Namespace }}
-{{- $tenantSubjects = uniq (append $tenantSubjects $subject) }}
-{{- end }}
 {{- if and .Values.operatorAPI.enabled (eq .Values.operatorAPI.stateAccess.mode "inCluster") }}
 {{- $subject := dict "kind" "ServiceAccount" "name" (include "management-engine.apiServiceAccount" (dict "root" $ "api" .Values.operatorAPI "surface" "operator")) "namespace" .Release.Namespace }}
 {{- $operatorSubjects = uniq (append $operatorSubjects $subject) }}
