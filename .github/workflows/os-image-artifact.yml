@@ -425,7 +425,7 @@ jobs:
           version: ${{ steps.versions.outputs.oras_version }}
 
       - name: Set up syft
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: ${{ steps.versions.outputs.syft_version }}
 
@@ -499,8 +499,21 @@ jobs:
       - name: Install QEMU, cloud-localds, swtpm, OVMF/AAVMF, 7z, xorriso, dpkg-dev, and libguestfs
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-x86 qemu-system-arm qemu-utils cloud-image-utils genisoimage unzip swtpm ovmf qemu-efi-aarch64 p7zip-full xorriso dpkg-dev libguestfs-tools jq
+          # Mirrors sometimes list a package they no longer serve (404 despite
+          # apt-get update). Retry with a growing wait, about 10 minutes in all.
+          # This covers brief mirror failures only; a longer one needs a re-run.
+          for attempt in 1 2 3 4 5; do
+            if sudo apt-get update -qq &&
+              sudo apt-get install -y -qq -o Acquire::Retries=3 qemu-system-x86 qemu-system-arm qemu-utils cloud-image-utils genisoimage unzip swtpm ovmf qemu-efi-aarch64 p7zip-full xorriso dpkg-dev libguestfs-tools jq; then
+              break
+            fi
+            if [ "${attempt}" -eq 5 ]; then
+              echo "::error::apt could not install the build tools after ${attempt} attempts"
+              exit 1
+            fi
+            echo "apt attempt ${attempt} failed; retrying in $((attempt * 60))s"
+            sleep $((attempt * 60))
+          done
           qemu-system-x86_64 --version | head -1
           qemu-system-aarch64 --version | head -1
           qemu-img --version | head -1
@@ -647,7 +660,7 @@ jobs:
         id: cache_aws
         if: vars.NVKE_GHA_CACHE_READ_ROLE_ARN != ''
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.NVKE_GHA_CACHE_READ_ROLE_ARN }}
           aws-region: ${{ env.BUILD_CACHE_REGION }}
@@ -1157,7 +1170,7 @@ jobs:
           echo "verified ${#disks[@]} disk(s) against ${sums}"
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ steps.meta.outputs.role_arn }}
           aws-region: ${{ steps.meta.outputs.region }}

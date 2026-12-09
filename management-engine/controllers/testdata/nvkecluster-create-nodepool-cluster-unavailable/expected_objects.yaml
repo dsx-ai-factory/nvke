@@ -10,8 +10,6 @@ items:
     name: cluster-1
     namespace: default
   spec:
-    apiServerEndpoint:
-      address: 10.0.0.10
     clusterNetwork:
       pods:
         cidrBlocks:
@@ -27,7 +25,6 @@ items:
       name: workers
       nodeProfile: example:1.34.8
       replicas: 3
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     release:
       channel:
         name: stable

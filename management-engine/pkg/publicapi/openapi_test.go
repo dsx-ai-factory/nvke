@@ -397,7 +397,8 @@ func TestIndependentSurfaceNaming(t *testing.T) {
 							identifier := op.Parameters.GetByInAndName(openapi3.ParameterInPath, "identifier")
 							require.NotNil(t, identifier)
 							require.Equal(t, "#/components/schemas/ResourceIdentifier", identifier.Schema.Ref)
-							require.Contains(t, identifier.Description, fmt.Sprintf("%d resources", resource.MaxUIDLookupItems))
+							require.NotContains(t, identifier.Description, "scan", "the UID lookup cap stays internal")
+							require.NotContains(t, identifier.Description, "503")
 						}
 					}
 				}

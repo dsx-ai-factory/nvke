@@ -88,10 +88,7 @@ def register(ctx):
         "management-engine-create-nvkecluster",
         argv=["bash", "-c", """
           set -euo pipefail
-          : "${API_SERVER_IP:?API server IP is required}"
-          jq --arg name "$CLUSTER_NAME" --arg ip "$API_SERVER_IP" '
-            .metadata.name = $name | .spec.api_server_endpoint.address = $ip
-          ' <<< "$NVKECLUSTER_TEMPLATE" |
+          jq --arg name "$CLUSTER_NAME" '.metadata.name = $name' <<< "$NVKECLUSTER_TEMPLATE" |
             curl --fail-with-body --silent --show-error --request POST \
               --header 'Content-Type: application/json' \
               --data-binary @- "$CLUSTER_API_URL"
@@ -105,7 +102,6 @@ def register(ctx):
         text="Create NVKECluster",
         inputs=[
             text_input("CLUSTER_NAME", label="Cluster name", default="test-docker"),
-            text_input("API_SERVER_IP", label="API server IP (required)", default=""),
         ],
     )
     return struct(

@@ -108,6 +108,12 @@ chart-crds-render-check: ## Verify the controller chart renders the generated CR
 	@$(call require_tool,helm,$(HELM_VERSION))
 	$(MAKE) --no-print-directory -C controller/k8s-apis test-chart-crds
 
+.PHONY: chart-unit-test
+chart-check: chart-unit-test
+chart-unit-test: ## Run the embedded chart tests with the pinned Helm version.
+	@$(call require_tool,helm,$(HELM_VERSION))
+	go test ./controller/deploy/charts -count=1
+
 # helm lint and helm template both pass on a manifest Kubernetes would reject, so
 # kubeconform parses what was rendered. A chart that renders nothing also passes
 # helm template silently, hence the count.
