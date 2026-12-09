@@ -517,3 +517,98 @@ func TestChartAPINullEnabledDoesNotInstallPartialWorkloads(t *testing.T) {
 		}
 	}
 }
+
+func TestChartTenantRoute(t *testing.T) {
+	values := `{"controller":{"enabled":false},"state":{"enabled":false},
+ "tenantAPI":{"enabled":true,"namespace":"tenant-a","service":{"port":8181},
+ "args":["--auth-config=/etc/auth/authentication.yaml"],
+ "route":{"enabled":true,"hostname":"api.example.com",
+ "parentRef":{"name":"shared","namespace":"gateway-control","sectionName":"https"}},
+ "networkPolicy":{"gatewayNamespace":"gateway-pods"}},
+ "operatorAPI":{"enabled":true}}`
+	objects, out, err := renderChart(t, values)
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if len(objectsOfKind(objects, "HTTPRoute")) != 1 || len(objectsOfKind(objects, "NetworkPolicy")) != 2 {
+		t.Fatal("expected one tenant route and separate API policies")
+	}
+	route := apiObject(t, objects, "HTTPRoute", "cluster-service-tenant-api")
+	wantSpec := map[string]any{
+		"parentRefs": []any{map[string]any{"name": "shared", "namespace": "gateway-control", "sectionName": "https"}},
+		"hostnames":  []any{"api.example.com"},
+		"rules": []any{map[string]any{
+			"matches":     []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": "/v1/"}}},
+			"backendRefs": []any{map[string]any{"name": "cluster-service-tenant-api", "port": int64(8181)}},
+		}},
+	}
+	if route.GetNamespace() != "runtime" || !reflect.DeepEqual(route.Object["spec"], wantSpec) {
+		t.Fatalf("route does not match the configured Gateway and tenant Service: %v", route.Object)
+	}
+	for _, surface := range []string{"tenant", "operator"} {
+		name := "cluster-service-" + surface + "-api"
+		policy := apiObject(t, objects, "NetworkPolicy", name)
+		deployment := apiObject(t, objects, "Deployment", name)
+		selector, _, _ := unstructured.NestedStringMap(policy.Object, "spec", "podSelector", "matchLabels")
+		labels, _, _ := unstructured.NestedStringMap(deployment.Object, "spec", "template", "metadata", "labels")
+		for key, value := range selector {
+			if labels[key] != value {
+				t.Fatalf("policy does not select %s: %v", surface, selector)
+			}
+		}
+		if selector["app.kubernetes.io/component"] != surface+"-api" ||
+			selector["app.kubernetes.io/instance"] != "cluster-service" {
+			t.Fatal("policy must select only this release's API surface")
+		}
+		ingress, _, _ := unstructured.NestedSlice(policy.Object, "spec", "ingress")
+		if surface == "operator" {
+			if len(ingress) != 0 {
+				t.Fatal("operator ingress must default to deny")
+			}
+			continue
+		}
+		wantIngress := []any{map[string]any{
+			"from": []any{map[string]any{"namespaceSelector": map[string]any{
+				"matchLabels": map[string]any{"kubernetes.io/metadata.name": "gateway-pods"},
+			}}},
+			"ports": []any{map[string]any{"protocol": "TCP", "port": "http"}},
+		}}
+		if !reflect.DeepEqual(ingress, wantIngress) {
+			t.Fatalf("unexpected tenant ingress: %v", ingress)
+		}
+	}
+	internal := strings.Replace(values, `"operatorAPI":{"enabled":true}`,
+		`"operatorAPI":{"enabled":true,"networkPolicy":{"allowedNamespaces":["operations"]}}`, 1)
+	objects, out, err = renderChart(t, internal)
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	policy := apiObject(t, objects, "NetworkPolicy", "cluster-service-operator-api")
+	ingress, _, _ := unstructured.NestedSlice(policy.Object, "spec", "ingress")
+	if len(ingress) != 1 || !strings.Contains(fmt.Sprint(ingress), "operations") ||
+		strings.Contains(fmt.Sprint(ingress), "gateway-pods") {
+		t.Fatalf("unexpected internal operator allowance: %v", ingress)
+	}
+	for _, tc := range []struct{ name, old, replacement, want string }{
+		{"missing auth", `--auth-config=/etc/auth/authentication.yaml`, `--field-naming=snake_case`, "--auth-config"},
+		{"empty auth", `--auth-config=/etc/auth/authentication.yaml`, `--auth-config=`, "--auth-config"},
+		{"positional arg", `["--auth-config=/etc/auth/authentication.yaml"]`,
+			`["--","--auth-config=/etc/auth/authentication.yaml"]`, "--flag=value"},
+		{"duplicate auth", `["--auth-config=/etc/auth/authentication.yaml"]`,
+			`["--auth-config=/etc/auth/authentication.yaml","--auth-config="]`, "--auth-config"},
+		{"operator Gateway access", `"operatorAPI":{"enabled":true}`,
+			`"operatorAPI":{"enabled":true,"networkPolicy":{"allowedNamespaces":["gateway-pods"]}}`, "must not include"},
+		{"missing host", `api.example.com`, ``, "route.hostname"},
+		{"missing Gateway", `"name":"shared"`, `"name":""`, "parentRef.name"},
+		{"missing listener", `"sectionName":"https"`, `"sectionName":""`, "parentRef.sectionName"},
+		{"missing peer", `"gatewayNamespace":"gateway-pods"`, `"gatewayNamespace":""`, "gatewayNamespace"},
+		{"API disabled", `"enabled":true,"namespace"`, `"enabled":false,"namespace"`, "tenantAPI.enabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, output, err := renderChart(t, strings.Replace(values, tc.old, tc.replacement, 1))
+			if err == nil || !strings.Contains(output, tc.want) {
+				t.Fatalf("expected %s: %v\n%s", tc.want, err, output)
+			}
+		})
+	}
+}

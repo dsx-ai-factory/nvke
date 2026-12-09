@@ -33,5 +33,24 @@
         "key": "token"
       }
     }
+  },
+  "tenantAPI": {
+    "route": {
+      "enabled": false,
+      "hostname": "",
+      "parentRef": {
+        "name": "",
+        "namespace": "",
+        "sectionName": ""
+      }
+    },
+    "networkPolicy": {
+      "gatewayNamespace": ""
+    }
+  },
+  "operatorAPI": {
+    "networkPolicy": {
+      "allowedNamespaces": []
+    }
   }
 }

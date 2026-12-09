@@ -75,6 +75,8 @@ operatorAPI:
     httpGet:
       path: /healthz
       port: http
+  networkPolicy:
+    allowedNamespaces: []
   nodeSelector: {}
   pod:
     annotations: {}
@@ -147,6 +149,8 @@ tenantAPI:
     httpGet:
       path: /healthz
       port: http
+  networkPolicy:
+    gatewayNamespace: ""
   nodeSelector: {}
   pod:
     annotations: {}
@@ -168,6 +172,13 @@ tenantAPI:
     requests:
       cpu: 10m
       memory: 64Mi
+  route:
+    enabled: false
+    hostname: ""
+    parentRef:
+      name: ""
+      namespace: ""
+      sectionName: ""
   securityContext:
     allowPrivilegeEscalation: false
     capabilities:
