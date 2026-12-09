@@ -25,10 +25,16 @@ image:
   pullPolicy: IfNotPresent
 
 auth:
+  # An operator-managed Secret in the PostgreSQL namespace with username and
+  # password keys. Its name must differ from the chart-owned Secret's name.
+  # Surrounding whitespace is ignored. Leave blank to use the chart-owned Secret.
+  # When set, the chart creates no Secret and ignores username and password.
+  # An initialized database keeps its credentials, so the Secret must match.
+  existingSecret: ""
   username: postgres
   database: postgres
-  # Supplied at install time. Shared with temporal's two sql password fields,
-  # which is what controller/Tiltfile does with one generated secret.
+  # Required when existingSecret is empty. Temporal's two SQL password fields
+  # use the same value.
   password: ""
 
 # Databases created on first start, by the standard postgres image entrypoint
