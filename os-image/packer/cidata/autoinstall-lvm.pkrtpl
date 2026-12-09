@@ -81,10 +81,17 @@ autoinstall:
       Suites: $RELEASE-security
       Components: main restricted universe multiverse
       Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-%{ if capture_apt_acquisitions ~}
-    # Capture real archives before APT cache cleanup. Repository metadata is
-    # checked after autoinstall, when python3-apt is available in the target.
+    # The snapshot service at times answers with transient 5xx errors or
+    # stalls. apt's default of 3 retries (1+2+4s backoff) and 30s timeout give
+    # up within seconds, and the installer's in-target apt-get then fails the
+    # whole install. Retries back off up to 30s each, about 3 minutes in all.
     conf: |
+      Acquire::Retries "10";
+      Acquire::http::Timeout "60";
+      Acquire::https::Timeout "60";
+%{ if capture_apt_acquisitions ~}
+      // Capture real archives before APT cache cleanup. Repository metadata is
+      // checked after autoinstall, when python3-apt is available in the target.
       ${indent(6, apt_capture_configuration)}
 %{ endif ~}
 

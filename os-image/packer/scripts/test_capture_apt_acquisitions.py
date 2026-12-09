@@ -472,10 +472,13 @@ class CaptureAPTTest(unittest.TestCase):
                         self.assertIn("URIs: $SECURITY", stanzas[1])
                         self.assertIn("Suites: $RELEASE-security", stanzas[1])
                         self.assertNotRegex(apt["sources_list"], r"ubuntu\.com/|http://")
-                        if capture:
-                            self.assertEqual(apt["conf"], configuration)
-                        else:
-                            self.assertNotIn("conf", apt)
+                        # The snapshot service has transient 5xx errors; the
+                        # installer's apt must outlast them in both modes.
+                        retries = ('Acquire::Retries "10";\n'
+                                   'Acquire::http::Timeout "60";\n'
+                                   'Acquire::https::Timeout "60";\n')
+                        self.assertTrue(apt["conf"].startswith(retries))
+                        self.assertEqual(configuration in apt["conf"], capture)
 
 if __name__ == "__main__":
     unittest.main()
