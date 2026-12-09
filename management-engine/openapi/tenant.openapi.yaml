@@ -96,9 +96,7 @@ paths:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true. Hidden entries are excluded. Eligible views
         are filtered and sorted by name before pagination. Changes to these results
-        invalidate the page key. Any source or dependency collection scanned to build
-        this view is limited to 10000 items before filtering. Exceeding the limit
-        returns 503.
+        invalidate the page key.
       operationId: listClusterReleaseChannels
       parameters:
       - description: Number of results (default 100, maximum 500).
@@ -155,14 +153,10 @@ paths:
     get:
       description: Returns the resource identified by name or UID. Hidden catalog
         entries remain accessible by name or UID. An entry without an eligible public
-        view returns 404 even if its backing resource exists. Any source or dependency
-        collection scanned to build this view is limited to 10000 items before filtering.
-        Exceeding the limit returns 503.
+        view returns 404 even if its backing resource exists.
       operationId: getClusterReleaseChannel
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -303,9 +297,7 @@ paths:
         its dependents.
       operationId: deleteCluster
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -360,9 +352,7 @@ paths:
       description: Returns the resource identified by name or UID.
       operationId: getCluster
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -405,9 +395,7 @@ paths:
         uses its UID.
       operationId: updateCluster
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -478,9 +466,7 @@ paths:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true. Hidden entries are excluded. Eligible views
         are filtered and sorted by name before pagination. Changes to these results
-        invalidate the page key. Any source or dependency collection scanned to build
-        this view is limited to 10000 items before filtering. Exceeding the limit
-        returns 503.
+        invalidate the page key.
       operationId: listControlPlaneClasses
       parameters:
       - description: Number of results (default 100, maximum 500).
@@ -527,14 +513,10 @@ paths:
     get:
       description: Returns the resource identified by name or UID. Hidden catalog
         entries remain accessible by name or UID. An entry without an eligible public
-        view returns 404 even if its backing resource exists. Any source or dependency
-        collection scanned to build this view is limited to 10000 items before filtering.
-        Exceeding the limit returns 503.
+        view returns 404 even if its backing resource exists.
       operationId: getControlPlaneClass
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -569,9 +551,7 @@ paths:
       description: Returns one page of resources. Read the next page with the returned
         page_key while has_more is true. Hidden entries are excluded. Eligible views
         are filtered and sorted by name before pagination. Changes to these results
-        invalidate the page key. Any source or dependency collection scanned to build
-        this view is limited to 10000 items before filtering. Exceeding the limit
-        returns 503.
+        invalidate the page key.
       operationId: listNodeProfiles
       parameters:
       - description: Number of results (default 100, maximum 500).
@@ -626,14 +606,10 @@ paths:
     get:
       description: Returns the resource identified by name or UID. Hidden catalog
         entries remain accessible by name or UID. An entry without an eligible public
-        view returns 404 even if its backing resource exists. Any source or dependency
-        collection scanned to build this view is limited to 10000 items before filtering.
-        Exceeding the limit returns 503.
+        view returns 404 even if its backing resource exists.
       operationId: getNodeProfile
       parameters:
-      - description: The resource name or canonical lowercase UUID. UID lookup scans
-          at most 10000 resources within the same scope. An incomplete lookup returns
-          503.
+      - description: The resource name or UID (a lowercase UUID).
         in: path
         name: identifier
         required: true
@@ -768,8 +744,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
       description: The datastore could not complete the request, a UID lookup could
-        not finish within its scan limit, or a catalog source collection exceeds its
-        read limit.
+        not be completed, or a catalog source collection exceeds its read limit.
     Problem:
       content:
         application/problem+json:
@@ -966,26 +941,7 @@ components:
 
         - authentication is only configurable at cluster creation
         - network is required when node_pools are configured
-        - api_server_endpoint is only configurable at cluster creation
-        - api_server_endpoint.address must not be inside the pod or service networks
       properties:
-        api_server_endpoint:
-          additionalProperties: false
-          description: |-
-            API server endpoint gives the API server a stable address that survives control-plane node changes.
-            Required for more than one control-plane node and for upgrades.
-          properties:
-            address:
-              description: |-
-                Address is the IPv4 virtual IP the control-plane nodes announce for the API server.
-                Use an address assigned by your operator that no other cluster uses.
-
-                - must be a unicast IPv4 address
-              maxLength: 15
-              type: string
-          required:
-          - address
-          type: object
         authentication:
           additionalProperties: false
           description: |-
@@ -1343,18 +1299,11 @@ components:
                     maxItems: 64
                     type: array
                 type: object
-              vpc_subnet_id:
-                description: VPC subnet ID identifies an existing subnet within spec.network.vpc_id
-                  for this pool's nodes.
-                format: uuid
-                maxLength: 36
-                type: string
             required:
             - instance_type
             - name
             - node_profile
             - replicas
-            - vpc_subnet_id
             type: object
           maxItems: 64
           type: array
@@ -1694,26 +1643,8 @@ components:
           required:
           - replicas
           type: object
-        lifecycle:
-          additionalProperties: false
-          description: Lifecycle controls catalog discovery and communicates support.
-          properties:
-            deprecated:
-              description: |-
-                Deprecated allows resources already depending on the Release to keep
-                using it, but rejects new cluster or node pool creation referencing it.
-              type: boolean
-            supported_until:
-              description: Support end time indicates when support for this release
-                ends. Omitted when unspecified.
-              format: date-time
-              type: string
-          required:
-          - deprecated
-          type: object
       required:
       - control_plane
-      - lifecycle
       type: object
     GenericError:
       additionalProperties: false

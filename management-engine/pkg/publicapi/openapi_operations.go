@@ -69,7 +69,7 @@ var errorDescriptions = map[int]string{
 	422: "The desired state fails validation. May include diagnostics identifying invalid public fields.",
 	428: "The If-Match header is missing.",
 	500: "The request could not be completed.",
-	503: "The datastore could not complete the request, a UID lookup could not finish within its scan limit, " +
+	503: "The datastore could not complete the request, a UID lookup could not be completed, " +
 		"or a catalog source collection exceeds its read limit.",
 }
 
@@ -309,9 +309,7 @@ func operation(
 	if strings.HasSuffix(route.Path, "/{identifier}") {
 		parameter := openapi3.NewPathParameter("identifier")
 		parameter.Schema = schemaRef("ResourceIdentifier")
-		parameter.Description = fmt.Sprintf("The resource name or canonical lowercase UUID. "+
-			"UID lookup scans at most %d resources within the same scope. An incomplete lookup returns 503.",
-			resource.MaxUIDLookupItems)
+		parameter.Description = "The resource name or UID (a lowercase UUID)."
 		operationSpec.Parameters = append(operationSpec.Parameters, &openapi3.ParameterRef{Value: parameter})
 	}
 	selectableFields := make([]string, len(description.Fields))
@@ -368,10 +366,6 @@ func operation(
 		status, body = http.StatusAccepted, nil
 		operationSpec.Description = "Requests deletion without waiting for cleanup of the resource and its dependents."
 		result = "Deletion was requested."
-	}
-	if description.ReadOnly {
-		operationSpec.Description += fmt.Sprintf(" Any source or dependency collection scanned to build this view "+
-			"is limited to %d items before filtering. Exceeding the limit returns 503.", resource.MaxCatalogSourceItems)
 	}
 	if route.Operation == resource.OpUpdate || route.Operation == resource.OpDelete {
 		// A quoted version with at least one character that is not a zero. Request validators cannot

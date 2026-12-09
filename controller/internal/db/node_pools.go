@@ -33,6 +33,124 @@ const (
 	SpireAttestationMethodDSXIMDS   SpireAttestationMethod = "dsxImds"
 )
 
+// NodeAgentTokenSource is where a node's agent gets its token. Empty means
+// NodeAgentTokenSourceTokenExchange.
+type NodeAgentTokenSource string
+
+const (
+	NodeAgentTokenSourceTokenExchange   NodeAgentTokenSource = "tokenExchange"
+	NodeAgentTokenSourceMetadataService NodeAgentTokenSource = "metadataService"
+)
+
+func (n NodeAgentTokenSource) Effective() NodeAgentTokenSource {
+	if n == "" {
+		return NodeAgentTokenSourceTokenExchange
+	}
+	return n
+}
+
+// NodeAgentSettings is what a node pool or control plane pins onto its nodes,
+// independent of the infrastructure provider.
+type NodeAgentSettings struct {
+	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
+}
+
+// NodeAgentAuthentication is how a node's agent authenticates to the
+// controller. Only TLS/JWT exists today; the nesting leaves room for another
+// method.
+type NodeAgentAuthentication struct {
+	TLSJWT *NodeAgentTLSJWTAuth `json:"tls_jwt,omitempty"`
+}
+
+// NodeAgentTLSJWTAuth is where the agent gets its TLS/JWT token. At most one
+// field is set, and which one is the token source.
+type NodeAgentTLSJWTAuth struct {
+	TokenExchange   *NodeAgentTokenExchangeAuth   `json:"token_exchange,omitempty"`
+	MetadataService *NodeAgentMetadataServiceAuth `json:"metadata_service,omitempty"`
+}
+
+// NodeAgentTokenExchangeAuth marks the node as exchanging its JWT-SVID. The
+// exchange itself comes from the controller's configuration.
+type NodeAgentTokenExchangeAuth struct{}
+
+type NodeAgentMetadataServiceAuth struct {
+	// BaseURL is resolved to the DSX default at creation, so the node stays
+	// pinned to that address.
+	BaseURL string `json:"base_url,omitempty"`
+}
+
+func (n *NodeAgentSettings) authentication() *NodeAgentAuthentication {
+	if n == nil {
+		return nil
+	}
+	return n.Authentication
+}
+
+func (n *NodeAgentSettings) tlsJWT() *NodeAgentTLSJWTAuth {
+	if n == nil || n.Authentication == nil {
+		return nil
+	}
+	return n.Authentication.TLSJWT
+}
+
+func (n *NodeAgentSettings) TokenSource() NodeAgentTokenSource {
+	switch tlsJWT := n.tlsJWT(); {
+	case tlsJWT == nil:
+		return ""
+	case tlsJWT.MetadataService != nil:
+		return NodeAgentTokenSourceMetadataService
+	case tlsJWT.TokenExchange != nil:
+		return NodeAgentTokenSourceTokenExchange
+	default:
+		return ""
+	}
+}
+
+func (n *NodeAgentSettings) MetadataServiceBaseURL() string {
+	tlsJWT := n.tlsJWT()
+	if tlsJWT == nil || tlsJWT.MetadataService == nil {
+		return ""
+	}
+	return tlsJWT.MetadataService.BaseURL
+}
+
+func NewNodeAgentSettings(tokenSource NodeAgentTokenSource, metadataServiceBaseURL string) *NodeAgentSettings {
+	tlsJWT := &NodeAgentTLSJWTAuth{}
+	switch tokenSource.Effective() {
+	case NodeAgentTokenSourceMetadataService:
+		tlsJWT.MetadataService = &NodeAgentMetadataServiceAuth{BaseURL: metadataServiceBaseURL}
+	case NodeAgentTokenSourceTokenExchange:
+		tlsJWT.TokenExchange = &NodeAgentTokenExchangeAuth{}
+	}
+	return &NodeAgentSettings{Authentication: &NodeAgentAuthentication{TLSJWT: tlsJWT}}
+}
+
+func CloneNodeAgentSettings(settings *NodeAgentSettings) *NodeAgentSettings {
+	if settings == nil {
+		return nil
+	}
+	clone := *settings
+	if settings.Authentication == nil {
+		return &clone
+	}
+	authentication := *settings.Authentication
+	clone.Authentication = &authentication
+	if authentication.TLSJWT == nil {
+		return &clone
+	}
+	tlsJWT := *authentication.TLSJWT
+	authentication.TLSJWT = &tlsJWT
+	if tlsJWT.TokenExchange != nil {
+		tokenExchange := *tlsJWT.TokenExchange
+		tlsJWT.TokenExchange = &tokenExchange
+	}
+	if tlsJWT.MetadataService != nil {
+		metadataService := *tlsJWT.MetadataService
+		tlsJWT.MetadataService = &metadataService
+	}
+	return &clone
+}
+
 type NicoNodePoolProvider struct {
 	SubnetIDs                []uuid.UUID           `json:"subnet_ids,omitempty"`
 	VpcPrefixIDs             []uuid.UUID           `json:"vpc_prefix_ids,omitempty"`
@@ -210,6 +328,10 @@ type NodePool struct {
 	MachineLabels      map[string]string `bun:"type:jsonb,notnull,default:'{}'"`
 
 	LaunchLayer *LaunchLayerNodePoolProvider `bun:"launch_layer,type:jsonb"`
+
+	// NodeAgent is fixed at pool creation and pinned onto each node the pool
+	// creates. It is provider-independent.
+	NodeAgent *NodeAgentSettings `bun:"node_agent,type:jsonb"`
 }
 
 // NodeTaint is a Kubernetes taint stored as the desired set for every node in a pool.

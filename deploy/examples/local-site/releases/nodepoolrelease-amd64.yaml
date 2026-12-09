@@ -6,7 +6,7 @@
 metadata:
   name: local-site-amd64
   annotations:
-    internal.nvke.nvidia.com/machine-init-kubernetes-version: "1.36.7"
+    internal.nvke.nvidia.com/machine-init-kubernetes-version: "1.37.3"
     internal.nvke.nvidia.com/machine-init-kubernetes-version-injected: "false"
 spec:
   machineImageRef:

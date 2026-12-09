@@ -23,7 +23,7 @@ include ../../../make/tool-versions.mk
 K8S_VERSIONS ?= v1.37.3 v1.36.7 v1.35.11
 
 # The bundle directories and download URLs are all leading-v, so accept
-# 1.36.3 as well as v1.36.3. Package names drop the v again.
+# 1.36.7 as well as v1.36.7. Package names drop the v again.
 K8S_VERSIONS_V := $(foreach v,$(K8S_VERSIONS),v$(patsubst v%,%,$(v)))
 
 # Where the .deb files and the apt index are written. Required by `debs`.

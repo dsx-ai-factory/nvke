@@ -91,7 +91,6 @@ metadata:
   name: cluster-1
   namespace: default
 spec:
-  apiServerEndpoint: {address: 10.0.0.10}
   clusterNetwork:
     pods: {cidrBlocks: [10.244.0.0/16]}
     services: {cidrBlocks: [10.96.0.0/12]}
@@ -104,10 +103,8 @@ spec:
     - name: workers-remove
       instanceType: docker
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
       nodeProfile: "example:1.34.8"
     - name: workers-keep
       instanceType: docker
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
       nodeProfile: "example:1.34.8"

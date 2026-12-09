@@ -13,16 +13,10 @@ import (
 // NVKEClusterSpec configures a cluster's control plane and node pools.
 // +kubebuilder:validation:XValidation:rule="has(self.authentication) == has(oldSelf.authentication) && (!has(self.authentication) || self.authentication == oldSelf.authentication)",message="authentication is only configurable at cluster creation"
 // +kubebuilder:validation:XValidation:rule="!has(self.nodePools) || self.nodePools.size() == 0 || has(self.network)",message="network is required when nodePools are configured"
-// +kubebuilder:validation:XValidation:rule="has(self.apiServerEndpoint) == has(oldSelf.apiServerEndpoint) && (!has(self.apiServerEndpoint) || self.apiServerEndpoint == oldSelf.apiServerEndpoint)",message="apiServerEndpoint is only configurable at cluster creation"
-// +kubebuilder:validation:XValidation:rule="!has(self.apiServerEndpoint) || (self.clusterNetwork.pods.cidrBlocks.all(c, !cidr(c).containsIP(ip(self.apiServerEndpoint.address))) && self.clusterNetwork.services.cidrBlocks.all(c, !cidr(c).containsIP(ip(self.apiServerEndpoint.address))))",message="apiServerEndpoint.address must not be inside the pod or service networks"
 type NVKEClusterSpec struct {
 	// Public API access policy is deferred.
 	// APIServerAccess APIServerAccess `json:"apiServerAccess"`
 
-	// API server endpoint gives the API server a stable address that survives control-plane node changes.
-	// Required for more than one control-plane node and for upgrades.
-	// +optional
-	APIServerEndpoint *APIServerEndpoint `json:"apiServerEndpoint,omitempty"`
 	// Authentication configures additional JWT issuers for cluster access.
 	// Custom authentication is not yet supported by the service.
 	// It can only be set when creating the cluster.
@@ -67,15 +61,6 @@ type APIServerAccess struct {
 	// +listMapKey=cidr
 	// +kubebuilder:validation:MaxItems=64
 	PublicAccessCIDRs []PublicAccessCIDR `json:"publicAccessCidrs,omitempty"`
-}
-
-// APIServerEndpoint identifies where clients reach the cluster's Kubernetes API server.
-type APIServerEndpoint struct {
-	// Address is the IPv4 virtual IP the control-plane nodes announce for the API server.
-	// Use an address assigned by your operator that no other cluster uses.
-	// +kubebuilder:validation:MaxLength=15
-	// +kubebuilder:validation:XValidation:rule="isIP(self) && ip(self).family() == 4 && ip(self).isGlobalUnicast()",message="must be a unicast IPv4 address"
-	Address string `json:"address"`
 }
 
 // PublicAccessCIDR is an allowed source network and optional description.

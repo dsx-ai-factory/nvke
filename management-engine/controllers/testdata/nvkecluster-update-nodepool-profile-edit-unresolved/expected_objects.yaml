@@ -25,17 +25,14 @@ items:
       name: workers-to-missing
       nodeProfile: example:9.9.9
       replicas: 2
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     - instanceType: 33333333-3333-4333-8333-333333333333
       name: workers-to-deprecated
       nodeProfile: example:1.36.2
       replicas: 2
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     - instanceType: 33333333-3333-4333-8333-333333333333
       name: workers-steady
       nodeProfile: example:1.34.0
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     release:
       channel:
         name: stable

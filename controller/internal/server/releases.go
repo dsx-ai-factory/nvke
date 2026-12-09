@@ -75,44 +75,87 @@ func validateClusterReleaseSelectable(ctx context.Context, reader ctrlclient.Rea
 	return deprecatedReleaseError(name, release.Spec.Lifecycle.Deprecated)
 }
 
-// validateNodePoolReleaseSelectable rejects selecting a NodePoolRelease for a
-// worker pool when it is not installed or is deprecated.
-func validateNodePoolReleaseSelectable(ctx context.Context, reader ctrlclient.Reader, name string) error {
+// validateNodePoolRelease rejects selecting a NodePoolRelease for a worker pool
+// when it is not installed, is deprecated, or installs a fixed Kubernetes
+// version the control plane does not allow. currentVersion is the version the
+// pool runs now; a new pool gets the cluster's version.
+func validateNodePoolRelease(ctx context.Context, reader ctrlclient.Reader, name string, cluster db.Cluster, currentVersion string) error {
 	if reader == nil || name == "" {
 		return nil
 	}
-	release, err := machinerelease.GetNodePoolRelease(ctx, reader, name)
+	release, err := getSelectableNodePoolRelease(ctx, reader, name)
 	if err != nil {
-		return releaseLookupError(name, err)
+		return err
 	}
-	return deprecatedReleaseError(name, release.Spec.Lifecycle.Deprecated)
+	return validateNodePoolReleaseKubernetesVersion(release, cluster, currentVersion)
 }
 
-// validateCreateNodePoolRelease rejects a node pool create that selects a
-// NodePoolRelease that is not installed or is deprecated.
-func (s *nodePoolService) validateCreateNodePoolRelease(ctx context.Context, req *api.CreateNodePoolRequest) error {
-	if req.Nico == nil {
+// getSelectableNodePoolRelease returns the named NodePoolRelease, or an error
+// when it is not installed or is deprecated.
+func getSelectableNodePoolRelease(ctx context.Context, reader ctrlclient.Reader, name string) (*internalv1.NodePoolRelease, error) {
+	release, err := machinerelease.GetNodePoolRelease(ctx, reader, name)
+	if err != nil {
+		return nil, releaseLookupError(name, err)
+	}
+	if err := deprecatedReleaseError(name, release.Spec.Lifecycle.Deprecated); err != nil {
+		return nil, err
+	}
+	return release, nil
+}
+
+// validateNodePoolReleaseKubernetesVersion applies the node pool version skew
+// rule to a release that installs a fixed Kubernetes version: such a release
+// keeps installing its own version, whatever the pool and the control plane
+// record. A release that takes the version from the controller, or does not
+// declare a version, has nothing to check. currentVersion is the version the pool runs now; a new pool gets the cluster's version.
+func validateNodePoolReleaseKubernetesVersion(release *internalv1.NodePoolRelease, cluster db.Cluster, currentVersion string) error {
+	if release == nil {
 		return nil
 	}
-	return validateNodePoolReleaseSelectable(ctx, s.releaseReader, req.Nico.Release)
+	version, injected, err := machinerelease.ParseKubernetesVersionAnnotations(release)
+	if err != nil || injected {
+		// Only a release that declares a fixed version is checked. Provisioning
+		// does not read these annotations, so a release without them stays selectable.
+		return nil
+	}
+	if err := validateNodePoolKubernetesVersion(cluster, currentVersion, version); err != nil {
+		return newBadRequestErrorf("release %q installs Kubernetes %s: %s", release.GetName(), version, err)
+	}
+	return nil
+}
+
+// createNodePoolRelease returns the NodePoolRelease a node pool create
+// selects, after rejecting one that is not installed or is deprecated. ok is
+// false when the request selects no release or there is no reader.
+func (s *nodePoolService) createNodePoolRelease(ctx context.Context, req *api.CreateNodePoolRequest) (*internalv1.NodePoolRelease, bool, error) {
+	if req.Nico == nil || s.releaseReader == nil || req.Nico.Release == "" {
+		return nil, false, nil
+	}
+	release, err := getSelectableNodePoolRelease(ctx, s.releaseReader, req.Nico.Release)
+	if err != nil {
+		return nil, false, err
+	}
+	return release, true, nil
 }
 
 // validateUpdateNodePoolRelease rejects switching a node pool to a
-// NodePoolRelease that is not installed or is deprecated. Resending the release
-// the pool already has passes, so a pool on such a release stays patchable.
-func (s *nodePoolService) validateUpdateNodePoolRelease(ctx context.Context, nodePool db.NodePool, req *api.UpdateNodePoolRequest) error {
+// NodePoolRelease that is not installed, is deprecated, or installs a fixed
+// Kubernetes version the cluster's control plane does not allow. Resending the
+// release the pool already has passes, so a pool on such a release stays patchable.
+func (s *nodePoolService) validateUpdateNodePoolRelease(ctx context.Context, cluster db.Cluster, nodePool db.NodePool, req *api.UpdateNodePoolRequest) error {
 	if req.Nico == nil || req.Nico.Release == nil {
 		return nil
 	}
 	if nodePool.Nico != nil && nodePool.Nico.Release == *req.Nico.Release {
 		return nil
 	}
-	return validateNodePoolReleaseSelectable(ctx, s.releaseReader, *req.Nico.Release)
+	return validateNodePoolRelease(ctx, s.releaseReader, *req.Nico.Release, cluster, nodePool.KubernetesVersion)
 }
 
 // validateCreateClusterReleases rejects a cluster create that selects a release
 // that is not installed or is deprecated, for its control plane or for any of
-// its initial node pools.
+// its initial node pools, and an initial node pool release that installs a
+// fixed Kubernetes version newer than the requested control plane version.
 func (s *clusterService) validateCreateClusterReleases(ctx context.Context, req *api.CreateClusterRequest) error {
 	if req.Nico == nil {
 		return nil
@@ -125,11 +168,12 @@ func (s *clusterService) validateCreateClusterReleases(ctx context.Context, req 
 	if req.NodePools == nil {
 		return nil
 	}
+	cluster := db.Cluster{KubernetesVersion: req.ControlPlaneKubernetesVersion}
 	for _, nodePool := range *req.NodePools {
 		if nodePool.Nico == nil {
 			continue
 		}
-		if err := validateNodePoolReleaseSelectable(ctx, s.releaseReader, nodePool.Nico.Release); err != nil {
+		if err := validateNodePoolRelease(ctx, s.releaseReader, nodePool.Nico.Release, cluster, cluster.KubernetesVersion); err != nil {
 			return err
 		}
 	}

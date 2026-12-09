@@ -91,6 +91,12 @@ func TestUnit_ValidateProfileNamespacesScopeProbeNamespace(t *testing.T) {
 	require.ErrorContains(t, err, "managementCluster.probe.namespace", "outside a pod the probe would go to default, which the scope never named")
 }
 
+func TestUnit_ValidateProfileTenantScope(t *testing.T) {
+	p, err := loadValidateProfileIn(writeProfile(t, profileHeader+"tenant: {scope: namespaces}\n"), filepath.Join(t.TempDir(), "absent"))
+	require.NoError(t, err, "a tenant's probe namespace defaults without a pod namespace file")
+	require.Equal(t, "namespaces", p.Tenant.Scope)
+}
+
 func TestUnit_ValidateProfilePortTakesNumberOrName(t *testing.T) {
 	for body, want := range map[string]string{"port: 8443": "8443", "port: http": "http"} {
 		p, err := loadValidateProfile(writeProfile(t, profileHeader+"controller: {"+body+"}\n"))
@@ -130,6 +136,7 @@ func TestUnit_ValidateProfileRejects(t *testing.T) {
 		"comments only":             {"# nothing set\n", "is empty"},
 		"only the header":           {profileHeader, "sets nothing"},
 		"an unknown scope":          {profileHeader + "managementCluster: {scope: namespace}\n", `managementCluster.scope: want cluster or namespaces, got "namespace"`},
+		"an unknown tenant scope":   {profileHeader + "tenant: {scope: namespace}\n", `tenant.scope: want cluster or namespaces, got "namespace"`},
 		"an unknown component":      {profileHeader + "tenant:\n  components: [flux]\n", `tenant.components: unknown component "flux"`},
 		"an empty namespaces":       {profileHeader + "tenant: {namespaces: []}\n", "tenant.namespaces names no namespace"},
 		"a bad timeout":             {profileHeader + "controller: {healthTimeout: soon}\n", "controller.healthTimeout"},

@@ -58,13 +58,11 @@
     spec:
       control_plane:
         replicas: 3
-      lifecycle:
-        deprecated: false
   headers:
     Cache-Control:
     - no-store
     Content-Length:
-    - "151"
+    - "118"
     Content-Type:
     - application/json
     Date:
@@ -79,14 +77,12 @@
       spec:
         control_plane:
           replicas: 3
-        lifecycle:
-          deprecated: false
     page_key: ""
   headers:
     Cache-Control:
     - no-store
     Content-Length:
-    - "194"
+    - "161"
     Content-Type:
     - application/json
     Date:

@@ -19,11 +19,6 @@ type ControlPlaneClassSpec struct {
 	ControlPlane ControlPlaneClassConfig `json:"controlPlane"`
 	// Rollout controls replacement of control-plane nodes.
 	Rollout ControlPlaneClassRollout `json:"rollout"`
-	// Lifecycle controls catalog discovery and communicates support.
-	// +optional
-	// +kubebuilder:default={}
-	// +nvke:catalog:include
-	Lifecycle ReleaseLifecycle `json:"lifecycle"`
 }
 
 // ControlPlaneClassConfig defines control-plane sizing and machine settings.

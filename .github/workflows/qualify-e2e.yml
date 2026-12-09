@@ -134,7 +134,7 @@ on:
         type: string
         required: false
       kubernetes-version:
-        description: "Overrides the Kubernetes version the plan resolves for the streams on that version's minor, e.g. 1.36.3 for the 1.36 streams. The streams of another minor resolve as usual, and a version that no stream in the scope is on fails the plan. It selects the nvke-kubeadm-distro package on every node and the version the controller builds the cluster with, so one value decides both."
+        description: "Overrides the Kubernetes version the plan resolves for the streams on that version's minor, e.g. 1.36.7 for the 1.36 streams. The streams of another minor resolve as usual, and a version that no stream in the scope is on fails the plan. It selects the nvke-kubeadm-distro package on every node and the version the controller builds the cluster with, so one value decides both."
         type: string
         required: false
       cni-ovn-version:
@@ -1398,6 +1398,8 @@ jobs:
             "tenant workers|E2E_TENANT_WORKERS|||"
             "monitoring workers|E2E_MONITORING_WORKERS|||"
             "tenant control-plane nodes|E2E_TENANT_CONTROL_PLANE_NODES|||"
+            "min worker ready percent|E2E_MIN_WORKER_READY_PERCENT|||"
+            "worker readiness grace minutes|E2E_WORKER_READINESS_GRACE_MINUTES|||"
             "suite timeout minutes|SUITE_TIMEOUT_MINUTES|||"
             "kaps-bench recipes|E2E_KAPS_BENCH_RECIPES|||"
             "kaps-bench digest|KAPS_BENCH_DIGEST|||"
@@ -1499,6 +1501,11 @@ jobs:
               case "${resolved}" in
                 SITE_NVKE_CONTROLLER_VERSION|CLI_VERSION|SITE_CLI_REF|CAPI_PROVISIONED_VERSION|KUBERNETES_VERSION|CNI_OVN_VERSION|KIND_VERSION|CLUSTERCTL_VERSION|NERDCTL_VERSION|OS_IMAGE_*|ARCH|GPU|STREAM|COMBINATION)
                   if [ "${source}" = "workflow default" ]; then
+                    source="qualification plan"
+                  fi
+                  ;;
+                E2E_MIN_WORKER_READY_PERCENT|E2E_WORKER_READINESS_GRACE_MINUTES)
+                  if [ "${source}" = "workflow default" ] && [ "${value}" != "<unset>" ]; then
                     source="qualification plan"
                   fi
                   ;;

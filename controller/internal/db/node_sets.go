@@ -40,6 +40,9 @@ type NodeSet struct {
 	Nico        *NicoNodePoolProvider        `bun:"nico,type:jsonb"`
 	Capi        *CAPINodePoolProvider        `bun:"capi,type:jsonb"`
 	LaunchLayer *LaunchLayerNodePoolProvider `bun:"launch_layer,type:jsonb"`
+
+	// NodeAgent is the pool's node-agent settings as of this snapshot.
+	NodeAgent *NodeAgentSettings `bun:"node_agent,type:jsonb"`
 }
 
 // NodePoolNeedsNewNodeSet reports whether reconciling nodePool requires a replacement node set.

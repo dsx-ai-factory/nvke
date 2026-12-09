@@ -68,36 +68,13 @@
     Content-Type: [application/json]
   body:
     metadata:
-      name: hidden-class
+      name: standard-class
     spec:
       control_plane:
         instance_type_preferences:
         - standard
         replicas: 3
         system_reserved_memory: "0"
-      lifecycle:
-        hidden: true
-      rollout:
-        strategy:
-          rolling_update:
-            max_surge: 1
-          type: RollingUpdate
-- method: POST
-  path: /v1/control-plane-classes
-  headers:
-    Content-Type: [application/json]
-  body:
-    metadata:
-      name: deprecated-class
-    spec:
-      control_plane:
-        instance_type_preferences:
-        - standard
-        replicas: 3
-        system_reserved_memory: "0"
-      lifecycle:
-        deprecated: true
-        supported_until: "2027-06-30T00:00:00Z"
       rollout:
         strategy:
           rolling_update:
