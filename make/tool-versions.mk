@@ -77,6 +77,18 @@ PROMTOOL_SHA256_DARWIN_ARM64 ?= f71d933be340486e27625a9b80c7be8282a5c8dbb041594b
 PROMETHEUSRULE_SCHEMA_VERSION ?= 501527ab9c40c827144c8f45945b25a023e344ce
 PROMETHEUSRULE_SCHEMA_SHA256  ?= 9cd71d75b714b541a0be960b46bd961dbf1f0106071381cd88f54dfe80b8bd9d
 
+# OpenBao, the Vault-compatible server the Vault PKI setup script is tested
+# against (hack/install-openbao.sh). openbao_<version>_<os>_<arch>.tar.gz, with
+# digests from the release's checksums.txt, which was verified against
+# checksums.txt.gpgsig (or checksums.txt.sigstore.json with cosign) using the
+# release key published at https://openbao.org/assets/openbao-gpg-pub-20240618.asc,
+# fingerprint 66D1 5FDD 8728 7219 C8E1  5478 D200 CD70 2853 E6D0.
+OPENBAO_VERSION ?= 2.7.2
+OPENBAO_SHA256_LINUX_AMD64  ?= 582b1f3c2fdc5afd443b2d57a225ef654de75adea609fdb66731fd582a9cbc96
+OPENBAO_SHA256_LINUX_ARM64  ?= 5b97bf816fa820e5e521abec1db19c6161fcca2f666cf4a84e335089c0e83edd
+OPENBAO_SHA256_DARWIN_AMD64 ?= ea62ce00b81a2170a5daa8589f8420434e72d4d4ebcd2a4cbfa9add507a2602d
+OPENBAO_SHA256_DARWIN_ARM64 ?= 2b4fc131910f4b075b2e1c9a9de67c461489491a8f03fbdc73387294d67d9547
+
 # crane and nfpm build the CNI debs under os-image/packages/.
 CRANE_VERSION ?= 0.21.9
 CRANE_SHA256_AMD64 ?= 5c16d8ddb971cb1d5e6ed8b1e743da8224414eeba2c2762d8f1a61b2f095699e
