@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.temporal.io/sdk/activity"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -18,6 +21,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/kubeadmconfig"
+	"github.com/dsx-ai-factory/nvke/controller/internal/materialrelay"
 	"github.com/dsx-ai-factory/nvke/controller/internal/nodes"
 )
 
@@ -28,13 +32,33 @@ type cachedJoinStrings struct {
 	mu               sync.Mutex
 }
 
-// joinStringCache serializes and briefly reuses join-string refreshes per
-// cluster. The refresh RPC runs `kubeadm init phase upload-certs --upload-certs`,
-// which replaces the certificate key that encrypts the cluster's one
-// kubeadm-certs Secret, whichever control-plane node serves it. Keying the cache
-// by cluster means a refresh through one node cannot leave a superseded key
-// cached for another node, or for a new node that reuses a deleted node's IP.
-var joinStringCache sync.Map //nolint:gochecknoglobals // Process-wide cache shared by activity workers.
+const (
+	// joinCommandTimeout bounds each GetKubeadmJoinCommand call.
+	joinCommandTimeout = 30 * time.Second
+)
+
+type cachedJoinCommand struct {
+	joinString string
+	fetchedAt  time.Time
+	mu         sync.Mutex
+}
+
+var (
+	// joinStringCache serializes and briefly reuses join-string refreshes per
+	// cluster. The refresh RPC runs `kubeadm init phase upload-certs --upload-certs`,
+	// which replaces the certificate key that encrypts the cluster's one
+	// kubeadm-certs Secret, whichever control-plane node serves it. Keying the cache
+	// by cluster means a refresh through one node cannot leave a superseded key
+	// cached for another node, or for a new node that reuses a deleted node's IP.
+	joinStringCache sync.Map //nolint:gochecknoglobals // Process-wide cache shared by activity workers.
+
+	// joinCommandCache briefly reuses a relay cluster's token-only join
+	// command, per cluster. Each GetKubeadmJoinCommand call creates a
+	// bootstrap token that lives for a day, so without the cache a burst of
+	// joins, or a join that keeps retrying, would leave one token per attempt in
+	// the cluster.
+	joinCommandCache sync.Map //nolint:gochecknoglobals // Process-wide cache shared by activity workers.
+)
 
 type KubeadmJoinInput struct {
 	NodeID uuid.UUID
@@ -90,21 +114,14 @@ func (a *Activities) kubeadmJoin(ctx context.Context, node db.Node) (KubeadmJoin
 	if err != nil {
 		return KubeadmJoinResult{}, fmt.Errorf("failed to get cluster: %w", err)
 	}
-	cpNode, err := a.findJoinedControlPlaneNode(ctx, node.ClusterID)
+	sources, err := a.joinSources(ctx, node)
 	if err != nil {
 		return KubeadmJoinResult{}, err
 	}
 
-	joinStrings, err := a.getKubeadmJoinStrings(ctx, cpNode)
+	joinString, err := a.kubeadmJoinString(ctx, cluster, sources, node)
 	if err != nil {
 		return KubeadmJoinResult{}, err
-	}
-	joinString := joinStrings.GetWorkerJoinString()
-	if node.ControlPlane {
-		joinString = joinStrings.GetControlplaneJoinString()
-	}
-	if joinString == "" {
-		return KubeadmJoinResult{}, fmt.Errorf("agent returned empty kubeadm join string")
 	}
 
 	_, nodePool, err := nodes.GetNodeContext(ctx, a.db, node)
@@ -112,7 +129,7 @@ func (a *Activities) kubeadmJoin(ctx context.Context, node db.Node) (KubeadmJoin
 		return KubeadmJoinResult{}, fmt.Errorf("failed to get node pool for node: %w", err)
 	}
 
-	joinConfig, err := kubeadmconfig.NewJoinConfigFromString(node.IP, node.Name, joinString)
+	joinConfig, err := kubeadmconfig.NewJoinConfigFromString(node.IP, node.Name, joinString, node.ControlPlane, materialrelay.UsesRelay(cluster))
 	if err != nil {
 		return KubeadmJoinResult{}, fmt.Errorf("failed to create kubeadm join config: %w", err)
 	}
@@ -213,21 +230,22 @@ func (a *Activities) waitForKubeadmJoinReady(ctx context.Context, node db.Node) 
 	}
 }
 
-func (a *Activities) findJoinedControlPlaneNode(ctx context.Context, clusterID uuid.UUID) (db.Node, error) {
+// joinSources returns the control-plane nodes that node can take its join
+// command from, in the order nodes.JoinSourceCandidates sets.
+func (a *Activities) joinSources(ctx context.Context, node db.Node) ([]db.Node, error) {
 	controlPlane := true
-	nodes, err := a.db.ListNodes(ctx, db.NodeFilters{
-		ClusterID:    &clusterID,
+	cpNodes, err := a.db.ListNodes(ctx, db.NodeFilters{
+		ClusterID:    &node.ClusterID,
 		ControlPlane: &controlPlane,
 	})
 	if err != nil {
-		return db.Node{}, fmt.Errorf("failed to list control-plane nodes: %w", err)
+		return nil, fmt.Errorf("failed to list control-plane nodes: %w", err)
 	}
-	for _, node := range nodes {
-		if node.Conditions.Joined.Status == db.ConditionStatusTrue && node.IP != "" {
-			return node, nil
-		}
+	sources := nodes.JoinSourceCandidates(cpNodes, node.ID)
+	if len(sources) == 0 {
+		return nil, fmt.Errorf("no joined control-plane node found for cluster %s", node.ClusterID)
 	}
-	return db.Node{}, fmt.Errorf("no joined control-plane node found for cluster %s", clusterID)
+	return sources, nil
 }
 
 func (a *Activities) validateEtcdQuota(ctx context.Context, cluster db.Cluster) error {
@@ -242,7 +260,7 @@ func (a *Activities) validateEtcdQuota(ctx context.Context, cluster db.Cluster) 
 
 	var joinedCPNodes []db.Node
 	for _, node := range cpNodes {
-		if node.Conditions.Joined.Status == db.ConditionStatusTrue && node.IP != "" {
+		if nodes.IsJoinedWithAddress(node) {
 			joinedCPNodes = append(joinedCPNodes, node)
 		}
 	}
@@ -318,6 +336,36 @@ func validateEtcdQuotaValue(nodeName, quota string) error {
 	return nil
 }
 
+// kubeadmJoinString returns the command that joins node, from one of sources.
+// On a relay cluster every join, worker or control-plane, takes the token-only
+// command from GetKubeadmJoinCommand, which uploads no certificates; a
+// control-plane node already holds the shared material from
+// DeliverSharedMaterial. Otherwise the legacy join strings from the first
+// source carry the certificate key.
+func (a *Activities) kubeadmJoinString(ctx context.Context, cluster db.Cluster, sources []db.Node, node db.Node) (string, error) {
+	var joinString string
+	if materialrelay.UsesRelay(cluster) {
+		var err error
+		joinString, err = a.getKubeadmJoinCommand(ctx, cluster.ID, sources)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		joinStrings, err := a.getKubeadmJoinStrings(ctx, sources[0])
+		if err != nil {
+			return "", err
+		}
+		joinString = joinStrings.GetWorkerJoinString()
+		if node.ControlPlane {
+			joinString = joinStrings.GetControlplaneJoinString()
+		}
+	}
+	if joinString == "" {
+		return "", fmt.Errorf("agent returned empty kubeadm join string")
+	}
+	return joinString, nil
+}
+
 func (a *Activities) getKubeadmJoinStrings(ctx context.Context, cpNode db.Node) (*nvkeproto.KubeadmJoinStringResponse, error) {
 	entry, _ := joinStringCache.LoadOrStore(cpNode.ClusterID, &cachedJoinStrings{})
 	cached, ok := entry.(*cachedJoinStrings)
@@ -351,6 +399,56 @@ func (a *Activities) getKubeadmJoinStrings(ctx context.Context, cpNode db.Node) 
 		ControlplaneJoinString: cached.controlPlaneJoin,
 		WorkerJoinString:       cached.workerJoin,
 	}, nil
+}
+
+// getKubeadmJoinCommand returns the token-only join command of the
+// cluster, from joinCommandCache while it is fresh. Otherwise it asks each
+// source in turn, and moves to the next while one is unreachable, times out or
+// runs an agent without the relay.
+func (a *Activities) getKubeadmJoinCommand(ctx context.Context, clusterID uuid.UUID, sources []db.Node) (string, error) {
+	entry, _ := joinCommandCache.LoadOrStore(clusterID, &cachedJoinCommand{})
+	cached, ok := entry.(*cachedJoinCommand)
+	if !ok {
+		return "", fmt.Errorf("join command cache contained unexpected type %T", entry)
+	}
+
+	cached.mu.Lock()
+	defer cached.mu.Unlock()
+
+	if cached.joinString != "" && time.Since(cached.fetchedAt) < joinStringCacheTTL {
+		return cached.joinString, nil
+	}
+
+	var resp *nvkeproto.GetKubeadmJoinCommandResponse
+	var err error
+	for _, source := range sources {
+		resp, err = a.joinCommandFrom(ctx, source)
+		if err == nil {
+			break
+		}
+		code := status.Code(err)
+		if ctx.Err() != nil || (code != codes.Unavailable && code != codes.DeadlineExceeded && code != codes.Unimplemented) {
+			break
+		}
+		activity.GetLogger(ctx).Warn("join command source failed; trying the next source", "source", source.Name, "error", err)
+	}
+	if err != nil {
+		return "", err
+	}
+	joinString := stripJoinString(resp.GetJoinCommand())
+	if joinString != "" {
+		cached.joinString = joinString
+		cached.fetchedAt = time.Now()
+	}
+	return joinString, nil
+}
+
+// joinCommandFrom bounds one GetKubeadmJoinCommand call, so a source
+// that hangs leaves time for the next. The client's error names the source.
+func (a *Activities) joinCommandFrom(ctx context.Context, source db.Node) (*nvkeproto.GetKubeadmJoinCommandResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, joinCommandTimeout)
+	defer cancel()
+	return a.nodeAgentClient.GetKubeadmJoinCommand(ctx, source)
 }
 
 func stripJoinString(s string) string {

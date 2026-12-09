@@ -351,6 +351,10 @@ Defined in `pkg/agent/proto/node_agent.proto`. Grouped conceptually:
 `GetKubeadmStatus`, `ExecuteKubeadmPreflight`, `ExecuteNodePreflight`,
 `GetKubeadmJoinString`, `UpdateAndFetchKubeAdmJoinStrings`, `GetKubeconfig`.
 
+**Shared material**
+`BeginSharedMaterialReceive`, `ExportSharedMaterial`, `InstallSharedMaterial`,
+`GetKubeadmJoinCommand`.
+
 **CNI**
 `InstallCNI` (current). Legacy in-init CNI during `ExecuteKubeadmInit` when
 `no_cni_install` is false remains an internal code path only.
@@ -388,8 +392,10 @@ Defined in `pkg/agent/proto/node_agent.proto`. Grouped conceptually:
 - **Init:** either full `initConfig` YAML (`kubeadm init --config`) or CLI flags
   built from `podNetworkCidr`/`controlPlaneEndpoint`/`serviceCidr`/certSANs; pins
   `--kubernetes-version` (request field → kubeadm binary version). `--upload-certs`
-  always. Parses CP + worker join strings from output into state. Optionally runs
-  legacy in-init CNI (see 9.2). Disables kubelet self-registration on success.
+  unless `relay_shared_material` is set
+  ([shared material](../../controller/docs/shared-material.md)). Parses CP + worker
+  join strings from output into state. Optionally runs legacy in-init CNI (see
+  9.2). Disables kubelet self-registration on success.
 - **Join:** role inferred from `--control-plane` / `controlPlane:` in config. Writes
   encryption-config on CP joins when a key is supplied. Optional prerequisite files.
 - **Reset:** `kubeadm reset -f` with optional `--skip-phases` (notably

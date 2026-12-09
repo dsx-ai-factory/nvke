@@ -483,7 +483,8 @@ installed, so reclaiming a host for something else is manual:
 apt-get purge nvke-agent spire-agent
 ```
 
-A purge still leaves `/var/lib/nvke/state.json` and the two agent logs on disk.
+A purge still leaves `/var/lib/nvke/state.json`, the cluster pin
+`/var/lib/nvke/shared-material-cluster-id`, and the two agent logs on disk.
 
 **No command tears down a site cluster.** `nvkectl delete` covers tenant clusters
 and node pools only. Reversing `nvkectl bootstrap site` is manual.

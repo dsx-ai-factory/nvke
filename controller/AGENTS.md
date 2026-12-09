@@ -137,6 +137,7 @@ All metric names use the `nvke_controller_` prefix — never `cwe_` (legacy) (e.
 │   ├── controllers/        # Background controllers (auto-provisioner, health checks)
 │   ├── db/                 # Database layer (Bun ORM, migrations)
 │   │   └── migrations/     # Database migration files
+│   ├── materialrelay/      # Shared-material relay: orders the agent calls for each control-plane join; stores nothing
 │   ├── server/             # HTTP server and API handlers
 │   └── temporal/
 │       ├── activities/     # Temporal activity implementations
