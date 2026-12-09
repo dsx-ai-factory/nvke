@@ -15,7 +15,7 @@ resolves it and writes the lock beside it (#2204). Render (#2207), publish
 The types, reader, validator and writer are in `os-image/internal/release/lock.go`.
 Resolution and `lock --check` are not written yet.
 
-Decisions from review are recorded inline. The questions still open are at the end.
+Decisions from review are recorded inline, and the rest are settled at the end.
 
 ## Shape
 
@@ -80,7 +80,7 @@ sealed lock that publish writes, never the committed one.
 | `metadata.name`, `.series` | Copied from the spec it sits beside | C R P V |
 | `metadata.spec` | `SpecDigest`: the SHA256 of the parsed spec's JSON, not the file bytes, so comment-only edits don't force a relock | C |
 | `metadata.resolver` | apt's version and the image it ran in | C |
-| `inputs.ubuntu.archive`, `.snapshot` | Snapshot base and ID. A mirror of the service may replace the base at fetch time, but never the ID | C P |
+| `inputs.ubuntu.archive`, `.snapshot` | Snapshot base and ID, the same for both architectures: the service serves arm64 from `/ubuntu`, and `/ubuntu-ports` answers 401 ([ubuntu-snapshot.md](ubuntu-snapshot.md)). A mirror of the service may replace the base at fetch time, but never the ID | C P |
 | `inputs.mirrors[]` | Third-party sources, each pinned by the SHA256 of its `InRelease`. Empty today | C P |
 | `inputs.locks[]` | Every component lock **file** used, per arch, with its SHA256. The spec lists only the directories | C P |
 | `packages.<arch>` | The list resolved for one target architecture. `arch: all` entries appear under both | C R P V |
@@ -187,8 +187,9 @@ request is:
 - The spec lists no Kubernetes or CNI versions (#2209). The catalog is exactly
   what the kubeadm-distro and CNI component locks under `inputs.locks` hold.
 
-**Open (Q1).** One component per package, so `nvke-cni-calico-manifests` would
-be in main only.
+- Each package is in exactly one component. A catalog deb the base depends on,
+  such as `nvke-cni-calico-manifests-3.30.1`, is in `main` only, and a node
+  reaches it there.
 
 ## `lock --check`
 
@@ -245,11 +246,16 @@ so a spec edit never drags in upstream churn.
 - A field whose meaning changes, or whose absence would change meaning, needs
   v2. Readers then accept both versions and convert in memory.
 
-## Open questions
+## Settled in this document
 
-1. **Catalog.** One component per package?
-2. **arm64 archive path.** `/ubuntu` per [ubuntu-snapshot.md](ubuntu-snapshot.md),
-   or `ubuntu-ports` per #2206? If they differ, `archive` becomes per arch.
-3. **Resolver.** Run in a target-series container pinned by digest? Host apt
-   could choose differently than the builder.
-4. **File extension.** `.lock.yaml` or `.lock`. Not blocking.
+Beyond the review decisions above, these are settled, and reviewers can push
+back on them here:
+
+- **One archive for both architectures.** #2206 shipped `/ubuntu` for arm64 as
+  well, so `inputs.ubuntu.archive` stays a single field.
+- **One component per package**, as above.
+- **The resolver** runs apt inside the target series' `ubuntu` image, pinned by
+  digest and recorded in `metadata.resolver.image`. apt differs between noble
+  and resolute, and a host apt could choose differently than the builder.
+- **The file name** is `<ver>.lock.yaml`, beside `<ver>.yaml`, so editors and
+  linters treat it as YAML.
