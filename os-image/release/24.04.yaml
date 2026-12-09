@@ -40,7 +40,9 @@ spec:
       depends:
         # The live-server installer's seeds, less ubuntu-server-minimal: it is
         # the only package that hard-depends on snapd. What only it kept is named
-        # below. Entries marked "decide" change node behaviour; see #2203.
+        # below (#2203). Kept for now: ubuntu-drivers-common, kdump-tools on 26.04,
+        # open-iscsi (through ubuntu-server) and mokutil (through bootloader).
+        # Each is on today's images and changes node behaviour if dropped.
         - ubuntu-minimal
         - ubuntu-standard
         - ubuntu-server
@@ -48,7 +50,7 @@ spec:
         - systemd-resolved
         - apparmor
         - unminimize
-        - ubuntu-drivers-common   # decide: GPU driver detection
+        - ubuntu-drivers-common   # GPU driver detection
         - nvke-agent
         - spire-agent
         - nvke-cni-calico-manifests-3.30.1
