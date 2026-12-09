@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -418,37 +419,6 @@ func TestChartValidation(t *testing.T) {
     }
   }
 }`, "key"},
-		{`{
-  "controller": {
-    "enabled": false
-  },
-  "state": {
-    "rbac": {
-      "tenantAPIBindings": [
-        {
-          "namespace": "tenant-a",
-          "subjects": [
-            {
-              "kind": "ServiceAccount",
-              "name": "first",
-              "namespace": "runtime"
-            }
-          ]
-        },
-        {
-          "namespace": "tenant-a",
-          "subjects": [
-            {
-              "kind": "ServiceAccount",
-              "name": "second",
-              "namespace": "runtime"
-            }
-          ]
-        }
-      ]
-    }
-  }
-}`, "one state.rbac.tenantAPIBindings entry per namespace"},
 		{`{"manager":{"nvkeController":{"endpoint":""}}}`, "manager.nvkeController.endpoint"},
 		{`{"manager":{"nvkeController":{"endpoint":"invalid"}}}`, "endpoint"},
 		{`{
@@ -492,26 +462,6 @@ func TestChartValidation(t *testing.T) {
     ]
   }
 }`, "manager.nvkeController"},
-		{`{
-  "controller": {
-    "enabled": false
-  },
-  "state": {
-    "rbac": {
-      "tenantAPIBindings": [
-        {
-          "subjects": [
-            {
-              "kind": "ServiceAccount",
-              "name": "api",
-              "namespace": "runtime"
-            }
-          ]
-        }
-      ]
-    }
-  }
-}`, "namespace"},
 		{`{
   "manager": {
     "image": {
@@ -756,16 +706,11 @@ func TestChartAPIBindings(t *testing.T) {
   },
   "state": {
     "rbac": {
-      "tenantAPIBindings": [
+      "tenantAPISubjects": [
         {
-          "namespace": "tenant-a",
-          "subjects": [
-            {
-              "kind": "ServiceAccount",
-              "name": "tenant-api",
-              "namespace": "runtime"
-            }
-          ]
+          "kind": "ServiceAccount",
+          "name": "tenant-api",
+          "namespace": "runtime"
         }
       ],
       "operatorAPISubjects": [
@@ -785,26 +730,23 @@ func TestChartAPIBindings(t *testing.T) {
 		t.Fatal("state bindings installed workloads or runtime identities")
 	}
 	var tenantRole, operatorRole bool
-	for _, role := range append(objectsOfKind(objects, "Role"), objectsOfKind(objects, "ClusterRole")...) {
+	for _, role := range objectsOfKind(objects, "ClusterRole") {
 		if !strings.HasSuffix(role.GetName(), "-api") {
 			continue
 		}
 		rules, _, _ := unstructured.NestedSlice(role.Object, "rules")
-		if len(rules) != 1 {
-			t.Fatalf("unexpected API rules: %v", rules)
-		}
-		resources, _, _ := unstructured.NestedStringSlice(rules[0].(map[string]any), "resources")
 		if strings.HasSuffix(role.GetName(), "tenant-api") {
-			tenantRole = role.GetNamespace() == "tenant-a" && len(resources) == 1 && resources[0] == "nvkeclusters"
-		} else {
+			tenantRole = role.GetKind() == "ClusterRole" && tenantResources(rules)["nvkeclusters"]
+		} else if len(rules) == 1 {
+			resources, _, _ := unstructured.NestedStringSlice(rules[0].(map[string]any), "resources")
 			wantResources := "clusterreleases,machineimages,controlplaneclasses,clusterreleasechannels,nodeprofiles"
-			operatorRole = role.GetKind() == "ClusterRole" && strings.Join(resources, ",") == wantResources
+			operatorRole = strings.Join(resources, ",") == wantResources
 		}
 	}
-	if len(objectsOfKind(objects, "RoleBinding")) != 1 || len(objectsOfKind(objects, "ClusterRoleBinding")) != 2 {
+	if len(objectsOfKind(objects, "RoleBinding")) != 0 || len(objectsOfKind(objects, "ClusterRoleBinding")) != 2 {
 		t.Fatal("missing or excessive API bindings")
 	}
-	assertTenantCatalogPermissions(t, objects)
+	assertTenantAPIPermissions(t, objects)
 	if !tenantRole || !operatorRole {
 		t.Fatal("API permissions do not match existing registrations")
 	}
@@ -816,7 +758,7 @@ func TestChartAPIBindings(t *testing.T) {
 			subjects, _, _ := unstructured.NestedSlice(binding.Object, "subjects")
 			subject := subjects[0].(map[string]any)
 			if strings.HasSuffix(binding.GetName(), "tenant-api") {
-				if binding.GetNamespace() != "tenant-a" ||
+				if binding.GetNamespace() != "" ||
 					subject["kind"] != "ServiceAccount" || subject["namespace"] != "runtime" {
 					t.Fatalf("wrong tenant binding: %v", binding)
 				}
@@ -1045,34 +987,57 @@ func TestChartAdmissionKustomizationListsEveryPolicy(t *testing.T) {
 	}
 }
 
-func assertTenantCatalogPermissions(t *testing.T, objects []unstructured.Unstructured) {
+func assertTenantAPIPermissions(t *testing.T, objects []unstructured.Unstructured) {
 	t.Helper()
-	var catalog bool
+	var ok bool
 	for _, role := range objectsOfKind(objects, "ClusterRole") {
-		if !strings.HasSuffix(role.GetName(), "tenant-catalog") {
+		if !strings.HasSuffix(role.GetName(), "tenant-api") {
 			continue
 		}
 		rules, _, _ := unstructured.NestedSlice(role.Object, "rules")
-		seen := map[string]bool{}
+		seen := tenantResources(rules)
 		for _, raw := range rules {
 			rule := raw.(map[string]any)
+			resources, _, _ := unstructured.NestedStringSlice(rule, "resources")
 			verbs, _, _ := unstructured.NestedStringSlice(rule, "verbs")
-			for _, verb := range verbs {
-				if verb != "get" && verb != "list" {
-					t.Fatalf("catalog permission allows writes: %v", rule)
+			sort.Strings(verbs)
+			got := strings.Join(verbs, ",")
+			for _, resource := range resources {
+				switch resource {
+				case "namespaces":
+					if got != "create" {
+						t.Fatalf("namespaces verbs: %v", verbs)
+					}
+				case "nvkeclusters":
+					if got != "create,delete,get,list,patch" {
+						t.Fatalf("nvkeclusters verbs: %v", verbs)
+					}
+				default:
+					for _, verb := range verbs {
+						if verb != "get" && verb != "list" {
+							t.Fatalf("catalog permission allows writes: %v", rule)
+						}
+					}
 				}
 			}
-			resources, _, _ := unstructured.NestedStringSlice(rule, "resources")
-			for _, resource := range resources {
-				seen[resource] = true
-			}
 		}
-		catalog = len(seen) == 5 && seen["controlplaneclasses"] && seen["clusterreleasechannels"] &&
-			seen["nodeprofiles"] && seen["clusterreleases"] && seen["machineimages"]
+		ok = len(seen) == 7 && seen["namespaces"] && seen["nvkeclusters"] && seen["controlplaneclasses"] &&
+			seen["clusterreleasechannels"] && seen["nodeprofiles"] && seen["clusterreleases"] && seen["machineimages"]
 	}
-	if !catalog {
-		t.Fatal("tenant catalog read permissions are missing or excessive")
+	if !ok {
+		t.Fatal("tenant API permissions are missing or excessive")
 	}
+}
+
+func tenantResources(rules []any) map[string]bool {
+	seen := map[string]bool{}
+	for _, raw := range rules {
+		resources, _, _ := unstructured.NestedStringSlice(raw.(map[string]any), "resources")
+		for _, resource := range resources {
+			seen[resource] = true
+		}
+	}
+	return seen
 }
 
 func TestChartArgumentValues(t *testing.T) {
@@ -1094,10 +1059,7 @@ func TestChartNumericNamespaces(t *testing.T) {
 	objects, output, err := renderChart(t, `{
   "controller":{"enabled":false},
   "state":{"namespace":"123","rbac":{
-    "subjects":[{"kind":"User","name":"manager","apiGroup":"rbac.authorization.k8s.io"}],
-    "tenantAPIBindings":[{"namespace":"456","subjects":[
-      {"kind":"User","name":"tenant-api","apiGroup":"rbac.authorization.k8s.io"}
-    ]}]
+    "subjects":[{"kind":"User","name":"manager","apiGroup":"rbac.authorization.k8s.io"}]
   }}
 }`)
 	if err != nil {
@@ -1112,7 +1074,7 @@ func TestChartNumericNamespaces(t *testing.T) {
 			}
 			namespaces[namespace]++
 		}
-		if len(namespaces) != 2 || namespaces["123"] != 1 || namespaces["456"] != 1 {
+		if len(namespaces) != 1 || namespaces["123"] != 1 {
 			t.Fatalf("%s namespaces changed: %v", kind, namespaces)
 		}
 	}

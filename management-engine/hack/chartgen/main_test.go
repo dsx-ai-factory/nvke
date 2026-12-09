@@ -327,8 +327,7 @@ func checkGeneratedAPIs(t *testing.T, run func(string, ...string) []byte, omitEn
     "enabled": false
   },
   "tenantAPI": {
-    "enabled": true,
-    "namespace": "tenant-one"
+    "enabled": true
   },
   "operatorAPI": {
     "enabled": true

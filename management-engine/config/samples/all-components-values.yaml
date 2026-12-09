@@ -9,7 +9,7 @@ manager:
 state:
   configMaps:
     - name: infra-templates
-      namespace: tenant-a
+      namespace: cluster-service-system
       data:
         clusterTmpl: |
           {
@@ -65,9 +65,8 @@ state:
             }
           }
 
-# Internal APIs; caller authentication is supplied by follow-up integration work.
+# Internal APIs; supply authentication and authorization settings for your environment.
 tenantAPI:
   enabled: true
-  namespace: tenant-a
 operatorAPI:
   enabled: true

@@ -15,6 +15,20 @@
 {{- range $document := regexSplit "(?m)^---[ \t]*$" ($.Files.Get $path) -1 }}
 {{- $object := fromYaml $document }}
 {{- if $object.kind }}
+{{- if eq $object.kind "ValidatingAdmissionPolicy" }}
+{{- $subjects := list }}
+{{- if eq $object.metadata.name "tenant-namespace-create.service.nvke.nvidia.com" }}
+{{- $subjects = include "management-engine.tenantAPISubjects" $ | fromYamlArray }}
+{{- else if eq $object.metadata.name "manager-namespace-delete.service.nvke.nvidia.com" }}
+{{- $subjects = include "management-engine.managerSubjects" $ | fromYamlArray }}
+{{- end }}
+{{- $identities := include "management-engine.admissionIdentities" $subjects | fromYaml }}
+{{- range $variable := default list $object.spec.variables }}
+{{- if hasKey $identities $variable.name }}
+{{- $_ := set $variable "expression" (get $identities $variable.name) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $retention := dict "helm.sh/resource-policy" "keep" "argocd.argoproj.io/sync-wave" "-1" "argocd.argoproj.io/sync-options" "Prune=false" }}
 {{- $_ := set $object.metadata "annotations" (merge $retention (default dict $object.metadata.annotations)) }}
 ---
