@@ -48,6 +48,10 @@ func Open(dir, clusterUUID string) (*Store, error) {
 		if string(got) != clusterUUID {
 			return nil, fmt.Errorf("%s belongs to cluster %q, not %q", dir, got, clusterUUID)
 		}
+		// Rewriting the same bytes completes any directory sync that the attempt which wrote the marker missed.
+		if err := writeOnce(marker, got, 0o600); err != nil {
+			return nil, fmt.Errorf("syncing the cluster marker in %s: %w", dir, err)
+		}
 		return s, nil
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, fmt.Errorf("reading cluster marker: %w", err)

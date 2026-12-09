@@ -155,11 +155,9 @@ func TestNoTemporaryFilesLeft(t *testing.T) {
 	assert.Empty(t, leftovers)
 }
 
-func TestRetrySyncsWhatAFailedWriteMissed(t *testing.T) {
-	base := t.TempDir()
-	pki := filepath.Join(base, "pki")
-	s := open(t, pki)
-
+// failFirstSync makes the next directory sync fail and records the directories synced after it.
+func failFirstSync(t *testing.T) *[]string {
+	t.Helper()
 	var synced []string
 	failOnce := true
 	syncDirFunc = func(dir string) error {
@@ -171,11 +169,32 @@ func TestRetrySyncsWhatAFailedWriteMissed(t *testing.T) {
 		return syncDir(dir)
 	}
 	t.Cleanup(func() { syncDirFunc = syncDir })
+	return &synced
+}
+
+func TestRetrySyncsWhatAFailedWriteMissed(t *testing.T) {
+	base := t.TempDir()
+	pki := filepath.Join(base, "pki")
+	s := open(t, pki)
+	synced := failFirstSync(t)
 
 	require.Error(t, s.WriteKey(EtcdCA, []byte("key")), "the first directory sync fails")
 	require.NoError(t, s.WriteKey(EtcdCA, []byte("key")), "a retry with the same bytes succeeds")
 	for _, dir := range []string{filepath.Join(pki, "etcd"), pki, base, "/"} {
-		assert.Contains(t, synced, dir, "the retry syncs every directory up to the root")
+		assert.Contains(t, *synced, dir, "the retry syncs every directory up to the root")
 	}
 	assert.Error(t, s.WriteKey(EtcdCA, []byte("other")), "different bytes still fail")
+}
+
+func TestOpenRetrySyncsTheMarker(t *testing.T) {
+	pki := filepath.Join(t.TempDir(), "pki")
+	synced := failFirstSync(t)
+
+	_, err := Open(pki, cluster)
+	require.Error(t, err, "the first directory sync fails")
+	open(t, pki)
+	assert.Contains(t, *synced, filepath.Join(pki, stateDir), "the retry syncs the marker's directory")
+	assert.Contains(t, *synced, pki, "the retry syncs the PKI directory")
+	_, err = Open(pki, "another-cluster")
+	assert.ErrorContains(t, err, "belongs to cluster", "another cluster is still refused")
 }
