@@ -21,6 +21,9 @@
 {{- range $api.args -}}
 {{- if hasPrefix "-" . -}}
 {{- $flag := trimAll "-" (first (splitList "=" .)) -}}
+{{- if and (eq $key "operatorAPI") (eq $flag "namespace") -}}
+{{- fail "operatorAPI does not support --namespace" -}}
+{{- end -}}
 {{- if has $flag (list "kubeconfig" "context" "listen") -}}
 {{- fail (printf "%s: configure %s through named chart values, not args" $key $flag) -}}
 {{- end -}}

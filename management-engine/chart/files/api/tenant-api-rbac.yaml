@@ -13,7 +13,7 @@ kind: ClusterRole
 metadata:
   name: management-engine-tenant-api
 rules:
-# Cluster-wide: the server creates default-tenant and tenant-<caller> at request time.
+# Namespace creation supports the planned caller-scoped namespace resolver.
 - apiGroups: [""]
   resources: [namespaces]
   verbs: [create]

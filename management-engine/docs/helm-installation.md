@@ -79,7 +79,8 @@ Render all components from one values file:
 helm template cluster-service chart --namespace cluster-service-system -f config/samples/all-components-values.yaml
 ```
 
-Create `tenant-a` before installation. The sample includes the development
+Create `tenant-a` before installation with labels `nvke.nvidia.com/tenant: "true"`
+and `nvke.nvidia.com/tenant-id: a`. The sample includes the development
 infrastructure templates from the manager example; replace those and all image
 inputs with compatible site artifacts. Both APIs are disabled by default, so
 existing manager/state values retain their behavior. To install only APIs, set
@@ -101,8 +102,13 @@ Each `tenantAPI` and `operatorAPI` section accepts these settings:
 | `stateAccess.mode`, `stateAccess.kubeconfigSecret.name`, `.key`, `stateAccess.context` | Local ServiceAccount access or an existing remote kubeconfig reference. |
 | `args` | Additional server options, including `--field-naming=snake_case` or `--field-naming=camelCase`. |
 
-The tenant server selects the namespace for each request. The chart binds
-the tenant ServiceAccount to one ClusterRole: create namespaces,
+The current tenant server uses one fixed namespace for all requests: `tenant-test`
+by default, or the value of `--namespace` in `tenantAPI.args`. Create and label
+that namespace before enabling the admission policies. The sample explicitly
+selects `tenant-a`. Caller-scoped namespace routing is separate work; this chart
+does not provide isolation between tenants sharing that fixed namespace.
+
+The chart binds the tenant ServiceAccount to one ClusterRole: create namespaces,
 manage NVKEClusters, and read the catalog. It binds the operator ServiceAccount
 to the operator role. Existing subjects in `state.rbac.tenantAPISubjects` and
 `operatorAPISubjects` are preserved.
@@ -194,8 +200,10 @@ The chart installs four fail-closed admission policies alongside component RBAC:
   permission is delivered with this guard; the guard does not check emptiness.
 
 Policy identities come from the same local ServiceAccount or external User/Group
-subjects as the RBAC bindings. API authorization still isolates callers behind
-those component identities. Kustomize users must patch the policy identity lists
+subjects as the RBAC bindings. These policies constrain component permissions;
+they do not isolate tenants from each other. Authentication and authorization
+default to off, and the current namespace resolver is fixed even when they are
+enabled. Kustomize users must patch the policy identity lists
 when changing the shipped datastore identities.
 
 Before enabling the policies, label existing tenant namespaces with both correct

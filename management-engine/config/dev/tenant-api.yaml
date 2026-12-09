@@ -16,7 +16,7 @@ spec:
       labels:
         app.kubernetes.io/name: management-engine-tenant-api
     spec:
-      # Workload datastore access only. With authorization off, clusters land in default-tenant.
+      # Workload datastore access only. The current API defaults to tenant-test.
       serviceAccountName: management-engine-tenant-api
       automountServiceAccountToken: true
       securityContext:

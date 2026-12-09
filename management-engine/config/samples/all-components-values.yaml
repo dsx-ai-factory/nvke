@@ -68,5 +68,7 @@ state:
 # Internal APIs; caller authentication is supplied by follow-up integration work.
 tenantAPI:
   enabled: true
+  args:
+    - --namespace=tenant-a
 operatorAPI:
   enabled: true

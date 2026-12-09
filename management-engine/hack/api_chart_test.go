@@ -124,6 +124,9 @@ func apiObject(t *testing.T, objects []unstructured.Unstructured, kind, name str
 
 func TestChartAPIValidation(t *testing.T) {
 	for _, tc := range []struct{ name, values, want string }{
+		{"operator namespace", `{"operatorAPI":{"enabled":true,"args":["--namespace=tenant-a"]}}`,
+			"operatorAPI does not support --namespace"},
+		{"legacy tenant bindings", `{"state":{"rbac":{"tenantAPIBindings":[]}}}`, "use state.rbac.tenantAPISubjects"},
 		{"missing image",
 			`{"operatorAPI":{"enabled":true,"image":{"repository":""}}}`,
 			"operatorAPI.image.repository is required"},
@@ -385,6 +388,11 @@ func TestChartAPIExamples(t *testing.T) {
 			}
 			if len(objectsOfKind(objects, "Deployment")) != want {
 				t.Fatal("example omitted workloads")
+			}
+			tenant := apiObject(t, objects, "Deployment", "cluster-service-tenant-api")
+			containers, _, _ := unstructured.NestedSlice(tenant.Object, "spec", "template", "spec", "containers")
+			if !strings.Contains(fmt.Sprint(containers[0].(map[string]any)["args"]), "--namespace=tenant-a") {
+				t.Fatal("example omitted explicit tenant namespace")
 			}
 		})
 	}
