@@ -37,3 +37,4 @@ the chart package. Set `CHART_OUTPUT_DIR` to choose the output directory. To
 publish the archive, use `helm push <archive> oci://<registry>/<namespace>`.
 Run `make -C cluster-api-provider-provisioned chart-check` to lint the staged
 chart and compare its packaged render with the nvkectl bootstrap manifest.
+Both Make targets require the Helm version pinned in `make/tool-versions.mk`.
