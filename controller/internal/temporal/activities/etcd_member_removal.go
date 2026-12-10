@@ -95,11 +95,16 @@ func (a *Activities) pickEtcdMemberRemovalExecutor(ctx context.Context, input Et
 // etcdPeerURL is the peer URL kubeadm gives the node's etcd member: the join
 // configuration advertises the node's IP, and kubeadm builds the peer URL from
 // it. It finds a member whose join stopped before etcd started and gave it a name.
+// kubeadm writes the address in canonical form, as net.IP.String does.
 func etcdPeerURL(node db.Node) string {
 	if node.IP == "" {
 		return ""
 	}
-	return "https://" + net.JoinHostPort(node.IP, "2380")
+	host := node.IP
+	if ip := net.ParseIP(host); ip != nil {
+		host = ip.String()
+	}
+	return "https://" + net.JoinHostPort(host, "2380")
 }
 
 func (a *Activities) removeEtcdMemberWithLegacyRunbook(ctx context.Context, input EtcdMemberRemovalInput, executor db.Node) error {

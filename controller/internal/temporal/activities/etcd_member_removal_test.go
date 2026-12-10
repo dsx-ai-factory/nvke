@@ -30,6 +30,7 @@ func TestRemoveEtcdMemberUsesSurvivingNode(t *testing.T) {
 	}{
 		{name: "sends the peer URL of an IPv4 node", targetIP: "10.0.0.3", wantPeerURL: "https://10.0.0.3:2380"},
 		{name: "sends the peer URL of an IPv6 node", targetIP: "fd00::3", wantPeerURL: "https://[fd00::3]:2380"},
+		{name: "sends the canonical peer URL of an IPv6 node written out in full", targetIP: "fd00:0:0:0:0:0:0:3", wantPeerURL: "https://[fd00::3]:2380"},
 		{name: "sends no peer URL for a node without an IP"},
 	}
 	for _, tt := range tests {

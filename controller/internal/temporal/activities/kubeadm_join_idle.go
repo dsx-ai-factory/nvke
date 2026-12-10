@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/activity"
+
+	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 )
 
 // KubeadmJoinIdleOutcome is how WaitForKubeadmJoinIdle stopped waiting.
@@ -54,14 +56,11 @@ func (a *Activities) WaitForKubeadmJoinIdle(ctx context.Context, input WaitForKu
 	}
 
 	cancelStart := time.Now()
-	cancelCtx, cancel := context.WithTimeout(ctx, min(input.UnreachableAfter, input.Timeout))
-	canceled, err := a.nodeAgentClient.CancelKubeadmJoin(cancelCtx, node)
-	cancel()
+	err = a.tryCancelKubeadmJoin(ctx, node, input)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if err == nil {
-		logger.Info("No kubeadm join in flight", "nodeName", node.Name, "canceled", canceled)
 		return KubeadmJoinIdle, nil
 	}
 	logger.Info("Could not cancel the kubeadm join; waiting for it instead", "nodeName", node.Name, "error", err)
@@ -71,23 +70,15 @@ func (a *Activities) WaitForKubeadmJoinIdle(ctx context.Context, input WaitForKu
 	defer ticker.Stop()
 
 	// A failed cancel starts the unreachable window, so an agent that doesn't
-	// answer still ends the wait after UnreachableAfter, not twice that.
-	// An answer to the first poll, as from an agent without the RPC, clears it.
+	// answer still ends the wait after UnreachableAfter, not twice that. The
+	// cancel used at most half of it, so the first poll still reaches an agent
+	// that answers. An answer, as from an agent without the RPC, clears it.
 	lastErr := err.Error()
 	failingSince := cancelStart
 	var status, phase string
 	for {
 		callStart := time.Now()
-		// A call may run only until the agent counts as unreachable or the wait
-		// runs out, whichever comes first.
-		callDeadline := callStart.Add(input.UnreachableAfter)
-		if !failingSince.IsZero() {
-			callDeadline = failingSince.Add(input.UnreachableAfter)
-		}
-		if deadline.Before(callDeadline) {
-			callDeadline = deadline
-		}
-		callCtx, cancel := context.WithDeadline(ctx, callDeadline)
+		callCtx, cancel := context.WithDeadline(ctx, statusCallDeadline(callStart, failingSince, deadline, input.UnreachableAfter))
 		resp, err := a.nodeAgentClient.GetKubeadmStatus(callCtx, node)
 		cancel()
 		if ctx.Err() != nil {
@@ -124,4 +115,32 @@ func (a *Activities) WaitForKubeadmJoinIdle(ctx context.Context, input WaitForKu
 		case <-ticker.C:
 		}
 	}
+}
+
+// tryCancelKubeadmJoin asks the agent to cancel its kubeadm join, and returns
+// nil once the agent has no join running. The call may use half of
+// UnreachableAfter, so a cancel that times out, as on an agent busy with a
+// reset, leaves the first status poll the other half.
+func (a *Activities) tryCancelKubeadmJoin(ctx context.Context, node db.Node, input WaitForKubeadmJoinIdleInput) error {
+	cancelCtx, cancel := context.WithTimeout(ctx, min(input.UnreachableAfter/2, input.Timeout))
+	defer cancel()
+	canceled, err := a.nodeAgentClient.CancelKubeadmJoin(cancelCtx, node)
+	if err != nil {
+		return err
+	}
+	activity.GetLogger(ctx).Info("No kubeadm join in flight", "nodeName", node.Name, "canceled", canceled)
+	return nil
+}
+
+// statusCallDeadline bounds a status call: it may run only until the agent
+// counts as unreachable or the wait runs out, whichever comes first.
+func statusCallDeadline(callStart, failingSince, deadline time.Time, unreachableAfter time.Duration) time.Time {
+	callDeadline := callStart.Add(unreachableAfter)
+	if !failingSince.IsZero() {
+		callDeadline = failingSince.Add(unreachableAfter)
+	}
+	if deadline.Before(callDeadline) {
+		return deadline
+	}
+	return callDeadline
 }

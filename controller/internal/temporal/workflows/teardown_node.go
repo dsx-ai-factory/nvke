@@ -423,12 +423,13 @@ const (
 	kubeadmJoinIdleUnreachableAfter = 2 * time.Minute
 )
 
-// waitForInFlightKubeadmJoin stops a kubeadm join the agent may still be
-// running on a control-plane node that never joined. Canceling JoinNode doesn't
+// waitForInFlightKubeadmJoin tries to stop a kubeadm join the agent may still
+// be running on a control-plane node that never joined. Canceling JoinNode doesn't
 // stop it, and a join that hasn't reached etcd-join would add the etcd member
 // back after removeControlPlaneEtcdMember, for a machine about to be deleted.
 // The activity cancels the join on the agent, and waits it out on an agent that
-// can't. A node that never reached ReadyToJoin never started a join. Best
+// can't. Teardown goes on whatever the outcome; the activity logs which one it
+// was. A node that never reached ReadyToJoin never started a join. Best
 // effort, like attemptKubeadmReset.
 func waitForInFlightKubeadmJoin(ctx workflow.Context, node db.Node) {
 	if workflow.GetVersion(ctx, kubeadmJoinIdleChangeID, workflow.DefaultVersion, 1) == workflow.DefaultVersion ||

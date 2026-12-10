@@ -133,6 +133,14 @@ func TestWaitForKubeadmJoinIdleCancelsTheJoin(t *testing.T) {
 	refused := func(context.Context) (*nvkeproto.KubeadmStatusResponse, error) {
 		return nil, errors.New("connection refused")
 	}
+	// joinFailedInTime answers like a gRPC call: not at all once its deadline
+	// has passed.
+	joinFailedInTime := func(ctx context.Context) (*nvkeproto.KubeadmStatusResponse, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return joinFailed(ctx)
+	}
 
 	tests := []struct {
 		name        string
@@ -146,8 +154,11 @@ func TestWaitForKubeadmJoinIdleCancelsTheJoin(t *testing.T) {
 		{name: "no join running", cancel: answer(false, nil), wantOutcome: KubeadmJoinIdle},
 		{name: "an agent without the RPC falls back to the poll", cancel: cancelUnimplemented, status: joinFailed, wantOutcome: KubeadmJoinIdle, wantPolled: true},
 		{name: "another error falls back to the poll", cancel: answer(false, errors.New("connection refused")), status: joinFailed, wantOutcome: KubeadmJoinIdle, wantPolled: true},
-		// The cancel is bounded by UnreachableAfter, and its time counts toward
-		// the poll's unreachable window, so the wait still ends after one window.
+		// A cancel that times out, as on an agent busy with a reset, leaves the
+		// first poll time to reach an agent that answers.
+		{name: "a cancel that times out falls back to the poll", cancel: hung, status: joinFailedInTime, wantOutcome: KubeadmJoinIdle, wantPolled: true},
+		// The cancel's time counts toward the poll's unreachable window, so the
+		// wait still ends after one window.
 		{
 			name:        "an agent that doesn't answer",
 			cancel:      hung,
