@@ -83,6 +83,9 @@ func TestChartRBACAuthorization(t *testing.T) {
 		{"manager", "coordination.k8s.io", "leases", "state", "leader", "get create update", true},
 		{"manager", "coordination.k8s.io", "leases", "org-a", "leader", "get create update", false},
 		{"manager", "", "events", "state", "event", "create patch", true},
+		{"manager", "", "configmaps", "state", "infra", "get", true},
+		{"manager", "", "configmaps", "state", "infra", "list watch create patch update delete", false},
+		{"manager", "", "configmaps", "state", "other", "get", false},
 		{"manager", "", "namespaces", "", "org-a", "delete", true},
 		{"manager", "", "namespaces", "", "org-a", "get list watch create patch update deletecollection", false},
 	}
@@ -101,9 +104,6 @@ func TestChartRBACAuthorization(t *testing.T) {
 	}
 	for component := range identities {
 		for _, resource := range []string{"secrets", "configmaps"} {
-			if component == "manager" && resource == "configmaps" {
-				continue
-			}
 			checks = append(checks, permissionCheck{
 				component, "", resource, "org-a", "private", "get list watch create patch update delete", false,
 			})
