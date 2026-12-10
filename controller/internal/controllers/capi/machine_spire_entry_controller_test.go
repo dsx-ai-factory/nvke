@@ -274,6 +274,22 @@ func TestMachineSpireEntryControllerReleasesTheHostOnlyAfterDeletingTheEntry(t *
 		require.Contains(t, getScopedMachine(t, controller).Annotations, shared.ClusterScopedSpireEntryHook)
 	})
 
+	t.Run("hook released when the Machine never had a SPIRE parent", func(t *testing.T) {
+		t.Parallel()
+		controller := newScopedEntryController(t, map[string]string{shared.ClusterScopedSpireEntryHook: "nvke"})
+		machine := getScopedMachine(t, controller)
+		delete(machine.Annotations, keys.MachineSpireAgentSpiffeIDPath.String())
+		require.NoError(t, controller.k8sClient.Update(t.Context(), machine))
+		deleteScopedMachine(t, controller)
+		controller.registeredPaths = func(context.Context, string) ([]string, error) {
+			return nil, errors.New("no parent to ask SPIRE about")
+		}
+
+		reconcileScopedMachine(t, controller)
+
+		require.NotContains(t, getScopedMachine(t, controller).Annotations, shared.ClusterScopedSpireEntryHook)
+	})
+
 	t.Run("hook kept when SPIRE cannot be read", func(t *testing.T) {
 		t.Parallel()
 		controller := newScopedEntryController(t, map[string]string{shared.ClusterScopedSpireEntryHook: "nvke"}, entry.DeepCopy())

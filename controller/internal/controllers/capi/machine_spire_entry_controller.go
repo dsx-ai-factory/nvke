@@ -388,7 +388,9 @@ func (c *MachineSpireEntryController) deleteMachineEntry(
 func (c *MachineSpireEntryController) clusterIdentityRegistered(ctx context.Context, machine *clusterv1.Machine, hostID string) (bool, error) {
 	parentPath := keys.MachineSpireAgentSpiffeIDPath.Value(machine.GetAnnotations())
 	if parentPath == "" {
-		return false, errors.New("the Machine has no SPIRE agent ID path")
+		// Reconcile applies no entry before the path is set, and nothing clears the path once it is, so a Machine
+		// deleted before its SPIRE identity source was ready never had a registration.
+		return false, nil
 	}
 	cluster := keys.MachineAgentIdentityCluster.Value(machine.GetAnnotations())
 	clusterID, err := uuid.Parse(cluster)
