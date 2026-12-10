@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Source-chart smoke test on a disposable Kind cluster. Requires Docker,
-# GNU Make, Helm, Helmfile, kubectl, OpenSSL, and Kind and clusterctl at the
+# Go, GNU Make, Helm, Helmfile, jq, kubectl, OpenSSL, and Kind and clusterctl at the
 # versions in make/tool-versions.mk. On macOS, run with MAKE=gmake.
 #
 # From the NVKE checkout, build the image and run the test:
@@ -24,7 +24,7 @@ if [[ "${provider_image##*/}" != ?*:?* || "$provider_image" == *@* ]]; then
   exit 2
 fi
 
-for tool in clusterctl helm helmfile kind kubectl openssl; do
+for tool in clusterctl go helm helmfile jq kind kubectl openssl; do
   command -v "$tool" >/dev/null || { echo "Required tool unavailable: $tool" >&2; exit 1; }
 done
 
@@ -70,6 +70,16 @@ provider_charts=("$tmp/charts/"*.tgz)
   exit 1
 }
 
+bundle="$tmp/bundle"
+mkdir -p "$bundle/charts"
+cp "$script_dir/helmfile.yaml" "$bundle/"
+cp -R "$postgres_chart" "$bundle/charts/postgresql"
+mv "${provider_charts[0]}" "$bundle/charts/provisioned.tgz"
+jq -n --arg repository "${provider_image%:*}" --arg tag "${provider_image##*:}" \
+  '{manager: {image: {$repository, $tag}}}' >"$bundle/provider-image.yaml"
+
+go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/install.test" ./internal/bootstrap/helmfile
+
 kind create cluster --name "$cluster" --kubeconfig "$kubeconfig" --wait 3m
 kind load docker-image "$provider_image" --name "$cluster"
 
@@ -80,6 +90,7 @@ printf 'overridesFolder: "${NVKE_SMOKE_OVERRIDES}"\ncert-manager:\n  version: "%
 NVKE_SMOKE_OVERRIDES="$tmp/overrides" clusterctl init --kubeconfig "$kubeconfig" --config "$tmp/clusterctl.yaml" \
   --core "cluster-api:$capi_version" --bootstrap "kubeadm:$capi_version" \
   --control-plane "kubeadm:$capi_version" --wait-providers
+unset GITHUB_TOKEN
 
 printf '%s' nvke_smoke >"$tmp/username"
 openssl rand -hex 24 | tr -d '\n' >"$tmp/password"
@@ -93,9 +104,8 @@ secret_version() {
 }
 
 sync_and_check() {
-  NVKE_SMOKE_POSTGRES_CHART="$postgres_chart" NVKE_SMOKE_PROVIDER_CHART="${provider_charts[0]}" \
-    NVKE_SMOKE_PROVIDER_REPOSITORY="${provider_image%:*}" NVKE_SMOKE_PROVIDER_TAG="${provider_image##*:}" \
-    helmfile --kubeconfig "$kubeconfig" --file "$script_dir/helmfile.yaml.gotmpl" sync --skip-deps
+  # Exercise caller-relative kubeconfig resolution from outside the bundle.
+  (cd "$tmp" && ./install.test -test.run '^TestInstallSourceCharts$' -bundle-dir bundle -kubeconfig kubeconfig)
   kubectl --kubeconfig "$kubeconfig" wait --for=condition=Established --timeout=2m \
     crd/provisionedclusters.infrastructure.cluster.x-k8s.io \
     crd/provisionedhostclaims.infrastructure.cluster.x-k8s.io \

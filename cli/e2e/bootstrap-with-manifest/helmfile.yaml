@@ -8,16 +8,15 @@ helmDefaults:
 releases:
   - name: postgres
     namespace: postgres
-    chart: {{ requiredEnv "NVKE_SMOKE_POSTGRES_CHART" | quote }}
+    chart: ./charts/postgresql
     values:
       - auth:
           existingSecret: nvke-smoke-postgres
   - name: provisioned
     namespace: provisioned-system
-    chart: {{ requiredEnv "NVKE_SMOKE_PROVIDER_CHART" | quote }}
+    chart: ./charts/provisioned.tgz
     values:
       - manager:
           image:
-            repository: {{ requiredEnv "NVKE_SMOKE_PROVIDER_REPOSITORY" | quote }}
-            tag: {{ requiredEnv "NVKE_SMOKE_PROVIDER_TAG" | quote }}
             pullPolicy: Never
+      - provider-image.yaml
