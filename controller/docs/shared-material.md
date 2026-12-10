@@ -128,8 +128,8 @@ Each call to a source gets 30 seconds. After any error, `ExportSharedMaterial` a
 source's error.
 
 A relay cluster can add or replace a control-plane node only while a source node has the cluster's
-material and its marker. A `legacy` join is unchanged: it takes its join strings from one joined
-control-plane node and tries no other, because each request uploads certificates.
+material and its marker. A `legacy` join takes its join strings from the first source, in the same
+order, and tries no other, because each request uploads certificates.
 
 The one-time key lives in the joining node agent's memory. Opening a copy, a later
 `BeginSharedMaterialReceive` or an agent restart drops it. After 15 minutes (`PendingKeyTTL`) it no
