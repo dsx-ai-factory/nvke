@@ -36,9 +36,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	internalv1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
+	"github.com/dsx-ai-factory/nvke/cluster-service/internal/nvkecontroller"
 	"github.com/dsx-ai-factory/nvke/controller/api"
-	internalv1 "github.com/dsx-ai-factory/nvke/management-engine/apis/v1"
-	"github.com/dsx-ai-factory/nvke/management-engine/internal/nvkecontroller"
 )
 
 const (

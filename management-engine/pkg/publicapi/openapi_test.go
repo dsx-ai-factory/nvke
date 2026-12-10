@@ -22,9 +22,9 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/dsx-ai-factory/nvke/auth/authz"
-	v1 "github.com/dsx-ai-factory/nvke/management-engine/apis/v1"
-	"github.com/dsx-ai-factory/nvke/management-engine/config/crd"
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/resource"
+	v1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
+	"github.com/dsx-ai-factory/nvke/cluster-service/config/crd"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/resource"
 )
 
 func loadDocument(t *testing.T, surface Surface, naming resource.Naming) *openapi3.T {

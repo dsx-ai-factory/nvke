@@ -8,7 +8,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/projection"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/projection"
 )
 
 // Cluster reuses the complete approved spec/status of NVKECluster.

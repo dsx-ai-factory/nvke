@@ -2,7 +2,7 @@
 
 package v1
 
-import "github.com/dsx-ai-factory/nvke/management-engine/pkg/projection"
+import "github.com/dsx-ai-factory/nvke/cluster-service/pkg/projection"
 
 // CatalogView projects the class using source-field opt-ins.
 func (in ControlPlaneClass) CatalogView() (CatalogEntry[CatalogControlPlaneClassSpec], error) {

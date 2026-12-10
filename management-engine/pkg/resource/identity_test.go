@@ -12,7 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	v1 "github.com/dsx-ai-factory/nvke/management-engine/apis/v1"
+	v1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
 )
 
 const testUID = "550e8400-e29b-41d4-a716-446655440000"

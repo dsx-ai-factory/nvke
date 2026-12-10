@@ -8,12 +8,12 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "management-engine.resourceName" (dict "suffix" (printf "%s-api" $surface) "context" $) }}
+  name: {{ include "cluster-service.resourceName" (dict "suffix" (printf "%s-api" $surface) "context" $) }}
   namespace: {{ $.Release.Namespace | quote }}
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: {{ include "management-engine.name" $ | quote }}
+      app.kubernetes.io/name: {{ include "cluster-service.name" $ | quote }}
       app.kubernetes.io/component: {{ printf "%s-api" $surface | quote }}
       app.kubernetes.io/instance: {{ $.Release.Name | quote }}
   policyTypes: [Ingress]

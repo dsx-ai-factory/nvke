@@ -22,9 +22,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	internalv1 "github.com/dsx-ai-factory/nvke/management-engine/apis/v1"
-	"github.com/dsx-ai-factory/nvke/management-engine/controllers"
-	"github.com/dsx-ai-factory/nvke/management-engine/internal/nvkecontroller"
+	internalv1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
+	"github.com/dsx-ai-factory/nvke/cluster-service/controllers"
+	"github.com/dsx-ai-factory/nvke/cluster-service/internal/nvkecontroller"
 	// +kubebuilder:scaffold:imports
 )
 

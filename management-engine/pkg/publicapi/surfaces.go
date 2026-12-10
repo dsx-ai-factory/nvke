@@ -6,8 +6,8 @@
 package publicapi
 
 import (
-	v1 "github.com/dsx-ai-factory/nvke/management-engine/apis/v1"
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/resource"
+	v1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/resource"
 )
 
 // tenantSurface and operatorSurface name the two public APIs.

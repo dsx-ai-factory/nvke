@@ -20,8 +20,8 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/auth/authn"
 	"github.com/dsx-ai-factory/nvke/auth/authz"
-	"github.com/dsx-ai-factory/nvke/management-engine/config/crd"
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/resource"
+	"github.com/dsx-ai-factory/nvke/cluster-service/config/crd"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/resource"
 )
 
 const (

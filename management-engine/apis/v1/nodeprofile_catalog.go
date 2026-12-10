@@ -2,7 +2,7 @@
 
 package v1
 
-import "github.com/dsx-ai-factory/nvke/management-engine/pkg/projection"
+import "github.com/dsx-ai-factory/nvke/cluster-service/pkg/projection"
 
 // NodeProfileCatalogSpec composes the included release and joined image fields.
 // +kubebuilder:object:generate=false

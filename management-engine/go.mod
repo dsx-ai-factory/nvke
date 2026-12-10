@@ -1,4 +1,4 @@
-module github.com/dsx-ai-factory/nvke/management-engine
+module github.com/dsx-ai-factory/nvke/cluster-service
 
 go 1.27.4
 

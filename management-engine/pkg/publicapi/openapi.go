@@ -15,7 +15,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"sigs.k8s.io/yaml"
 
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/resource"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/resource"
 )
 
 // OpenAPI generates a YAML contract for one surface using CRDs in the supplied filesystem's bases directory.

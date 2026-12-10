@@ -21,7 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
-	v1 "github.com/dsx-ai-factory/nvke/management-engine/apis/v1"
+	v1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
 )
 
 // sourceStub can return partial values alongside errors to verify that readers discard them.
