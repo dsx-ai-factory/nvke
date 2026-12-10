@@ -53,6 +53,8 @@ type MachineWaitDeps struct {
 	FailureDomainWaitNote func(node db.Node) string
 
 	ReportProgress func(ctx context.Context, progress MachineWaitProgress) error
+
+	TenantClient func(ctx context.Context) (client.Client, error)
 }
 
 type MachineDeleteDeps struct {
@@ -63,6 +65,10 @@ type MachineDeleteDeps struct {
 	HealthIssueFieldManager string
 
 	WaitForDeleted func(ctx context.Context, obj client.Object) error
+
+	WaitForDeletedIn func(ctx context.Context, k8sClient client.Client, obj client.Object) error
+
+	TenantClient func(ctx context.Context) (client.Client, error)
 }
 
 type MachineRebootDeps struct {

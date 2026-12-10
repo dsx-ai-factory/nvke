@@ -105,6 +105,10 @@ type MachineCreateDeps struct {
 
 	// GetTrustDomainBundle resolves the local SPIFFE trust domain and bundle.
 	// Only called when a node has SpiffeEnabled set.
+	// TenantClient returns a client for the tenant cluster the node joins. Only
+	// providers whose machines live in the tenant cluster call it.
+	TenantClient func(ctx context.Context) (client.Client, error)
+
 	GetTrustDomainBundle func(ctx context.Context, cfg config.Config) (trustDomain, trustBundle string, err error)
 
 	// NodeAgentBootstrapFiles returns the cloud-init files that configure the

@@ -66,13 +66,13 @@ func (a *Activities) CreateCAPIInfraMachineForNode(ctx context.Context, input Cr
 		return err
 	}
 
-	provider, err := clients.GetProviderClient(cluster)
+	machineClient, err := a.machineMaterializationFor(cluster, nodePool)
 	if err != nil {
 		return err
 	}
-	machineClient := provider.MachineMaterialization()
 
 	deps := shared.MachineCreateDeps{
+		TenantClient:                 a.tenantClientFor(cluster),
 		K8sClient:                    a.k8sClient,
 		FieldManagerName:             a.cfg.FieldManagerName,
 		ProfilesDir:                  a.cfg.ProfilesDir,
@@ -92,6 +92,31 @@ func (a *Activities) CreateCAPIInfraMachineForNode(ctx context.Context, input Cr
 		return err
 	}
 	return nil
+}
+
+func (a *Activities) nodePoolForMachineProvider(ctx context.Context, node db.Node) (db.NodePool, error) {
+	if !node.IsManagedByNodePool() {
+		return db.NodePool{}, nil
+	}
+	_, nodePool, err := nodes.GetNodeContext(ctx, a.db, node)
+	return nodePool, err
+}
+
+func (a *Activities) machineMaterializationFor(cluster db.Cluster, nodePool db.NodePool) (clients.MachineMaterialization, error) {
+	if nodePool.Karpenter != nil {
+		return clients.GetMachineMaterializationForPool(cluster, nodePool)
+	}
+	provider, err := clients.GetProviderClient(cluster)
+	if err != nil {
+		return nil, err
+	}
+	return provider.MachineMaterialization(), nil
+}
+
+func (a *Activities) tenantClientFor(cluster db.Cluster) func(ctx context.Context) (client.Client, error) {
+	return func(ctx context.Context) (client.Client, error) {
+		return a.tenantClientProvider.ClientForDBCluster(ctx, cluster)
+	}
 }
 
 func (a *Activities) createCAPISpireJoinToken(ctx context.Context, node db.Node) (string, string, error) {
@@ -136,12 +161,18 @@ func (a *Activities) DeleteCAPIMachineForNode(ctx context.Context, input DeleteC
 	if err != nil {
 		return err
 	}
-	provider, err := clients.GetProviderClient(cluster)
+	nodePool, err := a.nodePoolForMachineProvider(ctx, node)
+	if err != nil {
+		return err
+	}
+	machineClient, err := a.machineMaterializationFor(cluster, nodePool)
 	if err != nil {
 		return err
 	}
 
 	deps := shared.MachineDeleteDeps{
+		TenantClient:            a.tenantClientFor(cluster),
+		WaitForDeletedIn:        waitForObjectDeleted,
 		K8sClient:               a.k8sClient,
 		Namespace:               a.cfg.ManagementNamespaceOrDefault(),
 		HealthIssueFieldManager: a.cfg.FieldManagerMachineHealthIssueName,
@@ -149,7 +180,7 @@ func (a *Activities) DeleteCAPIMachineForNode(ctx context.Context, input DeleteC
 			return waitForObjectDeleted(ctx, a.k8sClient, obj)
 		},
 	}
-	return provider.MachineMaterialization().DeleteMachine(ctx, deps, node, input.MachineHealthIssue, input.Wait)
+	return machineClient.DeleteMachine(ctx, deps, node, input.MachineHealthIssue, input.Wait)
 }
 
 func (a *Activities) WaitForCAPIMachineReady(ctx context.Context, input WaitForCAPIMachineReadyInput) (string, error) {
@@ -171,12 +202,13 @@ func (a *Activities) waitForCAPIMachineReady(ctx context.Context, input WaitForC
 	if err != nil {
 		return "", err
 	}
-	provider, err := clients.GetProviderClient(cluster)
+	machineClient, err := a.machineMaterializationFor(cluster, nodePool)
 	if err != nil {
 		return "", err
 	}
 
 	deps := shared.MachineWaitDeps{
+		TenantClient: a.tenantClientFor(cluster),
 		MachineAdvanceDeps: shared.MachineAdvanceDeps{
 			K8sClient:                  a.k8sClient,
 			ControlPlaneConfigSnapshot: a.controlPlaneConfigSnapshot,
@@ -195,7 +227,7 @@ func (a *Activities) waitForCAPIMachineReady(ctx context.Context, input WaitForC
 		},
 	}
 
-	result, err := provider.MachineMaterialization().WaitForMachineReady(ctx, deps, node, nodeSet, nodePool, cluster)
+	result, err := machineClient.WaitForMachineReady(ctx, deps, node, nodeSet, nodePool, cluster)
 	if err != nil {
 		return "", err
 	}
@@ -337,13 +369,16 @@ func (a *Activities) applyCAPIMachineRebootAnnotation(ctx context.Context, nodeI
 	if err != nil {
 		return err
 	}
-	provider, err := clients.GetProviderClient(cluster)
+	nodePool, err := a.nodePoolForMachineProvider(ctx, node)
+	if err != nil {
+		return err
+	}
+	machineClient, err := a.machineMaterializationFor(cluster, nodePool)
 	if err != nil {
 		// Deterministic: an unsupported cluster.ProviderType cannot become
 		// supported by retrying, so retrying it is pure wasted attempts.
 		return temporal.NewNonRetryableApplicationError("failed to get provider client", "UnsupportedProvider", err)
 	}
-	machineClient := provider.MachineMaterialization()
 	if !machineClient.SupportsHardReboot() {
 		return temporal.NewNonRetryableApplicationError("hard reboot is not supported", "UnsupportedHardReboot", shared.ErrHardRebootUnsupported)
 	}

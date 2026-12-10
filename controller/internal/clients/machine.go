@@ -10,6 +10,7 @@ import (
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/capi"
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/karpenter"
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/launchlayer"
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/nico"
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
@@ -79,4 +80,14 @@ func GetMachineMaterialization(cluster db.Cluster) (MachineMaterialization, erro
 	default:
 		return nil, fmt.Errorf("unsupported provider type %q for cluster %s", cluster.ProviderType, cluster.ID)
 	}
+}
+
+// GetMachineMaterializationForPool selects the MachineMaterialization for a
+// node pool: a Karpenter pool materializes machines as NodeClaims whatever the
+// cluster's provider type, every other pool follows the cluster.
+func GetMachineMaterializationForPool(cluster db.Cluster, nodePool db.NodePool) (MachineMaterialization, error) {
+	if nodePool.Karpenter != nil {
+		return karpenter.New(), nil
+	}
+	return GetMachineMaterialization(cluster)
 }
