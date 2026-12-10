@@ -23,9 +23,10 @@ import (
 // and how it exited.
 const results = ctrDir + "/image-tests"
 
-// imageTests runs test_ubuntu_snapshot.py where provision.sh runs it, while the
-// build source is up, three times: with NVKE_BUILD_SOURCE_URI as provision.sh
-// passes it, unset, and empty. apt's installed state is narrowed to the
+// imageTests stands in for provision.sh's image-tests block, at its place in
+// the script. It runs test_ubuntu_snapshot.py three times: with
+// NVKE_BUILD_SOURCE_URI as provision.sh passes it, unset, and empty. apt's
+// installed state is narrowed to the
 // packages the blocks installed, since the tool image's own packages have no
 // source. Each run's output and exit status go to files; the section never
 // fails the script.
@@ -80,13 +81,15 @@ func TestFullProvisioning(t *testing.T) {
 	// The block installs the first Calico manifests package main offers.
 	installed := append(slices.Clone(mainFixtures), l.manifests[0])
 
-	provisioning := []string{
-		provisionPrelude,
-		block(t, hostProvision, "nvke-catalog"),
-		block(t, hostProvision, "nvke-build-source"),
-		imageTests,
-		block(t, hostProvision, "nvke-build-source-cleanup"),
-	}
+	// The steps run in provision.sh's order: the image tests fail if the script
+	// runs them after the build source stops or the apt lists go.
+	provisioning := append([]string{provisionPrelude}, inScriptOrder(t, hostProvision, map[string]string{
+		"nvke-catalog":              block(t, hostProvision, "nvke-catalog"),
+		"nvke-build-source":         block(t, hostProvision, "nvke-build-source"),
+		"image-tests":               imageTests,
+		"nvke-build-source-cleanup": block(t, hostProvision, "nvke-build-source-cleanup"),
+		"apt-lists-removal":         block(t, hostProvision, "apt-lists-removal"),
+	})...)
 	expectations := []string{
 		"set -euo pipefail\nNVKE_PUBLISHED_REPO=$1\nimage_arch=$(dpkg --print-architecture)\n",
 		block(t, hostBootSmoke, "published-expectations"),
@@ -130,7 +133,6 @@ func TestFullProvisioning(t *testing.T) {
 				assert.Contains(t, log, "nvke-agent:"+arch, "names the agent the build source installed")
 			}
 
-			c.MustExec(t, "sh", "-c", "rm -rf /var/lib/apt/lists/*")
 			c.MustExec(t, catalogUpdate...)
 
 			t.Run("a published stream installs by name", func(t *testing.T) {

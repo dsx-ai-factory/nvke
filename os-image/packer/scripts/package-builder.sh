@@ -40,6 +40,15 @@ case "$mode" in
       exit 1
     }
     command -v go >/dev/null || { echo 'go is required for host package builds' >&2; exit 1; }
+    # nvke-os publish runs these after the package builds; fetch-artifacts.sh
+    # checks them again for the Nix guests, which get them from build-tools.nix.
+    for tool in reprepro:reprepro gpg:gnupg dpkg-deb:dpkg-dev; do
+      command -v "${tool%%:*}" >/dev/null || {
+        echo "${tool%%:*} is required to publish the image's apt repository" >&2
+        echo "install the ${tool#*:} apt package on a host; the Nix builds get it from os-image/nix/build-tools.nix" >&2
+        exit 1
+      }
+    done
     ;;
   nix)
     # The flake builds VMs for these hosts only; see os-image/flake.nix.

@@ -296,6 +296,18 @@ class ComposeImageInputsTest(unittest.TestCase):
                 finally:
                     setattr(module, limit, previous)
 
+    def test_component_archives_get_the_whole_package_budget_beside_the_agent(self):
+        # The README allows MAX_PACKAGES component debs plus the standalone agent.
+        module = load_composer()
+        stage = self.root / "budget-stage"
+        stage.mkdir()
+        names = {AGENT}
+        with patch.object(module, "MAX_PACKAGES", 1):
+            module.stage_archive_debs(self.materials / "calico", stage, names, 0)
+        self.assertEqual(names, {AGENT, "calico.deb"})
+        with patch.object(module, "MAX_PACKAGES", 1), self.assertRaisesRegex(SystemExit, "package count budget"):
+            module.stage_archive_debs(self.materials / "ovn", stage, names, 0)
+
     def test_agent_and_combined_byte_budgets_preserve_output(self):
         module = load_composer()
         agent = self.materials / "agent"

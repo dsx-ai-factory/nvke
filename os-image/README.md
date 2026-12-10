@@ -180,8 +180,9 @@ smoke tests, `timeout`.
 Run `make -C os-image test-qemu` for the selection and build-entrypoint tests
 and both package-build drivers' tests, none of which boots a VM.
 
-The build checks package-builder prerequisites before starting Packer — Go for
-host builds, Nix for VM builds; `make -C os-image/packer check-deps ARCH=arm64`
+The build checks package-builder prerequisites before starting Packer — Go,
+reprepro, gpg and dpkg-deb for host builds, Nix for VM builds;
+`make -C os-image/packer check-deps ARCH=arm64`
 runs that check on its own. The agent package uses nfpm, pinned in
 `make/tool-versions.mk`.
 
@@ -341,6 +342,13 @@ packages. Its sibling `materials/` directory must contain:
   for the image's architecture, and the seven provisioning files listed under
   `--source-files-dir` below. It holds no `nvke-agent.deb` and no flat
   `Packages` index; the agent is in the suite.
+
+This `image-inputs` layout is a breaking interface change for direct Packer
+callers. An archive in the earlier layout, with `nvke-agent.deb` at its root and
+a flat `debs/Packages` index, still passes `packer validate` and the digest
+check: nothing reads its contents until `provision.sh`, after the unattended
+install, fails with `expected one suite under .../debs/dists, found 0`. Build
+the archive with this checkout's `compose-image-inputs.py`.
 
 The explicit `architecture` is the caller's requested build intent, while the
 two manifest records are the independently authenticated material facts. Packer

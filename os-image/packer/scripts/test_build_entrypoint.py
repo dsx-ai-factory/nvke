@@ -44,6 +44,9 @@ class BuildEntrypointTest(unittest.TestCase):
         # looks for qemu-img, which the macOS CI runner lacks.
         self.script("qemu-system-aarch64", '#!/bin/sh\nif [ "$1" = -accel ]; then echo tcg; fi\n')
         self.script("qemu-img", '#!/bin/sh\nexit 0\n')
+        # Host package builds check that nvke-os publish's tools are present.
+        for tool in ("reprepro", "gpg", "dpkg-deb"):
+            self.script(tool, '#!/bin/sh\nexit 0\n')
         self.script("packer", '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
@@ -167,6 +170,38 @@ output.mkdir(parents=True, exist_ok=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cannot build packages for an Ubuntu 24.04 image", result.stderr)
         del self.env["NKE_HOST_UBUNTU_SERIES"]
+
+    def test_host_check_names_a_missing_publish_tool(self):
+        # nvke-os publish runs these after every package build; --check finds a
+        # missing one before the bake starts. PATH holds only what is named here.
+        bash = shutil.which("bash")
+        tools = self.root / "isolated"
+        tools.mkdir()
+        (tools / "dirname").symlink_to(shutil.which("dirname"))
+        stubs = {
+            "uname": '#!/bin/sh\ncase "$1" in -m) echo aarch64;; -s) echo Linux;; esac\n',
+            "go": "#!/bin/sh\nexit 0\n",
+        }
+        publish_tools = ("reprepro", "gpg", "dpkg-deb")
+        for missing in (None, *publish_tools):
+            with self.subTest(missing=missing):
+                for name in publish_tools:
+                    (tools / name).unlink(missing_ok=True)
+                for name, text in stubs.items() | {(t, "#!/bin/sh\nexit 0\n") for t in publish_tools if t != missing}:
+                    (tools / name).write_text(text)
+                    (tools / name).chmod(0o755)
+                result = subprocess.run(
+                    [bash, str(PACKER_DIR / "scripts/package-builder.sh"), "--check"],
+                    env=self.env | {"PATH": str(tools), "ARCH": "arm64", "NKE_PACKAGE_BUILDER": "host",
+                                    "NKE_HOST_UBUNTU_SERIES": "24.04"},
+                    text=True, capture_output=True,
+                )
+                if missing is None:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("package builder: host", result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"{missing} is required", result.stderr)
 
     def test_explicit_host_builder_rejects_mismatched_linux(self):
         self.script("uname", '#!/bin/sh\ncase "$1" in -m) echo x86_64;; -s) echo Linux;; esac\n')

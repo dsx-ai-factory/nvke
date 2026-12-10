@@ -218,6 +218,35 @@ func block(t *testing.T, hostPath, name string) string {
 	return strings.Join(lines[begin[0]+1:end[0]], "")
 }
 
+// inScriptOrder returns the steps in the order their BEGIN lines appear in
+// hostPath. A step is a block's name and the shell to run for it: the block
+// itself, or a stand-in for it. Moving a block in the script moves its step
+// here too, so the run's outcome shows a step the script runs too late.
+func inScriptOrder(t *testing.T, hostPath string, steps map[string]string) []string {
+	t.Helper()
+	text, err := os.ReadFile(hostPath)
+	require.NoError(t, err)
+	lines := strings.Split(string(text), "\n")
+	names := make([]string, 0, len(steps))
+	at := make(map[string]int, len(steps))
+	for name := range steps {
+		for i, line := range lines {
+			if line == "# BEGIN "+name || strings.HasPrefix(line, "# BEGIN "+name+" ") {
+				require.NotContains(t, at, name, "%s: more than one BEGIN %s line", hostPath, name)
+				at[name] = i
+			}
+		}
+		require.Contains(t, at, name, "%s: the BEGIN %s line", hostPath, name)
+		names = append(names, name)
+	}
+	slices.SortFunc(names, func(a, b string) int { return at[a] - at[b] })
+	ordered := make([]string, 0, len(names))
+	for _, name := range names {
+		ordered = append(ordered, steps[name])
+	}
+	return ordered
+}
+
 // script copies parts, each ending in a newline, into c as one script and
 // returns its path there.
 func script(t *testing.T, c *containertest.Container, name string, parts ...string) string {

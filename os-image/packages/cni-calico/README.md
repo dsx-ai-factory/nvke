@@ -9,8 +9,11 @@ Builds the two Debian packages `nvke-agent` installs when it sets up Calico:
 
 Both ship in the image's signed Kubernetes catalog, the `kubernetes` component
 of the build's suite, which `provision.sh` installs under `/usr/lib/nvke/debs`
-as a local apt repository. Nothing is installed at bake time: `nvke-agent`
-installs them by name at cluster create. The build machinery is shared with
+as a local apt repository. One manifests package is also installed at bake
+time: the suite's `main` component carries the manifests debs too, and
+`provision.sh` installs the first by name from that component. `nvke-agent`
+installs the images package, and any other stream, by name at cluster create.
+The build machinery is shared with
 `cni-ovn` in [`../cni-common/`](../cni-common/README.md); this directory holds
 only what is Calico's: `bundle.sh`, the manifests spec and the lock.
 
@@ -63,6 +66,11 @@ operator resolves them at runtime rather than naming them.
 Keep the default stream in step with `defaultCalicoCniStream` in
 `agent/internal/agent/cni.go`; the agent asks for that one when a request names
 no version.
+
+Delete the old stream's lock files in the same commit, unless `CALICO_VERSIONS`
+keeps it. With no `CALICO_VERSIONS` set, the image build publishes every stream
+that `lock/<arch>/` holds, and `nvke-os publish` fails the build if the build
+did not produce that stream's debs.
 
 ## Size
 

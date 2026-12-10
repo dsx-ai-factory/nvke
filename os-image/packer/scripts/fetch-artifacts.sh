@@ -136,7 +136,9 @@ fi
 make -C "${repo_root}/os-image/packages/doca-ovs" debs "${doca_args[@]}"
 
 # publish refuses an existing --out. nvke-agent.deb is where an earlier build
-# staged the agent, which is now in the repository.
+# staged the agent, which is now in the repository. With no stream list, the
+# package Makefiles build their default streams and publish expects every
+# locked one, so each package's lock directory must hold its defaults only.
 publish_args=(--debs "${scratch}" --out "${ARTIFACTS_DIR}/debs" --version "${version}" --arch "${ARCH}"
   --packages-dir "${repo_root}/os-image/packages")
 if [[ -n "${K8S_VERSIONS:-}" ]]; then
