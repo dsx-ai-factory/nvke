@@ -818,6 +818,124 @@ func TestKubeadmJoinCancelResetAndStatusRunConcurrently(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// A join or reset whose caller gave up while it waited for joinMu does nothing.
+func TestExpiredJoinAndResetRequestsDoNothing(t *testing.T) {
+	tests := []struct {
+		name string
+		call func(*NodeAgentServer, context.Context) error
+	}{
+		{
+			name: "join",
+			call: func(s *NodeAgentServer, ctx context.Context) error {
+				_, err := s.ExecuteKubeadmJoin(ctx, &pb.KubeadmJoinRequest{KubeadmJoinString: "kubeadm join 1.2.3.4:6443 --token abcdef"})
+				return err
+			},
+		},
+		{
+			name: "reset",
+			call: func(s *NodeAgentServer, ctx context.Context) error {
+				_, err := s.ExecuteKubeadmReset(ctx, &pb.KubeadmResetRequest{})
+				return err
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			commands := &joinCommandLog{}
+			server := newKubeadmFileTestServer(t)
+			server.NodeStatus = &NodeStatus{Phase: JoinPhase, Status: ErrorStatus, KubeadmStatus: joinFailedStatus}
+			server.Runner = blockingJoinRunner(make(chan struct{}, 1), commands)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			err := tt.call(server, ctx)
+
+			assert.Equal(t, codes.Canceled, status.Code(err))
+			assert.Empty(t, commands.list(), "no kubeadm command runs")
+			assert.Equal(t, NodeStatus{Phase: JoinPhase, Status: ErrorStatus, KubeadmStatus: joinFailedStatus}, *server.NodeStatus)
+		})
+	}
+}
+
+// A join canceled during the reset before its retry stops there: it writes no
+// files and never runs kubeadm join.
+func TestCanceledJoinRetryStopsAfterItsReset(t *testing.T) {
+	commands := &joinCommandLog{}
+	resetStarted := make(chan struct{}, 1)
+	server := newKubeadmFileTestServer(t)
+	server.NodeStatus = &NodeStatus{Phase: JoinPhase, Status: ErrorStatus, KubeadmStatus: joinFailedStatus}
+	server.Runner = &MockRunner{Runners: []runner{
+		func(name string, args []string, opts *nvkeutils.CommandOptions) (bool, []byte, error) {
+			switch {
+			case name == "kubeadm" && slices.Contains(args, "reset"):
+				commands.add("reset started")
+				resetStarted <- struct{}{}
+				<-opts.Context.Done()
+				return true, nil, errors.New("signal: killed")
+			case name == "kubeadm" && slices.Contains(args, "join"):
+				commands.add("join")
+				return true, nil, nil
+			}
+			return false, nil, nil
+		},
+	}}
+	prerequisite := filepath.Join(server.RootPath, "etc", "kubernetes", "join-prereq.yaml")
+
+	_, err := server.ExecuteKubeadmJoin(context.Background(), &pb.KubeadmJoinRequest{
+		KubeadmJoinString: "kubeadm join 1.2.3.4:6443 --token abcdef",
+		Files:             []*pb.File{{Path: "/etc/kubernetes/join-prereq.yaml", Content: []byte("x"), Mode: 0o644, Owner: "root:root"}},
+	})
+	require.NoError(t, err)
+	select {
+	case <-resetStarted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the reset before the retry did not start")
+	}
+	resp, err := server.CancelKubeadmJoin(context.Background(), &pb.CancelKubeadmJoinRequest{})
+
+	require.NoError(t, err)
+	assert.True(t, resp.GetCanceled())
+	assert.Equal(t, []string{"reset started"}, commands.list(), "kubeadm join never runs")
+	assert.NoFileExists(t, prerequisite)
+	assert.Equal(t, ErrorStatus, server.NodeStatus.Status)
+	assert.Equal(t, joinFailedStatus, server.NodeStatus.KubeadmStatus)
+	assert.Equal(t, "kubeadm join canceled", server.NodeStatus.CurrentMessage)
+}
+
+// cleanupCNIFiles stays under the server's root, so tests never touch the host.
+func TestCleanupCNIFilesStaysUnderRoot(t *testing.T) {
+	tests := []struct {
+		name        string
+		withOVS     bool
+		wantRemoved bool
+	}{
+		{name: "removes OVN databases and CNI configuration under the root", withOVS: true, wantRemoved: true},
+		{name: "does nothing without Open vSwitch under the root", withOVS: false, wantRemoved: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			cniConfig := filepath.Join(root, "etc", "cni", "net.d", "10-ovn.conflist")
+			require.NoError(t, os.MkdirAll(filepath.Dir(cniConfig), 0o755))
+			require.NoError(t, os.WriteFile(cniConfig, []byte("{}"), 0o600))
+			ovnDB := filepath.Join(root, "var", "lib", "openvswitch", "ovnnb_db.db")
+			if tt.withOVS {
+				require.NoError(t, os.MkdirAll(filepath.Dir(ovnDB), 0o755))
+				require.NoError(t, os.WriteFile(ovnDB, []byte("db"), 0o600))
+			}
+
+			require.NoError(t, cleanupCNIFiles(root))
+
+			if tt.wantRemoved {
+				assert.NoFileExists(t, cniConfig)
+				assert.NoFileExists(t, ovnDB)
+			} else {
+				assert.FileExists(t, cniConfig)
+			}
+		})
+	}
+}
+
 func TestMarkInterruptedJoin(t *testing.T) {
 	tests := []struct {
 		name   string

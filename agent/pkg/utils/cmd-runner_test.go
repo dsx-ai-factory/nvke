@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestGetHostname(t *testing.T) {
@@ -356,21 +357,32 @@ func TestExecRunnerContextKillsCommand(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			pidFile := filepath.Join(t.TempDir(), "child.pid")
 			ctx, cancel := context.WithCancel(context.Background())
-			time.AfterFunc(300*time.Millisecond, cancel)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() { result <- tt.run(&CommandOptions{Context: ctx}, pidFile) }()
 
-			start := time.Now()
-			err := tt.run(&CommandOptions{Context: ctx}, pidFile)
-
-			assert.Error(t, err)
-			assert.Less(t, time.Since(start), 5*time.Second, "the call waited on after its context was canceled")
-			pid, readErr := os.ReadFile(pidFile)
-			if assert.NoError(t, readErr) {
-				child, convErr := strconv.Atoi(strings.TrimSpace(string(pid)))
-				if assert.NoError(t, convErr) {
-					assert.Eventually(t, func() bool { return syscall.Kill(child, 0) != nil }, 5*time.Second, 50*time.Millisecond,
-						"the command's child outlived the cancel")
+			// Cancel only once the child is running, so the cancel has a child to kill.
+			child := 0
+			require.Eventually(t, func() bool {
+				pid, err := os.ReadFile(pidFile)
+				if err != nil {
+					return false
 				}
+				child, err = strconv.Atoi(strings.TrimSpace(string(pid)))
+				return err == nil && child > 0
+			}, 10*time.Second, 20*time.Millisecond, "the command's child never started")
+			start := time.Now()
+			cancel()
+
+			select {
+			case err := <-result:
+				assert.Error(t, err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("the call waited on after its context was canceled")
 			}
+			assert.Less(t, time.Since(start), 5*time.Second)
+			assert.Eventually(t, func() bool { return syscall.Kill(child, 0) != nil }, 5*time.Second, 50*time.Millisecond,
+				"the command's child outlived the cancel")
 		})
 	}
 }

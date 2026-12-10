@@ -613,6 +613,11 @@ func (s *NodeAgentServer) ExecuteKubeadmJoin(
 	// Held until the join has started, so two requests can't both start one.
 	s.joinMu.Lock()
 	defer s.joinMu.Unlock()
+	// A reset can hold joinMu past the caller's deadline. Don't start a join
+	// for a caller that has already given up on it.
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
 
 	// A running join refuses a new one even when a reset has since changed the
 	// phase. The controller relies on the refusal: a retried KubeadmJoin
@@ -677,7 +682,8 @@ func (s *NodeAgentServer) joinRunningLocked() bool {
 }
 
 // stopKubeadmJoinLocked cancels a running kubeadm join and waits until it has
-// exited and written its final status. It reports whether a join was running.
+// exited and recorded its final status. Saving that status to the state file is
+// best effort, as for every status update. It reports whether a join was running.
 // The caller holds joinMu; the join goroutine never takes it.
 func (s *NodeAgentServer) stopKubeadmJoinLocked(ctx context.Context) (bool, error) {
 	if !s.joinRunningLocked() {
@@ -737,6 +743,15 @@ func (s *NodeAgentServer) processKubeadmJoin(ctx context.Context, args []string,
 	// plane behind, and kubeadm's preflight refuses to join over them.
 	if ns.KubeadmStatus == joinFailedStatus {
 		s.resetBeforeJoinRetry(ctx)
+	}
+	// A cancel can arrive during that reset. Don't write the files for a join
+	// that won't run.
+	if ctx.Err() != nil {
+		slog.Info("kubeadm join canceled before it started")
+		ns.Status = ErrorStatus
+		ns.KubeadmStatus = joinFailedStatus
+		ns.CurrentMessage = "kubeadm join canceled"
+		return
 	}
 
 	if err := s.writeFilesToDisk(req.GetFiles()); err != nil {
@@ -1386,6 +1401,11 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	// meanwhile waits and then sees the reset's status.
 	s.joinMu.Lock()
 	defer s.joinMu.Unlock()
+	// A reset that waited past its caller's deadline must not run: the caller
+	// has moved on and may have started a join since.
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
 	if _, err := s.stopKubeadmJoinLocked(ctx); err != nil {
 		slog.Error("failed to stop the running kubeadm join before reset", "err", err)
 		return nil, status.FromContextError(ctx.Err()).Err()
@@ -1446,7 +1466,7 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	}
 	s.mu.Unlock()
 
-	err = cleanupCNIFiles()
+	err = cleanupCNIFiles(s.RootPath)
 	if err != nil {
 		slog.Error("failed to cleanup CNI files", "err", err)
 		s.mu.Lock()
@@ -1603,17 +1623,19 @@ func parsePreflightLine(line, prefix string) (string, string) {
 }
 
 // Clean up and CNI files
-func cleanupCNIFiles() error {
-	_, err := os.Stat("/var/lib/openvswitch")
+// cleanupCNIFiles deletes OVN databases and CNI configuration under root, the
+// server's RootPath: the real filesystem in production, a temporary one in tests.
+func cleanupCNIFiles(root string) error {
+	_, err := os.Stat(filepath.Join(root, "/var/lib/openvswitch"))
 	if os.IsNotExist(err) {
 		return nil
 	}
-	ovsMatches, err := filepath.Glob(filepath.Join("/var/lib/openvswitch", "ovn*.db"))
+	ovsMatches, err := filepath.Glob(filepath.Join(root, "/var/lib/openvswitch", "ovn*.db"))
 	if err != nil {
 		return fmt.Errorf("error finding files: %v", err)
 	}
 
-	cniMatches, err := filepath.Glob(filepath.Join("/etc/cni/net.d", "*"))
+	cniMatches, err := filepath.Glob(filepath.Join(root, "/etc/cni/net.d", "*"))
 	if err != nil {
 		return fmt.Errorf("error finding files: %v", err)
 	}

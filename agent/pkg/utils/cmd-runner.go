@@ -41,13 +41,16 @@ type CommandOptions struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
-	// Context, when set, kills the command and every process it started once
-	// the context is done.
+	// Context, when set, kills the command's process group once the context is
+	// done: the command and every process it started that is still in the group.
+	// A process that left the group isn't killed; once the command has exited,
+	// the Run methods stop waiting for its output after commandWaitDelay.
 	Context context.Context //nolint:containedctx // per-call option, not kept past the call
 }
 
-// commandWaitDelay bounds how long a killed command's output may stay open,
-// held by a process that left its process group.
+// commandWaitDelay bounds how long the Run methods wait for a command's output
+// after the command has exited or been killed, while another process still
+// holds it open.
 const commandWaitDelay = 10 * time.Second
 
 // command builds the exec.Cmd for name. With opts.Context set, the command runs
@@ -170,7 +173,15 @@ func (r *ExecRunner) RunDetached(name string, args []string, opts *CommandOption
 		cmd.Stderr = nil
 	}
 
-	return cmd.Start() // <- does NOT wait
+	if err := cmd.Start(); err != nil { // <- does NOT wait
+		return err
+	}
+	// A command started with a context needs a Wait: until one returns, the
+	// goroutine that watches the context stays blocked.
+	if opts != nil && opts.Context != nil {
+		go func() { _ = cmd.Wait() }()
+	}
+	return nil
 }
 
 // ResolvePython returns the path to a working Python interpreter,
