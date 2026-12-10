@@ -183,7 +183,7 @@ func TestDecodeYAMLFeatures(t *testing.T) {
 			"a20: &a20 {<<: [*a19, *a19]}\n"
 		var got any
 		err := strictyaml.Decode("bomb.yaml", []byte(raw), &got)
-		assert.ErrorContains(t, err, "parse bomb.yaml:")
+		require.ErrorContains(t, err, "parse bomb.yaml:")
 		assert.ErrorContains(t, err, "YAML expansion limit exceeded")
 	})
 }

@@ -269,7 +269,7 @@ func (c *converter) scalarKey(node *yamlv3.Node) (string, error) {
 	}
 
 	var val any
-	if err = resolved.Decode(&val); err != nil {
+	if err := resolved.Decode(&val); err != nil {
 		return "", err
 	}
 	switch typed := val.(type) {
