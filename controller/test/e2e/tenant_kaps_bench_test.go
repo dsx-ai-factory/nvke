@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -42,7 +43,13 @@ const (
 	prometheusInstallTimeout = 10 * time.Minute
 	// prometheusSpecTimeout bounds the Prometheus spec, leaving helm time to report its own timeout.
 	prometheusSpecTimeout = prometheusInstallTimeout + 5*time.Minute
+	// kapsBenchComponent and kapsBenchComponentRepo name the code a published run measured, with its commit.
+	kapsBenchComponent     = "nvke"
+	kapsBenchComponentRepo = "https://github.com/dsx-ai-factory/nvke"
 )
+
+// controllerCommitPattern is the commit kaps-bench accepts in a run's subject.
+var controllerCommitPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
 // kubePrometheusStackValues is embedded so the compiled suite needs no checkout beside it.
 //
@@ -96,13 +103,63 @@ func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 			var publishArgs []string
 			if len(tools.env) > 0 {
 				// Read only when publishing: a run against the kube context may name no controller version.
-				publishArgs = kapsBenchPublishArgs(expectSucceed(requireVersion(versionController)), os.Getenv)
+				publishArgs = kapsBenchPublishArgs(expectSucceed(requireVersion(versionController)), controllerCommit, os.Getenv)
 			}
-			args := kapsBenchRunArgs(recipe, kapsBenchRecipesRoot, kapsBenchDir, tools.kubeconfig, filepath.Join(work, "cluster-context.yaml"), filepath.Join(work, "output"), tenantWorkers, publishArgs)
+			readyWorkers := test.readyWorkers
+			if minWorkerReadyPercent < 100 {
+				if live, err := countReadyWorkersInCluster(ctx, test); err != nil {
+					GinkgoLogr.Info("could not refresh Ready worker count before kaps-bench recipe; using recorded count", "recipe", recipe, "err", err)
+				} else {
+					Expect(live).To(BeNumerically(">", 0), "no Ready worker nodes available for kaps-bench recipe %s", recipe)
+					readyWorkers = live
+					test.readyWorkers = live
+				}
+			}
+			workers := effectiveKapsBenchWorkers(tenantWorkers, readyWorkers)
+			args := kapsBenchRunArgs(recipe, kapsBenchRecipesRoot, kapsBenchDir, tools.kubeconfig, filepath.Join(work, "cluster-context.yaml"), filepath.Join(work, "output"), workers, publishArgs)
 			binary := filepath.Join(kapsBenchDir, "kaps-bench")
 			Expect(tools.try(runCtx, kapsBenchDir, binary, args...)).To(Succeed(), "kaps-bench recipe %s should pass", recipe)
 		}, labels, NodeTimeout(kapsBenchTimeout))
 	}
+}
+
+// countReadyWorkersInCluster counts tenant Kubernetes worker nodes that are currently Ready.
+func countReadyWorkersInCluster(ctx context.Context, test *tenantTest) (int, error) {
+	admin, err := test.tenantClients.GetAdminClient(ctx, test.cluster.Name)
+	if err != nil {
+		return 0, err
+	}
+	var nodes corev1.NodeList
+	if listErr := admin.List(ctx, &nodes); listErr != nil {
+		return 0, listErr
+	}
+	pools, err := test.nvke.ListNodePools(ctx, test.cluster.ID)
+	if err != nil {
+		return 0, err
+	}
+	workerPoolIDs := make(map[string]bool, len(pools))
+	for _, p := range pools {
+		if p.Name != monitoringPoolName {
+			workerPoolIDs[p.ID.String()] = true
+		}
+	}
+	clusterNodes, err := test.nvke.ListClusterNodes(ctx, test.cluster.ID)
+	if err != nil {
+		return 0, err
+	}
+	workerNames := make(map[string]bool, len(clusterNodes))
+	for _, n := range clusterNodes {
+		if workerPoolIDs[n.NodePoolID.String()] {
+			workerNames[n.Name] = true
+		}
+	}
+	ready := 0
+	for _, n := range nodes.Items {
+		if workerNames[n.Name] && nodeReady(n) {
+			ready++
+		}
+	}
+	return ready, nil
 }
 
 // installPrometheus installs kube-prometheus-stack with helm unless the tenant has the Prometheus CRD.
@@ -178,6 +235,14 @@ func parseKapsBenchRecipes(value string) ([]string, error) {
 	return recipes, nil
 }
 
+// parseControllerCommit returns value, refusing one kaps-bench would refuse only once a run is published.
+func parseControllerCommit(value string) (string, error) {
+	if value != "" && !controllerCommitPattern.MatchString(value) {
+		return "", fmt.Errorf("-e2e.controller-commit %q is not a commit: kaps-bench takes 7 to 64 lowercase hex characters", value)
+	}
+	return value, nil
+}
+
 // requireKapsBenchTools returns an error naming each tool, folder or setting the recipes cannot run with.
 func requireKapsBenchTools(recipes []string, dir, recipesRoot string) error {
 	if len(recipes) == 0 {
@@ -233,7 +298,9 @@ func kapsBenchRunArgs(recipe, recipesRoot, dir, kubeconfig, clusterContext, outp
 }
 
 // kapsBenchPublishArgs returns a published run's tag and subject flags, ci_job_url only in GitHub Actions.
-func kapsBenchPublishArgs(release string, getenv func(string) string) []string {
+// The component is named only with its commit: kaps-bench takes a repo and a commit together, and the
+// commit is what gives kaps-insight a code range to read.
+func kapsBenchPublishArgs(release, commit string, getenv func(string) string) []string {
 	var args []string
 	server, repo, runID := getenv("GITHUB_SERVER_URL"), getenv("GITHUB_REPOSITORY"), getenv("GITHUB_RUN_ID")
 	if server != "" && repo != "" && runID != "" {
@@ -243,7 +310,14 @@ func kapsBenchPublishArgs(release string, getenv func(string) string) []string {
 		}
 		args = append(args, "--tag", "ci_job_url="+runURL)
 	}
-	return append(args, "--subject", "kind=release", "--subject", "release.version="+release, "--subject", "release.source=nvke")
+	args = append(args, "--subject", "kind=release", "--subject", "release.version="+release, "--subject", "release.source=nvke")
+	if commit == "" {
+		return args
+	}
+	return append(args,
+		"--subject", "component.name="+kapsBenchComponent,
+		"--subject", "component.repo="+kapsBenchComponentRepo,
+		"--subject", "component.commit="+commit)
 }
 
 // kapsBenchClusterContext returns the cluster context kaps-bench records a tenant's runs under.

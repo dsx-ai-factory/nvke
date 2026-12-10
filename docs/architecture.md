@@ -5,7 +5,7 @@ on NVIDIA infrastructure. The repository is a Go workspace of fourteen modules. 
 of them run in production: the NVKE controller, deployed as a Helm chart,
 the node agent, installed on each node as a Debian package and run by systemd,
 and the Cluster API infrastructure provider, deployed into the same cluster as
-the controller. The rest are a CLI, the generated API module, the API authentication library, the management engine's
+the controller. The rest are a CLI, the generated API module, the API authentication library, the Cluster Service's
 CRD types, and test and development tooling.
 
 ```
@@ -49,7 +49,7 @@ CRD types, and test and development tooling.
 | `controller/nico-sim/` | `nico-sim`, `nico-simctl` | Forge-compatible VM and Docker-container simulator used by tests and development |
 | `controller/test/e2e/` | none | The end to end suite |
 | `controller/hack/capd-reboot-controller/` | `capd-reboot-controller` | Test helper for CAPD reboot behaviour |
-| `management-engine/` | none | The management engine, including NVKECluster and NodePool |
+| `cluster-service/` | none | The Cluster Service, including NVKECluster and NodePool |
 | `os-image/` | `nvke-os-image-check` | OS image checks |
 | `release/` | `qualify` | Release qualification: what to qualify, what ran, and what is qualified. Builds nothing that ships |
 

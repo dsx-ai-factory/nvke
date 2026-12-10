@@ -601,12 +601,12 @@ apiAuthz:
       #         - {name: groups, value: nvke-viewers, grants: [viewer]}
       #     local-kubernetes:
       #       serviceAccounts:
-      #         - {namespace: management-engine-system, name: management-engine-controller-manager, grants: [admin]}
+      #         - {namespace: cluster-service-system, name: cluster-service-controller-manager, grants: [admin]}
       #         - {namespace: nvke-ops, name: fleet, grants: [admin]}
 
       # -- The AuthorizationConfiguration, rendered as `authorization.yaml`: which
       # roles each `apiAuth` issuer's callers hold. Once enforcing, every caller
-      # `apiAuth` admits needs a role, management-engine included, or it gets 403.
+      # `apiAuth` admits needs a role, the Cluster Service included, or it gets 403.
       # The chart supplies apiVersion and kind. Required when `apiAuthz.enabled`
       # is true, and refused when it is false. The controller checks the rest at
       # startup. See the example above this key in values.yaml.

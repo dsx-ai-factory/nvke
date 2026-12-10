@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2"
@@ -45,6 +46,11 @@ var (
 	monitoringWorkers int
 	// tenantControlPlaneNodes is how many control-plane nodes the hardware tenant on Forge gets.
 	tenantControlPlaneNodes int
+	// minWorkerReadyPercent is the minimum percentage of worker nodes that must finish deploying (1-100, rounded up).
+	minWorkerReadyPercent int
+	// workerReadinessGrace is how long to keep waiting for 100% worker readiness
+	// once minWorkerReadyPercent is met before accepting partial readiness.
+	workerReadinessGrace time.Duration
 
 	// artifactsDir is where specs write files for the run to keep, such as
 	// kube-bench scan results. Empty writes none.
@@ -56,6 +62,8 @@ var (
 	kapsBenchDir string
 	// kapsBenchRecipesRoot is the pinned recipe package the recipes are read from, already in the cache.
 	kapsBenchRecipesRoot string
+	// controllerCommit is the commit the controller under test was built from, named in kaps-bench's published runs.
+	controllerCommit string
 )
 
 func init() {
@@ -66,6 +74,8 @@ func init() {
 	flag.IntVar(&tenantWorkers, "e2e.tenant-workers", 1, "worker nodes in the hardware tenant the nico-forge, nico-dsx and site lanes create")
 	flag.IntVar(&monitoringWorkers, "e2e.monitoring-workers", 0, "monitoring nodes, labeled and tainted for monitoring only, in the hardware tenant those lanes create")
 	flag.IntVar(&tenantControlPlaneNodes, "e2e.tenant-control-plane-nodes", 1, "control-plane nodes in the Forge hardware tenant the nico-forge and site lanes create")
+	flag.IntVar(&minWorkerReadyPercent, "e2e.min-worker-ready-percent", 100, "minimum percentage of worker nodes that must finish deploying (1-100, rounded up); control-plane and monitoring nodes always require 100%")
+	flag.DurationVar(&workerReadinessGrace, "e2e.worker-readiness-grace", 15*time.Minute, "time to keep waiting for 100% worker readiness after -e2e.min-worker-ready-percent is met before accepting partial readiness")
 	flag.StringVar(&artifactsDir, "e2e.artifacts-dir", "", "directory specs write artifacts to, such as kube-bench scan results; empty writes none")
 	flag.Func("e2e.kaps-bench-recipes", "comma separated kaps-bench recipes to run on the hardware tenant after its checks, e.g. nvke-scale/cluster-density-v2",
 		func(value string) error {
@@ -75,6 +85,12 @@ func init() {
 		})
 	flag.StringVar(&kapsBenchDir, "e2e.kaps-bench-dir", "", "absolute path of the folder holding the kaps-bench binary and its package cache")
 	flag.StringVar(&kapsBenchRecipesRoot, "e2e.kaps-bench-recipes-root", "", "recipe package the recipes are read from, as oci://<repo>:<commit-sha>@sha256:<digest> already in the package cache")
+	flag.Func("e2e.controller-commit", "commit the controller under test was built from, as lowercase hex; kaps-bench's published runs name it, and empty names none",
+		func(value string) error {
+			commit, err := parseControllerCommit(value)
+			controllerCommit = commit
+			return err
+		})
 }
 
 // The flags are parsed once and shared. Specs read them through the accessors

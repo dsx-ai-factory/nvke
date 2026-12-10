@@ -4,6 +4,12 @@
      the SPDX comment above and comment out the first apiVersion. */}}
 {{- $name := include "postgresql.fullname" . }}
 {{- $ns := include "postgresql.namespace" . }}
+{{- $existingSecret := .Values.auth.existingSecret | default "" | toString | trim }}
+{{- if and $existingSecret (eq $existingSecret $name) }}
+  {{- fail "postgresql.auth.existingSecret must differ from the chart-owned Secret name" }}
+{{- end }}
+{{- $credentialsSecret := default $name $existingSecret }}
+{{- if not $existingSecret }}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -16,6 +22,7 @@ stringData:
   username: {{ .Values.auth.username | quote }}
   password: {{ required "postgresql.auth.password is required" .Values.auth.password | quote }}
 ---
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -87,12 +94,12 @@ spec:
             - name: POSTGRES_USER
               valueFrom:
                 secretKeyRef:
-                  name: {{ $name }}
+                  name: {{ $credentialsSecret | quote }}
                   key: username
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ $name }}
+                  name: {{ $credentialsSecret | quote }}
                   key: password
             - name: POSTGRES_DB
               value: {{ .Values.auth.database | quote }}

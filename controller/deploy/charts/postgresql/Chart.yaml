@@ -8,5 +8,5 @@ description: >-
   postgres image, pinned by digest, rather than depending on a third-party
   chart. Adapted from the AICR bundle's local postgresql component.
 type: application
-version: 0.1.1
+version: 0.1.2
 appVersion: "18.6"

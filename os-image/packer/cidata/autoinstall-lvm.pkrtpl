@@ -56,18 +56,32 @@ autoinstall:
   ntp:
     enabled: true
 
-  # Every Ubuntu package comes from one snapshot (#2206); see
+  # Every Ubuntu package comes from one snapshot (#2206), or from the live
+  # archive in a ubuntu_source=archive build; see
   # os-image/docs/ubuntu-snapshot.md.
   apt:
     preserve_sources_list: false
     geoip: false
     fallback: abort  # rather than install from the ISO alone
+%{ if ubuntu_source == "snapshot" ~}
     primary:
       - arches: [default]
         uri: ${ubuntu_snapshot_uri}
     security:
       - arches: [default]
         uri: ${ubuntu_snapshot_uri}
+%{ else ~}
+    primary:
+      - arches: [amd64]
+        uri: http://archive.ubuntu.com/ubuntu
+      - arches: [default]
+        uri: http://ports.ubuntu.com/ubuntu-ports
+    security:
+      - arches: [amd64]
+        uri: http://security.ubuntu.com/ubuntu
+      - arches: [default]
+        uri: http://ports.ubuntu.com/ubuntu-ports
+%{ endif ~}
     # Explicit, so curtin cannot keep the ISO's live archive URI (24.04.5 arm64).
     sources_list: |
       Types: deb

@@ -16,3 +16,4 @@ nvkectl: ## Build nvkectl with the cli module's own build target.
 
 test-vault-pki: ## Run the Vault PKI tests against a pinned OpenBao dev server.
 	$(MAKE) -C $(REPO_DIR)/controller test-vault-pki
+	$(MAKE) -C $(REPO_DIR)/agent test-vault

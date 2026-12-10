@@ -23,15 +23,34 @@ on:
       - "pull-request/[0-9]+"
     paths:
       - "controller/**"
+      # Unrelated controller subtrees: dedicated CI lanes or local dev helpers.
+      - "!controller/test/kubeadm/**"
+      - "!controller/test/oidctest/**"
+      - "!controller/test/openbao/**"
+      - "!controller/e2e/**"
+      - "!controller/hack/openapi-compat/**"
+      - "!controller/hack/chart-*-assertions.*"
+      - "!controller/hack/authz-demo/**"
+      - "!controller/hack/remote-sync/**"
+      - "!controller/hack/mac-vm-dev-*.sh"
+      - "!controller/hack/ci/nico-vms-e2e.sh"
+      - "!controller/hack/ci/kind-stack-from-release.sh"
+      - "!controller/hack/ci/kind-stack-from-release/**"
+      # NICo and DSX-identity-only subtrees; never used by CAPD E2E.
+      - "!controller/nico-sim/**"
+      - "!controller/hack/nico-provider/**"
+      - "!controller/deploy/capnico-e2e/**"
+      - "!controller/hack/create-nico-vms-cluster.sh"
+      - "!controller/hack/stage-nico-vms-image.sh"
+      - "!controller/hack/capnico-*.sh"
+      - "!controller/hack/dsx-identity-exchange-mock/**"
       - "auth/**"
       - "agent/**"
       - Makefile
       # Without these, a change to the suite's own workflow or to the shared
       # body does not run it.
-      # The deploy path this lane installs. Without it a change to the tree
-      # that defines the management plane triggers nothing, and the lane that
-      # would have caught the break runs on some later, unrelated push.
-      - "controller/deploy/**"
+      # The deploy executor this lane installs with (controller/deploy/** is
+      # already covered by controller/** above, minus capnico-e2e).
       - "deploy/**"
       - .github/workflows/capd-e2e.yml
       - .github/workflows/backend-e2e.yml

@@ -30,6 +30,42 @@ func TestKapsBenchFlags(t *testing.T) {
 		require.NotNil(t, f, name)
 		require.Empty(t, f.DefValue, name)
 	}
+	t.Log("Testing: -e2e.controller-commit is registered and empty by default, so a run that names none publishes no component")
+	f := flag.Lookup("e2e.controller-commit")
+	require.NotNil(t, f)
+	require.Empty(t, f.DefValue)
+}
+
+func TestParseControllerCommit(t *testing.T) {
+	const full = "6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901"
+	for _, tc := range []struct {
+		name  string
+		value string
+		ok    bool
+	}{
+		{name: "a full commit", value: full, ok: true},
+		{name: "a SHA-256 commit", value: strings.Repeat("ab", 32), ok: true},
+		{name: "the shortest commit kaps-bench takes", value: "6c74357", ok: true},
+		{name: "no commit", value: "", ok: true},
+		{name: "a commit too short to name one", value: "6c7435"},
+		{name: "a commit longer than SHA-256", value: strings.Repeat("a", 65)},
+		{name: "an upper-case commit", value: strings.ToUpper(full)},
+		{name: "a version in place of a commit", value: "v0.24.0-3-g6c74357"},
+		{name: "a commit with a trailing newline", value: full + "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			commit, err := parseControllerCommit(tc.value)
+			if tc.ok {
+				t.Log("Testing: the commit is kept as given")
+				require.NoError(t, err)
+				require.Equal(t, tc.value, commit)
+				return
+			}
+			t.Log("Testing: the value is refused before a machine is taken, not when kaps-bench publishes")
+			require.ErrorContains(t, err, "-e2e.controller-commit")
+			require.Empty(t, commit)
+		})
+	}
 }
 
 func TestParseKapsBenchRecipes(t *testing.T) {
@@ -209,32 +245,53 @@ func TestKapsBenchRunArgs(t *testing.T) {
 }
 
 func TestKapsBenchPublishArgs(t *testing.T) {
+	const commit = "6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901"
 	release := []string{"--subject", "kind=release", "--subject", "release.version=v0.24.0", "--subject", "release.source=nvke"}
+	component := []string{
+		"--subject", "component.name=nvke",
+		"--subject", "component.repo=https://github.com/dsx-ai-factory/nvke",
+		"--subject", "component.commit=" + commit,
+	}
+	actions := map[string]string{
+		"GITHUB_SERVER_URL":  "https://github.com",
+		"GITHUB_REPOSITORY":  "dsx-ai-factory/nvke",
+		"GITHUB_RUN_ID":      "42",
+		"GITHUB_RUN_ATTEMPT": "2",
+	}
+	runURL := []string{"--tag", "ci_job_url=https://github.com/dsx-ai-factory/nvke/actions/runs/42/attempts/2"}
 	for _, tc := range []struct {
-		name string
-		vars map[string]string
-		want []string
+		name   string
+		vars   map[string]string
+		commit string
+		want   []string
 	}{
 		{
 			name: "a GitHub Actions run links its attempt",
-			vars: map[string]string{
-				"GITHUB_SERVER_URL":  "https://github.com",
-				"GITHUB_REPOSITORY":  "dsx-ai-factory/nvke",
-				"GITHUB_RUN_ID":      "42",
-				"GITHUB_RUN_ATTEMPT": "2",
-			},
-			want: append([]string{"--tag", "ci_job_url=https://github.com/dsx-ai-factory/nvke/actions/runs/42/attempts/2"}, release...),
+			vars: actions,
+			want: append(slices.Clone(runURL), release...),
 		},
 		{
 			name: "a run with no run ID has no ci_job_url",
 			vars: map[string]string{"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "dsx-ai-factory/nvke"},
 			want: release,
 		},
+		{
+			name:   "a GitHub Actions run with its commit names the component after the release",
+			vars:   actions,
+			commit: commit,
+			want:   slices.Concat(runURL, release, component),
+		},
+		{
+			name:   "a run outside GitHub Actions with its commit names the component",
+			commit: commit,
+			want:   slices.Concat(release, component),
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Log("Doing: the publish flags for release v0.24.0")
-			args := kapsBenchPublishArgs("v0.24.0", func(name string) string { return tc.vars[name] })
-			t.Log("Testing: the run's subject is the release, tagged inside GitHub Actions with its run")
+			t.Log("Doing: the publish flags for release v0.24.0, with the commit when the run knows it")
+			args := kapsBenchPublishArgs("v0.24.0", tc.commit, func(name string) string { return tc.vars[name] })
+			t.Log("Testing: the run's subject is the release, with this repository at the commit only when there is one, " +
+				"tagged inside GitHub Actions with its run")
 			require.Equal(t, tc.want, args)
 		})
 	}

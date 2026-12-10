@@ -1378,6 +1378,15 @@ a broken site does not wait out every later check.
 
 In either lane the tenant gets one worker, or N with `-e2e.tenant-workers=N`,
 and the site lane's capacity check asks for the same N.
+`-e2e.min-worker-ready-percent=P` (1–100, default 100) sets the minimum
+percentage of desired worker nodes that must finish deploying, rounded up
+(`ceil(N * P / 100)`). Control-plane and monitoring nodes always require 100%.
+When set below 100, the readiness check polls for 100% first and waits
+`-e2e.worker-readiness-grace` (default `15m`) after the threshold is met before
+accepting partial readiness; any workers that never finish deployment are
+recorded and excluded from downstream node and TPM checks, still-NotReady
+tolerated workers are subtracted from each DaemonSet's desired count (floor 1),
+and the Ready worker count is passed to `kaps-bench`.
 
 On Forge the tenant gets one control-plane node, or C with
 `-e2e.tenant-control-plane-nodes=C`, and the site lane's capacity check asks for
@@ -1458,6 +1467,16 @@ the suite sets an endpoint:
 |---|---|
 | `KB_OPENSEARCH_URL` | OpenSearch endpoint. Secret. Empty publishes nothing. |
 | `KB_OPENSEARCH_USER`, `KB_OPENSEARCH_PASS` | Basic auth for the endpoint. Secret. Uploaded files keep the user name readable. |
+
+A published run's subject is the release, `-e2e.versions=controller=` as its
+version. `-e2e.controller-commit` adds the code under test: component `nvke`,
+this repository and that commit, which is what kaps-insight reads a code range
+from when it explains a KPI that moved. The `run` step of
+`release/hack/qualify-e2e.sh` passes the commit its `resolve` step found:
+`HEAD` for a controller built from the checkout, and the commit a published
+version came from, unless `QUALIFY_E2E_SITE_CONTROLLER_VERSION` swapped in a
+described version the plan holds no commit for. A commit that is not 7 to 64 lowercase hex characters stops
+the suite before it takes a machine; without one, the subject names no component.
 
 Both lanes create the same `nico-forge` tenant and both entries carry that
 label, so pick between them with `site-controller`, which only the lane that

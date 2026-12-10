@@ -139,8 +139,8 @@ apiAuth:
           serviceAccounts:
             - namespace: nke-clients
               name: nke-client
-            - namespace: management-engine-system
-              name: management-engine-controller-manager
+            - namespace: cluster-service-system
+              name: cluster-service-controller-manager
 $2
 apiAuthz:
   enabled: true
@@ -156,7 +156,7 @@ apiAuthz:
           local-kubernetes:
             serviceAccounts:
               - {namespace: nke-clients, name: nke-client, grants: [admin]}
-              - {namespace: management-engine-system, name: management-engine-controller-manager, grants: [admin]}
+              - {namespace: cluster-service-system, name: cluster-service-controller-manager, grants: [admin]}
 $3
 EOF
 }

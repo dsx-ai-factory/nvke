@@ -50,11 +50,11 @@ token:^rg-nke-|^nke/(gitlab-ci-cd|packages|node-images|kubeadm-bundler|node-agen
 # login user nke.
 token:nke\.local([/:.]|$)|nke\.site-controller\.internal|nke\.capd\.|nke-site-|^spiffe://nke|^nke-cwe-|^nke\.[a-z0-9-]+\.|^nke@$
 
-# The leader-election Lease names. A Lease name is invisible to customers, and
-# renaming it lets two leaders reconcile one site during the upgrade unless
-# someone scales the old controller to zero first. They keep their names
-# permanently rather than behind a manual step.
-token:^(controller|management-engine)\.nke\.nvidia\.com$
+# The controller's leader-election Lease name. A Lease name is invisible to
+# customers, and renaming it lets two leaders reconcile one site during the
+# upgrade unless someone scales the old controller to zero first. It keeps its
+# name permanently rather than behind a manual step.
+token:^controller\.nke\.nvidia\.com$
 
 # ---- Tier 2: Kubernetes identifiers the post-launch release renames for new sites (PR4) ----
 
@@ -100,7 +100,7 @@ token:nke-system|nkeSystemNamespace|NkeOIDCAuth
 # controller still reads (controller/internal/keys), and the *.nke.nvidia.com
 # trust domains of existing sites. The Prometheus-mangled spelling appears in
 # the migration guide's example query, where naming the old series is the
-# point. The management-engine CRD group is now service.nvke.nvidia.com and
+# point. The Cluster Service CRD group is now service.nvke.nvidia.com and
 # no longer needs this entry.
 token:(^|[./])nke\.nvidia\.com|^label_nke_nvidia_com_|\.labels\.nke$
 
@@ -109,7 +109,7 @@ token:(^|[./])nke\.nvidia\.com|^label_nke_nvidia_com_|\.labels\.nke$
 # controller/scripts/cwe-to-platform-crs.sh but does not own; the NKECluster
 # shape the name-check self-test feeds its own detector (hack/test_name_check.py);
 # and the CSR approval reason recorded on the tenant clusters of existing sites.
-# The management-engine kind and its plural are now NVKECluster and nvkeclusters
+# The Cluster Service kind and its plural are now NVKECluster and nvkeclusters
 # and no longer need this entry.
 token:NKECluster|nkecluster|NKENodePool|nkenodepool|nkeClusterRef|NKEValidatedNodeIdentity
 
@@ -149,7 +149,7 @@ token:^svc-nke-ngc
 # emits them.
 token:^nke_controller_|^nke_auth_
 
-# The nke-<uid> names the management engine gives CWE clusters, and the
+# The nke-<uid> names the Cluster Service gives CWE clusters, and the
 # nke-<keyring>.pref apt preference files the agent writes.
 token:^nke-(CLUSTER-UID)?$
 
@@ -168,14 +168,10 @@ token:^oidcPrefixNKE$
 
 # ---- Development scaffolding (not site-persisted) ----
 
-# The umbrella chart, and the dev/e2e Keycloak scaffolding under
-# controller/hack/keycloak with its realm and probe. Together they are a large
-# share of the remaining hits, but neither is a name an installed site
-# persists, so neither waits on a fleet sweep and neither was in the PR4
-# rename's scope. They sat in that section as though they were, which made it
-# read unfinished; they are listed apart so it reads done.
+# The umbrella chart and the dev auth fixtures. Neither is a name an installed
+# site persists, so neither waits on a fleet sweep.
 token:nke-stack
-token:nke-auth-dev|nke-keycloak|nke-static
+token:nke-auth-dev
 
 # ---- Tier 2: the node (PR5) and the OS image and packages (PR6) ----
 
@@ -238,9 +234,7 @@ token:nke\.tilt\.local|nke\.example\.|nke\.test([:/]|$)|nke\.wrong\.invalid|^htt
 # Tilt variables and shell helpers in hack scripts.
 token:^_nke_|^nke_repo_root$
 
-# The Keycloak lab: its realm, users, clients and group, and the README
-# example and issuer URLs that quote them.
-path:controller/hack/keycloak/*
+# Example issuer URLs and the old operator group name still quoted in docs and tests.
 token:^nke-operators$|realms/nke(/|$)
 
 # The updater accepts the legacy version line for old rollback binaries.
@@ -251,7 +245,7 @@ path:agent/pkg/agentupgrade/updater_test.go
 path:os-image/packages/nvke-agent/test/install.sh
 
 # Negative assertions verify generated schemas omit internal product names.
-path:management-engine/pkg/publicapi/openapi_test.go
+path:cluster-service/pkg/publicapi/openapi_test.go
 
 # The NGC organisation these two workflows publish to is named NKE.
 path:.github/workflows/cli-artifact-nvcr.yml

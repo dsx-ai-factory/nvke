@@ -64,6 +64,23 @@ on:
       # The suite builds the controller from controller/Dockerfile, so a controller-only
       # change has to run it too.
       - 'controller/**'
+      # Unrelated controller subtrees: dedicated CI lanes or local dev helpers.
+      - '!controller/test/kubeadm/**'
+      - '!controller/test/oidctest/**'
+      - '!controller/test/openbao/**'
+      - '!controller/e2e/**'
+      - '!controller/hack/openapi-compat/**'
+      - '!controller/hack/chart-*-assertions.*'
+      - '!controller/hack/authz-demo/**'
+      - '!controller/hack/remote-sync/**'
+      - '!controller/hack/mac-vm-dev-*.sh'
+      - '!controller/hack/ci/nico-vms-e2e.sh'
+      - '!controller/hack/ci/kind-stack-from-release.sh'
+      - '!controller/hack/ci/kind-stack-from-release/**'
+      # CAPD and DSX-identity-only subtrees; never used by nvkectl bootstrap e2e.
+      - '!controller/hack/capd-reboot-controller/**'
+      - '!controller/deploy/capd-e2e/**'
+      - '!controller/hack/dsx-identity-exchange-mock/**'
       - 'auth/**'
       # The provisioned suite installs the site's stack from deploy/nico.
       - 'deploy/**'
@@ -285,6 +302,18 @@ jobs:
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ steps.versions.outputs.helm_version }}
+
+      # The provisioned self-adopt stage installs deploy/nico, whose PostgreSQL
+      # chart is fetched from Docker Hub over OCI. Wrap helm with the same shim
+      # local-entrypoint-e2e.yml and nico-vms-e2e.yml use so that pull goes
+      # through NKE_E2E_DOCKERHUB_MIRROR instead of hitting Docker Hub's
+      # anonymous rate limit.
+      - name: Route helm OCI pulls through the mirror
+        run: |
+          real="$(command -v helm)"
+          sudo mv "${real}" /usr/local/bin/helm-real
+          sudo install -m 0755 controller/hack/ci/helm-dockerhub-mirror.sh "${real}"
+          helm version --short
 
       # Same pinned versions as capd-e2e.yml; this suite drives kind itself.
       - name: Set up Kind and kubectl

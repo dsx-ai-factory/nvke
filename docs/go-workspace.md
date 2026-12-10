@@ -14,6 +14,7 @@ but no NVIDIA credentials.
 | `auth` | yes | API authentication library |
 | `cli` | yes | command-line tools |
 | `cluster-api-provider-provisioned` | yes | provisioned-host provider |
+| `cluster-service` | yes | management services |
 | `controller` | yes | cloud workflow engine |
 | `controller/api` | yes | generated API module |
 | `controller/deploy/charts` | yes | embedded Helm charts |
@@ -21,7 +22,6 @@ but no NVIDIA credentials.
 | `controller/hack/capd-reboot-controller` | yes | CAPD test helper |
 | `controller/nico-sim` | yes | local NICo simulator |
 | `controller/test/e2e` | yes | end-to-end tests |
-| `management-engine` | yes | management services |
 | `os-image` | yes | node-image tooling |
 | `release` | yes | release qualification tooling |
 
@@ -34,7 +34,7 @@ make work-check     # verify workspace and module manifests
 ```
 
 `make build` produces `bin/agent`, `bin/capd-reboot-controller`,
-`bin/controller`, `bin/management-engine`, `bin/nvke-os`,
+`bin/cluster-service-manager`, `bin/controller`, `bin/nvke-os`,
 `bin/nvke-os-image-check`, `bin/nvke-os-node`, `bin/nvkectl`,
 `bin/operator-api`, `bin/tenant-api`, and `bin/updater`.
 

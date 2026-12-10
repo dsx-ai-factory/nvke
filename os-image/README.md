@@ -104,7 +104,9 @@ Every Ubuntu package comes from one `snapshot.ubuntu.com` snapshot, set by
 commit install the same versions. The bake fails on any installed version the
 snapshot does not carry, and the image keeps the snapshot as its Ubuntu
 source. `UBUNTU_SNAPSHOT=<YYYYMMDDTHHMMSSZ>` overrides the ID for one build,
-and `UBUNTU_SNAPSHOT_BASE_URL` points the build at a mirror of the service. See
+and `UBUNTU_SNAPSHOT_BASE_URL` points the build at a mirror of the service.
+While the service is down, `UBUNTU_SOURCE=archive` builds from the live archive
+instead; that build is not reproducible. See
 [docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md).
 
 `SERIAL_CONSOLE` selects the UART the **installed** system sends kernel output
@@ -309,12 +311,13 @@ the series, so `provision.sh` checks it against the installed system's
 for direct Packer callers, which must now pass `-var ubuntu_series=<24.04|26.04>`.
 The Make targets derive it from `UBUNTU_RELEASE`.
 
-`ubuntu_snapshot` and `ubuntu_snapshot_base_url` are optional; their defaults
-pin the build to one `snapshot.ubuntu.com` snapshot
+`ubuntu_snapshot`, `ubuntu_snapshot_base_url` and `ubuntu_source` are
+optional; their defaults pin the build to one `snapshot.ubuntu.com` snapshot
 ([docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md)). The build VM therefore
 needs HTTPS access to `snapshot.ubuntu.com`, or to a mirror of it named by
 `ubuntu_snapshot_base_url`, rather than to `archive.ubuntu.com` and
-`ports.ubuntu.com`. When the snapshot is unreachable, the installer aborts and
+`ports.ubuntu.com`; `ubuntu_source=archive` needs the live archive instead.
+When the snapshot is unreachable, the installer aborts and
 Packer reports only "Timeout waiting for SSH" once `ssh_timeout` (60 minutes
 by default) passes; the reason is in the installer's serial log. Provisioning
 uploads `image-tests/test_ubuntu_snapshot.py`, so a caller that stages the

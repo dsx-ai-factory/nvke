@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -30,9 +31,14 @@ type PolicySpec struct {
 // scope with no selector matches everything, which is how `full` is spelled.
 // Exclude takes back the streams that carry any one of its capabilities, so a
 // scope can cover a provider without covering a stream that only shares it.
+// Streams names streams the scope covers outright, beside what its selector
+// matches, for a stream no single selector reaches together with the rest. A
+// named stream is covered even where Exclude would take it back, and a scope
+// that names streams but has no selector covers only those streams.
 type Scope struct {
 	Selector map[string]string `json:"selector,omitempty"`
 	Exclude  map[string]string `json:"exclude,omitempty"`
+	Streams  []string          `json:"streams,omitempty"`
 }
 
 // StreamDefinition is one stream as the policy declares it: a configuration a
@@ -70,6 +76,15 @@ type Parameters struct {
 	// TenantControlPlaneNodes is how many control-plane nodes the hardware tenant gets.
 	TenantControlPlaneNodes int `json:"tenantControlPlaneNodes,omitzero"`
 
+	// MinWorkerReadyPercent is the minimum percentage of desired worker nodes
+	// that must finish deploying (1-100, rounded up). Zero or unset requires 100%.
+	MinWorkerReadyPercent int `json:"minWorkerReadyPercent,omitempty"`
+
+	// WorkerReadinessGraceMinutes is how many minutes to wait for 100% worker
+	// readiness after MinWorkerReadyPercent is met before accepting partial readiness.
+	// Nil uses the suite default (15m); explicit 0 disables the grace wait.
+	WorkerReadinessGraceMinutes *int `json:"workerReadinessGraceMinutes,omitempty"`
+
 	// SuiteTimeoutMinutes is how long the suite may run before Ginkgo stops it
 	// and tears the machines down. The timeouts around it are derived from
 	// this one, so they cannot be set to disagree.
@@ -106,6 +121,12 @@ func (p Parameters) validate() error {
 	if p.TenantControlPlaneNodes < 0 {
 		return fmt.Errorf("tenantControlPlaneNodes is %d, and a tenant needs at least one control plane", p.TenantControlPlaneNodes)
 	}
+	if p.MinWorkerReadyPercent != 0 && (p.MinWorkerReadyPercent < 1 || p.MinWorkerReadyPercent > 100) {
+		return fmt.Errorf("minWorkerReadyPercent is %d, must be between 1 and 100", p.MinWorkerReadyPercent)
+	}
+	if p.WorkerReadinessGraceMinutes != nil && *p.WorkerReadinessGraceMinutes < 0 {
+		return fmt.Errorf("workerReadinessGraceMinutes is %d, which is not a duration", *p.WorkerReadinessGraceMinutes)
+	}
 	if p.SuiteTimeoutMinutes < 0 {
 		return fmt.Errorf("suiteTimeoutMinutes is %d, which is not a duration", p.SuiteTimeoutMinutes)
 	}
@@ -123,8 +144,15 @@ func (p Parameters) validate() error {
 // Matches reports whether a stream satisfies this scope. Every selector key
 // must be present on the stream and equal, and a stream carrying any exclude
 // capability is left out. A scope with no selector matches every stream it
-// does not exclude.
+// does not exclude, unless it names streams. A stream the scope names is
+// always matched.
 func (s Scope) Matches(stream StreamDefinition) bool {
+	if slices.Contains(s.Streams, stream.Name) {
+		return true
+	}
+	if len(s.Selector) == 0 && len(s.Streams) > 0 {
+		return false
+	}
 	for k, want := range s.Selector {
 		if stream.Capabilities[k] != want {
 			return false
@@ -206,6 +234,11 @@ func (p *Policy) validate(path string) error {
 			}
 			if v == "" {
 				return fmt.Errorf("%s: scope %q excludes capability %q with no value", path, name, k)
+			}
+		}
+		for _, stream := range scope.Streams {
+			if !seen[stream] {
+				return fmt.Errorf("%s: scope %q names stream %q, which the policy does not declare", path, name, stream)
 			}
 		}
 	}

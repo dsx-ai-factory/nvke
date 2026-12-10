@@ -6,6 +6,7 @@
 import hashlib
 import importlib.util
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -438,24 +439,32 @@ class CaptureAPTTest(unittest.TestCase):
         snapshot = "https://snapshot.ubuntu.com/ubuntu/20261119T000000Z"
         for series in ("24.04", "26.04"):
             for capture in (False, True):
-                for encrypted in (False, True):
-                    with self.subTest(series=series, capture=capture, encrypted=encrypted):
+                for encrypted, source in itertools.product((False, True), ("snapshot", "archive")):
+                    with self.subTest(series=series, capture=capture, encrypted=encrypted, source=source):
                         values = dict(ssh_public_key="ssh-ed25519 fixture", luks_enabled=encrypted,
                                       luks_passphrase="fixture-only", nvidia_kernel_package="linux-nvidia",
                                       serial_console="ttyS0", capture_apt_acquisitions=capture,
                                       apt_capture_configuration=configuration, ubuntu_series=series,
-                                      ubuntu_snapshot_uri=snapshot)
+                                      ubuntu_source=source, ubuntu_snapshot_uri=snapshot)
                         expression = f"jsonencode(yamldecode(templatefile({json.dumps(template)}, {json.dumps(values)})))\n"
                         result = subprocess.run([os.environ["NKE_TEST_PACKER"], "console", "-config-type=hcl2"],
                                                 input=expression, check=True, capture_output=True, text=True, timeout=30)
                         autoinstall = json.loads(result.stdout)["autoinstall"]
                         self.assertEqual("erofs-utils" in autoinstall["packages"], series == "26.04")
-                        # #2206: installer and target take Ubuntu only from the
-                        # snapshot, for both architectures, with nothing live.
                         apt = autoinstall["apt"]
-                        mirror = [{"arches": ["default"], "uri": snapshot}]
-                        self.assertEqual(apt["primary"], mirror)
-                        self.assertEqual(apt["security"], mirror)
+                        if source == "snapshot":
+                            # #2206: installer and target take Ubuntu only from the
+                            # snapshot, for both architectures, with nothing live.
+                            mirror = [{"arches": ["default"], "uri": snapshot}]
+                            self.assertEqual(apt["primary"], mirror)
+                            self.assertEqual(apt["security"], mirror)
+                        else:
+                            # The live archive, per architecture, as curtin lists it.
+                            ports = {"arches": ["default"], "uri": "http://ports.ubuntu.com/ubuntu-ports"}
+                            self.assertEqual(apt["primary"], [
+                                {"arches": ["amd64"], "uri": "http://archive.ubuntu.com/ubuntu"}, ports])
+                            self.assertEqual(apt["security"], [
+                                {"arches": ["amd64"], "uri": "http://security.ubuntu.com/ubuntu"}, ports])
                         self.assertIs(apt["geoip"], False)
                         self.assertEqual(apt["fallback"], "abort")
                         self.assertIs(apt["preserve_sources_list"], False)

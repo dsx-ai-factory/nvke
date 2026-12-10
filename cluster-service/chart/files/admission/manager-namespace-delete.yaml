@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: manager-namespace-delete.service.nvke.nvidia.com
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      resources: [namespaces]
+      operations: [DELETE]
+  variables:
+  # Helm replaces these lists with the subjects bound to this component.
+  - name: componentUsers
+    expression: '["system:serviceaccount:cluster-service-state-system:cluster-service-controller-manager"]'
+  - name: componentGroups
+    expression: '[]'
+  validations:
+  - expression: >-
+      !(request.userInfo.username in variables.componentUsers || request.userInfo.groups.exists(g, g in variables.componentGroups)) ||
+      (has(oldObject.metadata.labels) && 'nvke.nvidia.com/tenant' in oldObject.metadata.labels &&
+       oldObject.metadata.labels['nvke.nvidia.com/tenant'] == 'true')
+    message: the manager may delete only tenant-labeled namespaces
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: manager-namespace-delete.service.nvke.nvidia.com
+spec:
+  policyName: manager-namespace-delete.service.nvke.nvidia.com
+  validationActions: [Deny]
