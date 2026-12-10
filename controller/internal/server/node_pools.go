@@ -290,6 +290,9 @@ func (s *nodePoolService) validateCreateNodePoolRequest(cluster db.Cluster, req 
 }
 
 func (s *nodePoolService) validateCreateNodePoolProvider(cluster db.Cluster, req *api.CreateNodePoolRequest) error {
+	if req.Karpenter != nil {
+		return s.validateCreateKarpenterNodePoolRequest(cluster, req)
+	}
 	switch cluster.ProviderType {
 	case db.ProviderTypeCAPI:
 		if err := s.providers.require(config.InfraProviderInfra); err != nil {
@@ -306,9 +309,70 @@ func (s *nodePoolService) validateCreateNodePoolProvider(cluster db.Cluster, req
 			return err
 		}
 		return validateCreateLaunchLayerNodePoolRequest(cluster, req)
+	case db.ProviderTypeKarpenter:
+		return fmt.Errorf("unsupported cluster provider")
 	default:
 		return fmt.Errorf("unsupported cluster provider")
 	}
+}
+
+func (s *nodePoolService) validateCreateKarpenterNodePoolRequest(cluster db.Cluster, req *api.CreateNodePoolRequest) error {
+	if cluster.ProviderType != db.ProviderTypeNico {
+		return fmt.Errorf("karpenter is only supported on a nico cluster")
+	}
+	if req.ControlPlane {
+		return fmt.Errorf("karpenter is not supported on a control plane node pool")
+	}
+	if req.Nico != nil || req.Infra != nil || req.LaunchLayer != nil {
+		return fmt.Errorf("karpenter cannot be combined with nico, infra or launchLayer")
+	}
+	if err := s.providers.require(config.InfraProviderNico); err != nil {
+		return err
+	}
+	return dbKarpenterNodePoolProviderFromAPI(*req.Karpenter).Validate()
+}
+
+func dbKarpenterNodePoolProviderFromAPI(provider api.KarpenterNodePoolProvider) db.KarpenterNodePoolProvider {
+	return db.KarpenterNodePoolProvider{
+		VpcID:             provider.VpcID,
+		SubnetID:          provider.SubnetID,
+		InstanceTypeID:    provider.InstanceTypeID,
+		IpxeScript:        provider.IpxeScript,
+		OperatingSystemID: provider.OperatingSystemID,
+		SSHKeyGroupIDs:    append([]string(nil), provider.SSHKeyGroupIDs...),
+		NodeClassName:     provider.NodeClassName,
+	}
+}
+
+func apiKarpenterNodePoolProviderFromDB(provider *db.KarpenterNodePoolProvider) *api.KarpenterNodePoolProvider {
+	if provider == nil {
+		return nil
+	}
+	return &api.KarpenterNodePoolProvider{
+		VpcID:             provider.VpcID,
+		SubnetID:          provider.SubnetID,
+		InstanceTypeID:    provider.InstanceTypeID,
+		IpxeScript:        provider.IpxeScript,
+		OperatingSystemID: provider.OperatingSystemID,
+		SSHKeyGroupIDs:    append([]string(nil), provider.SSHKeyGroupIDs...),
+		NodeClassName:     provider.NodeClassName,
+	}
+}
+
+func validateUpdateNodePoolPayloadShape(dbNodePool db.NodePool, req *api.UpdateNodePoolRequest) error {
+	if req == nil {
+		return nil
+	}
+	if dbNodePool.Karpenter == nil {
+		if req.Karpenter != nil {
+			return fmt.Errorf("karpenter is not supported on this node pool")
+		}
+		return nil
+	}
+	if req.Nico != nil || req.Infra != nil || req.LaunchLayer != nil {
+		return fmt.Errorf("nico, infra and launchLayer are not supported on a karpenter node pool")
+	}
+	return nil
 }
 
 func validateCreateCAPINodePoolRequest(cluster db.Cluster, req *api.CreateNodePoolRequest) error {
@@ -535,6 +599,9 @@ func (s *nodePoolService) UpdateNodePool(
 			previousRequiredNodeBlocks = requiredPodCIDRNodeBlocks(podCIDRNodePoolsWithClusterCP(cluster, nodePools), cluster.ControlPlaneConfig.MaxSurge)
 		}
 
+		if err := validateUpdateNodePoolPayloadShape(dbNodePool, req.Body); err != nil {
+			return &badRequestError{message: err.Error()}
+		}
 		if err := s.validateUpdateNodePoolRequest(cluster, req.Body); err != nil {
 			return &badRequestError{message: err.Error()}
 		}
@@ -706,6 +773,9 @@ func applyUpdateNodePoolRequest(cluster db.Cluster, dbNodePool *db.NodePool, req
 		// LaunchLayerNodePoolProviderUpdate in openapi.yaml) —
 		// req.LaunchLayer being non-nil just means the caller sent an empty
 		// launchLayer object, which changes nothing.
+
+	case db.ProviderTypeKarpenter:
+		return fmt.Errorf("cluster %s: %w", cluster.ID, db.ErrKarpenterNotSupported)
 	}
 
 	return nil
@@ -753,6 +823,8 @@ func validateUpdatedNodePool(cluster db.Cluster, dbNodePool *db.NodePool) error 
 		return validateUpdatedLaunchLayerNodePool(cluster, dbNodePool)
 	case db.ProviderTypeNico:
 		return validateUpdatedForgeNodePool(cluster, dbNodePool)
+	case db.ProviderTypeKarpenter:
+		return newBadRequestErrorf("unsupported provider type %q for cluster %s", cluster.ProviderType, cluster.ID)
 	default:
 		return newBadRequestErrorf("unsupported provider type %q for cluster %s", cluster.ProviderType, cluster.ID)
 	}
@@ -829,6 +901,8 @@ func (s *nodePoolService) validateUpdateNodePoolRequest(cluster db.Cluster, req 
 			}
 		}
 		return validateUpdateLaunchLayerNodePoolRequest(req)
+	case db.ProviderTypeKarpenter:
+		return fmt.Errorf("unsupported cluster provider")
 	default:
 		return fmt.Errorf("unsupported cluster provider")
 	}
@@ -1010,6 +1084,7 @@ func apiNodePoolFromDB(dbNodePool *db.NodePool, count db.NodePoolCounts) api.Nod
 		Nico:        apiNicoNodePoolProviderFromDB(dbNodePool.Nico),
 		Infra:       apiInfraNodePoolProviderFromDB(dbNodePool.Capi),
 		LaunchLayer: apiLaunchLayerNodePoolProviderFromDB(dbNodePool.LaunchLayer),
+		Karpenter:   apiKarpenterNodePoolProviderFromDB(dbNodePool.Karpenter),
 
 		Conditions: api.NodePoolConditions{
 			Provisioning: apiConditionFromDB(dbNodePool.Conditions.Provisioning),
@@ -1207,6 +1282,8 @@ func dbNodePoolFromAPI(
 		})
 	case req.LaunchLayer != nil:
 		nodePool.SetLaunchLayer(dbLaunchLayerNodePoolProviderFromAPI(*req.LaunchLayer))
+	case req.Karpenter != nil:
+		nodePool.SetKarpenter(dbKarpenterNodePoolProviderFromAPI(*req.Karpenter))
 	}
 
 	return nodePool, nil
