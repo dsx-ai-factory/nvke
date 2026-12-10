@@ -233,6 +233,8 @@ type NodeAgentServer struct {
 	// etcdCallTimeout bounds a single etcd API call, so an unreachable member
 	// cannot block a call indefinitely. Zero means the production default.
 	etcdCallTimeout time.Duration
+	// controlPlaneBootstrapMu serializes bootstrap admission with kubeadm reset.
+	controlPlaneBootstrapMu sync.Mutex
 }
 
 // Real implementations
@@ -1255,6 +1257,11 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	req *pb.KubeadmResetRequest,
 ) (*pb.KubeadmResetStatusResponse, error) {
 	defer logRPCSpan(ctx, "ExecuteKubeadmReset")()
+	s.controlPlaneBootstrapMu.Lock()
+	defer s.controlPlaneBootstrapMu.Unlock()
+	if s.controlPlaneBootstrapActive() {
+		return nil, status.Error(codes.FailedPrecondition, "control-plane bootstrap is still running")
+	}
 	slog.Info("executing kubeadm reset")
 
 	defer s.Persister.Persist(s.NodeStatus) //nolint:all
@@ -1289,6 +1296,13 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	start := time.Now()
 	output, err := s.Runner.Run("kubeadm", cmdArgs, &nvkeutils.CommandOptions{})
 	slog.Info("kubeadm reset finished", "duration", time.Since(start).String(), "cmdArgs", cmdArgs, "err", err, "output", string(output))
+	var clusterIDErr error
+	if err == nil {
+		if removeErr := os.Remove(filepath.Join(s.RootPath, pkiClusterIDPath)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			clusterIDErr = status.Errorf(codes.Internal, "clear PKI cluster ID: %v", removeErr)
+			err = clusterIDErr
+		}
+	}
 	s.mu.Lock()
 	if err != nil {
 		slog.Error("failed to reset node", "err", err, "output", string(output))
@@ -1302,7 +1316,7 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	}
 	s.mu.Unlock()
 
-	err = cleanupCNIFiles()
+	err = cleanupCNIFiles(s.RootPath)
 	if err != nil {
 		slog.Error("failed to cleanup CNI files", "err", err)
 		s.mu.Lock()
@@ -1311,6 +1325,9 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 		s.mu.Unlock()
 	}
 
+	if clusterIDErr != nil {
+		return nil, clusterIDErr
+	}
 	return &pb.KubeadmResetStatusResponse{}, nil
 }
 
@@ -1458,18 +1475,18 @@ func parsePreflightLine(line, prefix string) (string, string) {
 	return name, msg
 }
 
-// Clean up and CNI files
-func cleanupCNIFiles() error {
-	_, err := os.Stat("/var/lib/openvswitch")
+func cleanupCNIFiles(root string) error {
+	ovsDir := filepath.Join(root, "/var/lib/openvswitch")
+	_, err := os.Stat(ovsDir)
 	if os.IsNotExist(err) {
 		return nil
 	}
-	ovsMatches, err := filepath.Glob(filepath.Join("/var/lib/openvswitch", "ovn*.db"))
+	ovsMatches, err := filepath.Glob(filepath.Join(ovsDir, "ovn*.db"))
 	if err != nil {
 		return fmt.Errorf("error finding files: %v", err)
 	}
 
-	cniMatches, err := filepath.Glob(filepath.Join("/etc/cni/net.d", "*"))
+	cniMatches, err := filepath.Glob(filepath.Join(root, "/etc/cni/net.d", "*"))
 	if err != nil {
 		return fmt.Errorf("error finding files: %v", err)
 	}
