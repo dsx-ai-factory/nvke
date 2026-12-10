@@ -188,15 +188,34 @@ var waitReadyPollInterval = 3 * time.Second
 // asynchronously published tenant kubeconfig Secret.
 var tenantKubeconfigPollInterval = 2 * time.Second
 
-// helmFetchAttempts bounds the retries of a chart download that failed with a server error.
-const helmFetchAttempts = 3
+// helmFetchAttempts bounds the retries of a chart download that failed with a transient error.
+// With a 5s base and 60s cap, 9 attempts span 5m15s of backoff (5+10+20+40+60*4).
+const helmFetchAttempts = 9
 
-// helmFetchRetryInterval is the delay between those attempts; a var so tests can shorten it.
-var helmFetchRetryInterval = 5 * time.Second
+// helmFetchRetryInterval and helmFetchRetryMaxInterval control exponential backoff
+// between chart download retries; vars so tests can shorten them.
+var (
+	helmFetchRetryInterval    = 5 * time.Second
+	helmFetchRetryMaxInterval = 60 * time.Second
+)
 
-// chartFetchTransientError matches helm's report of a chart download that a retry fixes: a 5xx, or
-// GitHub's 618 for a release-asset URL whose signature expired before helm followed it.
-var chartFetchTransientError = regexp.MustCompile(`failed to fetch .*: (5\d\d|618)\b`)
+// chartFetchTransientError matches helm's report of a chart download that a retry fixes:
+// 429 rate-limits, 5xx server errors, or GitHub's 618 for an expired release-asset redirect.
+var chartFetchTransientError = regexp.MustCompile(`failed to fetch .*: (429|5\d\d|618)\b`)
+
+func helmFetchBackoff(attempt int) time.Duration {
+	delay := helmFetchRetryInterval
+	for i := 1; i < attempt && delay < helmFetchRetryMaxInterval; i++ {
+		if delay > helmFetchRetryMaxInterval/2 {
+			return helmFetchRetryMaxInterval
+		}
+		delay *= 2
+	}
+	if delay > helmFetchRetryMaxInterval {
+		return helmFetchRetryMaxInterval
+	}
+	return delay
+}
 
 const defaultTenantKubeconfigTimeout = 2 * time.Minute
 
@@ -1032,11 +1051,12 @@ func (e *Engine) helm(ctx context.Context, kubeconfigPath string, args ...string
 		if attempt == helmFetchAttempts || !chartFetchTransientError.MatchString(out) {
 			return out, fmt.Errorf("helm %s: %w\n%s", shown, err, out)
 		}
-		e.log.Warn("helm chart download failed, retrying", "attempt", attempt, "err", err)
+		delay := helmFetchBackoff(attempt)
+		e.log.Warn("helm chart download failed, retrying", "attempt", attempt, "delay", delay, "err", err)
 		select {
 		case <-ctx.Done():
 			return out, fmt.Errorf("helm %s: %w\n%s", shown, ctx.Err(), out)
-		case <-time.After(helmFetchRetryInterval):
+		case <-time.After(delay):
 		}
 	}
 }

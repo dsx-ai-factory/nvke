@@ -1378,10 +1378,39 @@ func hasArgs(call string, args ...string) bool {
 	return false
 }
 
+func TestHelmFetchBackoff(t *testing.T) {
+	want := []time.Duration{
+		5 * time.Second,
+		10 * time.Second,
+		20 * time.Second,
+		40 * time.Second,
+		60 * time.Second,
+		60 * time.Second,
+		60 * time.Second,
+		60 * time.Second,
+	}
+	var total time.Duration
+	for i, w := range want {
+		got := helmFetchBackoff(i + 1)
+		if got != w {
+			t.Errorf("helmFetchBackoff(%d) = %v, want %v", i+1, got, w)
+		}
+		total += got
+	}
+	if total != 315*time.Second {
+		t.Errorf("total backoff = %v, want 5m15s", total)
+	}
+}
+
 func TestHelmRetriesChartDownloadServerErrors(t *testing.T) {
 	oldInterval := helmFetchRetryInterval
+	oldMax := helmFetchRetryMaxInterval
 	helmFetchRetryInterval = time.Millisecond
-	t.Cleanup(func() { helmFetchRetryInterval = oldInterval })
+	helmFetchRetryMaxInterval = 4 * time.Millisecond
+	t.Cleanup(func() {
+		helmFetchRetryInterval = oldInterval
+		helmFetchRetryMaxInterval = oldMax
+	})
 
 	exit1 := errors.New("exit status 1")
 	fetch500 := "Error: failed to fetch https://github.com/spiffe/helm-charts-hardened/releases/download/spire-crds-0.6.1/spire-crds-0.6.1.tgz : 500 Internal Server Error"
@@ -1392,8 +1421,10 @@ func TestHelmRetriesChartDownloadServerErrors(t *testing.T) {
 		wantErr   bool
 	}{
 		{"a 500 on the download is retried", []fakeOutput{{output: fetch500, err: exit1}, {}}, 2, false},
+		{"a 502 on the download is retried", []fakeOutput{{output: strings.Replace(fetch500, "500 Internal Server Error", "502 Bad Gateway or Proxy Error", 1), err: exit1}, {}}, 2, false},
+		{"a 429 on the download is retried", []fakeOutput{{output: strings.Replace(fetch500, "500 Internal Server Error", "429 Too Many Requests", 1), err: exit1}, {}}, 2, false},
 		{"a 618 jwt:expired on the download is retried", []fakeOutput{{output: strings.Replace(fetch500, "500 Internal Server Error", "618 jwt:expired", 1), err: exit1}, {}}, 2, false},
-		{"a 500 on every attempt gives up after three", []fakeOutput{{output: fetch500, err: exit1}}, 3, true},
+		{"a 500 on every attempt gives up after nine", []fakeOutput{{output: fetch500, err: exit1}}, helmFetchAttempts, true},
 		{"any other failure is not retried", []fakeOutput{{output: "Error: INSTALLATION FAILED: timed out waiting for the condition", err: exit1}}, 1, true},
 	}
 	for _, tc := range cases {
