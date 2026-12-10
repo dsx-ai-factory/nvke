@@ -148,7 +148,7 @@ Run the file-preparation commands below from the directory containing your `nvke
    | `machine-init-kubernetes-version-injected` | `machine-init-kubernetes-version` | Meaning |
    |---|---|---|
    | `"true"` | `""` | The template installs `nvke-kubeadm-distro-{{ trimPrefix .KubernetesVersion "v" }}`, so the release serves any Kubernetes version. |
-   | `"false"` | The version, such as `"1.37.2"` | The template installs one version, such as `nvke-kubeadm-distro-1.37.2`. |
+   | `"false"` | The version, such as `"1.37.4"` | The template installs one version, such as `nvke-kubeadm-distro-1.37.4`. |
 
    Both annotations take the prefix `internal.nvke.nvidia.com/`. Changing a cluster's or node pool's Kubernetes version does not change its release: new nodes use the release it already has, so a release with `"false"` keeps installing its own version. The API rejects selecting a `"false"` release for a worker node pool when its version is a newer minor or major version than the control plane, and, while the control plane upgrades, when its version differs from the pool's version (for a new pool, the cluster's version).
 

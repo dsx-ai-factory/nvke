@@ -32,7 +32,7 @@ cluster:
       tpmEkThumbprint: "2222222222222222222222222222222222222222222222222222222222222222"
 
   # Kubernetes version to install — plain semantic version, no leading "v".
-  k8sVersion: "1.37.2"
+  k8sVersion: "1.37.4"
 
   # CNI plugin. New management clusters use "ovn-kubernetes".
   cniName: "ovn-kubernetes"

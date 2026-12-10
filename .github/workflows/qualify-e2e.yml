@@ -134,7 +134,7 @@ on:
         type: string
         required: false
       kubernetes-version:
-        description: "Overrides the Kubernetes version the plan resolves for the streams on that version's minor, e.g. 1.36.3 for the 1.36 streams. The streams of another minor resolve as usual, and a version that no stream in the scope is on fails the plan. It selects the nvke-kubeadm-distro package on every node and the version the controller builds the cluster with, so one value decides both."
+        description: "Overrides the Kubernetes version the plan resolves for the streams on that version's minor, e.g. 1.36.8 for the 1.36 streams. The streams of another minor resolve as usual, and a version that no stream in the scope is on fails the plan. It selects the nvke-kubeadm-distro package on every node and the version the controller builds the cluster with, so one value decides both."
         type: string
         required: false
       cni-ovn-version:

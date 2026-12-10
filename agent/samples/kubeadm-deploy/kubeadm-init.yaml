@@ -11,7 +11,7 @@ apiVersion: kubeadm.k8s.io/v1beta4
 kind: ClusterConfiguration
 clusterName: ktv-cluster
 controlPlaneEndpoint: "10.85.140.141"
-kubernetesVersion: "v1.37.2" # must match bundled / pre-loaded control-plane images (air gap)
+kubernetesVersion: "v1.37.4" # must match bundled / pre-loaded control-plane images (air gap)
 networking:
   podSubnet: "192.168.0.0/16"       # Calico-compatible
   serviceSubnet: "10.96.0.0/12"

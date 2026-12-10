@@ -704,7 +704,7 @@ tsh status
 # 4. The script's steps. Each is `bash $SCRIPT <step>`, with the shell's
 #    environment plus what earlier steps wrote to $RUN/steps.env.
 bash $SCRIPT stream-env <plan.json> <combination> forge-l40s-amd64-ubuntu-24.04-kube-1.36
-#    -> PROVIDER=forge ARCH=amd64 GPU=l40s KUBERNETES_VERSION=1.36.3
+#    -> PROVIDER=forge ARCH=amd64 GPU=l40s KUBERNETES_VERSION=1.36.8
 #       CNI_OVN_VERSION=2.4.2, and the plan's component versions
 
 #    --from-source empties the three built versions; empty is what the
@@ -731,7 +731,7 @@ bash $SCRIPT config
 
 bash $SCRIPT run
 #    in its own process group, so one Ctrl-C reaches Ginkgo; it runs
-go test -v -timeout 220m . -args -ginkgo.label-filter="site-controller && !nico-dsx" -ginkgo.timeout=150m -ginkgo.v -ginkgo.fail-on-empty -ginkgo.no-color -ginkgo.junit-report=qualify-e2e.junit.xml -ginkgo.json-report=qualify-e2e.report.json -e2e.config=$RUN/e2e-config.yaml -e2e.environment=forge -e2e.site-stage=full -e2e.versions="controller=<commit>,cli=<commit>,capi-provisioned=<commit>,os-image-bootloader-amd64=<url>,os-image-amd64=<url>,...,kube=1.36.3,cni-ovn=2.4.2,..." -e2e.capabilities=arch=amd64,gpu=l40s -e2e.controller-commit=<full commit>
+go test -v -timeout 220m . -args -ginkgo.label-filter="site-controller && !nico-dsx" -ginkgo.timeout=150m -ginkgo.v -ginkgo.fail-on-empty -ginkgo.no-color -ginkgo.junit-report=qualify-e2e.junit.xml -ginkgo.json-report=qualify-e2e.report.json -e2e.config=$RUN/e2e-config.yaml -e2e.environment=forge -e2e.site-stage=full -e2e.versions="controller=<commit>,cli=<commit>,capi-provisioned=<commit>,os-image-bootloader-amd64=<url>,os-image-amd64=<url>,...,kube=1.36.8,cni-ovn=2.4.2,..." -e2e.capabilities=arch=amd64,gpu=l40s -e2e.controller-commit=<full commit>
 
 bash $SCRIPT withhold
 #    scrubs the jump hosts, the token issuer and the OpenSearch endpoint and password from the log, the reports,
@@ -805,7 +805,7 @@ job; `qualify local` runs the one stream you name.
 | `full` | every Forge stream except the perf one: GB200 and L40S on Ubuntu 24.04 and 26.04, on Kubernetes 1.36 and 1.37 |
 | `kube-1.37` | every Forge stream on Kubernetes 1.37, without the 1.36 ones |
 
-A `kube` override, such as `--overrides kube=1.36.3`, goes only to the streams on
+A `kube` override, such as `--overrides kube=1.36.8`, goes only to the streams on
 that version's minor, and the streams of another minor resolve as usual. An
 override that no stream in the scope is on fails the plan. A tag cut before the
 1.37.2 lock landed, which includes every release-0.21 to release-0.23 tag, is
