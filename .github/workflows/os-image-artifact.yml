@@ -103,6 +103,14 @@ on:
           - both
           - amd64
           - arm64
+      ubuntu_source:
+        description: "Where the bake takes Ubuntu packages from: the pinned snapshot, or the live archive while snapshot.ubuntu.com is down. An archive bake is not reproducible, so a tag refuses it; this only applies to a manual run."
+        required: false
+        default: snapshot
+        type: choice
+        options:
+          - snapshot
+          - archive
 
 permissions: {}
 
@@ -130,6 +138,10 @@ env:
   # this workflow only reads, and os-image-cache.yml, on main, is the only
   # writer.
   BUILD_CACHE_REGION: us-east-1
+  # Where the bake takes Ubuntu from (os-image/docs/ubuntu-snapshot.md). Empty
+  # except in a manual run: the packer Makefile and boot-smoke read it, and both
+  # default to the snapshot, so it adds no -var to any other run.
+  UBUNTU_SOURCE: ${{ github.event.inputs.ubuntu_source }}
   BUILD_CACHE_ISO_PREFIX: nvke/os-image/iso
 
 jobs:
@@ -207,8 +219,13 @@ jobs:
           # Empty on a tag push, so a tag builds both.
           WANT: ${{ github.event.inputs.arch }}
           BETA: ${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-beta.') }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
         run: |
           set -euo pipefail
+          if [[ "${UBUNTU_SOURCE:-}" == archive && "${TAG:-}" == true ]]; then
+            echo "::error::a tag builds a release, which must be reproducible: run it with ubuntu_source snapshot"
+            exit 1
+          fi
           amd64='{"arch":"amd64"}'
           arm64='{"arch":"arm64"}'
           case "${WANT:-both}" in
@@ -408,7 +425,7 @@ jobs:
           version: ${{ steps.versions.outputs.oras_version }}
 
       - name: Set up syft
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: ${{ steps.versions.outputs.syft_version }}
 
@@ -643,7 +660,7 @@ jobs:
         id: cache_aws
         if: vars.NVKE_GHA_CACHE_READ_ROLE_ARN != ''
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.NVKE_GHA_CACHE_READ_ROLE_ARN }}
           aws-region: ${{ env.BUILD_CACHE_REGION }}
@@ -1153,7 +1170,7 @@ jobs:
           echo "verified ${#disks[@]} disk(s) against ${sums}"
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ steps.meta.outputs.role_arn }}
           aws-region: ${{ steps.meta.outputs.region }}

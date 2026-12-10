@@ -9,35 +9,18 @@ metadata:
 automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
+kind: ClusterRole
 metadata:
   name: management-engine-tenant-api
-  namespace: tenant-test
 rules:
+# The tenant API creates tenant namespaces before writing resources.
+- apiGroups: [""]
+  resources: [namespaces]
+  verbs: [create]
 - apiGroups: [service.nvke.nvidia.com]
   resources: [nvkeclusters]
   # Server-side apply also authorizes create when the object does not exist.
   verbs: [create, get, list, patch, delete]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: management-engine-tenant-api
-  namespace: tenant-test
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: management-engine-tenant-api
-subjects:
-- kind: ServiceAccount
-  name: management-engine-tenant-api
-  namespace: management-engine-system
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: management-engine-tenant-catalog
-rules:
 - apiGroups: [service.nvke.nvidia.com]
   resources: [controlplaneclasses, clusterreleasechannels, nodeprofiles]
   verbs: [get, list]
@@ -48,11 +31,11 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: management-engine-tenant-catalog
+  name: management-engine-tenant-api
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: management-engine-tenant-catalog
+  name: management-engine-tenant-api
 subjects:
 - kind: ServiceAccount
   name: management-engine-tenant-api

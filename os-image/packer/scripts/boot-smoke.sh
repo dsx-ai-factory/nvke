@@ -132,11 +132,14 @@ echo "boot-smoke: VM booted and completed cloud-init OK"
 timeout 30 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o ConnectTimeout=5 -o BatchMode=yes \
-    ubuntu@127.0.0.1 bash -s -- "${ROOT_FS_LABEL}" "${target_disk_bytes}" "${UBUNTU_SNAPSHOT_URI:-}" <<'EOF'
+    ubuntu@127.0.0.1 bash -s -- "${ROOT_FS_LABEL}" "${target_disk_bytes}" "${UBUNTU_SOURCE:-snapshot}" "${UBUNTU_SNAPSHOT_URI:-}" <<'EOF'
 set -euo pipefail
 root_fs_label=$1
 target_disk_bytes=$2
-expected_snapshot=${3:-}
+# ssh joins the arguments with spaces, so an empty one vanishes: the only one
+# that may be empty comes last.
+ubuntu_source=$3
+expected_snapshot=${4:-}
 test "$(findmnt -n -o LABEL /)" = "${root_fs_label}"
 systemctl is-active lvm-growth-firstboot.service
 root_bytes=$(df -B1 --output=size / | tail -n 1 | tr -d ' ')
@@ -146,8 +149,8 @@ systemctl is-enabled nvke-agent.service
 systemctl is-enabled spire-agent.service
 systemctl is-enabled nvke-spire-configure.service
 # multipathd must stay masked, both units: it races Longhorn for newly
-# attached volumes and leaves them unformattable (see provision.sh for the
-# mechanism). is-enabled exits non-zero for a masked unit, so compare its
+# attached volumes and leaves them unformattable (nvke-node-sysconfig's nfpm.yaml
+# has the mechanism). is-enabled exits non-zero for a masked unit, so compare its
 # output rather than relying on its status.
 test "$(systemctl is-enabled multipathd.service)" = masked
 test "$(systemctl is-enabled multipathd.socket)" = masked
@@ -159,7 +162,7 @@ if systemctl is-active --quiet multipathd.service; then
   exit 1
 fi
 # Background apt must stay masked: its first-boot run restarts systemd's
-# services under kubeadm and the kubelet never starts (see provision.sh).
+# services under kubeadm and the kubelet never starts (see nvke-node-sysconfig's nfpm.yaml).
 for unit in apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service; do
   test "$(systemctl is-enabled "${unit}")" = masked
 done
@@ -210,6 +213,33 @@ if test -e /usr/local/lib/spire-agent/dsx-imds-node-attestor-agent; then
         = "$(sha256sum /usr/local/lib/spire-agent/dsx-imds-node-attestor-agent | cut -d' ' -f1)"
 fi
 grep -Fq -- -expandEnv /lib/systemd/system/spire-agent.service
+# The node's system configuration comes from nvke-node-sysconfig. dpkg must own
+# every file in it: the same paths would also pass against loose files that
+# nothing in the package owns.
+dpkg-query -W -f='${Status}\n' nvke-node-sysconfig | grep -Fxq 'install ok installed'
+for path in /usr/lib/nvke/configure-conntrack.sh /lib/systemd/system/conntrack-tune.service \
+  /usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf /usr/lib/modules-load.d/50-nvke-conntrack.conf \
+  /usr/lib/sysusers.d/50-nvke-etcd.conf /usr/lib/tmpfiles.d/50-nvke-etcd.conf; do
+  test "$(dpkg-query -S "${path}" | cut -d: -f1)" = nvke-node-sysconfig
+done
+# Every masked unit is a link to /dev/null that the package owns. The
+# is-enabled checks above and below only say the unit is masked; a link left by
+# `systemctl mask` would pass them too, and nothing in the package would own it.
+for unit in multipathd.service multipathd.socket apt-daily.timer apt-daily-upgrade.timer \
+  apt-daily.service apt-daily-upgrade.service unattended-upgrades.service ovs-exporter.service; do
+  test "$(readlink "/etc/systemd/system/${unit}")" = /dev/null
+  test "$(dpkg-query -S "/etc/systemd/system/${unit}" | cut -d: -f1)" = nvke-node-sysconfig
+done
+# The etcd data directory: etcd:etcd at 0700, so kubeadm reuses it rather than
+# creating a root:root one (CIS 1.1.12). The user is a system user with no login.
+test "$(stat -c '%U:%G %a' /var/lib/etcd)" = 'etcd:etcd 700'
+test "$(getent passwd etcd | cut -d: -f7)" = /bin/false
+test "$(getent passwd etcd | cut -d: -f3)" -lt 1000
+# The copies provision.sh used to write: a unit left in /etc would mask the
+# vendor unit the package ships in /lib.
+test ! -e /etc/systemd/system/conntrack-tune.service
+test ! -e /etc/sysctl.d/10-nke-conntrack-timeouts.conf
+test ! -e /etc/modules-load.d/nf_conntrack.conf
 # Persistent upload scratch must not remain in the golden image.
 test ! -e /var/tmp/nke-image
 
@@ -226,27 +256,33 @@ sudo ovs-vsctl show >/dev/null
 
 # BEGIN apt-sources-check (test_provision.BootSmokeSourcesTest runs this block)
 # After first boot, apt still reads an Ubuntu snapshot (exactly
-# UBUNTU_SNAPSHOT_URI when the caller sets it), the local repo and nothing else
-# (#2206). apt's own parser lists them, so they count exactly as apt counts them.
+# UBUNTU_SNAPSHOT_URI when the caller sets it), or the live archive after a
+# UBUNTU_SOURCE=archive build, the local repo and nothing else (#2206). apt's
+# own parser lists them, so they count exactly as apt counts them.
 apt_uris=$(python3 -c '
 import apt_pkg
 apt_pkg.init()
 sources = apt_pkg.SourceList()
 sources.read_main_list()
 print("\n".join(sorted({index.uri for index in sources.list})))')
-if [[ -n "${expected_snapshot}" ]]; then
-    snapshot=(-F -x -e "${expected_snapshot%/}/")
+if [[ "${ubuntu_source}" == archive ]]; then
+    want="the live Ubuntu archive"
+    ubuntu=(-E -x -e 'http://(archive|security)\.ubuntu\.com/ubuntu/' -e 'http://ports\.ubuntu\.com/ubuntu-ports/')
+elif [[ -n "${expected_snapshot}" ]]; then
+    want="the Ubuntu snapshot ${expected_snapshot}"
+    ubuntu=(-F -x -e "${expected_snapshot%/}/")
 else
-    snapshot=(-E -x -e 'https?://[^[:space:]]+/[0-9]{8}T[0-9]{6}Z/')
+    want="the Ubuntu snapshot"
+    ubuntu=(-E -x -e 'https?://[^[:space:]]+/[0-9]{8}T[0-9]{6}Z/')
 fi
-foreign=$(grep -Fvx -e 'file:/usr/lib/nvke/debs/' <<<"${apt_uris}" | grep -v "${snapshot[@]}" || true)
+foreign=$(grep -Fvx -e 'file:/usr/lib/nvke/debs/' <<<"${apt_uris}" | grep -v "${ubuntu[@]}" || true)
 if [[ -n "${foreign}" ]]; then
-    echo "apt sources other than the Ubuntu snapshot and the local repo:" >&2
+    echo "apt sources other than ${want} and the local repo:" >&2
     echo "${foreign}" >&2
     exit 1
 fi
-grep -q "${snapshot[@]}" <<<"${apt_uris}" ||
-    { echo "no apt source is the Ubuntu snapshot ${expected_snapshot}; they are:" >&2; echo "${apt_uris}" >&2; exit 1; }
+grep -q "${ubuntu[@]}" <<<"${apt_uris}" ||
+    { echo "no apt source is ${want}; they are:" >&2; echo "${apt_uris}" >&2; exit 1; }
 # END apt-sources-check
 
 # The local apt repo has to offer what a node installs at cluster create.

@@ -89,6 +89,9 @@ func controlPlaneConfigDiff(prev, curr *db.ControlPlaneConfigSpec) []api.Control
 	addIfChanged("kubeReservedMemory", prev.KubeReservedMemory, curr.KubeReservedMemory)
 	addIfChanged("teleportEnabled", strconv.FormatBool(prev.TeleportEnabled), strconv.FormatBool(curr.TeleportEnabled))
 	addIfChanged("provisioningMonitorDisabled", strconv.FormatBool(prev.ProvisioningMonitorDisabled), strconv.FormatBool(curr.ProvisioningMonitorDisabled))
+	addIfChanged("apiServer.extraArgs", db.ExtraArgsJSON(prev.APIServerExtraArgs), db.ExtraArgsJSON(curr.APIServerExtraArgs))
+	addIfChanged("controllerManager.extraArgs", db.ExtraArgsJSON(prev.ControllerManagerExtraArgs), db.ExtraArgsJSON(curr.ControllerManagerExtraArgs))
+	addIfChanged("scheduler.extraArgs", db.ExtraArgsJSON(prev.SchedulerExtraArgs), db.ExtraArgsJSON(curr.SchedulerExtraArgs))
 
 	return fields
 }

@@ -75,9 +75,12 @@ ROOT_FS_LABEL ?= cloudimg-rootfs
 SERIAL_CONSOLE ?=
 
 # Override the Ubuntu snapshot (#2206) for one build; empty keeps the default
-# in variables.pkr.hcl, the one place it is pinned.
+# in variables.pkr.hcl, the one place it is pinned. UBUNTU_SOURCE=archive takes
+# Ubuntu from the live archive instead, for when the snapshot service is down;
+# that build is not reproducible.
 UBUNTU_SNAPSHOT ?=
 UBUNTU_SNAPSHOT_BASE_URL ?=
+UBUNTU_SOURCE ?=
 
 # amd64 or arm64. Drives the ISO default, source package preparation, and the
 # explicit Packer architecture variable that selects QEMU, firmware, console,
@@ -609,6 +612,7 @@ _os-image-fde: prepare-image-build
 		-var "kernel_package=$(KERNEL_PACKAGE)" \
 		$(if $(UBUNTU_SNAPSHOT),-var "ubuntu_snapshot=$(UBUNTU_SNAPSHOT)") \
 		$(if $(UBUNTU_SNAPSHOT_BASE_URL),-var "ubuntu_snapshot_base_url=$(UBUNTU_SNAPSHOT_BASE_URL)") \
+		$(if $(UBUNTU_SOURCE),-var "ubuntu_source=$(UBUNTU_SOURCE)") \
 		"$(PACKER_PROJECT)"
 	mkdir "$(CURDIR)/output-fde"
 	mv "$(PACKER_OUTPUT_DIRECTORY_FDE)/fde/nvke-node.qcow2" \
@@ -654,6 +658,7 @@ _os-image-non-fde: prepare-image-build
 		-var "kernel_package=$(KERNEL_PACKAGE)" \
 		$(if $(UBUNTU_SNAPSHOT),-var "ubuntu_snapshot=$(UBUNTU_SNAPSHOT)") \
 		$(if $(UBUNTU_SNAPSHOT_BASE_URL),-var "ubuntu_snapshot_base_url=$(UBUNTU_SNAPSHOT_BASE_URL)") \
+		$(if $(UBUNTU_SOURCE),-var "ubuntu_source=$(UBUNTU_SOURCE)") \
 		"$(PACKER_PROJECT)"
 	mkdir "$(CURDIR)/output-non-fde"
 	mv "$(PACKER_OUTPUT_DIRECTORY_NON_FDE)/non-fde/nvke-node.qcow2" \

@@ -58,6 +58,8 @@ const (
 	// fieldGPUNodes is how many nodes must advertise GPUs. Unset skips the
 	// GPU checks.
 	fieldGPUNodes = "tenant.gpu.nodes"
+	// fieldTenantScope names the tenant's health check scope in the profile.
+	fieldTenantScope = "tenant.scope"
 )
 
 const (
@@ -137,6 +139,14 @@ func tenantValidateFromProfile(p profileTenant, getenv func(string) string, name
 	if err != nil {
 		return tenantValidateSettings{}, err
 	}
+	scoped, err := scopedToNamespaces(p.Scope, fieldTenantScope)
+	if err != nil {
+		return tenantValidateSettings{}, err
+	}
+	var scope siteScope
+	if scoped {
+		scope = newSiteScope(namespaces, expect)
+	}
 	if _, err := parseRequireEnv(keepOnFailureEnv, getenv(keepOnFailureEnv)); err != nil {
 		return tenantValidateSettings{}, err
 	}
@@ -157,6 +167,8 @@ func tenantValidateFromProfile(p profileTenant, getenv func(string) string, name
 			excusedNamespace: namespace,
 			tenant:           true,
 			certManager:      certManager,
+			scope:            scope,
+			scopeField:       fieldTenantScope,
 		},
 		expect: expect,
 	}, nil
@@ -165,9 +177,10 @@ func tenantValidateFromProfile(p profileTenant, getenv func(string) string, name
 // tenantTarget is the tenant as found: the controller's record of it, the
 // controller API that holds the record, and a config that reaches it.
 type tenantTarget struct {
-	record     api.Cluster
-	controller *nvke.Client
-	restConfig *rest.Config
+	record                  api.Cluster
+	controller              *nvke.Client
+	restConfig              *rest.Config
+	toleratedUnreadyWorkers map[string]bool
 }
 
 // describe lists the settings the run resolved, for the report. It names the
@@ -353,6 +366,9 @@ func validateTenant(resolve func() *tenantTarget, settings tenantValidateSetting
 		}
 		return declared, nil
 	}
+	if minWorkerReadyPercent < 100 {
+		checks.toleratedUnreadyNodes = func() map[string]bool { return resolve().toleratedUnreadyWorkers }
+	}
 
 	validateSitePostDeploy(func() (site.Cluster, site.Spec, bool) {
 		version := settings.kubernetesVersion
@@ -425,7 +441,12 @@ func laneTenantTarget(test *tenantTest, failed func() bool, created func(remove 
 					return clientset.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{})
 				})
 			}
-			target = &tenantTarget{record: *test.cluster, controller: test.nvke, restConfig: restConfig}
+			target = &tenantTarget{
+				record:                  *test.cluster,
+				controller:              test.nvke,
+				restConfig:              restConfig,
+				toleratedUnreadyWorkers: test.toleratedUnreadyWorkers,
+			}
 			AddReportEntry("tenant validation target", strings.Join(target.describe(), "\n"))
 		}
 		return target
@@ -473,6 +494,13 @@ func validateTenantRecord(resolve func() *tenantTarget, settings tenantValidateS
 			if err := c.List(ctx, &nodes); err != nil {
 				return err
 			}
+			if len(target.toleratedUnreadyWorkers) > 0 {
+				stillUnready := stillUnreadyToleratedWorkers(target.toleratedUnreadyWorkers, nodes.Items)
+				recorded = filterOutToleratedAPINodes(recorded, stillUnready)
+				nodes.Items = slices.DeleteFunc(nodes.Items, func(n corev1.Node) bool {
+					return stillUnready[n.Name]
+				})
+			}
 			return joinProblems("nodes", recordedNodeProblems(recorded, nodes.Items))
 		}).WithContext(ctx).WithTimeout(siteCheck).WithPolling(sitePoll).Should(Succeed())
 	}, Label("tenant", "readiness"), NodeTimeout(siteCheck+time.Minute))
@@ -482,9 +510,13 @@ func validateTenantRecord(resolve func() *tenantTarget, settings tenantValidateS
 		pools := expectSucceed(target.controller.ListNodePools(ctx, target.record.ID))
 		var nodes corev1.NodeList
 		Expect(c.List(ctx, &nodes)).To(Succeed())
+		stillUnready := stillUnreadyToleratedWorkers(target.toleratedUnreadyWorkers, nodes.Items)
 		problems := make([]string, 0, len(pools))
 		for _, pool := range pools {
 			members := expectSucceed(target.controller.ListNodePoolNodes(ctx, pool.ID))
+			if len(stillUnready) > 0 && pool.Name != monitoringPoolName {
+				members = filterOutToleratedAPINodes(members, stillUnready)
+			}
 			problems = append(problems, nodePoolMetadataProblems(pool, members, nodes.Items)...)
 		}
 		Expect(joinProblems("node pool nodes", problems)).To(Succeed())

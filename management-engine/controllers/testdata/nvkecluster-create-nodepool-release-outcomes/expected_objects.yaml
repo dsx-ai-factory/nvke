@@ -25,32 +25,26 @@ items:
       name: workers-new
       nodeProfile: example:1.36.1
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     - instanceType: 33333333-3333-4333-8333-333333333333
       name: workers-sibling
       nodeProfile: example:1.36.2
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     - instanceType: 33333333-3333-4333-8333-333333333333
       name: workers-no-release
       nodeProfile: example:9.9.9
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     - instanceType: 33333333-3333-4333-8333-333333333333
       name: workers-no-image
       nodeProfile: example:1.36.3
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     - instanceType: 33333333-3333-4333-8333-333333333333
       name: workers-deprecated
       nodeProfile: example:1.36.4
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     - instanceType: 33333333-3333-4333-8333-333333333333
       name: workers-ambiguous
       nodeProfile: example:1.36.5
       replicas: 1
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     release:
       channel:
         name: stable

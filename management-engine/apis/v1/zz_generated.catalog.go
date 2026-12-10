@@ -26,7 +26,6 @@ type CatalogControlPlaneClassConfig struct {
 // +kubebuilder:object:generate=false
 type CatalogControlPlaneClassSpec struct {
 	ControlPlane CatalogControlPlaneClassConfig `json:"controlPlane"`
-	Lifecycle    CatalogReleaseLifecycle        `json:"lifecycle"`
 }
 
 // CatalogMachineImageSpec contains only explicitly included source fields.

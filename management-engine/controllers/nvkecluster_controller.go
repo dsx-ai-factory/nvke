@@ -72,6 +72,7 @@ type NVKEClusterReconciler struct {
 	ControllerNamespace        string
 }
 
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=delete
 // +kubebuilder:rbac:groups=service.nvke.nvidia.com,resources=nvkeclusters,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=service.nvke.nvidia.com,resources=nvkeclusters/status,verbs=update;patch
 // +kubebuilder:rbac:groups=service.nvke.nvidia.com,resources=controlplaneclasses;clusterreleases;clusterreleasechannels;machineimages;nodeprofiles,verbs=get;list;watch
@@ -576,9 +577,6 @@ func infraTemplateVariables(cluster *internalv1.NVKECluster, pool *internalv1.No
 	if pool.InstanceType != "" {
 		variables["InstanceType"] = string(pool.InstanceType)
 	}
-	if pool.VPCSubnetID != "" {
-		variables["VPCSubnetID"] = pool.VPCSubnetID
-	}
 	return variables
 }
 
@@ -889,9 +887,6 @@ func (r *NVKEClusterReconciler) resolveNVKEControllerRequest(ctx context.Context
 	request.EtcdEncrypted = true
 	request.EnableCPNodeRecycling = new(true)
 	request.ControlPlaneKubernetesVersion = kubernetesVersion
-	if endpoint := cluster.Spec.APIServerEndpoint; endpoint != nil {
-		request.ControlPlaneVIP = endpoint.Address
-	}
 	pod, err := nvkeControllerNetworkPrefix(cluster.Spec.ClusterNetwork.Pods.CIDRBlocks)
 	if err != nil {
 		return empty, fmt.Errorf("resolve pod network: %w", err)

@@ -1,6 +1,6 @@
 # Caller-supplied API server endpoint on NVKECluster
 
-**Status:** proposed
+**Status:** superseded. `spec.apiServerEndpoint` was removed from `NVKECluster`. This record is kept for history only.
 **Date:** 2026-10-30
 
 ## Context

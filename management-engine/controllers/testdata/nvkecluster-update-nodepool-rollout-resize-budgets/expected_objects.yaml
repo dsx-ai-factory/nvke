@@ -32,7 +32,6 @@ items:
             - nodes: 25%
             - nodes: "3"
           type: RollingUpdate
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     - instanceType: 33333333-3333-4333-8333-333333333333
       name: workers-max
       nodeProfile: example:1.36.1
@@ -44,7 +43,6 @@ items:
             - nodes: "2147483647"
             - nodes: 100%
           type: RollingUpdate
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     - instanceType: 33333333-3333-4333-8333-333333333333
       name: workers-zero
       nodeProfile: example:1.36.1
@@ -55,7 +53,6 @@ items:
             budgets:
             - nodes: 10%
           type: RollingUpdate
-      vpcSubnetID: 44444444-4444-4444-8444-444444444444
     release:
       channel:
         name: stable

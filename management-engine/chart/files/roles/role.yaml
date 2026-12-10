@@ -15,6 +15,12 @@ rules:
   - list
   - watch
 - apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - delete
+- apiGroups:
   - service.nvke.nvidia.com
   resources:
   - clusterreleasechannels

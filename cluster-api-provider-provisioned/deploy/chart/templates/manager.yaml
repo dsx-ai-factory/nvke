@@ -1,0 +1,19 @@
+{{- /*
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- $deployment := required "provider manifests are missing; run make chart-package in cluster-api-provider-provisioned" (.Files.Get "manager/manager.yaml") | fromYaml -}}
+{{- $_ := set $deployment.metadata "namespace" .Release.Namespace -}}
+{{- $pod := $deployment.spec.template.spec -}}
+{{- $manager := index $pod.containers 0 -}}
+{{- $image := .Values.manager.image -}}
+{{- $reference := printf "%s:%s" $image.repository $image.tag -}}
+{{- if $image.digest -}}
+  {{- $reference = printf "%s@%s" $image.repository $image.digest -}}
+{{- end -}}
+{{- $_ := set $manager "image" $reference -}}
+{{- $_ = set $manager "imagePullPolicy" $image.pullPolicy -}}
+{{- with .Values.manager.imagePullSecrets -}}
+  {{- $_ = set $pod "imagePullSecrets" . -}}
+{{- end -}}
+{{ toYaml $deployment }}

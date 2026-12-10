@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -92,6 +93,11 @@ func (c *datastore) request(ctx context.Context, op Operation) (dynamic.Resource
 	}
 	namespace, err := c.cfg.Namespace(ctx)
 	if err != nil {
+		// Keep a status Namespace already chose, such as 403 for a tenant ID that is not a namespace name.
+		// Any other error becomes 401 so its text never reaches the client.
+		if _, ok := errors.AsType[*Error](err); ok {
+			return nil, "", err
+		}
 		return nil, "", Unauthorized()
 	}
 	if len(validation.IsDNS1123Label(namespace)) != 0 {
@@ -222,6 +228,11 @@ func (c *resourceServer[E, I]) Create(ctx context.Context, in E) (E, error) {
 		return zero, err
 	}
 	obj.SetNamespace(namespace)
+	if c.cfg.CreateNamespace != nil && namespace != "" {
+		if err = c.cfg.CreateNamespace(ctx, namespace); err != nil {
+			return zero, namespaceFailure[E](err)
+		}
+	}
 	// CRDs reject version-zero updates, so this apply can only create.
 	// This relies on the CRD strategy. Resources allowing unconditional updates are unsupported.
 	// https://github.com/kubernetes/apiserver/blob/v0.37.1/pkg/registry/generic/registry/store.go#L734-L805

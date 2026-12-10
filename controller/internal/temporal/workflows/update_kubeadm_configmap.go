@@ -17,15 +17,24 @@ import (
 const (
 	//nolint:gosec // Temporal workflow type name, not a credential.
 	UpdateKubeadmConfigMapWorkflowType = "UpdateKubeadmConfigMap"
+
+	kubeadmConfigExtraArgsChangeID = "kubeadm-config-extra-args"
 )
 
 type UpdateKubeadmConfigMapInput struct {
 	ClusterID         uuid.UUID `json:"clusterID"`
 	KubernetesVersion string    `json:"kubernetesVersion"`
+	// ConfigurationID is the control-plane snapshot whose operator arguments
+	// kubeadm-config gets. Runs started before it existed leave it unset.
+	ConfigurationID uuid.UUID `json:"configurationID,omitempty"`
 }
 
 type UpdateKubeadmConfigMapResult struct {
 	Changed bool `json:"changed"`
+	// ConfigurationID is the snapshot whose operator arguments the run wrote. A
+	// run without the arguments step, such as one on a worker from before it,
+	// leaves it unset.
+	ConfigurationID uuid.UUID `json:"configurationID,omitempty"`
 }
 
 // UpdateKubeadmConfigMap updates the tenant's kubeadm ClusterConfiguration
@@ -54,6 +63,7 @@ func UpdateKubeadmConfigMap(ctx workflow.Context, input UpdateKubeadmConfigMapIn
 		activities.UpdateKubeadmKubernetesVersionInput{
 			ClusterID:         input.ClusterID,
 			KubernetesVersion: input.KubernetesVersion,
+			ConfigurationID:   input.ConfigurationID,
 		},
 	).Get(ctx, &result); err != nil {
 		return UpdateKubeadmConfigMapResult{}, fmt.Errorf("failed to update kubeadm ConfigMap: %w", err)
@@ -71,13 +81,30 @@ func UpdateKubeadmConfigMap(ctx workflow.Context, input UpdateKubeadmConfigMapIn
 		return UpdateKubeadmConfigMapResult{}, fmt.Errorf("failed to merge etcd defragmentation settings: %w", err)
 	}
 
+	// After the version, so the gates NVKE sets are the target version's.
+	var argsResult activities.RewriteKubeadmExtraArgsResult
+	var argsConfigurationID uuid.UUID
+	if workflow.GetVersion(ctx, kubeadmConfigExtraArgsChangeID, workflow.DefaultVersion, 1) != workflow.DefaultVersion &&
+		input.ConfigurationID != uuid.Nil {
+		if err := workflow.ExecuteActivity(
+			workflow.WithActivityOptions(ctx, activityOptions),
+			a.RewriteKubeadmExtraArgs,
+			activities.RewriteKubeadmExtraArgsInput{ClusterID: input.ClusterID, ConfigurationID: input.ConfigurationID},
+		).Get(ctx, &argsResult); err != nil {
+			return UpdateKubeadmConfigMapResult{}, fmt.Errorf("failed to rewrite control-plane extraArgs: %w", err)
+		}
+		argsConfigurationID = input.ConfigurationID
+	}
+
 	logger.Info("Updated kubeadm ConfigMap",
 		"clusterID", input.ClusterID,
 		"kubernetesVersion", input.KubernetesVersion,
 		"versionChanged", result.Changed,
-		"etcdDefragChanged", defragResult.Changed)
+		"etcdDefragChanged", defragResult.Changed,
+		"extraArgsChanged", argsResult.Changed)
 
 	return UpdateKubeadmConfigMapResult{
-		Changed: result.Changed || defragResult.Changed,
+		Changed:         result.Changed || defragResult.Changed || argsResult.Changed,
+		ConfigurationID: argsConfigurationID,
 	}, nil
 }

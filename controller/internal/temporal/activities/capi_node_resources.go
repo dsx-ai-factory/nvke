@@ -102,14 +102,10 @@ func (a *Activities) CreateCAPIInfraMachineForNode(ctx context.Context, input Cr
 }
 
 func (a *Activities) createCAPISpireJoinToken(ctx context.Context, node db.Node) (string, string, error) {
-	if node.SpireAttestationMethod != db.SpireAttestationMethodJoinToken {
-		return "", "", nil
-	}
-	// A site stood up without SPIFFE has no SPIRE server to mint against, and no
-	// trust domain to build the alternate ID from. Asking anyway fails with
-	// "trust domain is missing", which is not retryable, so the node never gets
-	// a CAPI machine and the cluster sits in Provisioning for good.
-	if !node.SpiffeEnabled {
+	// A node with no SPIRE agent has nothing to mint for, and without SPIFFE
+	// there is no trust domain to build the alternate ID from. Minting anyway
+	// fails unretryably, so the node would never get a CAPI machine.
+	if !node.NeedsSpireAgent() || node.SpireAttestationMethod != db.SpireAttestationMethodJoinToken {
 		return "", "", nil
 	}
 

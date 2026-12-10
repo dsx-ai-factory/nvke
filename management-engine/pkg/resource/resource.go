@@ -59,7 +59,7 @@ type ResourceHandler[T any] interface {
 // A reader owns its pagination contract. Callers pass PageKey unchanged to continue.
 type ResourceReader[E any] interface {
 	// Get returns one public resource by name or canonical lowercase UUID within the host-resolved scope.
-	// UID resolution scans at most 10,000 objects in Kubernetes snapshot pages. Incomplete scans fail with 503.
+	// UID resolution scans bounded Kubernetes snapshot pages. Incomplete scans fail with 503.
 	Get(context.Context, string) (E, error)
 	// List returns a page of public resources. The reader defines filtering and continuation validity.
 	List(context.Context, ListOptions) (List[E], error)
@@ -108,6 +108,9 @@ type ClientConfig struct {
 	// Namespace is required only for namespaced resources and resolves scope once per operation.
 	// The trusted host supplies it. The namespace must not come from untrusted resource input.
 	Namespace func(context.Context) (string, error)
+	// CreateNamespace runs on Create, after Namespace and before the object is written.
+	// Reads do not call it. Nil skips it.
+	CreateNamespace func(context.Context, string) error
 	// Naming selects the HTTP contract. Its zero value uses snake_case.
 	Naming Naming
 }

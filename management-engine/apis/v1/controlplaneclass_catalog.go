@@ -9,5 +9,5 @@ func (in ControlPlaneClass) CatalogView() (CatalogEntry[CatalogControlPlaneClass
 	return projection.JSON[CatalogEntry[CatalogControlPlaneClassSpec]](in)
 }
 
-// CatalogVisible reports list discoverability. Named reads can still return hidden offerings.
-func (in ControlPlaneClass) CatalogVisible() bool { return !in.Spec.Lifecycle.Hidden }
+// CatalogVisible reports list discoverability. Control-plane classes have no hidden state, so every class is listed.
+func (in ControlPlaneClass) CatalogVisible() bool { return true }

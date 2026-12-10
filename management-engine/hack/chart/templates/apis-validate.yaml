@@ -4,9 +4,6 @@
 {{- range $key, $api := dict "tenantAPI" .Values.tenantAPI "operatorAPI" .Values.operatorAPI -}}
 {{- if $api.enabled -}}
 {{- $_ := required (printf "%s.image.repository is required" $key) $api.image.repository -}}
-{{- if eq $key "tenantAPI" -}}
-{{- $_ := required "tenantAPI.namespace is required while caller authentication is deferred" $api.namespace -}}
-{{- end -}}
 {{- if and (not $api.serviceAccount.create) (empty $api.serviceAccount.name) -}}
 {{- fail (printf "%s.serviceAccount.name is required when create=false" $key) -}}
 {{- end -}}
@@ -24,7 +21,10 @@
 {{- range $api.args -}}
 {{- if hasPrefix "-" . -}}
 {{- $flag := trimAll "-" (first (splitList "=" .)) -}}
-{{- if has $flag (list "namespace" "kubeconfig" "context" "listen") -}}
+{{- if eq $flag "namespace" -}}
+{{- fail (printf "%s does not support --namespace" $key) -}}
+{{- end -}}
+{{- if has $flag (list "kubeconfig" "context" "listen") -}}
 {{- fail (printf "%s: configure %s through named chart values, not args" $key $flag) -}}
 {{- end -}}
 {{- end -}}

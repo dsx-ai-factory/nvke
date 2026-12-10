@@ -8,7 +8,6 @@ state:
   enabled: false
 tenantAPI:
   enabled: true
-  namespace: tenant-a
   stateAccess:
     mode: remote
     kubeconfigSecret:

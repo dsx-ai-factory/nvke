@@ -13,6 +13,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
+	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 )
 
@@ -87,6 +88,22 @@ func TestRenderBootstrapUserData_SpiffeDisabledSkipsSpireFiles(t *testing.T) {
 
 	cfg := config.Config{NodeAgent: config.NodeAgentConfig{SpireAttestationMethod: config.SpireAttestationMethodTPM}}
 	node := db.Node{SpiffeEnabled: false, SpireAttestationMethod: db.SpireAttestationMethodTPM}
+
+	userData, err := (&Client{}).renderBootstrapUserData(context.Background(), testDeps(cfg, "", ""), node)
+	require.NoError(t, err)
+
+	assert.NotContains(t, userData, "/etc/spire-agent/agent.conf")
+	assert.NotContains(t, userData, "/etc/spire-agent/initial-trust-bundle.pem")
+}
+
+func TestRenderBootstrapUserData_MetadataServiceNodeSkipsSpireFiles(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.Config{NodeAgent: config.NodeAgentConfig{SpireAttestationMethod: config.SpireAttestationMethodDSXIMDS}}
+	node := db.Node{
+		SpiffeEnabled: true,
+		NodeAgent:     db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, constants.DSXMetadataServiceURL),
+	}
 
 	userData, err := (&Client{}).renderBootstrapUserData(context.Background(), testDeps(cfg, "", ""), node)
 	require.NoError(t, err)

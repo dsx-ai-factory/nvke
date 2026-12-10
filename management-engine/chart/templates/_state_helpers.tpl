@@ -21,3 +21,37 @@ SPDX-License-Identifier: Apache-2.0
 {{- end -}}
 {{- required (printf "missing %s rules in %s" .kind .file) $rules | toYaml -}}
 {{- end -}}
+
+{{/* Admission and RBAC must use the same datastore workload identities. */}}
+{{- define "management-engine.managerSubjects" -}}
+{{- $subjects := .Values.state.rbac.subjects -}}
+{{- if and (empty $subjects) .Values.controller.enabled .Values.manager.enabled (eq .Values.manager.stateAccess.mode "inCluster") -}}
+{{- $subjects = list (dict "kind" "ServiceAccount" "name" (include "management-engine.serviceAccountName" .) "namespace" .Release.Namespace) -}}
+{{- end -}}
+{{- $subjects | toYaml -}}
+{{- end -}}
+
+{{- define "management-engine.tenantAPISubjects" -}}
+{{- $subjects := deepCopy .Values.state.rbac.tenantAPISubjects -}}
+{{- if and .Values.tenantAPI.enabled (eq .Values.tenantAPI.stateAccess.mode "inCluster") -}}
+{{- $subject := dict "kind" "ServiceAccount" "name" (include "management-engine.apiServiceAccount" (dict "root" . "api" .Values.tenantAPI "surface" "tenant")) "namespace" .Release.Namespace -}}
+{{- $subjects = uniq (append $subjects $subject) -}}
+{{- end -}}
+{{- $subjects | toYaml -}}
+{{- end -}}
+
+{{/* CEL accepts JSON lists, including safely escaped external User/Group names. */}}
+{{- define "management-engine.admissionIdentities" -}}
+{{- $users := list -}}
+{{- $groups := list -}}
+{{- range . -}}
+{{- if eq .kind "ServiceAccount" -}}
+{{- $users = append $users (printf "system:serviceaccount:%s:%s" .namespace .name) -}}
+{{- else if eq .kind "User" -}}
+{{- $users = append $users .name -}}
+{{- else if eq .kind "Group" -}}
+{{- $groups = append $groups .name -}}
+{{- end -}}
+{{- end -}}
+{{- dict "componentUsers" (toJson (uniq $users)) "componentGroups" (toJson (uniq $groups)) | toYaml -}}
+{{- end -}}

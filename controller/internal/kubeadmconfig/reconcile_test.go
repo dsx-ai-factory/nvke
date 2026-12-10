@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -145,12 +146,53 @@ kubernetesVersion: v1.30.9
 `
 	c := fake.NewClientBuilder().WithObjects(kubeadmConfigCM(config)).Build()
 
-	changed, err := EnsureKubernetesVersionInClusterConfiguration(context.Background(), c, "1.31.4")
+	changed, err := EnsureKubernetesVersionInClusterConfiguration(context.Background(), c, "1.31.4", nil)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Contains(t, readClusterConfig(t, c), "kubernetesVersion: v1.31.4")
 
-	changed, err = EnsureKubernetesVersionInClusterConfiguration(context.Background(), c, "v1.31.4")
+	changed, err = EnsureKubernetesVersionInClusterConfiguration(context.Background(), c, "v1.31.4", nil)
 	require.NoError(t, err)
 	assert.False(t, changed)
+}
+
+// Snapshot A's rewrite passes its guard and stalls before it writes. Snapshot B
+// reverts to the arguments kubeadm-config already holds, and its rewrite
+// finishes. A's write must then fail, not replace B's arguments with A's.
+func TestEnsureOperatorExtraArgsFencesAStalledWrite(t *testing.T) {
+	ctx := context.Background()
+	const snapshotP, snapshotA, snapshotB = "snapshot-p", "snapshot-a", "snapshot-b"
+	cm := kubeadmConfigCM(`apiVersion: kubeadm.k8s.io/v1beta3
+kind: ClusterConfiguration
+kubernetesVersion: v1.36.0
+scheduler:
+  extraArgs:
+    v: "4"
+`)
+	cm.Annotations = map[string]string{ConfigurationAnnotation: snapshotP}
+	c := fake.NewClientBuilder().WithObjects(cm).Build()
+
+	argsP := ExtraArgs{Scheduler: map[string]string{"v": "4"}}
+	argsA := ExtraArgs{Scheduler: map[string]string{"v": "2"}}
+	stalledA := func(ctx context.Context) (bool, error) {
+		changed, err := EnsureOperatorExtraArgsInClusterConfiguration(ctx, c, noImageVolumeVersion, argsP, []ExtraArgs{argsP, argsA}, nil, snapshotB)
+		require.NoError(t, err)
+		assert.False(t, changed, "B's arguments are already in kubeadm-config")
+		return true, nil
+	}
+
+	_, err := EnsureOperatorExtraArgsInClusterConfiguration(ctx, c, noImageVolumeVersion, argsA, []ExtraArgs{argsP}, stalledA, snapshotA)
+	require.Error(t, err)
+	assert.True(t, apierrors.IsConflict(err), "A's write fails its resourceVersion check: %v", err)
+
+	// A's retry finds B current and writes nothing.
+	superseded := func(context.Context) (bool, error) { return false, nil }
+	changed, err := EnsureOperatorExtraArgsInClusterConfiguration(ctx, c, noImageVolumeVersion, argsA, []ExtraArgs{argsP}, superseded, snapshotA)
+	require.NoError(t, err)
+	assert.False(t, changed)
+
+	var got corev1.ConfigMap
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(cm), &got))
+	assert.Contains(t, got.Data[clusterConfigKey], `v: "4"`)
+	assert.Equal(t, snapshotB, got.Annotations[ConfigurationAnnotation])
 }
