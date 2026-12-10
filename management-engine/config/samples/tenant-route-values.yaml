@@ -27,3 +27,6 @@ tenantAPI:
       sectionName: https
   networkPolicy:
     gatewayNamespace: gateway-system
+    # Replace with labels on the Gateway data-plane pods.
+    gatewayPodSelector:
+      app.kubernetes.io/name: example-gateway

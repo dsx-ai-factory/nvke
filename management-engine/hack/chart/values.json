@@ -45,7 +45,8 @@
       }
     },
     "networkPolicy": {
-      "gatewayNamespace": ""
+      "gatewayNamespace": "",
+      "gatewayPodSelector": {}
     }
   },
   "operatorAPI": {

@@ -151,6 +151,7 @@ tenantAPI:
       port: http
   networkPolicy:
     gatewayNamespace: ""
+    gatewayPodSelector: {}
   nodeSelector: {}
   pod:
     annotations: {}

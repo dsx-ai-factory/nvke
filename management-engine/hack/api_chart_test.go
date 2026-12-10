@@ -520,11 +520,11 @@ func TestChartAPINullEnabledDoesNotInstallPartialWorkloads(t *testing.T) {
 
 func TestChartTenantRoute(t *testing.T) {
 	values := `{"controller":{"enabled":false},"state":{"enabled":false},
- "tenantAPI":{"enabled":true,"namespace":"tenant-a","service":{"port":8181},
+ "tenantAPI":{"enabled":true,"service":{"port":8181},
  "args":["--auth-config=/etc/auth/authentication.yaml"],
  "route":{"enabled":true,"hostname":"api.example.com",
  "parentRef":{"name":"shared","namespace":"gateway-control","sectionName":"https"}},
- "networkPolicy":{"gatewayNamespace":"gateway-pods"}},
+ "networkPolicy":{"gatewayNamespace":"gateway-pods","gatewayPodSelector":{"app":"gateway"}}},
  "operatorAPI":{"enabled":true}}`
 	objects, out, err := renderChart(t, values)
 	if err != nil {
@@ -568,9 +568,12 @@ func TestChartTenantRoute(t *testing.T) {
 			continue
 		}
 		wantIngress := []any{map[string]any{
-			"from": []any{map[string]any{"namespaceSelector": map[string]any{
-				"matchLabels": map[string]any{"kubernetes.io/metadata.name": "gateway-pods"},
-			}}},
+			"from": []any{map[string]any{
+				"namespaceSelector": map[string]any{
+					"matchLabels": map[string]any{"kubernetes.io/metadata.name": "gateway-pods"},
+				},
+				"podSelector": map[string]any{"matchLabels": map[string]any{"app": "gateway"}},
+			}},
 			"ports": []any{map[string]any{"protocol": "TCP", "port": "http"}},
 		}}
 		if !reflect.DeepEqual(ingress, wantIngress) {
@@ -602,7 +605,11 @@ func TestChartTenantRoute(t *testing.T) {
 		{"missing Gateway", `"name":"shared"`, `"name":""`, "parentRef.name"},
 		{"missing listener", `"sectionName":"https"`, `"sectionName":""`, "parentRef.sectionName"},
 		{"missing peer", `"gatewayNamespace":"gateway-pods"`, `"gatewayNamespace":""`, "gatewayNamespace"},
-		{"API disabled", `"enabled":true,"namespace"`, `"enabled":false,"namespace"`, "tenantAPI.enabled"},
+		{"missing pod selector", `"gatewayPodSelector":{"app":"gateway"}`,
+			`"gatewayPodSelector":{}`, "gatewayPodSelector"},
+		{"invalid pod labels", `"gatewayPodSelector":{"app":"gateway"}`,
+			`"gatewayPodSelector":{"app":123}`, "gatewayPodSelector"},
+		{"API disabled", `"tenantAPI":{"enabled":true`, `"tenantAPI":{"enabled":false`, "tenantAPI.enabled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, output, err := renderChart(t, strings.Replace(values, tc.old, tc.replacement, 1))

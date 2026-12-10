@@ -234,6 +234,7 @@ helm template cluster-service chart --namespace cluster-service-system -f config
 | `tenantAPI.route.hostname` | Tenant API DNS hostname. |
 | `tenantAPI.route.parentRef.name`, `.namespace`, `.sectionName` | Existing Gateway and HTTPS listener. |
 | `tenantAPI.networkPolicy.gatewayNamespace` | Gateway pod namespace, which may differ from the Gateway object's namespace. |
+| `tenantAPI.networkPolicy.gatewayPodSelector` | Required label map selecting Gateway data-plane pods within that namespace. |
 | `operatorAPI.networkPolicy.allowedNamespaces` | Allowed internal operator API client namespaces; defaults to none and must exclude the Gateway namespace. |
 
 Mount the issuer configuration through `extraVolumes` and `extraVolumeMounts`.
@@ -246,8 +247,8 @@ The site supplies Gateway API CRDs/controller, DNS, TLS and a listener whose
 path and Authorization header to the tenant Service over HTTP. Health endpoints
 and `/openapi.yaml` have no route.
 
-With an enforcing CNI, the ingress policies admit tenant API traffic from the
-Gateway pod namespace and operator API traffic from explicitly allowed namespaces.
+With an enforcing CNI, tenant API ingress requires both the Gateway namespace and
+pod labels to match. Operator API ingress permits explicitly allowed namespaces.
 They leave egress unchanged; other NetworkPolicies can add access.
 
 ### Verify the route

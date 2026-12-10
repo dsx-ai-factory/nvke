@@ -45,6 +45,9 @@
 {{- $_ := required "tenantAPI.route.parentRef.namespace is required" .Values.tenantAPI.route.parentRef.namespace -}}
 {{- $_ := required "tenantAPI.route.parentRef.sectionName is required" .Values.tenantAPI.route.parentRef.sectionName -}}
 {{- $gateway := required "tenantAPI.networkPolicy.gatewayNamespace is required" .Values.tenantAPI.networkPolicy.gatewayNamespace -}}
+{{- if empty .Values.tenantAPI.networkPolicy.gatewayPodSelector -}}
+{{- fail "tenantAPI.networkPolicy.gatewayPodSelector must select the Gateway pods" -}}
+{{- end -}}
 {{- if has $gateway .Values.operatorAPI.networkPolicy.allowedNamespaces -}}
 {{- fail "operatorAPI.networkPolicy.allowedNamespaces must not include the Gateway namespace" -}}
 {{- end -}}

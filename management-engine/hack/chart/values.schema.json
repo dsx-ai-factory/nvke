@@ -301,6 +301,12 @@
                   "type": "string",
                   "maxLength": 63,
                   "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                },
+                "gatewayPodSelector": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
                 }
               }
             }

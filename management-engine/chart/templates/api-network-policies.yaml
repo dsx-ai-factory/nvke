@@ -23,6 +23,9 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ $.Values.tenantAPI.networkPolicy.gatewayNamespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $.Values.tenantAPI.networkPolicy.gatewayPodSelector | nindent 14 }}
       ports:
         - protocol: TCP
           port: http
