@@ -19,11 +19,23 @@ done
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd "$script_dir/../../.." && pwd)
 manifest="$repo_root/cli/internal/bootstrap/manifest/bootstrap-manifest.yaml"
+[[ "$(yq --version)" == *mikefarah/yq/*v4.* ]] || { echo 'Expected mikefarah/yq v4.' >&2; exit 1; }
+capi=$("${MAKE:-make}" -s -C "$repo_root" print-CAPI_VERSION)
+[[ "$(clusterctl version -o short)" == "$capi" ]] || { echo "Expected clusterctl $capi." >&2; exit 1; }
+
+# Reserve a fresh destination before installing the cleanup trap. A failed
+# stage leaves the caller free to retry with the same path.
 mkdir "$bundle"
 bundle=$(cd "$bundle" && pwd)
-mkdir "$bundle/charts" "$bundle/values"
+tmp=""
+cleanup() {
+  local status=$?
+  if [[ -n "$tmp" ]]; then rm -rf -- "$tmp"; fi
+  if [[ $status -ne 0 ]]; then rm -rf -- "$bundle"; fi
+}
+trap cleanup EXIT
 tmp=$(mktemp -d)
-trap 'rm -rf -- "$tmp"' EXIT
+mkdir "$bundle/charts" "$bundle/values"
 
 cp "$script_dir/helmfile.yaml" "$bundle/"
 cp "$repo_root/cli/internal/bootstrap/controllerdeploy/manifests/"{controller,postgres,spire,temporal}-values.yaml "$bundle/values/"
@@ -45,15 +57,14 @@ package "$repo_root/controller/deploy/charts/postgresql" postgresql
 mv "$tmp/provisioned/"*.tgz "$bundle/charts/provisioned.tgz"
 
 for name in spire-crds spire temporal; do
-  chart=$(NAME="$name" yq -o=json -I=0 '.components[strenv(NAME)].chart' "$manifest")
-  helm pull "$(jq -er .name <<<"$chart")" --repo "$(jq -er .repo <<<"$chart")" \
-    --version "$(jq -er .version <<<"$chart")" --destination "$tmp"
-  archive=("$tmp/$name-"[0-9]*.tgz)
-  printf '%s  %s\n' "$(jq -er .sha256 <<<"$chart")" "${archive[0]}" | shasum -a 256 -c -
-  mv "${archive[0]}" "$bundle/charts/$name.tgz"
+  pin=$(NAME="$name" yq -e -r '.components[strenv(NAME)].chart | [.name, .repo, .version, .sha256] | @tsv' "$manifest")
+  IFS=$'\t' read -r chart repo version digest <<<"$pin"
+  helm pull "$chart" --repo "$repo" --version "$version" --destination "$tmp"
+  archive="$tmp/$chart-$version.tgz"
+  printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 -c -
+  mv "$archive" "$bundle/charts/$name.tgz"
 done
 
-capi=$("${MAKE:-make}" -s -C "$repo_root" print-CAPI_VERSION)
 cert_manager=$("${MAKE:-make}" -s -C "$repo_root" print-CERT_MANAGER_VERSION)
 cd "$tmp"
 curl -fsSL --retry 5 --retry-all-errors "https://charts.jetstack.io/charts/cert-manager-$cert_manager.tgz" -o cert-manager.tgz
@@ -67,12 +78,16 @@ mv cert-manager.tgz "$bundle/charts/"
 
 # CAPI publishes component manifests. Resolve their default substitutions while
 # staging and pass the resulting YAML through Helm verbatim, including CRD schemas.
+mkdir home
 printf '{}\n' >clusterctl.yaml
 for component in core bootstrap control-plane; do
   chart="source-$component"
   mkdir -p "$chart/templates"
   printf 'apiVersion: v2\nname: capi-%s\nversion: %s\n' "$component" "${capi#v}" >"$chart/Chart.yaml"
-  clusterctl generate yaml --config clusterctl.yaml --from "$component-components.yaml" >"$chart/resources.yaml"
+  # clusterctl normally reads feature gates from the environment. Use upstream
+  # defaults consistently and preserve clusterctl discovery of the provider CRDs.
+  env -i PATH="$PATH" HOME="$tmp/home" clusterctl generate yaml --config "$tmp/clusterctl.yaml" --from "$component-components.yaml" |
+    yq '(select(.kind == "CustomResourceDefinition") | .metadata.labels."clusterctl.cluster.x-k8s.io") = ""' >"$chart/resources.yaml"
   printf '{{ .Files.Get "resources.yaml" }}\n' >"$chart/templates/provider.yaml"
   package "$chart" "capi-$component"
 done

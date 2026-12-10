@@ -25,12 +25,8 @@ installed_kind_version="$(kind version | awk 'NR == 1 { print $2 }')"
   exit 1
 }
 
-capi_version="$("${MAKE:-make}" -C "$repo_root" --no-print-directory print-CAPI_VERSION)"
-installed_clusterctl_version="$(clusterctl version -o short)"
-[[ "$installed_clusterctl_version" == "$capi_version" ]] || {
-  echo "Expected clusterctl $capi_version, found $installed_clusterctl_version." >&2
-  exit 1
-}
+helmfile_version=$("${MAKE:-make}" -s -C "$repo_root" print-HELMFILE_VERSION)
+[[ "$(helmfile --version)" == "helmfile version ${helmfile_version#v}" ]] || { echo "Expected Helmfile $helmfile_version." >&2; exit 1; }
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/nvke-helmfile.XXXXXXXX")"
 cluster="nvke-helmfile-$(basename "$tmp" | cut -d. -f2 | tr '[:upper:]' '[:lower:]')"
@@ -105,6 +101,10 @@ sync_and_check() {
   # The controller's /readyz checks its database connection and Temporal frontend.
   kubectl --kubeconfig "$kubeconfig" --request-timeout=15s get --raw \
     /api/v1/namespaces/nvke-controller/services/http:nvke-controller-external:http/proxy/readyz >/dev/null
+  # Check the live registration, including the attested service account for admin access.
+  kubectl --kubeconfig "$kubeconfig" -n spire-server exec spire-server-0 -c spire-server -- \
+    bin/spire-server entry show -spiffeID spiffe://nvkectl-bootstrap.nke.local/nvke-service/nvke-controller -output json |
+    jq -e 'any(.entries[]; .admin and any(.selectors[]; .type == "k8s" and .value == "sa:nvke-controller"))' >/dev/null
   local owned_secret
   owned_secret="$(kubectl --kubeconfig "$kubeconfig" -n postgres get secret postgres-postgresql --ignore-not-found -o name)"
   if [[ -n "$owned_secret" ]]; then

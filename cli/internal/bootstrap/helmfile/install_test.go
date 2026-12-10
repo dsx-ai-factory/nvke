@@ -4,12 +4,15 @@
 package helmfile_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -29,12 +32,17 @@ test "$#" -eq 6
 test "$1" = --kubeconfig && test "$2" = "$EXPECTED_TARGET" || exit 1
 test "$3" = --file && test -f "$4" || exit 1
 test "$5" = sync && test "$6" = --skip-deps || exit 1
+test "$KUBECONFIG" = "$EXPECTED_TARGET"
+test -z "${HELM_KUBEAPISERVER+x}${HELM_KUBECONTEXT+x}${HELMFILE_KUBE_CONTEXT+x}${HELMFILE_NAMESPACE+x}"
 echo synced >&2
 exit "${TEST_EXIT:-0}"
 `), 0o700))
 	t.Setenv("PATH", root)
 	t.Setenv("EXPECTED_TARGET", target)
 	t.Setenv("TEST_EXIT", "0")
+	for _, name := range []string{"KUBECONFIG", "HELM_KUBEAPISERVER", "HELM_KUBECONTEXT", "HELMFILE_KUBE_CONTEXT", "HELMFILE_NAMESPACE"} {
+		t.Setenv(name, "unrelated-target")
+	}
 
 	var diagnostics bytes.Buffer
 	require.NoError(t, helmfile.Install(t.Context(), "bundle", "state.yaml", "target", &diagnostics))
@@ -54,4 +62,35 @@ func TestInstallRequiresExplicitInputs(t *testing.T) {
 	for _, inputs := range [][3]string{{"", "state.yaml", "target"}, {"bundle", "../state.yaml", "target"}, {"bundle", "state.yaml", ""}} {
 		require.ErrorContains(t, helmfile.Install(t.Context(), inputs[0], inputs[1], inputs[2], nil), "requires")
 	}
+}
+
+func TestInstallCancelsHelmChildren(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "helmfile"), []byte(`#!/bin/sh
+sh -c 'trap "echo stopping; exit 0" TERM; echo ready; while :; do sleep 0.1; done' &
+wait
+`), 0o700))
+
+	output, diagnostics, err := os.Pipe()
+	require.NoError(t, err)
+	defer output.Close()
+	defer diagnostics.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- helmfile.Install(ctx, root, "helmfile.yaml", "target", diagnostics) }()
+
+	require.NoError(t, output.SetReadDeadline(time.Now().Add(5*time.Second)))
+	reader := bufio.NewReader(output)
+	line, err := reader.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "ready\n", line)
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
+	require.NoError(t, diagnostics.Close())
+	// A surviving Helm child would hold the inherited write end open.
+	outputBytes, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.Contains(t, string(outputBytes), "stopping\n")
 }

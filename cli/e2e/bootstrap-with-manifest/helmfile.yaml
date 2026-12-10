@@ -73,9 +73,19 @@ releases:
             clusterName: nvkectl-bootstrap
             trustDomain: nvkectl-bootstrap.nke.local
         spire-server:
-          adminIDs: [spiffe://nvkectl-bootstrap.nke.local/nvke-service/nvke-controller]
           controllerManager:
             className: spire-mgmt-spire
+            identities:
+              clusterSPIFFEIDs:
+                nvke-service:
+                  # The base identity selects the controller namespace and derives the
+                  # SPIFFE ID from the trust domain. Limit admin to this workload/SA.
+                  admin: true
+                  podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: nvke-controller
+                      app.kubernetes.io/instance: nvke-controller
+                  workloadSelectorTemplates: ["k8s:sa:nvke-controller"]
           service:
             port: 8081
         spire-agent:
