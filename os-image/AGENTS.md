@@ -28,6 +28,8 @@ internal/errors/          # coded errors and their banded exit statuses
 internal/runner/          # runs external programs behind an interface; Func stands in for it in tests
 internal/aptrepo/         # apt repository Engine and Signer, and their reprepro and gpg adapter
 internal/aptrepo/aptrepotest/ # in-memory Engine and Signer fakes for code above the engine
+internal/catalog/         # selects the Kubernetes catalog from the stream locks and the built debs
+internal/publish/         # nvke-os publish: the signed local apt repository from the built debs
 internal/containertest/   # container-tier harness: the runtime switch, tool images, containers, fixture debs
 ```
 
@@ -59,6 +61,10 @@ make test
 NVKE_OS_CONTAINER_RUNTIME=podman make test   # also runs the container tier; unset, the tier skips
 make lint
 ```
+
+CI runs the container tier with docker on amd64 and arm64 in
+`.github/workflows/os-image-container-tests.yml`, an advisory job that is not
+a branch-protection context; its absence is not a pass.
 
 From the repository root, `make build` links the same binaries into the
 repository's `bin/`, and `make version-check` runs each with `--version`.
@@ -106,3 +112,10 @@ repository's `bin/`, and `make version-check` runs each with `--version`.
 - New files need the Apache-2.0 SPDX header (`make license`). Cloud-init
   user-data cannot: `#cloud-config` must be line 1, so examples live in
   README/SPEC rather than `*.yaml`.
+- Keep `nvke-os publish`'s logic in `internal/publish`. Its command in
+  `internal/oscli` only maps flags, output and errors.
+- Test code above the apt repository engine, `internal/publish` and the
+  publish command among it, with the `aptrepotest` fakes and `runner.Func`,
+  never the real reprepro, gpg or dpkg-deb; the container tier runs those.
+- Never commit a signing key or keyring. `nvke-os publish` makes a fresh key
+  each run and writes only its public half, into the repository it builds.

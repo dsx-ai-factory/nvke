@@ -19,9 +19,9 @@ import (
 )
 
 // NewApp builds a CLI that keeps nvkr's usage contract at every level of the
-// command tree. Each binary passes the verbs it ships, so build-only verbs
-// never reach the node binary. Verbs add their own flags (--format, --verbose)
-// rather than sharing global ones, as nvkr's do.
+// command tree. Each binary passes the verbs it ships, so build-only verbs are
+// never registered in the node binary. Verbs add their own flags (--format,
+// --verbose) rather than sharing global ones, as nvkr's do.
 func NewApp(name, usage, version string, commands ...*cli.Command) *cli.App {
 	app := &cli.App{
 		Name:            name,

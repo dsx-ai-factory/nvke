@@ -29,7 +29,7 @@ consumers whose other software pins that release — see `UBUNTU_RELEASE` under
 | `docs/full-disk-encryption.md` | FDE variant: build, verify, failure modes |
 | `demo-fde.sh` | Runs the host-FDE acceptance scenarios against a built image |
 | `cmd/nvke-os-image-check` | Connectivity checker (Go) |
-| `cmd/nvke-os`, `cmd/nvke-os-node` | Image CLI and its node-side subset (Go, skeleton) |
+| `cmd/nvke-os`, `cmd/nvke-os-node` | Image CLI and its node-side subset (Go): `nvke-os` has [`publish`](#publish-the-local-apt-repository), and `nvke-os-node` has no build-only verb |
 
 ## Build the OS image
 
@@ -43,6 +43,7 @@ Common prerequisites for image builds:
 | `qemu-system-x86_64` or `qemu-system-aarch64`, `qemu-img`, `cloud-localds`, `swtpm`, OVMF/AAVMF | any | via your package manager |
 | `xorriso`, `p7zip-full` (`7z`) | any | via your package manager |
 | `dpkg-dev` (`dpkg-deb`, `dpkg-scanpackages`) | any | via your package manager |
+| `reprepro`, `gnupg` (`gpg`) | any | host builds: via your package manager; Nix VM builds bring their own from [nix/build-tools.nix](nix/build-tools.nix) |
 
 Package-builder prerequisites depend on the selected mode:
 
@@ -746,6 +747,172 @@ checker consumes the record and logs the token's `sub` claim as
 UUID the controller dialled. The checker does not verify the signature; only
 the controller validates the token.
 
+## Publish the local apt repository
+
+`nvke-os publish` builds a signed apt repository with one suite from the debs
+a build produced. `make -C os-image build` writes `os-image/bin/nvke-os`;
+`nvke-os-node` does not have the verb.
+
+```bash
+nvke-os publish \
+  --debs /srv/nvke/debs \
+  --out /srv/nvke/repo \
+  --version "$(git describe --tags --always --dirty --match 'v*')" \
+  --arch amd64 \
+  --packages-dir os-image/packages
+```
+
+| Flag | Required | Meaning |
+|---|---|---|
+| `--debs` | yes | Directory holding the built debs. |
+| `--out` | yes | Directory to create the repository at. It must not exist; its parent must. |
+| `--version` | yes | Image version, as `git describe` prints it. The suite is `nvke-<version>`. |
+| `--arch` | yes | `amd64` or `arm64`, the suite's one architecture. |
+| `--packages-dir` | yes | Directory holding the stream locks, `os-image/packages`. |
+| `--k8s-versions` | no | Kubernetes streams. Each `<x>`, with or without a leading `v`, selects `kubeadm-distro/lock/<arch>/v<x>.lock`. |
+| `--calico-versions` | no | Calico streams. Each `<x>`, with or without a leading `v`, selects `cni-calico/lock/<arch>/v<x>.lock`. |
+| `--ovn-streams` | no | OVN-Kubernetes streams. Each `<s>` selects `cni-ovn/lock/<arch>/<s>.lock`. |
+| `--format` | no | `text` (the default) or `json`. |
+
+Each stream flag takes a LIST separated by spaces or commas, such as
+`--k8s-versions 1.36.3,1.37.2`. An absent or empty LIST selects every lock of
+that kind for `--arch`. A stream with no lock is an input error, and so is a
+catalog deb in `--debs` that no selected lock names, so narrow `--debs` with
+the streams.
+
+`--version` must start with a letter or a digit and hold only letters, digits,
+`.`, `+`, `~` and `-` (`^[A-Za-z0-9][A-Za-z0-9.+~-]*$`). `git describe` output
+such as `v1.2.3-4-gabcdef0-dirty`, and a bare commit, both qualify. Anything
+else is a usage error.
+
+### What it publishes
+
+publish reads every regular file named `*.deb` directly in `--debs`, in name
+order, and nothing else: it skips subdirectories, symlinks and every other
+file. It reads each deb's `Package`, `Version` and `Architecture` with
+`dpkg-deb --field`, so a file name never matters.
+
+The suite `nvke-<version>`, which is also its codename, has the architecture
+`--arch` and two components:
+
+- `kubernetes` is the Kubernetes catalog, which `internal/catalog` selects
+  from the stream locks: `nvke-kubeadm-distro-<x>` for each Kubernetes lock
+  `v<x>.lock`; `nvke-cni-calico-manifests-<x>` and `nvke-cni-calico-images-<x>`
+  for each Calico lock `v<x>.lock`; and `nvke-cni-ovn-charts-<s>` and
+  `nvke-cni-ovn-images-<s>` for each OVN lock `<s>.lock`, less any leading `v`.
+  Each needs exactly one deb for `--arch`. Only the locks' file names are read.
+- `main` is every other deb, plus the Calico manifests deb, which is therefore
+  in both. The image installs that package itself at bake time
+  ([SPEC.md](SPEC.md)), while `kubernetes` holds each Calico stream whole,
+  manifests and images, for `nvke-agent` to install on request.
+
+publish neither filters nor removes duplicates. Two debs of one `Package` in a
+component, or a deb whose `Architecture` is neither `--arch` nor `all`, is an
+input error.
+
+```text
+<out>/
+├── nvke-archive-keyring.gpg        public key, binary, for apt's signed-by
+├── dists/nvke-<version>/
+│   ├── Release
+│   ├── InRelease                   Release, clearsigned
+│   ├── Release.gpg                 Release's detached signature
+│   ├── main/binary-<arch>/         main's indexes
+│   └── kubernetes/binary-<arch>/   kubernetes's indexes
+└── pool/                           the debs
+```
+
+Every directory is 0755 and every file 0644, whatever the umask.
+
+publish builds the tree in a new `.nvke-publish-*` directory in `--out`'s
+parent and renames it to `--out` only once it is complete. An existing
+`--out`, a dangling symlink included, is refused and left untouched. publish
+checks `--out` and its parent before it reads a deb, and `--out` again just
+before the rename. On any failure it removes the staging directory, so nothing
+is at `--out`.
+
+### Result and exit codes
+
+Progress goes to stderr, and the result to stdout. As text:
+
+```text
+suite: nvke-<version>
+out: <out>
+keyring: <out>/nvke-archive-keyring.gpg
+main: <n> packages
+kubernetes: <n> packages
+```
+
+With `--format json`, one line, shown wrapped here:
+
+```json
+{
+  "schemaVersion": "os.nvke.dev/publish-result/v1",
+  "suite": "nvke-<version>",
+  "out": "<out>",
+  "keyring": "<out>/nvke-archive-keyring.gpg",
+  "components": {
+    "main": [{"package": "nvke-agent", "version": "<Version>", "architecture": "amd64"}],
+    "kubernetes": [{"package": "nvke-kubeadm-distro-1.36.3", "version": "<Version>", "architecture": "amd64"}]
+  }
+}
+```
+
+`out` is `--out` as given. Each component lists its debs sorted by `package`,
+and an empty one is `[]`. A breaking change to the shape moves
+`schemaVersion`.
+
+A failure prints `nvke-os: [<code>] <message>` on stderr and exits:
+
+| Exit | Code | When |
+|---|---|---|
+| 0 | | The repository is at `--out`. |
+| 1 | `NVKE-OS-E-INTERNAL` | An unexpected internal failure. |
+| 2 | `NVKE-OS-E-USAGE` | A required flag is missing, `--version`, `--arch` or `--format` is invalid, or the command line has an unknown flag or a stray argument. |
+| 11 | `NVKE-OS-E-INPUT` | Input the run cannot use; retrying unchanged fails the same way. `--out` exists or cannot be checked; `--out`'s parent is missing, is not a directory or cannot be checked; `--debs` is missing or holds no deb; `dpkg-deb` cannot read a deb, or the deb lacks `Package`, `Version` or `Architecture`; any catalog error: a missing lock, a locked package with no deb or more than one, a locked package's deb for another architecture, or a catalog deb that no selected lock names; a duplicate `Package` or a wrong `Architecture` in a component; a deb reprepro refuses, such as one with no `Section` or `Priority`; or `dpkg-deb`, `reprepro`, `gpg` or `gpgconf` is not on `PATH`. |
+| 31 | `NVKE-OS-E-TIMEOUT` | The run was cancelled, as by SIGINT or SIGTERM. Retrying may succeed. |
+| 40 | `NVKE-OS-E-REPOSITORY` | Any other failure of reprepro, gpg or the host, building, signing or writing the repository from accepted input. |
+
+### Signing
+
+Each run makes a fresh ed25519 key, with no passphrase and no expiry, in a
+`GNUPGHOME` of its own: a short `/tmp/nvke-gpg-*` directory, because gpg-agent
+puts its socket there and a socket path is limited to about 100 bytes. Before
+it exits, publish stops that gpg-agent and removes the `GNUPGHOME` with the
+private key; reprepro's configuration and database, in a private
+`nvke-reprepro-*` directory under `$TMPDIR` (else `/tmp`), go too. The key is
+never committed, and nothing of it is written anywhere but the public keyring
+in the tree.
+
+gpg signs the Release file into `InRelease` and `Release.gpg`, both over
+SHA-512. apt verifies them against the keyring with `signed-by`:
+
+```text
+deb [signed-by=<out>/nvke-archive-keyring.gpg] <url> nvke-<version> main kubernetes
+```
+
+The Release file's `Date` and the key's creation time come from the clock:
+publish removes `SOURCE_DATE_EPOCH` from the environment of every reprepro and
+gpg call. Two runs over the same debs therefore make different keys and
+signatures, and each Release file carries the time of its own run.
+
+Signing sits behind the `Signer` interface in `internal/aptrepo`, the seam
+through which an external signer can replace the local key later
+([#2612](https://github.com/dsx-ai-factory/nvke/issues/2612)). The
+[apt repository engine decision](docs/adrs/20261208-apt-repository-engine.md)
+records why.
+
+### Tools
+
+publish runs `dpkg-deb`, `reprepro`, `gpg` and `gpgconf` from `PATH`:
+
+| Where | Tools |
+|---|---|
+| Linux host | `reprepro`, `gnupg` and `dpkg-dev` from the package manager, and Go to build `nvke-os`; see [Build the OS image](#build-the-os-image). |
+| Nix paths: the Linux package VM and the macOS stock builder | [nix/build-tools.nix](nix/build-tools.nix), which carries reprepro, gnupg, dpkg and Go. |
+| External runners | `nvke-os`, `reprepro`, `gpg` and `dpkg-deb`, which they carry themselves. |
+| macOS host | Neither reprepro nor gpg. Its unit tests use the `aptrepotest` fakes, and real publishing is proven in the [container tier](#container-tests). |
+
 ## Container tests
 
 The container tier runs the real tools, reprepro, gpg and dpkg-deb among them,
@@ -766,6 +933,20 @@ Today the tier proves:
   failing against another key; the Release file's `Date` and the key's
   creation time taken from the clock even when `SOURCE_DATE_EPOCH` is set; and
   no `GNUPGHOME` or `gpg-agent` left after `Close`.
+- **`nvke-os publish`** in `internal/publish`, the built binary against the
+  real tools in `ubuntu:24.04` and `ubuntu:26.04`, with the stream locks under
+  `packages/` and a fixture deb for each package they name: the JSON result
+  and each component's `Packages` index hold exactly the expected packages;
+  the tree's top level is `dists`, `pool` and the keyring, every directory
+  0755 and every file 0644 under umask 077; the Release file's `Date` comes
+  from the clock with `SOURCE_DATE_EPOCH` set; and no `GNUPGHOME` or reprepro
+  directory is left. On both bases apt verifies the suite through `signed-by`
+  and installs from it, and still verifies it through `Release.gpg` with
+  `InRelease` removed. A tampered `InRelease`, a tampered `Release` and
+  another run's key each fail `apt-get update` with a signature error, and
+  apt then has nothing to install from the suite. A locked deb missing from
+  `--debs` exits 11 with `NVKE-OS-E-INPUT`, naming the package, and creates
+  nothing at `--out`.
 - **The harness's own contracts** in `internal/containertest`: containers of
   the host's architecture with loopback as their only network, removed when
   the test ends; copying files and trees in and out; serving a directory over
@@ -796,6 +977,24 @@ NVKE_OS_CONTAINER_RUNTIME=podman gmake -C os-image test
 With docker, set the variable to `docker`. `gmake` is GNU make
 ([CONTRIBUTING.md](../CONTRIBUTING.md#prerequisites)); where GNU make is
 `make`, use that.
+
+### In CI
+
+[`.github/workflows/os-image-container-tests.yml`](../.github/workflows/os-image-container-tests.yml)
+runs the tier for every push and pull request to `main` that touches
+`os-image/**`, `agent/**`, `go.work`, `go.work.sum` or the workflow itself,
+and on manual dispatch. On `ubuntu-24.04` for amd64 and `ubuntu-24.04-arm` for
+arm64, since the harness starts containers of the host's architecture only, it
+runs:
+
+```bash
+NVKE_OS_CONTAINER_RUNTIME=docker make -C os-image test GO_TEST_FLAGS=-timeout=20m
+```
+
+The job is advisory: it is not a branch-protection context, and
+`merge-gate.yml` does not call it. Its absence is not a pass, so on a pull
+request that touches those paths, check that `Test on amd64` and
+`Test on arm64` are present, not only green.
 
 ### Network
 
