@@ -169,7 +169,7 @@ Every run uploads the same artifacts whether it passed or failed:
 | `site-bundle*.tar.gz` | the failure bundle: the node's state and logs, the cluster's objects, events and pod logs, and a timeline — present after a failure; a `site-bundle*.txt` note in its place says why there is none |
 | `tenant-diagnostics.json` | the tenant's nodes as the controller API reports them — present when a tenant failed |
 | `kaps-bench-results.tar.gz` | kaps-bench's output dir from every recipe it ran, absent when no recipe got far enough for kaps-bench to write one |
-| `kaps-insight/<run id>/summary.md`, `junit.xml` | kaps-insight's review of each kaps-bench run: its key performance indicator (KPI) verdict and, when a model key is set, a hypothesis about what in the code under test moved a check that failed. Also in the job summary. Present only for a review that succeeded |
+| `kaps-insight/<run id>/summary.md`, `junit.xml` | kaps-insight's review of each kaps-bench run: its key performance indicator (KPI) verdict and, when a model key is set, a hypothesis about what in the code under test moved a check that failed. `summary.md` is also in the job summary. Present only for a review that succeeded |
 | `tbot.log` | the Teleport bot, for when nothing could be reached at all |
 
 A red run is as likely to be the site as the code. [triage.md](triage.md) is how

@@ -1449,6 +1449,28 @@ func TestWithholdScrubsJumpHostsAndTheIssuer(t *testing.T) {
 	}
 }
 
+// A value that holds another is scrubbed whole, though its variable comes second.
+func TestWithholdScrubsAValueThatHoldsAnother(t *testing.T) {
+	for _, sh := range shells(t) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "qualify-e2e.log"), []byte("through jump.example and jump.example-perf\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l := newSteps(t, sh, map[string]string{
+			"FORGE_JUMP_HOST":      "jump.example",
+			"FORGE_PERF_JUMP_HOST": "jump.example-perf",
+		})
+		l.step(true, "withhold", dir)
+		got, err := os.ReadFile(filepath.Join(dir, "qualify-e2e.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "through [withheld] and [withheld]\n"; string(got) != want {
+			t.Errorf("%s: scrubbed to %q, want %q", sh, got, want)
+		}
+	}
+}
+
 func TestWithholdScrubsTheDSXAPIHosts(t *testing.T) {
 	for _, sh := range shells(t) {
 		dir := t.TempDir()

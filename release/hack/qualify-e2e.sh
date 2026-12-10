@@ -983,7 +983,7 @@ step_withhold() {
 # `if ! (...)`, where bash ignores errexit, so every step that can fail says
 # so with fail rather than leaving a half-scrubbed folder to pass.
 withhold() {
-  local dir="$1" kind="$2" var raw trimmed forms form value f files
+  local dir="$1" kind="$2" var raw trimmed forms form value f files all=() i j
   cd "${dir}" || fail "could not scrub ${dir}: it cannot be entered"
   files=("${scrubbed[@]}")
   [ "${kind}" != review ] || files=("${reviewed[@]}")
@@ -1004,18 +1004,32 @@ withhold() {
       done <<<"${raw}"
     fi
     for form in "${forms[@]}"; do
-      [ -n "${form}" ] || continue
-      value="$(printf '%s' "${form}" | sed 's/[][\.*^$/]/\\&/g')"
-      for f in "${files[@]}"; do
-        [ -f "${f}" ] || continue
-        # No < or >: in qualify-e2e.junit.xml they would make the
-        # report invalid XML, which neither `qualify publish` nor
-        # TestGrid can read.
-        sed "s/${value}/[withheld]/g" "${f}" >"${f}.withheld" || fail "could not scrub ${f}"
-        mv "${f}.withheld" "${f}" || fail "could not scrub ${f}"
-      done
+      [ -z "${form}" ] || all+=("${form}")
     done
   done < <(withheld_vars "${kind}")
+  # Longest first, so a value that holds another is replaced before the
+  # shorter one can split it and leave the rest behind.
+  for ((i = 1; i < ${#all[@]}; i++)); do
+    form="${all[i]}"
+    j=$((i - 1))
+    # Bash 3.2 fails on all[-1], so j is checked before it indexes.
+    while [ "${j}" -ge 0 ] && [ "${#all[j]}" -lt "${#form}" ]; do
+      all[j + 1]="${all[j]}"
+      j=$((j - 1))
+    done
+    all[j + 1]="${form}"
+  done
+  for form in ${all[@]+"${all[@]}"}; do
+    value="$(printf '%s' "${form}" | sed 's/[][\.*^$/]/\\&/g')"
+    for f in "${files[@]}"; do
+      [ -f "${f}" ] || continue
+      # No < or >: in qualify-e2e.junit.xml they would make the
+      # report invalid XML, which neither `qualify publish` nor
+      # TestGrid can read.
+      sed "s/${value}/[withheld]/g" "${f}" >"${f}.withheld" || fail "could not scrub ${f}"
+      mv "${f}.withheld" "${f}" || fail "could not scrub ${f}"
+    done
+  done
 }
 
 # kaps-insight explains each kaps-bench run the suite recorded: its KPI

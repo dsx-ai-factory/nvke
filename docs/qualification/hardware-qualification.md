@@ -603,7 +603,7 @@ steps in the same order, so no run logic exists twice.
 | Scrub | `qualify-e2e.sh withhold` | the same |
 | Record | `qualify result` | `qualify result`, in-process |
 | Publish | TestGrid if trusted | nothing is published |
-| Explain the kaps-bench runs | `qualify-e2e.sh kaps-insight`, for a stream with kaps-bench recipes | not run |
+| Explain the kaps-bench runs | `qualify-e2e.sh kaps-insight`, for a stream with kaps-bench recipes outside a dry run | not run |
 | Upload | workflow artifacts | the files are kept in the run directory |
 
 The script also has an `artifacts` step that only `qualify local` calls. It
@@ -613,13 +613,13 @@ then moves into the run directory.
 Two steps only the workflow calls. `kaps-bench-recipes` validates a stream's
 recipes and pins their package, which `qualify local` takes from
 `E2E_KAPS_BENCH_DIR` and `E2E_KAPS_BENCH_RECIPES_ROOT` instead. `kaps-insight`
-then reviews each kaps-bench run of a stream with recipes. It never fails a
-run. Each review that succeeds is in the job summary and in the run's
-artifact under `kaps-insight/<run id>/`; when one is missing, the log of the
-"Review the kaps-bench runs" step says why. Before a review gets there,
-withhold removes from it the OpenSearch endpoint and password, the model key,
-the Slack and GitHub tokens, the jump hosts and the token issuer. The
-OpenSearch user name stays, as it is no secret.
+then reviews each kaps-bench run of a stream with recipes, except in a dry
+run. It never fails a run. Each review that succeeds is in the run's artifact
+under `kaps-insight/<run id>/`, with its `summary.md` in the job summary; when
+one is missing, the log of the "Review the kaps-bench runs" step says why.
+Before a review gets there, withhold removes from it the OpenSearch endpoint
+and password, the model key, the Slack and GitHub tokens, the jump hosts and
+the token issuer. The OpenSearch user name stays, as it is no secret.
 
 ### Planning from a fork
 
