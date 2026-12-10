@@ -9,16 +9,20 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"oras.land/oras-go/v2/content"
+	"oras.land/oras-go/v2/content/oci"
+	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry/remote"
 )
 
@@ -35,6 +39,7 @@ func TestRead(t *testing.T) {
 		corruptLayer    bool
 		corruptManifest bool
 		cancel          bool
+		wantErr         error
 		wantError       string
 		wantLayerReads  int32
 	}{
@@ -45,9 +50,9 @@ func TestRead(t *testing.T) {
 		{name: "manifest exceeds bound", maxBytes: 1, largeManifest: true, wantError: "manifest size"},
 		{name: "payload exceeds bound", payload: fileBytes, maxBytes: 1, wantError: "layer size"},
 		{name: "multiple layers", maxBytes: 1, extraLayer: true, wantError: "exactly one layer"},
-		{name: "manifest digest mismatch", maxBytes: 1, corruptManifest: true, wantError: "mismatched digest"},
-		{name: "payload digest mismatch", payload: fileBytes, maxBytes: 10, corruptLayer: true, wantError: "mismatched digest", wantLayerReads: 1},
-		{name: "cancel while reading payload", payload: fileBytes, maxBytes: 10, cancel: true, wantLayerReads: 1},
+		{name: "manifest digest mismatch", maxBytes: 1, corruptManifest: true, wantErr: content.ErrMismatchedDigest},
+		{name: "payload digest mismatch", payload: fileBytes, maxBytes: 10, corruptLayer: true, wantErr: content.ErrMismatchedDigest, wantLayerReads: 1},
+		{name: "cancel while reading payload", payload: fileBytes, maxBytes: 10, cancel: true, wantErr: context.Canceled, wantLayerReads: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			layer := content.NewDescriptorFromBytes("application/octet-stream", tc.payload)
@@ -125,8 +130,8 @@ func TestRead(t *testing.T) {
 			}
 			file, err := Read(ctx, repo, ref, tc.maxBytes)
 			switch {
-			case tc.cancel:
-				require.ErrorIs(t, err, context.Canceled)
+			case tc.wantErr != nil:
+				require.ErrorIs(t, err, tc.wantErr)
 			case tc.wantError != "":
 				require.ErrorContains(t, err, tc.wantError)
 			default:
@@ -143,6 +148,97 @@ func TestRead(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReadManifestBelowLayoutIndex(t *testing.T) {
+	ctx := t.Context()
+	layout := fstest.MapFS{
+		ocispec.ImageLayoutFile: {Data: []byte(`{"imageLayoutVersion":"1.0.0"}`)},
+	}
+	addBlob := func(mediaType string, data []byte) ocispec.Descriptor {
+		desc := content.NewDescriptorFromBytes(mediaType, data)
+		layout[path.Join("blobs", desc.Digest.Algorithm().String(), desc.Digest.Encoded())] = &fstest.MapFile{Data: data}
+		return desc
+	}
+	payload := []byte("a file in an OCI layout")
+	layer := addBlob("application/octet-stream", payload)
+	config := addBlob(ocispec.MediaTypeImageConfig, []byte("{}"))
+	manifest := ocispec.Manifest{
+		Versioned: specs.Versioned{SchemaVersion: 2},
+		MediaType: ocispec.MediaTypeImageManifest,
+		Config:    config,
+		Layers:    []ocispec.Descriptor{layer},
+	}
+	raw, err := json.Marshal(manifest)
+	require.NoError(t, err)
+	pin := addBlob(manifest.MediaType, raw)
+	index := ocispec.Index{
+		Versioned: specs.Versioned{SchemaVersion: 2},
+		MediaType: ocispec.MediaTypeImageIndex,
+		Manifests: []ocispec.Descriptor{pin},
+	}
+	raw, err = json.Marshal(index)
+	require.NoError(t, err)
+	index.Manifests = []ocispec.Descriptor{addBlob(index.MediaType, raw)}
+	raw, err = json.Marshal(index)
+	require.NoError(t, err)
+	layout[ocispec.ImageIndexFile] = &fstest.MapFile{Data: raw}
+
+	store, err := oci.NewFromFS(ctx, layout)
+	require.NoError(t, err)
+	file, err := Read(ctx, store, pin.Digest.String(), int64(len(payload)))
+	require.NoError(t, err)
+	require.Equal(t, File{Bytes: payload, Manifest: manifest}, file)
+
+	_, err = Read(ctx, store, content.NewDescriptorFromBytes("", []byte("absent")).Digest.String(), 1)
+	require.ErrorIs(t, err, errdef.ErrNotFound)
+}
+
+func TestReadRejectsInvalidManifest(t *testing.T) {
+	const invalidLayer = `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","layers":[{"digest":"invalid","size":1}]}`
+	for _, tc := range []struct {
+		name        string
+		raw         string
+		mediaType   string
+		wrongDigest bool
+		wantError   string
+	}{
+		{name: "wrong resolved digest", raw: invalidLayer, wrongDigest: true, wantError: "resolved to digest"},
+		{name: "wrong descriptor media type", raw: invalidLayer, mediaType: ocispec.MediaTypeImageIndex, wantError: "descriptor has media type"},
+		{name: "malformed JSON", raw: "{", mediaType: ocispec.MediaTypeImageManifest, wantError: "decoding OCI file manifest"},
+		{name: "wrong manifest media type", raw: `{"mediaType":"application/vnd.docker.distribution.manifest.v2+json"}`, mediaType: ocispec.MediaTypeImageManifest, wantError: "manifest has media type"},
+		{name: "invalid layer digest", raw: invalidLayer, mediaType: ocispec.MediaTypeImageManifest, wantError: "invalid OCI file layer digest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			desc := content.NewDescriptorFromBytes(tc.mediaType, []byte(tc.raw))
+			pin := desc.Digest
+			if tc.wrongDigest {
+				pin = content.NewDescriptorFromBytes("", []byte("different")).Digest
+			}
+			_, err := Read(t.Context(), manifestTarget{desc: desc, raw: tc.raw}, pin.String(), 1)
+			require.ErrorContains(t, err, tc.wantError)
+		})
+	}
+}
+
+type manifestTarget struct {
+	desc ocispec.Descriptor
+	raw  string
+}
+
+func (s manifestTarget) Resolve(context.Context, string) (ocispec.Descriptor, error) {
+	return s.desc, nil
+}
+
+func (s manifestTarget) Fetch(_ context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
+	if desc.Digest != s.desc.Digest {
+		return nil, errdef.ErrNotFound
+	}
+	return io.NopCloser(strings.NewReader(s.raw)), nil
+}
+
+func (s manifestTarget) Exists(_ context.Context, desc ocispec.Descriptor) (bool, error) {
+	return desc.Digest == s.desc.Digest, nil
 }
 
 type cancelOnLayerRead struct {

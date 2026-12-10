@@ -39,8 +39,14 @@ func Read(ctx context.Context, store oras.ReadOnlyTarget, reference string, maxB
 	if err != nil {
 		return File{}, fmt.Errorf("resolving OCI file manifest: %w", err)
 	}
-	if desc.Digest != pin || desc.MediaType != ocispec.MediaTypeImageManifest {
-		return File{}, fmt.Errorf("OCI file requires an image manifest matching digest %s", pin)
+	if desc.Digest != pin {
+		return File{}, fmt.Errorf("OCI file manifest resolved to digest %s; want %s", desc.Digest, pin)
+	}
+	// ORAS resolves manifests below the top-level OCI layout index as blobs.
+	switch desc.MediaType {
+	case ocispec.MediaTypeImageManifest, "", "application/octet-stream":
+	default:
+		return File{}, fmt.Errorf("OCI file manifest descriptor has media type %q; want %q", desc.MediaType, ocispec.MediaTypeImageManifest)
 	}
 	if desc.Size <= 0 || desc.Size > maxManifestBytes {
 		return File{}, fmt.Errorf("OCI file manifest size %d is outside the allowed range (1–%d bytes)", desc.Size, maxManifestBytes)
@@ -53,6 +59,9 @@ func Read(ctx context.Context, store oras.ReadOnlyTarget, reference string, maxB
 	var manifest ocispec.Manifest
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return File{}, fmt.Errorf("decoding OCI file manifest: %w", err)
+	}
+	if manifest.MediaType != ocispec.MediaTypeImageManifest {
+		return File{}, fmt.Errorf("OCI file manifest has media type %q; want %q", manifest.MediaType, ocispec.MediaTypeImageManifest)
 	}
 	if manifest.SchemaVersion != 2 || len(manifest.Layers) != 1 {
 		return File{}, fmt.Errorf("OCI file requires a version 2 image manifest with exactly one layer")
