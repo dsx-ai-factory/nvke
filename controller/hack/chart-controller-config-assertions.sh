@@ -51,6 +51,9 @@ render readiness-custom \
 
 render legacy-calico \
   --set cni.allowLegacyCalicoClusterCreation=true
+render shared-material-null --set sharedMaterial=null
+render shared-material-default-legacy --set-string sharedMaterial.defaultMode=legacy
+render shared-material-default-empty --set-string sharedMaterial.defaultMode=
 
 # Monitoring stays independent of renewal and both config surfaces agree.
 render monitoring-without-renewal \
@@ -133,6 +136,8 @@ refuse "credentialMonitoring.warningDays must exceed scheduledMaintenance.certRe
   --set scheduledMaintenance.certRenewal.thresholdDays=60
 refuse "controlPlaneFailureDomainFallback.gracePeriod must be greater than 0" \
   --set-string controlPlaneFailureDomainFallback.gracePeriod=0s
+refuse "sharedMaterial.defaultMode must be sealed or legacy, got Sealed" \
+  --set-string sharedMaterial.defaultMode=Sealed
 printf '  credential settings the controller would refuse are refused at render\n'
 
 refuse "nodeAgent.spireAttestationMethod must be dsxImds when supportedInfraProviders includes launchLayer and spiffe.enabled is true" \

@@ -43,6 +43,11 @@ const (
 	CreateClusterRequestCniPluginOvnKubernetes CreateClusterRequestCniPlugin = "ovn-kubernetes"
 )
 
+// Defines values for CreateClusterRequestSharedMaterialMode.
+const (
+	CreateClusterRequestSharedMaterialModeSealed CreateClusterRequestSharedMaterialMode = "sealed"
+)
+
 // Defines values for DiskSelectionStrategy.
 const (
 	DiskSelectionStrategyLargest  DiskSelectionStrategy = "largest"
@@ -134,6 +139,12 @@ const (
 const (
 	SelfAdoptClusterRequestCniPluginCalico        SelfAdoptClusterRequestCniPlugin = "calico"
 	SelfAdoptClusterRequestCniPluginOvnKubernetes SelfAdoptClusterRequestCniPlugin = "ovn-kubernetes"
+)
+
+// Defines values for SharedMaterialMode.
+const (
+	SharedMaterialModeLegacy SharedMaterialMode = "legacy"
+	SharedMaterialModeSealed SharedMaterialMode = "sealed"
 )
 
 // Defines values for UpdateInProgressType.
@@ -262,6 +273,14 @@ type Cluster struct {
 
 	// NodeAgentUpgrade The active agent upgrade and latest retry error.
 	NodeAgentUpgrade *NodeAgentUpgradeStatus `json:"nodeAgentUpgrade,omitempty"`
+
+	// SharedMaterialMode How the cluster's control-plane nodes get its shared material, set at
+	// creation. `sealed` is described on
+	// `CreateClusterRequest.sharedMaterialMode`. `legacy` is a cluster created
+	// before that field existed, or adopted: kubeadm uploads the keys to the
+	// `kubeadm-certs` Secret in the cluster, encrypted under a certificate key
+	// that the NVKE controller holds.
+	SharedMaterialMode SharedMaterialMode `json:"sharedMaterialMode,omitempty"`
 }
 
 // ClusterConditions Lifecycle conditions of a cluster. Each is a Condition.
@@ -666,6 +685,20 @@ type CreateClusterRequest struct {
 
 	// Nico NICo identifiers for the cluster. Fixed at creation.
 	Nico *NicoClusterProvider `json:"nico,omitempty"`
+
+	// SharedMaterialMode How the control-plane nodes get the cluster's shared material: its CA
+	// and service-account key pairs. The first control-plane node creates
+	// them, and the NVKE controller relays a copy to each control-plane node
+	// that joins later. Fixed at creation.
+	//
+	// - `sealed`: each copy is encrypted to a one-time key that only the
+	//   joining node holds, so the NVKE controller cannot read it.
+	//
+	// Omitted, the cluster gets the site's default, the controller setting
+	// `sharedMaterial.defaultMode`: `sealed` unless the operator set
+	// `legacy`. `legacy` is not accepted in a request. See
+	// `Cluster.sharedMaterialMode`.
+	SharedMaterialMode *CreateClusterRequestSharedMaterialMode `json:"sharedMaterialMode,omitempty"`
 }
 
 // CreateClusterRequestCniPlugin CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default
@@ -673,6 +706,20 @@ type CreateClusterRequest struct {
 // none installs no CNI and no kube-proxy: the cluster's nodes stay NotReady until you
 // install your own CNI. It accepts neither `cniVersion` nor custom `network` CIDRs.
 type CreateClusterRequestCniPlugin string
+
+// CreateClusterRequestSharedMaterialMode How the control-plane nodes get the cluster's shared material: its CA
+// and service-account key pairs. The first control-plane node creates
+// them, and the NVKE controller relays a copy to each control-plane node
+// that joins later. Fixed at creation.
+//
+//   - `sealed`: each copy is encrypted to a one-time key that only the
+//     joining node holds, so the NVKE controller cannot read it.
+//
+// Omitted, the cluster gets the site's default, the controller setting
+// `sharedMaterial.defaultMode`: `sealed` unless the operator set
+// `legacy`. `legacy` is not accepted in a request. See
+// `Cluster.sharedMaterialMode`.
+type CreateClusterRequestSharedMaterialMode string
 
 // CreateNodePoolRequest defines model for CreateNodePoolRequest.
 type CreateNodePoolRequest struct {
@@ -1754,6 +1801,14 @@ type SelfAdoptClusterRequest struct {
 // packages, and on ovn-kubernetes NVKE configures Open vSwitch and the OVN
 // zone label on them.
 type SelfAdoptClusterRequestCniPlugin string
+
+// SharedMaterialMode How the cluster's control-plane nodes get its shared material, set at
+// creation. `sealed` is described on
+// `CreateClusterRequest.sharedMaterialMode`. `legacy` is a cluster created
+// before that field existed, or adopted: kubeadm uploads the keys to the
+// `kubeadm-certs` Secret in the cluster, encrypted under a certificate key
+// that the NVKE controller holds.
+type SharedMaterialMode string
 
 // SpireServer A SPIRE server address the cluster's SPIRE agents dial.
 type SpireServer struct {

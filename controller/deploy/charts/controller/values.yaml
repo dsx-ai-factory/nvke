@@ -758,6 +758,12 @@ allowControlPlaneWithoutVIP: false
 # answers 400.
 clusterSelfAdoptionEnabled: false
 
+sharedMaterial:
+  # -- The mode a cluster create that names no `sharedMaterialMode` gets: `sealed` or `legacy`.
+  # Set `legacy` while the site's node images carry a node agent without the relay. A create that
+  # names `sealed` gets `sealed` either way. The chart refuses other values.
+  defaultMode: sealed
+
 controlPlaneFailureDomainFallback:
   # -- How long a pending control-plane node must keep reporting its failure domain out of capacity before it is moved to another eligible failure domain. Must be positive; the chart refuses other values.
   gracePeriod: "10m"
