@@ -77,6 +77,8 @@
 {{- end -}}
 {{- $authConfig := "" -}}
 {{- $authCount := 0 -}}
+{{- $authzDir := "" -}}
+{{- $authzCount := 0 -}}
 {{- range (include "management-engine.apiArgs" (dict "api" .Values.tenantAPI) | fromYamlArray) -}}
 {{- if not (regexMatch "^-{1,2}[^=]+=" .) -}}
 {{- fail "route-enabled tenantAPI.args must use --flag=value form" -}}
@@ -85,9 +87,15 @@
 {{- if eq (trimAll "-" (first $parts)) "auth-config" -}}
 {{- $authCount = add1 $authCount -}}
 {{- $authConfig = join "=" (rest $parts) -}}
+{{- else if eq (trimAll "-" (first $parts)) "authz-dir" -}}
+{{- $authzCount = add1 $authzCount -}}
+{{- $authzDir = join "=" (rest $parts) -}}
 {{- end -}}
 {{- end -}}
 {{- if or (ne (int $authCount) 1) (empty (trim $authConfig)) -}}
 {{- fail "tenantAPI.route requires exactly one non-empty --auth-config=<issuer-config-file> in tenantAPI.args" -}}
+{{- end -}}
+{{- if or (ne (int $authzCount) 1) (empty (trim $authzDir)) -}}
+{{- fail "tenantAPI.route requires exactly one non-empty --authz-dir=<authorization-bundle-directory> in tenantAPI.args" -}}
 {{- end -}}
 {{- end -}}
