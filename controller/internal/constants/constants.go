@@ -5,6 +5,7 @@ package constants
 
 import (
 	"github.com/google/uuid"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 )
@@ -53,6 +54,9 @@ const (
 	MachineCapabilityTypeGPU        = "GPU"
 
 	MachineCapabilityDeviceTypeNVLink = "NVLink"
+
+	// NVKEPreTerminateHook protects a CAPI Machine while NVKE tears down its node.
+	NVKEPreTerminateHook = clusterv1.PreTerminateDeleteHookAnnotationPrefix + "/nvke-pre-terminate"
 
 	// NamespaceNVKESystem is the shared management-plane namespace for tenant-access
 	// Secrets and OIDC-mode CAPI objects. The Helm chart creates it unconditionally.

@@ -22,6 +22,11 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	k8sclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -97,21 +102,28 @@ func TestTeardownNodeHooksRunWhenClusterProvisioned(t *testing.T) {
 	beforeHookIndex := slices.Index(teardownSteps, beforeRemoveNodeRunbook)
 	gracefulShutdownIndex := slices.Index(teardownSteps, "StartControlPlaneGracefulShutdown")
 	etcdRemoveIndex := slices.Index(teardownSteps, "RemoveEtcdMember")
-	infraDeletionIndex := slices.Index(teardownSteps, "DeleteCAPIMachineForNode")
+	requestDeletionIndex := slices.Index(teardownSteps, "DeleteCAPIMachineForNode")
+	preTerminateIndex := slices.Index(teardownSteps, "WaitForCAPIMachinePreTerminate")
+	releaseIndex := slices.Index(teardownSteps, "ReleaseCAPIMachinePreTerminateHook")
+	infraDeletionIndex := slices.Index(teardownSteps, "WaitForCAPIMachineDeletion")
 	kubeNodeDeletionIndex := slices.Index(teardownSteps, "DeleteKubeNode")
 	afterHookIndex := slices.Index(teardownSteps, afterRemoveNodeRunbook)
 	require.NotEqual(t, -1, beforeHookIndex)
 	require.NotEqual(t, -1, gracefulShutdownIndex)
 	require.NotEqual(t, -1, etcdRemoveIndex)
+	require.NotEqual(t, -1, requestDeletionIndex)
+	require.NotEqual(t, -1, preTerminateIndex)
+	require.NotEqual(t, -1, releaseIndex)
 	require.NotEqual(t, -1, infraDeletionIndex)
 	require.NotEqual(t, -1, kubeNodeDeletionIndex)
 	require.NotEqual(t, -1, afterHookIndex)
-	require.Less(t, beforeHookIndex, infraDeletionIndex,
-		"CNPG eviction must complete before infrastructure deletion")
+	require.Less(t, requestDeletionIndex, preTerminateIndex)
+	require.Less(t, preTerminateIndex, beforeHookIndex)
 	require.Less(t, gracefulShutdownIndex, etcdRemoveIndex,
 		"etcd member removal must run after graceful shutdown")
-	require.Less(t, etcdRemoveIndex, infraDeletionIndex,
-		"etcd member removal must complete before infrastructure deletion")
+	require.Less(t, etcdRemoveIndex, releaseIndex,
+		"etcd member removal must complete before NVKE releases its hook")
+	require.Less(t, releaseIndex, infraDeletionIndex)
 	require.Less(t, infraDeletionIndex, kubeNodeDeletionIndex,
 		"infrastructure deletion must complete before Kubernetes node deletion")
 	require.Less(t, kubeNodeDeletionIndex, afterHookIndex,
@@ -535,6 +547,12 @@ func TestTeardownNodeForceUnreachableContinuesAfterDrainFailure(t *testing.T) {
 	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
 		drainErr: errors.New("eviction blocked by PodDisruptionBudget"),
 	})
+	var deleteInput activities.DeleteCAPIMachineForNodeInput
+	env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, args converter.EncodedValues) {
+		if info.ActivityType.Name == "DeleteCAPIMachineForNode" {
+			require.NoError(t, args.Get(&deleteInput))
+		}
+	})
 
 	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
 		NodeID:           res.nodeID,
@@ -544,6 +562,7 @@ func TestTeardownNodeForceUnreachableContinuesAfterDrainFailure(t *testing.T) {
 
 	require.True(t, env.IsWorkflowCompleted())
 	require.NoError(t, env.GetWorkflowError())
+	require.True(t, deleteInput.ForceUnreachable)
 }
 
 func TestTeardownNodeForceUnreachableContinuesAfterGracefulShutdownFailure(t *testing.T) {
@@ -766,14 +785,17 @@ func TestTeardownNodeDeletesInfrastructureBeforeKubeNode(t *testing.T) {
 	require.True(t, env.IsWorkflowCompleted())
 	require.ErrorContains(t, env.GetWorkflowError(), "tenant API unavailable")
 
-	infraDeletionIndex := slices.Index(activityNames, "DeleteCAPIMachineForNode")
+	releaseIndex := slices.Index(activityNames, "ReleaseCAPIMachinePreTerminateHook")
+	infraDeletionIndex := slices.Index(activityNames, "WaitForCAPIMachineDeletion")
 	kubeadmResetIndex := slices.Index(activityNames, "KubeadmReset")
 	kubeNodeDeletionIndex := slices.Index(activityNames, "DeleteKubeNode")
 	require.NotEqual(t, -1, infraDeletionIndex, "infrastructure deletion activity should run")
+	require.NotEqual(t, -1, releaseIndex, "NVKE must release its hook")
 	require.NotEqual(t, -1, kubeadmResetIndex, "kubeadm reset activity should run")
 	require.NotEqual(t, -1, kubeNodeDeletionIndex, "Kubernetes node deletion activity should run")
-	require.Less(t, kubeadmResetIndex, infraDeletionIndex,
-		"best-effort kubeadm reset must run before infrastructure deletion")
+	require.Less(t, kubeadmResetIndex, releaseIndex,
+		"best-effort kubeadm reset must run before NVKE releases its hook")
+	require.Less(t, releaseIndex, infraDeletionIndex)
 	require.Less(t, infraDeletionIndex, kubeNodeDeletionIndex,
 		"infrastructure deletion must complete before Kubernetes node deletion starts")
 
@@ -789,7 +811,7 @@ func TestTeardownNodeDoesNotDeleteKubeNodeWhenInfrastructureDeletionFails(t *tes
 	})
 
 	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
-		infraDeletionErr: temporal.NewNonRetryableApplicationError(
+		waitForMachineDeletionErr: temporal.NewNonRetryableApplicationError(
 			"provider deletion failed",
 			"ProviderDeletionFailed",
 			nil,
@@ -809,11 +831,58 @@ func TestTeardownNodeDoesNotDeleteKubeNodeWhenInfrastructureDeletionFails(t *tes
 	require.True(t, env.IsWorkflowCompleted())
 	require.ErrorContains(t, env.GetWorkflowError(), "provider deletion failed")
 	require.Contains(t, activityNames, "DeleteCAPIMachineForNode")
+	require.Contains(t, activityNames, "WaitForCAPIMachineDeletion")
 	require.NotContains(t, activityNames, "DeleteKubeNode",
 		"Kubernetes node deletion must wait for infrastructure deletion to complete")
 
 	_, err := database.GetNode(context.Background(), res.nodeID)
 	require.NoError(t, err, "failed infrastructure deletion should retain the node row for retry and diagnosis")
+}
+
+func TestUnit_TeardownNodeCompletesWithoutCAPIMachine(t *testing.T) {
+	for name, restarted := range map[string]bool{
+		"Machine never created":                false,
+		"restart after tenant cleanup failure": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			database, res := setupTestDB(t, seedOpts{
+				clusterProvisioned:  true,
+				cpNodeJoined:        true,
+				workerNodePool:      !restarted,
+				targetCPNeverJoined: !restarted,
+				omitConfigProfile:   true,
+			})
+			if restarted {
+				firstRun, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
+					deleteKubeNodeErr: temporal.NewNonRetryableApplicationError("tenant API unavailable", "TestError", nil),
+				})
+				firstRun.ExecuteWorkflow(TeardownNode, TeardownNodeInput{NodeID: res.nodeID, AllowCPNode: true})
+				require.ErrorContains(t, firstRun.GetWorkflowError(), "tenant API unavailable")
+				_, err := database.GetNode(t.Context(), res.nodeID)
+				require.NoError(t, err, "retain the node row after the first run fails")
+			}
+
+			scheme := runtime.NewScheme()
+			require.NoError(t, corev1.AddToScheme(scheme))
+			require.NoError(t, clusterv1.AddToScheme(scheme))
+			machineClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+			env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{machineClient: machineClient})
+			var cleanupStarted bool
+			env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
+				if info.ActivityType.Name == "DeleteKubeNode" {
+					cleanupStarted = true
+				}
+			})
+
+			env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
+				NodeID: res.nodeID, AllowCPNode: true, ForceUnreachable: restarted,
+			})
+			require.NoError(t, env.GetWorkflowError())
+			require.True(t, cleanupStarted, "teardown must reach tenant Node cleanup")
+			_, err := database.GetNode(t.Context(), res.nodeID)
+			require.ErrorIs(t, err, db.ErrNotFound)
+		})
+	}
 }
 
 // --- helpers ---
@@ -1011,10 +1080,11 @@ func setupTestDB(t *testing.T, opts seedOpts) (db.DB, seedResult) {
 }
 
 type workflowEnvOpts struct {
+	machineClient             k8sclient.Client
 	failGracefulShutdownStart bool
 	deleteKubeNodeErr         error
 	kubeadmResetErr           error
-	infraDeletionErr          error
+	waitForMachineDeletionErr error
 	omitClusterRunbookMock    bool
 	omitKubeadmResetMock      bool
 	omitDeleteCAPIMachineMock bool
@@ -1032,7 +1102,7 @@ func setupWorkflowEnv(t *testing.T, database db.DB, profilesDir string, opts wor
 		DeadlockDetectionTimeout: 5 * time.Second,
 	})
 
-	a := activities.NewActivities(config.Config{ProfilesDir: profilesDir}, database, nil, nil, "", nil, "")
+	a := activities.NewActivities(config.Config{ProfilesDir: profilesDir}, database, opts.machineClient, nil, "", nil, "")
 
 	// Register real DB activities
 	env.RegisterActivity(a.GetNodePoolForNode)
@@ -1065,8 +1135,18 @@ func setupWorkflowEnv(t *testing.T, database db.DB, profilesDir string, opts wor
 		env.OnActivity(a.KubeadmReset, mock.Anything, mock.Anything).
 			Return(activities.KubeadmResetResult{}, opts.kubeadmResetErr).Maybe()
 	}
-	if !opts.omitDeleteCAPIMachineMock {
-		env.OnActivity(a.DeleteCAPIMachineForNode, mock.Anything, mock.Anything).Return(opts.infraDeletionErr).Maybe()
+	if opts.machineClient != nil {
+		env.RegisterActivity(a.DeleteCAPIMachineForNode)
+		env.RegisterActivity(a.WaitForCAPIMachinePreTerminate)
+		env.RegisterActivity(a.ReleaseCAPIMachinePreTerminateHook)
+		env.RegisterActivity(a.WaitForCAPIMachineDeletion)
+	} else {
+		if !opts.omitDeleteCAPIMachineMock {
+			env.OnActivity(a.DeleteCAPIMachineForNode, mock.Anything, mock.Anything).Return(nil).Maybe()
+		}
+		env.OnActivity(a.WaitForCAPIMachinePreTerminate, mock.Anything, mock.Anything).Return(nil).Maybe()
+		env.OnActivity(a.ReleaseCAPIMachinePreTerminateHook, mock.Anything, mock.Anything).Return(nil).Maybe()
+		env.OnActivity(a.WaitForCAPIMachineDeletion, mock.Anything, mock.Anything).Return(opts.waitForMachineDeletionErr).Maybe()
 	}
 	env.OnActivity(a.WaitForKubeadmJoinIdle, mock.Anything, mock.Anything).
 		Return(activities.KubeadmJoinIdle, opts.joinIdleErr).Maybe()
@@ -1154,7 +1234,8 @@ func TestNodeDeletionStopsOnCleanupFailureWithoutForceUnreachable(t *testing.T) 
 			env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{NodeID: res.nodeID, AllowCPNode: true, ForceUnreachable: false})
 			require.True(t, env.IsWorkflowCompleted())
 			require.ErrorContains(t, env.GetWorkflowError(), test.wantError)
-			require.NotContains(t, activityNames, "DeleteCAPIMachineForNode")
+			require.Contains(t, activityNames, "DeleteCAPIMachineForNode")
+			require.NotContains(t, activityNames, "ReleaseCAPIMachinePreTerminateHook")
 			drainAttempts := 0
 			for _, name := range activityNames {
 				if name == "DrainKubeNode" {
