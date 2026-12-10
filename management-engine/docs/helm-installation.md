@@ -169,7 +169,7 @@ namespace:
 tenantAPI:
   auth:
     configMap:
-      name: tenant-api-auth
+      name: tenant-authentication
     mountPath: /etc/cluster-service-auth # default
 ```
 
@@ -203,8 +203,9 @@ The chart packages the manager, state and independently enabled tenant and opera
 APIs. Each API has a separate Deployment, ServiceAccount and internal ClusterIP
 Service. The manager also has an optional metrics Service.
 The [tenant API registration design](https://docs.google.com/document/d/1sX8NWUMMkxvXnxeamuq0xBt4GnrFiRfueu6maI9d_1I/edit)
-describes the planned exposure integration; the detailed operator contract is
-tracked in [CLI-129](https://linear.app/nvidia/issue/CLI-129).
+describes the exposure integration. The chart provides the optional
+[tenant route](#tenant-gateway-route); the detailed operator contract is tracked
+in [CLI-129](https://linear.app/nvidia/issue/CLI-129).
 
 | Requirement | Chart / API packaging | Site operator or integration |
 | --- | --- | --- |
@@ -220,7 +221,9 @@ shared HTTPS Gateway, using a hostname such as `cluster-<site>.<suffix>`. DSX OS
 integration supplies the site's certificate, DNS record and Gateway settings.
 Other operators provide their own Gateway or proxy and the equivalent inputs.
 The current DSX values example configures the co-located manager/state deployment;
-the tenant entry point is delivered by the follow-up API exposure work.
+DSX site wiring for the tenant route (Gateway, certificate and DNS) follows in
+[CLI-131](https://linear.app/nvidia/issue/CLI-131) through
+[CLI-133](https://linear.app/nvidia/issue/CLI-133).
 
 ## Tenant admission safeguards
 
@@ -295,9 +298,18 @@ They leave egress unchanged; other NetworkPolicies can add access.
 
 ### Verify the route
 
-For a non-DSX Gateway test, install the state/RBAC and admission policies, create
-the sample's `tenant-authentication` ConfigMap, and install the chart with the
-adapted values. The tenant API creates tenant namespaces from caller identities.
+For a non-DSX Gateway test, install the state/RBAC and admission policies. Adapt
+`config/auth/tenant` for your issuer, audience, tenant claim and group mappings,
+then create the sample's ConfigMap in the release namespace:
+
+```sh
+kubectl -n cluster-service-system create configmap tenant-authentication \
+  --from-file=config/auth/tenant
+```
+
+Install the chart with the adapted
+[sample values](../config/samples/tenant-route-values.yaml). The tenant API creates
+tenant namespaces from caller identities.
 
 ```sh
 kubectl -n cluster-service-system get httproute cluster-service-tenant-api -o yaml
