@@ -189,7 +189,7 @@ data:
         verbs: ["get", "list", "watch", "create", "patch", "delete"]
       - apiGroups: ["karpenter.nico.nvidia.com"]
         resources: ["niconodeclasses"]
-        verbs: ["get", "list", "create", "patch"]
+        verbs: ["get", "list", "create", "patch", "delete"]
       - apiGroups: [""]
         resources: ["pods"]
         verbs: ["list", "delete"]
