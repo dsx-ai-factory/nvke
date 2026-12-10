@@ -32,12 +32,9 @@ helm template cluster-service chart --namespace cluster-service-system -f config
 
 The sample delivers a development infrastructure template ConfigMap through
 `state.configMaps`, a list of objects with `name`, `namespace` and `data`.
-The example puts it in the manager's operator-owned `cluster-service-system`
-namespace. Replace its contents with templates for your provider. Go template
-expressions inside those strings remain literal for the manager to interpret.
-`manager.infrastructureTemplateConfigMap` names that ConfigMap; the manager reads
-it from its pod namespace. When reusing state, publish it on the datastore before
-creating tenant clusters.
+Replace the contents with your provider's templates, preserving literal Go
+template expressions.
+By default, a co-located installation reads the shared ConfigMap named by `manager.infrastructureTemplateConfigMap` from the controller's namespace; publish it before creating clusters.
 
 Set `manager.image.repository` and `manager.image.tag` to a published image,
 or use a digest reference as the repository. Set `manager.nvkeController.endpoint`
@@ -230,6 +227,13 @@ helm template cluster-service-state chart --namespace management-state-system -f
 ```
 
 The state sample installs all six CRDs for a fresh datastore.
+
+In split deployments, the template lives on the datastore cluster, independently
+of the controller's pod namespace. `manager.infrastructureTemplateNamespace`
+defaults to the datastore state namespace; override it only if the template lives
+elsewhere. Direct manager runs default to `POD_NAMESPACE`; use
+`--infra-template-namespace` to override it. Use the same template name and
+namespace in the state and runtime releases so the manager's lookup matches its scoped permissions.
 
 Set `state.rbac.subjects` to the manager's actual identity. Local identities
 use a ServiceAccount name and namespace. An authenticated external SPIFFE

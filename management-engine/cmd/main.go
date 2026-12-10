@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"os"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -54,6 +56,7 @@ func main() {
 	var metricsCertPath, metricsCertName, metricsCertKey string
 	var nvkeControllerEndpoint, nvkeControllerTokenFile string
 	var infraTemplateConfigMapName string
+	var infraTemplateNamespace string
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metric endpoint binds to; 0 disables it.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -98,6 +101,13 @@ func main() {
 		"ConfigMap name for the infrastructure request body template",
 	)
 
+	flag.StringVar(
+		&infraTemplateNamespace,
+		"infra-template-namespace",
+		os.Getenv("POD_NAMESPACE"),
+		"Datastore namespace containing the shared infrastructure template ConfigMap (defaults to POD_NAMESPACE)",
+	)
+
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -127,14 +137,12 @@ func main() {
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 
-	if infraTemplateConfigMapName == "" {
-		setupLog.Error(nil, "--infra-template-configmap is required")
+	if infraTemplateNamespace == "" {
+		setupLog.Error(nil, "set POD_NAMESPACE or --infra-template-namespace")
 		os.Exit(1)
 	}
-
-	controllerNamespace := os.Getenv("POD_NAMESPACE")
-	if controllerNamespace == "" {
-		setupLog.Error(nil, "POD_NAMESPACE is required")
+	if infraTemplateConfigMapName == "" {
+		setupLog.Error(nil, "--infra-template-configmap is required")
 		os.Exit(1)
 	}
 
@@ -157,6 +165,10 @@ func main() {
 		LeaderElectionNamespace: leaderElectionNamespace,
 		LeaderElectionID:        "management-engine.nke.nvidia.com",
 		Cache:                   cache.Options{DefaultNamespaces: watchNamespaces},
+		Client: client.Options{Cache: &client.CacheOptions{
+			// The shared template may be outside the tenant cache; its Role grants get only.
+			DisableFor: []client.Object{&corev1.ConfigMap{}},
+		}},
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
@@ -166,9 +178,9 @@ func main() {
 
 	if err := (&controllers.NVKEClusterReconciler{
 		Client:                     mgr.GetClient(),
+		InfraTemplateNamespace:     infraTemplateNamespace,
 		NVKEController:             nvkeControllerClient,
 		InfraTemplateConfigMapName: infraTemplateConfigMapName,
-		ControllerNamespace:        controllerNamespace,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "NVKECluster")
 		os.Exit(1)
