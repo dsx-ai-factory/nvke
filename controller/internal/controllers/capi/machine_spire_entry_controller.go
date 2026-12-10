@@ -22,6 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -90,10 +91,7 @@ func (c *MachineSpireEntryController) Reconcile(ctx context.Context, req ctrl.Re
 
 	hostID := keys.MachineHostID.Value(machine.GetAnnotations())
 	if !machine.DeletionTimestamp.IsZero() {
-		if hostID == "" {
-			return ctrl.Result{}, nil
-		}
-		return ctrl.Result{}, c.deleteClusterStaticEntry(ctx, hostID)
+		return ctrl.Result{}, c.deleteMachineEntry(ctx, logger, machine, hostID)
 	}
 
 	if hostID == "" {
@@ -117,15 +115,29 @@ func (c *MachineSpireEntryController) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, nil
 	}
 
-	logger.Info("Applying ClusterStaticEntry for machine", "hostID", hostID, "parentID", parentID)
-	cseName := machineSpireEntryName(hostID)
+	tlsJWT := strings.HasSuffix(agentConnection, keys.MachineAgentConnectionJWTSuffix)
 	workloadSpiffeID := spiffe.NodeAgentID(
 		c.trustDomain,
 		c.cfg.NodeAgent.TLSJWT.SubjectTenant,
 		c.cfg.NodeAgent.TLSJWT.SubjectService,
 		nodeID,
-		strings.HasSuffix(agentConnection, keys.MachineAgentConnectionJWTSuffix),
+		tlsJWT,
 	)
+	if cluster, scoped := keys.MachineAgentIdentityCluster.Get(machine.GetAnnotations()); scoped {
+		clusterID, err := uuid.Parse(cluster)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("invalid agent identity cluster %q: %w", cluster, err)
+		}
+		// Without the hook, Cluster API could release the host while the entry still hands out the cluster's identity.
+		if _, ok := machine.GetAnnotations()[shared.ClusterScopedSpireEntryHook]; !ok {
+			logger.Info("Waiting for the pre-terminate hook before registering a cluster-scoped identity", "hostID", hostID)
+			return ctrl.Result{}, nil
+		}
+		workloadSpiffeID = spiffe.ClusterScopedNodeAgentID(c.trustDomain, c.cfg.NodeAgent.TLSJWT.SubjectTenant, clusterID, nodeID, tlsJWT)
+	}
+
+	logger.Info("Applying ClusterStaticEntry for machine", "hostID", hostID, "parentID", parentID, "spiffeID", workloadSpiffeID)
+	cseName := machineSpireEntryName(hostID)
 	if err := c.applyClusterStaticEntry(ctx, cseName, workloadSpiffeID, parentID); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -315,6 +327,38 @@ func (c *MachineSpireEntryController) applyClusterStaticEntry(ctx context.Contex
 		return fmt.Errorf("failed to apply cluster static entry %s: %w", name, err)
 	}
 
+	return nil
+}
+
+// deleteMachineEntry deletes a deleting Machine's entry and then releases the Machine's pre-terminate hook, if it has
+// one, so Cluster API releases the host only once the entry is gone.
+func (c *MachineSpireEntryController) deleteMachineEntry(
+	ctx context.Context,
+	logger *slog.Logger,
+	machine *clusterv1.Machine,
+	hostID string,
+) error {
+	_, hooked := machine.GetAnnotations()[shared.ClusterScopedSpireEntryHook]
+	if hostID == "" {
+		if hooked {
+			// The entry is named after the host ID, so it cannot be found. Hold the host rather than release an identity.
+			logger.Error("Holding the host: a cluster-scoped Machine lost its host-id, so its SPIRE entry cannot be deleted",
+				"hook", shared.ClusterScopedSpireEntryHook)
+		}
+		return nil
+	}
+	if err := c.deleteClusterStaticEntry(ctx, hostID); err != nil {
+		return err
+	}
+	if !hooked {
+		return nil
+	}
+	patch := client.MergeFrom(machine.DeepCopy())
+	delete(machine.Annotations, shared.ClusterScopedSpireEntryHook)
+	if err := c.k8sClient.Patch(ctx, machine, patch); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("failed to release the pre-terminate hook on machine %s: %w", machine.Name, err)
+	}
+	logger.Info("Deleted the cluster-scoped SPIRE entry and released the host", "hostID", hostID)
 	return nil
 }
 

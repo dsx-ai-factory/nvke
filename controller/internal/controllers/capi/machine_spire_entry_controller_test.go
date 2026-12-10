@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -132,6 +133,155 @@ func TestMachineSpireEntryControllerReconcileDeletesClusterStaticEntryWhenMachin
 	err = controller.k8sClient.Get(context.Background(), types.NamespacedName{Name: cse.Name}, &spirev1alpha1.ClusterStaticEntry{})
 	require.Error(t, err)
 	require.True(t, apierrors.IsNotFound(err))
+}
+
+const (
+	scopedNodeID    = "45f59791-87df-4e85-9430-e565166ad020"
+	scopedClusterID = "4f6c1c1e-0000-4000-8000-000000000001"
+)
+
+// newScopedEntryController returns a controller holding a Machine whose node pinned a cluster-scoped identity, with
+// the given extra annotations, and any other objects.
+func newScopedEntryController(t *testing.T, annotations map[string]string, objects ...client.Object) *MachineSpireEntryController {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	require.NoError(t, clusterv1.AddToScheme(scheme))
+	require.NoError(t, spirev1alpha1.AddToScheme(scheme))
+	machine := &clusterv1.Machine{ObjectMeta: metav1.ObjectMeta{
+		Name:      "cp-0",
+		Namespace: "cluster-test",
+		Annotations: map[string]string{
+			keys.MachineHostID.String():                 scopedNodeID,
+			keys.MachineSpireAgentSpiffeIDPath.String(): "/spire/agent/tpm/test-hash",
+			keys.MachineAgentIdentityCluster.String():   scopedClusterID,
+		},
+	}}
+	for key, value := range annotations {
+		machine.Annotations[key] = value
+	}
+	return &MachineSpireEntryController{
+		cfg: config.Config{
+			SpireClassName: "spire",
+			NodeAgent: config.NodeAgentConfig{TLSJWT: config.TLSJWTConfig{
+				SubjectTenant:  "nke",
+				SubjectService: "node-agent",
+			}},
+		},
+		k8sClient:   fake.NewClientBuilder().WithScheme(scheme).WithObjects(append(objects, machine)...).Build(),
+		logger:      slog.New(slog.DiscardHandler),
+		trustDomain: "example.org",
+		nodes:       fakeNodeLister{},
+	}
+}
+
+func reconcileScopedMachine(t *testing.T, controller *MachineSpireEntryController) {
+	t.Helper()
+	_, err := controller.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "cluster-test", Name: "cp-0"}})
+	require.NoError(t, err)
+}
+
+func TestMachineSpireEntryControllerRegistersTheClusterScopedIdentity(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		agentConnection string
+		wantSpiffeID    string
+	}{
+		"SPIFFE mTLS node: no tenant": {
+			agentConnection: "spiffe",
+			wantSpiffeID:    "spiffe://example.org/cp-node-agent/cluster/" + scopedClusterID + "/bm/" + scopedNodeID,
+		},
+		"TLS-JWT node: the DSX exchange path": {
+			agentConnection: "spiffe-jwt",
+			wantSpiffeID:    "spiffe://example.org/tenant/nke/service/cp-node-agent/cluster/" + scopedClusterID + "/bm/" + scopedNodeID,
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			controller := newScopedEntryController(t, map[string]string{
+				keys.MachineAgentConnection.String(): test.agentConnection,
+				shared.ClusterScopedSpireEntryHook:   "nvke",
+			})
+
+			reconcileScopedMachine(t, controller)
+
+			cse := &spirev1alpha1.ClusterStaticEntry{}
+			require.NoError(t, controller.k8sClient.Get(t.Context(), types.NamespacedName{Name: machineSpireEntryName(scopedNodeID)}, cse))
+			require.Equal(t, test.wantSpiffeID, cse.Spec.SPIFFEID)
+			require.Equal(t, scopedNodeID, entryNodeID(cse), "the orphan sweep still finds the node")
+		})
+	}
+}
+
+func TestMachineSpireEntryControllerWaitsForTheHookBeforeAClusterScopedIdentity(t *testing.T) {
+	t.Parallel()
+	controller := newScopedEntryController(t, map[string]string{keys.MachineAgentConnection.String(): "spiffe"})
+
+	reconcileScopedMachine(t, controller)
+
+	err := controller.k8sClient.Get(t.Context(), types.NamespacedName{Name: machineSpireEntryName(scopedNodeID)}, &spirev1alpha1.ClusterStaticEntry{})
+	require.True(t, apierrors.IsNotFound(err), "without the hook, the host could be released while the entry lives")
+}
+
+func TestMachineSpireEntryControllerReleasesTheHostOnlyAfterDeletingTheEntry(t *testing.T) {
+	t.Parallel()
+	entry := &spirev1alpha1.ClusterStaticEntry{ObjectMeta: metav1.ObjectMeta{Name: machineSpireEntryName(scopedNodeID)}}
+
+	t.Run("entry deleted, then hook released", func(t *testing.T) {
+		t.Parallel()
+		controller := newScopedEntryController(t, map[string]string{shared.ClusterScopedSpireEntryHook: "nvke"}, entry.DeepCopy())
+		deleteScopedMachine(t, controller)
+
+		reconcileScopedMachine(t, controller)
+
+		err := controller.k8sClient.Get(t.Context(), types.NamespacedName{Name: entry.Name}, &spirev1alpha1.ClusterStaticEntry{})
+		require.True(t, apierrors.IsNotFound(err))
+		require.NotContains(t, getScopedMachine(t, controller).Annotations, shared.ClusterScopedSpireEntryHook)
+	})
+
+	t.Run("hook kept when the entry cannot be deleted", func(t *testing.T) {
+		t.Parallel()
+		controller := newScopedEntryController(t, map[string]string{shared.ClusterScopedSpireEntryHook: "nvke"}, entry.DeepCopy())
+		deleteScopedMachine(t, controller)
+		controller.k8sClient = interceptor.NewClient(controller.k8sClient.(client.WithWatch), interceptor.Funcs{
+			Delete: func(context.Context, client.WithWatch, client.Object, ...client.DeleteOption) error {
+				return errors.New("apiserver unavailable")
+			},
+		})
+
+		_, err := controller.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "cluster-test", Name: "cp-0"}})
+
+		require.ErrorContains(t, err, "apiserver unavailable")
+		require.Contains(t, getScopedMachine(t, controller).Annotations, shared.ClusterScopedSpireEntryHook)
+	})
+
+	t.Run("hook kept when the host-id is gone", func(t *testing.T) {
+		t.Parallel()
+		controller := newScopedEntryController(t, map[string]string{shared.ClusterScopedSpireEntryHook: "nvke"}, entry.DeepCopy())
+		machine := getScopedMachine(t, controller)
+		delete(machine.Annotations, keys.MachineHostID.String())
+		require.NoError(t, controller.k8sClient.Update(t.Context(), machine))
+		deleteScopedMachine(t, controller)
+
+		reconcileScopedMachine(t, controller)
+
+		require.Contains(t, getScopedMachine(t, controller).Annotations, shared.ClusterScopedSpireEntryHook)
+	})
+}
+
+func deleteScopedMachine(t *testing.T, controller *MachineSpireEntryController) {
+	t.Helper()
+	machine := getScopedMachine(t, controller)
+	machine.Finalizers = []string{"machine.cluster.x-k8s.io"} // what Cluster API holds while the hook blocks it
+	require.NoError(t, controller.k8sClient.Update(t.Context(), machine))
+	require.NoError(t, controller.k8sClient.Delete(t.Context(), machine))
+}
+
+func getScopedMachine(t *testing.T, controller *MachineSpireEntryController) *clusterv1.Machine {
+	t.Helper()
+	machine := &clusterv1.Machine{}
+	require.NoError(t, controller.k8sClient.Get(t.Context(), types.NamespacedName{Namespace: "cluster-test", Name: "cp-0"}, machine))
+	return machine
 }
 
 // TestMachineSpireEntryControllerReconcileWaitsForAgentConnection covers a

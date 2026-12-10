@@ -247,6 +247,14 @@ func MachineLabels(clusterName string, controlPlane bool) map[string]string {
 	return labels
 }
 
+const (
+	// ClusterScopedSpireEntryHook is the Cluster API pre-terminate hook on the Machine of a node whose agent runs as a
+	// cluster-scoped identity. Cluster API deletes the Machine's infrastructure, which releases the host, only once
+	// every such hook is gone. The SPIRE entry controller removes it after deleting the node's entry, so a reused host
+	// can never receive the old cluster's identity, which that cluster's Vault role would accept.
+	ClusterScopedSpireEntryHook = clusterv1.PreTerminateDeleteHookAnnotationPrefix + "/nvke-cluster-scoped-spire-entry"
+)
+
 // MachineAnnotations returns the controller-owned annotations added to every Machine.
 func MachineAnnotations(node db.Node) map[string]string {
 	mode := "plaintext"
@@ -262,7 +270,7 @@ func MachineAnnotations(node db.Node) map[string]string {
 	// The controller owns drain / kube Node removal in teardown workflows. Tell CAPI to skip its
 	// drain and volume-detach waits so Machine deletion is not blocked when the
 	// workload API is unreachable.
-	return map[string]string{
+	annotations := map[string]string{
 		keys.MachineAgentConnection.String():               mode,
 		keys.MachineHostID.String():                        node.ID.String(),
 		keys.MachineSpireAttestationMethod.String():        string(node.SpireAttestationMethod),
@@ -270,4 +278,9 @@ func MachineAnnotations(node db.Node) map[string]string {
 		clusterv1.ExcludeNodeDrainingAnnotation:            "cwe-controlled",
 		clusterv1.ExcludeWaitForNodeVolumeDetachAnnotation: "cwe-controlled",
 	}
+	if node.AgentIdentityClusterScoped {
+		annotations[keys.MachineAgentIdentityCluster.String()] = node.ClusterID.String()
+		annotations[ClusterScopedSpireEntryHook] = "nvke"
+	}
+	return annotations
 }

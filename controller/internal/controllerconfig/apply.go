@@ -123,6 +123,7 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 	cfg.NodeAgent.TLSJWT.JWKSURI = c.NodeAgent.TLSJWT.JWKSURI
 	cfg.NodeAgent.TLSJWT.Algorithms = slices.Clone(c.NodeAgent.TLSJWT.Algorithms)
 	cfg.NodeAgent.TLSJWT.SubjectTrustDomain = c.NodeAgent.TLSJWT.SubjectTrustDomain
+	cfg.NodeAgent.TLSJWT.CPNodeAgentSubjectTrustDomain = c.NodeAgent.TLSJWT.CPNodeAgentSubjectTrustDomain
 	cfg.NodeAgent.TLSJWT.DSXIdentityExchangeURL = c.NodeAgent.TLSJWT.DSXIdentityExchangeURL
 	cfg.NodeAgent.TLSJWT.SubjectTenant = c.NodeAgent.TLSJWT.SubjectTenant
 	cfg.NodeAgent.TLSJWT.SubjectService = c.NodeAgent.TLSJWT.SubjectService

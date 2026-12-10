@@ -288,11 +288,20 @@ func exchangeSubject(region, partition string, id spiffeid.ID) (spiffeid.ID, sub
 	if len(validation.IsDNS1123Label(tenant)) != 0 || len(validation.IsDNS1123Label(service)) != 0 {
 		return spiffeid.ID{}, subjectClaims{}, errors.New("tenant and service must be DNS labels")
 	}
-	if resourceType := segments[4]; resourceType != "bm" && resourceType != "dpu" && resourceType != "vm" {
+	// A cluster-scoped node agent names its cluster ahead of its host, which DSX Identity keeps as it is, like every
+	// resource pair.
+	host := 4
+	if segments[4] == "cluster" && len(segments) >= 8 {
+		if !resourceIDPattern.MatchString(segments[5]) {
+			return spiffeid.ID{}, subjectClaims{}, fmt.Errorf("invalid cluster ID %q", segments[5])
+		}
+		host = 6
+	}
+	if resourceType := segments[host]; resourceType != "bm" && resourceType != "dpu" && resourceType != "vm" {
 		return spiffeid.ID{}, subjectClaims{}, fmt.Errorf("unsupported resource type %q", resourceType)
 	}
-	if !resourceIDPattern.MatchString(segments[5]) {
-		return spiffeid.ID{}, subjectClaims{}, fmt.Errorf("invalid resource ID %q", segments[5])
+	if !resourceIDPattern.MatchString(segments[host+1]) {
+		return spiffeid.ID{}, subjectClaims{}, fmt.Errorf("invalid resource ID %q", segments[host+1])
 	}
 	if len(segments)%2 != 0 {
 		return spiffeid.ID{}, subjectClaims{}, errors.New("resource path requires complete type/ID pairs")

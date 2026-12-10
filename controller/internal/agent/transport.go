@@ -166,11 +166,20 @@ func (t *Transport) Dial(ctx context.Context, node db.Node) (*grpc.ClientConn, f
 			cleanup()
 			return nil, nil, fmt.Errorf("node-agent base transport does not support TLS/JWT authentication")
 		}
+		// DSX Identity gives a cluster-scoped agent the cp-node-agent service's trust domain, not the plain agents'.
+		subjectTrustDomain := t.cfg.NodeAgent.TLSJWT.SubjectTrustDomain
+		if node.AgentIdentityClusterScoped {
+			subjectTrustDomain = t.cfg.NodeAgent.TLSJWT.CPNodeAgentSubjectTrustDomain
+			if subjectTrustDomain == "" {
+				cleanup()
+				return nil, nil, fmt.Errorf("node %s has a cluster-scoped agent, and nodeAgent.tlsJWT.cpNodeAgentSubjectTrustDomain is not set", node.ID)
+			}
+		}
 		var err error
 		transportCredentials, err = newTLSJWTTransportCredentials(
 			baseTransportCredentials,
 			t.tlsJWTVerifier,
-			t.cfg.NodeAgent.TLSJWT.SubjectTrustDomain,
+			subjectTrustDomain,
 			node,
 			t.logger,
 		)

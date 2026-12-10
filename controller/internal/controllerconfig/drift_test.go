@@ -121,6 +121,8 @@ var configMapOnly = []string{
 	"apiAuth.enabled",
 	"apiAuth.audiences",
 	"apiAuth.issuers",
+	// Cluster-scoped node agents arrived with external PKI, after the environment.
+	"nodeAgent.tlsJWT.cpNodeAgentSubjectTrustDomain",
 	// API authorization started in nvke-controller-config.
 	"apiAuthz.enabled",
 	"apiAuthz.permissive",
