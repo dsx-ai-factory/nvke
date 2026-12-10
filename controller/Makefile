@@ -521,7 +521,8 @@ GO_LICENSES         ?= $(CURDIR)/bin/go-licenses
 # module, so the toolchain has to be pinned explicitly rather than inherited.
 GO_TOOLCHAIN := $(shell go version | awk '{print $$3}')
 
-$(GO_LICENSES):
+# Rebuild retained binaries when the module, workspace Go version or tool pin changes.
+$(GO_LICENSES): go.mod ../go.work ../make/tool-versions.mk
 	@echo "Installing go-licenses $(GO_LICENSES_VERSION) (toolchain $(GO_TOOLCHAIN))..."
 	@GOTOOLCHAIN=$(GO_TOOLCHAIN) GOBIN=$(CURDIR)/bin \
 		go install github.com/google/go-licenses/v2@$(GO_LICENSES_VERSION)
