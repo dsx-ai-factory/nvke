@@ -19,10 +19,11 @@ metadata:
   description: The streams a release can be qualified against and the scopes over them.
 spec:
   scopes:
-    # Only Ubuntu 24.04 on GB200, on every arch and minor that has a stream for
-    # it.
+    # Ubuntu 24.04 on GB200, on every arch and minor that has a stream for it,
+    # and the GB300 DSX stream.
     golden-path:
       selector: {ubuntu: "24.04", gpu: gb200}
+      streams: [dsx-gb300-arm64-ubuntu-26.04-kube-1.37]
     # Ubuntu 24.04 on L40S. One stream, amd64. The qualify-e2e-l40s label
     # selects this instead of golden-path.
     # Forge is named because the DSX L40S stream carries the same gpu.
@@ -35,6 +36,7 @@ spec:
     # scopes that match its capabilities.
     kube-1.37:
       selector: {kube: "1.37"}
+      exclude: {provider: dsx}
 
     # The DSX streams on their own. A provider selector is the only one that
     # separates the two lanes: the DSX streams carry their GPU model as the
@@ -148,7 +150,7 @@ spec:
 
     # The perf stream, which runs in another org: the site node, the control
     # plane and the workers all land on a high memory CPU type.
-    # The tenant has three control-plane nodes, 20 workers and two
+    # The tenant has three control-plane nodes, 50 workers and two
     # monitoring nodes, kept for the benchmark's Prometheus, and the suite
     # may run for 400 minutes, which the timeouts around it are derived from.
     # Its results go to their own TestGrid group, nvke-scale.
@@ -156,10 +158,10 @@ spec:
     # none, and up to 30 run kaps-bench's cluster-density-v2 recipe, leaving
     # 355 for the stream's own steps.
     # Its tenant create wait and readiness wait each grow with the node count,
-    # 60 minutes each at 25 nodes.
+    # 90 minutes each at 55 nodes.
     - name: forge-cpu-amd64-ubuntu-24.04-kube-1.36-perf
       capabilities: {provider: forge, machineType: cpu, arch: amd64, ubuntu: "24.04", kube: "1.36", profile: perf}
-      parameters: {environment: forge-perf, tenantWorkers: 20, monitoringWorkers: 2, tenantControlPlaneNodes: 3, minWorkerReadyPercent: 95, workerReadinessGraceMinutes: 15, suiteTimeoutMinutes: 400, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
+      parameters: {environment: forge-perf, tenantWorkers: 50, monitoringWorkers: 2, tenantControlPlaneNodes: 3, minWorkerReadyPercent: 95, workerReadinessGraceMinutes: 15, suiteTimeoutMinutes: 400, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
 
     # The L40S DSX stream, amd64. The gpu is matched against the model the
     # instance type provides in dsx.yaml.
@@ -168,7 +170,8 @@ spec:
     # stream below resolves to a different site in dsx.yaml, with its own ids
     # and its own API host.
     #
-    # kube 1.36 matches the Forge 1.36 streams; DSX has no 1.37 stream. The
+    # kube 1.36 matches the Forge 1.36 streams; the DSX L40S stream has no 1.37
+    # counterpart. The
     # recorded DSX exercise reached CoreDNS on a 1.34.2 tenant, so 1.36 is
     # unproven on this substrate.
     - name: dsx-l40s-amd64-ubuntu-24.04-kube-1.36
@@ -186,5 +189,10 @@ spec:
       capabilities: {provider: dsx, gpu: vr200, arch: arm64, ubuntu: "26.04", kube: "1.36"}
 
     # The GB300 DSX stream, arm64. 26.04 as above.
-    - name: dsx-gb300-arm64-ubuntu-26.04-kube-1.36
-      capabilities: {provider: dsx, gpu: gb300, arch: arm64, ubuntu: "26.04", kube: "1.36"}
+    #
+    # environment dsx is the file its provider maps to anyway. Naming it puts
+    # every GB300 run in one concurrency group, so a label run, a dispatch and
+    # a beta queue for the datahall's trays instead of racing for them.
+    - name: dsx-gb300-arm64-ubuntu-26.04-kube-1.37
+      capabilities: {provider: dsx, gpu: gb300, arch: arm64, ubuntu: "26.04", kube: "1.37"}
+      parameters: {environment: dsx}

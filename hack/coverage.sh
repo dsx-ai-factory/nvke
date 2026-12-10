@@ -52,13 +52,13 @@ COVERAGE_MODULES=(
 	auth
 	cli
 	cluster-api-provider-provisioned
+	cluster-service
 	controller
 	controller/api
 	controller/deploy/charts
 	controller/k8s-apis
 	controller/nico-sim
 	controller/test/e2e
-	management-engine
 	os-image
 	release
 )
@@ -170,7 +170,7 @@ owning_module() {
 profile_name() { printf '%s' "${1//\//-}"; }
 
 # Every profile belonging to a module: <name>.out, plus <name>.<suffix>.out for
-# management-engine, whose API and envtest suites are separate invocations.
+# cluster-service, whose API and envtest suites are separate invocations.
 #
 # The suffix separator is a dot, and it has to be: COVERAGE_NAME already spends
 # the dash on the path separators, so `controller-*.out` would also match
@@ -264,7 +264,7 @@ cmd_check() {
 # Sum a module's profiles into "<covered> <total> <packages>".
 #
 # Blocks are keyed and deduplicated with the highest count seen, because
-# management-engine's two suites both reach ./apis/... and double-counting
+# cluster-service's two suites both reach ./apis/... and double-counting
 # their shared blocks would inflate the denominator as well as the numerator.
 sum_profiles() {
 	awk '

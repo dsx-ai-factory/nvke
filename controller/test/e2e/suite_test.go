@@ -62,6 +62,8 @@ var (
 	kapsBenchDir string
 	// kapsBenchRecipesRoot is the pinned recipe package the recipes are read from, already in the cache.
 	kapsBenchRecipesRoot string
+	// controllerCommit is the commit the controller under test was built from, named in kaps-bench's published runs.
+	controllerCommit string
 )
 
 func init() {
@@ -83,6 +85,12 @@ func init() {
 		})
 	flag.StringVar(&kapsBenchDir, "e2e.kaps-bench-dir", "", "absolute path of the folder holding the kaps-bench binary and its package cache")
 	flag.StringVar(&kapsBenchRecipesRoot, "e2e.kaps-bench-recipes-root", "", "recipe package the recipes are read from, as oci://<repo>:<commit-sha>@sha256:<digest> already in the package cache")
+	flag.Func("e2e.controller-commit", "commit the controller under test was built from, as lowercase hex; kaps-bench's published runs name it, and empty names none",
+		func(value string) error {
+			commit, err := parseControllerCommit(value)
+			controllerCommit = commit
+			return err
+		})
 }
 
 // The flags are parsed once and shared. Specs read them through the accessors

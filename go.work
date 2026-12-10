@@ -10,6 +10,7 @@ use (
 	./auth
 	./cli
 	./cluster-api-provider-provisioned
+	./cluster-service
 	./controller
 	./controller/api
 	./controller/deploy/charts
@@ -17,7 +18,6 @@ use (
 	./controller/k8s-apis
 	./controller/nico-sim
 	./controller/test/e2e
-	./management-engine
 	./os-image
 	./release
 )

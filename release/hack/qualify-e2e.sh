@@ -83,7 +83,7 @@ inputs() {
   case "$1" in
     stream-env) echo QUALIFY_E2E_SITE_CONTROLLER_VERSION ;;
     resolve)
-      echo SITE_NVKE_CONTROLLER_VERSION NVKE_CONTROLLER_VERSION_STRATEGY PLAN_COMMIT \
+      echo SITE_NVKE_CONTROLLER_VERSION NVKE_CONTROLLER_VERSION_STRATEGY PLAN_COMMIT QUALIFY_E2E_SITE_CONTROLLER_VERSION \
         SITE_STAGE DRY_RUN SITE_IMAGE_REGISTRY QUALIFY_E2E_NGC_ORG NGC_API_KEY \
         ARCH PROVIDER GPU UBUNTU OS_IMAGE_AMD64 OS_IMAGE_BOOTLOADER_AMD64 OS_IMAGE_ARM64 OS_IMAGE_BOOTLOADER_ARM64 \
         KUBERNETES_VERSION CNI_OVN_VERSION KIND_VERSION CLUSTERCTL_VERSION NERDCTL_VERSION \
@@ -103,7 +103,7 @@ inputs() {
     # The controller's name is the suite's, not this script's: empty leaves it
     # on nvke-controller, and a release from before the rename needs it named.
     run)
-      echo KEEP_SITE KEEP_TENANT DRY_RUN SITE_TENANT_EXCLUDE SITE_STAGE SITE_NVKE_CONTROLLER_VERSION CLI_VERSION \
+      echo KEEP_SITE KEEP_TENANT DRY_RUN SITE_TENANT_EXCLUDE SITE_STAGE SITE_NVKE_CONTROLLER_VERSION NVKE_CONTROLLER_COMMIT CLI_VERSION \
         CAPI_PROVISIONED_VERSION OS_IMAGE_VERSIONS CAPABILITIES SITE_ENVIRONMENT \
         NVKE_CONTROLLER_NAMESPACE NVKE_CONTROLLER_SERVICE E2E_TENANT_WORKERS E2E_MONITORING_WORKERS \
         E2E_TENANT_CONTROL_PLANE_NODES E2E_MIN_WORKER_READY_PERCENT E2E_WORKER_READINESS_GRACE_MINUTES SUITE_TIMEOUT_MINUTES TENANT_GPU_RUNTIME E2E_KAPS_BENCH_RECIPES E2E_KAPS_BENCH_DIR \
@@ -272,12 +272,27 @@ step_stream_env() {
 # controller -- it carries the controller's own chart -- so that
 # version's controller/<version> release tag is fetched for the suite
 # to export it from.
+#
+# Either way the full commit the controller comes from is emitted as
+# NVKE_CONTROLLER_COMMIT, and the suite hands it to kaps-bench as the
+# subject of every run it publishes. A version names a release; only a
+# commit names the code, and the code between two runs' commits is what
+# kaps-insight reads when it explains why a KPI moved. A run published
+# without one has no code range to read, so a regression gets a verdict
+# and no explanation.
+#
+# Not SITE_NVKE_CONTROLLER_COMMIT, which would read as the obvious name:
+# controller/test/e2e/Makefile already takes that one from the environment
+# as the twelve-character GIT_VERSION a built controller image is tagged and
+# built with, and site-inputs runs after this step with $GITHUB_ENV in its
+# environment. The same name here would change that build as a side effect.
 resolve_controller() {
   if [ -z "${SITE_NVKE_CONTROLLER_VERSION}" ]; then
     local version
     version="$(git rev-parse --short=12 HEAD)"
     emit SITE_NVKE_CONTROLLER_BUILD 1
     emit SITE_NVKE_CONTROLLER_VERSION "${version}"
+    emit NVKE_CONTROLLER_COMMIT "$(git rev-parse HEAD)"
     say "building the controller from ${version}"
     return
   fi
@@ -306,23 +321,39 @@ resolve_controller() {
     want="refs/tags/${tag}:refs/tags/${tag}"
     missing="no ${tag} release tag; the deploy path is exported from the controller's own commit"
   fi
-  if git cat-file -e "${have}^{commit}" 2>/dev/null; then
+  if ! git cat-file -e "${have}^{commit}" 2>/dev/null; then
+    # The workflow's checkout is shallow and tagless, and without credentials,
+    # hence the one-off header.
+    local auth=()
+    if [ -n "${GITHUB_ACTIONS:-}" ] && [ -n "${GITHUB_TOKEN:-}" ]; then
+      local basic
+      basic="$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 | tr -d '\n')"
+      echo "::add-mask::${basic}"
+      auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${basic}")
+    fi
+    # A depth in a full clone would make it shallow, which a workstation's
+    # clone has no reason to become.
+    local depth=()
+    [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=1)
+    git ${auth[@]+"${auth[@]}"} fetch --no-tags ${depth[@]+"${depth[@]}"} "${FETCH_REMOTE:-origin}" "${want}" || fail "${missing}"
+  fi
+
+  # The commit the deploy path is exported from is the controller's own,
+  # except in one case. QUALIFY_E2E_SITE_CONTROLLER_VERSION installs another
+  # controller than the plan names (see stream-env), and under commitDescribe
+  # the deploy path stays at the plan's commit, which is then not the commit
+  # the installed controller was built from. No commit is better than that
+  # one: a run published under the wrong commit is explained from code it
+  # never ran. Under a tag the override has its own controller/<version> tag,
+  # fetched above, so its commit is the right one.
+  if [ "${NVKE_CONTROLLER_VERSION_STRATEGY}" = commitDescribe ] && [ -n "${QUALIFY_E2E_SITE_CONTROLLER_VERSION}" ]; then
+    emit NVKE_CONTROLLER_COMMIT ""
+    say "QUALIFY_E2E_SITE_CONTROLLER_VERSION installs ${SITE_NVKE_CONTROLLER_VERSION} in place of the plan's controller, so its commit is unknown and kaps-bench records none"
     return
   fi
-  # The workflow's checkout is shallow and tagless, and without credentials,
-  # hence the one-off header.
-  local auth=()
-  if [ -n "${GITHUB_ACTIONS:-}" ] && [ -n "${GITHUB_TOKEN:-}" ]; then
-    local basic
-    basic="$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 | tr -d '\n')"
-    echo "::add-mask::${basic}"
-    auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${basic}")
-  fi
-  # A depth in a full clone would make it shallow, which a workstation's
-  # clone has no reason to become.
-  local depth=()
-  [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=1)
-  git ${auth[@]+"${auth[@]}"} fetch --no-tags ${depth[@]+"${depth[@]}"} "${FETCH_REMOTE:-origin}" "${want}" || fail "${missing}"
+  local commit
+  commit="$(git rev-parse --verify "${have}^{commit}")" || fail "could not read the commit ${have} names"
+  emit NVKE_CONTROLLER_COMMIT "${commit}"
 }
 
 # Two checks that each cost a second and each save a run: the ref the
@@ -791,6 +822,13 @@ step_run() {
   [ -z "${E2E_KAPS_BENCH_RECIPES}" ] || kaps_bench+=(-e2e.kaps-bench-recipes="${E2E_KAPS_BENCH_RECIPES}")
   [ -z "${E2E_KAPS_BENCH_DIR}" ] || kaps_bench+=(-e2e.kaps-bench-dir="${E2E_KAPS_BENCH_DIR}")
   [ -z "${E2E_KAPS_BENCH_RECIPES_ROOT}" ] || kaps_bench+=(-e2e.kaps-bench-recipes-root="${E2E_KAPS_BENCH_RECIPES_ROOT}")
+  # Its own flag rather than a key in -e2e.versions. Every key there is an
+  # entry release/registry.yaml resolves, which is what keeps the plan, an
+  # override and the suite one grammar, and a commit is no such entry. Empty
+  # when resolve could not name the commit, and then kaps-bench's runs name
+  # none.
+  local commit=()
+  [ -z "${NVKE_CONTROLLER_COMMIT}" ] || commit=(-e2e.controller-commit="${NVKE_CONTROLLER_COMMIT}")
   # -v so a green run keeps its output. Without it `go test` buffers a
   # passing package's stdout and throws it away, which is what run
   # 36033032946 did: the first successful bootstrap on hardware, and
@@ -836,6 +874,7 @@ step_run() {
       [ -z "${workers[*]:-}" ] || echo "  ${workers[*]}"
       [ -z "${gpu_runtime[*]:-}" ] || echo "  ${gpu_runtime[*]}"
       [ -z "${kaps_bench[*]:-}" ] || echo "  ${kaps_bench[*]}"
+      [ -z "${commit[*]:-}" ] || echo "  ${commit[*]}"
       echo "  -ginkgo.timeout=${ginkgo_timeout} -timeout ${go_timeout}"
       echo "  keep: ${keep[*]:-no}"
       echo "  keep tenants: ${KEEP_TENANT}"
@@ -857,7 +896,8 @@ step_run() {
     -e2e.versions="${versions}" \
     -e2e.capabilities="${CAPABILITIES}" \
     -e2e.artifacts-dir=qualify-e2e-artifacts \
-    ${keep[@]+"${keep[@]}"} ${workers[@]+"${workers[@]}"} ${gpu_runtime[@]+"${gpu_runtime[@]}"} ${kaps_bench[@]+"${kaps_bench[@]}"} 2>&1 | log_to qualify-e2e.log
+    ${keep[@]+"${keep[@]}"} ${workers[@]+"${workers[@]}"} ${gpu_runtime[@]+"${gpu_runtime[@]}"} ${kaps_bench[@]+"${kaps_bench[@]}"} \
+    ${commit[@]+"${commit[@]}"} 2>&1 | log_to qualify-e2e.log
 }
 
 # The variables withhold scrubs, and run masks all but KB_OPENSEARCH_PASS.

@@ -1468,6 +1468,16 @@ the suite sets an endpoint:
 | `KB_OPENSEARCH_URL` | OpenSearch endpoint. Secret. Empty publishes nothing. |
 | `KB_OPENSEARCH_USER`, `KB_OPENSEARCH_PASS` | Basic auth for the endpoint. Secret. Uploaded files keep the user name readable. |
 
+A published run's subject is the release, `-e2e.versions=controller=` as its
+version. `-e2e.controller-commit` adds the code under test: component `nvke`,
+this repository and that commit, which is what kaps-insight reads a code range
+from when it explains a KPI that moved. The `run` step of
+`release/hack/qualify-e2e.sh` passes the commit its `resolve` step found:
+`HEAD` for a controller built from the checkout, and the commit a published
+version came from, unless `QUALIFY_E2E_SITE_CONTROLLER_VERSION` swapped in a
+described version the plan holds no commit for. A commit that is not 7 to 64 lowercase hex characters stops
+the suite before it takes a machine; without one, the subject names no component.
+
 Both lanes create the same `nico-forge` tenant and both entries carry that
 label, so pick between them with `site-controller`, which only the lane that
 builds a site carries. At `full` the site lane also registers one tenant entry

@@ -356,7 +356,7 @@ func TestTenantProvisionTimeout(t *testing.T) {
 		{name: "ten nodes, the largest tenant the 45 minute canary covers", nodes: 10, want: 45 * time.Minute},
 		{name: "eleven nodes", nodes: 11, want: 46 * time.Minute},
 		{name: "three control-plane nodes, two monitoring and 24 workers", nodes: 29, want: 64 * time.Minute},
-		{name: "three control-plane nodes, two monitoring and 20 workers", nodes: 25, want: 60 * time.Minute},
+		{name: "three control-plane nodes, two monitoring and 50 workers", nodes: 55, want: 90 * time.Minute},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

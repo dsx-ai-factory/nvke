@@ -5,7 +5,7 @@
 #
 # Three collected coverage before this file existed, and nothing read any of it:
 # controller/Makefile wrote coverage.txt beside the module and said so in a
-# comment, nico-sim wrote its own, management-engine wrote two more, and the
+# comment, nico-sim wrote its own, cluster-service wrote two more, and the
 # other six that have tests ran `go test` with no -coverprofile at all. A
 # profile nobody reads is close to no profile, but no profile at all is worse --
 # there is then nothing to notice when a refactor drops a test file or a build
@@ -45,7 +45,7 @@ COVERAGE_NAME   ?= $(subst /,-,$(COVERAGE_MODULE))
 GO_COVER_MODE ?= atomic
 
 # coverprofile_name <suffix> -- the file name, and coverprofile <suffix> -- the
-# full path. The suffix exists for management-engine, the one module whose API
+# full path. The suffix exists for cluster-service, the one module whose API
 # suite and envtest suite are separate `go test` invocations that cannot share
 # an output file.
 #
