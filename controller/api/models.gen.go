@@ -896,6 +896,9 @@ type KarpenterNodePoolProvider struct {
 	// OperatingSystemID NICo operating system the nodes boot with. Mutually exclusive with ipxeScript.
 	OperatingSystemID string `json:"operatingSystemID,omitempty"`
 
+	// Release Name of the NodePoolRelease whose first-boot template renders the nodes' user data.
+	Release string `json:"release"`
+
 	// SSHKeyGroupIDs NICo SSH key groups attached to the nodes.
 	SSHKeyGroupIDs []string `json:"sshKeyGroupIDs,omitempty"`
 

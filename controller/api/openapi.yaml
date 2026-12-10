@@ -3598,7 +3598,7 @@ components:
         Karpenter NodeClaims instead of Cluster API Machines. vpcID, subnetID and
         instanceTypeID are required, and at most one of ipxeScript and
         operatingSystemID may be set.
-      required: [vpcID, subnetID, instanceTypeID]
+      required: [vpcID, subnetID, instanceTypeID, release]
       properties:
         vpcID:
           type: string
@@ -3633,6 +3633,11 @@ components:
         nodeClassName:
           type: string
           description: Name of the node class NodeClaims reference. A default is derived when omitted.
+          x-go-type-skip-optional-pointer: true
+        release:
+          type: string
+          minLength: 1
+          description: Name of the NodePoolRelease whose first-boot template renders the nodes' user data.
           x-go-type-skip-optional-pointer: true
 
     KarpenterNodePoolProviderUpdate:

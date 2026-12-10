@@ -20,6 +20,7 @@ func validAPIKarpenter() *api.KarpenterNodePoolProvider {
 		VpcID:          "vpc-1",
 		SubnetID:       "subnet-1",
 		InstanceTypeID: "it-1",
+		Release:        "release-1",
 		SSHKeyGroupIDs: []string{"ssh-1"},
 		NodeClassName:  "default",
 	}
@@ -135,6 +136,7 @@ func TestKarpenterNodePoolMapping(t *testing.T) {
 		VpcID:          "vpc-1",
 		SubnetID:       "subnet-1",
 		InstanceTypeID: "it-1",
+		Release:        "release-1",
 		SSHKeyGroupIDs: []string{"ssh-1"},
 		NodeClassName:  "default",
 	}, nodePool.Karpenter)

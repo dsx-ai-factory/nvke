@@ -17,6 +17,7 @@ func validKarpenterProvider() db.KarpenterNodePoolProvider {
 		VpcID:          "vpc-1",
 		SubnetID:       "subnet-1",
 		InstanceTypeID: "it-1",
+		Release:        "release-1",
 		SSHKeyGroupIDs: []string{"a", "b"},
 	}
 }

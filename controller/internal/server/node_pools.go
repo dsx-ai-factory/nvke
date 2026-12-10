@@ -341,6 +341,7 @@ func dbKarpenterNodePoolProviderFromAPI(provider api.KarpenterNodePoolProvider) 
 		OperatingSystemID: provider.OperatingSystemID,
 		SSHKeyGroupIDs:    append([]string(nil), provider.SSHKeyGroupIDs...),
 		NodeClassName:     provider.NodeClassName,
+		Release:           provider.Release,
 	}
 }
 
@@ -356,6 +357,7 @@ func apiKarpenterNodePoolProviderFromDB(provider *db.KarpenterNodePoolProvider) 
 		OperatingSystemID: provider.OperatingSystemID,
 		SSHKeyGroupIDs:    append([]string(nil), provider.SSHKeyGroupIDs...),
 		NodeClassName:     provider.NodeClassName,
+		Release:           provider.Release,
 	}
 }
 

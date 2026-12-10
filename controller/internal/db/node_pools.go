@@ -207,6 +207,7 @@ type KarpenterNodePoolProvider struct {
 	OperatingSystemID string   `json:"operatingSystemID,omitempty"`
 	SSHKeyGroupIDs    []string `json:"sshKeyGroupIDs,omitempty"`
 	NodeClassName     string   `json:"nodeClassName,omitempty"`
+	Release           string   `json:"release,omitempty"`
 }
 
 func (k KarpenterNodePoolProvider) Validate() error {
@@ -218,6 +219,9 @@ func (k KarpenterNodePoolProvider) Validate() error {
 	}
 	if k.InstanceTypeID == "" {
 		return errors.New("karpenter.instanceTypeID is required")
+	}
+	if k.Release == "" {
+		return errors.New("karpenter.release is required")
 	}
 	if k.IpxeScript != "" && k.OperatingSystemID != "" {
 		return errors.New("karpenter.ipxeScript and karpenter.operatingSystemID are mutually exclusive")
@@ -232,6 +236,7 @@ func (k KarpenterNodePoolProvider) Equal(other KarpenterNodePoolProvider) bool {
 		k.IpxeScript == other.IpxeScript &&
 		k.OperatingSystemID == other.OperatingSystemID &&
 		k.NodeClassName == other.NodeClassName &&
+		k.Release == other.Release &&
 		stringSlicesSetEqual(k.SSHKeyGroupIDs, other.SSHKeyGroupIDs)
 }
 
