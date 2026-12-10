@@ -18,7 +18,7 @@ import tarfile
 import tempfile
 
 
-ARCHIVE_BINDINGS = ("calico", "kubeadm-distro", "ovn", "spire-agent", "doca-ovs", "nvke-node-sysconfig")
+ARCHIVE_BINDINGS = ("calico", "kubeadm-distro", "ovn", "spire-agent", "doca-ovs", "nvke-node-sysconfig", "nvke-node-boot")
 MAX_ARCHIVE_MEMBERS = 16384
 MAX_PACKAGES = 16384
 MAX_PACKAGE_BYTES = 1 << 30
@@ -276,6 +276,10 @@ def main() -> None:
         # so a second version would be picked arbitrarily.
         if len(list(debs.glob("nvke-node-sysconfig_*.deb"))) != 1:
             raise SystemExit("image inputs must contain exactly one nvke-node-sysconfig_*.deb across all bindings")
+        # provision.sh installs the first nvke-node-boot_*.deb that find returns,
+        # so a second version would be picked arbitrarily.
+        if len(list(debs.glob("nvke-node-boot_*.deb"))) != 1:
+            raise SystemExit("image inputs must contain exactly one nvke-node-boot_*.deb across all bindings")
         if len(list(debs.glob("nvke-cni-calico-manifests-*.deb"))) > 1:
             raise SystemExit("calico inputs must contain at most one nvke-cni-calico-manifests-*.deb")
 
