@@ -24,7 +24,7 @@ if [[ "${provider_image##*/}" != ?*:?* || "$provider_image" == *@* ]]; then
   exit 2
 fi
 
-for tool in clusterctl helm helmfile kind kubectl openssl; do
+for tool in clusterctl docker helm helmfile kind kubectl openssl; do
   command -v "$tool" >/dev/null || { echo "Required tool unavailable: $tool" >&2; exit 1; }
 done
 
@@ -44,6 +44,14 @@ cert_manager_version="$("${MAKE:-make}" -C "$repo_root" --no-print-directory pri
   echo "Expected NVKE CAPI and cert-manager version pins." >&2
   exit 1
 }
+installed_clusterctl_version="$(clusterctl version -o short)"
+[[ "$installed_clusterctl_version" == "$capi_version" ]] || {
+  echo "Expected clusterctl $capi_version, found $installed_clusterctl_version." >&2
+  exit 1
+}
+
+# Use the same image store as the docker build above for every Kind command.
+export KIND_EXPERIMENTAL_PROVIDER=docker
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/nvke-helmfile.XXXXXXXX")"
 cluster="nvke-helmfile-$(basename "$tmp" | cut -d. -f2 | tr '[:upper:]' '[:lower:]')"
 kubeconfig="$tmp/kubeconfig"
@@ -94,6 +102,8 @@ sync_and_check() {
     crd/provisionedmachinetemplates.infrastructure.cluster.x-k8s.io
   kubectl --kubeconfig "$kubeconfig" -n provisioned-system rollout status \
     deployment/provisioned-controller-manager --timeout=2m
+  kubectl --kubeconfig "$kubeconfig" -n provisioned-system wait --for=condition=Ready --timeout=2m \
+    pod -l app.kubernetes.io/name=cluster-api-provider-provisioned
   kubectl --kubeconfig "$kubeconfig" -n postgres rollout status deployment/postgres-postgresql --timeout=2m
   local owned_secret
   owned_secret="$(kubectl --kubeconfig "$kubeconfig" -n postgres get secret postgres-postgresql --ignore-not-found -o name)"
