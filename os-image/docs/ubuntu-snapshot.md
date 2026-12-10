@@ -56,10 +56,18 @@ not publish a release off that service.
 repository. In a snapshot build, `provision.sh` runs it inside the build VM,
 before it removes apt's indexes, and the bake fails when:
 
-- apt reads any source other than the snapshot and the local repository
-  (`/usr/lib/nvke/debs`), or
-- an installed package is at a version neither of them serves. `nvke-agent`,
-  installed from its own `.deb`, is exempt.
+- apt reads any source other than the snapshot, the image's signed local
+  repository (`/usr/lib/nvke/debs`) and the build-only source, or
+- an installed package is at a version none of them serves.
+
+The [build-only source](../README.md#the-builds-apt-repository) is the
+build's signed suite, which `provision.sh` serves on `127.0.0.1` while it
+installs NVKE's own debs, `nvke-agent` among them, and removes before the image
+is finished. `provision.sh` passes its URI to the
+tests as `NVKE_BUILD_SOURCE_URI`; unset or empty, the tests allow only the
+snapshot and the local repository. No package is exempt: `nvke-agent` is
+installed with apt from the build-only source, so that source serves its
+version.
 
 The live archive pins nothing to test against, so an archive build skips
 them. The release verify step (#2205) will replace these tests. After first

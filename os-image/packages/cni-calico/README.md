@@ -7,11 +7,12 @@ Builds the two Debian packages `nvke-agent` installs when it sets up Calico:
 | `nvke-cni-calico-manifests-<stream>` | Upstream `operator-crds.yaml`, `tigera-operator.yaml`, and `custom-resources.yaml` | `/usr/share/nvke-cni/calico/<stream>/manifests/` |
 | `nvke-cni-calico-images-<stream>` | Every image the operator resolves, as one docker-archive | `/usr/lib/nvke/cni-calico/<stream>/`, imported into containerd by `postinst` |
 
-`provision.sh` stages both into the image under `/usr/lib/nvke/debs` as a local
-apt repo. Nothing is installed at bake time: `nvke-agent` installs them by name
-at cluster create. The build machinery is shared with `cni-ovn` in
-[`../cni-common/`](../cni-common/README.md); this directory holds only what is
-Calico's: `bundle.sh`, the manifests spec and the lock.
+Both ship in the image's signed Kubernetes catalog, the `kubernetes` component
+of the build's suite, which `provision.sh` installs under `/usr/lib/nvke/debs`
+as a local apt repository. Nothing is installed at bake time: `nvke-agent`
+installs them by name at cluster create. The build machinery is shared with
+`cni-ovn` in [`../cni-common/`](../cni-common/README.md); this directory holds
+only what is Calico's: `bundle.sh`, the manifests spec and the lock.
 
 ## Why both
 

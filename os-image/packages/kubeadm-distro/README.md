@@ -8,8 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 Builds `nvke-kubeadm-distro-<x.y.z>` Debian packages, one per Kubernetes patch
 release. Each carries kubelet, kubeadm, kubectl, containerd, runc, the CNI
 plugins, crictl, Helm and the control-plane images for that release. The
-Packer build stages the packages and a flat apt index in the OS image, and a
-node installs the one it needs at cluster create without network access.
+Packer build ships the packages in the OS image's signed Kubernetes catalog,
+the `kubernetes` component of the build's suite, and a node installs the one it
+needs at cluster create without network access.
 
 ## How it is built
 
