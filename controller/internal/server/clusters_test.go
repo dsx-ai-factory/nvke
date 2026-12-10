@@ -5,11 +5,13 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -116,7 +118,8 @@ func TestClusterService_ListClusters(t *testing.T) {
 						PodCIDR:     "192.168.0.0/16",
 						ServiceCIDR: "10.96.0.0/12",
 					},
-					Conditions: mockAPICClusterConditions(now),
+					Conditions:                mockAPICClusterConditions(now),
+					RegisterControlPlaneNodes: func() *bool { b := true; return &b }(),
 				},
 			},
 		},
@@ -159,7 +162,8 @@ func TestClusterService_ListClusters(t *testing.T) {
 						PodCIDR:     "192.168.0.0/16",
 						ServiceCIDR: "10.96.0.0/12",
 					},
-					Conditions: mockAPICClusterConditions(now),
+					Conditions:                mockAPICClusterConditions(now),
+					RegisterControlPlaneNodes: func() *bool { b := true; return &b }(),
 				},
 			},
 		},
@@ -593,6 +597,65 @@ func TestClusterService_CreateClusterRejectsControlPlaneVIPOverlap(t *testing.T)
 	mockDB.AssertNotCalled(t, "RunInTx", mock.Anything, mock.Anything)
 }
 
+func TestClusterService_CreateClusterRegisterControlPlaneNodes(t *testing.T) {
+	siteID := uuid.MustParse("550e8400-e29b-41d4-a716-446655440001")
+	clusterID := uuid.MustParse("550e8400-e29b-41d4-a716-446655440000")
+	register := true
+	doNotRegister := false
+
+	tests := []struct {
+		name     string
+		register *bool
+		want     bool
+	}{
+		{name: "false is stored and returned", register: &doNotRegister, want: false},
+		{name: "true is stored and returned", register: &register, want: true},
+		{name: "omitted gives true", register: nil, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockDB := &mockDB{MockTx: &mockTx{}}
+			var stored db.Cluster
+			mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+			mockDB.MockTx.On("CreateCluster", mock.Anything, mock.MatchedBy(func(c *db.Cluster) bool {
+				stored = *c
+				return c.RegisterControlPlaneNodes == tt.register && c.RegistersControlPlaneNodes() == tt.want
+			})).Return(forgeDBCluster(db.Cluster{
+				ID:                        clusterID,
+				Name:                      "test-cluster",
+				PodCIDR:                   "192.168.0.0/16",
+				ServiceCIDR:               "10.96.0.0/12",
+				Nico:                      &db.NicoClusterProvider{OrgID: testOrgID, SiteID: siteID},
+				RegisterControlPlaneNodes: tt.register,
+			}), nil)
+			mockDB.MockTx.On("CreateWorkflowOutboxEntry", mock.Anything, "ProvisionCluster", mock.Anything, mock.Anything).
+				Return(db.WorkflowOutbox{}, nil)
+			expectControlPlaneConfigCreate(mockDB.MockTx, clusterID)
+
+			service := newTestClusterService(discardLogger(), mockDB)
+			resp, err := service.CreateCluster(context.Background(), api.CreateClusterRequestObject{
+				Body: &api.CreateClusterRequest{
+					Name:                          "test-cluster",
+					Nico:                          nicoClusterProvider(siteID, uuid.New()),
+					CniPlugin:                     "ovn-kubernetes",
+					ControlPlaneKubernetesVersion: "1.29.0",
+					ControlPlaneConfig:            nicoCreateControlPlaneConfig(1, false),
+					RegisterControlPlaneNodes:     tt.register,
+				},
+			})
+			require.NoError(t, err)
+
+			created, ok := resp.(api.CreateCluster201JSONResponse)
+			require.True(t, ok, "expected CreateCluster201JSONResponse, got %T", resp)
+			assert.Equal(t, tt.want, stored.RegistersControlPlaneNodes())
+			require.NotNil(t, created.RegisterControlPlaneNodes)
+			assert.Equal(t, tt.want, *created.RegisterControlPlaneNodes)
+			mockDB.MockTx.AssertExpectations(t)
+		})
+	}
+}
+
 func TestClusterService_CreateClusterRejectsCustomNetworkForCalico(t *testing.T) {
 	mockDB := &mockDB{MockTx: &mockTx{}}
 	service := newTestClusterService(discardLogger(), mockDB)
@@ -700,7 +763,8 @@ func TestClusterService_GetCluster(t *testing.T) {
 					PodCIDR:     "192.168.0.0/16",
 					ServiceCIDR: "10.96.0.0/12",
 				},
-				Conditions: mockAPICClusterConditions(now),
+				Conditions:                mockAPICClusterConditions(now),
+				RegisterControlPlaneNodes: func() *bool { b := true; return &b }(),
 			},
 		},
 		{
@@ -2425,6 +2489,60 @@ func TestDbClusterFromAPI_EnableCPNodeRecycling(t *testing.T) {
 			cluster, err := server.DBClusterFromAPI(req)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, cluster.EnableCPNodeRecycling)
+		})
+	}
+}
+
+func TestDbClusterFromAPI_RegisterControlPlaneNodes(t *testing.T) {
+	boolPtr := func(b bool) *bool { return &b }
+	cases := []struct {
+		name  string
+		input *bool
+		want  bool
+	}{
+		{name: "unset defaults to true", input: nil, want: true},
+		{name: "explicit true is stored as true", input: boolPtr(true), want: true},
+		{name: "explicit false is stored as false", input: boolPtr(false), want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &api.CreateClusterRequest{
+				Name:                          "register-control-plane-nodes",
+				ControlPlaneKubernetesVersion: "1.31.0",
+				CniPlugin:                     "cilium",
+				RegisterControlPlaneNodes:     tc.input,
+			}
+
+			cluster, err := server.DBClusterFromAPI(req)
+			require.NoError(t, err)
+			assert.Equal(t, tc.input, cluster.RegisterControlPlaneNodes)
+			assert.Equal(t, tc.want, cluster.RegistersControlPlaneNodes())
+		})
+	}
+}
+
+func TestAPIClusterFromDB_RegisterControlPlaneNodes(t *testing.T) {
+	boolPtr := func(b bool) *bool { return &b }
+	cases := []struct {
+		name   string
+		stored *bool
+		want   bool
+	}{
+		{name: "control-plane hosts are registered", stored: boolPtr(true), want: true},
+		{name: "control-plane hosts are not registered", stored: boolPtr(false), want: false},
+		{name: "unset reads as registered", stored: nil, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := server.APIClusterFromDB(&db.Cluster{ID: uuid.New(), Name: "register-control-plane-nodes", RegisterControlPlaneNodes: tc.stored})
+			require.NotNil(t, got.RegisterControlPlaneNodes)
+			assert.Equal(t, tc.want, *got.RegisterControlPlaneNodes)
+
+			body, err := json.Marshal(got)
+			require.NoError(t, err)
+			var members map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(body, &members))
+			assert.JSONEq(t, strconv.FormatBool(tc.want), string(members["registerControlPlaneNodes"]))
 		})
 	}
 }
