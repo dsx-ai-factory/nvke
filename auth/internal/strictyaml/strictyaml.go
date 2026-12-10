@@ -12,16 +12,21 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"time"
 
 	yamlv3 "gopkg.in/yaml.v3"
 	kjson "sigs.k8s.io/json"
 )
 
 const (
-	errCyclicAlias = "line %d: cyclic YAML alias"
-	errMergeTarget = "line %d: merge key requires a mapping or sequence of mappings"
+	errCyclicAlias   = "line %d: cyclic YAML alias"
+	errMergeTarget   = "line %d: merge key requires a mapping or sequence of mappings"
+	maxExpandedNodes = 100_000
 )
+
+type converter struct {
+	active map[*yamlv3.Node]bool
+	steps  int
+}
 
 // Decode decodes raw, which must hold exactly one YAML document, into v. It
 // refuses unknown, case-mismatched and duplicate keys. what names the file in
@@ -36,7 +41,8 @@ func Decode(what string, raw []byte, v any) error {
 	if doc.Kind == yamlv3.DocumentNode && len(doc.Content) == 0 {
 		jsonBytes = []byte("null")
 	} else {
-		val, convErr := nodeToValue(doc, make(map[*yamlv3.Node]bool))
+		conv := &converter{active: make(map[*yamlv3.Node]bool)}
+		val, convErr := conv.nodeToValue(doc)
 		if convErr != nil {
 			return fmt.Errorf("parse %s: %w", what, convErr)
 		}
@@ -86,30 +92,41 @@ func parseSingleDocument(what string, raw []byte) (*yamlv3.Node, error) {
 	return &first, nil
 }
 
-func nodeToValue(node *yamlv3.Node, active map[*yamlv3.Node]bool) (any, error) {
+func (c *converter) step(line int) error {
+	c.steps++
+	if c.steps > maxExpandedNodes {
+		return fmt.Errorf("line %d: YAML expansion limit exceeded", line)
+	}
+	return nil
+}
+
+func (c *converter) nodeToValue(node *yamlv3.Node) (any, error) {
 	if node == nil {
 		return nil, errors.New("unresolved YAML alias")
 	}
-	if active[node] {
+	if err := c.step(node.Line); err != nil {
+		return nil, err
+	}
+	if c.active[node] {
 		return nil, fmt.Errorf(errCyclicAlias, node.Line)
 	}
-	active[node] = true
-	defer delete(active, node)
+	c.active[node] = true
+	defer delete(c.active, node)
 
 	switch node.Kind {
 	case yamlv3.DocumentNode:
 		if len(node.Content) == 0 {
 			return nil, errors.New("empty YAML document")
 		}
-		return nodeToValue(node.Content[0], active)
+		return c.nodeToValue(node.Content[0])
 	case yamlv3.AliasNode:
-		return nodeToValue(node.Alias, active)
+		return c.nodeToValue(node.Alias)
 	case yamlv3.MappingNode:
-		return mappingToValue(node, active)
+		return c.mappingToValue(node)
 	case yamlv3.SequenceNode:
 		out := make([]any, 0, len(node.Content))
 		for _, elem := range node.Content {
-			val, err := nodeToValue(elem, active)
+			val, err := c.nodeToValue(elem)
 			if err != nil {
 				return nil, err
 			}
@@ -117,6 +134,9 @@ func nodeToValue(node *yamlv3.Node, active map[*yamlv3.Node]bool) (any, error) {
 		}
 		return out, nil
 	case yamlv3.ScalarNode:
+		if node.ShortTag() == "!!timestamp" {
+			return node.Value, nil
+		}
 		var val any
 		if err := node.Decode(&val); err != nil {
 			return nil, err
@@ -126,7 +146,7 @@ func nodeToValue(node *yamlv3.Node, active map[*yamlv3.Node]bool) (any, error) {
 	return nil, fmt.Errorf("line %d: unsupported YAML node kind %d", node.Line, node.Kind)
 }
 
-func mappingToValue(node *yamlv3.Node, active map[*yamlv3.Node]bool) (map[string]any, error) {
+func (c *converter) mappingToValue(node *yamlv3.Node) (map[string]any, error) {
 	out := make(map[string]any, len(node.Content)/2)
 	var mergeNode *yamlv3.Node
 	var mergeLine int
@@ -144,7 +164,7 @@ func mappingToValue(node *yamlv3.Node, active map[*yamlv3.Node]bool) (map[string
 			continue
 		}
 
-		key, err := scalarKey(keyNode, active)
+		key, err := c.scalarKey(keyNode)
 		if err != nil {
 			return nil, err
 		}
@@ -152,7 +172,7 @@ func mappingToValue(node *yamlv3.Node, active map[*yamlv3.Node]bool) (map[string
 			return nil, fmt.Errorf("line %d: duplicate key %q", keyNode.Line, key)
 		}
 
-		val, err := nodeToValue(valNode, active)
+		val, err := c.nodeToValue(valNode)
 		if err != nil {
 			return nil, err
 		}
@@ -160,15 +180,15 @@ func mappingToValue(node *yamlv3.Node, active map[*yamlv3.Node]bool) (map[string
 	}
 
 	if mergeNode != nil {
-		if err := applyMerge(out, mergeNode, mergeLine, active); err != nil {
+		if err := c.applyMerge(out, mergeNode, mergeLine); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-func applyMerge(dst map[string]any, node *yamlv3.Node, line int, active map[*yamlv3.Node]bool) error {
-	target, err := resolveAlias(node, active)
+func (c *converter) applyMerge(dst map[string]any, node *yamlv3.Node, line int) error {
+	target, err := c.resolveAlias(node)
 	if err != nil {
 		return err
 	}
@@ -178,17 +198,17 @@ func applyMerge(dst map[string]any, node *yamlv3.Node, line int, active map[*yam
 
 	switch target.Kind {
 	case yamlv3.MappingNode:
-		return mergeMapping(dst, target, active)
+		return c.mergeMapping(dst, target)
 	case yamlv3.SequenceNode:
 		for _, elem := range target.Content {
-			elemTarget, resolveErr := resolveAlias(elem, active)
+			elemTarget, resolveErr := c.resolveAlias(elem)
 			if resolveErr != nil {
 				return resolveErr
 			}
 			if elemTarget == nil || elemTarget.Kind != yamlv3.MappingNode {
 				return fmt.Errorf(errMergeTarget, line)
 			}
-			if mergeErr := mergeMapping(dst, elemTarget, active); mergeErr != nil {
+			if mergeErr := c.mergeMapping(dst, elemTarget); mergeErr != nil {
 				return mergeErr
 			}
 		}
@@ -199,14 +219,17 @@ func applyMerge(dst map[string]any, node *yamlv3.Node, line int, active map[*yam
 	return fmt.Errorf(errMergeTarget, line)
 }
 
-func mergeMapping(dst map[string]any, src *yamlv3.Node, active map[*yamlv3.Node]bool) error {
-	if active[src] {
+func (c *converter) mergeMapping(dst map[string]any, src *yamlv3.Node) error {
+	if err := c.step(src.Line); err != nil {
+		return err
+	}
+	if c.active[src] {
 		return fmt.Errorf(errCyclicAlias, src.Line)
 	}
-	active[src] = true
-	defer delete(active, src)
+	c.active[src] = true
+	defer delete(c.active, src)
 
-	merged, err := mappingToValue(src, active)
+	merged, err := c.mappingToValue(src)
 	if err != nil {
 		return err
 	}
@@ -218,10 +241,13 @@ func mergeMapping(dst map[string]any, src *yamlv3.Node, active map[*yamlv3.Node]
 	return nil
 }
 
-func resolveAlias(node *yamlv3.Node, active map[*yamlv3.Node]bool) (*yamlv3.Node, error) {
+func (c *converter) resolveAlias(node *yamlv3.Node) (*yamlv3.Node, error) {
 	seen := make(map[*yamlv3.Node]bool)
 	for node != nil && node.Kind == yamlv3.AliasNode {
-		if active[node] || seen[node] {
+		if err := c.step(node.Line); err != nil {
+			return nil, err
+		}
+		if c.active[node] || seen[node] {
 			return nil, fmt.Errorf(errCyclicAlias, node.Line)
 		}
 		seen[node] = true
@@ -230,13 +256,16 @@ func resolveAlias(node *yamlv3.Node, active map[*yamlv3.Node]bool) (*yamlv3.Node
 	return node, nil
 }
 
-func scalarKey(node *yamlv3.Node, active map[*yamlv3.Node]bool) (string, error) {
-	resolved, err := resolveAlias(node, active)
+func (c *converter) scalarKey(node *yamlv3.Node) (string, error) {
+	resolved, err := c.resolveAlias(node)
 	if err != nil {
 		return "", err
 	}
 	if resolved == nil || resolved.Kind != yamlv3.ScalarNode {
 		return "", fmt.Errorf("line %d: non-scalar map key", node.Line)
+	}
+	if resolved.ShortTag() == "!!timestamp" {
+		return resolved.Value, nil
 	}
 
 	var val any
@@ -258,8 +287,6 @@ func scalarKey(node *yamlv3.Node, active map[*yamlv3.Node]bool) (string, error) 
 		return strconv.FormatUint(typed, 10), nil
 	case float64:
 		return strconv.FormatFloat(typed, 'g', -1, 64), nil
-	case time.Time:
-		return typed.Format(time.RFC3339Nano), nil
 	default:
 		return fmt.Sprint(typed), nil
 	}
