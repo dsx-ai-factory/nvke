@@ -134,6 +134,17 @@ linters:
           deny:
             - pkg: github.com/pkg/errors
               desc: "use stdlib instead"
+        # The shared-material relay sees the node agent only through its own
+        # Agent port. controller/internal/agent adapts the client to it.
+        materialrelay:
+          list-mode: lax
+          files:
+            - "**/controller/internal/materialrelay/**"
+          deny:
+            - pkg: github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto
+              desc: materialrelay has its own types; map proto messages to them in controller/internal/agent
+            - pkg: github.com/dsx-ai-factory/nvke/controller/internal/agent
+              desc: materialrelay calls the node agent through its Agent port; the adapter lives in controller/internal/agent
     forbidigo:
       forbid:
         - pattern: '^(fmt\.Print(|f|ln)|print|println)$'
