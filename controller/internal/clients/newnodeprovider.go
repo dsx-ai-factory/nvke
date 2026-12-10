@@ -9,6 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/capi"
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/karpenter"
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/launchlayer"
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/nico"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -48,7 +49,16 @@ func GetNewNodeProvider(cluster db.Cluster) (NewNodeProvider, error) {
 		return nico.New(), nil
 	case db.ProviderTypeLaunchLayer:
 		return launchlayer.New(), nil
+	case db.ProviderTypeKarpenter:
+		return nil, fmt.Errorf("unsupported provider type %q for cluster %s", cluster.ProviderType, cluster.ID)
 	default:
 		return nil, fmt.Errorf("unsupported provider type %q for cluster %s", cluster.ProviderType, cluster.ID)
 	}
+}
+
+func GetNewNodeProviderForPool(cluster db.Cluster, nodePool db.NodePool) (NewNodeProvider, error) {
+	if nodePool.Karpenter != nil {
+		return karpenter.New(), nil
+	}
+	return GetNewNodeProvider(cluster)
 }

@@ -12,6 +12,9 @@ import (
 // site-wide FMDS configuration — meaning kube-vip should source its BGP
 // peer ASN from FMDS instead of using the static default.
 func (*Client) UsesFMDSBGPPeerASN(nodePool db.NodePool) (bool, error) {
+	if err := rejectKarpenterNodePool(nodePool); err != nil {
+		return false, err
+	}
 	provider, err := nodePool.NicoProvider()
 	if err != nil {
 		return false, err

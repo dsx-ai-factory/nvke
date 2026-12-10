@@ -10,6 +10,7 @@ import (
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/capi"
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/karpenter"
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/launchlayer"
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/nico"
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
@@ -41,6 +42,25 @@ type MachineMaterialization interface {
 	// place of the infrastructure provider's raw error. Returns "" when the
 	// provider has nothing to add; the caller then keeps the raw message.
 	DescribeStuckMachine(ctx context.Context, deps shared.MachineAdvanceDeps, nodePool db.NodePool, machine *clusterv1.Machine) (string, error)
+
+	// WaitForMachineReady performs one poll of the machine backing node. It
+	// returns Ready with the provider ID and IP once the machine has an
+	// address; an error (retried by the caller) while it does not.
+	WaitForMachineReady(ctx context.Context, deps shared.MachineWaitDeps, node db.Node, nodeSet db.NodeSet, nodePool db.NodePool, cluster db.Cluster) (shared.MachineWaitResult, error)
+
+	// DeleteMachine deletes the machine and its bootstrap data for node,
+	// optionally flagging healthIssue first and waiting for deletion.
+	DeleteMachine(ctx context.Context, deps shared.MachineDeleteDeps, node db.Node, healthIssue *string, wait bool) error
+
+	// SupportsHardReboot reports whether ApplyHardReboot and ClearHardReboot
+	// can be used with this provider.
+	SupportsHardReboot() bool
+
+	// ApplyHardReboot requests an out-of-band reboot stamped with annotation.
+	ApplyHardReboot(ctx context.Context, deps shared.MachineRebootDeps, node db.Node, annotation string) error
+
+	// ClearHardReboot withdraws a request made by ApplyHardReboot.
+	ClearHardReboot(ctx context.Context, deps shared.MachineRebootDeps, node db.Node) error
 }
 
 // GetMachineMaterialization selects the MachineMaterialization
@@ -55,7 +75,19 @@ func GetMachineMaterialization(cluster db.Cluster) (MachineMaterialization, erro
 		return nico.New(), nil
 	case db.ProviderTypeLaunchLayer:
 		return launchlayer.New(), nil
+	case db.ProviderTypeKarpenter:
+		return nil, fmt.Errorf("unsupported provider type %q for cluster %s", cluster.ProviderType, cluster.ID)
 	default:
 		return nil, fmt.Errorf("unsupported provider type %q for cluster %s", cluster.ProviderType, cluster.ID)
 	}
+}
+
+// GetMachineMaterializationForPool selects the MachineMaterialization for a
+// node pool: a Karpenter pool materializes machines as NodeClaims whatever the
+// cluster's provider type, every other pool follows the cluster.
+func GetMachineMaterializationForPool(cluster db.Cluster, nodePool db.NodePool) (MachineMaterialization, error) {
+	if nodePool.Karpenter != nil {
+		return karpenter.New(), nil
+	}
+	return GetMachineMaterialization(cluster)
 }

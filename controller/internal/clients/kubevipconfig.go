@@ -35,6 +35,8 @@ func GetKubeVIPConfig(cluster db.Cluster) (KubeVIPConfig, error) {
 		return nico.New(), nil
 	case db.ProviderTypeLaunchLayer:
 		return launchlayer.New(), nil
+	case db.ProviderTypeKarpenter:
+		return nil, fmt.Errorf("unsupported provider type %q for kube-vip configuration", cluster.ProviderType)
 	default:
 		return nil, fmt.Errorf("unsupported provider type %q for kube-vip configuration", cluster.ProviderType)
 	}

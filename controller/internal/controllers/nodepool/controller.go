@@ -236,12 +236,12 @@ func (a *Controller) createNodeSetIfChanged(
 		return nodePool, currentNodeSet, nil
 	}
 
-	provider, err := clients.GetProviderClient(cluster)
+	nodeSetProvider, err := clients.GetNodeSetProviderForPool(cluster, nodePool)
 	if err != nil {
 		return nodePool, currentNodeSet, err
 	}
 	newNodeSet := buildBaseNodeSet(nodePool)
-	if err := provider.NodeSetProvider().ApplyNodeSetProvider(nodePool, newNodeSet); err != nil {
+	if err := nodeSetProvider.ApplyNodeSetProvider(nodePool, newNodeSet); err != nil {
 		return nodePool, currentNodeSet, err
 	}
 	return a.applyNewNodeSet(ctx, tx, cluster, nodePool, currentNodeSet, newNodeSet, logger)

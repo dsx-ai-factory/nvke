@@ -179,6 +179,8 @@ func validateCreateClusterLevelControlPlane(
 		return validateCreateForgeControlPlaneConfigFields(ccpc)
 	case db.ProviderTypeLaunchLayer:
 		return validateCreateLaunchLayerControlPlaneConfig(providerType, ccpc, req.LaunchLayer)
+	case db.ProviderTypeKarpenter:
+		return fmt.Errorf("unsupported cluster provider")
 	default:
 		return fmt.Errorf("unsupported cluster provider")
 	}
@@ -274,6 +276,8 @@ func validateMergedClusterControlPlaneSpec(cluster db.Cluster, spec db.ControlPl
 		return validateMergedCAPIControlPlaneSpec(spec)
 	case db.ProviderTypeLaunchLayer:
 		return validateMergedLaunchLayerControlPlaneSpec(spec)
+	case db.ProviderTypeKarpenter:
+		return fmt.Errorf("unsupported cluster provider")
 	default:
 		return fmt.Errorf("unsupported cluster provider")
 	}
@@ -400,6 +404,8 @@ func controlPlaneConfigSpecFromCreateAPI(
 			spec.SetLaunchLayer(dbLaunchLayerControlPlaneProviderFromAPI(*c.LaunchLayer))
 		}
 		return spec
+	case db.ProviderTypeKarpenter:
+		return db.ControlPlaneConfigSpec{}
 	default:
 		return db.ControlPlaneConfigSpec{}
 	}

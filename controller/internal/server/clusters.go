@@ -637,6 +637,7 @@ func (s *clusterService) createInitialNodePools(ctx context.Context, tx db.Tx, c
 			RecycleBudget:               nodePoolConfig.RecycleBudget,
 			TeleportEnabled:             nodePoolConfig.TeleportEnabled,
 			NodeAgentConfig:             nodePoolConfig.NodeAgentConfig,
+			Karpenter:                   nodePoolConfig.Karpenter,
 			Nico:                        nodePoolConfig.Nico,
 			Infra:                       nodePoolConfig.Infra,
 			MachineAnnotations:          nodePoolConfig.MachineAnnotations,
@@ -871,6 +872,8 @@ func validateUpdateControlPlaneConfigProviderMatch(providerType db.ProviderType,
 		providerField, providerName = "infra", "controlPlaneConfig.infra"
 	case db.ProviderTypeLaunchLayer:
 		providerField, providerName = "launchLayer", "controlPlaneConfig.launchLayer"
+	case db.ProviderTypeKarpenter:
+		return newBadRequestErrorf("unsupported cluster provider %q", providerType)
 	default:
 		return newBadRequestErrorf("unsupported cluster provider %q", providerType)
 	}

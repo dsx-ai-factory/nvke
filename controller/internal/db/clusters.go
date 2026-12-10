@@ -40,6 +40,18 @@ const (
 	ProviderTypeLaunchLayer ProviderType = "launchlayer"
 )
 
+const (
+	ProviderTypeKarpenter ProviderType = "karpenter"
+)
+
+func ClusterProviderTypes() []ProviderType {
+	return []ProviderType{ProviderTypeNico, ProviderTypeCAPI, ProviderTypeLaunchLayer}
+}
+
+func NodePoolProviderTypes() []ProviderType {
+	return append(ClusterProviderTypes(), ProviderTypeKarpenter)
+}
+
 type NicoClusterProvider struct {
 	OrgID  string    `json:"org_id,omitempty"`
 	SiteID uuid.UUID `json:"site_id,omitempty"`
@@ -163,12 +175,10 @@ func (c *Cluster) LaunchLayerProvider() (LaunchLayerClusterProvider, error) {
 // payload is set, so callers can resolve a provider type the same way
 // regardless of which of the three types they're holding.
 func (c *Cluster) ResolveProviderType() (ProviderType, error) {
-	switch c.ProviderType {
-	case ProviderTypeNico, ProviderTypeCAPI, ProviderTypeLaunchLayer:
-		return c.ProviderType, nil
-	default:
+	if !slices.Contains(ClusterProviderTypes(), c.ProviderType) {
 		return "", fmt.Errorf("cluster %s has unsupported provider type %q", c.ID, c.ProviderType)
 	}
+	return c.ProviderType, nil
 }
 
 // NicoSiteID returns the site the cluster belongs to, or the zero UUID when its

@@ -290,3 +290,14 @@ func buildTeleportLabels(node db.Node, cluster db.Cluster, nicoProvider db.NicoC
 	}
 	return teleport.BuildLabelsYAML(labels)
 }
+
+func RenderReleaseUserData(
+	ctx context.Context,
+	deps shared.MachineCreateDeps,
+	userDataTemplate string,
+	node db.Node,
+	kubernetesVersion string,
+	cluster db.Cluster,
+) (string, error) {
+	return renderUserData(ctx, deps, userDataTemplate, node, "", kubernetesVersion, nil, cluster)
+}

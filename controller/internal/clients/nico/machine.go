@@ -44,6 +44,9 @@ type NodeConfig struct {
 // these fields at create/update time, so this doesn't re-validate them —
 // malformed data is trusted not to reach this layer.
 func ResolveNodeConfig(nodeSet db.NodeSet, nodePool db.NodePool) (NodeConfig, error) {
+	if err := rejectKarpenterNodePool(nodePool); err != nil {
+		return NodeConfig{}, err
+	}
 	nicoNodePoolProvider, err := nodePool.NicoProvider()
 	if err != nil {
 		return NodeConfig{}, err

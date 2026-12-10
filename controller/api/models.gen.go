@@ -715,8 +715,17 @@ type CreateNodePoolRequest struct {
 	// RecycleBudget Maximum number of nodes recycled at once.
 	RecycleBudget *int `json:"recycleBudget,omitempty"`
 
+	// TeleportEnabled Whether Teleport SSH enrollment is enabled for nodes in this pool. When omitted, the server-side default for the site is applied based on pool role.
+	TeleportEnabled *bool `json:"teleportEnabled,omitempty"`
+
 	// Infra Infra provider fields for a node pool. Mutually exclusive with `nico`.
 	Infra *InfraNodePoolProvider `json:"infra,omitempty"`
+
+	// Karpenter Marks a worker node pool of a NICo or infra cluster whose nodes are created as
+	// Karpenter NodeClaims instead of Cluster API Machines. vpcID, subnetID and
+	// instanceTypeID are required, and at most one of ipxeScript and
+	// operatingSystemID may be set.
+	Karpenter *KarpenterNodePoolProvider `json:"karpenter,omitempty"`
 
 	// LaunchLayer LaunchLayer settings for a node pool. instanceType is required, and
 	// at most one of hostOSProfile and vmProfile may be set.
@@ -732,17 +741,14 @@ type CreateNodePoolRequest struct {
 	// and exactly one of subnetIDs and vpcPrefixIDs is required.
 	Nico *NicoNodePoolProvider `json:"nico,omitempty"`
 
+	// NodeAgentConfig Node-agent settings for the pool's nodes.
+	NodeAgentConfig *NodeAgentSettings `json:"nodeAgentConfig,omitempty"`
+
 	// NodeNamePrefix Prefix for generated node names: `<cluster name>-<nodeNamePrefix>-<suffix>`.
 	// The controller assigns suffix as a 4-digit decimal number (0000–9999).
 	// Generated names must fit within 63 characters (Kubernetes Node name limit).
 	// Maximum prefix length depends on cluster name length.
 	NodeNamePrefix NodeNamePrefix `json:"nodeNamePrefix"`
-
-	// TeleportEnabled Whether Teleport SSH enrollment is enabled for nodes in this pool. When omitted, the server-side default for the site is applied based on pool role.
-	TeleportEnabled *bool `json:"teleportEnabled,omitempty"`
-
-	// NodeAgentConfig Node-agent settings for the pool's nodes.
-	NodeAgentConfig *NodeAgentSettings `json:"nodeAgentConfig,omitempty"`
 }
 
 // DeleteNodeRequest Optional body of a node delete.
@@ -872,6 +878,40 @@ type InfraNodeSetProvider struct {
 	// PreKubeadmCommands Cloud-init runcmd entries for CAPI-backed nodes
 	PreKubeadmCommands []string `json:"preKubeadmCommands,omitempty"`
 }
+
+// KarpenterNodePoolProvider Marks a worker node pool of a NICo or infra cluster whose nodes are created as
+// Karpenter NodeClaims instead of Cluster API Machines. vpcID, subnetID and
+// instanceTypeID are required, and at most one of ipxeScript and
+// operatingSystemID may be set.
+type KarpenterNodePoolProvider struct {
+	// InstanceTypeID NICo instance type that NodeClaims require.
+	InstanceTypeID string `json:"instanceTypeID"`
+
+	// IpxeScript iPXE script the nodes boot with. Mutually exclusive with operatingSystemID.
+	IpxeScript string `json:"ipxeScript,omitempty"`
+
+	// NodeClassName Name of the node class NodeClaims reference. A default is derived when omitted.
+	NodeClassName string `json:"nodeClassName,omitempty"`
+
+	// OperatingSystemID NICo operating system the nodes boot with. Mutually exclusive with ipxeScript.
+	OperatingSystemID string `json:"operatingSystemID,omitempty"`
+
+	// Release Name of the NodePoolRelease whose first-boot template renders the nodes' user data.
+	Release string `json:"release"`
+
+	// SSHKeyGroupIDs NICo SSH key groups attached to the nodes.
+	SSHKeyGroupIDs []string `json:"sshKeyGroupIDs,omitempty"`
+
+	// SubnetID NICo subnet the nodes are attached to.
+	SubnetID string `json:"subnetID"`
+
+	// VpcID NICo VPC the nodes are created in.
+	VpcID string `json:"vpcID"`
+}
+
+// KarpenterNodePoolProviderUpdate All Karpenter node-pool fields are fixed at creation: a request carrying
+// one is rejected with 400. A body echoed from GET must have them stripped.
+type KarpenterNodePoolProviderUpdate = map[string]interface{}
 
 // LaunchLayerClusterOwner The LaunchLayer identity requests are attributed to.
 type LaunchLayerClusterOwner struct {
@@ -1531,11 +1571,17 @@ type NodePool struct {
 	// ObservedNodeCount Observed number of nodes in the pool, including pending and deleting nodes. May exceed desiredNodeCount during a rollout or after a scale-down request. Omitted when not observed.
 	ObservedNodeCount *int `json:"observedNodeCount,omitempty"`
 
+	// ReadyNodeCount Number of nodes in the pool whose observed Kubernetes Ready condition is True. Does not additionally require provisioning completion or schedulability. Omitted when not observed.
+	ReadyNodeCount *int `json:"readyNodeCount,omitempty"`
+
 	// Conditions Lifecycle conditions: provisioning, provisioned, deleting.
 	Conditions NodePoolConditions `json:"conditions"`
 
 	// Infra Infra provider node pool fields.
 	Infra *InfraNodePoolProvider `json:"infra,omitempty"`
+
+	// Karpenter Karpenter settings for the pool.
+	Karpenter *KarpenterNodePoolProvider `json:"karpenter,omitempty"`
 
 	// LaunchLayer LaunchLayer settings for the pool.
 	LaunchLayer *LaunchLayerNodePoolProvider `json:"launchLayer,omitempty"`
@@ -1551,9 +1597,6 @@ type NodePool struct {
 
 	// NodeNamePrefix Node names are `<cluster>-<prefix>-<NNNN>` (four-digit suffix), at most 63 characters in total.
 	NodeNamePrefix NodeNamePrefix `json:"nodeNamePrefix"`
-
-	// ReadyNodeCount Number of nodes in the pool whose observed Kubernetes Ready condition is True. Does not additionally require provisioning completion or schedulability. Omitted when not observed.
-	ReadyNodeCount *int `json:"readyNodeCount,omitempty"`
 
 	// UpdatedNodeCount Number of nodes in the pool matching the requested configuration, including Kubernetes version, image and initialization settings. Includes pending, provisioning and deleting nodes when their configuration matches; does not require readiness or verify running software. Omitted when not observed.
 	UpdatedNodeCount *int `json:"updatedNodeCount,omitempty"`
@@ -1607,8 +1650,17 @@ type NodePoolCreateConfig struct {
 	// ProvisioningMonitorDisabled When true, nodes stuck in provisioning past the timeout are not recycled automatically.
 	ProvisioningMonitorDisabled *bool `json:"provisioningMonitorDisabled,omitempty"`
 
+	// RecycleBudget Maximum number of nodes recycled at once.
+	RecycleBudget *int `json:"recycleBudget,omitempty"`
+
 	// Infra Infra provider fields for a node pool. Mutually exclusive with `nico`.
 	Infra *InfraNodePoolProvider `json:"infra,omitempty"`
+
+	// Karpenter Marks a worker node pool of a NICo or infra cluster whose nodes are created as
+	// Karpenter NodeClaims instead of Cluster API Machines. vpcID, subnetID and
+	// instanceTypeID are required, and at most one of ipxeScript and
+	// operatingSystemID may be set.
+	Karpenter *KarpenterNodePoolProvider `json:"karpenter,omitempty"`
 
 	// LaunchLayer LaunchLayer settings for a node pool. instanceType is required, and
 	// at most one of hostOSProfile and vmProfile may be set.
@@ -1629,9 +1681,6 @@ type NodePoolCreateConfig struct {
 	// Generated names must fit within 63 characters (Kubernetes Node name limit).
 	// Maximum prefix length depends on cluster name length.
 	NodeNamePrefix NodeNamePrefix `json:"nodeNamePrefix"`
-
-	// RecycleBudget Maximum number of nodes recycled at once.
-	RecycleBudget *int `json:"recycleBudget,omitempty"`
 
 	// TeleportEnabled Whether Teleport SSH enrollment is enabled for nodes in this pool. When omitted, the server-side default for the site is applied based on pool role.
 	TeleportEnabled *bool `json:"teleportEnabled,omitempty"`
@@ -1919,6 +1968,10 @@ type UpdateNodePoolRequest struct {
 	// leaves the stored value alone, a value replaces it, and an empty value clears it.
 	// Mutually exclusive with `nico`: a request carrying both is rejected with 400.
 	Infra *InfraNodePoolProviderUpdate `json:"infra,omitempty"`
+
+	// Karpenter All Karpenter node-pool fields are fixed at creation: a request carrying
+	// one is rejected with 400. A body echoed from GET must have them stripped.
+	Karpenter *KarpenterNodePoolProviderUpdate `json:"karpenter,omitempty"`
 
 	// KubeReservedMemory Memory reserved for Kubernetes components. An empty string restores the 2Gi default.
 	KubeReservedMemory *string `json:"kubeReservedMemory,omitempty"`

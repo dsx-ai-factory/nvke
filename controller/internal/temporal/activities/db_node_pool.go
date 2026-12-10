@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/temporal"
 
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/karpenter"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 )
 
@@ -70,8 +72,43 @@ func (a *Activities) UpdateNodePoolConditions(ctx context.Context, update NodePo
 // DeleteNodePool deletes a node pool from the database (hard delete) and refreshes cluster
 // control_plane_config in the same transaction when the pool is control-plane.
 func (a *Activities) DeleteNodePool(ctx context.Context, nodePoolID uuid.UUID) error {
+	a.deleteKarpenterNodeClass(ctx, nodePoolID)
 	if err := a.db.DeleteNodePool(ctx, nodePoolID); err != nil {
 		return fmt.Errorf("failed to delete node pool from database: %w", err)
 	}
 	return nil
+}
+
+func (a *Activities) deleteKarpenterNodeClass(ctx context.Context, nodePoolID uuid.UUID) {
+	nodePool, err := a.db.GetNodePool(ctx, nodePoolID)
+	if err != nil || nodePool.Karpenter == nil {
+		return
+	}
+	logger := slog.With("nodePoolID", nodePoolID, "clusterID", nodePool.ClusterID)
+	name := karpenter.NodeClassName(nodePool, *nodePool.Karpenter)
+
+	clusterPools, err := a.db.ListNodePools(ctx, db.NodePoolFilters{ClusterID: &nodePool.ClusterID})
+	if err != nil {
+		logger.Warn("Could not list node pools; leaving the karpenter node class", "nodeClass", name, "error", err)
+		return
+	}
+	for _, other := range clusterPools {
+		if other.ID != nodePool.ID && other.Karpenter != nil && karpenter.NodeClassName(other, *other.Karpenter) == name {
+			return
+		}
+	}
+
+	cluster, err := a.db.GetCluster(ctx, nodePool.ClusterID)
+	if err != nil {
+		logger.Warn("Could not get the cluster; leaving the karpenter node class", "nodeClass", name, "error", err)
+		return
+	}
+	tenantClient, err := a.tenantClientForCluster(ctx, cluster)
+	if err != nil {
+		logger.Warn("Could not reach the tenant cluster; leaving the karpenter node class", "nodeClass", name, "error", err)
+		return
+	}
+	if err := karpenter.New().DeleteNodeClass(ctx, tenantClient, name); err != nil {
+		logger.Warn("Could not delete the karpenter node class", "nodeClass", name, "error", err)
+	}
 }

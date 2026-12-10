@@ -112,7 +112,7 @@ func (s *fenceStore) ListNodePools(context.Context, db.NodePoolFilters) ([]db.No
 }
 
 func newFenceStore() *fenceStore {
-	cluster := db.Cluster{ID: uuid.New(), EtcdEncrypted: true, Conditions: db.ClusterConditions{Provisioned: db.NewCondition(true, "ready"), UpdateInProgress: &db.UpdateInProgress{Type: db.OperationTypeCertRenewal}}, KubernetesVersion: "1.34.0"}
+	cluster := db.Cluster{ID: uuid.New(), ProviderType: db.ProviderTypeCAPI, EtcdEncrypted: true, Conditions: db.ClusterConditions{Provisioned: db.NewCondition(true, "ready"), UpdateInProgress: &db.UpdateInProgress{Type: db.OperationTypeCertRenewal}}, KubernetesVersion: "1.34.0"}
 	return &fenceStore{cluster: cluster, nodes: []db.Node{stableRenewalNode(cluster.ID)}}
 }
 

@@ -2039,6 +2039,9 @@ components:
           - required: [nico, infra]
           - required: [nico, launchLayer]
           - required: [infra, launchLayer]
+          - required: [nico, karpenter]
+          - required: [infra, karpenter]
+          - required: [launchLayer, karpenter]
           - allOf:
               - not:
                   required: [nico]
@@ -2046,6 +2049,8 @@ components:
                   required: [infra]
               - not:
                   required: [launchLayer]
+              - not:
+                  required: [karpenter]
       properties:
         name:
           type: string
@@ -2164,6 +2169,8 @@ components:
           $ref: "#/components/schemas/NicoNodePoolProvider"
         launchLayer:
           $ref: "#/components/schemas/LaunchLayerNodePoolProvider"
+        karpenter:
+          $ref: "#/components/schemas/KarpenterNodePoolProvider"
         infra:
           x-fern-ignore: true
           $ref: "#/components/schemas/InfraNodePoolProvider"
@@ -2175,6 +2182,9 @@ components:
           - required: [nico, infra]
           - required: [nico, launchLayer]
           - required: [infra, launchLayer]
+          - required: [nico, karpenter]
+          - required: [infra, karpenter]
+          - required: [launchLayer, karpenter]
       description: |
         All fields are optional. A provider payload that does not match the node pool's
         cluster is rejected with 400.
@@ -2233,6 +2243,8 @@ components:
           $ref: "#/components/schemas/NicoNodePoolProviderUpdate"
         launchLayer:
           $ref: "#/components/schemas/LaunchLayerNodePoolProviderUpdate"
+        karpenter:
+          $ref: "#/components/schemas/KarpenterNodePoolProviderUpdate"
         infra:
           x-fern-ignore: true
           $ref: "#/components/schemas/InfraNodePoolProviderUpdate"
@@ -2412,6 +2424,10 @@ components:
           allOf:
             - $ref: "#/components/schemas/LaunchLayerNodePoolProvider"
           description: LaunchLayer settings for the pool.
+        karpenter:
+          allOf:
+            - $ref: "#/components/schemas/KarpenterNodePoolProvider"
+          description: Karpenter settings for the pool.
         infra:
           x-fern-ignore: true
           allOf:
@@ -3573,6 +3589,63 @@ components:
           $ref: "#/components/schemas/LaunchLayerSecurityGroupRefs"
         securityGroups:
           $ref: "#/components/schemas/LaunchLayerSecurityGroups"
+
+    KarpenterNodePoolProvider:
+      type: object
+      additionalProperties: false
+      description: |
+        Marks a worker node pool of a NICo or infra cluster whose nodes are created as
+        Karpenter NodeClaims instead of Cluster API Machines. vpcID, subnetID and
+        instanceTypeID are required, and at most one of ipxeScript and
+        operatingSystemID may be set.
+      required: [vpcID, subnetID, instanceTypeID, release]
+      properties:
+        vpcID:
+          type: string
+          minLength: 1
+          description: NICo VPC the nodes are created in.
+          x-go-type-skip-optional-pointer: true
+        subnetID:
+          type: string
+          minLength: 1
+          description: NICo subnet the nodes are attached to.
+          x-go-type-skip-optional-pointer: true
+        instanceTypeID:
+          type: string
+          minLength: 1
+          description: NICo instance type that NodeClaims require.
+          x-go-type-skip-optional-pointer: true
+        ipxeScript:
+          type: string
+          description: iPXE script the nodes boot with. Mutually exclusive with operatingSystemID.
+          x-go-type-skip-optional-pointer: true
+        operatingSystemID:
+          type: string
+          description: NICo operating system the nodes boot with. Mutually exclusive with ipxeScript.
+          x-go-type-skip-optional-pointer: true
+        sshKeyGroupIDs:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          description: NICo SSH key groups attached to the nodes.
+          x-go-type-skip-optional-pointer: true
+        nodeClassName:
+          type: string
+          description: Name of the node class NodeClaims reference. A default is derived when omitted.
+          x-go-type-skip-optional-pointer: true
+        release:
+          type: string
+          minLength: 1
+          description: Name of the NodePoolRelease whose first-boot template renders the nodes' user data.
+          x-go-type-skip-optional-pointer: true
+
+    KarpenterNodePoolProviderUpdate:
+      type: object
+      additionalProperties: false
+      description: |
+        All Karpenter node-pool fields are fixed at creation: a request carrying
+        one is rejected with 400. A body echoed from GET must have them stripped.
 
     LaunchLayerNodePoolProviderUpdate:
       type: object

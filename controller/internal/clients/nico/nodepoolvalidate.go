@@ -15,6 +15,9 @@ import (
 // disk selection strategy is a recognized value, and exactly one of
 // SubnetIDs or VpcPrefixIDs is set.
 func (*Client) ValidateNodePoolPayload(nodePool db.NodePool) error {
+	if err := rejectKarpenterNodePool(nodePool); err != nil {
+		return err
+	}
 	nicoNodePoolProvider, err := nodePool.NicoProvider()
 	if err != nil {
 		return err
