@@ -47,11 +47,27 @@
     "networkPolicy": {
       "gatewayNamespace": "",
       "gatewayPodSelector": {}
+    },
+    "authentication": {
+      "config": {},
+      "existingConfigMap": ""
+    },
+    "authorization": {
+      "config": {},
+      "existingConfigMap": ""
     }
   },
   "operatorAPI": {
     "networkPolicy": {
       "allowedNamespaces": []
+    },
+    "authentication": {
+      "config": {},
+      "existingConfigMap": ""
+    },
+    "authorization": {
+      "config": {},
+      "existingConfigMap": ""
     }
   }
 }

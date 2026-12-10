@@ -23,8 +23,11 @@ spec:
   {{- end }}
   template:
     metadata:
-      {{- if .Values.tenantAPI.pod.annotations }}
+      {{- if or .Values.tenantAPI.pod.annotations .Values.tenantAPI.authentication.config .Values.tenantAPI.authorization.config }}
       annotations:
+        {{- if or .Values.tenantAPI.authentication.config .Values.tenantAPI.authorization.config }}
+        checksum/api-auth: {{ toJson (list .Values.tenantAPI.authentication.config .Values.tenantAPI.authorization.config) | sha256sum }}
+        {{- end }}
         {{- with .Values.tenantAPI.pod }}
         {{- with .annotations }}
         {{- toYaml . | nindent 8 }}
@@ -76,9 +79,9 @@ spec:
         {{- end }}
         livenessProbe:
 {{ toYaml .Values.tenantAPI.livenessProbe | indent 10 }}
-{{ if or (eq .Values.tenantAPI.stateAccess.mode "remote") .Values.tenantAPI.extraVolumeMounts }}
+{{ if or (eq .Values.tenantAPI.stateAccess.mode "remote") .Values.tenantAPI.extraVolumeMounts .Values.tenantAPI.authentication.config .Values.tenantAPI.authentication.existingConfigMap .Values.tenantAPI.authorization.config .Values.tenantAPI.authorization.existingConfigMap }}
         volumeMounts:
-{{ include "management-engine.apiMount" .Values.tenantAPI | indent 8 }}
+{{ include "management-engine.apiMount" (dict "root" $ "api" .Values.tenantAPI "surface" "tenant") | indent 8 }}
 {{ with .Values.tenantAPI.extraVolumeMounts }}{{ toYaml . | indent 8 }}{{ end }}
 {{ end }}
         name: api
@@ -105,9 +108,9 @@ spec:
         {{- else }}
         {}
         {{- end }}
-{{ if or (eq .Values.tenantAPI.stateAccess.mode "remote") .Values.tenantAPI.extraVolumes }}
+{{ if or (eq .Values.tenantAPI.stateAccess.mode "remote") .Values.tenantAPI.extraVolumes .Values.tenantAPI.authentication.config .Values.tenantAPI.authentication.existingConfigMap .Values.tenantAPI.authorization.config .Values.tenantAPI.authorization.existingConfigMap }}
       volumes:
-{{ include "management-engine.apiVolume" .Values.tenantAPI | indent 6 }}
+{{ include "management-engine.apiVolume" (dict "root" $ "api" .Values.tenantAPI "surface" "tenant") | indent 6 }}
 {{ with .Values.tenantAPI.extraVolumes }}{{ toYaml . | indent 6 }}{{ end }}
 {{ end }}
       serviceAccountName: {{ include "management-engine.apiServiceAccount" (dict "root" $ "api" .Values.tenantAPI "surface" "tenant") | quote }}

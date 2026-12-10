@@ -64,6 +64,12 @@ networkPolicy:
 operatorAPI:
   affinity: {}
   args: []
+  authentication:
+    config: {}
+    existingConfigMap: ""
+  authorization:
+    config: {}
+    existingConfigMap: ""
   enabled: false
   extraVolumeMounts: []
   extraVolumes: []
@@ -138,6 +144,12 @@ state:
 tenantAPI:
   affinity: {}
   args: []
+  authentication:
+    config: {}
+    existingConfigMap: ""
+  authorization:
+    config: {}
+    existingConfigMap: ""
   enabled: false
   extraVolumeMounts: []
   extraVolumes: []

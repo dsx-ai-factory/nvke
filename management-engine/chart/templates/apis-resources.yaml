@@ -4,6 +4,26 @@
 {{- range $surface, $api := dict "tenant" .Values.tenantAPI "operator" .Values.operatorAPI }}
 {{- if $api.enabled }}
 {{- $name := include "management-engine.resourceName" (dict "suffix" (printf "%s-api" $surface) "context" $) }}
+{{- range $kind := list "authentication" "authorization" }}
+{{- $settings := index $api $kind }}
+{{- if $settings.config }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "management-engine.apiAuthConfigMap" (dict "root" $ "api" $api "surface" $surface "kind" $kind) }}
+  namespace: {{ $.Release.Namespace | quote }}
+data:
+  {{ $kind }}.yaml: |
+    {{- toYaml $settings.config | nindent 4 }}
+  {{- if eq $kind "authorization" }}
+  roles.json: |
+    {{- $.Files.Get (printf "files/auth/%s/roles.json" $surface) | nindent 4 }}
+  policies.cedar: |
+    {{- $.Files.Get (printf "files/auth/%s/policies.cedar" $surface) | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}
 {{- if $api.serviceAccount.create }}
 ---
 apiVersion: v1
