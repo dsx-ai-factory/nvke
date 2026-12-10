@@ -11,8 +11,8 @@ spec:
       cidr_blocks: [10.96.0.0/12]
   release:
     channel:
-      name: management-engine-stable
-  control_plane_class: management-engine-standard
+      name: cluster-service-stable
+  control_plane_class: cluster-service-standard
   network:
     vpc_id: 22222222-2222-4222-8222-222222222222
   node_pools:

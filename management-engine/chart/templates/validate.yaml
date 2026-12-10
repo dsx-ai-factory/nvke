@@ -55,7 +55,7 @@
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- if and .Values.state.enabled (ne (include "management-engine.stateNamespace" .) (default .Release.Namespace .Values.state.namespace)) -}}
+{{- if and .Values.state.enabled (ne (include "cluster-service.stateNamespace" .) (default .Release.Namespace .Values.state.namespace)) -}}
 {{- fail "combined installation requires manager and state namespaces to agree" -}}
 {{- end -}}
 {{- if hasKey (default dict .Values.manager.envOverrides) "STATE_NAMESPACE" -}}{{- fail "set manager.stateNamespace instead of envOverrides.STATE_NAMESPACE" -}}{{- end -}}

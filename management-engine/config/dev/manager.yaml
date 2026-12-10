@@ -6,16 +6,16 @@ kind: Deployment
 metadata:
   name: controller-manager
   labels:
-    app.kubernetes.io/name: management-engine
+    app.kubernetes.io/name: cluster-service
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: management-engine
+      app.kubernetes.io/name: cluster-service
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: management-engine
+        app.kubernetes.io/name: cluster-service
     spec:
       serviceAccountName: controller-manager
       automountServiceAccountToken: true
@@ -25,14 +25,14 @@ spec:
           type: RuntimeDefault
       containers:
       - name: manager
-        image: management-engine:dev
+        image: cluster-service-manager:dev
         command: [/manager]
         args:
         - --leader-elect
         - --leader-election-namespace=$(POD_NAMESPACE)
         - --health-probe-bind-address=:8081
         - --metrics-bind-address=:8443
-        - --infra-template-configmap=management-engine-infra-templates
+        - --infra-template-configmap=cluster-service-infra-templates
         - --nvke-controller-endpoint=http://nvke-controller.nvke-controller.svc.cluster.local:8080/api
         - --nvke-controller-token-file=/var/run/secrets/nvke-controller/token
         - --zap-log-level=debug

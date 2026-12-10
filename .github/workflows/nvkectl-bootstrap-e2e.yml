@@ -64,6 +64,23 @@ on:
       # The suite builds the controller from controller/Dockerfile, so a controller-only
       # change has to run it too.
       - 'controller/**'
+      # Unrelated controller subtrees: dedicated CI lanes or local dev helpers.
+      - '!controller/test/kubeadm/**'
+      - '!controller/test/oidctest/**'
+      - '!controller/test/openbao/**'
+      - '!controller/e2e/**'
+      - '!controller/hack/openapi-compat/**'
+      - '!controller/hack/chart-*-assertions.*'
+      - '!controller/hack/authz-demo/**'
+      - '!controller/hack/remote-sync/**'
+      - '!controller/hack/mac-vm-dev-*.sh'
+      - '!controller/hack/ci/nico-vms-e2e.sh'
+      - '!controller/hack/ci/kind-stack-from-release.sh'
+      - '!controller/hack/ci/kind-stack-from-release/**'
+      # CAPD and DSX-identity-only subtrees; never used by nvkectl bootstrap e2e.
+      - '!controller/hack/capd-reboot-controller/**'
+      - '!controller/deploy/capd-e2e/**'
+      - '!controller/hack/dsx-identity-exchange-mock/**'
       - 'auth/**'
       # The provisioned suite installs the site's stack from deploy/nico.
       - 'deploy/**'

@@ -15,7 +15,8 @@ SCRIPT = Path(__file__).with_name("provision.sh")
 
 
 class ProvisionSeriesGateTest(unittest.TestCase):
-    def invoke(self, root, *, requested, installed, snapshot_uri="https://snapshot.ubuntu.com/ubuntu/20261119T000000Z"):
+    def invoke(self, root, *, requested, installed, source="snapshot",
+               snapshot_uri="https://snapshot.ubuntu.com/ubuntu/20261119T000000Z"):
         release_file = root / "os-release"
         release_file.write_text(f'ID=ubuntu\nVERSION_ID="{installed}"\n')
         tools = root / "tools"
@@ -27,9 +28,10 @@ class ProvisionSeriesGateTest(unittest.TestCase):
         env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
                "ROOT_FS_LABEL": "root", "UBUNTU_SERIES": requested,
                "OS_RELEASE": str(release_file)}
-        env.pop("UBUNTU_SNAPSHOT_URI", None)
-        if snapshot_uri is not None:
-            env["UBUNTU_SNAPSHOT_URI"] = snapshot_uri
+        for name, value in (("UBUNTU_SOURCE", source), ("UBUNTU_SNAPSHOT_URI", snapshot_uri)):
+            env.pop(name, None)
+            if value is not None:
+                env[name] = value
         return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, check=False)
 
     def test_missing_snapshot_uri_fails_before_provisioning(self):
@@ -38,6 +40,19 @@ class ProvisionSeriesGateTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("UBUNTU_SNAPSHOT_URI", result.stderr)
             self.assertNotIn("reached-sudo", result.stderr)
+
+    def test_archive_build_needs_no_snapshot_uri(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.invoke(Path(tmp), requested="26.04", installed="26.04", source="archive", snapshot_uri=None)
+            self.assertEqual(result.returncode, 97, result.stderr)
+
+    def test_missing_or_unknown_source_fails_before_provisioning(self):
+        for source in (None, "live"):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as tmp:
+                result = self.invoke(Path(tmp), requested="26.04", installed="26.04", source=source)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("UBUNTU_SOURCE", result.stderr)
+                self.assertNotIn("reached-sudo", result.stderr)
 
     def test_mismatched_series_fails_before_provisioning(self):
         cases = [("26.04", "24.04"), ("24.04", "26.04")]
@@ -72,6 +87,13 @@ class ProvisionRunsTheImageTestsTest(unittest.TestCase):
         self.assertLess(self.index("sudo apt-get -y --purge autoremove"), tests)
         self.assertLess(tests, self.index("sudo rm -rf /var/lib/apt/lists/*"))
 
+    def test_only_a_snapshot_build_runs_the_image_tests(self):
+        # The live archive pins nothing to test against; boot-smoke still
+        # checks an archive image's sources.
+        tests = self.index("python3 /var/tmp/test_ubuntu_snapshot.py")
+        self.assertEqual(self.lines[tests - 1].strip(), 'if [[ "${UBUNTU_SOURCE}" == snapshot ]]; then')
+        self.assertEqual(self.lines[tests + 1].strip(), "fi")
+
     def test_the_image_tests_do_not_stay_in_the_image(self):
         self.assertLess(self.index("python3 /var/tmp/test_ubuntu_snapshot.py"),
                         self.index("rm -f /var/tmp/test_ubuntu_snapshot.py"))
@@ -90,6 +112,11 @@ Suites: noble-security
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 """
+ARCHIVE_SOURCES = {
+    "amd64": SNAPSHOT_SOURCES.replace(SNAPSHOT, "http://archive.ubuntu.com/ubuntu", 1)
+                             .replace(SNAPSHOT, "http://security.ubuntu.com/ubuntu", 1),
+    "arm64": SNAPSHOT_SOURCES.replace(SNAPSHOT, "http://ports.ubuntu.com/ubuntu-ports"),
+}
 
 
 def python_apt():
@@ -103,7 +130,7 @@ def python_apt():
 class BootSmokeSourcesTest(unittest.TestCase):
     """boot-smoke's apt-sources block, with this host's python3-apt reading fixture sources (#2206)."""
 
-    def run_block(self, files, expected=""):
+    def run_block(self, files, expected="", source="snapshot"):
         text = SCRIPT.with_name("boot-smoke.sh").read_text()
         block = text.split("# BEGIN apt-sources-check", 1)[1].split("# END apt-sources-check", 1)[0]
         block = block.split("\n", 1)[1]  # the rest of the BEGIN line is prose
@@ -115,8 +142,8 @@ class BootSmokeSourcesTest(unittest.TestCase):
             config = Path(tmp) / "apt.conf"
             config.write_text(f'Dir::Etc::sourcelist "{etc}/sources.list";\n'
                               f'Dir::Etc::sourceparts "{etc}/sources.list.d";\n')
-            script = "set -euo pipefail\nexpected_snapshot=$1\n" + block
-            return subprocess.run(["bash", "-c", script, "boot-smoke", expected],
+            script = "set -euo pipefail\nexpected_snapshot=$1\nubuntu_source=$2\n" + block
+            return subprocess.run(["bash", "-c", script, "boot-smoke", expected, source],
                                   env={**os.environ, "APT_CONFIG": str(config)},
                                   capture_output=True, text=True, check=False)
 
@@ -173,10 +200,50 @@ class BootSmokeSourcesTest(unittest.TestCase):
                 self.assertFailsNaming(self.run_block(self.image(**{"sources.list.d/ubuntu.sources": ""}), expected),
                                        "no apt source is the Ubuntu snapshot")
 
+    def test_archive_build_passes_with_the_live_archive_and_local_repo(self):
+        for arch, sources in ARCHIVE_SOURCES.items():
+            with self.subTest(arch=arch):
+                result = self.run_block(self.image(**{"sources.list.d/ubuntu.sources": sources}), source="archive")
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_archive_build_rejects_a_snapshot_or_other_mirror(self):
+        for uri in (SNAPSHOT, "http://mirror.example.org/ubuntu"):
+            with self.subTest(uri=uri):
+                stray = f"Types: deb\nURIs: {uri}\nSuites: noble\nComponents: main\n"
+                files = self.image(**{"sources.list.d/ubuntu.sources": ARCHIVE_SOURCES["amd64"],
+                                      "sources.list.d/stray.sources": stray})
+                self.assertFailsNaming(self.run_block(files, source="archive"), uri)
+
+    def test_archive_build_without_the_live_archive_fails(self):
+        self.assertFailsNaming(self.run_block(self.image(**{"sources.list.d/ubuntu.sources": ""}), source="archive"),
+                               "no apt source is the live Ubuntu archive")
+
     def test_second_snapshot_beside_the_expected_one_fails(self):
         older = "deb https://snapshot.ubuntu.com/ubuntu/20261118T000000Z noble main\n"
         self.assertFailsNaming(self.run_block(self.image(**{"sources.list.d/older.list": older}), SNAPSHOT),
                                "20261118T000000Z")
+
+
+class BootSmokeArgumentsTest(unittest.TestCase):
+    """boot-smoke's guest arguments survive ssh, which joins them with spaces for the guest's shell."""
+
+    def test_guest_reads_the_source_and_the_snapshot_whether_or_not_one_is_set(self):
+        text = SCRIPT.with_name("boot-smoke.sh").read_text()
+        words, rest = text.split("bash -s -- ", 1)[1].split(" <<'EOF'\n", 1)
+        preamble = rest.split('test "$(findmnt', 1)[0]
+        for source, snapshot in (("snapshot", SNAPSHOT), ("snapshot", ""), ("archive", "")):
+            with self.subTest(source=source, snapshot=snapshot):
+                env = {**os.environ, "ROOT_FS_LABEL": "root", "target_disk_bytes": "1",
+                       "UBUNTU_SOURCE": source, "UBUNTU_SNAPSHOT_URI": snapshot}
+                # What ssh does: expand the words here, join them with spaces,
+                # and hand the guest's shell one string to split again.
+                joined = subprocess.run(["bash", "-c", f'set -- {words}; echo "$*"'], env=env,
+                                        capture_output=True, text=True, check=True).stdout.rstrip("\n")
+                result = subprocess.run(["bash", "-c", f"bash -s -- {joined}"],
+                                        input=preamble + 'echo "${ubuntu_source}|${expected_snapshot}"\n',
+                                        capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), f"{source}|{snapshot}")
 
 
 class PackerUploadsTheImageTestsTest(unittest.TestCase):
@@ -188,6 +255,8 @@ class PackerUploadsTheImageTestsTest(unittest.TestCase):
                 provision = text.index('script           = "${local.project_root}/scripts/provision.sh"')
                 self.assertLess(upload, provision)
                 self.assertIn('"UBUNTU_SNAPSHOT_URI=${local.ubuntu_snapshot_uri}"', text[upload:provision + 1])
+                self.assertIn('"UBUNTU_SOURCE=${var.ubuntu_source}"', text[upload:provision + 1])
+                self.assertIn("ubuntu_source             = var.ubuntu_source", text)
 
 
 if __name__ == "__main__":

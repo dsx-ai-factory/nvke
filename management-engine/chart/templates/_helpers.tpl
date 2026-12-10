@@ -4,7 +4,7 @@
 {{/*
 Expand the name of the chart.
 */}}
-{{- define "management-engine.name" -}}
+{{- define "cluster-service.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
@@ -13,7 +13,7 @@ Create a default fully qualified app name.
 We truncate at 63 chars because some Kubernetes name fields are limited to this (by the DNS naming spec).
 If release name contains chart name it will be used as a full name.
 */}}
-{{- define "management-engine.fullname" -}}
+{{- define "cluster-service.fullname" -}}
 {{- if .Values.fullnameOverride }}
 {{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
 {{- else }}
@@ -30,7 +30,7 @@ If release name contains chart name it will be used as a full name.
 Namespace for generated references.
 Always uses the Helm release namespace.
 */}}
-{{- define "management-engine.namespaceName" -}}
+{{- define "cluster-service.namespaceName" -}}
 {{- .Release.Namespace }}
 {{- end }}
 
@@ -41,8 +41,8 @@ Takes a dict with:
   - .context: Template context (root context with .Values, .Release, etc.)
 Dynamically calculates safe truncation to ensure total name length <= 63 chars.
 */}}
-{{- define "management-engine.resourceName" -}}
-{{- $fullname := include "management-engine.fullname" .context }}
+{{- define "cluster-service.resourceName" -}}
+{{- $fullname := include "cluster-service.fullname" .context }}
 {{- $suffix := .suffix }}
 {{- $maxLen := sub 62 (len $suffix) | int }}
 {{- if gt (len $fullname) $maxLen }}
@@ -57,10 +57,10 @@ ServiceAccount name to use.
 If serviceAccount.enabled is false and serviceAccount.name is set, use that name.
 Otherwise, use the standard resourceName helper with "controller-manager" suffix.
 */}}
-{{- define "management-engine.serviceAccountName" -}}
+{{- define "cluster-service.serviceAccountName" -}}
 {{- if and (eq .Values.serviceAccount.enabled false) .Values.serviceAccount.name }}
 {{- .Values.serviceAccount.name }}
 {{- else }}
-{{- include "management-engine.resourceName" (dict "suffix" "controller-manager" "context" .) }}
+{{- include "cluster-service.resourceName" (dict "suffix" "controller-manager" "context" .) }}
 {{- end }}
 {{- end }}

@@ -8,9 +8,9 @@ version_settings(constraint=">=0.36.0")
 
 def register(ctx):
     for image, target in [
-        ("management-engine", "manager"),
-        ("management-engine-tenant-api", "tenant-api"),
-        ("management-engine-operator-api", "operator-api"),
+        ("cluster-service-manager", "manager"),
+        ("cluster-service-tenant-api", "tenant-api"),
+        ("cluster-service-operator-api", "operator-api"),
     ]:
         docker_build(
             image,
@@ -23,28 +23,28 @@ def register(ctx):
     # Keep the namespace and manager identity in their existing group.
     # Moving them between Tilt groups deletes the live objects.
     k8s_resource(
-        new_name="management-engine-config",
+        new_name="cluster-service-config",
         objects=[
             obj["metadata"]["name"] + ":" + obj["kind"].lower() + (":" + obj["metadata"]["namespace"] if obj["metadata"].get("namespace") else "")
             for obj in decode_yaml_stream(manifests)
             if obj["kind"] != "Deployment"
         ],
-        labels=["3-management-engine"],
+        labels=["3-cluster-service"],
     )
     metrics_port = os.getenv("METRICS_LOCAL_PORT", "")
-    controller_log_url = "http://localhost:" + os.getenv("TILT_PORT", "10350") + "/r/management-engine/overview?source=runtime&term=%22controller%22%3A%22"
+    controller_log_url = "http://localhost:" + os.getenv("TILT_PORT", "10350") + "/r/cluster-service/overview?source=runtime&term=%22controller%22%3A%22"
     k8s_resource(
-        "management-engine-controller-manager",
-        new_name="management-engine",
-        resource_deps=["nvke-controller", "management-engine-config", "management-engine-rest-config"],
+        "cluster-service-controller-manager",
+        new_name="cluster-service",
+        resource_deps=["nvke-controller", "cluster-service-config", "cluster-service-rest-config"],
         port_forwards=[metrics_port + ":8443"] if metrics_port else [],
-        labels=["3-management-engine"],
+        labels=["3-cluster-service"],
         links=[
             link(controller_log_url + "nvkecluster%22", "NVKECluster logs"),
         ],
     )
 
-    # Templates stay in management-engine-system, where config/dev applies them.
+    # Templates stay in cluster-service-system, where config/dev applies them.
     # The tenant API creates tenant-<id> when a caller creates a cluster.
     keycloak_ca = os.path.join(ctx.provider_dir, "hack/keycloak/.certs/tls.crt")
     if not os.path.exists(keycloak_ca):
@@ -55,7 +55,7 @@ def register(ctx):
         return {
             "apiVersion": "v1",
             "kind": "ConfigMap",
-            "metadata": {"name": name, "namespace": "management-engine-system"},
+            "metadata": {"name": name, "namespace": "cluster-service-system"},
             "data": data,
         }
 
@@ -74,14 +74,14 @@ def register(ctx):
             "roles.json": str(read_file(os.path.join(bundle, "roles.json"))),
         })))
         auth_objects.extend([
-            prefix + "-auth:configmap:management-engine-system",
-            prefix + "-authz:configmap:management-engine-system",
+            prefix + "-auth:configmap:cluster-service-system",
+            prefix + "-authz:configmap:cluster-service-system",
         ])
     k8s_resource(
-        new_name="management-engine-rest-config",
+        new_name="cluster-service-rest-config",
         objects=auth_objects,
-        resource_deps=["management-engine-config"],
-        labels=["3-management-engine"],
+        resource_deps=["cluster-service-config"],
+        labels=["3-cluster-service"],
     )
     for surface, port in [("tenant", 8082), ("operator", 8083)]:
         api = read_yaml(os.path.join(ctx.provider_dir, "config/dev/" + surface + "-api.yaml"))
@@ -107,23 +107,23 @@ def register(ctx):
         k8s_resource(
             new_name=name + "-config",
             objects=[
-                name + ":serviceaccount:management-engine-system",
+                name + ":serviceaccount:cluster-service-system",
                 name + ":" + role_kind,
                 name + ":" + role_kind + "binding",
             ],
-            resource_deps=["management-engine-rest-config"],
-            labels=["3-management-engine"],
+            resource_deps=["cluster-service-rest-config"],
+            labels=["3-cluster-service"],
         )
         k8s_yaml(encode_yaml(api))
         k8s_resource(
             name,
             resource_deps=[name + "-config"],
             port_forwards=[port_forward(port, 8080, host="127.0.0.1")],
-            labels=["3-management-engine"],
+            labels=["3-cluster-service"],
             links=[link("http://localhost:%d/v1/%s" % (port, "clusters" if surface == "tenant" else "cluster-releases"), surface + " API")],
         )
     cmd_button(
-        "management-engine-create-nvkecluster",
+        "cluster-service-create-nvkecluster",
         argv=["bash", "-c", """
           set -euo pipefail
           token="$("$TOKEN_SCRIPT")"
@@ -138,7 +138,7 @@ def register(ctx):
             "NVKECLUSTER_TEMPLATE": encode_json(read_yaml(os.path.join(ctx.provider_dir, "config/dev/nvkecluster.yaml"))),
             "TOKEN_SCRIPT": os.path.join(ctx.provider_dir, "hack/keycloak/token.sh"),
         },
-        resource="management-engine-tenant-api",
+        resource="cluster-service-tenant-api",
         icon_name="add_box",
         text="Create NVKECluster",
         inputs=[

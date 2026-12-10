@@ -78,7 +78,7 @@ func controllerCaseSet(description, dirPrefix string, defineSteps func(*fixture.
 			return []client.ObjectList{&internalv1.NVKEClusterList{}}
 		},
 		Setup: func(ctx SpecContext, tc *fixture.Case, _ fixture.CaseSet) {
-			tc.Client = client.WithFieldOwner(tc.Client, "management-engine-envtest")
+			tc.Client = client.WithFieldOwner(tc.Client, "cluster-service-envtest")
 			Expect(tc.CreateObjects(ctx)).To(Succeed())
 			backend := fake.New()
 			if input, exists := tc.Input("input_nvke_controller.yaml"); exists {

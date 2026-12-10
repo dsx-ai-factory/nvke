@@ -308,8 +308,10 @@ func changeAPIDefaults(t *testing.T) {
 	if err := json.Unmarshal(data, &defaults); err != nil {
 		t.Fatal(err)
 	}
-	defaults["tenantAPI"] = map[string]any{"service": map[string]any{"port": 8181}}
-	defaults["operatorAPI"] = map[string]any{"service": map[string]any{"port": 8282}}
+	merge(defaults, map[string]any{
+		"tenantAPI":   map[string]any{"service": map[string]any{"port": 8181}},
+		"operatorAPI": map[string]any{"service": map[string]any{"port": 8282}},
+	})
 	data, err = json.Marshal(defaults)
 	if err != nil {
 		t.Fatal(err)

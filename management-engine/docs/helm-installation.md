@@ -98,7 +98,9 @@ Each `tenantAPI` and `operatorAPI` section accepts these settings:
 | `serviceAccount.create`, `serviceAccount.name` | Create an identity or reference an existing ServiceAccount in the release namespace. |
 | `service.port` | Internal Service port, default `8080`, named `http`; targets the container's named `http` port on `8080`. |
 | `stateAccess.mode`, `stateAccess.kubeconfigSecret.name`, `.key`, `stateAccess.context` | Local ServiceAccount access or an existing remote kubeconfig reference. |
+| `auth.configMap.name`, `auth.secret.name`, `auth.mountPath` | Mount an auth bundle and set authentication and authorization arguments; optional. |
 | `args` | Additional server options, including `--field-naming=snake_case` or `--field-naming=camelCase`. |
+| `extraVolumes`, `extraVolumeMounts` | Mount site configuration, including the authentication and authorization files below. |
 
 With caller authorization enabled, the tenant API derives `tenant-<tenant ID>`
 from the verified caller and creates that labeled namespace on the first cluster
@@ -152,11 +154,48 @@ For release `cluster-service` with default naming, the Services are
 namespace. Names follow the chart's fullname settings with `-tenant-api` and
 `-operator-api` suffixes. Selectors include both the API component and Helm release;
 each Service targets only its corresponding Deployment. The tenant Service's
-named `http` port is the interface for subsequent route integration. Both APIs
-currently serve HTTP without caller authentication. Restrict access to trusted
-internal callers while the authentication and exposure integration is completed;
-the operator API remains internal. The chart's optional metrics NetworkPolicy
-selects the manager, so site policy must separately control API ingress and egress.
+named `http` port is the route backend. Both APIs serve HTTP internally; enable
+caller authentication before exposing them beyond trusted callers. The optional
+tenant route adds API ingress policies, while site policy controls other ingress
+and egress. The operator API remains internal.
+
+## API authentication and authorization
+
+Both APIs default to authentication and authorization off. To enable both,
+reference an operator-supplied ConfigMap or Secret in the release
+namespace:
+
+```yaml
+tenantAPI:
+  auth:
+    configMap:
+      name: tenant-authentication
+    mountPath: /etc/cluster-service-auth # default
+```
+
+Only the name is required. Set `secret.name` instead of `configMap.name` to mount
+a Secret; the two are mutually exclusive. The source must contain
+`authentication.yaml`,
+`authorization.yaml`, `roles.json` and `policies.cedar`.
+
+The chart mounts the source read-only, sets `--auth-config` to
+`mountPath/authentication.yaml`, and sets `--authz-dir` to `mountPath`. It creates
+neither ConfigMap nor Secret.
+Adapt the [tenant bundle](../config/auth/tenant) for your issuer, audience, tenant
+claim and group mappings. The equivalent `operatorAPI.auth` settings use the
+[operator bundle](../config/auth/operator) and a distinct API audience. The API
+validates the files at startup; restart it after authentication changes.
+
+A ConfigMap is sufficient for public trust settings and policy. Use a Secret
+when your deployment manages those files that way. The helper uses the filenames
+above. For a different authentication filename, separate directories or other
+layouts, leave both source names unset and supply `args`,
+`extraVolumes` and `extraVolumeMounts` directly. External TLS remains the Gateway's
+responsibility.
+
+The [JWT authentication](../../docs/adrs/20261106-configuration-driven-jwt-authentication.md)
+and [authorization](../../docs/adrs/20261106-pluggable-authorization.md) ADRs define
+these configuration contracts.
 
 ## Tenant API integration responsibilities
 
@@ -164,16 +203,17 @@ The chart packages the manager, state and independently enabled tenant and opera
 APIs. Each API has a separate Deployment, ServiceAccount and internal ClusterIP
 Service. The manager also has an optional metrics Service.
 The [tenant API registration design](https://docs.google.com/document/d/1sX8NWUMMkxvXnxeamuq0xBt4GnrFiRfueu6maI9d_1I/edit)
-describes the planned exposure integration; the detailed operator contract is
-tracked in [CLI-129](https://linear.app/nvidia/issue/CLI-129).
+describes the exposure integration. The chart provides the optional
+[tenant route](#tenant-gateway-route); the detailed operator contract is tracked
+in [CLI-129](https://linear.app/nvidia/issue/CLI-129).
 
 | Requirement | Chart / API packaging | Site operator or integration |
 | --- | --- | --- |
 | Services | Current chart supplies the optional manager metrics Service. CLI-126 supplies separate tenant and operator API Services. | Choose installation namespaces and supply the existing identities and configuration referenced by the workloads. |
-| Gateway or proxy | Follow-up exposure packaging adds an optional tenant HTTPRoute and Gateway ingress rule. | Supply a Gateway/listener or configure an existing proxy to target the tenant Service. |
+| Gateway or proxy | Optional tenant HTTPRoute and API ingress policies; see [Tenant Gateway route](#tenant-gateway-route). | Supply a Gateway/listener or configure an existing proxy to target the tenant Service. |
 | Request routing | The tenant exposure contract uses `/v1/` paths, forwards the caller's `Authorization` header unchanged, and uses HTTP from the entry point to the tenant Service. | Configure the entry point to honor that contract. |
 | TLS, hostname and DNS | Site-specific public names and certificates are supplied through integration settings. | Terminate external TLS and provide the hostname, certificate and DNS record. |
-| Network access | The current optional NetworkPolicy admits metrics scrapers. Tenant API ingress rules follow in exposure packaging. | Provide connectivity to the datastore Kubernetes API, NVKE controller and, for authenticated APIs, issuer discovery/JWKS endpoints; allow the entry point to reach the tenant Service. |
+| Network access | The current optional NetworkPolicy admits metrics scrapers. Route enablement adds tenant Gateway ingress and operator isolation policies. | Provide connectivity to the datastore Kubernetes API, NVKE controller and, for authenticated APIs, issuer discovery/JWKS endpoints; allow the entry point to reach the tenant Service. |
 | Operator API | API packaging supplies an internal Service; the exposure design publishes no operator route. | Restrict operator access to approved internal callers. |
 
 For DSX OS, the planned site overlay attaches the tenant route to the CSC's
@@ -181,7 +221,9 @@ shared HTTPS Gateway, using a hostname such as `cluster-<site>.<suffix>`. DSX OS
 integration supplies the site's certificate, DNS record and Gateway settings.
 Other operators provide their own Gateway or proxy and the equivalent inputs.
 The current DSX values example configures the co-located manager/state deployment;
-the tenant entry point is delivered by the follow-up API exposure work.
+DSX site wiring for the tenant route (Gateway, certificate and DNS) follows in
+[CLI-131](https://linear.app/nvidia/issue/CLI-131) through
+[CLI-133](https://linear.app/nvidia/issue/CLI-133).
 
 ## Tenant admission safeguards
 
@@ -221,12 +263,73 @@ reconciliation, remove the affected ValidatingAdmissionPolicyBinding, repair the
 namespace, and restore the reviewed binding before resuming reconciliation.
 Restarting the APIs does not disable retained policies.
 
+## Tenant Gateway route
+
+Enable `tenantAPI.route` to expose `/v1/` through an existing Gateway. The route
+and API ingress policies are off by default. Adapt and render the sample:
+
+```sh
+helm template cluster-service chart --namespace cluster-service-system -f config/samples/tenant-route-values.yaml
+```
+
+| Value | Purpose |
+| --- | --- |
+| `tenantAPI.route.hostname` | Tenant API DNS hostname. |
+| `tenantAPI.route.parentRef.name`, `.namespace`, `.sectionName` | Existing Gateway and HTTPS listener. |
+| `tenantAPI.networkPolicy.gatewayNamespace` | Gateway pod namespace, which may differ from the Gateway object's namespace. |
+| `tenantAPI.networkPolicy.gatewayPodSelector` | Required label map selecting Gateway data-plane pods within that namespace. |
+| `operatorAPI.networkPolicy.allowedNamespaces` | Allowed internal operator API client namespaces; defaults to none and must exclude the Gateway namespace. |
+
+Configure [API authentication and authorization](#api-authentication-and-authorization)
+before enabling the route. Route-enabled `tenantAPI.args` require `--flag=value`
+form. Supply `tenantAPI.auth.configMap.name`, `tenantAPI.auth.secret.name` or
+both `--auth-config` and `--authz-dir` manually. Helm requires exactly one
+nonempty value for each when the route is enabled; authentication alone does not
+separate tenants.
+
+The site supplies Gateway API CRDs/controller, DNS, TLS and a listener whose
+`allowedRoutes` admits the release namespace. The Gateway forwards the original
+path and Authorization header to the tenant Service over HTTP. Health endpoints
+and `/openapi.yaml` have no route.
+
+With an enforcing CNI, tenant API ingress requires both the Gateway namespace and
+pod labels to match. Operator API ingress permits explicitly allowed namespaces.
+They leave egress unchanged; other NetworkPolicies can add access.
+
+### Verify the route
+
+For a non-DSX Gateway test, install the state/RBAC and admission policies. Adapt
+`config/auth/tenant` for your issuer, audience, tenant claim and group mappings,
+then create the sample's ConfigMap in the release namespace:
+
+```sh
+kubectl -n cluster-service-system create configmap tenant-authentication \
+  --from-file=config/auth/tenant
+```
+
+Install the chart with the adapted
+[sample values](../config/samples/tenant-route-values.yaml). The tenant API creates
+tenant namespaces from caller identities.
+
+```sh
+kubectl -n cluster-service-system get httproute cluster-service-tenant-api -o yaml
+curl -i "https://${TENANT_API_HOST:?}/v1/clusters"
+curl -i -H "Authorization: Bearer ${TENANT_TOKEN:?}" "https://${TENANT_API_HOST:?}/v1/clusters"
+curl -i "https://${TENANT_API_HOST:?}/healthz"
+curl -i "https://${TENANT_API_HOST:?}/readyz"
+```
+
+Confirm `Accepted=True` and `ResolvedRefs=True`, `401` without a token, `200` with
+an authorized token, and no health route. Check that the route targets only the
+tenant Service and, from a Gateway-namespace pod, that the operator Service is
+unreachable. Record the Gateway/CNI versions, values and results.
+
 ## Separate installations
 
 Render state on its destination cluster:
 
 ```sh
-helm template cluster-service-state chart --namespace management-state-system -f config/samples/state-values.yaml > state.yaml
+helm template cluster-service-state chart --namespace cluster-service-state-system -f config/samples/state-values.yaml > state.yaml
 ```
 
 The state sample installs all six CRDs for a fresh datastore.
@@ -253,7 +356,7 @@ helm template cluster-service chart --namespace cluster-service-system -f config
 ```
 
 Create the referenced Secret in the controller's namespace before installation.
-Its configured key is mounted as `/etc/management-api/kubeconfig`; its
+Its configured key is mounted as `/etc/cluster-service/kubeconfig`. Its
 `current-context` selects the datastore connection. Issuance,
 delivery and rotation belong to the identity provisioning workflow. The chart
 renders references only. Set an explicit state namespace; install state and its
@@ -300,16 +403,6 @@ telemetry team before enabling site collection. Remote collection also needs
 the datastore identity configuration described above.
 
 ## CRD ownership, upgrades and retention
-
-Version `0.2.0` renames the development chart to `cluster-service`, with default
-release `cluster-service` in namespace `cluster-service-system`. To upgrade an
-existing development release in place, keep its release name and namespace and
-set `nameOverride: management-engine` to preserve resource names and selectors.
-With `make helm-deploy`, retain `HELM_RELEASE=management-engine` and
-`HELM_NAMESPACE=management-engine-system`, and include
-`--set nameOverride=management-engine` in `HELM_EXTRA_ARGS` alongside the required
-configuration. `fullnameOverride` alone does not preserve selectors. Using the
-new defaults creates a separate release rather than upgrading the old one.
 
 Chart version `0.2.0` changes the default from remote manager-only to combined
 local installation. Existing remote users must explicitly set `state.enabled=false`
