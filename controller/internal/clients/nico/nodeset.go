@@ -9,6 +9,9 @@ import (
 
 // ApplyNodeSetProvider sets newNodeSet's NICo payload from nodePool's.
 func (*Client) ApplyNodeSetProvider(nodePool db.NodePool, newNodeSet *db.NodeSet) error {
+	if err := rejectKarpenterNodePool(nodePool); err != nil {
+		return err
+	}
 	nicoNodePoolProvider, err := nodePool.NicoProvider()
 	if err != nil {
 		return err

@@ -23,7 +23,10 @@ const (
 	ConstraintNodePoolsClusterIDNameUnique = "node_pools_cluster_id_name_unique"
 )
 
-var ErrNodePoolNameNotUniqueInCluster = errors.New("node pool name not unique in cluster")
+var (
+	ErrNodePoolNameNotUniqueInCluster = errors.New("node pool name not unique in cluster")
+	ErrKarpenterNotSupported          = errors.New("karpenter node pools are not yet supported here")
+)
 
 type SpireAttestationMethod string
 
@@ -196,6 +199,52 @@ type LaunchLayerNodePoolProvider struct {
 	SecurityGroups      LaunchLayerSecurityGroups    `json:"security_groups,omitempty"`
 }
 
+type KarpenterNodePoolProvider struct {
+	VpcID             string   `json:"vpcID,omitempty"`
+	SubnetID          string   `json:"subnetID,omitempty"`
+	InstanceTypeID    string   `json:"instanceTypeID,omitempty"`
+	IpxeScript        string   `json:"ipxeScript,omitempty"`
+	OperatingSystemID string   `json:"operatingSystemID,omitempty"`
+	SSHKeyGroupIDs    []string `json:"sshKeyGroupIDs,omitempty"`
+	NodeClassName     string   `json:"nodeClassName,omitempty"`
+}
+
+func (k KarpenterNodePoolProvider) Validate() error {
+	if k.VpcID == "" {
+		return errors.New("karpenter.vpcID is required")
+	}
+	if k.SubnetID == "" {
+		return errors.New("karpenter.subnetID is required")
+	}
+	if k.InstanceTypeID == "" {
+		return errors.New("karpenter.instanceTypeID is required")
+	}
+	if k.IpxeScript != "" && k.OperatingSystemID != "" {
+		return errors.New("karpenter.ipxeScript and karpenter.operatingSystemID are mutually exclusive")
+	}
+	return nil
+}
+
+func (k KarpenterNodePoolProvider) Equal(other KarpenterNodePoolProvider) bool {
+	return k.VpcID == other.VpcID &&
+		k.SubnetID == other.SubnetID &&
+		k.InstanceTypeID == other.InstanceTypeID &&
+		k.IpxeScript == other.IpxeScript &&
+		k.OperatingSystemID == other.OperatingSystemID &&
+		k.NodeClassName == other.NodeClassName &&
+		stringSlicesSetEqual(k.SSHKeyGroupIDs, other.SSHKeyGroupIDs)
+}
+
+func stringSlicesSetEqual(a, b []string) bool {
+	return slices.Equal(sortedStrings(a), sortedStrings(b))
+}
+
+func sortedStrings(in []string) []string {
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // Equal reports whether two NicoNodePoolProvider values represent the same configuration.
 // SubnetIDs and VpcPrefixIDs are compared as sets (order-independent).
 func (n NicoNodePoolProvider) Equal(other NicoNodePoolProvider) bool {
@@ -328,6 +377,7 @@ type NodePool struct {
 	MachineLabels      map[string]string `bun:"type:jsonb,notnull,default:'{}'"`
 
 	LaunchLayer *LaunchLayerNodePoolProvider `bun:"launch_layer,type:jsonb"`
+	Karpenter   *KarpenterNodePoolProvider   `bun:"karpenter,type:jsonb"`
 
 	// NodeAgent is fixed at pool creation and pinned onto each node the pool
 	// creates. It is provider-independent.
@@ -392,6 +442,13 @@ func (n *NodePool) LaunchLayerProvider() (LaunchLayerNodePoolProvider, error) {
 	return *cloneLaunchLayerNodePoolProvider(*n.LaunchLayer), nil
 }
 
+func (n *NodePool) KarpenterProvider() (KarpenterNodePoolProvider, error) {
+	if n.Karpenter == nil {
+		return KarpenterNodePoolProvider{}, fmt.Errorf("%w: node pool %s karpenter", ErrMissingProviderPayload, n.ID)
+	}
+	return *cloneKarpenterNodePoolProvider(*n.Karpenter), nil
+}
+
 // ResolveProviderType infers the node pool's provider type from which
 // provider payload is set. NodePool has no persisted ProviderType field the
 // way Cluster does, so this is the node-pool equivalent of
@@ -404,6 +461,8 @@ func (n *NodePool) ResolveProviderType() (ProviderType, error) {
 		return ProviderTypeCAPI, nil
 	case n.LaunchLayer != nil:
 		return ProviderTypeLaunchLayer, nil
+	case n.Karpenter != nil:
+		return ProviderTypeKarpenter, nil
 	default:
 		return "", fmt.Errorf("%w: node pool %s has no provider payload set", ErrMissingProviderPayload, n.ID)
 	}
@@ -413,18 +472,28 @@ func (n *NodePool) SetNico(provider NicoNodePoolProvider) {
 	n.Nico = cloneNicoNodePoolProvider(provider)
 	n.Capi = nil
 	n.LaunchLayer = nil
+	n.Karpenter = nil
 }
 
 func (n *NodePool) SetCapi(provider CAPINodePoolProvider) {
 	n.Capi = cloneCAPINodePoolProvider(provider)
 	n.Nico = nil
 	n.LaunchLayer = nil
+	n.Karpenter = nil
 }
 
 func (n *NodePool) SetLaunchLayer(provider LaunchLayerNodePoolProvider) {
 	n.LaunchLayer = cloneLaunchLayerNodePoolProvider(provider)
 	n.Nico = nil
 	n.Capi = nil
+	n.Karpenter = nil
+}
+
+func (n *NodePool) SetKarpenter(provider KarpenterNodePoolProvider) {
+	n.Karpenter = cloneKarpenterNodePoolProvider(provider)
+	n.Nico = nil
+	n.Capi = nil
+	n.LaunchLayer = nil
 }
 
 func cloneNicoNodePoolProvider(provider NicoNodePoolProvider) *NicoNodePoolProvider {
@@ -465,6 +534,12 @@ func cloneLaunchLayerNodePoolProvider(provider LaunchLayerNodePoolProvider) *Lau
 			GPUNetworkInterface:     append([]string(nil), provider.SecurityGroups.GPUNetworkInterface...),
 		},
 	}
+}
+
+func cloneKarpenterNodePoolProvider(provider KarpenterNodePoolProvider) *KarpenterNodePoolProvider {
+	out := provider
+	out.SSHKeyGroupIDs = append([]string(nil), provider.SSHKeyGroupIDs...)
+	return &out
 }
 
 func cloneUUIDPtr(id *uuid.UUID) *uuid.UUID {

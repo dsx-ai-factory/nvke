@@ -13,6 +13,9 @@ import (
 // ApplyNodePoolNodePayload sets node's NICo payload to the instance type
 // pinned on nodePool.
 func (*Client) ApplyNodePoolNodePayload(nodePool db.NodePool, node *db.Node) error {
+	if err := rejectKarpenterNodePool(nodePool); err != nil {
+		return err
+	}
 	nicoNodePoolProvider, err := nodePool.NicoProvider()
 	if err != nil {
 		return err

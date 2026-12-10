@@ -37,6 +37,8 @@ func GetRebootAnnotationProvider(cluster db.Cluster) (RebootAnnotationProvider, 
 		return nico.New(), nil
 	case db.ProviderTypeLaunchLayer:
 		return launchlayer.New(), nil
+	case db.ProviderTypeKarpenter:
+		return nil, fmt.Errorf("unsupported provider type %q for cluster %s", cluster.ProviderType, cluster.ID)
 	default:
 		return nil, fmt.Errorf("unsupported provider type %q for cluster %s", cluster.ProviderType, cluster.ID)
 	}

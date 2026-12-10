@@ -40,6 +40,7 @@ type NodeSet struct {
 	Nico        *NicoNodePoolProvider        `bun:"nico,type:jsonb"`
 	Capi        *CAPINodePoolProvider        `bun:"capi,type:jsonb"`
 	LaunchLayer *LaunchLayerNodePoolProvider `bun:"launch_layer,type:jsonb"`
+	Karpenter   *KarpenterNodePoolProvider   `bun:"karpenter,type:jsonb"`
 
 	// NodeAgent is the pool's node-agent settings as of this snapshot.
 	NodeAgent *NodeAgentSettings `bun:"node_agent,type:jsonb"`
@@ -68,6 +69,8 @@ func NodePoolMatchesNodeSet(nodePool NodePool, current NodeSet) bool {
 		return current.Capi != nil && nodePool.Capi.Equal(*current.Capi)
 	case nodePool.LaunchLayer != nil:
 		return current.LaunchLayer != nil && nodePool.LaunchLayer.Equal(*current.LaunchLayer)
+	case nodePool.Karpenter != nil:
+		return current.Karpenter != nil && nodePool.Karpenter.Equal(*current.Karpenter)
 	default:
 		return false
 	}
@@ -94,6 +97,13 @@ func (n *NodeSet) LaunchLayerProvider() (LaunchLayerNodePoolProvider, error) {
 	return *cloneLaunchLayerNodePoolProvider(*n.LaunchLayer), nil
 }
 
+func (n *NodeSet) KarpenterProvider() (KarpenterNodePoolProvider, error) {
+	if n.Karpenter == nil {
+		return KarpenterNodePoolProvider{}, fmt.Errorf("%w: node set %s karpenter", ErrMissingProviderPayload, n.ID)
+	}
+	return *cloneKarpenterNodePoolProvider(*n.Karpenter), nil
+}
+
 // ResolveProviderType infers the node set's provider type from which
 // provider payload is set. NodeSet has no persisted ProviderType field the
 // way Cluster does, so this is the node-set equivalent of
@@ -106,6 +116,8 @@ func (n *NodeSet) ResolveProviderType() (ProviderType, error) {
 		return ProviderTypeCAPI, nil
 	case n.LaunchLayer != nil:
 		return ProviderTypeLaunchLayer, nil
+	case n.Karpenter != nil:
+		return ProviderTypeKarpenter, nil
 	default:
 		return "", fmt.Errorf("%w: node set %s has no provider payload set", ErrMissingProviderPayload, n.ID)
 	}
@@ -115,18 +127,28 @@ func (n *NodeSet) SetNico(provider NicoNodePoolProvider) {
 	n.Nico = cloneNicoNodePoolProvider(provider)
 	n.Capi = nil
 	n.LaunchLayer = nil
+	n.Karpenter = nil
 }
 
 func (n *NodeSet) SetCapi(provider CAPINodePoolProvider) {
 	n.Capi = cloneCAPINodePoolProvider(provider)
 	n.Nico = nil
 	n.LaunchLayer = nil
+	n.Karpenter = nil
 }
 
 func (n *NodeSet) SetLaunchLayer(provider LaunchLayerNodePoolProvider) {
 	n.LaunchLayer = cloneLaunchLayerNodePoolProvider(provider)
 	n.Nico = nil
 	n.Capi = nil
+	n.Karpenter = nil
+}
+
+func (n *NodeSet) SetKarpenter(provider KarpenterNodePoolProvider) {
+	n.Karpenter = cloneKarpenterNodePoolProvider(provider)
+	n.Nico = nil
+	n.Capi = nil
+	n.LaunchLayer = nil
 }
 
 type NodeSetFilters struct {
