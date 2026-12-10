@@ -64,9 +64,11 @@ provider_charts=("$tmp/charts/"*.tgz)
 kind create cluster --name "$cluster" --kubeconfig "$kubeconfig" --wait 3m
 kind load docker-image "$provider_image" --name "$cluster"
 
-# Use only the temporary cluster and clusterctl config regardless of host defaults.
-printf 'cert-manager:\n  version: "%s"\n' "$cert_manager_version" >"$tmp/clusterctl.yaml"
-clusterctl init --kubeconfig "$kubeconfig" --config "$tmp/clusterctl.yaml" \
+# Let clusterctl expand the override path inside its temporary config.
+# shellcheck disable=SC2016
+printf 'overridesFolder: "${NVKE_SMOKE_OVERRIDES}"\ncert-manager:\n  version: "%s"\n' \
+  "$cert_manager_version" >"$tmp/clusterctl.yaml"
+NVKE_SMOKE_OVERRIDES="$tmp/overrides" clusterctl init --kubeconfig "$kubeconfig" --config "$tmp/clusterctl.yaml" \
   --core "cluster-api:$capi_version" --bootstrap "kubeadm:$capi_version" \
   --control-plane "kubeadm:$capi_version" --wait-providers
 
@@ -99,14 +101,27 @@ sync_and_check() {
     echo 'The PostgreSQL chart created its own Secret.' >&2
     exit 1
   fi
-  # Send the original test password over stdin and check the pod's credentials.
+  # Read the original password from stdin. Socket readiness can precede TCP.
   # shellcheck disable=SC2016
-  kubectl --kubeconfig "$kubeconfig" -n postgres exec -i deploy/postgres-postgresql -- sh -ec '
+  kubectl --kubeconfig "$kubeconfig" -n postgres exec -i deploy/postgres-postgresql -- timeout 60s sh -ec '
     test "$POSTGRES_USER" = nvke_smoke
     PGPASSWORD="$(cat)"
     test "$POSTGRES_PASSWORD" = "$PGPASSWORD"
-    export PGPASSWORD
-    test "$(psql -h postgres-postgresql -U "$POSTGRES_USER" -d postgres -Atqc "SELECT 1")" = 1
+    export PGPASSWORD PGCONNECT_TIMEOUT=2 LC_ALL=C
+    query() {
+      psql -wX -h postgres-postgresql -U "$POSTGRES_USER" -d postgres -Atqc "SELECT 1"
+    }
+    until result="$(query)"; do sleep 1; done
+    test "$result" = 1
+
+    if rejected="$(PGPASSWORD=wrong-for-smoke-test query 2>&1)"; then
+      echo "PostgreSQL accepted an incorrect password." >&2
+      exit 1
+    fi
+    case "$rejected" in
+      *"password authentication failed"*) ;;
+      *) printf "%s\n" "$rejected" >&2; exit 1 ;;
+    esac
   ' <"$tmp/password"
 }
 

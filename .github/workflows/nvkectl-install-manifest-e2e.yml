@@ -3,11 +3,10 @@
 
 name: nvkectl install manifest e2e
 
-# Start with the source-chart smoke test. Add a separate job that invokes
-# nvkectl bootstrap site once the install manifest contract and CLI land.
+# Exercise the PostgreSQL and provisioned-provider source charts on Kind.
 on:
   pull_request:
-    paths:
+    paths: &helmfile-smoke-paths
       - '.dockerignore'
       - '.github/actions/setup-kind/**'
       - '.github/workflows/nvkectl-install-manifest-e2e.yml'
@@ -17,24 +16,31 @@ on:
       - 'make/**'
       - 'go.work'
       - 'go.work.sum'
+      - '**/go.mod'
+      - '**/go.sum'
+      - 'hack/check-tool-version.sh'
       - 'cli/e2e/bootstrap-with-manifest/**'
       - 'cluster-api-provider-provisioned/**'
       - 'controller/deploy/charts/postgresql/**'
       - 'controller/THIRD_PARTY_NOTICES.md'
+  push:
+    branches: [main]
+    paths: *helmfile-smoke-paths
   workflow_dispatch: {}
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: nvkectl-install-manifest-e2e-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   helmfile-smoke:
     name: Helmfile source-chart smoke
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
+    permissions:
+      contents: read
     env:
       PROVIDER_IMAGE: docker.io/library/cluster-api-provider-provisioned:helmfile-smoke
     steps:
@@ -47,10 +53,14 @@ jobs:
         id: versions
         run: |
           set -euo pipefail
+          kind=$(make --no-print-directory print-KIND_VERSION)
+          kubectl=$(make --no-print-directory print-KUBECTL_VERSION)
+          helm=$(make --no-print-directory print-HELM_VERSION)
+          : "${kind:?missing KIND_VERSION}" "${kubectl:?missing KUBECTL_VERSION}" "${helm:?missing HELM_VERSION}"
           {
-            echo "kind=$(make --no-print-directory print-KIND_VERSION)"
-            echo "kubectl=$(make --no-print-directory print-KUBECTL_VERSION)"
-            echo "helm=$(make --no-print-directory print-HELM_VERSION)"
+            echo "kind=$kind"
+            echo "kubectl=$kubectl"
+            echo "helm=$helm"
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up Kind and kubectl
@@ -71,15 +81,17 @@ jobs:
           clusterctl_sha256=$(make --no-print-directory print-CLUSTERCTL_SHA256_ARM64)
           helmfile_version=$(make --no-print-directory print-HELMFILE_VERSION)
           helmfile_sha256=$(make --no-print-directory print-HELMFILE_SHA256_LINUX_ARM64)
+          : "${capi_version:?missing CAPI_VERSION}" "${clusterctl_sha256:?missing CLUSTERCTL_SHA256_ARM64}"
+          : "${helmfile_version:?missing HELMFILE_VERSION}" "${helmfile_sha256:?missing HELMFILE_SHA256_LINUX_ARM64}"
           bin=$(mktemp -d "$RUNNER_TEMP/install-tools.XXXXXXXX")
           cd "$bin"
 
-          curl -fsSL --retry 5 -o clusterctl \
+          curl -fsSL --retry 8 --retry-all-errors --retry-max-time 240 -o clusterctl \
             "https://github.com/kubernetes-sigs/cluster-api/releases/download/${capi_version}/clusterctl-linux-arm64"
           printf '%s  clusterctl\n' "$clusterctl_sha256" | sha256sum -c -
           chmod +x clusterctl
 
-          curl -fsSL --retry 5 -o helmfile.tar.gz \
+          curl -fsSL --retry 8 --retry-all-errors --retry-max-time 240 -o helmfile.tar.gz \
             "https://github.com/helmfile/helmfile/releases/download/${helmfile_version}/helmfile_${helmfile_version#v}_linux_arm64.tar.gz"
           printf '%s  helmfile.tar.gz\n' "$helmfile_sha256" | sha256sum -c -
           tar -xzf helmfile.tar.gz helmfile
@@ -90,4 +102,6 @@ jobs:
         run: docker build -t "$PROVIDER_IMAGE" -f cluster-api-provider-provisioned/Dockerfile .
 
       - name: Run Helmfile source-chart smoke test
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: cli/e2e/bootstrap-with-manifest/helmfile-smoke.sh "$PROVIDER_IMAGE"
