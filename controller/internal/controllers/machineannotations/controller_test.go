@@ -19,6 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllers/dbreconcile"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -144,6 +145,67 @@ func TestReconcileLeavesMachineUnchanged(t *testing.T) {
 			after := getMachine(t, controller.k8sClient)
 			require.Equal(t, before.ResourceVersion, after.ResourceVersion)
 			require.Equal(t, before.Annotations, after.Annotations)
+		})
+	}
+}
+
+func TestReconcileKeepsTheClusterScopedIdentity(t *testing.T) {
+	t.Parallel()
+	const clusterID = "4f6c1c1e-0000-4000-8000-000000000001"
+
+	tests := map[string]struct {
+		scoped      bool
+		annotations map[string]string
+		want        map[string]string // absent from want means absent from the Machine
+	}{
+		"restored on a cluster-scoped node": {
+			scoped:      true,
+			annotations: map[string]string{keys.MachineHostID.String(): testNodeID},
+			want: map[string]string{
+				keys.MachineAgentIdentityCluster.String(): clusterID,
+				shared.ClusterScopedSpireEntryHook:        "nvke",
+			},
+		},
+		"a changed cluster is put back": {
+			scoped: true,
+			annotations: map[string]string{
+				keys.MachineHostID.String():               testNodeID,
+				keys.MachineAgentIdentityCluster.String(): uuid.NewString(),
+				shared.ClusterScopedSpireEntryHook:        "nvke",
+			},
+			want: map[string]string{
+				keys.MachineAgentIdentityCluster.String(): clusterID,
+				shared.ClusterScopedSpireEntryHook:        "nvke",
+			},
+		},
+		"removed from a node that did not pin it": {
+			annotations: map[string]string{
+				keys.MachineHostID.String():               testNodeID,
+				keys.MachineAgentIdentityCluster.String(): clusterID,
+				shared.ClusterScopedSpireEntryHook:        "nvke",
+			},
+			want: map[string]string{},
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			node := db.Node{
+				ID: uuid.MustParse(testNodeID), Name: "worker-0", ClusterID: uuid.MustParse(clusterID), ControlPlane: true,
+				SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodTPM, AgentIdentityClusterScoped: test.scoped,
+			}
+			controller := newTestController(t, node, newMachine(test.annotations))
+
+			_, err := controller.Reconcile(t.Context(), dbreconcile.Key{ID: node.ID})
+			require.NoError(t, err)
+
+			machine := getMachine(t, controller.k8sClient)
+			for _, key := range []string{keys.MachineAgentIdentityCluster.String(), shared.ClusterScopedSpireEntryHook} {
+				want, wanted := test.want[key]
+				got, present := machine.Annotations[key]
+				require.Equal(t, wanted, present, key)
+				require.Equal(t, want, got, key)
+			}
 		})
 	}
 }

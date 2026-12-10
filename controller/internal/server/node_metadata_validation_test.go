@@ -253,6 +253,7 @@ func TestValidateMachineMetadata_Inputs(t *testing.T) {
 		NodeAgentExternalMTLSEnabled: true,
 		NodeAgentTLSJWTEnabled:       true,
 		SpireAttestationMethod:       db.SpireAttestationMethodJoinToken,
+		AgentIdentityClusterScoped:   true,
 	}) {
 		maxValueBytes -= len(key) + len(value)
 	}
@@ -323,10 +324,13 @@ func TestValidateMachineMetadata_Inputs(t *testing.T) {
 }
 
 func TestMachineMetadata_ConnectionContractReserved(t *testing.T) {
-	for _, owned := range []keys.Key{keys.MachineAgentConnection, keys.MachineSpireAttestationMethod, keys.MachineSpiffeEnabled} {
-		for _, key := range owned.All() {
-			err := validateMachineMetadata(map[string]string{key: "forged"}, nil, []string{key}, nil)
-			require.ErrorContains(t, err, "controller-owned")
-		}
+	owned := []keys.Key{keys.MachineAgentConnection, keys.MachineSpireAttestationMethod, keys.MachineSpiffeEnabled, keys.MachineAgentIdentityCluster}
+	forbidden := []string{shared.ClusterScopedSpireEntryHook}
+	for _, key := range owned {
+		forbidden = append(forbidden, key.All()...)
+	}
+	for _, key := range forbidden {
+		err := validateMachineMetadata(map[string]string{key: "forged"}, nil, []string{key}, nil)
+		require.ErrorContains(t, err, "controller-owned", "%s cannot be allowlisted", key)
 	}
 }

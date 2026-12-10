@@ -155,6 +155,8 @@ type TLSJWTConfig struct {
 	DSXIdentityExchangeURL string   `json:"dsxIdentityExchangeURL"`
 	SubjectTenant          string   `json:"subjectTenant"`
 	SubjectService         string   `json:"subjectService"`
+	// CPNodeAgentSubjectTrustDomain is optional: only clusters with external PKI have cluster-scoped agents.
+	CPNodeAgentSubjectTrustDomain string `json:"cpNodeAgentSubjectTrustDomain"`
 }
 
 // OIDCConfig carries the management-plane shared provider and the fleet-wide
@@ -726,7 +728,22 @@ func (t *TLSJWTConfig) validate() error {
 	if err := requireDNSLabel("subjectTenant", t.SubjectTenant); err != nil {
 		return err
 	}
-	return requireDNSLabel("subjectService", t.SubjectService)
+	if err := requireDNSLabel("subjectService", t.SubjectService); err != nil {
+		return err
+	}
+	if t.CPNodeAgentSubjectTrustDomain == "" {
+		return nil
+	}
+	if err := requireUnpadded("cpNodeAgentSubjectTrustDomain", t.CPNodeAgentSubjectTrustDomain); err != nil {
+		return err
+	}
+	if _, err := spiffeid.TrustDomainFromString(t.CPNodeAgentSubjectTrustDomain); err != nil {
+		return fmt.Errorf("cpNodeAgentSubjectTrustDomain must be a SPIFFE trust domain: %w", err)
+	}
+	if t.CPNodeAgentSubjectTrustDomain == t.SubjectTrustDomain {
+		return errors.New("cpNodeAgentSubjectTrustDomain must differ from subjectTrustDomain: DSX Identity gives each service its own")
+	}
+	return nil
 }
 
 // requireDNSLabel checks one segment of the canonical local SPIFFE ID that DSX

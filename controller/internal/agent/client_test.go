@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -22,6 +23,8 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	nvkeproto "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
+
+	"github.com/dsx-ai-factory/nvke/auth/authn"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -255,6 +258,29 @@ func TestUnit_NodeAgentClientUsesPinnedSecurityProfile(t *testing.T) {
 			require.ErrorContains(t, err, params.wantErr)
 		})
 	}
+}
+
+func TestUnit_ClusterScopedTLSJWTNodeNeedsItsTrustDomain(t *testing.T) {
+	t.Parallel()
+	node := db.Node{
+		IP: "127.0.0.1", SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS,
+		NodeAgentExternalMTLSEnabled: true, NodeAgentTLSJWTEnabled: true, AgentIdentityClusterScoped: true,
+		ID: uuid.New(), ClusterID: uuid.New(),
+	}
+	client := &NodeAgentClient{transport: &Transport{
+		cfg: config.Config{NodeAgent: config.NodeAgentConfig{Port: "15005", TLSJWT: config.TLSJWTConfig{
+			SubjectTrustDomain: "nke.region-1.node-agent.p1",
+		}}},
+		externalClientCertificate: &tls.Certificate{},
+		tlsJWTVerifier:            &authn.Verifier{},
+	}}
+
+	_, cleanup, err := client.getGRPCConnection(t.Context(), node)
+	if cleanup != nil {
+		cleanup()
+	}
+
+	require.ErrorContains(t, err, "cpNodeAgentSubjectTrustDomain is not set", "never checked against the plain agents' trust domain")
 }
 
 func TestUnit_PreflightOtherChecksStayNative(t *testing.T) {

@@ -63,6 +63,18 @@ func TestUnit_ExchangeSubject(t *testing.T) {
 			wantService:  "dsx",
 			wantResource: []resourceClaim{{"bm", "45f59791-87df-4e85-9430-e565166ad020"}},
 		},
+		"cluster-scoped node agent keeps its cluster ahead of its host": {
+			region: "datahall-1",
+			input: "spiffe://datahall-1.nke.local/tenant/tenant-a/service/cp-node-agent/cluster/4f6c1c1e-0000-4000-8000-000000000001" +
+				"/bm/45f59791-87df-4e85-9430-e565166ad020",
+			want: "spiffe://tenant-a.datahall-1.cp-node-agent.nvid.id/cluster/4f6c1c1e-0000-4000-8000-000000000001" +
+				"/bm/45f59791-87df-4e85-9430-e565166ad020",
+			wantTenant:  "tenant-a",
+			wantService: "cp-node-agent",
+			wantResource: []resourceClaim{
+				{"cluster", "4f6c1c1e-0000-4000-8000-000000000001"}, {"bm", "45f59791-87df-4e85-9430-e565166ad020"},
+			},
+		},
 	}
 	for name, params := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -91,6 +103,12 @@ func TestUnit_ExchangeSubjectRejectsUnsupportedSource(t *testing.T) {
 		"unrelated workload": {path: "/nke-service/nke-controller", wantErr: "invalid local SPIFFE identity path"},
 		"legacy node agent":  {path: "/host/45f59791-87df-4e85-9430-e565166ad020", wantErr: "invalid local SPIFFE identity path"},
 		"unpaired suffix":    {path: "/tenant/nke/service/nvke-controller/bm/cwe/role", wantErr: "complete type/ID pairs"},
+		"a cluster but no host": {
+			path: "/tenant/nke/service/cp-node-agent/cluster/4f6c1c1e-0000-4000-8000-000000000001", wantErr: "unsupported resource type",
+		},
+		"a cluster ahead of a non-host": {
+			path: "/tenant/nke/service/cp-node-agent/cluster/c1/process/agent", wantErr: "unsupported resource type",
+		},
 	}
 	for name, params := range tests {
 		t.Run(name, func(t *testing.T) {
