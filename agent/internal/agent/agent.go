@@ -228,8 +228,9 @@ type NodeAgentServer struct {
 	fetchX509SVID          func(context.Context, string) (*x509svid.SVID, error)
 
 	// VaultJWT fetches the JWT this agent presents to Vault when an init asks for external PKI. Nil refuses such
-	// an init.
-	VaultJWT vaultjwt.FetchFunc
+	// an init, for the reason in VaultJWTUnavailable when there is one.
+	VaultJWT            vaultjwt.FetchFunc
+	VaultJWTUnavailable error
 
 	// etcdHealthTimeout bounds how long the etcd manifest and defragmentation
 	// RPCs wait for the local member to report healthy after a restart. Zero

@@ -59,14 +59,15 @@ func vaultJWT(context.Context, string) (string, error) { return "agent.jwt", nil
 // the request and never runs kubeadm, so the cluster's CAs are never self-signed in its place.
 func TestExecuteKubeadmInitRefusesExternalPKIThatCannotSucceed(t *testing.T) {
 	tests := []struct {
-		name     string
-		opt      *pb.ExternalPKI
-		files    []*pb.File
-		config   string
-		args     []string
-		vaultJWT func(context.Context, string) (string, error)
-		wantCode codes.Code
-		wantErr  string
+		name        string
+		opt         *pb.ExternalPKI
+		files       []*pb.File
+		config      string
+		args        []string
+		vaultJWT    func(context.Context, string) (string, error)
+		unavailable error
+		wantCode    codes.Code
+		wantErr     string
 	}{
 		{
 			name:     "invalid option",
@@ -121,6 +122,13 @@ func TestExecuteKubeadmInitRefusesExternalPKIThatCannotSucceed(t *testing.T) {
 			wantCode: codes.FailedPrecondition,
 			wantErr:  "this agent has none configured",
 		},
+		{
+			name:        "no Vault JWT source, with the reason",
+			opt:         validExternalPKI(),
+			unavailable: errors.New("the token comes from the DSX metadata service"),
+			wantCode:    codes.FailedPrecondition,
+			wantErr:     "this agent has none: the token comes from the DSX metadata service",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -131,6 +139,8 @@ func TestExecuteKubeadmInitRefusesExternalPKIThatCannotSucceed(t *testing.T) {
 				Persister:  &MockPersister{},
 				NodeStatus: &NodeStatus{Status: NotReadyStatus},
 				VaultJWT:   tt.vaultJWT,
+
+				VaultJWTUnavailable: tt.unavailable,
 			}
 
 			_, err := server.ExecuteKubeadmInit(context.Background(), &pb.KubeadmInitRequest{

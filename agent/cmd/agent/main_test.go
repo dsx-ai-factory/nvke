@@ -371,13 +371,13 @@ func TestBuildVaultJWT(t *testing.T) {
 			wantSource: "dsx-exchange",
 		},
 		{
-			name: "from the DSX metadata service",
+			name: "none from the DSX metadata service: that identity has no cluster in it",
 			cfg: AgentConfig{
 				GRPCAuthMode:           authModeTLSJWT,
 				DSXIdentityMetadataURL: "http://169.254.169.254",
 				DSXIdentityTimeout:     time.Second,
 			},
-			wantSource: "dsx-metadata",
+			wantErr: "not supported yet on a node whose agent takes its token from the DSX metadata service",
 		},
 		{
 			name: "an unusable exchange endpoint",

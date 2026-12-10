@@ -48,6 +48,9 @@ func (s *NodeAgentServer) checkExternalPKI(req *pb.KubeadmInitRequest) error {
 		return status.Errorf(codes.InvalidArgument, "external PKI: %v", err)
 	}
 	if s.VaultJWT == nil {
+		if s.VaultJWTUnavailable != nil {
+			return status.Errorf(codes.FailedPrecondition, "external PKI needs a Vault JWT source, and this agent has none: %v", s.VaultJWTUnavailable)
+		}
 		return status.Error(codes.FailedPrecondition, "external PKI needs a Vault JWT source, and this agent has none configured")
 	}
 	return nil

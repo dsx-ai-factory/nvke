@@ -515,7 +515,8 @@ func initializeNodeServer(cfg AgentConfig) *server.NodeAgentServer {
 	agentServer.SPIFFESocketPath = cfg.SPIFFESocketPath
 	agentServer.ControlPlaneEndpointGate = cfg.ControlPlaneEndpointGate
 	if fetch, source, err := buildVaultJWT(cfg); err != nil {
-		slog.Error("no vault jwt source, so external PKI inits will be refused", "err", err)
+		slog.Warn("no vault jwt source, so external PKI inits will be refused", "err", err)
+		agentServer.VaultJWTUnavailable = err
 	} else {
 		agentServer.VaultJWT = fetch
 		slog.Info("vault jwt source for external PKI", "source", source)
@@ -529,18 +530,20 @@ func initializeNodeServer(cfg AgentConfig) *server.NodeAgentServer {
 	return agentServer
 }
 
+// errMetadataServiceIdentity explains why an agent that takes its token from the DSX metadata service has no Vault
+// JWT source.
+var errMetadataServiceIdentity = errors.New("external PKI is not supported yet on a node whose agent takes its token " +
+	"from the DSX metadata service: DSX, not NVKE, registers that identity, with no cluster in it, so the cluster's " +
+	"Vault role would refuse it")
+
 // buildVaultJWT returns where the agent gets the JWT it presents to Vault for external PKI, matching how it gets
-// the controller's token: the DSX metadata service, SPIRE's JWT-SVID exchanged through DSX Identity, or SPIRE's
-// JWT-SVID itself. Nothing is fetched until an external-PKI init asks.
+// the controller's token: SPIRE's JWT-SVID exchanged through DSX Identity, or SPIRE's JWT-SVID itself. Nothing is
+// fetched until an external-PKI init asks. An agent that takes its token from the DSX metadata service has none.
 func buildVaultJWT(cfg AgentConfig) (vaultjwt.FetchFunc, string, error) {
 	svids := tlsjwt.WorkloadAPISVIDs(workloadAPIJWTSVIDs{socketPath: cfg.SPIFFESocketPath})
 	switch {
 	case cfg.DSXIdentityMetadataURL != "":
-		metadata, err := tlsjwt.NewMetadataClient(cfg.DSXIdentityMetadataURL, cfg.DSXIdentityTimeout)
-		if err != nil {
-			return nil, "", fmt.Errorf("creating dsx metadata service client: %w", err)
-		}
-		return vaultjwt.FromMetadata(metadata), "dsx-metadata", nil
+		return nil, "", errMetadataServiceIdentity
 	case cfg.DSXIdentityExchangeURL != "":
 		exchanger, err := tlsjwt.NewExchangeClient(cfg.DSXIdentityExchangeURL, cfg.DSXIdentityCABundle, cfg.DSXIdentityTimeout)
 		if err != nil {
