@@ -707,6 +707,7 @@ func main() {
 		managementK8sClient,
 		server.WithFleetOIDC(&controllerCfg.OIDC),
 		server.WithAllowLegacyCalicoClusterCreation(controllerCfg.AllowLegacyCalicoClusterCreation),
+		server.WithSharedMaterialDefaultMode(db.SharedMaterialMode(controllerCfg.SharedMaterial.EffectiveDefaultMode())),
 		server.WithNodeAgentClient(nodeAgentClient),
 		server.WithAuthorization(authorize),
 	)

@@ -74,6 +74,40 @@ type Config struct {
 	ClusterSelfAdoptionEnabled               bool                       `json:"clusterSelfAdoptionEnabled"`
 
 	ControlPlaneFailureDomainFallback ControlPlaneFailureDomainFallbackConfig `json:"controlPlaneFailureDomainFallback"`
+	SharedMaterial                    SharedMaterialConfig                    `json:"sharedMaterial"`
+}
+
+// SharedMaterialConfig sets the shared-material mode a cluster create that
+// names none gets.
+type SharedMaterialConfig struct {
+	// DefaultMode is the mode a create request with no sharedMaterialMode
+	// stores: sealed, or legacy for a site whose node agents lack the relay.
+	// Empty means sealed. Use EffectiveDefaultMode.
+	DefaultMode string `json:"defaultMode"`
+}
+
+// Shared-material modes DefaultMode accepts.
+const (
+	SharedMaterialModeSealed = "sealed"
+	SharedMaterialModeLegacy = "legacy"
+)
+
+// EffectiveDefaultMode returns DefaultMode, or sealed when it is empty.
+func (s SharedMaterialConfig) EffectiveDefaultMode() string {
+	if s.DefaultMode == "" {
+		return SharedMaterialModeSealed
+	}
+	return s.DefaultMode
+}
+
+// validate accepts an empty, sealed or legacy defaultMode.
+func (s SharedMaterialConfig) validate() error {
+	switch s.DefaultMode {
+	case "", SharedMaterialModeSealed, SharedMaterialModeLegacy:
+		return nil
+	default:
+		return fmt.Errorf("defaultMode %q is invalid: must be %q or %q", s.DefaultMode, SharedMaterialModeSealed, SharedMaterialModeLegacy)
+	}
 }
 
 // KubeVipConfig configures kube-vip BGP ASNs.
@@ -537,6 +571,10 @@ func (c *Config) Validate() error {
 
 	if err := c.ControlPlaneFailureDomainFallback.validate(); err != nil {
 		return fmt.Errorf("controlPlaneFailureDomainFallback: %w", err)
+	}
+
+	if err := c.SharedMaterial.validate(); err != nil {
+		return fmt.Errorf("sharedMaterial: %w", err)
 	}
 
 	return nil
