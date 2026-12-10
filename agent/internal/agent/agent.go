@@ -227,10 +227,9 @@ type NodeAgentServer struct {
 	spireAgentWaitTimeout  time.Duration // overrides the SVID wait timeout in tests
 	fetchX509SVID          func(context.Context, string) (*x509svid.SVID, error)
 
-	// VaultJWT fetches the JWT this agent presents to Vault when an init asks for external PKI. Nil refuses such
-	// an init, for the reason in VaultJWTUnavailable when there is one.
-	VaultJWT            vaultjwt.FetchFunc
-	VaultJWTUnavailable error
+	// VaultJWTSource builds the fetcher of the JWT this agent presents to Vault, when an init asks for external PKI.
+	// Its error, or a nil source, refuses such an init.
+	VaultJWTSource func() (vaultjwt.FetchFunc, error)
 
 	// etcdHealthTimeout bounds how long the etcd manifest and defragmentation
 	// RPCs wait for the local member to report healthy after a restart. Zero

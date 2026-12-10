@@ -18,6 +18,7 @@ import (
 	yaml "gopkg.in/yaml.v2"
 
 	"github.com/dsx-ai-factory/nvke/agent/internal/externalpki"
+	"github.com/dsx-ai-factory/nvke/agent/internal/vaultjwt"
 	pb "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 )
 
@@ -47,13 +48,20 @@ func (s *NodeAgentServer) checkExternalPKI(req *pb.KubeadmInitRequest) error {
 	if err := checkCertificatesDir(req); err != nil {
 		return status.Errorf(codes.InvalidArgument, "external PKI: %v", err)
 	}
-	if s.VaultJWT == nil {
-		if s.VaultJWTUnavailable != nil {
-			return status.Errorf(codes.FailedPrecondition, "external PKI needs a Vault JWT source, and this agent has none: %v", s.VaultJWTUnavailable)
-		}
-		return status.Error(codes.FailedPrecondition, "external PKI needs a Vault JWT source, and this agent has none configured")
+	// Provisioning builds the fetcher again in the background: building it reads configuration only, so the answer
+	// is the same, and checking here refuses the init with the reason instead of failing it later.
+	if _, err := s.vaultJWT(); err != nil {
+		return status.Errorf(codes.FailedPrecondition, "external PKI needs a Vault JWT source: %v", err)
 	}
 	return nil
+}
+
+// vaultJWT builds the fetcher of the JWT this agent presents to Vault.
+func (s *NodeAgentServer) vaultJWT() (vaultjwt.FetchFunc, error) {
+	if s.VaultJWTSource == nil {
+		return nil, errors.New("this agent has none configured")
+	}
+	return s.VaultJWTSource()
 }
 
 // checkCertificatesDir refuses a request that moves kubeadm away from the certificates directory the CAs are stored
@@ -105,11 +113,15 @@ func (s *NodeAgentServer) provisionExternalPKI(opt *pb.ExternalPKI) error {
 	if opt == nil {
 		return nil
 	}
+	fetch, err := s.vaultJWT()
+	if err != nil {
+		return fmt.Errorf("external PKI failed: no Vault JWT source: %w", err)
+	}
 	dir := filepath.Join(s.RootPath, kubeadmPKIDir)
 	ctx, cancel := context.WithTimeout(context.Background(), externalPKITimeout)
 	defer cancel()
 	slog.Info("getting the cluster CAs signed by vault", "cluster_uuid", opt.GetClusterUuid(), "vault", opt.GetVaultAddress())
-	if err := externalpki.Provision(ctx, opt, dir, s.VaultJWT); err != nil {
+	if err := externalpki.Provision(ctx, opt, dir, fetch); err != nil {
 		slog.Error("external PKI failed", "cluster_uuid", opt.GetClusterUuid(), "err", err)
 		return fmt.Errorf("external PKI failed: %w", err)
 	}

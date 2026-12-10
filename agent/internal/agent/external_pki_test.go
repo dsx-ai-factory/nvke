@@ -32,6 +32,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/agent/internal/castore"
 	"github.com/dsx-ai-factory/nvke/agent/internal/clusterpki"
 	"github.com/dsx-ai-factory/nvke/agent/internal/externalpki"
+	"github.com/dsx-ai-factory/nvke/agent/internal/vaultjwt"
 	pb "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 	nvkeutils "github.com/dsx-ai-factory/nvke/agent/pkg/utils"
 )
@@ -55,19 +56,24 @@ func validExternalPKI() *pb.ExternalPKI {
 
 func vaultJWT(context.Context, string) (string, error) { return "agent.jwt", nil }
 
+// vaultJWTSource returns a VaultJWTSource that builds fetch, or fails with err.
+func vaultJWTSource(fetch vaultjwt.FetchFunc, err error) func() (vaultjwt.FetchFunc, error) {
+	return func() (vaultjwt.FetchFunc, error) { return fetch, err }
+}
+
 // TestExecuteKubeadmInitRefusesExternalPKIThatCannotSucceed checks that the agent fails closed up front: it refuses
 // the request and never runs kubeadm, so the cluster's CAs are never self-signed in its place.
 func TestExecuteKubeadmInitRefusesExternalPKIThatCannotSucceed(t *testing.T) {
 	tests := []struct {
-		name        string
-		opt         *pb.ExternalPKI
-		files       []*pb.File
-		config      string
-		args        []string
-		vaultJWT    func(context.Context, string) (string, error)
-		unavailable error
-		wantCode    codes.Code
-		wantErr     string
+		name      string
+		opt       *pb.ExternalPKI
+		files     []*pb.File
+		config    string
+		args      []string
+		vaultJWT  vaultjwt.FetchFunc
+		sourceErr error
+		wantCode  codes.Code
+		wantErr   string
 	}{
 		{
 			name:     "invalid option",
@@ -139,11 +145,11 @@ func TestExecuteKubeadmInitRefusesExternalPKIThatCannotSucceed(t *testing.T) {
 			wantErr:  "this agent has none configured",
 		},
 		{
-			name:        "no Vault JWT source, with the reason",
-			opt:         validExternalPKI(),
-			unavailable: errors.New("the token comes from the DSX metadata service"),
-			wantCode:    codes.FailedPrecondition,
-			wantErr:     "this agent has none: the token comes from the DSX metadata service",
+			name:      "no Vault JWT source, with the reason",
+			opt:       validExternalPKI(),
+			sourceErr: errors.New("the token comes from the DSX metadata service"),
+			wantCode:  codes.FailedPrecondition,
+			wantErr:   "needs a Vault JWT source: the token comes from the DSX metadata service",
 		},
 	}
 	for _, tt := range tests {
@@ -154,9 +160,9 @@ func TestExecuteKubeadmInitRefusesExternalPKIThatCannotSucceed(t *testing.T) {
 				FileWriter: &MockFileWriter{},
 				Persister:  &MockPersister{},
 				NodeStatus: &NodeStatus{Status: NotReadyStatus},
-				VaultJWT:   tt.vaultJWT,
-
-				VaultJWTUnavailable: tt.unavailable,
+			}
+			if tt.vaultJWT != nil || tt.sourceErr != nil {
+				server.VaultJWTSource = vaultJWTSource(tt.vaultJWT, tt.sourceErr)
 			}
 
 			_, err := server.ExecuteKubeadmInit(context.Background(), &pb.KubeadmInitRequest{
@@ -201,7 +207,7 @@ func TestProcessKubeadmInitStopsWhenExternalPKIFails(t *testing.T) {
 	server := newKubeadmFileTestServer(t)
 	server.Runner = runner
 	server.NodeStatus = &NodeStatus{Status: PendingStatus, Phase: InitPhase, Role: ControlPlaneRole}
-	server.VaultJWT = vaultJWT
+	server.VaultJWTSource = vaultJWTSource(vaultJWT, nil)
 	vault := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"errors":["permission denied"]}`))
@@ -221,10 +227,26 @@ func TestProcessKubeadmInitStopsWhenExternalPKIFails(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
+func TestProcessKubeadmInitStopsWhenTheVaultJWTSourceFails(t *testing.T) {
+	runner := &MockRunner{Output: []byte(initOutput)}
+	server := newKubeadmFileTestServer(t)
+	server.Runner = runner
+	server.NodeStatus = &NodeStatus{Status: PendingStatus, Phase: InitPhase, Role: ControlPlaneRole}
+	server.VaultJWTSource = vaultJWTSource(nil, errors.New("unreadable dsx identity ca bundle"))
+
+	server.processKubeadmInit([]string{"init", "--upload-certs"}, &pb.KubeadmInitRequest{NoCniInstall: true, ExternalPki: validExternalPKI()})
+
+	assert.Equal(t, ErrorStatus, server.NodeStatus.Status)
+	assert.Contains(t, server.NodeStatus.CurrentMessage, "no Vault JWT source: unreadable dsx identity ca bundle")
+	assert.Equal(t, 0, runner.RunCalls, "kubeadm must not run: it would self-sign the CAs")
+}
+
 func TestProcessKubeadmInitRunsKubeadmWithTheStoredCAs(t *testing.T) {
 	server := newKubeadmFileTestServer(t)
 	server.NodeStatus = &NodeStatus{Status: PendingStatus, Phase: InitPhase, Role: ControlPlaneRole}
-	server.VaultJWT = func(context.Context, string) (string, error) { return "", errors.New("vault must not be asked") }
+	server.VaultJWTSource = vaultJWTSource(func(context.Context, string) (string, error) {
+		return "", errors.New("vault must not be asked")
+	}, nil)
 	pki := filepath.Join(server.RootPath, kubeadmPKIDir)
 	opt := validExternalPKI()
 	opt.RootCertSha384 = storeSignedCAs(t, pki)

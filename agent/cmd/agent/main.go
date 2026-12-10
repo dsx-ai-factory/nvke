@@ -514,13 +514,7 @@ func initializeNodeServer(cfg AgentConfig) *server.NodeAgentServer {
 	// The SPIRE RPCs read SVIDs from the socket whether or not the gRPC server uses mTLS.
 	agentServer.SPIFFESocketPath = cfg.SPIFFESocketPath
 	agentServer.ControlPlaneEndpointGate = cfg.ControlPlaneEndpointGate
-	if fetch, source, err := buildVaultJWT(cfg); err != nil {
-		slog.Warn("no vault jwt source, so external PKI inits will be refused", "err", err)
-		agentServer.VaultJWTUnavailable = err
-	} else {
-		agentServer.VaultJWT = fetch
-		slog.Info("vault jwt source for external PKI", "source", source)
-	}
+	agentServer.VaultJWTSource = func() (vaultjwt.FetchFunc, error) { return newVaultJWTFetcher(cfg) }
 	agentServer.NodeStatus.ListenStatus = "pending"
 	if err := agentServer.Persister.Persist(agentServer.NodeStatus); err != nil {
 		slog.Error("failed to persist initial status", "err", err)
@@ -531,27 +525,28 @@ func initializeNodeServer(cfg AgentConfig) *server.NodeAgentServer {
 }
 
 // errMetadataServiceIdentity explains why an agent that takes its token from the DSX metadata service has no Vault
-// JWT source.
+// JWT fetcher.
 var errMetadataServiceIdentity = errors.New("external PKI is not supported yet on a node whose agent takes its token " +
 	"from the DSX metadata service: DSX, not NVKE, registers that identity, with no cluster in it, so the cluster's " +
 	"Vault role would refuse it")
 
-// buildVaultJWT returns where the agent gets the JWT it presents to Vault for external PKI, matching how it gets
-// the controller's token: SPIRE's JWT-SVID exchanged through DSX Identity, or SPIRE's JWT-SVID itself. Nothing is
-// fetched until an external-PKI init asks. An agent that takes its token from the DSX metadata service has none.
-func buildVaultJWT(cfg AgentConfig) (vaultjwt.FetchFunc, string, error) {
+// newVaultJWTFetcher returns the fetcher of the JWT the agent presents to Vault for external PKI, matching how it
+// gets the controller's token: SPIRE's JWT-SVID exchanged through DSX Identity, or SPIRE's JWT-SVID itself. It reads
+// configuration only; nothing is fetched until the fetcher is called. An agent that takes its token from the DSX
+// metadata service has none.
+func newVaultJWTFetcher(cfg AgentConfig) (vaultjwt.FetchFunc, error) {
 	svids := tlsjwt.WorkloadAPISVIDs(workloadAPIJWTSVIDs{socketPath: cfg.SPIFFESocketPath})
 	switch {
 	case cfg.DSXIdentityMetadataURL != "":
-		return nil, "", errMetadataServiceIdentity
+		return nil, errMetadataServiceIdentity
 	case cfg.DSXIdentityExchangeURL != "":
 		exchanger, err := tlsjwt.NewExchangeClient(cfg.DSXIdentityExchangeURL, cfg.DSXIdentityCABundle, cfg.DSXIdentityTimeout)
 		if err != nil {
-			return nil, "", fmt.Errorf("creating dsx identity exchange client: %w", err)
+			return nil, fmt.Errorf("creating dsx identity exchange client: %w", err)
 		}
-		return vaultjwt.ThroughExchange(svids, exchanger), "dsx-exchange", nil
+		return vaultjwt.ThroughExchange(svids, exchanger), nil
 	default:
-		return vaultjwt.FromSPIRE(svids), "spire", nil
+		return vaultjwt.FromSPIRE(svids), nil
 	}
 }
 

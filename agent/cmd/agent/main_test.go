@@ -347,19 +347,17 @@ func TestValidateAuthConfig(t *testing.T) {
 	}
 }
 
-func TestBuildVaultJWT(t *testing.T) {
+func TestNewVaultJWTFetcher(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name       string
-		cfg        AgentConfig
-		wantSource string
-		wantErr    string
+		name    string
+		cfg     AgentConfig
+		wantErr string
 	}{
 		{
-			name:       "SPIRE's JWT-SVID when no DSX Identity is configured",
-			cfg:        AgentConfig{GRPCAuthMode: authModeSPIFFEMTLS},
-			wantSource: "spire",
+			name: "SPIRE's JWT-SVID when no DSX Identity is configured",
+			cfg:  AgentConfig{GRPCAuthMode: authModeSPIFFEMTLS},
 		},
 		{
 			name: "exchanged through DSX Identity",
@@ -368,7 +366,6 @@ func TestBuildVaultJWT(t *testing.T) {
 				DSXIdentityExchangeURL: "https://identity.example.test/v1/exchange",
 				DSXIdentityTimeout:     time.Second,
 			},
-			wantSource: "dsx-exchange",
 		},
 		{
 			name: "none from the DSX metadata service: that identity has no cluster in it",
@@ -392,14 +389,13 @@ func TestBuildVaultJWT(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			fetch, source, err := buildVaultJWT(tt.cfg)
+			fetch, err := newVaultJWTFetcher(tt.cfg)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return
 			}
 			require.NoError(t, err)
 			assert.NotNil(t, fetch)
-			assert.Equal(t, tt.wantSource, source)
 		})
 	}
 }
