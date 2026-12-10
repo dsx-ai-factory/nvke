@@ -758,6 +758,7 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 	// Refuse an external-PKI init that cannot succeed before anything runs, rather than self-sign its CAs. It is a
 	// gRPC error because the controller drops a response's ErrorStatus, as the bundle-index check below explains.
 	if err := s.checkExternalPKI(req); err != nil {
+		slog.Error("refusing kubeadm init with external PKI", "cluster_uuid", req.GetExternalPki().GetClusterUuid(), "err", err)
 		return nil, err
 	}
 

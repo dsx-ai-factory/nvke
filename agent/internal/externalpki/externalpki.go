@@ -167,7 +167,11 @@ func (p *provisioner) provisionAll(ctx context.Context) error {
 
 func (p *provisioner) provision(ctx context.Context, name, commonName string) error {
 	if stored, err := p.store.Cert(name); err == nil {
-		return p.checkStored(name, stored, commonName)
+		if err := p.checkStored(name, stored, commonName); err != nil {
+			return err
+		}
+		// Writing the same bytes again finishes the directory sync, in case an earlier attempt failed it.
+		return p.store.WriteCert(name, stored)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

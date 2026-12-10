@@ -56,19 +56,12 @@ func (s *NodeAgentServer) checkExternalPKI(req *pb.KubeadmInitRequest) error {
 	return nil
 }
 
-// checkCertificatesDir refuses a request that moves kubeadm's certificates directory, through the init config's
-// ClusterConfiguration or --cert-dir. The CAs are stored in the default one, so kubeadm would find none in the other
-// and self-sign its own.
+// checkCertificatesDir refuses a request that moves kubeadm away from the certificates directory the CAs are stored
+// in, where it would find none and self-sign its own. With an init config, only its ClusterConfiguration can: the agent
+// drops the extra arguments then. Without one, --cert-dir can, and so can --rootfs, which chroots kubeadm.
 func checkCertificatesDir(req *pb.KubeadmInitRequest) error {
-	args := req.GetExtraArgs()
-	for i, arg := range args {
-		dir, set := strings.CutPrefix(arg, "--cert-dir=")
-		if arg == "--cert-dir" && i+1 < len(args) {
-			dir, set = args[i+1], true
-		}
-		if set && filepath.Clean(dir) != kubeadmPKIDir {
-			return fmt.Errorf("--cert-dir %q moves kubeadm away from %s, where the CAs are stored", dir, kubeadmPKIDir)
-		}
+	if req.GetInitConfig() == "" {
+		return checkPKIFlags(req.GetExtraArgs())
 	}
 	decoder := yaml.NewDecoder(strings.NewReader(req.GetInitConfig()))
 	for {
@@ -87,6 +80,23 @@ func checkCertificatesDir(req *pb.KubeadmInitRequest) error {
 			return fmt.Errorf("certificatesDir %q moves kubeadm away from %s, where the CAs are stored", doc.CertificatesDir, kubeadmPKIDir)
 		}
 	}
+}
+
+// checkPKIFlags refuses a --cert-dir or --rootfs, in either argument form, that is set to anything but its default.
+func checkPKIFlags(args []string) error {
+	flags := []struct{ name, unchanged string }{{"--cert-dir", kubeadmPKIDir}, {"--rootfs", "/"}}
+	for i, arg := range args {
+		for _, flag := range flags {
+			value, set := strings.CutPrefix(arg, flag.name+"=")
+			if arg == flag.name && i+1 < len(args) {
+				value, set = args[i+1], true
+			}
+			if set && value != "" && filepath.Clean(value) != flag.unchanged {
+				return fmt.Errorf("%s %q moves kubeadm away from %s, where the CAs are stored", flag.name, value, kubeadmPKIDir)
+			}
+		}
+	}
+	return nil
 }
 
 // provisionExternalPKI gets the cluster's CAs signed by Vault and stored where kubeadm finds them, before kubeadm

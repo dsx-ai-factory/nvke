@@ -117,6 +117,22 @@ func TestExecuteKubeadmInitRefusesExternalPKIThatCannotSucceed(t *testing.T) {
 			wantErr:  `--cert-dir "/srv/pki"`,
 		},
 		{
+			name:     "--rootfs chroots kubeadm",
+			opt:      validExternalPKI(),
+			args:     []string{"--rootfs=/srv/node"},
+			vaultJWT: vaultJWT,
+			wantCode: codes.InvalidArgument,
+			wantErr:  `--rootfs "/srv/node"`,
+		},
+		{
+			name:     "--rootfs chroots kubeadm, as two arguments",
+			opt:      validExternalPKI(),
+			args:     []string{"--rootfs", "/srv/node"},
+			vaultJWT: vaultJWT,
+			wantCode: codes.InvalidArgument,
+			wantErr:  `--rootfs "/srv/node"`,
+		},
+		{
 			name:     "no Vault JWT source",
 			opt:      validExternalPKI(),
 			wantCode: codes.FailedPrecondition,
@@ -168,6 +184,11 @@ func TestCheckCertificatesDirAcceptsTheDefault(t *testing.T) {
 		"the default, by flag":   {ExtraArgs: []string{"--cert-dir=/etc/kubernetes/pki/"}},
 		"the default, in config": {InitConfig: "kind: ClusterConfiguration\ncertificatesDir: /etc/kubernetes/pki\n"},
 		"another kind's field":   {InitConfig: "kind: InitConfiguration\ncertificatesDir: /srv/pki\n"},
+		"the root, by flag":      {ExtraArgs: []string{"--rootfs=/"}},
+		"arguments the config replaces": {
+			InitConfig: "kind: ClusterConfiguration\n",
+			ExtraArgs:  []string{"--cert-dir=/srv/pki", "--rootfs=/srv/node"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.NoError(t, checkCertificatesDir(req))
