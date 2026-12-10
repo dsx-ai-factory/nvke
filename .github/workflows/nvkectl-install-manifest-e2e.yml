@@ -103,5 +103,6 @@ jobs:
 
       - name: Run Helmfile source-chart smoke test
         env:
+          KIND_EXPERIMENTAL_PROVIDER: docker
           GITHUB_TOKEN: ${{ github.token }}
         run: cli/e2e/bootstrap-with-manifest/helmfile-smoke.sh "$PROVIDER_IMAGE"

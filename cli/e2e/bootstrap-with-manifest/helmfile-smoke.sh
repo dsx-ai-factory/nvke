@@ -9,7 +9,7 @@
 # From the NVKE checkout, build the image and run the test:
 #   image=docker.io/library/cluster-api-provider-provisioned:helmfile-smoke
 #   docker build -t "$image" -f cluster-api-provider-provisioned/Dockerfile .
-#   cli/e2e/bootstrap-with-manifest/helmfile-smoke.sh "$image"
+#   KIND_EXPERIMENTAL_PROVIDER=docker cli/e2e/bootstrap-with-manifest/helmfile-smoke.sh "$image"
 
 set -euo pipefail
 umask 077
@@ -24,7 +24,7 @@ if [[ "${provider_image##*/}" != ?*:?* || "$provider_image" == *@* ]]; then
   exit 2
 fi
 
-for tool in clusterctl docker helm helmfile kind kubectl openssl; do
+for tool in clusterctl helm helmfile kind kubectl openssl; do
   command -v "$tool" >/dev/null || { echo "Required tool unavailable: $tool" >&2; exit 1; }
 done
 
@@ -50,8 +50,6 @@ installed_clusterctl_version="$(clusterctl version -o short)"
   exit 1
 }
 
-# Use the same image store as the docker build above for every Kind command.
-export KIND_EXPERIMENTAL_PROVIDER=docker
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/nvke-helmfile.XXXXXXXX")"
 cluster="nvke-helmfile-$(basename "$tmp" | cut -d. -f2 | tr '[:upper:]' '[:lower:]')"
 kubeconfig="$tmp/kubeconfig"
