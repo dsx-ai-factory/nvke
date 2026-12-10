@@ -79,7 +79,7 @@
 {{- $authCount := 0 -}}
 {{- $authzDir := "" -}}
 {{- $authzCount := 0 -}}
-{{- range (include "management-engine.apiArgs" (dict "api" .Values.tenantAPI) | fromYamlArray) -}}
+{{- range (include "cluster-service.apiArgs" (dict "api" .Values.tenantAPI) | fromYamlArray) -}}
 {{- if not (regexMatch "^-{1,2}[^=]+=" .) -}}
 {{- fail "route-enabled tenantAPI.args must use --flag=value form" -}}
 {{- end -}}
