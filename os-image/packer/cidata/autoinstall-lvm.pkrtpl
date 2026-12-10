@@ -95,10 +95,13 @@ autoinstall:
       Suites: $RELEASE-security
       Components: main restricted universe multiverse
       Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-    # The snapshot service at times answers with transient 5xx errors or
-    # stalls. apt's default of 3 retries (1+2+4s backoff) and 30s timeout give
-    # up within seconds, and the installer's in-target apt-get then fails the
-    # whole install. Retries back off up to 30s each, about 3 minutes in all.
+    # Used by Subiquity's mirror-check overlay and curtin's target installs.
+    # Retry fetch failures APT marks transient, including timeouts and selected
+    # 5xx responses with bodies. APT does not retry empty-body 5xx responses,
+    # 404s or hash mismatches here. Ten retries mean up to 11 attempts per item,
+    # with 1+2+4+8+16+30+30+30+30+30 = 181s of backoff, plus request time.
+    # The 60s connection/data timeouts are not an overall install deadline;
+    # Packer's ssh_timeout must also allow the install and reboot to finish.
     conf: |
       Acquire::Retries "10";
       Acquire::http::Timeout "60";

@@ -36,6 +36,18 @@ class PackerMakefileTest(unittest.TestCase):
         if version.returncode != 0 or "GNU Make" not in version.stdout:
             raise RuntimeError("GNU Make is required to test the Packer Makefile")
 
+    def test_ssh_timeout_allows_installer_retries_and_keeps_explicit_override(self):
+        for arch in ("amd64", "arm64"):
+            for accelerator, default in (("kvm", "60m"), ("hvf", "60m"), ("tcg", "180m")):
+                for override in (None, "75m"):
+                    with self.subTest(arch=arch, accelerator=accelerator, override=override):
+                        variables = [f"ARCH={arch}", f"ACCELERATOR={accelerator}"]
+                        if override is not None:
+                            variables.append(f"SSH_TIMEOUT={override}")
+                        result = self.run_make("print-SSH_TIMEOUT", cwd=PACKER_DIR, variables=variables)
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertEqual(result.stdout.strip(), override or default)
+
     def exported_packer_cache_dir(
         self,
         environment_override=None,

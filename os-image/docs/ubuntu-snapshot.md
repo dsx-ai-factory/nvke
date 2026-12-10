@@ -52,6 +52,22 @@ keeps snapshots for at least two years.
 
 ## When the snapshot service is down
 
+The installer's `apt.conf` gives each transient acquisition up to ten retries
+(eleven attempts), with exponential backoff capped at 30 seconds per retry:
+181 seconds of backoff in total, plus request time. The HTTP and HTTPS
+connection/data timeouts are 60 seconds, not a deadline for a download or the
+whole install. Subiquity uses this configuration for its mirror check as well
+as the target installation. APT retries selected HTTP errors (including 500,
+502, 503 and 504) when they have a body; empty-body 5xx responses, 404s and hash
+mismatches are not retried by this setting. An unusable snapshot still aborts
+the install; there is no automatic switch to the live archive.
+
+`SSH_TIMEOUT` in `packer/Makefile` allows 60 minutes for an accelerated
+installation and reboot, or 180 minutes under TCG. Direct Packer calls default
+to 60 minutes via `ssh_timeout`. These are finite waiting limits, not a
+guarantee that an install will finish during an outage; multiple acquisitions
+can each consume their retry budget.
+
 `snapshot.ubuntu.com` is not part of Ubuntu's mirror network, and it has had
 hours-long runs of 5xx errors that `archive.ubuntu.com` did not share.
 `UBUNTU_SOURCE=archive` (Packer's `ubuntu_source`, or the `ubuntu_source` input

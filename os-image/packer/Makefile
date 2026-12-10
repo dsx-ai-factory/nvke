@@ -191,7 +191,12 @@ CPU_MODEL ?= $(if $(filter kvm hvf,$(ACCELERATOR)),host,$(if $(filter arm64,$(AR
 # either: with pauth-impdef=on the install runs at roughly 10x the KVM pace
 # (14 min under KVM, so ~140 min), and run 34771011057 was six packages into
 # postinstall when it hit that wall.
-SSH_TIMEOUT ?= $(if $(filter kvm hvf,$(ACCELERATOR)),30m,180m)
+# Installer APT now makes up to 10 retries per acquisition, with
+# 60s connection/data timeouts and 181s of backoff. Several slow fetches can
+# take an otherwise healthy accelerated install past 30m. Allow 60m for the
+# complete install and reboot, matching the direct Packer default, while
+# keeping a finite deadline. The CI job also retains its 90m outer deadline.
+SSH_TIMEOUT ?= $(if $(filter kvm hvf,$(ACCELERATOR)),60m,180m)
 
 # Guest vCPUs. More is not faster under tcg: every broadcast TLB invalidate
 # has to synchronise all vCPU threads, and run 34791670173 with 8 was still
