@@ -60,6 +60,10 @@ type Client interface {
 	ConvergeNodeAgent(ctx context.Context, node db.Node, target, method string) (string, bool, error)
 	ReconfigureSpireAgent(ctx context.Context, node db.Node, req *nvkeproto.ReconfigureSpireAgentRequest) (*nvkeproto.ReconfigureSpireAgentResponse, error)
 	GetSpireAgentStatus(ctx context.Context, node db.Node) (*nvkeproto.GetSpireAgentStatusResponse, error)
+	BeginSharedMaterialReceive(ctx context.Context, node db.Node, req *nvkeproto.BeginSharedMaterialReceiveRequest) (*nvkeproto.BeginSharedMaterialReceiveResponse, error)
+	ExportSharedMaterial(ctx context.Context, node db.Node, req *nvkeproto.ExportSharedMaterialRequest) (*nvkeproto.ExportSharedMaterialResponse, error)
+	InstallSharedMaterial(ctx context.Context, node db.Node, req *nvkeproto.InstallSharedMaterialRequest) (*nvkeproto.InstallSharedMaterialResponse, error)
+	GetKubeadmJoinCommand(ctx context.Context, node db.Node) (*nvkeproto.GetKubeadmJoinCommandResponse, error)
 }
 
 type NodeAgentClient struct {
@@ -681,4 +685,85 @@ func (c *NodeAgentClient) StartKubeVIPRestore(ctx context.Context, node db.Node,
 		return nil, fmt.Errorf("failed to start kube-vip restore on %s: %w", node.Name, err)
 	}
 	return resp.GetOperation(), nil
+}
+
+// BeginSharedMaterialReceive makes a one-time key on a joining control-plane
+// node and returns its public half.
+func (c *NodeAgentClient) BeginSharedMaterialReceive(
+	ctx context.Context,
+	node db.Node,
+	req *nvkeproto.BeginSharedMaterialReceiveRequest,
+) (*nvkeproto.BeginSharedMaterialReceiveResponse, error) {
+	conn, cleanup, err := c.getGRPCConnection(ctx, node)
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to node agent on node %s: %w", node.Name, err)
+	}
+	defer cleanup()
+
+	resp, err := nvkeproto.NewNodeAgentClient(conn).BeginSharedMaterialReceive(ctx, req)
+	if status.Code(err) == codes.Unimplemented {
+		return nil, fmt.Errorf("node agent on node %s does not support BeginSharedMaterialReceive; upgrade the node agent before retrying: %w", node.Name, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to begin receiving shared material on node %s: %w", node.Name, err)
+	}
+	return resp, nil
+}
+
+// ExportSharedMaterial seals a control-plane node's shared material to a
+// joining node's one-time key.
+func (c *NodeAgentClient) ExportSharedMaterial(ctx context.Context, node db.Node, req *nvkeproto.ExportSharedMaterialRequest) (*nvkeproto.ExportSharedMaterialResponse, error) {
+	conn, cleanup, err := c.getGRPCConnection(ctx, node)
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to node agent on node %s: %w", node.Name, err)
+	}
+	defer cleanup()
+
+	resp, err := nvkeproto.NewNodeAgentClient(conn).ExportSharedMaterial(ctx, req)
+	if status.Code(err) == codes.Unimplemented {
+		return nil, fmt.Errorf("node agent on node %s does not support ExportSharedMaterial; upgrade the node agent before retrying: %w", node.Name, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to export shared material from node %s: %w", node.Name, err)
+	}
+	return resp, nil
+}
+
+// InstallSharedMaterial opens sealed shared material on a joining
+// control-plane node and writes it to the node's PKI directory.
+func (c *NodeAgentClient) InstallSharedMaterial(ctx context.Context, node db.Node, req *nvkeproto.InstallSharedMaterialRequest) (*nvkeproto.InstallSharedMaterialResponse, error) {
+	conn, cleanup, err := c.getGRPCConnection(ctx, node)
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to node agent on node %s: %w", node.Name, err)
+	}
+	defer cleanup()
+
+	resp, err := nvkeproto.NewNodeAgentClient(conn).InstallSharedMaterial(ctx, req)
+	if status.Code(err) == codes.Unimplemented {
+		return nil, fmt.Errorf("node agent on node %s does not support InstallSharedMaterial; upgrade the node agent before retrying: %w", node.Name, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to install shared material on node %s: %w", node.Name, err)
+	}
+	return resp, nil
+}
+
+// GetKubeadmJoinCommand returns a token-only kubeadm join command from a
+// control-plane node. It uploads no certificates. A relay cluster uses it for
+// every join.
+func (c *NodeAgentClient) GetKubeadmJoinCommand(ctx context.Context, node db.Node) (*nvkeproto.GetKubeadmJoinCommandResponse, error) {
+	conn, cleanup, err := c.getGRPCConnection(ctx, node)
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to node agent on node %s: %w", node.Name, err)
+	}
+	defer cleanup()
+
+	resp, err := nvkeproto.NewNodeAgentClient(conn).GetKubeadmJoinCommand(ctx, &nvkeproto.GetKubeadmJoinCommandRequest{})
+	if status.Code(err) == codes.Unimplemented {
+		return nil, fmt.Errorf("node agent on node %s does not support GetKubeadmJoinCommand; upgrade the node agent before retrying: %w", node.Name, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to get kubeadm join command from node %s: %w", node.Name, err)
+	}
+	return resp, nil
 }
