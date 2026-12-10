@@ -23,11 +23,8 @@ spec:
   {{- end }}
   template:
     metadata:
-      {{- if or .Values.operatorAPI.pod.annotations .Values.operatorAPI.authentication.config .Values.operatorAPI.authorization.config }}
+      {{- if .Values.operatorAPI.pod.annotations }}
       annotations:
-        {{- if or .Values.operatorAPI.authentication.config .Values.operatorAPI.authorization.config }}
-        checksum/api-auth: {{ toJson (list .Values.operatorAPI.authentication.config .Values.operatorAPI.authorization.config) | sha256sum }}
-        {{- end }}
         {{- with .Values.operatorAPI.pod }}
         {{- with .annotations }}
         {{- toYaml . | nindent 8 }}
@@ -79,9 +76,9 @@ spec:
         {{- end }}
         livenessProbe:
 {{ toYaml .Values.operatorAPI.livenessProbe | indent 10 }}
-{{ if or (eq .Values.operatorAPI.stateAccess.mode "remote") .Values.operatorAPI.extraVolumeMounts .Values.operatorAPI.authentication.config .Values.operatorAPI.authentication.existingConfigMap .Values.operatorAPI.authorization.config .Values.operatorAPI.authorization.existingConfigMap }}
+{{ if or (eq .Values.operatorAPI.stateAccess.mode "remote") .Values.operatorAPI.extraVolumeMounts }}
         volumeMounts:
-{{ include "management-engine.apiMount" (dict "root" $ "api" .Values.operatorAPI "surface" "operator") | indent 8 }}
+{{ include "management-engine.apiMount" .Values.operatorAPI | indent 8 }}
 {{ with .Values.operatorAPI.extraVolumeMounts }}{{ toYaml . | indent 8 }}{{ end }}
 {{ end }}
         name: api
@@ -108,9 +105,9 @@ spec:
         {{- else }}
         {}
         {{- end }}
-{{ if or (eq .Values.operatorAPI.stateAccess.mode "remote") .Values.operatorAPI.extraVolumes .Values.operatorAPI.authentication.config .Values.operatorAPI.authentication.existingConfigMap .Values.operatorAPI.authorization.config .Values.operatorAPI.authorization.existingConfigMap }}
+{{ if or (eq .Values.operatorAPI.stateAccess.mode "remote") .Values.operatorAPI.extraVolumes }}
       volumes:
-{{ include "management-engine.apiVolume" (dict "root" $ "api" .Values.operatorAPI "surface" "operator") | indent 6 }}
+{{ include "management-engine.apiVolume" .Values.operatorAPI | indent 6 }}
 {{ with .Values.operatorAPI.extraVolumes }}{{ toYaml . | indent 6 }}{{ end }}
 {{ end }}
       serviceAccountName: {{ include "management-engine.apiServiceAccount" (dict "root" $ "api" .Values.operatorAPI "surface" "operator") | quote }}

@@ -192,15 +192,14 @@ func customizeAPI(template, surface, key string) (string, error) {
 		{"volumes", "apiVolume", "      serviceAccountName:", "extraVolumes", 6},
 	} {
 		marker := strings.Repeat(" ", field.indent) + field.name + ":\n"
-		items := fmt.Sprintf(`{{ include "management-engine.%s" (dict "root" $ "api" .Values.manager "surface" %q) | indent %d }}`+"\n",
-			field.helper, surface, field.indent)
+		items := fmt.Sprintf(`{{ include "management-engine.%s" .Values.manager | indent %d }}`+"\n",
+			field.helper, field.indent)
 		switch strings.Count(template, marker) {
 		case 1:
 			template = strings.Replace(template, marker, marker+items, 1)
 		case 0:
-			block := fmt.Sprintf(`{{ if or (eq .Values.manager.stateAccess.mode "remote") .Values.manager.%s `+
-				`.Values.manager.authentication.config .Values.manager.authentication.existingConfigMap `+
-				`.Values.manager.authorization.config .Values.manager.authorization.existingConfigMap }}`+"\n", field.extras)
+			block := fmt.Sprintf(`{{ if or (eq .Values.manager.stateAccess.mode "remote") .Values.manager.%s }}`+"\n",
+				field.extras)
 			block += marker + items + fmt.Sprintf(
 				`{{ with .Values.manager.%s }}{{ toYaml . | indent %d }}{{ end }}`+"\n{{ end }}\n",
 				field.extras, field.indent)
@@ -216,13 +215,6 @@ func customizeAPI(template, surface, key string) (string, error) {
 		"toYaml .Values.manager.extraVolumeMounts | nindent 8")
 	template = strings.ReplaceAll(template, "toYaml .Values.manager.extraVolumes | nindent 8",
 		"toYaml .Values.manager.extraVolumes | nindent 6")
-	// Inline authentication changes require a restart; external ConfigMaps remain site-managed.
-	template = strings.Replace(template, `{{- if .Values.manager.pod.annotations }}`,
-		`{{- if or .Values.manager.pod.annotations .Values.manager.authentication.config .Values.manager.authorization.config }}`, 1)
-	template = strings.Replace(template, "      annotations:\n", "      annotations:\n"+
-		`        {{- if or .Values.manager.authentication.config .Values.manager.authorization.config }}`+"\n"+
-		`        checksum/api-auth: {{ toJson (list .Values.manager.authentication.config .Values.manager.authorization.config) | sha256sum }}`+"\n"+
-		`        {{- end }}`+"\n", 1)
 	template = strings.ReplaceAll(template, "{{ .Release.Namespace }}", "{{ .Release.Namespace | quote }}")
 	template = strings.ReplaceAll(template, "{{ .Release.Name }}", "{{ .Release.Name | quote }}")
 	return strings.ReplaceAll(template, ".Values.manager", ".Values."+key), nil

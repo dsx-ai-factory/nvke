@@ -18,32 +18,9 @@
 {{- else if or $api.stateAccess.kubeconfigSecret.name $api.stateAccess.context -}}
 {{- fail (printf "%s inCluster access must not set remote credentials or context" $key) -}}
 {{- end -}}
-{{- $managedAuth := or $api.authentication.config $api.authentication.existingConfigMap $api.authorization.config $api.authorization.existingConfigMap -}}
-{{- range $kind := list "authentication" "authorization" -}}
-{{- $settings := index $api $kind -}}
-{{- if and $settings.config $settings.existingConfigMap -}}
-{{- fail (printf "%s.%s: use config or existingConfigMap, not both" $key $kind) -}}
-{{- end -}}
-{{- if or $settings.config $settings.existingConfigMap -}}
-{{- range $api.extraVolumes -}}
-{{- if eq .name (printf "api-%s" $kind) -}}{{- fail (printf "%s: volume name api-%s is chart-managed" $key $kind) -}}{{- end -}}
-{{- end -}}
-{{- range $api.extraVolumeMounts -}}
-{{- if or (eq .name (printf "api-%s" $kind)) (eq .mountPath (printf "/etc/cluster-service-%s" $kind)) -}}
-{{- fail (printf "%s: mount for %s is chart-managed" $key $kind) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
 {{- range $api.args -}}
-{{- if and $managedAuth (not (regexMatch "^-{1,2}[^=]+=" .)) -}}
-{{- fail (printf "%s: chart-managed auth requires --flag=value arguments" $key) -}}
-{{- end -}}
 {{- if hasPrefix "-" . -}}
 {{- $flag := trimAll "-" (first (splitList "=" .)) -}}
-{{- if or (and (eq $flag "auth-config") (or $api.authentication.config $api.authentication.existingConfigMap)) (and (eq $flag "authz-dir") (or $api.authorization.config $api.authorization.existingConfigMap)) -}}
-{{- fail (printf "%s: %s is chart-managed; remove it from args" $key $flag) -}}
-{{- end -}}
 {{- if eq $flag "namespace" -}}
 {{- fail (printf "%s does not support --namespace" $key) -}}
 {{- end -}}
@@ -52,16 +29,6 @@
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- end -}}
-{{- end -}}
-
-{{- range $key, $api := dict "tenantAPI" .Values.tenantAPI "operatorAPI" .Values.operatorAPI -}}
-{{- if and $api.enabled (or $api.authorization.config $api.authorization.existingConfigMap) -}}
-{{- $auth := "" -}}
-{{- range (include "management-engine.apiArgs" (dict "api" $api) | fromYamlArray) -}}
-{{- if hasPrefix "--auth-config=" . -}}{{- $auth = trimPrefix "--auth-config=" . -}}{{- end -}}
-{{- end -}}
-{{- if empty (trim $auth) -}}{{- fail (printf "%s.authorization requires authentication" $key) -}}{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -86,7 +53,7 @@
 {{- end -}}
 {{- $authConfig := "" -}}
 {{- $authCount := 0 -}}
-{{- range (include "management-engine.apiArgs" (dict "api" .Values.tenantAPI) | fromYamlArray) -}}
+{{- range .Values.tenantAPI.args -}}
 {{- if not (regexMatch "^-{1,2}[^=]+=" .) -}}
 {{- fail "route-enabled tenantAPI.args must use --flag=value form" -}}
 {{- end -}}

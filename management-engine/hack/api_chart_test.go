@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/require"
-
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
@@ -157,16 +155,6 @@ func TestChartAPIValidation(t *testing.T) {
 		{"invalid mode", `{"operatorAPI":{"enabled":true,"stateAccess":{"mode":"other"}}}`, "mode"},
 		{"existing identity", `{"operatorAPI":{"enabled":true,"serviceAccount":{"create":false}}}`, "serviceAccount.name"},
 		{"invalid port", `{"operatorAPI":{"enabled":true,"service":{"port":0}}}`, "port"},
-		{"auth config conflict", `{"tenantAPI":{"enabled":true,"authentication":{
- "config":{"audiences":["test"]},"existingConfigMap":"auth"}}}`, "not both"},
-		{"auth flag conflict", `{"tenantAPI":{"enabled":true,"authentication":{"existingConfigMap":"auth"},
- "args":["--auth-config=other"]}}`, "chart-managed"},
-		{"authz without authn", `{"operatorAPI":{"enabled":true,"authorization":{"existingConfigMap":"policy"}}}`,
-			"authorization requires authentication"},
-		{"auth positional argument", `{"tenantAPI":{"enabled":true,"authentication":{"existingConfigMap":"auth"},
- "args":["--"]}}`, "--flag=value"},
-		{"auth mount conflict", `{"tenantAPI":{"enabled":true,"authentication":{"existingConfigMap":"auth"},
- "extraVolumeMounts":[{"name":"custom","mountPath":"/etc/cluster-service-authentication"}]}}`, "chart-managed"},
 		{"invalid replicas", `{"operatorAPI":{"enabled":true,"replicas":0}}`, "replicas"},
 		{"protected flag", `{"operatorAPI":{"enabled":true,"args":["--kubeconfig=other"]}}`, "named chart values"},
 	} {
@@ -629,83 +617,5 @@ func TestChartTenantRoute(t *testing.T) {
 				t.Fatalf("expected %s: %v\n%s", tc.want, err, output)
 			}
 		})
-	}
-}
-
-// TestChartAPIAuthConfiguration covers both generated configuration and externally owned bundles.
-func TestChartAPIAuthConfiguration(t *testing.T) {
-	for _, surface := range []string{"tenant", "operator"} {
-		for _, external := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/external=%t", surface, external), func(t *testing.T) {
-				api := map[string]any{"enabled": true}
-				for _, kind := range []string{"authentication", "authorization"} {
-					setting := map[string]any{"existingConfigMap": surface + "-" + kind}
-					if !external {
-						data, err := os.ReadFile("../config/auth/" + surface + "/" + kind + ".yaml")
-						require.NoError(t, err)
-						config := map[string]any{}
-						require.NoError(t, yaml.Unmarshal(data, &config))
-						setting = map[string]any{"config": config}
-					}
-					api[kind] = setting
-				}
-				if external {
-					api["stateAccess"] = map[string]any{"mode": "remote",
-						"kubeconfigSecret": map[string]any{"name": "datastore", "key": "config"}}
-				}
-				data, err := json.Marshal(map[string]any{"controller": map[string]any{"enabled": false},
-					"state": map[string]any{"enabled": false}, surface + "API": api})
-				require.NoError(t, err)
-				objects, out, err := renderChart(t, string(data))
-				require.NoError(t, err, out)
-				deployment := apiObject(t, objects, "Deployment", "cluster-service-"+surface+"-api")
-				pod, _, _ := unstructured.NestedMap(deployment.Object, "spec", "template", "spec")
-				container := pod["containers"].([]any)[0].(map[string]any)
-				args := fmt.Sprint(container["args"])
-				require.Contains(t, args, "--auth-config=/etc/cluster-service-authentication/authentication.yaml")
-				require.Contains(t, args, "--authz-dir=/etc/cluster-service-authorization")
-				volumes := pod["volumes"].([]any)
-				mounts := container["volumeMounts"].([]any)
-				want := 2
-				if external {
-					want++
-				}
-				require.Len(t, volumes, want)
-				require.Len(t, mounts, want)
-				for i, kind := range []string{"authentication", "authorization"} {
-					index := i
-					if external {
-						index++
-					}
-					name := surface + "-" + kind
-					if !external {
-						name = "cluster-service-" + name
-					}
-					volume := volumes[index].(map[string]any)
-					mount := mounts[index].(map[string]any)
-					require.Equal(t, "api-"+kind, volume["name"])
-					require.Equal(t, name, volume["configMap"].(map[string]any)["name"])
-					require.Equal(t, map[string]any{"name": volume["name"],
-						"mountPath": "/etc/cluster-service-" + kind, "readOnly": true}, mount)
-					if !external {
-						cm := apiObject(t, objects, "ConfigMap", name)
-						files, _, _ := unstructured.NestedStringMap(cm.Object, "data")
-						config := map[string]any{}
-						require.NoError(t, yaml.Unmarshal([]byte(files[kind+".yaml"]), &config))
-						require.Equal(t, api[kind].(map[string]any)["config"], config)
-						if kind == "authorization" {
-							require.NotEmpty(t, files["roles.json"])
-							require.NotEmpty(t, files["policies.cedar"])
-						}
-					}
-				}
-				if external {
-					require.Empty(t, objectsOfKind(objects, "ConfigMap"))
-				}
-				checksum, _, _ := unstructured.NestedString(deployment.Object, "spec", "template", "metadata",
-					"annotations", "checksum/api-auth")
-				require.Equal(t, !external, checksum != "", "inline configuration must drive a rollout checksum")
-			})
-		}
 	}
 }
