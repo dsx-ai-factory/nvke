@@ -737,10 +737,17 @@ func (t *TLSJWTConfig) validate() error {
 	if err := requireUnpadded("cpNodeAgentSubjectTrustDomain", t.CPNodeAgentSubjectTrustDomain); err != nil {
 		return err
 	}
-	if _, err := spiffeid.TrustDomainFromString(t.CPNodeAgentSubjectTrustDomain); err != nil {
+	cpTrustDomain, err := spiffeid.TrustDomainFromString(t.CPNodeAgentSubjectTrustDomain)
+	if err != nil {
 		return fmt.Errorf("cpNodeAgentSubjectTrustDomain must be a SPIFFE trust domain: %w", err)
 	}
-	if t.CPNodeAgentSubjectTrustDomain == t.SubjectTrustDomain {
+	// The parser also takes a spiffe:// URI and drops its path, so a bare name is required: what the operator wrote is
+	// then what the transport uses.
+	if cpTrustDomain.Name() != t.CPNodeAgentSubjectTrustDomain {
+		return fmt.Errorf("cpNodeAgentSubjectTrustDomain %q must be a bare trust domain name, such as %q", t.CPNodeAgentSubjectTrustDomain, cpTrustDomain.Name())
+	}
+	// subjectTrustDomain may be written as a URI, so the parsed values are compared.
+	if subject, err := spiffeid.TrustDomainFromString(t.SubjectTrustDomain); err == nil && subject == cpTrustDomain {
 		return errors.New("cpNodeAgentSubjectTrustDomain must differ from subjectTrustDomain: DSX Identity gives each service its own")
 	}
 	return nil

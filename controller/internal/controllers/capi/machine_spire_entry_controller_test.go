@@ -171,6 +171,10 @@ func newScopedEntryController(t *testing.T, annotations map[string]string, objec
 		logger:      slog.New(slog.DiscardHandler),
 		trustDomain: "example.org",
 		nodes:       fakeNodeLister{},
+		registeredPaths: func(_ context.Context, parentID string) ([]string, error) {
+			require.Equal(t, "spiffe://example.org/spire/agent/tpm/test-hash", parentID)
+			return nil, nil // SPIRE has removed the entry
+		},
 	}
 }
 
@@ -252,6 +256,35 @@ func TestMachineSpireEntryControllerReleasesTheHostOnlyAfterDeletingTheEntry(t *
 		_, err := controller.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "cluster-test", Name: "cp-0"}})
 
 		require.ErrorContains(t, err, "apiserver unavailable")
+		require.Contains(t, getScopedMachine(t, controller).Annotations, shared.ClusterScopedSpireEntryHook)
+	})
+
+	t.Run("hook kept while SPIRE still serves the entry", func(t *testing.T) {
+		t.Parallel()
+		controller := newScopedEntryController(t, map[string]string{shared.ClusterScopedSpireEntryHook: "nvke"}, entry.DeepCopy())
+		deleteScopedMachine(t, controller)
+		controller.registeredPaths = func(context.Context, string) ([]string, error) {
+			return []string{"/spire/agent/other", "/tenant/nke/service/cp-node-agent/cluster/" + scopedClusterID + "/bm/" + scopedNodeID}, nil
+		}
+
+		result, err := controller.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "cluster-test", Name: "cp-0"}})
+
+		require.NoError(t, err)
+		require.Equal(t, spireEntryRemovalPoll, result.RequeueAfter)
+		require.Contains(t, getScopedMachine(t, controller).Annotations, shared.ClusterScopedSpireEntryHook)
+	})
+
+	t.Run("hook kept when SPIRE cannot be read", func(t *testing.T) {
+		t.Parallel()
+		controller := newScopedEntryController(t, map[string]string{shared.ClusterScopedSpireEntryHook: "nvke"}, entry.DeepCopy())
+		deleteScopedMachine(t, controller)
+		controller.registeredPaths = func(context.Context, string) ([]string, error) {
+			return nil, errors.New("spire server unavailable")
+		}
+
+		_, err := controller.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "cluster-test", Name: "cp-0"}})
+
+		require.ErrorContains(t, err, "spire server unavailable")
 		require.Contains(t, getScopedMachine(t, controller).Annotations, shared.ClusterScopedSpireEntryHook)
 	})
 

@@ -657,6 +657,27 @@ func TestValidateNodeAgentTLSJWT(t *testing.T) {
 			yaml:    attestationConfig(true, "tpm") + strings.Replace(tlsJWT, "subjectService: nke-node-agent", "subjectService: NVKE_Node_Agent", 1),
 			wantErr: `subjectService "NVKE_Node_Agent" must be a lowercase DNS label`,
 		},
+		{
+			name: "cpNodeAgentSubjectTrustDomain of its own",
+			yaml: attestationConfig(true, "tpm") + tlsJWT + "    cpNodeAgentSubjectTrustDomain: acme.region-1.cp-node-agent.p1\n",
+		},
+		{
+			name:    "cpNodeAgentSubjectTrustDomain that is the agents' own",
+			yaml:    attestationConfig(true, "tpm") + tlsJWT + "    cpNodeAgentSubjectTrustDomain: example.org\n",
+			wantErr: "cpNodeAgentSubjectTrustDomain must differ from subjectTrustDomain",
+		},
+		{
+			name: "cpNodeAgentSubjectTrustDomain that is the agents' own, written as a URI there",
+			yaml: attestationConfig(true, "tpm") +
+				strings.Replace(tlsJWT, "subjectTrustDomain: example.org", "subjectTrustDomain: spiffe://example.org", 1) +
+				"    cpNodeAgentSubjectTrustDomain: example.org\n",
+			wantErr: "cpNodeAgentSubjectTrustDomain must differ from subjectTrustDomain",
+		},
+		{
+			name:    "cpNodeAgentSubjectTrustDomain written as a URI",
+			yaml:    attestationConfig(true, "tpm") + tlsJWT + "    cpNodeAgentSubjectTrustDomain: spiffe://example.org/ignored\n",
+			wantErr: `must be a bare trust domain name, such as "example.org"`,
+		},
 	}
 
 	for _, tt := range tests {

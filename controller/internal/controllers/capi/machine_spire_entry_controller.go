@@ -37,6 +37,8 @@ const (
 	orphanEntryGracePeriod = time.Hour
 	// legacyCWEManagedBy is the managed-by value the pre-import CWE wrote on host entries; its GC went with it.
 	legacyCWEManagedBy = "cloud-workflow-engine"
+	// spireEntryRemovalPoll is how often a held host checks whether SPIRE has removed its cluster-scoped entry.
+	spireEntryRemovalPoll = 5 * time.Second
 )
 
 // nodeLister reads the NVKE node records that keep a host entry alive.
@@ -44,12 +46,17 @@ type nodeLister interface {
 	ListNodes(ctx context.Context, filters db.NodeFilters) ([]db.Node, error)
 }
 
+// registeredPathsFunc returns the SPIFFE ID paths of the SPIRE server's entries under a parent ID.
+type registeredPathsFunc func(ctx context.Context, parentID string) ([]string, error)
+
 type MachineSpireEntryController struct {
 	cfg         config.Config
 	k8sClient   client.Client
 	logger      *slog.Logger
 	trustDomain string
 	nodes       nodeLister
+	// registeredPaths reads the SPIRE server, to release a cluster-scoped host only once its entry is gone.
+	registeredPaths registeredPathsFunc
 }
 
 func NewMachineSpireEntryController(
@@ -65,6 +72,9 @@ func NewMachineSpireEntryController(
 		logger:      logger,
 		trustDomain: trustDomain,
 		nodes:       nodes,
+		registeredPaths: func(ctx context.Context, parentID string) ([]string, error) {
+			return spiffe.RegisteredPaths(ctx, cfg, parentID)
+		},
 	}
 }
 
@@ -91,7 +101,7 @@ func (c *MachineSpireEntryController) Reconcile(ctx context.Context, req ctrl.Re
 
 	hostID := keys.MachineHostID.Value(machine.GetAnnotations())
 	if !machine.DeletionTimestamp.IsZero() {
-		return ctrl.Result{}, c.deleteMachineEntry(ctx, logger, machine, hostID)
+		return c.deleteMachineEntry(ctx, logger, machine, hostID)
 	}
 
 	if hostID == "" {
@@ -331,13 +341,15 @@ func (c *MachineSpireEntryController) applyClusterStaticEntry(ctx context.Contex
 }
 
 // deleteMachineEntry deletes a deleting Machine's entry and then releases the Machine's pre-terminate hook, if it has
-// one, so Cluster API releases the host only once the entry is gone.
+// one, so Cluster API releases the host only once the SPIRE server no longer serves the entry. Deleting the
+// ClusterStaticEntry is not enough: the SPIRE controller manager removes the registration in its own reconcile, and a
+// reprovisioned TPM host keeps its parent ID, so a registration left behind would hand the next tenant this identity.
 func (c *MachineSpireEntryController) deleteMachineEntry(
 	ctx context.Context,
 	logger *slog.Logger,
 	machine *clusterv1.Machine,
 	hostID string,
-) error {
+) (ctrl.Result, error) {
 	_, hooked := machine.GetAnnotations()[shared.ClusterScopedSpireEntryHook]
 	if hostID == "" {
 		if hooked {
@@ -345,21 +357,59 @@ func (c *MachineSpireEntryController) deleteMachineEntry(
 			logger.Error("Holding the host: a cluster-scoped Machine lost its host-id, so its SPIRE entry cannot be deleted",
 				"hook", shared.ClusterScopedSpireEntryHook)
 		}
-		return nil
+		return ctrl.Result{}, nil
 	}
 	if err := c.deleteClusterStaticEntry(ctx, hostID); err != nil {
-		return err
+		return ctrl.Result{}, err
 	}
 	if !hooked {
-		return nil
+		return ctrl.Result{}, nil
+	}
+	registered, err := c.clusterIdentityRegistered(ctx, machine, hostID)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("holding the host until SPIRE confirms its cluster-scoped entry is gone: %w", err)
+	}
+	if registered {
+		logger.Info("Holding the host until SPIRE removes its cluster-scoped entry", "hostID", hostID)
+		return ctrl.Result{RequeueAfter: spireEntryRemovalPoll}, nil
 	}
 	patch := client.MergeFrom(machine.DeepCopy())
 	delete(machine.Annotations, shared.ClusterScopedSpireEntryHook)
 	if err := c.k8sClient.Patch(ctx, machine, patch); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("failed to release the pre-terminate hook on machine %s: %w", machine.Name, err)
+		return ctrl.Result{}, fmt.Errorf("failed to release the pre-terminate hook on machine %s: %w", machine.Name, err)
 	}
 	logger.Info("Deleted the cluster-scoped SPIRE entry and released the host", "hostID", hostID)
-	return nil
+	return ctrl.Result{}, nil
+}
+
+// clusterIdentityRegistered reports whether the SPIRE server still has an entry under the Machine's parent ID that
+// hands out its cluster-scoped identity. Both ID forms end in the cluster path, so neither the trust domain nor the
+// transport matters here.
+func (c *MachineSpireEntryController) clusterIdentityRegistered(ctx context.Context, machine *clusterv1.Machine, hostID string) (bool, error) {
+	parentPath := keys.MachineSpireAgentSpiffeIDPath.Value(machine.GetAnnotations())
+	if parentPath == "" {
+		return false, errors.New("the Machine has no SPIRE agent ID path")
+	}
+	cluster := keys.MachineAgentIdentityCluster.Value(machine.GetAnnotations())
+	clusterID, err := uuid.Parse(cluster)
+	if err != nil {
+		return false, fmt.Errorf("invalid agent identity cluster %q: %w", cluster, err)
+	}
+	nodeID, err := uuid.Parse(hostID)
+	if err != nil {
+		return false, fmt.Errorf("invalid host ID %q: %w", hostID, err)
+	}
+	paths, err := c.registeredPaths(ctx, spiffeIDFromPath(c.trustDomain, parentPath))
+	if err != nil {
+		return false, err
+	}
+	clusterPath := spiffe.ClusterScopedNodeAgentPath(clusterID, nodeID)
+	for _, p := range paths {
+		if strings.HasSuffix(p, clusterPath) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (c *MachineSpireEntryController) deleteClusterStaticEntry(ctx context.Context, hostID string) error {
