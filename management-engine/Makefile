@@ -17,7 +17,7 @@ OPENAPI_FIELD_NAMING ?= snake_case
 
 # Runtime target and image used by the container build/push targets.
 DOCKER_TARGET ?= manager
-IMG ?= management-engine$(if $(filter-out manager,$(DOCKER_TARGET)),-$(DOCKER_TARGET)):dev
+IMG ?= cluster-service-$(DOCKER_TARGET):dev
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -158,13 +158,13 @@ build: manifests generate fmt vet build-bin ## Build manager and REST binaries.
 # The generate steps in `build` exceed the Go Build job timeout.
 build-bin: ## Compile the manager and REST binaries without regenerating.
 	$(GO) build ./...
-	CGO_ENABLED=0 $(GO) build -buildvcs=false -trimpath -ldflags "$(MANAGER_LDFLAGS)" -o $(BIN_DIR)/management-engine ./cmd
+	CGO_ENABLED=0 $(GO) build -buildvcs=false -trimpath -ldflags "$(MANAGER_LDFLAGS)" -o $(BIN_DIR)/cluster-service-manager ./cmd
 	CGO_ENABLED=0 $(GO) build -buildvcs=false -trimpath -ldflags "$(MANAGER_LDFLAGS)" -o $(BIN_DIR)/tenant-api ./cmd/tenant-api
 	CGO_ENABLED=0 $(GO) build -buildvcs=false -trimpath -ldflags "$(MANAGER_LDFLAGS)" -o $(BIN_DIR)/operator-api ./cmd/operator-api
 
 .PHONY: run
-run: build ## Run against the management API selected by MANAGER_ARGS.
-	$(BIN_DIR)/management-engine $(MANAGER_ARGS)
+run: build ## Run against the datastore API selected by MANAGER_ARGS.
+	$(BIN_DIR)/cluster-service-manager $(MANAGER_ARGS)
 
 .PHONY: docker-build
 docker-build: ## Build the selected runtime image (DOCKER_TARGET defaults to manager).
@@ -220,7 +220,7 @@ tilt-down: ## Stop Tilt and lab Keycloak, then delete the Kind management cluste
 .PHONY: install install-state
 install: install-state ## Install the datastore resources using STATE_CONTEXT.
 install-state: require-state-context manifests-state kustomize ## Install CRDs and identity/RBAC on the datastore cluster.
-	"$(KUSTOMIZE)" build config/state | "$(KUBECTL)" --context "$(STATE_CONTEXT)" apply --server-side --field-manager=management-engine-state -f -
+	"$(KUSTOMIZE)" build config/state | "$(KUBECTL)" --context "$(STATE_CONTEXT)" apply --server-side --field-manager=cluster-service-state -f -
 
 .PHONY: deploy
 deploy: require-host-context kustomize ## Deploy the runtime and its namespace to HOST_CONTEXT; startup requires its kubeconfig Secret.

@@ -5,7 +5,7 @@ apiVersion: service.nvke.nvidia.com/v1
 kind: ClusterReleaseChannel
 metadata:
   labels:
-    app.kubernetes.io/name: management-engine
+    app.kubernetes.io/name: cluster-service
     app.kubernetes.io/managed-by: kustomize
   name: pinned
 spec:

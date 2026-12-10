@@ -100,7 +100,7 @@ make build
 
 This builds the workspace and writes eleven binaries to `bin/`: `agent`,
 `updater`, `controller`, `nvkectl`, `capd-reboot-controller`, `nvke-os`,
-`nvke-os-node`, `nvke-os-image-check`, `management-engine`, `tenant-api` and
+`nvke-os-node`, `nvke-os-image-check`, `cluster-service-manager`, `tenant-api` and
 `operator-api`. Building does not start a
 management plane or create a cluster. The node agent runs on Linux.
 

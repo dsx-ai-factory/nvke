@@ -3,13 +3,13 @@
 
 {{- range $surface, $api := dict "tenant" .Values.tenantAPI "operator" .Values.operatorAPI }}
 {{- if $api.enabled }}
-{{- $name := include "management-engine.resourceName" (dict "suffix" (printf "%s-api" $surface) "context" $) }}
+{{- $name := include "cluster-service.resourceName" (dict "suffix" (printf "%s-api" $surface) "context" $) }}
 {{- if $api.serviceAccount.create }}
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ include "management-engine.apiServiceAccount" (dict "root" $ "api" $api "surface" $surface) | quote }}
+  name: {{ include "cluster-service.apiServiceAccount" (dict "root" $ "api" $api "surface" $surface) | quote }}
   namespace: {{ $.Release.Namespace | quote }}
 automountServiceAccountToken: false
 {{- end }}
@@ -20,13 +20,13 @@ metadata:
   name: {{ $name }}
   namespace: {{ $.Release.Namespace | quote }}
   labels:
-    app.kubernetes.io/name: {{ include "management-engine.name" $ | quote }}
+    app.kubernetes.io/name: {{ include "cluster-service.name" $ | quote }}
     app.kubernetes.io/component: {{ printf "%s-api" $surface | quote }}
     app.kubernetes.io/instance: {{ $.Release.Name | quote }}
 spec:
   type: ClusterIP
   selector:
-    app.kubernetes.io/name: {{ include "management-engine.name" $ | quote }}
+    app.kubernetes.io/name: {{ include "cluster-service.name" $ | quote }}
     app.kubernetes.io/component: {{ printf "%s-api" $surface | quote }}
     app.kubernetes.io/instance: {{ $.Release.Name | quote }}
   ports:

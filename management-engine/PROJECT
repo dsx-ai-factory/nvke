@@ -10,7 +10,7 @@ plugins:
   helm.kubebuilder.io/v2-alpha:
     manifests: ./dist/install.yaml
     output: .
-projectName: management-engine
+projectName: cluster-service
 repo: github.com/dsx-ai-factory/nvke/management-engine
 resources:
 - api:

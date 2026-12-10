@@ -3,8 +3,8 @@
 
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: management-engine-system
-namePrefix: management-engine-
+namespace: cluster-service-system
+namePrefix: cluster-service-
 resources:
 - namespace.yaml
 - manager.yaml
@@ -21,4 +21,4 @@ patches:
   patch: |-
     - op: replace
       path: /spec/variables/0/expression
-      value: '["system:serviceaccount:management-engine-system:management-engine-controller-manager"]'
+      value: '["system:serviceaccount:cluster-service-system:cluster-service-controller-manager"]'

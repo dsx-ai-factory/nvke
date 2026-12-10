@@ -5,7 +5,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "management-engine.resourceName" (dict "suffix" "tenant-api" "context" $) }}
+  name: {{ include "cluster-service.resourceName" (dict "suffix" "tenant-api" "context" $) }}
   namespace: {{ .Release.Namespace | quote }}
   {{- if .Values.tenantAPI.annotations }}
   annotations:
@@ -17,7 +17,7 @@ spec:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name | quote }}
       app.kubernetes.io/component: tenant-api
-      app.kubernetes.io/name: {{ include "management-engine.name" . | quote }}
+      app.kubernetes.io/name: {{ include "cluster-service.name" . | quote }}
   {{- with .Values.tenantAPI.strategy }}
   strategy: {{ toYaml . | nindent 6 }}
   {{- end }}
@@ -33,7 +33,7 @@ spec:
       {{- end }}
       labels:
         app.kubernetes.io/component: tenant-api
-        app.kubernetes.io/name: {{ include "management-engine.name" . | quote }}
+        app.kubernetes.io/name: {{ include "cluster-service.name" . | quote }}
         helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
         app.kubernetes.io/instance: {{ .Release.Name | quote }}
         app.kubernetes.io/managed-by: {{ .Release.Service }}
@@ -67,7 +67,7 @@ spec:
       automountServiceAccountToken: {{ eq .Values.tenantAPI.stateAccess.mode "inCluster" }}
       containers:
       - args:
-{{ include "management-engine.apiArgs" (dict "api" .Values.tenantAPI "surface" "tenant") | indent 8 }}
+{{ include "cluster-service.apiArgs" (dict "api" .Values.tenantAPI "surface" "tenant") | indent 8 }}
         command:
         - /tenant-api
         image: "{{ .Values.tenantAPI.image.repository }}{{- if not (contains "@" .Values.tenantAPI.image.repository) }}:{{ .Values.tenantAPI.image.tag | default .Chart.AppVersion }}{{- end }}"
@@ -78,7 +78,7 @@ spec:
 {{ toYaml .Values.tenantAPI.livenessProbe | indent 10 }}
 {{ if or (eq .Values.tenantAPI.stateAccess.mode "remote") .Values.tenantAPI.auth.configMap.name .Values.tenantAPI.auth.secret.name .Values.tenantAPI.extraVolumeMounts }}
         volumeMounts:
-{{ include "management-engine.apiMount" .Values.tenantAPI | indent 8 }}
+{{ include "cluster-service.apiMount" .Values.tenantAPI | indent 8 }}
 {{ with .Values.tenantAPI.extraVolumeMounts }}{{ toYaml . | indent 8 }}{{ end }}
 {{ end }}
         name: api
@@ -107,10 +107,10 @@ spec:
         {{- end }}
 {{ if or (eq .Values.tenantAPI.stateAccess.mode "remote") .Values.tenantAPI.auth.configMap.name .Values.tenantAPI.auth.secret.name .Values.tenantAPI.extraVolumes }}
       volumes:
-{{ include "management-engine.apiVolume" .Values.tenantAPI | indent 6 }}
+{{ include "cluster-service.apiVolume" .Values.tenantAPI | indent 6 }}
 {{ with .Values.tenantAPI.extraVolumes }}{{ toYaml . | indent 6 }}{{ end }}
 {{ end }}
-      serviceAccountName: {{ include "management-engine.apiServiceAccount" (dict "root" $ "api" .Values.tenantAPI "surface" "tenant") | quote }}
+      serviceAccountName: {{ include "cluster-service.apiServiceAccount" (dict "root" $ "api" .Values.tenantAPI "surface" "tenant") | quote }}
       {{- if and (hasKey .Values.tenantAPI "terminationGracePeriodSeconds") (ne .Values.tenantAPI.terminationGracePeriodSeconds nil) }}
       terminationGracePeriodSeconds: {{ .Values.tenantAPI.terminationGracePeriodSeconds }}
       {{- end }}

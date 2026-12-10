@@ -3,14 +3,14 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 */ -}}
 
-{{ define "management-engine.managerArgs" }}
+{{ define "cluster-service.managerArgs" }}
         - --leader-election-namespace=$(STATE_NAMESPACE)
         - {{ printf "--nvke-controller-endpoint=%s" .Values.manager.nvkeController.endpoint | quote }}
         {{- if .Values.manager.nvkeController.tokenSecret.name }}
         - --nvke-controller-token-file=/etc/nvke-controller/auth/token
         {{- end }}
         {{- if eq .Values.manager.stateAccess.mode "remote" }}
-        - --kubeconfig=/etc/management-api/kubeconfig
+        - --kubeconfig=/etc/cluster-service/kubeconfig
         {{- end }}
         {{- if .Values.manager.infrastructureTemplateConfigMap }}
         - {{ printf "--infra-template-configmap=%s" .Values.manager.infrastructureTemplateConfigMap | quote }}
@@ -20,9 +20,9 @@ SPDX-License-Identifier: Apache-2.0
         {{- end }}
 {{ end }}
 
-{{ define "management-engine.managerEnv" }}
+{{ define "cluster-service.managerEnv" }}
         - name: STATE_NAMESPACE
-          value: {{ include "management-engine.stateNamespace" . | quote }}
+          value: {{ include "cluster-service.stateNamespace" . | quote }}
         {{- range .Values.manager.env }}
         {{- if ne .name "STATE_NAMESPACE" }}
         - {{ toYaml . | nindent 10 | trim }}
@@ -34,10 +34,10 @@ SPDX-License-Identifier: Apache-2.0
         {{- end }}
 {{ end }}
 
-{{ define "management-engine.managedMounts" }}
+{{ define "cluster-service.managedMounts" }}
         {{- if eq .Values.manager.stateAccess.mode "remote" }}
-        - mountPath: /etc/management-api
-          name: management-api
+        - mountPath: /etc/cluster-service
+          name: cluster-service-datastore
           readOnly: true
         {{- end }}
         {{- if .Values.manager.nvkeController.tokenSecret.name }}
@@ -47,9 +47,9 @@ SPDX-License-Identifier: Apache-2.0
         {{- end }}
 {{ end }}
 
-{{ define "management-engine.managedVolumes" }}
+{{ define "cluster-service.managedVolumes" }}
       {{- if eq .Values.manager.stateAccess.mode "remote" }}
-      - name: management-api
+      - name: cluster-service-datastore
         secret:
           defaultMode: 292
           secretName: {{ .Values.manager.stateAccess.kubeconfigSecret.name | quote }}

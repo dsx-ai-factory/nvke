@@ -34,7 +34,7 @@ make work-check     # verify workspace and module manifests
 ```
 
 `make build` produces `bin/agent`, `bin/capd-reboot-controller`,
-`bin/controller`, `bin/management-engine`, `bin/nvke-os`,
+`bin/cluster-service-manager`, `bin/controller`, `bin/nvke-os`,
 `bin/nvke-os-image-check`, `bin/nvke-os-node`, `bin/nvkectl`,
 `bin/operator-api`, `bin/tenant-api`, and `bin/updater`.
 

@@ -5,7 +5,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "management-engine.resourceName" (dict "suffix" "operator-api" "context" $) }}
+  name: {{ include "cluster-service.resourceName" (dict "suffix" "operator-api" "context" $) }}
   namespace: {{ .Release.Namespace | quote }}
   {{- if .Values.operatorAPI.annotations }}
   annotations:
@@ -17,7 +17,7 @@ spec:
     matchLabels:
       app.kubernetes.io/instance: {{ .Release.Name | quote }}
       app.kubernetes.io/component: operator-api
-      app.kubernetes.io/name: {{ include "management-engine.name" . | quote }}
+      app.kubernetes.io/name: {{ include "cluster-service.name" . | quote }}
   {{- with .Values.operatorAPI.strategy }}
   strategy: {{ toYaml . | nindent 6 }}
   {{- end }}
@@ -33,7 +33,7 @@ spec:
       {{- end }}
       labels:
         app.kubernetes.io/component: operator-api
-        app.kubernetes.io/name: {{ include "management-engine.name" . | quote }}
+        app.kubernetes.io/name: {{ include "cluster-service.name" . | quote }}
         helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
         app.kubernetes.io/instance: {{ .Release.Name | quote }}
         app.kubernetes.io/managed-by: {{ .Release.Service }}
@@ -67,7 +67,7 @@ spec:
       automountServiceAccountToken: {{ eq .Values.operatorAPI.stateAccess.mode "inCluster" }}
       containers:
       - args:
-{{ include "management-engine.apiArgs" (dict "api" .Values.operatorAPI "surface" "operator") | indent 8 }}
+{{ include "cluster-service.apiArgs" (dict "api" .Values.operatorAPI "surface" "operator") | indent 8 }}
         command:
         - /operator-api
         image: "{{ .Values.operatorAPI.image.repository }}{{- if not (contains "@" .Values.operatorAPI.image.repository) }}:{{ .Values.operatorAPI.image.tag | default .Chart.AppVersion }}{{- end }}"
@@ -78,7 +78,7 @@ spec:
 {{ toYaml .Values.operatorAPI.livenessProbe | indent 10 }}
 {{ if or (eq .Values.operatorAPI.stateAccess.mode "remote") .Values.operatorAPI.auth.configMap.name .Values.operatorAPI.auth.secret.name .Values.operatorAPI.extraVolumeMounts }}
         volumeMounts:
-{{ include "management-engine.apiMount" .Values.operatorAPI | indent 8 }}
+{{ include "cluster-service.apiMount" .Values.operatorAPI | indent 8 }}
 {{ with .Values.operatorAPI.extraVolumeMounts }}{{ toYaml . | indent 8 }}{{ end }}
 {{ end }}
         name: api
@@ -107,10 +107,10 @@ spec:
         {{- end }}
 {{ if or (eq .Values.operatorAPI.stateAccess.mode "remote") .Values.operatorAPI.auth.configMap.name .Values.operatorAPI.auth.secret.name .Values.operatorAPI.extraVolumes }}
       volumes:
-{{ include "management-engine.apiVolume" .Values.operatorAPI | indent 6 }}
+{{ include "cluster-service.apiVolume" .Values.operatorAPI | indent 6 }}
 {{ with .Values.operatorAPI.extraVolumes }}{{ toYaml . | indent 6 }}{{ end }}
 {{ end }}
-      serviceAccountName: {{ include "management-engine.apiServiceAccount" (dict "root" $ "api" .Values.operatorAPI "surface" "operator") | quote }}
+      serviceAccountName: {{ include "cluster-service.apiServiceAccount" (dict "root" $ "api" .Values.operatorAPI "surface" "operator") | quote }}
       {{- if and (hasKey .Values.operatorAPI "terminationGracePeriodSeconds") (ne .Values.operatorAPI.terminationGracePeriodSeconds nil) }}
       terminationGracePeriodSeconds: {{ .Values.operatorAPI.terminationGracePeriodSeconds }}
       {{- end }}

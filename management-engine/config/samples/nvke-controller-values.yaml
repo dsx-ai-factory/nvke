@@ -5,5 +5,5 @@
 manager:
   nvkeController:
     tokenSecret:
-      name: management-nvke-controller-token
+      name: cluster-service-nvke-controller-token
       key: bearer-token

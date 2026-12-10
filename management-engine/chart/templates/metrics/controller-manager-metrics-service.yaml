@@ -8,11 +8,11 @@ kind: Service
 metadata:
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "management-engine.name" . }}
+    app.kubernetes.io/name: {{ include "cluster-service.name" . }}
     helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
     app.kubernetes.io/instance: {{ .Release.Name }}
     control-plane: controller-manager
-  name: {{ include "management-engine.resourceName" (dict "suffix" "controller-manager-metrics-service" "context" $) }}
+  name: {{ include "cluster-service.resourceName" (dict "suffix" "controller-manager-metrics-service" "context" $) }}
   namespace: {{ .Release.Namespace }}
 spec:
   ports:
@@ -21,7 +21,7 @@ spec:
     protocol: TCP
     targetPort: {{ .Values.metrics.port }}
   selector:
-    app.kubernetes.io/name: {{ include "management-engine.name" . }}
+    app.kubernetes.io/name: {{ include "cluster-service.name" . }}
     control-plane: controller-manager
 {{- end }}
 

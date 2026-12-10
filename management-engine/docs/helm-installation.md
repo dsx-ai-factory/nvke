@@ -329,7 +329,7 @@ unreachable. Record the Gateway/CNI versions, values and results.
 Render state on its destination cluster:
 
 ```sh
-helm template cluster-service-state chart --namespace management-state-system -f config/samples/state-values.yaml > state.yaml
+helm template cluster-service-state chart --namespace cluster-service-state-system -f config/samples/state-values.yaml > state.yaml
 ```
 
 The state sample installs all six CRDs for a fresh datastore.
@@ -356,7 +356,7 @@ helm template cluster-service chart --namespace cluster-service-system -f config
 ```
 
 Create the referenced Secret in the controller's namespace before installation.
-Its configured key is mounted as `/etc/management-api/kubeconfig`; its
+Its configured key is mounted as `/etc/cluster-service/kubeconfig`. Its
 `current-context` selects the datastore connection. Issuance,
 delivery and rotation belong to the identity provisioning workflow. The chart
 renders references only. Set an explicit state namespace; install state and its
@@ -403,16 +403,6 @@ telemetry team before enabling site collection. Remote collection also needs
 the datastore identity configuration described above.
 
 ## CRD ownership, upgrades and retention
-
-Version `0.2.0` renames the development chart to `cluster-service`, with default
-release `cluster-service` in namespace `cluster-service-system`. To upgrade an
-existing development release in place, keep its release name and namespace and
-set `nameOverride: management-engine` to preserve resource names and selectors.
-With `make helm-deploy`, retain `HELM_RELEASE=management-engine` and
-`HELM_NAMESPACE=management-engine-system`, and include
-`--set nameOverride=management-engine` in `HELM_EXTRA_ARGS` alongside the required
-configuration. `fullnameOverride` alone does not preserve selectors. Using the
-new defaults creates a separate release rather than upgrading the old one.
 
 Chart version `0.2.0` changes the default from remote manager-only to combined
 local installation. Existing remote users must explicitly set `state.enabled=false`
