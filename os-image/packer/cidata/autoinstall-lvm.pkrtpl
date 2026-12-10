@@ -81,10 +81,19 @@ autoinstall:
       Suites: $RELEASE-security
       Components: main restricted universe multiverse
       Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-%{ if capture_apt_acquisitions ~}
-    # Capture real archives before APT cache cleanup. Repository metadata is
-    # checked after autoinstall, when python3-apt is available in the target.
+    # The snapshot answers an index fetch with a 5xx often enough that one
+    # failure, with APT's default of no retries, fails the installer's
+    # `apt-get update` (exit 100) and with it the whole build. Retry a failed
+    # fetch, and give up on a stalled connection in 30 seconds rather than
+    # APT's default 120.
+    # With capture on, also record real archives before APT cache cleanup.
+    # Repository metadata is checked after autoinstall, when python3-apt is
+    # available in the target.
     conf: |
+      Acquire::Retries "10";
+      Acquire::http::Timeout "30";
+      Acquire::https::Timeout "30";
+%{ if capture_apt_acquisitions ~}
       ${indent(6, apt_capture_configuration)}
 %{ endif ~}
 

@@ -472,10 +472,14 @@ class CaptureAPTTest(unittest.TestCase):
                         self.assertIn("URIs: $SECURITY", stanzas[1])
                         self.assertIn("Suites: $RELEASE-security", stanzas[1])
                         self.assertNotRegex(apt["sources_list"], r"ubuntu\.com/|http://")
+                        # Retries for the installer's own `apt-get update`, with
+                        # or without capture; capture adds its hook after them.
+                        retries = 'Acquire::Retries "10";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n'
                         if capture:
-                            self.assertEqual(apt["conf"], configuration)
+                            self.assertTrue(apt["conf"].startswith(retries))
+                            self.assertEqual(apt["conf"][len(retries):].strip(), configuration.strip())
                         else:
-                            self.assertNotIn("conf", apt)
+                            self.assertEqual(apt["conf"], retries)
 
 if __name__ == "__main__":
     unittest.main()

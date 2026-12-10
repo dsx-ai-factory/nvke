@@ -102,8 +102,10 @@ sudo dpkg -i "${spire_agent_deb}"
 # because installing OVS on a live node disrupts host networking. The DOCA debs
 # come from the local repo staged above; their remaining dependencies come from
 # the build's Ubuntu snapshot.
-sudo apt-get update
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y doca-openvswitch-switch
+# The snapshot answers a fetch with a 5xx often enough that apt's default of no
+# retries fails the bake, so retry and give up on a stalled connection sooner.
+sudo apt-get -o Acquire::Retries=10 -o Acquire::http::Timeout=30 update
+sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=10 -o Acquire::http::Timeout=30 install -y doca-openvswitch-switch
 # DOCA adds ovs-exporter.service, which its postinst enables, wanted by
 # ovs-vswitchd: a Prometheus endpoint on TCP 6103 on every interface, with no
 # authentication. Stock Open vSwitch has no such listener; keep the node's open
@@ -317,6 +319,9 @@ done
 echo "Cleaning up package cache and trimming filesystem..."
 sudo apt-get -y --purge autoremove
 sudo apt-get clean
+# The autoinstall's apt settings (retries, timeouts, and the capture hook when
+# on) are for the build; the image keeps none of them.
+sudo rm -f /etc/apt/apt.conf.d/94curtin-config
 
 # Image tests: every Ubuntu package came from the snapshot (#2206). They read
 # the indexes removed below.

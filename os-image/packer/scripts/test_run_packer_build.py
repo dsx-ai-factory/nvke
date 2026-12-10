@@ -18,7 +18,9 @@ import unittest
 from pathlib import Path
 
 PACKER_DIR = Path(__file__).resolve().parents[1]
-SIGNATURE = "finish: subiquity/apply_autoinstall_config: aborting install since no mirror is usable"
+MIRROR = "finish: subiquity/apply_autoinstall_config: aborting install since no mirror is usable"
+APT_FAILED = "finish:  subiquity/ErrorReporter/1796835322.777386189.install_fail/add_info: written to /var/crash/x.crash"
+PROMPT = "An error occurred. Press enter to start a shell"
 
 
 class RunPackerBuildTest(unittest.TestCase):
@@ -55,7 +57,7 @@ echo "${{n}}" > "${{count_file}}"
 echo "run ${{n}}" >> "${{EVENTS}}"
 echo "packer log ${{n}}" >> "${{PACKER_LOG_PATH}}"
 if [ "${{n}}" -le "${{MIRROR_ABORTS:-0}}" ]; then
-  echo "{SIGNATURE}" >> "${{CONSOLE}}"
+  echo "${{ABORT_LINE}}" >> "${{CONSOLE}}"
   exec sleep 120
 fi
 if [ -n "${{PACKER_FAILS:-}}" ]; then
@@ -77,6 +79,9 @@ echo "${last}" >> "${CURL_LOG}"
 if [ "${n}" -le "${CURL_FAILS:-0}" ]; then
   exit 22
 fi
+for at in $(echo "${CURL_FAIL_AT:-}" | tr , " "); do
+  if [ "${n}" -eq "${at}" ]; then exit 22; fi
+done
 exit 0
 """,
         )
@@ -91,13 +96,15 @@ exit 0
             CONSOLE=str(self.console),
             CURL_LOG=str(self.curl_log),
             WATCH_SECONDS="0.1",
-            MIRROR_BACKOFF_SECONDS="0",
+            INSTALLER_BACKOFF_SECONDS="0",
+            PREFLIGHT_STREAK="1",
+            ABORT_LINE=MIRROR,
             PREFLIGHT_DELAY="0",
             PREFLIGHT_RETRY_DELAY="0",
             PREFLIGHT_ATTEMPTS="4",
             UBUNTU_RELEASE="24.04.5",
         )
-        for name in ("UBUNTU_SNAPSHOT", "UBUNTU_SNAPSHOT_BASE_URL", "MIRROR_ATTEMPTS"):
+        for name in ("UBUNTU_SNAPSHOT", "UBUNTU_SNAPSHOT_BASE_URL", "INSTALLER_ATTEMPTS"):
             self.env.pop(name, None)
 
     def executable(self, name, text):
@@ -133,11 +140,11 @@ exit 0
         result = self.run_script(MIRROR_ABORTS="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.packer_runs(), 2)
-        self.assertIn("no mirror is usable; stopping Packer", result.stderr)
+        self.assertIn("the installer gave up (no mirror is usable); stopping Packer", result.stderr)
         # The hanging first build was stopped, not waited out.
         self.assertLess(result.elapsed, 60)
         # Its log is kept beside the second attempt's.
-        kept = self.logs / "packer-non-fde.mirror-unusable-1.log"
+        kept = self.logs / "packer-non-fde.installer-failed-1.log"
         self.assertIn("packer log 1", kept.read_text())
         self.assertIn("packer log 2", self.packer_log.read_text())
 
@@ -149,10 +156,10 @@ exit 0
         self.assertEqual(self.packer_runs(), 2)
 
     def test_it_gives_up_after_the_attempt_limit(self):
-        result = self.run_script(MIRROR_ABORTS="9", MIRROR_ATTEMPTS="3")
+        result = self.run_script(MIRROR_ABORTS="9", INSTALLER_ATTEMPTS="3")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.packer_runs(), 3)
-        self.assertIn("found no usable mirror in 3 builds", result.stderr)
+        self.assertIn("the installer failed in 3 builds", result.stderr)
 
     def test_another_failure_is_not_retried(self):
         result = self.run_script(PACKER_FAILS="1")
@@ -163,12 +170,14 @@ exit 0
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.curl_calls()
-        self.assertEqual(len(calls), 4)
+        # Four suites, each its InRelease and the two index files apt fetches.
+        self.assertEqual(len(calls), 12)
         for suite in ("noble", "noble-updates", "noble-backports", "noble-security"):
-            self.assertTrue(
-                any(c.startswith("https://snapshot.ubuntu.com/ubuntu/") and c.endswith(f"/dists/{suite}/InRelease") for c in calls),
-                suite,
-            )
+            for path in ("InRelease", "main/binary-amd64/Packages.xz", "universe/binary-amd64/Packages.xz"):
+                self.assertTrue(
+                    any(c.startswith("https://snapshot.ubuntu.com/ubuntu/") and c.endswith(f"/dists/{suite}/{path}") for c in calls),
+                    f"{suite}/{path}",
+                )
 
     def test_the_probe_follows_the_environment_override(self):
         result = self.run_script(
@@ -182,20 +191,41 @@ exit 0
     def test_a_slow_snapshot_is_waited_for_before_the_build_starts(self):
         result = self.run_script(CURL_FAILS="2")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertGreater(len(self.curl_calls()), 4)
+        self.assertGreater(len(self.curl_calls()), 12)
         self.assertEqual(self.packer_runs(), 1)
-        self.assertIn("snapshot is not answering", result.stderr)
+        self.assertIn("snapshot is not answering cleanly", result.stderr)
 
     def test_an_unavailable_snapshot_stops_before_a_vm_boots(self):
         result = self.run_script(CURL_FAILS="9999", PREFLIGHT_ATTEMPTS="3")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.packer_runs(), 0)
-        self.assertIn("did not answer after 3 checks", result.stderr)
+        self.assertIn("did not answer cleanly in 3 checks", result.stderr)
 
     def test_an_unknown_release_skips_the_probe(self):
         result = self.run_script(UBUNTU_RELEASE="30.04.1", CURL_FAILS="9999")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.curl_calls(), [])
+
+    def test_an_apt_update_failure_in_the_installer_is_stopped_and_retried(self):
+        # The common failure: `apt-get update` in the target exits 100 and
+        # subiquity writes an install_fail crash report, with no mirror message.
+        result = self.run_script(MIRROR_ABORTS="1", ABORT_LINE=APT_FAILED)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.packer_runs(), 2)
+        self.assertIn("the installer gave up (install_fail)", result.stderr)
+        self.assertLess(result.elapsed, 60)
+
+    def test_the_installers_give_up_prompt_is_stopped_and_retried(self):
+        result = self.run_script(MIRROR_ABORTS="1", ABORT_LINE=PROMPT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.packer_runs(), 2)
+
+    def test_a_good_round_does_not_count_after_a_bad_one(self):
+        # Two good rounds in a row are needed; call 13 is the first of round 2.
+        result = self.run_script(PREFLIGHT_STREAK="2", CURL_FAIL_AT="13")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.curl_calls()), 12 + 1 + 12 + 12)
+        self.assertEqual(self.packer_runs(), 1)
 
     def test_a_denied_kvm_is_still_retried_once(self):
         self.executable(
