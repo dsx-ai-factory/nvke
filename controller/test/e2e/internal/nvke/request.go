@@ -122,6 +122,9 @@ type ClusterSpec struct {
 	// EnableCPNodeRecycling sets enableCPNodeRecycling true on the create request.
 	// False leaves the field out, so the controller default applies.
 	EnableCPNodeRecycling bool
+	// SharedMaterialMode sets sharedMaterialMode on the create request. Empty
+	// leaves the field out, so the controller default, sealed, applies.
+	SharedMaterialMode api.CreateClusterRequestSharedMaterialMode
 
 	// Infrastructure-specific cluster fields. Nico containers use SiteID and
 	// VpcID inside their CAPI manifests; NICo VMs use all three as API fields.
@@ -223,6 +226,10 @@ func BuildCreateRequest(spec ClusterSpec) (api.CreateClusterRequest, error) {
 	if spec.EnableCPNodeRecycling {
 		enable := true
 		req.EnableCPNodeRecycling = &enable
+	}
+	if spec.SharedMaterialMode != "" {
+		mode := spec.SharedMaterialMode
+		req.SharedMaterialMode = &mode
 	}
 	return req, nil
 }
