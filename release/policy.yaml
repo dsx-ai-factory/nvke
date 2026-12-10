@@ -150,7 +150,7 @@ spec:
 
     # The perf stream, which runs in another org: the site node, the control
     # plane and the workers all land on a high memory CPU type.
-    # The tenant has three control-plane nodes, 20 workers and two
+    # The tenant has three control-plane nodes, 50 workers and two
     # monitoring nodes, kept for the benchmark's Prometheus, and the suite
     # may run for 400 minutes, which the timeouts around it are derived from.
     # Its results go to their own TestGrid group, nvke-scale.
@@ -158,10 +158,10 @@ spec:
     # none, and up to 30 run kaps-bench's cluster-density-v2 recipe, leaving
     # 355 for the stream's own steps.
     # Its tenant create wait and readiness wait each grow with the node count,
-    # 60 minutes each at 25 nodes.
+    # 90 minutes each at 55 nodes.
     - name: forge-cpu-amd64-ubuntu-24.04-kube-1.36-perf
       capabilities: {provider: forge, machineType: cpu, arch: amd64, ubuntu: "24.04", kube: "1.36", profile: perf}
-      parameters: {environment: forge-perf, tenantWorkers: 20, monitoringWorkers: 2, tenantControlPlaneNodes: 3, minWorkerReadyPercent: 95, workerReadinessGraceMinutes: 15, suiteTimeoutMinutes: 400, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
+      parameters: {environment: forge-perf, tenantWorkers: 50, monitoringWorkers: 2, tenantControlPlaneNodes: 3, minWorkerReadyPercent: 95, workerReadinessGraceMinutes: 15, suiteTimeoutMinutes: 400, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
 
     # The L40S DSX stream, amd64. The gpu is matched against the model the
     # instance type provides in dsx.yaml.

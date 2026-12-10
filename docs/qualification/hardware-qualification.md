@@ -800,7 +800,7 @@ job; `qualify local` runs the one stream you name.
 | `l40s` | Ubuntu 24.04 on L40S, amd64, at site-1, on Kubernetes 1.36 and 1.37 |
 | `dsx` | the DSX datahalls, except GB300 |
 | `dsx-gb300` | GB300 on the third DSX datahall |
-| `perf` | the performance stream on the NVKE Scale Forge site: a tenant with three control-plane nodes, 20 workers and two monitoring nodes |
+| `perf` | the performance stream on the NVKE Scale Forge site: a tenant with three control-plane nodes, 50 workers and two monitoring nodes |
 | `full` | every Forge stream except the perf one: GB200 and L40S on Ubuntu 24.04 and 26.04, on Kubernetes 1.36 and 1.37 |
 | `kube-1.37` | every Forge stream on Kubernetes 1.37, without the 1.36 ones |
 
