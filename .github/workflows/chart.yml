@@ -117,5 +117,5 @@ jobs:
       - name: Check the chart
         run: make chart-check
 
-      - name: Check the Management Engine chart
+      - name: Check the Cluster Service chart
         run: make -C cluster-service chart-check chart-assets-check

@@ -46,7 +46,7 @@ clusters on demand. The main components are:
 ## Naming the NVKE controller
 
 `controller/` is a service named the **NVKE controller** (`nvke-controller`).
-"Controller" on its own is the generic word for a reconciler: management-engine's
+"Controller" on its own is the generic word for a reconciler: the Cluster Service's
 NVKECluster reconciler, the controller's own `controller/internal/controllers`,
 and every `controller-manager` Deployment. Where another component refers to the
 service, use its full name so it cannot be mistaken for one of those:
@@ -116,7 +116,7 @@ checkout, and do not stub a dependency to make the build pass.
 | `cluster-service/config/crd/bases/*.yaml` | `cluster-service` controller-gen output | **No — regenerate** |
 | `agent/pkg/agent/proto/*.pb.go` | buf/protoc output | **No — regenerate** |
 | `agent/THIRD_PARTY_NOTICES.md` | go-licenses output | **No — regenerate** |
-| `cluster-service/chart/` | Generated workloads, values and state; edit `config/` or `hack/chart/`, run `make chart` | Only `Chart.yaml` is maintained metadata |
+| `cluster-service/chart/` | Generated workloads, values and state. Edit `config/` or `hack/chart/`, then run `make chart` | Only `Chart.yaml` is maintained metadata |
 | `controller/deploy/charts/` | Helm charts | Yes. Preserve the version placeholders; see below. |
 | `controller/deploy/dashboards/` | Grafana reference dashboards (JSON import) | Yes — read that directory's `AGENTS.md`. Do not bump the Helm chart for dashboard-only edits |
 

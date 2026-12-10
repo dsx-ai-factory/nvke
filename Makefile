@@ -539,7 +539,7 @@ build: ## Build every workspace package, and the released commands into bin/.
 	@$(MAKE) --no-print-directory -C cli build >/dev/null || exit 1
 	@cp cli/bin/nvkectl $(BIN_DIR)/ \
 		|| { echo "ERROR: cli/Makefile no longer produces bin/nvkectl."; exit 1; }
-	@echo "- building management-engine"
+	@echo "- building cluster-service"
 	@$(MAKE) --no-print-directory -C cluster-service build-bin BIN_DIR=$(BIN_DIR) VERSION=$(call cmd_version,cluster-service) >/dev/null || exit 1
 	@echo "Built into $(BIN_DIR):"
 	@ls -1 $(BIN_DIR) | sed 's/^/    /'
