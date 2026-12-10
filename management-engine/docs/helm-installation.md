@@ -222,54 +222,39 @@ Restarting the APIs does not disable retained policies.
 
 ## Tenant Gateway route
 
-Enable `tenantAPI.route` to expose only `/v1/` through an existing Gateway API
-implementation. The route and API ingress policies are off by default. Render a
-portable example with:
+Enable `tenantAPI.route` to expose `/v1/` through an existing Gateway. The route
+and API ingress policies are off by default. Adapt and render the sample:
 
 ```sh
 helm template cluster-service chart --namespace cluster-service-system -f config/samples/tenant-route-values.yaml
 ```
 
-Set these values for your environment:
-
 | Value | Purpose |
 | --- | --- |
 | `tenantAPI.route.hostname` | Tenant API DNS hostname. |
-| `tenantAPI.route.parentRef.name`, `.namespace`, `.sectionName` | Existing Gateway and listener accepting this route. |
-| `tenantAPI.networkPolicy.gatewayNamespace` | Namespace of the Gateway's traffic-serving pods; this can differ from the Gateway object's namespace. |
-| `operatorAPI.networkPolicy.allowedNamespaces` | Internal client namespaces allowed to reach the operator API when route policies are enabled; defaults to none. Excludes the Gateway namespace. |
+| `tenantAPI.route.parentRef.name`, `.namespace`, `.sectionName` | Existing Gateway and HTTPS listener. |
+| `tenantAPI.networkPolicy.gatewayNamespace` | Gateway pod namespace, which may differ from the Gateway object's namespace. |
+| `operatorAPI.networkPolicy.allowedNamespaces` | Allowed internal operator API client namespaces; defaults to none and must exclude the Gateway namespace. |
 
-Supply the tenant API's existing `--auth-config=<file>` argument and mount its
-issuer configuration with `extraVolumes` and `extraVolumeMounts`. For exposed
-APIs, use `--flag=value` arguments and exactly one non-empty `--auth-config`.
-This prevents a positional argument or later empty override from silently
-turning authentication off. The API validates the file and issuer configuration
-at startup and does not serve if authentication setup fails. The chart checks
-the reference, not the contents of an externally managed file. Configure
-`--authz-dir=<directory>` as well when caller authorization is required.
+Mount the issuer configuration through `extraVolumes` and `extraVolumeMounts`.
+Set exactly one nonempty `--auth-config=<file>` in `tenantAPI.args`, using
+`--flag=value` form for all arguments. Helm checks the reference; the API validates
+its contents at startup. Configure `--authz-dir=<directory>` for caller authorization.
 
-The Gateway terminates TLS and forwards the original path and Authorization
-header to the tenant Service over HTTP. Supply the certificate and DNS record,
-and configure the listener's `allowedRoutes` to admit the release namespace.
-Gateway API CRDs and a compatible controller must already be installed.
+The site supplies Gateway API CRDs/controller, DNS, TLS and a listener whose
+`allowedRoutes` admits the release namespace. The Gateway forwards the original
+path and Authorization header to the tenant Service over HTTP. Health endpoints
+and `/openapi.yaml` have no route.
 
-Enabling the route also isolates API ingress. Tenant pods accept traffic only
-from the configured Gateway namespace on their `http` port. Operator pods get
-no route and deny ingress unless internal client namespaces are explicitly
-allowed. These policies do not restrict egress. A CNI that enforces NetworkPolicy
-is required; other policies can add permissions, so review site policy too.
-NetworkPolicy works at the port level: it does not distinguish `/v1/` from
-health paths. The HTTPRoute supplies that path restriction. Neither health
-endpoints nor `/openapi.yaml` is routed.
+With an enforcing CNI, the ingress policies admit tenant API traffic from the
+Gateway pod namespace and operator API traffic from explicitly allowed namespaces.
+They leave egress unchanged; other NetworkPolicies can add access.
 
-### Verify with another Gateway implementation
+### Verify the route
 
-On a test cluster with a non-DSX Gateway controller, a NetworkPolicy-enforcing
-CNI, an HTTPS listener and working issuer, prepare the state/RBAC and admission
-policies, and create `tenant-authentication` from your issuer configuration.
-Adapt the sample's hostname, Gateway reference and Gateway pod namespace; use
-the same values with `helm upgrade --install`. The tenant API creates tenant
-namespaces from caller identities; configure authorization before admitting tenants.
+For a non-DSX Gateway test, install the state/RBAC and admission policies, create
+the sample's `tenant-authentication` ConfigMap, and install the chart with the
+adapted values. The tenant API creates tenant namespaces from caller identities.
 
 ```sh
 kubectl -n cluster-service-system get httproute cluster-service-tenant-api -o yaml
@@ -279,13 +264,10 @@ curl -i "https://${TENANT_API_HOST:?}/healthz"
 curl -i "https://${TENANT_API_HOST:?}/readyz"
 ```
 
-Confirm the route reports `Accepted=True` and `ResolvedRefs=True` for the intended
-Gateway. Expect `401` without a token, `200` with an authorized token, and no
-route for health requests. Check the backend reference targets only the tenant
-Service; an operator URL shares resource paths, so path probes alone cannot
-prove operator isolation. From a Gateway-namespace pod, verify the operator
-Service is unreachable when it is deployed. Record the controller/CNI versions,
-values and observed results. A render alone does not verify these runtime checks.
+Confirm `Accepted=True` and `ResolvedRefs=True`, `401` without a token, `200` with
+an authorized token, and no health route. Check that the route targets only the
+tenant Service and, from a Gateway-namespace pod, that the operator Service is
+unreachable. Record the Gateway/CNI versions, values and results.
 
 ## Separate installations
 
