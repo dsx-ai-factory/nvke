@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Opt-in source-chart smoke test on a disposable Kind cluster. Requires Docker,
+# Source-chart smoke test on a disposable Kind cluster. Requires Docker,
 # GNU Make, Helm, Helmfile, kubectl, OpenSSL, and Kind and clusterctl at the
 # versions in make/tool-versions.mk. On macOS, run with MAKE=gmake.
 #
@@ -57,6 +57,9 @@ cluster="nvke-helmfile-$(basename "$tmp" | cut -d. -f2 | tr '[:upper:]' '[:lower
 kubeconfig="$tmp/kubeconfig"
 
 cleanup() {
+  if [[ $? -ne 0 && -s "$kubeconfig" ]]; then
+    kubectl --kubeconfig "$kubeconfig" --request-timeout=5s get pods -A >&2 || true
+  fi
   kind delete cluster --name "$cluster" --kubeconfig "$kubeconfig" || true
   rm -rf -- "$tmp"
 }
