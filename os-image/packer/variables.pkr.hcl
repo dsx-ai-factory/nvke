@@ -259,3 +259,14 @@ variable "ubuntu_snapshot_base_url" {
     error_message = "The ubuntu_snapshot_base_url value must be an http(s) URL without a trailing slash."
   }
 }
+
+variable "ubuntu_source" {
+  type        = string
+  default     = "snapshot"
+  description = "Where the installer and the installed system take Ubuntu packages from: snapshot, the pinned ubuntu_snapshot (#2206), or archive, the live archive, for a build that has to go ahead while the snapshot service is down. An archive build is not reproducible."
+
+  validation {
+    condition     = contains(["snapshot", "archive"], var.ubuntu_source)
+    error_message = "The ubuntu_source value must be snapshot or archive."
+  }
+}

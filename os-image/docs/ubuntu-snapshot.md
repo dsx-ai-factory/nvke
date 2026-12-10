@@ -50,6 +50,26 @@ snapshot. A node therefore needs outbound access to the snapshot host rather
 than `archive.ubuntu.com`, and it gets only that snapshot's versions. Canonical
 keeps snapshots for at least two years.
 
+## When the snapshot service is down
+
+`snapshot.ubuntu.com` is not part of Ubuntu's mirror network, and it has had
+hours-long runs of 5xx errors that `archive.ubuntu.com` did not share.
+`UBUNTU_SOURCE=archive` (Packer's `ubuntu_source`, or the `ubuntu_source` input
+of a manual `os-image-artifact.yml` run) builds from the live archive instead:
+`archive.ubuntu.com` and `security.ubuntu.com` on amd64, `ports.ubuntu.com` on
+arm64. The image keeps the live archive as its Ubuntu source, so its nodes need
+access to those hosts rather than the snapshot host.
+
+Such an image is not reproducible: it takes whatever the archive serves that
+day. The build skips the image tests, which check versions against the
+snapshot, and `boot-smoke` checks for the live archive instead; run it locally
+with the same `UBUNTU_SOURCE=archive`. A tag refuses `archive`, so a release
+always builds from the snapshot.
+
+An `archive` run on `main` publishes that commit's image, and the scheduled
+run then skips the commit as already published. Once the snapshot service is
+back, run the workflow on that commit again with `snapshot` to replace it.
+
 ## Moving to a new snapshot
 
 Check that the service serves the new ID, then commit it as `ubuntu_snapshot`'s
