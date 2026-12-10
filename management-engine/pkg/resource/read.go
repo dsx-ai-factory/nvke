@@ -12,7 +12,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/projection"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/projection"
 )
 
 // namedView supplies stable, unique names for ordering and continuation.

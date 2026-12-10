@@ -19,7 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/selection"
 
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/projection"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/projection"
 )
 
 func invalidSelector() error {

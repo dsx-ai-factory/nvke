@@ -22,7 +22,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/projection"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/projection"
 )
 
 // resourceServer enforces projected intent, trusted namespace scope and resourceVersion preconditions.

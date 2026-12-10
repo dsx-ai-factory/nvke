@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	v1 "github.com/dsx-ai-factory/nvke/management-engine/apis/v1"
+	v1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
 )
 
 func TestReadRegistrationTransport(t *testing.T) {

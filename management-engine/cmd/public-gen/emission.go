@@ -51,7 +51,7 @@ func emitPublic(m model) []byte {
 	if m.UsesUID {
 		out.WriteString("\"k8s.io/apimachinery/pkg/types\"\n")
 	}
-	out.WriteString("\n\"github.com/dsx-ai-factory/nvke/management-engine/pkg/projection\"\n)\n")
+	out.WriteString("\n\"github.com/dsx-ai-factory/nvke/cluster-service/pkg/projection\"\n)\n")
 	for _, r := range m.Resources {
 		emitPublicResource(&out, r)
 	}
@@ -110,7 +110,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	v1 %q
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/resource"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/resource"
 )
 `, m.SourceImport)
 	for _, r := range m.Resources {

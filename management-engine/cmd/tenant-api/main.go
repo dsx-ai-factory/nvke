@@ -9,8 +9,8 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/publicapi"
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/resource"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/publicapi"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/resource"
 )
 
 var version = "dev"
