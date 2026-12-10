@@ -66,7 +66,7 @@ func TestPublicMarkerValidation(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			root := filepath.Join(t.TempDir(), "management-engine")
+			root := filepath.Join(t.TempDir(), "cluster-service")
 			require.NoError(t, os.MkdirAll(root, 0o755))
 			writeMarkerFixture(t, root, "apis/v1/widget.go", "package v1\ntype Spec struct{}\n"+
 				tt.markers+"type Widget struct { Spec Spec `json:\"spec\"` }\n")
@@ -77,7 +77,7 @@ func TestPublicMarkerValidation(t *testing.T) {
 }
 
 func TestPublicResourceDiscovery(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "management-engine")
+	root := filepath.Join(t.TempDir(), "cluster-service")
 	require.NoError(t, os.MkdirAll(root, 0o755))
 	first := "package v1\ntype FirstSpec struct{}\n// Existing documentation.\n" +
 		"// +kubebuilder:object:root=true\n// +nvke:public:name=Alpha\n// +nvke:public:path=/first\n" +
@@ -131,7 +131,7 @@ func TestPublicMarkerAssociation(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			root := filepath.Join(t.TempDir(), "management-engine")
+			root := filepath.Join(t.TempDir(), "cluster-service")
 			require.NoError(t, os.MkdirAll(root, 0o755))
 			writeMarkerFixture(t, root, "apis/v1/widget.go", "package v1\n"+tt.source)
 			_, _, _, _, err := readSource(root)
@@ -143,7 +143,7 @@ func TestPublicMarkerAssociation(t *testing.T) {
 func TestPublicResourceCollisions(t *testing.T) {
 	for _, field := range []string{"name", "path"} {
 		t.Run(field, func(t *testing.T) {
-			root := filepath.Join(t.TempDir(), "management-engine")
+			root := filepath.Join(t.TempDir(), "cluster-service")
 			require.NoError(t, os.MkdirAll(root, 0o755))
 			other := strings.ReplaceAll(widgetMarkers, "PublicWidget", "Other")
 			if field == "name" {

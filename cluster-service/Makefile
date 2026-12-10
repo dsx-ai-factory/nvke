@@ -123,7 +123,7 @@ test-integration: fmt vet setup-envtest ginkgo ## Run resource and public API in
 
 .PHONY: test-api
 # Separate test invocations need distinct profiles to avoid overwriting coverage.
-# hack/coverage.sh treats every coverage/management-engine*.out as this
+# hack/coverage.sh treats every coverage/cluster-service*.out as this
 # module's, and the suffixes come from make/coverage.mk.
 test-api: manifests generate fmt vet setup-envtest ## Run API tests.
 	@$(COVERAGE_MKDIR)

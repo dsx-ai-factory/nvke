@@ -39,7 +39,7 @@ func checkSourcePropagation(t *testing.T, omitEnv bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := filepath.Join(t.TempDir(), "management-engine")
+	fixture := filepath.Join(t.TempDir(), "cluster-service")
 	for _, path := range []string{"PROJECT", "config", "hack/chart", "chart/Chart.yaml"} {
 		if err := copyPath(filepath.Join(root, path), filepath.Join(fixture, path)); err != nil {
 			t.Fatal(err)

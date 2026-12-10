@@ -21,7 +21,7 @@ class Publication(unittest.TestCase):
         self.directory = Path(self.temp.name)
         self.log = self.directory / 'calls'
         self.repo = self.directory / 'repo'
-        self.script = self.repo / 'management-engine/hack/publish.sh'
+        self.script = self.repo / 'cluster-service/hack/publish.sh'
         helper = self.repo / 'release/hack/describe-version.sh'
         self.script.parent.mkdir(parents=True)
         helper.parent.mkdir(parents=True)
@@ -70,7 +70,7 @@ esac
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), expected)
         for ref in ['refs/heads/feature', 'refs/heads/pull-request/1',
-                    'refs/tags/controller/v0.3.0', 'refs/tags/management-engine/v0.3.0',
+                    'refs/tags/controller/v0.3.0', 'refs/tags/cluster-service/v0.3.0',
                     'refs/tags/v0.3.0-rc1', 'refs/tags/v0.3.1']:
             self.env['GITHUB_REF'] = ref
             self.assertNotEqual(self.run_publisher('tag').returncode, 0)

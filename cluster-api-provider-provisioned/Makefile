@@ -15,7 +15,7 @@ endif
 
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 # CONTROLLER_TOOLS_VERSION comes from make/tool-versions.mk, which owns it
-# for this module and for management-engine/.
+# for this module and for cluster-service/.
 include ../make/tool-versions.mk
 IMG ?= docker.io/library/cluster-api-provider-provisioned:latest
 PLATFORMS ?= linux/amd64,linux/arm64

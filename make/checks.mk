@@ -94,15 +94,15 @@ RELEASE_CRD_DIR := controller/deploy/charts/controller/files/crds
 
 .PHONY: chart-crds-check chart-crds-render-check
 chart-crds-check: ## Verify each component's committed CRDs against its own generator.
-	@# The NVKE controller (controller/k8s-apis) and management-engine each generate
+	@# The NVKE controller (controller/k8s-apis) and cluster-service each generate
 	@# and install their own CRDs, and the two sets may differ, so each generator
 	@# is checked against its own committed files.
 	@$(MAKE) --no-print-directory -C controller/k8s-apis generate manifests
-	@$(MAKE) --no-print-directory -C management-engine manifests-state
-	git diff --exit-code -- $(RELEASE_CRD_DIR) controller/k8s-apis/v1/zz_generated.deepcopy.go management-engine/config/crd/bases management-engine/apis/v1/zz_generated.deepcopy.go
-	@test -z "$$(git ls-files --others --exclude-standard -- $(RELEASE_CRD_DIR) management-engine/config/crd/bases)" || { echo "Commit generated schemas"; exit 1; }
+	@$(MAKE) --no-print-directory -C cluster-service manifests-state
+	git diff --exit-code -- $(RELEASE_CRD_DIR) controller/k8s-apis/v1/zz_generated.deepcopy.go cluster-service/config/crd/bases cluster-service/apis/v1/zz_generated.deepcopy.go
+	@test -z "$$(git ls-files --others --exclude-standard -- $(RELEASE_CRD_DIR) cluster-service/config/crd/bases)" || { echo "Commit generated schemas"; exit 1; }
 	@$(call require_tool,kubectl,$(KUBECTL_VERSION))
-	kubectl kustomize management-engine/config/crd > /dev/null
+	kubectl kustomize cluster-service/config/crd > /dev/null
 
 chart-crds-render-check: ## Verify the controller chart renders the generated CRDs.
 	@$(call require_tool,helm,$(HELM_VERSION))

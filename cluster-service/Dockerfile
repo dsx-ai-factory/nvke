@@ -8,16 +8,16 @@ ARG VERSION=dev
 ARG TARGETOS
 ARG TARGETARCH
 
-WORKDIR /workspace/management-engine
+WORKDIR /workspace/cluster-service
 # Copy the Go Modules manifests
-COPY management-engine/go.mod management-engine/go.sum ./
+COPY cluster-service/go.mod cluster-service/go.sum ./
 COPY controller/api/go.mod controller/api/go.sum /workspace/controller/api/
 COPY auth/go.mod auth/go.sum /workspace/auth/
 # Cache dependencies separately so source edits do not download them again.
 RUN go mod download
 
 # Copy the Go source from the repository root (filtered by Dockerfile.dockerignore).
-COPY management-engine/ ./
+COPY cluster-service/ ./
 COPY controller/api/ /workspace/controller/api/
 COPY auth/ /workspace/auth/
 
@@ -38,14 +38,14 @@ WORKDIR /
 USER 65532:65532
 
 FROM runtime AS tenant-api
-COPY --from=tenant-api-builder /workspace/management-engine/tenant-api .
+COPY --from=tenant-api-builder /workspace/cluster-service/tenant-api .
 ENTRYPOINT ["/tenant-api"]
 
 FROM runtime AS operator-api
-COPY --from=operator-api-builder /workspace/management-engine/operator-api .
+COPY --from=operator-api-builder /workspace/cluster-service/operator-api .
 ENTRYPOINT ["/operator-api"]
 
 # Keep manager last so builds without --target preserve the existing manager image.
 FROM runtime AS manager
-COPY --from=manager-builder /workspace/management-engine/manager .
+COPY --from=manager-builder /workspace/cluster-service/manager .
 ENTRYPOINT ["/manager"]

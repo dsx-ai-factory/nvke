@@ -34,7 +34,7 @@ on:
       - 'cluster-api-provider-provisioned/hack/chart_test.go'
       - 'cluster-api-provider-provisioned/hack/package-chart.sh'
       - 'cli/internal/bootstrap/controllerdeploy/manifests/provisioned-provider.yaml'
-      - 'management-engine/**'
+      - 'cluster-service/**'
       - 'controller/deploy/charts/**'
       - 'controller/deploy/monitoring/**'
       - 'controller/hack/chart-*-assertions.*'
@@ -118,4 +118,4 @@ jobs:
         run: make chart-check
 
       - name: Check the Management Engine chart
-        run: make -C management-engine chart-check chart-assets-check
+        run: make -C cluster-service chart-check chart-assets-check

@@ -10,7 +10,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'management-engine/**'
+      - 'cluster-service/**'
       - 'controller/api/**'
       - 'make/tool-versions.mk'
       - 'release/hack/describe-version.sh'
@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Validate publication ref
-        run: management-engine/hack/publish.sh version
+        run: cluster-service/hack/publish.sh version
       - name: Detect runner BuildKit config
         id: buildkit
         shell: bash
@@ -77,7 +77,7 @@ jobs:
         env:
           NVKE_NGC_ORG: ${{ vars.NVKE_NGC_ORG }}
           ARCH: ${{ matrix.arch }}
-        run: make -C management-engine release-build
+        run: make -C cluster-service release-build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cluster-service-${{ matrix.runtime }}-digest-${{ matrix.arch }}
@@ -131,7 +131,7 @@ jobs:
         id: index
         env:
           NVKE_NGC_ORG: ${{ vars.NVKE_NGC_ORG }}
-        run: management-engine/hack/publish.sh index
+        run: cluster-service/hack/publish.sh index
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.index.outputs.image }}
@@ -140,7 +140,7 @@ jobs:
       - name: Publish the version only after attestation
         env:
           NVKE_NGC_ORG: ${{ vars.NVKE_NGC_ORG }}
-        run: management-engine/hack/publish.sh tag
+        run: cluster-service/hack/publish.sh tag
       - uses: ./.github/actions/record-digest
         with:
           references: ${{ steps.index.outputs.image }}:${{ steps.index.outputs.version }}
@@ -245,7 +245,7 @@ jobs:
           NVKE_NGC_ORG: ${{ vars.NVKE_NGC_ORG }}
           DSX_NGC_ORG_TEAM: ${{ vars.DSX_NGC_ORG_TEAM }}
           DSX_NGC_TOKEN: ${{ secrets.NGC_REGISTRY_TOKEN_DSX }}
-        run: management-engine/hack/publish.sh promote
+        run: cluster-service/hack/publish.sh promote
       - uses: ./.github/actions/record-digest
         with:
           references: nvcr.io/${{ vars.DSX_NGC_ORG_TEAM }}/cluster-service-${{ matrix.runtime }}@${{ steps.candidate.outputs.digest }}
@@ -283,7 +283,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$ORG_TEAM"
-          version=$(management-engine/hack/publish.sh version)
+          version=$(cluster-service/hack/publish.sh version)
           {
             echo "version=${version}"
             echo "chart_version=${version#v}"
@@ -302,7 +302,7 @@ jobs:
         id: chart
         shell: bash
         env:
-          CHART: management-engine/chart
+          CHART: cluster-service/chart
           APP_VERSION: ${{ steps.package.outputs.version }}
           CHART_VERSION: ${{ steps.package.outputs.chart_version }}
           REPOSITORY: ${{ steps.package.outputs.repository }}
