@@ -195,8 +195,14 @@ exit 0
         self.assertEqual(self.packer_runs(), 1)
         self.assertIn("snapshot is not answering cleanly", result.stderr)
 
-    def test_an_unavailable_snapshot_stops_before_a_vm_boots(self):
+    def test_an_unavailable_snapshot_still_starts_the_build(self):
         result = self.run_script(CURL_FAILS="9999", PREFLIGHT_ATTEMPTS="3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.packer_runs(), 1)
+        self.assertIn("starting the build anyway", result.stderr)
+
+    def test_strict_mode_stops_before_a_vm_boots(self):
+        result = self.run_script(CURL_FAILS="9999", PREFLIGHT_ATTEMPTS="3", PREFLIGHT_STRICT="1")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.packer_runs(), 0)
         self.assertIn("did not answer cleanly in 3 checks", result.stderr)

@@ -15,7 +15,8 @@
 # usable", or an `apt-get update` inside the target that exits 100 -- and
 # Packer waits the full 30 minutes for an SSH that cannot come. Two guards:
 #   - before each attempt, fetch the snapshot's InRelease and index files,
-#     retrying, so an outage is reported before a VM boots;
+#     retrying, and wait for a clean round so a VM does not boot into an outage
+#     (it starts anyway once the checks run out);
 #   - while Packer runs, watch the guest's serial console for the installer
 #     giving up, stop Packer at once and start again, up to INSTALLER_ATTEMPTS
 #     builds.
@@ -63,10 +64,14 @@ snapshot_ready() {
   done
 }
 
-# One good answer is not proof while the service is failing most requests, so
-# it takes PREFLIGHT_STREAK good rounds in a row to start a build.
+# Wait for a quiet moment before booting a VM: PREFLIGHT_STREAK good rounds in
+# a row (default 1). A round fetches a dozen files and the service fails a
+# fraction of all requests, so a strict probe can stay red for a long time while
+# the installer, which needs far fewer files and retries them, would pass. When
+# the checks run out the build starts anyway and the console watcher and the
+# installer retries take over; PREFLIGHT_STRICT=1 refuses to start instead.
 wait_for_snapshot() {
-  local tries="${PREFLIGHT_ATTEMPTS:-10}" need="${PREFLIGHT_STREAK:-2}" streak=0 n=1
+  local tries="${PREFLIGHT_ATTEMPTS:-6}" need="${PREFLIGHT_STREAK:-1}" streak=0 n=1
   while :; do
     if snapshot_ready; then
       streak=$((streak + 1))
@@ -77,8 +82,12 @@ wait_for_snapshot() {
       streak=0
     fi
     if ((n >= tries)); then
-      echo "the Ubuntu snapshot did not answer cleanly in ${tries} checks; not starting a build that the installer would abort" >&2
-      return 1
+      if [[ "${PREFLIGHT_STRICT:-0}" == 1 ]]; then
+        echo "the Ubuntu snapshot did not answer cleanly in ${tries} checks; not starting a build that the installer would abort" >&2
+        return 1
+      fi
+      echo "the Ubuntu snapshot did not answer cleanly in ${tries} checks; starting the build anyway, the installer retries its fetches" >&2
+      return 0
     fi
     echo "the Ubuntu snapshot is not answering cleanly (check ${n} of ${tries}, ${streak} of ${need} good in a row); waiting before the next" >&2
     sleep "${PREFLIGHT_DELAY:-30}"
