@@ -276,8 +276,8 @@
                   "properties": {
                     "name": {
                       "type": "string",
-                      "maxLength": 63,
-                      "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                      "maxLength": 253,
+                      "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
                     },
                     "namespace": {
                       "type": "string",
@@ -286,8 +286,8 @@
                     },
                     "sectionName": {
                       "type": "string",
-                      "maxLength": 63,
-                      "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                      "maxLength": 253,
+                      "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
                     }
                   }
                 }

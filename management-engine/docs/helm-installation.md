@@ -280,7 +280,9 @@ helm template cluster-service chart --namespace cluster-service-system -f config
 Configure [API authentication and authorization](#api-authentication-and-authorization)
 before enabling the route. Route-enabled `tenantAPI.args` require `--flag=value`
 form. Supply `tenantAPI.auth.configMap.name`, `tenantAPI.auth.secret.name` or
-exactly one nonempty manual `--auth-config`; Helm checks the reference.
+exactly one nonempty manual `--auth-config`; Helm checks the reference. Manual
+configuration must also supply `--authz-dir` to enforce tenant isolation;
+authentication alone does not separate tenants.
 
 The site supplies Gateway API CRDs/controller, DNS, TLS and a listener whose
 `allowedRoutes` admits the release namespace. The Gateway forwards the original

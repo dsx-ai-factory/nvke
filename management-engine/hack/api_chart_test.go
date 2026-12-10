@@ -539,7 +539,7 @@ func TestChartTenantRoute(t *testing.T) {
  "tenantAPI":{"enabled":true,"service":{"port":8181},
  "args":["--auth-config=/etc/auth/authentication.yaml"],
  "route":{"enabled":true,"hostname":"api.example.com",
- "parentRef":{"name":"shared","namespace":"gateway-control","sectionName":"https"}},
+ "parentRef":{"name":"edge.prod","namespace":"gateway-control","sectionName":"https.public"}},
  "networkPolicy":{"gatewayNamespace":"gateway-pods","gatewayPodSelector":{"app":"gateway"}}},
  "operatorAPI":{"enabled":true}}`
 	objects, out, err := renderChart(t, values)
@@ -551,7 +551,7 @@ func TestChartTenantRoute(t *testing.T) {
 	}
 	route := apiObject(t, objects, "HTTPRoute", "cluster-service-tenant-api")
 	wantSpec := map[string]any{
-		"parentRefs": []any{map[string]any{"name": "shared", "namespace": "gateway-control", "sectionName": "https"}},
+		"parentRefs": []any{map[string]any{"name": "edge.prod", "namespace": "gateway-control", "sectionName": "https.public"}},
 		"hostnames":  []any{"api.example.com"},
 		"rules": []any{map[string]any{
 			"matches":     []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": "/v1/"}}},
@@ -618,8 +618,8 @@ func TestChartTenantRoute(t *testing.T) {
 		{"operator Gateway access", `"operatorAPI":{"enabled":true}`,
 			`"operatorAPI":{"enabled":true,"networkPolicy":{"allowedNamespaces":["gateway-pods"]}}`, "must not include"},
 		{"missing host", `api.example.com`, ``, "route.hostname"},
-		{"missing Gateway", `"name":"shared"`, `"name":""`, "parentRef.name"},
-		{"missing listener", `"sectionName":"https"`, `"sectionName":""`, "parentRef.sectionName"},
+		{"missing Gateway", `"name":"edge.prod"`, `"name":""`, "parentRef.name"},
+		{"missing listener", `"sectionName":"https.public"`, `"sectionName":""`, "parentRef.sectionName"},
 		{"missing peer", `"gatewayNamespace":"gateway-pods"`, `"gatewayNamespace":""`, "gatewayNamespace"},
 		{"missing pod selector", `"gatewayPodSelector":{"app":"gateway"}`,
 			`"gatewayPodSelector":{}`, "gatewayPodSelector"},
