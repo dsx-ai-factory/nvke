@@ -115,7 +115,7 @@ class PackerMakefileTest(unittest.TestCase):
         makefile=None,
     ):
         env = os.environ.copy()
-        for name in ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS"):
+        for name in ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "SSH_TIMEOUT"):
             env.pop(name, None)
         env.update(extra_env or {})
         return subprocess.run(
