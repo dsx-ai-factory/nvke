@@ -36,6 +36,37 @@ func TestScopeMatches(t *testing.T) {
 	}
 }
 
+// TestScopeMatchesANamedStream checks that a stream the scope names is matched
+// where its selector would leave it out, and that naming one widens nothing else.
+func TestScopeMatchesANamedStream(t *testing.T) {
+	scope := Scope{Selector: map[string]string{"gpu": "gb200"}, Streams: []string{"gb300"}}
+	if !scope.Matches(StreamDefinition{Name: "gb300", Capabilities: map[string]string{"gpu": "gb300"}}) {
+		t.Error("a named stream should be matched")
+	}
+	if scope.Matches(StreamDefinition{Name: "l40s", Capabilities: map[string]string{"gpu": "l40s"}}) {
+		t.Error("a stream neither named nor selected should not be matched")
+	}
+}
+
+// TestScopeNamingStreamsWithoutASelector checks that a scope with names and
+// no selector covers only the names, not every stream as an empty selector
+// otherwise would, and that a named stream wins over Exclude.
+func TestScopeNamingStreamsWithoutASelector(t *testing.T) {
+	gb300 := StreamDefinition{Name: "gb300", Capabilities: map[string]string{"gpu": "gb300"}}
+	l40s := StreamDefinition{Name: "l40s", Capabilities: map[string]string{"gpu": "l40s"}}
+
+	named := Scope{Streams: []string{"gb300"}}
+	if !named.Matches(gb300) {
+		t.Error("the named stream should be matched")
+	}
+	if named.Matches(l40s) {
+		t.Error("a scope with names and no selector should cover only the names")
+	}
+	if !(Scope{Exclude: map[string]string{"gpu": "gb300"}, Streams: []string{"gb300"}}).Matches(gb300) {
+		t.Error("a named stream should be matched even where Exclude would take it back")
+	}
+}
+
 // TestScopeExcludes checks that a scope leaves out the streams carrying a
 // capability it excludes, with a selector or without one.
 func TestScopeExcludes(t *testing.T) {
@@ -190,6 +221,11 @@ func TestLoadPolicyRejects(t *testing.T) {
 			`kapsBenchRecipes entry ""`,
 		},
 		{"no scopes", strings.Replace(validPolicy, "    full: {}\n", "", 1), "spec.scopes is empty"},
+		{
+			"a named stream the policy does not declare",
+			strings.Replace(validPolicy, "full: {}", "full: {streams: [missing]}", 1),
+			`names stream "missing", which the policy does not declare`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := LoadPolicy(write(t, "policy.yaml", tc.body))
@@ -343,7 +379,7 @@ func TestShippedPolicyKeepsEachDSXScopeToItsStreams(t *testing.T) {
 	const (
 		l40s  = "dsx-l40s-amd64-ubuntu-24.04-kube-1.36"
 		vr200 = "dsx-vr200-arm64-ubuntu-26.04-kube-1.36"
-		gb300 = "dsx-gb300-arm64-ubuntu-26.04-kube-1.36"
+		gb300 = "dsx-gb300-arm64-ubuntu-26.04-kube-1.37"
 	)
 	for name, want := range map[string][]string{
 		"dsx":       {l40s, vr200},
@@ -426,5 +462,30 @@ func TestShippedPolicyKube137ScopeSelectsTheForge137Streams(t *testing.T) {
 		if s.Capabilities["profile"] == "perf" && s.Capabilities["kube"] != "1.36" {
 			t.Errorf("perf stream %s is on kube %s, want 1.36", s.Name, s.Capabilities["kube"])
 		}
+	}
+}
+
+// A beta tag qualifies golden-path, and rc-promotion.yml cuts a release
+// candidate only from a golden-path run that passed, so this list is the gate.
+func TestShippedPolicyGoldenPathIsGB200AndGB300(t *testing.T) {
+	p, err := LoadPolicy("../../policy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selected []string
+	for _, s := range p.Spec.Streams {
+		if p.Spec.Scopes["golden-path"].Matches(s) {
+			selected = append(selected, s.Name)
+		}
+	}
+	want := []string{
+		"forge-gb200-amd64-ubuntu-24.04-kube-1.36",
+		"forge-gb200-arm64-ubuntu-24.04-kube-1.36",
+		"forge-gb200-amd64-ubuntu-24.04-kube-1.37",
+		"forge-gb200-arm64-ubuntu-24.04-kube-1.37",
+		"dsx-gb300-arm64-ubuntu-26.04-kube-1.37",
+	}
+	if !slices.Equal(selected, want) {
+		t.Errorf("golden-path selects %v, want %v", selected, want)
 	}
 }

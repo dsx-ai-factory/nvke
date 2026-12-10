@@ -192,7 +192,7 @@ func TestChartModes(t *testing.T) {
 			args, _, _ := unstructured.NestedStringSlice(manager, "args")
 			kubeconfigs := 0
 			for _, arg := range args {
-				if arg == "--kubeconfig=/etc/management-api/kubeconfig" {
+				if arg == "--kubeconfig=/etc/cluster-service/kubeconfig" {
 					kubeconfigs++
 				}
 			}

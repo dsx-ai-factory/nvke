@@ -72,7 +72,7 @@ func generateAPI(binary, stage, chart, surface, key string) (map[string]any, err
 		return nil, err
 	}
 	// The pinned plugin parameterizes one controller-manager. Normalize only its temporary input.
-	source.Name = "management-engine-controller-manager"
+	source.Name = "cluster-service-controller-manager"
 	container.Name = "manager"
 	container.Args = append([]string{"--listen=:8080"}, args...)
 	input, err := yaml.Marshal(source)
@@ -139,9 +139,9 @@ func generateAPI(binary, stage, chart, surface, key string) (map[string]any, err
 }
 
 func customizeAPI(template, surface, key string) (string, error) {
-	oldAccount := `      serviceAccountName: {{ include "management-engine.resourceName" ` +
+	oldAccount := `      serviceAccountName: {{ include "cluster-service.resourceName" ` +
 		`(dict "suffix" "` + surface + `-api" "context" $) }}`
-	newAccount := `      serviceAccountName: {{ include "management-engine.apiServiceAccount" ` +
+	newAccount := `      serviceAccountName: {{ include "cluster-service.apiServiceAccount" ` +
 		`(dict "root" $ "api" .Values.manager "surface" "` + surface + `") | quote }}`
 	replacements := [][2]string{
 		{`{{- if or (not (hasKey .Values.manager "enabled")) (.Values.manager.enabled) }}`,
@@ -151,7 +151,7 @@ func customizeAPI(template, surface, key string) (string, error) {
 		{"      automountServiceAccountToken: true",
 			`      automountServiceAccountToken: {{ eq .Values.manager.stateAccess.mode "inCluster" }}`},
 		{"        {{- range .Values.manager.args }}\n        - {{ . }}\n        {{- end }}",
-			`{{ include "management-engine.apiArgs" (dict "api" .Values.manager "surface" "` + surface + `") | indent 8 }}`},
+			`{{ include "cluster-service.apiArgs" (dict "api" .Values.manager "surface" "` + surface + `") | indent 8 }}`},
 		{"    matchLabels:\n", "    matchLabels:\n      app.kubernetes.io/instance: {{ .Release.Name }}\n" +
 			"      app.kubernetes.io/component: " + surface + "-api\n"},
 		{oldAccount, newAccount},
@@ -162,13 +162,13 @@ func customizeAPI(template, surface, key string) (string, error) {
 		}
 		template = strings.Replace(template, pair[0], pair[1], 1)
 	}
-	label := `{{ include "management-engine.name" . }}-` + surface + `-api`
+	label := `{{ include "cluster-service.name" . }}-` + surface + `-api`
 	if strings.Count(template, label) != 2 {
 		return "", fmt.Errorf("API plugin selector labels changed")
 	}
 	template = strings.ReplaceAll(template, label,
-		`{{ include "management-engine.name" . | quote }}`)
-	podLabel := `        app.kubernetes.io/name: {{ include "management-engine.name" . | quote }}`
+		`{{ include "cluster-service.name" . | quote }}`)
+	podLabel := `        app.kubernetes.io/name: {{ include "cluster-service.name" . | quote }}`
 	if strings.Count(template, podLabel) != 1 {
 		return "", fmt.Errorf("API plugin pod labels changed")
 	}
@@ -192,14 +192,14 @@ func customizeAPI(template, surface, key string) (string, error) {
 		{"volumes", "apiVolume", "      serviceAccountName:", "extraVolumes", 6},
 	} {
 		marker := strings.Repeat(" ", field.indent) + field.name + ":\n"
-		items := fmt.Sprintf(`{{ include "management-engine.%s" .Values.manager | indent %d }}`+"\n",
+		items := fmt.Sprintf(`{{ include "cluster-service.%s" .Values.manager | indent %d }}`+"\n",
 			field.helper, field.indent)
 		switch strings.Count(template, marker) {
 		case 1:
 			template = strings.Replace(template, marker, marker+items, 1)
 		case 0:
-			block := fmt.Sprintf(`{{ if or (eq .Values.manager.stateAccess.mode "remote") .Values.manager.%s }}`+"\n",
-				field.extras)
+			block := fmt.Sprintf(`{{ if or (eq .Values.manager.stateAccess.mode "remote") `+
+				`.Values.manager.auth.configMap.name .Values.manager.auth.secret.name .Values.manager.%s }}`+"\n", field.extras)
 			block += marker + items + fmt.Sprintf(
 				`{{ with .Values.manager.%s }}{{ toYaml . | indent %d }}{{ end }}`+"\n{{ end }}\n",
 				field.extras, field.indent)

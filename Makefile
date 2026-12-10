@@ -79,7 +79,6 @@ WORK_MODULES := agent \
 # name. `build` delegates to controller/Makefile for it. controller/nico-sim
 # ships through its own Makefile and the container image.
 #
-# management-engine also delegates to its Makefile to name cmd/manager correctly.
 # cli is absent because its Makefile stamps four symbols, not one,
 # and asserts the stamp took. `build` delegates to cli/Makefile.
 CMD_MODULES := agent \
@@ -552,8 +551,8 @@ build: ## Build every workspace package, and the released commands into bin/.
 # loop cannot: make expands $(VERSION_CMD_$$b) before the shell sets b.
 VERSION_CMDS := agent:--version \
                 capd-reboot-controller:--version \
+                cluster-service-manager:--version \
                 controller:--version \
-                management-engine:--version \
                 nvke-os:--version \
                 nvke-os-image-check:--version \
                 nvke-os-node:--version \

@@ -7,7 +7,7 @@ kind: ServiceMonitor
 metadata:
   labels:
     control-plane: controller-manager
-    app.kubernetes.io/name: management-engine
+    app.kubernetes.io/name: cluster-service
     app.kubernetes.io/managed-by: kustomize
   name: controller-manager-metrics-monitor
   namespace: system
@@ -23,4 +23,4 @@ spec:
   selector:
     matchLabels:
       control-plane: controller-manager
-      app.kubernetes.io/name: management-engine
+      app.kubernetes.io/name: cluster-service

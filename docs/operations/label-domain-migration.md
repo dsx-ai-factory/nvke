@@ -89,5 +89,5 @@ change, because renaming them is a separate, breaking operation:
 |---|---|
 | `auth.nke.nvidia.com/v1alpha1` | An API group, not a label domain |
 | `owner.nke.nvidia.com/<kind>` | Informer label selectors cannot match two keys at once, so a rename would hide every object an earlier build labelled |
-| `controller.nke.nvidia.com`, `management-engine.nke.nvidia.com` | Leader-election IDs; changing one mid-rollout lets two leaders run at once |
+| `controller.nke.nvidia.com` | Leader-election ID. Changing it mid-rollout lets two leaders run at once |
 | `internal.nke.nvidia.com` | Covered by [crd-group-migration.md](crd-group-migration.md) |

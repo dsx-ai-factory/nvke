@@ -18,11 +18,11 @@
 {{- if eq $object.kind "ValidatingAdmissionPolicy" }}
 {{- $subjects := list }}
 {{- if eq $object.metadata.name "tenant-namespace-create.service.nvke.nvidia.com" }}
-{{- $subjects = include "management-engine.tenantAPISubjects" $ | fromYamlArray }}
+{{- $subjects = include "cluster-service.tenantAPISubjects" $ | fromYamlArray }}
 {{- else if eq $object.metadata.name "manager-namespace-delete.service.nvke.nvidia.com" }}
-{{- $subjects = include "management-engine.managerSubjects" $ | fromYamlArray }}
+{{- $subjects = include "cluster-service.managerSubjects" $ | fromYamlArray }}
 {{- end }}
-{{- $identities := include "management-engine.admissionIdentities" $subjects | fromYaml }}
+{{- $identities := include "cluster-service.admissionIdentities" $subjects | fromYaml }}
 {{- range $variable := default list $object.spec.variables }}
 {{- if hasKey $identities $variable.name }}
 {{- $_ := set $variable "expression" (get $identities $variable.name) }}

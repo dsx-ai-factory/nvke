@@ -17,7 +17,7 @@ spec:
   variables:
   # Helm replaces these lists with the subjects bound to this component.
   - name: componentUsers
-    expression: '["system:serviceaccount:management-state-system:management-engine-controller-manager"]'
+    expression: '["system:serviceaccount:cluster-service-state-system:cluster-service-controller-manager"]'
   - name: componentGroups
     expression: '[]'
   validations:

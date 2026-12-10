@@ -14,7 +14,7 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/resource"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/resource"
 )
 
 var descriptionIdentifier = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)

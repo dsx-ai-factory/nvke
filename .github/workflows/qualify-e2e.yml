@@ -240,10 +240,12 @@ concurrency:
   # provisioning.
   #
   # One plan can be that many by itself. A beta tag runs golden-path, which is
-  # four GB200 streams, two arches on each of Kubernetes 1.36 and 1.37, and
-  # max-parallel below holds a plan to three at once, so the fourth waits for one
-  # of them. A qualify-e2e label run or a dispatch that overlaps the nightly is
-  # then a fourth run on site-2, so avoid starting one while the nightly runs.
+  # four GB200 streams, two arches on each of Kubernetes 1.36 and 1.37, and the
+  # GB300 DSX stream, and max-parallel below holds a plan to three at once, so
+  # the fourth and fifth wait for a slot. GB300 runs on its own datahall, not on
+  # site-2, but it still takes one of the three. A qualify-e2e label run or a
+  # dispatch that overlaps the nightly is then a fourth run on site-2, so avoid
+  # starting one while the nightly runs.
   #
   # What the site had on 2026-12-07, from the Forge UI: 14 GB200 machines with 9
   # unused, 7 cpu.x86_64 with 5 unused, and 7 cpu.arm with 4 unused. A run takes
@@ -593,7 +595,8 @@ jobs:
     # available in a job-level `environment`, and matrix.provider is already
     # what the env block below keys PROVIDER off.
     environment: >-
-      ${{ (matrix.provider == 'dsx' && 'dsx')
+      ${{ (matrix.provider == 'dsx' && github.event_name == 'push' && 'dsx-nightly')
+          || (matrix.provider == 'dsx' && 'dsx')
           || (github.event_name == 'push' && 'forge-nightly')
           || 'forge' }}
     # Composed of two budgets that used to be separate jobs: up to 90 minutes

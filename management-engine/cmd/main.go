@@ -22,9 +22,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
-	internalv1 "github.com/dsx-ai-factory/nvke/management-engine/apis/v1"
-	"github.com/dsx-ai-factory/nvke/management-engine/controllers"
-	"github.com/dsx-ai-factory/nvke/management-engine/internal/nvkecontroller"
+	internalv1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
+	"github.com/dsx-ai-factory/nvke/cluster-service/controllers"
+	"github.com/dsx-ai-factory/nvke/cluster-service/internal/nvkecontroller"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -70,7 +70,7 @@ func main() {
 		"",
 		"Existing namespace in the target cluster for the election Lease",
 	)
-	flag.StringVar(&contextName, "context", "", "Management kubeconfig context")
+	flag.StringVar(&contextName, "context", "", "Datastore kubeconfig context")
 	flag.BoolVar(&showVersion, "version", false, "Print version and exit")
 	flag.BoolVar(&secureMetrics, "metrics-secure", true, "Serve metrics over HTTPS with authentication and authorization")
 	flag.StringVar(&metricsCertPath, "metrics-cert-path", "", "Directory containing the metrics certificate")
@@ -146,7 +146,7 @@ func main() {
 
 	cfg, err := config.GetConfigWithContext(contextName)
 	if err != nil {
-		setupLog.Error(err, "load management kubeconfig")
+		setupLog.Error(err, "load datastore kubeconfig")
 		os.Exit(1)
 	}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
@@ -155,7 +155,7 @@ func main() {
 		HealthProbeBindAddress:  probeAddr,
 		LeaderElection:          leaderElect,
 		LeaderElectionNamespace: leaderElectionNamespace,
-		LeaderElectionID:        "management-engine.nke.nvidia.com",
+		LeaderElectionID:        "cluster-service.nvke.nvidia.com",
 		Cache:                   cache.Options{DefaultNamespaces: watchNamespaces},
 	})
 	if err != nil {

@@ -26,7 +26,7 @@ spec:
   kubernetes:
     version: "1.36.4"
   machineImageRef:
-    name: management-engine-docker-node
+    name: cluster-service-docker-node
   machineInit:
     bootstrap:
       bootstrapFiles: []
@@ -42,7 +42,7 @@ spec:
   profile: docker
   tag: "1.36.4"
   machineImageRef:
-    name: management-engine-docker-node
+    name: cluster-service-docker-node
   machineInit:
     bootstrap:
       bootstrapFiles: []
@@ -58,7 +58,7 @@ metadata:
 spec:
   releases:
     "1.36":
-      - name: management-engine-docker-1.36.4
+      - name: cluster-service-docker-1.36.4
         minimumUpgradeAge: 0s
 ---
 apiVersion: service.nvke.nvidia.com/v1

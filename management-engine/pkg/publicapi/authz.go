@@ -12,7 +12,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/auth/authn"
 	"github.com/dsx-ai-factory/nvke/auth/authz"
 	"github.com/dsx-ai-factory/nvke/auth/authz/localbundle"
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/resource"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/resource"
 )
 
 // resourceType is the type of every resource Check asks about. Policies do not

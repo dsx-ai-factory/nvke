@@ -115,13 +115,16 @@ func customize(chart string) error {
 		{"automountServiceAccountToken: false",
 			"automountServiceAccountToken: {{ eq .Values.manager.stateAccess.mode \"inCluster\" }}"},
 		{"        {{- range .Values.manager.args }}\n        - {{ . }}\n        {{- end }}",
-			"{{ include \"management-engine.managerArgs\" . }}"},
-		{"        - mountPath: /etc/management-api\n" +
-			"          name: management-api\n          readOnly: true",
-			"{{ include \"management-engine.managedMounts\" . }}"},
-		{"      - name: management-api\n        secret:\n" +
-			"          defaultMode: 292\n          secretName: management-state-client",
-			"{{ include \"management-engine.managedVolumes\" . }}"},
+			"{{ include \"cluster-service.managerArgs\" . }}"},
+		{"        - mountPath: /etc/cluster-service\n" +
+			"          name: {{ include \"cluster-service.resourceName\" (dict \"suffix\" \"datastore\" \"context\" $) }}\n" +
+			"          readOnly: true",
+			"{{ include \"cluster-service.managedMounts\" . }}"},
+		{"      - name: {{ include \"cluster-service.resourceName\" (dict \"suffix\" \"datastore\" \"context\" $) }}\n" +
+			"        secret:\n" +
+			"          defaultMode: 292\n          secretName: {{ include \"cluster-service.resourceName\" " +
+			"(dict \"suffix\" \"state-client\" \"context\" $) }}",
+			"{{ include \"cluster-service.managedVolumes\" . }}"},
 		{"toYaml .Values.manager.extraVolumeMounts | nindent 10",
 			"toYaml .Values.manager.extraVolumeMounts | nindent 8"},
 		{"toYaml .Values.manager.extraVolumes | nindent 8", "toYaml .Values.manager.extraVolumes | nindent 6"},
@@ -149,7 +152,7 @@ func customize(chart string) error {
           []
           {{- end }}
 `
-	const managerEnv = "        env:\n{{ include \"management-engine.managerEnv\" . }}\n"
+	const managerEnv = "        env:\n{{ include \"cluster-service.managerEnv\" . }}\n"
 	switch {
 	case strings.Count(s, pluginEnv) == 1:
 		s = strings.Replace(s, pluginEnv, managerEnv, 1)

@@ -41,12 +41,12 @@ publication, selection and rollout verification.
 
 ### Tilt provider
 
-Add `management-engine` to the provider list in `controller/tilt_config.json`,
+Add `cluster-service` to the provider list in `controller/tilt_config.json`,
 keeping the infrastructure providers you use. For CAPD:
 
 ```json
 {
-  "providers": ["capi_core", "bgp-containers", "capd", "management-engine"]
+  "providers": ["capi_core", "bgp-containers", "capd", "cluster-service"]
 }
 ```
 

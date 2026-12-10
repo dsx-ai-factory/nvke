@@ -10,22 +10,22 @@ plugins:
   helm.kubebuilder.io/v2-alpha:
     manifests: ./dist/install.yaml
     output: .
-projectName: management-engine
-repo: github.com/dsx-ai-factory/nvke/management-engine
+projectName: cluster-service
+repo: github.com/dsx-ai-factory/nvke/cluster-service
 resources:
 - api:
     crdVersion: v1
   domain: nvke.nvidia.com
   group: service
   kind: ClusterRelease
-  path: github.com/dsx-ai-factory/nvke/management-engine/apis/v1
+  path: github.com/dsx-ai-factory/nvke/cluster-service/apis/v1
   version: v1
 - api:
     crdVersion: v1
   domain: nvke.nvidia.com
   group: service
   kind: MachineImage
-  path: github.com/dsx-ai-factory/nvke/management-engine/apis/v1
+  path: github.com/dsx-ai-factory/nvke/cluster-service/apis/v1
   version: v1
 - api:
     crdVersion: v1
@@ -34,27 +34,27 @@ resources:
   domain: nvke.nvidia.com
   group: service
   kind: NVKECluster
-  path: github.com/dsx-ai-factory/nvke/management-engine/apis/v1
+  path: github.com/dsx-ai-factory/nvke/cluster-service/apis/v1
   version: v1
 - api:
     crdVersion: v1
   domain: nvke.nvidia.com
   group: service
   kind: NodeProfile
-  path: github.com/dsx-ai-factory/nvke/management-engine/apis/v1
+  path: github.com/dsx-ai-factory/nvke/cluster-service/apis/v1
   version: v1
 - api:
     crdVersion: v1
   domain: nvke.nvidia.com
   group: service
   kind: ClusterReleaseChannel
-  path: github.com/dsx-ai-factory/nvke/management-engine/apis/v1
+  path: github.com/dsx-ai-factory/nvke/cluster-service/apis/v1
   version: v1
 - api:
     crdVersion: v1
   domain: nvke.nvidia.com
   group: service
   kind: ControlPlaneClass
-  path: github.com/dsx-ai-factory/nvke/management-engine/apis/v1
+  path: github.com/dsx-ai-factory/nvke/cluster-service/apis/v1
   version: v1
 version: "3"

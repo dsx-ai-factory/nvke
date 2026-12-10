@@ -87,7 +87,7 @@ func TestGenerate(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Dir(filename), 0o755))
 				require.NoError(t, os.WriteFile(filename, []byte(body), 0o644))
 			}
-			module := "github.com/dsx-ai-factory/nvke/management-engine"
+			module := "github.com/dsx-ai-factory/nvke/cluster-service"
 			write("go.mod", "module "+module+"\n\ngo 1.27.3\n")
 			helper, err := os.ReadFile("../../pkg/projection/json.go")
 			require.NoError(t, err)

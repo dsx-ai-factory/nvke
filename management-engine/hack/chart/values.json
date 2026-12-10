@@ -33,5 +33,43 @@
         "key": "token"
       }
     }
+  },
+  "tenantAPI": {
+    "route": {
+      "enabled": false,
+      "hostname": "",
+      "parentRef": {
+        "name": "",
+        "namespace": "",
+        "sectionName": ""
+      }
+    },
+    "networkPolicy": {
+      "gatewayNamespace": "",
+      "gatewayPodSelector": {}
+    },
+    "auth": {
+      "configMap": {
+        "name": ""
+      },
+      "mountPath": "/etc/cluster-service-auth",
+      "secret": {
+        "name": ""
+      }
+    }
+  },
+  "operatorAPI": {
+    "networkPolicy": {
+      "allowedNamespaces": []
+    },
+    "auth": {
+      "configMap": {
+        "name": ""
+      },
+      "mountPath": "/etc/cluster-service-auth",
+      "secret": {
+        "name": ""
+      }
+    }
   }
 }

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Datastore cluster only: no manager Deployment.
-namespace: management-state-system
-namePrefix: management-engine-
+namespace: cluster-service-state-system
+namePrefix: cluster-service-
 resources:
 - namespace.yaml
 - ../crd

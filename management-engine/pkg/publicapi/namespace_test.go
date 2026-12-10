@@ -13,7 +13,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/dsx-ai-factory/nvke/auth/authz"
-	"github.com/dsx-ai-factory/nvke/management-engine/pkg/resource"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/resource"
 )
 
 func TestTenantNamespace(t *testing.T) {
