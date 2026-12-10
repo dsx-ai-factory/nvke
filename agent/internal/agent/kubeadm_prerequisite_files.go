@@ -230,6 +230,16 @@ func atomicWriteFileWithOwnership(
 	file fileSpec,
 	ops fileOps,
 ) error {
+	return writeFileWithOwnership(file, ops, os.Rename)
+}
+
+// writeFileWithOwnership writes file's content, mode and ownership to a temp
+// file beside it, calls commit to put it at file.path, and removes the temp file.
+func writeFileWithOwnership(
+	file fileSpec,
+	ops fileOps,
+	commit func(tmpName, path string) error,
+) error {
 	dir := filepath.Dir(file.path)
 	tmp, err := os.CreateTemp(dir, ".kubeadm-file-*.tmp")
 	if err != nil {
@@ -262,5 +272,5 @@ func atomicWriteFileWithOwnership(
 		return fmt.Errorf("closing intermediate temp file for %s: %w", file.path, err)
 	}
 
-	return os.Rename(tmpName, file.path)
+	return commit(tmpName, file.path)
 }
