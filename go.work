@@ -8,6 +8,7 @@ go 1.27.4
 use (
 	./agent
 	./auth
+	./bootstrap
 	./cli
 	./cluster-api-provider-provisioned
 	./cluster-service

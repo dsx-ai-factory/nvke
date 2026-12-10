@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Configures golangci-lint with module plugins built by 'make lint'.
+# See: https://golangci-lint.run/plugins/module-plugins/
+version: v2.14.0
+plugins:
+  - module: "github.com/dsx-ai-factory/cluster-api-provider-nico"
+    import: "github.com/dsx-ai-factory/cluster-api-provider-nico/tools/commentpolicy"
+    version: v0.1.0
+  - module: "sigs.k8s.io/logtools"
+    import: "sigs.k8s.io/logtools/logcheck/gclplugin"
+    version: v0.10.1
+  - module: "github.com/dsx-ai-factory/nvke/bootstrap"
+    import: "github.com/dsx-ai-factory/nvke/bootstrap/tools/deferredpatch"
+    path: .
