@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
@@ -155,6 +157,19 @@ func TestChartAPIValidation(t *testing.T) {
 		{"invalid mode", `{"operatorAPI":{"enabled":true,"stateAccess":{"mode":"other"}}}`, "mode"},
 		{"existing identity", `{"operatorAPI":{"enabled":true,"serviceAccount":{"create":false}}}`, "serviceAccount.name"},
 		{"invalid port", `{"operatorAPI":{"enabled":true,"service":{"port":0}}}`, "port"},
+		{"auth sources", `{"tenantAPI":{"enabled":true,"auth":{"configMap":{"name":"a"},"secret":{"name":"b"}}}}`,
+			"not both"},
+		{"auth flag conflict", `{"tenantAPI":{"enabled":true,"auth":{"secret":{"name":"auth"}},
+ "args":["--auth-config=other"]}}`, "chart-managed"},
+		{"auth argument terminator", `{"tenantAPI":{"enabled":true,"auth":{"configMap":{"name":"auth"}},
+ "args":["--"]}}`, "--flag=value"},
+		{"auth key path", `{"tenantAPI":{"enabled":true,"auth":{"configKey":"../auth.yaml"}}}`, "configKey"},
+		{"auth path", `{"tenantAPI":{"enabled":true,"auth":{"mountPath":"relative"}}}`, "mountPath"},
+		{"auth mount conflict", `{"tenantAPI":{"enabled":true,"auth":{"configMap":{"name":"auth"}},
+ "extraVolumeMounts":[{"name":"other","mountPath":"/etc/cluster-service-auth"}]}}`, "chart-managed"},
+		{"datastore mount conflict", `{"operatorAPI":{"enabled":true,"stateAccess":{"mode":"remote",
+ "kubeconfigSecret":{"name":"datastore","key":"config"}},
+ "auth":{"secret":{"name":"auth"},"mountPath":"/etc/cluster-service"}}}`, "datastore mount"},
 		{"invalid replicas", `{"operatorAPI":{"enabled":true,"replicas":0}}`, "replicas"},
 		{"protected flag", `{"operatorAPI":{"enabled":true,"args":["--kubeconfig=other"]}}`, "named chart values"},
 	} {
@@ -617,5 +632,55 @@ func TestChartTenantRoute(t *testing.T) {
 				t.Fatalf("expected %s: %v\n%s", tc.want, err, output)
 			}
 		})
+	}
+}
+
+// TestChartAPIAuthReference checks file wiring without creating or interpreting auth configuration.
+func TestChartAPIAuthReference(t *testing.T) {
+	for _, surface := range []string{"tenant", "operator"} {
+		for _, source := range []string{"configMap", "secret"} {
+			t.Run(surface+"/"+source, func(t *testing.T) {
+				path, key := "/etc/cluster-service-auth", "authentication.yaml"
+				auth := map[string]any{source: map[string]any{"name": "site-auth"}}
+				api := map[string]any{"enabled": true, "auth": auth}
+				remote := surface == "operator"
+				if remote {
+					path, key = "/var/run/api-auth", "jwt.yaml"
+					auth["mountPath"], auth["configKey"] = path+"/", key
+					api["stateAccess"] = map[string]any{"mode": "remote",
+						"kubeconfigSecret": map[string]any{"name": "datastore", "key": "config"}}
+				}
+				values, err := json.Marshal(map[string]any{"controller": map[string]any{"enabled": false},
+					"state": map[string]any{"enabled": false}, surface + "API": api})
+				require.NoError(t, err)
+				objects, out, err := renderChart(t, string(values))
+				require.NoError(t, err, out)
+				deployment := apiObject(t, objects, "Deployment", "cluster-service-"+surface+"-api")
+				pod, _, _ := unstructured.NestedMap(deployment.Object, "spec", "template", "spec")
+				container := pod["containers"].([]any)[0].(map[string]any)
+				require.Contains(t, container["args"], "--auth-config="+path+"/"+key)
+				volumes := pod["volumes"].([]any)
+				mounts := container["volumeMounts"].([]any)
+				count := 1
+				if remote {
+					count++
+				}
+				require.Len(t, volumes, count)
+				require.Len(t, mounts, count)
+				nameKey := "name"
+				if source == "secret" {
+					nameKey = "secretName"
+				}
+				require.Equal(t, map[string]any{"name": "api-auth", source: map[string]any{nameKey: "site-auth"}},
+					volumes[count-1])
+				mountPath := path
+				if remote {
+					mountPath += "/"
+				}
+				require.Equal(t, map[string]any{"name": "api-auth", "mountPath": mountPath, "readOnly": true}, mounts[count-1])
+				require.Empty(t, objectsOfKind(objects, "ConfigMap"))
+				require.Empty(t, objectsOfKind(objects, "Secret"))
+			})
+		}
 	}
 }

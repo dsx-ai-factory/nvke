@@ -47,11 +47,31 @@
     "networkPolicy": {
       "gatewayNamespace": "",
       "gatewayPodSelector": {}
+    },
+    "auth": {
+      "configMap": {
+        "name": ""
+      },
+      "mountPath": "/etc/cluster-service-auth",
+      "configKey": "authentication.yaml",
+      "secret": {
+        "name": ""
+      }
     }
   },
   "operatorAPI": {
     "networkPolicy": {
       "allowedNamespaces": []
+    },
+    "auth": {
+      "configMap": {
+        "name": ""
+      },
+      "mountPath": "/etc/cluster-service-auth",
+      "configKey": "authentication.yaml",
+      "secret": {
+        "name": ""
+      }
     }
   }
 }

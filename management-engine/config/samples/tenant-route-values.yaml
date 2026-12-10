@@ -9,16 +9,9 @@ state:
   enabled: false
 tenantAPI:
   enabled: true
-  args:
-    - --auth-config=/etc/cluster-service-auth/authentication.yaml
-  extraVolumes:
-    - name: authentication
-      configMap:
-        name: tenant-authentication
-  extraVolumeMounts:
-    - name: authentication
-      mountPath: /etc/cluster-service-auth
-      readOnly: true
+  auth:
+    configMap:
+      name: tenant-authentication
   route:
     enabled: true
     hostname: api.example.com

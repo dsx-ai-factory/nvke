@@ -64,6 +64,13 @@ networkPolicy:
 operatorAPI:
   affinity: {}
   args: []
+  auth:
+    configKey: authentication.yaml
+    configMap:
+      name: ""
+    mountPath: /etc/cluster-service-auth
+    secret:
+      name: ""
   enabled: false
   extraVolumeMounts: []
   extraVolumes: []
@@ -138,6 +145,13 @@ state:
 tenantAPI:
   affinity: {}
   args: []
+  auth:
+    configKey: authentication.yaml
+    configMap:
+      name: ""
+    mountPath: /etc/cluster-service-auth
+    secret:
+      name: ""
   enabled: false
   extraVolumeMounts: []
   extraVolumes: []

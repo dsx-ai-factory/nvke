@@ -98,6 +98,7 @@ Each `tenantAPI` and `operatorAPI` section accepts these settings:
 | `serviceAccount.create`, `serviceAccount.name` | Create an identity or reference an existing ServiceAccount in the release namespace. |
 | `service.port` | Internal Service port, default `8080`, named `http`; targets the container's named `http` port on `8080`. |
 | `stateAccess.mode`, `stateAccess.kubeconfigSecret.name`, `.key`, `stateAccess.context` | Local ServiceAccount access or an existing remote kubeconfig reference. |
+| `auth.configMap.name`, `auth.secret.name`, `auth.mountPath`, `auth.configKey` | Mount an authentication ConfigMap and set the server argument; optional. |
 | `args` | Additional server options, including `--field-naming=snake_case` or `--field-naming=camelCase`. |
 | `extraVolumes`, `extraVolumeMounts` | Mount site configuration, including the authentication and authorization files below. |
 
@@ -160,37 +161,38 @@ and egress. The operator API remains internal.
 
 ## API authentication and authorization
 
-Both APIs default to authentication and authorization off. Enable them with the
-existing server arguments and mount operator-managed configuration files:
+Both APIs default to authentication and authorization off. To enable token
+verification, reference an operator-supplied ConfigMap or Secret in the release
+namespace:
 
 ```yaml
 tenantAPI:
-  args:
-    - --auth-config=/etc/cluster-service-auth/authentication.yaml
-    - --authz-dir=/etc/cluster-service-auth
-  extraVolumes:
-    - name: authentication
-      configMap:
-        name: tenant-api-auth
-  extraVolumeMounts:
-    - name: authentication
-      mountPath: /etc/cluster-service-auth
-      readOnly: true
+  auth:
+    configMap:
+      name: tenant-api-auth
+    mountPath: /etc/cluster-service-auth # default
+    configKey: authentication.yaml      # default
 ```
 
-Supply an operator-managed `tenant-api-auth` ConfigMap in the release namespace
-with `authentication.yaml`,
-`authorization.yaml`, `roles.json` and `policies.cedar`. Adapt the
-[tenant configuration bundle](../config/auth/tenant) for your issuer, audience,
-tenant claim and group mappings. For the operator API, use the equivalent
-`operatorAPI` settings with a separate ConfigMap based on the
-[operator bundle](../config/auth/operator); configure distinct API audiences.
+Only the name is required. Set `secret.name` instead of `configMap.name` to mount
+a Secret; the two are mutually exclusive. The chart mounts the source read-only
+and sets
+`--auth-config` to the selected file under `mountPath`; it does not create the
+ConfigMap or Secret. JWT trust settings are usually public, so a ConfigMap is
+sufficient; use a Secret when your deployment manages the auth files that way.
+Adapt the [tenant configuration bundle](../config/auth/tenant) for your
+issuer, audience, tenant claim and group mappings. The API validates the document
+at startup; restart it after authentication configuration changes.
 
-`--auth-config` enables JWT verification; `--authz-dir` additionally enables
-permission checks and caller-based tenant routing. Token verification alone does
-not isolate tenants. Configure both before admitting tenants. The API validates
-configuration at startup; restart it after changing authentication settings.
-The Gateway supplies external TLS independently of token authentication.
+Authorization remains separately configured through `--authz-dir` in `args` and
+policy files mounted with `extraVolumes` and `extraVolumeMounts`. Token verification
+alone does not isolate tenants; configure both before admitting tenants.
+The equivalent `operatorAPI.auth` settings use the
+[operator bundle](../config/auth/operator) and a distinct API audience.
+
+Manual authentication arguments and mounts remain supported when
+both source names are unset. With either set, do not duplicate its `--auth-config`
+argument or mount. External TLS remains the Gateway's responsibility.
 
 The [JWT authentication](../../docs/adrs/20261106-configuration-driven-jwt-authentication.md)
 and [authorization](../../docs/adrs/20261106-pluggable-authorization.md) ADRs define
@@ -278,7 +280,8 @@ helm template cluster-service chart --namespace cluster-service-system -f config
 
 Configure [API authentication and authorization](#api-authentication-and-authorization)
 before enabling the route. Route-enabled `tenantAPI.args` require `--flag=value`
-form and exactly one nonempty `--auth-config`; Helm checks the reference.
+form. Supply `tenantAPI.auth.configMap.name`, `tenantAPI.auth.secret.name` or exactly one nonempty manual
+`--auth-config`; Helm checks the reference.
 
 The site supplies Gateway API CRDs/controller, DNS, TLS and a listener whose
 `allowedRoutes` admits the release namespace. The Gateway forwards the original
