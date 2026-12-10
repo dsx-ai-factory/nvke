@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
@@ -155,6 +157,20 @@ func TestChartAPIValidation(t *testing.T) {
 		{"invalid mode", `{"operatorAPI":{"enabled":true,"stateAccess":{"mode":"other"}}}`, "mode"},
 		{"existing identity", `{"operatorAPI":{"enabled":true,"serviceAccount":{"create":false}}}`, "serviceAccount.name"},
 		{"invalid port", `{"operatorAPI":{"enabled":true,"service":{"port":0}}}`, "port"},
+		{"auth sources", `{"tenantAPI":{"enabled":true,"auth":{"configMap":{"name":"a"},"secret":{"name":"b"}}}}`,
+			"not both"},
+		{"auth flag conflict", `{"tenantAPI":{"enabled":true,"auth":{"secret":{"name":"auth"}},
+ "args":["--auth-config=other"]}}`, "chart-managed"},
+		{"authz flag conflict", `{"tenantAPI":{"enabled":true,"auth":{"configMap":{"name":"auth"}},
+ "args":["--authz-dir="]}}`, "chart-managed"},
+		{"auth argument terminator", `{"tenantAPI":{"enabled":true,"auth":{"configMap":{"name":"auth"}},
+ "args":["--"]}}`, "--flag=value"},
+		{"auth path", `{"tenantAPI":{"enabled":true,"auth":{"mountPath":"relative"}}}`, "mountPath"},
+		{"auth mount conflict", `{"tenantAPI":{"enabled":true,"auth":{"configMap":{"name":"auth"}},
+ "extraVolumeMounts":[{"name":"other","mountPath":"/etc/cluster-service-auth"}]}}`, "chart-managed"},
+		{"datastore mount conflict", `{"operatorAPI":{"enabled":true,"stateAccess":{"mode":"remote",
+ "kubeconfigSecret":{"name":"datastore","key":"config"}},
+ "auth":{"secret":{"name":"auth"},"mountPath":"/etc/cluster-service"}}}`, "datastore mount"},
 		{"invalid replicas", `{"operatorAPI":{"enabled":true,"replicas":0}}`, "replicas"},
 		{"protected flag", `{"operatorAPI":{"enabled":true,"args":["--kubeconfig=other"]}}`, "named chart values"},
 	} {
@@ -514,6 +530,164 @@ func TestChartAPINullEnabledDoesNotInstallPartialWorkloads(t *testing.T) {
 	for _, kind := range []string{"Deployment", "Service", "ServiceAccount"} {
 		if len(objectsOfKind(objects, kind)) != 0 {
 			t.Fatalf("null API switches rendered %s", kind)
+		}
+	}
+}
+
+func TestChartTenantRoute(t *testing.T) {
+	values := `{"controller":{"enabled":false},"state":{"enabled":false},
+ "tenantAPI":{"enabled":true,"service":{"port":8181},
+ "args":["--auth-config=/etc/auth/authentication.yaml","--authz-dir=/etc/auth"],
+ "route":{"enabled":true,"hostname":"api.example.com",
+ "parentRef":{"name":"edge.prod","namespace":"gateway-control","sectionName":"https.public"}},
+ "networkPolicy":{"gatewayNamespace":"gateway-pods","gatewayPodSelector":{"app":"gateway"}}},
+ "operatorAPI":{"enabled":true}}`
+	objects, out, err := renderChart(t, values)
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if len(objectsOfKind(objects, "HTTPRoute")) != 1 || len(objectsOfKind(objects, "NetworkPolicy")) != 2 {
+		t.Fatal("expected one tenant route and separate API policies")
+	}
+	route := apiObject(t, objects, "HTTPRoute", "cluster-service-tenant-api")
+	wantSpec := map[string]any{
+		"parentRefs": []any{map[string]any{
+			"name": "edge.prod", "namespace": "gateway-control", "sectionName": "https.public",
+		}},
+		"hostnames": []any{"api.example.com"},
+		"rules": []any{map[string]any{
+			"matches":     []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": "/v1/"}}},
+			"backendRefs": []any{map[string]any{"name": "cluster-service-tenant-api", "port": int64(8181)}},
+		}},
+	}
+	if route.GetNamespace() != "runtime" || !reflect.DeepEqual(route.Object["spec"], wantSpec) {
+		t.Fatalf("route does not match the configured Gateway and tenant Service: %v", route.Object)
+	}
+	for _, surface := range []string{"tenant", "operator"} {
+		name := "cluster-service-" + surface + "-api"
+		policy := apiObject(t, objects, "NetworkPolicy", name)
+		deployment := apiObject(t, objects, "Deployment", name)
+		selector, _, _ := unstructured.NestedStringMap(policy.Object, "spec", "podSelector", "matchLabels")
+		labels, _, _ := unstructured.NestedStringMap(deployment.Object, "spec", "template", "metadata", "labels")
+		for key, value := range selector {
+			if labels[key] != value {
+				t.Fatalf("policy does not select %s: %v", surface, selector)
+			}
+		}
+		if selector["app.kubernetes.io/component"] != surface+"-api" ||
+			selector["app.kubernetes.io/instance"] != "cluster-service" {
+			t.Fatal("policy must select only this release's API surface")
+		}
+		ingress, _, _ := unstructured.NestedSlice(policy.Object, "spec", "ingress")
+		if surface == "operator" {
+			if len(ingress) != 0 {
+				t.Fatal("operator ingress must default to deny")
+			}
+			continue
+		}
+		wantIngress := []any{map[string]any{
+			"from": []any{map[string]any{
+				"namespaceSelector": map[string]any{
+					"matchLabels": map[string]any{"kubernetes.io/metadata.name": "gateway-pods"},
+				},
+				"podSelector": map[string]any{"matchLabels": map[string]any{"app": "gateway"}},
+			}},
+			"ports": []any{map[string]any{"protocol": "TCP", "port": "http"}},
+		}}
+		if !reflect.DeepEqual(ingress, wantIngress) {
+			t.Fatalf("unexpected tenant ingress: %v", ingress)
+		}
+	}
+	internal := strings.Replace(values, `"operatorAPI":{"enabled":true}`,
+		`"operatorAPI":{"enabled":true,"networkPolicy":{"allowedNamespaces":["operations"]}}`, 1)
+	objects, out, err = renderChart(t, internal)
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	policy := apiObject(t, objects, "NetworkPolicy", "cluster-service-operator-api")
+	ingress, _, _ := unstructured.NestedSlice(policy.Object, "spec", "ingress")
+	if len(ingress) != 1 || !strings.Contains(fmt.Sprint(ingress), "operations") ||
+		strings.Contains(fmt.Sprint(ingress), "gateway-pods") {
+		t.Fatalf("unexpected internal operator allowance: %v", ingress)
+	}
+	for _, tc := range []struct{ name, old, replacement, want string }{
+		{"missing auth", `--auth-config=/etc/auth/authentication.yaml`, `--field-naming=snake_case`, "--auth-config"},
+		{"empty auth", `--auth-config=/etc/auth/authentication.yaml`, `--auth-config=`, "--auth-config"},
+		{"positional arg", `["--auth-config=/etc/auth/authentication.yaml","--authz-dir=/etc/auth"]`,
+			`["--","--auth-config=/etc/auth/authentication.yaml"]`, "--flag=value"},
+		{"duplicate auth", `["--auth-config=/etc/auth/authentication.yaml","--authz-dir=/etc/auth"]`,
+			`["--auth-config=/etc/auth/authentication.yaml","--auth-config="]`, "--auth-config"},
+		{"missing authz", `,"--authz-dir=/etc/auth"`, ``, "--authz-dir"},
+		{"empty authz", `--authz-dir=/etc/auth`, `--authz-dir=`, "--authz-dir"},
+		{"duplicate authz", `"--authz-dir=/etc/auth"`, `"--authz-dir=/etc/auth","--authz-dir=/other"`, "--authz-dir"},
+		{"operator Gateway access", `"operatorAPI":{"enabled":true}`,
+			`"operatorAPI":{"enabled":true,"networkPolicy":{"allowedNamespaces":["gateway-pods"]}}`, "must not include"},
+		{"missing host", `api.example.com`, ``, "route.hostname"},
+		{"missing Gateway", `"name":"edge.prod"`, `"name":""`, "parentRef.name"},
+		{"missing listener", `"sectionName":"https.public"`, `"sectionName":""`, "parentRef.sectionName"},
+		{"missing peer", `"gatewayNamespace":"gateway-pods"`, `"gatewayNamespace":""`, "gatewayNamespace"},
+		{"missing pod selector", `"gatewayPodSelector":{"app":"gateway"}`,
+			`"gatewayPodSelector":{}`, "gatewayPodSelector"},
+		{"invalid pod labels", `"gatewayPodSelector":{"app":"gateway"}`,
+			`"gatewayPodSelector":{"app":123}`, "gatewayPodSelector"},
+		{"API disabled", `"tenantAPI":{"enabled":true`, `"tenantAPI":{"enabled":false`, "tenantAPI.enabled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, output, err := renderChart(t, strings.Replace(values, tc.old, tc.replacement, 1))
+			if err == nil || !strings.Contains(output, tc.want) {
+				t.Fatalf("expected %s: %v\n%s", tc.want, err, output)
+			}
+		})
+	}
+}
+
+// TestChartAPIAuthReference checks file wiring without creating or interpreting auth configuration.
+func TestChartAPIAuthReference(t *testing.T) {
+	for _, surface := range []string{"tenant", "operator"} {
+		for _, source := range []string{"configMap", "secret"} {
+			t.Run(surface+"/"+source, func(t *testing.T) {
+				path := "/etc/cluster-service-auth"
+				auth := map[string]any{source: map[string]any{"name": "site-auth"}}
+				api := map[string]any{"enabled": true, "auth": auth}
+				remote := surface == "operator"
+				if remote {
+					path = "/var/run/api-auth"
+					auth["mountPath"] = path + "/"
+					api["stateAccess"] = map[string]any{"mode": "remote",
+						"kubeconfigSecret": map[string]any{"name": "datastore", "key": "config"}}
+				}
+				values, err := json.Marshal(map[string]any{"controller": map[string]any{"enabled": false},
+					"state": map[string]any{"enabled": false}, surface + "API": api})
+				require.NoError(t, err)
+				objects, out, err := renderChart(t, string(values))
+				require.NoError(t, err, out)
+				deployment := apiObject(t, objects, "Deployment", "cluster-service-"+surface+"-api")
+				pod, _, _ := unstructured.NestedMap(deployment.Object, "spec", "template", "spec")
+				container := pod["containers"].([]any)[0].(map[string]any)
+				require.Contains(t, container["args"], "--auth-config="+path+"/authentication.yaml")
+				require.Contains(t, container["args"], "--authz-dir="+path)
+				volumes := pod["volumes"].([]any)
+				mounts := container["volumeMounts"].([]any)
+				count := 1
+				if remote {
+					count++
+				}
+				require.Len(t, volumes, count)
+				require.Len(t, mounts, count)
+				nameKey := "name"
+				if source == "secret" {
+					nameKey = "secretName"
+				}
+				require.Equal(t, map[string]any{"name": "api-auth", source: map[string]any{nameKey: "site-auth"}},
+					volumes[count-1])
+				mountPath := path
+				if remote {
+					mountPath += "/"
+				}
+				require.Equal(t, map[string]any{"name": "api-auth", "mountPath": mountPath, "readOnly": true}, mounts[count-1])
+				require.Empty(t, objectsOfKind(objects, "ConfigMap"))
+				require.Empty(t, objectsOfKind(objects, "Secret"))
+			})
 		}
 	}
 }

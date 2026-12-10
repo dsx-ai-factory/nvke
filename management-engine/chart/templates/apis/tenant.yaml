@@ -76,7 +76,7 @@ spec:
         {{- end }}
         livenessProbe:
 {{ toYaml .Values.tenantAPI.livenessProbe | indent 10 }}
-{{ if or (eq .Values.tenantAPI.stateAccess.mode "remote") .Values.tenantAPI.extraVolumeMounts }}
+{{ if or (eq .Values.tenantAPI.stateAccess.mode "remote") .Values.tenantAPI.auth.configMap.name .Values.tenantAPI.auth.secret.name .Values.tenantAPI.extraVolumeMounts }}
         volumeMounts:
 {{ include "management-engine.apiMount" .Values.tenantAPI | indent 8 }}
 {{ with .Values.tenantAPI.extraVolumeMounts }}{{ toYaml . | indent 8 }}{{ end }}
@@ -105,7 +105,7 @@ spec:
         {{- else }}
         {}
         {{- end }}
-{{ if or (eq .Values.tenantAPI.stateAccess.mode "remote") .Values.tenantAPI.extraVolumes }}
+{{ if or (eq .Values.tenantAPI.stateAccess.mode "remote") .Values.tenantAPI.auth.configMap.name .Values.tenantAPI.auth.secret.name .Values.tenantAPI.extraVolumes }}
       volumes:
 {{ include "management-engine.apiVolume" .Values.tenantAPI | indent 6 }}
 {{ with .Values.tenantAPI.extraVolumes }}{{ toYaml . | indent 6 }}{{ end }}

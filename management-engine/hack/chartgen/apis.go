@@ -198,8 +198,8 @@ func customizeAPI(template, surface, key string) (string, error) {
 		case 1:
 			template = strings.Replace(template, marker, marker+items, 1)
 		case 0:
-			block := fmt.Sprintf(`{{ if or (eq .Values.manager.stateAccess.mode "remote") .Values.manager.%s }}`+"\n",
-				field.extras)
+			block := fmt.Sprintf(`{{ if or (eq .Values.manager.stateAccess.mode "remote") `+
+				`.Values.manager.auth.configMap.name .Values.manager.auth.secret.name .Values.manager.%s }}`+"\n", field.extras)
 			block += marker + items + fmt.Sprintf(
 				`{{ with .Values.manager.%s }}{{ toYaml . | indent %d }}{{ end }}`+"\n{{ end }}\n",
 				field.extras, field.indent)

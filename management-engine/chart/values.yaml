@@ -64,6 +64,12 @@ networkPolicy:
 operatorAPI:
   affinity: {}
   args: []
+  auth:
+    configMap:
+      name: ""
+    mountPath: /etc/cluster-service-auth
+    secret:
+      name: ""
   enabled: false
   extraVolumeMounts: []
   extraVolumes: []
@@ -75,6 +81,8 @@ operatorAPI:
     httpGet:
       path: /healthz
       port: http
+  networkPolicy:
+    allowedNamespaces: []
   nodeSelector: {}
   pod:
     annotations: {}
@@ -136,6 +144,12 @@ state:
 tenantAPI:
   affinity: {}
   args: []
+  auth:
+    configMap:
+      name: ""
+    mountPath: /etc/cluster-service-auth
+    secret:
+      name: ""
   enabled: false
   extraVolumeMounts: []
   extraVolumes: []
@@ -147,6 +161,9 @@ tenantAPI:
     httpGet:
       path: /healthz
       port: http
+  networkPolicy:
+    gatewayNamespace: ""
+    gatewayPodSelector: {}
   nodeSelector: {}
   pod:
     annotations: {}
@@ -168,6 +185,13 @@ tenantAPI:
     requests:
       cpu: 10m
       memory: 64Mi
+  route:
+    enabled: false
+    hostname: ""
+    parentRef:
+      name: ""
+      namespace: ""
+      sectionName: ""
   securityContext:
     allowPrivilegeEscalation: false
     capabilities:
