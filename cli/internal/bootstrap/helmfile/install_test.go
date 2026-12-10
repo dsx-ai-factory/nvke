@@ -33,14 +33,18 @@ test "$1" = --kubeconfig && test "$2" = "$EXPECTED_TARGET" || exit 1
 test "$3" = --file && test -f "$4" || exit 1
 test "$5" = sync && test "$6" = --skip-deps || exit 1
 test "$KUBECONFIG" = "$EXPECTED_TARGET"
-test -z "${HELM_KUBEAPISERVER+x}${HELM_KUBECONTEXT+x}${HELMFILE_KUBE_CONTEXT+x}${HELMFILE_NAMESPACE+x}"
+test -z "${HELM_KUBEAPISERVER+x}${HELM_KUBECONTEXT+x}${HELM_KUBEASUSER+x}"
+test -z "${HELMFILE_KUBE_CONTEXT+x}${HELMFILE_NAMESPACE+x}${HELM_NAMESPACE+x}"
 echo synced >&2
 exit "${TEST_EXIT:-0}"
 `), 0o700))
 	t.Setenv("PATH", root)
 	t.Setenv("EXPECTED_TARGET", target)
 	t.Setenv("TEST_EXIT", "0")
-	for _, name := range []string{"KUBECONFIG", "HELM_KUBEAPISERVER", "HELM_KUBECONTEXT", "HELMFILE_KUBE_CONTEXT", "HELMFILE_NAMESPACE"} {
+	for _, name := range []string{
+		"KUBECONFIG", "HELM_KUBEAPISERVER", "HELM_KUBECONTEXT", "HELM_KUBEASUSER",
+		"HELMFILE_KUBE_CONTEXT", "HELMFILE_NAMESPACE", "HELM_NAMESPACE",
+	} {
 		t.Setenv(name, "unrelated-target")
 	}
 
@@ -65,10 +69,22 @@ func TestInstallRequiresExplicitInputs(t *testing.T) {
 }
 
 func TestInstallCancelsHelmChildren(t *testing.T) {
+	t.Run("handles SIGTERM", func(t *testing.T) {
+		output := cancelInstallWithChild(t, `trap 'echo stopping; exit 0' TERM; echo ready; while :; do sleep 0.1; done`)
+		require.Contains(t, output, "stopping\n")
+	})
+	t.Run("ignores SIGTERM", func(t *testing.T) {
+		cancelInstallWithChild(t, `trap '' TERM; echo ready; exec sleep 30`)
+	})
+}
+
+func cancelInstallWithChild(t *testing.T, child string) string {
+	t.Helper()
 	root := t.TempDir()
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TEST_HELM_CHILD", child)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "helmfile"), []byte(`#!/bin/sh
-sh -c 'trap "echo stopping; exit 0" TERM; echo ready; while :; do sleep 0.1; done' &
+sh -c "$TEST_HELM_CHILD" &
 wait
 `), 0o700))
 
@@ -81,7 +97,7 @@ wait
 	done := make(chan error, 1)
 	go func() { done <- helmfile.Install(ctx, root, "helmfile.yaml", "target", diagnostics) }()
 
-	require.NoError(t, output.SetReadDeadline(time.Now().Add(5*time.Second)))
+	require.NoError(t, output.SetReadDeadline(time.Now().Add(10*time.Second)))
 	reader := bufio.NewReader(output)
 	line, err := reader.ReadString('\n')
 	require.NoError(t, err)
@@ -92,5 +108,5 @@ wait
 	// A surviving Helm child would hold the inherited write end open.
 	outputBytes, err := io.ReadAll(reader)
 	require.NoError(t, err)
-	require.Contains(t, string(outputBytes), "stopping\n")
+	return string(outputBytes)
 }

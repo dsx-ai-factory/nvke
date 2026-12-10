@@ -8,6 +8,8 @@ package helmfile_test
 import (
 	"flag"
 	"os"
+	"os/signal"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -21,5 +23,7 @@ var (
 )
 
 func TestInstallSourceCharts(t *testing.T) {
-	require.NoError(t, helmfile.Install(t.Context(), *bundleDir, "helmfile.yaml", *kubeconfig, os.Stderr))
+	ctx, stop := signal.NotifyContext(t.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	require.NoError(t, helmfile.Install(ctx, *bundleDir, "helmfile.yaml", *kubeconfig, os.Stderr))
 }
