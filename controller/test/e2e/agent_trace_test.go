@@ -61,42 +61,13 @@ func validateAgentTracePostCreate(test *tenantTest) {
 }
 
 func controllerWorkflowTraceID(ctx context.Context, clientset kubernetes.Interface, workflowID string) (string, error) {
-	namespace := controller.Namespace()
-	deployment, err := clientset.AppsV1().Deployments(namespace).Get(ctx, controller.Deployment(), metav1.GetOptions{})
+	logs, err := controllerPodLogs(ctx, clientset, int64(controllerLogWindow.Seconds()))
 	if err != nil {
-		return "", fmt.Errorf("getting the controller deployment: %w", err)
+		return "", err
 	}
-	selector, err := metav1.LabelSelectorAsSelector(deployment.Spec.Selector)
-	if err != nil {
-		return "", fmt.Errorf("building the controller pod selector: %w", err)
-	}
-	pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String()})
-	if err != nil {
-		return "", fmt.Errorf("listing controller pods: %w", err)
-	}
-	if len(pods.Items) == 0 {
-		return "", errors.New("the controller deployment has no pods")
-	}
-
 	var observed []string
-	sinceSeconds := int64(controllerLogWindow.Seconds())
-	limitBytes := int64(controllerLogLimit)
-	for i := range pods.Items {
-		for _, previous := range []bool{false, true} {
-			logs, readErr := clientset.CoreV1().Pods(namespace).GetLogs(pods.Items[i].Name, &corev1.PodLogOptions{
-				Container:    controller.Deployment(),
-				Previous:     previous,
-				SinceSeconds: &sinceSeconds,
-				LimitBytes:   &limitBytes,
-			}).DoRaw(ctx)
-			if readErr != nil {
-				if previous {
-					continue
-				}
-				return "", fmt.Errorf("reading controller pod %s logs: %w", pods.Items[i].Name, readErr)
-			}
-			observed = append(observed, traceIDsForWorkflow(logs, workflowID)...)
-		}
+	for _, podLog := range logs {
+		observed = append(observed, traceIDsForWorkflow(podLog.logs, workflowID)...)
 	}
 	if len(observed) == 0 {
 		return "", fmt.Errorf("controller logs have no trace ID for workflow %s", workflowID)
@@ -108,6 +79,61 @@ func controllerWorkflowTraceID(ctx context.Context, clientset kubernetes.Interfa
 		}
 	}
 	return traceID, nil
+}
+
+// controllerPodLog is one controller container's log, current or previous.
+type controllerPodLog struct {
+	source string
+	logs   []byte
+	// truncated is true when the log reached controllerLogLimit, so lines
+	// after the limit were not read.
+	truncated bool
+}
+
+// controllerPodLogs reads the last sinceSeconds of every controller pod's log,
+// for the current container and, when there is one, the previous container.
+func controllerPodLogs(ctx context.Context, clientset kubernetes.Interface, sinceSeconds int64) ([]controllerPodLog, error) {
+	namespace := controller.Namespace()
+	deployment, err := clientset.AppsV1().Deployments(namespace).Get(ctx, controller.Deployment(), metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("getting the controller deployment: %w", err)
+	}
+	selector, err := metav1.LabelSelectorAsSelector(deployment.Spec.Selector)
+	if err != nil {
+		return nil, fmt.Errorf("building the controller pod selector: %w", err)
+	}
+	pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String()})
+	if err != nil {
+		return nil, fmt.Errorf("listing controller pods: %w", err)
+	}
+	if len(pods.Items) == 0 {
+		return nil, errors.New("the controller deployment has no pods")
+	}
+
+	var logs []controllerPodLog
+	limitBytes := int64(controllerLogLimit)
+	for i := range pods.Items {
+		for _, previous := range []bool{false, true} {
+			raw, readErr := clientset.CoreV1().Pods(namespace).GetLogs(pods.Items[i].Name, &corev1.PodLogOptions{
+				Container:    controller.Deployment(),
+				Previous:     previous,
+				SinceSeconds: &sinceSeconds,
+				LimitBytes:   &limitBytes,
+			}).DoRaw(ctx)
+			if readErr != nil {
+				if previous {
+					continue
+				}
+				return nil, fmt.Errorf("reading controller pod %s logs: %w", pods.Items[i].Name, readErr)
+			}
+			source := "controller pod " + pods.Items[i].Name
+			if previous {
+				source += " (previous container)"
+			}
+			logs = append(logs, controllerPodLog{source: source, logs: raw, truncated: int64(len(raw)) >= limitBytes})
+		}
+	}
+	return logs, nil
 }
 
 func traceIDsForWorkflow(logs []byte, workflowID string) []string {
