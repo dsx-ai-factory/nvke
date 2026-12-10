@@ -260,6 +260,16 @@ func (*Client) DeleteMachine(ctx context.Context, deps shared.MachineDeleteDeps,
 	return nil
 }
 
+func (*Client) DeleteNodeClass(ctx context.Context, tenant client.Client, name string) error {
+	nodeClass := &unstructured.Unstructured{}
+	nodeClass.SetGroupVersionKind(nodeClassGVK())
+	nodeClass.SetName(name)
+	if err := tenant.Delete(ctx, nodeClass); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("deleting node class %s: %w", name, err)
+	}
+	return nil
+}
+
 func (*Client) TryAdvanceStuckMachine(context.Context, shared.MachineAdvanceDeps, db.Node, db.NodeSet, db.NodePool, *clusterv1.Machine) (bool, error) {
 	return false, nil
 }

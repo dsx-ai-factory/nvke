@@ -173,3 +173,24 @@ func TestHardRebootIsUnsupported(t *testing.T) {
 	require.ErrorIs(t, c.ApplyHardReboot(context.Background(), shared.MachineRebootDeps{}, db.Node{}, "x"), shared.ErrHardRebootUnsupported)
 	require.ErrorIs(t, c.ClearHardReboot(context.Background(), shared.MachineRebootDeps{}, db.Node{}), shared.ErrHardRebootUnsupported)
 }
+
+func TestDeleteNodeClass(t *testing.T) {
+	nodeClass := &unstructured.Unstructured{Object: map[string]any{}}
+	nodeClass.SetGroupVersionKind(nodeClassGVK())
+	nodeClass.SetName("gpu")
+
+	t.Run("deletes the class", func(t *testing.T) {
+		tenant := fake.NewClientBuilder().WithScheme(runtime.NewScheme()).WithObjects(nodeClass.DeepCopy()).Build()
+
+		require.NoError(t, New().DeleteNodeClass(context.Background(), tenant, "gpu"))
+
+		err := tenant.Get(context.Background(), client.ObjectKey{Name: "gpu"}, nodeClass.DeepCopy())
+		require.Error(t, err)
+	})
+
+	t.Run("a class that is already gone is not an error", func(t *testing.T) {
+		tenant := fake.NewClientBuilder().WithScheme(runtime.NewScheme()).Build()
+
+		require.NoError(t, New().DeleteNodeClass(context.Background(), tenant, "gpu"))
+	})
+}
