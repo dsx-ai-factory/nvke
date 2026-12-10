@@ -99,6 +99,7 @@ Each `tenantAPI` and `operatorAPI` section accepts these settings:
 | `service.port` | Internal Service port, default `8080`, named `http`; targets the container's named `http` port on `8080`. |
 | `stateAccess.mode`, `stateAccess.kubeconfigSecret.name`, `.key`, `stateAccess.context` | Local ServiceAccount access or an existing remote kubeconfig reference. |
 | `args` | Additional server options, including `--field-naming=snake_case` or `--field-naming=camelCase`. |
+| `extraVolumes`, `extraVolumeMounts` | Mount site configuration, including the authentication and authorization files below. |
 
 With caller authorization enabled, the tenant API derives `tenant-<tenant ID>`
 from the verified caller and creates that labeled namespace on the first cluster
@@ -156,6 +157,43 @@ named `http` port is the route backend. Both APIs serve HTTP internally; enable
 caller authentication before exposing them beyond trusted callers. The optional
 tenant route adds API ingress policies, while site policy controls other ingress
 and egress. The operator API remains internal.
+
+## API authentication and authorization
+
+Both APIs default to authentication and authorization off. Enable them with the
+existing server arguments and mount operator-managed configuration files:
+
+```yaml
+tenantAPI:
+  args:
+    - --auth-config=/etc/cluster-service-auth/authentication.yaml
+    - --authz-dir=/etc/cluster-service-auth
+  extraVolumes:
+    - name: authentication
+      configMap:
+        name: tenant-api-auth
+  extraVolumeMounts:
+    - name: authentication
+      mountPath: /etc/cluster-service-auth
+      readOnly: true
+```
+
+Create `tenant-api-auth` in the release namespace with `authentication.yaml`,
+`authorization.yaml`, `roles.json` and `policies.cedar`. Adapt the
+[tenant configuration bundle](../config/auth/tenant) for your issuer, audience,
+tenant claim and group mappings. For the operator API, use the equivalent
+`operatorAPI` settings with a separate ConfigMap based on the
+[operator bundle](../config/auth/operator); configure distinct API audiences.
+
+`--auth-config` enables JWT verification; `--authz-dir` additionally enables
+permission checks and caller-based tenant routing. Token verification alone does
+not isolate tenants. Configure both before admitting tenants. The API validates
+configuration at startup; restart it after changing authentication settings.
+The Gateway supplies external TLS independently of token authentication.
+
+The [JWT authentication](../../docs/adrs/20261106-configuration-driven-jwt-authentication.md)
+and [authorization](../../docs/adrs/20261106-pluggable-authorization.md) ADRs define
+these configuration contracts.
 
 ## Tenant API integration responsibilities
 
@@ -237,10 +275,9 @@ helm template cluster-service chart --namespace cluster-service-system -f config
 | `tenantAPI.networkPolicy.gatewayPodSelector` | Required label map selecting Gateway data-plane pods within that namespace. |
 | `operatorAPI.networkPolicy.allowedNamespaces` | Allowed internal operator API client namespaces; defaults to none and must exclude the Gateway namespace. |
 
-Mount the issuer configuration through `extraVolumes` and `extraVolumeMounts`.
-Set exactly one nonempty `--auth-config=<file>` in `tenantAPI.args`, using
-`--flag=value` form for all arguments. Helm checks the reference; the API validates
-its contents at startup. Configure `--authz-dir=<directory>` for caller authorization.
+Configure [API authentication and authorization](#api-authentication-and-authorization)
+before enabling the route. Route-enabled `tenantAPI.args` require `--flag=value`
+form and exactly one nonempty `--auth-config`; Helm checks the reference.
 
 The site supplies Gateway API CRDs/controller, DNS, TLS and a listener whose
 `allowedRoutes` admits the release namespace. The Gateway forwards the original
