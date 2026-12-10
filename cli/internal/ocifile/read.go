@@ -48,10 +48,7 @@ func Read(ctx context.Context, store oras.ReadOnlyTarget, reference string, maxB
 	default:
 		return File{}, fmt.Errorf("OCI file manifest descriptor has media type %q; want %q", desc.MediaType, ocispec.MediaTypeImageManifest)
 	}
-	if desc.Size <= 0 || desc.Size > maxManifestBytes {
-		return File{}, fmt.Errorf("OCI file manifest size %d is outside the allowed range (1–%d bytes)", desc.Size, maxManifestBytes)
-	}
-	raw, err := content.FetchAll(ctx, store, desc)
+	raw, err := fetchBounded(ctx, store, desc, 1, maxManifestBytes)
 	if err != nil {
 		return File{}, fmt.Errorf("reading OCI file manifest: %w", err)
 	}
@@ -66,16 +63,19 @@ func Read(ctx context.Context, store oras.ReadOnlyTarget, reference string, maxB
 	if manifest.SchemaVersion != 2 || len(manifest.Layers) != 1 {
 		return File{}, fmt.Errorf("OCI file requires a version 2 image manifest with exactly one layer")
 	}
-	layer := manifest.Layers[0]
-	if err := layer.Digest.Validate(); err != nil {
-		return File{}, fmt.Errorf("invalid OCI file layer digest: %w", err)
-	}
-	if layer.Size < 0 || layer.Size > maxBytes {
-		return File{}, fmt.Errorf("OCI file layer size %d is outside the allowed range (0–%d bytes)", layer.Size, maxBytes)
-	}
-	payload, err := content.FetchAll(ctx, store, layer)
+	payload, err := fetchBounded(ctx, store, manifest.Layers[0], 0, maxBytes)
 	if err != nil {
 		return File{}, fmt.Errorf("reading OCI file layer: %w", err)
 	}
 	return File{Bytes: payload, Manifest: manifest}, nil
+}
+
+func fetchBounded(ctx context.Context, fetcher content.Fetcher, desc ocispec.Descriptor, minBytes, maxBytes int64) ([]byte, error) {
+	if err := desc.Digest.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid digest: %w", err)
+	}
+	if desc.Size < minBytes || desc.Size > maxBytes {
+		return nil, fmt.Errorf("size %d is outside the allowed range (%d–%d bytes)", desc.Size, minBytes, maxBytes)
+	}
+	return content.FetchAll(ctx, fetcher, desc)
 }

@@ -47,8 +47,8 @@ func TestRead(t *testing.T) {
 		{name: "empty file", payload: []byte{}, maxBytes: 1, wantLayerReads: 1},
 		{name: "tag", tag: true, maxBytes: 1, wantError: "requires a valid manifest digest"},
 		{name: "invalid limit", wantError: "size limit must be positive"},
-		{name: "manifest exceeds bound", maxBytes: 1, largeManifest: true, wantError: "manifest size"},
-		{name: "payload exceeds bound", payload: fileBytes, maxBytes: 1, wantError: "layer size"},
+		{name: "manifest exceeds bound", maxBytes: 1, largeManifest: true, wantError: "manifest: size"},
+		{name: "payload exceeds bound", payload: fileBytes, maxBytes: 1, wantError: "layer: size"},
 		{name: "multiple layers", maxBytes: 1, extraLayer: true, wantError: "exactly one layer"},
 		{name: "manifest digest mismatch", maxBytes: 1, corruptManifest: true, wantErr: content.ErrMismatchedDigest},
 		{name: "payload digest mismatch", payload: fileBytes, maxBytes: 10, corruptLayer: true, wantErr: content.ErrMismatchedDigest, wantLayerReads: 1},
@@ -207,7 +207,7 @@ func TestReadRejectsInvalidManifest(t *testing.T) {
 		{name: "wrong descriptor media type", raw: invalidLayer, mediaType: ocispec.MediaTypeImageIndex, wantError: "descriptor has media type"},
 		{name: "malformed JSON", raw: "{", mediaType: ocispec.MediaTypeImageManifest, wantError: "decoding OCI file manifest"},
 		{name: "wrong manifest media type", raw: `{"mediaType":"application/vnd.docker.distribution.manifest.v2+json"}`, mediaType: ocispec.MediaTypeImageManifest, wantError: "manifest has media type"},
-		{name: "invalid layer digest", raw: invalidLayer, mediaType: ocispec.MediaTypeImageManifest, wantError: "invalid OCI file layer digest"},
+		{name: "invalid layer digest", raw: invalidLayer, mediaType: ocispec.MediaTypeImageManifest, wantError: "layer: invalid digest"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			desc := content.NewDescriptorFromBytes(tc.mediaType, []byte(tc.raw))
