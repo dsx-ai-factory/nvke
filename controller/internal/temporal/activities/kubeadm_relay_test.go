@@ -481,3 +481,21 @@ func TestRelayJoinCommandWhenEverySourceIsUnreachable(t *testing.T) {
 	assert.Equal(t, []uuid.UUID{first.ID, second.ID}, agent.GetKubeadmJoinCommandCalls)
 	assert.Empty(t, agent.joinRequests)
 }
+
+// A legacy join asks only the first source, in the relay's order, for its
+// join strings, because each request uploads certificates.
+func TestLegacyJoinStringsComeFromOneSource(t *testing.T) {
+	records := newRelayJoinRecords(db.SharedMaterialModeLegacy)
+	resetJoinStringCache(t)
+	first, second := records.twoJoinSources()
+	first.Conditions.KubernetesReady.Status = db.ConditionStatusFalse
+	agent := newRelayJoinAgent()
+	agent.legacyJoinErr = status.Error(codes.Unavailable, "node agent unavailable")
+	a := records.activities(t, records.databaseWithSources([]db.Node{first, second}), agent)
+
+	err := executeKubeadmJoin(t, a, records.worker)
+
+	require.ErrorContains(t, err, "node agent unavailable")
+	assert.Equal(t, []uuid.UUID{second.ID}, agent.legacyJoinSources, "the ready node, ahead of an older one that isn't")
+	assert.Empty(t, agent.GetKubeadmJoinCommandCalls)
+}

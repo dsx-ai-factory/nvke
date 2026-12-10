@@ -217,25 +217,8 @@ func (a *Activities) waitForKubeadmJoinReady(ctx context.Context, node db.Node) 
 	}
 }
 
-func (a *Activities) findJoinedControlPlaneNode(ctx context.Context, clusterID uuid.UUID) (db.Node, error) {
-	controlPlane := true
-	nodes, err := a.db.ListNodes(ctx, db.NodeFilters{
-		ClusterID:    &clusterID,
-		ControlPlane: &controlPlane,
-	})
-	if err != nil {
-		return db.Node{}, fmt.Errorf("failed to list control-plane nodes: %w", err)
-	}
-	for _, node := range nodes {
-		if node.Conditions.Joined.Status == db.ConditionStatusTrue && node.IP != "" {
-			return node, nil
-		}
-	}
-	return db.Node{}, fmt.Errorf("no joined control-plane node found for cluster %s", clusterID)
-}
-
 // joinSources returns the control-plane nodes that node can take its join
-// command from, in the order nodes.JoinSourceCandidates sets.
+// command or join strings from, in the order nodes.JoinSourceCandidates sets.
 func (a *Activities) joinSources(ctx context.Context, node db.Node) ([]db.Node, error) {
 	controlPlane := true
 	cpNodes, err := a.db.ListNodes(ctx, db.NodeFilters{
@@ -340,29 +323,26 @@ func validateEtcdQuotaValue(nodeName, quota string) error {
 	return nil
 }
 
-// kubeadmJoinString returns the command that joins node. On a relay cluster
-// every join, worker or control-plane, takes the token-only command from
-// GetKubeadmJoinCommand on one of the join sources, which uploads no
+// kubeadmJoinString returns the command that joins node, from one of its join
+// sources. On a relay cluster every join, worker or control-plane, takes the
+// token-only command from GetKubeadmJoinCommand, which uploads no
 // certificates; a control-plane node already holds the shared material from
-// DeliverSharedMaterial. Otherwise the legacy join strings from a joined
-// control-plane node carry the certificate key.
+// DeliverSharedMaterial. Otherwise the legacy join strings from the first
+// source carry the certificate key. A legacy join asks no other source,
+// because each request uploads certificates.
 func (a *Activities) kubeadmJoinString(ctx context.Context, cluster db.Cluster, node db.Node) (string, error) {
+	sources, err := a.joinSources(ctx, node)
+	if err != nil {
+		return "", err
+	}
 	var joinString string
 	if materialrelay.UsesRelay(cluster) {
-		sources, err := a.joinSources(ctx, node)
-		if err != nil {
-			return "", err
-		}
 		joinString, err = a.getKubeadmJoinCommand(ctx, cluster.ID, sources)
 		if err != nil {
 			return "", err
 		}
 	} else {
-		cpNode, err := a.findJoinedControlPlaneNode(ctx, node.ClusterID)
-		if err != nil {
-			return "", err
-		}
-		joinStrings, err := a.getKubeadmJoinStrings(ctx, cpNode)
+		joinStrings, err := a.getKubeadmJoinStrings(ctx, sources[0])
 		if err != nil {
 			return "", err
 		}
