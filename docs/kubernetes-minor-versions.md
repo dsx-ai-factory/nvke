@@ -14,7 +14,7 @@ order of the changes for a new minor version.
 | | The dev and test defaults: the Tiltfiles, `hack/create-*.sh`, the local test node image in `hack/capd-kindest-node/`, `test/e2e/` and `test/fixtures/releases/` |
 | Node agent (`agent/`) | The kubeadm samples in `samples/kubeadm-deploy/`, which use the supported version |
 | CLI (`cli/`) | The generated site spec default in `internal/bootstrap/sitespec/template.yaml`, and `examples/` |
-| Deploy and management engine | `deploy/examples/local-site/` and `management-engine/config/dev/` |
+| Deploy and management engine | `deploy/examples/local-site/` and `cluster-service/config/dev/` |
 | Release (`release/`) | The release qualification streams in `policy.yaml` |
 | Docs (`docs/`) | [Supported platforms and versions](overview/supported-platforms.md) and [Prepare nodes](operate/prepare-nodes.md) |
 | NVIDIA Kubernetes Recipes (NVKR) | The node image build in [`dsx-ai-factory/nvkr`](https://github.com/dsx-ai-factory/nvkr), from an NVKE release |

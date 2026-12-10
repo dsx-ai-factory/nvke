@@ -1,6 +1,6 @@
 # Cluster Service Development
 
-Run commands from `management-engine/` with GNU Make (`gmake` on macOS).
+Run commands from `cluster-service/` with GNU Make (`gmake` on macOS).
 Generation targets install pinned tools. Change the sources, not generated files.
 
 ## Internal Kubernetes API

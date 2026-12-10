@@ -76,7 +76,7 @@ was set nowhere.
 
 Profiles land in `coverage/` at the repository root, one per module
 (`coverage/controller.out`, `coverage/agent.out`, …), gitignored. The name is the
-module path with the separators flattened. `management-engine` writes two,
+module path with the separators flattened. `cluster-service` writes two,
 because its API suite and its envtest suite are separate invocations that cannot
 share an output file.
 

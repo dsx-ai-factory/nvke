@@ -18,7 +18,7 @@ resources. State-only rendering needs no image or credential configuration.
 
 ## Generate manifests
 
-From `management-engine/`, run `make chart` to regenerate the Helm chart from
+From `cluster-service/`, run `make chart` to regenerate the Helm chart from
 canonical manifests with the pinned Kubebuilder plugin. Then run
 `make chart-check` to stage dependencies and validate every installation mode.
 CI runs generation checks to reject stale chart output. These checks use Helm

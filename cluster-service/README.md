@@ -18,7 +18,7 @@ types, generated CRDs, and controller-manager runtime.
 See [API generation](DEVELOPMENT.md) for internal CRDs and generated manifests.
 Repository-wide guidance lives in [development conventions](../docs/development.md)
 and the [workspace guide](../docs/go-workspace.md).
-Run commands below from `management-engine/`.
+Run commands below from `cluster-service/`.
 
 ```sh
 make build test lint
