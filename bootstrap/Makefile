@@ -50,12 +50,8 @@ vet: ## Run go vet against code.
 
 TEST_PROCS ?= 5
 
-.PHONY: test-policy
-test-policy: ginkgo ## Enforce envtest-fixture-only controller test policy.
-	GINKGO="$(GINKGO)" ./hack/check-test-policy.sh
-
 .PHONY: test
-test: fmt vet test-policy setup-envtest ginkgo ## Run controller envtest suite.
+test: fmt vet setup-envtest ginkgo ## Run controller envtest suite.
 	@$(COVERAGE_MKDIR)
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" $(GINKGO_FLAGS) --race --procs=$(TEST_PROCS) --cover --coverpkg=./... --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,) ./controllers/...
 

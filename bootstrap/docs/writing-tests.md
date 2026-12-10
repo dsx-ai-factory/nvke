@@ -2,7 +2,7 @@
 
 Controller behavior in `bootstrap/` is tested exclusively through envtest YAML
 fixtures under `controllers/testdata/`. Do not add ordinary Go unit tests or
-ad-hoc Ginkgo specs; `make test-policy` and CI reject them.
+ad-hoc Ginkgo specs; CI rejects them.
 
 - Use create, update, and delete case sets driven by YAML fixtures.
 - Group cases only when their settled generation differs.

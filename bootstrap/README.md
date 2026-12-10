@@ -4,8 +4,8 @@ Scaffold for the Cluster API bootstrap provider (`v1beta2` contract).
 
 ## Enforced Quality Gates
 
-- **No unit tests / envtest fixtures only:** `make test-policy` and
-  `.github/workflows/cluster-service-controller-test-policy.yml` reject ordinary Go
+- **No unit tests / envtest fixtures only:**
+  `.github/workflows/cluster-service-controller-test-policy.yml` rejects ordinary Go
   unit tests and unapproved Ginkgo specs. Add coverage as YAML fixtures under
   `controllers/testdata/`.
 - **Deferred CAPI patch only:** the `deferredpatch` golangci-lint plugin
@@ -20,7 +20,6 @@ Scaffold for the Cluster API bootstrap provider (`v1beta2` contract).
 make fmt
 make vet
 make lint-config lint
-make test-policy
 make test
 make build
 ```
