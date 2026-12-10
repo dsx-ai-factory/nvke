@@ -161,9 +161,10 @@ func TestChartAPIValidation(t *testing.T) {
 			"not both"},
 		{"auth flag conflict", `{"tenantAPI":{"enabled":true,"auth":{"secret":{"name":"auth"}},
  "args":["--auth-config=other"]}}`, "chart-managed"},
+		{"authz flag conflict", `{"tenantAPI":{"enabled":true,"auth":{"configMap":{"name":"auth"}},
+ "args":["--authz-dir="]}}`, "chart-managed"},
 		{"auth argument terminator", `{"tenantAPI":{"enabled":true,"auth":{"configMap":{"name":"auth"}},
  "args":["--"]}}`, "--flag=value"},
-		{"auth key path", `{"tenantAPI":{"enabled":true,"auth":{"configKey":"../auth.yaml"}}}`, "configKey"},
 		{"auth path", `{"tenantAPI":{"enabled":true,"auth":{"mountPath":"relative"}}}`, "mountPath"},
 		{"auth mount conflict", `{"tenantAPI":{"enabled":true,"auth":{"configMap":{"name":"auth"}},
  "extraVolumeMounts":[{"name":"other","mountPath":"/etc/cluster-service-auth"}]}}`, "chart-managed"},
@@ -640,13 +641,13 @@ func TestChartAPIAuthReference(t *testing.T) {
 	for _, surface := range []string{"tenant", "operator"} {
 		for _, source := range []string{"configMap", "secret"} {
 			t.Run(surface+"/"+source, func(t *testing.T) {
-				path, key := "/etc/cluster-service-auth", "authentication.yaml"
+				path := "/etc/cluster-service-auth"
 				auth := map[string]any{source: map[string]any{"name": "site-auth"}}
 				api := map[string]any{"enabled": true, "auth": auth}
 				remote := surface == "operator"
 				if remote {
-					path, key = "/var/run/api-auth", "jwt.yaml"
-					auth["mountPath"], auth["configKey"] = path+"/", key
+					path = "/var/run/api-auth"
+					auth["mountPath"] = path + "/"
 					api["stateAccess"] = map[string]any{"mode": "remote",
 						"kubeconfigSecret": map[string]any{"name": "datastore", "key": "config"}}
 				}
@@ -658,7 +659,8 @@ func TestChartAPIAuthReference(t *testing.T) {
 				deployment := apiObject(t, objects, "Deployment", "cluster-service-"+surface+"-api")
 				pod, _, _ := unstructured.NestedMap(deployment.Object, "spec", "template", "spec")
 				container := pod["containers"].([]any)[0].(map[string]any)
-				require.Contains(t, container["args"], "--auth-config="+path+"/"+key)
+				require.Contains(t, container["args"], "--auth-config="+path+"/authentication.yaml")
+				require.Contains(t, container["args"], "--authz-dir="+path)
 				volumes := pod["volumes"].([]any)
 				mounts := container["volumeMounts"].([]any)
 				count := 1

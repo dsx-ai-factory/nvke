@@ -623,17 +623,6 @@
               "type": "string",
               "pattern": "^/[^\\s]+$"
             },
-            "configKey": {
-              "type": "string",
-              "maxLength": 253,
-              "pattern": "^[a-zA-Z0-9._-]+$",
-              "not": {
-                "enum": [
-                  ".",
-                  ".."
-                ]
-              }
-            },
             "secret": {
               "type": "object",
               "additionalProperties": false,

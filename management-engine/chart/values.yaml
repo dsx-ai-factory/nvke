@@ -65,7 +65,6 @@ operatorAPI:
   affinity: {}
   args: []
   auth:
-    configKey: authentication.yaml
     configMap:
       name: ""
     mountPath: /etc/cluster-service-auth
@@ -146,7 +145,6 @@ tenantAPI:
   affinity: {}
   args: []
   auth:
-    configKey: authentication.yaml
     configMap:
       name: ""
     mountPath: /etc/cluster-service-auth

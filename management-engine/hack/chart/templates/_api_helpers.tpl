@@ -16,7 +16,8 @@ SPDX-License-Identifier: Apache-2.0
 {{ end -}}
 {{ end -}}
 {{ if or .api.auth.configMap.name .api.auth.secret.name -}}
-- {{ printf "--auth-config=%s/%s" (trimSuffix "/" .api.auth.mountPath) .api.auth.configKey | quote }}
+- {{ printf "--auth-config=%s/authentication.yaml" (trimSuffix "/" .api.auth.mountPath) | quote }}
+- {{ printf "--authz-dir=%s" (trimSuffix "/" .api.auth.mountPath) | quote }}
 {{ end -}}
 {{ range .api.args -}}
 - {{ . | quote }}

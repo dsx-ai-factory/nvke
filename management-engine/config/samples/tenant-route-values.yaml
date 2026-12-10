@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Runtime APIs only; schemas, admission policies and RBAC must already exist.
-# The installer supplies its own tenant-authentication ConfigMap.
+# The installer supplies tenant-authentication with the full authn/authz bundle.
 controller:
   enabled: false
 state:

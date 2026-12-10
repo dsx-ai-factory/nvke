@@ -42,8 +42,8 @@
 {{- end -}}
 {{- if hasPrefix "-" . -}}
 {{- $flag := trimAll "-" (first (splitList "=" .)) -}}
-{{- if and $authEnabled (eq $flag "auth-config") -}}
-{{- fail (printf "%s: auth-config is chart-managed; remove it from args" $key) -}}
+{{- if and $authEnabled (has $flag (list "auth-config" "authz-dir")) -}}
+{{- fail (printf "%s: %s is chart-managed; remove it from args" $key $flag) -}}
 {{- end -}}
 {{- if eq $flag "namespace" -}}
 {{- fail (printf "%s does not support --namespace" $key) -}}
