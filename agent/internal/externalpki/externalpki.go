@@ -165,43 +165,44 @@ func (p *provisioner) provisionAll(ctx context.Context) error {
 	return nil
 }
 
+// provision gets one CA signed by Vault and stored where kubeadm finds it: a key, a CSR for it, Vault's signature,
+// and the certificate. Each step resumes from what an earlier attempt stored, so a retry never signs twice.
 func (p *provisioner) provision(ctx context.Context, name, commonName string) error {
-	if stored, err := p.store.Cert(name); err == nil {
-		if err := p.checkStored(name, stored, commonName); err != nil {
-			return err
-		}
-		// Writing the same bytes again finishes the directory sync, in case an earlier attempt failed it.
-		return p.store.WriteCert(name, stored)
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	if done, err := p.finished(name, commonName); done || err != nil {
 		return err
 	}
-	key, err := p.key(name)
+	key, err := p.key(name) // the stored key, or a new one, stored
 	if err != nil {
 		return err
 	}
-	response, err := p.store.VaultResponse(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		response, err = p.sign(ctx, name, key, commonName)
-	}
+	csr, err := clusterpki.CreateCSR(key, commonName)
 	if err != nil {
 		return err
 	}
-	signed, err := vault.ParseSignResponse(response)
-	if err == nil {
-		if err := p.checkClock(signed.CertificatePEM, commonName); err != nil {
-			// Keep the response: it is fine once the clock is, and signing again would not help.
-			return err
-		}
-		cert, root := []byte(signed.CertificatePEM), []byte(signed.IssuingCAPEM)
-		_, err = clusterpki.VerifyIntermediate(cert, root, p.opt.GetRootCertSha384(), key.Public(), commonName)
-	}
+	signed, err := p.sign(ctx, name, csr, commonName) // Vault's stored answer, or a new signing, stored
 	if err != nil {
-		if discardErr := p.store.DiscardVaultResponse(name); discardErr != nil {
-			return fmt.Errorf("discarding the rejected certificate for %s: %w", commonName, discardErr)
-		}
-		return fmt.Errorf("vault's certificate for %s was rejected: %w", commonName, err)
+		return err
+	}
+	if err := p.verify(name, signed, key, commonName); err != nil {
+		return err
 	}
 	return p.store.WriteCert(name, []byte(signed.CertificatePEM))
+}
+
+// finished reports whether an earlier run stored the CA's certificate. It checks a stored certificate against this
+// request, and writes it again to finish the directory sync, in case an earlier attempt failed it.
+func (p *provisioner) finished(name, commonName string) (bool, error) {
+	stored, err := p.store.Cert(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	if err := p.checkStored(name, stored, commonName); err != nil {
+		return true, err
+	}
+	return true, p.store.WriteCert(name, stored)
 }
 
 // checkStored checks a CA an earlier run stored against this request, as Vault's answer was checked when it arrived,
@@ -269,12 +270,47 @@ func parseKey(keyPEM []byte) (crypto.Signer, error) {
 	return key, nil
 }
 
-// sign has Vault sign a CSR for key and stores Vault's response before it is checked.
-func (p *provisioner) sign(ctx context.Context, name string, key crypto.Signer, commonName string) ([]byte, error) {
-	csr, err := clusterpki.CreateCSR(key, commonName)
-	if err != nil {
-		return nil, err
+// sign returns Vault's answer for the CSR: the one an earlier attempt stored, or a new one, stored before it is
+// checked. An answer that does not parse is discarded, so the next attempt signs again.
+func (p *provisioner) sign(ctx context.Context, name string, csr []byte, commonName string) (vault.Signed, error) {
+	response, err := p.store.VaultResponse(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		response, err = p.requestSignature(ctx, name, csr, commonName)
 	}
+	if err != nil {
+		return vault.Signed{}, err
+	}
+	signed, err := vault.ParseSignResponse(response)
+	if err != nil {
+		return vault.Signed{}, p.reject(name, commonName, err)
+	}
+	return signed, nil
+}
+
+// verify checks Vault's certificate against the pinned root and the CA's key. A certificate not yet valid keeps
+// Vault's answer: it is fine once the node's clock is, and signing again would not help. Any other rejection
+// discards it.
+func (p *provisioner) verify(name string, signed vault.Signed, key crypto.Signer, commonName string) error {
+	if err := p.checkClock(signed.CertificatePEM, commonName); err != nil {
+		return err
+	}
+	cert, root := []byte(signed.CertificatePEM), []byte(signed.IssuingCAPEM)
+	if _, err := clusterpki.VerifyIntermediate(cert, root, p.opt.GetRootCertSha384(), key.Public(), commonName); err != nil {
+		return p.reject(name, commonName, err)
+	}
+	return nil
+}
+
+// reject discards Vault's stored answer for the CA, so the next attempt signs again, and returns why it was rejected.
+func (p *provisioner) reject(name, commonName string, err error) error {
+	if discardErr := p.store.DiscardVaultResponse(name); discardErr != nil {
+		return fmt.Errorf("discarding the rejected certificate for %s: %w", commonName, discardErr)
+	}
+	return fmt.Errorf("vault's certificate for %s was rejected: %w", commonName, err)
+}
+
+// requestSignature has Vault sign the CSR and stores Vault's response before it is checked.
+func (p *provisioner) requestSignature(ctx context.Context, name string, csr []byte, commonName string) ([]byte, error) {
 	request := vault.SignRequest{
 		PKIMount:   p.opt.GetPkiMount(),
 		IssuerRef:  p.opt.GetRootIssuerId(),
