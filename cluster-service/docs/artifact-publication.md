@@ -36,7 +36,7 @@ protected environment and must never enter these records.
 Relevant changes on `main`, repository release tags (`vX.Y.Z`) and nightly beta
 tags (`vX.Y.Z-beta.N`) trigger publication. Manual dispatch accepts main or a
 repository version tag. Forks, PRs and arbitrary branch dispatches cannot publish.
-Component-specific `management-engine/v*` tags do not trigger this workflow.
+Component-specific `cluster-service/v*` tags do not trigger this workflow.
 
 Versions come from the shared `release/hack/describe-version.sh`, using full Git
 history. Tagged builds use their repository tag; main builds use the repository's

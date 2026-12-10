@@ -43,7 +43,7 @@ case "${operation}" in
   build)
     case "${ARCH:?architecture is required}" in amd64|arm64) ;; *) echo "unsupported architecture" >&2; exit 1 ;; esac
     docker buildx build --platform "linux/${ARCH}" --target "${RUNTIME}" \
-      -f management-engine/Dockerfile --build-arg "VERSION=${VERSION}" \
+      -f cluster-service/Dockerfile --build-arg "VERSION=${VERSION}" \
       --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
       --build-arg "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" --provenance=false --sbom=false \
       --metadata-file "${ARTIFACT_DIR}/metadata.json" \

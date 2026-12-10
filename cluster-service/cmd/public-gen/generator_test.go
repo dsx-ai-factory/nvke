@@ -79,7 +79,7 @@ func TestGenerate(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			root := filepath.Join(t.TempDir(), "management-engine")
+			root := filepath.Join(t.TempDir(), "cluster-service")
 			require.NoError(t, os.MkdirAll(root, 0o755))
 			write := func(path, body string) {
 				t.Helper()

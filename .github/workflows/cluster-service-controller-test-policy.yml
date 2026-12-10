@@ -1,20 +1,20 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-name: Management Engine Controller Test Policy
+name: Cluster Service Controller Test Policy
 
 on:
   push:
     branches: [main]
     paths:
-      - 'management-engine/**'
+      - 'cluster-service/**'
   workflow_call:
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: Management Engine Controller Test Policy-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  group: Cluster Service Controller Test Policy-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # A module fetch the proxy drops mid-stream falls back to the module's origin (#1481).
@@ -40,7 +40,7 @@ jobs:
           go-version-file: go.work
 
       - name: Install Ginkgo
-        run: make -C management-engine ginkgo
+        run: make -C cluster-service ginkgo
 
       - name: Check fixture and unit-test allowlists
         shell: bash
@@ -51,9 +51,9 @@ jobs:
           # Keep file discovery and test-name discovery on the same controller boundary.
           # The manager command is one package; the controllers and internal/nvkecontroller suites are recursive.
           policy_packages=(
-            ./management-engine/cmd
-            ./management-engine/controllers/...
-            ./management-engine/internal/nvkecontroller/...
+            ./cluster-service/cmd
+            ./cluster-service/controllers/...
+            ./cluster-service/internal/nvkecontroller/...
           )
           test_files="$(
             for package in "${policy_packages[@]}"; do
@@ -67,9 +67,9 @@ jobs:
           )"
           while IFS= read -r file; do
             [[ -n "${file}" ]] || continue
-            if ! jq -e --arg file "${file}" '(.ginkgoSpecs | has($file)) or (.goTestFiles | index($file) != null)' .github/workflows/management-engine/controller-test-policy.json >/dev/null; then
+            if ! jq -e --arg file "${file}" '(.ginkgoSpecs | has($file)) or (.goTestFiles | index($file) != null)' .github/workflows/cluster-service/controller-test-policy.json >/dev/null; then
               echo "::error file=${file}::Test file is not in controller-test-policy.json. Add a YAML fixture instead."
-              echo "::error file=${file}::See management-engine/docs/writing-tests.md"
+              echo "::error file=${file}::See cluster-service/docs/writing-tests.md"
               failed=1
             fi
           done <<< "${test_files}"
@@ -79,26 +79,26 @@ jobs:
 
           while IFS=$'\t' read -r file expected; do
             actual="$(
-              ./management-engine/bin/ginkgo outline --format json "${file}" |
+              ./cluster-service/bin/ginkgo outline --format json "${file}" |
                 jq '[.. | objects | select(.spec == true)] | length'
             )"
 
             if ((actual != expected)); then
-              echo "::error file=${file}::Found ${actual} Ginkgo specs; expected ${expected}. Add a YAML fixture under management-engine/controllers/testdata instead."
+              echo "::error file=${file}::Found ${actual} Ginkgo specs; expected ${expected}. Add a YAML fixture under cluster-service/controllers/testdata instead."
               failed=1
             fi
           done < <(
-            jq -r '.ginkgoSpecs | to_entries[] | [.key, .value] | @tsv' .github/workflows/management-engine/controller-test-policy.json
+            jq -r '.ginkgoSpecs | to_entries[] | [.key, .value] | @tsv' .github/workflows/cluster-service/controller-test-policy.json
           )
 
-          expected_ordinary_tests="$(jq -r '.ordinaryGoTests[]' .github/workflows/management-engine/controller-test-policy.json)"
+          expected_ordinary_tests="$(jq -r '.ordinaryGoTests[]' .github/workflows/cluster-service/controller-test-policy.json)"
           actual_ordinary_tests="$(
             go test -tags=integration_test "${policy_packages[@]}" -run '^$' -list '^(Test|Benchmark|Fuzz)' |
               awk '/^(Test|Benchmark|Fuzz)[[:alnum:]_]*$/ { print }' |
               LC_ALL=C sort
           )"
           if [[ "${actual_ordinary_tests}" != "${expected_ordinary_tests}" ]]; then
-            echo "::error file=management-engine/controllers::The ordinary Go test allowlist changed. Add controller coverage as YAML fixtures under management-engine/controllers/testdata instead."
+            echo "::error file=cluster-service/controllers::The ordinary Go test allowlist changed. Add controller coverage as YAML fixtures under cluster-service/controllers/testdata instead."
             echo "Expected:"
             printf '%s\n' "${expected_ordinary_tests:-<none>}"
             echo "Found:"
