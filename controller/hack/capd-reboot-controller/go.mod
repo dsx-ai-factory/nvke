@@ -1,6 +1,6 @@
 module github.com/dsx-ai-factory/nvke/controller/hack/capd-reboot-controller
 
-go 1.27.4
+go 1.27.5
 
 require (
 	k8s.io/apimachinery v0.37.3
