@@ -140,6 +140,52 @@ class DecideTest(unittest.TestCase):
             with self.subTest(lane=lane):
                 self.assertEqual(decide(WORKFLOWS / lane, [".github/actions/setup-kind/action.yml"]), "true")
 
+    def test_unrelated_controller_subtrees_skip_broad_lanes(self):
+        universal_skips = [
+            "controller/test/kubeadm/scripts/setup-ci-host.sh",
+            "controller/test/oidctest/envtest/runner.go",
+            "controller/test/openbao/harness_test.go",
+            "controller/e2e/gofail/reboot_timeout_test.go",
+            "controller/hack/openapi-compat/run.go",
+            "controller/hack/chart-auth-assertions.sh",
+            "controller/hack/authz-demo/demo.sh",
+            "controller/hack/remote-sync/fetch-kubeconfig.sh",
+            "controller/hack/mac-vm-dev-up.sh",
+            "controller/hack/ci/nico-vms-e2e.sh",
+            "controller/hack/ci/kind-stack-from-release.sh",
+            "controller/hack/ci/kind-stack-from-release/sitespec.yaml.tmpl",
+        ]
+        broad_lanes = [
+            "capd-e2e.yml",
+            "capd-dsx-identity-exchange-e2e.yml",
+            "nico-e2e.yml",
+            "nvkectl-bootstrap-e2e.yml",
+        ]
+        for lane in broad_lanes:
+            for changed in universal_skips:
+                with self.subTest(lane=lane, changed=changed):
+                    self.assertEqual(decide(WORKFLOWS / lane, [changed]), "false")
+
+        # Lane-specific exclusions skip the opposite backend while still running their own lane.
+        self.assertEqual(decide(WORKFLOWS / "capd-e2e.yml", ["controller/nico-sim/cmd/nico-sim/main.go"]), "false")
+        self.assertEqual(decide(WORKFLOWS / "capd-dsx-identity-exchange-e2e.yml", ["controller/nico-sim/cmd/nico-sim/main.go"]), "false")
+        self.assertEqual(decide(WORKFLOWS / "nico-e2e.yml", ["controller/nico-sim/cmd/nico-sim/main.go"]), "true")
+        self.assertEqual(decide(WORKFLOWS / "nvkectl-bootstrap-e2e.yml", ["controller/nico-sim/cmd/nico-sim/main.go"]), "true")
+
+        self.assertEqual(decide(WORKFLOWS / "capd-e2e.yml", ["controller/deploy/capnico-e2e/nvke-deploy.yaml"]), "false")
+        self.assertEqual(decide(WORKFLOWS / "capd-e2e.yml", ["controller/deploy/capd-e2e/nvke-deploy.yaml"]), "true")
+        self.assertEqual(decide(WORKFLOWS / "nico-e2e.yml", ["controller/deploy/capd-e2e/nvke-deploy.yaml"]), "false")
+        self.assertEqual(decide(WORKFLOWS / "nico-e2e.yml", ["controller/deploy/capnico-e2e/nvke-deploy.yaml"]), "true")
+
+        self.assertEqual(decide(WORKFLOWS / "capd-e2e.yml", ["controller/hack/dsx-identity-exchange-mock/main.go"]), "false")
+        self.assertEqual(decide(WORKFLOWS / "nico-e2e.yml", ["controller/hack/dsx-identity-exchange-mock/main.go"]), "false")
+        self.assertEqual(decide(WORKFLOWS / "nvkectl-bootstrap-e2e.yml", ["controller/hack/dsx-identity-exchange-mock/main.go"]), "false")
+        self.assertEqual(decide(WORKFLOWS / "capd-dsx-identity-exchange-e2e.yml", ["controller/hack/dsx-identity-exchange-mock/main.go"]), "true")
+
+        self.assertEqual(decide(WORKFLOWS / "nico-e2e.yml", ["controller/hack/capd-reboot-controller/cmd/capd-reboot-controller/main.go"]), "true")
+        self.assertEqual(decide(WORKFLOWS / "nvkectl-bootstrap-e2e.yml", ["controller/hack/capd-reboot-controller/cmd/capd-reboot-controller/main.go"]), "false")
+        self.assertEqual(decide(WORKFLOWS / "capd-e2e.yml", ["controller/hack/capd-reboot-controller/cmd/capd-reboot-controller/main.go"]), "true")
+
 
 class CheckTest(unittest.TestCase):
     LANE = textwrap.dedent("""\
