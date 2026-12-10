@@ -1664,7 +1664,7 @@ jobs:
       # kaps-insight, the scale team's reader of kaps-bench results, explains
       # each run the suite archived in kaps-bench-results.tar.gz: the KPI
       # verdict, and for a check that failed, what in the code under test
-      # could have moved it. One folder per run in
+      # could have moved it. One folder per run it could review in
       # controller/test/e2e/kaps-insight/, and each summary.md in the job
       # summary. qualify-e2e.sh says how; this says when and with what.
       #
@@ -1750,10 +1750,13 @@ jobs:
       #
       # kaps-bench-results.tar.gz is kaps-bench's output dir, redacted on the runner before it is written.
       #
-      # kaps-insight/<run id>/ is kaps-insight's review of each kaps-bench run,
-      # scrubbed as the run log is. Only summary.md and junit.xml: brief.json
-      # and explanations.json, what it read about other runs from OpenSearch
-      # and the model's answers in full, stay on the runner.
+      # kaps-insight/<run id>/ is kaps-insight's review of each kaps-bench run
+      # it could review. The review step scrubs each one in its temp folder
+      # and only then moves it here, so an upload after that step was
+      # cancelled or timed out finds nothing unscrubbed. Only summary.md and
+      # junit.xml: brief.json and explanations.json, what it read about other
+      # runs from OpenSearch and the model's answers in full, stay on the
+      # runner.
       - name: Upload the run log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

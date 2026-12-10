@@ -140,7 +140,8 @@ require_inputs() {
 # from a run that installs the GPU runtime. It is collected locally, not
 # uploaded; the scan's summary is in qualify-e2e.log.
 # kaps-insight is not the suite's but the kaps-insight step's, one folder per
-# kaps-bench run holding the files in reviewed, which withhold scrubs as well.
+# kaps-bench run holding the files in reviewed, each scrubbed before it is
+# moved there, and only for a review that succeeded.
 artifacts=(qualify-e2e.log qualify-e2e.junit.xml qualify-e2e.report.json
   nvkectl-diagnostics.tar.gz tenant-diagnostics.json site-cluster-state.txt kaps-bench-results.tar.gz
   qualify-e2e-artifacts kaps-insight)
@@ -817,10 +818,8 @@ step_run() {
   if [ -n "${GITHUB_ACTIONS:-}" ]; then
     local var host
     while IFS= read -r var; do
-      # GitHub masks a password or token itself, and its host would be a fragment of it.
-      if withheld_whole "${var}"; then
-        continue
-      fi
+      # GitHub masks the password itself, and its host would be a fragment of it.
+      [ "${var}" != KB_OPENSEARCH_PASS ] || continue
       host="$(host_of "${!var:-}")"
       [ -z "${host}" ] || echo "::add-mask::${host}"
     done < <(withheld_vars)
@@ -923,20 +922,28 @@ step_run() {
     ${commit[@]+"${commit[@]}"} 2>&1 | log_to qualify-e2e.log
 }
 
-# The variables withhold scrubs, and run masks all but the ones withheld_whole
-# names. insight is kaps-insight's credentials, under the names it reads them
-# by: the OpenSearch endpoint and password are kaps-bench's again, and each of
-# the others is a credential of its own.
+# The variables withhold scrubs, and run masks all but KB_OPENSEARCH_PASS.
+#
+# With review, kaps-insight's credentials as well, under the names it reads
+# them by: the OpenSearch endpoint and password are kaps-bench's again, and
+# each of the others is a credential of its own. Only a review's withhold
+# reads them. The suite's would otherwise take them from whatever shell runs
+# it, as qualify local's does, and a value it cannot scrub, such as an
+# OPENSEARCH_URL with a line break, would fail a stream that never reviews
+# anything.
 withheld_vars() {
-  local suite='_JUMP_HOST$|^SSA_ISSUER$|^DSX_.*_API$|^KB_OPENSEARCH_URL$|^KB_OPENSEARCH_PASS$'
-  local insight='^OPENSEARCH_URL$|^OPENSEARCH_PASSWORD$|^INFERENCE_KEY$|^SLACK_BOT_TOKEN$|^GITHUB_TOKEN$'
-  compgen -v | grep -E "${suite}|${insight}" || true
+  local names='_JUMP_HOST$|^SSA_ISSUER$|^DSX_.*_API$|^KB_OPENSEARCH_URL$|^KB_OPENSEARCH_PASS$'
+  if [ "${1:-}" = review ]; then
+    names="${names}|^OPENSEARCH_URL$|^OPENSEARCH_PASSWORD$|^INFERENCE_KEY$|^SLACK_BOT_TOKEN$|^GITHUB_TOKEN$"
+  fi
+  compgen -v | grep -E "${names}" || true
 }
 
 # withheld_whole is whether a withheld variable is a password or a token,
 # replaced whole, line by line, rather than a URL, which is also replaced by
 # its host. A host taken from a password is a fragment of it, and replacing
-# that would scrub every place the fragment happens to occur.
+# that would scrub every place the fragment happens to occur. Every name here
+# but KB_OPENSEARCH_PASS is one only a review's withhold reads.
 withheld_whole() {
   case "$1" in
     KB_OPENSEARCH_PASS | OPENSEARCH_PASSWORD | INFERENCE_KEY | SLACK_BOT_TOKEN | GITHUB_TOKEN) return 0 ;;
@@ -958,8 +965,6 @@ host_of() {
 # A DSX API host names its datahall and reaches the same places, in the
 # provider's errors and in any issuer built on it. kaps-bench names its
 # OpenSearch endpoint in its log and in a failed connection's error.
-# kaps-insight's review is scrubbed here too, in each run's folder, with
-# its own credentials beside the run's.
 #
 # Every declared host: a run reaches one of them, and which one is not
 # worth branching on here. Discovered by suffix rather than listed, so a
@@ -969,8 +974,19 @@ host_of() {
 # suite names in its errors and the artifact then publishes, with no error
 # to notice.
 step_withhold() {
-  cd "${1:-${e2e}}"
-  local var raw trimmed forms form value f
+  withhold "${1:-${e2e}}" suite
+}
+
+# withhold scrubs the files of one kind in dir: suite, the files in scrubbed
+# with the run's values, or review, the files in reviewed with kaps-insight's
+# credentials as well (see withheld_vars). review_run calls it inside
+# `if ! (...)`, where bash ignores errexit, so every step that can fail says
+# so with fail rather than leaving a half-scrubbed folder to pass.
+withhold() {
+  local dir="$1" kind="$2" var raw trimmed forms form value f files
+  cd "${dir}" || fail "could not scrub ${dir}: it cannot be entered"
+  files=("${scrubbed[@]}")
+  [ "${kind}" != review ] || files=("${reviewed[@]}")
   while IFS= read -r var; do
     raw="${!var:-}"
     [ -n "${raw}" ] || continue
@@ -990,24 +1006,24 @@ step_withhold() {
     for form in "${forms[@]}"; do
       [ -n "${form}" ] || continue
       value="$(printf '%s' "${form}" | sed 's/[][\.*^$/]/\\&/g')"
-      for f in "${scrubbed[@]}" "${reviewed[@]}"; do
+      for f in "${files[@]}"; do
         [ -f "${f}" ] || continue
         # No < or >: in qualify-e2e.junit.xml they would make the
         # report invalid XML, which neither `qualify publish` nor
         # TestGrid can read.
         sed "s/${value}/[withheld]/g" "${f}" >"${f}.withheld" || fail "could not scrub ${f}"
-        mv "${f}.withheld" "${f}"
+        mv "${f}.withheld" "${f}" || fail "could not scrub ${f}"
       done
     done
-  done < <(withheld_vars)
+  done < <(withheld_vars "${kind}")
 }
 
 # kaps-insight explains each kaps-bench run the suite recorded: its KPI
 # verdict, and for a check that failed, what in the code under test could
-# have moved it. Each run gets a folder of its own in DIR/kaps-insight/,
-# named for its run id, with summary.md and junit.xml, and brief.json and
-# explanations.json when a check failed. Each summary.md is added to the
-# job summary as well.
+# have moved it. Each run reviewed gets a folder of its own in
+# DIR/kaps-insight/, named for its run id, with summary.md and junit.xml,
+# and brief.json and explanations.json when a check failed. Each summary.md
+# is added to the job summary as well.
 #
 # Advice, never a gate. A run that cannot be reviewed is reported and the
 # next one is reviewed, and the step ends 0 whatever happened, so a review
@@ -1044,10 +1060,13 @@ step_withhold() {
 # kaps-insight replaces its own credentials, and the hosts it calls, with
 # [redacted] before it writes a file. withhold then runs over each review
 # with the same values and the run's own, the jump hosts and the issuer
-# among them, before its summary reaches $GITHUB_STEP_SUMMARY, which this
-# public repository publishes with the run. The workflow sets SSA_ISSUER
-# on this step for withhold alone; kaps-insight is never given it. A review
-# withhold cannot scrub is deleted rather than kept.
+# among them. It does so in a folder under the step's temp root, and the
+# review moves into DIR/kaps-insight/ only once it is scrubbed, so what the
+# upload finds there, and what reaches $GITHUB_STEP_SUMMARY, which this
+# public repository publishes with the run, has always been scrubbed. The
+# workflow sets SSA_ISSUER on this step for withhold alone; kaps-insight is
+# never given it. A review that withhold cannot scrub, or that lacks
+# summary.md or junit.xml, is deleted rather than kept.
 step_kaps_insight() {
   local dir="${1:-${e2e}}"
   local archive="${dir}/kaps-bench-results.tar.gz" out="${dir}/kaps-insight"
@@ -1075,20 +1094,22 @@ step_kaps_insight() {
     return 0
   fi
 
-  # The EXIT trap removes the folder and any container left running, which
-  # holds the credentials in its environment. INT and TERM exit so that it
-  # runs: bash runs no EXIT trap on a signal it does not trap.
+  # The temp root holds the unpacked runs and each review until withhold has
+  # scrubbed it. The EXIT trap removes it and any container left running,
+  # which holds the credentials in its environment. INT and TERM exit so that
+  # it runs: bash runs no EXIT trap on a signal it does not trap.
   trap kaps_insight_cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   # macOS's TMPDIR ends in a slash.
   local temp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
-  if ! kaps_insight_runs="$(mktemp -d "${temp%/}/kaps-insight.XXXXXX")"; then
-    kaps_insight_runs=""
+  if ! kaps_insight_temp="$(mktemp -d "${temp%/}/kaps-insight.XXXXXX")"; then
+    kaps_insight_temp=""
     warn "could not make a folder in ${temp} to unpack ${archive} into; no kaps-bench run is reviewed"
     return 0
   fi
-  if ! tar -xzf "${archive}" -C "${kaps_insight_runs}" || ! chmod -R a+rX "${kaps_insight_runs}"; then
+  local runs="${kaps_insight_temp}/runs"
+  if ! mkdir "${runs}" "${kaps_insight_temp}/reviews" || ! tar -xzf "${archive}" -C "${runs}" || ! chmod -R a+rX "${runs}"; then
     warn "could not unpack ${archive}; no kaps-bench run is reviewed"
     return 0
   fi
@@ -1103,7 +1124,7 @@ step_kaps_insight() {
     else
       lost=$((lost + 1))
     fi
-  done < <(find "${kaps_insight_runs}" -type f -name metadata.json | sort)
+  done < <(find "${runs}" -type f -name metadata.json | sort)
   say "kaps-insight reviewed ${kept} kaps-bench run(s); ${lost} could not be reviewed"
   return 0
 }
@@ -1142,22 +1163,44 @@ review_run() {
     kaps_insight_drop
     return 1
   fi
-  # brief.json and explanations.json are written only for a run with a check
-  # that failed, so a file that is not there is not an error here.
-  mkdir -p "${out}"
-  for f in "${reviewed[@]}"; do
-    docker cp "${kaps_insight_container}:/tmp/out/${f}" "${out}/${f}" </dev/null >/dev/null 2>&1 || true
-  done
-  kaps_insight_drop
-  if [ ! -f "${out}/summary.md" ] || [ ! -f "${out}/junit.xml" ]; then
-    warn "kaps-insight wrote no summary.md and junit.xml for kaps-bench run ${id}"
-    rm -rf "${out}"
+
+  # Into the temp root first, and into out only once withhold has scrubbed
+  # it. The upload runs even when this step is cancelled or times out, and
+  # it takes whatever is in kaps-insight/ then, so nothing withhold has not
+  # finished with may ever be there.
+  local stage="${kaps_insight_temp}/reviews/${id}"
+  rm -rf "${stage}"
+  if ! mkdir "${stage}"; then
+    warn "could not make a folder for the review of kaps-bench run ${id}"
+    kaps_insight_drop
     return 1
   fi
+  # summary.md and junit.xml are the review, and a review without either is
+  # none. brief.json and explanations.json are written only for a run with a
+  # check that failed, so one that is not there is no error.
+  for f in "${reviewed[@]}"; do
+    case "${f}" in
+      summary.md | junit.xml)
+        if ! docker cp "${kaps_insight_container}:/tmp/out/${f}" "${stage}/${f}" </dev/null >&2; then
+          warn "could not copy ${f} of kaps-bench run ${id} out of the kaps-insight container"
+          kaps_insight_drop
+          rm -rf "${stage}"
+          return 1
+        fi
+        ;;
+      *) docker cp "${kaps_insight_container}:/tmp/out/${f}" "${stage}/${f}" </dev/null >/dev/null 2>&1 || true ;;
+    esac
+  done
+  kaps_insight_drop
   # withhold changes directory, so it runs in a subshell.
-  if ! (step_withhold "${out}"); then
+  if ! (withhold "${stage}" review); then
     warn "could not scrub the review of kaps-bench run ${id}, so it is not kept"
-    rm -rf "${out}"
+    rm -rf "${stage}"
+    return 1
+  fi
+  if ! mkdir -p "${out%/*}" || ! mv "${stage}" "${out}"; then
+    warn "could not move the review of kaps-bench run ${id} into ${out%/*}"
+    rm -rf "${stage}" "${out}"
     return 1
   fi
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
@@ -1177,7 +1220,7 @@ kaps_insight_drop() {
 # shellcheck disable=SC2329
 kaps_insight_cleanup() {
   kaps_insight_drop
-  [ -z "${kaps_insight_runs:-}" ] || rm -rf "${kaps_insight_runs}"
+  [ -z "${kaps_insight_temp:-}" ] || rm -rf "${kaps_insight_temp}"
 }
 
 # What the suite wrote, for a caller to collect after withhold.

@@ -745,16 +745,18 @@ func TestRunMasksTheHostOfAWithheldURL(t *testing.T) {
 	for _, sh := range shells(t) {
 		out, err := dryRun(t, sh, copied, "", "", "false", "GITHUB_ACTIONS=true",
 			"KB_OPENSEARCH_URL=https://opensearch.example:9200", "KB_OPENSEARCH_PASS=p/ass",
-			"INFERENCE_KEY=nvapi-k/ey", "SLACK_BOT_TOKEN=xoxb-1/2", "GITHUB_TOKEN=ghs/tok", "OPENSEARCH_PASSWORD=o/pass")
+			"INFERENCE_KEY=nvapi-k/ey", "SLACK_BOT_TOKEN=xoxb-1/2", "GITHUB_TOKEN=ghs/tok", "OPENSEARCH_PASSWORD=o/pass",
+			"OPENSEARCH_URL=https://insight.example:9200")
 		if err != nil {
 			t.Fatalf("%s run: %v\n%s", sh, err, out)
 		}
 		if !strings.Contains(out, "::add-mask::opensearch.example\n") {
 			t.Errorf("%s run: output = %q, want opensearch.example masked", sh, out)
 		}
-		for _, fragment := range []string{"p", "nvapi-k", "xoxb-1", "ghs", "o"} {
+		// kaps-insight's names are a review's alone, so the run masks none of them.
+		for _, fragment := range []string{"p", "nvapi-k", "xoxb-1", "ghs", "o", "insight.example"} {
 			if strings.Contains(out, "::add-mask::"+fragment+"\n") {
-				t.Errorf("%s run: output = %q, want no fragment of a password or token masked, %q among them", sh, out, fragment)
+				t.Errorf("%s run: output = %q, want no %q masked: a fragment of a password, or kaps-insight's", sh, out, fragment)
 			}
 		}
 	}
@@ -1041,15 +1043,30 @@ const (
 
 // fakeDocker writes a docker to bin that plays kaps-insight review for each run
 // copied into a container: a run whose id starts with broken exits 1, one
-// starting with failed also writes brief.json, and every other writes
-// summary.md and junit.xml naming the step's credentials, as a review that
-// leaked them would. It records each call in state/calls, and keeps what was
-// copied into container cN under state/cN/run.
+// starting with nojunit writes no junit.xml, one starting with failed also
+// writes brief.json, and every one writes summary.md and junit.xml naming the
+// step's credentials, as a review that leaked them would. With a file named
+// review in state, it writes that file's text as each of the four files
+// instead. It records each call in state/calls, and keeps what was copied into
+// container cN under state/cN/run.
+//
+// bin and state are under a folder whose name has a space and an apostrophe,
+// so the fake reads its state folder from a file beside it rather than having
+// the path quoted into it.
 func fakeDocker(t *testing.T) (bin, state string) {
 	t.Helper()
-	bin, state = t.TempDir(), t.TempDir()
+	root := filepath.Join(t.TempDir(), "it's here")
+	bin, state = filepath.Join(root, "bin"), filepath.Join(root, "state")
+	for _, d := range []string{bin, state} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(bin, "state-dir"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	fake := `#!/bin/sh
-state='` + state + `'
+state=$(cat "${0%/*}/state-dir")
 printf '%s\n' "$*" >>"$state/calls"
 case "$1" in
 pull) exit "${FAKE_DOCKER_PULL_EXIT:-0}" ;;
@@ -1078,8 +1095,12 @@ start)
   id=$(cat "$state/$c/id")
   case "$id" in broken*) echo "can't read the run" >&2; exit 1 ;; esac
   mkdir -p "$state/$c/out"
+  if [ -f "$state/review" ]; then
+    for f in summary.md junit.xml brief.json explanations.json; do cp "$state/review" "$state/$c/out/$f"; done
+    exit 0
+  fi
   printf '# KPI review of %s\n\nread %s as %s through %s with %s for %s\n' "$id" "$OPENSEARCH_URL" "$OPENSEARCH_PASSWORD" "$FORGE_JUMP_HOST" "$GITHUB_TOKEN" "$SSA_ISSUER" >"$state/$c/out/summary.md"
-  printf '<testsuite name="%s" hostname="%s"/>\n' "$id" "$OPENSEARCH_URL" >"$state/$c/out/junit.xml"
+  case "$id" in nojunit*) ;; *) printf '<testsuite name="%s" hostname="%s"/>\n' "$id" "$OPENSEARCH_URL" >"$state/$c/out/junit.xml" ;; esac
   case "$id" in failed*) echo '{}' >"$state/$c/out/brief.json" ;; esac
   ;;
 rm) touch "$state/$3.removed" ;;
@@ -1222,6 +1243,13 @@ func TestKapsInsightReviewsEveryRun(t *testing.T) {
 			t.Errorf("%s: docker calls = %q, want three of %q", sh, calls, want)
 		}
 
+		t.Log("Testing: no file came out of a container straight into kaps-insight/, where the upload would find it unscrubbed")
+		for _, line := range strings.Split(calls, "\n") {
+			if strings.HasPrefix(line, "cp c") && strings.Contains(line, out) {
+				t.Errorf("%s: %q copies into %s", sh, line, out)
+			}
+		}
+
 		t.Log("Testing: the run folders were readable by the image's user, and nothing is left behind")
 		for c := 1; c <= 3; c++ {
 			run := filepath.Join(state, "c"+strconv.Itoa(c), "run")
@@ -1269,6 +1297,51 @@ func TestKapsInsightPostsToSlackOnlyWithATokenAndAChannel(t *testing.T) {
 					if value != "" && strings.Contains(calls, value) {
 						t.Errorf("%s: docker calls = %q, want no %q", sh, calls, value)
 					}
+				}
+			}
+		})
+	}
+}
+
+// A review that cannot be finished leaves nothing in kaps-insight/ and nothing
+// in the job summary: not one without junit.xml, and not one withhold could
+// not scrub, which never went there to be scrubbed.
+func TestKapsInsightKeepsNoReviewItCouldNotFinish(t *testing.T) {
+	for _, tc := range []struct {
+		name, run string
+		env       map[string]string
+		want      string
+	}{
+		{"a junit.xml that cannot be copied out", "nojunit-run", nil, "could not copy junit.xml of kaps-bench run nojunit-run"},
+		{
+			"a review withhold cannot scrub", "passed-run",
+			map[string]string{"OPENSEARCH_URL": insightOpenSearch + "\nhttps://second.example"},
+			"could not scrub the review of kaps-bench run passed-run",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sh := range shells(t) {
+				bin, state := fakeDocker(t)
+				dir := t.TempDir()
+				kapsBenchResults(t, dir, tc.run)
+				l := insightSteps(t, sh, bin, tc.env)
+				said := l.step(true, "kaps-insight", dir)
+				for _, want := range []string{tc.want, "reviewed 0 kaps-bench run(s); 1 could not be reviewed"} {
+					if !strings.Contains(said, want) {
+						t.Errorf("%s: output = %q, want %q in it", sh, said, want)
+					}
+				}
+				if _, err := os.Stat(filepath.Join(dir, "kaps-insight", tc.run)); !os.IsNotExist(err) {
+					t.Errorf("%s: kaps-insight/%s is there: %v", sh, tc.run, err)
+				}
+				if job, err := os.ReadFile(l.env["GITHUB_STEP_SUMMARY"]); err == nil && len(job) > 0 {
+					t.Errorf("%s: job summary = %q, want nothing", sh, job)
+				}
+				if _, err := os.Stat(filepath.Join(state, "c1.removed")); err != nil {
+					t.Errorf("%s: the container was not removed: %v", sh, err)
+				}
+				if left, err := os.ReadDir(l.env["RUNNER_TEMP"]); err != nil || len(left) != 0 {
+					t.Errorf("%s: RUNNER_TEMP holds %v (%v), want nothing", sh, left, err)
 				}
 			}
 		})
@@ -1481,35 +1554,79 @@ func TestWithholdScrubsThePasswordLineByLine(t *testing.T) {
 	}
 }
 
-// withhold scrubs kaps-insight's files with its credentials: the endpoint by its
-// host too, and each token and password whole, so a fragment of one that looks
-// like a host stays where it occurs alone.
+// A review's withhold scrubs kaps-insight's credentials from all four of its
+// files: the endpoint by its host too, and each token and password whole, so a
+// fragment of one that looks like a host stays where it occurs alone.
 func TestWithholdScrubsKapsInsightsReview(t *testing.T) {
 	for _, sh := range shells(t) {
-		dir := t.TempDir()
+		t.Log("Doing: a review whose four files name every kaps-insight credential")
+		bin, state := fakeDocker(t)
 		text := "read https://opensearch.example:9200 (opensearch.example) as pass/word\n" +
 			"model key nvapi-key/abc, slack xoxb-1/2, github ghs_tok\n" +
 			"kept: pass nvapi-key xoxb-1\n"
-		for _, f := range []string{"summary.md", "junit.xml", "brief.json", "explanations.json"} {
-			if err := os.WriteFile(filepath.Join(dir, f), []byte(text), 0o600); err != nil {
-				t.Fatal(err)
-			}
+		if err := os.WriteFile(filepath.Join(state, "review"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		l := newSteps(t, sh, map[string]string{
+		dir := t.TempDir()
+		kapsBenchResults(t, dir, "passed-run")
+		insightSteps(t, sh, bin, map[string]string{
 			"OPENSEARCH_URL":      "https://opensearch.example:9200",
 			"OPENSEARCH_PASSWORD": "pass/word",
 			"INFERENCE_KEY":       "nvapi-key/abc",
 			"SLACK_BOT_TOKEN":     "xoxb-1/2",
 			"GITHUB_TOKEN":        "ghs_tok",
-		})
-		l.step(true, "withhold", dir)
+		}).step(true, "kaps-insight", dir)
+		t.Log("Testing: each file is scrubbed of the credentials and keeps their fragments")
 		want := "read [withheld] ([withheld]) as [withheld]\n" +
 			"model key [withheld], slack [withheld], github [withheld]\n" +
 			"kept: pass nvapi-key xoxb-1\n"
 		for _, f := range []string{"summary.md", "junit.xml", "brief.json", "explanations.json"} {
-			if got := readFile(t, filepath.Join(dir, f)); got != want {
+			if got := readFile(t, filepath.Join(dir, "kaps-insight", "passed-run", f)); got != want {
 				t.Errorf("%s: %s scrubbed to %q, want %q", sh, f, got, want)
 			}
+		}
+	}
+}
+
+// The suite's withhold reads the run's own values and never kaps-insight's,
+// which a shell running qualify local may export for anything else. An
+// OPENSEARCH_URL with a line break, which no withhold can scrub, neither fails
+// the suite's withhold nor is taken out of its files, while a review's
+// withhold scrubs the same endpoint.
+func TestWithholdLeavesKapsInsightsCredentialsToItsReview(t *testing.T) {
+	const url = "https://insight.example:9200"
+	for _, sh := range shells(t) {
+		t.Log("Doing: the suite's withhold, with kaps-insight's names exported beside the run's jump host")
+		dir := t.TempDir()
+		log := filepath.Join(dir, "qualify-e2e.log")
+		if err := os.WriteFile(log, []byte("read "+url+" with ghs_tok through jump-1.example\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, exported := range []string{url, url + "\nhttps://second.example"} {
+			l := newSteps(t, sh, map[string]string{
+				"OPENSEARCH_URL":  exported,
+				"GITHUB_TOKEN":    "ghs_tok",
+				"INFERENCE_KEY":   "nvapi-key",
+				"FORGE_JUMP_HOST": "jump-1.example",
+			})
+			l.step(true, "withhold", dir)
+		}
+		t.Log("Testing: the run's jump host is scrubbed and kaps-insight's values are left")
+		if got, want := readFile(t, log), "read "+url+" with ghs_tok through [withheld]\n"; got != want {
+			t.Errorf("%s: qualify-e2e.log scrubbed to %q, want %q", sh, got, want)
+		}
+
+		t.Log("Doing: a review that names the same endpoint")
+		bin, state := fakeDocker(t)
+		if err := os.WriteFile(filepath.Join(state, "review"), []byte("read "+url+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reviewed := t.TempDir()
+		kapsBenchResults(t, reviewed, "passed-run")
+		insightSteps(t, sh, bin, map[string]string{"OPENSEARCH_URL": url}).step(true, "kaps-insight", reviewed)
+		t.Log("Testing: the review's withhold scrubs it")
+		if got, want := readFile(t, filepath.Join(reviewed, "kaps-insight", "passed-run", "summary.md")), "read [withheld]\n"; got != want {
+			t.Errorf("%s: the review's summary.md scrubbed to %q, want %q", sh, got, want)
 		}
 	}
 }
