@@ -8,6 +8,11 @@
 # limits; see check-conntrack.sh). Does not exercise SPIRE/nvke-agent against a
 # real server -- just proves the image boots on its own.
 #
+# The image's signed apt catalog is compared with the repository the bake
+# published, which NVKE_PUBLISHED_REPO names. It defaults to artifacts/debs,
+# where prepare-artifacts leaves it, so run this in the checkout that baked
+# the image; without that tree it fails before booting.
+#
 # QCOW defaults to the single *.qcow2 under output-non-fde/ (its filename
 # encodes the Ubuntu version/arch, e.g. nvke-node-non-fde-ubuntu-26.04.1-amd64.qcow2
 # -- see vm_name in nvke-node-non-fde.pkr.hcl). This variant is UEFI-installed,
@@ -36,7 +41,8 @@ if [[ -z "${QCOW}" ]]; then
 fi
 SSH_KEY="${SSH_KEY:-${ROOT}/.ssh/id_ed25519}"
 SSH_PORT="${SSH_PORT:-2222}"
-nvke_qemu_env "$(nke_arch_from_qcow "${QCOW}")"
+image_arch="$(nke_arch_from_qcow "${QCOW}")"
+nvke_qemu_env "${image_arch}"
 OVMF_CODE="${OVMF_CODE:-${EFI_CODE_DEFAULT}}"
 OVMF_VARS_TEMPLATE="${OVMF_VARS_TEMPLATE:-${EFI_VARS_DEFAULT}}"
 ROOT_FS_LABEL="${ROOT_FS_LABEL:-cloudimg-rootfs}"
@@ -55,6 +61,45 @@ if [[ ! -f "${SSH_KEY}" ]]; then
   echo "boot-smoke: no ssh key at ${SSH_KEY}, run 'make ssh-key' first" >&2
   exit 1
 fi
+
+# BEGIN published-expectations (test_provision.PublishedExpectationsTest runs this block)
+# What the bake published for this architecture, which catalog-check compares
+# with the booted image: the nvke-agent version in main, and the Kubernetes
+# streams in kubernetes. Read before booting, so a missing or ambiguous tree
+# costs no boot. It runs on macOS too: POSIX awk and bash 3.2 only.
+NVKE_PUBLISHED_REPO="${NVKE_PUBLISHED_REPO:-${ROOT}/artifacts/debs}"
+published_fail() {
+  echo "boot-smoke: NVKE_PUBLISHED_REPO=${NVKE_PUBLISHED_REPO}: $1; point it at the published tree the bake consumed (prepare-artifacts leaves it at packer/artifacts/debs)" >&2
+  exit 1
+}
+[[ -d "${NVKE_PUBLISHED_REPO}" ]] || published_fail "no such directory"
+shopt -s nullglob
+published_suites=("${NVKE_PUBLISHED_REPO}"/dists/*/)
+shopt -u nullglob
+[[ ${#published_suites[@]} -eq 1 ]] || published_fail "dists/ holds ${#published_suites[@]} suites, not exactly 1"
+published_main="${published_suites[0]}main/binary-${image_arch}/Packages"
+published_kubernetes="${published_suites[0]}kubernetes/binary-${image_arch}/Packages"
+for packages in "${published_main}" "${published_kubernetes}"; do
+  [[ -f "${packages}" ]] || published_fail "no ${packages}"
+done
+published_agent_version="$(awk '
+  /^Package:/ { package = $2 }
+  /^Version:/ { version = $2 }
+  NF == 0 { if (package == "nvke-agent") print version; package = version = "" }
+  END { if (package == "nvke-agent") print version }' "${published_main}")"
+case "${published_agent_version}" in
+  "") published_fail "${published_main} has no nvke-agent stanza" ;;
+  *[[:space:]]*) published_fail "${published_main} has several nvke-agent stanzas" ;;
+esac
+# Sorted by insertion, since POSIX awk has no sort.
+published_streams="$(LC_ALL=C awk '
+  /^Package:/ && $2 ~ /^nvke-kubeadm-distro-[0-9]/ {
+    for (i = n++; i > 0 && streams[i - 1] > $2; i--) streams[i] = streams[i - 1]
+    streams[i] = $2
+  }
+  END { for (i = 0; i < n; i++) printf "%s%s", (i ? " " : ""), streams[i] }' "${published_kubernetes}")"
+[[ -n "${published_streams}" ]] || published_fail "${published_kubernetes} has no nvke-kubeadm-distro-<version> stream"
+# END published-expectations
 
 WORKDIR="$(mktemp -d)"
 DISK="${WORKDIR}/nvke-node-smoke.qcow2"
@@ -129,14 +174,22 @@ done
 
 echo "boot-smoke: VM booted and completed cloud-init OK"
 
+# ssh joins the words after the destination into one command line, which the
+# guest's shell splits again. Each argument is quoted for that shell: unquoted,
+# an empty UBUNTU_SNAPSHOT_URI would vanish and shift the rest, and the
+# space-separated streams would split.
+# BEGIN guest-handoff (test_provision.BootSmokeGuestHandoffTest runs this block)
 timeout 30 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o ConnectTimeout=5 -o BatchMode=yes \
-    ubuntu@127.0.0.1 bash -s -- "${ROOT_FS_LABEL}" "${target_disk_bytes}" "${UBUNTU_SNAPSHOT_URI:-}" <<'EOF'
+    ubuntu@127.0.0.1 bash -s -- "$(printf '%q ' "${ROOT_FS_LABEL}" "${target_disk_bytes}" \
+        "${UBUNTU_SNAPSHOT_URI:-}" "${published_agent_version}" "${published_streams}")" <<'EOF'
 set -euo pipefail
 root_fs_label=$1
 target_disk_bytes=$2
 expected_snapshot=${3:-}
+expected_agent_version=$4
+expected_streams=$5
 test "$(findmnt -n -o LABEL /)" = "${root_fs_label}"
 systemctl is-active lvm-growth-firstboot.service
 root_bytes=$(df -B1 --output=size / | tail -n 1 | tr -d ' ')
@@ -210,8 +263,10 @@ if test -e /usr/local/lib/spire-agent/dsx-imds-node-attestor-agent; then
         = "$(sha256sum /usr/local/lib/spire-agent/dsx-imds-node-attestor-agent | cut -d' ' -f1)"
 fi
 grep -Fq -- -expandEnv /lib/systemd/system/spire-agent.service
-# Persistent upload scratch must not remain in the golden image.
+# Persistent upload scratch must not remain in the golden image, nor must the
+# image tests provision.sh ran.
 test ! -e /var/tmp/nke-image
+test ! -e /var/tmp/test_ubuntu_snapshot.py
 
 # OVN runs Open vSwitch on the host, and the pre-kubeadm commands no longer
 # reach a repository that could supply it, so the image has to carry it.
@@ -228,6 +283,8 @@ sudo ovs-vsctl show >/dev/null
 # After first boot, apt still reads an Ubuntu snapshot (exactly
 # UBUNTU_SNAPSHOT_URI when the caller sets it), the local repo and nothing else
 # (#2206). apt's own parser lists them, so they count exactly as apt counts them.
+# The local repo is the signed catalog, verified with the image's keyring, and
+# no source skips verification.
 apt_uris=$(python3 -c '
 import apt_pkg
 apt_pkg.init()
@@ -247,7 +304,85 @@ if [[ -n "${foreign}" ]]; then
 fi
 grep -q "${snapshot[@]}" <<<"${apt_uris}" ||
     { echo "no apt source is the Ubuntu snapshot ${expected_snapshot}; they are:" >&2; echo "${apt_uris}" >&2; exit 1; }
+# apt_pkg has no field for a source's options, so read them from the files apt
+# reads, as apt reads them: the main list and the parts directory apt is
+# configured with, .sources files as deb822 stanzas and every other file as
+# one-line entries. Stanzas with Enabled: no are skipped, and # lines are
+# dropped first: apt skips them, python-apt's TagFile does not.
+apt_option_problems=$(python3 -c '
+import glob, os, re, tempfile
+import apt_pkg
+apt_pkg.init()
+LOCAL_REPO = "file:/usr/lib/nvke/debs/"
+KEYRING = "/usr/share/keyrings/nvke-archive-keyring.gpg"
+
+def entries(path):
+    """Yields (uri, options) for each enabled source in path."""
+    if path.endswith(".sources"):
+        with open(path) as text, tempfile.TemporaryFile("w+") as stripped:
+            stripped.writelines(line for line in text if not line.startswith("#"))
+            stripped.seek(0)
+            for stanza in apt_pkg.TagFile(stripped):
+                if apt_pkg.string_to_bool(stanza.get("Enabled", "yes")) == 0:
+                    continue
+                options = {"trusted": stanza.get("Trusted", ""), "signed-by": stanza.get("Signed-By", "")}
+                for uri in stanza.get("URIs", "").split():
+                    yield uri, options
+    else:
+        with open(path) as text:
+            for line in text:
+                entry = re.match(r"\s*\S+\s+(?:\[([^]]*)\]\s*)?(\S+)", line.split("#", 1)[0])
+                if entry:
+                    yield entry[2], dict(option.split("=", 1) for option in (entry[1] or "").split() if "=" in option)
+
+parts = apt_pkg.config.find_dir("Dir::Etc::sourceparts")
+paths = [apt_pkg.config.find_file("Dir::Etc::sourcelist")]
+paths += sorted(glob.glob(parts + "*.list") + glob.glob(parts + "*.sources"))
+local = []
+for path in filter(os.path.isfile, paths):
+    for uri, options in entries(path):
+        uri = uri.rstrip("/") + "/"
+        if apt_pkg.string_to_bool(options.get("trusted", "")) == 1:
+            print(f"{path}: {uri} carries trusted=yes")
+        if uri == LOCAL_REPO:
+            local.append((path, options.get("signed-by", "") or "no keyring"))
+if not local:
+    print(f"no apt source is {LOCAL_REPO}")
+for path, keyring in local:
+    if keyring != KEYRING:
+        print(f"{path}: {LOCAL_REPO} is signed-by {keyring}, not {KEYRING}")')
+if [[ -n "${apt_option_problems}" ]]; then
+    echo "${apt_option_problems}" >&2
+    exit 1
+fi
 # END apt-sources-check
+
+# BEGIN catalog-check (the container tier runs this block against real apt)
+# The signed catalog verifies with the image's keyring on its own, and serves
+# what this build published: the nvke-agent the image runs, and every
+# Kubernetes stream. Only nke-local.list is updated, and the other lists stay.
+[[ -n "${expected_agent_version}" ]] || { echo "catalog-check: expected_agent_version is empty" >&2; exit 1; }
+[[ -n "${expected_streams}" ]] || { echo "catalog-check: expected_streams is empty" >&2; exit 1; }
+if ! catalog_update=$(sudo apt-get update -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/nke-local.list \
+        -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 2>&1) ||
+    grep -Eq '^(W|E|Err):' <<<"${catalog_update}"; then
+    echo "catalog-check: apt-get update of nke-local.list failed or warned:" >&2
+    echo "${catalog_update}" >&2
+    exit 1
+fi
+installed_agent_version=$(dpkg-query -W -f='${Version}' nvke-agent)
+[[ "${installed_agent_version}" == "${expected_agent_version}" ]] || {
+    echo "catalog-check: nvke-agent ${installed_agent_version} is installed, but the bake published ${expected_agent_version}" >&2
+    exit 1
+}
+for stream in ${expected_streams}; do
+    simulated=$(apt-get install --simulate "${stream}" 2>&1) || {
+        echo "catalog-check: the published stream ${stream} does not install from the catalog:" >&2
+        echo "${simulated}" >&2
+        exit 1
+    }
+done
+# END catalog-check
 
 # The local apt repo has to offer what a node installs at cluster create.
 # These are staged rather than installed, so nothing above would notice them
@@ -288,6 +423,7 @@ provides_previous_name nvke-kubeadm-distro
 provides_previous_name nvke-cni-calico-images
 
 EOF
+# END guest-handoff
 
 # Conntrack tuning, checked by a script shared with demo-fde.sh.
 timeout 60 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \

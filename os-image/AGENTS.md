@@ -31,6 +31,7 @@ internal/aptrepo/aptrepotest/ # in-memory Engine and Signer fakes for code above
 internal/catalog/         # selects the Kubernetes catalog from the stream locks and the built debs
 internal/publish/         # nvke-os publish: the signed local apt repository from the built debs
 internal/containertest/   # container-tier harness: the runtime switch, tool images, containers, fixture debs
+internal/provisiontest/   # container tests of provision.sh's and boot-smoke.sh's marked blocks and of the composer
 ```
 
 ## Versioning
@@ -104,9 +105,11 @@ repository's `bin/`, and `make version-check` runs each with `--version`.
   `internal/containertest`, behind `NVKE_OS_CONTAINER_RUNTIME`. Test code above
   the apt repository engine with the `aptrepotest` fakes.
 - `nvke-agent` is built as a Debian package from this checkout's `agent/` source
-  at bake time (`make -C agent deb-<arch>` in `fetch-artifacts.sh`) and installed
-  by dpkg with `NKE_AGENT_SKIP_START=1`. No prebuilt artifact is pulled. Its
-  version is the checkout's `git describe --match 'v*'`. Keep the image's
+  at bake time (`make -C agent deb-<arch>` in `fetch-artifacts.sh`), published
+  into the build's signed suite, and installed in `provision.sh` with apt, not
+  dpkg, from the build-only source, still with `NKE_AGENT_SKIP_START=1`. No
+  prebuilt artifact is pulled. Its version is the checkout's
+  `git describe --match 'v*'`. Keep the image's
   SPIRE ordering in `files/nvke-agent-spire.conf`, separate from package-owned units.
 - Checker is a SPIFFE **client**. Do not embed a SPIRE server in the binary.
 - New files need the Apache-2.0 SPDX header (`make license`). Cloud-init

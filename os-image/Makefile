@@ -147,7 +147,8 @@ image: ## Bake with native or Nix-path package builds (ARCH=amd64|arm64, VARIANT
 image-native: ## Bake with native Linux KVM; fail if acceleration is unavailable.
 	$(MAKE) image REQUIRE_ACCELERATION=1
 
-test-qemu: ## Test QEMU selection, the build entrypoint and the macOS package-build driver, without a VM.
+test-qemu: ## Test QEMU selection, the build entrypoint and both package-build drivers, without a VM.
 	bash ./packer/scripts/qemu-arch-test.sh
 	python3 ./packer/scripts/test_build_entrypoint.py
+	python3 ./nix/test_build_packages.py
 	python3 ./nix/test_build_packages_stock.py

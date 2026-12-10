@@ -412,7 +412,7 @@ done <"$TMP/seed-nodes"
 run node/packages/dpkg.txt 20 $((1 * M)) sh -c 'dpkg -l 2>/dev/null | grep -Ei "nvke|nke-|containerd|kube|openvswitch|ovn|spire|nerdctl"'
 run node/packages/apt-policy.txt 30 $((1 * M)) sh -c 'apt-cache policy $(dpkg-query -W -f "\${Package}\n" 2>/dev/null | grep -E "^nvke-" | head -n 40) 2>&1'
 copydir node/packages/sources $((64 * K)) /etc/apt/sources.list.d
-run node/packages/nvke-debs.txt 10 $((256 * K)) ls -la "${HOST_ROOT}/usr/lib/nvke/debs"
+run node/packages/nvke-debs.txt 10 $((256 * K)) ls -laR "${HOST_ROOT}/usr/lib/nvke/debs"
 
 copydir node/config/manifests $((256 * K)) /etc/kubernetes/manifests
 copy node/config/kubelet-config.yaml $((256 * K)) /var/lib/kubelet/config.yaml

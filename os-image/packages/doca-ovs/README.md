@@ -14,9 +14,11 @@ package.
 Unlike the other directories here, nothing is built. The debs come from
 NVIDIA's public DOCA apt repository,
 `https://linux.mellanox.com/public/repo/doca/<version>/ubuntu<series>/<arch>/`,
-which publishes no source packages. `make debs` copies them into the image's
-local repository, and `provision.sh` installs `doca-openvswitch-switch` at bake
-time. Nodes never contact the DOCA repository.
+which publishes no source packages. `make debs` copies them into `OUT_DIR`,
+the build publishes them into its signed suite, and `provision.sh` installs
+`doca-openvswitch-switch` from that suite at bake time. They do not ship in the
+image's own repository, which holds only the Kubernetes catalog. Nodes never
+contact the DOCA repository.
 
 `doca-openvswitch-switch` declares `Provides`, `Conflicts` and `Replaces:
 openvswitch-switch` and ships the same systemd units. Two differences from

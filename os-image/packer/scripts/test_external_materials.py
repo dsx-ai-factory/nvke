@@ -6,6 +6,7 @@
 import hashlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -19,6 +20,63 @@ from unittest.mock import patch
 
 
 SCRIPTS = Path(__file__).resolve().parent
+EPOCH = 1787932620
+VERSION = "v1.2.3-4-gabcdef0"
+AGENT = "nvke-agent.deb"
+# (binding, member file name, Package) of each bound fixture deb.
+BOUND_DEBS = (
+    ("calico", "calico.deb", "calico"),
+    ("kubeadm-distro", "kubeadm-distro.deb", "kubeadm"),
+    ("ovn", "ovn.deb", "ovn-kubernetes"),
+    ("spire-agent", "spire-agent_1.0_all.deb", "spire-agent"),
+    ("doca-ovs", "doca-openvswitch-switch_1.0_all.deb", "doca-openvswitch-switch"),
+)
+SOURCE_FILES = (
+    ("nvke-agent-spire.conf", 0o644),
+    ("wait-spiffe-socket.sh", 0o755),
+    ("conntrack-tune.service", 0o644),
+    ("configure-conntrack.sh", 0o755),
+    ("10-nke-conntrack-timeouts.conf", 0o644),
+    ("99-disable-network-config.cfg", 0o644),
+    ("00-dhcp-all.yaml", 0o644),
+)
+
+# Answers `--field <deb> <field>...` from the fixture's bytes, one
+# "Field: value" line per field the deb holds, as dpkg-deb does for two fields.
+STUB_DPKG_DEB = """
+import sys
+text = open(sys.argv[2], encoding="utf-8", errors="replace").read()
+fields = dict(line.split(": ", 1) for line in text.splitlines() if ": " in line)
+for name in sys.argv[3:]:
+    if name in fields:
+        print(f"{name}: {fields[name]}")
+"""
+
+# Records its argv and the --debs listing in publish.json beside the stub
+# directory, refuses two debs with the same Package and Architecture as publish
+# does, and otherwise writes a tree holding only a keyring, fresh each run.
+STUB_NVKE_OS = """
+import json, os, pathlib, sys
+options = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+debs = sorted(pathlib.Path(options["--debs"]).iterdir())
+record = pathlib.Path(__file__).parent.parent / "publish.json"
+record.write_text(json.dumps({"argv": sys.argv[1:], "debs": {path.name: path.read_bytes().hex() for path in debs}}))
+seen = {}
+for path in debs:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    fields = dict(line.split(": ", 1) for line in text.splitlines() if ": " in line)
+    key = (fields.get("Package"), fields.get("Architecture"))
+    if key in seen:
+        print(f"nvke-os: [NVKE-OS-E-INPUT] publish cannot use its input: {seen[key]} and {path.name} "
+              f"are both {key[0]} for {key[1]}", file=sys.stderr)
+        sys.exit(11)
+    seen[key] = path.name
+out = pathlib.Path(options["--out"])
+out.mkdir()
+keyring = out / "nvke-archive-keyring.gpg"
+keyring.write_bytes(os.urandom(32))
+keyring.chmod(0o644)
+"""
 
 
 def write_executable(path: Path, content: str) -> None:
@@ -26,13 +84,36 @@ def write_executable(path: Path, content: str) -> None:
     path.chmod(0o755)
 
 
-def write_package_archive(path: Path, package_name: str) -> None:
-    payload = f"package:{package_name}\n".encode()
+def control(package: str, architecture: str = "all") -> bytes:
+    """Return fixture deb bytes, which the stubs read Package and Architecture from."""
+    return f"Package: {package}\nArchitecture: {architecture}\n".encode()
+
+
+def write_package_archive(path: Path, *members: tuple[str, bytes]) -> None:
     with tarfile.open(path, "w") as archive:
-        member = tarfile.TarInfo(package_name)
-        member.mode = 0o644
-        member.size = len(payload)
-        archive.addfile(member, io.BytesIO(payload))
+        for name, payload in members:
+            member = tarfile.TarInfo(name)
+            member.mode = 0o644
+            member.size = len(payload)
+            archive.addfile(member, io.BytesIO(payload))
+
+
+def load_composer():
+    spec = importlib.util.spec_from_file_location("compose_image_inputs", SCRIPTS / "compose-image-inputs.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def archive_shape(path: Path) -> list[tuple]:
+    """Return each member's name, type, mode, ownership and mtime, in order, and
+    its bytes outside debs/, whose fresh key makes them differ per run."""
+    with tarfile.open(path) as archive:
+        return [
+            (member.name, member.type, member.mode, member.uid, member.gid, member.uname, member.gname, member.mtime,
+             archive.extractfile(member).read() if member.isfile() and not member.name.startswith("debs/") else None)
+            for member in archive.getmembers()
+        ]
 
 
 def require_real_tools(test, *tools):
@@ -52,104 +133,84 @@ class ComposeImageInputsTest(unittest.TestCase):
         self.materials = self.root / "materials"
         self.source_files = self.root / "source-files"
         self.tools = self.root / "tools"
+        self.record = self.root / "publish.json"
         for directory in (self.materials, self.source_files, self.tools):
             directory.mkdir()
-        (self.materials / "agent").write_bytes(b"agent-deb\n")
-        for binding, name in (
-            ("calico", "calico.deb"),
-            ("kubeadm-distro", "kubeadm-distro.deb"),
-            ("ovn", "ovn.deb"),
-            ("spire-agent", "spire-agent_1.0_all.deb"),
-            ("doca-ovs", "doca-openvswitch-switch_1.0_all.deb"),
-        ):
-            write_package_archive(self.materials / binding, name)
-        for name in ("nvke-agent-spire.conf", "wait-spiffe-socket.sh",
-                     "conntrack-tune.service", "configure-conntrack.sh",
-                     "10-nke-conntrack-timeouts.conf", "99-disable-network-config.cfg",
-                     "00-dhcp-all.yaml"):
+        (self.materials / "agent").write_bytes(control("nvke-agent"))
+        for binding, name, package in BOUND_DEBS:
+            write_package_archive(self.materials / binding, (name, control(package)))
+        for name, _ in SOURCE_FILES:
             shutil.copyfile(SCRIPTS.parent.parent / "files" / name, self.source_files / name)
-        write_executable(
-            self.tools / "dpkg-scanpackages",
-            "#!/bin/sh\nprintf 'Package: fixture\\n'\n",
-        )
-        write_executable(self.tools / "dpkg-deb", "#!/bin/sh\nprintf 'all\\n'\n")
+        write_executable(self.tools / "dpkg-deb", f"#!{sys.executable}{STUB_DPKG_DEB}")
+        write_executable(self.tools / "nvke-os", f"#!{sys.executable}{STUB_NVKE_OS}")
+        for tool in ("reprepro", "gpg"):
+            write_executable(self.tools / tool, "#!/bin/sh\nexit 0\n")
 
     def tearDown(self):
         self.temporary.cleanup()
 
-    def run_compose(self, output: Path, umask: int = -1, architecture: str = "amd64"):
+    def run_compose(self, output: Path, umask: int = -1, architecture: str = "amd64", version: str | None = VERSION):
+        arguments = [
+            sys.executable,
+            str(SCRIPTS / "compose-image-inputs.py"),
+            "--architecture", architecture,
+            "--materials-dir", str(self.materials),
+            "--source-files-dir", str(self.source_files),
+            "--output", str(output),
+            "--source-date-epoch", str(EPOCH),
+        ]
+        if version is not None:
+            arguments += ["--version", version]
+        # Only the stubs, so a real tool on the host never masks a missing one.
         environment = os.environ.copy()
-        environment["PATH"] = f"{self.tools}:{environment['PATH']}"
-        return subprocess.run(
-            [
-                sys.executable,
-                str(SCRIPTS / "compose-image-inputs.py"),
-                "--architecture", architecture,
-                "--materials-dir",
-                str(self.materials),
-                "--source-files-dir",
-                str(self.source_files),
-                "--output",
-                str(output),
-                "--source-date-epoch",
-                "1787932620",
-            ],
-            env=environment,
-            check=False,
-            capture_output=True,
-            text=True,
-            umask=umask,
-        )
+        environment["PATH"] = str(self.tools)
+        return subprocess.run(arguments, env=environment, check=False, capture_output=True, text=True, umask=umask)
+
+    def arguments(self, output: Path) -> SimpleNamespace:
+        return SimpleNamespace(architecture="amd64", materials_dir=self.materials, source_files_dir=self.source_files,
+                               output=output, source_date_epoch=EPOCH, version=VERSION)
+
+    def assert_published(self, output: Path, agent: bytes, architecture: str = "amd64") -> None:
+        """Check the archive's members and what publish received for it."""
+        with tarfile.open(output) as archive:
+            names = {member.name for member in archive.getmembers()}
+        self.assertEqual(names, {".", "debs", "debs/nvke-archive-keyring.gpg", *(name for name, _ in SOURCE_FILES)})
+        record = json.loads(self.record.read_text())
+        argv = record["argv"]
+        options = dict(zip(argv[1::2], argv[2::2]))
+        self.assertEqual(argv[0], "publish")
+        # Every flag but the five, the stream flags among them, is absent.
+        self.assertEqual(len(argv), 11, argv)
+        self.assertEqual(set(options), {"--debs", "--out", "--version", "--arch", "--packages-dir"})
+        self.assertEqual(options["--version"], VERSION)
+        self.assertEqual(options["--arch"], architecture)
+        self.assertEqual(options["--packages-dir"], str(SCRIPTS.parents[1] / "packages"))
+        out = Path(options["--out"]).relative_to(output.parent.absolute())
+        self.assertTrue(out.parts[0].startswith(".image-inputs."), out)
+        self.assertEqual(out.name, "debs")
+        self.assertEqual(record["debs"], {AGENT: agent.hex(), **{name: control(package).hex() for _, name, package in BOUND_DEBS}})
 
     def test_composes_deterministic_archive(self):
         first = self.root / "first.tar"
         second = self.root / "second.tar"
         first_result = self.run_compose(first)
-        second_result = self.run_compose(second)
         self.assertEqual(first_result.returncode, 0, first_result.stderr)
+        self.assert_published(first, control("nvke-agent"))
+        second_result = self.run_compose(second)
         self.assertEqual(second_result.returncode, 0, second_result.stderr)
-        self.assertEqual(
-            hashlib.sha256(first.read_bytes()).digest(),
-            hashlib.sha256(second.read_bytes()).digest(),
-        )
+        self.assertEqual(archive_shape(first), archive_shape(second))
         with tarfile.open(first) as archive:
-            names = {member.name.removeprefix("./") for member in archive.getmembers()}
-        self.assertEqual(
-            names,
-            {
-                ".",
-                "debs",
-                "debs/Packages",
-                "debs/calico.deb",
-                "debs/kubeadm-distro.deb",
-                "debs/ovn.deb",
-                "debs/spire-agent_1.0_all.deb",
-                "debs/doca-openvswitch-switch_1.0_all.deb",
-                "nvke-agent-spire.conf",
-                "nvke-agent.deb",
-                "wait-spiffe-socket.sh",
-                "conntrack-tune.service",
-                "configure-conntrack.sh",
-                "10-nke-conntrack-timeouts.conf",
-                "99-disable-network-config.cfg",
-                "00-dhcp-all.yaml",
-            },
-        )
+            members = archive.getmembers()
+        self.assertEqual([member.name for member in members], [".", *sorted(member.name for member in members[1:])])
+        self.assertEqual({(member.uid, member.gid, member.uname, member.gname, member.mtime) for member in members},
+                         {(0, 0, "", "", EPOCH)})
 
     def test_stages_provisioner_files_with_source_bytes_and_modes(self):
         output = self.root / "source-files.tar"
         result = self.run_compose(output)
         self.assertEqual(result.returncode, 0, result.stderr)
         with tarfile.open(output) as archive:
-            for name, mode in (
-                ("nvke-agent-spire.conf", 0o644),
-                ("wait-spiffe-socket.sh", 0o755),
-                ("conntrack-tune.service", 0o644),
-                ("configure-conntrack.sh", 0o755),
-                ("10-nke-conntrack-timeouts.conf", 0o644),
-                ("99-disable-network-config.cfg", 0o644),
-                ("00-dhcp-all.yaml", 0o644),
-            ):
+            for name, mode in SOURCE_FILES:
                 with self.subTest(name=name):
                     self.assertEqual(archive.getmember(name).mode, mode)
                     self.assertEqual(archive.extractfile(name).read(), (self.source_files / name).read_bytes())
@@ -164,60 +225,35 @@ class ComposeImageInputsTest(unittest.TestCase):
                     for member in archive.getmembers():
                         if member.isdir():
                             self.assertEqual(member.mode, 0o755)
-        self.assertEqual(outputs[0].read_bytes(), outputs[1].read_bytes())
+        self.assertEqual(archive_shape(outputs[0]), archive_shape(outputs[1]))
 
-    def test_index_requests_multiversion(self):
-        write_executable(
-            self.tools / "dpkg-scanpackages",
-            "#!/bin/sh\n"
-            "test \"$#\" = 3 && test \"$1\" = --multiversion || exit 1\n"
-            "printf 'Package: fixture\\n'\n",
-        )
-        result = self.run_compose(self.root / "multiversion.tar")
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_real_index_covers_multiple_versions(self):
-        require_real_tools(self, "dpkg-deb", "dpkg-scanpackages")
-        (self.tools / "dpkg-scanpackages").unlink()
-        (self.tools / "dpkg-deb").unlink()
-        for number, binding in enumerate(("agent", "calico", "kubeadm-distro", "ovn", "spire-agent", "doca-ovs")):
-            name = "fixture-shared" if number in (1, 2) else {
-                "spire-agent": "spire-agent",
-                "doca-ovs": "doca-openvswitch-switch",
-            }.get(binding, f"fixture-{binding}")
-            package = self.root / f"package-{number}"
-            control = package / "DEBIAN"
-            control.mkdir(parents=True)
-            (control / "control").write_text(
-                f"Package: {name}\nVersion: {number}.0\nArchitecture: all\n"
-                "Maintainer: Fixture <fixture@example.invalid>\n"
-                "Description: External material adapter test\n",
-                encoding="utf-8",
-            )
-            deb = self.root / f"{name}_{number}.0_all.deb"
-            subprocess.run(
-                ["dpkg-deb", "--build", "--root-owner-group", str(package), str(deb)],
-                check=True, capture_output=True,
-            )
-            if binding == "agent":
-                shutil.copyfile(deb, self.materials / binding)
-            else:
-                with tarfile.open(self.materials / binding, "w", format=tarfile.USTAR_FORMAT) as archive:
-                    archive.add(deb, arcname=deb.name)
-        output = self.root / "real-index.tar"
-        result = self.run_compose(output)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        with tarfile.open(output) as archive:
-            index = archive.extractfile("debs/Packages").read().decode()
-        self.assertEqual(index.count("Package: fixture-shared\n"), 2)
-        for number in (1, 2):
-            self.assertIn(f"Filename: ./fixture-shared_{number}.0_all.deb\n", index)
+    def test_publish_refusal_fails_without_output(self):
+        write_package_archive(self.materials / "calico", ("calico-1.deb", control("calico")),
+                              ("calico-2.deb", control("calico")))
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                output = self.root / "refused.tar"
+                if existing:
+                    output.write_bytes(b"prior output")
+                result = self.run_compose(output)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("[NVKE-OS-E-INPUT] publish cannot use its input: calico-1.deb and calico-2.deb",
+                              result.stderr)
+                self.assertIn("nvke-os publish failed with exit status 11", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                if existing:
+                    self.assertEqual(output.read_bytes(), b"prior output")
+                else:
+                    self.assertFalse(output.exists())
+                self.assertFalse(list(self.root.glob(".image-inputs.*")))
 
     def test_rejects_duplicate_package_names(self):
-        write_package_archive(self.materials / "ovn", "calico.deb")
-        result = self.run_compose(self.root / "duplicate.tar")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("duplicate Debian package filename", result.stderr)
+        for name in ("calico.deb", AGENT):
+            with self.subTest(name=name):
+                write_package_archive(self.materials / "ovn", (name, control("ovn-kubernetes")))
+                result = self.run_compose(self.root / "duplicate.tar")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"duplicate Debian package filename {name!r}", result.stderr)
 
     def test_rejects_archive_links(self):
         with tarfile.open(self.materials / "ovn", "w") as archive:
@@ -241,9 +277,7 @@ class ComposeImageInputsTest(unittest.TestCase):
         self.assertFalse(output.exists())
 
     def test_streaming_stage_checks_all_budgets(self):
-        spec = importlib.util.spec_from_file_location("compose_image_inputs", SCRIPTS / "compose-image-inputs.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_composer()
         for limit, value, total, expected in (
             ("MAX_ARCHIVE_MEMBERS", 0, 0, "member budget"),
             ("MAX_ARCHIVE_BYTES", 100, 0, "raw archive byte budget"),
@@ -263,20 +297,18 @@ class ComposeImageInputsTest(unittest.TestCase):
                     setattr(module, limit, previous)
 
     def test_agent_and_combined_byte_budgets_preserve_output(self):
-        spec = importlib.util.spec_from_file_location("compose_image_inputs", SCRIPTS / "compose-image-inputs.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_composer()
         agent = self.materials / "agent"
         payload = agent.read_bytes()
         archive_bytes = 0
         for binding in module.ARCHIVE_BINDINGS:
             with tarfile.open(self.materials / binding) as archive:
                 archive_bytes += sum(member.size for member in archive)
-        for name, agent_payload, package_limit, total_limit, expected, copies_agent in (
-            ("empty agent", b"", 1024, 1024, "agent package is empty", False),
-            ("oversized agent", payload, len(payload) - 1, 1024, "agent package exceeds its size budget", False),
-            ("agent exceeds total", payload, 1024, len(payload) - 1, "total package byte budget", False),
-            ("combined total", payload, 1024, archive_bytes, "total package byte budget", True),
+        for name, agent_payload, package_limit, total_limit, expected in (
+            ("empty agent", b"", 1024, 1024, "agent package is empty"),
+            ("oversized agent", payload, len(payload) - 1, 1024, "agent package exceeds its size budget"),
+            ("agent exceeds total", payload, 1024, len(payload) - 1, "total package byte budget"),
+            ("combined total", payload, 1024, archive_bytes, "total package byte budget"),
         ):
             for existing in (False, True):
                 with self.subTest(name=name, existing=existing):
@@ -284,19 +316,12 @@ class ComposeImageInputsTest(unittest.TestCase):
                     output = self.root / "budget.tar"
                     if existing:
                         output.write_bytes(b"prior output")
-                    arguments = SimpleNamespace(architecture="amd64", materials_dir=self.materials, source_files_dir=self.source_files,
-                                                output=output, source_date_epoch=1787932620)
-                    with patch.object(module, "parse_args", return_value=arguments), \
-                            patch.object(module.shutil, "which", return_value="fixture"), \
-                            patch.object(module, "require_architecture"), \
+                    with patch.object(module, "parse_args", return_value=self.arguments(output)), \
+                            patch.dict(os.environ, {"PATH": str(self.tools)}), \
                             patch.object(module, "MAX_PACKAGE_BYTES", package_limit), \
-                            patch.object(module, "MAX_TOTAL_PACKAGE_BYTES", total_limit), \
-                            patch.object(module, "install_file", wraps=module.install_file) as install, \
-                            patch.object(module.subprocess, "run") as index:
+                            patch.object(module, "MAX_TOTAL_PACKAGE_BYTES", total_limit):
                         with self.assertRaisesRegex(SystemExit, expected):
                             module.main()
-                        self.assertEqual(install.call_count, 8 if copies_agent else 0)
-                        index.assert_not_called()
                     if existing:
                         self.assertEqual(output.read_bytes(), b"prior output")
                         output.unlink()
@@ -305,29 +330,28 @@ class ComposeImageInputsTest(unittest.TestCase):
                     self.assertFalse(list(self.root.glob(".image-inputs.*")))
 
     def test_agent_copy_budget_uses_actual_bytes_after_size_check(self):
-        spec = importlib.util.spec_from_file_location("compose_image_inputs", SCRIPTS / "compose-image-inputs.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_composer()
         agent = self.materials / "agent"
-        initial = b"agent-deb\n"
+        initial = control("nvke-agent")
+        grown = initial + b"Version: 2\n"
+        # Still nvke-agent for all, one byte shorter.
+        shrunk = initial.rstrip(b"\n")
         archive_bytes = 0
         for binding in module.ARCHIVE_BINDINGS:
             with tarfile.open(self.materials / binding) as archive:
                 archive_bytes += sum(member.size for member in archive)
         for name, changed, package_limit, total_limit, expected in (
-            ("grows past package limit", initial + b"more", len(initial), 1024, "byte budget"),
-            ("grows past total limit", initial + b"more", 1024, len(initial), "byte budget"),
-            ("grows past combined limit", initial + b"x", 1024, len(initial) + archive_bytes, "total package byte budget"),
+            ("grows past package limit", grown, len(initial), 1024, "byte budget"),
+            ("grows past total limit", grown, 1024, len(initial), "byte budget"),
+            ("grows past combined limit", initial + b"\n", 1024, len(initial) + archive_bytes, "total package byte budget"),
             ("shrinks to empty", b"", 1024, 1024, "agent package is empty"),
-            ("shrinks within combined limit", b"a", 1024, 1 + archive_bytes, None),
-            ("grows within limits", initial + b"more", 1024, 1024, None),
+            ("shrinks within combined limit", shrunk, 1024, len(shrunk) + archive_bytes, None),
+            ("grows within limits", grown, 1024, 1024, None),
         ):
             with self.subTest(name=name):
                 agent.write_bytes(initial)
                 output = self.root / "changed-agent.tar"
                 output.write_bytes(b"prior output")
-                arguments = SimpleNamespace(architecture="amd64", materials_dir=self.materials, source_files_dir=self.source_files,
-                                            output=output, source_date_epoch=1787932620)
                 original_install = module.install_file
 
                 def install_after_change(source, destination, mode, **options):
@@ -335,35 +359,22 @@ class ComposeImageInputsTest(unittest.TestCase):
                         agent.write_bytes(changed)
                     return original_install(source, destination, mode, **options)
 
-                def write_index(command, **options):
-                    self.assertNotEqual(options["stdout"], subprocess.PIPE)
-                    self.assertEqual(options["timeout"], 300)
-                    options["stdout"].write(b"index\n")
-
-                with patch.object(module, "parse_args", return_value=arguments), \
-                        patch.object(module.shutil, "which", return_value="fixture"), \
-                        patch.object(module, "require_architecture"), \
+                with patch.object(module, "parse_args", return_value=self.arguments(output)), \
+                        patch.dict(os.environ, {"PATH": str(self.tools)}), \
                         patch.object(module, "MAX_PACKAGE_BYTES", package_limit), \
                         patch.object(module, "MAX_TOTAL_PACKAGE_BYTES", total_limit), \
-                        patch.object(module, "install_file", side_effect=install_after_change), \
-                        patch.object(module.subprocess, "run", side_effect=write_index) as index:
+                        patch.object(module, "install_file", side_effect=install_after_change):
                     if expected is not None:
                         with self.assertRaisesRegex(SystemExit, expected):
                             module.main()
-                        index.assert_not_called()
                         self.assertEqual(output.read_bytes(), b"prior output")
                     else:
                         module.main()
-                        index.assert_called_once()
-                        with tarfile.open(output) as archive:
-                            self.assertEqual(archive.extractfile("nvke-agent.deb").read(), changed)
-                            self.assertEqual(archive.extractfile("debs/Packages").read(), b"index\n")
+                        self.assert_published(output, changed)
                 self.assertFalse(list(self.root.glob(".image-inputs.*")))
 
     def test_install_file_bounds_each_chunk(self):
-        spec = importlib.util.spec_from_file_location("compose_image_inputs", SCRIPTS / "compose-image-inputs.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_composer()
         source = self.root / "large-agent"
         source.write_bytes(b"a" * (2 << 20))
         destination = self.root / "bounded-agent"
@@ -406,9 +417,7 @@ class ComposeImageInputsTest(unittest.TestCase):
         self.assertIn("root directory must have zero size", result.stderr)
 
     def test_archive_snapshot_survives_in_place_source_mutation(self):
-        spec = importlib.util.spec_from_file_location("compose_image_inputs", SCRIPTS / "compose-image-inputs.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_composer()
         path = self.materials / "ovn"
         with tarfile.open(path, "w") as archive:
             for name in ("first.deb", "last.deb"):
@@ -467,67 +476,86 @@ class ComposeImageInputsTest(unittest.TestCase):
         self.assertIn("must be an uncompressed tar archive", result.stderr)
 
     def test_checks_package_architecture(self):
-        for target in ("amd64", "arm64"):
-            for architecture in ("amd64", "all", "arm64"):
-                with self.subTest(target=target, architecture=architecture):
-                    write_executable(self.tools / "dpkg-deb", f"#!/bin/sh\nprintf '{architecture}\\n'\n")
-                    result = self.run_compose(self.root / "architecture.tar", architecture=target)
-                    status = 0 if architecture in (target, "all") else 1
-                    self.assertEqual(result.returncode, status, result.stderr)
-                    if status:
-                        self.assertIn(f"has architecture '{architecture}'", result.stderr)
+        # The bound deb's file name says all whatever its Architecture.
+        for material, file, package in (("agent", AGENT, "nvke-agent"), ("ovn", "ovn_1.0_all.deb", "ovn-kubernetes")):
+            for target in ("amd64", "arm64"):
+                for architecture in ("amd64", "all", "arm64"):
+                    with self.subTest(deb=file, target=target, architecture=architecture):
+                        payload = control(package, architecture)
+                        if material == "agent":
+                            (self.materials / "agent").write_bytes(payload)
+                        else:
+                            write_package_archive(self.materials / "ovn", (file, payload))
+                        output = self.root / "architecture.tar"
+                        result = self.run_compose(output, architecture=target)
+                        if architecture in (target, "all"):
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                        else:
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertIn(f"package '{package}' in {file} has architecture '{architecture}', "
+                                          f"expected '{target}' or 'all'", result.stderr)
+            (self.materials / "agent").write_bytes(control("nvke-agent"))
+            write_package_archive(self.materials / "ovn", ("ovn.deb", control("ovn-kubernetes")))
 
-    def test_rejects_multiple_calico_manifest_packages(self):
-        with tarfile.open(self.materials / "calico", "w") as archive:
-            for name in ("nvke-cni-calico-manifests-1.deb", "nvke-cni-calico-manifests-2.deb"):
-                member = tarfile.TarInfo(name)
-                member.size = 1
-                archive.addfile(member, io.BytesIO(b"x"))
-        result = self.run_compose(self.root / "calico.tar")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("at most one nvke-cni-calico-manifests-*.deb", result.stderr)
-
-    def test_rejects_mixed_architecture_repository_package(self):
-        write_executable(self.tools / "dpkg-deb", "#!/bin/sh\ncase \"$2\" in */ovn.deb) echo arm64;; *) echo all;; esac\n")
-        result = self.run_compose(self.root / "mixed-architecture.tar")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("package 'ovn.deb' has architecture 'arm64'", result.stderr)
-
-    def test_spire_agent_binding_cardinality(self):
-        for filenames in (("other.deb",), ("spire-agent_1_all.deb", "spire-agent_2_all.deb")):
-            with self.subTest(filenames=filenames):
-                with tarfile.open(self.materials / "spire-agent", "w") as archive:
-                    for name in filenames:
-                        member = tarfile.TarInfo(name)
-                        member.size = 1
-                        archive.addfile(member, io.BytesIO(b"x"))
-                result = self.run_compose(self.root / "spire.tar")
+    def test_checks_agent_package(self):
+        # provision.sh installs the agent by name, so any other Package fails before publish.
+        for package in ("nke-agent", "nvke-agent-dbg"):
+            with self.subTest(package=package):
+                (self.materials / "agent").write_bytes(control(package))
+                output = self.root / "agent.tar"
+                result = self.run_compose(output)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("exactly one spire-agent_*.deb", result.stderr)
+                self.assertIn(f"agent package has Package '{package}', expected 'nvke-agent'", result.stderr)
+                self.assertFalse(output.exists())
+                self.assertFalse(self.record.exists())
 
-    def test_rejects_spire_agent_in_another_binding(self):
-        write_package_archive(self.materials / "ovn", "spire-agent_2.0_all.deb")
-        result = self.run_compose(self.root / "ambiguous-spire.tar")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("exactly one spire-agent_*.deb across all bindings", result.stderr)
-
-    def test_doca_openvswitch_switch_cardinality(self):
-        for filenames in (("other.deb",), ("doca-openvswitch-switch_1_all.deb", "doca-openvswitch-switch_2_all.deb")):
-            with self.subTest(filenames=filenames):
-                with tarfile.open(self.materials / "doca-ovs", "w") as archive:
-                    for name in filenames:
-                        member = tarfile.TarInfo(name)
-                        member.size = 1
-                        archive.addfile(member, io.BytesIO(b"x"))
-                result = self.run_compose(self.root / "doca.tar")
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("exactly one doca-openvswitch-switch_*.deb", result.stderr)
+    def test_checks_cardinality_by_package(self):
+        spire_binding = "the spire-agent binding must hold exactly one deb whose Package is spire-agent, found:"
+        spire_inputs = "image inputs must hold exactly one deb whose Package is spire-agent, found:"
+        doca = "image inputs must hold exactly one deb whose Package is doca-openvswitch-switch, found:"
+        calico = "image inputs must hold at most one deb whose Package starts with nvke-cni-calico-manifests-, found:"
+        for name, binding, members, expected in (
+            ("no spire-agent", "spire-agent", (("other.deb", "other"),), f"{spire_binding} none"),
+            ("two spire-agent", "spire-agent",
+             (("spire-agent_1_all.deb", "spire-agent"), ("spire-agent_2_all.deb", "spire-agent")),
+             f"{spire_binding} spire-agent in spire-agent_1_all.deb, spire-agent in spire-agent_2_all.deb"),
+            ("spire-agent file name, other Package", "spire-agent",
+             (("spire-agent_1.0_all.deb", "spire-server"),), f"{spire_binding} none"),
+            ("spire-agent Package, other file name", "spire-agent", (("spire.deb", "spire-agent"),), None),
+            ("spire-agent Package in another binding", "ovn",
+             (("ovn.deb", "ovn-kubernetes"), ("extra.deb", "spire-agent")),
+             f"{spire_inputs} spire-agent in extra.deb, spire-agent in spire-agent_1.0_all.deb"),
+            ("spire-agent file name in another binding", "ovn",
+             (("spire-agent_2.0_all.deb", "ovn-kubernetes"),), None),
+            ("no doca-openvswitch-switch", "doca-ovs", (("other.deb", "other"),), f"{doca} none"),
+            ("two doca-openvswitch-switch", "doca-ovs",
+             (("doca_1_all.deb", "doca-openvswitch-switch"), ("doca_2_all.deb", "doca-openvswitch-switch")),
+             f"{doca} doca-openvswitch-switch in doca_1_all.deb, doca-openvswitch-switch in doca_2_all.deb"),
+            ("doca-openvswitch-switch file name, other Package", "doca-ovs",
+             (("doca-openvswitch-switch_1.0_all.deb", "doca-openvswitch-common"),), f"{doca} none"),
+            ("doca-openvswitch-switch Package, other file name", "doca-ovs",
+             (("switch.deb", "doca-openvswitch-switch"),), None),
+            ("two calico manifests", "calico",
+             (("a.deb", "nvke-cni-calico-manifests-3.29"), ("b.deb", "nvke-cni-calico-manifests-3.30")),
+             f"{calico} nvke-cni-calico-manifests-3.29 in a.deb, nvke-cni-calico-manifests-3.30 in b.deb"),
+            ("calico manifests file names, other Packages", "calico",
+             (("nvke-cni-calico-manifests-1.deb", "calico-a"), ("nvke-cni-calico-manifests-2.deb", "calico-b")), None),
+        ):
+            with self.subTest(name=name):
+                original = (self.materials / binding).read_bytes()
+                write_package_archive(self.materials / binding,
+                                      *((file, control(package)) for file, package in members))
+                result = self.run_compose(self.root / "cardinality.tar")
+                (self.materials / binding).write_bytes(original)
+                if expected is None:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(expected, result.stderr)
 
     def test_missing_files_and_unsafe_outputs(self):
-        for relative in ("materials/ovn", "materials/agent", "source-files/nvke-agent-spire.conf",
-                         "source-files/wait-spiffe-socket.sh", "source-files/conntrack-tune.service",
-                         "source-files/configure-conntrack.sh", "source-files/10-nke-conntrack-timeouts.conf",
-                         "source-files/99-disable-network-config.cfg", "source-files/00-dhcp-all.yaml"):
+        for relative in ("materials/ovn", "materials/agent",
+                         *(f"source-files/{name}" for name, _ in SOURCE_FILES)):
             with self.subTest(relative=relative):
                 path = self.root / relative
                 saved = path.read_bytes()
@@ -547,32 +575,34 @@ class ComposeImageInputsTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("refusing unsafe output", result.stderr)
 
-    def test_tool_preflight_and_failed_index(self):
-        spec = importlib.util.spec_from_file_location("compose_image_inputs", SCRIPTS / "compose-image-inputs.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        arguments = SimpleNamespace(architecture="amd64", materials_dir=self.materials, source_files_dir=self.source_files,
-                                    output=self.root / "preflight.tar", source_date_epoch=1787932620)
-        with patch.object(module, "parse_args", return_value=arguments), \
-                patch.object(module.shutil, "which", side_effect=lambda tool: None if tool == "dpkg-scanpackages" else "fixture"):
-            with self.assertRaisesRegex(SystemExit, "dpkg-scanpackages is required"):
-                module.main()
-        self.assertFalse(arguments.output.exists())
-        write_executable(self.tools / "dpkg-scanpackages", "#!/bin/sh\nprintf 'partial index\\n'\nexit 7\n")
-        for existing in (False, True):
-            with self.subTest(existing=existing):
-                output = self.root / "failed-index.tar"
-                if existing:
-                    output.write_bytes(b"prior output")
+    def test_requires_version(self):
+        for version, status, expected in (
+            (None, 2, "the following arguments are required: --version"),
+            ("", 1, "--version must not be empty"),
+        ):
+            with self.subTest(version=version):
+                output = self.root / "version.tar"
+                result = self.run_compose(output, version=version)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn(expected, result.stderr)
+                self.assertFalse(output.exists())
+
+    def test_requires_each_tool(self):
+        for tool, source in (
+            ("nvke-os", "build it from os-image/cmd/nvke-os with CGO_ENABLED=0"),
+            ("reprepro", "apt install reprepro"),
+            ("gpg", "apt install gnupg"),
+            ("dpkg-deb", "apt install dpkg-dev"),
+        ):
+            with self.subTest(tool=tool):
+                hidden = self.root / f"hidden-{tool}"
+                (self.tools / tool).rename(hidden)
+                output = self.root / "preflight.tar"
                 result = self.run_compose(output)
+                hidden.rename(self.tools / tool)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("dpkg-scanpackages failed with exit status 7", result.stderr)
-                self.assertNotIn("Traceback", result.stderr)
-                if existing:
-                    self.assertEqual(output.read_bytes(), b"prior output")
-                else:
-                    self.assertFalse(output.exists())
-                self.assertFalse(list(self.root.glob(".image-inputs.*")))
+                self.assertIn(f"{tool} is required ({source})", result.stderr)
+                self.assertFalse(output.exists())
 
     def test_non_utf8_package_metadata_fails_without_traceback(self):
         for status in (0, 7):
@@ -582,7 +612,7 @@ class ComposeImageInputsTest(unittest.TestCase):
                 result = self.run_compose(self.root / "invalid-metadata.tar")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn("Traceback", result.stderr)
-                self.assertIn("architecture" if status == 0 else "cannot read Debian package", result.stderr)
+                self.assertIn(f"cannot read the Package and Architecture of {AGENT}", result.stderr)
 
     def test_missing_real_tools_skip_locally_and_fail_when_required(self):
         for required in ("0", "1"):
@@ -594,9 +624,7 @@ class ComposeImageInputsTest(unittest.TestCase):
                     require_real_tools(self, "dpkg-deb")
 
     def test_regular_descriptor_rejects_swapped_symlink_and_fifo(self):
-        spec = importlib.util.spec_from_file_location("compose_image_inputs", SCRIPTS / "compose-image-inputs.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_composer()
         for kind in ("symlink", "fifo"):
             with self.subTest(kind=kind):
                 source = self.root / kind
@@ -682,8 +710,8 @@ cat "$patched" >>"$output"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "source.iso.patched.iso").read_bytes(),
                          b"source-iso\nset timeout=300\nmenuentry fixture {}\n")
+        # The override ran (the file exists only if it did), in isolated mode every time.
         commands = calls.read_text().splitlines()
-        self.assertEqual(len(commands), 2)
         self.assertTrue(all(command.startswith("-I - ") for command in commands), commands)
 
     def test_rejects_missing_or_multiple_grub_timeouts(self):

@@ -103,14 +103,15 @@ version=${VERSION:-$(git -C "$repo" describe --tags --always --dirty --match 'v*
   done
   cat "$guest_script"
 } | nke-builder-ssh root@127.0.0.1 'bash -s'
-# debs/ is the builder's own tree, so stale debs are deleted there; the output
-# directory itself belongs to the caller and keeps whatever else is in it.
+# debs/ is the signed suite the guest published, the builder's own tree, so
+# files an earlier build left there are deleted; the output directory itself
+# belongs to the caller and keeps whatever else is in it, an older build's
+# nvke-agent.deb included.
 rsync -a --exclude=/debs -e nke-builder-ssh \
   "root@127.0.0.1:$work/artifacts/" "$artifacts/"
 rsync -a --delete -e nke-builder-ssh \
   "root@127.0.0.1:$work/artifacts/debs/" "$artifacts/debs/"
-for expected in nvke-agent.deb debs/Packages; do
-  [[ -e "$artifacts/$expected" ]] ||
-    { echo "Builder produced no $expected; see $log" >&2; exit 1; }
-done
+expected=debs/nvke-archive-keyring.gpg
+[[ -e "$artifacts/$expected" ]] ||
+  { echo "Builder produced no $expected; see $log" >&2; exit 1; }
 echo "Packages returned to $artifacts"

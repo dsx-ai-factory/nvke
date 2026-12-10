@@ -2,7 +2,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Compose authenticated component outputs into the NVKE Packer input archive."""
+"""Compose authenticated component outputs into the NVKE Packer input archive.
+
+The archive holds the provisioner files and debs/, the signed local apt
+repository that nvke-os publish builds from the agent and the bound debs.
+"""
 
 from __future__ import annotations
 
@@ -24,6 +28,15 @@ MAX_PACKAGES = 16384
 MAX_PACKAGE_BYTES = 1 << 30
 MAX_TOTAL_PACKAGE_BYTES = 7 << 30
 MAX_ARCHIVE_BYTES = MAX_TOTAL_PACKAGE_BYTES + MAX_ARCHIVE_MEMBERS * 1024 + tarfile.RECORDSIZE
+AGENT_DEB = "nvke-agent.deb"
+CALICO_MANIFESTS_PREFIX = "nvke-cni-calico-manifests-"
+# The tools the composer and nvke-os publish run, and where to get each.
+TOOLS = {
+    "nvke-os": "build it from os-image/cmd/nvke-os with CGO_ENABLED=0",
+    "reprepro": "apt install reprepro",
+    "gpg": "apt install gnupg",
+    "dpkg-deb": "apt install dpkg-dev",
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -33,6 +46,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", type=pathlib.Path, required=True)
     parser.add_argument("--source-date-epoch", type=int, required=True)
     parser.add_argument("--architecture", choices=("amd64", "arm64"), required=True)
+    parser.add_argument("--version", required=True, help="image version for nvke-os publish; the suite is nvke-<version>")
     return parser.parse_args()
 
 
@@ -184,16 +198,31 @@ def install_file(
     return copied
 
 
-def require_architecture(package: pathlib.Path, architecture: str) -> None:
+def read_package(deb: pathlib.Path, architecture: str) -> str:
+    """Return deb's Package, refusing an Architecture other than architecture or all."""
     result = subprocess.run(
-        ["dpkg-deb", "-f", str(package), "Architecture"],
+        ["dpkg-deb", "--field", str(deb), "Package", "Architecture"],
         check=False, capture_output=True, text=True, errors="replace", timeout=30,
     )
     if result.returncode:
-        raise SystemExit(f"cannot read Debian package architecture for {package.name}: {result.stderr.strip()}")
-    observed = result.stdout.strip()
+        raise SystemExit(f"cannot read the Package and Architecture of {deb.name}: {result.stderr.strip()}")
+    fields = {}
+    for line in result.stdout.splitlines():
+        name, _, value = line.partition(":")
+        fields[name] = value.strip()
+    package, observed = fields.get("Package"), fields.get("Architecture")
+    if not package or not observed:
+        raise SystemExit(f"cannot read the Package and Architecture of {deb.name}")
     if observed not in (architecture, "all"):
-        raise SystemExit(f"package {package.name!r} has architecture {observed!r}, expected {architecture!r} or 'all'")
+        raise SystemExit(
+            f"package {package!r} in {deb.name} has architecture {observed!r}, expected {architecture!r} or 'all'"
+        )
+    return package
+
+
+def matching(packages: dict[str, str], names, match) -> list[str]:
+    """Name each deb among names whose Package matches, by Package and file."""
+    return [f"{packages[name]} in {name}" for name in sorted(names) if match(packages[name])]
 
 
 def write_deterministic_archive(source: pathlib.Path, output: pathlib.Path, epoch: int) -> None:
@@ -220,9 +249,11 @@ def main() -> None:
     args = parse_args()
     if args.source_date_epoch <= 0:
         raise SystemExit("--source-date-epoch must be a positive integer")
-    for tool in ("dpkg-deb", "dpkg-scanpackages"):
-        if shutil.which(tool) is None:
-            raise SystemExit(f"{tool} is required (apt install dpkg-dev)")
+    if not args.version:
+        raise SystemExit("--version must not be empty")
+    missing = [f"{tool} is required ({hint})" for tool, hint in TOOLS.items() if shutil.which(tool) is None]
+    if missing:
+        raise SystemExit("\n".join(missing))
 
     output = args.output.absolute()
     output.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
@@ -232,8 +263,10 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix=".image-inputs.", dir=output.parent) as temporary:
         temporary_root = pathlib.Path(temporary)
         stage = temporary_root / "root"
-        debs = stage / "debs"
-        debs.mkdir(mode=0o755, parents=True)
+        stage.mkdir()
+        # Publish's input stays out of the stage, which becomes the archive.
+        scratch = temporary_root / "debs"
+        scratch.mkdir()
 
         agent = args.materials_dir / "agent"
         total_bytes = require_regular(agent, "agent package").st_size
@@ -244,12 +277,16 @@ def main() -> None:
         if total_bytes > MAX_TOTAL_PACKAGE_BYTES:
             raise SystemExit("image inputs exceed their total package byte budget")
         total_bytes = install_file(
-            agent, stage / "nvke-agent.deb", 0o644,
+            agent, scratch / AGENT_DEB, 0o644,
             max_bytes=min(MAX_PACKAGE_BYTES, MAX_TOTAL_PACKAGE_BYTES),
         )
         if total_bytes == 0:
             raise SystemExit("agent package is empty")
-        require_architecture(stage / "nvke-agent.deb", args.architecture)
+        # Each staged deb's Package, by file name. The checks below read these, never a file name.
+        packages = {AGENT_DEB: read_package(scratch / AGENT_DEB, args.architecture)}
+        # provision.sh installs the agent by this name.
+        if packages[AGENT_DEB] != "nvke-agent":
+            raise SystemExit(f"agent package has Package {packages[AGENT_DEB]!r}, expected 'nvke-agent'")
         for name, mode in (
             ("nvke-agent-spire.conf", 0o644),
             ("wait-spiffe-socket.sh", 0o755),
@@ -261,39 +298,50 @@ def main() -> None:
         ):
             install_file(args.source_files_dir / name, stage / name, mode)
 
-        names: set[str] = set()
+        names = {AGENT_DEB}
         for binding in ARCHIVE_BINDINGS:
             previous_names = names.copy()
-            total_bytes = stage_archive_debs(args.materials_dir / binding, debs, names, total_bytes)
+            total_bytes = stage_archive_debs(args.materials_dir / binding, scratch, names, total_bytes)
             binding_names = names - previous_names
-            if binding == "spire-agent" and len([name for name in binding_names if name.startswith("spire-agent_")]) != 1:
-                raise SystemExit("spire-agent binding must contain exactly one spire-agent_*.deb")
             for name in sorted(binding_names):
-                require_architecture(debs / name, args.architecture)
-        if len(list(debs.glob("spire-agent_*.deb"))) != 1:
-            raise SystemExit("image inputs must contain exactly one spire-agent_*.deb across all bindings")
+                packages[name] = read_package(scratch / name, args.architecture)
+            if binding == "spire-agent":
+                spire = matching(packages, binding_names, lambda package: package == "spire-agent")
+                if len(spire) != 1:
+                    raise SystemExit("the spire-agent binding must hold exactly one deb whose Package is "
+                                     f"spire-agent, found: {', '.join(spire) or 'none'}")
+        spire = matching(packages, packages, lambda package: package == "spire-agent")
+        if len(spire) != 1:
+            raise SystemExit("image inputs must hold exactly one deb whose Package is spire-agent, "
+                             f"found: {', '.join(spire)}")
         # provision.sh installs it by name; two versions would make the pick apt's.
-        if len(list(debs.glob("doca-openvswitch-switch_*.deb"))) != 1:
-            raise SystemExit("image inputs must contain exactly one doca-openvswitch-switch_*.deb across all bindings")
-        if len(list(debs.glob("nvke-cni-calico-manifests-*.deb"))) > 1:
-            raise SystemExit("calico inputs must contain at most one nvke-cni-calico-manifests-*.deb")
+        doca = matching(packages, packages, lambda package: package == "doca-openvswitch-switch")
+        if len(doca) != 1:
+            raise SystemExit("image inputs must hold exactly one deb whose Package is doca-openvswitch-switch, "
+                             f"found: {', '.join(doca) or 'none'}")
+        calico = matching(packages, packages, lambda package: package.startswith(CALICO_MANIFESTS_PREFIX))
+        if len(calico) > 1:
+            raise SystemExit(f"image inputs must hold at most one deb whose Package starts with "
+                             f"{CALICO_MANIFESTS_PREFIX}, found: {', '.join(calico)}")
 
-        environment = os.environ.copy()
-        environment.update({"LC_ALL": "C", "LANG": "C", "TZ": "UTC"})
-        try:
-            with (debs / "Packages").open("xb") as index:
-                subprocess.run(
-                    ["dpkg-scanpackages", "--multiversion", ".", "/dev/null"],
-                    cwd=debs,
-                    env=environment,
-                    check=True,
-                    stdin=subprocess.DEVNULL,
-                    stdout=index,
-                    timeout=300,
-                )
-        except subprocess.CalledProcessError as exc:
-            raise SystemExit(f"dpkg-scanpackages failed with exit status {exc.returncode}") from exc
-        (debs / "Packages").chmod(0o644)
+        # No timeout: a killed publish would leave its gpg-agent and private
+        # key behind. Its stdout and stderr are the composer's.
+        published = subprocess.run(
+            [
+                "nvke-os", "publish",
+                "--debs", str(scratch),
+                "--out", str(stage / "debs"),
+                "--version", args.version,
+                "--arch", args.architecture,
+                "--packages-dir", str(pathlib.Path(__file__).resolve().parents[2] / "packages"),
+            ],
+            check=False,
+            stdin=subprocess.DEVNULL,
+        )
+        if published.returncode:
+            raise SystemExit(f"nvke-os publish failed with exit status {published.returncode}")
+        # The repository's pool holds these debs now.
+        shutil.rmtree(scratch)
 
         staged_output = temporary_root / "image-inputs.tar"
         write_deterministic_archive(stage, staged_output, args.source_date_epoch)

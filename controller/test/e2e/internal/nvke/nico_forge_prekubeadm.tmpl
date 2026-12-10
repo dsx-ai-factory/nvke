@@ -10,8 +10,9 @@ The package versions are inputs for the same reason the OS image is: a
 qualification run exists to pin them.
 
 Every NVKE package installed here comes from the image's own apt repository,
-the flat file: repo that os-image/packer/scripts/provision.sh stages under
-/usr/lib/nvke/debs and indexes at bake time. No NVKE apt source is configured
+the signed file: repository that os-image/packer/scripts/provision.sh installs
+under /usr/lib/nvke/debs, with its key, from the kubernetes component of the
+build's suite, and indexes at bake time. No NVKE apt source is configured
 on the node, so what it installs is what the image carries, and the versions
 below have to be ones that image locks. A version it does not carry resolves to
 no candidate and fails here. That is the intended answer: a node reaching a
@@ -37,8 +38,9 @@ smoke-tested with, which is the same defect this file fixes for the NVKE
 packages.
 
 nke-agent and spire-agent are deliberately absent. The image builds both as
-.debs from this checkout's source at bake time and installs them with dpkg, so
-their versions are the checkout's `git describe` and they are the builds under
+.debs from this checkout's source at bake time and installs them with apt from
+the build's signed suite, so their versions are the checkout's `git describe`
+and they are the builds under
 qualification (os-image/AGENTS.md, os-image/SPEC.md). spire-agent also owns the
 systemd units, the first-boot renderer and the TPM plugin checksum that
 agent.conf resolves against. A node without a baked agent is the

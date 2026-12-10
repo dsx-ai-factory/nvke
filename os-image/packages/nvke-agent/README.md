@@ -15,7 +15,8 @@ make -C agent deb-arm64
 These targets build the binaries, check libc linkage, and invoke nfpm. Outputs
 are `agent/bin/nvke-agent_<version>_<arch>.deb`. Set `DEB_OUTPUT` to choose an
 exact output path, or `NFPM_BIN` to use an existing nfpm executable. Packer uses
-the same targets and installs the result with dpkg.
+the same targets, publishes the package into the build's signed suite and
+installs it from there with apt.
 
 Normal package installation enables and restarts the agent. Image baking sets
 `NKE_AGENT_SKIP_START=1` to enable it without starting it before instance identity

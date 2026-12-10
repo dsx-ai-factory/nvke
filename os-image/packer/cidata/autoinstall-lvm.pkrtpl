@@ -109,7 +109,7 @@ autoinstall:
     - openssh-server
     - tpm2-tools
     # Open vSwitch is DOCA's doca-openvswitch-switch, installed by
-    # scripts/provision.sh from the image's local repo, not from this list.
+    # scripts/provision.sh from the build's signed suite, not from this list.
     # kubeadm preflight requires conntrack and warns without socat/ethtool;
     # iproute2 is Priority: important and already on the base image.
     - iptables

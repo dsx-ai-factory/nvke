@@ -275,15 +275,16 @@ class GuestUpdaterTest(unittest.TestCase):
                 shutil.copy(PACKER_DIR / "scripts/fetch-artifacts.sh", scripts)
                 files = repo / "os-image/files"
                 files.mkdir()
-                for name in (
-                    "00-dhcp-all.yaml",
-                    "99-disable-network-config.cfg",
-                    "nvke-agent-spire.conf",
-                    "wait-spiffe-socket.sh",
-                    "conntrack-tune.service",
-                    "configure-conntrack.sh",
-                    "10-nke-conntrack-timeouts.conf",
-                ):
+                staged_modes = {
+                    "00-dhcp-all.yaml": 0o644,
+                    "99-disable-network-config.cfg": 0o644,
+                    "nvke-agent-spire.conf": 0o644,
+                    "wait-spiffe-socket.sh": 0o755,
+                    "conntrack-tune.service": 0o644,
+                    "configure-conntrack.sh": 0o755,
+                    "10-nke-conntrack-timeouts.conf": 0o644,
+                }
+                for name in staged_modes:
                     shutil.copy(PACKER_DIR.parent / "files" / name, files)
                 updater = repo / "agent/bin/linux_arm64/nvke-agent-updater"
                 updater.parent.mkdir(parents=True)
@@ -292,20 +293,45 @@ class GuestUpdaterTest(unittest.TestCase):
                 artifacts.mkdir()
                 tools = root / "tools"
                 tools.mkdir()
-                # Keep the real fetch script and shell; replace compilation and
-                # guest-only cache setup, which cannot run on the test host.
-                for name in ("mkdir", "ln", "go", "check-ubuntu-elf", "readelf"):
+                logs = root / "logs"
+                logs.mkdir()
+                # Keep the real fetch script and shell; replace compilation,
+                # publishing and guest-only cache setup, which cannot run on the
+                # test host. publish's tools only need to be found.
+                for name in ("mkdir", "ln", "check-ubuntu-elf", "readelf", "reprepro", "gpg", "dpkg-deb"):
                     tool = tools / name
                     tool.write_text("#!/bin/sh\nexit 0\n")
                     tool.chmod(0o755)
-                make = tools / "make"
-                make.write_text('#!/bin/sh\nprintf "%s OCI_BIN=%s CC=%s\\n" "$*" "${OCI_BIN:-unset}" "${CC:-unset}" >> "$TEST_MAKE_LOG"\n')
-                make.chmod(0o755)
-                log = root / "make.log"
+                record = '''#!/usr/bin/env python3
+import json, os, shutil, sys
+from pathlib import Path
+args = sys.argv[1:]
+with open(Path(os.environ["TEST_LOG"]) / (Path(sys.argv[0]).name + ".jsonl"), "a") as log:
+    debs = os.listdir(args[args.index("--debs") + 1]) if "--debs" in args else None
+    log.write(json.dumps({"argv": args, "env": dict(os.environ), "debs": debs}) + "\\n")
+'''
+                # make writes a fixture deb named after the package it builds.
+                (tools / "make").write_text(record + '''
+values = dict(arg.split("=", 1) for arg in args if "=" in arg)
+package = Path(args[args.index("-C") + 1]).name
+Path(values["DEB_OUTPUT"] if package == "agent" else Path(values["OUT_DIR"], package + ".deb")).write_text(package)
+''')
+                # go builds the stub nvke-os, which publishes a keyring and nothing more.
+                (tools / "go").write_text(record + 'shutil.copy(os.environ["TEST_NVKE_OS"], args[args.index("-o") + 1])\n')
+                (root / "nvke-os").write_text(record + '''
+out = Path(args[args.index("--out") + 1])
+out.mkdir()
+(out / "nvke-archive-keyring.gpg").write_text("keyring")
+''')
+                for stub in (tools / "make", tools / "go", root / "nvke-os"):
+                    stub.chmod(0o755)
                 env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}",
                                     "REPO_ROOT": str(repo), "ARCH": "arm64",
                                     "NKE_TARGET_UBUNTU_SERIES": "26.04",
-                                    "ARTIFACTS_DIR": str(artifacts), "TEST_MAKE_LOG": str(log),
+                                    "ARTIFACTS_DIR": str(artifacts), "TEST_LOG": str(logs),
+                                    "TEST_NVKE_OS": str(root / "nvke-os"),
+                                    # The guests export VERSION: their checkout has no .git.
+                                    "VERSION": "v1.2.3",
                                     "IMDS_AGENT_FILE": "/guest/materials/imds",
                                     "IMDS_AGENT_SHA256": "a" * 64, "IMDS_AGENT_ARCH": "arm64"}
                 env.pop("SOURCE_ROOT", None)
@@ -316,28 +342,28 @@ class GuestUpdaterTest(unittest.TestCase):
                     env=env, text=True, capture_output=True, timeout=15,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                calls = log.read_text().splitlines()
-                self.assertEqual(len(calls), 6, calls)
-                self.assertIn(f"-C {repo}/agent deb-arm64", calls[0])
-                self.assertIn(f"-C {repo}/os-image/packages/doca-ovs debs", calls[5])
-                self.assertIn("UBUNTU_SERIES=26.04", calls[5])
-                self.assertIn("IMDS_AGENT_FILE=/guest/materials/imds", calls[4])
-                self.assertIn("IMDS_AGENT_SHA256=" + "a" * 64, calls[4])
-                self.assertIn("IMDS_AGENT_ARCH=arm64", calls[4])
-                # The guest has podman, not docker; cni-ovn builds its image with it.
-                ovn = [call for call in calls if "/os-image/packages/cni-ovn debs" in call]
-                self.assertEqual(len(ovn), 1, calls)
-                self.assertIn("OCI_BIN=podman", ovn[0])
+                calls = [json.loads(line) for line in (logs / "make.jsonl").read_text().splitlines()]
+                builds = {Path(call["argv"][call["argv"].index("-C") + 1]): call for call in calls}
+                packages = ("kubeadm-distro", "cni-calico", "cni-ovn", "spire-agent", "doca-ovs")
+                self.assertEqual(set(builds), {repo / "agent", *(repo / "os-image/packages" / p for p in packages)})
+                agent = builds[repo / "agent"]
+                self.assertIn("deb-arm64", agent["argv"])
                 # Both guests put the compiler on PATH.
-                self.assertIn("CC=nke-ubuntu-cc", calls[0])
-                self.assertTrue((artifacts / "00-dhcp-all.yaml").is_file())
-                self.assertTrue((artifacts / "99-disable-network-config.cfg").is_file())
-                self.assertTrue((artifacts / "nvke-agent-spire.conf").is_file())
+                self.assertEqual(agent["env"].get("CC"), "nke-ubuntu-cc")
+                self.assertIn("UBUNTU_SERIES=26.04", builds[repo / "os-image/packages/doca-ovs"]["argv"])
+                spire = builds[repo / "os-image/packages/spire-agent"]["argv"]
+                for value in ("IMDS_AGENT_FILE=/guest/materials/imds", "IMDS_AGENT_SHA256=" + "a" * 64,
+                              "IMDS_AGENT_ARCH=arm64"):
+                    self.assertIn(value, spire)
+                # The guest has podman, not docker; cni-ovn builds its image with it.
+                self.assertEqual(builds[repo / "os-image/packages/cni-ovn"]["env"].get("OCI_BIN"), "podman")
+                # Every package's deb reaches publish.
+                publish = json.loads((logs / "nvke-os.jsonl").read_text().splitlines()[-1])
+                self.assertLessEqual({"nvke-agent.deb", *(p + ".deb" for p in packages)}, set(publish["debs"]))
+                self.assertTrue((artifacts / "debs/nvke-archive-keyring.gpg").is_file())
                 # provision.sh installs these from the artifacts directory, so
                 # each must arrive byte-for-byte, with the mode it is installed with.
-                for name, mode in (("conntrack-tune.service", 0o644),
-                                   ("configure-conntrack.sh", 0o755),
-                                   ("10-nke-conntrack-timeouts.conf", 0o644)):
+                for name, mode in staged_modes.items():
                     staged = artifacts / name
                     self.assertTrue(staged.is_file(), name)
                     self.assertEqual(stat.S_IMODE(staged.stat().st_mode), mode, name)

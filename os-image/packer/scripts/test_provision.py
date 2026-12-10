@@ -1,10 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Exercise provision.sh's release gate without touching the host."""
+"""Exercise provision.sh's release gate and boot-smoke.sh's blocks without touching the host."""
 
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -56,25 +58,13 @@ class ProvisionSeriesGateTest(unittest.TestCase):
             self.assertIn("reached-sudo", result.stderr)
 
 
-class ProvisionRunsTheImageTestsTest(unittest.TestCase):
-    """Where provision.sh runs image-tests/test_ubuntu_snapshot.py (#2206)."""
+BOOT_SMOKE = SCRIPT.with_name("boot-smoke.sh")
 
-    def setUp(self):
-        self.lines = SCRIPT.read_text().splitlines()
 
-    def index(self, needle):
-        hits = [i for i, line in enumerate(self.lines) if needle in line and not line.lstrip().startswith("#")]
-        self.assertEqual(len(hits), 1, f"{needle!r} at {hits}")
-        return hits[0]
-
-    def test_image_tests_run_after_cleanup_while_the_indexes_still_exist(self):
-        tests = self.index("python3 /var/tmp/test_ubuntu_snapshot.py")
-        self.assertLess(self.index("sudo apt-get -y --purge autoremove"), tests)
-        self.assertLess(tests, self.index("sudo rm -rf /var/lib/apt/lists/*"))
-
-    def test_the_image_tests_do_not_stay_in_the_image(self):
-        self.assertLess(self.index("python3 /var/tmp/test_ubuntu_snapshot.py"),
-                        self.index("rm -f /var/tmp/test_ubuntu_snapshot.py"))
+def boot_smoke_block(name):
+    """The lines of boot-smoke.sh between `# BEGIN <name>` and `# END <name>`."""
+    block = BOOT_SMOKE.read_text().split(f"# BEGIN {name}", 1)[1].split(f"# END {name}", 1)[0]
+    return block.split("\n", 1)[1]  # the rest of the BEGIN line is prose
 
 
 SNAPSHOT = "https://snapshot.ubuntu.com/ubuntu/20261119T000000Z"
@@ -90,6 +80,8 @@ Suites: noble-security
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 """
+LOCAL_REPO = "file:/usr/lib/nvke/debs/"
+CATALOG = "deb [signed-by=/usr/share/keyrings/nvke-archive-keyring.gpg] file:/usr/lib/nvke/debs nvke-1.2.3 kubernetes\n"
 
 
 def python_apt():
@@ -104,9 +96,7 @@ class BootSmokeSourcesTest(unittest.TestCase):
     """boot-smoke's apt-sources block, with this host's python3-apt reading fixture sources (#2206)."""
 
     def run_block(self, files, expected=""):
-        text = SCRIPT.with_name("boot-smoke.sh").read_text()
-        block = text.split("# BEGIN apt-sources-check", 1)[1].split("# END apt-sources-check", 1)[0]
-        block = block.split("\n", 1)[1]  # the rest of the BEGIN line is prose
+        block = boot_smoke_block("apt-sources-check")
         with tempfile.TemporaryDirectory() as tmp:
             etc = Path(tmp) / "apt"
             (etc / "sources.list.d").mkdir(parents=True)
@@ -122,10 +112,10 @@ class BootSmokeSourcesTest(unittest.TestCase):
 
     def image(self, **extra):
         # What a real image carries: 24.04's comment-only sources.list, the
-        # rendered snapshot template, the local repo, curtin's ignored backup.
+        # rendered snapshot template, the signed catalog, curtin's ignored backup.
         files = {"sources.list": "# Ubuntu sources have moved to /etc/apt/sources.list.d/ubuntu.sources\n",
                  "sources.list.d/ubuntu.sources": SNAPSHOT_SOURCES,
-                 "sources.list.d/nke-local.list": "deb [trusted=yes] file:/usr/lib/nvke/debs ./\n",
+                 "sources.list.d/nke-local.list": CATALOG,
                  "sources.list.d/ubuntu.sources.curtin.orig": "URIs: http://ports.ubuntu.com/ubuntu-ports/\n"}
         files.update(extra)
         return files
@@ -141,7 +131,9 @@ class BootSmokeSourcesTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_disabled_stanza_passes(self):
-        disabled = "Enabled: no\nTypes: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: noble\nComponents: main\n"
+        # Neither its URI nor its options count: apt does not read it.
+        disabled = ("Enabled: no\nTypes: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: noble\n"
+                    "Components: main\nTrusted: yes\n")
         result = self.run_block(self.image(**{"sources.list.d/off.sources": disabled}), SNAPSHOT)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -178,16 +170,178 @@ class BootSmokeSourcesTest(unittest.TestCase):
         self.assertFailsNaming(self.run_block(self.image(**{"sources.list.d/older.list": older}), SNAPSHOT),
                                "20261118T000000Z")
 
+    def test_an_unverified_or_missing_catalog_fails(self):
+        # The snapshot is present in each case, so only the catalog's own rules fail.
+        cases = {
+            "the old trusted=yes flat repo": (
+                {"sources.list.d/nke-local.list": "deb [trusted=yes] file:/usr/lib/nvke/debs ./\n"},
+                f"{LOCAL_REPO} carries trusted=yes"),
+            "the catalog without signed-by": (
+                {"sources.list.d/nke-local.list": "deb file:/usr/lib/nvke/debs nvke-1.2.3 kubernetes\n"},
+                f"{LOCAL_REPO} is signed-by no keyring"),
+            "the catalog signed by another keyring": (
+                {"sources.list.d/nke-local.list": CATALOG.replace("nvke-archive-keyring.gpg", "other-keyring.gpg")},
+                "is signed-by /usr/share/keyrings/other-keyring.gpg"),
+            "a snapshot stanza with Trusted: yes": (
+                # After a comment line, which apt skips.
+                {"sources.list.d/ubuntu.sources": SNAPSHOT_SOURCES + "# this pocket only\nTrusted: yes\n"},
+                f"{SNAPSHOT}/ carries trusted=yes"),
+            "no catalog source": (
+                {"sources.list.d/nke-local.list": ""},
+                f"no apt source is {LOCAL_REPO}"),
+        }
+        for name, (files, offence) in cases.items():
+            with self.subTest(name):
+                self.assertFailsNaming(self.run_block(self.image(**files), SNAPSHOT), offence)
+
+
+def stanza(package, version, arch="amd64", **fields):
+    """One stanza of a Packages index."""
+    fields = {"Package": package, "Version": version, "Architecture": arch, **fields}
+    return "".join(f"{name}: {value}\n" for name, value in fields.items())
+
+
+MAIN = [stanza("spire-agent", "1.13.0"),
+        stanza("nvke-agent", "1.2.3-1"),
+        stanza("nvke-cni-calico-manifests-3.30.2", "3.30.2", Depends="nvke-agent")]
+KUBERNETES = [stanza("nvke-kubeadm-distro-1.36.3", "1.36.3-1", Provides="nvke-kubeadm-distro, nke-kubeadm-distro-1.36.3"),
+              stanza("nvke-cni-calico-images-3.30.2", "3.30.2"),
+              stanza("nvke-kubeadm-distro", "1"),  # the virtual name is no stream
+              stanza("nvke-kubeadm-distro-1.35.3", "1.35.3-1", Provides="nvke-kubeadm-distro, nke-kubeadm-distro-1.35.3")]
+AMD64_EXPECTATIONS = "1.2.3-1\nnvke-kubeadm-distro-1.35.3 nvke-kubeadm-distro-1.36.3\n"
+
+
+class PublishedExpectationsTest(unittest.TestCase):
+    """boot-smoke's published-expectations block, reading fixture trees of Packages text."""
+
+    def publish(self, repo, arch, main, kubernetes, suite="nvke-1.2.3"):
+        for component, stanzas in (("main", main), ("kubernetes", kubernetes)):
+            packages = repo / "dists" / suite / component / f"binary-{arch}" / "Packages"
+            packages.parent.mkdir(parents=True, exist_ok=True)
+            packages.write_text("\n".join(stanzas))
+
+    def tree(self, repo, main=MAIN, kubernetes=KUBERNETES):
+        self.publish(repo, "amd64", main, kubernetes)
+        self.publish(repo, "arm64", [stanza("nvke-agent", "9.9.9-1", "arm64")],
+                     [stanza("nvke-kubeadm-distro-1.37.2", "1.37.2-1", "arm64")])
+
+    def run_block(self, root, arch="amd64", published_repo=None):
+        script = ("set -euo pipefail\nROOT=$1\nimage_arch=$2\n" + boot_smoke_block("published-expectations")
+                  + 'printf "%s\\n" "${published_agent_version}" "${published_streams}"\n')
+        env = {name: value for name, value in os.environ.items() if name != "NVKE_PUBLISHED_REPO"}
+        if published_repo is not None:
+            env["NVKE_PUBLISHED_REPO"] = str(published_repo)
+        return subprocess.run(["bash", "-c", script, "boot-smoke", str(root), arch],
+                              env=env, capture_output=True, text=True, check=False)
+
+    def test_one_suite_yields_the_agent_version_and_the_streams_of_the_image_arch(self):
+        for arch, expected in (("amd64", AMD64_EXPECTATIONS), ("arm64", "9.9.9-1\nnvke-kubeadm-distro-1.37.2\n")):
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp) / "debs"
+                self.tree(repo)
+                result = self.run_block(Path(tmp), arch, repo)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
+
+    def test_unset_or_empty_reads_the_tree_prepare_artifacts_left(self):
+        for published_repo in (None, ""):
+            with self.subTest(NVKE_PUBLISHED_REPO=published_repo), tempfile.TemporaryDirectory() as tmp:
+                self.tree(Path(tmp) / "artifacts" / "debs")
+                result = self.run_block(Path(tmp), published_repo=published_repo)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, AMD64_EXPECTATIONS)
+
+    def test_an_unusable_tree_fails_naming_it(self):
+        def two_suites(repo):
+            self.tree(repo)
+            self.publish(repo, "amd64", MAIN, KUBERNETES, suite="nvke-1.2.4")
+
+        cases = {
+            "missing tree": lambda repo: None,
+            "no suite": lambda repo: (repo / "dists").mkdir(parents=True),
+            "two suites": two_suites,
+            "no Packages for the image's architecture": lambda repo: self.publish(repo, "arm64", MAIN, KUBERNETES),
+            "two nvke-agent stanzas": lambda repo: self.tree(repo, main=MAIN + [stanza("nvke-agent", "1.2.3-2")]),
+            "no nvke-agent": lambda repo: self.tree(repo, main=MAIN[:1]),
+            "no stream": lambda repo: self.tree(repo, kubernetes=KUBERNETES[1:3]),
+        }
+        for name, make in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp) / "debs"
+                make(repo)
+                result = self.run_block(Path(tmp), published_repo=repo)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"NVKE_PUBLISHED_REPO={repo}", result.stderr)
+                self.assertEqual(result.stdout, "")
+
+
+class BootSmokeGuestHandoffTest(unittest.TestCase):
+    """boot-smoke's ssh hand-off: the guest's bash gets its five arguments intact, and the script on stdin."""
+
+    # Resolved before a test puts the guest's bash stub first on PATH.
+    BASH = shutil.which("bash")
+    STREAMS = "nvke-kubeadm-distro-1.35.3 nvke-kubeadm-distro-1.36.3"
+
+    def run_handoff(self, snapshot_uri):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, stdin, tools = Path(tmp) / "args", Path(tmp) / "stdin", Path(tmp) / "tools"
+            tools.mkdir()
+            stubs = {
+                # timeout runs its arguments after the duration.
+                "timeout": 'shift\nexec "$@"\n',
+                # ssh skips its options, then joins the words after the
+                # destination with single spaces, as OpenSSH does, into the
+                # line the remote shell runs.
+                "ssh": ('while [ $# -gt 0 ]; do\n'
+                        '  case $1 in -i|-p|-o) shift 2 ;; *) break ;; esac\n'
+                        'done\n'
+                        'shift\n'
+                        'exec sh -c "$*"\n'),
+                # The guest's bash records its arguments, NUL-separated, and its stdin.
+                "bash": (f"for arg; do printf '%s\\0' \"$arg\"; done >{shlex.quote(str(args))}\n"
+                         f"exec cat >{shlex.quote(str(stdin))}\n"),
+            }
+            for name, body in stubs.items():
+                # /bin/sh: `#!/usr/bin/env bash` would find the bash stub.
+                (tools / name).write_text("#!/bin/sh\n" + body)
+                (tools / name).chmod(0o755)
+            prelude = ("set -euo pipefail\nSSH_KEY=/nonexistent/id_ed25519\nSSH_PORT=2222\n"
+                       "ROOT_FS_LABEL=cloudimg-rootfs\ntarget_disk_bytes=21474836480\n"
+                       f"published_agent_version=1.2.3-1\npublished_streams='{self.STREAMS}'\n")
+            env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+            env.pop("UBUNTU_SNAPSHOT_URI", None)
+            if snapshot_uri is not None:
+                env["UBUNTU_SNAPSHOT_URI"] = snapshot_uri
+            result = subprocess.run([self.BASH, "-c", prelude + boot_smoke_block("guest-handoff")],
+                                    env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return args.read_text().split("\0")[:-1], stdin.read_text()
+
+    def test_the_guest_gets_each_argument_and_the_script(self):
+        script = boot_smoke_block("guest-handoff").split("<<'EOF'\n", 1)[1].split("\nEOF\n", 1)[0] + "\n"
+        for snapshot_uri in (None, "", SNAPSHOT):
+            with self.subTest(UBUNTU_SNAPSHOT_URI=snapshot_uri):
+                args, stdin = self.run_handoff(snapshot_uri)
+                self.assertEqual(args, ["-s", "--", "cloudimg-rootfs", "21474836480", snapshot_uri or "",
+                                        "1.2.3-1", self.STREAMS])
+                self.assertEqual(stdin, script)
+
 
 class PackerUploadsTheImageTestsTest(unittest.TestCase):
+    def provisioner(self, text, pattern):
+        """The one provisioner block of a Packer template that matches pattern."""
+        blocks = [block for block in text.split('provisioner "')[1:] if re.search(pattern, block)]
+        self.assertEqual(len(blocks), 1, pattern)
+        return blocks[0]
+
     def test_each_variant_uploads_the_image_tests_and_passes_the_snapshot(self):
         for variant in ("non-fde", "fde"):
             with self.subTest(variant=variant):
                 text = (SCRIPT.parent.parent / f"nvke-node-{variant}.pkr.hcl").read_text()
-                upload = text.index('destination = "/var/tmp/test_ubuntu_snapshot.py"')
-                provision = text.index('script           = "${local.project_root}/scripts/provision.sh"')
-                self.assertLess(upload, provision)
-                self.assertIn('"UBUNTU_SNAPSHOT_URI=${local.ubuntu_snapshot_uri}"', text[upload:provision + 1])
+                upload = self.provisioner(text, r'destination\s*=\s*"/var/tmp/test_ubuntu_snapshot\.py"')
+                self.assertRegex(upload, r'source\s*=\s*"\$\{local\.project_root\}/image-tests/test_ubuntu_snapshot\.py"')
+                provision = self.provisioner(text, r'script\s*=\s*"\$\{local\.project_root\}/scripts/provision\.sh"')
+                self.assertIn('"UBUNTU_SNAPSHOT_URI=${local.ubuntu_snapshot_uri}"', provision)
 
 
 if __name__ == "__main__":
