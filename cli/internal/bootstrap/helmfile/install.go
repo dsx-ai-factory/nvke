@@ -34,8 +34,9 @@ func Install(ctx context.Context, directory, entrypoint, kubeconfig string, diag
 	cmd.Cancel = func() error { return stopSync(cmd.Process.Pid) }
 	cmd.WaitDelay = time.Second
 	cmd.Dir = directory
-	// Use the cluster selected by bootstrap and the namespaces declared in the bundle.
-	// Inherited Helm and Helmfile settings can redirect either.
+	// In the environment passed to Helmfile, remove inherited namespace overrides
+	// so releases use the bundle's namespaces. Remove inherited connection overrides
+	// and set KUBECONFIG to the same path passed via --kubeconfig.
 	cmd.Env = slices.DeleteFunc(cmd.Environ(), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
 		return strings.HasPrefix(name, "HELM_KUBE") || name == "HELMFILE_KUBE_CONTEXT" ||
