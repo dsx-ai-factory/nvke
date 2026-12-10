@@ -53,7 +53,7 @@ TEST_PROCS ?= 5
 .PHONY: test
 test: fmt vet setup-envtest ginkgo ## Run controller envtest suite.
 	@$(COVERAGE_MKDIR)
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" $(GINKGO_FLAGS) --race --procs=$(TEST_PROCS) --cover --coverpkg=./... --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,) ./controllers/...
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" $(GINKGO_FLAGS) --race --procs=$(TEST_PROCS) --cover --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,) ./controllers/...
 
 .PHONY: test-update
 test-update: export TESTUTIL_UPDATE_EXPECTED=true
