@@ -41,6 +41,25 @@ type MachineMaterialization interface {
 	// place of the infrastructure provider's raw error. Returns "" when the
 	// provider has nothing to add; the caller then keeps the raw message.
 	DescribeStuckMachine(ctx context.Context, deps shared.MachineAdvanceDeps, nodePool db.NodePool, machine *clusterv1.Machine) (string, error)
+
+	// WaitForMachineReady performs one poll of the machine backing node. It
+	// returns Ready with the provider ID and IP once the machine has an
+	// address; an error (retried by the caller) while it does not.
+	WaitForMachineReady(ctx context.Context, deps shared.MachineWaitDeps, node db.Node, nodeSet db.NodeSet, nodePool db.NodePool, cluster db.Cluster) (shared.MachineWaitResult, error)
+
+	// DeleteMachine deletes the machine and its bootstrap data for node,
+	// optionally flagging healthIssue first and waiting for deletion.
+	DeleteMachine(ctx context.Context, deps shared.MachineDeleteDeps, node db.Node, healthIssue *string, wait bool) error
+
+	// SupportsHardReboot reports whether ApplyHardReboot and ClearHardReboot
+	// can be used with this provider.
+	SupportsHardReboot() bool
+
+	// ApplyHardReboot requests an out-of-band reboot stamped with annotation.
+	ApplyHardReboot(ctx context.Context, deps shared.MachineRebootDeps, node db.Node, annotation string) error
+
+	// ClearHardReboot withdraws a request made by ApplyHardReboot.
+	ClearHardReboot(ctx context.Context, deps shared.MachineRebootDeps, node db.Node) error
 }
 
 // GetMachineMaterialization selects the MachineMaterialization
