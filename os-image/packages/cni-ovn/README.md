@@ -117,6 +117,11 @@ can advance between the two runs, so resolve it once and pass the full commit to
 both (`bundle.sh` fails a build whose two locks pin different commits). Keep the
 default stream in step with `defaultOvnCniChartStream` in `agent/internal/agent/cni.go`.
 
+Delete the old stream's lock files in the same commit, unless `OVN_STREAMS`
+keeps it. With no `OVN_STREAMS` set, the image build publishes every stream
+that `lock/<arch>/` holds, and `nvke-os publish` fails the build if the build
+did not produce that stream's debs.
+
 ## Size
 
 `ovnkube` is the only image: every OVN role runs from it, so the

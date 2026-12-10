@@ -161,7 +161,8 @@ def _stage_archive_debs(archive, path, destination, names, total_bytes):
             raise SystemExit(f"package archive {path} has unsafe or unexpected member {member.name!r}")
         if name in names:
             raise SystemExit(f"duplicate Debian package filename {name!r}")
-        if len(names) >= MAX_PACKAGES:
+        # The standalone agent is outside the component budget.
+        if len(names) - (AGENT_DEB in names) >= MAX_PACKAGES:
             raise SystemExit(f"package archive {path} exceeds its package count budget ({MAX_PACKAGES})")
         if member.size == 0:
             raise SystemExit(f"package {name!r} is empty")

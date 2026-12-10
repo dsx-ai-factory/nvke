@@ -350,14 +350,17 @@ echo "Cleaning up package cache and trimming filesystem..."
 sudo apt-get -y --purge autoremove
 sudo apt-get clean
 
+# BEGIN image-tests
 # Image tests: every Ubuntu package came from the snapshot, and every other one
 # from the catalog or the build source (#2206). They read the indexes removed
-# below. The live archive pins nothing to test against, so an archive build
-# skips them; boot-smoke still checks its sources.
+# below, and the build source the cleanup below stops. The live archive pins
+# nothing to test against, so an archive build skips them; boot-smoke still
+# checks its sources.
 if [[ "${UBUNTU_SOURCE}" == snapshot ]]; then
   NVKE_BUILD_SOURCE_URI="${nvke_build_source_uri}" python3 /var/tmp/test_ubuntu_snapshot.py
 fi
 sudo rm -f /var/tmp/test_ubuntu_snapshot.py
+# END image-tests
 
 # BEGIN nvke-build-source-cleanup
 # Stop the build source and drop it, so the update after the cleanup below
@@ -377,7 +380,9 @@ trap - EXIT
 # untouched -- this only drops the separate per-package translation catalogs.
 # Keep each package's copyright file and symlinked doc directories: the SBOM
 # reads licenses from them. Links left dangling by the cleanup go too.
+# BEGIN apt-lists-removal
 sudo rm -rf /var/lib/apt/lists/*
+# END apt-lists-removal
 sudo find /usr/share/doc -mindepth 1 ! -type d ! -name copyright ! \( -type l ! -path '/usr/share/doc/*/*' \) -delete
 sudo find /usr/share/doc -mindepth 1 -type d -empty -delete
 sudo find /usr/share/doc -type l ! -exec test -e {} \; -delete
