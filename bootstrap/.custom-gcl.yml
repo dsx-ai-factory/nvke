@@ -11,6 +11,6 @@ plugins:
   - module: "sigs.k8s.io/logtools"
     import: "sigs.k8s.io/logtools/logcheck/gclplugin"
     version: v0.10.1
-  - module: "github.com/dsx-ai-factory/nvke/bootstrap"
-    import: "github.com/dsx-ai-factory/nvke/bootstrap/tools/deferredpatch"
-    path: .
+  - module: "github.com/dsx-ai-factory/nvke/cluster-service"
+    import: "github.com/dsx-ai-factory/nvke/cluster-service/tools/deferredpatch"
+    path: ../cluster-service

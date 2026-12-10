@@ -130,7 +130,7 @@ $(GINKGO): $(LOCALBIN)
 
 .PHONY: golangci-lint
 golangci-lint: $(GOLANGCI_LINT) ## Build custom golangci-lint with module plugins.
-$(GOLANGCI_LINT): .custom-gcl.yml $(wildcard tools/deferredpatch/*.go) go.mod go.sum Makefile | $(LOCALBIN)
+$(GOLANGCI_LINT): .custom-gcl.yml $(wildcard ../cluster-service/tools/deferredpatch/*.go) go.mod go.sum Makefile | $(LOCALBIN)
 	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION))
 	"$(GOLANGCI_LINT)" custom --destination "$(LOCALBIN)" --name golangci-lint-custom
 	mv -f "$(LOCALBIN)/golangci-lint-custom" "$(GOLANGCI_LINT)"
