@@ -5,6 +5,8 @@ package release
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -100,6 +102,18 @@ func TestWriteLock(t *testing.T) {
 	l, err := ParseLockStrict(out.Bytes())
 	require.NoError(t, err)
 	assert.Equal(t, testLock(), l)
+}
+
+// The documented example is an excerpt of a real lock, so it must stay
+// canonical: strict to read, and what WriteLock writes back.
+func TestExampleLock(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "examples", "26.04.lock.yaml"))
+	require.NoError(t, err)
+	l, err := ParseLockStrict(data)
+	require.NoError(t, err)
+	var out bytes.Buffer
+	require.NoError(t, WriteLock(&out, l))
+	assert.Equal(t, string(data), out.String())
 }
 
 func TestWriteLockRefusesInvalid(t *testing.T) {

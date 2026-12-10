@@ -40,35 +40,37 @@ kind: Lock
 metadata:
   name: nvke-node
   series: resolute
-  spec: "sha256:<digest of the parsed 26.04.yaml>"
-  resolver: {name: apt, version: "3.1.11", image: "docker.io/library/ubuntu@sha256:<…>"}
+  spec: "sha256:618b6562abe7a9441a638938fef1d57a2538b7a2af9b4cd8eb0715d9dbad3fe0"
+  resolver: {name: apt, version: "3.2.1", image: "docker.io/library/ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"}
 inputs:
   ubuntu:
     archive: "https://snapshot.ubuntu.com/ubuntu"
     snapshot: "20261119T000000Z"
   locks:
-    - {path: os-image/packages/doca-ovs/lock/3.5.0.lock, sha256: "<…>"}
-    - {path: os-image/packages/kubeadm-distro/lock/amd64/v1.37.2.lock, sha256: "<…>"}
+    - {path: os-image/packages/doca-ovs/lock/3.5.0.lock, sha256: "21dd97a9e31e408a248b12d0e17c93ff9e7dda70092e3ef961ca593d58be5594"}
+    - {path: os-image/packages/kubeadm-distro/lock/amd64/v1.37.2.lock, sha256: "c9c1eeecd0e95b8f7506e94030e9767f14665fd99eba6aaf494a2415c23e05e8"}
+    # …
 packages:
   amd64:
-    - {name: adduser, arch: all, version: "3.153ubuntu1", origin: ubuntu, size: 3532, sha256: "<…>", filename: pool/main/a/adduser/adduser_3.153ubuntu1_all.deb}
-    - {name: clevis, arch: amd64, version: "21-1ubuntu2", origin: ubuntu, layouts: [lvm-luks], size: 31420, sha256: "<…>", filename: pool/main/c/clevis/clevis_21-1ubuntu2_amd64.deb}
-    - {name: doca-openvswitch-switch, arch: amd64, version: "3.5.0052-1", origin: lock/doca-ovs, size: 2804116, sha256: "ecdb6e87f94d9a9c5aa51e89c8b635b1f364476f318a92782b46542407627745"}
-    - {name: libibverbs1, arch: amd64, version: "2607.0.8-1", origin: lock/doca-ovs, size: 68230, sha256: "1b0a704dde8bff7924c6f1a6d76d877ffb521c2b771bfc444e3b251848c51c16"}
+    - {name: adduser, arch: all, version: "3.153ubuntu1", origin: ubuntu, size: 194420, sha256: "78de3c5c3ec5657bcbdc10c2b2bcd9cedd78e6814182566f1522af422b26d3ce", filename: pool/main/a/adduser/adduser_3.153ubuntu1_all.deb}
+    - {name: clevis, arch: amd64, version: "20-1ubuntu2", origin: ubuntu, layouts: [lvm-luks], size: 23962, sha256: "b791df9158ad921d2698357491515158e06465cb4cd0dca2170a56dc498e2713", filename: pool/universe/c/clevis/clevis_20-1ubuntu2_amd64.deb}
+    - {name: doca-openvswitch-switch, arch: amd64, version: "3.5.0052-1", origin: lock/doca-ovs, size: 16895914, sha256: "ecdb6e87f94d9a9c5aa51e89c8b635b1f364476f318a92782b46542407627745"}
+    - {name: libibverbs1, arch: amd64, version: "2607.0.8-1", origin: lock/doca-ovs, size: 68322, sha256: "1b0a704dde8bff7924c6f1a6d76d877ffb521c2b771bfc444e3b251848c51c16"}
     - {name: nvke-agent, arch: amd64, origin: local/nvke}
     - {name: nvke-cni-ovn-images-2.4.2, arch: amd64, version: "1", origin: lock/cni-ovn, component: kubernetes, stream: ovn/2.4.2}
     - {name: nvke-kubeadm-distro-1.37.2, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.37.2}
-    - {name: nvke-node-base, arch: amd64, origin: render}
-    - {name: nvke-node-kata, arch: all, origin: render}
+    - {name: nvke-node-base, arch: all, origin: render}
+    - {name: nvke-node-sysconfig, arch: all, origin: local/nvke}
     - {name: spire-agent, arch: amd64, version: "1.14.1+tpm1.9.0-5", origin: lock/spire-agent}
     # …
   arm64:
-    - {name: linux-nvidia-64k-hwe-26.04, arch: arm64, version: "7.0.0-2003.3", origin: ubuntu, size: 1840, sha256: "<…>", filename: pool/main/l/linux-meta-nvidia-bos/linux-nvidia-64k-hwe-26.04_7.0.0-2003.3_arm64.deb}
+    - {name: linux-image-nvidia-64k-hwe-26.04, arch: arm64, version: "7.0.0-2024.25", origin: ubuntu, size: 2960, sha256: "bfc4bd9c820f89d4e51e9516b49cb6c7f24fe5475c73d7c5e558238c7bec4ff1", filename: pool/main/l/linux-meta-nvidia-bos/linux-image-nvidia-64k-hwe-26.04_7.0.0-2024.25_arm64.deb}
     # …
 ```
 
-The two DOCA hashes are real, from `os-image/packages/doca-ovs/lock/3.5.0.lock`.
-The other versions are illustrative.
+This is an excerpt of [`examples/26.04.lock.yaml`](examples/26.04.lock.yaml), itself
+cut from the lock `nvke-os lock` wrote for 26.04. `TestExampleLock` keeps that
+file canonical: it must read strictly and write back byte for byte.
 
 ## Fields
 
