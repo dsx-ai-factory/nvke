@@ -25,6 +25,10 @@ cmd/nvke-os-node/         # node CLI: manifest and verify only
 internal/check/           # dial + gRPC reflection / GetKubeadmStatus
 internal/oscli/           # shared command layer: usage contract, per-verb --format, exit codes
 internal/errors/          # coded errors and their banded exit statuses
+internal/runner/          # runs external programs behind an interface; Func stands in for it in tests
+internal/aptrepo/         # apt repository Engine and Signer, and their reprepro and gpg adapter
+internal/aptrepo/aptrepotest/ # in-memory Engine and Signer fakes for code above the engine
+internal/containertest/   # container-tier harness: the runtime switch, tool images, containers, fixture debs
 ```
 
 ## Versioning
@@ -52,6 +56,7 @@ git describe --tags --always --dirty --match 'v*'
 make build              # stamped bin/{nvke-os-image-check,nvke-os,nvke-os-node}, and asserts each stamp took
 make compile            # type-check every package, no binary
 make test
+NVKE_OS_CONTAINER_RUNTIME=podman make test   # also runs the container tier; unset, the tier skips
 make lint
 ```
 
@@ -86,6 +91,12 @@ repository's `bin/`, and `make version-check` runs each with `--version`.
   `flake.nix` and `nix/` define the NixOS package-builder fallback; see `nix/README.md` for the integration status and Ubuntu-linkage checks.
 - Run `make test-qemu` for QEMU selection and build-entrypoint changes; the
   module's `make test` also runs these tests.
+- Run external tools through `internal/runner`; never import `agent/pkg/utils`.
+  The one exception is the test harness `internal/containertest`, which runs
+  the container runtime and `go` with `os/exec` so that it can report their
+  raw stderr and exit codes. Run containers only through
+  `internal/containertest`, behind `NVKE_OS_CONTAINER_RUNTIME`. Test code above
+  the apt repository engine with the `aptrepotest` fakes.
 - `nvke-agent` is built as a Debian package from this checkout's `agent/` source
   at bake time (`make -C agent deb-<arch>` in `fetch-artifacts.sh`) and installed
   by dpkg with `NKE_AGENT_SKIP_START=1`. No prebuilt artifact is pulled. Its
