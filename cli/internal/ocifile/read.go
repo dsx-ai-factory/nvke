@@ -57,7 +57,7 @@ func Read(ctx context.Context, store oras.ReadOnlyTarget, reference string, maxB
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return File{}, fmt.Errorf("decoding OCI file manifest: %w", err)
 	}
-	if manifest.MediaType != ocispec.MediaTypeImageManifest {
+	if manifest.MediaType != "" && manifest.MediaType != ocispec.MediaTypeImageManifest {
 		return File{}, fmt.Errorf("OCI file manifest has media type %q; want %q", manifest.MediaType, ocispec.MediaTypeImageManifest)
 	}
 	if manifest.SchemaVersion != 2 || len(manifest.Layers) != 1 {
