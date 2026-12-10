@@ -125,7 +125,6 @@ func TestWaitForMachineReady(t *testing.T) {
 			require.Equal(t, "nico://i-1", result.ProviderID)
 			require.Equal(t, "10.0.0.5", result.IP)
 			require.Equal(t, "m-1", result.MachineID)
-			require.Equal(t, "it-1", result.InstanceTypeID)
 		})
 	}
 }

@@ -42,13 +42,12 @@ func TestValidateCreateNodePoolRequest_Karpenter(t *testing.T) {
 			name:    "capi cluster",
 			cluster: capiCluster(),
 			req:     func() *api.CreateNodePoolRequest { return &api.CreateNodePoolRequest{Karpenter: validAPIKarpenter()} },
-			wantErr: "karpenter is only supported on a nico cluster",
 		},
 		{
 			name:    "launchlayer cluster",
 			cluster: launchLayerCluster(),
 			req:     func() *api.CreateNodePoolRequest { return &api.CreateNodePoolRequest{Karpenter: validAPIKarpenter()} },
-			wantErr: "karpenter is only supported on a nico cluster",
+			wantErr: "karpenter is only supported on a nico or infra cluster",
 		},
 		{
 			name:    "control plane pool",

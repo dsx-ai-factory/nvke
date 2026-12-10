@@ -317,8 +317,8 @@ func (s *nodePoolService) validateCreateNodePoolProvider(cluster db.Cluster, req
 }
 
 func (s *nodePoolService) validateCreateKarpenterNodePoolRequest(cluster db.Cluster, req *api.CreateNodePoolRequest) error {
-	if cluster.ProviderType != db.ProviderTypeNico {
-		return fmt.Errorf("karpenter is only supported on a nico cluster")
+	if cluster.ProviderType != db.ProviderTypeNico && cluster.ProviderType != db.ProviderTypeCAPI {
+		return fmt.Errorf("karpenter is only supported on a nico or infra cluster")
 	}
 	if req.ControlPlane {
 		return fmt.Errorf("karpenter is not supported on a control plane node pool")

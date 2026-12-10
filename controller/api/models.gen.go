@@ -721,7 +721,7 @@ type CreateNodePoolRequest struct {
 	// Infra Infra provider fields for a node pool. Mutually exclusive with `nico`.
 	Infra *InfraNodePoolProvider `json:"infra,omitempty"`
 
-	// Karpenter Marks a worker node pool of a NICo cluster whose nodes are created as
+	// Karpenter Marks a worker node pool of a NICo or infra cluster whose nodes are created as
 	// Karpenter NodeClaims instead of Cluster API Machines. vpcID, subnetID and
 	// instanceTypeID are required, and at most one of ipxeScript and
 	// operatingSystemID may be set.
@@ -879,7 +879,7 @@ type InfraNodeSetProvider struct {
 	PreKubeadmCommands []string `json:"preKubeadmCommands,omitempty"`
 }
 
-// KarpenterNodePoolProvider Marks a worker node pool of a NICo cluster whose nodes are created as
+// KarpenterNodePoolProvider Marks a worker node pool of a NICo or infra cluster whose nodes are created as
 // Karpenter NodeClaims instead of Cluster API Machines. vpcID, subnetID and
 // instanceTypeID are required, and at most one of ipxeScript and
 // operatingSystemID may be set.
@@ -1656,7 +1656,7 @@ type NodePoolCreateConfig struct {
 	// Infra Infra provider fields for a node pool. Mutually exclusive with `nico`.
 	Infra *InfraNodePoolProvider `json:"infra,omitempty"`
 
-	// Karpenter Marks a worker node pool of a NICo cluster whose nodes are created as
+	// Karpenter Marks a worker node pool of a NICo or infra cluster whose nodes are created as
 	// Karpenter NodeClaims instead of Cluster API Machines. vpcID, subnetID and
 	// instanceTypeID are required, and at most one of ipxeScript and
 	// operatingSystemID may be set.

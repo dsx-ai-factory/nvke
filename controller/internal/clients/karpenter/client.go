@@ -167,7 +167,7 @@ func (*Client) WaitForMachineReady(
 	deps shared.MachineWaitDeps,
 	node db.Node,
 	_ db.NodeSet,
-	nodePool db.NodePool,
+	_ db.NodePool,
 	_ db.Cluster,
 ) (shared.MachineWaitResult, error) {
 	if deps.TenantClient == nil {
@@ -197,20 +197,12 @@ func (*Client) WaitForMachineReady(
 
 	machineID := claim.GetAnnotations()[annotationMachineID]
 	return shared.MachineWaitResult{
-		Ready:          true,
-		ProviderID:     providerID,
-		IP:             ip,
-		NodeName:       node.Name,
-		InstanceTypeID: instanceTypeOf(nodePool),
-		MachineID:      machineID,
+		Ready:      true,
+		ProviderID: providerID,
+		IP:         ip,
+		NodeName:   node.Name,
+		MachineID:  machineID,
 	}, nil
-}
-
-func instanceTypeOf(nodePool db.NodePool) string {
-	if nodePool.Karpenter == nil {
-		return ""
-	}
-	return nodePool.Karpenter.InstanceTypeID
 }
 
 func claimPendingMessage(claim *unstructured.Unstructured) string {

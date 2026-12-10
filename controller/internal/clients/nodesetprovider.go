@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/capi"
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/karpenter"
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/launchlayer"
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/nico"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -41,4 +42,11 @@ func GetNodeSetProvider(cluster db.Cluster) (NodeSetProvider, error) {
 	default:
 		return nil, fmt.Errorf("unsupported provider type %q for cluster %s", cluster.ProviderType, cluster.ID)
 	}
+}
+
+func GetNodeSetProviderForPool(cluster db.Cluster, nodePool db.NodePool) (NodeSetProvider, error) {
+	if nodePool.Karpenter != nil {
+		return karpenter.New(), nil
+	}
+	return GetNodeSetProvider(cluster)
 }
