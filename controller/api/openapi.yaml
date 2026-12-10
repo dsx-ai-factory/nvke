@@ -1266,6 +1266,24 @@ components:
             When true, control-plane upgrades and configuration changes replace nodes
             automatically. When false, the default, nodes needing replacement are reported as
             pending and wait for an operator.
+        # No `default`: the request validator would write it into the body, and
+        # an omitted field must reach the handler omitted to get the site default.
+        sharedMaterialMode:
+          type: string
+          enum: [sealed]
+          description: |
+            How the control-plane nodes get the cluster's shared material: its CA
+            and service-account key pairs. The first control-plane node creates
+            them, and the NVKE controller relays a copy to each control-plane node
+            that joins later. Fixed at creation.
+
+            - `sealed`: each copy is encrypted to a one-time key that only the
+              joining node holds, so the NVKE controller cannot read it.
+
+            Omitted, the cluster gets the site's default, the controller setting
+            `sharedMaterial.defaultMode`: `sealed` unless the operator set
+            `legacy`. `legacy` is not accepted in a request. See
+            `Cluster.sharedMaterialMode`.
     SelfAdoptClusterRequest:
       x-fern-ignore: true
       type: object
@@ -1787,6 +1805,19 @@ components:
           description: Infra provider fields.
         nodeAgentUpgrade:
           $ref: "#/components/schemas/NodeAgentUpgradeStatus"
+        sharedMaterialMode:
+          $ref: "#/components/schemas/SharedMaterialMode"
+    SharedMaterialMode:
+      type: string
+      enum: [legacy, sealed]
+      description: |
+        How the cluster's control-plane nodes get its shared material, set at
+        creation. `sealed` is described on
+        `CreateClusterRequest.sharedMaterialMode`. `legacy` is a cluster created
+        before that field existed, or adopted: kubeadm uploads the keys to the
+        `kubeadm-certs` Secret in the cluster, encrypted under a certificate key
+        that the NVKE controller holds.
+      x-go-type-skip-optional-pointer: true
     UpdateClusterRequest:
       description: Changes to a cluster. All fields are optional; unknown fields are rejected.
       type: object

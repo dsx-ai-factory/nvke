@@ -224,6 +224,18 @@ render if it does not parse, as the controller would refuse it at startup.
 {{- end }}
 
 {{/*
+sharedMaterial.defaultMode, sealed when unset. Refuses any other value than
+sealed or legacy, as the controller does at startup.
+*/}}
+{{- define "controller.sharedMaterialDefaultMode" -}}
+{{- $mode := (.Values.sharedMaterial | default dict).defaultMode | default "sealed" -}}
+{{- if not (has $mode (list "sealed" "legacy")) -}}
+{{- fail (printf "sharedMaterial.defaultMode must be sealed or legacy, got %v" $mode) -}}
+{{- end -}}
+{{- $mode -}}
+{{- end }}
+
+{{/*
 Refuse a non-positive gracePeriod, as the controller does at startup.
 */}}
 {{- define "controller.validateControlPlaneFailureDomainFallback" -}}
