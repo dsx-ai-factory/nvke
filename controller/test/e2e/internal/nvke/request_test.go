@@ -56,6 +56,30 @@ func TestUnit_CAPDRequestPublishesFailureDomains(t *testing.T) {
 	}
 }
 
+func TestUnit_BuildCreateRequestSharedMaterialMode(t *testing.T) {
+	for _, mode := range []api.CreateClusterRequestSharedMaterialMode{
+		"",
+		api.CreateClusterRequestSharedMaterialModeSealed,
+	} {
+		t.Run(string(mode), func(t *testing.T) {
+			req, err := BuildCreateRequest(ClusterSpec{
+				Backend:            BackendCAPD,
+				KubernetesVersion:  "1.34.2",
+				CAPDNodeImage:      "node-image:local",
+				ControlPlane:       ControlPlane{Config: &ControlPlaneConfigSpec{DesiredCount: 1}},
+				SharedMaterialMode: mode,
+			})
+			require.NoError(t, err)
+			if mode == "" {
+				require.Nil(t, req.SharedMaterialMode, "an empty mode leaves the controller default")
+				return
+			}
+			require.NotNil(t, req.SharedMaterialMode)
+			require.Equal(t, mode, *req.SharedMaterialMode)
+		})
+	}
+}
+
 func TestUnit_ContainerCAPIReadyCommandsPreserveBundleSource(t *testing.T) {
 	t.Setenv("NKE_E2E_BUNDLE_SERVER_URL", "http://bundle-mirror/")
 	commands := containerCAPIReadyCommands()
