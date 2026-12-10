@@ -551,8 +551,10 @@ func TestChartTenantRoute(t *testing.T) {
 	}
 	route := apiObject(t, objects, "HTTPRoute", "cluster-service-tenant-api")
 	wantSpec := map[string]any{
-		"parentRefs": []any{map[string]any{"name": "edge.prod", "namespace": "gateway-control", "sectionName": "https.public"}},
-		"hostnames":  []any{"api.example.com"},
+		"parentRefs": []any{map[string]any{
+			"name": "edge.prod", "namespace": "gateway-control", "sectionName": "https.public",
+		}},
+		"hostnames": []any{"api.example.com"},
 		"rules": []any{map[string]any{
 			"matches":     []any{map[string]any{"path": map[string]any{"type": "PathPrefix", "value": "/v1/"}}},
 			"backendRefs": []any{map[string]any{"name": "cluster-service-tenant-api", "port": int64(8181)}},
