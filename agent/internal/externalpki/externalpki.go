@@ -8,7 +8,8 @@
 //
 // Provision retries while Vault cannot be reached, is sealed or is rate limiting, until its context ends. Each step
 // is stored before the next one starts, so a retry, or a later Provision, reuses the key and Vault's answer instead
-// of signing a second intermediate. A CA whose certificate is stored is never signed again.
+// of signing a second intermediate. A CA whose certificate is stored is never signed again, but it is checked again
+// against each request.
 package externalpki
 
 import (
@@ -20,8 +21,10 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -84,6 +87,9 @@ func Validate(opt *pb.ExternalPKI) error {
 		return fmt.Errorf("CA TTL %ds is not positive", opt.GetCaTtlSeconds())
 	}
 	if err := vaultjwt.CheckAudience(opt.GetJwtAudience()); err != nil {
+		return err
+	}
+	if err := vault.CheckNames(opt.GetJwtAuthMount(), opt.GetJwtRole(), opt.GetPkiMount(), opt.GetRootIssuerId()); err != nil {
 		return err
 	}
 	if pin, err := hex.DecodeString(opt.GetRootCertSha384()); err != nil || len(pin) != 48 {
@@ -160,8 +166,8 @@ func (p *provisioner) provisionAll(ctx context.Context) error {
 }
 
 func (p *provisioner) provision(ctx context.Context, name, commonName string) error {
-	if _, err := p.store.Cert(name); err == nil {
-		return nil
+	if stored, err := p.store.Cert(name); err == nil {
+		return p.checkStored(name, stored, commonName)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -192,6 +198,36 @@ func (p *provisioner) provision(ctx context.Context, name, commonName string) er
 		return fmt.Errorf("vault's certificate for %s was rejected: %w", commonName, err)
 	}
 	return p.store.WriteCert(name, []byte(signed.CertificatePEM))
+}
+
+// checkStored checks a CA an earlier run stored against this request, as Vault's answer was checked when it arrived,
+// without asking Vault again. A later request can pin another root, or a run can have stopped between CAs, and kubeadm
+// must not start on a CA this request would refuse.
+func (p *provisioner) checkStored(name string, certPEM []byte, commonName string) error {
+	keyPEM, err := p.store.Key(name)
+	if err != nil {
+		return fmt.Errorf("reading the stored key for %s: %w", commonName, err)
+	}
+	key, err := parseKey(keyPEM)
+	if err != nil {
+		return err
+	}
+	response, err := p.store.VaultResponse(name)
+	if err != nil {
+		return fmt.Errorf("reading Vault's stored answer for %s: %w", commonName, err)
+	}
+	signed, err := vault.ParseSignResponse(response)
+	if err != nil {
+		return fmt.Errorf("reading Vault's stored answer for %s: %w", commonName, err)
+	}
+	if signed.CertificatePEM != string(certPEM) {
+		return fmt.Errorf("the stored CA for %s is not the certificate Vault issued", commonName)
+	}
+	root := []byte(signed.IssuingCAPEM)
+	if _, err := clusterpki.VerifyIntermediate(certPEM, root, p.opt.GetRootCertSha384(), key.Public(), commonName); err != nil {
+		return fmt.Errorf("the stored CA for %s does not verify against this request: %w", commonName, err)
+	}
+	return nil
 }
 
 // key returns the CA's stored key, or generates and stores one.
@@ -301,8 +337,10 @@ func vaultError(err error) error {
 	if errors.As(err, &verifyErr) || errors.As(err, &authorityErr) || errors.As(err, &hostnameErr) {
 		return err
 	}
+	// Not reaching Vault, or losing the connection while reading its answer, can pass.
 	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	var netErr net.Error
+	if errors.As(err, &urlErr) || errors.As(err, &netErr) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return &transientError{err: err}
 	}
 	return err

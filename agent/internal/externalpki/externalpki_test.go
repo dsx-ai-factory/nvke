@@ -53,10 +53,12 @@ type fakeVault struct {
 }
 
 // failure is an HTTP status Vault answers a sign request with, times times, or always when times is negative. With
-// expireToken, the token expires too, as if Vault were down past its TTL.
+// expireToken, the token expires too, as if Vault were down past its TTL. With truncate, Vault answers 200 and the
+// connection drops partway through the body.
 type failure struct {
 	status, times int
 	expireToken   bool
+	truncate      bool
 }
 
 func TestMain(m *testing.M) {
@@ -111,6 +113,12 @@ func (v *fakeVault) serve(w http.ResponseWriter, r *http.Request) {
 			v.failSign[cn] = f
 			if f.expireToken {
 				v.token = ""
+			}
+			if f.truncate {
+				w.Header().Set("Content-Length", "1000")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"data":`))
+				return
 			}
 			w.WriteHeader(f.status)
 			_, _ = w.Write([]byte(`{"errors":["injected"]}`))
@@ -460,6 +468,30 @@ func TestProvisionGivesUpOnFailuresThatRepeat(t *testing.T) {
 	}
 }
 
+func TestProvisionRetriesAnAnswerCutOffMidway(t *testing.T) {
+	v := newFakeVault(t)
+	v.failSign[cn("etcd")] = failure{times: 1, truncate: true}
+
+	require.NoError(t, Provision(bounded(t), v.option(), t.TempDir(), agentJWT))
+
+	assert.Zero(t, v.failSign[cn("etcd")].times, "the cut-off answer was retried")
+	assert.Equal(t, 1, v.signCount(cn("etcd")))
+}
+
+func TestProvisionChecksStoredCAsAgainstThisRequest(t *testing.T) {
+	v := newFakeVault(t)
+	dir := t.TempDir()
+	require.NoError(t, Provision(bounded(t), v.option(), dir, agentJWT))
+
+	other := v.option()
+	other.RootCertSha384 = strings.Repeat("ab", 48)
+	requireGaveUp(t, Provision(bounded(t), other, dir, agentJWT), "does not verify against this request")
+	assert.Equal(t, 1, v.signCount(cn("kubernetes")), "a stored CA is refused, not signed again")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "front-proxy-ca.crt"), []byte(v.rootPEM), 0o600))
+	requireGaveUp(t, Provision(bounded(t), v.option(), dir, agentJWT), "not the certificate Vault issued")
+}
+
 func TestProvisionRefusesAnotherClustersDirectory(t *testing.T) {
 	v := newFakeVault(t)
 	dir := t.TempDir()
@@ -485,6 +517,8 @@ func TestValidate(t *testing.T) {
 		{name: "no JWT role", mutate: func(o *pb.ExternalPKI) { o.JwtRole = "" }, wantErr: "JWT auth mount, role and audience"},
 		{name: "no audience", mutate: func(o *pb.ExternalPKI) { o.JwtAudience = "" }, wantErr: "JWT auth mount, role and audience"},
 		{name: "no issuer", mutate: func(o *pb.ExternalPKI) { o.RootIssuerId = "" }, wantErr: "root issuer"},
+		{name: "JWT mount Vault would refuse", mutate: func(o *pb.ExternalPKI) { o.JwtAuthMount = "bad name" }, wantErr: "invalid vault mount"},
+		{name: "issuer Vault would refuse", mutate: func(o *pb.ExternalPKI) { o.RootIssuerId = "../root" }, wantErr: "invalid vault mount"},
 		{
 			name:    "controller audience",
 			mutate:  func(o *pb.ExternalPKI) { o.JwtAudience = tlsjwt.ControllerAudience },

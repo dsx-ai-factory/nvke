@@ -5,7 +5,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	yaml "gopkg.in/yaml.v2"
 
 	"github.com/dsx-ai-factory/nvke/agent/internal/externalpki"
 	pb "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
@@ -26,8 +29,8 @@ const (
 )
 
 // checkExternalPKI refuses, as a gRPC error, an external-PKI init that cannot succeed: an invalid option, a request
-// file inside kubeadm's certificates directory, where it could replace a Vault-signed CA, or an agent with no
-// Vault JWT source. A request without the option is no external PKI.
+// file inside kubeadm's certificates directory, where it could replace a Vault-signed CA, a request that moves that
+// directory, or an agent with no Vault JWT source. A request without the option is no external PKI.
 func (s *NodeAgentServer) checkExternalPKI(req *pb.KubeadmInitRequest) error {
 	opt := req.GetExternalPki()
 	if opt == nil {
@@ -41,10 +44,46 @@ func (s *NodeAgentServer) checkExternalPKI(req *pb.KubeadmInitRequest) error {
 			return status.Errorf(codes.InvalidArgument, "external PKI owns %s, and the request also writes %s", kubeadmPKIDir, p)
 		}
 	}
+	if err := checkCertificatesDir(req); err != nil {
+		return status.Errorf(codes.InvalidArgument, "external PKI: %v", err)
+	}
 	if s.VaultJWT == nil {
 		return status.Error(codes.FailedPrecondition, "external PKI needs a Vault JWT source, and this agent has none configured")
 	}
 	return nil
+}
+
+// checkCertificatesDir refuses a request that moves kubeadm's certificates directory, through the init config's
+// ClusterConfiguration or --cert-dir. The CAs are stored in the default one, so kubeadm would find none in the other
+// and self-sign its own.
+func checkCertificatesDir(req *pb.KubeadmInitRequest) error {
+	args := req.GetExtraArgs()
+	for i, arg := range args {
+		dir, set := strings.CutPrefix(arg, "--cert-dir=")
+		if arg == "--cert-dir" && i+1 < len(args) {
+			dir, set = args[i+1], true
+		}
+		if set && filepath.Clean(dir) != kubeadmPKIDir {
+			return fmt.Errorf("--cert-dir %q moves kubeadm away from %s, where the CAs are stored", dir, kubeadmPKIDir)
+		}
+	}
+	decoder := yaml.NewDecoder(strings.NewReader(req.GetInitConfig()))
+	for {
+		var doc struct {
+			Kind            string `yaml:"kind"`
+			CertificatesDir string `yaml:"certificatesDir"`
+		}
+		err := decoder.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading the init config: %w", err)
+		}
+		if doc.Kind == "ClusterConfiguration" && doc.CertificatesDir != "" && filepath.Clean(doc.CertificatesDir) != kubeadmPKIDir {
+			return fmt.Errorf("certificatesDir %q moves kubeadm away from %s, where the CAs are stored", doc.CertificatesDir, kubeadmPKIDir)
+		}
+	}
 }
 
 // provisionExternalPKI gets the cluster's CAs signed by Vault and stored where kubeadm finds them, before kubeadm
