@@ -11,6 +11,8 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/urfave/cli/v2"
+
 	"github.com/dsx-ai-factory/nvke/os-image/internal/oscli"
 )
 
@@ -19,12 +21,17 @@ var version = "dev"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	app := oscli.NewApp("nvke-os", "build and check the NVKE node OS image", version,
+	code := oscli.Run(ctx, newApp(), os.Args, os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+// newApp builds nvke-os with every verb it ships.
+func newApp() *cli.App {
+	return oscli.NewApp("nvke-os", "build and check the NVKE node OS image", version,
 		oscli.VersionCommand(),
 		oscli.ManifestCommand(),
 		oscli.VerifyCommand(),
+		oscli.PublishCommand(),
 	)
-	code := oscli.Run(ctx, app, os.Args, os.Stdout, os.Stderr)
-	stop()
-	os.Exit(code)
 }

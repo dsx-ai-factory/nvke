@@ -35,5 +35,6 @@ with pkgs;
   go_1_26
   jq
   openssh
+  reprepro
   rsync
 ]

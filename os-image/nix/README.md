@@ -150,6 +150,10 @@ shell adds podman, which the VM gets from its podman module. The VM's base
 system is not part of the shell. On macOS this is the shell the stock builder's
 guest runs the build in.
 
+`build-tools.nix` includes reprepro, gnupg and dpkg, which
+[`nvke-os publish`](../README.md#publish-the-local-apt-repository) runs to build
+and sign an apt repository.
+
 ## How the builder produces Ubuntu-compatible binaries
 
 The guest sets `CC` to `nke-ubuntu-cc`, a wrapper around the pinned nixpkgs

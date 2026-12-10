@@ -17,8 +17,10 @@ func TestExitCodeContract(t *testing.T) {
 		CodeInternal:    1,
 		CodeUsage:       2,
 		CodeUnsupported: 10,
+		CodeInput:       11,
 		CodeUnavailable: 30,
 		CodeTimeout:     31,
+		CodeRepository:  40,
 	}
 	if len(AllCodes) != len(snapshot) || len(exitCodes) != len(snapshot) {
 		t.Fatalf("AllCodes=%d exitCodes=%d snapshot=%d; add a new code to all three", len(AllCodes), len(exitCodes), len(snapshot))
@@ -78,6 +80,8 @@ func TestRetryable(t *testing.T) {
 		{"wrapped timeout", fmt.Errorf("outer: %w", New(CodeTimeout, "x")), true},
 		{"usage", New(CodeUsage, "x"), false},
 		{"internal", New(CodeInternal, "x"), false},
+		{"input", New(CodeInput, "x"), false},
+		{"repository", New(CodeRepository, "x"), false},
 		{"plain", stderrors.New("boom"), false},
 	}
 	for _, tc := range cases {
