@@ -3,7 +3,7 @@
 
 name: nvkectl install manifest e2e
 
-# Exercise the PostgreSQL and provisioned-provider source charts on Kind.
+# Install the complete provisioned seed on Kind.
 on:
   pull_request:
     paths: &helmfile-smoke-paths
@@ -22,8 +22,11 @@ on:
       - 'cli/e2e/bootstrap-with-manifest/**'
       - 'cli/internal/bootstrap/helmfile/**'
       - 'cluster-api-provider-provisioned/**'
-      - 'controller/deploy/charts/postgresql/**'
-      - 'controller/THIRD_PARTY_NOTICES.md'
+      - 'cli/internal/bootstrap/controllerdeploy/manifests/*-values.yaml'
+      - 'cli/internal/bootstrap/manifest/bootstrap-manifest.yaml'
+      - 'controller/**'
+      - 'agent/**'
+      - 'auth/**'
   push:
     branches: [main]
     paths: *helmfile-smoke-paths
@@ -39,10 +42,11 @@ jobs:
   helmfile-smoke:
     name: Helmfile source-chart smoke
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
+    timeout-minutes: 55
     permissions:
       contents: read
     env:
+      CONTROLLER_IMAGE: docker.io/library/nvke-controller:helmfile-seed
       PROVIDER_IMAGE: docker.io/library/cluster-api-provider-provisioned:helmfile-smoke
     steps:
       - name: Checkout
@@ -105,11 +109,12 @@ jobs:
 
           echo "$bin" >> "$GITHUB_PATH"
 
-      - name: Build provisioned-provider image
-        run: docker build -t "$PROVIDER_IMAGE" -f cluster-api-provider-provisioned/Dockerfile .
+      - name: Build NVKE seed images
+        run: |
+          docker build -t "$PROVIDER_IMAGE" -f cluster-api-provider-provisioned/Dockerfile .
+          docker build -t "$CONTROLLER_IMAGE" -f controller/Dockerfile .
 
       - name: Run Helmfile source-chart smoke test
         env:
           KIND_EXPERIMENTAL_PROVIDER: docker
-          GITHUB_TOKEN: ${{ github.token }}
-        run: cli/e2e/bootstrap-with-manifest/helmfile-smoke.sh "$PROVIDER_IMAGE"
+        run: cli/e2e/bootstrap-with-manifest/helmfile-smoke.sh "$PROVIDER_IMAGE" "$CONTROLLER_IMAGE"

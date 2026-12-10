@@ -2,35 +2,22 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Source-chart smoke test on a disposable Kind cluster. Requires Docker,
-# Go, GNU Make, Helm, Helmfile, jq, kubectl, OpenSSL, and Kind and clusterctl at the
-# versions in make/tool-versions.mk. On macOS, run with MAKE=gmake.
-#
-# From the NVKE checkout, build the image and run the test:
-#   image=docker.io/library/cluster-api-provider-provisioned:helmfile-smoke
-#   docker build -t "$image" -f cluster-api-provider-provisioned/Dockerfile .
-#   KIND_EXPERIMENTAL_PROVIDER=docker cli/e2e/bootstrap-with-manifest/helmfile-smoke.sh "$image"
+# Install the staged provisioned-seed graph twice on a disposable Kind cluster.
+# See README.md for the local image builds and invocation.
 
 set -euo pipefail
 umask 077
 
-if [[ $# -ne 1 ]]; then
-  echo "Usage: $0 <local-provisioned-provider-image:tag>" >&2
+if [[ $# -ne 2 ]]; then
+  echo "Usage: $0 <local-provisioned-image:tag> <local-controller-image:tag>" >&2
   exit 2
 fi
-provider_image="$1"
-if [[ "${provider_image##*/}" != ?*:?* || "$provider_image" == *@* ]]; then
-  echo 'The local provisioned-provider image must have a tag.' >&2
-  exit 2
-fi
-
-for tool in clusterctl go helm helmfile jq kind kubectl openssl; do
+for tool in clusterctl go helm helmfile jq kind kubectl openssl shasum yq; do
   command -v "$tool" >/dev/null || { echo "Required tool unavailable: $tool" >&2; exit 1; }
 done
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../../.." && pwd)"
-postgres_chart="$repo_root/controller/deploy/charts/postgresql"
 kind_version="$("${MAKE:-make}" -C "$repo_root" --no-print-directory print-KIND_VERSION)"
 installed_kind_version="$(kind version | awk 'NR == 1 { print $2 }')"
 [[ -n "$kind_version" && "$installed_kind_version" == "$kind_version" ]] || {
@@ -39,11 +26,6 @@ installed_kind_version="$(kind version | awk 'NR == 1 { print $2 }')"
 }
 
 capi_version="$("${MAKE:-make}" -C "$repo_root" --no-print-directory print-CAPI_VERSION)"
-cert_manager_version="$("${MAKE:-make}" -C "$repo_root" --no-print-directory print-CERT_MANAGER_VERSION)"
-[[ -n "$capi_version" && -n "$cert_manager_version" ]] || {
-  echo "Expected NVKE CAPI and cert-manager version pins." >&2
-  exit 1
-}
 installed_clusterctl_version="$(clusterctl version -o short)"
 [[ "$installed_clusterctl_version" == "$capi_version" ]] || {
   echo "Expected clusterctl $capi_version, found $installed_clusterctl_version." >&2
@@ -63,44 +45,40 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"${MAKE:-make}" -C "$repo_root/cluster-api-provider-provisioned" chart-package CHART_OUTPUT_DIR="$tmp/charts"
-provider_charts=("$tmp/charts/"*.tgz)
-[[ ${#provider_charts[@]} -eq 1 && -f "${provider_charts[0]}" ]] || {
-  echo 'Expected one packaged provisioned-provider chart.' >&2
-  exit 1
-}
-
-bundle="$tmp/bundle"
-mkdir -p "$bundle/charts"
-cp "$script_dir/helmfile.yaml" "$bundle/"
-cp -R "$postgres_chart" "$bundle/charts/postgresql"
-mv "${provider_charts[0]}" "$bundle/charts/provisioned.tgz"
-jq -n --arg repository "${provider_image%:*}" --arg tag "${provider_image##*:}" \
-  '{manager: {image: {$repository, $tag}}}' >"$bundle/provider-image.yaml"
+"$script_dir/stage-seed.sh" "$tmp/staged" "$1" "$2"
+# Exercise the exact files an external producer would archive. The installer runs
+# after extraction at a different path and gets only the bundle and kubeconfig.
+tar -czf "$tmp/seed.tar.gz" -C "$tmp/staged" .
+mkdir "$tmp/bundle"
+tar -xzf "$tmp/seed.tar.gz" -C "$tmp/bundle"
+(cd "$tmp/bundle" && shasum -a 256 -c charts.sha256)
 
 go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/install.test" ./internal/bootstrap/helmfile
 
 kind create cluster --name "$cluster" --kubeconfig "$kubeconfig" --wait 3m
-kind load docker-image "$provider_image" --name "$cluster"
+kind load docker-image "$1" "$2" --name "$cluster"
 
-# Let clusterctl expand the override path inside its temporary config.
-# shellcheck disable=SC2016
-printf 'overridesFolder: "${NVKE_SMOKE_OVERRIDES}"\ncert-manager:\n  version: "%s"\n' \
-  "$cert_manager_version" >"$tmp/clusterctl.yaml"
-NVKE_SMOKE_OVERRIDES="$tmp/overrides" clusterctl init --kubeconfig "$kubeconfig" --config "$tmp/clusterctl.yaml" \
-  --core "cluster-api:$capi_version" --bootstrap "kubeadm:$capi_version" \
-  --control-plane "kubeadm:$capi_version" --wait-providers
-unset GITHUB_TOKEN
-
-printf '%s' nvke_smoke >"$tmp/username"
+printf '%s' postgres >"$tmp/username"
 openssl rand -hex 24 | tr -d '\n' >"$tmp/password"
-kubectl --kubeconfig "$kubeconfig" create namespace postgres
-kubectl --kubeconfig "$kubeconfig" -n postgres create secret generic nvke-smoke-postgres \
+{
+  printf 'postgres://postgres:'
+  cat "$tmp/password"
+  printf '@postgres-postgresql.postgres.svc.cluster.local:5432/nvke-controller?sslmode=disable'
+} >"$tmp/connection"
+for ns in postgres temporal nvke-controller; do
+  kubectl --kubeconfig "$kubeconfig" create namespace "$ns"
+done
+kubectl --kubeconfig "$kubeconfig" -n postgres create secret generic nvke-database \
   --from-file="username=$tmp/username" --from-file="password=$tmp/password"
+kubectl --kubeconfig "$kubeconfig" -n temporal create secret generic nvke-database --from-file="postgres-password=$tmp/password"
+kubectl --kubeconfig "$kubeconfig" -n nvke-controller create secret generic nvke-database --from-file="database-connection-string=$tmp/connection"
 
 secret_version() {
-  kubectl --kubeconfig "$kubeconfig" -n postgres get secret nvke-smoke-postgres \
-    -o 'jsonpath={.metadata.uid}/{.metadata.resourceVersion}'
+  local ns
+  for ns in postgres temporal nvke-controller; do
+    kubectl --kubeconfig "$kubeconfig" -n "$ns" get secret nvke-database \
+      -o 'jsonpath={.metadata.uid}/{.metadata.resourceVersion}{"\n"}'
+  done
 }
 
 sync_and_check() {
@@ -115,7 +93,18 @@ sync_and_check() {
     deployment/provisioned-controller-manager --timeout=2m
   kubectl --kubeconfig "$kubeconfig" -n provisioned-system wait --for=condition=Ready --timeout=2m \
     pod -l app.kubernetes.io/name=cluster-api-provider-provisioned
-  kubectl --kubeconfig "$kubeconfig" -n postgres rollout status deployment/postgres-postgresql --timeout=2m
+  local workload
+  for workload in cert-manager/deployment/cert-manager-webhook \
+    capi-system/deployment/capi-controller-manager \
+    capi-kubeadm-bootstrap-system/deployment/capi-kubeadm-bootstrap-controller-manager \
+    capi-kubeadm-control-plane-system/deployment/capi-kubeadm-control-plane-controller-manager \
+    spire-server/statefulset/spire-server temporal/deployment/temporal-frontend \
+    postgres/deployment/postgres-postgresql nvke-controller/deployment/nvke-controller; do
+    kubectl --kubeconfig "$kubeconfig" -n "${workload%%/*}" rollout status "${workload#*/}" --timeout=2m
+  done
+  # The controller's /readyz checks its database connection and Temporal frontend.
+  kubectl --kubeconfig "$kubeconfig" --request-timeout=15s get --raw \
+    /api/v1/namespaces/nvke-controller/services/http:nvke-controller-external:http/proxy/readyz >/dev/null
   local owned_secret
   owned_secret="$(kubectl --kubeconfig "$kubeconfig" -n postgres get secret postgres-postgresql --ignore-not-found -o name)"
   if [[ -n "$owned_secret" ]]; then
@@ -125,7 +114,7 @@ sync_and_check() {
   # Read the original password from stdin. Socket readiness can precede TCP.
   # shellcheck disable=SC2016
   kubectl --kubeconfig "$kubeconfig" -n postgres exec -i deploy/postgres-postgresql -- timeout 60s sh -ec '
-    test "$POSTGRES_USER" = nvke_smoke
+    test "$POSTGRES_USER" = postgres
     PGPASSWORD="$(cat)"
     test "$POSTGRES_PASSWORD" = "$PGPASSWORD"
     export PGPASSWORD PGCONNECT_TIMEOUT=2 LC_ALL=C
@@ -150,7 +139,7 @@ original_secret="$(secret_version)"
 sync_and_check
 sync_and_check
 if [[ "$(secret_version)" != "$original_secret" ]]; then
-  echo 'Helmfile changed the pre-created PostgreSQL Secret.' >&2
+  echo 'Helmfile changed a prerequisite database Secret.' >&2
   exit 1
 fi
-echo 'Helmfile installed both charts twice and preserved the PostgreSQL Secret.'
+echo 'The provisioned seed is ready after two syncs with its original database credentials.'
