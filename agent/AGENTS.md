@@ -137,7 +137,10 @@ cmd/
 internal/
 ├── agent/          # Core agent server implementation
 ├── grpcserver/     # gRPC registration / reflection
-└── k8s/            # Kubernetes command utilities
+├── k8s/            # Kubernetes command utilities
+├── material/       # Shared material: the CA and service-account key bundle, key checks, PKIStore
+├── relayops/       # Shared-material relay operations: compose material and sealing
+└── sealing/        # Shared-material sealing: HPKE and one-time keys
 
 pkg/
 ├── agent/proto/    # NodeAgent gRPC proto definitions
@@ -149,6 +152,9 @@ scripts/            # Installation scripts bundled with releases
 samples/            # Sample configurations and clients
 docs/               # Design and security context docs
 ```
+
+`material` and `sealing` never import each other, gRPC or the agent proto. Only
+`relayops` imports both. Depguard rules in `.golangci.yml` enforce this.
 
 ## Code Conventions
 
@@ -179,6 +185,7 @@ docs/               # Design and security context docs
 |------|---------|
 | `internal/agent/agent.go` | Main NodeAgent gRPC server implementation |
 | `internal/agent/status.go` | Node status management and persistence |
+| `internal/agent/shared_material.go` | Shared-material relay handlers and the cluster-ID pin |
 | `pkg/agent/proto/node_agent.proto` | gRPC service definitions |
 | `pkg/utils/bundles.go` | Bundle fetching and installation logic |
 | `pkg/utils/cmd-runner.go` | Command execution abstraction |

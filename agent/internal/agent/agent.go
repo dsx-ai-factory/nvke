@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/google/uuid"
 	"github.com/spiffe/go-spiffe/v2/svid/x509svid"
 	sqids "github.com/sqids/sqids-go"
 
@@ -40,6 +41,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/agent/internal/k8s"
 	"github.com/dsx-ai-factory/nvke/agent/internal/redact"
+	"github.com/dsx-ai-factory/nvke/agent/internal/relayops"
 	pb "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 	"github.com/dsx-ai-factory/nvke/agent/pkg/agentupgrade"
 	"github.com/dsx-ai-factory/nvke/agent/pkg/deb"
@@ -245,6 +247,19 @@ type NodeAgentServer struct {
 	// uploadCertsMu serializes UpdateAndFetchKubeAdmJoinStrings, so that one call
 	// cannot rewrite the upload-certs config while kubeadm reads it for another.
 	uploadCertsMu sync.Mutex
+
+	// relayOpsOnce builds relayExporter and relayInstaller once; see relayOps.
+	relayOpsOnce   sync.Once
+	relayExporter  *relayops.Exporter
+	relayInstaller *relayops.Installer
+	// contextRunner overrides, in tests, the context-aware runner that
+	// GetKubeadmJoinCommand uses. Nil means ExecRunner.
+	contextRunner nvkeutils.ContextCommandRunner
+	// clusterPin, under mu, is the cluster whose shared material this node
+	// holds, as saved in clusterPinFile. A relay init or a successful
+	// InstallSharedMaterial sets it, and a successful ExecuteKubeadmReset
+	// clears it. Empty means no pin.
+	clusterPin string
 
 	// ControlPlaneEndpointGate takes this node out of a control-plane load
 	// balancer the node does not run. The zero value means no gate.
@@ -495,6 +510,8 @@ func NewNodeAgentServer(doMlx5Rescan bool, bundleServerURL, indexFileURL, cniIma
 		}
 	}
 
+	server.loadClusterPin()
+
 	// Deliberately outside the branch above, and ungated by CompletedPhases.
 	// disableKubeletSelfRegistration needs the state file to know whether the
 	// node ever initialized, because rewriting a config that is not there would
@@ -725,6 +742,15 @@ func (s *NodeAgentServer) processKubeadmJoin(args []string, req *pb.KubeadmJoinR
 	ns.CompletedPhases = append(ns.CompletedPhases, JoinPhase)
 }
 
+// initUploadCertsArgs returns --upload-certs, or nothing when the request
+// relays the shared material, so init creates no kubeadm-certs Secret.
+func initUploadCertsArgs(req *pb.KubeadmInitRequest) []string {
+	if req.GetRelaySharedMaterial() {
+		return nil
+	}
+	return []string{"--upload-certs"}
+}
+
 // kubeadmResetArgs is the argv every kubeadm reset in this package starts from.
 func kubeadmResetArgs() []string {
 	return []string{"reset", "-f"} //nolint:goconst // kubeadm argv fragment; naming each CLI flag reads worse than the literal
@@ -791,8 +817,8 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 			"init",
 			fmt.Sprintf("--pod-network-cidr=%s", kubeadmPodNetworkCIDR(req.PodNetworkCidr)),
 			fmt.Sprintf("--control-plane-endpoint=%s", req.ControlPlaneEndpoint),
-			"--upload-certs", //nolint:goconst // kubeadm argv fragment; naming each CLI flag reads worse than the literal
 		}
+		args = append(args, initUploadCertsArgs(req)...)
 
 		if req.ServiceCidr != "" {
 			args = append(args, fmt.Sprintf("--service-cidr=%s", req.ServiceCidr))
@@ -834,7 +860,25 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 		return nil, status.Error(codes.FailedPrecondition, bundleIndexUnconfiguredMessage(s.BundleServerURL))
 	}
 
+	pin, err := initClusterPin(req)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
 	s.mu.Lock()
+	if pin != uuid.Nil {
+		// Init owns the shared material, so this node pins its cluster. A relay
+		// init fails when the pin isn't saved: a node that loses its pin on
+		// restart can never export.
+		if err := pinnedElsewhere(s.clusterPin, pin); err != nil {
+			s.mu.Unlock()
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		}
+		if err := s.setClusterPinLocked(pin.String()); err != nil {
+			s.mu.Unlock()
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+	}
 	s.NodeStatus.Role = ControlPlaneRole
 	s.NodeStatus.IsMaster = true
 	s.NodeStatus.Phase = InitPhase
@@ -856,6 +900,20 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 	go s.processKubeadmInit(args, req)
 
 	return resp, nil
+}
+
+// initClusterPin returns the cluster ID a relay init pins, or uuid.Nil for a
+// legacy init. A relay init must carry its cluster ID: a node that pins none
+// refuses every export.
+func initClusterPin(req *pb.KubeadmInitRequest) (uuid.UUID, error) {
+	if !req.GetRelaySharedMaterial() {
+		return uuid.Nil, nil
+	}
+	id, err := uuid.Parse(req.GetClusterId())
+	if err != nil || id == uuid.Nil {
+		return uuid.Nil, errors.New("relay_shared_material needs a cluster_id that is a UUID")
+	}
+	return id, nil
 }
 
 // kubeadmFailureMessage summarizes why kubeadm exited, for the one status field
@@ -906,7 +964,7 @@ func (s *NodeAgentServer) processKubeadmInit(args []string, req *pb.KubeadmInitR
 			return
 		}
 		// If it turns out we're using a config file, just overwrite the args that were built
-		args = []string{"init", "--config", configPath, "--upload-certs"}
+		args = append([]string{"init", "--config", configPath}, initUploadCertsArgs(req)...)
 		if isLocalDev() {
 			// SystemVerification checks kernel config via `modprobe configs` + /proc/config.gz.
 			// On production bare-metal Ubuntu this succeeds (kernel ships with the configs module).
@@ -1332,6 +1390,16 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 		s.NodeStatus.CurrentMessage = err.Error()
 	} else {
 		s.NodeStatus.Status = "reset"
+		// The node is clean, so the next join skips its own reset, which would
+		// remove shared material installed after this reset.
+		if s.NodeStatus.KubeadmStatus == joinFailedStatus {
+			s.NodeStatus.KubeadmStatus = ""
+		}
+		// A controller-issued reset releases the node from its cluster, so it
+		// may join another.
+		if err := s.setClusterPinLocked(""); err != nil {
+			slog.Error("failed to clear the cluster pin", "err", err)
+		}
 		s.NodeStatus.CNIPluginStatus = ""
 		s.NodeStatus.CurrentMessage = "node successfully reset/deleted"
 		s.NodeStatus.CompletedPhases = append(s.NodeStatus.CompletedPhases, string(ResetPhase))
