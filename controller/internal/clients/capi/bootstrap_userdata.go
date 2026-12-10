@@ -123,7 +123,7 @@ func (*Client) renderBootstrapUserData(
 				Path:        constants.CAPISpireAgentConfigPath,
 				Owner:       "root:root",
 				Permissions: "0644",
-				Content: buildSpireAgentConfig(spireAgentConfig{
+				Content: BuildSpireAgentConfig(SpireAgentConfig{
 					AttestationMethod:     string(node.SpireAttestationMethod),
 					ServerAddress:         deps.Config.SpireServerAddress,
 					ServerPort:            deps.Config.SpireServerPort,
@@ -163,7 +163,7 @@ func (*Client) renderBootstrapUserData(
 	return "#cloud-config\n" + string(yamlBytes), nil
 }
 
-type spireAgentConfig struct {
+type SpireAgentConfig struct {
 	ServerAddress         string
 	ServerPort            string
 	TrustDomain           string
@@ -174,7 +174,7 @@ type spireAgentConfig struct {
 	DSXIMDSPluginChecksum string
 }
 
-func buildSpireAgentConfig(data spireAgentConfig) string {
+func BuildSpireAgentConfig(data SpireAgentConfig) string {
 	var buf bytes.Buffer
 	tmpl := template.Must(template.New("capi-spire-agent-config").Parse(spireAgentConfigTemplateText))
 	if err := tmpl.Execute(&buf, data); err != nil {

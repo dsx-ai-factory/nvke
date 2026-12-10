@@ -57,7 +57,7 @@ func NodeClassName(pool db.NodePool, provider db.KarpenterNodePoolProvider) stri
 	return nodeClassNamePrefix + pool.ID.String()
 }
 
-func (*Client) CreateMachine(ctx context.Context, deps shared.MachineCreateDeps, node db.Node, nodeSet db.NodeSet, nodePool db.NodePool, cluster db.Cluster) error {
+func (c *Client) CreateMachine(ctx context.Context, deps shared.MachineCreateDeps, node db.Node, nodeSet db.NodeSet, nodePool db.NodePool, cluster db.Cluster) error {
 	if deps.TenantClient == nil {
 		return errTenantClientRequired
 	}
@@ -81,6 +81,11 @@ func (*Client) CreateMachine(ctx context.Context, deps shared.MachineCreateDeps,
 	userData, err := nico.RenderReleaseUserData(ctx, deps, nodePoolRelease, node, kubernetesVersion, cluster)
 	if err != nil {
 		return fmt.Errorf("rendering user data for release %s: %w", provider.Release, err)
+	}
+
+	userData, err = c.applySpire(ctx, deps, node, userData)
+	if err != nil {
+		return err
 	}
 
 	secret := shared.BuildBootstrapSecret(node, cluster, deps.Namespace, userData)
@@ -238,6 +243,10 @@ func (*Client) DeleteMachine(ctx context.Context, deps shared.MachineDeleteDeps,
 		if err := deps.WaitForDeletedIn(ctx, tenant, claim); err != nil {
 			return err
 		}
+	}
+
+	if err := shared.DeleteNodeSpireEntry(ctx, deps.K8sClient, shared.NodeSpireEntryName(node.ID.String())); err != nil {
+		return err
 	}
 
 	secret := &unstructured.Unstructured{}

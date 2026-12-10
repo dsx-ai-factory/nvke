@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	spirev1alpha1 "github.com/spiffe/spire-controller-manager/api/v1alpha1"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -141,6 +142,7 @@ func TestDeleteMachine(t *testing.T) {
 	t.Run("deletes the claim and the bootstrap secret", func(t *testing.T) {
 		scheme := runtime.NewScheme()
 		require.NoError(t, corev1.AddToScheme(scheme))
+		require.NoError(t, spirev1alpha1.AddToScheme(scheme))
 		tenant := fake.NewClientBuilder().WithScheme(runtime.NewScheme()).WithObjects(newClaim(nil, "")).Build()
 		management := fake.NewClientBuilder().WithScheme(scheme).WithObjects(secret).Build()
 		deps := shared.MachineDeleteDeps{TenantClient: tenantDeps(tenant), K8sClient: management, Namespace: "nvke-system"}
@@ -156,6 +158,7 @@ func TestDeleteMachine(t *testing.T) {
 	t.Run("is idempotent when nothing is left", func(t *testing.T) {
 		scheme := runtime.NewScheme()
 		require.NoError(t, corev1.AddToScheme(scheme))
+		require.NoError(t, spirev1alpha1.AddToScheme(scheme))
 		tenant := fake.NewClientBuilder().WithScheme(runtime.NewScheme()).Build()
 		management := fake.NewClientBuilder().WithScheme(scheme).Build()
 		deps := shared.MachineDeleteDeps{TenantClient: tenantDeps(tenant), K8sClient: management, Namespace: "nvke-system"}
