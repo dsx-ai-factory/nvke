@@ -140,11 +140,50 @@ func TestDecodeYAMLFeatures(t *testing.T) {
 		assert.Equal(t, config{Kind: "K", PathPrefixes: []string{"K", "K"}}, got)
 	})
 
+	t.Run("preserves timestamp scalar text", func(t *testing.T) {
+		t.Parallel()
+
+		var got mapConfig
+		err := strictyaml.Decode("test.yaml", []byte("items:\n  2001-12-14: 2001-12-14\n"), &got)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"2001-12-14": "2001-12-14"}, got.Items)
+	})
+
 	t.Run("rejects cyclic alias", func(t *testing.T) {
 		t.Parallel()
 
 		var got any
 		err := strictyaml.Decode("test.yaml", []byte("&a [*a]\n"), &got)
 		assert.ErrorContains(t, err, "parse test.yaml: line 1: cyclic YAML alias")
+	})
+
+	t.Run("rejects exponential merge alias expansion", func(t *testing.T) {
+		t.Parallel()
+
+		raw := "a0: &a0 {x: \"1\"}\n" +
+			"a1: &a1 {<<: [*a0, *a0]}\n" +
+			"a2: &a2 {<<: [*a1, *a1]}\n" +
+			"a3: &a3 {<<: [*a2, *a2]}\n" +
+			"a4: &a4 {<<: [*a3, *a3]}\n" +
+			"a5: &a5 {<<: [*a4, *a4]}\n" +
+			"a6: &a6 {<<: [*a5, *a5]}\n" +
+			"a7: &a7 {<<: [*a6, *a6]}\n" +
+			"a8: &a8 {<<: [*a7, *a7]}\n" +
+			"a9: &a9 {<<: [*a8, *a8]}\n" +
+			"a10: &a10 {<<: [*a9, *a9]}\n" +
+			"a11: &a11 {<<: [*a10, *a10]}\n" +
+			"a12: &a12 {<<: [*a11, *a11]}\n" +
+			"a13: &a13 {<<: [*a12, *a12]}\n" +
+			"a14: &a14 {<<: [*a13, *a13]}\n" +
+			"a15: &a15 {<<: [*a14, *a14]}\n" +
+			"a16: &a16 {<<: [*a15, *a15]}\n" +
+			"a17: &a17 {<<: [*a16, *a16]}\n" +
+			"a18: &a18 {<<: [*a17, *a17]}\n" +
+			"a19: &a19 {<<: [*a18, *a18]}\n" +
+			"a20: &a20 {<<: [*a19, *a19]}\n"
+		var got any
+		err := strictyaml.Decode("bomb.yaml", []byte(raw), &got)
+		assert.ErrorContains(t, err, "parse bomb.yaml:")
+		assert.ErrorContains(t, err, "YAML expansion limit exceeded")
 	})
 }
