@@ -4,6 +4,7 @@
 package activities
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -29,6 +30,7 @@ import (
 
 	internalv1 "github.com/dsx-ai-factory/nvke/controller/k8s-apis/v1"
 
+	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -36,57 +38,6 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
-
-func TestFirstInfrastructureRefIPAddress_NicoMachine(t *testing.T) {
-	scheme := runtime.NewScheme()
-	require.NoError(t, nicov1.AddToScheme(scheme))
-	require.NoError(t, apiextensionsv1.AddToScheme(scheme))
-
-	k8sClient := fake.NewClientBuilder().
-		WithScheme(scheme).
-		WithObjects(&apiextensionsv1.CustomResourceDefinition{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: "nicomachines.infrastructure.cluster.x-k8s.io",
-				Labels: map[string]string{
-					"cluster.x-k8s.io/v1beta2": nicov1.GroupVersion.Version,
-				},
-			},
-		}).
-		WithObjects(&nicov1.NicoMachine{
-			TypeMeta: metav1.TypeMeta{
-				APIVersion: nicov1.GroupVersion.String(),
-				Kind:       "NicoMachine",
-			},
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      "worker-0",
-				Namespace: "capi-cluster-a",
-			},
-			Status: nicov1.NicoMachineStatus{
-				Addresses: clusterv1.MachineAddresses{{
-					Type:    clusterv1.MachineInternalIP,
-					Address: "10.0.0.10",
-				}},
-			},
-		}).
-		Build()
-
-	ipAddress, err := firstInfrastructureRefIPAddress(context.Background(), k8sClient, &clusterv1.Machine{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "worker-0",
-			Namespace: "capi-cluster-a",
-		},
-		Spec: clusterv1.MachineSpec{
-			InfrastructureRef: clusterv1.ContractVersionedObjectReference{
-				APIGroup: nicov1.GroupVersion.Group,
-				Kind:     "NicoMachine",
-				Name:     "worker-0",
-			},
-		},
-	})
-	require.NoError(t, err)
-
-	assert.Equal(t, "10.0.0.10", ipAddress)
-}
 
 // TestActivities_CreateCAPIInfraMachineForNode_TemplatelessNico_Idempotent
 // exercises the real CreateCAPIInfraMachineForNode activity end-to-end for a
@@ -436,7 +387,7 @@ func TestActivities_WaitForCAPIMachineReady_RetryBehavior(t *testing.T) {
 		mockTx.On("UpdateNode", mock.Anything, mock.MatchedBy(func(nodeForUpdate *db.Node) bool {
 			// The instance-type stamp legitimately populates the nico payload, so
 			// assert that no Forge identity was invented rather than no payload.
-			forgeInstanceID, forgeMachineID := forgeIdentityFromNode(*nodeForUpdate)
+			forgeInstanceID, forgeMachineID := shared.ForgeIdentityFromNode(*nodeForUpdate)
 			return nodeForUpdate.ID == node.ID &&
 				nodeForUpdate.IP == "10.0.0.10" &&
 				forgeInstanceID == "" &&
@@ -471,7 +422,7 @@ func TestActivities_WaitForCAPIMachineReady_RetryBehavior(t *testing.T) {
 		mockTx.On("UpdateNode", mock.Anything, mock.MatchedBy(func(nodeForUpdate *db.Node) bool {
 			// The instance-type stamp legitimately populates the nico payload, so
 			// assert that no Forge identity was invented rather than no payload.
-			forgeInstanceID, forgeMachineID := forgeIdentityFromNode(*nodeForUpdate)
+			forgeInstanceID, forgeMachineID := shared.ForgeIdentityFromNode(*nodeForUpdate)
 			return nodeForUpdate.ID == node.ID &&
 				nodeForUpdate.IP == "10.0.0.10" &&
 				forgeInstanceID == "" &&
@@ -615,7 +566,7 @@ func TestActivities_UpdateCAPIMachineWaitNodeCondition(t *testing.T) {
 			})).Return(baseNode, nil)
 
 			a := &Activities{db: mockDB}
-			err := a.updateCAPIMachineWaitNodeCondition(context.Background(), nodeID, tt.machine, "Waiting for CAPI machine to be ready", tt.stuckMessage)
+			err := a.updateCAPIMachineWaitNodeCondition(context.Background(), nodeID, tt.machine.Spec.ProviderID, "Waiting for CAPI machine to be ready", cmp.Or(tt.stuckMessage, shared.MachineInfrastructureReadyMessage(tt.machine)))
 
 			require.NoError(t, err)
 			mockDB.AssertExpectations(t)
@@ -948,6 +899,7 @@ func TestDeleteCAPIMachineForNode_WaitFalseReturnsWhileObjectsFinalize(t *testin
 
 	mockDB := &testutil.MockDB{}
 	mockDB.On("GetNode", mock.Anything, nodeID).Return(node, nil).Once()
+	mockDB.On("GetCluster", mock.Anything, clusterID).Return(db.Cluster{ID: clusterID, ProviderType: db.ProviderTypeCAPI}, nil)
 
 	a := &Activities{db: mockDB, k8sClient: k8sClient}
 
@@ -1264,44 +1216,6 @@ func TestCreateCAPISpireJoinTokenSkippedWithoutASpireAgent(t *testing.T) {
 			require.NoError(t, err, "must not reach SPIRE for a node without a SPIRE agent")
 			assert.Empty(t, token)
 			assert.Empty(t, path)
-		})
-	}
-}
-
-func TestForgeIdentityFromNode(t *testing.T) {
-	tests := map[string]struct {
-		node           db.Node
-		wantInstanceID string
-		wantMachineID  string
-	}{
-		"reads the nico payload": {
-			node: db.Node{
-				Nico: &db.NicoNodeProvider{
-					ForgeInstanceID: "nico-instance",
-					ForgeMachineID:  "nico-machine",
-				},
-			},
-			wantInstanceID: "nico-instance",
-			wantMachineID:  "nico-machine",
-		},
-		"reports a partially stamped payload as-is": {
-			node: db.Node{
-				Nico: &db.NicoNodeProvider{
-					ForgeInstanceID: "nico-instance",
-				},
-			},
-			wantInstanceID: "nico-instance",
-		},
-		"empty when there is no nico payload": {
-			node: db.Node{},
-		},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			instanceID, machineID := forgeIdentityFromNode(tt.node)
-			assert.Equal(t, tt.wantInstanceID, instanceID)
-			assert.Equal(t, tt.wantMachineID, machineID)
 		})
 	}
 }
