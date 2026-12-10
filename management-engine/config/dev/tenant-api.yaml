@@ -16,8 +16,7 @@ spec:
       labels:
         app.kubernetes.io/name: management-engine-tenant-api
     spec:
-      # Workload datastore access only - caller authentication remains deferred.
-      # tenant-test is temporary until namespace comes from the authenticated caller.
+      # Workload datastore access only. The API creates tenant-<id> for the caller.
       serviceAccountName: management-engine-tenant-api
       automountServiceAccountToken: true
       securityContext:
@@ -28,8 +27,6 @@ spec:
       - name: api
         image: management-engine-tenant-api:dev
         command: [/tenant-api]
-        args:
-        - --namespace=tenant-test
         ports:
         - name: http
           containerPort: 8080

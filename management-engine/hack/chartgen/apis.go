@@ -123,9 +123,6 @@ func generateAPI(binary, stage, chart, surface, key string) (map[string]any, err
 	}
 	defaults["service"] = map[string]any{"port": 8080}
 	merge(defaults, probeDefaults)
-	if surface == "tenant" {
-		defaults["namespace"] = ""
-	}
 	data, err = os.ReadFile(filepath.Join(generated, "templates/manager/manager.yaml"))
 	if err != nil {
 		return nil, err

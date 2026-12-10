@@ -1,13 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+{{- if hasKey .Values.state.rbac "tenantAPIBindings" -}}
+{{- fail "state.rbac.tenantAPIBindings was removed; use state.rbac.tenantAPISubjects" -}}
+{{- end -}}
+
 {{- if not (or .Values.state.enabled (and .Values.controller.enabled .Values.manager.enabled) .Values.tenantAPI.enabled .Values.operatorAPI.enabled) -}}
 {{- fail "enable state.enabled or controller.enabled or an API component" -}}
-{{- end -}}
-{{- $tenantNamespaces := dict -}}
-{{- range .Values.state.rbac.tenantAPIBindings -}}
-{{- if hasKey $tenantNamespaces .namespace -}}{{- fail "use one state.rbac.tenantAPIBindings entry per namespace; combine its subjects" -}}{{- end -}}
-{{- $_ := set $tenantNamespaces .namespace true -}}
 {{- end -}}
 {{- if and .Values.controller.enabled .Values.manager.enabled -}}
 {{- $_ := required "manager.image.repository is required" .Values.manager.image.repository -}}

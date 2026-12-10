@@ -11,9 +11,9 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-controller-capi}"
 KUBE_CONTEXT="${KUBE_CONTEXT:-kind-${KIND_CLUSTER_NAME}}"
-HOSTNAME_NAME="${KEYCLOAK_HOSTNAME:-keycloak.nke.test}"
-COREFILE_BEGIN="# nke-keycloak-begin"
-COREFILE_END="# nke-keycloak-end"
+HOSTNAME_NAME="${KEYCLOAK_HOSTNAME:-keycloak.nvke.test}"
+COREFILE_BEGIN="# nvke-keycloak-begin"
+COREFILE_END="# nvke-keycloak-end"
 
 info() { echo "[keycloak:down] $*"; }
 
@@ -22,7 +22,7 @@ if command -v kubectl >/dev/null 2>&1; then
   "${HERE}/lib.sh" unpatch-coredns "${KUBE_CONTEXT}" "${COREFILE_BEGIN}" "${COREFILE_END}" || true
 fi
 
-CONTAINER_NAME="${CONTAINER_NAME:-nke-keycloak}"
+CONTAINER_NAME="${CONTAINER_NAME:-nvke-keycloak}"
 if docker ps -a --format '{{.Names}}' | grep -qx "${CONTAINER_NAME}"; then
   info "Stopping ${CONTAINER_NAME}..."
   docker stop --time 20 "${CONTAINER_NAME}" >/dev/null || true
@@ -31,4 +31,3 @@ if docker ps -a --format '{{.Names}}' | grep -qx "${CONTAINER_NAME}"; then
 else
   info "${CONTAINER_NAME} not present."
 fi
-info "Leave the ${HOSTNAME_NAME} line in the laptop /etc/hosts; it is harmless."

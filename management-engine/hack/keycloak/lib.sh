@@ -23,13 +23,17 @@ inject_kind_hosts() {
   [[ -n "${names}" ]] || return 0
   local name
   while IFS= read -r name; do
-    [[ -n "${name}" && "${name}" != "nke-keycloak" ]] || continue
-    docker exec "${name}" sh -c "
+    [[ -n "${name}" && "${name}" != "nvke-keycloak" ]] || continue
+    # The CAPD load balancer is a shell-less haproxy image. It does not resolve
+    # the issuer name, and docker exec exits 127 there.
+    if ! docker exec "${name}" sh -c "
       if grep -q '${hostname_name}' /etc/hosts 2>/dev/null; then
         sed -i '/${hostname_name}/d' /etc/hosts
       fi
       echo '${ip} ${hostname_name}' >> /etc/hosts
-    " >/dev/null
+    " >/dev/null 2>&1; then
+      continue
+    fi
     info "Wrote ${ip} ${hostname_name} into ${name}:/etc/hosts"
   done <<<"${names}"
 }
@@ -41,7 +45,7 @@ remove_kind_hosts() {
   [[ -n "${names}" ]] || return 0
   local name
   while IFS= read -r name; do
-    [[ -n "${name}" && "${name}" != "nke-keycloak" ]] || continue
+    [[ -n "${name}" && "${name}" != "nvke-keycloak" ]] || continue
     docker exec "${name}" sh -c "sed -i '/${hostname_name}/d' /etc/hosts" >/dev/null 2>&1 || true
   done <<<"${names}"
 }
@@ -120,7 +124,7 @@ wait_discovery() {
       return 0
     fi
     if curl -fsS -H "Host: ${hostname_name}:${port}" \
-      "${base}/realms/nke/.well-known/openid-configuration" >/dev/null 2>&1; then
+      "${base}/realms/nvke/.well-known/openid-configuration" >/dev/null 2>&1; then
       return 0
     fi
     sleep 2
@@ -128,24 +132,27 @@ wait_discovery() {
   die "OIDC discovery did not become ready at ${issuer}"
 }
 
-verify_token() {
+verify_user() {
   local hostname_name="$1"
   local port="$2"
   local issuer="$3"
+  local user="$4"
+  local organization="$5"
+  local group="$6"
   local token
   token="$(curl -fsS --resolve "${hostname_name}:${port}:127.0.0.1" \
     -d "grant_type=password" \
-    -d "client_id=nke-static" \
-    -d "client_secret=nke-static-lab-secret" \
-    -d "username=nke-dev" \
-    -d "password=nke-dev" \
+    -d "client_id=nvke-static" \
+    -d "client_secret=nvke-static-lab-secret" \
+    -d "username=${user}" \
+    -d "password=${user}" \
     -d "scope=openid" \
     "${issuer}/protocol/openid-connect/token")"
-  python3 - "${token}" "${issuer}" <<'PY'
+  python3 - "${token}" "${issuer}" "${organization}" "${group}" <<'PY'
 import json, sys
 body = json.loads(sys.argv[1])
 token = body["access_token"]
-issuer = sys.argv[2]
+issuer, organization, group = sys.argv[2], sys.argv[3], sys.argv[4]
 payload = token.split(".")[1]
 pad = "=" * (-len(payload) % 4)
 import base64
@@ -154,10 +161,27 @@ assert claims.get("iss") == issuer, claims.get("iss")
 aud = claims.get("aud")
 if isinstance(aud, str):
     aud = [aud]
-assert "https://nke.tilt.local" in aud, aud
-assert "nke-operators" in claims.get("groups", []), claims.get("groups")
-print("[keycloak] password-grant token iss/aud/groups ok")
+assert "https://nvke.tilt.local" in aud, aud
+assert group in claims.get("groups", []), claims.get("groups")
+assert claims.get("organization") == organization, claims.get("organization")
+print("[keycloak] %s token iss/aud/groups/organization ok" % claims.get("preferred_username", organization))
 PY
+}
+
+verify_token() {
+  local hostname_name="$1"
+  local port="$2"
+  local issuer="$3"
+  local user organization group
+  while read -r user organization group; do
+    verify_user "${hostname_name}" "${port}" "${issuer}" "${user}" "${organization}" "${group}"
+  done <<'EOF'
+cluster-viewer nvke-dev-org cluster-viewer
+cluster-editor nvke-dev-org cluster-editor
+cluster-admin nvke-dev-org cluster-admin
+catalog-reader nvke-operator-org catalog-reader
+catalog-admin nvke-operator-org catalog-admin
+EOF
 }
 
 verify_kind() {
@@ -165,13 +189,13 @@ verify_kind() {
   local hostname_name="$2"
   local port="$3"
   local issuer="$4"
-  kubectl --context "${context}" -n kube-system delete pod nke-keycloak-probe --ignore-not-found >/dev/null
-  kubectl --context "${context}" -n kube-system run nke-keycloak-probe --restart=Never --image=curlimages/curl:8.13.0 -- \
+  kubectl --context "${context}" -n kube-system delete pod nvke-keycloak-probe --ignore-not-found >/dev/null
+  kubectl --context "${context}" -n kube-system run nvke-keycloak-probe --restart=Never --image=curlimages/curl:8.13.0 -- \
     curl -fsS --max-time 15 "${issuer}/.well-known/openid-configuration"
-  kubectl --context "${context}" -n kube-system wait --for=jsonpath='{.status.phase}'=Succeeded pod/nke-keycloak-probe --timeout=60s >/dev/null
+  kubectl --context "${context}" -n kube-system wait --for=jsonpath='{.status.phase}'=Succeeded pod/nvke-keycloak-probe --timeout=60s >/dev/null
   local out
-  out="$(kubectl --context "${context}" -n kube-system logs nke-keycloak-probe)"
-  kubectl --context "${context}" -n kube-system delete pod nke-keycloak-probe --ignore-not-found >/dev/null
+  out="$(kubectl --context "${context}" -n kube-system logs nvke-keycloak-probe)"
+  kubectl --context "${context}" -n kube-system delete pod nvke-keycloak-probe --ignore-not-found >/dev/null
   python3 - "${out}" "${issuer}" <<'PY'
 import json, sys
 disc = json.loads(sys.argv[1])

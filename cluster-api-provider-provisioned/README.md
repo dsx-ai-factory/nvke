@@ -15,6 +15,7 @@ Use it to bootstrap a cluster on hardware that some other process prepared.
 | `controllers/` | The cluster and machine reconcilers |
 | `cmd/manager/` | The standalone controller-manager binary |
 | `config/` | CRDs, RBAC, and the controller Deployment |
+| `deploy/chart/` | Helm templates, values, and packaging metadata |
 | `Dockerfile` | The standalone provider image |
 
 The provider imports nothing from the cloud-workflow-engine. It reads only the
@@ -87,6 +88,8 @@ provider. Tear down the complete Kind management cluster after bootstrap. This
 removes the machines, claims, and provider together without reusing a live host.
 
 ## Install
+
+For Helm installation and packaging, see the [chart documentation](deploy/chart/README.md).
 
 Build the image and render the clusterctl artifacts from the repository root:
 

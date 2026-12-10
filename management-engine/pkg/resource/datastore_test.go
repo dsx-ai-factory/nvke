@@ -16,8 +16,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 )
 
@@ -154,6 +156,65 @@ func fixtureConfig(transport http.RoundTripper) ClientConfig {
 		Namespace: func(context.Context) (string, error) { return "org-a", nil },
 	}
 }
+
+func TestNamespaceScope(t *testing.T) {
+	info := ResourceInfo{Scope: Namespaced, Verbs: []Operation{OpCreate, OpGet, OpList}}
+	t.Run("resolver refusal passes through", func(t *testing.T) {
+		store := &datastore{cfg: ClientConfig{Namespace: func(context.Context) (string, error) {
+			return "", Forbidden()
+		}}, info: info}
+		_, _, err := store.request(context.Background(), OpGet)
+		statusCode(t, err, http.StatusForbidden)
+	})
+	t.Run("plain resolver error is unauthorized", func(t *testing.T) {
+		store := &datastore{cfg: ClientConfig{Namespace: func(context.Context) (string, error) {
+			return "", fmt.Errorf("nope")
+		}}, info: info}
+		_, _, err := store.request(context.Background(), OpGet)
+		statusCode(t, err, http.StatusUnauthorized)
+	})
+	t.Run("reads do not prepare", func(t *testing.T) {
+		var prepared int
+		server := &resourceServer[widget, internalWidget]{datastore: &datastore{
+			cfg: ClientConfig{
+				Namespace: func(context.Context) (string, error) { return "", Forbidden() },
+				CreateNamespace: func(context.Context, string) error {
+					prepared++
+					return nil
+				},
+			},
+			info: info,
+		}}
+		_, err := server.Get(context.Background(), "one")
+		statusCode(t, err, http.StatusForbidden)
+		_, err = server.List(context.Background(), ListOptions{})
+		statusCode(t, err, http.StatusForbidden)
+		require.Zero(t, prepared)
+	})
+	t.Run("namespace create failure is not the caller", func(t *testing.T) {
+		for _, cause := range []error{
+			apierrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "org-a", fmt.Errorf("denied")),
+			apierrors.NewUnauthorized("denied"),
+		} {
+			server := &resourceServer[widget, internalWidget]{datastore: &datastore{
+				cfg: ClientConfig{
+					Namespace:       func(context.Context) (string, error) { return "org-a", nil },
+					CreateNamespace: func(context.Context, string) error { return cause },
+				},
+				info:     widgetInfo(OpCreate),
+				resource: namespaceOnly{},
+			}}
+			_, err := server.Create(context.Background(), input("one", "first"))
+			statusCode(t, err, http.StatusServiceUnavailable)
+		}
+	})
+}
+
+type namespaceOnly struct {
+	dynamic.NamespaceableResourceInterface
+}
+
+func (namespaceOnly) Namespace(string) dynamic.ResourceInterface { return nil }
 
 func statusCode(t *testing.T, err error, code int) {
 	t.Helper()

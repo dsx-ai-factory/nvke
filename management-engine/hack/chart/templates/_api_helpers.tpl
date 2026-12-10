@@ -9,9 +9,6 @@ SPDX-License-Identifier: Apache-2.0
 
 {{- define "management-engine.apiArgs" -}}
 - --listen=:8080
-{{ if eq .surface "tenant" -}}
-- {{ printf "--namespace=%s" .api.namespace | quote }}
-{{ end -}}
 {{ if eq .api.stateAccess.mode "remote" -}}
 - --kubeconfig=/etc/cluster-service/kubeconfig
 {{ with .api.stateAccess.context -}}

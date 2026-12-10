@@ -132,7 +132,7 @@ state:
     metricsAuth: false
     operatorAPISubjects: []
     subjects: []
-    tenantAPIBindings: []
+    tenantAPISubjects: []
 tenantAPI:
   affinity: {}
   args: []
@@ -147,7 +147,6 @@ tenantAPI:
     httpGet:
       path: /healthz
       port: http
-  namespace: ""
   nodeSelector: {}
   pod:
     annotations: {}
