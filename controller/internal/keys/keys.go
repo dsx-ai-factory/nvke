@@ -188,6 +188,9 @@ const (
 	MachineSpiffeEnabled           Key = "spiffe-enabled"
 	MachineBootstrapIdentity       Key = "bootstrap-identity"
 	MachineExpectedNodeName        Key = "expected-node-name"
+	// MachineAgentIdentityCluster names the cluster in the node agent's cluster-scoped SPIFFE ID. It is set only on
+	// a Machine whose node pinned that identity.
+	MachineAgentIdentityCluster Key = "agent-identity-cluster"
 
 	// MachineAgentConnectionJWTSuffix ends the MachineAgentConnection value of a
 	// node whose agent uses TLS-JWT, for example "spiffe-jwt".

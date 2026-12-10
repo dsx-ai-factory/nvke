@@ -21,6 +21,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/auth/authn"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/spiffe"
 )
 
 const (
@@ -100,7 +101,7 @@ func (c *tlsJWTTransportCredentials) ClientHandshake(
 	if err := verifyNodeAudience(principal.Claims); err != nil {
 		return fail(err)
 	}
-	if err := verifyNodeSubject(principal.Subject, c.trustDomain, c.node.ID.String()); err != nil {
+	if err := verifyNodeSubject(principal.Subject, c.trustDomain, c.node); err != nil {
 		return fail(err)
 	}
 	if err := conn.SetDeadline(time.Time{}); err != nil {
@@ -149,13 +150,18 @@ func verifyNodeAudience(claims jwt.MapClaims) error {
 	return nil
 }
 
-func verifyNodeSubject(subject string, trustDomain spiffeid.TrustDomain, nodeID string) error {
+func verifyNodeSubject(subject string, trustDomain spiffeid.TrustDomain, node db.Node) error {
 	parsed, err := spiffeid.FromString(subject)
 	if err != nil {
 		return fmt.Errorf("node-agent token subject is not a SPIFFE ID: %w", err)
 	}
-	// DSX exchange issues /bm/ to bare-metal hosts and /vm/ to virtual machines.
+	nodeID := node.ID.String()
+	// DSX exchange issues /bm/ to bare-metal hosts and /vm/ to virtual machines. A cluster-scoped agent keeps the
+	// cluster ahead of its host, and must: the subject of another cluster's agent, or of a plain agent, does not match.
 	pathMatches := parsed.Path() == "/bm/"+nodeID || parsed.Path() == "/vm/"+nodeID
+	if node.AgentIdentityClusterScoped {
+		pathMatches = parsed.Path() == spiffe.ClusterScopedNodeAgentPath(node.ClusterID, node.ID)
+	}
 	if parsed.TrustDomain() != trustDomain || !pathMatches || parsed.String() != subject {
 		return fmt.Errorf("node-agent token subject does not identify expected node %s", nodeID)
 	}

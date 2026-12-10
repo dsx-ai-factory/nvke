@@ -39,9 +39,13 @@ type Node struct {
 	SpireAttestationMethod       SpireAttestationMethod `bun:"type:text,notnull"`
 	NodeAgentExternalMTLSEnabled bool                   `bun:"node_agent_external_mtls_enabled,type:boolean,notnull,default:false"`
 	NodeAgentTLSJWTEnabled       bool                   `bun:"node_agent_tls_jwt_enabled,type:boolean,notnull,default:false"`
-	Conditions                   NodeConditions         `bun:"type:jsonb"`
-	AgentVersion                 string                 `bun:"type:text,notnull,default:''"`
-	ControlPlaneConfigurationID  uuid.UUID              `bun:"configuration_id,type:uuid,nullzero"`
+	// AgentIdentityClusterScoped pins, at creation, that the node's agent runs as a cluster-scoped identity naming
+	// ClusterID: a control-plane node of a cluster whose CAs the operator's Vault signs. It never changes, so the
+	// identity Vault binds cannot move to another cluster.
+	AgentIdentityClusterScoped  bool           `bun:"agent_identity_cluster_scoped,type:boolean,notnull,default:false"`
+	Conditions                  NodeConditions `bun:"type:jsonb"`
+	AgentVersion                string         `bun:"type:text,notnull,default:''"`
+	ControlPlaneConfigurationID uuid.UUID      `bun:"configuration_id,type:uuid,nullzero"`
 	// DeleteRequest holds the TeardownNode input recorded when a delete was
 	// accepted but not yet started. It is set only on the control-plane-controller
 	// delete path, where the API records intent and the control-plane controller
@@ -124,10 +128,22 @@ func (n Node) ValidateSecurityProfile() error {
 	if err := n.ValidateNodeAgentTokenSource(); err != nil {
 		return fmt.Errorf("node %s: %w", n.ID, err)
 	}
+	if n.AgentIdentityClusterScoped && !n.NeedsSpireAgent() {
+		return fmt.Errorf("node %s: %w", n.ID, ErrClusterScopedIdentityRequiresSpireAgent)
+	}
 	return nil
 }
 
-var ErrMetadataServiceTokenRequiresTLSJWT = errors.New("metadataService token source requires TLS/JWT with external mTLS: the node runs no SPIRE agent")
+var (
+	// ErrClusterScopedIdentityRequiresSpireAgent refuses external PKI on a node whose identity NVKE does not
+	// register. The cluster in a cluster-scoped identity comes from the SPIRE entry NVKE writes for the node's agent.
+	// A node whose agent takes its token from the DSX metadata service gets its identity from DSX, which has no
+	// cluster in it, so the cluster's Vault role would refuse its login.
+	ErrClusterScopedIdentityRequiresSpireAgent = errors.New("a cluster-scoped agent identity, which external PKI needs, " +
+		"requires a SPIRE agent NVKE configures: nodes whose agent takes its token from the DSX metadata service are not supported yet")
+
+	ErrMetadataServiceTokenRequiresTLSJWT = errors.New("metadataService token source requires TLS/JWT with external mTLS: the node runs no SPIRE agent")
+)
 
 func (n Node) ValidateNodeAgentTokenSource() error {
 	if n.UsesMetadataServiceToken() && (!n.NodeAgentTLSJWTEnabled || !n.NodeAgentExternalMTLSEnabled) {
@@ -154,6 +170,9 @@ func (n Node) IsManagedByControlPlaneController() bool {
 
 // GetSpiffeID returns the local workload identity registered for the node agent.
 func (n *Node) GetSpiffeID(trustDomain, subjectTenant, subjectService string) string {
+	if n.AgentIdentityClusterScoped {
+		return spiffe.ClusterScopedNodeAgentID(trustDomain, subjectTenant, n.ClusterID, n.ID, n.NodeAgentTLSJWTEnabled)
+	}
 	return spiffe.NodeAgentID(trustDomain, subjectTenant, subjectService, n.ID, n.NodeAgentTLSJWTEnabled)
 }
 
@@ -592,8 +611,10 @@ func (q *queriesImpl) CreateNode(ctx context.Context, node *Node) (Node, error) 
 func (q *queriesImpl) UpdateNode(ctx context.Context, node *Node) (Node, error) {
 	node.UpdatedAt = time.Now()
 	res, err := q.db.NewUpdate().Model(node).
-		ExcludeColumn("spiffe_enabled", "spire_attestation_method", "node_agent_external_mtls_enabled", "node_agent_tls_jwt_enabled", "node_agent").
-		WherePK().Returning("id, spiffe_enabled, spire_attestation_method, node_agent_external_mtls_enabled, node_agent_tls_jwt_enabled, node_agent").Exec(ctx)
+		ExcludeColumn("spiffe_enabled", "spire_attestation_method", "node_agent_external_mtls_enabled", "node_agent_tls_jwt_enabled",
+			"agent_identity_cluster_scoped", "node_agent").
+		WherePK().Returning("id, spiffe_enabled, spire_attestation_method, node_agent_external_mtls_enabled, node_agent_tls_jwt_enabled, " +
+		"agent_identity_cluster_scoped, node_agent").Exec(ctx)
 	if err != nil {
 		return Node{}, err
 	}

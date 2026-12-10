@@ -71,6 +71,7 @@ nodeAgent:
     jwksURI: ""
     algorithms: []
     subjectTrustDomain: ""
+    cpNodeAgentSubjectTrustDomain: ""
     dsxIdentityExchangeURL: ""
     subjectTenant: ""
     subjectService: ""

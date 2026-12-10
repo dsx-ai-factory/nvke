@@ -82,6 +82,11 @@ type TLSJWTConfig struct {
 	// verified node-agent JWT subject.
 	SubjectTrustDomain string `controllerconfig:"nodeAgent.tlsJWT.subjectTrustDomain"`
 
+	// CPNodeAgentSubjectTrustDomain is the exact SPIFFE trust domain accepted in the verified JWT subject of a
+	// cluster-scoped node agent, the one DSX Identity gives the cp-node-agent service, such as
+	// <tenant>.<region>.cp-node-agent.<partition>. Empty refuses those agents over TLS-JWT.
+	CPNodeAgentSubjectTrustDomain string `controllerconfig:"nodeAgent.tlsJWT.cpNodeAgentSubjectTrustDomain"`
+
 	// SubjectTenant is the tenant segment in the local SPIFFE ID exchanged by
 	// DSX Identity for node-agent JWT authentication.
 	SubjectTenant string `controllerconfig:"nodeAgent.tlsJWT.subjectTenant"`

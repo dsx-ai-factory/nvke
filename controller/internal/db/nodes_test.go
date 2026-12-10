@@ -121,6 +121,16 @@ func TestUnit_NodeValidateSecurityProfile(t *testing.T) {
 		"metadata service without TLS JWT": {node: db.Node{
 			SpireAttestationMethod: db.SpireAttestationMethodTPM, NodeAgentExternalMTLSEnabled: true, NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
 		}, wantErr: "requires TLS/JWT with external mTLS"},
+		"cluster-scoped identity with a SPIRE agent": {node: db.Node{
+			SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodTPM, AgentIdentityClusterScoped: true,
+		}},
+		"cluster-scoped identity on a metadata-service node": {node: db.Node{
+			SpiffeEnabled: true, NodeAgentExternalMTLSEnabled: true, NodeAgentTLSJWTEnabled: true, AgentIdentityClusterScoped: true,
+			NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
+		}, wantErr: "DSX metadata service are not supported yet"},
+		"cluster-scoped identity without SPIFFE": {node: db.Node{
+			SpireAttestationMethod: db.SpireAttestationMethodTPM, NodeAgentExternalMTLSEnabled: true, AgentIdentityClusterScoped: true,
+		}, wantErr: "requires a SPIRE agent NVKE configures"},
 	}
 	for name, params := range tests {
 		t.Run(name, func(t *testing.T) {

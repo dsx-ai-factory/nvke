@@ -104,6 +104,21 @@ func (c *Controller) Reconcile(ctx context.Context, key dbreconcile.Key) (reconc
 		machine.Annotations[owned.String()] = want
 		changed = append(changed, owned.String())
 	}
+	// These exist only on a node whose agent runs as a cluster-scoped identity. Restoring them keeps the identity
+	// and the pre-terminate hook, which holds the host until the identity's SPIRE entry is gone, as the node pinned.
+	for _, conditional := range []string{keys.MachineAgentIdentityCluster.String(), shared.ClusterScopedSpireEntryHook} {
+		want, wanted := desired[conditional]
+		got, present := machine.Annotations[conditional]
+		switch {
+		case wanted && got != want:
+			machine.Annotations[conditional] = want
+		case !wanted && present:
+			delete(machine.Annotations, conditional)
+		default:
+			continue
+		}
+		changed = append(changed, conditional)
+	}
 	if len(changed) == 0 {
 		return reconcile.Result{}, nil
 	}
