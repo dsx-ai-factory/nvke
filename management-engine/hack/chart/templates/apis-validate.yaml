@@ -37,3 +37,30 @@
 {{- $operator := include "management-engine.apiServiceAccount" (dict "root" . "api" .Values.operatorAPI "surface" "operator") -}}
 {{- if eq $tenant $operator -}}{{- fail "tenantAPI and operatorAPI must use distinct ServiceAccounts" -}}{{- end -}}
 {{- end -}}
+
+{{- if .Values.tenantAPI.route.enabled -}}
+{{- if not .Values.tenantAPI.enabled -}}{{- fail "tenantAPI.route requires tenantAPI.enabled=true" -}}{{- end -}}
+{{- $_ := required "tenantAPI.route.hostname is required" .Values.tenantAPI.route.hostname -}}
+{{- $_ := required "tenantAPI.route.parentRef.name is required" .Values.tenantAPI.route.parentRef.name -}}
+{{- $_ := required "tenantAPI.route.parentRef.namespace is required" .Values.tenantAPI.route.parentRef.namespace -}}
+{{- $_ := required "tenantAPI.route.parentRef.sectionName is required" .Values.tenantAPI.route.parentRef.sectionName -}}
+{{- $gateway := required "tenantAPI.networkPolicy.gatewayNamespace is required" .Values.tenantAPI.networkPolicy.gatewayNamespace -}}
+{{- if has $gateway .Values.operatorAPI.networkPolicy.allowedNamespaces -}}
+{{- fail "operatorAPI.networkPolicy.allowedNamespaces must not include the Gateway namespace" -}}
+{{- end -}}
+{{- $authConfig := "" -}}
+{{- $authCount := 0 -}}
+{{- range .Values.tenantAPI.args -}}
+{{- if not (regexMatch "^-{1,2}[^=]+=" .) -}}
+{{- fail "route-enabled tenantAPI.args must use --flag=value form" -}}
+{{- end -}}
+{{- $parts := splitList "=" . -}}
+{{- if eq (trimAll "-" (first $parts)) "auth-config" -}}
+{{- $authCount = add1 $authCount -}}
+{{- $authConfig = join "=" (rest $parts) -}}
+{{- end -}}
+{{- end -}}
+{{- if or (ne (int $authCount) 1) (empty (trim $authConfig)) -}}
+{{- fail "tenantAPI.route requires exactly one non-empty --auth-config=<issuer-config-file> in tenantAPI.args" -}}
+{{- end -}}
+{{- end -}}
