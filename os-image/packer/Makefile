@@ -220,7 +220,7 @@ KERNEL_PACKAGE ?= $(if $(filter hvf,$(ACCELERATOR)),linux-generic,)
 # It also probes the Ubuntu snapshot before a build and restarts one whose
 # installer found no usable mirror, so it needs the snapshot selection too.
 PACKER_BUILD = ARCH=$(ARCH) ACCELERATOR=$(ACCELERATOR) REQUIRE_ACCELERATION=$(REQUIRE_ACCELERATION) \
-	UBUNTU_RELEASE=$(UBUNTU_RELEASE) UBUNTU_SNAPSHOT=$(UBUNTU_SNAPSHOT) UBUNTU_SNAPSHOT_BASE_URL=$(UBUNTU_SNAPSHOT_BASE_URL) \
+	UBUNTU_RELEASE=$(UBUNTU_RELEASE) UBUNTU_SNAPSHOT=$(UBUNTU_SNAPSHOT) UBUNTU_SNAPSHOT_BASE_URL=$(UBUNTU_SNAPSHOT_BASE_URL) UBUNTU_SOURCE=$(UBUNTU_SOURCE) \
 	./scripts/run-packer-build.sh $(PACKER) build
 
 .PHONY: os-image-fde os-image-non-fde _os-image-fde _os-image-non-fde preflight init-packer init-fde init-non-fde validate-packer ssh-key prepare-ssh-key prepare-image-build prepare-installer-iso prepare-artifacts prepare-packer-inputs clean clean-packer-scratch clean-fde-output clean-non-fde-output check-deps check-source collect-qcow2-fde collect-qcow2-non-fde check-acceleration

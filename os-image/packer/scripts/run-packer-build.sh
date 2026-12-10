@@ -71,6 +71,9 @@ snapshot_ready() {
 # the checks run out the build starts anyway and the console watcher and the
 # installer retries take over; PREFLIGHT_STRICT=1 refuses to start instead.
 wait_for_snapshot() {
+  # An archive build does not use the snapshot, and is the documented way round
+  # a snapshot outage, so there is nothing to wait for.
+  [[ "${UBUNTU_SOURCE:-}" != archive ]] || return 0
   local tries="${PREFLIGHT_ATTEMPTS:-6}" need="${PREFLIGHT_STREAK:-1}" streak=0 n=1
   while :; do
     if snapshot_ready; then

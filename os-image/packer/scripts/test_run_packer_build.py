@@ -201,6 +201,12 @@ exit 0
         self.assertEqual(self.packer_runs(), 1)
         self.assertIn("starting the build anyway", result.stderr)
 
+    def test_an_archive_build_does_not_probe_the_snapshot(self):
+        result = self.run_script(UBUNTU_SOURCE="archive", CURL_FAILS="9999", PREFLIGHT_STRICT="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.curl_calls(), [])
+        self.assertEqual(self.packer_runs(), 1)
+
     def test_strict_mode_stops_before_a_vm_boots(self):
         result = self.run_script(CURL_FAILS="9999", PREFLIGHT_ATTEMPTS="3", PREFLIGHT_STRICT="1")
         self.assertEqual(result.returncode, 1)
