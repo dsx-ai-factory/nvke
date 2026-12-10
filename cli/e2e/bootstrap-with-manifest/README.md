@@ -1,0 +1,27 @@
+# Provisioned seed Helmfile
+
+This fixture installs a seed for pre-provisioned hosts. Helmfile owns cert-manager, Cluster API core, both kubeadm providers, the provisioned infrastructure provider, PostgreSQL, Temporal, SPIRE CRDs, SPIRE and the NVKE controller. The controller API is exposed on NodePort 30080.
+
+A release producer can supply the files referenced by `helmfile.yaml` and archive the **contents** of that directory. The entrypoint is at the archive root. Chart archives and values travel with it. The fixture records the SHA-256 of every packaged chart in `charts.sha256` and checks them after extraction. The release names are the component names for install-time settings. Image selection belongs in the producer's chart values before packaging. When mapping the site's trust domain, set both `spire.global.spire.trustDomain` and `nvke-controller.spiffe.trustDomain` (release name followed by chart values path). The SPIRE registration for the controller service account derives its identity from that domain.
+
+Before syncing, provision these Secrets using the same database credential. The seed values use the PostgreSQL user `postgres` and database `nvke-controller`.
+
+| Namespace | Secret | Keys |
+| --- | --- | --- |
+| postgres | nvke-database | username, password |
+| temporal | nvke-database | postgres-password |
+| nvke-controller | nvke-database | database-connection-string |
+
+## Running the smoke test
+
+Use the Kind, clusterctl, Helm and Helmfile versions from `make/tool-versions.mk`, plus kubectl, Go, GNU Make, Docker, jq, mikefarah/yq v4, OpenSSL and shasum. From the repository root run
+
+```sh
+provider=docker.io/library/cluster-api-provider-provisioned:helmfile-smoke
+controller=docker.io/library/nvke-controller:helmfile-seed
+docker build -t "$provider" -f cluster-api-provider-provisioned/Dockerfile .
+docker build -t "$controller" -f controller/Dockerfile .
+KIND_EXPERIMENTAL_PROVIDER=docker cli/e2e/bootstrap-with-manifest/helmfile-smoke.sh "$provider" "$controller"
+```
+
+On macOS use `MAKE=gmake`. For a render alone, run `./stage-seed.sh <new-directory> <provider-image:tag> <controller-image:tag>` from this directory, then `helmfile --file <new-directory>/helmfile.yaml template --skip-deps`. Staging uses the pinned upstream inputs and local charts. The test archives and extracts this fixture, installs it through the internal Helmfile runner with an explicit Kind kubeconfig, checks controller readiness, and syncs again. Release publication, digest and signer verification, and management-plane provisioning have separate integration paths.
