@@ -29,7 +29,7 @@ everything else on the node pool is left as it is. Pass the patch inline with
 --patch, or from a file (or stdin via -) with --patch-file. Exactly one of
 the two is required.
 
-nvkectl can set desiredNodeCount so far. The API
+nvkectl can set desiredNodeCount, nico.release, nico.ipxeScript, nico.bootstrapFiles, nico.preBootstrapCommands, nico.postBootstrapCommands so far. The API
 accepts more, but anything else is rejected before the request is sent.
 
 Example — scale a pool:
@@ -41,6 +41,21 @@ Example — patch file:
 ```
 nvkectl patch nodepool gpu-workers --cluster my-cluster --patch-file patch.yaml
 ```
+
+Example — move a NICo pool from its release onto bootstrap inputs:
+```
+nvkectl patch nodepool gpu-workers --cluster my-cluster --patch-file - <<'EOF'
+nico:
+  release: ""
+  ipxeScript: |
+    #!ipxe
+    chain http://boot.example.com/ipxe
+  preBootstrapCommands: ["apt-get update"]
+EOF
+```
+
+To move back onto a release, set nico.release and send nico.ipxeScript as ""
+and [] for each bootstrap list the pool has.
 
 The patch document's fields must match the controller UpdateNodePoolRequest schema
 exactly. See /api/docs on your management plane.

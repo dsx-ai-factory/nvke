@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/util"
+	api "github.com/dsx-ai-factory/nvke/controller/api"
 )
 
 // NewPatchCmd returns the "nvkectl patch nodepool <name>" subcommand.
@@ -46,6 +47,19 @@ Example — scale a pool:
 
 Example — patch file:
   nvkectl patch nodepool gpu-workers --cluster my-cluster --patch-file patch.yaml
+
+Example — move a NICo pool from its release onto bootstrap inputs:
+  nvkectl patch nodepool gpu-workers --cluster my-cluster --patch-file - <<'EOF'
+  nico:
+    release: ""
+    ipxeScript: |
+      #!ipxe
+      chain http://boot.example.com/ipxe
+    preBootstrapCommands: ["apt-get update"]
+  EOF
+
+To move back onto a release, set nico.release and send nico.ipxeScript as ""
+and [] for each bootstrap list the pool has.
 
 The patch document's fields must match the controller UpdateNodePoolRequest schema
 exactly. See /api/docs on your management plane.`,
@@ -95,13 +109,31 @@ exactly. See /api/docs on your management plane.`,
 // request type, which is what rejects an unsupported field. Supporting another
 // field is declaring it here and listing it in settableFields.
 type supportedFields struct {
-	DesiredNodeCount *int `json:"desiredNodeCount,omitempty"`
+	DesiredNodeCount *int                 `json:"desiredNodeCount,omitempty"`
+	Nico             *supportedNicoFields `json:"nico,omitempty"`
+}
+
+// supportedNicoFields is the subset of NicoNodePoolProviderUpdate this command
+// can change: the pool's release and its bootstrap inputs.
+type supportedNicoFields struct {
+	Release               *string              `json:"release,omitempty"`
+	IpxeScript            *string              `json:"ipxeScript,omitempty"`
+	BootstrapFiles        *[]api.CloudInitFile `json:"bootstrapFiles,omitempty"`
+	PreBootstrapCommands  *[]string            `json:"preBootstrapCommands,omitempty"`
+	PostBootstrapCommands *[]string            `json:"postBootstrapCommands,omitempty"`
 }
 
 // settableFields lists the fields a patch document may carry, for the
 // command's help and for the error an unsupported field produces.
 func settableFields() []string {
-	return []string{"desiredNodeCount"}
+	return []string{
+		"desiredNodeCount",
+		"nico.release",
+		"nico.ipxeScript",
+		"nico.bootstrapFiles",
+		"nico.preBootstrapCommands",
+		"nico.postBootstrapCommands",
+	}
 }
 
 // loadPatchNodePoolRequest reads the patch from the inline document or the
