@@ -1266,6 +1266,16 @@ components:
             When true, control-plane upgrades and configuration changes replace nodes
             automatically. When false, the default, nodes needing replacement are reported as
             pending and wait for an operator.
+        controlPlaneIsolation:
+          x-fern-ignore: true
+          type: string
+          enum: [none, isolated]
+          default: none
+          description: |
+            Experimental, and not yet able to bring a cluster up end to end. isolated keeps
+            the control-plane hosts out of the cluster network: they get no Open vSwitch
+            bridge and OVN cluster-manager runs on workers. Requires ovn-kubernetes and a
+            deployment that installs CNI after kubeadm init. Set at creation only.
     SelfAdoptClusterRequest:
       x-fern-ignore: true
       type: object
@@ -1785,6 +1795,12 @@ components:
           allOf:
             - $ref: "#/components/schemas/InfraClusterProvider"
           description: Infra provider fields.
+        controlPlaneIsolation:
+          x-fern-ignore: true
+          type: string
+          enum: [none, isolated]
+          default: none
+          description: Experimental. Whether the control-plane hosts stay out of the cluster network. Omitted unless isolated.
         nodeAgentUpgrade:
           $ref: "#/components/schemas/NodeAgentUpgradeStatus"
     UpdateClusterRequest:

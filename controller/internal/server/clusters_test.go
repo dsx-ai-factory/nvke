@@ -2294,6 +2294,81 @@ func TestClusterService_CreateClusterRejectsExtraArgsBeforeTransaction(t *testin
 	}
 }
 
+func TestValidateCreateClusterRequestFields_ControlPlaneIsolation(t *testing.T) {
+	isolated := api.CreateClusterRequestControlPlaneIsolationIsolated
+	none := api.CreateClusterRequestControlPlaneIsolationNone
+	bogus := api.CreateClusterRequestControlPlaneIsolation("partial")
+	tests := []struct {
+		name      string
+		cni       api.CreateClusterRequestCniPlugin
+		isolation *api.CreateClusterRequestControlPlaneIsolation
+		wantErr   string
+	}{
+		{name: "omitted"},
+		{name: "none", isolation: &none},
+		{name: "isolated on the default CNI", isolation: &isolated},
+		{name: "isolated on explicit OVN", cni: api.CreateClusterRequestCniPluginOvnKubernetes, isolation: &isolated},
+		{
+			name:      "isolated on calico is rejected",
+			cni:       api.CreateClusterRequestCniPluginCalico,
+			isolation: &isolated,
+			wantErr:   "controlPlaneIsolation isolated requires cniPlugin ovn-kubernetes, not calico",
+		},
+		{
+			name:      "isolated with no CNI is rejected",
+			cni:       api.CreateClusterRequestCniPluginNone,
+			isolation: &isolated,
+			wantErr:   "controlPlaneIsolation isolated requires cniPlugin ovn-kubernetes, not none",
+		},
+		{name: "an unknown value is rejected", isolation: &bogus, wantErr: `controlPlaneIsolation must be none or isolated, not "partial"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := server.NewClusterService(discardLogger(), nil, nil, config.TeleportConfig{}, false, nil, true, "")
+			req := baseNicoClusterCreateRequest()
+			req.CniPlugin = tt.cni
+			req.ControlPlaneIsolation = tt.isolation
+
+			err := svc.ValidateCreateClusterRequestFields(req)
+
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestControlPlaneIsolationRoundTrip(t *testing.T) {
+	isolated := api.CreateClusterRequestControlPlaneIsolationIsolated
+	none := api.CreateClusterRequestControlPlaneIsolationNone
+	wantIsolated := api.ClusterControlPlaneIsolationIsolated
+	tests := []struct {
+		name      string
+		isolation *api.CreateClusterRequestControlPlaneIsolation
+		wantDB    db.ControlPlaneIsolation
+		wantAPI   *api.ClusterControlPlaneIsolation
+	}{
+		{"omitted is stored as none and not returned", nil, db.ControlPlaneIsolationNone, nil},
+		{"none is stored and not returned", &none, db.ControlPlaneIsolationNone, nil},
+		{"isolated is stored and returned", &isolated, db.ControlPlaneIsolationIsolated, &wantIsolated},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := baseNicoClusterCreateRequest()
+			req.ControlPlaneIsolation = tt.isolation
+
+			cluster, err := server.DBClusterFromAPI(req)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantDB, cluster.ControlPlaneIsolation)
+
+			apiCluster := server.APIClusterFromDB(&cluster)
+			require.Equal(t, tt.wantAPI, apiCluster.ControlPlaneIsolation)
+		})
+	}
+}
+
 func TestValidateCreateClusterRequestFields_RequiresExactlyOneProvider(t *testing.T) {
 	svc := server.NewClusterService(discardLogger(), nil, nil, config.TeleportConfig{}, false, nil, false, "")
 
