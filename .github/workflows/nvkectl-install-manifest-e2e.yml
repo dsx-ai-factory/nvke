@@ -3,7 +3,7 @@
 
 name: nvkectl install manifest e2e
 
-# Install the complete provisioned seed on Kind.
+# Install the seed and management-plane stacks on separate Kind clusters.
 on:
   pull_request:
     paths: &helmfile-smoke-paths
@@ -25,6 +25,7 @@ on:
       - 'cli/internal/bootstrap/*.go'
       - 'cli/internal/bootstrap/installmanifest/**'
       - 'cli/internal/bootstrap/seedinstall/**'
+      - 'cli/internal/bootstrap/stackinstall/**'
       - 'cli/internal/bootstrap/engine/**'
       - 'cli/internal/ocifile/**'
       - 'cli/internal/deploypath/registry.go'
@@ -129,7 +130,7 @@ jobs:
           chmod +x cosign
           echo "$bin" >> "$GITHUB_PATH"
 
-      - name: Build NVKE seed images
+      - name: Build NVKE stack images
         run: |
           docker build -t "$PROVIDER_IMAGE" -f cluster-api-provider-provisioned/Dockerfile .
           docker build -t "$CONTROLLER_IMAGE" -f controller/Dockerfile .

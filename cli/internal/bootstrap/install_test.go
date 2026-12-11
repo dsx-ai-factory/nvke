@@ -9,6 +9,8 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -24,11 +26,14 @@ import (
 
 	"github.com/opencontainers/go-digest"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/engine"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/installmanifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/seedinstall"
+	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/stackinstall"
 )
 
 type runnerFunc func(context.Context, map[string]string, string, ...string) (string, error)
@@ -37,11 +42,11 @@ func (r runnerFunc) Run(ctx context.Context, env map[string]string, name string,
 	return r(ctx, env, name, args...)
 }
 
-func bundleFiles() fstest.MapFS {
+func bundleFiles(chart string) fstest.MapFS {
 	return fstest.MapFS{
 		"helmfile.yaml":       {Data: []byte("releases: [{name: postgres, namespace: postgres, chart: ./charts/postgres.tgz}]")},
-		"charts/postgres.tgz": {Data: []byte("chart")},
-		"charts.sha256":       {Data: []byte(digest.FromString("chart").Encoded() + "  charts/postgres.tgz\n")},
+		"charts/postgres.tgz": {Data: []byte(chart)},
+		"charts.sha256":       {Data: []byte(digest.FromString(chart).Encoded() + "  charts/postgres.tgz\n")},
 	}
 }
 
@@ -59,7 +64,7 @@ func localBundle(t *testing.T, files fstest.MapFS) installmanifest.Descriptor {
 }
 
 func TestBadManagementPlaneStopsBeforeKind(t *testing.T) {
-	seed := localBundle(t, bundleFiles())
+	seed := localBundle(t, bundleFiles("chart"))
 	for _, tc := range []struct {
 		name   string
 		change func(fstest.MapFS)
@@ -71,7 +76,7 @@ func TestBadManagementPlaneStopsBeforeKind(t *testing.T) {
 		}, "unsupported type"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			files := bundleFiles()
+			files := bundleFiles("chart")
 			tc.change(files)
 			site := localBundle(t, files)
 			source := installmanifest.BundleSource{StagingParent: t.TempDir(), Policy: installmanifest.SignerPolicy{AllowUnsignedLocal: true}}
@@ -79,39 +84,103 @@ func TestBadManagementPlaneStopsBeforeKind(t *testing.T) {
 				t.Fatal("unexpected Kind operation before verification")
 				return "", nil
 			})
-			cfg := seedinstall.Config{Engine: engine.New(runner, nil), Kind: engine.Config{ClusterName: "preflight-test"}, Diagnostics: io.Discard}
-			err := bootstrap.WithInstalledSeed(t.Context(), installmanifest.Selection{Seed: seed, ManagementPlane: &site}, source, cfg, func(seedinstall.Seed, installmanifest.StagedBundles) error {
-				t.Fatal("unexpected ready callback")
-				return nil
+			cfg := seedinstall.Config{Engine: engine.New(runner, nil), Kind: engine.Config{ClusterName: "preflight-test"}}
+			err := bootstrap.Install(t.Context(), installmanifest.Selection{Seed: seed, ManagementPlane: &site}, source, cfg, io.Discard, func(context.Context, stackinstall.Stack) (string, error) {
+				t.Fatal("unexpected provisioning callback")
+				return "", nil
 			})
 			require.ErrorContains(t, err, "stage management plane")
 			require.ErrorContains(t, err, tc.want)
+			entries, err := os.ReadDir(source.StagingParent)
+			require.NoError(t, err)
+			require.Empty(t, entries)
 		})
 	}
 }
 
-func TestWithInstalledSeedRetainsBothRolesThroughRetry(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	var creates atomic.Int32
+// Each target has an existing set of database credentials. Any attempted
+// credential write signals that the installer failed to reuse them.
+func stackAPI(t *testing.T, onRequest func()) string {
+	t.Helper()
+	secrets := map[string]map[string][]byte{
+		"postgres":        {"username": []byte("postgres"), "password": []byte("test")},
+		"temporal":        {"postgres-password": []byte("test")},
+		"nvke-controller": {"database-connection-string": []byte("postgres://postgres:test@postgres-postgresql.postgres.svc.cluster.local:5432/nvke-controller?sslmode=disable")},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/namespaces", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"AlreadyExists","code":409}`)
+	})
+	mux.HandleFunc("GET /api/v1/namespaces/{namespace}/secrets/nvke-database", func(w http.ResponseWriter, r *http.Request) {
+		ns := r.PathValue("namespace")
+		data, ok := secrets[ns]
+		if !ok {
+			t.Errorf("unexpected Secret namespace %s", ns)
+			http.NotFound(w, r)
+			return
+		}
+		secret := corev1.Secret{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+			ObjectMeta: metav1.ObjectMeta{Name: "nvke-database", Namespace: ns}, Data: data,
+		}
+		if err := json.NewEncoder(w).Encode(secret); err != nil {
+			t.Errorf("write Secret: %v", err)
+		}
+	})
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			t.Errorf("unexpected API request %s %s", r.Method, r.URL.Path)
-		}
-		creates.Add(1)
-		kind := "Namespace"
-		if strings.HasSuffix(r.URL.Path, "/secrets") {
-			kind = "Secret"
-		}
+		onRequest()
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusCreated)
-		fmt.Fprintf(w, `{"apiVersion":"v1","kind":"%s"}`, kind)
+		mux.ServeHTTP(w, r)
 	}))
-	defer api.Close()
-	cfg := seedinstall.Config{Diagnostics: io.Discard}
-	cfg.Kind.ClusterName = "seed-test-" + rand.Text()
-	var deleted bool
-	cfg.Engine = engine.New(runnerFunc(func(callContext context.Context, _ map[string]string, name string, args ...string) (string, error) {
+	t.Cleanup(api.Close)
+	return api.URL
+}
+
+func writeKubeconfig(path, server string) error {
+	config := fmt.Sprintf("apiVersion: v1\nkind: Config\nclusters:\n- name: target\n  cluster:\n    server: %s\ncontexts:\n- name: target\n  context:\n    cluster: target\ncurrent-context: target\n", server)
+	return os.WriteFile(path, []byte(config), 0o600)
+}
+
+type installFixture struct {
+	ctx          context.Context
+	cancel       context.CancelFunc
+	selection    installmanifest.Selection
+	source       installmanifest.BundleSource
+	config       seedinstall.Config
+	seedConfig   string
+	siteConfig   string
+	syncLog      string
+	deleteErr    error
+	deleted      atomic.Bool
+	siteRequests atomic.Int32
+}
+
+func newInstallFixture(t *testing.T, withSite bool) *installFixture {
+	t.Helper()
+	dir := t.TempDir()
+	f := &installFixture{
+		selection:  installmanifest.Selection{Seed: localBundle(t, bundleFiles("seed\n"))},
+		source:     installmanifest.BundleSource{StagingParent: t.TempDir(), Policy: installmanifest.SignerPolicy{AllowUnsignedLocal: true}},
+		siteConfig: filepath.Join(dir, "site-kubeconfig"),
+		syncLog:    filepath.Join(dir, "syncs"),
+	}
+	f.ctx, f.cancel = context.WithCancel(t.Context())
+	t.Cleanup(f.cancel)
+	if withSite {
+		site := localBundle(t, bundleFiles("site\n"))
+		f.selection.ManagementPlane = &site
+	}
+	seedAPI := stackAPI(t, func() {})
+	siteAPI := stackAPI(t, func() {
+		if !f.deleted.Load() {
+			t.Error("contacted management plane before seed teardown")
+		}
+		f.siteRequests.Add(1)
+	})
+	require.NoError(t, writeKubeconfig(f.siteConfig, siteAPI))
+	f.config = seedinstall.Config{Kind: engine.Config{ClusterName: "seed-test-" + rand.Text()}}
+	f.config.Engine = engine.New(runnerFunc(func(ctx context.Context, _ map[string]string, name string, args ...string) (string, error) {
 		require.Equal(t, "kind", name)
 		switch args[0] {
 		case "get":
@@ -119,46 +188,159 @@ func TestWithInstalledSeedRetainsBothRolesThroughRetry(t *testing.T) {
 		case "create":
 			index := slices.Index(args, "--kubeconfig")
 			require.NotEqual(t, -1, index)
-			kubeconfig := fmt.Sprintf("apiVersion: v1\nkind: Config\nclusters:\n- name: seed\n  cluster:\n    server: %s\ncontexts:\n- name: seed\n  context:\n    cluster: seed\ncurrent-context: seed\n", api.URL)
-			return "", os.WriteFile(args[index+1], []byte(kubeconfig), 0o600)
+			f.seedConfig = args[index+1]
+			return "", writeKubeconfig(f.seedConfig, seedAPI)
 		case "delete":
-			require.NoError(t, callContext.Err())
-			require.Contains(t, args, "--kubeconfig")
-			deleted = true
-			return "", nil
+			require.NoError(t, ctx.Err())
+			require.Contains(t, args, f.seedConfig)
+			f.deleted.Store(true)
+			return "", f.deleteErr
 		default:
-			t.Fatalf("unexpected kind %v", args)
+			t.Fatalf("unexpected Kind command %v", args)
 			return "", nil
 		}
 	}), nil)
-	dir := t.TempDir()
-	t.Setenv("SYNC_LOG", filepath.Join(dir, "syncs"))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "helmfile"), []byte("#!/bin/sh\nprintf '%s|%s|%s\\n' \"$PWD\" \"$KUBECONFIG\" \"$*\" >> \"$SYNC_LOG\"\n"), 0o700))
+
+	t.Setenv("SYNC_LOG", f.syncLog)
+	t.Setenv("FAIL_TARGET", "")
 	t.Setenv("PATH", dir)
-	seed := localBundle(t, bundleFiles())
-	site := localBundle(t, bundleFiles())
-	source := installmanifest.BundleSource{StagingParent: t.TempDir(), Policy: installmanifest.SignerPolicy{AllowUnsignedLocal: true}}
-	err := bootstrap.WithInstalledSeed(ctx, installmanifest.Selection{Seed: seed, ManagementPlane: &site}, source, cfg, func(install seedinstall.Seed, bundles installmanifest.StagedBundles) error {
-		require.False(t, bundles.Seed.Verified)
-		require.NotNil(t, bundles.ManagementPlane)
-		require.NotEqual(t, bundles.Seed.Directory, bundles.ManagementPlane.Directory)
-		require.FileExists(t, filepath.Join(bundles.ManagementPlane.Directory, bundles.ManagementPlane.Entrypoint))
-		require.NoError(t, os.Remove(seed.LocalArchive))
-		require.NoError(t, install.Install(ctx))
-		records, err := os.ReadFile(os.Getenv("SYNC_LOG"))
-		require.NoError(t, err)
-		lines := strings.Split(strings.TrimSpace(string(records)), "\n")
-		require.Len(t, lines, 2)
-		require.Equal(t, lines[0], lines[1])
-		require.Contains(t, lines[0], install.Kubeconfig)
-		require.Contains(t, lines[0], "--file helmfile.yaml sync --skip-deps")
-		require.Equal(t, int32(6), creates.Load())
-		cancel()
-		return ctx.Err()
-	})
-	require.ErrorIs(t, err, context.Canceled)
-	require.True(t, deleted)
-	entries, err := os.ReadDir(source.StagingParent)
-	require.NoError(t, err)
+	const helmfile = `#!/bin/sh
+set -eu
+read -r chart < charts/postgres.tgz
+printf '%s|%s|%s|%s\n' "$chart" "$PWD" "$KUBECONFIG" "$*" >> "$SYNC_LOG"
+[ "$KUBECONFIG" != "$FAIL_TARGET" ]
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "helmfile"), []byte(helmfile), 0o700))
+	return f
+}
+
+// Run the actual entry point, checking the shared cleanup contract on every exit.
+func (f *installFixture) run(t *testing.T, provision func(context.Context, stackinstall.Stack) (string, error)) error {
+	t.Helper()
+	err := bootstrap.Install(f.ctx, f.selection, f.source, f.config, io.Discard, provision)
+	entries, readErr := os.ReadDir(f.source.StagingParent)
+	require.NoError(t, readErr)
 	require.Empty(t, entries)
+	require.Equal(t, f.seedConfig != "", f.deleted.Load())
+	return err
+}
+
+func (f *installFixture) checkSyncs(t *testing.T, targets ...string) {
+	t.Helper()
+	records, err := os.ReadFile(f.syncLog)
+	if len(targets) == 0 {
+		require.ErrorIs(t, err, os.ErrNotExist)
+		return
+	}
+	require.NoError(t, err)
+	syncs := strings.Split(strings.TrimSpace(string(records)), "\n")
+	require.Len(t, syncs, len(targets))
+	require.Equal(t, slices.Contains(targets, "site"), f.siteRequests.Load() > 0)
+	for i, role := range targets {
+		kubeconfig := f.seedConfig
+		if role == "site" {
+			kubeconfig = f.siteConfig
+		}
+		require.True(t, strings.HasPrefix(syncs[i], role+"|"))
+		require.Contains(t, syncs[i], "|"+kubeconfig+"|--kubeconfig "+kubeconfig+" --file helmfile.yaml sync --skip-deps")
+		if i > 0 && role == targets[i-1] {
+			require.Equal(t, syncs[i-1], syncs[i], "retry must reuse the staged directory")
+		}
+	}
+}
+
+func TestInstallTargets(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		withSite bool
+		targets  []string
+	}{
+		{"seed only", false, []string{"seed", "seed"}},
+		{"distinct targets", true, []string{"seed", "seed", "site"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newInstallFixture(t, tc.withSite)
+			err := f.run(t, func(ctx context.Context, seed stackinstall.Stack) (string, error) {
+				require.False(t, f.deleted.Load())
+				require.Equal(t, f.seedConfig, seed.Kubeconfig)
+				require.NoError(t, os.Remove(f.selection.Seed.LocalArchive))
+				if site := f.selection.ManagementPlane; site != nil {
+					require.NoError(t, os.Remove(site.LocalArchive))
+				}
+				require.NoError(t, seed.Install(ctx))
+				if !tc.withSite {
+					return "", nil
+				}
+				return f.siteConfig, nil
+			})
+			require.NoError(t, err)
+			f.checkSyncs(t, tc.targets...)
+		})
+	}
+}
+
+func TestInstallFailures(t *testing.T) {
+	t.Run("missing provisioner", func(t *testing.T) {
+		f := newInstallFixture(t, false)
+		require.ErrorContains(t, f.run(t, nil), "provisioning callback")
+		require.Empty(t, f.seedConfig)
+		f.checkSyncs(t)
+	})
+
+	t.Run("provisioning failure", func(t *testing.T) {
+		f := newInstallFixture(t, true)
+		failure := errors.New("provisioner unavailable")
+		err := f.run(t, func(context.Context, stackinstall.Stack) (string, error) { return "", failure })
+		require.ErrorIs(t, err, failure)
+		f.checkSyncs(t, "seed")
+	})
+
+	t.Run("cancellation", func(t *testing.T) {
+		f := newInstallFixture(t, true)
+		err := f.run(t, func(ctx context.Context, _ stackinstall.Stack) (string, error) {
+			f.cancel()
+			return "", ctx.Err()
+		})
+		require.ErrorIs(t, err, context.Canceled)
+		f.checkSyncs(t, "seed")
+	})
+
+	for _, tc := range []struct {
+		name      string
+		target    func(*testing.T, string) string
+		wantError string
+	}{
+		{"empty target", func(*testing.T, string) string { return "" }, "kubeconfig"},
+		{"seed kubeconfig", func(_ *testing.T, path string) string { return path }, "seed kubeconfig"},
+		{"seed kubeconfig alias", func(t *testing.T, path string) string {
+			alias := filepath.Join(t.TempDir(), "alias")
+			require.NoError(t, os.Symlink(path, alias))
+			return alias
+		}, "seed kubeconfig"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newInstallFixture(t, true)
+			err := f.run(t, func(_ context.Context, seed stackinstall.Stack) (string, error) {
+				return tc.target(t, seed.Kubeconfig), nil
+			})
+			require.ErrorContains(t, err, tc.wantError)
+			f.checkSyncs(t, "seed")
+		})
+	}
+
+	t.Run("seed teardown failure", func(t *testing.T) {
+		f := newInstallFixture(t, true)
+		f.deleteErr = errors.New("seed teardown failed")
+		err := f.run(t, func(context.Context, stackinstall.Stack) (string, error) { return f.siteConfig, nil })
+		require.ErrorIs(t, err, f.deleteErr)
+		f.checkSyncs(t, "seed")
+	})
+
+	t.Run("site Helmfile failure", func(t *testing.T) {
+		f := newInstallFixture(t, true)
+		t.Setenv("FAIL_TARGET", f.siteConfig)
+		err := f.run(t, func(context.Context, stackinstall.Stack) (string, error) { return f.siteConfig, nil })
+		require.ErrorContains(t, err, "install management-plane stack")
+		f.checkSyncs(t, "seed", "site")
+	})
 }

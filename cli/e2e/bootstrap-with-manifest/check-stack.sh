@@ -2,12 +2,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Capture the original Secret identities before installation and check each revision.
+# Check a live stack and preserve its first observed credentials for the retry.
 set -euo pipefail
 umask 077
 kubeconfig=$1
 state=$2
 revision=$3
+trust_domain=$4
 
 secret_version() {
   local ns
@@ -17,13 +18,13 @@ secret_version() {
   done
 }
 
-
-if [[ "$revision" == 0 ]]; then
+if [[ "$revision" == 1 ]]; then
   secret_version >"$state/secrets"
   kubectl --kubeconfig "$kubeconfig" -n postgres get secret nvke-database -o json | jq -jr '.data.password | @base64d' >"$state/password"
-  exit 0
+  kubectl --kubeconfig "$kubeconfig" get namespace kube-system -o jsonpath='{.metadata.uid}' >"$state/cluster-uid"
+else
+  diff "$state/secrets" <(secret_version)
 fi
-diff "$state/secrets" <(secret_version)
 helm --kubeconfig "$kubeconfig" list -A -o json | jq -e --arg revision "$revision" '
   (map(.name) | sort) == ["capi-bootstrap","capi-control-plane","capi-core","cert-manager","nvke-controller","postgres","provisioned","spire","spire-crds","temporal"]
   and all(.[]; (.revision | tostring) == $revision and .status == "deployed")
@@ -50,7 +51,7 @@ kubectl --kubeconfig "$kubeconfig" --request-timeout=15s get --raw \
   /api/v1/namespaces/nvke-controller/services/http:nvke-controller-external:http/proxy/readyz >/dev/null
 # Check the live registration, including the attested service account for admin access.
 kubectl --kubeconfig "$kubeconfig" -n spire-server exec spire-server-0 -c spire-server -- \
-  bin/spire-server entry show -spiffeID spiffe://nvkectl-bootstrap.nke.local/nvke-service/nvke-controller -output json |
+  bin/spire-server entry show -spiffeID "spiffe://$trust_domain/nvke-service/nvke-controller" -output json |
   jq -e 'any(.entries[]; .admin and any(.selectors[]; .type == "k8s" and .value == "sa:nvke-controller"))' >/dev/null
 owned_secret="$(kubectl --kubeconfig "$kubeconfig" -n postgres get secret postgres-postgresql --ignore-not-found -o name)"
 if [[ -n "$owned_secret" ]]; then
@@ -80,4 +81,4 @@ kubectl --kubeconfig "$kubeconfig" -n postgres exec -i deploy/postgres-postgresq
   esac
 ' <"$state/password"
 
-echo "All ten releases at revision $revision are ready with the original database credentials."
+echo "All ten releases in $trust_domain at revision $revision are ready with the original database credentials."

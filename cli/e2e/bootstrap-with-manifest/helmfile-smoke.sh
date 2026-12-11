@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Verify signed OCI bundles and install the provisioned seed twice on disposable Kind.
+# Install signed seed and management-plane bundles on two disposable Kind clusters.
 # See README.md for the local image builds and invocation.
 
 set -euo pipefail
@@ -42,16 +42,11 @@ cleanup() {
 trap cleanup EXIT
 
 "$script_dir/stage-seed.sh" "$tmp/producer" "$1" "$2"
-# A distinct, synthetic management-plane input exercises staging without a second install.
-mkdir -p "$tmp/site/charts"
-cp "$tmp/producer/charts/postgresql.tgz" "$tmp/site/charts/"
-(cd "$tmp/site" && shasum -a 256 charts/postgresql.tgz >charts.sha256)
-cat >"$tmp/site/helmfile.yaml" <<'YAML'
-releases:
-  - name: site-db
-    namespace: site
-    chart: ./charts/postgresql.tgz
-YAML
+# The site uses the same runnable stack with its own SPIRE identity.
+cp -R "$tmp/producer" "$tmp/site"
+sed -e 's/nvkectl-bootstrap\.nke\.local/nvkectl-site.nke.local/g' \
+    -e 's/clusterName: nvkectl-bootstrap$/clusterName: nvkectl-site/' \
+    "$tmp/producer/helmfile.yaml" >"$tmp/site/helmfile.yaml"
 crane registry serve --address 127.0.0.1:0 >"$tmp/registry.log" 2>&1 &
 registry_pid=$!
 for _ in {1..60}; do
@@ -86,4 +81,4 @@ go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/install.test" ./inter
 "$tmp/install.test" -test.v -test.run '^TestRegistryToKind$' -test.timeout 45m \
   -registry "$host" -seed-digest "$seed_digest" -site-digest "$site_digest" -signer "$tmp/signer.pub" -wrong-signer "$tmp/other.pub" \
   -staging "$tmp/consumer" -cluster "$cluster" -provider-image "$1" -controller-image "$2" \
-  -check "$script_dir/check-seed.sh"
+  -check "$script_dir/check-stack.sh"
