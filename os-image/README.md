@@ -761,3 +761,99 @@ checker consumes the record and logs the token's `sub` claim as
 `unverified_auth_subject` — useful when a node's identity does not match the
 UUID the controller dialled. The checker does not verify the signature; only
 the controller validates the token.
+
+## Container tests
+
+The container tier runs the real tools, reprepro, gpg and dpkg-deb among them,
+in Ubuntu containers of the host's architecture, so a test proves what the
+tools do rather than what a fake does. The
+[apt repository engine decision](docs/adrs/20261208-apt-repository-engine.md)
+records why the engine is reprepro and gpg, and that its adapter is proven
+only here.
+
+Today the tier proves:
+
+- **The reprepro and gpg adapter** in `internal/aptrepo`, against the real
+  tools in `ubuntu:24.04` and `ubuntu:26.04`: the shared rule table, which the
+  in-memory fake also passes on every host; refusal of a deb with no
+  `Section`, as an input error that adds nothing from that call and keeps what
+  earlier calls added; `InRelease`
+  and `Release.gpg` verified with `gpgv` against the exported public key, and
+  failing against another key; the Release file's `Date` and the key's
+  creation time taken from the clock even when `SOURCE_DATE_EPOCH` is set; and
+  no `GNUPGHOME` or `gpg-agent` left after `Close`.
+- **The harness's own contracts** in `internal/containertest`: containers of
+  the host's architecture with loopback as their only network, removed when
+  the test ends; copying files and trees in and out; serving a directory over
+  HTTP; fixture debs; and tool images that keep no apt source, package list or
+  CA bundle, built once across concurrent test processes.
+
+### Turn it on
+
+`NVKE_OS_CONTAINER_RUNTIME` is the tier's only switch. There are no build
+tags.
+
+| `NVKE_OS_CONTAINER_RUNTIME` | Container tests |
+|---|---|
+| unset or empty | Skip. |
+| `podman` or `docker` | Run against that runtime. |
+| any other value | Fail. |
+
+A runtime that is not on `PATH`, or whose `info` fails or does not finish
+within 60 seconds, fails the tests too: an unusable runtime never skips them.
+
+From the repository root:
+
+```bash
+podman machine start    # macOS only, when the machine is not running
+NVKE_OS_CONTAINER_RUNTIME=podman gmake -C os-image test
+```
+
+With docker, set the variable to `docker`. `gmake` is GNU make
+([CONTRIBUTING.md](../CONTRIBUTING.md#prerequisites)); where GNU make is
+`make`, use that.
+
+### Network
+
+The tier uses the network only to make its images:
+
+- It pulls `docker.io/library/ubuntu:24.04` and
+  `docker.io/library/ubuntu:26.04` for `linux/<host architecture>` when the
+  runtime does not have them.
+- It builds one tool image per base, installing reprepro, gnupg and python3
+  from the Ubuntu snapshot pinned by the defaults of `ubuntu_snapshot` and
+  `ubuntu_snapshot_base_url` in `packer/variables.pkr.hcl`
+  ([docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md)). `UBUNTU_SNAPSHOT` and
+  `UBUNTU_SNAPSHOT_BASE_URL` do not change it. apt checks the snapshot with
+  the base's own Ubuntu archive keyring. For that build only, apt gets the
+  host's CA bundle: `SSL_CERT_FILE` when it is set, otherwise the first of
+  `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`,
+  `/etc/ssl/cert.pem` and `/etc/ssl/ca-bundle.pem` that exists. The build
+  removes the bundle, the snapshot source and the package lists before it
+  commits the image.
+
+Every test container runs with `--network none`.
+
+### Caches
+
+Tool images are tagged `localhost/nvke-os-test-tools:<hash>`, where the hash
+covers the base, the snapshot, the packages, the architecture and the build
+recipe. Later runs reuse them, and nothing prunes them, so a new snapshot pin
+builds new images beside the old ones. To remove them all:
+
+```bash
+podman images --format '{{.Repository}}:{{.Tag}}' localhost/nvke-os-test-tools | xargs -r podman rmi
+```
+
+A run also leaves the Linux binaries it built for the containers in
+`nvke-os-containertest-*` directories, and empty `nvke-os-test-lock-*.lock`
+files, under `$TMPDIR` (else `/tmp`).
+
+`go test` caches a passing result. The cache sees the code and the files and
+environment variables the tests read, not the runtime or its images, so a
+second run with nothing changed reports `(cached)` and starts no container. To
+force a rerun:
+
+```bash
+NVKE_OS_CONTAINER_RUNTIME=podman GO_TEST_FLAGS=-count=1 gmake -C os-image test
+```
