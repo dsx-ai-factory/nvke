@@ -332,9 +332,8 @@ func TestSBOMAgainstDeployPath(t *testing.T) {
 	})
 
 	// The database password reaches three releases under two different keys,
-	// and a key no chart reads is silent at install time: the Bitnami chart
-	// generates a superuser password of its own, and the mismatch surfaces
-	// later as the Temporal schema job crash-looping on "password
+	// and a key no chart reads is silent at install time: the mismatch
+	// surfaces later as the Temporal schema job crash-looping on "password
 	// authentication failed". These assert the value arrives in the charts,
 	// which is what the unit tests on render cannot see.
 	t.Run("postgres chart", func(t *testing.T) {
@@ -348,9 +347,9 @@ func TestSBOMAgainstDeployPath(t *testing.T) {
 			t.Fatal(err)
 		}
 		secret := find(t, documents(t, manifest), "Secret", "postgres-postgresql")
-		if got := dig(t, secret, "data", "postgres-password"); got != wantDBSecret {
-			t.Errorf("postgres-password = %v, want %s: the chart generated one of its own, so nothing "+
-				"connecting as postgres holds what the other releases were given", got, wantDBSecret)
+		if got := dig(t, secret, "stringData", "password"); got != databasePassword {
+			t.Errorf("password = %v, want %s: nothing connecting as postgres holds what the other releases were given",
+				got, databasePassword)
 		}
 		if want := `CREATE DATABASE "` + controllerName() + `"`; !strings.Contains(manifest, want) {
 			t.Errorf("postgres chart does not render %s: nothing creates the controller's database", want)

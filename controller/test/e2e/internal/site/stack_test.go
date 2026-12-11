@@ -174,7 +174,7 @@ func TestSBOMRender(t *testing.T) {
 		file string
 		keys []string
 	}{
-		{"postgresql.yaml", []string{"auth", "postgresPassword"}},
+		{"postgresql.yaml", []string{"auth", "password"}},
 		{"temporal.yaml", []string{"server", "config", "persistence", "default", "sql", "password"}},
 		{"temporal.yaml", []string{"server", "config", "persistence", "visibility", "sql", "password"}},
 	} {
@@ -241,7 +241,7 @@ func TestSBOMDeploy(t *testing.T) {
 		}
 	}
 	pg := decode(t, s.puts[path.Join(valuesDir, "postgresql.yaml")].data)
-	if pw, _ := dig(t, pg, "auth", "postgresPassword").(string); len(pw) < 32 {
+	if pw, _ := dig(t, pg, "auth", "password").(string); len(pw) < 32 {
 		t.Errorf("generated password %q is too short", pw)
 	}
 

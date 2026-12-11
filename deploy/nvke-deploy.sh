@@ -286,6 +286,35 @@ helm_install() {
   done
 }
 
+# guard_postgres_release stops the install when release in namespace still
+# runs the StatefulSet of the PostgreSQL chart this deploy path used before
+# controller/deploy/charts/postgresql. That chart keeps its data on a PVC the
+# in-repo chart does not mount, so upgrading in place would start an empty
+# database and orphan the site's state. Migrate first: dump the old database,
+# uninstall the release, install, and restore.
+#
+# A probe failure stops the install outside --dry-run, as in
+# skip_create_if_absent; under --dry-run it is reported and the install goes on.
+guard_postgres_release() {
+  local release="$1" namespace="$2" out err rc=0
+  err="$(mktemp "${TMPDIR:-/tmp}/nvke-deploy.XXXXXX")"
+  # stdout only: an empty namespace answers "No resources found" on stderr.
+  out="$(kubectl ${KUBECONFIG_PATH:+--kubeconfig "${KUBECONFIG_PATH}"} -n "${namespace}" get statefulset \
+    -l "app.kubernetes.io/instance=${release},app.kubernetes.io/name=postgresql" -o name 2>"${err}")" || rc=$?
+  if (( rc != 0 )); then
+    out="$(cat "${err}")"
+    rm -f "${err}"
+    [[ -n "${DRY_RUN}" ]] || die "cannot tell whether release ${release} in ${namespace} still runs a PostgreSQL StatefulSet: ${out}"
+    log "cannot probe release ${release} in ${namespace} for a PostgreSQL StatefulSet (${out})"
+    return 0
+  fi
+  rm -f "${err}"
+  [[ -z "${out}" ]] || die "release ${release} in namespace ${namespace} runs ${out}, from the previous PostgreSQL chart.
+Upgrading it would start an empty database: the new chart does not mount that
+StatefulSet's volume. Dump the database (pg_dumpall), helm uninstall ${release}
+-n ${namespace}, run the install again, and restore the dump."
+}
+
 # install_single installs one chart as one release. No enable flags and no phase
 # loop: a release contains only its own chart, so there is nothing to turn off.
 install_helm_item() {
@@ -320,6 +349,7 @@ install_helm_item() {
   fi
 
   wait_for_requires "${item}" "${requires}"
+  [[ "${chart_name}" != postgresql || -z "${path}" ]] || guard_postgres_release "${release}" "${namespace}"
 
   # The item's own values first, then whatever the run supplies for it. Helm
   # merges -f in order, so the caller's file wins on any key it names.

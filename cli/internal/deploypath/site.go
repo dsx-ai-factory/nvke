@@ -594,13 +594,13 @@ func (r *renderer) siteCredentials(password string, hasCA bool, caCert, caKey []
 	}
 	// With external credentials the password is empty and the controller's
 	// value is the shape of the connection string.
-	conn, ok := r.controllerConnectionString(password)
+	conn, user, ok := r.controllerConnectionString(password)
 	if !ok {
 		return
 	}
 	external := r.opts.Credentials == CredentialsExternal
 	secrets := []siteSecret{
-		{namespaces["postgresql"], databaseSecret, map[string]string{"postgres-password": password, "password": password}},
+		{namespaces["postgresql"], databaseSecret, map[string]string{"username": user, "password": password}},
 		{namespaces["temporal"], databaseSecret, map[string]string{"password": password}},
 		{namespaces["controller"], databaseSecret, map[string]string{connectionStringKey: conn}},
 	}
@@ -748,26 +748,27 @@ func (r *renderer) expected(meta secretMeta) {
 }
 
 // controllerConnectionString builds the controller's database URL from the
-// committed appDb values and the password, escaped as userinfo. An empty
-// password gives the shape, with <password> in its place.
-func (r *renderer) controllerConnectionString(password string) (string, bool) {
+// committed appDb values and the password, escaped as userinfo, and returns it
+// with the database user it names. An empty password gives the shape, with
+// <password> in its place.
+func (r *renderer) controllerConnectionString(password string) (string, string, bool) {
 	app := map[string]string{"url": "postgresql:5432", "dbName": "cloud-workflow", "postgresUser": "", "sslMode": "disable"}
 	rel, err := ReadRelease(filepath.Join(r.opts.DeployPath, "controller"))
 	if err != nil {
 		r.problem("controller: %v", err)
-		return "", false
+		return "", "", false
 	}
 	for _, file := range rel.Values {
 		data, err := os.ReadFile(filepath.Join(r.opts.DeployPath, "controller", file))
 		if err != nil {
 			r.problem("controller: %v", err)
-			return "", false
+			return "", "", false
 		}
 		// A node walk: helm tolerates a repeated key, a strict decode does not.
 		var doc yaml.Node
 		if err := yaml.Unmarshal(data, &doc); err != nil {
 			r.problem("controller: %s: %v", file, err)
-			return "", false
+			return "", "", false
 		}
 		root := &doc
 		if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
@@ -783,11 +784,11 @@ func (r *renderer) controllerConnectionString(password string) (string, bool) {
 	}
 	if app["postgresUser"] == "" {
 		r.problem("controller: appDb.postgresUser is not set in the deploy path's values")
-		return "", false
+		return "", "", false
 	}
 	userinfo := url.UserPassword(app["postgresUser"], password).String()
 	if password == "" {
 		userinfo = url.User(app["postgresUser"]).String() + ":<password>"
 	}
-	return fmt.Sprintf("postgresql://%s@%s/%s?sslmode=%s", userinfo, app["url"], app["dbName"], url.QueryEscape(app["sslMode"])), true
+	return fmt.Sprintf("postgresql://%s@%s/%s?sslmode=%s", userinfo, app["url"], app["dbName"], url.QueryEscape(app["sslMode"])), app["postgresUser"], true
 }
