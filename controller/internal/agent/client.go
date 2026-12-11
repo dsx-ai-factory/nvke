@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/blang/semver/v4"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -74,9 +75,10 @@ func NewClient(
 	ctx context.Context,
 	cfg config.Config,
 	trustDomain string,
+	machines client.Reader,
 	logger *slog.Logger,
 ) (*NodeAgentClient, error) {
-	transport, err := NewTransport(ctx, cfg, trustDomain, logger)
+	transport, err := NewTransport(ctx, cfg, trustDomain, machines, logger)
 	if err != nil {
 		return nil, err
 	}

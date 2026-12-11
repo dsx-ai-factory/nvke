@@ -170,6 +170,9 @@ func validateCreateClusterLevelControlPlane(
 		if err := validateNodeAgentAuthentication(ccpc.NodeAgentConfig.Authentication); err != nil {
 			return err
 		}
+		if err := validateNodeAgentDialAddress(ccpc.NodeAgentConfig.DialAddress); err != nil {
+			return err
+		}
 	}
 
 	switch providerType {
@@ -368,6 +371,7 @@ func controlPlaneConfigSpecFromCreateAPI(
 			spec.NodeAgentConfig.Version = *c.NodeAgentConfig.Version
 		}
 		spec.NodeAgentConfig.Authentication = dbNodeAgentAuthenticationFromAPI(c.NodeAgentConfig.Authentication)
+		spec.NodeAgentConfig.DialAddress = dbNodeAgentDialAddressFromAPI(c.NodeAgentConfig.DialAddress)
 	}
 	switch providerType {
 	case db.ProviderTypeNico:

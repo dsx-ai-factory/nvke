@@ -1337,8 +1337,29 @@ type NodeAgentConfig struct {
 	// Authentication How new control-plane nodes' agents authenticate to the controller.
 	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
 
+	// DialAddress Where the controller reaches control-plane nodes' agents.
+	DialAddress *NodeAgentDialAddress `json:"dialAddress,omitempty"`
+
 	// Version Exact agent release version. An empty value disables agent convergence.
 	Version *string `json:"version,omitempty"`
+}
+
+// NodeAgentDialAddress Where the controller reaches a node's agent. At most one source may be set. Defaults to machineAddress.
+type NodeAgentDialAddress struct {
+	// MachineAddress Dial the node's own IP (the default).
+	MachineAddress *NodeAgentMachineAddressDial `json:"machineAddress,omitempty"`
+
+	// MachineAnnotation Read the agent dial address from an annotation on the CAPI Machine.
+	MachineAnnotation *NodeAgentMachineAnnotationDial `json:"machineAnnotation,omitempty"`
+}
+
+// NodeAgentMachineAddressDial Dial the node's own IP (the default).
+type NodeAgentMachineAddressDial = struct{}
+
+// NodeAgentMachineAnnotationDial Read the agent dial address from an annotation on the CAPI Machine.
+type NodeAgentMachineAnnotationDial struct {
+	// Key Annotation key to read. Defaults to nvke.nvidia.com/agent-dial-address.
+	Key *string `json:"key,omitempty"`
 }
 
 // NodeAgentMetadataServiceAuth The node runs no SPIRE agent: its node agent reads an already-exchanged token
@@ -1358,6 +1379,9 @@ type NodeAgentSettings struct {
 	// deployment's configured method is resolved at creation and pinned to the node.
 	// Set at creation and cannot be changed.
 	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
+
+	// DialAddress Where the controller reaches a node's agent. At most one source may be set. Defaults to machineAddress.
+	DialAddress *NodeAgentDialAddress `json:"dialAddress,omitempty"`
 }
 
 // NodeAgentTLSJWTAuth Where a node's agent gets the TLS/JWT token it authenticates to the controller

@@ -275,7 +275,7 @@ func (s *nodePoolService) validateCreateNodePoolRequest(cluster db.Cluster, req 
 	}
 
 	if req.NodeAgentConfig != nil {
-		if err := validateNodeAgentAuthentication(req.NodeAgentConfig.Authentication); err != nil {
+		if err := validateNodeAgentSettings(req.NodeAgentConfig); err != nil {
 			return newBadRequestErrorf("%s", err)
 		}
 	}

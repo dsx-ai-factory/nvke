@@ -156,9 +156,15 @@ func main() {
 		logger.Error("Failed to get SPIFFE trust domain and bundle", "error", err)
 		os.Exit(1)
 	}
+	managementK8sClient, err := kube.NewRuntimeClient(spirev1alpha1.AddToScheme, nicov1.AddToScheme, internalv1.AddToScheme)
+	if err != nil {
+		logger.Error("Failed to create management-cluster Kubernetes client", "error", err)
+		os.Exit(1)
+	}
+
 	// One transport for the whole worker: the node-agent client and the rollout
 	// subsystem must reach agents over the same authenticated connection.
-	nodeAgentTransport, err := agent.NewTransport(ctx, cfg, trustDomain, logger)
+	nodeAgentTransport, err := agent.NewTransport(ctx, cfg, trustDomain, managementK8sClient, logger)
 	if err != nil {
 		logger.Error("Failed to create node-agent transport", "error", err)
 		os.Exit(1)
@@ -215,11 +221,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	managementK8sClient, err := kube.NewRuntimeClient(spirev1alpha1.AddToScheme, nicov1.AddToScheme, internalv1.AddToScheme)
-	if err != nil {
-		logger.Error("Failed to create management-cluster Kubernetes client", "error", err)
-		os.Exit(1)
-	}
 	if err := machinerelease.CheckCRDs(ctx, managementK8sClient); err != nil {
 		logger.Error("Failed the release CRD startup check", "error", err)
 		os.Exit(1)
@@ -391,6 +392,25 @@ func main() {
 		}
 	} else {
 		logger.Info("LaunchLayerMachine CRD not installed; skipping the LaunchLayer SPIFFE controller")
+	}
+
+	kubeVirtCRDInstalled, err := capi.KubeVirtMachineCRDInstalled(k8sControllerManager.GetRESTMapper())
+	if err != nil {
+		logger.Error("Failed to look up the KubevirtMachine CRD", "error", err)
+		os.Exit(1)
+	}
+	if kubeVirtCRDInstalled {
+		kubeVirtSpiffeController := capi.NewKubeVirtSpiffeController(
+			k8sControllerManager.GetClient(),
+			cfg,
+			logger.With("logger", "kubevirt-spiffe-controller"),
+		)
+		if err := kubeVirtSpiffeController.SetupWithManager(k8sControllerManager); err != nil {
+			logger.Error("Failed to set up KubeVirt SPIFFE controller", "error", err)
+			os.Exit(1)
+		}
+	} else {
+		logger.Info("KubevirtMachine CRD not installed; skipping the KubeVirt SPIFFE controller")
 	}
 
 	if cfg.NicoControllersEnabled {

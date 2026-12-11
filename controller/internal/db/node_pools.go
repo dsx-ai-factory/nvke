@@ -49,10 +49,20 @@ func (n NodeAgentTokenSource) Effective() NodeAgentTokenSource {
 	return n
 }
 
-// NodeAgentSettings is what a node pool or control plane pins onto its nodes,
-// independent of the infrastructure provider.
 type NodeAgentSettings struct {
 	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
+	DialAddress    *NodeAgentDialAddress    `json:"dial_address,omitempty"`
+}
+
+type NodeAgentDialAddress struct {
+	MachineAddress    *NodeAgentMachineAddressDial    `json:"machine_address,omitempty"`
+	MachineAnnotation *NodeAgentMachineAnnotationDial `json:"machine_annotation,omitempty"`
+}
+
+type NodeAgentMachineAddressDial struct{}
+
+type NodeAgentMachineAnnotationDial struct {
+	Key string `json:"key,omitempty"`
 }
 
 // NodeAgentAuthentication is how a node's agent authenticates to the
@@ -86,6 +96,13 @@ func (n *NodeAgentSettings) authentication() *NodeAgentAuthentication {
 	return n.Authentication
 }
 
+func (n *NodeAgentSettings) dialAddress() *NodeAgentDialAddress {
+	if n == nil {
+		return nil
+	}
+	return n.DialAddress
+}
+
 func (n *NodeAgentSettings) tlsJWT() *NodeAgentTLSJWTAuth {
 	if n == nil || n.Authentication == nil {
 		return nil
@@ -114,6 +131,13 @@ func (n *NodeAgentSettings) MetadataServiceBaseURL() string {
 	return tlsJWT.MetadataService.BaseURL
 }
 
+func (n *NodeAgentSettings) MachineAnnotationDialKey() string {
+	if n == nil || n.DialAddress == nil || n.DialAddress.MachineAnnotation == nil {
+		return ""
+	}
+	return n.DialAddress.MachineAnnotation.Key
+}
+
 func NewNodeAgentSettings(tokenSource NodeAgentTokenSource, metadataServiceBaseURL string) *NodeAgentSettings {
 	tlsJWT := &NodeAgentTLSJWTAuth{}
 	switch tokenSource.Effective() {
@@ -129,17 +153,22 @@ func CloneNodeAgentSettings(settings *NodeAgentSettings) *NodeAgentSettings {
 	if settings == nil {
 		return nil
 	}
-	clone := *settings
-	if settings.Authentication == nil {
-		return &clone
+	return &NodeAgentSettings{
+		Authentication: cloneNodeAgentAuthentication(settings.Authentication),
+		DialAddress:    cloneNodeAgentDialAddress(settings.DialAddress),
 	}
-	authentication := *settings.Authentication
-	clone.Authentication = &authentication
-	if authentication.TLSJWT == nil {
-		return &clone
+}
+
+func cloneNodeAgentAuthentication(in *NodeAgentAuthentication) *NodeAgentAuthentication {
+	if in == nil {
+		return nil
 	}
-	tlsJWT := *authentication.TLSJWT
-	authentication.TLSJWT = &tlsJWT
+	out := *in
+	if in.TLSJWT == nil {
+		return &out
+	}
+	tlsJWT := *in.TLSJWT
+	out.TLSJWT = &tlsJWT
 	if tlsJWT.TokenExchange != nil {
 		tokenExchange := *tlsJWT.TokenExchange
 		tlsJWT.TokenExchange = &tokenExchange
@@ -148,7 +177,23 @@ func CloneNodeAgentSettings(settings *NodeAgentSettings) *NodeAgentSettings {
 		metadataService := *tlsJWT.MetadataService
 		tlsJWT.MetadataService = &metadataService
 	}
-	return &clone
+	return &out
+}
+
+func cloneNodeAgentDialAddress(in *NodeAgentDialAddress) *NodeAgentDialAddress {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	if in.MachineAddress != nil {
+		machineAddress := *in.MachineAddress
+		out.MachineAddress = &machineAddress
+	}
+	if in.MachineAnnotation != nil {
+		machineAnnotation := *in.MachineAnnotation
+		out.MachineAnnotation = &machineAnnotation
+	}
+	return &out
 }
 
 type NicoNodePoolProvider struct {

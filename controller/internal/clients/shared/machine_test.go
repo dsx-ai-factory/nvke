@@ -325,6 +325,14 @@ func TestUnit_MachineAnnotationsCarrySpireAttestation(t *testing.T) {
 			wantMethod:   "dsxImds",
 			wantSpiffeOn: "true",
 		},
+		"a metadata-service node runs no SPIRE agent": {
+			node: db.Node{
+				ID: id, SpiffeEnabled: true,
+				NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, constants.DSXMetadataServiceURL),
+			},
+			wantMethod:   "",
+			wantSpiffeOn: "false",
+		},
 		"SPIFFE off keeps the pinned method": {
 			node:         db.Node{ID: id, SpireAttestationMethod: db.SpireAttestationMethodTPM},
 			wantMethod:   "tpm",

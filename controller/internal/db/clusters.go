@@ -233,6 +233,7 @@ func ControlPlaneConfigFromNodePool(np *NodePool) *ControlPlaneConfig {
 		return nil
 	}
 
+	clonedNodeAgent := CloneNodeAgentSettings(np.NodeAgent)
 	cfg := &ControlPlaneConfig{
 		DesiredCount: np.DesiredCount,
 		ControlPlaneConfigSpec: ControlPlaneConfigSpec{
@@ -242,7 +243,10 @@ func ControlPlaneConfigFromNodePool(np *NodePool) *ControlPlaneConfig {
 			TeleportEnabled:             np.TeleportEnabled,
 			ProvisioningMonitorDisabled: np.ProvisioningMonitorDisabled,
 			KubernetesVersion:           np.KubernetesVersion,
-			NodeAgentConfig:             NodeAgentConfig{Authentication: CloneNodeAgentSettings(np.NodeAgent).authentication()},
+			NodeAgentConfig: NodeAgentConfig{
+				Authentication: clonedNodeAgent.authentication(),
+				DialAddress:    clonedNodeAgent.dialAddress(),
+			},
 		},
 	}
 

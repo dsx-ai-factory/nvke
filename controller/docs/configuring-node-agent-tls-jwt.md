@@ -75,3 +75,71 @@ DSX Identity exchanges that canonical source identity into
 The configured `subjectTrustDomain` must equal that exchanged trust domain.
 SPIFFE-only nodes that do not use DSX Identity exchange retain the legacy
 `/host/<node UUID>` local identity.
+
+## Nodes in virtual machines
+
+CAPI nodes backed by a CAPK `KubevirtMachineTemplate` run as KubeVirt VMs.
+By default a VM node runs a SPIRE agent and is dialed at its own IP. To use
+the DSX metadata service (`--dsx-identity-metadata-url`) and dial the agent
+through the address published on the CAPI `Machine`, set both in the control
+plane or node pool `nodeAgentConfig` at creation:
+
+```json
+"nodeAgentConfig": {
+  "authentication": {
+    "tlsJWT": {
+      "metadataService": {}
+    }
+  },
+  "dialAddress": {
+    "machineAnnotation": {}
+  }
+}
+```
+
+A `metadataService` node runs no SPIRE agent and gets no join token, so it
+requires TLS/JWT with external mTLS. Neither setting can be changed after
+creation.
+
+For each `KubevirtMachine`, `KubeVirtSpiffeController` manages these objects
+in the cluster where CAPK runs the VMs, and deletes them with the
+`KubevirtMachine`:
+
+- A `LoadBalancer` Service in front of the VM (owned by the `VirtualMachine`),
+  whose assigned IP is written to `nvke.nvidia.com/agent-dial-address` on the
+  `Machine`. `nodeAgent.kubeVirt.addressPool` sets the MetalLB pool.
+- For `metadataService` nodes, a `ClusterSPIFFEID` registering
+  `spiffe://<local-trust-domain>/tenant/<subjectTenant>/service/<subjectService>/vm/<node UUID>`.
+  `nodeAgent.kubeVirt.spiffeIDClassName` must match the SPIRE controller
+  manager serving the metadata sidecar.
+
+Both select the `virt-launcher` pod by `nvke.nvidia.com/node-id`, which the
+controller stamps onto the `KubevirtMachine` pod template.
+
+`capi.rbac.kubeVirt: true` grants these permissions in the management cluster.
+When the `KubevirtCluster` uses `infraClusterSecretRef`, the kubeconfig in
+that Secret needs them instead.
+
+The VM template must request the sidecar and use `bridge` binding (the sidecar
+does not work with `masquerade`):
+
+```yaml
+spec:
+  template:
+    spec:
+      virtualMachineTemplate:
+        spec:
+          template:
+            metadata:
+              annotations:
+                spiffe.nvidia.com/inject-dsx-imds: "true"
+            spec:
+              domain:
+                devices:
+                  interfaces:
+                    - name: default
+                      bridge: {}
+              networks:
+                - name: default
+                  pod: {}
+```

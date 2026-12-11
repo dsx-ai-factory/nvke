@@ -20,6 +20,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
 
@@ -1038,10 +1039,14 @@ func TestControlPlaneConfigSpecFromCreateAPI_NestedProviders(t *testing.T) {
 
 	t.Run("nested infra lands on the stored provider payload", func(t *testing.T) {
 		metadataService := nodeAgentMetadataServiceAPI(nil)
+		dialAddress := &api.NodeAgentDialAddress{MachineAnnotation: &api.NodeAgentMachineAnnotationDial{}}
 		cfg := &api.CreateClusterControlPlaneConfig{
-			DesiredCount:    3,
-			NodeLabels:      map[string]string{"role": "cp"},
-			NodeAgentConfig: &api.NodeAgentConfig{Authentication: metadataService},
+			DesiredCount: 3,
+			NodeLabels:   map[string]string{"role": "cp"},
+			NodeAgentConfig: &api.NodeAgentConfig{
+				Authentication: metadataService,
+				DialAddress:    dialAddress,
+			},
 			Infra: &api.InfraControlPlaneProvider{
 				MachineTemplate:    tmpl,
 				PreKubeadmCommands: []string{"prep"},
@@ -1057,8 +1062,12 @@ func TestControlPlaneConfigSpecFromCreateAPI_NestedProviders(t *testing.T) {
 		assert.Empty(t, spec.Capi.SpireAttestationMethod)
 		assert.Equal(t, []string{"prep"}, spec.Capi.PreKubeadmCommands)
 		assert.Equal(t, db.NodeAgentTokenSourceMetadataService, spec.NodeAgentConfig.NodeAgentSettings().TokenSource())
-		assert.Equal(t, nodeAgentMetadataServiceAPI(ptr.To(constants.DSXMetadataServiceURL)),
-			apiNodeAgentConfigFromDB(spec.NodeAgentConfig).Authentication)
+		assert.Equal(t, keys.MachineAgentDialAddress.String(), spec.NodeAgentConfig.NodeAgentSettings().MachineAnnotationDialKey())
+		apiCfg := apiNodeAgentConfigFromDB(spec.NodeAgentConfig)
+		assert.Equal(t, nodeAgentMetadataServiceAPI(ptr.To(constants.DSXMetadataServiceURL)), apiCfg.Authentication)
+		assert.Equal(t, &api.NodeAgentDialAddress{
+			MachineAnnotation: &api.NodeAgentMachineAnnotationDial{Key: ptr.To(keys.MachineAgentDialAddress.String())},
+		}, apiCfg.DialAddress)
 	})
 }
 

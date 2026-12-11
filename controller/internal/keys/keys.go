@@ -190,6 +190,9 @@ const (
 	MachineBootstrapIdentity       Key = "bootstrap-identity"
 	MachineExpectedNodeName        Key = "expected-node-name"
 
+	MachineAgentTokenSource Key = "agent-token-source"
+	MachineAgentDialAddress Key = "agent-dial-address"
+
 	// MachineAgentConnectionJWTSuffix ends the MachineAgentConnection value of a
 	// node whose agent uses TLS-JWT, for example "spiffe-jwt".
 	MachineAgentConnectionJWTSuffix = "-jwt"

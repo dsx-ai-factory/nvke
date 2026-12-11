@@ -1322,6 +1322,11 @@ components:
           allOf:
             - $ref: "#/components/schemas/NodeAgentAuthentication"
           description: How new control-plane nodes' agents authenticate to the controller.
+        dialAddress:
+          x-fern-ignore: true
+          allOf:
+            - $ref: "#/components/schemas/NodeAgentDialAddress"
+          description: Where the controller reaches control-plane nodes' agents.
     ControlPlaneComponentConfig:
       description: Arguments for one control-plane component.
       type: object
@@ -1933,6 +1938,33 @@ components:
       properties:
         tlsJWT:
           $ref: "#/components/schemas/NodeAgentTLSJWTAuth"
+    NodeAgentMachineAddressDial:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: Dial the node's own IP (the default).
+      properties: {}
+      x-go-type: "struct{}"
+    NodeAgentMachineAnnotationDial:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: Read the agent dial address from an annotation on the CAPI Machine.
+      properties:
+        key:
+          type: string
+          maxLength: 316
+          description: Annotation key to read. Defaults to nvke.nvidia.com/agent-dial-address.
+    NodeAgentDialAddress:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: Where the controller reaches a node's agent. At most one source may be set. Defaults to machineAddress.
+      properties:
+        machineAddress:
+          $ref: "#/components/schemas/NodeAgentMachineAddressDial"
+        machineAnnotation:
+          $ref: "#/components/schemas/NodeAgentMachineAnnotationDial"
     NodeAgentSettings:
       x-fern-ignore: true
       type: object
@@ -1943,6 +1975,8 @@ components:
       properties:
         authentication:
           $ref: "#/components/schemas/NodeAgentAuthentication"
+        dialAddress:
+          $ref: "#/components/schemas/NodeAgentDialAddress"
     CloudInitFile:
       x-fern-ignore: true
       description: A file written by cloud-init on CAPI-backed nodes.

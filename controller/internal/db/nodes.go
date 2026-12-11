@@ -88,6 +88,10 @@ func (n Node) NodeAgentMetadataServiceBaseURL() string {
 	return n.NodeAgent.MetadataServiceBaseURL()
 }
 
+func (n Node) MachineAnnotationDialKey() string {
+	return n.NodeAgent.MachineAnnotationDialKey()
+}
+
 func (n Node) UsesMetadataServiceToken() bool {
 	return n.NodeAgentTokenSource() == NodeAgentTokenSourceMetadataService
 }
