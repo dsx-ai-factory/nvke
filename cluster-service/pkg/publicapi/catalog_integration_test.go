@@ -16,7 +16,7 @@ import (
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/dsx-ai-factory/cluster-api-provider-nico/pkg/test/fixture"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/test/fixture"
 )
 
 var _ = fixture.DescribeCaseSet(func() fixture.CaseSet {

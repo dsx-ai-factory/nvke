@@ -24,8 +24,8 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	"github.com/dsx-ai-factory/cluster-api-provider-nico/pkg/test/fixture"
 	bootstrapv1 "github.com/dsx-ai-factory/nvke/bootstrap/api/v1alpha1"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/test/fixture"
 	// +kubebuilder:scaffold:imports
 )
 

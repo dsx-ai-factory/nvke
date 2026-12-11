@@ -11,8 +11,8 @@ import (
 	"sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/dsx-ai-factory/cluster-api-provider-nico/pkg/test/fixture"
 	bootstrapv1 "github.com/dsx-ai-factory/nvke/bootstrap/api/v1alpha1"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/test/fixture"
 )
 
 // IMPORTANT: Read docs/writing-tests.md. There is ZERO reason that you should
