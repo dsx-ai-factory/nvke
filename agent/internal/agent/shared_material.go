@@ -23,10 +23,10 @@ import (
 	nvkeutils "github.com/dsx-ai-factory/nvke/agent/pkg/utils"
 )
 
-// clusterPinFile holds the cluster pin. It is not in state.json, which an
-// agent that predates the relay rewrites without the pin, and not under
-// /etc/kubernetes, which kubeadm reset clears before a join retry.
-const clusterPinFile = NVKEDir + "/pki-cluster-id"
+// clusterIDFile records the cluster that owns the shared PKI. Keeping it
+// separate from state.json preserves it across older agent writes. Its
+// location outside /etc/kubernetes lets the agent clear it after reset succeeds.
+const clusterIDFile = NVKEDir + "/pki-cluster-id"
 
 // The shared-material handlers read and write CA private keys. They log no
 // request or response payload, and their errors name the file and the check
@@ -57,89 +57,85 @@ func (s *NodeAgentServer) contextCommandRunner() nvkeutils.ContextCommandRunner 
 	return &nvkeutils.ExecRunner{}
 }
 
-// pinnedClusterID returns the cluster this node pinned when it first got the
-// shared material, or "" when it pinned none.
-func (s *NodeAgentServer) pinnedClusterID() string {
+// recordedClusterID returns the cluster ID recorded for this node's shared PKI.
+func (s *NodeAgentServer) recordedClusterID() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.clusterPin
+	return s.clusterID
 }
 
-// clusterPinPath returns clusterPinFile under RootPath.
-func (s *NodeAgentServer) clusterPinPath() string {
-	return filepath.Join(s.RootPath, clusterPinFile)
+// clusterIDPath returns clusterIDFile under RootPath.
+func (s *NodeAgentServer) clusterIDPath() string {
+	return filepath.Join(s.RootPath, clusterIDFile)
 }
 
-// loadClusterPin reads the cluster pin at startup. A missing file means no pin.
-func (s *NodeAgentServer) loadClusterPin() {
-	data, err := os.ReadFile(s.clusterPinPath())
+// loadClusterID reads the recorded cluster ID at startup, if present.
+func (s *NodeAgentServer) loadClusterID() {
+	data, err := os.ReadFile(s.clusterIDPath())
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			slog.Error("failed to read the cluster pin", "err", err)
+			slog.Error("failed to read the PKI cluster ID", "err", err)
 		}
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.clusterPin = strings.TrimSpace(string(data))
+	s.clusterID = strings.TrimSpace(string(data))
 }
 
-// setClusterPinLocked saves pin, or removes the pin file for "", and then
-// sets it in memory. The caller holds mu, so saves land in order.
-func (s *NodeAgentServer) setClusterPinLocked(pin string) error {
-	if pin != "" && pin == s.clusterPin {
+// setClusterIDLocked saves the cluster ID on disk before updating it in memory.
+// An empty ID removes the file. The caller holds mu.
+func (s *NodeAgentServer) setClusterIDLocked(clusterID string) error {
+	if clusterID != "" && clusterID == s.clusterID {
 		return nil
 	}
-	path := s.clusterPinPath()
-	if pin == "" {
+	path := s.clusterIDPath()
+	if clusterID == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove the cluster pin: %w", err)
+			return fmt.Errorf("remove the PKI cluster ID: %w", err)
 		}
 	} else {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return fmt.Errorf("save the cluster pin: %w", err)
+			return fmt.Errorf("save the PKI cluster ID: %w", err)
 		}
-		if err := atomicWriteFile(path, []byte(pin+"\n"), 0o644); err != nil {
-			return fmt.Errorf("save the cluster pin: %w", err)
+		if err := atomicWriteFile(path, []byte(clusterID+"\n"), 0o644); err != nil {
+			return fmt.Errorf("save the PKI cluster ID: %w", err)
 		}
 	}
-	s.clusterPin = pin
+	s.clusterID = clusterID
 	return nil
 }
 
-// errClusterPin marks a request this node's cluster pin refuses.
-// sharedMaterialError maps it to FailedPrecondition.
-var errClusterPin = errors.New("cluster pin")
+// errClusterID indicates that the recorded cluster ID is missing or conflicts
+// with the request. sharedMaterialError maps it to FailedPrecondition.
+var errClusterID = errors.New("cluster ID check failed")
 
-// checkPinnedCluster returns an errClusterPin error unless this node pinned
-// clusterID. It stops this node's material from leaving for another cluster.
-func (s *NodeAgentServer) checkPinnedCluster(clusterID uuid.UUID) error {
-	pinned := s.pinnedClusterID()
-	if pinned == "" {
-		return fmt.Errorf("%w: this node has pinned no cluster", errClusterPin)
+// checkRecordedClusterID requires a recorded ID matching the requested cluster.
+func (s *NodeAgentServer) checkRecordedClusterID(clusterID uuid.UUID) error {
+	recorded := s.recordedClusterID()
+	if recorded == "" {
+		return fmt.Errorf("%w: no cluster ID is recorded for this node", errClusterID)
 	}
-	return pinnedElsewhere(pinned, clusterID)
+	return checkClusterIDConflict(recorded, clusterID)
 }
 
-// pinnedElsewhere returns an errClusterPin error when pinned names a cluster
-// other than clusterID.
-func pinnedElsewhere(pinned string, clusterID uuid.UUID) error {
-	if pinned != "" && pinned != clusterID.String() {
-		return fmt.Errorf("%w: this node is pinned to cluster %s, not %s", errClusterPin, pinned, clusterID)
+// checkClusterIDConflict rejects a recorded ID that differs from the requested ID.
+func checkClusterIDConflict(recorded string, clusterID uuid.UUID) error {
+	if recorded != "" && recorded != clusterID.String() {
+		return fmt.Errorf("%w: recorded ID %s differs from requested ID %s", errClusterID, recorded, clusterID)
 	}
 	return nil
 }
 
-// pinAfterInstall saves the pin for clusterID. It refuses a pin to another
-// cluster set since InstallSharedMaterial checked. When the pin can't be
-// saved, it fails, so the controller retries the relay.
-func (s *NodeAgentServer) pinAfterInstall(clusterID uuid.UUID) error {
+// recordClusterIDAfterInstall rechecks the recorded ID under mu before saving
+// the ID from the request. A save failure makes the relay retryable.
+func (s *NodeAgentServer) recordClusterIDAfterInstall(clusterID uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := pinnedElsewhere(s.clusterPin, clusterID); err != nil {
+	if err := checkClusterIDConflict(s.clusterID, clusterID); err != nil {
 		return err
 	}
-	return s.setClusterPinLocked(clusterID.String())
+	return s.setClusterIDLocked(clusterID.String())
 }
 
 // BeginSharedMaterialReceive makes a one-time key on a joining node for the
@@ -165,8 +161,7 @@ func (s *NodeAgentServer) BeginSharedMaterialReceive(
 }
 
 // ExportSharedMaterial seals this node's shared material to the request's
-// recipient for its cluster. It refuses any cluster but the one this node
-// pinned.
+// recipient when the request matches the recorded cluster ID.
 func (s *NodeAgentServer) ExportSharedMaterial(
 	ctx context.Context,
 	req *pb.ExportSharedMaterialRequest,
@@ -178,7 +173,7 @@ func (s *NodeAgentServer) ExportSharedMaterial(
 	if err != nil {
 		return nil, sharedMaterialError("ExportSharedMaterial", invalidRequest(err))
 	}
-	if err := s.checkPinnedCluster(clusterID); err != nil {
+	if err := s.checkRecordedClusterID(clusterID); err != nil {
 		return nil, sharedMaterialError("ExportSharedMaterial", err)
 	}
 	recipient := relayops.Recipient{
@@ -195,7 +190,7 @@ func (s *NodeAgentServer) ExportSharedMaterial(
 
 // InstallSharedMaterial opens the sealed copy, checks each key against its
 // certificate or public key, writes the material to the PKI directory, and
-// pins the request's cluster. It refuses on a node pinned to another cluster.
+// records the request's cluster ID. An existing ID must match the request.
 func (s *NodeAgentServer) InstallSharedMaterial(
 	ctx context.Context,
 	req *pb.InstallSharedMaterialRequest,
@@ -213,7 +208,7 @@ func (s *NodeAgentServer) InstallSharedMaterial(
 	if req.GetSealed() == nil {
 		return nil, sharedMaterialError("InstallSharedMaterial", invalidRequest(errors.New("sealed is not set")))
 	}
-	if err := pinnedElsewhere(s.pinnedClusterID(), clusterID); err != nil {
+	if err := checkClusterIDConflict(s.recordedClusterID(), clusterID); err != nil {
 		return nil, sharedMaterialError("InstallSharedMaterial", err)
 	}
 	_, installer := s.relayOps()
@@ -221,7 +216,7 @@ func (s *NodeAgentServer) InstallSharedMaterial(
 	if err := installer.Install(ctx, sealed, clusterID); err != nil {
 		return nil, sharedMaterialError("InstallSharedMaterial", err)
 	}
-	if err := s.pinAfterInstall(clusterID); err != nil {
+	if err := s.recordClusterIDAfterInstall(clusterID); err != nil {
 		return nil, sharedMaterialError("InstallSharedMaterial", err)
 	}
 	return &pb.InstallSharedMaterialResponse{}, nil
@@ -268,7 +263,7 @@ func sharedMaterialError(rpc string, err error) error {
 		code, level = codes.InvalidArgument, slog.LevelInfo
 	case errors.Is(err, relayops.ErrNoPendingKey):
 		code, level = codes.Aborted, slog.LevelWarn
-	case errors.Is(err, relayops.ErrRejected), errors.Is(err, errClusterPin):
+	case errors.Is(err, relayops.ErrRejected), errors.Is(err, errClusterID):
 		code, level = codes.FailedPrecondition, slog.LevelWarn
 	}
 	slog.Log(context.Background(), level, rpc+" failed", "code", code.String(), "err", err)

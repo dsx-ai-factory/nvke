@@ -35,7 +35,7 @@ RPC implementations are under `internal/agent/`.
   private key gives its holder admin access to the cluster.
 - The one-time private key a joining control-plane node holds in memory for
   one shared-material relay attempt.
-- The cluster-ID pin, in `/var/lib/nvke/shared-material-cluster-id`.
+- The recorded PKI cluster ID in `/var/lib/nvke/pki-cluster-id`.
 - SPIFFE X.509 SVIDs and the SPIRE workload API trust root.
 - `/var/lib/nvke/state.json`, including lifecycle and operation state.
 - Kubernetes static pod manifests and cluster RBAC resources.
@@ -100,20 +100,20 @@ are `BeginSharedMaterialReceive`, `ExportSharedMaterial`,
 can get a control-plane node's CA and service-account keys from
 `ExportSharedMaterial`, sealed to its own key.
 
-The cluster-ID pin limits which cluster a node serves. A node pins the
-`cluster_id` of an `ExecuteKubeadmInit` that sets `relay_shared_material`, or of
-a successful `InstallSharedMaterial`. A successful
-`ExecuteKubeadmReset` clears it. These requests return `FailedPrecondition`:
+The recorded cluster ID limits which cluster a node serves. The agent records
+`cluster_id` during `InitControlPlane`, during an `ExecuteKubeadmInit` that sets
+`relay_shared_material`, or after installing shared material. A successful
+`ExecuteKubeadmReset` clears the ID. The agent returns `FailedPrecondition` for
+these cases.
 
-- `ExportSharedMaterial` on a node with no pin, or for another cluster.
-- `InstallSharedMaterial`, or a relay `ExecuteKubeadmInit`, on a node pinned to
-  another cluster.
+- `ExportSharedMaterial` without a matching recorded cluster ID.
+- `InitControlPlane`, `InstallSharedMaterial`, or a relay `ExecuteKubeadmInit`
+  with a conflicting recorded cluster ID.
 - `InstallSharedMaterial` for a cluster other than the one
   `BeginSharedMaterialReceive` recorded.
 
-The pin stops a misrouted request from moving one cluster's keys to another
-cluster's node. It does not stop an authorized caller that names the node's own
-cluster.
+This check prevents misrouted requests from moving keys across clusters.
+Authorized callers can still request keys for the node's recorded cluster.
 
 ### 2. Plaintext gRPC enabled outside development
 

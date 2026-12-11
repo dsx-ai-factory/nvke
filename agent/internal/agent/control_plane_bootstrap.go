@@ -165,8 +165,8 @@ func validateControlPlaneBootstrap(b *pb.ControlPlaneBootstrap) error {
 // preparePKIClusterID is called under controlPlaneBootstrapMu, which also
 // serializes relay installation and reset with bootstrap admission.
 func (s *NodeAgentServer) preparePKIClusterID(clusterID uuid.UUID) (func() error, error) {
-	recorded := s.pinnedClusterID()
-	if err := pinnedElsewhere(recorded, clusterID); err != nil {
+	recorded := s.recordedClusterID()
+	if err := checkClusterIDConflict(recorded, clusterID); err != nil {
 		return nil, status.Error(codes.FailedPrecondition, "recorded PKI cluster ID does not match the requested cluster")
 	}
 	if recorded != "" {
@@ -188,10 +188,10 @@ func (s *NodeAgentServer) preparePKIClusterID(clusterID uuid.UUID) (func() error
 	return func() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if err := pinnedElsewhere(s.clusterPin, clusterID); err != nil {
+		if err := checkClusterIDConflict(s.clusterID, clusterID); err != nil {
 			return status.Error(codes.FailedPrecondition, "recorded PKI cluster ID does not match the requested cluster")
 		}
-		if err := s.setClusterPinLocked(clusterID.String()); err != nil {
+		if err := s.setClusterIDLocked(clusterID.String()); err != nil {
 			return status.Errorf(codes.Internal, "write PKI cluster ID: %v", err)
 		}
 		return nil

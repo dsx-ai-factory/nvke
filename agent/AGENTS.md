@@ -185,7 +185,7 @@ docs/               # Design and security context docs
 |------|---------|
 | `internal/agent/agent.go` | Main NodeAgent gRPC server implementation |
 | `internal/agent/status.go` | Node status management and persistence |
-| `internal/agent/shared_material.go` | Shared-material relay handlers and the cluster-ID pin |
+| `internal/agent/shared_material.go` | Shared-material relay handlers and the recorded cluster ID |
 | `pkg/agent/proto/node_agent.proto` | gRPC service definitions |
 | `pkg/utils/bundles.go` | Bundle fetching and installation logic |
 | `pkg/utils/cmd-runner.go` | Command execution abstraction |

@@ -76,7 +76,7 @@ func (r *commandRecorder) Calls() [][]string {
 	return slices.Clone(r.calls)
 }
 
-// newRelayTestServer returns a node with no shared material and no pin, whose
+// newRelayTestServer returns a node with no shared material or recorded cluster ID, whose
 // commands a recorder records and never runs.
 func newRelayTestServer(t *testing.T) (*NodeAgentServer, *commandRecorder) {
 	t.Helper()
@@ -88,28 +88,28 @@ func newRelayTestServer(t *testing.T) (*NodeAgentServer, *commandRecorder) {
 	return server, commands
 }
 
-// newSourceServer returns a node that holds bundle and pinned clusterID, as
+// newSourceServer returns a node that holds bundle and records clusterID, as
 // init leaves the first control-plane node.
 func newSourceServer(t *testing.T, bundle material.Bundle, clusterID string) *NodeAgentServer {
 	t.Helper()
 	server, _ := newRelayTestServer(t)
 	require.NoError(t, server.sharedMaterialStore().Write(&bundle))
-	savePin(t, server, clusterID)
+	saveClusterID(t, server, clusterID)
 	return server
 }
 
-// savePin saves pin on s as init or an install does.
-func savePin(t *testing.T, s *NodeAgentServer, pin string) {
+// saveClusterID records the ID on s the same way init and install do.
+func saveClusterID(t *testing.T, s *NodeAgentServer, clusterID string) {
 	t.Helper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	require.NoError(t, s.setClusterPinLocked(pin))
+	require.NoError(t, s.setClusterIDLocked(clusterID))
 }
 
-// pinOnDisk returns the cluster pin file's content, or "" when there is none.
-func pinOnDisk(t *testing.T, s *NodeAgentServer) string {
+// clusterIDOnDisk reads the saved cluster ID, or returns an empty string.
+func clusterIDOnDisk(t *testing.T, s *NodeAgentServer) string {
 	t.Helper()
-	data, err := os.ReadFile(s.clusterPinPath())
+	data, err := os.ReadFile(s.clusterIDPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return ""
 	}
@@ -117,11 +117,11 @@ func pinOnDisk(t *testing.T, s *NodeAgentServer) string {
 	return strings.TrimSpace(string(data))
 }
 
-// blockClusterPin makes every save or removal of the pin on s fail, by
-// putting a file where the pin's directory goes. It returns the undo.
-func blockClusterPin(t *testing.T, s *NodeAgentServer) func() {
+// blockClusterIDWrites puts a regular file at the cluster ID file's parent
+// path and returns a function that removes it.
+func blockClusterIDWrites(t *testing.T, s *NodeAgentServer) func() {
 	t.Helper()
-	dir := filepath.Dir(s.clusterPinPath())
+	dir := filepath.Dir(s.clusterIDPath())
 	require.NoError(t, os.RemoveAll(dir))
 	require.NoError(t, os.MkdirAll(filepath.Dir(dir), 0o755))
 	require.NoError(t, os.WriteFile(dir, nil, 0o600))
@@ -173,7 +173,7 @@ func TestSharedMaterialRelayEndToEnd(t *testing.T) {
 	require.NoError(t, relayInstall(t, source, joiner, clusterID))
 
 	assert.Equal(t, bundle, readPKIDir(t, joiner))
-	assert.Equal(t, clusterID, joiner.clusterPin, "a successful install pins the cluster")
+	assert.Equal(t, clusterID, joiner.clusterID, "a successful install records the cluster ID")
 	assert.Empty(t, sourceCommands.Calls(), "no relay request runs a command, kubeadm included")
 	assert.Empty(t, joinerCommands.Calls(), "no relay request runs a command, kubeadm included")
 }
@@ -209,23 +209,23 @@ func TestInstallSharedMaterialRetryAfterLostResponse(t *testing.T) {
 	assert.Equal(t, bundle, readPKIDir(t, joiner))
 }
 
-// Export serves only the cluster this node pinned.
-func TestExportSharedMaterialChecksTheClusterPin(t *testing.T) {
+// Export serves only the cluster recorded on this node.
+func TestExportSharedMaterialChecksClusterID(t *testing.T) {
 	tests := []struct {
-		name   string
-		pinned string
-		want   codes.Code
+		name       string
+		recordedID string
+		want       codes.Code
 	}{
-		{name: "the pinned cluster", pinned: "requestCluster", want: codes.OK},
-		{name: "another cluster", pinned: "other", want: codes.FailedPrecondition},
-		{name: "no pin", want: codes.FailedPrecondition},
+		{name: "matching cluster ID", recordedID: "requestCluster", want: codes.OK},
+		{name: "another cluster", recordedID: "other", want: codes.FailedPrecondition},
+		{name: "no recorded cluster ID", want: codes.FailedPrecondition},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			requestCluster := uuid.NewString()
-			pinned := map[string]string{"requestCluster": requestCluster, "other": uuid.NewString()}[tc.pinned]
-			source := newSourceServer(t, materialtest.NewBundle(t, ""), pinned)
+			recordedID := map[string]string{"requestCluster": requestCluster, "other": uuid.NewString()}[tc.recordedID]
+			source := newSourceServer(t, materialtest.NewBundle(t, ""), recordedID)
 			joiner, _ := newRelayTestServer(t)
 			begin, err := joiner.BeginSharedMaterialReceive(ctx, &pb.BeginSharedMaterialReceiveRequest{ClusterId: requestCluster})
 			require.NoError(t, err)
@@ -242,9 +242,8 @@ func TestExportSharedMaterialChecksTheClusterPin(t *testing.T) {
 	}
 }
 
-// pinTestInit runs an init whose kubeadm fails at once, so the goroutine it
-// starts ends quickly.
-func pinTestInit(t *testing.T, server *NodeAgentServer, relay bool, clusterID string) error {
+// runKubeadmInitWithClusterID runs init with a kubeadm stub that exits immediately.
+func runKubeadmInitWithClusterID(t *testing.T, server *NodeAgentServer, relay bool, clusterID string) error {
 	t.Helper()
 	server.Runner = &failingInitRunner{}
 	_, err := server.ExecuteKubeadmInit(context.Background(), &pb.KubeadmInitRequest{
@@ -265,52 +264,52 @@ func pinTestInit(t *testing.T, server *NodeAgentServer, relay bool, clusterID st
 	return nil
 }
 
-func TestKubeadmInitPinsTheCluster(t *testing.T) {
+func TestKubeadmInitRecordsClusterID(t *testing.T) {
 	clusterID, otherID := uuid.NewString(), uuid.NewString()
 	tests := []struct {
-		name      string
-		relay     bool
-		clusterID string
-		pinned    string
-		noPersist bool
-		noPinSave bool
-		wantCode  codes.Code
-		wantPin   string
+		name                string
+		relay               bool
+		clusterID           string
+		recordedID          string
+		noPersist           bool
+		cannotSaveClusterID bool
+		wantCode            codes.Code
+		wantClusterID       string
 	}{
-		{name: "relay init", relay: true, clusterID: clusterID, wantPin: clusterID},
-		{name: "relay init again", relay: true, clusterID: clusterID, pinned: clusterID, wantPin: clusterID},
+		{name: "relay init", relay: true, clusterID: clusterID, wantClusterID: clusterID},
+		{name: "relay init again", relay: true, clusterID: clusterID, recordedID: clusterID, wantClusterID: clusterID},
 		{name: "legacy init", clusterID: clusterID},
 		{name: "legacy init when the status isn't saved", clusterID: clusterID, noPersist: true},
-		{name: "relay init when the status isn't saved", relay: true, clusterID: clusterID, noPersist: true, wantPin: clusterID},
-		{name: "relay init when the pin isn't saved", relay: true, clusterID: clusterID, noPinSave: true, wantCode: codes.Internal},
+		{name: "relay init when the status isn't saved", relay: true, clusterID: clusterID, noPersist: true, wantClusterID: clusterID},
+		{name: "relay init when the cluster ID cannot be saved", relay: true, clusterID: clusterID, cannotSaveClusterID: true, wantCode: codes.Internal},
 		{name: "relay init without a cluster ID", relay: true, wantCode: codes.InvalidArgument},
 		{name: "relay init with a cluster ID that isn't a UUID", relay: true, clusterID: "cluster-1", wantCode: codes.InvalidArgument},
 		{
-			name: "relay init on a node pinned to another cluster", relay: true, clusterID: clusterID, pinned: otherID,
-			wantCode: codes.FailedPrecondition, wantPin: otherID,
+			name: "relay init with a conflicting recorded cluster ID", relay: true, clusterID: clusterID, recordedID: otherID,
+			wantCode: codes.FailedPrecondition, wantClusterID: otherID,
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			server, _ := newRelayTestServer(t)
-			savePin(t, server, tc.pinned)
+			saveClusterID(t, server, tc.recordedID)
 			if tc.noPersist {
 				server.Persister = &MockPersister{Errored: true}
 			}
-			if tc.noPinSave {
-				blockClusterPin(t, server)
+			if tc.cannotSaveClusterID {
+				blockClusterIDWrites(t, server)
 			}
 			phase := server.NodeStatus.Phase
 
-			err := pinTestInit(t, server, tc.relay, tc.clusterID)
+			err := runKubeadmInitWithClusterID(t, server, tc.relay, tc.clusterID)
 
 			assert.Equal(t, tc.wantCode, status.Code(err), "error: %v", err)
-			if !tc.noPinSave {
-				assert.Equal(t, tc.wantPin, pinOnDisk(t, server), "the saved pin")
+			if !tc.cannotSaveClusterID {
+				assert.Equal(t, tc.wantClusterID, clusterIDOnDisk(t, server), "the saved cluster ID")
 			}
 			server.mu.Lock()
 			defer server.mu.Unlock()
-			assert.Equal(t, tc.wantPin, server.clusterPin)
+			assert.Equal(t, tc.wantClusterID, server.clusterID)
 			if tc.wantCode == codes.Internal {
 				assert.Equal(t, phase, server.NodeStatus.Phase, "a failed init leaves the node status as it was")
 			}
@@ -318,14 +317,14 @@ func TestKubeadmInitPinsTheCluster(t *testing.T) {
 	}
 }
 
-func TestKubeadmResetClearsTheClusterPin(t *testing.T) {
+func TestKubeadmResetClearsClusterID(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		resetErr error
-		wantPin  bool
+		name          string
+		resetErr      error
+		keepClusterID bool
 	}{
 		{name: "a successful reset clears it"},
-		{name: "a failed reset keeps it", resetErr: errors.New("exit status 1"), wantPin: true},
+		{name: "a failed reset keeps it", resetErr: errors.New("exit status 1"), keepClusterID: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clusterID := uuid.NewString()
@@ -340,18 +339,18 @@ func TestKubeadmResetClearsTheClusterPin(t *testing.T) {
 
 			require.NoError(t, err)
 			want := ""
-			if tc.wantPin {
+			if tc.keepClusterID {
 				want = clusterID
 			}
-			assert.Equal(t, want, server.clusterPin)
-			assert.Equal(t, want, pinOnDisk(t, server), "the saved pin")
+			assert.Equal(t, want, server.clusterID)
+			assert.Equal(t, want, clusterIDOnDisk(t, server), "the saved cluster ID")
 		})
 	}
 }
 
-// The pin has its own file, so a restarted agent keeps serving its cluster,
+// The cluster ID has its own file, so a restarted agent keeps serving its cluster,
 // and only its cluster, whatever state.json holds.
-func TestClusterPinSurvivesAnAgentRestart(t *testing.T) {
+func TestClusterIDSurvivesAgentRestart(t *testing.T) {
 	tests := []struct {
 		name string
 		// rewrite changes state.json after the install.
@@ -390,9 +389,9 @@ func TestClusterPinSurvivesAnAgentRestart(t *testing.T) {
 			state, err := persister.LoadFromStateFile()
 			require.NoError(t, err)
 			restarted.NodeStatus = state
-			restarted.loadClusterPin()
+			restarted.loadClusterID()
 
-			assert.Equal(t, clusterID, restarted.clusterPin)
+			assert.Equal(t, clusterID, restarted.clusterID)
 			next, _ := newRelayTestServer(t)
 			require.NoError(t, relayInstall(t, restarted, next, clusterID), "the restarted node exports for its cluster")
 			requestCluster := uuid.NewString()
@@ -402,23 +401,23 @@ func TestClusterPinSurvivesAnAgentRestart(t *testing.T) {
 	}
 }
 
-func TestLoadClusterPin(t *testing.T) {
-	t.Run("no pin file", func(t *testing.T) {
+func TestLoadClusterID(t *testing.T) {
+	t.Run("no cluster ID file", func(t *testing.T) {
 		server, _ := newRelayTestServer(t)
-		server.loadClusterPin()
-		assert.Empty(t, server.clusterPin)
+		server.loadClusterID()
+		assert.Empty(t, server.clusterID)
 	})
-	t.Run("an unreadable pin file", func(t *testing.T) {
+	t.Run("an unreadable cluster ID file", func(t *testing.T) {
 		server, _ := newRelayTestServer(t)
-		require.NoError(t, os.MkdirAll(server.clusterPinPath(), 0o755))
-		server.loadClusterPin()
-		assert.Empty(t, server.clusterPin)
+		require.NoError(t, os.MkdirAll(server.clusterIDPath(), 0o755))
+		server.loadClusterID()
+		assert.Empty(t, server.clusterID)
 	})
 }
 
-// A node pinned to one cluster refuses another cluster's material and keeps
+// A node with a recorded cluster ID refuses another cluster's material and keeps
 // its own.
-func TestInstallSharedMaterialForAnotherClusterOnAPinnedNodeFails(t *testing.T) {
+func TestInstallSharedMaterialRejectsDifferentClusterID(t *testing.T) {
 	clusterID, otherID := uuid.NewString(), uuid.NewString()
 	bundle := materialtest.NewBundle(t, "")
 	joiner, _ := newRelayTestServer(t)
@@ -428,44 +427,43 @@ func TestInstallSharedMaterialForAnotherClusterOnAPinnedNodeFails(t *testing.T) 
 	err := relayInstall(t, other, joiner, otherID)
 
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "error: %v", err)
-	assert.Equal(t, clusterID, joiner.clusterPin)
+	assert.Equal(t, clusterID, joiner.clusterID)
 	assert.Equal(t, bundle, readPKIDir(t, joiner))
 }
 
-// The pin alone refuses another cluster's material on a node that holds none.
-func TestInstallSharedMaterialOnANodePinnedToAnotherClusterWritesNothing(t *testing.T) {
-	pinned, otherID := uuid.NewString(), uuid.NewString()
+// An existing cluster ID prevents installation for another cluster even without PKI.
+func TestInstallSharedMaterialWithDifferentClusterIDWritesNothing(t *testing.T) {
+	recordedID, otherID := uuid.NewString(), uuid.NewString()
 	joiner, _ := newRelayTestServer(t)
-	savePin(t, joiner, pinned)
+	saveClusterID(t, joiner, recordedID)
 	other := newSourceServer(t, materialtest.NewBundle(t, ""), otherID)
 
 	err := relayInstall(t, other, joiner, otherID)
 
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "error: %v", err)
-	assert.Equal(t, pinned, joiner.clusterPin)
+	assert.Equal(t, recordedID, joiner.clusterID)
 	exists, err := joiner.sharedMaterialStore().Exists()
 	require.NoError(t, err)
 	assert.False(t, exists, "no material is written")
 }
 
-// An install whose pin can't be saved fails and leaves no pin, and the
-// controller's next relay attempt pins the node.
-func TestInstallSharedMaterialFailsWhenThePinIsNotPersisted(t *testing.T) {
+// A successful retry records the cluster ID after a failed save.
+func TestInstallSharedMaterialFailsWhenClusterIDCannotBeSaved(t *testing.T) {
 	clusterID := uuid.NewString()
 	bundle := materialtest.NewBundle(t, "")
 	source := newSourceServer(t, bundle, clusterID)
 	joiner, _ := newRelayTestServer(t)
-	unblock := blockClusterPin(t, joiner)
+	unblock := blockClusterIDWrites(t, joiner)
 
 	err := relayInstall(t, source, joiner, clusterID)
 
 	assert.Equal(t, codes.Internal, status.Code(err), "error: %v", err)
-	assert.Empty(t, joiner.clusterPin)
+	assert.Empty(t, joiner.clusterID)
 
 	unblock()
 	require.NoError(t, relayInstall(t, source, joiner, clusterID))
-	assert.Equal(t, clusterID, joiner.clusterPin)
-	assert.Equal(t, clusterID, pinOnDisk(t, joiner))
+	assert.Equal(t, clusterID, joiner.clusterID)
+	assert.Equal(t, clusterID, clusterIDOnDisk(t, joiner))
 	assert.Equal(t, bundle, readPKIDir(t, joiner))
 }
 
@@ -514,10 +512,10 @@ func TestSharedMaterialStatusCodes(t *testing.T) {
 			want: codes.InvalidArgument,
 		},
 		{
-			name: "export from a pinned node without the material",
+			name: "export from a node with a recorded cluster ID but no material",
 			call: func(t *testing.T) error {
 				source, _ := newRelayTestServer(t)
-				savePin(t, source, clusterID)
+				saveClusterID(t, source, clusterID)
 				_, err := source.ExportSharedMaterial(ctx, &pb.ExportSharedMaterialRequest{ClusterId: clusterID})
 				return err
 			},
@@ -556,7 +554,7 @@ func TestSharedMaterialStatusCodes(t *testing.T) {
 				payload := install.GetSealed().GetPayload()
 				payload[len(payload)/2] ^= 0x01
 				_, err := joiner.InstallSharedMaterial(ctx, install)
-				assert.Empty(t, joiner.clusterPin, "a failed install pins nothing")
+				assert.Empty(t, joiner.clusterID, "a failed install leaves the cluster ID empty")
 				exists, existsErr := joiner.sharedMaterialStore().Exists()
 				require.NoError(t, existsErr)
 				assert.False(t, exists, "a failed install writes nothing")
@@ -657,7 +655,7 @@ func TestSharedMaterialStatusCodes(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Dir(pkiDir), 0o755))
 				require.NoError(t, os.WriteFile(pkiDir, []byte("x"), 0o600))
 				err := installSealedOn(t, s, bundle)
-				assert.Empty(t, s.clusterPin, "a failed install pins nothing")
+				assert.Empty(t, s.clusterID, "a failed install leaves the cluster ID empty")
 				return err
 			},
 			want: codes.Internal,
@@ -690,7 +688,7 @@ func TestBeginSharedMaterialReceiveWithAnEmptyRequest(t *testing.T) {
 		assert.Equal(t, codes.InvalidArgument, status.Code(err), "error: %v", err)
 		assert.Contains(t, logs.String(), `level=INFO msg="BeginSharedMaterialReceive failed"`)
 		assert.Equal(t, before, *s.NodeStatus)
-		assert.Empty(t, s.clusterPin)
+		assert.Empty(t, s.clusterID)
 		assert.Nil(t, s.relayInstaller, "no one-time key store is built")
 		entries, err := os.ReadDir(s.RootPath)
 		require.NoError(t, err)
@@ -980,18 +978,17 @@ func TestSharedMaterialNeverLogged(t *testing.T) {
 	}
 }
 
-// An install that finds a pin set since its first check keeps that pin and
-// fails, so the node's material serves one cluster only.
-func TestPinAfterInstallKeepsAPinSetSinceTheCheck(t *testing.T) {
+// A cluster ID recorded after the first check is preserved on conflict.
+func TestRecordClusterIDAfterInstallKeepsExistingID(t *testing.T) {
 	server, _ := newRelayTestServer(t)
 	first := uuid.NewString()
-	savePin(t, server, first)
+	saveClusterID(t, server, first)
 
-	err := server.pinAfterInstall(uuid.New())
+	err := server.recordClusterIDAfterInstall(uuid.New())
 
-	require.ErrorIs(t, err, errClusterPin)
-	assert.Equal(t, first, server.clusterPin)
-	assert.Equal(t, first, pinOnDisk(t, server))
+	require.ErrorIs(t, err, errClusterID)
+	assert.Equal(t, first, server.clusterID)
+	assert.Equal(t, first, clusterIDOnDisk(t, server))
 }
 
 func TestContextCommandRunnerDefaultsToExec(t *testing.T) {

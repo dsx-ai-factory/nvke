@@ -1775,7 +1775,7 @@ type KubeadmInitRequest struct {
 	// material through the relay instead. False keeps the legacy behavior.
 	RelaySharedMaterial bool `protobuf:"varint,25,opt,name=relay_shared_material,json=relaySharedMaterial,proto3" json:"relay_shared_material,omitempty"`
 	// The cluster this node initializes, as a UUID. relay_shared_material
-	// requires it: the node pins it, and ExportSharedMaterial then serves only
+	// requires it. The agent records it, and ExportSharedMaterial serves only
 	// requests for it.
 	ClusterId string `protobuf:"bytes,26,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
 }

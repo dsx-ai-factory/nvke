@@ -256,11 +256,10 @@ type NodeAgentServer struct {
 	// contextRunner overrides, in tests, the context-aware runner that
 	// GetKubeadmJoinCommand uses. Nil means ExecRunner.
 	contextRunner nvkeutils.ContextCommandRunner
-	// clusterPin, under mu, is the cluster whose shared material this node
-	// holds, as saved in clusterPinFile. A relay init or a successful
-	// InstallSharedMaterial sets it, and a successful ExecuteKubeadmReset
-	// clears it. Empty means no pin.
-	clusterPin string
+	// clusterID records which cluster owns this node's shared PKI. Init and
+	// InstallSharedMaterial set it, and a successful reset clears it. mu
+	// protects the in-memory value, which is persisted in clusterIDFile.
+	clusterID string
 
 	// ControlPlaneEndpointGate takes this node out of a control-plane load
 	// balancer the node does not run. The zero value means no gate.
@@ -514,7 +513,7 @@ func NewNodeAgentServer(doMlx5Rescan bool, bundleServerURL, indexFileURL, cniIma
 		}
 	}
 
-	server.loadClusterPin()
+	server.loadClusterID()
 
 	// Deliberately outside the branch above, and ungated by CompletedPhases.
 	// disableKubeletSelfRegistration needs the state file to know whether the
@@ -864,21 +863,20 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 		return nil, status.Error(codes.FailedPrecondition, bundleIndexUnconfiguredMessage(s.BundleServerURL))
 	}
 
-	pin, err := initClusterPin(req)
+	clusterID, err := relayInitClusterID(req)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
 	s.mu.Lock()
-	if pin != uuid.Nil {
-		// Init owns the shared material, so this node pins its cluster. A relay
-		// init fails when the pin isn't saved: a node that loses its pin on
-		// restart can never export.
-		if err := pinnedElsewhere(s.clusterPin, pin); err != nil {
+	if clusterID != uuid.Nil {
+		// Save the cluster ID before starting kubeadm. The agent needs the
+		// recorded ID to export this cluster's shared PKI after a restart.
+		if err := checkClusterIDConflict(s.clusterID, clusterID); err != nil {
 			s.mu.Unlock()
 			return nil, status.Error(codes.FailedPrecondition, err.Error())
 		}
-		if err := s.setClusterPinLocked(pin.String()); err != nil {
+		if err := s.setClusterIDLocked(clusterID.String()); err != nil {
 			s.mu.Unlock()
 			return nil, status.Error(codes.Internal, err.Error())
 		}
@@ -906,10 +904,9 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 	return resp, nil
 }
 
-// initClusterPin returns the cluster ID a relay init pins, or uuid.Nil for a
-// legacy init. A relay init must carry its cluster ID: a node that pins none
-// refuses every export.
-func initClusterPin(req *pb.KubeadmInitRequest) (uuid.UUID, error) {
+// relayInitClusterID returns the cluster ID to record for a relay init, or
+// uuid.Nil for a legacy init.
+func relayInitClusterID(req *pb.KubeadmInitRequest) (uuid.UUID, error) {
 	if !req.GetRelaySharedMaterial() {
 		return uuid.Nil, nil
 	}
@@ -1395,7 +1392,7 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	s.mu.Lock()
 	var clusterIDErr error
 	if err == nil {
-		if clearErr := s.setClusterPinLocked(""); clearErr != nil {
+		if clearErr := s.setClusterIDLocked(""); clearErr != nil {
 			clusterIDErr = status.Errorf(codes.Internal, "clear PKI cluster ID: %v", clearErr)
 			err = clusterIDErr
 		}
