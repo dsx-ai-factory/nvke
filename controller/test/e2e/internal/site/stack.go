@@ -565,11 +565,8 @@ func (d Stack) render(t DeployTarget, spireOverlay []byte) (map[string][]byte, e
 	for _, k := range sortedKeys(d.ControllerEnv) {
 		env = append(env, envVar{Name: k, Value: d.ControllerEnv[k]})
 	}
-	// One value, three places, under two different keys. Temporal's datastores
-	// take sql.password; the Bitnami chart takes auth.postgresPassword, and
-	// only falls back to auth.password when auth.username is postgres -- so
-	// auth.password renders a randomly generated superuser password the moment
-	// the deploy path gives the controller and Temporal an account of their own.
+	// One value, three places, under two different keys: Temporal's datastores
+	// take sql.password, the postgresql chart auth.password.
 	sqlPassword := map[string]any{"password": d.DatabasePassword}
 
 	controllerValues := map[string]any{
@@ -601,7 +598,7 @@ func (d Stack) render(t DeployTarget, spireOverlay []byte) (map[string][]byte, e
 			},
 		},
 		valuesFile(releasePostgreSQL): map[string]any{
-			"auth": map[string]any{"postgresPassword": d.DatabasePassword},
+			"auth": map[string]any{"password": d.DatabasePassword},
 		},
 		valuesFile(releaseTemporal): map[string]any{
 			"server": map[string]any{"config": map[string]any{"persistence": map[string]any{
