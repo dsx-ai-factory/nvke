@@ -79,6 +79,8 @@ const (
 	NodeAgent_ExportSharedMaterial_FullMethodName                         = "/proto.NodeAgent/ExportSharedMaterial"
 	NodeAgent_InstallSharedMaterial_FullMethodName                        = "/proto.NodeAgent/InstallSharedMaterial"
 	NodeAgent_GetKubeadmJoinCommand_FullMethodName                        = "/proto.NodeAgent/GetKubeadmJoinCommand"
+	NodeAgent_InitControlPlane_FullMethodName                             = "/proto.NodeAgent/InitControlPlane"
+	NodeAgent_JoinControlPlane_FullMethodName                             = "/proto.NodeAgent/JoinControlPlane"
 )
 
 // NodeAgentClient is the client API for NodeAgent service.
@@ -413,6 +415,19 @@ type NodeAgentClient interface {
 	// token and the CA hash. Unlike UpdateAndFetchKubeAdmJoinStrings, it
 	// uploads no certificates.
 	GetKubeadmJoinCommand(ctx context.Context, in *GetKubeadmJoinCommandRequest, opts ...grpc.CallOption) (*GetKubeadmJoinCommandResponse, error)
+	// InitControlPlane starts bootstrapping the first control-plane host of a
+	// cluster as an asynchronous operation and returns its status. Repeating the
+	// request with the same operation_id returns the operation's current status,
+	// and starts it again if an agent restart interrupted it. Init records the
+	// cluster ID before creating shared PKI. Init rejects existing shared PKI
+	// without a recorded cluster ID, or a cluster ID for another cluster.
+	InitControlPlane(ctx context.Context, in *InitControlPlaneRequest, opts ...grpc.CallOption) (*InitControlPlaneResponse, error)
+	// JoinControlPlane starts bootstrapping an additional control-plane host. The
+	// agent adds the host's etcd member as a learner through
+	// existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
+	// and the operation succeeds after the learner is promoted to a voter. The
+	// relay must have installed shared PKI before starting a join.
+	JoinControlPlane(ctx context.Context, in *JoinControlPlaneRequest, opts ...grpc.CallOption) (*JoinControlPlaneResponse, error)
 }
 
 type nodeAgentClient struct {
@@ -1041,6 +1056,26 @@ func (c *nodeAgentClient) GetKubeadmJoinCommand(ctx context.Context, in *GetKube
 	return out, nil
 }
 
+func (c *nodeAgentClient) InitControlPlane(ctx context.Context, in *InitControlPlaneRequest, opts ...grpc.CallOption) (*InitControlPlaneResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InitControlPlaneResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_InitControlPlane_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) JoinControlPlane(ctx context.Context, in *JoinControlPlaneRequest, opts ...grpc.CallOption) (*JoinControlPlaneResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(JoinControlPlaneResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_JoinControlPlane_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NodeAgentServer is the server API for NodeAgent service.
 // All implementations must embed UnimplementedNodeAgentServer
 // for forward compatibility
@@ -1373,6 +1408,19 @@ type NodeAgentServer interface {
 	// token and the CA hash. Unlike UpdateAndFetchKubeAdmJoinStrings, it
 	// uploads no certificates.
 	GetKubeadmJoinCommand(context.Context, *GetKubeadmJoinCommandRequest) (*GetKubeadmJoinCommandResponse, error)
+	// InitControlPlane starts bootstrapping the first control-plane host of a
+	// cluster as an asynchronous operation and returns its status. Repeating the
+	// request with the same operation_id returns the operation's current status,
+	// and starts it again if an agent restart interrupted it. Init records the
+	// cluster ID before creating shared PKI. Init rejects existing shared PKI
+	// without a recorded cluster ID, or a cluster ID for another cluster.
+	InitControlPlane(context.Context, *InitControlPlaneRequest) (*InitControlPlaneResponse, error)
+	// JoinControlPlane starts bootstrapping an additional control-plane host. The
+	// agent adds the host's etcd member as a learner through
+	// existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
+	// and the operation succeeds after the learner is promoted to a voter. The
+	// relay must have installed shared PKI before starting a join.
+	JoinControlPlane(context.Context, *JoinControlPlaneRequest) (*JoinControlPlaneResponse, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }
 
@@ -1550,6 +1598,12 @@ func (UnimplementedNodeAgentServer) InstallSharedMaterial(context.Context, *Inst
 }
 func (UnimplementedNodeAgentServer) GetKubeadmJoinCommand(context.Context, *GetKubeadmJoinCommandRequest) (*GetKubeadmJoinCommandResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetKubeadmJoinCommand not implemented")
+}
+func (UnimplementedNodeAgentServer) InitControlPlane(context.Context, *InitControlPlaneRequest) (*InitControlPlaneResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method InitControlPlane not implemented")
+}
+func (UnimplementedNodeAgentServer) JoinControlPlane(context.Context, *JoinControlPlaneRequest) (*JoinControlPlaneResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method JoinControlPlane not implemented")
 }
 func (UnimplementedNodeAgentServer) mustEmbedUnimplementedNodeAgentServer() {}
 
@@ -2601,6 +2655,42 @@ func _NodeAgent_GetKubeadmJoinCommand_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeAgent_InitControlPlane_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InitControlPlaneRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).InitControlPlane(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_InitControlPlane_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).InitControlPlane(ctx, req.(*InitControlPlaneRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_JoinControlPlane_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(JoinControlPlaneRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).JoinControlPlane(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_JoinControlPlane_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).JoinControlPlane(ctx, req.(*JoinControlPlaneRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NodeAgent_ServiceDesc is the grpc.ServiceDesc for NodeAgent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2827,6 +2917,14 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetKubeadmJoinCommand",
 			Handler:    _NodeAgent_GetKubeadmJoinCommand_Handler,
+		},
+		{
+			MethodName: "InitControlPlane",
+			Handler:    _NodeAgent_InitControlPlane_Handler,
+		},
+		{
+			MethodName: "JoinControlPlane",
+			Handler:    _NodeAgent_JoinControlPlane_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

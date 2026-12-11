@@ -19,6 +19,9 @@ import (
 type nodeAgentOperationSpec struct {
 	ID   string
 	Type string
+
+	// Preflight runs before a new worker is persisted and started.
+	Preflight func() error
 }
 
 type nodeAgentOperationProgress interface {
@@ -94,6 +97,11 @@ func (n *NodeAgentServer) startNodeAgentOperation(
 		return NodeAgentOperation{}, err
 	}
 	if statusCopy != nil {
+		if spec.Preflight != nil {
+			if err := spec.Preflight(); err != nil {
+				return NodeAgentOperation{}, err
+			}
+		}
 		if err := n.persistNodeAgentOperationSnapshot(*statusCopy, op); err != nil {
 			return NodeAgentOperation{}, status.Errorf(codes.Internal, "persist agent operation: %v", err)
 		}

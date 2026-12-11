@@ -26,7 +26,7 @@ import (
 // clusterPinFile holds the cluster pin. It is not in state.json, which an
 // agent that predates the relay rewrites without the pin, and not under
 // /etc/kubernetes, which kubeadm reset clears before a join retry.
-const clusterPinFile = NVKEDir + "/shared-material-cluster-id"
+const clusterPinFile = NVKEDir + "/pki-cluster-id"
 
 // The shared-material handlers read and write CA private keys. They log no
 // request or response payload, and their errors name the file and the check
@@ -87,7 +87,7 @@ func (s *NodeAgentServer) loadClusterPin() {
 // setClusterPinLocked saves pin, or removes the pin file for "", and then
 // sets it in memory. The caller holds mu, so saves land in order.
 func (s *NodeAgentServer) setClusterPinLocked(pin string) error {
-	if pin == s.clusterPin {
+	if pin != "" && pin == s.clusterPin {
 		return nil
 	}
 	path := s.clusterPinPath()
@@ -172,6 +172,8 @@ func (s *NodeAgentServer) ExportSharedMaterial(
 	req *pb.ExportSharedMaterialRequest,
 ) (*pb.ExportSharedMaterialResponse, error) {
 	defer logRPCSpan(ctx, "ExportSharedMaterial")()
+	s.controlPlaneBootstrapMu.Lock()
+	defer s.controlPlaneBootstrapMu.Unlock()
 	clusterID, err := relayClusterID(req.GetClusterId())
 	if err != nil {
 		return nil, sharedMaterialError("ExportSharedMaterial", invalidRequest(err))
@@ -199,6 +201,11 @@ func (s *NodeAgentServer) InstallSharedMaterial(
 	req *pb.InstallSharedMaterialRequest,
 ) (*pb.InstallSharedMaterialResponse, error) {
 	defer logRPCSpan(ctx, "InstallSharedMaterial")()
+	s.controlPlaneBootstrapMu.Lock()
+	defer s.controlPlaneBootstrapMu.Unlock()
+	if s.controlPlaneBootstrapActive() {
+		return nil, status.Error(codes.FailedPrecondition, "control-plane bootstrap is still running")
+	}
 	clusterID, err := relayClusterID(req.GetClusterId())
 	if err != nil {
 		return nil, sharedMaterialError("InstallSharedMaterial", invalidRequest(err))

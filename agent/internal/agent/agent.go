@@ -49,7 +49,8 @@ import (
 )
 
 var (
-	KubeConfig = "/etc/kubernetes/admin.conf"
+	KubeConfig            = "/etc/kubernetes/admin.conf"
+	kubectlKubeconfigFlag = "--kubeconfig"
 	// kubeadmInitConfigPath is where the agent writes the config that kubeadm init runs with.
 	kubeadmInitConfigPath = "/tmp/kubeadm-init-config.yaml"
 	//go:embed rescan_mlx5.sh
@@ -273,6 +274,9 @@ type NodeAgentServer struct {
 	// authentication configuration, and to report its previous one after a
 	// rollback. Zero means the production default.
 	authenticationConfigReloadTimeout time.Duration
+
+	// controlPlaneBootstrapMu serializes bootstrap admission with kubeadm reset.
+	controlPlaneBootstrapMu sync.Mutex
 }
 
 // Real implementations
@@ -1349,6 +1353,11 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	req *pb.KubeadmResetRequest,
 ) (*pb.KubeadmResetStatusResponse, error) {
 	defer logRPCSpan(ctx, "ExecuteKubeadmReset")()
+	s.controlPlaneBootstrapMu.Lock()
+	defer s.controlPlaneBootstrapMu.Unlock()
+	if s.controlPlaneBootstrapActive() {
+		return nil, status.Error(codes.FailedPrecondition, "control-plane bootstrap is still running")
+	}
 	slog.Info("executing kubeadm reset")
 
 	defer s.Persister.Persist(s.NodeStatus) //nolint:all
@@ -1384,6 +1393,13 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	output, err := s.Runner.Run("kubeadm", cmdArgs, &nvkeutils.CommandOptions{})
 	slog.Info("kubeadm reset finished", "duration", time.Since(start).String(), "cmdArgs", cmdArgs, "err", err, "output", string(output))
 	s.mu.Lock()
+	var clusterIDErr error
+	if err == nil {
+		if clearErr := s.setClusterPinLocked(""); clearErr != nil {
+			clusterIDErr = status.Errorf(codes.Internal, "clear PKI cluster ID: %v", clearErr)
+			err = clusterIDErr
+		}
+	}
 	if err != nil {
 		slog.Error("failed to reset node", "err", err, "output", string(output))
 		s.NodeStatus.Status = ErrorStatus
@@ -1395,18 +1411,13 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 		if s.NodeStatus.KubeadmStatus == joinFailedStatus {
 			s.NodeStatus.KubeadmStatus = ""
 		}
-		// A controller-issued reset releases the node from its cluster, so it
-		// may join another.
-		if err := s.setClusterPinLocked(""); err != nil {
-			slog.Error("failed to clear the cluster pin", "err", err)
-		}
 		s.NodeStatus.CNIPluginStatus = ""
 		s.NodeStatus.CurrentMessage = "node successfully reset/deleted"
 		s.NodeStatus.CompletedPhases = append(s.NodeStatus.CompletedPhases, string(ResetPhase))
 	}
 	s.mu.Unlock()
 
-	err = cleanupCNIFiles()
+	err = cleanupCNIFiles(s.RootPath)
 	if err != nil {
 		slog.Error("failed to cleanup CNI files", "err", err)
 		s.mu.Lock()
@@ -1415,6 +1426,9 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 		s.mu.Unlock()
 	}
 
+	if clusterIDErr != nil {
+		return nil, clusterIDErr
+	}
 	return &pb.KubeadmResetStatusResponse{}, nil
 }
 
@@ -1562,18 +1576,18 @@ func parsePreflightLine(line, prefix string) (string, string) {
 	return name, msg
 }
 
-// Clean up and CNI files
-func cleanupCNIFiles() error {
-	_, err := os.Stat("/var/lib/openvswitch")
+func cleanupCNIFiles(root string) error {
+	ovsDir := filepath.Join(root, "/var/lib/openvswitch")
+	_, err := os.Stat(ovsDir)
 	if os.IsNotExist(err) {
 		return nil
 	}
-	ovsMatches, err := filepath.Glob(filepath.Join("/var/lib/openvswitch", "ovn*.db"))
+	ovsMatches, err := filepath.Glob(filepath.Join(ovsDir, "ovn*.db"))
 	if err != nil {
 		return fmt.Errorf("error finding files: %v", err)
 	}
 
-	cniMatches, err := filepath.Glob(filepath.Join("/etc/cni/net.d", "*"))
+	cniMatches, err := filepath.Glob(filepath.Join(root, "/etc/cni/net.d", "*"))
 	if err != nil {
 		return fmt.Errorf("error finding files: %v", err)
 	}
@@ -1752,7 +1766,7 @@ func (s *NodeAgentServer) writeUploadCertsConfig() (string, error) {
 	}
 
 	kubectlArgs := []string{
-		"--kubeconfig", KubeConfig, "--request-timeout=30s", "--namespace", kubeSystemNamespace,
+		kubectlKubeconfigFlag, KubeConfig, "--request-timeout=30s", "--namespace", kubeSystemNamespace,
 		kubectlGetCommand, "configmap", kubeadmConfigMapName, "--output", "jsonpath={.data.ClusterConfiguration}",
 	}
 	output, err := s.Runner.RunSplitOutput("kubectl", kubectlArgs, &nvkeutils.CommandOptions{})

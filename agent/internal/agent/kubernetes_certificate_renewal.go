@@ -535,7 +535,7 @@ func (s *NodeAgentServer) checkCertificateRenewalControlPlaneHealth(
 	}
 
 	readyOutput, err := runner.Run("kubectl", []string{
-		"--kubeconfig", s.rootedPath("/etc/kubernetes/admin.conf"),
+		kubectlKubeconfigFlag, s.rootedPath("/etc/kubernetes/admin.conf"),
 		"--server", "https://localhost:6443",
 		"--insecure-skip-tls-verify=true",
 		"--request-timeout=30s",
