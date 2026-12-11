@@ -417,18 +417,24 @@ func resolveCatalog(ctx context.Context, session Session, spec *release.Release,
 	var names []string
 	for _, dir := range spec.Spec.Inputs.Locks {
 		origin := release.LockSource(dir)
+		locked := comps.streams(dir, arch)
 		offered := map[string]bool{}
 		for _, n := range session.Names(origin) {
 			if !catalogDeb.MatchString(n) {
 				continue
 			}
-			offered[catalogDeb.FindStringSubmatch(n)[2]] = true
+			v := catalogDeb.FindStringSubmatch(n)[2]
+			// A stale deb from an old build must not join the catalog.
+			if !slices.Contains(locked, v) {
+				return nil, oserr.New(oserr.CodeUsage, "%s has no %s lock for %s, but deb %s was supplied", dir, v, arch, n)
+			}
+			offered[v] = true
 			if !inMain[n] {
 				names = append(names, n)
 			}
 		}
 		// Every stream the component lock holds for arch needs its debs.
-		for _, v := range comps.streams(dir, arch) {
+		for _, v := range locked {
 			if !offered[v] {
 				return nil, oserr.New(oserr.CodeInputMissing, "%s locks %s for %s, but no deb for it was supplied", dir, v, arch)
 			}
