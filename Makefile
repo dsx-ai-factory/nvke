@@ -133,7 +133,7 @@ include make/versions.mk
 include make/checks.mk
 
 .DEFAULT_GOAL := help
-.PHONY: local-site-setup local-site-status local-site-down help show-versions tools-check lint-workflows lint-shell docs-check internal-config-check lint-chart chart-rbac-check chart-package-check chart-controller-config-check chart-check vulncheck fmt lint gate test-compile test-e2e-backend-ci work work-sync work-check build test coverage coverage-report coverage-check preflight version-check clean licenses licenses-check license-deps-check notices notices-check license-header-check
+.PHONY: local-site-setup local-site-status local-site-down help show-versions tools-check lint-workflows lint-shell docs-check internal-config-check lint-chart chart-rbac-check chart-package-check chart-controller-config-check chart-check vulncheck fmt lint gate test-compile test-e2e-backend-ci work work-sync mod-download work-download work-check build test coverage coverage-report coverage-check preflight version-check clean licenses licenses-check license-deps-check notices notices-check license-header-check
 
 ##@ Help
 
@@ -200,6 +200,33 @@ work-sync: work ## Refresh go.work.sum and the modules' go.mod and go.sum.
 	@$(GO) mod download all
 	@echo "Workspace refreshed. Commit go.work, go.work.sum and every"
 	@echo "go.mod and go.sum this changed, together."
+
+# CI prefetch steps (#2428). The gated lanes download modules implicitly, inside
+# go build, go test, golangci-lint or go-licenses, where one proxy stream reset
+# fails the lane. These fetch the same modules up front through hack/retry.sh,
+# so the real step finds them in the module cache. A real resolution error
+# fails every attempt and still fails the lane.
+mod-download: ## Download what every workspace package and its tests import, retrying proxy errors.
+	@./hack/retry.sh $(GO) list -deps -test $(addprefix ./,$(addsuffix /...,$(WORK_MODULES))) >/dev/null
+
+# work-check tidies each module outside the workspace, where its build list can
+# pick lower versions than the workspace does, so both graphs are fetched.
+# `go mod download all` adds hashes to go.sum and go.work.sum. They are put back
+# afterwards: work-check compares those files before and after its own refresh,
+# and hashes added here would hide a stale go.work.sum from it.
+work-download: ## Download every module work-check resolves, retrying proxy errors.
+	@saved=$$(mktemp -d); trap 'rm -rf "$$saved"' EXIT; \
+	 for f in go.work.sum $(addsuffix /go.sum,$(WORK_MODULES)); do \
+		[ -f "$$f" ] || continue; \
+		mkdir -p "$$saved/$$(dirname "$$f")" && cp -p "$$f" "$$saved/$$f" || exit 1; \
+	 done; \
+	 rc=0; \
+	 for m in $(WORK_MODULES); do \
+		(cd "$$m" && GOWORK=off "$(CURDIR)/hack/retry.sh" $(GO) mod download all) || { rc=$$?; break; }; \
+	 done; \
+	 [ "$$rc" -ne 0 ] || ./hack/retry.sh $(GO) mod download all || rc=$$?; \
+	 (cd "$$saved" && find . -type f) | while read -r f; do cp -p "$$saved/$$f" "$$f"; done; \
+	 exit "$$rc"
 
 work-check: ## Verify go.work and go.work.sum are complete and current. (run by the merge gate)
 	@# git diff reports nothing for an untracked path, so an uncommitted

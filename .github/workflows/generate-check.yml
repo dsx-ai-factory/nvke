@@ -78,6 +78,15 @@ jobs:
             controller/api/go.sum
             controller/api/oapi-codegen.sum
 
+      # With retries, so a proxy stream reset is not a red lane (#2428): the
+      # api module, and the generator from its own module file.
+      - name: Download Go modules
+        working-directory: controller/api
+        run: |
+          set -euo pipefail
+          ../../hack/retry.sh go list -deps ./... >/dev/null
+          ../../hack/retry.sh go list -modfile=oapi-codegen.mod -deps github.com/deepmap/oapi-codegen/v2/cmd/oapi-codegen >/dev/null
+
       # generate-check depends on generate-api, not on the full generate
       # target. The difference matters here: `go generate ./...` across the
       # whole controller module has to load a much larger package graph. The
@@ -114,6 +123,14 @@ jobs:
           cache-dependency-path: |
             go.work.sum
             cluster-api-provider-provisioned/go.sum
+
+      # With retries, so a proxy stream reset is not a red lane (#2428). The
+      # packages controller-gen loads in the steps below.
+      - name: Download Go modules
+        run: >-
+          hack/retry.sh go list -deps
+          ./cluster-api-provider-provisioned/... ./cluster-service/... ./controller/k8s-apis/...
+          >/dev/null
 
       - name: Verify generated provider code, CRDs, and RBAC are up to date
         run: make -C cluster-api-provider-provisioned generate-check
@@ -210,6 +227,11 @@ jobs:
           cache-dependency-path: |
             go.work.sum
             cli/go.sum
+
+      # With retries, so a proxy stream reset is not a red lane (#2428).
+      - name: Download Go modules
+        working-directory: cli
+        run: ../hack/retry.sh go list -deps ./... >/dev/null
 
       # Deliberately not given the NVKECTL_ variables a bootstrap job would set.
       # The generator clears them anyway -- two of `bootstrap site`'s flag

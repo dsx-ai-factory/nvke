@@ -126,6 +126,13 @@ jobs:
             **/go.sum
             ${{ matrix.dir }}/go.mod
 
+      # With retries, so a proxy stream reset is not a red lane (#2428).
+      # Per-module, not `make mod-download`: a workspace-wide fetch would grow
+      # each module's cache to the whole workspace's.
+      - name: Download Go modules
+        working-directory: ${{ matrix.dir }}
+        run: '"${GITHUB_WORKSPACE}/hack/retry.sh" go list -deps -test ./... >/dev/null'
+
       - name: Run golangci-lint
         working-directory: ${{ matrix.dir }}
         run: make lint

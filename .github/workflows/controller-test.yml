@@ -146,6 +146,13 @@ jobs:
             go.work.sum
             **/go.sum
 
+      # With retries, so a proxy stream reset is not a red lane (#2428).
+      - name: Download Go modules
+        working-directory: ${{ matrix.module }}
+        env:
+          CGO_ENABLED: "1"
+        run: '"${GITHUB_WORKSPACE}/hack/retry.sh" go list -deps -test ./... >/dev/null'
+
       # -race, the follow-up this step used to defer. It is what caught the
       # regression in #116, and the reason for waiting -- not wanting a first
       # red run to conflate two changes -- expired once the lane was green.
@@ -199,15 +206,20 @@ jobs:
             run: go vet ./...
           - name: test/e2e OIDC acceptance
             dir: controller/test/e2e
+            gowork: "off"
+            tags: oidc_acceptance
             run: GOWORK=off go test -c -tags oidc_acceptance -o /tmp/oidc-acceptance.test .
           - name: e2e gofail
             dir: controller
+            tags: gofail
             run: go vet -tags gofail ./e2e/...
           - name: nico-sim integration
             dir: controller/nico-sim
+            tags: integration
             run: go vet -tags integration ./test/integration/...
           - name: integration-test
             dir: controller
+            tags: integration_test
             # The package sits behind the `integration_test` build tag so a
             # plain `go test ./...` no longer picks it up and fails on a
             # refused connection to localhost:8080. Vet has to pass the tag,
@@ -215,9 +227,11 @@ jobs:
             run: go vet -tags integration_test ./integration-test/...
           - name: OIDC reference
             dir: controller
+            tags: oidc_integration
             run: go vet -tags oidc_integration ./test/oidctest/...
           - name: kubeadm bringup
             dir: controller/test/kubeadm
+            tags: kubeadm_bringup
             # The 2-VM nico-vms bringup driver, behind `kubeadm_bringup`. It
             # only ever runs on a self-hosted runner with QEMU, in the
             # advisory kubeadm-bringup-e2e.yml lane, so this is the sole
@@ -248,6 +262,16 @@ jobs:
           cache-dependency-path: |
             go.work.sum
             **/go.sum
+
+      # With retries, so a proxy stream reset is not a red lane (#2428). Tags
+      # and workspace mode match the entry's own command.
+      - name: Download Go modules
+        working-directory: ${{ matrix.dir }}
+        env:
+          CGO_ENABLED: "1"
+          GOWORK: ${{ matrix.gowork }}
+          TAGS: ${{ matrix.tags }}
+        run: '"${GITHUB_WORKSPACE}/hack/retry.sh" go list -deps -test -tags "${TAGS}" ./... >/dev/null'
 
       # Same reason as the test job: these packages reach mattn/go-sqlite3,
       # which needs cgo.

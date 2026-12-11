@@ -88,6 +88,11 @@ jobs:
             go.work.sum
             **/go.sum
 
+      # With retries, so a proxy stream reset is not a red lane (#2428).
+      - name: Download Go modules
+        working-directory: agent
+        run: ../hack/retry.sh go list -deps -test ./... >/dev/null
+
       # agent/.golangci.yml disables govet, so without this the privileged node
       # daemon gets no vet anywhere in CI. Plain `go vet` is not the same check:
       # golangci's govet runs `shadow` under enable-all, which is where the 41

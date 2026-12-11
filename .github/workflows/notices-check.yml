@@ -95,6 +95,15 @@ jobs:
             go.work.sum
             **/go.sum
 
+      # With retries, so a proxy stream reset is not a red lane (#2428). Each
+      # module outside the workspace, as its notices target loads it.
+      - name: Download Go modules
+        run: |
+          set -euo pipefail
+          for m in $(make --no-print-directory print-NOTICE_MODULES); do
+            (cd "${m}" && "${GITHUB_WORKSPACE}/hack/retry.sh" go list -deps ./... >/dev/null)
+          done
+
       # The root target owns the list of redistributed binaries.
       - name: Verify THIRD_PARTY_NOTICES.md files
         run: make notices-check

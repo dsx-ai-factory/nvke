@@ -131,6 +131,10 @@ jobs:
             go.work.sum
             **/go.sum
 
+      # With retries, so a proxy stream reset is not a red lane (#2428).
+      - name: Download Go modules
+        run: make mod-download
+
       # ⚠️ CGO_ENABLED=1 is required and this job does not work without it.
       # #116 replaced modernc.org/sqlite (pure Go) with mattn/go-sqlite3, a cgo
       # binding that compiles to a stub failing at the first query rather than

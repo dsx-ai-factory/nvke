@@ -72,5 +72,10 @@ jobs:
             cli/go.sum
             go.work.sum
 
+      # With retries, so a proxy stream reset is not a red lane (#2428).
+      - name: Download Go modules
+        working-directory: cli
+        run: ../hack/retry.sh go list -deps ./... >/dev/null
+
       - name: Run the install tests
         run: make --no-print-directory -C deploy test
