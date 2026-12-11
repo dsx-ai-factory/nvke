@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dsx-ai-factory/nvke/release/internal/qualification"
+	"github.com/dsx-ai-factory/nvke/release/pkg/qualification"
 )
 
 // testResultFinishedAt is the default FinishedAt testResult stamps -- the
@@ -150,6 +150,32 @@ func TestBuildPrefixGroupUsesSubject(t *testing.T) {
 	}
 	if group := strings.Split(got, "/")[1]; group != "widget" {
 		t.Errorf("group is %q, want %q", group, "widget")
+	}
+}
+
+// TestBuildPrefixGroupUsesTheStreamsTestGridGroup checks that a stream naming
+// its own TestGrid group publishes there, with the dashboard, tab and build it
+// would have had under the subject's group.
+func TestBuildPrefixGroupUsesTheStreamsTestGridGroup(t *testing.T) {
+	d := &Destination{}
+	capabilities := map[string]string{"provider": "forge", "kube": "1.36"}
+
+	t.Log("Doing: building the prefix for a stream that names no group, then for the same stream naming nvke-scale")
+	result := testResult("nvke", "cli-v1.0.0", "forge-cpu-amd64-ubuntu-24.04-kube-1.36-perf", "12345", "1", capabilities)
+	subjectPrefix, err := d.buildPrefix(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result.Status.Combination.Stream.Parameters.TestGridGroup = "nvke-scale"
+	got, err := d.buildPrefix(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Log("Testing: only the group segment moves from nvke to nvke-scale")
+	want := "groups/nvke-scale/" + strings.TrimPrefix(subjectPrefix, "groups/nvke/")
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 

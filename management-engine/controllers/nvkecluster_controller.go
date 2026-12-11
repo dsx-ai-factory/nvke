@@ -13,13 +13,18 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/netip"
+	"slices"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
 
 	"github.com/google/uuid"
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/version"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
@@ -37,7 +42,7 @@ import (
 )
 
 const (
-	nvkeClusterFinalizer    = "internal.nvke.nvidia.com/cluster-cleanup"
+	nvkeClusterFinalizer    = "service.nvke.nvidia.com/cluster-cleanup"
 	defaultPollInterval     = 10 * time.Second
 	clusterNameSuffix       = "-mgmt-eng"
 	clusterNameMaxLength    = 55
@@ -55,6 +60,7 @@ type NVKEControllerClient interface {
 	CreateNodePool(ctx context.Context, request api.CreateNodePoolRequest) (*api.NodePool, error)
 	UpdateNodePool(ctx context.Context, id string, request api.UpdateNodePoolRequest) (*api.NodePool, error)
 	DeleteNodePool(ctx context.Context, id string) error
+	Update(ctx context.Context, id string, request api.UpdateClusterRequest) (*api.Cluster, error)
 }
 
 // NVKEClusterReconciler coordinates cluster provisioning from declarative intent.
@@ -63,11 +69,12 @@ type NVKEClusterReconciler struct {
 	NVKEController             NVKEControllerClient
 	PollInterval               time.Duration
 	InfraTemplateConfigMapName string
+	ControllerNamespace        string
 }
 
-// +kubebuilder:rbac:groups=internal.nvke.nvidia.com,resources=nvkeclusters,verbs=get;list;watch;patch
-// +kubebuilder:rbac:groups=internal.nvke.nvidia.com,resources=nvkeclusters/status,verbs=update;patch
-// +kubebuilder:rbac:groups=internal.nvke.nvidia.com,resources=controlplaneclasses;clusterreleases;clusterreleasechannels;machineimages,verbs=get;list;watch
+// +kubebuilder:rbac:groups=service.nvke.nvidia.com,resources=nvkeclusters,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=service.nvke.nvidia.com,resources=nvkeclusters/status,verbs=update;patch
+// +kubebuilder:rbac:groups=service.nvke.nvidia.com,resources=controlplaneclasses;clusterreleases;clusterreleasechannels;machineimages;nodeprofiles,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch
 
 func (r *NVKEClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ctrl.Result, retErr error) {
@@ -130,7 +137,7 @@ func (r *NVKEClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 
 func (r *NVKEClusterReconciler) reconcileCluster(ctx context.Context, cluster *internalv1.NVKECluster) (ctrl.Result, error) {
 	var infraTemplate corev1.ConfigMap
-	key := client.ObjectKey{Namespace: cluster.Namespace, Name: r.InfraTemplateConfigMapName}
+	key := client.ObjectKey{Namespace: r.ControllerNamespace, Name: r.InfraTemplateConfigMapName}
 	if err := r.Get(ctx, key, &infraTemplate); err != nil {
 		err = fmt.Errorf("get infrastructure template ConfigMap %s: %w", key, err)
 		conditions.Set(cluster, metav1.Condition{
@@ -177,7 +184,18 @@ func (r *NVKEClusterReconciler) reconcileCluster(ctx context.Context, cluster *i
 		return ctrl.Result{}, err
 	}
 
-	variables, err := r.resolveReleaseTemplateVariables(ctx, cluster)
+	release, err := r.resolveClusterRelease(ctx, cluster)
+	if err == nil {
+		setReleaseSupportedCondition(cluster, release, time.Now())
+	}
+	var kubernetesVersion *version.Version
+	if err == nil {
+		kubernetesVersion, err = clusterReleaseKubernetesVersion(release)
+	}
+	var variables map[string]any
+	if err == nil {
+		variables, err = r.resolveReleaseTemplateVariables(ctx, release)
+	}
 	if err != nil {
 		conditions.Set(cluster, metav1.Condition{
 			Type:    internalv1.ClusterReconciledCondition,
@@ -202,17 +220,45 @@ func (r *NVKEClusterReconciler) reconcileCluster(ctx context.Context, cluster *i
 		return ctrl.Result{}, err
 	}
 
-	observedCluster, err := r.ensureCluster(ctx, cluster, &clusterInfra, controlPlaneTemplate, variables)
+	observedCluster, clusterErr := r.ensureCluster(ctx, cluster, &clusterInfra, controlPlaneTemplate, variables, kubernetesVersion.String())
 	propagateNVKEControllerConditions(cluster, observedCluster)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("ensure nvke controller cluster: %w", err)
+	if clusterErr != nil {
+		conditions.Set(cluster, metav1.Condition{
+			Type:    internalv1.ClusterReconciledCondition,
+			Status:  metav1.ConditionFalse,
+			Reason:  internalv1.ReconcileFailedReason,
+			Message: clusterErr.Error(),
+		})
+		if observedCluster == nil {
+			return ctrl.Result{}, fmt.Errorf("ensure nvke controller cluster: %w", clusterErr)
+		}
+	}
+	if observedCluster.Conditions.Deleting.Status == api.ConditionStatus("True") {
+		deleteErr := errors.Join(clusterErr, fmt.Errorf("NVKE controller cluster %q is deleting", observedCluster.Name))
+		conditions.Set(cluster, metav1.Condition{
+			Type:    internalv1.ClusterReconciledCondition,
+			Status:  metav1.ConditionFalse,
+			Reason:  internalv1.ReconcileFailedReason,
+			Message: deleteErr.Error(),
+		})
+		return ctrl.Result{}, deleteErr
+	}
+	if clusterErr == nil {
+		cluster.Status.CurrentRelease = &internalv1.ReleaseReference{
+			Name: internalv1.ResourceName(release.Name), Version: kubernetesVersion.String(),
+		}
+		conditions.Set(cluster, metav1.Condition{
+			Type:   internalv1.ClusterReconciledCondition,
+			Status: metav1.ConditionTrue,
+			Reason: internalv1.ReconcileSucceededReason,
+		})
 	}
 	var poolErr error
 	desiredPools := make(map[internalv1.ResourceName]bool, len(cluster.Spec.NodePools))
 	for i := range cluster.Spec.NodePools {
 		pool := &cluster.Spec.NodePools[i]
 		desiredPools[pool.Name] = true
-		if err := r.reconcileNodePool(ctx, cluster, pool, nodePoolTemplate, observedCluster, variables); err != nil {
+		if err := r.reconcileNodePool(ctx, cluster, pool, nodePoolTemplate, observedCluster); err != nil {
 			poolErr = errors.Join(poolErr, fmt.Errorf("reconcile node pool %q: %w", pool.Name, err))
 		}
 	}
@@ -233,40 +279,39 @@ func (r *NVKEClusterReconciler) reconcileCluster(ctx context.Context, cluster *i
 	cluster.Status.NodePools = remainingPools
 	if poolErr != nil {
 		conditions.Set(cluster, metav1.Condition{
-			Type:    internalv1.ClusterReconciledCondition,
+			Type:    internalv1.NodePoolsReconciledCondition,
 			Status:  metav1.ConditionFalse,
 			Reason:  internalv1.ReconcileFailedReason,
 			Message: poolErr.Error(),
 		})
-		return ctrl.Result{}, poolErr
+		return ctrl.Result{}, errors.Join(clusterErr, poolErr)
 	}
 	conditions.Set(cluster, metav1.Condition{
-		Type:   internalv1.ClusterReconciledCondition,
+		Type:   internalv1.NodePoolsReconciledCondition,
 		Status: metav1.ConditionTrue,
 		Reason: internalv1.ReconcileSucceededReason,
 	})
+	if clusterErr != nil {
+		return ctrl.Result{}, clusterErr
+	}
 	return ctrl.Result{RequeueAfter: r.PollInterval}, nil
 }
 
-func (r *NVKEClusterReconciler) resolveReleaseTemplateVariables(ctx context.Context, cluster *internalv1.NVKECluster) (map[string]any, error) {
-	release, err := r.resolveClusterRelease(ctx, cluster)
-	if err != nil {
-		return nil, err
-	}
+func (r *NVKEClusterReconciler) resolveReleaseTemplateVariables(ctx context.Context, release *internalv1.ClusterRelease) (map[string]any, error) {
 	var image internalv1.MachineImage
 	imageName := string(release.Spec.MachineImageRef.Name)
 	if err := r.Get(ctx, client.ObjectKey{Name: imageName}, &image); err != nil {
 		return nil, fmt.Errorf("get MachineImage %q for ClusterRelease %q: %w", imageName, release.Name, err)
 	}
-	kubernetesVersion, err := clusterReleaseKubernetesVersion(release)
-	if err != nil {
-		return nil, err
-	}
+	return releaseTemplateVariables(release.Spec.MachineInit, &image)
+}
+
+func releaseTemplateVariables(machineInit internalv1.MachineInit, image *internalv1.MachineImage) (map[string]any, error) {
 	files := []internalv1.BootstrapFile{}
 	commands := []string{}
-	if bootstrap := release.Spec.MachineInit.Infra; bootstrap != nil {
+	if bootstrap := machineInit.Bootstrap; bootstrap != nil {
 		files = append(files, bootstrap.BootstrapFiles...)
-		commands = append(commands, bootstrap.PreKubeadmCommands...)
+		commands = append(commands, bootstrap.PreBootstrapCommands...)
 	}
 	filesJSON, err := json.Marshal(files)
 	if err != nil {
@@ -274,83 +319,235 @@ func (r *NVKEClusterReconciler) resolveReleaseTemplateVariables(ctx context.Cont
 	}
 	commandsJSON, err := json.Marshal(commands)
 	if err != nil {
-		return nil, fmt.Errorf("marshal release pre-kubeadm commands: %w", err)
+		return nil, fmt.Errorf("marshal release pre-bootstrap commands: %w", err)
 	}
 	// JSON encoding preserves the script's newlines and quotes inside the infra template.
 	ipxeScript, err := json.Marshal(image.Spec.NICo.IPXEScript)
 	if err != nil {
 		return nil, fmt.Errorf("marshal image iPXE script: %w", err)
 	}
-	cluster.Status.ResolvedRelease = &internalv1.ReleaseReference{
-		Name: internalv1.ResourceName(release.Name), Version: kubernetesVersion.String(),
-	}
 	return map[string]any{
-		"BootstrapFilesJSON":     string(filesJSON),
-		"PreKubeadmCommandsJSON": string(commandsJSON),
-		"IPXEScript":             string(ipxeScript),
+		"BootstrapFilesJSON":       string(filesJSON),
+		"PreBootstrapCommandsJSON": string(commandsJSON),
+		"IPXEScript":               string(ipxeScript),
 	}, nil
+}
+
+type releaseUpgradeStrategy int
+
+const (
+	upgradeChannelDefault releaseUpgradeStrategy = iota
+	upgradePatch
+	upgradeBuild
+	upgradePinned
+)
+
+func releaseUpgradeStrategyFor(requestedVersion *version.Version) releaseUpgradeStrategy {
+	strategy := upgradeChannelDefault
+	if requestedVersion != nil {
+		switch len(requestedVersion.Components()) {
+		case 2:
+			strategy = upgradePatch
+		case 3:
+			strategy = upgradeBuild
+		default:
+			strategy = upgradePinned
+		}
+		// Pin prerelease selectors such as 1.34.4-custom.1.
+		if requestedVersion.PreRelease() != "" {
+			strategy = upgradePinned
+		}
+		// Pin build-metadata selectors such as 1.34.4+custom.1.
+		if requestedVersion.BuildMetadata() != "" {
+			strategy = upgradePinned
+		}
+	}
+	return strategy
 }
 
 func (r *NVKEClusterReconciler) resolveClusterRelease(ctx context.Context, cluster *internalv1.NVKECluster) (*internalv1.ClusterRelease, error) {
 	selection := cluster.Spec.Release.Channel
+	var requestedVersion *version.Version
+	if selection.Version != "" {
+		var err error
+		requestedVersion, err = version.Parse(selection.Version)
+		if err != nil {
+			return nil, fmt.Errorf("parse requested channel version %q: %w", selection.Version, err)
+		}
+	}
 	var channel internalv1.ClusterReleaseChannel
 	if err := r.Get(ctx, client.ObjectKey{Name: string(selection.Name)}, &channel); err != nil {
 		return nil, fmt.Errorf("get ClusterReleaseChannel %q: %w", selection.Name, err)
 	}
-	if pinned := cluster.Status.ResolvedRelease; pinned != nil {
-		pinnedVersion, err := version.ParseSemantic(pinned.Version)
+
+	versionUpgradeStrategy := releaseUpgradeStrategyFor(requestedVersion)
+
+	// Resolve the allowed k8s versions we can use in the channel
+	matchingVersions := make(map[string]*version.Version)
+	for key := range channel.Spec.Releases {
+		parsed, err := version.Parse(key)
 		if err != nil {
-			return nil, fmt.Errorf("parse pinned release version %q: %w", pinned.Version, err)
+			return nil, fmt.Errorf("parse channel %q version %q: %w", channel.Name, key, err)
 		}
-		pinnedMinorVersion := fmt.Sprintf("%d.%d", pinnedVersion.Major(), pinnedVersion.Minor())
-		inChannel := false
-		for _, candidate := range channel.Spec.Releases[pinnedMinorVersion] {
-			if candidate.Name == pinned.Name {
-				inChannel = true
-				break
+		if versionUpgradeStrategy == upgradePinned {
+			if !parsed.EqualTo(requestedVersion) {
+				continue
+			}
+			if parsed.PreRelease() != requestedVersion.PreRelease() {
+				continue
+			}
+			// EqualTo ignores build metadata, but an exact pin must match it.
+			if parsed.BuildMetadata() != requestedVersion.BuildMetadata() {
+				continue
 			}
 		}
-		if inChannel && (selection.Version == "" || selection.Version == pinnedMinorVersion) {
+		if requestedVersion != nil {
+			if parsed.Major() != requestedVersion.Major() {
+				continue
+			}
+			if parsed.Minor() != requestedVersion.Minor() {
+				continue
+			}
+		}
+		if versionUpgradeStrategy == upgradeBuild {
+			if len(parsed.Components()) < 3 {
+				continue
+			}
+			if parsed.Patch() != requestedVersion.Patch() {
+				continue
+			}
+		}
+		matchingVersions[key] = parsed
+	}
+
+	// Sort the versions
+	channelVersions := slices.SortedFunc(maps.Keys(matchingVersions), func(a, b string) int {
+		if matchingVersions[a].GreaterThan(matchingVersions[b]) {
+			return -1
+		}
+		if matchingVersions[a].LessThan(matchingVersions[b]) {
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+
+	// Resolve the latest eligible release from the sorted list of k8s versions
+	for _, channelVersion := range channelVersions {
+		for _, candidate := range channel.Spec.Releases[channelVersion] {
 			var release internalv1.ClusterRelease
-			if err := r.Get(ctx, client.ObjectKey{Name: string(pinned.Name)}, &release); err != nil {
-				return nil, fmt.Errorf("get pinned ClusterRelease %q: %w", pinned.Name, err)
+			if err := r.Get(ctx, client.ObjectKey{Name: string(candidate.Name)}, &release); err != nil {
+				return nil, fmt.Errorf("get ClusterRelease %q from channel %q: %w", candidate.Name, channel.Name, err)
+			}
+			if current := cluster.Status.CurrentRelease; current != nil {
+				if candidate.Name == current.Name {
+					return &release, nil
+				}
+				if time.Since(release.CreationTimestamp.Time) < candidate.MinimumUpgradeAge.Duration {
+					continue
+				}
+			}
+			if release.Spec.Lifecycle.Deprecated {
+				continue
+			}
+			if release.Spec.Lifecycle.Hidden {
+				continue
 			}
 			return &release, nil
 		}
 	}
-	channelVersion := selection.Version
-	if channelVersion == "" {
-		var latest *version.Version
-		for key := range channel.Spec.Releases {
-			parsed, err := version.ParseGeneric(key)
-			if err != nil {
-				return nil, fmt.Errorf("parse channel %q version %q: %w", channel.Name, key, err)
-			}
-			if latest == nil || parsed.GreaterThan(latest) {
-				latest, channelVersion = parsed, key
-			}
+	return nil, fmt.Errorf("channel %q has no valid releases for version %q", channel.Name, selection.Version)
+}
+
+func setReleaseSupportedCondition(cluster *internalv1.NVKECluster, release *internalv1.ClusterRelease, now time.Time) {
+	condition := metav1.Condition{
+		Type:    internalv1.ReleaseSupportedCondition,
+		Status:  metav1.ConditionTrue,
+		Reason:  internalv1.ReleaseSupportedReason,
+		Message: fmt.Sprintf("Selected ClusterRelease %q is supported", release.Name),
+	}
+	deadline := release.Spec.Lifecycle.SupportedUntil
+	if deadline != nil && !now.Before(deadline.Time) {
+		condition.Status = metav1.ConditionFalse
+		condition.Reason = internalv1.SupportExpiredReason
+		condition.Message = fmt.Sprintf("Selected ClusterRelease %q support expired at %s; select a supported release", release.Name, deadline.UTC().Format(time.RFC3339))
+	} else if release.Spec.Lifecycle.Deprecated {
+		condition.Status = metav1.ConditionFalse
+		condition.Reason = internalv1.ReleaseDeprecatedReason
+		condition.Message = fmt.Sprintf("Selected ClusterRelease %q is deprecated; select a supported release", release.Name)
+	} else if deadline != nil {
+		condition.Message = fmt.Sprintf("Selected ClusterRelease %q is supported until %s", release.Name, deadline.UTC().Format(time.RFC3339))
+	}
+	conditions.Set(cluster, condition)
+}
+
+func clusterReleaseKubernetesVersion(release *internalv1.ClusterRelease) (*version.Version, error) {
+	parsed, err := version.ParseSemantic(release.Spec.Kubernetes.Version)
+	if err != nil {
+		return nil, fmt.Errorf("ClusterRelease %q must declare an exact Kubernetes version in spec.kubernetes.version: %w", release.Name, err)
+	}
+	return parsed, nil
+}
+
+func (r *NVKEClusterReconciler) resolveNodeProfile(ctx context.Context, pool *internalv1.NodePool, pinned *internalv1.ReleaseReference) (*internalv1.NodeProfile, *internalv1.MachineImage, error) {
+	var release *internalv1.NodeProfile
+	if pinned != nil {
+		var err error
+		if release, err = r.getPinnedNodeProfile(ctx, pool, pinned); err != nil {
+			return nil, nil, err
 		}
 	}
-	candidates := channel.Spec.Releases[channelVersion]
-	if len(candidates) == 0 {
-		return nil, fmt.Errorf("channel %q has no releases for version %q", channel.Name, channelVersion)
+	if release == nil {
+		var err error
+		if release, err = r.matchNodeProfile(ctx, pool); err != nil {
+			return nil, nil, err
+		}
 	}
+	var image internalv1.MachineImage
+	imageName := string(release.Spec.MachineImageRef.Name)
+	if err := r.Get(ctx, client.ObjectKey{Name: imageName}, &image); err != nil {
+		return nil, nil, fmt.Errorf("get MachineImage %q for NodeProfile %q: %w", imageName, release.Name, err)
+	}
+	return release, &image, nil
+}
 
-	var release internalv1.ClusterRelease
-	name := candidates[0].Name
-	if err := r.Get(ctx, client.ObjectKey{Name: string(name)}, &release); err != nil {
-		return nil, fmt.Errorf("get ClusterRelease %q from channel %q: %w", name, channel.Name, err)
+func (r *NVKEClusterReconciler) getPinnedNodeProfile(ctx context.Context, pool *internalv1.NodePool, pinned *internalv1.ReleaseReference) (*internalv1.NodeProfile, error) {
+	var release internalv1.NodeProfile
+	if err := r.Get(ctx, client.ObjectKey{Name: string(pinned.Name)}, &release); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get pinned NodeProfile %q: %w", pinned.Name, err)
+	}
+	if string(release.Spec.Profile)+":"+release.Spec.Tag != string(pool.NodeProfile) {
+		return nil, nil
 	}
 	return &release, nil
 }
 
-func clusterReleaseKubernetesVersion(release *internalv1.ClusterRelease) (*version.Version, error) {
-	raw := release.Annotations[internalv1.MachineInitKubernetesVersionAnnotation]
-	parsed, err := version.ParseSemantic(raw)
-	if err != nil {
-		return nil, fmt.Errorf("ClusterRelease %q must declare an exact Kubernetes version in annotation %s: %w", release.Name, internalv1.MachineInitKubernetesVersionAnnotation, err)
+func (r *NVKEClusterReconciler) matchNodeProfile(ctx context.Context, pool *internalv1.NodePool) (*internalv1.NodeProfile, error) {
+	var list internalv1.NodeProfileList
+	if err := r.List(ctx, &list); err != nil {
+		return nil, fmt.Errorf("list NodeProfiles for node profile %q: %w", pool.NodeProfile, err)
 	}
-	return parsed, nil
+	var matches []*internalv1.NodeProfile
+	for i := range list.Items {
+		if string(list.Items[i].Spec.Profile)+":"+list.Items[i].Spec.Tag == string(pool.NodeProfile) {
+			matches = append(matches, &list.Items[i])
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return nil, fmt.Errorf("no NodeProfile publishes node profile %q", pool.NodeProfile)
+	case 1:
+	default:
+		ctrl.LoggerFrom(ctx).Error(nil, "node profile is published by more than one NodeProfile", "nodeProfile", pool.NodeProfile, "count", len(matches))
+		return nil, fmt.Errorf("node profile %q is published by more than one NodeProfile", pool.NodeProfile)
+	}
+	release := matches[0]
+	if release.Spec.Lifecycle.Deprecated {
+		return nil, fmt.Errorf("NodeProfile %q for node profile %q is deprecated", release.Name, pool.NodeProfile)
+	}
+	return release, nil
 }
 
 func renderInfraTemplate(name, body string, variables map[string]any, target any) error {
@@ -385,7 +582,9 @@ func infraTemplateVariables(cluster *internalv1.NVKECluster, pool *internalv1.No
 	return variables
 }
 
-func (r *NVKEClusterReconciler) reconcileNodePool(ctx context.Context, cluster *internalv1.NVKECluster, pool *internalv1.NodePool, nodePoolTemplate string, observedCluster *api.Cluster, variables map[string]any) error {
+// reconcileNodePool creates or updates a worker pool and reports its observed state.
+// Existing pools can receive scaling and rollout changes even if profile resolution fails.
+func (r *NVKEClusterReconciler) reconcileNodePool(ctx context.Context, cluster *internalv1.NVKECluster, pool *internalv1.NodePool, nodePoolTemplate string, observedCluster *api.Cluster) error {
 	var status *internalv1.NodePoolStatus
 	for i := range cluster.Status.NodePools {
 		if cluster.Status.NodePools[i].Name == pool.Name {
@@ -402,23 +601,26 @@ func (r *NVKEClusterReconciler) reconcileNodePool(ctx context.Context, cluster *
 
 	observedPool, err := r.NVKEController.FindNodePool(ctx, observedCluster.Name, string(pool.Name))
 	if errors.Is(err, nvkecontroller.ErrNotFound) {
+		release, image, err := r.resolveNodeProfile(ctx, pool, status.CurrentRelease)
+		if err != nil {
+			return err
+		}
 		request, err := resolveNodePoolRequest(observedCluster.ID, pool)
 		if err != nil {
 			return fmt.Errorf("resolve node pool %q request: %w", pool.Name, err)
 		}
-		var infra api.InfraNodePoolProvider
-		if err := renderInfraTemplate(nodePoolTemplateKey, nodePoolTemplate, infraTemplateVariables(cluster, pool, variables), &infra); err != nil {
+		infra, err := renderNodePoolInfra(cluster, pool, nodePoolTemplate, release, image)
+		if err != nil {
 			return err
 		}
-		if len(infra.MachineTemplate) == 0 {
-			return fmt.Errorf("%s must contain a machineTemplate manifest", nodePoolTemplateKey)
-		}
-		request.Infra = &infra
+		request.Infra = infra
 		observedPool, err := r.NVKEController.CreateNodePool(ctx, request)
 		if err != nil {
 			return fmt.Errorf("create nvke controller node pool %q: %w", pool.Name, err)
 		}
 		status.ID = observedPool.ID.String()
+		propagateNodePoolCounts(status, observedPool)
+		status.CurrentRelease = &internalv1.ReleaseReference{Name: internalv1.ResourceName(release.Name), Version: release.Spec.Tag}
 		propagateNodePoolConditions(target, observedPool)
 		return setNodePoolConditions(target)
 	}
@@ -430,6 +632,7 @@ func (r *NVKEClusterReconciler) reconcileNodePool(ctx context.Context, cluster *
 		return fmt.Errorf("node pool %q does not belong to cluster %q", pool.Name, observedCluster.Name)
 	}
 	status.ID = observedPool.ID.String()
+	propagateNodePoolCounts(status, observedPool)
 	if observedPool.Conditions.Deleting.Status == api.ConditionStatus("True") {
 		propagateNodePoolConditions(target, observedPool)
 		return setNodePoolConditions(target)
@@ -437,16 +640,82 @@ func (r *NVKEClusterReconciler) reconcileNodePool(ctx context.Context, cluster *
 	if pool.Replicas == nil || *pool.Replicas < 0 {
 		return invalidNVKEControllerRequest("Node pool replicas must be a nonnegative count")
 	}
+	recycleBudget, err := nodePoolRecycleBudget(pool.Rollout, *pool.Replicas)
+	if err != nil {
+		return err
+	}
 	desiredCount := int(*pool.Replicas)
+	var update api.UpdateNodePoolRequest
 	if observedPool.DesiredNodeCount != desiredCount {
-		updatedPool, err := r.NVKEController.UpdateNodePool(ctx, observedPool.ID.String(), api.UpdateNodePoolRequest{DesiredNodeCount: &desiredCount})
+		update.DesiredNodeCount = &desiredCount
+	}
+	if observedPool.RecycleBudget != recycleBudget {
+		update.RecycleBudget = &recycleBudget
+	}
+	if pool.Rollout != nil {
+		if recycleBudget > 0 && observedPool.AutoModeDisabled {
+			update.AutoModeDisabled = new(false)
+		}
+		// First-cut worker rollouts use no surge capacity.
+		if observedPool.MaxSurge != nil && *observedPool.MaxSurge != 0 {
+			update.MaxSurge = new(0)
+		}
+	}
+	resolved, infra, resolveErr := r.resolveExistingNodeProfile(ctx, cluster, pool, nodePoolTemplate, status, observedPool)
+	if infra != nil {
+		update.Infra = &api.InfraNodePoolProviderUpdate{
+			BootstrapFiles:     append([]api.CloudInitFile{}, infra.BootstrapFiles...),
+			MachineTemplate:    infra.MachineTemplate,
+			PreKubeadmCommands: append([]string{}, infra.PreKubeadmCommands...),
+		}
+	}
+	if update != (api.UpdateNodePoolRequest{}) {
+		updatedPool, err := r.NVKEController.UpdateNodePool(ctx, observedPool.ID.String(), update)
+		if err != nil && infra != nil {
+			return errors.Join(fmt.Errorf("update infra of nvke controller node pool %q for release %q: %w", pool.Name, resolved.Name, err), resolveErr)
+		}
 		if err != nil {
-			return fmt.Errorf("scale nvke controller node pool %q to %d replicas: %w", pool.Name, desiredCount, err)
+			return errors.Join(fmt.Errorf("update nvke controller node pool %q: %w", pool.Name, err), resolveErr)
 		}
 		observedPool = updatedPool
+		propagateNodePoolCounts(status, observedPool)
+	}
+	if resolved != nil {
+		status.CurrentRelease = resolved
 	}
 	propagateNodePoolConditions(target, observedPool)
-	return setNodePoolConditions(target)
+	return errors.Join(resolveErr, setNodePoolConditions(target))
+}
+
+func (r *NVKEClusterReconciler) resolveExistingNodeProfile(ctx context.Context, cluster *internalv1.NVKECluster, pool *internalv1.NodePool, nodePoolTemplate string, status *internalv1.NodePoolStatus, observedPool *api.NodePool) (*internalv1.ReleaseReference, *api.InfraNodePoolProvider, error) {
+	release, image, err := r.resolveNodeProfile(ctx, pool, status.CurrentRelease)
+	if err != nil {
+		return nil, nil, err
+	}
+	resolved := &internalv1.ReleaseReference{Name: internalv1.ResourceName(release.Name), Version: release.Spec.Tag}
+	infra, err := renderNodePoolInfra(cluster, pool, nodePoolTemplate, release, image)
+	if err != nil {
+		return nil, nil, err
+	}
+	if apiequality.Semantic.DeepEqual(observedPool.Infra, infra) {
+		return resolved, nil, nil
+	}
+	return resolved, infra, nil
+}
+
+func renderNodePoolInfra(cluster *internalv1.NVKECluster, pool *internalv1.NodePool, nodePoolTemplate string, release *internalv1.NodeProfile, image *internalv1.MachineImage) (*api.InfraNodePoolProvider, error) {
+	variables, err := releaseTemplateVariables(release.Spec.MachineInit, image)
+	if err != nil {
+		return nil, err
+	}
+	var infra api.InfraNodePoolProvider
+	if err := renderInfraTemplate(nodePoolTemplateKey, nodePoolTemplate, infraTemplateVariables(cluster, pool, variables), &infra); err != nil {
+		return nil, err
+	}
+	if len(infra.MachineTemplate) == 0 {
+		return nil, fmt.Errorf("%s must contain a machineTemplate manifest", nodePoolTemplateKey)
+	}
+	return &infra, nil
 }
 
 func (r *NVKEClusterReconciler) reconcileNodePoolDelete(ctx context.Context, cluster *internalv1.NVKECluster, pool *internalv1.NodePoolStatus, observedCluster *api.Cluster) (bool, error) {
@@ -461,6 +730,7 @@ func (r *NVKEClusterReconciler) reconcileNodePoolDelete(ctx context.Context, clu
 		return false, fmt.Errorf("node pool %q does not belong to cluster %q", pool.Name, observedCluster.Name)
 	}
 	pool.ID = observedPool.ID.String()
+	propagateNodePoolCounts(pool, observedPool)
 	if observedPool.Conditions.Deleting.Status != api.ConditionStatus("True") {
 		if err := r.NVKEController.DeleteNodePool(ctx, observedPool.ID.String()); err != nil {
 			return false, fmt.Errorf("delete nvke controller node pool %q: %w", pool.Name, err)
@@ -477,18 +747,62 @@ func (r *NVKEClusterReconciler) reconcileNodePoolDelete(ctx context.Context, clu
 	return false, setNodePoolConditions(target)
 }
 
-func (r *NVKEClusterReconciler) ensureCluster(ctx context.Context, cluster *internalv1.NVKECluster, infra *api.InfraClusterProvider, controlPlaneTemplate string, variables map[string]any) (*api.Cluster, error) {
+func (r *NVKEClusterReconciler) ensureCluster(ctx context.Context, cluster *internalv1.NVKECluster, infra *api.InfraClusterProvider, controlPlaneTemplate string, variables map[string]any, kubernetesVersion string) (*api.Cluster, error) {
 	name := ClusterRemoteName(cluster)
 	observedCluster, err := r.NVKEController.FindByName(ctx, name)
 	if err == nil {
 		cluster.Status.ID = observedCluster.ID.String()
-		return observedCluster, nil
+		desired := api.CreateClusterRequest{ControlPlaneKubernetesVersion: kubernetesVersion}
+		if err := r.resolveNVKEControllerClass(ctx, cluster, controlPlaneTemplate, variables, &desired); err != nil {
+			return observedCluster, fmt.Errorf("resolve control-plane update: %w", err)
+		}
+		currentConfig := observedCluster.ControlPlaneConfig
+		if currentConfig == nil {
+			currentConfig = &api.ControlPlaneConfig{}
+		}
+		var update api.UpdateClusterRequest
+		if observedCluster.ControlPlaneKubernetesVersion != desired.ControlPlaneKubernetesVersion {
+			update.ControlPlaneKubernetesVersion = &desired.ControlPlaneKubernetesVersion
+		}
+		var configUpdate api.UpdateClusterControlPlaneConfig
+		if currentConfig.DesiredCount != desired.ControlPlaneConfig.DesiredCount {
+			configUpdate.DesiredCount = &desired.ControlPlaneConfig.DesiredCount
+		}
+		if currentConfig.SystemReservedMemory != desired.ControlPlaneConfig.SystemReservedMemory {
+			configUpdate.SystemReservedMemory = &desired.ControlPlaneConfig.SystemReservedMemory
+		}
+		if !apiequality.Semantic.DeepEqual(currentConfig.Infra, desired.ControlPlaneConfig.Infra) {
+			configUpdate.Infra = &api.InfraControlPlaneProviderUpdate{
+				BootstrapFiles:     append([]api.CloudInitFile{}, desired.ControlPlaneConfig.Infra.BootstrapFiles...),
+				MachineTemplate:    desired.ControlPlaneConfig.Infra.MachineTemplate,
+				PreKubeadmCommands: append([]string{}, desired.ControlPlaneConfig.Infra.PreKubeadmCommands...),
+			}
+		}
+		if !apiequality.Semantic.DeepEqual(currentConfig.MaxSurge, desired.ControlPlaneConfig.MaxSurge) {
+			configUpdate.MaxSurge = desired.ControlPlaneConfig.MaxSurge
+		}
+		if configUpdate != (api.UpdateClusterControlPlaneConfig{}) {
+			update.ControlPlaneConfig = &configUpdate
+		}
+		if update == (api.UpdateClusterRequest{}) {
+			return observedCluster, nil
+		}
+		// Recycling is initialized only on creation. Keep the
+		// existing gate even when a control-plane update requires replacement.
+		updatedCluster, err := r.NVKEController.Update(ctx, observedCluster.ID.String(), update)
+		if err != nil {
+			return observedCluster, fmt.Errorf("update nvke controller cluster %q: %w", name, err)
+		}
+		if updatedCluster.Name != observedCluster.Name {
+			return observedCluster, fmt.Errorf("update nvke controller cluster %q: %w", name, nvkecontroller.ErrInvalidResponse)
+		}
+		return updatedCluster, nil
 	}
 	if !errors.Is(err, nvkecontroller.ErrNotFound) {
 		return nil, fmt.Errorf("find nvke controller cluster %q: %w", name, err)
 	}
 
-	request, err := r.resolveNVKEControllerRequest(ctx, cluster, controlPlaneTemplate, variables)
+	request, err := r.resolveNVKEControllerRequest(ctx, cluster, controlPlaneTemplate, variables, kubernetesVersion)
 	if err != nil {
 		conditions.Set(cluster, metav1.Condition{
 			Type:    internalv1.ClusterReconciledCondition,
@@ -516,7 +830,7 @@ func (r *NVKEClusterReconciler) ensureCluster(ctx context.Context, cluster *inte
 	return observedCluster, nil
 }
 
-// ClusterRemoteName returns the backing cluster name used by the management engine.
+// ClusterRemoteName returns the backing cluster name used by the service.
 func ClusterRemoteName(cluster *internalv1.NVKECluster) string {
 	hash := sha256.Sum256([]byte(cluster.Namespace + "/" + cluster.Name))
 	suffix := fmt.Sprintf("-%x%s", hash[:4], clusterNameSuffix)
@@ -559,7 +873,7 @@ type InvalidSpecError struct{ Message string }
 
 func (e *InvalidSpecError) Error() string { return e.Message }
 
-func (r *NVKEClusterReconciler) resolveNVKEControllerRequest(ctx context.Context, cluster *internalv1.NVKECluster, controlPlaneTemplate string, variables map[string]any) (api.CreateClusterRequest, error) {
+func (r *NVKEClusterReconciler) resolveNVKEControllerRequest(ctx context.Context, cluster *internalv1.NVKECluster, controlPlaneTemplate string, variables map[string]any, kubernetesVersion string) (api.CreateClusterRequest, error) {
 	var empty api.CreateClusterRequest
 	if err := validateNVKEControllerSpec(cluster); err != nil {
 		return empty, fmt.Errorf("validate cluster spec: %w", err)
@@ -573,6 +887,11 @@ func (r *NVKEClusterReconciler) resolveNVKEControllerRequest(ctx context.Context
 
 	request.CniPlugin = api.CreateClusterRequestCniPluginOvnKubernetes
 	request.EtcdEncrypted = true
+	request.EnableCPNodeRecycling = new(true)
+	request.ControlPlaneKubernetesVersion = kubernetesVersion
+	if endpoint := cluster.Spec.APIServerEndpoint; endpoint != nil {
+		request.ControlPlaneVIP = endpoint.Address
+	}
 	pod, err := nvkeControllerNetworkPrefix(cluster.Spec.ClusterNetwork.Pods.CIDRBlocks)
 	if err != nil {
 		return empty, fmt.Errorf("resolve pod network: %w", err)
@@ -590,6 +909,8 @@ func (r *NVKEClusterReconciler) resolveNVKEControllerRequest(ctx context.Context
 	return request, nil
 }
 
+// resolveNodePoolRequest validates a pool's desired state and builds its creation request.
+// The caller supplies infrastructure after rendering the resolved node profile.
 func resolveNodePoolRequest(clusterID uuid.UUID, pool *internalv1.NodePool) (api.CreateNodePoolRequest, error) {
 	var request api.CreateNodePoolRequest
 	if clusterID == uuid.Nil {
@@ -598,6 +919,10 @@ func resolveNodePoolRequest(clusterID uuid.UUID, pool *internalv1.NodePool) (api
 	if pool.Replicas == nil || *pool.Replicas < 0 {
 		return request, invalidNVKEControllerRequest("Node pool replicas must be a nonnegative count")
 	}
+	recycleBudget, err := nodePoolRecycleBudget(pool.Rollout, *pool.Replicas)
+	if err != nil {
+		return request, err
+	}
 	request = api.CreateNodePoolRequest{
 		ClusterID:                   clusterID,
 		Name:                        string(pool.Name),
@@ -605,6 +930,9 @@ func resolveNodePoolRequest(clusterID uuid.UUID, pool *internalv1.NodePool) (api
 		NodeNamePrefix:              string(pool.Name),
 		ProvisioningMonitorDisabled: new(true),
 		SystemReservedMemory:        "1Gi",
+	}
+	if pool.Rollout != nil {
+		request.RecycleBudget = &recycleBudget
 	}
 	if params := pool.UserParams; params != nil {
 		request.NodeLabels = make(map[string]string, len(params.Labels))
@@ -623,20 +951,41 @@ func resolveNodePoolRequest(clusterID uuid.UUID, pool *internalv1.NodePool) (api
 	return request, nil
 }
 
+// nodePoolRecycleBudget resolves the smallest continuous budget against desired replicas.
+// Omission or zero stops selecting further nodes for recycling.
+func nodePoolRecycleBudget(rollout *internalv1.Rollout, desiredReplicas int32) (int, error) {
+	if rollout == nil {
+		return 0, nil
+	}
+	strategy := rollout.Strategy
+	if strategy.Type != "RollingUpdate" || len(strategy.Disruption.Budgets) == 0 {
+		return 0, invalidNVKEControllerRequest("Node pool rollout requires RollingUpdate with at least one disruption budget")
+	}
+	recycleBudget := int64(math.MaxInt32)
+	for _, budget := range strategy.Disruption.Budgets {
+		numericPart := strings.TrimSuffix(budget.Nodes, "%")
+		value, err := strconv.ParseUint(numericPart, 10, 31)
+		if err != nil || strconv.FormatUint(value, 10) != numericPart {
+			return 0, invalidNVKEControllerRequest("Node pool rollout budget nodes must be a nonnegative integer count or a percentage from 0% to 100%")
+		}
+		limit := int64(value)
+		if strings.HasSuffix(budget.Nodes, "%") {
+			if value > 100 {
+				return 0, invalidNVKEControllerRequest("Node pool rollout budget percentage must be from 0% to 100%")
+			}
+			limit = (int64(desiredReplicas)*int64(value) + 99) / 100
+		}
+		recycleBudget = min(recycleBudget, limit)
+	}
+	return int(recycleBudget), nil
+}
+
 func invalidNVKEControllerRequest(message string) error { return &InvalidSpecError{Message: message} }
 
+// validateNVKEControllerSpec rejects authentication configuration unsupported by the NVKE controller integration.
 func validateNVKEControllerSpec(cluster *internalv1.NVKECluster) error {
 	if cluster.Spec.Authentication != nil {
 		return invalidNVKEControllerRequest("Custom authentication is not supported")
-	}
-	if cluster.Spec.APIServerAccess.PublicAccessEnabled || len(cluster.Spec.APIServerAccess.PublicAccessCIDRs) != 0 {
-		return invalidNVKEControllerRequest("Public API access configuration is not supported")
-	}
-	if runtime := cluster.Spec.AcceleratedRuntime; runtime != nil && (runtime.Name != "none" || runtime.Version != "") {
-		return invalidNVKEControllerRequest("Accelerated runtime configuration is not supported")
-	}
-	if cluster.Spec.ClusterNetwork.ServiceDomain != "cluster.local" {
-		return invalidNVKEControllerRequest("Only the cluster.local service domain is supported")
 	}
 	return nil
 }
@@ -668,6 +1017,8 @@ var nvkeClusterOwnedConditions = []string{
 	internalv1.NVKEControllerCPNodesRecyclingCondition,
 	internalv1.NVKEControllerUpdateFailedCondition,
 	internalv1.ClusterReconciledCondition,
+	internalv1.NodePoolsReconciledCondition,
+	internalv1.ReleaseSupportedCondition,
 }
 
 var nvkeControllerNegativeConditionTypes = []string{
@@ -694,6 +1045,19 @@ func propagateNVKEControllerConditions(cluster *internalv1.NVKECluster, observed
 type nodePoolConditionTarget struct {
 	metav1.Object
 	conditions.Setter
+}
+
+func propagateNodePoolCounts(status *internalv1.NodePoolStatus, observedPool *api.NodePool) {
+	status.Replicas = nodePoolReplicaCount(observedPool.ObservedNodeCount)
+	status.ReadyReplicas = nodePoolReplicaCount(observedPool.ReadyNodeCount)
+	status.UpdatedReplicas = nodePoolReplicaCount(observedPool.UpdatedNodeCount)
+}
+
+func nodePoolReplicaCount(count *int) *int32 {
+	if count == nil || *count < 0 || *count > math.MaxInt32 {
+		return nil
+	}
+	return new(int32(*count))
 }
 
 func propagateNodePoolConditions(pool conditions.Setter, observedPool *api.NodePool) {
@@ -804,7 +1168,7 @@ func setNVKEClusterConditions(cluster *internalv1.NVKECluster) error {
 		cluster,
 		cluster,
 		internalv1.SyncedCondition,
-		conditions.ForConditionTypes{internalv1.ClusterReconciledCondition, internalv1.ControlPlaneReadyCondition},
+		conditions.ForConditionTypes{internalv1.ClusterReconciledCondition, internalv1.NodePoolsReconciledCondition},
 		conditions.CustomMergeStrategy{
 			MergeStrategy: conditions.DefaultMergeStrategy(
 				conditions.ComputeReasonFunc(conditions.GetDefaultComputeMergeReasonFunc(
@@ -881,7 +1245,6 @@ func (r *NVKEClusterReconciler) resolveNVKEControllerClass(ctx context.Context, 
 	if len(infra.MachineTemplate) == 0 {
 		return fmt.Errorf("%s must contain a machineTemplate manifest", controlPlaneTemplateKey)
 	}
-	request.ControlPlaneKubernetesVersion = cluster.Status.ResolvedRelease.Version
 	request.ControlPlaneConfig = &api.CreateClusterControlPlaneConfig{
 		DesiredCount:                int(*config.Replicas),
 		ProvisioningMonitorDisabled: new(false),

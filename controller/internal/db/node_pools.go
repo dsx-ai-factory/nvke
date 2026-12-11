@@ -4,7 +4,6 @@
 package db
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -16,6 +15,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
+
+	"github.com/dsx-ai-factory/nvke/controller/internal/utils"
 )
 
 const (
@@ -31,6 +32,124 @@ const (
 	SpireAttestationMethodJoinToken SpireAttestationMethod = "joinToken"
 	SpireAttestationMethodDSXIMDS   SpireAttestationMethod = "dsxImds"
 )
+
+// NodeAgentTokenSource is where a node's agent gets its token. Empty means
+// NodeAgentTokenSourceTokenExchange.
+type NodeAgentTokenSource string
+
+const (
+	NodeAgentTokenSourceTokenExchange   NodeAgentTokenSource = "tokenExchange"
+	NodeAgentTokenSourceMetadataService NodeAgentTokenSource = "metadataService"
+)
+
+func (n NodeAgentTokenSource) Effective() NodeAgentTokenSource {
+	if n == "" {
+		return NodeAgentTokenSourceTokenExchange
+	}
+	return n
+}
+
+// NodeAgentSettings is what a node pool or control plane pins onto its nodes,
+// independent of the infrastructure provider.
+type NodeAgentSettings struct {
+	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
+}
+
+// NodeAgentAuthentication is how a node's agent authenticates to the
+// controller. Only TLS/JWT exists today; the nesting leaves room for another
+// method.
+type NodeAgentAuthentication struct {
+	TLSJWT *NodeAgentTLSJWTAuth `json:"tls_jwt,omitempty"`
+}
+
+// NodeAgentTLSJWTAuth is where the agent gets its TLS/JWT token. At most one
+// field is set, and which one is the token source.
+type NodeAgentTLSJWTAuth struct {
+	TokenExchange   *NodeAgentTokenExchangeAuth   `json:"token_exchange,omitempty"`
+	MetadataService *NodeAgentMetadataServiceAuth `json:"metadata_service,omitempty"`
+}
+
+// NodeAgentTokenExchangeAuth marks the node as exchanging its JWT-SVID. The
+// exchange itself comes from the controller's configuration.
+type NodeAgentTokenExchangeAuth struct{}
+
+type NodeAgentMetadataServiceAuth struct {
+	// BaseURL is resolved to the DSX default at creation, so the node stays
+	// pinned to that address.
+	BaseURL string `json:"base_url,omitempty"`
+}
+
+func (n *NodeAgentSettings) authentication() *NodeAgentAuthentication {
+	if n == nil {
+		return nil
+	}
+	return n.Authentication
+}
+
+func (n *NodeAgentSettings) tlsJWT() *NodeAgentTLSJWTAuth {
+	if n == nil || n.Authentication == nil {
+		return nil
+	}
+	return n.Authentication.TLSJWT
+}
+
+func (n *NodeAgentSettings) TokenSource() NodeAgentTokenSource {
+	switch tlsJWT := n.tlsJWT(); {
+	case tlsJWT == nil:
+		return ""
+	case tlsJWT.MetadataService != nil:
+		return NodeAgentTokenSourceMetadataService
+	case tlsJWT.TokenExchange != nil:
+		return NodeAgentTokenSourceTokenExchange
+	default:
+		return ""
+	}
+}
+
+func (n *NodeAgentSettings) MetadataServiceBaseURL() string {
+	tlsJWT := n.tlsJWT()
+	if tlsJWT == nil || tlsJWT.MetadataService == nil {
+		return ""
+	}
+	return tlsJWT.MetadataService.BaseURL
+}
+
+func NewNodeAgentSettings(tokenSource NodeAgentTokenSource, metadataServiceBaseURL string) *NodeAgentSettings {
+	tlsJWT := &NodeAgentTLSJWTAuth{}
+	switch tokenSource.Effective() {
+	case NodeAgentTokenSourceMetadataService:
+		tlsJWT.MetadataService = &NodeAgentMetadataServiceAuth{BaseURL: metadataServiceBaseURL}
+	case NodeAgentTokenSourceTokenExchange:
+		tlsJWT.TokenExchange = &NodeAgentTokenExchangeAuth{}
+	}
+	return &NodeAgentSettings{Authentication: &NodeAgentAuthentication{TLSJWT: tlsJWT}}
+}
+
+func CloneNodeAgentSettings(settings *NodeAgentSettings) *NodeAgentSettings {
+	if settings == nil {
+		return nil
+	}
+	clone := *settings
+	if settings.Authentication == nil {
+		return &clone
+	}
+	authentication := *settings.Authentication
+	clone.Authentication = &authentication
+	if authentication.TLSJWT == nil {
+		return &clone
+	}
+	tlsJWT := *authentication.TLSJWT
+	authentication.TLSJWT = &tlsJWT
+	if tlsJWT.TokenExchange != nil {
+		tokenExchange := *tlsJWT.TokenExchange
+		tlsJWT.TokenExchange = &tokenExchange
+	}
+	if tlsJWT.MetadataService != nil {
+		metadataService := *tlsJWT.MetadataService
+		tlsJWT.MetadataService = &metadataService
+	}
+	return &clone
+}
 
 type NicoNodePoolProvider struct {
 	SubnetIDs                []uuid.UUID           `json:"subnet_ids,omitempty"`
@@ -84,12 +203,20 @@ func (n NicoNodePoolProvider) Equal(other NicoNodePoolProvider) bool {
 		n.ConfigProfile == other.ConfigProfile &&
 		n.DiskSelectionStrategy == other.DiskSelectionStrategy &&
 		uuidSlicesSetEqual(n.SubnetIDs, other.SubnetIDs) &&
-		uuidSlicesSetEqual(n.VpcPrefixIDs, other.VpcPrefixIDs)
+		uuidSlicesSetEqual(n.VpcPrefixIDs, other.VpcPrefixIDs) &&
+		uuidPtrEqual(n.NvLinkLogicalPartitionID, other.NvLinkLogicalPartitionID)
+}
+
+func uuidPtrEqual(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // Equal reports whether two CAPINodePoolProvider values represent the same configuration.
 func (c CAPINodePoolProvider) Equal(other CAPINodePoolProvider) bool {
-	return bytes.Equal(c.InfraMachineTemplate, other.InfraMachineTemplate) &&
+	return utils.JSONEqual(c.InfraMachineTemplate, other.InfraMachineTemplate) &&
 		c.SpireAttestationMethod == other.SpireAttestationMethod &&
 		cloudInitFilesEqual(c.BootstrapFiles, other.BootstrapFiles) &&
 		slices.Equal(c.PreKubeadmCommands, other.PreKubeadmCommands)
@@ -201,6 +328,10 @@ type NodePool struct {
 	MachineLabels      map[string]string `bun:"type:jsonb,notnull,default:'{}'"`
 
 	LaunchLayer *LaunchLayerNodePoolProvider `bun:"launch_layer,type:jsonb"`
+
+	// NodeAgent is fixed at pool creation and pinned onto each node the pool
+	// creates. It is provider-independent.
+	NodeAgent *NodeAgentSettings `bun:"node_agent,type:jsonb"`
 }
 
 // NodeTaint is a Kubernetes taint stored as the desired set for every node in a pool.
@@ -363,7 +494,23 @@ type NodePoolMetrics struct {
 	DeprecatedCount int       `bun:"deprecated_count"`
 }
 
+// NodePoolCounts describes observed lifecycle records, including pending and
+// deleting nodes. Updated nodes need not be provisioned or Kubernetes-ready.
+type NodePoolCounts struct {
+	NodeCount        int
+	ReadyNodeCount   int
+	UpdatedNodeCount int
+}
+
+type nodeSetCounts struct {
+	NodePoolID     uuid.UUID
+	NodeCount      int
+	ReadyNodeCount int
+	NodeSet        NodeSet `bun:"embed:node_set_"`
+}
+
 type NodePoolQueries interface {
+	ListNodePoolCounts(ctx context.Context, pools []NodePool) (map[uuid.UUID]NodePoolCounts, error)
 	ListNodePools(ctx context.Context, filters NodePoolFilters) ([]NodePool, error)
 	ListNodePoolMetrics(ctx context.Context) ([]NodePoolMetrics, error)
 	GetNodePool(ctx context.Context, id uuid.UUID) (NodePool, error)
@@ -398,6 +545,60 @@ func (q *queriesImpl) ListNodePools(ctx context.Context, filters NodePoolFilters
 
 	err := query.Scan(ctx)
 	return nodePools, err
+}
+
+// ListNodePoolCounts aggregates only the requested pools in one query. NodeSet
+// configuration and node counts are read together; configuration matching uses
+// the supplied pool versions (the same versions serialized by the API).
+// Pool-managed nodes reference an existing NodeSet, so the query uses an inner join.
+func (q *queriesImpl) ListNodePoolCounts(ctx context.Context, pools []NodePool) (map[uuid.UUID]NodePoolCounts, error) {
+	counts := make(map[uuid.UUID]NodePoolCounts, len(pools))
+	byID := make(map[uuid.UUID]NodePool, len(pools))
+	ids := make([]uuid.UUID, 0, len(pools))
+	for _, pool := range pools {
+		counts[pool.ID] = NodePoolCounts{}
+		byID[pool.ID] = pool
+		ids = append(ids, pool.ID)
+	}
+	if len(ids) == 0 {
+		return counts, nil
+	}
+
+	var groups []nodeSetCounts
+	err := q.db.NewRaw(`
+		SELECT nc.node_pool_id, nc.node_count, nc.ready_node_count,
+		       ns.id AS node_set_id, ns.node_pool_id AS node_set_node_pool_id,
+		       ns.kubernetes_version AS node_set_kubernetes_version,
+		       ns.system_reserved_memory AS node_set_system_reserved_memory,
+		       ns.kube_reserved_memory AS node_set_kube_reserved_memory,
+		       ns.teleport_enabled AS node_set_teleport_enabled,
+		       ns.nico AS node_set_nico, ns.capi AS node_set_capi,
+		       ns.launch_layer AS node_set_launch_layer
+		FROM (
+			SELECT node_pool_id, node_set_id, COUNT(*) AS node_count,
+			       SUM(CASE WHEN conditions->'kubernetesReady'->>'status' = 'True'
+			                THEN 1 ELSE 0 END) AS ready_node_count
+			FROM nodes
+			WHERE node_pool_id IN (?)
+			GROUP BY node_pool_id, node_set_id
+		) nc
+		INNER JOIN node_sets ns ON ns.id = nc.node_set_id
+	`, bun.List(ids)).Scan(ctx, &groups)
+	if err != nil {
+		return nil, fmt.Errorf("aggregate node pool counts: %w", err)
+	}
+
+	for _, group := range groups {
+		count := counts[group.NodePoolID]
+		count.NodeCount += group.NodeCount
+		count.ReadyNodeCount += group.ReadyNodeCount
+		if group.NodeSet.NodePoolID == group.NodePoolID &&
+			NodePoolMatchesNodeSet(byID[group.NodePoolID], group.NodeSet) {
+			count.UpdatedNodeCount += group.NodeCount
+		}
+		counts[group.NodePoolID] = count
+	}
+	return counts, nil
 }
 
 // ListNodePoolMetrics returns aggregated metrics for all node pools

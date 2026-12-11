@@ -4,7 +4,8 @@
 #
 # Tests for nvke-deploy.sh against deploy/nico, committed and rendered for a
 # site, in --dry-run: the item order, where each chart comes from, and the
-# refusals, and check-site.sh against stub tools. Needs python3 and nvkectl: NVKECTL names the binary, else the
+# refusals, and check-site.sh against stub tools. The chart download retry
+# runs as an install against a stub helm. Needs python3 and nvkectl: NVKECTL names the binary, else the
 # one on PATH; make -C deploy test builds it.
 #
 # Usage: ./test_nvke_deploy.sh
@@ -119,8 +120,10 @@ if [[ "${order}" == "nvke-base-config spire-tpm-pubhashes spire-server-nodeport 
 else
   fail "item order: ${order}"
 fi
-expect "nktp from the checkout" 'helm upgrade --install nktp .*/nktp/deploy/charts/nktp ' "${out}"
+expect "nktp from its index repository" 'helm upgrade --install nktp nktp --repo https://helm.ngc.nvidia.com/nvidia --version 0.2.0 ' "${out}"
+reject "no dependency build for nktp" 'helm dependency build .*nktp' "${out}"
 expect "controller from the checkout" 'helm upgrade --install nvke-controller .*/controller/deploy/charts/controller ' "${out}"
+reject "the controller chart has no dependency to build" 'helm dependency build .*/controller/deploy/charts/controller' "${out}"
 expect "controller in its release.yaml namespace" 'helm upgrade --install nvke-controller .* --namespace nvke-controller ' "${out}"
 expect "postgresql from its OCI repository" 'helm upgrade --install postgres oci://registry-1.docker.io/bitnamicharts/postgresql --version 18.5.15 ' "${out}"
 expect "spire from its index repository" 'helm upgrade --install spire spire --repo https://spiffe.github.io/helm-charts-hardened/ --version 0.30.1 ' "${out}"
@@ -242,13 +245,24 @@ printf 'items:\n  - {name: ctl, type: helm}\n' >"${WORK}/handpath/nvke-deploy.ya
 printf 'chart:\n  name: nvke-controller\n  version: "1.0.0"\n  repository: oci://registry.example.test/charts\nrelease:\n  name: nvke-controller\n  namespace: nvke-controller\n' >"${WORK}/handpath/ctl/release.yaml"
 appdb_out="$(bash "${EXECUTOR}" install --deploy-path "${WORK}/handpath" --dry-run --values-for "ctl=${WORK}/appdb-override.yaml" 2>&1)" || fail "an appDb override on a deploy path with no Secret exited $?: ${appdb_out}"
 expect "an appDb override is applied where the chart reads appDb" "helm upgrade --install nvke-controller .*--values ${WORK}/appdb-override.yaml" "${appdb_out}"
+# A directory chart whose Chart.lock pins a local dependency has nothing to add
+# as a Helm repository: helm has no handler for file://, so adding one fails the
+# deploy before the dependency is built.
+mkdir -p "${WORK}/localdep/app/chart"
+printf 'items:\n  - {name: app, type: helm}\n' >"${WORK}/localdep/nvke-deploy.yaml"
+printf 'chart:\n  name: app\n  path: app/chart\nrelease:\n  name: app\n  namespace: app\n' >"${WORK}/localdep/app/release.yaml"
+printf 'apiVersion: v2\nname: app\nversion: 0.1.0\ndependencies:\n  - name: example-dependency\n    version: 0.1.0\n    repository: file://../example-dependency\n' >"${WORK}/localdep/app/chart/Chart.yaml"
+printf 'dependencies: []\n' >"${WORK}/localdep/app/chart/Chart.lock"
+localdep_out="$(bash "${EXECUTOR}" install --deploy-path "${WORK}/localdep" --dry-run 2>&1)" || fail "a chart with a local dependency exited $?: ${localdep_out}"
+reject "a local dependency is not added as a Helm repository" 'helm repo add .*file://' "${localdep_out}"
+expect "the local dependency is still built" "helm dependency build ${WORK}/localdep/app/chart --skip-refresh" "${localdep_out}"
 ! grep -q 'BEGIN' "${rendered}/spire/site-values.yaml" && pass "the CA is not copied into the spire values" || fail "spire site values hold PEM"
 expect "the rendered Secret is applied as a manifest" "^kubectl apply --server-side -f ${rendered}/nvke-base-config/20-nico-credentials.yaml" "${out}"
 expect "the namespaces manifest is applied too" "^kubectl apply --server-side -f ${rendered}/nvke-base-config/00-namespaces.yaml" "${out}"
 reject "no python template render for a rendered path" 'render-template' "${out}"
 expect "postgresql still comes from its public repository" 'helm upgrade --install postgres oci://registry-1.docker.io/bitnamicharts/postgresql --version 18.5.15 ' "${out}"
-expect "a committed chart path is absolute in the rendered tree, so it resolves from anywhere" "helm upgrade --install nktp ${REPO}/nktp/deploy/charts/nktp " "${out}"
-expect "the controller chart too" "helm upgrade --install nvke-controller ${REPO}/controller/deploy/charts/controller " "${out}"
+expect "nktp still comes from its public repository" 'helm upgrade --install nktp nktp --repo https://helm.ngc.nvidia.com/nvidia --version 0.2.0 ' "${out}"
+expect "a committed chart path is absolute in the rendered tree, so it resolves from anywhere" "helm upgrade --install nvke-controller ${REPO}/controller/deploy/charts/controller " "${out}"
 # A secret that cannot be written into a quoted YAML value is refused.
 out="$(NVKECTL_NICO_TOKEN='tok"en' "${NVKECTL}" render deploy-path --deploy-path "${NICO}" --sitespec "${SITESPEC}" --stack-config "${STACK}" --arch linux/arm64 --out "${WORK}/bad-rendered" 2>&1)" && fail "a quote in a token exited 0"
 expect "the unescapable token is refused by variable" 'NVKECTL_NICO_TOKEN: the value holds a character the templates cannot carry' "${out}"
@@ -329,7 +343,7 @@ out="$(bash "${EXECUTOR}" install --deploy-path "${rendered}" --config "${CONFIG
 expect "temporal installed from the archive" "helm upgrade --install temporal ${rendered}/charts/temporal/temporal-${d_temporal#sha256:}\\.tgz " "${out}"
 reject "no dependency build for an archive" 'helm dependency build .*temporal' "${out}"
 expect "postgresql still comes from its public repository" 'helm upgrade --install postgres oci://registry-1.docker.io/bitnamicharts/postgresql --version 18.5.15 ' "${out}"
-expect "nktp still comes from the checkout" 'helm upgrade --install nktp .*/nktp/deploy/charts/nktp ' "${out}"
+expect "nktp still comes from its public repository" 'helm upgrade --install nktp nktp --repo https://helm.ngc.nvidia.com/nvidia --version 0.2.0 ' "${out}"
 expect "the controller takes its images from release-images.yaml" "helm upgrade --install nvke-controller .*/controller/deploy/charts/controller .*--values ${rendered}/controller/release-images.yaml" "${out}"
 grep -q "repository: \"nvkr.local/nvke/cwe\"" "${rendered}/controller/release-images.yaml" && pass "release-images.yaml carries the cwe repository" || fail "release-images.yaml"
 grep -q "digest: \"${d_profiles}\"" "${rendered}/controller/release-images.yaml" && pass "and the profiles digest" || fail "profiles digest"
@@ -450,6 +464,24 @@ printf 'chart:\n  name: [\n' >"${WORK}/broken-release/postgresql/release.yaml"
 out="$(bash "${EXECUTOR}" install --deploy-path "${WORK}/broken-release" --config "${CONFIG}" --dry-run 2>&1)" && fail "malformed release.yaml exited 0"
 expect "malformed release.yaml is named" "item postgresql: cannot parse ${WORK}/broken-release/postgresql/release.yaml" "${out}"
 reject "no helm call for the item with the malformed release.yaml" 'helm upgrade --install postgres ' "${out}"
+
+# nvke-deploy.yaml items are inline or block YAML; both parse the same.
+ITEMS_PY="${DEPLOY_DIR}/lib/nvke-deploy-items.py"
+printf 'items:\n  - {name: nvke-base-config, type: template}\n  # a comment\n  - {name: cert-manager.crds, type: manifest}\n  - {name: postgresql, type: helm}\n' >"${WORK}/items-inline.yaml"
+printf 'items:\n  - name: nvke-base-config\n    type: template\n  # a comment\n  - name: cert-manager.crds\n    type: manifest\n  - name: postgresql\n    type: helm\n' >"${WORK}/items-block.yaml"
+printf 'items:\n  - name: nvke-base-config\n    type: template\n  - {name: cert-manager.crds, type: manifest}\n  - name: postgresql\n    type: helm\n' >"${WORK}/items-mixed.yaml"
+inline_out="$(python3 "${ITEMS_PY}" items "${WORK}/items-inline.yaml" 2>&1)" || fail "inline items exited non-zero: ${inline_out}"
+block_out="$(python3 "${ITEMS_PY}" items "${WORK}/items-block.yaml" 2>&1)" || fail "block items exited non-zero: ${block_out}"
+mixed_out="$(python3 "${ITEMS_PY}" items "${WORK}/items-mixed.yaml" 2>&1)" || fail "mixed items exited non-zero: ${mixed_out}"
+expect "inline items parse to name and type" $'^postgresql\thelm$' "${inline_out}"
+[[ -n "${block_out}" && "${block_out}" == "${inline_out}" ]] && pass "block items parse as the inline ones do" || fail "block items differ from inline: ${block_out}"
+[[ -n "${mixed_out}" && "${mixed_out}" == "${inline_out}" ]] && pass "mixed items parse as the inline ones do" || fail "mixed items differ from inline: ${mixed_out}"
+printf 'items:\n  - name: nvke-base-config\n  - name: postgresql\n    type: helm\n' >"${WORK}/items-notype.yaml"
+out="$(python3 "${ITEMS_PY}" items "${WORK}/items-notype.yaml" 2>&1)" && fail "a block item without a type exited 0"
+expect "a block item without a type is named" 'items-notype.yaml:2: item nvke-base-config has no type' "${out}"
+printf 'items:\n  - name: x\n    type: bogus\n' >"${WORK}/items-bogus.yaml"
+out="$(python3 "${ITEMS_PY}" items "${WORK}/items-bogus.yaml" 2>&1)" && fail "a block item of an unknown type exited 0"
+expect "a block item of an unknown type is refused" 'items-bogus.yaml:3: unrecognised:.*type: bogus' "${out}"
 
 # Errors name their cause.
 out="$(bash "${EXECUTOR}" install --config "${CONFIG}" --dry-run 2>&1)" && fail "no --deploy-path exited 0"
@@ -662,6 +694,57 @@ reject "the dry run makes no kubectl call" 'storageclass|apply' "$(cat "${WORK}/
 out="$(PATH="${stubs}:${PATH}" STUB_LOG="${WORK}/stub.log" NVKE_STATE_DIR="${state}" NVKE_SITESPEC="${SITESPEC}" NVKE_STACK_CONFIG="${STACK}" NVKE_KUBECONFIG="${WORK}/stub.kubeconfig" bash "${LOCAL_DEPLOY}" install -- --dry-run 2>&1)" && fail "a helm --dry-run against the stub kubectl exited 0"
 reject "a --dry-run after -- is not the wrapper's" '^=== dry run:' "${out}"
 expect "the wrapper reaches the StorageClass for real" 'storageclass' "$(cat "${WORK}/stub.log")"
+
+# The chart download retry. These are installs, not dry runs, of a deploy path
+# with one chart, against a helm on PATH that answers call N with line N of
+# HELM_ANSWERS: "ok", or the status of a refused download. The last line
+# repeats. A sleep on PATH records each wait instead of waiting.
+rstubs="${WORK}/retry-stubs"
+mkdir -p "${rstubs}" "${WORK}/retry/app"
+cat >"${rstubs}/helm" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${HELM_CALLS}"
+answer="$(sed -n "$(wc -l <"${HELM_CALLS}" | tr -d ' ')p" "${HELM_ANSWERS}")"
+[[ -n "${answer}" ]] || answer="$(tail -n 1 "${HELM_ANSWERS}")"
+[[ "${answer}" != ok ]] || exit 0
+echo "Error: failed to fetch https://charts.example.test/releases/download/app-1.0.0/app-1.0.0.tgz : ${answer}" >&2
+exit 3
+STUB
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"${SLEEP_LOG}"\n' >"${rstubs}/sleep"
+chmod +x "${rstubs}"/*
+printf 'items:\n  - {name: app, type: helm}\n' >"${WORK}/retry/nvke-deploy.yaml"
+printf 'chart:\n  name: app\n  version: "1.0.0"\n  repository: https://charts.example.test\nrelease:\n  name: app\n  namespace: app\n' >"${WORK}/retry/app/release.yaml"
+# retry_install ANSWER...: one install. Sets retry_out to its output and
+# retry_state to its exit code, the number of helm calls and the waits.
+retry_install() {
+  local rc=0
+  printf '%s\n' "$@" >"${WORK}/helm.answers"
+  : >"${WORK}/helm.calls"
+  : >"${WORK}/sleep.log"
+  retry_out="$(PATH="${rstubs}:${stubs}:${PATH}" HELM_ANSWERS="${WORK}/helm.answers" HELM_CALLS="${WORK}/helm.calls" SLEEP_LOG="${WORK}/sleep.log" \
+    bash "${EXECUTOR}" install --deploy-path "${WORK}/retry" 2>&1)" || rc=$?
+  retry_state="exit ${rc}, $(wc -l <"${WORK}/helm.calls" | tr -d ' ') helm calls, waits: $(tr '\n' ' ' <"${WORK}/sleep.log")"
+}
+retry_install '618 jwt:expired' ok
+[[ "${retry_state}" == "exit 0, 2 helm calls, waits: 5 " ]] && pass "a download refused with 618 gets a second try, and the install passes" || fail "618 then success: ${retry_state}: ${retry_out}"
+expect "the retry names the code it saw and the wait" '^=== chart download got 618; retrying in 5s \(attempt 2 of 4\)$' "${retry_out}"
+retry_install '429 Too Many Requests' ok
+[[ "${retry_state}" == "exit 0, 2 helm calls, waits: 5 " ]] && pass "a download refused with 429 gets a second try" || fail "429 then success: ${retry_state}: ${retry_out}"
+expect "the retry names the 429" '^=== chart download got 429; retrying in 5s \(attempt 2 of 4\)$' "${retry_out}"
+retry_install '503 Service Unavailable' ok
+[[ "${retry_state}" == "exit 0, 2 helm calls, waits: 5 " ]] && pass "a download refused with 503 gets a second try, as before" || fail "503 then success: ${retry_state}: ${retry_out}"
+expect "the retry names the 503" '^=== chart download got 503; retrying in 5s \(attempt 2 of 4\)$' "${retry_out}"
+retry_install '503 Service Unavailable' '618 jwt:expired' '429 Too Many Requests' ok
+[[ "${retry_state}" == "exit 0, 4 helm calls, waits: 5 20 60 " ]] && pass "the waits grow, and the fourth try can still pass" || fail "three refusals then success: ${retry_state}: ${retry_out}"
+retry_install '404 Not Found'
+[[ "${retry_state}" == "exit 3, 1 helm calls, waits: " ]] && pass "a 404 gets no second try; the install ends with helm's exit code" || fail "404: ${retry_state}: ${retry_out}"
+reject "no retry is logged for a 404" 'retrying' "${retry_out}"
+retry_install '618 jwt:expired'
+[[ "${retry_state}" == "exit 3, 4 helm calls, waits: 5 20 60 " ]] && pass "a download that stays refused ends after 4 tries with helm's exit code" || fail "618 on every try: ${retry_state}: ${retry_out}"
+expect "the last try is the fourth" '^=== chart download got 618; retrying in 60s \(attempt 4 of 4\)$' "${retry_out}"
+reject "there is no fifth try" 'attempt 5' "${retry_out}"
+expect "helm's own error is shown" '^Error: failed to fetch .* : 618 jwt:expired$' "${retry_out}"
+[[ "$(sort -u "${WORK}/helm.calls")" =~ ^upgrade\ --install\ app\ app\ --repo\ https://charts\.example\.test\ --version\ 1\.0\.0\ --namespace\ app\ --wait\ --timeout\ [0-9a-z]+$ ]] && pass "every try runs the same helm command" || fail "helm calls differ: $(sort -u "${WORK}/helm.calls")"
 
 if [[ "${failures}" -eq 0 ]]; then
   echo "all nvke-deploy tests passed"

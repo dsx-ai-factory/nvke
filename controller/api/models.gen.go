@@ -39,6 +39,7 @@ const (
 // Defines values for CreateClusterRequestCniPlugin.
 const (
 	CreateClusterRequestCniPluginCalico        CreateClusterRequestCniPlugin = "calico"
+	CreateClusterRequestCniPluginNone          CreateClusterRequestCniPlugin = "none"
 	CreateClusterRequestCniPluginOvnKubernetes CreateClusterRequestCniPlugin = "ovn-kubernetes"
 )
 
@@ -127,6 +128,12 @@ const (
 	NodeTaintEffectNoExecute        NodeTaintEffect = "NoExecute"
 	NodeTaintEffectNoSchedule       NodeTaintEffect = "NoSchedule"
 	NodeTaintEffectPreferNoSchedule NodeTaintEffect = "PreferNoSchedule"
+)
+
+// Defines values for SelfAdoptClusterRequestCniPlugin.
+const (
+	SelfAdoptClusterRequestCniPluginCalico        SelfAdoptClusterRequestCniPlugin = "calico"
+	SelfAdoptClusterRequestCniPluginOvnKubernetes SelfAdoptClusterRequestCniPlugin = "ovn-kubernetes"
 )
 
 // Defines values for UpdateInProgressType.
@@ -307,6 +314,8 @@ type ClusterNetwork struct {
 }
 
 // ClusterNetworkCreateConfig Pod and service network. Immutable after creation. Defaults apply when omitted.
+// Custom values require `cniPlugin` to be set to `ovn-kubernetes` explicitly; with
+// `cniPlugin` omitted or set to another plugin, only the defaults are accepted.
 type ClusterNetworkCreateConfig struct {
 	// PodCIDR Comma-separated IPv4 pod CIDRs. Each must be private, with a prefix length from
 	// /12 to /23, and must not overlap the others or the service CIDR. Must have room
@@ -347,13 +356,25 @@ type ConfigProfile struct {
 	Name string `json:"name"`
 }
 
+// ControlPlaneComponentConfig Arguments for one control-plane component.
+type ControlPlaneComponentConfig struct {
+	// ExtraArgs Flags for this component, as a map from flag name without the leading "--" to its value. A flag NVKE sets on the component is rejected. feature-gates is merged with the gates NVKE sets, and a gate that contradicts NVKE's is rejected, as are AllAlpha and AllBeta. Flags and gates are not checked against the Kubernetes version. A caller can set any flag NVKE doesn't set, including authentication and authorization flags.
+	ExtraArgs map[string]string `json:"extraArgs,omitempty"`
+}
+
 // ControlPlaneConfig The control-plane configuration in effect, including the desired node-agent version.
 type ControlPlaneConfig struct {
+	// APIServer Arguments for one control-plane component.
+	APIServer *ControlPlaneComponentConfig `json:"apiServer,omitempty"`
+
 	// AutoScaleDownDisabled When true, automatic control-plane scale-down is disabled, so decreasing desiredCount leaves the surplus nodes in place. When scale-down is enabled it never reduces the control plane below the fault-tolerant floor of three nodes.
 	AutoScaleDownDisabled *bool `json:"autoScaleDownDisabled,omitempty"`
 
 	// ConfigurationID ID of the current configuration snapshot.
 	ConfigurationID openapi_types.UUID `json:"configurationId,omitempty"`
+
+	// ControllerManager Arguments for one control-plane component.
+	ControllerManager *ControlPlaneComponentConfig `json:"controllerManager,omitempty"`
 
 	// DesiredCount The desired number of cluster-level control plane nodes. Creating a cluster with or increasing this count above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredCount int `json:"desiredCount,omitempty"`
@@ -387,6 +408,9 @@ type ControlPlaneConfig struct {
 
 	// ProvisioningMonitorDisabled When true, nodes stuck in provisioning past the timeout are not replaced automatically.
 	ProvisioningMonitorDisabled *bool `json:"provisioningMonitorDisabled,omitempty"`
+
+	// Scheduler Arguments for one control-plane component.
+	Scheduler *ControlPlaneComponentConfig `json:"scheduler,omitempty"`
 
 	// SystemReservedMemory Memory reserved for system daemons. Nodes reserve 16Gi when omitted.
 	SystemReservedMemory string `json:"systemReservedMemory,omitempty"`
@@ -447,9 +471,10 @@ type ControlPlaneRolloutChange struct {
 	To string `json:"to"`
 }
 
-// ControlPlaneRolloutStatus Control-plane nodes only. Drift is computed on the release and
-// the Kubernetes version. Resolve pinnedConfigurationID and desiredConfigurationID
-// with GET /clusters/{clusterID}/control-plane/configHistory.
+// ControlPlaneRolloutStatus Control-plane nodes only. Drift is computed on the release, the
+// Kubernetes version and each component's extraArgs. Resolve
+// pinnedConfigurationID and desiredConfigurationID with GET
+// /clusters/{clusterID}/control-plane/configHistory.
 type ControlPlaneRolloutStatus struct {
 	// Pending The node differs from the desired configuration.
 	Pending bool `json:"pending"`
@@ -521,8 +546,14 @@ type ControlPlaneStatus struct {
 // `nico` carries the NICo settings for the control-plane nodes; it is required
 // for a NICo cluster. `launchLayer` is required for a LaunchLayer cluster.
 type CreateClusterControlPlaneConfig struct {
+	// APIServer Arguments for one control-plane component.
+	APIServer *ControlPlaneComponentConfig `json:"apiServer,omitempty"`
+
 	// AutoScaleDownDisabled When true, automatic control-plane scale-down is disabled, so decreasing desiredCount leaves the surplus nodes in place. When scale-down is enabled it never reduces the control plane below the fault-tolerant floor of three nodes.
 	AutoScaleDownDisabled *bool `json:"autoScaleDownDisabled,omitempty"`
+
+	// ControllerManager Arguments for one control-plane component.
+	ControllerManager *ControlPlaneComponentConfig `json:"controllerManager,omitempty"`
 
 	// DesiredCount The desired number of cluster-level control plane nodes. Must be at least 1. Values above 1 require controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredCount int `json:"desiredCount"`
@@ -560,6 +591,9 @@ type CreateClusterControlPlaneConfig struct {
 	// ProvisioningMonitorDisabled When true, nodes stuck in provisioning past the timeout are not replaced automatically.
 	ProvisioningMonitorDisabled *bool `json:"provisioningMonitorDisabled,omitempty"`
 
+	// Scheduler Arguments for one control-plane component.
+	Scheduler *ControlPlaneComponentConfig `json:"scheduler,omitempty"`
+
 	// SystemReservedMemory Memory reserved for system daemons. Nodes reserve 16Gi when omitted.
 	SystemReservedMemory string `json:"systemReservedMemory,omitempty"`
 
@@ -576,10 +610,13 @@ type CreateClusterRequest struct {
 	// ControlPlaneKubernetesVersion Kubernetes version for the cluster, as X.Y.Z with no leading "v".
 	ControlPlaneKubernetesVersion string `json:"controlPlaneKubernetesVersion"`
 
-	// CniPlugin CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default legacy override.
+	// CniPlugin CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default
+	// legacy override. Custom `network` CIDRs require ovn-kubernetes to be set explicitly.
+	// none installs no CNI and no kube-proxy: the cluster's nodes stay NotReady until you
+	// install your own CNI. It accepts neither `cniVersion` nor custom `network` CIDRs.
 	CniPlugin CreateClusterRequestCniPlugin `json:"cniPlugin,omitempty"`
 
-	// CniVersion CNI version, as X.Y.Z. Defaults to 3.30.1 for legacy calico or 2.4.2 for ovn-kubernetes.
+	// CniVersion CNI version, as X.Y.Z. Defaults to 3.30.1 for legacy calico or 2.4.2 for ovn-kubernetes. Not allowed when cniPlugin is none.
 	CniVersion *string `json:"cniVersion,omitempty"`
 
 	// EtcdEncrypted Encrypt etcd at rest. Can be turned on later with `enableEtcdEncryption`; cannot be turned off.
@@ -608,6 +645,11 @@ type CreateClusterRequest struct {
 	// for a NICo cluster. `launchLayer` is required for a LaunchLayer cluster.
 	ControlPlaneConfig *CreateClusterControlPlaneConfig `json:"controlPlaneConfig,omitempty"`
 
+	// EnableCPNodeRecycling When true, control-plane upgrades and configuration changes replace nodes
+	// automatically. When false, the default, nodes needing replacement are reported as
+	// pending and wait for an operator.
+	EnableCPNodeRecycling *bool `json:"enableCPNodeRecycling,omitempty"`
+
 	// Infra CAPI infrastructure fields for a cluster: the caller supplies the CAPI manifests
 	// directly. Not to be used merely because a cluster is provisioned through CAPI —
 	// `nico` clusters may be too. Mutually exclusive with `nico`.
@@ -618,13 +660,18 @@ type CreateClusterRequest struct {
 	LaunchLayer *LaunchLayerClusterProvider `json:"launchLayer,omitempty"`
 
 	// Network Pod and service network. Immutable after creation. Defaults apply when omitted.
+	// Custom values require `cniPlugin` to be set to `ovn-kubernetes` explicitly; with
+	// `cniPlugin` omitted or set to another plugin, only the defaults are accepted.
 	Network *ClusterNetworkCreateConfig `json:"network,omitempty"`
 
 	// Nico NICo identifiers for the cluster. Fixed at creation.
 	Nico *NicoClusterProvider `json:"nico,omitempty"`
 }
 
-// CreateClusterRequestCniPlugin CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default legacy override.
+// CreateClusterRequestCniPlugin CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default
+// legacy override. Custom `network` CIDRs require ovn-kubernetes to be set explicitly.
+// none installs no CNI and no kube-proxy: the cluster's nodes stay NotReady until you
+// install your own CNI. It accepts neither `cniVersion` nor custom `network` CIDRs.
 type CreateClusterRequestCniPlugin string
 
 // CreateNodePoolRequest defines model for CreateNodePoolRequest.
@@ -665,6 +712,9 @@ type CreateNodePoolRequest struct {
 	// ProvisioningMonitorDisabled When true, nodes stuck in provisioning past the timeout are not recycled automatically.
 	ProvisioningMonitorDisabled *bool `json:"provisioningMonitorDisabled,omitempty"`
 
+	// RecycleBudget Maximum number of nodes recycled at once.
+	RecycleBudget *int `json:"recycleBudget,omitempty"`
+
 	// Infra Infra provider fields for a node pool. Mutually exclusive with `nico`.
 	Infra *InfraNodePoolProvider `json:"infra,omitempty"`
 
@@ -688,11 +738,11 @@ type CreateNodePoolRequest struct {
 	// Maximum prefix length depends on cluster name length.
 	NodeNamePrefix NodeNamePrefix `json:"nodeNamePrefix"`
 
-	// RecycleBudget Maximum number of nodes recycled at once.
-	RecycleBudget *int `json:"recycleBudget,omitempty"`
-
 	// TeleportEnabled Whether Teleport SSH enrollment is enabled for nodes in this pool. When omitted, the server-side default for the site is applied based on pool role.
 	TeleportEnabled *bool `json:"teleportEnabled,omitempty"`
+
+	// NodeAgentConfig Node-agent settings for the pool's nodes.
+	NodeAgentConfig *NodeAgentSettings `json:"nodeAgentConfig,omitempty"`
 }
 
 // DeleteNodeRequest Optional body of a node delete.
@@ -1163,7 +1213,7 @@ type NicoNodePoolProvider struct {
 	// InstanceTypeID NICo instance type. Fixed at creation.
 	InstanceTypeID openapi_types.UUID `json:"instanceTypeID,omitempty"`
 
-	// NvLinkLogicalPartitionID NVLink logical partition. Fixed at creation.
+	// NvLinkLogicalPartitionID NVLink logical partition. An update can set or replace it, which creates a new NodeSet.
 	NvLinkLogicalPartitionID *openapi_types.UUID `json:"nvLinkLogicalPartitionID,omitempty"`
 
 	// Release Name of a release the Operator has supplied to the management plane.
@@ -1179,7 +1229,7 @@ type NicoNodePoolProvider struct {
 	VpcPrefixIDs []openapi_types.UUID `json:"vpcPrefixIDs,omitempty"`
 }
 
-// NicoNodePoolProviderUpdate Fields fixed at creation (instanceTypeID, partitions, sshKeyGroupIDs) cannot be
+// NicoNodePoolProviderUpdate Fields fixed at creation (instanceTypeID, infinibandPartitionID, sshKeyGroupIDs) cannot be
 // sent: a request carrying one is rejected with 400. A body echoed from GET must
 // have them stripped.
 type NicoNodePoolProviderUpdate struct {
@@ -1189,6 +1239,12 @@ type NicoNodePoolProviderUpdate struct {
 
 	// DiskSelectionStrategy Which disk the OS is installed on. Default smallest.
 	DiskSelectionStrategy *DiskSelectionStrategy `json:"diskSelectionStrategy,omitempty"`
+
+	// NvLinkLogicalPartitionID Sets or replaces the NVLink logical partition. Like other node configuration,
+	// a change creates a new NodeSet: nodes created after it attach to the new
+	// partition, and existing nodes keep theirs until they are replaced. It cannot
+	// be cleared.
+	NvLinkLogicalPartitionID *openapi_types.UUID `json:"nvLinkLogicalPartitionID,omitempty"`
 
 	// Release Name of a release. Changing it rolls the pool's nodes to the new release. An
 	// empty string is rejected: a pool always has a release.
@@ -1220,6 +1276,9 @@ type NicoNodeSetProvider struct {
 
 	// DiskSelectionStrategy Which disk the OS is installed on. Default smallest.
 	DiskSelectionStrategy DiskSelectionStrategyCreate `json:"diskSelectionStrategy,omitempty"`
+
+	// NvLinkLogicalPartitionID NVLink logical partition that nodes in this node set attach to.
+	NvLinkLogicalPartitionID *openapi_types.UUID `json:"nvLinkLogicalPartitionID,omitempty"`
 
 	// Release Name of a release the Operator has supplied to the management plane.
 	Release string `json:"release,omitempty"`
@@ -1264,11 +1323,62 @@ type Node struct {
 	Nico *NicoNodeProvider `json:"nico,omitempty"`
 }
 
+// NodeAgentAuthentication How a node's agent authenticates to the controller. When omitted, the
+// deployment's configured method is resolved at creation and pinned to the node.
+// Set at creation and cannot be changed.
+type NodeAgentAuthentication struct {
+	// TLSJWT Where a node's agent gets the TLS/JWT token it authenticates to the controller
+	// with. Exactly one source may be set.
+	TLSJWT *NodeAgentTLSJWTAuth `json:"tlsJWT,omitempty"`
+}
+
 // NodeAgentConfig Desired control-plane node-agent configuration.
 type NodeAgentConfig struct {
+	// Authentication How new control-plane nodes' agents authenticate to the controller.
+	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
+
 	// Version Exact agent release version. An empty value disables agent convergence.
 	Version *string `json:"version,omitempty"`
 }
+
+// NodeAgentMetadataServiceAuth The node runs no SPIRE agent: its node agent reads an already-exchanged token
+// from the DSX metadata service, which the node's infrastructure must provide.
+// Requires TLS/JWT with external mTLS, because without a SPIRE agent there is no
+// SPIFFE mTLS to authenticate the node with.
+type NodeAgentMetadataServiceAuth struct {
+	// BaseURL Address the node's agent reads its token from. Defaults to
+	// http://169.254.169.254, which is where DSX serves it inside a VM.
+	BaseURL *string `json:"baseURL,omitempty"`
+}
+
+// NodeAgentSettings Node-agent settings for a node pool's nodes, independent of the infrastructure
+// provider that creates them. Set at creation and cannot be changed.
+type NodeAgentSettings struct {
+	// Authentication How a node's agent authenticates to the controller. When omitted, the
+	// deployment's configured method is resolved at creation and pinned to the node.
+	// Set at creation and cannot be changed.
+	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
+}
+
+// NodeAgentTLSJWTAuth Where a node's agent gets the TLS/JWT token it authenticates to the controller
+// with. Exactly one source may be set.
+type NodeAgentTLSJWTAuth struct {
+	// MetadataService The node runs no SPIRE agent: its node agent reads an already-exchanged token
+	// from the DSX metadata service, which the node's infrastructure must provide.
+	// Requires TLS/JWT with external mTLS, because without a SPIRE agent there is no
+	// SPIFFE mTLS to authenticate the node with.
+	MetadataService *NodeAgentMetadataServiceAuth `json:"metadataService,omitempty"`
+
+	// TokenExchange The node runs a SPIRE agent, and its node agent exchanges the agent's JWT-SVID
+	// for a DSX token. This is the default. It carries no settings of its own: the
+	// exchange and the rest of the agent's configuration come from the controller's.
+	TokenExchange *NodeAgentTokenExchangeAuth `json:"tokenExchange,omitempty"`
+}
+
+// NodeAgentTokenExchangeAuth The node runs a SPIRE agent, and its node agent exchanges the agent's JWT-SVID
+// for a DSX token. This is the default. It carries no settings of its own: the
+// exchange and the rest of the agent's configuration come from the controller's.
+type NodeAgentTokenExchangeAuth = struct{}
 
 // NodeAgentUpgradeStatus The active agent upgrade and latest retry error.
 type NodeAgentUpgradeStatus struct {
@@ -1295,6 +1405,9 @@ type NodeAgentUpgradeStatusPhase string
 // provisioning, readyToJoin, joined and provisioned; deletion moves through
 // deleteRequested (control-plane nodes) and deleting.
 type NodeConditions struct {
+	// Adopted Control-plane nodes of an adopted cluster only. True for a node that ran before NVKE adopted the cluster. Its operator manages it outside NVKE, which never upgrades, replaces or deletes it.
+	Adopted *Condition `json:"adopted,omitempty"`
+
 	// ControlPlanePreferredReplacement Control-plane nodes only. True while the node is a control-plane rebalance surge — a more-preferred replacement brought up to shed a less-preferred member.
 	ControlPlanePreferredReplacement *Condition `json:"controlPlanePreferredReplacement,omitempty"`
 
@@ -1402,6 +1515,22 @@ type NodePool struct {
 	// ProvisioningMonitorDisabled When true, nodes stuck in provisioning past the timeout are not recycled automatically.
 	ProvisioningMonitorDisabled bool `json:"provisioningMonitorDisabled"`
 
+	// RecycleBudget Maximum number of nodes recycled at once.
+	RecycleBudget int `json:"recycleBudget"`
+
+	// MaxSurge Nodes allowed above desiredNodeCount during a rollout. 0 means sequential: each
+	// node is torn down before its replacement is provisioned.
+	MaxSurge *int `json:"maxSurge,omitempty"`
+
+	// TeleportEnabled Whether Teleport SSH enrollment is enabled for nodes in this pool.
+	TeleportEnabled *bool `json:"teleportEnabled,omitempty"`
+
+	// NodeAgentConfig Node-agent settings for the pool's nodes.
+	NodeAgentConfig *NodeAgentSettings `json:"nodeAgentConfig,omitempty"`
+
+	// ObservedNodeCount Observed number of nodes in the pool, including pending and deleting nodes. May exceed desiredNodeCount during a rollout or after a scale-down request. Omitted when not observed.
+	ObservedNodeCount *int `json:"observedNodeCount,omitempty"`
+
 	// Conditions Lifecycle conditions: provisioning, provisioned, deleting.
 	Conditions NodePoolConditions `json:"conditions"`
 
@@ -1423,15 +1552,11 @@ type NodePool struct {
 	// NodeNamePrefix Node names are `<cluster>-<prefix>-<NNNN>` (four-digit suffix), at most 63 characters in total.
 	NodeNamePrefix NodeNamePrefix `json:"nodeNamePrefix"`
 
-	// RecycleBudget Maximum number of nodes recycled at once.
-	RecycleBudget int `json:"recycleBudget"`
+	// ReadyNodeCount Number of nodes in the pool whose observed Kubernetes Ready condition is True. Does not additionally require provisioning completion or schedulability. Omitted when not observed.
+	ReadyNodeCount *int `json:"readyNodeCount,omitempty"`
 
-	// MaxSurge Nodes allowed above desiredNodeCount during a rollout. 0 means sequential: each
-	// node is torn down before its replacement is provisioned.
-	MaxSurge *int `json:"maxSurge,omitempty"`
-
-	// TeleportEnabled Whether Teleport SSH enrollment is enabled for nodes in this pool.
-	TeleportEnabled *bool `json:"teleportEnabled,omitempty"`
+	// UpdatedNodeCount Number of nodes in the pool matching the requested configuration, including Kubernetes version, image and initialization settings. Includes pending, provisioning and deleting nodes when their configuration matches; does not require readiness or verify running software. Omitted when not observed.
+	UpdatedNodeCount *int `json:"updatedNodeCount,omitempty"`
 }
 
 // NodePoolConditions Lifecycle conditions of a node pool. Each is a Condition.
@@ -1479,6 +1604,9 @@ type NodePoolCreateConfig struct {
 	// AutoModeDisabled Disables auto-mode (automatic node recycling).
 	AutoModeDisabled *bool `json:"autoModeDisabled,omitempty"`
 
+	// ProvisioningMonitorDisabled When true, nodes stuck in provisioning past the timeout are not recycled automatically.
+	ProvisioningMonitorDisabled *bool `json:"provisioningMonitorDisabled,omitempty"`
+
 	// Infra Infra provider fields for a node pool. Mutually exclusive with `nico`.
 	Infra *InfraNodePoolProvider `json:"infra,omitempty"`
 
@@ -1502,14 +1630,14 @@ type NodePoolCreateConfig struct {
 	// Maximum prefix length depends on cluster name length.
 	NodeNamePrefix NodeNamePrefix `json:"nodeNamePrefix"`
 
-	// ProvisioningMonitorDisabled When true, nodes stuck in provisioning past the timeout are not recycled automatically.
-	ProvisioningMonitorDisabled *bool `json:"provisioningMonitorDisabled,omitempty"`
-
 	// RecycleBudget Maximum number of nodes recycled at once.
 	RecycleBudget *int `json:"recycleBudget,omitempty"`
 
 	// TeleportEnabled Whether Teleport SSH enrollment is enabled for nodes in this pool. When omitted, the server-side default for the site is applied based on pool role.
 	TeleportEnabled *bool `json:"teleportEnabled,omitempty"`
+
+	// NodeAgentConfig Node-agent settings for the pool's nodes.
+	NodeAgentConfig *NodeAgentSettings `json:"nodeAgentConfig,omitempty"`
 }
 
 // NodeSet Read-only, immutable snapshot of a node pool's configuration at a point in time.
@@ -1534,6 +1662,9 @@ type NodeSet struct {
 
 	// Nico NICo settings in the snapshot.
 	Nico *NicoNodeSetProvider `json:"nico,omitempty"`
+
+	// NodeAgentConfig Node-agent settings in the snapshot.
+	NodeAgentConfig *NodeAgentSettings `json:"nodeAgentConfig,omitempty"`
 
 	// NodePoolID Owning node pool.
 	NodePoolID openapi_types.UUID `json:"nodePoolID"`
@@ -1594,6 +1725,36 @@ type Release struct {
 	Name string `json:"name"`
 }
 
+// SelfAdoptClusterRequest What NVKE does not read from the cluster it adopts. The control-plane
+// nodes, the Kubernetes version and the pod and service CIDRs come from the
+// cluster. In `nico`, `siteID` and `vpcID` are required: NVKE creates worker
+// machines in that NICo site and VPC, and workers there must reach the
+// cluster's API server. `orgID` is optional. NVKE only records it, returns
+// it and labels its cluster metrics with it.
+type SelfAdoptClusterRequest struct {
+	// CniPlugin The CNI the cluster runs. Defaults to ovn-kubernetes. Workers install its
+	// packages, and on ovn-kubernetes NVKE configures Open vSwitch and the OVN
+	// zone label on them.
+	CniPlugin SelfAdoptClusterRequestCniPlugin `json:"cniPlugin,omitempty"`
+
+	// CniVersion The version of the CNI the cluster runs, as X.Y.Z. Defaults as for `createCluster`.
+	CniVersion *string `json:"cniVersion,omitempty"`
+
+	// EtcdEncrypted Whether the cluster encrypts Secrets in etcd.
+	EtcdEncrypted bool `json:"etcdEncrypted"`
+
+	// Name Cluster name. Lowercase DNS label, unique per management plane. Worker node names are derived from it.
+	Name string `json:"name"`
+
+	// Nico NICo identifiers for the cluster. Fixed at creation.
+	Nico NicoClusterProvider `json:"nico"`
+}
+
+// SelfAdoptClusterRequestCniPlugin The CNI the cluster runs. Defaults to ovn-kubernetes. Workers install its
+// packages, and on ovn-kubernetes NVKE configures Open vSwitch and the OVN
+// zone label on them.
+type SelfAdoptClusterRequestCniPlugin string
+
 // SpireServer A SPIRE server address the cluster's SPIRE agents dial.
 type SpireServer struct {
 	// Address Host name or IP address of the SPIRE server.
@@ -1603,15 +1764,26 @@ type SpireServer struct {
 	Port int `json:"port"`
 }
 
-// UpdateClusterControlPlaneConfig Changes to `release` or the Kubernetes version start a control-plane
-// rollout. All fields are optional. A provider payload that does not match the
-// cluster's provider is rejected with 400.
+// UpdateClusterControlPlaneConfig Changes to `release`, the Kubernetes version or a component's `extraArgs`
+// start a control-plane rollout. All fields are optional. A provider
+// payload that does not match the cluster's provider is rejected with 400.
+// `apiServer`, `controllerManager` and `scheduler` each replace that
+// component's arguments: an empty or missing `extraArgs` clears them, and a
+// component left out keeps its arguments. When the version or any arguments
+// change, all arguments, including unchanged ones, are validated as on
+// create against the target version.
 // Rollout-triggering changes require controlPlaneVIP unless the development-only
 // allowControlPlaneWithoutVIP setting is enabled. maxSurge alone does not
 // trigger a rollout and remains mutable without a VIP.
 type UpdateClusterControlPlaneConfig struct {
+	// APIServer Arguments for one control-plane component.
+	APIServer *ControlPlaneComponentConfig `json:"apiServer,omitempty"`
+
 	// AutoScaleDownDisabled When true, automatic control-plane scale-down is disabled, so decreasing desiredCount leaves the surplus nodes in place. When scale-down is enabled it never reduces the control plane below the fault-tolerant floor of three nodes.
 	AutoScaleDownDisabled *bool `json:"autoScaleDownDisabled,omitempty"`
+
+	// ControllerManager Arguments for one control-plane component.
+	ControllerManager *ControlPlaneComponentConfig `json:"controllerManager,omitempty"`
 
 	// DesiredCount The desired number of cluster-level control plane nodes. Must be at least 1.
 	// Increasing the count above 1 requires controlPlaneVIP on the cluster unless the development-only allowControlPlaneWithoutVIP setting is enabled.
@@ -1643,6 +1815,9 @@ type UpdateClusterControlPlaneConfig struct {
 	// ProvisioningMonitorDisabled When true, nodes stuck in provisioning past the timeout are not replaced automatically.
 	ProvisioningMonitorDisabled *bool `json:"provisioningMonitorDisabled,omitempty"`
 
+	// Scheduler Arguments for one control-plane component.
+	Scheduler *ControlPlaneComponentConfig `json:"scheduler,omitempty"`
+
 	// SystemReservedMemory Memory reserved for system daemons.
 	SystemReservedMemory *string `json:"systemReservedMemory,omitempty"`
 
@@ -1652,9 +1827,14 @@ type UpdateClusterControlPlaneConfig struct {
 
 // UpdateClusterRequest Changes to a cluster. All fields are optional; unknown fields are rejected.
 type UpdateClusterRequest struct {
-	// ControlPlaneConfig Changes to `release` or the Kubernetes version start a control-plane
-	// rollout. All fields are optional. A provider payload that does not match the
-	// cluster's provider is rejected with 400.
+	// ControlPlaneConfig Changes to `release`, the Kubernetes version or a component's `extraArgs`
+	// start a control-plane rollout. All fields are optional. A provider
+	// payload that does not match the cluster's provider is rejected with 400.
+	// `apiServer`, `controllerManager` and `scheduler` each replace that
+	// component's arguments: an empty or missing `extraArgs` clears them, and a
+	// component left out keeps its arguments. When the version or any arguments
+	// change, all arguments, including unchanged ones, are validated as on
+	// create against the target version.
 	// Rollout-triggering changes require controlPlaneVIP unless the development-only
 	// allowControlPlaneWithoutVIP setting is enabled. maxSurge alone does not
 	// trigger a rollout and remains mutable without a VIP.
@@ -1744,7 +1924,9 @@ type UpdateNodePoolRequest struct {
 	KubeReservedMemory *string `json:"kubeReservedMemory,omitempty"`
 
 	// KubernetesVersion Desired Kubernetes version for the pool's nodes, as X.Y.Z with no leading "v".
-	// Must be newer than the current version.
+	// Must not be a newer minor or major version than the cluster's control plane,
+	// and cannot change while the control plane upgrades. An older version is
+	// accepted, to roll the pool back.
 	KubernetesVersion *string `json:"kubernetesVersion,omitempty"`
 
 	// LaunchLayer All LaunchLayer node-pool fields (instanceType, hostOSProfile, vmProfile,
@@ -1757,7 +1939,7 @@ type UpdateNodePoolRequest struct {
 	// node is torn down before its replacement is provisioned.
 	MaxSurge *int `json:"maxSurge,omitempty"`
 
-	// Nico Fields fixed at creation (instanceTypeID, partitions, sshKeyGroupIDs) cannot be
+	// Nico Fields fixed at creation (instanceTypeID, infinibandPartitionID, sshKeyGroupIDs) cannot be
 	// sent: a request carrying one is rejected with 400. A body echoed from GET must
 	// have them stripped.
 	Nico *NicoNodePoolProviderUpdate `json:"nico,omitempty"`
@@ -1825,6 +2007,9 @@ type ListNodesParams struct {
 
 // CreateClusterJSONRequestBody defines body for CreateCluster for application/json ContentType.
 type CreateClusterJSONRequestBody = CreateClusterRequest
+
+// SelfAdoptClusterJSONRequestBody defines body for SelfAdoptCluster for application/json ContentType.
+type SelfAdoptClusterJSONRequestBody = SelfAdoptClusterRequest
 
 // UpdateClusterJSONRequestBody defines body for UpdateCluster for application/json ContentType.
 type UpdateClusterJSONRequestBody = UpdateClusterRequest

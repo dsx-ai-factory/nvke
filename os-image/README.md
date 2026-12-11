@@ -9,7 +9,12 @@ contract is [SPEC.md](SPEC.md).
 > **Canonical licensing:** For internal/dev use only - contact Canonical
 > before commercial production use.
 
-26.04 LTS is the default. 24.04 LTS is built and published alongside it, for
+The supported way to obtain a node OS image is to
+[build it from source](#build-the-os-image). Prebuilt FDE and non-FDE node
+images in GHCR, NVCR and the release S3/CloudFront CDN are private internal
+artifacts, not public downloads.
+
+26.04 LTS is the default. 24.04 LTS is also available as a build option, for
 consumers whose other software pins that release — see `UBUNTU_RELEASE` under
 [Build the OS image](#build-the-os-image).
 
@@ -24,6 +29,7 @@ consumers whose other software pins that release — see `UBUNTU_RELEASE` under
 | `docs/full-disk-encryption.md` | FDE variant: build, verify, failure modes |
 | `demo-fde.sh` | Runs the host-FDE acceptance scenarios against a built image |
 | `cmd/nvke-os-image-check` | Connectivity checker (Go) |
+| `cmd/nvke-os`, `cmd/nvke-os-node` | Image CLI and its node-side subset (Go, skeleton) |
 
 ## Build the OS image
 
@@ -93,6 +99,14 @@ an explicit `NKE_PACKAGE_BUILDER=host` is rejected before packaging. An older
 host is fine, since older glibc runs on newer Ubuntu. `boot-smoke` also runs
 `nvke-agent -version` inside the guest as a backstop.
 
+Every Ubuntu package comes from one `snapshot.ubuntu.com` snapshot, set by
+`ubuntu_snapshot` in `packer/variables.pkr.hcl`, so two builds of the same
+commit install the same versions. The bake fails on any installed version the
+snapshot does not carry, and the image keeps the snapshot as its Ubuntu
+source. `UBUNTU_SNAPSHOT=<YYYYMMDDTHHMMSSZ>` overrides the ID for one build,
+and `UBUNTU_SNAPSHOT_BASE_URL` points the build at a mirror of the service. See
+[docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md).
+
 `SERIAL_CONSOLE` selects the UART the **installed** system sends kernel output
 to. Empty (the default) keeps the architecture default — `ttyS0` on amd64,
 `ttyAMA0` on arm64 — so Forge and tenant nodes are unaffected. CSC
@@ -122,9 +136,15 @@ host before Packer uploads them to its separate Ubuntu guest.
 
 `image-native` requires usable KVM. The generic `image` target and the existing
 `packer/` targets allow `ACCELERATOR=tcg` for development. Emulated builds are
-much slower. Image builds accept `kvm` or `tcg` and nothing else —
-`check-acceleration` rejects `ACCELERATOR=hvf`, which exists only for `run-vm`
-and `boot-smoke`. Make stages artifacts in its owned `packer/artifacts/`
+much slower. Image builds accept `kvm`, `hvf` or `tcg` and nothing else;
+`check-acceleration` rejects any other `ACCELERATOR`. On an arm64 Mac with
+`kern.hv_support`, the default is `hvf`. HVF bakes are a development path for
+the nico-sim VM backend, not a release path: they default `KERNEL_PACKAGE` to
+`linux-generic`, because Apple silicon has no 64K page granule and the
+`linux-nvidia-64k` kernel cannot boot there. Release images keep the
+architecture default kernel. See
+[Full NVKE stack on macOS](../controller/nico-sim/README.md#full-nvke-stack-on-macos).
+Make stages artifacts in its owned `packer/artifacts/`
 directory; Packer uploads them to `/var/tmp/nke-image`, which the provisioner removes before
 finishing the image. Installer ISOs remain in their separate cache.
 
@@ -146,9 +166,10 @@ emulation, and an explicit unavailable `ACCELERATOR=kvm` or `hvf` fails early.
 
 On Apple Silicon, `run-vm` and `boot-smoke` can use HVF with an already-built
 compatible arm64 image. The production arm64 kernel is
-`linux-nvidia-64k-hwe-26.04` on 26.04 and `linux-nvidia-64k` on 24.04;
-compatibility with a particular Mac/QEMU combination still needs live
-validation. Apple Silicon macOS package builds use the NixOS VM; image baking still needs the
+`linux-nvidia-64k-hwe-26.04` on 26.04 and `linux-nvidia-64k` on 24.04. Neither
+boots under HVF on Apple silicon, which has no 64K page granule; use an image
+baked with `linux-generic` (the HVF bake default). Compatibility with a
+particular Mac/QEMU combination still needs live validation. Apple Silicon macOS package builds use the NixOS VM; image baking still needs the
 host Packer/ISO tools. The boot scripts also need `cloud-localds`, SSH and, for
 smoke tests, `timeout`.
 Run `make -C os-image test-qemu` for the selection and build-entrypoint tests
@@ -168,7 +189,7 @@ and both systemd units. Startup is deferred during the bake with
 `NKE_AGENT_SKIP_START=1`; a systemd drop-in preserves the image's SPIRE ordering
 and socket wait across package upgrades.
 The baked agent is whatever your checkout says — no prebuilt artifact is
-pulled. To bake a released agent, check out its `agent/vX.Y.Z` tag first.
+pulled. To bake a released agent, check out its `vX.Y.Z` tag first.
 The SPIRE agent and TPM tools come from
 the `spire-agent` .deb built at bake time out of
 [`packages/spire-agent/`](packages/spire-agent/), pinned by version and
@@ -287,6 +308,17 @@ the series, so `provision.sh` checks it against the installed system's
 `VERSION_ID` and fails the build on a mismatch. This is also a breaking change
 for direct Packer callers, which must now pass `-var ubuntu_series=<24.04|26.04>`.
 The Make targets derive it from `UBUNTU_RELEASE`.
+
+`ubuntu_snapshot` and `ubuntu_snapshot_base_url` are optional; their defaults
+pin the build to one `snapshot.ubuntu.com` snapshot
+([docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md)). The build VM therefore
+needs HTTPS access to `snapshot.ubuntu.com`, or to a mirror of it named by
+`ubuntu_snapshot_base_url`, rather than to `archive.ubuntu.com` and
+`ports.ubuntu.com`. When the snapshot is unreachable, the installer aborts and
+Packer reports only "Timeout waiting for SSH" once `ssh_timeout` (60 minutes
+by default) passes; the reason is in the installer's serial log. Provisioning
+uploads `image-tests/test_ubuntu_snapshot.py`, so a caller that stages the
+project must include it.
 
 The Make targets accept `SSH_PRIVATE_KEY_FILE` and `SSH_PUBLIC_KEY_FILE` as an
 optional pair. When both are set, they must be absolute paths. Make verifies
@@ -426,6 +458,11 @@ Packer inputs and output state while preserving the downloaded ISO and prepared
 packages. `make clean-fde-output` and `make clean-non-fde-output` additionally
 remove the selected variant's completed output.
 
+### Optional IMDS node attestor
+
+To include IMDS, pass the [package's local-file inputs](packages/spire-agent/README.md#optional-dsx-imds-agent)
+to the image Make target. Without them, TPM remains the default.
+
 ## Full-disk-encryption (FDE) variant
 
 An opt-in build that lays down an LVM-on-LUKS2 root volume via the Ubuntu
@@ -506,32 +543,23 @@ make run-vm QCOW=packer/output-non-fde/nvke-node-non-fde-ubuntu-26.04.1-arm64.qc
 
 ## Release
 
-An `os-image/vX.Y.Z` tag (or `os-image/vX.Y.Z-rc.N`) runs
-`.github/workflows/os-image-artifact.yml`, which builds and validates the FDE
-and non-FDE images for both architectures and, only if that succeeds, publishes
-the qcow2s to NVCR, and to S3 with each one's SBOM and checksums beside it
-and `nvke-os-image-check`. GHCR
-gets them as OCI artifacts under arch-suffixed `sha-<commit>` tags
-(`main-sha-<commit>` from a run on `main`) — not one multi-platform manifest
-shared across arches, see the workflow's header comment for why. The version
-tags on GHCR are pushed only when the repository variable `NVKE_GITHUB_PUBLISH`
-names `os-image` (see `docs/artifact-publication.md`).
+For an installation, [build the OS image](#build-the-os-image), then follow
+[Build and host node OS images](../docs/operate/build-node-images.md) to serve
+your image to your machines.
+
+### Internal maintainer publication
+
+The publication pipeline produces private artifacts for internal use. Its
+registries and release CDN are not a supported download path for external
+users. Maintainers can find the tag triggers, destinations and publication
+controls in the [artifact publication reference](../docs/artifact-publication.md).
+
+A `vX.Y.Z` release tag runs `.github/workflows/os-image-artifact.yml` to
+build, validate and publish the private node images.
 
 The workflow selects the source-owned Make collection target for each matrix
 variant. Make copies the final QCOW2 under its existing basename and verifies
-that the publication copy is byte-identical. Existing `oras pull` output
-remains one qcow2.
-
-The pulled file keeps the name Packer gave it, so it carries the Ubuntu point
-release and the architecture and two arches can share a directory:
-
-```bash
-oras pull ghcr.io/dsx-ai-factory/nvke/os-image-fde:vX.Y.Z-amd64 --platform linux/amd64
-oras pull ghcr.io/dsx-ai-factory/nvke/os-image-fde:vX.Y.Z-arm64 --platform linux/arm64
-oras pull ghcr.io/dsx-ai-factory/nvke/os-image-non-fde:vX.Y.Z-amd64 --platform linux/amd64
-oras pull ghcr.io/dsx-ai-factory/nvke/os-image-non-fde:vX.Y.Z-arm64 --platform linux/arm64
-# -> nvke-node-{fde,non-fde}-ubuntu-26.04.1-{amd64,arm64}.qcow2
-```
+that the publication copy is byte-identical.
 
 **FDE security note**: the published image's `LUKS_PASSPHRASE` is the
 shared, documented build-time placeholder (`changeit`), baked into both a

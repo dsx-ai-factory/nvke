@@ -148,12 +148,14 @@ none of this: they substitute synthetic values, so
 wherever it runs.
 
 For `forge-perf.yaml`, where `FORGE_PERF_INSTANCE_TYPE_CPU_ID` is the id of the
-high memory CPU type `cpu.himem.t1`:
+high memory CPU type `cpu.himem.t1`. A Forge API key belongs to an org, so this
+file sets `apiKeyEnv: FORGE_PERF_API_KEY` and the suite reads the key from that
+variable. A Forge environment that sets none reads `FORGE_API_KEY`.
 
 ```bash
 export FORGE_PERF_ORG_ID=… FORGE_PERF_SITE_ID=… FORGE_PERF_VPC_ID=… FORGE_PERF_SUBNET_ID=…
 export FORGE_PERF_SSH_KEY_GROUP_ID=… FORGE_PERF_JUMP_HOST=… FORGE_PERF_TELEPORT_LOGIN=…
-export FORGE_PERF_INSTANCE_TYPE_CPU_ID=…
+export FORGE_PERF_INSTANCE_TYPE_CPU_ID=… FORGE_PERF_CONTROL_PLANE_VIP=…
 ```
 
 ## What is deliberately absent
@@ -200,7 +202,9 @@ One thing will stop you, and it is worth knowing before you start.
 subnet or by **VPC prefix**, never both, and which one is a property of the
 fabric rather than a choice. A site declares `subnetID` or `vpcPrefixID`
 accordingly, and declaring both is rejected on lookup. site-1 attaches by
-subnet, site-2 by prefix.
+subnet, site-2 by prefix. A DSX datahall whose hosts have no managed DPU has
+neither: its VPC is FLAT, so it declares `autoNetwork: true` and NiCO attaches
+each instance itself, the tenant's machines included.
 
 **Enumerating instance types is awkward.** A Forge instance-type list caps at
 twenty rows and ignores every filter, so discovering the rest means reading
@@ -248,7 +252,10 @@ never a reused one.
 **Credentials are per datahall.** The names are derived from the key:
 `DSX_<DATAHALL>_SSA_CLIENT_ID` and `_SECRET`, exchanged for a bearer token at
 the issuer in `SSA_ISSUER`. A client scoped to one datahall cannot be picked up
-by a run against another, and a second datahall needs no code.
+by a run against another, and a second datahall needs no code. A datahall that
+mints elsewhere names the path on its own API host with `issuerPath`, such as
+a Keycloak realm's `/realms/<realm>/protocol/openid-connect`, and one whose API
+is served under a private CA supplies the PEM as `DSX_<DATAHALL>_CA_CERT`.
 
 **`full` runs, and picks its own tenant.** Every stage runs on DSX: the
 datahall has its own tenant spec, so a `full` run builds the site and then a

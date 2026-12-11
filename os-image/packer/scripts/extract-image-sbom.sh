@@ -2,15 +2,19 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Write an SPDX SBOM for a finished node qcow2.
+# Write an SPDX and a CycloneDX 1.6 SBOM for a finished node qcow2.
 #
-# Usage: extract-image-sbom.sh <disk.qcow2> <out.spdx.json>
+# Usage: extract-image-sbom.sh <disk.qcow2> <out.spdx.json> <out.cdx.json>
+#
+# The CycloneDX document is reconciled with dpkg by finish-image-sbom.py, then
+# validated against the 1.6 schema. With NVKE_OS set to an nvke-os binary, its
+# manifest of the same dpkg database must agree with the SBOM's package count.
 #
 # The document describes the disk that was just built, not this source tree:
 # the package set is read out of the image's own dpkg database. A node runs
 # what curtin and provision.sh left on the root filesystem, which is not
-# derivable from the Packer templates -- the autoinstall pulls whatever the
-# Ubuntu archive is serving on build day, and provision.sh then purges a
+# derivable from the Packer templates -- the autoinstall takes the versions
+# the build's pinned Ubuntu snapshot carries, and provision.sh then purges a
 # kernel flavor and fifteen firmware packages back out again.
 #
 # Subject granularity is the OS package, not the file or the Go module. The
@@ -27,8 +31,10 @@
 
 set -euo pipefail
 
-DISK="${1:?usage: extract-image-sbom.sh <disk.qcow2> <out.spdx.json>}"
-OUT="${2:?usage: extract-image-sbom.sh <disk.qcow2> <out.spdx.json>}"
+USAGE="usage: extract-image-sbom.sh <disk.qcow2> <out.spdx.json> <out.cdx.json>"
+DISK="${1:?${USAGE}}"
+OUT="${2:?${USAGE}}"
+OUT_CDX="${3:?${USAGE}}"
 
 # Only the FDE image needs it. Empty is the correct value for the non-FDE
 # image, which has no LUKS container to open.
@@ -38,7 +44,10 @@ LUKS_PASSPHRASE="${LUKS_PASSPHRASE:-}"
 # for a libvirt session, which no runner here has.
 export LIBGUESTFS_BACKEND="${LIBGUESTFS_BACKEND:-direct}"
 
-for tool in guestfish syft tar jq; do
+# cyclonedx-cli is a .NET binary that aborts without libicu unless this is set.
+export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT="${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-1}"
+
+for tool in guestfish syft tar jq python3 cyclonedx; do
   command -v "${tool}" >/dev/null || {
     echo "::error::${tool} is not on PATH" >&2
     exit 1
@@ -74,7 +83,7 @@ ensure_appliance_kernel
 #     from the command's signature.
 WORK="$(mktemp -d)"
 ROOT="${WORK}/root"
-mkdir -p "${ROOT}/var/lib/dpkg" "${ROOT}/etc" "${ROOT}/usr/lib"
+mkdir -p "${ROOT}/var/lib/dpkg" "${ROOT}/etc" "${ROOT}/usr/lib" "${ROOT}/usr/share/doc"
 
 # One appliance for the whole sequence: booting it is the expensive part, and
 # finding the root filesystem takes several steps that each need a decision
@@ -161,6 +170,12 @@ gf download /usr/lib/os-release "${ROOT}/usr/lib/os-release"
 
 tar -xf "${WORK}/dpkg.tar" -C "${ROOT}/var/lib/dpkg"
 
+# syft reads licenses from /usr/share/doc/<package>/copyright, all provision.sh leaves there.
+if [[ "$(gf is-dir /usr/share/doc)" == "true" ]]; then
+  gf tar-out /usr/share/doc "${WORK}/doc.tar"
+  tar -xf "${WORK}/doc.tar" -C "${ROOT}/usr/share/doc"
+fi
+
 # syft reads the distro from /etc/os-release, and without it every purl comes
 # out as a bare `pkg:deb/<name>` with no `distro=` qualifier -- which is what a
 # vulnerability matcher keys on to decide whether an Ubuntu security update
@@ -188,3 +203,27 @@ if [[ "${packages}" -lt 2 ]]; then
   exit 1
 fi
 echo "Wrote ${OUT}: ${packages} packages from $(basename "${DISK}")"
+
+# A second scan: no file metadata keeps files out of the CycloneDX components,
+# but would zero the SPDX document's file checksums.
+SYFT_FILE_METADATA_SELECTION=none syft scan "dir:${ROOT}" \
+  --output "cyclonedx-json@1.6=${OUT_CDX}" \
+  --source-name "$(basename "${DISK}")"
+
+python3 "$(dirname "${BASH_SOURCE[0]}")/finish-image-sbom.py" \
+  --status "${ROOT}/var/lib/dpkg/status" --sbom "${OUT_CDX}"
+cyclonedx validate --input-file "${OUT_CDX}" --input-format json --input-version v1_6 --fail-on-errors
+debs="$(jq '[.components[] | select(.purl // "" | startswith("pkg:deb/"))] | length' "${OUT_CDX}")"
+echo "Wrote ${OUT_CDX}: ${debs} packages from $(basename "${DISK}")"
+
+# The SBOM lists every package dpkg counts as present, so nvke-os manifest
+# reading the same database has to agree with it.
+if [[ -n "${NVKE_OS:-}" ]]; then
+  present="$("${NVKE_OS}" manifest --root "${ROOT}" --format json |
+    jq '[.packages[] | select(.status.state != "not-installed" and .status.state != "config-files")] | length')"
+  if [[ "${present}" != "${debs}" ]]; then
+    echo "::error::nvke-os manifest lists ${present} present packages; ${OUT_CDX} lists ${debs}" >&2
+    exit 1
+  fi
+  echo "nvke-os manifest agrees: ${present} present packages"
+fi

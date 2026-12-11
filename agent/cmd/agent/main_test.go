@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +27,8 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/test/bufconn"
+
+	server "github.com/dsx-ai-factory/nvke/agent/internal/agent"
 )
 
 type writerFunc func([]byte) (int, error)
@@ -247,7 +250,40 @@ func TestValidateAuthConfig(t *testing.T) {
 		{
 			name:    "tls-jwt without an exchange endpoint",
 			cfg:     AgentConfig{GRPCAuthMode: authModeTLSJWT},
-			wantErr: "requires --dsx-identity-exchange-url",
+			wantErr: "requires --dsx-identity-exchange-url or --dsx-identity-metadata-url",
+		},
+		{
+			name: "tls-jwt with a metadata service",
+			cfg: AgentConfig{
+				GRPCAuthMode:             authModeTLSJWT,
+				DSXIdentityMetadataURL:   "http://169.254.169.254",
+				ControllerClientCABundle: "/etc/nvke/controller-ca.crt",
+			},
+		},
+		{
+			name: "tls-jwt with both token sources",
+			cfg: AgentConfig{
+				GRPCAuthMode:           authModeTLSJWT,
+				DSXIdentityExchangeURL: "https://identity.example.test/v1/exchange",
+				DSXIdentityMetadataURL: "http://169.254.169.254",
+			},
+			wantErr: "mutually exclusive",
+		},
+		{
+			name: "metadata service without external mTLS",
+			cfg: AgentConfig{
+				GRPCAuthMode:           authModeTLSJWT,
+				DSXIdentityMetadataURL: "http://169.254.169.254",
+			},
+			wantErr: "--dsx-identity-metadata-url requires --nvke-controller-client-ca-bundle",
+		},
+		{
+			name: "metadata service without tls-jwt",
+			cfg: AgentConfig{
+				GRPCAuthMode:           authModeSPIFFEMTLS,
+				DSXIdentityMetadataURL: "http://169.254.169.254",
+			},
+			wantErr: "--dsx-identity-metadata-url requires --grpc-auth-mode=tls-jwt",
 		},
 		{
 			name:    "unknown mode",
@@ -380,6 +416,89 @@ func TestControllerClientCABundleName(t *testing.T) {
 			if got := *bundle; got != tc.want {
 				t.Fatalf("controller client CA bundle = %q, want %q", got, tc.want)
 			}
+		})
+	}
+}
+
+func TestControlPlaneEndpointGateFlags(t *testing.T) {
+	const (
+		file     = "--control-plane-endpoint-gate-file=/var/lib/nvke/gate"
+		iface    = "--control-plane-endpoint-backend-interface=eth0"
+		settle   = "--control-plane-endpoint-gate-settle="
+		unitText = "--control-plane-endpoint-gate-file /var/lib/nvke/control-plane-endpoint.gate " +
+			"--control-plane-endpoint-backend-interface eth0 --control-plane-endpoint-gate-settle 10s"
+	)
+	gate := func(file, backendInterface string, settle time.Duration) server.ControlPlaneEndpointGate {
+		return server.ControlPlaneEndpointGate{File: file, BackendInterface: backendInterface, Settle: settle}
+	}
+	// A folder that exists, as the folder of the gate file does on a node.
+	existingDir := t.TempDir()
+	absentFile := filepath.Join(existingDir, "control-plane-endpoint.gate")
+
+	tests := []struct {
+		name    string
+		args    []string
+		want    server.ControlPlaneEndpointGate
+		wantErr string
+	}{
+		// The form the flags take in AGENT_ARGS, with a space before each value.
+		{name: "gate file, backend interface and settle time", args: strings.Fields(unitText), want: gate("/var/lib/nvke/control-plane-endpoint.gate", "eth0", 10*time.Second)},
+		{name: "no gate flag means no gate", want: gate("", "", 10*time.Second)},
+		{name: "a settle time alone means no gate", args: []string{settle + "30s"}, want: gate("", "", 30*time.Second)},
+		{name: "the settle time defaults to 10 seconds", args: []string{file, iface}, want: gate("/var/lib/nvke/gate", "eth0", 10*time.Second)},
+		{name: "a settle time of zero closes the sockets at once", args: []string{file, iface, settle + "0"}, want: gate("/var/lib/nvke/gate", "eth0", 0)},
+		{name: "a gate file needs a backend interface", args: []string{file}, wantErr: "--control-plane-endpoint-gate-file requires --control-plane-endpoint-backend-interface"},
+		{name: "a backend interface needs a gate file", args: []string{iface}, wantErr: "--control-plane-endpoint-backend-interface requires --control-plane-endpoint-gate-file"},
+		{
+			name:    "a gate file must be an absolute path",
+			args:    []string{"--control-plane-endpoint-gate-file=gate", iface},
+			wantErr: `--control-plane-endpoint-gate-file must be an absolute path, got "gate"`,
+		},
+		{name: "a settle time must not be negative", args: []string{file, iface, settle + "-1s"}, wantErr: "--control-plane-endpoint-gate-settle must not be negative"},
+		{
+			name:    "a gate file must not be an existing directory",
+			args:    []string{"--control-plane-endpoint-gate-file=" + existingDir, iface},
+			wantErr: `--control-plane-endpoint-gate-file must not be a directory, got "` + existingDir + `"`,
+		},
+		// A path of this form names a directory also when nothing exists there.
+		{
+			name:    "a gate file must not end with a separator",
+			args:    []string{"--control-plane-endpoint-gate-file=" + absentFile + "/", iface},
+			wantErr: `--control-plane-endpoint-gate-file must not be a directory, got "` + absentFile + `/"`,
+		},
+		{
+			name:    "a gate file must not end with a dot element",
+			args:    []string{"--control-plane-endpoint-gate-file=" + absentFile + "/.", iface},
+			wantErr: `--control-plane-endpoint-gate-file must not be a directory, got "` + absentFile + `/."`,
+		},
+		{
+			name:    "a gate file must not end with a parent element",
+			args:    []string{"--control-plane-endpoint-gate-file=" + absentFile + "/..", iface},
+			wantErr: `--control-plane-endpoint-gate-file must not be a directory, got "` + absentFile + `/.."`,
+		},
+		// No file is the open gate, so the file is absent on each normal start.
+		{
+			name: "a gate file that does not exist yet in an existing directory is accepted",
+			args: []string{"--control-plane-endpoint-gate-file=" + absentFile, iface},
+			want: gate(absentFile, "eth0", 10*time.Second),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := flag.NewFlagSet("agent", flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			read := registerControlPlaneEndpointGateFlags(fs)
+			require.NoError(t, fs.Parse(tc.args))
+
+			err := validateEndpointGateConfig(read())
+
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, read())
 		})
 	}
 }

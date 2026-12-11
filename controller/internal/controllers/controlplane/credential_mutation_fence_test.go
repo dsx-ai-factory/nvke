@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/api/serviceerror"
-	temporalapi "go.temporal.io/api/workflowservice/v1"
 	tc "go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
@@ -28,7 +27,7 @@ type fencedTemporal struct {
 	started bool
 }
 
-func (r *fencedTemporal) DescribeWorkflowExecution(context.Context, string, string) (*temporalapi.DescribeWorkflowExecutionResponse, error) {
+func (r *fencedTemporal) DescribeWorkflow(context.Context, string, string) (*tc.WorkflowExecutionDescription, error) {
 	return nil, serviceerror.NewNotFound("not found")
 }
 
@@ -52,7 +51,7 @@ func TestControlPlaneJoinDefersDuringCredentialOperation(t *testing.T) {
 			r := &reconciler{cfg: config.Config{}, logger: slog.New(slog.DiscardHandler), controllerTemporalClient: temporal}
 			cluster := db.Cluster{ID: uuid.New(), Conditions: db.ClusterConditions{Provisioned: db.NewCondition(true, "ready"), UpdateInProgress: &db.UpdateInProgress{Type: owner}}}
 			cp := &controlPlane{nodes: []db.Node{readyNode("replacement", time.Now())}}
-			inFlight, err := r.reconcileControlPlaneJoins(t.Context(), cluster, cp)
+			inFlight, err := r.reconcileControlPlaneJoins(t.Context(), cluster, cp, true)
 			require.NoError(t, err)
 			require.False(t, inFlight)
 			require.False(t, temporal.started)

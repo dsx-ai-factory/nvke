@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dsx-ai-factory/nvke/auth/authn"
-
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllerconfig"
 )
@@ -103,6 +101,8 @@ credentialMonitoring:
   inspectionInterval: 1h
   observationMaxAge: 3h
   warningDays: 45
+controlPlaneFailureDomainFallback:
+  gracePeriod: 15m
 kubeadmImageRepository: registry.k8s.io
 cniImageRegistry: ""
 installCNIAfterInit: false
@@ -196,6 +196,7 @@ apiAuth:
 	assert.Equal(t, time.Hour, cfg.CredentialMonitoring.InspectionInterval.Duration)
 	assert.Equal(t, 3*time.Hour, cfg.CredentialMonitoring.ObservationMaxAge.Duration)
 	assert.Equal(t, 45, cfg.CredentialMonitoring.WarningDays)
+	assert.Equal(t, 15*time.Minute, cfg.ControlPlaneFailureDomainFallback.GracePeriod.Duration)
 	assert.Equal(t, "dsxImds", cfg.NodeAgent.SpireAttestationMethod)
 	assert.Equal(t, "acme", cfg.NodeAgent.DSXImds.OperatorTenant)
 	assert.Equal(t, exampleChecksum, cfg.NodeAgent.DSXImds.PluginChecksum)
@@ -481,9 +482,18 @@ func TestValidateNodeAgentAttestationMethod(t *testing.T) {
 		name          string
 		spiffeEnabled bool
 		method        string
+		providers     string // replaces attestationConfig's [nico] when set
 		wantErr       string
 	}{
 		{name: "tpm needs nothing else", method: "tpm"},
+		{name: "launchLayer without SPIFFE", method: "tpm", providers: "[nico, launchLayer]"},
+		{
+			name:          "launchLayer with SPIFFE and tpm",
+			spiffeEnabled: true,
+			method:        "tpm",
+			providers:     "[nico, launchLayer]",
+			wantErr:       `spireAttestationMethod must be "dsxImds" when supportedInfraProviders includes "launchLayer" and spire.spiffeEnabled is true, got "tpm"`,
+		},
 		{name: "joinToken with SPIFFE", spiffeEnabled: true, method: "joinToken"},
 		{
 			name:    "joinToken without SPIFFE",
@@ -512,7 +522,11 @@ func TestValidateNodeAgentAttestationMethod(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := controllerconfig.Load(writeConfig(t, attestationConfig(tt.spiffeEnabled, tt.method)))
+			yaml := attestationConfig(tt.spiffeEnabled, tt.method)
+			if tt.providers != "" {
+				yaml = strings.Replace(yaml, "supportedInfraProviders: [nico]", "supportedInfraProviders: "+tt.providers, 1)
+			}
+			_, err := controllerconfig.Load(writeConfig(t, yaml))
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 				return
@@ -1019,6 +1033,11 @@ func TestValidateNodeMetadataAllowlistedLabelKeys(t *testing.T) {
 			want: []string{"k8s.io/custom", "node-role.kubernetes.io/worker"},
 		},
 		{
+			name: "accepts the worker and monitoring node-role keys",
+			line: "nodeMetadataAllowlistedLabelKeys: [node-role.kubernetes.io/worker, node-role.kubernetes.io/monitoring]\n",
+			want: []string{"node-role.kubernetes.io/worker", "node-role.kubernetes.io/monitoring"},
+		},
+		{
 			name: "accepts a key outside the reserved domains",
 			line: "nodeMetadataAllowlistedLabelKeys: [nvidia.com/gpu, nodegroup]\n",
 			want: []string{"nvidia.com/gpu", "nodegroup"},
@@ -1127,6 +1146,36 @@ teleport:
 	})
 }
 
+func TestValidateControlPlaneFailureDomainFallbackGracePeriod(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		section string
+		want    time.Duration
+		wantErr bool
+	}{
+		{name: "absent section leaves the controller default", section: ""},
+		{name: "positive grace period", section: "controlPlaneFailureDomainFallback:\n  gracePeriod: 3m\n", want: 3 * time.Minute},
+		{name: "zero grace period", section: "controlPlaneFailureDomainFallback:\n  gracePeriod: 0s\n", wantErr: true},
+		{name: "negative grace period", section: "controlPlaneFailureDomainFallback:\n  gracePeriod: -1m\n", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			file, err := controllerconfig.Load(writeConfig(t, minimalConfig+tc.section))
+			if tc.wantErr {
+				require.ErrorContains(t, err, "controlPlaneFailureDomainFallback: gracePeriod must be greater than 0")
+				return
+			}
+			require.NoError(t, err)
+			var cfg config.Config
+			file.ApplyTo(&cfg)
+			assert.Equal(t, tc.want, cfg.ControlPlaneFailureDomainFallbackGracePeriod)
+		})
+	}
+}
+
 // Both cases exercise metav1.Duration's own UnmarshalJSON, not custom code in
 // this package: a bare number is not the JSON string it requires, and an
 // unparsable string fails time.ParseDuration. Asserting on them here is a
@@ -1223,23 +1272,6 @@ func TestControlPlaneVIPOverrideConfiguration(t *testing.T) {
 	}
 }
 
-// exampleAPIAuth is an enabled apiAuth section that passes auth/authn's rules.
-func exampleAPIAuth() controllerconfig.APIAuthConfig {
-	return controllerconfig.APIAuthConfig{
-		Enabled:   true,
-		Audiences: []string{"https://nke.example.internal"},
-		Issuers: []authn.Issuer{{
-			Name:       "local-kubernetes",
-			Issuer:     "https://kubernetes.default.svc.cluster.local",
-			JWKS:       &authn.JWKSKeys{URI: "https://kubernetes.default.svc/openid/v1/jwks"},
-			Algorithms: []string{"RS256"},
-			Admit: &authn.Admit{
-				ServiceAccounts: []authn.ServiceAccountRule{{Namespace: "nke-clients"}},
-			},
-		}},
-	}
-}
-
 // apiAuthIssuer is one valid issuer, indented to sit under apiAuth.issuers.
 const apiAuthIssuer = `
     - name: local-kubernetes
@@ -1287,7 +1319,7 @@ func TestValidateAPIAuth(t *testing.T) {
 			wantErr: "apiAuth: issuers is required",
 		},
 		{
-			name: "an issuer without admit is refused, as authn.Load refuses it",
+			name: "an issuer without admit is refused",
 			apiAuth: "apiAuth:\n  enabled: true\n  audiences: [\"https://nke.example.internal\"]\n  issuers:\n" +
 				"    - name: local-kubernetes\n" +
 				"      issuer: \"https://kubernetes.default.svc.cluster.local\"\n" +
@@ -1296,7 +1328,7 @@ func TestValidateAPIAuth(t *testing.T) {
 			wantErr: "apiAuth: issuers[0] (local-kubernetes): admit is required",
 		},
 		{
-			name:    "apiVersion belongs to the standalone file, not this section",
+			name:    "apiVersion belonged to the retired auth.yaml, not this section",
 			apiAuth: "apiAuth:\n  apiVersion: auth.nvke.nvidia.com/v1alpha1\n  enabled: true\n  audiences: [\"https://nke.example.internal\"]\n  issuers:" + apiAuthIssuer,
 			wantErr: `unknown field "apiAuth.apiVersion"`,
 		},
@@ -1334,9 +1366,20 @@ func TestValidateAPIAuth(t *testing.T) {
 	}
 }
 
-// permissive lives under apiAuth. It applies to whichever source configures
-// authentication, so it loads while the section is off, and the old top-level
-// key is refused with a pointer to the new one.
+// apiAuth refuses a null service account name.
+func TestAPIAuthRefusesNullServiceAccountName(t *testing.T) {
+	t.Parallel()
+
+	const wantErr = `apiAuth: issuers[0] (local-kubernetes): admit: serviceAccounts[0]: name is null; ` +
+		`remove the key to match any service account in namespace "nke-clients", or set a name`
+	apiAuth := "apiAuth:\n  enabled: true\n  audiences: [\"https://nke.example.internal\"]\n  issuers:" +
+		apiAuthIssuer + "            name:\n"
+	_, err := controllerconfig.Load(writeConfig(t, minimalConfigWithoutAPIAuth+apiAuth))
+	require.ErrorContains(t, err, wantErr)
+}
+
+// permissive lives under apiAuth and requires the section to be on. The old
+// top-level key is refused with a pointer to the new one.
 func TestAPIAuthPermissive(t *testing.T) {
 	t.Parallel()
 
@@ -1347,7 +1390,7 @@ func TestAPIAuthPermissive(t *testing.T) {
 		wantErr        string
 	}{
 		{name: "absent is enforcing", config: offAPIAuth},
-		{name: "set while off, for AUTH_CONFIG_PATH", config: offAPIAuth + "  permissive: true\n", wantPermissive: true},
+		{name: "set while off is refused", config: offAPIAuth + "  permissive: true\n", wantErr: "permissive is true but enabled is false"},
 		{
 			name:           "set while on",
 			config:         "apiAuth:\n  enabled: true\n  permissive: true\n  audiences: [\"https://nke.example.internal\"]\n  issuers:" + apiAuthIssuer,
@@ -1381,38 +1424,51 @@ func TestAPIAuthPermissive(t *testing.T) {
 	}
 }
 
-// The two sources could disagree about who is admitted, so neither wins.
-func TestCheckAuthSource(t *testing.T) {
+func TestLoadKubeVipASNs(t *testing.T) {
 	t.Parallel()
 
-	const path = "/etc/nke/auth/auth.yaml"
 	tests := []struct {
-		name    string
-		apiAuth controllerconfig.APIAuthConfig
-		path    string
-		wantErr string
+		name          string
+		settings      string
+		localASN      uint32
+		staticPeerASN uint32
 	}{
-		{name: "neither is off"},
-		{name: "apiAuth alone", apiAuth: exampleAPIAuth()},
-		{name: "AUTH_CONFIG_PATH alone", path: path},
+		{name: "omitted", localASN: 65100, staticPeerASN: 4294967000},
+		{name: "empty", settings: "kubeVip: {}\n", localASN: 65100, staticPeerASN: 4294967000},
+		{name: "null", settings: "kubeVip: null\n", localASN: 65100, staticPeerASN: 4294967000},
+		{name: "local override", settings: "kubeVip:\n  localASN: 64512\n", localASN: 64512, staticPeerASN: 4294967000},
+		{name: "peer override", settings: "kubeVip:\n  staticPeerASN: 4200000000\n", localASN: 65100, staticPeerASN: 4200000000},
 		{
-			name:    "both are refused, naming the path",
-			apiAuth: exampleAPIAuth(),
-			path:    path,
-			wantErr: `configured twice: apiAuth.enabled is true in nvke-controller-config and AUTH_CONFIG_PATH is "/etc/nke/auth/auth.yaml"`,
+			name:          "both overrides",
+			settings:      "kubeVip:\n  localASN: 64512\n  staticPeerASN: 4200000000\n",
+			localASN:      64512,
+			staticPeerASN: 4200000000,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			file := controllerconfig.Config{APIAuth: tt.apiAuth}
-			err := file.CheckAuthSource(tt.path)
-			if tt.wantErr == "" {
-				require.NoError(t, err)
-				return
-			}
-			require.ErrorContains(t, err, tt.wantErr)
+			file, err := controllerconfig.Load(writeConfig(t, minimalConfig+tt.settings))
+			require.NoError(t, err)
+			var cfg config.Config
+			file.ApplyTo(&cfg)
+			require.Equal(t, tt.localASN, cfg.KubeVip.LocalASN)
+			require.Equal(t, tt.staticPeerASN, cfg.KubeVip.StaticPeerASN)
 		})
+	}
+}
+
+func TestValidateKubeVipASNs(t *testing.T) {
+	t.Parallel()
+
+	for _, key := range []string{"localASN", "staticPeerASN"} {
+		for _, value := range []string{"0", "-1", "4294967296", "1.5", "invalid", "true"} {
+			t.Run(key+"/"+value, func(t *testing.T) {
+				t.Parallel()
+				_, err := controllerconfig.Load(writeConfig(t, minimalConfig+"kubeVip:\n  "+key+": "+value+"\n"))
+				require.Error(t, err)
+			})
+		}
 	}
 }

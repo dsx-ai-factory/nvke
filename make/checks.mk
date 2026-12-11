@@ -5,7 +5,6 @@
 # target explicitly installs its pinned tool (credential-alerts-check).
 
 CHART ?= controller/deploy/charts/controller
-NKTP_CHART ?= nktp/deploy/charts/nktp
 
 define require_command
 command -v $(1) >/dev/null 2>&1 || { \
@@ -81,46 +80,33 @@ name-check: ## Fail on tokens that carry a banned name outside the allowlist, or
 	@python3 -B ./hack/name-check.py --mode $(NAME_CHECK_MODE)
 	@python3 -B ./hack/removed-settings-check.py
 
-# The version every nightly beta and release candidate is tagged with. A wrong
-# answer is pushed as a tag rather than reported, so the bump rules are tested
-# against fixture repositories.
-next-tag-test: ## Test the release version rules in release/hack/next-tag.sh. (run by the merge gate)
+# The version every nightly beta and release candidate is tagged with, and the
+# version every publisher pushes under. A wrong answer is pushed as a tag or an
+# artifact rather than reported, so both are tested against fixture repositories.
+next-tag-test: ## Test the release version rules in release/hack/next-tag.sh and describe-version.sh. (run by the merge gate)
 	@$(call require_command,python3)
 	@python3 -B ./release/hack/test_next_tag.py
+	@python3 -B ./release/hack/test_describe_version.py
 
-CHART_CRDS_KUSTOMIZE := controller/deploy/release-crds
-CHART_CRDS_FILE := $(CHART)/files/crds.yaml
+# The generator writes here whatever CHART is set to, so the path is not derived
+# from the overridable CHART.
+RELEASE_CRD_DIR := controller/deploy/charts/controller/files/crds
 
-.PHONY: chart-crds chart-crds-check
-chart-crds: ## Regenerate the release CRDs the controller chart installs.
-	@# Pinned kubectl: the rendered bytes are compared, so the renderer has to
-	@# be the same one everywhere or the check below fails on version drift.
+.PHONY: chart-crds-check chart-crds-render-check
+chart-crds-check: ## Verify each component's committed CRDs against its own generator.
+	@# The NVKE controller (controller/k8s-apis) and management-engine each generate
+	@# and install their own CRDs, and the two sets may differ, so each generator
+	@# is checked against its own committed files.
+	@$(MAKE) --no-print-directory -C controller/k8s-apis generate manifests
+	@$(MAKE) --no-print-directory -C management-engine manifests-state
+	git diff --exit-code -- $(RELEASE_CRD_DIR) controller/k8s-apis/v1/zz_generated.deepcopy.go management-engine/config/crd/bases management-engine/apis/v1/zz_generated.deepcopy.go
+	@test -z "$$(git ls-files --others --exclude-standard -- $(RELEASE_CRD_DIR) management-engine/config/crd/bases)" || { echo "Commit generated schemas"; exit 1; }
 	@$(call require_tool,kubectl,$(KUBECTL_VERSION))
-	@mkdir -p "$(dir $(CHART_CRDS_FILE))"
-	@{ \
-		printf '%s\n' \
-			'# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.' \
-			'# SPDX-License-Identifier: Apache-2.0' \
-			'#' \
-			'# GENERATED FILE -- do not edit. Regenerate with `make chart-crds`.' \
-			'#' \
-			'# `kubectl kustomize $(CHART_CRDS_KUSTOMIZE)`: the release CRDs from' \
-			'# management-engine/config/crd/bases plus the annotations only the chart needs.' \
-			'# Edit the Go types and regenerate there, or the overlay, then regenerate this.'; \
-		printf '%s\n' '---'; \
-		kubectl kustomize --load-restrictor=LoadRestrictionsNone $(CHART_CRDS_KUSTOMIZE); \
-	} > "$(CHART_CRDS_FILE)"
-	@echo "  wrote $(CHART_CRDS_FILE)"
+	kubectl kustomize management-engine/config/crd > /dev/null
 
-chart-crds-check: ## Verify the release CRDs in the controller chart are up to date.
-	@# Tracking first: git diff says nothing about an untracked path, so a
-	@# never-committed file would pass silently.
-	@git ls-files --error-unmatch "$(CHART_CRDS_FILE)" > /dev/null 2>&1 \
-		|| { echo "$(CHART_CRDS_FILE) is not tracked by git. Run 'make chart-crds' and commit it."; exit 1; }
-	@$(MAKE) --no-print-directory chart-crds
-	@git diff --exit-code -- "$(CHART_CRDS_FILE)" \
-		|| { echo "ERROR: $(CHART_CRDS_FILE) is stale. Run 'make chart-crds' and commit it."; exit 1; }
-	@echo "  $(CHART_CRDS_FILE) is up to date."
+chart-crds-render-check: ## Verify the controller chart renders the generated CRDs.
+	@$(call require_tool,helm,$(HELM_VERSION))
+	$(MAKE) --no-print-directory -C controller/k8s-apis test-chart-crds
 
 # helm lint and helm template both pass on a manifest Kubernetes would reject, so
 # kubeconform parses what was rendered. A chart that renders nothing also passes
@@ -194,38 +180,7 @@ credential-alerts-check: ## Validate credential alert rules, fixtures and the en
 	@$(call require_tool,kubeconform,$(KUBECONFORM_VERSION))
 	@CHART="$(CHART)" ./controller/hack/chart-credential-alerts-assertions.sh
 
-chart-check: lint-chart chart-rbac-check chart-package-check chart-identity-check chart-controller-config-check credential-alerts-check ## Run every chart check enforced by CI.
-
-.PHONY: nktp-chart-deps nktp-chart-lint nktp-chart-check
-
-# The dependency archives are downloaded, never committed; the chart's own
-# .gitignore keeps them out. `helm dependency build` refuses to run until every
-# repository in Chart.yaml has been added, so they are added here, read from
-# Chart.yaml rather than listed a second time. They go into a throwaway Helm
-# config, so your `helm repo list` is left alone. The build also fails when
-# Chart.lock no longer matches Chart.yaml.
-nktp-chart-deps: ## Download the NKTP chart's dependencies into its charts/ directory.
-	@$(call require_tool,helm,$(HELM_VERSION))
-	@set -eu; \
-	 dir=$$(mktemp -d); \
-	 trap 'rm -rf "$$dir"' EXIT HUP INT TERM; \
-	 export HELM_REPOSITORY_CONFIG="$$dir/repositories.yaml" HELM_REPOSITORY_CACHE="$$dir/cache"; \
-	 n=0; \
-	 for url in $$(awk '$$1 == "repository:" { print $$2 }' $(NKTP_CHART)/Chart.yaml | sort -u); do \
-		n=$$((n + 1)); \
-		helm repo add "nktp-dep-$$n" "$$url" >/dev/null; \
-	 done; \
-	 helm dependency build $(NKTP_CHART) --skip-refresh
-
-# Custom resources are validated against the CRDs this chart installs; see
-# nktp/hack/chart-validate.sh.
-nktp-chart-lint: nktp-chart-deps ## Lint and render the NKTP chart, then validate it.
-	@$(call require_tool,kubeconform,$(KUBECONFORM_VERSION))
-	@$(call require_command,yq)
-	@helm lint --strict $(NKTP_CHART)
-	@NKTP_CHART="$(NKTP_CHART)" CERT_MANAGER_VERSION="$(CERT_MANAGER_VERSION)" ./nktp/hack/chart-validate.sh
-
-nktp-chart-check: nktp-chart-lint ## Run every NKTP chart check enforced by CI. (run by the merge gate)
+chart-check: chart-crds-render-check lint-chart chart-rbac-check chart-package-check chart-identity-check chart-controller-config-check credential-alerts-check ## Run every chart check enforced by CI.
 
 # Use the same tool, Go version, waiver, and stale-waiver guard as
 # CI. The helper returns 3 for an unwaived finding and preserves tool failures.
@@ -356,7 +311,6 @@ gate: ## Run the merge-gate checks that work on a laptop.
 	@$(MAKE) --no-print-directory name-check
 	@$(MAKE) --no-print-directory -C deploy test
 	@$(MAKE) --no-print-directory chart-check
-	@$(MAKE) --no-print-directory nktp-chart-check
 	@$(MAKE) --no-print-directory -C controller generate-check
 	@$(MAKE) --no-print-directory -C cli provider-manifest-check
 	@$(MAKE) --no-print-directory -C cli docs-check

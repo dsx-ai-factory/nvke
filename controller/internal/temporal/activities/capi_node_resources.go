@@ -4,6 +4,7 @@
 package activities
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -101,14 +102,10 @@ func (a *Activities) CreateCAPIInfraMachineForNode(ctx context.Context, input Cr
 }
 
 func (a *Activities) createCAPISpireJoinToken(ctx context.Context, node db.Node) (string, string, error) {
-	if node.SpireAttestationMethod != db.SpireAttestationMethodJoinToken {
-		return "", "", nil
-	}
-	// A site stood up without SPIFFE has no SPIRE server to mint against, and no
-	// trust domain to build the alternate ID from. Asking anyway fails with
-	// "trust domain is missing", which is not retryable, so the node never gets
-	// a CAPI machine and the cluster sits in Provisioning for good.
-	if !node.SpiffeEnabled {
+	// A node with no SPIRE agent has nothing to mint for, and without SPIFFE
+	// there is no trust domain to build the alternate ID from. Minting anyway
+	// fails unretryably, so the node would never get a CAPI machine.
+	if !node.NeedsSpireAgent() || node.SpireAttestationMethod != db.SpireAttestationMethodJoinToken {
 		return "", "", nil
 	}
 
@@ -241,9 +238,16 @@ func (a *Activities) waitForCAPIMachineReady(ctx context.Context, input WaitForC
 	}, machine); err != nil {
 		return "", fmt.Errorf("failed to get CAPI machine: %w", err)
 	}
+	// Before the IP check: once the Machine has an IP, no later poll reaches the rotation path.
+	if node, err = a.finishFailureDomainMove(ctx, cluster.ID, node, machine); err != nil {
+		return "", err
+	}
 	advanceDeps := shared.MachineAdvanceDeps{
 		K8sClient:                  a.k8sClient,
 		ControlPlaneConfigSnapshot: a.controlPlaneConfigSnapshot,
+		RotateFailureDomain: func(ctx context.Context, node db.Node, machine *clusterv1.Machine, unavailable bool) (bool, error) {
+			return a.rotateFailureDomain(ctx, logger, cluster, node, machine, unavailable)
+		},
 	}
 	stuckMessage := ""
 	if machine.Spec.ProviderID == "" {
@@ -254,6 +258,9 @@ func (a *Activities) waitForCAPIMachineReady(ctx context.Context, input WaitForC
 				"nodeID", input.NodeID, "machine", machine.Name, "error", describeErr)
 		}
 		stuckMessage = describeMessage
+		if note := failureDomainWaitNote(node); note != "" {
+			stuckMessage = cmp.Or(stuckMessage, capiMachineInfrastructureReadyMessage(machine), input.NodeProvisioningConditionMessage) + "; " + note
+		}
 	}
 	if err := a.updateCAPIMachineWaitNodeCondition(ctx, input.NodeID, machine, input.NodeProvisioningConditionMessage, stuckMessage); err != nil {
 		return "", err

@@ -12,7 +12,7 @@ import (
 
 	"github.com/onsi/ginkgo/v2/reporters"
 
-	"github.com/dsx-ai-factory/nvke/release/internal/qualification"
+	"github.com/dsx-ai-factory/nvke/release/pkg/qualification"
 )
 
 const (
@@ -41,7 +41,7 @@ const summaryTestPlan = `{
           "capabilities": {"arch": "amd64", "gpu": "gb200", "kube": "1.36", "ubuntu": "24.04"},
           "dependencies": [
             {"name": "kube", "version": "1.36.3"},
-            {"name": "os-image-amd64", "url": "https://cdn.example/custom/nvke-node-non-fde-ubuntu-24.04.5-amd64.qcow2"}
+            {"name": "os-image-amd64", "url": "https://cdn.example/custom/nvke-node-non-fde-ubuntu-24.04.5-amd64.qcow2", "overridden": true}
           ]
         },
         {
@@ -175,6 +175,41 @@ func TestSummaryPlan(t *testing.T) {
 	}
 }
 
+// A version override reaches only the streams on its minor, so the summary marks
+// an entry overridden where the override chose it and not on the streams it
+// skipped, though the plan names the override for all of them.
+func TestSummaryPlanMarksOnlyWhatAnOverrideChose(t *testing.T) {
+	plan := `{
+  "subject": "nvke",
+  "version": "v0.25.0-rc.1",
+  "scope": "golden-path",
+  "overrides": ["kube"],
+  "combinations": [
+    {
+      "id": "c",
+      "streams": [
+        {"name": "s-1.36", "capabilities": {"kube": "1.36"}, "dependencies": [{"name": "kube", "version": "1.36.3", "overridden": true}]},
+        {"name": "s-1.37", "capabilities": {"kube": "1.37"}, "dependencies": [{"name": "kube", "version": "1.37.2"}]}
+      ]
+    }
+  ]
+}`
+	got, err := runSummaryCmd(t, "plan", "--plan", writeFile(t, "plan.json", plan))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Log("Testing: the stream the override chose is marked, and the one it skipped is not")
+	assertLines(t, got,
+		"##### Stream `s-1.36`",
+		"| kube | `1.36.3` |  | yes |",
+		"##### Stream `s-1.37`",
+		"| kube | `1.37.2` |  |  |",
+	)
+}
+
+// TestCapabilities checks which capabilities a stream's line shows and in what
+// order.
 func TestCapabilities(t *testing.T) {
 	tests := []struct {
 		name string
@@ -183,12 +218,36 @@ func TestCapabilities(t *testing.T) {
 	}{
 		{name: "every capability, in a fixed order", caps: map[string]string{"kube": "1.36", "ubuntu": "24.04", "gpu": "l40s", "arch": "amd64"}, want: "\narch `amd64` · GPU `l40s` · Ubuntu `24.04` · Kubernetes `1.36`\n"},
 		{name: "one the stream does not declare is left out", caps: map[string]string{"arch": "arm64", "kube": "1.36"}, want: "\narch `arm64` · Kubernetes `1.36`\n"},
+		{name: "the machine type and profile come beside the rest", caps: map[string]string{"profile": "perf", "machineType": "cpu", "arch": "amd64", "kube": "1.36"}, want: "\narch `amd64` · machine type `cpu` · Kubernetes `1.36` · profile `perf`\n"},
 		{name: "none is nothing", caps: nil, want: ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var b strings.Builder
 			capabilities(&b, tc.caps)
+			if b.String() != tc.want {
+				t.Errorf("got %q, want %q", b.String(), tc.want)
+			}
+		})
+	}
+}
+
+// TestParameters checks that a stream's run settings are shown in a fixed
+// order and that the ones it does not set are left out.
+func TestParameters(t *testing.T) {
+	tests := []struct {
+		name string
+		p    qualification.Parameters
+		want string
+	}{
+		{name: "every parameter, in a fixed order", p: qualification.Parameters{KapsBenchRecipes: []string{"nvke-scale/cluster-density-v2", "nvke-scale/scalability-node-density-cni"}, SuiteTimeoutMinutes: 215, TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, Environment: "forge-perf", TestGridGroup: "nvke-scale"}, want: "\nenvironment `forge-perf` · tenant workers `3` · monitoring workers `1` · tenant control-plane nodes `3` · suite timeout `215m` · TestGrid group `nvke-scale` · kaps-bench recipes `nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni`\n"},
+		{name: "one the stream does not set is left out", p: qualification.Parameters{TenantWorkers: 3}, want: "\ntenant workers `3`\n"},
+		{name: "none is nothing", p: qualification.Parameters{}, want: ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var b strings.Builder
+			parameters(&b, tc.p)
 			if b.String() != tc.want {
 				t.Errorf("got %q, want %q", b.String(), tc.want)
 			}

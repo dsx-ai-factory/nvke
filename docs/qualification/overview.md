@@ -65,12 +65,16 @@ these labels is applied to a pull request from this repository, or when a
 `vX.Y.Z-beta.N` tag is pushed. It is deliberately not on a schedule or on every
 push: it costs hardware, and a run nobody is watching is a run nobody acts on.
 A beta tag is cut once a night, so it adds one run rather than a stream of them.
+On the days named in the repository variable `NVKE_PERF_WEEKDAYS`, a beta tag
+push also runs the `perf` scope through the
+[`Qualify perf`](../../.github/workflows/qualify-perf.yml) workflow.
 
 | label | what it runs |
 |---|---|
-| `qualify-e2e` | `QUALIFY_E2E_SCOPE`, or `golden-path` when that is unset: Ubuntu 24.04 on GB200, both arches |
-| `qualify-e2e-l40s` | the `l40s` scope: Ubuntu 24.04 on L40S at site-1, amd64 |
-| `qualify-e2e-dsx` | the `dsx` scope: the DSX datahall, at stage `full` |
+| `qualify-e2e` | `QUALIFY_E2E_SCOPE`, or `golden-path` when that is unset: Ubuntu 24.04 on GB200, both arches, on Kubernetes 1.36 and 1.37 |
+| `qualify-e2e-l40s` | the `l40s` scope: Ubuntu 24.04 on L40S at site-1, amd64, on Kubernetes 1.36 and 1.37 |
+| `qualify-e2e-dsx` | the `dsx` scope: the DSX datahalls except GB300, at stage `full` by default |
+| `qualify-e2e-dsx-gb300` | the `dsx-gb300` scope: the GB300 datahall, at stage `full` by default |
 | `qualify-e2e-dry-run` | everything except joining Teleport and running the suite |
 
 The DSX label names its scope outright, where `qualify-e2e` takes whatever
@@ -99,12 +103,12 @@ deployment tag policy (`v*-beta.*`) rather than a reviewer. There is no
 ungated job and no ungated trigger left in this lane: a label or a dispatch
 alone, dry run included, cannot reach any credential without an approval.
 
-**Qualifying a beta.** A beta tag names a commit and carries no component tags,
-so resolving the components from their own tags would answer with the last
-release rather than with what that commit built. A tag push therefore asks for
-`resolution: commitDescribe`, which describes each component at the commit the
-tag marks, and the commit is derived from the version being qualified rather
-than given.
+**Qualifying a beta.** Every component is versioned by the repository's
+`vX.Y.Z` tags, so a tag push asks for `resolution: commitDescribe`, which
+describes each component at the commit the tag marks. On that commit the
+description is the tag itself, so every component resolves to the version being
+qualified. The commit is derived from the version being qualified rather than
+given.
 
 A tag push also ignores the `QUALIFY_E2E_*` variables that stand in for a
 dispatch input on a labelled run: the scope, the stage, keep-site, the image
@@ -113,12 +117,18 @@ asked for, so a beta qualifies `golden-path` at stage `full` from NVCR and keeps
 no machine, whatever they say. The run's resolved inputs name any of them that
 was set and not applied.
 
-`commitDescribe` is also the default, because a beta is what this lane
-qualifies nightly. A release qualification therefore has to select `gitTag`,
-by the `resolution` input or by the `QUALIFY_E2E_RESOLUTION` repository
-variable. Left on the default, a release resolves its components by describe
-and verifies the describe-named artifacts, which exist, so the run passes while
-qualifying builds other than the release-tagged ones.
+`commitDescribe` is also the default, and it is the right resolution for a
+release as well as a beta. An RC publishes nothing, and sits on the commit of
+the beta it was cut from as a lightweight tag, so `git describe` there names the
+beta: qualifying an RC resolves the beta's artifacts, which are the RC's. A
+signed RC tag would name versions nothing published (see
+[artifact-publication.md](../artifact-publication.md#pre-releases)). Once the
+commit also carries a release tag, `git describe` names the release, so a later
+qualification of its beta or RC resolves the release's artifacts, built from
+the same commit; check the resolved versions in the plan. Do not
+select `gitTag` for a
+qualification: it takes the highest `v*` tag in the repository, which is not
+necessarily the version being qualified.
 The plan records the commit and, for each component, the strategy that answered,
 so a run says afterwards how every version was arrived at.
 
@@ -157,6 +167,7 @@ Every run uploads the same artifacts whether it passed or failed:
 | `site-cluster-state.txt` | the controller namespace and every pod, read on the node — present after a failure past the bootstrap |
 | `site-bundle*.tar.gz` | the failure bundle: the node's state and logs, the cluster's objects, events and pod logs, and a timeline — present after a failure; a `site-bundle*.txt` note in its place says why there is none |
 | `tenant-diagnostics.json` | the tenant's nodes as the controller API reports them — present when a tenant failed |
+| `kaps-bench-results.tar.gz` | kaps-bench's output dir from every recipe it ran, absent when no recipe got far enough for kaps-bench to write one |
 | `tbot.log` | the Teleport bot, for when nothing could be reached at all |
 
 A red run is as likely to be the site as the code. [triage.md](triage.md) is how

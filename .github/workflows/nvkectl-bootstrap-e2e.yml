@@ -6,6 +6,10 @@
 #
 #   provisioned   cli/e2e/bootstrap/run.sh, `infra.provider: provisioned`: the
 #                 control-plane hosts are a fixed list of fake node containers.
+#                 With NVKECTL_E2E_SELF_ADOPT=1, set on this suite, the NVKE
+#                 stack is then installed on the site and its controller adopts
+#                 the cluster it runs on and adds nico-sim workers to it
+#                 (TestE2E_SelfAdopt).
 #   nico          cli/e2e/bootstrap/run-nico.sh, `infra.provider: nico`: CAPNICo
 #                 allocates the machines from nico-sim.
 #
@@ -61,6 +65,8 @@ on:
       # change has to run it too.
       - 'controller/**'
       - 'auth/**'
+      # The provisioned suite installs the site's stack from deploy/nico.
+      - 'deploy/**'
       # The controller image uses the root Go workspace, so changes to its
       # workspace files can break the image as well as controller source changes.
       - 'go.work'
@@ -114,8 +120,9 @@ jobs:
         arch: [amd64, arm64]
         # One job per suite and architecture, so a failure names the suite and
         # the suites do not share a host: each leaves its own images, networks
-        # and several GB of snapshots behind. The nico suite's release fixture
-        # is named for arm64 on both architectures, as the nico-e2e lane's is:
+        # and several GB of snapshots behind. The release fixture the nico
+        # suite and the provisioned suite's self-adopt workers use is named
+        # for arm64 on both architectures, as the nico-e2e lane's is:
         # the name is a label, and the nodes are built from the host's own.
         suite: [provisioned, nico]
         include:
@@ -139,7 +146,9 @@ jobs:
     # the node image build and the controller's three sequential control-plane
     # joins. The margin covers a cold image cache and a slow mirror; queue time
     # does not count.
-    timeout-minutes: 45
+    # The provisioned suite adds the site's stack install, the adoption and
+    # two NICo workers to that.
+    timeout-minutes: ${{ matrix.suite == 'provisioned' && 75 || 45 }}
     permissions:
       contents: read
     env:
@@ -246,7 +255,7 @@ jobs:
           raise_minimum fs.inotify.max_user_watches 1048576
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: true
@@ -273,7 +282,7 @@ jobs:
           done
 
       - name: Set up Helm
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ steps.versions.outputs.helm_version }}
 
@@ -404,6 +413,7 @@ jobs:
           # Without it a runner that lost gitleaks would skip the scan and
           # still pass, and the check would protect nothing.
           NVKECTL_E2E_REQUIRE_SECRET_SCAN: "1"
+          NVKECTL_E2E_SELF_ADOPT: "1"
         run: sudo -E env "PATH=$PATH" ./e2e/bootstrap/run.sh
 
       # Three control-plane nodes, as run.sh builds, so the two suites cover the
@@ -434,5 +444,18 @@ jobs:
           # only by failing the upload.
           name: nvkectl-bootstrap-e2e-diagnostics-${{ matrix.suite }}-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: cli/cluster-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # The kube-bench scan of the site cluster (run.sh stage 4d), on every
+      # provisioned run: the step above uploads diagnostics only on failure.
+      # run.sh scans cli/cluster-diagnostics/ for credentials before this step
+      # and deletes it when that scan finds anything.
+      - name: Upload CIS benchmark scan
+        if: always() && matrix.suite == 'provisioned'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nvkectl-bootstrap-e2e-kube-bench-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: cli/cluster-diagnostics/kube-bench/
           if-no-files-found: ignore
           retention-days: 7

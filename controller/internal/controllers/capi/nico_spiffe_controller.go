@@ -125,6 +125,10 @@ func (c *NicoSpiffeController) Reconcile(ctx context.Context, req ctrl.Request) 
 		logger.Info("Waiting for spire-attestation-method annotation to be set on Machine", "hostID", hostID)
 		return ctrl.Result{}, nil
 	}
+	if attestationMethod == "" {
+		logger.Debug("Node runs no SPIRE agent, skipping SPIRE agent path reconciliation", "hostID", hostID)
+		return ctrl.Result{}, nil
+	}
 	method := config.SpireAttestationMethod(attestationMethod)
 	spireAgentSpiffeIDPath, expectedPathPrefix := c.spireAgentSpiffeIDPath(nicoMachine, method)
 	if spireAgentSpiffeIDPath == "" {

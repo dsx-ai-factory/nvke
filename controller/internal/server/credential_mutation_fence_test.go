@@ -38,6 +38,9 @@ func TestCredentialOperationFencesControlPlaneNodePoolAPIsAndPreservesWorkerChan
 				if !cp {
 					tx.On("UpdateNodePool", mock.Anything, mock.Anything).Return(pool, nil).Once()
 				}
+				if op == "update_worker" {
+					tx.On("ListNodePoolCounts", mock.Anything, []db.NodePool{pool}).Return(map[uuid.UUID]db.NodePoolCounts{pool.ID: {}}, nil).Once()
+				}
 				if op == "update_cp" || op == "update_worker" {
 					response, err := service.UpdateNodePool(t.Context(), api.UpdateNodePoolRequestObject{NodePoolID: pool.ID, Body: &api.UpdateNodePoolRequest{}})
 					require.NoError(t, err)
@@ -93,7 +96,7 @@ func TestRenewalFencesControlPlaneNodeDelete(t *testing.T) {
 				tx := &testutil.MockTx{}
 				store := &testutil.MockDB{MockTx: tx}
 				store.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
-				tx.On("GetNode", mock.Anything, node.ID).Return(node, nil).Once()
+				tx.On("GetNode", mock.Anything, node.ID).Return(node, nil).Twice() // the handler's adopted check, then the delete guard
 				tx.On("GetClusterForUpdate", mock.Anything, cluster.ID).Return(cluster, nil).Once()
 				tx.On("GetNodeForUpdate", mock.Anything, node.ID).Return(node, nil).Once()
 				if !controlPlane {

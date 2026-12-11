@@ -99,6 +99,16 @@ func dig(t *testing.T, doc any, keys ...string) any {
 	return doc
 }
 
+func TestStackStorageClass(t *testing.T) {
+	if got := (Stack{}).StorageClass(); got != defaultStorageClassName {
+		t.Errorf("default StorageClass() = %q, want %q", got, defaultStorageClassName)
+	}
+	named := Stack{StorageClassManifest: "https://example/sc.yaml", StorageClassName: "fast"}
+	if got := named.StorageClass(); got != "fast" {
+		t.Errorf("named StorageClass() = %q, want fast", got)
+	}
+}
+
 func TestSBOMRender(t *testing.T) {
 	d := testSBOM().withDefaults()
 	d.DatabasePassword = "db-secret"
@@ -123,6 +133,9 @@ func TestSBOMRender(t *testing.T) {
 		if got := dig(t, controllerValues, strings.Split(keys, ".")...); got != want {
 			t.Errorf("controller %s = %v, want %s", keys, got, want)
 		}
+	}
+	if got, ok := controllerValues["nodeMetadata"]; ok {
+		t.Errorf("controller nodeMetadata = %v, want the chart's default left alone", got)
 	}
 	env := mustJSON(t, controllerValues["env"])
 	for _, want := range []string{
@@ -184,6 +197,22 @@ func TestSBOMRender(t *testing.T) {
 	}
 }
 
+func TestSBOMRenderAllowlistsNodeLabelKeys(t *testing.T) {
+	t.Log("Doing: rendering a stack whose tenants carry node-role labels")
+	d := testSBOM().withDefaults()
+	d.NodeMetadataAllowlistedLabelKeys = []string{"node-role.kubernetes.io/worker", "node-role.kubernetes.io/monitoring"}
+	files, err := d.render(sbomTarget, []byte(spireOverlay))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Log("Testing: the controller values allowlist exactly those keys")
+	got := mustJSON(t, dig(t, decode(t, files["controller.yaml"]), "nodeMetadata", "allowlistedLabelKeys"))
+	if want := `["node-role.kubernetes.io/worker","node-role.kubernetes.io/monitoring"]`; got != want {
+		t.Errorf("controller nodeMetadata.allowlistedLabelKeys = %s, want %s", got, want)
+	}
+}
+
 func TestOIDCDomains(t *testing.T) {
 	got, err := oidcDomains([]byte(spireOverlay), "127.0.0.1")
 	if err != nil || len(got) != 3 {
@@ -212,7 +241,7 @@ func TestSBOMDeploy(t *testing.T) {
 		}
 	}
 	pg := decode(t, s.puts[path.Join(valuesDir, "postgresql.yaml")].data)
-	if pw, _ := dig(t, pg, "auth", "postgresPassword").(string); len(pw) < 26 {
+	if pw, _ := dig(t, pg, "auth", "postgresPassword").(string); len(pw) < 32 {
 		t.Errorf("generated password %q is too short", pw)
 	}
 

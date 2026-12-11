@@ -96,6 +96,8 @@ const (
 	FieldManagerMachineSpireEntry             = "machine-spire-entry-controller"
 	FieldManagerSpireNicoTPMBootstrapIdentity = "spire-nico-tpm-bootstrap-identity-controller"
 	FieldManagerBootstrapAuthorization        = "bootstrap-authorization-controller"
+	FieldManagerKubeletClientCSR              = "kubelet-client-csr-controller"
+	FieldManagerKubeletServingCSR             = "kubelet-serving-csr-controller"
 
 	LabelValueTerminateStatusInProgress = "InProgress"
 	LabelValueTerminateStatusNotAllowed = "NotAllowed"
@@ -110,6 +112,9 @@ const (
 
 	CAPISpireAgentConfigPath = "/etc/spire-agent/agent.conf"
 	CAPISpireTrustBundlePath = "/etc/spire-agent/initial-trust-bundle.pem"
+
+	// DSXMetadataServiceURL is the DSX metadata service address inside a VM.
+	DSXMetadataServiceURL = "http://169.254.169.254"
 )
 
 type RebootStatus string

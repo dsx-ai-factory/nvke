@@ -1,4 +1,4 @@
-apiVersion: internal.nvke.nvidia.com/v1
+apiVersion: service.nvke.nvidia.com/v1
 kind: MachineImage
 metadata:
   name: test-image
@@ -13,7 +13,7 @@ spec:
       #!ipxe
       chain https://images.example.com/nvke/boot.ipxe
 ---
-apiVersion: internal.nvke.nvidia.com/v1
+apiVersion: service.nvke.nvidia.com/v1
 kind: ClusterReleaseChannel
 metadata:
   name: stable
@@ -28,19 +28,17 @@ spec:
       - name: unused-older-release
         minimumUpgradeAge: 0s
 ---
-apiVersion: internal.nvke.nvidia.com/v1
+apiVersion: service.nvke.nvidia.com/v1
 kind: ClusterRelease
 metadata:
   name: test-release
-  annotations:
-    internal.nvke.nvidia.com/machine-init-kubernetes-version: "1.36.1"
 spec:
+  kubernetes:
+    version: "1.36.1"
   machineImageRef:
     name: test-image
   machineInit:
-    userDataTemplate: |
-      #cloud-config
-    infra:
+    bootstrap:
       bootstrapFiles:
         - path: /etc/nvke-bootstrap-example.conf
           owner: root:root
@@ -48,7 +46,29 @@ spec:
           content: |
             message="quoted value"
             literal={{ leave_this_untouched }}
-      preKubeadmCommands:
+      preBootstrapCommands:
+        - "mkdir -p /run/cluster-api"
+        - "echo success > /run/cluster-api/bootstrap-success.complete"
+---
+apiVersion: service.nvke.nvidia.com/v1
+kind: NodeProfile
+metadata:
+  name: worker-test-release
+spec:
+  profile: example
+  tag: "1.36.1"
+  machineImageRef:
+    name: test-image
+  machineInit:
+    bootstrap:
+      bootstrapFiles:
+        - path: /etc/nvke-bootstrap-example.conf
+          owner: root:root
+          permissions: "0644"
+          content: |
+            message="quoted value"
+            literal={{ leave_this_untouched }}
+      preBootstrapCommands:
         - "mkdir -p /run/cluster-api"
         - "echo success > /run/cluster-api/bootstrap-success.complete"
 ---
@@ -74,7 +94,7 @@ data:
   nodepoolTmpl: &machineTemplate |
     {
       "bootstrapFiles": {{ .BootstrapFilesJSON }},
-      "preKubeadmCommands": {{ .PreKubeadmCommandsJSON }},
+      "preKubeadmCommands": {{ .PreBootstrapCommandsJSON }},
       "machineTemplate": {
         "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
         "kind": "NicoMachineTemplate",
@@ -101,7 +121,7 @@ data:
     }
   controlplaneTmpl: *machineTemplate
 ---
-apiVersion: internal.nvke.nvidia.com/v1
+apiVersion: service.nvke.nvidia.com/v1
 kind: ControlPlaneClass
 metadata:
   name: standard
@@ -116,20 +136,17 @@ spec:
       rollingUpdate:
         maxSurge: 0
 ---
-apiVersion: internal.nvke.nvidia.com/v1
+apiVersion: service.nvke.nvidia.com/v1
 kind: NVKECluster
 metadata:
   name: cluster-1
   namespace: default
 spec:
-  apiServerAccess:
-    publicAccessEnabled: false
   clusterNetwork:
     pods:
       cidrBlocks: [10.244.0.0/16]
     services:
       cidrBlocks: [10.96.0.0/12]
-    serviceDomain: cluster.local
   release:
     channel:
       name: stable

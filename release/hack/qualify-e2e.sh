@@ -11,13 +11,14 @@
 #   resolve                            the controller, capi-provisioned and nvkectl, and the run's shape
 #   controller-image                   the name the published controller is under
 #   site-inputs                        build and stage what the node runs
+#   kaps-bench-recipes                 validate the stream's kaps-bench recipes and pin their package
 #   config                             write the e2e config the suite reads
 #   run                                run the suite
 #   withhold [DIR]                     scrub credentials from what the run wrote
 #   artifacts                          list what the suite wrote, for qualify local to collect
 #
 # A step reads its inputs from the environment and writes what it resolves as
-# NAME=value lines to $STEP_ENV, which is $GITHUB_ENV in a workflow. Each later
+# NAME=value lines to $STEP_ENV, by default $GITHUB_ENV in a workflow. Each later
 # step reads them back from its environment. Messages go to stderr.
 #
 # Runs on the bash macOS ships, 3.2, as well as on the runner's.
@@ -34,6 +35,18 @@ cd "${root}"
 STEP_ENV="${STEP_ENV:-${GITHUB_ENV:-/dev/stdout}}"
 # The config the suite reads, relative to the suite's package or absolute.
 E2E_CONFIG="${E2E_CONFIG:-e2e-config.yaml}"
+
+# The suite's own timeout when a stream sets none, and what the timeouts around
+# it add. See the note on the three nested timeouts at step_run.
+default_suite_minutes=150
+cleanup_minutes=70
+# The wait for the plan's artifacts and the build ahead of the suite, which the
+# job's timeout-minutes covers beyond go test's own.
+setup_minutes=115
+# What -e2e.tenant-gpu-runtime adds to the suite: an install of up to 45
+# minutes and AICR's checks of up to 20. Every clock moves out by it, so the
+# gaps between them stay what they are sized as.
+gpu_runtime_minutes=65
 
 say() { echo "$*" >&2; }
 fail() {
@@ -53,6 +66,14 @@ emit() {
   export "$1=$2"
 }
 upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
+# yaml_str quotes a value for the generated config, so a path under a
+# --run-dir holding " #" or ": " stays one string. The quote is a variable
+# because bash 3.2, macOS's /bin/bash, keeps the backslashes of \' in a
+# replacement.
+yaml_str() {
+  local q="'"
+  printf '%s%s%s' "${q}" "${1//${q}/${q}${q}}" "${q}"
+}
 
 # What each step reads. Every name has to be set, though most may be empty:
 # empty is a choice (build it, no GPU, the default name), unset is a caller
@@ -64,9 +85,9 @@ inputs() {
     resolve)
       echo SITE_NVKE_CONTROLLER_VERSION NVKE_CONTROLLER_VERSION_STRATEGY PLAN_COMMIT \
         SITE_STAGE DRY_RUN SITE_IMAGE_REGISTRY QUALIFY_E2E_NGC_ORG NGC_API_KEY \
-        ARCH PROVIDER GPU OS_IMAGE_AMD64 OS_IMAGE_BOOTLOADER_AMD64 OS_IMAGE_ARM64 OS_IMAGE_BOOTLOADER_ARM64 \
+        ARCH PROVIDER GPU UBUNTU OS_IMAGE_AMD64 OS_IMAGE_BOOTLOADER_AMD64 OS_IMAGE_ARM64 OS_IMAGE_BOOTLOADER_ARM64 \
         KUBERNETES_VERSION CNI_OVN_VERSION KIND_VERSION CLUSTERCTL_VERSION NERDCTL_VERSION \
-        CLI_VERSION CLI_REF CAPI_PROVISIONED_VERSION SITE_INPUTS
+        CLI_VERSION CLI_REF CAPI_PROVISIONED_VERSION SITE_INPUTS E2E_ENVIRONMENT
       ;;
     controller-image) echo SITE_NVKE_CONTROLLER_BUILD SITE_IMAGE_REGISTRY SITE_IMAGES SITE_NVKE_CONTROLLER_VERSION ;;
     site-inputs)
@@ -74,16 +95,19 @@ inputs() {
         SITE_ARCH SITE_CLI_BUILD CLI_VERSION SITE_IMAGES CAPI_PROVISIONED_VERSION SITE_PROVISIONED_BUILD \
         SITE_INPUTS
       ;;
+    kaps-bench-recipes) echo E2E_KAPS_BENCH_RECIPES E2E_KAPS_BENCH_DIR E2E_TENANT_WORKERS ;;
     config)
       echo NODE_USER SITE_NVKECTL SITE_DEPLOY_PATH_REF SITE_IMAGES SITE_NVKE_CONTROLLER_REPOSITORY \
-        SITE_INPUTS KEEP_SITE KEEP_TENANT
+        SITE_INPUTS KEEP_SITE KEEP_TENANT NODE_KEY_DIR DRY_RUN
       ;;
     # The controller's name is the suite's, not this script's: empty leaves it
     # on nvke-controller, and a release from before the rename needs it named.
     run)
       echo KEEP_SITE KEEP_TENANT DRY_RUN SITE_TENANT_EXCLUDE SITE_STAGE SITE_NVKE_CONTROLLER_VERSION CLI_VERSION \
         CAPI_PROVISIONED_VERSION OS_IMAGE_VERSIONS CAPABILITIES SITE_ENVIRONMENT \
-        NVKE_CONTROLLER_NAMESPACE NVKE_CONTROLLER_SERVICE
+        NVKE_CONTROLLER_NAMESPACE NVKE_CONTROLLER_SERVICE E2E_TENANT_WORKERS E2E_MONITORING_WORKERS \
+        E2E_TENANT_CONTROL_PLANE_NODES SUITE_TIMEOUT_MINUTES TENANT_GPU_RUNTIME E2E_KAPS_BENCH_RECIPES E2E_KAPS_BENCH_DIR \
+        E2E_KAPS_BENCH_RECIPES_ROOT
       ;;
   esac
 }
@@ -100,13 +124,23 @@ require_inputs() {
 
 # What the suite writes in its package directory, and the ones of them that
 # are text and so can carry a credential in an error message.
+# qualify-e2e-artifacts is the suite's -e2e.artifacts-dir: kube-bench results
+# from a run that installs the GPU runtime. It is collected locally, not
+# uploaded; the scan's summary is in qualify-e2e.log.
 artifacts=(qualify-e2e.log qualify-e2e.junit.xml qualify-e2e.report.json
-  nvkectl-diagnostics.tar.gz tenant-diagnostics.json site-cluster-state.txt)
+  nvkectl-diagnostics.tar.gz tenant-diagnostics.json site-cluster-state.txt kaps-bench-results.tar.gz
+  qualify-e2e-artifacts)
 scrubbed=(qualify-e2e.log qualify-e2e.junit.xml qualify-e2e.report.json tenant-diagnostics.json site-cluster-state.txt)
 
-# One entry per stream of every combination.
+# One entry per stream of every combination. A stream's parameters are what
+# its run is configured with: the environment file, the tenant's workers,
+# the suite's timeout and the kaps-bench recipes. job_timeout_minutes is
+# what the job's timeout-minutes reads, so it is derived here from the suite's
+# timeout with the rest.
 matrix_entries() {
-  jq -c '
+  jq -c --argjson suite "${default_suite_minutes}" \
+    --argjson overhead "$((cleanup_minutes + setup_minutes))" \
+    --argjson gpu_runtime "${gpu_runtime_minutes}" '
     def entry($all; $name): ([$all[] | select(.name == $name)] | first);
     def value($all; $name): entry($all; $name) as $e | ($e.url // $e.version // "");
     def version($all; $name): entry($all; $name) as $e | ($e.version // "");
@@ -122,6 +156,7 @@ matrix_entries() {
           arch: ($s.capabilities.arch // ""),
           provider: ($s.capabilities.provider // ""),
           gpu: ($s.capabilities.gpu // ""),
+          ubuntu: ($s.capabilities.ubuntu // ""),
           controller: version($all; "controller"),
           cli: version($all; "cli"),
           capi_provisioned: version($all; "capi-provisioned"),
@@ -136,7 +171,15 @@ matrix_entries() {
           os_image_bootloader_amd64: value($all; "os-image-bootloader-amd64"),
           os_image_bootloader_arm64: value($all; "os-image-bootloader-arm64"),
           cli_ref: url($all; "cli-" + $s.capabilities.arch),
-          controller_version_strategy: versionStrategy($all; "controller")
+          controller_version_strategy: versionStrategy($all; "controller"),
+          environment: ($s.parameters.environment // ""),
+          tenant_workers: (($s.parameters.tenantWorkers // 0) | if . == 0 then "" else tostring end),
+          monitoring_workers: (($s.parameters.monitoringWorkers // 0) | if . == 0 then "" else tostring end),
+          tenant_control_plane_nodes: (($s.parameters.tenantControlPlaneNodes // 0) | if . == 0 then "" else tostring end),
+          suite_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // 0) | if . == 0 then "" else tostring end),
+          kaps_bench_recipes: (($s.parameters.kapsBenchRecipes // []) | join(",")),
+          job_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // $suite) + $overhead),
+          job_timeout_minutes_gpu_runtime: (($s.parameters.suiteTimeoutMinutes // $suite) + $overhead + $gpu_runtime)
         }
     ]' "$1"
 }
@@ -193,7 +236,17 @@ step_stream_env() {
   emit ARCH "$(field arch)"
   emit PROVIDER "$(field provider)"
   emit GPU "$(field gpu)"
+  emit UBUNTU "$(field ubuntu)"
   emit CAPI_PROVISIONED_VERSION "$(field capi_provisioned)"
+  # The stream's run settings. Empty leaves the run as it is for a stream that
+  # names none: the provider's environment, a tenant of one control plane and
+  # one worker with no monitoring node, the default suite timeout and no kaps-bench.
+  emit E2E_ENVIRONMENT "$(field environment)"
+  emit E2E_TENANT_WORKERS "$(field tenant_workers)"
+  emit E2E_MONITORING_WORKERS "$(field monitoring_workers)"
+  emit E2E_TENANT_CONTROL_PLANE_NODES "$(field tenant_control_plane_nodes)"
+  emit SUITE_TIMEOUT_MINUTES "$(field suite_timeout_minutes)"
+  emit E2E_KAPS_BENCH_RECIPES "$(field kaps_bench_recipes)"
 }
 
 # nvkectl is a client of the controller it bootstraps, so the two have to agree
@@ -360,6 +413,16 @@ resolve_capabilities() {
     "") fail "the stream names no provider capability" ;;
     *) fail "provider is ${PROVIDER}, which this workflow has no environment for" ;;
   esac
+  # A stream may name the environment file it runs against. The file has to
+  # exist and describe the stream's provider, so a name that is misspelled or
+  # belongs to another provider stops the run here and not at the suite.
+  if [ -n "${E2E_ENVIRONMENT}" ]; then
+    local file="${e2e}/environments/${E2E_ENVIRONMENT}.yaml"
+    [ -f "${file}" ] || fail "the stream names environment ${E2E_ENVIRONMENT}, but ${file#"${root}"/} does not exist"
+    grep -qx "provider: ${PROVIDER}" "${file}" ||
+      fail "environment ${E2E_ENVIRONMENT} does not declare provider: ${PROVIDER}, which is the stream's"
+    environment="${E2E_ENVIRONMENT}"
+  fi
   emit SITE_ENVIRONMENT "${environment}"
   emit SITE_TENANT_EXCLUDE "${tenant_exclude}"
   say "environment: ${environment}, tenant entries excluded: ${tenant_exclude}"
@@ -371,6 +434,11 @@ resolve_capabilities() {
   local capabilities="arch=${arch}"
   if [ -n "${GPU:-}" ]; then
     capabilities="${capabilities},gpu=${GPU}"
+  fi
+  # Software, not infrastructure: it selects no machine. The suite reads it
+  # to install the GPU runtime only where AICR admits the series.
+  if [ -n "${UBUNTU:-}" ]; then
+    capabilities="${capabilities},ubuntu=${UBUNTU}"
   fi
   emit CAPABILITIES "${capabilities}"
   say "capabilities: ${capabilities}"
@@ -537,6 +605,34 @@ step_site_inputs() {
     SITE_INPUTS="${SITE_INPUTS}"
 }
 
+# Each recipe is validated here, filling the package cache, since the suite's
+# kaps-bench has no registry login. Later recipes and the suite read the
+# package pinned to the digest the first validate resolved.
+step_kaps_bench_recipes() {
+  [ -n "${E2E_TENANT_WORKERS}" ] || fail "kaps-bench recipes need the stream's tenantWorkers, which kaps-bench takes as NODE_COUNT"
+  local root recipe recipes verdict revision="" digest=""
+  root="$(make --no-print-directory print-KAPS_RECIPES_ROOT)"
+  IFS=, read -r -a recipes <<<"${E2E_KAPS_BENCH_RECIPES}"
+  for recipe in "${recipes[@]}"; do
+    if ! verdict="$("${E2E_KAPS_BENCH_DIR}/kaps-bench" validate "${recipe}" --recipes-root "${root}" \
+      --cache-dir "${E2E_KAPS_BENCH_DIR}/cache" --env "NODE_COUNT=${E2E_TENANT_WORKERS}")" ||
+      [ "$(jq -r '.status' <<<"${verdict}")" != ok ]; then
+      fail "kaps-bench validate ${recipe} failed: ${verdict}"
+    fi
+    if [ -z "${revision}" ]; then
+      revision="$(jq -r '.recipes.revision // empty' <<<"${verdict}")"
+      digest="$(jq -r '.recipes.digest // empty' <<<"${verdict}")"
+      if [ -z "${revision}" ] || [ -z "${digest}" ]; then
+        fail "kaps-bench validate ${recipe} named no recipe package: ${verdict}"
+      fi
+      root="${root%:*}:${revision}@${digest}"
+    fi
+  done
+  emit E2E_KAPS_BENCH_RECIPES_ROOT "${root}"
+  emit KAPS_BENCH_RECIPES_REVISION "${revision}"
+  emit KAPS_BENCH_RECIPES_DIGEST "${digest}"
+}
+
 # Where each staged image came from, and nothing else. Versions are
 # -e2e.versions keys, the jump host is the resolved site's and comes
 # from that provider's environment file, and every secret is read from
@@ -564,7 +660,7 @@ step_config() {
 node:
   user: "${NODE_USER:-}"
 nvkectl:
-  binary: ${SITE_NVKECTL}
+  binary: $(yaml_str "${SITE_NVKECTL}")
 site:
   # Empty follows the controller version, which is what a
   # qualification wants: the deploy path carries the controller's own
@@ -575,24 +671,38 @@ site:
   images:
     controller:
       repository: ${SITE_IMAGES}/${SITE_NVKE_CONTROLLER_REPOSITORY}
-      archive: ${SITE_INPUTS}/controller.tar
+      archive: $(yaml_str "${SITE_INPUTS}/controller.tar")
     capi-provisioned:
       repository: ${SITE_IMAGES}/cluster-api-provider-provisioned
-      archive: ${SITE_INPUTS}/capi-provisioned.tar
+      archive: $(yaml_str "${SITE_INPUTS}/capi-provisioned.tar")
     profiles:
       repository: nke-e2e-profiles
       tag: local
-      archive: ${SITE_INPUTS}/profiles.tar
+      archive: $(yaml_str "${SITE_INPUTS}/profiles.tar")
 EOF
   # -e2e.keep-site holds only the site node. The tenant's own cleanup
   # still deletes a failed tenant's cluster, which releases the very
   # instances the site was kept to look at. skipDelete keeps every tenant,
   # passed or not, and the site with them, since it owns their instances;
   # it also skips the spec that deletes the tenant.
+  local lifecycle=""
   if [ "${KEEP_TENANT:-}" = "true" ]; then
-    printf 'lifecycle:\n  skipDelete: true\n' >>"${config}"
+    lifecycle+=$'  skipDelete: true\n'
   elif [ "${KEEP_SITE:-}" = "true" ]; then
-    printf 'lifecycle:\n  preserveOnFailure: true\n' >>"${config}"
+    lifecycle+=$'  preserveOnFailure: true\n'
+  fi
+  # Only qualify local sets this. The key logs into the site node, which
+  # holds the site's admin kubeconfig, and a runner's files can end up in
+  # an uploaded artifact.
+  if [ -n "${NODE_KEY_DIR:-}" ]; then
+    lifecycle+="  nodeKeyDir: $(yaml_str "${NODE_KEY_DIR}")"$'\n'
+    # A dry run takes no machine, so it writes no key.
+    if [ "${DRY_RUN}" != "true" ]; then
+      warn "the site node's SSH key is written under ${NODE_KEY_DIR}; it logs into the node, which holds the site's admin kubeconfig, so delete it with the node"
+    fi
+  fi
+  if [ -n "${lifecycle}" ]; then
+    printf 'lifecycle:\n%s' "${lifecycle}" >>"${config}"
   fi
   say "--- ${E2E_CONFIG} ---"
   cat "${config}" >&2
@@ -608,14 +718,21 @@ log_to() {
 # Three nested timeouts, shortest first, because only the shortest one
 # tears the node down:
 #
-#   -ginkgo.timeout 150m  fails the suite and runs its cleanup, which
+#   -ginkgo.timeout       fails the suite and runs its cleanup, which
 #                         is what releases the Forge instance.
-#   -timeout        220m  go's own backstop. It panics rather than
+#   -timeout              go's own backstop. It panics rather than
 #                         unwinding, so deferred teardown does NOT run
 #                         and the instance leaks -- reaching this means
 #                         Ginkgo itself is wedged.
 #   timeout-minutes       the job's, in qualify-e2e.yml: the runner is
 #                         killed. Same leak, no log.
+#
+# All three come from one number, the suite's timeout: 150 minutes unless
+# the stream's suiteTimeoutMinutes names another. go test's is that plus the
+# cleanup minutes and the job's is that plus the setup minutes, which
+# matrix_entries computes, so they cannot be set to disagree.
+# TENANT_GPU_RUNTIME adds gpu_runtime_minutes to the suite's, and so to all
+# three, and the job then reads job_timeout_minutes_gpu_runtime.
 #
 # The 70 minutes between the first two is cleanup's, and it is sized
 # against cleanup rather than picked. A cleanup node entered after the
@@ -635,8 +752,21 @@ log_to() {
 step_run() {
   cd "${e2e}"
   # A run that was interrupted, or the suite run by hand, leaves its outputs
-  # here, and the artifacts step would collect them as this run's.
-  rm -f "${artifacts[@]}" site-bundle*
+  # here, and the artifacts step would collect them as this run's. -r because
+  # qualify-e2e-artifacts is a directory, which -f alone fails on.
+  rm -rf "${artifacts[@]}" site-bundle*
+  # GitHub masks a secret as it is stored, so a withheld URL's host, named
+  # alone in an error, would reach the job log, which this public
+  # repository publishes. withhold covers the artifacts.
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    local var host
+    while IFS= read -r var; do
+      # GitHub masks the password itself, and its host would be a fragment of it.
+      [ "${var}" != KB_OPENSEARCH_PASS ] || continue
+      host="$(host_of "${!var:-}")"
+      [ -z "${host}" ] || echo "::add-mask::${host}"
+    done < <(withheld_vars)
+  fi
   local keep=()
   if [ "${KEEP_SITE:-}" = "true" ]; then
     keep=(-e2e.keep-site)
@@ -645,6 +775,16 @@ step_run() {
   if [ "${KEEP_TENANT:-}" = "true" ]; then
     warn "lifecycle.skipDelete is set; every tenant and the site node survive this run and must be deleted by hand, and tenant deletion is not tested"
   fi
+  local workers=()
+  [ -z "${E2E_TENANT_WORKERS}" ] || workers=(-e2e.tenant-workers="${E2E_TENANT_WORKERS}")
+  [ -z "${E2E_MONITORING_WORKERS}" ] || workers+=(-e2e.monitoring-workers="${E2E_MONITORING_WORKERS}")
+  [ -z "${E2E_TENANT_CONTROL_PLANE_NODES}" ] || workers+=(-e2e.tenant-control-plane-nodes="${E2E_TENANT_CONTROL_PLANE_NODES}")
+  local gpu_runtime=()
+  [ "${TENANT_GPU_RUNTIME}" != "true" ] || gpu_runtime=(-e2e.tenant-gpu-runtime)
+  local kaps_bench=()
+  [ -z "${E2E_KAPS_BENCH_RECIPES}" ] || kaps_bench+=(-e2e.kaps-bench-recipes="${E2E_KAPS_BENCH_RECIPES}")
+  [ -z "${E2E_KAPS_BENCH_DIR}" ] || kaps_bench+=(-e2e.kaps-bench-dir="${E2E_KAPS_BENCH_DIR}")
+  [ -z "${E2E_KAPS_BENCH_RECIPES_ROOT}" ] || kaps_bench+=(-e2e.kaps-bench-recipes-root="${E2E_KAPS_BENCH_RECIPES_ROOT}")
   # -v so a green run keeps its output. Without it `go test` buffers a
   # passing package's stdout and throws it away, which is what run
   # 36033032946 did: the first successful bootstrap on hardware, and
@@ -673,6 +813,12 @@ step_run() {
   #                  is remote command output, so it stays on the
   #                  runner.
   #
+  local suite="${SUITE_TIMEOUT_MINUTES:-${default_suite_minutes}}"
+  case "${suite}" in
+    '' | *[!0-9]*) fail "SUITE_TIMEOUT_MINUTES is ${suite}, which is not a number of minutes" ;;
+  esac
+  [ -z "${gpu_runtime[*]:-}" ] || suite="$((suite + gpu_runtime_minutes))"
+  local ginkgo_timeout="${suite}m" go_timeout="$((suite + cleanup_minutes))m"
   local versions="controller=${SITE_NVKE_CONTROLLER_VERSION},cli=${CLI_VERSION},capi-provisioned=${CAPI_PROVISIONED_VERSION},${OS_IMAGE_VERSIONS}"
   if [ "${DRY_RUN:-}" = "true" ]; then
     {
@@ -681,15 +827,19 @@ step_run() {
       echo "  -e2e.site-stage=${SITE_STAGE}"
       echo "  -e2e.versions=${versions}"
       echo "  -e2e.capabilities=${CAPABILITIES}"
+      [ -z "${workers[*]:-}" ] || echo "  ${workers[*]}"
+      [ -z "${gpu_runtime[*]:-}" ] || echo "  ${gpu_runtime[*]}"
+      [ -z "${kaps_bench[*]:-}" ] || echo "  ${kaps_bench[*]}"
+      echo "  -ginkgo.timeout=${ginkgo_timeout} -timeout ${go_timeout}"
       echo "  keep: ${keep[*]:-no}"
       echo "  keep tenants: ${KEEP_TENANT}"
     } | tee qualify-e2e.log
     return
   fi
   [ -z "${JUMP_HOST_PASSWORD:-}" ] || fail "JUMP_HOST_PASSWORD is set, which takes the suite off the Teleport relay; unset it"
-  go test -v -timeout 220m . -args \
+  go test -v -timeout "${go_timeout}" . -args \
     -ginkgo.label-filter="site-controller && !${SITE_TENANT_EXCLUDE}" \
-    -ginkgo.timeout=150m \
+    -ginkgo.timeout="${ginkgo_timeout}" \
     -ginkgo.v \
     -ginkgo.fail-on-empty \
     -ginkgo.no-color \
@@ -700,32 +850,57 @@ step_run() {
     -e2e.site-stage="${SITE_STAGE}" \
     -e2e.versions="${versions}" \
     -e2e.capabilities="${CAPABILITIES}" \
-    ${keep[@]+"${keep[@]}"} 2>&1 | log_to qualify-e2e.log
+    -e2e.artifacts-dir=qualify-e2e-artifacts \
+    ${keep[@]+"${keep[@]}"} ${workers[@]+"${workers[@]}"} ${gpu_runtime[@]+"${gpu_runtime[@]}"} ${kaps_bench[@]+"${kaps_bench[@]}"} 2>&1 | log_to qualify-e2e.log
+}
+
+# The variables withhold scrubs, and run masks all but KB_OPENSEARCH_PASS.
+withheld_vars() {
+  compgen -v | grep -E '_JUMP_HOST$|^SSA_ISSUER$|^DSX_.*_API$|^KB_OPENSEARCH_URL$|^KB_OPENSEARCH_PASS$' || true
+}
+
+# The host a URL names, which an error can carry without the rest of the
+# URL: a DNS lookup, a certificate that does not match. Whitespace goes
+# first, or it hides the port, and an IPv6 address loses its brackets.
+host_of() {
+  printf '%s' "$1" | tr -d '[:space:]' | sed -E 's|^[A-Za-z][A-Za-z0-9+.-]*://||; s|[/?#].*$||; s|^.*@||; s|:[0-9]*$||; s|^\[(.*)\]$|\1|'
 }
 
 # The suite names the jump host in its own errors ("not reachable
 # through ..."), and the SSA token exchange names its issuer in the
 # errors it returns. Both land in the log and the JUnit report, and
 # GitHub masks a secret in the job log but not in an uploaded artifact.
+# A DSX API host names its datahall and reaches the same places, in the
+# provider's errors and in any issuer built on it. kaps-bench names its
+# OpenSearch endpoint in its log and in a failed connection's error.
 #
 # Every declared host: a run reaches one of them, and which one is not
 # worth branching on here. Discovered by suffix rather than listed, so a
 # datahall added to environments/dsx.yaml is withheld by having named its
-# secret *_JUMP_HOST, with nothing to update here. A hand-written list
-# fails the other way: the value it omits is the one the suite names in
-# its errors and the artifact then publishes, with no error to notice.
+# secrets *_JUMP_HOST and DSX_*_API, with nothing to update here. A
+# hand-written list fails the other way: the value it omits is the one the
+# suite names in its errors and the artifact then publishes, with no error
+# to notice.
 step_withhold() {
   cd "${1:-${e2e}}"
-  local var raw trimmed form value f
+  local var raw trimmed forms form value f
   while IFS= read -r var; do
     raw="${!var:-}"
     [ -n "${raw}" ] || continue
     # Both spellings. auth.go trims whitespace and a trailing slash
     # from the issuer before it uses one, so an issuer stored with a
     # slash reaches an error without it and a single literal match
-    # would leave that form in the artifact.
+    # would leave that form in the artifact. Then the host alone.
     trimmed="$(printf '%s' "${raw}" | sed 's#^[[:space:]]*##; s#[[:space:]]*$##; s#/*$##')"
-    for form in "${raw}" "${trimmed}"; do
+    forms=("${raw}" "${trimmed}" "$(host_of "${raw}")")
+    if [ "${var}" = KB_OPENSEARCH_PASS ]; then
+      # Each line of the password is replaced whole: sed matches within a line, and a host is a fragment.
+      forms=()
+      while IFS= read -r form; do
+        forms+=("${form}")
+      done <<<"${raw}"
+    fi
+    for form in "${forms[@]}"; do
       [ -n "${form}" ] || continue
       value="$(printf '%s' "${form}" | sed 's/[][\.*^$/]/\\&/g')"
       for f in "${scrubbed[@]}"; do
@@ -737,7 +912,7 @@ step_withhold() {
         mv "${f}.withheld" "${f}"
       done
     done
-  done < <(compgen -v | grep -E '_JUMP_HOST$|^SSA_ISSUER$' || true)
+  done < <(withheld_vars)
 }
 
 # What the suite wrote, for a caller to collect after withhold.
@@ -763,12 +938,13 @@ require_inputs "${step}"
     resolve) step_resolve ;;
     controller-image) step_controller_image ;;
     site-inputs) step_site_inputs ;;
+    kaps-bench-recipes) step_kaps_bench_recipes ;;
     config) step_config ;;
     run) step_run ;;
     withhold) step_withhold "$@" ;;
     artifacts) step_artifacts ;;
     *)
-      sed -n '5,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+      sed -n '5,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
       exit 2
       ;;
   esac

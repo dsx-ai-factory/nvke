@@ -1,78 +1,73 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// This file defines worker node pool configuration and observed status.
+
 package v1
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// NodePool configures a named group of machines that join the cluster as worker nodes.
+// Node pool configures a named group of machines that join the cluster as worker nodes.
 type NodePool struct {
 	// Name uniquely identifies this pool within the cluster, including across updates.
 	Name ResourceName `json:"name"`
-	// InstanceType selects the machine type used by the pool and cannot change after creation.
+	// Instance type selects the machine type used by the pool and cannot change after creation.
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="instanceType is immutable"
 	InstanceType ResourceName `json:"instanceType"`
 	// Replicas is the required number of nodes requested for this pool. Zero requests no nodes.
 	// +required
 	// +kubebuilder:validation:Minimum=0
 	Replicas *int32 `json:"replicas"`
-	// VPCSubnetID identifies an existing subnet within spec.network.vpcID for this pool's nodes.
+	// VPC subnet ID identifies an existing subnet within spec.network.vpcID for this pool's nodes.
 	// +kubebuilder:validation:Format=uuid
 	// +kubebuilder:validation:MaxLength=36
 	VPCSubnetID string `json:"vpcSubnetID"`
-	// NodeProfile selects the machine image and startup configuration as <profile>:<tag>.
+	// Node profile selects the machine image and startup configuration as <profile>:<tag>.
 	NodeProfile NodeProfileReference `json:"nodeProfile"`
-	// UserParams configures labels and taints for the pool's nodes.
+	// User parameters configure labels and taints for the pool's nodes.
 	// +optional
 	UserParams *UserParams `json:"userParams,omitempty"`
-	// Rollout configures node replacement when the node profile changes.
+	// Rollout limits selection of outdated nodes for replacement after node profile changes.
+	// Omitting rollout stops new selections once the change is applied. Already-selected nodes may still be replaced.
+	// Scaling and fault remediation are unaffected.
 	// +optional
 	Rollout *Rollout `json:"rollout,omitempty"`
 }
 
-// Rollout configures how changes are applied to nodes.
+// Rollout configures the selection budget for downstream worker replacement.
 type Rollout struct {
+	// Strategy selects the recycle-selection policy.
 	Strategy RolloutStrategy `json:"strategy"`
 }
 
-// RolloutStrategy selects the replacement method and disruption limits.
+// RolloutStrategy selects the recycle-selection policy.
 type RolloutStrategy struct {
+	// Type of rollout strategy. Only RollingUpdate is supported.
 	// +kubebuilder:validation:Enum=RollingUpdate
 	Type       string     `json:"type"`
 	Disruption Disruption `json:"disruption"`
 }
 
-// Disruption limits how many nodes may be disrupted during replacement.
+// Disruption governs new recycle selections, not a guarantee of workload availability.
 type Disruption struct {
-	// Budgets apply the smallest active limit. Percentages round up to whole nodes.
+	// Budgets apply the smallest continuous limit. Percentages use desired replicas and round up.
 	// +listType=atomic
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	Budgets []DisruptionBudget `json:"budgets"`
 }
 
-// DisruptionBudget limits disruption continuously or during a scheduled window.
-// +kubebuilder:validation:XValidation:rule="has(self.schedule) == has(self.duration)",message="schedule and duration must be set together"
+// Disruption budget continuously limits new recycle selections.
 type DisruptionBudget struct {
-	// Nodes is a nonnegative count or a percentage from 0% to 100%. Zero blocks disruption.
+	// Nodes is a nonnegative count or a percentage from 0% to 100% of desired replicas, rounded up.
+	// Zero stops only new recycle selections after the policy is applied. Existing work may proceed.
 	// +kubebuilder:validation:MaxLength=10
 	// +kubebuilder:validation:Pattern=`^((0|[1-9][0-9]*)|([0-9]|[1-9][0-9]|100)%)$`
 	// +kubebuilder:validation:XValidation:rule="self.endsWith('%') || int(self) <= 2147483647",message="node count must not exceed 2147483647"
 	Nodes string `json:"nodes"`
-	// Schedule starts each active window using five-field cron or a standard alias such as @daily.
-	// Omit for a continuous budget.
-	// +optional
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=256
-	// +kubebuilder:validation:Pattern=`^[[:space:]]*(@(annually|yearly|monthly|weekly|daily|midnight|hourly)|([^[:space:]]+[[:space:]]+){4}[^[:space:]]+)[[:space:]]*$`
-	Schedule string `json:"schedule,omitempty"`
-	// Duration is the active window length, expressed in hours, minutes or seconds, such as 8h or 30m.
-	// +optional
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=32
-	// +kubebuilder:validation:Pattern=`^([0-9]+h)?([0-9]+m)?([0-9]+s)?$`
-	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="duration must be positive"
-	Duration string `json:"duration,omitempty"`
+	// Scheduled windows are deferred until selection and replacement can be coordinated.
+	// Schedule string `json:"schedule,omitempty"`
+	// Duration string `json:"duration,omitempty"`
 }
 
 // NodeProfileReference identifies a node profile and version as <profile>:<tag>.
@@ -99,12 +94,12 @@ type UserParams struct {
 	Taints []NodeTaint `json:"taints,omitempty"`
 }
 
-// NodePoolStatus reports the observed state of a cluster's node pool.
+// Node pool status reports the observed state of a cluster's node pool.
 type NodePoolStatus struct {
-	// Name identifies the corresponding pool in spec.nodePools.
+	// Name identifies the corresponding pool in the cluster configuration.
 	Name ResourceName `json:"name"`
 	// Conditions report pool readiness and progress, with details in reason and message.
-	// Each condition's observedGeneration refers to the enclosing NVKECluster's generation.
+	// Each condition's observed generation refers to the cluster's configuration revision.
 	// +optional
 	// +listType=map
 	// +listMapKey=type
@@ -114,35 +109,44 @@ type NodePoolStatus struct {
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	Replicas *int32 `json:"replicas,omitempty"`
-	// ReadyReplicas is the number of nodes that are ready. Omitted means unknown.
+	// Ready replicas is the number of nodes that are ready. Omitted means unknown.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	ReadyReplicas *int32 `json:"readyReplicas,omitempty"`
-	// UpdatedReplicas is the number of nodes matching the requested pool configuration.
+	// Updated replicas is the number of nodes matching the requested pool configuration.
 	// Omitted means unknown.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	UpdatedReplicas *int32 `json:"updatedReplicas,omitempty"`
-	// ID is the NVKE controller's node pool UUID.
+	// ID is the provisioned node pool's unique identifier.
 	// +optional
 	// +kubebuilder:validation:Format=uuid
 	ID string `json:"id,omitempty"`
+	// Current release identifies the worker release configured for this node pool.
+	// +optional
+	CurrentRelease *ReleaseReference `json:"currentRelease,omitempty"`
 }
 
-// NodePoolCondition reports pool state without a transition timestamp.
+// Node pool condition reports pool state without a transition timestamp.
 type NodePoolCondition struct {
+	// Type of condition in CamelCase or in foo.example.com/CamelCase.
 	// +kubebuilder:validation:MaxLength=316
 	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$`
 	Type string `json:"type"`
+	// Status of the condition, one of True, False, Unknown.
 	// +kubebuilder:validation:Enum=True;False;Unknown
 	Status metav1.ConditionStatus `json:"status"`
+	// Observed generation represents the generation of the cluster that the condition was set based upon.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// Reason contains a programmatic identifier indicating the reason for the condition's last transition.
+	// The value should be a CamelCase string.
 	// +kubebuilder:validation:MaxLength=1024
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:Pattern=`^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`
 	Reason string `json:"reason"`
+	// Message is a human readable message indicating details about the transition.
 	// +kubebuilder:validation:MaxLength=32768
 	Message string `json:"message"`
 }
@@ -186,16 +190,20 @@ func (p NodePoolStatus) GetLabels() map[string]string {
 	return nil
 }
 
-// LabelValue follows Kubernetes label value syntax.
+// Label value follows Kubernetes label value syntax.
 // +kubebuilder:validation:MaxLength=63
 // +kubebuilder:validation:Pattern=`^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$`
 type LabelValue string
 
-// NodeTaint uses Kubernetes label and scheduling conventions.
+// Node taint uses Kubernetes label and scheduling conventions.
 type NodeTaint struct {
+	// Key is the taint key to be applied to a node. It is a Kubernetes label or taint key, with an optional DNS prefix.
 	Key QualifiedName `json:"key"`
+	// Value is the taint value corresponding to the taint key.
 	// +optional
 	Value LabelValue `json:"value,omitempty"`
+	// Effect is the effect of the taint on pods that do not tolerate the taint.
+	// Valid effects are NoSchedule, PreferNoSchedule and NoExecute.
 	// +kubebuilder:validation:Enum=NoSchedule;PreferNoSchedule;NoExecute
 	Effect string `json:"effect"`
 }

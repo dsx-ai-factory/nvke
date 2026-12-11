@@ -11,6 +11,9 @@ infrastructure:
   org:
     id: "${FORGE_PERF_ORG_ID}"
 
+  # The key belongs to this org, so it has its own variable.
+  apiKeyEnv: FORGE_PERF_API_KEY
+
   sites:
     site-1:
       id: "${FORGE_PERF_SITE_ID}"
@@ -22,6 +25,8 @@ infrastructure:
       jumpHost: "${FORGE_PERF_JUMP_HOST:-}"
       # Defaults to root, the CI bot's only login.
       teleportLogin: "${FORGE_PERF_TELEPORT_LOGIN:-root}"
+      # Optional: a tenant of more than one control-plane node needs it.
+      controlPlaneVIP: "${FORGE_PERF_CONTROL_PLANE_VIP:-}"
 
       # Performance runs use the high memory CPU type.
       instanceTypes:

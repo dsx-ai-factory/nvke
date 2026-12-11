@@ -542,6 +542,9 @@ collect_diagnostics() {
         for artifact in tilt.log tilt-snapshot.json nico-sim.log e2e.log junit.xml; do
           docker cp "${RUNNER_NAME}:/state/${artifact}" "${STATE_DIR}/${artifact}" >/dev/null 2>&1 || true
         done
+        # What specs wrote under -e2e.artifacts-dir, such as kube-bench scan
+        # results. Copied before redaction, like everything above.
+        docker cp "${RUNNER_NAME}:/state/artifacts" "${STATE_DIR}/" >/dev/null 2>&1 || true
       fi
     fi
 
@@ -758,10 +761,9 @@ if [[ "${DSX_IDENTITY_EXCHANGE_ENABLED}" == "true" ]]; then
 fi
 
 NODE_AGENT_VERSION="${NODE_AGENT_VERSION:-$(
-  git -C "${WORKSPACE_ROOT}" describe --match 'agent/v*' --tags --always --dirty 2>/dev/null \
+  git -C "${WORKSPACE_ROOT}" describe --tags --always --dirty --match 'v*' 2>/dev/null \
     || git -C "${WORKSPACE_ROOT}" rev-parse --short HEAD
 )}"
-NODE_AGENT_VERSION="${NODE_AGENT_VERSION#agent/}"
 printf '%s\n' "${NODE_AGENT_VERSION}" >"${STATE_DIR}/agent-version.txt"
 log "using agent source version ${NODE_AGENT_VERSION}"
 

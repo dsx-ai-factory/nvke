@@ -13,8 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/dsx-ai-factory/nvke/release/internal/qualification"
-	"github.com/dsx-ai-factory/nvke/release/internal/resolve"
+	"github.com/dsx-ai-factory/nvke/release/pkg/qualification"
+	"github.com/dsx-ai-factory/nvke/release/pkg/resolve"
 )
 
 func planCmd() *cobra.Command {
@@ -27,6 +27,7 @@ func planCmd() *cobra.Command {
 		root        string
 		policyAt    string
 		registryAt  string
+		subjectAt   string
 		resolution  string
 		checkExists bool
 	)
@@ -50,19 +51,25 @@ bootloader such as os-image-amd64 is a dependency, and its override is a URL.
 
 --resolution chooses how the components are resolved, and names the strategy that
 will answer. "commitDescribe" is the default and describes each at the commit the
-subject's version points at, which is how a beta is qualified: a beta tag carries
-no component tags, so the tags would name the newest release rather than what was
-built there.
+subject's version points at. On a tagged commit that is the tag, so every
+component resolves to the version being qualified. It is how a release, an RC and
+a beta are all qualified; an RC resolves to the beta it was cut from, whose
+artifacts it ships. Once the commit also carries a release tag, describe names
+the release, so a later qualification of its beta or RC resolves the release's
+artifacts, built from the same commit; check the resolved versions in the plan.
 
-"gitTag" takes each from its own release tags, and a release qualification has to
-select it. Left on the default, a release resolves its components by describe and
-verifies the describe-named artifacts, which exist, so the run passes while
-qualifying builds other than the release-tagged ones.
+"gitTag" takes the highest v* tag in the repository, which is not necessarily
+the version being qualified.
 
 The commit is derived from the version being qualified rather than given. Either
 way, the components that are not built here, such as the Kubernetes and OVN
 packages an image carries, are read from that commit's files, and an override
 still names a tag.
+
+--root is the tree the version resolvers read: git tags and history, and
+files such as make/tool-versions.mk. The subject's qualification spec is found
+under it unless --subject-spec names the file, which is how a subject kept
+apart from that tree is planned.
 
 --check-exists requires the CDN locations this resolves to be published
 already, which is the images and the bootloaders. It does not reach the
@@ -101,7 +108,12 @@ check can confirm that something exists but not that it does not.`,
 			if err != nil {
 				return err
 			}
-			versionResolvers, locationResolvers, err := buildResolvers(reg, root, resolve.Options{CheckExists: checkExists})
+			versionResolvers, locationResolvers, err := qualification.BuildResolvers(
+				reg,
+				root,
+				resolve.Options{CheckExists: checkExists},
+				qualification.Strategies{},
+			)
 			if err != nil {
 				return err
 			}
@@ -116,6 +128,7 @@ check can confirm that something exists but not that it does not.`,
 				VersionResolvers:  versionResolvers,
 				LocationResolvers: locationResolvers,
 				Root:              root,
+				SubjectFile:       subjectAt,
 				Overrides:         chosen,
 				ResolveAtCommit:   resolution == resolve.VersionStrategyCommitDescribe,
 			}
@@ -137,7 +150,8 @@ check can confirm that something exists but not that it does not.`,
 	// person running it believed.
 	f.StringVar(&scope, "scope", "full", "how much of the matrix to cover")
 	f.StringVar(&output, "output", "-", "where to write the plan, - is stdout")
-	f.StringVar(&root, "root", "", "repository root (default: the enclosing git checkout)")
+	f.StringVar(&root, "root", "", "the tree the version resolvers read (default: the enclosing git checkout)")
+	f.StringVar(&subjectAt, "subject-spec", "", "the subject's qualification spec (default: <root>/release/qualification.yaml for nvke, <root>/<subject>/qualification.yaml otherwise)")
 	f.StringVar(&policyAt, "policy", "", "release policy file (default: <root>/release/policy.yaml)")
 	f.StringVar(&registryAt, "registry", "", "release registry file (default: <root>/release/registry.yaml)")
 	// The values are the strategies the plan records under each component, so
@@ -151,36 +165,6 @@ check can confirm that something exists but not that it does not.`,
 		return []string{resolve.VersionStrategyGitTag, resolve.VersionStrategyCommitDescribe}, cobra.ShellCompDirectiveNoFileComp
 	})
 	return cmd
-}
-
-// buildResolvers makes a resolver for each half each registry component
-// declares. This is the one place that names a strategy, which is what lets the
-// planner be tested with fakes.
-//
-// A half a component does not declare has no entry, which is how the planner
-// tells "this entry has no location" from "its location failed to build".
-func buildResolvers(reg *qualification.Registry, root string, opts resolve.Options) (version, location map[string]resolve.Resolver, err error) {
-	version = make(map[string]resolve.Resolver, len(reg.Spec.Components))
-	location = make(map[string]resolve.Resolver, len(reg.Spec.Components))
-	for _, c := range reg.Spec.Components {
-		// A version taken from another entry names no strategy, so there is
-		// nothing to build and the planner reads it from the inputs.
-		if v := c.Resolve.Version; v != nil && v.Strategy != "" {
-			r, err := resolve.NewVersion(v.Strategy, reg.StrategyConfig(v), root)
-			if err != nil {
-				return nil, nil, fmt.Errorf("component %s, version: %w", c.Name, err)
-			}
-			version[c.Name] = r
-		}
-		if l := c.Resolve.Location; l != nil {
-			r, err := resolve.NewLocation(l.Strategy, reg.StrategyConfig(l), opts)
-			if err != nil {
-				return nil, nil, fmt.Errorf("component %s, location: %w", c.Name, err)
-			}
-			location[c.Name] = r
-		}
-	}
-	return version, location, nil
 }
 
 // write emits a plan or a result as indented JSON, to stdout or to a file.

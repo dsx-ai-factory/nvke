@@ -31,8 +31,8 @@ commands are not listed, because they are not distributed.
 | [github.com/davecgh/go-spew/spew](https://pkg.go.dev/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc) | ISC | github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc |
 | [github.com/emicklei/go-restful/v3](https://pkg.go.dev/github.com/emicklei/go-restful/v3@v3.13.0) | MIT | github.com/emicklei/go-restful/v3@v3.13.0 |
 | [github.com/fxamacker/cbor/v2](https://pkg.go.dev/github.com/fxamacker/cbor/v2@v2.9.1) | MIT | github.com/fxamacker/cbor/v2@v2.9.1 |
-| [github.com/go-jose/go-jose/v4](https://pkg.go.dev/github.com/go-jose/go-jose/v4@v4.1.7) | Apache-2.0 | github.com/go-jose/go-jose/v4@v4.1.7 |
-| [github.com/go-jose/go-jose/v4/json](https://pkg.go.dev/github.com/go-jose/go-jose/v4@v4.1.7) | BSD-3-Clause | github.com/go-jose/go-jose/v4@v4.1.7 |
+| [github.com/go-jose/go-jose/v4](https://pkg.go.dev/github.com/go-jose/go-jose/v4@v4.1.9) | Apache-2.0 | github.com/go-jose/go-jose/v4@v4.1.9 |
+| [github.com/go-jose/go-jose/v4/json](https://pkg.go.dev/github.com/go-jose/go-jose/v4@v4.1.9) | BSD-3-Clause | github.com/go-jose/go-jose/v4@v4.1.9 |
 | [github.com/go-logr/logr](https://pkg.go.dev/github.com/go-logr/logr@v1.4.4) | Apache-2.0 | github.com/go-logr/logr@v1.4.4 |
 | [github.com/go-logr/stdr](https://pkg.go.dev/github.com/go-logr/stdr@v1.2.2) | Apache-2.0 | github.com/go-logr/stdr@v1.2.2 |
 | [github.com/go-openapi/jsonpointer](https://pkg.go.dev/github.com/go-openapi/jsonpointer@v1.0.1) | Apache-2.0 | github.com/go-openapi/jsonpointer@v1.0.1 |
@@ -49,6 +49,7 @@ commands are not listed, because they are not distributed.
 | [github.com/go-openapi/swag/stringutils](https://pkg.go.dev/github.com/go-openapi/swag/stringutils@v0.29.2) | Apache-2.0 | github.com/go-openapi/swag/stringutils@v0.29.2 |
 | [github.com/go-openapi/swag/typeutils](https://pkg.go.dev/github.com/go-openapi/swag/typeutils@v0.29.2) | Apache-2.0 | github.com/go-openapi/swag/typeutils@v0.29.2 |
 | [github.com/go-openapi/swag/yamlutils](https://pkg.go.dev/github.com/go-openapi/swag/yamlutils@v0.29.2) | Apache-2.0 | github.com/go-openapi/swag/yamlutils@v0.29.2 |
+| [github.com/golang-jwt/jwt/v5](https://pkg.go.dev/github.com/golang-jwt/jwt/v5@v5.3.1) | MIT | github.com/golang-jwt/jwt/v5@v5.3.1 |
 | [github.com/golang/protobuf/proto](https://pkg.go.dev/github.com/golang/protobuf@v1.5.4) | BSD-3-Clause | github.com/golang/protobuf@v1.5.4 |
 | [github.com/google/gnostic-models](https://pkg.go.dev/github.com/google/gnostic-models@v0.7.0) | Apache-2.0 | github.com/google/gnostic-models@v0.7.0 |
 | [github.com/google/logger](https://pkg.go.dev/github.com/google/logger@v1.1.2) | Apache-2.0 | github.com/google/logger@v1.1.2 |
@@ -60,16 +61,16 @@ commands are not listed, because they are not distributed.
 | [github.com/munnerz/goautoneg](https://pkg.go.dev/github.com/munnerz/goautoneg@v0.0.0-20191010083416-a7dc8b61c822) | BSD-3-Clause | github.com/munnerz/goautoneg@v0.0.0-20191010083416-a7dc8b61c822 |
 | [github.com/opencontainers/go-digest](https://pkg.go.dev/github.com/opencontainers/go-digest@v1.0.0) | Apache-2.0 | github.com/opencontainers/go-digest@v1.0.0 |
 | [github.com/opencontainers/image-spec/specs-go](https://pkg.go.dev/github.com/opencontainers/image-spec@v1.1.1) | Apache-2.0 | github.com/opencontainers/image-spec@v1.1.1 |
-| [github.com/pandatix/go-abnf](https://pkg.go.dev/github.com/pandatix/go-abnf@v0.5.3) | MIT | github.com/pandatix/go-abnf@v0.5.3 |
+| [github.com/pandatix/go-abnf](https://pkg.go.dev/github.com/pandatix/go-abnf@v0.5.5) | MIT | github.com/pandatix/go-abnf@v0.5.5 |
 | [github.com/prometheus/client_model/go](https://pkg.go.dev/github.com/prometheus/client_model@v0.6.3) | Apache-2.0 | github.com/prometheus/client_model@v0.6.3 |
-| [github.com/prometheus/common](https://pkg.go.dev/github.com/prometheus/common@v0.73.1) | Apache-2.0 | github.com/prometheus/common@v0.73.1 |
-| [github.com/spf13/pflag](https://pkg.go.dev/github.com/spf13/pflag@v1.0.10) | BSD-3-Clause | github.com/spf13/pflag@v1.0.10 |
-| [github.com/spiffe/go-spiffe/v2](https://pkg.go.dev/github.com/spiffe/go-spiffe/v2@v2.9.0) | Apache-2.0 | github.com/spiffe/go-spiffe/v2@v2.9.0 |
+| [github.com/prometheus/common](https://pkg.go.dev/github.com/prometheus/common@v0.74.0) | Apache-2.0 | github.com/prometheus/common@v0.74.0 |
+| [github.com/spf13/pflag](https://pkg.go.dev/github.com/spf13/pflag@v1.1.0) | BSD-3-Clause | github.com/spf13/pflag@v1.1.0 |
+| [github.com/spiffe/go-spiffe/v2](https://pkg.go.dev/github.com/spiffe/go-spiffe/v2@v2.10.0) | Apache-2.0 | github.com/spiffe/go-spiffe/v2@v2.10.0 |
 | [github.com/sqids/sqids-go](https://pkg.go.dev/github.com/sqids/sqids-go@v0.4.1) | MIT | github.com/sqids/sqids-go@v0.4.1 |
 | [github.com/x448/float16](https://pkg.go.dev/github.com/x448/float16@v0.8.4) | MIT | github.com/x448/float16@v0.8.4 |
-| [go.etcd.io/etcd/api/v3](https://pkg.go.dev/go.etcd.io/etcd/api/v3@v3.7.3) | Apache-2.0 | go.etcd.io/etcd/api/v3@v3.7.3 |
-| [go.etcd.io/etcd/client/pkg/v3](https://pkg.go.dev/go.etcd.io/etcd/client/pkg/v3@v3.7.3) | Apache-2.0 | go.etcd.io/etcd/client/pkg/v3@v3.7.3 |
-| [go.etcd.io/etcd/client/v3](https://pkg.go.dev/go.etcd.io/etcd/client/v3@v3.7.3) | Apache-2.0 | go.etcd.io/etcd/client/v3@v3.7.3 |
+| [go.etcd.io/etcd/api/v3](https://pkg.go.dev/go.etcd.io/etcd/api/v3@v3.7.4) | Apache-2.0 | go.etcd.io/etcd/api/v3@v3.7.4 |
+| [go.etcd.io/etcd/client/pkg/v3](https://pkg.go.dev/go.etcd.io/etcd/client/pkg/v3@v3.7.4) | Apache-2.0 | go.etcd.io/etcd/client/pkg/v3@v3.7.4 |
+| [go.etcd.io/etcd/client/v3](https://pkg.go.dev/go.etcd.io/etcd/client/v3@v3.7.4) | Apache-2.0 | go.etcd.io/etcd/client/v3@v3.7.4 |
 | [go.opentelemetry.io/auto/sdk](https://pkg.go.dev/go.opentelemetry.io/auto/sdk@v1.2.1) | Apache-2.0 | go.opentelemetry.io/auto/sdk@v1.2.1 |
 | [go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc](https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc@v0.72.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc@v0.72.0 |
 | [go.opentelemetry.io/otel](https://pkg.go.dev/go.opentelemetry.io/otel@v1.47.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/otel@v1.47.0 |
@@ -78,26 +79,26 @@ commands are not listed, because they are not distributed.
 | [go.opentelemetry.io/otel/trace](https://pkg.go.dev/go.opentelemetry.io/otel/trace@v1.47.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/otel/trace@v1.47.0 |
 | [go.uber.org/multierr](https://pkg.go.dev/go.uber.org/multierr@v1.11.0) | MIT | go.uber.org/multierr@v1.11.0 |
 | [go.uber.org/zap](https://pkg.go.dev/go.uber.org/zap@v1.28.0) | MIT | go.uber.org/zap@v1.28.0 |
-| [go.yaml.in/yaml/v2](https://pkg.go.dev/go.yaml.in/yaml/v2@v2.4.4) | Apache-2.0 | go.yaml.in/yaml/v2@v2.4.4 |
+| [go.yaml.in/yaml/v2](https://pkg.go.dev/go.yaml.in/yaml/v2@v2.4.5) | Apache-2.0 | go.yaml.in/yaml/v2@v2.4.5 |
 | [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3@v3.0.5) | MIT | go.yaml.in/yaml/v3@v3.0.5 |
-| [golang.org/x/net](https://pkg.go.dev/golang.org/x/net@v0.61.0) | BSD-3-Clause | golang.org/x/net@v0.61.0 |
-| [golang.org/x/oauth2](https://pkg.go.dev/golang.org/x/oauth2@v0.37.0) | BSD-3-Clause | golang.org/x/oauth2@v0.37.0 |
-| [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync@v0.24.0) | BSD-3-Clause | golang.org/x/sync@v0.24.0 |
-| [golang.org/x/sys/unix](https://pkg.go.dev/golang.org/x/sys@v0.49.0) | BSD-3-Clause | golang.org/x/sys@v0.49.0 |
-| [golang.org/x/term](https://pkg.go.dev/golang.org/x/term@v0.47.0) | BSD-3-Clause | golang.org/x/term@v0.47.0 |
-| [golang.org/x/text](https://pkg.go.dev/golang.org/x/text@v0.43.0) | BSD-3-Clause | golang.org/x/text@v0.43.0 |
+| [golang.org/x/net](https://pkg.go.dev/golang.org/x/net@v0.63.0) | BSD-3-Clause | golang.org/x/net@v0.63.0 |
+| [golang.org/x/oauth2](https://pkg.go.dev/golang.org/x/oauth2@v0.38.0) | BSD-3-Clause | golang.org/x/oauth2@v0.38.0 |
+| [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync@v0.25.0) | BSD-3-Clause | golang.org/x/sync@v0.25.0 |
+| [golang.org/x/sys/unix](https://pkg.go.dev/golang.org/x/sys@v0.50.0) | BSD-3-Clause | golang.org/x/sys@v0.50.0 |
+| [golang.org/x/term](https://pkg.go.dev/golang.org/x/term@v0.48.0) | BSD-3-Clause | golang.org/x/term@v0.48.0 |
+| [golang.org/x/text](https://pkg.go.dev/golang.org/x/text@v0.44.0) | BSD-3-Clause | golang.org/x/text@v0.44.0 |
 | [golang.org/x/time/rate](https://pkg.go.dev/golang.org/x/time@v0.16.0) | BSD-3-Clause | golang.org/x/time@v0.16.0 |
-| [google.golang.org/genproto/googleapis/api](https://pkg.go.dev/google.golang.org/genproto/googleapis/api@v0.0.0-20261012220534-4341edf3f941) | Apache-2.0 | google.golang.org/genproto/googleapis/api@v0.0.0-20261012220534-4341edf3f941 |
-| [google.golang.org/genproto/googleapis/rpc/status](https://pkg.go.dev/google.golang.org/genproto/googleapis/rpc@v0.0.0-20261019180522-ce908d29299b) | Apache-2.0 | google.golang.org/genproto/googleapis/rpc@v0.0.0-20261019180522-ce908d29299b |
+| [google.golang.org/genproto/googleapis/api](https://pkg.go.dev/google.golang.org/genproto/googleapis/api@v0.0.0-20261118221215-c8830f628b3f) | Apache-2.0 | google.golang.org/genproto/googleapis/api@v0.0.0-20261118221215-c8830f628b3f |
+| [google.golang.org/genproto/googleapis/rpc/status](https://pkg.go.dev/google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f) | Apache-2.0 | google.golang.org/genproto/googleapis/rpc@v0.0.0-20261118221215-c8830f628b3f |
 | [google.golang.org/grpc](https://pkg.go.dev/google.golang.org/grpc@v1.85.0) | Apache-2.0 | google.golang.org/grpc@v1.85.0 |
 | [google.golang.org/protobuf](https://pkg.go.dev/google.golang.org/protobuf@v1.36.12) | BSD-3-Clause | google.golang.org/protobuf@v1.36.12 |
 | [gopkg.in/evanphx/json-patch.v4](https://pkg.go.dev/gopkg.in/evanphx/json-patch.v4@v4.13.0) | BSD-3-Clause | gopkg.in/evanphx/json-patch.v4@v4.13.0 |
 | [gopkg.in/inf.v0](https://pkg.go.dev/gopkg.in/inf.v0@v0.9.1) | BSD-3-Clause | gopkg.in/inf.v0@v0.9.1 |
 | [gopkg.in/yaml.v2](https://pkg.go.dev/gopkg.in/yaml.v2@v2.4.0) | Apache-2.0 | gopkg.in/yaml.v2@v2.4.0 |
-| [k8s.io/api](https://pkg.go.dev/k8s.io/api@v0.37.1) | Apache-2.0 | k8s.io/api@v0.37.1 |
-| [k8s.io/apimachinery/pkg](https://pkg.go.dev/k8s.io/apimachinery@v0.37.1) | Apache-2.0 | k8s.io/apimachinery@v0.37.1 |
-| [k8s.io/apimachinery/third_party/forked/golang](https://pkg.go.dev/k8s.io/apimachinery@v0.37.1) | BSD-3-Clause | k8s.io/apimachinery@v0.37.1 |
-| [k8s.io/client-go](https://pkg.go.dev/k8s.io/client-go@v0.37.1) | Apache-2.0 | k8s.io/client-go@v0.37.1 |
+| [k8s.io/api](https://pkg.go.dev/k8s.io/api@v0.37.2) | Apache-2.0 | k8s.io/api@v0.37.2 |
+| [k8s.io/apimachinery/pkg](https://pkg.go.dev/k8s.io/apimachinery@v0.37.2) | Apache-2.0 | k8s.io/apimachinery@v0.37.2 |
+| [k8s.io/apimachinery/third_party/forked/golang](https://pkg.go.dev/k8s.io/apimachinery@v0.37.2) | BSD-3-Clause | k8s.io/apimachinery@v0.37.2 |
+| [k8s.io/client-go](https://pkg.go.dev/k8s.io/client-go@v0.37.2) | Apache-2.0 | k8s.io/client-go@v0.37.2 |
 | [k8s.io/klog/v2](https://pkg.go.dev/k8s.io/klog/v2@v2.140.0) | Apache-2.0 | k8s.io/klog/v2@v2.140.0 |
 | [k8s.io/kube-openapi/pkg](https://pkg.go.dev/k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad) | Apache-2.0 | k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad |
 | [k8s.io/kube-openapi/pkg/internal/third_party/go-json-experiment/json](https://pkg.go.dev/k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad) | BSD-3-Clause | k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad |
@@ -4377,6 +4378,23 @@ _Apache-2.0_
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+```
+
+### github.com/golang-jwt/jwt/v5
+
+_MIT_
+
+```
+Copyright (c) 2012 Dave Grijalva
+Copyright (c) 2021 golang-jwt maintainers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 
 ```
 

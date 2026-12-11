@@ -16,6 +16,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/failuredomains"
 )
 
 // reconciler reconciles control planes.
@@ -69,6 +70,8 @@ func newReconciler(
 	}
 }
 
+// reconcile drives one pass of control-plane placement, remediation, rollout and scaling for cluster.
+// It returns nil without acting when the cluster is deleting.
 func (r *reconciler) reconcile(ctx context.Context, cluster db.Cluster) error {
 	// The TeardownCluster workflow deletes CP nodes for a deleting cluster;
 	// reconciling scale-up here would keep recreating them and deadlock teardown.
@@ -103,16 +106,18 @@ func (r *reconciler) reconcile(ctx context.Context, cluster db.Cluster) error {
 		return nil
 	}
 
-	failureDomains, err := r.readFailureDomains(ctx, cluster)
-	if err != nil {
-		return fmt.Errorf("discovering control-plane failure domains: %w", err)
-	}
-	allocator := newControlPlaneDomainAllocator(controlPlane.nodes, failureDomains)
+	// Only the steps that choose a failure domain wait for discovery: scale-up,
+	// rollout, rebalance and scale-down. Remediation, the Kubernetes upgrade, joins
+	// and recorded deletes do not read placement, so a discovery failure must not
+	// hold them up.
+	allocator, placementKnown := r.discoverPlacement(ctx, cluster, controlPlane)
 
-	// Host creation only. A pending or in-flight delete must not stall it: the
-	// replacement host is exactly what lets the control plane shrink safely.
-	if err := r.reconcileControlPlaneScaleUp(ctx, cluster, controlPlane, allocator, provider.NewNodeProvider()); err != nil {
-		return fmt.Errorf("reconciling control plane scale-up: %w", err)
+	if placementKnown {
+		// Host creation only. A pending or in-flight delete must not stall it: the
+		// replacement host is exactly what lets the control plane shrink safely.
+		if err := r.reconcileControlPlaneScaleUp(ctx, cluster, controlPlane, allocator, provider.NewNodeProvider()); err != nil {
+			return fmt.Errorf("reconciling control plane scale-up: %w", err)
+		}
 	}
 
 	// Records delete intent only; the teardown is started at the bottom of a later
@@ -138,26 +143,35 @@ func (r *reconciler) reconcile(ctx context.Context, cluster db.Cluster) error {
 			return fmt.Errorf("reconciling k8s upgrade: %w", err)
 		}
 
+		// Until kubeadm-config is current, the rollout and joins below wait. Host
+		// creation, remediation, scale-down and recorded deletes don't.
+		kubeadmConfigApplied, err := r.reconcileKubeadmConfigApplied(ctx, cluster, controlPlane)
+		if err != nil {
+			return fmt.Errorf("reconciling kubeadm-config: %w", err)
+		}
+
 		// Rollout records delete intent and reconcileRequestedDeletes (below) starts
 		// the teardown, so a rollout teardown serializes in the same loop as user
 		// deletes, remediation and scale-down.
-		rolloutRecorded, err := r.reconcileNodesNeedingRollout(ctx, cluster, controlPlane, allocator, provider.NewNodeProvider())
-		if err != nil {
-			return fmt.Errorf("reconciling control plane nodes needing rollout: %w", err)
-		}
-		if rolloutRecorded {
-			// Same reason as the remediation return above: controlPlane still holds
-			// the pre-rollout snapshot, so the rebalance step below (whose abandon
-			// path starts a teardown directly) and scale-down could act without
-			// seeing the just-recorded delete. End the pass; the node write
-			// re-enqueues the cluster and the next reconcile reads a fresh snapshot
-			// where the delete is in flight and every step defers to it.
-			return nil
+		if placementKnown && kubeadmConfigApplied {
+			rolloutRecorded, err := r.reconcileNodesNeedingRollout(ctx, cluster, controlPlane, allocator, provider.NewNodeProvider())
+			if err != nil {
+				return fmt.Errorf("reconciling control plane nodes needing rollout: %w", err)
+			}
+			if rolloutRecorded {
+				// Same reason as the remediation return above: controlPlane still holds
+				// the pre-rollout snapshot, so the rebalance step below (whose abandon
+				// path starts a teardown directly) and scale-down could act without
+				// seeing the just-recorded delete. End the pass; the node write
+				// re-enqueues the cluster and the next reconcile reads a fresh snapshot
+				// where the delete is in flight and every step defers to it.
+				return nil
+			}
 		}
 
 		// Grow before shrink: join a ready host if one is waiting, and leave any
 		// queued delete alone until that join is done.
-		joinInFlight, err := r.reconcileControlPlaneJoins(ctx, cluster, controlPlane)
+		joinInFlight, err := r.reconcileControlPlaneJoins(ctx, cluster, controlPlane, kubeadmConfigApplied)
 		if err != nil {
 			return fmt.Errorf("reconciling control plane joins: %w", err)
 		}
@@ -169,24 +183,30 @@ func (r *reconciler) reconcile(ctx context.Context, cluster db.Cluster) error {
 		// at a time), grow-before-shrink, then shed the old node itself once the
 		// surge joins. Lowest priority: it yields to the upgrade and rollout steps
 		// above by abandoning an in-flight surge.
-		rebalanceActed, err := r.reconcileControlPlaneRebalance(ctx, cluster, controlPlane, allocator, provider.NewNodeProvider())
-		if err != nil {
-			return fmt.Errorf("reconciling control plane rebalance: %w", err)
-		}
-		// A rebalance that grew, shed or abandoned owns this pass: it already made
-		// its one grow-before-shrink change, so return before scale-down (or any
-		// later membership step) can act on the same slots off the pre-rebalance
-		// snapshot. A recorded shed is promoted to a teardown on the next reconcile,
-		// which the fresh snapshot and one-at-a-time promotion drain normally.
-		if rebalanceActed {
-			return nil
+		if placementKnown {
+			rebalanceActed, err := r.reconcileControlPlaneRebalance(ctx, cluster, controlPlane, allocator, provider.NewNodeProvider())
+			if err != nil {
+				return fmt.Errorf("reconciling control plane rebalance: %w", err)
+			}
+			// A rebalance that grew, shed or abandoned owns this pass: it already made
+			// its one grow-before-shrink change, so return before scale-down (or any
+			// later membership step) can act on the same slots off the pre-rebalance
+			// snapshot. A recorded shed is promoted to a teardown on the next reconcile,
+			// which the fresh snapshot and one-at-a-time promotion drain normally.
+			if rebalanceActed {
+				return nil
+			}
 		}
 	}
 
 	// Last, and records intent only: scale-up, remediation and rollout grow
 	// first, so the control plane never shrinks while it owes a replacement.
-	if err := r.reconcileControlPlaneScaleDown(ctx, cluster, controlPlane); err != nil {
-		return fmt.Errorf("reconciling control plane scale-down: %w", err)
+	// Scale-down picks its victim to keep the spread, so without a placement view
+	// it waits: shrinking can always happen on a later pass.
+	if placementKnown {
+		if err := r.reconcileControlPlaneScaleDown(ctx, cluster, controlPlane); err != nil {
+			return fmt.Errorf("reconciling control plane scale-down: %w", err)
+		}
 	}
 
 	// Promote the oldest accepted delete into a teardown, one at a time.
@@ -195,6 +215,48 @@ func (r *reconciler) reconcile(ctx context.Context, cluster db.Cluster) error {
 	}
 
 	return nil
+}
+
+// failureDomainRetryInterval is how soon a reconcile that could not read failure
+// domains runs again.
+const (
+	failureDomainRetryInterval = 30 * time.Second
+)
+
+// readFailureDomains discovers the cluster's control-plane failure domains. A
+// discovery error is returned with a nil snapshot.
+func (r *reconciler) readFailureDomains(ctx context.Context, cluster db.Cluster) (*failuredomains.Snapshot, error) {
+	if r.k8sClient == nil {
+		return nil, fmt.Errorf("kubernetes client is not configured")
+	}
+	return failuredomains.Discover(ctx, r.k8sClient, r.cfg.ManagementNamespaceOrDefault(), cluster.Name)
+}
+
+// discoverPlacement reads the cluster's failure domains into cp and returns an
+// allocator seeded with the current spread. It reports false when discovery
+// failed, for any reason: the cluster's infrastructure not being provisioned yet,
+// a missing Kubernetes client, or a failed read of the CAPI Cluster or Machines.
+//
+// The failure is logged and the cluster requeued rather than returned, because
+// returning an error rolls back the reconcile's transaction and would undo the
+// remediation, join and delete writes the rest of the pass makes without placement.
+func (r *reconciler) discoverPlacement(ctx context.Context, cluster db.Cluster, cp *controlPlane) (failuredomains.Allocator, bool) {
+	failureDomains, err := r.readFailureDomains(ctx, cluster)
+	if err != nil {
+		r.logger.Warn("Control-plane failure-domain discovery failed; deferring the steps that place or shed nodes",
+			"clusterID", cluster.ID, "clusterName", cluster.Name,
+			"infrastructureNotProvisioned", errors.Is(err, failuredomains.ErrInfrastructureNotProvisioned), "err", err)
+		r.requeueAfter(failureDomainRetryInterval)
+		return failuredomains.Allocator{}, false
+	}
+
+	cp.failureDomains = failureDomains
+	failureDomains.Eligible = failuredomains.Placeable(failureDomains.Eligible, cluster.Conditions.UnplaceableFailureDomains, time.Now())
+	if unplaced := failuredomains.NodesWithoutKnownDomain(cp.nodes, failureDomains); len(unplaced) > 0 {
+		r.logger.Warn("Control-plane nodes have no known failure domain and are not counted toward the spread",
+			"clusterID", cluster.ID, "clusterName", cluster.Name, "nodes", unplaced)
+	}
+	return failuredomains.NewControlPlaneAllocator(cp.nodes, failureDomains), true
 }
 
 // reconcileControlPlaneRolloutRequiredCondition refreshes each
@@ -243,7 +305,7 @@ func (r *reconciler) reconcileControlPlaneScaleUp(
 	ctx context.Context,
 	cluster db.Cluster,
 	controlPlane *controlPlane,
-	allocator domainAllocator,
+	allocator failuredomains.Allocator,
 	newNodeProvider clients.NewNodeProvider,
 ) error {
 	deficit := cluster.ControlPlaneConfig.DesiredCount - controlPlane.size()

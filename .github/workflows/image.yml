@@ -284,7 +284,7 @@ jobs:
 
       - name: Upload the image scan SARIF
         if: always() && steps.image-scan.outputs.sarif != ''
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
           sarif_file: ${{ steps.image-scan.outputs.sarif }}
           category: grype-image
@@ -326,11 +326,12 @@ jobs:
         if: always() && steps.ignore.outputs.count != '0'
         run: ./hack/grype-ignore-check.sh --applied image "${{ steps.suppressed.outputs.json }}"
 
-  # The site validation image, built the way image-validate-nvcr.yml publishes
-  # it but not pushed. Its own job, so it neither waits on nor adds to the
-  # controller build above. A real build because its context is an allowlist
-  # (controller/test/e2e/Dockerfile.dockerignore): a file the suite embeds that
-  # the list misses fails only when the image is built.
+  # The site validation image, built the way a site builds it from a release
+  # tag, and pushed only to a registry that lives for the job. Its own job, so
+  # it neither waits on nor adds to the controller build above. A real build
+  # because its context is an allowlist (controller/test/e2e/Dockerfile.dockerignore):
+  # a file the suite embeds that the list misses fails only when the image is
+  # built.
   validate-image:
     name: build validation image
     runs-on: linux-amd64-cpu16
@@ -352,17 +353,20 @@ jobs:
             echo "config=/etc/buildkit/buildkitd.toml" >> "$GITHUB_OUTPUT"
           fi
 
+      # Host networking, so that BuildKit can push to the job's registry on
+      # the runner's loopback.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           buildkitd-config: ${{ steps.buildkit.outputs.config }}
+          driver-opts: network=host
 
       # No QEMU: the binary is cross-compiled and the final stage runs nothing.
       #
       # Built twice, the second time with no cache and every file's mtime
       # changed, as a fresh checkout elsewhere would have it. The two index
-      # digests must match: that is what lets a site build this itself and
-      # check the result against the digest the release attested.
+      # digests must match, which shows the build depends on neither file
+      # times nor the cache.
       - name: Build validation image (amd64 and arm64), twice
         shell: bash
         run: |
@@ -380,6 +384,49 @@ jobs:
           echo "first ${first}, second ${second}"
           [[ "${first}" == "${second}" ]] \
             || { echo "::error::the validation image did not rebuild to the same digest"; exit 1; }
+
+      # The push a site makes with validate-image-push, to a registry on a
+      # random loopback port, so that concurrent jobs on one host cannot meet.
+      - name: Start a registry for the push
+        id: registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          id="$(docker run -d -p 127.0.0.1::5000 \
+            docker.io/library/registry:3@sha256:38907510915c3f1604c7e83d6ab602ab3020d092f73bdaed8696773693ff768c)"
+          echo "id=${id}" >> "$GITHUB_OUTPUT"
+          addr="$(docker port "${id}" 5000/tcp | head -1)"
+          for _ in $(seq 30); do
+            curl -fsS "http://${addr}/v2/" >/dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS "http://${addr}/v2/" >/dev/null
+          echo "repo=${addr}/nvke-validate" >> "$GITHUB_OUTPUT"
+
+      # The pushed index must be the one the OCI builds gave, and its tag must
+      # resolve to it.
+      - name: Push validation image
+        shell: bash
+        env:
+          REPO: ${{ steps.registry.outputs.repo }}
+        run: |
+          set -euo pipefail
+          make -C controller/test/e2e validate-image-push \
+            VALIDATE_REPO="${REPO}" VALIDATE_PUSH_TAGS=ci \
+            VALIDATE_DIGEST_FILE="${RUNNER_TEMP}/pushed.txt"
+          first="$(cat "${RUNNER_TEMP}/first.txt")"
+          pushed="$(cat "${RUNNER_TEMP}/pushed.txt")"
+          echo "built ${first}, pushed ${pushed}"
+          [[ "${pushed}" == "${first}" ]] \
+            || { echo "::error::the pushed validation image is not the one the OCI build gave"; exit 1; }
+          resolved="$(docker buildx imagetools inspect "${REPO}:ci" | sed -n 's/^Digest: *//p')"
+          [[ "${resolved}" == "${first}" ]] \
+            || { echo "::error::${REPO}:ci resolves to ${resolved}, not ${first}"; exit 1; }
+
+      - name: Remove the registry
+        if: always() && steps.registry.outputs.id != ''
+        shell: bash
+        run: docker rm -f "${{ steps.registry.outputs.id }}"
 
       # Selection and report paths are what a test runner depends on, so they are
       # checked in the built image rather than assumed from the Dockerfile.
@@ -401,7 +448,7 @@ jobs:
           # Matched in a testcase's name, which carries its group, so text
           # elsewhere in the report, such as the suite's properties, cannot
           # stand in for a selected spec.
-          for group in 'controller management-plane health' 'site validation'; do
+          for group in 'controller management-plane health' 'management cluster validation'; do
             grep -q "<testcase name=\"[^\"]*${group}" "${RUNNER_TEMP}/artifacts/junit-test-report.xml" \
               || { echo "::error::the JUnit report selected no '${group}' spec"; exit 1; }
           done
@@ -416,10 +463,59 @@ jobs:
           grep -q '<testcase name="[^"]*tenant validation' "${RUNNER_TEMP}/tenant-artifacts/junit-test-report.xml" \
             || { echo "::error::NVKE_TENANT_VALIDATE=true selected no tenant spec"; exit 1; }
 
+          # A validation profile mounted into the image is read as the image's
+          # own user and applied. One with a field the profile does not have,
+          # and a variable the image no longer reads, each fail the run.
+          mkdir -p "${RUNNER_TEMP}/profile-artifacts"
+          chmod 0777 "${RUNNER_TEMP}/profile-artifacts"
+          printf '%s\n' \
+            'apiVersion: validate.nvke.dev/v1alpha1' \
+            'kind: ValidationProfile' \
+            'controller: {namespace: nvke-controller}' \
+            'managementCluster:' \
+            '  namespaces: [kube-system, cert-manager]' \
+            '  kubernetesVersion: 1.30' \
+            '  certManager: {approval: policy}' \
+            > "${RUNNER_TEMP}/profile.yaml"
+          printf '%s\n' \
+            'apiVersion: validate.nvke.dev/v1alpha1' \
+            'kind: ValidationProfile' \
+            'managementCluster: {scop: namespaces}' \
+            > "${RUNNER_TEMP}/bad-profile.yaml"
+          chmod 0644 "${RUNNER_TEMP}/profile.yaml" "${RUNNER_TEMP}/bad-profile.yaml"
+          docker run --rm -e NVKE_VALIDATE_PROFILE=/profile.yaml \
+            -v "${RUNNER_TEMP}/profile.yaml:/profile.yaml:ro" \
+            -v "${RUNNER_TEMP}/profile-artifacts:/artifacts" \
+            nvke/nvke-validate:ci -ginkgo.dry-run | tee "${RUNNER_TEMP}/profile.log"
+          for line in 'NVKE_VALIDATE_PROFILE=/profile.yaml (validate.nvke.dev/v1alpha1 ValidationProfile)' \
+            'controller.namespace = nvke-controller (profile)'; do
+            grep -qF "${line}" "${RUNNER_TEMP}/profile.log" \
+              || { echo "::error::the image did not apply the validation profile: no '${line}'"; exit 1; }
+          done
+          if docker run --rm -e NVKE_VALIDATE_PROFILE=/profile.yaml \
+            -v "${RUNNER_TEMP}/bad-profile.yaml:/profile.yaml:ro" \
+            -v "${RUNNER_TEMP}/profile-artifacts:/artifacts" \
+            nvke/nvke-validate:ci -ginkgo.dry-run > "${RUNNER_TEMP}/bad-profile.log" 2>&1; then
+            cat "${RUNNER_TEMP}/bad-profile.log"
+            echo "::error::a profile with an unknown field did not fail the run"; exit 1
+          fi
+          cat "${RUNNER_TEMP}/bad-profile.log"
+          grep -q 'field scop not found' "${RUNNER_TEMP}/bad-profile.log" \
+            || { echo "::error::the bad profile failed, but not because of its unknown field"; exit 1; }
+          if docker run --rm -e NVKE_SITE_COMPONENTS=argocd \
+            -v "${RUNNER_TEMP}/profile-artifacts:/artifacts" \
+            nvke/nvke-validate:ci -ginkgo.dry-run > "${RUNNER_TEMP}/retired.log" 2>&1; then
+            cat "${RUNNER_TEMP}/retired.log"
+            echo "::error::a retired variable did not fail the run"; exit 1
+          fi
+          cat "${RUNNER_TEMP}/retired.log"
+          grep -q 'NVKE_SITE_COMPONENTS is no longer read: set managementCluster.components' "${RUNNER_TEMP}/retired.log" \
+            || { echo "::error::the run failed, but not because of the retired variable"; exit 1; }
+
 # Not built here: controller/hack/Dockerfile.controller.tilt — it only copies a
 # prebuilt binary, so it has nothing to verify without a preceding build.
 #
-# Nothing is pushed here. Publishing to nvcr.io lives in the per-component
+# Nothing is published here. Publishing to nvcr.io lives in the per-component
 # workflows: image-nvcr.yml for the controller, image-provisioned-nvcr.yml for
-# cluster-api-provider-provisioned, image-validate-nvcr.yml for the validation
-# image.
+# cluster-api-provider-provisioned. The validation image is published nowhere;
+# validate-image pushes it only to the registry it starts and removes.

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -102,9 +103,11 @@ type AgentConfig struct {
 	GRPCAuthMode             string
 	DSXIdentityExchangeURL   string
 	DSXIdentityCABundle      string
+	DSXIdentityMetadataURL   string
 	DSXIdentityTimeout       time.Duration
 	ControllerClientCABundle string
 	ControllerAudience       string
+	ControlPlaneEndpointGate server.ControlPlaneEndpointGate
 }
 
 // validateAuthConfig rejects authentication settings that cannot work, so a
@@ -130,20 +133,95 @@ func validateAuthConfig(cfg AgentConfig) error {
 
 	switch cfg.GRPCAuthMode {
 	case authModeSPIFFEMTLS:
+		if cfg.DSXIdentityMetadataURL != "" {
+			return fmt.Errorf("--dsx-identity-metadata-url requires --grpc-auth-mode=%s", authModeTLSJWT)
+		}
 		return nil
 	case authModeTLSJWT:
 		if cfg.DisableMTLS {
 			return fmt.Errorf("--grpc-auth-mode=%s cannot be combined with --disable-mtls: "+
 				"the agent must authenticate the controller before it sends an identity token", authModeTLSJWT)
 		}
-		if cfg.DSXIdentityExchangeURL == "" {
-			return fmt.Errorf("--grpc-auth-mode=%s requires --dsx-identity-exchange-url", authModeTLSJWT)
+		if cfg.DSXIdentityExchangeURL != "" && cfg.DSXIdentityMetadataURL != "" {
+			return errors.New("--dsx-identity-exchange-url and --dsx-identity-metadata-url are mutually exclusive")
+		}
+		if cfg.DSXIdentityExchangeURL == "" && cfg.DSXIdentityMetadataURL == "" {
+			return fmt.Errorf("--grpc-auth-mode=%s requires --dsx-identity-exchange-url or --dsx-identity-metadata-url", authModeTLSJWT)
+		}
+		// A VM has no SPIRE agent, so without the CA bundle the agent would
+		// have no certificate to serve the controller.
+		if cfg.DSXIdentityMetadataURL != "" && cfg.ControllerClientCABundle == "" {
+			return errors.New("--dsx-identity-metadata-url requires --nvke-controller-client-ca-bundle: " +
+				"there is no SPIRE agent to provide the agent's server certificate")
 		}
 		return nil
 	default:
 		return fmt.Errorf("--grpc-auth-mode must be %q or %q, got %q",
 			authModeSPIFFEMTLS, authModeTLSJWT, cfg.GRPCAuthMode)
 	}
+}
+
+// registerControlPlaneEndpointGateFlags registers the flags of the control plane
+// endpoint gate. The function it returns reads them once fs is parsed.
+func registerControlPlaneEndpointGateFlags(fs *flag.FlagSet) func() server.ControlPlaneEndpointGate {
+	file := fs.String("control-plane-endpoint-gate-file", "",
+		"Absolute path of the control plane endpoint gate file. Before an operation that withdraws this control plane node, "+
+			"the agent creates the file so that the health check of a load balancer the node does not run fails for this node, "+
+			"and it removes the file afterwards. Requires --control-plane-endpoint-backend-interface. Empty means no gate")
+	backendInterface := fs.String("control-plane-endpoint-backend-interface", "",
+		"Interface on which the connections of the load balancer arrive. After the gate closes, the agent closes the established "+
+			"connections of remote clients on the IPv4 address of this interface and port 6443, and checks that no new one arrives. "+
+			"Example: eth0")
+	settle := fs.Duration("control-plane-endpoint-gate-settle", 10*time.Second,
+		"Time the agent waits after it closes the gate and before it closes the established connections, "+
+			"so the load balancer can stop sending new connections to this node")
+	return func() server.ControlPlaneEndpointGate {
+		return server.ControlPlaneEndpointGate{File: strings.TrimSpace(*file), BackendInterface: strings.TrimSpace(*backendInterface), Settle: *settle}
+	}
+}
+
+// validateEndpointGateConfig rejects gate settings that cannot work, for the
+// reason validateAuthConfig exists: a half configured gate would otherwise fail
+// each withdrawal, at the moment an operation is about to start.
+func validateEndpointGateConfig(gate server.ControlPlaneEndpointGate) error {
+	switch {
+	case gate.Settle < 0:
+		return errors.New("--control-plane-endpoint-gate-settle must not be negative")
+	case gate.File == "" && gate.BackendInterface != "":
+		return errors.New("--control-plane-endpoint-backend-interface requires --control-plane-endpoint-gate-file")
+	case gate.File == "":
+		return nil
+	case !filepath.IsAbs(gate.File):
+		// The health check has to mean the same file whatever directory the agent starts in.
+		return fmt.Errorf("--control-plane-endpoint-gate-file must be an absolute path, got %q", gate.File)
+	case namesDirectory(gate.File) || isDirectory(gate.File):
+		// The agent renames the gate file into place, and a rename cannot replace a directory.
+		return fmt.Errorf("--control-plane-endpoint-gate-file must not be a directory, got %q", gate.File)
+	case gate.BackendInterface == "":
+		// The agent could close the gate, but not the connections, and it could not verify the quiet window.
+		return errors.New("--control-plane-endpoint-gate-file requires --control-plane-endpoint-backend-interface")
+	}
+	return nil
+}
+
+// namesDirectory reports whether path can only name a directory: it ends with a
+// separator, or its last element is "." or "..". Nothing has to exist there. The
+// first close of the gate would make a directory at such a path, because the
+// agent creates the folder of the gate file before it renames the file into place.
+func namesDirectory(path string) bool {
+	if strings.HasSuffix(path, string(filepath.Separator)) {
+		return true
+	}
+	last := filepath.Base(path)
+	return last == "." || last == ".."
+}
+
+// isDirectory reports whether path exists and is a directory. A path that does
+// not exist is not one: no gate file is the open gate, which is what the agent
+// finds at a normal start.
+func isDirectory(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 func Bootstrap(kubeVersion string) error {
@@ -256,6 +334,31 @@ func buildTLSJWTCredentials(
 	cfg AgentConfig,
 	base credentials.TransportCredentials,
 ) (credentials.TransportCredentials, error) {
+	audience := cfg.ControllerAudience
+	if audience == "" {
+		audience = tlsjwt.LegacyControllerAudience
+	}
+	tokens, err := buildTokenSource(ctx, cfg, audience)
+	if err != nil {
+		return nil, err
+	}
+
+	return tlsjwt.NewServerCredentials(base, tokens, slog.Default())
+}
+
+func buildTokenSource(ctx context.Context, cfg AgentConfig, audience string) (tlsjwt.TokenSource, error) {
+	if cfg.DSXIdentityMetadataURL != "" {
+		metadata, err := tlsjwt.NewMetadataClient(cfg.DSXIdentityMetadataURL, cfg.DSXIdentityTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create dsx metadata service client: %w", err)
+		}
+		tokens, err := tlsjwt.NewMetadataTokenSource(metadata, audience)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create node-agent token source: %w", err)
+		}
+		return tokens, nil
+	}
+
 	jwtSource, err := workloadapi.NewJWTSource(ctx, workloadapi.WithClientOptions(workloadapi.WithAddr(cfg.SPIFFESocketPath)))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create jwt-svid source: %w", err)
@@ -266,16 +369,11 @@ func buildTLSJWTCredentials(
 		return nil, fmt.Errorf("failed to create dsx identity exchange client: %w", err)
 	}
 
-	audience := cfg.ControllerAudience
-	if audience == "" {
-		audience = tlsjwt.LegacyControllerAudience
-	}
 	tokens, err := tlsjwt.NewCachingTokenSource(tlsjwt.WorkloadAPISVIDs(jwtSource), exchanger, audience)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create node-agent token source: %w", err)
 	}
-
-	return tlsjwt.NewServerCredentials(base, tokens, slog.Default())
+	return tokens, nil
 }
 
 func logAuditEvent(logger *slog.Logger, ctx context.Context, method string, startedAt time.Time, err error) {
@@ -360,7 +458,8 @@ func startSecureServer(ctx context.Context, cfg AgentConfig, agentServer *server
 
 		var transportCredentials credentials.TransportCredentials = credentials.NewTLS(tlsCfg)
 		if cfg.GRPCAuthMode == authModeTLSJWT {
-			slog.Info("adding TLS/JWT authentication to gRPC", "exchange_endpoint", cfg.DSXIdentityExchangeURL)
+			slog.Info("adding TLS/JWT authentication to gRPC",
+				"exchange_endpoint", cfg.DSXIdentityExchangeURL, "metadata_service", cfg.DSXIdentityMetadataURL)
 			transportCredentials, err = buildTLSJWTCredentials(ctx, cfg, transportCredentials)
 			if err != nil {
 				slog.Error("failed to build TLS/JWT credentials", "err", err)
@@ -412,6 +511,7 @@ func initializeNodeServer(cfg AgentConfig) *server.NodeAgentServer {
 	agentServer.ScriptExecutionLogger = cfg.ScriptExecutionLogger
 	// The SPIRE RPCs read SVIDs from the socket whether or not the gRPC server uses mTLS.
 	agentServer.SPIFFESocketPath = cfg.SPIFFESocketPath
+	agentServer.ControlPlaneEndpointGate = cfg.ControlPlaneEndpointGate
 	agentServer.NodeStatus.ListenStatus = "pending"
 	if err := agentServer.Persister.Persist(agentServer.NodeStatus); err != nil {
 		slog.Error("failed to persist initial status", "err", err)
@@ -497,10 +597,18 @@ func main() {
 		"PEM CA bundle authenticating the DSX Identity endpoint. When empty, the system trust store is used. "+
 			"Also set via NKE_DSX_IDENTITY_CA_BUNDLE",
 	)
+	dsxIdentityMetadataURL := flag.String(
+		"dsx-identity-metadata-url",
+		envOr("NKE_DSX_IDENTITY_METADATA_URL", ""),
+		"DSX metadata service base URL. When set, --grpc-auth-mode=tls-jwt fetches the DSX identity token from it "+
+			"instead of the SPIRE workload API and --dsx-identity-exchange-url. Requires --nvke-controller-client-ca-bundle. "+
+			"Also set via NKE_DSX_IDENTITY_METADATA_URL. "+
+			"Example: http://169.254.169.254",
+	)
 	dsxIdentityTimeout := flag.Duration(
 		"dsx-identity-timeout",
 		defaultDSXIdentityTimeout,
-		"Timeout for one DSX Identity token-exchange request",
+		"Timeout for one DSX Identity token-exchange or metadata service request",
 	)
 	controllerClientCABundle := registerControllerClientCABundleFlag(flag.CommandLine)
 	versionFlag := flag.Bool("version", false, "Print the version and exit")
@@ -526,6 +634,7 @@ func main() {
 		"OCI registry prefix for CNI component images (e.g. registry.example.com/nvke). When set, passed to the CNI helm chart as --set global.registry=<value>. Also set via NKE_CNI_IMAGE_REGISTRY",
 	)
 	controllerAudience := flag.String("controller-audience", tlsjwt.LegacyControllerAudience, "JWT audience: select nvke-controller once the controller accepts the renamed contract")
+	endpointGate := registerControlPlaneEndpointGateFlags(flag.CommandLine)
 	flag.Parse()
 
 	if *versionFlag {
@@ -562,13 +671,19 @@ func main() {
 		GRPCAuthMode:             *grpcAuthMode,
 		DSXIdentityExchangeURL:   *dsxIdentityExchangeURL,
 		DSXIdentityCABundle:      *dsxIdentityCABundle,
+		DSXIdentityMetadataURL:   *dsxIdentityMetadataURL,
 		DSXIdentityTimeout:       *dsxIdentityTimeout,
 		ControllerClientCABundle: *controllerClientCABundle,
 		ControllerAudience:       *controllerAudience,
+		ControlPlaneEndpointGate: endpointGate(),
 	}
 
 	if err := validateAuthConfig(cfg); err != nil {
 		slog.Error("invalid authentication configuration", "err", err)
+		os.Exit(1)
+	}
+	if err := validateEndpointGateConfig(cfg.ControlPlaneEndpointGate); err != nil {
+		slog.Error("invalid control plane endpoint gate configuration", "err", err)
 		os.Exit(1)
 	}
 

@@ -112,12 +112,14 @@ The series that answer the most common questions:
 |---|---|---|
 | `nvke_controller_cluster_info` | `name`, `status`, `kubernetes_version`, `cni_plugin`, `etcd_encrypted` | One series per workload cluster. `status` is `provisioning`, `provisioned`, `deleting`, `control_plane_upgrading`, `cp_nodes_recycling` or `unknown`. |
 | `nvke_controller_node_pool_desired_count`, `nvke_controller_node_pool_actual_count`, `nvke_controller_node_pool_pending_count` | `tenant_cluster`, `node_pool_name`, `node_pool_id` | Desired, created and pending nodes in each node pool. |
+| `nvke_controller_node_info` | `tenant_cluster`, `node_pool`, `node_set_id`, `node`, `ip`, `control_plane`, `agent_version`, `spiffe_enabled`, `forge_machine_id`, `release`, `config_profile` | One series per node, control-plane nodes included. A control-plane node outside a node pool has an empty `node_pool`, and its `release` and `config_profile` come from the control-plane configuration. |
 | `nvke_controller_node_condition` | `tenant_cluster`, `node`, `condition`, `status` | Each node condition the API reports, such as `kubernetesReady`, with value 1. |
 | `nvke_controller_node_lifecycle_elapsed_seconds` | `tenant_cluster`, `node`, `node_type`, `state` | How long a node has been in `pending`, `provisioning`, `deleting` or `markedForRecycling`. A value that keeps growing is a stuck node. |
 | `nvke_controller_node_provision_duration_seconds`, `nvke_controller_node_provision_total` | `tenant_cluster`, `node_type`, `result` | Node provisioning time and outcomes. `result` is `success` or `failure`. |
 | `nvke_controller_node_provisioning_giveups_total` | `cluster_name`, `node_pool_name` | Worker nodes that NVKE deleted because provisioning took longer than its timeout. |
 | `nvke_controller_node_teardown_duration_seconds`, `nvke_controller_node_teardown_total` | `tenant_cluster`, `node_type`, `result` | Node deletion time and outcomes. |
 | `nvke_auth_requests_total`, `nvke_auth_enabled` | `outcome`, `reason`, `issuer`; `mode` | API authentication decisions and the active mode. See [Secure the NVKE API](api-authentication.md). |
+| `nvke_authz_decisions_total`, `nvke_authz_enabled`, `nvke_authz_bundle_reload_failures_total` | `outcome`, `action`; `mode`; none | API authorization decisions, the active mode, and failed bundle reloads. See [Authorize API callers by role](api-authorization.md). |
 
 `node_type` is `cp` for control-plane nodes and `worker` for workers. The `tenant_cluster` label holds the workload cluster's name.
 
@@ -196,9 +198,9 @@ By default NKTP exports to a bundled development backend, with Grafana, Promethe
 kubectl -n nktp port-forward svc/lgtm 3000:3000 --address 127.0.0.1
 ```
 
-To keep the data, send it to your own backend: write a values file as described under "Set a backend" in [Getting started with NKTP](../nktp/getting-started.md), and run the install again, as described in [Run the install again](install-management-plane.md#run-the-install-again), with `--values-for nktp=<FILE>` added. If you turned on API authentication, also pass `--values-for controller=../auth-values.yaml`, or the install turns authentication off; see [Secure the NVKE API](api-authentication.md).
+To keep the data, send it to your own backend: write a values file as described under "Set a backend" in [Getting started with NKTP](https://github.com/dsx-ai-factory/nvke-telemetry-pipeline/blob/main/docs/getting-started.md), and run the install again, as described in [Run the install again](install-management-plane.md#run-the-install-again), with `--values-for nktp=<FILE>` added. If you turned on API authentication, also pass `--values-for controller=../auth-values.yaml`, or the install turns authentication off; see [Secure the NVKE API](api-authentication.md).
 
-NVKE installs neither NKTP nor cert-manager in workload clusters. NKTP collects only from the management cluster, where the install deploys it; for workload clusters you have the management plane's metrics, which describe each cluster, node pool and node as NVKE tracks them. [Getting started with NKTP](../nktp/getting-started.md) describes NKTP itself.
+NVKE installs neither NKTP nor cert-manager in workload clusters. NKTP collects only from the management cluster, where the install deploys it; for workload clusters you have the management plane's metrics, which describe each cluster, node pool and node as NVKE tracks them. [Getting started with NKTP](https://github.com/dsx-ai-factory/nvke-telemetry-pipeline/blob/main/docs/getting-started.md) describes NKTP itself.
 
 ## Import the reference dashboards
 
@@ -233,4 +235,4 @@ The `$cluster` variable lists the values of the `k8s_cluster_name` label, which 
 
 - [Troubleshoot](troubleshoot.md) a failure that these checks find.
 - [Manage node pools](../workload-clusters/node-pools.md) to replace or scale nodes.
-- [Getting started with NKTP](../nktp/getting-started.md) to tune NKTP and scrape your own services.
+- [Getting started with NKTP](https://github.com/dsx-ai-factory/nvke-telemetry-pipeline/blob/main/docs/getting-started.md) to tune NKTP and scrape your own services.

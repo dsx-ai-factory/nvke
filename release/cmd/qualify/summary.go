@@ -18,7 +18,7 @@ import (
 	"github.com/onsi/ginkgo/v2/reporters"
 	"github.com/spf13/cobra"
 
-	"github.com/dsx-ai-factory/nvke/release/internal/qualification"
+	"github.com/dsx-ai-factory/nvke/release/pkg/qualification"
 )
 
 func summaryCmd() *cobra.Command {
@@ -146,8 +146,11 @@ a row.`,
 
 // planSummary renders a plan as Markdown.
 func planSummary(plan *qualification.Plan, dryRun bool) string {
-	overridden := func(name string) string {
-		if contains(plan.Overrides, name) {
+	// What an override chose is read from each entry, because a version
+	// override reaches only the streams on its minor and the plan's Overrides
+	// names it for all of them.
+	overridden := func(v qualification.ComponentVersion) string {
+		if v.Overridden {
 			return "yes"
 		}
 		return ""
@@ -182,6 +185,7 @@ func planSummary(plan *qualification.Plan, dryRun bool) string {
 		for _, s := range c.Streams {
 			fmt.Fprintf(&b, "\n##### Stream %s\n", code(s.Name))
 			capabilities(&b, s.Capabilities)
+			parameters(&b, s.Parameters)
 			entries(&b, "Dependency", s.Dependencies, overridden)
 		}
 	}
@@ -192,9 +196,11 @@ func planSummary(plan *qualification.Plan, dryRun bool) string {
 // with the label each is shown under.
 var streamCapabilities = []struct{ key, label string }{
 	{"arch", "arch"},
+	{"machineType", "machine type"},
 	{"gpu", "GPU"},
 	{"ubuntu", "Ubuntu"},
 	{"kube", "Kubernetes"},
+	{"profile", "profile"},
 }
 
 // capabilities writes a stream's capabilities as one line, leaving out any the
@@ -212,15 +218,45 @@ func capabilities(b *strings.Builder, caps map[string]string) {
 	}
 }
 
+// parameters writes a stream's run settings as one line, leaving out any the
+// stream does not set, or nothing for none.
+func parameters(b *strings.Builder, p qualification.Parameters) {
+	var parts []string
+	if p.Environment != "" {
+		parts = append(parts, "environment "+code(p.Environment))
+	}
+	if p.TenantWorkers != 0 {
+		parts = append(parts, "tenant workers "+code(strconv.Itoa(p.TenantWorkers)))
+	}
+	if p.MonitoringWorkers != 0 {
+		parts = append(parts, "monitoring workers "+code(strconv.Itoa(p.MonitoringWorkers)))
+	}
+	if p.TenantControlPlaneNodes != 0 {
+		parts = append(parts, "tenant control-plane nodes "+code(strconv.Itoa(p.TenantControlPlaneNodes)))
+	}
+	if p.SuiteTimeoutMinutes != 0 {
+		parts = append(parts, "suite timeout "+code(strconv.Itoa(p.SuiteTimeoutMinutes)+"m"))
+	}
+	if p.TestGridGroup != "" {
+		parts = append(parts, "TestGrid group "+code(p.TestGridGroup))
+	}
+	if len(p.KapsBenchRecipes) > 0 {
+		parts = append(parts, "kaps-bench recipes "+code(strings.Join(p.KapsBenchRecipes, ",")))
+	}
+	if len(parts) > 0 {
+		fmt.Fprintf(b, "\n%s\n", strings.Join(parts, " · "))
+	}
+}
+
 // entries writes one table of resolved entries, or nothing for none rather than
 // a header over no rows.
-func entries(b *strings.Builder, kind string, versions []qualification.ComponentVersion, overridden func(string) string) {
+func entries(b *strings.Builder, kind string, versions []qualification.ComponentVersion, overridden func(qualification.ComponentVersion) string) {
 	if len(versions) == 0 {
 		return
 	}
 	fmt.Fprintf(b, "\n| %s | Version | URL | Overridden |\n|---|---|---|---|\n", kind)
 	for _, v := range versions {
-		row(b, text(v.Name), code(v.Version), code(location(v.URL)), overridden(v.Name))
+		row(b, text(v.Name), code(v.Version), code(location(v.URL)), overridden(v))
 	}
 }
 

@@ -35,6 +35,13 @@ render() {
 checksum="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 render defaults
+render kube-vip-custom \
+  --set kubeVip.localASN=64512 \
+  --set kubeVip.staticPeerASN=4200000000
+render kube-vip-empty \
+  --set-string kubeVip.localASN= --set-string kubeVip.staticPeerASN=
+render kube-vip-null --set kubeVip.localASN=null --set kubeVip.staticPeerASN=null
+render kube-vip-null-section --set kubeVip=null
 render dev-without-vip --set allowControlPlaneWithoutVIP=true
 render readiness-custom \
   --set nodeAgent.readiness.workers=4 \
@@ -52,6 +59,8 @@ render monitoring-without-renewal \
   --set-string credentialMonitoring.observationMaxAge=6h \
   --set credentialMonitoring.warningDays=60
 render monitoring-disabled --set credentialMonitoring.enabled=false
+render failure-domain-fallback-grace-period \
+  --set-string controlPlaneFailureDomainFallback.gracePeriod=15m
 # A disabled feature's bounds do not apply, at render or at startup.
 render renewal-disabled-out-of-range \
   --set scheduledMaintenance.certRenewal.enabled=false \
@@ -80,6 +89,12 @@ refuse() {
   fi
   [[ "${refusal}" == *"${want}"* ]] || { echo "$* failed for another reason: ${refusal}" >&2; exit 1; }
 }
+for field in localASN staticPeerASN; do
+  for invalid in 0 -1 4294967296 1.5 invalid true; do
+    refuse "kubeVip.${field} must be an integer between 1 and 4294967295" \
+      --set "kubeVip.${field}=${invalid}"
+  done
+done
 refuse "credentialMonitoring.warningDays must be positive" --set credentialMonitoring.warningDays=0
 refuse "credentialMonitoring.warningDays must be positive" \
   --set credentialMonitoring.enabled=false --set scheduledMaintenance.certRenewal.enabled=false \
@@ -116,11 +131,17 @@ refuse "credentialMonitoring.warningDays must be between 9 and 120" --set creden
 refuse "credentialMonitoring.warningDays must be between 9 and 120" --set credentialMonitoring.warningDays=121
 refuse "credentialMonitoring.warningDays must exceed scheduledMaintenance.certRenewal.thresholdDays" \
   --set scheduledMaintenance.certRenewal.thresholdDays=60
+refuse "controlPlaneFailureDomainFallback.gracePeriod must be greater than 0" \
+  --set-string controlPlaneFailureDomainFallback.gracePeriod=0s
 printf '  credential settings the controller would refuse are refused at render\n'
+
+refuse "nodeAgent.spireAttestationMethod must be dsxImds when supportedInfraProviders includes launchLayer and spiffe.enabled is true" \
+  --set spiffe.enabled=true --set-string 'supportedInfraProviders=nico\, launchLayer'
 
 # Padded on purpose: the template must trim these.
 render dsx-imds \
   --set spiffe.enabled=true \
+  --set-string 'supportedInfraProviders=nico\, launchLayer' \
   --set-string nodeAgent.spireAttestationMethod=dsxImds \
   --set-string 'nodeAgent.dsxImds.operatorTenant= operator-1 ' \
   --set-string 'nodeAgent.dsxImds.endpoint= https://metadata.example.test ' \
@@ -193,16 +214,10 @@ render oidc \
   --set-string nvkeOIDCAuth.caBundleSecret.name=oidc-ca \
   --set-string nvkeOIDCAuth.caBundleSecret.key=ca.crt
 
-render api-auth-permissive \
-  --set apiAuth.enabled=true \
-  --set apiAuth.permissive=true
-
 # apiAuth rendered by the chart, which the controller reads from config.yaml.
 cat > "${values}/api-auth-inline.yaml" <<'YAML'
 apiAuth:
   enabled: true
-  configMap:
-    create: true
   config:
     audiences: ["https://nke.example.internal"]
     issuers:
@@ -218,6 +233,26 @@ apiAuth:
             - namespace: nke-clients
 YAML
 render api-auth-inline -f "${values}/api-auth-inline.yaml"
+render api-auth-permissive -f "${values}/api-auth-inline.yaml" \
+  --set apiAuth.permissive=true
+
+# apiAuthz with the chart's bundle, which TestRenderedChart loads.
+cat > "${values}/api-authz.yaml" <<'YAML'
+apiAuthz:
+  enabled: true
+  authorizer:
+    localBundle:
+      config:
+        issuers:
+          local-kubernetes:
+            serviceAccounts:
+              - {namespace: nke-clients, grants: [admin]}
+YAML
+render api-authz -f "${values}/api-auth-inline.yaml" -f "${values}/api-authz.yaml"
+# apiAuthz permissive behind permissive apiAuth.
+render api-authz-permissive -f "${values}/api-auth-inline.yaml" -f "${values}/api-authz.yaml" \
+  --set apiAuth.permissive=true \
+  --set apiAuthz.permissive=true
 
 # Empty strings fall back to Go defaults, which the template must render.
 render empty-strings \

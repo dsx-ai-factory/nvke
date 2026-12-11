@@ -83,3 +83,47 @@ func TestUpdateClusterConditionsErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestDeleteAdoptedClusterRecords pins that forgetting an adopted cluster
+// deletes its adopted node rows before the cluster row, and refuses when a
+// node that is not adopted, a worker, is still recorded.
+func TestDeleteAdoptedClusterRecords(t *testing.T) {
+	clusterID := uuid.New()
+	cpA := db.Node{ID: uuid.New(), Name: "cp-a", ClusterID: clusterID}
+	cpA.Conditions.Adopted = db.NewCondition(true, "Adopted")
+	cpB := db.Node{ID: uuid.New(), Name: "cp-b", ClusterID: clusterID}
+	cpB.Conditions.Adopted = db.NewCondition(true, "Adopted")
+	worker := db.Node{ID: uuid.New(), Name: "worker-a", ClusterID: clusterID}
+
+	tests := []struct {
+		name    string
+		nodes   []db.Node
+		wantErr string
+	}{
+		{name: "adopted nodes, then the cluster, are deleted", nodes: []db.Node{cpA, cpB}},
+		{name: "a recorded worker refuses the delete", nodes: []db.Node{cpA, worker}, wantErr: "node pool must be deleted first"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var order []string
+			database := &testutil.MockDB{MockTx: &testutil.MockTx{}}
+			database.On("RunInTx", mock.Anything, mock.Anything).Return(nil).Once()
+			database.MockTx.On("ListNodes", mock.Anything, db.NodeFilters{ClusterID: &clusterID}).Return(tt.nodes, nil).Once()
+			database.MockTx.On("DeleteNode", mock.Anything, mock.Anything).
+				Run(func(args mock.Arguments) { order = append(order, args.Get(1).(uuid.UUID).String()) }).Return(nil)
+			database.MockTx.On("DeleteCluster", mock.Anything, clusterID).
+				Run(func(mock.Arguments) { order = append(order, "cluster") }).Return(nil).Maybe()
+			a := &Activities{db: database}
+
+			err := a.DeleteAdoptedClusterRecords(context.Background(), clusterID)
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				database.MockTx.AssertNotCalled(t, "DeleteCluster", mock.Anything, mock.Anything)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []string{cpA.ID.String(), cpB.ID.String(), "cluster"}, order)
+		})
+	}
+}

@@ -20,6 +20,11 @@ import (
 	nvkeutils "github.com/dsx-ai-factory/nvke/agent/pkg/utils"
 )
 
+const (
+	spikeClusterID      = "713f3888-9544-4ba3-a15e-d78594185a0c"
+	otherSpikeClusterID = "45b00c30-85ab-4bd8-b9ac-aa77c123ecc5"
+)
+
 func TestInitControlPlanePKIClusterID(t *testing.T) {
 	tests := []struct {
 		name                 string
@@ -29,26 +34,26 @@ func TestInitControlPlanePKIClusterID(t *testing.T) {
 		code                 codes.Code
 		message              string
 	}{
-		{name: "records the cluster ID before bootstrap commands", clusterID: "cluster-a"},
+		{name: "records the cluster ID before bootstrap commands", clusterID: spikeClusterID},
 		{
-			name: "resumes with the recorded cluster ID and existing PKI", clusterID: "cluster-a",
-			files: map[string]string{pkiClusterIDPath: "cluster-a", pkiDir + "/ca.crt": "existing"},
+			name: "resumes with the recorded cluster ID and existing PKI", clusterID: spikeClusterID,
+			files: map[string]string{clusterPinFile: spikeClusterID, pkiDir + "/ca.crt": "existing"},
 		},
 		{
-			name: "rejects a different cluster", clusterID: "cluster-b",
-			files: map[string]string{pkiClusterIDPath: "cluster-a"},
+			name: "rejects a different cluster", clusterID: otherSpikeClusterID,
+			files: map[string]string{clusterPinFile: spikeClusterID},
 			code:  codes.FailedPrecondition, message: "does not match the requested cluster",
 		},
 		{
-			name: "rejects even partial PKI without a recorded cluster ID", clusterID: "cluster-a",
+			name: "rejects even partial PKI without a recorded cluster ID", clusterID: spikeClusterID,
 			files: map[string]string{pkiDir + "/etcd/ca.key": "existing"},
 			code:  codes.FailedPrecondition, message: "etcd/ca.key",
 		},
 		{
-			name: "fails before bootstrap if the cluster ID cannot be recorded", clusterID: "cluster-a",
-			clusterIDDirDangling: true, code: codes.Internal, message: "create PKI cluster ID directory",
+			name: "fails before bootstrap if the cluster ID cannot be recorded", clusterID: spikeClusterID,
+			clusterIDDirDangling: true, code: codes.Internal, message: "write PKI cluster ID",
 		},
-		{name: "requires a cluster ID", code: codes.InvalidArgument, message: "cluster_id is required"},
+		{name: "requires a cluster ID", code: codes.InvalidArgument, message: "cluster_id is not a UUID"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -56,7 +61,7 @@ func TestInitControlPlanePKIClusterID(t *testing.T) {
 			for path, content := range tt.files {
 				writeControlPlaneTestFile(t, root, path, content)
 			}
-			clusterIDPath := filepath.Join(root, pkiClusterIDPath)
+			clusterIDPath := filepath.Join(root, clusterPinFile)
 			if tt.clusterIDDirDangling {
 				dir := filepath.Dir(clusterIDPath)
 				require.NoError(t, os.MkdirAll(filepath.Dir(dir), 0o755))
@@ -65,7 +70,7 @@ func TestInitControlPlanePKIClusterID(t *testing.T) {
 			runner := &MockRunner{Runners: []runner{
 				func(_ string, _ []string, _ *nvkeutils.CommandOptions) (bool, []byte, error) {
 					recorded, err := os.ReadFile(clusterIDPath)
-					if err != nil || string(recorded) != tt.clusterID {
+					if err != nil || strings.TrimSpace(string(recorded)) != tt.clusterID {
 						return true, nil, errors.New("bootstrap command ran without the expected recorded cluster ID")
 					}
 					return true, nil, errors.New("recorded cluster ID observed before first bootstrap command")
@@ -80,13 +85,14 @@ func TestInitControlPlanePKIClusterID(t *testing.T) {
 					KubeadmConfig: "test config",
 				},
 			}
+			server.loadClusterPin()
 			_, err := server.InitControlPlane(t.Context(), req)
 			if tt.code != codes.OK {
 				require.Equal(t, tt.code, status.Code(err))
 				assert.ErrorContains(t, err, tt.message)
 				assert.Zero(t, runner.RunCalls)
 				assert.NoFileExists(t, filepath.Join(root, controlPlaneBootstrapConfigPath))
-				if original, exists := tt.files[pkiClusterIDPath]; exists {
+				if original, exists := tt.files[clusterPinFile]; exists {
 					got, err := os.ReadFile(clusterIDPath)
 					require.NoError(t, err)
 					assert.Equal(t, original, string(got))
@@ -103,7 +109,8 @@ func TestInitControlPlanePKIClusterID(t *testing.T) {
 					assert.Contains(c, op.ErrorMessage, "recorded cluster ID observed before first bootstrap command")
 				}
 			}, time.Second, time.Millisecond)
-			req.Bootstrap.Cluster.ClusterId = "cluster-b"
+			assert.Equal(t, tt.clusterID, server.pinnedClusterID())
+			req.Bootstrap.Cluster.ClusterId = otherSpikeClusterID
 			_, err = server.InitControlPlane(t.Context(), req)
 			assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a reused operation ID must still match the recorded cluster ID")
 		})
@@ -116,8 +123,10 @@ func TestKubeadmResetPKIClusterID(t *testing.T) {
 		resetErr        error
 		bootstrapActive bool
 		removeFails     bool
+		idNotLoaded     bool
 	}{
 		{name: "clears the recorded cluster ID on successful reset"},
+		{name: "clears the file even if the cluster ID is not loaded", idNotLoaded: true},
 		{name: "keeps the recorded cluster ID on failed reset", resetErr: errors.New("reset failed")},
 		{name: "keeps the recorded cluster ID during an active bootstrap", bootstrapActive: true},
 		{name: "returns an error if clearing the recorded cluster ID fails", removeFails: true},
@@ -125,14 +134,17 @@ func TestKubeadmResetPKIClusterID(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			clusterIDPath := filepath.Join(root, pkiClusterIDPath)
+			clusterIDPath := filepath.Join(root, clusterPinFile)
 			if tt.removeFails {
-				writeControlPlaneTestFile(t, root, pkiClusterIDPath+"/entry", "unexpected cluster ID directory")
+				writeControlPlaneTestFile(t, root, clusterPinFile+"/entry", "unexpected cluster ID directory")
 			} else {
-				writeControlPlaneTestFile(t, root, pkiClusterIDPath, "cluster-a")
+				writeControlPlaneTestFile(t, root, clusterPinFile, spikeClusterID)
 			}
 			runner := &MockRunner{Err: tt.resetErr}
-			server := &NodeAgentServer{RootPath: root, Runner: runner, Persister: &MockPersister{}, NodeStatus: &NodeStatus{}}
+			server := &NodeAgentServer{RootPath: root, Runner: runner, Persister: &MockPersister{}, NodeStatus: &NodeStatus{}, clusterPin: spikeClusterID}
+			if tt.idNotLoaded {
+				server.clusterPin = ""
+			}
 			if tt.bootstrapActive {
 				server.activeOperations = map[string]struct{}{"init": {}}
 				server.NodeStatus.NodeAgentOperations = map[string]NodeAgentOperation{
@@ -157,6 +169,7 @@ func TestKubeadmResetPKIClusterID(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, "reset", server.NodeStatus.Status)
 				assert.NoFileExists(t, clusterIDPath)
+				assert.Empty(t, server.pinnedClusterID())
 			}
 		})
 	}
@@ -202,7 +215,7 @@ func TestJoinControlPlanePKIPreflight(t *testing.T) {
 			req := &pb.JoinControlPlaneRequest{
 				OperationId: "join-cp-2",
 				Bootstrap: &pb.ControlPlaneBootstrap{
-					Cluster:       &pb.ControlPlaneCluster{Isolated: true},
+					Cluster:       &pb.ControlPlaneCluster{ClusterId: spikeClusterID, Isolated: true},
 					Host:          &pb.ControlPlaneHost{Name: "cp-2", AdvertiseAddress: "192.0.2.2"},
 					KubeadmConfig: "test config",
 				},

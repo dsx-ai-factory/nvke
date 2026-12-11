@@ -11,11 +11,13 @@ import (
 	"context"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +30,7 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/google/uuid"
 	"github.com/spiffe/go-spiffe/v2/svid/x509svid"
 	sqids "github.com/sqids/sqids-go"
 
@@ -38,6 +41,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/agent/internal/k8s"
 	"github.com/dsx-ai-factory/nvke/agent/internal/redact"
+	"github.com/dsx-ai-factory/nvke/agent/internal/relayops"
 	pb "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 	"github.com/dsx-ai-factory/nvke/agent/pkg/agentupgrade"
 	"github.com/dsx-ai-factory/nvke/agent/pkg/deb"
@@ -45,8 +49,9 @@ import (
 )
 
 var (
-	KubeConfig = "/etc/kubernetes/admin.conf"
-	// kubeadmInitConfigPath is the InitConfiguration kubeadm init ran with; upload-certs must use the same one.
+	KubeConfig            = "/etc/kubernetes/admin.conf"
+	kubectlKubeconfigFlag = "--kubeconfig"
+	// kubeadmInitConfigPath is where the agent writes the config that kubeadm init runs with.
 	kubeadmInitConfigPath = "/tmp/kubeadm-init-config.yaml"
 	//go:embed rescan_mlx5.sh
 	mlx5RescanScript string
@@ -86,6 +91,12 @@ const (
 
 	kubeSystemNamespace  = "kube-system"
 	kubeadmConfigMapName = "kubeadm-config"
+
+	// kubeAPIServerAdvertiseEndpointAnnotation is set by kubeadm on the API server static pod of every
+	// control plane node. Its value is the advertise address and the bind port of that API server, as host:port.
+	kubeAPIServerAdvertiseEndpointAnnotation = "kubeadm.kubernetes.io/kube-apiserver.advertise-address.endpoint"
+	// uploadCertsConfigPath is the kubeadm config that the agent writes for the upload-certs phase.
+	uploadCertsConfigPath = NVKEDir + "/kubeadm-upload-certs-config.yaml"
 
 	kubeadmCmdInit  = "init"
 	kubeadmCmdJoin  = "join"
@@ -233,6 +244,37 @@ type NodeAgentServer struct {
 	// etcdCallTimeout bounds a single etcd API call, so an unreachable member
 	// cannot block a call indefinitely. Zero means the production default.
 	etcdCallTimeout time.Duration
+
+	// uploadCertsMu serializes UpdateAndFetchKubeAdmJoinStrings, so that one call
+	// cannot rewrite the upload-certs config while kubeadm reads it for another.
+	uploadCertsMu sync.Mutex
+
+	// relayOpsOnce builds relayExporter and relayInstaller once; see relayOps.
+	relayOpsOnce   sync.Once
+	relayExporter  *relayops.Exporter
+	relayInstaller *relayops.Installer
+	// contextRunner overrides, in tests, the context-aware runner that
+	// GetKubeadmJoinCommand uses. Nil means ExecRunner.
+	contextRunner nvkeutils.ContextCommandRunner
+	// clusterPin, under mu, is the cluster whose shared material this node
+	// holds, as saved in clusterPinFile. A relay init or a successful
+	// InstallSharedMaterial sets it, and a successful ExecuteKubeadmReset
+	// clears it. Empty means no pin.
+	clusterPin string
+
+	// ControlPlaneEndpointGate takes this node out of a control-plane load
+	// balancer the node does not run. The zero value means no gate.
+	ControlPlaneEndpointGate ControlPlaneEndpointGate
+	// controlPlaneEndpointGateAtomicWrite overrides the write of the gate file
+	// in tests. Nil means atomicWriteFile.
+	controlPlaneEndpointGateAtomicWrite func(string, []byte, os.FileMode) error
+
+	// authenticationConfigReloadTimeout overrides how long
+	// PatchAPIServerManifest waits for kube-apiserver to load a staged
+	// authentication configuration, and to report its previous one after a
+	// rollback. Zero means the production default.
+	authenticationConfigReloadTimeout time.Duration
+
 	// controlPlaneBootstrapMu serializes bootstrap admission with kubeadm reset.
 	controlPlaneBootstrapMu sync.Mutex
 }
@@ -472,6 +514,8 @@ func NewNodeAgentServer(doMlx5Rescan bool, bundleServerURL, indexFileURL, cniIma
 		}
 	}
 
+	server.loadClusterPin()
+
 	// Deliberately outside the branch above, and ungated by CompletedPhases.
 	// disableKubeletSelfRegistration needs the state file to know whether the
 	// node ever initialized, because rewriting a config that is not there would
@@ -702,6 +746,15 @@ func (s *NodeAgentServer) processKubeadmJoin(args []string, req *pb.KubeadmJoinR
 	ns.CompletedPhases = append(ns.CompletedPhases, JoinPhase)
 }
 
+// initUploadCertsArgs returns --upload-certs, or nothing when the request
+// relays the shared material, so init creates no kubeadm-certs Secret.
+func initUploadCertsArgs(req *pb.KubeadmInitRequest) []string {
+	if req.GetRelaySharedMaterial() {
+		return nil
+	}
+	return []string{"--upload-certs"}
+}
+
 // kubeadmResetArgs is the argv every kubeadm reset in this package starts from.
 func kubeadmResetArgs() []string {
 	return []string{"reset", "-f"} //nolint:goconst // kubeadm argv fragment; naming each CLI flag reads worse than the literal
@@ -725,6 +778,13 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 	slog.Info("issuing kubeadm init call", "request", loggableInitRequest(req),
 		"api_encryption_key_sha256", encryptionKeyDigest(req.GetApiEncryptionKey()))
 	response := &pb.KubeadmInitStatusResponse{}
+
+	// External PKI is not supported yet. Refuse it rather than self-sign the CAs it asks for.
+	if req.GetExternalPki() != nil {
+		response.Status = ErrorStatus
+		response.ErrorMessage = "external PKI is not supported by this agent yet"
+		return response, nil
+	}
 
 	s.mu.Lock()
 	ns := s.NodeStatus
@@ -761,8 +821,8 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 			"init",
 			fmt.Sprintf("--pod-network-cidr=%s", kubeadmPodNetworkCIDR(req.PodNetworkCidr)),
 			fmt.Sprintf("--control-plane-endpoint=%s", req.ControlPlaneEndpoint),
-			"--upload-certs", //nolint:goconst // kubeadm argv fragment; naming each CLI flag reads worse than the literal
 		}
+		args = append(args, initUploadCertsArgs(req)...)
 
 		if req.ServiceCidr != "" {
 			args = append(args, fmt.Sprintf("--service-cidr=%s", req.ServiceCidr))
@@ -783,6 +843,12 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 		}
 	}
 
+	if !req.GetNoCniInstall() && !req.GetSkipCniPluginInstall() {
+		if err := validateLegacyCNIPluginName(req.GetCniPluginName()); err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+	}
+
 	// The legacy in-init CNI install fetches its bundle by index, so with no
 	// bundle source it cannot succeed. Refuse before the goroutine starts:
 	// kubeadm has not run yet, so recovery is a restart with the flag set rather
@@ -798,7 +864,25 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 		return nil, status.Error(codes.FailedPrecondition, bundleIndexUnconfiguredMessage(s.BundleServerURL))
 	}
 
+	pin, err := initClusterPin(req)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
 	s.mu.Lock()
+	if pin != uuid.Nil {
+		// Init owns the shared material, so this node pins its cluster. A relay
+		// init fails when the pin isn't saved: a node that loses its pin on
+		// restart can never export.
+		if err := pinnedElsewhere(s.clusterPin, pin); err != nil {
+			s.mu.Unlock()
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		}
+		if err := s.setClusterPinLocked(pin.String()); err != nil {
+			s.mu.Unlock()
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+	}
 	s.NodeStatus.Role = ControlPlaneRole
 	s.NodeStatus.IsMaster = true
 	s.NodeStatus.Phase = InitPhase
@@ -820,6 +904,20 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 	go s.processKubeadmInit(args, req)
 
 	return resp, nil
+}
+
+// initClusterPin returns the cluster ID a relay init pins, or uuid.Nil for a
+// legacy init. A relay init must carry its cluster ID: a node that pins none
+// refuses every export.
+func initClusterPin(req *pb.KubeadmInitRequest) (uuid.UUID, error) {
+	if !req.GetRelaySharedMaterial() {
+		return uuid.Nil, nil
+	}
+	id, err := uuid.Parse(req.GetClusterId())
+	if err != nil || id == uuid.Nil {
+		return uuid.Nil, errors.New("relay_shared_material needs a cluster_id that is a UUID")
+	}
+	return id, nil
 }
 
 // kubeadmFailureMessage summarizes why kubeadm exited, for the one status field
@@ -870,7 +968,7 @@ func (s *NodeAgentServer) processKubeadmInit(args []string, req *pb.KubeadmInitR
 			return
 		}
 		// If it turns out we're using a config file, just overwrite the args that were built
-		args = []string{"init", "--config", configPath, "--upload-certs"}
+		args = append([]string{"init", "--config", configPath}, initUploadCertsArgs(req)...)
 		if isLocalDev() {
 			// SystemVerification checks kernel config via `modprobe configs` + /proc/config.gz.
 			// On production bare-metal Ubuntu this succeeds (kernel ships with the configs module).
@@ -879,11 +977,6 @@ func (s *NodeAgentServer) processKubeadmInit(args []string, req *pb.KubeadmInitR
 			// are confirmed by the other preflight checks (CGROUPS_*, etc.) that do pass.
 			args = append(args, "--ignore-preflight-errors=SystemVerification")
 		}
-	} else if err := os.Remove(s.initConfigFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		// A config left by an earlier custom init would otherwise be handed to upload-certs.
-		ns.Status = ErrorStatus
-		ns.ErrorMessage = "failed to remove stale init config file: " + err.Error()
-		return
 	}
 
 	// Before we run init, check to see if encryption is requested and set up the encryption-config file
@@ -1176,14 +1269,17 @@ func installCNIPluginRequestFromKubeadmInit(req *pb.KubeadmInitRequest) *pb.Inst
 		}
 	case cniPluginTigera, cniPluginCalico:
 		cniReq.PluginVersion = req.GetTigeraVersion()
-	default:
-		cniReq.PluginName = cniPluginOVN
-		cniReq.PluginVersion = req.GetOvnVersion()
-		if cniReq.PluginVersion == "" {
-			cniReq.PluginVersion = defaultOvnCniChartStream
-		}
 	}
 	return cniReq
+}
+
+func validateLegacyCNIPluginName(name string) error {
+	switch name {
+	case cniPluginOVN, cniPluginTigera, cniPluginCalico:
+		return nil
+	default:
+		return fmt.Errorf("unsupported CNI plugin %q", name)
+	}
 }
 
 func (s *NodeAgentServer) installCNIPlugin(req *pb.InstallCNIPluginRequest) error {
@@ -1296,20 +1392,25 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	start := time.Now()
 	output, err := s.Runner.Run("kubeadm", cmdArgs, &nvkeutils.CommandOptions{})
 	slog.Info("kubeadm reset finished", "duration", time.Since(start).String(), "cmdArgs", cmdArgs, "err", err, "output", string(output))
+	s.mu.Lock()
 	var clusterIDErr error
 	if err == nil {
-		if removeErr := os.Remove(filepath.Join(s.RootPath, pkiClusterIDPath)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			clusterIDErr = status.Errorf(codes.Internal, "clear PKI cluster ID: %v", removeErr)
+		if clearErr := s.setClusterPinLocked(""); clearErr != nil {
+			clusterIDErr = status.Errorf(codes.Internal, "clear PKI cluster ID: %v", clearErr)
 			err = clusterIDErr
 		}
 	}
-	s.mu.Lock()
 	if err != nil {
 		slog.Error("failed to reset node", "err", err, "output", string(output))
 		s.NodeStatus.Status = ErrorStatus
 		s.NodeStatus.CurrentMessage = err.Error()
 	} else {
 		s.NodeStatus.Status = "reset"
+		// The node is clean, so the next join skips its own reset, which would
+		// remove shared material installed after this reset.
+		if s.NodeStatus.KubeadmStatus == joinFailedStatus {
+			s.NodeStatus.KubeadmStatus = ""
+		}
 		s.NodeStatus.CNIPluginStatus = ""
 		s.NodeStatus.CurrentMessage = "node successfully reset/deleted"
 		s.NodeStatus.CompletedPhases = append(s.NodeStatus.CompletedPhases, string(ResetPhase))
@@ -1578,7 +1679,16 @@ func (s *NodeAgentServer) UpdateAndFetchKubeAdmJoinStrings(
 		)
 	}
 
-	newCert, err := s.uploadControlPlaneCerts()
+	s.uploadCertsMu.Lock()
+	defer s.uploadCertsMu.Unlock()
+
+	configPath, err := s.writeUploadCertsConfig()
+	if err != nil {
+		slog.Error("failed to write the kubeadm config for upload-certs", "err", err)
+		return nil, status.Errorf(codes.FailedPrecondition, "kubeadm config for upload-certs: %v", err)
+	}
+
+	newCert, err := s.uploadControlPlaneCerts(configPath)
 	if err != nil {
 		slog.Error("failed to upload new controlplane certs", "err", err)
 		return nil, err
@@ -1609,13 +1719,9 @@ func (s *NodeAgentServer) UpdateAndFetchKubeAdmJoinStrings(
 	return response, nil
 }
 
-// uploadControlPlaneCerts runs the kubeadm upload-certs phase and returns the certificate key it prints.
-func (s *NodeAgentServer) uploadControlPlaneCerts() (string, error) {
-	args := []string{kubeadmCmdInit, kubeadmCmdPhase, "upload-certs", "--upload-certs"}
-	configPath := s.initConfigFile()
-	if _, err := os.Stat(configPath); err == nil {
-		args = append(args, "--config", configPath)
-	}
+// uploadControlPlaneCerts runs the kubeadm upload-certs phase with the config at configPath and returns the certificate key it prints.
+func (s *NodeAgentServer) uploadControlPlaneCerts(configPath string) (string, error) {
+	args := []string{kubeadmCmdInit, kubeadmCmdPhase, "upload-certs", "--upload-certs", "--config", configPath}
 	cmd := "kubeadm " + strings.Join(args, " ")
 	output, err := s.Runner.Run("kubeadm", args, &nvkeutils.CommandOptions{})
 	out := strings.TrimSpace(string(output))
@@ -1633,6 +1739,101 @@ func (s *NodeAgentServer) uploadControlPlaneCerts() (string, error) {
 		return "", fmt.Errorf("%s: the certificate key in the output is not a 32-byte hex string", cmd)
 	}
 	return fields[0], nil
+}
+
+// writeUploadCertsConfig writes the kubeadm config for the upload-certs phase and returns its path.
+//
+// The phase reads three settings from its config. The local API endpoint is where kubeadm sends its
+// API calls (kubeadm 1.33.12, 1.34.8, 1.35.5, 1.36.1 and later), so it must be an address in the API
+// server certificate of this node. With no config, kubeadm takes the address of the default route
+// interface, which is not always a node address. The certificates directory and the etcd settings
+// name the files that the phase uploads.
+//
+// The config that kubeadm init ran with has all three, but only the init node has that file, and
+// only until /tmp is cleared. So the agent builds the config from what kubeadm keeps on every
+// control plane node: the endpoint annotation of the API server static pod, and the
+// ClusterConfiguration in the kubeadm-config ConfigMap. kubeadm join rebuilds its own
+// configuration from the same two sources.
+func (s *NodeAgentServer) writeUploadCertsConfig() (string, error) {
+	manifestPath := s.resolveFilePath(kubeAPIServerManifestPath)
+	manifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return "", fmt.Errorf("reading the API server manifest: %w", err)
+	}
+	endpoint, err := apiServerAdvertiseEndpoint(manifest)
+	if err != nil {
+		return "", fmt.Errorf("API server manifest %s: %w", manifestPath, err)
+	}
+
+	kubectlArgs := []string{
+		kubectlKubeconfigFlag, KubeConfig, "--request-timeout=30s", "--namespace", kubeSystemNamespace,
+		kubectlGetCommand, "configmap", kubeadmConfigMapName, "--output", "jsonpath={.data.ClusterConfiguration}",
+	}
+	output, err := s.Runner.RunSplitOutput("kubectl", kubectlArgs, &nvkeutils.CommandOptions{})
+	if err != nil {
+		return "", fmt.Errorf("reading the %s ConfigMap: %w: %s", kubeadmConfigMapName, err, strings.TrimSpace(string(output.Stderr)))
+	}
+	config, err := uploadCertsConfig(endpoint, string(output.Stdout))
+	if err != nil {
+		return "", fmt.Errorf("%s ConfigMap: %w", kubeadmConfigMapName, err)
+	}
+
+	configPath := s.resolveFilePath(uploadCertsConfigPath)
+	if err := s.FileWriter.WriteFile(configPath, config, 0o600); err != nil {
+		return "", fmt.Errorf("writing %s: %w", configPath, err)
+	}
+	slog.Info("wrote the kubeadm config for upload-certs", "path", configPath, "localAPIEndpoint", endpoint.String())
+	return configPath, nil
+}
+
+// apiServerAdvertiseEndpoint returns the advertise address and the bind port that kubeadm recorded
+// in the API server static pod manifest.
+func apiServerAdvertiseEndpoint(manifest []byte) (netip.AddrPort, error) {
+	var pod struct {
+		Metadata struct {
+			Annotations map[string]string `yaml:"annotations"`
+		} `yaml:"metadata"`
+	}
+	if err := yaml.Unmarshal(manifest, &pod); err != nil {
+		return netip.AddrPort{}, fmt.Errorf("parsing the manifest: %w", err)
+	}
+	value, ok := pod.Metadata.Annotations[kubeAPIServerAdvertiseEndpointAnnotation]
+	if !ok {
+		return netip.AddrPort{}, fmt.Errorf("annotation %s is not set", kubeAPIServerAdvertiseEndpointAnnotation)
+	}
+	endpoint, err := netip.ParseAddrPort(value)
+	if err != nil {
+		return netip.AddrPort{}, fmt.Errorf("annotation %s: %w", kubeAPIServerAdvertiseEndpointAnnotation, err)
+	}
+	return endpoint, nil
+}
+
+// uploadCertsConfig returns the kubeadm config for the upload-certs phase: an InitConfiguration that
+// carries only the local API endpoint, followed by the ClusterConfiguration of the cluster as it is.
+func uploadCertsConfig(endpoint netip.AddrPort, clusterConfiguration string) ([]byte, error) {
+	// The InitConfiguration takes the API version of the stored ClusterConfiguration,
+	// because that is a version the kubeadm of this cluster reads.
+	var stored struct {
+		APIVersion string `yaml:"apiVersion"`
+	}
+	if err := yaml.Unmarshal([]byte(clusterConfiguration), &stored); err != nil {
+		return nil, fmt.Errorf("parsing the ClusterConfiguration: %w", err)
+	}
+	if stored.APIVersion == "" {
+		return nil, errors.New("no ClusterConfiguration with an apiVersion")
+	}
+	initConfiguration, err := yaml.Marshal(map[string]any{
+		"apiVersion": stored.APIVersion,
+		"kind":       "InitConfiguration",
+		"localAPIEndpoint": map[string]any{
+			"advertiseAddress": endpoint.Addr().String(),
+			"bindPort":         endpoint.Port(),
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("rendering the InitConfiguration: %w", err)
+	}
+	return []byte(string(initConfiguration) + "---\n" + strings.TrimSpace(clusterConfiguration) + "\n"), nil
 }
 
 // initConfigFile returns the InitConfiguration file kubeadm init ran with.
@@ -1680,7 +1881,8 @@ func (s *NodeAgentServer) addScript(script Script) {
 	s.NodeStatus.Scripts = append(s.NodeStatus.Scripts, script)
 }
 
-// logScriptExecution writes call info and result to ScriptExecutionLogger when set. output is truncated for size.
+// logScriptExecution writes call info and result to ScriptExecutionLogger when set, with
+// credentials redacted. output is truncated for size.
 func (s *NodeAgentServer) logScriptExecution(
 	ctx context.Context,
 	event, requestID string,
@@ -1692,6 +1894,9 @@ func (s *NodeAgentServer) logScriptExecution(
 	if s.ScriptExecutionLogger == nil {
 		return
 	}
+	credentials := s.heldCredentials()
+	credentials.AddArgs(req.GetArgs())
+	output = credentials.Saved(output)
 	if len(output) > maxScriptLogOutputBytes {
 		output = output[:maxScriptLogOutputBytes] + "...[truncated]"
 	}
@@ -1699,11 +1904,11 @@ func (s *NodeAgentServer) logScriptExecution(
 		slog.String("request_id", requestID),
 		slog.String("script_name", req.GetScriptName()),
 		slog.String("script_path", req.GetScriptPath()),
-		slog.Any("args", req.GetArgs()),
+		slog.Any("args", credentials.Args(req.GetArgs())),
 		slog.Bool("async", req.GetAsync()),
 		slog.String("status", status),
 		slog.Int64("exit_code", int64(exitCode)),
-		slog.String("error_message", errMsg),
+		slog.String("error_message", credentials.Saved(errMsg)),
 		slog.String("output", output),
 	}
 	attrs = append(attrs, traceLogAttrs(ctx)...)
@@ -2353,7 +2558,8 @@ func parseDebCollectionText(txt string) []string {
 }
 
 // GetSupportBundle gathers node support artifacts (state, logs, audit) into a tgz and returns it.
-// Callers may specify additional_files (absolute paths) to include in the bundle.
+// It redacts credentials in the state file and logs. Callers may specify additional_files
+// (absolute paths) to include in the bundle; these are copied unchanged.
 func (s *NodeAgentServer) GetSupportBundle(ctx context.Context, req *pb.GetSupportBundleRequest) (*pb.GetSupportBundleResponse, error) {
 	defer logRPCSpan(ctx, "GetSupportBundle")()
 	root := s.RootPath
@@ -2366,8 +2572,12 @@ func (s *NodeAgentServer) GetSupportBundle(ctx context.Context, req *pb.GetSuppo
 
 	// Copy /var/lib/nvke/state.json
 	srcState := filepath.Join(root, StateFile)
-	if err := copyFileIntoBundle(srcState, filepath.Join(tmpDir, "state.json")); err != nil {
-		slog.DebugContext(ctx, "state file not included in support bundle", "path", srcState, "err", err)
+	state, stateErr := os.ReadFile(srcState)
+	credentials := s.supportBundleCredentials(state)
+	if stateErr != nil {
+		slog.DebugContext(ctx, "state file not included in support bundle", "path", srcState, "err", stateErr)
+	} else if err := writeRedactedIntoBundle(bytes.NewReader(state), filepath.Join(tmpDir, "state.json"), credentials); err != nil {
+		slog.ErrorContext(ctx, "failed to write state file to bundle", "err", err)
 	}
 
 	// nvke-agent logs via journalctl
@@ -2375,20 +2585,20 @@ func (s *NodeAgentServer) GetSupportBundle(ctx context.Context, req *pb.GetSuppo
 	if err != nil {
 		slog.DebugContext(ctx, "journalctl nvke-agent failed", "err", err)
 	} else {
-		if wErr := os.WriteFile(filepath.Join(tmpDir, "nvke-agent.journal.log"), out, 0o644); wErr != nil {
+		if wErr := writeRedactedIntoBundle(bytes.NewReader(out), filepath.Join(tmpDir, "nvke-agent.journal.log"), credentials); wErr != nil {
 			slog.ErrorContext(ctx, "failed to write nvke-agent journal to bundle", "err", wErr)
 		}
 	}
 
 	// /var/lib/nvke-agent-audit.log
 	srcAudit := filepath.Join(root, NVKEAuditLog)
-	if err := copyFileIntoBundle(srcAudit, filepath.Join(tmpDir, "nke-audit.log")); err != nil {
+	if err := copyRedactedIntoBundle(srcAudit, filepath.Join(tmpDir, "nke-audit.log"), credentials); err != nil {
 		slog.DebugContext(ctx, "audit log not included in support bundle", "path", srcAudit, "err", err)
 	}
 
 	// /var/log/nvke-execute-scripts.log
 	srcExecuteScripts := filepath.Join(root, NVKEExecuteScriptsLog)
-	if err := copyFileIntoBundle(srcExecuteScripts, filepath.Join(tmpDir, "nvke-execute-scripts.log")); err != nil {
+	if err := copyRedactedIntoBundle(srcExecuteScripts, filepath.Join(tmpDir, "nvke-execute-scripts.log"), credentials); err != nil {
 		slog.DebugContext(ctx, "execute scripts log not included in support bundle", "path", srcExecuteScripts, "err", err)
 	}
 
@@ -2456,6 +2666,58 @@ func (s *NodeAgentServer) isControlPlaneRole() bool {
 		return false
 	}
 	return strings.EqualFold(s.NodeStatus.Role, ControlPlaneRole)
+}
+
+// supportBundleCredentials returns the join credentials the node holds and those in state.
+func (s *NodeAgentServer) supportBundleCredentials(state []byte) *redact.Credentials {
+	credentials := s.heldCredentials()
+	var stored struct {
+		JoinInfo JoinInfo `json:"joinInfo"`
+	}
+	if json.Unmarshal(state, &stored) == nil {
+		addJoinInfo(credentials, stored.JoinInfo)
+	}
+	return credentials
+}
+
+// heldCredentials returns the join credentials the node holds.
+func (s *NodeAgentServer) heldCredentials() *redact.Credentials {
+	credentials := redact.New()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.NodeStatus != nil {
+		addJoinInfo(credentials, s.NodeStatus.JoinInfo)
+	}
+	return credentials
+}
+
+// addJoinInfo adds the credentials in joinInfo's join strings.
+func addJoinInfo(credentials *redact.Credentials, joinInfo JoinInfo) {
+	credentials.AddJoinString(joinInfo.ControlPlaneJoinString)
+	credentials.AddJoinString(joinInfo.WorkerJoinString)
+}
+
+// copyRedactedIntoBundle copies src to dst with credentials redacted.
+func copyRedactedIntoBundle(src, dst string, credentials *redact.Credentials) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("failed to open source file %s: %w", src, err)
+	}
+	defer in.Close()
+	return writeRedactedIntoBundle(in, dst, credentials)
+}
+
+// writeRedactedIntoBundle writes src to dst with credentials redacted.
+func writeRedactedIntoBundle(src io.Reader, dst string, credentials *redact.Credentials) error {
+	out, err := os.Create(dst)
+	if err != nil {
+		return fmt.Errorf("failed to create destination file %s: %w", dst, err)
+	}
+	if err := credentials.CopySaved(out, src); err != nil {
+		out.Close()
+		return fmt.Errorf("failed to write destination file %s: %w", dst, err)
+	}
+	return out.Close()
 }
 
 // copyFileIntoBundle copies a single file from src to dst if it exists. dst parent dir must exist.

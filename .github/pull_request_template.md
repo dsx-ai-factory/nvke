@@ -31,7 +31,7 @@ Related: <!-- #123 or N/A -->
 - [ ] nvkectl CLI (`cli/`)
 - [ ] Cluster API provider (`cluster-api-provider-provisioned/`)
 - [ ] Helm charts or deployment (`controller/deploy/`)
-- [ ] NVKE telemetry pipeline (NKTP) (`nktp/`)
+- [ ] NVKE telemetry pipeline (NKTP) integration (`deploy/nico/nktp/`)
 - [ ] nico-sim (`controller/nico-sim/`)
 - [ ] OS image or image checker (`os-image/`)
 - [ ] CI / workflows (`.github/`)
@@ -43,6 +43,15 @@ Related: <!-- #123 or N/A -->
 <!-- Key decisions, trade-offs, and any non-obvious behavior changes. Delete if not applicable. -->
 
 ## Testing
+
+<!-- Follow docs/development.md#choose-your-test-environment.
+     Replace the example below with commands and results from your run.
+     Record:
+     - The tested commit and artifact versions.
+     - The environment or backend, architecture, and relevant OS image or hardware.
+     - The behavior exercised, commands or test filters, outcomes, and links to logs or CI runs.
+     - Any skipped or pending tests, coverage gaps, and the owner of follow-up testing.
+     Report `make preflight` results separately from environment tests. -->
 
 ```bash
 # Commands run. `make preflight` lints and tests the modules you changed;

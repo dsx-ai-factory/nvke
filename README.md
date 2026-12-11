@@ -1,7 +1,7 @@
 # NVIDIA Kubernetes Engine (NVKE)
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/Go-1.27.3-00ADD8.svg)](go.work)
+[![Go](https://img.shields.io/badge/Go-1.27.4-00ADD8.svg)](go.work)
 
 **Run a managed Kubernetes service on your own NVIDIA GPU infrastructure.**
 NVIDIA Kubernetes® Engine (NVKE) provides the management plane that platform teams install to create and
@@ -87,7 +87,7 @@ Read [What is NVKE](docs/overview/what-is-nvke.md) for the operator workflow and
 
 ## Build from source
 
-Use **Go 1.27.3**, the version pinned in [go.work](go.work), and **GNU Make 4 or later**. Public Go modules must be
+Use **Go 1.27.4**, the version pinned in [go.work](go.work), and **GNU Make 4 or later**. Public Go modules must be
 reachable on the first build. [Flox](https://flox.dev/) is optional and supplies
 the repository's development tools; on macOS, it also supplies GNU Make 4.
 See [Development](docs/development.md) for toolchain setup.
@@ -98,9 +98,10 @@ cd nvke
 make build
 ```
 
-This builds the workspace and writes nine binaries to `bin/`: `agent`,
-`updater`, `controller`, `nvkectl`, `capd-reboot-controller`,
-`nvke-os-image-check`, `management-engine`, `tenant-api` and `operator-api`. Building does not start a
+This builds the workspace and writes eleven binaries to `bin/`: `agent`,
+`updater`, `controller`, `nvkectl`, `capd-reboot-controller`, `nvke-os`,
+`nvke-os-node`, `nvke-os-image-check`, `management-engine`, `tenant-api` and
+`operator-api`. Building does not start a
 management plane or create a cluster. The node agent runs on Linux.
 
 The [workspace guide](docs/go-workspace.md) explains the modules and outputs.
@@ -114,7 +115,7 @@ Before submitting a change, follow [CONTRIBUTING.md](CONTRIBUTING.md) and run
 |---|---|
 | Prepare nodes and bootstrap the management cluster | [Bootstrap the management cluster](docs/operate/bootstrap-management-cluster.md) |
 | Install NVKE services | [Install the management plane from the deploy path](deploy/README.md) |
-| Build node images and supply release artifacts | [Get NVKE artifacts from NVKR](docs/operate/build-node-images.md) |
+| Build node images and host them for provisioning | [Build and host node OS images](docs/operate/build-node-images.md) |
 | Create and manage customer clusters | [Create a workload cluster](docs/workload-clusters/create.md), [Manage node pools](docs/workload-clusters/node-pools.md) |
 | Give a customer access | [Access a workload cluster](docs/workload-clusters/access.md) |
 | Inspect cluster health and telemetry | [Observe NVKE and its clusters](docs/operate/observe.md) |

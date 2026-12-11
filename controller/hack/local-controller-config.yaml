@@ -3,9 +3,8 @@
 
 # nvke-controller-config for host-local runs: make run, make run-local,
 # make run-remote, make debug, and the gofail e2e worker. A deployment gets the
-# same file from the chart instead. Every key is required, because
-# internal/controllerconfig has no defaults; TestLocalControllerConfig checks
-# that this file still loads and sets them all.
+# same file from the chart instead. Every key is listed explicitly so
+# TestLocalControllerConfig checks that this file still loads and sets them all.
 #
 # To change a setting for your own runs, copy this file under .local/ and point
 # CONTROLLER_CONFIG_PATH at the copy.
@@ -42,13 +41,20 @@ credentialMonitoring:
   inspectionInterval: 1h
   observationMaxAge: 3h
   warningDays: 45
+controlPlaneFailureDomainFallback:
+  gracePeriod: 10m
+kubeVip:
+  localASN: 65100
+  staticPeerASN: 4294967000
 kubeadmImageRepository: registry.k8s.io
 cniImageRegistry: ""
 installCNIAfterInit: false
 allowLegacyCalicoClusterCreation: false
 allowControlPlaneWithoutVIP: false
+clusterSelfAdoptionEnabled: false
 nicoControllersEnabled: false
 bootstrapControllersEnabled: false
+kubeletServingCSRApprovalEnabled: false
 profilesDir: test/fixtures/profiles
 runbooksDir: test/fixtures/runbooks
 tenantAccessEnabled: false
@@ -114,3 +120,11 @@ apiAuth:
   audiences: []
   issuers: []
   permissive: false
+# Off for host-local runs. To authorize API requests, turn on apiAuth, set
+# enabled, and point dir at a LocalBundle directory.
+apiAuthz:
+  enabled: false
+  permissive: false
+  authorizer:
+    localBundle:
+      dir: ""

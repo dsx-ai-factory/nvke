@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package resource serves stateless CRUDL APIs backed by Kubernetes custom resources.
-// ResourceHandler validates and converts resource values. ResourceServer persists them.
-// Registrations mount HTTP routes for the resource pairs selected by the host.
-// The host supplies datastore access, trusted namespace resolution, authentication,
-// authorization, and HTTP limits.
+// Package resource serves typed read and CRUDL APIs backed by Kubernetes custom resources.
+// Hosts select resources, configure HTTP naming and limits, and supply datastore access,
+// trusted namespace resolution, authentication and authorization.
 package resource
 
 import (
@@ -27,6 +25,16 @@ const (
 	OpDelete Operation = "delete"
 )
 
+// AllOps returns every public operation: create, get, list, update, and delete.
+func AllOps() []Operation {
+	return []Operation{OpCreate, OpGet, OpList, OpUpdate, OpDelete}
+}
+
+// ReadOps returns the get and list operations.
+func ReadOps() []Operation {
+	return []Operation{OpGet, OpList}
+}
+
 // Scope specifies the datastore scope of a resource.
 type Scope string
 
@@ -47,26 +55,38 @@ type ResourceHandler[T any] interface {
 	Convert() (T, error)
 }
 
-// ResourceServer provides HTTP-independent CRUDL over external resources E.
-// New pairs E with its internal datastore type I through ResourceHandler validation and conversion.
-// Create, Get and Update project stored I into E and set RequestOptions.ETag when attached with WithOptions.
-// Direct writes use E's JSON field presence. Use optional pointers and omit zero read-only fields.
-type ResourceServer[E any] interface {
+// ResourceReader provides HTTP-independent named and paginated reads of external resources.
+// A reader owns its pagination contract. Callers pass PageKey unchanged to continue.
+type ResourceReader[E any] interface {
+	// Get returns one public resource by name or canonical lowercase UUID within the host-resolved scope.
+	// UID resolution scans at most 10,000 objects in Kubernetes snapshot pages. Incomplete scans fail with 503.
+	Get(context.Context, string) (E, error)
+	// List returns a page of public resources. The reader defines filtering and continuation validity.
+	List(context.Context, ListOptions) (List[E], error)
+}
+
+// ResourceWriter provides mutations independently of read-only resource views.
+type ResourceWriter[E any] interface {
 	// Create validates and applies writable intent for a new resource. An existing name is rejected.
 	// Datastore admission supplies defaults, and the configured field manager owns the supplied fields.
 	Create(context.Context, E) (E, error)
 	// Update requires RequestOptions.IfMatch from a prior ETag, attached with WithOptions.
+	// Its identifier accepts a name or UID. The body's name must match the resolved resource's name.
 	// It applies the manager's complete writable intent without forcing ownership conflicts.
 	// Omitted fields owned only by this manager are removed or reset to datastore defaults.
 	Update(context.Context, string, E) (E, error)
-	// Get returns one resource projected into E within the host-resolved scope.
-	Get(context.Context, string) (E, error)
-	// List projects one datastore snapshot page into E, with a default size of 100 and a maximum of 500.
-	// Pass PageKey unchanged to continue. The datastore controls continuation validity and expiry.
-	List(context.Context, ListOptions) (List[E], error)
 	// Delete requires RequestOptions.IfMatch from a prior ETag, attached with WithOptions.
+	// Its identifier accepts a name or UID. UID deletes pin both UID and resourceVersion.
 	// Success acknowledges deletion without waiting for finalizers or dependent resources to disappear.
 	Delete(context.Context, string, DeleteOptions) error
+}
+
+// ResourceServer provides HTTP-independent CRUDL over external resources E, paired with datastore type I by New.
+// Create, Get and Update set RequestOptions.ETag when attached with WithOptions.
+// List returns Kubernetes snapshot pages. Direct writes use E's JSON field presence.
+type ResourceServer[E any] interface {
+	ResourceReader[E]
+	ResourceWriter[E]
 }
 
 // ResourceInfo registers datastore identity and enabled operations separately from resource values.
@@ -88,6 +108,8 @@ type ClientConfig struct {
 	// Namespace is required only for namespaced resources and resolves scope once per operation.
 	// The trusted host supplies it. The namespace must not come from untrusted resource input.
 	Namespace func(context.Context) (string, error)
+	// Naming selects the HTTP contract. Its zero value uses snake_case.
+	Naming Naming
 }
 
 // RequestOptions carries concurrency information for one operation.
@@ -114,17 +136,36 @@ func requestOptions(ctx context.Context) *RequestOptions {
 	return &RequestOptions{}
 }
 
-// List contains a bounded datastore snapshot page.
+// List contains one bounded public page. Its reader defines continuation consistency.
 type List[E any] struct {
-	Items   []E    `json:"items"`
-	PageKey string `json:"pageKey"`
-	HasMore bool   `json:"hasMore"`
+	Items   []E    `json:"items" description:"The resources in this page."`
+	PageKey string `json:"pageKey" description:"An opaque continuation for the next page. Empty on the last page."`
+	HasMore bool   `json:"hasMore" description:"Whether another page is available."`
 }
+
+const (
+	// DefaultMaxBodyBytes is the default limit on a public JSON request body.
+	DefaultMaxBodyBytes = 1 << 20
+	// MaxRequestTimeout is the default and maximum public request deadline.
+	MaxRequestTimeout = 30 * time.Second
+	// DefaultPageSize is the number of results returned when no page size is supplied.
+	DefaultPageSize = 100
+	// MaxPageSize is the largest permitted public page size.
+	MaxPageSize = 500
+	// MaxPageKeyBytes bounds an opaque continuation supplied by a caller.
+	MaxPageKeyBytes = 16384
+	// MaxFieldSelectorBytes bounds a public field selector before parsing it.
+	MaxFieldSelectorBytes = 4096
+	// MaxCatalogSourceItems bounds each catalog source or dependency scan before public filtering.
+	MaxCatalogSourceItems = 10000
+)
 
 // ListOptions are the only public list controls.
 type ListOptions struct {
 	PageSize int
 	PageKey  string
+	// FieldSelector matches the string fields explicitly enabled by a read registration.
+	FieldSelector string
 }
 
 // DeleteOptions are the only public delete controls.
@@ -134,4 +175,6 @@ type DeleteOptions struct{ PropagationPolicy string }
 type ServerOptions struct {
 	MaxBodyBytes   int64
 	RequestTimeout time.Duration
+	// Naming formats errors produced before resource dispatch.
+	Naming Naming
 }

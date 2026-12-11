@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// This file defines cluster configuration and observed status.
+
 package v1
 
 import (
@@ -11,28 +13,34 @@ import (
 // NVKEClusterSpec configures a cluster's control plane and node pools.
 // +kubebuilder:validation:XValidation:rule="has(self.authentication) == has(oldSelf.authentication) && (!has(self.authentication) || self.authentication == oldSelf.authentication)",message="authentication is only configurable at cluster creation"
 // +kubebuilder:validation:XValidation:rule="!has(self.nodePools) || self.nodePools.size() == 0 || has(self.network)",message="network is required when nodePools are configured"
+// +kubebuilder:validation:XValidation:rule="has(self.apiServerEndpoint) == has(oldSelf.apiServerEndpoint) && (!has(self.apiServerEndpoint) || self.apiServerEndpoint == oldSelf.apiServerEndpoint)",message="apiServerEndpoint is only configurable at cluster creation"
 // +kubebuilder:validation:XValidation:rule="!has(self.apiServerEndpoint) || (self.clusterNetwork.pods.cidrBlocks.all(c, !cidr(c).containsIP(ip(self.apiServerEndpoint.address))) && self.clusterNetwork.services.cidrBlocks.all(c, !cidr(c).containsIP(ip(self.apiServerEndpoint.address))))",message="apiServerEndpoint.address must not be inside the pod or service networks"
 type NVKEClusterSpec struct {
-	APIServerAccess APIServerAccess `json:"apiServerAccess"`
-	// APIServerEndpoint gives the API server a stable address that survives control-plane node changes.
-	// Required for more than one control-plane node and for upgrades; it is fixed once reported in status.
+	// Public API access policy is deferred.
+	// APIServerAccess APIServerAccess `json:"apiServerAccess"`
+
+	// API server endpoint gives the API server a stable address that survives control-plane node changes.
+	// Required for more than one control-plane node and for upgrades.
 	// +optional
 	APIServerEndpoint *APIServerEndpoint `json:"apiServerEndpoint,omitempty"`
 	// Authentication configures additional JWT issuers for cluster access.
+	// Custom authentication is not yet supported by the service.
 	// It can only be set when creating the cluster.
 	// +optional
 	Authentication *ClusterAuthentication `json:"authentication,omitempty"`
-	ClusterNetwork ClusterNetwork         `json:"clusterNetwork"`
-	Release        ReleaseSelection       `json:"release"`
-	// ControlPlaneClass names the class that determines control-plane sizing and configuration.
+	// Cluster network describes the pod and service networks.
+	ClusterNetwork ClusterNetwork `json:"clusterNetwork"`
+	// Release selects the release channel used for the control plane.
+	Release ReleaseSelection `json:"release"`
+	// Control plane class names the class that determines control-plane sizing and configuration.
 	ControlPlaneClass ResourceName `json:"controlPlaneClass"`
-	// AcceleratedRuntime selects an accelerated runtime bundle. Use name "none" to opt out.
-	// +optional
-	AcceleratedRuntime *AcceleratedRuntimeSelection `json:"acceleratedRuntime,omitempty"`
+	// Accelerated runtime selection is deferred.
+	// AcceleratedRuntime *AcceleratedRuntimeSelection `json:"acceleratedRuntime,omitempty"`
+
 	// Network selects the existing VPC shared by the node pools.
 	// +optional
 	Network *Network `json:"network,omitempty"`
-	// NodePools configures groups of nodes in the cluster. Omission requests
+	// Node pools configure groups of nodes in the cluster. Omission requests
 	// a control plane without worker nodes. Names identify pools across updates.
 	// +optional
 	// +listType=map
@@ -43,7 +51,7 @@ type NVKEClusterSpec struct {
 
 // Network identifies the existing VPC used by the node pools.
 type Network struct {
-	// VPCID is the ID of the VPC in which node pools are provisioned. The VPC must already exist.
+	// VPC ID identifies the existing VPC in which node pools are provisioned.
 	// +kubebuilder:validation:Format=uuid
 	// +kubebuilder:validation:MaxLength=36
 	VPCID string `json:"vpcID"`
@@ -70,12 +78,6 @@ type APIServerEndpoint struct {
 	Address string `json:"address"`
 }
 
-// APIServerEndpointStatus reports where clients reach the cluster's Kubernetes API server.
-type APIServerEndpointStatus struct {
-	// Address is the IPv4 virtual IP the API server is served on.
-	Address string `json:"address"`
-}
-
 // PublicAccessCIDR is an allowed source network and optional description.
 type PublicAccessCIDR struct {
 	// CIDR is an IPv4 or IPv6 source network in CIDR notation.
@@ -88,20 +90,21 @@ type PublicAccessCIDR struct {
 	Description string `json:"description,omitempty"`
 }
 
-// ClusterNetwork describes the pod/service networks and cluster DNS domain.
+// ClusterNetwork describes the pod and service networks.
 type ClusterNetwork struct {
 	// Pods specifies the address ranges used by pods.
 	Pods NetworkRanges `json:"pods"`
 	// Services specifies the address ranges used by cluster services.
 	Services NetworkRanges `json:"services"`
-	// ServiceDomain is the DNS domain used by cluster services.
-	ServiceDomain ResourceName `json:"serviceDomain"`
+	// Custom service domains are deferred. The domain is fixed to cluster.local.
+	// ServiceDomain ResourceName `json:"serviceDomain"`
 }
 
 // NetworkRanges contains the CIDRs requested for a cluster network.
 type NetworkRanges struct {
-	// CIDRBlocks contains one address range, or one IPv4 and one IPv6 range for dual-stack.
+	// CIDR blocks contain one address range, or one IPv4 and one IPv6 range for dual-stack.
 	// The first range selects the default IP family.
+	// Provisioning currently supports a single IPv4 range.
 	// +listType=atomic
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=2
@@ -110,13 +113,14 @@ type NetworkRanges struct {
 	CIDRBlocks []NetworkCIDR `json:"cidrBlocks"`
 }
 
-// NetworkCIDR is an IPv4 or IPv6 network in CIDR notation.
+// Network CIDR is an IPv4 or IPv6 network in CIDR notation.
 // +kubebuilder:validation:MaxLength=49
 // +kubebuilder:validation:XValidation:rule="isCIDR(self)",message="must be an IPv4 or IPv6 CIDR"
 type NetworkCIDR string
 
 // ReleaseSelection selects the release channel used for the control plane.
 type ReleaseSelection struct {
+	// Channel selects a release channel and an optional version within it.
 	Channel ReleaseChannelReference `json:"channel"`
 }
 
@@ -152,24 +156,20 @@ type NVKEClusterStatus struct {
 	// +listMapKey=type
 	// +kubebuilder:validation:MaxItems=32
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
-	// ResolvedRelease identifies the control-plane release selected for this cluster.
+	// Current release identifies the control-plane release configured for this cluster.
 	// +optional
-	ResolvedRelease *ReleaseReference `json:"resolvedRelease,omitempty"`
-	// APIServerEndpoint reports the address clients use to reach the API server,
-	// so tools can build connection details without reading the spec.
-	// +optional
-	APIServerEndpoint *APIServerEndpointStatus `json:"apiServerEndpoint,omitempty"`
-	// NodePools reports the observed state of each pool, identified by its name in spec.nodePools.
+	CurrentRelease *ReleaseReference `json:"currentRelease,omitempty"`
+	// Node pools report the observed state of each configured pool, identified by name.
 	// +optional
 	// +listType=map
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=64
 	NodePools []NodePoolStatus `json:"nodePools,omitempty"`
-	// ID is the NVKE controller's cluster UID.
+	// ID is the provisioned cluster's unique identifier.
 	// +optional
 	// +kubebuilder:validation:Format=uuid
 	ID string `json:"id,omitempty"`
-	// ObservedGeneration is the latest generation observed by the controller.
+	// Observed generation identifies the configuration revision reflected in this status.
 	// +optional
 	// +kubebuilder:validation:Minimum=1
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
@@ -177,10 +177,10 @@ type NVKEClusterStatus struct {
 
 // NVKECluster manages a Kubernetes control plane and its node pools as one cluster.
 // +kubebuilder:object:root=true
+// +kubebuilder:validation:XValidation:rule="!self.metadata.name.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')",message="resource names must not use the reserved UID format"
 // +kubebuilder:resource:scope=Namespaced,path=nvkeclusters,singular=nvkecluster
 // +kubebuilder:storageversion
 // +kubebuilder:subresource:status
-// +kubebuilder:validation:XValidation:rule="!has(oldSelf.status) || !has(oldSelf.status.apiServerEndpoint) || (has(self.spec.apiServerEndpoint) == has(oldSelf.spec.apiServerEndpoint) && (!has(self.spec.apiServerEndpoint) || self.spec.apiServerEndpoint == oldSelf.spec.apiServerEndpoint))",message="spec.apiServerEndpoint cannot change once status.apiServerEndpoint is set"
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=".metadata.creationTimestamp"
 // +nvke:public:name=Cluster

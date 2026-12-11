@@ -99,6 +99,22 @@ func TestCheckIsolation(t *testing.T) {
 			resource: authz.Resource{Type: "Release", ID: "r1", Scope: authz.ScopeGlobal},
 		},
 		{
+			name:     "an operator on a resource that requires one",
+			caller:   authz.Caller{Tenant: "ops", Operator: true},
+			resource: authz.Resource{Type: "Release", ID: "r1", Scope: authz.ScopeGlobal, RequireOperator: true},
+		},
+		{
+			name:     "a non-operator on a resource that requires one",
+			caller:   inA,
+			resource: authz.Resource{Type: "Release", ID: "r1", Scope: authz.ScopeGlobal, RequireOperator: true},
+			want:     authz.OutcomeDeny,
+		},
+		{
+			name:     "no tenant on a resource that requires an operator",
+			resource: authz.Resource{Type: "Release", ID: "r1", Scope: authz.ScopeGlobal, RequireOperator: true},
+			want:     authz.OutcomeDeny,
+		},
+		{
 			name:     "no scope",
 			caller:   authz.Caller{Tenant: "ops", Operator: true},
 			resource: authz.Resource{Type: "Cluster", ID: "2", Tenant: "b"},

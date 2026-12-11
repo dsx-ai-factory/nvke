@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-apiVersion: internal.nvke.nvidia.com/v1
+apiVersion: service.nvke.nvidia.com/v1
 kind: MachineImage
 metadata:
   name: test-image
@@ -16,7 +16,7 @@ spec:
       #!ipxe
       chain https://images.example.com/nvke/boot.ipxe
 ---
-apiVersion: internal.nvke.nvidia.com/v1
+apiVersion: service.nvke.nvidia.com/v1
 kind: ClusterReleaseChannel
 metadata:
   name: stable
@@ -26,42 +26,55 @@ spec:
       - name: pinned-release
         minimumUpgradeAge: 0s
 ---
-apiVersion: internal.nvke.nvidia.com/v1
+apiVersion: service.nvke.nvidia.com/v1
 kind: ClusterRelease
 metadata:
   name: pinned-release
-  annotations:
-    internal.nvke.nvidia.com/machine-init-kubernetes-version: "1.34.8"
 spec:
+  kubernetes:
+    version: "1.34.8"
   machineImageRef:
     name: test-image
   machineInit:
-    userDataTemplate: |
-      #cloud-config
-    infra:
+    bootstrap:
       bootstrapFiles:
         - path: /etc/nvke-release
           content: pinned-release
-      preKubeadmCommands:
+      preBootstrapCommands:
         - echo pinned-release
 ---
-apiVersion: internal.nvke.nvidia.com/v1
-kind: ClusterRelease
+apiVersion: service.nvke.nvidia.com/v1
+kind: NodeProfile
 metadata:
-  name: latest-release
-  annotations:
-    internal.nvke.nvidia.com/machine-init-kubernetes-version: "1.34.8"
+  name: worker-pinned-release
 spec:
+  profile: example
+  tag: "1.34.8"
   machineImageRef:
     name: test-image
   machineInit:
-    userDataTemplate: |
-      #cloud-config
-    infra:
+    bootstrap:
+      bootstrapFiles:
+        - path: /etc/nvke-release
+          content: pinned-release
+      preBootstrapCommands:
+        - echo pinned-release
+---
+apiVersion: service.nvke.nvidia.com/v1
+kind: ClusterRelease
+metadata:
+  name: latest-release
+spec:
+  kubernetes:
+    version: "1.34.8"
+  machineImageRef:
+    name: test-image
+  machineInit:
+    bootstrap:
       bootstrapFiles:
         - path: /etc/nvke-release
           content: latest-release
-      preKubeadmCommands:
+      preBootstrapCommands:
         - echo latest-release
 ---
 apiVersion: v1
@@ -83,7 +96,7 @@ data:
   controlplaneTmpl: &machineTemplate |
     {
       "bootstrapFiles": {{ .BootstrapFilesJSON }},
-      "preKubeadmCommands": {{ .PreKubeadmCommandsJSON }},
+      "preKubeadmCommands": {{ .PreBootstrapCommandsJSON }},
       "machineTemplate": {
         "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
         "kind": "NicoMachineTemplate",
@@ -103,7 +116,7 @@ data:
     }
   nodepoolTmpl: *machineTemplate
 ---
-apiVersion: internal.nvke.nvidia.com/v1
+apiVersion: service.nvke.nvidia.com/v1
 kind: ControlPlaneClass
 metadata:
   name: standard
@@ -119,14 +132,12 @@ spec:
       rollingUpdate:
         maxSurge: 1
 ---
-apiVersion: internal.nvke.nvidia.com/v1
+apiVersion: service.nvke.nvidia.com/v1
 kind: NVKECluster
 metadata:
   name: cluster-1
   namespace: default
 spec:
-  apiServerAccess:
-    publicAccessEnabled: false
   clusterNetwork:
     pods:
       cidrBlocks:
@@ -134,7 +145,6 @@ spec:
     services:
       cidrBlocks:
         - 10.96.0.0/12
-    serviceDomain: cluster.local
   release:
     channel:
       name: stable

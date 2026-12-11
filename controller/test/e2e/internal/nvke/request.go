@@ -54,10 +54,15 @@ type NodePoolSpec struct {
 	InstanceTypeID        string
 	SubnetIDs             []string
 	VpcPrefixIDs          []string
+	AutoNetwork           bool // a FLAT VPC: NICo attaches the machine, and no subnet or prefix is named
 	SSHKeyGroupIDs        []string
 	Release               string
 	ConfigProfile         string
 	DiskSelectionStrategy string // "smallest" | "largest"
+	// NodeLabels are applied to the pool's nodes at creation by every builder but NICo VMs.
+	NodeLabels map[string]string
+	// NodeTaints are applied to the pool's nodes at creation by every builder but NICo VMs.
+	NodeTaints []api.NodeTaint
 }
 
 // ControlPlane describes the control-plane pools plus cluster-wide knobs.
@@ -86,6 +91,7 @@ type ControlPlaneConfigSpec struct {
 	ConfigProfile        string
 	VpcPrefixIDs         []string
 	SubnetIDs            []string
+	AutoNetwork          bool
 	SSHKeyGroupIDs       []string
 	SystemReservedMemory string
 	NodeLabels           map[string]string
@@ -113,6 +119,9 @@ type ClusterSpec struct {
 	ControlPlane       ControlPlane
 	Workers            []NodePoolSpec
 	Network            *ClusterNetworkSpec
+	// EnableCPNodeRecycling sets enableCPNodeRecycling true on the create request.
+	// False leaves the field out, so the controller default applies.
+	EnableCPNodeRecycling bool
 
 	// Infrastructure-specific cluster fields. Nico containers use SiteID and
 	// VpcID inside their CAPI manifests; NICo VMs use all three as API fields.
@@ -122,6 +131,10 @@ type ClusterSpec struct {
 
 	// NodePayloads is required by nico-forge and ignored by everything else.
 	NodePayloads *RolePayloads
+
+	// NicoFailureDomainLabelKey is the NicoCluster's failureDomainLabelKey. Empty
+	// leaves it unset, so CAPNICo publishes no failure domains.
+	NicoFailureDomainLabelKey string
 }
 
 // NodePayloads are the two things that turn a bare machine into an NVKE node:
@@ -203,6 +216,19 @@ func shellQuote(value string) string {
 // creates it through the CLI. Sharing the builder is what keeps the CLI-driven
 // table entry differing from its REST counterpart in transport alone.
 func BuildCreateRequest(spec ClusterSpec) (api.CreateClusterRequest, error) {
+	req, err := buildBackendCreateRequest(spec)
+	if err != nil {
+		return req, err
+	}
+	if spec.EnableCPNodeRecycling {
+		enable := true
+		req.EnableCPNodeRecycling = &enable
+	}
+	return req, nil
+}
+
+// buildBackendCreateRequest builds the backend-specific part of the create request.
+func buildBackendCreateRequest(spec ClusterSpec) (api.CreateClusterRequest, error) {
 	switch spec.Backend {
 	case BackendCAPD:
 		return buildCAPDRequest(spec)
@@ -312,6 +338,10 @@ func buildCAPNicoRequest(spec ClusterSpec, payloads func(controlPlane bool) Node
 		return api.CreateClusterRequest{}, fmt.Errorf("parsing Nico VPC ID %q: %w", spec.VpcID, err)
 	}
 	name := timestampedName(spec.Name)
+	nicoClusterSpec := map[string]any{"siteID": siteID.String()}
+	if spec.NicoFailureDomainLabelKey != "" {
+		nicoClusterSpec["failureDomainLabelKey"] = spec.NicoFailureDomainLabelKey
+	}
 
 	req := api.CreateClusterRequest{
 		Name:                          name,
@@ -327,9 +357,7 @@ func buildCAPNicoRequest(spec ClusterSpec, payloads func(controlPlane bool) Node
 				"metadata": map[string]any{
 					capiNameKey: name,
 				},
-				capiSpecKey: map[string]any{
-					"siteID": siteID.String(),
-				},
+				capiSpecKey: nicoClusterSpec,
 			},
 		},
 	}
@@ -372,6 +400,7 @@ func buildNicoControlPlaneConfig(clusterName string, vpcID uuid.UUID, spec Clust
 		InstanceTypeID:       cp.InstanceTypeID,
 		SubnetIDs:            cp.SubnetIDs,
 		VpcPrefixIDs:         cp.VpcPrefixIDs,
+		AutoNetwork:          cp.AutoNetwork,
 		SSHKeyGroupIDs:       cp.SSHKeyGroupIDs,
 	}, payloads)
 	if err != nil {
@@ -395,10 +424,6 @@ func buildNicoNodePool(clusterName string, vpcID uuid.UUID, spec NodePoolSpec, p
 	if err != nil {
 		return api.NodePoolCreateConfig{}, fmt.Errorf("parsing instance type ID %q: %w", spec.InstanceTypeID, err)
 	}
-	interfaces, err := nicoMachineInterfaces(spec.SubnetIDs, spec.VpcPrefixIDs)
-	if err != nil {
-		return api.NodePoolCreateConfig{}, err
-	}
 	sshKeyGroupIDs, err := parseUUIDs(spec.SSHKeyGroupIDs)
 	if err != nil {
 		return api.NodePoolCreateConfig{}, fmt.Errorf("parsing SSH key group IDs: %w", err)
@@ -408,12 +433,34 @@ func buildNicoNodePool(clusterName string, vpcID uuid.UUID, spec NodePoolSpec, p
 	for _, sshKeyGroupID := range sshKeyGroupIDs {
 		sshKeyGroups = append(sshKeyGroups, sshKeyGroupID.String())
 	}
+	machine := map[string]any{
+		"vpcID":                   vpcID.String(),
+		"instanceTypeID":          instanceTypeID.String(),
+		"cloudInitInjectHostname": true,
+		"ipxeScript":              payloads.IPXEScript,
+		"sshKeyGroupIDs":          sshKeyGroups,
+	}
+	// CAPNICo takes exactly one of the two.
+	if spec.AutoNetwork {
+		if len(spec.SubnetIDs) > 0 || len(spec.VpcPrefixIDs) > 0 {
+			return api.NodePoolCreateConfig{}, fmt.Errorf("an autoNetwork pool names no subnet or VPC prefix: NICo attaches the machine itself")
+		}
+		machine["autoNetwork"] = true
+	} else {
+		var interfaces []map[string]any
+		if interfaces, err = nicoMachineInterfaces(spec.SubnetIDs, spec.VpcPrefixIDs); err != nil {
+			return api.NodePoolCreateConfig{}, err
+		}
+		machine["interfaces"] = interfaces
+	}
 	pool := api.NodePoolCreateConfig{
 		Name:                 spec.Name,
 		NodeNamePrefix:       spec.NodeNamePrefix,
 		ControlPlane:         spec.ControlPlane,
 		DesiredNodeCount:     spec.DesiredNodeCount,
 		SystemReservedMemory: spec.SystemReservedMemory,
+		NodeLabels:           spec.NodeLabels,
+		NodeTaints:           spec.NodeTaints,
 		Infra: &api.InfraNodePoolProvider{
 			PreKubeadmCommands: payloads.PreKubeadmCommands,
 			MachineTemplate: map[string]any{
@@ -424,14 +471,7 @@ func buildNicoNodePool(clusterName string, vpcID uuid.UUID, spec NodePoolSpec, p
 				},
 				capiSpecKey: map[string]any{
 					"template": map[string]any{
-						capiSpecKey: map[string]any{
-							"vpcID":                   vpcID.String(),
-							"instanceTypeID":          instanceTypeID.String(),
-							"cloudInitInjectHostname": true,
-							"ipxeScript":              payloads.IPXEScript,
-							"sshKeyGroupIDs":          sshKeyGroups,
-							"interfaces":              interfaces,
-						},
+						capiSpecKey: machine,
 					},
 				},
 			},
@@ -570,6 +610,12 @@ func buildCAPDNodePool(spec NodePoolSpec, nodeImage string) (api.NodePoolCreateC
 	}
 	if spec.KubeReservedMemory != "" {
 		pool.KubeReservedMemory = spec.KubeReservedMemory
+	}
+	if len(spec.NodeLabels) > 0 {
+		pool.NodeLabels = spec.NodeLabels
+	}
+	if len(spec.NodeTaints) > 0 {
+		pool.NodeTaints = spec.NodeTaints
 	}
 	if pool.Infra == nil {
 		return api.NodePoolCreateConfig{}, fmt.Errorf("CAPD node pool skeleton is missing infra.machineTemplate")
@@ -789,6 +835,7 @@ func nodePoolRequest(clusterID uuid.UUID, pool api.NodePoolCreateConfig) api.Cre
 		ProvisioningMonitorDisabled: pool.ProvisioningMonitorDisabled,
 		RecycleBudget:               pool.RecycleBudget,
 		TeleportEnabled:             pool.TeleportEnabled,
+		NodeAgentConfig:             pool.NodeAgentConfig,
 	}
 }
 

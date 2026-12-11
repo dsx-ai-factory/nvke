@@ -81,6 +81,11 @@ func (m *MockDB) UpdateCluster(ctx context.Context, cluster *db.Cluster) (db.Clu
 	return v, args.Error(1)
 }
 
+func (m *MockDB) LockSelfAdoption(ctx context.Context) error {
+	args := m.Called(ctx)
+	return args.Error(0)
+}
+
 func (m *MockDB) UpdateClusterNextCertRenewalDue(ctx context.Context, clusterID uuid.UUID, nextDue time.Time) error {
 	args := m.Called(ctx, clusterID, nextDue)
 	return args.Error(0)
@@ -302,6 +307,15 @@ func (m *MockTx) CreateCluster(ctx context.Context, cluster *db.Cluster) (db.Clu
 	return v, args.Error(1)
 }
 
+func (m *MockTx) ListClusters(ctx context.Context, filters db.ClusterFilters) ([]db.Cluster, error) {
+	args := m.Called(ctx, filters)
+	v, ok := args.Get(0).([]db.Cluster)
+	if !ok {
+		return nil, args.Error(1)
+	}
+	return v, args.Error(1)
+}
+
 func (m *MockTx) GetCluster(ctx context.Context, id uuid.UUID) (db.Cluster, error) {
 	args := m.Called(ctx, id)
 	v, ok := args.Get(0).(db.Cluster)
@@ -327,6 +341,11 @@ func (m *MockTx) UpdateCluster(ctx context.Context, cluster *db.Cluster) (db.Clu
 		return db.Cluster{}, args.Error(1)
 	}
 	return v, args.Error(1)
+}
+
+func (m *MockTx) LockSelfAdoption(ctx context.Context) error {
+	args := m.Called(ctx)
+	return args.Error(0)
 }
 
 func (m *MockTx) UpdateClusterNextCertRenewalDue(ctx context.Context, clusterID uuid.UUID, nextDue time.Time) error {
@@ -547,6 +566,11 @@ func (m *MockTx) DeleteNode(ctx context.Context, id uuid.UUID) error {
 	return args.Error(0)
 }
 
+func (m *MockTx) DeleteCluster(ctx context.Context, id uuid.UUID) error {
+	args := m.Called(ctx, id)
+	return args.Error(0)
+}
+
 func (m *MockTx) TryAcquireNodeProvisioningLock(ctx context.Context, nodeID uuid.UUID) (bool, error) {
 	args := m.Called(ctx, nodeID)
 	return args.Bool(0), args.Error(1)
@@ -559,6 +583,24 @@ func (m *MockDB) ListNodeConditions(ctx context.Context) ([]db.NodeConditionStat
 		return nil, args.Error(1)
 	}
 	return v, args.Error(1)
+}
+
+func (m *MockDB) ListNodePoolCounts(ctx context.Context, pools []db.NodePool) (map[uuid.UUID]db.NodePoolCounts, error) {
+	args := m.Called(ctx, pools)
+	if result, ok := args.Get(0).(func(context.Context, []db.NodePool) map[uuid.UUID]db.NodePoolCounts); ok {
+		return result(ctx, pools), args.Error(1)
+	}
+	counts, _ := args.Get(0).(map[uuid.UUID]db.NodePoolCounts)
+	return counts, args.Error(1)
+}
+
+func (m *MockTx) ListNodePoolCounts(ctx context.Context, pools []db.NodePool) (map[uuid.UUID]db.NodePoolCounts, error) {
+	args := m.Called(ctx, pools)
+	if result, ok := args.Get(0).(func(context.Context, []db.NodePool) map[uuid.UUID]db.NodePoolCounts); ok {
+		return result(ctx, pools), args.Error(1)
+	}
+	counts, _ := args.Get(0).(map[uuid.UUID]db.NodePoolCounts)
+	return counts, args.Error(1)
 }
 
 func (m *MockDB) ListNodePoolMetrics(ctx context.Context) ([]db.NodePoolMetrics, error) {

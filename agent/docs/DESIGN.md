@@ -285,6 +285,28 @@ result differs (snapshot first). A re-run against an already-applied manifest is
 `OUTCOME_UNCHANGED`. Readiness against the local apiserver is verified after the
 write, with automatic restore-from-snapshot on failure.
 
+A call that only rewrites the file that `--authentication-config` names does not
+restart the apiserver: the apiserver reloads that file by itself, and `/readyz`
+answers 200 the whole time. The agent therefore reads from the metrics of the
+apiserver, before it writes the file, the hash of the authentication configuration
+that the apiserver has loaded (Kubernetes 1.34 and later publish it). When that
+read succeeds, the agent also waits, for up to two minutes, until the apiserver
+reports the hash of the written content, and restores the file if it does not.
+After any restore of that file it waits in the same way until the apiserver
+reports the hash from before the write again, or the hash of the file that the
+restore wrote back. The two differ when the apiserver had not loaded the file that
+was on the node. It returns `OUTCOME_FAILED_RESTORED` only then. When the apiserver
+reports neither hash within two minutes, the call returns
+`OUTCOME_FAILED_NOT_RESTORED`: the file is back, but the apiserver may still use
+the written content.
+
+When that read fails, on any Kubernetes version, or the hash is not published, the
+agent logs the warning `PatchAPIServerManifest: kube-apiserver does not report its
+loaded authentication config; not waiting for its reload, only for /readyz` with
+the cause. It then waits for `/readyz` alone, after the write and after a restore,
+and can return `OUTCOME_APPLIED` before the apiserver has loaded the written
+content.
+
 ### 7.4 WAL-style resumability for encryption
 
 `UpdateEncryptionConfig` (key rotation) writes a **write-ahead state file before
@@ -329,6 +351,10 @@ Defined in `pkg/agent/proto/node_agent.proto`. Grouped conceptually:
 `GetKubeadmStatus`, `ExecuteKubeadmPreflight`, `ExecuteNodePreflight`,
 `GetKubeadmJoinString`, `UpdateAndFetchKubeAdmJoinStrings`, `GetKubeconfig`.
 
+**Shared material**
+`BeginSharedMaterialReceive`, `ExportSharedMaterial`, `InstallSharedMaterial`,
+`GetKubeadmJoinCommand`.
+
 **CNI**
 `InstallCNI` (current). Legacy in-init CNI during `ExecuteKubeadmInit` when
 `no_cni_install` is false remains an internal code path only.
@@ -366,8 +392,9 @@ Defined in `pkg/agent/proto/node_agent.proto`. Grouped conceptually:
 - **Init:** either full `initConfig` YAML (`kubeadm init --config`) or CLI flags
   built from `podNetworkCidr`/`controlPlaneEndpoint`/`serviceCidr`/certSANs; pins
   `--kubernetes-version` (request field → kubeadm binary version). `--upload-certs`
-  always. Parses CP + worker join strings from output into state. Optionally runs
-  legacy in-init CNI (see 9.2). Disables kubelet self-registration on success.
+  unless `relay_shared_material` is set. Parses CP + worker
+  join strings from output into state. Optionally runs legacy in-init CNI (see
+  9.2). Disables kubelet self-registration on success.
 - **Join:** role inferred from `--control-plane` / `controlPlane:` in config. Writes
   encryption-config on CP joins when a key is supplied. Optional prerequisite files.
 - **Reset:** `kubeadm reset -f` with optional `--skip-phases` (notably
@@ -406,6 +433,17 @@ ARP/BGP-ECMP paths that would strand worker kubelets) → optionally stop kube-a
 the VIP back on `lo`. Manifest moves are the control mechanism (kubelet reacts to
 `/etc/kubernetes/manifests` changes); restore verifies backup hashes for idempotence.
 
+With `--control-plane-endpoint-gate-file` set, the shutdown first takes the node
+out of a load balancer it does not run: create the gate file → wait the settle
+time → close established remote `backend:6443` sockets → verify the same quiet
+window. `StartKubeVipRestore` then also removes the gate file.
+`KubeadmUpgradeApply` takes the node out the same way between
+`kubeadm upgrade plan` and `kubeadm upgrade apply`. When the command returns it
+removes the gate file, but only one that it wrote: a gate that a caller closed
+stays closed until `StartKubeVipRestore`. It does not use the gate when etcd
+has one voting member or when it cannot list the members. See
+[Control plane endpoint gate](../README.md#control-plane-endpoint-gate).
+
 ### 9.5 Bundles / packages / collections
 - **Bundles:** semver-versioned tgz artifacts resolved through an index
   (`ubuntu_22/24_index.json`) from S3/HTTP or OCI; installed by running an install
@@ -418,9 +456,12 @@ the VIP back on `lo`. Manifest moves are the control mechanism (kubelet reacts t
 
 ### 9.6 Support & scripts
 - `GetSupportBundle` gathers `state.json`, `nvke-agent` journal, audit log, script
-  log, dpkg inventory, and caller-requested absolute files into a tgz.
+  log, dpkg inventory, and caller-requested absolute files into a tgz. It redacts
+  kubeadm join credentials and the etcd encryption key in the state file and logs.
+  Caller-requested files are copied unchanged.
 - `ExecuteScript`/`StreamExecuteScript` run scripts (from `/usr/local/nvke/user-scripts`
-  or an uploaded path); every call is logged to the script-execution log.
+  or an uploaded path); every call is logged to the script-execution log, with
+  credentials redacted.
 
 ---
 

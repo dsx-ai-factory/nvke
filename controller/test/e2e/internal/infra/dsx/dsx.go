@@ -7,8 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -70,9 +70,10 @@ type Options struct {
 	// under. Empty resolves to the only one declared.
 	SiteName string
 
-	// Issuer is the SSA issuer base url, which the exchange appends "/token"
-	// to --- not the token endpoint itself. Empty takes SSA_ISSUER from the
-	// environment, and a run with neither fails before anything is created.
+	// Issuer is the issuer base url, which the exchange appends "/token"
+	// to --- not the token endpoint itself. Empty takes the datahall's own
+	// (its API host plus issuerPath), else SSA_ISSUER, and a run with none
+	// fails before anything is created.
 	Issuer string
 
 	Images provision.Images
@@ -94,11 +95,17 @@ type Options struct {
 	// says so, and names the address to reach it at.
 	KeepOnFailure bool
 
+	// KeyDir, when set, is where each node's SSH key is written, so a kept
+	// node can be logged into after the run. See provision.Key.Save.
+	KeyDir string
+
 	// DisableMTLS runs the node agent without SPIFFE. `nvkectl bootstrap site`
 	// must be given --disable-mtls to match, and the stack deployed with
 	// spiffe.enabled=false, or every dial fails as a TLS handshake error.
 	DisableMTLS bool
 
+	// HTTPClient's Transport must be nil or an *http.Transport when the
+	// datahall supplies a CA: New refuses any other RoundTripper then.
 	HTTPClient   *http.Client
 	ReadyTimeout time.Duration
 	ReachTimeout time.Duration
@@ -162,8 +169,14 @@ func New(opts Options) (*Provider, error) {
 		opts.CreateTimeout = defaultCreateTimeout
 	}
 	if strings.TrimSpace(opts.Issuer) == "" {
-		opts.Issuer = os.Getenv(EnvIssuer)
+		opts.Issuer = issuerFor(site)
 	}
+	// Before createHTTP is taken from it, so both clients trust the CA.
+	httpClient, caErr := withDatahallCA(opts.HTTPClient, site.Key)
+	if caErr != nil {
+		return nil, fmt.Errorf("dsx: %w", caErr)
+	}
+	opts.HTTPClient = httpClient
 
 	// The datahall addresses itself: the key it is filed under is in the host.
 	endpoint := site.Endpoint()
@@ -189,7 +202,7 @@ func New(opts Options) (*Provider, error) {
 		site:         site,
 		client:       standard.NewAPIClient(cfg),
 		createClient: standard.NewAPIClient(createCfg),
-		token:        newTokenSource(opts.HTTPClient, opts.Issuer, site.Key),
+		token:        newSiteTokenSource(opts.HTTPClient, opts.Issuer, site),
 	}, nil
 }
 
@@ -212,11 +225,16 @@ func (p *Provider) ProvisionNode(ctx context.Context, req infra.NodeRequest) (in
 		return infra.Node{}, nil, fmt.Errorf("dsx: %w", err)
 	}
 
-	signer, authorizedKey, err := provision.NewKey("dsx")
+	if p.opts.KeyDir != "" {
+		if kerr := provision.CheckKeyPath(p.opts.KeyDir, req.Name); kerr != nil {
+			return infra.Node{}, nil, fmt.Errorf("dsx: saving the session key: %w", kerr)
+		}
+	}
+	key, err := provision.NewKey("dsx")
 	if err != nil {
 		return infra.Node{}, nil, err
 	}
-	ipxe, userData, err := p.payloads(req, place, authorizedKey)
+	ipxe, userData, err := p.payloads(req, place, key.Authorized)
 	if err != nil {
 		return infra.Node{}, nil, err
 	}
@@ -230,7 +248,13 @@ func (p *Provider) ProvisionNode(ctx context.Context, req infra.NodeRequest) (in
 	// GET /tenant/current; here it belongs to the datahall and is in the file
 	// with the rest of its identifiers.
 	create := standard.NewInstanceCreateRequest(req.Name, p.site.TenantID, p.site.VpcID)
-	create.SetInterfaces(p.interfaces())
+	if p.site.AutoNetwork {
+		create.SetAutoNetwork(true)
+		// Empty rather than absent, as the creates proven on such hosts send.
+		create.SetInterfaces([]standard.InterfaceCreateRequest{})
+	} else {
+		create.SetInterfaces(p.interfaces())
+	}
 	// One or the other, never both: machineId names a host and needs the
 	// tenant's targetedInstanceCreation capability, instanceTypeId leaves the
 	// choice to the site.
@@ -267,7 +291,14 @@ func (p *Provider) ProvisionNode(ctx context.Context, req infra.NodeRequest) (in
 	}
 	id := inst.GetId()
 
-	release := func(ctx context.Context) error { return p.release(ctx, id) }
+	// savedKey is the path of the node's saved key, once there is one.
+	var savedKey string
+	release := func(ctx context.Context) error {
+		if rerr := p.release(ctx, id); rerr != nil {
+			return rerr
+		}
+		return provision.RemoveKey(savedKey)
+	}
 	// reached is the node's address once one is known, so a kept machine can
 	// be named with somewhere to go rather than only an id.
 	var reached string
@@ -277,16 +308,28 @@ func (p *Provider) ProvisionNode(ctx context.Context, req infra.NodeRequest) (in
 			if reached != "" {
 				where = "at " + reached
 			}
+			if savedKey != "" {
+				where += fmt.Sprintf(", login %s with key %s", p.nodeUser(), savedKey)
+			}
 			return infra.Node{}, nil, fmt.Errorf("%w\n\tinstance %s (%s) was KEPT for diagnosis, %s -- it outlives this run and must be released by hand", err, req.Name, id, where)
 		}
 		// Detached, because a canceled run is exactly when this matters most
 		// and inheriting the cancellation would abandon the instance.
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), provision.ReleaseTimeout)
 		defer cancel()
-		if rerr := release(rctx); rerr != nil {
+		if rerr := p.release(rctx, id); rerr != nil {
 			return infra.Node{}, nil, errors.Join(err, fmt.Errorf("dsx: instance %s (%s) was not deleted and must be removed by hand: %w", req.Name, id, rerr))
 		}
-		return infra.Node{}, nil, err
+		return infra.Node{}, nil, errors.Join(err, provision.RemoveKey(savedKey))
+	}
+
+	// Saved once the instance exists, so a failed create leaves no key, and
+	// before the waits, so a node kept after one of them can be logged into.
+	if p.opts.KeyDir != "" {
+		if kerr := key.Save(p.opts.KeyDir, req.Name); kerr != nil {
+			return fail(fmt.Errorf("dsx: saving the session key: %w", kerr))
+		}
+		savedKey = provision.KeyPath(p.opts.KeyDir, req.Name)
 	}
 
 	address, err := p.waitAddressed(ctx, id)
@@ -294,7 +337,7 @@ func (p *Provider) ProvisionNode(ctx context.Context, req infra.NodeRequest) (in
 		return fail(err)
 	}
 	reached = address
-	target := teleport.Target{JumpHost: p.site.JumpHost, Address: address, User: p.nodeUser(), Signer: signer}
+	target := teleport.Target{JumpHost: p.site.JumpHost, Address: address, User: p.nodeUser(), Signer: key.Signer}
 	conn, err := provision.WaitReachable(ctx, p.opts.Dialer, target, "dsx", p.opts.ReachTimeout, p.opts.PollInterval)
 	if err != nil {
 		// A key this run generated moments ago is not rejected by chance.
@@ -311,7 +354,11 @@ func (p *Provider) ProvisionNode(ctx context.Context, req infra.NodeRequest) (in
 		return fail(err)
 	}
 
-	return infra.Node{Name: req.Name, IP: address, Arch: place.Arch}, &provision.Session{Conn: conn, Release: release}, nil
+	return infra.Node{
+		Name: req.Name, IP: address, User: p.nodeUser(), Arch: place.Arch,
+		JumpHost: p.site.JumpHost, JumpLogin: p.site.TeleportLogin,
+		HostKey: provision.HostKey(conn),
+	}, &provision.Session{Conn: conn, Release: release}, nil
 }
 
 // payloads returns the iPXE script and the cloud-init user data, in that order.
@@ -353,9 +400,10 @@ func (p *Provider) payloads(req infra.NodeRequest, place Placement, authorizedKe
 	return node.IPXEScript, userData, nil
 }
 
-// interfaces attaches the instance to the datahall's network. Always a prefix:
-// a DSX fabric is FNN, which exposes prefixes rather than subnets, so there is
-// nothing to choose between the way Forge has to.
+// interfaces attaches the instance to the datahall's network. A prefix: a DSX
+// fabric is FNN, which exposes prefixes rather than subnets, so there is
+// nothing to choose between the way Forge has to. A FLAT datahall sends
+// autoNetwork instead, with an empty interface list.
 func (p *Provider) interfaces() []standard.InterfaceCreateRequest {
 	iface := standard.NewInterfaceCreateRequest()
 	iface.SetVpcPrefixId(p.site.VpcPrefixID)
@@ -495,6 +543,15 @@ func (p *Provider) waitAddressed(ctx context.Context, id string) (string, error)
 				if address := instanceAddress(inst); address != "" {
 					return address, nil
 				}
+				// An autoNetwork instance reports no interfaces; its
+				// machine carries the address.
+				if p.site.AutoNetwork && inst.GetMachineId() != "" {
+					address, merr := p.machineAddress(actx, inst.GetMachineId())
+					if address != "" {
+						return address, nil
+					}
+					err = merr
+				}
 			}
 		}
 		select {
@@ -607,6 +664,29 @@ func instanceAddress(inst *standard.Instance) string {
 		}
 	}
 	return ""
+}
+
+// machineAddress is the first IPv4 address on the primary interface of a
+// machine, which is where a FLAT datahall reports a host's address.
+func (p *Provider) machineAddress(ctx context.Context, machineID string) (string, error) {
+	machine, resp, err := p.client.MachineAPI.GetMachine(ctx, p.opts.Env.Org.ID, machineID).Execute()
+	closeBody(resp)
+	if err != nil {
+		// Not apiError: the caller's timeout message applies it once.
+		return "", fmt.Errorf("reading machine %s: %w", machineID, err)
+	}
+	for _, iface := range machine.GetMachineInterfaces() {
+		if !iface.GetIsPrimary() {
+			continue
+		}
+		for _, address := range iface.GetIpAddresses() {
+			host, _, _ := strings.Cut(address, "/")
+			if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {
+				return host, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // nodeUser is the login for this datahall's machines, defaulted once so the

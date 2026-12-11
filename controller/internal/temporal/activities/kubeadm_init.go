@@ -89,6 +89,9 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 	kubeadmPhase := strings.ToLower(status.GetKubeadmPhase())
 	kubeadmStatus := strings.ToLower(status.GetKubeadmStatus())
 
+	// A cluster with no CNI skips the agent's CNI install the same way InstallCNIAfterInit does.
+	skipCNIInstall := input.InstallCNIAfterInit || cluster.CniPlugin == db.CNINone
+
 	kubeadmInitAlreadyStarted := kubeadmPhase == kubeadmPhaseInit && (kubeadmStatus == kubeadmStatusReady || kubeadmStatus == kubeadmStatusPending)
 
 	if kubeadmInitAlreadyStarted {
@@ -98,7 +101,7 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 				return err
 			}
 		}
-		return a.waitForKubeadmInitReady(ctx, node, input.InstallCNIAfterInit)
+		return a.waitForKubeadmInitReady(ctx, node, skipCNIInstall)
 	}
 
 	initConfig := &kubeadmconfig.InitConfig{
@@ -110,11 +113,15 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		ServiceSubnet:         cluster.ServiceCIDR,
 		EtcdQuotaBackendBytes: kubeadmconfig.EtcdQuotaBackendBytes,
 		ImageRepository:       a.cfg.KubeadmImageRepository,
-		SkipKubeProxy:         cluster.CniPlugin == db.CNIOvnKubernetes,
+		SkipKubeProxy:         skipsKubeProxy(cluster.CniPlugin),
 		EnableEncryption:      cluster.EtcdEncrypted,
 		KubeadmContainerMode:  kubeadmContainerMode,
 		SystemReservedMemory:  nodePool.SystemReservedMemory,
 		KubeReservedMemory:    nodePool.KubeReservedMemory,
+	}
+	initConfig.ExtraArgs, err = a.controlPlaneExtraArgs(ctx, cluster, node)
+	if err != nil {
+		return err
 	}
 	if authn := a.clusterAuthentication(cluster); authn.Needed() {
 		initConfig.AuthenticationConfig, err = kubeadmconfig.BuildClusterAuthenticationConfig(ctx, a.k8sClient, authn)
@@ -149,9 +156,9 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 	}
 	// The deprecated CNI fields set below are still populated either way; the
 	// agent just ignores them when this is true.
-	req.NoCniInstall = input.InstallCNIAfterInit
+	req.NoCniInstall = skipCNIInstall
 
-	if a.cfg.CNIImageRegistry != "" {
+	if a.cfg.CNIImageRegistry != "" && cluster.CniPlugin != db.CNINone {
 		req.CniConfig = map[string]string{cniRegistryHelmValue: a.cfg.CNIImageRegistry} //nolint:staticcheck // Deprecated in-init CNI path still consumes CniConfig for registry overrides.
 	}
 
@@ -167,6 +174,8 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 	case db.CNICalico:
 		req.CniPluginName = "calico"   //nolint:staticcheck // Legacy in-init CNI install still switches on this deprecated agent field.
 		req.TigeraVersion = cniVersion //nolint:staticcheck // Legacy in-init CNI install still consumes deprecated version fields.
+	case db.CNINone:
+		// No CNI to install, so the deprecated CNI fields stay empty.
 	default:
 		return fmt.Errorf("unsupported CNI plugin: %s", cluster.CniPlugin)
 	}
@@ -179,10 +188,30 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		return fmt.Errorf("failed to execute kubeadm init on node %s: %w", node.Name, err)
 	}
 
-	return a.waitForKubeadmInitReady(ctx, node, input.InstallCNIAfterInit)
+	return a.waitForKubeadmInitReady(ctx, node, skipCNIInstall)
 }
 
-func (a *Activities) waitForKubeadmInitReady(ctx context.Context, node db.Node, installCNIAfterInit bool) error {
+// skipsKubeProxy reports whether kubeadm leaves out the kube-proxy add-on: OVN-Kubernetes
+// routes Services itself, and a cluster with no CNI leaves that to the user's CNI.
+func skipsKubeProxy(plugin db.CniPlugin) bool {
+	return plugin == db.CNIOvnKubernetes || plugin == db.CNINone
+}
+
+// controlPlaneExtraArgs returns the operator's control-plane arguments from the
+// snapshot the init node is pinned to, or from the cluster's current snapshot
+// when the node isn't pinned.
+func (a *Activities) controlPlaneExtraArgs(ctx context.Context, cluster db.Cluster, node db.Node) (kubeadmconfig.ExtraArgs, error) {
+	spec := cluster.ControlPlaneConfig.ControlPlaneConfigSpec
+	if node.ControlPlaneConfigurationID != uuid.Nil {
+		var err error
+		if spec, err = a.controlPlaneConfigSnapshot(ctx, node); err != nil {
+			return kubeadmconfig.ExtraArgs{}, err
+		}
+	}
+	return extraArgsOf(spec), nil
+}
+
+func (a *Activities) waitForKubeadmInitReady(ctx context.Context, node db.Node, skipCNIStatus bool) error {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 
@@ -197,7 +226,7 @@ func (a *Activities) waitForKubeadmInitReady(ctx context.Context, node db.Node, 
 
 		// The agent installed no CNI, so it has no CNI status to report. Ignore
 		// any left behind by an earlier InstallCNI attempt.
-		if installCNIAfterInit {
+		if skipCNIStatus {
 			cniStatus = cniStatusReady
 		}
 

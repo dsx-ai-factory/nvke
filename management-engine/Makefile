@@ -6,10 +6,13 @@ GOTOOLCHAIN ?= go$(shell awk '/^go /{print $$2; exit}' $(CURDIR)/../go.work)
 export GOTOOLCHAIN
 BIN_DIR ?= $(CURDIR)/bin
 MANAGER_ARGS ?=
-VERSION ?= $(shell git describe --always --dirty --match 'management-engine/v[0-9]*' 2>/dev/null || echo dev)
+VERSION ?= $(shell git describe --tags --always --dirty --match 'v*' 2>/dev/null || echo dev)
 RELEASE_LDFLAGS ?= -s -w -buildid=
 MANAGER_LDFLAGS := -X 'main.version=$(VERSION)' $(RELEASE_LDFLAGS)
 GO_TEST_FLAGS ?=
+GINKGO_FLAGS ?=
+LINT_FLAGS ?=
+OPENAPI_FIELD_NAMING ?= snake_case
 .DEFAULT_GOAL := help
 
 # Runtime target and image used by the container build/push targets.
@@ -51,28 +54,40 @@ manifests-state: controller-gen ## Generate internal deepcopy methods, datastore
 	"$(CONTROLLER_GEN)" crd:crdVersions=v1,headerFile=hack/boilerplate.yaml.txt paths=./apis/... output:crd:artifacts:config=config/crd/bases
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-role,headerFile=hack/boilerplate.yaml.txt paths=./controllers/... output:rbac:artifacts:config=config/rbac
 
-manifests: manifests-state kustomize kubebuilder ## Generate state, the runtime bundle, and Helm chart.
-	mkdir -p dist
+manifests: manifests-state kustomize ## Generate canonical schemas, RBAC and runtime manifests.
+	mkdir -p dist chart/files
 	"$(KUSTOMIZE)" build config/default > dist/install.yaml
-	"$(KUBEBUILDER)" edit --plugins=helm/v2-alpha --manifests=./dist/install.yaml --output-dir=.
-	# Kubebuilder v4.15.0 over-indents extra volumes beside existing Kustomize lists.
-	# Keep this correction in generation until the Helm plugin fixes list indentation.
-	sed -e '/toYaml .Values.manager.extraVolumeMounts/s/nindent 10/nindent 8/' \
-		-e '/toYaml .Values.manager.extraVolumes/s/nindent 8/nindent 6/' \
-		chart/templates/manager/manager.yaml > dist/manager-chart.yaml
-	mv dist/manager-chart.yaml chart/templates/manager/manager.yaml
-	rm -f .github/workflows/test-chart.yml
-	@rmdir .github/workflows .github 2>/dev/null || true
-	$(GO) run github.com/google/addlicense@v1.1.1 -f ../hack/license-header.tmpl -c "NVIDIA CORPORATION & AFFILIATES" chart
 
-.PHONY: generate generate-public generate-public-check
-generate: generate-public ## Generate internal schemas, public projections, and registration wiring.
+.PHONY: generate generate-check generate-public generate-public-check
+generate: generate-openapi ## Generate internal schemas, public projections, registrations, and OpenAPI specs.
+
+generate-check: controller-gen ## Verify all generated API files without rewriting them.
+	@output=$$(mktemp -d); \
+	trap 'rm -rf "$$output"' EXIT; \
+	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt" paths="./..." output:object:dir="$$output"; \
+	"$(CONTROLLER_GEN)" crd:crdVersions=v1,headerFile=hack/boilerplate.yaml.txt paths=./apis/... output:crd:dir="$$output/crds"; \
+	"$(CONTROLLER_GEN)" rbac:roleName=manager-role,headerFile=hack/boilerplate.yaml.txt paths=./controllers/... output:rbac:dir="$$output/rbac"; \
+	if ! diff -u apis/v1/zz_generated.deepcopy.go "$$output/zz_generated.deepcopy.go" || \
+	   ! diff -ru config/crd/bases "$$output/crds" || \
+	   ! diff -u config/rbac/role.yaml "$$output/rbac/role.yaml"; then \
+		echo "Generated API files are stale. Run make generate OPENAPI_FIELD_NAMING=$(OPENAPI_FIELD_NAMING)."; \
+		exit 1; \
+	fi
+	$(MAKE) --no-print-directory generate-public-check
+	$(GO) run ./cmd/openapi-gen -field-naming=$(OPENAPI_FIELD_NAMING) -check
 
 generate-public: manifests-state ## Generate the explicitly selected public resources and registrations.
 	$(GO) run ./cmd/public-gen
 
 generate-public-check: ## Verify public projections match their source types and configuration.
 	$(GO) run ./cmd/public-gen -check
+
+.PHONY: generate-openapi lint-openapi
+generate-openapi: generate-public ## Generate tenant and operator specs using OPENAPI_FIELD_NAMING.
+	$(GO) run ./cmd/openapi-gen -field-naming=$(OPENAPI_FIELD_NAMING)
+
+lint-openapi: ## Lint public specs with the controller API's rules and pinned tooling.
+	$(GO) run github.com/daveshanley/vacuum@$(VACUUM_VERSION) lint --ruleset ../controller/api/openapi-lint.yaml --details --no-banner --no-style --no-clip --min-score 0 openapi/*.openapi.yaml
 
 .PHONY: fmt
 fmt: ## Run go fmt against code.
@@ -87,24 +102,32 @@ TEST_PROCS ?= 5
 .PHONY: test
 test: test-api test-integration test-controller ## Run API, unit, resource integration, and controller tests.
 
+# Every package in the module except the ones another target owns, so a new test
+# package is run by default instead of being missed until the post-merge Coverage
+# lane reports it. Excluded: apis (test-api), controllers (envtest, test-controller)
+# and the test-only ./hack package (chart-check). Recursively expanded, so `go list`
+# runs only when a recipe uses it.
+UNIT_PACKAGES = $(shell $(GO) list ./... | grep -v -E '/(apis|controllers)(/|$$)|/hack$$')
+
 .PHONY: test-unit
 test-unit: fmt vet ## Run unit tests without a Kubernetes API server.
 	@$(COVERAGE_MKDIR)
-	$(GO) test $(GO_TEST_FLAGS) -race -coverprofile=$(call coverprofile,unit) -covermode=$(GO_COVER_MODE) ./internal/... ./cmd/... ./pkg/...
+	$(GO) test $(GO_TEST_FLAGS) -race -coverprofile=$(call coverprofile,unit) -covermode=$(GO_COVER_MODE) $(UNIT_PACKAGES)
+	python3 -B ./hack/test_publish.py
 
 .PHONY: test-integration
 test-integration: ENVTEST_K8S_VERSION=1.37.0
-test-integration: fmt vet setup-envtest ## Run resource integration tests with an isolated envtest API server.
+test-integration: fmt vet setup-envtest ginkgo ## Run resource and public API integration tests with an isolated envtest API server.
 	@$(COVERAGE_MKDIR)
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" $(GO) test $(GO_TEST_FLAGS) -tags=integration_test -race -coverprofile=$(call coverprofile,integration) -covermode=$(GO_COVER_MODE) ./pkg/resource
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" $(GINKGO_FLAGS) --tags=integration_test --race --procs=$(TEST_PROCS) --cover --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,integration) ./pkg/resource ./pkg/publicapi
 
 .PHONY: test-api
 # Separate test invocations need distinct profiles to avoid overwriting coverage.
 # hack/coverage.sh treats every coverage/management-engine*.out as this
 # module's, and the suffixes come from make/coverage.mk.
-test-api: manifests generate fmt vet ## Run API tests.
+test-api: manifests generate fmt vet setup-envtest ## Run API tests.
 	@$(COVERAGE_MKDIR)
-	$(GO) test $(GO_TEST_FLAGS) -race -coverprofile=$(call coverprofile,apis) -covermode=$(GO_COVER_MODE) ./apis/...
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" $(GO) test $(GO_TEST_FLAGS) -race -coverprofile=$(call coverprofile,apis) -covermode=$(GO_COVER_MODE) ./apis/...
 
 .PHONY: test-controller
 test-controller: test-unit manifests generate fmt vet setup-envtest ginkgo ## Run controller envtest fixtures.
@@ -113,15 +136,15 @@ test-controller: test-unit manifests generate fmt vet setup-envtest ginkgo ## Ru
 
 .PHONY: test-update
 test-update: export TESTUTIL_UPDATE_EXPECTED=true
-test-update: test-controller ## Run controller tests and update expected fixture goldens.
+test-update: test-controller test-integration ## Run controller and API integration tests and update expected fixture goldens.
 
 .PHONY: lint
-lint: golangci-lint ## Run golangci-lint linter
-	"$(GOLANGCI_LINT)" run
+lint: golangci-lint lint-openapi ## Run Go and OpenAPI linters.
+	"$(GOLANGCI_LINT)" run $(LINT_FLAGS)
 
 .PHONY: lint-fix
 lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
-	"$(GOLANGCI_LINT)" run --fix
+	"$(GOLANGCI_LINT)" run --fix $(LINT_FLAGS)
 
 .PHONY: lint-config
 lint-config: golangci-lint ## Verify golangci-lint linter configuration
@@ -285,16 +308,17 @@ $(shell go list -m -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{
 endef
 
 .PHONY: chart
-chart: manifests ## Generate the Helm chart from the Kustomize source manifests.
+chart: manifests kubebuilder ## Regenerate the Helm chart from canonical manifests and packaging extensions.
+	$(GO) run ./hack/chartgen -kubebuilder "$(KUBEBUILDER)"
 
 ##@ Helm Deployment
 
 ## Helm binary to use for deploying the chart
 HELM ?= helm
 ## Namespace to deploy the Helm release
-HELM_NAMESPACE ?= management-engine-system
+HELM_NAMESPACE ?= cluster-service-system
 ## Name of the Helm release
-HELM_RELEASE ?= management-engine
+HELM_RELEASE ?= cluster-service
 ## Path to the Helm chart directory
 HELM_CHART_DIR ?= ./chart
 ## Additional arguments to pass to helm commands
@@ -320,8 +344,17 @@ helm-uninstall: require-host-context ## Uninstall the Helm release from the K8s 
 	$(HELM) --kube-context "$(HOST_CONTEXT)" uninstall $(HELM_RELEASE) --namespace $(HELM_NAMESPACE)
 
 .PHONY: chart-check
-chart-check: manifests ## Lint and render the Helm chart without a cluster.
+chart-check: manifests kubebuilder ## Check generation, lint and test every installation mode.
+	$(GO) run ./hack/chartgen -kubebuilder "$(KUBEBUILDER)" -check
 	$(HELM) lint chart -f config/samples/runtime-values.yaml
-	$(HELM) template management-engine chart --namespace management-engine-system -f config/samples/runtime-values.yaml > dist/chart-rendered.yaml
-	$(HELM) lint chart -f config/samples/runtime-values.yaml -f config/samples/nvke-controller-values.yaml
-	$(HELM) template management-engine chart --namespace management-engine-system -f config/samples/runtime-values.yaml -f config/samples/nvke-controller-values.yaml > dist/chart-nvke-controller-rendered.yaml
+	HELM="$(HELM)" KUBEBUILDER="$(KUBEBUILDER)" KUSTOMIZE="$(KUSTOMIZE)" $(GO) test $(GO_TEST_FLAGS) ./hack/... -run 'TestChart|TestGeneration|TestFilterManagerArgs' -count=1
+
+.PHONY: chart-assets-check
+chart-assets-check: manifests kubebuilder ## Verify the complete generated chart is current.
+	$(GO) run ./hack/chartgen -kubebuilder "$(KUBEBUILDER)" -check
+
+##@ Image publication
+
+.PHONY: release-build
+release-build: ## Build/push one runtime by digest (protected publisher inputs required).
+	./hack/publish.sh build

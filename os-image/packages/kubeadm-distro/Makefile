@@ -19,9 +19,8 @@ UNAME_M := $(shell uname -m)
 include ../../../make/tool-versions.mk
 
 # The newest patch of each of the three newest Kubernetes minors. Bump them
-# here; see README.md. v1.34.2 stays as a fourth until the CI and dev
-# defaults move off it.
-K8S_VERSIONS ?= v1.37.2 v1.36.3 v1.35.3 v1.34.2
+# here; see README.md.
+K8S_VERSIONS ?= v1.37.2 v1.36.3 v1.35.3
 
 # The bundle directories and download URLs are all leading-v, so accept
 # 1.36.3 as well as v1.36.3. Package names drop the v again.
@@ -36,7 +35,7 @@ ARCH ?= amd64
 
 # Debian packaging revision. Bump when the package content changes but the
 # Kubernetes patch does not.
-DEB_REVISION ?= 1
+DEB_REVISION ?= 2
 
 # Downloaded upstream artifacts, reused across runs when they still verify.
 DIST_DIR ?= $(CURDIR)/dist

@@ -86,8 +86,7 @@ token:(^|[/:-])nke-controller($|[:@.])
 # refuses to take such a cluster over, and the reference dashboards' selectors.
 # Also the node-agent audience the controller and the agent accept beside
 # nvke-controller, and the NVKR release fixtures' artifact name. The audience
-# half goes in v0.25.0 (authn.NodeAgentAudienceLegacy names its gate); the
-# entry stays for the artifact name.
+# half stays indefinitely (see authn.NodeAgentAudienceLegacy).
 token:^nke-controller[.]?$
 
 # The legacy managed-by value.
@@ -101,7 +100,7 @@ token:nke-system|nkeSystemNamespace|NkeOIDCAuth
 # controller still reads (controller/internal/keys), and the *.nke.nvidia.com
 # trust domains of existing sites. The Prometheus-mangled spelling appears in
 # the migration guide's example query, where naming the old series is the
-# point. The management-engine CRD group is now internal.nvke.nvidia.com and
+# point. The management-engine CRD group is now service.nvke.nvidia.com and
 # no longer needs this entry.
 token:(^|[./])nke\.nvidia\.com|^label_nke_nvidia_com_|\.labels\.nke$
 
@@ -125,9 +124,9 @@ token:nke-rbac
 # The nke: identity prefix the tenant apiserver reserves in its CEL
 # user-validation rules, and the nke:cwe objects an earlier release applied,
 # which tenantaccess prunes by name. The two are unrelated mechanisms that
-# share a spelling. The reserved prefix goes in v0.25.0
-# (controllerconfig.ReservedIdentityPrefixes names its gate); the entry stays
-# for the pruned object names.
+# share a spelling. The entry stays for the pruned object names whether or not
+# the reserved prefix is ever removed (controllerconfig.ReservedIdentityPrefixes
+# names its gate).
 token:^nke:
 
 # SPIFFE caller paths and the ClusterSPIFFEID, the client identities, and the
@@ -135,22 +134,19 @@ token:^nke:
 token:nke-service|nke-e2e|nke-clients?($|[/:-])|nke-outsider|spiffe://[^ ]*/nke|/tenant/nke/|nke-infra|/nke/(controller|operators|admins|service)
 
 # API authentication: the config ConfigMaps and Secrets, the OIDC upstream CA,
-# and the chart values key behind the D19 guard. The ConfigMap keeps its name;
-# the legacy apiVersion one may still carry is dropped in v0.25.0
-# (authn.ConfigAPIVersionLegacy names its gate) and is matched by the
-# nke.nvidia.com entry above, not by this one.
+# and the chart values key behind the D19 guard. The controller no longer reads
+# nke-auth-config; nvkectl still reads its audience on sites running an older
+# controller and ignores the legacy apiVersion it may carry. That apiVersion is
+# matched by the nke.nvidia.com entry above, not by this one.
 token:nke-auth-|nkeOIDCAuth|NKE_OIDC_AUTH|nke-oidc|nke-spire-client
 
 # The pull secret is an NGC service account that keeps its name.
 token:^svc-nke-ngc
 
-# The agent sample is from the GitLab era and names an image this repository
-# does not publish.
-token:^nvcr\.io/nvidian/nke/
-
-# The old metric names, queried beside the new ones (D9). Removed in v0.25.0
-# with the legacy half of the two reference dashboards' queries, once Mimir
-# retention has aged the series out. Nothing in the tree emits them.
+# The old metric names, queried beside the new ones (D9). Removable with the
+# legacy half of the two reference dashboards' queries once Mimir retention has
+# aged the series out; no release is scheduled to do it. Nothing in the tree
+# emits them.
 token:^nke_controller_|^nke_auth_
 
 # The nke-<uid> names the management engine gives CWE clusters, and the
@@ -167,7 +163,7 @@ token:^nke$
 
 # The site spec constant for the reserved OIDC prefix "nke:". The prefix
 # string is already covered by ^nke:; this is the Go identifier that names it.
-# Removed in v0.25.0 with the prefix it names.
+# Goes with the prefix it names.
 token:^oidcPrefixNKE$
 
 # ---- Development scaffolding (not site-persisted) ----
@@ -253,6 +249,9 @@ path:agent/pkg/agentupgrade/updater.go
 path:agent/pkg/agentupgrade/updater_test.go
 # The package qualification builds a legacy agent fixture with its old version line.
 path:os-image/packages/nvke-agent/test/install.sh
+
+# Negative assertions verify generated schemas omit internal product names.
+path:management-engine/pkg/publicapi/openapi_test.go
 
 # The NGC organisation these two workflows publish to is named NKE.
 path:.github/workflows/cli-artifact-nvcr.yml

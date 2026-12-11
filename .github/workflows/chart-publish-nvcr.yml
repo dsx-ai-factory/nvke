@@ -28,7 +28,7 @@ name: Chart Publish NVCR
 # does not exist, and the push dies before it reaches the registry:
 
 # A bare vX.Y.Z-beta.N tag only triggers the run. The chart is versioned like any
-# other build of that commit: the controller/v* describe version, with the same
+# other build of that commit: the v* describe version, with the same
 # appVersion as the image tag image-nvcr.yml publishes.
 
 # Through controller/v0.1.1-rc.1 the chart was named cloud-workflow-engine and
@@ -41,8 +41,8 @@ on:
     branches:
       - main
     tags:
-      - "controller/v[0-9]+.[0-9]+.[0-9]+"
       - "controller/v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+"
       - "v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+"
   workflow_dispatch: {}
 
@@ -89,14 +89,11 @@ jobs:
         include:
           - destination: nvke
             org_var: NVKE_NGC_ORG
-            # Looked up by name.
             token_secret_var_name: "NGC_REGISTRY_TOKEN_NVKE"
-            token_secret_fallback_var_name: "NGC_REGISTRY_TOKEN_NVKE"
             pull_secret: svc-nke-ngc-imagepull
           - destination: dsx
             org_var: DSX_NGC_ORG_TEAM
             token_secret_var_name: "NGC_REGISTRY_TOKEN_DSX"
-            token_secret_fallback_var_name: "NGC_REGISTRY_TOKEN_DSX"
             pull_secret: ngc-dsx-registry-creds
     steps:
       - name: Checkout
@@ -113,7 +110,7 @@ jobs:
           echo "helm_version=$(make --no-print-directory print-HELM_VERSION)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Helm
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ steps.versions.outputs.helm_version }}
 
@@ -131,8 +128,7 @@ jobs:
             exit 1
           fi
 
-          describe="$(git describe --match 'controller/v*' --tags --always 2>/dev/null || git rev-parse --short HEAD)"
-          describe="${describe#controller/}"
+          describe="$(release/hack/describe-version.sh "${GITHUB_SHA}")"
           version="${describe#v}"
           repo="nvcr.io/${ORG_TEAM}"
           image="${repo}/nvke-controller"
@@ -203,13 +199,12 @@ jobs:
         if: env.SKIP_PUBLISH != 'true'
         shell: bash
         env:
-          NGC_TOKEN: ${{ secrets[matrix.token_secret_var_name] || secrets[matrix.token_secret_fallback_var_name] }}
+          NGC_TOKEN: ${{ matrix.destination == 'dsx' && secrets.NGC_REGISTRY_TOKEN_DSX || matrix.destination != 'dsx' && secrets.NGC_REGISTRY_TOKEN_NVKE || '' }}
           TOKEN_SECRET_VAR_NAME: ${{ matrix.token_secret_var_name }}
-          TOKEN_SECRET_FALLBACK_VAR_NAME: ${{ matrix.token_secret_fallback_var_name }}
         run: |
           set -euo pipefail
           if [[ -z "${NGC_TOKEN}" ]]; then
-            echo "::error::neither ${TOKEN_SECRET_VAR_NAME} nor ${TOKEN_SECRET_FALLBACK_VAR_NAME} is set in the nvcr environment"
+            echo "::error::${TOKEN_SECRET_VAR_NAME} is not set in the nvcr environment"
             exit 1
           fi
           # shellcheck disable=SC2016
@@ -222,11 +217,11 @@ jobs:
       # looks for it. `$oauthtoken` is NGC's literal username.
       - name: Log in to NVCR for crane
         if: env.SKIP_PUBLISH != 'true'
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: nvcr.io
           username: "$oauthtoken"
-          password: ${{ secrets[matrix.token_secret_var_name] || secrets[matrix.token_secret_fallback_var_name] }}
+          password: ${{ matrix.destination == 'dsx' && secrets.NGC_REGISTRY_TOKEN_DSX || matrix.destination != 'dsx' && secrets.NGC_REGISTRY_TOKEN_NVKE || '' }}
 
       - name: Push chart
         if: env.SKIP_PUBLISH != 'true'

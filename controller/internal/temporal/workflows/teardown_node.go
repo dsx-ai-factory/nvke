@@ -22,6 +22,13 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/temporal/activities"
 )
 
+type HookType string
+
+const (
+	BeforeRemoveNode HookType = "before-remove"
+	AfterRemoveNode  HookType = "after-remove"
+)
+
 type TeardownNodeInput = nodes.TeardownNodeInput
 
 type MachineHealthIssue = nodes.MachineHealthIssue
@@ -251,6 +258,7 @@ func prepareNodeForInfrastructureDeletion(
 			}
 		} else {
 			logger.Info("Skipping control-plane graceful shutdown: node never joined", "nodeID", input.NodeID, "nodeName", node.Name)
+			waitForInFlightKubeadmJoin(ctx, node)
 		}
 
 		if err := removeControlPlaneEtcdMember(ctx, input, cluster.ID, node); err != nil {
@@ -403,6 +411,51 @@ func removeControlPlaneEtcdMember(ctx workflow.Context, input TeardownNodeInput,
 	return nil
 }
 
+const (
+	kubeadmJoinIdleChangeID = "teardown-wait-kubeadm-join-idle"
+
+	// kubeadmJoinIdleTimeout is longer than kubeadm's own join timeouts add up
+	// to, so a join still reported past it is a stale status left by an agent
+	// restart, which also stopped the kubeadm process.
+	kubeadmJoinIdleTimeout          = 30 * time.Minute
+	kubeadmJoinIdlePollInterval     = 10 * time.Second
+	kubeadmJoinIdleUnreachableAfter = 2 * time.Minute
+)
+
+// waitForInFlightKubeadmJoin waits out a kubeadm join the agent may still be
+// running on a control-plane node that never joined. Canceling JoinNode doesn't
+// stop it, and a join that hasn't reached etcd-join would add the etcd member
+// back after removeControlPlaneEtcdMember, for a machine about to be deleted.
+// A node that never reached ReadyToJoin never started a join. Best effort, like
+// attemptKubeadmReset.
+func waitForInFlightKubeadmJoin(ctx workflow.Context, node db.Node) {
+	if workflow.GetVersion(ctx, kubeadmJoinIdleChangeID, workflow.DefaultVersion, 1) == workflow.DefaultVersion ||
+		node.Conditions.ReadyToJoin.Status != db.ConditionStatusTrue {
+		return
+	}
+
+	logger := workflow.GetLogger(ctx)
+	if err := updateNodeDeletingMessage(ctx, node.ID, "Waiting for an in-flight kubeadm join to finish"); err != nil {
+		logger.Warn("Failed to update node conditions", "nodeID", node.ID, "error", err)
+	}
+
+	var a *activities.Activities
+	options := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		// Schedule-to-close, so a retry after a lost worker doesn't restart the cap.
+		ScheduleToCloseTimeout: kubeadmJoinIdleTimeout + 5*time.Minute,
+		HeartbeatTimeout:       2 * time.Minute,
+		RetryPolicy:            &temporal.RetryPolicy{MaximumAttempts: 3},
+	})
+	if err := workflow.ExecuteActivity(options, a.WaitForKubeadmJoinIdle, activities.WaitForKubeadmJoinIdleInput{
+		NodeID:           node.ID,
+		Timeout:          kubeadmJoinIdleTimeout,
+		PollInterval:     kubeadmJoinIdlePollInterval,
+		UnreachableAfter: kubeadmJoinIdleUnreachableAfter,
+	}).Get(ctx, nil); err != nil {
+		logger.Warn("Waiting for an in-flight kubeadm join failed; continuing teardown", "nodeID", node.ID, "nodeName", node.Name, "error", err)
+	}
+}
+
 // Make a best effort to kubeadm reset the node.
 // This is to reduce the risk of leaving the node in a state that prevents it from being re-provisioned (zombie node).
 // However this is not a critical operation, dead nodes are not reachable, and we should not fail the teardown node workflow if it fails.
@@ -484,8 +537,9 @@ func cancelNodeProvisionWorkflow(ctx workflow.Context, nodeID uuid.UUID) error {
 // cancelNodeJoinWorkflow cancels the node's JoinNode workflow. Note this stops
 // only controller-side orchestration: the agent runs kubeadm join out-of-band in its
 // own goroutine, so a join already in flight is not interrupted by this cancel.
-// The subsequent kubeadm reset in teardown is what actually reconciles the
-// node's local and etcd state, overriding whatever the join goroutine left.
+// For a control-plane node that never joined, waitForInFlightKubeadmJoin waits
+// it out before the etcd member is removed. The subsequent kubeadm reset
+// reconciles the node's local state, overriding whatever the join goroutine left.
 func cancelNodeJoinWorkflow(ctx workflow.Context, nodeID uuid.UUID) error {
 	if err := updateNodeDeletingMessage(ctx, nodeID, "Canceling join workflow"); err != nil {
 		return fmt.Errorf("failed to update node conditions: %w", err)
@@ -561,7 +615,7 @@ func runTeardownHooks(ctx workflow.Context, input TeardownNodeInput, hookType Ho
 	}
 
 	var hooks []*activities.HookSpec
-	switch hookType { //nolint:exhaustive // Only remove-node hooks are valid for teardown
+	switch hookType {
 	case BeforeRemoveNode:
 		hooks = configProfile.Hooks.BeforeRemoveNode
 	case AfterRemoveNode:

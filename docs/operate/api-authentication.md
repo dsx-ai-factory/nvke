@@ -10,7 +10,7 @@ Authentication has three modes. Off is the default.
 | Permissive | Every request is checked and counted, then served. Nothing is rejected. |
 | Enforcing | A request without a valid token gets `401`. A valid token that no admission rule matches gets `403`. |
 
-[NVKE does no authorization.](../overview/preview-status.md#api-and-access) Every caller that NVKE admits can call every endpoint, including the ones that create and delete workload clusters.
+Until you turn on authorization, as described in [Authorize API callers by role](api-authorization.md), every caller that NVKE admits can call every endpoint, including the ones that create and delete workload clusters. With authorization enforcing, an admitted caller whose roles do not allow the operation gets `403` with `{"message":"Not authorized"}`.
 
 > **Warning:** The NVKE API serves plain HTTP on NodePort 30080, and neither NVKE nor its chart serves it over TLS. Every bearer token a caller sends to `http://<MANAGEMENT_ADDRESS>:30080` crosses the network unencrypted, and anyone who captures it can call the API until it expires. Send tokens only to a TLS endpoint that you put in front of the API, such as a reverse proxy that terminates TLS and forwards to port 30080, or admit to the API, in the NetworkPolicy from [Admit your networks to the NVKE API](install-management-plane.md#admit-your-networks-to-the-nvke-api), only clients on a trusted, isolated network.
 
@@ -71,8 +71,6 @@ Authentication has three modes. Off is the default.
    apiAuth:
      enabled: true
      permissive: true
-     configMap:
-       create: true
      config:
        audiences: ["<AUDIENCE>"]
        issuers:
@@ -89,7 +87,7 @@ Authentication has three modes. Off is the default.
    - `audiences`: every `aud` value NVKE accepts. A token is accepted if it names any of them, so list a second value for callers whose tokens carry a different audience. An audience must not equal an issuer URL.
    - `name`: a label of your choice. It appears in logs and in the `issuer` label of the metrics.
    - `algorithms`: the algorithms from step 1 that you accept.
-   - `admit.groups`: a token is admitted if its `groups` claim contains any listed group.
+   - `admit.groups`: a token is admitted if its `groups` claim contains any listed group. For a token without a `groups` claim, use `admit.claims` instead, a list of `{name, value}`: a token is admitted if its top-level claim `name` is `value`, or a string array holding it. Use a claim the IdP sets, not one users can edit. `iss`, `aud`, `nonce`, `jti`, `exp`, `nbf`, `iat` and `typ` describe the token rather than the caller, so NVKE refuses to start with a rule on them.
 
    `issuers` is a list. Add another entry for a second IdP. `name` and `issuer` are unique in the file. Set `audiences` on an issuer to replace the top-level `audiences` for that issuer.
 
@@ -111,7 +109,7 @@ Authentication has three modes. Off is the default.
 
    Merge `caBundle` into the existing issuer's `jwks` from step 1, rather than adding a second `apiAuth` block or issuer. `caBundle` must contain at least one PEM certificate. Without it, NVKE trusts the system CAs.
 
-   To keep the certificate as a file instead, list it under `apiAuth.configMap.extraFiles`, which places it in `/etc/nke/auth/`, and point `jwks.caBundlePath` at it, for example `/etc/nke/auth/idp-ca.crt`. Set `caBundle` or `caBundlePath`, not both.
+   `jwks.caBundlePath` is the alternative for a CA file the pod already has or that you mount through the chart's `volumes` and `volumeMounts`. Set `caBundle` or `caBundlePath`, not both.
 
 3. Run the install command again, as described in [Run the install again](install-management-plane.md#run-the-install-again), with the same flags, including any `--values-for nktp=<FILE>`, and `--values-for controller=../auth-values.yaml` added.
 
@@ -120,7 +118,7 @@ Authentication has three modes. Off is the default.
      --values-for controller=../auth-values.yaml
    ```
 
-   Add `--release ../release.json` if you installed from a release. The same stack config keeps the controller and profile images the ones you installed. The install upgrades each component in place, and applies `auth-values.yaml` to the controller after the deploy path's own values, which turn authentication off. The chart refuses to render if `config` is set without `create`, if `config` carries `enabled` or `permissive`, which belong directly under `apiAuth`, or if `caBundlePath` names a file under `/etc/nke/auth` that `extraFiles` does not list.
+   Add `--release ../release.json` if you installed from a release. The same stack config keeps the controller and profile images the ones you installed. The install upgrades each component in place, and applies `auth-values.yaml` to the controller after the deploy path's own values, which turn authentication off. The chart renders `config` into the `apiAuth` section of the `nvke-controller-config` ConfigMap, which is the only place NVKE reads it from. The chart refuses to render if `enabled` is set without `config` or `config` without `enabled`, if `permissive` is set without `enabled`, if `config` carries `enabled` or `permissive`, which belong directly under `apiAuth`, or if `caBundlePath` names a file under `/etc/nke/auth/`, where nothing is mounted.
 
 4. Wait for the new pods and check the startup log.
 
@@ -246,7 +244,7 @@ Continue when `would_reject` stops increasing.
 
    In enforcing mode, NVKE logs each rejected request as `rejected request`, with the same fields as the permissive-mode message.
 
-NVKE reads the authentication configuration once, at startup. If you later change only `apiAuth.config` or `apiAuth.configMap.extraFiles`, restart the Deployment with `kubectl -n nvke-controller rollout restart deploy/nvke-controller`. Add a new issuer in permissive mode first, because an issuer whose keys NVKE cannot fetch stops an enforcing NVKE from starting.
+NVKE reads the authentication configuration once, at startup. If you later change only `apiAuth.config`, restart the Deployment with `kubectl -n nvke-controller rollout restart deploy/nvke-controller`. Add a new issuer in permissive mode first, because an issuer whose keys NVKE cannot fetch stops an enforcing NVKE from starting.
 
 The deploy path's own values turn authentication off. Every time you run the install again, for any reason, add `--values-for controller=../auth-values.yaml`, along with the other inputs listed in [Run the install again](install-management-plane.md#run-the-install-again).
 
@@ -272,6 +270,18 @@ The deploy path's own values turn authentication off. Every time you run the ins
 
 3. Call the API with a token from a user who is not in `<ADMITTED_GROUP>`. The response is `403` with the message `Not admitted: the authenticated identity matches no admission rule.`
 
+## Upgrade from an authentication ConfigMap you managed
+
+Earlier charts could mount an authentication ConfigMap that you managed yourself (`apiAuth.configMap.create: false`), which NVKE read through the `AUTH_CONFIG_PATH` environment variable. The chart now refuses `apiAuth.configMap` and an `env` entry named `AUTH_CONFIG_PATH`, and NVKE does not start while that variable is set. Before you upgrade such a site, change its controller values:
+
+1. Move the configuration into `apiAuth.config`. Keep `audiences` and `issuers`, and drop `apiVersion` and `kind`.
+2. Move any CA bundle from `apiAuth.configMap.extraFiles` or from your ConfigMap into the issuer as `jwks.caBundle`.
+3. Set `apiAuth.enabled: true` and remove `apiAuth.configMap`.
+4. If `apiAuth.permissive` is `true` while `apiAuth.enabled` is `false`, remove `permissive`.
+
+Upgrade the chart and the controller image together. Helm deletes the chart-owned `nvke-auth-config` ConfigMap during the upgrade. An `nvkectl` release that does not read `nvke-controller-config` sends no token after the upgrade and gets `401`; upgrade `nvkectl`.
+
 ## Next steps
 
+- [Authorize API callers by role](api-authorization.md).
 - [Create a workload cluster](../workload-clusters/create.md).

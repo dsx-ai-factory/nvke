@@ -19,14 +19,21 @@ import (
 	"go.temporal.io/sdk/worker"
 	"go.uber.org/automaxprocs/maxprocs"
 	"golang.org/x/sync/errgroup"
+	rbacv1 "k8s.io/api/rbac/v1"
 	kubeadmv1 "sigs.k8s.io/cluster-api/api/bootstrap/kubeadm/v1beta2"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/controllers/clustercache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 
 	nicov1 "github.com/dsx-ai-factory/cluster-api-provider-nico/api/v1alpha1"
-	enginev1 "github.com/dsx-ai-factory/nvke/management-engine/apis/v1"
+
+	internalv1 "github.com/dsx-ai-factory/nvke/controller/k8s-apis/v1"
 
 	"github.com/dsx-ai-factory/nvke/auth/authn"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/agent"
+	"github.com/dsx-ai-factory/nvke/controller/internal/apiauthz"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllerconfig"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllers/automode"
@@ -37,6 +44,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllers/controlplane"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllers/controlplanenodescheduler"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllers/dbreconcile/dbwrapper"
+	"github.com/dsx-ai-factory/nvke/controller/internal/controllers/kubeletcsr"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllers/machineannotations"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllers/nodeagentreadiness"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllers/nodepool"
@@ -130,7 +138,6 @@ func main() {
 	logger.Info("Loaded nke-controller-config", "path", cfg.ControllerConfigPath, "oidcProviders", len(controllerCfg.OIDC.Providers))
 
 	authenticator, err := authn.Setup(ctx, authn.Options{
-		ConfigPath: cfg.AuthConfigPath,
 		Permissive: cfg.PermissiveMode,
 		Recorder:   metrics.RecordAuthRequest,
 		Config:     controllerCfg.APIAuth.AuthConfig(),
@@ -140,7 +147,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	metrics.SetAuthMode(authMode(authenticator, cfg.PermissiveMode))
+	metrics.SetAuthMode(authMode(authenticator != nil, cfg.PermissiveMode))
 
 	// Get cloud-workflow-engine workload trust domain and bundle
 	trustDomain, err := getSpiffeTrustDomain(ctx, cfg, logger)
@@ -207,7 +214,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	managementK8sClient, err := kube.NewRuntimeClient(spirev1alpha1.AddToScheme, nicov1.AddToScheme, enginev1.AddToScheme)
+	managementK8sClient, err := kube.NewRuntimeClient(spirev1alpha1.AddToScheme, nicov1.AddToScheme, internalv1.AddToScheme)
 	if err != nil {
 		logger.Error("Failed to create management-cluster Kubernetes client", "error", err)
 		os.Exit(1)
@@ -228,7 +235,7 @@ func main() {
 		spirev1alpha1.AddToScheme,
 		kubeadmv1.AddToScheme,
 		nicov1.AddToScheme,
-		enginev1.AddToScheme,
+		internalv1.AddToScheme,
 	)
 	if err != nil {
 		logger.Error("Failed to create Kubernetes controller manager", "error", err)
@@ -315,6 +322,7 @@ func main() {
 		"enableNodeProvisioningMonitor", enableNodeProvisioningMonitor,
 		"enableNicoControllers", cfg.NicoControllersEnabled,
 		"enableBootstrapControllers", cfg.BootstrapControllersEnabled,
+		"enableKubeletServingCSRApproval", cfg.KubeletServingCSRApprovalEnabled,
 		"enableSpiffe", cfg.SpiffeEnabled,
 		"enableTenantAccess", cfg.TenantAccessEnabled)
 
@@ -329,15 +337,18 @@ func main() {
 		os.Exit(1)
 	}
 
-	machineSpireEntryController := capi.NewMachineSpireEntryController(
-		cfg,
-		k8sControllerManager.GetClient(),
-		logger.With("logger", "machine-spire-entry-controller"),
-		trustDomain,
-	)
-	if err := machineSpireEntryController.SetupWithManager(k8sControllerManager); err != nil {
-		logger.Error("Failed to set up machine SPIRE entry controller", "error", err)
-		os.Exit(1)
+	if cfg.SpiffeEnabled {
+		machineSpireEntryController := capi.NewMachineSpireEntryController(
+			cfg,
+			k8sControllerManager.GetClient(),
+			logger.With("logger", "machine-spire-entry-controller"),
+			trustDomain,
+			dbInstance,
+		)
+		if err := machineSpireEntryController.SetupWithManager(k8sControllerManager); err != nil {
+			logger.Error("Failed to set up machine SPIRE entry controller", "error", err)
+			os.Exit(1)
+		}
 	}
 
 	// Sets agent-connection on Machines created before the controller wrote it,
@@ -411,6 +422,39 @@ func main() {
 		logger.Info("NICo controllers disabled by configuration")
 	}
 
+	var clusterCache clustercache.ClusterCache
+	if cfg.BootstrapControllersEnabled || cfg.KubeletServingCSRApprovalEnabled {
+		indexes := []clustercache.CacheOptionsIndex{}
+		if cfg.BootstrapControllersEnabled {
+			indexes = append(indexes, kubeletcsr.ClientCSRCacheIndexes()...)
+		}
+		if cfg.KubeletServingCSRApprovalEnabled {
+			indexes = append(indexes, kubeletcsr.ServingCSRCacheIndexes()...)
+		}
+		var err error
+		clusterCache, err = clustercache.SetupWithManager(ctx, k8sControllerManager, clustercache.Options{
+			SecretClient: k8sControllerManager.GetClient(),
+			Client: clustercache.ClientOptions{
+				UserAgent: "nvke-controller",
+				// Bindings stay uncached because a cached Get starts an informer that lists every object. NVKE only needs access to specific named bindings.
+				Cache: clustercache.ClientCacheOptions{
+					DisableFor: []client.Object{
+						&rbacv1.ClusterRoleBinding{},
+						&rbacv1.RoleBinding{},
+					},
+				},
+			},
+			Cache: clustercache.CacheOptions{Indexes: indexes},
+			ClusterFilter: func(cluster *clusterv1.Cluster) bool {
+				return capi.IsNVKEManagedCluster(cluster, cfg.ManagedByLabelValue)
+			},
+		}, controller.Options{})
+		if err != nil {
+			logger.Error("Failed to set up cluster cache", "error", err)
+			os.Exit(1)
+		}
+	}
+
 	if cfg.BootstrapControllersEnabled {
 		kubeadmConfigCRDInstalled, err := bootstrap.KubeadmConfigCRDInstalled(k8sControllerManager.GetRESTMapper())
 		if err != nil {
@@ -439,15 +483,39 @@ func main() {
 
 		bootstrapAuthorizationController := bootstrap.NewAuthorizationController(
 			k8sControllerManager.GetClient(),
-			tenantClientProvider,
+			clusterCache,
 			logger.With("logger", "bootstrap-authorization-controller"),
 		)
 		if err := bootstrapAuthorizationController.SetupWithManager(k8sControllerManager); err != nil {
 			logger.Error("Failed to set up bootstrap authorization controller", "error", err)
 			os.Exit(1)
 		}
+
+		kubeletClientCSRController := kubeletcsr.NewClientCSRController(
+			k8sControllerManager.GetClient(),
+			clusterCache,
+			logger.With("logger", "kubelet-client-csr-controller"),
+		)
+		if err := kubeletClientCSRController.SetupWithManager(k8sControllerManager); err != nil {
+			logger.Error("Failed to set up kubelet client CSR controller", "error", err)
+			os.Exit(1)
+		}
 	} else {
 		logger.Info("Bootstrap controllers disabled by configuration")
+	}
+
+	if cfg.KubeletServingCSRApprovalEnabled {
+		kubeletServingCSRController := kubeletcsr.NewServingCSRController(
+			k8sControllerManager.GetClient(),
+			clusterCache,
+			logger.With("logger", "kubelet-serving-csr-controller"),
+		)
+		if err := kubeletServingCSRController.SetupWithManager(k8sControllerManager); err != nil {
+			logger.Error("Failed to set up kubelet serving CSR controller", "error", err)
+			os.Exit(1)
+		}
+	} else {
+		logger.Info("Kubelet serving CSR approval controller disabled by configuration")
 	}
 
 	var teleportClient teleport.Client
@@ -617,6 +685,19 @@ func main() {
 		logger.Info("Cert renewal controller disabled")
 	}
 
+	var issuers []string
+	if authenticator != nil {
+		issuers = authenticator.IssuerNames()
+	}
+	authorize, err := apiauthz.Setup(ctx, apiauthz.Options{
+		Config:  controllerCfg.APIAuthz,
+		Issuers: issuers,
+	}, logger)
+	if err != nil {
+		logger.Error("Failed to set up API authorization", "error", err)
+		os.Exit(1)
+	}
+	metrics.SetAuthzMode(authMode(authorize != nil, controllerCfg.APIAuthz.Permissive))
 	httpServer, err := server.NewServer(
 		cfg,
 		serverLogger,
@@ -627,6 +708,7 @@ func main() {
 		server.WithFleetOIDC(&controllerCfg.OIDC),
 		server.WithAllowLegacyCalicoClusterCreation(controllerCfg.AllowLegacyCalicoClusterCreation),
 		server.WithNodeAgentClient(nodeAgentClient),
+		server.WithAuthorization(authorize),
 	)
 	if err != nil {
 		logger.Error("Failed to construct HTTP server", "error", err)
@@ -751,11 +833,10 @@ func main() {
 	}
 }
 
-// authMode is the nvke_auth_enabled mode label. Setup builds no
-// authenticator exactly when authentication is off.
-func authMode(authenticator *authn.Authenticator, permissive bool) string {
+// authMode is the mode label of nvke_auth_enabled and nvke_authz_enabled.
+func authMode(on, permissive bool) string {
 	switch {
-	case authenticator == nil:
+	case !on:
 		return "off"
 	case permissive:
 		return "permissive"

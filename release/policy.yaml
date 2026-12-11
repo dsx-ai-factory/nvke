@@ -7,7 +7,8 @@
 # component resolves to a version is in registry.yaml.
 #
 # The streams below are the ones that exist: the Forge lanes on GB200 and L40S
-# capacity, and the DSX lane on the DSX datahall's GPU trays.
+# capacity, the Forge perf lane on CPU machines, and the DSX lanes on DSX GPU
+# capacity.
 # A policy naming capabilities no runner has produces plans that nothing can
 # schedule, so a stream is added with the runner that backs it.
 
@@ -22,18 +23,49 @@ spec:
     # it.
     golden-path:
       selector: {ubuntu: "24.04", gpu: gb200}
-    # Ubuntu 24.04 on L40S. One stream, amd64, and the only GPU shape site-1
-    # offers. The qualify-e2e-l40s label selects this instead of golden-path.
+    # Ubuntu 24.04 on L40S. One stream, amd64. The qualify-e2e-l40s label
+    # selects this instead of golden-path.
+    # Forge is named because the DSX L40S stream carries the same gpu.
     l40s:
-      selector: {ubuntu: "24.04", gpu: l40s}
+      selector: {provider: forge, ubuntu: "24.04", gpu: l40s}
 
-    # The DSX datahall on its own. The dsx stream declares no gpu, so
-    # golden-path does not reach it, even though the hardware is accelerator
-    # hardware: the datahall advertises no GPU model, so a stream asking for
-    # one resolves to nothing. A provider selector is the only one that
-    # separates the two lanes, which is what this scope is for.
+    # Kubernetes 1.37 on its own: every Forge stream of that minor, for a run
+    # that wants to qualify it without the 1.36 lanes. golden-path, l40s and
+    # full select the 1.37 streams as well, because a stream is added to the
+    # scopes that match its capabilities.
+    kube-1.37:
+      selector: {kube: "1.37"}
+
+    # The DSX streams on their own. A provider selector is the only one that
+    # separates the two lanes: the DSX streams carry their GPU model as the
+    # Forge ones do, so a scope selecting on gpu alone would reach both.
+    #
+    # GB300 is left out: this is what the qualify-e2e-dsx label runs, and that
+    # stream has its own label and scope. dsx-gb300 names it.
     dsx:
       selector: {provider: dsx}
+      exclude: {gpu: gb300}
+
+    # One arch or GPU each. `dsx` selects on provider, so it fans out to every
+    # DSX stream it does not exclude; these narrow it to one hardware shape,
+    # which is what a run against newly arrived hardware wants -- bringing it
+    # up, or keeping a known-good lane off hardware that is still being proven.
+    #
+    # Two DSX streams are arm64, so dsx-arm64 leaves GB300's out to keep
+    # naming one, and dsx-gb300 names that one.
+    dsx-amd64:
+      selector: {provider: dsx, arch: amd64}
+    dsx-arm64:
+      selector: {provider: dsx, arch: arm64}
+      exclude: {gpu: gb300}
+    dsx-gb300:
+      selector: {provider: dsx, gpu: gb300}
+
+    # The performance stream on its own. Its tenant has more workers than a
+    # qualification's and a run holds its site for hours, so it is reached
+    # only by naming this scope.
+    perf:
+      selector: {profile: perf}
 
     # Every Forge stream. What the weekly run covers, and adding a Forge minor
     # is adding a stream rather than editing this.
@@ -52,8 +84,12 @@ spec:
     # green would put a known-red lane into every weekly run, which is the
     # thing this selector exists to prevent. It comes off when the lane
     # finishes a tenant, not when the spec exists.
+    #
+    # The perf stream is a Forge stream too and is left out, so the weekly run
+    # does not hold the perf stream's site. The perf scope selects it.
     full:
       selector: {provider: forge}
+      exclude: {profile: perf}
 
   # A stream names capabilities, not the infrastructure that satisfies them.
   # Which runner label, site, or subnet a capability resolves to is an
@@ -67,9 +103,20 @@ spec:
   # A stream is named <provider>-<gpu>-<arch>-ubuntu-<series>-kube-<minor>, so
   # two streams that differ only in GPU model do not share a name. A stream
   # that declares no gpu omits that segment rather than inventing a value for
-  # it --- the DSX lane below is named dsx-amd64-..., and a `none` or `cpu`
-  # there would read as a capability no stream selects on. The name is the key
-  # of everything recorded for a stream.
+  # it --- a `none` there would read as a capability no stream selects on. A
+  # stream that declares a machineType takes that segment in the gpu's place,
+  # because the machine type is a capability the stream selects machines by:
+  # the perf stream below is named forge-cpu-amd64-... A stream with a profile
+  # ends its name with it. The name is the key of everything recorded for a
+  # stream.
+  #
+  # `parameters` are the settings of a stream's run: the environment file it
+  # runs against, the workers its tenant gets, the suite's timeout, the
+  # TestGrid group it publishes to in place of the subject's and the kaps-bench
+  # recipes the suite runs on the tenant. They
+  # configure the run and nothing selects on them, which is why they are not
+  # capabilities. Only the fields declared in Parameters are accepted, and a
+  # stream that names none runs as the others do.
   streams:
     - name: forge-gb200-amd64-ubuntu-24.04-kube-1.36
       capabilities: {provider: forge, gpu: gb200, arch: amd64, ubuntu: "24.04", kube: "1.36"}
@@ -84,16 +131,59 @@ spec:
     - name: forge-l40s-amd64-ubuntu-26.04-kube-1.36
       capabilities: {provider: forge, gpu: l40s, arch: amd64, ubuntu: "26.04", kube: "1.36"}
 
-    # The DSX datahall, which is amd64 throughout. No gpu: the datahall
-    # declares no GPU model, so a stream asking for an accelerator here
-    # resolves to nothing even though the trays are GPU hardware.
+    # Kubernetes 1.37 on the same Forge matrix as 1.36. NVKE supports 1.36 and
+    # stages 1.37, so these qualify the next minor beside the supported one.
+    - name: forge-gb200-amd64-ubuntu-24.04-kube-1.37
+      capabilities: {provider: forge, gpu: gb200, arch: amd64, ubuntu: "24.04", kube: "1.37"}
+    - name: forge-gb200-arm64-ubuntu-24.04-kube-1.37
+      capabilities: {provider: forge, gpu: gb200, arch: arm64, ubuntu: "24.04", kube: "1.37"}
+    - name: forge-gb200-amd64-ubuntu-26.04-kube-1.37
+      capabilities: {provider: forge, gpu: gb200, arch: amd64, ubuntu: "26.04", kube: "1.37"}
+    - name: forge-gb200-arm64-ubuntu-26.04-kube-1.37
+      capabilities: {provider: forge, gpu: gb200, arch: arm64, ubuntu: "26.04", kube: "1.37"}
+    - name: forge-l40s-amd64-ubuntu-24.04-kube-1.37
+      capabilities: {provider: forge, gpu: l40s, arch: amd64, ubuntu: "24.04", kube: "1.37"}
+    - name: forge-l40s-amd64-ubuntu-26.04-kube-1.37
+      capabilities: {provider: forge, gpu: l40s, arch: amd64, ubuntu: "26.04", kube: "1.37"}
+
+    # The perf stream, which runs in another org: the site node, the control
+    # plane and the workers all land on a high memory CPU type.
+    # The tenant has three control-plane nodes, 20 workers and two
+    # monitoring nodes, kept for the benchmark's Prometheus, and the suite
+    # may run for 400 minutes, which the timeouts around it are derived from.
+    # Its results go to their own TestGrid group, nvke-scale.
+    # Of those minutes, up to 15 install Prometheus on the tenant when it has
+    # none, and up to 30 run kaps-bench's cluster-density-v2 recipe, leaving
+    # 355 for the stream's own steps.
+    # Its tenant create wait and readiness wait each grow with the node count,
+    # 60 minutes each at 25 nodes.
+    - name: forge-cpu-amd64-ubuntu-24.04-kube-1.36-perf
+      capabilities: {provider: forge, machineType: cpu, arch: amd64, ubuntu: "24.04", kube: "1.36", profile: perf}
+      parameters: {environment: forge-perf, tenantWorkers: 20, monitoringWorkers: 2, tenantControlPlaneNodes: 3, suiteTimeoutMinutes: 400, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
+
+    # The L40S DSX stream, amd64. The gpu is matched against the model the
+    # instance type provides in dsx.yaml.
     #
-    # amd64 because that is what the hardware is, not a choice --- every
-    # machine the datahall owns is a Lenovo SR675 V3 OVX, AMD EPYC carrying
-    # eight L40S. A datahall offering arm64 would be a second site and a
-    # second stream beside this one.
+    # amd64 because that is what the hardware is, not a choice. The arm64
+    # stream below resolves to a different site in dsx.yaml, with its own ids
+    # and its own API host.
     #
     # kube 1.36 matches the Forge streams. The recorded DSX exercise reached
     # CoreDNS on a 1.34.2 tenant, so 1.36 is unproven on this substrate.
-    - name: dsx-amd64-ubuntu-24.04-kube-1.36
-      capabilities: {provider: dsx, arch: amd64, ubuntu: "24.04", kube: "1.36"}
+    - name: dsx-l40s-amd64-ubuntu-24.04-kube-1.36
+      capabilities: {provider: dsx, gpu: l40s, arch: amd64, ubuntu: "24.04", kube: "1.36"}
+
+    # The vr DSX stream, arm64 because that is what the hardware is.
+    #
+    # 26.04 where the stream above is 24.04, so the two DSX streams differ in
+    # series as well as arch. The image is there: os-image-artifact builds and
+    # publishes 26.04 for both arches on every beta, under
+    # nvke-packages/os-image/releases/<version>/<arch>/. Proven on 2026-11-02:
+    # run 41481335380 took this stream through stage full --- site controller,
+    # stack and a two-node tenant --- at 51 of 51 specs.
+    - name: dsx-vr200-arm64-ubuntu-26.04-kube-1.36
+      capabilities: {provider: dsx, gpu: vr200, arch: arm64, ubuntu: "26.04", kube: "1.36"}
+
+    # The GB300 DSX stream, arm64. 26.04 as above.
+    - name: dsx-gb300-arm64-ubuntu-26.04-kube-1.36
+      capabilities: {provider: dsx, gpu: gb300, arch: arm64, ubuntu: "26.04", kube: "1.36"}

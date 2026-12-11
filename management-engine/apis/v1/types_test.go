@@ -12,9 +12,13 @@ import (
 )
 
 func testMachineInit() MachineInit {
-	return MachineInit{UserDataTemplate: "#cloud-config\nhostname: {{ .Hostname }}\n"}
+	return MachineInit{Bootstrap: &MachineBootstrap{
+		BootstrapFiles:       []BootstrapFile{{Path: "/etc/nvke/release", Owner: "root:root", Permissions: "0644", Content: "release"}},
+		PreBootstrapCommands: []string{"echo release"},
+	}}
 }
 
+// TestTypedResourcesRoundTrip verifies that typed resources survive serialization and pass schema validation.
 func TestTypedResourcesRoundTrip(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := AddToScheme(scheme); err != nil {
@@ -39,13 +43,11 @@ func TestTypedResourcesRoundTrip(t *testing.T) {
 				Name: "demo", Namespace: "org-demo",
 				Spec: NVKEClusterSpec{
 					ClusterNetwork: ClusterNetwork{
-						Pods:          NetworkRanges{CIDRBlocks: []NetworkCIDR{"10.244.0.0/16"}},
-						Services:      NetworkRanges{CIDRBlocks: []NetworkCIDR{"10.96.0.0/12"}},
-						ServiceDomain: "cluster.local",
+						Pods:     NetworkRanges{CIDRBlocks: []NetworkCIDR{"10.244.0.0/16"}},
+						Services: NetworkRanges{CIDRBlocks: []NetworkCIDR{"10.96.0.0/12"}},
 					},
-					Release:            ReleaseSelection{Channel: ReleaseChannelReference{Name: "stable"}},
-					ControlPlaneClass:  "standard",
-					AcceleratedRuntime: &AcceleratedRuntimeSelection{Name: "gb200-ubuntu", Version: "1.2.3"},
+					Release:           ReleaseSelection{Channel: ReleaseChannelReference{Name: "stable"}},
+					ControlPlaneClass: "standard",
 					Network: &Network{
 						VPCID: "147ca92b-a90f-4094-92cd-7a0b3f10c30d",
 					},
@@ -79,18 +81,21 @@ func TestTypedResourcesRoundTrip(t *testing.T) {
 			object: &ClusterRelease{
 				Name: "nvke-nico-vms-24.04-amd64-fde",
 				Spec: ClusterReleaseSpec{
+					Kubernetes:      ClusterReleaseKubernetes{Version: "1.36.3"},
 					MachineImageRef: MachineImageReference{Name: "nvke-nico-vms-24.04-amd64-fde"},
 					MachineInit:     testMachineInit(),
 				},
 			},
 		},
 		{
-			resource: "nodepoolreleases", kind: "NodePoolRelease",
-			object: &NodePoolRelease{
+			resource: "nodeprofiles", kind: "NodeProfile",
+			object: &NodeProfile{
 				Name: "nvke-nico-vms-24.04-amd64-fde",
-				Spec: NodePoolReleaseSpec{
+				Spec: NodeProfileSpec{
 					MachineImageRef: MachineImageReference{Name: "nvke-nico-vms-24.04-amd64-fde"},
 					MachineInit:     testMachineInit(),
+					Profile:         "ubuntu",
+					Tag:             "24.04",
 				},
 			},
 		},
@@ -134,7 +139,7 @@ func TestTypedResourcesRoundTrip(t *testing.T) {
 		})
 	}
 
-	for _, kind := range []string{"NVKEClusterList", "MachineImageList", "ClusterReleaseList", "NodePoolReleaseList", "ControlPlaneClassList"} {
+	for _, kind := range []string{"NVKEClusterList", "MachineImageList", "ClusterReleaseList", "NodeProfileList", "ControlPlaneClassList"} {
 		if _, err := scheme.New(GroupVersion.WithKind(kind)); err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +185,7 @@ func TestAuthenticationRoundTripPreservesImmutability(t *testing.T) {
 			schema.admit(t, old, nil)
 
 			cluster := decodeJSON[NVKECluster](t, encodeJSON(t, old))
-			cluster.Spec.APIServerAccess.PublicAccessEnabled = true
+			cluster.Spec.Release.Channel.Version = "1.36"
 			updated := decodeJSON[map[string]any](t, encodeJSON(t, cluster))
 			if errs := schema.validate(updated, old); len(errs) != 0 {
 				t.Fatalf("unrelated typed update changed authentication: %v", errs)
@@ -247,7 +252,7 @@ func TestLifecycleEditRoundTripsThroughGoTypes(t *testing.T) {
 				release.Spec.Lifecycle.Deprecated = true
 				updated = decodeJSON[map[string]any](t, encodeJSON(t, release))
 			default:
-				release := decodeJSON[NodePoolRelease](t, encodeJSON(t, published))
+				release := decodeJSON[NodeProfile](t, encodeJSON(t, published))
 				release.Spec.Lifecycle.Deprecated = true
 				updated = decodeJSON[map[string]any](t, encodeJSON(t, release))
 			}

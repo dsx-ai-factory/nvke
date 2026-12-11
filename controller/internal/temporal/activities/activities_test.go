@@ -18,19 +18,17 @@ func TestUnit_NodeAgentBootstrapFiles(t *testing.T) {
 	t.Parallel()
 
 	type parameters struct {
-		tlsJWT       bool
-		externalMTLS bool
-		spiffe       bool
-		wantArgs     string
+		tlsJWT          bool
+		externalMTLS    bool
+		metadataService bool
+		wantArgs        string
 	}
 	tests := map[string]parameters{
 		"SPIFFE without JWT": {
-			spiffe:   true,
 			wantArgs: "AGENT_ARGS=\"--secure-server-port 15005\"\n",
 		},
 		"SPIFFE with JWT": {
 			tlsJWT:   true,
-			spiffe:   true,
 			wantArgs: "AGENT_ARGS=\"--secure-server-port 15005 --grpc-auth-mode=tls-jwt --dsx-identity-exchange-url=https://identity.example.test/v1/exchange\"\n",
 		},
 		"external mTLS without JWT": {
@@ -42,8 +40,16 @@ func TestUnit_NodeAgentBootstrapFiles(t *testing.T) {
 			externalMTLS: true,
 			wantArgs:     "AGENT_ARGS=\"--secure-server-port 15005 --nvke-controller-client-ca-bundle=/etc/nke/controller-ca.crt --grpc-auth-mode=tls-jwt --dsx-identity-exchange-url=https://identity.example.test/v1/exchange\"\n",
 		},
-		"neither SPIFFE nor external mTLS": {
-			wantArgs: "AGENT_ARGS=\"--secure-server-port 15005 --disable-mtls\"\n",
+		"metadata service identity with JWT": {
+			tlsJWT:          true,
+			externalMTLS:    true,
+			metadataService: true,
+			wantArgs:        "AGENT_ARGS=\"--secure-server-port 15005 --nvke-controller-client-ca-bundle=/etc/nke/controller-ca.crt --grpc-auth-mode=tls-jwt --dsx-identity-metadata-url=http://metadata.example.test\"\n",
+		},
+		"metadata service identity without JWT": {
+			externalMTLS:    true,
+			metadataService: true,
+			wantArgs:        "AGENT_ARGS=\"--secure-server-port 15005 --nvke-controller-client-ca-bundle=/etc/nke/controller-ca.crt\"\n",
 		},
 	}
 
@@ -60,11 +66,14 @@ func TestUnit_NodeAgentBootstrapFiles(t *testing.T) {
 				},
 				controllerClientCABundle: "public-ca",
 			}
-			files, err := activities.nodeAgentBootstrapFiles(db.Node{
+			node := db.Node{
 				NodeAgentExternalMTLSEnabled: params.externalMTLS,
 				NodeAgentTLSJWTEnabled:       params.tlsJWT,
-				SpiffeEnabled:                params.spiffe,
-			})
+			}
+			if params.metadataService {
+				node.NodeAgent = db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "http://metadata.example.test")
+			}
+			files, err := activities.nodeAgentBootstrapFiles(node)
 			require.NoError(t, err)
 			wantFileCount := 1
 			if params.externalMTLS {

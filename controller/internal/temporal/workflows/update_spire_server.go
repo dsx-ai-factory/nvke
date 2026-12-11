@@ -74,8 +74,8 @@ func updateSpireServer(ctx workflow.Context, input UpdateSpireServerInput) error
 	var started []pending
 	var failed []string
 	for _, node := range nodes {
-		if !node.SpiffeEnabled {
-			logger.Info("skipping SPIRE server update on node without SPIFFE", "node", node.Name)
+		if !node.NeedsSpireAgent() {
+			logger.Info("skipping SPIRE server update on node without a SPIRE agent", "node", node.Name)
 			continue
 		}
 		if node.IP == "" {

@@ -19,11 +19,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"sigs.k8s.io/yaml"
 
+	"github.com/dsx-ai-factory/nvke/agent/internal/material"
 	pb "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 	nvkeutils "github.com/dsx-ai-factory/nvke/agent/pkg/utils"
 )
@@ -55,10 +57,7 @@ subjects:
   kind: Group
   name: kubeadm:cluster-admins
 `
-	pkiClusterIDPath = "/var/lib/nvke/pki-cluster-id"
 )
-
-var sharedControlPlanePKIFiles = [...]string{"ca.crt", "ca.key", "etcd/ca.crt", "etcd/ca.key", "front-proxy-ca.crt", "front-proxy-ca.key", "sa.key", "sa.pub"}
 
 type controlPlaneStep struct {
 	name string
@@ -72,9 +71,9 @@ func (s *NodeAgentServer) InitControlPlane(ctx context.Context, req *pb.InitCont
 	if err := validateControlPlaneBootstrap(b); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	clusterID := b.GetCluster().GetClusterId()
-	if clusterID == "" || clusterID != strings.TrimSpace(clusterID) {
-		return nil, status.Error(codes.InvalidArgument, "cluster_id is required and must not have surrounding whitespace")
+	clusterID, err := relayClusterID(b.GetCluster().GetClusterId())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
 	s.controlPlaneBootstrapMu.Lock()
@@ -109,6 +108,9 @@ func (s *NodeAgentServer) JoinControlPlane(ctx context.Context, req *pb.JoinCont
 	}
 	b := req.GetBootstrap()
 	if err := validateControlPlaneBootstrap(b); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if _, err := relayClusterID(b.GetCluster().GetClusterId()); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	j := &etcdJoin{server: s, endpoints: req.GetExistingEtcdEndpoints(), peerURL: req.GetEtcdPeerUrl(), name: b.GetHost().GetName()}
@@ -160,29 +162,20 @@ func validateControlPlaneBootstrap(b *pb.ControlPlaneBootstrap) error {
 	return nil
 }
 
-func (s *NodeAgentServer) preparePKIClusterID(clusterID string) (func() error, error) {
-	path := filepath.Join(s.RootPath, pkiClusterIDPath)
-	info, err := os.Lstat(path)
-	switch {
-	case err == nil:
-		if !info.Mode().IsRegular() {
-			return nil, status.Error(codes.FailedPrecondition, "PKI cluster ID must be stored in a regular file")
-		}
-		recorded, err := os.ReadFile(path)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "read PKI cluster ID: %v", err)
-		}
-		if strings.TrimSpace(string(recorded)) != clusterID {
-			return nil, status.Error(codes.FailedPrecondition, "recorded PKI cluster ID does not match the requested cluster")
-		}
+// preparePKIClusterID is called under controlPlaneBootstrapMu, which also
+// serializes relay installation and reset with bootstrap admission.
+func (s *NodeAgentServer) preparePKIClusterID(clusterID uuid.UUID) (func() error, error) {
+	recorded := s.pinnedClusterID()
+	if err := pinnedElsewhere(recorded, clusterID); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, "recorded PKI cluster ID does not match the requested cluster")
+	}
+	if recorded != "" {
 		return nil, nil
-	case !errors.Is(err, os.ErrNotExist):
-		return nil, status.Errorf(codes.Internal, "inspect PKI cluster ID: %v", err)
 	}
 
 	// Refuse to adopt shared PKI without a recorded cluster ID. kubeadm can
 	// reuse existing CAs, which could carry another cluster's trust into this one.
-	for _, name := range sharedControlPlanePKIFiles {
+	for _, name := range material.FileNames() {
 		_, err := os.Lstat(filepath.Join(s.RootPath, pkiDir, name))
 		if err == nil {
 			return nil, status.Errorf(codes.FailedPrecondition, "shared PKI file %s exists without a recorded cluster ID", name)
@@ -193,10 +186,12 @@ func (s *NodeAgentServer) preparePKIClusterID(clusterID string) (func() error, e
 	}
 
 	return func() error {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return status.Errorf(codes.Internal, "create PKI cluster ID directory: %v", err)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := pinnedElsewhere(s.clusterPin, clusterID); err != nil {
+			return status.Error(codes.FailedPrecondition, "recorded PKI cluster ID does not match the requested cluster")
 		}
-		if err := atomicWriteFile(path, []byte(clusterID), 0o600); err != nil {
+		if err := s.setClusterPinLocked(clusterID.String()); err != nil {
 			return status.Errorf(codes.Internal, "write PKI cluster ID: %v", err)
 		}
 		return nil
@@ -205,7 +200,7 @@ func (s *NodeAgentServer) preparePKIClusterID(clusterID string) (func() error, e
 
 // requireControlPlanePKI prevents kubeadm from creating new shared keys on a joining host.
 func (s *NodeAgentServer) requireControlPlanePKI() error {
-	for _, name := range sharedControlPlanePKIFiles {
+	for _, name := range material.FileNames() {
 		info, err := os.Stat(filepath.Join(s.RootPath, pkiDir, name))
 		if errors.Is(err, os.ErrNotExist) {
 			return status.Errorf(codes.FailedPrecondition, "shared PKI file %s is missing from %s", name, pkiDir)
@@ -318,7 +313,7 @@ func (s *NodeAgentServer) kubeadmPhase(phase ...string) func(context.Context) er
 }
 
 func (s *NodeAgentServer) bindClusterAdmins(context.Context) error {
-	out, err := s.Runner.Run("kubectl", []string{"--kubeconfig", controlPlaneSuperAdminConf, "auth", "reconcile", "--filename", "-"},
+	out, err := s.Runner.Run("kubectl", []string{kubectlKubeconfigFlag, controlPlaneSuperAdminConf, "auth", "reconcile", "--filename", "-"},
 		&nvkeutils.CommandOptions{Stdin: strings.NewReader(clusterAdminsBinding)})
 	if err != nil {
 		return fmt.Errorf("bind kubeadm:cluster-admins: %w: %s", err, lastLines(out, 5))

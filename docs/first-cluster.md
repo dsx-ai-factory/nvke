@@ -21,20 +21,20 @@ cd nvke
 
 | Tool | Needed for | Notes |
 |---|---|---|
-| [Go](https://go.dev/dl/) 1.27.3+ | all | `go.work` pins it. An older Go fetches the right toolchain unless `GOTOOLCHAIN=local` |
+| [Go](https://go.dev/dl/) 1.27.4+ | all | `go.work` pins it. An older Go fetches the right toolchain unless `GOTOOLCHAIN=local` |
 | [Docker](https://docs.docker.com/get-docker/) 24+ | API Only, Mock NICo | Not supported for Real Site bootstrapping |
 | [nerdctl](https://github.com/containerd/nerdctl) with containerd | Real Site | The bootstrap drives kind and pulls images through it; no Docker daemon |
 | GNU Make 4.0+ | all | macOS ships 3.81; `brew install make` gives `gmake` |
 | [temporal](https://docs.temporal.io/cli) | API Only | `brew install temporal`, or `curl -sSf https://temporal.download/cli.sh \| sh` |
 | [kind](https://kind.sigs.k8s.io/), `kubectl` | all | Real Site: `nvkectl bootstrap site` runs both |
-| `jq` | Mock NICo | `dev-check` exits 1 without it |
+| `jq` | API Only, Mock NICo | `dev-check` exits 1 without it |
 | [helm](https://helm.sh/) | Mock NICo, Real Site | `nvkectl bootstrap site` runs it for the Postgres, Temporal, SPIRE and CWE releases |
 | [tilt](https://docs.tilt.dev/install.html) | Mock NICo | |
 | [clusterctl](https://cluster-api.sigs.k8s.io/user/quick-start) | Mock NICo, Real Site | `make capd-up` installs it into `controller/.local/bin`; `nvkectl bootstrap site` runs `clusterctl init` |
 | `dpkg-deb` | Mock NICo (macOS) | `brew install dpkg`; the bundle mirror build needs it |
 | [Flox](https://flox.dev/) | optional | Pins the whole toolchain; never required |
 
-macOS or Linux; Windows is not supported.
+macOS or Linux, including Ubuntu under WSL2 (see [WSL2](getting-started.md#wsl2)); native Windows is not supported.
 
 **Prepare the Docker host once, before Kind or Tilt.** On macOS, use Colima
 rather than Docker Desktop. `controller/Makefile.dev` points every `kind`,
@@ -62,10 +62,11 @@ CWE against a local Postgres and Temporal, with a self-signed token instead of
 NGC authentication. No tenant clusters, no hardware.
 
 ```bash
-# Any cluster will do. CWE watches one and exits at startup without a kubeconfig.
-kind create cluster
+# A kind cluster with Cluster API core installed. CWE watches it and exits at startup
+# without the Cluster API Machine CRD. API Only has no SPIRE, so skip the SPIRE patch.
+make -C controller capi-core-up CAPI_SPIFFE_EXEC_AUTH=false
 
-# Postgres, Temporal, then CWE.
+# The release CRDs and fixture releases, Postgres, Temporal, then CWE.
 make -C controller run-local
 ```
 
@@ -89,7 +90,7 @@ retry forever:
 
 ```bash
 make -C controller dev-stop-local
-kind delete cluster            # the plain cluster from API Only
+make -C controller kind-down   # the API Only cluster, controller-capi unless KIND_CLUSTER_NAME is set
 ```
 
 ```bash
@@ -140,8 +141,9 @@ not export a token for `nvkectl`.
 Under Tilt the API requires a token, unlike **API Only** — a bare `curl` to
 `/api/clusters` returns 401. `nvkectl get clusters` does not, once `set-site`
 has the kubeconfig: it discovers the audience from `apiAuth` in the
-`nvke-controller-config` ConfigMap (falling back to `nvke-auth-config` when that
-section is off) and mints through the TokenRequest API.
+`nvke-controller-config` ConfigMap and mints through the TokenRequest API.
+(When that section is off it falls back to `nvke-auth-config`, which only a
+controller from before `apiAuth` became its only source has.)
 
 ```bash
 bin/nvkectl get providers      # wait for nico: CONFIGURED
@@ -172,7 +174,7 @@ curl -H "Authorization: Bearer ${TOKEN}" http://localhost:8080/api/clusters
 
 `NKE_AUTH_ENABLED=false tilt up` turns authentication off. Then neither
 `nvkectl` nor `curl` needs a token — `nvkectl` finds `apiAuth` disabled and no
-`nvke-auth-config` ConfigMap, and sends requests unauthenticated.
+`nvke-auth-config` ConfigMap to fall back to, and sends requests unauthenticated.
 
 ### Getting a tenant kubeconfig
 
@@ -250,8 +252,9 @@ nerdctl rootless.** `nvkectl` and kind's nerdctl provider both exec a bare
 `nerdctl` with no `sudo`, and rootful is the only configuration CI exercises;
 run it as root.
 
-**A registry login** on that machine: `nerdctl login nvcr.io`. The images are
-pulled with nerdctl.
+**A registry login** on that machine only if you pull the two bootstrap images
+from your own registry: `nerdctl login <registry>`. The local build in
+[step 3](#3-point-at-your-images) needs none.
 
 **On the NICo side:** a site, a VPC, a subnet or VPC prefix, instance types, and
 an **allocation** against each instance type. An instance type with no allocation
@@ -401,11 +404,11 @@ bearer token to it, so use it from a trusted network only.
 
 That kubeconfig is also how `nvkectl` authenticates to CWE once the site has API
 authentication on. The CLI always mints for `nke-clients/nke-client` and reads
-the audience from `apiAuth` in ConfigMap `nvke-controller-config`, or from
-ConfigMap `nvke-auth-config` when that section is off, in namespace
-`nvke-controller`, then in `nke-controller` for a site installed before the
-`nvke` rename, then in `cloud-workflow-engine`, and uses the first it can read.
-Create that service
+the audience from `apiAuth` in ConfigMap `nvke-controller-config`, or, on a
+site still running an older controller, from ConfigMap `nvke-auth-config` when
+that section is off, in namespace `nvke-controller`, then in `nke-controller`
+for a site installed before the `nvke` rename, then in `cloud-workflow-engine`,
+and uses the first it can read. Create that service
 account, admit it, and grant the kubeconfig identity the permissions in
 [Configuring NVKE API Authentication](../controller/docs/configuring-api-authentication.md).
 Without them, `get clusters` fails at minting or CWE returns 403.

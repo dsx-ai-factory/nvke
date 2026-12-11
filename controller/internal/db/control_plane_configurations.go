@@ -10,16 +10,29 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 )
 
 // NodeAgentConfig stores the exact desired agent release.
 type NodeAgentConfig struct {
 	Version string `json:"version,omitempty"`
+	// Authentication is fixed at creation and pinned onto each control-plane node.
+	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
+}
+
+// NodeAgentSettings returns the settings in the same shape a node pool
+// carries, so both share one pinning path.
+func (n NodeAgentConfig) NodeAgentSettings() *NodeAgentSettings {
+	if n.Authentication == nil {
+		return nil
+	}
+	return &NodeAgentSettings{Authentication: n.Authentication}
 }
 
 // ControlPlaneConfigSpec is the snapshot payload stored in
@@ -41,6 +54,12 @@ type ControlPlaneConfigSpec struct {
 	MachineAnnotations          map[string]string                `json:"machine_annotations,omitempty" bun:"-"`
 	MachineLabels               map[string]string                `json:"machine_labels,omitempty" bun:"-"`
 	LaunchLayer                 *LaunchLayerControlPlaneProvider `json:"launch_layer,omitempty" bun:"-"`
+	// APIServerExtraArgs, ControllerManagerExtraArgs and SchedulerExtraArgs are
+	// the operator's flags for each control-plane component, as the caller sent
+	// them. The renderer merges them with the flags NVKE sets.
+	APIServerExtraArgs         map[string]string `json:"api_server_extra_args,omitempty" bun:"-"`
+	ControllerManagerExtraArgs map[string]string `json:"controller_manager_extra_args,omitempty" bun:"-"`
+	SchedulerExtraArgs         map[string]string `json:"scheduler_extra_args,omitempty" bun:"-"`
 }
 
 type NicoControlPlaneProvider struct {
@@ -189,6 +208,9 @@ func normalizeConfigSpec(cfg ControlPlaneConfigSpec) ControlPlaneConfigSpec {
 	out.NodeLabels = CloneStringMap(cfg.NodeLabels)
 	out.MachineAnnotations = CloneStringMap(cfg.MachineAnnotations)
 	out.MachineLabels = CloneStringMap(cfg.MachineLabels)
+	out.APIServerExtraArgs = CloneStringMap(cfg.APIServerExtraArgs)
+	out.ControllerManagerExtraArgs = CloneStringMap(cfg.ControllerManagerExtraArgs)
+	out.SchedulerExtraArgs = CloneStringMap(cfg.SchedulerExtraArgs)
 	out.Nico = cloneNicoControlPlaneProvider(cfg.Nico)
 	out.Capi = cloneCAPIControlPlaneProvider(cfg.Capi)
 	out.LaunchLayer = cloneLaunchLayerControlPlaneProvider(cfg.LaunchLayer)
@@ -256,7 +278,7 @@ func cloneRawMessages(in []json.RawMessage) []json.RawMessage {
 // ControlPlaneRolloutChange is a single rollout-relevant field that differs
 // between two control-plane config snapshots.
 type ControlPlaneRolloutChange struct {
-	Field string // "kubernetesVersion", "release", or "configProfile"
+	Field string // for example "kubernetesVersion", "release" or "apiServer.extraArgs"
 	From  string
 	To    string
 }
@@ -272,26 +294,120 @@ func ComputeControlPlaneRolloutChanges(pinned, desired ControlPlaneConfigSpec) [
 	if pinned.KubernetesVersion != desired.KubernetesVersion {
 		changes = append(changes, ControlPlaneRolloutChange{Field: "kubernetesVersion", From: pinned.KubernetesVersion, To: desired.KubernetesVersion})
 	}
+	for _, args := range []struct {
+		field           string
+		pinned, desired map[string]string
+	}{
+		{"apiServer.extraArgs", pinned.APIServerExtraArgs, desired.APIServerExtraArgs},
+		{"controllerManager.extraArgs", pinned.ControllerManagerExtraArgs, desired.ControllerManagerExtraArgs},
+		{"scheduler.extraArgs", pinned.SchedulerExtraArgs, desired.SchedulerExtraArgs},
+	} {
+		if !maps.Equal(args.pinned, args.desired) {
+			changes = append(changes, ControlPlaneRolloutChange{Field: args.field, From: ExtraArgsJSON(args.pinned), To: ExtraArgsJSON(args.desired)})
+		}
+	}
 	// A CAPI cluster has no nico payload on either side, so both read as the
 	// zero value and the profile comparisons below are a no-op for it.
-	pinnedNico, _ := pinned.NicoProvider()
-	desiredNico, _ := desired.NicoProvider()
-	if pinnedNico.Release != desiredNico.Release {
-		changes = append(changes, ControlPlaneRolloutChange{Field: "release", From: pinnedNico.Release, To: desiredNico.Release})
+	if pinnedNico, err := pinned.NicoProvider(); err == nil {
+		desiredNico, err := desired.NicoProvider()
+		if err != nil {
+			return changes
+		}
+		if pinnedNico.Release != desiredNico.Release {
+			changes = append(changes, ControlPlaneRolloutChange{Field: "release", From: pinnedNico.Release, To: desiredNico.Release})
+		}
+		if pinnedNico.ConfigProfile != desiredNico.ConfigProfile {
+			changes = append(changes, ControlPlaneRolloutChange{Field: "configProfile", From: pinnedNico.ConfigProfile, To: desiredNico.ConfigProfile})
+		}
 	}
-	if pinnedNico.ConfigProfile != desiredNico.ConfigProfile {
-		changes = append(changes, ControlPlaneRolloutChange{Field: "configProfile", From: pinnedNico.ConfigProfile, To: desiredNico.ConfigProfile})
+	if pinnedCAPI, err := pinned.CAPIProvider(); err == nil {
+		desiredCAPI, err := desired.CAPIProvider()
+		if err != nil {
+			return changes
+		}
+		var pinnedTemplate, desiredTemplate json.RawMessage
+		if len(pinnedCAPI.InfraMachineTemplatePreferences) > 0 {
+			pinnedTemplate = pinnedCAPI.InfraMachineTemplatePreferences[0]
+		}
+		if len(desiredCAPI.InfraMachineTemplatePreferences) > 0 {
+			desiredTemplate = desiredCAPI.InfraMachineTemplatePreferences[0]
+		}
+		if !controlPlaneInfraTemplatesEqual(pinnedTemplate, desiredTemplate) {
+			changes = append(changes, ControlPlaneRolloutChange{
+				Field: "infra.machineTemplate",
+				From:  "previous template",
+				To:    "updated template",
+			})
+		}
+		type bootstrap struct {
+			Files    []CloudInitFile
+			Commands []string
+		}
+		pinnedBootstrap := bootstrap{Files: pinnedCAPI.BootstrapFiles, Commands: pinnedCAPI.PreKubeadmCommands}
+		desiredBootstrap := bootstrap{Files: desiredCAPI.BootstrapFiles, Commands: desiredCAPI.PreKubeadmCommands}
+		if !apiequality.Semantic.DeepEqual(pinnedBootstrap, desiredBootstrap) {
+			changes = append(changes, ControlPlaneRolloutChange{
+				Field: "infra.bootstrap",
+				From:  "previous bootstrap",
+				To:    "updated bootstrap",
+			})
+		}
 	}
 	return changes
 }
 
+func controlPlaneInfraTemplatesEqual(pinned, desired json.RawMessage) bool {
+	var pinnedObject, desiredObject map[string]any
+	if len(bytes.TrimSpace(pinned)) > 0 {
+		if !json.Valid(pinned) {
+			return false
+		}
+		decoder := json.NewDecoder(bytes.NewReader(pinned))
+		decoder.UseNumber()
+		if err := decoder.Decode(&pinnedObject); err != nil {
+			return false
+		}
+	}
+	if len(bytes.TrimSpace(desired)) > 0 {
+		if !json.Valid(desired) {
+			return false
+		}
+		decoder := json.NewDecoder(bytes.NewReader(desired))
+		decoder.UseNumber()
+		if err := decoder.Decode(&desiredObject); err != nil {
+			return false
+		}
+	}
+	return apiequality.Semantic.DeepEqual(pinnedObject, desiredObject)
+}
+
+// KubeadmConfigEqual reports whether two snapshots agree on every field
+// kube-system/kubeadm-config holds: the Kubernetes version and each
+// component's extraArgs.
+func (c ControlPlaneConfigSpec) KubeadmConfigEqual(other ControlPlaneConfigSpec) bool {
+	return c.KubernetesVersion == other.KubernetesVersion &&
+		maps.Equal(c.APIServerExtraArgs, other.APIServerExtraArgs) &&
+		maps.Equal(c.ControllerManagerExtraArgs, other.ControllerManagerExtraArgs) &&
+		maps.Equal(c.SchedulerExtraArgs, other.SchedulerExtraArgs)
+}
+
+// ExtraArgsJSON renders a component's extraArgs as JSON with sorted keys, and
+// "{}" when there are none.
+func ExtraArgsJSON(args map[string]string) string {
+	if len(args) == 0 {
+		return "{}"
+	}
+	out, _ := json.Marshal(args) //nolint:errchkjson // a map[string]string always encodes
+	return string(out)
+}
+
 // IsControlPlaneRolloutRequired reports whether two control-plane config snapshots
 // differ in a field that requires replacing (recycling) a control-plane node: the
-// Kubernetes version, the release, or the config profile. It is a thin
-// predicate over ComputeControlPlaneRolloutChanges, so the boolean and the
-// reported diff can never disagree. The common (unchanged) case allocates nothing,
-// since ComputeControlPlaneRolloutChanges returns a nil slice when the snapshots
-// match.
+// Kubernetes version, a component's extraArgs, the release, or the config
+// profile. It is a thin predicate over ComputeControlPlaneRolloutChanges, so the
+// boolean and the reported diff can never disagree. The common (unchanged) case
+// allocates nothing, since ComputeControlPlaneRolloutChanges returns a nil slice
+// when the snapshots match.
 func IsControlPlaneRolloutRequired(a, b ControlPlaneConfigSpec) bool {
 	return len(ComputeControlPlaneRolloutChanges(a, b)) > 0
 }

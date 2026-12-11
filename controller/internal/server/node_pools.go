@@ -107,9 +107,13 @@ func (s *nodePoolService) ListNodePools(ctx context.Context, req api.ListNodePoo
 	if err != nil {
 		return nil, fmt.Errorf("failed to list node pools: %w", err)
 	}
+	counts, err := nodePoolCountsFromDB(ctx, s.db, dbNodePools)
+	if err != nil {
+		return nil, err
+	}
 	apiNodePools := make([]api.NodePool, len(dbNodePools))
 	for i := range dbNodePools {
-		apiNodePools[i] = apiNodePoolFromDB(&dbNodePools[i])
+		apiNodePools[i] = apiNodePoolFromDB(&dbNodePools[i], counts[dbNodePools[i].ID])
 	}
 	return api.ListNodePools200JSONResponse{NodePools: apiNodePools}, nil
 }
@@ -211,7 +215,8 @@ func (s *nodePoolService) CreateNodePool(
 		return nil, err
 	}
 
-	return api.CreateNodePool201JSONResponse(apiNodePoolFromDB(&createdNodePool)), nil
+	// Provisioning is queued by this transaction, so its initial node counts are zero.
+	return api.CreateNodePool201JSONResponse(apiNodePoolFromDB(&createdNodePool, db.NodePoolCounts{})), nil
 }
 
 func clusterIsCAPIBacked(cluster db.Cluster) bool {
@@ -256,6 +261,11 @@ func (s *nodePoolService) validateCreateNodePoolRequest(cluster db.Cluster, req 
 		return err
 	}
 
+	if req.NodeAgentConfig != nil {
+		if err := validateNodeAgentAuthentication(req.NodeAgentConfig.Authentication); err != nil {
+			return newBadRequestErrorf("%s", err)
+		}
+	}
 	nodePool, err := dbNodePoolFromAPI(req, cluster.KubernetesVersion)
 	if err != nil {
 		return err
@@ -421,7 +431,11 @@ func (s *nodePoolService) GetNodePool(ctx context.Context, req api.GetNodePoolRe
 		return nil, fmt.Errorf("failed to get node pool: %w", err)
 	}
 
-	return api.GetNodePool200JSONResponse(apiNodePoolFromDB(&dbNodePool)), nil
+	counts, err := nodePoolCountsFromDB(ctx, s.db, []db.NodePool{dbNodePool})
+	if err != nil {
+		return nil, err
+	}
+	return api.GetNodePool200JSONResponse(apiNodePoolFromDB(&dbNodePool, counts[dbNodePool.ID])), nil
 }
 
 func (s *nodePoolService) DeleteNodePool(
@@ -456,6 +470,7 @@ func (s *nodePoolService) UpdateNodePool(
 	req api.UpdateNodePoolRequestObject,
 ) (api.UpdateNodePoolResponseObject, error) {
 	var updatedNodePool db.NodePool
+	var counts map[uuid.UUID]db.NodePoolCounts
 	err := s.db.RunInTx(ctx, func(ctx context.Context, tx db.Tx) error {
 		// Re-read the pool without a lock first, solely to learn its cluster, then
 		// lock the cluster before the node-pool row. This matches the global
@@ -513,6 +528,11 @@ func (s *nodePoolService) UpdateNodePool(
 		if err := s.validateUpdateNodePoolRelease(ctx, dbNodePool, req.Body); err != nil {
 			return err
 		}
+		if req.Body != nil && req.Body.KubernetesVersion != nil {
+			if err := validateNodePoolKubernetesVersion(cluster, dbNodePool.KubernetesVersion, *req.Body.KubernetesVersion); err != nil {
+				return newBadRequestErrorf("%s", err)
+			}
+		}
 		if req.Body != nil && req.Body.DesiredNodeCount != nil && *req.Body.DesiredNodeCount > dbNodePool.DesiredCount {
 			if err := validateNodeAgentProfile(s.nodeAgentProfile, cluster, dbNodePool); err != nil {
 				return newBadRequestErrorf("%s", err)
@@ -550,7 +570,8 @@ func (s *nodePoolService) UpdateNodePool(
 			return fmt.Errorf("failed to update node pool: %w", err)
 		}
 
-		return nil
+		counts, err = nodePoolCountsFromDB(ctx, tx, []db.NodePool{updatedNodePool})
+		return err
 	})
 	if err != nil {
 		if errors.Is(err, db.ErrControlPlaneMutationBlocked) {
@@ -566,7 +587,7 @@ func (s *nodePoolService) UpdateNodePool(
 		return nil, err
 	}
 
-	return api.UpdateNodePool200JSONResponse(apiNodePoolFromDB(&updatedNodePool)), nil
+	return api.UpdateNodePool200JSONResponse(apiNodePoolFromDB(&updatedNodePool, counts[updatedNodePool.ID])), nil
 }
 
 func applyUpdateNodePoolRequest(cluster db.Cluster, dbNodePool *db.NodePool, req *api.UpdateNodePoolRequest) error {
@@ -638,6 +659,9 @@ func applyUpdateNodePoolRequest(cluster db.Cluster, dbNodePool *db.NodePool, req
 		if req.Nico.DiskSelectionStrategy != nil {
 			nico.DiskSelectionStrategy = db.DiskSelectionStrategy(*req.Nico.DiskSelectionStrategy)
 		}
+		if req.Nico.NvLinkLogicalPartitionID != nil {
+			nico.NvLinkLogicalPartitionID = clonePtr(req.Nico.NvLinkLogicalPartitionID)
+		}
 		dbNodePool.SetNico(nico)
 
 	case db.ProviderTypeCAPI:
@@ -671,6 +695,36 @@ func applyUpdateNodePoolRequest(cluster db.Cluster, dbNodePool *db.NodePool, req
 		// launchLayer object, which changes nothing.
 	}
 
+	return nil
+}
+
+// validateNodePoolKubernetesVersion rejects a node pool version that the Kubernetes
+// version skew policy does not allow: a kubelet must not be newer than any
+// kube-apiserver it talks to (https://kubernetes.io/releases/version-skew-policy/#kubelet).
+// Versions are compared by major and minor, as kubeadm's kubelet check does, so a newer patch is allowed.
+// kubeadm join on a worker does not check this, so the API is the only place it is caught.
+// While the control plane upgrades, its nodes run two versions, so the pool waits. The API
+// raises ControlPlaneUpgrading in the same write that stores the target, so it covers that.
+// An older version is allowed, so a pool can be rolled back.
+func validateNodePoolKubernetesVersion(cluster db.Cluster, currentVersion, requestedVersion string) error {
+	if requestedVersion == currentVersion {
+		return nil
+	}
+	if cluster.Conditions.ControlPlaneUpgrading.Status == db.ConditionStatusTrue {
+		return fmt.Errorf("%w: wait for the control plane upgrade to %s to finish", errUpgradeInProgress, cluster.KubernetesVersion)
+	}
+	cpMajor, cpMinor, _, err := parseKubernetesVersion(cluster.KubernetesVersion)
+	if err != nil {
+		return fmt.Errorf("%w: control plane version: %w", errVersionSkewViolation, err)
+	}
+	major, minor, _, err := parseKubernetesVersion(requestedVersion)
+	if err != nil {
+		return fmt.Errorf("%w: requested version: %w", errVersionSkewViolation, err)
+	}
+	if major > cpMajor || (major == cpMajor && minor > cpMinor) {
+		return fmt.Errorf("%w: node pool kubernetes version must not be newer than the control plane version (control plane: %s, requested: %s)",
+			errVersionSkewViolation, cluster.KubernetesVersion, requestedVersion)
+	}
 	return nil
 }
 
@@ -832,6 +886,9 @@ func validateUpdateNicoNodePoolRequest(_ db.Cluster, req *api.UpdateNodePoolRequ
 		if req.Nico.Release != nil && *req.Nico.Release == "" {
 			return fmt.Errorf("nico.release cannot be cleared for a nico node pool")
 		}
+		if req.Nico.NvLinkLogicalPartitionID != nil && *req.Nico.NvLinkLogicalPartitionID == uuid.Nil {
+			return fmt.Errorf("nico.nvLinkLogicalPartitionID cannot be cleared for a nico node pool")
+		}
 	}
 
 	if !nonEmptySubnetIDs(req) && !nonEmptyVpcPrefixIDs(req) {
@@ -889,7 +946,24 @@ func uuidSliceDedupe(s []uuid.UUID) []uuid.UUID {
 	return out
 }
 
-func apiNodePoolFromDB(dbNodePool *db.NodePool) api.NodePool {
+// nodePoolCountsFromDB fetches observations once for the requested pools and
+// rejects missing observations rather than reporting an unobserved zero.
+// Update calls this inside its transaction so a read failure rolls back the mutation.
+func nodePoolCountsFromDB(ctx context.Context, queries db.NodePoolQueries, pools []db.NodePool) (map[uuid.UUID]db.NodePoolCounts, error) {
+	counts, err := queries.ListNodePoolCounts(ctx, pools)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get node pool counts: %w", err)
+	}
+	for i := range pools {
+		if _, ok := counts[pools[i].ID]; !ok {
+			return nil, fmt.Errorf("node pool counts missing for %s", pools[i].ID)
+		}
+	}
+	return counts, nil
+}
+
+// apiNodePoolFromDB converts one stored pool and its observed counts into an API response.
+func apiNodePoolFromDB(dbNodePool *db.NodePool, count db.NodePoolCounts) api.NodePool {
 	var maxSurge *int
 	if dbNodePool.MaxSurge > 0 {
 		maxSurge = &dbNodePool.MaxSurge
@@ -918,6 +992,7 @@ func apiNodePoolFromDB(dbNodePool *db.NodePool) api.NodePool {
 		MaxSurge:                    maxSurge,
 		CurrentNodeSetID:            dbNodePool.CurrentNodeSetID,
 		TeleportEnabled:             &dbNodePool.TeleportEnabled,
+		NodeAgentConfig:             apiNodeAgentSettingsFromDB(dbNodePool.NodeAgent),
 
 		Nico:        apiNicoNodePoolProviderFromDB(dbNodePool.Nico),
 		Infra:       apiInfraNodePoolProviderFromDB(dbNodePool.Capi),
@@ -930,6 +1005,9 @@ func apiNodePoolFromDB(dbNodePool *db.NodePool) api.NodePool {
 		},
 		MachineAnnotations: maps.Clone(dbNodePool.MachineAnnotations),
 		MachineLabels:      maps.Clone(dbNodePool.MachineLabels),
+		ObservedNodeCount:  &count.NodeCount,
+		ReadyNodeCount:     &count.ReadyNodeCount,
+		UpdatedNodeCount:   &count.UpdatedNodeCount,
 	}
 }
 
@@ -1076,6 +1154,7 @@ func dbNodePoolFromAPI(
 		TeleportEnabled:             teleportEnabled,
 		MachineAnnotations:          db.CloneStringMap(req.MachineAnnotations),
 		MachineLabels:               db.CloneStringMap(req.MachineLabels),
+		NodeAgent:                   dbNodeAgentSettingsFromAPI(req.NodeAgentConfig),
 	}
 
 	switch {

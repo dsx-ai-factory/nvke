@@ -28,6 +28,7 @@ type FakeClient struct {
 
 	AgentVersion               string
 	AgentVersionErr            error
+	AgentVersionCalls          int
 	KubeadmFilesUnsupported    bool
 	KubeadmFilesSupportErr     error
 	KubeadmFilesSupportCalls   []uuid.UUID
@@ -38,10 +39,11 @@ type FakeClient struct {
 	GetNodeBootInfoErr         error
 	GetNodeBootInfoCalls       []uuid.UUID
 
-	PreflightResp    *nvkeproto.ExecuteNodePreflightResponse
-	PreflightErr     error
-	PreflightCalls   int
-	LastPreflightReq *nvkeproto.ExecuteNodePreflightRequest
+	PreflightResp     *nvkeproto.ExecuteNodePreflightResponse
+	PreflightErr      error
+	PreflightCalls    int
+	LastPreflightReq  *nvkeproto.ExecuteNodePreflightRequest
+	LastPreflightNode db.Node
 
 	ReconfigureKubeletAPIServerCalls    []uuid.UUID
 	ReconfigureKubeletAPIServerRequests []*nvkeproto.ReconfigureKubeletAPIServerRequest
@@ -96,6 +98,10 @@ type FakeClient struct {
 	// records no calls for them; a hook that needs to must synchronize itself.
 	ReconfigureSpireAgentHook func(ctx context.Context, node db.Node, req *nvkeproto.ReconfigureSpireAgentRequest) (*nvkeproto.ReconfigureSpireAgentResponse, error)
 	GetSpireAgentStatusHook   func(ctx context.Context, node db.Node) (*nvkeproto.GetSpireAgentStatusResponse, error)
+
+	// GetKubeadmStatusHook, when set, produces the response for GetKubeadmStatus.
+	// Without it the fake reports an empty status.
+	GetKubeadmStatusHook func(ctx context.Context, node db.Node) (*nvkeproto.KubeadmStatusResponse, error)
 }
 
 func (f *FakeClient) GetEtcdEncryptionKeyIdentity(_ context.Context, node db.Node, digest string) (string, error) {
@@ -115,6 +121,7 @@ func (f *FakeClient) GetKubeconfig(ctx context.Context, node db.Node) (string, e
 }
 
 func (f *FakeClient) GetAgentVersion(context.Context, db.Node) (string, error) {
+	f.AgentVersionCalls++
 	return f.AgentVersion, f.AgentVersionErr
 }
 
@@ -123,7 +130,10 @@ func (f *FakeClient) SupportsKubeadmFiles(_ context.Context, node db.Node) (bool
 	return !f.KubeadmFilesUnsupported, f.KubeadmFilesSupportErr
 }
 
-func (f *FakeClient) GetKubeadmStatus(context.Context, db.Node) (*nvkeproto.KubeadmStatusResponse, error) {
+func (f *FakeClient) GetKubeadmStatus(ctx context.Context, node db.Node) (*nvkeproto.KubeadmStatusResponse, error) {
+	if f.GetKubeadmStatusHook != nil {
+		return f.GetKubeadmStatusHook(ctx, node)
+	}
 	return &nvkeproto.KubeadmStatusResponse{}, nil
 }
 
@@ -290,7 +300,8 @@ func (f *FakeClient) RemoveEtcdMember(_ context.Context, node db.Node, req *nvke
 	return f.RemoveEtcdMemberResponse, f.RemoveEtcdMemberError
 }
 
-func (f *FakeClient) ExecuteNodePreflight(_ context.Context, _ db.Node, req *nvkeproto.ExecuteNodePreflightRequest) (*nvkeproto.ExecuteNodePreflightResponse, error) {
+func (f *FakeClient) ExecuteNodePreflight(_ context.Context, node db.Node, req *nvkeproto.ExecuteNodePreflightRequest) (*nvkeproto.ExecuteNodePreflightResponse, error) {
+	f.LastPreflightNode = node
 	f.PreflightCalls++
 	f.LastPreflightReq = req
 	return f.PreflightResp, f.PreflightErr

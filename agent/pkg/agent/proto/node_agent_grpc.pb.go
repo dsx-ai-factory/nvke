@@ -75,6 +75,10 @@ const (
 	NodeAgent_ConfigureAptRepo_FullMethodName                             = "/proto.NodeAgent/ConfigureAptRepo"
 	NodeAgent_RemoveAptRepo_FullMethodName                                = "/proto.NodeAgent/RemoveAptRepo"
 	NodeAgent_PatchAPIServerManifest_FullMethodName                       = "/proto.NodeAgent/PatchAPIServerManifest"
+	NodeAgent_BeginSharedMaterialReceive_FullMethodName                   = "/proto.NodeAgent/BeginSharedMaterialReceive"
+	NodeAgent_ExportSharedMaterial_FullMethodName                         = "/proto.NodeAgent/ExportSharedMaterial"
+	NodeAgent_InstallSharedMaterial_FullMethodName                        = "/proto.NodeAgent/InstallSharedMaterial"
+	NodeAgent_GetKubeadmJoinCommand_FullMethodName                        = "/proto.NodeAgent/GetKubeadmJoinCommand"
 	NodeAgent_InitControlPlane_FullMethodName                             = "/proto.NodeAgent/InitControlPlane"
 	NodeAgent_JoinControlPlane_FullMethodName                             = "/proto.NodeAgent/JoinControlPlane"
 )
@@ -266,7 +270,7 @@ type NodeAgentClient interface {
 	// installed charts package. Calico follows the Helm or static manifest layout under
 	// the manifests package install path.
 	//
-	// cni_variant UNSPECIFIED is treated as OVN. version selects the Debian stream suffix
+	// cni_variant must be OVN or CALICO; UNSPECIFIED is refused. version selects the Debian stream suffix
 	// used to derive the charts package logical name only (defaults match cni-packages).
 	InstallCNI(ctx context.Context, in *InstallCNIRequest, opts ...grpc.CallOption) (*InstallCNIResponse, error)
 	UpdateAndFetchKubeAdmJoinStrings(ctx context.Context, in *KubeadmJoinStringRequest, opts ...grpc.CallOption) (*KubeadmJoinStringResponse, error)
@@ -384,18 +388,45 @@ type NodeAgentClient interface {
 	//	                     non-canonical file path, content over 1 MiB, or a
 	//	                     malformed flag op).
 	PatchAPIServerManifest(ctx context.Context, in *PatchAPIServerManifestRequest, opts ...grpc.CallOption) (*PatchAPIServerManifestResponse, error)
+	// BeginSharedMaterialReceive creates a one-time key on a joining
+	// control-plane node for cluster_id, replacing any pending key, and returns
+	// its public half. The node records cluster_id, and InstallSharedMaterial
+	// opens only a copy for that cluster. A request without a valid cluster_id
+	// fails with InvalidArgument and changes nothing, so an empty request shows
+	// that the agent serves the relay. An agent that predates the
+	// relay returns Unimplemented for every relay RPC.
+	BeginSharedMaterialReceive(ctx context.Context, in *BeginSharedMaterialReceiveRequest, opts ...grpc.CallOption) (*BeginSharedMaterialReceiveResponse, error)
+	// ExportSharedMaterial seals this node's shared material to recipient for
+	// cluster_id. It fails with FailedPrecondition when this node has pinned no
+	// cluster or another cluster, or holds no shared material, and with
+	// InvalidArgument for a recipient whose public key doesn't parse or that
+	// carries an attestation.
+	ExportSharedMaterial(ctx context.Context, in *ExportSharedMaterialRequest, opts ...grpc.CallOption) (*ExportSharedMaterialResponse, error)
+	// InstallSharedMaterial opens sealed with the pending one-time key, which it
+	// destroys, checks each private key against its certificate or public key,
+	// writes the material to the PKI directory, and pins cluster_id. It fails
+	// with Aborted when no pending key opens sealed; a new
+	// BeginSharedMaterialReceive starts over. It fails with FailedPrecondition on
+	// a node pinned to another cluster, for a cluster_id other than the one
+	// BeginSharedMaterialReceive recorded, or when the material fails its checks
+	// or differs from the material already installed.
+	InstallSharedMaterial(ctx context.Context, in *InstallSharedMaterialRequest, opts ...grpc.CallOption) (*InstallSharedMaterialResponse, error)
+	// GetKubeadmJoinCommand returns a worker join command with a fresh
+	// token and the CA hash. Unlike UpdateAndFetchKubeAdmJoinStrings, it
+	// uploads no certificates.
+	GetKubeadmJoinCommand(ctx context.Context, in *GetKubeadmJoinCommandRequest, opts ...grpc.CallOption) (*GetKubeadmJoinCommandResponse, error)
 	// InitControlPlane starts bootstrapping the first control-plane host of a
 	// cluster as an asynchronous operation and returns its status. Repeating the
 	// request with the same operation_id returns the operation's current status,
-	// and starts it again if an agent restart interrupted it. A request whose CA
-	// material differs from PKI already installed on the host is rejected with
-	// FailedPrecondition and the host is not modified.
+	// and starts it again if an agent restart interrupted it. Init records the
+	// cluster ID before creating shared PKI. Init rejects existing shared PKI
+	// without a recorded cluster ID, or a cluster ID for another cluster.
 	InitControlPlane(ctx context.Context, in *InitControlPlaneRequest, opts ...grpc.CallOption) (*InitControlPlaneResponse, error)
 	// JoinControlPlane starts bootstrapping an additional control-plane host. The
 	// agent adds the host's etcd member as a learner through
 	// existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
-	// and the operation succeeds after the learner is promoted to a voter. Retry
-	// and conflict behavior match InitControlPlane.
+	// and the operation succeeds after the learner is promoted to a voter. The
+	// relay must have installed shared PKI before starting a join.
 	JoinControlPlane(ctx context.Context, in *JoinControlPlaneRequest, opts ...grpc.CallOption) (*JoinControlPlaneResponse, error)
 }
 
@@ -985,6 +1016,46 @@ func (c *nodeAgentClient) PatchAPIServerManifest(ctx context.Context, in *PatchA
 	return out, nil
 }
 
+func (c *nodeAgentClient) BeginSharedMaterialReceive(ctx context.Context, in *BeginSharedMaterialReceiveRequest, opts ...grpc.CallOption) (*BeginSharedMaterialReceiveResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BeginSharedMaterialReceiveResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_BeginSharedMaterialReceive_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) ExportSharedMaterial(ctx context.Context, in *ExportSharedMaterialRequest, opts ...grpc.CallOption) (*ExportSharedMaterialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExportSharedMaterialResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_ExportSharedMaterial_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) InstallSharedMaterial(ctx context.Context, in *InstallSharedMaterialRequest, opts ...grpc.CallOption) (*InstallSharedMaterialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InstallSharedMaterialResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_InstallSharedMaterial_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) GetKubeadmJoinCommand(ctx context.Context, in *GetKubeadmJoinCommandRequest, opts ...grpc.CallOption) (*GetKubeadmJoinCommandResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetKubeadmJoinCommandResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_GetKubeadmJoinCommand_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *nodeAgentClient) InitControlPlane(ctx context.Context, in *InitControlPlaneRequest, opts ...grpc.CallOption) (*InitControlPlaneResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(InitControlPlaneResponse)
@@ -1192,7 +1263,7 @@ type NodeAgentServer interface {
 	// installed charts package. Calico follows the Helm or static manifest layout under
 	// the manifests package install path.
 	//
-	// cni_variant UNSPECIFIED is treated as OVN. version selects the Debian stream suffix
+	// cni_variant must be OVN or CALICO; UNSPECIFIED is refused. version selects the Debian stream suffix
 	// used to derive the charts package logical name only (defaults match cni-packages).
 	InstallCNI(context.Context, *InstallCNIRequest) (*InstallCNIResponse, error)
 	UpdateAndFetchKubeAdmJoinStrings(context.Context, *KubeadmJoinStringRequest) (*KubeadmJoinStringResponse, error)
@@ -1310,18 +1381,45 @@ type NodeAgentServer interface {
 	//	                     non-canonical file path, content over 1 MiB, or a
 	//	                     malformed flag op).
 	PatchAPIServerManifest(context.Context, *PatchAPIServerManifestRequest) (*PatchAPIServerManifestResponse, error)
+	// BeginSharedMaterialReceive creates a one-time key on a joining
+	// control-plane node for cluster_id, replacing any pending key, and returns
+	// its public half. The node records cluster_id, and InstallSharedMaterial
+	// opens only a copy for that cluster. A request without a valid cluster_id
+	// fails with InvalidArgument and changes nothing, so an empty request shows
+	// that the agent serves the relay. An agent that predates the
+	// relay returns Unimplemented for every relay RPC.
+	BeginSharedMaterialReceive(context.Context, *BeginSharedMaterialReceiveRequest) (*BeginSharedMaterialReceiveResponse, error)
+	// ExportSharedMaterial seals this node's shared material to recipient for
+	// cluster_id. It fails with FailedPrecondition when this node has pinned no
+	// cluster or another cluster, or holds no shared material, and with
+	// InvalidArgument for a recipient whose public key doesn't parse or that
+	// carries an attestation.
+	ExportSharedMaterial(context.Context, *ExportSharedMaterialRequest) (*ExportSharedMaterialResponse, error)
+	// InstallSharedMaterial opens sealed with the pending one-time key, which it
+	// destroys, checks each private key against its certificate or public key,
+	// writes the material to the PKI directory, and pins cluster_id. It fails
+	// with Aborted when no pending key opens sealed; a new
+	// BeginSharedMaterialReceive starts over. It fails with FailedPrecondition on
+	// a node pinned to another cluster, for a cluster_id other than the one
+	// BeginSharedMaterialReceive recorded, or when the material fails its checks
+	// or differs from the material already installed.
+	InstallSharedMaterial(context.Context, *InstallSharedMaterialRequest) (*InstallSharedMaterialResponse, error)
+	// GetKubeadmJoinCommand returns a worker join command with a fresh
+	// token and the CA hash. Unlike UpdateAndFetchKubeAdmJoinStrings, it
+	// uploads no certificates.
+	GetKubeadmJoinCommand(context.Context, *GetKubeadmJoinCommandRequest) (*GetKubeadmJoinCommandResponse, error)
 	// InitControlPlane starts bootstrapping the first control-plane host of a
 	// cluster as an asynchronous operation and returns its status. Repeating the
 	// request with the same operation_id returns the operation's current status,
-	// and starts it again if an agent restart interrupted it. A request whose CA
-	// material differs from PKI already installed on the host is rejected with
-	// FailedPrecondition and the host is not modified.
+	// and starts it again if an agent restart interrupted it. Init records the
+	// cluster ID before creating shared PKI. Init rejects existing shared PKI
+	// without a recorded cluster ID, or a cluster ID for another cluster.
 	InitControlPlane(context.Context, *InitControlPlaneRequest) (*InitControlPlaneResponse, error)
 	// JoinControlPlane starts bootstrapping an additional control-plane host. The
 	// agent adds the host's etcd member as a learner through
 	// existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
-	// and the operation succeeds after the learner is promoted to a voter. Retry
-	// and conflict behavior match InitControlPlane.
+	// and the operation succeeds after the learner is promoted to a voter. The
+	// relay must have installed shared PKI before starting a join.
 	JoinControlPlane(context.Context, *JoinControlPlaneRequest) (*JoinControlPlaneResponse, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }
@@ -1488,6 +1586,18 @@ func (UnimplementedNodeAgentServer) RemoveAptRepo(context.Context, *RemoveAptRep
 }
 func (UnimplementedNodeAgentServer) PatchAPIServerManifest(context.Context, *PatchAPIServerManifestRequest) (*PatchAPIServerManifestResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method PatchAPIServerManifest not implemented")
+}
+func (UnimplementedNodeAgentServer) BeginSharedMaterialReceive(context.Context, *BeginSharedMaterialReceiveRequest) (*BeginSharedMaterialReceiveResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method BeginSharedMaterialReceive not implemented")
+}
+func (UnimplementedNodeAgentServer) ExportSharedMaterial(context.Context, *ExportSharedMaterialRequest) (*ExportSharedMaterialResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ExportSharedMaterial not implemented")
+}
+func (UnimplementedNodeAgentServer) InstallSharedMaterial(context.Context, *InstallSharedMaterialRequest) (*InstallSharedMaterialResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method InstallSharedMaterial not implemented")
+}
+func (UnimplementedNodeAgentServer) GetKubeadmJoinCommand(context.Context, *GetKubeadmJoinCommandRequest) (*GetKubeadmJoinCommandResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetKubeadmJoinCommand not implemented")
 }
 func (UnimplementedNodeAgentServer) InitControlPlane(context.Context, *InitControlPlaneRequest) (*InitControlPlaneResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method InitControlPlane not implemented")
@@ -2473,6 +2583,78 @@ func _NodeAgent_PatchAPIServerManifest_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeAgent_BeginSharedMaterialReceive_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BeginSharedMaterialReceiveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).BeginSharedMaterialReceive(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_BeginSharedMaterialReceive_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).BeginSharedMaterialReceive(ctx, req.(*BeginSharedMaterialReceiveRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_ExportSharedMaterial_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExportSharedMaterialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).ExportSharedMaterial(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_ExportSharedMaterial_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).ExportSharedMaterial(ctx, req.(*ExportSharedMaterialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_InstallSharedMaterial_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InstallSharedMaterialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).InstallSharedMaterial(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_InstallSharedMaterial_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).InstallSharedMaterial(ctx, req.(*InstallSharedMaterialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_GetKubeadmJoinCommand_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetKubeadmJoinCommandRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).GetKubeadmJoinCommand(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_GetKubeadmJoinCommand_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).GetKubeadmJoinCommand(ctx, req.(*GetKubeadmJoinCommandRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NodeAgent_InitControlPlane_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(InitControlPlaneRequest)
 	if err := dec(in); err != nil {
@@ -2719,6 +2901,22 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PatchAPIServerManifest",
 			Handler:    _NodeAgent_PatchAPIServerManifest_Handler,
+		},
+		{
+			MethodName: "BeginSharedMaterialReceive",
+			Handler:    _NodeAgent_BeginSharedMaterialReceive_Handler,
+		},
+		{
+			MethodName: "ExportSharedMaterial",
+			Handler:    _NodeAgent_ExportSharedMaterial_Handler,
+		},
+		{
+			MethodName: "InstallSharedMaterial",
+			Handler:    _NodeAgent_InstallSharedMaterial_Handler,
+		},
+		{
+			MethodName: "GetKubeadmJoinCommand",
+			Handler:    _NodeAgent_GetKubeadmJoinCommand_Handler,
 		},
 		{
 			MethodName: "InitControlPlane",

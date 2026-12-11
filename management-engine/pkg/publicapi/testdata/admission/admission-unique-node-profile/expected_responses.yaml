@@ -1,0 +1,84 @@
+- body:
+    code: invalid_resource
+    errors:
+    - code: invalid
+      field: /spec/tag
+      message: Another node profile already publishes this profile and tag.
+    status: 422
+    title: The desired state is invalid.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "204"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 422
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: ubuntu-cpu-2026-11
+      uid: UID
+    spec:
+      lifecycle:
+        deprecated: false
+        hidden: false
+      machine_image_ref:
+        name: img-ubuntu
+      machine_init: {}
+      profile: ubuntu-cpu
+      tag: "2026.11"
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "288"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 201
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: ubuntu-gpu-2026-12
+      uid: UID
+    spec:
+      lifecycle:
+        deprecated: false
+        hidden: false
+      machine_image_ref:
+        name: img-ubuntu
+      machine_init: {}
+      profile: ubuntu-gpu
+      tag: "2026.12"
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "288"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 201
+- body:
+    code: already_exists
+    status: 409
+    title: The resource already exists.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "78"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 409

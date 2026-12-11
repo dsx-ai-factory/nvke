@@ -215,7 +215,7 @@ service NodeAgent {
   // installed charts package. Calico follows the Helm or static manifest layout under
   // the manifests package install path.
   //
-  // cni_variant UNSPECIFIED is treated as OVN. version selects the Debian stream suffix
+  // cni_variant must be OVN or CALICO; UNSPECIFIED is refused. version selects the Debian stream suffix
   // used to derive the charts package logical name only (defaults match cni-packages).
   rpc InstallCNI(InstallCNIRequest) returns (InstallCNIResponse) {}
 
@@ -362,19 +362,50 @@ service NodeAgent {
   //                        malformed flag op).
   rpc PatchAPIServerManifest(PatchAPIServerManifestRequest) returns (PatchAPIServerManifestResponse) {}
 
+  // BeginSharedMaterialReceive creates a one-time key on a joining
+  // control-plane node for cluster_id, replacing any pending key, and returns
+  // its public half. The node records cluster_id, and InstallSharedMaterial
+  // opens only a copy for that cluster. A request without a valid cluster_id
+  // fails with InvalidArgument and changes nothing, so an empty request shows
+  // that the agent serves the relay. An agent that predates the
+  // relay returns Unimplemented for every relay RPC.
+  rpc BeginSharedMaterialReceive(BeginSharedMaterialReceiveRequest) returns (BeginSharedMaterialReceiveResponse) {}
+
+  // ExportSharedMaterial seals this node's shared material to recipient for
+  // cluster_id. It fails with FailedPrecondition when this node has pinned no
+  // cluster or another cluster, or holds no shared material, and with
+  // InvalidArgument for a recipient whose public key doesn't parse or that
+  // carries an attestation.
+  rpc ExportSharedMaterial(ExportSharedMaterialRequest) returns (ExportSharedMaterialResponse) {}
+
+  // InstallSharedMaterial opens sealed with the pending one-time key, which it
+  // destroys, checks each private key against its certificate or public key,
+  // writes the material to the PKI directory, and pins cluster_id. It fails
+  // with Aborted when no pending key opens sealed; a new
+  // BeginSharedMaterialReceive starts over. It fails with FailedPrecondition on
+  // a node pinned to another cluster, for a cluster_id other than the one
+  // BeginSharedMaterialReceive recorded, or when the material fails its checks
+  // or differs from the material already installed.
+  rpc InstallSharedMaterial(InstallSharedMaterialRequest) returns (InstallSharedMaterialResponse) {}
+
+  // GetKubeadmJoinCommand returns a worker join command with a fresh
+  // token and the CA hash. Unlike UpdateAndFetchKubeAdmJoinStrings, it
+  // uploads no certificates.
+  rpc GetKubeadmJoinCommand(GetKubeadmJoinCommandRequest) returns (GetKubeadmJoinCommandResponse) {}
+
   // InitControlPlane starts bootstrapping the first control-plane host of a
   // cluster as an asynchronous operation and returns its status. Repeating the
   // request with the same operation_id returns the operation's current status,
-  // and starts it again if an agent restart interrupted it. A request whose CA
-  // material differs from PKI already installed on the host is rejected with
-  // FailedPrecondition and the host is not modified.
+  // and starts it again if an agent restart interrupted it. Init records the
+  // cluster ID before creating shared PKI. Init rejects existing shared PKI
+  // without a recorded cluster ID, or a cluster ID for another cluster.
   rpc InitControlPlane(InitControlPlaneRequest) returns (InitControlPlaneResponse) {}
 
   // JoinControlPlane starts bootstrapping an additional control-plane host. The
   // agent adds the host's etcd member as a learner through
   // existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
-  // and the operation succeeds after the learner is promoted to a voter. Retry
-  // and conflict behavior match InitControlPlane.
+  // and the operation succeeds after the learner is promoted to a voter. The
+  // relay must have installed shared PKI before starting a join.
   rpc JoinControlPlane(JoinControlPlaneRequest) returns (JoinControlPlaneResponse) {}
 }
 
@@ -525,6 +556,17 @@ message KubeadmInitRequest {
   string kubernetes_version = 22;
   // Empty preserves the legacy bootstrap name. Must match the existing storage identity on joins/replacements.
   string api_encryption_key_name = 23;
+  // When set, the cluster's CAs are to be intermediates signed by an operator's Vault.
+  // Not supported yet: the agent rejects the request instead of self-signing.
+  ExternalPKI external_pki = 24;
+  // When true, init runs without --upload-certs, so kube-system gets no
+  // kubeadm-certs Secret. Each joining control-plane node gets the shared
+  // material through the relay instead. False keeps the legacy behavior.
+  bool relay_shared_material = 25;
+  // The cluster this node initializes, as a UUID. relay_shared_material
+  // requires it: the node pins it, and ExportSharedMaterial then serves only
+  // requests for it.
+  string cluster_id = 26;
 }
 
 message KubeadmInitStatusRequest {}
@@ -615,7 +657,6 @@ enum InstallMethod {
 }
 
 enum CniVariant {
-  // Default for InstallCNI: treated as OVN when version is empty (default Debian stream suffix, e.g. 2.4.2).
   CNI_VARIANT_UNSPECIFIED = 0;
   CNI_VARIANT_OVN = 1;
   CNI_VARIANT_CALICO = 2;
@@ -665,6 +706,9 @@ message InstallCNIRequest {
   string tigera_custom_resource_manifest = 9;
   // Deprecated — ignored. InstallCNI never runs apt; install debs via InstallPackages first.
   bool skip_apt = 10 [deprecated = true];
+  // OVN only: the cluster's control-plane hosts do not register as Nodes, so
+  // cluster-manager runs on workers (values-nvke-isolated.yaml in the chart).
+  bool isolated = 11;
 }
 
 message InstallCNIResponse {
@@ -1498,6 +1542,79 @@ message InspectKubernetesCertificatesResponse {
   repeated KubernetesCertificateObservation certificates = 1;
 }
 
+// ExternalPKI says how the agent gets the cluster's Kubernetes, etcd and front-proxy CAs
+// signed as intermediates by an operator's Vault or OpenBao before kubeadm init.
+message ExternalPKI {
+  // Vault's https:// address.
+  string vault_address = 1;
+  // The Vault namespace that holds the NVKE PKI and JWT mounts.
+  string vault_namespace = 2;
+  // PEM CA certificates for Vault's TLS. Empty uses the system roots.
+  string vault_ca_pem = 3;
+  // The JWT auth mount the agent logs in through, and the cluster's login role in it.
+  string jwt_auth_mount = 4;
+  string jwt_role = 5;
+  // The audience of the JWT-SVID the agent presents to Vault.
+  string jwt_audience = 6;
+  // The PKI mount that holds the NVKE root, and the root issuer's ID in it.
+  string pki_mount = 7;
+  string root_issuer_id = 8;
+  // The hex SHA-384 of the root certificate's DER (CNSA 2.0 hash). Every signed CA must chain to it.
+  string root_cert_sha384 = 9;
+  // The cluster's UUID, used in the CA common names.
+  string cluster_uuid = 10;
+  // The lifetime of each cluster CA.
+  int64 ca_ttl_seconds = 11;
+}
+
+// SharedMaterialRecipient is the public half of a joining node's one-time key.
+message SharedMaterialRecipient {
+  bytes public_key = 1;
+  // Reserved for a TPM attestation of public_key. The agent sets none, and
+  // ExportSharedMaterial rejects a non-empty one with InvalidArgument.
+  bytes attestation = 2;
+}
+
+// SealedSharedMaterial is opaque to the caller. The payload carries its own
+// format version and the HPKE encapsulation. The suite is MLKEM1024-P384,
+// HKDF-SHA384 and AES-256-GCM.
+message SealedSharedMaterial {
+  bytes payload = 1;
+}
+
+// In the relay requests, cluster_id is a UUID other than the nil UUID; any
+// other value fails with InvalidArgument.
+message BeginSharedMaterialReceiveRequest {
+  string cluster_id = 1;
+}
+
+message BeginSharedMaterialReceiveResponse {
+  SharedMaterialRecipient recipient = 1;
+}
+
+message ExportSharedMaterialRequest {
+  SharedMaterialRecipient recipient = 1;
+  string cluster_id = 2;
+}
+
+message ExportSharedMaterialResponse {
+  SealedSharedMaterial sealed = 1;
+}
+
+message InstallSharedMaterialRequest {
+  SealedSharedMaterial sealed = 1;
+  string cluster_id = 2;
+}
+
+message InstallSharedMaterialResponse {}
+
+message GetKubeadmJoinCommandRequest {}
+
+message GetKubeadmJoinCommandResponse {
+  // kubeadm join <endpoint> --token <token> --discovery-token-ca-cert-hash <hash>
+  string join_command = 1;
+}
+
 // ControlPlaneBootstrap carries the inputs InitControlPlane and
 // JoinControlPlane share. Fields marked secret are redacted from logs and
 // error details.
@@ -1523,6 +1640,7 @@ message ControlPlaneBootstrap {
 
 // ControlPlaneCluster identifies the cluster a control-plane host belongs to.
 message ControlPlaneCluster {
+  // A non-nil UUID, shared with the shared-material relay.
   string cluster_id = 1;
   // Kubernetes version with a leading v, for example v1.36.3. Must match
   // kubernetesVersion in kubeadm_config.

@@ -22,34 +22,26 @@ and container registry knobs. Runtime still accepts the same values as CLI flags
 
 ## Versioning
 
-Agent releases use **component-scoped git tags** (Kubernetes/Go multi-module monorepo style):
+The agent is released with the rest of the repository by one `vX.Y.Z` tag. An
+`agent/vX.Y.Z` tag publishes nothing; an `agent/vX.Y.Z-rc.N` tag still starts
+the agent's publishers, but they version the agent by the nearest `v*` tag. See [RELEASE.md](../RELEASE.md) and
+[docs/artifact-publication.md](../docs/artifact-publication.md).
 
-```bash
-git tag -a agent/v0.1.30 -m "agent v0.1.30"
-git push origin agent/v0.1.30
-```
-
-Pushing the tag publishes:
+A release tag publishes:
 
 - OCI binaries to GHCR / NVCR (`.github/workflows/agent-artifact*.yml`)
-- `.deb`s to the apt-publisher S3 intake, and to GHCR as
-  `ghcr.io/dsx-ai-factory/nvke/agent-deb`
+- `.deb`s to the apt-publisher S3 intake and NVCR, and to GHCR unless
+  `NVKE_GITHUB_PUBLISH` leaves out `agent`
   (`.github/workflows/agent-deb-publish.yml`)
 
 `make` / `./build/agent.sh` derive `VERSION` from:
 
 ```bash
-git describe --match 'agent/v*' --tags --always --dirty
+git describe --tags --always --dirty --match 'v*'
 ```
 
-The `agent/` prefix is stripped for the binary ldflag and `.deb` version
+The binary ldflag carries it as is; the `.deb` version drops the leading `v`
 (`nvke-agent_0.1.30_amd64.deb`). Override with `VERSION=v0.1.30` when needed.
-
-Go module consumers pin the same tag shape:
-
-```bash
-go get github.com/dsx-ai-factory/nvke/agent@agent/v0.1.30
-```
 
 ## Build Commands
 
@@ -145,7 +137,10 @@ cmd/
 internal/
 ├── agent/          # Core agent server implementation
 ├── grpcserver/     # gRPC registration / reflection
-└── k8s/            # Kubernetes command utilities
+├── k8s/            # Kubernetes command utilities
+├── material/       # Shared material: the CA and service-account key bundle, key checks, PKIStore
+├── relayops/       # Shared-material relay operations: compose material and sealing
+└── sealing/        # Shared-material sealing: HPKE and one-time keys
 
 pkg/
 ├── agent/proto/    # NodeAgent gRPC proto definitions
@@ -157,6 +152,9 @@ scripts/            # Installation scripts bundled with releases
 samples/            # Sample configurations and clients
 docs/               # Design and security context docs
 ```
+
+`material` and `sealing` never import each other, gRPC or the agent proto. Only
+`relayops` imports both. Depguard rules in `.golangci.yml` enforce this.
 
 ## Code Conventions
 
@@ -187,6 +185,7 @@ docs/               # Design and security context docs
 |------|---------|
 | `internal/agent/agent.go` | Main NodeAgent gRPC server implementation |
 | `internal/agent/status.go` | Node status management and persistence |
+| `internal/agent/shared_material.go` | Shared-material relay handlers and the cluster-ID pin |
 | `pkg/agent/proto/node_agent.proto` | gRPC service definitions |
 | `pkg/utils/bundles.go` | Bundle fetching and installation logic |
 | `pkg/utils/cmd-runner.go` | Command execution abstraction |

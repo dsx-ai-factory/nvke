@@ -7,10 +7,12 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,18 +51,21 @@ const (
 // Secrets the site controller run reads from the environment. They are never written to
 // the config file, a values file on the runner, or a command line.
 const (
-	envForgeAPIKey = "FORGE_API_KEY"
+	envForgeAPIKey = forge.DefaultAPIKeyEnv
 	// envJumpHostPassword selects the plain-SSH route to the jump host.
 	// Unset uses Teleport.
 	envJumpHostPassword = "JUMP_HOST_PASSWORD"
 )
 
 // withheldFromEnvironment is every value in the run's environment that must
-// not reach an artifact: the jump hosts and the SSA issuer, which the
-// workflow's own step seds out of the text files it uploads, and the jump host
-// password when a run uses one. The archives the suite writes cannot be
-// sed-ed, so the suite carries the same list into its redaction. Each value
-// raw and without a trailing slash, as the workflow matches it.
+// not reach an artifact: the jump hosts, the SSA issuer, the DSX API hosts and
+// the OpenSearch endpoint and password, which the workflow's own step seds out
+// of the text files it uploads, a datahall's CA certificate, and the jump host
+// password when a run uses one.
+// The archives the suite writes cannot be sed-ed, so the suite carries the
+// same list into its redaction. Each value raw, without a trailing slash and,
+// for a URL, as its host alone, as the workflow matches it.
+// Each line of the OpenSearch password is matched whole as well, as the workflow matches it.
 func withheldFromEnvironment() []string {
 	var values []string
 	for _, kv := range os.Environ() {
@@ -68,15 +73,39 @@ func withheldFromEnvironment() []string {
 		if !ok || value == "" {
 			continue
 		}
-		if !strings.HasSuffix(name, "_JUMP_HOST") && name != "SSA_ISSUER" && name != envJumpHostPassword {
+		dsxAPI := strings.HasPrefix(name, "DSX_") && strings.HasSuffix(name, "_API")
+		if !strings.HasSuffix(name, "_JUMP_HOST") && !strings.HasSuffix(name, "_CA_CERT") && !dsxAPI &&
+			name != "SSA_ISSUER" && name != "KB_OPENSEARCH_URL" && name != envJumpHostPassword &&
+			name != "KB_OPENSEARCH_PASS" {
 			continue
 		}
 		values = append(values, value)
+		if name == "KB_OPENSEARCH_PASS" {
+			for _, line := range passwordLines(value) {
+				if line != value {
+					values = append(values, line)
+				}
+			}
+		}
 		if trimmed := strings.TrimRight(value, "/"); trimmed != value {
 			values = append(values, trimmed)
 		}
+		if u, err := url.Parse(strings.TrimSpace(value)); err == nil && u.Hostname() != "" {
+			values = append(values, u.Hostname())
+		}
 	}
 	return values
+}
+
+// passwordLines returns each non-blank line of pass, trimmed, as the workflow matches it.
+func passwordLines(pass string) []string {
+	var lines []string
+	for line := range strings.SplitSeq(pass, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 // The versions a site run is given in -e2e.versions, all required. A run that
@@ -195,7 +224,11 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 			Skip("-e2e.site-stage is not set")
 		case siteStageProvision, siteStageBootstrap, siteStageDeployment:
 		case siteStageFull:
-			if err := fullStageSupported(expectSucceed(runEnvironment()).Provider); err != nil {
+			env := expectSucceed(runEnvironment())
+			if err := fullStageSupported(env.Provider); err != nil {
+				Fail(err.Error())
+			}
+			if err := requireControlPlaneNodesOnForge(tenantControlPlaneNodes, env.Provider); err != nil {
 				Fail(err.Error())
 			}
 		default:
@@ -207,6 +240,9 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 		}
 		removeStaleBundles()
 		cfg = expectSucceed(config.Load(cfgPath))
+		if cfg.Lifecycle.ReuseCluster != "" {
+			Fail(fmt.Sprintf("lifecycle.reuseCluster names tenant %q, but this lane builds a new management cluster, which has no tenant to reuse", cfg.Lifecycle.ReuseCluster))
+		}
 		provider = expectSucceed(newInfraProvider(cfg))
 		capabilities = siteCapabilities(expectSucceed(runCapabilities()))
 		name := expectSucceed(newSiteName())
@@ -225,7 +261,16 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 			var placed []string
 			stack, placed = expectSucceed2(newStack(cfg, capabilities[infra.CapabilityArch]))
 			secrets = append(secrets, placed...)
-			Expect(requireRunCapacity(context.Background(), provider, siteStage, tenantWorkers)).To(Succeed())
+			Expect(requireRunCapacity(context.Background(), provider, siteStage, tenantControlPlaneNodes, tenantWorkers, monitoringWorkers)).To(Succeed())
+		}
+		if siteStage == siteStageFull {
+			run, runErr := runCapabilities()
+			Expect(requireNoMonitoringWithGPURuntime(planTenantGPURuntime(tenantGPURuntime, run, runErr), monitoringWorkers)).To(Succeed())
+			Expect(requireKapsBenchTools(kapsBenchRecipes, kapsBenchDir, kapsBenchRecipesRoot)).To(Succeed())
+			if env := expectSucceed(runEnvironment()); env.Provider == forge.ProviderName {
+				selection := expectSucceed(expectSucceed(forge.Decode(env.Infrastructure)).Resolve(run))
+				Expect(requireControlPlaneVIP(tenantControlPlaneNodes, selection.Site.ControlPlaneVIP)).To(Succeed())
+			}
 		}
 	})
 
@@ -347,7 +392,7 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 
 		validateSitePostDeploy(func() (site.Cluster, site.Spec, bool) {
 			return cluster, spec, deployed
-		}, siteLaneChecks)
+		}, siteLaneChecks())
 		// The validation image's behavior checks, on the site this run built.
 		// They skip after any failure, as the checks above do, so a broken
 		// site keeps the minutes its teardown needs.
@@ -358,9 +403,9 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 			if failed {
 				Skip("an earlier site check failed")
 			}
-			checks := siteLaneChecks
+			checks := siteLaneChecks()
 			checks.restConfig = func() (*rest.Config, error) { return kube.RESTConfig(cluster.Kubeconfig, "") }
-			return siteValidateSettings{enabled: true, kubernetesVersion: spec.KubernetesVersion, checks: checks}
+			return siteValidateSettings{enabled: true, kubernetesVersion: resolvedVersion{field: "kubernetesVersion", value: spec.KubernetesVersion, source: "the site lane's spec"}, checks: checks, expect: siteLaneExpectations(stack.StorageClass())}
 		})
 
 		It("delivers the site's telemetry through NKTP", func(ctx SpecContext) {
@@ -398,6 +443,7 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 				TrustDomain: site.TrustDomain(spec.Name),
 				Relay:       sessionRelay(session),
 				Instances:   waiter,
+				Secrets:     secrets,
 			}, nil
 		}),
 			// Labeled nico-forge because it is: the same tenant the
@@ -460,8 +506,30 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 		// release them. Whatever keeps a tenant has to keep its site.
 		if keepSite || cfg.Lifecycle.SkipDelete || (cfg.Lifecycle.PreserveOnFailure && failed) {
 			GinkgoLogr.Info("keeping the site controller", "name", node.Name, "ip", node.IP,
-				"kubeconfig", cluster.Kubeconfig,
 				"reason", keepReason(keepSite, cfg.Lifecycle.SkipDelete))
+			if dir := cfg.Lifecycle.NodeKeyDir; dir != "" {
+				GinkgoLogr.Info("the site node can be logged into through its jump host with this run's key",
+					"key", provision.KeyPath(dir, node.Name), "user", node.User, "ip", node.IP)
+				record := provision.Record{
+					Name: node.Name, Address: node.IP, User: node.User,
+					JumpHost: node.JumpHost, JumpLogin: node.JumpLogin,
+					Key: provision.KeyPath(dir, node.Name), HostKey: node.HostKey,
+				}
+				if cluster.Kubeconfig != "" {
+					if path, err := site.KeepKubeconfig(cluster, dir, node.Name); err != nil {
+						GinkgoLogr.Error(err, "writing the kept management cluster's kubeconfig")
+					} else {
+						record.Kubeconfig = path
+						GinkgoLogr.Info("the management cluster's admin kubeconfig reaches it once the node's API server port is forwarded through the jump host",
+							"kubeconfig", path, "forward", fmt.Sprintf("127.0.0.1:%d to %s:127.0.0.1:%d", cluster.APIServerPort, node.IP, cluster.APIServerPort))
+					}
+				}
+				if err := provision.SaveRecord(dir, record); err != nil {
+					GinkgoLogr.Error(err, "writing the kept management cluster's record")
+				} else {
+					GinkgoLogr.Info("qualify validate reads the kept management cluster from its record", "record", provision.RecordPath(dir, node.Name))
+				}
+			}
 			GinkgoLogr.Info("the instance survives this run and must be released by hand", "name", node.Name)
 			return
 		}
@@ -512,15 +580,16 @@ func siteCapabilities(run map[string]string) map[string]string {
 }
 
 // requireRunCapacity asks the substrate whether the shapes this run will create
-// have usable allocations: the site node and, at the full stage, the tenant
-// control plane on the CPU shape, and its workers on the worker shape. A
+// have usable allocations: the site node and, at the full stage, the tenant's
+// control-plane nodes on the CPU shape, and its workers on the worker shape. A
 // deployment run builds the site node and no tenant, so it asks for one machine.
-// A tenant run with fewer than one worker fails before the substrate is asked.
+// Monitoring nodes count as workers, since they take the worker shape.
+// A tenant run with fewer than one worker or control-plane node fails before the substrate is asked.
 //
 // Duck-typed rather than part of infra.Provider: a substrate that cannot answer
 // should not have to implement a method that lies, and one that can answers the
 // same question in its own API's terms.
-func requireRunCapacity(ctx context.Context, provider infra.Provider, stage string, workers int) error {
+func requireRunCapacity(ctx context.Context, provider infra.Provider, stage string, controlPlaneNodes, workers, monitoring int) error {
 	checker, ok := provider.(interface {
 		RequireCapacity(ctx context.Context, selector map[string]string, cpu, workers int) error
 	})
@@ -534,10 +603,13 @@ func requireRunCapacity(ctx context.Context, provider infra.Provider, stage stri
 	if stage == siteStageDeployment {
 		return checker.RequireCapacity(ctx, capabilities, 1, 0)
 	}
-	if _, err := tenantWorkerPools(workers); err != nil {
+	if _, err := tenantWorkerPools(workers, monitoring, nil); err != nil {
 		return err
 	}
-	return checker.RequireCapacity(ctx, capabilities, 2, workers)
+	if controlPlaneNodes < 1 {
+		return fmt.Errorf("-e2e.tenant-control-plane-nodes is %d, and a hardware tenant needs at least 1", controlPlaneNodes)
+	}
+	return checker.RequireCapacity(ctx, capabilities, 1+controlPlaneNodes, workers+monitoring)
 }
 
 // newInfraProvider builds what creates this run's site node, as the run's
@@ -601,7 +673,6 @@ func fullStageSupported(provider string) error {
 // The other factory. It shares an account and a credential with the provider
 // above and nothing else: this one outlives the run, as a Secret in the
 // cluster the run leaves behind.
-
 func newDeployConfig() (site.CAPIProviderConfig, error) {
 	env, err := runEnvironment()
 	if err != nil {
@@ -609,7 +680,7 @@ func newDeployConfig() (site.CAPIProviderConfig, error) {
 	}
 	switch env.Provider {
 	case forge.ProviderName:
-		return newNicoConfig(env)
+		return newForgeNicoConfig(env)
 	case dsx.ProviderName:
 		return newDSXNicoConfig(env)
 	default:
@@ -617,18 +688,29 @@ func newDeployConfig() (site.CAPIProviderConfig, error) {
 	}
 }
 
-// newNicoConfig is how the site's CAPNICo reaches the same Forge org the
+// newForgeNicoConfig is how the site's CAPNICo reaches the same Forge org the
 // provider created the site node in.
-func newNicoConfig(env *environment.Environment) (site.CAPIProviderConfig, error) {
+func newForgeNicoConfig(env *environment.Environment) (site.CAPIProviderConfig, error) {
 	forgeEnv, err := forge.Decode(env.Infrastructure)
 	if err != nil {
 		return nil, fmt.Errorf("environment %q: %w", env.Name, err)
 	}
-	apiKey := os.Getenv(envForgeAPIKey)
-	if apiKey == "" {
-		return nil, fmt.Errorf("%s is not set", envForgeAPIKey)
+	apiKey, err := forgeAPIKey(env.Name, forgeEnv)
+	if err != nil {
+		return nil, err
 	}
 	return site.NewNico(forge.DefaultEndpoint, forgeEnv.Org.ID, apiKey, forge.APIName), nil
+}
+
+// forgeAPIKey reads the API key from the variable the environment names, which
+// is FORGE_API_KEY unless the environment sits in an org with a key of its own.
+func forgeAPIKey(environmentName string, forgeEnv *forge.Environment) (string, error) {
+	variable := forgeEnv.APIKeyVariable()
+	apiKey := os.Getenv(variable)
+	if apiKey == "" {
+		return "", fmt.Errorf("%s is not set, and environment %q reads its Forge API key from it", variable, environmentName)
+	}
+	return apiKey, nil
 }
 
 // newForgeProvider projects the environment into Forge's dialect and builds a
@@ -652,9 +734,9 @@ func newForgeProvider(cfg config.Config, env *environment.Environment) (infra.Pr
 		return nil, err
 	}
 	forgeSite := selection.Site
-	apiKey := os.Getenv(envForgeAPIKey)
-	if apiKey == "" {
-		return nil, fmt.Errorf("%s is not set", envForgeAPIKey)
+	apiKey, err := forgeAPIKey(env.Name, forgeEnv)
+	if err != nil {
+		return nil, err
 	}
 
 	dialer := &teleport.Dialer{
@@ -684,11 +766,12 @@ func newForgeProvider(cfg config.Config, env *environment.Environment) (infra.Pr
 		return nil, err
 	}
 	provider, err := forge.New(forge.Options{
-		Env:      forgeEnv,
-		SiteName: forgeSite.Key,
-		APIKey:   apiKey,
-		JumpHost: forgeSite.JumpHost,
-		NodeUser: cfg.Node.User,
+		Env:       forgeEnv,
+		SiteName:  forgeSite.Key,
+		APIKey:    apiKey,
+		JumpHost:  forgeSite.JumpHost,
+		JumpLogin: forgeSite.TeleportLogin,
+		NodeUser:  cfg.Node.User,
 		// The site node boots the OS image built for its own architecture,
 		// which is the same image a tenant control plane of that architecture
 		// boots. A GPU tenant's workers boot a different one.
@@ -703,6 +786,7 @@ func newForgeProvider(cfg config.Config, env *environment.Environment) (infra.Pr
 			ClusterctlVersion: versions[versionClusterctl],
 		},
 		KeepOnFailure: keepFailedNode(cfg),
+		KeyDir:        cfg.Lifecycle.NodeKeyDir,
 		DisableMTLS:   siteDisableMTLS,
 	})
 	if err != nil {
@@ -787,6 +871,7 @@ func newDSXProvider(cfg config.Config, env *environment.Environment) (infra.Prov
 			ClusterctlVersion: versions[versionClusterctl],
 		},
 		KeepOnFailure: keepFailedNode(cfg),
+		KeyDir:        cfg.Lifecycle.NodeKeyDir,
 		DisableMTLS:   siteDisableMTLS,
 	})
 }
@@ -819,7 +904,11 @@ func newDSXNicoConfig(env *environment.Environment) (site.CAPIProviderConfig, er
 	if err != nil {
 		return nil, err
 	}
-	return site.NewNicoClient(
+	ca, err := dsx.DatahallCA(dsxSite.Key)
+	if err != nil {
+		return nil, err
+	}
+	nico := site.NewNicoClient(
 		dsxSite.Endpoint(),
 		dsxEnv.Org.ID,
 		dsx.APIName,
@@ -827,7 +916,11 @@ func newDSXNicoConfig(env *environment.Environment) (site.CAPIProviderConfig, er
 		client.ClientID,
 		client.ClientSecret,
 		client.Scope,
-	), nil
+	)
+	if ca != "" {
+		nico.CACertBase64 = base64.StdEncoding.EncodeToString([]byte(ca))
+	}
+	return nico, nil
 }
 
 // keepReason names which setting held the node, so the log says what to
@@ -1175,7 +1268,7 @@ func newStack(cfg config.Config, arch string) (site.Stack, []string, error) {
 	}
 	unameArch := map[string]string{"amd64": "x86_64", "arm64": "arm64"}[arch]
 	GinkgoLogr.Info("deploying the stack", "controller", controller.Ref(), "profiles", profiles.Ref())
-	return site.Stack{
+	return allowTenantNodeLabels(site.Stack{
 		Assets:     assets,
 		Controller: controller,
 		Profiles:   profiles,
@@ -1191,7 +1284,13 @@ func newStack(cfg config.Config, arch string) (site.Stack, []string, error) {
 		// minted token is redacted the same way the Forge key is. Asked of the
 		// config rather than listed here: this function cannot know which
 		// field of a provider it does not name is a secret.
-	}, append([]string{os.Getenv(envForgeAPIKey), tenantPassword, dbPassword}, deployConfig.Credentials()...), nil
+	}), append([]string{os.Getenv(envForgeAPIKey), tenantPassword, dbPassword}, deployConfig.Credentials()...), nil
+}
+
+// allowTenantNodeLabels returns stack allowlisting the reserved node-role labels this run's tenant pools set.
+func allowTenantNodeLabels(stack site.Stack) site.Stack {
+	stack.NodeMetadataAllowlistedLabelKeys = tenantRoleLabelKeys(monitoringWorkers, kapsBenchRecipes)
+	return stack
 }
 
 // apiServerReachable reports whether the forwarded kubeconfig reaches the

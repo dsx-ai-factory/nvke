@@ -17,6 +17,12 @@ const (
 	// clusterConfigKey is the kubeadm-config ConfigMap data key holding the
 	// ClusterConfiguration YAML that kubeadm re-renders the control plane from.
 	clusterConfigKey = "ClusterConfiguration"
+
+	// ConfigurationAnnotation names the control-plane snapshot whose arguments
+	// last rewrote kubeadm-config. Nothing reads it: it makes every rewrite change
+	// the ConfigMap, even one that leaves the arguments as they are, so a
+	// concurrent write from another snapshot fails its resourceVersion check.
+	ConfigurationAnnotation = "nvke.nvidia.com/control-plane-configuration"
 )
 
 // EnsureOIDCInClusterConfiguration reads kube-system/kubeadm-config via c, merges
@@ -60,10 +66,17 @@ func EtcdQuotaInClusterConfiguration(ctx context.Context, c client.Client) (stri
 	return quota, nil
 }
 
+// WriteGuard reports whether a kubeadm-config write may still go ahead. It runs
+// after kubeadm-config is read and just before it is written, so a change that
+// lands after it makes the write fail its resourceVersion check. When it says
+// no, nothing is written.
+type WriteGuard func(ctx context.Context) (bool, error)
+
 // EnsureKubernetesVersionInClusterConfiguration updates kubernetesVersion in
-// the persisted kubeadm ClusterConfiguration only when it differs from version.
-func EnsureKubernetesVersionInClusterConfiguration(ctx context.Context, c client.Client, version string) (bool, error) {
-	return reconcileClusterConfiguration(
+// the persisted kubeadm ClusterConfiguration only when it differs from version,
+// and while guard, if set, allows it.
+func EnsureKubernetesVersionInClusterConfiguration(ctx context.Context, c client.Client, version string, guard WriteGuard) (bool, error) {
+	return reconcileGuardedClusterConfiguration(
 		ctx,
 		c,
 		"updating Kubernetes version",
@@ -71,17 +84,81 @@ func EnsureKubernetesVersionInClusterConfiguration(ctx context.Context, c client
 			return SetKubernetesVersionInClusterConfiguration(raw, version)
 		},
 		false,
+		guard,
+		"",
+	)
+}
+
+// EnsureBootstrapDefragInClusterConfiguration reconciles the persisted kubeadm
+// ClusterConfiguration to the etcd settings emitted for greenfield clusters, so
+// that the next control-plane node to join comes back carrying them.
+//
+// Run this after EnsureKubernetesVersionInClusterConfiguration, never before.
+// A cluster that pins no etcd image has its threshold gated on the
+// kubernetesVersion recorded in the document, so on an upgrade into 1.34 the
+// two have to land in that order or the threshold waits for the following
+// upgrade to notice it is eligible.
+func EnsureBootstrapDefragInClusterConfiguration(ctx context.Context, c client.Client) (bool, error) {
+	return reconcileClusterConfiguration(ctx, c, "merging etcd defragmentation settings", MergeBootstrapDefragIntoClusterConfiguration, false)
+}
+
+// EnsureOperatorExtraArgsInClusterConfiguration rewrites the operator's
+// arguments in the persisted kubeadm ClusterConfiguration, as
+// SetOperatorExtraArgsInClusterConfiguration describes, while guard, if set,
+// allows it, and records configurationID in ConfigurationAnnotation. Run it
+// after EnsureKubernetesVersionInClusterConfiguration, so the gates NVKE sets
+// match the version the next node joins at. It reports whether the arguments
+// changed.
+func EnsureOperatorExtraArgsInClusterConfiguration(
+	ctx context.Context,
+	c client.Client,
+	kubernetesVersion string,
+	args ExtraArgs,
+	previous []ExtraArgs,
+	guard WriteGuard,
+	configurationID string,
+) (bool, error) {
+	return reconcileGuardedClusterConfiguration(
+		ctx,
+		c,
+		"rewriting operator extraArgs",
+		func(raw []byte) ([]byte, bool, error) {
+			return SetOperatorExtraArgsInClusterConfiguration(raw, kubernetesVersion, args, previous)
+		},
+		false,
+		guard,
+		configurationID,
 	)
 }
 
 type clusterConfigurationMutation func([]byte) ([]byte, bool, error)
 
+// reconcileClusterConfiguration applies mutation to kubeadm-config's
+// ClusterConfiguration and writes it back when it changed, or only reports
+// whether it would with validateOnly.
 func reconcileClusterConfiguration(
 	ctx context.Context,
 	c client.Client,
 	operation string,
 	mutation clusterConfigurationMutation,
 	validateOnly bool,
+) (bool, error) {
+	return reconcileGuardedClusterConfiguration(ctx, c, operation, mutation, validateOnly, nil, "")
+}
+
+// reconcileGuardedClusterConfiguration is reconcileClusterConfiguration with a
+// guard and a fence. guard, if set, runs after kubeadm-config is read and before
+// it is written, and when it says no, nothing is written. fence, if set, is
+// recorded in ConfigurationAnnotation, so the ConfigMap is written even when the
+// mutation changes nothing. It reports whether the mutation changed anything.
+func reconcileGuardedClusterConfiguration(
+	ctx context.Context,
+	c client.Client,
+	operation string,
+	mutation clusterConfigurationMutation,
+	validateOnly bool,
+	guard WriteGuard,
+	fence string,
 ) (bool, error) {
 	cm, raw, err := getClusterConfiguration(ctx, c)
 	if err != nil {
@@ -92,15 +169,33 @@ func reconcileClusterConfiguration(
 	if err != nil {
 		return false, fmt.Errorf("%s in ClusterConfiguration: %w", operation, err)
 	}
-	if !changed || validateOnly {
+	fenceChanged := fence != "" && cm.Annotations[ConfigurationAnnotation] != fence
+	if (!changed && !fenceChanged) || validateOnly {
 		return changed, nil
 	}
+	if guard != nil {
+		ok, err := guard(ctx)
+		if err != nil {
+			return false, fmt.Errorf("checking before %s: %w", operation, err)
+		}
+		if !ok {
+			return false, nil
+		}
+	}
 
-	cm.Data[clusterConfigKey] = string(merged)
+	if changed {
+		cm.Data[clusterConfigKey] = string(merged)
+	}
+	if fenceChanged {
+		if cm.Annotations == nil {
+			cm.Annotations = map[string]string{}
+		}
+		cm.Annotations[ConfigurationAnnotation] = fence
+	}
 	if err = c.Update(ctx, cm); err != nil {
 		return false, fmt.Errorf("updating %s/%s: %w", kubeadmConfigNamespace, kubeadmConfigName, err)
 	}
-	return true, nil
+	return changed, nil
 }
 
 func getClusterConfiguration(ctx context.Context, c client.Client) (*corev1.ConfigMap, []byte, error) {

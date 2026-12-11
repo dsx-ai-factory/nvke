@@ -28,7 +28,10 @@ image:
   # service) that this chart deploys. Override to pull it from a different
   # registry (e.g. a private mirror); pair any change with a matching
   # `imagePullSecrets` entry. Not to be confused with
-  # `profiles.image.repository` below, a separate optional content image.
+  # `profiles.image.repository` below, a separate optional content image. The
+  # default image is private today and is not a public download. Build it with
+  # `make -C cli images` (tagged `latest`), push it to your registry, and set
+  # `image.repository` and `image.tag` to match.
   repository: ghcr.io/dsx-ai-factory/nvke/nvke-controller
   # -- This sets the pull policy for images.
   pullPolicy: IfNotPresent
@@ -53,8 +56,12 @@ image:
 # chart-publish-nvcr.yml puts the NGC secret back when it repoints the image at
 # nvcr.io, so the NVCR-published chart is unchanged for internal consumers.
 #
-# ⚠️ The GHCR package is `internal` today, so you still need a pull secret for
-# it. Create one with a GitHub token that has `read:packages` and set it here:
+# ⚠️ The default image is private today and is not a public download: the GHCR
+# package is `internal`, so only members of the dsx-ai-factory organization can
+# pull it. Everyone else builds the image and sets `image.repository` and
+# `image.tag`, adding a pull secret for their own registry if it needs one.
+# Members create the GHCR pull secret from a GitHub token that has
+# `read:packages` and set it here:
 #
 #   kubectl create secret docker-registry ghcr-imagepull \
 #     --docker-server=ghcr.io --docker-username=<user> --docker-password=<token>
@@ -82,9 +89,20 @@ controllers:
   bootstrap:
     # -- Run the Kubernetes-native bootstrap controllers. Each runs only for Machines that opt in by label.
     enabled: false
+  kubeletServingCSRApproval:
+    # -- Run the Machine-scoped kubelet serving CSR approver. Each Machine still opts in by label.
+    enabled: false
   nico:
     # -- Run controllers that watch NICo infrastructure resources.
     enabled: true
+
+kubeVip:
+  # -- Optional local kube-vip ASN. Override to match the site's tenant-host ASN policy.
+  localASN: 65100
+  # -- Optional static peer ASN when metadata lookup is not selected. This RFC 6996
+  # private-use default matches NICo's base configuration; override it to
+  # match the site's BGP peer ASN.
+  staticPeerASN: 4294967000
 
 nodeAgent:
   readiness:
@@ -417,6 +435,7 @@ tolerations: []
 
 affinity: {}
 
+
 releaseCRDs:
   # -- Install the MachineImage, ClusterRelease and NodePoolRelease CRDs with
   # the chart.
@@ -507,51 +526,21 @@ oidc:
   #       -----END CERTIFICATE-----
   providers: []
 
-# NVKE API authentication. The chart always mounts the configuration ConfigMap,
-# and creates it too when apiAuth.configMap.create is set. See the README for
-# the schema.
+# NVKE API authentication. The chart renders it into the apiAuth section of
+# nvke-controller-config. See the README for the schema.
 apiAuth:
   # -- Enable NVKE API authentication.
   enabled: false
   # -- Count what enforcement would have refused but serve the request anyway.
   # Watch nvke_auth_requests_total{outcome="would_reject"} before enforcing.
+  # Requires `enabled`.
   permissive: false
-  configMap:
-    # -- Render `apiAuth.config` into both `nvke-controller-config`, which is
-    # what the controller reads, and the ConfigMap named below, a copy for
-    # `nvkectl` and `extraFiles`, rather than mounting one managed elsewhere.
-    # The two are alternatives: setting `config` without this, or this without
-    # `config`, fails the render rather than silently ignoring one of them.
-    create: false
-    # -- ConfigMap holding the authentication configuration, keyed `auth.yaml`.
-    # Required when apiAuth.enabled=true; an empty name fails the render.
-    # Created by the chart when configMap.create=true, mounted either way. An
-    # install that predates nvke-auth-config sets "nke-auth-config": renaming it
-    # orphans the live object, and with configMap.create=false the pod stays in
-    # ContainerCreating until the named ConfigMap exists.
-    name: nvke-auth-config
-    # -- Extra files to place beside `auth.yaml`, keyed by filename. Only used
-    # when configMap.create=true. The whole ConfigMap is mounted, so each one
-    # lands in the same directory and can be named by a `jwks.caBundlePath` as
-    # /etc/nke/auth/<filename>. For an issuer behind a private CA, prefer the
-    # PEM inline as `jwks.caBundle` in `config`, which needs no file; a CA
-    # bundle is a public certificate, not a secret. The render fails if
-    # `caBundlePath` names a file in that directory that is not listed here,
-    # rather than leaving NVKE to crash-loop on a missing file.
-    #
-    # extraFiles:
-    #   spire-ca.crt: \|
-    #     -----BEGIN CERTIFICATE-----
-    #     ...
-    #     -----END CERTIFICATE-----
-    extraFiles: {}
-  # -- The AuthenticationConfiguration itself. With `configMap.create` the chart
-  # renders it into the `apiAuth` section of `nvke-controller-config`, which is
-  # what the controller reads, and verbatim into the ConfigMap named by
-  # `configMap.name`, a copy for `nvkectl` and `extraFiles`. Carries `audiences`
-  # and `issuers` only: apiVersion and kind are supplied by the chart, which
-  # ships in lockstep with the build that accepts them, `enabled` is
-  # `apiAuth.enabled`, and `permissive` is `apiAuth.permissive`.
+  # -- The API authentication configuration: `audiences` and `issuers`. The
+  # chart renders it into the `apiAuth` section of `nvke-controller-config`,
+  # which is what the controller reads. Required when `enabled` is true, and
+  # refused when it is false. `enabled` is `apiAuth.enabled` and `permissive` is
+  # `apiAuth.permissive`. An issuer behind a private CA carries the PEM inline
+  # as `jwks.caBundle`; a CA bundle is a public certificate, not a secret.
   #
   # The render checks that both keys are present and refuses `apiVersion`,
   # `kind`, `enabled` and `permissive` here, and nothing more. The controller applies
@@ -579,6 +568,83 @@ apiAuth:
   # Kubernetes already grants this to every service account, so a stock cluster
   # needs nothing. Keep it for clusters that removed that default.
   clusterIssuerDiscovery: true
+
+# NVKE API authorization. `authorizer.backend` picks the backend, and the block
+# named after it configures it. LocalBundle is the only backend: the chart
+# renders its bundle into the nvke-authz-bundle ConfigMap and mounts it at
+# /etc/nvke/authz. A bundle change needs no restart. The kubelet updates the mounted ConfigMap within a minute or two,
+# and the controller reloads the bundle every 10 seconds. A failed reload keeps
+# the last bundle and counts nvke_authz_bundle_reload_failures_total.
+apiAuthz:
+  # -- Enable NVKE API authorization. The render fails unless
+  # `apiAuth.enabled` is true too.
+  enabled: false
+  # -- Count what enforcement would have refused but serve the request anyway.
+  # Watch nvke_authz_decisions_total{outcome!="allow"} before enforcing.
+  # Requires `enabled`. The render fails if this is false while
+  # `apiAuth.permissive` is true.
+  permissive: false
+  authorizer:
+    # -- The authorization backend. `localBundle` is the only one; the render
+    # fails on any other value.
+    backend: localBundle
+    # LocalBundle evaluates Cedar policy from three files: `policies.cedar`,
+    # `roles.json` and `authorization.yaml`.
+    localBundle:
+      # Example:
+      #
+      # config:
+      #   issuers:
+      #     keycloak:
+      #       claims:
+      #         - {name: groups, value: nvke-admins, grants: [admin]}
+      #         - {name: groups, value: nvke-viewers, grants: [viewer]}
+      #     local-kubernetes:
+      #       serviceAccounts:
+      #         - {namespace: management-engine-system, name: management-engine-controller-manager, grants: [admin]}
+      #         - {namespace: nvke-ops, name: fleet, grants: [admin]}
+
+      # -- The AuthorizationConfiguration, rendered as `authorization.yaml`: which
+      # roles each `apiAuth` issuer's callers hold. Once enforcing, every caller
+      # `apiAuth` admits needs a role, management-engine included, or it gets 403.
+      # The chart supplies apiVersion and kind. Required when `apiAuthz.enabled`
+      # is true, and refused when it is false. The controller checks the rest at
+      # startup. See the example above this key in values.yaml.
+      config: {}
+      # -- The Cedar policies, rendered as `policies.cedar`. `admin` may call every
+      # API operation, and `viewer` every get and list.
+      # @default -- see values.yaml
+      policies: |
+        @id("admins-may-do-anything")
+        permit(principal in NVKE::Role::"admin", action, resource);
+
+        @id("viewers-may-read")
+        permit(
+          principal in NVKE::Role::"viewer",
+          action in [
+            NVKE::Action::"getCluster",
+            NVKE::Action::"getClusterControlPlane",
+            NVKE::Action::"getClusterControlPlaneConfigHistory",
+            NVKE::Action::"getClusterSpireServer",
+            NVKE::Action::"getNode",
+            NVKE::Action::"getNodePool",
+            NVKE::Action::"getNodeSet",
+            NVKE::Action::"listClusters",
+            NVKE::Action::"listConfigProfiles",
+            NVKE::Action::"listNodePools",
+            NVKE::Action::"listNodeSets",
+            NVKE::Action::"listNodes",
+            NVKE::Action::"listReleases"
+          ],
+          resource
+        );
+      # -- The roles the policies name, rendered as `roles.json`.
+      # @default -- see values.yaml
+      roles: |
+        [
+          {"uid": {"type": "NVKE::Role", "id": "admin"}},
+          {"uid": {"type": "NVKE::Role", "id": "viewer"}}
+        ]
 
 scheduledMaintenance:
   certRenewal:
@@ -663,12 +729,18 @@ profiles:
     # ImagePullBackOff:
     #
     #   --set imagePullSecrets[0].name=svc-nke-ngc-imagepull
+    #
+    # The default profiles image is a private internal artifact, and
+    # svc-nke-ngc-imagepull is an internal secret name. To use profiles, build
+    # your own content image (controller/profiles/README.md) and set
+    # profiles.image.repository.
     # -- Copy `/profiles` from a content image into profiles.path
     enabled: false
     # -- Repository, including registry, for the fleet profiles content image
     # (not the nvke-controller image above). Override to pull it from a
     # different registry (e.g. a private mirror); pair any change with a
-    # matching `imagePullSecrets` entry.
+    # matching `imagePullSecrets` entry. The default profiles image is private
+    # today and is not a public download.
     repository: nvcr.io/j7sbcjl3qgta/cwe-profiles
     # -- Tag for the profiles content image (used when digest is empty)
     tag: ""
@@ -679,6 +751,16 @@ profiles:
 # without a VIP. The API endpoint uses the initializing node's IP; replacing that
 # node can interrupt API access. Quorum and deletion protections still apply.
 allowControlPlaneWithoutVIP: false
+
+# -- Serve `POST /api/clusters/self-adopt`, which records the cluster this controller runs on
+# as a cluster NVKE manages. On, the chart also lets the controller's service account
+# list Nodes and get `kube-system/kubeadm-config`, which adopt reads. Off, the endpoint
+# answers 400.
+clusterSelfAdoptionEnabled: false
+
+controlPlaneFailureDomainFallback:
+  # -- How long a pending control-plane node must keep reporting its failure domain out of capacity before it is moved to another eligible failure domain. Must be positive; the chart refuses other values.
+  gracePeriod: "10m"
 
 controllerConfig:
   # -- Name of the ConfigMap that carries the controller's settings file, and
@@ -748,6 +830,12 @@ spiffe:
   # manager. Defaults to its local SPIFFE ID; set it to the rewritten subject
   # when CAPD uses an exchanged tenant kubeconfig.
   capdManagerSubject: ""
+  # -- Subject the nvke:capll-manager RBAC binding names for the CAPLL manager,
+  # rendered when supportedInfraProviders includes launchLayer. Defaults to
+  # spiffe://<trustDomain>/<servicePathSegment>/capi-provider-launchlayer-controller-manager,
+  # the ServiceAccount of CAPLL's chart under its default release name. With
+  # jwtExchangeEndpoint set, the binding is rendered only when this is set.
+  capllManagerSubject: ""
   # -- SPIRE trust domain. When set, the chart renders ConfigMap rbacConfigMap.name.
   # Required when nvkeOIDCAuth.enabled is true: builds the
   # nvkeOIDCAuth.tenantRbacName SPIFFE subject ID in that ConfigMap. Must equal the

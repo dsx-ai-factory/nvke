@@ -13,7 +13,8 @@ load("ext://uibutton", "cmd_button", "text_input")
 #   "bgp-containers"          -- shared BGP router and default-site VIP pool for container nodes
 #   "capd"                    -- built-in CAPD support
 #   "nico"                    -- CAPNICo plus NICo endpoint (nico-sim by default)
-#   "launchlayer"             -- CAPLL plus its fake LaunchLayer API, from capll_source_dir
+#   "launchlayer"             -- CAPLL plus its fake LaunchLayer API, from capll_source_dir;
+#                                needs "dsx-imds-attestation" (LaunchLayer nodes attest with dsxImds)
 #   "capd-reboot-controller"  -- CAPD reboot dev controller provider
 #   "capi-syscmp"             -- CAPI system component addon provider
 #   "dsx-identity-exchange"   -- DSX-compatible JWT exchange test double
@@ -347,11 +348,25 @@ _kind_host_ip = str(local(
 #     host.docker.internal is kept only as a fallback for setups where the
 #     management node isn't a "<cluster>-control-plane" container on the
 #     `kind` network (e.g. non-CAPD backends).
+#   * macOS with only VM tenants (nico_sim_backends ["vm"]): darwin-qemu nodes
+#     sit on Apple's vmnet network, outside the Docker VM, and reach the host
+#     at the vmnet gateway. The gateway port-forwards below bind there.
 #   * CI: site_controller_vip may point directly at the Kind control-plane IP;
 #     CAPD machines share that Docker network and can use its NodePorts.
 _on_mac = str(local("uname -s", quiet=True, echo_off=True)).strip() == "Darwin"
+_mac_vm_tenants = _on_mac and cfg.get("nico_sim_backends", ["container"]) in (["vm"], "vm")
+# Apple's vmnet shared-mode gateway: 192.168.64.1 unless a tool such as UTM or
+# Parallels moved the shared network.
+_vmnet_gateway_ip = ""
+if _mac_vm_tenants:
+    _vmnet_gateway_ip = str(local(
+        "defaults read /Library/Preferences/SystemConfiguration/com.apple.vmnet Shared_Net_Address 2>/dev/null || echo 192.168.64.1",
+        quiet=True, echo_off=True,
+    )).strip()
 if SITE_CONTROLLER_VIP_OVERRIDE:
     _kind_site_controller_vip = SITE_CONTROLLER_VIP_OVERRIDE
+elif _mac_vm_tenants:
+    _kind_site_controller_vip = _vmnet_gateway_ip
 elif _on_mac:
     _management_node_ip = str(local(
         "docker inspect --format '{{(index .NetworkSettings.Networks \"kind\").IPAddress}}' %s-control-plane 2>/dev/null || true" % KIND_CLUSTER_NAME_VALUE,
@@ -977,22 +992,31 @@ local_resource(
 # _kind_site_controller_vip above), which already carries the NodePort. A
 # configured site_controller_vip (CI) points tenants directly at a Kind node
 # too, so the gateway forwards are unnecessary in that mode as well.
-if not _on_mac and not SITE_CONTROLLER_VIP_OVERRIDE:
+#
+# The exception on macOS is VM-only tenants: they dial the vmnet gateway, which
+# is a host address, so bind the same forwards there. The address appears when
+# the first darwin-qemu VM starts; the retry loop covers the gap.
+_tenant_gateway_ip = ""
+if _mac_vm_tenants and not SITE_CONTROLLER_VIP_OVERRIDE:
+    _tenant_gateway_ip = _vmnet_gateway_ip
+elif not _on_mac and not SITE_CONTROLLER_VIP_OVERRIDE:
+    _tenant_gateway_ip = _kind_host_ip
+if _tenant_gateway_ip:
     local_resource(
         "port-forward-spire-server-kind-gw",
         labels=["1-infra"],
-        serve_cmd="while true; do kubectl -n %s port-forward --address %s svc/spire-server-np 30440:443 || true; sleep 2; done" % (SPIRE_NAMESPACE, _kind_host_ip),
+        serve_cmd="while true; do kubectl -n %s port-forward --address %s svc/spire-server-np 30440:443 || true; sleep 2; done" % (SPIRE_NAMESPACE, _tenant_gateway_ip),
         resource_deps=["spire-server"],
-        readiness_probe=probe(exec=exec_action(["nc", "-z", _kind_host_ip, "30440"]), period_secs=5, failure_threshold=2),
+        readiness_probe=probe(exec=exec_action(["nc", "-z", _tenant_gateway_ip, "30440"]), period_secs=5, failure_threshold=2),
         allow_parallel=True,
     )
 
     local_resource(
         "port-forward-spire-oidc-kind-gw",
         labels=["1-infra"],
-        serve_cmd="while true; do kubectl -n %s port-forward --address %s svc/spire-oidc-provider-np 30443:443 || true; sleep 2; done" % (SPIRE_NAMESPACE, _kind_host_ip),
+        serve_cmd="while true; do kubectl -n %s port-forward --address %s svc/spire-oidc-provider-np 30443:443 || true; sleep 2; done" % (SPIRE_NAMESPACE, _tenant_gateway_ip),
         resource_deps=["spire-server"],
-        readiness_probe=probe(exec=exec_action(["nc", "-z", _kind_host_ip, "30443"]), period_secs=5, failure_threshold=2),
+        readiness_probe=probe(exec=exec_action(["nc", "-z", _tenant_gateway_ip, "30443"]), period_secs=5, failure_threshold=2),
         allow_parallel=True,
     )
 
@@ -1044,6 +1068,10 @@ _controller_bootstrap_enabled = os.getenv(
     "BOOTSTRAP_CONTROLLERS_ENABLED",
     _tilt_env.get("BOOTSTRAP_CONTROLLERS_ENABLED", "false")) == "true"
 
+_controller_kubelet_serving_csr_approval_enabled = os.getenv(
+    "KUBELET_SERVING_CSR_APPROVAL_ENABLED",
+    _tilt_env.get("KUBELET_SERVING_CSR_APPROVAL_ENABLED", "false")) == "true"
+
 _controller_chart_extra_env_names = [
     "NODE_PROVISIONING_TIMEOUT",
     "NODE_REBOOT_POLLING_INTERVAL",
@@ -1089,15 +1117,101 @@ _controller_spire_attestation_method = os.getenv(
 # when the flag is true without that CRD.
 _nico_controllers_enabled = "nico" in _provider_names or "nico-vm" in _provider_names
 
+# The authorization demo, hack/authz-demo/README.md. The controller fetches
+# every issuer's JWKS at startup, so it waits for Keycloak and Teleport.
+_authz_demo_enabled = os.getenv(
+    "NVKE_AUTHZ_DEMO", _tilt_env.get("NVKE_AUTHZ_DEMO", "false")) == "true"
+_authz_demo_teleport = os.getenv(
+    "NVKE_AUTHZ_DEMO_TELEPORT", _tilt_env.get("NVKE_AUTHZ_DEMO_TELEPORT", "false")) == "true"
+_authz_demo_values_path = ""
+_authz_demo_resource_deps = []
+_authz_demo_dir = ""
+
+def _authz_demo_file(name):
+    return str(read_file(os.path.join(_authz_demo_dir, name)))
+
+def _authz_demo_object(kind, name, field, data):
+    return encode_yaml({
+        "apiVersion": "v1",
+        "kind": kind,
+        "metadata": {"name": name, "namespace": "nvke-authz-demo"},
+        field: data,
+    })
+
+if _authz_demo_teleport and not _authz_demo_enabled:
+    fail("NVKE_AUTHZ_DEMO_TELEPORT needs NVKE_AUTHZ_DEMO=true")
+if _authz_demo_enabled:
+    if not _controller_auth_enabled or _controller_permissive_mode:
+        fail("NVKE_AUTHZ_DEMO needs NKE_AUTH_ENABLED=true and NKE_PERMISSIVE_MODE=false: the demo enforces authorization")
+    _authz_demo_dir = str(local(["bash", "hack/authz-demo/gen.sh"], quiet=True)).strip()
+    k8s_yaml([
+        "hack/authz-demo/keycloak.yaml",
+        _authz_demo_object("Secret", "keycloak-tls", "stringData", {
+            "tls.crt": _authz_demo_file("keycloak.crt"),
+            "tls.key": _authz_demo_file("keycloak.key"),
+        }),
+        _authz_demo_object("Secret", "keycloak-realm-key", "stringData", {
+            "NVKE_DEMO_REALM_KEY": _authz_demo_file("realm-key.b64"),
+            "NVKE_DEMO_REALM_CERT": _authz_demo_file("realm.b64"),
+        }),
+        _authz_demo_object("ConfigMap", "keycloak-realm", "data", {
+            "realm-nvke.json": str(read_file("hack/authz-demo/realm-nvke.json")),
+        }),
+    ])
+    k8s_resource(
+        "keycloak",
+        new_name="nvke-authz-demo-keycloak",
+        labels=["1-infra"],
+        objects=[
+            "nvke-authz-demo:namespace",
+            "keycloak-tls:secret:nvke-authz-demo",
+            "keycloak-realm-key:secret:nvke-authz-demo",
+            "keycloak-realm:configmap:nvke-authz-demo",
+        ],
+        port_forwards=["18443:8443"],
+        resource_deps=["check-management-cluster"],
+    )
+    _authz_demo_resource_deps.append("nvke-authz-demo-keycloak")
+    _authz_demo_values = "values.yaml"
+    if _authz_demo_teleport:
+        k8s_yaml([
+            "hack/authz-demo/teleport.yaml",
+            _authz_demo_object("Secret", "teleport-tls", "stringData", {
+                "tls.crt": _authz_demo_file("teleport.crt"),
+                "tls.key": _authz_demo_file("teleport.key"),
+                "ca.crt": _authz_demo_file("ca.crt"),
+            }),
+            _authz_demo_object("ConfigMap", "teleport-resources", "data", {
+                "resources.yaml": str(read_file("hack/authz-demo/teleport-resources.yaml")),
+            }),
+        ])
+        k8s_resource(
+            "teleport",
+            new_name="nvke-authz-demo-teleport",
+            labels=["1-infra"],
+            objects=[
+                "teleport-config:configmap:nvke-authz-demo",
+                "teleport-tls:secret:nvke-authz-demo",
+                "teleport-resources:configmap:nvke-authz-demo",
+            ],
+            port_forwards=["3080:3080"],
+            resource_deps=["nvke-authz-demo-keycloak"],
+        )
+        _authz_demo_resource_deps.append("nvke-authz-demo-teleport")
+        _authz_demo_values = "values-teleport.yaml"
+    _authz_demo_values_path = os.path.join(_authz_demo_dir, _authz_demo_values)
+
 _controller_chart_flags = [
     "--create-namespace",
     "--set", "cni.installAfterInit=%s" % ("true" if _controller_install_cni_after_init == "true" else "false"),
     "--values", "hack/tilt-controller-chart-values.yaml",
     "--set", "controllers.bootstrap.enabled=%s" % ("true" if _controller_bootstrap_enabled else "false"),
+    "--set", "controllers.kubeletServingCSRApproval.enabled=%s" % ("true" if _controller_kubelet_serving_csr_approval_enabled else "false"),
     "--set-string", "appDb.postgresPassword=%s" % _postgres_superuser_password,
     "--set", "apiAuth.enabled=%s" % ("true" if _controller_auth_enabled else "false"),
-    "--set", "apiAuth.permissive=%s" % ("true" if _controller_permissive_mode else "false"),
-] + (["--values", "hack/tilt-controller-api-auth-values.yaml"] if _controller_auth_enabled else []) + [
+    # The chart refuses permissive without authentication on.
+    "--set", "apiAuth.permissive=%s" % ("true" if _controller_auth_enabled and _controller_permissive_mode else "false"),
+] + (["--values", "hack/tilt-controller-api-auth-values.yaml"] if _controller_auth_enabled else []) + (["--values", _authz_demo_values_path] if _authz_demo_values_path else []) + [
     "--set", "capi.rbac.create=true",
     # machine-engine-crds installs them, so Helm must not try to own them.
     "--set", "releaseCRDs.install=false",
@@ -1138,7 +1252,7 @@ if CONTROLLER_IMAGE:
 
 _controller_local_debug_active = os.path.exists(CONTROLLER_LOCAL_DEBUG_MARKER)
 _controller_tilt_goarch = local_arch()
-_controller_resource_deps = ["postgres", "temporal", "spire-nvke-services-spiffe-id", "spire-tpm-pubhashes", "nvke-system-namespace", "nvke-auth-dev", "machine-engine-releases"] + _all_controller_resource_deps
+_controller_resource_deps = ["postgres", "temporal", "spire-nvke-services-spiffe-id", "spire-tpm-pubhashes", "nvke-system-namespace", "nvke-auth-dev", "machine-engine-releases"] + _authz_demo_resource_deps + _all_controller_resource_deps
 if _controller_oidc_enabled:
     _controller_resource_deps += ["spire-oidc-provider-nodeport", "oidc-upstream-ca-ready"]
 
@@ -1224,9 +1338,12 @@ _controller_build_script = """
       [ -x bin/controller ] || CGO_ENABLED=0 GOOS=linux GOARCH="%s" make build
       tmp_dir="$(mktemp -d)"
       trap 'rm -rf "${tmp_dir}"' EXIT
-      cp hack/Dockerfile.controller.tilt "${tmp_dir}/Dockerfile"
+      # Copy by reading, not with cp: macOS cp clones on APFS, which reports
+      # an event on the source, and this build watches its sources.
+      cat hack/Dockerfile.controller.tilt > "${tmp_dir}/Dockerfile"
       mkdir -p "${tmp_dir}/bin"
-      cp bin/controller "${tmp_dir}/bin/controller"
+      cat bin/controller > "${tmp_dir}/bin/controller"
+      chmod +x "${tmp_dir}/bin/controller"
       retry() { "$@" || { echo "docker build failed, retrying once in 15s" >&2; sleep 15; "$@"; }; }; retry docker build --platform linux/%s --tag "$EXPECTED_REF" "${tmp_dir}"
 """ % (_controller_tilt_goarch, _controller_tilt_goarch)
 
@@ -1244,15 +1361,18 @@ if not _controller_profiles_image_enabled:
       [ -x bin/controller ] || CGO_ENABLED=0 GOOS=linux GOARCH="%s" make build
       tmp_dir="$(mktemp -d)"
       trap 'rm -rf "${tmp_dir}"' EXIT
-      cp hack/Dockerfile.controller.tilt "${tmp_dir}/Dockerfile"
+      # Copy by reading, not with cp: macOS cp clones on APFS, which reports
+      # an event on the source, and this build watches its sources.
+      cat hack/Dockerfile.controller.tilt > "${tmp_dir}/Dockerfile"
       # Bake profiles into the image when profiles.image materialize is off.
       awk '1; /^RUN mkdir -p [/]profiles$/ {print "COPY ./profiles /profiles"}' \
         "${tmp_dir}/Dockerfile" > "${tmp_dir}/Dockerfile.new"
       mv "${tmp_dir}/Dockerfile.new" "${tmp_dir}/Dockerfile"
       mkdir -p "${tmp_dir}/bin"
-      cp bin/controller "${tmp_dir}/bin/controller"
+      cat bin/controller > "${tmp_dir}/bin/controller"
+      chmod +x "${tmp_dir}/bin/controller"
       mkdir -p "${tmp_dir}/profiles"
-      cp -a "%s/." "${tmp_dir}/profiles/"
+      tar -C "%s" -cf - . | tar -C "${tmp_dir}/profiles" -xf -
       retry() { "$@" || { echo "docker build failed, retrying once in 15s" >&2; sleep 15; "$@"; }; }; retry docker build --platform linux/%s --tag "$EXPECTED_REF" "${tmp_dir}"
 """ % (_controller_tilt_goarch, _controller_profiles_dir, _controller_tilt_goarch)
 
@@ -1275,21 +1395,21 @@ if not CONTROLLER_IMAGE and not _controller_local_debug_active:
         ],
     )
 
-# The chart's own CRD bundle, applied before the chart, which has its copy turned
-# off with releaseCRDs.install=false: a local resource that waits for the chart to
-# install them holds every unparallelizable build behind it, including the chart's.
+# The controller chart's release CRDs (deploy/charts/controller/files/crds) are applied before the
+# controller, which has its own install turned off with releaseCRDs.install=false: a local resource
+# that waits for the chart to install them holds every unparallelizable build behind it, including
+# the chart's.
 local_resource(
     "machine-engine-crds",
     cmd=["bash", "-c", """
       set -euo pipefail
-      kubectl apply --server-side --field-manager=tilt-release-crds \
-        -f deploy/charts/controller/files/crds.yaml
+      kubectl apply --server-side --field-manager=tilt-release-crds -f deploy/charts/controller/files/crds/
       for crd in machineimages clusterreleases nodepoolreleases; do
         kubectl wait --for=condition=Established --timeout=120s "crd/${crd}.internal.nvke.nvidia.com"
       done
     """],
     labels=["3-nvke-controller"],
-    deps=["deploy/charts/controller/files/crds.yaml"],
+    deps=["deploy/charts/controller/files/crds"],
     resource_deps=["check-management-cluster"],
 )
 
@@ -1330,7 +1450,7 @@ helm_resource(
       "hack/tilt-controller-chart-values.yaml",
       "hack/tilt-controller-api-auth-values.yaml",
       "deploy/charts/controller",
-    ],
+    ] + ([_authz_demo_values_path] if _authz_demo_values_path else []),
     flags=_controller_chart_flags,
     resource_deps=_controller_resource_deps,
     port_forwards=[CONTROLLER_HTTP_PORT + ":8080"],

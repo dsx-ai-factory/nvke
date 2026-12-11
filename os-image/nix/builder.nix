@@ -6,22 +6,6 @@
   lib,
   ...
 }:
-let
-  # Use the target ABI, rather than the builder's Nix-store loader and libc.
-  ubuntuCC = pkgs.writeShellScriptBin "nke-ubuntu-cc" ''
-    exec ${pkgs.zig_0_15}/bin/zig cc \
-      -target ${pkgs.stdenv.hostPlatform.parsed.cpu.name}-linux-gnu.2.39 "$@"
-  '';
-  checkUbuntuElf = pkgs.writeShellApplication {
-    name = "check-ubuntu-elf";
-    runtimeInputs = with pkgs; [
-      binutils
-      gnugrep
-      gnused
-    ];
-    text = builtins.readFile ./check-ubuntu-elf.sh;
-  };
-in
 {
   imports = [
     "${modulesPath}/profiles/minimal.nix"
@@ -83,20 +67,11 @@ in
 
   # Execute downloaded Linux tools such as kubeadm when they use an FHS loader.
   programs.nix-ld.enable = true;
-  # build-guest.sh points CC at this wrapper, which Go honors for cgo builds.
-  environment.systemPackages = with pkgs; [
-    ubuntuCC
-    checkUbuntuElf
-    binutils
-    cacert
-    dpkg
-    file
-    git
-    gnumake
-    gnupg
-    go_1_26
-    jq
-    openssh
-    rsync
-  ];
+  # cni-ovn builds the ovnkube image from source; build-guest.sh sets OCI_BIN=podman.
+  virtualisation.podman.enable = true;
+  # Upstream Dockerfiles use short names (FROM golang:...). Resolve them as Docker
+  # does; with one search registry, podman uses it without prompting.
+  virtualisation.containers.registries.settings.unqualified-search-registries = [ "docker.io" ];
+  # The same tools as the flake's package-build devShell.
+  environment.systemPackages = import ./build-tools.nix { inherit pkgs; };
 }

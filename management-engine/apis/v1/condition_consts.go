@@ -6,9 +6,10 @@ package v1
 const ControlPlaneReadyCondition = "ControlPlaneReady"
 
 const (
-	ClusterReconciledCondition = "ClusterReconciled"
-	ReconcileSucceededReason   = "ReconcileSucceeded"
-	ReconcileFailedReason      = "ReconcileFailed"
+	ClusterReconciledCondition   = "ClusterReconciled"
+	NodePoolsReconciledCondition = "NodePoolsReconciled"
+	ReconcileSucceededReason     = "ReconcileSucceeded"
+	ReconcileFailedReason        = "ReconcileFailed"
 )
 
 const (
@@ -27,4 +28,11 @@ const (
 	SyncedReason      = "Synced"
 	NotSyncedReason   = "NotSynced"
 	SyncUnknownReason = "SyncUnknown"
+)
+
+const (
+	ReleaseSupportedCondition = "ReleaseSupported"
+	ReleaseSupportedReason    = "ReleaseSupported"
+	SupportExpiredReason      = "SupportExpired"
+	ReleaseDeprecatedReason   = "ReleaseDeprecated"
 )

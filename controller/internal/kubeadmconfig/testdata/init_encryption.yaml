@@ -46,6 +46,8 @@ apiServer:
     value: /etc/kubernetes/kube-api-encryption/encryption-config.yaml
   - name: encryption-provider-config-automatic-reload
     value: "true"
+  - name: etcd-compaction-interval
+    value: 5m
   - name: feature-gates
     value: ImageVolume=true
   - name: kubelet-certificate-authority
@@ -96,6 +98,8 @@ controllerManager:
     value: "false"
   - name: secondary-node-eviction-rate
     value: "0"
+  - name: terminated-pod-gc-threshold
+    value: "12500"
 dns: {}
 etcd:
   local:
@@ -103,6 +107,8 @@ etcd:
     extraArgs:
     - name: auto-compaction-retention
       value: "1"
+    - name: bootstrap-defrag-threshold-megabytes
+      value: "200"
     - name: listen-metrics-urls
       value: http://0.0.0.0:2381
     - name: quota-backend-bytes
@@ -146,5 +152,5 @@ tlsCipherSuites:
 - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
 - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
 - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
-- TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
-- TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+- TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305
+- TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305

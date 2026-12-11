@@ -471,6 +471,30 @@ func TestBuildNicoNodePoolInterfaces(t *testing.T) {
 	}
 }
 
+func TestNodePoolBuildersCarryLabelsAndTaints(t *testing.T) {
+	labels := map[string]string{"node-role.kubernetes.io/monitoring": ""}
+	taints := []api.NodeTaint{{Key: "monitoring", Value: "true", Effect: api.NodeTaintEffectNoSchedule}}
+	spec := NodePoolSpec{Name: "monitoring", InstanceTypeID: uuid.NewString(), SubnetIDs: []string{uuid.NewString()}, NodeLabels: labels, NodeTaints: taints}
+	bare := spec
+	bare.NodeLabels, bare.NodeTaints = nil, nil
+
+	t.Log("Testing: the NICo builder sends the pool's labels and taints, and none when the pool has none")
+	pool, err := buildNicoNodePool("c", uuid.New(), spec, NodePayloads{})
+	require.NoError(t, err)
+	require.Equal(t, labels, pool.NodeLabels)
+	require.Equal(t, taints, pool.NodeTaints)
+	pool, err = buildNicoNodePool("c", uuid.New(), bare, NodePayloads{})
+	require.NoError(t, err)
+	require.Nil(t, pool.NodeLabels)
+	require.Nil(t, pool.NodeTaints)
+
+	t.Log("Testing: the CAPD builder sends them too")
+	pool, err = buildCAPDNodePool(spec, "capd-node:test")
+	require.NoError(t, err)
+	require.Equal(t, labels, pool.NodeLabels)
+	require.Equal(t, taints, pool.NodeTaints)
+}
+
 func TestBuildNicoControlPlaneConfigVpcPrefix(t *testing.T) {
 	prefix := uuid.NewString()
 	cfg, err := buildNicoControlPlaneConfig("c", uuid.New(), ClusterSpec{
@@ -486,6 +510,43 @@ func TestBuildNicoControlPlaneConfigVpcPrefix(t *testing.T) {
 	want := []map[string]any{{"vpcPrefixID": prefix}}
 	if got := machineTemplateInterfaces(t, cfg.Infra.MachineTemplate); !reflect.DeepEqual(got, want) {
 		t.Errorf("control plane interfaces = %v, want %v: the prefix has to reach the machine template", got, want)
+	}
+}
+
+// A FLAT VPC's machines ask NICo to attach them, with autoNetwork and no
+// interfaces, control plane and workers alike. A pool naming a prefix as well
+// is refused rather than sending CAPNICo both.
+func TestBuildNicoAutoNetworkMachines(t *testing.T) {
+	pool, err := buildNicoNodePool("c", uuid.New(), NodePoolSpec{
+		Name: "w", InstanceTypeID: uuid.NewString(), AutoNetwork: true,
+	}, NodePayloads{})
+	if err != nil {
+		t.Fatalf("building an autoNetwork pool: %v", err)
+	}
+	cfg, err := buildNicoControlPlaneConfig("c", uuid.New(), ClusterSpec{
+		ControlPlane: ControlPlane{Config: &ControlPlaneConfigSpec{
+			DesiredCount: 1, InstanceTypeID: uuid.NewString(), AutoNetwork: true,
+		}},
+	}, NodePayloads{})
+	if err != nil {
+		t.Fatalf("building an autoNetwork control plane: %v", err)
+	}
+	for role, template := range map[string]map[string]any{"worker": pool.Infra.MachineTemplate, "control plane": cfg.Infra.MachineTemplate} {
+		spec, _ := template[capiSpecKey].(map[string]any)
+		tmpl, _ := spec["template"].(map[string]any)
+		inner, _ := tmpl[capiSpecKey].(map[string]any)
+		if inner["autoNetwork"] != true {
+			t.Errorf("%s machine template autoNetwork = %v, want true", role, inner["autoNetwork"])
+		}
+		if interfaces, ok := inner["interfaces"]; ok {
+			t.Errorf("%s machine template carries interfaces beside autoNetwork: %v", role, interfaces)
+		}
+	}
+
+	if _, err := buildNicoNodePool("c", uuid.New(), NodePoolSpec{
+		Name: "w", InstanceTypeID: uuid.NewString(), AutoNetwork: true, VpcPrefixIDs: []string{uuid.NewString()},
+	}, NodePayloads{}); err == nil {
+		t.Error("an autoNetwork pool that also names a prefix should be refused")
 	}
 }
 
@@ -512,5 +573,30 @@ func assertBootstrapSuccessCommands(t *testing.T, got []string) {
 		if got[i] != want[i] {
 			t.Fatalf("bootstrap success command %d = %q, want %q", i, got[i], want[i])
 		}
+	}
+}
+
+func TestUnit_BuildNicoRequestFailureDomainLabelKey(t *testing.T) {
+	tests := []struct {
+		name     string
+		labelKey string
+		want     any
+	}{
+		{name: "unset by default", want: nil},
+		{name: "set when the spec names one", labelKey: "failure_domain", want: "failure_domain"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := buildNicoRequest(ClusterSpec{
+				Name:                      "nico-test",
+				SiteID:                    uuid.NewString(),
+				VpcID:                     uuid.NewString(),
+				NicoFailureDomainLabelKey: tt.labelKey,
+			})
+			require.NoError(t, err)
+			spec, ok := req.Infra.Cluster[capiSpecKey].(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, tt.want, spec["failureDomainLabelKey"])
+		})
 	}
 }

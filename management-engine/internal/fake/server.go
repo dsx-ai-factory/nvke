@@ -5,6 +5,7 @@
 package fake
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -30,17 +31,21 @@ type requestRecord struct {
 	Create         *api.CreateClusterRequest  `json:"create,omitempty"`
 	CreateNodePool *api.CreateNodePoolRequest `json:"createNodePool,omitempty"`
 	UpdateNodePool *api.UpdateNodePoolRequest `json:"updateNodePool,omitempty"`
+	Update         json.RawMessage            `json:"update,omitempty"`
 }
 
 type nodePoolSeed struct {
 	resourceCollection[[]api.NodePool]
-	Create json.RawMessage `json:"create,omitempty"`
+	Create           json.RawMessage `json:"create,omitempty"`
+	CreateStatusCode int             `json:"createStatusCode,omitempty"`
+	UpdateStatusCode int             `json:"updateStatusCode,omitempty"`
 }
 
 type serverSeed struct {
-	Clusters  resourceCollection[[]api.Cluster] `json:"clusters"`
-	Create    json.RawMessage                   `json:"create,omitempty"`
-	NodePools nodePoolSeed                      `json:"nodePools,omitempty"`
+	Clusters         resourceCollection[[]api.Cluster] `json:"clusters"`
+	Create           json.RawMessage                   `json:"create,omitempty"`
+	NodePools        nodePoolSeed                      `json:"nodePools,omitempty"`
+	UpdateStatusCode int                               `json:"updateStatusCode,omitempty"`
 }
 
 type serverDump struct {
@@ -51,12 +56,15 @@ type serverDump struct {
 
 // Server owns one fixture's external records and write requests.
 type Server struct {
-	mu         sync.Mutex
-	clusters   resourceCollection[map[uuid.UUID]api.Cluster]
-	create     json.RawMessage
-	requests   []requestRecord
-	nodePools  resourceCollection[map[uuid.UUID]api.NodePool]
-	createPool json.RawMessage
+	mu               sync.Mutex
+	clusters         resourceCollection[map[uuid.UUID]api.Cluster]
+	create           json.RawMessage
+	requests         []requestRecord
+	nodePools        resourceCollection[map[uuid.UUID]api.NodePool]
+	createPool       json.RawMessage
+	createPoolStatus int
+	updatePoolStatus int
+	updateStatusCode int
 }
 
 // New returns an empty fake API with no lifecycle simulation.
@@ -73,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/clusters", handle(s, &s.clusters, s.listClusters))
 	mux.HandleFunc("GET /api/clusters/{clusterID}", handle(s, &s.clusters, s.getCluster))
 	mux.HandleFunc("POST /api/clusters", handle(s, &s.clusters, s.createCluster))
+	mux.HandleFunc("PATCH /api/clusters/{clusterID}", handle(s, &s.clusters, s.updateCluster))
 	mux.HandleFunc("DELETE /api/clusters/{clusterID}", handle(s, &s.clusters, s.deleteCluster))
 	mux.HandleFunc("GET /api/nodePools", handle(s, &s.nodePools, s.listNodePools))
 	mux.HandleFunc("GET /api/nodePools/{nodePoolID}", handle(s, &s.nodePools, s.getNodePool))
@@ -95,22 +104,35 @@ func handle[T any](s *Server, collection *resourceCollection[T], handler http.Ha
 	}
 }
 
+// validateStatusCodes requires configured failures to use HTTP error status codes.
+func (seed *serverSeed) validateStatusCodes() error {
+	for name, code := range map[string]int{
+		"clusters.statusCode":        seed.Clusters.StatusCode,
+		"nodePools.statusCode":       seed.NodePools.StatusCode,
+		"nodePools.createStatusCode": seed.NodePools.CreateStatusCode,
+		"nodePools.updateStatusCode": seed.NodePools.UpdateStatusCode,
+		"updateStatusCode":           seed.UpdateStatusCode,
+	} {
+		if code != 0 && (code < 400 || code > 599) {
+			return fmt.Errorf("%s must be an HTTP error status or zero", name)
+		}
+	}
+	return nil
+}
+
 // SeedFromYAML loads existing records and the declared defaults for newly created records.
 func (s *Server) SeedFromYAML(input string) error {
 	var seed serverSeed
 	if err := yaml.UnmarshalStrict([]byte(input), &seed); err != nil {
 		return fmt.Errorf("decode fake NVKE controller resources: %w", err)
 	}
-	if seed.Clusters.StatusCode != 0 && (seed.Clusters.StatusCode < 400 || seed.Clusters.StatusCode > 599) {
-		return fmt.Errorf("clusters.statusCode must be an HTTP error status or zero")
+	if err := seed.validateStatusCodes(); err != nil {
+		return err
 	}
 	for _, cluster := range seed.Clusters.Resources {
 		if cluster.ID == uuid.Nil || cluster.Name == "" {
 			return fmt.Errorf("seeded cluster requires a nonzero id and name")
 		}
-	}
-	if seed.NodePools.StatusCode != 0 && (seed.NodePools.StatusCode < 400 || seed.NodePools.StatusCode > 599) {
-		return fmt.Errorf("nodePools.statusCode must be an HTTP error status or zero")
 	}
 	for _, pool := range seed.NodePools.Resources {
 		if pool.ID == uuid.Nil || pool.ClusterID == uuid.Nil || pool.Name == "" {
@@ -144,10 +166,21 @@ func (s *Server) SeedFromYAML(input string) error {
 	s.create = seed.Create
 	s.nodePools.StatusCode = seed.NodePools.StatusCode
 	for _, pool := range seed.NodePools.Resources {
-		s.nodePools.Resources[pool.ID] = pool
+		s.nodePools.Resources[pool.ID] = normalizeNodePool(pool)
 	}
 	s.createPool = seed.NodePools.Create
+	s.createPoolStatus = seed.NodePools.CreateStatusCode
+	s.updatePoolStatus = seed.NodePools.UpdateStatusCode
+	s.updateStatusCode = seed.UpdateStatusCode
 	return nil
+}
+
+// normalizeNodePool omits zero surge values to match NVKE controller responses.
+func normalizeNodePool(pool api.NodePool) api.NodePool {
+	if pool.MaxSurge != nil && *pool.MaxSurge == 0 {
+		pool.MaxSurge = nil
+	}
+	return pool
 }
 
 // Dump snapshots stored records and deduplicated writes without counting read polling.
@@ -249,6 +282,70 @@ func (s *Server) createCluster(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, cluster)
 }
 
+func (s *Server) updateCluster(w http.ResponseWriter, r *http.Request) {
+	var body json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid cluster update request")
+		return
+	}
+	var request api.UpdateClusterRequest
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid cluster update request")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.requests = append(s.requests, requestRecord{Method: r.Method, Path: r.URL.Path, Update: body})
+	id, err := uuid.Parse(r.PathValue("clusterID"))
+	cluster, exists := s.clusters.Resources[id]
+	if err != nil || !exists {
+		writeError(w, http.StatusNotFound, "cluster not found")
+		return
+	}
+	if s.updateStatusCode != 0 {
+		writeError(w, s.updateStatusCode, http.StatusText(s.updateStatusCode))
+		return
+	}
+	if request.ControlPlaneKubernetesVersion != nil {
+		cluster.ControlPlaneKubernetesVersion = *request.ControlPlaneKubernetesVersion
+	}
+	if request.EnableCPNodeRecycling != nil {
+		cluster.EnableCPNodeRecycling = request.EnableCPNodeRecycling
+	}
+	if config := request.ControlPlaneConfig; config != nil {
+		if cluster.ControlPlaneConfig == nil {
+			cluster.ControlPlaneConfig = &api.ControlPlaneConfig{}
+		}
+		if config.DesiredCount != nil {
+			cluster.ControlPlaneConfig.DesiredCount = *config.DesiredCount
+		}
+		if config.SystemReservedMemory != nil {
+			cluster.ControlPlaneConfig.SystemReservedMemory = *config.SystemReservedMemory
+		}
+		if config.MaxSurge != nil {
+			cluster.ControlPlaneConfig.MaxSurge = config.MaxSurge
+		}
+		if infra := config.Infra; infra != nil {
+			if cluster.ControlPlaneConfig.Infra == nil {
+				cluster.ControlPlaneConfig.Infra = &api.InfraControlPlaneProvider{}
+			}
+			if infra.MachineTemplate != nil {
+				cluster.ControlPlaneConfig.Infra.MachineTemplate = infra.MachineTemplate
+			}
+			if infra.BootstrapFiles != nil {
+				cluster.ControlPlaneConfig.Infra.BootstrapFiles = infra.BootstrapFiles
+			}
+			if infra.PreKubeadmCommands != nil {
+				cluster.ControlPlaneConfig.Infra.PreKubeadmCommands = infra.PreKubeadmCommands
+			}
+		}
+	}
+	s.clusters.Resources[id] = cluster
+	writeJSON(w, http.StatusOK, cluster)
+}
+
 func (s *Server) listNodePools(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -280,6 +377,7 @@ func (s *Server) getNodePool(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, pool)
 }
 
+// createNodePool records a creation request and merges it with fixture defaults.
 func (s *Server) createNodePool(w http.ResponseWriter, r *http.Request) {
 	var request api.CreateNodePoolRequest
 	decoder := json.NewDecoder(r.Body)
@@ -291,6 +389,10 @@ func (s *Server) createNodePool(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.requests = append(s.requests, requestRecord{Method: r.Method, Path: r.URL.Path, CreateNodePool: &request})
+	if s.createPoolStatus != 0 {
+		writeError(w, s.createPoolStatus, http.StatusText(s.createPoolStatus))
+		return
+	}
 	if _, exists := s.clusters.Resources[request.ClusterID]; !exists {
 		writeError(w, http.StatusNotFound, "parent cluster not found")
 		return
@@ -323,16 +425,22 @@ func (s *Server) createNodePool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "cannot apply node pool create request")
 		return
 	}
+	pool = normalizeNodePool(pool)
 	s.nodePools.Resources[pool.ID] = pool
 	writeJSON(w, http.StatusCreated, pool)
 }
 
+// updateNodePool records PATCH requests and applies supported changes to seeded pools.
+// Configured failures leave the stored pool unchanged.
 func (s *Server) updateNodePool(w http.ResponseWriter, r *http.Request) {
 	var request api.UpdateNodePoolRequest
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&request); err != nil || request.DesiredNodeCount == nil || *request.DesiredNodeCount < 0 {
-		writeError(w, http.StatusBadRequest, "invalid node pool scale request")
+	if err := decoder.Decode(&request); err != nil ||
+		(request.DesiredNodeCount == nil && request.Infra == nil && request.RecycleBudget == nil &&
+			request.AutoModeDisabled == nil && request.MaxSurge == nil) ||
+		(request.DesiredNodeCount != nil && *request.DesiredNodeCount < 0) {
+		writeError(w, http.StatusBadRequest, "invalid node pool update request")
 		return
 	}
 	s.mu.Lock()
@@ -344,7 +452,30 @@ func (s *Server) updateNodePool(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "node pool not found")
 		return
 	}
-	pool.DesiredNodeCount = *request.DesiredNodeCount
+	if s.updatePoolStatus != 0 {
+		writeError(w, s.updatePoolStatus, http.StatusText(s.updatePoolStatus))
+		return
+	}
+	if request.DesiredNodeCount != nil {
+		pool.DesiredNodeCount = *request.DesiredNodeCount
+	}
+	if request.RecycleBudget != nil {
+		pool.RecycleBudget = *request.RecycleBudget
+	}
+	if request.AutoModeDisabled != nil {
+		pool.AutoModeDisabled = *request.AutoModeDisabled
+	}
+	if request.MaxSurge != nil {
+		pool.MaxSurge = request.MaxSurge
+	}
+	if request.Infra != nil {
+		pool.Infra = &api.InfraNodePoolProvider{
+			BootstrapFiles:     request.Infra.BootstrapFiles,
+			MachineTemplate:    request.Infra.MachineTemplate,
+			PreKubeadmCommands: request.Infra.PreKubeadmCommands,
+		}
+	}
+	pool = normalizeNodePool(pool)
 	s.nodePools.Resources[id] = pool
 	writeJSON(w, http.StatusOK, pool)
 }

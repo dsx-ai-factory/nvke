@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// This file translates datastore errors into public API diagnostics.
+
 package resource
 
 import (
@@ -20,14 +22,15 @@ const (
 	uidPointer                 = "/metadata/uid"
 	pageKeyParameter           = "pageKey"
 	pageSizeParameter          = "pageSize"
+	fieldSelectorParameter     = "fieldSelector"
+	versionParameter           = "version"
+	invalidPageKeyMessage      = "The page key is invalid."
 	propagationPolicyParameter = "propagationPolicy"
 
 	// Problem response codes.
 	alreadyExistsCode        = "alreadyExists"
 	bodyTooLargeCode         = "bodyTooLarge"
 	conflictCode             = "conflict"
-	datastoreUnavailableCode = "datastoreUnavailable"
-	deadlineFailedCode       = "deadlineFailed"
 	forbiddenCode            = "forbidden"
 	internalErrorCode        = "internalError"
 	invalidRequestCode       = "invalidRequest"
@@ -37,8 +40,8 @@ const (
 	pageExpiredCode          = "pageExpired"
 	preconditionFailedCode   = "preconditionFailed"
 	preconditionRequiredCode = "preconditionRequired"
-	projectionFailedCode     = "projectionFailed"
 	requestTimeoutCode       = "requestTimeout"
+	serviceUnavailableCode   = "serviceUnavailable"
 	unauthorizedCode         = "unauthorized"
 	unsupportedMediaTypeCode = "unsupportedMediaType"
 
@@ -52,23 +55,69 @@ const (
 	unexpectedBodyCode      = "unexpectedBody"
 )
 
+// ProblemCodes returns canonical problem identifiers for contract generation.
+func ProblemCodes() []string {
+	return []string{
+		alreadyExistsCode, bodyTooLargeCode, conflictCode, forbiddenCode, internalErrorCode,
+		invalidRequestCode, invalidResourceCode, methodNotAllowedCode, notFoundCode, pageExpiredCode,
+		preconditionFailedCode, preconditionRequiredCode, requestTimeoutCode, serviceUnavailableCode,
+		unauthorizedCode, unsupportedMediaTypeCode,
+	}
+}
+
+// FieldErrorCodes returns canonical field diagnostic identifiers for contract generation.
+func FieldErrorCodes() []string {
+	return []string{
+		identityMismatchCode, invalidCode, invalidJSONCode, invalidPreconditionCode,
+		invalidQueryCode, readOnlyCode, unexpectedBodyCode,
+	}
+}
+
 // FieldError identifies a public JSON field or query parameter with an approved diagnostic.
 type FieldError struct {
-	Field   string `json:"field,omitempty"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Field   string `json:"field,omitempty" description:"A JSON pointer into the body, or a query parameter name."`
+	Code    string `json:"code" description:"A stable identifier for the kind of failure."`
+	Message string `json:"message" description:"An explanation of the failure for a person."`
 }
 
 // Error is a sanitized problem response shared by direct and HTTP clients.
 type Error struct {
-	Status int          `json:"status"`
-	Code   string       `json:"code"`
-	Title  string       `json:"title"`
-	Errors []FieldError `json:"errors,omitempty"`
+	Status int          `json:"status" description:"The HTTP status code of the response."`
+	Code   string       `json:"code" description:"A stable identifier for the kind of problem."`
+	Title  string       `json:"title" description:"A summary of the problem for a person."`
+	Errors []FieldError `json:"errors,omitempty" description:"The fields or query parameters that caused the problem."`
+	cause  error
 }
 
 // Error returns the approved diagnostic without datastore details.
 func (e *Error) Error() string { return e.Title }
+
+// Unwrap retains the cause for direct callers without including it in public diagnostics.
+func (e *Error) Unwrap() error { return e.cause }
+
+// readFailure preserves the cause without mutating a shared public error.
+func readFailure[E any](err error) *Error {
+	public := *translate[E](err).(*Error)
+	public.cause = err
+	return &public
+}
+
+// listFailure distinguishes an unavailable backing collection from an absent named offering.
+func listFailure[E any](err error) error {
+	public := readFailure[E](err)
+	if public.Status == http.StatusNotFound {
+		public.Status = http.StatusServiceUnavailable
+		public.Code, public.Title = serviceUnavailableCode, "The service is temporarily unavailable."
+	}
+	return public
+}
+
+// projectionFailure keeps conversion details out of public diagnostics.
+func projectionFailure(err error) error {
+	public := problem(http.StatusInternalServerError, internalErrorCode, "The resource could not be returned.")
+	public.cause = err
+	return public
+}
 
 // problem constructs an error from diagnostics approved for public responses.
 func problem(status int, code, title string) *Error {
@@ -120,13 +169,66 @@ func translate[E any](err error) error {
 					e.Errors = append(e.Errors, FieldError{
 						Field: p, Code: invalidCode, Message: "The field does not satisfy the resource schema.",
 					})
+				} else if fieldError, ok := admissionPolicyError[E](cause); ok {
+					e.Errors = append(e.Errors, fieldError)
 				}
 			}
 		}
 		return e
 	default:
-		return problem(http.StatusServiceUnavailable, datastoreUnavailableCode, "The datastore is unavailable.")
+		return problem(http.StatusServiceUnavailable, serviceUnavailableCode, "The service is temporarily unavailable.")
 	}
+}
+
+// admissionPolicyDiagnostic is the approved diagnostic for one admission policy's denials.
+type admissionPolicyDiagnostic struct {
+	// denial is the fixed start of the policy's messageExpression. The API server reports configuration
+	// and evaluation failures under the same policy name with other messages, which stay unmapped.
+	denial string
+	// fieldError.Field is a datastore path, mapped to the public JSON shape like a schema cause.
+	fieldError FieldError
+}
+
+// admissionPolicyDiagnostics holds the approved diagnostic for each policy in config/admission/policies, by name.
+var admissionPolicyDiagnostics = map[string]admissionPolicyDiagnostic{
+	"unique-node-profile.service.nvke.nvidia.com": {
+		denial: "node profile ",
+		fieldError: FieldError{
+			Field: "spec.tag", Code: invalidCode, Message: "Another node profile already publishes this profile and tag.",
+		},
+	},
+}
+
+// admissionPolicyError maps a ValidatingAdmissionPolicy denial to its approved diagnostic.
+// The API server reports a denial as a cause with no field and the message
+// "ValidatingAdmissionPolicy '<name>' [with binding '<binding>'] denied request: <message>".
+func admissionPolicyError[E any](cause metav1.StatusCause) (FieldError, bool) {
+	if cause.Field != "" {
+		return FieldError{}, false
+	}
+	rest, ok := strings.CutPrefix(cause.Message, "ValidatingAdmissionPolicy '")
+	if !ok {
+		return FieldError{}, false
+	}
+	name, rest, ok := strings.Cut(rest, "'")
+	if !ok {
+		return FieldError{}, false
+	}
+	diagnostic, ok := admissionPolicyDiagnostics[name]
+	if !ok {
+		return FieldError{}, false
+	}
+	_, message, ok := strings.Cut(rest, " denied request: ")
+	if !ok || !strings.HasPrefix(message, diagnostic.denial) {
+		return FieldError{}, false
+	}
+	field, ok := publicPath[E](diagnostic.fieldError.Field)
+	if !ok {
+		return FieldError{}, false
+	}
+	fieldError := diagnostic.fieldError
+	fieldError.Field = field
+	return fieldError, true
 }
 
 // publicPath checks a datastore field against the public JSON type using a null-valued probe.

@@ -5,6 +5,7 @@ package charts
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -192,5 +193,22 @@ func TestExtract_MatchesTheSourceTree(t *testing.T) {
 		if err := Extract(name, dir); err == nil {
 			t.Error("Extract into a non-empty directory must fail")
 		}
+	}
+}
+
+func TestExtract_ControllerCarriesItsCRDs(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "controller")
+	if err := Extract(NVKEController, dir); err != nil {
+		t.Fatal(err)
+	}
+	crds, err := filepath.Glob(filepath.Join(dir, "files", "crds", "internal.nvke.nvidia.com_*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(crds) != 3 {
+		t.Errorf("extracted controller chart has %d release CRDs, want 3: %v", len(crds), crds)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "charts")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("extracted controller chart has a charts/ directory (err = %v); it declares no dependencies", err)
 	}
 }

@@ -31,11 +31,9 @@ on:
   push:
     branches:
       - main
-    # Component tags, per the monorepo convention in agent/Makefile: agent
-    # releases are tagged agent/vX.Y.Z, not a bare vX.Y.Z.
     tags:
-      - "agent/v[0-9]+.[0-9]+.[0-9]+"
       - "agent/v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch: {}
 
 permissions: {}
@@ -88,7 +86,7 @@ jobs:
       # go.work carries the highest Go version of any member module, so the
       # toolchain it selects satisfies all of them.
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: true
@@ -108,7 +106,7 @@ jobs:
           echo "oras_version=$(make --no-print-directory print-ORAS_VERSION)" >> "$GITHUB_OUTPUT"
 
       - name: Set up ORAS
-        uses: oras-project/setup-oras@5e2f2482b30b0cb3e14e67f89a80c88c659a7c63 # v2.0.3
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
         with:
           version: ${{ steps.versions.outputs.oras_version }}
 
@@ -118,26 +116,25 @@ jobs:
         env:
           # NVKE_GITHUB_PUBLISH names the components whose releases go to GHCR;
           # see docs/artifact-publication.md. Unset means every component but os-image.
-          GITHUB_PUBLISH: ${{ contains(format(',{0},', vars.NVKE_GITHUB_PUBLISH || 'root,controller,cli,agent,cluster-api-provider-provisioned,nktp'), ',agent,') }}
+          GITHUB_PUBLISH: ${{ contains(format(',{0},', vars.NVKE_GITHUB_PUBLISH || 'root,controller,cli,agent,cluster-api-provider-provisioned'), ',agent,') }}
         run: |
           set -euo pipefail
 
           # The same value agent/Makefile derives, computed once here so the
           # string stamped into the binary and the string in the registry tag
           # cannot disagree. On an untagged commit this is v0.2.0-4-gdeadbee;
-          # with no agent/v* tag reachable at all, the short sha.
-          version="$(git describe --match 'agent/v*' --tags --always 2>/dev/null || git rev-parse --short HEAD)"
-          version="${version#agent/}"
+          # with no v* tag reachable at all, the short sha.
+          version="$(release/hack/describe-version.sh "${GITHUB_SHA}")"
 
-          # A tag ref carries a slash (agent/v0.3.0), which is not legal in a
-          # registry tag, so the component prefix is stripped here too. sha- and
-          # edge are the hand-off agent/Makefile reads; the version alias is
-          # the GitHub publication.
+          # sha- and edge are the hand-off agent/Makefile reads; the version
+          # alias is the GitHub publication.
           aliases=("sha-${GITHUB_SHA}")
           if [[ "${GITHUB_REF}" == refs/heads/main ]]; then
             aliases+=("edge")
-          elif [[ "${GITHUB_REF}" == refs/tags/* && "${GITHUB_PUBLISH}" == "true" ]]; then
-            aliases+=("${GITHUB_REF_NAME#agent/}")
+          elif [[ "${GITHUB_REF}" == refs/tags/v* && "${GITHUB_PUBLISH}" == "true" ]]; then
+            # Bare tags only: an agent/v* RC is versioned by a describe such as
+            # vX.Y.Z-beta.N-K-g<commit>, which names no release to alias.
+            aliases+=("${version}")
           fi
 
           {
@@ -154,7 +151,8 @@ jobs:
         working-directory: agent
         env:
           CGO_ENABLED: "0"
-        run: make build-all VERSION=${{ steps.meta.outputs.version }}
+          BUILD_VERSION: ${{ steps.meta.outputs.version }}
+        run: make build-all VERSION="${BUILD_VERSION}"
 
       - name: Verify binaries
         working-directory: agent

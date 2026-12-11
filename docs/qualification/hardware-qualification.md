@@ -16,6 +16,10 @@ This is the operator's guide: how to start a run, follow it, and read what it
 leaves behind. [hardware-qualification-design.md](hardware-qualification-design.md) explains how
 the lane works inside, and [triage.md](triage.md) covers a failed run.
 
+The OS images resolved from `release/registry.yaml` are private internal
+artifacts. These qualification instructions assume access to them. For your
+own installation, [build and host a node OS image](../operate/build-node-images.md).
+
 ## Ways to run it
 
 | Route | Use it for | What it qualifies | What you need |
@@ -80,7 +84,7 @@ The inputs you usually set:
 | `stage` | `full` | How far to go. See [Stages](#stages). |
 | `dry-run` | `false` | Plan and check without taking a machine. |
 | `nvke-version` | empty | The `nvke` tag to qualify, such as `v0.22.0-beta.1`. Empty takes `QUALIFY_E2E_NVKE_VERSION`, then the highest tag. |
-| `resolution` | `commitDescribe` | `commitDescribe` describes each component at the commit `nvke-version` points at, which is how a beta is qualified. A release qualification sets `gitTag`. |
+| `resolution` | `commitDescribe` | `commitDescribe` describes each component at the commit `nvke-version` points at, which on a tagged commit is that tag, so it qualifies a release or a beta, and an RC through the beta it was cut from. `gitTag` takes the highest `v*` tag in the repository instead. |
 | `keep-site` | `false` | Keep the site node, and a failed tenant's nodes, to debug. Delete them by hand afterwards. |
 | `image-registry` | `nvcr` | Where the controller and capi-provisioned images are pulled from: `nvcr` or `ghcr`. |
 
@@ -107,6 +111,7 @@ Add a label to a pull request from a branch of this repository:
 | `qualify-e2e` | the scope in `QUALIFY_E2E_SCOPE`, or `golden-path` when that is unset |
 | `qualify-e2e-l40s` | the `l40s` scope |
 | `qualify-e2e-dsx` | the `dsx` scope |
+| `qualify-e2e-dsx-gb300` | the `dsx-gb300` scope, at stage `full` by default |
 | `qualify-e2e-dry-run` | a dry run |
 
 A pull request has no dispatch inputs, so a labelled run takes them from the
@@ -125,6 +130,30 @@ plan's, and `QUALIFY_E2E_DEPLOY_PATH_REF` installs another deploy path. Unset
 both after the label run that needed them. `QUALIFY_E2E_NGC_ORG` and
 `QUALIFY_E2E_NODE_USER` apply by design. It runs in the `forge-nightly`
 environment, which needs no approval. A beta is cut once a night.
+
+Every beta tag push also starts the
+[`Qualify perf`](../../.github/workflows/qualify-perf.yml) workflow, which
+checks the day first. On the days named in the repository variable
+`NVKE_PERF_WEEKDAYS` it runs scope `perf` on the NVKE Scale site with the
+settings of a beta tag push, in `forge-nightly`. On any other day its run ends
+after the day check. `NVKE_PERF_WEEKDAYS` holds day names as
+`LC_ALL=C date -u +%a` prints them, separated by spaces, such as `Thu` or
+`Mon Thu`, and no perf run starts while it is unset. Days are UTC. A perf run
+posts its own Slack thread for the tag, records its results under the beta, and
+has no part in RC promotion. A second beta pushed on a perf day starts a second
+perf run. To run a failed perf run again use **Re-run failed jobs**, which
+keeps the day decision; **Re-run all jobs** checks the day again.
+
+Every real perf run shares one queue, whether a beta tag, a dispatch or a label
+run started it. Only one perf run holds the NVKE Scale site, one more can wait,
+and a newer one replaces the one waiting. A dry run takes no machine and stays
+out of that queue.
+[GitHub's concurrency docs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+do not say whether a job holds its concurrency slot while it waits for
+approval, so a dispatch or label run waiting for approval may keep its place.
+Approve or cancel it promptly, or it can hold up the weekly perf run. To start
+the perf stream by hand, [dispatch the workflow](#dispatch-the-workflow) with
+`-f scope=perf`.
 
 ### What a CI run leaves behind
 
@@ -154,9 +183,17 @@ locally, instead of pushing and waiting on CI for each try. `--keep-site` and
 
 Run it only on code you wrote, or have reviewed as you would before approving
 a `forge` deployment. The checkout's script, Makefiles, Dockerfiles and suite
-run with your whole environment, including `FORGE_API_KEY`, `NGC_API_KEY` and
-`GITHUB_TOKEN`, and your Teleport login. In CI the `forge` environment's
-approval is what gates that access for code from a fork; here nothing does.
+run with your whole environment and your Teleport login: `FORGE_API_KEY`, a
+registry credential such as `NGC_API_KEY` or `GITHUB_TOKEN` if you set one,
+and anything else your shell exports, cloud credentials and kubeconfigs
+included. In CI the `forge` environment's approval is what gates that access
+for code from a fork; here nothing does.
+
+Export only what the run needs. [Get the site's values](#1-get-the-sites-values)
+lists it: a `--from-source` run needs `FORGE_API_KEY` and a Teleport login, and
+no registry credential. A credential the run does not use is still in reach of
+everything it runs, so leave `NGC_API_KEY` and `GITHUB_TOKEN` unset unless
+[Registry](#registry) says the run pulls with them.
 
 ### 1. Get the site's values
 
@@ -177,7 +214,8 @@ export FORGE_SSH_KEY_GROUP_ID=<site-1 key group id>
 export FORGE_INSTANCE_TYPE_CPU_ID=<site-1 cpu type id>
 export FORGE_INSTANCE_TYPE_GPU_ID=<site-1 gpu type id>
 
-# Yours: the site-1 jump host, and one of the Logins `tsh status` lists.
+# Yours: the site-1 jump host, and one of the Logins `tsh status` lists:
+# the Unix account, not your Teleport user name.
 export FORGE_JUMP_HOST=<jump host>
 export FORGE_TELEPORT_LOGIN=<login>
 
@@ -230,6 +268,17 @@ go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1
 `--stream` and `--stage` are required. `go run ./release/cmd/qualify local
 --help` lists every flag, and [Flags](#flags) describes them.
 
+Unless you pass `--plan`, the stream is looked up in the plan of `--scope`,
+which is `full` unless you name another. With `--plan`, it is looked up in that
+file and `--scope` is ignored. The `full` scope includes the Kubernetes 1.37
+streams, so `--scope` is optional for them. To plan only that minor, name the
+`kube-1.37` scope. A stream outside the scope you name stops the run with
+`stream ... not found`:
+
+```bash
+go run ./release/cmd/qualify local --scope kube-1.37 --stream forge-l40s-amd64-ubuntu-24.04-kube-1.37 --stage full --from-source
+```
+
 `--from-source` builds the controller, nvkectl and capi-provisioned from your
 working tree, uncommitted changes included, and names their images under
 `localhost/nvke`, so no registry login is needed. The OS image, and the
@@ -263,18 +312,21 @@ names another.
 | `steps.env` | What each step resolved |
 | `e2e-config.yaml`, `site-inputs/` | The suite's config, and the archives the site was given |
 | diagnostics | On a failure, what the suite collected |
+| `kaps-bench-results.tar.gz` | kaps-bench's output dir from every recipe it ran, absent when no recipe got far enough for kaps-bench to write one |
+| `qualify-e2e-artifacts/kube-bench/` | With `--tenant-gpu-runtime`, the tenant's kube-bench scan: `results.json` with every node's report, and `summary.txt` |
 
 A run that fails once its stream is chosen still writes
 `qualify-result.json`, errored when the suite never wrote a report, as the
 workflow's record step does. A dry run writes no `e2e-config.yaml` and no
 result.
 
-The jump hosts and the token issuer are scrubbed from the text files (the log,
+The jump hosts, the token issuer and the OpenSearch endpoint and password are scrubbed from the text files (the log,
 the JUnit and JSON reports, `tenant-diagnostics.json` and
 `site-cluster-state.txt`) before they are moved there. Nothing else is
 scrubbed: those files still carry node addresses, the Forge ids, the NGC org
-and the Teleport login, and `nvkectl-diagnostics.tar.gz` and the
-`site-bundle*` files are moved as the suite wrote them. Only
+and the Teleport login, and `nvkectl-diagnostics.tar.gz`,
+`kaps-bench-results.tar.gz`, `qualify-e2e-artifacts/` and the `site-bundle*`
+files are moved as the suite wrote them. Only
 `qualify-result.json` is fit to attach to a pull request.
 
 When anything was built, the result is written from `plan-as-run.json`, so it
@@ -296,6 +348,98 @@ at untracked files, which a build can still pick up.
 | Pull published images instead of building | drop `--from-source`, and log in to a registry; see [Registry](#registry) |
 | Keep the machines to debug | `--keep-site` or `--keep-tenant`; delete them in Forge afterwards |
 
+### Examples
+
+Each runs from the repository root with the site's values loaded. Add
+`--dry-run` to any of them to run the checks without taking a machine.
+
+Choose a stream:
+
+```bash
+# L40S on Ubuntu 26.04 (site-1)
+go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-26.04-kube-1.36 --stage full --from-source
+
+# GB200 with an amd64 site controller (site-2); the tenant is still arm64 GB200
+go run ./release/cmd/qualify local --stream forge-gb200-amd64-ubuntu-24.04-kube-1.36 --stage full --from-source
+```
+
+Stop at an earlier stage; [Stages](#stages) says what each shows:
+
+```bash
+# The node boots the OS image and answers over SSH
+go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage provision --from-source
+
+# The NVKE stack installs and the controller answers; no tenant
+go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage deployment --from-source
+```
+
+Keep the machines to debug. Either way they outlive the run and must be
+deleted in Forge by hand:
+
+```bash
+# The site node, and a tenant whose specs failed
+go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage full --from-source --keep-site
+
+# Every tenant and its site; the tenant-deletion spec is skipped
+go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage full --from-source --keep-tenant
+```
+
+Choose what is built and what is pulled. Anything pulled needs the registry's
+credential; see [Registry](#registry):
+
+```bash
+# Build the controller; pull nvkectl and capi-provisioned from NVCR
+go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage full --build controller
+
+# Build nothing; pull everything the plan names from NVCR
+go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage full
+```
+
+Choose the versions:
+
+```bash
+# A tag other than the highest, with its published images
+go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage full --version v0.24.0-beta.4
+
+# A published OS image in place of the one the plan names
+go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage full --from-source \
+  --overrides os-image-amd64=<published qcow2 url>
+
+# Exactly the plan an earlier run used
+go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage full --from-source \
+  --plan <run directory>/plan.json
+
+# A version whose artifacts are still being published, asked for again every 30 seconds for up to 45 minutes
+go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage full --version <tag> --wait 45m
+```
+
+Change what the plan does not decide:
+
+```bash
+# Install another published controller; the result still records the plan's.
+# The controller is pulled, so this needs NVCR access and cannot be --from-source.
+QUALIFY_E2E_SITE_CONTROLLER_VERSION=<version> go run ./release/cmd/qualify local \
+  --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage full --build cli,capi-provisioned
+
+# Export the deploy path from another commit than the controller's
+SITE_DEPLOY_PATH_REF=<commit> go run ./release/cmd/qualify local \
+  --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage full --from-source
+
+# An OS image from another pipeline, which bakes its own account
+go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage full --from-source --node-user <account>
+
+# Keep the run's files somewhere other than the user cache
+go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1.36 --stage full --from-source --run-dir <dir>
+```
+
+Some combinations are refused before anything is built:
+
+- `--overrides` for a component that is built, since its version is the
+  commit: `--from-source` with `--overrides controller=<version>`.
+- `--plan` with `--version` or `--overrides`, since `--plan` skips planning.
+- `QUALIFY_E2E_SITE_CONTROLLER_VERSION` with `--from-source`, since the
+  controller it names is pulled and `--registry local` pulls nothing.
+
 ### Flags
 
 | Flag | Default | What it does |
@@ -307,6 +451,7 @@ at untracked files, which a build can still pick up.
 | `--dry-run` | off | plans, verifies, resolves and stages the site inputs, then prints the suite's arguments without taking a machine |
 | `--keep-site` | off | keeps the site node after the run, pass or fail, and a tenant whose specs failed |
 | `--keep-tenant` | off | keeps every tenant, passed or not, and the site node they hang off. The spec that deletes a tenant is skipped, so tenant deletion is not tested |
+| `--tenant-gpu-runtime` | off | installs the GPU runtime on the tenant with AICR, then runs AICR's deployment checks, a kube-bench scan of the tenant that reports its findings without failing (results in `<run-dir>/qualify-e2e-artifacts/kube-bench/`), and the tenant GPU checks. It installs only on GB200 and Ubuntu 24.04 and skips with the reason elsewhere. Every timeout grows by the 65 minutes the two specs may take. It needs `aicr`, `helm`, `kubectl`, and `timeout` or `gtimeout` (see [Tools](#tools)) |
 | `--plan FILE` | plan `--scope` | reads that plan instead of planning |
 | `--scope`, `--subject` | `full`, `nvke` | what to plan when `--plan` is not given |
 | `--version` | the highest version | the version of the subject to plan, as `qualify plan --version` takes it |
@@ -318,11 +463,40 @@ at untracked files, which a build can still pick up.
 | `--wait` | `0` | how long to keep asking for an artifact that is not published yet, registry images and CDN files alike, every 30 seconds |
 | `--run-dir DIR` | under the user cache | where the run's files are kept |
 
-Whatever `--keep-site` or `--keep-tenant` keeps must be deleted by hand. Neither
-kept node can be logged into over SSH once the run ends. The site node holds the
-run's public key, but the private half never leaves the suite's process. A
-tenant node holds no key at all, and the image locks the account. Each one's
+Whatever `--keep-site` or `--keep-tenant` keeps must be deleted by hand.
+
+With either flag the site node's SSH key is written to
+`<run-dir>/node-keys/<node>.key`, readable only by you, and where the suite
+keeps the node its log names the key, the node's address and the login to use. That key logs into the node through the same
+jump host the run used, and the node holds the site's admin kubeconfig at
+`/var/lib/nke-e2e/site.kubeconfig`, so treat the key as an admin credential and
+delete it with the node:
+
+```bash
+ssh -i <run-dir>/node-keys/<node>.key \
+  -o ProxyCommand="tsh ssh --proxy ${FORGE_TELEPORT_PROXY} ${FORGE_TELEPORT_LOGIN}@${FORGE_JUMP_HOST} nc %h %p" \
+  <login>@<node address>
+sudo KUBECONFIG=/var/lib/nke-e2e/site.kubeconfig kubectl get nodes
+```
+
+That is site-1's route. For a node kept on site-2, as a GB200 run's is, use
+`FORGE_SITE_2_JUMP_HOST` and `FORGE_SITE_2_TELEPORT_LOGIN` in the
+`ProxyCommand` instead.
+
+`scp` takes the same `-i` and `-o ProxyCommand`. The workflow never writes the
+key. A tenant node holds no key at all, and the image locks the account; its
 serial console, which carries cloud-init's output, is the way in.
+
+Beside the key, `<run-dir>/node-keys/<node>.json` records how the node is
+reached: its address, login and jump host, and the kept kubeconfig, with no
+credential. `qualify validate` reads it to run the
+[validation image](../../controller/test/e2e/README.md#from-a-workstation)
+against the kept management cluster, through the same jump host, with the run's versions:
+
+```bash
+go run ./release/cmd/qualify validate --run-dir <run-dir>          # creates and deletes only the DNS probe pod
+go run ./release/cmd/qualify validate --run-dir <run-dir> --full   # also the specs that create other objects
+```
 
 ### What it reads from your shell
 
@@ -342,6 +516,9 @@ Teleport login on each are your own, plus the Forge API key, which is secret.
 | `docker` | Building the site images, and pulling them unless every one is built. The controller image cross-compiles for the site's architecture, which needs BuildKit (Docker Desktop's default). Building capi-provisioned for an architecture other than the host's also runs that architecture's binaries, which needs QEMU emulation: Docker Desktop has it, and on Linux install it with `docker run --privileged --rm tonistiigi/binfmt --install arm64,amd64` | Yes |
 | `tsh` | Reaching the site's jump host through Teleport | Yes |
 | `oras` | Pulling nvkectl when it is not built | No; only that path needs it |
+| `aicr`, `helm`, `kubectl` | Installing the tenant GPU runtime, with `--tenant-gpu-runtime`. `aicr` is pinned in `make/tool-versions.mk` | Yes, with that flag |
+| `helm`, `kubectl` | Installing Prometheus on the tenant before kaps-bench runs, for a stream that lists `kapsBenchRecipes` | Yes, for that stream |
+| `timeout` or `gtimeout` | AICR's nvsentinel install, with `--tenant-gpu-runtime`. macOS has neither; `brew install coreutils` provides `gtimeout` | Yes, with that flag |
 
 #### Teleport
 
@@ -365,11 +542,16 @@ ids are set, and a GB200 stream needs it.
 | `FORGE_SITE_ID`, `FORGE_VPC_ID`, `FORGE_SUBNET_ID` | site-1 | The site, and the VPC and subnet its machines attach to |
 | `FORGE_SSH_KEY_GROUP_ID` | site-1 | The key group for serial console access. It grants no shell on a node. |
 | `FORGE_INSTANCE_TYPE_CPU_ID`, `FORGE_INSTANCE_TYPE_GPU_ID` | site-1 | The CPU and GPU (L40S) machine types |
-| `FORGE_JUMP_HOST`, `FORGE_TELEPORT_LOGIN` | site-1 | The jump host in front of the machines, and your Teleport login on it (one of the Logins `tsh status` lists) |
+| `FORGE_JUMP_HOST`, `FORGE_TELEPORT_LOGIN` | site-1 | The jump host in front of the machines, and your Teleport login on it: one of the Logins `tsh status` lists, which is a Unix account. Your Teleport user name, often an email address, is refused with "access denied" |
 | `FORGE_SITE_2_SITE_ID`, `FORGE_SITE_2_VPC_ID`, `FORGE_SITE_2_VPC_PREFIX_ID` | site-2 | The site, and the VPC and VPC prefix its machines attach to |
 | `FORGE_SITE_2_SSH_KEY_GROUP_ID` | site-2 | As for site-1 |
 | `FORGE_SITE_2_INSTANCE_TYPE_CPU_AMD64_ID`, `FORGE_SITE_2_INSTANCE_TYPE_CPU_ARM64_ID`, `FORGE_SITE_2_INSTANCE_TYPE_GPU_GB200_ID` | site-2 | The machine types: a site controller of either architecture, and the arm64 GB200 tenant |
 | `FORGE_SITE_2_JUMP_HOST`, `FORGE_SITE_2_TELEPORT_LOGIN` | site-2 | As for site-1 |
+| `FORGE_PERF_API_KEY` | perf | The Forge API key for the NVKE Scale org. Secret. `environments/forge-perf.yaml` names it as its key variable, so a run against that environment reads it in place of `FORGE_API_KEY`. |
+| `FORGE_PERF_ORG_ID`, `FORGE_PERF_SITE_ID`, `FORGE_PERF_VPC_ID`, `FORGE_PERF_SUBNET_ID` | perf | The NVKE Scale org and site, and the VPC and subnet its machines attach to |
+| `FORGE_PERF_SSH_KEY_GROUP_ID`, `FORGE_PERF_INSTANCE_TYPE_CPU_ID` | perf | The key group, and the high memory CPU machine type the stream uses for every node |
+| `FORGE_PERF_JUMP_HOST`, `FORGE_PERF_TELEPORT_LOGIN` | perf | The jump host in front of the machines, and the login on it. The login defaults to `root`. |
+| `FORGE_PERF_CONTROL_PLANE_VIP` | perf | Address the tenant's control-plane nodes share, needed when `tenantControlPlaneNodes` is above 1 |
 
 #### Registry
 
@@ -380,6 +562,10 @@ Where the site images come from is set by `--registry`.
 | `nvcr`, the default | `NGC_API_KEY`, `QUALIFY_E2E_NGC_ORG` (or `--ngc-org`), and `docker login nvcr.io` |
 | `ghcr` | `GITHUB_ACTOR`, `GITHUB_TOKEN`, and `docker login ghcr.io`, and the NVCR access above as well: verify checks the plan's locations, which are on NVCR, and an nvkectl that is not built is pulled from NVCR. GHCR carries released tags only, so this suits a release `--version` or a `--plan` resolved by tag, not the default plan, which names unreleased commits |
 | `local`, the default with `--from-source` | Nothing; every image is built |
+
+Create `NGC_API_KEY` in the org `QUALIFY_E2E_NGC_ORG` names. A key from
+another org still passes `docker login nvcr.io`, then gets 401 or `denied` on
+every image the run pulls.
 
 Planning needs `QUALIFY_E2E_NGC_ORG` whatever the registry, because
 `release/registry.yaml` names the artifacts by it. A run given `--plan` and
@@ -393,6 +579,10 @@ Planning needs `QUALIFY_E2E_NGC_ORG` whatever the registry, because
 | `QUALIFY_E2E_SITE_CONTROLLER_VERSION` | The plan's controller | The site controller version, in place of the one the plan names |
 | `SITE_DEPLOY_PATH_REF` | The controller's commit | The commit the deploy path is exported from |
 | `NVKE_CONTROLLER_NAMESPACE`, `NVKE_CONTROLLER_SERVICE` | `nvke-controller` | The name the controller is installed under. A release cut before the rename uses `nke-controller`. |
+| `E2E_KAPS_BENCH_DIR` | None | Absolute path of a kaps-bench folder holding the `kaps-bench` binary and its package cache, `cache`. A stream that lists `kapsBenchRecipes`, such as perf, needs it; at stage `full`, the only stage that runs them, the suite checks it before a machine is taken. CI stages it for the perf stream. |
+| `E2E_KAPS_BENCH_RECIPES_ROOT` | None | Recipe package the recipes are read from, as `oci://<repo>:<commit-sha>@sha256:<digest>`, already in that `cache`. A stream that lists `kapsBenchRecipes` needs it. For the perf stream, CI runs `kaps-bench validate` on each recipe against `KAPS_RECIPES_ROOT` in `make/tool-versions.mk` before a machine is taken, and pins the package the first validate resolves. |
+| `KB_OPENSEARCH_URL` | None | OpenSearch endpoint kaps-bench also publishes its results to. Secret. Unset publishes nothing. |
+| `KB_OPENSEARCH_USER`, `KB_OPENSEARCH_PASS` | None | Basic auth for that endpoint. Secret. Uploaded files keep the user name readable. |
 
 ### How it stays the same run as CI
 
@@ -542,7 +732,7 @@ bash $SCRIPT run
 go test -v -timeout 220m . -args -ginkgo.label-filter="site-controller && !nico-dsx" -ginkgo.timeout=150m -ginkgo.v -ginkgo.fail-on-empty -ginkgo.no-color -ginkgo.junit-report=qualify-e2e.junit.xml -ginkgo.json-report=qualify-e2e.report.json -e2e.config=$RUN/e2e-config.yaml -e2e.environment=forge -e2e.site-stage=full -e2e.versions="controller=<commit>,cli=<commit>,capi-provisioned=<commit>,os-image-bootloader-amd64=<url>,os-image-amd64=<url>,...,kube=1.36.3,cni-ovn=2.4.2,..." -e2e.capabilities=arch=amd64,gpu=l40s
 
 bash $SCRIPT withhold
-#    scrubs the jump hosts and the token issuer from the log, the reports,
+#    scrubs the jump hosts, the token issuer and the OpenSearch endpoint and password from the log, the reports,
 #    tenant-diagnostics.json and site-cluster-state.txt
 bash $SCRIPT artifacts
 #    lists what the suite wrote in controller/test/e2e/, which is moved to $RUN
@@ -605,10 +795,38 @@ job; `qualify local` runs the one stream you name.
 
 | Scope | Streams |
 |---|---|
-| `golden-path` | Ubuntu 24.04 on GB200, amd64 and arm64 site controllers, at site-2 |
-| `l40s` | Ubuntu 24.04 on L40S, amd64, at site-1 |
-| `dsx` | the DSX datahall |
-| `full` | every Forge stream: GB200 and L40S on Ubuntu 24.04 and 26.04 |
+| `golden-path` | Ubuntu 24.04 on GB200, amd64 and arm64 site controllers, at site-2, on Kubernetes 1.36 and 1.37 |
+| `l40s` | Ubuntu 24.04 on L40S, amd64, at site-1, on Kubernetes 1.36 and 1.37 |
+| `dsx` | the DSX datahalls, except GB300 |
+| `dsx-gb300` | GB300 on the third DSX datahall |
+| `perf` | the performance stream on the NVKE Scale Forge site: a tenant with three control-plane nodes, 20 workers and two monitoring nodes |
+| `full` | every Forge stream except the perf one: GB200 and L40S on Ubuntu 24.04 and 26.04, on Kubernetes 1.36 and 1.37 |
+| `kube-1.37` | every Forge stream on Kubernetes 1.37, without the 1.36 ones |
+
+A `kube` override, such as `--overrides kube=1.36.3`, goes only to the streams on
+that version's minor, and the streams of another minor resolve as usual. An
+override that no stream in the scope is on fails the plan. A tag cut before the
+1.37.2 lock landed, which includes every release-0.21 to release-0.23 tag, is
+qualified by dispatching from its release branch, because planning it from
+`main` on a Forge scope fails.
+
+The perf stream holds the NVKE Scale site for hours, so only a beta tag pushed
+on a perf day (through `Qualify perf`), a dispatch that names `perf`, or a run
+that takes its scope from the repository variable `QUALIFY_E2E_SCOPE` while it
+is `perf`, such as a `qualify-e2e` label run, runs it, and `full` leaves it
+out. A stream can also carry
+`parameters` in `release/policy.yaml`: the environment file it runs against,
+the workers its tenant gets, the monitoring nodes beside them
+(`monitoringWorkers`, two on the perf stream, kept for the benchmark's
+Prometheus), the control-plane nodes its tenant gets (`tenantControlPlaneNodes`,
+one when unset, and above 1 only on Forge with `FORGE_PERF_CONTROL_PLANE_VIP` set), the suite's timeout, the TestGrid group it
+publishes to, which is `nvke-scale` for the perf stream, and the kaps-bench
+recipes (`kapsBenchRecipes`, such as `nvke-scale/cluster-density-v2`) the suite runs on the
+tenant once its checks pass, after it installs Prometheus in `monitoring` on a
+tenant that has none. The plan records them,
+and the stream's result says which it ran with. The job's timeout and the timeout of
+`go test` follow from the suite's, so they cannot be set to disagree.
+Each kaps-bench run and each validate before it gets `tenantWorkers` as `--env NODE_COUNT`, so a stream that lists `kapsBenchRecipes` sets `tenantWorkers`.
 
 ## Stages
 

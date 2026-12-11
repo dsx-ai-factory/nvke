@@ -6,7 +6,9 @@ package activities
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -24,11 +26,13 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	nicov1 "github.com/dsx-ai-factory/cluster-api-provider-nico/api/v1alpha1"
-	enginev1 "github.com/dsx-ai-factory/nvke/management-engine/apis/v1"
+
+	internalv1 "github.com/dsx-ai-factory/nvke/controller/k8s-apis/v1"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/failuredomains"
 	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
@@ -700,7 +704,7 @@ func newCAPIMachineCreateClient(t *testing.T, objects ...client.Object) client.C
 	require.NoError(t, corev1.AddToScheme(scheme))
 	require.NoError(t, clusterv1.AddToScheme(scheme))
 	require.NoError(t, nicov1.AddToScheme(scheme))
-	require.NoError(t, enginev1.AddToScheme(scheme))
+	require.NoError(t, internalv1.AddToScheme(scheme))
 	return fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithObjects(objects...).
@@ -711,26 +715,26 @@ func newCAPIMachineCreateClient(t *testing.T, objects ...client.Object) client.C
 // NodePoolRelease and the MachineImage it boots.
 func testNicoWorkerRelease(name, ipxe, userData string) []client.Object {
 	return []client.Object{
-		&enginev1.MachineImage{
+		&internalv1.MachineImage{
 			ObjectMeta: metav1.ObjectMeta{Name: name + "-image"},
-			Spec: enginev1.MachineImageSpec{
-				OperatingSystem: enginev1.OperatingSystem{Family: "ubuntu", Version: "24.04"},
+			Spec: internalv1.MachineImageSpec{
+				OperatingSystem: internalv1.OperatingSystem{Family: "ubuntu", Version: "24.04"},
 				Architecture:    "amd64",
 				BuildDate:       "2026-01-01",
-				NICo:            enginev1.NICoBoot{IPXEScript: ipxe},
+				NICo:            internalv1.NICoBoot{IPXEScript: ipxe},
 			},
 		},
-		&enginev1.NodePoolRelease{
+		&internalv1.NodePoolRelease{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: name,
 				Annotations: map[string]string{
-					enginev1.MachineInitKubernetesVersionAnnotation:         "",
-					enginev1.MachineInitKubernetesVersionInjectedAnnotation: "true",
+					internalv1.MachineInitKubernetesVersionAnnotation:         "",
+					internalv1.MachineInitKubernetesVersionInjectedAnnotation: "true",
 				},
 			},
-			Spec: enginev1.NodePoolReleaseSpec{
-				MachineImageRef: enginev1.MachineImageReference{Name: enginev1.ResourceName(name + "-image")},
-				MachineInit:     enginev1.MachineInit{UserDataTemplate: userData},
+			Spec: internalv1.NodePoolReleaseSpec{
+				MachineImageRef: internalv1.MachineImageReference{Name: internalv1.ResourceName(name + "-image")},
+				MachineInit:     internalv1.MachineInit{UserDataTemplate: userData},
 			},
 		},
 	}
@@ -798,6 +802,50 @@ func TestActivities_WaitForCAPIMachineReady_StampsLaunchLayerIdentity(t *testing
 			nodeForUpdate.LaunchLayer != nil &&
 			*nodeForUpdate.LaunchLayer == db.LaunchLayerNodeProvider{InstanceID: "instance-123", MachineID: "machine-456", RackID: "rack-7"}
 	})).Return(node, nil).Once()
+
+	a := &Activities{db: mockDB, k8sClient: k8sClient}
+
+	ipAddress, err := executeWaitForCAPIMachineReadyActivity(t, a, WaitForCAPIMachineReadyInput{NodeID: nodeID})
+	require.NoError(t, err)
+	assert.Equal(t, "10.0.0.10", ipAddress)
+	mockTx.AssertExpectations(t)
+}
+
+// Regression: a move whose row update failed was never recorded once the Machine had an IP.
+func TestActivities_WaitForCAPIMachineReady_FinishesFailureDomainMoveWithIP(t *testing.T) {
+	nodeID := uuid.MustParse("71000000-0000-0000-0000-000000000021")
+	clusterID := uuid.MustParse("71000000-0000-0000-0000-000000000022")
+	node := db.Node{
+		ID:            nodeID,
+		ClusterID:     clusterID,
+		ControlPlane:  true,
+		Name:          "worker-0",
+		FailureDomain: "fd-a",
+		Nico:          &db.NicoNodeProvider{InstanceTypeID: uuid.MustParse("71000000-0000-0000-0000-000000000023")},
+	}
+	cluster := db.Cluster{ID: clusterID, Name: "cluster-a", ProviderType: db.ProviderTypeNico}
+	cluster.ControlPlaneConfig.KubernetesVersion = "1.32.1"
+	cluster.ControlPlaneConfig.SetNico(db.NicoControlPlaneProvider{})
+
+	machine := testCAPIMachineWithNicoInfraRef(clusterv1.MachineAddresses{{Type: clusterv1.MachineInternalIP, Address: "10.0.0.10"}})
+	machine.Spec.FailureDomain = "fd-b"
+	k8sClient := newCAPIMachineReadyClient(t, machine, testNicoMachineForCAPIMachineReady(nicoMachineRotationParameters{}))
+
+	mockDB, mockTx := newCAPIMachineReadyDB(t, node, cluster)
+	mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+	mockTx.On("GetClusterForUpdate", mock.Anything, clusterID).Return(cluster, nil).Once()
+	mockTx.On("UpdateCluster", mock.Anything, mock.MatchedBy(func(c *db.Cluster) bool {
+		return failuredomains.IsMarkedUnplaceable(c.Conditions.UnplaceableFailureDomains, "fd-a", time.Now())
+	})).Return(cluster, nil).Once()
+	mockTx.On("GetNodeForUpdate", mock.Anything, nodeID).Return(node, nil)
+	moved := node
+	moved.FailureDomain, moved.FailureDomainsTried = "fd-b", []string{"fd-a"}
+	mockTx.On("UpdateNode", mock.Anything, mock.MatchedBy(func(n *db.Node) bool {
+		return n.FailureDomain == "fd-b" && slices.Equal(n.FailureDomainsTried, []string{"fd-a"})
+	})).Return(moved, nil).Once()
+	mockTx.On("UpdateNode", mock.Anything, mock.MatchedBy(func(n *db.Node) bool {
+		return n.FailureDomain == "fd-a"
+	})).Return(node, nil).Maybe()
 
 	a := &Activities{db: mockDB, k8sClient: k8sClient}
 
@@ -1197,21 +1245,27 @@ func getTestNicoMachine(t *testing.T, k8sClient client.Client) *nicov1.NicoMachi
 	return nicoMachine
 }
 
-// A site stood up without SPIFFE has no SPIRE server and no trust domain, so
-// asking for a join token fails with "trust domain is missing". That error is
-// not retryable, so the node never gets a CAPI machine and the cluster sits in
-// Provisioning for good. The join token has to be skipped, not attempted.
-func TestCreateCAPISpireJoinTokenSkippedWhenSpiffeDisabled(t *testing.T) {
-	node := db.Node{ID: uuid.New()}
+// A node that runs no SPIRE agent must not reach SPIRE for a join token:
+// without a trust domain the call fails unretryably and the node never gets a
+// CAPI machine.
+func TestCreateCAPISpireJoinTokenSkippedWithoutASpireAgent(t *testing.T) {
+	tests := map[string]db.Node{
+		"SPIFFE is off":                   {ID: uuid.New(), SpireAttestationMethod: db.SpireAttestationMethodJoinToken},
+		"the agent uses metadata service": {ID: uuid.New(), SpiffeEnabled: true, NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "")},
+	}
 
-	a := &Activities{cfg: config.Config{
-		SpiffeEnabled: false,
-		NodeAgent:     config.NodeAgentConfig{SpireAttestationMethod: config.SpireAttestationMethodJoinToken},
-	}}
-	token, path, err := a.createCAPISpireJoinToken(context.Background(), node)
-	require.NoError(t, err, "must not reach SPIRE when SPIFFE is off")
-	assert.Empty(t, token)
-	assert.Empty(t, path)
+	for name, node := range tests {
+		t.Run(name, func(t *testing.T) {
+			a := &Activities{cfg: config.Config{
+				SpiffeEnabled: node.SpiffeEnabled,
+				NodeAgent:     config.NodeAgentConfig{SpireAttestationMethod: config.SpireAttestationMethodJoinToken},
+			}}
+			token, path, err := a.createCAPISpireJoinToken(context.Background(), node)
+			require.NoError(t, err, "must not reach SPIRE for a node without a SPIRE agent")
+			assert.Empty(t, token)
+			assert.Empty(t, path)
+		})
+	}
 }
 
 func TestForgeIdentityFromNode(t *testing.T) {

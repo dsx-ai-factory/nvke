@@ -89,7 +89,7 @@ func TestPreJoinCleanupDoesNotStallNextControlPlaneJoin(t *testing.T) {
 		cfg:    config.Config{},
 		logger: slog.New(slog.DiscardHandler), controllerTemporalClient: temporal,
 	}
-	inFlight, err := r.reconcileControlPlaneJoins(ctx, cluster, &controlPlane{nodes: nodes})
+	inFlight, err := r.reconcileControlPlaneJoins(ctx, cluster, &controlPlane{nodes: nodes}, true)
 	require.NoError(t, err)
 	require.True(t, inFlight)
 	require.True(t, temporal.started, "completed pre-join cleanup must not block the next CP join")

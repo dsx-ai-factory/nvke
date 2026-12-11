@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -164,6 +165,11 @@ func validateCreateClusterLevelControlPlane(
 	}
 	if ccpc.MaxSurge != nil && *ccpc.MaxSurge > 1 {
 		return errClusterMaxSurgeTooHigh
+	}
+	if ccpc.NodeAgentConfig != nil {
+		if err := validateNodeAgentAuthentication(ccpc.NodeAgentConfig.Authentication); err != nil {
+			return err
+		}
 	}
 
 	switch providerType {
@@ -352,10 +358,16 @@ func controlPlaneConfigSpecFromCreateAPI(
 		KubernetesVersion:           kubernetesVersion,
 		MachineAnnotations:          db.CloneStringMap(c.MachineAnnotations),
 		MachineLabels:               db.CloneStringMap(c.MachineLabels),
+		APIServerExtraArgs:          componentExtraArgsFromAPI(c.APIServer),
+		ControllerManagerExtraArgs:  componentExtraArgsFromAPI(c.ControllerManager),
+		SchedulerExtraArgs:          componentExtraArgsFromAPI(c.Scheduler),
 	}
 
-	if c.NodeAgentConfig != nil && c.NodeAgentConfig.Version != nil {
-		spec.NodeAgentConfig.Version = *c.NodeAgentConfig.Version
+	if c.NodeAgentConfig != nil {
+		if c.NodeAgentConfig.Version != nil {
+			spec.NodeAgentConfig.Version = *c.NodeAgentConfig.Version
+		}
+		spec.NodeAgentConfig.Authentication = dbNodeAgentAuthenticationFromAPI(c.NodeAgentConfig.Authentication)
 	}
 	switch providerType {
 	case db.ProviderTypeNico:
@@ -391,6 +403,22 @@ func controlPlaneConfigSpecFromCreateAPI(
 	default:
 		return db.ControlPlaneConfigSpec{}
 	}
+}
+
+func componentExtraArgsFromAPI(c *api.ControlPlaneComponentConfig) map[string]string {
+	if c == nil || len(c.ExtraArgs) == 0 {
+		return nil
+	}
+	return maps.Clone(c.ExtraArgs)
+}
+
+// apiComponentConfigFromDB returns nil for a component without arguments, so
+// the response leaves it out.
+func apiComponentConfigFromDB(extraArgs map[string]string) *api.ControlPlaneComponentConfig {
+	if len(extraArgs) == 0 {
+		return nil
+	}
+	return &api.ControlPlaneComponentConfig{ExtraArgs: maps.Clone(extraArgs)}
 }
 
 func dbLaunchLayerControlPlaneProviderFromAPI(provider api.LaunchLayerControlPlaneProvider) db.LaunchLayerControlPlaneProvider {

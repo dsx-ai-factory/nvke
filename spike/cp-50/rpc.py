@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Drives the spike agent's control-plane bootstrap RPCs with grpcurl, standing in for the controller.
 
-Init and join repeat the same request until the operation finishes. Relay copies the shared PKI for join.
+Init and join repeat the same request until the operation finishes. Relay delivers the shared PKI through the CP-48 RPCs before join.
 
 Usage:
   rpc.py init <ip> <name> <operation-id>
@@ -18,12 +18,14 @@ import pathlib
 import subprocess
 import sys
 import time
+from uuid import UUID
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 TESTDATA = REPO / "controller/internal/kubeadmconfig/testdata"
 K8S_PATCH = os.environ.get("K8S_PATCH", "1.36.3")
 ENDPOINT_IP = os.environ.get("ENDPOINT_IP", "172.30.0.4")
+CLUSTER_ID = UUID(os.environ.get("CP50_CLUSTER_ID", "713f3888-9544-4ba3-a15e-d78594185a0c"))
 PORT = 50051
 
 
@@ -46,7 +48,7 @@ def bootstrap(ip: str, name: str) -> dict:
         .replace("__ETCD_JOIN_ARGS__\n", "")
     )
     return {
-        "cluster": {"clusterId": "cp50-spike", "kubernetesVersion": f"v{K8S_PATCH}", "isolated": True},
+        "cluster": {"clusterId": str(CLUSTER_ID), "kubernetesVersion": f"v{K8S_PATCH}", "isolated": True},
         "host": {"name": name, "advertiseAddress": ip},
         "kubeadmConfig": config,
         "stagedFiles": [
@@ -87,6 +89,14 @@ def run(ip: str, method: str, req: dict) -> None:
     sys.exit("timed out waiting for the operation")
 
 
+def relay(seed_ip: str, joiner_ip: str) -> None:
+    cluster = {"clusterId": str(CLUSTER_ID)}
+    pending = call(joiner_ip, "BeginSharedMaterialReceive", cluster)
+    exported = call(seed_ip, "ExportSharedMaterial", {**cluster, "recipient": pending["recipient"]})
+    call(joiner_ip, "InstallSharedMaterial", {**cluster, "sealed": exported["sealed"]})
+    print("Shared material installed", flush=True)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     commands = p.add_subparsers(dest="cmd", required=True)
@@ -97,13 +107,13 @@ def main() -> None:
         if name == "join":
             command.add_argument("seed_ip")
         command.add_argument("operation_id")
-    relay = commands.add_parser("relay", help="copy the shared PKI over the spike VMs' SSH connections")
+    relay = commands.add_parser("relay", help="install the seed PKI through the shared-material relay")
     relay.add_argument("seed_ip")
     relay.add_argument("joiner_ip")
     a = p.parse_args()
 
     if a.cmd == "relay":
-        subprocess.run(["bash", HERE / "bootstrap.sh", "relay", a.seed_ip, a.joiner_ip], check=True)
+        relay(a.seed_ip, a.joiner_ip)
         return
 
     req = {"operationId": a.operation_id, "bootstrap": bootstrap(a.ip, a.name)}

@@ -50,12 +50,11 @@ name: OS Image Artifact
 # Both arches run on the ARC KVM scale sets (arc-amd64-kvm, arc-arm64-kvm).
 # Each matrix job builds one variant, so FDE and non-FDE bake in parallel.
 #
-# A bare vX.Y.Z-beta.N tag only triggers the run. It bakes that commit's
-# non-FDE images only -- Ubuntu 26.04 and 24.04, amd64 and arm64 -- and versions
-# it by the os-image/v* describe, like any other build of it: GHCR gets
-# sha-<commit> (and the describe version when NVKE_GITHUB_PUBLISH names
-# os-image), NVCR and the prod S3 path get the describe version. The beta tag
-# name is not published.
+# A bare vX.Y.Z-beta.N tag bakes that commit's non-FDE images only -- Ubuntu
+# 26.04 and 24.04, amd64 and arm64 -- and versions it by the tag, as a release
+# is: GHCR gets sha-<commit> (and the version when NVKE_GITHUB_PUBLISH names
+# os-image), and NVCR and the prod S3 path get the version. Any other build is
+# versioned by the v* describe (see release/hack/describe-version.sh).
 #
 # Distinct from image.yml, which compiles controller Dockerfiles and pushes
 # nothing. Distinct from image-nvcr.yml, which publishes the controller
@@ -63,8 +62,8 @@ name: OS Image Artifact
 on:
   push:
     tags:
-      - "os-image/v[0-9]+.[0-9]+.[0-9]+"
       - "os-image/v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+"
       - "v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+"
     # The mirror branch, not pull_request: self-hosted runners get no
     # pull_request events. Path-filtered, because a full bake is not cheap.
@@ -166,19 +165,14 @@ jobs:
           persist-credentials: false
 
       # The one place the version is resolved. The bake, and the NVCR copy and S3
-      # publish of a tagged build, all take it, so they cannot disagree. A beta
-      # tag matches no os-image/v* tag, so it resolves by describe like a branch.
+      # publish of a tagged build, all take it, so they cannot disagree. It is
+      # the tag on a bare v* tag run, and the describe version otherwise.
       - name: Resolve the version
         id: version
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF}" == refs/tags/os-image/* ]]; then
-            version="${GITHUB_REF_NAME#os-image/}"
-          else
-            version="$(git describe --match 'os-image/v*' --tags --always 2>/dev/null || git rev-parse --short HEAD)"
-            version="${version#os-image/}"
-          fi
+          version="$(release/hack/describe-version.sh "${GITHUB_SHA}")"
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
       # A scheduled run, or a re-run of a main push, on a commit whose
@@ -256,7 +250,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: true
@@ -370,7 +364,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: true
@@ -402,11 +396,14 @@ jobs:
             echo "s5cmd_sha256_amd64=$(make --no-print-directory print-S5CMD_SHA256_AMD64)"
             echo "s5cmd_sha256_arm64=$(make --no-print-directory print-S5CMD_SHA256_ARM64)"
             echo "syft_version=$(make --no-print-directory print-SYFT_VERSION)"
+            echo "cyclonedx_cli_version=$(make --no-print-directory print-CYCLONEDX_CLI_VERSION)"
+            echo "cyclonedx_cli_sha256_amd64=$(make --no-print-directory print-CYCLONEDX_CLI_SHA256_AMD64)"
+            echo "cyclonedx_cli_sha256_arm64=$(make --no-print-directory print-CYCLONEDX_CLI_SHA256_ARM64)"
             echo "luks_passphrase=$(make --no-print-directory -C os-image/packer print-LUKS_PASSPHRASE)"
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up ORAS
-        uses: oras-project/setup-oras@5e2f2482b30b0cb3e14e67f89a80c88c659a7c63 # v2.0.3
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
         with:
           version: ${{ steps.versions.outputs.oras_version }}
 
@@ -415,6 +412,30 @@ jobs:
         with:
           syft-version: ${{ steps.versions.outputs.syft_version }}
 
+      # Validates the CycloneDX SBOM extracted below against the 1.6 schema.
+      - name: Install cyclonedx-cli
+        env:
+          CYCLONEDX_CLI_VERSION: ${{ steps.versions.outputs.cyclonedx_cli_version }}
+          CYCLONEDX_CLI_SHA256: ${{ steps.versions.outputs.cyclonedx_cli_sha256_amd64 }}
+          CYCLONEDX_CLI_SHA256_ARM64: ${{ steps.versions.outputs.cyclonedx_cli_sha256_arm64 }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          expected="${CYCLONEDX_CLI_SHA256}"
+          platform=x64
+          if [[ "${ARCH}" == "arm64" ]]; then
+            expected="${CYCLONEDX_CLI_SHA256_ARM64}"
+            platform=arm64
+          fi
+          binary="cyclonedx-linux-${platform}"
+          tmp="$(mktemp -d)"
+          curl -fsSL --retry 8 --retry-all-errors --retry-max-time 240 \
+            -o "${tmp}/${binary}" \
+            "https://github.com/CycloneDX/cyclonedx-cli/releases/download/v${CYCLONEDX_CLI_VERSION}/${binary}"
+          echo "${expected}  ${tmp}/${binary}" | sha256sum -c -
+          sudo install -m 0755 "${tmp}/${binary}" /usr/local/bin/cyclonedx
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 cyclonedx --version
+
       - name: Resolve version and tags
         id: meta
         shell: bash
@@ -422,7 +443,7 @@ jobs:
           VERSION: ${{ needs.matrix.outputs.version }}
           # NVKE_GITHUB_PUBLISH names the components whose releases go to GHCR;
           # see docs/artifact-publication.md. Unset means every component but os-image.
-          GITHUB_PUBLISH: ${{ contains(format(',{0},', vars.NVKE_GITHUB_PUBLISH || 'root,controller,cli,agent,cluster-api-provider-provisioned,nktp'), ',os-image,') }}
+          GITHUB_PUBLISH: ${{ contains(format(',{0},', vars.NVKE_GITHUB_PUBLISH || 'root,controller,cli,agent,cluster-api-provider-provisioned'), ',os-image,') }}
         run: |
           set -euo pipefail
 
@@ -436,24 +457,20 @@ jobs:
             aliases+=("${version}")
           fi
 
-          # The agent is built from this same checkout; describe it the way
-          # agent/Makefile stamps main.VERSION.
-          agent_version="$(git describe --match 'agent/v*' --tags --always 2>/dev/null || git rev-parse --short HEAD)"
-          agent_version="${agent_version#agent/}"
-
           {
             echo "version=${version}"
             echo "aliases=${aliases[*]}"
           } >> "${GITHUB_OUTPUT}"
           echo "Publishing ${version} as: ${aliases[*]}"
-          echo "Baking nvke-agent ${agent_version} from source"
 
-      # validate-packer runs the tests. Only the build that carries the shared
-      # release assets (see "Prepare release assets") needs the binary.
-      - name: Build nvke-os-image-check
-        if: matrix.arch == 'amd64' && matrix.tag_suffix == '' && matrix.variant == 'non-fde'
+      # validate-packer runs the tests. Every leg needs nvke-os, which lists
+      # the finished disk's packages beside its SBOM; only the build that
+      # carries the shared release assets ships nvke-os-image-check.
+      - name: Build the os-image binaries
         working-directory: os-image
-        run: make build
+        env:
+          BUILD_VERSION: ${{ needs.matrix.outputs.version }}
+        run: make build CHECK_VERSION="${BUILD_VERSION}"
 
       # qemu-system-arm provides qemu-system-aarch64; qemu-efi-aarch64
       # provides the AAVMF firmware the arm64 leg needs (arm64's equivalent
@@ -824,7 +841,7 @@ jobs:
       # documented placeholder (`changeit`, see this workflow's release body
       # and os-image/docs/full-disk-encryption.md), read from the Makefile that
       # baked it in rather than repeated here.
-      - name: Extract an SBOM from the qcow2
+      - name: Extract SBOMs from the qcow2
         env:
           DISK: ${{ steps.disks.outputs.disk }}
           VARIANT: ${{ matrix.variant }}
@@ -835,9 +852,9 @@ jobs:
           # passphrase to the other variant would be harmless but misleading.
           passphrase=""
           [[ "${VARIANT}" == "fde" ]] && passphrase="${LUKS_PASSPHRASE}"
-          LUKS_PASSPHRASE="${passphrase}" \
+          LUKS_PASSPHRASE="${passphrase}" NVKE_OS=os-image/bin/nvke-os \
             os-image/packer/scripts/extract-image-sbom.sh \
-              "dist/${DISK}" "dist/${DISK%.qcow2}.spdx.json"
+              "dist/${DISK}" "dist/${DISK%.qcow2}.spdx.json" "dist/${DISK%.qcow2}.cdx.json"
 
       # --artifact-platform is still marked experimental in the ORAS CLI. It is
       # load-bearing: without it the manifest has no platform in its config and
@@ -850,7 +867,7 @@ jobs:
         if: >-
           github.event.inputs.dry_run != 'true' &&
           (startsWith(github.ref, 'refs/tags/os-image/') ||
-           (startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-beta.')) ||
+           startsWith(github.ref, 'refs/tags/v') ||
            github.event_name == 'workflow_dispatch' ||
            github.event_name == 'schedule' ||
            (github.event_name == 'push' && github.ref == 'refs/heads/main'))
@@ -883,7 +900,7 @@ jobs:
         if: >-
           github.event.inputs.dry_run != 'true' &&
           (startsWith(github.ref, 'refs/tags/os-image/') ||
-           (startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-beta.')) ||
+           startsWith(github.ref, 'refs/tags/v') ||
            github.event_name == 'workflow_dispatch' ||
            github.event_name == 'schedule' ||
            (github.event_name == 'push' && github.ref == 'refs/heads/main'))
@@ -902,11 +919,12 @@ jobs:
           set -euo pipefail
           mkdir -p assets
           ( cd dist && sha256sum "${DISK}" ) > "assets/checksums-${BUILD}.txt"
-          # The SBOM is hashed here and copied into the upload, so publish-s3
-          # can put it beside the disk it describes.
-          sbom="${DISK%.qcow2}.spdx.json"
-          ( cd dist && sha256sum "${sbom}" ) >> "assets/checksums-${BUILD}.txt"
-          cp "dist/${sbom}" "assets/${sbom}"
+          # The SBOMs are hashed here and copied into the upload, so publish-s3
+          # can put them beside the disk they describe.
+          for sbom in "${DISK%.qcow2}.spdx.json" "${DISK%.qcow2}.cdx.json"; do
+            ( cd dist && sha256sum "${sbom}" ) >> "assets/checksums-${BUILD}.txt"
+            cp "dist/${sbom}" "assets/${sbom}"
+          done
           if [[ "${BUILD}" == "amd64-non-fde" ]]; then
             cp os-image/bin/nvke-os-image-check assets/nvke-os-image-check
             ( cd assets && sha256sum nvke-os-image-check >> "checksums-${BUILD}.txt" )
@@ -931,7 +949,7 @@ jobs:
       github.repository_id == '1323115536' &&
       github.event.inputs.dry_run != 'true' &&
       (startsWith(github.ref, 'refs/tags/os-image/') ||
-       (startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-beta.')) ||
+       startsWith(github.ref, 'refs/tags/v') ||
        github.event_name == 'workflow_dispatch')
     name: Publish to NVCR (${{ matrix.arch }}, ubuntu ${{ matrix.ubuntu_release }}, ${{ matrix.variant }})
     runs-on: ubuntu-latest
@@ -956,7 +974,7 @@ jobs:
           echo "oras_version=$(make --no-print-directory print-ORAS_VERSION)" >> "$GITHUB_OUTPUT"
 
       - name: Set up ORAS
-        uses: oras-project/setup-oras@5e2f2482b30b0cb3e14e67f89a80c88c659a7c63 # v2.0.3
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
         with:
           version: ${{ steps.versions.outputs.oras_version }}
 
@@ -1017,14 +1035,14 @@ jobs:
       github.repository_id == '1323115536' &&
       github.event.inputs.dry_run != 'true' &&
       (startsWith(github.ref, 'refs/tags/os-image/') ||
-       (startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-beta.')) ||
+       startsWith(github.ref, 'refs/tags/v') ||
        github.event_name == 'workflow_dispatch')
     name: Publish to S3 (${{ matrix.arch }}, ubuntu ${{ matrix.ubuntu_release }}, ${{ matrix.variant }})
     runs-on: ubuntu-latest
     # Pushed os-image/v* and beta tags both publish to prod, where qualification
     # reads a beta from, so s3-publish's deployment policy must admit both. A
     # manual run stays on non-prod whatever ref it names.
-    environment: ${{ github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/os-image/') || (startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-beta.'))) && 's3-publish' || 's3-publish-non-prod' }}
+    environment: ${{ github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/os-image/') || startsWith(github.ref, 'refs/tags/v')) && 's3-publish' || 's3-publish-non-prod' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -1046,7 +1064,7 @@ jobs:
           echo "oras_version=$(make --no-print-directory print-ORAS_VERSION)" >> "$GITHUB_OUTPUT"
 
       - name: Set up ORAS
-        uses: oras-project/setup-oras@5e2f2482b30b0cb3e14e67f89a80c88c659a7c63 # v2.0.3
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
         with:
           version: ${{ steps.versions.outputs.oras_version }}
 
@@ -1135,10 +1153,10 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          # The SBOM, this leg's checksums and (amd64 non-FDE only) the checker
+          # The SBOMs, this leg's checksums and (amd64 non-FDE only) the checker
           # binary travel with the disk.
           shopt -s nullglob
-          for f in dist/*.qcow2 expected/*.spdx.json expected/checksums-*.txt expected/nvke-os-image-check; do
+          for f in dist/*.qcow2 expected/*.spdx.json expected/*.cdx.json expected/checksums-*.txt expected/nvke-os-image-check; do
             # nullglob drops only an unmatched pattern. The checker is a literal
             # path, so every other leg would hand the uploader a missing file.
             [[ -e "${f}" ]] || continue
@@ -1166,7 +1184,7 @@ jobs:
           bucket="${bucket%%/*}"
           s3_path="${S3_URI#s3://*/}"
           shopt -s nullglob
-          for f in dist/*.qcow2 expected/*.spdx.json expected/checksums-*.txt expected/nvke-os-image-check; do
+          for f in dist/*.qcow2 expected/*.spdx.json expected/*.cdx.json expected/checksums-*.txt expected/nvke-os-image-check; do
             [[ -e "${f}" ]] || continue
             bn="$(basename "$f")"
             key="${s3_path}/os-image/releases/${RELEASE}/${ARCH}/${bn}"

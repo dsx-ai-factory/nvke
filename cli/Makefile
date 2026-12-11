@@ -40,21 +40,14 @@ include ../make/tool-versions.mk
 
 # Version stamping, mirroring controller/Makefile.
 #
-# --match is not optional. This is a monorepo whose tags are per-component
-# (agent/v*, controller/v*), so a bare `git describe --tags` returns whichever
-# family happens to be nearest and would stamp nvkectl with, say, a controller
-# version. That is not hypothetical: hack/capd-kindest-node/build-image.sh
-# derives an agent version with an unmatched `git describe` and already
-# produces the wrong string.
-#
-# nvkectl versions apart from the controller, so it gets its own tag family. Go
-# requires a submodule's tags to carry its directory, so this module is tagged
-# cli/vX.Y.Z. The prefix is stripped, so the binary reports v1.2.3. No cli/v*
-# tag exists yet, hence the fallbacks: a plain v* tag, the commit, then v0.0.0.
-# The commit says which source a build came from, leaving v0.0.0 to mean a build
-# outside a git checkout. --dirty marks a modified tree.
-_NVKECTL_VERSION_RAW := $(shell git describe --tags --dirty --match 'cli/v[0-9]*' 2>/dev/null || git describe --tags --dirty --match 'v[0-9]*' 2>/dev/null || git describe --always --dirty 2>/dev/null || echo "v0.0.0")
-NVKECTL_VERSION  ?= $(patsubst cli/%,%,$(_NVKECTL_VERSION_RAW))
+# Every component is versioned by the repository's bare vX.Y.Z tags. --match
+# is not optional: the repository also carries prefixed component tags
+# (agent/v* and the like), and an unmatched `git describe --tags` returns
+# whichever is nearest. --always falls back to the commit, which says which
+# source a build came from, leaving v0.0.0 to mean a build outside a git
+# checkout. --dirty marks a modified tree.
+_NVKECTL_VERSION := $(shell git describe --tags --always --dirty --match 'v*' 2>/dev/null || echo "v0.0.0")
+NVKECTL_VERSION  ?= $(_NVKECTL_VERSION)
 NVKECTL_COMMIT   ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 NVKECTL_TREE     ?= $(shell test -z "$$(git status --porcelain 2>/dev/null)" && echo clean || echo dirty)
 # The commit timestamp, not the wall clock: building the same commit twice
@@ -78,7 +71,7 @@ NVKECTL_LDFLAGS := \
 	-X 'github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/controllerdeploy.capiVersion=$(CAPI_VERSION)' \
 	$(RELEASE_LDFLAGS)
 
-.PHONY: build build-cross test test-e2e-bootstrap test-e2e-bootstrap-nico fmt lint license file-license-check check-no-docker \
+.PHONY: build build-cross test test-artifact test-e2e-bootstrap test-e2e-bootstrap-nico fmt lint license file-license-check check-no-docker \
 	ensure-capd-image ensure-provisioned-provider-image images \
 	nodes-up nodes-down nodes-status nodes-hosts nodes-attested
 
@@ -149,6 +142,17 @@ GO_TEST_FLAGS ?=
 test: ## Run this module's tests. (run by the merge gate)
 	@$(COVERAGE_MKDIR)
 	$(GO) test $(GO_TEST_FLAGS) $(GO_COVER_FLAGS) ./...
+
+# Compile only the existing process-level test suite, never the supplied CLI.
+# Make exports both inputs to the recipe, which reads them from its environment.
+# Values from the environment arrive unchanged; Make expands a $ in a value
+# given on its command line.
+test-artifact: ## Test a supplied NVKECTL_ARTIFACT binary; requires NVKECTL_ARTIFACT_VERSION.
+	@test -n "$$NVKECTL_ARTIFACT" || { echo "NVKECTL_ARTIFACT is required" >&2; exit 1; }
+	@test -n "$$NVKECTL_ARTIFACT_VERSION" || { echo "NVKECTL_ARTIFACT_VERSION is required" >&2; exit 1; }
+	@case "$$NVKECTL_ARTIFACT" in /*) ;; *) NVKECTL_ARTIFACT="$$PWD/$$NVKECTL_ARTIFACT" ;; esac; \
+	export NVKECTL_ARTIFACT; \
+	$(GO) test $(GO_TEST_FLAGS) -count=1 -timeout=10m ./cmd/nvkectl/contract_test.go
 
 # e2e coverage for "nvkectl bootstrap site" specifically -- e2e/bootstrap/ is
 # one of what may become several e2e/<command>/ suites as nvkectl grows more
@@ -320,42 +324,17 @@ provider-manifest: ## Regenerate the embedded provisioned-provider manifest.
 # module and the bootstrap has to work from the binary alone, without a checkout.
 CAPNICO_SOURCE   := ../deploy/nico/capnico/capnico.yaml
 CAPNICO_MANIFEST := internal/bootstrap/controllerdeploy/manifests/capnico.yaml
-# The stack directory's copy is a template: the image line takes the
-# capnico-controller reference from the artifact file.
-CAPNICO_TEMPLATE := internal/stackinstall/stack/manifests/capnico.yaml.tmpl
-CAPNICO_TEMPLATE_SED := 's|^\( *image: \)ghcr.io/dsx-ai-factory/cluster-api-provider-nico/controller[:@].*$$|\1{{ .CAPNICoImage }}|'
-CAPNICO_PLACEHOLDERS = $$(grep -c '{{ .CAPNICoImage }}' $(1))
-# The template drops the source's header, which describes the deploy path, and
-# carries its own. The manifest body starts at the first line that is not a
-# comment or blank.
-define CAPNICO_TEMPLATE_RENDER
-{ sed -n '1,2p' $(CAPNICO_SOURCE); \
-  printf '%s\n' '#' \
-    '# CAPNICo, its released infrastructure-components.yaml with the image taken' \
-    '# from the artifact file. Generated from deploy/nico/capnico/capnico.yaml by' \
-    '# make -C cli capnico-manifest. Do not edit.' ''; \
-  awk 'f || (!/^#/ && !/^$$/) { f = 1; print }' $(CAPNICO_SOURCE) | sed $(CAPNICO_TEMPLATE_SED); }
-endef
 
 capnico-manifest: ## Copy the deploy path's CAPNICo manifest into the embedded manifests.
-	@$(CAPNICO_TEMPLATE_RENDER) > $(CAPNICO_TEMPLATE).tmp || { rm -f $(CAPNICO_TEMPLATE).tmp; exit 1; }
-	@test "$(call CAPNICO_PLACEHOLDERS,$(CAPNICO_TEMPLATE).tmp)" = 1 \
-		|| { rm -f $(CAPNICO_TEMPLATE).tmp; echo "ERROR: expected exactly one CAPNICo controller image line in $(CAPNICO_SOURCE)"; exit 1; }
-	@mv $(CAPNICO_TEMPLATE).tmp $(CAPNICO_TEMPLATE)
-	@echo "  wrote $(CAPNICO_TEMPLATE)"
 	@cp $(CAPNICO_SOURCE) $(CAPNICO_MANIFEST)
 	@echo "  wrote $(CAPNICO_MANIFEST)"
 
-capnico-manifest-check: ## Verify the embedded CAPNICo manifests are the deploy path's.
-	@git ls-files --error-unmatch $(CAPNICO_MANIFEST) $(CAPNICO_TEMPLATE) > /dev/null 2>&1 \
-		|| { echo "$(CAPNICO_MANIFEST) or $(CAPNICO_TEMPLATE) is not tracked by git. Run 'make -C cli capnico-manifest' and commit them."; exit 1; }
+capnico-manifest-check: ## Verify the embedded CAPNICo manifest is the deploy path's.
+	@git ls-files --error-unmatch $(CAPNICO_MANIFEST) > /dev/null 2>&1 \
+		|| { echo "$(CAPNICO_MANIFEST) is not tracked by git. Run 'make -C cli capnico-manifest' and commit it."; exit 1; }
 	@cmp -s $(CAPNICO_SOURCE) $(CAPNICO_MANIFEST) \
 		|| { echo "ERROR: $(CAPNICO_MANIFEST) differs from deploy/nico/capnico/capnico.yaml. Run 'make -C cli capnico-manifest' and commit it."; exit 1; }
-	@$(CAPNICO_TEMPLATE_RENDER) | cmp -s - $(CAPNICO_TEMPLATE) \
-		|| { echo "ERROR: $(CAPNICO_TEMPLATE) differs from deploy/nico/capnico/capnico.yaml with the image templated. Run 'make -C cli capnico-manifest' and commit it."; exit 1; }
-	@test "$(call CAPNICO_PLACEHOLDERS,$(CAPNICO_TEMPLATE))" = 1 \
-		|| { echo "ERROR: $(CAPNICO_TEMPLATE) must template exactly one image line."; exit 1; }
-	@echo "  $(CAPNICO_MANIFEST) and $(CAPNICO_TEMPLATE) are up to date."
+	@echo "  $(CAPNICO_MANIFEST) is up to date."
 
 provider-manifest-check: capnico-manifest-check ## Verify the embedded provider manifests are up to date.
 	@# Tracking first, as notices-check does: git diff says nothing about an

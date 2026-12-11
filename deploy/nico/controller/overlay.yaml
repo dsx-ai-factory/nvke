@@ -12,14 +12,12 @@
 # once means a failure could be either.
 #
 # It also cannot simply be flipped true here. Enabling it needs a real
-# apiAuth.config with apiAuth.configMap.create=true: the e2e lanes admit the
-# ServiceAccounts their nke-auth-dev item creates, and that item is test
-# scaffolding (nke-client, nke-outsider and nke-e2e) that a site has no
-# business installing. Enabled without a configuration, the chart mounts a
-# ConfigMap nothing creates, and the controller does not start.
+# apiAuth.config: the e2e lanes admit the ServiceAccounts their nke-auth-dev
+# item creates, and that item is test scaffolding (nke-client, nke-outsider and
+# nke-e2e) that a site has no business installing. Enabled without a
+# configuration, the chart refuses to render.
 #
-# To turn it on later: set apiAuth.configMap.create=true and supply real
-# apiAuth.config.
+# To turn it on later: supply a real apiAuth.config.
 apiAuth:
   enabled: false
   permissive: false
@@ -66,10 +64,6 @@ nvkeOIDCAuth:
 # init; the node-pool lane differs and overrides this.
 cni:
   installAfterInit: true
-
-# Empty on this path: none of the optional variables the Tiltfile forwards
-# (LOG_LEVEL, NODE_PROVISIONING_TIMEOUT, ...) are set by backend-e2e.sh.
-env: []
 
 # ---------------------------------------------------------------------------
 # Moved here from controller/hack/tilt-controller-chart-values.yaml, which the lane
@@ -127,6 +121,8 @@ nvkeSystemNamespace:
 #   .../nvke-controller  controller/v0.3.0-rc.1 onward (#1950)
 # The two older repositories no longer exist on GHCR, so only nvke-controller
 # resolves, and only for controller/v0.3.0-rc.1 and later.
+# The package is private today, not a public download, so the nodes do not pull
+# it: stage the image on them or set images.controller to one you built.
 #
 # This block becomes redundant once the item installs a published chart rather
 # than ../charts/controller: the chart carries the repository as its default
@@ -263,9 +259,9 @@ profiles:
   # the node's containerd -- a bare name with no registry, which is why it needs
   # no credential and why pinning it here would not be portable.
   #
-  # Supply repository and tag with --values-for controller=<file>. Without them
-  # the chart refuses to render: profiles.image.tag or .digest is required when
-  # enabled=true.
+  # Name it in the stack config's images.profiles, or render against a release
+  # whose controller item carries a profilesArtifact. Without either, the
+  # render stops before any --values-for file is read.
   image:
     enabled: true
 

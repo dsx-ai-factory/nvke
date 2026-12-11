@@ -151,11 +151,22 @@ variable "root_fs_label" {
 variable "accelerator" {
   type        = string
   default     = "kvm"
-  description = "QEMU accelerator: kvm for hardware virtualization or tcg for software emulation."
+  description = "QEMU accelerator: kvm or hvf for hardware virtualization, tcg for software emulation."
 
   validation {
-    condition     = contains(["kvm", "tcg"], var.accelerator)
-    error_message = "The accelerator value must be kvm or tcg."
+    condition     = contains(["kvm", "hvf", "tcg"], var.accelerator)
+    error_message = "The accelerator value must be kvm, hvf or tcg."
+  }
+}
+
+variable "kernel_package" {
+  type        = string
+  default     = ""
+  description = "Guest kernel package. Empty selects the architecture default (linux-nvidia on amd64, linux-nvidia-64k on arm64)."
+
+  validation {
+    condition     = var.kernel_package == "" || can(regex("^linux-[a-z0-9.-]+$", var.kernel_package))
+    error_message = "The kernel_package value must be empty or a linux-* package name."
   }
 }
 
@@ -224,5 +235,27 @@ variable "efi_firmware_vars" {
   validation {
     condition     = length(var.efi_firmware_vars) > 0
     error_message = "The firmware variables path must not be empty."
+  }
+}
+
+variable "ubuntu_snapshot" {
+  type        = string
+  default     = "20261119T000000Z"
+  description = "snapshot.ubuntu.com snapshot ID (YYYYMMDDTHHMMSSZ) the installer and provisioning take every Ubuntu package from: the one place the build pins Ubuntu (#2206)."
+
+  validation {
+    condition     = can(regex("^[0-9]{8}T[0-9]{6}Z$", var.ubuntu_snapshot))
+    error_message = "The ubuntu_snapshot value must be a snapshot ID such as 20261119T000000Z."
+  }
+}
+
+variable "ubuntu_snapshot_base_url" {
+  type        = string
+  default     = "https://snapshot.ubuntu.com/ubuntu"
+  description = "Base URL of the Ubuntu snapshot service, for a build network that reaches it through a mirror. One archive serves both architectures."
+
+  validation {
+    condition     = can(regex("^https?://[^ ]+[^/]$", var.ubuntu_snapshot_base_url))
+    error_message = "The ubuntu_snapshot_base_url value must be an http(s) URL without a trailing slash."
   }
 }

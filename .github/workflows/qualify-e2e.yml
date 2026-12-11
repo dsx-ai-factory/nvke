@@ -30,7 +30,8 @@
 #
 # ASKED FOR, OR A BETA TAG. A run takes a bare-metal machine for up to an hour,
 # so it starts only when a person asks, by workflow_dispatch or one of the
-# `qualify-e2e`, `qualify-e2e-l40s` or `qualify-e2e-dsx` labels on a pull
+# `qualify-e2e`, `qualify-e2e-l40s`, `qualify-e2e-dsx` or
+# `qualify-e2e-dsx-gb300` labels on a pull
 # request from this repository (docs/qualification/overview.md), or when a
 # `vX.Y.Z-beta.N` tag is pushed. It is still not on a schedule and not on every
 # push, for three reasons, and the beta tag answers each of them:
@@ -104,7 +105,7 @@ on:
         type: string
         required: false
       resolution:
-        description: "How to resolve the components, named for the strategy that answers. commitDescribe describes each at the commit the nvke-version points at, which is how a beta is qualified, because a beta tag carries no component tags. gitTag takes each from its own release tags, and a release qualification has to select it: left on the default a release resolves by describe and verifies the describe-named artifacts, which exist, so it passes while qualifying builds other than the release-tagged ones."
+        description: "How to resolve the components, named for the strategy that answers. commitDescribe describes each at the commit the nvke-version points at, which on a tagged commit is that tag, so it qualifies a release or a beta, and an RC through the beta it was cut from. gitTag takes the highest v* tag in the repository instead, which is not necessarily the nvke-version."
         type: choice
         required: false
         default: commitDescribe
@@ -117,11 +118,11 @@ on:
         required: false
         default: golden-path
       controller-version:
-        description: "Overrides the published controller tag the plan resolves, e.g. v0.1.1. QUALIFY_E2E_CONTROLLER_VERSION supplies it when this is empty."
+        description: "Overrides the published controller tag the plan resolves, e.g. v0.21.0. QUALIFY_E2E_CONTROLLER_VERSION supplies it when this is empty."
         type: string
         required: false
       cli-version:
-        description: Overrides the nvkectl release the plan resolves, e.g. v0.1.0-rc.7 (the cli/<version> tag).
+        description: Overrides the nvkectl release the plan resolves, e.g. v0.21.0.
         type: string
         required: false
       deploy-path-ref:
@@ -129,11 +130,11 @@ on:
         type: string
         required: false
       capi-provisioned-version:
-        description: "Overrides the cluster-api-provider-provisioned version the plan resolves, e.g. v0.1.0-rc.1. One value for the image archive staged onto the node and the reference the bootstrap uses."
+        description: "Overrides the cluster-api-provider-provisioned version the plan resolves, e.g. v0.21.0. One value for the image archive staged onto the node and the reference the bootstrap uses."
         type: string
         required: false
       kubernetes-version:
-        description: "Overrides the Kubernetes version the plan resolves for every stream, e.g. 1.36.3. It selects the nvke-kubeadm-distro package on every node and the version the controller builds the cluster with, so one value decides both."
+        description: "Overrides the Kubernetes version the plan resolves for the streams on that version's minor, e.g. 1.36.3 for the 1.36 streams. The streams of another minor resolve as usual, and a version that no stream in the scope is on fails the plan. It selects the nvke-kubeadm-distro package on every node and the version the controller builds the cluster with, so one value decides both."
         type: string
         required: false
       cni-ovn-version:
@@ -145,7 +146,7 @@ on:
         type: string
         required: false
       os-image-version:
-        description: "Overrides the os-image release the plan resolves, e.g. v0.1.1-rc.1. The node images are built from it, unless an image URL is overridden too."
+        description: "Overrides the os-image release the plan resolves, e.g. v0.21.0. The node images are built from it, unless an image URL is overridden too."
         type: string
         required: false
       os-image-bootloader-amd64:
@@ -169,8 +170,18 @@ on:
         type: boolean
         required: false
         default: false
+      notify:
+        description: Announce this run in Slack, as a beta tag run does. A dry run is never announced.
+        type: boolean
+        required: false
+        default: false
       keep-site:
         description: Keep the site node after the run, and a failed tenant's nodes, for debugging. Remember to delete them by hand.
+        type: boolean
+        required: false
+        default: false
+      tenant-gpu-runtime:
+        description: Install the GPU runtime on a GB200 Ubuntu 24.04 tenant with AICR, run AICR's deployment checks and the tenant GPU checks. Holds the tenant up to 65 minutes longer.
         type: boolean
         required: false
         default: false
@@ -191,6 +202,7 @@ on:
   # `labeled` and nothing else. Adding `qualify-e2e` is the request to run, and adding
   # `qualify-e2e-dry-run` is the request for a dry run. `qualify-e2e-l40s` runs
   # the l40s scope (Ubuntu 24.04 on site-1) instead of golden-path.
+  # `qualify-e2e-dsx-gb300` runs the dsx-gb300 scope.
   # `synchronize` is deliberately absent so that pushing to a labelled PR
   # does not quietly take another machine. To run again, remove the label and
   # add it back, or use the re-run button.
@@ -209,6 +221,14 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+"
 
+  # A called run carries the caller's push event and tag, so it resolves like a beta tag push.
+  workflow_call:
+    inputs:
+      scope:
+        description: "How much of the matrix to cover, a scope from release/policy.yaml. One job runs for each stream the scope selects."
+        type: string
+        required: false
+
 permissions: {}
 
 concurrency:
@@ -218,6 +238,21 @@ concurrency:
   # mutex rather than a semaphore and cannot express that, so watch the CPU
   # count: a fourth run exhausts the site and every run in flight fails at
   # provisioning.
+  #
+  # One plan can be that many by itself. A beta tag runs golden-path, which is
+  # four GB200 streams, two arches on each of Kubernetes 1.36 and 1.37, and
+  # max-parallel below holds a plan to three at once, so the fourth waits for one
+  # of them. A qualify-e2e label run or a dispatch that overlaps the nightly is
+  # then a fourth run on site-2, so avoid starting one while the nightly runs.
+  #
+  # What the site had on 2026-12-07, from the Forge UI: 14 GB200 machines with 9
+  # unused, 7 cpu.x86_64 with 5 unused, and 7 cpu.arm with 4 unused. A run takes
+  # two CPU machines of its site controller's arch, so GPU is not the limit. The
+  # three streams a nightly starts first are amd64, arm64 and amd64, which take
+  # 4 x86 and 2 arm CPU machines and leave one x86 machine spare, and a second
+  # run on site-2 at the same time does not fit. Site-1, which the L40S streams of
+  # a weekly full run use, had 8 L40S machines with 7 unused and 8 cpu.himem.t1
+  # with 5 unused. Recount in the Forge UI before raising max-parallel.
   #
   # Never cancelled. Cancelling mid-flight leaks the instance, because
   # teardown is the suite's and the runner dies with the job.
@@ -255,8 +290,12 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
        github.event_name == 'push' ||
        (github.event.pull_request.head.repo.full_name == github.repository &&
-        contains(fromJSON('["qualify-e2e","qualify-e2e-dry-run","qualify-e2e-l40s","qualify-e2e-dsx"]'), github.event.label.name)))
-    timeout-minutes: 15
+        contains(fromJSON('["qualify-e2e","qualify-e2e-dry-run","qualify-e2e-l40s","qualify-e2e-dsx","qualify-e2e-dsx-gb300"]'), github.event.label.name)))
+    # The plan's own 15 minutes, plus the notification steps (two on a normal run)
+    # at up to 3 minutes each. A job timeout cancels the job whatever continue-on-error says,
+    # and a cancelled plan starts no lane, so a stalled notification must not be
+    # able to spend the plan's budget.
+    timeout-minutes: 25
     permissions:
       contents: read
     outputs:
@@ -276,15 +315,23 @@ jobs:
       commit: ${{ steps.matrix.outputs.commit }}
     env:
       DRY_RUN: ${{ (inputs.dry-run == true || github.event.label.name == 'qualify-e2e-dry-run') && 'true' || 'false' }}
+      # Whether this run is announced in Slack: a beta tag push always is, and a
+      # dispatch only when asked. A dry run never is. The token is read in the
+      # plan and results jobs from ci-shared and in each lane from its own
+      # environment, so this condition is what keeps a run silent, and every
+      # notify step names it. A labelled pull request has no `inputs`, so it is
+      # silent.
+      NOTIFY: ${{ ((github.event_name == 'push' || inputs.notify == true) && !(inputs.dry-run == true || github.event.label.name == 'qualify-e2e-dry-run')) && 'true' || 'false' }}
       # A tag push qualifies the tag it was pushed for. Its ref_name is only
       # read on that event, so a dispatch from a branch is unaffected.
       NVKE_VERSION: >-
         ${{ inputs.nvke-version
             || (github.event_name == 'push' && github.ref_name)
             || vars.QUALIFY_E2E_NVKE_VERSION }}
-      # commitDescribe is the default because a beta is what this lane
-      # qualifies nightly, and a beta tag carries no component tags. A release
-      # qualification selects gitTag, by input or by the variable.
+      # commitDescribe is the default: every component is versioned by the
+      # repository's v* tags, so describing the commit the nvke-version marks
+      # resolves each to that version, for a release or a beta. A lightweight
+      # RC on a beta's commit resolves to that beta, whose artifacts it ships.
       #
       # The push arm sits ahead of the variable so a beta tag push resolves as
       # what that commit built whatever the variable says. A variable left on
@@ -301,12 +348,13 @@ jobs:
       # because a workflow_dispatch from a branch cannot reach Teleport at all:
       # the join token allows only refs/heads/main and refs/pull/*/merge. Until
       # this lands on main a label is the only way to run the DSX stream.
-      # qualify-e2e-l40s is the same for the site-1 L40S stream.
+      # qualify-e2e-l40s is the same for the site-1 L40S stream, and
+      # qualify-e2e-dsx-gb300 for the GB300 datahall, which dsx leaves out.
       #
       # A tag push does not read QUALIFY_E2E_SCOPE, so a beta qualifies
       # golden-path whatever a label run left there. qualify-run's env says
       # why none of the label runs' variables reach a tag push.
-      SCOPE: ${{ inputs.scope || (github.event.label.name == 'qualify-e2e-dsx' && 'dsx') || (github.event.label.name == 'qualify-e2e-l40s' && 'l40s') || (github.event_name != 'push' && vars.QUALIFY_E2E_SCOPE) || 'golden-path' }}
+      SCOPE: ${{ inputs.scope || (github.event.label.name == 'qualify-e2e-dsx' && 'dsx') || (github.event.label.name == 'qualify-e2e-l40s' && 'l40s') || (github.event.label.name == 'qualify-e2e-dsx-gb300' && 'dsx-gb300') || (github.event_name != 'push' && vars.QUALIFY_E2E_SCOPE) || 'golden-path' }}
       # The registry.yaml base names this, so the plan fails here when it is
       # unset rather than naming an artifact under no org. The same variable
       # the lanes build SITE_IMAGES from.
@@ -335,7 +383,7 @@ jobs:
           fetch-tags: true
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: true
@@ -350,7 +398,7 @@ jobs:
         run: |
           set -Eeuo pipefail
 
-          # A tag push carries no inputs, so anything set here came from a
+          # A tag push carries no version inputs, so anything set here came from a
           # QUALIFY_E2E_* repository variable, which dispatch and label runs
           # use. A beta is pushed to be qualified as what its own commit built,
           # and an override beats the description, so one left set would qualify
@@ -448,6 +496,59 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # SLACK. This job opens the run's thread with "started", titled with the
+      # version, and the lanes that need it reply in it, so a lane cannot post
+      # before the thread exists. Each message may start the thread if the one
+      # before it failed to. A notification never fails the plan; each step is cut
+      # off after 3 minutes, which is how long a stall can hold the lanes back.
+      - name: Announce that qualification started
+        if: env.NOTIFY == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/notify
+        with:
+          event: qualification:started
+          token: ${{ secrets.NOTIFY_SLACK_BOT_TOKEN }}
+          open-thread: "true"
+          data: |
+            nvke_version=${{ steps.matrix.outputs.nvke-version }}
+
+      - name: Count the streams
+        id: streams
+        if: env.NOTIFY == 'true'
+        continue-on-error: true
+        shell: bash
+        run: echo "count=$(jq -r '[.combinations[].streams[].name] | unique | length' plan.json)" >> "${GITHUB_OUTPUT}"
+
+      - name: Announce the plan
+        if: env.NOTIFY == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/notify
+        with:
+          event: qualification:plan-resolved
+          token: ${{ secrets.NOTIFY_SLACK_BOT_TOKEN }}
+          open-thread: "true"
+          data: |
+            nvke_version=${{ steps.matrix.outputs.nvke-version }}
+            scope=${{ steps.matrix.outputs.scope }}
+            resolution=${{ steps.matrix.outputs.resolution }}
+            stream_count=${{ steps.streams.outputs.count }}
+
+      # A plan that fails never reaches the lanes or the results job, so this is
+      # the only place its failure can be announced.
+      - name: Announce that the plan failed
+        if: failure() && env.NOTIFY == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/notify
+        with:
+          event: qualification:failed
+          token: ${{ secrets.NOTIFY_SLACK_BOT_TOKEN }}
+          open-thread: "true"
+          data: |
+            summary=The plan did not resolve
+
   # Everything the run needs, in one gated job: confirms every artifact the
   # plan names is published, resolves versions and capabilities, builds the
   # image archives and nvkectl, reaches Forge or the jump host, and runs the
@@ -465,6 +566,11 @@ jobs:
       max-parallel: 3
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: arc-amd64-cpu16
+    # One real run at a time for each environment file a stream names, which is a shared site such as NVKE Scale.
+    # A dry run takes no machine, so it gets a group of its own.
+    concurrency:
+      group: ${{ needs.plan.outputs.dry-run != 'true' && matrix.environment != '' && format('qualify-e2e environment {0}', matrix.environment) || format('qualify-e2e {0} {1}', github.run_id, matrix.stream) }}
+      cancel-in-progress: false
     # A nightly beta tag qualifies itself unattended, so it cannot wait on a
     # required reviewer the way every other real run does: forge-nightly
     # carries the same secrets, no required reviewers, and a deployment tag
@@ -506,7 +612,17 @@ jobs:
     # the note on the three nested timeouts at the run step. This bound is
     # only ever reached by a run that has already gone wrong; a healthy
     # `full` is about an hour plus whatever the artifact wait cost.
-    timeout-minutes: 335
+    #
+    # 335 is the default suite timeout of 150 minutes plus 185. A stream that
+    # sets suiteTimeoutMinutes in release/policy.yaml gets that plus the same
+    # 185, which the matrix carries, so the job always outlasts the suite and
+    # its cleanup.
+    #
+    # tenant-gpu-runtime moves every clock out by the 65 minutes its two specs
+    # may take, which the matrix carries as a second job timeout. Read from
+    # inputs and vars rather than TENANT_GPU_RUNTIME: a job's env is not in
+    # scope for its own timeout.
+    timeout-minutes: ${{ (inputs.tenant-gpu-runtime || (github.event_name != 'push' && vars.QUALIFY_E2E_TENANT_GPU_RUNTIME == 'true')) && matrix.job_timeout_minutes_gpu_runtime || matrix.job_timeout_minutes }}
     permissions:
       contents: read
       # The runner's own GHCR and NVCR pulls, and the Teleport join. No PAT
@@ -523,7 +639,8 @@ jobs:
       # variables instead. The guard step checks the result rather than
       # letting an empty value surface twenty minutes into a run.
       #
-      # A tag push has no inputs either, but it does not fall back to the
+      # A tag push has no inputs either, apart from the scope a calling
+      # workflow passes, but it does not fall back to the
       # QUALIFY_E2E_* variables that stand in for one. Those are how a label
       # run asks for what it wants, so they hold whatever the last label run
       # asked for: v0.23.0-beta.6 and beta.9 both took the scope, stage and
@@ -549,6 +666,9 @@ jobs:
       # with every other run in flight.
       SITE_STAGE: ${{ inputs.stage || (github.event_name != 'push' && vars.QUALIFY_E2E_STAGE) || 'full' }}
       DRY_RUN: ${{ needs.plan.outputs.dry-run }}
+      # See the plan job: a beta tag push, or a dispatch that asked, and never a
+      # dry run.
+      NOTIFY: ${{ (github.event_name == 'push' || inputs.notify == true) && needs.plan.outputs.dry-run != 'true' && 'true' || 'false' }}
       # Whether this run's ref is one the nvke WIF provider in the testgrid
       # repo actually trusts (main, or a v<digit> tag -- see wif-nvke.tf
       # there). Only a pre-filter: GCP's own attribute mapping is the real
@@ -596,9 +716,19 @@ jobs:
       # needed the machine has been read off it. A tag push never reads it:
       # nobody is there to read a kept machine, or to delete it.
       KEEP_SITE: ${{ inputs.keep-site || (github.event_name != 'push' && vars.QUALIFY_E2E_KEEP_SITE) || false }}
+      # Off unless asked for, and never on a tag push, for the same reason as
+      # KEEP_SITE: it holds a GB200 tenant up to 65 minutes longer, which is
+      # a cost every beta would pay. The suite installs only where AICR has a
+      # recipe -- GB200, Ubuntu 24.04 -- and skips with the reason elsewhere.
+      TENANT_GPU_RUNTIME: ${{ inputs.tenant-gpu-runtime || (github.event_name != 'push' && vars.QUALIFY_E2E_TENANT_GPU_RUNTIME == 'true') || false }}
       # Keeping a passed tenant skips the spec that deletes it, which a
       # qualification has to run, so only qualify local sets this.
       KEEP_TENANT: false
+      # Writing the site node's SSH key is for a workstation: on a runner it
+      # would sit beside the files the artifacts step uploads.
+      NODE_KEY_DIR: ""
+      # Only a stream with kaps-bench recipes names this folder, for the binary and its package cache.
+      E2E_KAPS_BENCH_DIR: ${{ matrix.kaps_bench_recipes != '' && format('{0}/.kaps-bench', github.workspace) || '' }}
       # ghcr or nvcr. Only the runner pulls from it: every image it names is
       # staged onto the node as an archive. The node's own pull is CAPNICo,
       # which is published to GHCR alone, so the GHCR login below stays either
@@ -668,6 +798,18 @@ jobs:
       FORGE_SITE_2_INSTANCE_TYPE_CPU_AMD64_ID: ${{ vars.FORGE_SITE_2_INSTANCE_TYPE_CPU_AMD64_ID }}
       FORGE_SITE_2_INSTANCE_TYPE_CPU_ARM64_ID: ${{ vars.FORGE_SITE_2_INSTANCE_TYPE_CPU_ARM64_ID }}
       FORGE_SITE_2_INSTANCE_TYPE_GPU_GB200_ID: ${{ vars.FORGE_SITE_2_INSTANCE_TYPE_GPU_GB200_ID }}
+      # The NVKE Scale site, declared in environments/forge-perf.yaml, which a
+      # stream reaches through its environment parameter. The loader rejects an
+      # unset one, so only a stream that names forge-perf needs them. The jump
+      # host is a secret for the same reason as the others.
+      FORGE_PERF_ORG_ID: ${{ vars.FORGE_PERF_ORG_ID }}
+      FORGE_PERF_SITE_ID: ${{ vars.FORGE_PERF_SITE_ID }}
+      FORGE_PERF_VPC_ID: ${{ vars.FORGE_PERF_VPC_ID }}
+      FORGE_PERF_SUBNET_ID: ${{ vars.FORGE_PERF_SUBNET_ID }}
+      FORGE_PERF_SSH_KEY_GROUP_ID: ${{ vars.FORGE_PERF_SSH_KEY_GROUP_ID }}
+      FORGE_PERF_INSTANCE_TYPE_CPU_ID: ${{ vars.FORGE_PERF_INSTANCE_TYPE_CPU_ID }}
+      FORGE_PERF_CONTROL_PLANE_VIP: ${{ vars.FORGE_PERF_CONTROL_PLANE_VIP }}
+      FORGE_PERF_JUMP_HOST: ${{ secrets.FORGE_PERF_JUMP_HOST }}
       # DSX_, the second provider. Its identifiers follow the same split as
       # Forge's: the jump host is a secret, read by environments/dsx.yaml
       # beside the rest, and everything else is a variable naming
@@ -688,6 +830,26 @@ jobs:
       DSX_DATAHALL_1_NODE_USER: ${{ vars.DSX_DATAHALL_1_NODE_USER }}
       DSX_DATAHALL_1_TELEPORT_LOGIN: ${{ vars.DSX_DATAHALL_1_TELEPORT_LOGIN }}
       DSX_DATAHALL_1_JUMP_HOST: ${{ secrets.DSX_DATAHALL_1_JUMP_HOST }}
+      DSX_DATAHALL_2_API: ${{ secrets.DSX_DATAHALL_2_API }}
+      DSX_DATAHALL_2_SITE_ID: ${{ vars.DSX_DATAHALL_2_SITE_ID }}
+      DSX_DATAHALL_2_TENANT_ID: ${{ vars.DSX_DATAHALL_2_TENANT_ID }}
+      DSX_DATAHALL_2_VPC_ID: ${{ vars.DSX_DATAHALL_2_VPC_ID }}
+      DSX_DATAHALL_2_VPC_PREFIX_ID: ${{ vars.DSX_DATAHALL_2_VPC_PREFIX_ID }}
+      DSX_DATAHALL_2_SSH_KEY_GROUP_ID: ${{ vars.DSX_DATAHALL_2_SSH_KEY_GROUP_ID }}
+      DSX_DATAHALL_2_INSTANCE_TYPE_ID: ${{ vars.DSX_DATAHALL_2_INSTANCE_TYPE_ID }}
+      DSX_DATAHALL_2_NODE_USER: ${{ vars.DSX_DATAHALL_2_NODE_USER }}
+      DSX_DATAHALL_2_TELEPORT_LOGIN: ${{ vars.DSX_DATAHALL_2_TELEPORT_LOGIN }}
+      DSX_DATAHALL_2_JUMP_HOST: ${{ secrets.DSX_DATAHALL_2_JUMP_HOST }}
+      # datahall-3 is FLAT, so it has no VPC prefix.
+      DSX_DATAHALL_3_API: ${{ secrets.DSX_DATAHALL_3_API }}
+      DSX_DATAHALL_3_SITE_ID: ${{ vars.DSX_DATAHALL_3_SITE_ID }}
+      DSX_DATAHALL_3_TENANT_ID: ${{ vars.DSX_DATAHALL_3_TENANT_ID }}
+      DSX_DATAHALL_3_VPC_ID: ${{ vars.DSX_DATAHALL_3_VPC_ID }}
+      DSX_DATAHALL_3_SSH_KEY_GROUP_ID: ${{ vars.DSX_DATAHALL_3_SSH_KEY_GROUP_ID }}
+      DSX_DATAHALL_3_INSTANCE_TYPE_ID: ${{ vars.DSX_DATAHALL_3_INSTANCE_TYPE_ID }}
+      DSX_DATAHALL_3_NODE_USER: ${{ vars.DSX_DATAHALL_3_NODE_USER }}
+      DSX_DATAHALL_3_TELEPORT_LOGIN: ${{ vars.DSX_DATAHALL_3_TELEPORT_LOGIN }}
+      DSX_DATAHALL_3_JUMP_HOST: ${{ secrets.DSX_DATAHALL_3_JUMP_HOST }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -716,7 +878,7 @@ jobs:
           docker system df || true
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: true
@@ -728,6 +890,19 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: qualify-plan-${{ github.run_id }}
+
+      # Slack. The plan job opened the thread, which this job waits for, and a
+      # lane replies in it and starts none.
+      - name: Announce that the stream started
+        if: env.NOTIFY == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/notify
+        with:
+          event: qualification:stream-started
+          token: ${{ secrets.NOTIFY_SLACK_BOT_TOKEN }}
+          data: |
+            stream=${{ matrix.stream }}
 
       # This stream's versions, architecture, GPU and provider, from its entry
       # in the plan.
@@ -756,6 +931,7 @@ jobs:
       # separate ungated job, which would need its own approval or would put
       # NGC_API_KEY back outside the gate.
       - name: Check every artifact the plan names
+        id: artifacts
         shell: bash
         env:
           # Both registries hold private repositories, so neither answers
@@ -793,7 +969,7 @@ jobs:
       # capi-provisioned images from here, both private. The node needs no
       # credential: CAPNICo's image is public and everything else is staged.
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -810,10 +986,11 @@ jobs:
       # An NGC key with pull access on the QUALIFY_E2E_NGC_ORG org's registry.
       # Separate from FORGE_API_KEY because NGC cannot scope one key to both
       # the Forge tenant and the registry. The runner is the only thing that
-      # pulls with it: nothing on the node pulls from NVCR.
+      # pulls with it, the site images and the kaps-bench image alike: nothing
+      # on the node pulls from NVCR.
       - name: Log in to NVCR
-        if: env.SITE_IMAGE_REGISTRY == 'nvcr'
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        if: env.SITE_IMAGE_REGISTRY == 'nvcr' || env.E2E_KAPS_BENCH_RECIPES != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: nvcr.io
           # `$oauthtoken` is NGC's literal username, not a variable reference.
@@ -824,9 +1001,35 @@ jobs:
       # that has no release to download from.
       - name: Set up ORAS
         if: env.SITE_CLI_REF != ''
-        uses: oras-project/setup-oras@5e2f2482b30b0cb3e14e67f89a80c88c659a7c63 # v2.0.3
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
         with:
           version: ${{ steps.oras.outputs.version }}
+
+      # Outputs the image digest, the copied binary's version and the recipe
+      # package the run is pinned to, for run-inputs.txt and the suite.
+      - name: Stage kaps-bench
+        id: kaps-bench
+        if: env.E2E_KAPS_BENCH_RECIPES != ''
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          image="$(make --no-print-directory print-KAPS_BENCH_IMAGE)"
+          echo "kaps-bench image: ${image}"
+          container="$(docker create --pull always --platform linux/amd64 "${image}")"
+          trap 'docker rm "${container}" >/dev/null' EXIT
+          digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "${image}")"
+          echo "kaps-bench digest: ${digest}"
+          rm -rf "${E2E_KAPS_BENCH_DIR}"
+          mkdir -p "${E2E_KAPS_BENCH_DIR}/cache"
+          kaps_bench="${E2E_KAPS_BENCH_DIR}/kaps-bench"
+          docker cp "${container}:/usr/local/bin/kaps-bench" "${kaps_bench}"
+          version="$("${kaps_bench}" --version | head -n1)"
+          {
+            echo "digest=${digest}"
+            echo "version=${version}"
+          } >> "${GITHUB_OUTPUT}"
+          # Each recipe validates here, under the runner's registry login, which the suite's kaps-bench lacks.
+          STEP_ENV="${GITHUB_OUTPUT}" release/hack/qualify-e2e.sh kaps-bench-recipes
 
       # Probed here, after the logins, because the GHCR package is private,
       # so a missing tag fails before a machine is taken.
@@ -838,6 +1041,7 @@ jobs:
       # deploy path out of the checkout. The node has no access to this
       # repository, so everything it runs has to be built here and staged.
       - name: Build the site inputs
+        id: site-inputs
         shell: bash
         env:
           # Only the published-nvkectl path reads it: the repository is
@@ -886,6 +1090,68 @@ jobs:
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
           "${HOME}/.local/bin/tsh" version
 
+      # aicr renders the tenant's GPU runtime bundle and runs its checks; the
+      # bundle's deploy.sh drives helm and kubectl. All three run here on the
+      # runner against the tenant's relayed kubeconfig, so the runner needs
+      # them and the tenant needs nothing preinstalled.
+      - name: Install aicr
+        if: env.DRY_RUN != 'true' && env.TENANT_GPU_RUNTIME == 'true'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          version="$(make --no-print-directory print-AICR_VERSION)"
+          # A committed digest, not the release's aicr_checksums.txt -- same
+          # host, so the same compromise boundary.
+          expected="$(make --no-print-directory print-AICR_SHA256_AMD64)"
+          tar="aicr_${version}_linux_amd64.tar.gz"
+          tmp="$(mktemp -d)"
+
+          curl -fsSL --connect-timeout 20 --max-time 300 --retry 8 --retry-all-errors --retry-max-time 240 \
+            -o "${tmp}/${tar}" "https://github.com/NVIDIA/aicr/releases/download/v${version}/${tar}"
+          if [ -z "${expected}" ]; then
+            echo "::error::no checksum entry for ${tar}"
+            exit 1
+          fi
+          actual="$(sha256sum "${tmp}/${tar}" | awk '{print $1}')"
+          if [ "${actual}" != "${expected}" ]; then
+            echo "::error::checksum mismatch for ${tar}"
+            exit 1
+          fi
+
+          tar -C "${tmp}" -xzf "${tmp}/${tar}" aicr
+          mkdir -p "${HOME}/.local/bin"
+          install -m 0755 "${tmp}/aicr" "${HOME}/.local/bin/"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+          "${HOME}/.local/bin/aicr" --version
+
+      # helm and kubectl also install Prometheus on the tenant before kaps-bench runs.
+      - name: Read the helm and kubectl versions
+        if: env.DRY_RUN != 'true' && (env.TENANT_GPU_RUNTIME == 'true' || env.E2E_KAPS_BENCH_RECIPES != '')
+        id: gpu-runtime-tools
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          {
+            echo "helm=$(make --no-print-directory print-HELM_VERSION)"
+            echo "kubectl=$(make --no-print-directory print-KUBECTL_VERSION)"
+            echo "kind=$(make --no-print-directory print-KIND_VERSION)"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Helm
+        if: env.DRY_RUN != 'true' && (env.TENANT_GPU_RUNTIME == 'true' || env.E2E_KAPS_BENCH_RECIPES != '')
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ steps.gpu-runtime-tools.outputs.helm }}
+
+      # setup-kind is the repository's one checked kubectl install; kind comes
+      # with it and goes unused here.
+      - name: Set up kubectl
+        if: env.DRY_RUN != 'true' && (env.TENANT_GPU_RUNTIME == 'true' || env.E2E_KAPS_BENCH_RECIPES != '')
+        uses: ./.github/actions/setup-kind
+        with:
+          kind_version: ${{ steps.gpu-runtime-tools.outputs.kind }}
+          kubectl_version: ${{ steps.gpu-runtime-tools.outputs.kubectl }}
+
       # No stored identity: tbot joins with the repository's OIDC token
       # against a join token named by FORGE_TELEPORT_JOIN_TOKEN, whose bot
       # holds a role granting root on the jump hosts labelled for it -- one
@@ -908,6 +1174,7 @@ jobs:
       # Every element of this config was verified against the cluster's 18.11
       # server by forge-connectivity-probe.yml before the lane was changed.
       - name: Start the Teleport identity daemon
+        id: teleport
         if: env.DRY_RUN != 'true'
         shell: bash
         env:
@@ -992,10 +1259,13 @@ jobs:
           IN_NVKE_VERSION: ${{ inputs.nvke-version }}
           IN_SCOPE: ${{ inputs.scope }}
           IN_DRY_RUN: ${{ inputs.dry-run }}
+          IN_NOTIFY: ${{ inputs.notify }}
           IN_RESOLUTION: ${{ inputs.resolution }}
           VAR_RESOLUTION: ${{ vars.QUALIFY_E2E_RESOLUTION }}
           IN_KEEP_SITE: ${{ inputs.keep-site }}
           VAR_KEEP_SITE: ${{ vars.QUALIFY_E2E_KEEP_SITE }}
+          IN_TENANT_GPU_RUNTIME: ${{ inputs.tenant-gpu-runtime }}
+          VAR_TENANT_GPU_RUNTIME: ${{ vars.QUALIFY_E2E_TENANT_GPU_RUNTIME }}
           IN_IMAGE_REGISTRY: ${{ inputs.image-registry }}
           VAR_IMAGE_REGISTRY: ${{ vars.QUALIFY_E2E_IMAGE_REGISTRY }}
           VAR_NGC_ORG: ${{ vars.QUALIFY_E2E_NGC_ORG }}
@@ -1022,6 +1292,11 @@ jobs:
           SCOPE: ${{ needs.plan.outputs.scope }}
           STREAM: ${{ matrix.stream }}
           COMBINATION: ${{ matrix.combination }}
+          KAPS_BENCH_DIGEST: ${{ steps.kaps-bench.outputs.digest }}
+          KAPS_BENCH_VERSION: ${{ steps.kaps-bench.outputs.version }}
+          E2E_KAPS_BENCH_RECIPES_ROOT: ${{ steps.kaps-bench.outputs.E2E_KAPS_BENCH_RECIPES_ROOT }}
+          KAPS_BENCH_RECIPES_REVISION: ${{ steps.kaps-bench.outputs.KAPS_BENCH_RECIPES_REVISION }}
+          KAPS_BENCH_RECIPES_DIGEST: ${{ steps.kaps-bench.outputs.KAPS_BENCH_RECIPES_DIGEST }}
           VAR_TELEPORT_PROXY: ${{ vars.FORGE_TELEPORT_PROXY }}
           VAR_TELEPORT_JOIN_TOKEN: ${{ vars.FORGE_TELEPORT_JOIN_TOKEN }}
         run: |
@@ -1036,7 +1311,9 @@ jobs:
             "nvkectl version|CLI_VERSION|IN_CLI_VERSION|VAR_CLI_VERSION|QUALIFY_E2E_CLI_VERSION"
             "nvkectl artifact|SITE_CLI_REF|||"
             "dry run|DRY_RUN|IN_DRY_RUN||"
+            "notify|NOTIFY|IN_NOTIFY||"
             "keep the node|KEEP_SITE|IN_KEEP_SITE|VAR_KEEP_SITE|QUALIFY_E2E_KEEP_SITE"
+            "tenant GPU runtime|TENANT_GPU_RUNTIME|IN_TENANT_GPU_RUNTIME|VAR_TENANT_GPU_RUNTIME|QUALIFY_E2E_TENANT_GPU_RUNTIME"
             "image registry|SITE_IMAGE_REGISTRY|IN_IMAGE_REGISTRY|VAR_IMAGE_REGISTRY|QUALIFY_E2E_IMAGE_REGISTRY"
             "NGC org|QUALIFY_E2E_NGC_ORG||VAR_NGC_ORG|QUALIFY_E2E_NGC_ORG"
             "Teleport proxy|FORGE_TELEPORT_PROXY||VAR_TELEPORT_PROXY|FORGE_TELEPORT_PROXY"
@@ -1081,6 +1358,25 @@ jobs:
             "DSX instance type|DSX_DATAHALL_1_INSTANCE_TYPE_ID||DSX_DATAHALL_1_INSTANCE_TYPE_ID|DSX_DATAHALL_1_INSTANCE_TYPE_ID"
             "DSX Teleport login|DSX_DATAHALL_1_TELEPORT_LOGIN||DSX_DATAHALL_1_TELEPORT_LOGIN|DSX_DATAHALL_1_TELEPORT_LOGIN"
             "DSX node user|DSX_DATAHALL_1_NODE_USER||DSX_DATAHALL_1_NODE_USER|DSX_DATAHALL_1_NODE_USER"
+            "datahall-2 jump host|DSX_DATAHALL_2_JUMP_HOST|||"
+            "datahall-2 api|DSX_DATAHALL_2_API|||"
+            "datahall-2 site|DSX_DATAHALL_2_SITE_ID||DSX_DATAHALL_2_SITE_ID|DSX_DATAHALL_2_SITE_ID"
+            "datahall-2 tenant|DSX_DATAHALL_2_TENANT_ID||DSX_DATAHALL_2_TENANT_ID|DSX_DATAHALL_2_TENANT_ID"
+            "datahall-2 VPC|DSX_DATAHALL_2_VPC_ID||DSX_DATAHALL_2_VPC_ID|DSX_DATAHALL_2_VPC_ID"
+            "datahall-2 VPC prefix|DSX_DATAHALL_2_VPC_PREFIX_ID||DSX_DATAHALL_2_VPC_PREFIX_ID|DSX_DATAHALL_2_VPC_PREFIX_ID"
+            "datahall-2 SSH key group|DSX_DATAHALL_2_SSH_KEY_GROUP_ID||DSX_DATAHALL_2_SSH_KEY_GROUP_ID|DSX_DATAHALL_2_SSH_KEY_GROUP_ID"
+            "datahall-2 instance type|DSX_DATAHALL_2_INSTANCE_TYPE_ID||DSX_DATAHALL_2_INSTANCE_TYPE_ID|DSX_DATAHALL_2_INSTANCE_TYPE_ID"
+            "datahall-2 Teleport login|DSX_DATAHALL_2_TELEPORT_LOGIN||DSX_DATAHALL_2_TELEPORT_LOGIN|DSX_DATAHALL_2_TELEPORT_LOGIN"
+            "datahall-2 node user|DSX_DATAHALL_2_NODE_USER||DSX_DATAHALL_2_NODE_USER|DSX_DATAHALL_2_NODE_USER"
+            "datahall-3 jump host|DSX_DATAHALL_3_JUMP_HOST|||"
+            "datahall-3 api|DSX_DATAHALL_3_API|||"
+            "datahall-3 site|DSX_DATAHALL_3_SITE_ID||DSX_DATAHALL_3_SITE_ID|DSX_DATAHALL_3_SITE_ID"
+            "datahall-3 tenant|DSX_DATAHALL_3_TENANT_ID||DSX_DATAHALL_3_TENANT_ID|DSX_DATAHALL_3_TENANT_ID"
+            "datahall-3 VPC|DSX_DATAHALL_3_VPC_ID||DSX_DATAHALL_3_VPC_ID|DSX_DATAHALL_3_VPC_ID"
+            "datahall-3 SSH key group|DSX_DATAHALL_3_SSH_KEY_GROUP_ID||DSX_DATAHALL_3_SSH_KEY_GROUP_ID|DSX_DATAHALL_3_SSH_KEY_GROUP_ID"
+            "datahall-3 instance type|DSX_DATAHALL_3_INSTANCE_TYPE_ID||DSX_DATAHALL_3_INSTANCE_TYPE_ID|DSX_DATAHALL_3_INSTANCE_TYPE_ID"
+            "datahall-3 Teleport login|DSX_DATAHALL_3_TELEPORT_LOGIN||DSX_DATAHALL_3_TELEPORT_LOGIN|DSX_DATAHALL_3_TELEPORT_LOGIN"
+            "datahall-3 node user|DSX_DATAHALL_3_NODE_USER||DSX_DATAHALL_3_NODE_USER|DSX_DATAHALL_3_NODE_USER"
             "site-2 site|FORGE_SITE_2_SITE_ID||FORGE_SITE_2_SITE_ID|FORGE_SITE_2_SITE_ID"
             "site-2 VPC|FORGE_SITE_2_VPC_ID||FORGE_SITE_2_VPC_ID|FORGE_SITE_2_VPC_ID"
             "site-2 VPC prefix|FORGE_SITE_2_VPC_PREFIX_ID||FORGE_SITE_2_VPC_PREFIX_ID|FORGE_SITE_2_VPC_PREFIX_ID"
@@ -1090,6 +1386,25 @@ jobs:
             "site-2 amd64 cpu instance type|FORGE_SITE_2_INSTANCE_TYPE_CPU_AMD64_ID||FORGE_SITE_2_INSTANCE_TYPE_CPU_AMD64_ID|FORGE_SITE_2_INSTANCE_TYPE_CPU_AMD64_ID"
             "site-2 arm64 cpu instance type|FORGE_SITE_2_INSTANCE_TYPE_CPU_ARM64_ID||FORGE_SITE_2_INSTANCE_TYPE_CPU_ARM64_ID|FORGE_SITE_2_INSTANCE_TYPE_CPU_ARM64_ID"
             "site-2 gb200 instance type|FORGE_SITE_2_INSTANCE_TYPE_GPU_GB200_ID||FORGE_SITE_2_INSTANCE_TYPE_GPU_GB200_ID|FORGE_SITE_2_INSTANCE_TYPE_GPU_GB200_ID"
+            "perf Forge org|FORGE_PERF_ORG_ID||FORGE_PERF_ORG_ID|FORGE_PERF_ORG_ID"
+            "perf Forge site|FORGE_PERF_SITE_ID||FORGE_PERF_SITE_ID|FORGE_PERF_SITE_ID"
+            "perf Forge VPC|FORGE_PERF_VPC_ID||FORGE_PERF_VPC_ID|FORGE_PERF_VPC_ID"
+            "perf Forge subnet|FORGE_PERF_SUBNET_ID||FORGE_PERF_SUBNET_ID|FORGE_PERF_SUBNET_ID"
+            "perf Forge SSH key group|FORGE_PERF_SSH_KEY_GROUP_ID||FORGE_PERF_SSH_KEY_GROUP_ID|FORGE_PERF_SSH_KEY_GROUP_ID"
+            "perf CPU instance type|FORGE_PERF_INSTANCE_TYPE_CPU_ID||FORGE_PERF_INSTANCE_TYPE_CPU_ID|FORGE_PERF_INSTANCE_TYPE_CPU_ID"
+            "perf control plane VIP|FORGE_PERF_CONTROL_PLANE_VIP||FORGE_PERF_CONTROL_PLANE_VIP|FORGE_PERF_CONTROL_PLANE_VIP"
+            "perf jump host|FORGE_PERF_JUMP_HOST|||"
+            "stream environment|E2E_ENVIRONMENT|||"
+            "tenant workers|E2E_TENANT_WORKERS|||"
+            "monitoring workers|E2E_MONITORING_WORKERS|||"
+            "tenant control-plane nodes|E2E_TENANT_CONTROL_PLANE_NODES|||"
+            "suite timeout minutes|SUITE_TIMEOUT_MINUTES|||"
+            "kaps-bench recipes|E2E_KAPS_BENCH_RECIPES|||"
+            "kaps-bench digest|KAPS_BENCH_DIGEST|||"
+            "kaps-bench version|KAPS_BENCH_VERSION|||"
+            "kaps-bench recipes root|E2E_KAPS_BENCH_RECIPES_ROOT|||"
+            "kaps-bench recipes revision|KAPS_BENCH_RECIPES_REVISION|||"
+            "kaps-bench recipes digest|KAPS_BENCH_RECIPES_DIGEST|||"
           )
 
           # A row nobody remembers to add is the whole failure mode: the
@@ -1138,24 +1453,29 @@ jobs:
               [ -n "${value}" ] || value="<unset>"
               # The rows whose values are withheld. This file is an artifact
               # and outlives the run; what an operator needs from it is that
-              # the jump host and join token resolved and where they came
-              # from, both of which survive. Whether each was set is the part
-              # that is diagnostic.
+              # the jump host, the API host and the join token resolved and
+              # where they came from, all of which survive. Whether each was
+              # set is the part that is diagnostic. A DSX API host is a secret
+              # because it names its datahall, which an artifact must not.
               # Matched by shape, not by name: a site added later is withheld
               # by having named its secret the way the convention requires,
               # and a list is one entry out of date the day someone forgets.
               case "${resolved}" in
-                *_JUMP_HOST|*_TELEPORT_JOIN_TOKEN) withhold=1 ;;
+                *_JUMP_HOST|*_TELEPORT_JOIN_TOKEN|DSX_*_API) withhold=1 ;;
                 *) withhold=0 ;;
               esac
               if [ "${withhold}" = 1 ] && [ "${value}" != "<unset>" ]; then
                 value="<set, withheld>"
               fi
               note=""
-              if [ -n "${input}" ] && [ -n "${!input:-}" ]; then
+              if [ -n "${input}" ] && [ -n "${!input:-}" ] && [ "${GITHUB_EVENT_NAME}" = push ]; then
+                # Only a calling workflow passes inputs on a push.
+                source="calling workflow"
+              elif [ -n "${input}" ] && [ -n "${!input:-}" ]; then
                 source="dispatch input"
               elif { [ "${EVENT_LABEL:-}" = qualify-e2e-dsx ] && [ "${resolved}" = SCOPE ]; } ||
-                   { [ "${EVENT_LABEL:-}" = qualify-e2e-l40s ] && [ "${resolved}" = SCOPE ]; }; then
+                   { [ "${EVENT_LABEL:-}" = qualify-e2e-l40s ] && [ "${resolved}" = SCOPE ]; } ||
+                   { [ "${EVENT_LABEL:-}" = qualify-e2e-dsx-gb300 ] && [ "${resolved}" = SCOPE ]; }; then
                 # The label names these outright, ahead of the variables, so it
                 # is what produced the value whenever it is the trigger.
                 source="label ${EVENT_LABEL}"
@@ -1191,9 +1511,9 @@ jobs:
               if [ "${resolved}" = "DRY_RUN" ] && [ "${DRY_RUN}" = "true" ] && [ -z "${IN_DRY_RUN:-}" ]; then
                 source="label qualify-e2e-dry-run"
               fi
-              # A push carries no inputs, so the tag named itself as the
-              # version and selected commitDescribe, and neither arm above
-              # named either.
+              # A push carries no version or resolution input, so the tag
+              # named itself as the version and selected commitDescribe, and
+              # neither arm above named either.
               if { [ "${resolved}" = "RESOLUTION" ] || [ "${resolved}" = "NVKE_VERSION" ]; } &&
                  [ -z "${!input:-}" ] && [ "${GITHUB_EVENT_NAME}" = push ]; then
                 source="beta tag push"
@@ -1203,6 +1523,16 @@ jobs:
               if { [ "${resolved}" = "SITE_NVKE_CONTROLLER_VERSION" ] && [ "${SITE_NVKE_CONTROLLER_BUILD}" = "1" ]; } ||
                  { [ "${resolved}" = "CLI_VERSION" ] && [ "${SITE_CLI_BUILD}" = "1" ]; }; then
                 source="built from this checkout"
+              fi
+              # Stage kaps-bench reads these from the image it pulled, so neither arm above named them.
+              if { [ "${resolved}" = "KAPS_BENCH_DIGEST" ] || [ "${resolved}" = "KAPS_BENCH_VERSION" ]; } &&
+                 [ "${value}" != "<unset>" ]; then
+                source="pulled kaps-bench image"
+              fi
+              # Stage kaps-bench reads these from the recipe package its validate pulled.
+              if { [ "${resolved}" = "E2E_KAPS_BENCH_RECIPES_ROOT" ] || [ "${resolved}" = "KAPS_BENCH_RECIPES_REVISION" ] ||
+                   [ "${resolved}" = "KAPS_BENCH_RECIPES_DIGEST" ]; } && [ "${value}" != "<unset>" ]; then
+                source="pulled recipe package"
               fi
               printf '  %-22s = %s\n' "${label}" "${value}"
               printf '  %-22s   [%s]\n' "" "${source}${note}"
@@ -1222,9 +1552,21 @@ jobs:
       # not told which.
       # Marked in a dry run, as the job name is, because the suite is not run.
       - name: Run the e2e suite${{ env.DRY_RUN == 'true' && ' (dry run)' || '' }}
+        id: suite
         shell: bash
         env:
           FORGE_API_KEY: ${{ secrets.FORGE_API_KEY }}
+          # The Forge API key is per org, so the NVKE Scale site has its own,
+          # which environments/forge-perf.yaml names as its key variable. The
+          # suite reads it for a stream that runs against that environment and
+          # ignores it for the others.
+          FORGE_PERF_API_KEY: ${{ secrets.FORGE_PERF_API_KEY }}
+          # Only a stream with kaps-bench recipes gets the OpenSearch endpoint and credential.
+          KB_OPENSEARCH_URL: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_URL || '' }}
+          KB_OPENSEARCH_USER: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_USER || '' }}
+          KB_OPENSEARCH_PASS: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_PASS || '' }}
+          # Empty when Stage kaps-bench was skipped, as it is for a stream with no recipes.
+          E2E_KAPS_BENCH_RECIPES_ROOT: ${{ steps.kaps-bench.outputs.E2E_KAPS_BENCH_RECIPES_ROOT }}
           # The DSX credential, scoped here for the same reason the Forge key
           # is: this is the only step that reads it, and a job-level secret is
           # one every step sees -- checkout, setup-go, docker login, the
@@ -1233,6 +1575,13 @@ jobs:
           SSA_ISSUER: ${{ secrets.SSA_ISSUER }}
           DSX_DATAHALL_1_SSA_CLIENT_ID: ${{ secrets.DSX_DATAHALL_1_SSA_CLIENT_ID }}
           DSX_DATAHALL_1_SSA_CLIENT_SECRET: ${{ secrets.DSX_DATAHALL_1_SSA_CLIENT_SECRET }}
+          DSX_DATAHALL_2_SSA_CLIENT_ID: ${{ secrets.DSX_DATAHALL_2_SSA_CLIENT_ID }}
+          DSX_DATAHALL_2_SSA_CLIENT_SECRET: ${{ secrets.DSX_DATAHALL_2_SSA_CLIENT_SECRET }}
+          # datahall-3's API is served under a private CA, which is passed
+          # here with its client.
+          DSX_DATAHALL_3_SSA_CLIENT_ID: ${{ secrets.DSX_DATAHALL_3_SSA_CLIENT_ID }}
+          DSX_DATAHALL_3_SSA_CLIENT_SECRET: ${{ secrets.DSX_DATAHALL_3_SSA_CLIENT_SECRET }}
+          DSX_DATAHALL_3_CA_CERT: ${{ secrets.DSX_DATAHALL_3_CA_CERT }}
           # JUMP_HOST_PASSWORD is deliberately absent: its presence is what
           # switches the suite off the Teleport relay and onto plain SSH.
         run: release/hack/qualify-e2e.sh run
@@ -1248,6 +1597,8 @@ jobs:
         shell: bash
         env:
           SSA_ISSUER: ${{ secrets.SSA_ISSUER }}
+          KB_OPENSEARCH_URL: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_URL || '' }}
+          KB_OPENSEARCH_PASS: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_PASS || '' }}
         run: release/hack/qualify-e2e.sh withhold
 
       # Writes qualify-result.json from this leg's plan entry and Ginkgo
@@ -1324,6 +1675,8 @@ jobs:
       # redaction could not be shown clean and the suite kept the archive
       # back. The name carries the attempt, as the other lanes' do, so a
       # re-run's upload does not collide with the first attempt's.
+      #
+      # kaps-bench-results.tar.gz is kaps-bench's output dir, redacted on the runner before it is written.
       - name: Upload the run log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1335,6 +1688,7 @@ jobs:
             controller/test/e2e/nvkectl-diagnostics.tar.gz
             controller/test/e2e/tenant-diagnostics.json
             controller/test/e2e/site-cluster-state.txt
+            controller/test/e2e/kaps-bench-results.tar.gz
             controller/test/e2e/site-bundle*
             qualify-result.json
             ${{ runner.temp }}/run-inputs.txt
@@ -1361,6 +1715,35 @@ jobs:
         shell: bash
         run: rm -rf -- "${RUNNER_TEMP}/tbot"
 
+      # The outcome, in the thread. The stage is the first of the steps that
+      # matter that failed, so it names where the stream stopped and not only
+      # that it did. A suite that passed leaves `after the suite`: publishing the
+      # result, the upload or the cleanup failed. `setup` is only a stream whose
+      # suite never ran. A cancelled run posts neither: it has no outcome, and it
+      # still needs someone to check Forge for a leaked instance.
+      - name: Announce that the stream passed
+        if: success() && env.NOTIFY == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/notify
+        with:
+          event: qualification:stream-passed
+          token: ${{ secrets.NOTIFY_SLACK_BOT_TOKEN }}
+          data: |
+            stream=${{ matrix.stream }}
+
+      - name: Announce that the stream failed
+        if: failure() && env.NOTIFY == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/notify
+        with:
+          event: qualification:stream-failed
+          token: ${{ secrets.NOTIFY_SLACK_BOT_TOKEN }}
+          data: |
+            stream=${{ matrix.stream }}
+            stage=${{ (steps.artifacts.outcome == 'failure' && 'artifact check') || (steps.site-inputs.outcome == 'failure' && 'site inputs') || (steps.teleport.outcome == 'failure' && 'teleport') || (steps.suite.outcome == 'failure' && 'e2e suite') || (steps.suite.outcome == 'success' && 'after the suite') || 'setup' }}
+
   # How every stream went, as one card on the run page below the plan's: a row
   # for each stream, then each stream's specs and the failure Ginkgo recorded
   # for anything that did not pass. A job of its own because the run page gives
@@ -1380,6 +1763,9 @@ jobs:
       needs.plan.result == 'success' &&
       needs.plan.outputs.dry-run != 'true'
     runs-on: ubuntu-latest
+    # ci-shared has no protection rules, so this adds no approval. It is here so
+    # the verdict can read the Slack token; see NOTIFY in the plan job.
+    environment: ci-shared
     timeout-minutes: 10
     # The run's conclusion is the qualification's verdict, and a card that did
     # not render says nothing about the release.
@@ -1388,6 +1774,9 @@ jobs:
       contents: read
       # Lists and downloads the lanes' run logs.
       actions: read
+    env:
+      # See the plan job. A dry run never reaches this job.
+      NOTIFY: ${{ (github.event_name == 'push' || inputs.notify == true) && 'true' || 'false' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1395,7 +1784,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: true
@@ -1427,9 +1816,10 @@ jobs:
           # of the failed jobs copies every job it does not re-run into the new
           # attempt, under the new attempt's number and the original start time.
           # So it is the earliest attempt holding the stream's latest start.
+          # A called run names its jobs "<caller job> / <job>", so the prefix is dropped first.
           last_runs="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?filter=all&per_page=100" \
             --jq '.jobs[] | {name, started_at, run_attempt}' \
-            | jq -rs 'group_by(.name)[]
+            | jq -rs 'map(.name |= sub("^.* / "; "")) | group_by(.name)[]
                 | (map(.started_at) | max) as $last
                 | [.[0].name, (map(select(.started_at == $last) | .run_attempt) | min)] | @tsv')"
           declare -A ran_in=()
@@ -1465,3 +1855,39 @@ jobs:
           done < <(jq -r '[.combinations[].streams[].name] | unique[]' plan.json)
 
           go run ./release/cmd/qualify summary results --plan plan.json "${reports[@]}" >> "${GITHUB_STEP_SUMMARY}"
+
+      # The verdict as the event that carries its colour: every stream passed, at
+      # least one failed, or the run stopped without one. The plan succeeded, or
+      # this job would not run.
+      # !cancelled() and not the implicit success(): the outcome is known from the
+      # lanes' result, so a summary that failed to download or render must not
+      # silence it.
+      - name: Decide the outcome
+        id: verdict
+        if: ${{ !cancelled() && env.NOTIFY == 'true' }}
+        shell: bash
+        env:
+          LANES: ${{ needs.qualify-run.result }}
+        run: |
+          set -Eeuo pipefail
+          case "${LANES}" in
+            success)   outcome=passed;  summary="Every stream passed" ;;
+            failure)   outcome=failed;  summary="At least one stream failed" ;;
+            cancelled) outcome=stopped; summary="The run was cancelled" ;;
+            *)         outcome=stopped; summary="No stream ran" ;;
+          esac
+          {
+            echo "outcome=${outcome}"
+            echo "summary=${summary}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Announce the result
+        if: ${{ !cancelled() && env.NOTIFY == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/notify
+        with:
+          event: qualification:${{ steps.verdict.outputs.outcome }}
+          token: ${{ secrets.NOTIFY_SLACK_BOT_TOKEN }}
+          data: |
+            summary=${{ steps.verdict.outputs.summary }}

@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/nvke/release/internal/artifact"
-	"github.com/dsx-ai-factory/nvke/release/internal/qualification"
+	"github.com/dsx-ai-factory/nvke/release/pkg/qualification"
 )
 
 // The steps append, so a value resolved twice is read back as the last one,
@@ -33,6 +33,40 @@ func TestReadEnvFileKeepsTheOrderWritten(t *testing.T) {
 	}
 	if want := []string{"CLI_VERSION=v1", "SITE_ARCH=amd64", "CLI_VERSION="}; !slices.Equal(got, want) {
 		t.Errorf("readEnvFile = %q, want %q", got, want)
+	}
+}
+
+// A node key is saved only for a node that is kept: nothing else needs one
+// after the run, and it logs into a node that holds the site's credentials.
+func TestNodeKeyDirIsSetOnlyWhenANodeIsKept(t *testing.T) {
+	for name, tc := range map[string]struct {
+		keepSite, keepTenant bool
+		want                 string
+	}{
+		"no keep flag":  {want: ""},
+		"--keep-site":   {keepSite: true, want: "/r/node-keys"},
+		"--keep-tenant": {keepTenant: true, want: "/r/node-keys"},
+		"both":          {keepSite: true, keepTenant: true, want: "/r/node-keys"},
+	} {
+		got := nodeKeyDir(localOptions{runDir: "/r", keepSite: tc.keepSite, keepTenant: tc.keepTenant})
+		if got != tc.want {
+			t.Errorf("%s: nodeKeyDir = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// TestLocalTakesTheKapsBenchSettingsFromTheShell covers the kaps-bench folder and pinned
+// recipe package, which the workflow's job env and Stage kaps-bench set outside qualify local.
+func TestLocalTakesTheKapsBenchSettingsFromTheShell(t *testing.T) {
+	const root = "oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:8175e48dd9f0ca814caa7caf5b28ae0f5fe6a272@sha256:d6d21a3fd3d76f476e4f0f829397974ccf42dea4fe869183466d611f76d81ad5"
+	t.Setenv("E2E_KAPS_BENCH_RECIPES_ROOT", root)
+	t.Setenv("E2E_KAPS_BENCH_DIR", "")
+	os.Unsetenv("E2E_KAPS_BENCH_DIR")
+	env := shellEnv()
+	for _, want := range []string{"E2E_KAPS_BENCH_RECIPES_ROOT=" + root, "E2E_KAPS_BENCH_DIR="} {
+		if !slices.Contains(env, want) {
+			t.Errorf("shellEnv() = %q, want %s among them, set even when the shell leaves it unset", env, want)
+		}
 	}
 }
 
@@ -68,6 +102,45 @@ func TestLocalSettlesTheEnvironmentFirst(t *testing.T) {
 	_ = runLocal(context.Background(), io.Discard, localOptions{build: []string{"os-image"}})
 	if got := os.Getenv("TELEPORT_PROXY"); got != "set.example:443" {
 		t.Errorf("TELEPORT_PROXY = %q, want the one already set kept", got)
+	}
+}
+
+// A kaps-bench stream needs helm and kubectl, so both are checked before a machine is taken.
+func TestStreamToolsAreOnPath(t *testing.T) {
+	perf := &qualification.Stream{Parameters: qualification.Parameters{KapsBenchRecipes: []string{"nvke-scale/cluster-density-v2"}}}
+	for _, tc := range []struct {
+		name   string
+		stream *qualification.Stream
+		onPath []string
+		want   string
+	}{
+		{name: "kaps-bench recipes with both tools", stream: perf, onPath: []string{"helm", "kubectl"}},
+		{name: "kaps-bench recipes without helm", stream: perf, onPath: []string{"kubectl"}, want: "helm is not on PATH"},
+		{name: "kaps-bench recipes without kubectl", stream: perf, onPath: []string{"helm"}, want: "kubectl is not on PATH"},
+		{name: "no kaps-bench recipes needs neither", stream: &qualification.Stream{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Log("Doing: a PATH holding only this case's tools")
+			dir := t.TempDir()
+			for _, tool := range tc.onPath {
+				if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", dir)
+			err := requireTools(streamTools(tc.stream))
+			if tc.want == "" {
+				t.Log("Testing: the stream's tools are all found")
+				if err != nil {
+					t.Errorf("requireTools = %v, want nil", err)
+				}
+				return
+			}
+			t.Log("Testing: the missing tool is named")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("requireTools = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 

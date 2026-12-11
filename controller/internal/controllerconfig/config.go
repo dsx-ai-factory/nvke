@@ -28,14 +28,16 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/dsx-ai-factory/nvke/auth/authn"
+
+	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 )
 
 // Config is the top-level shape of nvke-controller-config's config.yaml key. It
 // mirrors every field of internal/config.Config the chart sets, except the ones
 // that keep the environment-variable path: secretKeyRef-backed credentials,
-// POD_NAMESPACE and SPIRE_SERVER_ADDRESS (both can come from the downward API),
-// and AUTH_CONFIG_PATH. The package tests hold the full classification and fail
-// when config.Config gains a field it does not cover.
+// and POD_NAMESPACE and SPIRE_SERVER_ADDRESS (both can come from the downward
+// API). The package tests hold the full classification and fail when
+// config.Config gains a field it does not cover.
 type Config struct {
 	AgentReadiness                           AgentReadinessConfig       `json:"agentReadiness"`
 	FieldManager                             FieldManagerConfig         `json:"fieldManager"`
@@ -54,6 +56,7 @@ type Config struct {
 	AllowLegacyCalicoClusterCreation         bool                       `json:"allowLegacyCalicoClusterCreation"`
 	NicoControllersEnabled                   bool                       `json:"nicoControllersEnabled"`
 	BootstrapControllersEnabled              bool                       `json:"bootstrapControllersEnabled"`
+	KubeletServingCSRApprovalEnabled         bool                       `json:"kubeletServingCSRApprovalEnabled"`
 	ProfilesDir                              string                     `json:"profilesDir"`
 	RunbooksDir                              string                     `json:"runbooksDir"`
 	TenantAccessEnabled                      bool                       `json:"tenantAccessEnabled"`
@@ -66,6 +69,30 @@ type Config struct {
 	MachineMetadataAllowlistedAnnotationKeys []string                   `json:"machineMetadataAllowlistedAnnotationKeys"`
 	AllowControlPlaneWithoutVIP              bool                       `json:"allowControlPlaneWithoutVIP"`
 	APIAuth                                  APIAuthConfig              `json:"apiAuth"`
+	APIAuthz                                 APIAuthzConfig             `json:"apiAuthz"`
+	KubeVip                                  KubeVipConfig              `json:"kubeVip"`
+	ClusterSelfAdoptionEnabled               bool                       `json:"clusterSelfAdoptionEnabled"`
+
+	ControlPlaneFailureDomainFallback ControlPlaneFailureDomainFallbackConfig `json:"controlPlaneFailureDomainFallback"`
+}
+
+// KubeVipConfig configures kube-vip BGP ASNs.
+type KubeVipConfig struct {
+	LocalASN      uint32 `json:"localASN"`
+	StaticPeerASN uint32 `json:"staticPeerASN"`
+}
+
+// ControlPlaneFailureDomainFallbackConfig groups the ControlPlaneFailureDomainFallback* settings in config.Config.
+type ControlPlaneFailureDomainFallbackConfig struct {
+	GracePeriod *metav1.Duration `json:"gracePeriod"`
+}
+
+// validate requires gracePeriod, when set, to be positive.
+func (f ControlPlaneFailureDomainFallbackConfig) validate() error {
+	if f.GracePeriod != nil && f.GracePeriod.Duration <= 0 {
+		return errors.New("gracePeriod must be greater than 0")
+	}
+	return nil
 }
 
 // FieldManagerConfig groups the Server-Side-Apply field manager names, mirroring
@@ -248,18 +275,16 @@ type TeleportConfig struct {
 	ResourceGroupLabelValue string `json:"resourceGroupLabelValue"`
 }
 
-// APIAuthConfig is the NVKE REST API's authentication configuration: the same
-// audiences and issuers auth/authn reads from the file at AUTH_CONFIG_PATH,
-// plus the switch that turns it on. It has no apiVersion or kind, which
-// describe a file; this section is part of one.
+// APIAuthConfig is the NVKE REST API's authentication configuration: the
+// audiences and issuers auth/authn verifies tokens against, plus the switches
+// that turn it on and make it permissive.
 type APIAuthConfig struct {
 	Enabled   bool           `json:"enabled"`
 	Audiences []string       `json:"audiences"`
 	Issuers   []authn.Issuer `json:"issuers"`
 
 	// Permissive evaluates and logs every authentication decision without
-	// acting on it. It applies to whichever source configures authentication,
-	// so it may be true while Enabled is false and AUTH_CONFIG_PATH is set.
+	// acting on it. It requires Enabled.
 	Permissive bool `json:"permissive"`
 }
 
@@ -280,16 +305,51 @@ func (a APIAuthConfig) validate() error {
 		if len(a.Audiences) > 0 || len(a.Issuers) > 0 {
 			return errors.New("audiences or issuers are set but enabled is false; set enabled to true to authenticate API requests, or empty both")
 		}
+		if a.Permissive {
+			return errors.New("permissive is true but enabled is false; permissive mode applies only while authentication is on, so set enabled to true or permissive to false")
+		}
 		return nil
 	}
 	return a.AuthConfig().ValidateStartup()
 }
 
+// APIAuthzConfig is the NVKE REST API's authorization configuration. It is
+// off when the section is absent.
+type APIAuthzConfig struct {
+	Enabled bool `json:"enabled"`
+
+	// Permissive evaluates, logs and counts every authorization decision
+	// without refusing a request.
+	Permissive bool `json:"permissive"`
+
+	Authorizer AuthorizerConfig `json:"authorizer"`
+}
+
+// AuthorizerConfig chooses the authorization backend. LocalBundle is the only
+// one.
+type AuthorizerConfig struct {
+	LocalBundle LocalBundleConfig `json:"localBundle"`
+}
+
+// LocalBundleConfig configures the LocalBundle backend.
+type LocalBundleConfig struct {
+	// Dir is the mounted directory that holds policies.cedar, roles.json and
+	// authorization.yaml.
+	Dir string `json:"dir"`
+}
+
+// validate requires authorizer.localBundle.dir when enabled is true.
+func (a APIAuthzConfig) validate() error {
+	if a.Enabled && strings.TrimSpace(a.Authorizer.LocalBundle.Dir) == "" {
+		return errors.New("authorizer.localBundle.dir is required when enabled is true")
+	}
+	return nil
+}
+
 // Load reads and validates the configuration at path. A missing file is not
 // reached in practice: Kubernetes will not start the controller's container
 // until the ConfigMap a volume mount references exists. A malformed or
-// invalid one is a startup failure, never a silent fallback to defaults, the
-// same fail-closed rule authn.Load already follows for AUTH_CONFIG_PATH.
+// invalid one is a startup failure, never a silent fallback to defaults.
 func Load(path string) (*Config, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("controller config path is empty")
@@ -316,7 +376,15 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("invalid controller config %q: %w", path, err)
 	}
 
-	var cfg Config
+	// Default optional ASNs before decoding so omitted keys preserve existing
+	// behavior, while explicit zero values are still rejected by Validate.
+	kubeVipDefaults := (config.KubeVipConfig{}).WithDefaults()
+	cfg := Config{
+		KubeVip: KubeVipConfig{
+			LocalASN:      kubeVipDefaults.LocalASN,
+			StaticPeerASN: kubeVipDefaults.StaticPeerASN,
+		},
+	}
 	strictErrs, err := kjson.UnmarshalStrict(jsonBytes, &cfg)
 	if err != nil {
 		return nil, fmt.Errorf("parse controller config %q: %w", path, err)
@@ -329,8 +397,7 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("invalid controller config %q: %w", path, err)
 	}
 
-	// Required of the file rather than of a Config value, like authn.Load's
-	// header check. An absent apiAuth decodes as the zero value, which is
+	// Required of the file rather than of a Config value. An absent apiAuth decodes as the zero value, which is
 	// switched off, so a ConfigMap that predates the section would start the
 	// controller without authentication. Turning it off must be said outright.
 	if err := requireAPIAuth(jsonBytes); err != nil {
@@ -412,6 +479,10 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("apiAuth: %w", err)
 	}
 
+	if err := c.APIAuthz.validate(); err != nil {
+		return fmt.Errorf("apiAuthz: %w", err)
+	}
+
 	if c.ManagementNamespace != "" {
 		if errs := validation.IsDNS1123Label(c.ManagementNamespace); len(errs) > 0 {
 			return fmt.Errorf("managementNamespace %q is not a valid namespace name: %s", c.ManagementNamespace, strings.Join(errs, "; "))
@@ -439,6 +510,12 @@ func (c *Config) Validate() error {
 	if err := validateSupportedInfraProviders(c.SupportedInfraProviders); err != nil {
 		return fmt.Errorf("supportedInfraProviders: %w", err)
 	}
+	// The method is deployment-wide, and a SPIFFE-enabled LaunchLayer node
+	// attests only through dsx_imds, so its first node would be refused.
+	if c.Spire.SpiffeEnabled && c.NodeAgent.SpireAttestationMethod != SpireAttestationMethodDSXIMDS && slices.Contains(c.SupportedInfraProviders, InfraProviderLaunchLayer) {
+		return fmt.Errorf("nodeAgent: spireAttestationMethod must be %q when supportedInfraProviders includes %q and spire.spiffeEnabled is true, got %q",
+			SpireAttestationMethodDSXIMDS, InfraProviderLaunchLayer, c.NodeAgent.SpireAttestationMethod)
+	}
 
 	if err := validateNodeMetadataAllowlistedLabelKeys(c.NodeMetadataAllowlistedLabelKeys); err != nil {
 		return fmt.Errorf("nodeMetadataAllowlistedLabelKeys: %w", err)
@@ -453,6 +530,13 @@ func (c *Config) Validate() error {
 
 	if err := c.AgentReadiness.validate(); err != nil {
 		return fmt.Errorf("agentReadiness: %w", err)
+	}
+	if c.KubeVip.LocalASN == 0 || c.KubeVip.StaticPeerASN == 0 {
+		return errors.New("kubeVip.localASN and kubeVip.staticPeerASN must be greater than 0")
+	}
+
+	if err := c.ControlPlaneFailureDomainFallback.validate(); err != nil {
+		return fmt.Errorf("controlPlaneFailureDomainFallback: %w", err)
 	}
 
 	return nil
@@ -775,12 +859,13 @@ func validateDiscoveryURL(issuerURL, discoveryURL string) error {
 // the tenant apiserver's CEL user-validation rules. Nothing here reserves
 // Role or ClusterRole names.
 //
-// "nke:" is removed in v0.25.0, which relaxes both and regenerates that
-// config. Gate: tenantaccess.pruneLegacyRBAC has run on every site, so that
-// no platform-owned RBAC still carries the nke: name once a fleet-wide
-// provider may mint nke: usernames and groups. cli/internal/bootstrap/sitespec
-// and controller/test/e2e/internal/oidc each keep their own copy of this list,
-// and controller/test/e2e/internal/oidc/testdata/auth-config.yaml pins the
+// No release is scheduled to remove "nke:"; removing it relaxes both and
+// regenerates that config. Gate: tenantaccess.pruneLegacyRBAC has run on every
+// site, so that no platform-owned RBAC still carries the nke: name once a
+// fleet-wide provider may mint nke: usernames and groups.
+// cli/internal/bootstrap/sitespec and controller/test/e2e/internal/oidc each
+// keep their own copy of this list, and
+// controller/test/e2e/internal/oidc/testdata/auth-config.yaml pins the
 // generated rules, so all three move with it.
 func ReservedIdentityPrefixes() []string {
 	return []string{"system:", "kubeadm:", "nke:", "nvke:", "nvidia:"}

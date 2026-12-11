@@ -105,8 +105,13 @@ controller/test/e2e/nvkectl-diagnostics.tar.gz
 controller/test/e2e/site-cluster-state.txt
 controller/test/e2e/tenant-diagnostics.json
 controller/test/e2e/site-bundle*
+controller/test/e2e/kaps-bench-results.tar.gz
 
 # Coverage profiles. make/coverage.mk points every module's `go test` here, and
 # hack/coverage.sh reads the directory. Nothing in it is committed: a profile
 # describes one run on one machine, and CI uploads it as an artifact instead.
 /coverage/
+
+# Built Helm dependencies and compatibility render output.
+/controller/deploy/charts/controller/charts/
+/dist/

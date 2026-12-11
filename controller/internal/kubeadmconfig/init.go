@@ -66,6 +66,9 @@ type InitConfig struct {
 	// --secondary-node-eviction-rate entirely. Defaults to "50" (upstream
 	// default).
 	LargeClusterSizeThreshold string
+	// ExtraArgs holds the operator's flags for each control-plane component,
+	// merged after the flags NVKE sets.
+	ExtraArgs ExtraArgs
 }
 
 // Render generates the bootstrap artifacts for kubeadm init.
@@ -101,7 +104,18 @@ func (config *InitConfig) Render() (*BootstrapArtifacts, error) {
 		return nil, fmt.Errorf("building init configuration: %w", err)
 	}
 
-	initDocument, clusterDocument := initKubeadmDocuments(initConfig, clusterConfiguration(&cfg), cfg.KubernetesVersion)
+	clusterConfig := clusterConfiguration(&cfg)
+	// The create handler has already run ValidateExtraArgs, so this only fails
+	// if the renderer changed underneath stored arguments: a later NVKE release
+	// that starts setting a flag a cluster's arguments already set fails here.
+	// Init runs only at creation, so that can't happen yet. Later re-renders go
+	// through SetOperatorExtraArgsInClusterConfiguration, which fails the same
+	// way, and the update handler runs ValidateExtraArgs on carried arguments.
+	if err := applyExtraArgs(&clusterConfig, cfg.KubernetesVersion, cfg.ExtraArgs); err != nil {
+		return nil, fmt.Errorf("applying control-plane extraArgs: %w", err)
+	}
+
+	initDocument, clusterDocument := initKubeadmDocuments(initConfig, clusterConfig, cfg.KubernetesVersion)
 	configYAML, err := renderYAMLDocuments(
 		initDocument,
 		clusterDocument,
@@ -206,6 +220,25 @@ func initConfiguration(config *InitConfig) (kubeadmv1beta3.InitConfiguration, er
 	return cfg, nil
 }
 
+// etcdExtraArgs builds the local etcd flags. The bootstrap-defrag threshold is
+// the only version-dependent one; see supportsBootstrapDefrag for why a cluster
+// below the floor gets no flag at all rather than the --experimental- spelling.
+func etcdExtraArgs(config *InitConfig) map[string]string {
+	args := map[string]string{
+		etcdQuotaBackendBytesFlagName: config.EtcdQuotaBackendBytes,
+		"auto-compaction-retention":   defaultAutoCompactionRetention,
+		"listen-metrics-urls":         defaultListenMetricsURLs,
+	}
+	// No etcd image tag: this renderer never sets LocalEtcd.ImageTag, so a
+	// greenfield cluster always runs kubeadm's default etcd for its Kubernetes
+	// version and the inference is exact. Only a persisted configuration an
+	// operator has edited can pin one.
+	if supportsBootstrapDefrag(config.KubernetesVersion, "") {
+		args[etcdBootstrapDefragThresholdFlagName] = defaultBootstrapDefragThresholdMegabytes
+	}
+	return args
+}
+
 func clusterConfiguration(config *InitConfig) kubeadmv1beta3.ClusterConfiguration {
 	apiServer := kubeadmv1beta3.APIServer{
 		ControlPlaneComponent: kubeadmv1beta3.ControlPlaneComponent{
@@ -217,8 +250,9 @@ func clusterConfiguration(config *InitConfig) kubeadmv1beta3.ClusterConfiguratio
 				"audit-log-maxbackup":                     defaultAuditLogMaxBackup,
 				"audit-log-maxsize":                       defaultAuditLogMaxSize,
 				"kubelet-certificate-authority":           defaultKubeletCertificateAuth,
-				"profiling":                               defaultProfilingDisabled,
-				"bind-address":                            defaultBindAddress,
+				etcdCompactionIntervalFlagName:            defaultEtcdCompactionInterval,
+				profilingFlag:                             defaultProfilingDisabled,
+				bindAddressFlag:                           defaultBindAddress,
 				"service-account-extend-token-expiration": defaultServiceAccountExtendTokenExpiration,
 				"tls-cipher-suites":                       defaultTLSCipherSuites,
 				"shutdown-delay-duration":                 defaultAPIServerShutdownDelay,
@@ -250,8 +284,8 @@ func clusterConfiguration(config *InitConfig) kubeadmv1beta3.ClusterConfiguratio
 	// missing-file error far from the cause. Only set below the GA floor: the
 	// flag is removed a couple of releases after GA and kube-apiserver refuses
 	// to start when passed a gate it no longer knows.
-	if needsImageVolumeFeatureGate(config.KubernetesVersion) {
-		apiServer.ExtraArgs[featureGatesFlag] = imageVolumeFeatureGate + "=true"
+	if gates := nvkeFeatureGates(componentAPIServer, config.KubernetesVersion); len(gates) > 0 {
+		apiServer.ExtraArgs[featureGatesFlag] = formatFeatureGates(gates)
 	}
 
 	if config.EnableEncryption {
@@ -279,17 +313,14 @@ func clusterConfiguration(config *InitConfig) kubeadmv1beta3.ClusterConfiguratio
 		ControllerManager: controllerManagerComponent(map[string]string{
 			"secondary-node-eviction-rate": config.SecondaryNodeEvictionRate,
 			"large-cluster-size-threshold": config.LargeClusterSizeThreshold,
+			"terminated-pod-gc-threshold":  defaultTerminatedPodGCThreshold,
 		}),
 		ControlPlaneEndpoint: config.APIServerEndpoint,
 		ClusterName:          defaultClusterName,
 		Etcd: kubeadmv1beta3.Etcd{
 			Local: &kubeadmv1beta3.LocalEtcd{
-				DataDir: defaultEtcdDataDir,
-				ExtraArgs: map[string]string{
-					"quota-backend-bytes":       config.EtcdQuotaBackendBytes,
-					"auto-compaction-retention": defaultAutoCompactionRetention,
-					"listen-metrics-urls":       defaultListenMetricsURLs,
-				},
+				DataDir:   defaultEtcdDataDir,
+				ExtraArgs: etcdExtraArgs(config),
 			},
 		},
 		ImageRepository:   config.ImageRepository,

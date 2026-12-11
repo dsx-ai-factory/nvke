@@ -10,9 +10,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/utils/ptr"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
+	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 )
 
@@ -209,7 +211,7 @@ func TestDbNodePoolFromAPI_EveryNestedNicoFieldReachesTheStoredPool(t *testing.T
 	assert.Equal(t, "cfg", nico.ConfigProfile)
 	assert.Equal(t, db.DiskSelectionStrategy(api.DiskSelectionStrategyCreateLargest), nico.DiskSelectionStrategy)
 
-	got := apiNodePoolFromDB(&pool)
+	got := apiNodePoolFromDB(&pool, db.NodePoolCounts{})
 	require.NotNil(t, got.Nico)
 	assert.Equal(t, "os", got.Nico.Release)
 	assert.Nil(t, got.Infra)
@@ -218,11 +220,13 @@ func TestDbNodePoolFromAPI_EveryNestedNicoFieldReachesTheStoredPool(t *testing.T
 func TestDbNodePoolFromAPI_EveryNestedCapiFieldReachesTheStoredPool(t *testing.T) {
 	tmpl := map[string]interface{}{"kind": "DockerMachineTemplate"}
 	files := []api.CloudInitFile{{Path: "/tmp/a", Content: "x"}}
+	metadataService := nodeAgentMetadataServiceAPI(nil)
 
 	req := &api.CreateNodePoolRequest{
-		ClusterID:      uuid.New(),
-		Name:           "worker",
-		NodeNamePrefix: "w",
+		ClusterID:       uuid.New(),
+		Name:            "worker",
+		NodeNamePrefix:  "w",
+		NodeAgentConfig: &api.NodeAgentSettings{Authentication: metadataService},
 		Infra: &api.InfraNodePoolProvider{
 			MachineTemplate:    tmpl,
 			BootstrapFiles:     files,
@@ -237,11 +241,13 @@ func TestDbNodePoolFromAPI_EveryNestedCapiFieldReachesTheStoredPool(t *testing.T
 	assert.Empty(t, pool.Capi.SpireAttestationMethod)
 	assert.Equal(t, []string{"echo hi"}, pool.Capi.PreKubeadmCommands)
 	assert.Equal(t, []db.CloudInitFile{{Path: "/tmp/a", Content: "x"}}, pool.Capi.BootstrapFiles)
+	assert.Equal(t, db.NodeAgentTokenSourceMetadataService, pool.NodeAgent.TokenSource())
 
-	got := apiNodePoolFromDB(&pool)
+	got := apiNodePoolFromDB(&pool, db.NodePoolCounts{})
 	require.NotNil(t, got.Infra)
 	assert.Equal(t, "DockerMachineTemplate", got.Infra.MachineTemplate["kind"])
 	assert.Equal(t, files, got.Infra.BootstrapFiles)
+	assert.Equal(t, nodeAgentMetadataServiceAPI(ptr.To(constants.DSXMetadataServiceURL)), got.NodeAgentConfig.Authentication)
 	assert.Nil(t, got.Nico)
 }
 
@@ -284,7 +290,7 @@ func TestApplyUpdateNodePoolRequest_NestedNicoPatch(t *testing.T) {
 		assert.Equal(t, []uuid.UUID{subnetB}, pool.Nico.SubnetIDs)
 		assert.Equal(t, "os-v2", pool.Nico.Release)
 
-		got := apiNodePoolFromDB(pool)
+		got := apiNodePoolFromDB(pool, db.NodePoolCounts{})
 		require.NotNil(t, got.Nico)
 		assert.Equal(t, []uuid.UUID{subnetB}, got.Nico.SubnetIDs)
 		assert.Equal(t, "os-v2", got.Nico.Release)
@@ -362,7 +368,7 @@ func TestApiNodePoolFromDB_EmitsNestedWhenPayloadPresent(t *testing.T) {
 		},
 	}
 
-	got := apiNodePoolFromDB(pool)
+	got := apiNodePoolFromDB(pool, db.NodePoolCounts{})
 	require.NotNil(t, got.Nico)
 	assert.Equal(t, "os", got.Nico.Release)
 	assert.Nil(t, got.Infra)
@@ -391,7 +397,7 @@ func TestNodePoolGetThenPatchNestedMutableOnly(t *testing.T) {
 		ConfigProfile:         "cfg",
 		DiskSelectionStrategy: db.DiskSelectionStrategySmallest,
 	})
-	got := apiNodePoolFromDB(pool)
+	got := apiNodePoolFromDB(pool, db.NodePoolCounts{})
 	require.NotNil(t, got.Nico)
 
 	assert.NotEqual(t, uuid.Nil, got.Nico.InstanceTypeID)
@@ -427,7 +433,7 @@ func TestNodePool_MachineMetadataRoundTrip(t *testing.T) {
 			require.NotNil(t, stored.MachineAnnotations)
 			require.NotNil(t, stored.MachineLabels)
 			loaded := stored
-			response := apiNodePoolFromDB(&loaded)
+			response := apiNodePoolFromDB(&loaded, db.NodePoolCounts{})
 			require.Equal(t, db.CloneStringMap(params.annotations), response.MachineAnnotations)
 			require.Equal(t, db.CloneStringMap(params.labels), response.MachineLabels)
 			require.Equal(t, "legacy-profile", response.Nico.ConfigProfile)

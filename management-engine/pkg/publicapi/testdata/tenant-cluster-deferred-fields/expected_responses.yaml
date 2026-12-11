@@ -1,0 +1,160 @@
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: example-cluster
+      uid: UID
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks:
+          - 10.244.0.0/16
+        services:
+          cidr_blocks:
+          - 10.96.0.0/12
+      control_plane_class: standard
+      release:
+        channel:
+          name: stable
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "316"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 201
+- body:
+    code: invalid_request
+    errors:
+    - code: invalid_json
+      message: Use one JSON object with documented fields and unique keys.
+    status: 400
+    title: The request is invalid.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "181"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 400
+- body:
+    code: invalid_request
+    errors:
+    - code: invalid_json
+      message: Use one JSON object with documented fields and unique keys.
+    status: 400
+    title: The request is invalid.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "181"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 400
+- body:
+    code: invalid_request
+    errors:
+    - code: invalid_json
+      message: Use one JSON object with documented fields and unique keys.
+    status: 400
+    title: The request is invalid.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "181"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 400
+- body:
+    code: invalid_request
+    errors:
+    - code: invalid_json
+      message: Use one JSON object with documented fields and unique keys.
+    status: 400
+    title: The request is invalid.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "181"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 400
+- body:
+    code: invalid_request
+    errors:
+    - code: invalid_json
+      message: Use one JSON object with documented fields and unique keys.
+    status: 400
+    title: The request is invalid.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "181"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 400
+- body:
+    code: invalid_request
+    errors:
+    - code: invalid_json
+      message: Use one JSON object with documented fields and unique keys.
+    status: 400
+    title: The request is invalid.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "181"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 400
+- body:
+    metadata:
+      creation_timestamp: "1970-01-01T00:00:00Z"
+      name: example-cluster
+      uid: UID
+    spec:
+      cluster_network:
+        pods:
+          cidr_blocks:
+          - 10.244.0.0/16
+        services:
+          cidr_blocks:
+          - 10.96.0.0/12
+      control_plane_class: standard
+      release:
+        channel:
+          name: stable
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "316"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+    Etag:
+    - '"RESOURCE_VERSION"'
+  statusCode: 200

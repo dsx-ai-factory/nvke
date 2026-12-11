@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+// This file implements public resource operations over the Kubernetes datastore.
+
 package resource
 
 import (
@@ -10,7 +12,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,13 +24,13 @@ import (
 	"github.com/dsx-ai-factory/nvke/management-engine/pkg/projection"
 )
 
-const (
-	requestTimeout  = 30 * time.Second
-	maxPageKeyBytes = 16384
-)
-
 // resourceServer enforces projected intent, trusted namespace scope and resourceVersion preconditions.
 type resourceServer[E ResourceHandler[I], I ResourceHandler[E]] struct {
+	*datastore
+}
+
+// datastore shares discovery, client configuration and trusted scope across resource reads and writes.
+type datastore struct {
 	cfg      ClientConfig
 	info     ResourceInfo
 	resource dynamic.NamespaceableResourceInterface
@@ -39,6 +40,15 @@ type resourceServer[E ResourceHandler[I], I ResourceHandler[E]] struct {
 // It contacts discovery to check the resource's identity, scope, status subresource and required verbs.
 // Discovery needs no CRD read access. Each operation resolves its request-specific scope later.
 func New[E ResourceHandler[I], I ResourceHandler[E]](cfg ClientConfig, info ResourceInfo) (ResourceServer[E], error) {
+	store, err := newDatastore(cfg, info)
+	if err != nil {
+		return nil, err
+	}
+	return &resourceServer[E, I]{datastore: store}, nil
+}
+
+// newDatastore establishes the shared Kubernetes access boundary without requiring conversion methods.
+func newDatastore(cfg ClientConfig, info ResourceInfo) (*datastore, error) {
 	if cfg.Datastore == nil || (info.Scope == Namespaced && cfg.Namespace == nil) {
 		return nil, fmt.Errorf("datastore and a namespace resolver for namespaced resources are required")
 	}
@@ -52,7 +62,7 @@ func New[E ResourceHandler[I], I ResourceHandler[E]](cfg ClientConfig, info Reso
 		info.FieldManager = "nvke-resource"
 	}
 	cfg.Datastore = rest.CopyConfig(cfg.Datastore)
-	cfg.Datastore.Timeout = requestTimeout
+	cfg.Datastore.Timeout = MaxRequestTimeout
 	httpClient, err := rest.HTTPClientFor(cfg.Datastore)
 	if err != nil {
 		return nil, fmt.Errorf("creating datastore HTTP client: %w", err)
@@ -65,7 +75,7 @@ func New[E ResourceHandler[I], I ResourceHandler[E]](cfg ClientConfig, info Reso
 	if err = checkResource(cfg.Datastore, httpClient, info); err != nil {
 		return nil, err
 	}
-	return &resourceServer[E, I]{
+	return &datastore{
 		cfg: cfg, info: info,
 		resource: dyn.Resource(info.GVK.GroupVersion().WithResource(info.Resource)),
 	}, nil
@@ -73,7 +83,7 @@ func New[E ResourceHandler[I], I ResourceHandler[E]](cfg ClientConfig, info Reso
 
 // request checks the registered operation and resolves trusted scope from the request context.
 // The returned datastore handle uses the service's credentials.
-func (c *resourceServer[E, I]) request(ctx context.Context, op Operation) (dynamic.ResourceInterface, string, error) {
+func (c *datastore) request(ctx context.Context, op Operation) (dynamic.ResourceInterface, string, error) {
 	if !slices.Contains(c.info.Verbs, op) {
 		return nil, "", problem(http.StatusMethodNotAllowed, methodNotAllowedCode, "The operation is not supported.")
 	}
@@ -95,11 +105,11 @@ func project[E ResourceHandler[I], I ResourceHandler[E]](obj *unstructured.Unstr
 	var zero E
 	internal, err := projection.JSON[I](obj.Object)
 	if err != nil {
-		return zero, problem(http.StatusInternalServerError, projectionFailedCode, "The resource cannot be represented.")
+		return zero, problem(http.StatusInternalServerError, internalErrorCode, "The resource could not be returned.")
 	}
 	value, err := internal.Convert()
 	if err != nil {
-		return zero, problem(http.StatusInternalServerError, projectionFailedCode, "The resource cannot be represented.")
+		return zero, problem(http.StatusInternalServerError, internalErrorCode, "The resource could not be returned.")
 	}
 	return value, nil
 }
@@ -200,7 +210,7 @@ func (c *resourceServer[E, I]) apply(
 
 // Create atomically creates only. Duplicate and racing attempts cannot replace a resource.
 func (c *resourceServer[E, I]) Create(ctx context.Context, in E) (E, error) {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, MaxRequestTimeout)
 	defer cancel()
 	var zero E
 	obj, err := c.intent(ctx, OpCreate, in)
@@ -226,19 +236,19 @@ func (c *resourceServer[E, I]) Create(ctx context.Context, in E) (E, error) {
 	return c.result(ctx, created)
 }
 
-// Get projects one resource and returns its resourceVersion.
-func (c *resourceServer[E, I]) Get(ctx context.Context, name string) (E, error) {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+// Get projects one resource by name or UID and returns its resourceVersion.
+func (c *resourceServer[E, I]) Get(ctx context.Context, identifier string) (E, error) {
+	ctx, cancel := context.WithTimeout(ctx, MaxRequestTimeout)
 	defer cancel()
 	var zero E
-	if err := validName(name); err != nil {
+	if err := validIdentifier(identifier); err != nil {
 		return zero, err
 	}
 	r, _, err := c.request(ctx, OpGet)
 	if err != nil {
 		return zero, err
 	}
-	obj, err := r.Get(ctx, name, metav1.GetOptions{})
+	obj, err := resolve(ctx, r, identifier)
 	if err != nil {
 		return zero, translate[E](err)
 	}
@@ -248,19 +258,11 @@ func (c *resourceServer[E, I]) Get(ctx context.Context, name string) (E, error) 
 // List returns one datastore snapshot page with a default size of 100 and a maximum of 500.
 // Kubernetes owns continuation validity and expiry. Request scope always comes from the host.
 func (c *resourceServer[E, I]) List(ctx context.Context, opts ListOptions) (List[E], error) {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, MaxRequestTimeout)
 	defer cancel()
 	page := List[E]{Items: []E{}}
-	if opts.PageSize == 0 {
-		opts.PageSize = 100
-	}
-	if opts.PageSize < 1 || opts.PageSize > 500 {
-		return page, Invalid(FieldError{
-			Field: pageSizeParameter, Code: invalidCode, Message: "Page size must be between 1 and 500.",
-		})
-	}
-	if len(opts.PageKey) > maxPageKeyBytes {
-		return page, Invalid(FieldError{Field: pageKeyParameter, Code: invalidCode, Message: "The page key is too long."})
+	if _, err := listSelector(&opts, nil); err != nil {
+		return page, err
 	}
 	r, _, err := c.request(ctx, OpList)
 	if err != nil {
@@ -268,7 +270,7 @@ func (c *resourceServer[E, I]) List(ctx context.Context, opts ListOptions) (List
 	}
 	list, err := r.List(ctx, metav1.ListOptions{Limit: int64(opts.PageSize), Continue: opts.PageKey})
 	if opts.PageKey != "" && apierrors.IsBadRequest(err) {
-		return page, Invalid(FieldError{Field: pageKeyParameter, Code: invalidCode, Message: "The page key is invalid."})
+		return page, Invalid(FieldError{Field: pageKeyParameter, Code: invalidCode, Message: invalidPageKeyMessage})
 	}
 	if err != nil {
 		return page, translate[E](err)
@@ -283,14 +285,6 @@ func (c *resourceServer[E, I]) List(ctx context.Context, opts ListOptions) (List
 	page.PageKey = list.GetContinue()
 	page.HasMore = page.PageKey != ""
 	return page, nil
-}
-
-// validName rejects invalid Kubernetes object names before a datastore request is made.
-func validName(name string) error {
-	if len(validation.IsDNS1123Subdomain(name)) != 0 {
-		return Invalid(FieldError{Field: namePointer, Code: invalidCode, Message: "A valid resource name is required."})
-	}
-	return nil
 }
 
 // expectedVersion requires a concrete resourceVersion, excluding Kubernetes' unconditional zero value.
@@ -308,13 +302,12 @@ func expectedVersion(version string) error {
 
 // Update applies this manager's complete writable intent at the caller's resourceVersion.
 // Omitted fields owned only by this manager are removed or reset to defaults.
-// Adopting other writers' spec fields is outside the PoC.
 // The fetched UID prevents apply from recreating an object deleted after the read.
-func (c *resourceServer[E, I]) Update(ctx context.Context, name string, in E) (E, error) {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+func (c *resourceServer[E, I]) Update(ctx context.Context, identifier string, in E) (E, error) {
+	ctx, cancel := context.WithTimeout(ctx, MaxRequestTimeout)
 	defer cancel()
 	var zero E
-	if err := validName(name); err != nil {
+	if err := validIdentifier(identifier); err != nil {
 		return zero, err
 	}
 	r, namespace, err := c.request(ctx, OpUpdate)
@@ -325,7 +318,7 @@ func (c *resourceServer[E, I]) Update(ctx context.Context, name string, in E) (E
 	if err := expectedVersion(version); err != nil {
 		return zero, err
 	}
-	current, err := r.Get(ctx, name, metav1.GetOptions{})
+	current, err := resolve(ctx, r, identifier)
 	if err != nil {
 		return zero, translate[E](err)
 	}
@@ -336,9 +329,10 @@ func (c *resourceServer[E, I]) Update(ctx context.Context, name string, in E) (E
 	if err != nil {
 		return zero, err
 	}
-	if obj.GetName() != name {
+	if obj.GetName() != current.GetName() {
 		return zero, Invalid(FieldError{
-			Field: namePointer, Code: identityMismatchCode, Message: "The body name must match the request path.",
+			Field: namePointer, Code: identityMismatchCode,
+			Message: "The body name must match the resource identified by the request path.",
 		})
 	}
 	if obj.GetUID() != "" && obj.GetUID() != current.GetUID() {
@@ -359,12 +353,12 @@ func (c *resourceServer[E, I]) Update(ctx context.Context, name string, in E) (E
 	return c.result(ctx, updated)
 }
 
-// Delete requests deletion at the caller's resourceVersion without rereading or retrying.
+// Delete requests deletion by name or UID at the caller's resourceVersion without retrying.
 // Success acknowledges the delete request. It does not wait for finalizers or dependent resources to disappear.
-func (c *resourceServer[E, I]) Delete(ctx context.Context, name string, opts DeleteOptions) error {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+func (c *resourceServer[E, I]) Delete(ctx context.Context, identifier string, opts DeleteOptions) error {
+	ctx, cancel := context.WithTimeout(ctx, MaxRequestTimeout)
 	defer cancel()
-	if err := validName(name); err != nil {
+	if err := validIdentifier(identifier); err != nil {
 		return err
 	}
 	policy := metav1.DeletePropagationBackground
@@ -385,9 +379,20 @@ func (c *resourceServer[E, I]) Delete(ctx context.Context, name string, opts Del
 	if err := expectedVersion(version); err != nil {
 		return err
 	}
+	name := identifier
+	preconditions := &metav1.Preconditions{ResourceVersion: &version}
+	if canonicalUID.MatchString(identifier) {
+		current, err := resolve(ctx, r, identifier)
+		if err != nil {
+			return translate[E](err)
+		}
+		name = current.GetName()
+		uid := current.GetUID()
+		preconditions.UID = &uid
+	}
 	err = r.Delete(ctx, name, metav1.DeleteOptions{
 		PropagationPolicy: &policy,
-		Preconditions:     &metav1.Preconditions{ResourceVersion: &version},
+		Preconditions:     preconditions,
 	})
 	if resourceVersionConflict(err) {
 		return problem(http.StatusPreconditionFailed, preconditionFailedCode, "The resource has changed.")

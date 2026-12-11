@@ -34,6 +34,9 @@ locals {
   ssh_public_key      = trimspace(file(var.ssh_public_key_file))
   build_log_directory = var.build_log_directory == "" ? var.output_directory : var.build_log_directory
 
+  # Every Ubuntu source the installer and the installed system use (#2206).
+  ubuntu_snapshot_uri = "${var.ubuntu_snapshot_base_url}/${var.ubuntu_snapshot}"
+
   # The requested architecture is validated against the authenticated material
   # manifest before it selects QEMU, firmware, console, and guest packages.
   # ARM uses virt, AAVMF, the PL011 serial console, and an NVIDIA 64K-page
@@ -43,8 +46,10 @@ locals {
   # one carrying the Vera platform support Vera Rubin needs to bring up its
   # GPUs. hwe-26.04 is that series' metapackage: same source
   # (linux-meta-nvidia-bos) and version as linux-nvidia-bos-64k. 24.04 has no
-  # BOS series, so it keeps linux-nvidia-64k.
-  nvidia_kernel_package = (local.architecture == "arm64"
+  # BOS series, so it keeps linux-nvidia-64k. var.kernel_package overrides the
+  # kernel, e.g. linux-generic for Apple-silicon HVF guests.
+  nvidia_kernel_package = (var.kernel_package != "" ? var.kernel_package
+    : local.architecture == "arm64"
     ? (var.ubuntu_series == "26.04" ? "linux-nvidia-64k-hwe-26.04" : "linux-nvidia-64k")
     : "linux-nvidia")
   # The INSTALLED system's console only. boot_command below keeps the installer

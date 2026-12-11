@@ -19,6 +19,10 @@ import (
 )
 
 const (
+	// DefaultControlPlaneFailureDomainFallbackGracePeriod applies when the controller
+	// config leaves controlPlaneFailureDomainFallback.gracePeriod unset.
+	DefaultControlPlaneFailureDomainFallbackGracePeriod = 10 * time.Minute
+
 	// InfraProviderNico is the API-facing name for the Nico provider block.
 	InfraProviderNico = "nico"
 	// InfraProviderInfra is the API-facing name for the generic CAPI provider block.
@@ -193,6 +197,9 @@ type Config struct {
 	// controllers, each of which runs only for Machines that opt in by label. It
 	// requires the Cluster API KubeadmConfig CRD.
 	BootstrapControllersEnabled bool `controllerconfig:"bootstrapControllersEnabled"`
+
+	// KubeletServingCSRApprovalEnabled enables Machine-scoped approval for kubelet serving CSRs.
+	KubeletServingCSRApprovalEnabled bool `controllerconfig:"kubeletServingCSRApprovalEnabled"`
 
 	// KubeVipFMDSEndpoint is the full Forge Metadata Service URL used to resolve
 	// the per-node DPU ASN on native-networking sites. When empty, CAPI and
@@ -410,25 +417,14 @@ type Config struct {
 	// not gate that writer.
 	TenantAccessEnabled bool `controllerconfig:"tenantAccessEnabled"`
 
-	// AuthConfigPath is the mounted YAML file holding the API authentication
-	// configuration, for a ConfigMap the chart does not render; the
-	// chart-rendered configuration is apiAuth in nvke-controller-config
-	// instead, and setting both is a startup failure. Unset, with apiAuth not
-	// enabled in nvke-controller-config, disables authentication. A
-	// set-but-unreadable path is a startup failure, never "disabled"; see
-	// authn.Load.
-	//
-	// Validate() does not check it: unset is the valid default.
-	AuthConfigPath string `env:"AUTH_CONFIG_PATH"`
-
 	// ControllerConfigPath is the nvke-controller-config file every field with
 	// a controllerconfig tag comes from. Required: a path that does not load is
 	// a startup failure.
 	ControllerConfigPath string `env:"CONTROLLER_CONFIG_PATH,notEmpty"`
 
 	// PermissiveMode evaluates and logs authentication and admission decisions
-	// without enforcing them, so no request is rejected. No effect while
-	// authentication is off: AuthConfigPath unset and apiAuth.enabled false.
+	// without enforcing them, so no request is rejected. nvke-controller-config
+	// refuses it while apiAuth.enabled is false.
 	PermissiveMode bool `controllerconfig:"apiAuth.permissive"`
 
 	// Tracing configures the export of OpenTelemetry spans to an OTLP collector.
@@ -441,6 +437,34 @@ type Config struct {
 	// AllowControlPlaneWithoutVIP permits control-plane lifecycle operations without a VIP for development.
 	// The API endpoint remains tied to the initializing node's IP.
 	AllowControlPlaneWithoutVIP bool `controllerconfig:"allowControlPlaneWithoutVIP"`
+
+	// ControlPlaneFailureDomainFallbackGracePeriod is how long a pending control-plane node must keep
+	// reporting its failure domain out of capacity before it is moved to another eligible domain.
+	// Zero means DefaultControlPlaneFailureDomainFallbackGracePeriod.
+	ControlPlaneFailureDomainFallbackGracePeriod time.Duration `controllerconfig:"controlPlaneFailureDomainFallback.gracePeriod"`
+
+	// KubeVip configures kube-vip BGP ASNs.
+	KubeVip KubeVipConfig
+
+	// ClusterSelfAdoptionEnabled serves POST /clusters/self-adopt. Off, the endpoint answers 400.
+	ClusterSelfAdoptionEnabled bool `controllerconfig:"clusterSelfAdoptionEnabled"`
+}
+
+// KubeVipConfig configures kube-vip on workload control-plane nodes.
+type KubeVipConfig struct {
+	LocalASN      uint32 `controllerconfig:"kubeVip.localASN"`
+	StaticPeerASN uint32 `controllerconfig:"kubeVip.staticPeerASN"`
+}
+
+// WithDefaults preserves existing ASNs when settings are omitted.
+func (c KubeVipConfig) WithDefaults() KubeVipConfig {
+	if c.LocalASN == 0 {
+		c.LocalASN = 65100
+	}
+	if c.StaticPeerASN == 0 {
+		c.StaticPeerASN = 4294967000
+	}
+	return c
 }
 
 // TracingConfig configures OpenTelemetry span export.

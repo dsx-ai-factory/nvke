@@ -91,10 +91,25 @@ func TestNodePoolNeedsNewNodeSet(t *testing.T) {
 		},
 	}
 
+	partitionA, partitionB := uuid.New(), uuid.New()
+	withPartition := func(partitionID uuid.UUID) (db.NodePool, db.NodeSet) {
+		pool, nodeSet := basePool, current
+		poolProvider, nodeSetProvider := *pool.Nico, *nodeSet.Nico
+		poolID, nodeSetID := partitionID, partitionA
+		poolProvider.NvLinkLogicalPartitionID = &poolID
+		nodeSetProvider.NvLinkLogicalPartitionID = &nodeSetID
+		pool.Nico, nodeSet.Nico = &poolProvider, &nodeSetProvider
+		return pool, nodeSet
+	}
+	samePartitionPool, samePartitionNodeSet := withPartition(partitionA)
+	newPartitionPool, newPartitionNodeSet := withPartition(partitionB)
+
 	tests := []struct {
 		name string
 		pool db.NodePool
-		want bool
+		// nodeSet replaces current when set.
+		nodeSet *db.NodeSet
+		want    bool
 	}{
 		{name: "matching configuration", pool: basePool},
 		{name: "max surge alone", pool: func() db.NodePool {
@@ -109,6 +124,16 @@ func TestNodePoolNeedsNewNodeSet(t *testing.T) {
 			pool.Nico = &provider
 			return pool
 		}(), want: true},
+		{name: "nvlink logical partition set", pool: func() db.NodePool {
+			pool := basePool
+			provider := *pool.Nico
+			partitionID := uuid.New()
+			provider.NvLinkLogicalPartitionID = &partitionID
+			pool.Nico = &provider
+			return pool
+		}(), want: true},
+		{name: "nvlink logical partition replaced", pool: newPartitionPool, nodeSet: &newPartitionNodeSet, want: true},
+		{name: "same nvlink logical partition", pool: samePartitionPool, nodeSet: &samePartitionNodeSet},
 		{name: "reserved memory changed", pool: func() db.NodePool {
 			pool := basePool
 			pool.SystemReservedMemory = "2Gi"
@@ -118,7 +143,74 @@ func TestNodePoolNeedsNewNodeSet(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, db.NodePoolNeedsNewNodeSet(tc.pool, current))
+			nodeSet := current
+			if tc.nodeSet != nil {
+				nodeSet = *tc.nodeSet
+			}
+			require.Equal(t, tc.want, db.NodePoolNeedsNewNodeSet(tc.pool, nodeSet))
 		})
 	}
+}
+
+func TestNodePoolMatchesNodeSet(t *testing.T) {
+	pool := db.NodePool{KubernetesVersion: "1.34.1", SystemReservedMemory: "16Gi", KubeReservedMemory: "2Gi"}
+	pool.SetCapi(db.CAPINodePoolProvider{
+		InfraMachineTemplate:   json.RawMessage(`{"kind":"DockerMachineTemplate","image":"new"}`),
+		BootstrapFiles:         []db.CloudInitFile{{Path: "/etc/example", Content: "new"}},
+		PreKubeadmCommands:     []string{"echo new"},
+		SpireAttestationMethod: db.SpireAttestationMethodJoinToken,
+	})
+	snapshot := db.NodeSet{ID: uuid.New(), KubernetesVersion: pool.KubernetesVersion, SystemReservedMemory: pool.SystemReservedMemory, KubeReservedMemory: pool.KubeReservedMemory}
+	snapshot.SetCapi(*pool.Capi)
+	tests := []struct {
+		name   string
+		change func(*db.NodeSet)
+	}{
+		{"kubernetes version", func(s *db.NodeSet) { s.KubernetesVersion = "1.33.1" }},
+		{"image template", func(s *db.NodeSet) { s.Capi.InfraMachineTemplate = json.RawMessage(`{"image":"old"}`) }},
+		{"initialization files", func(s *db.NodeSet) { s.Capi.BootstrapFiles[0].Content = "old" }},
+		{"initialization commands", func(s *db.NodeSet) { s.Capi.PreKubeadmCommands[0] = "echo old" }},
+		{"attestation", func(s *db.NodeSet) { s.Capi.SpireAttestationMethod = db.SpireAttestationMethodTPM }},
+		{"system memory", func(s *db.NodeSet) { s.SystemReservedMemory = "32Gi" }},
+		{"kube memory", func(s *db.NodeSet) { s.KubeReservedMemory = "4Gi" }},
+		{"teleport", func(s *db.NodeSet) { s.TeleportEnabled = true }},
+		{"missing provider", func(s *db.NodeSet) { s.Capi = nil }},
+	}
+	// PostgreSQL JSONB can reorder keys and add whitespace, including in a
+	// PATCH response whose desired template has not yet been re-read.
+	reformatted := snapshot
+	reformatted.SetCapi(*snapshot.Capi)
+	reformatted.Capi.InfraMachineTemplate = json.RawMessage(`{ "image": "new", "kind": "DockerMachineTemplate" }`)
+	require.True(t, db.NodePoolMatchesNodeSet(pool, reformatted))
+	// A match doesn't require an active-generation pointer.
+	require.True(t, db.NodePoolMatchesNodeSet(pool, snapshot))
+	require.True(t, db.NodePoolNeedsNewNodeSet(pool, snapshot))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			changed := snapshot
+			changed.SetCapi(*snapshot.Capi)
+			tt.change(&changed)
+			require.False(t, db.NodePoolMatchesNodeSet(pool, changed))
+		})
+	}
+	for _, tt := range []struct {
+		name   string
+		change func(*db.NicoNodePoolProvider)
+	}{
+		{"release", func(p *db.NicoNodePoolProvider) { p.Release = "old" }},
+		{"config profile", func(p *db.NicoNodePoolProvider) { p.ConfigProfile = "old" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pool.SetNico(db.NicoNodePoolProvider{Release: "new", ConfigProfile: "new"})
+			snapshot.SetNico(*pool.Nico)
+			require.True(t, db.NodePoolMatchesNodeSet(pool, snapshot))
+			tt.change(snapshot.Nico)
+			require.False(t, db.NodePoolMatchesNodeSet(pool, snapshot))
+		})
+	}
+	pool.SetLaunchLayer(db.LaunchLayerNodePoolProvider{HostOSProfile: "new", VMProfile: "new"})
+	snapshot.SetLaunchLayer(*pool.LaunchLayer)
+	require.True(t, db.NodePoolMatchesNodeSet(pool, snapshot))
+	snapshot.LaunchLayer.HostOSProfile = "old"
+	require.False(t, db.NodePoolMatchesNodeSet(pool, snapshot))
 }

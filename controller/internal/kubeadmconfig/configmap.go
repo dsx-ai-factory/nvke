@@ -5,6 +5,8 @@ package kubeadmconfig
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -36,6 +38,15 @@ const (
 	encryptionProviderConfigReloadFlagName = "encryption-provider-config-automatic-reload"
 	encryptionConfigVolumeName             = "enc"
 	etcdQuotaBackendBytesFlagName          = "quota-backend-bytes"
+	etcdCompactionIntervalFlagName         = "etcd-compaction-interval"
+
+	// etcdBootstrapDefragThresholdFlagName is the stable spelling, which etcd
+	// only accepts from 3.6 (Kubernetes 1.34). etcd 3.5 took it as
+	// --experimental-bootstrap-defrag-threshold-megabytes and rejects this one
+	// with an unknown-flag exit, so a member that receives it too early
+	// crashloops instead of ignoring it. supportsBootstrapDefrag is what keeps
+	// that from happening, on both the greenfield and the write-back path.
+	etcdBootstrapDefragThresholdFlagName = "bootstrap-defrag-threshold-megabytes"
 )
 
 // MergeOIDCIntoClusterConfiguration takes the kubeadm ClusterConfiguration YAML
@@ -129,6 +140,80 @@ func mergeOIDCV1beta4(clusterConfigYAML []byte) ([]byte, bool, error) {
 	return marshalMerged(cc, argChanged || volChanged)
 }
 
+// MergeBootstrapDefragIntoClusterConfiguration returns the kubeadm
+// ClusterConfiguration carrying the two etcd settings the greenfield renderer
+// emits: kube-apiserver's pinned --etcd-compaction-interval, and the local
+// etcd member's bootstrap-defrag threshold.
+//
+// This is what turns control-plane recycling into a migration. A joining
+// control-plane node renders its etcd manifest from this ConfigMap, so without
+// the merge a recycled node on an existing cluster comes back exactly as
+// unmigrated as it left, however many times it is replaced.
+//
+// The threshold is gated on the document's own contents rather than on a value
+// passed in, so the flag cannot be written for an etcd that would reject it and
+// crashloop. The gate reads this document's etcd imageTag when it has one and
+// falls back to its kubernetesVersion when it does not, because an operator may
+// pin an etcd that the Kubernetes version would not imply. A caller changing the
+// version must set it before calling this; see
+// EnsureBootstrapDefragInClusterConfiguration.
+//
+// A cluster with external etcd has no local member to configure and gets the
+// apiserver flag alone.
+func MergeBootstrapDefragIntoClusterConfiguration(clusterConfigYAML []byte) ([]byte, bool, error) {
+	apiVersion, err := clusterConfigurationAPIVersion(clusterConfigYAML)
+	if err != nil {
+		return nil, false, err
+	}
+
+	switch apiVersion {
+	case kubeadmv1beta3.APIVersion:
+		var cc kubeadmv1beta3.ClusterConfiguration
+		if err := yaml.Unmarshal(clusterConfigYAML, &cc); err != nil {
+			return nil, false, fmt.Errorf("parsing v1beta3 ClusterConfiguration: %w", err)
+		}
+
+		args, intervalChanged := setArgV1beta3(cc.APIServer.ExtraArgs, etcdCompactionIntervalFlagName, defaultEtcdCompactionInterval)
+		cc.APIServer.ExtraArgs = args
+
+		thresholdChanged := false
+		if cc.Etcd.Local != nil && supportsBootstrapDefrag(cc.KubernetesVersion, cc.Etcd.Local.ImageTag) {
+			etcdArgs, changed := setArgV1beta3(
+				cc.Etcd.Local.ExtraArgs,
+				etcdBootstrapDefragThresholdFlagName,
+				defaultBootstrapDefragThresholdMegabytes,
+			)
+			cc.Etcd.Local.ExtraArgs = etcdArgs
+			thresholdChanged = changed
+		}
+
+		return marshalMerged(cc, intervalChanged || thresholdChanged)
+	case kubeadmv1beta4.APIVersion:
+		var cc kubeadmv1beta4.ClusterConfiguration
+		if err := yaml.Unmarshal(clusterConfigYAML, &cc); err != nil {
+			return nil, false, fmt.Errorf("parsing v1beta4 ClusterConfiguration: %w", err)
+		}
+
+		args, intervalChanged := upsertArgV1beta4(cc.APIServer.ExtraArgs, etcdCompactionIntervalFlagName, defaultEtcdCompactionInterval)
+		cc.APIServer.ExtraArgs = args
+
+		thresholdChanged := false
+		if cc.Etcd.Local != nil && supportsBootstrapDefrag(cc.KubernetesVersion, cc.Etcd.Local.ImageTag) {
+			etcdArgs, changed := upsertArgV1beta4(
+				cc.Etcd.Local.ExtraArgs,
+				etcdBootstrapDefragThresholdFlagName,
+				defaultBootstrapDefragThresholdMegabytes,
+			)
+			cc.Etcd.Local.ExtraArgs = etcdArgs
+			thresholdChanged = changed
+		}
+
+		return marshalMerged(cc, intervalChanged || thresholdChanged)
+	default:
+		panic("clusterConfigurationAPIVersion returned an unsupported apiVersion")
+	}
+}
+
 // MergeEncryptionIntoClusterConfiguration returns the kubeadm
 // ClusterConfiguration with the same API encryption flags and volume used by
 // the greenfield kubeadm renderer. Both supported kubeadm API shapes are
@@ -187,6 +272,105 @@ func MergeEncryptionIntoClusterConfiguration(clusterConfigYAML []byte) ([]byte, 
 	default:
 		panic("clusterConfigurationAPIVersion returned an unsupported apiVersion")
 	}
+}
+
+// SetOperatorExtraArgsInClusterConfiguration returns the kubeadm
+// ClusterConfiguration with the operator's arguments replaced by args, in the
+// document's kubeadm API shape. previous holds the arguments of every snapshot
+// the cluster has had, so a flag dropped by any of them is removed even when
+// several updates land before the rewrite runs. feature-gates is recomputed for
+// kubernetesVersion. Only extraArgs change.
+func SetOperatorExtraArgsInClusterConfiguration(
+	clusterConfigYAML []byte,
+	kubernetesVersion string,
+	args ExtraArgs,
+	previous []ExtraArgs,
+) ([]byte, bool, error) {
+	apiVersion, err := clusterConfigurationAPIVersion(clusterConfigYAML)
+	if err != nil {
+		return nil, false, err
+	}
+
+	switch apiVersion {
+	case kubeadmv1beta3.APIVersion:
+		var cc kubeadmv1beta3.ClusterConfiguration
+		if err := yaml.Unmarshal(clusterConfigYAML, &cc); err != nil {
+			return nil, false, fmt.Errorf("parsing v1beta3 ClusterConfiguration: %w", err)
+		}
+		rewritten, changed, err := rewriteOperatorArgs(kubernetesVersion, args, previous, ExtraArgs{
+			APIServer:         cc.APIServer.ExtraArgs,
+			ControllerManager: cc.ControllerManager.ExtraArgs,
+			Scheduler:         cc.Scheduler.ExtraArgs,
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		cc.APIServer.ExtraArgs, cc.ControllerManager.ExtraArgs, cc.Scheduler.ExtraArgs =
+			rewritten.APIServer, rewritten.ControllerManager, rewritten.Scheduler
+		return marshalMerged(cc, changed)
+	case kubeadmv1beta4.APIVersion:
+		var cc kubeadmv1beta4.ClusterConfiguration
+		if err := yaml.Unmarshal(clusterConfigYAML, &cc); err != nil {
+			return nil, false, fmt.Errorf("parsing v1beta4 ClusterConfiguration: %w", err)
+		}
+		existing := ExtraArgs{
+			APIServer:         argsMapV1beta4(cc.APIServer.ExtraArgs),
+			ControllerManager: argsMapV1beta4(cc.ControllerManager.ExtraArgs),
+			Scheduler:         argsMapV1beta4(cc.Scheduler.ExtraArgs),
+		}
+		rewritten, changed, err := rewriteOperatorArgs(kubernetesVersion, args, previous, existing)
+		if err != nil {
+			return nil, false, err
+		}
+		if changed {
+			cc.APIServer.ExtraArgs = applyArgsV1beta4(cc.APIServer.ExtraArgs, existing.APIServer, rewritten.APIServer)
+			cc.ControllerManager.ExtraArgs = applyArgsV1beta4(cc.ControllerManager.ExtraArgs, existing.ControllerManager, rewritten.ControllerManager)
+			cc.Scheduler.ExtraArgs = applyArgsV1beta4(cc.Scheduler.ExtraArgs, existing.Scheduler, rewritten.Scheduler)
+		}
+		return marshalMerged(cc, changed)
+	default:
+		panic("clusterConfigurationAPIVersion returned an unsupported apiVersion")
+	}
+}
+
+// argsMapV1beta4 converts a v1beta4 extraArgs list to a map. A name listed more
+// than once keeps its last value.
+func argsMapV1beta4(args []kubeadmv1beta4.Arg) map[string]string {
+	out := make(map[string]string, len(args))
+	for _, arg := range args {
+		out[arg.Name] = arg.Value
+	}
+	return out
+}
+
+// applyArgsV1beta4 applies the change from before to after, both taken from
+// argsMapV1beta4, to a v1beta4 extraArgs list. A name whose value is unchanged
+// keeps its entries as they are, repeats included. A changed name keeps its first
+// entry's place and drops its repeats, a removed name drops every entry, and a new
+// name is appended.
+func applyArgsV1beta4(args []kubeadmv1beta4.Arg, before, after map[string]string) []kubeadmv1beta4.Arg {
+	out := make([]kubeadmv1beta4.Arg, 0, len(args)+len(after))
+	replaced := make(map[string]bool)
+	for _, arg := range args {
+		value, kept := after[arg.Name]
+		switch {
+		case !kept:
+		case value == before[arg.Name]:
+			out = append(out, arg)
+		case !replaced[arg.Name]:
+			out = append(out, kubeadmv1beta4.Arg{Name: arg.Name, Value: value})
+			replaced[arg.Name] = true
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(after)) {
+		if _, ok := before[name]; !ok {
+			out = append(out, kubeadmv1beta4.Arg{Name: name, Value: after[name]})
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // EtcdQuotaFromClusterConfiguration returns the local-etcd

@@ -14,9 +14,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"k8s.io/utils/ptr"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
+	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
@@ -95,6 +97,23 @@ func TestValidateCreateClusterRequestFields_ControlPlaneConfig(t *testing.T) {
 		err := svc.ValidateCreateClusterRequestFields(req)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "desiredCount must be at least 1")
+	})
+
+	t.Run("rejects a control plane naming two node-agent token sources", func(t *testing.T) {
+		svc := clusterService{}
+		req := validForgeCreateClusterRequest()
+		cp := validForgeControlPlaneConfig()
+		cp.DesiredCount = 1
+		cp.NodeAgentConfig = &api.NodeAgentConfig{Authentication: &api.NodeAgentAuthentication{
+			TLSJWT: &api.NodeAgentTLSJWTAuth{
+				TokenExchange:   &api.NodeAgentTokenExchangeAuth{},
+				MetadataService: &api.NodeAgentMetadataServiceAuth{},
+			},
+		}}
+		req.ControlPlaneConfig = cp
+
+		err := svc.ValidateCreateClusterRequestFields(req)
+		require.ErrorIs(t, err, ErrNodeAgentAuthenticationNotExclusive)
 	})
 
 	t.Run("rejects a reserved control-plane label", func(t *testing.T) {
@@ -273,11 +292,11 @@ func TestValidateCreateClusterRequestFields_LaunchLayer(t *testing.T) {
 			},
 			wantErr: `controlPlaneConfig.launchLayer.securityGroupRefs: "missing" is not one of the cluster's launchLayer.securityGroups`,
 		},
-		"rejects a vmProfile control plane whose nodes could never attest": {
+		"rejects a vmProfile control plane without external mTLS": {
 			nodeAgentProfile: db.Node{SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS},
 			mutate:           func(r *api.CreateClusterRequest) { r.ControlPlaneConfig.LaunchLayer.VMProfile = "ubuntu" },
 			wantErr: "this deployment's node-agent settings do not support the launchlayer provider: " +
-				`SPIFFE-enabled LaunchLayer nodes without external mTLS require hostOSProfile: dsxImds attestation is not available to vmProfile "ubuntu" instances`,
+				`SPIFFE-enabled LaunchLayer vmProfile "ubuntu" requires external mTLS for the NVKE node-agent connection`,
 		},
 	}
 	for name, tt := range tests {
@@ -391,7 +410,7 @@ func TestApplyClusterLevelControlPlaneSpecUpdate_DesiredCount(t *testing.T) {
 		require.Equal(t, 1, cluster.ControlPlaneConfig.DesiredCount)
 	})
 
-	t.Run("rejects scale-up of a vmProfile control plane whose new nodes could never attest", func(t *testing.T) {
+	t.Run("rejects scale-up of a vmProfile control plane without external mTLS", func(t *testing.T) {
 		svc := clusterService{nodeAgentProfile: db.Node{SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS}}
 		cluster := &db.Cluster{
 			ID:                 uuid.New(),
@@ -407,7 +426,7 @@ func TestApplyClusterLevelControlPlaneSpecUpdate_DesiredCount(t *testing.T) {
 		}, &spec)
 		var badRequest *badRequestError
 		require.ErrorAs(t, err, &badRequest)
-		require.ErrorContains(t, err, `dsxImds attestation is not available to vmProfile "ubuntu" instances`)
+		require.ErrorContains(t, err, `SPIFFE-enabled LaunchLayer vmProfile "ubuntu" requires external mTLS for the NVKE node-agent connection`)
 		require.Equal(t, 1, cluster.ControlPlaneConfig.DesiredCount)
 	})
 }
@@ -473,6 +492,7 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 			})).Return(db.ControlPlaneConfiguration{
 				ID: newConfigID, ClusterID: cluster.ID,
 			}, nil)
+			tx.On("ListNodes", mock.Anything, mock.Anything).Return([]db.Node{}, nil).Maybe()
 			if tc.wantBadRequest {
 				currentConfigCall.Maybe()
 				createConfigCall.Maybe()
@@ -493,6 +513,195 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 			}
 			require.NoError(t, err)
 			tx.AssertExpectations(t)
+		})
+	}
+}
+
+func TestApplyClusterControlPlaneConfigUpdate_ExtraArgs(t *testing.T) {
+	const version = "1.36.3"
+	args := func(kv ...string) map[string]string {
+		out := map[string]string{}
+		for i := 0; i < len(kv); i += 2 {
+			out[kv[i]] = kv[i+1]
+		}
+		return out
+	}
+	component := func(m map[string]string) *api.ControlPlaneComponentConfig {
+		return &api.ControlPlaneComponentConfig{ExtraArgs: m}
+	}
+	maxSurge := 1
+
+	tests := []struct {
+		name    string
+		current db.ControlPlaneConfigSpec
+		target  string // the cluster's Kubernetes version after this PATCH
+		req     api.UpdateClusterControlPlaneConfig
+		want    *db.ControlPlaneConfigSpec // the snapshot written; nil writes none
+		wantErr string
+	}{
+		{
+			name:    "replaces a component and keeps the ones left out",
+			current: db.ControlPlaneConfigSpec{APIServerExtraArgs: args("v", "2"), SchedulerExtraArgs: args("v", "4")},
+			req:     api.UpdateClusterControlPlaneConfig{APIServer: component(args("max-requests-inflight", "800"))},
+			want:    &db.ControlPlaneConfigSpec{APIServerExtraArgs: args("max-requests-inflight", "800"), SchedulerExtraArgs: args("v", "4")},
+		},
+		{
+			name:    "an empty component clears it",
+			current: db.ControlPlaneConfigSpec{SchedulerExtraArgs: args("v", "4")},
+			req:     api.UpdateClusterControlPlaneConfig{Scheduler: component(nil)},
+			want:    &db.ControlPlaneConfigSpec{},
+		},
+		{
+			name:    "the same arguments again write nothing",
+			current: db.ControlPlaneConfigSpec{SchedulerExtraArgs: args("v", "4")},
+			req:     api.UpdateClusterControlPlaneConfig{Scheduler: component(args("v", "4"))},
+		},
+		{
+			name:    "a flag NVKE sets",
+			req:     api.UpdateClusterControlPlaneConfig{ControllerManager: component(args("profiling", "true"))},
+			wantErr: `controllerManager.extraArgs: flag "profiling" is set by NVKE`,
+		},
+		{
+			name:    "a gate that sets a whole stage",
+			req:     api.UpdateClusterControlPlaneConfig{APIServer: component(args("feature-gates", "AllAlpha=true"))},
+			wantErr: `apiServer.extraArgs: feature gate "AllAlpha"`,
+		},
+		{
+			// Stored before NVKE started setting the flag.
+			name:    "an upgrade re-checks carried arguments",
+			current: db.ControlPlaneConfigSpec{ControllerManagerExtraArgs: args("terminated-pod-gc-threshold", "100")},
+			target:  "1.36.4",
+			wantErr: `controllerManager.extraArgs: flag "terminated-pod-gc-threshold" is set by NVKE`,
+		},
+		{
+			name:    "the same upgrade dropping the flag",
+			current: db.ControlPlaneConfigSpec{ControllerManagerExtraArgs: args("terminated-pod-gc-threshold", "100")},
+			target:  "1.36.4",
+			req:     api.UpdateClusterControlPlaneConfig{ControllerManager: component(nil)},
+			want:    &db.ControlPlaneConfigSpec{KubernetesVersion: "1.36.4"},
+		},
+		{
+			name:    "an unrelated update doesn't re-check them",
+			current: db.ControlPlaneConfigSpec{ControllerManagerExtraArgs: args("terminated-pod-gc-threshold", "100")},
+			req:     api.UpdateClusterControlPlaneConfig{MaxSurge: &maxSurge},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			currentID := uuid.New()
+			tt.current.KubernetesVersion = version
+			target := tt.target
+			if target == "" {
+				target = version
+			}
+			cluster := &db.Cluster{
+				ID:                uuid.New(),
+				KubernetesVersion: target,
+				ControlPlaneVIP:   "172.31.0.10",
+				ControlPlaneConfig: db.ControlPlaneConfig{
+					ConfigurationID:        currentID,
+					DesiredCount:           3,
+					ControlPlaneConfigSpec: tt.current,
+				},
+			}
+			tx := &testutil.MockTx{}
+			tx.On("GetControlPlaneConfiguration", mock.Anything, currentID).
+				Return(db.ControlPlaneConfiguration{ID: currentID, ClusterID: cluster.ID, Config: tt.current}, nil).Maybe()
+			var written *db.ControlPlaneConfigSpec
+			tx.On("CreateControlPlaneConfiguration", mock.Anything, mock.Anything).Run(func(a mock.Arguments) {
+				written = &a.Get(1).(*db.ControlPlaneConfiguration).Config
+			}).Return(db.ControlPlaneConfiguration{ID: uuid.New(), ClusterID: cluster.ID}, nil).Maybe()
+
+			svc := clusterService{}
+			err := svc.applyClusterControlPlaneConfigUpdate(t.Context(), tx, cluster, &tt.req)
+			if tt.wantErr != "" {
+				var badRequest *badRequestError
+				require.ErrorAs(t, err, &badRequest)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				assert.Nil(t, written, "a rejected update writes no snapshot")
+				return
+			}
+			require.NoError(t, err)
+			if tt.want == nil {
+				assert.Nil(t, written)
+				return
+			}
+			require.NotNil(t, written)
+			if tt.want.KubernetesVersion == "" {
+				tt.want.KubernetesVersion = version
+			}
+			assert.True(t, written.KubeadmConfigEqual(*tt.want), "wrote %+v", *written)
+		})
+	}
+}
+
+// TestApplyClusterControlPlaneConfigUpdate_AdoptedControlPlane pins that an
+// adopted control plane refuses every rollout change, the Kubernetes version
+// included, and any desiredCount change.
+func TestApplyClusterControlPlaneConfigUpdate_AdoptedControlPlane(t *testing.T) {
+	newProfile, newRelease := "cfg-v2", "os-v2"
+	for _, tc := range []struct {
+		name       string
+		req        api.UpdateClusterControlPlaneConfig
+		version    string
+		notAdopted bool
+		asAdopted  bool
+		wantBad    string
+	}{
+		{name: "kubernetesVersion change", version: "1.37.0", wantBad: "kubernetesVersion"},
+		{name: "configProfile change", req: api.UpdateClusterControlPlaneConfig{Nico: &api.NicoControlPlaneProviderUpdate{ConfigProfile: &newProfile}}, wantBad: "configProfile"},
+		{name: "release change", req: api.UpdateClusterControlPlaneConfig{Nico: &api.NicoControlPlaneProviderUpdate{Release: &newRelease}}, wantBad: "release"},
+		{
+			name:    "extraArgs change",
+			req:     api.UpdateClusterControlPlaneConfig{Scheduler: &api.ControlPlaneComponentConfig{ExtraArgs: map[string]string{"v": "4"}}},
+			wantBad: "scheduler.extraArgs",
+		},
+		{name: "desiredCount increase", req: api.UpdateClusterControlPlaneConfig{DesiredCount: ptr.To(5)}, wantBad: "desiredCount"},
+		{name: "desiredCount decrease", req: api.UpdateClusterControlPlaneConfig{DesiredCount: ptr.To(1)}, wantBad: "desiredCount"},
+		{name: "configProfile change on a cluster that was not adopted", req: api.UpdateClusterControlPlaneConfig{Nico: &api.NicoControlPlaneProviderUpdate{ConfigProfile: &newProfile}}, notAdopted: true},
+		// The record POST /clusters/self-adopt writes: no machine settings and no VIP.
+		{name: "as adopted: teleportEnabled", req: api.UpdateClusterControlPlaneConfig{TeleportEnabled: ptr.To(true)}, asAdopted: true},
+		{name: "as adopted: desiredCount increase", req: api.UpdateClusterControlPlaneConfig{DesiredCount: ptr.To(5)}, asAdopted: true, wantBad: "desiredCount"},
+		{name: "as adopted: desiredCount unchanged", req: api.UpdateClusterControlPlaneConfig{DesiredCount: ptr.To(3)}, asAdopted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configID := uuid.New()
+			spec := db.ControlPlaneConfigSpec{KubernetesVersion: "1.36.4"}
+			spec.SetNico(db.NicoControlPlaneProvider{InstanceTypePreference: []uuid.UUID{uuid.New()}, Release: "os-v1", ConfigProfile: "cfg-v1", SubnetIDs: []uuid.UUID{uuid.New()}})
+			version := tc.version
+			if version == "" {
+				version = "1.36.4"
+			}
+			vip := "172.31.0.10"
+			if tc.asAdopted {
+				spec = db.ControlPlaneConfigSpec{KubernetesVersion: "1.36.4"}
+				spec.SetNico(db.NicoControlPlaneProvider{DiskSelectionStrategy: db.DiskSelectionStrategy(api.DiskSelectionStrategyCreateSmallest)})
+				vip = ""
+			}
+			cluster := &db.Cluster{
+				ID: uuid.New(), ProviderType: db.ProviderTypeNico, Nico: &db.NicoClusterProvider{}, KubernetesVersion: version, ControlPlaneVIP: vip,
+				ControlPlaneConfig: db.ControlPlaneConfig{ConfigurationID: configID, DesiredCount: 3, ControlPlaneConfigSpec: spec},
+			}
+			if !tc.notAdopted {
+				cluster.Conditions.Adopted = db.NewCondition(true, "Adopted")
+			}
+			tx := &testutil.MockTx{}
+			tx.On("ListNodes", mock.Anything, mock.Anything).Return([]db.Node{{ControlPlane: true}}, nil).Maybe()
+			tx.On("GetControlPlaneConfiguration", mock.Anything, configID).Return(db.ControlPlaneConfiguration{ID: configID, ClusterID: cluster.ID, Config: spec}, nil).Maybe()
+			tx.On("CreateControlPlaneConfiguration", mock.Anything, mock.Anything).Return(db.ControlPlaneConfiguration{ID: uuid.New(), ClusterID: cluster.ID}, nil).Maybe()
+
+			err := (&clusterService{}).applyClusterControlPlaneConfigUpdate(context.Background(), tx, cluster, &tc.req)
+
+			if tc.wantBad == "" {
+				require.NoError(t, err)
+				return
+			}
+			var bad *badRequestError
+			require.ErrorAs(t, err, &bad)
+			assert.Contains(t, err.Error(), tc.wantBad)
+			assert.Contains(t, err.Error(), "adopted control plane")
+			tx.AssertNotCalled(t, "CreateControlPlaneConfiguration", mock.Anything, mock.Anything)
 		})
 	}
 }
@@ -828,9 +1037,11 @@ func TestControlPlaneConfigSpecFromCreateAPI_NestedProviders(t *testing.T) {
 	})
 
 	t.Run("nested infra lands on the stored provider payload", func(t *testing.T) {
+		metadataService := nodeAgentMetadataServiceAPI(nil)
 		cfg := &api.CreateClusterControlPlaneConfig{
-			DesiredCount: 3,
-			NodeLabels:   map[string]string{"role": "cp"},
+			DesiredCount:    3,
+			NodeLabels:      map[string]string{"role": "cp"},
+			NodeAgentConfig: &api.NodeAgentConfig{Authentication: metadataService},
 			Infra: &api.InfraControlPlaneProvider{
 				MachineTemplate:    tmpl,
 				PreKubeadmCommands: []string{"prep"},
@@ -845,6 +1056,9 @@ func TestControlPlaneConfigSpecFromCreateAPI_NestedProviders(t *testing.T) {
 		assert.JSONEq(t, `{"kind":"DockerMachineTemplate"}`, string(spec.Capi.InfraMachineTemplatePreferences[0]))
 		assert.Empty(t, spec.Capi.SpireAttestationMethod)
 		assert.Equal(t, []string{"prep"}, spec.Capi.PreKubeadmCommands)
+		assert.Equal(t, db.NodeAgentTokenSourceMetadataService, spec.NodeAgentConfig.NodeAgentSettings().TokenSource())
+		assert.Equal(t, nodeAgentMetadataServiceAPI(ptr.To(constants.DSXMetadataServiceURL)),
+			apiNodeAgentConfigFromDB(spec.NodeAgentConfig).Authentication)
 	})
 }
 
@@ -907,6 +1121,28 @@ func TestControlPlaneConfig_MachineMetadata(t *testing.T) {
 			require.Equal(t, "control-plane", spec.MachineLabels["example.com/pool"])
 		})
 	}
+}
+
+func TestControlPlaneConfig_ExtraArgs(t *testing.T) {
+	input := &api.CreateClusterControlPlaneConfig{
+		APIServer: &api.ControlPlaneComponentConfig{ExtraArgs: map[string]string{"feature-gates": "MaxUnavailableStatefulSet=true"}},
+		Scheduler: &api.ControlPlaneComponentConfig{ExtraArgs: map[string]string{"feature-gates": "SchedulerAsyncAPICalls=true"}},
+	}
+	spec := controlPlaneConfigSpecFromCreateAPI(input, "1.36.0", false, db.ProviderTypeCAPI)
+
+	// The snapshot is stored as JSONB.
+	raw, err := json.Marshal(spec)
+	require.NoError(t, err)
+	var stored db.ControlPlaneConfigSpec
+	require.NoError(t, json.Unmarshal(raw, &stored))
+
+	response := apiControlPlaneConfigFromDB(db.ControlPlaneConfig{ControlPlaneConfigSpec: stored})
+	require.Equal(t, input.APIServer, response.APIServer)
+	require.Equal(t, input.Scheduler, response.Scheduler)
+	require.Nil(t, response.ControllerManager, "a component without arguments is left out")
+
+	input.APIServer.ExtraArgs["feature-gates"] = "changed"
+	require.Equal(t, "MaxUnavailableStatefulSet=true", spec.APIServerExtraArgs["feature-gates"])
 }
 
 func TestValidateCreateClusterRequestFields_MachineMetadata(t *testing.T) {

@@ -240,6 +240,28 @@ func TestComputeControlPlaneRolloutChanges(t *testing.T) {
 			},
 		},
 		{
+			name: "each component's extraArgs, as JSON",
+			mut: func(s db.ControlPlaneConfigSpec) db.ControlPlaneConfigSpec {
+				s.APIServerExtraArgs = map[string]string{"feature-gates": "A=true", "v": "2"}
+				s.ControllerManagerExtraArgs = map[string]string{"v": "2"}
+				s.SchedulerExtraArgs = map[string]string{"v": "2"}
+				return s
+			},
+			want: []db.ControlPlaneRolloutChange{
+				{Field: "apiServer.extraArgs", From: "{}", To: `{"feature-gates":"A=true","v":"2"}`},
+				{Field: "controllerManager.extraArgs", From: "{}", To: `{"v":"2"}`},
+				{Field: "scheduler.extraArgs", From: "{}", To: `{"v":"2"}`},
+			},
+		},
+		{
+			name: "empty extraArgs equal none",
+			mut: func(s db.ControlPlaneConfigSpec) db.ControlPlaneConfigSpec {
+				s.SchedulerExtraArgs = map[string]string{}
+				return s
+			},
+			want: nil,
+		},
+		{
 			name: "non-rollout field differs is ignored",
 			mut: func(s db.ControlPlaneConfigSpec) db.ControlPlaneConfigSpec {
 				s.SystemReservedMemory = "32Gi"
@@ -258,6 +280,27 @@ func TestComputeControlPlaneRolloutChanges(t *testing.T) {
 			assert.Equal(t, len(tt.want) > 0, db.IsControlPlaneRolloutRequired(base, tt.mut(base)))
 		})
 	}
+}
+
+func TestComputeControlPlaneRolloutChanges_CAPIBootstrapFileChange(t *testing.T) {
+	pinned := db.ControlPlaneConfigSpec{KubernetesVersion: "1.34.8"}
+	pinned.SetCapi(db.CAPIControlPlaneProvider{
+		InfraMachineTemplatePreferences: []json.RawMessage{json.RawMessage(`{"kind":"DockerMachineTemplate","spec":{"template":{"spec":{}}}}`)},
+		BootstrapFiles:                  []db.CloudInitFile{{Path: "/etc/nvke-release", Content: "v1"}},
+		PreKubeadmCommands:              []string{"echo ready"},
+	})
+	desiredProvider, err := pinned.CAPIProvider()
+	require.NoError(t, err)
+	desiredProvider.BootstrapFiles[0].Content = "v2"
+	desired := pinned
+	desired.SetCapi(desiredProvider)
+
+	assert.Equal(t, []db.ControlPlaneRolloutChange{{
+		Field: "infra.bootstrap",
+		From:  "previous bootstrap",
+		To:    "updated bootstrap",
+	}}, db.ComputeControlPlaneRolloutChanges(pinned, desired))
+	assert.True(t, db.IsControlPlaneRolloutRequired(pinned, desired))
 }
 
 func newControlPlaneConfigTestCluster() db.Cluster {

@@ -1,22 +1,19 @@
 ---
 items:
-- apiVersion: internal.nvke.nvidia.com/v1
+- apiVersion: service.nvke.nvidia.com/v1
   kind: NVKECluster
   metadata:
     creationTimestamp: null
     finalizers:
-    - internal.nvke.nvidia.com/cluster-cleanup
+    - service.nvke.nvidia.com/cluster-cleanup
     generation: 1
     name: cluster-1
     namespace: default
   spec:
-    apiServerAccess:
-      publicAccessEnabled: false
     clusterNetwork:
       pods:
         cidrBlocks:
         - 10.244.0.0/16
-      serviceDomain: cluster.local
       services:
         cidrBlocks:
         - 10.96.0.0/12
@@ -97,15 +94,30 @@ items:
     - lastTransitionTime: "1970-01-01T00:00:00Z"
       message: ""
       observedGeneration: 1
+      reason: ReconcileSucceeded
+      status: "True"
+      type: NodePoolsReconciled
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: ""
+      observedGeneration: 1
       reason: Ready
       status: "True"
       type: Ready
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: Selected ClusterRelease "test-release" is supported
+      observedGeneration: 1
+      reason: ReleaseSupported
+      status: "True"
+      type: ReleaseSupported
     - lastTransitionTime: "1970-01-01T00:00:00Z"
       message: ""
       observedGeneration: 1
       reason: Synced
       status: "True"
       type: Synced
+    currentRelease:
+      name: test-release
+      version: 1.36.1
     id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
     nodePools:
     - conditions:
@@ -129,10 +141,10 @@ items:
         reason: Reported
         status: "False"
         type: NVKEControllerProvisioning
+      currentRelease:
+        name: worker-test-release
+        version: 1.36.1
       id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
       name: workers-keep
     observedGeneration: 1
-    resolvedRelease:
-      name: test-release
-      version: 1.36.1
 metadata: {}

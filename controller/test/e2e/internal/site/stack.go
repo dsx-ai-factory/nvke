@@ -6,6 +6,7 @@ package site
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -138,6 +139,11 @@ type Nico struct {
 	ClientID     string `json:"ClientID"`
 	ClientSecret string `json:"ClientSecret"`
 	Scope        string `json:"Scope"`
+
+	// CACertBase64 is the private CA the API is served under, base64 so the
+	// template can write it into the Secret's data on one line. Empty when the
+	// system roots verify the API.
+	CACertBase64 string `json:"CACertBase64"`
 }
 
 // NewNico is the CAPNICo configuration.
@@ -258,6 +264,9 @@ type Stack struct {
 
 	// ControllerEnv is appended to the controller's environment.
 	ControllerEnv map[string]string
+
+	// NodeMetadataAllowlistedLabelKeys are the reserved label keys node pools may set. Empty keeps the chart's default.
+	NodeMetadataAllowlistedLabelKeys []string
 }
 
 // DeployAssets are a ref's deploy path and the scripts that apply it,
@@ -330,7 +339,11 @@ func (d Stack) Deploy(ctx context.Context, s infra.Session, t DeployTarget) erro
 		return err
 	}
 	if d.DatabasePassword == "" {
-		d.DatabasePassword = rand.Text()
+		password, err := randomPassword()
+		if err != nil {
+			return err
+		}
+		d.DatabasePassword = password
 	}
 
 	if err := d.stageAssets(ctx, s); err != nil {
@@ -385,6 +398,11 @@ func (d Stack) withDefaults() Stack {
 		}
 	}
 	return d
+}
+
+// StorageClass is the name of the default StorageClass the stack installs.
+func (d Stack) StorageClass() string {
+	return d.withDefaults().StorageClassName
 }
 
 // CheckControllerName fails when the deploy path installs the controller
@@ -554,16 +572,20 @@ func (d Stack) render(t DeployTarget, spireOverlay []byte) (map[string][]byte, e
 	// the deploy path gives the controller and Temporal an account of their own.
 	sqlPassword := map[string]any{"password": d.DatabasePassword}
 
+	controllerValues := map[string]any{
+		"image":        map[string]any{"repository": d.Controller.Repository, "tag": d.Controller.Tag},
+		"appDb":        map[string]any{"postgresPassword": d.DatabasePassword},
+		"nvkeOIDCAuth": map[string]any{"discoveryURL": fmt.Sprintf("https://%s:%d/.well-known/openid-configuration", vip, oidcPort)},
+		"spiffe":       map[string]any{"trustDomain": t.TrustDomain, "spire": map[string]any{"serverAddress": vip}},
+		"nodeAgent":    map[string]any{"spireAttestationMethod": "tpm"},
+		"profiles":     map[string]any{"image": map[string]any{"repository": d.Profiles.Repository, "tag": d.Profiles.Tag}},
+		"env":          env,
+	}
+	if len(d.NodeMetadataAllowlistedLabelKeys) > 0 {
+		controllerValues["nodeMetadata"] = map[string]any{"allowlistedLabelKeys": d.NodeMetadataAllowlistedLabelKeys}
+	}
 	docs := map[string]any{
-		valuesFile(releaseController): map[string]any{
-			"image":        map[string]any{"repository": d.Controller.Repository, "tag": d.Controller.Tag},
-			"appDb":        map[string]any{"postgresPassword": d.DatabasePassword},
-			"nvkeOIDCAuth": map[string]any{"discoveryURL": fmt.Sprintf("https://%s:%d/.well-known/openid-configuration", vip, oidcPort)},
-			"spiffe":       map[string]any{"trustDomain": t.TrustDomain, "spire": map[string]any{"serverAddress": vip}},
-			"nodeAgent":    map[string]any{"spireAttestationMethod": "tpm"},
-			"profiles":     map[string]any{"image": map[string]any{"repository": d.Profiles.Repository, "tag": d.Profiles.Tag}},
-			"env":          env,
-		},
+		valuesFile(releaseController): controllerValues,
 		valuesFile(releaseSpire): map[string]any{
 			"global": map[string]any{"spire": map[string]any{"trustDomain": t.TrustDomain, "clusterName": t.SiteName}},
 			"spire-server": map[string]any{
@@ -641,4 +663,12 @@ func oidcDomains(overlay []byte, vip string) ([]string, error) {
 		}
 	}
 	return append(domains, vip), nil
+}
+
+func randomPassword() (string, error) {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate database password: %w", err)
+	}
+	return hex.EncodeToString(b), nil
 }

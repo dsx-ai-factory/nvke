@@ -12,9 +12,32 @@ clusters:
 nodePools:
   resources:
   - id: bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
+    infra:
+      machineTemplate:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+        kind: NicoMachineTemplate
+        spec:
+          template:
+            metadata:
+              annotations:
+                cluster.x-k8s.io/paused: "true"
+              labels:
+                instance-type: 33333333-3333-4333-8333-333333333333
+                vpc-id: 22222222-2222-4222-8222-222222222222
+            spec:
+              instanceTypeID: 33333333-3333-4333-8333-333333333333
+              interfaces:
+              - subnetID: 44444444-4444-4444-8444-444444444444
+              ipxeScript: |-
+                #!ipxe
+                chain https://images.example.com/nvke/boot.ipxe
+              vpcID: 22222222-2222-4222-8222-222222222222
     clusterID: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
     name: workers-a
     desiredNodeCount: 1
+    observedNodeCount: 2
+    readyNodeCount: 0
+    updatedNodeCount: 1
     conditions:
       provisioned:
         status: "False"
@@ -24,9 +47,32 @@ nodePools:
       deleting:
         status: "False"
   - id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+    infra:
+      machineTemplate:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+        kind: NicoMachineTemplate
+        spec:
+          template:
+            metadata:
+              annotations:
+                cluster.x-k8s.io/paused: "true"
+              labels:
+                instance-type: 33333333-3333-4333-8333-333333333333
+                vpc-id: 22222222-2222-4222-8222-222222222222
+            spec:
+              instanceTypeID: 33333333-3333-4333-8333-333333333333
+              interfaces:
+              - subnetID: 44444444-4444-4444-8444-444444444444
+              ipxeScript: |-
+                #!ipxe
+                chain https://images.example.com/nvke/boot.ipxe
+              vpcID: 22222222-2222-4222-8222-222222222222
     clusterID: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
     name: workers-b
     desiredNodeCount: 1
+    observedNodeCount: 3
+    readyNodeCount: 1
+    updatedNodeCount: 2
     conditions:
       provisioned:
         status: "False"
@@ -36,9 +82,32 @@ nodePools:
       deleting:
         status: "False"
   - id: dddddddd-dddd-4ddd-8ddd-dddddddddddd
+    infra:
+      machineTemplate:
+        apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+        kind: NicoMachineTemplate
+        spec:
+          template:
+            metadata:
+              annotations:
+                cluster.x-k8s.io/paused: "true"
+              labels:
+                instance-type: 33333333-3333-4333-8333-333333333333
+                vpc-id: 22222222-2222-4222-8222-222222222222
+            spec:
+              instanceTypeID: 33333333-3333-4333-8333-333333333333
+              interfaces:
+              - subnetID: 44444444-4444-4444-8444-444444444444
+              ipxeScript: |-
+                #!ipxe
+                chain https://images.example.com/nvke/boot.ipxe
+              vpcID: 22222222-2222-4222-8222-222222222222
     clusterID: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
     name: workers-c
     desiredNodeCount: 1
+    observedNodeCount: 0
+    readyNodeCount: 0
+    updatedNodeCount: 0
     conditions:
       provisioned:
         status: "True"
