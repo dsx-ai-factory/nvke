@@ -1481,7 +1481,7 @@ func (t *tenantTest) tenantInstances(ctx context.Context) []string {
 // testSpec entries above.
 const (
 	clusterNamePrefix        = "e2e" // CreateCluster appends the backend and a timestamp
-	defaultKubernetesVersion = "1.36.8"
+	defaultKubernetesVersion = "1.37.4"
 	CNIPluginOVN             = "ovn-kubernetes"
 	capdControlPlaneVIP      = "172.31.1.1"
 

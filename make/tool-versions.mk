@@ -228,3 +228,10 @@ ENVTEST_K8S_VERSION      ?= 1.34.1
 # is regenerated with `make lock`, never hand-edited.
 SPIRE_VERSION      ?= 1.14.1
 TPM_PLUGIN_VERSION ?= 1.9.0
+
+# Release kubeadm the CAPD node image installs over an older patch of its
+# kindest/node base. Remove, with the kubeadm block in
+# controller/hack/capd-kindest-node, once that base tag is at this patch or newer.
+CAPD_KUBEADM_VERSION      ?= v1.37.4
+CAPD_KUBEADM_SHA256_AMD64 ?= f1f1220ac7efed54cae24a273207986317677c086f45c0ef95e4359b20bd7acd
+CAPD_KUBEADM_SHA256_ARM64 ?= ca49dc50d601a6bce96417140d8fdd48d6bdadaf8a685c714bd2d8e0221fcc32
