@@ -871,7 +871,7 @@ func TestDumpDiagnostics_SurvivesAFailingCluster(t *testing.T) {
 // set at. A value set at the wrong depth is silently ignored by helm rather
 // than rejected, so nothing else would catch it.
 func TestSpireInstallArgs(t *testing.T) {
-	got := joinArgs(spireInstallArgs(Config{}, testSpireChart(t), "/tmp/values.yaml", "kind", "kind.nke.local", time.Minute))
+	got := joinArgs(testSpireInstallArgs(t, Config{}))
 	for _, want := range []string{
 		"upgrade --install spire spire",
 		"--repo https://spiffe.github.io/helm-charts-hardened/",
@@ -1032,7 +1032,7 @@ func TestSpireServesThePortCWEExpects(t *testing.T) {
 			"join-token operations would dial a port nothing serves", got, cweAPIAddressDefault)
 	}
 
-	args := joinArgs(spireInstallArgs(Config{}, testSpireChart(t), "/tmp/values.yaml", "kind", "kind.nke.local", time.Minute))
+	args := joinArgs(testSpireInstallArgs(t, Config{}))
 	if !strings.Contains(args, "--set "+spireServerValuesPrefix+".service.port="+spireServerPort) {
 		t.Errorf("SPIRE install does not move the Service off the chart's default port: %s", args)
 	}
@@ -1088,7 +1088,7 @@ func TestSpireInstallArgs_PullsTheChartFromTheConfiguredRef(t *testing.T) {
 		{name: "local tarball is used verbatim without --repo", ref: "/srv/charts/spire-0.30.1.tgz", wantChart: "/srv/charts/spire-0.30.1.tgz"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := joinArgs(spireInstallArgs(Config{SPIREChartRef: tt.ref}, testSpireChart(t), "/tmp/values.yaml", "kind", "kind.nke.local", time.Minute))
+			got := joinArgs(testSpireInstallArgs(t, Config{SPIREChartRef: tt.ref}))
 			if !strings.HasPrefix(got, "upgrade --install spire "+tt.wantChart+" ") {
 				t.Errorf("install = %q, want chart %q", got, tt.wantChart)
 			}
@@ -1355,6 +1355,89 @@ func TestDeploy_ChartsMatchTheBootstrapManifest(t *testing.T) {
 	if pulled == 0 {
 		t.Fatal("no pulled charts found; the assertion matched nothing")
 	}
+}
+
+// TestChartImages_CoverTheBootstrapManifest checks every upstream image the bootstrap manifest
+// lists for Temporal and SPIRE is bound to chart values, and nothing else is. An image the
+// manifest gains without a binding would run at whatever tag the chart defaults to.
+func TestChartImages_CoverTheBootstrapManifest(t *testing.T) {
+	for component, images := range map[string][]chartImage{
+		manifest.ComponentTemporal: temporalImages,
+		manifest.ComponentSPIRE:    spireImages,
+	} {
+		bound := map[string]bool{}
+		for _, ci := range images {
+			bound[ci.image] = true
+		}
+		listed := manifest.Load().Components[component].Images
+		for name := range listed {
+			if !bound[name] {
+				t.Errorf("the bootstrap manifest lists the %s image %q, but no chart value renders it", component, name)
+			}
+		}
+		for name := range bound {
+			if _, ok := listed[name]; !ok {
+				t.Errorf("chart values bind the %s image %q, which the bootstrap manifest does not list", component, name)
+			}
+		}
+	}
+}
+
+// TestDeploy_RunsUpstreamImagesByTheirManifestDigest checks the Temporal and SPIRE installs set
+// every bound image to the manifest's repository and tag at its digest.
+func TestDeploy_RunsUpstreamImagesByTheirManifestDigest(t *testing.T) {
+	runner := &fakeRunner{}
+	if err := New(runner, nil).Deploy(context.Background(), "/tmp/kubeconfig", testConfig(t)); err != nil {
+		t.Fatalf("Deploy returned error: %v", err)
+	}
+	install := map[string]string{}
+	for _, call := range helmCalls(runner) {
+		for _, release := range []string{temporalReleaseName, spireReleaseName} {
+			if hasArgs(call, "upgrade", "--install", release) {
+				install[release] = call
+			}
+		}
+	}
+
+	for _, tc := range []struct {
+		release, component string
+		images             []chartImage
+		withRegistry       bool
+	}{
+		{temporalReleaseName, manifest.ComponentTemporal, temporalImages, false},
+		{spireReleaseName, manifest.ComponentSPIRE, spireImages, true},
+	} {
+		call, ok := install[tc.release]
+		if !ok {
+			t.Fatalf("Deploy never installs %s", tc.release)
+		}
+		for _, ci := range tc.images {
+			img := manifest.Load().Components[tc.component].Images[ci.image]
+			repo, tag, _ := splitImageRef(img.Ref)
+			for _, value := range ci.values {
+				want := []string{value + ".repository=" + repo, value + ".tag=" + tag + "@" + img.Digest}
+				if tc.withRegistry {
+					registry, path, _ := strings.Cut(repo, "/")
+					want = []string{value + ".registry=" + registry, value + ".repository=" + path, value + ".tag=" + tag + "@" + img.Digest}
+				}
+				for _, w := range want {
+					if !hasArgs(call, "--set-string", w) {
+						t.Errorf("%s install does not set %q", tc.release, w)
+					}
+				}
+			}
+		}
+	}
+}
+
+// testSpireInstallArgs is spireInstallArgs with the test's fixed values, failing on error.
+func testSpireInstallArgs(t *testing.T, cfg Config) []string {
+	t.Helper()
+	args, err := spireInstallArgs(cfg, testSpireChart(t), "/tmp/values.yaml", "kind", "kind.nke.local", time.Minute)
+	if err != nil {
+		t.Fatalf("spireInstallArgs returned error: %v", err)
+	}
+	return args
 }
 
 // testSpireChart is the SPIRE chart as the embedded bootstrap manifest pins it.

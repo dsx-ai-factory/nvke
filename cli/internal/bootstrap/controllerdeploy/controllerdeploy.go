@@ -642,6 +642,10 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 		return err
 	}
 
+	temporalImageArgs, err := pinnedImageArgs(manifest.ComponentTemporal, temporalImages, false)
+	if err != nil {
+		return err
+	}
 	temporalChartArgs := chartArgs(cfg.TemporalChartRef, temporalChart.Name, temporalChart.Repo)
 	e.log.Info("installing temporal", "namespace", temporalNamespace, "version", temporalChart.Version, "chart", temporalChartArgs[0])
 	temporalArgs := append([]string{"upgrade", "--install", temporalReleaseName}, temporalChartArgs...)
@@ -650,8 +654,9 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 		"--values", temporalValues,
 		"--values", temporalSecrets,
 		"--version", temporalChart.Version,
-		"--wait", "--timeout", helmTimeout.String(),
 	)
+	temporalArgs = append(temporalArgs, temporalImageArgs...)
+	temporalArgs = append(temporalArgs, "--wait", "--timeout", helmTimeout.String())
 	if _, err := e.helm(ctx, kubeconfigPath, temporalArgs...); err != nil {
 		return fmt.Errorf("controllerdeploy: installing temporal: %w", err)
 	}
@@ -684,9 +689,11 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 		e.log.Info("installing SPIRE", "namespace", spireNamespace, "version", spireChart.Version,
 			"clusterName", spireClusterName, "trustDomain", spireTrustDomain,
 			"tpmThumbprints", len(cfg.TPMEKFingerprints))
-		if _, err := e.helm(ctx, kubeconfigPath,
-			spireInstallArgs(cfg, spireChart, spireValues, spireClusterName, spireTrustDomain, helmTimeout)...,
-		); err != nil {
+		spireArgs, err := spireInstallArgs(cfg, spireChart, spireValues, spireClusterName, spireTrustDomain, helmTimeout)
+		if err != nil {
+			return err
+		}
+		if _, err := e.helm(ctx, kubeconfigPath, spireArgs...); err != nil {
 			return fmt.Errorf("controllerdeploy: installing SPIRE: %w", err)
 		}
 
@@ -1276,13 +1283,69 @@ func chartArgs(override, name, repo string) []string {
 	return []string{name, "--repo", repo}
 }
 
+// chartImage binds an image the bootstrap manifest pins to the chart values that render it.
+type chartImage struct {
+	image  string
+	values []string
+}
+
+// temporalImages and spireImages list, for each upstream image in the bootstrap manifest, every
+// chart value that renders it. A value for a disabled feature renders nothing.
+var (
+	temporalImages = []chartImage{
+		{"server", []string{"server.image"}},
+		{"admin-tools", []string{"admintools.image"}},
+		{"ui", []string{"web.image"}},
+	}
+	spireImages = []chartImage{
+		{"server", []string{spireServerValuesPrefix + ".image"}},
+		{"agent", []string{spireAgentValuesPrefix + ".image"}},
+		{"controller-manager", []string{spireServerValuesPrefix + ".controllerManager.image"}},
+		{"csi-driver", []string{"spiffe-csi-driver.image"}},
+		{"csi-node-driver-registrar", []string{"spiffe-csi-driver.nodeDriverRegistrar.image"}},
+		// chown always renders; tools.busybox copies the TPM plugin in.
+		{"busybox", []string{spireServerValuesPrefix + ".chown.image", spireServerValuesPrefix + ".tools.busybox.image"}},
+		{"bash", []string{spireAgentValuesPrefix + ".socketAlternate.image", spireServerValuesPrefix + ".tests.bash.image"}},
+		{"tpm-attestor", []string{spireServerValuesPrefix + ".nodeAttestor.tpmDirect.image"}},
+	}
+)
+
+// pinnedImageArgs returns the --set-string values that render each image in images as the
+// manifest's ref at its digest, so the node pulls that digest whatever tag the chart defaults to.
+// withRegistry is for a chart that takes the registry as a value of its own.
+func pinnedImageArgs(component string, images []chartImage, withRegistry bool) ([]string, error) {
+	comp := manifest.Load().Components[component]
+	var args []string
+	for _, ci := range images {
+		img := comp.Images[ci.image]
+		if img.Digest == "" {
+			return nil, fmt.Errorf("controllerdeploy: the embedded bootstrap manifest pins no digest for the %s image %q", component, ci.image)
+		}
+		repo, tag, _ := splitImageRef(img.Ref)
+		for _, value := range ci.values {
+			if withRegistry {
+				registry, path, _ := strings.Cut(repo, "/")
+				args = append(args, "--set-string", value+".registry="+registry, "--set-string", value+".repository="+path)
+			} else {
+				args = append(args, "--set-string", value+".repository="+repo)
+			}
+			args = append(args, "--set-string", value+".tag="+tag+"@"+img.Digest)
+		}
+	}
+	return args, nil
+}
+
 // spireInstallArgs builds the `helm upgrade --install` for the SPIRE chart.
 //
 // Everything static about the deployment is in spire-values.yaml. Only what
 // nvkectl cannot know ahead of time is computed here — the trust domain and
 // cluster name, the controller's admin identity, the CA to chain to, and the thumbprints
-// allowed to attest.
-func spireInstallArgs(cfg Config, chart manifest.Chart, valuesPath, clusterName, trustDomain string, timeout time.Duration) []string {
+// allowed to attest — along with the image digests the bootstrap manifest pins.
+func spireInstallArgs(cfg Config, chart manifest.Chart, valuesPath, clusterName, trustDomain string, timeout time.Duration) ([]string, error) {
+	imageArgs, err := pinnedImageArgs(manifest.ComponentSPIRE, spireImages, true)
+	if err != nil {
+		return nil, err
+	}
 	prefix := spireServerValuesPrefix
 	args := append([]string{"upgrade", "--install", spireReleaseName},
 		chartArgs(cfg.SPIREChartRef, chart.Name, chart.Repo)...)
@@ -1303,7 +1366,8 @@ func spireInstallArgs(cfg Config, chart manifest.Chart, valuesPath, clusterName,
 	)
 	args = append(args, upstreamCAArgs(cfg, prefix)...)
 	args = append(args, tpmAttestorArgs(cfg, prefix)...)
-	return append(args, "--wait", "--timeout", timeout.String())
+	args = append(args, imageArgs...)
+	return append(args, "--wait", "--timeout", timeout.String()), nil
 }
 
 // tpmAttestorArgs turns the EK allowlist into chart values.
