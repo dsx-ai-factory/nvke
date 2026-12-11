@@ -49,14 +49,16 @@ func TestResolveFixture(t *testing.T) {
 		{Origin: "ubuntu", Stanzas: []string{
 			pkg("base-files", "13", "Essential: yes\nPriority: required\n"),
 			pkg("libc6", "2.42", "Priority: required\n"),
-			pkg("app", "1.0", "Depends: lib (>= 1), libibverbs1\nRecommends: extra\n"),
+			pkg("app", "1.0", "Depends: lib (>= 1), libibverbs1, libibmad5\nRecommends: extra\n"),
 			pkg("lib", "1.2", ""),
 			pkg("extra", "3", ""),
 			// Higher than DOCA's, so only the pin can choose DOCA's.
 			pkg("libibverbs1", "9999.0-1", ""),
+			// The same version from both; Ubuntu's list loads first.
+			pkg("libibmad5", "2607.0.8-1", ""),
 			pkg("snapd", "2.70", ""),
 		}},
-		{Origin: "lock/doca", Pin: []string{"libibverbs1"}, Stanzas: []string{pkg("libibverbs1", "2607.0.8-1", "")}},
+		{Origin: "lock/doca", Pin: []string{"libibverbs1", "libibmad5"}, Stanzas: []string{pkg("libibverbs1", "2607.0.8-1", ""), pkg("libibmad5", "2607.0.8-1", "")}},
 		{Origin: "render", Stanzas: []string{pkg("nvke-node-base", "0", "Depends: app\nConflicts: snapd\n")}},
 	}
 	s, err := Resolver{}.Open(ctx, "amd64", sources)
@@ -64,7 +66,7 @@ func TestResolveFixture(t *testing.T) {
 	defer func() { require.NoError(t, s.Close()) }()
 
 	assert.Equal(t, []string{"base-files", "libc6"}, s.Required())
-	assert.Equal(t, []string{"libibverbs1"}, s.Names("lock/doca"))
+	assert.Equal(t, []string{"libibmad5", "libibverbs1"}, s.Names("lock/doca"))
 	assert.NotEmpty(t, s.Version())
 
 	got, err := s.Resolve(ctx, []string{"nvke-node-base"})
@@ -73,7 +75,9 @@ func TestResolveFixture(t *testing.T) {
 	for _, r := range got {
 		by[r.Name] = r
 	}
-	assert.ElementsMatch(t, []string{"nvke-node-base", "app", "lib", "extra", "libibverbs1"}, keys(by), "Recommends are followed")
+	assert.ElementsMatch(t, []string{"nvke-node-base", "app", "lib", "extra", "libibverbs1", "libibmad5"}, keys(by), "Recommends are followed")
+	assert.Equal(t, "lock/doca", by["libibmad5"].Origin, "an equal version is the pinned origin's")
+	assert.Equal(t, []string{"ubuntu"}, by["libibmad5"].Also)
 	// The pin wins over Ubuntu's higher version, and the collision is reported.
 	assert.Equal(t, lock.Resolved{
 		Name: "libibverbs1", Arch: "amd64", Version: "2607.0.8-1", Origin: "lock/doca",

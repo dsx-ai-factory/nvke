@@ -464,7 +464,11 @@ func resolveCatalog(ctx context.Context, session Session, spec *release.Release,
 			}
 			var outside []string
 			for _, r := range got {
-				switch _, inLayout := byLayout[layout.Name][r.Name+":"+r.Arch]; {
+				locked, inLayout := byLayout[layout.Name][r.Name+":"+r.Arch]
+				switch {
+				case inLayout && (locked.Version != r.Version || locked.Origin != r.Origin):
+					return nil, oserr.New(oserr.CodeLockConflict, "%s needs %s %s from %s, but layout %s locks %s from %s",
+						n, r.Name, r.Version, r.Origin, layout.Name, locked.Version, locked.Origin)
 				case r.Name == n:
 					if chosen != nil && (chosen.Version != r.Version || chosen.Origin != r.Origin) {
 						return nil, oserr.New(oserr.CodeLockConflict, "%s resolves to %s from %s in one layout and %s from %s in %s",
