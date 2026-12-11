@@ -173,9 +173,14 @@ class OSImageWorkflowTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("jq"), "the matrix step needs jq")
     def test_only_a_branch_build_may_take_ubuntu_from_the_live_archive(self):
-        # An archive bake is not reproducible, so a tag, which builds a
-        # release, refuses it before any leg starts.
-        self.assertIn("UBUNTU_SOURCE: ${{ github.event.inputs.ubuntu_source }}\n", self.workflow)
+        # A bake takes Ubuntu from the live archive unless it names the
+        # snapshot. A tag builds a release, which must be reproducible: it
+        # names the snapshot, and refuses a manual run's archive before any
+        # leg starts.
+        self.assertIn("UBUNTU_SOURCE: ${{ github.event.inputs.ubuntu_source || "
+                      "(startsWith(github.ref, 'refs/tags/') && 'snapshot' || '') }}\n", self.workflow)
+        source_input = self.workflow.split("      ubuntu_source:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("default: archive\n", source_input)
         pick = self.step("      - name: Pick\n", "\n  validate-packer:")
         self.assertIn("TAG: ${{ startsWith(github.ref, 'refs/tags/') }}", pick)
         script = textwrap.dedent(pick.split("run: |\n", 1)[1])

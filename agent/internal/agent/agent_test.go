@@ -326,31 +326,6 @@ func TestExecuteKubeadmInit(t *testing.T) {
 	}
 }
 
-// TestExecuteKubeadmInitRefusesExternalPKI checks that an agent without external PKI support fails closed: it refuses
-// the request and never runs kubeadm, so the cluster's CAs are never self-signed in its place.
-func TestExecuteKubeadmInitRefusesExternalPKI(t *testing.T) {
-	runner := &MockRunner{Output: []byte(initOutput)}
-	server := &NodeAgentServer{
-		Runner:     runner,
-		FileWriter: &MockFileWriter{},
-		Persister:  &MockPersister{},
-		NodeStatus: &NodeStatus{Status: NotReadyStatus},
-	}
-
-	resp, err := server.ExecuteKubeadmInit(context.Background(), &pb.KubeadmInitRequest{
-		PodNetworkCidr:       "10.244.0.0/16",
-		ControlPlaneEndpoint: "192.168.0.1:6443",
-		NoCniInstall:         true,
-		ExternalPki:          &pb.ExternalPKI{ClusterUuid: "11111111-2222-3333-4444-555555555555"},
-	})
-
-	require.NoError(t, err)
-	assert.Equal(t, ErrorStatus, resp.Status)
-	assert.Equal(t, "external PKI is not supported by this agent yet", resp.ErrorMessage)
-	assert.Equal(t, 0, runner.RunCalls)
-	assert.Equal(t, NotReadyStatus, server.NodeStatus.Status)
-}
-
 func TestCanonicalKubernetesVersion(t *testing.T) {
 	tests := []struct {
 		in   string

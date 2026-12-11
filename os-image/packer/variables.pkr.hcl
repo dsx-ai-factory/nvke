@@ -262,8 +262,8 @@ variable "ubuntu_snapshot_base_url" {
 
 variable "ubuntu_source" {
   type        = string
-  default     = "snapshot"
-  description = "Where the installer and the installed system take Ubuntu packages from: snapshot, the pinned ubuntu_snapshot (#2206), or archive, the live archive, for a build that has to go ahead while the snapshot service is down. An archive build is not reproducible."
+  default     = "archive"
+  description = "Where the installer and the installed system take Ubuntu packages from: archive, the live archive, or snapshot, the pinned ubuntu_snapshot (#2206). A release builds from the snapshot, so it is reproducible; an archive build is not, and it does not depend on snapshot.ubuntu.com."
 
   validation {
     condition     = contains(["snapshot", "archive"], var.ubuntu_source)

@@ -85,11 +85,13 @@ func (v *validator) check(ok bool, format string, args ...any) {
 	}
 }
 
-func (v *validator) err() error {
+func (v *validator) err() error { return v.errWrap(ErrInvalid) }
+
+func (v *validator) errWrap(sentinel error) error {
 	if len(v.errs) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w:\n%w", ErrInvalid, errors.Join(v.errs...))
+	return fmt.Errorf("%w:\n%w", sentinel, errors.Join(v.errs...))
 }
 
 // builder checks that one registered builder produces the series and every
@@ -147,12 +149,32 @@ func (v *validator) inputs(in *Inputs) {
 		seen[l.Name] = true
 		v.relPath(f+".path", l.Path)
 	}
+	sources := map[string]bool{}
+	for _, m := range in.Mirrors {
+		sources["mirror/"+m.Name] = true
+	}
+	for _, l := range in.Local {
+		sources["local/"+l.Name] = true
+	}
 	locks := map[string]bool{}
 	for i, l := range in.Locks {
 		f := fmt.Sprintf("spec.inputs.locks[%d]", i)
 		v.relPath(f, l)
 		v.check(!locks[l], "%s: %q is listed twice", f, l)
 		locks[l] = true
+		v.check(!sources[LockSource(l)], "%s: %s is already an input", f, LockSource(l))
+		sources[LockSource(l)] = true
+	}
+	preferred := map[string]bool{}
+	for i, p := range in.Prefer {
+		f := fmt.Sprintf("spec.inputs.prefer[%d]", i)
+		v.check(sources[p.Source], "%s.source: %q is not one of the spec's inputs", f, p.Source)
+		v.check(len(p.Packages) > 0, "%s.packages: must not be empty", f)
+		for _, n := range p.Packages {
+			v.check(debName.MatchString(n), "%s.packages: %q is not a package name", f, n)
+			v.check(!preferred[n], "%s.packages: %q is already preferred", f, n)
+			preferred[n] = true
+		}
 	}
 }
 
@@ -224,6 +246,9 @@ func (v *validator) packages(p *Packages) {
 // nvke-node-<group>, is not a name the spec already uses.
 func (v *validator) groups(s *Spec) {
 	taken := map[string]bool{s.Packages.Base.Name: true}
+	if s.Pointer != nil {
+		taken[s.Pointer.Name] = true
+	}
 	for _, d := range s.Packages.Base.Depends {
 		taken[relationName(d)] = true
 	}

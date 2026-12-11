@@ -109,7 +109,7 @@ func (e *Error) Retryable() bool {
 
 // Login logs in to the JWT auth mount as role with jwt and returns the Vault token.
 func (c *Client) Login(ctx context.Context, mount, role, jwt string) (string, error) {
-	if err := checkNames(mount, role); err != nil {
+	if err := CheckNames(mount, role); err != nil {
 		return "", err
 	}
 	if jwt == "" {
@@ -145,7 +145,7 @@ type SignRequest struct {
 // SignIntermediate asks Vault to sign req's CSR as an intermediate CA that cannot sign further CAs, and returns
 // Vault's response as it came: the caller stores it before checking it, then reads it with ParseSignResponse.
 func (c *Client) SignIntermediate(ctx context.Context, token string, req SignRequest) ([]byte, error) {
-	if err := checkNames(req.PKIMount, req.IssuerRef); err != nil {
+	if err := CheckNames(req.PKIMount, req.IssuerRef); err != nil {
 		return nil, err
 	}
 	switch {
@@ -241,7 +241,8 @@ func (c *Client) do(ctx context.Context, token, path string, body any) ([]byte, 
 	return raw, nil
 }
 
-func checkNames(names ...string) error {
+// CheckNames refuses a Vault mount, role or issuer name the client would refuse, so a caller can check them up front.
+func CheckNames(names ...string) error {
 	for _, name := range names {
 		if !pathSegment.MatchString(name) {
 			return fmt.Errorf("invalid vault mount, role or issuer name %q", name)
