@@ -93,6 +93,11 @@ jobs:
             goversion: go.work
             gowork: ""
             timeout: 15
+          - name: bootstrap
+            dir: bootstrap
+            goversion: go.work
+            gowork: ""
+            timeout: 15
           - name: cluster-service
             dir: cluster-service
             goversion: go.work

@@ -27,10 +27,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/yaml"
 
-	"github.com/dsx-ai-factory/cluster-api-provider-nico/pkg/test/fixture"
 	internalv1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
 	"github.com/dsx-ai-factory/nvke/cluster-service/internal/fake"
 	"github.com/dsx-ai-factory/nvke/cluster-service/internal/nvkecontroller"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/test/fixture"
 	// +kubebuilder:scaffold:imports
 )
 

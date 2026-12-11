@@ -26,9 +26,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
 
-	"github.com/dsx-ai-factory/cluster-api-provider-nico/pkg/test/fixture"
 	v1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
 	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/resource"
+	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/test/fixture"
 )
 
 // TestPublicAPI runs the operator and tenant API fixture suites against envtest.

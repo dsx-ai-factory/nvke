@@ -46,6 +46,7 @@ on:
     paths:
       - 'controller/**'
       - 'auth/**'
+      - 'bootstrap/**'
       - 'cli/**'
       - 'cluster-service/**'
       - 'go.work'
@@ -113,6 +114,8 @@ jobs:
           # them go through `make test` and pick up -race from GO_TEST_FLAGS
           # below.
           - module: cli
+            run: make test
+          - module: bootstrap
             run: make test
           - module: cluster-service
             run: make test

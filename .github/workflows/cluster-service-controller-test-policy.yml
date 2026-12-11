@@ -8,6 +8,10 @@ on:
     branches: [main]
     paths:
       - 'cluster-service/**'
+      - 'bootstrap/**'
+      - '.github/workflows/cluster-service/controller-test-policy.json'
+      - '.github/workflows/bootstrap/controller-test-policy.json'
+      - '.github/workflows/cluster-service-controller-test-policy.yml'
   workflow_call:
   workflow_dispatch:
 
@@ -23,11 +27,25 @@ env:
 
 jobs:
   controller-test-policy:
-    name: Validate controller test policy
+    name: Validate controller test policy (${{ matrix.module }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - module: cluster-service
+            policy: .github/workflows/cluster-service/controller-test-policy.json
+            docs: cluster-service/docs/writing-tests.md
+            testdata: cluster-service/controllers/testdata
+            packages: "./cluster-service/cmd ./cluster-service/controllers/... ./cluster-service/internal/nvkecontroller/..."
+          - module: bootstrap
+            policy: .github/workflows/bootstrap/controller-test-policy.json
+            docs: bootstrap/docs/writing-tests.md
+            testdata: bootstrap/controllers/testdata
+            packages: "./bootstrap/..."
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,21 +58,21 @@ jobs:
           go-version-file: go.work
 
       - name: Install Ginkgo
-        run: make -C cluster-service ginkgo
+        run: make -C ${{ matrix.module }} ginkgo
 
       - name: Check fixture and unit-test allowlists
         shell: bash
+        env:
+          POLICY_MODULE: ${{ matrix.module }}
+          POLICY_FILE: ${{ matrix.policy }}
+          POLICY_DOCS: ${{ matrix.docs }}
+          POLICY_TESTDATA: ${{ matrix.testdata }}
+          POLICY_PACKAGES: ${{ matrix.packages }}
         run: |
           set -euo pipefail
           failed=0
 
-          # Keep file discovery and test-name discovery on the same controller boundary.
-          # The manager command is one package; the controllers and internal/nvkecontroller suites are recursive.
-          policy_packages=(
-            ./cluster-service/cmd
-            ./cluster-service/controllers/...
-            ./cluster-service/internal/nvkecontroller/...
-          )
+          read -r -a policy_packages <<< "${POLICY_PACKAGES}"
           test_files="$(
             for package in "${policy_packages[@]}"; do
               directory="${package#./}"
@@ -67,9 +85,9 @@ jobs:
           )"
           while IFS= read -r file; do
             [[ -n "${file}" ]] || continue
-            if ! jq -e --arg file "${file}" '(.ginkgoSpecs | has($file)) or (.goTestFiles | index($file) != null)' .github/workflows/cluster-service/controller-test-policy.json >/dev/null; then
-              echo "::error file=${file}::Test file is not in controller-test-policy.json. Add a YAML fixture instead."
-              echo "::error file=${file}::See cluster-service/docs/writing-tests.md"
+            if ! jq -e --arg file "${file}" '(.ginkgoSpecs | has($file)) or (.goTestFiles | index($file) != null)' "${POLICY_FILE}" >/dev/null; then
+              echo "::error file=${file}::Test file is not in ${POLICY_FILE}. Add a YAML fixture instead."
+              echo "::error file=${file}::See ${POLICY_DOCS}"
               failed=1
             fi
           done <<< "${test_files}"
@@ -79,26 +97,26 @@ jobs:
 
           while IFS=$'\t' read -r file expected; do
             actual="$(
-              ./cluster-service/bin/ginkgo outline --format json "${file}" |
+              "./${POLICY_MODULE}/bin/ginkgo" outline --format json "${file}" |
                 jq '[.. | objects | select(.spec == true)] | length'
             )"
 
             if ((actual != expected)); then
-              echo "::error file=${file}::Found ${actual} Ginkgo specs; expected ${expected}. Add a YAML fixture under cluster-service/controllers/testdata instead."
+              echo "::error file=${file}::Found ${actual} Ginkgo specs; expected ${expected}. Add a YAML fixture under ${POLICY_TESTDATA} instead."
               failed=1
             fi
           done < <(
-            jq -r '.ginkgoSpecs | to_entries[] | [.key, .value] | @tsv' .github/workflows/cluster-service/controller-test-policy.json
+            jq -r '.ginkgoSpecs | to_entries[] | [.key, .value] | @tsv' "${POLICY_FILE}"
           )
 
-          expected_ordinary_tests="$(jq -r '.ordinaryGoTests[]' .github/workflows/cluster-service/controller-test-policy.json)"
+          expected_ordinary_tests="$(jq -r '.ordinaryGoTests[]' "${POLICY_FILE}")"
           actual_ordinary_tests="$(
             go test -tags=integration_test "${policy_packages[@]}" -run '^$' -list '^(Test|Benchmark|Fuzz)' |
               awk '/^(Test|Benchmark|Fuzz)[[:alnum:]_]*$/ { print }' |
               LC_ALL=C sort
           )"
           if [[ "${actual_ordinary_tests}" != "${expected_ordinary_tests}" ]]; then
-            echo "::error file=cluster-service/controllers::The ordinary Go test allowlist changed. Add controller coverage as YAML fixtures under cluster-service/controllers/testdata instead."
+            echo "::error file=${POLICY_MODULE}/controllers::The ordinary Go test allowlist changed. Add controller coverage as YAML fixtures under ${POLICY_TESTDATA} instead."
             echo "Expected:"
             printf '%s\n' "${expected_ordinary_tests:-<none>}"
             echo "Found:"
@@ -107,8 +125,8 @@ jobs:
           fi
 
           if ((failed)); then
-            echo "See docs/writing-tests.md."
+            echo "See ${POLICY_DOCS}."
             exit 1
           fi
 
-          echo "Controller test policy passed."
+          echo "Controller test policy passed (${POLICY_MODULE})."
