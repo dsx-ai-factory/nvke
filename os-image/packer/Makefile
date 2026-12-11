@@ -74,10 +74,11 @@ ROOT_FS_LABEL ?= cloudimg-rootfs
 # either way, because the build VM captures its log there.
 SERIAL_CONSOLE ?=
 
-# Override the Ubuntu snapshot (#2206) for one build; empty keeps the default
-# in variables.pkr.hcl, the one place it is pinned. UBUNTU_SOURCE=archive takes
-# Ubuntu from the live archive instead, for when the snapshot service is down;
-# that build is not reproducible.
+# Where the build takes Ubuntu from; empty keeps the defaults in
+# variables.pkr.hcl, the one place they are set. A build takes the live archive
+# and is not reproducible; UBUNTU_SOURCE=snapshot takes the pinned Ubuntu
+# snapshot (#2206) instead, as a release does, and UBUNTU_SNAPSHOT overrides
+# that snapshot for one build.
 UBUNTU_SNAPSHOT ?=
 UBUNTU_SNAPSHOT_BASE_URL ?=
 UBUNTU_SOURCE ?=

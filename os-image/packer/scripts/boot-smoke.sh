@@ -139,7 +139,7 @@ echo "boot-smoke: VM booted and completed cloud-init OK"
 timeout 30 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o ConnectTimeout=5 -o BatchMode=yes \
-    ubuntu@127.0.0.1 bash -s -- "${ROOT_FS_LABEL}" "${target_disk_bytes}" "${UBUNTU_SOURCE:-snapshot}" "${expected_console}" "${UBUNTU_SNAPSHOT_URI:-}" <<'EOF'
+    ubuntu@127.0.0.1 bash -s -- "${ROOT_FS_LABEL}" "${target_disk_bytes}" "${UBUNTU_SOURCE:-archive}" "${expected_console}" "${UBUNTU_SNAPSHOT_URI:-}" <<'EOF'
 set -euo pipefail
 # ssh joins these into one command string, so an empty argument disappears:
 # the optional snapshot URI must stay last.
@@ -302,9 +302,9 @@ systemctl is-active openvswitch-switch.service
 sudo ovs-vsctl show >/dev/null
 
 # BEGIN apt-sources-check (test_provision.BootSmokeSourcesTest runs this block)
-# After first boot, apt still reads an Ubuntu snapshot (exactly
-# UBUNTU_SNAPSHOT_URI when the caller sets it), or the live archive after a
-# UBUNTU_SOURCE=archive build, the local repo and nothing else (#2206). apt's
+# After first boot, apt still reads the live archive, or an Ubuntu snapshot
+# (exactly UBUNTU_SNAPSHOT_URI when the caller sets it) after a
+# UBUNTU_SOURCE=snapshot build, the local repo and nothing else (#2206). apt's
 # own parser lists them, so they count exactly as apt counts them.
 apt_uris=$(python3 -c '
 import apt_pkg
