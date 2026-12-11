@@ -257,8 +257,17 @@ func validateCreateForgeControlPlaneConfigFields(c *api.CreateClusterControlPlan
 	if err := nico.ValidateInstanceTypePreferenceIDs(c.Nico.InstanceTypePreference); err != nil {
 		return err
 	}
-	if c.Nico.Release == "" {
-		return fmt.Errorf("controlPlaneConfig.nico.release is required for a nico cluster control plane")
+	hasBootstrapInputs := c.Nico.IpxeScript != "" || len(c.Nico.BootstrapFiles) > 0 ||
+		len(c.Nico.PreBootstrapCommands) > 0 || len(c.Nico.PostBootstrapCommands) > 0
+	switch {
+	case c.Nico.Release != "" && hasBootstrapInputs:
+		return fmt.Errorf("controlPlaneConfig.nico: release and bootstrap inputs (ipxeScript, bootstrapFiles, preBootstrapCommands and postBootstrapCommands) are mutually exclusive")
+	case c.Nico.Release == "" && !hasBootstrapInputs:
+		return fmt.Errorf("controlPlaneConfig.nico: requires either release or bootstrap inputs (ipxeScript, with optional bootstrapFiles, preBootstrapCommands and postBootstrapCommands)")
+	}
+	provider := c.Nico
+	if err := validateNicoBootstrapInputs(provider.IpxeScript, dbCloudInitFilesFromAPI(provider.BootstrapFiles), provider.PreBootstrapCommands, provider.PostBootstrapCommands); err != nil {
+		return fmt.Errorf("controlPlaneConfig.nico: %w", err)
 	}
 	return nil
 }
@@ -302,8 +311,17 @@ func validateMergedForgeControlPlaneSpec(spec db.ControlPlaneConfigSpec) error {
 	if len(spec.Nico.InstanceTypePreference) == 0 {
 		return newBadRequestErrorf("controlPlaneConfig.nico.instanceTypePreference must contain at least one instance type ID for a nico cluster control plane")
 	}
-	if spec.Nico.Release == "" {
-		return newBadRequestErrorf("controlPlaneConfig.nico.release is required for a nico cluster control plane")
+	hasBootstrapInputs := spec.Nico.IpxeScript != "" || len(spec.Nico.BootstrapFiles) > 0 ||
+		len(spec.Nico.PreBootstrapCommands) > 0 || len(spec.Nico.PostBootstrapCommands) > 0
+	switch {
+	case spec.Nico.Release != "" && hasBootstrapInputs:
+		return newBadRequestErrorf("controlPlaneConfig.nico: release and bootstrap inputs (ipxeScript, bootstrapFiles, preBootstrapCommands and postBootstrapCommands) are mutually exclusive")
+	case spec.Nico.Release == "" && !hasBootstrapInputs:
+		return newBadRequestErrorf("controlPlaneConfig.nico: requires either release or bootstrap inputs (ipxeScript, with optional bootstrapFiles, preBootstrapCommands and postBootstrapCommands)")
+	}
+	provider := spec.Nico
+	if err := validateNicoBootstrapInputs(provider.IpxeScript, provider.BootstrapFiles, provider.PreBootstrapCommands, provider.PostBootstrapCommands); err != nil {
+		return newBadRequestErrorf("controlPlaneConfig.nico: %s", err.Error())
 	}
 	return nil
 }
@@ -381,6 +399,10 @@ func controlPlaneConfigSpecFromCreateAPI(
 			nicoControlPlaneProvider.Release = c.Nico.Release
 			nicoControlPlaneProvider.ConfigProfile = c.Nico.ConfigProfile
 			nicoControlPlaneProvider.SSHKeyGroupIDs = uuidSliceDedupe(uuidSliceFromAPI(c.Nico.SSHKeyGroupIDs))
+			nicoControlPlaneProvider.IpxeScript = c.Nico.IpxeScript
+			nicoControlPlaneProvider.BootstrapFiles = dbCloudInitFilesFromAPI(c.Nico.BootstrapFiles)
+			nicoControlPlaneProvider.PreBootstrapCommands = append([]string(nil), c.Nico.PreBootstrapCommands...)
+			nicoControlPlaneProvider.PostBootstrapCommands = append([]string(nil), c.Nico.PostBootstrapCommands...)
 		}
 		spec.SetNico(nicoControlPlaneProvider)
 		return spec
@@ -456,6 +478,12 @@ func apiNicoControlPlaneProviderFromDB(nicoControlPlaneProvider *db.NicoControlP
 		Release:                nicoControlPlaneProvider.Release,
 		ConfigProfile:          nicoControlPlaneProvider.ConfigProfile,
 		SSHKeyGroupIDs:         append([]openapi_types.UUID(nil), nicoControlPlaneProvider.SSHKeyGroupIDs...),
+		IpxeScript:             nicoControlPlaneProvider.IpxeScript,
+		PreBootstrapCommands:   append([]string(nil), nicoControlPlaneProvider.PreBootstrapCommands...),
+		PostBootstrapCommands:  append([]string(nil), nicoControlPlaneProvider.PostBootstrapCommands...),
+	}
+	if files := apiCloudInitFilesFromDB(nicoControlPlaneProvider.BootstrapFiles); files != nil {
+		out.BootstrapFiles = *files
 	}
 	if nicoControlPlaneProvider.DiskSelectionStrategy != "" {
 		disk := api.DiskSelectionStrategyCreate(nicoControlPlaneProvider.DiskSelectionStrategy)

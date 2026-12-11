@@ -1213,7 +1213,11 @@ func hasNestedNicoControlPlanePatch(n *api.NicoControlPlaneProviderUpdate) bool 
 		n.VpcPrefixIDs != nil ||
 		n.SSHKeyGroupIDs != nil ||
 		n.Release != nil ||
-		n.ConfigProfile != nil
+		n.ConfigProfile != nil ||
+		n.IpxeScript != nil ||
+		n.BootstrapFiles != nil ||
+		n.PreBootstrapCommands != nil ||
+		n.PostBootstrapCommands != nil
 }
 
 // applyClusterLevelControlPlaneSpecUpdate merges the supplied cluster-level control
@@ -1304,6 +1308,18 @@ func (s *clusterService) applyClusterLevelControlPlaneSpecUpdate(
 		}
 		if req.Nico.SSHKeyGroupIDs != nil {
 			nico.SSHKeyGroupIDs = uuidSliceDedupe(uuidSliceFromAPI(req.Nico.SSHKeyGroupIDs))
+		}
+		if req.Nico.IpxeScript != nil {
+			nico.IpxeScript = *req.Nico.IpxeScript
+		}
+		if req.Nico.BootstrapFiles != nil {
+			nico.BootstrapFiles = dbCloudInitFilesFromAPI(*req.Nico.BootstrapFiles)
+		}
+		if req.Nico.PreBootstrapCommands != nil {
+			nico.PreBootstrapCommands = append([]string(nil), *req.Nico.PreBootstrapCommands...)
+		}
+		if req.Nico.PostBootstrapCommands != nil {
+			nico.PostBootstrapCommands = append([]string(nil), *req.Nico.PostBootstrapCommands...)
 		}
 		spec.SetNico(nico)
 

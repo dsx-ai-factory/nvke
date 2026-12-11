@@ -981,7 +981,7 @@ func TestApplyClusterControlPlaneConfigUpdate_RejectsClearingRequiredField(t *te
 			Nico: &api.NicoControlPlaneProviderUpdate{Release: &empty},
 		})
 		require.Error(t, err)
-		require.Contains(t, err.Error(), "release is required")
+		require.Contains(t, err.Error(), "controlPlaneConfig.nico: requires either release or bootstrap inputs")
 	})
 
 	// instanceTypePreference is merged in the parent (not applyClusterLevelControlPlaneSpecUpdate),

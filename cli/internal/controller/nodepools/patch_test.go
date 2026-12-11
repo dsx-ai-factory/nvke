@@ -6,6 +6,7 @@ package nodepools
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -81,6 +82,54 @@ func TestPatchNodePoolSendsOnlyTheGivenFields(t *testing.T) {
 	// A number, not the string "8": the controller rejects a string for an integer field.
 	if got, ok := bodies[0]["desiredNodeCount"].(float64); !ok || int(got) != 8 {
 		t.Errorf("patch body desiredNodeCount = %#v, want the number 8", bodies[0]["desiredNodeCount"])
+	}
+}
+
+func TestPatchNodePoolSendsBootstrapInputs(t *testing.T) {
+	tests := []struct {
+		name  string
+		patch string
+		want  map[string]any
+	}{
+		{
+			name:  "move onto bootstrap inputs",
+			patch: "nico:\n  release: \"\"\n  ipxeScript: \"#!ipxe\\nboot\\n\"\n  bootstrapFiles: [{path: /etc/custom.conf, content: hello}]\n  preBootstrapCommands: [echo pre]\n  postBootstrapCommands: [echo post]\n",
+			want: map[string]any{
+				"release":               "",
+				"ipxeScript":            "#!ipxe\nboot\n",
+				"bootstrapFiles":        []any{map[string]any{"path": "/etc/custom.conf", "content": "hello"}},
+				"preBootstrapCommands":  []any{"echo pre"},
+				"postBootstrapCommands": []any{"echo post"},
+			},
+		},
+		{
+			name:  "move back onto a release",
+			patch: "nico: {release: ubuntu, ipxeScript: \"\", bootstrapFiles: [], preBootstrapCommands: [], postBootstrapCommands: []}",
+			want: map[string]any{
+				"release":               "ubuntu",
+				"ipxeScript":            "",
+				"bootstrapFiles":        []any{},
+				"preBootstrapCommands":  []any{},
+				"postBootstrapCommands": []any{},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake, clientFn := newFakeCWE(t, seed{clusterName: "alpha", name: "gpu-workers", desiredNodeCount: 3})
+
+			if _, err := run(t, NewPatchCmd(clientFn), "gpu-workers", "--cluster", "alpha", "--patch", tt.patch); err != nil {
+				t.Fatalf("patch nodepool: %v", err)
+			}
+
+			bodies := fake.patchBodies()
+			if len(bodies) != 1 {
+				t.Fatalf("patch bodies = %d, want 1", len(bodies))
+			}
+			if !reflect.DeepEqual(bodies[0], map[string]any{"nico": tt.want}) {
+				t.Errorf("patch body = %#v, want nico = %#v", bodies[0], tt.want)
+			}
+		})
 	}
 }
 
@@ -202,6 +251,12 @@ func TestPatchNodePoolErrors(t *testing.T) {
 			seeds:   []seed{{clusterName: "alpha", name: "gpu-workers", desiredNodeCount: 3}},
 			args:    []string{"gpu-workers", "-c", "alpha", "--patch", "maxSurge: 2"},
 			wantErr: `unknown field "maxSurge"; nvkectl can set desiredNodeCount`,
+		},
+		{
+			name:    "patch carries an unsupported nico field",
+			seeds:   []seed{{clusterName: "alpha", name: "gpu-workers", desiredNodeCount: 3}},
+			args:    []string{"gpu-workers", "-c", "alpha", "--patch", "nico: {instanceTypeID: 00000000-0000-0000-0000-000000000001}"},
+			wantErr: `unknown field "instanceTypeID"; nvkectl can set desiredNodeCount, nico.release`,
 		},
 		{
 			// Left to reach the controller, a null comes back as a validator message

@@ -63,6 +63,12 @@ type NodePoolSpec struct {
 	NodeLabels map[string]string
 	// NodeTaints are applied to the pool's nodes at creation by every builder but NICo VMs.
 	NodeTaints []api.NodeTaint
+	// IpxeScript, BootstrapFiles, PreBootstrapCommands and PostBootstrapCommands are a NICo VMs pool's explicit
+	// bootstrap inputs, used in place of Release.
+	IpxeScript            string
+	BootstrapFiles        []api.CloudInitFile
+	PreBootstrapCommands  []string
+	PostBootstrapCommands []string
 }
 
 // ControlPlane describes the control-plane pools plus cluster-wide knobs.
@@ -95,6 +101,12 @@ type ControlPlaneConfigSpec struct {
 	SSHKeyGroupIDs       []string
 	SystemReservedMemory string
 	NodeLabels           map[string]string
+	// IpxeScript, BootstrapFiles, PreBootstrapCommands and PostBootstrapCommands are a NICo VMs control plane's
+	// explicit bootstrap inputs, used in place of Release.
+	IpxeScript            string
+	BootstrapFiles        []api.CloudInitFile
+	PreBootstrapCommands  []string
+	PostBootstrapCommands []string
 }
 
 // ClusterNetworkSpec describes the non-default network configuration to pass
@@ -710,8 +722,8 @@ func buildNicoVMSControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControl
 	if len(vpcPrefixIDs) == 0 {
 		return nil, fmt.Errorf("control plane config requires vpcPrefixIDs")
 	}
-	if cp.Release == "" || cp.ConfigProfile == "" {
-		return nil, fmt.Errorf("control plane config requires release and configProfile")
+	if (cp.Release == "" && cp.IpxeScript == "") || cp.ConfigProfile == "" {
+		return nil, fmt.Errorf("control plane config requires release or ipxeScript, and configProfile")
 	}
 
 	teleportDisabled := false
@@ -728,6 +740,10 @@ func buildNicoVMSControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControl
 			SSHKeyGroupIDs:         sshKeyGroupIDs,
 			Release:                cp.Release,
 			ConfigProfile:          cp.ConfigProfile,
+			IpxeScript:             cp.IpxeScript,
+			BootstrapFiles:         cp.BootstrapFiles,
+			PreBootstrapCommands:   cp.PreBootstrapCommands,
+			PostBootstrapCommands:  cp.PostBootstrapCommands,
 		},
 		SystemReservedMemory: systemReserved,
 		TeleportEnabled:      &teleportDisabled,
@@ -771,6 +787,10 @@ func buildNicoVMSNodePool(spec NodePoolSpec) (api.NodePoolCreateConfig, error) {
 			Release:               spec.Release,
 			ConfigProfile:         spec.ConfigProfile,
 			DiskSelectionStrategy: api.DiskSelectionStrategyCreate(spec.DiskSelectionStrategy),
+			IpxeScript:            spec.IpxeScript,
+			BootstrapFiles:        spec.BootstrapFiles,
+			PreBootstrapCommands:  spec.PreBootstrapCommands,
+			PostBootstrapCommands: spec.PostBootstrapCommands,
 		},
 	}
 	if spec.SystemReservedMemory != "" {

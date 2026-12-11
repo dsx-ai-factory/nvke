@@ -4,7 +4,11 @@
 package nico
 
 import (
+	"errors"
 	"fmt"
+	"strings"
+	"text/template"
+	"text/template/parse"
 
 	"github.com/google/uuid"
 
@@ -35,6 +39,47 @@ func ValidateDiskSelectionStrategy(s db.DiskSelectionStrategy) error {
 		return nil
 	default:
 		return fmt.Errorf("invalid nico.diskSelectionStrategy: %q", s)
+	}
+}
+
+// ValidateIpxeScript validates an ipxeScript bootstrap input. The script may
+// use plain field references such as {{ .DiskSelectionStrategy }} and no other
+// template action.
+func ValidateIpxeScript(script string) error {
+	if !strings.HasPrefix(script, "#!ipxe\n") && !strings.HasPrefix(script, "#!ipxe\r\n") {
+		return errors.New("must begin with a #!ipxe line of its own")
+	}
+	if strings.TrimSpace(strings.ReplaceAll(script, "#!ipxe", "")) == "" {
+		return errors.New("must contain a command after the #!ipxe line")
+	}
+	tmpl, err := template.New("ipxeScript").Parse(script)
+	if err != nil {
+		return fmt.Errorf("failed to parse ipxeScript template: %w", err)
+	}
+	// Caller-supplied scripts are rendered in the controller, so actions that
+	// can allocate without bound, such as variables and printf, are refused.
+	for _, node := range tmpl.Root.Nodes {
+		if !isTextOrField(node) {
+			return errors.New("may only use plain field references such as {{ .DiskSelectionStrategy }}")
+		}
+	}
+	return nil
+}
+
+// isTextOrField reports whether node is plain text or an action that is a
+// single field reference.
+func isTextOrField(node parse.Node) bool {
+	switch n := node.(type) {
+	case *parse.TextNode:
+		return true
+	case *parse.ActionNode:
+		if len(n.Pipe.Decl) != 0 || len(n.Pipe.Cmds) != 1 || len(n.Pipe.Cmds[0].Args) != 1 {
+			return false
+		}
+		field, ok := n.Pipe.Cmds[0].Args[0].(*parse.FieldNode)
+		return ok && len(field.Ident) == 1
+	default:
+		return false
 	}
 }
 

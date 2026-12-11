@@ -263,6 +263,18 @@ func (c *Client) UpdateNodePoolDesiredCount(ctx context.Context, id openapi_type
 	return resp.JSON200, nil
 }
 
+// UpdateNodePoolNico patches a node pool's NICo provider settings.
+func (c *Client) UpdateNodePoolNico(ctx context.Context, id openapi_types.UUID, nico api.NicoNodePoolProviderUpdate) (*api.NodePool, error) {
+	resp, err := c.api.UpdateNodePoolWithResponse(ctx, id, api.UpdateNodePoolRequest{Nico: &nico})
+	if err != nil {
+		return nil, fmt.Errorf("updating node pool %s nico settings: %w", id, err)
+	}
+	if resp.StatusCode() != 200 || resp.JSON200 == nil {
+		return nil, fmt.Errorf("updating node pool %s nico settings: unexpected status %s: %s", id, resp.Status(), resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
 // UpdateNodePoolDesiredCountExpectingRefusal requires a desired-count update
 // to fail with 400 and returns the server's validation message.
 func (c *Client) UpdateNodePoolDesiredCountExpectingRefusal(ctx context.Context, id openapi_types.UUID, desired int) (string, error) {

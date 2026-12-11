@@ -186,7 +186,7 @@ type CertificateRenewalStatusState string
 // CertificateRenewalStatusOutcome Whether a successful cycle renewed certificates or found no certificates due.
 type CertificateRenewalStatusOutcome string
 
-// CloudInitFile A file written by cloud-init on CAPI-backed nodes.
+// CloudInitFile A file written by cloud-init.
 type CloudInitFile struct {
 	// Content File contents written by cloud-init.
 	Content string `json:"content"`
@@ -575,8 +575,11 @@ type CreateClusterControlPlaneConfig struct {
 	// MaxSurge Extra control-plane nodes allowed during a rollout (0 or 1).
 	MaxSurge *int `json:"maxSurge,omitempty"`
 
-	// Nico NICo settings for control-plane nodes at creation. release is required,
-	// and exactly one of subnetIDs and vpcPrefixIDs is required.
+	// Nico NICo settings for control-plane nodes at creation. Exactly one of subnetIDs
+	// and vpcPrefixIDs is required. The control plane provisions either from a
+	// release or from explicit bootstrap inputs: ipxeScript, with optional
+	// bootstrapFiles, preBootstrapCommands and postBootstrapCommands. Exactly
+	// one of release and ipxeScript is required.
 	Nico *NicoControlPlaneProviderCreate `json:"nico,omitempty"`
 
 	// NodeAgentConfig Desired control-plane node-agent configuration.
@@ -728,8 +731,11 @@ type CreateNodePoolRequest struct {
 	// MachineLabels Labels set on CAPI Machines only when they are created, including Machines created during scale-out or replacement. Fixed at node-pool creation. Not reconciled after provisioning. Keys under nke.nvidia.com, nke.io, nvke.nvidia.com, kubernetes.io, k8s.io, cluster.x-k8s.io and their subdomains require an explicit deployment allowlist entry for this metadata type.
 	MachineLabels map[string]string `json:"machineLabels,omitempty"`
 
-	// Nico NICo settings for a node pool. instanceTypeID and release are required,
-	// and exactly one of subnetIDs and vpcPrefixIDs is required.
+	// Nico NICo settings for a node pool. instanceTypeID is required, and exactly one of
+	// subnetIDs and vpcPrefixIDs is required. The pool provisions either from a
+	// release or from explicit bootstrap inputs: ipxeScript, with optional
+	// bootstrapFiles, preBootstrapCommands and postBootstrapCommands. Exactly
+	// one of release and ipxeScript is required.
 	Nico *NicoNodePoolProvider `json:"nico,omitempty"`
 
 	// NodeNamePrefix Prefix for generated node names: `<cluster name>-<nodeNamePrefix>-<suffix>`.
@@ -1130,8 +1136,14 @@ type NicoClusterProvider struct {
 
 // NicoControlPlaneProvider NICo settings for the control-plane nodes, as reported on read. Requests use
 // NicoControlPlaneProviderCreate and NicoControlPlaneProviderUpdate, which omit
-// the fields that direction cannot set.
+// the fields that direction cannot set. The control plane provisions either from
+// a release or from explicit bootstrap inputs: ipxeScript, with optional
+// bootstrapFiles, preBootstrapCommands and postBootstrapCommands. Exactly one of
+// a release or bootstrap inputs is provided.
 type NicoControlPlaneProvider struct {
+	// BootstrapFiles Files written before any command runs.
+	BootstrapFiles []CloudInitFile `json:"bootstrapFiles,omitempty"`
+
 	// ConfigProfile Deprecated: Config profile name for the control-plane nodes.
 	ConfigProfile string `json:"configProfile,omitempty"`
 
@@ -1140,6 +1152,15 @@ type NicoControlPlaneProvider struct {
 
 	// InstanceTypePreference Ordered list of acceptable NICo instance types; index 0 is the highest priority.
 	InstanceTypePreference []openapi_types.UUID `json:"instanceTypePreference,omitempty"`
+
+	// IpxeScript iPXE script that boots the control-plane nodes.
+	IpxeScript string `json:"ipxeScript,omitempty"`
+
+	// PostBootstrapCommands Commands run in order after the controller's bootstrap commands.
+	PostBootstrapCommands []string `json:"postBootstrapCommands,omitempty"`
+
+	// PreBootstrapCommands Commands run in order before the controller's bootstrap commands.
+	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 
 	// Release Name of a release the Operator has supplied to the management plane.
 	Release string `json:"release,omitempty"`
@@ -1154,14 +1175,29 @@ type NicoControlPlaneProvider struct {
 	VpcPrefixIDs []openapi_types.UUID `json:"vpcPrefixIDs,omitempty"`
 }
 
-// NicoControlPlaneProviderCreate NICo settings for control-plane nodes at creation. release is required,
-// and exactly one of subnetIDs and vpcPrefixIDs is required.
+// NicoControlPlaneProviderCreate NICo settings for control-plane nodes at creation. Exactly one of subnetIDs
+// and vpcPrefixIDs is required. The control plane provisions either from a
+// release or from explicit bootstrap inputs: ipxeScript, with optional
+// bootstrapFiles, preBootstrapCommands and postBootstrapCommands. Exactly
+// one of release and ipxeScript is required.
 type NicoControlPlaneProviderCreate struct {
+	// BootstrapFiles Files written before any command runs.
+	BootstrapFiles []CloudInitFile `json:"bootstrapFiles,omitempty"`
+
 	// ConfigProfile Deprecated: Config profile name for the control-plane nodes. Optional; when omitted, no config profile hooks run on the nodes.
 	ConfigProfile string `json:"configProfile,omitempty"`
 
 	// InstanceTypePreference Ordered list of acceptable NICo instance types; index 0 is the highest priority.
 	InstanceTypePreference []openapi_types.UUID `json:"instanceTypePreference,omitempty"`
+
+	// IpxeScript iPXE script that boots the control-plane nodes.
+	IpxeScript string `json:"ipxeScript,omitempty"`
+
+	// PostBootstrapCommands Commands run in order after the controller's bootstrap commands.
+	PostBootstrapCommands []string `json:"postBootstrapCommands,omitempty"`
+
+	// PreBootstrapCommands Commands run in order before the controller's bootstrap commands.
+	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 
 	// Release Name of a release the Operator has supplied to the management plane.
 	Release string `json:"release,omitempty"`
@@ -1177,15 +1213,35 @@ type NicoControlPlaneProviderCreate struct {
 }
 
 // NicoControlPlaneProviderUpdate Each field has three states: omitted leaves the stored value, a value replaces
-// it, and an empty value clears it. Clearing a required field is rejected.
+// it, and an empty value clears it. Clearing a required field is rejected. To
+// switch from a release to explicit bootstrap inputs, send release as "" with
+// ipxeScript. To switch back, send release with ipxeScript as "" and [] for any
+// bootstrapFiles, preBootstrapCommands and postBootstrapCommands the control
+// plane has.
 type NicoControlPlaneProviderUpdate struct {
+	// BootstrapFiles Replaces the list; [] clears it. Files written before any command runs.
+	// Changing it starts a control-plane rollout.
+	BootstrapFiles *[]CloudInitFile `json:"bootstrapFiles,omitempty"`
+
 	// ConfigProfile Deprecated: Config profile name for the control-plane nodes.
 	ConfigProfile *string `json:"configProfile,omitempty"`
 
 	// InstanceTypePreference Ordered list of acceptable NICo instance types; index 0 is the highest priority.
 	InstanceTypePreference []openapi_types.UUID `json:"instanceTypePreference,omitempty"`
 
-	// Release Name of a release. Changing it starts a control-plane rollout.
+	// IpxeScript Replaces the iPXE script. Changing it starts a control-plane rollout.
+	IpxeScript *string `json:"ipxeScript,omitempty"`
+
+	// PostBootstrapCommands Replaces the list; [] clears it. Commands run in order after the controller's
+	// bootstrap commands. Changing it starts a control-plane rollout.
+	PostBootstrapCommands *[]string `json:"postBootstrapCommands,omitempty"`
+
+	// PreBootstrapCommands Replaces the list; [] clears it. Commands run in order before the controller's
+	// bootstrap commands. Changing it starts a control-plane rollout.
+	PreBootstrapCommands *[]string `json:"preBootstrapCommands,omitempty"`
+
+	// Release Name of a release. Changing it starts a control-plane rollout. An empty
+	// string clears it, which requires ipxeScript in the same request.
 	Release *string `json:"release,omitempty"`
 
 	// SSHKeyGroupIDs SSH key groups for node access. Can be updated.
@@ -1198,9 +1254,15 @@ type NicoControlPlaneProviderUpdate struct {
 	VpcPrefixIDs []openapi_types.UUID `json:"vpcPrefixIDs,omitempty"`
 }
 
-// NicoNodePoolProvider NICo settings for a node pool. instanceTypeID and release are required,
-// and exactly one of subnetIDs and vpcPrefixIDs is required.
+// NicoNodePoolProvider NICo settings for a node pool. instanceTypeID is required, and exactly one of
+// subnetIDs and vpcPrefixIDs is required. The pool provisions either from a
+// release or from explicit bootstrap inputs: ipxeScript, with optional
+// bootstrapFiles, preBootstrapCommands and postBootstrapCommands. Exactly
+// one of release and ipxeScript is required.
 type NicoNodePoolProvider struct {
+	// BootstrapFiles Files written before any command runs.
+	BootstrapFiles []CloudInitFile `json:"bootstrapFiles,omitempty"`
+
 	// ConfigProfile Deprecated: Config profile name for the pool's nodes. Optional; when omitted, no config profile hooks run on the nodes.
 	ConfigProfile string `json:"configProfile,omitempty"`
 
@@ -1213,8 +1275,17 @@ type NicoNodePoolProvider struct {
 	// InstanceTypeID NICo instance type. Fixed at creation.
 	InstanceTypeID openapi_types.UUID `json:"instanceTypeID,omitempty"`
 
+	// IpxeScript iPXE script that boots the pool's nodes.
+	IpxeScript string `json:"ipxeScript,omitempty"`
+
 	// NvLinkLogicalPartitionID NVLink logical partition. An update can set or replace it, which creates a new NodeSet.
 	NvLinkLogicalPartitionID *openapi_types.UUID `json:"nvLinkLogicalPartitionID,omitempty"`
+
+	// PostBootstrapCommands Commands run in order after the controller's bootstrap commands.
+	PostBootstrapCommands []string `json:"postBootstrapCommands,omitempty"`
+
+	// PreBootstrapCommands Commands run in order before the controller's bootstrap commands.
+	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 
 	// Release Name of a release the Operator has supplied to the management plane.
 	Release string `json:"release,omitempty"`
@@ -1231,8 +1302,14 @@ type NicoNodePoolProvider struct {
 
 // NicoNodePoolProviderUpdate Fields fixed at creation (instanceTypeID, infinibandPartitionID, sshKeyGroupIDs) cannot be
 // sent: a request carrying one is rejected with 400. A body echoed from GET must
-// have them stripped.
+// have them stripped. Fields left out keep their current values. To switch from a
+// release to explicit bootstrap inputs, send release as "" with ipxeScript. To
+// switch back, send release with ipxeScript as "" and [] for any bootstrapFiles,
+// preBootstrapCommands and postBootstrapCommands the pool has.
 type NicoNodePoolProviderUpdate struct {
+	// BootstrapFiles Replaces the list; [] clears it. Files written before any command runs.
+	BootstrapFiles *[]CloudInitFile `json:"bootstrapFiles,omitempty"`
+
 	// ConfigProfile Deprecated: Config profile name for the pool's nodes. An empty string clears it; a pool
 	// may have no config profile.
 	ConfigProfile *string `json:"configProfile,omitempty"`
@@ -1240,14 +1317,25 @@ type NicoNodePoolProviderUpdate struct {
 	// DiskSelectionStrategy Which disk the OS is installed on. Default smallest.
 	DiskSelectionStrategy *DiskSelectionStrategy `json:"diskSelectionStrategy,omitempty"`
 
+	// IpxeScript Replaces the iPXE script.
+	IpxeScript *string `json:"ipxeScript,omitempty"`
+
 	// NvLinkLogicalPartitionID Sets or replaces the NVLink logical partition. Like other node configuration,
 	// a change creates a new NodeSet: nodes created after it attach to the new
 	// partition, and existing nodes keep theirs until they are replaced. It cannot
 	// be cleared.
 	NvLinkLogicalPartitionID *openapi_types.UUID `json:"nvLinkLogicalPartitionID,omitempty"`
 
+	// PostBootstrapCommands Replaces the list; [] clears it. Commands run in order after the controller's
+	// bootstrap commands.
+	PostBootstrapCommands *[]string `json:"postBootstrapCommands,omitempty"`
+
+	// PreBootstrapCommands Replaces the list; [] clears it. Commands run in order before the controller's
+	// bootstrap commands.
+	PreBootstrapCommands *[]string `json:"preBootstrapCommands,omitempty"`
+
 	// Release Name of a release. Changing it rolls the pool's nodes to the new release. An
-	// empty string is rejected: a pool always has a release.
+	// empty string clears it, which requires ipxeScript in the same request.
 	Release *string `json:"release,omitempty"`
 
 	// SubnetIDs Replaces the list; [] clears it. Subnets, for sites without native networking.
@@ -1271,14 +1359,26 @@ type NicoNodeProvider struct {
 
 // NicoNodeSetProvider NICo settings in a node set (read-only snapshot).
 type NicoNodeSetProvider struct {
+	// BootstrapFiles Files written before any command runs.
+	BootstrapFiles []CloudInitFile `json:"bootstrapFiles,omitempty"`
+
 	// ConfigProfile Deprecated: Config profile name for the pool's nodes. Optional; when omitted, no config profile hooks run on the nodes.
 	ConfigProfile string `json:"configProfile,omitempty"`
 
 	// DiskSelectionStrategy Which disk the OS is installed on. Default smallest.
 	DiskSelectionStrategy DiskSelectionStrategyCreate `json:"diskSelectionStrategy,omitempty"`
 
+	// IpxeScript iPXE script that boots this node set's nodes.
+	IpxeScript string `json:"ipxeScript,omitempty"`
+
 	// NvLinkLogicalPartitionID NVLink logical partition that nodes in this node set attach to.
 	NvLinkLogicalPartitionID *openapi_types.UUID `json:"nvLinkLogicalPartitionID,omitempty"`
+
+	// PostBootstrapCommands Commands run in order after the controller's bootstrap commands.
+	PostBootstrapCommands []string `json:"postBootstrapCommands,omitempty"`
+
+	// PreBootstrapCommands Commands run in order before the controller's bootstrap commands.
+	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 
 	// Release Name of a release the Operator has supplied to the management plane.
 	Release string `json:"release,omitempty"`
@@ -1620,8 +1720,11 @@ type NodePoolCreateConfig struct {
 	// MachineLabels Labels set on CAPI Machines only when they are created, including Machines created during scale-out or replacement. Fixed at node-pool creation. Not reconciled after provisioning. Keys under nke.nvidia.com, nke.io, nvke.nvidia.com, kubernetes.io, k8s.io, cluster.x-k8s.io and their subdomains require an explicit deployment allowlist entry for this metadata type.
 	MachineLabels map[string]string `json:"machineLabels,omitempty"`
 
-	// Nico NICo settings for a node pool. instanceTypeID and release are required,
-	// and exactly one of subnetIDs and vpcPrefixIDs is required.
+	// Nico NICo settings for a node pool. instanceTypeID is required, and exactly one of
+	// subnetIDs and vpcPrefixIDs is required. The pool provisions either from a
+	// release or from explicit bootstrap inputs: ipxeScript, with optional
+	// bootstrapFiles, preBootstrapCommands and postBootstrapCommands. Exactly
+	// one of release and ipxeScript is required.
 	Nico *NicoNodePoolProvider `json:"nico,omitempty"`
 
 	// NodeNamePrefix Prefix for generated node names: `<cluster name>-<nodeNamePrefix>-<suffix>`.
@@ -1803,7 +1906,11 @@ type UpdateClusterControlPlaneConfig struct {
 	MaxSurge *int `json:"maxSurge,omitempty"`
 
 	// Nico Each field has three states: omitted leaves the stored value, a value replaces
-	// it, and an empty value clears it. Clearing a required field is rejected.
+	// it, and an empty value clears it. Clearing a required field is rejected. To
+	// switch from a release to explicit bootstrap inputs, send release as "" with
+	// ipxeScript. To switch back, send release with ipxeScript as "" and [] for any
+	// bootstrapFiles, preBootstrapCommands and postBootstrapCommands the control
+	// plane has.
 	Nico *NicoControlPlaneProviderUpdate `json:"nico,omitempty"`
 
 	// NodeAgentConfig Desired control-plane node-agent configuration.
@@ -1941,7 +2048,10 @@ type UpdateNodePoolRequest struct {
 
 	// Nico Fields fixed at creation (instanceTypeID, infinibandPartitionID, sshKeyGroupIDs) cannot be
 	// sent: a request carrying one is rejected with 400. A body echoed from GET must
-	// have them stripped.
+	// have them stripped. Fields left out keep their current values. To switch from a
+	// release to explicit bootstrap inputs, send release as "" with ipxeScript. To
+	// switch back, send release with ipxeScript as "" and [] for any bootstrapFiles,
+	// preBootstrapCommands and postBootstrapCommands the pool has.
 	Nico *NicoNodePoolProviderUpdate `json:"nico,omitempty"`
 
 	// ProvisioningMonitorDisabled When true, nodes stuck in provisioning past the timeout are not recycled automatically.
