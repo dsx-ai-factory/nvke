@@ -2014,7 +2014,7 @@ func TestRunBootstrapSiteReservesNameThroughFailedCreateCleanup(t *testing.T) {
 		t.Fatal("first invocation did not reach Kind create")
 	}
 	assertBusy()
-	otherName, err := lockBootstrapCluster(name + "-other")
+	otherName, err := bootstrapengine.ReserveClusterName(name+"-other", bootstrapLockRoot)
 	require.NoError(t, err)
 	require.NoError(t, otherName.Close())
 	close(finishCreate)
