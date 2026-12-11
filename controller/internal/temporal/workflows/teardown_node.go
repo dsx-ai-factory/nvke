@@ -143,20 +143,30 @@ func teardownNode(ctx workflow.Context, input TeardownNodeInput, labels nodeMetr
 		return fmt.Errorf("failed to cancel node reboot workflow: %w", err)
 	}
 
-	clusterRemoveStart := workflow.Now(ctx)
-	needsKubeCleanup, err := prepareNodeForInfrastructureDeletion(ctx, input)
-	if err != nil {
-		recordPhase("cluster_remove", clusterRemoveStart, workflow.Now(ctx))
-		return fmt.Errorf("failed to run cluster cleanup phase: %w", err)
-	}
-	recordPhase("cluster_remove", clusterRemoveStart, workflow.Now(ctx))
-
 	infraDeleteStart := workflow.Now(ctx)
-	if err := teardownCAPIMachine(ctx, input.NodeID, input.MachineHealthIssue); err != nil {
-		recordPhase("capi_delete", infraDeleteStart, workflow.Now(ctx))
+	err := teardownCAPIMachine(ctx, input.NodeID, input.MachineHealthIssue, input.ForceUnreachable)
+	recordPhase("capi_delete", infraDeleteStart, workflow.Now(ctx))
+	if err != nil {
 		return err
 	}
-	recordPhase("capi_delete", infraDeleteStart, workflow.Now(ctx))
+	if err := waitForCAPIMachinePreTerminate(ctx, input.NodeID); err != nil {
+		return err
+	}
+
+	clusterRemoveStart := workflow.Now(ctx)
+	needsKubeCleanup, err := prepareNodeForInfrastructureDeletion(ctx, input)
+	recordPhase("cluster_remove", clusterRemoveStart, workflow.Now(ctx))
+	if err != nil {
+		return fmt.Errorf("failed to run cluster cleanup phase: %w", err)
+	}
+
+	if err := releaseCAPIMachinePreTerminateHook(ctx, input.NodeID); err != nil {
+		return err
+	}
+
+	if err := waitForCAPIMachineDeletion(ctx, input.NodeID); err != nil {
+		return err
+	}
 
 	if needsKubeCleanup {
 		if err := deleteKubeNode(ctx, input); err != nil {
@@ -258,6 +268,7 @@ func prepareNodeForInfrastructureDeletion(
 			}
 		} else {
 			logger.Info("Skipping control-plane graceful shutdown: node never joined", "nodeID", input.NodeID, "nodeName", node.Name)
+			waitForInFlightKubeadmJoin(ctx, node)
 		}
 
 		if err := removeControlPlaneEtcdMember(ctx, input, cluster.ID, node); err != nil {
@@ -410,6 +421,51 @@ func removeControlPlaneEtcdMember(ctx workflow.Context, input TeardownNodeInput,
 	return nil
 }
 
+const (
+	kubeadmJoinIdleChangeID = "teardown-wait-kubeadm-join-idle"
+
+	// kubeadmJoinIdleTimeout is longer than kubeadm's own join timeouts add up
+	// to, so a join still reported past it is a stale status left by an agent
+	// restart, which also stopped the kubeadm process.
+	kubeadmJoinIdleTimeout          = 30 * time.Minute
+	kubeadmJoinIdlePollInterval     = 10 * time.Second
+	kubeadmJoinIdleUnreachableAfter = 2 * time.Minute
+)
+
+// waitForInFlightKubeadmJoin waits out a kubeadm join the agent may still be
+// running on a control-plane node that never joined. Canceling JoinNode doesn't
+// stop it, and a join that hasn't reached etcd-join would add the etcd member
+// back after removeControlPlaneEtcdMember, for a machine about to be deleted.
+// A node that never reached ReadyToJoin never started a join. Best effort, like
+// attemptKubeadmReset.
+func waitForInFlightKubeadmJoin(ctx workflow.Context, node db.Node) {
+	if workflow.GetVersion(ctx, kubeadmJoinIdleChangeID, workflow.DefaultVersion, 1) == workflow.DefaultVersion ||
+		node.Conditions.ReadyToJoin.Status != db.ConditionStatusTrue {
+		return
+	}
+
+	logger := workflow.GetLogger(ctx)
+	if err := updateNodeDeletingMessage(ctx, node.ID, "Waiting for an in-flight kubeadm join to finish"); err != nil {
+		logger.Warn("Failed to update node conditions", "nodeID", node.ID, "error", err)
+	}
+
+	var a *activities.Activities
+	options := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		// Schedule-to-close, so a retry after a lost worker doesn't restart the cap.
+		ScheduleToCloseTimeout: kubeadmJoinIdleTimeout + 5*time.Minute,
+		HeartbeatTimeout:       2 * time.Minute,
+		RetryPolicy:            &temporal.RetryPolicy{MaximumAttempts: 3},
+	})
+	if err := workflow.ExecuteActivity(options, a.WaitForKubeadmJoinIdle, activities.WaitForKubeadmJoinIdleInput{
+		NodeID:           node.ID,
+		Timeout:          kubeadmJoinIdleTimeout,
+		PollInterval:     kubeadmJoinIdlePollInterval,
+		UnreachableAfter: kubeadmJoinIdleUnreachableAfter,
+	}).Get(ctx, nil); err != nil {
+		logger.Warn("Waiting for an in-flight kubeadm join failed; continuing teardown", "nodeID", node.ID, "nodeName", node.Name, "error", err)
+	}
+}
+
 // Make a best effort to kubeadm reset the node.
 // This is to reduce the risk of leaving the node in a state that prevents it from being re-provisioned (zombie node).
 // However this is not a critical operation, dead nodes are not reachable, and we should not fail the teardown node workflow if it fails.
@@ -441,7 +497,7 @@ func attemptKubeadmReset(ctx workflow.Context, nodeID uuid.UUID, isControlPlane 
 	}
 }
 
-func teardownCAPIMachine(ctx workflow.Context, nodeID uuid.UUID, machineHealthIssue *MachineHealthIssue) error {
+func teardownCAPIMachine(ctx workflow.Context, nodeID uuid.UUID, machineHealthIssue *MachineHealthIssue, forceUnreachable bool) error {
 	var a *activities.Activities
 
 	var capiMachineHealthIssue *string
@@ -462,11 +518,36 @@ func teardownCAPIMachine(ctx workflow.Context, nodeID uuid.UUID, machineHealthIs
 		activities.DeleteCAPIMachineForNodeInput{
 			NodeID:             nodeID,
 			MachineHealthIssue: capiMachineHealthIssue,
+			ForceUnreachable:   forceUnreachable,
 		},
 	).Get(ctx, nil); err != nil {
 		return fmt.Errorf("failed to delete capi machine: %w", err)
 	}
 
+	return nil
+}
+
+func waitForCAPIMachinePreTerminate(ctx workflow.Context, nodeID uuid.UUID) error {
+	var a *activities.Activities
+	if err := workflow.ExecuteActivity(withK8sDeleteWaitOptions(ctx), a.WaitForCAPIMachinePreTerminate, activities.WaitForCAPIMachinePreTerminateInput{NodeID: nodeID}).Get(ctx, nil); err != nil {
+		return fmt.Errorf("failed to wait for CAPI Machine pre-terminate: %w", err)
+	}
+	return nil
+}
+
+func releaseCAPIMachinePreTerminateHook(ctx workflow.Context, nodeID uuid.UUID) error {
+	var a *activities.Activities
+	if err := workflow.ExecuteActivity(withDBOptions(ctx), a.ReleaseCAPIMachinePreTerminateHook, activities.ReleaseCAPIMachinePreTerminateHookInput{NodeID: nodeID}).Get(ctx, nil); err != nil {
+		return fmt.Errorf("failed to release CAPI Machine pre-terminate hook: %w", err)
+	}
+	return nil
+}
+
+func waitForCAPIMachineDeletion(ctx workflow.Context, nodeID uuid.UUID) error {
+	var a *activities.Activities
+	if err := workflow.ExecuteActivity(withK8sDeleteWaitOptions(ctx), a.WaitForCAPIMachineDeletion, activities.WaitForCAPIMachineDeletionInput{NodeID: nodeID}).Get(ctx, nil); err != nil {
+		return fmt.Errorf("failed to wait for CAPI Machine deletion: %w", err)
+	}
 	return nil
 }
 
@@ -491,8 +572,9 @@ func cancelNodeProvisionWorkflow(ctx workflow.Context, nodeID uuid.UUID) error {
 // cancelNodeJoinWorkflow cancels the node's JoinNode workflow. Note this stops
 // only controller-side orchestration: the agent runs kubeadm join out-of-band in its
 // own goroutine, so a join already in flight is not interrupted by this cancel.
-// The subsequent kubeadm reset in teardown is what actually reconciles the
-// node's local and etcd state, overriding whatever the join goroutine left.
+// For a control-plane node that never joined, waitForInFlightKubeadmJoin waits
+// it out before the etcd member is removed. The subsequent kubeadm reset
+// reconciles the node's local state, overriding whatever the join goroutine left.
 func cancelNodeJoinWorkflow(ctx workflow.Context, nodeID uuid.UUID) error {
 	if err := updateNodeDeletingMessage(ctx, nodeID, "Canceling join workflow"); err != nil {
 		return fmt.Errorf("failed to update node conditions: %w", err)

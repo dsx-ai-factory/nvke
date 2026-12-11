@@ -41,6 +41,8 @@ credentialMonitoring:
   inspectionInterval: 1h
   observationMaxAge: 3h
   warningDays: 45
+controlPlaneFailureDomainFallback:
+  gracePeriod: 10m
 kubeVip:
   localASN: 65100
   staticPeerASN: 4294967000
@@ -49,8 +51,10 @@ cniImageRegistry: ""
 installCNIAfterInit: false
 allowLegacyCalicoClusterCreation: false
 allowControlPlaneWithoutVIP: false
+clusterSelfAdoptionEnabled: false
 nicoControllersEnabled: false
 bootstrapControllersEnabled: false
+kubeletServingCSRApprovalEnabled: false
 profilesDir: test/fixtures/profiles
 runbooksDir: test/fixtures/runbooks
 tenantAccessEnabled: false

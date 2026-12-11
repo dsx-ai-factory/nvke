@@ -252,6 +252,12 @@ type NodeAgentServer struct {
 	// controlPlaneEndpointGateAtomicWrite overrides the write of the gate file
 	// in tests. Nil means atomicWriteFile.
 	controlPlaneEndpointGateAtomicWrite func(string, []byte, os.FileMode) error
+
+	// authenticationConfigReloadTimeout overrides how long
+	// PatchAPIServerManifest waits for kube-apiserver to load a staged
+	// authentication configuration, and to report its previous one after a
+	// rollback. Zero means the production default.
+	authenticationConfigReloadTimeout time.Duration
 }
 
 // Real implementations
@@ -743,6 +749,13 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 		"api_encryption_key_sha256", encryptionKeyDigest(req.GetApiEncryptionKey()))
 	response := &pb.KubeadmInitStatusResponse{}
 
+	// External PKI is not supported yet. Refuse it rather than self-sign the CAs it asks for.
+	if req.GetExternalPki() != nil {
+		response.Status = ErrorStatus
+		response.ErrorMessage = "external PKI is not supported by this agent yet"
+		return response, nil
+	}
+
 	s.mu.Lock()
 	ns := s.NodeStatus
 	s.mu.Unlock()
@@ -797,6 +810,12 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 			if v := pinnedKubernetesVersionForCLIInit(req); v != "" {
 				args = append(args, "--kubernetes-version="+v)
 			}
+		}
+	}
+
+	if !req.GetNoCniInstall() && !req.GetSkipCniPluginInstall() {
+		if err := validateLegacyCNIPluginName(req.GetCniPluginName()); err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
 	}
 
@@ -1188,14 +1207,17 @@ func installCNIPluginRequestFromKubeadmInit(req *pb.KubeadmInitRequest) *pb.Inst
 		}
 	case cniPluginTigera, cniPluginCalico:
 		cniReq.PluginVersion = req.GetTigeraVersion()
-	default:
-		cniReq.PluginName = cniPluginOVN
-		cniReq.PluginVersion = req.GetOvnVersion()
-		if cniReq.PluginVersion == "" {
-			cniReq.PluginVersion = defaultOvnCniChartStream
-		}
 	}
 	return cniReq
+}
+
+func validateLegacyCNIPluginName(name string) error {
+	switch name {
+	case cniPluginOVN, cniPluginTigera, cniPluginCalico:
+		return nil
+	default:
+		return fmt.Errorf("unsupported CNI plugin %q", name)
+	}
 }
 
 func (s *NodeAgentServer) installCNIPlugin(req *pb.InstallCNIPluginRequest) error {

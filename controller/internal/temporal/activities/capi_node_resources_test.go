@@ -6,7 +6,9 @@ package activities
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -16,12 +18,14 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	nicov1 "github.com/dsx-ai-factory/cluster-api-provider-nico/api/v1alpha1"
 
@@ -30,6 +34,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/failuredomains"
 	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
@@ -808,6 +813,50 @@ func TestActivities_WaitForCAPIMachineReady_StampsLaunchLayerIdentity(t *testing
 	mockTx.AssertExpectations(t)
 }
 
+// Regression: a move whose row update failed was never recorded once the Machine had an IP.
+func TestActivities_WaitForCAPIMachineReady_FinishesFailureDomainMoveWithIP(t *testing.T) {
+	nodeID := uuid.MustParse("71000000-0000-0000-0000-000000000021")
+	clusterID := uuid.MustParse("71000000-0000-0000-0000-000000000022")
+	node := db.Node{
+		ID:            nodeID,
+		ClusterID:     clusterID,
+		ControlPlane:  true,
+		Name:          "worker-0",
+		FailureDomain: "fd-a",
+		Nico:          &db.NicoNodeProvider{InstanceTypeID: uuid.MustParse("71000000-0000-0000-0000-000000000023")},
+	}
+	cluster := db.Cluster{ID: clusterID, Name: "cluster-a", ProviderType: db.ProviderTypeNico}
+	cluster.ControlPlaneConfig.KubernetesVersion = "1.32.1"
+	cluster.ControlPlaneConfig.SetNico(db.NicoControlPlaneProvider{})
+
+	machine := testCAPIMachineWithNicoInfraRef(clusterv1.MachineAddresses{{Type: clusterv1.MachineInternalIP, Address: "10.0.0.10"}})
+	machine.Spec.FailureDomain = "fd-b"
+	k8sClient := newCAPIMachineReadyClient(t, machine, testNicoMachineForCAPIMachineReady(nicoMachineRotationParameters{}))
+
+	mockDB, mockTx := newCAPIMachineReadyDB(t, node, cluster)
+	mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+	mockTx.On("GetClusterForUpdate", mock.Anything, clusterID).Return(cluster, nil).Once()
+	mockTx.On("UpdateCluster", mock.Anything, mock.MatchedBy(func(c *db.Cluster) bool {
+		return failuredomains.IsMarkedUnplaceable(c.Conditions.UnplaceableFailureDomains, "fd-a", time.Now())
+	})).Return(cluster, nil).Once()
+	mockTx.On("GetNodeForUpdate", mock.Anything, nodeID).Return(node, nil)
+	moved := node
+	moved.FailureDomain, moved.FailureDomainsTried = "fd-b", []string{"fd-a"}
+	mockTx.On("UpdateNode", mock.Anything, mock.MatchedBy(func(n *db.Node) bool {
+		return n.FailureDomain == "fd-b" && slices.Equal(n.FailureDomainsTried, []string{"fd-a"})
+	})).Return(moved, nil).Once()
+	mockTx.On("UpdateNode", mock.Anything, mock.MatchedBy(func(n *db.Node) bool {
+		return n.FailureDomain == "fd-a"
+	})).Return(node, nil).Maybe()
+
+	a := &Activities{db: mockDB, k8sClient: k8sClient}
+
+	ipAddress, err := executeWaitForCAPIMachineReadyActivity(t, a, WaitForCAPIMachineReadyInput{NodeID: nodeID})
+	require.NoError(t, err)
+	assert.Equal(t, "10.0.0.10", ipAddress)
+	mockTx.AssertExpectations(t)
+}
+
 func newCAPIMachineReadyClient(t *testing.T, objects ...client.Object) client.Client {
 	t.Helper()
 
@@ -855,6 +904,114 @@ func executeWaitForCAPIMachineReadyActivity(t *testing.T, a *Activities, input W
 	var ipAddress string
 	require.NoError(t, value.Get(&ipAddress))
 	return ipAddress, nil
+}
+
+func TestUnit_WaitForCAPIMachinePreTerminate(t *testing.T) {
+	node := db.Node{ID: uuid.New(), Name: "worker-0"}
+	scheme := runtime.NewScheme()
+	require.NoError(t, clusterv1.AddToScheme(scheme))
+	reads := 0
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(_ context.Context, _ client.WithWatch, key client.ObjectKey, obj client.Object, _ ...client.GetOption) error {
+			require.Equal(t, client.ObjectKey{Namespace: constants.LegacyManagementNamespace, Name: node.Name}, key)
+			machine := obj.(*clusterv1.Machine)
+			reads++
+			condition := metav1.Condition{
+				Type:   clusterv1.MachineDeletingCondition,
+				Status: metav1.ConditionTrue,
+				Reason: clusterv1.MachineDeletingWaitingForPreTerminateHookReason,
+			}
+			switch reads {
+			case 1:
+				condition.Reason = clusterv1.MachineDeletingWaitingForPreDrainHookReason
+			case 2:
+				condition.Status = metav1.ConditionFalse
+			}
+			machine.Status.Conditions = []metav1.Condition{condition}
+			return nil
+		},
+	}).Build()
+	mockDB := &testutil.MockDB{}
+	mockDB.On("GetNode", mock.Anything, node.ID).Return(node, nil).Once()
+	a := &Activities{db: mockDB, k8sClient: k8sClient}
+	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+	env.RegisterActivity(a.WaitForCAPIMachinePreTerminate)
+
+	_, err := env.ExecuteActivity(a.WaitForCAPIMachinePreTerminate, WaitForCAPIMachinePreTerminateInput{NodeID: node.ID})
+	require.NoError(t, err)
+	require.Equal(t, 3, reads)
+	mockDB.AssertExpectations(t)
+}
+
+func TestUnit_WaitForCAPIMachinePreTerminateHandlesLookupErrors(t *testing.T) {
+	node := db.Node{ID: uuid.New(), Name: "worker-0"}
+	resource := clusterv1.GroupVersion.WithResource("machines").GroupResource()
+	scheme := runtime.NewScheme()
+	require.NoError(t, clusterv1.AddToScheme(scheme))
+
+	tests := map[string]struct {
+		getErr  error
+		wantErr string
+	}{
+		"not found satisfies the wait": {getErr: apierrors.NewNotFound(resource, node.Name)},
+		"permission error is returned": {
+			getErr:  apierrors.NewForbidden(resource, node.Name, errors.New("permission denied")),
+			wantErr: "permission denied",
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+				Get: func(_ context.Context, _ client.WithWatch, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+					return test.getErr
+				},
+			}).Build()
+			mockDB := &testutil.MockDB{}
+			mockDB.On("GetNode", mock.Anything, node.ID).Return(node, nil).Once()
+			a := &Activities{db: mockDB, k8sClient: k8sClient}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			env.RegisterActivity(a.WaitForCAPIMachinePreTerminate)
+
+			_, err := env.ExecuteActivity(a.WaitForCAPIMachinePreTerminate, WaitForCAPIMachinePreTerminateInput{NodeID: node.ID})
+			if test.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, test.wantErr)
+			}
+			mockDB.AssertExpectations(t)
+		})
+	}
+}
+
+func TestUnit_ReleaseCAPIMachinePreTerminateHook(t *testing.T) {
+	const hook = "pre-terminate.delete.hook.machine.cluster.x-k8s.io/nvke-pre-terminate"
+	const peerHook = "pre-terminate.delete.hook.machine.cluster.x-k8s.io/peer"
+	node := db.Node{ID: uuid.New(), Name: "worker-0"}
+	machine := &clusterv1.Machine{ObjectMeta: metav1.ObjectMeta{
+		Namespace: constants.LegacyManagementNamespace,
+		Name:      node.Name,
+		Annotations: map[string]string{
+			hook:     "",
+			peerHook: "",
+		},
+	}}
+	k8sClient := newCAPIMachineReadyClient(t, machine)
+	mockDB := &testutil.MockDB{}
+	mockDB.On("GetNode", mock.Anything, node.ID).Return(node, nil).Times(3)
+	a := &Activities{db: mockDB, k8sClient: k8sClient}
+	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+	env.RegisterActivity(a.ReleaseCAPIMachinePreTerminateHook)
+
+	for range 2 {
+		_, err := env.ExecuteActivity(a.ReleaseCAPIMachinePreTerminateHook, ReleaseCAPIMachinePreTerminateHookInput{NodeID: node.ID})
+		require.NoError(t, err)
+	}
+	require.NoError(t, k8sClient.Get(t.Context(), client.ObjectKeyFromObject(machine), machine))
+	require.Equal(t, map[string]string{peerHook: ""}, machine.Annotations)
+	require.NoError(t, k8sClient.Delete(t.Context(), machine))
+	_, err := env.ExecuteActivity(a.ReleaseCAPIMachinePreTerminateHook, ReleaseCAPIMachinePreTerminateHookInput{NodeID: node.ID})
+	require.NoError(t, err)
+	mockDB.AssertExpectations(t)
 }
 
 func TestDeleteCAPIMachineForNode_WaitFalseReturnsWhileObjectsFinalize(t *testing.T) {
@@ -917,6 +1074,7 @@ func TestDeleteCAPIMachineForNode_WaitFalseReturnsWhileObjectsFinalize(t *testin
 		Name:      "worker-0",
 	}, storedMachine))
 	require.NotNil(t, storedMachine.DeletionTimestamp)
+	require.NotContains(t, storedMachine.Annotations, "nvke.nvidia.com/force-unreachable")
 
 	storedSecret := &corev1.Secret{}
 	require.NoError(t, k8sClient.Get(ctx, client.ObjectKey{
@@ -926,6 +1084,62 @@ func TestDeleteCAPIMachineForNode_WaitFalseReturnsWhileObjectsFinalize(t *testin
 	require.NotNil(t, storedSecret.DeletionTimestamp)
 
 	mockDB.AssertExpectations(t)
+}
+
+func TestUnit_DeleteCAPIMachineForNodePublishesForceBeforeDelete(t *testing.T) {
+	for _, name := range []string{"initial deletion", "already deleting"} {
+		t.Run(name, func(t *testing.T) {
+			node := db.Node{ID: uuid.New(), Name: "worker-0"}
+			const peerHook = "pre-drain.delete.hook.machine.cluster.x-k8s.io/peer"
+			machine := &clusterv1.Machine{ObjectMeta: metav1.ObjectMeta{
+				Name:       node.Name,
+				Namespace:  constants.LegacyManagementNamespace,
+				Finalizers: []string{"test.finalizer"},
+				Annotations: map[string]string{
+					peerHook:                         "",
+					keys.MachineHealthIssue.String(): "repair",
+				},
+			}}
+			if name == "already deleting" {
+				now := metav1.Now()
+				machine.DeletionTimestamp = &now
+			}
+			scheme := runtime.NewScheme()
+			require.NoError(t, corev1.AddToScheme(scheme))
+			require.NoError(t, clusterv1.AddToScheme(scheme))
+			var annotationAtDelete map[string]string
+			k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(machine).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+						if _, ok := obj.(*clusterv1.Machine); ok {
+							var stored clusterv1.Machine
+							if err := c.Get(ctx, client.ObjectKeyFromObject(obj), &stored); err != nil {
+								return err
+							}
+							annotationAtDelete = stored.Annotations
+						}
+						return c.Delete(ctx, obj, opts...)
+					},
+				}).Build()
+			mockDB := &testutil.MockDB{}
+			mockDB.On("GetNode", mock.Anything, node.ID).Return(node, nil).Once()
+			a := &Activities{db: mockDB, k8sClient: k8sClient}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			env.RegisterActivity(a.DeleteCAPIMachineForNode)
+
+			_, err := env.ExecuteActivity(a.DeleteCAPIMachineForNode, DeleteCAPIMachineForNodeInput{
+				NodeID:           node.ID,
+				ForceUnreachable: true,
+			})
+			require.NoError(t, err)
+			require.Equal(t, map[string]string{
+				"nvke.nvidia.com/force-unreachable": "true",
+				peerHook:                            "",
+				keys.MachineHealthIssue.String():    "repair",
+			}, annotationAtDelete)
+			mockDB.AssertExpectations(t)
+		})
+	}
 }
 
 func TestDeleteCAPIMachineForNode_ClassifiesNodeLookupErrors(t *testing.T) {
@@ -1198,21 +1412,27 @@ func getTestNicoMachine(t *testing.T, k8sClient client.Client) *nicov1.NicoMachi
 	return nicoMachine
 }
 
-// A site stood up without SPIFFE has no SPIRE server and no trust domain, so
-// asking for a join token fails with "trust domain is missing". That error is
-// not retryable, so the node never gets a CAPI machine and the cluster sits in
-// Provisioning for good. The join token has to be skipped, not attempted.
-func TestCreateCAPISpireJoinTokenSkippedWhenSpiffeDisabled(t *testing.T) {
-	node := db.Node{ID: uuid.New()}
+// A node that runs no SPIRE agent must not reach SPIRE for a join token:
+// without a trust domain the call fails unretryably and the node never gets a
+// CAPI machine.
+func TestCreateCAPISpireJoinTokenSkippedWithoutASpireAgent(t *testing.T) {
+	tests := map[string]db.Node{
+		"SPIFFE is off":                   {ID: uuid.New(), SpireAttestationMethod: db.SpireAttestationMethodJoinToken},
+		"the agent uses metadata service": {ID: uuid.New(), SpiffeEnabled: true, NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "")},
+	}
 
-	a := &Activities{cfg: config.Config{
-		SpiffeEnabled: false,
-		NodeAgent:     config.NodeAgentConfig{SpireAttestationMethod: config.SpireAttestationMethodJoinToken},
-	}}
-	token, path, err := a.createCAPISpireJoinToken(context.Background(), node)
-	require.NoError(t, err, "must not reach SPIRE when SPIFFE is off")
-	assert.Empty(t, token)
-	assert.Empty(t, path)
+	for name, node := range tests {
+		t.Run(name, func(t *testing.T) {
+			a := &Activities{cfg: config.Config{
+				SpiffeEnabled: node.SpiffeEnabled,
+				NodeAgent:     config.NodeAgentConfig{SpireAttestationMethod: config.SpireAttestationMethodJoinToken},
+			}}
+			token, path, err := a.createCAPISpireJoinToken(context.Background(), node)
+			require.NoError(t, err, "must not reach SPIRE for a node without a SPIRE agent")
+			assert.Empty(t, token)
+			assert.Empty(t, path)
+		})
+	}
 }
 
 func TestForgeIdentityFromNode(t *testing.T) {

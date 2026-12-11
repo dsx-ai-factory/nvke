@@ -224,7 +224,11 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 			Skip("-e2e.site-stage is not set")
 		case siteStageProvision, siteStageBootstrap, siteStageDeployment:
 		case siteStageFull:
-			if err := fullStageSupported(expectSucceed(runEnvironment()).Provider); err != nil {
+			env := expectSucceed(runEnvironment())
+			if err := fullStageSupported(env.Provider); err != nil {
+				Fail(err.Error())
+			}
+			if err := requireControlPlaneNodesOnForge(tenantControlPlaneNodes, env.Provider); err != nil {
 				Fail(err.Error())
 			}
 		default:
@@ -236,6 +240,9 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 		}
 		removeStaleBundles()
 		cfg = expectSucceed(config.Load(cfgPath))
+		if cfg.Lifecycle.ReuseCluster != "" {
+			Fail(fmt.Sprintf("lifecycle.reuseCluster names tenant %q, but this lane builds a new management cluster, which has no tenant to reuse", cfg.Lifecycle.ReuseCluster))
+		}
 		provider = expectSucceed(newInfraProvider(cfg))
 		capabilities = siteCapabilities(expectSucceed(runCapabilities()))
 		name := expectSucceed(newSiteName())
@@ -254,12 +261,16 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 			var placed []string
 			stack, placed = expectSucceed2(newStack(cfg, capabilities[infra.CapabilityArch]))
 			secrets = append(secrets, placed...)
-			Expect(requireRunCapacity(context.Background(), provider, siteStage, tenantWorkers, monitoringWorkers)).To(Succeed())
+			Expect(requireRunCapacity(context.Background(), provider, siteStage, tenantControlPlaneNodes, tenantWorkers, monitoringWorkers)).To(Succeed())
 		}
 		if siteStage == siteStageFull {
 			run, runErr := runCapabilities()
 			Expect(requireNoMonitoringWithGPURuntime(planTenantGPURuntime(tenantGPURuntime, run, runErr), monitoringWorkers)).To(Succeed())
-			Expect(requireKapsBenchTools(kapsBenchRunSpecs, kapsBenchDir)).To(Succeed())
+			Expect(requireKapsBenchTools(kapsBenchRecipes, kapsBenchDir, kapsBenchRecipesRoot)).To(Succeed())
+			if env := expectSucceed(runEnvironment()); env.Provider == forge.ProviderName {
+				selection := expectSucceed(expectSucceed(forge.Decode(env.Infrastructure)).Resolve(run))
+				Expect(requireControlPlaneVIP(tenantControlPlaneNodes, selection.Site.ControlPlaneVIP)).To(Succeed())
+			}
 		}
 	})
 
@@ -381,7 +392,7 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 
 		validateSitePostDeploy(func() (site.Cluster, site.Spec, bool) {
 			return cluster, spec, deployed
-		}, siteLaneChecks)
+		}, siteLaneChecks())
 		// The validation image's behavior checks, on the site this run built.
 		// They skip after any failure, as the checks above do, so a broken
 		// site keeps the minutes its teardown needs.
@@ -392,9 +403,9 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 			if failed {
 				Skip("an earlier site check failed")
 			}
-			checks := siteLaneChecks
+			checks := siteLaneChecks()
 			checks.restConfig = func() (*rest.Config, error) { return kube.RESTConfig(cluster.Kubeconfig, "") }
-			return siteValidateSettings{enabled: true, kubernetesVersion: spec.KubernetesVersion, checks: checks}
+			return siteValidateSettings{enabled: true, kubernetesVersion: resolvedVersion{field: "kubernetesVersion", value: spec.KubernetesVersion, source: "the site lane's spec"}, checks: checks, expect: siteLaneExpectations(stack.StorageClass())}
 		})
 
 		It("delivers the site's telemetry through NKTP", func(ctx SpecContext) {
@@ -495,11 +506,29 @@ var _ = Describe("NVKE e2e qualification", Ordered, ContinueOnFailure, Label("si
 		// release them. Whatever keeps a tenant has to keep its site.
 		if keepSite || cfg.Lifecycle.SkipDelete || (cfg.Lifecycle.PreserveOnFailure && failed) {
 			GinkgoLogr.Info("keeping the site controller", "name", node.Name, "ip", node.IP,
-				"kubeconfig", cluster.Kubeconfig,
 				"reason", keepReason(keepSite, cfg.Lifecycle.SkipDelete))
 			if dir := cfg.Lifecycle.NodeKeyDir; dir != "" {
 				GinkgoLogr.Info("the site node can be logged into through its jump host with this run's key",
 					"key", provision.KeyPath(dir, node.Name), "user", node.User, "ip", node.IP)
+				record := provision.Record{
+					Name: node.Name, Address: node.IP, User: node.User,
+					JumpHost: node.JumpHost, JumpLogin: node.JumpLogin,
+					Key: provision.KeyPath(dir, node.Name), HostKey: node.HostKey,
+				}
+				if cluster.Kubeconfig != "" {
+					if path, err := site.KeepKubeconfig(cluster, dir, node.Name); err != nil {
+						GinkgoLogr.Error(err, "writing the kept management cluster's kubeconfig")
+					} else {
+						record.Kubeconfig = path
+						GinkgoLogr.Info("the management cluster's admin kubeconfig reaches it once the node's API server port is forwarded through the jump host",
+							"kubeconfig", path, "forward", fmt.Sprintf("127.0.0.1:%d to %s:127.0.0.1:%d", cluster.APIServerPort, node.IP, cluster.APIServerPort))
+					}
+				}
+				if err := provision.SaveRecord(dir, record); err != nil {
+					GinkgoLogr.Error(err, "writing the kept management cluster's record")
+				} else {
+					GinkgoLogr.Info("qualify validate reads the kept management cluster from its record", "record", provision.RecordPath(dir, node.Name))
+				}
 			}
 			GinkgoLogr.Info("the instance survives this run and must be released by hand", "name", node.Name)
 			return
@@ -551,16 +580,16 @@ func siteCapabilities(run map[string]string) map[string]string {
 }
 
 // requireRunCapacity asks the substrate whether the shapes this run will create
-// have usable allocations: the site node and, at the full stage, the tenant
-// control plane on the CPU shape, and its workers on the worker shape. A
+// have usable allocations: the site node and, at the full stage, the tenant's
+// control-plane nodes on the CPU shape, and its workers on the worker shape. A
 // deployment run builds the site node and no tenant, so it asks for one machine.
 // Monitoring nodes count as workers, since they take the worker shape.
-// A tenant run with fewer than one worker fails before the substrate is asked.
+// A tenant run with fewer than one worker or control-plane node fails before the substrate is asked.
 //
 // Duck-typed rather than part of infra.Provider: a substrate that cannot answer
 // should not have to implement a method that lies, and one that can answers the
 // same question in its own API's terms.
-func requireRunCapacity(ctx context.Context, provider infra.Provider, stage string, workers, monitoring int) error {
+func requireRunCapacity(ctx context.Context, provider infra.Provider, stage string, controlPlaneNodes, workers, monitoring int) error {
 	checker, ok := provider.(interface {
 		RequireCapacity(ctx context.Context, selector map[string]string, cpu, workers int) error
 	})
@@ -577,7 +606,10 @@ func requireRunCapacity(ctx context.Context, provider infra.Provider, stage stri
 	if _, err := tenantWorkerPools(workers, monitoring, nil); err != nil {
 		return err
 	}
-	return checker.RequireCapacity(ctx, capabilities, 2, workers+monitoring)
+	if controlPlaneNodes < 1 {
+		return fmt.Errorf("-e2e.tenant-control-plane-nodes is %d, and a hardware tenant needs at least 1", controlPlaneNodes)
+	}
+	return checker.RequireCapacity(ctx, capabilities, 1+controlPlaneNodes, workers+monitoring)
 }
 
 // newInfraProvider builds what creates this run's site node, as the run's
@@ -734,11 +766,12 @@ func newForgeProvider(cfg config.Config, env *environment.Environment) (infra.Pr
 		return nil, err
 	}
 	provider, err := forge.New(forge.Options{
-		Env:      forgeEnv,
-		SiteName: forgeSite.Key,
-		APIKey:   apiKey,
-		JumpHost: forgeSite.JumpHost,
-		NodeUser: cfg.Node.User,
+		Env:       forgeEnv,
+		SiteName:  forgeSite.Key,
+		APIKey:    apiKey,
+		JumpHost:  forgeSite.JumpHost,
+		JumpLogin: forgeSite.TeleportLogin,
+		NodeUser:  cfg.Node.User,
 		// The site node boots the OS image built for its own architecture,
 		// which is the same image a tenant control plane of that architecture
 		// boots. A GPU tenant's workers boot a different one.
@@ -1256,7 +1289,7 @@ func newStack(cfg config.Config, arch string) (site.Stack, []string, error) {
 
 // allowTenantNodeLabels returns stack allowlisting the reserved node-role labels this run's tenant pools set.
 func allowTenantNodeLabels(stack site.Stack) site.Stack {
-	stack.NodeMetadataAllowlistedLabelKeys = tenantRoleLabelKeys(monitoringWorkers, kapsBenchRunSpecs)
+	stack.NodeMetadataAllowlistedLabelKeys = tenantRoleLabelKeys(monitoringWorkers, kapsBenchRecipes)
 	return stack
 }
 

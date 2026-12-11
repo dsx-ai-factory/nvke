@@ -91,9 +91,9 @@ grep -F "Invalid index" <<<"${output}" >/dev/null || {
   exit 1
 }
 
-# serial_console reaches a shell command in the autoinstall late-commands, so
-# its validation is a boundary, not a typo check. An accepted payload would run
-# in the target. A legitimate second-UART value must still pass: CSC
+# serial_console ends up in a file grub sources as shell (nvke-node-boot's
+# configure-console.sh writes it), so its validation is a boundary, not a typo
+# check. An accepted payload would run in the target. A legitimate second-UART value must still pass: CSC
 # control-plane hardware exposes SOL there.
 for bad in "ttyS0; rm -rf /" "tty S0" "../../etc/passwd" "\$(id)"; do
   if output="$("${packer_bin}" validate \
@@ -107,7 +107,7 @@ for bad in "ttyS0; rm -rf /" "tty S0" "../../etc/passwd" "\$(id)"; do
     -var "ssh_public_key_file=${work}/id_ed25519.pub" \
     -var "serial_console=${bad}" \
     "${project_root}" 2>&1)"; then
-    echo "Packer accepted serial_console=${bad}, which reaches a shell command in the guest" >&2
+    echo "Packer accepted serial_console=${bad}, which grub would source as shell in the guest" >&2
     exit 1
   fi
   grep -F "bare tty device name" <<<"${output}" >/dev/null || {

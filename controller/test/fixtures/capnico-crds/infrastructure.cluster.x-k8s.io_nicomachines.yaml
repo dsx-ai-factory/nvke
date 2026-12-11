@@ -70,10 +70,40 @@ spec:
                 description: AllowUnhealthyMachine allows targeted instance creation
                   on a machine in Error status.
                 type: boolean
+              autoNetwork:
+                description: |-
+                  AutoNetwork lets NICo attach the instance to its VPC instead of through explicit interfaces.
+                  NICo requires it for hosts without a managed DPU, which only a Flat VPC can hold.
+                  The machine's address then comes from the NICo machine rather than the instance.
+                  Exactly one of Interfaces or AutoNetwork must be set.
+                type: boolean
               cloudInitInjectHostname:
                 description: CloudInitInjectHostname prepends hostname directives
                   to the bootstrap cloud-config.
                 type: boolean
+              dpuExtensionServiceDeployments:
+                description: DPUExtensionServiceDeployments requests DPU extension
+                  service versions when creating the instance.
+                items:
+                  description: NicoMachineDPUExtensionServiceDeployment requests a
+                    version of an existing DPU extension service.
+                  properties:
+                    dpuExtensionServiceID:
+                      description: DPUExtensionServiceID is the ID of the DPU extension
+                        service to deploy.
+                      minLength: 1
+                      type: string
+                    version:
+                      description: Version is the version of the DPU extension service
+                        to deploy.
+                      minLength: 1
+                      type: string
+                  required:
+                  - dpuExtensionServiceID
+                  - version
+                  type: object
+                minItems: 1
+                type: array
               failureDomainLabelKey:
                 description: |-
                   FailureDomainLabelKey is the NICo Machine label key used for placement.
@@ -153,6 +183,7 @@ spec:
                 description: |-
                   Interfaces are the interface attachment requests for the instance.
                   Use subnet-based attachments for Ethernet network virtualization and VPC prefix-based attachments for next-generation networking.
+                  Exactly one of Interfaces or AutoNetwork must be set.
                 items:
                   description: NicoMachineInterface defines one NICo interface attachment
                     request.
@@ -249,6 +280,11 @@ spec:
                   Mutually exclusive with IpxeScript.
                 minLength: 1
                 type: string
+              phoneHomeEnabled:
+                description: |-
+                  PhoneHomeEnabled requests that NICo wait for the cloud-init phone-home callback before reporting the instance Ready.
+                  When unset, NICo uses the operating system's setting, and iPXE machines use the --default-phone-home-enabled manager flag.
+                type: boolean
               powerControlIdentityRef:
                 description: |-
                   PowerControlIdentityRef names the Secret in this machine's namespace for NICo power control.
@@ -289,12 +325,13 @@ spec:
                 minLength: 1
                 type: string
             required:
-            - interfaces
             - vpcID
             type: object
             x-kubernetes-validations:
             - message: exactly one of instanceTypeID or machineID must be set
               rule: has(self.instanceTypeID) != has(self.machineID)
+            - message: exactly one of autoNetwork or interfaces must be set
+              rule: (has(self.autoNetwork) && self.autoNetwork) != has(self.interfaces)
             - message: infinibandPartitionID and infinibandInterfaces are mutually
                 exclusive
               rule: '!(has(self.infinibandPartitionID) && has(self.infinibandInterfaces))'
@@ -527,7 +564,11 @@ spec:
             has(oldSelf.spec.instanceTypeID) && (!has(self.spec.instanceTypeID) ||
             self.spec.instanceTypeID == oldSelf.spec.instanceTypeID))'
         - message: spec.interfaces is immutable after providerID is set
-          rule: '!has(oldSelf.spec.providerID) || self.spec.interfaces == oldSelf.spec.interfaces'
+          rule: '!has(oldSelf.spec.providerID) || (has(self.spec.interfaces) == has(oldSelf.spec.interfaces)
+            && (!has(self.spec.interfaces) || self.spec.interfaces == oldSelf.spec.interfaces))'
+        - message: spec.autoNetwork is immutable after providerID is set
+          rule: '!has(oldSelf.spec.providerID) || ((has(self.spec.autoNetwork) &&
+            self.spec.autoNetwork) == (has(oldSelf.spec.autoNetwork) && oldSelf.spec.autoNetwork))'
         - message: spec.infinibandInterfaces is immutable after providerID is set
           rule: '!has(oldSelf.spec.providerID) || (has(self.spec.infinibandInterfaces)
             == has(oldSelf.spec.infinibandInterfaces) && (!has(self.spec.infinibandInterfaces)
@@ -545,6 +586,11 @@ spec:
           rule: '!has(oldSelf.spec.providerID) || (has(self.spec.nvLinkLogicalPartitionID)
             == has(oldSelf.spec.nvLinkLogicalPartitionID) && (!has(self.spec.nvLinkLogicalPartitionID)
             || self.spec.nvLinkLogicalPartitionID == oldSelf.spec.nvLinkLogicalPartitionID))'
+        - message: spec.dpuExtensionServiceDeployments is immutable after providerID
+            is set
+          rule: '!has(oldSelf.spec.providerID) || (has(self.spec.dpuExtensionServiceDeployments)
+            == has(oldSelf.spec.dpuExtensionServiceDeployments) && (!has(self.spec.dpuExtensionServiceDeployments)
+            || self.spec.dpuExtensionServiceDeployments == oldSelf.spec.dpuExtensionServiceDeployments))'
         - message: spec.sshKeyGroupIDs is immutable after providerID is set
           rule: '!has(oldSelf.spec.providerID) || (has(self.spec.sshKeyGroupIDs) ==
             has(oldSelf.spec.sshKeyGroupIDs) && (!has(self.spec.sshKeyGroupIDs) ||
@@ -556,6 +602,10 @@ spec:
           rule: '!has(oldSelf.spec.providerID) || (has(self.spec.operatingSystemID)
             == has(oldSelf.spec.operatingSystemID) && (!has(self.spec.operatingSystemID)
             || self.spec.operatingSystemID == oldSelf.spec.operatingSystemID))'
+        - message: spec.phoneHomeEnabled is immutable after providerID is set
+          rule: '!has(oldSelf.spec.providerID) || (has(self.spec.phoneHomeEnabled)
+            == has(oldSelf.spec.phoneHomeEnabled) && (!has(self.spec.phoneHomeEnabled)
+            || self.spec.phoneHomeEnabled == oldSelf.spec.phoneHomeEnabled))'
         - message: spec.cloudInitInjectHostname is immutable after providerID is set
           rule: '!has(oldSelf.spec.providerID) || (has(self.spec.cloudInitInjectHostname)
             == has(oldSelf.spec.cloudInitInjectHostname) && (!has(self.spec.cloudInitInjectHostname)

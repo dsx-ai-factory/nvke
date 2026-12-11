@@ -3,13 +3,14 @@
 // All fourteen modules resolve from public dependencies. Go downloads modules
 // into its cache on first use; no committed vendor tree or NVIDIA credentials
 // are required. See docs/go-workspace.md.
-go 1.27.4
+go 1.27.5
 
 use (
 	./agent
 	./auth
 	./cli
 	./cluster-api-provider-provisioned
+	./cluster-service
 	./controller
 	./controller/api
 	./controller/deploy/charts
@@ -17,7 +18,6 @@ use (
 	./controller/k8s-apis
 	./controller/nico-sim
 	./controller/test/e2e
-	./management-engine
 	./os-image
 	./release
 )

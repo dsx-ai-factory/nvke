@@ -6,14 +6,14 @@ package kubebench
 const (
 	// Image is the kube-bench release the scan runs, published for amd64 and
 	// arm64.
-	Image = "docker.io/aquasec/kube-bench:v0.16.0@sha256:75506f222d1eb6ce2a751a5533bdc0a3b54c898e2e49e7751d0ee22cfb862679"
+	Image = "docker.io/aquasec/kube-bench:v0.17.0@sha256:6ec44f70a156bc2b622a421c6848b280bfd514fd28ae198d8e78ea1c943984ea"
 
 	// Benchmark is the benchmark the scan selects: the newest CIS Kubernetes
-	// benchmark Image ships. Image maps Kubernetes versions only up to 1.34 and
-	// reaches cis-1.12 on a newer cluster by falling back, silently, through
+	// benchmark Image ships. Image maps Kubernetes versions only up to 1.35 and
+	// reaches cis-2.0 on a newer cluster by falling back, silently, through
 	// the versions it does map; naming it keeps the choice here. Image and
 	// Benchmark move together.
-	Benchmark = "cis-1.12"
+	Benchmark = "cis-2.0"
 
 	// PodContainer is the scan pod's one container.
 	PodContainer = "kube-bench"

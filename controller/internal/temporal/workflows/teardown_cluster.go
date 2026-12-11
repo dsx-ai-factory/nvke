@@ -19,6 +19,10 @@ import (
 
 type TeardownClusterInput struct {
 	ClusterID uuid.UUID
+	// Adopted marks a cluster recorded by POST /clusters/self-adopt. Deleting it
+	// removes only NVKE's records and its Cluster API objects. Its nodes keep
+	// running, and DELETE refuses it while it has node pools.
+	Adopted bool
 }
 
 func TeardownCluster(ctx workflow.Context, input TeardownClusterInput) error {
@@ -47,6 +51,10 @@ func teardownCluster(ctx workflow.Context, input TeardownClusterInput) error {
 		return fmt.Errorf("failed to cancel provision workflow: %w", err)
 	}
 
+	if input.Adopted {
+		return forgetAdoptedCluster(ctx, input.ClusterID)
+	}
+
 	if err := teardownNodePools(ctx, input.ClusterID); err != nil {
 		return fmt.Errorf("failed to teardown worker nodes: %w", err)
 	}
@@ -72,6 +80,33 @@ func teardownCluster(ctx workflow.Context, input TeardownClusterInput) error {
 
 	if err := workflow.ExecuteActivity(withDBOptions(ctx), a.DeleteCluster, input.ClusterID).Get(ctx, nil); err != nil {
 		return fmt.Errorf("failed to delete cluster: %w", err)
+	}
+
+	return nil
+}
+
+// forgetAdoptedCluster removes an adopted cluster from NVKE without touching its
+// nodes: no node pool or control-plane teardown, so no drain, kubeadm reset or
+// etcd member removal. The DELETE handler refused while node pools existed.
+// The Cluster API objects go before the records, so adopting again cannot hit
+// the existing-Cluster check.
+func forgetAdoptedCluster(ctx workflow.Context, clusterID uuid.UUID) error {
+	var a *activities.Activities
+
+	if err := deleteEtcdEncryptionKeySecret(ctx, clusterID); err != nil {
+		return fmt.Errorf("failed to delete etcd encryption key secret: %w", err)
+	}
+
+	if err := workflow.ExecuteActivity(
+		withK8sDeleteWaitOptions(ctx),
+		a.DeleteCAPIClusterResources,
+		activities.DeleteCAPIClusterResourcesInput{ClusterID: clusterID},
+	).Get(ctx, nil); err != nil {
+		return fmt.Errorf("failed to delete CAPI cluster resources: %w", err)
+	}
+
+	if err := workflow.ExecuteActivity(withDBOptions(ctx), a.DeleteAdoptedClusterRecords, clusterID).Get(ctx, nil); err != nil {
+		return fmt.Errorf("failed to delete adopted cluster records: %w", err)
 	}
 
 	return nil

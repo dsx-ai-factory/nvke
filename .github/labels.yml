@@ -72,7 +72,7 @@
   description: Generated code and assets, generated/
 - name: area/management-engine
   color: "ededed"
-  description: The Management Engine, management-engine/
+  description: The Management Engine, cluster-service/
 - name: area/nktp
   color: "ededed"
   description: The NVKE telemetry pipeline (NKTP) deployment, docs and e2e tests

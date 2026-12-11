@@ -59,7 +59,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go list -deps \
 
 against the Module column of the index in `controller/THIRD_PARTY_NOTICES.md`.
 
-The `management-engine` manager image and chart are not part of the initial
+The `cluster-service` manager image and chart are not part of the initial
 open-source release. No workflow in this repository builds or publishes them, the
 `Dockerfile` and `make docker-build` / `docker-push` targets are for
 development with a caller-supplied image name. The module's API types are compiled into the controller and

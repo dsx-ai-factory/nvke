@@ -151,6 +151,10 @@ const (
 // instead of Go's broader default set (CIS 4.2.12). TLS 1.3 suites are not
 // configurable through this field and are unaffected.
 //
+// The ChaCha20 suites use their names without the _SHA256 suffix, the
+// spelling CIS 4.2.12 lists. Kubernetes maps both spellings to the same suite
+// (k8s.io/component-base/cli/flag), so the kubelet accepts the same suites.
+//
 // Returns a fresh slice per call: KubeletConfiguration holds it by reference
 // and there is more than one call site, so a shared backing array could be
 // mutated through one config and observed through the other.
@@ -160,8 +164,8 @@ func kubeletTLSCipherSuites() []string {
 		"TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
 		"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
 		"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
-		"TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
-		"TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+		"TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305",
+		"TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305",
 	}
 }
 

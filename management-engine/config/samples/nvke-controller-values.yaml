@@ -1,9 +1,0 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
-
-# Optional backend credentials. Merge with runtime-values.yaml.
-manager:
-  nvkeController:
-    tokenSecret:
-      name: management-nvke-controller-token
-      key: bearer-token

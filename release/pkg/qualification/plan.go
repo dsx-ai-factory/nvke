@@ -61,6 +61,11 @@ type ComponentVersion struct {
 	// because nothing resolved one for it.
 	VersionStrategy  string `json:"versionStrategy,omitempty"`
 	LocationStrategy string `json:"locationStrategy,omitempty"`
+
+	// Overridden is set when an override chose this entry's version. The plan's
+	// Overrides names what a person asked for, and a version override reaches
+	// only the streams on its minor, so only this says which entries it chose.
+	Overridden bool `json:"overridden,omitempty"`
 }
 
 // Stream is one stream of a combination, with what resolved for it.

@@ -165,12 +165,8 @@ subscriptions:
       - name: "qualification:stopped"
         notification: qualification-stopped
 
-  # Errors only: these page the release engineering on-call. Nothing else
-  # mentions anyone. A re-run of failed jobs sends the events again, so a failure
-  # pages again.
+  # Errors only. No message mentions anyone: the channel is read, not paged.
   - subscriber: nvke-qualification-pipeline
-    additional_mentions:
-      - "<!subteam^S09NXLAG58V>"
     events:
       - name: "qualification:artifacts-timeout"
         notification: artifacts-timeout

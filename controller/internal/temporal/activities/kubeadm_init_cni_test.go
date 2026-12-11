@@ -61,6 +61,20 @@ func TestKubeadmInitCNIInstall(t *testing.T) {
 			wantInInit:          inInitCNIFields{pluginName: "calico", tigeraVersion: db.DefaultCalicoCNIVersion},
 		},
 		{
+			name:              "none installs no CNI and skips kube-proxy",
+			plugin:            db.CNINone,
+			wantNoCNIInstall:  true,
+			wantSkipKubeProxy: true,
+		},
+		{
+			name:              "none sends no CNI image registry even when one is configured",
+			plugin:            db.CNINone,
+			cniImageRegistry:  registry,
+			wantNoCNIInstall:  true,
+			wantSkipKubeProxy: true,
+			wantRegistry:      false,
+		},
+		{
 			name:              "ovn-kubernetes passes the CNI image registry to the agent",
 			plugin:            db.CNIOvnKubernetes,
 			cniImageRegistry:  registry,

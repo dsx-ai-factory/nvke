@@ -277,6 +277,15 @@ test-e2e-capd: ## Run CAPD happy-path e2e tests
 test-e2e-capd-local: ## Run all CAPD e2e tests with local controller and agent source. macOS bootstraps Colima; Linux uses the host Docker daemon.
 	./hack/local-backend-e2e.sh
 
+.PHONY: openbao-assets test-vault-pki
+openbao-assets: ## Download and verify the pinned OpenBao binary; prints its path.
+	../hack/install-openbao.sh
+
+# The path is captured in its own statement so a failed install stops the recipe
+# instead of handing the tests an empty NVKE_TEST_OPENBAO_BIN.
+test-vault-pki: ## Run the OpenBao-backed Vault PKI tests against a pinned dev server.
+	bin="$$(../hack/install-openbao.sh)" && NVKE_TEST_OPENBAO_BIN="$$bin" go test -tags=openbao_integration -count=1 ./test/openbao/...
+
 .PHONY: oidc-envtest-assets test-oidc-reference test-oidc-acceptance-live
 oidc-envtest-assets: ## Install the pinned setup-envtest and resolve the pinned Kubernetes assets.
 	@mkdir -p "$(dir $(SETUP_ENVTEST))" "$(ENVTEST_BIN_DIR)"
@@ -512,7 +521,13 @@ GO_LICENSES         ?= $(CURDIR)/bin/go-licenses
 # module, so the toolchain has to be pinned explicitly rather than inherited.
 GO_TOOLCHAIN := $(shell go version | awk '{print $$3}')
 
-$(GO_LICENSES):
+# Rebuild the default binary when the module, workspace Go version, tool pin or
+# selected toolchain changes. A GO_LICENSES override names a caller-managed
+# executable, so it gets no prerequisites and is never rebuilt over.
+bin/.go-toolchain-$(GO_TOOLCHAIN):
+	@mkdir -p bin && rm -f bin/.go-toolchain-* && touch $@
+
+$(GO_LICENSES): $(if $(filter $(CURDIR)/bin/go-licenses,$(GO_LICENSES)),go.mod ../go.work ../make/tool-versions.mk bin/.go-toolchain-$(GO_TOOLCHAIN))
 	@echo "Installing go-licenses $(GO_LICENSES_VERSION) (toolchain $(GO_TOOLCHAIN))..."
 	@GOTOOLCHAIN=$(GO_TOOLCHAIN) GOBIN=$(CURDIR)/bin \
 		go install github.com/google/go-licenses/v2@$(GO_LICENSES_VERSION)

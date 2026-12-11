@@ -58,6 +58,31 @@ func (a *Activities) UpdateClusterConditions(ctx context.Context, update Cluster
 	})
 }
 
+// DeleteAdoptedClusterRecords deletes an adopted cluster's node rows and then
+// the cluster row, in one transaction. It never reaches the nodes themselves:
+// their operator keeps running them. A node that is not adopted means the
+// cluster still has workers, so it refuses rather than orphan them.
+func (a *Activities) DeleteAdoptedClusterRecords(ctx context.Context, clusterID uuid.UUID) error {
+	return a.db.RunInTx(ctx, func(ctx context.Context, tx db.Tx) error {
+		nodes, err := tx.ListNodes(ctx, db.NodeFilters{ClusterID: &clusterID})
+		if err != nil {
+			return fmt.Errorf("failed to list cluster nodes: %w", err)
+		}
+		for _, node := range nodes {
+			if !node.IsAdopted() {
+				return fmt.Errorf("node %s of adopted cluster %s is not adopted, so its node pool must be deleted first", node.Name, clusterID)
+			}
+			if err := tx.DeleteNode(ctx, node.ID); err != nil {
+				return fmt.Errorf("failed to delete adopted node %s: %w", node.Name, err)
+			}
+		}
+		if err := tx.DeleteCluster(ctx, clusterID); err != nil {
+			return fmt.Errorf("failed to delete cluster from database: %w", err)
+		}
+		return nil
+	})
+}
+
 // DeleteCluster deletes a cluster from the database.
 func (a *Activities) DeleteCluster(ctx context.Context, clusterID uuid.UUID) error {
 	return a.db.RunInTx(ctx, func(ctx context.Context, tx db.Tx) error {

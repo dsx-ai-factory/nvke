@@ -1,0 +1,13 @@
+{{- /*
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+Templated CRDs are upgraded with the release. Keep them on uninstall to protect existing custom resources.
+*/ -}}
+{{- range $path, $_ := .Files.Glob "crd/bases/*.yaml" }}
+  {{- $crd := $.Files.Get $path | fromYaml }}
+  {{- $annotations := $crd.metadata.annotations | default dict }}
+  {{- $_ := set $annotations "helm.sh/resource-policy" "keep" }}
+  {{- $_ = set $crd.metadata "annotations" $annotations }}
+---
+{{ toYaml $crd }}
+{{- end }}

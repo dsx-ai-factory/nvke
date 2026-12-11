@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+metadata:
+  name: test-docker
+spec:
+  cluster_network:
+    pods:
+      cidr_blocks: [10.244.0.0/16]
+    services:
+      cidr_blocks: [10.96.0.0/12]
+  release:
+    channel:
+      name: cluster-service-stable
+  control_plane_class: cluster-service-standard
+  network:
+    vpc_id: 22222222-2222-4222-8222-222222222222
+  node_pools:
+    - name: workers
+      instance_type: docker
+      replicas: 1
+      node_profile: "docker:1.36.4"
