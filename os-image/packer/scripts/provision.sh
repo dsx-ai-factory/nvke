@@ -9,8 +9,8 @@ set -euo pipefail
 SRC=/var/tmp/nke-image
 ROOT_FS_LABEL="${ROOT_FS_LABEL:?ROOT_FS_LABEL is required}"
 UBUNTU_SERIES="${UBUNTU_SERIES:?UBUNTU_SERIES is required}"
-# Where this image takes Ubuntu packages from (#2206): "snapshot", the one
-# snapshot UBUNTU_SNAPSHOT_URI names, or "archive", the live archive.
+# Where this image takes Ubuntu packages from (#2206): "archive", the live
+# archive, or "snapshot", the one snapshot UBUNTU_SNAPSHOT_URI names.
 UBUNTU_SOURCE="${UBUNTU_SOURCE:?UBUNTU_SOURCE is required}"
 case "${UBUNTU_SOURCE}" in
   snapshot) UBUNTU_SNAPSHOT_URI="${UBUNTU_SNAPSHOT_URI:?UBUNTU_SNAPSHOT_URI is required}" ;;
@@ -83,7 +83,7 @@ sudo dpkg -i "${spire_agent_deb}"
 # runs against the host's OVS (values-nke.yaml: ovs-node false). It is baked in
 # because installing OVS on a live node disrupts host networking. The DOCA debs
 # come from the local repo staged above; their remaining dependencies come from
-# the build's Ubuntu snapshot.
+# the build's Ubuntu source.
 sudo apt-get update
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y doca-openvswitch-switch
 # Ubuntu's package enables openvswitch-switch.service; DOCA's postinst does not.
