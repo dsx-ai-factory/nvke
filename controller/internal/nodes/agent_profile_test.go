@@ -110,6 +110,7 @@ func TestUnit_PinAgentProfileStoresAMethodTheNodesTableAccepts(t *testing.T) {
 		for _, method := range configured {
 			for name, pool := range settings {
 				t.Run(fmt.Sprintf("spiffe=%t method=%q %s", spiffe, method, name), func(t *testing.T) {
+					t.Parallel()
 					cfg := config.Config{SpiffeEnabled: spiffe, NodeAgent: config.NodeAgentConfig{SpireAttestationMethod: method}}
 					var node db.Node
 					nodes.PinAgentProfile(&node, cfg, pool)

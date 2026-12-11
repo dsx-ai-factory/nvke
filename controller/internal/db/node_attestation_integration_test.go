@@ -19,7 +19,7 @@ import (
 )
 
 // A node's pinned security profile is a set of columns with check constraints
-// (nodes_spire_attestation_method_valid and its neighbours). PinAgentProfile
+// (nodes_spire_attestation_method_valid and its neighbors). PinAgentProfile
 // once stored an empty attestation method for a node with no SPIRE agent: every
 // check in Go passed and the insert failed in Postgres, so a cluster sat in
 // Provisioning with no control-plane node. This inserts what PinAgentProfile
