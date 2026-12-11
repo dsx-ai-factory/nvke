@@ -5,6 +5,8 @@ package clusters
 
 import (
 	"bytes"
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -206,6 +208,58 @@ func TestPatchClusterEmptyValueReachesTheWireAsALiteralEmptyArray(t *testing.T) 
 	body := fake.lastRequestBody()
 	if !bytes.Contains(body, []byte(`"preKubeadmCommands":[]`)) {
 		t.Errorf("PATCH body = %s, want a literal \"preKubeadmCommands\":[]", body)
+	}
+}
+
+// TestPatchClusterSendsControlPlaneBootstrapInputs verifies that the NICo
+// control plane's release and bootstrap inputs reach the wire as written, in
+// both directions of a switch between them.
+func TestPatchClusterSendsControlPlaneBootstrapInputs(t *testing.T) {
+	tests := []struct {
+		name  string
+		patch string
+		want  map[string]any
+	}{
+		{
+			name:  "move onto bootstrap inputs",
+			patch: "controlPlaneConfig:\n  nico:\n    release: \"\"\n    ipxeScript: \"#!ipxe\\nboot\\n\"\n    bootstrapFiles: [{path: /etc/custom.conf, content: hello}]\n    preBootstrapCommands: [echo pre]\n    postBootstrapCommands: [echo post]\n",
+			want: map[string]any{
+				"release":               "",
+				"ipxeScript":            "#!ipxe\nboot\n",
+				"bootstrapFiles":        []any{map[string]any{"path": "/etc/custom.conf", "content": "hello"}},
+				"preBootstrapCommands":  []any{"echo pre"},
+				"postBootstrapCommands": []any{"echo post"},
+			},
+		},
+		{
+			name:  "move back onto a release",
+			patch: "controlPlaneConfig: {nico: {release: ubuntu, ipxeScript: \"\", bootstrapFiles: [], preBootstrapCommands: [], postBootstrapCommands: []}}",
+			want: map[string]any{
+				"release":               "ubuntu",
+				"ipxeScript":            "",
+				"bootstrapFiles":        []any{},
+				"preBootstrapCommands":  []any{},
+				"postBootstrapCommands": []any{},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake, clientFn := newFakeCWE(t, seedCluster("my-cluster"))
+
+			if _, err := run(t, NewPatchCmd(clientFn), "my-cluster", "--patch", tt.patch); err != nil {
+				t.Fatalf("patch cluster: %v", err)
+			}
+
+			var body map[string]any
+			if err := json.Unmarshal(fake.lastRequestBody(), &body); err != nil {
+				t.Fatalf("decoding PATCH body: %v", err)
+			}
+			want := map[string]any{"controlPlaneConfig": map[string]any{"nico": tt.want}}
+			if !reflect.DeepEqual(body, want) {
+				t.Errorf("PATCH body = %#v, want %#v", body, want)
+			}
+		})
 	}
 }
 

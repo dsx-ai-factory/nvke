@@ -184,3 +184,69 @@ nodePools:
 		t.Errorf("output omits the new cluster id:\n%s", out)
 	}
 }
+
+// TestCreateClusterSendsNicoBootstrapInputs verifies that bootstrap inputs on
+// the NICo control plane and on a NICo node pool reach the wire as written.
+func TestCreateClusterSendsNicoBootstrapInputs(t *testing.T) {
+	fake, clientFn := newFakeCWE(t)
+
+	cmd := NewCreateCmd(clientFn)
+	cmd.SetIn(strings.NewReader(`
+name: my-cluster
+controlPlaneKubernetesVersion: "1.37.4"
+controlPlaneConfig:
+  desiredCount: 3
+  nico:
+    ipxeScript: "#!ipxe\nboot cp\n"
+    bootstrapFiles: [{path: /etc/cp.conf, content: cp}]
+    preBootstrapCommands: [echo cp-pre]
+    postBootstrapCommands: [echo cp-post]
+nodePools:
+  - name: gpu
+    nodeNamePrefix: g
+    desiredNodeCount: 1
+    nico:
+      ipxeScript: "#!ipxe\nboot pool\n"
+      bootstrapFiles: [{path: /etc/pool.conf, content: pool}]
+      preBootstrapCommands: [echo pool-pre]
+      postBootstrapCommands: [echo pool-post]
+`))
+	if _, err := run(t, cmd, "-f", "-"); err != nil {
+		t.Fatalf("create cluster: %v", err)
+	}
+
+	var body struct {
+		ControlPlaneConfig struct {
+			Nico map[string]any `json:"nico"`
+		} `json:"controlPlaneConfig"`
+		NodePools []struct {
+			Nico map[string]any `json:"nico"`
+		} `json:"nodePools"`
+	}
+	if err := json.Unmarshal(fake.lastRequestBody(), &body); err != nil {
+		t.Fatalf("decoding the create body: %v", err)
+	}
+	if len(body.NodePools) != 1 {
+		t.Fatalf("nodePools = %d, want 1", len(body.NodePools))
+	}
+	for _, tc := range []struct {
+		name, ipxe, path, content, pre, post string
+		nico                                 map[string]any
+	}{
+		{"controlPlaneConfig.nico", "#!ipxe\nboot cp\n", "/etc/cp.conf", "cp", "echo cp-pre", "echo cp-post", body.ControlPlaneConfig.Nico},
+		{"nodePools[0].nico", "#!ipxe\nboot pool\n", "/etc/pool.conf", "pool", "echo pool-pre", "echo pool-post", body.NodePools[0].Nico},
+	} {
+		if tc.nico["ipxeScript"] != tc.ipxe {
+			t.Errorf("%s.ipxeScript = %#v, want %q", tc.name, tc.nico["ipxeScript"], tc.ipxe)
+		}
+		if want := []any{map[string]any{"path": tc.path, "content": tc.content}}; !reflect.DeepEqual(tc.nico["bootstrapFiles"], want) {
+			t.Errorf("%s.bootstrapFiles = %#v, want %#v", tc.name, tc.nico["bootstrapFiles"], want)
+		}
+		if want := []any{tc.pre}; !reflect.DeepEqual(tc.nico["preBootstrapCommands"], want) {
+			t.Errorf("%s.preBootstrapCommands = %#v, want %#v", tc.name, tc.nico["preBootstrapCommands"], want)
+		}
+		if want := []any{tc.post}; !reflect.DeepEqual(tc.nico["postBootstrapCommands"], want) {
+			t.Errorf("%s.postBootstrapCommands = %#v, want %#v", tc.name, tc.nico["postBootstrapCommands"], want)
+		}
+	}
+}
