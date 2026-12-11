@@ -119,6 +119,9 @@ type ClusterSpec struct {
 	ControlPlane       ControlPlane
 	Workers            []NodePoolSpec
 	Network            *ClusterNetworkSpec
+	// EnableCPNodeRecycling sets enableCPNodeRecycling true on the create request.
+	// False leaves the field out, so the controller default applies.
+	EnableCPNodeRecycling bool
 
 	// Infrastructure-specific cluster fields. Nico containers use SiteID and
 	// VpcID inside their CAPI manifests; NICo VMs use all three as API fields.
@@ -128,6 +131,10 @@ type ClusterSpec struct {
 
 	// NodePayloads is required by nico-forge and ignored by everything else.
 	NodePayloads *RolePayloads
+
+	// NicoFailureDomainLabelKey is the NicoCluster's failureDomainLabelKey. Empty
+	// leaves it unset, so CAPNICo publishes no failure domains.
+	NicoFailureDomainLabelKey string
 }
 
 // NodePayloads are the two things that turn a bare machine into an NVKE node:
@@ -209,6 +216,19 @@ func shellQuote(value string) string {
 // creates it through the CLI. Sharing the builder is what keeps the CLI-driven
 // table entry differing from its REST counterpart in transport alone.
 func BuildCreateRequest(spec ClusterSpec) (api.CreateClusterRequest, error) {
+	req, err := buildBackendCreateRequest(spec)
+	if err != nil {
+		return req, err
+	}
+	if spec.EnableCPNodeRecycling {
+		enable := true
+		req.EnableCPNodeRecycling = &enable
+	}
+	return req, nil
+}
+
+// buildBackendCreateRequest builds the backend-specific part of the create request.
+func buildBackendCreateRequest(spec ClusterSpec) (api.CreateClusterRequest, error) {
 	switch spec.Backend {
 	case BackendCAPD:
 		return buildCAPDRequest(spec)
@@ -318,6 +338,10 @@ func buildCAPNicoRequest(spec ClusterSpec, payloads func(controlPlane bool) Node
 		return api.CreateClusterRequest{}, fmt.Errorf("parsing Nico VPC ID %q: %w", spec.VpcID, err)
 	}
 	name := timestampedName(spec.Name)
+	nicoClusterSpec := map[string]any{"siteID": siteID.String()}
+	if spec.NicoFailureDomainLabelKey != "" {
+		nicoClusterSpec["failureDomainLabelKey"] = spec.NicoFailureDomainLabelKey
+	}
 
 	req := api.CreateClusterRequest{
 		Name:                          name,
@@ -333,9 +357,7 @@ func buildCAPNicoRequest(spec ClusterSpec, payloads func(controlPlane bool) Node
 				"metadata": map[string]any{
 					capiNameKey: name,
 				},
-				capiSpecKey: map[string]any{
-					"siteID": siteID.String(),
-				},
+				capiSpecKey: nicoClusterSpec,
 			},
 		},
 	}
@@ -813,6 +835,7 @@ func nodePoolRequest(clusterID uuid.UUID, pool api.NodePoolCreateConfig) api.Cre
 		ProvisioningMonitorDisabled: pool.ProvisioningMonitorDisabled,
 		RecycleBudget:               pool.RecycleBudget,
 		TeleportEnabled:             pool.TeleportEnabled,
+		NodeAgentConfig:             pool.NodeAgentConfig,
 	}
 }
 

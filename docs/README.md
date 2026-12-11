@@ -26,6 +26,7 @@ the site-bootstrap and tenant-cluster pages below, which it will replace.
 | [operate/provider-nico.md](operate/provider-nico.md) | Confirming the management plane can request machines from NICo, its credentials, and the NICo IDs a cluster request needs |
 | [operate/provider-launchlayer.md](operate/provider-launchlayer.md) | Confirming the management plane can request machines from LaunchLayer, its credentials, and the LaunchLayer IDs a cluster request needs |
 | [operate/api-authentication.md](operate/api-authentication.md) | Turning on OIDC authentication for the NVKE API |
+| [operate/api-authorization.md](operate/api-authorization.md) | Giving NVKE API callers the `admin` or `viewer` role, and enforcing it |
 | [workload-clusters/ovn-kubernetes.md](workload-clusters/ovn-kubernetes.md) | Building, self-hosting and deploying OVN-Kubernetes artifacts |
 | [workload-clusters/create.md](workload-clusters/create.md) | Creating a workload cluster |
 | [workload-clusters/access.md](workload-clusters/access.md) | Getting a workload cluster's admin kubeconfig, giving the customer access, and connecting with `kubectl` |
@@ -47,8 +48,12 @@ the site-bootstrap and tenant-cluster pages below, which it will replace.
 | [first-cluster.md](first-cluster.md) | Three paths to a running cluster, driven by `nvkectl` |
 | [lifecycle.md](lifecycle.md) | Day 0 → Day 1 → Day 2 operational lifecycle |
 | [architecture.md](architecture.md) | The modules, how a cluster request flows through them, and what is deployed where |
-| [adrs/20261105-capi-architecture.md](adrs/20261105-capi-architecture.md) | Proposed composable architecture: reusable CAPI providers, operator curation, and customer APIs |
+| [adrs/20261105-capi-architecture.md](adrs/20261105-capi-architecture.md) | Planned composable architecture: reusable CAPI providers, operator curation, and customer APIs |
 | [adrs/20261106-configuration-driven-jwt-authentication.md](adrs/20261106-configuration-driven-jwt-authentication.md) | Proposed bearer JWT authentication for NVKE APIs, with trusted issuers set by a versioned configuration document |
+| [adrs/20261106-pluggable-authorization.md](adrs/20261106-pluggable-authorization.md) | Proposed shared authorization library for NVKE APIs, with pluggable decision backends |
+| [adrs/20261123-adopt-own-cluster.md](adrs/20261123-adopt-own-cluster.md) | Proposed adoption, by an NVKE controller, of the cluster it runs on, so NVKE can manage its worker node pools |
+| [adrs/20261130-cluster-service-tenant-namespaces-and-component-permissions.md](adrs/20261130-cluster-service-tenant-namespaces-and-component-permissions.md) | Proposed Cluster Service tenant namespaces and component permissions: the tenant comes from the token, and each tenant has its own namespace |
+| [NVKE install](adrs/20261208-nvke-install.md) | Install Re-design |
 
 ## Working on the code
 
@@ -159,7 +164,7 @@ Deeper module documentation:
 | [../hack/rotation-demo/README.md](../hack/rotation-demo/README.md) | Credential renewal/key-rotation evidence collector (no live evidence included) |
 | [../hack/mokka-demo/README.md](../hack/mokka-demo/README.md) | Simulated GPU nodes with Mokka: a node pool, GPU Operator and a GPU pod, without GPUs |
 | [qualification/overview.md](qualification/overview.md) | Release qualification: what it is, what a run proves, and what is not covered yet |
-| [qualification/hardware-qualification.md](qualification/hardware-qualification.md) | Running the hardware lane, in CI or from a workstation with `qualify local`: starting a run, following it, and reading its results |
+| [qualification/hardware-qualification.md](qualification/hardware-qualification.md) | Running the hardware lane, in CI or from a workstation with `qualify local`: starting a run, following it, and reading its results; validating a kept management cluster with `qualify validate` |
 | [qualification/hardware-qualification-design.md](qualification/hardware-qualification-design.md) | How a candidate is qualified on real hardware, layer by layer, and why |
 | [qualification/environments.md](qualification/environments.md) | Declaring the infrastructure a run can execute against |
 | [qualification/triage.md](qualification/triage.md) | Telling a site fault from a code defect on a failed hardware run |

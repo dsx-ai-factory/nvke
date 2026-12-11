@@ -31,6 +31,10 @@ type Outcome struct {
 	Excepted   []Finding   `json:"excepted"`
 	Stale      []Exception `json:"stale"`
 	Unneeded   []Exception `json:"unneeded"`
+	// WorkloadAuditsWithoutRegister is set by CheckWorkloads: section 5's
+	// audited checks were judged without the register, so their findings are
+	// violations whatever the register lists.
+	WorkloadAuditsWithoutRegister bool `json:"workloadAuditsWithoutRegister,omitempty"`
 }
 
 // Evaluate judges the nodes' reports against the register:
@@ -73,6 +77,31 @@ func Evaluate(cluster Cluster, nodes []NodeReport, reg Register) Outcome {
 	return out
 }
 
+// isWorkloadAudit reports whether f is from one of section 5's checks that
+// kube-bench audits, rather than one it reports without looking at the
+// cluster.
+func isWorkloadAudit(f Finding) bool {
+	return strings.HasPrefix(f.Result.TestNumber, "5.") && f.Result.Type != "manual"
+}
+
+// unexceptWorkloadAudits counts the excepted findings of section 5's audited
+// checks as violations, and records that it did. Section 5's manual checks stay
+// excepted.
+func unexceptWorkloadAudits(out Outcome) Outcome {
+	excepted := make([]Finding, 0, len(out.Excepted))
+	for _, f := range out.Excepted {
+		if isWorkloadAudit(f) {
+			f.Exception = nil
+			out.Violations = append(out.Violations, f)
+			continue
+		}
+		excepted = append(excepted, f)
+	}
+	out.Excepted = excepted
+	out.WorkloadAuditsWithoutRegister = true
+	return out
+}
+
 // results flattens a report's results.
 func results(report Report) []Result {
 	var all []Result
@@ -101,21 +130,39 @@ func (o Outcome) Summary() string {
 	fmt.Fprintf(&b, "CIS benchmark scan of the %s cluster (kube-bench %s): %s\n", o.Cluster, Benchmark, verdict)
 	fmt.Fprintf(&b, "%s excepted by the register.\n", count(len(o.Excepted), "finding", "findings"))
 
-	if len(o.Violations) > 0 {
-		b.WriteString("\nViolations: add a register entry with a reason, or fix the cluster.\n")
+	registered, workloads := o.Violations, []Finding(nil)
+	if o.WorkloadAuditsWithoutRegister {
+		b.WriteString("Section 5's audited checks were judged without the register, because NVIDIA chose this cluster's workloads.\n")
+		registered = nil
 		for _, f := range o.Violations {
-			fmt.Fprintf(&b, "  %s %s on %s (%s): %s\n", f.Result.TestNumber, f.Result.Status, f.Node, f.Role, f.Result.TestDesc)
-			if f.Result.ActualValue != "" {
-				fmt.Fprintf(&b, "      actual: %s\n", f.Result.ActualValue)
-			}
-			if f.Result.Reason != "" {
-				fmt.Fprintf(&b, "      kube-bench: %s\n", f.Result.Reason)
+			if isWorkloadAudit(f) {
+				workloads = append(workloads, f)
+			} else {
+				registered = append(registered, f)
 			}
 		}
 	}
+	listFindings(&b, "Violations: add a register entry with a reason, or fix the cluster.", registered)
+	listFindings(&b, "Violations of section 5's audited checks: fix the workloads kube-bench names. A register entry does not except them on this cluster.", workloads)
 	listEntries(&b, "Stale register entries: kube-bench reported no check with these IDs. Correct or remove them.", o.Stale)
 	listEntries(&b, "Unneeded on this cluster: these checks passed on every node. Remove an entry once no cluster needs it.", o.Unneeded)
 	return b.String()
+}
+
+func listFindings(b *strings.Builder, heading string, findings []Finding) {
+	if len(findings) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\n%s\n", heading)
+	for _, f := range findings {
+		fmt.Fprintf(b, "  %s %s on %s (%s): %s\n", f.Result.TestNumber, f.Result.Status, f.Node, f.Role, f.Result.TestDesc)
+		if f.Result.ActualValue != "" {
+			fmt.Fprintf(b, "      actual: %s\n", f.Result.ActualValue)
+		}
+		if f.Result.Reason != "" {
+			fmt.Fprintf(b, "      kube-bench: %s\n", f.Result.Reason)
+		}
+	}
 }
 
 func listEntries(b *strings.Builder, heading string, entries []Exception) {

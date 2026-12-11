@@ -1,0 +1,151 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("ext://uibutton", "cmd_button", "text_input")
+
+# Helm 4 support requires Tilt 0.36 or newer.
+version_settings(constraint=">=0.36.0")
+
+def register(ctx):
+    for image, target in [
+        ("cluster-service-manager", "manager"),
+        ("cluster-service-tenant-api", "tenant-api"),
+        ("cluster-service-operator-api", "operator-api"),
+    ]:
+        docker_build(
+            image,
+            os.path.join(ctx.provider_dir, ".."),
+            dockerfile=os.path.join(ctx.provider_dir, "Dockerfile"),
+            target=target,
+        )
+    manifests = kustomize(os.path.join(ctx.provider_dir, "config/dev"))
+    k8s_yaml(manifests)
+    # Keep the namespace and manager identity in their existing group.
+    # Moving them between Tilt groups deletes the live objects.
+    k8s_resource(
+        new_name="cluster-service-config",
+        objects=[
+            obj["metadata"]["name"] + ":" + obj["kind"].lower() + (":" + obj["metadata"]["namespace"] if obj["metadata"].get("namespace") else "")
+            for obj in decode_yaml_stream(manifests)
+            if obj["kind"] != "Deployment"
+        ],
+        labels=["3-cluster-service"],
+    )
+    metrics_port = os.getenv("METRICS_LOCAL_PORT", "")
+    controller_log_url = "http://localhost:" + os.getenv("TILT_PORT", "10350") + "/r/cluster-service/overview?source=runtime&term=%22controller%22%3A%22"
+    k8s_resource(
+        "cluster-service-controller-manager",
+        new_name="cluster-service",
+        resource_deps=["nvke-controller", "cluster-service-config", "cluster-service-rest-config"],
+        port_forwards=[metrics_port + ":8443"] if metrics_port else [],
+        labels=["3-cluster-service"],
+        links=[
+            link(controller_log_url + "nvkecluster%22", "NVKECluster logs"),
+        ],
+    )
+
+    # Templates stay in cluster-service-system, where config/dev applies them.
+    # The tenant API creates tenant-<id> when a caller creates a cluster.
+    keycloak_ca = os.path.join(ctx.provider_dir, "hack/keycloak/.certs/tls.crt")
+    if not os.path.exists(keycloak_ca):
+        fail("Lab Keycloak certificate is missing. Run hack/keycloak/up.sh, then restart Tilt.")
+    ca_crt = str(read_file(keycloak_ca))
+
+    def auth_configmap(name, data):
+        return {
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {"name": name, "namespace": "cluster-service-system"},
+            "data": data,
+        }
+
+    auth_objects = []
+    for surface in ["tenant", "operator"]:
+        auth_dir = os.path.join(ctx.provider_dir, "config/dev/keycloak", surface)
+        bundle = os.path.join(ctx.provider_dir, "config/auth", surface)
+        prefix = "cluster-service-" + surface + "-api"
+        k8s_yaml(encode_yaml(auth_configmap(prefix + "-auth", {
+            "authentication.yaml": str(read_file(os.path.join(auth_dir, "authentication.yaml"))),
+            "ca.crt": ca_crt,
+        })))
+        k8s_yaml(encode_yaml(auth_configmap(prefix + "-authz", {
+            "authorization.yaml": str(read_file(os.path.join(auth_dir, "authorization.yaml"))),
+            "policies.cedar": str(read_file(os.path.join(bundle, "policies.cedar"))),
+            "roles.json": str(read_file(os.path.join(bundle, "roles.json"))),
+        })))
+        auth_objects.extend([
+            prefix + "-auth:configmap:cluster-service-system",
+            prefix + "-authz:configmap:cluster-service-system",
+        ])
+    k8s_resource(
+        new_name="cluster-service-rest-config",
+        objects=auth_objects,
+        resource_deps=["cluster-service-config"],
+        labels=["3-cluster-service"],
+    )
+    for surface, port in [("tenant", 8082), ("operator", 8083)]:
+        api = read_yaml(os.path.join(ctx.provider_dir, "config/dev/" + surface + "-api.yaml"))
+        # Chart generation copies this file into the shipped chart. Tilt adds
+        # the lab issuer mounts here so they stay off that chart.
+        auth_root = "/etc/" + surface + "-api"
+        container = api["spec"]["template"]["spec"]["containers"][0]
+        container["args"] = [
+            "--auth-config=%s/auth/authentication.yaml" % auth_root,
+            "--authz-dir=%s/authz" % auth_root,
+        ]
+        container["volumeMounts"] = [
+            {"name": "auth", "mountPath": auth_root + "/auth", "readOnly": True},
+            {"name": "authz", "mountPath": auth_root + "/authz", "readOnly": True},
+        ]
+        api["spec"]["template"]["spec"]["volumes"] = [
+            {"name": "auth", "configMap": {"name": "cluster-service-" + surface + "-api-auth"}},
+            {"name": "authz", "configMap": {"name": "cluster-service-" + surface + "-api-authz"}},
+        ]
+        name = api["metadata"]["name"]
+        k8s_yaml(read_file(os.path.join(ctx.provider_dir, "config/dev/" + surface + "-api-rbac.yaml")))
+        role_kind = "clusterrole"
+        k8s_resource(
+            new_name=name + "-config",
+            objects=[
+                name + ":serviceaccount:cluster-service-system",
+                name + ":" + role_kind,
+                name + ":" + role_kind + "binding",
+            ],
+            resource_deps=["cluster-service-rest-config"],
+            labels=["3-cluster-service"],
+        )
+        k8s_yaml(encode_yaml(api))
+        k8s_resource(
+            name,
+            resource_deps=[name + "-config"],
+            port_forwards=[port_forward(port, 8080, host="127.0.0.1")],
+            labels=["3-cluster-service"],
+            links=[link("http://localhost:%d/v1/%s" % (port, "clusters" if surface == "tenant" else "cluster-releases"), surface + " API")],
+        )
+    cmd_button(
+        "cluster-service-create-nvkecluster",
+        argv=["bash", "-c", """
+          set -euo pipefail
+          token="$("$TOKEN_SCRIPT")"
+          jq --arg name "$CLUSTER_NAME" '.metadata.name = $name' <<< "$NVKECLUSTER_TEMPLATE" |
+            curl --fail-with-body --silent --show-error --request POST \
+              --header "Authorization: Bearer ${token}" \
+              --header 'Content-Type: application/json' \
+              --data-binary @- "$CLUSTER_API_URL"
+        """],
+        env={
+            "CLUSTER_API_URL": "http://127.0.0.1:8082/v1/clusters",
+            "NVKECLUSTER_TEMPLATE": encode_json(read_yaml(os.path.join(ctx.provider_dir, "config/dev/nvkecluster.yaml"))),
+            "TOKEN_SCRIPT": os.path.join(ctx.provider_dir, "hack/keycloak/token.sh"),
+        },
+        resource="cluster-service-tenant-api",
+        icon_name="add_box",
+        text="Create NVKECluster",
+        inputs=[
+            text_input("CLUSTER_NAME", label="Cluster name", default="test-docker"),
+        ],
+    )
+    return struct(
+        controller_resource_deps=[],
+        controller_env_overrides={},
+    )

@@ -28,7 +28,10 @@ image:
   # service) that this chart deploys. Override to pull it from a different
   # registry (e.g. a private mirror); pair any change with a matching
   # `imagePullSecrets` entry. Not to be confused with
-  # `profiles.image.repository` below, a separate optional content image.
+  # `profiles.image.repository` below, a separate optional content image. The
+  # default image is private today and is not a public download. Build it with
+  # `make -C cli images` (tagged `latest`), push it to your registry, and set
+  # `image.repository` and `image.tag` to match.
   repository: ghcr.io/dsx-ai-factory/nvke/nvke-controller
   # -- This sets the pull policy for images.
   pullPolicy: IfNotPresent
@@ -53,8 +56,12 @@ image:
 # chart-publish-nvcr.yml puts the NGC secret back when it repoints the image at
 # nvcr.io, so the NVCR-published chart is unchanged for internal consumers.
 #
-# ⚠️ The GHCR package is `internal` today, so you still need a pull secret for
-# it. Create one with a GitHub token that has `read:packages` and set it here:
+# ⚠️ The default image is private today and is not a public download: the GHCR
+# package is `internal`, so only members of the dsx-ai-factory organization can
+# pull it. Everyone else builds the image and sets `image.repository` and
+# `image.tag`, adding a pull secret for their own registry if it needs one.
+# Members create the GHCR pull secret from a GitHub token that has
+# `read:packages` and set it here:
 #
 #   kubectl create secret docker-registry ghcr-imagepull \
 #     --docker-server=ghcr.io --docker-username=<user> --docker-password=<token>
@@ -81,6 +88,9 @@ namespaceOverride: ""
 controllers:
   bootstrap:
     # -- Run the Kubernetes-native bootstrap controllers. Each runs only for Machines that opt in by label.
+    enabled: false
+  kubeletServingCSRApproval:
+    # -- Run the Machine-scoped kubelet serving CSR approver. Each Machine still opts in by label.
     enabled: false
   nico:
     # -- Run controllers that watch NICo infrastructure resources.
@@ -591,12 +601,12 @@ apiAuthz:
       #         - {name: groups, value: nvke-viewers, grants: [viewer]}
       #     local-kubernetes:
       #       serviceAccounts:
-      #         - {namespace: management-engine-system, name: management-engine-controller-manager, grants: [admin]}
+      #         - {namespace: cluster-service-system, name: cluster-service-controller-manager, grants: [admin]}
       #         - {namespace: nvke-ops, name: fleet, grants: [admin]}
 
       # -- The AuthorizationConfiguration, rendered as `authorization.yaml`: which
       # roles each `apiAuth` issuer's callers hold. Once enforcing, every caller
-      # `apiAuth` admits needs a role, management-engine included, or it gets 403.
+      # `apiAuth` admits needs a role, the Cluster Service included, or it gets 403.
       # The chart supplies apiVersion and kind. Required when `apiAuthz.enabled`
       # is true, and refused when it is false. The controller checks the rest at
       # startup. See the example above this key in values.yaml.
@@ -719,12 +729,18 @@ profiles:
     # ImagePullBackOff:
     #
     #   --set imagePullSecrets[0].name=svc-nke-ngc-imagepull
+    #
+    # The default profiles image is a private internal artifact, and
+    # svc-nke-ngc-imagepull is an internal secret name. To use profiles, build
+    # your own content image (controller/profiles/README.md) and set
+    # profiles.image.repository.
     # -- Copy `/profiles` from a content image into profiles.path
     enabled: false
     # -- Repository, including registry, for the fleet profiles content image
     # (not the nvke-controller image above). Override to pull it from a
     # different registry (e.g. a private mirror); pair any change with a
-    # matching `imagePullSecrets` entry.
+    # matching `imagePullSecrets` entry. The default profiles image is private
+    # today and is not a public download.
     repository: nvcr.io/j7sbcjl3qgta/cwe-profiles
     # -- Tag for the profiles content image (used when digest is empty)
     tag: ""
@@ -735,6 +751,16 @@ profiles:
 # without a VIP. The API endpoint uses the initializing node's IP; replacing that
 # node can interrupt API access. Quorum and deletion protections still apply.
 allowControlPlaneWithoutVIP: false
+
+# -- Serve `POST /api/clusters/self-adopt`, which records the cluster this controller runs on
+# as a cluster NVKE manages. On, the chart also lets the controller's service account
+# list Nodes and get `kube-system/kubeadm-config`, which adopt reads. Off, the endpoint
+# answers 400.
+clusterSelfAdoptionEnabled: false
+
+controlPlaneFailureDomainFallback:
+  # -- How long a pending control-plane node must keep reporting its failure domain out of capacity before it is moved to another eligible failure domain. Must be positive; the chart refuses other values.
+  gracePeriod: "10m"
 
 controllerConfig:
   # -- Name of the ConfigMap that carries the controller's settings file, and

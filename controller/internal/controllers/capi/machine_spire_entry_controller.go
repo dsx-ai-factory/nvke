@@ -5,41 +5,72 @@ package capi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	spirev1alpha1 "github.com/spiffe/spire-controller-manager/api/v1alpha1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
+	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 	"github.com/dsx-ai-factory/nvke/controller/internal/spiffe"
 )
+
+const (
+	// orphanSweepInterval is how often managed entries are checked for a vanished node.
+	orphanSweepInterval = 10 * time.Minute
+	// orphanEntryGracePeriod keeps the sweep off entries young enough to race the node record they belong to.
+	orphanEntryGracePeriod = time.Hour
+	// legacyCWEManagedBy is the managed-by value the pre-import CWE wrote on host entries; its GC went with it.
+	legacyCWEManagedBy = "cloud-workflow-engine"
+)
+
+// nodeLister reads the NVKE node records that keep a host entry alive.
+type nodeLister interface {
+	ListNodes(ctx context.Context, filters db.NodeFilters) ([]db.Node, error)
+}
 
 type MachineSpireEntryController struct {
 	cfg         config.Config
 	k8sClient   client.Client
 	logger      *slog.Logger
 	trustDomain string
+	nodes       nodeLister
 }
 
-func NewMachineSpireEntryController(cfg config.Config, k8sClient client.Client, logger *slog.Logger, trustDomain string) *MachineSpireEntryController {
+func NewMachineSpireEntryController(
+	cfg config.Config,
+	k8sClient client.Client,
+	logger *slog.Logger,
+	trustDomain string,
+	nodes nodeLister,
+) *MachineSpireEntryController {
 	return &MachineSpireEntryController{
 		cfg:         cfg,
 		k8sClient:   k8sClient,
 		logger:      logger,
 		trustDomain: trustDomain,
+		nodes:       nodes,
 	}
 }
 
 func (c *MachineSpireEntryController) SetupWithManager(mgr ctrl.Manager) error {
+	if err := mgr.Add(manager.RunnableFunc(c.runOrphanSweep)); err != nil {
+		return fmt.Errorf("failed to add orphan ClusterStaticEntry sweep: %w", err)
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&clusterv1.Machine{}).
 		Named("machine-spire-entry").
@@ -59,7 +90,8 @@ func (c *MachineSpireEntryController) Reconcile(ctx context.Context, req ctrl.Re
 
 	hostID := keys.MachineHostID.Value(machine.GetAnnotations())
 	if !machine.DeletionTimestamp.IsZero() {
-		if hostID == "" {
+		_, hasNVKEHook := machine.Annotations[constants.NVKEPreTerminateHook]
+		if hostID == "" || hasNVKEHook {
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, c.deleteClusterStaticEntry(ctx, hostID)
@@ -101,7 +133,152 @@ func (c *MachineSpireEntryController) Reconcile(ctx context.Context, req ctrl.Re
 
 	logger.Info("ClusterStaticEntry applied for machine", "hostID", hostID, "parentID", parentID)
 
+	// A re-provisioned host keeps its TPM parent ID, so a leaked entry for the old host ID would compete for the SVID.
+	if err := c.deleteOrphanedSiblings(ctx, cseName, parentID); err != nil {
+		return ctrl.Result{}, err
+	}
+
 	return ctrl.Result{}, nil
+}
+
+// deleteOrphanedSiblings deletes managed entries sharing parentID with keepName whose node record is gone.
+func (c *MachineSpireEntryController) deleteOrphanedSiblings(ctx context.Context, keepName, parentID string) error {
+	entries, err := c.listManagedEntries(ctx)
+	if err != nil {
+		return err
+	}
+	var siblings []*spirev1alpha1.ClusterStaticEntry
+	for i := range entries {
+		if entries[i].Name != keepName && entries[i].Spec.ParentID == parentID {
+			siblings = append(siblings, &entries[i])
+		}
+	}
+	if len(siblings) == 0 {
+		return nil
+	}
+
+	live, err := c.liveNodeIDs(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range siblings {
+		if _, ok := live[entryNodeID(entry)]; ok {
+			continue
+		}
+		if err := c.deleteEntry(ctx, entry, "sibling entry's node record is gone"); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (c *MachineSpireEntryController) runOrphanSweep(ctx context.Context) error {
+	ticker := time.NewTicker(orphanSweepInterval)
+	defer ticker.Stop()
+	for {
+		if err := c.sweepOrphanedEntries(ctx, time.Now()); err != nil {
+			c.logger.Error("Failed to sweep orphaned ClusterStaticEntries", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+// sweepOrphanedEntries deletes managed entries older than the grace period whose node has no record.
+func (c *MachineSpireEntryController) sweepOrphanedEntries(ctx context.Context, now time.Time) error {
+	entries, err := c.listManagedEntries(ctx)
+	if err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	existing, err := c.liveNodeIDs(ctx)
+	if err != nil {
+		return err
+	}
+	// Managed entries exist only for nodes, so no node record at all means a bad read, not a fleet of orphans.
+	if len(existing) == 0 {
+		c.logger.Warn("Skipping orphaned ClusterStaticEntry sweep: no node record", "entries", len(entries))
+		return nil
+	}
+	var errs []error
+	for i := range entries {
+		entry := &entries[i]
+		if _, ok := existing[entryNodeID(entry)]; ok {
+			continue
+		}
+		if now.Sub(entry.CreationTimestamp.Time) < orphanEntryGracePeriod {
+			continue
+		}
+		if err := c.deleteEntry(ctx, entry, "entry's node has no record"); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// listManagedEntries returns the host ClusterStaticEntries this controller, or the pre-import CWE, labeled.
+func (c *MachineSpireEntryController) listManagedEntries(ctx context.Context) ([]spirev1alpha1.ClusterStaticEntry, error) {
+	list := &spirev1alpha1.ClusterStaticEntryList{}
+	if err := c.k8sClient.List(ctx, list); err != nil {
+		return nil, fmt.Errorf("failed to list cluster static entries: %w", err)
+	}
+	managed := make([]spirev1alpha1.ClusterStaticEntry, 0, len(list.Items))
+	for _, entry := range list.Items {
+		if entry.DeletionTimestamp.IsZero() && isManagedHostEntry(&entry) {
+			managed = append(managed, entry)
+		}
+	}
+	return managed, nil
+}
+
+func isManagedHostEntry(entry *spirev1alpha1.ClusterStaticEntry) bool {
+	labels := entry.GetLabels()
+	if keys.ManagedBy.Value(labels) == constants.FieldManagerMachineSpireEntry {
+		return true
+	}
+	return labels[keys.ManagedBy.Legacy()] == legacyCWEManagedBy && strings.HasPrefix(entry.Name, machineSpireEntryName(""))
+}
+
+// liveNodeIDs returns the IDs of all nodes with an NVKE record, including deleting and adopted nodes.
+func (c *MachineSpireEntryController) liveNodeIDs(ctx context.Context) (map[string]struct{}, error) {
+	nodes, err := c.nodes.ListNodes(ctx, db.NodeFilters{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list nodes: %w", err)
+	}
+	ids := make(map[string]struct{}, len(nodes))
+	for i := range nodes {
+		ids[nodes[i].ID.String()] = struct{}{}
+	}
+	return ids, nil
+}
+
+// entryNodeID returns the node ID that ends the entry's SPIFFE ID, in both the host and the TLS JWT form, or "" if it has
+// none. Matching on the SPIFFE ID rather than the name keeps an operator's entry whatever it is called.
+func entryNodeID(entry *spirev1alpha1.ClusterStaticEntry) string {
+	id, err := spiffeid.FromString(entry.Spec.SPIFFEID)
+	if err != nil {
+		return ""
+	}
+	nodeID, err := uuid.Parse(path.Base(id.Path()))
+	if err != nil {
+		return ""
+	}
+	return nodeID.String()
+}
+
+func (c *MachineSpireEntryController) deleteEntry(ctx context.Context, entry *spirev1alpha1.ClusterStaticEntry, reason string) error {
+	if err := c.k8sClient.Delete(ctx, entry, client.Preconditions{UID: &entry.UID}); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("failed to delete cluster static entry %s: %w", entry.Name, err)
+	}
+	c.logger.Info("Deleted orphaned ClusterStaticEntry",
+		"name", entry.Name, "parentID", entry.Spec.ParentID, "spiffeID", entry.Spec.SPIFFEID, "reason", reason)
+	return nil
 }
 
 func (c *MachineSpireEntryController) applyClusterStaticEntry(ctx context.Context, name, workloadSpiffeID, parentID string) error {

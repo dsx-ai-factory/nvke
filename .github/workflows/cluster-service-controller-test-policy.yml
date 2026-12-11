@@ -1,0 +1,132 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Cluster Service Controller Test Policy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'cluster-service/**'
+      - 'bootstrap/**'
+      - '.github/workflows/cluster-service/controller-test-policy.json'
+      - '.github/workflows/bootstrap/controller-test-policy.json'
+      - '.github/workflows/cluster-service-controller-test-policy.yml'
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: Cluster Service Controller Test Policy-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# A module fetch the proxy drops mid-stream falls back to the module's origin (#1481).
+env:
+  GOPROXY: https://proxy.golang.org|direct
+
+jobs:
+  controller-test-policy:
+    name: Validate controller test policy (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - module: cluster-service
+            policy: .github/workflows/cluster-service/controller-test-policy.json
+            docs: cluster-service/docs/writing-tests.md
+            testdata: cluster-service/controllers/testdata
+            packages: "./cluster-service/cmd ./cluster-service/controllers/... ./cluster-service/internal/nvkecontroller/..."
+          - module: bootstrap
+            policy: .github/workflows/bootstrap/controller-test-policy.json
+            docs: bootstrap/docs/writing-tests.md
+            testdata: bootstrap/controllers/testdata
+            packages: "./bootstrap/..."
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+
+      - name: Install Ginkgo
+        run: make -C ${{ matrix.module }} ginkgo
+
+      - name: Check fixture and unit-test allowlists
+        shell: bash
+        env:
+          POLICY_MODULE: ${{ matrix.module }}
+          POLICY_FILE: ${{ matrix.policy }}
+          POLICY_DOCS: ${{ matrix.docs }}
+          POLICY_TESTDATA: ${{ matrix.testdata }}
+          POLICY_PACKAGES: ${{ matrix.packages }}
+        run: |
+          set -euo pipefail
+          failed=0
+
+          read -r -a policy_packages <<< "${POLICY_PACKAGES}"
+          test_files="$(
+            for package in "${policy_packages[@]}"; do
+              directory="${package#./}"
+              if [[ "${directory}" == */... ]]; then
+                find "${directory%/...}" -name '*_test.go' ! -type d -print
+              else
+                find "${directory}" -maxdepth 1 -name '*_test.go' ! -type d -print
+              fi
+            done | LC_ALL=C sort
+          )"
+          while IFS= read -r file; do
+            [[ -n "${file}" ]] || continue
+            if ! jq -e --arg file "${file}" '(.ginkgoSpecs | has($file)) or (.goTestFiles | index($file) != null)' "${POLICY_FILE}" >/dev/null; then
+              echo "::error file=${file}::Test file is not in ${POLICY_FILE}. Add a YAML fixture instead."
+              echo "::error file=${file}::See ${POLICY_DOCS}"
+              failed=1
+            fi
+          done <<< "${test_files}"
+          if ((failed)); then
+            exit 1
+          fi
+
+          while IFS=$'\t' read -r file expected; do
+            actual="$(
+              "./${POLICY_MODULE}/bin/ginkgo" outline --format json "${file}" |
+                jq '[.. | objects | select(.spec == true)] | length'
+            )"
+
+            if ((actual != expected)); then
+              echo "::error file=${file}::Found ${actual} Ginkgo specs; expected ${expected}. Add a YAML fixture under ${POLICY_TESTDATA} instead."
+              failed=1
+            fi
+          done < <(
+            jq -r '.ginkgoSpecs | to_entries[] | [.key, .value] | @tsv' "${POLICY_FILE}"
+          )
+
+          expected_ordinary_tests="$(jq -r '.ordinaryGoTests[]' "${POLICY_FILE}")"
+          actual_ordinary_tests="$(
+            go test -tags=integration_test "${policy_packages[@]}" -run '^$' -list '^(Test|Benchmark|Fuzz)' |
+              awk '/^(Test|Benchmark|Fuzz)[[:alnum:]_]*$/ { print }' |
+              LC_ALL=C sort
+          )"
+          if [[ "${actual_ordinary_tests}" != "${expected_ordinary_tests}" ]]; then
+            echo "::error file=${POLICY_MODULE}/controllers::The ordinary Go test allowlist changed. Add controller coverage as YAML fixtures under ${POLICY_TESTDATA} instead."
+            echo "Expected:"
+            printf '%s\n' "${expected_ordinary_tests:-<none>}"
+            echo "Found:"
+            printf '%s\n' "${actual_ordinary_tests:-<none>}"
+            failed=1
+          fi
+
+          if ((failed)); then
+            echo "See ${POLICY_DOCS}."
+            exit 1
+          fi
+
+          echo "Controller test policy passed (${POLICY_MODULE})."

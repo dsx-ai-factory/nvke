@@ -14,7 +14,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	enums "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
+	workflowpb "go.temporal.io/api/workflow/v1"
+	"go.temporal.io/api/workflowservice/v1"
+	tc "go.temporal.io/sdk/client"
 	temporalmocks "go.temporal.io/sdk/mocks"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
@@ -60,7 +64,7 @@ func TestReconcileControlPlaneJoinsOmitsEmptyNodePoolIDFromLookupLog(t *testing.
 		},
 	}}}
 
-	started, err := r.reconcileControlPlaneJoins(t.Context(), cluster, cp)
+	started, err := r.reconcileControlPlaneJoins(t.Context(), cluster, cp, true)
 	require.NoError(t, err)
 	require.True(t, started)
 	temporalClient.AssertExpectations(t)
@@ -75,6 +79,52 @@ func TestReconcileControlPlaneJoinsOmitsEmptyNodePoolIDFromLookupLog(t *testing.
 	require.Equal(t, "test-control-plane-node", record["node_name"])
 	require.Equal(t, workflowID, record["workflow_id"])
 	require.Equal(t, runID, record["run_id"])
+}
+
+// Until kubeadm-config carries the current snapshot no join starts, but a join
+// already in flight still holds the slot, so a queued delete keeps waiting.
+func TestReconcileControlPlaneJoinsWaitsForKubeadmConfig(t *testing.T) {
+	nodeID := uuid.New()
+	workflowID := "join-node-" + nodeID.String()
+	tests := []struct {
+		name         string
+		describe     *tc.WorkflowExecutionDescription
+		wantInFlight bool
+	}{
+		{name: "a ready node doesn't start"},
+		{
+			name: "a join in flight still holds the slot",
+			describe: &tc.WorkflowExecutionDescription{RawResponse: &workflowservice.DescribeWorkflowExecutionResponse{
+				WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{Status: enums.WORKFLOW_EXECUTION_STATUS_RUNNING},
+			}},
+			wantInFlight: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			temporalClient := &temporalmocks.Client{}
+			if tt.describe == nil {
+				temporalClient.On("DescribeWorkflow", mock.Anything, workflowID, "").
+					Return(nil, serviceerror.NewNotFound("workflow not found")).Once()
+			} else {
+				temporalClient.On("DescribeWorkflow", mock.Anything, workflowID, "").Return(tt.describe, nil).Once()
+			}
+			r := &reconciler{logger: slog.New(slog.DiscardHandler), controllerTemporalClient: temporalClient}
+			cluster := db.Cluster{ID: uuid.New(), Conditions: db.ClusterConditions{Provisioned: db.NewCondition(true, "provisioned")}}
+			cp := &controlPlane{nodes: []db.Node{{
+				ID: nodeID, ControlPlane: true,
+				Conditions: db.NodeConditions{ReadyToJoin: db.NewCondition(true, "ready")},
+			}}}
+
+			inFlight, err := r.reconcileControlPlaneJoins(t.Context(), cluster, cp, false)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantInFlight, inFlight)
+			if tt.wantInFlight {
+				assert.Equal(t, joinWaitRequeueInterval, r.requeue, "a held join checks back")
+			}
+			temporalClient.AssertExpectations(t) // ExecuteWorkflow is never called
+		})
+	}
 }
 
 func TestControlPlaneJoinCandidates(t *testing.T) {
@@ -129,6 +179,9 @@ func TestSelectControlPlaneJoin(t *testing.T) {
 	nodeA := readyNode("cp-a", base)
 	nodeB := readyNode("cp-b", base.Add(1*time.Minute))
 	nodeC := readyNode("cp-c", base.Add(2*time.Minute))
+	// A node whose delete was accepted but whose teardown hasn't started.
+	leaving := readyNode("cp-leaving", base.Add(-time.Minute))
+	leaving.Conditions.DeleteRequested = db.NewCondition(true, "Delete accepted")
 
 	tests := []struct {
 		name       string
@@ -213,6 +266,31 @@ func TestSelectControlPlaneJoin(t *testing.T) {
 			},
 			wantNodeID: nodeC.ID,
 			wantOK:     true,
+		},
+		{
+			// Retrying it would hold the slot again, and the delete queued behind
+			// the slot would never start.
+			name:       "never retries a node whose delete was accepted",
+			candidates: []joinCandidate{{node: leaving, status: joinStatusExhausted, closeTime: base}},
+			wantOK:     false,
+		},
+		{
+			name: "never starts a node whose delete was accepted",
+			candidates: []joinCandidate{
+				{node: leaving, status: joinStatusNotStarted},
+				{node: nodeB, status: joinStatusNotStarted},
+			},
+			wantNodeID: nodeB.ID,
+			wantOK:     true,
+		},
+		{
+			// Joins stay serial: its join is still changing etcd membership.
+			name: "a join in flight for a node whose delete was accepted still holds the slot",
+			candidates: []joinCandidate{
+				{node: leaving, status: joinStatusJoining},
+				{node: nodeB, status: joinStatusNotStarted},
+			},
+			wantOK: false,
 		},
 	}
 

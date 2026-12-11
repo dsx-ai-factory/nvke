@@ -146,8 +146,11 @@ a row.`,
 
 // planSummary renders a plan as Markdown.
 func planSummary(plan *qualification.Plan, dryRun bool) string {
-	overridden := func(name string) string {
-		if contains(plan.Overrides, name) {
+	// What an override chose is read from each entry, because a version
+	// override reaches only the streams on its minor and the plan's Overrides
+	// names it for all of them.
+	overridden := func(v qualification.ComponentVersion) string {
+		if v.Overridden {
 			return "yes"
 		}
 		return ""
@@ -228,14 +231,23 @@ func parameters(b *strings.Builder, p qualification.Parameters) {
 	if p.MonitoringWorkers != 0 {
 		parts = append(parts, "monitoring workers "+code(strconv.Itoa(p.MonitoringWorkers)))
 	}
+	if p.TenantControlPlaneNodes != 0 {
+		parts = append(parts, "tenant control-plane nodes "+code(strconv.Itoa(p.TenantControlPlaneNodes)))
+	}
+	if p.MinWorkerReadyPercent != 0 {
+		parts = append(parts, "min worker ready "+code(strconv.Itoa(p.MinWorkerReadyPercent)+"%"))
+	}
+	if p.WorkerReadinessGraceMinutes != nil {
+		parts = append(parts, "worker readiness grace "+code(strconv.Itoa(*p.WorkerReadinessGraceMinutes)+"m"))
+	}
 	if p.SuiteTimeoutMinutes != 0 {
 		parts = append(parts, "suite timeout "+code(strconv.Itoa(p.SuiteTimeoutMinutes)+"m"))
 	}
 	if p.TestGridGroup != "" {
 		parts = append(parts, "TestGrid group "+code(p.TestGridGroup))
 	}
-	if len(p.KapsBenchRunSpecs) > 0 {
-		parts = append(parts, "kaps-bench run specs "+code(strings.Join(p.KapsBenchRunSpecs, ",")))
+	if len(p.KapsBenchRecipes) > 0 {
+		parts = append(parts, "kaps-bench recipes "+code(strings.Join(p.KapsBenchRecipes, ",")))
 	}
 	if len(parts) > 0 {
 		fmt.Fprintf(b, "\n%s\n", strings.Join(parts, " · "))
@@ -244,13 +256,13 @@ func parameters(b *strings.Builder, p qualification.Parameters) {
 
 // entries writes one table of resolved entries, or nothing for none rather than
 // a header over no rows.
-func entries(b *strings.Builder, kind string, versions []qualification.ComponentVersion, overridden func(string) string) {
+func entries(b *strings.Builder, kind string, versions []qualification.ComponentVersion, overridden func(qualification.ComponentVersion) string) {
 	if len(versions) == 0 {
 		return
 	}
 	fmt.Fprintf(b, "\n| %s | Version | URL | Overridden |\n|---|---|---|---|\n", kind)
 	for _, v := range versions {
-		row(b, text(v.Name), code(v.Version), code(location(v.URL)), overridden(v.Name))
+		row(b, text(v.Name), code(v.Version), code(location(v.URL)), overridden(v))
 	}
 }
 

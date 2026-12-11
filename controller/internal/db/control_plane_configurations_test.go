@@ -240,6 +240,28 @@ func TestComputeControlPlaneRolloutChanges(t *testing.T) {
 			},
 		},
 		{
+			name: "each component's extraArgs, as JSON",
+			mut: func(s db.ControlPlaneConfigSpec) db.ControlPlaneConfigSpec {
+				s.APIServerExtraArgs = map[string]string{"feature-gates": "A=true", "v": "2"}
+				s.ControllerManagerExtraArgs = map[string]string{"v": "2"}
+				s.SchedulerExtraArgs = map[string]string{"v": "2"}
+				return s
+			},
+			want: []db.ControlPlaneRolloutChange{
+				{Field: "apiServer.extraArgs", From: "{}", To: `{"feature-gates":"A=true","v":"2"}`},
+				{Field: "controllerManager.extraArgs", From: "{}", To: `{"v":"2"}`},
+				{Field: "scheduler.extraArgs", From: "{}", To: `{"v":"2"}`},
+			},
+		},
+		{
+			name: "empty extraArgs equal none",
+			mut: func(s db.ControlPlaneConfigSpec) db.ControlPlaneConfigSpec {
+				s.SchedulerExtraArgs = map[string]string{}
+				return s
+			},
+			want: nil,
+		},
+		{
 			name: "non-rollout field differs is ignored",
 			mut: func(s db.ControlPlaneConfigSpec) db.ControlPlaneConfigSpec {
 				s.SystemReservedMemory = "32Gi"

@@ -120,6 +120,27 @@ func TestCheckedInEnvironmentsParseForgePerf(t *testing.T) {
 		}
 	})
 
+	t.Run("the site control-plane VIP is read from its variable", func(t *testing.T) {
+		for _, want := range []string{"10.180.12.10", ""} {
+			t.Setenv("FORGE_PERF_CONTROL_PLANE_VIP", want)
+			env, err := environment.LoadPath("forge-perf", path)
+			if err != nil {
+				t.Fatalf("loading %s: %v", path, err)
+			}
+			forge, err := Decode(env.Infrastructure)
+			if err != nil {
+				t.Fatalf("decoding %s as forge: %v", path, err)
+			}
+			site, err := forge.Site("site-1")
+			if err != nil {
+				t.Fatalf("site-1 is not usable: %v", err)
+			}
+			if site.ControlPlaneVIP != want {
+				t.Errorf("control-plane VIP = %q, want %q", site.ControlPlaneVIP, want)
+			}
+		}
+	})
+
 	t.Run("an unset instance type id fails at load naming the variable", func(t *testing.T) {
 		t.Setenv(idVariable, "")
 		_, err := environment.LoadPath("forge-perf", path)

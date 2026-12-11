@@ -174,6 +174,8 @@ type tenantToolRun struct {
 	dir, kubeconfig, data, recipe string
 	// stopGrace is how long a canceled command has from SIGTERM to SIGKILL, aicrKillGrace when zero.
 	stopGrace time.Duration
+	// env is the NAME=value entries this run's commands get on top of the environment try builds.
+	env []string
 }
 
 func newAICRToolRun(ctx context.Context, test *tenantTest, plan tenantGPURuntimePlan, lifetime time.Duration) *tenantToolRun {
@@ -240,17 +242,13 @@ func aicrTokenWarning(expiresAt time.Time, known bool, deadline time.Time, hasDe
 
 // try runs a command against the tenant and returns an error carrying the
 // end of its output. The environment is built rather than inherited: the
-// runner's carries the lane's secrets, which nothing run here needs.
+// runner's carries the lane's secrets, which nothing run here needs beyond
+// the entries a run names in env.
 func (r *tenantToolRun) try(ctx context.Context, dir, name string, args ...string) error {
 	out := &tailBuffer{limit: aicrOutputBytes}
 	command := exec.CommandContext(ctx, name, args...)
 	command.Dir = dir
-	command.Env = []string{
-		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + r.dir,
-		"TMPDIR=" + r.dir,
-		"KUBECONFIG=" + r.kubeconfig,
-	}
+	command.Env = r.environ()
 	command.Stdout = io.MultiWriter(GinkgoWriter, out)
 	command.Stderr = command.Stdout
 	// deploy.sh starts helm and kubectl, which hold the output pipe. Killing
@@ -285,6 +283,30 @@ func (r *tenantToolRun) try(ctx context.Context, dir, name string, args ...strin
 		return fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "), err, lastLines(out.String(), aicrOutputLines))
 	}
 	return nil
+}
+
+// output runs a short command against the tenant from its run dir and returns its trimmed standard output.
+func (r *tenantToolRun) output(ctx context.Context, name string, args ...string) (string, error) {
+	var stderr strings.Builder
+	command := exec.CommandContext(ctx, name, args...)
+	command.Dir = r.dir
+	command.Env = r.environ()
+	command.Stderr = &stderr
+	out, err := command.Output()
+	if err != nil {
+		return "", fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "), err, lastLines(string(out)+stderr.String(), aicrOutputLines))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// environ returns the environment a command against the tenant runs with, the run's env entries last.
+func (r *tenantToolRun) environ() []string {
+	return append([]string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + r.dir,
+		"TMPDIR=" + r.dir,
+		"KUBECONFIG=" + r.kubeconfig,
+	}, r.env...)
 }
 
 // killGrace returns how long a canceled command's process groups have between SIGTERM and SIGKILL.

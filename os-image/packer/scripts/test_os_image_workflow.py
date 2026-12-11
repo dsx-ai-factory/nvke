@@ -172,6 +172,31 @@ class OSImageWorkflowTest(unittest.TestCase):
         )
 
     @unittest.skipUnless(shutil.which("jq"), "the matrix step needs jq")
+    def test_only_a_branch_build_may_take_ubuntu_from_the_live_archive(self):
+        # A bake takes Ubuntu from the live archive unless it names the
+        # snapshot. A tag builds a release, which must be reproducible: it
+        # names the snapshot, and refuses a manual run's archive before any
+        # leg starts.
+        self.assertIn("UBUNTU_SOURCE: ${{ github.event.inputs.ubuntu_source || "
+                      "(startsWith(github.ref, 'refs/tags/') && 'snapshot' || '') }}\n", self.workflow)
+        source_input = self.workflow.split("      ubuntu_source:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("default: archive\n", source_input)
+        pick = self.step("      - name: Pick\n", "\n  validate-packer:")
+        self.assertIn("TAG: ${{ startsWith(github.ref, 'refs/tags/') }}", pick)
+        script = textwrap.dedent(pick.split("run: |\n", 1)[1])
+        for source, tag, refused in (("snapshot", "true", False), ("snapshot", "false", False),
+                                     ("archive", "false", False), ("archive", "true", True)):
+            with self.subTest(source=source, tag=tag), tempfile.NamedTemporaryFile() as output:
+                result = subprocess.run(
+                    ["bash", "-c", script],
+                    env={**os.environ, "WANT": "", "UBUNTU_SOURCE": source, "TAG": tag,
+                         "GITHUB_OUTPUT": output.name},
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode != 0, refused, result.stdout + result.stderr)
+                self.assertEqual("legs=" in Path(output.name).read_text(), not refused)
+
+    @unittest.skipUnless(shutil.which("jq"), "the matrix step needs jq")
     def test_beta_tag_bakes_every_flavor_non_fde_only(self):
         # A beta is qualified on non-FDE images alone, so baking FDE would hold
         # KVM runners for images nothing reads. It is qualified on the 26.04

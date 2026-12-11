@@ -1,0 +1,16 @@
+apiVersion: service.nvke.nvidia.com/v1
+kind: NVKECluster
+metadata:
+  name: cluster-1
+  namespace: default
+spec:
+  clusterNetwork:
+    pods:
+      cidrBlocks: [10.244.0.0/16]
+    services:
+      cidrBlocks: [10.96.0.0/12]
+  release:
+    channel:
+      name: stable
+      version: "1.36"
+  controlPlaneClass: standard

@@ -11,13 +11,14 @@
 #   resolve                            the controller, capi-provisioned and nvkectl, and the run's shape
 #   controller-image                   the name the published controller is under
 #   site-inputs                        build and stage what the node runs
+#   kaps-bench-recipes                 validate the stream's kaps-bench recipes and pin their package
 #   config                             write the e2e config the suite reads
 #   run                                run the suite
 #   withhold [DIR]                     scrub credentials from what the run wrote
 #   artifacts                          list what the suite wrote, for qualify local to collect
 #
 # A step reads its inputs from the environment and writes what it resolves as
-# NAME=value lines to $STEP_ENV, which is $GITHUB_ENV in a workflow. Each later
+# NAME=value lines to $STEP_ENV, by default $GITHUB_ENV in a workflow. Each later
 # step reads them back from its environment. Messages go to stderr.
 #
 # Runs on the bash macOS ships, 3.2, as well as on the runner's.
@@ -82,7 +83,7 @@ inputs() {
   case "$1" in
     stream-env) echo QUALIFY_E2E_SITE_CONTROLLER_VERSION ;;
     resolve)
-      echo SITE_NVKE_CONTROLLER_VERSION NVKE_CONTROLLER_VERSION_STRATEGY PLAN_COMMIT \
+      echo SITE_NVKE_CONTROLLER_VERSION NVKE_CONTROLLER_VERSION_STRATEGY PLAN_COMMIT QUALIFY_E2E_SITE_CONTROLLER_VERSION \
         SITE_STAGE DRY_RUN SITE_IMAGE_REGISTRY QUALIFY_E2E_NGC_ORG NGC_API_KEY \
         ARCH PROVIDER GPU UBUNTU OS_IMAGE_AMD64 OS_IMAGE_BOOTLOADER_AMD64 OS_IMAGE_ARM64 OS_IMAGE_BOOTLOADER_ARM64 \
         KUBERNETES_VERSION CNI_OVN_VERSION KIND_VERSION CLUSTERCTL_VERSION NERDCTL_VERSION \
@@ -94,6 +95,7 @@ inputs() {
         SITE_ARCH SITE_CLI_BUILD CLI_VERSION SITE_IMAGES CAPI_PROVISIONED_VERSION SITE_PROVISIONED_BUILD \
         SITE_INPUTS
       ;;
+    kaps-bench-recipes) echo E2E_KAPS_BENCH_RECIPES E2E_KAPS_BENCH_DIR E2E_TENANT_WORKERS ;;
     config)
       echo NODE_USER SITE_NVKECTL SITE_DEPLOY_PATH_REF SITE_IMAGES SITE_NVKE_CONTROLLER_REPOSITORY \
         SITE_INPUTS KEEP_SITE KEEP_TENANT NODE_KEY_DIR DRY_RUN
@@ -101,10 +103,11 @@ inputs() {
     # The controller's name is the suite's, not this script's: empty leaves it
     # on nvke-controller, and a release from before the rename needs it named.
     run)
-      echo KEEP_SITE KEEP_TENANT DRY_RUN SITE_TENANT_EXCLUDE SITE_STAGE SITE_NVKE_CONTROLLER_VERSION CLI_VERSION \
+      echo KEEP_SITE KEEP_TENANT DRY_RUN SITE_TENANT_EXCLUDE SITE_STAGE SITE_NVKE_CONTROLLER_VERSION NVKE_CONTROLLER_COMMIT CLI_VERSION \
         CAPI_PROVISIONED_VERSION OS_IMAGE_VERSIONS CAPABILITIES SITE_ENVIRONMENT \
         NVKE_CONTROLLER_NAMESPACE NVKE_CONTROLLER_SERVICE E2E_TENANT_WORKERS E2E_MONITORING_WORKERS \
-        SUITE_TIMEOUT_MINUTES TENANT_GPU_RUNTIME E2E_KAPS_BENCH_RUN_SPECS E2E_KAPS_BENCH_DIR
+        E2E_TENANT_CONTROL_PLANE_NODES E2E_MIN_WORKER_READY_PERCENT E2E_WORKER_READINESS_GRACE_MINUTES SUITE_TIMEOUT_MINUTES TENANT_GPU_RUNTIME E2E_KAPS_BENCH_RECIPES E2E_KAPS_BENCH_DIR \
+        E2E_KAPS_BENCH_RECIPES_ROOT
       ;;
   esac
 }
@@ -121,13 +124,17 @@ require_inputs() {
 
 # What the suite writes in its package directory, and the ones of them that
 # are text and so can carry a credential in an error message.
+# qualify-e2e-artifacts is the suite's -e2e.artifacts-dir: kube-bench results
+# from a run that installs the GPU runtime. It is collected locally, not
+# uploaded; the scan's summary is in qualify-e2e.log.
 artifacts=(qualify-e2e.log qualify-e2e.junit.xml qualify-e2e.report.json
-  nvkectl-diagnostics.tar.gz tenant-diagnostics.json site-cluster-state.txt kaps-bench-results.tar.gz)
+  nvkectl-diagnostics.tar.gz tenant-diagnostics.json site-cluster-state.txt kaps-bench-results.tar.gz
+  qualify-e2e-artifacts)
 scrubbed=(qualify-e2e.log qualify-e2e.junit.xml qualify-e2e.report.json tenant-diagnostics.json site-cluster-state.txt)
 
 # One entry per stream of every combination. A stream's parameters are what
 # its run is configured with: the environment file, the tenant's workers,
-# the suite's timeout and the kaps-bench run specs. job_timeout_minutes is
+# the suite's timeout and the kaps-bench recipes. job_timeout_minutes is
 # what the job's timeout-minutes reads, so it is derived here from the suite's
 # timeout with the rest.
 matrix_entries() {
@@ -168,8 +175,11 @@ matrix_entries() {
           environment: ($s.parameters.environment // ""),
           tenant_workers: (($s.parameters.tenantWorkers // 0) | if . == 0 then "" else tostring end),
           monitoring_workers: (($s.parameters.monitoringWorkers // 0) | if . == 0 then "" else tostring end),
+          tenant_control_plane_nodes: (($s.parameters.tenantControlPlaneNodes // 0) | if . == 0 then "" else tostring end),
+          min_worker_ready_percent: (($s.parameters.minWorkerReadyPercent // 0) | if . == 0 then "" else tostring end),
+          worker_readiness_grace_minutes: (if $s.parameters.workerReadinessGraceMinutes == null then "" else ($s.parameters.workerReadinessGraceMinutes | tostring) end),
           suite_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // 0) | if . == 0 then "" else tostring end),
-          kaps_bench_run_specs: (($s.parameters.kapsBenchRunSpecs // []) | join(",")),
+          kaps_bench_recipes: (($s.parameters.kapsBenchRecipes // []) | join(",")),
           job_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // $suite) + $overhead),
           job_timeout_minutes_gpu_runtime: (($s.parameters.suiteTimeoutMinutes // $suite) + $overhead + $gpu_runtime)
         }
@@ -231,13 +241,16 @@ step_stream_env() {
   emit UBUNTU "$(field ubuntu)"
   emit CAPI_PROVISIONED_VERSION "$(field capi_provisioned)"
   # The stream's run settings. Empty leaves the run as it is for a stream that
-  # names none: the provider's environment, a one worker tenant with no
-  # monitoring node, the default suite timeout and no kaps-bench.
+  # names none: the provider's environment, a tenant of one control plane and
+  # one worker with no monitoring node, the default suite timeout and no kaps-bench.
   emit E2E_ENVIRONMENT "$(field environment)"
   emit E2E_TENANT_WORKERS "$(field tenant_workers)"
   emit E2E_MONITORING_WORKERS "$(field monitoring_workers)"
+  emit E2E_TENANT_CONTROL_PLANE_NODES "$(field tenant_control_plane_nodes)"
+  emit E2E_MIN_WORKER_READY_PERCENT "$(field min_worker_ready_percent)"
+  emit E2E_WORKER_READINESS_GRACE_MINUTES "$(field worker_readiness_grace_minutes)"
   emit SUITE_TIMEOUT_MINUTES "$(field suite_timeout_minutes)"
-  emit E2E_KAPS_BENCH_RUN_SPECS "$(field kaps_bench_run_specs)"
+  emit E2E_KAPS_BENCH_RECIPES "$(field kaps_bench_recipes)"
 }
 
 # nvkectl is a client of the controller it bootstraps, so the two have to agree
@@ -259,12 +272,27 @@ step_stream_env() {
 # controller -- it carries the controller's own chart -- so that
 # version's controller/<version> release tag is fetched for the suite
 # to export it from.
+#
+# Either way the full commit the controller comes from is emitted as
+# NVKE_CONTROLLER_COMMIT, and the suite hands it to kaps-bench as the
+# subject of every run it publishes. A version names a release; only a
+# commit names the code, and the code between two runs' commits is what
+# kaps-insight reads when it explains why a KPI moved. A run published
+# without one has no code range to read, so a regression gets a verdict
+# and no explanation.
+#
+# Not SITE_NVKE_CONTROLLER_COMMIT, which would read as the obvious name:
+# controller/test/e2e/Makefile already takes that one from the environment
+# as the twelve-character GIT_VERSION a built controller image is tagged and
+# built with, and site-inputs runs after this step with $GITHUB_ENV in its
+# environment. The same name here would change that build as a side effect.
 resolve_controller() {
   if [ -z "${SITE_NVKE_CONTROLLER_VERSION}" ]; then
     local version
     version="$(git rev-parse --short=12 HEAD)"
     emit SITE_NVKE_CONTROLLER_BUILD 1
     emit SITE_NVKE_CONTROLLER_VERSION "${version}"
+    emit NVKE_CONTROLLER_COMMIT "$(git rev-parse HEAD)"
     say "building the controller from ${version}"
     return
   fi
@@ -293,23 +321,39 @@ resolve_controller() {
     want="refs/tags/${tag}:refs/tags/${tag}"
     missing="no ${tag} release tag; the deploy path is exported from the controller's own commit"
   fi
-  if git cat-file -e "${have}^{commit}" 2>/dev/null; then
+  if ! git cat-file -e "${have}^{commit}" 2>/dev/null; then
+    # The workflow's checkout is shallow and tagless, and without credentials,
+    # hence the one-off header.
+    local auth=()
+    if [ -n "${GITHUB_ACTIONS:-}" ] && [ -n "${GITHUB_TOKEN:-}" ]; then
+      local basic
+      basic="$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 | tr -d '\n')"
+      echo "::add-mask::${basic}"
+      auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${basic}")
+    fi
+    # A depth in a full clone would make it shallow, which a workstation's
+    # clone has no reason to become.
+    local depth=()
+    [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=1)
+    git ${auth[@]+"${auth[@]}"} fetch --no-tags ${depth[@]+"${depth[@]}"} "${FETCH_REMOTE:-origin}" "${want}" || fail "${missing}"
+  fi
+
+  # The commit the deploy path is exported from is the controller's own,
+  # except in one case. QUALIFY_E2E_SITE_CONTROLLER_VERSION installs another
+  # controller than the plan names (see stream-env), and under commitDescribe
+  # the deploy path stays at the plan's commit, which is then not the commit
+  # the installed controller was built from. No commit is better than that
+  # one: a run published under the wrong commit is explained from code it
+  # never ran. Under a tag the override has its own controller/<version> tag,
+  # fetched above, so its commit is the right one.
+  if [ "${NVKE_CONTROLLER_VERSION_STRATEGY}" = commitDescribe ] && [ -n "${QUALIFY_E2E_SITE_CONTROLLER_VERSION}" ]; then
+    emit NVKE_CONTROLLER_COMMIT ""
+    say "QUALIFY_E2E_SITE_CONTROLLER_VERSION installs ${SITE_NVKE_CONTROLLER_VERSION} in place of the plan's controller, so its commit is unknown and kaps-bench records none"
     return
   fi
-  # The workflow's checkout is shallow and tagless, and without credentials,
-  # hence the one-off header.
-  local auth=()
-  if [ -n "${GITHUB_ACTIONS:-}" ] && [ -n "${GITHUB_TOKEN:-}" ]; then
-    local basic
-    basic="$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 | tr -d '\n')"
-    echo "::add-mask::${basic}"
-    auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${basic}")
-  fi
-  # A depth in a full clone would make it shallow, which a workstation's
-  # clone has no reason to become.
-  local depth=()
-  [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=1)
-  git ${auth[@]+"${auth[@]}"} fetch --no-tags ${depth[@]+"${depth[@]}"} "${FETCH_REMOTE:-origin}" "${want}" || fail "${missing}"
+  local commit
+  commit="$(git rev-parse --verify "${have}^{commit}")" || fail "could not read the commit ${have} names"
+  emit NVKE_CONTROLLER_COMMIT "${commit}"
 }
 
 # Two checks that each cost a second and each save a run: the ref the
@@ -596,6 +640,34 @@ step_site_inputs() {
     SITE_INPUTS="${SITE_INPUTS}"
 }
 
+# Each recipe is validated here, filling the package cache, since the suite's
+# kaps-bench has no registry login. Later recipes and the suite read the
+# package pinned to the digest the first validate resolved.
+step_kaps_bench_recipes() {
+  [ -n "${E2E_TENANT_WORKERS}" ] || fail "kaps-bench recipes need the stream's tenantWorkers, which kaps-bench takes as NODE_COUNT"
+  local root recipe recipes verdict revision="" digest=""
+  root="$(make --no-print-directory print-KAPS_RECIPES_ROOT)"
+  IFS=, read -r -a recipes <<<"${E2E_KAPS_BENCH_RECIPES}"
+  for recipe in "${recipes[@]}"; do
+    if ! verdict="$("${E2E_KAPS_BENCH_DIR}/kaps-bench" validate "${recipe}" --recipes-root "${root}" \
+      --cache-dir "${E2E_KAPS_BENCH_DIR}/cache" --env "NODE_COUNT=${E2E_TENANT_WORKERS}")" ||
+      [ "$(jq -r '.status' <<<"${verdict}")" != ok ]; then
+      fail "kaps-bench validate ${recipe} failed: ${verdict}"
+    fi
+    if [ -z "${revision}" ]; then
+      revision="$(jq -r '.recipes.revision // empty' <<<"${verdict}")"
+      digest="$(jq -r '.recipes.digest // empty' <<<"${verdict}")"
+      if [ -z "${revision}" ] || [ -z "${digest}" ]; then
+        fail "kaps-bench validate ${recipe} named no recipe package: ${verdict}"
+      fi
+      root="${root%:*}:${revision}@${digest}"
+    fi
+  done
+  emit E2E_KAPS_BENCH_RECIPES_ROOT "${root}"
+  emit KAPS_BENCH_RECIPES_REVISION "${revision}"
+  emit KAPS_BENCH_RECIPES_DIGEST "${digest}"
+}
+
 # Where each staged image came from, and nothing else. Versions are
 # -e2e.versions keys, the jump host is the resolved site's and comes
 # from that provider's environment file, and every secret is read from
@@ -715,14 +787,17 @@ log_to() {
 step_run() {
   cd "${e2e}"
   # A run that was interrupted, or the suite run by hand, leaves its outputs
-  # here, and the artifacts step would collect them as this run's.
-  rm -f "${artifacts[@]}" site-bundle*
+  # here, and the artifacts step would collect them as this run's. -r because
+  # qualify-e2e-artifacts is a directory, which -f alone fails on.
+  rm -rf "${artifacts[@]}" site-bundle*
   # GitHub masks a secret as it is stored, so a withheld URL's host, named
   # alone in an error, would reach the job log, which this public
   # repository publishes. withhold covers the artifacts.
   if [ -n "${GITHUB_ACTIONS:-}" ]; then
     local var host
     while IFS= read -r var; do
+      # GitHub masks the password itself, and its host would be a fragment of it.
+      [ "${var}" != KB_OPENSEARCH_PASS ] || continue
       host="$(host_of "${!var:-}")"
       [ -z "${host}" ] || echo "::add-mask::${host}"
     done < <(withheld_vars)
@@ -738,11 +813,22 @@ step_run() {
   local workers=()
   [ -z "${E2E_TENANT_WORKERS}" ] || workers=(-e2e.tenant-workers="${E2E_TENANT_WORKERS}")
   [ -z "${E2E_MONITORING_WORKERS}" ] || workers+=(-e2e.monitoring-workers="${E2E_MONITORING_WORKERS}")
+  [ -z "${E2E_TENANT_CONTROL_PLANE_NODES}" ] || workers+=(-e2e.tenant-control-plane-nodes="${E2E_TENANT_CONTROL_PLANE_NODES}")
+  [ -z "${E2E_MIN_WORKER_READY_PERCENT}" ] || workers+=(-e2e.min-worker-ready-percent="${E2E_MIN_WORKER_READY_PERCENT}")
+  [ -z "${E2E_WORKER_READINESS_GRACE_MINUTES}" ] || workers+=(-e2e.worker-readiness-grace="${E2E_WORKER_READINESS_GRACE_MINUTES}m")
   local gpu_runtime=()
   [ "${TENANT_GPU_RUNTIME}" != "true" ] || gpu_runtime=(-e2e.tenant-gpu-runtime)
   local kaps_bench=()
-  [ -z "${E2E_KAPS_BENCH_RUN_SPECS}" ] || kaps_bench+=(-e2e.kaps-bench-run-specs="${E2E_KAPS_BENCH_RUN_SPECS}")
+  [ -z "${E2E_KAPS_BENCH_RECIPES}" ] || kaps_bench+=(-e2e.kaps-bench-recipes="${E2E_KAPS_BENCH_RECIPES}")
   [ -z "${E2E_KAPS_BENCH_DIR}" ] || kaps_bench+=(-e2e.kaps-bench-dir="${E2E_KAPS_BENCH_DIR}")
+  [ -z "${E2E_KAPS_BENCH_RECIPES_ROOT}" ] || kaps_bench+=(-e2e.kaps-bench-recipes-root="${E2E_KAPS_BENCH_RECIPES_ROOT}")
+  # Its own flag rather than a key in -e2e.versions. Every key there is an
+  # entry release/registry.yaml resolves, which is what keeps the plan, an
+  # override and the suite one grammar, and a commit is no such entry. Empty
+  # when resolve could not name the commit, and then kaps-bench's runs name
+  # none.
+  local commit=()
+  [ -z "${NVKE_CONTROLLER_COMMIT}" ] || commit=(-e2e.controller-commit="${NVKE_CONTROLLER_COMMIT}")
   # -v so a green run keeps its output. Without it `go test` buffers a
   # passing package's stdout and throws it away, which is what run
   # 36033032946 did: the first successful bootstrap on hardware, and
@@ -788,6 +874,7 @@ step_run() {
       [ -z "${workers[*]:-}" ] || echo "  ${workers[*]}"
       [ -z "${gpu_runtime[*]:-}" ] || echo "  ${gpu_runtime[*]}"
       [ -z "${kaps_bench[*]:-}" ] || echo "  ${kaps_bench[*]}"
+      [ -z "${commit[*]:-}" ] || echo "  ${commit[*]}"
       echo "  -ginkgo.timeout=${ginkgo_timeout} -timeout ${go_timeout}"
       echo "  keep: ${keep[*]:-no}"
       echo "  keep tenants: ${KEEP_TENANT}"
@@ -808,19 +895,21 @@ step_run() {
     -e2e.site-stage="${SITE_STAGE}" \
     -e2e.versions="${versions}" \
     -e2e.capabilities="${CAPABILITIES}" \
-    ${keep[@]+"${keep[@]}"} ${workers[@]+"${workers[@]}"} ${gpu_runtime[@]+"${gpu_runtime[@]}"} ${kaps_bench[@]+"${kaps_bench[@]}"} 2>&1 | log_to qualify-e2e.log
+    -e2e.artifacts-dir=qualify-e2e-artifacts \
+    ${keep[@]+"${keep[@]}"} ${workers[@]+"${workers[@]}"} ${gpu_runtime[@]+"${gpu_runtime[@]}"} ${kaps_bench[@]+"${kaps_bench[@]}"} \
+    ${commit[@]+"${commit[@]}"} 2>&1 | log_to qualify-e2e.log
 }
 
-# The variables withhold scrubs and run masks.
+# The variables withhold scrubs, and run masks all but KB_OPENSEARCH_PASS.
 withheld_vars() {
-  compgen -v | grep -E '_JUMP_HOST$|^SSA_ISSUER$|^DSX_.*_API$' || true
+  compgen -v | grep -E '_JUMP_HOST$|^SSA_ISSUER$|^DSX_.*_API$|^KB_OPENSEARCH_URL$|^KB_OPENSEARCH_PASS$' || true
 }
 
 # The host a URL names, which an error can carry without the rest of the
 # URL: a DNS lookup, a certificate that does not match. Whitespace goes
 # first, or it hides the port, and an IPv6 address loses its brackets.
 host_of() {
-  printf '%s' "$1" | tr -d '[:space:]' | sed -E 's|^[A-Za-z][A-Za-z0-9+.-]*://||; s|[/?#].*$||; s|:[0-9]*$||; s|^\[(.*)\]$|\1|'
+  printf '%s' "$1" | tr -d '[:space:]' | sed -E 's|^[A-Za-z][A-Za-z0-9+.-]*://||; s|[/?#].*$||; s|^.*@||; s|:[0-9]*$||; s|^\[(.*)\]$|\1|'
 }
 
 # The suite names the jump host in its own errors ("not reachable
@@ -828,7 +917,8 @@ host_of() {
 # errors it returns. Both land in the log and the JUnit report, and
 # GitHub masks a secret in the job log but not in an uploaded artifact.
 # A DSX API host names its datahall and reaches the same places, in the
-# provider's errors and in any issuer built on it.
+# provider's errors and in any issuer built on it. kaps-bench names its
+# OpenSearch endpoint in its log and in a failed connection's error.
 #
 # Every declared host: a run reaches one of them, and which one is not
 # worth branching on here. Discovered by suffix rather than listed, so a
@@ -839,7 +929,7 @@ host_of() {
 # to notice.
 step_withhold() {
   cd "${1:-${e2e}}"
-  local var raw trimmed form value f
+  local var raw trimmed forms form value f
   while IFS= read -r var; do
     raw="${!var:-}"
     [ -n "${raw}" ] || continue
@@ -848,7 +938,15 @@ step_withhold() {
     # slash reaches an error without it and a single literal match
     # would leave that form in the artifact. Then the host alone.
     trimmed="$(printf '%s' "${raw}" | sed 's#^[[:space:]]*##; s#[[:space:]]*$##; s#/*$##')"
-    for form in "${raw}" "${trimmed}" "$(host_of "${raw}")"; do
+    forms=("${raw}" "${trimmed}" "$(host_of "${raw}")")
+    if [ "${var}" = KB_OPENSEARCH_PASS ]; then
+      # Each line of the password is replaced whole: sed matches within a line, and a host is a fragment.
+      forms=()
+      while IFS= read -r form; do
+        forms+=("${form}")
+      done <<<"${raw}"
+    fi
+    for form in "${forms[@]}"; do
       [ -n "${form}" ] || continue
       value="$(printf '%s' "${form}" | sed 's/[][\.*^$/]/\\&/g')"
       for f in "${scrubbed[@]}"; do
@@ -886,12 +984,13 @@ require_inputs "${step}"
     resolve) step_resolve ;;
     controller-image) step_controller_image ;;
     site-inputs) step_site_inputs ;;
+    kaps-bench-recipes) step_kaps_bench_recipes ;;
     config) step_config ;;
     run) step_run ;;
     withhold) step_withhold "$@" ;;
     artifacts) step_artifacts ;;
     *)
-      sed -n '5,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+      sed -n '5,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
       exit 2
       ;;
   esac

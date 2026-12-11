@@ -1,7 +1,7 @@
 # AGENTS.md — `os-image/`
 
-Reference node OS image (spec + Packer recipe) and the `nvke-os-image-check`
-connectivity binary.
+Reference node OS image (spec + Packer recipe), the `nvke-os-image-check`
+connectivity binary, and the `nvke-os` / `nvke-os-node` CLIs.
 
 **Module path:** `github.com/dsx-ai-factory/nvke/os-image`
 
@@ -20,7 +20,15 @@ SPEC.md                   # contract
 packer/                   # QEMU golden-image build
 files/                    # units + SPIRE template + first-boot script
 cmd/nvke-os-image-check/   # checker entrypoint
+cmd/nvke-os/              # image CLI: every verb, including build-only ones
+cmd/nvke-os-node/         # node CLI: manifest and verify only
 internal/check/           # dial + gRPC reflection / GetKubeadmStatus
+internal/oscli/           # shared command layer: usage contract, per-verb --format, exit codes
+internal/errors/          # coded errors and their banded exit statuses
+internal/runner/          # runs external programs behind an interface; Func stands in for it in tests
+internal/aptrepo/         # apt repository Engine and Signer, and their reprepro and gpg adapter
+internal/aptrepo/aptrepotest/ # in-memory Engine and Signer fakes for code above the engine
+internal/containertest/   # container-tier harness: the runtime switch, tool images, containers, fixture debs
 ```
 
 ## Versioning
@@ -36,7 +44,7 @@ qcow2, `make boot-smoke` must pass, then the disk is published to NVCR and S3
 (and under its version tag to `ghcr.io/dsx-ai-factory/nvke/os-image-*` only
 when the repository variable `NVKE_GITHUB_PUBLISH` names `os-image`). A failed bake or smoke test does not publish.
 
-`make` stamps `nvke-os-image-check` from:
+`make` stamps `nvke-os-image-check`, `nvke-os` and `nvke-os-node` from:
 
 ```bash
 git describe --tags --always --dirty --match 'v*'
@@ -45,14 +53,15 @@ git describe --tags --always --dirty --match 'v*'
 ## Commands
 
 ```bash
-make build              # stamped bin/nvke-os-image-check, and asserts the stamp took
+make build              # stamped bin/{nvke-os-image-check,nvke-os,nvke-os-node}, and asserts each stamp took
 make compile            # type-check every package, no binary
 make test
+NVKE_OS_CONTAINER_RUNTIME=podman make test   # also runs the container tier; unset, the tier skips
 make lint
 ```
 
-From the repository root, `make build` links the same binary into the
-repository's `bin/`, and `make version-check` runs it with `--version`.
+From the repository root, `make build` links the same binaries into the
+repository's `bin/`, and `make version-check` runs each with `--version`.
 
 ## Constraints
 
@@ -72,8 +81,9 @@ repository's `bin/`, and `make version-check` runs it with `--version`.
 - Keep the generic image target's TCG development path. `image-native` requires
   usable native KVM; CI uses matching Linux KVM runners for both architectures.
   Package builds execute Linux kubeadm; matching Linux hosts build locally,
-  while Linux and Apple Silicon macOS hosts otherwise use the separate NixOS
-  package-builder VM (`package-builder.sh` rejects Intel macOS). The shared
+  other Linux hosts use the separate NixOS package-builder VM, and Apple
+  Silicon macOS hosts use nixpkgs' stock Linux builder with the package-build
+  devShell (`package-builder.sh` rejects Intel macOS). The shared
   QEMU helper also supports HVF for boot tools on macOS, and image bakes accept
   `ACCELERATOR=hvf` on Apple silicon as a development-only path that defaults
   to the `linux-generic` kernel (see `README.md`).
@@ -81,11 +91,18 @@ repository's `bin/`, and `make version-check` runs it with `--version`.
   `flake.nix` and `nix/` define the NixOS package-builder fallback; see `nix/README.md` for the integration status and Ubuntu-linkage checks.
 - Run `make test-qemu` for QEMU selection and build-entrypoint changes; the
   module's `make test` also runs these tests.
+- Run external tools through `internal/runner`; never import `agent/pkg/utils`.
+  The one exception is the test harness `internal/containertest`, which runs
+  the container runtime and `go` with `os/exec` so that it can report their
+  raw stderr and exit codes. Run containers only through
+  `internal/containertest`, behind `NVKE_OS_CONTAINER_RUNTIME`. Test code above
+  the apt repository engine with the `aptrepotest` fakes.
 - `nvke-agent` is built as a Debian package from this checkout's `agent/` source
   at bake time (`make -C agent deb-<arch>` in `fetch-artifacts.sh`) and installed
   by dpkg with `NKE_AGENT_SKIP_START=1`. No prebuilt artifact is pulled. Its
   version is the checkout's `git describe --match 'v*'`. Keep the image's
-  SPIRE ordering in `files/nvke-agent-spire.conf`, separate from package-owned units.
+  SPIRE ordering in `files/50-nvke-identity.conf`, shipped by the
+  `nvke-node-identity` package and separate from `nvke-agent`'s own units.
 - Checker is a SPIFFE **client**. Do not embed a SPIRE server in the binary.
 - New files need the Apache-2.0 SPDX header (`make license`). Cloud-init
   user-data cannot: `#cloud-config` must be line 1, so examples live in

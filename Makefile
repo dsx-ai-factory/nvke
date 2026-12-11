@@ -56,6 +56,7 @@ LICENSE_SOURCE_FILTER = awk '!/(^|\/)vendor\// && !/(^|\/)testdata\// && !/^gene
 # public; the Go module cache supplies them after the first download.
 WORK_MODULES := agent \
                 auth \
+                bootstrap \
                 cluster-api-provider-provisioned \
                 controller \
                 controller/api \
@@ -65,7 +66,7 @@ WORK_MODULES := agent \
                 controller/hack/capd-reboot-controller \
                 cli \
                 controller/test/e2e \
-                management-engine \
+                cluster-service \
                 os-image \
                 release
 
@@ -79,7 +80,6 @@ WORK_MODULES := agent \
 # name. `build` delegates to controller/Makefile for it. controller/nico-sim
 # ships through its own Makefile and the container image.
 #
-# management-engine also delegates to its Makefile to name cmd/manager correctly.
 # cli is absent because its Makefile stamps four symbols, not one,
 # and asserts the stamp took. `build` delegates to cli/Makefile.
 CMD_MODULES := agent \
@@ -121,7 +121,7 @@ PRIVATE_MODULES :=
 #
 # The chart copies existed before this and nothing maintained them -- they were
 # committed by hand and happened to match. `licenses-check` now enforces it.
-LICENSE_DESTS := controller/deploy/charts/controller management-engine/chart
+LICENSE_DESTS := controller/deploy/charts/controller cluster-service/chart cluster-api-provider-provisioned/deploy/chart
 
 # Redistributed binaries with generated third-party attribution.
 NOTICE_MODULES := agent controller cli os-image
@@ -305,6 +305,10 @@ test-compile: ## Type-check test variants that need external services to run.
 	@cd controller/nico-sim && CGO_ENABLED=1 $(GO) vet -tags integration ./test/integration/...
 	@echo "- compile controller integration tests"
 	@cd controller && CGO_ENABLED=1 $(GO) vet -tags integration_test ./integration-test/...
+	@echo "- compile controller OpenBao tests"
+	@cd controller && CGO_ENABLED=1 $(GO) vet -tags openbao_integration ./test/openbao/...
+	@echo "- compile agent OpenBao tests"
+	@cd agent && CGO_ENABLED=1 $(GO) vet -tags openbao_integration ./internal/vault/...
 
 # The modules that own lint and test targets.
 #
@@ -320,9 +324,10 @@ PREFLIGHT_MODULES := controller/hack/capd-reboot-controller \
                      controller/k8s-apis \
                      agent \
                      auth \
+                     bootstrap \
                      cli \
                      controller \
-                     management-engine \
+                     cluster-service \
                      os-image \
                      release
 
@@ -354,6 +359,7 @@ CHARTS_DEPENDENTS := cli
 # matching it costs nothing.
 RACE_MODULES := agent \
                 auth \
+                bootstrap \
                 cli \
                 cluster-api-provider-provisioned \
                 controller \
@@ -399,7 +405,7 @@ preflight: ## Lint and test the modules you changed. MODULES=... to choose them 
 	build_system=no; workflows=no; shell=no; chart=no; workspace=no; licences=no; provider_manifest=no; cli_docs=no; \
 	printf '%s\n' "$$changed" | grep -qE '^Makefile$$|^make/[^/]+\.mk$$' && build_system=yes || true; \
 	printf '%s\n' "$$changed" | grep -qE '^\.github/workflows/.*\.ya?ml$$' && workflows=yes || true; \
-	printf '%s\n' "$$changed" | grep -qE '^controller/deploy/charts/|^controller/deploy/monitoring/|^controller/hack/chart-.*-assertions\.(py|sh)$$|^controller/internal/(config|controllerconfig)/|^\.github/workflows/chart\.yml$$' && chart=yes || true; \
+	printf '%s\n' "$$changed" | grep -qE '^controller/deploy/charts/|^controller/deploy/monitoring/|^controller/hack/chart-.*-assertions\.(py|sh)$$|^controller/internal/(config|controllerconfig)/|^cluster-api-provider-provisioned/(config/|deploy/chart/|hack/(chart_test\.go|package-chart\.sh)$$|Makefile$$)|^cli/internal/bootstrap/controllerdeploy/manifests/provisioned-provider\.yaml$$|^\.github/workflows/chart\.yml$$' && chart=yes || true; \
 	printf '%s\n' "$$changed" | grep -qE '^cluster-api-provider-provisioned/config/|^cli/internal/bootstrap/controllerdeploy/manifests/(provisioned-provider|capnico)\.yaml$$|^deploy/nico/capnico/capnico\.yaml$$' && provider_manifest=yes || true; \
 	printf '%s\n' "$$changed" | grep -qE '^cli/' && cli_docs=yes || true; \
 	printf '%s\n' "$$changed" | grep -qE '(^|/)(go\.mod|go\.sum)$$|^go\.work|^vendor/' && workspace=yes || true; \
@@ -536,8 +542,8 @@ build: ## Build every workspace package, and the released commands into bin/.
 	@$(MAKE) --no-print-directory -C cli build >/dev/null || exit 1
 	@cp cli/bin/nvkectl $(BIN_DIR)/ \
 		|| { echo "ERROR: cli/Makefile no longer produces bin/nvkectl."; exit 1; }
-	@echo "- building management-engine"
-	@$(MAKE) --no-print-directory -C management-engine build-bin BIN_DIR=$(BIN_DIR) VERSION=$(call cmd_version,management-engine) >/dev/null || exit 1
+	@echo "- building cluster-service"
+	@$(MAKE) --no-print-directory -C cluster-service build-bin BIN_DIR=$(BIN_DIR) VERSION=$(call cmd_version,cluster-service) >/dev/null || exit 1
 	@echo "Built into $(BIN_DIR):"
 	@ls -1 $(BIN_DIR) | sed 's/^/    /'
 
@@ -548,9 +554,11 @@ build: ## Build every workspace package, and the released commands into bin/.
 # loop cannot: make expands $(VERSION_CMD_$$b) before the shell sets b.
 VERSION_CMDS := agent:--version \
                 capd-reboot-controller:--version \
+                cluster-service-manager:--version \
                 controller:--version \
-                management-engine:--version \
+                nvke-os:--version \
                 nvke-os-image-check:--version \
+                nvke-os-node:--version \
                 nvkectl:version \
                 operator-api:--version \
                 tenant-api:--version \

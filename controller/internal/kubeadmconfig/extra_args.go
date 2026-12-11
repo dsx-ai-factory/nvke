@@ -39,6 +39,11 @@ const (
 // is rejected, because NVKE's security settings and its own rollouts depend on
 // them. feature-gates is not listed: operator gates are merged with NVKE's.
 // TestNVKESetFlagsMatchRenderer fails when the renderer and this list disagree.
+//
+// A change that adds a flag here must also write NVKE's value into existing
+// clusters' kubeadm-config, as MergeOIDCIntoClusterConfiguration does:
+// rewriteOperatorArgs never removes a listed flag, so an operator's earlier
+// value would otherwise stay there.
 func nvkeSetFlags(c component) []string {
 	switch c {
 	case componentAPIServer:
@@ -110,6 +115,55 @@ func applyExtraArgs(cc *kubeadmv1beta3.ClusterConfiguration, kubernetesVersion s
 		*t.extraArgs = merged
 	}
 	return nil
+}
+
+// rewriteOperatorArgs applies SetOperatorExtraArgsInClusterConfiguration's
+// rules to current, each component's extraArgs, and reports whether any changed.
+func rewriteOperatorArgs(kubernetesVersion string, args ExtraArgs, previous []ExtraArgs, current ExtraArgs) (ExtraArgs, bool, error) {
+	components := []component{componentAPIServer, componentControllerManager, componentScheduler}
+	rewritten := make([]map[string]string, len(components))
+	changed := false
+	for i, c := range components {
+		operator := args.of(c)
+		base := maps.Clone(current.of(c))
+		if base == nil {
+			base = map[string]string{}
+		}
+		for _, p := range previous {
+			for name := range p.of(c) {
+				if _, kept := operator[name]; !kept && !slices.Contains(nvkeSetFlags(c), name) {
+					delete(base, name)
+				}
+			}
+		}
+		delete(base, featureGatesFlag)
+		if gates := nvkeFeatureGates(c, kubernetesVersion); len(gates) > 0 {
+			base[featureGatesFlag] = formatFeatureGates(gates)
+		}
+		merged, err := mergeComponentArgs(c, kubernetesVersion, base, operator)
+		if err != nil {
+			return ExtraArgs{}, false, fmt.Errorf("%s.extraArgs: %w", c, err)
+		}
+		rewritten[i] = current.of(c)
+		if !maps.Equal(current.of(c), merged) {
+			rewritten[i], changed = merged, true
+		}
+	}
+	return ExtraArgs{APIServer: rewritten[0], ControllerManager: rewritten[1], Scheduler: rewritten[2]}, changed, nil
+}
+
+// of returns component c's arguments.
+func (a ExtraArgs) of(c component) map[string]string {
+	switch c {
+	case componentAPIServer:
+		return a.APIServer
+	case componentControllerManager:
+		return a.ControllerManager
+	case componentScheduler:
+		return a.Scheduler
+	default:
+		return nil
+	}
 }
 
 // mergeComponentArgs returns base with the operator's flags added. base is

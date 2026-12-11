@@ -361,9 +361,12 @@ parts required by node bootstrap:
    `/var/lib/nico-containers/cloud-init/status`.
 2. It parses `write_files` entries, creates their parent directories, writes
    their contents, and applies optional permissions and ownership.
-3. It starts a detached runner inside the container, which runs each `runcmd`
+3. It waits up to 60 seconds for systemd to open `/run/systemd/private`, so a
+   `systemctl` call in `runcmd` reaches systemd as on a real node. If the wait
+   times out, the create fails and the container is removed.
+4. It starts a detached runner inside the container, which runs each `runcmd`
    string in order with `sh -lc`. Creation returns without waiting for these commands.
-4. It writes `done`, or `error` when parsing or execution fails. Command output
+5. It writes `done`, or `error` when parsing or execution fails. Command output
    is saved in `/var/lib/nico-containers/cloud-init/output.log`.
 
 The runner survives simulator restarts. Deleting the node container stops it.
@@ -485,6 +488,25 @@ The local variant searches `./var/instances/`, `/tmp/nico-vms-integration/*/inst
 | `--org`      | `novxwn552ssc`           | Organization ID |
 | `--token`    | `nico-simctl-token`     | Bearer token    |
 
+## Failure domains
+
+By default nico-sim publishes no machine inventory, so CAPNICo discovers no
+failure domains and machine label selectors on instance creates are ignored.
+`PUT /sim/failure-domains` sets a layout at runtime; it is held in memory and
+lost on restart:
+
+```bash
+curl -X PUT -H 'Authorization: Bearer any' -H 'Content-Type: application/json' \
+  -d '{"labelKey":"failure_domain","domains":["fd-a","fd-b","fd-c"],"unavailable":["fd-a"]}' \
+  http://localhost:18080/sim/failure-domains
+```
+
+`GET .../machine` then lists one machine per domain, labelled `labelKey=<domain>`.
+A create whose `machineLabelSelector` names an unavailable or unknown domain
+gets NICo's `400` `No Machines are available for specified Instance Type`,
+which CAPNICo reports as `FailureDomainUnavailable`. A pinned create that
+succeeds puts the domain label on the instance's machine. Send `{}` to clear
+the layout. `GET /sim/failure-domains` returns the current one.
 
 ## Test Server Mode
 
@@ -863,7 +885,7 @@ For one-shot nico-vms integration tests, sync just this tree and run on the remo
 | `scripts/run-dnsmasq.sh`           | Start dnsmasq for VM DHCP/DNS on the bridge (used by Tilt)        |
 | `scripts/get-kubeconfig.sh`        | Extract kubeconfig from a running NVKE cluster via the nvke-controller API + SSH   |
 | `scripts/inspect-vm-ips.sh`        | Compare DB IPs vs actual ARP IPs to detect IP drift               |
-| `scripts/create-prod-vm.sh`        | Create a production FDE VM with iPXE + LUKS + kubeadm             |
+| `scripts/create-prod-vm.sh`        | Create a production FDE VM with iPXE + LUKS + kubeadm (internal maintainers; uses the private production image) |
 | `scripts/nico-vms-console-log.sh` | View VM console output from disk                                  |
 | `scripts/setup-linux.sh`           | Full Linux environment setup (bridge, dnsmasq, iptables, swtpm)   |
 | `scripts/teardown-linux.sh`        | Tear down bridge + iptables + dnsmasq and wipe the nico-vms DB    |

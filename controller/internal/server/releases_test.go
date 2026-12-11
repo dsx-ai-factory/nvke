@@ -21,6 +21,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
+	internalv1 "github.com/dsx-ai-factory/nvke/controller/k8s-apis/v1"
 )
 
 func TestListReleasesListsClusterReleasesAndSkipsDeprecated(t *testing.T) {
@@ -92,6 +93,10 @@ func failingGetClient(t *testing.T, err error) ctrlclient.Client {
 func TestValidateReleaseSelectable(t *testing.T) {
 	reader := selectionReleaseClient(t)
 	failing := failingGetClient(t, errors.New("api server unavailable"))
+	// The test releases install a fixed 1.31.12, so the control plane matches it.
+	validateNodePoolReleaseSelectable := func(ctx context.Context, reader ctrlclient.Reader, name string) error {
+		return validateNodePoolRelease(ctx, reader, name, db.Cluster{KubernetesVersion: "1.31.12"}, "1.31.12")
+	}
 
 	tests := []struct {
 		name           string
@@ -240,6 +245,8 @@ func TestCreateCluster_RejectsDeprecatedRelease(t *testing.T) {
 			service.releaseReader = selectionReleaseClient(t)
 
 			req := validForgeCreateClusterRequest()
+			// The test releases install a fixed 1.31.12, so the control plane matches it.
+			req.ControlPlaneKubernetesVersion = "1.31.12"
 			req.ControlPlaneConfig = validForgeControlPlaneConfig()
 			req.ControlPlaneConfig.DesiredCount = 1
 			req.ControlPlaneConfig.Nico.SubnetIDs = []uuid.UUID{uuid.New()}
@@ -283,6 +290,8 @@ func TestUpdateNodePool_RejectsSwitchToDeprecatedRelease(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cluster := forgeCluster()
 			cluster.ID = uuid.New()
+			// The test releases install a fixed 1.31.12, so the control plane matches it.
+			cluster.KubernetesVersion = "1.31.12"
 			nodePool := db.NodePool{ID: uuid.New(), ClusterID: cluster.ID, DesiredCount: 1}
 			nodePool.SetNico(db.NicoNodePoolProvider{
 				SubnetIDs:             []uuid.UUID{uuid.New()},
@@ -386,4 +395,224 @@ func TestUpdateCluster_RejectsSwitchToDeprecatedControlPlaneRelease(t *testing.T
 	require.True(t, ok, "expected UpdateCluster400JSONResponse, got %T", resp)
 	require.Equal(t, `release "cp-deprecated" is deprecated and cannot be selected`, badRequest.Message)
 	database.MockTx.AssertNotCalled(t, "UpdateCluster", mock.Anything, mock.Anything)
+}
+
+func versionedNodePoolRelease(name, version, injected string) *internalv1.NodePoolRelease {
+	release := testNodePoolRelease(name, false)
+	release.Annotations = map[string]string{
+		internalv1.MachineInitKubernetesVersionAnnotation:         version,
+		internalv1.MachineInitKubernetesVersionInjectedAnnotation: injected,
+	}
+	return release
+}
+
+func TestValidateNodePoolReleaseKubernetesVersion(t *testing.T) {
+	tests := []struct {
+		name           string
+		release        *internalv1.NodePoolRelease
+		cpVersion      string
+		cpUpgrading    bool
+		currentVersion string
+		wantErr        string
+	}{
+		{name: "no release", cpVersion: "1.36.3"},
+		{name: "fixed version equal to the control plane", release: versionedNodePoolRelease("r", "1.36.3", "false"), cpVersion: "1.36.3"},
+		{name: "fixed newer patch", release: versionedNodePoolRelease("r", "1.36.7", "false"), cpVersion: "1.36.3"},
+		{name: "fixed older minor (rollback)", release: versionedNodePoolRelease("r", "1.35.3", "false"), cpVersion: "1.36.3"},
+		{name: "injected version is not checked", release: versionedNodePoolRelease("r", "1.37.2", "true"), cpVersion: "1.36.3"},
+		{
+			name:      "fixed newer minor",
+			release:   versionedNodePoolRelease("r", "1.37.2", "false"),
+			cpVersion: "1.36.3",
+			wantErr:   `release "r" installs Kubernetes 1.37.2: version skew policy violation: node pool kubernetes version must not be newer than the control plane version (control plane: 1.36.3, requested: 1.37.2)`,
+		},
+		{
+			name:      "fixed newer major",
+			release:   versionedNodePoolRelease("r", "2.0.0", "false"),
+			cpVersion: "1.36.3",
+			wantErr:   `release "r" installs Kubernetes 2.0.0`,
+		},
+		{
+			name:        "fixed version change while the control plane upgrades",
+			release:     versionedNodePoolRelease("r", "1.36.3", "false"),
+			cpVersion:   "1.37.2",
+			cpUpgrading: true,
+			wantErr:     "wait for the control plane upgrade to 1.37.2 to finish",
+		},
+		{
+			name:           "fixed version equal to the pool version while the control plane upgrades",
+			release:        versionedNodePoolRelease("r", "1.36.3", "false"),
+			cpVersion:      "1.37.2",
+			cpUpgrading:    true,
+			currentVersion: "1.36.3",
+		},
+		{
+			name:           "new pool: fixed version equal to the upgrade target while the control plane upgrades",
+			release:        versionedNodePoolRelease("r", "1.37.2", "false"),
+			cpVersion:      "1.37.2",
+			cpUpgrading:    true,
+			currentVersion: "1.37.2",
+		},
+		{name: "no version declared is not checked", release: versionedNodePoolRelease("r", "", "false"), cpVersion: "1.36.3"},
+		{name: "invalid injected annotation is not checked", release: versionedNodePoolRelease("r", "1.37.2", "maybe"), cpVersion: "1.36.3"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cluster := db.Cluster{KubernetesVersion: tt.cpVersion}
+			if tt.cpUpgrading {
+				cluster.Conditions.ControlPlaneUpgrading = db.Condition{Status: db.ConditionStatusTrue, Message: "upgrading"}
+			}
+			err := validateNodePoolReleaseKubernetesVersion(tt.release, cluster, tt.currentVersion)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+			var badRequest *badRequestError
+			require.ErrorAs(t, err, &badRequest)
+		})
+	}
+}
+
+func TestNodePoolRelease_RejectsNewerFixedVersion(t *testing.T) {
+	reader := releaseClient(t,
+		versionedNodePoolRelease("worker-1-36", "1.36.3", "false"),
+		versionedNodePoolRelease("worker-1-37", "1.37.2", "false"),
+	)
+	const want400 = `release "worker-1-37" installs Kubernetes 1.37.2: version skew policy violation: node pool kubernetes version must not be newer than the control plane version (control plane: 1.36.3, requested: 1.37.2)`
+
+	t.Run("create node pool", func(t *testing.T) {
+		cluster := forgeCluster()
+		cluster.ID = uuid.New()
+		cluster.KubernetesVersion = "1.36.3"
+		database := &testutil.MockDB{}
+		database.On("GetCluster", mock.Anything, cluster.ID).Return(cluster, nil)
+		service := NewNodePoolService(slog.Default(), database, config.TeleportConfig{}, nil)
+		service.releaseReader = reader
+
+		resp, err := service.CreateNodePool(t.Context(), api.CreateNodePoolRequestObject{Body: &api.CreateNodePoolRequest{
+			ClusterID:      cluster.ID,
+			Name:           "workers",
+			NodeNamePrefix: "w",
+			Nico: &api.NicoNodePoolProvider{
+				SubnetIDs:      []uuid.UUID{uuid.New()},
+				InstanceTypeID: uuid.New(),
+				Release:        "worker-1-37",
+			},
+			DesiredNodeCount: 1,
+		}})
+
+		require.NoError(t, err)
+		badRequest, ok := resp.(api.CreateNodePool400JSONResponse)
+		require.True(t, ok, "expected CreateNodePool400JSONResponse, got %T", resp)
+		require.Equal(t, want400, badRequest.Message)
+		database.AssertNotCalled(t, "RunInTx", mock.Anything, mock.Anything)
+	})
+
+	t.Run("update node pool", func(t *testing.T) {
+		cluster := forgeCluster()
+		cluster.ID = uuid.New()
+		cluster.KubernetesVersion = "1.36.3"
+		nodePool := db.NodePool{ID: uuid.New(), ClusterID: cluster.ID, DesiredCount: 1, KubernetesVersion: "1.36.3"}
+		nodePool.SetNico(db.NicoNodePoolProvider{
+			SubnetIDs:             []uuid.UUID{uuid.New()},
+			Release:               "worker-1-36",
+			DiskSelectionStrategy: db.DiskSelectionStrategy(api.DiskSelectionStrategyCreateSmallest),
+		})
+		tx := &testutil.MockTx{}
+		tx.On("GetNodePool", mock.Anything, nodePool.ID).Return(nodePool, nil)
+		tx.On("GetClusterForUpdate", mock.Anything, cluster.ID).Return(cluster, nil)
+		tx.On("GetNodePoolForUpdate", mock.Anything, nodePool.ID).Return(nodePool, nil)
+		tx.On("UpdateNodePool", mock.Anything, mock.Anything).Maybe().Return(nodePool, nil)
+		database := &testutil.MockDB{MockTx: tx}
+		database.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+		service := NewNodePoolService(slog.Default(), database, config.TeleportConfig{}, nil)
+		service.releaseReader = reader
+
+		resp, err := service.UpdateNodePool(t.Context(), api.UpdateNodePoolRequestObject{
+			NodePoolID: nodePool.ID,
+			Body:       &api.UpdateNodePoolRequest{Nico: &api.NicoNodePoolProviderUpdate{Release: ptrString("worker-1-37")}},
+		})
+
+		require.NoError(t, err)
+		badRequest, ok := resp.(api.UpdateNodePool400JSONResponse)
+		require.True(t, ok, "expected UpdateNodePool400JSONResponse, got %T", resp)
+		require.Equal(t, want400, badRequest.Message)
+		tx.AssertNotCalled(t, "UpdateNodePool", mock.Anything, mock.Anything)
+	})
+
+	t.Run("create cluster", func(t *testing.T) {
+		database := &testutil.MockDB{MockTx: &testutil.MockTx{}}
+		nodePoolService := NewNodePoolService(slog.Default(), database, config.TeleportConfig{}, nil)
+		service := NewClusterService(slog.Default(), database, nodePoolService, config.TeleportConfig{}, false, nil, true, "")
+		service.releaseReader = releaseClient(t,
+			testClusterRelease("cp-active", false),
+			versionedNodePoolRelease("worker-1-37", "1.37.2", "false"),
+		)
+
+		req := validForgeCreateClusterRequest()
+		req.ControlPlaneKubernetesVersion = "1.36.3"
+		req.ControlPlaneConfig = validForgeControlPlaneConfig()
+		req.ControlPlaneConfig.DesiredCount = 1
+		req.ControlPlaneConfig.Nico.SubnetIDs = []uuid.UUID{uuid.New()}
+		req.ControlPlaneConfig.Nico.Release = "cp-active"
+		worker := validForgeNodePoolCreateConfig("workers")
+		worker.Nico.Release = "worker-1-37"
+		req.NodePools = &[]api.NodePoolCreateConfig{worker}
+
+		resp, err := service.CreateCluster(t.Context(), api.CreateClusterRequestObject{Body: req})
+		require.NoError(t, err)
+		badRequest, ok := resp.(api.CreateCluster400JSONResponse)
+		require.True(t, ok, "expected CreateCluster400JSONResponse, got %T", resp)
+		require.Equal(t, want400, badRequest.Message)
+		database.AssertNotCalled(t, "RunInTx", mock.Anything, mock.Anything)
+	})
+}
+
+func TestCreateNodePool_RechecksReleaseWithLockedCluster(t *testing.T) {
+	cluster := forgeCluster()
+	cluster.ID = uuid.New()
+	cluster.KubernetesVersion = "1.36.3"
+	// The control-plane upgrade starts between the first read and the locked read.
+	locked := cluster
+	locked.KubernetesVersion = "1.37.2"
+	locked.Conditions.ControlPlaneUpgrading = db.Condition{Status: db.ConditionStatusTrue, Message: "upgrading control plane to 1.37.2"}
+
+	tx := &testutil.MockTx{}
+	tx.On("GetClusterForUpdate", mock.Anything, cluster.ID).Return(locked, nil)
+	database := &testutil.MockDB{MockTx: tx}
+	database.On("GetCluster", mock.Anything, cluster.ID).Return(cluster, nil)
+	database.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+	service := NewNodePoolService(slog.Default(), database, config.TeleportConfig{}, nil)
+	reads := 0
+	service.releaseReader = fake.NewClientBuilder().
+		WithScheme(releaseScheme(t)).
+		WithObjects(testImage(), versionedNodePoolRelease("worker-1-36", "1.36.3", "false")).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c ctrlclient.WithWatch, key ctrlclient.ObjectKey, obj ctrlclient.Object, opts ...ctrlclient.GetOption) error {
+				if _, ok := obj.(*internalv1.NodePoolRelease); ok {
+					reads++
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}).Build()
+
+	resp, err := service.CreateNodePool(t.Context(), api.CreateNodePoolRequestObject{Body: &api.CreateNodePoolRequest{
+		ClusterID:      cluster.ID,
+		Name:           "workers",
+		NodeNamePrefix: "w",
+		Nico: &api.NicoNodePoolProvider{
+			SubnetIDs:      []uuid.UUID{uuid.New()},
+			InstanceTypeID: uuid.New(),
+			Release:        "worker-1-36",
+		},
+		DesiredNodeCount: 1,
+	}})
+
+	require.NoError(t, err)
+	badRequest, ok := resp.(api.CreateNodePool400JSONResponse)
+	require.True(t, ok, "expected CreateNodePool400JSONResponse, got %T", resp)
+	require.Contains(t, badRequest.Message, "wait for the control plane upgrade to 1.37.2 to finish")
+	tx.AssertNotCalled(t, "CreateNodePool", mock.Anything, mock.Anything)
+	require.Equal(t, 1, reads, "the release is read once, before the transaction")
 }

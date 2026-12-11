@@ -46,8 +46,9 @@ on:
     paths:
       - 'controller/**'
       - 'auth/**'
+      - 'bootstrap/**'
       - 'cli/**'
-      - 'management-engine/**'
+      - 'cluster-service/**'
       - 'go.work'
       - 'go.work.sum'
       - '.github/workflows/controller-test.yml'
@@ -114,7 +115,9 @@ jobs:
           # below.
           - module: cli
             run: make test
-          - module: management-engine
+          - module: bootstrap
+            run: make test
+          - module: cluster-service
             run: make test
           # The e2e module mixes the live Ginkgo suite with ordinary root and
           # internal unit tests. Skip only TestE2E so every current and future
@@ -138,7 +141,7 @@ jobs:
       # Workspace mode (default) so tests resolve the root module graph.
       # go.work carries the toolchain that satisfies every module.
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: true
@@ -241,7 +244,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: true

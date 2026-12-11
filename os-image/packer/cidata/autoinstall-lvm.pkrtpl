@@ -56,10 +56,48 @@ autoinstall:
   ntp:
     enabled: true
 
-%{ if capture_apt_acquisitions ~}
-  # Capture real archives before APT cache cleanup. Repository metadata is
-  # checked after autoinstall, when python3-apt is available in the target.
+  # Every Ubuntu package comes from the live archive, or from one snapshot
+  # (#2206) in a ubuntu_source=snapshot build, as a release is; see
+  # os-image/docs/ubuntu-snapshot.md.
   apt:
+    preserve_sources_list: false
+    geoip: false
+    fallback: abort  # rather than install from the ISO alone
+%{ if ubuntu_source == "snapshot" ~}
+    primary:
+      - arches: [default]
+        uri: ${ubuntu_snapshot_uri}
+    security:
+      - arches: [default]
+        uri: ${ubuntu_snapshot_uri}
+%{ else ~}
+    primary:
+      - arches: [amd64]
+        uri: http://archive.ubuntu.com/ubuntu
+      - arches: [default]
+        uri: http://ports.ubuntu.com/ubuntu-ports
+    security:
+      - arches: [amd64]
+        uri: http://security.ubuntu.com/ubuntu
+      - arches: [default]
+        uri: http://ports.ubuntu.com/ubuntu-ports
+%{ endif ~}
+    # Explicit, so curtin cannot keep the ISO's live archive URI (24.04.5 arm64).
+    sources_list: |
+      Types: deb
+      URIs: $PRIMARY
+      Suites: $RELEASE $RELEASE-updates $RELEASE-backports
+      Components: main restricted universe multiverse
+      Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+      Types: deb
+      URIs: $SECURITY
+      Suites: $RELEASE-security
+      Components: main restricted universe multiverse
+      Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+%{ if capture_apt_acquisitions ~}
+    # Capture real archives before APT cache cleanup. Repository metadata is
+    # checked after autoinstall, when python3-apt is available in the target.
     conf: |
       ${indent(6, apt_capture_configuration)}
 %{ endif ~}
@@ -98,14 +136,9 @@ autoinstall:
     - socat
     - ethtool
 
-  # security, not all: "all" was tried and reverted -- it pulls in every
-  # linux-firmware-* split package (AMD/Intel/Broadcom/Qualcomm/Mellanox/
-  # Realtek graphics+wireless blobs, individually large), which took a
-  # confirmed FDE build from ~5-7min to 24m27s under real KVM, risking the
-  # ssh_timeout budget for an unrelated reason. Applied by curtin during
-  # install, before the late-commands below, so any kernel upgrade here is
-  # already in place when those regenerate the initramfs.
-  updates: security
+  # all, not security: the snapshot does not serve the ISO's superseded
+  # versions. Runs before the late-commands, so they see any new kernel.
+  updates: all
 
   late-commands:
     - curtin in-target --target=/target -- sh -c 'echo "ubuntu ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/ubuntu'
@@ -116,12 +149,9 @@ autoinstall:
     # boots (SPEC.md's "Cloud-init input" — spire.env/trust-bundle.pem
     # delivery), so keep it active here too rather than diverge per variant.
     - curtin in-target --target=/target -- rm -f /etc/cloud/cloud-init.disabled
-    # Mirror boot/kernel output to serial as well as the VGA console. Without
-    # this, an installer-based image has no console= kernel parameter at all, so
-    # -nographic/serial-only tooling (demo-fde.sh, `virsh console`, real
-    # out-of-band/BMC serial access) never sees boot messages or the LUKS
-    # unlock prompt — they only ever reach the VGA framebuffer.
-    - curtin in-target --target=/target -- sh -c 'echo "GRUB_CMDLINE_LINUX=\"console=tty0 console=${serial_console},115200\"" > /etc/default/grub.d/99-console.cfg'
+    # The serial console (console=tty0 console=<tty>,115200) is not set here.
+    # provision.sh installs nvke-node-boot and runs its configure-console.sh,
+    # which writes the grub drop-in and runs update-grub.
 %{ if luks_enabled ~}
     # ========================================================================
     # Build-time-only unlock: a temporary keyfile so the post-autoinstall

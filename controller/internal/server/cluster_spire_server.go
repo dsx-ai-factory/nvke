@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -166,6 +167,8 @@ func (s *clusterService) GetClusterSpireServer(ctx context.Context, req api.GetC
 	if err != nil {
 		return nil, fmt.Errorf("failed to list nodes: %w", err)
 	}
+	// Dialing a node that runs no SPIRE agent reports a healthy node as unreachable.
+	nodes = slices.DeleteFunc(nodes, func(node db.Node) bool { return !node.NeedsSpireAgent() })
 
 	resp := api.ClusterSpireServerStatus{Nodes: make([]api.NodeSpireAgentStatus, len(nodes))}
 	if cluster.SpireServer != nil {

@@ -127,8 +127,8 @@ jobs:
     permissions:
       contents: read
 
-  management-engine-controller-test-policy:
-    uses: ./.github/workflows/management-engine-controller-test-policy.yml
+  cluster-service-controller-test-policy:
+    uses: ./.github/workflows/cluster-service-controller-test-policy.yml
     permissions:
       contents: read
 
@@ -254,7 +254,7 @@ jobs:
       - agent-test
       - packer-contracts
       - coverage
-      - management-engine-controller-test-policy
+      - cluster-service-controller-test-policy
       - workspace
       - chart
       - licenses

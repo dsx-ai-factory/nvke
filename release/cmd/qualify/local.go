@@ -35,6 +35,19 @@ const e2eScript = "release/hack/qualify-e2e.sh"
 // that a typo fails before the images are built rather than in the suite.
 var siteStages = []string{"provision", "bootstrap", "deployment", "full"}
 
+// fromShell are the names the workflow sets outside the script's steps, which
+// are taken from the shell here. Each step refuses a name it reads that is
+// unset, so one added to the script and not here fails at once.
+var fromShell = []string{
+	"NGC_API_KEY",
+	"QUALIFY_E2E_SITE_CONTROLLER_VERSION",
+	"SITE_DEPLOY_PATH_REF",
+	"NVKE_CONTROLLER_NAMESPACE",
+	"NVKE_CONTROLLER_SERVICE",
+	"E2E_KAPS_BENCH_DIR",
+	"E2E_KAPS_BENCH_RECIPES_ROOT",
+}
+
 // buildable is what the script can build from the checkout: each component's
 // version variable, which the resolve step takes empty to mean "build it",
 // and the plan entries the build stands in for, which verify then skips.
@@ -111,7 +124,7 @@ docs/qualification/hardware-qualification.md.`,
 	f.BoolVar(&o.fromSource, "from-source", false, "build every image the site stages from the checkout and pull none: --build for all of them, and --registry local")
 	f.BoolVar(&o.keepSite, "keep-site", false, "keep the site node after the run, and a tenant whose specs failed; they must then be deleted by hand. The site node's SSH key is written under --run-dir")
 	f.BoolVar(&o.keepTenant, "keep-tenant", false, "keep every tenant after the run, passed or not, and the site node they hang off; skips the spec that deletes the tenant, and they must then be deleted by hand. The site node's SSH key is written under --run-dir")
-	f.BoolVar(&o.tenantGPURuntime, "tenant-gpu-runtime", false, "install the GPU runtime on the tenant with AICR and run AICR's checks and the tenant GPU checks; installs only on GB200 and Ubuntu 24.04, holds the tenant up to 65 minutes longer, and needs aicr, helm and kubectl")
+	f.BoolVar(&o.tenantGPURuntime, "tenant-gpu-runtime", false, "install the GPU runtime on the tenant with AICR and run AICR's checks, a report-only CIS benchmark scan of the tenant, and the tenant GPU checks; installs only on GB200 and Ubuntu 24.04, holds the tenant up to 65 minutes longer, and needs aicr, helm and kubectl")
 	f.BoolVar(&o.dryRun, "dry-run", false, "plan, verify, resolve and stage, and print the suite's arguments without taking a machine")
 	f.DurationVar(&o.wait, "wait", 0, "how long to keep asking for an artifact that is not published yet, registry images and CDN files alike")
 	f.StringVar(&o.runDir, "run-dir", "", "where the run's files are kept (default: a new directory under the user cache)")
@@ -128,6 +141,15 @@ func nodeKeyDir(o localOptions) string {
 		return ""
 	}
 	return filepath.Join(o.runDir, "node-keys")
+}
+
+// shellEnv sets each fromShell name for the steps, empty when the shell leaves it unset.
+func shellEnv() []string {
+	env := make([]string, 0, len(fromShell))
+	for _, name := range fromShell {
+		env = append(env, name+"="+os.Getenv(name))
+	}
+	return env
 }
 
 func runLocal(ctx context.Context, out io.Writer, o localOptions) error {
@@ -163,10 +185,8 @@ func runLocal(ctx context.Context, out io.Writer, o localOptions) error {
 	if o.tenantGPURuntime {
 		tools = append(tools, "aicr", "helm", "kubectl")
 	}
-	for _, tool := range tools {
-		if _, err := exec.LookPath(tool); err != nil {
-			return fmt.Errorf("%s is not on PATH; the run needs it", tool)
-		}
+	if err := requireTools(tools); err != nil {
+		return err
 	}
 	if o.tenantGPURuntime {
 		// AICR's nvsentinel install refuses to apply its CRDs without a bounded timeout.
@@ -225,6 +245,9 @@ func runLocal(ctx context.Context, out io.Writer, o localOptions) error {
 	if err != nil {
 		return err
 	}
+	if err := requireTools(streamTools(stream)); err != nil {
+		return err
+	}
 
 	l := &steps{root: root, out: out, envFile: filepath.Join(o.runDir, "steps.env")}
 	l.env = append(os.Environ(),
@@ -242,19 +265,7 @@ func runLocal(ctx context.Context, out io.Writer, o localOptions) error {
 		"NODE_KEY_DIR="+nodeKeyDir(o),
 		fmt.Sprintf("DRY_RUN=%t", o.dryRun),
 	)
-	// The workflow takes these from repository variables and secrets, and
-	// they are taken from the shell here. Each step refuses a name it reads
-	// that is unset, so one added to the script and not here fails at once.
-	for _, name := range []string{
-		"NGC_API_KEY",
-		"QUALIFY_E2E_SITE_CONTROLLER_VERSION",
-		"SITE_DEPLOY_PATH_REF",
-		"NVKE_CONTROLLER_NAMESPACE",
-		"NVKE_CONTROLLER_SERVICE",
-		"E2E_KAPS_BENCH_DIR",
-	} {
-		l.env = append(l.env, name+"="+os.Getenv(name))
-	}
+	l.env = append(l.env, shellEnv()...)
 	if err := os.WriteFile(l.envFile, nil, 0o600); err != nil {
 		return err
 	}
@@ -272,6 +283,24 @@ func runLocal(ctx context.Context, out io.Writer, o localOptions) error {
 		return errors.Join(runErr, err)
 	}
 	return runErr
+}
+
+// requireTools returns an error naming the first of tools that is not on PATH.
+func requireTools(tools []string) error {
+	for _, tool := range tools {
+		if _, err := exec.LookPath(tool); err != nil {
+			return fmt.Errorf("%s is not on PATH; the run needs it", tool)
+		}
+	}
+	return nil
+}
+
+// streamTools returns the tools stream needs beyond the ones every run needs.
+func streamTools(stream *qualification.Stream) []string {
+	if len(stream.Parameters.KapsBenchRecipes) == 0 {
+		return nil
+	}
+	return []string{"helm", "kubectl"}
 }
 
 // runStream is everything after the stream is chosen, up to collecting what

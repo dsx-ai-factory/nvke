@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# kube-prometheus-stack values for the Prometheus kaps-bench reads on a perf tenant.
+grafana:
+  enabled: false
+alertmanager:
+  enabled: false
+
+prometheusOperator:
+  # Operator TLS reads the certificate the webhook job makes, so both are off together.
+  admissionWebhooks:
+    enabled: false
+  tls:
+    enabled: false
+  # Prefer the monitoring node when the cluster has one, so tests keep the workers.
+  tolerations:
+    - key: monitoring
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/monitoring
+                operator: Exists
+
+prometheus:
+  prometheusSpec:
+    retention: 6h
+    storageSpec: {}
+    # Scrape every ServiceMonitor and PodMonitor, not only this release's.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    # Prefer the monitoring node when the cluster has one, so tests keep the workers.
+    tolerations:
+      - key: monitoring
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+    affinity:
+      nodeAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions:
+                - key: node-role.kubernetes.io/monitoring
+                  operator: Exists
+
+kubelet:
+  enabled: true
+  serviceMonitor:
+    cAdvisor: true
+
+# NVKE tenant schedulers and controller managers listen on localhost only, so nothing scrapes them.
+kubeScheduler:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+
+# kube-state-metrics and node-exporter match the NVKE Scale clusters' versions, so series compare.
+kube-state-metrics:
+  image:
+    tag: v2.12.0
+  # Prefer the monitoring node when the cluster has one, so tests keep the workers.
+  tolerations:
+    - key: monitoring
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/monitoring
+                operator: Exists
+prometheus-node-exporter:
+  image:
+    tag: v1.11.0

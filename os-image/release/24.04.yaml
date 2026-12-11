@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Release spec for the 24.04 images: today's content, as packer/ builds it.
+# Schema: os-image/internal/release. Design: os-image/docs/adrs/20261106-node-os-from-locked-repository.md.
+apiVersion: nvke.dev/v1
+kind: Release
+metadata:
+  name: nvke-node
+  series: noble
+spec:
+  architectures: [amd64, arm64]
+
+  inputs:
+    ubuntu:
+      # As the autoinstall's sources list has them, backports included.
+      pockets: [release, updates, backports, security]
+      components: [main, restricted, universe, multiverse]
+    local:
+      - {name: nvke, path: out/debs}   # nvke-agent, built from this commit
+    locks:
+      - os-image/packages/spire-agent/lock
+      - os-image/packages/kubeadm-distro/lock
+      - os-image/packages/cni-calico/lock
+      - os-image/packages/cni-ovn/lock
+      - os-image/packages/doca-ovs/lock   # local debs until third-party sources land (#2212)
+    # DOCA's rdma-core libraries replace Ubuntu's, as doca-openvswitch-switch needs.
+    prefer:
+      - {source: lock/doca-ovs, packages: [libibverbs1, ibverbs-providers, libibmad5, libibumad3]}
+
+  kernel:
+    amd64: linux-nvidia
+    arm64: linux-nvidia-64k
+
+  # Installed by the installer for UEFI boot, so they are content too.
+  bootloader:
+    amd64: [grub-efi-amd64, grub-efi-amd64-signed, shim-signed, efibootmgr, mokutil]
+    arm64: [grub-efi-arm64, grub-efi-arm64-signed, shim-signed, efibootmgr, mokutil]
+
+  packages:
+    base:
+      name: nvke-node-base
+      depends:
+        # The live-server installer's seeds, less ubuntu-server-minimal: it is
+        # the only package that hard-depends on snapd. What only it kept is named
+        # below (#2203). Kept for now: ubuntu-drivers-common, kdump-tools on 26.04,
+        # open-iscsi (through ubuntu-server) and mokutil (through bootloader).
+        # Each is on today's images and changes node behaviour if dropped.
+        - ubuntu-minimal
+        - ubuntu-standard
+        - ubuntu-server
+        - cloud-init
+        - systemd-resolved
+        - apparmor
+        - unminimize
+        - ubuntu-drivers-common   # GPU driver detection
+        - nvke-agent
+        - spire-agent
+        - nvke-node-sysconfig     # system settings; built from this commit (#2200)
+        - nvke-cni-calico-manifests-3.30.1
+        - doca-openvswitch-switch   # replaces Ubuntu's rdma-core libraries
+        - lvm2
+        - openssh-server
+        - python3
+        - python3-apt
+        - tpm2-tools
+        - iptables
+        - conntrack
+        - socat
+        - ethtool
+      # Snaps install and refresh outside the repository, and dpkg records none
+      # of them, so neither the lock nor verify would see them.
+      conflicts: [snapd]
+
+  patch:
+    exclude: ["linux-*", rdma-core, "libibverbs*", ibverbs-providers, "doca-*"]
+
+  verify:
+    foreignPackages: fail
+    components:
+      kubernetes: installed-stream
+
+  layouts:
+    - name: lvm
+    - name: lvm-luks
+      depends:
+        - cryptsetup
+        - cryptsetup-initramfs
+        - initramfs-tools   # a no-op on 24.04, which already uses it; listed for parity with 26.04
+        - clevis
+        - clevis-luks
+        - clevis-tpm2
+        - clevis-initramfs

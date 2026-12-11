@@ -18,7 +18,11 @@ import (
 	"testing"
 )
 
-const script = "../../hack/qualify-e2e.sh"
+const (
+	script = "../../hack/qualify-e2e.sh"
+	// kapsRecipesRoot is a recipe package pinned the way the kaps-bench-recipes step pins one.
+	kapsRecipesRoot = "oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:8175e48dd9f0ca814caa7caf5b28ae0f5fe6a272@sha256:d6d21a3fd3d76f476e4f0f829397974ccf42dea4fe869183466d611f76d81ad5"
+)
 
 // shells are the bashes to run the script under: whatever is on PATH, and
 // /bin/bash, which on macOS is 3.2 and is what a workstation runs it with.
@@ -78,6 +82,8 @@ type steps struct {
 	shell string
 	env   map[string]string
 	file  string
+	// script is a copy of the script to run in place of this checkout's, when set.
+	script string
 }
 
 func newSteps(t *testing.T, shell string, env map[string]string) *steps {
@@ -133,7 +139,11 @@ func (l *steps) set(k, v string) {
 // the step's outcome is not the one wanted.
 func (l *steps) step(wantOK bool, args ...string) string {
 	l.t.Helper()
-	cmd := exec.CommandContext(l.t.Context(), l.shell, append([]string{script}, args...)...)
+	path := script
+	if l.script != "" {
+		path = l.script
+	}
+	cmd := exec.CommandContext(l.t.Context(), l.shell, append([]string{path}, args...)...)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "STEP_ENV=" + l.file}
 	for k, v := range l.env {
 		cmd.Env = append(cmd.Env, k+"="+v)
@@ -222,21 +232,23 @@ func TestStreamEnvEmitsTheStreamsParameters(t *testing.T) {
 		l := newSteps(t, sh, nil)
 		l.step(true, "stream-env", p, "", "forge-cpu-amd64-perf")
 		expect(t, l.values(), map[string]string{
-			"E2E_ENVIRONMENT":          "forge-perf",
-			"E2E_TENANT_WORKERS":       "3",
-			"E2E_MONITORING_WORKERS":   "1",
-			"SUITE_TIMEOUT_MINUTES":    "215",
-			"E2E_KAPS_BENCH_RUN_SPECS": "smoke/smoke.yaml,netperf/hostnet-stream.yaml",
+			"E2E_ENVIRONMENT":                "forge-perf",
+			"E2E_TENANT_WORKERS":             "3",
+			"E2E_MONITORING_WORKERS":         "1",
+			"E2E_TENANT_CONTROL_PLANE_NODES": "3",
+			"SUITE_TIMEOUT_MINUTES":          "215",
+			"E2E_KAPS_BENCH_RECIPES":         "nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni",
 		})
 
 		l = newSteps(t, sh, nil)
 		l.step(true, "stream-env", p, "", "forge-l40s-amd64")
 		expect(t, l.values(), map[string]string{
-			"E2E_ENVIRONMENT":          "",
-			"E2E_TENANT_WORKERS":       "",
-			"E2E_MONITORING_WORKERS":   "",
-			"SUITE_TIMEOUT_MINUTES":    "",
-			"E2E_KAPS_BENCH_RUN_SPECS": "",
+			"E2E_ENVIRONMENT":                "",
+			"E2E_TENANT_WORKERS":             "",
+			"E2E_MONITORING_WORKERS":         "",
+			"E2E_TENANT_CONTROL_PLANE_NODES": "",
+			"SUITE_TIMEOUT_MINUTES":          "",
+			"E2E_KAPS_BENCH_RECIPES":         "",
 		})
 	}
 }
@@ -257,6 +269,7 @@ func TestMatrixDerivesTheJobTimeout(t *testing.T) {
 				Environment                 string `json:"environment"`
 				TenantWorkers               string `json:"tenant_workers"`
 				MonitoringWorkers           string `json:"monitoring_workers"`
+				TenantControlPlaneNodes     string `json:"tenant_control_plane_nodes"`
 				JobTimeoutMinutes           int    `json:"job_timeout_minutes"`
 				JobTimeoutMinutesGPURuntime int    `json:"job_timeout_minutes_gpu_runtime"`
 			} `json:"include"`
@@ -265,16 +278,16 @@ func TestMatrixDerivesTheJobTimeout(t *testing.T) {
 			t.Fatalf("matrix is not JSON: %v\n%s", err, out)
 		}
 		type entry struct {
-			environment, workers, monitoring string
-			timeout, gpuRuntime              int
+			environment, workers, monitoring, controlPlanes string
+			timeout, gpuRuntime                             int
 		}
 		want := map[string]entry{
-			"forge-l40s-amd64":     {"", "", "", 335, 400},
-			"dsx-cpu-arm64":        {"", "", "", 335, 400},
-			"forge-cpu-amd64-perf": {"forge-perf", "3", "1", 400, 465},
+			"forge-l40s-amd64":     {"", "", "", "", 335, 400},
+			"dsx-cpu-arm64":        {"", "", "", "", 335, 400},
+			"forge-cpu-amd64-perf": {"forge-perf", "3", "1", "3", 400, 465},
 		}
 		for _, e := range matrix.Include {
-			got := entry{e.Environment, e.TenantWorkers, e.MonitoringWorkers, e.JobTimeoutMinutes, e.JobTimeoutMinutesGPURuntime}
+			got := entry{e.Environment, e.TenantWorkers, e.MonitoringWorkers, e.TenantControlPlaneNodes, e.JobTimeoutMinutes, e.JobTimeoutMinutesGPURuntime}
 			if got != want[e.Stream] {
 				t.Errorf("%s: %s matrix entry = %+v, want %+v", sh, e.Stream, got, want[e.Stream])
 			}
@@ -304,8 +317,95 @@ func TestResolveAPublishedStream(t *testing.T) {
 				"os-image-bootloader-arm64=https://cdn.example/bootloader-arm64.raw," +
 				"os-image-arm64=https://cdn.example/image-arm64.qcow2," +
 				"kube=v1.36.0,cni-ovn=1.2.3,kind=v0.30.0,clusterctl=v1.11.0,nerdctl=2.1.0",
+			// The fixture's controller is described at the plan's commit, which is HEAD.
+			"NVKE_CONTROLLER_COMMIT": git(t, "rev-parse", "HEAD"),
 		})
 	}
+}
+
+// A published controller's commit is the one its version came from: the plan's
+// for a described version, the release tag's for a tagged one, and none for a
+// described version a stream's environment swapped in, whose commit the plan
+// does not hold.
+func TestResolveNamesThePublishedControllersCommit(t *testing.T) {
+	p := plan(t)
+	tagged := taggedRepo(t, "controller/v9.9.9")
+	for _, tc := range []struct {
+		name     string
+		script   string
+		env      map[string]string
+		after    map[string]string
+		want     string
+		wantSaid string
+	}{
+		{name: "a version described at the plan's commit", want: git(t, "rev-parse", "HEAD")},
+		{
+			name:   "a release tag, annotated, peeled to its commit",
+			script: tagged.script,
+			after:  map[string]string{"SITE_NVKE_CONTROLLER_VERSION": "v9.9.9", "NVKE_CONTROLLER_VERSION_STRATEGY": "gitTag"},
+			want:   tagged.commit,
+		},
+		{
+			name:   "a release tag swapped in for the plan's controller",
+			script: tagged.script,
+			env:    map[string]string{"QUALIFY_E2E_SITE_CONTROLLER_VERSION": "v9.9.9"},
+			after:  map[string]string{"NVKE_CONTROLLER_VERSION_STRATEGY": "gitTag"},
+			want:   tagged.commit,
+		},
+		{
+			name:     "a described version swapped in for the plan's controller",
+			env:      map[string]string{"QUALIFY_E2E_SITE_CONTROLLER_VERSION": "v9.9.9-1-g0123456"},
+			want:     "",
+			wantSaid: "its commit is unknown",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sh := range shells(t) {
+				l := newSteps(t, sh, tc.env)
+				l.script = tc.script
+				l.step(true, "stream-env", p, "", "forge-l40s-amd64")
+				for k, v := range tc.after {
+					l.set(k, v)
+				}
+				out := l.step(true, "resolve")
+				got, ok := l.values()["NVKE_CONTROLLER_COMMIT"]
+				if !ok || got != tc.want {
+					t.Errorf("%s: NVKE_CONTROLLER_COMMIT = %q (set: %t), want %q", sh, got, ok, tc.want)
+				}
+				if !strings.Contains(out, tc.wantSaid) {
+					t.Errorf("%s: output = %q, want %q in it", sh, out, tc.wantSaid)
+				}
+			}
+		})
+	}
+}
+
+// tagged is a repository holding the script, with an annotated tag on its one commit.
+type tagged struct{ script, commit string }
+
+// taggedRepo copies the script into a new repository and tags its commit, so a
+// tagged controller resolves without a fetch and without touching this clone's tags.
+func taggedRepo(t *testing.T, tag string) tagged {
+	t.Helper()
+	copied := copiedScript(t)
+	root := filepath.Join(filepath.Dir(copied), "..", "..")
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{
+			"-C", root, "-c", "user.name=test", "-c", "user.email=test@example.com",
+			"-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+		}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "--quiet")
+	run("add", ".")
+	run("commit", "--quiet", "-m", "the script")
+	run("tag", "--annotate", "--message", "a release", tag)
+	return tagged{script: copied, commit: run("rev-parse", "HEAD")}
 }
 
 // An empty version is how a run asks for a component to be built from the
@@ -329,6 +429,7 @@ func TestResolveBuildsWhatNamesNoVersion(t *testing.T) {
 			"CLI_VERSION":                  head,
 			"SITE_NVKECTL":                 "cli/dist/nvkectl-linux-amd64",
 			"SITE_IMAGES":                  "ghcr.io/dsx-ai-factory/nvke",
+			"NVKE_CONTROLLER_COMMIT":       git(t, "rev-parse", "HEAD"),
 		})
 	}
 }
@@ -568,9 +669,10 @@ func dryRun(t *testing.T, sh, copied, workers, suite, gpuRuntime string, extra .
 		"SITE_NVKE_CONTROLLER_VERSION=v0.3.0", "CLI_VERSION=v0.3.0", "CAPI_PROVISIONED_VERSION=v0.3.0",
 		"OS_IMAGE_VERSIONS=os-image-amd64=https://cdn.example/image-amd64.qcow2", "CAPABILITIES=arch=amd64",
 		"NVKE_CONTROLLER_NAMESPACE=", "NVKE_CONTROLLER_SERVICE=",
-		"E2E_TENANT_WORKERS=" + workers, "E2E_MONITORING_WORKERS=", "SUITE_TIMEOUT_MINUTES=" + suite,
+		"E2E_TENANT_WORKERS=" + workers, "E2E_MONITORING_WORKERS=", "E2E_TENANT_CONTROL_PLANE_NODES=", "E2E_MIN_WORKER_READY_PERCENT=", "E2E_WORKER_READINESS_GRACE_MINUTES=", "SUITE_TIMEOUT_MINUTES=" + suite,
 		"TENANT_GPU_RUNTIME=" + gpuRuntime,
-		"E2E_KAPS_BENCH_RUN_SPECS=", "E2E_KAPS_BENCH_DIR=",
+		"E2E_KAPS_BENCH_RECIPES=", "E2E_KAPS_BENCH_DIR=", "E2E_KAPS_BENCH_RECIPES_ROOT=",
+		"NVKE_CONTROLLER_COMMIT=",
 	}
 	cmd.Env = append(cmd.Env, extra...)
 	out, err := cmd.CombinedOutput()
@@ -614,7 +716,8 @@ func TestRunDerivesTheTimeoutsAndPassesTheWorkers(t *testing.T) {
 }
 
 // TestRunMasksTheHostOfAWithheldURL checks that on Actions the run step masks
-// a DSX API host alone, which GitHub's masking of the secret does not cover.
+// a DSX API host alone, which GitHub's masking of the secret does not cover,
+// and masks no fragment of the OpenSearch password.
 func TestRunMasksTheHostOfAWithheldURL(t *testing.T) {
 	copied := copiedScript(t)
 	for _, tc := range []struct{ api, host string }{
@@ -633,6 +736,19 @@ func TestRunMasksTheHostOfAWithheldURL(t *testing.T) {
 			}
 		}
 	}
+	for _, sh := range shells(t) {
+		out, err := dryRun(t, sh, copied, "", "", "false", "GITHUB_ACTIONS=true",
+			"KB_OPENSEARCH_URL=https://opensearch.example:9200", "KB_OPENSEARCH_PASS=p/ass")
+		if err != nil {
+			t.Fatalf("%s run: %v\n%s", sh, err, out)
+		}
+		if !strings.Contains(out, "::add-mask::opensearch.example\n") {
+			t.Errorf("%s run: output = %q, want opensearch.example masked", sh, out)
+		}
+		if strings.Contains(out, "::add-mask::p\n") {
+			t.Errorf("%s run: output = %q, want no fragment of the password masked", sh, out)
+		}
+	}
 }
 
 // TestRunPassesTheKapsBenchSettings checks that a dry run shows the kaps-bench
@@ -647,9 +763,9 @@ func TestRunPassesTheKapsBenchSettings(t *testing.T) {
 	}{
 		{"a stream running no kaps-bench", nil, nil, "-e2e.kaps-bench"},
 		{
-			"a stream running two run specs",
-			[]string{"E2E_KAPS_BENCH_RUN_SPECS=smoke/smoke.yaml,netperf/hostnet-stream.yaml", "E2E_KAPS_BENCH_DIR=/opt/kaps-bench"},
-			[]string{"-e2e.kaps-bench-run-specs=smoke/smoke.yaml,netperf/hostnet-stream.yaml", "-e2e.kaps-bench-dir=/opt/kaps-bench", "-ginkgo.timeout=150m -timeout 220m"},
+			"a stream running two recipes",
+			[]string{"E2E_KAPS_BENCH_RECIPES=nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni", "E2E_KAPS_BENCH_DIR=/opt/kaps-bench", "E2E_KAPS_BENCH_RECIPES_ROOT=" + kapsRecipesRoot},
+			[]string{"-e2e.kaps-bench-recipes=nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni", "-e2e.kaps-bench-dir=/opt/kaps-bench", "-e2e.kaps-bench-recipes-root=" + kapsRecipesRoot, "-ginkgo.timeout=150m -timeout 220m"},
 			"",
 		},
 	} {
@@ -672,6 +788,37 @@ func TestRunPassesTheKapsBenchSettings(t *testing.T) {
 	}
 }
 
+// TestRunPassesTheControllerCommit checks that a dry run shows the controller's
+// commit as its own flag only when resolve named one, and never in -e2e.versions.
+func TestRunPassesTheControllerCommit(t *testing.T) {
+	const commit = "6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901"
+	copied := copiedScript(t)
+	for _, tc := range []struct {
+		name, commit, want, notWant string
+	}{
+		{"a commit resolve named", commit, "  -e2e.controller-commit=" + commit + "\n", ""},
+		{"no commit", "", "", "-e2e.controller-commit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sh := range shells(t) {
+				out, err := dryRun(t, sh, copied, "", "", "false", "NVKE_CONTROLLER_COMMIT="+tc.commit)
+				if err != nil {
+					t.Fatalf("%s run: %v\n%s", sh, err, out)
+				}
+				if !strings.Contains(out, tc.want) {
+					t.Errorf("%s run: output = %q, want %q in it", sh, out, tc.want)
+				}
+				if tc.notWant != "" && strings.Contains(out, tc.notWant) {
+					t.Errorf("%s run: output = %q, want no %q in it", sh, out, tc.notWant)
+				}
+				if _, versions, _ := strings.Cut(out, "-e2e.versions="); strings.Contains(strings.SplitN(versions, "\n", 2)[0], "commit") {
+					t.Errorf("%s run: -e2e.versions carries the commit: %q", sh, out)
+				}
+			}
+		})
+	}
+}
+
 // TestRunPassesTheStreamSettingsToGoTest checks that a run hands go test the
 // flags and timeout the dry run shows, through a go on PATH that records them.
 func TestRunPassesTheStreamSettingsToGoTest(t *testing.T) {
@@ -684,7 +831,8 @@ func TestRunPassesTheStreamSettingsToGoTest(t *testing.T) {
 	}
 	for _, sh := range shells(t) {
 		out, err := dryRun(t, sh, copied, "3", "", "true", "DRY_RUN=false", "PATH="+bin+":"+os.Getenv("PATH"),
-			"E2E_MONITORING_WORKERS=1", "E2E_KAPS_BENCH_RUN_SPECS=smoke/smoke.yaml", "E2E_KAPS_BENCH_DIR=/opt/kaps-bench")
+			"E2E_MONITORING_WORKERS=1", "E2E_TENANT_CONTROL_PLANE_NODES=3", "E2E_MIN_WORKER_READY_PERCENT=95", "E2E_WORKER_READINESS_GRACE_MINUTES=15", "E2E_KAPS_BENCH_RECIPES=nvke-scale/cluster-density-v2", "E2E_KAPS_BENCH_DIR=/opt/kaps-bench",
+			"E2E_KAPS_BENCH_RECIPES_ROOT="+kapsRecipesRoot, "NVKE_CONTROLLER_COMMIT=6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901")
 		if err != nil {
 			t.Fatalf("%s run: %v\n%s", sh, err, out)
 		}
@@ -694,13 +842,108 @@ func TestRunPassesTheStreamSettingsToGoTest(t *testing.T) {
 		}
 		args := strings.Split(string(b), "\n")
 		for _, want := range []string{
-			"-e2e.tenant-workers=3", "-e2e.monitoring-workers=1", "-e2e.tenant-gpu-runtime", "-ginkgo.timeout=215m",
-			"-e2e.kaps-bench-run-specs=smoke/smoke.yaml", "-e2e.kaps-bench-dir=/opt/kaps-bench",
+			"-e2e.tenant-workers=3", "-e2e.monitoring-workers=1", "-e2e.tenant-control-plane-nodes=3", "-e2e.min-worker-ready-percent=95", "-e2e.worker-readiness-grace=15m", "-e2e.tenant-gpu-runtime", "-ginkgo.timeout=215m",
+			"-e2e.kaps-bench-recipes=nvke-scale/cluster-density-v2", "-e2e.kaps-bench-dir=/opt/kaps-bench", "-e2e.kaps-bench-recipes-root=" + kapsRecipesRoot,
+			"-e2e.controller-commit=6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901",
 		} {
 			if !slices.Contains(args, want) {
 				t.Errorf("%s run: go test got %q, want %q among them", sh, args, want)
 			}
 		}
+	}
+}
+
+// fakeKapsBench writes a kaps-bench to a new folder that records its arguments in calls and
+// answers validate with the saved verdict named for each recipe, exiting 1 unless it is ok.
+func fakeKapsBench(t *testing.T, verdicts map[string]string) (dir, calls string) {
+	t.Helper()
+	dir = t.TempDir()
+	calls = filepath.Join(dir, "calls")
+	fake := "#!/bin/sh\nprintf '%s\\n' \"$*\" >>" + calls + "\ncase \"$2\" in\n"
+	for recipe, verdict := range verdicts {
+		path, err := filepath.Abs(filepath.Join("testdata", "kaps-bench-validate", verdict+".jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		code := "1"
+		if strings.HasPrefix(verdict, "ok-") {
+			code = "0"
+		}
+		fake += recipe + ") cat " + path + "; exit " + code + " ;;\n"
+	}
+	fake += "esac\nexit 2\n"
+	if err := os.WriteFile(filepath.Join(dir, "kaps-bench"), []byte(fake), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir, calls
+}
+
+func TestKapsBenchRecipesValidatesEveryRecipeAndPinsThePackage(t *testing.T) {
+	for _, sh := range shells(t) {
+		t.Log("Doing: validating two recipes on one kube-burner shim with a kaps-bench whose verdicts are ok")
+		dir, calls := fakeKapsBench(t, map[string]string{
+			"nvke-scale/cluster-density-v2":           "ok-cluster-density-v2",
+			"nvke-scale/scalability-node-density-cni": "ok-scalability-node-density-cni",
+		})
+		l := newSteps(t, sh, map[string]string{
+			"KAPS_RECIPES_ROOT":      "oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:latest",
+			"E2E_KAPS_BENCH_RECIPES": "nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni",
+			"E2E_KAPS_BENCH_DIR":     dir,
+			"E2E_TENANT_WORKERS":     "20",
+		})
+		l.step(true, "kaps-bench-recipes")
+
+		t.Log("Testing: the step passes on the package the first validate resolved, pinned by digest")
+		expect(t, l.values(), map[string]string{
+			"E2E_KAPS_BENCH_RECIPES_ROOT": kapsRecipesRoot,
+			"KAPS_BENCH_RECIPES_REVISION": "8175e48dd9f0ca814caa7caf5b28ae0f5fe6a272",
+			"KAPS_BENCH_RECIPES_DIGEST":   "sha256:d6d21a3fd3d76f476e4f0f829397974ccf42dea4fe869183466d611f76d81ad5",
+		})
+
+		t.Log("Testing: every recipe is validated with the tenant's workers, the second against the pinned package")
+		b, err := os.ReadFile(calls)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cache := filepath.Join(dir, "cache")
+		want := "validate nvke-scale/cluster-density-v2 --recipes-root oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:latest --cache-dir " + cache + " --env NODE_COUNT=20\n" +
+			"validate nvke-scale/scalability-node-density-cni --recipes-root " + kapsRecipesRoot + " --cache-dir " + cache + " --env NODE_COUNT=20\n"
+		if string(b) != want {
+			t.Errorf("%s: kaps-bench calls = %q, want %q", sh, b, want)
+		}
+	}
+}
+
+func TestKapsBenchRecipesRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second, workers, want string
+	}{
+		{"a shim the cache lacks and the registry refuses", "ok-cluster-density-v2", "shim-pull-failed", "20", "check pull"},
+		{"a recipe kaps-bench refuses after the package pull", "select-tool-refused", "ok-scalability-node-density-cni", "20", "select.tool"},
+		{"a recipe the package does not hold", "recipe-not-found", "ok-scalability-node-density-cni", "20", "recipe: lstat"},
+		{"a stream with no tenant workers", "ok-cluster-density-v2", "ok-scalability-node-density-cni", "", "tenantWorkers"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sh := range shells(t) {
+				dir, _ := fakeKapsBench(t, map[string]string{
+					"nvke-scale/cluster-density-v2":           tc.first,
+					"nvke-scale/scalability-node-density-cni": tc.second,
+				})
+				l := newSteps(t, sh, map[string]string{
+					"KAPS_RECIPES_ROOT":      "oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:latest",
+					"E2E_KAPS_BENCH_RECIPES": "nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni",
+					"E2E_KAPS_BENCH_DIR":     dir,
+					"E2E_TENANT_WORKERS":     tc.workers,
+				})
+				t.Log("Testing: the step fails, says why, and pins no package")
+				if out := l.step(false, "kaps-bench-recipes"); !strings.Contains(out, tc.want) {
+					t.Errorf("%s: output = %q, want it to contain %q", sh, out, tc.want)
+				}
+				if root, ok := l.values()["E2E_KAPS_BENCH_RECIPES_ROOT"]; ok {
+					t.Errorf("%s: E2E_KAPS_BENCH_RECIPES_ROOT = %q, want it unset", sh, root)
+				}
+			}
+		})
 	}
 }
 
@@ -723,6 +966,33 @@ func TestArtifactsCollectKapsBenchResults(t *testing.T) {
 		}
 		if _, err := os.Stat(results); !os.IsNotExist(err) {
 			t.Errorf("%s run: stale kaps-bench-results.tar.gz is still there: %v", sh, err)
+		}
+	}
+}
+
+// TestArtifactsCollectTheArtifactsDirectory checks that the artifacts step lists
+// the suite's artifacts directory, and that a run removes one an earlier run
+// left rather than stopping on it.
+func TestArtifactsCollectTheArtifactsDirectory(t *testing.T) {
+	copied := copiedScript(t)
+	dir := filepath.Join(filepath.Dir(copied), "..", "..", "controller", "test", "e2e", "qualify-e2e-artifacts")
+	for _, sh := range shells(t) {
+		if err := os.MkdirAll(filepath.Join(dir, "kube-bench"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "kube-bench", "summary.txt"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.CommandContext(t.Context(), sh, copied, "artifacts").CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "/controller/test/e2e/qualify-e2e-artifacts\n") {
+			t.Errorf("%s artifacts: err = %v, output = %q, want qualify-e2e-artifacts listed", sh, err, out)
+		}
+
+		if out, err := dryRun(t, sh, copied, "", "", "false"); err != nil {
+			t.Fatalf("%s run: %v\n%s", sh, err, out)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("%s run: stale qualify-e2e-artifacts is still there: %v", sh, err)
 		}
 	}
 }
@@ -814,6 +1084,88 @@ func TestWithholdScrubsTheDSXAPIHosts(t *testing.T) {
 	}
 }
 
+func TestWithholdScrubsTheOpenSearchEndpoint(t *testing.T) {
+	for _, sh := range shells(t) {
+		dir := t.TempDir()
+		text := "ping opensearch: Get \"https://opensearch.example:9200\": dial tcp: lookup opensearch.example: no such host\nuser kaps kept\n"
+		if err := os.WriteFile(filepath.Join(dir, "qualify-e2e.log"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l := newSteps(t, sh, map[string]string{
+			"KB_OPENSEARCH_URL":  "https://opensearch.example:9200",
+			"KB_OPENSEARCH_USER": "kaps",
+		})
+		l.step(true, "withhold", dir)
+		want := "ping opensearch: Get \"[withheld]\": dial tcp: lookup [withheld]: no such host\nuser kaps kept\n"
+		got, err := os.ReadFile(filepath.Join(dir, "qualify-e2e.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Errorf("%s: scrubbed to %q, want %q", sh, got, want)
+		}
+	}
+}
+
+// A password is scrubbed as the whole value, and text matching only its host or trimmed form stays.
+func TestWithholdScrubsTheOpenSearchPassword(t *testing.T) {
+	for _, tc := range []struct{ pass, kept string }{
+		{`p/a&s|s\w.o*r[d]^$`, "p kept"},
+		{"x@y", "y"},
+		{"pw:1234", "pw"},
+	} {
+		for _, sh := range shells(t) {
+			dir := t.TempDir()
+			text := "basic auth " + tc.pass + " refused\n" + tc.kept + "\n"
+			if err := os.WriteFile(filepath.Join(dir, "qualify-e2e.log"), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			l := newSteps(t, sh, map[string]string{"KB_OPENSEARCH_PASS": tc.pass})
+			l.step(true, "withhold", dir)
+			want := "basic auth [withheld] refused\n" + tc.kept + "\n"
+			got, err := os.ReadFile(filepath.Join(dir, "qualify-e2e.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != want {
+				t.Errorf("%s with %q: scrubbed to %q, want %q", sh, tc.pass, got, want)
+			}
+		}
+	}
+}
+
+// A password holding a newline is scrubbed line by line, and the values withheld after it still are.
+func TestWithholdScrubsThePasswordLineByLine(t *testing.T) {
+	for _, tc := range []struct{ name, pass, text, want string }{
+		{"a trailing newline", "s3cr3t-value\n", "basic auth s3cr3t-value refused\n", "basic auth [withheld] refused\n"},
+		{"a newline in the middle", "first-half\nsecond-half", "basic auth first-half\nsecond-half refused\n", "basic auth [withheld]\n[withheld] refused\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sh := range shells(t) {
+				dir := t.TempDir()
+				text := tc.text + "ping Get \"https://opensearch.example:9200\": lookup opensearch.example: no such host\nissuer https://issuer.example/\n"
+				if err := os.WriteFile(filepath.Join(dir, "qualify-e2e.log"), []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				l := newSteps(t, sh, map[string]string{
+					"KB_OPENSEARCH_PASS": tc.pass,
+					"KB_OPENSEARCH_URL":  "https://opensearch.example:9200",
+					"SSA_ISSUER":         "https://issuer.example/",
+				})
+				l.step(true, "withhold", dir)
+				want := tc.want + "ping Get \"[withheld]\": lookup [withheld]: no such host\nissuer [withheld]\n"
+				got, err := os.ReadFile(filepath.Join(dir, "qualify-e2e.log"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(got) != want {
+					t.Errorf("%s with %q: scrubbed to %q, want %q", sh, tc.pass, got, want)
+				}
+			}
+		})
+	}
+}
+
 // The host alone is taken from the URL as the provider reads it: trimmed, and
 // without an IPv6 address's brackets.
 func TestWithholdScrubsThePaddedOrBracketedAPIHost(t *testing.T) {
@@ -827,6 +1179,11 @@ func TestWithholdScrubsThePaddedOrBracketedAPIHost(t *testing.T) {
 			"https://[fd00::3]:443",
 			"Post \"https://[fd00::3]:443/realms/r/token\": x509: certificate is valid for other.example, not fd00::3\n",
 			"Post \"[withheld]/realms/r/token\": x509: certificate is valid for other.example, not [withheld]\n",
+		},
+		{
+			"https://kaps:hunter2@api.hall3.example:443",
+			"Post \"https://kaps:hunter2@api.hall3.example:443/realms/r/token\": dial tcp: lookup api.hall3.example: no such host\n",
+			"Post \"[withheld]/realms/r/token\": dial tcp: lookup [withheld]: no such host\n",
 		},
 	} {
 		for _, sh := range shells(t) {

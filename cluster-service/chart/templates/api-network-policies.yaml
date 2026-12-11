@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+{{- if .Values.tenantAPI.route.enabled }}
+{{- range $surface, $api := dict "tenant" .Values.tenantAPI "operator" .Values.operatorAPI }}
+{{- if $api.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "cluster-service.resourceName" (dict "suffix" (printf "%s-api" $surface) "context" $) }}
+  namespace: {{ $.Release.Namespace | quote }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "cluster-service.name" $ | quote }}
+      app.kubernetes.io/component: {{ printf "%s-api" $surface | quote }}
+      app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+  policyTypes: [Ingress]
+{{- if eq $surface "tenant" }}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Values.tenantAPI.networkPolicy.gatewayNamespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $.Values.tenantAPI.networkPolicy.gatewayPodSelector | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+{{- else if $api.networkPolicy.allowedNamespaces }}
+  ingress:
+    - from:
+{{- range $api.networkPolicy.allowedNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+{{- end }}
+      ports:
+        - protocol: TCP
+          port: http
+{{- else }}
+  ingress: []
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

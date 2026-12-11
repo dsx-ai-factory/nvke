@@ -13,7 +13,7 @@ import (
 // authentication runs at all; the other two apply only when it does.
 type Options struct {
 	// ConfigPath is a YAML file holding the issuer registry, for a server that
-	// takes it as a file, such as management-engine's public API. Empty means no
+	// takes it as a file, such as the Cluster Service's public API. Empty means no
 	// file. The NVKE controller reads only Config.
 	ConfigPath string
 

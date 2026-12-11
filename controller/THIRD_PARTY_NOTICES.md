@@ -24,8 +24,8 @@ notices-check` verifies it is up to date.
 | `github.com/beorn7/perks/quantile` | MIT | `github.com/beorn7/perks@v1.0.1` | https://github.com/beorn7/perks/blob/v1.0.1/LICENSE |
 | `github.com/blang/semver/v4` | MIT | `github.com/blang/semver/v4@v4.0.0` | https://github.com/blang/semver/blob/v4.0.0/LICENSE |
 | `github.com/caarlos0/env/v11` | MIT | `github.com/caarlos0/env/v11@v11.4.2` | https://github.com/caarlos0/env/blob/v11.4.2/LICENSE.md |
-| `github.com/cedar-policy/cedar-go` | Apache-2.0 | `github.com/cedar-policy/cedar-go@v1.9.2` | https://github.com/cedar-policy/cedar-go/blob/v1.9.2/LICENSE |
-| `github.com/cenkalti/backoff/v5` | MIT | `github.com/cenkalti/backoff/v5@v5.0.3` | https://github.com/cenkalti/backoff/blob/v5.0.3/LICENSE |
+| `github.com/cedar-policy/cedar-go` | Apache-2.0 | `github.com/cedar-policy/cedar-go@v1.9.4` | https://github.com/cedar-policy/cedar-go/blob/v1.9.4/LICENSE |
+| `github.com/cenkalti/backoff/v7` | MIT | `github.com/cenkalti/backoff/v7@v7.0.3` | https://github.com/cenkalti/backoff/blob/v7.0.3/LICENSE |
 | `github.com/cespare/xxhash/v2` | MIT | `github.com/cespare/xxhash/v2@v2.3.0` | https://github.com/cespare/xxhash/blob/v2.3.0/LICENSE.txt |
 | `github.com/charlievieth/strcase` | MIT | `github.com/charlievieth/strcase@v0.0.6` | https://github.com/charlievieth/strcase/blob/v0.0.6/LICENSE |
 | `github.com/coreos/go-semver/semver` | Apache-2.0 | `github.com/coreos/go-semver@v0.3.1` | https://github.com/coreos/go-semver/blob/v0.3.1/LICENSE |
@@ -60,7 +60,7 @@ notices-check` verifies it is up to date.
 | `github.com/gobwas/httphead` | MIT | `github.com/gobwas/httphead@v0.1.0` | https://github.com/gobwas/httphead/blob/v0.1.0/LICENSE |
 | `github.com/gobwas/ws` | MIT | `github.com/gobwas/ws@v1.5.0` | https://github.com/gobwas/ws/blob/v1.5.0/LICENSE |
 | `github.com/gogo/protobuf` | BSD-3-Clause | `github.com/gogo/protobuf@v1.3.2` | https://github.com/gogo/protobuf/blob/v1.3.2/LICENSE |
-| `github.com/golang-jwt/jwt/v5` | MIT | `github.com/golang-jwt/jwt/v5@v5.3.1` | https://github.com/golang-jwt/jwt/blob/v5.3.1/LICENSE |
+| `github.com/golang-jwt/jwt/v5` | MIT | `github.com/golang-jwt/jwt/v5@v5.4.0` | https://github.com/golang-jwt/jwt/blob/v5.4.0/LICENSE |
 | `github.com/golang/mock` | Apache-2.0 | `github.com/golang/mock@v1.7.0-rc.1` | https://github.com/golang/mock/blob/v1.7.0-rc.1/LICENSE |
 | `github.com/google/gnostic-models` | Apache-2.0 | `github.com/google/gnostic-models@v0.7.0` | https://github.com/google/gnostic-models/blob/v0.7.0/LICENSE |
 | `github.com/google/go-cmp/cmp` | BSD-3-Clause | `github.com/google/go-cmp@v0.7.0` | https://github.com/google/go-cmp/blob/v0.7.0/LICENSE |
@@ -69,7 +69,7 @@ notices-check` verifies it is up to date.
 | `github.com/gravitational/teleport/api` | Apache-2.0 | `github.com/gravitational/teleport/api@v0.0.0-20251224210154-05b9362bd4d6` | https://github.com/gravitational/teleport/blob/05b9362bd4d6/api/LICENSE |
 | `github.com/gravitational/trace` | Apache-2.0 | `github.com/gravitational/trace@v1.5.4` | https://github.com/gravitational/trace/blob/v1.5.4/LICENSE |
 | `github.com/grpc-ecosystem/go-grpc-middleware/v2/util/backoffutils` | Apache-2.0 | `github.com/grpc-ecosystem/go-grpc-middleware/v2@v2.3.3` | https://github.com/grpc-ecosystem/go-grpc-middleware/blob/v2.3.3/LICENSE |
-| `github.com/grpc-ecosystem/grpc-gateway/v2` | BSD-3-Clause | `github.com/grpc-ecosystem/grpc-gateway/v2@v2.32.0` | https://github.com/grpc-ecosystem/grpc-gateway/blob/v2.32.0/LICENSE |
+| `github.com/grpc-ecosystem/grpc-gateway/v2` | BSD-3-Clause | `github.com/grpc-ecosystem/grpc-gateway/v2@v2.34.0` | https://github.com/grpc-ecosystem/grpc-gateway/blob/v2.34.0/LICENSE |
 | `github.com/jinzhu/inflection` | MIT | `github.com/jinzhu/inflection@v1.0.0` | https://github.com/jinzhu/inflection/blob/v1.0.0/LICENSE |
 | `github.com/jonboulle/clockwork` | Apache-2.0 | `github.com/jonboulle/clockwork@v0.5.0` | https://github.com/jonboulle/clockwork/blob/v0.5.0/LICENSE |
 | `github.com/json-iterator/go` | MIT | `github.com/json-iterator/go@v1.1.12` | https://github.com/json-iterator/go/blob/v1.1.12/LICENSE |
@@ -78,7 +78,7 @@ notices-check` verifies it is up to date.
 | `github.com/modern-go/reflect2` | Apache-2.0 | `github.com/modern-go/reflect2@v1.0.3-0.20250322232337-35a7c28c31ee` | https://github.com/modern-go/reflect2/blob/35a7c28c31ee/LICENSE |
 | `github.com/munnerz/goautoneg` | BSD-3-Clause | `github.com/munnerz/goautoneg@v0.0.0-20191010083416-a7dc8b61c822` | https://github.com/munnerz/goautoneg/blob/a7dc8b61c822/LICENSE |
 | `github.com/nexus-rpc/nexus-proto-annotations/go/nexusannotations/v1` | MIT | `github.com/nexus-rpc/nexus-proto-annotations@v0.1.1-0.20260629224650-76486e7cc189` | https://github.com/nexus-rpc/nexus-proto-annotations/blob/76486e7cc189/LICENSE |
-| `github.com/nexus-rpc/sdk-go/nexus` | MIT | `github.com/nexus-rpc/sdk-go@v0.7.0` | https://github.com/nexus-rpc/sdk-go/blob/v0.7.0/LICENSE |
+| `github.com/nexus-rpc/sdk-go/nexus` | MIT | `github.com/nexus-rpc/sdk-go@v0.8.0` | https://github.com/nexus-rpc/sdk-go/blob/v0.8.0/LICENSE |
 | `github.com/oapi-codegen/nethttp-middleware` | Apache-2.0 | `github.com/oapi-codegen/nethttp-middleware@v1.3.1` | https://github.com/oapi-codegen/nethttp-middleware/blob/v1.3.1/LICENSE |
 | `github.com/oapi-codegen/runtime` | Apache-2.0 | `github.com/oapi-codegen/runtime@v1.8.0` | https://github.com/oapi-codegen/runtime/blob/v1.8.0/LICENSE |
 | `github.com/onsi/gomega` | MIT | `github.com/onsi/gomega@v1.44.0` | https://github.com/onsi/gomega/blob/v1.44.0/LICENSE |
@@ -97,7 +97,7 @@ notices-check` verifies it is up to date.
 | `github.com/santhosh-tekuri/jsonschema/v6` | Apache-2.0 | `github.com/santhosh-tekuri/jsonschema/v6@v6.0.3` | https://github.com/santhosh-tekuri/jsonschema/blob/v6.0.3/LICENSE |
 | `github.com/spf13/cobra` | Apache-2.0 | `github.com/spf13/cobra@v1.10.2` | https://github.com/spf13/cobra/blob/v1.10.2/LICENSE.txt |
 | `github.com/spf13/pflag` | BSD-3-Clause | `github.com/spf13/pflag@v1.1.0` | https://github.com/spf13/pflag/blob/v1.1.0/LICENSE |
-| `github.com/spiffe/go-spiffe/v2` | Apache-2.0 | `github.com/spiffe/go-spiffe/v2@v2.9.0` | https://github.com/spiffe/go-spiffe/blob/v2.9.0/LICENSE |
+| `github.com/spiffe/go-spiffe/v2` | Apache-2.0 | `github.com/spiffe/go-spiffe/v2@v2.10.0` | https://github.com/spiffe/go-spiffe/blob/v2.10.0/LICENSE |
 | `github.com/spiffe/spire-api-sdk/proto/spire/api` | Apache-2.0 | `github.com/spiffe/spire-api-sdk@v1.16.0` | https://github.com/spiffe/spire-api-sdk/blob/v1.16.0/LICENSE |
 | `github.com/spiffe/spire-controller-manager` | Apache-2.0 | `github.com/spiffe/spire-controller-manager@v0.8.1` | https://github.com/spiffe/spire-controller-manager/blob/v0.8.1/LICENSE |
 | `github.com/stretchr/objx` | MIT | `github.com/stretchr/objx@v0.5.3` | https://github.com/stretchr/objx/blob/v0.5.3/LICENSE |
@@ -118,30 +118,30 @@ notices-check` verifies it is up to date.
 | `github.com/vmihailenco/msgpack/v5` | BSD-2-Clause | `github.com/vmihailenco/msgpack/v5@v5.4.1` | https://github.com/vmihailenco/msgpack/blob/v5.4.1/LICENSE |
 | `github.com/vmihailenco/tagparser/v2` | BSD-2-Clause | `github.com/vmihailenco/tagparser/v2@v2.0.0` | https://github.com/vmihailenco/tagparser/blob/v2.0.0/LICENSE |
 | `github.com/x448/float16` | MIT | `github.com/x448/float16@v0.8.4` | https://github.com/x448/float16/blob/v0.8.4/LICENSE |
-| `go.opentelemetry.io/auto/sdk` | Apache-2.0 | `go.opentelemetry.io/auto/sdk@v1.2.1` | https://github.com/open-telemetry/opentelemetry-go-instrumentation/blob/sdk/v1.2.1/sdk/LICENSE |
+| `go.opentelemetry.io/auto/sdk` | Apache-2.0 | `go.opentelemetry.io/auto/sdk@v1.2.2` | https://github.com/open-telemetry/opentelemetry-go-instrumentation/blob/sdk/v1.2.2/sdk/LICENSE |
 | `go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc@v0.72.0` | https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/google.golang.org/grpc/otelgrpc/v0.72.0/instrumentation/google.golang.org/grpc/otelgrpc/LICENSE |
 | `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.72.0` | https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/net/http/otelhttp/v0.72.0/instrumentation/net/http/otelhttp/LICENSE |
-| `go.opentelemetry.io/otel` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/v1.47.0/LICENSE |
-| `go.opentelemetry.io/otel/exporters/otlp/otlptrace` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlptrace/v1.47.0/exporters/otlp/otlptrace/LICENSE |
-| `go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlptrace/otlptracegrpc/v1.47.0/exporters/otlp/otlptrace/otlptracegrpc/LICENSE |
-| `go.opentelemetry.io/otel/log` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/log@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/log/v1.47.0/log/LICENSE |
-| `go.opentelemetry.io/otel/metric` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/metric@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/metric/v1.47.0/metric/LICENSE |
-| `go.opentelemetry.io/otel/sdk` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/sdk@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/sdk/v1.47.0/sdk/LICENSE |
-| `go.opentelemetry.io/otel/trace` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/trace@v1.47.0` | https://github.com/open-telemetry/opentelemetry-go/blob/trace/v1.47.0/trace/LICENSE |
+| `go.opentelemetry.io/otel` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/v1.48.0/LICENSE |
+| `go.opentelemetry.io/otel/exporters/otlp/otlptrace` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlptrace/v1.48.0/exporters/otlp/otlptrace/LICENSE |
+| `go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlptrace/otlptracegrpc/v1.48.0/exporters/otlp/otlptrace/otlptracegrpc/LICENSE |
+| `go.opentelemetry.io/otel/log` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/log@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/log/v1.48.0/log/LICENSE |
+| `go.opentelemetry.io/otel/metric` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/metric@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/metric/v1.48.0/metric/LICENSE |
+| `go.opentelemetry.io/otel/sdk` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/sdk@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/sdk/v1.48.0/sdk/LICENSE |
+| `go.opentelemetry.io/otel/trace` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/trace@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/trace/v1.48.0/trace/LICENSE |
 | `go.opentelemetry.io/proto/otlp` | Apache-2.0 | `go.opentelemetry.io/proto/otlp@v1.11.1` | https://github.com/open-telemetry/opentelemetry-proto-go/blob/otlp/v1.11.1/otlp/LICENSE |
-| `go.temporal.io/api` | MIT | `go.temporal.io/api@v1.64.3` | https://github.com/temporalio/api-go/blob/v1.64.3/LICENSE |
-| `go.temporal.io/api/internal/protojson` | BSD-3-Clause | `go.temporal.io/api@v1.64.3` | https://github.com/temporalio/api-go/blob/v1.64.3/internal/protojson/LICENSE |
-| `go.temporal.io/sdk` | MIT | `go.temporal.io/sdk@v1.51.0` | https://github.com/temporalio/sdk-go/blob/v1.51.0/LICENSE |
-| `go.temporal.io/sdk/contrib/opentelemetry` | MIT | `go.temporal.io/sdk/contrib/opentelemetry@v0.8.1` | https://github.com/temporalio/sdk-go/blob/contrib/opentelemetry/v0.8.1/contrib/opentelemetry/LICENSE |
+| `go.temporal.io/api` | MIT | `go.temporal.io/api@v1.64.4` | https://github.com/temporalio/api-go/blob/v1.64.4/LICENSE |
+| `go.temporal.io/api/internal/protojson` | BSD-3-Clause | `go.temporal.io/api@v1.64.4` | https://github.com/temporalio/api-go/blob/v1.64.4/internal/protojson/LICENSE |
+| `go.temporal.io/sdk` | MIT | `go.temporal.io/sdk@v1.52.0` | https://github.com/temporalio/sdk-go/blob/v1.52.0/LICENSE |
+| `go.temporal.io/sdk/contrib/opentelemetry` | MIT | `go.temporal.io/sdk/contrib/opentelemetry@v0.9.0` | https://github.com/temporalio/sdk-go/blob/contrib/opentelemetry/v0.9.0/contrib/opentelemetry/LICENSE |
 | `go.temporal.io/sdk/contrib/tally` | MIT | `go.temporal.io/sdk/contrib/tally@v0.2.0` | https://github.com/temporalio/sdk-go/blob/contrib/tally/v0.2.0/contrib/tally/LICENSE |
 | `go.uber.org/atomic` | MIT | `go.uber.org/atomic@v1.11.0` | https://github.com/uber-go/atomic/blob/v1.11.0/LICENSE.txt |
 | `go.uber.org/automaxprocs` | MIT | `go.uber.org/automaxprocs@v1.6.0` | https://github.com/uber-go/automaxprocs/blob/v1.6.0/LICENSE |
 | `go.yaml.in/yaml/v2` | Apache-2.0 | `go.yaml.in/yaml/v2@v2.4.5` | https://github.com/yaml/go-yaml/blob/v2.4.5/LICENSE |
-| `go.yaml.in/yaml/v3` | MIT | `go.yaml.in/yaml/v3@v3.0.5` | https://github.com/yaml/go-yaml/blob/v3.0.5/LICENSE |
+| `go.yaml.in/yaml/v3` | MIT | `go.yaml.in/yaml/v3@v3.0.6` | https://github.com/yaml/go-yaml/blob/v3.0.6/LICENSE |
 | `go.yaml.in/yaml/v4` | Apache-2.0 | `go.yaml.in/yaml/v4@v4.0.0` | https://github.com/yaml/go-yaml/blob/v4.0.0/LICENSE |
-| `golang.org/x/crypto` | BSD-3-Clause | `golang.org/x/crypto@v0.59.0` | https://cs.opensource.google/go/x/crypto/+/v0.59.0:LICENSE |
-| `golang.org/x/exp/constraints` | BSD-3-Clause | `golang.org/x/exp@v0.0.0-20261014143641-f0251eb4aa3e` | https://cs.opensource.google/go/x/exp/+/f0251eb4:LICENSE |
-| `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.62.0` | https://cs.opensource.google/go/x/net/+/v0.62.0:LICENSE |
+| `golang.org/x/crypto` | BSD-3-Clause | `golang.org/x/crypto@v0.60.0` | https://cs.opensource.google/go/x/crypto/+/v0.60.0:LICENSE |
+| `golang.org/x/exp/constraints` | BSD-3-Clause | `golang.org/x/exp@v0.0.0-20261113113407-e3970619a1a4` | https://cs.opensource.google/go/x/exp/+/e3970619:LICENSE |
+| `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.64.0` | https://cs.opensource.google/go/x/net/+/v0.64.0:LICENSE |
 | `golang.org/x/oauth2` | BSD-3-Clause | `golang.org/x/oauth2@v0.38.0` | https://cs.opensource.google/go/x/oauth2/+/v0.38.0:LICENSE |
 | `golang.org/x/sync` | BSD-3-Clause | `golang.org/x/sync@v0.25.0` | https://cs.opensource.google/go/x/sync/+/v0.25.0:LICENSE |
 | `golang.org/x/sys` | BSD-3-Clause | `golang.org/x/sys@v0.50.0` | https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE |
@@ -149,34 +149,34 @@ notices-check` verifies it is up to date.
 | `golang.org/x/text` | BSD-3-Clause | `golang.org/x/text@v0.44.0` | https://cs.opensource.google/go/x/text/+/v0.44.0:LICENSE |
 | `golang.org/x/time/rate` | BSD-3-Clause | `golang.org/x/time@v0.16.0` | https://cs.opensource.google/go/x/time/+/v0.16.0:LICENSE |
 | `gomodules.xyz/jsonpatch/v2` | Apache-2.0 | `gomodules.xyz/jsonpatch/v2@v2.5.0` | https://github.com/gomodules/jsonpatch/blob/v2.5.0/LICENSE |
-| `google.golang.org/genproto/googleapis/api` | Apache-2.0 | `google.golang.org/genproto/googleapis/api@v0.0.0-20261012220534-4341edf3f941` | https://github.com/googleapis/go-genproto/blob/4341edf3f941/googleapis/api/LICENSE |
-| `google.golang.org/genproto/googleapis/rpc` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261104224025-d1e00e9f33ab` | https://github.com/googleapis/go-genproto/blob/d1e00e9f33ab/googleapis/rpc/LICENSE |
+| `google.golang.org/genproto/googleapis/api` | Apache-2.0 | `google.golang.org/genproto/googleapis/api@v0.0.0-20261202194610-22e8acf14972` | https://github.com/googleapis/go-genproto/blob/22e8acf14972/googleapis/api/LICENSE |
+| `google.golang.org/genproto/googleapis/rpc` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261202194610-22e8acf14972` | https://github.com/googleapis/go-genproto/blob/22e8acf14972/googleapis/rpc/LICENSE |
 | `google.golang.org/grpc` | Apache-2.0 | `google.golang.org/grpc@v1.85.0` | https://github.com/grpc/grpc-go/blob/v1.85.0/LICENSE |
 | `google.golang.org/protobuf` | BSD-3-Clause | `google.golang.org/protobuf@v1.36.12` | https://github.com/protocolbuffers/protobuf-go/blob/v1.36.12/LICENSE |
 | `gopkg.in/evanphx/json-patch.v4` | BSD-3-Clause | `gopkg.in/evanphx/json-patch.v4@v4.13.0` | https://github.com/evanphx/json-patch/blob/v4.13.0/LICENSE |
 | `gopkg.in/inf.v0` | BSD-3-Clause | `gopkg.in/inf.v0@v0.9.1` | https://github.com/go-inf/inf/blob/v0.9.1/LICENSE |
 | `gopkg.in/yaml.v2` | Apache-2.0 | `gopkg.in/yaml.v2@v2.4.0` | https://github.com/go-yaml/yaml/blob/v2.4.0/LICENSE |
 | `gopkg.in/yaml.v3` | MIT | `gopkg.in/yaml.v3@v3.0.1` | https://github.com/go-yaml/yaml/blob/v3.0.1/LICENSE |
-| `k8s.io/api` | Apache-2.0 | `k8s.io/api@v0.37.2` | https://github.com/kubernetes/api/blob/v0.37.2/LICENSE |
-| `k8s.io/apiextensions-apiserver/pkg/apis/apiextensions` | Apache-2.0 | `k8s.io/apiextensions-apiserver@v0.37.2` | https://github.com/kubernetes/apiextensions-apiserver/blob/v0.37.2/LICENSE |
-| `k8s.io/apimachinery/pkg` | Apache-2.0 | `k8s.io/apimachinery@v0.37.2` | https://github.com/kubernetes/apimachinery/blob/v0.37.2/LICENSE |
-| `k8s.io/apimachinery/third_party/forked/golang` | BSD-3-Clause | `k8s.io/apimachinery@v0.37.2` | https://github.com/kubernetes/apimachinery/blob/v0.37.2/third_party/forked/golang/LICENSE |
-| `k8s.io/apiserver/pkg` | Apache-2.0 | `k8s.io/apiserver@v0.37.2` | https://github.com/kubernetes/apiserver/blob/v0.37.2/LICENSE |
-| `k8s.io/client-go` | Apache-2.0 | `k8s.io/client-go@v0.37.2` | https://github.com/kubernetes/client-go/blob/v0.37.2/LICENSE |
+| `k8s.io/api` | Apache-2.0 | `k8s.io/api@v0.37.3` | https://github.com/kubernetes/api/blob/v0.37.3/LICENSE |
+| `k8s.io/apiextensions-apiserver/pkg/apis/apiextensions` | Apache-2.0 | `k8s.io/apiextensions-apiserver@v0.37.3` | https://github.com/kubernetes/apiextensions-apiserver/blob/v0.37.3/LICENSE |
+| `k8s.io/apimachinery/pkg` | Apache-2.0 | `k8s.io/apimachinery@v0.37.3` | https://github.com/kubernetes/apimachinery/blob/v0.37.3/LICENSE |
+| `k8s.io/apimachinery/third_party/forked/golang` | BSD-3-Clause | `k8s.io/apimachinery@v0.37.3` | https://github.com/kubernetes/apimachinery/blob/v0.37.3/third_party/forked/golang/LICENSE |
+| `k8s.io/apiserver/pkg` | Apache-2.0 | `k8s.io/apiserver@v0.37.3` | https://github.com/kubernetes/apiserver/blob/v0.37.3/LICENSE |
+| `k8s.io/client-go` | Apache-2.0 | `k8s.io/client-go@v0.37.3` | https://github.com/kubernetes/client-go/blob/v0.37.3/LICENSE |
 | `k8s.io/cluster-bootstrap/token` | Apache-2.0 | `k8s.io/cluster-bootstrap@v0.35.4` | https://github.com/kubernetes/cluster-bootstrap/blob/v0.35.4/LICENSE |
-| `k8s.io/component-base` | Apache-2.0 | `k8s.io/component-base@v0.37.2` | https://github.com/kubernetes/component-base/blob/v0.37.2/LICENSE |
+| `k8s.io/component-base` | Apache-2.0 | `k8s.io/component-base@v0.37.3` | https://github.com/kubernetes/component-base/blob/v0.37.3/LICENSE |
 | `k8s.io/klog/v2` | Apache-2.0 | `k8s.io/klog/v2@v2.140.0` | https://github.com/kubernetes/klog/blob/v2.140.0/LICENSE |
 | `k8s.io/kube-openapi/pkg` | Apache-2.0 | `k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad` | https://github.com/kubernetes/kube-openapi/blob/d427ff9ee9ad/LICENSE |
 | `k8s.io/kube-openapi/pkg/internal/third_party/go-json-experiment/json` | BSD-3-Clause | `k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad` | https://github.com/kubernetes/kube-openapi/blob/d427ff9ee9ad/pkg/internal/third_party/go-json-experiment/json/LICENSE |
 | `k8s.io/kube-openapi/pkg/validation/spec` | Apache-2.0 | `k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad` | https://github.com/kubernetes/kube-openapi/blob/d427ff9ee9ad/pkg/validation/spec/LICENSE |
-| `k8s.io/kube-proxy/config/v1alpha1` | Apache-2.0 | `k8s.io/kube-proxy@v0.37.2` | https://github.com/kubernetes/kube-proxy/blob/v0.37.2/LICENSE |
-| `k8s.io/kubelet/config/v1beta1` | Apache-2.0 | `k8s.io/kubelet@v0.37.2` | https://github.com/kubernetes/kubelet/blob/v0.37.2/LICENSE |
+| `k8s.io/kube-proxy/config/v1alpha1` | Apache-2.0 | `k8s.io/kube-proxy@v0.37.3` | https://github.com/kubernetes/kube-proxy/blob/v0.37.3/LICENSE |
+| `k8s.io/kubelet/config/v1beta1` | Apache-2.0 | `k8s.io/kubelet@v0.37.3` | https://github.com/kubernetes/kubelet/blob/v0.37.3/LICENSE |
 | `k8s.io/utils` | Apache-2.0 | `k8s.io/utils@v0.0.0-20260626114624-be93311217bd` | https://github.com/kubernetes/utils/blob/be93311217bd/LICENSE |
 | `k8s.io/utils/internal/third_party/forked/golang` | BSD-3-Clause | `k8s.io/utils@v0.0.0-20260626114624-be93311217bd` | https://github.com/kubernetes/utils/blob/be93311217bd/internal/third_party/forked/golang/LICENSE |
 | `k8s.io/utils/third_party/forked/golang/btree` | Apache-2.0 | `k8s.io/utils@v0.0.0-20260626114624-be93311217bd` | https://github.com/kubernetes/utils/blob/be93311217bd/third_party/forked/golang/btree/LICENSE |
 | `mellium.im/sasl` | BSD-2-Clause | `mellium.im/sasl@v0.3.2` | https://codeberg.org/mellium/sasl/src/tag/v0.3.2/LICENSE |
 | `sigs.k8s.io/cluster-api` | Apache-2.0 | `sigs.k8s.io/cluster-api@v1.13.7` | https://github.com/kubernetes-sigs/cluster-api/blob/v1.13.7/LICENSE |
-| `sigs.k8s.io/controller-runtime` | Apache-2.0 | `sigs.k8s.io/controller-runtime@v0.25.2` | https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.2/LICENSE |
+| `sigs.k8s.io/controller-runtime` | Apache-2.0 | `sigs.k8s.io/controller-runtime@v0.25.3` | https://github.com/kubernetes-sigs/controller-runtime/blob/v0.25.3/LICENSE |
 | `sigs.k8s.io/json` | Apache-2.0 / BSD-3-Clause | `sigs.k8s.io/json@v0.0.0-20250730193827-2d320260d730` | https://github.com/kubernetes-sigs/json/blob/2d320260d730/LICENSE |
 | `sigs.k8s.io/randfill` | Apache-2.0 | `sigs.k8s.io/randfill@v1.0.0` | https://github.com/kubernetes-sigs/randfill/blob/v1.0.0/LICENSE |
 | `sigs.k8s.io/structured-merge-diff/v6` | Apache-2.0 | `sigs.k8s.io/structured-merge-diff/v6@v6.4.2` | https://github.com/kubernetes-sigs/structured-merge-diff/blob/v6.4.2/LICENSE |
@@ -380,7 +380,7 @@ SOFTWARE.
 
 ### github.com/cedar-policy/cedar-go
 
-_Apache-2.0 — github.com/cedar-policy/cedar-go@v1.9.2_
+_Apache-2.0 — github.com/cedar-policy/cedar-go@v1.9.4_
 
 #### LICENSE
 
@@ -570,9 +570,9 @@ Copyright Cedar Contributors
 
 ```
 
-### github.com/cenkalti/backoff/v5
+### github.com/cenkalti/backoff/v7
 
-_MIT — github.com/cenkalti/backoff/v5@v5.0.3_
+_MIT — github.com/cenkalti/backoff/v7@v7.0.3_
 
 #### LICENSE
 
@@ -5038,7 +5038,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### github.com/golang-jwt/jwt/v5
 
-_MIT — github.com/golang-jwt/jwt/v5@v5.3.1_
+_MIT — github.com/golang-jwt/jwt/v5@v5.4.0_
 
 #### LICENSE
 
@@ -6224,7 +6224,7 @@ _Apache-2.0 — github.com/grpc-ecosystem/go-grpc-middleware/v2@v2.3.3_
 
 ### github.com/grpc-ecosystem/grpc-gateway/v2
 
-_BSD-3-Clause — github.com/grpc-ecosystem/grpc-gateway/v2@v2.32.0_
+_BSD-3-Clause — github.com/grpc-ecosystem/grpc-gateway/v2@v2.34.0_
 
 #### LICENSE
 
@@ -7239,7 +7239,7 @@ SOFTWARE.
 
 ### github.com/nexus-rpc/sdk-go/nexus
 
-_MIT — github.com/nexus-rpc/sdk-go@v0.7.0_
+_MIT — github.com/nexus-rpc/sdk-go@v0.8.0_
 
 #### LICENSE
 
@@ -9781,7 +9781,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### github.com/spiffe/go-spiffe/v2
 
-_Apache-2.0 — github.com/spiffe/go-spiffe/v2@v2.9.0_
+_Apache-2.0 — github.com/spiffe/go-spiffe/v2@v2.10.0_
 
 #### LICENSE
 
@@ -11268,7 +11268,7 @@ SOFTWARE.
 
 ### go.opentelemetry.io/auto/sdk
 
-_Apache-2.0 — go.opentelemetry.io/auto/sdk@v1.2.1_
+_Apache-2.0 — go.opentelemetry.io/auto/sdk@v1.2.2_
 
 #### LICENSE
 
@@ -11959,7 +11959,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel@v1.48.0_
 
 #### LICENSE
 
@@ -12199,7 +12199,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel/exporters/otlp/otlptrace
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.48.0_
 
 #### LICENSE
 
@@ -12439,7 +12439,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0_
 
 #### LICENSE
 
@@ -12679,7 +12679,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel/log
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/log@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/log@v1.48.0_
 
 #### LICENSE
 
@@ -12919,7 +12919,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel/metric
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/metric@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/metric@v1.48.0_
 
 #### LICENSE
 
@@ -13159,7 +13159,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel/sdk
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/sdk@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/sdk@v1.48.0_
 
 #### LICENSE
 
@@ -13399,7 +13399,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/otel/trace
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/trace@v1.47.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/otel/trace@v1.48.0_
 
 #### LICENSE
 
@@ -13850,7 +13850,7 @@ _Apache-2.0 — go.opentelemetry.io/proto/otlp@v1.11.1_
 
 ### go.temporal.io/api
 
-_MIT — go.temporal.io/api@v1.64.3_
+_MIT — go.temporal.io/api@v1.64.4_
 
 #### LICENSE
 
@@ -13880,7 +13880,7 @@ THE SOFTWARE.
 
 ### go.temporal.io/api/internal/protojson
 
-_BSD-3-Clause — go.temporal.io/api@v1.64.3_
+_BSD-3-Clause — go.temporal.io/api@v1.64.4_
 
 #### LICENSE
 
@@ -13917,7 +13917,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.temporal.io/sdk
 
-_MIT — go.temporal.io/sdk@v1.51.0_
+_MIT — go.temporal.io/sdk@v1.52.0_
 
 #### LICENSE
 
@@ -13949,7 +13949,7 @@ THE SOFTWARE.
 
 ### go.temporal.io/sdk/contrib/opentelemetry
 
-_MIT — go.temporal.io/sdk/contrib/opentelemetry@v0.8.1_
+_MIT — go.temporal.io/sdk/contrib/opentelemetry@v0.9.0_
 
 #### LICENSE
 
@@ -14300,7 +14300,7 @@ limitations under the License.
 
 ### go.yaml.in/yaml/v3
 
-_MIT — go.yaml.in/yaml/v3@v3.0.5_
+_MIT — go.yaml.in/yaml/v3@v3.0.6_
 
 #### LICENSE
 
@@ -14618,7 +14618,7 @@ http://www.apache.org/licenses/LICENSE-2.0
 
 ### golang.org/x/crypto
 
-_BSD-3-Clause — golang.org/x/crypto@v0.59.0_
+_BSD-3-Clause — golang.org/x/crypto@v0.60.0_
 
 #### LICENSE
 
@@ -14655,7 +14655,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### golang.org/x/exp/constraints
 
-_BSD-3-Clause — golang.org/x/exp@v0.0.0-20261014143641-f0251eb4aa3e_
+_BSD-3-Clause — golang.org/x/exp@v0.0.0-20261113113407-e3970619a1a4_
 
 #### LICENSE
 
@@ -14692,7 +14692,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### golang.org/x/net
 
-_BSD-3-Clause — golang.org/x/net@v0.62.0_
+_BSD-3-Clause — golang.org/x/net@v0.64.0_
 
 #### LICENSE
 
@@ -15163,7 +15163,7 @@ _Apache-2.0 — gomodules.xyz/jsonpatch/v2@v2.5.0_
 
 ### google.golang.org/genproto/googleapis/api
 
-_Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261012220534-4341edf3f941_
+_Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261202194610-22e8acf14972_
 
 #### LICENSE
 
@@ -15375,7 +15375,7 @@ _Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261012220534-
 
 ### google.golang.org/genproto/googleapis/rpc
 
-_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261104224025-d1e00e9f33ab_
+_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261202194610-22e8acf14972_
 
 #### LICENSE
 
@@ -16237,7 +16237,7 @@ limitations under the License.
 
 ### k8s.io/api
 
-_Apache-2.0 — k8s.io/api@v0.37.2_
+_Apache-2.0 — k8s.io/api@v0.37.3_
 
 #### LICENSE
 
@@ -16449,7 +16449,7 @@ _Apache-2.0 — k8s.io/api@v0.37.2_
 
 ### k8s.io/apiextensions-apiserver/pkg/apis/apiextensions
 
-_Apache-2.0 — k8s.io/apiextensions-apiserver@v0.37.2_
+_Apache-2.0 — k8s.io/apiextensions-apiserver@v0.37.3_
 
 #### LICENSE
 
@@ -16661,7 +16661,7 @@ _Apache-2.0 — k8s.io/apiextensions-apiserver@v0.37.2_
 
 ### k8s.io/apimachinery/pkg
 
-_Apache-2.0 — k8s.io/apimachinery@v0.37.2_
+_Apache-2.0 — k8s.io/apimachinery@v0.37.3_
 
 #### LICENSE
 
@@ -16873,7 +16873,7 @@ _Apache-2.0 — k8s.io/apimachinery@v0.37.2_
 
 ### k8s.io/apimachinery/third_party/forked/golang
 
-_BSD-3-Clause — k8s.io/apimachinery@v0.37.2_
+_BSD-3-Clause — k8s.io/apimachinery@v0.37.3_
 
 #### LICENSE
 
@@ -16910,7 +16910,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### k8s.io/apiserver/pkg
 
-_Apache-2.0 — k8s.io/apiserver@v0.37.2_
+_Apache-2.0 — k8s.io/apiserver@v0.37.3_
 
 #### LICENSE
 
@@ -17122,7 +17122,7 @@ _Apache-2.0 — k8s.io/apiserver@v0.37.2_
 
 ### k8s.io/client-go
 
-_Apache-2.0 — k8s.io/client-go@v0.37.2_
+_Apache-2.0 — k8s.io/client-go@v0.37.3_
 
 #### LICENSE
 
@@ -17546,7 +17546,7 @@ _Apache-2.0 — k8s.io/cluster-bootstrap@v0.35.4_
 
 ### k8s.io/component-base
 
-_Apache-2.0 — k8s.io/component-base@v0.37.2_
+_Apache-2.0 — k8s.io/component-base@v0.37.3_
 
 #### LICENSE
 
@@ -18420,7 +18420,7 @@ _Apache-2.0 — k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad_
 
 ### k8s.io/kube-proxy/config/v1alpha1
 
-_Apache-2.0 — k8s.io/kube-proxy@v0.37.2_
+_Apache-2.0 — k8s.io/kube-proxy@v0.37.3_
 
 #### LICENSE
 
@@ -18632,7 +18632,7 @@ _Apache-2.0 — k8s.io/kube-proxy@v0.37.2_
 
 ### k8s.io/kubelet/config/v1beta1
 
-_Apache-2.0 — k8s.io/kubelet@v0.37.2_
+_Apache-2.0 — k8s.io/kubelet@v0.37.3_
 
 #### LICENSE
 
@@ -19548,7 +19548,7 @@ _Apache-2.0 — sigs.k8s.io/cluster-api@v1.13.7_
 
 ### sigs.k8s.io/controller-runtime
 
-_Apache-2.0 — sigs.k8s.io/controller-runtime@v0.25.2_
+_Apache-2.0 — sigs.k8s.io/controller-runtime@v0.25.3_
 
 #### LICENSE
 

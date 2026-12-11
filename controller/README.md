@@ -287,7 +287,7 @@ too (see below):
 {
   "providers": ["capi_core", "launchlayer", "dsx-imds-attestation"],
   "capll_source_dir": "../../cluster-api-provider-launchlayer",
-  "dsx_imds_attestation_source_dir": "../../dsx-identity"
+  "dsx_imds_attestation_source_dir": "../../nvidia-workload-identity"
 }
 ```
 
@@ -405,6 +405,11 @@ kubectl exec -n spire-server spire-server-0 -c spire-server -- bin/spire-server 
 This is a separate workflow from the normal daily Tilt loop. Use it when you
 want to exercise CAPNico against real Forge/NICo instead of the local
 container-backed nico-sim flow that Tilt sets up by default.
+
+The script uses a private internal node image and apt repository, so it works
+only for internal maintainers with access to them. For your own node image,
+[build it from source](../os-image/README.md#build-the-os-image) and
+[host it for your site](../docs/operate/build-node-images.md).
 
 The helper script lives at `./hack/create-forge-nico-cluster.sh`. It assumes:
 
@@ -549,8 +554,8 @@ pod spec can have the kubelet project a token for their own service account,
 naming any audience they choose. No RBAC check applies to that audience. Admission
 rules keep every service account on the cluster from being an NVKE administrator.
 
-NVKE does no authorization: every admitted caller can do everything. That is a
-platform responsibility.
+With [API authorization](#enabling-authorization) off, every admitted caller can do
+everything.
 
 ### Local Development
 
@@ -651,6 +656,34 @@ it was. It suppresses the 403 as well as the 401, so no caller is rejected.
 
 If the configuration is set but invalid, NVKE will not start, rather than
 starting with authentication disabled.
+
+### Enabling Authorization
+
+API authorization gives each admitted caller a role, and checks it before every
+API operation, by `operationId`. It is off by default. With the Helm chart, set
+the `apiAuthz` values:
+
+```yaml
+apiAuthz:
+  enabled: true
+  permissive: true      # count and log refusals, serve anyway
+  authorizer:
+    localBundle:        # the only backend
+      config:           # rendered as authorization.yaml
+        issuers:
+          local-kubernetes:
+            serviceAccounts:
+              - {namespace: cluster-service-system, name: cluster-service-controller-manager, grants: [admin]}
+```
+
+The chart renders the `apiAuthz` section of `nvke-controller-config` (`enabled`,
+`permissive`, `authorizer.localBundle.dir`) and mounts the bundle at
+`/etc/nvke/authz`. Without the chart, set that section and mount a directory
+holding `policies.cedar`, `roles.json` and `authorization.yaml`. NVKE refuses to
+start with authorization on and authentication off, or with authorization
+enforcing behind permissive authentication. Once enforcing, human callers need
+grants too, by a claim such as `groups`. For roles, grants and rollout, see
+[Authorize API callers by role](../docs/operate/api-authorization.md).
 
 ### Authentication Configuration
 

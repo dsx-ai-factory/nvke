@@ -1,0 +1,212 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+certManager:
+  enabled: false
+controller:
+  enabled: true
+manager:
+  affinity: {}
+  args:
+  - --leader-elect
+  enabled: true
+  env:
+  - name: POD_NAMESPACE
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.namespace
+  envOverrides: {}
+  extraVolumeMounts: []
+  extraVolumes: []
+  image:
+    pullPolicy: IfNotPresent
+    repository: cluster-service-manager
+    tag: dev
+  infrastructureTemplateConfigMap: ""
+  nodeSelector: {}
+  nvkeController:
+    endpoint: ""
+    tokenSecret:
+      key: token
+      name: ""
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  replicas: 1
+  resources:
+    limits:
+      cpu: 500m
+      memory: 128Mi
+    requests:
+      cpu: 10m
+      memory: 64Mi
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
+    readOnlyRootFilesystem: true
+  stateAccess:
+    kubeconfigSecret:
+      key: kubeconfig
+      name: ""
+    mode: inCluster
+  stateNamespace: ""
+  terminationGracePeriodSeconds: 35
+  tolerations: []
+metrics:
+  enabled: true
+  port: 8443
+  secure: true
+networkPolicy:
+  enabled: false
+operatorAPI:
+  affinity: {}
+  args: []
+  auth:
+    configMap:
+      name: ""
+    mountPath: /etc/cluster-service-auth
+    secret:
+      name: ""
+  enabled: false
+  extraVolumeMounts: []
+  extraVolumes: []
+  image:
+    pullPolicy: IfNotPresent
+    repository: cluster-service-operator-api
+    tag: dev
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: http
+  networkPolicy:
+    allowedNamespaces: []
+  nodeSelector: {}
+  pod:
+    annotations: {}
+    labels: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  readinessProbe:
+    httpGet:
+      path: /readyz
+      port: http
+    timeoutSeconds: 5
+  replicas: 1
+  resources:
+    limits:
+      cpu: 500m
+      memory: 128Mi
+    requests:
+      cpu: 10m
+      memory: 64Mi
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
+    readOnlyRootFilesystem: true
+  service:
+    port: 8080
+  serviceAccount:
+    create: true
+    name: ""
+  stateAccess:
+    context: ""
+    kubeconfigSecret:
+      key: kubeconfig
+      name: ""
+    mode: inCluster
+  tolerations: []
+prometheus:
+  enabled: false
+rbac:
+  helpers:
+    enabled: false
+  namespaced: false
+serviceAccount:
+  enabled: true
+state:
+  configMaps: []
+  crds:
+    install: true
+  enabled: true
+  namespace: ""
+  rbac:
+    metricsAuth: false
+    operatorAPISubjects: []
+    subjects: []
+    tenantAPISubjects: []
+tenantAPI:
+  affinity: {}
+  args: []
+  auth:
+    configMap:
+      name: ""
+    mountPath: /etc/cluster-service-auth
+    secret:
+      name: ""
+  enabled: false
+  extraVolumeMounts: []
+  extraVolumes: []
+  image:
+    pullPolicy: IfNotPresent
+    repository: cluster-service-tenant-api
+    tag: dev
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: http
+  networkPolicy:
+    gatewayNamespace: ""
+    gatewayPodSelector: {}
+  nodeSelector: {}
+  pod:
+    annotations: {}
+    labels: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  readinessProbe:
+    httpGet:
+      path: /readyz
+      port: http
+    timeoutSeconds: 5
+  replicas: 1
+  resources:
+    limits:
+      cpu: 500m
+      memory: 128Mi
+    requests:
+      cpu: 10m
+      memory: 64Mi
+  route:
+    enabled: false
+    hostname: ""
+    parentRef:
+      name: ""
+      namespace: ""
+      sectionName: ""
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
+    readOnlyRootFilesystem: true
+  service:
+    port: 8080
+  serviceAccount:
+    create: true
+    name: ""
+  stateAccess:
+    context: ""
+    kubeconfigSecret:
+      key: kubeconfig
+      name: ""
+    mode: inCluster
+  tolerations: []

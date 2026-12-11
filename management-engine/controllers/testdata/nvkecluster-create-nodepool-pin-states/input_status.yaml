@@ -1,9 +1,0 @@
-nodePools:
-- name: workers-gone
-  currentRelease:
-    name: worker-removed-release
-    version: "1.36.1"
-- name: workers-deprecated
-  currentRelease:
-    name: worker-deprecated-release
-    version: "1.36.2"

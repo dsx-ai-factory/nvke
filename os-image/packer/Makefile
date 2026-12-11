@@ -61,6 +61,8 @@ REQUIRE_ACCELERATION ?= 0
 # Attempts check-acceleration makes before giving up on an unusable /dev/kvm; the bake sets 6, laptops keep 1.
 KVM_SETTLE_RETRIES ?= 1
 export NKE_PACKAGE_BUILDER ?= auto
+# Optional local IMDS material, forwarded to native and VM package builds.
+export IMDS_AGENT_FILE IMDS_AGENT_SHA256 IMDS_AGENT_ARCH
 # Label applied to the root filesystem. Cloud-image importers can use this
 # stable identifier instead of depending on a partition or device path.
 ROOT_FS_LABEL ?= cloudimg-rootfs
@@ -71,6 +73,15 @@ ROOT_FS_LABEL ?= cloudimg-rootfs
 # SERIAL_CONSOLE=ttyS1. The installer's own console stays on the first UART
 # either way, because the build VM captures its log there.
 SERIAL_CONSOLE ?=
+
+# Where the build takes Ubuntu from; empty keeps the defaults in
+# variables.pkr.hcl, the one place they are set. A build takes the live archive
+# and is not reproducible; UBUNTU_SOURCE=snapshot takes the pinned Ubuntu
+# snapshot (#2206) instead, as a release does, and UBUNTU_SNAPSHOT overrides
+# that snapshot for one build.
+UBUNTU_SNAPSHOT ?=
+UBUNTU_SNAPSHOT_BASE_URL ?=
+UBUNTU_SOURCE ?=
 
 # amd64 or arm64. Drives the ISO default, source package preparation, and the
 # explicit Packer architecture variable that selects QEMU, firmware, console,
@@ -597,6 +608,9 @@ _os-image-fde: prepare-image-build
 		-var "root_fs_label=$(ROOT_FS_LABEL)" \
 		-var "serial_console=$(SERIAL_CONSOLE)" \
 		-var "kernel_package=$(KERNEL_PACKAGE)" \
+		$(if $(UBUNTU_SNAPSHOT),-var "ubuntu_snapshot=$(UBUNTU_SNAPSHOT)") \
+		$(if $(UBUNTU_SNAPSHOT_BASE_URL),-var "ubuntu_snapshot_base_url=$(UBUNTU_SNAPSHOT_BASE_URL)") \
+		$(if $(UBUNTU_SOURCE),-var "ubuntu_source=$(UBUNTU_SOURCE)") \
 		"$(PACKER_PROJECT)"
 	mkdir "$(CURDIR)/output-fde"
 	mv "$(PACKER_OUTPUT_DIRECTORY_FDE)/fde/nvke-node.qcow2" \
@@ -640,6 +654,9 @@ _os-image-non-fde: prepare-image-build
 		-var "root_fs_label=$(ROOT_FS_LABEL)" \
 		-var "serial_console=$(SERIAL_CONSOLE)" \
 		-var "kernel_package=$(KERNEL_PACKAGE)" \
+		$(if $(UBUNTU_SNAPSHOT),-var "ubuntu_snapshot=$(UBUNTU_SNAPSHOT)") \
+		$(if $(UBUNTU_SNAPSHOT_BASE_URL),-var "ubuntu_snapshot_base_url=$(UBUNTU_SNAPSHOT_BASE_URL)") \
+		$(if $(UBUNTU_SOURCE),-var "ubuntu_source=$(UBUNTU_SOURCE)") \
 		"$(PACKER_PROJECT)"
 	mkdir "$(CURDIR)/output-non-fde"
 	mv "$(PACKER_OUTPUT_DIRECTORY_NON_FDE)/non-fde/nvke-node.qcow2" \

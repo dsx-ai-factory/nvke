@@ -76,7 +76,7 @@ was set nowhere.
 
 Profiles land in `coverage/` at the repository root, one per module
 (`coverage/controller.out`, `coverage/agent.out`, …), gitignored. The name is the
-module path with the separators flattened. `management-engine` writes two,
+module path with the separators flattened. `cluster-service` writes two,
 because its API suite and its envtest suite are separate invocations that cannot
 share an output file.
 
@@ -100,7 +100,7 @@ go tool cover -func=coverage/controller.out        # per function, on stdout
 
 ### Which modules collect
 
-Thirteen of the fourteen workspace modules. `controller/api` holds generated OpenAPI
+Fourteen of the fifteen workspace modules. `controller/api` holds generated OpenAPI
 types and a generated client, and `controller/hack/capd-reboot-controller` is a
 development helper run by hand; neither has a test file. Both are declared as
 such in `hack/coverage.sh`, and `make coverage-check` fails if either gains one

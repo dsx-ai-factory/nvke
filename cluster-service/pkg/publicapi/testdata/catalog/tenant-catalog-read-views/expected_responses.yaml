@@ -1,0 +1,175 @@
+- body:
+    metadata:
+      name: stable
+      uid: UID
+    spec:
+      default_version: 1.34.6
+      lifecycle:
+        deprecated: false
+      versions:
+      - kubernetes_version: 1.34.6
+        supported_until: "2027-02-28T00:00:00Z"
+        version: 1.34.6
+      - kubernetes_version: 1.34.6
+        supported_until: "2027-02-28T00:00:00Z"
+        version: "1.34"
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "340"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    has_more: false
+    items:
+    - metadata:
+        name: stable
+        uid: UID
+      spec:
+        default_version: 1.34.6
+        lifecycle:
+          deprecated: false
+        versions:
+        - kubernetes_version: 1.34.6
+          supported_until: "2027-02-28T00:00:00Z"
+          version: 1.34.6
+        - kubernetes_version: 1.34.6
+          supported_until: "2027-02-28T00:00:00Z"
+          version: "1.34"
+    page_key: ""
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "383"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    metadata:
+      name: standard
+      uid: UID
+    spec:
+      control_plane:
+        replicas: 3
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "118"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    has_more: false
+    items:
+    - metadata:
+        name: standard
+        uid: UID
+      spec:
+        control_plane:
+          replicas: 3
+    page_key: ""
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "161"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    metadata:
+      name: np-b34
+      uid: UID
+    spec:
+      architecture: amd64
+      lifecycle:
+        deprecated: false
+      operating_system:
+        family: ubuntu
+        version: "24.04"
+      profile: ubuntu-gpu
+      tag: "2026.11"
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "237"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    has_more: false
+    items:
+    - metadata:
+        name: np-b34
+        uid: UID
+      spec:
+        architecture: amd64
+        lifecycle:
+          deprecated: false
+        operating_system:
+          family: ubuntu
+          version: "24.04"
+        profile: ubuntu-gpu
+        tag: "2026.11"
+    page_key: ""
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "280"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    metadata:
+      name: stable
+      uid: UID
+    spec:
+      default_version: 1.34.6
+      lifecycle:
+        deprecated: false
+      versions:
+      - kubernetes_version: 1.34.6
+        supported_until: "2027-02-28T00:00:00Z"
+        version: 1.34.6
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "250"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    has_more: false
+    items: []
+    page_key: ""
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "44"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200

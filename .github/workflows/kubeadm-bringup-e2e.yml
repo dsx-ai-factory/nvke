@@ -8,9 +8,9 @@
 # then installing upstream Calico so every node reaches Ready. The lane needs no
 # NVIDIA-internal network.
 # Advisory, deliberately NOT in merge-gate.yml: it needs NVIDIA runners and root.
-# Only the amd64 GPU runners expose /dev/kvm; CPU labels fall back to TCG. See
-# #219. The org's arm64 pool has none either, so that leg uses the self-hosted
-# fleet.
+# /dev/kvm comes from the L4 GPU label and the ARC *-kvm scale sets; plain CPU
+# labels such as linux-arm64-cpu16 fall back to TCG. See #219. The arm64 leg
+# runs on an ARC KVM scale set (arc-arm64-kvm-8c16g) for that reason.
 # Self-hosted runners get no pull_request events, so copy-pr-bot mirror branches
 # are the trigger.
 
@@ -105,7 +105,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: true

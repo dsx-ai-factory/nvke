@@ -56,6 +56,7 @@ type Config struct {
 	AllowLegacyCalicoClusterCreation         bool                       `json:"allowLegacyCalicoClusterCreation"`
 	NicoControllersEnabled                   bool                       `json:"nicoControllersEnabled"`
 	BootstrapControllersEnabled              bool                       `json:"bootstrapControllersEnabled"`
+	KubeletServingCSRApprovalEnabled         bool                       `json:"kubeletServingCSRApprovalEnabled"`
 	ProfilesDir                              string                     `json:"profilesDir"`
 	RunbooksDir                              string                     `json:"runbooksDir"`
 	TenantAccessEnabled                      bool                       `json:"tenantAccessEnabled"`
@@ -70,12 +71,28 @@ type Config struct {
 	APIAuth                                  APIAuthConfig              `json:"apiAuth"`
 	APIAuthz                                 APIAuthzConfig             `json:"apiAuthz"`
 	KubeVip                                  KubeVipConfig              `json:"kubeVip"`
+	ClusterSelfAdoptionEnabled               bool                       `json:"clusterSelfAdoptionEnabled"`
+
+	ControlPlaneFailureDomainFallback ControlPlaneFailureDomainFallbackConfig `json:"controlPlaneFailureDomainFallback"`
 }
 
 // KubeVipConfig configures kube-vip BGP ASNs.
 type KubeVipConfig struct {
 	LocalASN      uint32 `json:"localASN"`
 	StaticPeerASN uint32 `json:"staticPeerASN"`
+}
+
+// ControlPlaneFailureDomainFallbackConfig groups the ControlPlaneFailureDomainFallback* settings in config.Config.
+type ControlPlaneFailureDomainFallbackConfig struct {
+	GracePeriod *metav1.Duration `json:"gracePeriod"`
+}
+
+// validate requires gracePeriod, when set, to be positive.
+func (f ControlPlaneFailureDomainFallbackConfig) validate() error {
+	if f.GracePeriod != nil && f.GracePeriod.Duration <= 0 {
+		return errors.New("gracePeriod must be greater than 0")
+	}
+	return nil
 }
 
 // FieldManagerConfig groups the Server-Side-Apply field manager names, mirroring
@@ -518,6 +535,10 @@ func (c *Config) Validate() error {
 		return errors.New("kubeVip.localASN and kubeVip.staticPeerASN must be greater than 0")
 	}
 
+	if err := c.ControlPlaneFailureDomainFallback.validate(); err != nil {
+		return fmt.Errorf("controlPlaneFailureDomainFallback: %w", err)
+	}
+
 	return nil
 }
 
@@ -838,12 +859,13 @@ func validateDiscoveryURL(issuerURL, discoveryURL string) error {
 // the tenant apiserver's CEL user-validation rules. Nothing here reserves
 // Role or ClusterRole names.
 //
-// "nke:" is removed in v0.25.0, which relaxes both and regenerates that
-// config. Gate: tenantaccess.pruneLegacyRBAC has run on every site, so that
-// no platform-owned RBAC still carries the nke: name once a fleet-wide
-// provider may mint nke: usernames and groups. cli/internal/bootstrap/sitespec
-// and controller/test/e2e/internal/oidc each keep their own copy of this list,
-// and controller/test/e2e/internal/oidc/testdata/auth-config.yaml pins the
+// No release is scheduled to remove "nke:"; removing it relaxes both and
+// regenerates that config. Gate: tenantaccess.pruneLegacyRBAC has run on every
+// site, so that no platform-owned RBAC still carries the nke: name once a
+// fleet-wide provider may mint nke: usernames and groups.
+// cli/internal/bootstrap/sitespec and controller/test/e2e/internal/oidc each
+// keep their own copy of this list, and
+// controller/test/e2e/internal/oidc/testdata/auth-config.yaml pins the
 // generated rules, so all three move with it.
 func ReservedIdentityPrefixes() []string {
 	return []string{"system:", "kubeadm:", "nke:", "nvke:", "nvidia:"}

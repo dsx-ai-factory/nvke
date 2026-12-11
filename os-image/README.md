@@ -29,6 +29,7 @@ consumers whose other software pins that release — see `UBUNTU_RELEASE` under
 | `docs/full-disk-encryption.md` | FDE variant: build, verify, failure modes |
 | `demo-fde.sh` | Runs the host-FDE acceptance scenarios against a built image |
 | `cmd/nvke-os-image-check` | Connectivity checker (Go) |
+| `cmd/nvke-os`, `cmd/nvke-os-node` | Image CLI and its node-side subset (Go, skeleton) |
 
 ## Build the OS image
 
@@ -47,9 +48,12 @@ Package-builder prerequisites depend on the selected mode:
 
 - **Host builds:** Linux matching the image architecture, plus
   [Go](https://go.dev/dl/) at the version specified by `go.work`.
-- **Nix VM builds:** Nix with `nix-command` and `flakes` enabled. Preparing the
-  VM requires a matching Linux builder or cached build outputs; see the
-  [Nix setup instructions](nix/README.md). Go is provided inside the VM.
+- **Nix VM builds:** Nix with `nix-command` and `flakes` enabled. On Apple
+  Silicon macOS that is all: the build runs in nixpkgs' stock Linux builder,
+  fetched from the binary cache. On a Linux host whose CPU differs from the
+  target, preparing the package VM requires a matching Linux builder or cached
+  build outputs. See the [Nix setup instructions](nix/README.md). Go is
+  provided inside the VM.
 
 Both variants boot the Ubuntu Server installer (not a prebuilt cloud image),
 so all of the above are needed even for a first build — see
@@ -98,6 +102,17 @@ an explicit `NKE_PACKAGE_BUILDER=host` is rejected before packaging. An older
 host is fine, since older glibc runs on newer Ubuntu. `boot-smoke` also runs
 `nvke-agent -version` inside the guest as a backstop.
 
+A bake takes Ubuntu packages from the live archive by default, and that build
+is not reproducible. A release tag builds from one `snapshot.ubuntu.com`
+snapshot, set by `ubuntu_snapshot` in `packer/variables.pkr.hcl`, so two builds
+of the same commit install the same versions: the bake fails on any installed
+version the snapshot does not carry, and the image keeps the snapshot as its
+Ubuntu source. `UBUNTU_SOURCE=snapshot` builds the same way; run a snapshot
+bake as the last build before a release. `UBUNTU_SNAPSHOT=<YYYYMMDDTHHMMSSZ>`
+overrides the ID for one build, and `UBUNTU_SNAPSHOT_BASE_URL` points the
+build at a mirror of the service. See
+[docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md).
+
 `SERIAL_CONSOLE` selects the UART the **installed** system sends kernel output
 to. Empty (the default) keeps the architecture default — `ttyS0` on amd64,
 `ttyAMA0` on arm64 — so Forge and tenant nodes are unaffected. CSC
@@ -107,23 +122,35 @@ control-plane hardware uses the second UART:
 make -C os-image/packer os-image-non-fde SERIAL_CONSOLE=ttyS1
 ```
 
-The image writes `console=tty0 console=<value>,115200` to
-`/etc/default/grub.d/99-console.cfg`. The **last** `console=` owns
-`/dev/console`, so the serial one is the owner and the getty follows it.
+`provision.sh` installs the `nvke-node-boot` package and runs its
+`configure-console.sh` with that device. The script writes
+`console=tty0 console=<value>,115200` to
+`/etc/default/grub.d/50-nvke-console.cfg` and runs `update-grub`. The **last** `console=` owns
+`/dev/console`, so the serial one is the owner and the getty follows it. The
+installer's own `console=` (on the first UART) is removed from the command
+line, so a `ttyS1` build leaves `/dev/console` on ttyS1.
 
 Only the installed system moves; the installer keeps the first UART, where the
 build VM captures its log. A locally built `ttyS1` image therefore shows nothing
 in `run-vm`/`boot-smoke`'s serial view — QEMU gives the guest one UART — but
-those tools check over SSH and still pass.
+those tools check over SSH. `boot-smoke` also checks the console on the kernel
+command line, so give it the value the image was built with, or it expects the
+architecture default and fails:
+
+```bash
+make -C os-image boot-smoke SERIAL_CONSOLE=ttyS1
+```
 
 Packer validates against `^tty[A-Za-z0-9]+$`. That is a boundary, not a typo
-check: the value reaches a shell command in the autoinstall late-commands.
+check: the value is written into a file grub sources as shell. `configure-console.sh`
+applies the same pattern again, so it is also enforced on the node.
 
 Image baking uses the existing package Make targets.
 `NKE_PACKAGE_BUILDER=auto|host|nix` picks the package builder: `auto` builds on
-a matching Linux host and otherwise uses the
-[NixOS package-builder VM](nix/README.md), which returns the packages to the
-host before Packer uploads them to its separate Ubuntu guest.
+a matching Linux host and otherwise uses the [Nix path](nix/README.md): nixpkgs'
+stock Linux builder on Apple Silicon macOS, and the NixOS package-builder VM on
+other Linux hosts. Either returns the packages to the host before Packer uploads
+them to its separate Ubuntu guest.
 
 `image-native` requires usable KVM. The generic `image` target and the existing
 `packer/` targets allow `ACCELERATOR=tcg` for development. Emulated builds are
@@ -160,11 +187,11 @@ compatible arm64 image. The production arm64 kernel is
 `linux-nvidia-64k-hwe-26.04` on 26.04 and `linux-nvidia-64k` on 24.04. Neither
 boots under HVF on Apple silicon, which has no 64K page granule; use an image
 baked with `linux-generic` (the HVF bake default). Compatibility with a
-particular Mac/QEMU combination still needs live validation. Apple Silicon macOS package builds use the NixOS VM; image baking still needs the
+particular Mac/QEMU combination still needs live validation. Apple Silicon macOS package builds use nixpkgs' stock Linux builder; image baking still needs the
 host Packer/ISO tools. The boot scripts also need `cloud-localds`, SSH and, for
 smoke tests, `timeout`.
 Run `make -C os-image test-qemu` for the selection and build-entrypoint tests
-without booting a VM.
+and the macOS package-build driver tests, none of which boots a VM.
 
 The build checks package-builder prerequisites before starting Packer — Go for
 host builds, Nix for VM builds; `make -C os-image/packer check-deps ARCH=arm64`
@@ -209,7 +236,8 @@ make os-image-fde ARCH=arm64
 
 Both variants build for arm64. Host package-builder mode requires an arm64
 Linux host and cgo toolchain. On Apple Silicon macOS and mismatched Linux hosts,
-`auto` selects the NixOS VM, which provides that toolchain. QEMU can emulate
+`auto` selects the Nix path, which provides that toolchain: nixpkgs' stock Linux
+builder on macOS, the NixOS package VM on Linux. QEMU can emulate
 the image guest with `tcg`; package compilation happens separately. `ARCH` picks the right ISO URL,
 QEMU binary (`qemu-system-aarch64`), machine type (`virt`), and UEFI firmware
 (AAVMF instead of OVMF) automatically; nothing else needs to change per-arch.
@@ -300,6 +328,20 @@ the series, so `provision.sh` checks it against the installed system's
 for direct Packer callers, which must now pass `-var ubuntu_series=<24.04|26.04>`.
 The Make targets derive it from `UBUNTU_RELEASE`.
 
+`ubuntu_snapshot`, `ubuntu_snapshot_base_url` and `ubuntu_source` are
+optional. By default the build takes Ubuntu from the live archive, so the
+build VM needs access to `archive.ubuntu.com` and `security.ubuntu.com` on
+amd64, and to `ports.ubuntu.com` on arm64. `ubuntu_source=snapshot` pins the
+build to one `snapshot.ubuntu.com` snapshot
+([docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md)) and needs HTTPS access to
+`snapshot.ubuntu.com`, or to a mirror of it named by
+`ubuntu_snapshot_base_url`, instead. When the snapshot is unreachable, the
+installer aborts and
+Packer reports only "Timeout waiting for SSH" once `ssh_timeout` (60 minutes
+by default) passes; the reason is in the installer's serial log. Provisioning
+uploads `image-tests/test_ubuntu_snapshot.py`, so a caller that stages the
+project must include it.
+
 The Make targets accept `SSH_PRIVATE_KEY_FILE` and `SSH_PUBLIC_KEY_FILE` as an
 optional pair. When both are set, they must be absolute paths. Make verifies
 that they are regular files and that the public key matches the private key,
@@ -369,27 +411,26 @@ packer/scripts/patch-installer-iso.sh \
 ```
 
 The `agent` binding is one bare `.deb` file. `calico`, `kubeadm-distro`, `ovn`,
-`spire-agent`, and `doca-ovs` are uncompressed GNU/USTAR archives of flat regular `.deb`
+`spire-agent`, `doca-ovs`, `nvke-node-sysconfig`, `nvke-node-boot`, and `nvke-node-identity` are uncompressed GNU/USTAR archives of flat regular `.deb`
 files, with filenames unique across all bindings. Only the optional root `.`
 directory entry is accepted; omit `Packages`, subdirectories, links, and PAX/GNU
 extended metadata headers. The package builders are `packages/cni-calico`,
-`packages/kubeadm-distro`, `packages/cni-ovn`, `packages/spire-agent`, and
-`packages/doca-ovs`.
-Run their `debs` targets and archive only the resulting `.deb` files with
+`packages/kubeadm-distro`, `packages/cni-ovn`, `packages/spire-agent`, `packages/doca-ovs`,
+`packages/nvke-node-sysconfig`, `packages/nvke-node-boot`, and `packages/nvke-node-identity`.
+Run their `debs` targets, each of which needs an absolute `OUT_DIR`, and archive
+only the resulting `.deb` files with
 `tar --format=ustar -cf component.tar -C "$OUT_DIR" <package filenames>`.
 `packages/doca-ovs` also needs `UBUNTU_SERIES`: DOCA builds each Ubuntu release
 separately and its filenames do not say which, so the composer cannot catch a
 `doca-ovs` binding fetched for the wrong release.
 The composer regenerates `Packages` itself. The SPIRE binding must contain
 exactly one `spire-agent_*.deb`, the inputs exactly one
-`doca-openvswitch-switch_*.deb`; Calico inputs may contain at most one
+`doca-openvswitch-switch_*.deb`, exactly one `nvke-node-sysconfig_*.deb`, exactly one `nvke-node-boot_*.deb` and exactly one `nvke-node-identity_*.deb`; Calico inputs may contain at most one
 `nvke-cni-calico-manifests-*.deb`. Every package must declare the requested
 `--architecture` or `all`, checked with `dpkg-deb`.
 
 `--source-files-dir` supplies the checkout's image-owned provisioning files:
-`nvke-agent-spire.conf`, `wait-spiffe-socket.sh`, `conntrack-tune.service`,
-`configure-conntrack.sh`, `10-nke-conntrack-timeouts.conf`,
-`99-disable-network-config.cfg`, and `00-dhcp-all.yaml`. All seven are required,
+`99-disable-network-config.cfg` and `00-dhcp-all.yaml`. Both are required,
 copied unchanged, and staged with the same modes as the Make build.
 
 The runner must authenticate these files before calling the composer and keep
@@ -437,6 +478,11 @@ After an interrupted build, `make clean-packer-scratch` removes only transient
 Packer inputs and output state while preserving the downloaded ISO and prepared
 packages. `make clean-fde-output` and `make clean-non-fde-output` additionally
 remove the selected variant's completed output.
+
+### Optional IMDS node attestor
+
+To include IMDS, pass the [package's local-file inputs](packages/spire-agent/README.md#optional-dsx-imds-agent)
+to the image Make target. Without them, TPM remains the default.
 
 ## Full-disk-encryption (FDE) variant
 
@@ -599,24 +645,24 @@ see [Checker](#checker).
 ## Conntrack limits
 
 At every boot, `conntrack-tune.service` writes
-`/run/sysctl.d/10-nke-conntrack.conf`, sizing `nf_conntrack_max` from the
+`/run/sysctl.d/50-nvke-conntrack.conf`, sizing `nf_conntrack_max` from the
 node's RAM: 600000 on nodes with 9375 MiB of RAM or more, less on smaller VMs.
 It only ever raises the kernel's values, and `systemd-sysctl` applies the file
-early in boot. `/etc/sysctl.d/10-nke-conntrack-timeouts.conf` sets TIME_WAIT
-to 60s. On Calico clusters kube-proxy re-sets the limit from the node's CPU
+early in boot. `/usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf` sets
+TIME_WAIT to 60s. Both come from the `nvke-node-sysconfig` package. On Calico clusters kube-proxy re-sets the limit from the node's CPU
 count when it starts, which is lower than 600000 on nodes with 18 or fewer
 logical CPUs; see [SPEC.md](SPEC.md#conntrack-limits).
 
 To check a node:
 
 ```bash
-cat /run/sysctl.d/10-nke-conntrack.conf   # what boot generated, and from how much RAM
+cat /run/sysctl.d/50-nvke-conntrack.conf   # what boot generated, and from how much RAM
 sysctl net.netfilter.nf_conntrack_max net.netfilter.nf_conntrack_buckets net.netfilter.nf_conntrack_count
 journalctl -u conntrack-tune
 ```
 
 To override, add a file to `/etc/sysctl.d`: a same-named
-`10-nke-conntrack.conf` replaces the generated one, and any later-sorting
+`50-nvke-conntrack.conf` replaces the generated one, and any later-sorting
 file, such as `60-conntrack.conf` or `99-local.conf`, overrides individual
 keys, higher or lower. `boot-smoke.sh` and
 `demo-fde.sh` run `packer/scripts/check-conntrack.sh` against each built
@@ -715,3 +761,99 @@ checker consumes the record and logs the token's `sub` claim as
 `unverified_auth_subject` — useful when a node's identity does not match the
 UUID the controller dialled. The checker does not verify the signature; only
 the controller validates the token.
+
+## Container tests
+
+The container tier runs the real tools, reprepro, gpg and dpkg-deb among them,
+in Ubuntu containers of the host's architecture, so a test proves what the
+tools do rather than what a fake does. The
+[apt repository engine decision](docs/adrs/20261208-apt-repository-engine.md)
+records why the engine is reprepro and gpg, and that its adapter is proven
+only here.
+
+Today the tier proves:
+
+- **The reprepro and gpg adapter** in `internal/aptrepo`, against the real
+  tools in `ubuntu:24.04` and `ubuntu:26.04`: the shared rule table, which the
+  in-memory fake also passes on every host; refusal of a deb with no
+  `Section`, as an input error that adds nothing from that call and keeps what
+  earlier calls added; `InRelease`
+  and `Release.gpg` verified with `gpgv` against the exported public key, and
+  failing against another key; the Release file's `Date` and the key's
+  creation time taken from the clock even when `SOURCE_DATE_EPOCH` is set; and
+  no `GNUPGHOME` or `gpg-agent` left after `Close`.
+- **The harness's own contracts** in `internal/containertest`: containers of
+  the host's architecture with loopback as their only network, removed when
+  the test ends; copying files and trees in and out; serving a directory over
+  HTTP; fixture debs; and tool images that keep no apt source, package list or
+  CA bundle, built once across concurrent test processes.
+
+### Turn it on
+
+`NVKE_OS_CONTAINER_RUNTIME` is the tier's only switch. There are no build
+tags.
+
+| `NVKE_OS_CONTAINER_RUNTIME` | Container tests |
+|---|---|
+| unset or empty | Skip. |
+| `podman` or `docker` | Run against that runtime. |
+| any other value | Fail. |
+
+A runtime that is not on `PATH`, or whose `info` fails or does not finish
+within 60 seconds, fails the tests too: an unusable runtime never skips them.
+
+From the repository root:
+
+```bash
+podman machine start    # macOS only, when the machine is not running
+NVKE_OS_CONTAINER_RUNTIME=podman gmake -C os-image test
+```
+
+With docker, set the variable to `docker`. `gmake` is GNU make
+([CONTRIBUTING.md](../CONTRIBUTING.md#prerequisites)); where GNU make is
+`make`, use that.
+
+### Network
+
+The tier uses the network only to make its images:
+
+- It pulls `docker.io/library/ubuntu:24.04` and
+  `docker.io/library/ubuntu:26.04` for `linux/<host architecture>` when the
+  runtime does not have them.
+- It builds one tool image per base, installing reprepro, gnupg and python3
+  from the Ubuntu snapshot pinned by the defaults of `ubuntu_snapshot` and
+  `ubuntu_snapshot_base_url` in `packer/variables.pkr.hcl`
+  ([docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md)). `UBUNTU_SNAPSHOT` and
+  `UBUNTU_SNAPSHOT_BASE_URL` do not change it. apt checks the snapshot with
+  the base's own Ubuntu archive keyring. For that build only, apt gets the
+  host's CA bundle: `SSL_CERT_FILE` when it is set, otherwise the first of
+  `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`,
+  `/etc/ssl/cert.pem` and `/etc/ssl/ca-bundle.pem` that exists. The build
+  removes the bundle, the snapshot source and the package lists before it
+  commits the image.
+
+Every test container runs with `--network none`.
+
+### Caches
+
+Tool images are tagged `localhost/nvke-os-test-tools:<hash>`, where the hash
+covers the base, the snapshot, the packages, the architecture and the build
+recipe. Later runs reuse them, and nothing prunes them, so a new snapshot pin
+builds new images beside the old ones. To remove them all:
+
+```bash
+podman images --format '{{.Repository}}:{{.Tag}}' localhost/nvke-os-test-tools | xargs -r podman rmi
+```
+
+A run also leaves the Linux binaries it built for the containers in
+`nvke-os-containertest-*` directories, and empty `nvke-os-test-lock-*.lock`
+files, under `$TMPDIR` (else `/tmp`).
+
+`go test` caches a passing result. The cache sees the code and the files and
+environment variables the tests read, not the runtime or its images, so a
+second run with nothing changed reports `(cached)` and starts no container. To
+force a rerun:
+
+```bash
+NVKE_OS_CONTAINER_RUNTIME=podman GO_TEST_FLAGS=-count=1 gmake -C os-image test
+```

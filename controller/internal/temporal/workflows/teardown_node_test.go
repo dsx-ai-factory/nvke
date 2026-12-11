@@ -21,6 +21,12 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
+	"go.temporal.io/sdk/workflow"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	k8sclient "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -96,21 +102,28 @@ func TestTeardownNodeHooksRunWhenClusterProvisioned(t *testing.T) {
 	beforeHookIndex := slices.Index(teardownSteps, beforeRemoveNodeRunbook)
 	gracefulShutdownIndex := slices.Index(teardownSteps, "StartControlPlaneGracefulShutdown")
 	etcdRemoveIndex := slices.Index(teardownSteps, "RemoveEtcdMember")
-	infraDeletionIndex := slices.Index(teardownSteps, "DeleteCAPIMachineForNode")
+	requestDeletionIndex := slices.Index(teardownSteps, "DeleteCAPIMachineForNode")
+	preTerminateIndex := slices.Index(teardownSteps, "WaitForCAPIMachinePreTerminate")
+	releaseIndex := slices.Index(teardownSteps, "ReleaseCAPIMachinePreTerminateHook")
+	infraDeletionIndex := slices.Index(teardownSteps, "WaitForCAPIMachineDeletion")
 	kubeNodeDeletionIndex := slices.Index(teardownSteps, "DeleteKubeNode")
 	afterHookIndex := slices.Index(teardownSteps, afterRemoveNodeRunbook)
 	require.NotEqual(t, -1, beforeHookIndex)
 	require.NotEqual(t, -1, gracefulShutdownIndex)
 	require.NotEqual(t, -1, etcdRemoveIndex)
+	require.NotEqual(t, -1, requestDeletionIndex)
+	require.NotEqual(t, -1, preTerminateIndex)
+	require.NotEqual(t, -1, releaseIndex)
 	require.NotEqual(t, -1, infraDeletionIndex)
 	require.NotEqual(t, -1, kubeNodeDeletionIndex)
 	require.NotEqual(t, -1, afterHookIndex)
-	require.Less(t, beforeHookIndex, infraDeletionIndex,
-		"CNPG eviction must complete before infrastructure deletion")
+	require.Less(t, requestDeletionIndex, preTerminateIndex)
+	require.Less(t, preTerminateIndex, beforeHookIndex)
 	require.Less(t, gracefulShutdownIndex, etcdRemoveIndex,
 		"etcd member removal must run after graceful shutdown")
-	require.Less(t, etcdRemoveIndex, infraDeletionIndex,
-		"etcd member removal must complete before infrastructure deletion")
+	require.Less(t, etcdRemoveIndex, releaseIndex,
+		"etcd member removal must complete before NVKE releases its hook")
+	require.Less(t, releaseIndex, infraDeletionIndex)
 	require.Less(t, infraDeletionIndex, kubeNodeDeletionIndex,
 		"infrastructure deletion must complete before Kubernetes node deletion")
 	require.Less(t, kubeNodeDeletionIndex, afterHookIndex,
@@ -534,6 +547,12 @@ func TestTeardownNodeForceUnreachableContinuesAfterDrainFailure(t *testing.T) {
 	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
 		drainErr: errors.New("eviction blocked by PodDisruptionBudget"),
 	})
+	var deleteInput activities.DeleteCAPIMachineForNodeInput
+	env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, args converter.EncodedValues) {
+		if info.ActivityType.Name == "DeleteCAPIMachineForNode" {
+			require.NoError(t, args.Get(&deleteInput))
+		}
+	})
 
 	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
 		NodeID:           res.nodeID,
@@ -543,6 +562,7 @@ func TestTeardownNodeForceUnreachableContinuesAfterDrainFailure(t *testing.T) {
 
 	require.True(t, env.IsWorkflowCompleted())
 	require.NoError(t, env.GetWorkflowError())
+	require.True(t, deleteInput.ForceUnreachable)
 }
 
 func TestTeardownNodeForceUnreachableContinuesAfterGracefulShutdownFailure(t *testing.T) {
@@ -602,6 +622,94 @@ func TestTeardownNodeSkipsGracefulShutdownWhenCPNeverJoined(t *testing.T) {
 
 	_, err := database.GetNode(context.Background(), res.nodeID)
 	require.ErrorIs(t, err, db.ErrNotFound, "the surge node record must be deleted once teardown completes")
+}
+
+// The agent's kubeadm join outlives a canceled JoinNode workflow. If it hasn't
+// reached etcd-join when the member is removed, it adds the member back for a
+// machine that is about to be deleted, so teardown waits for it first. A wait
+// that ends without the join finishing must not fail the teardown.
+func TestTeardownNodeWaitsForInFlightJoinBeforeEtcdRemoval(t *testing.T) {
+	tests := []struct {
+		name    string
+		waitErr error
+	}{
+		{name: "wait completes"},
+		// Best effort: a failed wait leaves teardown as it was before the wait existed.
+		{name: "wait fails", waitErr: temporal.NewNonRetryableApplicationError("database unavailable", "test", nil)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database, res := setupTestDB(t, seedOpts{
+				clusterProvisioned:  true,
+				cpNodeJoined:        true,
+				targetCPNeverJoined: true,
+				targetReadyToJoin:   true,
+				omitConfigProfile:   true,
+			})
+			env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{joinIdleErr: tt.waitErr})
+
+			var activityNames []string
+			var waitInput activities.WaitForKubeadmJoinIdleInput
+			env.SetOnActivityStartedListener(func(activityInfo *activity.Info, _ context.Context, args converter.EncodedValues) {
+				activityNames = append(activityNames, activityInfo.ActivityType.Name)
+				if activityInfo.ActivityType.Name == "WaitForKubeadmJoinIdle" {
+					require.NoError(t, args.Get(&waitInput))
+				}
+			})
+
+			env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{NodeID: res.nodeID, AllowCPNode: true})
+
+			require.True(t, env.IsWorkflowCompleted())
+			require.NoError(t, env.GetWorkflowError())
+			waitAt := slices.Index(activityNames, "WaitForKubeadmJoinIdle")
+			removeAt := slices.Index(activityNames, "RemoveEtcdMember")
+			require.NotEqual(t, -1, waitAt, "teardown must wait for an in-flight join")
+			require.Greater(t, removeAt, waitAt, "the etcd member is removed only after the wait")
+			require.Contains(t, activityNames, "KubeadmReset")
+			require.Contains(t, activityNames, "DeleteCAPIMachineForNode")
+			require.Equal(t, res.nodeID, waitInput.NodeID)
+			require.Equal(t, kubeadmJoinIdleTimeout, waitInput.Timeout)
+		})
+	}
+}
+
+func TestTeardownNodeSkipsJoinWait(t *testing.T) {
+	neverJoined := seedOpts{clusterProvisioned: true, cpNodeJoined: true, targetCPNeverJoined: true, omitConfigProfile: true}
+	readyToJoin := neverJoined
+	readyToJoin.targetReadyToJoin = true
+
+	tests := []struct {
+		name       string
+		seed       seedOpts
+		oldHistory bool
+	}{
+		{name: "joined node", seed: seedOpts{clusterProvisioned: true, cpNodeJoined: true, omitConfigProfile: true}},
+		{name: "node that never reached ReadyToJoin", seed: neverJoined},
+		{name: "teardown recorded before the wait existed", seed: readyToJoin, oldHistory: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database, res := setupTestDB(t, tt.seed)
+			env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
+			if tt.oldHistory {
+				env.OnGetVersion(kubeadmJoinIdleChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+			}
+
+			var activityNames []string
+			env.SetOnActivityStartedListener(func(activityInfo *activity.Info, _ context.Context, _ converter.EncodedValues) {
+				activityNames = append(activityNames, activityInfo.ActivityType.Name)
+			})
+
+			env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{NodeID: res.nodeID, AllowCPNode: true})
+
+			require.True(t, env.IsWorkflowCompleted())
+			require.NoError(t, env.GetWorkflowError())
+			require.NotContains(t, activityNames, "WaitForKubeadmJoinIdle")
+			require.Contains(t, activityNames, "RemoveEtcdMember")
+		})
+	}
 }
 
 func TestTeardownNodeWorkerPoolSkipsEtcdRemoval(t *testing.T) {
@@ -677,14 +785,17 @@ func TestTeardownNodeDeletesInfrastructureBeforeKubeNode(t *testing.T) {
 	require.True(t, env.IsWorkflowCompleted())
 	require.ErrorContains(t, env.GetWorkflowError(), "tenant API unavailable")
 
-	infraDeletionIndex := slices.Index(activityNames, "DeleteCAPIMachineForNode")
+	releaseIndex := slices.Index(activityNames, "ReleaseCAPIMachinePreTerminateHook")
+	infraDeletionIndex := slices.Index(activityNames, "WaitForCAPIMachineDeletion")
 	kubeadmResetIndex := slices.Index(activityNames, "KubeadmReset")
 	kubeNodeDeletionIndex := slices.Index(activityNames, "DeleteKubeNode")
 	require.NotEqual(t, -1, infraDeletionIndex, "infrastructure deletion activity should run")
+	require.NotEqual(t, -1, releaseIndex, "NVKE must release its hook")
 	require.NotEqual(t, -1, kubeadmResetIndex, "kubeadm reset activity should run")
 	require.NotEqual(t, -1, kubeNodeDeletionIndex, "Kubernetes node deletion activity should run")
-	require.Less(t, kubeadmResetIndex, infraDeletionIndex,
-		"best-effort kubeadm reset must run before infrastructure deletion")
+	require.Less(t, kubeadmResetIndex, releaseIndex,
+		"best-effort kubeadm reset must run before NVKE releases its hook")
+	require.Less(t, releaseIndex, infraDeletionIndex)
 	require.Less(t, infraDeletionIndex, kubeNodeDeletionIndex,
 		"infrastructure deletion must complete before Kubernetes node deletion starts")
 
@@ -700,7 +811,7 @@ func TestTeardownNodeDoesNotDeleteKubeNodeWhenInfrastructureDeletionFails(t *tes
 	})
 
 	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
-		infraDeletionErr: temporal.NewNonRetryableApplicationError(
+		waitForMachineDeletionErr: temporal.NewNonRetryableApplicationError(
 			"provider deletion failed",
 			"ProviderDeletionFailed",
 			nil,
@@ -720,11 +831,58 @@ func TestTeardownNodeDoesNotDeleteKubeNodeWhenInfrastructureDeletionFails(t *tes
 	require.True(t, env.IsWorkflowCompleted())
 	require.ErrorContains(t, env.GetWorkflowError(), "provider deletion failed")
 	require.Contains(t, activityNames, "DeleteCAPIMachineForNode")
+	require.Contains(t, activityNames, "WaitForCAPIMachineDeletion")
 	require.NotContains(t, activityNames, "DeleteKubeNode",
 		"Kubernetes node deletion must wait for infrastructure deletion to complete")
 
 	_, err := database.GetNode(context.Background(), res.nodeID)
 	require.NoError(t, err, "failed infrastructure deletion should retain the node row for retry and diagnosis")
+}
+
+func TestUnit_TeardownNodeCompletesWithoutCAPIMachine(t *testing.T) {
+	for name, restarted := range map[string]bool{
+		"Machine never created":                false,
+		"restart after tenant cleanup failure": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			database, res := setupTestDB(t, seedOpts{
+				clusterProvisioned:  true,
+				cpNodeJoined:        true,
+				workerNodePool:      !restarted,
+				targetCPNeverJoined: !restarted,
+				omitConfigProfile:   true,
+			})
+			if restarted {
+				firstRun, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
+					deleteKubeNodeErr: temporal.NewNonRetryableApplicationError("tenant API unavailable", "TestError", nil),
+				})
+				firstRun.ExecuteWorkflow(TeardownNode, TeardownNodeInput{NodeID: res.nodeID, AllowCPNode: true})
+				require.ErrorContains(t, firstRun.GetWorkflowError(), "tenant API unavailable")
+				_, err := database.GetNode(t.Context(), res.nodeID)
+				require.NoError(t, err, "retain the node row after the first run fails")
+			}
+
+			scheme := runtime.NewScheme()
+			require.NoError(t, corev1.AddToScheme(scheme))
+			require.NoError(t, clusterv1.AddToScheme(scheme))
+			machineClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+			env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{machineClient: machineClient})
+			var cleanupStarted bool
+			env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
+				if info.ActivityType.Name == "DeleteKubeNode" {
+					cleanupStarted = true
+				}
+			})
+
+			env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
+				NodeID: res.nodeID, AllowCPNode: true, ForceUnreachable: restarted,
+			})
+			require.NoError(t, env.GetWorkflowError())
+			require.True(t, cleanupStarted, "teardown must reach tenant Node cleanup")
+			_, err := database.GetNode(t.Context(), res.nodeID)
+			require.ErrorIs(t, err, db.ErrNotFound)
+		})
+	}
 }
 
 // --- helpers ---
@@ -744,6 +902,7 @@ type seedOpts struct {
 	cpNodeJoined              bool
 	onlyJoinedCPUnderTeardown bool // primary node is the sole joined CP; no surviving peer
 	targetCPNeverJoined       bool // the CP node under teardown never joined (e.g. a failed rebalance surge)
+	targetReadyToJoin         bool // the never-joined CP node reached ReadyToJoin, so a join may have started
 	survivingCPDeleting       bool // the peer CP is joined but is itself being torn down
 	clusterDeleting           bool // cluster is being torn down, whatever the workflow input says
 	workerNodePool            bool
@@ -878,6 +1037,9 @@ func setupTestDB(t *testing.T, opts seedOpts) (db.DB, seedResult) {
 	if (opts.onlyJoinedCPUnderTeardown || opts.cpNodeJoined) && !opts.targetCPNeverJoined {
 		nodeConditions.Joined = db.NewCondition(true, "Joined")
 	}
+	if opts.targetReadyToJoin {
+		nodeConditions.ReadyToJoin = db.NewCondition(true, "ReadyToJoin")
+	}
 	node := db.Node{
 		ID:                     nodeID,
 		SpireAttestationMethod: db.SpireAttestationMethodTPM,
@@ -918,15 +1080,17 @@ func setupTestDB(t *testing.T, opts seedOpts) (db.DB, seedResult) {
 }
 
 type workflowEnvOpts struct {
+	machineClient             k8sclient.Client
 	failGracefulShutdownStart bool
 	deleteKubeNodeErr         error
 	kubeadmResetErr           error
-	infraDeletionErr          error
+	waitForMachineDeletionErr error
 	omitClusterRunbookMock    bool
 	omitKubeadmResetMock      bool
 	omitDeleteCAPIMachineMock bool
 	omitDrainMock             bool
 	drainErr                  error
+	joinIdleErr               error
 }
 
 func setupWorkflowEnv(t *testing.T, database db.DB, profilesDir string, opts workflowEnvOpts) (*testsuite.TestWorkflowEnvironment, *activities.Activities) {
@@ -938,7 +1102,7 @@ func setupWorkflowEnv(t *testing.T, database db.DB, profilesDir string, opts wor
 		DeadlockDetectionTimeout: 5 * time.Second,
 	})
 
-	a := activities.NewActivities(config.Config{ProfilesDir: profilesDir}, database, nil, nil, "", nil, "")
+	a := activities.NewActivities(config.Config{ProfilesDir: profilesDir}, database, opts.machineClient, nil, "", nil, "")
 
 	// Register real DB activities
 	env.RegisterActivity(a.GetNodePoolForNode)
@@ -971,9 +1135,21 @@ func setupWorkflowEnv(t *testing.T, database db.DB, profilesDir string, opts wor
 		env.OnActivity(a.KubeadmReset, mock.Anything, mock.Anything).
 			Return(activities.KubeadmResetResult{}, opts.kubeadmResetErr).Maybe()
 	}
-	if !opts.omitDeleteCAPIMachineMock {
-		env.OnActivity(a.DeleteCAPIMachineForNode, mock.Anything, mock.Anything).Return(opts.infraDeletionErr).Maybe()
+	if opts.machineClient != nil {
+		env.RegisterActivity(a.DeleteCAPIMachineForNode)
+		env.RegisterActivity(a.WaitForCAPIMachinePreTerminate)
+		env.RegisterActivity(a.ReleaseCAPIMachinePreTerminateHook)
+		env.RegisterActivity(a.WaitForCAPIMachineDeletion)
+	} else {
+		if !opts.omitDeleteCAPIMachineMock {
+			env.OnActivity(a.DeleteCAPIMachineForNode, mock.Anything, mock.Anything).Return(nil).Maybe()
+		}
+		env.OnActivity(a.WaitForCAPIMachinePreTerminate, mock.Anything, mock.Anything).Return(nil).Maybe()
+		env.OnActivity(a.ReleaseCAPIMachinePreTerminateHook, mock.Anything, mock.Anything).Return(nil).Maybe()
+		env.OnActivity(a.WaitForCAPIMachineDeletion, mock.Anything, mock.Anything).Return(opts.waitForMachineDeletionErr).Maybe()
 	}
+	env.OnActivity(a.WaitForKubeadmJoinIdle, mock.Anything, mock.Anything).
+		Return(activities.KubeadmJoinIdle, opts.joinIdleErr).Maybe()
 	env.OnActivity(a.UpdateNodeConditions, mock.Anything, mock.Anything).Return(nil).Maybe()
 	env.OnRequestCancelExternalWorkflow(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 
@@ -1058,7 +1234,8 @@ func TestNodeDeletionStopsOnCleanupFailureWithoutForceUnreachable(t *testing.T) 
 			env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{NodeID: res.nodeID, AllowCPNode: true, ForceUnreachable: false})
 			require.True(t, env.IsWorkflowCompleted())
 			require.ErrorContains(t, env.GetWorkflowError(), test.wantError)
-			require.NotContains(t, activityNames, "DeleteCAPIMachineForNode")
+			require.Contains(t, activityNames, "DeleteCAPIMachineForNode")
+			require.NotContains(t, activityNames, "ReleaseCAPIMachinePreTerminateHook")
 			drainAttempts := 0
 			for _, name := range activityNames {
 				if name == "DrainKubeNode" {

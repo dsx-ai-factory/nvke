@@ -228,9 +228,23 @@ func (s *NodeAgentServer) PatchAPIServerManifest(
 		// (the apiserver reloads back) and re-verify. A removes-only change falls
 		// through to the removal below with no write, wait, or rollback: deleting
 		// files the manifest no longer references cannot affect the apiserver.
+		//
+		// /readyz answers 200 while the apiserver reloads its authentication
+		// config, so it does not show that the staged content is in use. When
+		// that file is staged, the agent also waits until the apiserver reports
+		// the staged content as loaded. It reads the state of the apiserver
+		// before the write, so that it can tell afterwards what changed. A
+		// rollback of that file waits in the same way until the apiserver
+		// reports the config that it had before the write, or the file that
+		// the rollback wrote back.
+		staging.authnReload = s.planAuthenticationConfigReload(ctx, origJSON, staging)
 		if err := s.commitFileStaging(staging); err != nil {
 			slog.Error("failed to stage files for PatchAPIServerManifest", "err", err)
 			return s.buildPatchRestoreResponse(ctx, false, "", manifestPath, manifestRaw, staging, fmt.Sprintf("stage files: %v", err)), nil
+		}
+		if err := s.waitForAuthenticationConfigReload(ctx, staging.authnReload); err != nil {
+			slog.Error("kube-apiserver did not load the staged authentication config after files-only patch", "err", err)
+			return s.buildPatchRestoreResponse(ctx, false, "", manifestPath, manifestRaw, staging, fmt.Sprintf("authentication config reload not confirmed after files-only change: %v", err)), nil
 		}
 		if err := s.waitForAPIServerReady(ctx); err != nil {
 			slog.Error("kube-apiserver not Ready after files-only patch", "err", err)
@@ -281,6 +295,11 @@ type fileStaging struct {
 	newlyCreated []string
 	overwritten  map[string]priorFile
 	toRemove     []string // resolved remove_files paths that currently exist
+	// authnReload is set by a files-only change when a staged file is the
+	// authentication config of the apiserver and the apiserver reports which
+	// config it has loaded. The wait after the write and the wait after a
+	// rollback both use it. Nil means that neither wait runs.
+	authnReload *authenticationConfigReload
 }
 
 // buildPatchCleanFailureResponse handles a failure where nothing that affects
@@ -435,6 +454,13 @@ func (s *NodeAgentServer) snapshotAPIServerManifest(manifestPath string, manifes
 // succeeded AND the apiserver returned to Ready — rewriting the original bytes
 // is not by itself proof of recovery, so the wait is load-bearing. Returns
 // (false, err) otherwise, which the caller reports as FAILED_NOT_RESTORED.
+//
+// A files-only change that staged the authentication config of the apiserver
+// needs one more proof. If the apiserver had loaded the staged content, the
+// rollback starts another reload, and the staged authenticators stay in use
+// until it ends while /readyz answers 200. So before the readiness wait the
+// apiserver must report the config that it had loaded before the call, or the
+// file that the rollback wrote back.
 func (s *NodeAgentServer) restoreNode(
 	ctx context.Context,
 	restoreManifest bool,
@@ -459,6 +485,10 @@ func (s *NodeAgentServer) restoreNode(
 
 	s.rollbackFileStaging(staging)
 
+	if err := s.waitForAuthenticationConfigRestore(ctx, staging.authnReload); err != nil {
+		slog.Error("restoreNode: apiserver did not return to its previous authentication config after rollback; reporting unconfirmed recovery", "err", err)
+		return false, fmt.Errorf("node rolled back but apiserver did not return to its previous authentication config: %w", err)
+	}
 	if err := waitReady(); err != nil {
 		slog.Error("restoreNode: apiserver did not return to Ready after rollback; reporting unconfirmed recovery", "manifest", manifestPath, "err", err)
 		return false, fmt.Errorf("node rolled back but apiserver did not return to Ready: %w", err)

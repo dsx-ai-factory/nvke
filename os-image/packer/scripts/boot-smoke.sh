@@ -36,7 +36,14 @@ if [[ -z "${QCOW}" ]]; then
 fi
 SSH_KEY="${SSH_KEY:-${ROOT}/.ssh/id_ed25519}"
 SSH_PORT="${SSH_PORT:-2222}"
-nvke_qemu_env "$(nke_arch_from_qcow "${QCOW}")"
+smoke_arch="$(nke_arch_from_qcow "${QCOW}")"
+nvke_qemu_env "${smoke_arch}"
+# The serial device the image was built with: SERIAL_CONSOLE when the build
+# overrode it, else the architecture default. Same defaults as packer/locals.pkr.hcl.
+case "${smoke_arch}" in
+  arm64) expected_console="${SERIAL_CONSOLE:-ttyAMA0}" ;;
+  *) expected_console="${SERIAL_CONSOLE:-ttyS0}" ;;
+esac
 OVMF_CODE="${OVMF_CODE:-${EFI_CODE_DEFAULT}}"
 OVMF_VARS_TEMPLATE="${OVMF_VARS_TEMPLATE:-${EFI_VARS_DEFAULT}}"
 ROOT_FS_LABEL="${ROOT_FS_LABEL:-cloudimg-rootfs}"
@@ -132,10 +139,17 @@ echo "boot-smoke: VM booted and completed cloud-init OK"
 timeout 30 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o ConnectTimeout=5 -o BatchMode=yes \
-    ubuntu@127.0.0.1 bash -s -- "${ROOT_FS_LABEL}" "${target_disk_bytes}" <<'EOF'
+    ubuntu@127.0.0.1 bash -s -- "${ROOT_FS_LABEL}" "${target_disk_bytes}" "${UBUNTU_SOURCE:-archive}" "${expected_console}" "${UBUNTU_SNAPSHOT_URI:-}" <<'EOF'
 set -euo pipefail
+# ssh joins these into one command string, so an empty argument disappears:
+# the optional snapshot URI must stay last.
 root_fs_label=$1
 target_disk_bytes=$2
+# ssh joins the arguments with spaces, so an empty one vanishes: the only one
+# that may be empty comes last.
+ubuntu_source=$3
+expected_console=$4
+expected_snapshot=${5:-}
 test "$(findmnt -n -o LABEL /)" = "${root_fs_label}"
 systemctl is-active lvm-growth-firstboot.service
 root_bytes=$(df -B1 --output=size / | tail -n 1 | tr -d ' ')
@@ -145,8 +159,8 @@ systemctl is-enabled nvke-agent.service
 systemctl is-enabled spire-agent.service
 systemctl is-enabled nvke-spire-configure.service
 # multipathd must stay masked, both units: it races Longhorn for newly
-# attached volumes and leaves them unformattable (see provision.sh for the
-# mechanism). is-enabled exits non-zero for a masked unit, so compare its
+# attached volumes and leaves them unformattable (nvke-node-sysconfig's nfpm.yaml
+# has the mechanism). is-enabled exits non-zero for a masked unit, so compare its
 # output rather than relying on its status.
 test "$(systemctl is-enabled multipathd.service)" = masked
 test "$(systemctl is-enabled multipathd.socket)" = masked
@@ -158,7 +172,7 @@ if systemctl is-active --quiet multipathd.service; then
   exit 1
 fi
 # Background apt must stay masked: its first-boot run restarts systemd's
-# services under kubeadm and the kubelet never starts (see provision.sh).
+# services under kubeadm and the kubelet never starts (see nvke-node-sysconfig's nfpm.yaml).
 for unit in apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service; do
   test "$(systemctl is-enabled "${unit}")" = masked
 done
@@ -189,6 +203,18 @@ test -x /usr/local/lib/spire-agent/tpm_attestor_agent
 test -x /usr/local/bin/get_tpm_pubhash
 test -x /usr/lib/nvke/spire-configure.sh
 test -x /usr/lib/nvke/wait-spiffe-socket.sh
+# The identity ordering comes from nvke-node-identity: dpkg owns the script and
+# the drop-in, and systemd merges that drop-in (and only that one) into the
+# agent's unit. DropInPaths is the canonical path, /usr/lib on a merged-/usr image.
+dpkg-query -W -f='${Status}\n' nvke-node-identity | grep -Fxq 'install ok installed'
+identity_dropin=/lib/systemd/system/nvke-agent.service.d/50-nvke-identity.conf
+for path in /usr/lib/nvke/wait-spiffe-socket.sh "${identity_dropin}"; do
+  test "$(dpkg-query -S "${path}" | cut -d: -f1)" = nvke-node-identity
+done
+test "$(systemctl show nvke-agent.service -p DropInPaths --value)" = "$(readlink -f "${identity_dropin}")"
+systemctl show nvke-agent.service -p After --value | tr ' ' '\n' | grep -Fxq spire-agent.service
+systemctl show nvke-agent.service -p Wants --value | tr ' ' '\n' | grep -Fxq spire-agent.service
+test "$(systemctl show nvke-agent.service -p ExecStartPre | grep -o 'path=/usr/lib/nvke/wait-spiffe-socket.sh' | wc -l)" = 1
 dpkg-query -W -f='${Status}\n' 'nvke-cni-calico-manifests-*' | grep -Fxq 'install ok installed'
 # The paths above would also pass against the raw-binary install this package
 # replaced, so assert dpkg actually owns them.
@@ -202,7 +228,65 @@ id -u spire >/dev/null
 # literal string, refuses to load it, and the node never attests.
 test "$(. /etc/spire-agent/spire-agent.env; echo "${TPM_PLUGIN_CHECKSUM}")" \
     = "$(sha256sum /usr/local/lib/spire-agent/tpm_attestor_agent | cut -d' ' -f1)"
+if test -e /usr/local/lib/spire-agent/dsx-imds-node-attestor-agent; then
+    test -x /usr/local/lib/spire-agent/dsx-imds-node-attestor-agent
+    test "$(dpkg-query -S /usr/local/lib/spire-agent/dsx-imds-node-attestor-agent | cut -d: -f1)" = spire-agent
+    test "$(. /etc/spire-agent/spire-agent.env; echo "${DSX_IMDS_PLUGIN_CHECKSUM}")" \
+        = "$(sha256sum /usr/local/lib/spire-agent/dsx-imds-node-attestor-agent | cut -d' ' -f1)"
+fi
 grep -Fq -- -expandEnv /lib/systemd/system/spire-agent.service
+# The node's system configuration comes from nvke-node-sysconfig. dpkg must own
+# every file in it: the same paths would also pass against loose files that
+# nothing in the package owns.
+dpkg-query -W -f='${Status}\n' nvke-node-sysconfig | grep -Fxq 'install ok installed'
+for path in /usr/lib/nvke/configure-conntrack.sh /lib/systemd/system/conntrack-tune.service \
+  /usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf /usr/lib/modules-load.d/50-nvke-conntrack.conf \
+  /usr/lib/sysusers.d/50-nvke-etcd.conf /usr/lib/tmpfiles.d/50-nvke-etcd.conf; do
+  test "$(dpkg-query -S "${path}" | cut -d: -f1)" = nvke-node-sysconfig
+done
+# Every masked unit is a link to /dev/null that the package owns. The
+# is-enabled checks above and below only say the unit is masked; a link left by
+# `systemctl mask` would pass them too, and nothing in the package would own it.
+for unit in multipathd.service multipathd.socket apt-daily.timer apt-daily-upgrade.timer \
+  apt-daily.service apt-daily-upgrade.service unattended-upgrades.service ovs-exporter.service; do
+  test "$(readlink "/etc/systemd/system/${unit}")" = /dev/null
+  test "$(dpkg-query -S "/etc/systemd/system/${unit}" | cut -d: -f1)" = nvke-node-sysconfig
+done
+# The etcd data directory: etcd:etcd at 0700, so kubeadm reuses it rather than
+# creating a root:root one (CIS 1.1.12). The user is a system user with no login.
+test "$(stat -c '%U:%G %a' /var/lib/etcd)" = 'etcd:etcd 700'
+test "$(getent passwd etcd | cut -d: -f7)" = /bin/false
+test "$(getent passwd etcd | cut -d: -f3)" -lt 1000
+# The copies provision.sh used to write: a unit left in /etc would mask the
+# vendor unit the package ships in /lib.
+test ! -e /etc/systemd/system/conntrack-tune.service
+test ! -e /etc/sysctl.d/10-nke-conntrack-timeouts.conf
+test ! -e /etc/modules-load.d/nf_conntrack.conf
+# The serial console comes from nvke-node-boot's configure-console.sh. dpkg owns
+# the script; the drop-in it generated names the device this image's
+# architecture (or SERIAL_CONSOLE) calls for, and the kernel is running with it
+# after console=tty0. A wrong default would pass a check that only looked for
+# some tty.
+dpkg-query -W -f='${Status}\n' nvke-node-boot | grep -Fxq 'install ok installed'
+test "$(dpkg-query -S /usr/lib/nvke/configure-console.sh | cut -d: -f1)" = nvke-node-boot
+grep -Fxq "GRUB_CMDLINE_LINUX=\"console=tty0 console=${expected_console},115200\"" /etc/default/grub.d/50-nvke-console.cfg
+# Order matters: the last console= owns /dev/console. Require tty0, then the
+# serial device, and no other device after it (grub appends
+# GRUB_CMDLINE_LINUX_DEFAULT after ours, so a console there would take the
+# console over; the drop-in removes the installer's). A repeat of the same
+# device, bare or with the baud rate, changes nothing, so it is allowed.
+consoles="$(grep -Eo '(^| )console=[^ ]*' /proc/cmdline | tr -d ' ' | tr '\n' ' ')"
+ours="console=tty0 console=${expected_console},115200 "
+case " ${consoles}" in
+*" ${ours}"*) ;;
+*) echo "kernel consoles lack '${ours}': ${consoles}" >&2; false ;;
+esac
+after="${consoles##*"${ours}"}"
+after="${after//"console=${expected_console},115200 "/}"
+if test -n "${after//"console=${expected_console} "/}"; then
+    echo "a console other than ${expected_console} follows ours: ${consoles}" >&2
+    false
+fi
 # Persistent upload scratch must not remain in the golden image.
 test ! -e /var/tmp/nke-image
 
@@ -216,6 +300,37 @@ systemctl is-enabled openvswitch-switch.service
 # Enabled is not running: prove the daemons started and answer on their socket.
 systemctl is-active openvswitch-switch.service
 sudo ovs-vsctl show >/dev/null
+
+# BEGIN apt-sources-check (test_provision.BootSmokeSourcesTest runs this block)
+# After first boot, apt still reads the live archive, or an Ubuntu snapshot
+# (exactly UBUNTU_SNAPSHOT_URI when the caller sets it) after a
+# UBUNTU_SOURCE=snapshot build, the local repo and nothing else (#2206). apt's
+# own parser lists them, so they count exactly as apt counts them.
+apt_uris=$(python3 -c '
+import apt_pkg
+apt_pkg.init()
+sources = apt_pkg.SourceList()
+sources.read_main_list()
+print("\n".join(sorted({index.uri for index in sources.list})))')
+if [[ "${ubuntu_source}" == archive ]]; then
+    want="the live Ubuntu archive"
+    ubuntu=(-E -x -e 'http://(archive|security)\.ubuntu\.com/ubuntu/' -e 'http://ports\.ubuntu\.com/ubuntu-ports/')
+elif [[ -n "${expected_snapshot}" ]]; then
+    want="the Ubuntu snapshot ${expected_snapshot}"
+    ubuntu=(-F -x -e "${expected_snapshot%/}/")
+else
+    want="the Ubuntu snapshot"
+    ubuntu=(-E -x -e 'https?://[^[:space:]]+/[0-9]{8}T[0-9]{6}Z/')
+fi
+foreign=$(grep -Fvx -e 'file:/usr/lib/nvke/debs/' <<<"${apt_uris}" | grep -v "${ubuntu[@]}" || true)
+if [[ -n "${foreign}" ]]; then
+    echo "apt sources other than ${want} and the local repo:" >&2
+    echo "${foreign}" >&2
+    exit 1
+fi
+grep -q "${ubuntu[@]}" <<<"${apt_uris}" ||
+    { echo "no apt source is ${want}; they are:" >&2; echo "${apt_uris}" >&2; exit 1; }
+# END apt-sources-check
 
 # The local apt repo has to offer what a node installs at cluster create.
 # These are staged rather than installed, so nothing above would notice them

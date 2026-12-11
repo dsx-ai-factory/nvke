@@ -70,7 +70,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: controller/api/go.mod
           cache: true
@@ -107,7 +107,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: true
@@ -145,8 +145,12 @@ jobs:
       - name: Verify the embedded provisioned provider manifest is up to date
         run: make -C cli provider-manifest-check
 
+      # Check before chart-crds-check rewrites the service's generated files.
+      - name: Verify service generated API files are up to date
+        run: make -C cluster-service generate-check
+
       # Regenerates the CRDs of the NVKE controller (the controller chart's files/crds) and of
-      # management-engine (config/crd/bases). Verify both sets of committed CRDs.
+      # cluster-service (config/crd/bases). Verify both sets of committed CRDs.
       - name: Verify the generated CRDs are up to date
         run: make chart-crds-check
 
@@ -167,7 +171,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: true
@@ -199,7 +203,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.work
           cache: true
