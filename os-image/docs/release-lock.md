@@ -206,6 +206,8 @@ request is:
 - Every stream a component lock holds for the architecture
   (`<dir>/<arch>/[v]<version>.lock`) must have its debs, or lock fails with
   `INPUT-MISSING` rather than leave the stream out.
+- A catalog deb for a stream with no component lock, such as one left over
+  from an older build, fails with `USAGE` rather than join the catalog.
 
 - The spec lists no Kubernetes or CNI versions (#2209). The catalog is exactly
   what the kubeadm-distro and CNI component locks under `inputs.locks` hold.

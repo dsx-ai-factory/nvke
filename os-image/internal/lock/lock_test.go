@@ -218,6 +218,9 @@ func TestResolveFailures(t *testing.T) {
 		{"catalog collision", func(_ *release.Release, _ *Options, f *fake) {
 			f.answers["nvke-kubeadm-distro-1.37.2"][0].Also = []string{"local/nvke"}
 		}, oserr.CodeLockConflict, "nvke-kubeadm-distro-1.37.2 (from lock/kubeadm-distro, also in local/nvke)"},
+		{"catalog deb for an unlocked stream", func(_ *release.Release, _ *Options, f *fake) {
+			f.names["lock/kubeadm-distro"] = append(f.names["lock/kubeadm-distro"], "nvke-kubeadm-distro-1.34.9")
+		}, oserr.CodeUsage, "has no 1.34.9 lock for amd64, but deb nvke-kubeadm-distro-1.34.9 was supplied"},
 		{"catalog deb missing for a locked stream", func(_ *release.Release, _ *Options, f *fake) {
 			f.names["lock/kubeadm-distro"] = nil
 		}, oserr.CodeInputMissing, "locks 1.37.2 for amd64, but no deb for it was supplied"},
@@ -243,6 +246,9 @@ func TestResolveFailures(t *testing.T) {
 
 func TestCatalogWithStream(t *testing.T) {
 	spec, o, f := setup(t)
+	for _, v := range []string{"v1.36.3", "v3.30.1"} {
+		require.NoError(t, os.WriteFile(filepath.Join(o.Root, "packages/kubeadm-distro/lock/amd64", v+".lock"), []byte("x\n"), 0o644))
+	}
 	f.names["lock/kubeadm-distro"] = []string{"nvke-kubeadm-distro-1.36.3", "nvke-kubeadm-distro-1.37.2"}
 	f.names["lock/kubeadm-distro"] = append(f.names["lock/kubeadm-distro"], "nvke-cni-calico-images-3.30.1")
 	f.answers["nvke-kubeadm-distro-1.36.3"] = []Resolved{{Name: "nvke-kubeadm-distro-1.36.3", Arch: "amd64", Version: "2", Origin: "lock/kubeadm-distro"}}
