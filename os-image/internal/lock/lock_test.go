@@ -205,6 +205,9 @@ func TestResolveFailures(t *testing.T) {
 		{"catalog needs what only another layout installs", func(_ *release.Release, _ *Options, f *fake) {
 			f.answers["nvke-kubeadm-distro-1.37.2"] = append(f.answers["nvke-kubeadm-distro-1.37.2"], ubuntu("cryptsetup", "2:2.7.5-1"))
 		}, oserr.CodeLockUnresolvable, "in layout lvm: cryptsetup"},
+		{"catalog changes a layout's package", func(_ *release.Release, _ *Options, f *fake) {
+			f.answers["nvke-kubeadm-distro-1.37.2"] = append(f.answers["nvke-kubeadm-distro-1.37.2"], ubuntu("conntrack", "1:1.4.9-1"))
+		}, oserr.CodeLockConflict, "needs conntrack 1:1.4.9-1 from ubuntu, but layout lvm locks 1:1.4.8-2 from ubuntu"},
 		{"catalog collision", func(_ *release.Release, _ *Options, f *fake) {
 			f.answers["nvke-kubeadm-distro-1.37.2"][0].Also = []string{"local/nvke"}
 		}, oserr.CodeLockConflict, "nvke-kubeadm-distro-1.37.2 (from lock/kubeadm-distro, also in local/nvke)"},

@@ -44,7 +44,7 @@ func (r Resolver) Open(ctx context.Context, arch string, sources []lock.Source) 
 	if err != nil {
 		return nil, oserr.Wrap(oserr.CodeInternal, err, "creating the scratch root")
 	}
-	s := &session{root: root, arch: arch, origins: map[string]string{}}
+	s := &session{root: root, arch: arch, origins: map[string]string{}, pinned: map[string]string{}}
 	if err := s.write(sources); err != nil {
 		_ = s.Close()
 		return nil, oserr.Wrap(oserr.CodeInternal, err, "writing the scratch root")
@@ -108,6 +108,8 @@ type session struct {
 	root, arch, version string
 	// origins maps the start of a list file's name to its source's origin.
 	origins map[string]string
+	// pinned maps a package name to the origin pinned to win it.
+	pinned map[string]string
 	// pkgs maps a package name to every stanza that provides it.
 	pkgs     map[string][]entry
 	required []string
@@ -172,6 +174,9 @@ func (s *session) write(sources []lock.Source) error {
 			list.WriteString("\n")
 		}
 		s.origins[listPrefix(uri)] = src.Origin
+		for _, n := range src.Pin {
+			s.pinned[n] = src.Origin
+		}
 		if len(src.Pin) > 0 {
 			fmt.Fprintf(&prefs, "Package: %s\nPin: release o=%s\nPin-Priority: 990\n\n", strings.Join(src.Pin, " "), releaseOrigin(src.Origin))
 		}
@@ -334,10 +339,11 @@ func (s *session) Resolve(ctx context.Context, names []string) ([]lock.Resolved,
 
 // lookup finds the stanza apt chose and every other origin with the name.
 func (s *session) lookup(name, version, arch string) (lock.Resolved, error) {
+	// apt's choice between equal versions is the pinned origin's.
 	var chosen *entry
 	others := map[string]bool{}
 	for i, e := range s.pkgs[name] {
-		if e.version == version && e.arch == arch && chosen == nil {
+		if e.version == version && e.arch == arch && (chosen == nil || e.origin == s.pinned[name]) {
 			chosen = &s.pkgs[name][i]
 		}
 	}
