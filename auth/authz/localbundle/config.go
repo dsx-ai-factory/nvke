@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/cedar-policy/cedar-go/types"
+	"github.com/google/cel-go/cel"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/dsx-ai-factory/nvke/auth/authn"
@@ -53,8 +54,7 @@ type issuerConfig struct {
 	ServiceAccounts []serviceAccountMapping `json:"serviceAccounts"`
 }
 
-// tenantSource says where a caller's tenant comes from. At most one of Claim
-// and Fixed is set.
+// tenantSource says where a caller's tenant comes from. At most one source is set.
 type tenantSource struct {
 	// Claim names a top-level claim holding the tenant ID as a string.
 	// "dsx.nvidia.com/tenant" is one key, not a path.
@@ -62,6 +62,9 @@ type tenantSource struct {
 
 	// Fixed gives every caller from the issuer this tenant.
 	Fixed string `json:"fixed"`
+
+	// Expression maps verified claims to a tenant ID with CEL.
+	Expression string `json:"expression"`
 }
 
 // claimMapping grants Grants to a caller its ClaimRule matches.
@@ -93,10 +96,11 @@ type compiledConfig struct {
 // compiledIssuer is one issuer's settings, with each mapping's grants as role
 // UIDs.
 type compiledIssuer struct {
-	tenant          tenantSource
-	operators       bool
-	claims          []claimMatch
-	serviceAccounts []serviceAccountMatch
+	tenant           tenantSource
+	operators        bool
+	claims           []claimMatch
+	serviceAccounts  []serviceAccountMatch
+	tenantExpression cel.Program
 }
 
 // claimMatch grants its roles to a caller that rule matches.
@@ -111,10 +115,8 @@ type serviceAccountMatch struct {
 	grants []types.EntityUID
 }
 
-// loadConfig decodes raw strictly, then checks it against opts and, unless
-// declared is nil, the declared roles. It returns the config compiled for
-// Authorize. Unless raw doesn't parse or has the wrong apiVersion or kind, the
-// error joins every problem.
+// loadConfig decodes and validates the configuration, then compiles tenant
+// expressions. Validation errors name their configuration paths.
 func loadConfig(raw []byte, opts Options, declared types.EntityMap) (compiledConfig, error) {
 	var c authorizationConfig
 	if err := strictyaml.Decode(configFile, raw, &c); err != nil {
@@ -144,15 +146,23 @@ func loadConfig(raw []byte, opts Options, declared types.EntityMap) (compiledCon
 	if len(errs) > 0 {
 		return compiledConfig{}, prefixErrors(errs)
 	}
-	return c.compile(), nil
+	return c.compile()
 }
 
 // compile returns c in the form Authorize reads. c must pass loadConfig's
 // checks.
-func (c authorizationConfig) compile() compiledConfig {
+func (c authorizationConfig) compile() (compiledConfig, error) {
 	compiled := compiledConfig{operatorTenant: c.OperatorTenant, issuers: make(map[string]compiledIssuer, len(c.Issuers))}
-	for name, i := range c.Issuers {
+	for _, name := range slices.Sorted(maps.Keys(c.Issuers)) {
+		i := c.Issuers[name]
 		issuer := compiledIssuer{tenant: i.Tenant, operators: i.Operators}
+		if i.Tenant.Expression != "" {
+			program, err := compileTenantExpression(i.Tenant.Expression)
+			if err != nil {
+				return compiledConfig{}, fmt.Errorf("%s: issuers.%s.tenant.expression: %w", configFile, name, err)
+			}
+			issuer.tenantExpression = program
+		}
 		for _, m := range i.Claims {
 			issuer.claims = append(issuer.claims, claimMatch{rule: m.ClaimRule, grants: roleUIDs(m.Grants)})
 		}
@@ -161,7 +171,7 @@ func (c authorizationConfig) compile() compiledConfig {
 		}
 		compiled.issuers[name] = issuer
 	}
-	return compiled
+	return compiled, nil
 }
 
 // prefixErrors joins errs, each prefixed with configFile.
@@ -246,12 +256,19 @@ func (c authorizationConfig) checkIssuer(name string, issuers []string, declared
 	return errs
 }
 
-// checkTenantSource refuses a tenant source that sets both claim and fixed, or
+// checkTenantSource refuses a tenant source that sets multiple sources, or
 // whose tenant the caller controls.
 func checkTenantSource(src tenantSource) error {
+	var sources int
+	for _, value := range []string{src.Claim, src.Fixed, src.Expression} {
+		if value != "" {
+			sources++
+		}
+	}
+	if sources > 1 {
+		return errors.New("set at most one of claim, fixed and expression")
+	}
 	switch {
-	case src.Claim != "" && src.Fixed != "":
-		return errors.New("set at most one of claim and fixed")
 	case src.Claim != "":
 		if err := checkClaimName(src.Claim); err != nil {
 			return fmt.Errorf("claim %w", err)
@@ -356,12 +373,20 @@ func roleUIDs(names []string) []types.EntityUID {
 // impostor. Left to the isolation check, an impostor would reach the operator
 // tenant's objects as a member. A claim that isn't a string, such as a list,
 // gives no tenant: a caller has one tenant. A malformed tenant is returned
-// raw, so the isolation check refuses it even for a global resource.
+// raw, so the isolation check refuses it even for a global resource. A failed
+// expression refuses every request before policy evaluation.
 func (c compiledConfig) callerOf(p authn.Principal) (authz.Caller, authz.Outcome) {
 	i := c.issuers[p.IssuerName] // An unlisted issuer has no tenant source.
 	tenant := i.tenant.Fixed
 	if i.tenant.Claim != "" {
 		tenant, _ = p.Claims[i.tenant.Claim].(string)
+	}
+	if i.tenantExpression != nil {
+		var ok bool
+		tenant, ok = evaluateTenantExpression(i.tenantExpression, p.Claims)
+		if !ok {
+			return authz.Caller{}, authz.OutcomeNoTenant
+		}
 	}
 	switch {
 	case tenant == "" || tenant != c.operatorTenant:

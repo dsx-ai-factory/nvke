@@ -6,6 +6,7 @@ package localbundle_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -71,6 +72,14 @@ func TestReload(t *testing.T) {
 	require.ErrorContains(t, err, "roles.json declares no roles")
 	assert.False(t, changed)
 	assert.Equal(t, authz.OutcomeAllow, outcome(t, lb), "the last good bundle stays live")
+
+	f := allowDeletes()
+	f["authorization.yaml"] = strings.Replace(f["authorization.yaml"], "{claim: organization}", "{expression: 'claims.'}", 1)
+	writeBundle(t, dir, f)
+	changed, err = lb.Reload()
+	require.ErrorContains(t, err, "compile CEL")
+	assert.False(t, changed)
+	assert.Equal(t, authz.OutcomeAllow, outcome(t, lb), "an invalid expression must not replace the live bundle")
 }
 
 // Moving bytes from the end of one file to the start of the next changes the

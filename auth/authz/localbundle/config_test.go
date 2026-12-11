@@ -84,7 +84,32 @@ func TestNewRefusesABadConfig(t *testing.T) {
 		{
 			name:    "two tenant sources",
 			config:  keycloak(`{tenant: {claim: org, fixed: tenant-a}}`),
-			wantErr: "authorization.yaml: issuers.keycloak.tenant: set at most one of claim and fixed",
+			wantErr: "authorization.yaml: issuers.keycloak.tenant: set at most one of claim, fixed and expression",
+		},
+		{
+			name:    "an expression alongside a claim",
+			config:  keycloak(`{tenant: {claim: org, expression: 'claims.org'}}`),
+			wantErr: "set at most one of claim, fixed and expression",
+		},
+		{
+			name:    "an expression alongside a fixed tenant",
+			config:  keycloak(`{tenant: {fixed: tenant-a, expression: 'claims.org'}}`),
+			wantErr: "set at most one of claim, fixed and expression",
+		},
+		{
+			name:    "an invalid tenant expression",
+			config:  keycloak(`{tenant: {expression: 'claims.'}}`),
+			wantErr: "issuers.keycloak.tenant.expression: compile CEL",
+		},
+		{
+			name:    "a non-string tenant expression",
+			config:  keycloak(`{tenant: {expression: '42'}}`),
+			wantErr: "tenant.expression: must return a string",
+		},
+		{
+			name:    "an undeclared expression input",
+			config:  keycloak(`{tenant: {expression: 'request.tenant'}}`),
+			wantErr: "undeclared reference to 'request'",
 		},
 		{name: "an aud tenant claim", config: keycloak(`{tenant: {claim: aud}}`), wantErr: `tenant: claim can't be "aud"`},
 		{name: "a malformed fixed tenant", config: keycloak(`{tenant: {fixed: "a\"b"}}`), wantErr: "issuers.keycloak.tenant: fixed holds U+0022 at byte 1"},
@@ -230,7 +255,7 @@ func TestNewReportsEveryConfigProblem(t *testing.T) {
 		unknown["dex"],
 		unknown["github"],
 		unknown["gitlab"],
-		"authorization.yaml: issuers.keycloak.tenant: set at most one of claim and fixed",
+		"authorization.yaml: issuers.keycloak.tenant: set at most one of claim, fixed and expression",
 		`authorization.yaml: issuers.keycloak.claims[0]: name "aud" describes the token, not the caller`,
 		`authorization.yaml: issuers.keycloak.claims[0]: grants[0] "raeder" isn't a role roles.json declares`,
 		unknown["okta"],
@@ -272,6 +297,8 @@ func TestNewRoleOnly(t *testing.T) {
 	}
 	claims := `claims: [{name: groups, value: readers, grants: [reader]}]`
 	require.NoError(t, load(configHeader+`issuers: {keycloak: {`+claims+`}}`))
+	require.ErrorContains(t, load(configHeader+`issuers: {keycloak: {tenant: {expression: 'claims.org'}, `+claims+`}}`),
+		"this API authorizes by role only")
 
 	err := load(configHeader + "operatorTenant: " + operatorTenant + "\n" +
 		`issuers: {keycloak: {tenant: {claim: org}, operators: true, ` + claims + `}}`)

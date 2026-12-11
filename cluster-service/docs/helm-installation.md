@@ -186,6 +186,24 @@ claim and group mappings. The equivalent `operatorAPI.auth` settings use the
 [operator bundle](../config/auth/operator) and a distinct API audience. The API
 validates the files at startup; restart it after authentication changes.
 
+In `authorization.yaml`, an issuer may map verified claims to its tenant ID
+with CEL instead of a direct `claim` or `fixed` tenant:
+
+```yaml
+issuers:
+  starfleet:
+    tenant:
+      expression: '"nca-" + claims.nan'
+```
+
+The expression must produce the canonical tenant ID shared with downstream
+services. It does not grant roles or operator access. `claim`, `fixed` and
+`expression` are mutually exclusive. Expressions cannot read request inputs,
+`aud` or `nonce`. Invalid expressions reject bundle loading; missing claims,
+invalid results and evaluation-limit failures deny the request, including global
+operations. Existing claim and fixed mappings are unchanged. Expressions are
+limited to 4,096 characters and 1,000 CEL cost units per evaluation.
+
 A ConfigMap is sufficient for public trust settings and policy. Use a Secret
 when your deployment manages those files that way. The helper uses the filenames
 above. For a different authentication filename, separate directories or other
