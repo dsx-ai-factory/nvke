@@ -82,7 +82,7 @@ publish() {
 seed_digest=$(publish seed "$tmp/producer")
 site_digest=$(publish site "$tmp/site")
 mkdir "$tmp/consumer"
-go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/install.test" ./internal/bootstrap/seedbundle
+go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/install.test" ./internal/bootstrap
 "$tmp/install.test" -test.v -test.run '^TestRegistryToKind$' -test.timeout 45m \
   -registry "$host" -seed-digest "$seed_digest" -site-digest "$site_digest" -signer "$tmp/signer.pub" -wrong-signer "$tmp/other.pub" \
   -staging "$tmp/consumer" -cluster "$cluster" -provider-image "$1" -controller-image "$2" \

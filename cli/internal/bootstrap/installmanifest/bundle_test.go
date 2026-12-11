@@ -1,23 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package seedbundle
+package installmanifest
 
 import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/rand"
-	"fmt"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/opencontainers/go-digest"
@@ -25,8 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content/memory"
-
-	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/engine"
 )
 
 const fixtureState = "releases:\n  - name: postgres\n    namespace: postgres\n    chart: ./charts/postgres.tgz\n"
@@ -67,13 +59,7 @@ func localDescriptor(t *testing.T, members []member) Descriptor {
 	return Descriptor{LocalArchive: path, Digest: digest.FromBytes(raw).String()}
 }
 
-type runnerFunc func(context.Context, map[string]string, string, ...string) (string, error)
-
-func (r runnerFunc) Run(ctx context.Context, env map[string]string, name string, args ...string) (string, error) {
-	return r(ctx, env, name, args...)
-}
-
-func TestPreflightBeforeKind(t *testing.T) {
+func TestRejectInvalidManagementPlaneBeforeUse(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func([]member) []member
@@ -112,29 +98,20 @@ func TestPreflightBeforeKind(t *testing.T) {
 		}, "unsupported values path"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := noClusterConfig(t)
+			parent := t.TempDir()
 			first := localDescriptor(t, fixtureMembers())
 			second := localDescriptor(t, tc.change(fixtureMembers()))
-			source := BundleSource{Policy: SignerPolicy{AllowUnsignedLocal: true}}
-			err := WithSeed(t.Context(), Selection{Seed: first, ManagementPlane: &second}, source, cfg, unexpectedReady(t))
+			source := BundleSource{StagingParent: parent, Policy: SignerPolicy{AllowUnsignedLocal: true}}
+			err := source.WithStagedBundles(t.Context(), Selection{Seed: first, ManagementPlane: &second}, io.Discard, unexpectedUse(t))
 			require.ErrorContains(t, err, "stage management plane")
 			require.ErrorContains(t, err, tc.want)
-			requireEmptyStage(t, cfg.StagingParent)
+			requireEmptyStage(t, parent)
 		})
 	}
 }
 
-func noClusterConfig(t *testing.T) SeedConfig {
-	t.Helper()
-	runner := runnerFunc(func(context.Context, map[string]string, string, ...string) (string, error) {
-		t.Fatal("unexpected Kind operation before verification")
-		return "", nil
-	})
-	return SeedConfig{Engine: engine.New(runner, nil), Kind: engine.Config{ClusterName: "preflight-test"}, StagingParent: t.TempDir(), Diagnostics: io.Discard}
-}
-
-func unexpectedReady(t *testing.T) func(SeedInstall) error {
-	return func(SeedInstall) error { t.Fatal("unexpected ready callback"); return nil }
+func unexpectedUse(t *testing.T) func(StagedBundles) error {
+	return func(StagedBundles) error { t.Fatal("unexpected use of invalid bundles"); return nil }
 }
 
 func requireEmptyStage(t *testing.T, dir string) {
@@ -147,19 +124,19 @@ func requireEmptyStage(t *testing.T, dir string) {
 func TestCancelDuringSecondRole(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	cfg := noClusterConfig(t)
+	parent := t.TempDir()
 	first := localDescriptor(t, fixtureMembers())
 	second := Descriptor{Repository: "example.org/bundles/site", Digest: first.Digest}
-	source := BundleSource{Policy: SignerPolicy{AllowUnsignedLocal: true, PublicKey: "operator.pub"}, OpenRepository: func(string) (oras.ReadOnlyTarget, error) {
-		matches, err := filepath.Glob(filepath.Join(cfg.StagingParent, "*", "seed", entrypoint))
+	source := BundleSource{StagingParent: parent, Policy: SignerPolicy{AllowUnsignedLocal: true, PublicKey: "operator.pub"}, OpenRepository: func(string) (oras.ReadOnlyTarget, error) {
+		matches, err := filepath.Glob(filepath.Join(parent, "*", "seed", entrypoint))
 		require.NoError(t, err)
 		require.Empty(t, matches)
 		cancel()
 		return nil, ctx.Err()
 	}}
-	err := WithSeed(ctx, Selection{Seed: first, ManagementPlane: &second}, source, cfg, unexpectedReady(t))
+	err := source.WithStagedBundles(ctx, Selection{Seed: first, ManagementPlane: &second}, io.Discard, unexpectedUse(t))
 	require.ErrorIs(t, err, context.Canceled)
-	requireEmptyStage(t, cfg.StagingParent)
+	requireEmptyStage(t, parent)
 }
 
 type cancelAfterStage func([]byte) (int, error)
@@ -169,9 +146,9 @@ func (w cancelAfterStage) Write(p []byte) (int, error) { return w(p) }
 func TestCancelAfterSeedStaged(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	cfg := noClusterConfig(t)
-	cfg.Diagnostics = cancelAfterStage(func(p []byte) (int, error) {
-		matches, err := filepath.Glob(filepath.Join(cfg.StagingParent, "*", "seed", entrypoint))
+	parent := t.TempDir()
+	diagnostics := cancelAfterStage(func(p []byte) (int, error) {
+		matches, err := filepath.Glob(filepath.Join(parent, "*", "seed", entrypoint))
 		require.NoError(t, err)
 		require.Len(t, matches, 1)
 		require.Contains(t, string(p), "seed bundle")
@@ -180,9 +157,10 @@ func TestCancelAfterSeedStaged(t *testing.T) {
 	})
 	first := localDescriptor(t, fixtureMembers())
 	second := localDescriptor(t, fixtureMembers())
-	err := WithSeed(ctx, Selection{Seed: first, ManagementPlane: &second}, BundleSource{Policy: SignerPolicy{AllowUnsignedLocal: true}}, cfg, unexpectedReady(t))
+	source := BundleSource{StagingParent: parent, Policy: SignerPolicy{AllowUnsignedLocal: true}}
+	err := source.WithStagedBundles(ctx, Selection{Seed: first, ManagementPlane: &second}, diagnostics, unexpectedUse(t))
 	require.ErrorIs(t, err, context.Canceled)
-	requireEmptyStage(t, cfg.StagingParent)
+	requireEmptyStage(t, parent)
 }
 
 func TestOCISubjectAndFormat(t *testing.T) {
@@ -238,87 +216,16 @@ func TestOCISubjectAndFormat(t *testing.T) {
 }
 
 func TestUnsignedLocalRequiresOptInAndPin(t *testing.T) {
-	cfg := noClusterConfig(t)
+	parent := t.TempDir()
 	local := localDescriptor(t, fixtureMembers())
-	err := WithSeed(t.Context(), Selection{Seed: local}, BundleSource{}, cfg, unexpectedReady(t))
+	source := BundleSource{StagingParent: parent}
+	err := source.WithStagedBundles(t.Context(), Selection{Seed: local}, io.Discard, unexpectedUse(t))
 	require.ErrorContains(t, err, "operator opt-in")
 	local.Digest = digest.FromString("other archive").String()
-	err = WithSeed(t.Context(), Selection{Seed: local}, BundleSource{Policy: SignerPolicy{AllowUnsignedLocal: true}}, cfg, unexpectedReady(t))
+	source.Policy.AllowUnsignedLocal = true
+	err = source.WithStagedBundles(t.Context(), Selection{Seed: local}, io.Discard, unexpectedUse(t))
 	require.ErrorContains(t, err, "size or digest mismatch")
-	requireEmptyStage(t, cfg.StagingParent)
-}
-
-// Exercise both installs through WithSeed's normal entry point. Only the external
-// Kind, API server and Helmfile processes are replaced.
-func TestWithSeedRetainsBothRolesThroughRetry(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	var creates atomic.Int32
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			t.Errorf("unexpected API request %s %s", r.Method, r.URL.Path)
-		}
-		creates.Add(1)
-		kind := "Namespace"
-		if strings.HasSuffix(r.URL.Path, "/secrets") {
-			kind = "Secret"
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusCreated)
-		fmt.Fprintf(w, `{"apiVersion":"v1","kind":"%s"}`, kind)
-	}))
-	defer api.Close()
-	cfg := noClusterConfig(t)
-	cfg.Kind.ClusterName = "seed-test-" + rand.Text()
-	var deleted bool
-	cfg.Engine = engine.New(runnerFunc(func(callContext context.Context, _ map[string]string, name string, args ...string) (string, error) {
-		require.Equal(t, "kind", name)
-		switch args[0] {
-		case "get":
-			return "", nil
-		case "create":
-			index := slices.Index(args, "--kubeconfig")
-			require.NotEqual(t, -1, index)
-			kubeconfig := fmt.Sprintf("apiVersion: v1\nkind: Config\nclusters:\n- name: seed\n  cluster:\n    server: %s\ncontexts:\n- name: seed\n  context:\n    cluster: seed\ncurrent-context: seed\n", api.URL)
-			return "", os.WriteFile(args[index+1], []byte(kubeconfig), 0o600)
-		case "delete":
-			require.NoError(t, callContext.Err())
-			require.Contains(t, args, "--kubeconfig")
-			deleted = true
-			return "", nil
-		default:
-			t.Fatalf("unexpected kind %v", args)
-			return "", nil
-		}
-	}), nil)
-	dir := t.TempDir()
-	t.Setenv("SYNC_LOG", filepath.Join(dir, "syncs"))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "helmfile"), []byte("#!/bin/sh\nprintf '%s|%s|%s\\n' \"$PWD\" \"$KUBECONFIG\" \"$*\" >> \"$SYNC_LOG\"\n"), 0o700))
-	t.Setenv("PATH", dir)
-	seed := localDescriptor(t, fixtureMembers())
-	site := localDescriptor(t, fixtureMembers())
-	source := BundleSource{Policy: SignerPolicy{AllowUnsignedLocal: true}}
-	err := WithSeed(ctx, Selection{Seed: seed, ManagementPlane: &site}, source, cfg, func(install SeedInstall) error {
-		require.False(t, install.Seed.Verified)
-		require.NotNil(t, install.ManagementPlane)
-		require.NotEqual(t, install.Seed.Directory, install.ManagementPlane.Directory)
-		require.FileExists(t, filepath.Join(install.ManagementPlane.Directory, install.ManagementPlane.Entrypoint))
-		require.NoError(t, os.Remove(seed.LocalArchive))
-		require.NoError(t, install.Install(ctx))
-		records, err := os.ReadFile(os.Getenv("SYNC_LOG"))
-		require.NoError(t, err)
-		lines := strings.Split(strings.TrimSpace(string(records)), "\n")
-		require.Len(t, lines, 2)
-		require.Equal(t, lines[0], lines[1])
-		require.Contains(t, lines[0], install.Kubeconfig)
-		require.Contains(t, lines[0], "--file "+entrypoint+" sync --skip-deps")
-		require.Equal(t, int32(6), creates.Load())
-		cancel()
-		return ctx.Err()
-	})
-	require.ErrorIs(t, err, context.Canceled)
-	require.True(t, deleted)
-	requireEmptyStage(t, cfg.StagingParent)
+	requireEmptyStage(t, parent)
 }
 
 func TestArchiveLimits(t *testing.T) {

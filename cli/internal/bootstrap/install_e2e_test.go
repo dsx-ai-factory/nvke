@@ -3,7 +3,7 @@
 
 //go:build helmfile_e2e
 
-package seedbundle_test
+package bootstrap_test
 
 import (
 	"context"
@@ -18,8 +18,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/engine"
-	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/seedbundle"
+	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/installmanifest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/seedinstall"
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath"
 )
 
@@ -58,15 +60,15 @@ func TestRegistryToKind(t *testing.T) {
 	state := t.TempDir()
 	runner := new(dockerRunner)
 	hosts := []string{*registryHost}
-	source := seedbundle.BundleSource{
+	source := installmanifest.BundleSource{
+		StagingParent:  *staging,
 		OpenRepository: deploypath.Registries(hosts),
-		Policy:         seedbundle.SignerPolicy{PublicKey: *wrongSigner, OfflineKey: true, PlainHTTP: hosts},
+		Policy:         installmanifest.SignerPolicy{PublicKey: *wrongSigner, OfflineKey: true, PlainHTTP: hosts},
 	}
-	cfg := seedbundle.SeedConfig{
-		Engine:        engine.New(runner, nil),
-		Kind:          engine.Config{ClusterName: *cluster, WaitReady: 3 * time.Minute},
-		StagingParent: *staging,
-		Diagnostics:   os.Stderr,
+	cfg := seedinstall.Config{
+		Engine:      engine.New(runner, nil),
+		Kind:        engine.Config{ClusterName: *cluster, WaitReady: 3 * time.Minute},
+		Diagnostics: os.Stderr,
 		PrepareImages: func(ctx context.Context, c *engine.Cluster) error {
 			t.Logf("Loading local Docker images %s and %s into %s", *provider, *controller, c.Name)
 			if err := run(ctx, "kind", "load", "docker-image", *provider, *controller, "--name", c.Name); err != nil {
@@ -75,21 +77,21 @@ func TestRegistryToKind(t *testing.T) {
 			return run(ctx, *check, c.KubeconfigPath, state, "0")
 		},
 	}
-	d := seedbundle.Descriptor{Repository: *registryHost + "/nvke/seed", Digest: *seedPin}
-	input := seedbundle.Selection{Seed: d}
-	err := seedbundle.WithSeed(ctx, input, source, cfg, func(seedbundle.SeedInstall) error { return nil })
+	d := installmanifest.Descriptor{Repository: *registryHost + "/nvke/seed", Digest: *seedPin}
+	input := installmanifest.Selection{Seed: d}
+	err := bootstrap.WithInstalledSeed(ctx, input, source, cfg, func(seedinstall.Seed, installmanifest.StagedBundles) error { return nil })
 	require.ErrorContains(t, err, "verify signature")
 	require.Zero(t, runner.calls)
 	entries, err := os.ReadDir(*staging)
 	require.NoError(t, err)
 	require.Empty(t, entries)
 	source.Policy.PublicKey = *signer
-	input.ManagementPlane = &seedbundle.Descriptor{Repository: *registryHost + "/nvke/site", Digest: *sitePin}
-	err = seedbundle.WithSeed(ctx, input, source, cfg, func(seed seedbundle.SeedInstall) error {
-		require.True(t, seed.Seed.Verified)
-		require.NotNil(t, seed.ManagementPlane)
-		require.True(t, seed.ManagementPlane.Verified)
-		require.FileExists(t, filepath.Join(seed.ManagementPlane.Directory, seed.ManagementPlane.Entrypoint))
+	input.ManagementPlane = &installmanifest.Descriptor{Repository: *registryHost + "/nvke/site", Digest: *sitePin}
+	err = bootstrap.WithInstalledSeed(ctx, input, source, cfg, func(seed seedinstall.Seed, bundles installmanifest.StagedBundles) error {
+		require.True(t, bundles.Seed.Verified)
+		require.NotNil(t, bundles.ManagementPlane)
+		require.True(t, bundles.ManagementPlane.Verified)
+		require.FileExists(t, filepath.Join(bundles.ManagementPlane.Directory, bundles.ManagementPlane.Entrypoint))
 		if err := run(ctx, *check, seed.Kubeconfig, state, "1"); err != nil {
 			return err
 		}

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package seedbundle verifies provisioned-seed Helmfile bundles before bootstrapping Kind.
-package seedbundle
+// Package installmanifest verifies and stages the Helmfile bundles selected by a resolved install manifest.
+package installmanifest
 
 import (
 	"context"
@@ -53,11 +53,12 @@ type SignerPolicy struct {
 
 // BundleSource opens repositories with the caller's credentials and transport policy.
 type BundleSource struct {
+	StagingParent  string // Parent directory for temporary bundle files. Empty uses the system temp directory.
 	OpenRepository func(string) (oras.ReadOnlyTarget, error)
 	Policy         SignerPolicy
 }
 
-// StagedBundle identifies the checked files available during the seed callback.
+// StagedBundle identifies the checked files available during WithStagedBundles.
 type StagedBundle struct {
 	Directory  string
 	Entrypoint string
