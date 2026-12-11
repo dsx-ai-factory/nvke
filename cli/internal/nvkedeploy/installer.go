@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package stackinstall installs the NVKE stack from a staged Helmfile on an explicit Kubernetes cluster.
-package stackinstall
+// Package nvkedeploy installs the NVKE stack from a staged Helmfile on an explicit Kubernetes cluster.
+package nvkedeploy
 
 import (
 	"context"
@@ -17,8 +17,8 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
 )
 
-// Stack pairs the staged release files with the cluster that will run them.
-type Stack struct {
+// Installer installs a staged NVKE bundle on the cluster selected by Kubeconfig.
+type Installer struct {
 	Bundle      installmanifest.StagedBundle
 	Kubeconfig  string
 	Diagnostics io.Writer
@@ -26,11 +26,11 @@ type Stack struct {
 
 // Install prepares the cluster's database credentials and syncs its Helmfile.
 // Repeated calls reuse the credentials already present on that cluster.
-func (s Stack) Install(ctx context.Context) error {
-	if s.Kubeconfig == "" || s.Diagnostics == nil {
+func (i Installer) Install(ctx context.Context) error {
+	if i.Kubeconfig == "" || i.Diagnostics == nil {
 		return errors.New("stack install requires an explicit kubeconfig and diagnostics")
 	}
-	cfg, err := clientcmd.BuildConfigFromFlags("", s.Kubeconfig)
+	cfg, err := clientcmd.BuildConfigFromFlags("", i.Kubeconfig)
 	if err != nil {
 		return fmt.Errorf("load stack kubeconfig: %w", err)
 	}
@@ -41,5 +41,5 @@ func (s Stack) Install(ctx context.Context) error {
 	if err := prepareDatabase(ctx, client); err != nil {
 		return fmt.Errorf("prepare stack database: %w", err)
 	}
-	return helmfile.Install(ctx, s.Bundle.Directory, s.Bundle.Entrypoint, s.Kubeconfig, s.Diagnostics)
+	return helmfile.Install(ctx, i.Bundle.Directory, i.Bundle.Entrypoint, i.Kubeconfig, i.Diagnostics)
 }

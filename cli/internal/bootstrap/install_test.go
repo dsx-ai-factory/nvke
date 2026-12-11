@@ -33,7 +33,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/engine"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/seedinstall"
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
-	"github.com/dsx-ai-factory/nvke/cli/internal/stackinstall"
+	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 )
 
 type runnerFunc func(context.Context, map[string]string, string, ...string) (string, error)
@@ -85,7 +85,7 @@ func TestBadManagementPlaneStopsBeforeKind(t *testing.T) {
 				return "", nil
 			})
 			cfg := seedinstall.Config{Engine: engine.New(runner, nil), Kind: engine.Config{ClusterName: "preflight-test"}}
-			err := bootstrap.Install(t.Context(), installmanifest.Selection{Seed: &seed, ManagementPlane: &site}, source, cfg, io.Discard, func(context.Context, stackinstall.Stack) (string, error) {
+			err := bootstrap.Install(t.Context(), installmanifest.Selection{Seed: &seed, ManagementPlane: &site}, source, cfg, io.Discard, func(context.Context, nvkedeploy.Installer) (string, error) {
 				t.Fatal("unexpected provisioning callback")
 				return "", nil
 			})
@@ -216,7 +216,7 @@ printf '%s|%s|%s|%s\n' "$chart" "$PWD" "$KUBECONFIG" "$*" >> "$SYNC_LOG"
 }
 
 // Run the actual entry point, checking the shared cleanup contract on every exit.
-func (f *installFixture) run(t *testing.T, provision func(context.Context, stackinstall.Stack) (string, error)) error {
+func (f *installFixture) run(t *testing.T, provision func(context.Context, nvkedeploy.Installer) (string, error)) error {
 	t.Helper()
 	err := bootstrap.Install(f.ctx, f.selection, f.source, f.config, io.Discard, provision)
 	entries, readErr := os.ReadDir(f.source.StagingParent)
@@ -261,7 +261,7 @@ func TestInstallTargets(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newInstallFixture(t, tc.withSite)
-			err := f.run(t, func(ctx context.Context, seed stackinstall.Stack) (string, error) {
+			err := f.run(t, func(ctx context.Context, seed nvkedeploy.Installer) (string, error) {
 				require.False(t, f.deleted.Load())
 				require.Equal(t, f.seedConfig, seed.Kubeconfig)
 				require.NoError(t, os.Remove(f.selection.Seed.LocalArchive))
@@ -284,7 +284,7 @@ func TestInstallFailures(t *testing.T) {
 	t.Run("management plane without seed", func(t *testing.T) {
 		f := newInstallFixture(t, true)
 		f.selection.Seed = nil
-		err := f.run(t, func(context.Context, stackinstall.Stack) (string, error) {
+		err := f.run(t, func(context.Context, nvkedeploy.Installer) (string, error) {
 			t.Fatal("unexpected provisioning without a seed")
 			return "", nil
 		})
@@ -303,14 +303,14 @@ func TestInstallFailures(t *testing.T) {
 	t.Run("provisioning failure", func(t *testing.T) {
 		f := newInstallFixture(t, true)
 		failure := errors.New("provisioner unavailable")
-		err := f.run(t, func(context.Context, stackinstall.Stack) (string, error) { return "", failure })
+		err := f.run(t, func(context.Context, nvkedeploy.Installer) (string, error) { return "", failure })
 		require.ErrorIs(t, err, failure)
 		f.checkSyncs(t, "seed")
 	})
 
 	t.Run("cancellation", func(t *testing.T) {
 		f := newInstallFixture(t, true)
-		err := f.run(t, func(ctx context.Context, _ stackinstall.Stack) (string, error) {
+		err := f.run(t, func(ctx context.Context, _ nvkedeploy.Installer) (string, error) {
 			f.cancel()
 			return "", ctx.Err()
 		})
@@ -333,7 +333,7 @@ func TestInstallFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newInstallFixture(t, true)
-			err := f.run(t, func(_ context.Context, seed stackinstall.Stack) (string, error) {
+			err := f.run(t, func(_ context.Context, seed nvkedeploy.Installer) (string, error) {
 				return tc.target(t, seed.Kubeconfig), nil
 			})
 			require.ErrorContains(t, err, tc.wantError)
@@ -344,7 +344,7 @@ func TestInstallFailures(t *testing.T) {
 	t.Run("seed teardown failure", func(t *testing.T) {
 		f := newInstallFixture(t, true)
 		f.deleteErr = errors.New("seed teardown failed")
-		err := f.run(t, func(context.Context, stackinstall.Stack) (string, error) { return f.siteConfig, nil })
+		err := f.run(t, func(context.Context, nvkedeploy.Installer) (string, error) { return f.siteConfig, nil })
 		require.ErrorIs(t, err, f.deleteErr)
 		f.checkSyncs(t, "seed")
 	})
@@ -352,7 +352,7 @@ func TestInstallFailures(t *testing.T) {
 	t.Run("site Helmfile failure", func(t *testing.T) {
 		f := newInstallFixture(t, true)
 		t.Setenv("FAIL_TARGET", f.siteConfig)
-		err := f.run(t, func(context.Context, stackinstall.Stack) (string, error) { return f.siteConfig, nil })
+		err := f.run(t, func(context.Context, nvkedeploy.Installer) (string, error) { return f.siteConfig, nil })
 		require.ErrorContains(t, err, "install management-plane stack")
 		f.checkSyncs(t, "seed", "site")
 	})

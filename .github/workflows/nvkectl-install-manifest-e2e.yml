@@ -25,7 +25,7 @@ on:
       - 'cli/internal/bootstrap/*.go'
       - 'cli/internal/installmanifest/**'
       - 'cli/internal/bootstrap/seedinstall/**'
-      - 'cli/internal/stackinstall/**'
+      - 'cli/internal/nvkedeploy/**'
       - 'cli/internal/bootstrap/engine/**'
       - 'cli/internal/ocifile/**'
       - 'cli/internal/deploypath/registry.go'

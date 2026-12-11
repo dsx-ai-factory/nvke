@@ -26,7 +26,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/seedinstall"
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath"
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
-	"github.com/dsx-ai-factory/nvke/cli/internal/stackinstall"
+	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 )
 
 var (
@@ -82,7 +82,7 @@ func TestRegistryToKind(t *testing.T) {
 		},
 	}
 	input := installmanifest.Selection{Seed: &installmanifest.Descriptor{Repository: *registryHost + "/nvke/seed", Digest: *seedPin}}
-	err := bootstrap.Install(ctx, input, source, cfg, os.Stderr, func(context.Context, stackinstall.Stack) (string, error) {
+	err := bootstrap.Install(ctx, input, source, cfg, os.Stderr, func(context.Context, nvkedeploy.Installer) (string, error) {
 		return "", errors.New("unexpected provisioning after signature failure")
 	})
 	require.ErrorContains(t, err, "verify signature")
@@ -96,7 +96,7 @@ func TestRegistryToKind(t *testing.T) {
 	require.NotEqual(t, *seedPin, *sitePin)
 	siteName := *cluster + "-site"
 	siteConfig := filepath.Join(siteState, "kubeconfig")
-	err = bootstrap.Install(ctx, input, source, cfg, os.Stderr, func(ctx context.Context, seed stackinstall.Stack) (string, error) {
+	err = bootstrap.Install(ctx, input, source, cfg, os.Stderr, func(ctx context.Context, seed nvkedeploy.Installer) (string, error) {
 		if err := run(ctx, *check, seed.Kubeconfig, seedState, "1", "nvkectl-bootstrap.nke.local"); err != nil {
 			return "", err
 		}
@@ -139,8 +139,8 @@ func TestRegistryToKind(t *testing.T) {
 	// Sync the existing site from its bundle alone, after the seed and its staging directory are gone.
 	siteOnly := installmanifest.Selection{ManagementPlane: input.ManagementPlane}
 	err = source.WithStagedBundles(ctx, siteOnly, os.Stderr, func(bundles installmanifest.StagedBundles) error {
-		stack := stackinstall.Stack{Bundle: *bundles.ManagementPlane, Kubeconfig: siteConfig, Diagnostics: os.Stderr}
-		return stack.Install(ctx)
+		installer := nvkedeploy.Installer{Bundle: *bundles.ManagementPlane, Kubeconfig: siteConfig, Diagnostics: os.Stderr}
+		return installer.Install(ctx)
 	})
 	require.NoError(t, err)
 	require.NoError(t, run(ctx, *check, siteConfig, siteState, "2", "nvkectl-site.nke.local"))

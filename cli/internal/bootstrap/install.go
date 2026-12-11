@@ -14,7 +14,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/seedinstall"
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
-	"github.com/dsx-ai-factory/nvke/cli/internal/stackinstall"
+	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 )
 
 // Install verifies the selected bundles, installs the seed and calls provision while the seed is running.
@@ -26,7 +26,7 @@ func Install(
 	source installmanifest.BundleSource,
 	cfg seedinstall.Config,
 	diagnostics io.Writer,
-	provision func(context.Context, stackinstall.Stack) (string, error),
+	provision func(context.Context, nvkedeploy.Installer) (string, error),
 ) error {
 	if selection.Seed == nil {
 		return errors.New("bootstrap requires a seed bundle")
@@ -35,7 +35,7 @@ func Install(
 		return errors.New("bootstrap requires a site provisioning callback")
 	}
 	return source.WithStagedBundles(ctx, selection, diagnostics, func(bundles installmanifest.StagedBundles) error {
-		seed := stackinstall.Stack{Bundle: *bundles.Seed, Kubeconfig: filepath.Join(bundles.Directory, "kubeconfig"), Diagnostics: diagnostics}
+		seed := nvkedeploy.Installer{Bundle: *bundles.Seed, Kubeconfig: filepath.Join(bundles.Directory, "kubeconfig"), Diagnostics: diagnostics}
 		var siteConfig string
 		err := seedinstall.WithSeed(ctx, cfg, seed, func() error {
 			path, err := provision(ctx, seed)
@@ -51,7 +51,7 @@ func Install(
 		if err != nil || bundles.ManagementPlane == nil {
 			return err
 		}
-		site := stackinstall.Stack{Bundle: *bundles.ManagementPlane, Kubeconfig: siteConfig, Diagnostics: diagnostics}
+		site := nvkedeploy.Installer{Bundle: *bundles.ManagementPlane, Kubeconfig: siteConfig, Diagnostics: diagnostics}
 		if err := site.Install(ctx); err != nil {
 			return fmt.Errorf("install management-plane stack using kubeconfig %q: %w", siteConfig, err)
 		}
