@@ -102,6 +102,10 @@ type FakeClient struct {
 	// GetKubeadmStatusHook, when set, produces the response for GetKubeadmStatus.
 	// Without it the fake reports an empty status.
 	GetKubeadmStatusHook func(ctx context.Context, node db.Node) (*nvkeproto.KubeadmStatusResponse, error)
+
+	// CancelKubeadmJoinHook, when set, produces the result of CancelKubeadmJoin.
+	// Without it the fake reports that no join was running.
+	CancelKubeadmJoinHook func(ctx context.Context, node db.Node) (bool, error)
 }
 
 func (f *FakeClient) GetEtcdEncryptionKeyIdentity(_ context.Context, node db.Node, digest string) (string, error) {
@@ -135,6 +139,13 @@ func (f *FakeClient) GetKubeadmStatus(ctx context.Context, node db.Node) (*nvkep
 		return f.GetKubeadmStatusHook(ctx, node)
 	}
 	return &nvkeproto.KubeadmStatusResponse{}, nil
+}
+
+func (f *FakeClient) CancelKubeadmJoin(ctx context.Context, node db.Node) (bool, error) {
+	if f.CancelKubeadmJoinHook != nil {
+		return f.CancelKubeadmJoinHook(ctx, node)
+	}
+	return false, nil
 }
 
 func (f *FakeClient) ScheduleNodeReboot(_ context.Context, node db.Node) (*nvkeproto.ScheduleNodeRebootResponse, error) {

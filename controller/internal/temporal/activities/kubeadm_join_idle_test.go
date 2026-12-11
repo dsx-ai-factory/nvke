@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/testsuite"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	nvkeproto "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 
@@ -25,6 +27,12 @@ import (
 
 type kubeadmStatusAnswer func(context.Context) (*nvkeproto.KubeadmStatusResponse, error)
 
+// cancelUnimplemented answers CancelKubeadmJoin as an agent that predates it.
+func cancelUnimplemented(context.Context, db.Node) (bool, error) {
+	return false, status.Error(codes.Unimplemented, "unknown method CancelKubeadmJoin")
+}
+
+// The poll, as it runs against an agent that can't cancel the join.
 func TestWaitForKubeadmJoinIdle(t *testing.T) {
 	const unreachableAfter = 500 * time.Millisecond
 	status := func(phase, state string) kubeadmStatusAnswer {
@@ -75,6 +83,7 @@ func TestWaitForKubeadmJoinIdle(t *testing.T) {
 
 			calls := 0
 			fakeAgent := &agenttest.FakeClient{
+				CancelKubeadmJoinHook: cancelUnimplemented,
 				GetKubeadmStatusHook: func(ctx context.Context, got db.Node) (*nvkeproto.KubeadmStatusResponse, error) {
 					assert.Equal(t, node.ID, got.ID)
 					next := tt.answers[min(calls, len(tt.answers)-1)]
@@ -100,6 +109,102 @@ func TestWaitForKubeadmJoinIdle(t *testing.T) {
 			var outcome KubeadmJoinIdleOutcome
 			require.NoError(t, val.Get(&outcome))
 			assert.Equal(t, tt.wantOutcome, outcome)
+			if tt.maxElapsed > 0 {
+				assert.Less(t, elapsed, tt.maxElapsed)
+			}
+			database.AssertExpectations(t)
+		})
+	}
+}
+
+// The activity cancels the join first, and falls back to the poll on any error.
+func TestWaitForKubeadmJoinIdleCancelsTheJoin(t *testing.T) {
+	const unreachableAfter = 500 * time.Millisecond
+	answer := func(canceled bool, err error) func(context.Context, db.Node) (bool, error) {
+		return func(context.Context, db.Node) (bool, error) { return canceled, err }
+	}
+	hung := func(ctx context.Context, _ db.Node) (bool, error) {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	joinFailed := func(context.Context) (*nvkeproto.KubeadmStatusResponse, error) {
+		return &nvkeproto.KubeadmStatusResponse{KubeadmPhase: "join", KubeadmStatus: "error"}, nil
+	}
+	refused := func(context.Context) (*nvkeproto.KubeadmStatusResponse, error) {
+		return nil, errors.New("connection refused")
+	}
+	// joinFailedInTime answers like a gRPC call: not at all once its deadline
+	// has passed.
+	joinFailedInTime := func(ctx context.Context) (*nvkeproto.KubeadmStatusResponse, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return joinFailed(ctx)
+	}
+
+	tests := []struct {
+		name        string
+		cancel      func(context.Context, db.Node) (bool, error)
+		status      kubeadmStatusAnswer
+		wantOutcome KubeadmJoinIdleOutcome
+		wantPolled  bool
+		maxElapsed  time.Duration
+	}{
+		{name: "a running join is canceled", cancel: answer(true, nil), wantOutcome: KubeadmJoinIdle},
+		{name: "no join running", cancel: answer(false, nil), wantOutcome: KubeadmJoinIdle},
+		{name: "an agent without the RPC falls back to the poll", cancel: cancelUnimplemented, status: joinFailed, wantOutcome: KubeadmJoinIdle, wantPolled: true},
+		{name: "another error falls back to the poll", cancel: answer(false, errors.New("connection refused")), status: joinFailed, wantOutcome: KubeadmJoinIdle, wantPolled: true},
+		// A cancel that times out, as on an agent busy with a reset, leaves the
+		// first poll time to reach an agent that answers.
+		{name: "a cancel that times out falls back to the poll", cancel: hung, status: joinFailedInTime, wantOutcome: KubeadmJoinIdle, wantPolled: true},
+		// The cancel's time counts toward the poll's unreachable window, so the
+		// wait still ends after one window.
+		{
+			name:        "an agent that doesn't answer",
+			cancel:      hung,
+			status:      refused,
+			wantOutcome: KubeadmJoinAgentUnreachable,
+			wantPolled:  true,
+			maxElapsed:  unreachableAfter + 250*time.Millisecond,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			node := db.Node{ID: uuid.New(), Name: "cp-joining", ControlPlane: true}
+			database := &testutil.MockDB{}
+			database.On("GetNode", mock.Anything, node.ID).Return(node, nil).Once()
+
+			polled := false
+			fakeAgent := &agenttest.FakeClient{
+				CancelKubeadmJoinHook: func(ctx context.Context, got db.Node) (bool, error) {
+					assert.Equal(t, node.ID, got.ID)
+					return tt.cancel(ctx, got)
+				},
+				GetKubeadmStatusHook: func(ctx context.Context, _ db.Node) (*nvkeproto.KubeadmStatusResponse, error) {
+					polled = true
+					return tt.status(ctx)
+				},
+			}
+			a := &Activities{db: database, nodeAgentClient: fakeAgent}
+
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestActivityEnvironment()
+			env.RegisterActivity(a.WaitForKubeadmJoinIdle)
+			start := time.Now()
+			val, err := env.ExecuteActivity(a.WaitForKubeadmJoinIdle, WaitForKubeadmJoinIdleInput{
+				NodeID:           node.ID,
+				Timeout:          2 * time.Second,
+				PollInterval:     20 * time.Millisecond,
+				UnreachableAfter: unreachableAfter,
+			})
+			elapsed := time.Since(start)
+			require.NoError(t, err)
+
+			var outcome KubeadmJoinIdleOutcome
+			require.NoError(t, val.Get(&outcome))
+			assert.Equal(t, tt.wantOutcome, outcome)
+			assert.Equal(t, tt.wantPolled, polled)
 			if tt.maxElapsed > 0 {
 				assert.Less(t, elapsed, tt.maxElapsed)
 			}

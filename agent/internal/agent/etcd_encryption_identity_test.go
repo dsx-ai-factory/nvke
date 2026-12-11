@@ -54,7 +54,7 @@ func TestRotationThenBootstrapPreservesStorageIdentity(t *testing.T) {
 				fresh.NodeStatus = &NodeStatus{Role: ControlPlaneRole, Status: PendingStatus}
 				if bootstrap == "join" {
 					fresh.Runner = &MockRunner{Output: []byte("joined")}
-					fresh.processKubeadmJoin([]string{"join", "192.0.2.1:6443"}, &pb.KubeadmJoinRequest{ApiEncryptionKey: secret, ApiEncryptionKeyName: name})
+					fresh.processKubeadmJoin(context.Background(), []string{"join", "192.0.2.1:6443"}, &pb.KubeadmJoinRequest{ApiEncryptionKey: secret, ApiEncryptionKeyName: name})
 				} else {
 					fresh.Runner = &MockRunner{Output: []byte(initOutput)}
 					fresh.processKubeadmInit([]string{"init", "--upload-certs"}, &pb.KubeadmInitRequest{ApiEncryptionEnabled: true, ApiEncryptionKey: secret, ApiEncryptionKeyName: name, NoCniInstall: true})
@@ -159,7 +159,7 @@ func TestBootstrapReplacesStaleEncryptionConfigOnlyWithoutLocalEtcdData(t *testi
 			}
 			if tc.bootstrap == "join" {
 				n.Runner = &MockRunner{Output: []byte("joined")}
-				n.processKubeadmJoin([]string{"join", "192.0.2.1:6443"}, &pb.KubeadmJoinRequest{ApiEncryptionKey: testKey1, ApiEncryptionKeyName: legacyAPIEncryptionKeyName})
+				n.processKubeadmJoin(context.Background(), []string{"join", "192.0.2.1:6443"}, &pb.KubeadmJoinRequest{ApiEncryptionKey: testKey1, ApiEncryptionKeyName: legacyAPIEncryptionKeyName})
 			} else {
 				n.Runner = &MockRunner{Output: []byte(initOutput)}
 				n.processKubeadmInit([]string{"init", "--upload-certs"}, &pb.KubeadmInitRequest{ApiEncryptionEnabled: true, ApiEncryptionKey: testKey1, ApiEncryptionKeyName: legacyAPIEncryptionKeyName, NoCniInstall: true})

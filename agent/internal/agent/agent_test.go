@@ -59,6 +59,9 @@ type MockRunner struct {
 	Err      error
 	Runners  []runner
 	RunCalls int
+
+	// mu guards RunCalls, which concurrent commands update.
+	mu sync.Mutex
 }
 
 type concurrentScriptRunner struct {
@@ -117,7 +120,9 @@ func (m *MockRunner) Run(
 	args []string,
 	opts *nvkeutils.CommandOptions,
 ) ([]byte, error) { //nolint:ireturntring
+	m.mu.Lock()
 	m.RunCalls++
+	m.mu.Unlock()
 	for _, runner := range m.Runners {
 		match, output, err := runner(name, args, opts)
 		if match {
@@ -557,7 +562,7 @@ func TestProcessKubeadmJoin_FilesWrittenBeforeKubeadm(t *testing.T) {
 		},
 	}
 
-	server.processKubeadmJoin([]string{"join", "10.0.0.1:6443"}, &pb.KubeadmJoinRequest{
+	server.processKubeadmJoin(context.Background(), []string{"join", "10.0.0.1:6443"}, &pb.KubeadmJoinRequest{
 		Files: []*pb.File{{
 			Path:    "/etc/kubernetes/join-prereq.yaml",
 			Content: []byte(expectedContent),
@@ -601,11 +606,373 @@ func TestProcessKubeadmJoin_ResetsBeforeRetry(t *testing.T) {
 				},
 			}
 
-			server.processKubeadmJoin([]string{"join", "10.0.0.1:6443"}, &pb.KubeadmJoinRequest{})
+			server.processKubeadmJoin(context.Background(), []string{"join", "10.0.0.1:6443"}, &pb.KubeadmJoinRequest{})
 
 			assert.Equal(t, tc.wantCommands, commands)
 			assert.Equal(t, ReadyStatus, server.NodeStatus.Status)
 			assert.Equal(t, "join succeeded", server.NodeStatus.KubeadmStatus)
+		})
+	}
+}
+
+// joinCommandLog records, in order, the kubeadm commands a blockingJoinRunner ran.
+type joinCommandLog struct {
+	mu       sync.Mutex
+	commands []string
+}
+
+func (l *joinCommandLog) add(command string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.commands = append(l.commands, command)
+}
+
+func (l *joinCommandLog) list() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.commands)
+}
+
+// blockingJoinRunner runs a kubeadm join that signals started and then blocks
+// until its context is canceled, as a killed kubeadm would, and a kubeadm reset
+// that succeeds at once.
+func blockingJoinRunner(started chan<- struct{}, commands *joinCommandLog) *MockRunner {
+	return &MockRunner{Runners: []runner{
+		func(name string, args []string, opts *nvkeutils.CommandOptions) (bool, []byte, error) {
+			switch {
+			case name == "kubeadm" && slices.Contains(args, "join"):
+				if opts == nil || opts.Context == nil {
+					return true, nil, errors.New("kubeadm join ran without a context")
+				}
+				commands.add("join started")
+				started <- struct{}{}
+				<-opts.Context.Done()
+				commands.add("join exited")
+				return true, nil, errors.New("signal: killed")
+			case name == "kubeadm" && slices.Contains(args, "reset"):
+				commands.add("reset")
+				return true, []byte("ok"), nil
+			}
+			return false, nil, nil
+		},
+	}}
+}
+
+// startBlockingJoin starts a join on server through ExecuteKubeadmJoin and
+// returns once kubeadm join is running.
+func startBlockingJoin(t *testing.T, server *NodeAgentServer, started <-chan struct{}) {
+	t.Helper()
+	resp, err := server.ExecuteKubeadmJoin(context.Background(), &pb.KubeadmJoinRequest{
+		KubeadmJoinString: "kubeadm join 1.2.3.4:6443 --token abcdef",
+	})
+	require.NoError(t, err)
+	require.Equal(t, PendingStatus, resp.Status)
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("kubeadm join did not start")
+	}
+}
+
+func TestCancelKubeadmJoin(t *testing.T) {
+	tests := []struct {
+		name         string
+		startJoin    bool
+		wantCanceled bool
+		wantCommands []string
+	}{
+		{
+			name:         "a running join is stopped, and the call returns after kubeadm exits",
+			startJoin:    true,
+			wantCanceled: true,
+			wantCommands: []string{"join started", "join exited"},
+		},
+		{
+			name:         "no join running",
+			startJoin:    false,
+			wantCanceled: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			started := make(chan struct{}, 1)
+			commands := &joinCommandLog{}
+			server := newKubeadmFileTestServer(t)
+			server.NodeStatus = &NodeStatus{}
+			server.Runner = blockingJoinRunner(started, commands)
+			if tc.startJoin {
+				startBlockingJoin(t, server, started)
+			}
+
+			resp, err := server.CancelKubeadmJoin(context.Background(), &pb.CancelKubeadmJoinRequest{})
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantCanceled, resp.GetCanceled())
+			assert.Equal(t, tc.wantCommands, commands.list(), "the cancel never resets the node")
+			if tc.startJoin {
+				assert.Equal(t, ErrorStatus, server.NodeStatus.Status)
+				assert.Equal(t, joinFailedStatus, server.NodeStatus.KubeadmStatus)
+				assert.Equal(t, "kubeadm join canceled", server.NodeStatus.CurrentMessage)
+			}
+		})
+	}
+}
+
+// A reset first stops a running join, so the join can't go on beside the
+// reset or overwrite the reset's status when it ends.
+func TestExecuteKubeadmResetStopsARunningJoin(t *testing.T) {
+	started := make(chan struct{}, 1)
+	commands := &joinCommandLog{}
+	server := newKubeadmFileTestServer(t)
+	server.NodeStatus = &NodeStatus{}
+	server.Runner = blockingJoinRunner(started, commands)
+	startBlockingJoin(t, server, started)
+
+	_, err := server.ExecuteKubeadmReset(context.Background(), &pb.KubeadmResetRequest{})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"join started", "join exited", "reset"}, commands.list())
+	assert.Equal(t, ResetPhase, server.NodeStatus.Phase)
+	assert.Equal(t, "reset", server.NodeStatus.Status)
+}
+
+// A running join refuses a second one even when the status no longer says the
+// node is joining, so two joins never run at once.
+func TestExecuteKubeadmJoinRefusesWhileAJoinRuns(t *testing.T) {
+	started := make(chan struct{}, 1)
+	commands := &joinCommandLog{}
+	server := newKubeadmFileTestServer(t)
+	server.NodeStatus = &NodeStatus{}
+	server.Runner = blockingJoinRunner(started, commands)
+	startBlockingJoin(t, server, started)
+	t.Cleanup(func() {
+		_, err := server.CancelKubeadmJoin(context.Background(), &pb.CancelKubeadmJoinRequest{})
+		assert.NoError(t, err)
+	})
+	server.mu.Lock()
+	server.NodeStatus.Phase, server.NodeStatus.Status = ResetPhase, "reset"
+	server.mu.Unlock()
+
+	resp, err := server.ExecuteKubeadmJoin(context.Background(), &pb.KubeadmJoinRequest{
+		KubeadmJoinString: "kubeadm join 1.2.3.4:6443 --token abcdef",
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, ErrorStatus, resp.Status)
+	assert.Equal(t, "node is already joined or pending join", resp.ErrorMessage)
+	assert.Equal(t, []string{"join started"}, commands.list())
+}
+
+// TestKubeadmJoinCancelResetAndStatusRunConcurrently runs joins, cancels,
+// resets and status reads against one server at once. Its checks are the race
+// detector's and the deadline: the join lock and the status lock must keep
+// them apart without deadlocking.
+func TestKubeadmJoinCancelResetAndStatusRunConcurrently(t *testing.T) {
+	server := newKubeadmFileTestServer(t)
+	server.NodeStatus = &NodeStatus{}
+	server.Runner = &MockRunner{Runners: []runner{
+		func(name string, args []string, opts *nvkeutils.CommandOptions) (bool, []byte, error) {
+			switch {
+			case name == "kubeadm" && slices.Contains(args, "join"):
+				select {
+				case <-opts.Context.Done():
+				case <-time.After(100 * time.Microsecond):
+				}
+				// A failed join lets the next request start another.
+				return true, nil, errors.New("join failed")
+			case name == "kubeadm" && slices.Contains(args, "reset"):
+				return true, []byte("ok"), nil
+			}
+			return false, nil, nil
+		},
+	}}
+	ctx := context.Background()
+	joinRequest := &pb.KubeadmJoinRequest{KubeadmJoinString: "kubeadm join 1.2.3.4:6443 --token abcdef"}
+
+	var wg sync.WaitGroup
+	repeat := func(call func()) {
+		wg.Go(func() {
+			for range 100 {
+				call()
+			}
+		})
+	}
+	for range 3 {
+		repeat(func() { _, _ = server.ExecuteKubeadmJoin(ctx, joinRequest) })
+	}
+	repeat(func() { _, _ = server.CancelKubeadmJoin(ctx, &pb.CancelKubeadmJoinRequest{}) })
+	repeat(func() { _, _ = server.ExecuteKubeadmReset(ctx, &pb.KubeadmResetRequest{}) })
+	repeat(func() { _, _ = server.GetKubeadmStatus(ctx, &pb.KubeadmStatusRequest{}) })
+
+	finished := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(30 * time.Second):
+		t.Fatal("concurrent join, cancel, reset and status calls did not finish")
+	}
+	_, err := server.CancelKubeadmJoin(ctx, &pb.CancelKubeadmJoinRequest{})
+	require.NoError(t, err)
+}
+
+// A join or reset whose caller gave up while it waited for joinMu does nothing.
+func TestExpiredJoinAndResetRequestsDoNothing(t *testing.T) {
+	tests := []struct {
+		name string
+		call func(*NodeAgentServer, context.Context) error
+	}{
+		{
+			name: "join",
+			call: func(s *NodeAgentServer, ctx context.Context) error {
+				_, err := s.ExecuteKubeadmJoin(ctx, &pb.KubeadmJoinRequest{KubeadmJoinString: "kubeadm join 1.2.3.4:6443 --token abcdef"})
+				return err
+			},
+		},
+		{
+			name: "reset",
+			call: func(s *NodeAgentServer, ctx context.Context) error {
+				_, err := s.ExecuteKubeadmReset(ctx, &pb.KubeadmResetRequest{})
+				return err
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			commands := &joinCommandLog{}
+			server := newKubeadmFileTestServer(t)
+			server.NodeStatus = &NodeStatus{Phase: JoinPhase, Status: ErrorStatus, KubeadmStatus: joinFailedStatus}
+			server.Runner = blockingJoinRunner(make(chan struct{}, 1), commands)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			err := tt.call(server, ctx)
+
+			assert.Equal(t, codes.Canceled, status.Code(err))
+			assert.Empty(t, commands.list(), "no kubeadm command runs")
+			assert.Equal(t, NodeStatus{Phase: JoinPhase, Status: ErrorStatus, KubeadmStatus: joinFailedStatus}, *server.NodeStatus)
+		})
+	}
+}
+
+// A join canceled during the reset before its retry stops there: it writes no
+// files and never runs kubeadm join.
+func TestCanceledJoinRetryStopsAfterItsReset(t *testing.T) {
+	commands := &joinCommandLog{}
+	resetStarted := make(chan struct{}, 1)
+	server := newKubeadmFileTestServer(t)
+	server.NodeStatus = &NodeStatus{Phase: JoinPhase, Status: ErrorStatus, KubeadmStatus: joinFailedStatus}
+	server.Runner = &MockRunner{Runners: []runner{
+		func(name string, args []string, opts *nvkeutils.CommandOptions) (bool, []byte, error) {
+			switch {
+			case name == "kubeadm" && slices.Contains(args, "reset"):
+				commands.add("reset started")
+				resetStarted <- struct{}{}
+				<-opts.Context.Done()
+				return true, nil, errors.New("signal: killed")
+			case name == "kubeadm" && slices.Contains(args, "join"):
+				commands.add("join")
+				return true, nil, nil
+			}
+			return false, nil, nil
+		},
+	}}
+	prerequisite := filepath.Join(server.RootPath, "etc", "kubernetes", "join-prereq.yaml")
+
+	_, err := server.ExecuteKubeadmJoin(context.Background(), &pb.KubeadmJoinRequest{
+		KubeadmJoinString: "kubeadm join 1.2.3.4:6443 --token abcdef",
+		Files:             []*pb.File{{Path: "/etc/kubernetes/join-prereq.yaml", Content: []byte("x"), Mode: 0o644, Owner: "root:root"}},
+	})
+	require.NoError(t, err)
+	select {
+	case <-resetStarted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the reset before the retry did not start")
+	}
+	resp, err := server.CancelKubeadmJoin(context.Background(), &pb.CancelKubeadmJoinRequest{})
+
+	require.NoError(t, err)
+	assert.True(t, resp.GetCanceled())
+	assert.Equal(t, []string{"reset started"}, commands.list(), "kubeadm join never runs")
+	assert.NoFileExists(t, prerequisite)
+	assert.Equal(t, ErrorStatus, server.NodeStatus.Status)
+	assert.Equal(t, joinFailedStatus, server.NodeStatus.KubeadmStatus)
+	assert.Equal(t, "kubeadm join canceled", server.NodeStatus.CurrentMessage)
+}
+
+// cleanupCNIFiles stays under the server's root, so tests never touch the host.
+func TestCleanupCNIFilesStaysUnderRoot(t *testing.T) {
+	tests := []struct {
+		name        string
+		withOVS     bool
+		wantRemoved bool
+	}{
+		{name: "removes OVN databases and CNI configuration under the root", withOVS: true, wantRemoved: true},
+		{name: "does nothing without Open vSwitch under the root", withOVS: false, wantRemoved: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			cniConfig := filepath.Join(root, "etc", "cni", "net.d", "10-ovn.conflist")
+			require.NoError(t, os.MkdirAll(filepath.Dir(cniConfig), 0o755))
+			require.NoError(t, os.WriteFile(cniConfig, []byte("{}"), 0o600))
+			ovnDB := filepath.Join(root, "var", "lib", "openvswitch", "ovnnb_db.db")
+			if tt.withOVS {
+				require.NoError(t, os.MkdirAll(filepath.Dir(ovnDB), 0o755))
+				require.NoError(t, os.WriteFile(ovnDB, []byte("db"), 0o600))
+			}
+
+			require.NoError(t, cleanupCNIFiles(root))
+
+			if tt.wantRemoved {
+				assert.NoFileExists(t, cniConfig)
+				assert.NoFileExists(t, ovnDB)
+			} else {
+				assert.FileExists(t, cniConfig)
+			}
+		})
+	}
+}
+
+func TestMarkInterruptedJoin(t *testing.T) {
+	tests := []struct {
+		name   string
+		status NodeStatus
+		want   NodeStatus
+	}{
+		{
+			name:   "a pending join is reported as failed",
+			status: NodeStatus{Phase: JoinPhase, Status: PendingStatus, CurrentMessage: "Joining node"},
+			want: NodeStatus{
+				Phase:          JoinPhase,
+				Status:         ErrorStatus,
+				KubeadmStatus:  joinFailedStatus,
+				CurrentMessage: "kubeadm join was interrupted by an agent restart",
+			},
+		},
+		{
+			name:   "a finished join is left alone",
+			status: NodeStatus{Phase: JoinPhase, Status: ReadyStatus, KubeadmStatus: "join succeeded"},
+			want:   NodeStatus{Phase: JoinPhase, Status: ReadyStatus, KubeadmStatus: "join succeeded"},
+		},
+		{
+			name:   "a pending init is left alone",
+			status: NodeStatus{Phase: InitPhase, Status: PendingStatus},
+			want:   NodeStatus{Phase: InitPhase, Status: PendingStatus},
+		},
+		{
+			name:   "a reset node is left alone",
+			status: NodeStatus{Phase: ResetPhase, Status: "reset"},
+			want:   NodeStatus{Phase: ResetPhase, Status: "reset"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			status := tc.status
+			markInterruptedJoin(&status)
+			assert.Equal(t, tc.want, status)
 		})
 	}
 }
@@ -662,7 +1029,7 @@ func TestProcessKubeadmJoin_FileWriteFailsBeforeKubeadm(t *testing.T) {
 	}
 	server.Runner = runner
 
-	server.processKubeadmJoin([]string{"join", "10.0.0.1:6443"}, &pb.KubeadmJoinRequest{
+	server.processKubeadmJoin(context.Background(), []string{"join", "10.0.0.1:6443"}, &pb.KubeadmJoinRequest{
 		Files: []*pb.File{{
 			Path: "etc/kubernetes/prereq.yaml", // invalid path, not absolute, it should fail validation
 		}},
@@ -1376,6 +1743,7 @@ func TestProcessKubeadmJoin_DisablesRegistration(t *testing.T) {
 	}
 
 	server.processKubeadmJoin(
+		context.Background(),
 		[]string{"join", "1.2.3.4:6443", "--token", "abcdef"},
 		&pb.KubeadmJoinRequest{KubeadmJoinString: "kubeadm join 1.2.3.4:6443 --token abcdef"},
 	)

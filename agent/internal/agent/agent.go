@@ -258,6 +258,13 @@ type NodeAgentServer struct {
 	// authentication configuration, and to report its previous one after a
 	// rollback. Zero means the production default.
 	authenticationConfigReloadTimeout time.Duration
+
+	// joinMu guards joinCancel and joinDone. They belong to the last kubeadm
+	// join started; joinDone is closed once that join has exited and written
+	// its final status.
+	joinMu     sync.Mutex
+	joinCancel context.CancelFunc
+	joinDone   chan struct{}
 }
 
 // Real implementations
@@ -484,6 +491,7 @@ func NewNodeAgentServer(doMlx5Rescan bool, bundleServerURL, indexFileURL, cniIma
 		server.NodeStatus = state
 		// This normalizes any old syntax for things like ControlPlane back to controlplane etc
 		server.UpdateState()
+		markInterruptedJoin(server.NodeStatus)
 
 		// If this node has already completed join or init, ensure registerNode: false
 		// is set on disk. This covers: (1) agent upgrades on existing nodes,
@@ -602,8 +610,20 @@ func (s *NodeAgentServer) ExecuteKubeadmJoin(
 	slog.Info("issuing kubeadm join call", "request", loggableJoinRequest(req),
 		"api_encryption_key_sha256", encryptionKeyDigest(req.GetApiEncryptionKey()))
 
-	alreadyJoining := (s.NodeStatus.Phase == JoinPhase) &&
-		(s.NodeStatus.Status == ReadyStatus || s.NodeStatus.Status == PendingStatus)
+	// Held until the join has started, so two requests can't both start one.
+	s.joinMu.Lock()
+	defer s.joinMu.Unlock()
+	// A reset can hold joinMu past the caller's deadline. Don't start a join
+	// for a caller that has already given up on it.
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+
+	// A running join refuses a new one even when a reset has since changed the
+	// phase. The controller relies on the refusal: a retried KubeadmJoin
+	// activity re-sends the join and then polls the one in flight.
+	alreadyJoining := s.joinRunningLocked() || ((s.NodeStatus.Phase == JoinPhase) &&
+		(s.NodeStatus.Status == ReadyStatus || s.NodeStatus.Status == PendingStatus))
 
 	if alreadyJoining {
 		slog.Info("node already joined or joining, ignoring")
@@ -636,11 +656,81 @@ func (s *NodeAgentServer) ExecuteKubeadmJoin(
 
 	args := strings.Fields(req.KubeadmJoinString) //[1:]
 	slog.Info("issuing kubeadm join command", "args", redact.Args(args))
-	go s.processKubeadmJoin(args, req)
+	joinCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	s.joinCancel, s.joinDone = cancel, done
+	go func() {
+		defer close(done)
+		defer cancel()
+		s.processKubeadmJoin(joinCtx, args, req)
+	}()
 	return response, nil
 }
 
-func (s *NodeAgentServer) processKubeadmJoin(args []string, req *pb.KubeadmJoinRequest) {
+// joinRunningLocked reports whether a kubeadm join started by this process is
+// still running. The caller holds joinMu.
+func (s *NodeAgentServer) joinRunningLocked() bool {
+	if s.joinDone == nil {
+		return false
+	}
+	select {
+	case <-s.joinDone:
+		return false
+	default:
+		return true
+	}
+}
+
+// stopKubeadmJoinLocked cancels a running kubeadm join and waits until it has
+// exited and recorded its final status. Saving that status to the state file is
+// best effort, as for every status update. It reports whether a join was running.
+// The caller holds joinMu; the join goroutine never takes it.
+func (s *NodeAgentServer) stopKubeadmJoinLocked(ctx context.Context) (bool, error) {
+	if !s.joinRunningLocked() {
+		return false, nil
+	}
+
+	slog.Info("stopping the running kubeadm join")
+	s.joinCancel()
+	select {
+	case <-s.joinDone:
+		return true, nil
+	case <-ctx.Done():
+		return true, fmt.Errorf("waiting for kubeadm join to exit: %w", ctx.Err())
+	}
+}
+
+// CancelKubeadmJoin stops a running kubeadm join and returns once kubeadm has
+// exited. It doesn't reset the node: teardown removes the node's etcd member
+// first, while its etcd still runs, and resets the node after that.
+func (s *NodeAgentServer) CancelKubeadmJoin(ctx context.Context, _ *pb.CancelKubeadmJoinRequest) (*pb.CancelKubeadmJoinResponse, error) {
+	defer logRPCSpan(ctx, "CancelKubeadmJoin")()
+	s.joinMu.Lock()
+	canceled, err := s.stopKubeadmJoinLocked(ctx)
+	s.joinMu.Unlock()
+	if err != nil {
+		slog.Error("failed to cancel kubeadm join", "err", err)
+		return nil, status.FromContextError(ctx.Err()).Err()
+	}
+	slog.Info("CancelKubeadmJoin finished", "canceled", canceled)
+	return &pb.CancelKubeadmJoinResponse{Canceled: canceled}, nil
+}
+
+// markInterruptedJoin reports a join that the state file still records as
+// pending as failed. At startup no join can be running: systemd stops kubeadm
+// with the agent. The failed status lets the next join start, and that join's
+// reset-before-retry clears what the stopped one left on the node.
+func markInterruptedJoin(ns *NodeStatus) {
+	if ns.Phase != JoinPhase || ns.Status != PendingStatus {
+		return
+	}
+	slog.Warn("a kubeadm join was interrupted by an agent restart; reporting it as failed")
+	ns.Status = ErrorStatus
+	ns.KubeadmStatus = joinFailedStatus
+	ns.CurrentMessage = "kubeadm join was interrupted by an agent restart"
+}
+
+func (s *NodeAgentServer) processKubeadmJoin(ctx context.Context, args []string, req *pb.KubeadmJoinRequest) {
 	var output []byte
 	var err error
 
@@ -652,7 +742,16 @@ func (s *NodeAgentServer) processKubeadmJoin(args []string, req *pb.KubeadmJoinR
 	// A failed join leaves bootstrap-kubelet.conf and a half-built control
 	// plane behind, and kubeadm's preflight refuses to join over them.
 	if ns.KubeadmStatus == joinFailedStatus {
-		s.resetBeforeJoinRetry()
+		s.resetBeforeJoinRetry(ctx)
+	}
+	// A cancel can arrive during that reset. Don't write the files for a join
+	// that won't run.
+	if ctx.Err() != nil {
+		slog.Info("kubeadm join canceled before it started")
+		ns.Status = ErrorStatus
+		ns.KubeadmStatus = joinFailedStatus
+		ns.CurrentMessage = "kubeadm join canceled"
+		return
 	}
 
 	if err := s.writeFilesToDisk(req.GetFiles()); err != nil {
@@ -695,10 +794,10 @@ func (s *NodeAgentServer) processKubeadmJoin(args []string, req *pb.KubeadmJoinR
 		output, err = s.Runner.Run(
 			"kubeadm",
 			joinArgs,
-			&nvkeutils.CommandOptions{},
+			&nvkeutils.CommandOptions{Context: ctx},
 		)
 	} else {
-		output, err = s.Runner.Run("kubeadm", args, &nvkeutils.CommandOptions{})
+		output, err = s.Runner.Run("kubeadm", args, &nvkeutils.CommandOptions{Context: ctx})
 	}
 
 	if err != nil {
@@ -706,6 +805,9 @@ func (s *NodeAgentServer) processKubeadmJoin(args []string, req *pb.KubeadmJoinR
 		slog.Error("join failed", "err", err, "output", loggable)
 		ns.Status = ErrorStatus
 		ns.CurrentMessage = err.Error()
+		if ctx.Err() != nil {
+			ns.CurrentMessage = "kubeadm join canceled"
+		}
 		ns.KubeadmErrorMessage = loggable
 		ns.KubeadmStatus = joinFailedStatus
 	} else {
@@ -722,7 +824,8 @@ func (s *NodeAgentServer) processKubeadmJoin(args []string, req *pb.KubeadmJoinR
 			slog.Error("failed to tighten kubelet file modes", "err", err)
 		}
 	}
-	ns.CompletedPhases = append(ns.CompletedPhases, JoinPhase)
+	// ns shares its array with the live status; Clip makes the append copy it.
+	ns.CompletedPhases = append(slices.Clip(ns.CompletedPhases), JoinPhase)
 }
 
 // kubeadmResetArgs is the argv every kubeadm reset in this package starts from.
@@ -732,9 +835,9 @@ func kubeadmResetArgs() []string {
 
 // resetBeforeJoinRetry runs kubeadm reset so a join retry starts from a clean
 // node. Best effort: when the reset fails, the join runs and reports its own error.
-func (s *NodeAgentServer) resetBeforeJoinRetry() {
+func (s *NodeAgentServer) resetBeforeJoinRetry(ctx context.Context) {
 	slog.Info("previous kubeadm join failed, resetting the node before retrying")
-	output, err := s.Runner.Run("kubeadm", kubeadmResetArgs(), &nvkeutils.CommandOptions{})
+	output, err := s.Runner.Run("kubeadm", kubeadmResetArgs(), &nvkeutils.CommandOptions{Context: ctx})
 	if err != nil {
 		slog.Error("kubeadm reset before join retry failed", "err", err, "output", string(output))
 	}
@@ -1293,8 +1396,30 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	defer logRPCSpan(ctx, "ExecuteKubeadmReset")()
 	slog.Info("executing kubeadm reset")
 
-	defer s.Persister.Persist(s.NodeStatus) //nolint:all
+	// A join left running would go on beside the reset, and its final status
+	// would overwrite the reset's. Held for the whole reset, so a join requested
+	// meanwhile waits and then sees the reset's status.
+	s.joinMu.Lock()
+	defer s.joinMu.Unlock()
+	// A reset that waited past its caller's deadline must not run: the caller
+	// has moved on and may have started a join since.
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	if _, err := s.stopKubeadmJoinLocked(ctx); err != nil {
+		slog.Error("failed to stop the running kubeadm join before reset", "err", err)
+		return nil, status.FromContextError(ctx.Err()).Err()
+	}
+
+	defer func() {
+		s.mu.Lock()
+		statusCopy := cloneNodeStatus(s.NodeStatus)
+		s.mu.Unlock()
+		s.Persister.Persist(&statusCopy) //nolint:errcheck
+	}()
+	s.mu.Lock()
 	s.NodeStatus.Phase = ResetPhase
+	s.mu.Unlock()
 
 	cmdArgs := kubeadmResetArgs()
 
@@ -1316,7 +1441,9 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 		err := os.WriteFile("/tmp/kubeadm-reset-config.yaml", []byte(req.ResetConfig), 0o644)
 		if err != nil {
 			slog.Error("failed to write kubeadm reset config", "err", err)
+			s.mu.Lock()
 			s.NodeStatus.Status = ErrorStatus
+			s.mu.Unlock()
 			return nil, err
 		}
 		cmdArgs = append(cmdArgs, "--config", "/tmp/kubeadm-reset-config.yaml")
@@ -1334,11 +1461,12 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 		s.NodeStatus.Status = "reset"
 		s.NodeStatus.CNIPluginStatus = ""
 		s.NodeStatus.CurrentMessage = "node successfully reset/deleted"
-		s.NodeStatus.CompletedPhases = append(s.NodeStatus.CompletedPhases, string(ResetPhase))
+		// Clip so the append never writes into an array a status copy shares.
+		s.NodeStatus.CompletedPhases = append(slices.Clip(s.NodeStatus.CompletedPhases), string(ResetPhase))
 	}
 	s.mu.Unlock()
 
-	err = cleanupCNIFiles()
+	err = cleanupCNIFiles(s.RootPath)
 	if err != nil {
 		slog.Error("failed to cleanup CNI files", "err", err)
 		s.mu.Lock()
@@ -1495,17 +1623,19 @@ func parsePreflightLine(line, prefix string) (string, string) {
 }
 
 // Clean up and CNI files
-func cleanupCNIFiles() error {
-	_, err := os.Stat("/var/lib/openvswitch")
+// cleanupCNIFiles deletes OVN databases and CNI configuration under root, the
+// server's RootPath: the real filesystem in production, a temporary one in tests.
+func cleanupCNIFiles(root string) error {
+	_, err := os.Stat(filepath.Join(root, "/var/lib/openvswitch"))
 	if os.IsNotExist(err) {
 		return nil
 	}
-	ovsMatches, err := filepath.Glob(filepath.Join("/var/lib/openvswitch", "ovn*.db"))
+	ovsMatches, err := filepath.Glob(filepath.Join(root, "/var/lib/openvswitch", "ovn*.db"))
 	if err != nil {
 		return fmt.Errorf("error finding files: %v", err)
 	}
 
-	cniMatches, err := filepath.Glob(filepath.Join("/etc/cni/net.d", "*"))
+	cniMatches, err := filepath.Glob(filepath.Join(root, "/etc/cni/net.d", "*"))
 	if err != nil {
 		return fmt.Errorf("error finding files: %v", err)
 	}

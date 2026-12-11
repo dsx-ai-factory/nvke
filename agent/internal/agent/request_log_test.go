@@ -5,6 +5,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -222,7 +223,7 @@ func TestProcessKubeadmJoinFailureKeepsTheReasonAndRedactsTheCredentials(t *test
 	}
 	req := &pb.KubeadmJoinRequest{CertificateKey: testCertificateKey}
 
-	server.processKubeadmJoin([]string{"join", "10.0.0.1:6443", "--token", testToken, "--certificate-key", testCertificateKey}, req)
+	server.processKubeadmJoin(context.Background(), []string{"join", "10.0.0.1:6443", "--token", testToken, "--certificate-key", testCertificateKey}, req)
 
 	assert.Equal(t, ErrorStatus, server.NodeStatus.Status)
 	assertNoCredentials(t, server.NodeStatus.KubeadmErrorMessage)

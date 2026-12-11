@@ -424,20 +424,23 @@ func removeControlPlaneEtcdMember(ctx workflow.Context, input TeardownNodeInput,
 const (
 	kubeadmJoinIdleChangeID = "teardown-wait-kubeadm-join-idle"
 
-	// kubeadmJoinIdleTimeout is longer than kubeadm's own join timeouts add up
-	// to, so a join still reported past it is a stale status left by an agent
-	// restart, which also stopped the kubeadm process.
+	// kubeadmJoinIdleTimeout bounds the wait on an agent that can't cancel the
+	// join. It is longer than kubeadm's own join timeouts add up to, so a join
+	// still reported past it is a stale status left by an agent restart, which
+	// also stopped the kubeadm process.
 	kubeadmJoinIdleTimeout          = 30 * time.Minute
 	kubeadmJoinIdlePollInterval     = 10 * time.Second
 	kubeadmJoinIdleUnreachableAfter = 2 * time.Minute
 )
 
-// waitForInFlightKubeadmJoin waits out a kubeadm join the agent may still be
-// running on a control-plane node that never joined. Canceling JoinNode doesn't
+// waitForInFlightKubeadmJoin tries to stop a kubeadm join the agent may still
+// be running on a control-plane node that never joined. Canceling JoinNode doesn't
 // stop it, and a join that hasn't reached etcd-join would add the etcd member
 // back after removeControlPlaneEtcdMember, for a machine about to be deleted.
-// A node that never reached ReadyToJoin never started a join. Best effort, like
-// attemptKubeadmReset.
+// The activity cancels the join on the agent, and waits it out on an agent that
+// can't. Teardown goes on whatever the outcome; the activity logs which one it
+// was. A node that never reached ReadyToJoin never started a join. Best
+// effort, like attemptKubeadmReset.
 func waitForInFlightKubeadmJoin(ctx workflow.Context, node db.Node) {
 	if workflow.GetVersion(ctx, kubeadmJoinIdleChangeID, workflow.DefaultVersion, 1) == workflow.DefaultVersion ||
 		node.Conditions.ReadyToJoin.Status != db.ConditionStatusTrue {
@@ -572,8 +575,8 @@ func cancelNodeProvisionWorkflow(ctx workflow.Context, nodeID uuid.UUID) error {
 // cancelNodeJoinWorkflow cancels the node's JoinNode workflow. Note this stops
 // only controller-side orchestration: the agent runs kubeadm join out-of-band in its
 // own goroutine, so a join already in flight is not interrupted by this cancel.
-// For a control-plane node that never joined, waitForInFlightKubeadmJoin waits
-// it out before the etcd member is removed. The subsequent kubeadm reset
+// For a control-plane node that never joined, waitForInFlightKubeadmJoin stops
+// it before the etcd member is removed. The subsequent kubeadm reset
 // reconciles the node's local state, overriding whatever the join goroutine left.
 func cancelNodeJoinWorkflow(ctx workflow.Context, nodeID uuid.UUID) error {
 	if err := updateNodeDeletingMessage(ctx, nodeID, "Canceling join workflow"); err != nil {

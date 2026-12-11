@@ -29,6 +29,7 @@ const (
 	NodeAgent_ExecuteKubeadmInit_FullMethodName                           = "/proto.NodeAgent/ExecuteKubeadmInit"
 	NodeAgent_ExecuteKubeadmJoin_FullMethodName                           = "/proto.NodeAgent/ExecuteKubeadmJoin"
 	NodeAgent_ExecuteKubeadmReset_FullMethodName                          = "/proto.NodeAgent/ExecuteKubeadmReset"
+	NodeAgent_CancelKubeadmJoin_FullMethodName                            = "/proto.NodeAgent/CancelKubeadmJoin"
 	NodeAgent_ReconfigureKubeletAPIServer_FullMethodName                  = "/proto.NodeAgent/ReconfigureKubeletAPIServer"
 	NodeAgent_ReconfigureSpireAgent_FullMethodName                        = "/proto.NodeAgent/ReconfigureSpireAgent"
 	NodeAgent_GetSpireAgentStatus_FullMethodName                          = "/proto.NodeAgent/GetSpireAgentStatus"
@@ -98,6 +99,9 @@ type NodeAgentClient interface {
 	ExecuteKubeadmInit(ctx context.Context, in *KubeadmInitRequest, opts ...grpc.CallOption) (*KubeadmInitStatusResponse, error)
 	ExecuteKubeadmJoin(ctx context.Context, in *KubeadmJoinRequest, opts ...grpc.CallOption) (*KubeadmJoinStatusResponse, error)
 	ExecuteKubeadmReset(ctx context.Context, in *KubeadmResetRequest, opts ...grpc.CallOption) (*KubeadmResetStatusResponse, error)
+	// CancelKubeadmJoin stops a kubeadm join that is still running and returns
+	// once the kubeadm process has exited. It doesn't reset the node.
+	CancelKubeadmJoin(ctx context.Context, in *CancelKubeadmJoinRequest, opts ...grpc.CallOption) (*CancelKubeadmJoinResponse, error)
 	// ReconfigureKubeletAPIServer updates the server endpoint in the local
 	// kubelet.conf, restarts kubelet, and verifies the service is active. The
 	// config update is atomic and convergent. If kubelet cannot be restarted
@@ -487,6 +491,16 @@ func (c *nodeAgentClient) ExecuteKubeadmReset(ctx context.Context, in *KubeadmRe
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(KubeadmResetStatusResponse)
 	err := c.cc.Invoke(ctx, NodeAgent_ExecuteKubeadmReset_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) CancelKubeadmJoin(ctx context.Context, in *CancelKubeadmJoinRequest, opts ...grpc.CallOption) (*CancelKubeadmJoinResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelKubeadmJoinResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_CancelKubeadmJoin_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1058,6 +1072,9 @@ type NodeAgentServer interface {
 	ExecuteKubeadmInit(context.Context, *KubeadmInitRequest) (*KubeadmInitStatusResponse, error)
 	ExecuteKubeadmJoin(context.Context, *KubeadmJoinRequest) (*KubeadmJoinStatusResponse, error)
 	ExecuteKubeadmReset(context.Context, *KubeadmResetRequest) (*KubeadmResetStatusResponse, error)
+	// CancelKubeadmJoin stops a kubeadm join that is still running and returns
+	// once the kubeadm process has exited. It doesn't reset the node.
+	CancelKubeadmJoin(context.Context, *CancelKubeadmJoinRequest) (*CancelKubeadmJoinResponse, error)
 	// ReconfigureKubeletAPIServer updates the server endpoint in the local
 	// kubelet.conf, restarts kubelet, and verifies the service is active. The
 	// config update is atomic and convergent. If kubelet cannot be restarted
@@ -1401,6 +1418,9 @@ func (UnimplementedNodeAgentServer) ExecuteKubeadmJoin(context.Context, *Kubeadm
 func (UnimplementedNodeAgentServer) ExecuteKubeadmReset(context.Context, *KubeadmResetRequest) (*KubeadmResetStatusResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ExecuteKubeadmReset not implemented")
 }
+func (UnimplementedNodeAgentServer) CancelKubeadmJoin(context.Context, *CancelKubeadmJoinRequest) (*CancelKubeadmJoinResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CancelKubeadmJoin not implemented")
+}
 func (UnimplementedNodeAgentServer) ReconfigureKubeletAPIServer(context.Context, *ReconfigureKubeletAPIServerRequest) (*ReconfigureKubeletAPIServerResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReconfigureKubeletAPIServer not implemented")
 }
@@ -1686,6 +1706,24 @@ func _NodeAgent_ExecuteKubeadmReset_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(NodeAgentServer).ExecuteKubeadmReset(ctx, req.(*KubeadmResetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_CancelKubeadmJoin_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelKubeadmJoinRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).CancelKubeadmJoin(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_CancelKubeadmJoin_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).CancelKubeadmJoin(ctx, req.(*CancelKubeadmJoinRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -2635,6 +2673,10 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ExecuteKubeadmReset",
 			Handler:    _NodeAgent_ExecuteKubeadmReset_Handler,
+		},
+		{
+			MethodName: "CancelKubeadmJoin",
+			Handler:    _NodeAgent_CancelKubeadmJoin_Handler,
 		},
 		{
 			MethodName: "ReconfigureKubeletAPIServer",
