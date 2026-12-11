@@ -228,7 +228,8 @@ grep -Fq -- -expandEnv /lib/systemd/system/spire-agent.service
 # nothing in the package owns.
 dpkg-query -W -f='${Status}\n' nvke-node-sysconfig | grep -Fxq 'install ok installed'
 for path in /usr/lib/nvke/configure-conntrack.sh /lib/systemd/system/conntrack-tune.service \
-  /usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf /usr/lib/modules-load.d/50-nvke-conntrack.conf \
+  /usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf /usr/lib/sysctl.d/50-nvke-inotify.conf \
+  /usr/lib/modules-load.d/50-nvke-conntrack.conf \
   /usr/lib/sysusers.d/50-nvke-etcd.conf /usr/lib/tmpfiles.d/50-nvke-etcd.conf; do
   test "$(dpkg-query -S "${path}" | cut -d: -f1)" = nvke-node-sysconfig
 done
@@ -365,5 +366,10 @@ timeout 60 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o ConnectTimeout=5 -o BatchMode=yes \
     ubuntu@127.0.0.1 bash -s <"${ROOT}/scripts/check-conntrack.sh"
+
+timeout 30 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o ConnectTimeout=5 -o BatchMode=yes \
+    ubuntu@127.0.0.1 bash -s <"${ROOT}/scripts/check-inotify.sh"
 
 echo "boot-smoke: image contract and root-filesystem growth are satisfied"

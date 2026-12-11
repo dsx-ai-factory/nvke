@@ -21,7 +21,7 @@ OUT_DIR ?=
 # The package version. Nothing is downloaded, so there is no upstream version to
 # follow: bump this when the package's content changes.
 # 0.1.0 holds the conntrack settings, the etcd directory and the masks.
-DEB_VERSION ?= 0.1.0
+DEB_VERSION ?= 0.1.1
 
 BIN_DIR ?= $(CURDIR)/bin
 NFPM_BIN := $(BIN_DIR)/nfpm-v$(NFPM_VERSION)/nfpm
