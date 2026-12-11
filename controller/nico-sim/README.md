@@ -494,6 +494,30 @@ which CAPNICo reports as `FailureDomainUnavailable`. A pinned create that
 succeeds puts the domain label on the instance's machine. Send `{}` to clear
 the layout. `GET /sim/failure-domains` returns the current one.
 
+## Topology
+
+A topology models machines grouped by where they sit, for example an NVLink
+domain or a rack. It is separate from the failure domains above and uses its own
+label key. `PUT /sim/topology` sets it at runtime; it is held in memory and lost
+on restart:
+
+```bash
+curl -X PUT -H 'Authorization: Bearer any' -H 'Content-Type: application/json' \
+  -d '{"labelKey":"topology","domains":["topology-1","topology-2"]}' \
+  http://localhost:18080/sim/topology
+```
+
+`GET .../machine` lists one machine per domain, labelled `labelKey=<domain>`. A
+create whose `machineLabelSelector` names a domain lands in it. A create with no
+selector lands in a random domain, which models machines whose topology the
+caller does not choose. A selector naming an unknown domain gets NICo's `400`
+`No Machines are available for specified Instance Type`. `GET .../machine/{machineId}`
+reports the domain an instance landed on. Send `{}` to clear the layout, and
+`GET /sim/topology` returns the current one.
+
+Topology and failure domains can both be configured, and one create can carry
+both labels, but they cannot share a label key.
+
 ## Test Server Mode
 
 For quick one-off testing, the server has a `test-server` subcommand that auto-downloads a base image and creates an ephemeral database:

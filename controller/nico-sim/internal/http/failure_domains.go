@@ -136,7 +136,9 @@ func (s *Server) handleListMachines(w nethttp.ResponseWriter, r *nethttp.Request
 		writeJSON(w, nethttp.StatusOK, []nicosdk.Machine{})
 		return
 	}
-	writeJSON(w, nethttp.StatusOK, s.failureDomains.machines(r.URL.Query().Get("siteId")))
+	siteID := r.URL.Query().Get("siteId")
+	machines := append(s.failureDomains.machines(siteID), s.topology.machines(siteID)...)
+	writeJSON(w, nethttp.StatusOK, machines)
 }
 
 func (s *Server) handleSimGetFailureDomains(w nethttp.ResponseWriter, _ *nethttp.Request) {
@@ -148,6 +150,10 @@ func (s *Server) handleSimPutFailureDomains(w nethttp.ResponseWriter, r *nethttp
 	var config FailureDomainConfig
 	if err := json.NewDecoder(r.Body).Decode(&config); err != nil {
 		writeForgeError(w, nethttp.StatusBadRequest, "invalid request body")
+		return
+	}
+	if topologyConfig := s.topology.get(); len(config.Domains) > 0 && len(topologyConfig.Domains) > 0 && config.LabelKey == topologyConfig.LabelKey {
+		writeForgeError(w, nethttp.StatusBadRequest, "labelKey is already used by the topology")
 		return
 	}
 	if err := s.failureDomains.set(config); err != nil {

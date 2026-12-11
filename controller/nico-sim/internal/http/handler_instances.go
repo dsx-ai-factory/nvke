@@ -115,7 +115,7 @@ func (s *Server) handleCreateInstance(w nethttp.ResponseWriter, r *nethttp.Reque
 		s.writeInstanceError(w, r, req.GetName(), err)
 		return
 	}
-	machineLabels, ok := s.failureDomains.admit(req.GetMachineLabelSelector())
+	machineLabels, ok := s.placeMachine(req.GetMachineLabelSelector())
 	if !ok {
 		writeForgeError(w, nethttp.StatusBadRequest, noMachinesAvailable)
 		return

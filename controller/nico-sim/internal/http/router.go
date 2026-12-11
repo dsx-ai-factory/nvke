@@ -40,6 +40,7 @@ type Server struct {
 	vmBackend        vmBackend
 	containerBackend containerBackend
 	failureDomains   failureDomains
+	topology         topology
 }
 
 // NewHandler wires every route into an http.NewServeMux and wraps it with
@@ -147,6 +148,8 @@ func NewHandler(store *state.Store, containers ContainerService, logger *slog.Lo
 	mux.HandleFunc("POST /sim/instances/{instanceId}/start", s.handleSimStartVM)
 	mux.HandleFunc("GET /sim/failure-domains", s.handleSimGetFailureDomains)
 	mux.HandleFunc("PUT /sim/failure-domains", s.handleSimPutFailureDomains)
+	mux.HandleFunc("GET /sim/topology", s.handleSimGetTopology)
+	mux.HandleFunc("PUT /sim/topology", s.handleSimPutTopology)
 
 	// ── File server ─────────────────────────────────────────────────────
 	// Serves files from the configured files directory. No auth required
