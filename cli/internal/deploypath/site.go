@@ -17,7 +17,7 @@ import (
 	"strings"
 	"text/template"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/controllerdeploy"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/sitespec"
