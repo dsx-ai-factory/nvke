@@ -2,9 +2,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Builds the two nke-<cni>-<stream> debs from a bundle.sh tree: the content deb
-# (manifests or charts) from the package's spec, the images deb from
-# nfpm-images.yaml here.
+# Builds the two nvke-<cni>-<kind>-<stream> debs from a bundle.sh tree: the
+# content deb (manifests or charts) from the package's spec, the images deb
+# from nfpm-images.yaml here.
 #
 # Usage: build-deb.sh <version> <bundle-dir> <out-dir>
 # Env, from deb.mk: CNI, PRODUCT, CONTENT_SPEC, CONTENT_KIND (manifests or
