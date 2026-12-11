@@ -11,7 +11,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
-	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -50,6 +49,11 @@ func NewClusterReconciler(k8sClient client.Client, logger *slog.Logger) *Cluster
 // The reconciler also watches the machines of the provider, because the
 // reported allocations change when a machine takes or releases a host.
 func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if err := mgr.GetFieldIndexer().IndexField(
+		context.Background(), &infrav1.ProvisionedMachine{}, machineInventoryIndex, machineInventory,
+	); err != nil {
+		return fmt.Errorf("failed to index ProvisionedMachines by inventory: %w", err)
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&infrav1.ProvisionedCluster{}).
 		Watches(
@@ -60,14 +64,30 @@ func (r *ClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(r)
 }
 
-// machineToCluster maps a machine to the cluster that owns its inventory.
+const machineInventoryIndex = "provisionedMachineInventory"
+
+// machineInventory returns the inventory named in the host binding. The CAPI
+// cluster label may name a different object; an unbound machine uses no host.
+func machineInventory(obj client.Object) []string {
+	machine, ok := obj.(*infrav1.ProvisionedMachine)
+	if !ok || machine == nil || machine.Spec.ProviderID == "" {
+		return nil
+	}
+	inventory, _, err := infrav1.ParseProviderID(machine.Spec.ProviderID)
+	if err != nil {
+		return nil
+	}
+	return []string{inventory}
+}
+
+// machineToCluster maps a binding or deletion to the inventory whose count changed.
 func machineToCluster(_ context.Context, obj client.Object) []reconcile.Request {
-	clusterName := obj.GetLabels()[clusterv1.ClusterNameLabel]
-	if clusterName == "" {
+	inventories := machineInventory(obj)
+	if len(inventories) == 0 {
 		return nil
 	}
 	return []reconcile.Request{{
-		NamespacedName: client.ObjectKey{Namespace: obj.GetNamespace(), Name: clusterName},
+		NamespacedName: client.ObjectKey{Namespace: obj.GetNamespace(), Name: inventories[0]},
 	}}
 }
 
@@ -110,7 +130,7 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	machines := &infrav1.ProvisionedMachineList{}
 	if err := r.client.List(ctx, machines,
 		client.InNamespace(infraCluster.Namespace),
-		client.MatchingLabels{clusterv1.ClusterNameLabel: infraCluster.Name},
+		client.MatchingFields{machineInventoryIndex: infraCluster.Name},
 	); err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to list ProvisionedMachines: %w", err)
 	}

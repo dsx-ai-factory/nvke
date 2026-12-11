@@ -48,9 +48,9 @@ CAPI Machine with that host's TPM SPIRE-agent identity. CWE uses the annotation
 to create the mTLS workload identity for `nvke-agent`.
 
 The binding lives in `ProvisionedMachine.spec.providerID`, in the form
-`provisioned://<cluster-name>/<canonical-ip-address>`. The cluster component
-keeps private addresses unique within their cluster. There is no allocation
-table.
+`provisioned://<inventory-name>/<canonical-ip-address>`. The name comes from
+the `ProvisionedCluster` referenced by the CAPI Cluster. The two names do not
+need to match. There is no allocation table.
 
 ```
 1. Wait for the owner Machine. It identifies the owning cluster.
