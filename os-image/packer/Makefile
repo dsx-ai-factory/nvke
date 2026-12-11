@@ -191,7 +191,11 @@ CPU_MODEL ?= $(if $(filter kvm hvf,$(ACCELERATOR)),host,$(if $(filter arm64,$(AR
 # either: with pauth-impdef=on the install runs at roughly 10x the KVM pace
 # (14 min under KVM, so ~140 min), and run 34771011057 was six packages into
 # postinstall when it hit that wall.
-SSH_TIMEOUT ?= $(if $(filter kvm hvf,$(ACCELERATOR)),30m,180m)
+# Under KVM an install takes about 23 minutes when the Ubuntu snapshot answers
+# at once. While it fails and slows fetches, apt's retries stretch it past 30
+# minutes (the bakes of Dec 10 were still installing packages when Packer gave
+# up), so 45m leaves room; the job's own 90m limit still covers the probe wait.
+SSH_TIMEOUT ?= $(if $(filter kvm hvf,$(ACCELERATOR)),45m,180m)
 
 # Guest vCPUs. More is not faster under tcg: every broadcast TLB invalidate
 # has to synchronise all vCPU threads, and run 34791670173 with 8 was still
