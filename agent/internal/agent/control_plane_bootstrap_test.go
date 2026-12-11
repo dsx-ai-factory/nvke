@@ -185,16 +185,20 @@ func writeControlPlaneTestFile(t *testing.T, root, name, content string) {
 func TestJoinControlPlanePKIPreflight(t *testing.T) {
 	files := []string{"ca.crt", "ca.key", "etcd/ca.crt", "etcd/ca.key", "front-proxy-ca.crt", "front-proxy-ca.key", "sa.key", "sa.pub"}
 	type testCase struct {
-		name      string
-		missing   string
-		directory string
+		name       string
+		missing    string
+		directory  string
+		recordedID string
+		wantErr    string
 	}
 	tests := []testCase{
-		{name: "all files present"},
-		{name: "directory instead of a file", directory: "ca.crt"},
+		{name: "all files present", recordedID: spikeClusterID},
+		{name: "directory instead of a file", directory: "ca.crt", recordedID: spikeClusterID, wantErr: "ca.crt"},
+		{name: "no recorded cluster ID", wantErr: "no cluster ID is recorded"},
+		{name: "recorded cluster ID for another cluster", recordedID: otherSpikeClusterID, wantErr: otherSpikeClusterID},
 	}
 	for _, file := range files {
-		tests = append(tests, testCase{name: "missing " + file, missing: file})
+		tests = append(tests, testCase{name: "missing " + file, missing: file, recordedID: spikeClusterID, wantErr: file})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -211,7 +215,12 @@ func TestJoinControlPlanePKIPreflight(t *testing.T) {
 					require.NoError(t, os.WriteFile(path, []byte("placeholder"), 0o600))
 				}
 			}
-			server := &NodeAgentServer{RootPath: root, Runner: &MockRunner{Err: errors.New("stop before running kubeadm")}}
+			server := &NodeAgentServer{
+				RootPath:   root,
+				Runner:     &MockRunner{Err: errors.New("stop before running kubeadm")},
+				clusterID:  tt.recordedID,
+				NodeStatus: &NodeStatus{},
+			}
 			req := &pb.JoinControlPlaneRequest{
 				OperationId: "join-cp-2",
 				Bootstrap: &pb.ControlPlaneBootstrap{
@@ -223,9 +232,9 @@ func TestJoinControlPlanePKIPreflight(t *testing.T) {
 				EtcdPeerUrl:           "https://192.0.2.2:2380",
 			}
 			resp, err := server.JoinControlPlane(t.Context(), req)
-			if tt.missing != "" || tt.directory != "" {
+			if tt.wantErr != "" {
 				require.Equal(t, codes.FailedPrecondition, status.Code(err))
-				assert.ErrorContains(t, err, tt.missing+tt.directory)
+				assert.ErrorContains(t, err, tt.wantErr)
 				assert.Empty(t, server.NodeStatus.NodeAgentOperations)
 				return
 			}

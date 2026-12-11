@@ -110,13 +110,18 @@ func (s *NodeAgentServer) JoinControlPlane(ctx context.Context, req *pb.JoinCont
 	if err := validateControlPlaneBootstrap(b); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	if _, err := relayClusterID(b.GetCluster().GetClusterId()); err != nil {
+	clusterID, err := relayClusterID(b.GetCluster().GetClusterId())
+	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	j := &etcdJoin{server: s, endpoints: req.GetExistingEtcdEndpoints(), peerURL: req.GetEtcdPeerUrl(), name: b.GetHost().GetName()}
 
 	s.controlPlaneBootstrapMu.Lock()
 	defer s.controlPlaneBootstrapMu.Unlock()
+	// InstallSharedMaterial records the ID, so a match means the installed PKI belongs to this cluster.
+	if err := s.checkRecordedClusterID(clusterID); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 	spec := nodeAgentOperationSpec{ID: req.GetOperationId(), Preflight: s.requireControlPlanePKI}
 	op, err := s.startControlPlaneBootstrap(b, spec, func(ctx context.Context, progress nodeAgentOperationProgress) error {
 		steps := append(s.controlPlaneHostSteps(b),

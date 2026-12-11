@@ -425,7 +425,8 @@ type NodeAgentClient interface {
 	// agent adds the host's etcd member as a learner through
 	// existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
 	// and the operation succeeds after the learner is promoted to a voter. The
-	// relay must have installed shared PKI before starting a join.
+	// relay must have installed shared PKI for cluster_id before starting a join;
+	// a missing or different recorded cluster ID returns FailedPrecondition.
 	JoinControlPlane(ctx context.Context, in *JoinControlPlaneRequest, opts ...grpc.CallOption) (*JoinControlPlaneResponse, error)
 }
 
@@ -1417,7 +1418,8 @@ type NodeAgentServer interface {
 	// agent adds the host's etcd member as a learner through
 	// existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
 	// and the operation succeeds after the learner is promoted to a voter. The
-	// relay must have installed shared PKI before starting a join.
+	// relay must have installed shared PKI for cluster_id before starting a join;
+	// a missing or different recorded cluster ID returns FailedPrecondition.
 	JoinControlPlane(context.Context, *JoinControlPlaneRequest) (*JoinControlPlaneResponse, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }
