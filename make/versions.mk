@@ -42,7 +42,9 @@ show-versions: ## Print every pinned tool version.
 		"TELEPORT_VERSION"       "$(TELEPORT_VERSION)" \
 		"KUBECONFORM_VERSION"    "$(KUBECONFORM_VERSION)" \
 		"HELM_VERSION"           "$(HELM_VERSION)" \
+		"HELMFILE_VERSION"       "$(HELMFILE_VERSION)" \
 		"PROMTOOL_VERSION"       "$(PROMTOOL_VERSION)" \
+		"OPENBAO_VERSION"        "$(OPENBAO_VERSION)" \
 		"KIND_VERSION"           "$(KIND_VERSION)" \
 		"KUBECTL_VERSION"        "$(KUBECTL_VERSION)" \
 		"CAPI_VERSION"           "$(CAPI_VERSION)" \

@@ -7,7 +7,7 @@
 # disagree.
 #
 # Two copies of controller-tools v0.20.1 (cluster-api-provider-provisioned and
-# management-engine) and two of the TPM plugin 1.9.0 (the spire-agent package
+# cluster-service) and two of the TPM plugin 1.9.0 (the spire-agent package
 # and the CAPD bundle script) sat in the tree agreeing with each other, held
 # there by a comment reading "move them together". Agreement maintained by
 # whoever remembers is agreement until someone does not: the failure is a green

@@ -90,6 +90,6 @@ area/nktp:
 area/management-engine:
   - changed-files:
       - any-glob-to-any-file:
-          - "management-engine/**"
-          - ".github/workflows/management-engine/**"
-          - ".github/workflows/management-engine-*.yml"
+          - "cluster-service/**"
+          - ".github/workflows/cluster-service/**"
+          - ".github/workflows/cluster-service-*.yml"

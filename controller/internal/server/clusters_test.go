@@ -759,6 +759,7 @@ func TestClusterService_DeleteCluster(t *testing.T) {
 		txCommitErr      error
 		wantError        bool
 		want404          bool
+		want409          bool
 		setupMockCalls   func(*mockTx)
 		verifyConditions func(t *testing.T, conditions db.ClusterConditions)
 	}{
@@ -832,6 +833,33 @@ func TestClusterService_DeleteCluster(t *testing.T) {
 					Return(db.WorkflowOutbox{}, errors.New("workflow error"))
 			},
 		},
+		{
+			name:      "adopted cluster with node pools is refused",
+			clusterID: clusterID,
+			want409:   true,
+			setupMockCalls: func(tx *mockTx) {
+				tx.On("GetClusterForUpdate", mock.Anything, clusterID).Return(db.Cluster{
+					ID: clusterID, Conditions: db.ClusterConditions{Adopted: db.NewCondition(true, "Adopted")},
+				}, nil)
+				tx.On("ListNodePools", mock.Anything, db.NodePoolFilters{ClusterID: &clusterID}).Return([]db.NodePool{{ID: uuid.New(), ClusterID: clusterID}}, nil)
+			},
+		},
+		{
+			name:      "adopted cluster without node pools is forgotten",
+			clusterID: clusterID,
+			setupMockCalls: func(tx *mockTx) {
+				tx.On("GetClusterForUpdate", mock.Anything, clusterID).Return(db.Cluster{
+					ID: clusterID, Conditions: db.ClusterConditions{Adopted: db.NewCondition(true, "Adopted")},
+				}, nil)
+				tx.On("ListNodePools", mock.Anything, db.NodePoolFilters{ClusterID: &clusterID}).Return([]db.NodePool{}, nil)
+				tx.On("UpdateCluster", mock.Anything, mock.MatchedBy(func(c *db.Cluster) bool {
+					return c.ID == clusterID && c.Conditions.Deleting.Status == db.ConditionStatusTrue
+				})).Return(db.Cluster{}, nil)
+				tx.On("CreateWorkflowOutboxEntry", mock.Anything, "TeardownCluster", mock.Anything, map[string]interface{}{
+					"clusterID": clusterID, "adopted": true,
+				}).Return(db.WorkflowOutbox{}, nil)
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -857,6 +885,12 @@ func TestClusterService_DeleteCluster(t *testing.T) {
 			}
 			if tt.want404 {
 				assert.IsType(t, api.DeleteCluster404Response{}, resp)
+				return
+			}
+			if tt.want409 {
+				require.NoError(t, err)
+				assert.IsType(t, api.DeleteCluster409JSONResponse{}, resp)
+				mockDB.MockTx.AssertNotCalled(t, "UpdateCluster", mock.Anything, mock.Anything)
 				return
 			}
 
@@ -2140,10 +2174,11 @@ func TestValidateCreateClusterRequestFields_LegacyCalicoCreationGate(t *testing.
 		{name: "omitted CNI defaults to OVN"},
 		{name: "explicit OVN", cni: api.CreateClusterRequestCniPluginOvnKubernetes},
 		{
-			name:    "unknown CNI only advertises OVN",
+			name:    "unknown CNI only advertises OVN and none",
 			cni:     "flannel",
-			wantErr: "invalid CNI plugin: flannel, valid plugins: [ovn-kubernetes]",
+			wantErr: "invalid CNI plugin: flannel, valid plugins: [ovn-kubernetes none]",
 		},
+		{name: "none is accepted", cni: api.CreateClusterRequestCniPluginNone},
 		{
 			name:    "Calico disabled by default",
 			cni:     api.CreateClusterRequestCniPluginCalico,
@@ -2403,4 +2438,40 @@ func TestApiClusterFromDB_OmitsMissingProviderPayload(t *testing.T) {
 	}
 	got := server.APIClusterFromDB(&cluster)
 	assert.Nil(t, got.Nico)
+}
+
+func TestClusterService_UpdateCluster_RefusesControlPlaneWorkOnAdoptedCluster(t *testing.T) {
+	version := "1.37.0"
+	enable := true
+	tests := []struct {
+		name string
+		body api.UpdateClusterRequest
+		want string
+	}{
+		{name: "Kubernetes upgrade", body: api.UpdateClusterRequest{ControlPlaneKubernetesVersion: &version}, want: "controlPlaneKubernetesVersion"},
+		{name: "enabling etcd encryption", body: api.UpdateClusterRequest{EnableEtcdEncryption: &enable}, want: "enableEtcdEncryption"},
+		{name: "enabling OIDC", body: api.UpdateClusterRequest{EnableOidc: &enable}, want: "enableOidc"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			clusterID := uuid.New()
+			mockDB := &mockDB{MockTx: &mockTx{}}
+			mockDB.MockTx.On("GetClusterForUpdate", mock.Anything, clusterID).Return(db.Cluster{
+				ID: clusterID, Name: "site", KubernetesVersion: "1.36.4",
+				Conditions: db.ClusterConditions{Provisioned: db.NewCondition(true, "Provisioned"), Adopted: db.NewCondition(true, "Adopted")},
+			}, nil).Once()
+			mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+
+			svc := newTestClusterService(discardLogger(), mockDB)
+			resp, err := svc.UpdateCluster(context.Background(), api.UpdateClusterRequestObject{ClusterID: clusterID, Body: &tc.body})
+
+			require.NoError(t, err)
+			badRequest, ok := resp.(api.UpdateCluster400JSONResponse)
+			require.True(t, ok, "expected UpdateCluster400JSONResponse, got %T", resp)
+			assert.Contains(t, badRequest.Message, tc.want)
+			assert.Contains(t, badRequest.Message, "adopted control plane")
+			mockDB.MockTx.AssertNotCalled(t, "UpdateCluster", mock.Anything, mock.Anything)
+			mockDB.MockTx.AssertNotCalled(t, "CreateWorkflowOutboxEntry", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		})
+	}
 }

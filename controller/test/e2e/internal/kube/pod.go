@@ -19,7 +19,7 @@ import (
 const (
 	// KubectlImage is an alpine-based kubectl image carrying sh, wget (TLS),
 	// tar, sha256sum and kubectl.
-	KubectlImage = "alpine/k8s:1.36.4@sha256:358ddfc2d6ff3f00dd461dbd79aaa6d6738709f225b8da0945bb63bd4dbc304e"
+	KubectlImage = "alpine/k8s:1.37.2@sha256:7a82aeefea3d554a43a8676b137f2b88bae6c1fe11c13862b191b3a086cc28c0"
 
 	// PodLogTailLines is how many lines of a failed container's log
 	// RunPodWithLogs appends to its error.

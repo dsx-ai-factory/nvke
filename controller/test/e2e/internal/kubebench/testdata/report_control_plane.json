@@ -2,7 +2,7 @@
   "Controls": [
     {
       "id": "1",
-      "version": "cis-1.12",
+      "version": "cis-2.0",
       "text": "Synthetic control plane checks",
       "node_type": "master",
       "tests": [
@@ -38,7 +38,7 @@
     },
     {
       "id": "4",
-      "version": "cis-1.12",
+      "version": "cis-2.0",
       "text": "Synthetic node checks",
       "node_type": "node",
       "tests": [

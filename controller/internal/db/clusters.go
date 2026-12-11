@@ -242,6 +242,7 @@ func ControlPlaneConfigFromNodePool(np *NodePool) *ControlPlaneConfig {
 			TeleportEnabled:             np.TeleportEnabled,
 			ProvisioningMonitorDisabled: np.ProvisioningMonitorDisabled,
 			KubernetesVersion:           np.KubernetesVersion,
+			NodeAgentConfig:             NodeAgentConfig{Authentication: CloneNodeAgentSettings(np.NodeAgent).authentication()},
 		},
 	}
 
@@ -547,6 +548,18 @@ type ClusterConditions struct {
 	// up on a control-plane node pinned there. Placement avoids a domain until its
 	// entry expires, so the replacement does not land in the same domain.
 	UnplaceableFailureDomains map[string]time.Time `json:"unplaceableFailureDomains,omitempty"`
+	// Adopted is True for a cluster recorded by POST /clusters/self-adopt. Its operator
+	// manages its control plane outside NVKE, which never upgrades or replaces it.
+	Adopted Condition `json:"adopted,omitempty"`
+	// ControlPlaneConfigApplied is the control-plane snapshot whose Kubernetes
+	// version and operator arguments kube-system/kubeadm-config carries. Nil
+	// until the controller first records one. Internal: not in the API.
+	ControlPlaneConfigApplied uuid.UUID `json:"controlPlaneConfigApplied,omitzero"`
+}
+
+// IsAdopted reports whether the cluster was recorded by POST /clusters/self-adopt.
+func (c Cluster) IsAdopted() bool {
+	return c.Conditions.Adopted.Status == ConditionStatusTrue
 }
 
 type ClusterFilters struct {
@@ -557,15 +570,18 @@ type ClusterFilters struct {
 
 type CniPlugin string
 
+// The CNI plugins a cluster can use. CNINone is a cluster with no CNI installed:
+// the user brings their own.
 const (
 	CNICalico                      CniPlugin = "calico"
 	CNIOvnKubernetes               CniPlugin = "ovn-kubernetes"
+	CNINone                        CniPlugin = "none"
 	DefaultCalicoCNIVersion                  = "3.30.1"
 	DefaultOvnKubernetesCNIVersion           = "2.4.2"
 )
 
 func ListCNIPlugins() []CniPlugin {
-	return []CniPlugin{CNICalico, CNIOvnKubernetes}
+	return []CniPlugin{CNICalico, CNIOvnKubernetes, CNINone}
 }
 
 func DefaultCNIVersion(plugin CniPlugin) (string, bool) {
@@ -574,6 +590,9 @@ func DefaultCNIVersion(plugin CniPlugin) (string, bool) {
 		return DefaultCalicoCNIVersion, true
 	case CNIOvnKubernetes:
 		return DefaultOvnKubernetesCNIVersion, true
+	case CNINone:
+		// Listed so the exhaustive linter sees every plugin; it behaves as default.
+		return "", false
 	default:
 		return "", false
 	}
@@ -608,6 +627,11 @@ type ClusterQueries interface {
 	CreateCluster(ctx context.Context, cluster *Cluster) (Cluster, error)
 	UpdateCluster(ctx context.Context, cluster *Cluster) (Cluster, error)
 	UpdateClusterNextCertRenewalDue(ctx context.Context, clusterID uuid.UUID, nextDue time.Time) error
+	// LockSelfAdoption takes a transaction-scoped advisory lock that serializes
+	// self-adoptions, so a check for an adopted cluster and the insert that
+	// follows it run as one step. Use only inside RunInTx: the lock is released
+	// when the transaction ends.
+	LockSelfAdoption(ctx context.Context) error
 	// UpdateClusterConditions writes only the conditions column and leaves
 	// updated_at alone, for periodic observations that are not cluster changes.
 	UpdateClusterConditions(ctx context.Context, cluster *Cluster) error
@@ -693,6 +717,13 @@ func (q *queriesImpl) UpdateCluster(ctx context.Context, cluster *Cluster) (Clus
 		return Cluster{}, err
 	}
 	return *cluster, notFoundErrIfNoRowsAffected(res)
+}
+
+func (q *queriesImpl) LockSelfAdoption(ctx context.Context) error {
+	if _, err := q.db.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext(?))`, "nvke/self-adopt"); err != nil {
+		return fmt.Errorf("lock self-adoption: %w", err)
+	}
+	return nil
 }
 
 func (q *queriesImpl) UpdateClusterNextCertRenewalDue(ctx context.Context, clusterID uuid.UUID, nextDue time.Time) error {

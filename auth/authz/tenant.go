@@ -36,6 +36,7 @@ type Caller struct {
 //
 //   - A caller whose tenant ID is set and invalid gets OutcomeNoTenant, even
 //     for a global resource, so a malformed ID never reaches policy.
+//   - RequireOperator refuses a caller who is not an operator.
 //   - ScopeGlobal needs no tenant.
 //   - A caller with no tenant gets OutcomeNoTenant.
 //   - An operator may act in any tenant.
@@ -50,6 +51,8 @@ func CheckIsolation(c Caller, r Resource) Outcome {
 		return OutcomeNotFound
 	case c.Tenant != "" && CheckTenantID(c.Tenant) != nil:
 		return OutcomeNoTenant
+	case r.RequireOperator && !c.Operator:
+		return OutcomeDeny
 	case r.Scope == ScopeGlobal:
 		return ""
 	case c.Tenant == "":

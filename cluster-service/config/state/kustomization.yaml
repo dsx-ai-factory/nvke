@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Datastore cluster only: no manager Deployment.
+namespace: cluster-service-state-system
+namePrefix: cluster-service-
+resources:
+- namespace.yaml
+- ../crd
+- ../admission
+- ../rbac

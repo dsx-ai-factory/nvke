@@ -108,7 +108,9 @@ var configMapOnly = []string{
 	// fleets set when they still create Calico clusters.
 	"allowLegacyCalicoClusterCreation",
 	"allowControlPlaneWithoutVIP",
+	"clusterSelfAdoptionEnabled",
 	"bootstrapControllersEnabled",
+	"kubeletServingCSRApprovalEnabled",
 	"nodeMetadataAllowlistedLabelKeys",
 	"machineMetadataAllowlistedLabelKeys",
 	"machineMetadataAllowlistedAnnotationKeys",
@@ -128,6 +130,7 @@ var configMapOnly = []string{
 	"credentialMonitoring.inspectionInterval",
 	"credentialMonitoring.observationMaxAge",
 	"credentialMonitoring.warningDays",
+	"controlPlaneFailureDomainFallback.gracePeriod",
 	"kubeVip.localASN",
 	"kubeVip.staticPeerASN",
 }

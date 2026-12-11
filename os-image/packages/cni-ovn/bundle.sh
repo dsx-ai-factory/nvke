@@ -138,6 +138,33 @@ ovnkube-single-node-zone:
       tag: ${IMAGE_TAG}
 EOF
 
+# Isolated clusters only: their control-plane hosts register no Node, so
+# cluster-manager runs on workers. The agent adds this file when InstallCNI says
+# the cluster is isolated. Helm replaces the nodeSelectorTerms list rather than
+# merging it. The anti-affinity restates the subchart default so an upstream
+# change cannot put both replicas on one worker. Above one replica the subchart
+# renders a PodDisruptionBudget.
+cat >"${STAGE}/charts/ovn-kubernetes/values-nvke-isolated.yaml" <<'EOF'
+ovnkube-control-plane:
+  replicas: 2
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: node-role.kubernetes.io/control-plane
+            operator: DoesNotExist
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchExpressions:
+          - key: name
+            operator: In
+            values:
+            - ovnkube-control-plane
+        topologyKey: kubernetes.io/hostname
+EOF
+
 # The embedded image is the only one the node can run without a registry, so a
 # rendered image that is not it is a defect to catch here, not at cluster create.
 if command -v helm >/dev/null 2>&1; then
@@ -150,6 +177,28 @@ if command -v helm >/dev/null 2>&1; then
     die "the chart renders images other than ${IMAGE_REF}: ${rendered//$'\n'/ }"
   grep -A1 'name: OVNKUBE_POD_HOST_PORT_ENABLE' <<<"$manifest" | grep -q 'value: "true"' ||
     die "the chart does not enable pod hostPort; check global.enablePodHostPort"
+
+  # A values key the chart does not read is silently ignored, as one subchart's
+  # affinity key was on 1.4.0, so check the isolated render took each value.
+  isolated_manifest="$(helm template ovn "${STAGE}/charts/ovn-kubernetes" \
+    -f "${STAGE}/charts/ovn-kubernetes/values.yaml" -f "${STAGE}/charts/ovn-kubernetes/values-nke.yaml" \
+    -f "${STAGE}/charts/ovn-kubernetes/values-nvke-isolated.yaml" \
+    --set k8sAPIServer=https://127.0.0.1:6443 --set-string podNetwork=10.244.0.0/16/24 \
+    --set serviceNetwork=10.96.0.0/16 --set global.corednsClusterIP=10.96.0.10)"
+  # The ovnkube-control-plane Deployment's document; other components carry affinities too.
+  cluster_manager="$(awk '
+    function emit() { if (doc ~ /\nkind: Deployment\n/ && doc ~ /\n  name: ovnkube-control-plane\n/) printf "%s\n", doc }
+    /^---$/ { emit(); doc = ""; next }
+    { doc = doc "\n" $0 }
+    END { emit() }' <<<"$isolated_manifest")"
+  [[ -n "$cluster_manager" ]] ||
+    die "the isolated render has no ovnkube-control-plane Deployment"
+  grep -qx '  replicas: 2' <<<"$cluster_manager" ||
+    die "the isolated render does not run 2 cluster-manager replicas; check ovnkube-control-plane.replicas"
+  grep -qE '^ +operator: DoesNotExist$' <<<"$cluster_manager" ||
+    die "the isolated render does not keep cluster-manager off control-plane Nodes; check ovnkube-control-plane.affinity"
+  grep -q '^  name: ovnkube-control-plane-pdb$' <<<"$isolated_manifest" ||
+    die "the isolated render has no cluster-manager PodDisruptionBudget"
 else
   echo "${CNI}: note: helm not found; skipped checking that the chart renders only ${IMAGE_REF}" >&2
 fi

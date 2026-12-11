@@ -19,6 +19,7 @@ on:
       - "pull-request/[0-9]+"
     paths:
       - .github/workflows/kind-stack-from-release.yml
+      - controller/hack/ci/helm-dockerhub-mirror.sh
       - controller/hack/ci/kind-stack-from-release.sh
       - controller/hack/ci/kind-stack-from-release/**
       - deploy/**
@@ -95,6 +96,16 @@ jobs:
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ steps.versions.outputs.helm_version }}
+
+      # deploy/nico fetches the PostgreSQL chart from Docker Hub over OCI. Wrap
+      # helm with the same shim local-entrypoint-e2e.yml and nico-vms-e2e.yml
+      # use so that pull goes through NKE_E2E_DOCKERHUB_MIRROR.
+      - name: Route helm OCI pulls through the mirror
+        run: |
+          real="$(command -v helm)"
+          sudo mv "${real}" /usr/local/bin/helm-real
+          sudo install -m 0755 controller/hack/ci/helm-dockerhub-mirror.sh "${real}"
+          helm version --short
 
       - name: Set up Kind and kubectl
         uses: ./.github/actions/setup-kind

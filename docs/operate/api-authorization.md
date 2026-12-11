@@ -70,7 +70,7 @@ NVKE checks the grants at startup and on every reload. It refuses an issuer that
 
 ### Grant a role to a service account
 
-Once authorization enforces, every caller that authentication admits needs a role, including automation. One such caller is management-engine, a controller in the `management-engine-system` namespace that manages workload clusters through the NVKE API. The install on these pages does not deploy it. A service account's token has the subject `system:serviceaccount:<NAMESPACE>:<SERVICE_ACCOUNT>`. If that subject appears in the permissive-mode log in [Find callers that enforcing mode would refuse](#find-callers-that-enforcing-mode-would-refuse), the service account calls the API and needs a grant.
+Once authorization enforces, every caller that authentication admits needs a role, including automation. One such caller is the Cluster Service, whose controller manager runs in the `cluster-service-system` namespace and manages workload clusters through the NVKE API. The install on these pages does not deploy it. A service account's token has the subject `system:serviceaccount:<NAMESPACE>:<SERVICE_ACCOUNT>`. If that subject appears in the permissive-mode log in [Find callers that enforcing mode would refuse](#find-callers-that-enforcing-mode-would-refuse), the service account calls the API and needs a grant.
 
 Grant it under the issuer that admits it. The issuer key, `local-kubernetes` here, must equal the `name` of an `apiAuth` issuer that admits Kubernetes service account tokens. [Secure the NVKE API](api-authentication.md) does not set one up; [Configuring NVKE API Authentication](../../controller/docs/configuring-api-authentication.md) describes it.
 

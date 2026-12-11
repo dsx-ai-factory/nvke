@@ -60,6 +60,11 @@ func TestValidateNodeAgentProfile(t *testing.T) {
 	spiffeDSXIMDS := db.Node{SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS}
 	var vmPool db.NodePool
 	vmPool.SetLaunchLayer(db.LaunchLayerNodePoolProvider{InstanceType: "vm200", VMProfile: "ubuntu"})
+	var hostPool db.NodePool
+	hostPool.SetLaunchLayer(db.LaunchLayerNodePoolProvider{InstanceType: "bare-metal", HostOSProfile: "ubuntu"})
+	metadataServicePool := db.NodePool{
+		NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
+	}
 	tests := map[string]struct {
 		profile  db.Node
 		provider db.ProviderType
@@ -72,16 +77,17 @@ func TestValidateNodeAgentProfile(t *testing.T) {
 			wantErr: "this deployment's node-agent settings do not support the launchlayer provider: " +
 				"SPIFFE-enabled LaunchLayer nodes require dsxImds SPIRE attestation, got tpm",
 		},
-		"launchLayer on a SPIFFE dsxImds deployment is accepted": {
+		"launchLayer hostOSProfile pool on a SPIFFE dsxImds deployment is accepted": {
 			profile:  spiffeDSXIMDS,
 			provider: db.ProviderTypeLaunchLayer,
+			nodePool: hostPool,
 		},
 		"launchLayer vmProfile pool on a SPIFFE dsxImds deployment is rejected": {
 			profile:  spiffeDSXIMDS,
 			provider: db.ProviderTypeLaunchLayer,
 			nodePool: vmPool,
 			wantErr: "this deployment's node-agent settings do not support the launchlayer provider: " +
-				`SPIFFE-enabled LaunchLayer nodes without external mTLS require hostOSProfile: dsxImds attestation is not available to vmProfile "ubuntu" instances`,
+				`SPIFFE-enabled LaunchLayer vmProfile "ubuntu" requires external mTLS for the NVKE node-agent connection`,
 		},
 		"launchLayer vmProfile pool with external mTLS is accepted": {
 			profile:  db.Node{SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS, NodeAgentExternalMTLSEnabled: true},
@@ -95,6 +101,38 @@ func TestValidateNodeAgentProfile(t *testing.T) {
 		"nico on a SPIFFE tpm deployment is accepted": {
 			profile:  spiffeTPM,
 			provider: db.ProviderTypeNico,
+		},
+		"metadataService pool without external mTLS is rejected": {
+			profile:  db.Node{SpiffeEnabled: true, NodeAgentTLSJWTEnabled: true},
+			provider: db.ProviderTypeCAPI,
+			nodePool: metadataServicePool,
+			wantErr: "this deployment's node-agent settings do not support the pool's token source: " +
+				"metadataService token source requires TLS/JWT with external mTLS: the node runs no SPIRE agent",
+		},
+		"metadataService pool without TLS/JWT is rejected": {
+			profile:  db.Node{SpiffeEnabled: true, NodeAgentExternalMTLSEnabled: true},
+			provider: db.ProviderTypeCAPI,
+			nodePool: metadataServicePool,
+			wantErr: "this deployment's node-agent settings do not support the pool's token source: " +
+				"metadataService token source requires TLS/JWT with external mTLS: the node runs no SPIRE agent",
+		},
+		"metadataService pool with TLS/JWT and external mTLS is accepted": {
+			profile:  db.Node{SpiffeEnabled: true, NodeAgentExternalMTLSEnabled: true, NodeAgentTLSJWTEnabled: true},
+			provider: db.ProviderTypeCAPI,
+			nodePool: metadataServicePool,
+		},
+		// The token source is provider-independent, so NICo is checked like infra.
+		"metadataService nico pool without TLS/JWT is rejected": {
+			profile:  db.Node{SpiffeEnabled: true},
+			provider: db.ProviderTypeNico,
+			nodePool: metadataServicePool,
+			wantErr: "this deployment's node-agent settings do not support the pool's token source: " +
+				"metadataService token source requires TLS/JWT with external mTLS: the node runs no SPIRE agent",
+		},
+		"tokenExchange pool without external mTLS is accepted": {
+			profile:  db.Node{SpiffeEnabled: true},
+			provider: db.ProviderTypeCAPI,
+			nodePool: db.NodePool{NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceTokenExchange, "")},
 		},
 	}
 	for name, tt := range tests {

@@ -134,7 +134,7 @@ on:
         type: string
         required: false
       kubernetes-version:
-        description: "Overrides the Kubernetes version the plan resolves for every stream, e.g. 1.36.3. It selects the nvke-kubeadm-distro package on every node and the version the controller builds the cluster with, so one value decides both."
+        description: "Overrides the Kubernetes version the plan resolves for the streams on that version's minor, e.g. 1.36.3 for the 1.36 streams. The streams of another minor resolve as usual, and a version that no stream in the scope is on fails the plan. It selects the nvke-kubeadm-distro package on every node and the version the controller builds the cluster with, so one value decides both."
         type: string
         required: false
       cni-ovn-version:
@@ -238,6 +238,23 @@ concurrency:
   # mutex rather than a semaphore and cannot express that, so watch the CPU
   # count: a fourth run exhausts the site and every run in flight fails at
   # provisioning.
+  #
+  # One plan can be that many by itself. A beta tag runs golden-path, which is
+  # four GB200 streams, two arches on each of Kubernetes 1.36 and 1.37, and the
+  # GB300 DSX stream, and max-parallel below holds a plan to three at once, so
+  # the fourth and fifth wait for a slot. GB300 runs on its own datahall, not on
+  # site-2, but it still takes one of the three. A qualify-e2e label run or a
+  # dispatch that overlaps the nightly is then a fourth run on site-2, so avoid
+  # starting one while the nightly runs.
+  #
+  # What the site had on 2026-12-07, from the Forge UI: 14 GB200 machines with 9
+  # unused, 7 cpu.x86_64 with 5 unused, and 7 cpu.arm with 4 unused. A run takes
+  # two CPU machines of its site controller's arch, so GPU is not the limit. The
+  # three streams a nightly starts first are amd64, arm64 and amd64, which take
+  # 4 x86 and 2 arm CPU machines and leave one x86 machine spare, and a second
+  # run on site-2 at the same time does not fit. Site-1, which the L40S streams of
+  # a weekly full run use, had 8 L40S machines with 7 unused and 8 cpu.himem.t1
+  # with 5 unused. Recount in the Forge UI before raising max-parallel.
   #
   # Never cancelled. Cancelling mid-flight leaks the instance, because
   # teardown is the suite's and the runner dies with the job.
@@ -578,7 +595,8 @@ jobs:
     # available in a job-level `environment`, and matrix.provider is already
     # what the env block below keys PROVIDER off.
     environment: >-
-      ${{ (matrix.provider == 'dsx' && 'dsx')
+      ${{ (matrix.provider == 'dsx' && github.event_name == 'push' && 'dsx-nightly')
+          || (matrix.provider == 'dsx' && 'dsx')
           || (github.event_name == 'push' && 'forge-nightly')
           || 'forge' }}
     # Composed of two budgets that used to be separate jobs: up to 90 minutes
@@ -712,8 +730,8 @@ jobs:
       # Writing the site node's SSH key is for a workstation: on a runner it
       # would sit beside the files the artifacts step uploads.
       NODE_KEY_DIR: ""
-      # Only a stream with kaps-bench run specs names this folder, copied out of the kaps-bench image.
-      E2E_KAPS_BENCH_DIR: ${{ matrix.kaps_bench_run_specs != '' && format('{0}/.kaps-bench', github.workspace) || '' }}
+      # Only a stream with kaps-bench recipes names this folder, for the binary and its package cache.
+      E2E_KAPS_BENCH_DIR: ${{ matrix.kaps_bench_recipes != '' && format('{0}/.kaps-bench', github.workspace) || '' }}
       # ghcr or nvcr. Only the runner pulls from it: every image it names is
       # staged onto the node as an archive. The node's own pull is CAPNICo,
       # which is published to GHCR alone, so the GHCR login below stays either
@@ -793,6 +811,7 @@ jobs:
       FORGE_PERF_SUBNET_ID: ${{ vars.FORGE_PERF_SUBNET_ID }}
       FORGE_PERF_SSH_KEY_GROUP_ID: ${{ vars.FORGE_PERF_SSH_KEY_GROUP_ID }}
       FORGE_PERF_INSTANCE_TYPE_CPU_ID: ${{ vars.FORGE_PERF_INSTANCE_TYPE_CPU_ID }}
+      FORGE_PERF_CONTROL_PLANE_VIP: ${{ vars.FORGE_PERF_CONTROL_PLANE_VIP }}
       FORGE_PERF_JUMP_HOST: ${{ secrets.FORGE_PERF_JUMP_HOST }}
       # DSX_, the second provider. Its identifiers follow the same split as
       # Forge's: the jump host is a secret, read by environments/dsx.yaml
@@ -973,7 +992,7 @@ jobs:
       # pulls with it, the site images and the kaps-bench image alike: nothing
       # on the node pulls from NVCR.
       - name: Log in to NVCR
-        if: env.SITE_IMAGE_REGISTRY == 'nvcr' || env.E2E_KAPS_BENCH_RUN_SPECS != ''
+        if: env.SITE_IMAGE_REGISTRY == 'nvcr' || env.E2E_KAPS_BENCH_RECIPES != ''
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: nvcr.io
@@ -989,11 +1008,11 @@ jobs:
         with:
           version: ${{ steps.oras.outputs.version }}
 
-      # Outputs the image digest and the copied binary's version for
-      # run-inputs.txt, since the image tag floats.
+      # Outputs the image digest, the copied binary's version and the recipe
+      # package the run is pinned to, for run-inputs.txt and the suite.
       - name: Stage kaps-bench
         id: kaps-bench
-        if: env.E2E_KAPS_BENCH_RUN_SPECS != ''
+        if: env.E2E_KAPS_BENCH_RECIPES != ''
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -1004,15 +1023,16 @@ jobs:
           digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "${image}")"
           echo "kaps-bench digest: ${digest}"
           rm -rf "${E2E_KAPS_BENCH_DIR}"
-          docker cp "${container}:/kaps-bench" "${E2E_KAPS_BENCH_DIR}"
-          docker cp "${container}:/usr/local/bin/kaps-bench" "${E2E_KAPS_BENCH_DIR}/kaps-bench"
-          cd "${E2E_KAPS_BENCH_DIR}"
-          ./kaps-bench list-run-specs
-          version="$(./kaps-bench --version | head -n1)"
+          mkdir -p "${E2E_KAPS_BENCH_DIR}/cache"
+          kaps_bench="${E2E_KAPS_BENCH_DIR}/kaps-bench"
+          docker cp "${container}:/usr/local/bin/kaps-bench" "${kaps_bench}"
+          version="$("${kaps_bench}" --version | head -n1)"
           {
             echo "digest=${digest}"
             echo "version=${version}"
           } >> "${GITHUB_OUTPUT}"
+          # Each recipe validates here, under the runner's registry login, which the suite's kaps-bench lacks.
+          STEP_ENV="${GITHUB_OUTPUT}" release/hack/qualify-e2e.sh kaps-bench-recipes
 
       # Probed here, after the logins, because the GHCR package is private,
       # so a missing tag fails before a machine is taken.
@@ -1107,8 +1127,9 @@ jobs:
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
           "${HOME}/.local/bin/aicr" --version
 
+      # helm and kubectl also install Prometheus on the tenant before kaps-bench runs.
       - name: Read the helm and kubectl versions
-        if: env.DRY_RUN != 'true' && env.TENANT_GPU_RUNTIME == 'true'
+        if: env.DRY_RUN != 'true' && (env.TENANT_GPU_RUNTIME == 'true' || env.E2E_KAPS_BENCH_RECIPES != '')
         id: gpu-runtime-tools
         shell: bash
         run: |
@@ -1120,7 +1141,7 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
       - name: Set up Helm
-        if: env.DRY_RUN != 'true' && env.TENANT_GPU_RUNTIME == 'true'
+        if: env.DRY_RUN != 'true' && (env.TENANT_GPU_RUNTIME == 'true' || env.E2E_KAPS_BENCH_RECIPES != '')
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ steps.gpu-runtime-tools.outputs.helm }}
@@ -1128,7 +1149,7 @@ jobs:
       # setup-kind is the repository's one checked kubectl install; kind comes
       # with it and goes unused here.
       - name: Set up kubectl
-        if: env.DRY_RUN != 'true' && env.TENANT_GPU_RUNTIME == 'true'
+        if: env.DRY_RUN != 'true' && (env.TENANT_GPU_RUNTIME == 'true' || env.E2E_KAPS_BENCH_RECIPES != '')
         uses: ./.github/actions/setup-kind
         with:
           kind_version: ${{ steps.gpu-runtime-tools.outputs.kind }}
@@ -1276,6 +1297,9 @@ jobs:
           COMBINATION: ${{ matrix.combination }}
           KAPS_BENCH_DIGEST: ${{ steps.kaps-bench.outputs.digest }}
           KAPS_BENCH_VERSION: ${{ steps.kaps-bench.outputs.version }}
+          E2E_KAPS_BENCH_RECIPES_ROOT: ${{ steps.kaps-bench.outputs.E2E_KAPS_BENCH_RECIPES_ROOT }}
+          KAPS_BENCH_RECIPES_REVISION: ${{ steps.kaps-bench.outputs.KAPS_BENCH_RECIPES_REVISION }}
+          KAPS_BENCH_RECIPES_DIGEST: ${{ steps.kaps-bench.outputs.KAPS_BENCH_RECIPES_DIGEST }}
           VAR_TELEPORT_PROXY: ${{ vars.FORGE_TELEPORT_PROXY }}
           VAR_TELEPORT_JOIN_TOKEN: ${{ vars.FORGE_TELEPORT_JOIN_TOKEN }}
         run: |
@@ -1371,14 +1395,21 @@ jobs:
             "perf Forge subnet|FORGE_PERF_SUBNET_ID||FORGE_PERF_SUBNET_ID|FORGE_PERF_SUBNET_ID"
             "perf Forge SSH key group|FORGE_PERF_SSH_KEY_GROUP_ID||FORGE_PERF_SSH_KEY_GROUP_ID|FORGE_PERF_SSH_KEY_GROUP_ID"
             "perf CPU instance type|FORGE_PERF_INSTANCE_TYPE_CPU_ID||FORGE_PERF_INSTANCE_TYPE_CPU_ID|FORGE_PERF_INSTANCE_TYPE_CPU_ID"
+            "perf control plane VIP|FORGE_PERF_CONTROL_PLANE_VIP||FORGE_PERF_CONTROL_PLANE_VIP|FORGE_PERF_CONTROL_PLANE_VIP"
             "perf jump host|FORGE_PERF_JUMP_HOST|||"
             "stream environment|E2E_ENVIRONMENT|||"
             "tenant workers|E2E_TENANT_WORKERS|||"
             "monitoring workers|E2E_MONITORING_WORKERS|||"
+            "tenant control-plane nodes|E2E_TENANT_CONTROL_PLANE_NODES|||"
+            "min worker ready percent|E2E_MIN_WORKER_READY_PERCENT|||"
+            "worker readiness grace minutes|E2E_WORKER_READINESS_GRACE_MINUTES|||"
             "suite timeout minutes|SUITE_TIMEOUT_MINUTES|||"
-            "kaps-bench run specs|E2E_KAPS_BENCH_RUN_SPECS|||"
+            "kaps-bench recipes|E2E_KAPS_BENCH_RECIPES|||"
             "kaps-bench digest|KAPS_BENCH_DIGEST|||"
             "kaps-bench version|KAPS_BENCH_VERSION|||"
+            "kaps-bench recipes root|E2E_KAPS_BENCH_RECIPES_ROOT|||"
+            "kaps-bench recipes revision|KAPS_BENCH_RECIPES_REVISION|||"
+            "kaps-bench recipes digest|KAPS_BENCH_RECIPES_DIGEST|||"
           )
 
           # A row nobody remembers to add is the whole failure mode: the
@@ -1476,6 +1507,11 @@ jobs:
                     source="qualification plan"
                   fi
                   ;;
+                E2E_MIN_WORKER_READY_PERCENT|E2E_WORKER_READINESS_GRACE_MINUTES)
+                  if [ "${source}" = "workflow default" ] && [ "${value}" != "<unset>" ]; then
+                    source="qualification plan"
+                  fi
+                  ;;
               esac
               if [ "${withhold}" = 1 ]; then
                 source="secret ${resolved}"
@@ -1502,6 +1538,11 @@ jobs:
               if { [ "${resolved}" = "KAPS_BENCH_DIGEST" ] || [ "${resolved}" = "KAPS_BENCH_VERSION" ]; } &&
                  [ "${value}" != "<unset>" ]; then
                 source="pulled kaps-bench image"
+              fi
+              # Stage kaps-bench reads these from the recipe package its validate pulled.
+              if { [ "${resolved}" = "E2E_KAPS_BENCH_RECIPES_ROOT" ] || [ "${resolved}" = "KAPS_BENCH_RECIPES_REVISION" ] ||
+                   [ "${resolved}" = "KAPS_BENCH_RECIPES_DIGEST" ]; } && [ "${value}" != "<unset>" ]; then
+                source="pulled recipe package"
               fi
               printf '  %-22s = %s\n' "${label}" "${value}"
               printf '  %-22s   [%s]\n' "" "${source}${note}"
@@ -1530,10 +1571,12 @@ jobs:
           # suite reads it for a stream that runs against that environment and
           # ignores it for the others.
           FORGE_PERF_API_KEY: ${{ secrets.FORGE_PERF_API_KEY }}
-          # Only a stream with kaps-bench run specs gets the OpenSearch endpoint and credential.
-          KB_OPENSEARCH_URL: ${{ matrix.kaps_bench_run_specs != '' && secrets.KB_OPENSEARCH_URL || '' }}
-          KB_OPENSEARCH_USER: ${{ matrix.kaps_bench_run_specs != '' && secrets.KB_OPENSEARCH_USER || '' }}
-          KB_OPENSEARCH_PASS: ${{ matrix.kaps_bench_run_specs != '' && secrets.KB_OPENSEARCH_PASS || '' }}
+          # Only a stream with kaps-bench recipes gets the OpenSearch endpoint and credential.
+          KB_OPENSEARCH_URL: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_URL || '' }}
+          KB_OPENSEARCH_USER: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_USER || '' }}
+          KB_OPENSEARCH_PASS: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_PASS || '' }}
+          # Empty when Stage kaps-bench was skipped, as it is for a stream with no recipes.
+          E2E_KAPS_BENCH_RECIPES_ROOT: ${{ steps.kaps-bench.outputs.E2E_KAPS_BENCH_RECIPES_ROOT }}
           # The DSX credential, scoped here for the same reason the Forge key
           # is: this is the only step that reads it, and a job-level secret is
           # one every step sees -- checkout, setup-go, docker login, the
@@ -1564,8 +1607,8 @@ jobs:
         shell: bash
         env:
           SSA_ISSUER: ${{ secrets.SSA_ISSUER }}
-          KB_OPENSEARCH_URL: ${{ matrix.kaps_bench_run_specs != '' && secrets.KB_OPENSEARCH_URL || '' }}
-          KB_OPENSEARCH_PASS: ${{ matrix.kaps_bench_run_specs != '' && secrets.KB_OPENSEARCH_PASS || '' }}
+          KB_OPENSEARCH_URL: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_URL || '' }}
+          KB_OPENSEARCH_PASS: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_PASS || '' }}
         run: release/hack/qualify-e2e.sh withhold
 
       # Writes qualify-result.json from this leg's plan entry and Ginkgo

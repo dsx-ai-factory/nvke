@@ -289,7 +289,7 @@ too (see below):
 {
   "providers": ["capi_core", "launchlayer", "dsx-imds-attestation"],
   "capll_source_dir": "../../cluster-api-provider-launchlayer",
-  "dsx_imds_attestation_source_dir": "../../dsx-identity"
+  "dsx_imds_attestation_source_dir": "../../nvidia-workload-identity"
 }
 ```
 
@@ -560,6 +560,11 @@ This is a separate workflow from the normal daily Tilt loop. Use it when you
 want to exercise CAPNico against real Forge/NICo instead of the local
 container-backed nico-sim flow that Tilt sets up by default.
 
+The script uses a private internal node image and apt repository, so it works
+only for internal maintainers with access to them. For your own node image,
+[build it from source](../os-image/README.md#build-the-os-image) and
+[host it for your site](../docs/operate/build-node-images.md).
+
 The helper script lives at `./hack/create-forge-nico-cluster.sh`. It assumes:
 
 - CWE is reachable through a port-forward to the in-cluster service
@@ -822,7 +827,7 @@ apiAuthz:
         issuers:
           local-kubernetes:
             serviceAccounts:
-              - {namespace: management-engine-system, name: management-engine-controller-manager, grants: [admin]}
+              - {namespace: cluster-service-system, name: cluster-service-controller-manager, grants: [admin]}
 ```
 
 The chart renders the `apiAuthz` section of `nvke-controller-config` (`enabled`,

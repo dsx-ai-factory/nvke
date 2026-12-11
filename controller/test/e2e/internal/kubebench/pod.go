@@ -22,7 +22,7 @@ type hostMount struct {
 	name, hostPath, mountPath string
 }
 
-// hostMounts are kube-bench v0.16.0's job.yaml volumes, in its order, then the
+// hostMounts are kube-bench v0.17.0's job.yaml volumes, in its order, then the
 // host's user and group databases. kube-bench names a file's owner from the
 // databases in its own image, which has no etcd user, so without the host's an
 // etcd-owned data directory reads as UNKNOWN:UNKNOWN (1.1.12).

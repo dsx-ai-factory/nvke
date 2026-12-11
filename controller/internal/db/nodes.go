@@ -52,8 +52,15 @@ type Node struct {
 	Nico               *NicoNodeProvider        `bun:"nico,type:jsonb"`
 	NodeAgentLifecycle *NodeAgentLifecycle      `bun:"node_agent_lifecycle,type:jsonb"`
 	LaunchLayer        *LaunchLayerNodeProvider `bun:"launch_layer,type:jsonb"`
+	// NodeAgent is the settings block the node's pool pinned onto it.
+	NodeAgent *NodeAgentSettings `bun:"node_agent,type:jsonb"`
 	// CertificateInspection retains read-only public observations independently of lifecycle conditions.
 	CertificateInspection *CertificateInspection `bun:"type:jsonb,nullzero"`
+	// FailureDomainUnavailableSince is when the infrastructure provider first
+	// reported FailureDomain out of capacity for this pending node; nil otherwise.
+	FailureDomainUnavailableSince *time.Time `bun:"type:timestamptz,nullzero"`
+	// FailureDomainsTried lists the domains this pending node was moved away from.
+	FailureDomainsTried []string `bun:"type:text[],array"`
 }
 
 type NicoNodeProvider struct {
@@ -73,14 +80,40 @@ type LaunchLayerNodeProvider struct {
 	RackID     string `json:"rack_id,omitempty"`
 }
 
+func (n Node) NodeAgentTokenSource() NodeAgentTokenSource {
+	return n.NodeAgent.TokenSource()
+}
+
+func (n Node) NodeAgentMetadataServiceBaseURL() string {
+	return n.NodeAgent.MetadataServiceBaseURL()
+}
+
+func (n Node) UsesMetadataServiceToken() bool {
+	return n.NodeAgentTokenSource() == NodeAgentTokenSourceMetadataService
+}
+
+// NeedsSpireAgent decides whether NVKE configures a SPIRE agent on the node.
+// The join token, the cloud-init SPIRE config, the SPIRE server updates and
+// the attestation method all follow from it.
+func (n Node) NeedsSpireAgent() bool {
+	return n.SpiffeEnabled && !n.UsesMetadataServiceToken()
+}
+
 // ValidateSecurityProfile rejects node records whose immutable connection and
 // attestation settings were not selected at creation time.
 func (n Node) ValidateSecurityProfile() error {
 	switch n.SpireAttestationMethod {
+	case "":
+		// A node that runs no SPIRE agent never attests, so it carries no method.
+		if n.NeedsSpireAgent() {
+			return fmt.Errorf("node %s runs a SPIRE agent and requires a SPIRE attestation method", n.ID)
+		}
 	case SpireAttestationMethodTPM:
+		// TPM needs nothing from SPIRE, and older records carry it on nodes with no
+		// agent, where it is inert.
 	case SpireAttestationMethodJoinToken, SpireAttestationMethodDSXIMDS:
-		if !n.SpiffeEnabled {
-			return fmt.Errorf("node %s requires SPIFFE for %s attestation", n.ID, n.SpireAttestationMethod)
+		if !n.NeedsSpireAgent() {
+			return fmt.Errorf("node %s requires SPIFFE and a SPIRE agent for %s attestation", n.ID, n.SpireAttestationMethod)
 		}
 	default:
 		return fmt.Errorf("node %s has invalid SPIRE attestation method %q", n.ID, n.SpireAttestationMethod)
@@ -88,12 +121,30 @@ func (n Node) ValidateSecurityProfile() error {
 	if n.NodeAgentTLSJWTEnabled && !n.SpiffeEnabled && !n.NodeAgentExternalMTLSEnabled {
 		return fmt.Errorf("node %s requires a TLS transport for TLS/JWT", n.ID)
 	}
+	if err := n.ValidateNodeAgentTokenSource(); err != nil {
+		return fmt.Errorf("node %s: %w", n.ID, err)
+	}
+	return nil
+}
+
+var ErrMetadataServiceTokenRequiresTLSJWT = errors.New("metadataService token source requires TLS/JWT with external mTLS: the node runs no SPIRE agent")
+
+func (n Node) ValidateNodeAgentTokenSource() error {
+	if n.UsesMetadataServiceToken() && (!n.NodeAgentTLSJWTEnabled || !n.NodeAgentExternalMTLSEnabled) {
+		return ErrMetadataServiceTokenRequiresTLSJWT
+	}
 	return nil
 }
 
 // IsManagedByNodePool reports whether the node is managed by a node pool controller.
 func (n Node) IsManagedByNodePool() bool {
 	return n.NodePoolID != uuid.Nil
+}
+
+// IsAdopted reports whether the node ran before NVKE adopted its cluster. Its
+// operator keeps managing it: NVKE never replaces or upgrades it.
+func (n Node) IsAdopted() bool {
+	return n.Conditions.Adopted.Status == ConditionStatusTrue
 }
 
 // IsManagedByControlPlaneController reports whether the node is a no-nodepool control plane node.
@@ -139,6 +190,9 @@ type NodeConditions struct {
 	// joins, the rebalance step sheds the old node and clears the marker; it dies
 	// with the node if the surge is abandoned.
 	ControlPlanePreferredReplacement Condition `json:"controlPlanePreferredReplacement"`
+	// Adopted marks a control-plane node that ran before NVKE adopted its
+	// cluster. NVKE did not build it. It counts toward desiredCount.
+	Adopted Condition `json:"adopted"`
 }
 
 // NamedCondition pairs a condition with the name it carries in JSON.
@@ -173,6 +227,7 @@ func (c NodeConditions) All() []NamedCondition {
 		{"teleportRegistered", c.TeleportRegistered},
 		{"controlPlaneRolloutRequired", c.ControlPlaneRolloutRequired},
 		{"controlPlanePreferredReplacement", c.ControlPlanePreferredReplacement},
+		{"adopted", c.Adopted},
 	}
 }
 
@@ -537,8 +592,8 @@ func (q *queriesImpl) CreateNode(ctx context.Context, node *Node) (Node, error) 
 func (q *queriesImpl) UpdateNode(ctx context.Context, node *Node) (Node, error) {
 	node.UpdatedAt = time.Now()
 	res, err := q.db.NewUpdate().Model(node).
-		ExcludeColumn("spiffe_enabled", "spire_attestation_method", "node_agent_external_mtls_enabled", "node_agent_tls_jwt_enabled").
-		WherePK().Returning("id, spiffe_enabled, spire_attestation_method, node_agent_external_mtls_enabled, node_agent_tls_jwt_enabled").Exec(ctx)
+		ExcludeColumn("spiffe_enabled", "spire_attestation_method", "node_agent_external_mtls_enabled", "node_agent_tls_jwt_enabled", "node_agent").
+		WherePK().Returning("id, spiffe_enabled, spire_attestation_method, node_agent_external_mtls_enabled, node_agent_tls_jwt_enabled, node_agent").Exec(ctx)
 	if err != nil {
 		return Node{}, err
 	}

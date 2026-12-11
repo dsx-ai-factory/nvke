@@ -572,6 +572,11 @@ registry-mirror: $(if $(filter docker,$(CONTAINER_CLI)),,kind-up) ## Start Docke
 	fi
 	$(call registry-mirror-connect,registry-k8s-mirror)
 
+.PHONY: registry-mirror-down
+registry-mirror-down: ## Remove the CAPD pull-through registry caches
+	@$(kind-docker-host) docker rm -f registry-mirror registry-k8s-mirror >/dev/null 2>&1 || true
+	@echo "✅ Registry mirrors removed"
+
 # The rollout waits below are 300s, not 120s. These pods mount a secret
 # cert-manager issues, and cert-manager pulls from quay.io with no mirror in
 # front of it; one ImagePullBackOff there stalls the chain, and that backoff

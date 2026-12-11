@@ -88,7 +88,7 @@ issues resolved under our coordinated vulnerability disclosure policy.
 
 ## Artifact integrity
 
-**The container images published to GHCR are attested by digest. Verify the
+**The private container images published to GHCR are attested by digest. Verify the
 attestation, and treat an image that fails it as unverified.**
 
 Those images carry

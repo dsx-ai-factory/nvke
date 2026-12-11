@@ -4,6 +4,7 @@
 package activities
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/wait"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	capiexternal "sigs.k8s.io/cluster-api/controllers/external"
 	capiconditions "sigs.k8s.io/cluster-api/util/conditions"
@@ -29,6 +31,20 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/nodes"
 	"github.com/dsx-ai-factory/nvke/controller/internal/spiffe"
 )
+
+// WaitForCAPIMachinePreTerminateInput identifies the NVKE node being torn down.
+type WaitForCAPIMachinePreTerminateInput struct {
+	NodeID uuid.UUID
+}
+
+// ReleaseCAPIMachinePreTerminateHookInput identifies the node whose cleanup finished.
+type ReleaseCAPIMachinePreTerminateHookInput struct {
+	NodeID uuid.UUID
+}
+
+type WaitForCAPIMachineDeletionInput struct {
+	NodeID uuid.UUID
+}
 
 type CreateCAPIInfraMachineForNodeInput struct {
 	NodeID uuid.UUID
@@ -101,14 +117,10 @@ func (a *Activities) CreateCAPIInfraMachineForNode(ctx context.Context, input Cr
 }
 
 func (a *Activities) createCAPISpireJoinToken(ctx context.Context, node db.Node) (string, string, error) {
-	if node.SpireAttestationMethod != db.SpireAttestationMethodJoinToken {
-		return "", "", nil
-	}
-	// A site stood up without SPIFFE has no SPIRE server to mint against, and no
-	// trust domain to build the alternate ID from. Asking anyway fails with
-	// "trust domain is missing", which is not retryable, so the node never gets
-	// a CAPI machine and the cluster sits in Provisioning for good.
-	if !node.SpiffeEnabled {
+	// A node with no SPIRE agent has nothing to mint for, and without SPIFFE
+	// there is no trust domain to build the alternate ID from. Minting anyway
+	// fails unretryably, so the node would never get a CAPI machine.
+	if !node.NeedsSpireAgent() || node.SpireAttestationMethod != db.SpireAttestationMethodJoinToken {
 		return "", "", nil
 	}
 
@@ -129,6 +141,7 @@ func (a *Activities) createCAPISpireJoinToken(ctx context.Context, node db.Node)
 type DeleteCAPIMachineForNodeInput struct {
 	NodeID             uuid.UUID
 	MachineHealthIssue *string
+	ForceUnreachable   bool
 
 	// Optionally wait for the machine and bootstrap secret to be deleted.
 	Wait bool
@@ -153,6 +166,15 @@ func (a *Activities) DeleteCAPIMachineForNode(ctx context.Context, input DeleteC
 			Name:      node.Name,
 			Namespace: a.cfg.ManagementNamespaceOrDefault(),
 		},
+	}
+
+	if input.ForceUnreachable {
+		forcedMachine := machine.DeepCopy()
+		forcedMachine.Annotations = map[string]string{keys.MachineForceUnreachable.String(): "true"}
+		// A restarted teardown can escalate to force while CAPI is already waiting on a hook.
+		if err := a.k8sClient.Patch(ctx, forcedMachine, client.MergeFrom(machine)); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("failed to annotate Machine %s for forced teardown: %w", machine.Name, err)
+		}
 	}
 
 	// If a MachineHealthIssue is provided, apply the Machine annotation, before deleting the CAPI Machine.
@@ -210,6 +232,72 @@ func (a *Activities) DeleteCAPIMachineForNode(ctx context.Context, input DeleteC
 	return nil
 }
 
+// WaitForCAPIMachinePreTerminate waits for CAPI to reach the pre-terminate hooks.
+func (a *Activities) WaitForCAPIMachinePreTerminate(ctx context.Context, input WaitForCAPIMachinePreTerminateInput) error {
+	node, err := a.db.GetNode(ctx, input.NodeID)
+	if err != nil {
+		return nonRetryableIfNotFound("failed to get node", err)
+	}
+
+	key := client.ObjectKey{Namespace: a.cfg.ManagementNamespaceOrDefault(), Name: node.Name}
+	return wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
+		machine := &clusterv1.Machine{}
+		if err := a.k8sClient.Get(ctx, key, machine); err != nil {
+			if apierrors.IsNotFound(err) {
+				// The Machine may never have been created or a previous teardown may have deleted it.
+				return true, nil
+			}
+			return false, fmt.Errorf("failed to get Machine %s: %w", key, err)
+		}
+
+		condition := capiconditions.Get(machine, clusterv1.MachineDeletingCondition)
+		activity.RecordHeartbeat(ctx, condition)
+		return condition != nil && condition.Status == metav1.ConditionTrue &&
+			condition.Reason == clusterv1.MachineDeletingWaitingForPreTerminateHookReason, nil
+	})
+}
+
+// ReleaseCAPIMachinePreTerminateHook allows CAPI to continue deleting the Machine after NVKE cleanup.
+func (a *Activities) ReleaseCAPIMachinePreTerminateHook(ctx context.Context, input ReleaseCAPIMachinePreTerminateHookInput) error {
+	node, err := a.db.GetNode(ctx, input.NodeID)
+	if err != nil {
+		return nonRetryableIfNotFound("failed to get node", err)
+	}
+
+	key := client.ObjectKey{Namespace: a.cfg.ManagementNamespaceOrDefault(), Name: node.Name}
+	machine := &clusterv1.Machine{}
+	if err := a.k8sClient.Get(ctx, key, machine); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to get Machine %s: %w", key, err)
+	}
+	if _, exists := machine.Annotations[constants.NVKEPreTerminateHook]; !exists {
+		return nil
+	}
+
+	patch := client.MergeFromWithOptions(machine.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	delete(machine.Annotations, constants.NVKEPreTerminateHook)
+	if err := a.k8sClient.Patch(ctx, machine, patch); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("failed to release pre-terminate hook on Machine %s: %w", key, err)
+	}
+	return nil
+}
+
+// WaitForCAPIMachineDeletion waits for CAPI to finish deleting the Machine.
+func (a *Activities) WaitForCAPIMachineDeletion(ctx context.Context, input WaitForCAPIMachineDeletionInput) error {
+	node, err := a.db.GetNode(ctx, input.NodeID)
+	if err != nil {
+		return nonRetryableIfNotFound("failed to get node", err)
+	}
+
+	machine := &clusterv1.Machine{
+		TypeMeta:   metav1.TypeMeta{APIVersion: clusterv1.GroupVersion.String(), Kind: "Machine"},
+		ObjectMeta: metav1.ObjectMeta{Namespace: a.cfg.ManagementNamespaceOrDefault(), Name: node.Name},
+	}
+	return waitForObjectDeleted(ctx, a.k8sClient, machine)
+}
+
 func (a *Activities) WaitForCAPIMachineReady(ctx context.Context, input WaitForCAPIMachineReadyInput) (string, error) {
 	return a.waitForCAPIMachineReady(ctx, input)
 }
@@ -241,9 +329,16 @@ func (a *Activities) waitForCAPIMachineReady(ctx context.Context, input WaitForC
 	}, machine); err != nil {
 		return "", fmt.Errorf("failed to get CAPI machine: %w", err)
 	}
+	// Before the IP check: once the Machine has an IP, no later poll reaches the rotation path.
+	if node, err = a.finishFailureDomainMove(ctx, cluster.ID, node, machine); err != nil {
+		return "", err
+	}
 	advanceDeps := shared.MachineAdvanceDeps{
 		K8sClient:                  a.k8sClient,
 		ControlPlaneConfigSnapshot: a.controlPlaneConfigSnapshot,
+		RotateFailureDomain: func(ctx context.Context, node db.Node, machine *clusterv1.Machine, unavailable bool) (bool, error) {
+			return a.rotateFailureDomain(ctx, logger, cluster, node, machine, unavailable)
+		},
 	}
 	stuckMessage := ""
 	if machine.Spec.ProviderID == "" {
@@ -254,6 +349,9 @@ func (a *Activities) waitForCAPIMachineReady(ctx context.Context, input WaitForC
 				"nodeID", input.NodeID, "machine", machine.Name, "error", describeErr)
 		}
 		stuckMessage = describeMessage
+		if note := failureDomainWaitNote(node); note != "" {
+			stuckMessage = cmp.Or(stuckMessage, capiMachineInfrastructureReadyMessage(machine), input.NodeProvisioningConditionMessage) + "; " + note
+		}
 	}
 	if err := a.updateCAPIMachineWaitNodeCondition(ctx, input.NodeID, machine, input.NodeProvisioningConditionMessage, stuckMessage); err != nil {
 		return "", err

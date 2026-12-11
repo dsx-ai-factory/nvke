@@ -92,3 +92,39 @@ func TestTeardownClusterDeletesCAPIClusterBeforeClusterRow(t *testing.T) {
 	assert.Less(t, capiIdx, rowIdx,
 		"the CAPI cluster (and, via GC, its owned tenant-access Secrets) must be deleted before the cluster row")
 }
+
+// TestTeardownClusterForgetsAnAdoptedCluster pins that deleting an adopted
+// cluster removes its Cluster API objects and then its records, and never
+// tears down a node: no node pool or control-plane teardown runs.
+func TestTeardownClusterForgetsAnAdoptedCluster(t *testing.T) {
+	clusterID := uuid.New()
+	rec := &callRecorder{}
+
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestWorkflowEnvironment()
+	env.SetWorkerOptions(worker.Options{DeadlockDetectionTimeout: 5 * time.Second})
+
+	a := activities.NewActivities(config.Config{}, nil, nil, nil, "", nil, "")
+
+	env.OnActivity(a.UpdateClusterConditions, mock.Anything, mock.Anything).Return(nil).Maybe()
+	env.OnActivity(a.DeleteEtcdEncryptionKeySecret, mock.Anything, mock.Anything).Return(nil)
+	env.OnActivity(a.DeleteCAPIClusterResources, mock.Anything, mock.Anything).
+		Return(func(context.Context, activities.DeleteCAPIClusterResourcesInput) error {
+			rec.record("DeleteCAPIClusterResources")
+			return nil
+		})
+	env.OnActivity(a.DeleteAdoptedClusterRecords, mock.Anything, clusterID).
+		Return(func(context.Context, uuid.UUID) error {
+			rec.record("DeleteAdoptedClusterRecords")
+			return nil
+		})
+	env.OnRequestCancelExternalWorkflow(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
+
+	env.ExecuteWorkflow(TeardownCluster, TeardownClusterInput{ClusterID: clusterID, Adopted: true})
+
+	require.True(t, env.IsWorkflowCompleted())
+	require.NoError(t, env.GetWorkflowError())
+	// Any other activity, such as a node pool or control-plane teardown, is not
+	// mocked or registered here, so running it would fail the workflow.
+	assert.Equal(t, []string{"DeleteCAPIClusterResources", "DeleteAdoptedClusterRecords"}, rec.calls)
+}

@@ -165,6 +165,7 @@ const (
 	BootstrapIdentitySpireWorkloadEntryConfig Key = "bootstrap-identity-spire-workload-entry-config"
 	SyncBootstrapAuthorization                Key = "sync-bootstrap-authorization"
 	ApproveKubeletClientCSR                   Key = "approve-kubelet-client-csr"
+	ApproveKubeletServingCSRs                 Key = "approve-kubelet-serving-csrs"
 
 	// NodeMachineHealthIssue is the health-issue annotation on a Kubernetes
 	// Node.
@@ -182,6 +183,7 @@ const (
 	MachineRebootCompleteTimestamp Key = "reboot-complete-timestamp"
 	MachineReboot                  Key = "reboot"
 	MachineHealthIssue             Key = "machine-health-issue"
+	MachineForceUnreachable        Key = "force-unreachable"
 	MachineSpireAgentSpiffeIDPath  Key = "spire-agent-spiffe-id-path"
 	MachineSpireAttestationMethod  Key = "spire-attestation-method"
 	MachineSpiffeEnabled           Key = "spiffe-enabled"

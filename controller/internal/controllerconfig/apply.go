@@ -99,11 +99,16 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 	cfg.CertificateObservationMaxAge = c.CredentialMonitoring.ObservationMaxAge.Duration
 	cfg.CertificateWarningDays = c.CredentialMonitoring.WarningDays
 
+	if c.ControlPlaneFailureDomainFallback.GracePeriod != nil {
+		cfg.ControlPlaneFailureDomainFallbackGracePeriod = c.ControlPlaneFailureDomainFallback.GracePeriod.Duration
+	}
+
 	cfg.KubeadmImageRepository = c.KubeadmImageRepository
 	cfg.CNIImageRegistry = c.CNIImageRegistry
 	cfg.InstallCNIAfterInit = c.InstallCNIAfterInit
 	cfg.NicoControllersEnabled = c.NicoControllersEnabled
 	cfg.BootstrapControllersEnabled = c.BootstrapControllersEnabled
+	cfg.KubeletServingCSRApprovalEnabled = c.KubeletServingCSRApprovalEnabled
 	cfg.ProfilesDir = c.ProfilesDir
 	cfg.RunbooksDir = c.RunbooksDir
 	cfg.TenantAccessEnabled = c.TenantAccessEnabled
@@ -159,6 +164,7 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 
 	cfg.PermissiveMode = c.APIAuth.Permissive
 	cfg.AllowControlPlaneWithoutVIP = c.AllowControlPlaneWithoutVIP
+	cfg.ClusterSelfAdoptionEnabled = c.ClusterSelfAdoptionEnabled
 	cfg.KubeVip.LocalASN = c.KubeVip.LocalASN
 	cfg.KubeVip.StaticPeerASN = c.KubeVip.StaticPeerASN
 }

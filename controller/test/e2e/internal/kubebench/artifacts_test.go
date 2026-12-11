@@ -33,7 +33,7 @@ func TestWriteArtifacts(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(raw, &results))
 	assert.Equal(t, ClusterTenant, results.Cluster)
-	assert.Equal(t, "cis-1.12", results.Benchmark)
+	assert.Equal(t, "cis-2.0", results.Benchmark)
 	assert.Equal(t, Image, results.Image)
 	assert.Equal(t, nodes, results.Nodes)
 	assert.Equal(t, out, results.Outcome)

@@ -326,6 +326,31 @@ func TestExecuteKubeadmInit(t *testing.T) {
 	}
 }
 
+// TestExecuteKubeadmInitRefusesExternalPKI checks that an agent without external PKI support fails closed: it refuses
+// the request and never runs kubeadm, so the cluster's CAs are never self-signed in its place.
+func TestExecuteKubeadmInitRefusesExternalPKI(t *testing.T) {
+	runner := &MockRunner{Output: []byte(initOutput)}
+	server := &NodeAgentServer{
+		Runner:     runner,
+		FileWriter: &MockFileWriter{},
+		Persister:  &MockPersister{},
+		NodeStatus: &NodeStatus{Status: NotReadyStatus},
+	}
+
+	resp, err := server.ExecuteKubeadmInit(context.Background(), &pb.KubeadmInitRequest{
+		PodNetworkCidr:       "10.244.0.0/16",
+		ControlPlaneEndpoint: "192.168.0.1:6443",
+		NoCniInstall:         true,
+		ExternalPki:          &pb.ExternalPKI{ClusterUuid: "11111111-2222-3333-4444-555555555555"},
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, ErrorStatus, resp.Status)
+	assert.Equal(t, "external PKI is not supported by this agent yet", resp.ErrorMessage)
+	assert.Equal(t, 0, runner.RunCalls)
+	assert.Equal(t, NotReadyStatus, server.NodeStatus.Status)
+}
+
 func TestCanonicalKubernetesVersion(t *testing.T) {
 	tests := []struct {
 		in   string
@@ -425,8 +450,9 @@ func TestProcessKubeadmInit(t *testing.T) {
 }
 
 func TestInstallCNIPluginRequestFromKubeadmInit(t *testing.T) {
-	t.Run("defaults to ovn with default version", func(t *testing.T) {
+	t.Run("ovn defaults to the default version", func(t *testing.T) {
 		out := installCNIPluginRequestFromKubeadmInit(&pb.KubeadmInitRequest{
+			CniPluginName:  "ovn",
 			PodNetworkCidr: "10.0.0.0/16",
 			ServiceCidr:    "10.96.0.0/12",
 		})
@@ -443,12 +469,12 @@ func TestInstallCNIPluginRequestFromKubeadmInit(t *testing.T) {
 		assert.Equal(t, "ovn", out.GetPluginName())
 		assert.Equal(t, "1.2.3", out.GetPluginVersion())
 	})
-	t.Run("empty plugin keeps an explicit ovn version", func(t *testing.T) {
+	t.Run("an empty plugin is not defaulted to ovn", func(t *testing.T) {
 		out := installCNIPluginRequestFromKubeadmInit(&pb.KubeadmInitRequest{
 			OvnVersion: "1.2.3",
 		})
-		assert.Equal(t, "ovn", out.GetPluginName())
-		assert.Equal(t, "1.2.3", out.GetPluginVersion())
+		assert.Empty(t, out.GetPluginName())
+		assert.Empty(t, out.GetPluginVersion())
 	})
 	t.Run("tigera uses tigera_version", func(t *testing.T) {
 		out := installCNIPluginRequestFromKubeadmInit(&pb.KubeadmInitRequest{
@@ -1415,12 +1441,12 @@ func TestProcessKubeadmInit_CNIInstall(t *testing.T) {
 		},
 		{
 			name:          "skip_cni_plugin_install installs nothing and reports no CNI status",
-			req:           &pb.KubeadmInitRequest{SkipCniPluginInstall: true}, //nolint:staticcheck // Deprecated flag the agent still honors.
+			req:           &pb.KubeadmInitRequest{SkipCniPluginInstall: true},
 			wantCNIStatus: "",
 		},
 		{
 			name:              "neither flag attempts the legacy in-init install",
-			req:               &pb.KubeadmInitRequest{CniPluginName: "unsupported"}, //nolint:staticcheck // Legacy in-init path.
+			req:               &pb.KubeadmInitRequest{CniPluginName: "unsupported"},
 			wantCNIStatus:     ErrorStatus,
 			wantInstallCalled: true,
 		},
@@ -1513,10 +1539,13 @@ func TestInstallCollectionJSONRequiresIndex(t *testing.T) {
 
 func TestExecuteKubeadmInitRefusesWithoutBundleSource(t *testing.T) {
 	newServer := func(bundleServerURL, bundleIndexFile string) *NodeAgentServer {
+		tmp := t.TempDir()
 		return &NodeAgentServer{
 			Runner:          &MockRunner{Output: []byte(initOutput)},
 			FileWriter:      &MockFileWriter{},
 			Persister:       &MockPersister{},
+			RootPath:        tmp,
+			initConfigPath:  filepath.Join(tmp, "kubeadm-init-config.yaml"),
 			NodeStatus:      &NodeStatus{Status: NotReadyStatus},
 			BundleServerURL: bundleServerURL,
 			BundleIndexFile: bundleIndexFile,
@@ -1524,6 +1553,7 @@ func TestExecuteKubeadmInitRefusesWithoutBundleSource(t *testing.T) {
 	}
 	validReq := func() *pb.KubeadmInitRequest {
 		return &pb.KubeadmInitRequest{
+			CniPluginName:        "ovn",
 			PodNetworkCidr:       "10.244.0.0/16",
 			ControlPlaneEndpoint: "192.168.0.1:6443",
 		}
@@ -1569,6 +1599,82 @@ func TestExecuteKubeadmInitRefusesWithoutBundleSource(t *testing.T) {
 		assert.Equal(t, ErrorStatus, resp.Status)
 		assert.Contains(t, resp.ErrorMessage, "PodNetworkCidr")
 	})
+}
+
+func TestExecuteKubeadmInitRequiresCNIPluginName(t *testing.T) {
+	newServer := func() *NodeAgentServer {
+		tmp := t.TempDir()
+		return &NodeAgentServer{
+			Runner:          &MockRunner{Output: []byte(initOutput)},
+			FileWriter:      &MockFileWriter{},
+			Persister:       &MockPersister{},
+			RootPath:        tmp,
+			initConfigPath:  filepath.Join(tmp, "kubeadm-init-config.yaml"),
+			NodeStatus:      &NodeStatus{Status: NotReadyStatus},
+			BundleIndexFile: "https://example.test/index.json",
+		}
+	}
+	tests := []struct {
+		name       string
+		req        *pb.KubeadmInitRequest
+		wantCode   codes.Code
+		wantSubstr string
+	}{
+		{
+			name:       "an empty plugin is refused, not defaulted to ovn",
+			req:        &pb.KubeadmInitRequest{},
+			wantCode:   codes.InvalidArgument,
+			wantSubstr: `unsupported CNI plugin ""`,
+		},
+		{
+			name:       "an unknown plugin is refused",
+			req:        &pb.KubeadmInitRequest{CniPluginName: "flannel"},
+			wantCode:   codes.InvalidArgument,
+			wantSubstr: `unsupported CNI plugin "flannel"`,
+		},
+		{
+			name:     "ovn is accepted",
+			req:      &pb.KubeadmInitRequest{CniPluginName: "ovn"},
+			wantCode: codes.OK,
+		},
+		{
+			name:     "calico is accepted",
+			req:      &pb.KubeadmInitRequest{CniPluginName: "calico"},
+			wantCode: codes.OK,
+		},
+		{
+			name:     "tigera is accepted",
+			req:      &pb.KubeadmInitRequest{CniPluginName: "tigera"},
+			wantCode: codes.OK,
+		},
+		{
+			name:     "no_cni_install needs no plugin name",
+			req:      &pb.KubeadmInitRequest{NoCniInstall: true},
+			wantCode: codes.OK,
+		},
+		{
+			name:     "skip_cni_plugin_install needs no plugin name",
+			req:      &pb.KubeadmInitRequest{SkipCniPluginInstall: true},
+			wantCode: codes.OK,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.req.PodNetworkCidr = "10.244.0.0/16"
+			tt.req.ControlPlaneEndpoint = "192.168.0.1:6443"
+			resp, err := newServer().ExecuteKubeadmInit(context.Background(), tt.req)
+			assert.Equal(t, tt.wantCode, status.Code(err))
+			if tt.wantCode == codes.OK {
+				require.NotNil(t, resp)
+				assert.Equal(t, PendingStatus, resp.Status)
+			}
+			if tt.wantSubstr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantSubstr)
+			}
+		})
+	}
 }
 
 // The status RPC returns CurrentMessage and nothing else about a failure, so a

@@ -52,21 +52,26 @@ type siteNamespace struct {
 // Required by name because a namespace with nothing in it passes every
 // readiness check: an item that installed nothing would otherwise read as
 // healthy.
-var siteNamespaces = []siteNamespace{
-	{name: kubeSystemNamespace, source: "kubeadm"},
-	{name: "cert-manager", source: "cert-manager's default namespace, installed with CAPI"},
-	{name: "capi-system", source: "clusterctl init, before the deploy path"},
-	{name: "capnico-system", source: "deploy path item capnico"},
-	{name: "postgres", source: "deploy path item postgresql"},
-	{name: "temporal", source: "deploy path item temporal"},
-	{name: "spire-server", source: "deploy path item spire"},
-	// Not a release namespace: the spire chart's recommended layout puts its
-	// agent and CSI driver here, so no deploy path file names it as a release.
-	{name: "spire-system", source: "the spire chart's layout for its agent"},
-	{name: "nktp", source: "deploy path item nktp"},
-	// NVKE_CONTROLLER_NAMESPACE where the controller is not in nvke-controller,
-	// as for every other check that finds it.
-	{name: controller.Namespace(), source: "deploy path item controller"},
+//
+// The controller's namespace is passed in rather than read at package
+// initialization, because a validation profile sets it after that.
+func siteNamespaces(controllerNamespace string) []siteNamespace {
+	return []siteNamespace{
+		{name: kubeSystemNamespace, source: "kubeadm"},
+		{name: "cert-manager", source: "cert-manager's default namespace, installed with CAPI"},
+		{name: "capi-system", source: "clusterctl init, before the deploy path"},
+		{name: "capnico-system", source: "deploy path item capnico"},
+		{name: "postgres", source: "deploy path item postgresql"},
+		{name: "temporal", source: "deploy path item temporal"},
+		{name: "spire-server", source: "deploy path item spire"},
+		// Not a release namespace: the spire chart's recommended layout puts its
+		// agent and CSI driver here, so no deploy path file names it as a release.
+		{name: "spire-system", source: "the spire chart's layout for its agent"},
+		{name: "nktp", source: "deploy path item nktp"},
+		// NVKE_CONTROLLER_NAMESPACE where the controller is not in nvke-controller,
+		// as for every other check that finds it.
+		{name: controllerNamespace, source: "deploy path item controller"},
+	}
 }
 
 const (
@@ -115,19 +120,77 @@ type siteChecks struct {
 	// on a control-plane node, kubeadm's taint; any other taint that keeps
 	// pods off a node fails.
 	declaredTaints func(ctx context.Context) (map[string][]corev1.Taint, error)
+	// toleratedUnreadyNodes, set only on a tenant run whose readiness step
+	// accepted partial worker readiness under -e2e.min-worker-ready-percent,
+	// names worker nodes to exclude from the node Ready and DaemonSet checks.
+	toleratedUnreadyNodes func() map[string]bool
 	// certManager requires cert-manager: its Certificates checked, and an
 	// Issuer tried.
 	certManager bool
+	// scope, when set, holds the workload, pod, Certificate, Argo CD
+	// Application and CloudNativePG cluster checks to its namespaces.
+	scope siteScope
+	// scopeField names the profile field that sets scope, for reports.
+	scopeField string
+}
+
+// siteScope is the namespaces the scoped checks hold to. nil is the whole
+// cluster.
+type siteScope map[string]bool
+
+// splitScope divides items into those in scope, returned first, and those
+// outside it. A nil scope keeps every item in.
+func splitScope[T any](scope siteScope, items []T, namespace func(T) string) ([]T, []T) {
+	if scope == nil {
+		return items, nil
+	}
+	var in, out []T
+	for _, item := range items {
+		if scope[namespace(item)] {
+			in = append(in, item)
+		} else {
+			out = append(out, item)
+		}
+	}
+	return in, out
+}
+
+func unstructuredNamespace(object unstructured.Unstructured) string {
+	return object.GetNamespace()
+}
+
+// reportOutsideScope records what a scoped check found outside its scope,
+// as problems holds it when the spec ends, failed or not. It fails nothing:
+// on a shared cluster those namespaces are other teams'.
+func reportOutsideScope(check, field string, problems *[]string) {
+	DeferCleanup(func() {
+		if len(*problems) > 0 {
+			AddReportEntry(check+" outside "+field+", not failing the check", strings.Join(*problems, "\n"))
+		}
+	})
 }
 
 // siteLaneChecks are the site lane's: the stack's namespaces, and fail fast
 // so that a broken site cannot spend the minutes teardown needs.
-var siteLaneChecks = siteChecks{
-	namespaces:     siteNamespaces,
-	failFast:       true,
-	probeNamespace: "default",
-	probeImage:     probeImage{ref: kube.KubectlImage},
-	certManager:    true,
+func siteLaneChecks() siteChecks {
+	return siteChecks{
+		namespaces:     siteNamespaces(controller.Namespace()),
+		failFast:       true,
+		probeNamespace: "default",
+		probeImage:     probeImage{ref: kube.KubectlImage},
+		certManager:    true,
+	}
+}
+
+// siteLaneExpectations are what the site lane installs beyond what every
+// management cluster has: cert-manager, which comes with CAPI, and the stack's default
+// StorageClass. It installs no other optional component.
+func siteLaneExpectations(storageClass string) siteExpectations {
+	return siteExpectations{
+		section:        sectionManagementCluster,
+		components:     map[string]string{componentCertManager: siteComponentNamespaces[componentCertManager]},
+		storageClasses: []string{storageClass},
+	}
 }
 
 // probeImage is what every probe and server pod runs, and the Secrets its
@@ -220,12 +283,18 @@ func validateSitePostDeploy(resolve func() (site.Cluster, site.Spec, bool), chec
 					return err
 				}
 			}
-			return joinProblems("nodes", nodeProblems(nodes.Items, declared))
+			checkedNodes := nodes.Items
+			if checks.toleratedUnreadyNodes != nil {
+				checkedNodes, _ = filterOutToleratedK8sNodes(nodes.Items, checks.toleratedUnreadyNodes())
+			}
+			return joinProblems("nodes", nodeProblems(checkedNodes, declared))
 		}).WithContext(ctx).WithTimeout(siteCheck).WithPolling(sitePoll).Should(Succeed())
 	}, Label("readiness", "site-software"), NodeTimeout(siteCheck+time.Minute))
 
 	It("runs every workload the platform and the deploy path install", func(ctx SpecContext) {
 		connect()
+		var outside []string
+		reportOutsideScope("workloads", checks.scopeField, &outside)
 		Eventually(func(ctx context.Context) error {
 			var (
 				deployments  appsv1.DeploymentList
@@ -237,12 +306,28 @@ func validateSitePostDeploy(resolve func() (site.Cluster, site.Spec, bool), chec
 					return err
 				}
 			}
-			return joinProblems("workloads", workloadProblems(checks.namespaces, deployments.Items, statefulSets.Items, daemonSets.Items))
+			d, otherD := splitScope(checks.scope, deployments.Items, func(d appsv1.Deployment) string { return d.Namespace })
+			st, otherSt := splitScope(checks.scope, statefulSets.Items, func(st appsv1.StatefulSet) string { return st.Namespace })
+			ds, otherDs := splitScope(checks.scope, daemonSets.Items, func(ds appsv1.DaemonSet) string { return ds.Namespace })
+			toleratedDSUnready := 0
+			if checks.toleratedUnreadyNodes != nil {
+				if tolerated := checks.toleratedUnreadyNodes(); len(tolerated) > 0 {
+					var nodes corev1.NodeList
+					if err := c.List(ctx, &nodes); err != nil {
+						return err
+					}
+					_, toleratedDSUnready = filterOutToleratedK8sNodes(nodes.Items, tolerated)
+				}
+			}
+			outside = workloadProblems(nil, otherD, otherSt, otherDs)
+			return joinProblems("workloads", workloadProblemsWithToleratedNodes(checks.namespaces, d, st, ds, toleratedDSUnready))
 		}).WithContext(ctx).WithTimeout(siteSettle).WithPolling(sitePoll).Should(Succeed())
 	}, Label("readiness", "site-software"), NodeTimeout(siteSettle+time.Minute))
 
 	It("has no pod failing in any namespace", func(ctx SpecContext) {
 		connect()
+		var outside []string
+		reportOutsideScope("pods", checks.scopeField, &outside)
 		pods := func(ctx context.Context) error {
 			var (
 				pods corev1.PodList
@@ -258,6 +343,8 @@ func validateSitePostDeploy(resolve func() (site.Cluster, site.Spec, bool), chec
 			if excused > 0 {
 				GinkgoLogr.Info("pod check leaves out the runner's namespace and earlier validation probes", "namespace", checks.excusedNamespace, "pods", excused)
 			}
+			checked, other := splitScope(checks.scope, checked, func(pod corev1.Pod) string { return pod.Namespace })
+			outside = podProblems(other, jobs.Items)
 			return joinProblems("pods", podProblems(checked, jobs.Items))
 		}
 		Eventually(pods).WithContext(ctx).WithTimeout(siteSettle).WithPolling(sitePoll).Should(Succeed())
@@ -269,13 +356,23 @@ func validateSitePostDeploy(resolve func() (site.Cluster, site.Spec, bool), chec
 		if !checks.certManager {
 			Skip("the cluster is not expected to run cert-manager")
 		}
+		var outside []string
+		reportOutsideScope("certificates", checks.scopeField, &outside)
 		Eventually(func(ctx context.Context) error {
 			certificates := &unstructured.UnstructuredList{}
 			certificates.SetGroupVersionKind(schema.GroupVersionKind{Group: "cert-manager.io", Version: "v1", Kind: "CertificateList"})
 			if err := c.List(ctx, certificates); err != nil {
 				return err
 			}
-			return joinProblems("certificates", certificateProblems(certificates.Items))
+			in, other := splitScope(checks.scope, certificates.Items, unstructuredNamespace)
+			outside = nil
+			if len(other) > 0 {
+				outside = certificateProblems(other)
+			}
+			if checks.scope != nil && len(in) == 0 {
+				return joinProblems("certificates", []string{"none in a namespace " + checks.scopeField + " covers"})
+			}
+			return joinProblems("certificates", certificateProblems(in))
 		}).WithContext(ctx).WithTimeout(siteCheck).WithPolling(sitePoll).Should(Succeed())
 	}, Label("readiness", "site-software"), NodeTimeout(siteCheck+time.Minute))
 
@@ -510,6 +607,10 @@ func nodeReady(node corev1.Node) bool {
 // only on a ready pod: a Deployment scaled to zero, or a DaemonSet that
 // selects no node, is healthy but runs nothing.
 func workloadProblems(required []siteNamespace, deployments []appsv1.Deployment, statefulSets []appsv1.StatefulSet, daemonSets []appsv1.DaemonSet) []string {
+	return workloadProblemsWithToleratedNodes(required, deployments, statefulSets, daemonSets, 0)
+}
+
+func workloadProblemsWithToleratedNodes(required []siteNamespace, deployments []appsv1.Deployment, statefulSets []appsv1.StatefulSet, daemonSets []appsv1.DaemonSet, toleratedUnreadyNodes int) []string {
 	var problems []string
 	populated := map[string]bool{}
 	for _, d := range deployments {
@@ -533,7 +634,11 @@ func workloadProblems(required []siteNamespace, deployments []appsv1.Deployment,
 	for _, ds := range daemonSets {
 		s := ds.Status
 		populated[ds.Namespace] = populated[ds.Namespace] || s.NumberReady > 0
-		if s.ObservedGeneration < ds.Generation || s.NumberReady < s.DesiredNumberScheduled || s.NumberAvailable < s.DesiredNumberScheduled {
+		minReady := s.DesiredNumberScheduled
+		if toleratedUnreadyNodes > 0 && s.DesiredNumberScheduled > 0 {
+			minReady = max(1, s.DesiredNumberScheduled-int32(toleratedUnreadyNodes))
+		}
+		if s.ObservedGeneration < ds.Generation || s.NumberReady < minReady || s.NumberAvailable < minReady {
 			problems = append(problems, fmt.Sprintf("DaemonSet %s/%s: %d of %d ready, %d available",
 				ds.Namespace, ds.Name, s.NumberReady, s.DesiredNumberScheduled, s.NumberAvailable))
 		}
@@ -757,7 +862,7 @@ func healthCheckProblems(endpoint, body string) error {
 // so it does not count as a mismatch.
 func versionProblems(want, server string, nodes []corev1.Node) []string {
 	if want == "" {
-		return []string{"no expected Kubernetes version is set (" + siteKubernetesVersionEnv + ")"}
+		return []string{"no expected Kubernetes version is set (managementCluster.kubernetesVersion or " + siteKubernetesVersionEnv + ")"}
 	}
 	wanted, err := utilversion.ParseGeneric(want)
 	if err != nil {

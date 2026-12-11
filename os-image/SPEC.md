@@ -23,17 +23,19 @@ not the only allowed one.
 | SPIRE agent | `spire-agent` at `/usr/local/bin/spire-agent`, unit `spire-agent.service` **enabled**. Workload API socket at `unix:///tmp/spire-agent/public/api.sock` (the `nvke-agent` default). Installed from the `spire-agent` .deb built at bake time by [`packages/spire-agent/`](packages/spire-agent/), which also owns the two units, the first-boot renderer and its template; `dpkg -S` on any of those paths names that package. |
 | Unix workload attestor | SPIRE `WorkloadAttestor "unix"` so root `nvke-agent` can fetch an X.509 SVID. |
 | Node attestor | Whichever the instance can use, chosen on first boot: join-token (`NodeAttestor "join_token"`) when cloud-init supplied `SPIRE_JOIN_TOKEN`, TPM (`NodeAttestor "tpm"`, via `/usr/local/lib/spire-agent/tpm_attestor_agent`) otherwise. A site cluster attests its nodes by TPM and mints no join token, so an image that could only do join-token could not join one. This is separate from the FDE variant's use of TPM to seal the disk-encryption key. |
+| Optional IMDS node attestor | When supplied as a verified build input, the `spire-agent` package owns `/usr/local/lib/spire-agent/dsx-imds-node-attestor-agent` at mode 0755. CAPI/LaunchLayer may explicitly select `dsx_imds`; the service fails clearly if that selection lacks the binary, without fallback. Installing it does not change the default attestor. |
 | TPM identity tool | `/usr/local/bin/get_tpm_pubhash` for the image architecture. |
 | Calico manifests | An `nvke-cni-calico-manifests` Debian package is installed. |
-| Open vSwitch | NVIDIA's DOCA build, `doca-openvswitch-switch`, in kernel mode, installed at bake time from debs pinned by [`packages/doca-ovs/`](packages/doca-ovs/). It replaces Ubuntu's `openvswitch-switch` and keeps its units. DOCA's `ovs-exporter.service`, an unauthenticated metrics endpoint on TCP 6103, is **masked**. |
-| etcd data directory | `/var/lib/etcd` exists at mode `0700`, owned by a system `etcd` user and group created at bake time. kubeadm reuses the directory rather than creating its own `root:root` one, which is what CIS 1.1.12 checks. etcd itself still runs as root from `registry.k8s.io/etcd` as a static pod, so this changes what the node reports, not what etcd can do. |
-| `multipathd` | **Masked** — both `multipathd.service` and its socket. Ubuntu Server's installer leaves multipathd enabled, and with no blacklist it claims Longhorn's iSCSI-exported volumes (they present as `IET,VIRTUAL-DISK`) through device-mapper: `mkfs` then fails with `is apparently in use by the system; will not make a filesystem here` and newly provisioned volumes never format. No NVKE node boots from a multipath-backed disk, so nothing depends on it. Matches `node-images`' `packages` role, which disables the same unit. |
-| Background apt | **Masked** — `apt-daily.timer`, `apt-daily-upgrade.timer`, their services and `unattended-upgrades.service`. Ubuntu runs them a few minutes after first boot; the package job restarts journald, networkd and udevd, and a `systemctl daemon-reload` from kubeadm's kubelet-start phase in that window fails, so the kubelet never starts and the node's init or join is lost. Nodes take updates through a new image, never in place. |
+| Open vSwitch | NVIDIA's DOCA build, `doca-openvswitch-switch`, in kernel mode, installed at bake time from debs pinned by [`packages/doca-ovs/`](packages/doca-ovs/). It replaces Ubuntu's `openvswitch-switch` and keeps its units. DOCA's `ovs-exporter.service`, an unauthenticated metrics endpoint on TCP 6103, is **masked**, by a link the `nvke-node-sysconfig` package owns. |
+| etcd data directory | `/var/lib/etcd` exists at mode `0700`, owned by a system `etcd` user and group. The `nvke-node-sysconfig` package declares both (`sysusers.d` and `tmpfiles.d`), creates them at install, and `systemd-tmpfiles` corrects the directory's owner and mode again at every boot, without touching what is inside; the package never removes either. kubeadm reuses the directory rather than creating its own `root:root` one, which is what CIS 1.1.12 checks. etcd itself still runs as root from `registry.k8s.io/etcd` as a static pod, so this changes what the node reports, not what etcd can do. |
+| `multipathd` | **Masked** — both `multipathd.service` and its socket, by links the `nvke-node-sysconfig` package owns. Ubuntu Server's installer leaves multipathd enabled, and with no blacklist it claims Longhorn's iSCSI-exported volumes (they present as `IET,VIRTUAL-DISK`) through device-mapper: `mkfs` then fails with `is apparently in use by the system; will not make a filesystem here` and newly provisioned volumes never format. No NVKE node boots from a multipath-backed disk, so nothing depends on it. Matches `node-images`' `packages` role, which disables the same unit. |
+| Background apt | **Masked**, by links the `nvke-node-sysconfig` package owns — `apt-daily.timer`, `apt-daily-upgrade.timer`, their services and `unattended-upgrades.service`. Ubuntu runs them a few minutes after first boot; the package job restarts journald, networkd and udevd, and a `systemctl daemon-reload` from kubeadm's kubelet-start phase in that window fails, so the kubelet never starts and the node's init or join is lost. Nodes take updates through a new image, never in place. |
+| Ubuntu apt sources | The build's one `snapshot.ubuntu.com` snapshot (`ubuntu_snapshot` in `packer/variables.pkr.hcl`) and the local repo in `/usr/lib/nvke/debs`; no source names the live archive, except in a `ubuntu_source=archive` build, which takes the live archive in place of the snapshot. Every installed Ubuntu package is at a version that snapshot carries. A node that resolves Ubuntu dependencies at run time, for a third-party repository the agent adds, needs outbound access to the snapshot host and gets that snapshot's versions; see [docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md). |
 | erofs and dm-verity | 26.04 only. `erofs-utils` is installed, `/etc/modules-load.d/nvke-kata.conf` loads the `erofs` and `dm-verity` modules at boot, and the ext4 root filesystem has the `verity` feature. Kata Containers' erofs snapshotter needs all three: containerd converts image layers to erofs with dm-verity metadata, needs `mkfs.erofs` 1.8.2 or later (24.04 ships 1.7), and refuses to load its CRI plugin unless fs-verity works on `/var/lib/containerd`. It also needs containerd 2.2 or later, so Kubernetes 1.35 or later from `nvke-kubeadm-distro`. |
 | Unit ordering | `nvke-spire-configure.service` before `spire-agent.service` before `nvke-agent.service`. `nvke-agent` waits for the workload API socket before exec. |
 | First-boot renderer | `/usr/lib/nvke/spire-configure.sh`, driven by `nvke-spire-configure.service`. Renders `/etc/spire-agent/agent.conf` from instance identity. Does nothing unless `/etc/nke/spire.env` exists. |
-| Plugin checksum | `/etc/spire-agent/spire-agent.env` holds `TPM_PLUGIN_CHECKSUM`, written by the .deb's postinst from the plugin it installed. `spire-agent.service` runs with `-expandEnv`, so an `agent.conf` that cloud-init wrote with the literal `${TPM_PLUGIN_CHECKSUM}` resolves against this image's own plugin. The two config paths are exclusive: a profile supplies `agent.conf` and no `/etc/nke/spire.env`, or it supplies `/etc/nke/spire.env` and the renderer writes `agent.conf`. |
-| Conntrack limits | `conntrack-tune.service` **enabled** (`WantedBy=sysinit.target`), ordered after `systemd-modules-load.service` and before `systemd-sysctl.service`. At every boot `/usr/lib/nvke/configure-conntrack.sh` writes `/run/sysctl.d/10-nke-conntrack.conf`, raising `net.netfilter.nf_conntrack_max` and `nf_conntrack_buckets` to `min(max(RAM_MiB × 64, 1024), 600000)` wherever that is above the kernel's value, and `systemd-sysctl` applies it. `/etc/sysctl.d/10-nke-conntrack-timeouts.conf` sets `nf_conntrack_tcp_timeout_time_wait` to 60s. `/etc/modules-load.d/nf_conntrack.conf` loads `nf_conntrack` at boot. See [Conntrack limits](#conntrack-limits). |
+| Plugin checksum | `/etc/spire-agent/spire-agent.env` holds `TPM_PLUGIN_CHECKSUM` and, when the optional IMDS executable is present, `DSX_IMDS_PLUGIN_CHECKSUM`, written by the .deb's postinst from the plugin it installed. `spire-agent.service` runs with `-expandEnv`, so an `agent.conf` that cloud-init wrote with the literal `${TPM_PLUGIN_CHECKSUM}` resolves against this image's own plugin. The two config paths are exclusive: a profile supplies `agent.conf` and no `/etc/nke/spire.env`, or it supplies `/etc/nke/spire.env` and the renderer writes `agent.conf`. |
+| Conntrack limits | `conntrack-tune.service` **enabled** (`WantedBy=sysinit.target`), ordered after `systemd-modules-load.service` and before `systemd-sysctl.service`. At every boot `/usr/lib/nvke/configure-conntrack.sh` writes `/run/sysctl.d/50-nvke-conntrack.conf`, raising `net.netfilter.nf_conntrack_max` and `nf_conntrack_buckets` to `min(max(RAM_MiB × 64, 1024), 600000)` wherever that is above the kernel's value, and `systemd-sysctl` applies it. `/usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf` sets `nf_conntrack_tcp_timeout_time_wait` to 60s. `/usr/lib/modules-load.d/50-nvke-conntrack.conf` loads `nf_conntrack` at boot. The `nvke-node-sysconfig` package owns the unit, the script and both files. See [Conntrack limits](#conntrack-limits). |
 
 ### Conntrack limits
 
@@ -47,7 +49,7 @@ How the values are applied:
 - `conntrack-tune.service` runs early in boot, after
   `systemd-modules-load.service` has loaded `nf_conntrack` and before
   `systemd-sysctl.service`. It computes the target from the booting node's
-  `MemTotal` and writes `/run/sysctl.d/10-nke-conntrack.conf` with only the
+  `MemTotal` and writes `/run/sysctl.d/50-nvke-conntrack.conf` with only the
   keys the target raises. When the kernel is already at or above the target,
   it writes no file, so it never lowers the kernel's value.
 - `systemd-sysctl.service` applies that file along with every other
@@ -56,20 +58,20 @@ How the values are applied:
 - The file lives in `/run`, which is emptied at every boot and is never part
   of the image. The value therefore always comes from the RAM of the node that
   is booting, never from the VM that built the image.
-- `/etc/sysctl.d/10-nke-conntrack-timeouts.conf` sets TIME_WAIT to 60s, the
+- `/usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf` sets TIME_WAIT to 60s, the
   TIME_WAIT Linux keeps for its own closed TCP sockets. The cost is that a FIN
   retransmitted after 60s with no packets no longer matches its connection,
   so it is not NATed; the file's comment explains when that happens. The UDP
   stream timeout stays at the kernel's default of 120s.
 - `sysctl.d` files apply in file-name order, and the last value set for a key
-  wins. Both files use the `10-` prefix so that they sort before the files
-  operators normally add: a value in any later-sorting file, such as
-  `60-conntrack.conf` or `99-local.conf`, overrides them, higher or lower. A
-  same-named file in `/etc/sysctl.d` replaces the generated one outright.
+  wins. Both files use the `50-` prefix, which sorts after Ubuntu's `10-` to
+  `49-` files and before the `60-` to `99-` files operators normally add: a
+  value in any later-sorting file, such as `60-conntrack.conf` or
+  `99-local.conf`, overrides them, higher or lower. A same-named file in
+  `/etc/sysctl.d` replaces the packaged one outright.
 
-These files ship only in this image. Packer installs them as loose files, not
-from a package, so nodes built from another image, or imaged before this
-change, do not get them, and package updates cannot change them.
+The `nvke-node-sysconfig` package ships these files and the image build installs
+it. Nodes built from another image do not have them.
 
 The image cannot know which CNI a node will run, so the value it sets is the
 same for both; what happens next depends on whether the cluster runs
@@ -147,7 +149,7 @@ It satisfies everything above, plus:
 | Passphrase removal | The build-time LUKS passphrase slot is removed once the TPM bind is verified unsealable. After that, the volume unlocks **only** via that node's TPM — moving the disk to different hardware, or losing the TPM state, makes it unrecoverable by design. |
 | No key material off-image | The only secret on the cidata/autoinstall medium is the shared build-time passphrase (documented default, not a per-node secret); no per-node key, join token, or TPM-derived material is ever written to cloud-init, user-data, or the genesis medium. |
 | Unattended first unlock | `GRUB_CMDLINE_LINUX_DEFAULT` carries `luks.key=<passphrase>` (build-time, same shared default) until `luks-tpm-firstboot.sh` strips it post-bind; `files/luks/luks-cmdline-script` reads it. Matches how production feeds an iPXE `luks.key=` kernel parameter. |
-| Serial console | `GRUB_CMDLINE_LINUX` carries `console=tty0 console=ttyS0,115200`, so boot/kernel messages (including any LUKS prompt) reach a serial console, not only the VGA framebuffer. |
+| Serial console | `nvke-node-boot`'s `configure-console.sh` writes `/etc/default/grub.d/50-nvke-console.cfg`, so `GRUB_CMDLINE_LINUX` carries `console=tty0 console=ttyS0,115200` (`ttyAMA0` on arm64, or the build's `SERIAL_CONSOLE`). Boot/kernel messages (including any LUKS prompt) reach a serial console, not only the VGA framebuffer. |
 | Node replacement | Each new node image boot re-runs first-boot binding against its own local TPM — no old-TPM/new-TPM migration step exists or is needed. |
 
 ## Must have (non-FDE variant, no encryption)
@@ -160,7 +162,7 @@ parity is intentional.
 |---|---|
 | Root volume | Plain LVM (`ubuntu-vg`/`ubuntu-lv`), no LUKS container. The root filesystem has a configurable cloud-image label. Its default is `cloudimg-rootfs`. |
 | Storage growth | `lvm-growth-firstboot.service` grows the partition, PV, LV, and filesystem to the target disk's full size on first boot. |
-| Serial console | Same `console=tty0 console=ttyS0,115200` GRUB parameter as the FDE variant (installer-based images otherwise carry no `console=` at all). |
+| Serial console | Same `console=tty0 console=ttyS0,115200` GRUB parameter as the FDE variant, written by `nvke-node-boot`'s `configure-console.sh` (the installer's own `console=`, on the first UART, is removed from the command line, so the build's device is the last one). |
 
 ## Identity rules (runtime)
 
@@ -187,7 +189,7 @@ server, not this image.
 | Agent env | `/etc/default/nvke-agent` (`AGENT_ARGS`) |
 | SPIRE config | `/etc/spire-agent/agent.conf` (rendered, not a baked secret) |
 | SPIRE data | `/var/lib/spire-agent` |
-| Conntrack tuning | `/usr/lib/nvke/configure-conntrack.sh` writes `/run/sysctl.d/10-nke-conntrack.conf` (logs to `journalctl -u conntrack-tune`); TIME_WAIT in `/etc/sysctl.d/10-nke-conntrack-timeouts.conf` |
+| Conntrack tuning | `/usr/lib/nvke/configure-conntrack.sh` writes `/run/sysctl.d/50-nvke-conntrack.conf` (logs to `journalctl -u conntrack-tune`); TIME_WAIT in `/usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf` |
 
 ## Out of scope for this image
 
