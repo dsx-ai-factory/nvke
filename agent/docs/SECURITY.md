@@ -35,7 +35,7 @@ RPC implementations are under `internal/agent/`.
   private key gives its holder admin access to the cluster.
 - The one-time private key a joining control-plane node holds in memory for
   one shared-material relay attempt.
-- The recorded PKI cluster ID in `/var/lib/nvke/pki-cluster-id`.
+- The cluster-ID pin, in `/var/lib/nvke/shared-material-cluster-id`.
 - SPIFFE X.509 SVIDs and the SPIRE workload API trust root.
 - `/var/lib/nvke/state.json`, including lifecycle and operation state.
 - Kubernetes static pod manifests and cluster RBAC resources.
@@ -100,20 +100,21 @@ are `BeginSharedMaterialReceive`, `ExportSharedMaterial`,
 can get a control-plane node's CA and service-account keys from
 `ExportSharedMaterial`, sealed to its own key.
 
-The recorded cluster ID limits which cluster a node serves. The agent records
-`cluster_id` during `InitControlPlane`, during an `ExecuteKubeadmInit` that sets
-`relay_shared_material`, or after installing shared material. A successful
-`ExecuteKubeadmReset` clears the ID. The agent returns `FailedPrecondition` for
-these cases.
+The cluster-ID pin limits which cluster a node serves. A node pins the
+`cluster_id` of an `ExecuteKubeadmInit` that sets `relay_shared_material`, or of
+a successful `InstallSharedMaterial`. `ExecuteKubeadmReset` clears it when
+`kubeadm reset` succeeds. These requests return `FailedPrecondition`:
 
-- `ExportSharedMaterial` without a matching recorded cluster ID.
-- `InitControlPlane`, `InstallSharedMaterial`, or a relay `ExecuteKubeadmInit`
-  with a conflicting recorded cluster ID.
+- `ExportSharedMaterial` on a node with no pin, or for another cluster.
+- `InstallSharedMaterial`, or a relay `ExecuteKubeadmInit`, on a node pinned to
+  another cluster.
+- A relay `ExecuteKubeadmInit` on a node that holds shared material but no pin.
 - `InstallSharedMaterial` for a cluster other than the one
   `BeginSharedMaterialReceive` recorded.
 
-This check prevents misrouted requests from moving keys across clusters.
-Authorized callers can still request keys for the node's recorded cluster.
+The pin stops a misrouted request from moving one cluster's keys to another
+cluster's node. It does not stop an authorized caller that names the node's own
+cluster.
 
 ### 2. Plaintext gRPC enabled outside development
 
@@ -165,11 +166,11 @@ and must not be logged. Callers must protect responses from `GetKubeconfig`,
 `GetSupportBundle`, redact logs, and rotate exposed credentials immediately.
 
 The CA and service-account keys travel in `ExportSharedMaterial` responses and
-`InstallSharedMaterial` requests as HPKE ciphertext that only the joining
-node's one-time key opens. That key never leaves the node. The relay handlers
-log no request or response payload. Their errors name the file and the check
-that failed, never the contents, because the audit interceptor logs every error
-string.
+`InstallSharedMaterial` requests as HPKE ciphertext sealed to the key the caller
+supplies. The controller supplies the joining node's one-time key, which never
+leaves the node. The relay handlers log no request or response payload. Their
+errors name the file and the check that failed, never the contents, because the
+audit interceptor logs every error string.
 
 ### 6. Unsafe or inconsistent control-plane mutation
 

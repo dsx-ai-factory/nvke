@@ -397,18 +397,19 @@ type NodeAgentClient interface {
 	// relay returns Unimplemented for every relay RPC.
 	BeginSharedMaterialReceive(ctx context.Context, in *BeginSharedMaterialReceiveRequest, opts ...grpc.CallOption) (*BeginSharedMaterialReceiveResponse, error)
 	// ExportSharedMaterial seals this node's shared material to recipient for
-	// cluster_id. It fails with FailedPrecondition when the node has no shared
-	// material or its recorded cluster ID is absent or differs from cluster_id.
-	// An invalid recipient public key or an attestation returns InvalidArgument.
+	// cluster_id. It fails with FailedPrecondition when this node has pinned no
+	// cluster or another cluster, or holds no shared material, and with
+	// InvalidArgument for a recipient whose public key doesn't parse or that
+	// carries an attestation.
 	ExportSharedMaterial(ctx context.Context, in *ExportSharedMaterialRequest, opts ...grpc.CallOption) (*ExportSharedMaterialResponse, error)
 	// InstallSharedMaterial opens sealed with the pending one-time key, which it
 	// destroys, checks each private key against its certificate or public key,
-	// writes the material to the PKI directory, and records cluster_id. It fails
+	// writes the material to the PKI directory, and pins cluster_id. It fails
 	// with Aborted when no pending key opens sealed; a new
-	// BeginSharedMaterialReceive starts over. It fails with FailedPrecondition
-	// when cluster_id conflicts with the recorded cluster ID or the pending
-	// receive request, or when the material fails validation or differs from
-	// the material already installed.
+	// BeginSharedMaterialReceive starts over. It fails with FailedPrecondition on
+	// a node pinned to another cluster, for a cluster_id other than the one
+	// BeginSharedMaterialReceive recorded, or when the material fails its checks
+	// or differs from the material already installed.
 	InstallSharedMaterial(ctx context.Context, in *InstallSharedMaterialRequest, opts ...grpc.CallOption) (*InstallSharedMaterialResponse, error)
 	// GetKubeadmJoinCommand returns a worker join command with a fresh
 	// token and the CA hash. Unlike UpdateAndFetchKubeAdmJoinStrings, it
@@ -417,16 +418,16 @@ type NodeAgentClient interface {
 	// InitControlPlane starts bootstrapping the first control-plane host of a
 	// cluster as an asynchronous operation and returns its status. Repeating the
 	// request with the same operation_id returns the operation's current status,
-	// and starts it again if an agent restart interrupted it. Init records the
-	// cluster ID before creating shared PKI. Init rejects existing shared PKI
-	// without a recorded cluster ID, or a cluster ID for another cluster.
+	// and starts it again if an agent restart interrupted it. Init pins the
+	// cluster ID before creating shared PKI. It rejects a node that holds shared
+	// PKI but no pin, or is pinned to another cluster.
 	InitControlPlane(ctx context.Context, in *InitControlPlaneRequest, opts ...grpc.CallOption) (*InitControlPlaneResponse, error)
 	// JoinControlPlane starts bootstrapping an additional control-plane host. The
 	// agent adds the host's etcd member as a learner through
 	// existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
 	// and the operation succeeds after the learner is promoted to a voter. The
 	// relay must have installed shared PKI for cluster_id before starting a join;
-	// a missing or different recorded cluster ID returns FailedPrecondition.
+	// a node pinned to no cluster or another cluster returns FailedPrecondition.
 	JoinControlPlane(ctx context.Context, in *JoinControlPlaneRequest, opts ...grpc.CallOption) (*JoinControlPlaneResponse, error)
 }
 
@@ -1390,18 +1391,19 @@ type NodeAgentServer interface {
 	// relay returns Unimplemented for every relay RPC.
 	BeginSharedMaterialReceive(context.Context, *BeginSharedMaterialReceiveRequest) (*BeginSharedMaterialReceiveResponse, error)
 	// ExportSharedMaterial seals this node's shared material to recipient for
-	// cluster_id. It fails with FailedPrecondition when the node has no shared
-	// material or its recorded cluster ID is absent or differs from cluster_id.
-	// An invalid recipient public key or an attestation returns InvalidArgument.
+	// cluster_id. It fails with FailedPrecondition when this node has pinned no
+	// cluster or another cluster, or holds no shared material, and with
+	// InvalidArgument for a recipient whose public key doesn't parse or that
+	// carries an attestation.
 	ExportSharedMaterial(context.Context, *ExportSharedMaterialRequest) (*ExportSharedMaterialResponse, error)
 	// InstallSharedMaterial opens sealed with the pending one-time key, which it
 	// destroys, checks each private key against its certificate or public key,
-	// writes the material to the PKI directory, and records cluster_id. It fails
+	// writes the material to the PKI directory, and pins cluster_id. It fails
 	// with Aborted when no pending key opens sealed; a new
-	// BeginSharedMaterialReceive starts over. It fails with FailedPrecondition
-	// when cluster_id conflicts with the recorded cluster ID or the pending
-	// receive request, or when the material fails validation or differs from
-	// the material already installed.
+	// BeginSharedMaterialReceive starts over. It fails with FailedPrecondition on
+	// a node pinned to another cluster, for a cluster_id other than the one
+	// BeginSharedMaterialReceive recorded, or when the material fails its checks
+	// or differs from the material already installed.
 	InstallSharedMaterial(context.Context, *InstallSharedMaterialRequest) (*InstallSharedMaterialResponse, error)
 	// GetKubeadmJoinCommand returns a worker join command with a fresh
 	// token and the CA hash. Unlike UpdateAndFetchKubeAdmJoinStrings, it
@@ -1410,16 +1412,16 @@ type NodeAgentServer interface {
 	// InitControlPlane starts bootstrapping the first control-plane host of a
 	// cluster as an asynchronous operation and returns its status. Repeating the
 	// request with the same operation_id returns the operation's current status,
-	// and starts it again if an agent restart interrupted it. Init records the
-	// cluster ID before creating shared PKI. Init rejects existing shared PKI
-	// without a recorded cluster ID, or a cluster ID for another cluster.
+	// and starts it again if an agent restart interrupted it. Init pins the
+	// cluster ID before creating shared PKI. It rejects a node that holds shared
+	// PKI but no pin, or is pinned to another cluster.
 	InitControlPlane(context.Context, *InitControlPlaneRequest) (*InitControlPlaneResponse, error)
 	// JoinControlPlane starts bootstrapping an additional control-plane host. The
 	// agent adds the host's etcd member as a learner through
 	// existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
 	// and the operation succeeds after the learner is promoted to a voter. The
 	// relay must have installed shared PKI for cluster_id before starting a join;
-	// a missing or different recorded cluster ID returns FailedPrecondition.
+	// a node pinned to no cluster or another cluster returns FailedPrecondition.
 	JoinControlPlane(context.Context, *JoinControlPlaneRequest) (*JoinControlPlaneResponse, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }

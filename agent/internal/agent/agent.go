@@ -256,10 +256,11 @@ type NodeAgentServer struct {
 	// contextRunner overrides, in tests, the context-aware runner that
 	// GetKubeadmJoinCommand uses. Nil means ExecRunner.
 	contextRunner nvkeutils.ContextCommandRunner
-	// clusterID records which cluster owns this node's shared PKI. Init and
-	// InstallSharedMaterial set it, and a successful reset clears it. mu
-	// protects the in-memory value, which is persisted in clusterIDFile.
-	clusterID string
+	// clusterPin, under mu, is the cluster whose shared material this node
+	// holds, as saved in clusterPinFile. A relay init or a successful
+	// InstallSharedMaterial sets it, and a successful ExecuteKubeadmReset
+	// clears it. Empty means no pin.
+	clusterPin string
 
 	// ControlPlaneEndpointGate takes this node out of a control-plane load
 	// balancer the node does not run. The zero value means no gate.
@@ -513,7 +514,7 @@ func NewNodeAgentServer(doMlx5Rescan bool, bundleServerURL, indexFileURL, cniIma
 		}
 	}
 
-	server.loadClusterID()
+	server.loadClusterPin()
 
 	// Deliberately outside the branch above, and ungated by CompletedPhases.
 	// disableKubeletSelfRegistration needs the state file to know whether the
@@ -863,22 +864,16 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 		return nil, status.Error(codes.FailedPrecondition, bundleIndexUnconfiguredMessage(s.BundleServerURL))
 	}
 
-	clusterID, err := relayInitClusterID(req)
+	pin, err := initClusterPin(req)
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		return nil, sharedMaterialError("ExecuteKubeadmInit", invalidRequest(err))
 	}
 
 	s.mu.Lock()
-	if clusterID != uuid.Nil {
-		// Save the cluster ID before starting kubeadm. The agent needs the
-		// recorded ID to export this cluster's shared PKI after a restart.
-		if err := checkClusterIDConflict(s.clusterID, clusterID); err != nil {
+	if pin != uuid.Nil {
+		if err := s.pinForInitLocked(pin); err != nil {
 			s.mu.Unlock()
-			return nil, status.Error(codes.FailedPrecondition, err.Error())
-		}
-		if err := s.setClusterIDLocked(clusterID.String()); err != nil {
-			s.mu.Unlock()
-			return nil, status.Error(codes.Internal, err.Error())
+			return nil, sharedMaterialError("ExecuteKubeadmInit", err)
 		}
 	}
 	s.NodeStatus.Role = ControlPlaneRole
@@ -904,9 +899,10 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 	return resp, nil
 }
 
-// relayInitClusterID returns the cluster ID to record for a relay init, or
-// uuid.Nil for a legacy init.
-func relayInitClusterID(req *pb.KubeadmInitRequest) (uuid.UUID, error) {
+// initClusterPin returns the cluster ID a relay init pins, or uuid.Nil for a
+// legacy init. A relay init must carry its cluster ID: a node that pins none
+// refuses every export.
+func initClusterPin(req *pb.KubeadmInitRequest) (uuid.UUID, error) {
 	if !req.GetRelaySharedMaterial() {
 		return uuid.Nil, nil
 	}
@@ -1390,11 +1386,12 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	output, err := s.Runner.Run("kubeadm", cmdArgs, &nvkeutils.CommandOptions{})
 	slog.Info("kubeadm reset finished", "duration", time.Since(start).String(), "cmdArgs", cmdArgs, "err", err, "output", string(output))
 	s.mu.Lock()
-	var clusterIDErr error
+	// A reset releases the node from its cluster, so it may join another.
+	var pinErr error
 	if err == nil {
-		if clearErr := s.setClusterIDLocked(""); clearErr != nil {
-			clusterIDErr = status.Errorf(codes.Internal, "clear PKI cluster ID: %v", clearErr)
-			err = clusterIDErr
+		if clearErr := s.setClusterPinLocked(""); clearErr != nil {
+			pinErr = status.Errorf(codes.Internal, "clear the cluster pin: %v", clearErr)
+			err = pinErr
 		}
 	}
 	if err != nil {
@@ -1423,8 +1420,8 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 		s.mu.Unlock()
 	}
 
-	if clusterIDErr != nil {
-		return nil, clusterIDErr
+	if pinErr != nil {
+		return nil, pinErr
 	}
 	return &pb.KubeadmResetStatusResponse{}, nil
 }
@@ -1573,13 +1570,14 @@ func parsePreflightLine(line, prefix string) (string, string) {
 	return name, msg
 }
 
+// cleanupCNIFiles removes the OVN databases and the CNI configuration under
+// root.
 func cleanupCNIFiles(root string) error {
-	ovsDir := filepath.Join(root, "/var/lib/openvswitch")
-	_, err := os.Stat(ovsDir)
+	_, err := os.Stat(filepath.Join(root, "/var/lib/openvswitch"))
 	if os.IsNotExist(err) {
 		return nil
 	}
-	ovsMatches, err := filepath.Glob(filepath.Join(ovsDir, "ovn*.db"))
+	ovsMatches, err := filepath.Glob(filepath.Join(root, "/var/lib/openvswitch", "ovn*.db"))
 	if err != nil {
 		return fmt.Errorf("error finding files: %v", err)
 	}

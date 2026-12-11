@@ -158,10 +158,17 @@ func TestInstallFailures(t *testing.T) {
 	t.Run("key that doesn't match its certificate", func(t *testing.T) {
 		mismatched := bundle
 		mismatched.CAKey = other.CAKey
-		source, _ := New(&memoryStore{bundle: &mismatched})
+		plaintext, err := mismatched.Marshal()
+		require.NoError(t, err)
 		joinerStore := &memoryStore{}
 		_, joiner := New(joinerStore)
-		err := relay(t, source, joiner, uuid.New())
+		clusterID := uuid.New()
+		recipient, err := joiner.BeginReceive(ctx, clusterID)
+		require.NoError(t, err)
+		sealed, err := sealing.NewHPKE().Seal(ctx, plaintext, toSealingRecipient(recipient), clusterID)
+		require.NoError(t, err)
+
+		err = joiner.Install(ctx, Sealed(sealed), clusterID)
 		require.ErrorIs(t, err, ErrRejected)
 		require.ErrorIs(t, err, material.ErrMismatch)
 		assert.Nil(t, joinerStore.bundle)
@@ -301,6 +308,24 @@ func TestExportRejectsAnEmptyFile(t *testing.T) {
 
 	require.ErrorIs(t, err, ErrRejected)
 	require.ErrorIs(t, err, material.ErrMalformed)
+	assert.Empty(t, sealed.Payload)
+}
+
+// A source whose key doesn't match its certificate sends nothing, so the
+// controller moves to the next source.
+func TestExportRejectsAMismatchedKey(t *testing.T) {
+	mismatched := materialtest.NewBundle(t, "")
+	mismatched.CAKey = materialtest.NewBundle(t, "").CAKey
+	source, _ := New(&memoryStore{bundle: &mismatched})
+	_, joiner := New(&memoryStore{})
+	clusterID := uuid.New()
+	recipient, err := joiner.BeginReceive(context.Background(), clusterID)
+	require.NoError(t, err)
+
+	sealed, err := source.Export(context.Background(), recipient, clusterID)
+
+	require.ErrorIs(t, err, ErrRejected)
+	require.ErrorIs(t, err, material.ErrMismatch)
 	assert.Empty(t, sealed.Payload)
 }
 

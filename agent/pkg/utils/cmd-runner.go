@@ -8,6 +8,7 @@ import (
 	"context"
 	"io"
 	"log"
+	"log/slog"
 	"os"
 	"os/exec"
 	"syscall"
@@ -127,7 +128,7 @@ func (r *ExecRunner) RunSplitOutput(name string, args []string, opts *CommandOpt
 // RunContext runs a command with separate stdout and stderr, and kills it
 // when ctx is done. The returned error is ctx.Err() when ctx ended the command.
 func (r *ExecRunner) RunContext(ctx context.Context, name string, args []string, opts *CommandOptions) (CommandOutput, error) {
-	log.Printf("attempting to run command: name=%s, args=%v\n", name, redact.Args(args))
+	slog.Info("attempting to run command", "name", name, "args", redact.Args(args))
 
 	cmd := exec.CommandContext(ctx, name, args...)
 	var stdout bytes.Buffer

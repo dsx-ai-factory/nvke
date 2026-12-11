@@ -153,8 +153,8 @@ samples/            # Sample configurations and clients
 docs/               # Design and security context docs
 ```
 
-`material` and `sealing` never import each other, gRPC or the agent proto. Only
-`relayops` imports both. Depguard rules in `.golangci.yml` enforce this.
+`material` and `sealing` never import each other, gRPC or the agent proto.
+Depguard rules in `.golangci.yml` enforce this. `relayops` composes the two.
 
 ## Code Conventions
 
@@ -185,7 +185,7 @@ docs/               # Design and security context docs
 |------|---------|
 | `internal/agent/agent.go` | Main NodeAgent gRPC server implementation |
 | `internal/agent/status.go` | Node status management and persistence |
-| `internal/agent/shared_material.go` | Shared-material relay handlers and the recorded cluster ID |
+| `internal/agent/shared_material.go` | Shared-material relay handlers and the cluster-ID pin |
 | `pkg/agent/proto/node_agent.proto` | gRPC service definitions |
 | `pkg/utils/bundles.go` | Bundle fetching and installation logic |
 | `pkg/utils/cmd-runner.go` | Command execution abstraction |

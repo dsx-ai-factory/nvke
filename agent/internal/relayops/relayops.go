@@ -8,7 +8,7 @@
 //   - Installer.BeginReceive and Installer.Install run on a joining
 //     control-plane node.
 //
-// It is the only package that imports both, and it exposes no sealing type.
+// It exposes no sealing type.
 // Errors name the file and the check that failed, never the contents.
 package relayops
 
@@ -66,8 +66,9 @@ type Exporter struct {
 	sealer sealing.Sealer
 }
 
-// Export reads the shared material from the PKI directory and seals it to
-// the Recipient for clusterID.
+// Export reads the shared material from the PKI directory, checks that each
+// private key matches its certificate or public key, and seals it to the
+// Recipient for clusterID.
 func (e *Exporter) Export(ctx context.Context, to Recipient, clusterID uuid.UUID) (Sealed, error) {
 	bundle, err := e.store.Read()
 	if errors.Is(err, fs.ErrNotExist) {
@@ -76,6 +77,9 @@ func (e *Exporter) Export(ctx context.Context, to Recipient, clusterID uuid.UUID
 	}
 	if err != nil {
 		return Sealed{}, classify(fmt.Errorf("reading shared material: %w", err))
+	}
+	if err := bundle.CheckKeys(); err != nil {
+		return Sealed{}, classify(err)
 	}
 	plaintext, err := bundle.Marshal()
 	if err != nil {

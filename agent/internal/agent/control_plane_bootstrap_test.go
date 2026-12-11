@@ -27,31 +27,31 @@ const (
 
 func TestInitControlPlanePKIClusterID(t *testing.T) {
 	tests := []struct {
-		name                 string
-		clusterID            string
-		files                map[string]string
-		clusterIDDirDangling bool
-		code                 codes.Code
-		message              string
+		name           string
+		clusterID      string
+		files          map[string]string
+		pinDirDangling bool
+		code           codes.Code
+		message        string
 	}{
-		{name: "records the cluster ID before bootstrap commands", clusterID: spikeClusterID},
+		{name: "pins the cluster before bootstrap commands", clusterID: spikeClusterID},
 		{
-			name: "resumes with the recorded cluster ID and existing PKI", clusterID: spikeClusterID,
-			files: map[string]string{clusterIDFile: spikeClusterID, pkiDir + "/ca.crt": "existing"},
+			name: "resumes with the pinned cluster and existing PKI", clusterID: spikeClusterID,
+			files: map[string]string{clusterPinFile: spikeClusterID, pkiDir + "/ca.crt": "existing"},
 		},
 		{
 			name: "rejects a different cluster", clusterID: otherSpikeClusterID,
-			files: map[string]string{clusterIDFile: spikeClusterID},
-			code:  codes.FailedPrecondition, message: "does not match the requested cluster",
+			files: map[string]string{clusterPinFile: spikeClusterID},
+			code:  codes.FailedPrecondition, message: "pinned to cluster",
 		},
 		{
-			name: "rejects even partial PKI without a recorded cluster ID", clusterID: spikeClusterID,
+			name: "rejects even partial PKI without a pin", clusterID: spikeClusterID,
 			files: map[string]string{pkiDir + "/etcd/ca.key": "existing"},
 			code:  codes.FailedPrecondition, message: "etcd/ca.key",
 		},
 		{
-			name: "fails before bootstrap if the cluster ID cannot be recorded", clusterID: spikeClusterID,
-			clusterIDDirDangling: true, code: codes.Internal, message: "write PKI cluster ID",
+			name: "fails before bootstrap if the pin cannot be saved", clusterID: spikeClusterID,
+			pinDirDangling: true, code: codes.Internal, message: "save the cluster pin",
 		},
 		{name: "requires a cluster ID", code: codes.InvalidArgument, message: "cluster_id is not a UUID"},
 	}
@@ -61,19 +61,19 @@ func TestInitControlPlanePKIClusterID(t *testing.T) {
 			for path, content := range tt.files {
 				writeControlPlaneTestFile(t, root, path, content)
 			}
-			clusterIDPath := filepath.Join(root, clusterIDFile)
-			if tt.clusterIDDirDangling {
-				dir := filepath.Dir(clusterIDPath)
+			pinPath := filepath.Join(root, clusterPinFile)
+			if tt.pinDirDangling {
+				dir := filepath.Dir(pinPath)
 				require.NoError(t, os.MkdirAll(filepath.Dir(dir), 0o755))
 				require.NoError(t, os.Symlink(filepath.Join(root, "absent"), dir))
 			}
 			runner := &MockRunner{Runners: []runner{
 				func(_ string, _ []string, _ *nvkeutils.CommandOptions) (bool, []byte, error) {
-					recorded, err := os.ReadFile(clusterIDPath)
-					if err != nil || strings.TrimSpace(string(recorded)) != tt.clusterID {
-						return true, nil, errors.New("bootstrap command ran without the expected recorded cluster ID")
+					pinned, err := os.ReadFile(pinPath)
+					if err != nil || strings.TrimSpace(string(pinned)) != tt.clusterID {
+						return true, nil, errors.New("bootstrap command ran without the expected pin")
 					}
-					return true, nil, errors.New("recorded cluster ID observed before first bootstrap command")
+					return true, nil, errors.New("pin observed before first bootstrap command")
 				},
 			}}
 			server := &NodeAgentServer{RootPath: root, Runner: runner}
@@ -85,19 +85,19 @@ func TestInitControlPlanePKIClusterID(t *testing.T) {
 					KubeadmConfig: "test config",
 				},
 			}
-			server.loadClusterID()
+			server.loadClusterPin()
 			_, err := server.InitControlPlane(t.Context(), req)
 			if tt.code != codes.OK {
 				require.Equal(t, tt.code, status.Code(err))
 				assert.ErrorContains(t, err, tt.message)
 				assert.Zero(t, runner.RunCalls)
 				assert.NoFileExists(t, filepath.Join(root, controlPlaneBootstrapConfigPath))
-				if original, exists := tt.files[clusterIDFile]; exists {
-					got, err := os.ReadFile(clusterIDPath)
+				if original, exists := tt.files[clusterPinFile]; exists {
+					got, err := os.ReadFile(pinPath)
 					require.NoError(t, err)
 					assert.Equal(t, original, string(got))
 				} else {
-					assert.NoFileExists(t, clusterIDPath)
+					assert.NoFileExists(t, pinPath)
 				}
 				return
 			}
@@ -106,13 +106,13 @@ func TestInitControlPlanePKIClusterID(t *testing.T) {
 				op, err := server.getNodeAgentOperation(nodeAgentOperationSpec{ID: "init", Type: operationTypeControlPlaneBootstrap})
 				if assert.NoError(c, err) {
 					assert.Equal(c, NodeAgentOperationPhaseFailed, op.Phase)
-					assert.Contains(c, op.ErrorMessage, "recorded cluster ID observed before first bootstrap command")
+					assert.Contains(c, op.ErrorMessage, "pin observed before first bootstrap command")
 				}
 			}, time.Second, time.Millisecond)
-			assert.Equal(t, tt.clusterID, server.recordedClusterID())
+			assert.Equal(t, tt.clusterID, server.pinnedClusterID())
 			req.Bootstrap.Cluster.ClusterId = otherSpikeClusterID
 			_, err = server.InitControlPlane(t.Context(), req)
-			assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a reused operation ID must still match the recorded cluster ID")
+			assert.Equal(t, codes.FailedPrecondition, status.Code(err), "a reused operation ID must still match the pinned cluster")
 		})
 	}
 }
@@ -123,27 +123,27 @@ func TestKubeadmResetPKIClusterID(t *testing.T) {
 		resetErr        error
 		bootstrapActive bool
 		removeFails     bool
-		idNotLoaded     bool
+		pinNotLoaded    bool
 	}{
-		{name: "clears the recorded cluster ID on successful reset"},
-		{name: "clears the file even if the cluster ID is not loaded", idNotLoaded: true},
-		{name: "keeps the recorded cluster ID on failed reset", resetErr: errors.New("reset failed")},
-		{name: "keeps the recorded cluster ID during an active bootstrap", bootstrapActive: true},
-		{name: "returns an error if clearing the recorded cluster ID fails", removeFails: true},
+		{name: "clears the pin on successful reset"},
+		{name: "clears the pin file even if the pin is not loaded", pinNotLoaded: true},
+		{name: "keeps the pin on failed reset", resetErr: errors.New("reset failed")},
+		{name: "keeps the pin during an active bootstrap", bootstrapActive: true},
+		{name: "returns an error if clearing the pin fails", removeFails: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			clusterIDPath := filepath.Join(root, clusterIDFile)
+			pinPath := filepath.Join(root, clusterPinFile)
 			if tt.removeFails {
-				writeControlPlaneTestFile(t, root, clusterIDFile+"/entry", "unexpected cluster ID directory")
+				writeControlPlaneTestFile(t, root, clusterPinFile+"/entry", "unexpected pin directory")
 			} else {
-				writeControlPlaneTestFile(t, root, clusterIDFile, spikeClusterID)
+				writeControlPlaneTestFile(t, root, clusterPinFile, spikeClusterID)
 			}
 			runner := &MockRunner{Err: tt.resetErr}
-			server := &NodeAgentServer{RootPath: root, Runner: runner, Persister: &MockPersister{}, NodeStatus: &NodeStatus{}, clusterID: spikeClusterID}
-			if tt.idNotLoaded {
-				server.clusterID = ""
+			server := &NodeAgentServer{RootPath: root, Runner: runner, Persister: &MockPersister{}, NodeStatus: &NodeStatus{}, clusterPin: spikeClusterID}
+			if tt.pinNotLoaded {
+				server.clusterPin = ""
 			}
 			if tt.bootstrapActive {
 				server.activeOperations = map[string]struct{}{"init": {}}
@@ -156,20 +156,20 @@ func TestKubeadmResetPKIClusterID(t *testing.T) {
 			case tt.bootstrapActive:
 				assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 				assert.Zero(t, runner.RunCalls)
-				assert.FileExists(t, clusterIDPath)
+				assert.FileExists(t, pinPath)
 			case tt.removeFails:
 				assert.Equal(t, codes.Internal, status.Code(err))
 				assert.Equal(t, ErrorStatus, server.NodeStatus.Status)
-				assert.DirExists(t, clusterIDPath)
+				assert.DirExists(t, pinPath)
 			case tt.resetErr != nil:
 				require.NoError(t, err)
 				assert.Equal(t, ErrorStatus, server.NodeStatus.Status)
-				assert.FileExists(t, clusterIDPath)
+				assert.FileExists(t, pinPath)
 			default:
 				require.NoError(t, err)
 				assert.Equal(t, "reset", server.NodeStatus.Status)
-				assert.NoFileExists(t, clusterIDPath)
-				assert.Empty(t, server.recordedClusterID())
+				assert.NoFileExists(t, pinPath)
+				assert.Empty(t, server.pinnedClusterID())
 			}
 		})
 	}
@@ -185,20 +185,20 @@ func writeControlPlaneTestFile(t *testing.T, root, name, content string) {
 func TestJoinControlPlanePKIPreflight(t *testing.T) {
 	files := []string{"ca.crt", "ca.key", "etcd/ca.crt", "etcd/ca.key", "front-proxy-ca.crt", "front-proxy-ca.key", "sa.key", "sa.pub"}
 	type testCase struct {
-		name       string
-		missing    string
-		directory  string
-		recordedID string
-		wantErr    string
+		name      string
+		missing   string
+		directory string
+		pinned    string
+		wantErr   string
 	}
 	tests := []testCase{
-		{name: "all files present", recordedID: spikeClusterID},
-		{name: "directory instead of a file", directory: "ca.crt", recordedID: spikeClusterID, wantErr: "ca.crt"},
-		{name: "no recorded cluster ID", wantErr: "no cluster ID is recorded"},
-		{name: "recorded cluster ID for another cluster", recordedID: otherSpikeClusterID, wantErr: otherSpikeClusterID},
+		{name: "all files present", pinned: spikeClusterID},
+		{name: "directory instead of a file", directory: "ca.crt", pinned: spikeClusterID, wantErr: "ca.crt"},
+		{name: "no pin", wantErr: "pinned no cluster"},
+		{name: "pinned to another cluster", pinned: otherSpikeClusterID, wantErr: otherSpikeClusterID},
 	}
 	for _, file := range files {
-		tests = append(tests, testCase{name: "missing " + file, missing: file, recordedID: spikeClusterID, wantErr: file})
+		tests = append(tests, testCase{name: "missing " + file, missing: file, pinned: spikeClusterID, wantErr: file})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -218,7 +218,7 @@ func TestJoinControlPlanePKIPreflight(t *testing.T) {
 			server := &NodeAgentServer{
 				RootPath:   root,
 				Runner:     &MockRunner{Err: errors.New("stop before running kubeadm")},
-				clusterID:  tt.recordedID,
+				clusterPin: tt.pinned,
 				NodeStatus: &NodeStatus{},
 			}
 			req := &pb.JoinControlPlaneRequest{

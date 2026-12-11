@@ -78,7 +78,7 @@ func (s *NodeAgentServer) InitControlPlane(ctx context.Context, req *pb.InitCont
 
 	s.controlPlaneBootstrapMu.Lock()
 	defer s.controlPlaneBootstrapMu.Unlock()
-	preflight, err := s.preparePKIClusterID(clusterID)
+	preflight, err := s.prepareClusterPin(clusterID)
 	if err != nil {
 		return nil, err
 	}
@@ -118,8 +118,8 @@ func (s *NodeAgentServer) JoinControlPlane(ctx context.Context, req *pb.JoinCont
 
 	s.controlPlaneBootstrapMu.Lock()
 	defer s.controlPlaneBootstrapMu.Unlock()
-	// InstallSharedMaterial records the ID, so a match means the installed PKI belongs to this cluster.
-	if err := s.checkRecordedClusterID(clusterID); err != nil {
+	// InstallSharedMaterial sets the pin, so a match means the installed PKI belongs to this cluster.
+	if err := s.checkPinnedCluster(clusterID); err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	spec := nodeAgentOperationSpec{ID: req.GetOperationId(), Preflight: s.requireControlPlanePKI}
@@ -167,23 +167,23 @@ func validateControlPlaneBootstrap(b *pb.ControlPlaneBootstrap) error {
 	return nil
 }
 
-// preparePKIClusterID is called under controlPlaneBootstrapMu, which also
+// prepareClusterPin is called under controlPlaneBootstrapMu, which also
 // serializes relay installation and reset with bootstrap admission.
-func (s *NodeAgentServer) preparePKIClusterID(clusterID uuid.UUID) (func() error, error) {
-	recorded := s.recordedClusterID()
-	if err := checkClusterIDConflict(recorded, clusterID); err != nil {
-		return nil, status.Error(codes.FailedPrecondition, "recorded PKI cluster ID does not match the requested cluster")
+func (s *NodeAgentServer) prepareClusterPin(clusterID uuid.UUID) (func() error, error) {
+	pinned := s.pinnedClusterID()
+	if err := pinnedElsewhere(pinned, clusterID); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
-	if recorded != "" {
+	if pinned != "" {
 		return nil, nil
 	}
 
-	// Refuse to adopt shared PKI without a recorded cluster ID. kubeadm can
-	// reuse existing CAs, which could carry another cluster's trust into this one.
+	// Refuse to adopt shared PKI without a pin. kubeadm can reuse existing CAs,
+	// which could carry another cluster's trust into this one.
 	for _, name := range material.FileNames() {
 		_, err := os.Lstat(filepath.Join(s.RootPath, pkiDir, name))
 		if err == nil {
-			return nil, status.Errorf(codes.FailedPrecondition, "shared PKI file %s exists without a recorded cluster ID", name)
+			return nil, status.Errorf(codes.FailedPrecondition, "shared PKI file %s exists but this node has pinned no cluster", name)
 		}
 		if !errors.Is(err, os.ErrNotExist) {
 			return nil, status.Errorf(codes.Internal, "inspect shared PKI file %s: %v", name, err)
@@ -193,11 +193,11 @@ func (s *NodeAgentServer) preparePKIClusterID(clusterID uuid.UUID) (func() error
 	return func() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if err := checkClusterIDConflict(s.clusterID, clusterID); err != nil {
-			return status.Error(codes.FailedPrecondition, "recorded PKI cluster ID does not match the requested cluster")
+		if err := pinnedElsewhere(s.clusterPin, clusterID); err != nil {
+			return status.Error(codes.FailedPrecondition, err.Error())
 		}
-		if err := s.setClusterIDLocked(clusterID.String()); err != nil {
-			return status.Errorf(codes.Internal, "write PKI cluster ID: %v", err)
+		if err := s.setClusterPinLocked(clusterID.String()); err != nil {
+			return status.Errorf(codes.Internal, "save the cluster pin: %v", err)
 		}
 		return nil
 	}, nil
