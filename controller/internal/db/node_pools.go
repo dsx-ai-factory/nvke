@@ -161,6 +161,10 @@ type NicoNodePoolProvider struct {
 	Release                  string                `json:"release,omitempty"`
 	ConfigProfile            string                `json:"config_profile,omitempty"`
 	DiskSelectionStrategy    DiskSelectionStrategy `json:"disk_selection_strategy,omitempty"`
+	IpxeScript               string                `json:"ipxe_script,omitempty"`
+	BootstrapFiles           []CloudInitFile       `json:"bootstrap_files,omitempty"`
+	PreBootstrapCommands     []string              `json:"pre_bootstrap_commands,omitempty"`
+	PostBootstrapCommands    []string              `json:"post_bootstrap_commands,omitempty"`
 }
 
 type CAPINodePoolProvider struct {
@@ -204,7 +208,11 @@ func (n NicoNodePoolProvider) Equal(other NicoNodePoolProvider) bool {
 		n.DiskSelectionStrategy == other.DiskSelectionStrategy &&
 		uuidSlicesSetEqual(n.SubnetIDs, other.SubnetIDs) &&
 		uuidSlicesSetEqual(n.VpcPrefixIDs, other.VpcPrefixIDs) &&
-		uuidPtrEqual(n.NvLinkLogicalPartitionID, other.NvLinkLogicalPartitionID)
+		uuidPtrEqual(n.NvLinkLogicalPartitionID, other.NvLinkLogicalPartitionID) &&
+		n.IpxeScript == other.IpxeScript &&
+		cloudInitFilesEqual(n.BootstrapFiles, other.BootstrapFiles) &&
+		slices.Equal(n.PreBootstrapCommands, other.PreBootstrapCommands) &&
+		slices.Equal(n.PostBootstrapCommands, other.PostBootstrapCommands)
 }
 
 func uuidPtrEqual(a, b *uuid.UUID) bool {
@@ -438,6 +446,10 @@ func cloneNicoNodePoolProvider(provider NicoNodePoolProvider) *NicoNodePoolProvi
 		Release:                  provider.Release,
 		ConfigProfile:            provider.ConfigProfile,
 		DiskSelectionStrategy:    provider.DiskSelectionStrategy,
+		IpxeScript:               provider.IpxeScript,
+		BootstrapFiles:           append([]CloudInitFile(nil), provider.BootstrapFiles...),
+		PreBootstrapCommands:     append([]string(nil), provider.PreBootstrapCommands...),
+		PostBootstrapCommands:    append([]string(nil), provider.PostBootstrapCommands...),
 	}
 }
 

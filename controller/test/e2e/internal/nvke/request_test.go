@@ -203,6 +203,33 @@ func TestBuildNicoVMSNodePoolKubeReservedMemory(t *testing.T) {
 	}
 }
 
+func TestBuildNicoVMSNodePoolBootstrapInputs(t *testing.T) {
+	owner, permissions := "root:root", "0644"
+	files := []api.CloudInitFile{{Path: "/etc/nvke-e2e/marker", Owner: &owner, Permissions: &permissions, Content: "file\n"}}
+	spec := NodePoolSpec{
+		Name:                  "worker",
+		NodeNamePrefix:        "w",
+		DesiredNodeCount:      1,
+		InstanceTypeID:        uuid.NewString(),
+		VpcPrefixIDs:          []string{uuid.NewString()},
+		SSHKeyGroupIDs:        []string{uuid.NewString()},
+		ConfigProfile:         "test-config",
+		IpxeScript:            "#!ipxe\nboot\n",
+		BootstrapFiles:        files,
+		PreBootstrapCommands:  []string{"set -eu"},
+		PostBootstrapCommands: []string{"touch /run/post"},
+	}
+
+	pool, err := buildNicoVMSNodePool(spec)
+	require.NoError(t, err)
+	require.NotNil(t, pool.Nico)
+	require.Empty(t, pool.Nico.Release)
+	require.Equal(t, "#!ipxe\nboot\n", pool.Nico.IpxeScript)
+	require.Equal(t, files, pool.Nico.BootstrapFiles)
+	require.Equal(t, []string{"set -eu"}, pool.Nico.PreBootstrapCommands)
+	require.Equal(t, []string{"touch /run/post"}, pool.Nico.PostBootstrapCommands)
+}
+
 func TestCAPDNodePoolRequest(t *testing.T) {
 	clusterID := uuid.New()
 	req, err := CAPDNodePoolRequest(clusterID, NodePoolSpec{

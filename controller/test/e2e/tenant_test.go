@@ -388,6 +388,19 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		options:  nvke.Options{Provision: 45 * time.Minute, Delete: 10 * time.Minute, Poll: 10 * time.Second},
 		validate: validations{openVSwitch: true, ovnNetworking: true},
 	}),
+	// The worker pool boots from explicit bootstrap inputs rather than a
+	// release. The control plane keeps its release.
+	Entry("nico-vms bootstrap inputs", Ordered, ContinueOnFailure, Label("nico-vms", "happy-path", "bootstrap-inputs"), testSpec{
+		buildSpec: nicoVMSSpec,
+		shape: clusterShape{
+			kubernetesVersion:  "1.36.3",
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1, InstanceTypeID: nicoVMSLargeInstanceID},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1, InstanceTypeID: nicoVMSLargeInstanceID}},
+			bootstrapInputs:    true,
+		},
+		options:  nvke.Options{Provision: 30 * time.Minute, Delete: 10 * time.Minute, Poll: 10 * time.Second},
+		validate: validations{bootstrapInputs: true},
+	}),
 	Entry("CAPD with etcd encryption", Ordered, ContinueOnFailure, Label("capd", "extended", "encryption"), testSpec{
 		buildSpec: capdSpec,
 		shape: clusterShape{
@@ -726,6 +739,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				}
 				validateNodePoolScale(&test, whileScaledUp)
 			}
+			if spec.validate.bootstrapInputs {
+				validateBootstrapInputs(&test)
+			}
 			if spec.validate.reboot {
 				validateLabelReboot(&test)
 			}
@@ -1028,6 +1044,9 @@ type clusterShape struct {
 	// defaults an entry leaves unset (see capdControlPlaneConfig,
 	// nicoControlPlaneConfig, nicoVMSControlPlaneConfig, forgeControlPlaneConfig).
 	controlPlaneConfig *nvke.ControlPlaneConfigSpec
+	// bootstrapInputs provisions the NICo VMs worker pools from explicit
+	// bootstrap inputs instead of a release.
+	bootstrapInputs bool
 }
 
 type validations struct {
@@ -1066,6 +1085,10 @@ type validations struct {
 	csrApproval bool
 	// scale exercises worker node pool scale-up and scale-down.
 	scale bool
+	// bootstrapInputs verifies a worker pool built from explicit bootstrap
+	// inputs, scales it, and replaces its nodes after an input change, after a
+	// move onto a release, and after a move back.
+	bootstrapInputs bool
 	// reboot applies nke.nvidia.com/reboot to a worker and waits for remediation.
 	reboot bool
 	// etcdEncryption verifies encryption configured during cluster creation.
@@ -1335,6 +1358,9 @@ func (t *tenantTest) initCluster(ctx context.Context, b testSpec) {
 		t.spec.ControlPlane.ControlPlaneVIP = vip
 	}
 	t.log.Info("Using control-plane VIP (empty means none configured)", "controlPlaneVIP", t.spec.ControlPlane.ControlPlaneVIP)
+	if b.shape.bootstrapInputs {
+		t.fillNicoVMSIpxeScript(ctx)
+	}
 
 	By(fmt.Sprintf("Creating the %s tenant cluster", t.spec.Backend))
 	cluster, err := t.lifecycle.CreateCluster(ctx, t.spec)
@@ -2161,7 +2187,7 @@ var nicoVMSRelease = "nvke-nico-vms-24.04-" + runtime.GOARCH + "-fde"
 // identifiers. kube-vip is left enabled (the nico-vms BGP speaker advertises
 // the control-plane VIP), unlike the CAPD topology.
 func nicoVMSSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterSpec {
-	return nvke.ClusterSpec{
+	spec := nvke.ClusterSpec{
 		Name:              name,
 		Backend:           nvke.BackendNicoVMS,
 		KubernetesVersion: cmp.Or(shape.kubernetesVersion, defaultKubernetesVersion),
@@ -2178,6 +2204,10 @@ func nicoVMSSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterS
 		},
 		Workers: nicoVMSNodePoolSpecs(shape.workerPools, "worker", "w", nicoVMSRelease, nicoVMSWConfigProfile),
 	}
+	if shape.bootstrapInputs {
+		withNicoVMSBootstrapInputs(&spec)
+	}
+	return spec
 }
 
 func nicoVMSNodePoolSpecs(pools []nvke.NodePoolSpec, defaultName, defaultNodeNamePrefix, defaultRelease, defaultConfigProfile string) []nvke.NodePoolSpec {
