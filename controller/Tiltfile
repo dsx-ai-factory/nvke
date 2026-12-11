@@ -1325,7 +1325,10 @@ _controller_compile_script = """
 def _build_for_engine(script):
     if CONTAINER_CLI == "docker":
         return script
-    return script.replace("docker build", CONTAINER_CLI + " build") + """
+    built = script.replace("docker build", CONTAINER_CLI + " build")
+    if built == script:
+        fail("_build_for_engine: no 'docker build' in the build script")
+    return built + """
       . "%s/lib.sh"
       ce_init
       ce_kind_load "$EXPECTED_REF" "%s"
