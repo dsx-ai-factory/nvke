@@ -148,7 +148,8 @@ build {
   provisioner "shell" {
     except = var.capture_apt_acquisitions ? [] : ["qemu.nvke-fde"]
     # Curtin owns apt.conf's supplied conf at 94curtin-config. This template
-    # supplies only the capture hook there; the separate proxy file is untouched.
+    # supplies the installer's retries and the capture hook there; the separate
+    # proxy file is untouched.
     inline = [
       "sudo rm -f /var/tmp/capture-apt-acquisitions.py /var/tmp/nke-apt-acquisitions.tar /etc/apt/apt.conf.d/94curtin-config",
       "configuration=$(apt-config dump) || exit 1; case \"$configuration\" in *DPkg::Pre-Install-Pkgs::nvke-capture*) echo 'APT capture hook remains after cleanup' >&2; exit 1;; esac",
