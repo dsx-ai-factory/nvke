@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
+	"k8s.io/utils/ptr"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/sitespec"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
@@ -405,6 +406,81 @@ func TestClusterRequest_SharedSettingsMatchAcrossInfrastructure(t *testing.T) {
 		provisioned.Network.PodCIDR != nico.Network.PodCIDR ||
 		provisioned.ControlPlaneConfig.DesiredCount != nico.ControlPlaneConfig.DesiredCount {
 		t.Errorf("shared settings differ:\nprovisioned: %#v\nnico: %#v", provisioned, nico)
+	}
+}
+
+func TestClusterRequest_HostCustomization(t *testing.T) {
+	motd := sitespec.HostCustomizationFile{Path: "/etc/motd", Content: ptr.To("hi\n"), Owner: "root:root", Permissions: "0644"}
+	motdWire := map[string]any{"path": "/etc/motd", "content": "hi\n", "owner": "root:root", "permissions": "0644"}
+	sysctl := sitespec.HostCustomizationFile{Path: "/etc/sysctl.d/99.conf", Content: ptr.To("a = 1\n"), Owner: "root:root", Permissions: "0600"}
+	sysctlWire := map[string]any{"path": "/etc/sysctl.d/99.conf", "content": "a = 1\n", "owner": "root:root", "permissions": "0600"}
+
+	tests := []struct {
+		name string
+		hc   *sitespec.HostCustomization
+		want any
+	}{
+		{
+			name: "not set",
+		},
+		{
+			name: "an empty hostCustomization",
+			hc:   &sitespec.HostCustomization{},
+		},
+		{
+			name: "an empty preBootstrap",
+			hc:   &sitespec.HostCustomization{PreBootstrap: &sitespec.HostCustomizationStep{}},
+		},
+		{
+			name: "files only",
+			hc:   &sitespec.HostCustomization{PreBootstrap: &sitespec.HostCustomizationStep{Files: []sitespec.HostCustomizationFile{motd}}},
+			want: map[string]any{"preBootstrap": map[string]any{"files": []any{motdWire}}},
+		},
+		{
+			name: "commands only",
+			hc:   &sitespec.HostCustomization{PreBootstrap: &sitespec.HostCustomizationStep{Commands: []string{"true"}}},
+			want: map[string]any{"preBootstrap": map[string]any{"commands": []any{"true"}}},
+		},
+		{
+			name: "files and commands, in order",
+			hc: &sitespec.HostCustomization{PreBootstrap: &sitespec.HostCustomizationStep{
+				Files:    []sitespec.HostCustomizationFile{motd, sysctl},
+				Commands: []string{"echo one", "echo two"},
+			}},
+			want: map[string]any{"preBootstrap": map[string]any{
+				"files":    []any{motdWire, sysctlWire},
+				"commands": []any{"echo one", "echo two"},
+			}},
+		},
+	}
+
+	infrastructures := []struct {
+		name string
+		spec func() *sitespec.SiteSpec
+	}{
+		{name: "provisioned", spec: testSiteSpec},
+		{name: "nico", spec: nicoSiteSpec},
+	}
+
+	for _, infra := range infrastructures {
+		for _, tc := range tests {
+			t.Run(infra.name+"/"+tc.name, func(t *testing.T) {
+				inv := infra.spec()
+				inv.Cluster.HostCustomization = tc.hc
+				req, err := ClusterRequest(inv)
+				if err != nil {
+					t.Fatalf("ClusterRequest: %v", err)
+				}
+
+				config := controlPlaneConfigBody(t, requestBody(t, req))
+				if got := config["hostCustomization"]; !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("controlPlaneConfig.hostCustomization = %v, want %v", got, tc.want)
+				}
+				if got := config["desiredCount"]; got != float64(3) {
+					t.Errorf("controlPlaneConfig.desiredCount = %v, want 3", got)
+				}
+			})
+		}
 	}
 }
 

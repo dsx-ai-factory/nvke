@@ -66,6 +66,8 @@ navigation:
         contents:
           - page: Create a workload cluster
             path: workload-clusters/create.md
+          - page: Control-plane host customization
+            path: workload-clusters/host-customization.md
           - page: Access a workload cluster
             path: workload-clusters/access.md
           - page: Configure OIDC for workload clusters

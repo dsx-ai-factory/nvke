@@ -27,7 +27,7 @@ first_available_control_plane_vip() {
     return 1
   fi
 
-  used="$(jq -r '.clusters[]? | .controlPlaneConfig.loadBalancer | (.kubeVIP.vip, .external.host) // empty' <<<"${clusters}")"
+  used="$(jq -r '.clusters[]? | .controlPlaneVIP, (.controlPlaneConfig.loadBalancer | .kubeVIP.vip, .external.host) | select(. != null)' <<<"${clusters}")"
 
   for ((; host <= 254; host++)); do
     candidate="${prefix}${host}"

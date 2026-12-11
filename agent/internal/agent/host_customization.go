@@ -32,7 +32,9 @@ func (s *NodeAgentServer) runPreKubeadmCommands(commands []string) error {
 		slog.Info("running host customization command", "command_number", i+1, "command_count", len(commands))
 		output, err := s.Runner.Run(hostCustomizationShell, []string{hostCustomizationShellFlag, command},
 			&nvkeutils.CommandOptions{})
-		// Invalid bytes are replaced because the text goes in a gRPC response and proto3 strings must be valid UTF-8.
+		// Invalid bytes are replaced because a failed command's output goes in the node
+		// status, which the controller reads over gRPC, and proto3 strings must be valid
+		// UTF-8. Output from successful commands is only logged.
 		text := strings.TrimSpace(strings.ToValidUTF8(string(output), string(utf8.RuneError)))
 		if err != nil {
 			slog.Error("host customization command failed", "command_number", i+1, "err", err, "output", text)

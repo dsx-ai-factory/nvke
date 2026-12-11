@@ -252,6 +252,9 @@ type Cluster struct {
 	// OIDC providers the bootstrap controller
 	// pins onto the site cluster apiservers. Optional.
 	OIDCProviders []OIDCProvider `yaml:"oidcProviders,omitempty"`
+	// HostCustomization writes files and runs commands on each control-plane node
+	// before kubeadm starts.
+	HostCustomization *HostCustomization `yaml:"hostCustomization,omitempty"`
 }
 
 // OIDCProvider is one fleet-wide OIDC provider. Field names match the
@@ -577,6 +580,7 @@ func (inv *SiteSpec) appendDataChecks(v *validator) {
 	v.checkNodeAgentPort(inv.Cluster.NodeAgentPort)
 	v.checkSpire(inv.Spire)
 	v.checkOIDCProviders(inv.Cluster)
+	v.checkHostCustomization(inv.Cluster)
 	v.checkSpireExternalAddress(inv)
 }
 

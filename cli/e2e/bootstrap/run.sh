@@ -849,6 +849,31 @@ RENDERED_SITESPEC="${SCRIPT_DIR}/.sitespec.rendered.yaml"
   "${ca_set[@]}" \
   > "${RENDERED_SITESPEC}"
 
+# --set takes scalar fields only, so the hostCustomization block is added under
+# the cluster section instead. Stage 4e verifies it.
+HOST_CUSTOMIZATION_PATH=/etc/nvke-e2e/host-customization.conf
+HOST_CUSTOMIZATION_MARKER=/etc/nvke-e2e/ran-before-kubeadm
+HOST_CUSTOMIZATION_EDITED="test-stage=edited-before-kubeadm"
+sed -i '/^cluster:$/r /dev/stdin' "${RENDERED_SITESPEC}" <<EOF
+  hostCustomization:
+    preBootstrap:
+      files:
+        - path: ${HOST_CUSTOMIZATION_PATH}
+          content: "test-stage=written\n"
+          owner: root:root
+          permissions: "0644"
+      commands:
+        - |
+          set -e
+          if ! test -e ${HOST_CUSTOMIZATION_MARKER}; then
+            test ! -e /etc/kubernetes/admin.conf
+            touch ${HOST_CUSTOMIZATION_MARKER}
+          fi
+          sed -i 's/test-stage=written/${HOST_CUSTOMIZATION_EDITED}/' ${HOST_CUSTOMIZATION_PATH}
+EOF
+grep -q '^  hostCustomization:$' "${RENDERED_SITESPEC}" ||
+  fail "cluster.hostCustomization did not reach ${RENDERED_SITESPEC}"
+
 # One thumbprint per node, init node included; stage 4 expects that many nodes.
 expected_nodes=$(grep -cE '^[[:space:]]+tpmEkThumbprint:' "${RENDERED_SITESPEC}" || true)
 if [ "${expected_nodes}" -eq 0 ]; then
@@ -1248,6 +1273,24 @@ for ((i = 1; i <= NODE_COUNT; i++)); do
   control_plane_containers+=("nvkectl-e2e-${NODE_PREFIX}${i}")
 done
 check_saved_key_matches_nodes "${ETCD_KEY_FILE}" "${control_plane_containers[@]}"
+
+# ── Stage 4e: host customization ran on every control-plane node ──
+#
+# Checks the hostCustomization block on every control-plane node:
+#   - the file holds the command's edit, so the file was written before the
+#     command ran
+#   - the command ran before kubeadm, since its first run fails if
+#     /etc/kubernetes/admin.conf exists, and it leaves a marker so that a rerun
+#     after a join retry skips that check and still succeeds
+#   - the marker exists
+for node in "${control_plane_containers[@]}"; do
+  content="$(nerdctl exec "${node}" cat "${HOST_CUSTOMIZATION_PATH}")"
+  [ "${content}" = "${HOST_CUSTOMIZATION_EDITED}" ] ||
+    fail "${node}:${HOST_CUSTOMIZATION_PATH} is '${content}', want '${HOST_CUSTOMIZATION_EDITED}'"
+  nerdctl exec "${node}" test -e "${HOST_CUSTOMIZATION_MARKER}" ||
+    fail "${node}:${HOST_CUSTOMIZATION_MARKER} is missing: the command did not run before kubeadm"
+done
+log "PASS: host customization wrote and edited ${HOST_CUSTOMIZATION_PATH} on every control-plane node"
 
 # hello_world_served is the stage 5 condition. whoami answers with the request
 # it received, so "Hostname:" in the body is the pod talking, not Traefik's own
