@@ -39,6 +39,14 @@ jobs:
         with:
           go-version-file: go.work
 
+      # With retries, so a proxy stream reset is not a red lane (#2428).
+      # The packages the `go test -list` below loads.
+      - name: Download Go modules
+        run: >-
+          hack/retry.sh go list -deps -test -tags=integration_test
+          ./cluster-service/cmd ./cluster-service/controllers/... ./cluster-service/internal/nvkecontroller/...
+          >/dev/null
+
       - name: Install Ginkgo
         run: make -C cluster-service ginkgo
 

@@ -143,6 +143,14 @@ jobs:
             go.work.sum
             **/go.sum
 
+      # With retries, so a proxy stream reset is not a red lane (#2428).
+      # The packages go-licenses loads, in the same environment.
+      - name: Download Go modules
+        env:
+          GOTOOLCHAIN: local
+          MODULE: ${{ matrix.module }}
+        run: hack/retry.sh go list -deps "./${MODULE}/..." >/dev/null
+
       - name: Check dependency licenses
         env:
           GOTOOLCHAIN: local

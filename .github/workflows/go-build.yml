@@ -122,6 +122,10 @@ jobs:
       - name: Check every deploy-list item has its directory
         run: make deploy-lists-check
 
+      # With retries, so a proxy stream reset is not a red lane (#2428).
+      - name: Download Go modules
+        run: make mod-download
+
       - name: Build
         run: make version-check
 

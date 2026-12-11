@@ -97,5 +97,9 @@ jobs:
             go.work.sum
             **/go.sum
 
+      # With retries, so a proxy stream reset is not a red lane (#2428).
+      - name: Download Go modules
+        run: make work-download
+
       - name: Verify the workspace is current
         run: make work-check
