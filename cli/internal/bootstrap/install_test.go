@@ -20,14 +20,18 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 	"github.com/stretchr/testify/require"
+	coordv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/scheme"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/engine"
@@ -108,6 +112,46 @@ func stackAPI(t *testing.T, onRequest func()) string {
 		"nvke-controller": {"database-connection-string": []byte("postgres://postgres:test@postgres-postgresql.postgres.svc.cluster.local:5432/nvke-controller?sslmode=disable")},
 	}
 	mux := http.NewServeMux()
+	var lease *coordv1.Lease
+	var leaseMu sync.Mutex
+	const leases = "/apis/coordination.k8s.io/v1/namespaces/kube-system/leases"
+	mux.HandleFunc(leases+"/", func(w http.ResponseWriter, r *http.Request) {
+		leaseMu.Lock()
+		defer leaseMu.Unlock()
+		if lease == nil {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(lease)
+		case http.MethodDelete:
+			lease = nil
+			w.WriteHeader(http.StatusOK)
+		default:
+			t.Errorf("unexpected Lease method %s", r.Method)
+		}
+	})
+	mux.HandleFunc("POST "+leases, func(w http.ResponseWriter, r *http.Request) {
+		leaseMu.Lock()
+		defer leaseMu.Unlock()
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read Lease: %v", err)
+			http.Error(w, "read Lease", http.StatusBadRequest)
+			return
+		}
+		lease = &coordv1.Lease{}
+		_, _, err = scheme.Codecs.UniversalDeserializer().Decode(body, nil, lease)
+		if err != nil {
+			t.Errorf("decode Lease: %v", err)
+			http.Error(w, "decode Lease", http.StatusBadRequest)
+			return
+		}
+		lease.TypeMeta = metav1.TypeMeta{APIVersion: "coordination.k8s.io/v1", Kind: "Lease"}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(lease)
+	})
 	mux.HandleFunc("POST /api/v1/namespaces", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"AlreadyExists","code":409}`)
@@ -135,6 +179,49 @@ func stackAPI(t *testing.T, onRequest func()) string {
 	}))
 	t.Cleanup(api.Close)
 	return api.URL
+}
+
+func TestInstallRefusesOverlapBeforeCredentialsOrHelmfile(t *testing.T) {
+	var requests atomic.Int32
+	server := stackAPI(t, func() { requests.Add(1) })
+	dir := t.TempDir()
+	target := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, writeKubeconfig(target, server))
+	t.Setenv("PATH", dir)
+	logPath := filepath.Join(dir, "syncs")
+	t.Setenv("SYNC_LOG", logPath)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "helmfile"), []byte("#!/bin/sh\necho sync >> \"$SYNC_LOG\"\necho running\n"), 0o700))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	output, writer := io.Pipe()
+	defer output.Close()
+	first := nvkedeploy.Installer{Bundle: installmanifest.StagedBundle{Directory: dir, Entrypoint: "helmfile.yaml"}, Kubeconfig: target, Diagnostics: writer}
+	done := make(chan error, 1)
+	go func() {
+		err := first.Install(ctx)
+		_ = writer.CloseWithError(err)
+		done <- err
+	}()
+	// Read one byte, leaving Helmfile's output blocked until after the contender returns.
+	_, err := io.ReadFull(output, make([]byte, 1))
+	require.NoError(t, err)
+	contender := first
+	contender.Diagnostics = io.Discard
+	before := requests.Load()
+	require.ErrorContains(t, contender.Install(ctx), "an NVKE install is already running on this cluster")
+	require.EqualValues(t, 1, requests.Load()-before, "contender should only read the Lease")
+	syncs, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	require.Equal(t, "sync\n", string(syncs))
+
+	_, err = io.Copy(io.Discard, output)
+	require.NoError(t, err)
+	require.NoError(t, <-done)
+	require.NoError(t, contender.Install(ctx))
+	syncs, err = os.ReadFile(logPath)
+	require.NoError(t, err)
+	require.Equal(t, "sync\nsync\n", string(syncs))
 }
 
 func writeKubeconfig(path, server string) error {

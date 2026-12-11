@@ -89,48 +89,13 @@ func TestDatabaseRejectsConflictingSecrets(t *testing.T) {
 	}
 }
 
-func TestDatabaseConcurrentCreate(t *testing.T) {
-	const winnerPassword = "winner-password"
-	for _, tc := range []struct {
-		name             string
-		consumerConflict bool
-	}{
-		{"reuse winning credentials", false}, {"reject racing consumer conflict", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			client := fake.NewSimpleClientset()
-			// Another request wins after each Get returns NotFound and before Create.
-			client.PrependReactor("create", "secrets", func(action clienttesting.Action) (bool, runtime.Object, error) {
-				secret := action.(clienttesting.CreateAction).GetObject().(*corev1.Secret).DeepCopy()
-				secret.Namespace = action.GetNamespace()
-				switch secret.Namespace {
-				case "postgres":
-					secret.Data["password"] = []byte(winnerPassword)
-				case "temporal":
-					if tc.consumerConflict {
-						secret.Data["postgres-password"] = []byte("different")
-					}
-				}
-				if err := client.Tracker().Create(action.GetResource(), secret, secret.Namespace); err != nil {
-					t.Fatal(err)
-				}
-				return true, nil, apierrors.NewAlreadyExists(schema.GroupResource{Resource: "secrets"}, secret.Name)
-			})
-			err := prepareDatabase(t.Context(), client.CoreV1())
-			if tc.consumerConflict {
-				if err == nil || !strings.Contains(err.Error(), "temporal") || strings.Contains(err.Error(), winnerPassword) {
-					t.Fatal("expected a redacted conflict on the racing consumer")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			temporal, err := client.CoreV1().Secrets("temporal").Get(t.Context(), "nvke-database", metav1.GetOptions{})
-			if err != nil || string(temporal.Data["postgres-password"]) != winnerPassword {
-				t.Fatal("expected consumers to use the winning primary password")
-			}
-		})
+func TestDatabaseSecretCreatedByAnotherWriter(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	client.PrependReactor("create", "secrets", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewAlreadyExists(schema.GroupResource{Resource: "secrets"}, databaseSecretName)
+	})
+	if err := prepareDatabase(t.Context(), client.CoreV1()); !apierrors.IsAlreadyExists(err) {
+		t.Fatalf("expected Secret creation conflict, got %v", err)
 	}
 }
 

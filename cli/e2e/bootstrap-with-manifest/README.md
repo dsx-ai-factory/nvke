@@ -4,6 +4,10 @@ This fixture installs a seed for pre-provisioned hosts. Helmfile owns cert-manag
 
 A release producer can supply the files referenced by `helmfile.yaml` and archive the **contents** of that directory. The entrypoint is at the archive root. Chart archives and values travel with it. The fixture records the SHA-256 of every packaged chart in `charts.sha256` and checks them after extraction. The release names are the component names for install-time settings. Image selection belongs in the producer's chart values before packaging. When mapping the site's trust domain, set both `spire.global.spire.trustDomain` and `nvke-controller.spiffe.trustDomain` (release name followed by chart values path). The SPIRE registration for the controller service account derives its identity from that domain.
 
+Only one NVKE stack install can run on a target cluster at a time. The installer acquires the `kube-system/nvke-stack-install` Lease before preparing credentials and releases it after Helmfile stops. The target kubeconfig needs permission to get, create, update and delete Leases in `kube-system`. A second invocation encountering an active Lease exits immediately. A later retry reuses the existing database credentials.
+
+The holder renews the one-minute Lease every ten seconds. If it loses ownership or cannot renew for thirty seconds, it cancels the sync. After a crash, an installer that finds an expired Lease observes it for one more Lease duration before taking it over. This check protects a live holder when operator clocks differ.
+
 Before syncing each cluster, the installer provisions these three namespace-local Secrets from a cluster-specific database credential. The fixture uses the PostgreSQL user `postgres` and database `nvke-controller`.
 
 | Namespace | Secret | Keys |

@@ -11,10 +11,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -50,6 +52,18 @@ func (r *dockerRunner) Run(ctx context.Context, env map[string]string, name stri
 		env["KIND_EXPERIMENTAL_PROVIDER"] = "docker"
 	}
 	return (engine.ExecCommandRunner{}).Run(ctx, env, name, args...)
+}
+
+// The first Helmfile output proves the installer is inside sync and holds the Lease.
+type helmfileOutput struct {
+	io.Writer
+	once    sync.Once
+	onStart func()
+}
+
+func (w *helmfileOutput) Write(p []byte) (int, error) {
+	w.once.Do(w.onStart)
+	return w.Writer.Write(p)
 }
 
 func TestRegistryToKind(t *testing.T) {
@@ -139,8 +153,17 @@ func TestRegistryToKind(t *testing.T) {
 	// Sync the existing site from its bundle alone, after the seed and its staging directory are gone.
 	siteOnly := installmanifest.Selection{ManagementPlane: input.ManagementPlane}
 	err = source.WithStagedBundles(ctx, siteOnly, os.Stderr, func(bundles installmanifest.StagedBundles) error {
-		installer := nvkedeploy.Installer{Bundle: *bundles.ManagementPlane, Kubeconfig: siteConfig, Diagnostics: os.Stderr}
-		return installer.Install(ctx)
+		contender := nvkedeploy.Installer{Bundle: *bundles.ManagementPlane, Kubeconfig: siteConfig, Diagnostics: io.Discard}
+		var overlapErr error
+		first := contender
+		first.Diagnostics = &helmfileOutput{Writer: os.Stderr, onStart: func() {
+			overlapErr = contender.Install(ctx)
+		}}
+		if err := first.Install(ctx); err != nil {
+			return err
+		}
+		require.ErrorContains(t, overlapErr, "an NVKE install is already running on this cluster")
+		return nil
 	})
 	require.NoError(t, err)
 	require.NoError(t, run(ctx, *check, siteConfig, siteState, "2", "nvkectl-site.nke.local"))

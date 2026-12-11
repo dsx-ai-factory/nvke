@@ -10,7 +10,8 @@ import (
 	"fmt"
 	"io"
 
-	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
@@ -25,7 +26,7 @@ type Installer struct {
 }
 
 // Install prepares the cluster's database credentials and syncs its Helmfile.
-// Repeated calls reuse the credentials already present on that cluster.
+// Overlapping installs on the same cluster fail. Later installs reuse existing credentials.
 func (i Installer) Install(ctx context.Context) error {
 	if i.Kubeconfig == "" || i.Diagnostics == nil {
 		return errors.New("stack install requires an explicit kubeconfig and diagnostics")
@@ -34,12 +35,14 @@ func (i Installer) Install(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("load stack kubeconfig: %w", err)
 	}
-	client, err := coreclient.NewForConfig(cfg)
+	client, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return err
 	}
-	if err := prepareDatabase(ctx, client); err != nil {
-		return fmt.Errorf("prepare stack database: %w", err)
-	}
-	return helmfile.Install(ctx, i.Bundle.Directory, i.Bundle.Entrypoint, i.Kubeconfig, i.Diagnostics)
+	return withInstallLease(ctx, client.CoordinationV1().Leases(metav1.NamespaceSystem), func(ctx context.Context) error {
+		if err := prepareDatabase(ctx, client.CoreV1()); err != nil {
+			return fmt.Errorf("prepare stack database: %w", err)
+		}
+		return helmfile.Install(ctx, i.Bundle.Directory, i.Bundle.Entrypoint, i.Kubeconfig, i.Diagnostics)
+	})
 }

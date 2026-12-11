@@ -21,7 +21,6 @@ const databaseSecretName = "nvke-database"
 
 func prepareDatabase(ctx context.Context, client coreclient.CoreV1Interface) error {
 	existing := make(map[string]*corev1.Secret)
-	// Read the primary last. A concurrent install can only publish consumers after the primary.
 	for _, namespace := range []string{"temporal", "nvke-controller", "postgres"} {
 		_, err := client.Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}, metav1.CreateOptions{})
 		if err != nil && !apierrors.IsAlreadyExists(err) {
@@ -87,9 +86,6 @@ func prepareDatabase(ctx context.Context, client coreclient.CoreV1Interface) err
 func createDatabaseSecret(ctx context.Context, client coreclient.CoreV1Interface, namespace string, data map[string][]byte) (*corev1.Secret, error) {
 	secrets := client.Secrets(namespace)
 	s, err := secrets.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: databaseSecretName}, Data: data}, metav1.CreateOptions{})
-	if apierrors.IsAlreadyExists(err) {
-		s, err = secrets.Get(ctx, databaseSecretName, metav1.GetOptions{})
-	}
 	if err != nil {
 		return nil, fmt.Errorf("prepare Secret %s/%s: %w", namespace, databaseSecretName, err)
 	}
