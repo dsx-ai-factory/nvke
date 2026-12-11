@@ -300,22 +300,25 @@ func TestSetEtcdJoinArgs(t *testing.T) {
 	}
 }
 
-// A rejoin after reset must not restart a started member with an empty dataDir.
-func TestReusableEtcdMember(t *testing.T) {
+// Joins after a reset, a reimage or a member removal must not start etcd on data that doesn't match its member.
+func TestEtcdJoinActionFor(t *testing.T) {
+	started := &etcdserverpb.Member{Name: "cp-2"}
 	tests := []struct {
 		name      string
-		member    *etcdserverpb.Member
+		existing  *etcdserverpb.Member
 		localData bool
-		want      bool
+		want      etcdJoinAction
 	}{
-		{name: "unstarted learner", member: &etcdserverpb.Member{IsLearner: true}, want: true},
-		{name: "started member with local data", member: &etcdserverpb.Member{Name: "cp-2"}, localData: true, want: true},
-		{name: "started voter without local data", member: &etcdserverpb.Member{Name: "cp-2"}, want: false},
-		{name: "started learner without local data", member: &etcdserverpb.Member{Name: "cp-2", IsLearner: true}, want: false},
+		{name: "no member and no local data", want: addEtcdMember},
+		{name: "no member but data left by a removed member", localData: true, want: refuseEtcdJoin},
+		{name: "unstarted learner", existing: &etcdserverpb.Member{IsLearner: true}, want: reuseEtcdMember},
+		{name: "started member with local data", existing: started, localData: true, want: reuseEtcdMember},
+		{name: "started voter without local data", existing: started, want: replaceEtcdMember},
+		{name: "started learner without local data", existing: &etcdserverpb.Member{Name: "cp-2", IsLearner: true}, want: replaceEtcdMember},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, reusableEtcdMember(tt.member, tt.localData))
+			assert.Equal(t, tt.want, etcdJoinActionFor(tt.existing, tt.localData))
 		})
 	}
 }

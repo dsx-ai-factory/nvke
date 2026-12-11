@@ -411,17 +411,19 @@ func (j *etcdJoin) addLearner(ctx context.Context, progress nodeAgentOperationPr
 	if err != nil {
 		return fmt.Errorf("inspect local etcd data: %w", err)
 	}
-	if m, ok := memberWithPeerURL(members, j.peerURL); ok && !reusableEtcdMember(m, localData) {
-		slog.Warn("removing this host's etcd member, which started before but has no local data", "peerURL", j.peerURL, "memberID", strconv.FormatUint(m.GetID(), 16))
-		removed, err := client.MemberRemove(ctx, m.GetID())
-		if err != nil {
+	existing, _ := memberWithPeerURL(members, j.peerURL)
+	switch etcdJoinActionFor(existing, localData) {
+	case refuseEtcdJoin:
+		return errors.New("local etcd data belongs to a member that is no longer in the cluster; reset this host before joining")
+	case reuseEtcdMember:
+		slog.Info("etcd member for this host already exists; not adding", "peerURL", j.peerURL, "memberID", strconv.FormatUint(existing.GetID(), 16))
+	case replaceEtcdMember:
+		slog.Warn("removing this host's etcd member, which started before but has no local data", "peerURL", j.peerURL, "memberID", strconv.FormatUint(existing.GetID(), 16))
+		if _, err := client.MemberRemove(ctx, existing.GetID()); err != nil {
 			return fmt.Errorf("remove stale etcd member: %w", err)
 		}
-		members = removed.Members
-	}
-	if m, ok := memberWithPeerURL(members, j.peerURL); ok {
-		slog.Info("etcd member for this host already exists; not adding", "peerURL", j.peerURL, "memberID", strconv.FormatUint(m.GetID(), 16))
-	} else {
+		fallthrough
+	case addEtcdMember:
 		added, err := client.MemberAddAsLearner(ctx, []string{j.peerURL})
 		if err != nil {
 			return fmt.Errorf("add etcd learner: %w", err)
@@ -466,10 +468,29 @@ func (j *etcdJoin) promote(ctx context.Context) error {
 	})
 }
 
-// reusableEtcdMember reports whether this host can start as member m. A member that started
-// has applied raft entries, so restarting it with an empty dataDir makes etcd panic.
-func reusableEtcdMember(m *etcdserverpb.Member, localData bool) bool {
-	return m.GetName() == "" || localData
+type etcdJoinAction int
+
+const (
+	addEtcdMember etcdJoinAction = iota
+	reuseEtcdMember
+	replaceEtcdMember
+	refuseEtcdJoin
+)
+
+// etcdJoinActionFor decides how to join given this host's existing member, nil if none.
+// A started member has applied raft entries, so etcd panics if it restarts with an empty
+// dataDir; data left by a removed member makes etcd refuse to start as a new one.
+func etcdJoinActionFor(existing *etcdserverpb.Member, localData bool) etcdJoinAction {
+	switch {
+	case existing == nil && localData:
+		return refuseEtcdJoin
+	case existing == nil:
+		return addEtcdMember
+	case existing.GetName() == "" || localData:
+		return reuseEtcdMember
+	default:
+		return replaceEtcdMember
+	}
 }
 
 func memberWithPeerURL[M interface{ GetPeerURLs() []string }](members []M, peerURL string) (M, bool) {

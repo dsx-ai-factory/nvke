@@ -426,10 +426,12 @@ type NodeAgentClient interface {
 	// agent adds the host's etcd member as a learner through
 	// existing_etcd_endpoints. It reuses a member with etcd_peer_url that has not
 	// started or whose data is still on the host, and replaces one that started
-	// but whose data is gone. The operation succeeds after the learner is
-	// promoted to a voter. The relay must have installed shared PKI for
-	// cluster_id before starting a join; a node pinned to no cluster or another
-	// cluster returns FailedPrecondition.
+	// but whose data is gone. The operation fails without changing membership if
+	// the host holds etcd data but the cluster has no member for etcd_peer_url;
+	// reset the host first. The operation succeeds after the learner is promoted
+	// to a voter. The relay must have installed shared PKI for cluster_id before
+	// starting a join; a node pinned to no cluster or another cluster returns
+	// FailedPrecondition.
 	JoinControlPlane(ctx context.Context, in *JoinControlPlaneRequest, opts ...grpc.CallOption) (*JoinControlPlaneResponse, error)
 }
 
@@ -1422,10 +1424,12 @@ type NodeAgentServer interface {
 	// agent adds the host's etcd member as a learner through
 	// existing_etcd_endpoints. It reuses a member with etcd_peer_url that has not
 	// started or whose data is still on the host, and replaces one that started
-	// but whose data is gone. The operation succeeds after the learner is
-	// promoted to a voter. The relay must have installed shared PKI for
-	// cluster_id before starting a join; a node pinned to no cluster or another
-	// cluster returns FailedPrecondition.
+	// but whose data is gone. The operation fails without changing membership if
+	// the host holds etcd data but the cluster has no member for etcd_peer_url;
+	// reset the host first. The operation succeeds after the learner is promoted
+	// to a voter. The relay must have installed shared PKI for cluster_id before
+	// starting a join; a node pinned to no cluster or another cluster returns
+	// FailedPrecondition.
 	JoinControlPlane(context.Context, *JoinControlPlaneRequest) (*JoinControlPlaneResponse, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }
