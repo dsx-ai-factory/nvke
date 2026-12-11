@@ -64,6 +64,10 @@ KUBECONFORM_VERSION ?= v0.7.0
 KUBECONFORM_SHA256_AMD64 ?= c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3
 HELM_VERSION         ?= v4.2.4
 
+# Helmfile used by the nvkectl install manifest E2E workflow on Linux ARM64.
+HELMFILE_VERSION ?= v1.8.4
+HELMFILE_SHA256_LINUX_ARM64 ?= 96f898a9faf236e06c5e65bf39a7f4ca727f5e911be1b28e2c2f80adabc132ed
+
 # promtool comes from the Prometheus release archive, installed on demand by
 # chart-credential-alerts-assertions.sh for both chart-check and local use.
 PROMTOOL_VERSION ?= 3.2.1

@@ -391,7 +391,13 @@ debs: deb-all
 # and emits nothing -- the failure warned about just above.
 GO_TOOLCHAIN := $(shell GOWORK=off go version | awk '{print $$3}')
 
-bin/go-licenses:
+# Rebuild retained binaries when the module, workspace Go version, tool pin or
+# selected toolchain changes. The stamp name carries the toolchain, so upgrading
+# the installed Go without editing any file still forces a rebuild.
+bin/.go-toolchain-$(GO_TOOLCHAIN):
+	@mkdir -p bin && rm -f bin/.go-toolchain-* && touch $@
+
+bin/go-licenses: go.mod ../go.work ../make/tool-versions.mk bin/.go-toolchain-$(GO_TOOLCHAIN)
 	GOTOOLCHAIN=$(GO_TOOLCHAIN) GOBIN=$(CURDIR)/bin \
 		go install github.com/google/go-licenses/v2@$(GO_LICENSES_VERSION)
 

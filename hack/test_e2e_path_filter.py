@@ -112,7 +112,7 @@ class DecideTest(unittest.TestCase):
         cases = [
             ("nico-e2e.yml", ["controller/internal/workflows/provision.go"], ["cli/cmd/nvkectl/main.go", "os-image/efi/mkosi.conf"]),
             ("capd-e2e.yml", ["cli/internal/nvkectl/create.go"], ["cli/internal/bootstrap/plan.go", "controller/docs/capd.md"]),
-            ("capd-dsx-identity-exchange-e2e.yml", ["agent/cmd/agent/main.go"], ["controller/docs/identity.md", "management-engine/api/types.go"]),
+            ("capd-dsx-identity-exchange-e2e.yml", ["agent/cmd/agent/main.go"], ["controller/docs/identity.md", "cluster-service/api/types.go"]),
             ("nico-vms-e2e.yml", ["controller/test/e2e/nico_vms_test.go"], ["controller/internal/server/server.go"]),
             ("local-entrypoint-e2e.yml", ["controller/Tiltfile"], ["controller/internal/server/server.go"]),
             ("os-image-artifact.yml", ["os-image/packer/ubuntu.pkr.hcl"], ["os-image/checker/check_test.go", "controller/main.go"]),

@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Provisioned seed. All chart and values paths are relative to this entrypoint.
+helmDefaults:
+  wait: true
+  waitForJobs: true
+  timeout: 420
+
+releases:
+  - name: cert-manager
+    namespace: cert-manager
+    chart: ./charts/cert-manager.tgz
+    values:
+      - crds:
+          enabled: true
+
+  # Each upstream CAPI manifest owns its provider Namespace, including its labels.
+  # Store these three release records in kube-system to let Helm create those Namespaces.
+  - name: capi-core
+    namespace: kube-system
+    chart: ./charts/capi-core.tgz
+    needs: [cert-manager/cert-manager]
+  - name: capi-bootstrap
+    namespace: kube-system
+    chart: ./charts/capi-bootstrap.tgz
+    needs: [kube-system/capi-core]
+  - name: capi-control-plane
+    namespace: kube-system
+    chart: ./charts/capi-control-plane.tgz
+    needs: [kube-system/capi-bootstrap]
+  - name: provisioned
+    namespace: provisioned-system
+    chart: ./charts/provisioned.tgz
+    needs: [kube-system/capi-control-plane]
+    values:
+      - values/provider-image.yaml
+
+  - name: postgres
+    namespace: postgres
+    chart: ./charts/postgresql.tgz
+    values:
+      - values/postgres-values.yaml
+      - auth:
+          existingSecret: nvke-database
+  - name: temporal
+    namespace: temporal
+    chart: ./charts/temporal.tgz
+    needs: [postgres/postgres]
+    values:
+      - values/temporal-values.yaml
+      - server:
+          config:
+            persistence:
+              default:
+                sql: &credentials
+                  existingSecret: nvke-database
+                  secretKey: postgres-password
+              visibility:
+                sql: *credentials
+
+  - name: spire-crds
+    namespace: spire-server
+    chart: ./charts/spire-crds.tgz
+  - name: spire
+    namespace: spire-server
+    chart: ./charts/spire.tgz
+    needs: [spire-server/spire-crds]
+    values:
+      - values/spire-values.yaml
+      - global:
+          spire:
+            clusterName: nvkectl-bootstrap
+            trustDomain: nvkectl-bootstrap.nke.local
+        spire-server:
+          controllerManager:
+            className: spire-mgmt-spire
+            identities:
+              clusterSPIFFEIDs:
+                nvke-service:
+                  # The base identity selects the controller namespace and derives the
+                  # SPIFFE ID from the trust domain. Limit admin to this workload/SA.
+                  admin: true
+                  podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: nvke-controller
+                      app.kubernetes.io/instance: nvke-controller
+                  workloadSelectorTemplates: ["k8s:sa:nvke-controller"]
+          service:
+            port: 8081
+        spire-agent:
+          server:
+            port: 8081
+
+  - name: nvke-controller
+    namespace: nvke-controller
+    chart: ./charts/nvke-controller.tgz
+    needs: [temporal/temporal, spire-server/spire, provisioned-system/provisioned]
+    values:
+      - values/controller-values.yaml
+      - values/controller-image.yaml
+      - secrets:
+          dbSecretName: nvke-database
+        profiles:
+          path: /profiles
+        service:
+          port: 30080
+          nodePort: 30080
+        cni:
+          installAfterInit: true
+        supportedInfraProviders: infra
+        controllers:
+          nico:
+            enabled: false
+        spiffe:
+          trustDomain: nvkectl-bootstrap.nke.local
+          spire:
+            className: spire-mgmt-spire
+            serverAddress: spire-server.spire-server.svc.cluster.local
+            serverPort: "8081"

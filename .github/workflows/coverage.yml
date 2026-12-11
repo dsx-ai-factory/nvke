@@ -5,7 +5,7 @@
 #
 # Three of them collected a profile before this existed and six did not, and
 # nothing read any of it: controller/Makefile wrote coverage.txt and said so in
-# a comment, nico-sim and management-engine wrote their own, and no workflow,
+# a comment, nico-sim and cluster-service wrote their own, and no workflow,
 # service or threshold touched any of them. A profile nobody reads is close to
 # no profile. No profile at all is worse -- there is then nothing to notice when
 # a build tag quietly stops compiling a suite, because the run still passes and
