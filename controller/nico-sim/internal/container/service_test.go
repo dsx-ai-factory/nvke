@@ -58,13 +58,17 @@ func TestUnit_New(t *testing.T) {
 	}
 }
 
+func testInspect(instanceID string) string {
+	return `[{"Config":{"Labels":{"nvidia.com/nico-containers.instance-id":"` + instanceID + `","nvidia.com/nico-containers.site-id":"site","nvidia.com/nico-containers.vpc-id":"vpc","nvidia.com/nico-containers.tenant-id":"tenant","nvidia.com/nico-containers.spire-attestation-method":"dsxImds"}},"State":{"Running":true},"NetworkSettings":{"Networks":{"kind":{"IPAddress":"192.0.2.10"}}}}]`
+}
+
 // A foreground bootstrap gate must not prevent CAPNICo from receiving the
 // instance and its address. The fake Docker command blocks attached runcmds.
 func TestUnit_StartInstanceContainer(t *testing.T) {
 	dir := t.TempDir()
 	release := filepath.Join(dir, "release")
 	docker := filepath.Join(dir, "docker")
-	inspect := `[{"Config":{"Labels":{"nvidia.com/nico-containers.instance-id":"instance","nvidia.com/nico-containers.site-id":"site","nvidia.com/nico-containers.vpc-id":"vpc","nvidia.com/nico-containers.tenant-id":"tenant","nvidia.com/nico-containers.spire-attestation-method":"dsxImds"}},"State":{"Running":true},"NetworkSettings":{"Networks":{"kind":{"IPAddress":"192.0.2.10"}}}}]`
+	inspect := testInspect("instance")
 	fakeDocker := fmt.Sprintf(`#!/bin/sh
 case "$1" in
   inspect) printf '%%s' '%s' ;;
@@ -119,7 +123,7 @@ esac
 // The fake Docker records the arguments of `docker create`, one per line.
 func TestUnit_CreateInstanceNodeFlags(t *testing.T) {
 	const instanceID = "0123456789abcdef"
-	inspect := `[{"Config":{"Labels":{"nvidia.com/nico-containers.instance-id":"` + instanceID + `","nvidia.com/nico-containers.site-id":"site","nvidia.com/nico-containers.vpc-id":"vpc","nvidia.com/nico-containers.tenant-id":"tenant","nvidia.com/nico-containers.spire-attestation-method":"dsxImds"}},"State":{"Running":true},"NetworkSettings":{"Networks":{"kind":{"IPAddress":"192.0.2.10"}}}}]`
+	inspect := testInspect(instanceID)
 	tests := map[string]struct {
 		gpus     string
 		wantGPUs []string
@@ -142,16 +146,22 @@ case "$1" in
     echo container
     ;;
   inspect) printf '%%s' '%s' ;;
-  exec) cat >/dev/null ;;
+  exec)
+    case "$5" in
+      *'%s'*) echo ready; exit 0 ;;
+    esac
+    cat >/dev/null
+    ;;
 esac
-`, calls, inspect)
+`, calls, inspect, systemdControlSocketPath)
 			require.NoError(t, os.WriteFile(docker, []byte(fakeDocker), 0o755))
 			service := &Service{
 				cfg: Config{
 					DockerBinary: docker, NodeNetwork: "kind", NodeImage: "image", SiteID: "site", VPCID: "vpc", TenantID: "tenant",
 					NodeGPUs: tt.gpus,
 				},
-				logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+				logger:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+				systemdReadyTimeout: defaultSystemdReadyTimeout,
 			}
 			req := &nicosdk.InstanceCreateRequest{}
 			req.SetName("node")
