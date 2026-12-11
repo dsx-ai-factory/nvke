@@ -98,18 +98,16 @@ func validateControllerManagedControlPlaneUpdate(test *tenantTest) {
 // latter two are Nico-only, so the version is the sole roll trigger a CAPI caller
 // can reach.
 //
-// It must not be newer than the base of the CAPD node image (KINDEST_NODE_TAG in
-// hack/capd-kindest-node/Dockerfile), which the CAPD and nico-containers rows
-// boot. After the roll, the controller runs `kubeadm upgrade apply` to this
-// version on a control-plane node, with that image's kubeadm. kubeadm refuses a
-// target patch newer than itself unless it gets --force, and the node agent does
-// not pass --force. kindest/node has no v1.36.5 to v1.36.8 image, so this roll
-// stays at v1.36.4, the newest published one, and does not reach 1.36.8.
-const controlPlaneControllerRollKubernetesVersion = "1.36.4"
+// It must not be newer than the kubeadm in the CAPD node image, which the CAPD and
+// nico-containers rows boot: CAPD_KUBEADM_VERSION in make/tool-versions.mk, or the
+// kindest/node base's own when that pin does not apply. After the roll, the
+// controller runs `kubeadm upgrade apply` to this version with that kubeadm, and
+// kubeadm refuses a target newer than itself.
+const controlPlaneControllerRollKubernetesVersion = "1.37.4"
 
 // controlPlaneControllerStartKubernetesVersion is the start version for rows that
 // upgrade to the roll target. It must stay below the roll target.
-const controlPlaneControllerStartKubernetesVersion = "1.36.3"
+const controlPlaneControllerStartKubernetesVersion = "1.37.2"
 
 // validateControllerManagedControlPlaneRollingUpdate bumps the control-plane
 // config revision and asserts the controller rolls the old nodes onto new ones at

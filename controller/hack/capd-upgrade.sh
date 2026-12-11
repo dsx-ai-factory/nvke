@@ -18,6 +18,7 @@
 #   ./hack/capd-upgrade.sh                         # upgrade cluster "capd" -> 1.35.0
 #   CLUSTER_NAME=capd TARGET_VERSION=1.35.0 ./hack/capd-upgrade.sh
 #   CLUSTER_ID=<uuid> TARGET_VERSION=1.35.0 ./hack/capd-upgrade.sh
+#   CAPD_KINDEST_NODE_TAG=v1.37.0 TARGET_VERSION=1.37.4 ./hack/capd-upgrade.sh  # a patch kind does not publish
 #   SKIP_IMAGE=true ./hack/capd-upgrade.sh         # PATCH only (image already rebuilt)
 #   DRY_RUN=true ./hack/capd-upgrade.sh            # print actions, do not change anything
 #   WAIT=true ./hack/capd-upgrade.sh               # wait until controlPlaneUpgrading clears

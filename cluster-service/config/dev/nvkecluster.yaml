@@ -19,4 +19,4 @@ spec:
     - name: workers
       instance_type: docker
       replicas: 1
-      node_profile: "docker:1.36.4"
+      node_profile: "docker:1.37.0"
