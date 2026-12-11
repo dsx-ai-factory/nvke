@@ -13,12 +13,12 @@ import (
 // If the user-data is not a #cloud-config document, it is returned unchanged.
 // The injected user has passwordless sudo for diagnostic command execution.
 func InjectDiagUser(userData, user, password string) string {
-	if !strings.HasPrefix(strings.TrimSpace(userData), "#cloud-config") {
+	header, body, ok := SplitCloudConfigHeader(userData)
+	if !ok {
 		return userData
 	}
 
 	var cfg map[string]interface{}
-	body := strings.TrimPrefix(strings.TrimSpace(userData), "#cloud-config")
 	if err := yaml.Unmarshal([]byte(body), &cfg); err != nil {
 		return userData // unparseable, return unchanged
 	}
@@ -49,5 +49,40 @@ func InjectDiagUser(userData, user, password string) string {
 	if err != nil {
 		return userData
 	}
-	return "#cloud-config\n" + string(out)
+	return header + string(out)
+}
+
+// SplitCloudConfigHeader splits leading cloud-init header lines (#cloud-config,
+// optionally preceded by "## template: jinja", plus immediately following
+// comment lines) from the YAML body.
+func SplitCloudConfigHeader(userData string) (header, body string, ok bool) {
+	ss := strings.Split(userData, "\n")
+
+	isJinja := len(ss) >= 2 &&
+		strings.TrimRight(ss[0], " \t\r") == "## template: jinja" &&
+		strings.TrimRight(ss[1], " \t\r") == "#cloud-config"
+
+	isCloudConfig := strings.TrimRight(ss[0], " \t\r") == "#cloud-config" || isJinja
+	if !isCloudConfig {
+		return "", userData, false
+	}
+
+	// Find the first non-comment line
+	i := 0
+	for _, line := range ss {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			break
+		}
+		i++
+	}
+
+	// If the last line was empty, decrement i
+	if i == len(ss) && ss[i-1] == "" {
+		i--
+	}
+
+	header = strings.Join(ss[:i], "\n") + "\n"
+	body = strings.Join(ss[i:], "\n")
+	return header, body, true
 }
