@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package main runs a dev-only controller that reconciles CAPD DockerMachines and
-// watches their owner CAPI Machines for reboot requests. When a Machine carries a
-// reboot annotation, the controller simulates a reboot and annotates that Machine
-// as reboot-complete.
+// watches their owner CAPI Machines. When a Machine carries a reboot annotation,
+// the controller simulates a reboot and annotates that Machine as
+// reboot-complete. When a Machine attests by TPM, it annotates the Machine with
+// the SPIRE agent path its node's software TPM proves (see tpm.go).
 package main
 
 import (
@@ -89,6 +90,18 @@ func main() {
 			handler.EnqueueRequestsFromMapFunc(capiutil.MachineToInfrastructureMapFunc(capdv1.GroupVersion.WithKind("DockerMachine"))),
 		).
 		Complete(&reconciler{Client: mgr.GetClient(), sleepDuration: sleepDuration})
+	if err != nil {
+		panic(err)
+	}
+
+	err = ctrl.NewControllerManagedBy(mgr).
+		Named("capd-tpm-identity").
+		For(&capdv1.DockerMachine{}). //nolint:staticcheck // CAPD v1.13.6 still creates DockerMachine; migrate with #88.
+		Watches(
+			&clusterv1.Machine{},
+			handler.EnqueueRequestsFromMapFunc(capiutil.MachineToInfrastructureMapFunc(capdv1.GroupVersion.WithKind("DockerMachine"))),
+		).
+		Complete(&tpmIdentityReconciler{Client: mgr.GetClient(), readEKCert: newDockerFileReader(dockerSocket).readEKCert})
 	if err != nil {
 		panic(err)
 	}

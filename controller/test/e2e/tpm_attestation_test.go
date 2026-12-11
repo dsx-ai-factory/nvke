@@ -39,10 +39,10 @@ const (
 // joined with an identity its TPM proved.
 //
 // A Ready node does not show that on its own. The agent could have attested
-// another way, and the controller writes a TPM path only once CAPNICo reports
-// the machine's EK hash, so the chain this checks is the one a site relies on:
-// the hash reached the Machine, and the SPIRE server holds an agent that
-// attested as it.
+// another way, and a TPM path reaches the Machine only once something reports
+// the machine's EK hash (CAPNICo on a site, capd-reboot-controller on CAPD), so
+// the chain this checks is the one a site relies on: the hash reached the
+// Machine, and the SPIRE server holds an agent that attested as it.
 func validateTPMAttestationPostCreate(test *tenantTest) {
 	It("attests every node's SPIRE agent by its TPM", func(ctx context.Context) {
 		want := clusterNodeCount(test.spec)

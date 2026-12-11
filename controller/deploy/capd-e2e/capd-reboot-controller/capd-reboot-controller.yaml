@@ -92,7 +92,15 @@ spec:
                     requests:
                         cpu: 10m
                         memory: 16Mi
+                  volumeMounts:
+                    - mountPath: /var/run/docker.sock
+                      name: docker-socket
             serviceAccountName: capd-reboot-controller
+            volumes:
+                - hostPath:
+                    path: /var/run/docker.sock
+                    type: Socket
+                  name: docker-socket
 ---
 apiVersion: v1
 data:

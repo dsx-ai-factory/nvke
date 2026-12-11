@@ -1,6 +1,9 @@
 # CAPD reboot controller (dev)
 
-Small **dev-only** controller that reconciles CAPD `DockerMachine` objects and watches their owner CAPI `Machine` objects for the reboot annotation (`nvke.nvidia.com/reboot`, or the legacy `nke.nvidia.com/reboot`). When it sees a new reboot request on the `Machine`, it simulates a reboot by waiting for a configured duration and then signals completion to CWE via the `nvke.nvidia.com/reboot-complete-timestamp` annotation on that same CAPI `Machine`.
+Small **dev-only** controller that reconciles CAPD `DockerMachine` objects and watches their owner CAPI `Machine` objects. It does two jobs an infrastructure provider does on a site:
+
+- **Reboot.** When it sees a new reboot request on the `Machine` (`nvke.nvidia.com/reboot`, or the legacy `nke.nvidia.com/reboot`), it simulates a reboot by waiting for a configured duration and then signals completion to CWE via the `nvke.nvidia.com/reboot-complete-timestamp` annotation on that same CAPI `Machine`.
+- **TPM identity.** When the `Machine` attests by TPM (`nvke.nvidia.com/spire-attestation-method: tpm`), it reads the EK certificate swtpm wrote at `/var/lib/swtpm/ek.cert` in the node container and sets `nvke.nvidia.com/spire-agent-spiffe-id-path: /spire/agent/tpm/<EK hash>`. The controller builds its ClusterStaticEntry and the SPIRE server's `tpm-pubhashes` allowlist from that annotation, as it does from CAPNICo's `status.tpmEkPubHash` on a site. Without it the SPIRE server falls back to verifying the EK certificate chain and refuses the node with `could not verify cert: x509: unhandled critical extension`.
 
 ## Enable in Tilt
 
@@ -26,6 +29,7 @@ The provider deploys the dev controller and makes CWE wait for it before becomin
 ## Prerequisites
 
 - `kubectl` with a kubeconfig for the **management** cluster (where CAPD runs).
+- For the TPM identity: the host Docker socket at `/var/run/docker.sock`. The deployment mounts it from the kind node, which mounts it for CAPD.
 
 ## Configure the reboot delay
 

@@ -1165,6 +1165,21 @@ To iterate faster, run a single filter instead:
 LOCAL_NKE_E2E_LABEL_FILTER="capd && cp-controller" make test-e2e-capd-local
 ```
 
+### TPM attestation on CAPD
+
+On macOS, and on Linux with `/dev/vtpmx`, the local run builds TPM node images:
+each node runs swtpm, and its SPIRE agent attests with the TPM node attestor. CI
+runners have no `/dev/vtpmx`, so CI attests with join tokens. Set
+`CAPD_SPIRE_ATTESTATION_METHOD=joinToken` to match CI.
+
+The SPIRE server admits a TPM agent only when the `tpm-pubhashes` allowlist holds
+its EK hash. On CAPD, `capd-reboot-controller` reads each node container's EK
+certificate and sets the Machine's `nvke.nvidia.com/spire-agent-spiffe-id-path`,
+and the controller builds the allowlist from that annotation
+([README](../../hack/capd-reboot-controller/README.md)). A run whose providers
+leave out `capd-reboot-controller` allowlists no node, and every agent fails with
+`could not verify cert: x509: unhandled critical extension`.
+
 ### Release provisioning matrix
 
 The `nico-vms && releases` matrix gives each supported active release an

@@ -67,6 +67,12 @@ spec:
           envFrom:
             - configMapRef:
                 name: capd-reboot-controller-config
+          # The TPM identity reconciler reads each node container's EK
+          # certificate through the host Docker daemon, the one the kind node
+          # mounts for the CAPD controller.
+          volumeMounts:
+            - name: docker-socket
+              mountPath: /var/run/docker.sock
           resources:
             requests:
               cpu: 10m
@@ -74,3 +80,8 @@ spec:
             limits:
               cpu: 50m
               memory: 64Mi
+      volumes:
+        - name: docker-socket
+          hostPath:
+            path: /var/run/docker.sock
+            type: Socket
