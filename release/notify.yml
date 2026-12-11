@@ -116,6 +116,22 @@ notifications:
     message_template: |
       Started the failed jobs again, once (attempt {{.Event.next_attempt}}): {{.Event.classes}}. If they fail again, this is left to a person. <{{.Event.run_url}}|the run>
 
+  # The OS image chain: the qualification failed because the OS image for the tag
+  # is not published, so the build is fixed first and the qualification follows
+  # it. The first says the wait has begun; the second says it ended without a
+  # re-run, and why. Neither mentions anyone.
+  - name: triage-image-wait
+    title: "⏳ Fixing the OS image first"
+    severity: info
+    message_template: |
+      The OS image for this tag is not published. {{.Event.what}} <{{.Event.os_run_url}}|the OS image run>. If it passes, the failed jobs of <{{.Event.run_url}}|this run> start again, once.
+
+  - name: triage-image-stopped
+    title: "⚠️ OS image still not published"
+    severity: warning
+    message_template: |
+      {{.Event.reason}} The qualification is left to a person. <{{.Event.os_run_url}}|the OS image run>
+
   # The outcome, one notification each, so the colour says which it was. The
   # severity of a notification is fixed, so a single one would show a failure in
   # the same blue as a pass.
@@ -160,6 +176,10 @@ subscriptions:
         notification: triage-finding
       - name: "qualification:triage-rerun"
         notification: triage-rerun
+      - name: "qualification:triage-image-wait"
+        notification: triage-image-wait
+      - name: "qualification:triage-image-stopped"
+        notification: triage-image-stopped
       - name: "qualification:passed"
         notification: qualification-passed
       - name: "qualification:stopped"
