@@ -8,11 +8,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/dsx-ai-factory/nvke/os-image/internal/oscli"
+	"github.com/dsx-ai-factory/nvke/os-image/internal/release"
 )
 
 // TestLockCommandRefusesBeforeResolving covers every failure the verb reports
@@ -22,6 +24,12 @@ func TestLockCommandRefusesBeforeResolving(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "26.04.lock.yaml")
 	broken := filepath.Join(t.TempDir(), "26.04.lock.yaml")
 	require.NoError(t, os.WriteFile(broken, []byte("apiVersion: nvke.dev/v2\nkind: Lock\n"), 0o600))
+	sealed := filepath.Join(t.TempDir(), "26.04.lock.yaml")
+	example, err := os.ReadFile(filepath.Join("..", "..", "docs", "examples", "26.04.lock.yaml"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(sealed, sealedCopy(t, example), 0o600))
+	// The flag's environment variable would fill a missing --resolver-image.
+	t.Setenv("NVKE_OS_RESOLVER_IMAGE", "")
 	image := "--resolver-image=docker.io/library/ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 
 	tests := []struct {
@@ -37,6 +45,8 @@ func TestLockCommandRefusesBeforeResolving(t *testing.T) {
 		{"check with no lock", []string{image, "--spec", spec, "--out", missing, "--check"}, 40, "does not exist; run nvke-os lock"},
 		{"committed lock of another major", []string{image, "--spec", spec, "--out", broken}, 43, "NVKE-OS-E-LOCK-SCHEMA"},
 		{"first lock with no snapshot", []string{image, "--spec", spec, "--out", missing}, 2, "--snapshot is required"},
+		{"check with a snapshot", []string{image, "--spec", spec, "--out", missing, "--check", "--snapshot", "20261201T000000Z"}, 2, "no effect with --check"},
+		{"sealed committed lock", []string{image, "--spec", spec, "--out", sealed}, 43, "is sealed"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -48,4 +58,26 @@ func TestLockCommandRefusesBeforeResolving(t *testing.T) {
 			require.Empty(t, stdout.String())
 		})
 	}
+}
+
+// sealedCopy seals a committed lock as publish would: every entry pinned.
+func sealedCopy(t *testing.T, data []byte) []byte {
+	t.Helper()
+	l, err := release.ParseLockStrict(data)
+	require.NoError(t, err)
+	l.Seal = &release.Seal{Version: "v0.42.0", Commit: strings.Repeat("a", 40)}
+	for arch, pkgs := range l.Packages {
+		for i := range pkgs {
+			p := &l.Packages[arch][i]
+			if p.Version == "" {
+				p.Version = "1"
+			}
+			if p.SHA256 == "" {
+				p.Size, p.SHA256 = 1, strings.Repeat("b", 64)
+			}
+		}
+	}
+	var buf bytes.Buffer
+	require.NoError(t, release.WriteLock(&buf, l))
+	return buf.Bytes()
 }

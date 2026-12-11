@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,7 +30,7 @@ const UbuntuKeyring = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
 const DefaultArchive = "https://snapshot.ubuntu.com/ubuntu"
 
 // catalogDeb names the Kubernetes catalog's debs and gives their stream.
-var catalogDeb = regexp.MustCompile(`^nvke-(?:kubeadm-distro|cni-([a-z]+)-(?:images|manifests))-([0-9]+\.[0-9]+\.[0-9]+)$`)
+var catalogDeb = regexp.MustCompile(`^nvke-(?:kubeadm-distro|cni-([a-z]+)-(?:images|manifests|charts))-([0-9]+\.[0-9]+\.[0-9]+)$`)
 
 // Options is what one resolution needs besides the spec.
 type Options struct {
@@ -55,7 +56,10 @@ func Resolve(ctx context.Context, spec *release.Release, o Options) (*release.Lo
 	if err != nil {
 		return nil, oserr.Wrap(oserr.CodeInternal, err, "digesting the spec")
 	}
-	files, err := ComponentFiles(o.Root, spec.Spec.Inputs.Locks)
+	if len(spec.Spec.Inputs.Mirrors) > 0 {
+		return nil, oserr.New(oserr.CodeUnsupported, "lock does not pin mirrors yet (#2212); remove inputs.mirrors")
+	}
+	comps, err := readComponents(o.Root, spec.Spec.Inputs.Locks)
 	if err != nil {
 		return nil, err
 	}
@@ -73,11 +77,10 @@ func Resolve(ctx context.Context, spec *release.Release, o Options) (*release.Lo
 		},
 		Inputs: release.LockInputs{
 			Ubuntu: release.LockedSnapshot{Archive: o.Archive, Snapshot: o.Snapshot},
-			Locks:  files,
+			Locks:  comps.files,
 		},
 		Packages: map[string][]release.LockedPackage{},
 	}
-	pinned := pinnedHashes(o.Root, files)
 	archs := o.Archs
 	if len(archs) == 0 {
 		archs = spec.Spec.Architectures
@@ -86,7 +89,7 @@ func Resolve(ctx context.Context, spec *release.Release, o Options) (*release.Lo
 		if !slices.Contains(spec.Spec.Architectures, arch) {
 			return nil, oserr.New(oserr.CodeUsage, "the spec does not build %s", arch)
 		}
-		pkgs, version, err := resolveArch(ctx, spec, o, arch, pinned)
+		pkgs, version, err := resolveArch(ctx, spec, o, arch, comps)
 		if err != nil {
 			return nil, err
 		}
@@ -102,24 +105,33 @@ func Resolve(ctx context.Context, spec *release.Release, o Options) (*release.Lo
 	return l, nil
 }
 
-// Merge keeps base's other architectures beside fresh's, so one architecture
-// can be relocked on its own host.
-func Merge(base, fresh *release.Lock) (*release.Lock, error) {
+// Merge keeps base's other architectures that spec still builds beside
+// fresh's, so one architecture can be relocked on its own host, and returns
+// the ones it kept. A kept architecture must share fresh's snapshot and
+// resolver, or the lock would claim it was resolved with them.
+func Merge(spec *release.Release, base, fresh *release.Lock) (*release.Lock, []string, error) {
 	if base == nil {
-		return fresh, nil
+		return fresh, nil, nil
 	}
 	out := *fresh
-	out.Packages = map[string][]release.LockedPackage{}
-	for arch, pkgs := range base.Packages {
+	out.Packages = maps.Clone(fresh.Packages)
+	var kept []string
+	for _, arch := range spec.Spec.Architectures {
+		pkgs, ok := base.Packages[arch]
+		if _, fresh := fresh.Packages[arch]; fresh || !ok {
+			continue
+		}
+		if base.Inputs.Ubuntu != fresh.Inputs.Ubuntu || base.Metadata.Resolver != fresh.Metadata.Resolver {
+			return nil, nil, oserr.New(oserr.CodeUsage,
+				"the snapshot or resolver moved, and the committed %s packages were resolved with the old one; relock every architecture", arch)
+		}
 		out.Packages[arch] = pkgs
-	}
-	for arch, pkgs := range fresh.Packages {
-		out.Packages[arch] = pkgs
+		kept = append(kept, arch)
 	}
 	if err := sameAllEverywhere(&out); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return &out, nil
+	return &out, kept, nil
 }
 
 // debOrigins lists the origins whose debs the caller supplies.
@@ -134,7 +146,7 @@ func debOrigins(spec *release.Release) []string {
 	return out
 }
 
-func resolveArch(ctx context.Context, spec *release.Release, o Options, arch string, pinned map[string]bool) ([]release.LockedPackage, string, error) {
+func resolveArch(ctx context.Context, spec *release.Release, o Options, arch string, comps components) ([]release.LockedPackage, string, error) {
 	sources, err := Sources(spec, o, arch)
 	if err != nil {
 		return nil, "", err
@@ -146,15 +158,14 @@ func resolveArch(ctx context.Context, spec *release.Release, o Options, arch str
 	defer session.Close()
 
 	s := &spec.Spec
-	common := append([]string{s.Packages.Base.Name, s.Kernel[arch]}, relationNames(s.Bootloader[arch])...)
-	common = append(common, session.Required()...)
+	common := append([]string{s.Packages.Base.Name, s.Kernel[arch]}, session.Required()...)
 
 	// One resolution per layout, merged; a union would let one layout's
 	// choices leak into another's.
 	byLayout := map[string]map[string]Resolved{}
 	var layouts []string
 	for _, layout := range s.Layouts {
-		got, err := session.Resolve(ctx, append(slices.Clone(common), relationNames(layout.Depends)...))
+		got, err := resolve(ctx, session, append(slices.Clone(common), RequestPackage(layout.Name)))
 		if err != nil {
 			return nil, "", fmt.Errorf("layout %s (%s): %w", layout.Name, arch, err)
 		}
@@ -168,17 +179,25 @@ func resolveArch(ctx context.Context, spec *release.Release, o Options, arch str
 	if err != nil {
 		return nil, "", err
 	}
-	catalog, err := resolveCatalog(ctx, session, spec, common, merged)
+	catalog, err := resolveCatalog(ctx, session, spec, arch, comps, common, byLayout, merged)
 	if err != nil {
 		return nil, "", err
 	}
 
 	var out []release.LockedPackage
 	for _, m := range merged {
-		out = append(out, locked(m.Resolved, m.layouts, "", "", pinned))
+		p, err := locked(m.Resolved, m.layouts, "", "", comps.debPins)
+		if err != nil {
+			return nil, "", err
+		}
+		out = append(out, p)
 	}
 	for _, c := range catalog {
-		out = append(out, locked(c.Resolved, nil, "kubernetes", c.stream, pinned))
+		p, err := locked(c.Resolved, nil, "kubernetes", c.stream, comps.debPins)
+		if err != nil {
+			return nil, "", err
+		}
+		out = append(out, p)
 	}
 	slices.SortFunc(out, func(a, b release.LockedPackage) int {
 		return strings.Compare(a.Name+"\x00"+a.Arch, b.Name+"\x00"+b.Arch)
@@ -206,7 +225,12 @@ func Sources(spec *release.Release, o Options, arch string) ([]Source, error) {
 		Suites: suites, Components: in.Ubuntu.Components, SignedBy: UbuntuKeyring,
 	}}
 	for _, m := range in.Mirrors {
-		src := Source{Origin: "mirror/" + m.Name, URI: m.URL, Suites: []string{m.Suite}, SignedBy: filepath.Join(o.Root, m.Keyring), Pin: pins["mirror/"+m.Name]}
+		// apt takes only an absolute keyring path.
+		keyring, err := filepath.Abs(filepath.Join(o.Root, m.Keyring))
+		if err != nil {
+			return nil, err
+		}
+		src := Source{Origin: "mirror/" + m.Name, URI: m.URL, Suites: []string{m.Suite}, SignedBy: keyring, Pin: pins["mirror/"+m.Name]}
 		if !strings.HasSuffix(m.Suite, "/") {
 			src.Components = []string{"main"}
 		}
@@ -215,8 +239,35 @@ func Sources(spec *release.Release, o Options, arch string) ([]Source, error) {
 	for _, origin := range debOrigins(spec) {
 		out = append(out, Source{Origin: origin, Stanzas: forArch(o.Debs[origin], arch), Pin: pins[origin]})
 	}
-	out = append(out, Source{Origin: "render", Stanzas: Render(spec)})
+	out = append(out, Source{Origin: "render", Stanzas: append(Render(spec), Requests(spec, arch)...)})
 	return out, nil
+}
+
+// requestPrefix names the packages that carry a layout's request.
+const requestPrefix = "nvke-os-request-"
+
+// RequestPackage is the package whose Depends is layout's request.
+func RequestPackage(layout string) string { return requestPrefix + layout }
+
+// Requests are stanzas that depend on arch's boot packages and each layout's
+// depends, as written, so apt keeps their version constraints and
+// alternatives. Resolution drops them from its answer.
+func Requests(spec *release.Release, arch string) []string {
+	s := &spec.Spec
+	out := make([]string, 0, len(s.Layouts))
+	for _, layout := range s.Layouts {
+		out = append(out, stanza(RequestPackage(layout.Name), append(slices.Clone(s.Bootloader[arch]), layout.Depends...), nil))
+	}
+	return out
+}
+
+// resolve asks session for names and drops the request packages.
+func resolve(ctx context.Context, session Session, names []string) ([]Resolved, error) {
+	got, err := session.Resolve(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(got, func(r Resolved) bool { return strings.HasPrefix(r.Name, requestPrefix) }), nil
 }
 
 // Render is the control data of the packages render will build: the base,
@@ -356,18 +407,30 @@ type catalogPackage struct {
 }
 
 // resolveCatalog finds the catalog debs the component locks build and the
-// base does not install, and checks each installs on top of the base without
-// anything outside the base and the catalog.
-func resolveCatalog(ctx context.Context, session Session, spec *release.Release, common []string, main []mergedPackage) ([]catalogPackage, error) {
+// base does not install, and checks each installs on top of the base, in every
+// layout, without anything outside that layout and the catalog.
+func resolveCatalog(ctx context.Context, session Session, spec *release.Release, arch string, comps components, common []string, byLayout map[string]map[string]Resolved, main []mergedPackage) ([]catalogPackage, error) {
 	inMain := map[string]bool{}
 	for _, m := range main {
 		inMain[m.Name] = true
 	}
 	var names []string
 	for _, dir := range spec.Spec.Inputs.Locks {
-		for _, n := range session.Names(release.LockSource(dir)) {
-			if catalogDeb.MatchString(n) && !inMain[n] {
+		origin := release.LockSource(dir)
+		offered := map[string]bool{}
+		for _, n := range session.Names(origin) {
+			if !catalogDeb.MatchString(n) {
+				continue
+			}
+			offered[catalogDeb.FindStringSubmatch(n)[2]] = true
+			if !inMain[n] {
 				names = append(names, n)
+			}
+		}
+		// Every stream the component lock holds for arch needs its debs.
+		for _, v := range comps.streams(dir, arch) {
+			if !offered[v] {
+				return nil, oserr.New(oserr.CodeInputMissing, "%s locks %s for %s, but no deb for it was supplied", dir, v, arch)
 			}
 		}
 	}
@@ -386,27 +449,40 @@ func resolveCatalog(ctx context.Context, session Session, spec *release.Release,
 	}
 	var out []catalogPackage
 	for _, n := range names {
-		request := append(slices.Clone(common), n)
-		if newest != "" && !strings.HasPrefix(n, "nvke-kubeadm-distro-") {
-			request = append(request, newest)
-		}
-		got, err := session.Resolve(ctx, request)
-		if err != nil {
-			return nil, fmt.Errorf("catalog %s: %w", n, err)
-		}
-		var outside []string
-		for _, r := range got {
-			switch {
-			case r.Name == n:
-				out = append(out, catalogPackage{Resolved: r, stream: stream(n)})
-			case !inMain[r.Name] && !isCatalog[r.Name]:
-				outside = append(outside, r.Name)
+		var chosen *Resolved
+		for _, layout := range spec.Spec.Layouts {
+			request := append(slices.Clone(common), RequestPackage(layout.Name), n)
+			if newest != "" && !strings.HasPrefix(n, "nvke-kubeadm-distro-") {
+				request = append(request, newest)
+			}
+			got, err := resolve(ctx, session, request)
+			if err != nil {
+				return nil, fmt.Errorf("catalog %s, layout %s: %w", n, layout.Name, err)
+			}
+			if err := collisions(got, spec.Spec.Inputs.Prefer); err != nil {
+				return nil, err
+			}
+			var outside []string
+			for _, r := range got {
+				switch _, inLayout := byLayout[layout.Name][r.Name+":"+r.Arch]; {
+				case r.Name == n:
+					if chosen != nil && (chosen.Version != r.Version || chosen.Origin != r.Origin) {
+						return nil, oserr.New(oserr.CodeLockConflict, "%s resolves to %s from %s in one layout and %s from %s in %s",
+							n, chosen.Version, chosen.Origin, r.Version, r.Origin, layout.Name)
+					}
+					chosen = &r
+				case !inLayout && !isCatalog[r.Name]:
+					outside = append(outside, r.Name)
+				}
+			}
+			if len(outside) > 0 {
+				slices.Sort(outside)
+				return nil, oserr.New(oserr.CodeLockUnresolvable,
+					"%s needs packages the base does not install in layout %s: %s; add them to the base", n, layout.Name, strings.Join(outside, ", "))
 			}
 		}
-		if len(outside) > 0 {
-			slices.Sort(outside)
-			return nil, oserr.New(oserr.CodeLockUnresolvable,
-				"%s needs packages the base does not install: %s; add them to the base", n, strings.Join(outside, ", "))
+		if chosen != nil {
+			out = append(out, catalogPackage{Resolved: *chosen, stream: stream(n)})
 		}
 	}
 	return out, nil
@@ -434,27 +510,57 @@ func stream(name string) string {
 }
 
 // locked records r at the pin its origin's class allows: fetched packages in
-// full, debs a component lock builds by version (unless the component lock
-// itself pins the deb's hash, as DOCA's does), per-commit debs by name.
-func locked(r Resolved, layouts []string, component, stream string, pinned map[string]bool) release.LockedPackage {
+// full, debs a component lock builds by version, per-commit debs by name. A
+// component lock that pins its debs' hashes, as DOCA's does, pins them in full,
+// and a deb that matches none of its hashes fails.
+func locked(r Resolved, layouts []string, component, stream string, debPins map[string]map[string]bool) (release.LockedPackage, error) {
 	p := release.LockedPackage{Name: r.Name, Arch: r.Arch, Origin: r.Origin, Component: component, Layouts: layouts, Stream: stream}
 	switch {
 	case r.Origin == "ubuntu" || strings.HasPrefix(r.Origin, "mirror/"):
 		p.Version, p.Size, p.SHA256, p.Filename = r.Version, r.Size, r.SHA256, r.Filename
 	case strings.HasPrefix(r.Origin, "lock/"):
 		p.Version = r.Version
-		if pinned[r.SHA256] {
+		if pins, ok := debPins[r.Origin]; ok {
+			if !pins[r.Name+":"+r.Arch+":"+r.SHA256] {
+				return p, oserr.New(oserr.CodeInputMoved, "%s %s (%s) matches no hash %s pins for it", r.Name, r.Version, r.Arch, r.Origin)
+			}
 			p.Size, p.SHA256 = r.Size, r.SHA256
 		}
 	}
-	return p
+	return p, nil
 }
 
 // ComponentFiles digests every *.lock file under the spec's component lock
 // directories; their READMEs can change without a relock.
 func ComponentFiles(root string, dirs []string) ([]release.LockedFile, error) {
-	var out []release.LockedFile
+	c, err := readComponents(root, dirs)
+	return c.files, err
+}
+
+// components is what the component lock files say, read once so the digests
+// and the pins come from the same bytes.
+type components struct {
+	files []release.LockedFile
+	// debPins maps a lock/* origin whose lock pins debs to name:arch:sha256.
+	debPins map[string]map[string]bool
+}
+
+// streams lists the versions dir's lock holds for arch, from files named
+// <dir>/<arch>/[v]<version>.lock.
+func (c components) streams(dir, arch string) []string {
+	var out []string
+	for _, f := range c.files {
+		if rest, ok := strings.CutPrefix(f.Path, dir+"/"+arch+"/"); ok && !strings.Contains(rest, "/") {
+			out = append(out, strings.TrimPrefix(strings.TrimSuffix(rest, ".lock"), "v"))
+		}
+	}
+	return out
+}
+
+func readComponents(root string, dirs []string) (components, error) {
+	c := components{debPins: map[string]map[string]bool{}}
 	for _, dir := range dirs {
+		origin := release.LockSource(dir)
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".lock") {
 				return err
@@ -468,29 +574,45 @@ func ComponentFiles(root string, dirs []string) ([]release.LockedFile, error) {
 				return err
 			}
 			sum := sha256.Sum256(data)
-			out = append(out, release.LockedFile{Path: filepath.ToSlash(rel), SHA256: hex.EncodeToString(sum[:])})
+			c.files = append(c.files, release.LockedFile{Path: filepath.ToSlash(rel), SHA256: hex.EncodeToString(sum[:])})
+			for key := range debPins(data) {
+				if c.debPins[origin] == nil {
+					c.debPins[origin] = map[string]bool{}
+				}
+				c.debPins[origin][key] = true
+			}
 			return nil
 		})
 		if err != nil {
-			return nil, oserr.Wrap(oserr.CodeInputMissing, err, "reading component lock %s", dir)
+			return components{}, oserr.Wrap(oserr.CodeInputMissing, err, "reading component lock %s", dir)
 		}
 	}
-	slices.SortFunc(out, func(a, b release.LockedFile) int { return strings.Compare(a.Path, b.Path) })
-	return out, nil
+	slices.SortFunc(c.files, func(a, b release.LockedFile) int { return strings.Compare(a.Path, b.Path) })
+	return c, nil
 }
 
-var hexDigest = regexp.MustCompile(`\b[0-9a-f]{64}\b`)
+var hexDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// pinnedHashes collects every sha256 the component lock files name.
-func pinnedHashes(root string, files []release.LockedFile) map[string]bool {
+// debPins reads "artifact <name> ... <arch> ... <sha256> <url>.deb" lines,
+// the debs a component lock fetches, as name:arch:sha256.
+func debPins(data []byte) map[string]bool {
 	out := map[string]bool{}
-	for _, f := range files {
-		data, err := os.ReadFile(filepath.Join(root, f.Path))
-		if err != nil {
+	for line := range strings.SplitSeq(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 4 || f[0] != "artifact" || !strings.HasSuffix(f[len(f)-1], ".deb") {
 			continue
 		}
-		for _, h := range hexDigest.FindAllString(string(data), -1) {
-			out[h] = true
+		var arch, sum string
+		for _, x := range f[2 : len(f)-1] {
+			switch {
+			case x == "amd64" || x == "arm64" || x == "all":
+				arch = x
+			case hexDigest.MatchString(x):
+				sum = x
+			}
+		}
+		if arch != "" && sum != "" {
+			out[f[1]+":"+arch+":"+sum] = true
 		}
 	}
 	return out
@@ -504,7 +626,7 @@ func sameAllEverywhere(l *release.Lock) error {
 			if p.Arch != "all" {
 				continue
 			}
-			if q, ok := first[p.Name]; ok && (q.Version != p.Version || q.Origin != p.Origin) {
+			if q, ok := first[p.Name]; ok && (q.Version != p.Version || q.Origin != p.Origin || q.SHA256 != p.SHA256 || q.Size != p.Size) {
 				return oserr.New(oserr.CodeLockConflict, "%s:all is %s from %s on one architecture and %s from %s on another",
 					p.Name, q.Version, q.Origin, p.Version, p.Origin)
 			}
@@ -512,12 +634,4 @@ func sameAllEverywhere(l *release.Lock) error {
 		}
 	}
 	return nil
-}
-
-func relationNames(relations []string) []string {
-	out := make([]string, len(relations))
-	for i, r := range relations {
-		out[i], _, _ = strings.Cut(r, " ")
-	}
-	return out
 }

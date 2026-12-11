@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,9 +20,16 @@ import (
 // IndexDebs reads every .deb in dir into a Packages stanza: its control data,
 // read with dpkg-deb, plus Filename, Size and SHA256.
 func IndexDebs(ctx context.Context, dir string) ([]string, error) {
-	debs, err := filepath.Glob(filepath.Join(dir, "*.deb"))
+	// ReadDir, not Glob: a directory name may hold glob characters.
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, oserr.Wrap(oserr.CodeInputMissing, err, "reading %s", dir)
+	}
+	var debs []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".deb") {
+			debs = append(debs, filepath.Join(dir, e.Name()))
+		}
 	}
 	if len(debs) == 0 {
 		return nil, oserr.New(oserr.CodeInputMissing, "no .deb files in %s", dir)
@@ -30,7 +38,14 @@ func IndexDebs(ctx context.Context, dir string) ([]string, error) {
 	for _, deb := range debs {
 		control, err := exec.CommandContext(ctx, "dpkg-deb", "-f", deb).Output()
 		if err != nil {
-			return nil, oserr.Wrap(oserr.CodeInputMissing, err, "reading %s", deb)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				return nil, oserr.New(oserr.CodeUsage, "%s is not a readable deb: %s", deb, strings.TrimSpace(string(exit.Stderr)))
+			}
+			return nil, oserr.Wrap(oserr.CodeInternal, err, "running dpkg-deb on %s", deb)
 		}
 		data, err := os.ReadFile(deb)
 		if err != nil {

@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	oserr "github.com/dsx-ai-factory/nvke/os-image/internal/errors"
 	"github.com/dsx-ai-factory/nvke/os-image/internal/lock"
@@ -68,15 +69,21 @@ func (r Resolver) Open(ctx context.Context, arch string, sources []lock.Source) 
 	return s, nil
 }
 
-// updateError tells an expired snapshot (404 or 410 on its InRelease) from
-// any other failure.
+// updateError tells an expired Ubuntu snapshot (404 or 410 on its InRelease)
+// from any other failure.
 func (r Resolver) updateError(ctx context.Context, sources []lock.Source, out []byte, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	client := r.Client
 	if client == nil {
 		client = http.DefaultClient
 	}
+	// The probe only explains apt's failure, so it must not outlast it.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	for _, s := range sources {
-		if s.Flat() || !strings.HasPrefix(s.URI, "http") {
+		if s.Origin != "ubuntu" || !strings.HasPrefix(s.URI, "http") {
 			continue
 		}
 		url := s.URI + "/dists/" + s.Suites[0] + "/InRelease"
@@ -86,7 +93,7 @@ func (r Resolver) updateError(ctx context.Context, sources []lock.Source, out []
 		}
 		resp, rerr := client.Do(req)
 		if rerr != nil {
-			return oserr.Wrap(oserr.CodeUnavailable, rerr, "fetching %s", url)
+			return oserr.Wrap(oserr.CodeUnavailable, err, "apt-get update failed, and fetching %s failed too (%v):\n%s", url, rerr, tail(out))
 		}
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
@@ -299,6 +306,10 @@ var inst = regexp.MustCompile(`^Inst (\S+) (?:\[[^\]]*\] )?\((\S+) .*\[(\S+)\]\)
 func (s *session) Resolve(ctx context.Context, names []string) ([]lock.Resolved, error) {
 	out, err := s.apt(ctx, "apt-get", append([]string{"install", "-s", "-y"}, names...)...)
 	if err != nil {
+		// A killed apt also exits with an error; that is the cancellation.
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			return nil, oserr.New(oserr.CodeLockUnresolvable, "apt cannot install the request:\n%s", tail(out))
