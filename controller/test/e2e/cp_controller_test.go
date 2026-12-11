@@ -103,8 +103,8 @@ func validateControllerManagedControlPlaneUpdate(test *tenantTest) {
 // boot. After the roll, the controller runs `kubeadm upgrade apply` to this
 // version on a control-plane node, with that image's kubeadm. kubeadm refuses a
 // target patch newer than itself unless it gets --force, and the node agent does
-// not pass --force. kindest/node has no v1.36.5 to v1.36.7 image, so this roll
-// stays at v1.36.4, the newest published one, and does not reach 1.36.7.
+// not pass --force. kindest/node has no v1.36.5 to v1.36.8 image, so this roll
+// stays at v1.36.4, the newest published one, and does not reach 1.36.8.
 const controlPlaneControllerRollKubernetesVersion = "1.36.4"
 
 // controlPlaneControllerStartKubernetesVersion is the start version for rows that

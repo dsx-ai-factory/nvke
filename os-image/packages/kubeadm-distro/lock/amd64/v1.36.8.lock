@@ -1,17 +1,17 @@
-# nvke-kubeadm-distro lock for v1.36.7 (amd64). Regenerate with `make lock`; review the diff before committing.
-kubernetes v1.36.7
+# nvke-kubeadm-distro lock for v1.36.8 (amd64). Regenerate with `make lock`; review the diff before committing.
+kubernetes v1.36.8
 artifact cni-plugins 682b49ff8933a997a52107161f1745f8312364b4c7f605ccdf7a77499130d89d https://github.com/containernetworking/plugins/releases/download/v1.6.0/cni-plugins-linux-amd64-v1.6.0.tgz
 artifact containerd 09a1b669ac6d21e7e24c3c33a9805b48987ba5845e8d88f039c47013a0c0025c https://github.com/containerd/containerd/releases/download/v2.3.7/containerd-2.3.7-linux-amd64.tar.gz
 artifact crictl 83855e114566a8a8c44c548d515670f51de3a5e1da8b2effb59870e2f10c25a3 https://github.com/kubernetes-sigs/cri-tools/releases/download/v1.36.0/crictl-v1.36.0-linux-amd64.tar.gz
 artifact helm 70b2c30a19da4db264dfd68c8a3664e05093a361cefd89572ffb36f8abfa3d09 https://get.helm.sh/helm-v4.1.4-linux-amd64.tar.gz
-artifact kubeadm ebecea5fe2db2efc6ccd17f590d158bad5d4e81d597e0f04542f6c43b72b624e https://dl.k8s.io/release/v1.36.7/bin/linux/amd64/kubeadm
-artifact kubectl b08f96b43904747897fe569b3c51056b00ddfc67847f6db1bf9fe0c9583a2d26 https://dl.k8s.io/release/v1.36.7/bin/linux/amd64/kubectl
-artifact kubelet 549ae8c93ab608130176f109015757602c409e84e86dc40c1ef3c13a8f29b97f https://dl.k8s.io/release/v1.36.7/bin/linux/amd64/kubelet
+artifact kubeadm 083e923e5ee688883c842aa71600fc7442aa1a11ded618d4d0b1beb9eb245456 https://dl.k8s.io/release/v1.36.8/bin/linux/amd64/kubeadm
+artifact kubectl ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d https://dl.k8s.io/release/v1.36.8/bin/linux/amd64/kubectl
+artifact kubelet de833aea4f44b8d855aa240e7d7e66dca7c67a420ea600b213756b35c59935c1 https://dl.k8s.io/release/v1.36.8/bin/linux/amd64/kubelet
 artifact runc 50dcc0b257d724fe07f3852c2dda52340223f038227c7572644eec870741223e https://github.com/opencontainers/runc/releases/download/v1.5.3/runc.amd64
 image registry.k8s.io/coredns/coredns:v1.14.2 sha256:fd5079792b93909db3adefa91e41c3995455013394f0197c7346786ae19079fc
 image registry.k8s.io/etcd:3.6.8-0 sha256:aa2b41e3f99c9a337b82f687875a63c5119e6d39bc43fc76b6c40a96f55cf391
-image registry.k8s.io/kube-apiserver:v1.36.7 sha256:cf44a1d6e7ba77f40b8da0efd33f7de0b4adb5e519bba67d553542a12d45b6c6
-image registry.k8s.io/kube-controller-manager:v1.36.7 sha256:3c98b248dbb649ddd420d11281158a1c4ed8037fc88e8ca5d52d582f8718ddcf
-image registry.k8s.io/kube-proxy:v1.36.7 sha256:17f94a2a5cc35e8fc7c3272ea1f55dc281ff963156dec3f76fd9764d30967838
-image registry.k8s.io/kube-scheduler:v1.36.7 sha256:740ab45d9f481f29744beaa0452f311e3a2bf53db248cfa639b5f5af2353dcfc
+image registry.k8s.io/kube-apiserver:v1.36.8 sha256:57a4f744434c3f8e7945be24355f9310ae3de3b783ee3f0637fda7c09530afb5
+image registry.k8s.io/kube-controller-manager:v1.36.8 sha256:c33d85316853cd3421c2328b91eeae3dcc0be20d592636c66bb6c7307a55b7ae
+image registry.k8s.io/kube-proxy:v1.36.8 sha256:063fde963cc318a3e4f142c05baed1b36831c6a989ccaf8d8c35029e4c8cbcac
+image registry.k8s.io/kube-scheduler:v1.36.8 sha256:411c513d87a77da9bede5542a74f043dc3c28ec96709b789bf842d23744b1cb5
 image registry.k8s.io/pause:3.10.2 sha256:412c4a7219cb8a299a37337f3d87810c5340095322e15594a1637785adad0f17
