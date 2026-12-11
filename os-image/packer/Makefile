@@ -191,7 +191,11 @@ CPU_MODEL ?= $(if $(filter kvm hvf,$(ACCELERATOR)),host,$(if $(filter arm64,$(AR
 # either: with pauth-impdef=on the install runs at roughly 10x the KVM pace
 # (14 min under KVM, so ~140 min), and run 34771011057 was six packages into
 # postinstall when it hit that wall.
-SSH_TIMEOUT ?= $(if $(filter kvm hvf,$(ACCELERATOR)),30m,180m)
+# Under KVM an install takes about 23 minutes when the Ubuntu snapshot answers
+# at once. While it fails and slows fetches, apt's retries stretch it past 30
+# minutes (the bakes of Dec 10 were still installing packages when Packer gave
+# up), so 45m leaves room; the job's own 90m limit still covers the probe wait.
+SSH_TIMEOUT ?= $(if $(filter kvm hvf,$(ACCELERATOR)),45m,180m)
 
 # Guest vCPUs. More is not faster under tcg: every broadcast TLB invalidate
 # has to synchronise all vCPU threads, and run 34791670173 with 8 was still
@@ -217,7 +221,10 @@ KERNEL_PACKAGE ?= $(if $(filter hvf,$(ACCELERATOR)),linux-generic,)
 # wrapper receives the whole `packer build ... TEMPLATE` command, inserts the
 # firmware -var flags in front of the template, which Packer requires last, and
 # retries once when a neighbour pod's qemu postinst closed /dev/kvm under QEMU.
+# It also probes the Ubuntu snapshot before a build and restarts one whose
+# installer found no usable mirror, so it needs the snapshot selection too.
 PACKER_BUILD = ARCH=$(ARCH) ACCELERATOR=$(ACCELERATOR) REQUIRE_ACCELERATION=$(REQUIRE_ACCELERATION) \
+	UBUNTU_RELEASE=$(UBUNTU_RELEASE) UBUNTU_SNAPSHOT=$(UBUNTU_SNAPSHOT) UBUNTU_SNAPSHOT_BASE_URL=$(UBUNTU_SNAPSHOT_BASE_URL) UBUNTU_SOURCE=$(UBUNTU_SOURCE) \
 	./scripts/run-packer-build.sh $(PACKER) build
 
 .PHONY: os-image-fde os-image-non-fde _os-image-fde _os-image-non-fde preflight init-packer init-fde init-non-fde validate-packer ssh-key prepare-ssh-key prepare-image-build prepare-installer-iso prepare-artifacts prepare-packer-inputs clean clean-packer-scratch clean-fde-output clean-non-fde-output check-deps check-source collect-qcow2-fde collect-qcow2-non-fde check-acceleration

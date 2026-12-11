@@ -46,6 +46,9 @@ class BuildEntrypointTest(unittest.TestCase):
         # looks for qemu-img, which the macOS CI runner lacks.
         self.script("qemu-system-aarch64", '#!/bin/sh\nif [ "$1" = -accel ]; then echo tcg; fi\n')
         self.script("qemu-img", '#!/bin/sh\nexit 0\n')
+        # run-packer-build.sh probes the Ubuntu snapshot before a build; these
+        # tests must not reach the network, and a made-up mirror would fail.
+        self.script("curl", '#!/bin/sh\nexit 0\n')
         self.script("packer", '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path

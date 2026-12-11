@@ -232,6 +232,9 @@ fi
 """,
         )
         self.write_executable(tools / "go", "#!/bin/sh\nexit 0\n")
+        # The wrapper probes the Ubuntu snapshot before a build; no test may
+        # depend on that service being up.
+        self.write_executable(tools / "curl", "#!/bin/sh\nexit 0\n")
         self.write_executable(tools / "qemu-img", "#!/bin/sh\nexit 0\n")
         self.write_executable(tools / "sudo", "#!/bin/sh\nexit 0\n")
         self.write_executable(
@@ -1490,6 +1493,9 @@ exec "${REAL_MV:?}" "$@"
             packer.chmod(0o755)
             self.write_executable(tools / "uname", '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; esac\n')
             self.write_executable(tools / "go", "#!/bin/sh\nexit 0\n")
+            # The wrapper probes the Ubuntu snapshot before a build; no test may
+            # depend on that service being up.
+            self.write_executable(tools / "curl", "#!/bin/sh\nexit 0\n")
             self.write_executable(tools / "qemu-img", "#!/bin/sh\nexit 0\n")
             env = {
                 **os.environ,
