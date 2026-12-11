@@ -64,6 +64,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/kube"
 	"github.com/dsx-ai-factory/nvke/controller/internal/machinerelease"
 	"github.com/dsx-ai-factory/nvke/controller/internal/metrics"
+	startupmigrations "github.com/dsx-ai-factory/nvke/controller/internal/migrations"
 	"github.com/dsx-ai-factory/nvke/controller/internal/otelx"
 	"github.com/dsx-ai-factory/nvke/controller/internal/runbook"
 	"github.com/dsx-ai-factory/nvke/controller/internal/server"
@@ -334,6 +335,11 @@ func main() {
 	}
 	if !machineCRDInstalled {
 		logger.Error("Required CAPI Machine CRD is not installed; install Cluster API before starting the NVKE controller")
+		os.Exit(1)
+	}
+
+	if err := startupmigrations.BackfillMachinePreTerminateHooks(ctx, dbInstance, managementK8sClient, cfg.ManagementNamespaceOrDefault()); err != nil {
+		logger.Error("Failed to backfill Machine pre-terminate hooks", "error", err)
 		os.Exit(1)
 	}
 

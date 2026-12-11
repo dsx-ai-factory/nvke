@@ -41,10 +41,11 @@ failure such as ENOSPC aborts installation and is diagnosed through the installe
 serial log, even when Packer reports an SSH timeout. The guest recorder never
 replaces an existing guest archive output.
 
-The build takes Ubuntu packages from one pinned snapshot
+A snapshot build takes Ubuntu packages from one pinned snapshot
 ([ubuntu-snapshot.md](ubuntu-snapshot.md)), whose indexes do not change while
 it runs, so a captured version cannot be superseded before export reads the
-indexes. Missing exact metadata still fails export without guessing a URL.
+indexes. In an archive build, the default, the archive can supersede one
+mid-build. Missing exact metadata fails export without guessing a URL.
 
 This is not complete OS inventory or a full disk SBOM. Base ISO content,
 non-APT downloads and package events after the export window are not covered.

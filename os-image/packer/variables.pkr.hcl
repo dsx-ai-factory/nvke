@@ -127,10 +127,10 @@ variable "serial_console" {
   default     = ""
   description = "Serial console the INSTALLED system directs kernel output to. Empty selects the architecture default (ttyS0 on amd64, ttyAMA0 on arm64)."
 
-  # A boundary, not a typo check: this is interpolated into a shell command in
-  # autoinstall-lvm.pkrtpl's late-commands, so anything accepted runs in the
-  # target. A bare tty name rejects a quoted or chained payload before QEMU or
-  # the installer is involved.
+  # A boundary, not a typo check: configure-console.sh writes this into a file
+  # grub sources as shell, so anything accepted runs in the target. A bare tty
+  # name rejects a quoted or chained payload before QEMU or the installer is
+  # involved.
   validation {
     condition     = var.serial_console == "" || can(regex("^tty[A-Za-z0-9]+$", var.serial_console))
     error_message = "The serial_console value must be empty or a bare tty device name such as ttyS0, ttyS1 or ttyAMA0."
@@ -262,8 +262,8 @@ variable "ubuntu_snapshot_base_url" {
 
 variable "ubuntu_source" {
   type        = string
-  default     = "snapshot"
-  description = "Where the installer and the installed system take Ubuntu packages from: snapshot, the pinned ubuntu_snapshot (#2206), or archive, the live archive, for a build that has to go ahead while the snapshot service is down. An archive build is not reproducible."
+  default     = "archive"
+  description = "Where the installer and the installed system take Ubuntu packages from: archive, the live archive, or snapshot, the pinned ubuntu_snapshot (#2206). A release builds from the snapshot, so it is reproducible; an archive build is not, and it does not depend on snapshot.ubuntu.com."
 
   validation {
     condition     = contains(["snapshot", "archive"], var.ubuntu_source)

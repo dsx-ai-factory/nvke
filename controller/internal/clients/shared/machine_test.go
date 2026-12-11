@@ -10,13 +10,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
+	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 )
@@ -170,6 +173,93 @@ func TestApplyMachine_PreservesExistingFailureDomain(t *testing.T) {
 	actual := &clusterv1.Machine{}
 	require.NoError(t, k8sClient.Get(context.Background(), client.ObjectKeyFromObject(existing), actual))
 	assert.Equal(t, "fd-a", actual.Spec.FailureDomain)
+}
+
+func TestUnit_ApplyMachineDoesNotRestoreReleasedHook(t *testing.T) {
+	t.Parallel()
+
+	type parameters struct {
+		machineAbsent  bool
+		deletesOnRead  bool
+		wantWriteError func(error) bool
+	}
+	tests := map[string]parameters{
+		"deletion already started":           {},
+		"deletion races with reapply":        {deletesOnRead: true, wantWriteError: apierrors.IsConflict},
+		"deleting machine races with create": {machineAbsent: true, deletesOnRead: true, wantWriteError: apierrors.IsAlreadyExists},
+	}
+	for name, params := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			scheme := runtime.NewScheme()
+			require.NoError(t, clusterv1.AddToScheme(scheme))
+			desired := &clusterv1.Machine{
+				TypeMeta: metav1.TypeMeta{APIVersion: clusterv1.GroupVersion.String(), Kind: "Machine"},
+				ObjectMeta: metav1.ObjectMeta{
+					Name:        "worker-0",
+					Namespace:   "cluster-test",
+					Annotations: map[string]string{constants.NVKEPreTerminateHook: ""},
+				},
+			}
+			key := client.ObjectKeyFromObject(desired)
+			store := fake.NewClientBuilder().WithScheme(scheme).Build()
+			createMachine := func() {
+				existing := desired.DeepCopy()
+				existing.UID = "existing-machine"
+				existing.Finalizers = []string{clusterv1.MachineFinalizer}
+				require.NoError(t, store.Create(t.Context(), existing))
+			}
+			if !params.machineAbsent {
+				createMachine()
+			}
+			releaseHook := func() {
+				current := &clusterv1.Machine{}
+				require.NoError(t, store.Get(t.Context(), key, current))
+				require.NoError(t, store.Delete(t.Context(), current))
+				require.NoError(t, store.Get(t.Context(), key, current))
+				delete(current.Annotations, constants.NVKEPreTerminateHook)
+				require.NoError(t, store.Update(t.Context(), current))
+			}
+
+			var k8sClient client.Client = store
+			if params.deletesOnRead {
+				k8sClient = interceptor.NewClient(store, interceptor.Funcs{
+					Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						err := c.Get(ctx, key, obj, opts...)
+						if params.machineAbsent {
+							require.True(t, apierrors.IsNotFound(err), "%v", err)
+							createMachine()
+						} else {
+							require.NoError(t, err)
+						}
+						releaseHook()
+						return err
+					},
+					Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+						// The API server uses UID to reject apply-as-create if
+						// the observed Machine disappears before the write.
+						require.Equal(t, "existing-machine", string(obj.GetUID()))
+						return c.Patch(ctx, obj, patch, opts...)
+					},
+				})
+			} else {
+				releaseHook()
+			}
+
+			err := shared.ApplyMachine(t.Context(), k8sClient, "nvke", desired.DeepCopy())
+			current := &clusterv1.Machine{}
+			require.NoError(t, store.Get(t.Context(), key, current))
+			require.NotContains(t, current.Annotations, constants.NVKEPreTerminateHook)
+			if params.wantWriteError != nil {
+				require.True(t, params.wantWriteError(err), "%v", err)
+				require.NoError(t, shared.ApplyMachine(t.Context(), store, "nvke", desired.DeepCopy()))
+				require.NoError(t, store.Get(t.Context(), key, current))
+				require.NotContains(t, current.Annotations, constants.NVKEPreTerminateHook)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
 }
 
 func TestBuildMachine_Metadata(t *testing.T) {

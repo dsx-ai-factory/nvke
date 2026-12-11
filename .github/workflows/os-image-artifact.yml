@@ -104,13 +104,13 @@ on:
           - amd64
           - arm64
       ubuntu_source:
-        description: "Where the bake takes Ubuntu packages from: the pinned snapshot, or the live archive while snapshot.ubuntu.com is down. An archive bake is not reproducible, so a tag refuses it; this only applies to a manual run."
+        description: "Where the bake takes Ubuntu packages from: the live archive, or the pinned snapshot, which a release builds from. Run snapshot as the last bake before a release. An archive bake is not reproducible, so a tag refuses it; this only applies to a manual run."
         required: false
-        default: snapshot
+        default: archive
         type: choice
         options:
-          - snapshot
           - archive
+          - snapshot
 
 permissions: {}
 
@@ -138,10 +138,11 @@ env:
   # this workflow only reads, and os-image-cache.yml, on main, is the only
   # writer.
   BUILD_CACHE_REGION: us-east-1
-  # Where the bake takes Ubuntu from (os-image/docs/ubuntu-snapshot.md). Empty
-  # except in a manual run: the packer Makefile and boot-smoke read it, and both
-  # default to the snapshot, so it adds no -var to any other run.
-  UBUNTU_SOURCE: ${{ github.event.inputs.ubuntu_source }}
+  # Where the bake takes Ubuntu from (os-image/docs/ubuntu-snapshot.md): a
+  # manual run's input, the pinned snapshot on a tag, which builds a release,
+  # and otherwise empty. The packer Makefile and boot-smoke read it, and both
+  # default to the live archive, so it adds no -var to a branch or main run.
+  UBUNTU_SOURCE: ${{ github.event.inputs.ubuntu_source || (startsWith(github.ref, 'refs/tags/') && 'snapshot' || '') }}
   BUILD_CACHE_ISO_PREFIX: nvke/os-image/iso
 
 jobs:
@@ -324,7 +325,10 @@ jobs:
         working-directory: os-image/packer/scripts
         env:
           NKE_TEST_PACKER: packer
-        run: python3 -B -m unittest test_capture_apt_acquisitions.CaptureAPTTest.test_real_packer_renders_autoinstall_capture_configuration
+        run: >-
+          python3 -B -m unittest
+          test_capture_apt_acquisitions.CaptureAPTTest.test_real_packer_renders_autoinstall_capture_configuration
+          test_provision.UbuntuSourceDefaultTest.test_real_packer_defaults_to_the_live_archive
 
       - name: Validate the Packer directory project
         env:

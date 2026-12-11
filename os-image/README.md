@@ -99,14 +99,15 @@ an explicit `NKE_PACKAGE_BUILDER=host` is rejected before packaging. An older
 host is fine, since older glibc runs on newer Ubuntu. `boot-smoke` also runs
 `nvke-agent -version` inside the guest as a backstop.
 
-Every Ubuntu package comes from one `snapshot.ubuntu.com` snapshot, set by
-`ubuntu_snapshot` in `packer/variables.pkr.hcl`, so two builds of the same
-commit install the same versions. The bake fails on any installed version the
-snapshot does not carry, and the image keeps the snapshot as its Ubuntu
-source. `UBUNTU_SNAPSHOT=<YYYYMMDDTHHMMSSZ>` overrides the ID for one build,
-and `UBUNTU_SNAPSHOT_BASE_URL` points the build at a mirror of the service.
-While the service is down, `UBUNTU_SOURCE=archive` builds from the live archive
-instead; that build is not reproducible. See
+A bake takes Ubuntu packages from the live archive by default, and that build
+is not reproducible. A release tag builds from one `snapshot.ubuntu.com`
+snapshot, set by `ubuntu_snapshot` in `packer/variables.pkr.hcl`, so two builds
+of the same commit install the same versions: the bake fails on any installed
+version the snapshot does not carry, and the image keeps the snapshot as its
+Ubuntu source. `UBUNTU_SOURCE=snapshot` builds the same way; run a snapshot
+bake as the last build before a release. `UBUNTU_SNAPSHOT=<YYYYMMDDTHHMMSSZ>`
+overrides the ID for one build, and `UBUNTU_SNAPSHOT_BASE_URL` points the
+build at a mirror of the service. See
 [docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md).
 
 `SERIAL_CONSOLE` selects the UART the **installed** system sends kernel output
@@ -118,17 +119,28 @@ control-plane hardware uses the second UART:
 make -C os-image/packer os-image-non-fde SERIAL_CONSOLE=ttyS1
 ```
 
-The image writes `console=tty0 console=<value>,115200` to
-`/etc/default/grub.d/99-console.cfg`. The **last** `console=` owns
-`/dev/console`, so the serial one is the owner and the getty follows it.
+`provision.sh` installs the `nvke-node-boot` package and runs its
+`configure-console.sh` with that device. The script writes
+`console=tty0 console=<value>,115200` to
+`/etc/default/grub.d/50-nvke-console.cfg` and runs `update-grub`. The **last** `console=` owns
+`/dev/console`, so the serial one is the owner and the getty follows it. The
+installer's own `console=` (on the first UART) is removed from the command
+line, so a `ttyS1` build leaves `/dev/console` on ttyS1.
 
 Only the installed system moves; the installer keeps the first UART, where the
 build VM captures its log. A locally built `ttyS1` image therefore shows nothing
 in `run-vm`/`boot-smoke`'s serial view — QEMU gives the guest one UART — but
-those tools check over SSH and still pass.
+those tools check over SSH. `boot-smoke` also checks the console on the kernel
+command line, so give it the value the image was built with, or it expects the
+architecture default and fails:
+
+```bash
+make -C os-image boot-smoke SERIAL_CONSOLE=ttyS1
+```
 
 Packer validates against `^tty[A-Za-z0-9]+$`. That is a boundary, not a typo
-check: the value reaches a shell command in the autoinstall late-commands.
+check: the value is written into a file grub sources as shell. `configure-console.sh`
+applies the same pattern again, so it is also enforced on the node.
 
 Image baking uses the existing package Make targets.
 `NKE_PACKAGE_BUILDER=auto|host|nix` picks the package builder: `auto` builds on
@@ -312,12 +324,14 @@ for direct Packer callers, which must now pass `-var ubuntu_series=<24.04|26.04>
 The Make targets derive it from `UBUNTU_RELEASE`.
 
 `ubuntu_snapshot`, `ubuntu_snapshot_base_url` and `ubuntu_source` are
-optional; their defaults pin the build to one `snapshot.ubuntu.com` snapshot
-([docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md)). The build VM therefore
-needs HTTPS access to `snapshot.ubuntu.com`, or to a mirror of it named by
-`ubuntu_snapshot_base_url`, rather than to `archive.ubuntu.com` and
-`ports.ubuntu.com`; `ubuntu_source=archive` needs the live archive instead.
-When the snapshot is unreachable, the installer aborts and
+optional. By default the build takes Ubuntu from the live archive, so the
+build VM needs access to `archive.ubuntu.com` and `security.ubuntu.com` on
+amd64, and to `ports.ubuntu.com` on arm64. `ubuntu_source=snapshot` pins the
+build to one `snapshot.ubuntu.com` snapshot
+([docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md)) and needs HTTPS access to
+`snapshot.ubuntu.com`, or to a mirror of it named by
+`ubuntu_snapshot_base_url`, instead. When the snapshot is unreachable, the
+installer aborts and
 Packer reports only "Timeout waiting for SSH" once `ssh_timeout` (60 minutes
 by default) passes; the reason is in the installer's serial log. Provisioning
 uploads `image-tests/test_ubuntu_snapshot.py`, so a caller that stages the
@@ -392,26 +406,26 @@ packer/scripts/patch-installer-iso.sh \
 ```
 
 The `agent` binding is one bare `.deb` file. `calico`, `kubeadm-distro`, `ovn`,
-`spire-agent`, `doca-ovs`, and `nvke-node-sysconfig` are uncompressed GNU/USTAR archives of flat regular `.deb`
+`spire-agent`, `doca-ovs`, `nvke-node-sysconfig`, `nvke-node-boot`, and `nvke-node-identity` are uncompressed GNU/USTAR archives of flat regular `.deb`
 files, with filenames unique across all bindings. Only the optional root `.`
 directory entry is accepted; omit `Packages`, subdirectories, links, and PAX/GNU
 extended metadata headers. The package builders are `packages/cni-calico`,
-`packages/kubeadm-distro`, `packages/cni-ovn`, `packages/spire-agent`, `packages/doca-ovs`, and
-`packages/nvke-node-sysconfig`.
-Run their `debs` targets and archive only the resulting `.deb` files with
+`packages/kubeadm-distro`, `packages/cni-ovn`, `packages/spire-agent`, `packages/doca-ovs`,
+`packages/nvke-node-sysconfig`, `packages/nvke-node-boot`, and `packages/nvke-node-identity`.
+Run their `debs` targets, each of which needs an absolute `OUT_DIR`, and archive
+only the resulting `.deb` files with
 `tar --format=ustar -cf component.tar -C "$OUT_DIR" <package filenames>`.
 `packages/doca-ovs` also needs `UBUNTU_SERIES`: DOCA builds each Ubuntu release
 separately and its filenames do not say which, so the composer cannot catch a
 `doca-ovs` binding fetched for the wrong release.
 The composer regenerates `Packages` itself. The SPIRE binding must contain
 exactly one `spire-agent_*.deb`, the inputs exactly one
-`doca-openvswitch-switch_*.deb` and exactly one `nvke-node-sysconfig_*.deb`; Calico inputs may contain at most one
+`doca-openvswitch-switch_*.deb`, exactly one `nvke-node-sysconfig_*.deb`, exactly one `nvke-node-boot_*.deb` and exactly one `nvke-node-identity_*.deb`; Calico inputs may contain at most one
 `nvke-cni-calico-manifests-*.deb`. Every package must declare the requested
 `--architecture` or `all`, checked with `dpkg-deb`.
 
 `--source-files-dir` supplies the checkout's image-owned provisioning files:
-`nvke-agent-spire.conf`, `wait-spiffe-socket.sh`,
-`99-disable-network-config.cfg`, and `00-dhcp-all.yaml`. All four are required,
+`99-disable-network-config.cfg` and `00-dhcp-all.yaml`. Both are required,
 copied unchanged, and staged with the same modes as the Make build.
 
 The runner must authenticate these files before calling the composer and keep

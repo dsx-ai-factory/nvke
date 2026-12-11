@@ -9,8 +9,8 @@ set -euo pipefail
 SRC=/var/tmp/nke-image
 ROOT_FS_LABEL="${ROOT_FS_LABEL:?ROOT_FS_LABEL is required}"
 UBUNTU_SERIES="${UBUNTU_SERIES:?UBUNTU_SERIES is required}"
-# Where this image takes Ubuntu packages from (#2206): "snapshot", the one
-# snapshot UBUNTU_SNAPSHOT_URI names, or "archive", the live archive.
+# Where this image takes Ubuntu packages from (#2206): "archive", the live
+# archive, or "snapshot", the one snapshot UBUNTU_SNAPSHOT_URI names.
 UBUNTU_SOURCE="${UBUNTU_SOURCE:?UBUNTU_SOURCE is required}"
 case "${UBUNTU_SOURCE}" in
   snapshot) UBUNTU_SNAPSHOT_URI="${UBUNTU_SNAPSHOT_URI:?UBUNTU_SNAPSHOT_URI is required}" ;;
@@ -28,7 +28,6 @@ if [[ "${installed_series}" != "${UBUNTU_SERIES}" ]]; then
 fi
 
 sudo install -d -m 0755 /usr/lib/nvke /etc/nke /var/lib/nke /usr/local/bin
-sudo install -m 0755 "${SRC}/wait-spiffe-socket.sh" /usr/lib/nvke/wait-spiffe-socket.sh
 # Kata's erofs snapshotter: containerd converts image layers to erofs (with
 # dm-verity metadata) and hands them to the guest as block devices. Load both
 # modules at boot rather than relying on on-demand loading. 26.04 only,
@@ -37,12 +36,20 @@ if [[ "${UBUNTU_SERIES}" == 26.04 ]]; then
   printf '%s\n' erofs dm-verity | sudo tee /etc/modules-load.d/nvke-kata.conf >/dev/null
 fi
 
-# Keep image-specific identity ordering in a drop-in so agent upgrades retain it.
-sudo install -d -m 0755 /etc/systemd/system/nvke-agent.service.d
-sudo install -m 0644 "${SRC}/nvke-agent-spire.conf" /etc/systemd/system/nvke-agent.service.d/10-spire.conf
 # The package enables the agent and creates the default environment file, but
 # the golden image has no instance identity yet: start only on first boot.
 sudo env NKE_AGENT_SKIP_START=1 dpkg -i "${SRC}/nvke-agent.deb"
+
+# The image's identity ordering: nvke-agent starts after spire-agent and waits
+# for the SPIFFE socket. It is a package of its own, not part of nvke-agent's, so
+# an agent upgrade retains it, and installed after the agent it drops its
+# ordering in beside the agent's unit.
+identity_deb="$(find "${SRC}/debs" -maxdepth 1 -type f -name 'nvke-node-identity_*.deb' -print -quit 2>/dev/null || true)"
+if [[ -z "${identity_deb}" ]]; then
+  echo "no nvke-node-identity deb in ${SRC}/debs; nvke-agent would start before SPIRE and could not attest" >&2
+  exit 1
+fi
+sudo dpkg -i "${identity_deb}"
 
 # Stage the CNI debs as a local flat apt repo, so cluster create's `apt-get
 # install nvke-cni-...` resolves offline with apt's dependency handling intact.
@@ -76,7 +83,7 @@ sudo dpkg -i "${spire_agent_deb}"
 # runs against the host's OVS (values-nke.yaml: ovs-node false). It is baked in
 # because installing OVS on a live node disrupts host networking. The DOCA debs
 # come from the local repo staged above; their remaining dependencies come from
-# the build's Ubuntu snapshot.
+# the build's Ubuntu source.
 sudo apt-get update
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y doca-openvswitch-switch
 # Ubuntu's package enables openvswitch-switch.service; DOCA's postinst does not.
@@ -97,6 +104,20 @@ if [[ -z "${sysconfig_deb}" ]]; then
   exit 1
 fi
 sudo dpkg -i "${sysconfig_deb}"
+
+# The boot configuration: the tool that points the kernel console at a serial
+# device, so boot messages and the disk-unlock prompt reach a serial console and
+# a BMC as well as the VGA framebuffer. The device is the build's choice (the
+# architecture default, or SERIAL_CONSOLE), so the package carries the tool and
+# this passes it the device. It writes the grub drop-in and runs update-grub.
+SERIAL_CONSOLE="${SERIAL_CONSOLE:?SERIAL_CONSOLE is required}"
+boot_deb="$(find "${SRC}/debs" -maxdepth 1 -type f -name 'nvke-node-boot_*.deb' -print -quit 2>/dev/null || true)"
+if [[ -z "${boot_deb}" ]]; then
+  echo "no nvke-node-boot deb in ${SRC}/debs; the image would have no serial console" >&2
+  exit 1
+fi
+sudo dpkg -i "${boot_deb}"
+sudo /usr/lib/nvke/configure-console.sh "${SERIAL_CONSOLE}"
 
 # Give cloud-image importers a stable root-filesystem identifier. Do not rely
 # on a device path because it can change between the build VM and a target.
