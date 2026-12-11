@@ -739,6 +739,11 @@ func (n *NodeAgentServer) localEncryptedDataMayExist() (bool, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
+	return n.localEtcdDataExists()
+}
+
+// localEtcdDataExists reports whether kubeadm's default etcd dataDir holds member data.
+func (n *NodeAgentServer) localEtcdDataExists() (bool, error) {
 	entries, err := os.ReadDir(filepath.Join(n.RootPath, "/var/lib/etcd/member"))
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil

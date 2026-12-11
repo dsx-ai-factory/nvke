@@ -424,10 +424,12 @@ type NodeAgentClient interface {
 	InitControlPlane(ctx context.Context, in *InitControlPlaneRequest, opts ...grpc.CallOption) (*InitControlPlaneResponse, error)
 	// JoinControlPlane starts bootstrapping an additional control-plane host. The
 	// agent adds the host's etcd member as a learner through
-	// existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
-	// and the operation succeeds after the learner is promoted to a voter. The
-	// relay must have installed shared PKI for cluster_id before starting a join;
-	// a node pinned to no cluster or another cluster returns FailedPrecondition.
+	// existing_etcd_endpoints. It reuses a member with etcd_peer_url that has not
+	// started or whose data is still on the host, and replaces one that started
+	// but whose data is gone. The operation succeeds after the learner is
+	// promoted to a voter. The relay must have installed shared PKI for
+	// cluster_id before starting a join; a node pinned to no cluster or another
+	// cluster returns FailedPrecondition.
 	JoinControlPlane(ctx context.Context, in *JoinControlPlaneRequest, opts ...grpc.CallOption) (*JoinControlPlaneResponse, error)
 }
 
@@ -1418,10 +1420,12 @@ type NodeAgentServer interface {
 	InitControlPlane(context.Context, *InitControlPlaneRequest) (*InitControlPlaneResponse, error)
 	// JoinControlPlane starts bootstrapping an additional control-plane host. The
 	// agent adds the host's etcd member as a learner through
-	// existing_etcd_endpoints, unless a member with etcd_peer_url already exists,
-	// and the operation succeeds after the learner is promoted to a voter. The
-	// relay must have installed shared PKI for cluster_id before starting a join;
-	// a node pinned to no cluster or another cluster returns FailedPrecondition.
+	// existing_etcd_endpoints. It reuses a member with etcd_peer_url that has not
+	// started or whose data is still on the host, and replaces one that started
+	// but whose data is gone. The operation succeeds after the learner is
+	// promoted to a voter. The relay must have installed shared PKI for
+	// cluster_id before starting a join; a node pinned to no cluster or another
+	// cluster returns FailedPrecondition.
 	JoinControlPlane(context.Context, *JoinControlPlaneRequest) (*JoinControlPlaneResponse, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }

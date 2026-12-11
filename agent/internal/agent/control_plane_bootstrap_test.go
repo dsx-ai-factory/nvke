@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -295,6 +296,26 @@ func TestSetEtcdJoinArgs(t *testing.T) {
 			assert.Contains(t, string(got), "name: quota-backend-bytes")
 			assert.Contains(t, string(got), "value: existing")
 			assert.Contains(t, string(got), "kind: InitConfiguration")
+		})
+	}
+}
+
+// A rejoin after reset must not restart a started member with an empty dataDir.
+func TestReusableEtcdMember(t *testing.T) {
+	tests := []struct {
+		name      string
+		member    *etcdserverpb.Member
+		localData bool
+		want      bool
+	}{
+		{name: "unstarted learner", member: &etcdserverpb.Member{IsLearner: true}, want: true},
+		{name: "started member with local data", member: &etcdserverpb.Member{Name: "cp-2"}, localData: true, want: true},
+		{name: "started voter without local data", member: &etcdserverpb.Member{Name: "cp-2"}, want: false},
+		{name: "started learner without local data", member: &etcdserverpb.Member{Name: "cp-2", IsLearner: true}, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, reusableEtcdMember(tt.member, tt.localData))
 		})
 	}
 }

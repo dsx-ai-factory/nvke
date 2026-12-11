@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -406,6 +407,18 @@ func (j *etcdJoin) addLearner(ctx context.Context, progress nodeAgentOperationPr
 		return fmt.Errorf("list etcd members: %w", err)
 	}
 	members := list.Members
+	localData, err := j.server.localEtcdDataExists()
+	if err != nil {
+		return fmt.Errorf("inspect local etcd data: %w", err)
+	}
+	if m, ok := memberWithPeerURL(members, j.peerURL); ok && !reusableEtcdMember(m, localData) {
+		slog.Warn("removing this host's etcd member, which started before but has no local data", "peerURL", j.peerURL, "memberID", strconv.FormatUint(m.GetID(), 16))
+		removed, err := client.MemberRemove(ctx, m.GetID())
+		if err != nil {
+			return fmt.Errorf("remove stale etcd member: %w", err)
+		}
+		members = removed.Members
+	}
 	if m, ok := memberWithPeerURL(members, j.peerURL); ok {
 		slog.Info("etcd member for this host already exists; not adding", "peerURL", j.peerURL, "memberID", strconv.FormatUint(m.GetID(), 16))
 	} else {
@@ -451,6 +464,12 @@ func (j *etcdJoin) promote(ctx context.Context) error {
 		_, err = client.MemberPromote(ctx, j.memberID)
 		return err
 	})
+}
+
+// reusableEtcdMember reports whether this host can start as member m. A member that started
+// has applied raft entries, so restarting it with an empty dataDir makes etcd panic.
+func reusableEtcdMember(m *etcdserverpb.Member, localData bool) bool {
+	return m.GetName() == "" || localData
 }
 
 func memberWithPeerURL[M interface{ GetPeerURLs() []string }](members []M, peerURL string) (M, bool) {
