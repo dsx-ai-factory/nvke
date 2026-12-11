@@ -63,6 +63,7 @@ type ControllerWorkerBinaryConfig struct {
 	Namespace          string
 	TaskQueue          string
 	GofailHTTPAddr     string
+	RunbooksDir        string
 	Env                []string
 }
 
@@ -138,7 +139,7 @@ func StartControllerWorkerBinary(t testing.TB, cfg ControllerWorkerBinaryConfig)
 	settings.Temporal.Namespace = cfg.Namespace
 	settings.Temporal.TaskQueue = cfg.TaskQueue
 	settings.ProfilesDir = profilesDir
-	settings.RunbooksDir = ""
+	settings.RunbooksDir = cfg.RunbooksDir
 	settings.Spire.SpiffeEnabled = false
 	settings.Teleport.Enabled = false
 	encoded, err := yaml.Marshal(settings)

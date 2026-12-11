@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: nvkectl install manifest e2e
+
+# Install the complete provisioned seed on Kind.
+on:
+  pull_request:
+    paths: &helmfile-smoke-paths
+      - '.dockerignore'
+      - '.github/actions/setup-kind/**'
+      - '.github/workflows/nvkectl-install-manifest-e2e.yml'
+      - 'LICENSE'
+      - 'Makefile'
+      - 'NOTICE'
+      - 'make/**'
+      - 'go.work'
+      - 'go.work.sum'
+      - '**/go.mod'
+      - '**/go.sum'
+      - 'hack/check-tool-version.sh'
+      - 'cli/e2e/bootstrap-with-manifest/**'
+      - 'cli/internal/bootstrap/helmfile/**'
+      - 'cluster-api-provider-provisioned/**'
+      - 'cli/internal/bootstrap/controllerdeploy/manifests/*-values.yaml'
+      - 'cli/internal/bootstrap/manifest/bootstrap-manifest.yaml'
+      - 'controller/**'
+      - 'agent/**'
+      - 'auth/**'
+  push:
+    branches: [main]
+    paths: *helmfile-smoke-paths
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: nvkectl-install-manifest-e2e-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  helmfile-smoke:
+    name: Helmfile source-chart smoke
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    env:
+      CONTROLLER_IMAGE: docker.io/library/nvke-controller:helmfile-seed
+      PROVIDER_IMAGE: docker.io/library/cluster-api-provider-provisioned:helmfile-smoke
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: false
+
+      - name: Read pinned tool versions
+        id: versions
+        run: |
+          set -euo pipefail
+          kind=$(make --no-print-directory print-KIND_VERSION)
+          kubectl=$(make --no-print-directory print-KUBECTL_VERSION)
+          helm=$(make --no-print-directory print-HELM_VERSION)
+          : "${kind:?missing KIND_VERSION}" "${kubectl:?missing KUBECTL_VERSION}" "${helm:?missing HELM_VERSION}"
+          {
+            echo "kind=$kind"
+            echo "kubectl=$kubectl"
+            echo "helm=$helm"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Kind and kubectl
+        uses: ./.github/actions/setup-kind
+        with:
+          kind_version: ${{ steps.versions.outputs.kind }}
+          kubectl_version: ${{ steps.versions.outputs.kubectl }}
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e  # v5.1.0
+        with:
+          version: ${{ steps.versions.outputs.helm }}
+
+      - name: Set up clusterctl and Helmfile
+        run: |
+          set -euo pipefail
+          capi_version=$(make --no-print-directory print-CAPI_VERSION)
+          clusterctl_sha256=$(make --no-print-directory print-CLUSTERCTL_SHA256_ARM64)
+          helmfile_version=$(make --no-print-directory print-HELMFILE_VERSION)
+          helmfile_sha256=$(make --no-print-directory print-HELMFILE_SHA256_LINUX_ARM64)
+          : "${capi_version:?missing CAPI_VERSION}" "${clusterctl_sha256:?missing CLUSTERCTL_SHA256_ARM64}"
+          : "${helmfile_version:?missing HELMFILE_VERSION}" "${helmfile_sha256:?missing HELMFILE_SHA256_LINUX_ARM64}"
+          bin=$(mktemp -d "$RUNNER_TEMP/install-tools.XXXXXXXX")
+          cd "$bin"
+
+          curl -fsSL --retry 8 --retry-all-errors --retry-max-time 240 -o clusterctl \
+            "https://github.com/kubernetes-sigs/cluster-api/releases/download/${capi_version}/clusterctl-linux-arm64"
+          printf '%s  clusterctl\n' "$clusterctl_sha256" | sha256sum -c -
+          chmod +x clusterctl
+
+          curl -fsSL --retry 8 --retry-all-errors --retry-max-time 240 -o helmfile.tar.gz \
+            "https://github.com/helmfile/helmfile/releases/download/${helmfile_version}/helmfile_${helmfile_version#v}_linux_arm64.tar.gz"
+          printf '%s  helmfile.tar.gz\n' "$helmfile_sha256" | sha256sum -c -
+          tar -xzf helmfile.tar.gz helmfile
+
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Build NVKE seed images
+        run: |
+          docker build -t "$PROVIDER_IMAGE" -f cluster-api-provider-provisioned/Dockerfile .
+          docker build -t "$CONTROLLER_IMAGE" -f controller/Dockerfile .
+
+      - name: Run Helmfile source-chart smoke test
+        env:
+          KIND_EXPERIMENTAL_PROVIDER: docker
+        run: cli/e2e/bootstrap-with-manifest/helmfile-smoke.sh "$PROVIDER_IMAGE" "$CONTROLLER_IMAGE"

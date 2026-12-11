@@ -443,7 +443,7 @@ class CaptureAPTTest(unittest.TestCase):
                     with self.subTest(series=series, capture=capture, encrypted=encrypted, source=source):
                         values = dict(ssh_public_key="ssh-ed25519 fixture", luks_enabled=encrypted,
                                       luks_passphrase="fixture-only", nvidia_kernel_package="linux-nvidia",
-                                      serial_console="ttyS0", capture_apt_acquisitions=capture,
+                                      capture_apt_acquisitions=capture,
                                       apt_capture_configuration=configuration, ubuntu_series=series,
                                       ubuntu_source=source, ubuntu_snapshot_uri=snapshot)
                         expression = f"jsonencode(yamldecode(templatefile({json.dumps(template)}, {json.dumps(values)})))\n"

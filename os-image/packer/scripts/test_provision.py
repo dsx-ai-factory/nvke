@@ -227,23 +227,53 @@ class BootSmokeSourcesTest(unittest.TestCase):
 class BootSmokeArgumentsTest(unittest.TestCase):
     """boot-smoke's guest arguments survive ssh, which joins them with spaces for the guest's shell."""
 
-    def test_guest_reads_the_source_and_the_snapshot_whether_or_not_one_is_set(self):
+    def guest_reads(self, **settings):
+        """The guest's source and snapshot, after ssh carries boot-smoke's arguments with these settings."""
         text = SCRIPT.with_name("boot-smoke.sh").read_text()
         words, rest = text.split("bash -s -- ", 1)[1].split(" <<'EOF'\n", 1)
         preamble = rest.split('test "$(findmnt', 1)[0]
+        env = {name: value for name, value in os.environ.items()
+               if name not in ("UBUNTU_SOURCE", "UBUNTU_SNAPSHOT_URI")}
+        env.update(ROOT_FS_LABEL="root", target_disk_bytes="1", expected_console="ttyS0", **settings)
+        # What ssh does: expand the words here, join them with spaces,
+        # and hand the guest's shell one string to split again.
+        joined = subprocess.run(["bash", "-c", f'set -- {words}; echo "$*"'], env=env,
+                                capture_output=True, text=True, check=True).stdout.rstrip("\n")
+        result = subprocess.run(["bash", "-c", f"bash -s -- {joined}"],
+                                input=preamble + 'echo "${ubuntu_source}|${expected_snapshot}"\n',
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_guest_reads_the_source_and_the_snapshot_whether_or_not_one_is_set(self):
         for source, snapshot in (("snapshot", SNAPSHOT), ("snapshot", ""), ("archive", "")):
             with self.subTest(source=source, snapshot=snapshot):
-                env = {**os.environ, "ROOT_FS_LABEL": "root", "target_disk_bytes": "1",
-                       "UBUNTU_SOURCE": source, "UBUNTU_SNAPSHOT_URI": snapshot}
-                # What ssh does: expand the words here, join them with spaces,
-                # and hand the guest's shell one string to split again.
-                joined = subprocess.run(["bash", "-c", f'set -- {words}; echo "$*"'], env=env,
-                                        capture_output=True, text=True, check=True).stdout.rstrip("\n")
-                result = subprocess.run(["bash", "-c", f"bash -s -- {joined}"],
-                                        input=preamble + 'echo "${ubuntu_source}|${expected_snapshot}"\n',
-                                        capture_output=True, text=True, check=False)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.strip(), f"{source}|{snapshot}")
+                self.assertEqual(self.guest_reads(UBUNTU_SOURCE=source, UBUNTU_SNAPSHOT_URI=snapshot),
+                                 f"{source}|{snapshot}")
+
+    def test_guest_checks_for_the_live_archive_when_no_source_is_set(self):
+        # The bake's default (UbuntuSourceDefaultTest): boot-smoke run with no
+        # UBUNTU_SOURCE checks the image the default build makes.
+        self.assertEqual(self.guest_reads(), "archive|")
+
+
+class UbuntuSourceDefaultTest(unittest.TestCase):
+    """A bake that names no Ubuntu source takes it from the live archive; a release names the snapshot."""
+
+    @unittest.skipUnless(os.environ.get("NKE_TEST_PACKER"), "real Packer is opt-in")
+    def test_real_packer_defaults_to_the_live_archive(self):
+        result = subprocess.run([os.environ["NKE_TEST_PACKER"], "console", "-var", "ubuntu_series=26.04",
+                                 str(SCRIPT.parent.parent)],
+                                input="var.ubuntu_source\n", capture_output=True, text=True, check=True, timeout=60)
+        self.assertEqual(result.stdout.strip(), "archive")
+
+    def test_ci_checks_the_default_with_real_packer(self):
+        workflow = (SCRIPT.parents[3] / ".github" / "workflows" / "os-image-artifact.yml").read_text()
+        validation = workflow.split("  validate-packer:", 1)[1].split("  publish:", 1)[0]
+        rendering = validation.split("- name: Render the autoinstall capture configurations", 1)[1]
+        rendering = rendering.split("- name: Validate the Packer directory project", 1)[0]
+        self.assertIn("NKE_TEST_PACKER: packer", rendering)
+        self.assertIn("test_provision.UbuntuSourceDefaultTest.test_real_packer_defaults_to_the_live_archive", rendering)
 
 
 class PackerUploadsTheImageTestsTest(unittest.TestCase):

@@ -8,7 +8,7 @@ In the Notes column, **Pinned** means NVKE builds, installs or stages exactly th
 
 | Item | Supported | Notes |
 |---|---|---|
-| Kubernetes version | 1.37.2 | Pinned. Release qualification runs 1.37 and 1.36 (`release/policy.yaml`); the perf and DSX streams run 1.36 only. The node image also stages `nvke-kubeadm-distro` packages for 1.36.3 and 1.35.3, which are not supported. Another patch release of 1.37 is not on the node. |
+| Kubernetes version | 1.37.2 | Pinned. Release qualification runs 1.37 and 1.36 (`release/policy.yaml`); the perf, DSX L40S and DSX VR200 streams run 1.36 only. The node image also stages `nvke-kubeadm-distro` packages for 1.36.3 and 1.35.3, which are not supported. Another patch release of 1.37 is not on the node. |
 | Version format | `X.Y.Z`, with no leading `v` | The API and the site spec reject any other format. |
 | Management cluster | 1.37.2 | Set once, in the site spec's `cluster.k8sVersion` field, at bootstrap. `nvkectl generate sitespec` writes 1.37.2 unless you set it. The management cluster does not upgrade itself. |
 | Workload cluster | 1.37.2 | `controlPlaneKubernetesVersion` is required and has no default. The API accepts any `X.Y.Z`, but nodes run only a version their node image carries. |
@@ -73,7 +73,7 @@ For NVKR's separate build route, see its [node image Definition](https://github.
 | `kubectl` | v1.36.0 | Pinned for CI. The bootstrap does not check the version. |
 | `clusterctl` | v1.13.6 | Pinned. Match the Cluster API version above. The install reports a Cluster API of another version. |
 | Helm | v4.2.4 | Pinned. The install and the local quickstart need Helm 4; Helm 3 cannot install the charts. The install warns on another version. |
-| Go, to build `nvkectl` and the NVKE images | 1.27.4 or later | Range. An older Go downloads 1.27.4 unless `GOTOOLCHAIN=local` is set. Also needs GNU Make. |
+| Go, to build `nvkectl` and the NVKE images | 1.27.5 or later | Range. An older Go 1.21 or later downloads 1.27.5 when automatic toolchain switching is on (the default `GOTOOLCHAIN=auto`). With `GOTOOLCHAIN=local` or a pinned older version such as `go1.27.4`, install 1.27.5 yourself. Also needs GNU Make. |
 | Go, to build `nvkr` (NVKR) | 1.27.2 | Pinned in NVKR's `.go-version`. |
 | `nvkectl` | Linux and macOS, amd64 and arm64 | `nvkectl bootstrap site` runs only on a Linux bootstrap host. |
 | Management cluster nodes | amd64, arm64 | All nodes of one architecture. The install reads it from the nodes and selects the release's artifacts for it. NVKR's maintained release builds the controller image for both architectures. |
