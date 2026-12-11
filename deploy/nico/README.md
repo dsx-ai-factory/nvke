@@ -50,10 +50,10 @@ What the node needs, all present on the reference instance type:
   stack config sets `images.profiles`: this deploy path enables the
   profiles content image without naming it
 - a checkout laid out so that `deploy/` and `controller/` are siblings --
-  `controller/release.yaml` reaches its chart as
-  `../../controller/deploy/charts/controller`
-- egress to `registry-1.docker.io` (the Bitnami OCI chart),
-  `spiffe.github.io` and `go.temporal.io` (the spire-crds and temporal
+  `controller/release.yaml` and `postgresql/release.yaml` reach their charts as
+  `../../controller/deploy/charts/controller` and
+  `../../controller/deploy/charts/postgresql`
+- egress to `spiffe.github.io` and `go.temporal.io` (the spire-crds and temporal
   repositories), and GitHub if the spire chart is materialised there
 - for the nktp item, egress to `helm.ngc.nvidia.com` and NGC's download hosts
   `files.ngc.nvidia.com`, `xfiles.ngc.nvidia.com` and `xlfiles.ngc.nvidia.com`

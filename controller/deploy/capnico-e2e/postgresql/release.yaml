@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The development datastore: one pod, ephemeral, wrapping the official postgres
-# image pinned by digest. Not Bitnami's chart -- helm resolves dependencies at
-# package time over plain HTTPS, and Docker Hub's anonymous rate limit killed
-# two consecutive runs before the deploy had started.
+# image pinned by digest.
 #
 # path, not repository: this chart lives in this repository and has no
 # dependencies, so helm installs it straight from the directory. Relative to

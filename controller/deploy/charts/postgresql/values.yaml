@@ -9,10 +9,7 @@ namespaceOverride: postgres
 
 # The Service name, pinned rather than derived. cloud-workflow-engine and
 # temporal both dial postgres-postgresql.postgres.svc.cluster.local from their
-# own values, so this name is a contract with them, not a cosmetic choice. It
-# keeps the FQDN identical to what the Bitnami chart produced under the release
-# name `postgres`, which is why swapping the chart needs no change on either
-# consumer.
+# own values, so this name is a contract with them, not a cosmetic choice.
 fullnameOverride: postgres-postgresql
 
 image:
