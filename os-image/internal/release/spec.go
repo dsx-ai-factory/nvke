@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"reflect"
 	"strings"
 
@@ -69,6 +70,17 @@ type Inputs struct {
 	Local   []Local  `json:"local,omitempty"`
 	// Locks are component locks, referenced rather than re-resolved.
 	Locks []string `json:"locks,omitempty"`
+	// Prefer names the packages an input may take from the Ubuntu archive.
+	// Lock fails on any other name two sources both provide.
+	Prefer []Preference `json:"prefer,omitempty"`
+}
+
+// Preference lets one input win a name collision, for the listed names only.
+type Preference struct {
+	// Source is an input as a lock origin names it: mirror/<name>,
+	// local/<name> or lock/<package directory>.
+	Source   string   `json:"source"`
+	Packages []string `json:"packages"`
 }
 
 // Ubuntu selects the archive's pockets and components.
@@ -84,6 +96,10 @@ type Mirror struct {
 	Suite   string `json:"suite"`
 	Keyring string `json:"keyring"`
 }
+
+// LockSource is the origin of a component lock directory, such as
+// lock/doca-ovs for os-image/packages/doca-ovs/lock.
+func LockSource(dir string) string { return "lock/" + path.Base(path.Dir(dir)) }
 
 // Local is a directory of debs built from the release's commit.
 type Local struct {

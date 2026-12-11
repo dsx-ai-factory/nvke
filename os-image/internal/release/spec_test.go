@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,6 +31,8 @@ spec:
     local:
       - {name: nvke, path: out/debs}
     locks: [os-image/packages/spire-agent/lock]
+    prefer:
+      - {source: mirror/doca, packages: [libibverbs1, ibverbs-providers]}
   kernel:
     amd64: linux-nvidia
     arm64: linux-nvidia-64k
@@ -98,6 +101,14 @@ func TestParse(t *testing.T) {
 		{name: "local and mirror share a name", old: "{name: nvke, path", new: "{name: doca, path", wantErr: []string{`"doca" is listed twice`}},
 		{name: "lock outside the repository", old: "[os-image/packages/spire-agent/lock]", new: "[../lock]", wantErr: []string{`"../lock" is not a clean relative path`}},
 		{name: "absolute lock", old: "[os-image/packages/spire-agent/lock]", new: "[/lock]", wantErr: []string{"is not a clean relative path"}},
+		{name: "prefer a lock", old: "{source: mirror/doca", new: "{source: lock/spire-agent"},
+		{name: "prefer a local input", old: "{source: mirror/doca", new: "{source: local/nvke"},
+		{name: "prefer an unknown input", old: "{source: mirror/doca", new: "{source: mirror/other", wantErr: []string{`spec.inputs.prefer[0].source: "mirror/other" is not one of the spec's inputs`}},
+		{name: "prefer the archive", old: "{source: mirror/doca", new: "{source: ubuntu", wantErr: []string{`"ubuntu" is not one of the spec's inputs`}},
+		{name: "prefer nothing", old: "packages: [libibverbs1, ibverbs-providers]}", new: "packages: []}", wantErr: []string{"spec.inputs.prefer[0].packages: must not be empty"}},
+		{name: "prefer a glob", old: "[libibverbs1, ibverbs-providers]", new: "[\"libibverbs*\"]", wantErr: []string{`"libibverbs*" is not a package name`}},
+		{name: "prefer a name twice", old: "      - {source: mirror/doca, packages: [libibverbs1, ibverbs-providers]}\n", new: "      - {source: mirror/doca, packages: [libibverbs1]}\n      - {source: local/nvke, packages: [libibverbs1]}\n", wantErr: []string{`spec.inputs.prefer[1].packages: "libibverbs1" is already preferred`}},
+		{name: "two locks with one origin", old: "[os-image/packages/spire-agent/lock]", new: "[os-image/packages/spire-agent/lock, vendor/spire-agent/lock]", wantErr: []string{"spec.inputs.locks[1]: lock/spire-agent is already an input"}},
 		{name: "pin on a missing component", old: "{component: kubernetes", new: "{component: extras", wantErr: []string{`"extras" is not one of the pointer's components`}},
 		{name: "relative mirror list", old: "/etc/nvke/apt-mirrors.txt", new: "etc/apt-mirrors.txt", wantErr: []string{"is not an absolute path"}},
 		{name: "bad base name", old: "name: nvke-node-base", new: "name: NVKE_Base", wantErr: []string{"spec.packages.base.name"}},
@@ -107,6 +118,7 @@ func TestParse(t *testing.T) {
 		{name: "conflict that is also a depend", old: "conflicts: [snapd]", new: "conflicts: [nvke-agent]", wantErr: []string{`"nvke-agent" is also a Depends`}},
 		{name: "default among alternatives", old: "alternatives: [nvke-node-storage-lvm-luks]", new: "alternatives: [nvke-node-storage-lvm]", wantErr: []string{"is the default"}},
 		{name: "bad group name", old: "    kata:", new: "    Kata_VM:", wantErr: []string{`"Kata_VM" is not a group name`}},
+		{name: "group renders the pointer", old: "name: nvke-release", new: "name: nvke-node-kata", wantErr: []string{`group "kata" renders nvke-node-kata, which the spec already names`}},
 		{name: "group renders the base", old: "    kata:", new: "    base:", wantErr: []string{`group "base" renders nvke-node-base, which the spec already names`}},
 		{name: "group renders a component", old: "    kata:", new: "    storage:", wantErr: []string{`group "storage" renders nvke-node-storage`}},
 		{name: "group renders a depend", old: "[cryptsetup]", new: "[nvke-node-kata]", wantErr: []string{`group "kata" renders nvke-node-kata`}},
@@ -160,8 +172,10 @@ var cniDeb = regexp.MustCompile(`^nvke-cni-([a-z]+)-(?:manifests|images)-([0-9]+
 
 // TestCommittedSpecs keeps the specs in os-image/release valid and named after their series.
 func TestCommittedSpecs(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join("..", "..", "release", "*.yaml"))
+	all, err := filepath.Glob(filepath.Join("..", "..", "release", "*.yaml"))
 	require.NoError(t, err)
+	// Locks sit beside the specs as <ver>.lock.yaml.
+	paths := slices.DeleteFunc(all, func(p string) bool { return strings.HasSuffix(p, ".lock.yaml") })
 	names := make([]string, len(paths))
 	for i, p := range paths {
 		names[i] = filepath.Base(p)
