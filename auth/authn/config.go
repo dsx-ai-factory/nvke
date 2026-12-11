@@ -29,14 +29,15 @@ var ErrEmptyPath = errors.New("authentication config path is empty")
 // defaulted.
 const (
 	ConfigAPIVersion = "auth.nvke.nvidia.com/v1alpha1"
-	// ConfigAPIVersionLegacy is the spelling existing sites still mount, read
-	// beside ConfigAPIVersion.
+	// ConfigAPIVersionLegacy is the pre-rename spelling, accepted beside
+	// ConfigAPIVersion. Only Load checks apiVersion, and the controller no
+	// longer calls Load, so a leftover nke-auth-config ConfigMap carrying it
+	// is never parsed.
 	//
-	// No release is scheduled to remove it. Gate: no site's nke-auth-config
-	// ConfigMap still carries this apiVersion, confirmed by a fleet kubectl get
-	// cm sweep, and nothing else passes it to Load. A site that still mounts it
-	// after removal fails startup with the unsupported-apiVersion error below,
-	// which names what this build accepts.
+	// No release is scheduled to remove it. Gate: no caller of Load, inside
+	// this module or importing it, passes a file with this spelling. Such a
+	// file fails Load after removal with the unsupported-apiVersion error
+	// below, which names what this build accepts.
 	ConfigAPIVersionLegacy = "auth.nke.nvidia.com/v1alpha1"
 	ConfigKind             = "AuthenticationConfiguration"
 )
