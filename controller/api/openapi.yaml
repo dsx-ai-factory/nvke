@@ -1266,6 +1266,15 @@ components:
             When true, control-plane upgrades and configuration changes replace nodes
             automatically. When false, the default, nodes needing replacement are reported as
             pending and wait for an operator.
+        registerControlPlaneNodes:
+          x-fern-ignore: true
+          type: boolean
+          default: true
+          description: |
+            Requested setting for registering control-plane hosts as Nodes of the
+            cluster. The hosts still register when it is false; false only skips
+            NVKE's post-join setup of those Nodes. Can only be set at creation.
+          x-order: 13
     SelfAdoptClusterRequest:
       x-fern-ignore: true
       type: object
@@ -1787,6 +1796,15 @@ components:
           description: Infra provider fields.
         nodeAgentUpgrade:
           $ref: "#/components/schemas/NodeAgentUpgradeStatus"
+        registerControlPlaneNodes:
+          x-fern-ignore: true
+          type: boolean
+          default: true
+          description: |
+            Setting requested at creation for registering control-plane hosts as
+            Nodes of the cluster. The hosts still register when it is false; false
+            only skips NVKE's post-join setup of those Nodes.
+          x-order: 17
     UpdateClusterRequest:
       description: Changes to a cluster. All fields are optional; unknown fields are rejected.
       type: object

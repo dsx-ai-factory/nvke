@@ -114,6 +114,15 @@ type Cluster struct {
 	// SpireServer is the SPIRE server last requested for the cluster's nodes.
 	// Nil means none was requested.
 	SpireServer *ClusterSpireServer `bun:"spire_server,type:jsonb"`
+
+	// RegisterControlPlaneNodes is set only at creation. Nil means true and is
+	// stored as the column default; read it through RegistersControlPlaneNodes.
+	RegisterControlPlaneNodes *bool `bun:"register_control_plane_nodes,type:boolean,nullzero,notnull,default:true"`
+}
+
+// RegistersControlPlaneNodes reports the setting, treating unset as true.
+func (c *Cluster) RegistersControlPlaneNodes() bool {
+	return c.RegisterControlPlaneNodes == nil || *c.RegisterControlPlaneNodes
 }
 
 // ClusterSpireServer is a SPIRE server address requested for a cluster's

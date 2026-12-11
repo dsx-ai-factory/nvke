@@ -22,6 +22,8 @@ type NodeProvisioningContext struct {
 	NodeAgentVersion      string
 	NodeAgentUpdateMethod string
 	ControlPlane          bool
+	// SkipKubeNodeSetup is true for a control-plane host of a cluster with registerControlPlaneNodes false.
+	SkipKubeNodeSetup bool
 }
 
 func (a *Activities) GetNodeProvisioningContext(ctx context.Context, nodeID uuid.UUID) (NodeProvisioningContext, error) {
@@ -34,7 +36,7 @@ func (a *Activities) GetNodeProvisioningContext(ctx context.Context, nodeID uuid
 		return NodeProvisioningContext{}, err
 	}
 
-	nodeSet, _, err := nodes.GetNodeContext(ctx, a.db, node)
+	nodeSet, skipKubeNodeSetup, err := a.nodeSetAndKubeNodeSetup(ctx, node)
 	if err != nil {
 		return NodeProvisioningContext{}, fmt.Errorf("failed to resolve node context: %w", err)
 	}
@@ -59,7 +61,27 @@ func (a *Activities) GetNodeProvisioningContext(ctx context.Context, nodeID uuid
 		NodeAgentVersion:      snapshot.Version,
 		NodeAgentUpdateMethod: snapshot.Method,
 		ControlPlane:          node.ControlPlane,
+		SkipKubeNodeSetup:     skipKubeNodeSetup,
 	}, nil
+}
+
+// nodeSetAndKubeNodeSetup returns the node's node set and whether the join skips Kubernetes Node setup.
+func (a *Activities) nodeSetAndKubeNodeSetup(ctx context.Context, node db.Node) (db.NodeSet, bool, error) {
+	if !node.ControlPlane {
+		nodeSet, _, err := nodes.GetNodeContext(ctx, a.db, node)
+		return nodeSet, false, err
+	}
+	cluster, err := a.db.GetCluster(ctx, node.ClusterID)
+	if err != nil {
+		return db.NodeSet{}, false, fmt.Errorf("failed to get cluster: %w", err)
+	}
+	var nodeSet db.NodeSet
+	if node.IsManagedByNodePool() {
+		nodeSet, _, err = nodes.GetNodeContext(ctx, a.db, node)
+	} else {
+		nodeSet, _, err = nodes.GetControlPlaneNodeContext(ctx, a.db, cluster, node)
+	}
+	return nodeSet, !cluster.RegistersControlPlaneNodes(), err
 }
 
 func wrapProvisioningContextLookupError(resource string, err error) error {

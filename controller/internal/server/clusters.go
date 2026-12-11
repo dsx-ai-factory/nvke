@@ -1541,6 +1541,7 @@ func (s *clusterService) DeleteCluster(ctx context.Context, req api.DeleteCluste
 }
 
 func APIClusterFromDB(dbCluster *db.Cluster) api.Cluster {
+	registerControlPlaneNodes := dbCluster.RegistersControlPlaneNodes()
 	var controlPlaneVIP *string
 	if dbCluster.ControlPlaneVIP != "" {
 		controlPlaneVIP = &dbCluster.ControlPlaneVIP
@@ -1636,8 +1637,9 @@ func APIClusterFromDB(dbCluster *db.Cluster) api.Cluster {
 		Infra:       apiInfraClusterProviderFromDB(dbCluster.Capi),
 		LaunchLayer: apiLaunchLayerClusterProviderFromDB(dbCluster.LaunchLayer),
 
-		Conditions:       conditions,
-		NodeAgentUpgrade: apiNodeAgentUpgradeFromDB(dbCluster.NodeAgentUpgrade),
+		Conditions:                conditions,
+		NodeAgentUpgrade:          apiNodeAgentUpgradeFromDB(dbCluster.NodeAgentUpgrade),
+		RegisterControlPlaneNodes: &registerControlPlaneNodes,
 	}
 }
 
@@ -1730,6 +1732,7 @@ func DBClusterFromAPI(req *api.CreateClusterRequest) (db.Cluster, error) {
 			Deleting:              db.NewCondition(false, "Cluster is not being deleted"),
 			ControlPlaneUpgrading: db.NewCondition(false, "No upgrade in progress"),
 		},
+		RegisterControlPlaneNodes: req.RegisterControlPlaneNodes,
 	}
 
 	switch {

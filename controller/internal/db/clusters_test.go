@@ -744,3 +744,52 @@ func TestCreateControlPlaneConfigRowIfChanged_CreatesRowWhenDiskStrategyChanges(
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), count)
 }
+
+func TestClusterRegisterControlPlaneNodesIsStored(t *testing.T) {
+	register, doNotRegister := true, false
+	tests := []struct {
+		name string
+		set  *bool
+		want bool
+	}{
+		{name: "unset is stored as registered", set: nil, want: true},
+		{name: "control-plane hosts are registered", set: &register, want: true},
+		{name: "control-plane hosts are not registered", set: &doNotRegister, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			bunDB := testutil.SetupDB(ctx, t, (*db.Cluster)(nil), (*db.ControlPlaneConfiguration)(nil))
+			q := db.NewDB(bunDB)
+
+			cluster := newValidCluster()
+			cluster.RegisterControlPlaneNodes = tt.set
+			assert.Equal(t, tt.want, cluster.RegistersControlPlaneNodes())
+			created, err := q.CreateCluster(ctx, &cluster)
+			require.NoError(t, err)
+
+			requireStored := func(got db.Cluster) {
+				t.Helper()
+				require.NotNil(t, got.RegisterControlPlaneNodes)
+				assert.Equal(t, tt.want, *got.RegisterControlPlaneNodes)
+				assert.Equal(t, tt.want, got.RegistersControlPlaneNodes())
+			}
+
+			stored, err := q.GetCluster(ctx, created.ID)
+			require.NoError(t, err)
+			requireStored(stored)
+
+			stored.KubernetesVersion = "1.30"
+			_, err = q.UpdateCluster(ctx, &stored)
+			require.NoError(t, err)
+			updated, err := q.GetCluster(ctx, created.ID)
+			require.NoError(t, err)
+			requireStored(updated)
+		})
+	}
+}
+
+func TestClusterZeroValueRegistersControlPlaneNodes(t *testing.T) {
+	assert.True(t, (&db.Cluster{}).RegistersControlPlaneNodes())
+}
