@@ -8,10 +8,10 @@ In the Notes column, **Pinned** means NVKE builds, installs or stages exactly th
 
 | Item | Supported | Notes |
 |---|---|---|
-| Kubernetes version | 1.37.2 | Pinned. Release qualification runs 1.37 and 1.36 (`release/policy.yaml`); the perf, DSX L40S and DSX VR200 streams run 1.36 only. The node image also stages `nvke-kubeadm-distro` packages for 1.36.3 and 1.35.3, which are not supported. Another patch release of 1.37 is not on the node. |
+| Kubernetes version | 1.37.4 | Pinned. Release qualification runs 1.37 and 1.36 (`release/policy.yaml`); the perf, DSX L40S and DSX VR200 streams run 1.36 only. The node image also stages `nvke-kubeadm-distro` packages for 1.36.8 and 1.35.12, which are not supported. Another patch release of 1.37 is not on the node. |
 | Version format | `X.Y.Z`, with no leading `v` | The API and the site spec reject any other format. |
-| Management cluster | 1.37.2 | Set once, in the site spec's `cluster.k8sVersion` field, at bootstrap. `nvkectl generate sitespec` writes 1.37.2 unless you set it. The management cluster does not upgrade itself. |
-| Workload cluster | 1.37.2 | `controlPlaneKubernetesVersion` is required and has no default. The API accepts any `X.Y.Z`, but nodes run only a version their node image carries. |
+| Management cluster | 1.37.4 | Set once, in the site spec's `cluster.k8sVersion` field, at bootstrap. `nvkectl generate sitespec` writes 1.37.4 unless you set it. The management cluster does not upgrade itself. |
+| Workload cluster | 1.37.4 | `controlPlaneKubernetesVersion` is required and has no default. The API accepts any `X.Y.Z`, but nodes run only a version their node image carries. |
 | Control-plane upgrade | One minor version up, or a later patch release | Range. Downgrades and requests for the current version are rejected. The cluster must have a `controlPlaneVIP`, and only one upgrade runs at a time. |
 | Worker node pool skew | Up to 3 minor versions behind the control plane | Range. Checked when you upgrade the control plane. A node pool update rejects a newer minor or major version than the control plane, and any version change while the control plane upgrades; it accepts an older version. A new node pool starts at the cluster's version. |
 | Upgrade target on NICo | The current release, with version injection | Changing the Kubernetes version does not change the release. New nodes use the release the cluster or node pool already has, so that release must set the Kubernetes version at provisioning time (`machine-init-kubernetes-version-injected: "true"`). |
