@@ -191,3 +191,37 @@ func TestValidateUpdateNodePoolPayloadShape(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateUpdatedNodePool_Karpenter(t *testing.T) {
+	valid := func() *db.NodePool {
+		nodePool := &db.NodePool{}
+		nodePool.SetKarpenter(dbKarpenterNodePoolProviderFromAPI(*validAPIKarpenter()))
+		return nodePool
+	}
+	invalid := func() *db.NodePool {
+		nodePool := valid()
+		nodePool.Karpenter.Release = ""
+		return nodePool
+	}
+
+	tests := []struct {
+		name     string
+		cluster  db.Cluster
+		nodePool *db.NodePool
+		wantErr  string
+	}{
+		{name: "a karpenter pool on an infra cluster needs no infra payload", cluster: capiCluster(), nodePool: valid()},
+		{name: "a karpenter pool on a nico cluster needs no nico payload", cluster: forgeCluster(), nodePool: valid()},
+		{name: "an invalid karpenter payload is rejected", cluster: capiCluster(), nodePool: invalid(), wantErr: "karpenter.release is required"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateUpdatedNodePool(tt.cluster, tt.nodePool)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}

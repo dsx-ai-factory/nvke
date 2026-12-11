@@ -818,6 +818,13 @@ func validateUpdatedNodePool(cluster db.Cluster, dbNodePool *db.NodePool) error 
 		return newBadRequestErrorf("maxSurge should be max 1 for control plane nodepools")
 	}
 
+	if dbNodePool.Karpenter != nil {
+		if err := dbNodePool.Karpenter.Validate(); err != nil {
+			return newBadRequestErrorf("%s", err.Error())
+		}
+		return nil
+	}
+
 	switch cluster.ProviderType {
 	case db.ProviderTypeCAPI:
 		return validateUpdatedCAPINodePool(cluster, dbNodePool)
