@@ -92,7 +92,9 @@ var (
 // Each locked package must have exactly one deb for arch. A deb of a
 // locked package for another architecture, and a deb whose Package starts with
 // a catalog prefix but no selected lock names, are errors; every other deb is
-// ignored. Collect reports every problem at once, each wrapping ErrNoLock,
+// ignored. A kind whose lock directory is missing, unlistable or holds no lock
+// is reported once, as ErrNoLock, and its debs are not checked for a lock as
+// well. Collect reports every problem at once, each wrapping ErrNoLock,
 // ErrMissingDeb, ErrAmbiguous, ErrArchitecture or ErrUnlocked, and returns nil
 // entries with any error. An arch other than amd64 or arm64 is an error that
 // wraps none of them.
@@ -103,14 +105,21 @@ func Collect(packagesDir, arch string, streams Streams, debs []Deb) ([]Entry, er
 
 	var errs []error
 	expected := map[string]bool{}
+	// checked holds the prefixes of the kinds whose lock directory holds a
+	// lock. A deb of any other kind cannot be named by one, and ErrNoLock has
+	// already said why.
+	var checked []string
 	for _, k := range []struct {
 		kind
 		entries []string
 	}{{kubernetes, streams.Kubernetes}, {calico, streams.Calico}, {ovn, streams.OVN}} {
-		packages, kindErrs := k.expect(filepath.Join(packagesDir, k.dir, "lock", arch), k.entries)
+		packages, locked, kindErrs := k.expect(filepath.Join(packagesDir, k.dir, "lock", arch), k.entries)
 		errs = append(errs, kindErrs...)
 		for _, p := range packages {
 			expected[p] = true
+		}
+		if locked {
+			checked = append(checked, k.prefix)
 		}
 	}
 
@@ -121,7 +130,7 @@ func Collect(packagesDir, arch string, streams Streams, debs []Deb) ([]Entry, er
 			candidates[d.Package] = append(candidates[d.Package], d.Path)
 		case expected[d.Package]:
 			errs = append(errs, fmt.Errorf("%w: %s is %s for %q, want %q", ErrArchitecture, d.Path, d.Package, d.Architecture, arch))
-		case strings.HasPrefix(d.Package, kubernetes.prefix), strings.HasPrefix(d.Package, calico.prefix), strings.HasPrefix(d.Package, ovn.prefix):
+		case slices.ContainsFunc(checked, func(prefix string) bool { return strings.HasPrefix(d.Package, prefix) }):
 			errs = append(errs, fmt.Errorf("%w: %s at %s", ErrUnlocked, d.Package, d.Path))
 		}
 	}
@@ -145,12 +154,12 @@ func Collect(packagesDir, arch string, streams Streams, debs []Deb) ([]Entry, er
 }
 
 // expect lists the locks in dir once and returns the packages that the entries
-// select, or every lock when entries is empty. An entry is looked up among the
-// listed names, never joined into a path.
-func (k kind) expect(dir string, entries []string) ([]string, []error) {
+// select, or every lock when entries is empty, and whether dir holds a lock. An
+// entry is looked up among the listed names, never joined into a path.
+func (k kind) expect(dir string, entries []string) (packages []string, locked bool, errs []error) {
 	listing, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, []error{fmt.Errorf("%w: %w", ErrNoLock, err)}
+		return nil, false, []error{fmt.Errorf("%w: %w", ErrNoLock, err)}
 	}
 	locks := map[string]bool{}
 	var names []string
@@ -160,15 +169,14 @@ func (k kind) expect(dir string, entries []string) ([]string, []error) {
 			names = append(names, strings.TrimSuffix(e.Name(), ".lock"))
 		}
 	}
+	locked = len(names) > 0
 	if len(entries) == 0 {
-		if len(names) == 0 {
-			return nil, []error{fmt.Errorf("%w: %s holds no .lock file", ErrNoLock, dir)}
+		if !locked {
+			return nil, false, []error{fmt.Errorf("%w: %s holds no .lock file", ErrNoLock, dir)}
 		}
 		entries = names
 	}
 
-	var packages []string
-	var errs []error
 	seen := map[string]bool{}
 	for _, entry := range entries {
 		lock, pkgs := k.locked(entry)
@@ -182,5 +190,5 @@ func (k kind) expect(dir string, entries []string) ([]string, []error) {
 		}
 		packages = append(packages, pkgs...)
 	}
-	return packages, errs
+	return packages, locked, errs
 }

@@ -251,16 +251,24 @@ func TestCollectReportsEachProblem(t *testing.T) {
 			once:    "v0.93.1.lock",
 		},
 		{
-			name:  "ErrNoLock: an empty directory",
+			name:  "ErrNoLock only: an empty directory, beside that kind's debs",
 			root:  emptyCalico,
-			debs:  without(good, standardPackages[2:6]...),
+			debs:  good,
 			want:  catalog.ErrNoLock,
 			names: []string{filepath.Join(emptyCalico, "cni-calico", "lock", "amd64")},
 		},
 		{
-			name:  "ErrNoLock: a missing directory",
+			name:    "ErrNoLock only: a listed stream in an empty directory, beside that kind's debs",
+			root:    emptyCalico,
+			streams: catalog.Streams{Calico: []string{"0.81.1"}},
+			debs:    good,
+			want:    catalog.ErrNoLock,
+			names:   []string{"cni-calico", `"0.81.1"`, "v0.81.1.lock"},
+		},
+		{
+			name:  "ErrNoLock only: a missing directory, beside that kind's debs",
 			root:  noOVN,
-			debs:  without(good, standardPackages[6:]...),
+			debs:  good,
 			want:  catalog.ErrNoLock,
 			also:  fs.ErrNotExist,
 			names: []string{filepath.Join(noOVN, "cni-ovn", "lock", "amd64")},
@@ -339,6 +347,22 @@ func TestCollectReportsEachProblem(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A lock directory that fails takes only its own kind out of the stray-deb
+// check: a stray deb of another kind is still reported.
+func TestCollectChecksTheOtherKindsBesideAFailedLockDirectory(t *testing.T) {
+	root := writeTree(t, with("cni-ovn", nil))
+	base := filepath.Join(t.TempDir(), "debs")
+	stray := filepath.Join(base, "stray.deb")
+	debs := append(debsFor(base, "amd64", standardPackages), catalog.Deb{Path: stray, Package: "nvke-kubeadm-distro-0.93.1", Architecture: "amd64"})
+
+	got, err := catalog.Collect(root, "amd64", catalog.Streams{}, debs)
+	assert.Nil(t, got)
+	require.ErrorIs(t, err, catalog.ErrNoLock)
+	require.ErrorIs(t, err, catalog.ErrUnlocked)
+	assert.ErrorContains(t, err, stray)
+	assert.NotContains(t, err.Error(), "nvke-cni-ovn-")
 }
 
 func TestCollectReportsEveryProblemAtOnce(t *testing.T) {
