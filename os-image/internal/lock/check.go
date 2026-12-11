@@ -16,8 +16,8 @@ import (
 
 // Check proves committed reproduces: the spec and component locks it was
 // resolved from are unchanged, and resolving again at its pinned snapshot
-// gives the same bytes. o's archive, snapshot and image are taken from
-// committed.
+// gives the same bytes. o's archive and snapshot are taken from committed;
+// o.Image must match committed's resolver, or the bytes differ.
 func Check(ctx context.Context, spec *release.Release, o Options, committed *release.Lock) error {
 	digest, err := release.SpecDigest(spec)
 	if err != nil {

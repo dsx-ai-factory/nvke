@@ -52,7 +52,8 @@ func TestResolveFixture(t *testing.T) {
 			pkg("app", "1.0", "Depends: lib (>= 1), libibverbs1\nRecommends: extra\n"),
 			pkg("lib", "1.2", ""),
 			pkg("extra", "3", ""),
-			pkg("libibverbs1", "61.0-2", ""),
+			// Higher than DOCA's, so only the pin can choose DOCA's.
+			pkg("libibverbs1", "9999.0-1", ""),
 			pkg("snapd", "2.70", ""),
 		}},
 		{Origin: "lock/doca", Pin: []string{"libibverbs1"}, Stanzas: []string{pkg("libibverbs1", "2607.0.8-1", "")}},
@@ -115,6 +116,11 @@ func TestUpdateError(t *testing.T) {
 	err := r.updateError(ctx, sources, []byte("E: 500 Internal Server Error"), errors.New("exit 100"))
 	assert.Equal(t, oserr.CodeUnavailable, code(t, err))
 	assert.Contains(t, err.Error(), "500 Internal Server Error")
+
+	// Only the Ubuntu snapshot expires; a mirror that answers 404 is down.
+	status = http.StatusNotFound
+	sources[1].Origin = "mirror/x"
+	assert.Equal(t, oserr.CodeUnavailable, code(t, r.updateError(ctx, sources, nil, errors.New("exit 100"))))
 }
 
 func TestListPrefix(t *testing.T) {
@@ -126,7 +132,9 @@ func TestIndexDebs(t *testing.T) {
 	if _, err := exec.LookPath("dpkg-deb"); err != nil {
 		t.Skip("dpkg-deb is not on PATH")
 	}
-	dir := t.TempDir()
+	// A glob character in the directory name is literal.
+	dir := filepath.Join(t.TempDir(), "artifacts[old]")
+	require.NoError(t, os.Mkdir(dir, 0o755))
 	build := filepath.Join(t.TempDir(), "pkg")
 	require.NoError(t, os.MkdirAll(filepath.Join(build, "DEBIAN"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(build, "DEBIAN/control"),
@@ -144,6 +152,11 @@ func TestIndexDebs(t *testing.T) {
 
 	_, err = IndexDebs(context.Background(), t.TempDir())
 	assert.Equal(t, oserr.CodeInputMissing, code(t, err))
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "broken_1_amd64.deb"), []byte("not a deb"), 0o644))
+	_, err = IndexDebs(context.Background(), dir)
+	assert.Equal(t, oserr.CodeUsage, code(t, err))
+	assert.Contains(t, err.Error(), "broken_1_amd64.deb is not a readable deb")
 }
 
 func keys(m map[string]lock.Resolved) []string {

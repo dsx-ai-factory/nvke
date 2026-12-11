@@ -9,7 +9,7 @@
 # The debs dir holds what fetch-artifacts.sh builds (packer/artifacts after a
 # bake). Each deb is filed under the spec input it comes from. With no arch,
 # every architecture the debs cover is resolved; the others stay as committed.
-# LOCK_SNAPSHOT moves the Ubuntu snapshot; a first lock needs it.
+# LOCK_SNAPSHOT moves the Ubuntu snapshot when locking; a first lock needs it.
 set -euo pipefail
 
 series=${1:?series (24.04 or 26.04) is required}
@@ -36,11 +36,12 @@ trap 'rm -rf "$work"; [[ -n "$cid" ]] && docker rm -f "$cid" >/dev/null' EXIT
 # DOCA's names come from its lock, so an unlisted deb fails instead of passing as DOCA.
 doca=" $(awk '$1 == "artifact" { print $2 }' "$os_image"/packages/doca-ovs/lock/*.lock | sort -u | tr '\n' ' ')"
 found=0
+declare -A covered=()
 while IFS= read -r f; do
   found=1
   name=$(basename "$f")
   case "$name" in
-    nvke-agent*|nvke-node-sysconfig_*|nvke-node-boot_*) origin=local-nvke ;;
+    nvke-agent*|nvke-node-sysconfig_*|nvke-node-boot_*|nvke-node-identity_*) origin=local-nvke ;;
     spire-agent_*) origin=lock-spire-agent ;;
     nvke-kubeadm-distro-*) origin=lock-kubeadm-distro ;;
     nvke-cni-calico-*) origin=lock-cni-calico ;;
@@ -50,10 +51,15 @@ while IFS= read -r f; do
   esac
   mkdir -p "$work/debs/$origin"
   cp "$f" "$work/debs/$origin/"
+  case "$name" in *_amd64.deb) covered[amd64]=1 ;; *_arm64.deb) covered[arm64]=1 ;; esac
 done < <(find "$debs" -name '*.deb' -type f | sort)
 if (( found == 0 )); then
   echo "no debs under ${debs}; bake first, or run packer/scripts/fetch-artifacts.sh" >&2
   exit 47
+fi
+# Our debs build per architecture, so the ones present say which to resolve.
+if (( ${#archs[@]} == 0 )); then
+  archs=($(printf '%s\n' "${!covered[@]}" | sort))
 fi
 
 # A static nvke-os for the Docker host's architecture.
@@ -85,7 +91,7 @@ for d in "$work"/debs/*; do
   args+=(--debs "${o/-//}=/debs/${o}")
 done
 for a in ${archs[@]+"${archs[@]}"}; do args+=(--arch "$a"); done
-if [[ -n "${LOCK_SNAPSHOT:-}" ]]; then args+=(--snapshot "$LOCK_SNAPSHOT"); fi
+if [[ "$mode" == lock && -n "${LOCK_SNAPSHOT:-}" ]]; then args+=(--snapshot "$LOCK_SNAPSHOT"); fi
 
 status=0
 docker exec "$cid" nvke-os lock "${args[@]}" || status=$?

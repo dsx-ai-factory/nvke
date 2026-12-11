@@ -72,6 +72,9 @@ func runLock(c *cli.Context) error {
 	}
 
 	if c.Bool("check") {
+		if c.IsSet("snapshot") || c.IsSet("archive") {
+			return oserr.New(oserr.CodeUsage, "--snapshot and --archive have no effect with --check, which uses the committed lock's")
+		}
 		if committed == nil {
 			return oserr.New(oserr.CodeLockStale, "%s does not exist; run nvke-os lock", out)
 		}
@@ -98,7 +101,7 @@ func runLock(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	l, err := lock.Merge(committed, fresh)
+	l, kept, err := lock.Merge(spec, committed, fresh)
 	if err != nil {
 		return err
 	}
@@ -106,8 +109,11 @@ func runLock(c *cli.Context) error {
 	if err := release.WriteLock(&buf, l); err != nil {
 		return oserr.Wrap(oserr.CodeInternal, err, "writing the lock")
 	}
-	if err := os.WriteFile(out, buf.Bytes(), 0o644); err != nil {
+	if err := writeFile(out, buf.Bytes()); err != nil {
 		return oserr.Wrap(oserr.CodeInternal, err, "writing %s", out)
+	}
+	for _, arch := range kept {
+		fmt.Fprintf(c.App.ErrWriter, "kept the committed %s packages; relock %s too if its inputs changed\n", arch, arch)
 	}
 	var counts []string
 	for _, arch := range spec.Spec.Architectures {
@@ -132,7 +138,31 @@ func readLock(path string) (*release.Lock, error) {
 	if err != nil {
 		return nil, oserr.Wrap(oserr.CodeLockSchema, err, "%s", path)
 	}
+	if l.Seal != nil {
+		return nil, oserr.New(oserr.CodeLockSchema, "%s is sealed; a committed lock never is", path)
+	}
 	return l, nil
+}
+
+// writeFile replaces path only once the new content is on disk.
+func writeFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func indexDebs(c *cli.Context) (map[string][]string, error) {

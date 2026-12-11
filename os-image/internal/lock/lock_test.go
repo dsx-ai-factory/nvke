@@ -6,6 +6,7 @@ package lock
 import (
 	"bytes"
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,11 +46,11 @@ spec:
   layouts:
     - name: lvm
     - name: lvm-luks
-      depends: [cryptsetup]
+      depends: ["cryptsetup (>= 2:2.7)"]
 `
 
 // fake answers each request from a table keyed by the package that makes the
-// request distinct: the layout's extra package, or a catalog deb.
+// request distinct: the layout's request package, or a catalog deb.
 type fake struct {
 	t        *testing.T
 	required []string
@@ -57,11 +58,13 @@ type fake struct {
 	answers  map[string][]Resolved
 	base     []Resolved
 	requests [][]string
+	render   []string
 }
 
 func (f *fake) Open(_ context.Context, _ string, sources []Source) (Session, error) {
 	render := sources[len(sources)-1]
 	require.Equal(f.t, "render", render.Origin)
+	f.render = render.Stanzas
 	return f, nil
 }
 
@@ -74,6 +77,9 @@ func (f *fake) Resolve(_ context.Context, names []string) ([]Resolved, error) {
 	f.requests = append(f.requests, names)
 	out := slices.Clone(f.base)
 	for _, n := range names {
+		if strings.HasPrefix(n, requestPrefix) {
+			out = append(out, Resolved{Name: n, Arch: "all", Version: "0", Origin: "render"})
+		}
 		out = append(out, f.answers[n]...)
 	}
 	return out, nil
@@ -110,7 +116,7 @@ func setup(t *testing.T) (*release.Release, Options, *fake) {
 		},
 		names: map[string][]string{"lock/kubeadm-distro": {"nvke-kubeadm-distro-1.37.2"}},
 		answers: map[string][]Resolved{
-			"cryptsetup": {ubuntu("cryptsetup", "2:2.7.5-1")},
+			RequestPackage("lvm-luks"): {ubuntu("cryptsetup", "2:2.7.5-1")},
 			"nvke-kubeadm-distro-1.37.2": {{
 				Name: "nvke-kubeadm-distro-1.37.2", Arch: "amd64", Version: "2", Origin: "lock/kubeadm-distro", Size: 9, SHA256: sumA,
 			}},
@@ -158,10 +164,15 @@ func TestResolve(t *testing.T) {
 		Component: "kubernetes", Stream: "kubernetes/1.37.2",
 	}, got["nvke-kubeadm-distro-1.37.2"])
 
-	// Each request carries the base, kernel, boot packages and required set.
+	// Each request carries the base, kernel, required set and a layout's
+	// request package, which depends on the boot packages and the layout's
+	// depends as written. The request packages are not in the lock.
 	for _, r := range f.requests {
-		assert.Subset(t, r, []string{"nvke-node-base", "linux-nvidia", "grub-efi-amd64-signed", "bash"})
+		assert.Subset(t, r, []string{"nvke-node-base", "linux-nvidia", "bash"})
+		assert.True(t, slices.ContainsFunc(r, func(n string) bool { return strings.HasPrefix(n, requestPrefix) }))
 	}
+	assert.Contains(t, f.render, stanza(RequestPackage("lvm-luks"), []string{"grub-efi-amd64-signed", "cryptsetup (>= 2:2.7)"}, nil))
+	assert.NotContains(t, got, RequestPackage("lvm"))
 
 	var buf bytes.Buffer
 	require.NoError(t, release.WriteLock(&buf, l))
@@ -186,11 +197,26 @@ func TestResolveFailures(t *testing.T) {
 			f.base[4].Also = []string{"local/nvke", "ubuntu"}
 		}, oserr.CodeLockConflict, "also in local/nvke, ubuntu"},
 		{"layouts disagree", func(_ *release.Release, _ *Options, f *fake) {
-			f.answers["cryptsetup"] = append(f.answers["cryptsetup"], ubuntu("bash", "5.3-1"))
+			f.answers[RequestPackage("lvm-luks")] = append(f.answers[RequestPackage("lvm-luks")], ubuntu("bash", "5.3-1"))
 		}, oserr.CodeLockConflict, "bash:amd64 is 5.2-1"},
 		{"catalog needs more", func(_ *release.Release, _ *Options, f *fake) {
 			f.answers["nvke-kubeadm-distro-1.37.2"] = append(f.answers["nvke-kubeadm-distro-1.37.2"], ubuntu("containerd", "2.2.0-1"))
-		}, oserr.CodeLockUnresolvable, "needs packages the base does not install: containerd"},
+		}, oserr.CodeLockUnresolvable, "needs packages the base does not install in layout lvm: containerd"},
+		{"catalog needs what only another layout installs", func(_ *release.Release, _ *Options, f *fake) {
+			f.answers["nvke-kubeadm-distro-1.37.2"] = append(f.answers["nvke-kubeadm-distro-1.37.2"], ubuntu("cryptsetup", "2:2.7.5-1"))
+		}, oserr.CodeLockUnresolvable, "in layout lvm: cryptsetup"},
+		{"catalog collision", func(_ *release.Release, _ *Options, f *fake) {
+			f.answers["nvke-kubeadm-distro-1.37.2"][0].Also = []string{"local/nvke"}
+		}, oserr.CodeLockConflict, "nvke-kubeadm-distro-1.37.2 (from lock/kubeadm-distro, also in local/nvke)"},
+		{"catalog deb missing for a locked stream", func(_ *release.Release, _ *Options, f *fake) {
+			f.names["lock/kubeadm-distro"] = nil
+		}, oserr.CodeInputMissing, "locks 1.37.2 for amd64, but no deb for it was supplied"},
+		{"deb a component lock pins does not match", func(_ *release.Release, _ *Options, f *fake) {
+			f.base[4].SHA256 = sumA
+		}, oserr.CodeInputMoved, "libibverbs1 2607.0.8-1 (amd64) matches no hash lock/doca pins"},
+		{"mirrors", func(s *release.Release, _ *Options, _ *fake) {
+			s.Spec.Inputs.Mirrors = []release.Mirror{{Name: "x", URL: "https://example", Suite: "s", Keyring: "k.gpg"}}
+		}, oserr.CodeUnsupported, "#2212"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -208,9 +234,9 @@ func TestResolveFailures(t *testing.T) {
 func TestCatalogWithStream(t *testing.T) {
 	spec, o, f := setup(t)
 	f.names["lock/kubeadm-distro"] = []string{"nvke-kubeadm-distro-1.36.3", "nvke-kubeadm-distro-1.37.2"}
-	f.names["lock/doca"] = []string{"nvke-cni-calico-images-3.30.1"}
+	f.names["lock/kubeadm-distro"] = append(f.names["lock/kubeadm-distro"], "nvke-cni-calico-images-3.30.1")
 	f.answers["nvke-kubeadm-distro-1.36.3"] = []Resolved{{Name: "nvke-kubeadm-distro-1.36.3", Arch: "amd64", Version: "2", Origin: "lock/kubeadm-distro"}}
-	f.answers["nvke-cni-calico-images-3.30.1"] = []Resolved{{Name: "nvke-cni-calico-images-3.30.1", Arch: "amd64", Version: "1", Origin: "lock/doca"}}
+	f.answers["nvke-cni-calico-images-3.30.1"] = []Resolved{{Name: "nvke-cni-calico-images-3.30.1", Arch: "amd64", Version: "1", Origin: "lock/kubeadm-distro"}}
 	l, err := Resolve(context.Background(), spec, o)
 	require.NoError(t, err)
 	got := byName(l.Packages["amd64"])
@@ -241,16 +267,62 @@ func TestMergeKeepsOtherArchitectures(t *testing.T) {
 	spec, o, _ := setup(t)
 	amd64, err := Resolve(context.Background(), spec, o)
 	require.NoError(t, err)
-	base := *amd64
-	base.Packages = map[string][]release.LockedPackage{"arm64": {{Name: "bash", Arch: "arm64", Version: "5.2-1", Origin: "ubuntu", Size: 1, SHA256: sumA, Filename: "pool/b.deb"}}}
-	merged, err := Merge(&base, amd64)
+	arm64 := []release.LockedPackage{{Name: "bash", Arch: "arm64", Version: "5.2-1", Origin: "ubuntu", Size: 1, SHA256: sumA, Filename: "pool/b.deb"}}
+	base := func() *release.Lock {
+		b := *amd64
+		b.Packages = map[string][]release.LockedPackage{"arm64": slices.Clone(arm64), "riscv64": slices.Clone(arm64)}
+		return &b
+	}
+	merged, kept, err := Merge(spec, base(), amd64)
 	require.NoError(t, err)
-	assert.Len(t, merged.Packages, 2)
+	assert.Equal(t, []string{"arm64"}, kept)
+	assert.Equal(t, []string{"amd64", "arm64"}, slices.Sorted(maps.Keys(merged.Packages)), "an architecture the spec dropped goes")
 
-	// An arch: all package must agree across architectures.
-	base.Packages["arm64"] = append(base.Packages["arm64"], release.LockedPackage{Name: "nvke-node-base", Arch: "all", Origin: "local/nvke"})
-	_, err = Merge(&base, amd64)
-	require.ErrorContains(t, err, "nvke-node-base:all")
+	t.Run("arch all differs", func(t *testing.T) {
+		b := base()
+		b.Packages["arm64"] = append(b.Packages["arm64"], release.LockedPackage{Name: "nvke-node-base", Arch: "all", Origin: "local/nvke"})
+		_, _, err := Merge(spec, b, amd64)
+		require.ErrorContains(t, err, "nvke-node-base:all")
+	})
+	t.Run("arch all bytes differ", func(t *testing.T) {
+		b, fresh := base(), *amd64
+		all := release.LockedPackage{Name: "tzdata", Arch: "all", Version: "1", Origin: "ubuntu", Size: 1, SHA256: sumA, Filename: "pool/t.deb"}
+		fresh.Packages = map[string][]release.LockedPackage{"amd64": {all}}
+		all.SHA256 = sumB
+		b.Packages["arm64"] = append(b.Packages["arm64"], all)
+		_, _, err := Merge(spec, b, &fresh)
+		require.ErrorContains(t, err, "tzdata:all")
+	})
+	t.Run("snapshot moved", func(t *testing.T) {
+		b := base()
+		b.Inputs.Ubuntu.Snapshot = "20200101T000000Z"
+		_, _, err := Merge(spec, b, amd64)
+		assertCode(t, err, oserr.CodeUsage, "relock every architecture")
+	})
+}
+
+// TestCommittedLockInputs runs offline in the gate: a component lock change
+// must come with a relock, or every later image build fails lock-check.
+func TestCommittedLockInputs(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	specs, err := filepath.Glob(filepath.Join(root, "os-image", "release", "*.*.yaml"))
+	require.NoError(t, err)
+	for _, path := range specs {
+		if strings.HasSuffix(path, ".lock.yaml") {
+			continue
+		}
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			spec, err := release.Load(path)
+			require.NoError(t, err)
+			data, err := os.ReadFile(strings.TrimSuffix(path, ".yaml") + ".lock.yaml")
+			require.NoError(t, err)
+			committed, err := release.ParseLockStrict(data)
+			require.NoError(t, err)
+			files, err := ComponentFiles(root, spec.Spec.Inputs.Locks)
+			require.NoError(t, err)
+			assert.Empty(t, diffFiles(committed.Inputs.Locks, files), "component locks changed; run make -C os-image lock")
+		})
+	}
 }
 
 func TestCheck(t *testing.T) {
