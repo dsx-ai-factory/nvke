@@ -96,22 +96,23 @@ func NewJoinConfigFromString(nodeIP, nodeName, joinString string) (*JoinConfig, 
 		NodeName:          nodeName,
 	}
 
+	// A flag with its value missing must not swallow the next flag as its value.
 	for i := 1; i < len(parts); i++ {
 		switch parts[i] {
 		case "--control-plane":
 			config.ControlPlane = true
 		case "--certificate-key":
-			if i+1 < len(parts) {
+			if i+1 < len(parts) && !strings.HasPrefix(parts[i+1], "--") {
 				config.CertificateKey = parts[i+1]
 				i++
 			}
 		case "--token":
-			if i+1 < len(parts) {
+			if i+1 < len(parts) && !strings.HasPrefix(parts[i+1], "--") {
 				config.Token = parts[i+1]
 				i++
 			}
 		case "--discovery-token-ca-cert-hash":
-			if i+1 < len(parts) {
+			if i+1 < len(parts) && !strings.HasPrefix(parts[i+1], "--") {
 				config.DiscoveryTokenCACertHash = parts[i+1]
 				i++
 			}
