@@ -462,6 +462,13 @@ func resolveCatalog(ctx context.Context, session Session, spec *release.Release,
 			if err := collisions(got, spec.Spec.Inputs.Prefer); err != nil {
 				return nil, err
 			}
+			// A conflict can drop a layout package, a recommend say, rather than change it.
+			have := index(got)
+			for _, key := range slices.Sorted(maps.Keys(byLayout[layout.Name])) {
+				if _, ok := have[key]; !ok {
+					return nil, oserr.New(oserr.CodeLockConflict, "%s leaves out %s, which layout %s locks", n, strings.SplitN(key, ":", 2)[0], layout.Name)
+				}
+			}
 			var outside []string
 			for _, r := range got {
 				locked, inLayout := byLayout[layout.Name][r.Name+":"+r.Arch]

@@ -56,6 +56,7 @@ type fake struct {
 	required []string
 	names    map[string][]string
 	answers  map[string][]Resolved
+	drops    map[string][]string // request name -> packages apt leaves out with it
 	base     []Resolved
 	requests [][]string
 	render   []string
@@ -81,6 +82,9 @@ func (f *fake) Resolve(_ context.Context, names []string) ([]Resolved, error) {
 			out = append(out, Resolved{Name: n, Arch: "all", Version: "0", Origin: "render"})
 		}
 		out = append(out, f.answers[n]...)
+	}
+	for _, n := range names {
+		out = slices.DeleteFunc(out, func(r Resolved) bool { return slices.Contains(f.drops[n], r.Name) })
 	}
 	return out, nil
 }
@@ -208,6 +212,9 @@ func TestResolveFailures(t *testing.T) {
 		{"catalog changes a layout's package", func(_ *release.Release, _ *Options, f *fake) {
 			f.answers["nvke-kubeadm-distro-1.37.2"] = append(f.answers["nvke-kubeadm-distro-1.37.2"], ubuntu("conntrack", "1:1.4.9-1"))
 		}, oserr.CodeLockConflict, "needs conntrack 1:1.4.9-1 from ubuntu, but layout lvm locks 1:1.4.8-2 from ubuntu"},
+		{"catalog drops a layout's package", func(_ *release.Release, _ *Options, f *fake) {
+			f.drops = map[string][]string{"nvke-kubeadm-distro-1.37.2": {"conntrack"}}
+		}, oserr.CodeLockConflict, "nvke-kubeadm-distro-1.37.2 leaves out conntrack, which layout lvm locks"},
 		{"catalog collision", func(_ *release.Release, _ *Options, f *fake) {
 			f.answers["nvke-kubeadm-distro-1.37.2"][0].Also = []string{"local/nvke"}
 		}, oserr.CodeLockConflict, "nvke-kubeadm-distro-1.37.2 (from lock/kubeadm-distro, also in local/nvke)"},
