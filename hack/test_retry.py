@@ -66,11 +66,13 @@ class RetryTest(unittest.TestCase):
         self.assertEqual(runs, 1)
 
     def test_exit_status_is_preserved(self):
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+        env.update(RETRY_DELAY="0", RETRY_ATTEMPTS="2")
         result = subprocess.run(
             [str(SCRIPT), "bash", "-c", "exit 7"],
             capture_output=True,
             text=True,
-            env={**os.environ, "RETRY_DELAY": "0", "RETRY_ATTEMPTS": "2"},
+            env=env,
             check=False,
         )
         self.assertEqual(result.returncode, 7)

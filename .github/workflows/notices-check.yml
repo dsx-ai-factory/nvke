@@ -95,13 +95,17 @@ jobs:
             go.work.sum
             **/go.sum
 
-      # With retries, so a proxy stream reset is not a red lane (#2428). Each
-      # module outside the workspace, as its notices target loads it.
+      # With retries, so a proxy stream reset is not a red lane (#2428). Both
+      # graphs: the root Makefile unexports GOWORK, so controller/hack/
+      # generate-notices (controller, cli, os-image) loads the workspace, while
+      # agent's script sets GOWORK=off itself.
       - name: Download Go modules
         run: |
           set -euo pipefail
+          retry="${GITHUB_WORKSPACE}/hack/retry.sh"
           for m in $(make --no-print-directory print-NOTICE_MODULES); do
-            (cd "${m}" && "${GITHUB_WORKSPACE}/hack/retry.sh" go list -deps ./... >/dev/null)
+            (cd "${m}" && GOWORK='' "${retry}" go list -deps ./... >/dev/null)
+            (cd "${m}" && GOWORK=off "${retry}" go list -deps ./... >/dev/null)
           done
 
       # The root target owns the list of redistributed binaries.
