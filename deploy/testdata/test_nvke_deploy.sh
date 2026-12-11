@@ -95,6 +95,9 @@ case "$*" in
       echo 'Error from server (NotFound): secrets "oidc-provider-upstream-ca" not found' >&2; exit 1
     fi
     printf 'oidc-provider-upstream-ca\n' ;;
+  *"get statefulset"*)
+    # A site whose postgres release still runs the previous chart's StatefulSet.
+    [[ -z "${STUB_OLD_POSTGRES:-}" ]] || printf 'statefulset.apps/postgres-postgresql\n' ;;
   *"capi-kubeadm-"*)
     if [[ -n "${STUB_DENY_KUBEADM:-}" ]]; then echo 'Error from server (Forbidden): deployments.apps is forbidden' >&2; exit 1; fi
     if [[ -n "${STUB_NO_KUBEADM:-}" ]]; then echo 'Error from server (NotFound): deployments.apps not found' >&2; exit 1; else printf 'deployment.apps/x'; fi ;;
@@ -125,8 +128,13 @@ reject "no dependency build for nktp" 'helm dependency build .*nktp' "${out}"
 expect "controller from the checkout" 'helm upgrade --install nvke-controller .*/controller/deploy/charts/controller ' "${out}"
 reject "the controller chart has no dependency to build" 'helm dependency build .*/controller/deploy/charts/controller' "${out}"
 expect "controller in its release.yaml namespace" 'helm upgrade --install nvke-controller .* --namespace nvke-controller ' "${out}"
-expect "postgresql from its OCI repository" 'helm upgrade --install postgres oci://registry-1.docker.io/bitnamicharts/postgresql --version 18.5.15 ' "${out}"
+expect "postgresql from the checkout" 'helm upgrade --install postgres .*/controller/deploy/charts/postgresql ' "${out}"
 expect "spire from its index repository" 'helm upgrade --install spire spire --repo https://spiffe.github.io/helm-charts-hardened/ --version 0.30.1 ' "${out}"
+pg_out="$(PATH="${stubs}:${PATH}" bash "${EXECUTOR}" install --deploy-path "${NICO}" --config "${CONFIG}" --dry-run 2>&1)" || fail "dry run against a site without the old postgres StatefulSet exited $?: ${pg_out}"
+expect "a site without the old postgres StatefulSet installs postgresql" 'helm upgrade --install postgres .*/controller/deploy/charts/postgresql ' "${pg_out}"
+pg_out="$(STUB_OLD_POSTGRES=1 PATH="${stubs}:${PATH}" bash "${EXECUTOR}" install --deploy-path "${NICO}" --config "${CONFIG}" --dry-run 2>&1)" && fail "a site still on the old postgres StatefulSet exited 0"
+expect "the old postgres StatefulSet stops the install" 'release postgres in namespace postgres runs statefulset.apps/postgres-postgresql, from the previous PostgreSQL chart' "${pg_out}"
+reject "and postgresql is not upgraded over it" 'helm upgrade --install postgres ' "${pg_out}"
 expect "capnico.yaml applied as committed" "kubectl apply --server-side -f ${NICO}/capnico/capnico.yaml" "${out}"
 expect "a template item is rendered by the executor when --config is given" "kubectl apply --server-side -f .*/20-nico-credentials.yaml" "${out}"
 
@@ -188,7 +196,7 @@ expect "the operator is told which files hold credentials" "^${rendered} holds t
 # the Secrets listed.
 out="$(env -u NVKECTL_NICO_TOKEN -u NVKECTL_NODE_USER -u NVKECTL_NODE_PASSWORD -u NVKECTL_DATABASE_PASSWORD -u NVKECTL_SPIRE_CA_CERT_FILE -u NVKECTL_SPIRE_CA_KEY_FILE "${NVKECTL}" render deploy-path --deploy-path "${NICO}" --sitespec "${SITESPEC}" --stack-config "${STACK}" --arch linux/arm64 --credentials external --out "${WORK}/external" 2>&1)" || fail "external render exited $?: ${out}"
 expect "the external render holds no credential" "^${WORK}/external holds no credential\.$" "${out}"
-expect "the external render names the database Secret" '^expected in the cluster once its namespace exists and before the item that reads it: Secret postgres/nvke-database with keys password, postgres-password$' "${out}"
+expect "the external render names the database Secret" '^expected in the cluster once its namespace exists and before the item that reads it: Secret postgres/nvke-database with keys password, username$' "${out}"
 expect "and the NICo Secret" '^expected in the cluster once its namespace exists and before the item that reads it: Secret capnico-system/nico-credentials with keys ' "${out}"
 expect "and the CA Secret" '^expected in the cluster once its namespace exists and before the item that reads it: Secret spire-server/spire-upstream-ca with keys bundle.crt, tls.crt, tls.key$' "${out}"
 expect "the external render shows the connection string shape" '^expected in the cluster once its namespace exists and before the item that reads it: Secret nvke-controller/nvke-database with keys database-connection-string, the URL postgresql://postgres:<password>@postgres-postgresql.postgres.svc.cluster.local:5432/nvke-controller\?sslmode=disable with the password URL-escaped$' "${out}"
@@ -260,7 +268,7 @@ expect "the local dependency is still built" "helm dependency build ${WORK}/loca
 expect "the rendered Secret is applied as a manifest" "^kubectl apply --server-side -f ${rendered}/nvke-base-config/20-nico-credentials.yaml" "${out}"
 expect "the namespaces manifest is applied too" "^kubectl apply --server-side -f ${rendered}/nvke-base-config/00-namespaces.yaml" "${out}"
 reject "no python template render for a rendered path" 'render-template' "${out}"
-expect "postgresql still comes from its public repository" 'helm upgrade --install postgres oci://registry-1.docker.io/bitnamicharts/postgresql --version 18.5.15 ' "${out}"
+expect "postgresql still comes from the checkout" "helm upgrade --install postgres ${REPO}/controller/deploy/charts/postgresql " "${out}"
 expect "nktp still comes from its public repository" 'helm upgrade --install nktp nktp --repo https://helm.ngc.nvidia.com/nvidia --version 0.2.0 ' "${out}"
 expect "a committed chart path is absolute in the rendered tree, so it resolves from anywhere" "helm upgrade --install nvke-controller ${REPO}/controller/deploy/charts/controller " "${out}"
 # A secret that cannot be written into a quoted YAML value is refused.
@@ -342,7 +350,7 @@ grep -q "^nvkr.local/nvke/cwe@${d_cwe}	${packages}/cwe$" "${rendered}/images.txt
 out="$(bash "${EXECUTOR}" install --deploy-path "${rendered}" --config "${CONFIG}" --dry-run 2>&1)" || fail "rendered dry run exited $?"
 expect "temporal installed from the archive" "helm upgrade --install temporal ${rendered}/charts/temporal/temporal-${d_temporal#sha256:}\\.tgz " "${out}"
 reject "no dependency build for an archive" 'helm dependency build .*temporal' "${out}"
-expect "postgresql still comes from its public repository" 'helm upgrade --install postgres oci://registry-1.docker.io/bitnamicharts/postgresql --version 18.5.15 ' "${out}"
+expect "postgresql still comes from the checkout" "helm upgrade --install postgres ${REPO}/controller/deploy/charts/postgresql " "${out}"
 expect "nktp still comes from its public repository" 'helm upgrade --install nktp nktp --repo https://helm.ngc.nvidia.com/nvidia --version 0.2.0 ' "${out}"
 expect "the controller takes its images from release-images.yaml" "helm upgrade --install nvke-controller .*/controller/deploy/charts/controller .*--values ${rendered}/controller/release-images.yaml" "${out}"
 grep -q "repository: \"nvkr.local/nvke/cwe\"" "${rendered}/controller/release-images.yaml" && pass "release-images.yaml carries the cwe repository" || fail "release-images.yaml"

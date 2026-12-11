@@ -293,7 +293,7 @@ scan_output_for_secrets() {
   printf 'spec:\n  usePassword: true\n  password: null\n' >"${work}/clean/password-state.txt"
   printf '{"env":[{"name":"POSTGRES_PASSWORD","valueFrom":{"secretKeyRef":{"name":"pg","key":"password"}}}]}\n' >"${work}/clean/env-secretref.txt"
   printf 'time=x level=INFO msg="chart values" usePassword=true\n' >"${work}/clean/password-flag.txt"
-  # The Bitnami postgresql chart's install notes, which the self-adopt stage's stack install prints.
+  # Chart install notes that read the password from a Secret.
   # shellcheck disable=SC2016 # the command substitution is the sample's literal text
   printf '    export POSTGRES_PASSWORD=$(kubectl get secret --namespace postgres pg -o jsonpath="{.data.password}" | base64 -d)\n' >"${work}/clean/helm-notes.txt"
   printf 'time=x level=WARN msg="OTEL_EXPORTER_OTLP_HEADERS is sent to the OTLP endpoint without TLS; use an https endpoint if the headers hold a credential"\n' >"${work}/clean/otlp-warning.txt"

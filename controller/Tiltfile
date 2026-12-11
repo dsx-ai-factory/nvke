@@ -171,7 +171,6 @@ def ui_link(port, path, name):
     return link("http://localhost:%d%s" % (int(port) + LINK_PORT_OFFSET, path), name)
 
 # Pin chart versions to avoid surprise breakage from upstream releases.
-CHART_VERSION_POSTGRESQL = "18.5.15"
 CHART_VERSION_TEMPORAL = "0.74.0"
 CHART_VERSION_SPIRE_CRDS = "0.5.0"
 CHART_VERSION_CERT_MANAGER = "v1.20.2"
@@ -471,7 +470,7 @@ if _missing_creds:
     fail("Missing required credential(s): %s. Set them in .env.tilt or export them before `tilt up` — there are no defaults (see .env.tilt.example)." % ", ".join(_missing_creds))
 
 # CNPG_SUPERUSER_PASSWORD is the single source of truth for the local postgres
-# superuser: it provisions the bitnami postgres chart, authenticates temporal
+# superuser: it provisions the postgres chart, authenticates temporal
 # against it, and is what the controller substitutes into DB_CONNECTION_STRING at startup
 # (config.EffectiveDBConnectionString).
 _postgres_superuser_password = _required_creds["CNPG_SUPERUSER_PASSWORD"]
@@ -548,22 +547,18 @@ local_resource(
 # Infrastructure: PostgreSQL, Temporal, SPIRE
 # ---------------------------------------------------------------------------
 
-# Pull the postgres chart directly from the Bitnami OCI registry instead of
-# adding the classic HTTP repo. `helm repo add bitnami` downloads the full
-# index.yaml (tens of MB), which times out on slow networks; OCI fetches only
-# this one chart version.
+# The in-repo chart, the same one nvkectl and the deploy paths install.
 helm_resource(
     "postgres",
-    "oci://registry-1.docker.io/bitnamicharts/postgresql",
+    "deploy/charts/postgresql",
     labels=["1-infra"],
     release_name="postgres",
     namespace=POSTGRES_NAMESPACE,
-    deps=["deploy/helm-values/postgres.yaml"],
+    deps=["deploy/charts/postgresql", "deploy/helm-values/postgres.yaml"],
     flags=[
       "--create-namespace",
       "--values", "deploy/helm-values/postgres.yaml",
       "--set-string", "auth.password=%s" % _postgres_superuser_password,
-      "--version", CHART_VERSION_POSTGRESQL,
       "--wait",
       "--timeout", "10m",
     ],
