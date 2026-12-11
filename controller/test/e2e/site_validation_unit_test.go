@@ -368,6 +368,78 @@ func TestUnit_SitePodProblemsCatchStuckAndEvicted(t *testing.T) {
 	}, podProblems([]corev1.Pod{crashLooping, initPull, evictedOwned, evictedBare}, nil))
 }
 
+func TestUnit_SitePodProblemsActiveJob(t *testing.T) {
+	cronJob := []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "CronJob", Name: "inventory", Controller: ptr.To(true)}}
+	job := func(name string, status batchv1.JobStatus) batchv1.Job {
+		return batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: name, OwnerReferences: cronJob}, Status: status}
+	}
+	failedCondition := []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"}}
+	jobs := []batchv1.Job{
+		job("active", batchv1.JobStatus{Active: 1}),
+		job("idle", batchv1.JobStatus{}),
+		job("completed", batchv1.JobStatus{Active: 1, CompletionTime: &metav1.Time{}}),
+		job("failing", batchv1.JobStatus{Active: 1, Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailureTarget, Status: corev1.ConditionTrue}}}),
+		job("failed", batchv1.JobStatus{Failed: 1, Conditions: failedCondition}),
+	}
+	pod := func(owner string, status corev1.PodStatus) corev1.Pod {
+		meta := metav1.ObjectMeta{Namespace: "ns", Name: "p"}
+		if owner != "" {
+			meta.OwnerReferences = []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: owner, Controller: ptr.To(true)}}
+		}
+		return corev1.Pod{ObjectMeta: meta, Status: status}
+	}
+	creating := corev1.PodStatus{
+		Phase:             corev1.PodPending,
+		ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}}}},
+	}
+	unready := corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: "app"}}}
+	stuck := func(reason string) corev1.PodStatus {
+		return corev1.PodStatus{
+			Phase:             corev1.PodPending,
+			ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason}}}},
+		}
+	}
+	failedPod := corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Error"}
+	unschedulable := corev1.PodStatus{
+		Phase:      corev1.PodPending,
+		Conditions: []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, Message: "0/2 nodes are available"}},
+	}
+
+	tests := []struct {
+		name string
+		pod  corev1.Pod
+		want []string
+	}{
+		{name: "a Pending pod of an active Job is excused", pod: pod("active", creating)},
+		{name: "a Running, not Ready pod of an active Job is excused", pod: pod("active", unready)},
+		{name: "a crash-looping container in an active Job's pod counts", pod: pod("active", stuck("CrashLoopBackOff")), want: []string{"ns/p: container app CrashLoopBackOff"}},
+		{name: "an image pull back-off in an active Job's pod counts", pod: pod("active", stuck("ImagePullBackOff")), want: []string{"ns/p: container app ImagePullBackOff"}},
+		{name: "an image pull error in an active Job's pod counts", pod: pod("active", stuck("ErrImagePull")), want: []string{"ns/p: container app ErrImagePull"}},
+		{name: "a config error in an active Job's pod counts", pod: pod("active", stuck("CreateContainerConfigError")), want: []string{"ns/p: container app CreateContainerConfigError"}},
+		{name: "an unschedulable pod of an active Job counts", pod: pod("active", unschedulable), want: []string{"ns/p: Pending: PodScheduled=False Unschedulable (0/2 nodes are available)"}},
+		{name: "a Failed pod of an active Job counts", pod: pod("active", failedPod), want: []string{"ns/p: Failed Error"}},
+		{name: "a Failed pod of a failed Job counts", pod: pod("failed", failedPod), want: []string{"ns/p: Failed Error"}},
+		{name: "a Pending pod of a failed Job counts", pod: pod("failed", creating), want: []string{"ns/p: Pending: container app waiting ContainerCreating"}},
+		{name: "a Pending pod of a failing Job counts", pod: pod("failing", creating), want: []string{"ns/p: Pending: container app waiting ContainerCreating"}},
+		{name: "a Pending pod of a Job with no active pods counts", pod: pod("idle", creating), want: []string{"ns/p: Pending: container app waiting ContainerCreating"}},
+		{name: "a Pending pod of a completed Job counts", pod: pod("completed", creating), want: []string{"ns/p: Pending: container app waiting ContainerCreating"}},
+		{name: "a Pending pod of a Job that is not listed counts", pod: pod("gone", creating), want: []string{"ns/p: Pending: container app waiting ContainerCreating"}},
+		{name: "a Pending pod with no owner counts", pod: pod("", creating), want: []string{"ns/p: Pending: container app waiting ContainerCreating"}},
+		{name: "a Running, not Ready pod with no owner counts", pod: pod("", unready), want: []string{"ns/p: Running, not Ready (containers app)"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, podProblems([]corev1.Pod{tt.pod}, jobs))
+		})
+	}
+
+	t.Run("a Job of the same name in another namespace does not excuse the pod", func(t *testing.T) {
+		other := job("active", batchv1.JobStatus{Active: 1})
+		other.Namespace = "other"
+		require.Equal(t, []string{"ns/p: Pending: container app waiting ContainerCreating"}, podProblems([]corev1.Pod{pod("active", creating)}, []batchv1.Job{other}))
+	})
+}
+
 func TestUnit_SiteProblemsSayWhy(t *testing.T) {
 	looping := corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "loop"},

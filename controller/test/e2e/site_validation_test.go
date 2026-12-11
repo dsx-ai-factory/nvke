@@ -705,11 +705,19 @@ var stuckReasons = []string{"CrashLoopBackOff", "ImagePullBackOff", "ErrImagePul
 // keeps the pod after its controller has replaced it, and whether the
 // replacement is healthy is the workload check's to say. An evicted pod
 // with no owner was replaced by nothing, so it still counts.
+//
+// A Pending or Running but not Ready pod of an active Job is excused too. A
+// CronJob that fires during the check starts a pod that is Pending for a few
+// seconds, and the pod is not broken. A stuck container still counts in such a
+// pod, and so do an unschedulable one and a Failed one.
 func podProblems(pods []corev1.Pod, jobs []batchv1.Job) []string {
-	completed := map[string]bool{}
+	completed, active := map[string]bool{}, map[string]bool{}
 	for _, job := range jobs {
 		if jobComplete(job) {
 			completed[job.Namespace+"/"+job.Name] = true
+		}
+		if jobActive(job) {
+			active[job.Namespace+"/"+job.Name] = true
 		}
 	}
 	var problems []string
@@ -722,7 +730,7 @@ func podProblems(pods []corev1.Pod, jobs []batchv1.Job) []string {
 		case corev1.PodSucceeded:
 			continue
 		case corev1.PodRunning:
-			if podReady(&pod) {
+			if podReady(&pod) || active[pod.Namespace+"/"+jobOwner(pod)] {
 				continue
 			}
 			problems = append(problems, fmt.Sprintf("%s/%s: Running, not Ready%s", pod.Namespace, pod.Name, notReadyContainers(pod)))
@@ -735,6 +743,9 @@ func podProblems(pods []corev1.Pod, jobs []batchv1.Job) []string {
 			}
 			problems = append(problems, strings.TrimSpace(fmt.Sprintf("%s/%s: Failed %s", pod.Namespace, pod.Name, pod.Status.Reason))+podDetails(&pod))
 		case corev1.PodPending, corev1.PodUnknown:
+			if pod.Status.Phase == corev1.PodPending && !podUnschedulable(pod) && active[pod.Namespace+"/"+jobOwner(pod)] {
+				continue
+			}
 			problems = append(problems, fmt.Sprintf("%s/%s: %s%s", pod.Namespace, pod.Name, pod.Status.Phase, podDetails(&pod)))
 		default:
 			problems = append(problems, fmt.Sprintf("%s/%s: phase %q", pod.Namespace, pod.Name, pod.Status.Phase))
@@ -797,6 +808,32 @@ func jobComplete(job batchv1.Job) bool {
 		}
 	}
 	return false
+}
+
+// podUnschedulable reports whether the scheduler found no node for a pod,
+// which it does not leave by itself the way a starting pod leaves Pending.
+func podUnschedulable(pod corev1.Pod) bool {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable {
+			return true
+		}
+	}
+	return false
+}
+
+// jobActive reports whether a Job still has pods running toward its
+// completion: at least one active pod, no completion time, and no Failed or
+// FailureTarget condition.
+func jobActive(job batchv1.Job) bool {
+	if job.Status.Active == 0 || job.Status.CompletionTime != nil {
+		return false
+	}
+	for _, c := range job.Status.Conditions {
+		if (c.Type == batchv1.JobFailed || c.Type == batchv1.JobFailureTarget) && c.Status == corev1.ConditionTrue {
+			return false
+		}
+	}
+	return true
 }
 
 func jobOwner(pod corev1.Pod) string {
