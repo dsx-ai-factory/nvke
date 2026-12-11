@@ -127,24 +127,35 @@ groups. Kubernetes RBAC makes the separate authorization decision:
 RBAC authorization does not make an endpoint reachable, and network
 reachability does not grant Kubernetes permissions. Both checks must succeed.
 
-## Planned Human OIDC Access
+## Human OIDC Access
 
-After alpha, tenant operators and users are expected to authenticate through an
-approved identity provider instead of sharing the `nvke:breakglass` kubeconfig. The intended flow
-is:
+Tenant operators, users and automation can authenticate to a tenant API server
+with tokens from an identity provider the operator runs, instead of sharing the
+`nvke:breakglass` kubeconfig. The operator registers up to five such providers
+in the controller chart's `oidc.providers` values. Every tenant cluster created
+on Kubernetes 1.34 or later after the controller restarts with those values
+trusts them:
 
 1. The user authenticates to the identity provider.
 2. The client obtains an audience-scoped, time-limited OIDC JWT.
 3. The tenant Kubernetes API server validates the issuer, signature, audience,
-   expiry, and claims.
-4. The API server maps the JWT `sub` claim, and eventually approved group
-   claims, to a Kubernetes username and groups.
-5. Kubernetes RBAC grants only the roles bound to that identity.
+   expiry, and any required claims.
+4. The API server maps the configured username and groups claims, with the
+   provider's prefixes, to a Kubernetes username and groups, and rejects
+   identities reserved for Kubernetes, kubeadm, NVKE, NVIDIA and the
+   management plane's SPIFFE identities, as listed in
+   [Reserved identities](../workload-clusters/oidc-reference.md#reserved-identities).
+5. Kubernetes RBAC grants only the roles bound to that identity. NVKE creates
+   no default tenant roles; a tenant administrator binds them.
 
-The identity-provider integration, kubeconfig or exec-plugin delivery, claim
-conventions, default tenant roles, group mapping, and revocation behavior are
-future work. Until those contracts are implemented, they must not be presented
-as available tenant access.
+The provider list is fleet-wide and fixed when a cluster is created. There is
+no per-cluster provider, and a provider cannot be added to an existing
+cluster. Kubeconfig delivery to tenant users and token revocation are left to
+the operator and the identity provider.
+[Configure OIDC for workload clusters](../workload-clusters/oidc.md) describes
+the setup, and
+[Workload cluster OIDC reference](../workload-clusters/oidc-reference.md)
+lists every setting and limit.
 
 ## Network Paths
 

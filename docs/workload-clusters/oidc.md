@@ -1,20 +1,8 @@
 # Configure OIDC for workload clusters
 
-This page describes how to make the Kubernetes API servers of the workload clusters that NVIDIA Kubernetes Engine (NVKE) creates accept JSON Web Tokens (JWTs) from OpenID Connect (OIDC) identity providers (IdPs). Do it after [Run NVKE end to end on one machine](../get-started/local-site.md) and before you create the workload clusters that need it: a workload cluster keeps the fleet-wide providers it was created with.
+This page describes how to make the Kubernetes API servers of the workload clusters that NVIDIA Kubernetes Engine (NVKE) creates accept JSON Web Tokens (JWTs) from OpenID Connect (OIDC) identity providers (IdPs). Do it after [Install the management plane](../operate/install-management-plane.md) and before you create the workload clusters that need it: a workload cluster keeps the fleet-wide providers it was created with.
 
-A workload cluster's API server trusts two kinds of provider:
-
-| | Shared provider | Fleet-wide providers |
-|---|---|---|
-| Chart values | `nvkeOIDCAuth` | `oidc.providers` |
-| Tokens it accepts | SPIFFE JWTs that the NVKE management plane and the Cluster API controllers use to reach the cluster | Tokens from IdPs you run, for people and automation |
-| Audience | The cluster name | The `audiences` you list |
-| Username | The `sub` claim, with no prefix | The claim and prefix you choose |
-| Groups | None from the token | The claim and prefix you choose |
-| Number | One | Up to five |
-| Which clusters have it | Clusters created while `nvkeOIDCAuth.enabled` is `true`, and clusters you turn it on for with `enableOidc` | Clusters created on Kubernetes 1.34 or later while the provider is listed |
-
-NVKE binds Kubernetes roles only to the management plane's own identities. A fleet-wide provider authenticates users and grants them nothing: bind roles to its usernames and groups in each cluster with the admin kubeconfig, as described in [Access a workload cluster](access.md#what-the-customer-manages).
+There are two kinds of provider. Fleet-wide providers, in `oidc.providers`, let people and automation sign in with tokens from IdPs you run. The shared provider, in `nvkeOIDCAuth`, lets the NVKE management plane reach a cluster with SPIFFE JWTs. [Workload cluster OIDC reference](oidc-reference.md) describes both, every field, and the limits, including that fleet-wide providers apply to every new cluster and cannot be added to an existing one.
 
 ## Before you begin
 
@@ -24,7 +12,7 @@ NVKE binds Kubernetes roles only to the management plane's own identities. A fle
   export KUBECONFIG="$PWD/../<CLUSTER_NAME>.kubeconfig"
   ```
 
-- The shell you run the install from has the `NVKECTL_*` variables from [Run NVKE end to end on one machine](../get-started/local-site.md) exported, as described in [Run NVKE end to end on one machine](../get-started/local-site.md).
+- The shell you run the install from has the same `NVKECTL_*` values exported as when you installed, including the same `NVKECTL_DATABASE_PASSWORD`, as described in [Set the install inputs](../operate/install-management-plane.md#set-the-install-inputs).
 - For each fleet-wide provider you have its issuer URL, the audience its tokens carry, the claims that hold the username and groups, and the certificate authority (CA) certificates that sign its HTTPS certificate. [Collect the identity provider values](../operate/api-authentication.md#collect-the-identity-provider-values) shows how to read the first three from the IdP's discovery document and a token.
 - The control-plane nodes of your workload clusters reach each provider's discovery document, and the `jwks_uri` it names, over HTTPS. NVKE does not check this.
 - The workload clusters that need fleet-wide providers run Kubernetes 1.34 or later. [Supported platforms and versions](../overview/supported-platforms.md) lists the version this release supports.
@@ -49,45 +37,30 @@ NVKE binds Kubernetes roles only to the management plane's own identities. A fle
            -----END CERTIFICATE-----
    ```
 
-   `<AUDIENCE>` is the `aud` value of the provider's tokens. Each provider takes these fields:
+   `<AUDIENCE>` is the `aud` value of the provider's tokens. [Fleet-wide provider fields](oidc-reference.md#fleet-wide-provider-fields) lists every field. Give each provider a `usernamePrefix` and `groupsPrefix` of its own that does not start with `system:`, `kubeadm:`, `nke:`, `nvke:` or `nvidia:`.
 
-   | Field | Required | Value |
-   |---|---|---|
-   | `name` | Yes | A label, unique among the providers. Error messages name the provider by it. |
-   | `issuerURL` | Yes | The issuer, compared with each token's `iss` claim. It must use `https`. Unique among the providers, and different from `nvkeOIDCAuth.issuerURL` while the shared provider is on. |
-   | `audiences` | Yes | The `aud` values the API server accepts. A token is accepted if it names any of them. |
-   | `usernameClaim` | Yes | The claim that holds the username, such as `email` or `sub`. |
-   | `usernamePrefix` | No | Text put in front of every username. Empty adds nothing. |
-   | `groupsClaim` | No | The claim that holds the user's groups. Without it, the provider's users get no groups from the token. |
-   | `groupsPrefix` | No | Text put in front of every group. It applies only with `groupsClaim`. |
-   | `requiredClaims` | No | A map of claim names to the value each must hold. A token without one of the values is rejected. |
-   | `caBundle` | Yes | The PEM CA certificates that the API server trusts when it fetches the provider's discovery document and signing keys. It trusts no other CA for the provider, so include the root CA even when a public CA signs the provider's certificate. |
-   | `discoveryURL` | No | Where the API server fetches the discovery document when it cannot reach it under `issuerURL`. An absolute `https` URL with no username, password, query or fragment, different from `issuerURL`, and unique among the providers and the shared provider. |
-
-   `usernamePrefix` and `groupsPrefix` must not start with `system:`, `kubeadm:`, `nke:`, `nvke:` or `nvidia:`. Give each provider a different prefix, so that its users and groups cannot collide with another provider's. See [Reserved identities](#reserved-identities) for what the API server refuses regardless of the prefix.
-
-2. Run the install command from [Run NVKE end to end on one machine](../get-started/local-site.md) again, with the same flags and `--values-for controller=../oidc-values.yaml` added.
+2. Run the install command again, as described in [Run the install again](../operate/install-management-plane.md#run-the-install-again), with the same flags and `--values-for controller=../oidc-values.yaml` added.
 
    ```bash
-   "$NVKE_REPO"/deploy/nvke-deploy-local.sh install \
+   deploy/nvke-deploy.sh install --deploy-path deploy/nico --sitespec ../sitespec.yaml --stack-config ../stack-config.json --kubeconfig ../<CLUSTER_NAME>.kubeconfig \
      --values-for controller=../oidc-values.yaml
    ```
 
-   The wrapper reads its inputs from the `NVKE_*` variables that `env.sh` exports. If you passed other values files before, such as `../auth-values.yaml` from [Secure the NVKE API](../operate/api-authentication.md) or a values file for NVKE telemetry pipeline (NKTP) with `--values-for nktp=`, pass each of them again with its own `--values-for` flag: a file you leave out stops applying, and the deploy path's own values turn API authentication off and send telemetry to the bundled development backend. The chart refuses to render more than five providers.
+   Add `--release ../release.json` if you installed from a release. If you passed other values files before, such as `../auth-values.yaml` from [Secure the NVKE API](../operate/api-authentication.md) or a values file for the NVKE telemetry pipeline (NKTP) with `--values-for nktp=`, pass each of them again with its own `--values-for` flag: a file you leave out stops applying, and the deploy path's own values turn API authentication off and send telemetry to the bundled development backend. If you installed with `deploy/nvke-deploy-local.sh`, as in [Run NVKE end to end on one machine](../get-started/local-site.md), add the same `--values-for` flag to that command instead.
 
-3. Restart the controller so that it reads the new configuration.
+   The install waits for each component to become ready. If it fails at the controller, the controller has refused the configuration; see [If the controller does not start](#if-the-controller-does-not-start).
 
-   ```bash
-   kubectl -n nvke-controller rollout restart deploy/nvke-controller
-   ```
+3. Confirm that the controller restarted with the new configuration. The controller reads its configuration only when it starts; the chart restarts its pods whenever the configuration it renders changes.
 
    ```bash
    kubectl -n nvke-controller rollout status deploy/nvke-controller --timeout 5m
    ```
 
-   The output ends with `successfully rolled out`. The controller reads its configuration only when it starts, and the install does not restart it when only the configuration changes. If the rollout does not finish, the controller has refused the configuration and the NVKE API is unavailable until you fix it; see [If the controller does not start](#if-the-controller-does-not-start).
+   The output ends with `successfully rolled out`. Create no workload cluster before it does: a cluster created by the old controller keeps the old provider list. If the rollout does not finish, the controller has refused the configuration and the NVKE API is unavailable until you fix it; see [If the controller does not start](#if-the-controller-does-not-start).
 
 4. Create the workload clusters that need the providers, as described in [Create a workload cluster](create.md). Clusters that already exist keep the providers they were created with.
+
+5. Give the provider's users access. The API server authenticates them, but they have no permissions until you, or the customer, bind roles to their usernames and groups in each cluster with the admin kubeconfig, as described in [Access a workload cluster](access.md#what-the-customer-manages).
 
 ## Turn on the shared provider
 
@@ -100,7 +73,7 @@ The install configures the shared provider for the management cluster's SPIRE se
      enabled: true
    ```
 
-2. Run the install command and restart the controller, as in steps 2 and 3 of [Add fleet-wide providers](#add-fleet-wide-providers).
+2. Run the install command and confirm the controller restarted, as in steps 2 and 3 of [Add fleet-wide providers](#add-fleet-wide-providers).
 
    Every workload cluster you create from now on has the shared provider. Leave `nvkeOIDCAuth.enabled` set to `true` afterward: the chart grants the controller read access to the CA Secret only while it is set, and the controller reads that Secret whenever a control-plane node joins a cluster that has the shared provider.
 
@@ -134,26 +107,6 @@ The install configures the shared provider for the management cluster's SPIRE se
 
    The output is `spire` when the management plane reaches the cluster with SPIFFE JWTs through the shared provider, and `admin` when it uses the admin kubeconfig. NVKE switches it to `spire` after it applies its own role bindings in the cluster. If it stays `admin` after the cluster is `Provisioned` or the rollout succeeds, the controller's log says why: NVKE could not read the RBAC ConfigMap in `nvke-system` — `nvke-rbac` by default, `nke-rbac` on a site that pinned the old name — or could not apply the role bindings. The log names the namespace and ConfigMap it looked for.
 
-## How NVKE applies the providers
-
-The chart renders both kinds of provider into `nvke-controller-config` (`nke-controller-config` on an install that pins the old name), the ConfigMap in the `nvke-controller` namespace that holds the controller's settings: `nvkeOIDCAuth` becomes the `oidc.managementOIDCAuth` key, with `caBundleSecret` renamed `caBundleSecretRef`, and `oidc.providers` keeps its name. The controller reads the file once, when it starts, and refuses to start when the file is invalid. It takes these settings only from the file: it ignores the `NKE_OIDC_AUTH_*` environment variables, and the chart refuses to render an `env` entry that sets one.
-
-NVKE writes a workload cluster's providers into `/etc/kubernetes/oidc/auth-config.yaml` on each control-plane node and passes it to the API server with `--authentication-config`. The two kinds of provider reach the file differently:
-
-- **Fleet-wide providers are fixed when the cluster is created.** NVKE copies `oidc.providers` into the cluster's record, and `kubeadm init`, every later control-plane join and the `enableOidc` rollout build the file from that copy, so every control-plane node has the same providers. Changing `oidc.providers` affects only clusters created afterward. NVKE has no procedure to add, change or remove a fleet-wide provider on an existing cluster.
-- **A cluster created on Kubernetes earlier than 1.34 gets no fleet-wide providers.** Its API server cannot read the configuration NVKE renders. The controller logs `Creating cluster without the fleet-wide OIDC providers`, and upgrading the cluster later does not add them.
-- **The shared provider's settings are read when a node joins.** Whether a cluster has the shared provider is fixed at creation or by `enableOidc`. Its issuer URL, discovery URL and CA bundle come from the controller's current configuration each time a control-plane node joins, so a changed setting reaches new and replaced control-plane nodes but not existing ones. Do not change them while workload clusters with the shared provider exist.
-
-### Reserved identities
-
-For each fleet-wide provider, NVKE adds Common Expression Language (CEL) validation rules to the API server's configuration. The API server evaluates them after it maps the token's claims, and rejects a token whose username or any of whose groups:
-
-- starts with `system:`, `kubeadm:`, `nke:`, `nvke:` or `nvidia:`;
-- starts with `spiffe://<TRUST_DOMAIN>/`, where `<TRUST_DOMAIN>` is the management plane's SPIFFE trust domain;
-- equals a user that NVKE's own role bindings name, such as the management plane's SPIFFE ID.
-
-A fleet-wide provider therefore cannot sign in a user as a Kubernetes or kubeadm identity, such as a member of the `kubeadm:cluster-admins` group, or as the management plane, whatever its tokens claim. The shared provider has no such rules, because it is how the management plane authenticates.
-
 ## If the controller does not start
 
 Read the controller's log.
@@ -162,7 +115,7 @@ Read the controller's log.
 kubectl -n nvke-controller logs deploy/nvke-controller
 ```
 
-The error begins `Error loading configuration: invalid controller config` and names the provider and the rule it breaks, for example `oidc: providers[0] (example-idp): usernamePrefix "system:" is inside the reserved "system:" namespace`. Fix `oidc-values.yaml`, then repeat steps 2 and 3 of [Add fleet-wide providers](#add-fleet-wide-providers).
+The error begins `Error loading configuration: invalid controller config` and names the provider and the rule it breaks, for example `oidc: providers[0] (example-idp): usernamePrefix "system:" is inside the reserved "system:" namespace`. [Configuration NVKE refuses](oidc-reference.md#configuration-nvke-refuses) lists the rules. Fix `oidc-values.yaml`, then repeat steps 2 and 3 of [Add fleet-wide providers](#add-fleet-wide-providers).
 
 ## If a token is rejected
 
@@ -172,7 +125,7 @@ The API server rejects a fleet-wide provider's token when:
 - the token's `iss` claim does not equal `issuerURL`, or its `aud` claim names none of `audiences`;
 - the token lacks `usernameClaim`, or a claim in `requiredClaims` does not hold the required value;
 - the API server cannot fetch the discovery document or the signing keys, because the network blocks it or `caBundle` does not include the CA that signs the provider's certificate;
-- the mapped username or a group is [reserved](#reserved-identities). The API server logs `username uses a reserved prefix` or `groups use a reserved prefix`.
+- the mapped username or a group is [reserved](oidc-reference.md#reserved-identities). The API server logs `username uses a reserved prefix` or `groups use a reserved prefix`.
 
 On a control-plane node, `/etc/kubernetes/oidc/auth-config.yaml` shows the providers that node's API server was given.
 
@@ -188,5 +141,6 @@ To retry, send the same patch again. Nodes that already have the change are left
 
 ## Next steps
 
+- [Workload cluster OIDC reference](oidc-reference.md), for every setting and limit.
 - [Access a workload cluster](access.md), to give the customer the admin kubeconfig they bind roles with.
 - [Troubleshoot](../operate/troubleshoot.md).
