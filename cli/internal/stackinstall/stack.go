@@ -13,8 +13,8 @@ import (
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/helmfile"
-	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/installmanifest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
+	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
 )
 
 // Stack pairs the staged release files with the cluster that will run them.

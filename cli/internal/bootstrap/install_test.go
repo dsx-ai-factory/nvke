@@ -31,9 +31,9 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/engine"
-	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/installmanifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/seedinstall"
-	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/stackinstall"
+	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/stackinstall"
 )
 
 type runnerFunc func(context.Context, map[string]string, string, ...string) (string, error)
@@ -85,7 +85,7 @@ func TestBadManagementPlaneStopsBeforeKind(t *testing.T) {
 				return "", nil
 			})
 			cfg := seedinstall.Config{Engine: engine.New(runner, nil), Kind: engine.Config{ClusterName: "preflight-test"}}
-			err := bootstrap.Install(t.Context(), installmanifest.Selection{Seed: seed, ManagementPlane: &site}, source, cfg, io.Discard, func(context.Context, stackinstall.Stack) (string, error) {
+			err := bootstrap.Install(t.Context(), installmanifest.Selection{Seed: &seed, ManagementPlane: &site}, source, cfg, io.Discard, func(context.Context, stackinstall.Stack) (string, error) {
 				t.Fatal("unexpected provisioning callback")
 				return "", nil
 			})
@@ -159,8 +159,9 @@ type installFixture struct {
 func newInstallFixture(t *testing.T, withSite bool) *installFixture {
 	t.Helper()
 	dir := t.TempDir()
+	seed := localBundle(t, bundleFiles("seed\n"))
 	f := &installFixture{
-		selection:  installmanifest.Selection{Seed: localBundle(t, bundleFiles("seed\n"))},
+		selection:  installmanifest.Selection{Seed: &seed},
 		source:     installmanifest.BundleSource{StagingParent: t.TempDir(), Policy: installmanifest.SignerPolicy{AllowUnsignedLocal: true}},
 		siteConfig: filepath.Join(dir, "site-kubeconfig"),
 		syncLog:    filepath.Join(dir, "syncs"),
@@ -280,6 +281,18 @@ func TestInstallTargets(t *testing.T) {
 }
 
 func TestInstallFailures(t *testing.T) {
+	t.Run("management plane without seed", func(t *testing.T) {
+		f := newInstallFixture(t, true)
+		f.selection.Seed = nil
+		err := f.run(t, func(context.Context, stackinstall.Stack) (string, error) {
+			t.Fatal("unexpected provisioning without a seed")
+			return "", nil
+		})
+		require.ErrorContains(t, err, "bootstrap requires a seed bundle")
+		require.Empty(t, f.seedConfig)
+		f.checkSyncs(t)
+	})
+
 	t.Run("missing provisioner", func(t *testing.T) {
 		f := newInstallFixture(t, false)
 		require.ErrorContains(t, f.run(t, nil), "provisioning callback")

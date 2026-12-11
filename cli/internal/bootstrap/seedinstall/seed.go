@@ -10,7 +10,7 @@ import (
 	"fmt"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/engine"
-	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/stackinstall"
+	"github.com/dsx-ai-factory/nvke/cli/internal/stackinstall"
 )
 
 // Config selects the Kind runtime and image preparation for the seed.

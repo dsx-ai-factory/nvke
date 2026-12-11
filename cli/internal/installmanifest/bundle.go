@@ -37,9 +37,9 @@ type Descriptor struct {
 	LocalArchive string
 }
 
-// Selection contains the required seed and optional management-plane inputs.
+// Selection identifies the seed, management plane, or both bundles to stage.
 type Selection struct {
-	Seed            Descriptor
+	Seed            *Descriptor
 	ManagementPlane *Descriptor
 }
 

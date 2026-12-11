@@ -23,10 +23,10 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/engine"
-	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/installmanifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/seedinstall"
-	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/stackinstall"
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath"
+	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/stackinstall"
 )
 
 var (
@@ -81,7 +81,7 @@ func TestRegistryToKind(t *testing.T) {
 			return loadImages(ctx, c.Name)
 		},
 	}
-	input := installmanifest.Selection{Seed: installmanifest.Descriptor{Repository: *registryHost + "/nvke/seed", Digest: *seedPin}}
+	input := installmanifest.Selection{Seed: &installmanifest.Descriptor{Repository: *registryHost + "/nvke/seed", Digest: *seedPin}}
 	err := bootstrap.Install(ctx, input, source, cfg, os.Stderr, func(context.Context, stackinstall.Stack) (string, error) {
 		return "", errors.New("unexpected provisioning after signature failure")
 	})
@@ -136,6 +136,14 @@ func TestRegistryToKind(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, exists, "seed must be removed after site handoff")
 	require.NoError(t, run(ctx, *check, siteConfig, siteState, "1", "nvkectl-site.nke.local"))
+	// Sync the existing site from its bundle alone, after the seed and its staging directory are gone.
+	siteOnly := installmanifest.Selection{ManagementPlane: input.ManagementPlane}
+	err = source.WithStagedBundles(ctx, siteOnly, os.Stderr, func(bundles installmanifest.StagedBundles) error {
+		stack := stackinstall.Stack{Bundle: *bundles.ManagementPlane, Kubeconfig: siteConfig, Diagnostics: os.Stderr}
+		return stack.Install(ctx)
+	})
+	require.NoError(t, err)
+	require.NoError(t, run(ctx, *check, siteConfig, siteState, "2", "nvkectl-site.nke.local"))
 	for _, file := range []string{"cluster-uid", "password"} {
 		seed, err := os.ReadFile(filepath.Join(seedState, file))
 		require.NoError(t, err)

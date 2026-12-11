@@ -59,6 +59,24 @@ func localDescriptor(t *testing.T, members []member) Descriptor {
 	return Descriptor{LocalArchive: path, Digest: digest.FromBytes(raw).String()}
 }
 
+func TestStageManagementPlaneOnly(t *testing.T) {
+	source := BundleSource{StagingParent: t.TempDir(), Policy: SignerPolicy{AllowUnsignedLocal: true}}
+	site := localDescriptor(t, fixtureMembers())
+	err := source.WithStagedBundles(t.Context(), Selection{ManagementPlane: &site}, io.Discard, func(bundles StagedBundles) error {
+		require.Nil(t, bundles.Seed)
+		require.NotNil(t, bundles.ManagementPlane)
+		require.FileExists(t, filepath.Join(bundles.ManagementPlane.Directory, bundles.ManagementPlane.Entrypoint))
+		require.NoDirExists(t, filepath.Join(bundles.Directory, "seed"))
+		return nil
+	})
+	require.NoError(t, err)
+	requireEmptyStage(t, source.StagingParent)
+
+	err = source.WithStagedBundles(t.Context(), Selection{}, io.Discard, unexpectedUse(t))
+	require.ErrorContains(t, err, "at least one selected bundle")
+	requireEmptyStage(t, source.StagingParent)
+}
+
 func TestRejectInvalidManagementPlaneBeforeUse(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -102,7 +120,7 @@ func TestRejectInvalidManagementPlaneBeforeUse(t *testing.T) {
 			first := localDescriptor(t, fixtureMembers())
 			second := localDescriptor(t, tc.change(fixtureMembers()))
 			source := BundleSource{StagingParent: parent, Policy: SignerPolicy{AllowUnsignedLocal: true}}
-			err := source.WithStagedBundles(t.Context(), Selection{Seed: first, ManagementPlane: &second}, io.Discard, unexpectedUse(t))
+			err := source.WithStagedBundles(t.Context(), Selection{Seed: &first, ManagementPlane: &second}, io.Discard, unexpectedUse(t))
 			require.ErrorContains(t, err, "stage management plane")
 			require.ErrorContains(t, err, tc.want)
 			requireEmptyStage(t, parent)
@@ -134,7 +152,7 @@ func TestCancelDuringSecondRole(t *testing.T) {
 		cancel()
 		return nil, ctx.Err()
 	}}
-	err := source.WithStagedBundles(ctx, Selection{Seed: first, ManagementPlane: &second}, io.Discard, unexpectedUse(t))
+	err := source.WithStagedBundles(ctx, Selection{Seed: &first, ManagementPlane: &second}, io.Discard, unexpectedUse(t))
 	require.ErrorIs(t, err, context.Canceled)
 	requireEmptyStage(t, parent)
 }
@@ -158,7 +176,7 @@ func TestCancelAfterSeedStaged(t *testing.T) {
 	first := localDescriptor(t, fixtureMembers())
 	second := localDescriptor(t, fixtureMembers())
 	source := BundleSource{StagingParent: parent, Policy: SignerPolicy{AllowUnsignedLocal: true}}
-	err := source.WithStagedBundles(ctx, Selection{Seed: first, ManagementPlane: &second}, diagnostics, unexpectedUse(t))
+	err := source.WithStagedBundles(ctx, Selection{Seed: &first, ManagementPlane: &second}, diagnostics, unexpectedUse(t))
 	require.ErrorIs(t, err, context.Canceled)
 	requireEmptyStage(t, parent)
 }
@@ -219,11 +237,11 @@ func TestUnsignedLocalRequiresOptInAndPin(t *testing.T) {
 	parent := t.TempDir()
 	local := localDescriptor(t, fixtureMembers())
 	source := BundleSource{StagingParent: parent}
-	err := source.WithStagedBundles(t.Context(), Selection{Seed: local}, io.Discard, unexpectedUse(t))
+	err := source.WithStagedBundles(t.Context(), Selection{Seed: &local}, io.Discard, unexpectedUse(t))
 	require.ErrorContains(t, err, "operator opt-in")
 	local.Digest = digest.FromString("other archive").String()
 	source.Policy.AllowUnsignedLocal = true
-	err = source.WithStagedBundles(t.Context(), Selection{Seed: local}, io.Discard, unexpectedUse(t))
+	err = source.WithStagedBundles(t.Context(), Selection{Seed: &local}, io.Discard, unexpectedUse(t))
 	require.ErrorContains(t, err, "size or digest mismatch")
 	requireEmptyStage(t, parent)
 }

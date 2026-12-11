@@ -12,9 +12,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/installmanifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/seedinstall"
-	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/stackinstall"
+	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/stackinstall"
 )
 
 // Install verifies the selected bundles, installs the seed and calls provision while the seed is running.
@@ -28,11 +28,14 @@ func Install(
 	diagnostics io.Writer,
 	provision func(context.Context, stackinstall.Stack) (string, error),
 ) error {
+	if selection.Seed == nil {
+		return errors.New("bootstrap requires a seed bundle")
+	}
 	if provision == nil {
 		return errors.New("bootstrap requires a site provisioning callback")
 	}
 	return source.WithStagedBundles(ctx, selection, diagnostics, func(bundles installmanifest.StagedBundles) error {
-		seed := stackinstall.Stack{Bundle: bundles.Seed, Kubeconfig: filepath.Join(bundles.Directory, "kubeconfig"), Diagnostics: diagnostics}
+		seed := stackinstall.Stack{Bundle: *bundles.Seed, Kubeconfig: filepath.Join(bundles.Directory, "kubeconfig"), Diagnostics: diagnostics}
 		var siteConfig string
 		err := seedinstall.WithSeed(ctx, cfg, seed, func() error {
 			path, err := provision(ctx, seed)

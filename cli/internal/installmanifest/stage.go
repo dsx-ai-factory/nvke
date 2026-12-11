@@ -15,7 +15,7 @@ import (
 // StagedBundles holds the checked roles and their private workspace for the duration of WithStagedBundles.
 type StagedBundles struct {
 	Directory       string
-	Seed            StagedBundle
+	Seed            *StagedBundle
 	ManagementPlane *StagedBundle
 }
 
@@ -24,6 +24,9 @@ type StagedBundles struct {
 func (s BundleSource) WithStagedBundles(ctx context.Context, selection Selection, diagnostics io.Writer, use func(StagedBundles) error) (err error) {
 	if diagnostics == nil || use == nil {
 		return errors.New("bundle preflight requires diagnostics and a staged bundle callback")
+	}
+	if selection.Seed == nil && selection.ManagementPlane == nil {
+		return errors.New("bundle preflight requires at least one selected bundle")
 	}
 	parent := s.StagingParent
 	if parent == "" {
@@ -38,22 +41,27 @@ func (s BundleSource) WithStagedBundles(ctx context.Context, selection Selection
 		return err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(root)) }()
-	seedBytes, err := s.download(ctx, selection.Seed)
-	if err != nil {
-		return fmt.Errorf("download seed %s: %w", selection.Seed.Digest, err)
+	var seedBytes, siteBytes []byte
+	if d := selection.Seed; d != nil {
+		seedBytes, err = s.download(ctx, *d)
+		if err != nil {
+			return fmt.Errorf("download seed %s: %w", d.Digest, err)
+		}
 	}
-	var siteBytes []byte
 	if d := selection.ManagementPlane; d != nil {
 		siteBytes, err = s.download(ctx, *d)
 		if err != nil {
 			return fmt.Errorf("download management plane %s: %w", d.Digest, err)
 		}
 	}
-	seed, err := s.stage(ctx, root, "seed", selection.Seed, seedBytes, diagnostics)
-	if err != nil {
-		return fmt.Errorf("stage seed %s: %w", selection.Seed.Digest, err)
+	bundles := StagedBundles{Directory: root}
+	if d := selection.Seed; d != nil {
+		seed, err := s.stage(ctx, root, "seed", *d, seedBytes, diagnostics)
+		if err != nil {
+			return fmt.Errorf("stage seed %s: %w", d.Digest, err)
+		}
+		bundles.Seed = &seed
 	}
-	bundles := StagedBundles{Directory: root, Seed: seed}
 	if d := selection.ManagementPlane; d != nil {
 		mp, err := s.stage(ctx, root, "management-plane", *d, siteBytes, diagnostics)
 		if err != nil {
