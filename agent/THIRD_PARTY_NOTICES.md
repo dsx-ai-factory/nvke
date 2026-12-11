@@ -81,7 +81,7 @@ commands are not listed, because they are not distributed.
 | [go.uber.org/zap](https://pkg.go.dev/go.uber.org/zap@v1.28.0) | MIT | go.uber.org/zap@v1.28.0 |
 | [go.yaml.in/yaml/v2](https://pkg.go.dev/go.yaml.in/yaml/v2@v2.4.5) | Apache-2.0 | go.yaml.in/yaml/v2@v2.4.5 |
 | [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3@v3.0.6) | MIT | go.yaml.in/yaml/v3@v3.0.6 |
-| [golang.org/x/net](https://pkg.go.dev/golang.org/x/net@v0.63.0) | BSD-3-Clause | golang.org/x/net@v0.63.0 |
+| [golang.org/x/net](https://pkg.go.dev/golang.org/x/net@v0.64.0) | BSD-3-Clause | golang.org/x/net@v0.64.0 |
 | [golang.org/x/oauth2](https://pkg.go.dev/golang.org/x/oauth2@v0.38.0) | BSD-3-Clause | golang.org/x/oauth2@v0.38.0 |
 | [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync@v0.25.0) | BSD-3-Clause | golang.org/x/sync@v0.25.0 |
 | [golang.org/x/sys/unix](https://pkg.go.dev/golang.org/x/sys@v0.50.0) | BSD-3-Clause | golang.org/x/sys@v0.50.0 |
