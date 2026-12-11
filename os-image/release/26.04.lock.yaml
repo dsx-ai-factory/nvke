@@ -6,7 +6,7 @@ kind: Lock
 metadata:
   name: nvke-node
   series: resolute
-  spec: "sha256:f6d49ae4de2c68338a771fbad4ebd7252085e20bd0f194d2ecf29be2e3faa6c3"
+  spec: "sha256:84bfbf00b1eac577371d19d86df54d99068fc159f8aa67c966ff36a14043da67"
   resolver: {name: apt, version: "3.2.1", image: "docker.io/library/ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"}
 inputs:
   ubuntu:
@@ -854,6 +854,8 @@ packages:
     - {name: debconf, arch: all, version: "1.5.92", origin: ubuntu, size: 127278, sha256: "025984be5dc70b32e02c8a668fdcceba674173bbda4a3e7ff93fac800dcdd122", filename: pool/main/d/debconf/debconf_1.5.92_all.deb}
     - {name: debconf-i18n, arch: all, version: "1.5.92", origin: ubuntu, size: 226742, sha256: "43f033293c33097028c86a35afb37a86b780ed54f9ceb2816c2fcc7db393c0bc", filename: pool/main/d/debconf/debconf-i18n_1.5.92_all.deb}
     - {name: debianutils, arch: arm64, version: "5.23.2build1", origin: ubuntu, size: 93416, sha256: "68b0f34dc9dda7143286a505e48661fb180332d5396e632724377be6267f1da5", filename: pool/main/d/debianutils/debianutils_5.23.2build1_arm64.deb}
+    - {name: device-tree-compiler, arch: arm64, version: "1.7.2-2ubuntu1", origin: ubuntu, size: 226070, sha256: "134d20fe3c0d300f38908794011913de30f6c7efd75f3e61260971165908bb7f", filename: pool/main/d/device-tree-compiler/device-tree-compiler_1.7.2-2ubuntu1_arm64.deb}
+    - {name: devio, arch: arm64, version: "1.2-5", origin: ubuntu, size: 17676, sha256: "5fe9da46b9cdc49ce48e172c2c0af3010b9fdb770b1df9c7adb676676937b0cd", filename: pool/main/d/devio/devio_1.2-5_arm64.deb}
     - {name: dhcpcd-base, arch: arm64, version: "1:10.3.0-7", origin: ubuntu, size: 222578, sha256: "99650335eb2e7647315a64bcf3c546a5eba0f2d29cf919dc6bdeaf60206a5cd0", filename: pool/main/d/dhcpcd/dhcpcd-base_10.3.0-7_arm64.deb}
     - {name: diffutils, arch: arm64, version: "1:3.12-1ubuntu0.1", origin: ubuntu, size: 173314, sha256: "5d0553e3c02221a84b7e6e0501c3771266d31f63f51a91f23303e99bdf7d70cb", filename: pool/main/d/diffutils/diffutils_3.12-1ubuntu0.1_arm64.deb}
     - {name: dirmngr, arch: arm64, version: "2.4.8-4ubuntu3.1", origin: ubuntu, size: 317436, sha256: "e15cda656567df11d4f2626418704a542496a6b6d034c91f711138be012e439b", filename: pool/main/g/gnupg2/dirmngr_2.4.8-4ubuntu3.1_arm64.deb}
@@ -884,6 +886,7 @@ packages:
     - {name: finalrd, arch: all, version: "9build2", origin: ubuntu, size: 7072, sha256: "36cea5f03de3e96e90c8b02fe6d63a618c3a96e874b0aceea7f6209332069aa7", filename: pool/main/f/finalrd/finalrd_9build2_all.deb}
     - {name: findutils, arch: arm64, version: "4.10.0-3build2", origin: ubuntu, size: 309510, sha256: "c233ce4cfe1345146ebe3ceb586aad4cb4dad17751e6ea84053ccdb79c47e9cf", filename: pool/main/f/findutils/findutils_4.10.0-3build2_arm64.deb}
     - {name: firmware-sof-signed, arch: all, version: "2025.12.2-1", origin: ubuntu, size: 2007052, sha256: "a3b497ddf20a9dbac0a774df027a12e3cf196da53b9f933edde06f877efa1613", filename: pool/main/f/firmware-sof/firmware-sof-signed_2025.12.2-1_all.deb}
+    - {name: flash-kernel, arch: arm64, version: "3.110ubuntu2.3", origin: ubuntu, size: 47204, sha256: "7d8e67d268228c90070864ddf654734cd801f433a6e870d7be6415427006af05", filename: pool/main/f/flash-kernel/flash-kernel_3.110ubuntu2.3_arm64.deb}
     - {name: fonts-ubuntu-console, arch: all, version: "0.869+git20240321-0ubuntu2", origin: ubuntu, size: 18760, sha256: "861c7c9e15554da8a2acba2aee1a582df3de812e225d1dc7fee805980e07803f", filename: pool/main/f/fonts-ubuntu/fonts-ubuntu-console_0.869+git20240321-0ubuntu2_all.deb}
     - {name: friendly-recovery, arch: all, version: "0.2.42build1", origin: ubuntu, size: 8268, sha256: "abba0aee6ca6eaab74fe795f1f58e2a11f3137333cd8575f5ea0df6566851bb1", filename: pool/main/f/friendly-recovery/friendly-recovery_0.2.42build1_all.deb}
     - {name: ftp, arch: all, version: "20260211-1", origin: ubuntu, size: 4714, sha256: "21deb4750737877d205ca8a9b94055370afded4768bd7a23193fd41d6386945f", filename: pool/main/t/tnftp/ftp_20260211-1_all.deb}
@@ -1024,6 +1027,7 @@ packages:
     - {name: libext2fs2t64, arch: arm64, version: "1.47.2-3ubuntu4", origin: ubuntu, size: 231636, sha256: "9cdd0a8467cb8938710b66e3f6b6bfb617d8719c64887149fb103d28996e3c30", filename: pool/main/e/e2fsprogs/libext2fs2t64_1.47.2-3ubuntu4_arm64.deb}
     - {name: libfastjson4, arch: arm64, version: "1.2304.0-2build1", origin: ubuntu, size: 22974, sha256: "bca23c82ed42c5c58f60ce3e610c31b736d6280d3f6cfdd95825008dbf3189d5", filename: pool/main/libf/libfastjson/libfastjson4_1.2304.0-2build1_arm64.deb}
     - {name: libfdisk1, arch: arm64, version: "2.41.3-3ubuntu2.2", origin: ubuntu, size: 157156, sha256: "4c757bc263f637e6d5a9faf6645415f6873add0fdb6d47cf4e999ec84510ba77", filename: pool/main/u/util-linux/libfdisk1_2.41.3-3ubuntu2.2_arm64.deb}
+    - {name: libfdt1, arch: arm64, version: "1.7.2-2ubuntu1", origin: ubuntu, size: 22400, sha256: "7e570264394a8f82ca642ae8999e3d142a1fe2ea2779a824eed748b5d6b066c1", filename: pool/main/d/device-tree-compiler/libfdt1_1.7.2-2ubuntu1_arm64.deb}
     - {name: libffi8, arch: arm64, version: "3.5.2-4", origin: ubuntu, size: 24428, sha256: "cfab73343f076b79df0f4a9d5430319fdb6153760d3e8c2964c448b49edad084", filename: pool/main/libf/libffi/libffi8_3.5.2-4_arm64.deb}
     - {name: libfido2-1, arch: arm64, version: "1.16.0-2build1", origin: ubuntu, size: 83064, sha256: "984608cbb1a99216936bb6861513b2b9012902d0b857a9a19ec6e2239dd78c55", filename: pool/main/libf/libfido2/libfido2-1_1.16.0-2build1_arm64.deb}
     - {name: libfreetype6, arch: arm64, version: "2.14.2+dfsg-1ubuntu0.2", origin: ubuntu, size: 398724, sha256: "a402e04cdb2286e4628c005b30b6777f3083a2817d04b33aad89950e669acf1c", filename: pool/main/f/freetype/libfreetype6_2.14.2+dfsg-1ubuntu0.2_arm64.deb}
@@ -1056,6 +1060,7 @@ packages:
     - {name: libicu78, arch: arm64, version: "78.2-2ubuntu1", origin: ubuntu, size: 11350960, sha256: "b5c465f39aa3f13cb9840007a195053af81b35b372c769d9ee26a11625088980", filename: pool/main/i/icu/libicu78_78.2-2ubuntu1_arm64.deb}
     - {name: libidn2-0, arch: arm64, version: "2.3.8-4build1", origin: ubuntu, size: 68330, sha256: "8c0daa227474b787790f62fd15c9ad05890e22a66c2eaeabee12b4ccdb5102c6", filename: pool/main/libi/libidn2/libidn2-0_2.3.8-4build1_arm64.deb}
     - {name: libinih1, arch: arm64, version: "61-1ubuntu1", origin: ubuntu, size: 7738, sha256: "bc9877d7946113dd792f17719e736b6179e3f28d6da02a1f9c49669171acc07c", filename: pool/main/libi/libinih/libinih1_61-1ubuntu1_arm64.deb}
+    - {name: libiniparser4, arch: arm64, version: "4.2.6-1build1", origin: ubuntu, size: 12064, sha256: "fc5d19e4f0e1530ca72bd04e03e11068c9a252fe45d1a52934f31b162d53ef5f", filename: pool/main/i/iniparser/libiniparser4_4.2.6-1build1_arm64.deb}
     - {name: libintl-perl, arch: all, version: "1.37-1", origin: ubuntu, size: 708078, sha256: "f7b28477eefcc479be686c2a196d7bdd2fbbf2d9160636a2105cade1bc317b71", filename: pool/main/libi/libintl-perl/libintl-perl_1.37-1_all.deb}
     - {name: libintl-xs-perl, arch: arm64, version: "1.37-1", origin: ubuntu, size: 13438, sha256: "47aaf0d84b17135c956e72c5b80ca3fea5d2cac3d4bd06b5b131442750d357a6", filename: pool/main/libi/libintl-perl/libintl-xs-perl_1.37-1_arm64.deb}
     - {name: libip4tc2, arch: arm64, version: "1.8.11-2ubuntu3", origin: ubuntu, size: 24330, sha256: "59dce7c6db3edc1b60ef61730932470d9906e03249d837c0a18e6f75e9bb0912", filename: pool/main/i/iptables/libip4tc2_1.8.11-2ubuntu3_arm64.deb}
@@ -1208,6 +1213,8 @@ packages:
     - {name: libtss2-tcti-spi-helper0t64, arch: arm64, version: "4.1.3-6", origin: ubuntu, size: 13248, sha256: "82177feda66970d12365edc5ee7afe57e7c7a8c22bdc835a9e7dc318320cc555", filename: pool/main/t/tpm2-tss/libtss2-tcti-spi-helper0t64_4.1.3-6_arm64.deb}
     - {name: libtss2-tcti-swtpm0t64, arch: arm64, version: "4.1.3-6", origin: ubuntu, size: 14726, sha256: "6aad3ae49e48f0230c9fc0b3cddeb2d63851dcb67f2e0dc67a9f11a1138fa618", filename: pool/main/t/tpm2-tss/libtss2-tcti-swtpm0t64_4.1.3-6_arm64.deb}
     - {name: libtss2-tctildr0t64, arch: arm64, version: "4.1.3-6", origin: ubuntu, size: 13858, sha256: "0602660b58344d1731cc315a23fa5083a1c873f182894ee3d6388a88d8ffbe34", filename: pool/main/t/tpm2-tss/libtss2-tctildr0t64_4.1.3-6_arm64.deb}
+    - {name: libubootenv-tool, arch: arm64, version: "0.3.5-0.2", origin: ubuntu, size: 7262, sha256: "6b5f7f2cf85ac45ec93179010a81b3f28722285372f521858b6b75b5c779d66c", filename: pool/main/libu/libubootenv/libubootenv-tool_0.3.5-0.2_arm64.deb}
+    - {name: libubootenv0.1, arch: arm64, version: "0.3.5-0.2", origin: ubuntu, size: 14772, sha256: "a1f45077743b1a4535c2c03b6fb06e9af12428e24f52bcb9104768c7b0c9b70c", filename: pool/main/libu/libubootenv/libubootenv0.1_0.3.5-0.2_arm64.deb}
     - {name: libuchardet0, arch: arm64, version: "0.0.8-2", origin: ubuntu, size: 75100, sha256: "413131f7f8afe7c8a7544c55d05cff6bdb2b3df249d374ad835272f6db1a5369", filename: pool/main/u/uchardet/libuchardet0_0.0.8-2_arm64.deb}
     - {name: libudev1, arch: arm64, version: "259.9-0ubuntu0.1", origin: ubuntu, size: 146888, sha256: "56e0bb7ca6c90195705924b4bc7c82ee0c0a80220a93f9384ea393afa18ef5a4", filename: pool/main/s/systemd/libudev1_259.9-0ubuntu0.1_arm64.deb}
     - {name: libudisks2-0, arch: arm64, version: "2.10.91-1ubuntu2.1", origin: ubuntu, size: 171498, sha256: "515257b5874eda9c6b401e9568c4a21356502e8d030bbbffe19c03f0291bf5ee", filename: pool/main/u/udisks2/libudisks2-0_2.10.91-1ubuntu2.1_arm64.deb}
@@ -1295,6 +1302,7 @@ packages:
     - {name: mokutil, arch: arm64, version: "0.7.2-2", origin: ubuntu, size: 27872, sha256: "9802db923b83b898b94c1f813995d2b0f51ec88482f4eb67515a9edb7461a3ef", filename: pool/main/m/mokutil/mokutil_0.7.2-2_arm64.deb}
     - {name: motd-news-config, arch: all, version: "14ubuntu6.3", origin: ubuntu, size: 5286, sha256: "8c21e5cf2abda2b02950ce570bc38507a2068346b9a79f0fef1d5650bf1d29ae", filename: pool/main/b/base-files/motd-news-config_14ubuntu6.3_all.deb}
     - {name: mount, arch: arm64, version: "2.41.3-3ubuntu2.2", origin: ubuntu, size: 134014, sha256: "522c5c23f66948f285c37fd978ceaef2df8dc3b3f0cd19d51499132b2f9f4421", filename: pool/main/u/util-linux/mount_2.41.3-3ubuntu2.2_arm64.deb}
+    - {name: mtd-utils, arch: arm64, version: "1:2.3.0-1ubuntu2", origin: ubuntu, size: 466358, sha256: "f93277bed83b2ecbc6a232ca2579422a4978092270eea501a83da5a9d7a9f9ff", filename: pool/main/m/mtd-utils/mtd-utils_2.3.0-1ubuntu2_arm64.deb}
     - {name: mtr-tiny, arch: arm64, version: "0.95-1.1ubuntu2", origin: ubuntu, size: 54902, sha256: "5592c2d0597f287cfac50596e7dadb50c45db20b87554cff19400630155c42dd", filename: pool/main/m/mtr/mtr-tiny_0.95-1.1ubuntu2_arm64.deb}
     - {name: multipath-tools, arch: arm64, version: "0.14.3-2ubuntu1", origin: ubuntu, size: 166060, sha256: "6a8eac69434727a3dd557ad47f4ddab1badc42b24e8f3ab90c003d7c31156851", filename: pool/main/m/multipath-tools/multipath-tools_0.14.3-2ubuntu1_arm64.deb}
     - {name: nano, arch: arm64, version: "8.7.1-1ubuntu0.1", origin: ubuntu, size: 288194, sha256: "9c1a647ecb2a4d54aaad3ccb04524a3060e93b8287241d9dfe3f25d3e2574a2c", filename: pool/main/n/nano/nano_8.7.1-1ubuntu0.1_arm64.deb}
@@ -1494,6 +1502,7 @@ packages:
     - {name: tpm2-tools, arch: arm64, version: "5.7-1build1", origin: ubuntu, size: 739838, sha256: "859aebbd2658e4ac7a04ece3ac15b2d7e2afab5a8da7adba2b6330d05b0f0943", filename: pool/universe/t/tpm2-tools/tpm2-tools_5.7-1build1_arm64.deb}
     - {name: trace-cmd, arch: arm64, version: "3.3.3-1ubuntu2", origin: ubuntu, size: 359930, sha256: "3fd38bce649aaa6c88fae1f7b5bf812a46764790ee7d10179fc271683c6ac7b0", filename: pool/main/t/trace-cmd/trace-cmd_3.3.3-1ubuntu2_arm64.deb}
     - {name: tzdata, arch: all, version: "2026e-0ubuntu0.26.04.1", origin: ubuntu, size: 193180, sha256: "8859c96f6169bd81d6d4ec757929b9f92d56a0a906fde6fbd96f54bee476c742", filename: pool/main/t/tzdata/tzdata_2026e-0ubuntu0.26.04.1_all.deb}
+    - {name: u-boot-tools, arch: arm64, version: "2025.10-0ubuntu2.2", origin: ubuntu, size: 350600, sha256: "e8ffdb8b6f526ff10669392a1b92e55c8686d1953cc03b1c259cdc3950becc66", filename: pool/main/u/u-boot/u-boot-tools_2025.10-0ubuntu2.2_arm64.deb}
     - {name: ubuntu-drivers-common, arch: arm64, version: "1:0.10.9ubuntu0.2", origin: ubuntu, size: 48452, sha256: "5dff096e2d19e144b456f27ff7f5de006edabf37d7d5e2005b5aef6be66dec36", filename: pool/main/u/ubuntu-drivers-common/ubuntu-drivers-common_0.10.9ubuntu0.2_arm64.deb}
     - {name: ubuntu-kernel-accessories, arch: arm64, version: "1.570.4", origin: ubuntu, size: 8506, sha256: "ce57a0c86f48660f37cbfd2d8936131378051c0b0f23e91da1d68dc029a45a74", filename: pool/main/u/ubuntu-meta/ubuntu-kernel-accessories_1.570.4_arm64.deb}
     - {name: ubuntu-keyring, arch: all, version: "2023.11.28.1build1", origin: ubuntu, size: 11228, sha256: "c377ccf26964f4c206c05c0bc7adb708e031beb919bb9a0ff63af983d064cd66", filename: pool/main/u/ubuntu-keyring/ubuntu-keyring_2023.11.28.1build1_all.deb}

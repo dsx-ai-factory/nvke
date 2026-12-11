@@ -38,7 +38,8 @@ spec:
   # Installed by the installer for UEFI boot, so they are content too.
   bootloader:
     amd64: [grub-efi-amd64, grub-efi-amd64-signed, shim-signed, efibootmgr, mokutil]
-    arm64: [grub-efi-arm64, grub-efi-arm64-signed, shim-signed, efibootmgr, mokutil]
+    # The 26.04 installer also adds flash-kernel on arm64.
+    arm64: [grub-efi-arm64, grub-efi-arm64-signed, shim-signed, efibootmgr, mokutil, flash-kernel]
 
   packages:
     base:
