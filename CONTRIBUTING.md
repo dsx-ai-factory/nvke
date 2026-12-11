@@ -14,7 +14,8 @@ into three categories:
     triager sets. If you believe an issue needs prompt attention, comment on it
     to notify the team.
 2. You want to propose a new Feature and implement it
-    - Post about your intended feature, and we shall discuss the design and
+    - File an [issue](https://github.com/dsx-ai-factory/nvke/issues/new/choose)
+    about your intended feature, and we shall discuss the design and
     implementation.
     - Once we agree that the plan looks good, go ahead and implement it, using
     the [code contributions](#code-contributions) guide below.
