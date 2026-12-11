@@ -6,7 +6,7 @@ kind: Lock
 metadata:
   name: nvke-node
   series: noble
-  spec: "sha256:80efc140204fae6415f8c2385b6bd1cc9a5ebabfa976ee355092b3377335b8c1"
+  spec: "sha256:d9181b8891b742f9409a40570c3230ae571bccc1c764a533a14767d86a41864f"
   resolver: {name: apt, version: "2.8.4", image: "docker.io/library/ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"}
 inputs:
   ubuntu:
@@ -18,12 +18,12 @@ inputs:
     - {path: os-image/packages/cni-ovn/lock/amd64/2.4.2.lock, sha256: "da1918806efc317cf9537e3616ffe2dae9f51b8b9b44e1bbd3e40686bf34c289"}
     - {path: os-image/packages/cni-ovn/lock/arm64/2.4.2.lock, sha256: "56d4a8e8c215bd8da2ea2455415cfb7037d17bce23b1ed1550494632dffa36d7"}
     - {path: os-image/packages/doca-ovs/lock/3.5.0.lock, sha256: "21dd97a9e31e408a248b12d0e17c93ff9e7dda70092e3ef961ca593d58be5594"}
-    - {path: os-image/packages/kubeadm-distro/lock/amd64/v1.35.3.lock, sha256: "e4161374999222020c7c59c2cb8fb36efc130ec69ed5d7c26049f878c74375fb"}
-    - {path: os-image/packages/kubeadm-distro/lock/amd64/v1.36.3.lock, sha256: "c044af989e2ea13f60458940e53ce84cd50d92cde56e481ba224e6c4245dd4e9"}
-    - {path: os-image/packages/kubeadm-distro/lock/amd64/v1.37.2.lock, sha256: "c9c1eeecd0e95b8f7506e94030e9767f14665fd99eba6aaf494a2415c23e05e8"}
-    - {path: os-image/packages/kubeadm-distro/lock/arm64/v1.35.3.lock, sha256: "1f9a339d7348425edbdbb9137c5ad9917b8da15a6a71a6c4fb905149c81671d8"}
-    - {path: os-image/packages/kubeadm-distro/lock/arm64/v1.36.3.lock, sha256: "fb47572a6de02923bc9b69aaeac7cb613e25eb1650a09d09ada493257e5f5e2b"}
-    - {path: os-image/packages/kubeadm-distro/lock/arm64/v1.37.2.lock, sha256: "92516286304ca149e908eb2cf55417528f602b2365b3a10f51d7f28917d94b8c"}
+    - {path: os-image/packages/kubeadm-distro/lock/amd64/v1.35.12.lock, sha256: "2f71ad06d604ccc37bbfe17134b88ff888aa4fb9c18b5a277eb709778c224f59"}
+    - {path: os-image/packages/kubeadm-distro/lock/amd64/v1.36.8.lock, sha256: "5646fd9aac8aeb82e7b8ae4e2d03ee2648481016487c17ef62728111d8d9e1e3"}
+    - {path: os-image/packages/kubeadm-distro/lock/amd64/v1.37.4.lock, sha256: "048c7efabd37305542b8ba5e9cf42f2415174598a57c51b20b1cac6a996e980b"}
+    - {path: os-image/packages/kubeadm-distro/lock/arm64/v1.35.12.lock, sha256: "b3b30825743a2bdb3293c130581c73398c3d20f994b730ca384bc9f54729e88e"}
+    - {path: os-image/packages/kubeadm-distro/lock/arm64/v1.36.8.lock, sha256: "4f3443a575bbf5e90478561873954f1b3f8a115bdfc1239e94805914557f8ad0"}
+    - {path: os-image/packages/kubeadm-distro/lock/arm64/v1.37.4.lock, sha256: "64500893996d542abe4099c50741182419d5c74698ae5a8e7a1d7f0e19a1aecb"}
     - {path: os-image/packages/spire-agent/lock/1.14.1+tpm1.9.0.lock, sha256: "b957f8e8cca4ce6e7d267531451823e0255f65723e715a3bad90885eb8efb632"}
 packages:
   amd64:
@@ -556,11 +556,12 @@ packages:
     - {name: nvke-cni-calico-manifests-3.30.1, arch: amd64, version: "1", origin: lock/cni-calico}
     - {name: nvke-cni-ovn-charts-2.4.2, arch: amd64, version: "1", origin: lock/cni-ovn, component: kubernetes, stream: ovn/2.4.2}
     - {name: nvke-cni-ovn-images-2.4.2, arch: amd64, version: "1", origin: lock/cni-ovn, component: kubernetes, stream: ovn/2.4.2}
-    - {name: nvke-kubeadm-distro-1.35.3, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.35.3}
-    - {name: nvke-kubeadm-distro-1.36.3, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.36.3}
-    - {name: nvke-kubeadm-distro-1.37.2, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.37.2}
+    - {name: nvke-kubeadm-distro-1.35.12, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.35.12}
+    - {name: nvke-kubeadm-distro-1.36.8, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.36.8}
+    - {name: nvke-kubeadm-distro-1.37.4, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.37.4}
     - {name: nvke-node-base, arch: all, origin: render}
     - {name: nvke-node-boot, arch: all, origin: local/nvke}
+    - {name: nvke-node-identity, arch: all, origin: local/nvke}
     - {name: nvke-node-sysconfig, arch: all, origin: local/nvke}
     - {name: open-iscsi, arch: amd64, version: "2.1.9-3ubuntu5.5", origin: ubuntu, size: 328140, sha256: "4c3e9f6cd8f7ffebd551f7cd1ea616ba6c4eb33b3b5375d3738648fadbf9ae6d", filename: pool/main/o/open-iscsi/open-iscsi_2.1.9-3ubuntu5.5_amd64.deb}
     - {name: open-vm-tools, arch: amd64, version: "2:13.0.10-0ubuntu0.24.04.2", origin: ubuntu, size: 723634, sha256: "36cf753dfab7f65ba257fedc0be7c840abb44974acc08c0a7da920fd50b1b6f3", filename: pool/main/o/open-vm-tools/open-vm-tools_13.0.10-0ubuntu0.24.04.2_amd64.deb}
@@ -1288,11 +1289,12 @@ packages:
     - {name: nvke-cni-calico-manifests-3.30.1, arch: arm64, version: "1", origin: lock/cni-calico}
     - {name: nvke-cni-ovn-charts-2.4.2, arch: arm64, version: "1", origin: lock/cni-ovn, component: kubernetes, stream: ovn/2.4.2}
     - {name: nvke-cni-ovn-images-2.4.2, arch: arm64, version: "1", origin: lock/cni-ovn, component: kubernetes, stream: ovn/2.4.2}
-    - {name: nvke-kubeadm-distro-1.35.3, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.35.3}
-    - {name: nvke-kubeadm-distro-1.36.3, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.36.3}
-    - {name: nvke-kubeadm-distro-1.37.2, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.37.2}
+    - {name: nvke-kubeadm-distro-1.35.12, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.35.12}
+    - {name: nvke-kubeadm-distro-1.36.8, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.36.8}
+    - {name: nvke-kubeadm-distro-1.37.4, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.37.4}
     - {name: nvke-node-base, arch: all, origin: render}
     - {name: nvke-node-boot, arch: all, origin: local/nvke}
+    - {name: nvke-node-identity, arch: all, origin: local/nvke}
     - {name: nvke-node-sysconfig, arch: all, origin: local/nvke}
     - {name: open-iscsi, arch: arm64, version: "2.1.9-3ubuntu5.5", origin: ubuntu, size: 338182, sha256: "a7015152a0ffcb99f071d001d49d8afe629c1ffecb7b9b5ab4b4ac34648c347f", filename: pool/main/o/open-iscsi/open-iscsi_2.1.9-3ubuntu5.5_arm64.deb}
     - {name: open-vm-tools, arch: arm64, version: "2:13.0.10-0ubuntu0.24.04.2", origin: ubuntu, size: 718678, sha256: "9fcbc6611f3943fe07fda9fe69ac50b593f30225ceacbba9a97b9fba9fbc3b9f", filename: pool/main/o/open-vm-tools/open-vm-tools_13.0.10-0ubuntu0.24.04.2_arm64.deb}
