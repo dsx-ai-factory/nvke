@@ -26,7 +26,7 @@ func validateNoVIPControllerScaleRefused(test *tenantTest) {
 			test.cluster.ID,
 			controlPlaneControllerUpdateDesiredCount,
 		))
-		Expect(message).To(ContainSubstring("controlPlaneVIP"))
+		Expect(message).To(ContainSubstring("an API endpoint is required"))
 
 		By("Verifying the rejected update did not change desired or actual capacity")
 		controlPlane := expectSucceed(test.nvke.GetClusterControlPlane(ctx, test.cluster.ID))

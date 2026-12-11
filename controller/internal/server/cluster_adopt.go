@@ -87,7 +87,7 @@ func (s *clusterService) SelfAdoptCluster(ctx context.Context, req api.SelfAdopt
 			// OIDC issuer, so it reaches the cluster with the admin kubeconfig.
 			dbCluster.OIDCAuthEnabled = false
 
-			if created, err = s.recordCluster(ctx, tx, dbCluster, body.ControlPlaneConfig, true); err != nil {
+			if created, err = s.recordCluster(ctx, tx, dbCluster, body, true); err != nil {
 				return err
 			}
 			return s.createAdoptedNodes(ctx, tx, created, adopt.nodes)

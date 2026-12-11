@@ -24,7 +24,7 @@ func validateNoVIPUpgradeRefused(test *tenantTest) {
 			test.cluster.ID,
 			targetVersion,
 		))
-		Expect(message).To(ContainSubstring("controlPlaneVIP"))
+		Expect(message).To(ContainSubstring("an API endpoint is required"))
 
 		By("Verifying the rejected upgrade did not change version, surge, or node count")
 		cluster := expectSucceed(test.nvke.GetCluster(ctx, test.cluster.ID))

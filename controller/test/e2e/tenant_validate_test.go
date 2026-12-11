@@ -22,7 +22,6 @@ import (
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
@@ -208,7 +207,7 @@ func (t *tenantTarget) describe() []string {
 		"API server: " + t.restConfig.Host,
 		"recorded Kubernetes version: " + t.record.ControlPlaneKubernetesVersion,
 		fmt.Sprintf("recorded etcd encryption: %t", t.record.EtcdEncrypted),
-		"recorded control-plane VIP: " + ptr.Deref(t.record.ControlPlaneVIP, "none"),
+		"recorded control-plane VIP: " + cmp.Or(kubeVIPAddress(t.record), "none"),
 	}
 }
 
@@ -282,7 +281,7 @@ func tenantRESTConfig(record api.Cluster, secret *corev1.Secret) (*rest.Config, 
 	}
 	server := strings.TrimSpace(string(secret.Data[tenantServerKey]))
 	if server == "" {
-		vip := strings.TrimSpace(ptr.Deref(record.ControlPlaneVIP, ""))
+		vip := kubeVIPAddress(record)
 		if vip == "" {
 			return nil, fmt.Errorf("cluster %s has no control-plane VIP, so Secret %s must name its API server under %q", record.Name, where, tenantServerKey)
 		}
@@ -300,7 +299,7 @@ func tenantRESTConfig(record api.Cluster, secret *corev1.Secret) (*rest.Config, 
 // kube-vip where it records a VIP.
 func tenantExpectations(expect siteExpectations, record api.Cluster) siteExpectations {
 	expect.etcdEncrypted = expect.etcdEncrypted || record.EtcdEncrypted
-	if strings.TrimSpace(ptr.Deref(record.ControlPlaneVIP, "")) != "" {
+	if kubeVIPAddress(record) != "" {
 		if _, listed := expect.components[componentKubeVIP]; !listed {
 			components := map[string]string{componentKubeVIP: siteComponentNamespaces[componentKubeVIP]}
 			for name, namespace := range expect.components {

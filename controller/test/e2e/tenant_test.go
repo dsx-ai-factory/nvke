@@ -122,7 +122,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 			etcdEncrypted: true,
 		},
 		options:  nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
-		validate: validations{provisioningOnly: true, mokkaGPU: true, cisBenchmark: true},
+		validate: validations{provisioningOnly: true, mokkaGPU: true, cisBenchmark: true, loadBalancerKubeVIP: true},
 	}),
 	Entry("CAPD", Ordered, ContinueOnFailure, Label("capd", "happy-path", "kube-vip-route-withdrawal", "cert-renewal"), testSpec{
 		buildSpec: capdSpec,
@@ -564,6 +564,15 @@ func requireNoMonitoringWithGPURuntime(plan tenantGPURuntimePlan, monitoring int
 	return nil
 }
 
+// kubeVIPAddress returns the cluster's kube-vip address from controlPlaneConfig.loadBalancer.kubeVIP,
+// and an empty string for any other mode.
+func kubeVIPAddress(cluster api.Cluster) string {
+	if cluster.ControlPlaneConfig == nil || cluster.ControlPlaneConfig.LoadBalancer == nil || cluster.ControlPlaneConfig.LoadBalancer.KubeVIP == nil {
+		return ""
+	}
+	return strings.TrimSpace(cluster.ControlPlaneConfig.LoadBalancer.KubeVIP.Vip)
+}
+
 // requireControlPlaneVIP refuses more than one control-plane node on a site with no VIP.
 func requireControlPlaneVIP(controlPlaneNodes int, vip string) error {
 	if controlPlaneNodes > 1 && strings.TrimSpace(vip) == "" {
@@ -761,6 +770,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			}
 			if spec.validate.noVIPUpgrade {
 				validateNoVIPUpgradeRefused(&test)
+			}
+			if spec.validate.loadBalancerKubeVIP {
+				validateLoadBalancerKubeVIP(&test)
 			}
 			if spec.validate.controlPlaneControllerRollingUpdate {
 				validateControllerManagedControlPlaneRollingUpdate(&test)
@@ -1103,6 +1115,11 @@ type validations struct {
 	// The noVIP flags add rejection checks to single-node no-VIP rows.
 	noVIPControllerScale bool
 	noVIPUpgrade         bool
+	// loadBalancerKubeVIP runs validateLoadBalancerKubeVIP on a cluster created with
+	// controlPlaneConfig.loadBalancer.kubeVIP. It validates the API reports the endpoint
+	// as both loadBalancer.kubeVIP and controlPlaneVIP, kube-vip runs, the cluster can be
+	// access through the VIP, and the node advertises the VIP route to BGP.
+	loadBalancerKubeVIP bool
 	// controlPlaneControllerRollingUpdate PATCHes the cluster-level
 	// controlPlaneConfig with a new config profile to bump the control-plane
 	// configuration revision and asserts the controller-managed control-plane
@@ -1513,8 +1530,8 @@ func (t *tenantTest) availableControlPlaneVIP(ctx context.Context, preferred str
 
 	used := make(map[string]struct{}, len(clusters))
 	for _, cluster := range clusters {
-		if cluster.ControlPlaneVIP != nil {
-			used[*cluster.ControlPlaneVIP] = struct{}{}
+		if vip := kubeVIPAddress(cluster); vip != "" {
+			used[vip] = struct{}{}
 		}
 	}
 

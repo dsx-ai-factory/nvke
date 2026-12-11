@@ -328,3 +328,171 @@ func TestControlPlaneConfigSpec_MachineMetadataDefaults(t *testing.T) {
 	require.False(t, empty.Equal(configured))
 	require.False(t, db.IsControlPlaneRolloutRequired(empty, configured))
 }
+
+func TestControlPlaneConfigSpec_HasManagedKubeVIP(t *testing.T) {
+	tests := []struct {
+		name         string
+		loadBalancer *db.LoadBalancer
+		want         bool
+	}{
+		{name: "no load balancer", want: false},
+		{name: "kubeVIP", loadBalancer: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.10"}}, want: true},
+		{name: "external", loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "10.0.0.10"}}, want: false},
+		{name: "firstMachineIP", loadBalancer: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := db.ControlPlaneConfigSpec{LoadBalancer: tt.loadBalancer}
+			assert.Equal(t, tt.want, spec.HasManagedKubeVIP())
+		})
+	}
+}
+
+func TestCluster_LoadBalancerAccessors(t *testing.T) {
+	tests := []struct {
+		name         string
+		loadBalancer *db.LoadBalancer
+		wantEndpoint string
+		wantKubeVIP  bool
+	}{
+		{name: "no load balancer", loadBalancer: nil, wantEndpoint: "", wantKubeVIP: false},
+		{name: "empty load balancer", loadBalancer: &db.LoadBalancer{}, wantEndpoint: "", wantKubeVIP: false},
+		{
+			name:         "kubeVIP",
+			loadBalancer: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.10"}},
+			wantEndpoint: "10.0.0.10",
+			wantKubeVIP:  true,
+		},
+		{
+			name:         "external",
+			loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "10.0.0.20"}},
+			wantEndpoint: "10.0.0.20",
+			wantKubeVIP:  false,
+		},
+		{
+			name:         "firstMachineIP",
+			loadBalancer: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}},
+			wantEndpoint: "",
+			wantKubeVIP:  false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := db.Cluster{ControlPlaneConfig: db.ControlPlaneConfig{ControlPlaneConfigSpec: db.ControlPlaneConfigSpec{LoadBalancer: tt.loadBalancer}}}
+			assert.Equal(t, tt.wantEndpoint, c.APIEndpoint())
+			assert.Equal(t, tt.wantKubeVIP, c.HasManagedKubeVIP())
+		})
+	}
+}
+
+func TestLoadBalancer_KubeVIPAddress(t *testing.T) {
+	tests := []struct {
+		name         string
+		loadBalancer *db.LoadBalancer
+		want         string
+	}{
+		{name: "nil load balancer", loadBalancer: nil, want: ""},
+		{name: "empty load balancer", loadBalancer: &db.LoadBalancer{}, want: ""},
+		{name: "kubeVIP", loadBalancer: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.11"}}, want: "10.0.0.11"},
+		{name: "external is not mirrored", loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "10.0.0.10"}}, want: ""},
+		{name: "firstMachineIP", loadBalancer: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}}, want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.loadBalancer.KubeVIPAddress())
+		})
+	}
+}
+
+func TestLoadBalancer_Endpoint(t *testing.T) {
+	tests := []struct {
+		name         string
+		loadBalancer *db.LoadBalancer
+		want         string
+	}{
+		{name: "nil load balancer", loadBalancer: nil, want: ""},
+		{name: "empty load balancer", loadBalancer: &db.LoadBalancer{}, want: ""},
+		{name: "kubeVIP", loadBalancer: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.11"}}, want: "10.0.0.11"},
+		{name: "external", loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "10.0.0.10"}}, want: "10.0.0.10"},
+		{name: "firstMachineIP", loadBalancer: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}}, want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.loadBalancer.Endpoint())
+		})
+	}
+}
+
+func TestControlPlaneConfigSpec_EqualLoadBalancer(t *testing.T) {
+	kubeVIP := func(vip string) *db.LoadBalancer { return &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: vip}} }
+	external := func(host string) *db.LoadBalancer {
+		return &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: host}}
+	}
+	firstMachineIP := func() *db.LoadBalancer { return &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}} }
+
+	tests := []struct {
+		name  string
+		a     *db.LoadBalancer
+		b     *db.LoadBalancer
+		equal bool
+	}{
+		{name: "both without a load balancer", a: nil, b: nil, equal: true},
+		{name: "equal load balancers in separate allocations", a: kubeVIP("10.0.0.10"), b: kubeVIP("10.0.0.10"), equal: true},
+		{name: "a different address", a: kubeVIP("10.0.0.10"), b: kubeVIP("10.0.0.11"), equal: false},
+		{name: "a different option with the same address", a: kubeVIP("10.0.0.10"), b: external("10.0.0.10"), equal: false},
+		{name: "none versus an empty load balancer that is set", a: nil, b: &db.LoadBalancer{}, equal: false},
+		{name: "none versus firstMachineIP", a: nil, b: firstMachineIP(), equal: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a := db.ControlPlaneConfigSpec{KubernetesVersion: "1.30.0", LoadBalancer: tt.a}
+			b := db.ControlPlaneConfigSpec{KubernetesVersion: "1.30.0", LoadBalancer: tt.b}
+			assert.Equal(t, tt.equal, a.Equal(b))
+		})
+	}
+}
+
+func TestControlPlaneConfigSpec_LoadBalancerJSONRoundTrip(t *testing.T) {
+	tests := []struct {
+		name     string
+		lb       *db.LoadBalancer
+		wantJSON string
+	}{
+		{
+			name:     "external",
+			lb:       &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "10.0.0.10"}},
+			wantJSON: `{"external":{"host":"10.0.0.10"}}`,
+		},
+		{
+			name:     "kubeVIP",
+			lb:       &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.11"}},
+			wantJSON: `{"kube_vip":{"vip":"10.0.0.11"}}`,
+		},
+		{
+			name:     "firstMachineIP",
+			lb:       &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}},
+			wantJSON: `{"first_machine_ip":{}}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw, err := json.Marshal(db.ControlPlaneConfigSpec{KubernetesVersion: "1.30.0", LoadBalancer: tt.lb})
+			require.NoError(t, err)
+
+			var stored map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(raw, &stored))
+			require.Contains(t, stored, "load_balancer")
+			assert.JSONEq(t, tt.wantJSON, string(stored["load_balancer"]))
+
+			var got db.ControlPlaneConfigSpec
+			require.NoError(t, json.Unmarshal(raw, &got))
+			assert.Equal(t, tt.lb, got.LoadBalancer)
+		})
+	}
+}

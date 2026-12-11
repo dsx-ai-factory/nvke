@@ -60,6 +60,69 @@ type ControlPlaneConfigSpec struct {
 	APIServerExtraArgs         map[string]string `json:"api_server_extra_args,omitempty" bun:"-"`
 	ControllerManagerExtraArgs map[string]string `json:"controller_manager_extra_args,omitempty" bun:"-"`
 	SchedulerExtraArgs         map[string]string `json:"scheduler_extra_args,omitempty" bun:"-"`
+
+	// LoadBalancer is how the cluster's Kubernetes API endpoint is configured.
+	LoadBalancer *LoadBalancer `json:"load_balancer,omitempty" bun:"-"`
+}
+
+// LoadBalancer specifies how a cluster's Kubernetes API endpoint is configured. Exactly
+// one mode should be set per cluster.
+type LoadBalancer struct {
+	// External is an address that forwards traffic to each control-plane node, which
+	// the operator is responsible for managing. NVKE uses the address as the API
+	// server endpoint and does not configure kube-vip.
+	External *ExternalLoadBalancer `json:"external,omitempty"`
+	// KubeVIP is a virtual IP that NVKE uses as the API server endpoint and
+	// advertises over BGP with a managed kube-vip instance.
+	KubeVIP *KubeVIPLoadBalancer `json:"kube_vip,omitempty"`
+	// FirstMachineIP uses the first control-plane node's IP as the API server
+	// endpoint and does not configure kube-vip.
+	FirstMachineIP *FirstMachineIPLoadBalancer `json:"first_machine_ip,omitempty"`
+}
+
+type ExternalLoadBalancer struct {
+	Host string `json:"host"`
+}
+
+type KubeVIPLoadBalancer struct {
+	VIP string `json:"vip"`
+}
+
+type FirstMachineIPLoadBalancer struct{}
+
+func (l *LoadBalancer) Endpoint() string {
+	switch {
+	case l == nil:
+		return ""
+	case l.External != nil:
+		return l.External.Host
+	case l.KubeVIP != nil:
+		return l.KubeVIP.VIP
+	default:
+		return ""
+	}
+}
+
+// KubeVIPAddress returns the kube-vip VIP, and an empty string for any other mode.
+// It is the value for the deprecated controlPlaneVIP field and the
+// clusters.control_plane_vip column.
+func (l *LoadBalancer) KubeVIPAddress() string {
+	if l == nil || l.KubeVIP == nil {
+		return ""
+	}
+	return l.KubeVIP.VIP
+}
+
+// APIEndpoint returns the cluster's API endpoint address, or an empty string when
+// it has none or uses the first control-plane node's IP. It reads only the stored
+// load balancer and the deprecated control_plane_vip column is never read.
+func (c ControlPlaneConfigSpec) APIEndpoint() string {
+	return c.LoadBalancer.Endpoint()
+}
+
+// HasManagedKubeVIP reports whether NVKE configures kube-vip for the cluster.
+func (c ControlPlaneConfigSpec) HasManagedKubeVIP() bool {
+	return c.LoadBalancer != nil && c.LoadBalancer.KubeVIP != nil
 }
 
 type NicoControlPlaneProvider struct {
@@ -214,6 +277,26 @@ func normalizeConfigSpec(cfg ControlPlaneConfigSpec) ControlPlaneConfigSpec {
 	out.Nico = cloneNicoControlPlaneProvider(cfg.Nico)
 	out.Capi = cloneCAPIControlPlaneProvider(cfg.Capi)
 	out.LaunchLayer = cloneLaunchLayerControlPlaneProvider(cfg.LaunchLayer)
+	out.LoadBalancer = cloneLoadBalancer(cfg.LoadBalancer)
+	return out
+}
+
+func cloneLoadBalancer(lb *LoadBalancer) *LoadBalancer {
+	if lb == nil {
+		return nil
+	}
+	out := &LoadBalancer{}
+	if lb.External != nil {
+		external := *lb.External
+		out.External = &external
+	}
+	if lb.KubeVIP != nil {
+		kubeVIP := *lb.KubeVIP
+		out.KubeVIP = &kubeVIP
+	}
+	if lb.FirstMachineIP != nil {
+		out.FirstMachineIP = &FirstMachineIPLoadBalancer{}
+	}
 	return out
 }
 

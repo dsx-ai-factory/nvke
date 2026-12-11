@@ -282,6 +282,7 @@ func TestOpenAPIValidator_CreateCluster(t *testing.T) {
 					bodyStr := rr.Body.String()
 					assert.True(t,
 						strings.Contains(bodyStr, "controlPlaneVIP") ||
+							strings.Contains(bodyStr, "control-plane endpoint") ||
 							strings.Contains(bodyStr, "format") ||
 							strings.Contains(bodyStr, "request body"),
 						"invalid controlPlaneVIP rejection should reference the offending field or format; got %d: %s", rr.Code, bodyStr)
@@ -290,6 +291,116 @@ func TestOpenAPIValidator_CreateCluster(t *testing.T) {
 					isValidationError := rr.Code == http.StatusBadRequest &&
 						(strings.Contains(bodyStr, "controlPlaneVIP") || strings.Contains(bodyStr, "request body"))
 					assert.False(t, isValidationError, "valid controlPlaneVIP should not be rejected by OpenAPI validator; got %d: %s", rr.Code, bodyStr)
+				}
+			})
+		}
+	})
+
+	t.Run("loadBalancer", func(t *testing.T) {
+		mockDB := &testutil.MockDB{}
+		mockDB.MockTx = &testutil.MockTx{}
+		mockDB.GetTx = func() db.Tx { return mockDB.MockTx }
+		mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil).Maybe()
+		stubOpenAPICreateClusterTx(mockDB)
+
+		handler := newTestServerWithValidator(t, mockDB)
+
+		tests := []struct {
+			name         string
+			loadBalancer string
+			extra        map[string]any
+			expectReject bool
+			wantMessage  string
+		}{
+			{
+				name:         "firstMachineIP empty object",
+				loadBalancer: `{"firstMachineIP":{}}`,
+			},
+			{
+				name:         "kubeVIP",
+				loadBalancer: `{"kubeVIP":{"vip":"172.31.0.10"}}`,
+			},
+			{
+				name:         "external",
+				loadBalancer: `{"external":{"host":"172.31.0.10"}}`,
+			},
+			{
+				name:         "schema rejects an unknown key under firstMachineIP",
+				loadBalancer: `{"firstMachineIP":{"unexpected":true}}`,
+				expectReject: true,
+				wantMessage:  "request body",
+			},
+			{
+				name:         "schema rejects external without host",
+				loadBalancer: `{"external":{}}`,
+				expectReject: true,
+				wantMessage:  "request body",
+			},
+			{
+				name:         "schema rejects kubeVIP without vip",
+				loadBalancer: `{"kubeVIP":{}}`,
+				expectReject: true,
+				wantMessage:  "request body",
+			},
+			{
+				name:         "schema rejects an unknown key under external",
+				loadBalancer: `{"external":{"host":"172.31.0.10","port":6443}}`,
+				expectReject: true,
+				wantMessage:  "request body",
+			},
+			{
+				name:         "schema rejects an unknown option",
+				loadBalancer: `{"bogus":{}}`,
+				expectReject: true,
+				wantMessage:  "request body",
+			},
+			{
+				name:         "handler rejects no option",
+				loadBalancer: `{}`,
+				expectReject: true,
+				wantMessage:  "exactly one",
+			},
+			{
+				name:         "handler rejects two options",
+				loadBalancer: `{"external":{"host":"172.31.0.10"},"kubeVIP":{"vip":"172.31.0.11"}}`,
+				expectReject: true,
+				wantMessage:  "exactly one",
+			},
+			{
+				name:         "handler rejects a different controlPlaneVIP",
+				loadBalancer: `{"kubeVIP":{"vip":"172.31.0.10"}}`,
+				extra:        map[string]any{"controlPlaneVIP": "172.31.0.11"},
+				expectReject: true,
+				wantMessage:  "must equal the address",
+			},
+			{
+				name:         "handler rejects firstMachineIP with controlPlaneVIP",
+				loadBalancer: `{"firstMachineIP":{}}`,
+				extra:        map[string]any{"controlPlaneVIP": "172.31.0.10"},
+				expectReject: true,
+				wantMessage:  "cannot be combined",
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/clusters",
+					bytes.NewReader(openAPILoadBalancerCreateBody(t, tt.loadBalancer, tt.extra)))
+				req.Header.Set("Content-Type", "application/json")
+
+				rr := httptest.NewRecorder()
+				handler.ServeHTTP(rr, req)
+
+				bodyStr := rr.Body.String()
+				if !tt.expectReject {
+					isValidationError := rr.Code == http.StatusBadRequest && strings.Contains(bodyStr, "request body")
+					assert.False(t, isValidationError, "valid loadBalancer should not be rejected by OpenAPI validator; got %d: %s", rr.Code, bodyStr)
+					return
+				}
+				assert.Equal(t, http.StatusBadRequest, rr.Code, bodyStr)
+				assert.Contains(t, bodyStr, tt.wantMessage)
+				if tt.wantMessage != "request body" {
+					assert.NotContains(t, bodyStr, "request body", "this is the handler's message, not the schema's")
 				}
 			})
 		}
@@ -813,6 +924,43 @@ func TestOpenAPIValidator_MachineMetadataIsCreateOnly(t *testing.T) {
 			require.Contains(t, rr.Body.String(), field)
 		})
 	}
+}
+
+// openAPILoadBalancerCreateBody returns a valid Forge create request body with
+// the given raw JSON under controlPlaneConfig.loadBalancer and any extra
+// top-level fields.
+func openAPILoadBalancerCreateBody(t *testing.T, loadBalancer string, extra map[string]any) []byte {
+	t.Helper()
+
+	raw, err := json.Marshal(openAPIForgeCreateClusterRequest())
+	require.NoError(t, err)
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(raw, &body))
+
+	controlPlaneConfig, ok := body["controlPlaneConfig"].(map[string]any)
+	require.True(t, ok, "the base request carries a controlPlaneConfig")
+	var decoded any
+	require.NoError(t, json.Unmarshal([]byte(loadBalancer), &decoded))
+	controlPlaneConfig["loadBalancer"] = decoded
+	for key, value := range extra {
+		body[key] = value
+	}
+
+	out, err := json.Marshal(body)
+	require.NoError(t, err)
+	return out
+}
+
+func TestOpenAPIValidator_LoadBalancerIsCreateOnly(t *testing.T) {
+	handler := newTestServerWithValidator(t, &testutil.MockDB{})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPatch,
+		"/api/clusters/550e8400-e29b-41d4-a716-446655440000",
+		strings.NewReader(`{"controlPlaneConfig":{"loadBalancer":{"kubeVIP":{"vip":"172.31.0.10"}}}}`))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), "loadBalancer")
 }
 
 func TestOpenAPIValidator_ControlPlaneMachineMetadataIsCreateOnly(t *testing.T) {

@@ -4,6 +4,7 @@
 package server
 
 import (
+	"context"
 	"net/netip"
 	"strings"
 	"testing"
@@ -243,17 +244,49 @@ func TestPodCIDRNodePoolsWithClusterCP(t *testing.T) {
 	assert.Equal(t, 8, requiredPodCIDRNodeBlocks(augmented, cluster.ControlPlaneConfig.MaxSurge))
 }
 
-func TestResolvedClusterNetworkValidateControlPlaneVIP(t *testing.T) {
+func TestResolvedClusterNetworkValidateAPIEndpoint(t *testing.T) {
 	network, err := resolveClusterNetwork(&api.ClusterNetworkCreateConfig{
 		PodCIDR:     "10.232.64.0/18,10.233.64.0/18",
 		ServiceCIDR: "10.233.0.0/18",
 	})
 	require.NoError(t, err)
 
-	require.ErrorContains(t, network.validateControlPlaneVIP("2001:db8::1"), "IPv4")
-	require.ErrorContains(t, network.validateControlPlaneVIP("10.233.64.10"), "controlPlaneVIP")
-	require.ErrorContains(t, network.validateControlPlaneVIP("10.233.64.10"), "network.podCIDR")
-	require.ErrorContains(t, network.validateControlPlaneVIP("10.233.0.10"), "controlPlaneVIP")
-	require.ErrorContains(t, network.validateControlPlaneVIP("10.233.0.10"), "network.serviceCIDR")
-	assert.NoError(t, network.validateControlPlaneVIP("172.31.0.10"))
+	require.ErrorContains(t, network.validateAPIEndpoint("2001:db8::1"), "IPv4")
+	require.ErrorContains(t, network.validateAPIEndpoint("10.233.64.10"), "control-plane endpoint")
+	require.ErrorContains(t, network.validateAPIEndpoint("10.233.64.10"), "network.podCIDR")
+	require.ErrorContains(t, network.validateAPIEndpoint("10.233.0.10"), "control-plane endpoint")
+	require.ErrorContains(t, network.validateAPIEndpoint("10.233.0.10"), "network.serviceCIDR")
+	assert.NoError(t, network.validateAPIEndpoint("172.31.0.10"))
+}
+
+func TestPreflightCheckCreateClusterRequest_LoadBalancerAddress(t *testing.T) {
+	tests := []struct {
+		name string
+		lb   *api.LoadBalancer
+		want string
+	}{
+		{name: "external inside the pod CIDR", lb: &api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: "10.232.64.10"}}, want: "network.podCIDR"},
+		{name: "kubeVIP inside the service CIDR", lb: &api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{Vip: "10.233.0.10"}}, want: "network.serviceCIDR"},
+		{name: "external hostname is not an address", lb: &api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: "lb.example.com"}}, want: "invalid control-plane endpoint"},
+		{name: "external loopback", lb: &api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: "127.0.0.1"}}, want: "routable unicast"},
+		{name: "external unspecified", lb: &api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: "0.0.0.0"}}, want: "routable unicast"},
+		{name: "external link-local", lb: &api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: "169.254.1.1"}}, want: "routable unicast"},
+		{name: "external multicast", lb: &api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: "224.0.0.1"}}, want: "routable unicast"},
+		{name: "external broadcast", lb: &api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: "255.255.255.255"}}, want: "routable unicast"},
+		{name: "kubeVIP loopback", lb: &api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{Vip: "127.0.0.1"}}, want: "routable unicast"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := lbForgeRequest(tt.lb, "")
+			req.Network = &api.ClusterNetworkCreateConfig{PodCIDR: "10.232.64.0/18", ServiceCIDR: "10.233.0.0/18"}
+
+			svc := clusterService{}
+			_, err := svc.preflightCheckCreateClusterRequest(context.Background(), req)
+
+			var badRequest *badRequestError
+			require.ErrorAs(t, err, &badRequest, "expected a 400")
+			assert.Contains(t, err.Error(), "control-plane endpoint")
+			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
 }
