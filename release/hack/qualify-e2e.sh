@@ -15,6 +15,7 @@
 #   config                             write the e2e config the suite reads
 #   run                                run the suite
 #   withhold [DIR]                     scrub credentials from what the run wrote
+#   kaps-insight [DIR]                 explain each kaps-bench run the suite recorded, with kaps-insight
 #   artifacts                          list what the suite wrote, for qualify local to collect
 #
 # A step reads its inputs from the environment and writes what it resolves as
@@ -47,6 +48,12 @@ setup_minutes=115
 # minutes and AICR's checks of up to 20. Every clock moves out by it, so the
 # gaps between them stay what they are sized as.
 gpu_runtime_minutes=65
+# The kaps-insight step's timeout-minutes, which the workflow reads from the
+# matrix, and what a stream with kaps-bench recipes adds to its job's. The
+# review runs after the suite, inside the job's clock: without these minutes
+# a slow review could run the job out of time, and a job that times out
+# fails its stream, which a review is never to do.
+kaps_insight_minutes=20
 
 say() { echo "$*" >&2; }
 fail() {
@@ -109,6 +116,11 @@ inputs() {
         E2E_TENANT_CONTROL_PLANE_NODES E2E_MIN_WORKER_READY_PERCENT E2E_WORKER_READINESS_GRACE_MINUTES SUITE_TIMEOUT_MINUTES TENANT_GPU_RUNTIME E2E_KAPS_BENCH_RECIPES E2E_KAPS_BENCH_DIR \
         E2E_KAPS_BENCH_RECIPES_ROOT
       ;;
+    # Credentials, every one of which may be empty: kaps-insight then does
+    # without what it gives. See step_kaps_insight.
+    kaps-insight)
+      echo OPENSEARCH_URL OPENSEARCH_USERNAME OPENSEARCH_PASSWORD INFERENCE_KEY GITHUB_TOKEN SLACK_BOT_TOKEN SLACK_CHANNEL
+      ;;
   esac
 }
 
@@ -127,20 +139,27 @@ require_inputs() {
 # qualify-e2e-artifacts is the suite's -e2e.artifacts-dir: kube-bench results
 # from a run that installs the GPU runtime. It is collected locally, not
 # uploaded; the scan's summary is in qualify-e2e.log.
+# kaps-insight is not the suite's but the kaps-insight step's, one folder per
+# kaps-bench run holding the files in reviewed, each scrubbed before it is
+# moved there, and only for a review that succeeded.
 artifacts=(qualify-e2e.log qualify-e2e.junit.xml qualify-e2e.report.json
   nvkectl-diagnostics.tar.gz tenant-diagnostics.json site-cluster-state.txt kaps-bench-results.tar.gz
-  qualify-e2e-artifacts)
+  qualify-e2e-artifacts kaps-insight)
 scrubbed=(qualify-e2e.log qualify-e2e.junit.xml qualify-e2e.report.json tenant-diagnostics.json site-cluster-state.txt)
+reviewed=(summary.md junit.xml brief.json explanations.json)
 
 # One entry per stream of every combination. A stream's parameters are what
 # its run is configured with: the environment file, the tenant's workers,
 # the suite's timeout and the kaps-bench recipes. job_timeout_minutes is
 # what the job's timeout-minutes reads, so it is derived here from the suite's
-# timeout with the rest.
+# timeout with the rest, and with the kaps-insight review's for a stream that
+# has runs to review.
 matrix_entries() {
   jq -c --argjson suite "${default_suite_minutes}" \
     --argjson overhead "$((cleanup_minutes + setup_minutes))" \
-    --argjson gpu_runtime "${gpu_runtime_minutes}" '
+    --argjson gpu_runtime "${gpu_runtime_minutes}" \
+    --argjson review "${kaps_insight_minutes}" '
+    def review_minutes($s): if (($s.parameters.kapsBenchRecipes // []) | length) > 0 then $review else 0 end;
     def entry($all; $name): ([$all[] | select(.name == $name)] | first);
     def value($all; $name): entry($all; $name) as $e | ($e.url // $e.version // "");
     def version($all; $name): entry($all; $name) as $e | ($e.version // "");
@@ -180,8 +199,9 @@ matrix_entries() {
           worker_readiness_grace_minutes: (if $s.parameters.workerReadinessGraceMinutes == null then "" else ($s.parameters.workerReadinessGraceMinutes | tostring) end),
           suite_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // 0) | if . == 0 then "" else tostring end),
           kaps_bench_recipes: (($s.parameters.kapsBenchRecipes // []) | join(",")),
-          job_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // $suite) + $overhead),
-          job_timeout_minutes_gpu_runtime: (($s.parameters.suiteTimeoutMinutes // $suite) + $overhead + $gpu_runtime)
+          kaps_insight_timeout_minutes: $review,
+          job_timeout_minutes: (($s.parameters.suiteTimeoutMinutes // $suite) + $overhead + review_minutes($s)),
+          job_timeout_minutes_gpu_runtime: (($s.parameters.suiteTimeoutMinutes // $suite) + $overhead + $gpu_runtime + review_minutes($s))
         }
     ]' "$1"
 }
@@ -767,7 +787,9 @@ log_to() {
 # cleanup minutes and the job's is that plus the setup minutes, which
 # matrix_entries computes, so they cannot be set to disagree.
 # TENANT_GPU_RUNTIME adds gpu_runtime_minutes to the suite's, and so to all
-# three, and the job then reads job_timeout_minutes_gpu_runtime.
+# three, and the job then reads job_timeout_minutes_gpu_runtime. kaps-bench
+# recipes add kaps_insight_minutes to the job's alone, for the review that
+# runs after the suite and its cleanup.
 #
 # The 70 minutes between the first two is cleanup's, and it is sized
 # against cleanup rather than picked. A cleanup node entered after the
@@ -901,8 +923,32 @@ step_run() {
 }
 
 # The variables withhold scrubs, and run masks all but KB_OPENSEARCH_PASS.
+#
+# With review, kaps-insight's credentials as well, under the names it reads
+# them by: the OpenSearch endpoint and password are kaps-bench's again, and
+# each of the others is a credential of its own. Only a review's withhold
+# reads them. The suite's would otherwise take them from whatever shell runs
+# it, as qualify local's does, and a value it cannot scrub, such as an
+# OPENSEARCH_URL with a line break, would fail a stream that never reviews
+# anything.
 withheld_vars() {
-  compgen -v | grep -E '_JUMP_HOST$|^SSA_ISSUER$|^DSX_.*_API$|^KB_OPENSEARCH_URL$|^KB_OPENSEARCH_PASS$' || true
+  local names='_JUMP_HOST$|^SSA_ISSUER$|^DSX_.*_API$|^KB_OPENSEARCH_URL$|^KB_OPENSEARCH_PASS$'
+  if [ "${1:-}" = review ]; then
+    names="${names}|^OPENSEARCH_URL$|^OPENSEARCH_PASSWORD$|^INFERENCE_KEY$|^SLACK_BOT_TOKEN$|^GITHUB_TOKEN$"
+  fi
+  compgen -v | grep -E "${names}" || true
+}
+
+# withheld_whole is whether a withheld variable is a password or a token,
+# replaced whole, line by line, rather than a URL, which is also replaced by
+# its host. A host taken from a password is a fragment of it, and replacing
+# that would scrub every place the fragment happens to occur. Every name here
+# but KB_OPENSEARCH_PASS is one only a review's withhold reads.
+withheld_whole() {
+  case "$1" in
+    KB_OPENSEARCH_PASS | OPENSEARCH_PASSWORD | INFERENCE_KEY | SLACK_BOT_TOKEN | GITHUB_TOKEN) return 0 ;;
+  esac
+  return 1
 }
 
 # The host a URL names, which an error can carry without the rest of the
@@ -928,8 +974,19 @@ host_of() {
 # suite names in its errors and the artifact then publishes, with no error
 # to notice.
 step_withhold() {
-  cd "${1:-${e2e}}"
-  local var raw trimmed forms form value f
+  withhold "${1:-${e2e}}" suite
+}
+
+# withhold scrubs the files of one kind in dir: suite, the files in scrubbed
+# with the run's values, or review, the files in reviewed with kaps-insight's
+# credentials as well (see withheld_vars). review_run calls it inside
+# `if ! (...)`, where bash ignores errexit, so every step that can fail says
+# so with fail rather than leaving a half-scrubbed folder to pass.
+withhold() {
+  local dir="$1" kind="$2" var raw trimmed forms form value f files all=() i j
+  cd "${dir}" || fail "could not scrub ${dir}: it cannot be entered"
+  files=("${scrubbed[@]}")
+  [ "${kind}" != review ] || files=("${reviewed[@]}")
   while IFS= read -r var; do
     raw="${!var:-}"
     [ -n "${raw}" ] || continue
@@ -939,7 +996,7 @@ step_withhold() {
     # would leave that form in the artifact. Then the host alone.
     trimmed="$(printf '%s' "${raw}" | sed 's#^[[:space:]]*##; s#[[:space:]]*$##; s#/*$##')"
     forms=("${raw}" "${trimmed}" "$(host_of "${raw}")")
-    if [ "${var}" = KB_OPENSEARCH_PASS ]; then
+    if withheld_whole "${var}"; then
       # Each line of the password is replaced whole: sed matches within a line, and a host is a fragment.
       forms=()
       while IFS= read -r form; do
@@ -947,18 +1004,237 @@ step_withhold() {
       done <<<"${raw}"
     fi
     for form in "${forms[@]}"; do
-      [ -n "${form}" ] || continue
-      value="$(printf '%s' "${form}" | sed 's/[][\.*^$/]/\\&/g')"
-      for f in "${scrubbed[@]}"; do
-        [ -f "${f}" ] || continue
-        # No < or >: in qualify-e2e.junit.xml they would make the
-        # report invalid XML, which neither `qualify publish` nor
-        # TestGrid can read.
-        sed "s/${value}/[withheld]/g" "${f}" >"${f}.withheld" || fail "could not scrub ${f}"
-        mv "${f}.withheld" "${f}"
-      done
+      [ -z "${form}" ] || all+=("${form}")
     done
-  done < <(withheld_vars)
+  done < <(withheld_vars "${kind}")
+  # Longest first, so a value that holds another is replaced before the
+  # shorter one can split it and leave the rest behind.
+  for ((i = 1; i < ${#all[@]}; i++)); do
+    form="${all[i]}"
+    j=$((i - 1))
+    # Bash 3.2 fails on all[-1], so j is checked before it indexes.
+    while [ "${j}" -ge 0 ] && [ "${#all[j]}" -lt "${#form}" ]; do
+      all[j + 1]="${all[j]}"
+      j=$((j - 1))
+    done
+    all[j + 1]="${form}"
+  done
+  for form in ${all[@]+"${all[@]}"}; do
+    value="$(printf '%s' "${form}" | sed 's/[][\.*^$/]/\\&/g')"
+    for f in "${files[@]}"; do
+      [ -f "${f}" ] || continue
+      # No < or >: in qualify-e2e.junit.xml they would make the
+      # report invalid XML, which neither `qualify publish` nor
+      # TestGrid can read.
+      sed "s/${value}/[withheld]/g" "${f}" >"${f}.withheld" || fail "could not scrub ${f}"
+      mv "${f}.withheld" "${f}" || fail "could not scrub ${f}"
+    done
+  done
+}
+
+# kaps-insight explains each kaps-bench run the suite recorded: its KPI
+# verdict, and for a check that failed, what in the code under test could
+# have moved it. Each run reviewed gets a folder of its own in
+# DIR/kaps-insight/, named for its run id, with summary.md and junit.xml,
+# and brief.json and explanations.json when a check failed. Each summary.md
+# is added to the job summary as well.
+#
+# Advice, never a gate. A run that cannot be reviewed is reported and the
+# next one is reviewed, and the step ends 0 whatever happened, so a review
+# can neither fail nor hold up a stream. The workflow's continue-on-error
+# is the second guard, for what this cannot catch, not the first. Only the
+# workflow calls this step, as only the workflow stages kaps-bench; a
+# person runs it by hand with DIR naming a run directory qualify local kept.
+#
+# The runs come from kaps-bench-results.tar.gz rather than OpenSearch: a
+# run that never published is reviewed all the same, from exactly what the
+# suite archived, with the credentials already redacted. One <run_id>/ per
+# run, holding metadata.json and measurements/.
+#
+# docker cp, never a bind mount, as Stage kaps-bench does: the runner's
+# docker daemon need not share the runner's filesystem, so a path on the
+# runner may name nothing where the container is made. docker cp puts a
+# folder in as root and keeps its modes, and kaps-bench writes 0700 folders
+# and 0600 files, which the image's user, 65532, could not read; hence the
+# chmod. Unpacked under $RUNNER_TEMP in a workflow, which goes with the job,
+# rather than /tmp, which a self-hosted runner keeps between jobs.
+#
+# Each credential reaches the container by name, never by value: a value on
+# the docker command line is in the process table and in any error that
+# quotes the command. Every one may be empty, and kaps-insight then does
+# without what it gives, still writing summary.md and junit.xml:
+#
+#   OPENSEARCH_URL, OPENSEARCH_USERNAME, OPENSEARCH_PASSWORD
+#                         the earlier runs a failed one is compared with
+#   INFERENCE_KEY         the model that explains a failed check
+#   GITHUB_TOKEN          the code range, read from this repository
+#   SLACK_BOT_TOKEN, SLACK_CHANNEL
+#                         a note on a run that failed; --slack needs both
+#
+# kaps-insight replaces its own credentials, and the hosts it calls, with
+# [redacted] before it writes a file. withhold then runs over each review
+# with the same values and the run's own, the jump hosts and the issuer
+# among them. It does so in a folder under the step's temp root, and the
+# review moves into DIR/kaps-insight/ only once it is scrubbed, so what the
+# upload finds there, and what reaches $GITHUB_STEP_SUMMARY, which this
+# public repository publishes with the run, has always been scrubbed. The
+# workflow sets SSA_ISSUER on this step for withhold alone; kaps-insight is
+# never given it. A review that withhold cannot scrub, or that lacks
+# summary.md or junit.xml, is deleted rather than kept.
+step_kaps_insight() {
+  local dir="${1:-${e2e}}"
+  local archive="${dir}/kaps-bench-results.tar.gz" out="${dir}/kaps-insight"
+  # An earlier review left here would be uploaded as this run's.
+  rm -rf "${out}"
+  if [ ! -f "${archive}" ]; then
+    say "no ${archive}, so there is no kaps-bench run to review"
+    return 0
+  fi
+  local image
+  if ! image="$(make --no-print-directory print-KAPS_INSIGHT_IMAGE)" || [ -z "${image}" ]; then
+    warn "make/tool-versions.mk names no KAPS_INSIGHT_IMAGE; no kaps-bench run is reviewed"
+    return 0
+  fi
+  [ -n "${INFERENCE_KEY}" ] || say "no INFERENCE_KEY, so no model explains a failed check"
+  local slack=()
+  if [ -n "${SLACK_BOT_TOKEN}" ] && [ -n "${SLACK_CHANNEL}" ]; then
+    slack=(--slack)
+  else
+    say "no SLACK_BOT_TOKEN and SLACK_CHANNEL, so no run gets a Slack note"
+  fi
+  say "kaps-insight image: ${image}"
+  if ! docker pull "${image}" </dev/null >&2; then
+    warn "could not pull ${image}; no kaps-bench run is reviewed"
+    return 0
+  fi
+
+  # The temp root holds the unpacked runs and each review until withhold has
+  # scrubbed it. The EXIT trap removes it and any container left running,
+  # which holds the credentials in its environment. INT and TERM exit so that
+  # it runs: bash runs no EXIT trap on a signal it does not trap.
+  trap kaps_insight_cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  # macOS's TMPDIR ends in a slash.
+  local temp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+  if ! kaps_insight_temp="$(mktemp -d "${temp%/}/kaps-insight.XXXXXX")"; then
+    kaps_insight_temp=""
+    warn "could not make a folder in ${temp} to unpack ${archive} into; no kaps-bench run is reviewed"
+    return 0
+  fi
+  local runs="${kaps_insight_temp}/runs"
+  if ! mkdir "${runs}" "${kaps_insight_temp}/reviews" || ! tar -xzf "${archive}" -C "${runs}" || ! chmod -R a+rX "${runs}"; then
+    warn "could not unpack ${archive}; no kaps-bench run is reviewed"
+    return 0
+  fi
+
+  # Not "reviewed": a local of that name would hide the array of that name
+  # from review_run and withhold, which bash scopes dynamically.
+  local metadata run kept=0 lost=0
+  while IFS= read -r metadata; do
+    run="$(dirname "${metadata}")"
+    if review_run "${image}" "${run}" "${out}/$(basename "${run}")" ${slack[@]+"${slack[@]}"}; then
+      kept=$((kept + 1))
+    else
+      lost=$((lost + 1))
+    fi
+  done < <(find "${runs}" -type f -name metadata.json | sort)
+  say "kaps-insight reviewed ${kept} kaps-bench run(s); ${lost} could not be reviewed"
+  return 0
+}
+
+# review_run reviews the run in folder run into out, passing the rest of its
+# arguments to kaps-insight review, and fails when it could not. It is only
+# ever called as a condition, so it handles each failure itself.
+review_run() {
+  local image="$1" run="$2" out="$3" id status=0 f
+  shift 3
+  id="$(basename "${run}")"
+  say "reviewing kaps-bench run ${id}"
+  if ! kaps_insight_container="$(docker create --cap-drop ALL --security-opt no-new-privileges \
+    -e OPENSEARCH_URL -e OPENSEARCH_USERNAME -e OPENSEARCH_PASSWORD -e INFERENCE_KEY -e GITHUB_TOKEN \
+    -e SLACK_BOT_TOKEN -e SLACK_CHANNEL \
+    "${image}" review --run-dir /tmp/run --out /tmp/out "$@" </dev/null)"; then
+    kaps_insight_container=""
+    warn "could not create a kaps-insight container for kaps-bench run ${id}"
+    return 1
+  fi
+  if ! docker cp "${run}" "${kaps_insight_container}:/tmp/run" </dev/null >&2; then
+    warn "could not copy kaps-bench run ${id} into the kaps-insight container"
+    kaps_insight_drop
+    return 1
+  fi
+  # Exits 0 whatever the verdict, 1 when it cannot read the run or write the
+  # review, and 2 on options it refuses. Anything else is docker's, or a kill.
+  docker start --attach "${kaps_insight_container}" </dev/null >&2 || status=$?
+  case "${status}" in
+    0) ;;
+    1) warn "kaps-insight could not read kaps-bench run ${id} or write its review" ;;
+    2) warn "kaps-insight refused the options it was given for kaps-bench run ${id}" ;;
+    *) warn "kaps-insight did not finish reviewing kaps-bench run ${id}: exit ${status}" ;;
+  esac
+  if [ "${status}" != 0 ]; then
+    kaps_insight_drop
+    return 1
+  fi
+
+  # Into the temp root first, and into out only once withhold has scrubbed
+  # it. The upload runs even when this step is cancelled or times out, and
+  # it takes whatever is in kaps-insight/ then, so nothing withhold has not
+  # finished with may ever be there.
+  local stage="${kaps_insight_temp}/reviews/${id}"
+  rm -rf "${stage}"
+  if ! mkdir "${stage}"; then
+    warn "could not make a folder for the review of kaps-bench run ${id}"
+    kaps_insight_drop
+    return 1
+  fi
+  # summary.md and junit.xml are the review, and a review without either is
+  # none. brief.json and explanations.json are written only for a run with a
+  # check that failed, so one that is not there is no error.
+  for f in "${reviewed[@]}"; do
+    case "${f}" in
+      summary.md | junit.xml)
+        if ! docker cp "${kaps_insight_container}:/tmp/out/${f}" "${stage}/${f}" </dev/null >&2; then
+          warn "could not copy ${f} of kaps-bench run ${id} out of the kaps-insight container"
+          kaps_insight_drop
+          rm -rf "${stage}"
+          return 1
+        fi
+        ;;
+      *) docker cp "${kaps_insight_container}:/tmp/out/${f}" "${stage}/${f}" </dev/null >/dev/null 2>&1 || true ;;
+    esac
+  done
+  kaps_insight_drop
+  # withhold changes directory, so it runs in a subshell.
+  if ! (withhold "${stage}" review); then
+    warn "could not scrub the review of kaps-bench run ${id}, so it is not kept"
+    rm -rf "${stage}"
+    return 1
+  fi
+  if ! mkdir -p "${out%/*}" || ! mv "${stage}" "${out}"; then
+    warn "could not move the review of kaps-bench run ${id} into ${out%/*}"
+    rm -rf "${stage}" "${out}"
+    return 1
+  fi
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    { cat "${out}/summary.md" && echo; } >>"${GITHUB_STEP_SUMMARY}" ||
+      warn "could not add the review of kaps-bench run ${id} to the job summary"
+  fi
+  return 0
+}
+
+# kaps_insight_drop removes the current container, with the credentials in its environment.
+kaps_insight_drop() {
+  [ -z "${kaps_insight_container:-}" ] || docker rm --force "${kaps_insight_container}" </dev/null >/dev/null 2>&1 || true
+  kaps_insight_container=""
+}
+
+# kaps_insight_cleanup is step_kaps_insight's EXIT trap, which is all that calls it.
+# shellcheck disable=SC2329
+kaps_insight_cleanup() {
+  kaps_insight_drop
+  [ -z "${kaps_insight_temp:-}" ] || rm -rf "${kaps_insight_temp}"
 }
 
 # What the suite wrote, for a caller to collect after withhold.
@@ -988,9 +1264,10 @@ require_inputs "${step}"
     config) step_config ;;
     run) step_run ;;
     withhold) step_withhold "$@" ;;
+    kaps-insight) step_kaps_insight "$@" ;;
     artifacts) step_artifacts ;;
     *)
-      sed -n '5,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+      sed -n '5,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
       exit 2
       ;;
   esac
