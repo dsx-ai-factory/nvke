@@ -639,3 +639,31 @@ func TestNerdctlCNIConfigs(t *testing.T) {
 		t.Error("an unreadable directory must be an error, not an empty one")
 	}
 }
+
+func TestWithClusterDeletesOnlyOwnedSeed(t *testing.T) {
+	const name = "nvke-owned-seed-test"
+	for _, tc := range []struct {
+		name        string
+		outputs     []fakeOutput
+		lastCommand string
+	}{
+		{"pre-existing seed", []fakeOutput{{output: name + "\n"}}, "get"},
+		{"mirror failed after create", []fakeOutput{{}, {}, {err: errors.New("mirror unavailable")}, {}}, "delete"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := &fakeRunner{outputs: tc.outputs}
+			config := filepath.Join(t.TempDir(), "kubeconfig")
+			err := New(runner, nil).WithCluster(t.Context(), Config{ClusterName: name, DockerHubMirror: "mirror.example.com"}, config, func(*Cluster) error { t.Fatal("unexpected callback"); return nil })
+			if err == nil {
+				t.Fatal("expected cluster setup error")
+			}
+			last := runner.calls[len(runner.calls)-1]
+			if last.args[0] != tc.lastCommand {
+				t.Fatalf("last call %v, want %s", last.args, tc.lastCommand)
+			}
+			if tc.lastCommand == "delete" && last.args[len(last.args)-1] != config {
+				t.Fatalf("delete used incorrect kubeconfig: %v", last.args)
+			}
+		})
+	}
+}
