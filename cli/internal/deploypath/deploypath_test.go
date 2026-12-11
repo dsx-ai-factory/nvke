@@ -316,7 +316,7 @@ func TestRender_FromSiteSpec(t *testing.T) {
 	// namespaces, in the namespaces the items' release.yaml name, with the
 	// password from the environment and the controller's connection string.
 	secrets := readSecrets(t, filepath.Join(out, "site-credentials", "secrets.yaml"))
-	if secrets["postgres/nvke-database"]["postgres-password"] != "db-secret" || secrets["postgres/nvke-database"]["password"] != "db-secret" ||
+	if secrets["postgres/nvke-database"]["username"] != "postgres" || secrets["postgres/nvke-database"]["password"] != "db-secret" ||
 		secrets["temporal/nvke-database"]["password"] != "db-secret" ||
 		secrets["nvke-controller/nvke-database"]["database-connection-string"] != "postgresql://postgres:db-secret@postgres-postgresql.postgres.svc.cluster.local:5432/nvke-controller?sslmode=disable" {
 		t.Errorf("site credentials: %v", secrets)
@@ -373,10 +373,11 @@ func TestRender_FromSiteSpec(t *testing.T) {
 	if info, err := os.Stat(rel.Chart.Path); err != nil || !info.IsDir() {
 		t.Errorf("controller chart path does not exist: %s (%v)", rel.Chart.Path, err)
 	}
-	for _, item := range []string{"postgresql", "spire-crds"} {
-		if r, _ := ReadRelease(filepath.Join(out, item)); r.Chart.Path != "" {
-			t.Errorf("%s gained a chart path: %q", item, r.Chart.Path)
-		}
+	if r, _ := ReadRelease(filepath.Join(out, "spire-crds")); r.Chart.Path != "" {
+		t.Errorf("spire-crds gained a chart path: %q", r.Chart.Path)
+	}
+	if r, _ := ReadRelease(filepath.Join(out, "postgresql")); !filepath.IsAbs(r.Chart.Path) || filepath.Base(r.Chart.Path) != "postgresql" {
+		t.Errorf("postgresql chart path is not the absolute checkout chart: %q", r.Chart.Path)
 	}
 	// Template items are rendered and become manifests.
 	secret, err := os.ReadFile(filepath.Join(out, "nvke-base-config", "20-nico-credentials.yaml"))
@@ -629,7 +630,7 @@ func TestRender_ExternalCredentials(t *testing.T) {
 		t.Errorf("the charts still name the Secret: %v", pg)
 	}
 	want := []string{
-		"Secret postgres/nvke-database with keys password, postgres-password",
+		"Secret postgres/nvke-database with keys password, username",
 		"Secret temporal/nvke-database with keys password",
 		"Secret nvke-controller/nvke-database with keys database-connection-string, the URL postgresql://postgres:<password>@postgres-postgresql.postgres.svc.cluster.local:5432/nvke-controller?sslmode=disable with the password URL-escaped",
 		"Secret spire-server/spire-upstream-ca with keys bundle.crt, tls.crt, tls.key",
@@ -702,7 +703,7 @@ func TestRender_TemplateDocumentsAndNamespaces(t *testing.T) {
 	}
 	for _, w := range []string{
 		"Secret capnico-system/registry-pull with keys .dockerconfigjson, type kubernetes.io/dockerconfigjson",
-		"Secret db/nvke-database with keys password, postgres-password",
+		"Secret db/nvke-database with keys password, username",
 	} {
 		if !contains(result.Expected, w) {
 			t.Errorf("expected list lacks %q:\n%s", w, strings.Join(result.Expected, "\n"))
@@ -752,7 +753,7 @@ func TestRender_SecretsSharingANamespace(t *testing.T) {
 		t.Errorf("secrets.yaml holds %d documents, want the shared database Secret and the CA Secret:\n%s", len(docs), raw)
 	}
 	shared := readSecrets(t, filepath.Join(out, "site-credentials", "secrets.yaml"))["postgres/nvke-database"]
-	if shared["postgres-password"] != "db-secret" || shared["password"] != "db-secret" ||
+	if shared["username"] != "postgres" || shared["password"] != "db-secret" ||
 		shared[connectionStringKey] != "postgresql://postgres:db-secret@postgres-postgresql.postgres.svc.cluster.local:5432/nvke-controller?sslmode=disable" || len(shared) != 3 {
 		t.Errorf("the shared Secret does not hold every key: %v", shared)
 	}
@@ -762,7 +763,7 @@ func TestRender_SecretsSharingANamespace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Secret postgres/nvke-database with keys password, postgres-password, database-connection-string, the URL " +
+	want := "Secret postgres/nvke-database with keys password, username, database-connection-string, the URL " +
 		"postgresql://postgres:<password>@postgres-postgresql.postgres.svc.cluster.local:5432/nvke-controller?sslmode=disable with the password URL-escaped"
 	var lines []string
 	for _, e := range result.Expected {
@@ -1234,10 +1235,15 @@ func TestRender_FromRegistry(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(out, wantPath)); err != nil || digest(data) != temporalLayer {
 		t.Errorf("temporal archive: %v", err)
 	}
-	// postgresql is not in the release: untouched.
+	// spire-crds is not in the release: untouched.
+	crds, _ := ReadRelease(filepath.Join(out, "spire-crds"))
+	if crds.Chart.Repository == "" || crds.Chart.Path != "" {
+		t.Errorf("spire-crds should stay on its repository: %+v", crds.Chart)
+	}
+	// postgresql is a path chart the release does not carry: it keeps the checkout chart.
 	pg, _ := ReadRelease(filepath.Join(out, "postgresql"))
-	if pg.Chart.Repository == "" || pg.Chart.Path != "" {
-		t.Errorf("postgresql should stay on its repository: %+v", pg.Chart)
+	if !filepath.IsAbs(pg.Chart.Path) || filepath.Base(pg.Chart.Path) != "postgresql" {
+		t.Errorf("postgresql should stay on the checkout chart: %+v", pg.Chart)
 	}
 	// controller: chart from the archive, images in release-images.yaml.
 	ctl, _ := ReadRelease(filepath.Join(out, "controller"))

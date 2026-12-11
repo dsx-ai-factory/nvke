@@ -10,16 +10,13 @@
 # supply it at install time and pass the same value to temporal's two sql
 # password fields, which is what the Tiltfile does with one generated secret.
 #
-# This is the in-repo chart (controller/deploy/charts/postgresql), not the
-# Bitnami one -- see registry.yaml for why. Most of what the Bitnami values
-# configured is now the chart's own default, so only the deployment-specific
-# settings remain here.
+# This is the in-repo chart (controller/deploy/charts/postgresql); only the
+# deployment-specific settings are here.
 namespaceOverride: postgres
 # Pin the service name so the FQDN temporal and cloud-workflow-engine resolve
 # stays correct regardless of what the release is called. Both dial
 # postgres-postgresql.postgres.svc.cluster.local from their own values, so this
-# is a contract with them. It is also the name the Bitnami chart produced under
-# release "postgres", which is why the swap needs no change on either consumer.
+# is a contract with them.
 fullnameOverride: postgres-postgresql
 auth:
   username: postgres

@@ -3,21 +3,19 @@
 
 # Postgres, backing both the controller's own database and Temporal's persistence store.
 #
-# The BITNAMI chart, not this repository's controller/deploy/charts/postgresql,
-# because that is what a site actually runs: a live site installs
-# oci://registry-1.docker.io/bitnamicharts/postgresql at 18.5.15, and it is what
-# cli/internal/bootstrap/controllerdeploy -- the code path nvkectl ships -- installs too. This
-# repository's own chart is the development instance the e2e lanes use.
+# This repository's chart (controller/deploy/charts/postgresql), the same one
+# nvkectl embeds and installs, wrapping the official postgres image pinned by
+# digest.
 #
-# The release name is load-bearing and must stay `postgres`. The Bitnami chart
-# names its Service <release>-postgresql, and both ../temporal/values.yaml and
-# ../controller/overlay.yaml address it as
-# postgres-postgresql.postgres.svc.cluster.local. Renaming this release
-# silently breaks both.
+# The release name is load-bearing and must stay `postgres`: nvke-deploy.sh
+# refuses to upgrade a `postgres` release built from another chart (see
+# guard_postgres_release), and the chart's fullnameOverride keeps the Service
+# at postgres-postgresql.postgres.svc.cluster.local, which both
+# ../temporal/values.yaml and ../controller/overlay.yaml address.
 chart:
   name: postgresql
-  version: "18.5.15"
-  repository: oci://registry-1.docker.io/bitnamicharts
+  # No version: the chart at path carries its own.
+  path: ../../controller/deploy/charts/postgresql
 release:
   name: postgres
   namespace: postgres
