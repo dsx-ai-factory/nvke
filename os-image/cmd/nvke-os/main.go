@@ -23,6 +23,7 @@ func main() {
 		oscli.VersionCommand(),
 		oscli.ManifestCommand(),
 		oscli.VerifyCommand(),
+		oscli.LockCommand(),
 	)
 	code := oscli.Run(ctx, app, os.Args, os.Stdout, os.Stderr)
 	stop()

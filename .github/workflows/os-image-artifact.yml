@@ -830,6 +830,34 @@ jobs:
               OVMF_VARS_TEMPLATE=/usr/share/OVMF/OVMF_VARS_4M.fd
           fi
 
+      # The committed release lock must reproduce from the debs this leg just
+      # built (#2204). Both variants build the same debs, so one checks.
+      - name: Check the release lock reproduces
+        id: lock-check
+        if: matrix.variant == 'non-fde'
+        env:
+          UBUNTU_RELEASE: ${{ matrix.ubuntu_release }}
+          LOCK_ARCH: ${{ matrix.arch }}
+        run: make -C os-image lock-check SERIES="${UBUNTU_RELEASE%.*}" LOCK_ARCHS="${LOCK_ARCH}"
+
+      # On a stale lock, relock this architecture from the same debs and
+      # upload it, since they build only on their own architecture.
+      - name: Relock this architecture
+        id: relock
+        if: failure() && steps.lock-check.outcome == 'failure'
+        continue-on-error: true
+        env:
+          UBUNTU_RELEASE: ${{ matrix.ubuntu_release }}
+          LOCK_ARCH: ${{ matrix.arch }}
+        run: make -C os-image lock SERIES="${UBUNTU_RELEASE%.*}" LOCK_ARCHS="${LOCK_ARCH}"
+      - name: Upload the relocked release lock
+        if: failure() && steps.relock.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-lock-${{ matrix.ubuntu_release }}-${{ matrix.arch }}
+          path: os-image/release/*.lock.yaml
+          retention-days: 7
+
       # Runs regardless of outcome: this runner has no VNC/monitor access to
       # inspect a stuck or failed FDE/non-FDE build interactively, so the
       # guest's own serial console (boot + autoinstall output, see

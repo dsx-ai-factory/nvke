@@ -13,7 +13,8 @@ resolves it and writes the lock beside it (#2204). Render (#2207), publish
 [node OS from a locked repository](adrs/20261106-node-os-from-locked-repository.md).
 
 The types, reader, validator and writer are in `os-image/internal/release/lock.go`.
-Resolution and `lock --check` are not written yet.
+Resolution is in `os-image/internal/lock`, apt behind it in
+`internal/lock/apt`, and the verb is `nvke-os lock`. See [Running it](#running-it).
 
 Decisions from review are recorded inline, and the rest are settled at the end.
 
@@ -83,7 +84,7 @@ sealed lock that publish writes, never the committed one.
 | `metadata.spec` | `SpecDigest`: the SHA256 of the parsed spec's JSON, not the file bytes, so comment-only edits don't force a relock | C |
 | `metadata.resolver` | apt's version and the image it ran in | C |
 | `inputs.ubuntu.archive`, `.snapshot` | Snapshot base and ID, the same for both architectures: the service serves arm64 from `/ubuntu`, and `/ubuntu-ports` answers 401 ([ubuntu-snapshot.md](ubuntu-snapshot.md)). A mirror of the service may replace the base at fetch time, but never the ID | C P |
-| `inputs.mirrors[]` | Third-party sources, each pinned by the SHA256 of its `InRelease`. Empty today | C P |
+| `inputs.mirrors[]` | Third-party sources, each pinned by the SHA256 of its `InRelease`. Empty today: `nvke-os lock` refuses a spec with mirrors until #2212 | C P |
 | `inputs.locks[]` | Every component lock **file** used, per arch, with its SHA256. The spec lists only the directories | C P |
 | `packages.<arch>` | The list resolved for one target architecture. `arch: all` entries appear under both | C R P V |
 | `name`, `arch` | Binary package name, and dpkg `Architecture` (`all` or the list's arch) | C R P V |
@@ -129,7 +130,10 @@ the commit that carries the lock:
 
 The validator enforces each class:
 - Fetched entries need a version, size and SHA256.
-- `lock/*` entries need a version.
+- `lock/*` entries need a version. When the component lock pins its debs'
+  hashes, as DOCA's does, the resolver also records size and SHA256, and fails
+  with `INPUT-MOVED` on a deb that matches none of them. The validator cannot
+  tell those origins apart, so the resolver enforces it.
 - Unsealed `local/*` and `render` entries carry no version, size or SHA256, so
   `--check` has nothing to skip.
 - A sealed lock needs all three on every entry.
@@ -139,8 +143,10 @@ The validator enforces each class:
 **Requests.** `nvke-os lock` resolves each (arch, layout) separately. Each
 request is:
 - the base and every group;
-- `kernel[arch]` and `bootloader[arch]`;
-- the layout's depends;
+- `kernel[arch]`;
+- a rendered request package that depends on `bootloader[arch]` and the
+  layout's depends as written, so apt honours their version constraints and
+  alternatives. It is dropped from the answer;
 - every `Essential: yes` and `Priority: required` package. apt resolves against
   an empty dpkg status, so it would otherwise never list debootstrap's base
   (`bash`, `dash`, `base-files`).
@@ -148,8 +154,15 @@ request is:
 **How apt runs.**
 - `apt-get install -s` with Recommends on, as the installer's image has them.
   Without Recommends, only about 350 of today's 719 packages match.
-- A scratch root: its own `Dir::Etc` and `Dir::State`, an empty status and
-  `APT::Architecture=<arch>`.
+- A scratch root: an empty dpkg status, `APT::Architecture=<arch>`, and all of
+  apt's configuration in one file named by `APT_CONFIG`. apt reads that file
+  before `apt.conf.d`, and it points `Dir::Etc::Parts` into the scratch root,
+  so the image's own snippets (Docker's gzipped indexes among them) never apply.
+- Our debs and the rendered metapackages are flat repositories in the scratch
+  root. Rendered packages exist only as stanzas: a simulated install never
+  downloads, so they need no `.deb`.
+- `apt-get update --error-on=any`: a source that fails to fetch fails the lock,
+  rather than resolving without it.
 - `Filename`, `Size` and `SHA256` come from the Packages stanzas in the scratch
   root's lists. `--print-uris` may report a different hash.
 
@@ -184,8 +197,17 @@ request is:
 **Kubernetes catalog.**
 - Catalog debs sit in the same lists, marked `component: kubernetes` and
   `stream`. They are in no layout's expected set.
-- Lock also simulates the base plus each catalog package. It fails if the
-  closure needs anything outside main and the catalog.
+- Lock also simulates each catalog package on top of each layout's request. It
+  fails if the closure needs anything outside that layout and the catalog, or
+  if the package collides with another source. A CNI deb resolves next to the
+  newest Kubernetes stream, as a node installs it: its images deb needs
+  `containerd | nvke-kubeadm-distro`, and alone apt would pick Ubuntu's
+  containerd.
+- Every stream a component lock holds for the architecture
+  (`<dir>/<arch>/[v]<version>.lock`) must have its debs, or lock fails with
+  `INPUT-MISSING` rather than leave the stream out.
+- A catalog deb for a stream with no component lock, such as one left over
+  from an older build, fails with `USAGE` rather than join the catalog.
 
 - The spec lists no Kubernetes or CNI versions (#2209). The catalog is exactly
   what the kubeadm-distro and CNI component locks under `inputs.locks` hold.
@@ -200,20 +222,21 @@ The check stops at the first failure:
 
 1. Parse strictly (`ParseLockStrict`). A committed lock must not carry `seal`.
 2. Compare `metadata.spec` with the spec's digest. On a mismatch it fails with
-   "spec changed; run `nvke-os lock`".
-3. Check each `inputs.locks[].sha256` against its file. The set of files must
-   match what the spec's lock directories hold.
-4. Fetch the snapshot's `InRelease`.
-   - A 404 or 410 means the snapshot is past retention.
-   - A network failure is `UNAVAILABLE` (30).
-5. Re-resolve at the pinned snapshot, mirror digests and resolver image. The
-   result must be byte-identical to the committed file. Print a per-package
-   report.
+   "the spec changed since the lock was written; run nvke-os lock".
+3. Check each `inputs.locks[].sha256` against its file. The set of `*.lock`
+   files must match what the spec's lock directories hold.
+4. Re-resolve at the pinned snapshot. The result must be byte-identical to the
+   committed file, or the check prints a per-package report. If the snapshot's
+   `InRelease` answers 404 or 410, the snapshot is past retention; any other
+   fetch failure is `UNAVAILABLE` (30).
 
-`nvke-os lock` keeps the pinned snapshot. Only `--snapshot <id|latest>` moves it,
-so a spec edit never drags in upstream churn.
+With `--arch`, step 4 resolves and compares that architecture's packages only.
+Step 3 still checks every component lock file, whatever its architecture.
 
-**Proposed exit codes (40–47).**
+`nvke-os lock` keeps the pinned snapshot. Only `--snapshot <id>` moves it, so a
+spec edit never drags in upstream churn.
+
+**Exit codes (40–47).** 46 is reserved for publish.
 
 | Exit | Code | When |
 |---|---|---|
@@ -221,10 +244,10 @@ so a spec edit never drags in upstream churn.
 | 41 | `SNAPSHOT-EXPIRED` | The snapshot is gone |
 | 42 | `LOCK-UNRESOLVABLE` | apt cannot satisfy an (arch, layout) or a stream |
 | 43 | `LOCK-SCHEMA` | The lock is malformed, has an unknown major version, or a committed lock is sealed |
-| 44 | `INPUT-MOVED` | A mirror or component lock file changed |
+| 44 | `INPUT-MOVED` | A mirror or component lock file changed, or a deb doesn't match the hash its component lock pins |
 | 45 | `LOCK-CONFLICT` | One (name, arch) resolved to two versions |
 | 46 | `CHECKSUM` | Publish found a deb that doesn't match the lock |
-| 47 | `INPUT-MISSING` | A local deb or lock file is absent |
+| 47 | `INPUT-MISSING` | A local deb or lock file is absent, or a locked stream has no deb |
 
 ## Format rules
 
@@ -233,9 +256,36 @@ so a spec edit never drags in upstream churn.
   hash with one `e` as `+Inf` and `0123` as `83`; the tests pin the first case.
 - **Layout.** Key order is fixed, lines end in LF, the file ends with a newline,
   and there are no timestamps. The output is deterministic.
-- **Collapsing the diff.** Once the first lock is committed, `.gitattributes`
-  should mark `os-image/release/*.lock.yaml` as `linguist-generated`, so GitHub
-  collapses the diff.
+- **Collapsing the diff.** `.gitattributes` marks `os-image/release/*.lock.yaml`
+  as `linguist-generated`, so GitHub collapses the diff.
+
+## Running it
+
+`nvke-os lock` runs inside the series' `ubuntu` image, pinned by digest in
+`packer/scripts/lock.sh`. It needs Docker and the debs a bake builds:
+
+```bash
+make -C os-image lock SERIES=26.04                 # relock from packer/artifacts
+make -C os-image lock SERIES=26.04 LOCK_ARCHS=arm64 # one architecture; keeps the other
+make -C os-image lock SERIES=26.04 LOCK_SNAPSHOT=20261201T000000Z  # move the snapshot
+make -C os-image lock-check SERIES=26.04            # what CI runs
+```
+
+- `LOCK_DEBS` points at another directory of built debs. `lock.sh` files each
+  under its spec input by name.
+- Our debs build on their own architecture (kubeadm-distro runs `kubeadm`), so
+  each architecture is usually locked on its own host. With no `LOCK_ARCHS`,
+  `lock.sh` resolves the architectures the debs cover.
+- Relocking one architecture keeps the committed others, and says so. It
+  refuses when the snapshot or resolver moves, since the kept packages were
+  resolved with the old one: that needs every architecture's debs at once.
+- `LOCK_SNAPSHOT` applies to `lock` only; `lock-check` uses the committed
+  snapshot.
+- The base image has no CA certificates. `lock.sh` copies the host's bundle in,
+  or installs `ca-certificates` in the container. They secure the transport
+  only: apt verifies the archive by its signature.
+- CI runs `lock-check` in every non-FDE image leg, for that leg's series and
+  architecture, after the bake has built the debs.
 
 ## Compatibility
 

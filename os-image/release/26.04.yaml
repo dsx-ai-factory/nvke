@@ -38,7 +38,8 @@ spec:
   # Installed by the installer for UEFI boot, so they are content too.
   bootloader:
     amd64: [grub-efi-amd64, grub-efi-amd64-signed, shim-signed, efibootmgr, mokutil]
-    arm64: [grub-efi-arm64, grub-efi-arm64-signed, shim-signed, efibootmgr, mokutil]
+    # The 26.04 installer also adds flash-kernel on arm64.
+    arm64: [grub-efi-arm64, grub-efi-arm64-signed, shim-signed, efibootmgr, mokutil, flash-kernel]
 
   packages:
     base:
@@ -63,6 +64,8 @@ spec:
         - nvke-agent
         - spire-agent
         - nvke-node-sysconfig     # system settings; built from this commit (#2200)
+        - nvke-node-boot          # serial console setup; built from this commit (#2437)
+        - nvke-node-identity      # orders nvke-agent after SPIRE; built from this commit (#2442)
         - nvke-cni-calico-manifests-3.30.1
         - doca-openvswitch-switch   # replaces Ubuntu's rdma-core libraries
         - lvm2

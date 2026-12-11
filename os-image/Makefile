@@ -136,7 +136,7 @@ notices-check: ## Verify THIRD_PARTY_NOTICES.md is up to date. (advisory; not in
 		exit 1; \
 	fi
 
-.PHONY: image image-native test-qemu
+.PHONY: image image-native test-qemu lock lock-check
 ARCH ?= amd64
 VARIANT ?= non-fde
 
@@ -146,6 +146,21 @@ image: ## Bake with native or Nix-path package builds (ARCH=amd64|arm64, VARIANT
 
 image-native: ## Bake with native Linux KVM; fail if acceleration is unavailable.
 	$(MAKE) image REQUIRE_ACCELERATION=1
+
+##@ Release lock
+
+SERIES ?= 26.04
+# Built debs, as a bake leaves them; LOCK_ARCHS=amd64 relocks one architecture,
+# and LOCK_SNAPSHOT moves the Ubuntu snapshot (a first lock needs it).
+LOCK_DEBS ?= packer/artifacts
+LOCK_ARCHS ?=
+LOCK_SNAPSHOT ?=
+
+lock: ## Resolve release/$(SERIES).yaml into its lock in the series' pinned ubuntu image (needs Docker and LOCK_DEBS).
+	LOCK_SNAPSHOT=$(LOCK_SNAPSHOT) bash ./packer/scripts/lock.sh $(SERIES) lock $(LOCK_DEBS) $(LOCK_ARCHS)
+
+lock-check: ## Fail unless release/$(SERIES).lock.yaml reproduces (same variables as lock).
+	bash ./packer/scripts/lock.sh $(SERIES) check $(LOCK_DEBS) $(LOCK_ARCHS)
 
 test-qemu: ## Test QEMU selection, the build entrypoint and the macOS package-build driver, without a VM.
 	bash ./packer/scripts/qemu-arch-test.sh
