@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	api "github.com/dsx-ai-factory/nvke/controller/api"
 )

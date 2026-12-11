@@ -134,6 +134,8 @@ linters:
           deny:
             - pkg: github.com/pkg/errors
               desc: "use stdlib instead"
+            - pkg: gopkg.in/yaml.v3
+              desc: "archived; use go.yaml.in/yaml/v3"
     forbidigo:
       forbid:
         - pattern: '^(fmt\.Print(|f|ln)|print|println)$'
