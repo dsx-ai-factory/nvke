@@ -45,8 +45,10 @@ nfpm: $(NFPM_BIN) ## Build the pinned nfpm (goreleaser) into ./bin.
 clean: ## Remove the built tools.
 	rm -rf $(BIN_DIR)
 
+# nfpm is a build-host tool. Built without cgo it is static and runs on any
+# Linux, including a NixOS guest without nix-ld, even with CC exported.
 $(NFPM_BIN):
-	@GOBIN=$(dir $(NFPM_BIN)) $(GO) install github.com/goreleaser/nfpm/v2/cmd/nfpm@v$(NFPM_VERSION)
+	@CGO_ENABLED=0 GOBIN=$(dir $(NFPM_BIN)) $(GO) install github.com/goreleaser/nfpm/v2/cmd/nfpm@v$(NFPM_VERSION)
 
 ##@ Checks
 
