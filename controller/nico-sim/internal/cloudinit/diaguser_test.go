@@ -59,6 +59,22 @@ func TestInjectDiagUser(t *testing.T) {
 		require.Len(t, users, 2)
 	})
 
+	t.Run("preserves quotes inside jinja expressions", func(t *testing.T) {
+		userData := strings.Join([]string{
+			"## template: jinja",
+			"#cloud-config",
+			`hostname: "{{ ds.meta_data.local_hostname | default('node') }}"`,
+			`fqdn: '{{ ds.meta_data.local_hostname | default("node") }}'`,
+			"",
+		}, "\n")
+		result := InjectDiagUser(userData, "nico-diag", "secret")
+
+		require.Contains(t, result, `"{{ ds.meta_data.local_hostname | default('node') }}"`)
+		require.Contains(t, result, `'{{ ds.meta_data.local_hostname | default("node") }}'`)
+		require.NotContains(t, result, "''node''")
+		require.NotContains(t, result, `\"node\"`)
+	})
+
 	t.Run("header only cloud-config", func(t *testing.T) {
 		userData := "## template: jinja\n#cloud-config"
 		result := InjectDiagUser(userData, "nico-diag", "secret")

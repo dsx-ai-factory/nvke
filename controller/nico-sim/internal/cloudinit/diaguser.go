@@ -18,43 +18,105 @@ func InjectDiagUser(userData, user, password string) string {
 		return userData
 	}
 
-	var cfg map[string]interface{}
-	if err := yaml.Unmarshal([]byte(body), &cfg); err != nil {
+	// Mutate the YAML node tree rather than a decoded map: cloud-init renders
+	// Jinja before parsing YAML, so map round-tripping would drop commented
+	// Jinja statements, reorder keys, and re-quote scalars (e.g. turning
+	// single quotes inside {{ ... }} into '').
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(body), &doc); err != nil {
 		return userData // unparseable, return unchanged
 	}
-	if cfg == nil {
-		cfg = make(map[string]interface{})
+	root := mappingRoot(&doc)
+	if root == nil {
+		return userData
 	}
 
-	diagUser := map[string]interface{}{
+	var diagUserNode yaml.Node
+	if err := diagUserNode.Encode(map[string]any{
 		"name":              user,
 		"plain_text_passwd": password,
 		"lock_passwd":       false,
 		"sudo":              "ALL=(ALL) NOPASSWD:ALL",
 		"shell":             "/bin/bash",
+	}); err != nil {
+		return userData
 	}
 
 	// Merge into existing users list or create one.
-	if existing, ok := cfg["users"].([]interface{}); ok {
-		cfg["users"] = append(existing, diagUser)
+	if usersVal := findMappingValue(root, "users"); usersVal != nil && usersVal.Kind == yaml.SequenceNode {
+		usersVal.Content = append(usersVal.Content, &diagUserNode)
 	} else {
 		// "default" preserves the image's default user (e.g. dgxc-admin).
-		cfg["users"] = []interface{}{"default", diagUser}
+		setMappingValue(root, "users", &yaml.Node{
+			Kind: yaml.SequenceNode,
+			Tag:  "!!seq",
+			Content: []*yaml.Node{
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "default"},
+				&diagUserNode,
+			},
+		})
 	}
 
 	// Ensure password auth is enabled for SSH.
-	cfg["ssh_pwauth"] = true
+	setMappingValue(root, "ssh_pwauth", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
 
-	out, err := yaml.Marshal(cfg)
+	out, err := yaml.Marshal(&doc)
 	if err != nil {
 		return userData
 	}
 	return header + string(out)
 }
 
+func mappingRoot(doc *yaml.Node) *yaml.Node {
+	switch {
+	case doc.Kind == 0 || len(doc.Content) == 0:
+		root := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		*doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root}}
+		return root
+	case doc.Content[0].Kind == yaml.ScalarNode && doc.Content[0].Tag == "!!null":
+		root := &yaml.Node{
+			Kind:        yaml.MappingNode,
+			Tag:         "!!map",
+			HeadComment: doc.Content[0].HeadComment,
+			FootComment: doc.Content[0].FootComment,
+		}
+		doc.Content[0] = root
+		return root
+	case doc.Content[0].Kind == yaml.MappingNode:
+		return doc.Content[0]
+	default:
+		return nil
+	}
+}
+
+func findMappingValue(m *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Kind == yaml.ScalarNode && m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
+}
+
+func setMappingValue(m *yaml.Node, key string, val *yaml.Node) {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Kind == yaml.ScalarNode && m.Content[i].Value == key {
+			val.HeadComment = m.Content[i+1].HeadComment
+			val.LineComment = m.Content[i+1].LineComment
+			val.FootComment = m.Content[i+1].FootComment
+			m.Content[i+1] = val
+			return
+		}
+	}
+	m.Content = append(m.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
+		val,
+	)
+}
+
 // SplitCloudConfigHeader splits leading cloud-init header lines (#cloud-config,
 // optionally preceded by "## template: jinja", plus immediately following
-// comment lines) from the YAML body.
+// comment or blank lines) from the YAML body.
 func SplitCloudConfigHeader(userData string) (header, body string, ok bool) {
 	ss := strings.Split(userData, "\n")
 
