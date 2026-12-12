@@ -221,12 +221,15 @@ func readDebs(ctx context.Context, run runner.Runner, dir string) ([]aptrepo.Deb
 // readDeb reads path's control fields with dpkg-deb.
 func readDeb(ctx context.Context, run runner.Runner, path string) (aptrepo.Deb, error) {
 	output, err := run.Run(ctx, runner.Cmd{Name: "dpkg-deb", Args: append([]string{"--field", path}, controlFields...)})
+	// Only dpkg-deb's exit status says the file is at fault. A missing
+	// dpkg-deb, a cancelled ctx or a signal is the host's failure.
+	var exit *exec.ExitError
 	switch {
 	case err == nil:
-	case errors.Is(err, exec.ErrNotFound) || ctx.Err() != nil:
-		return aptrepo.Deb{}, fmt.Errorf("reading %s: %w", path, err)
-	default:
+	case errors.As(err, &exit) && exit.Exited() && ctx.Err() == nil:
 		return aptrepo.Deb{}, fmt.Errorf("%w: dpkg-deb cannot read %s: %w", aptrepo.ErrInvalidInput, path, err)
+	default:
+		return aptrepo.Deb{}, fmt.Errorf("reading %s: %w", path, err)
 	}
 	fields := map[string]string{}
 	for line := range strings.Lines(string(output)) {

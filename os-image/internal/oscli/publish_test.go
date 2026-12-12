@@ -111,8 +111,8 @@ func allDebs(arch string) []fakeDeb {
 type fakes struct {
 	addErr, publishErr, signErr, keyErr, signerErr error
 	// noDpkgDeb makes dpkg-deb missing, and unreadable lays out a deb that
-	// dpkg-deb cannot read.
-	noDpkgDeb, unreadable bool
+	// dpkg-deb cannot read. killed has a signal kill every dpkg-deb.
+	noDpkgDeb, unreadable, killed bool
 }
 
 // publishFixture is one run's trees and fakes.
@@ -172,8 +172,11 @@ func newPublishFixture(t *testing.T, debs []fakeDeb, f fakes) *publishFixture {
 				return nil, fmt.Errorf("running dpkg-deb: %w", ctx.Err())
 			case f.noDpkgDeb:
 				return nil, fmt.Errorf("running dpkg-deb: %w", &exec.Error{Name: "dpkg-deb", Err: exec.ErrNotFound})
+			case f.killed:
+				return runner.Exec{}.Run(ctx, runner.Cmd{Name: "sh", Args: []string{"-c", "kill -KILL $$"}})
 			case path == unreadable:
-				return nil, fmt.Errorf("running dpkg-deb: exit status 2: dpkg-deb: error: '%s' is not a Debian format archive", path)
+				script := `echo "dpkg-deb: error: '$1' is not a Debian format archive" >&2; exit 2`
+				return runner.Exec{}.Run(ctx, runner.Cmd{Name: "sh", Args: []string{"-c", script, "sh", path}})
 			}
 			return out, nil
 		}),
@@ -601,6 +604,7 @@ func TestPublishErrors(t *testing.T) {
 			},
 			wantExit: 11, wantCode: "NVKE-OS-E-INPUT", wantStderr: "permission denied",
 		},
+		{name: "dpkg-deb killed by a signal", debs: all, fakes: fakes{killed: true}, wantExit: 40, wantCode: "NVKE-OS-E-REPOSITORY"},
 		{name: "the engine fails to add", debs: all, fakes: fakes{addErr: notInput}, wantExit: 40, wantCode: "NVKE-OS-E-REPOSITORY"},
 		{name: "the engine fails to publish", debs: all, fakes: fakes{publishErr: notInput}, wantExit: 40, wantCode: "NVKE-OS-E-REPOSITORY"},
 		{name: "the signer fails to sign", debs: all, fakes: fakes{signErr: notInput}, wantExit: 40, wantCode: "NVKE-OS-E-REPOSITORY"},
