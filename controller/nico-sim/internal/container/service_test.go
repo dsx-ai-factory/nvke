@@ -120,7 +120,7 @@ esac
 	}
 }
 
-// The fake Docker records the arguments of `docker create`, one per line.
+// TestUnit_CreateInstanceNodeFlags checks the arguments the fake Docker records for `docker create`, one per line.
 func TestUnit_CreateInstanceNodeFlags(t *testing.T) {
 	const instanceID = "0123456789abcdef"
 	inspect := testInspect(instanceID)
