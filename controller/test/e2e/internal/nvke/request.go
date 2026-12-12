@@ -179,7 +179,8 @@ var (
 	capdControlPlaneConfigJSON []byte
 )
 
-func containerCAPIReadyCommands() []string {
+// ContainerCAPIReadyCommands prepares a container-backed CAPI node for kubeadm.
+func ContainerCAPIReadyCommands() []string {
 	var commands []string
 	// Cloud-init replaces the agent arguments baked into the container node image.
 	// Restore the E2E bundle source before kubeadm init needs it for CNI installation.
@@ -314,7 +315,7 @@ func buildNicoForgeRequest(spec ClusterSpec) (api.CreateClusterRequest, error) {
 func containerNodePayloads(controlPlane bool) NodePayloads {
 	return NodePayloads{
 		IPXEScript:         fmt.Sprintf("#!ipxe\necho local-nico-%s\n", nodeRole(controlPlane)),
-		PreKubeadmCommands: containerCAPIReadyCommands(),
+		PreKubeadmCommands: ContainerCAPIReadyCommands(),
 	}
 }
 
@@ -588,7 +589,7 @@ func buildCAPDControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControlPla
 	if cfg.Infra == nil {
 		return nil, fmt.Errorf("CAPD control plane config skeleton is missing infra.machineTemplate")
 	}
-	cfg.Infra.PreKubeadmCommands = containerCAPIReadyCommands()
+	cfg.Infra.PreKubeadmCommands = ContainerCAPIReadyCommands()
 	if err := setMapPath(cfg.Infra.MachineTemplate, spec.CAPDNodeImage, capiSpecKey, "template", capiSpecKey, "customImage"); err != nil {
 		return nil, fmt.Errorf("setting control plane custom image: %w", err)
 	}
@@ -620,7 +621,7 @@ func buildCAPDNodePool(spec NodePoolSpec, nodeImage string) (api.NodePoolCreateC
 	if pool.Infra == nil {
 		return api.NodePoolCreateConfig{}, fmt.Errorf("CAPD node pool skeleton is missing infra.machineTemplate")
 	}
-	pool.Infra.PreKubeadmCommands = containerCAPIReadyCommands()
+	pool.Infra.PreKubeadmCommands = ContainerCAPIReadyCommands()
 	if err := setMapPath(pool.Infra.MachineTemplate, nodeImage, capiSpecKey, "template", capiSpecKey, "customImage"); err != nil {
 		return api.NodePoolCreateConfig{}, fmt.Errorf("setting custom image: %w", err)
 	}

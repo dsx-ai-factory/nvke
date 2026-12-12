@@ -11,8 +11,6 @@
 # Self-hosted runners do not receive pull_request events. copy-pr-bot mirrors a
 # vetted pull request head to pull-request/<number>; the push of that same commit
 # is the security boundary and trigger used by the other self-hosted checks.
-# Run this gate only when controller, agent, or root Makefile changes can affect
-# the CAPD lifecycle exercised here.
 
 name: CAPD E2E
 
@@ -44,6 +42,8 @@ on:
       - "!controller/hack/stage-nico-vms-image.sh"
       - "!controller/hack/capnico-*.sh"
       - "!controller/hack/dsx-identity-exchange-mock/**"
+      # These specs use the Cluster Service APIs and run in its CAPD workflow.
+      - "!controller/test/e2e/cluster_service*_test.go"
       - "auth/**"
       - "agent/**"
       - Makefile

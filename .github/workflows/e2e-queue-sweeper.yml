@@ -70,6 +70,7 @@ jobs:
           }
           lanes=(
             capd-e2e.yml
+            capd-cluster-service-e2e.yml
             nico-e2e.yml
             capd-dsx-identity-exchange-e2e.yml
             local-entrypoint-e2e.yml
@@ -113,6 +114,7 @@ jobs:
           }
           lanes=(
             capd-e2e.yml
+            capd-cluster-service-e2e.yml
             nico-e2e.yml
             capd-dsx-identity-exchange-e2e.yml
             local-entrypoint-e2e.yml

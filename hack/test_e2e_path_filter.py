@@ -111,7 +111,16 @@ class DecideTest(unittest.TestCase):
         # (lane, files that must run it, files that must not)
         cases = [
             ("nico-e2e.yml", ["controller/internal/workflows/provision.go"], ["cli/cmd/nvkectl/main.go", "os-image/efi/mkosi.conf"]),
-            ("capd-e2e.yml", ["cli/internal/nvkectl/create.go"], ["cli/internal/bootstrap/plan.go", "controller/docs/capd.md"]),
+            ("capd-e2e.yml", [".github/workflows/capd-e2e.yml", "cli/internal/nvkectl/create.go",
+                              "deploy/nvke-deploy.sh", "controller/api/openapi.yaml"],
+             [".github/workflows/capd-cluster-service-e2e.yml", "cli/internal/bootstrap/plan.go",
+              "controller/docs/capd.md", "cluster-service/Tiltfile",
+              "controller/test/e2e/cluster_service_test.go", "controller/test/e2e/cluster_service_client_test.go"]),
+            ("capd-cluster-service-e2e.yml", [".github/workflows/capd-cluster-service-e2e.yml",
+                                              "cluster-service/Tiltfile", "cluster-service/chart/values.yaml",
+                                              "controller/test/e2e/cluster_service_test.go", "controller/api/openapi.yaml"],
+             [".github/workflows/capd-e2e.yml", "cli/internal/nvkectl/create.go", "deploy/nvke-deploy.sh",
+              "cluster-service/docs/helm-installation.md"]),
             ("capd-dsx-identity-exchange-e2e.yml", ["agent/cmd/agent/main.go"], ["controller/docs/identity.md", "cluster-service/api/types.go"]),
             ("nico-vms-e2e.yml", ["controller/test/e2e/nico_vms_test.go"], ["controller/internal/server/server.go"]),
             ("local-entrypoint-e2e.yml", ["controller/Tiltfile"], ["controller/internal/server/server.go"]),
@@ -122,7 +131,9 @@ class DecideTest(unittest.TestCase):
         ]
         for lane, run, skip in cases:
             with self.subTest(lane=lane):
-                self.assertEqual(decide(WORKFLOWS / lane, run), "true")
+                for path in run:
+                    with self.subTest(path=path):
+                        self.assertEqual(decide(WORKFLOWS / lane, [path]), "true")
                 self.assertEqual(decide(WORKFLOWS / lane, skip), "false")
                 self.assertEqual(decide(WORKFLOWS / lane, ["docs/index.yml", "README.md"]), "false", "docs-only")
 
@@ -134,7 +145,7 @@ class DecideTest(unittest.TestCase):
                 self.assertEqual(decide(WORKFLOWS / lane, ["hack/e2e-path-filter.py"]), "true")
 
     def test_shared_kind_action_runs_every_lane_that_uses_it(self):
-        lanes = ["nico-e2e.yml", "nico-vms-e2e.yml", "capd-e2e.yml", "capd-dsx-identity-exchange-e2e.yml",
+        lanes = ["nico-e2e.yml", "nico-vms-e2e.yml", "capd-e2e.yml", "capd-cluster-service-e2e.yml", "capd-dsx-identity-exchange-e2e.yml",
                  "local-entrypoint-e2e.yml", "nvkectl-bootstrap-e2e.yml"]
         for lane in lanes:
             with self.subTest(lane=lane):
@@ -157,6 +168,7 @@ class DecideTest(unittest.TestCase):
         ]
         broad_lanes = [
             "capd-e2e.yml",
+            "capd-cluster-service-e2e.yml",
             "capd-dsx-identity-exchange-e2e.yml",
             "nico-e2e.yml",
             "nvkectl-bootstrap-e2e.yml",

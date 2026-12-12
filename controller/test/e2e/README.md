@@ -1165,6 +1165,30 @@ To iterate faster, run a single filter instead:
 LOCAL_NKE_E2E_LABEL_FILTER="capd && cp-controller" make test-e2e-capd-local
 ```
 
+### Cluster Service create and view on CAPD
+
+The [CAPD specs](cluster_service_test.go) verify that the Helm-installed tenant and operator APIs reject anonymous requests.
+They publish and discover an offering, create and list a cluster, read it by UID, and verify control-plane node readiness and cluster deletion.
+[CI runs both specs on amd64 and arm64](../../../.github/workflows/capd-cluster-service-e2e.yml).
+
+With [Docker and `controller/.env.tilt`](../../README.md#first-run) configured, run from the repository root in Flox with Tilt stopped.
+
+```bash
+mkdir -p -m 700 controller/.local/cluster-service-inspect
+export CAPD_NODE_IMAGE=cwe-capd-kindest-node:cluster-service-post-init
+LOCAL_NVKE_E2E_REUSE_DOCKER_HOST=true CAPD_SPIRE_ATTESTATION_METHOD=joinToken \
+CURL_MAX_TIME=300 INSTALL_CNI_AFTER_INIT=true CAPD_KINDEST_NODE_IMAGE="$CAPD_NODE_IMAGE" \
+LOCAL_NKE_E2E_KUBECONFIG="$PWD/controller/.local/cluster-service-inspect/kubeconfig" \
+LOCAL_NKE_E2E_PROVIDERS='["capi_core","bgp-containers","capd","capd-reboot-controller",{"cluster-service":"../cluster-service/test/e2e/capd"}]' \
+LOCAL_NKE_E2E_LABEL_FILTER=cluster-service make test-e2e-backend-local
+```
+
+Once Cluster Service is installed, watch creation and deletion from a second terminal at the repository root.
+
+```bash
+kubectl --kubeconfig controller/.local/cluster-service-inspect/kubeconfig -n tenant-test get nvkeclusters --watch --output-watch-events
+```
+
 ### Release provisioning matrix
 
 The `nico-vms && releases` matrix gives each supported active release an

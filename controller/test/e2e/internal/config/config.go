@@ -23,6 +23,10 @@ type Config struct {
 	Cluster struct {
 		CAPDNodeImage string `json:"capdNodeImage"` // default "cwe-capd-kindest-node:local"
 	} `json:"cluster"`
+	ClusterService struct {
+		Namespace       string `json:"namespace"`
+		TenantNamespace string `json:"tenantNamespace"`
+	} `json:"clusterService"`
 	Lifecycle struct {
 		// SkipDelete keeps what a run created, pass or fail. On a lane that
 		// builds its own site it holds the site node too, since the tenants it
@@ -193,6 +197,8 @@ func Load(path string) (Config, error) {
 }
 
 func (c *Config) applyDefaults() {
+	setDefault(&c.ClusterService.Namespace, "cluster-service-system")
+	setDefault(&c.ClusterService.TenantNamespace, "tenant-test")
 	setDefault(&c.Cluster.CAPDNodeImage, "cwe-capd-kindest-node:local")
 
 	// The same repositories and archive names `gmake site-inputs` defaults
