@@ -128,4 +128,20 @@ func TestPrependBootcmd(t *testing.T) {
 			t.Error("expected userData unchanged when bootcmd is empty")
 		}
 	})
+
+	t.Run("jinja header with leading set comment", func(t *testing.T) {
+		userData := "## template: jinja\n#cloud-config\n# {% set nvke = {\"cluster_name\":\"test\"} %}\nruncmd:\n  - echo hello\n"
+		result := PrependBootcmd(userData, bootcmd)
+
+		wantPrefix := "## template: jinja\n#cloud-config\n# {% set nvke = {\"cluster_name\":\"test\"} %}\nbootcmd:"
+		if !strings.HasPrefix(result, wantPrefix) {
+			t.Errorf("expected bootcmd after jinja header, got:\n%s", result)
+		}
+		if got := strings.Count(result, "#cloud-config"); got != 1 {
+			t.Errorf("expected one #cloud-config directive, got %d:\n%s", got, result)
+		}
+		if !strings.Contains(result, "runcmd:") {
+			t.Error("expected original runcmd preserved")
+		}
+	})
 }
