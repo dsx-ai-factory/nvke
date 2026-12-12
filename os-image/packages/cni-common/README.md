@@ -7,7 +7,7 @@ Shared by [`cni-calico/`](../cni-calico/README.md) and
 |---|---|
 | `bundle-lib.sh` | Sourced by each `bundle.sh`: arguments, the lock file, and the images, pulled by digest or built from source, repacked deterministically |
 | `build-deb.sh` | Builds the content deb from the package's own spec and the images deb from the spec here |
-| `deb.mk` | The targets: `debs`, `bundle`, `lock`, `repro-check`, the pinned `crane` and `nfpm`, host checks |
+| `deb.mk` | The targets: `debs`, `clean-debs`, `bundle`, `lock`, `repro-check`, the pinned `crane` and `nfpm`, host checks |
 | `nfpm-images.yaml`, `postinst` | The images deb: one docker-archive under `/usr/lib/nvke/<cni>/<stream>/`, imported into containerd |
 
 A package is four things: a `Makefile` that sets `CNI`, `PRODUCT`, `VERSIONS`,

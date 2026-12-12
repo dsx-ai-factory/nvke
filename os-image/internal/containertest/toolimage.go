@@ -106,15 +106,9 @@ func buildToolImage(t testing.TB, rt, base, archive, tag string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Read through any symlink and hand the runtime a plain, world-readable
-	// copy: apt fetches as the unprivileged _apt user.
-	pem, err := os.ReadFile(ca)
+	caCopy, err := readableCopy(ca, t.TempDir())
 	if err != nil {
-		t.Fatalf("reading the CA bundle: %v", err)
-	}
-	caCopy := filepath.Join(t.TempDir(), "ca.crt")
-	if err := os.WriteFile(caCopy, pem, 0o644); err != nil {
-		t.Fatalf("copying the CA bundle: %v", err)
+		t.Fatal(err)
 	}
 	t.Logf("building %s from %s with %s from %s", tag, base, ToolPackages, archive)
 	pullMissing(t, rt, base)
@@ -196,6 +190,26 @@ func caBundle(candidates []string) (string, error) {
 	}
 	return "", fmt.Errorf("no CA bundle for the tool image build: SSL_CERT_FILE is not set and none of %s exists",
 		strings.Join(candidates, ", "))
+}
+
+// readableCopy copies the CA bundle at src, read through any symlink, to
+// dir/ca.crt and returns that path. The runtime gets a plain, world-readable
+// file: apt fetches as the unprivileged _apt user.
+func readableCopy(src, dir string) (string, error) {
+	pem, err := os.ReadFile(src)
+	if err != nil {
+		return "", fmt.Errorf("reading the CA bundle: %w", err)
+	}
+	dst := filepath.Join(dir, "ca.crt")
+	if err := os.WriteFile(dst, pem, 0o644); err != nil {
+		return "", fmt.Errorf("copying the CA bundle: %w", err)
+	}
+	// WriteFile's mode passes through the umask, and 077 leaves 0600. Chmod's
+	// does not.
+	if err := os.Chmod(dst, 0o644); err != nil {
+		return "", fmt.Errorf("making the CA bundle copy readable: %w", err)
+	}
+	return dst, nil
 }
 
 // lockedImage returns the ID of the image tagged tag, calling build first when

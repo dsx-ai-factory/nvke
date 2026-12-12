@@ -6,12 +6,14 @@ package containertest
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -194,6 +196,43 @@ func TestCABundle(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// TestReadableCopy is not parallel: the umask belongs to the whole process.
+func TestReadableCopy(t *testing.T) {
+	src := t.TempDir()
+	bundle := filepath.Join(src, "bundle.pem")
+	require.NoError(t, os.WriteFile(bundle, []byte("pem"), 0o600))
+	link := filepath.Join(src, "link.pem")
+	require.NoError(t, os.Symlink(bundle, link))
+
+	tests := []struct {
+		name  string
+		umask int
+		src   string
+	}{
+		{name: "a file, umask 022", umask: 0o022, src: bundle},
+		{name: "a file, umask 077", umask: 0o077, src: bundle},
+		{name: "a symlink, umask 077", umask: 0o077, src: link},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			old := syscall.Umask(tt.umask)
+			defer syscall.Umask(old)
+			got, err := readableCopy(tt.src, t.TempDir())
+			require.NoError(t, err)
+			info, err := os.Lstat(got)
+			require.NoError(t, err)
+			assert.True(t, info.Mode().IsRegular(), "a plain file, not a link")
+			assert.Equal(t, os.FileMode(0o644), info.Mode().Perm(), "readable by apt's _apt user")
+			content, err := os.ReadFile(got)
+			require.NoError(t, err)
+			assert.Equal(t, "pem", string(content))
+		})
+	}
+
+	_, err := readableCopy(filepath.Join(src, "missing.pem"), t.TempDir())
+	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 func TestToolImage(t *testing.T) {
