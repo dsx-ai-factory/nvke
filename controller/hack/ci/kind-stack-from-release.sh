@@ -178,7 +178,7 @@ done
 # The stack's workloads first, for a named failure; then every pod in the
 # stack's namespaces must be Running and Ready, nothing excluded.
 for target in deployment/nvke-controller:nvke-controller deployment/controller-manager:capnico-system statefulset/spire-server:spire-server \
-  statefulset/postgres-postgresql:postgres deployment/temporal-frontend:temporal deployment/temporal-history:temporal deployment/temporal-matching:temporal; do
+  deployment/postgres-postgresql:postgres deployment/temporal-frontend:temporal deployment/temporal-history:temporal deployment/temporal-matching:temporal; do
   kubectl -n "${target#*:}" rollout status "${target%%:*}" --timeout=5m || die "${target} is not ready"
 done
 not_ready() {
