@@ -1048,10 +1048,15 @@ A run also leaves the Linux binaries it built for the containers in
 `nvke-os-containertest-*` directories, and empty `nvke-os-test-lock-*.lock`
 files, under `$TMPDIR` (else `/tmp`).
 
-`go test` caches a passing result. The cache sees the code and the files and
-environment variables the tests read, not the runtime or its images, so a
-second run with nothing changed reports `(cached)` and starts no container. To
-force a rerun:
+`go test` caches a passing result. The cache key covers the test's own code,
+the environment variables it reads, and the size and modification time of the
+files it reads. It does not cover the runtime or its images, or the `nvke-os`
+binary that the publish tests build and run in the containers: `go test` does
+not see what that build read, such as `internal/oscli`. So a second run reports
+`(cached)` and starts no container when nothing changed, and also when only
+code reached through `cmd/nvke-os` changed. In CI every checkout gives the
+files the tests read a new modification time, so the tier always runs there.
+To force a rerun, as after an edit to `internal/oscli`:
 
 ```bash
 NVKE_OS_CONTAINER_RUNTIME=podman GO_TEST_FLAGS=-count=1 gmake -C os-image test
