@@ -138,9 +138,14 @@ case "$1" in
     echo container-id
     ;;
   inspect) printf '%%s' '%s' ;;
-  exec) cat >/dev/null ;;
+  exec)
+    case "$5" in
+      *'%s'*) echo ready; exit 0 ;;
+    esac
+    cat >/dev/null
+    ;;
 esac
-`, argsFile, inspect)
+`, argsFile, inspect, systemdControlSocketPath)
 			require.NoError(t, os.WriteFile(docker, []byte(fakeDocker), 0o755))
 			service, err := New(Config{
 				OrgID: "org", TenantID: "tenant", SiteID: "site", VPCID: "vpc", SubnetID: "subnet",
