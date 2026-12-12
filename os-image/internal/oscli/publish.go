@@ -77,7 +77,7 @@ func publishCommand(deps publish.Deps) *cli.Command {
 		Name:  "publish",
 		Usage: "build the image's signed local apt repository from the built debs",
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "debs", Usage: "directory holding the built .deb files (required)"},
+			&cli.StringFlag{Name: "debs", Usage: "directory holding the built .deb files, each built for --arch or all (required)"},
 			&cli.StringFlag{Name: "out", Usage: "directory to create the repository at; it must not exist (required)"},
 			&cli.StringFlag{Name: "version", Usage: "image version, as git describe prints it; the suite is nvke-<version> (required)"},
 			&cli.StringFlag{Name: "arch", Usage: "architecture to publish: amd64 or arm64 (required)"},

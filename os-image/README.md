@@ -780,7 +780,7 @@ nvke-os publish \
 
 | Flag | Required | Meaning |
 |---|---|---|
-| `--debs` | yes | Directory holding the built debs. |
+| `--debs` | yes | Directory holding the built debs, each built for `--arch` or `all`. A deb for another architecture is an input error. |
 | `--out` | yes | Directory to create the repository at. It must not exist; its parent must. |
 | `--version` | yes | Image version, as `git describe` prints it. The suite is `nvke-<version>`. |
 | `--arch` | yes | `amd64` or `arm64`, the suite's one architecture. |
@@ -887,7 +887,7 @@ A failure prints `nvke-os: [<code>] <message>` on stderr and exits:
 | 2 | `NVKE-OS-E-USAGE` | A required flag is missing, `--version`, `--arch` or `--format` is invalid, or the command line has an unknown flag or a stray argument. |
 | 11 | `NVKE-OS-E-INPUT` | Input the run cannot use; retrying unchanged fails the same way. `--out` exists or cannot be checked; `--out`'s parent is missing, is not a directory or cannot be checked; `--debs` is missing or holds no deb; `dpkg-deb` cannot read a deb, or the deb lacks `Package`, `Version` or `Architecture`; any catalog error: a missing lock, a locked package with no deb or more than one, a locked package's deb for another architecture, or a catalog deb that no selected lock names; a duplicate `Package` or a wrong `Architecture` in a component; a deb reprepro refuses, such as one with no `Section` or `Priority`; or `dpkg-deb`, `reprepro`, `gpg` or `gpgconf` is not on `PATH`. |
 | 31 | `NVKE-OS-E-TIMEOUT` | The run was cancelled, as by SIGINT or SIGTERM. Retrying may succeed. |
-| 40 | `NVKE-OS-E-REPOSITORY` | Any other failure of reprepro, gpg or the host, building, signing or writing the repository from accepted input. |
+| 40 | `NVKE-OS-E-REPOSITORY` | Any other failure of dpkg-deb, reprepro, gpg or the host, building, signing or writing the repository from accepted input, such as a dpkg-deb or reprepro killed by a signal. |
 
 ### Signing
 
