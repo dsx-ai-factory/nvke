@@ -172,6 +172,19 @@ func TestRepreproAddToolFailure(t *testing.T) {
 			wantUsable: true,
 		},
 		{
+			name:  "include killed by a signal",
+			fails: includeOfTools,
+			failWith: func(ctx context.Context, _ runner.Cmd) ([]byte, error) {
+				return runner.Exec{}.Run(ctx, runner.Cmd{Name: "sh", Args: []string{"-c", "kill -KILL $$"}})
+			},
+			check: func(t *testing.T, err error) {
+				var exit *exec.ExitError
+				require.ErrorAs(t, err, &exit)
+				assert.NotErrorIs(t, err, aptrepo.ErrInvalidInput, "a killed reprepro did not refuse the deb")
+				assert.Contains(t, err.Error(), unitTools.Path)
+			},
+		},
+		{
 			name:  "reprepro not on PATH",
 			fails: all,
 			failWith: func(ctx context.Context, _ runner.Cmd) ([]byte, error) {
