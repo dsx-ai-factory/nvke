@@ -3,12 +3,13 @@
 
 name: nvkectl install manifest e2e
 
-# Install the complete provisioned seed on Kind.
+# Install the seed and management-plane stacks on separate Kind clusters.
 on:
   pull_request:
     paths: &helmfile-smoke-paths
       - '.dockerignore'
       - '.github/actions/setup-kind/**'
+      - '.github/actions/setup-crane/**'
       - '.github/workflows/nvkectl-install-manifest-e2e.yml'
       - 'LICENSE'
       - 'Makefile'
@@ -20,7 +21,14 @@ on:
       - '**/go.sum'
       - 'hack/check-tool-version.sh'
       - 'cli/e2e/bootstrap-with-manifest/**'
-      - 'cli/internal/bootstrap/helmfile/**'
+      - 'cli/internal/helmfile/**'
+      - 'cli/internal/bootstrap/*.go'
+      - 'cli/internal/installmanifest/**'
+      - 'cli/internal/bootstrap/seedinstall/**'
+      - 'cli/internal/nvkedeploy/**'
+      - 'cli/internal/bootstrap/engine/**'
+      - 'cli/internal/ocifile/**'
+      - 'cli/internal/deploypath/registry.go'
       - 'cluster-api-provider-provisioned/**'
       - 'cli/internal/bootstrap/controllerdeploy/manifests/*-values.yaml'
       - 'cli/internal/bootstrap/manifest/bootstrap-manifest.yaml'
@@ -72,6 +80,7 @@ jobs:
             echo "kind=$kind"
             echo "kubectl=$kubectl"
             echo "helm=$helm"
+            echo "oras=$(make --no-print-directory print-ORAS_VERSION)"
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up Kind and kubectl
@@ -85,7 +94,15 @@ jobs:
         with:
           version: ${{ steps.versions.outputs.helm }}
 
-      - name: Set up clusterctl and Helmfile
+      - name: Set up crane
+        uses: ./.github/actions/setup-crane
+
+      - name: Set up ORAS
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128  # v2.0.4
+        with:
+          version: ${{ steps.versions.outputs.oras }}
+
+      - name: Set up clusterctl, Helmfile and Cosign
         run: |
           set -euo pipefail
           capi_version=$(make --no-print-directory print-CAPI_VERSION)
@@ -107,14 +124,18 @@ jobs:
           printf '%s  helmfile.tar.gz\n' "$helmfile_sha256" | sha256sum -c -
           tar -xzf helmfile.tar.gz helmfile
 
+          curl -fsSL --retry 5 --retry-all-errors -o cosign \
+            https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-arm64
+          echo 'c5d324e091826b0d7a78eb16fef316450b4eb9aaec045611c08ba06f5e73220a  cosign' | sha256sum -c -
+          chmod +x cosign
           echo "$bin" >> "$GITHUB_PATH"
 
-      - name: Build NVKE seed images
+      - name: Build NVKE stack images
         run: |
           docker build -t "$PROVIDER_IMAGE" -f cluster-api-provider-provisioned/Dockerfile .
           docker build -t "$CONTROLLER_IMAGE" -f controller/Dockerfile .
 
-      - name: Run Helmfile source-chart smoke test
+      - name: Run signed registry-to-Kind smoke test
         env:
           KIND_EXPERIMENTAL_PROVIDER: docker
         run: cli/e2e/bootstrap-with-manifest/helmfile-smoke.sh "$PROVIDER_IMAGE" "$CONTROLLER_IMAGE"

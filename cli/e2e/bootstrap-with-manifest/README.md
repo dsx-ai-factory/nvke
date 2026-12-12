@@ -1,10 +1,14 @@
-# Provisioned seed Helmfile
+# Provisioned seed and management-plane Helmfile smoke
 
 This fixture installs a seed for pre-provisioned hosts. Helmfile owns cert-manager, Cluster API core, both kubeadm providers, the provisioned infrastructure provider, PostgreSQL, Temporal, SPIRE CRDs, SPIRE and the NVKE controller. The controller API is exposed on NodePort 30080.
 
 A release producer can supply the files referenced by `helmfile.yaml` and archive the **contents** of that directory. The entrypoint is at the archive root. Chart archives and values travel with it. The fixture records the SHA-256 of every packaged chart in `charts.sha256` and checks them after extraction. The release names are the component names for install-time settings. Image selection belongs in the producer's chart values before packaging. When mapping the site's trust domain, set both `spire.global.spire.trustDomain` and `nvke-controller.spiffe.trustDomain` (release name followed by chart values path). The SPIRE registration for the controller service account derives its identity from that domain.
 
-Before syncing, provision these Secrets using the same database credential. The seed values use the PostgreSQL user `postgres` and database `nvke-controller`.
+Only one NVKE stack install can run on a target cluster at a time. The installer acquires the `kube-system/nvke-stack-install` Lease before preparing credentials and releases it after Helmfile stops. The target kubeconfig needs permission to get, create, update and delete Leases in `kube-system`. A second invocation encountering an active Lease exits immediately. A later retry reuses the existing database credentials.
+
+The holder renews the one-minute Lease every ten seconds. If it loses ownership or cannot renew for thirty seconds, it cancels the sync. After a crash, an installer that finds an expired Lease observes it for one more Lease duration before taking it over. This check protects a live holder when operator clocks differ.
+
+Before syncing each cluster, the installer provisions these three namespace-local Secrets from a cluster-specific database credential. The fixture uses the PostgreSQL user `postgres` and database `nvke-controller`.
 
 | Namespace | Secret | Keys |
 | --- | --- | --- |
@@ -14,7 +18,7 @@ Before syncing, provision these Secrets using the same database credential. The 
 
 ## Running the smoke test
 
-Use the Kind, clusterctl, Helm and Helmfile versions from `make/tool-versions.mk`, plus kubectl, Go, GNU Make, Docker, jq, mikefarah/yq v4, OpenSSL and shasum. From the repository root run
+Use the Kind, clusterctl, Helm and Helmfile versions from `make/tool-versions.mk`, plus kubectl, Go, GNU Make, Docker, crane, ORAS, Cosign v3.1.3, jq, mikefarah/yq v4, OpenSSL and shasum. From the repository root run
 
 ```sh
 provider=docker.io/library/cluster-api-provider-provisioned:helmfile-smoke
@@ -24,4 +28,14 @@ docker build -t "$controller" -f controller/Dockerfile .
 KIND_EXPERIMENTAL_PROVIDER=docker cli/e2e/bootstrap-with-manifest/helmfile-smoke.sh "$provider" "$controller"
 ```
 
-On macOS use `MAKE=gmake`. For a render alone, run `./stage-seed.sh <new-directory> <provider-image:tag> <controller-image:tag>` from this directory, then `helmfile --file <new-directory>/helmfile.yaml template --skip-deps`. Staging uses the pinned upstream inputs and local charts. The test archives and extracts this fixture, installs it through the internal Helmfile runner with an explicit Kind kubeconfig, checks controller readiness, and syncs again. Release publication, digest and signer verification, and management-plane provisioning have separate integration paths.
+On macOS use `MAKE=gmake`. For a render alone, run `./stage-seed.sh <new-directory> <provider-image:tag> <controller-image:tag>` from this directory, then `helmfile --file <new-directory>/helmfile.yaml template --skip-deps`. Staging uses the pinned upstream inputs and local charts. The smoke publishes two ten-release bundles in a disposable loopback registry. The management-plane fixture has a separate SPIRE trust domain and cluster name. The producer signs each single-layer artifact by manifest digest with a temporary Cosign key, prints both subjects and the public key fingerprint, and removes its source trees before starting the consumer.
+
+The smoke rejects a different signer before Kind creation. With the trusted key, it syncs the seed twice and checks the ten Helm revisions, workload readiness, controller SPIRE identity, Secret identities and database authentication over TCP. The provisioner creates a separate disposable Kind cluster and returns its kubeconfig. The installer tears down the seed and installs the verified management-plane bundle on the second cluster. The smoke checks that cluster's ten releases and SPIRE identity, verifies its independently generated database password, then stages only the site bundle and syncs the existing cluster to revision 2 before deleting it. Both clusters load the provider and NVKE controller images from the host Docker image store. Allow capacity for a running seed and a second Kind control plane during the handoff.
+
+## Internal bundle inputs
+
+`cli/internal/bootstrap.Install` accepts seed and optional management-plane repository/digest pairs, the operator's key policy, a caller-configured OCI store and a site provisioning callback. The fixture uses artifact type `application/vnd.nvke.install.v1` with layer type `application/vnd.nvke.helmfile.v1+gzip`. A local archive requires explicit unsigned mode and its pinned archive digest. The diagnostics report an unverified install for that role. OCI inputs always require a valid signature.
+
+`installmanifest.BundleSource.WithStagedBundles` verifies both roles before Kind creation. Both roles use a single literal `helmfile.yaml`, `charts.sha256` in shasum format, local packages in `charts/` and optional YAML files in `values/`. The profile supports the defaults and release fields used by this fixture. Both gzip input (150 MiB) and expanded tar (256 MiB, 4,096 tar entries) are bounded. `seedinstall` owns the temporary Kind cluster and its optional image loads. Both roles use `nvkedeploy.Installer.Install` to prepare the database Secrets on their own cluster and run `helmfile.Install`. A retry reads the password from the existing PostgreSQL Secret, fills in missing consumers, and reports an error if an existing consumer disagrees. The provisioner returns the site kubeconfig while the seed is live. When a management-plane bundle is selected, its staged files remain available through the site sync.
+
+For an existing cluster, select only `installmanifest.Selection.ManagementPlane` in `WithStagedBundles`. Inside its callback, pass the staged management-plane bundle and the existing cluster’s kubeconfig to `nvkedeploy.Installer.Install`. These shared packages and the Helmfile runner live directly under `cli/internal`.
