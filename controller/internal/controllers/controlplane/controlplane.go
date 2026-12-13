@@ -28,7 +28,7 @@ type controlPlane struct {
 }
 
 func (r *reconciler) controlPlaneReplacementBlocked(cluster db.Cluster) bool {
-	return !r.cfg.AllowControlPlaneWithoutVIP && strings.TrimSpace(cluster.APIEndpoint()) == ""
+	return !r.cfg.AllowControlPlaneWithoutVIP && !cluster.HasStableAPIEndpoint()
 }
 
 // readControlPlane reads the control plane from the database.

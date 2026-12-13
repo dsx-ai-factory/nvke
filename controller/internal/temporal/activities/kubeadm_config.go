@@ -179,6 +179,8 @@ func extraArgsOf(spec db.ControlPlaneConfigSpec) kubeadmconfig.ExtraArgs {
 		APIServer:         spec.APIServerExtraArgs,
 		ControllerManager: spec.ControllerManagerExtraArgs,
 		Scheduler:         spec.SchedulerExtraArgs,
+		// Set from the stored load balancer, which every snapshot carries.
+		LoadBalancedEndpoint: spec.LoadBalancer.IsUnmanaged(),
 	}
 }
 

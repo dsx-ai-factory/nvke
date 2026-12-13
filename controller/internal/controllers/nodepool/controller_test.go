@@ -740,6 +740,7 @@ func TestUnit_NodePoolControllerReplacementRequiresVIP(t *testing.T) {
 			{name: "control plane with VIP", controlPlane: true, vip: "172.31.0.10", wantCreate: true},
 			{name: "control plane with a kubeVIP load balancer", controlPlane: true, loadBalancer: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "172.31.0.10"}}, wantCreate: true},
 			{name: "control plane with an external endpoint", controlPlane: true, loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "172.31.0.11"}}, wantCreate: true},
+			{name: "control plane with an infrastructure endpoint", controlPlane: true, loadBalancer: &db.LoadBalancer{Infrastructure: &db.InfrastructureLoadBalancer{}}, wantCreate: true},
 			{name: "control plane with firstMachineIP", controlPlane: true, loadBalancer: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}}},
 			{name: "first control plane without VIP", controlPlane: true, bootstrap: true, wantCreate: true},
 			{name: "unchanged control plane without VIP", controlPlane: true, unchanged: true},

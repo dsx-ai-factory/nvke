@@ -366,7 +366,7 @@ type ConfigProfile struct {
 
 // ControlPlaneComponentConfig Arguments for one control-plane component.
 type ControlPlaneComponentConfig struct {
-	// ExtraArgs Flags for this component, as a map from flag name without the leading "--" to its value. A flag NVKE sets on the component is rejected. feature-gates is merged with the gates NVKE sets, and a gate that contradicts NVKE's is rejected, as are AllAlpha and AllBeta. Flags and gates are not checked against the Kubernetes version. A caller can set any flag NVKE doesn't set, including authentication and authorization flags.
+	// ExtraArgs Flags for this component, as a map from flag name without the leading "--" to its value. A flag NVKE sets on the component is rejected, except the API server's shutdown-delay-duration, which replaces NVKE's default. feature-gates is merged with the gates NVKE sets, and a gate that contradicts NVKE's is rejected, as are AllAlpha and AllBeta. Flags and gates are not checked against the Kubernetes version. A caller can set any flag NVKE doesn't set, including authentication and authorization flags.
 	ExtraArgs map[string]string `json:"extraArgs,omitempty"`
 }
 
@@ -578,7 +578,7 @@ type CreateClusterControlPlaneConfig struct {
 	LaunchLayer *LaunchLayerControlPlaneProvider `json:"launchLayer,omitempty"`
 
 	// LoadBalancer Determines how the Kubernetes API endpoint is configured. Set exactly one
-	// of `external`, `kubeVIP` or `firstMachineIP` during cluster creation.
+	// of `external`, `kubeVIP`, `firstMachineIP` or `infrastructure` during cluster creation.
 	// The deprecated top-level `controlPlaneVIP` may be sent with `kubeVIP` or
 	// `external` only when it equals their address. When neither `controlPlaneVIP`
 	// nor `controlPlaneConfig.loadBalancer` is provided, the first control-plane
@@ -917,6 +917,9 @@ type InfraNodeSetProvider struct {
 	PreKubeadmCommands []string `json:"preKubeadmCommands,omitempty"`
 }
 
+// InfrastructureLoadBalancer Use the endpoint that the Cluster API infrastructure provider reports, for a cluster with `infra`.
+type InfrastructureLoadBalancer = map[string]interface{}
+
 // KubeVIPLoadBalancer A virtual IP that NVKE uses as the API server endpoint and advertises over
 // BGP with a managed kube-vip instance. This mode has the same behavior as the deprecated
 // `controlPlaneVIP` setting and permits scaling up above one node, upgrades, and node replacement.
@@ -1158,7 +1161,7 @@ type ListReleasesResponse struct {
 }
 
 // LoadBalancer Determines how the Kubernetes API endpoint is configured. Set exactly one
-// of `external`, `kubeVIP` or `firstMachineIP` during cluster creation.
+// of `external`, `kubeVIP`, `firstMachineIP` or `infrastructure` during cluster creation.
 // The deprecated top-level `controlPlaneVIP` may be sent with `kubeVIP` or
 // `external` only when it equals their address. When neither `controlPlaneVIP`
 // nor `controlPlaneConfig.loadBalancer` is provided, the first control-plane
@@ -1176,6 +1179,9 @@ type LoadBalancer struct {
 	// unless the controller deployment enables the development-only
 	// `allowControlPlaneWithoutVIP` setting.
 	FirstMachineIP *FirstMachineIPLoadBalancer `json:"firstMachineIP,omitempty"`
+
+	// Infrastructure Use the endpoint that the Cluster API infrastructure provider reports, for a cluster with `infra`.
+	Infrastructure *InfrastructureLoadBalancer `json:"infrastructure,omitempty"`
 
 	// KubeVIP A virtual IP that NVKE uses as the API server endpoint and advertises over
 	// BGP with a managed kube-vip instance. This mode has the same behavior as the deprecated

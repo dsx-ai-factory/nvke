@@ -124,6 +124,14 @@ func (a *Activities) kubeadmJoin(ctx context.Context, node db.Node) (KubeadmJoin
 	joinConfig.KubernetesVersion = cluster.KubernetesVersion
 	joinConfig.SystemReservedMemory = nodePool.SystemReservedMemory
 	joinConfig.KubeReservedMemory = nodePool.KubeReservedMemory
+	if node.ControlPlane {
+		extraArgs, argsErr := a.controlPlaneExtraArgs(ctx, cluster, node)
+		if argsErr != nil {
+			return KubeadmJoinResult{}, argsErr
+		}
+		joinConfig.LoadBalancedEndpoint = extraArgs.LoadBalancedEndpoint
+		joinConfig.APIServerShutdownDelay = extraArgs.APIServerShutdownDelay()
+	}
 
 	if authn := a.clusterAuthentication(cluster); node.ControlPlane && authn.Needed() {
 		joinConfig.AuthenticationConfig, err = kubeadmconfig.BuildClusterAuthenticationConfig(ctx, a.k8sClient, authn)

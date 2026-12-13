@@ -114,6 +114,10 @@ func (config *InitConfig) Render() (*BootstrapArtifacts, error) {
 	if err := applyExtraArgs(&clusterConfig, cfg.KubernetesVersion, cfg.ExtraArgs); err != nil {
 		return nil, fmt.Errorf("applying control-plane extraArgs: %w", err)
 	}
+	terminationGrace, err := apiServerTerminationGrace(cfg.ExtraArgs.LoadBalancedEndpoint, cfg.ExtraArgs.APIServerShutdownDelay())
+	if err != nil {
+		return nil, fmt.Errorf("applying control-plane extraArgs: %w", err)
+	}
 
 	initDocument, clusterDocument := initKubeadmDocuments(initConfig, clusterConfig, cfg.KubernetesVersion)
 	configYAML, err := renderYAMLDocuments(
@@ -130,7 +134,7 @@ func (config *InitConfig) Render() (*BootstrapArtifacts, error) {
 		ConfigYAML: configYAML,
 		Files: []File{
 			kubeletConfigurationPatch(cfg.SystemReservedMemory, cfg.KubeReservedMemory),
-			apiServerTerminationGracePatch(),
+			apiServerTerminationGracePatch(terminationGrace),
 			apiServerAuditPolicyFile(),
 		},
 	}
@@ -255,7 +259,7 @@ func clusterConfiguration(config *InitConfig) kubeadmv1beta3.ClusterConfiguratio
 				bindAddressFlag:                           defaultBindAddress,
 				"service-account-extend-token-expiration": defaultServiceAccountExtendTokenExpiration,
 				"tls-cipher-suites":                       defaultTLSCipherSuites,
-				"shutdown-delay-duration":                 defaultAPIServerShutdownDelay,
+				shutdownDelayFlag:                         nvkeAPIServerShutdownDelay(config.ExtraArgs.LoadBalancedEndpoint),
 				"shutdown-send-retry-after":               defaultAPIServerShutdownRetry,
 				"shutdown-watch-termination-grace-period": defaultAPIServerShutdownWatch,
 			},

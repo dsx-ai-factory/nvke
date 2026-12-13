@@ -125,6 +125,16 @@ func (c Cluster) APIEndpoint() string {
 	return c.ControlPlaneConfig.ControlPlaneConfigSpec.APIEndpoint()
 }
 
+// HasStableAPIEndpoint reports whether the cluster's API endpoint outlives each control-plane node.
+func (c Cluster) HasStableAPIEndpoint() bool {
+	return c.ControlPlaneConfig.LoadBalancer.HasStableEndpoint()
+}
+
+// HasUnmanagedLoadBalancer reports whether the cluster's API endpoint is a load balancer that NVKE does not manage.
+func (c Cluster) HasUnmanagedLoadBalancer() bool {
+	return c.ControlPlaneConfig.LoadBalancer.IsUnmanaged()
+}
+
 // HasManagedKubeVIP reports whether NVKE configures kube-vip for the cluster.
 func (c Cluster) HasManagedKubeVIP() bool {
 	return c.ControlPlaneConfig.ControlPlaneConfigSpec.HasManagedKubeVIP()

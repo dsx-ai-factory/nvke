@@ -49,6 +49,10 @@ func TestGetAPIEndpointFromCreateRequest(t *testing.T) {
 			req:  lbRequest(&api.LoadBalancer{FirstMachineIP: &api.FirstMachineIPLoadBalancer{}}, ""),
 		},
 		{
+			name: "infrastructure has no address",
+			req:  infraLBRequest(""),
+		},
+		{
 			name: "external host is trimmed",
 			req:  lbRequest(&api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: " 172.31.0.11 "}}, ""),
 			want: "172.31.0.11",
@@ -71,7 +75,7 @@ func TestGetAPIEndpointFromCreateRequest(t *testing.T) {
 		{
 			name:    "empty loadBalancer",
 			req:     lbRequest(&api.LoadBalancer{}, ""),
-			wantErr: "exactly one of external, kubeVIP or firstMachineIP",
+			wantErr: "exactly one of external, kubeVIP, firstMachineIP or infrastructure",
 		},
 		{
 			name: "external and kubeVIP",
@@ -99,6 +103,16 @@ func TestGetAPIEndpointFromCreateRequest(t *testing.T) {
 			name:    "firstMachineIP with controlPlaneVIP",
 			req:     lbRequest(&api.LoadBalancer{FirstMachineIP: &api.FirstMachineIPLoadBalancer{}}, "172.31.0.10"),
 			wantErr: "controlPlaneVIP cannot be combined with controlPlaneConfig.loadBalancer.firstMachineIP",
+		},
+		{
+			name:    "infrastructure without infra",
+			req:     lbRequest(&api.LoadBalancer{Infrastructure: &api.InfrastructureLoadBalancer{}}, ""),
+			wantErr: "controlPlaneConfig.loadBalancer.infrastructure requires infra",
+		},
+		{
+			name:    "infrastructure with controlPlaneVIP",
+			req:     infraLBRequest("172.31.0.10"),
+			wantErr: "controlPlaneVIP cannot be combined with controlPlaneConfig.loadBalancer.infrastructure",
 		},
 		{
 			name:    "empty external host",
@@ -151,6 +165,11 @@ func TestDBLoadBalancerFromAPI(t *testing.T) {
 			in:   &api.LoadBalancer{FirstMachineIP: &api.FirstMachineIPLoadBalancer{}},
 			want: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}},
 		},
+		{
+			name: "infrastructure",
+			in:   &api.LoadBalancer{Infrastructure: &api.InfrastructureLoadBalancer{}},
+			want: &db.LoadBalancer{Infrastructure: &db.InfrastructureLoadBalancer{}},
+		},
 	}
 
 	for _, tt := range tests {
@@ -186,6 +205,11 @@ func TestAPILoadBalancerFromDB(t *testing.T) {
 			in:   &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}},
 			want: &api.LoadBalancer{FirstMachineIP: &api.FirstMachineIPLoadBalancer{}},
 		},
+		{
+			name: "infrastructure",
+			in:   &db.LoadBalancer{Infrastructure: &db.InfrastructureLoadBalancer{}},
+			want: &api.LoadBalancer{Infrastructure: &api.InfrastructureLoadBalancer{}},
+		},
 	}
 
 	for _, tt := range tests {
@@ -200,4 +224,10 @@ func lbRequest(lb *api.LoadBalancer, legacyVIP string) *api.CreateClusterRequest
 		ControlPlaneVIP:    legacyVIP,
 		ControlPlaneConfig: &api.CreateClusterControlPlaneConfig{DesiredCount: 1, LoadBalancer: lb},
 	}
+}
+
+func infraLBRequest(legacyVIP string) *api.CreateClusterRequest {
+	req := lbRequest(&api.LoadBalancer{Infrastructure: &api.InfrastructureLoadBalancer{}}, legacyVIP)
+	req.Infra = &api.InfraClusterProvider{}
+	return req
 }

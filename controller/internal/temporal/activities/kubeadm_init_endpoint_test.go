@@ -4,10 +4,15 @@
 package activities
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/agent/agenttest"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -68,6 +73,60 @@ func TestKubeadmInitControlPlaneEndpoint(t *testing.T) {
 
 			req := requireSingleInitRequest(t, agent)
 			assert.Equal(t, tt.wantEndpoint, req.GetControlPlaneEndpoint())
+		})
+	}
+}
+
+func TestInfrastructureEndpoint(t *testing.T) {
+	const host = "tenant-a-apiserver.example.internal"
+
+	tests := []struct {
+		name string
+		// capiEndpoint is the endpoint on the CAPI Cluster; nil means no CAPI Cluster.
+		capiEndpoint *clusterv1.APIEndpoint
+		want         string
+		wantErr      string
+	}{
+		{
+			name:         "a reported endpoint is used",
+			capiEndpoint: &clusterv1.APIEndpoint{Host: host, Port: 6443},
+			want:         host + ":6443",
+		},
+		{
+			name:         "no reported endpoint yet is an error",
+			capiEndpoint: &clusterv1.APIEndpoint{},
+			wantErr:      "has not reported a control-plane endpoint",
+		},
+		{
+			name:    "no CAPI Cluster is an error",
+			wantErr: "getting CAPI cluster",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cluster := db.Cluster{Name: "tenant-a"}
+			cluster.ControlPlaneConfig.LoadBalancer = &db.LoadBalancer{Infrastructure: &db.InfrastructureLoadBalancer{}}
+
+			a := &Activities{}
+			scheme := runtime.NewScheme()
+			require.NoError(t, clusterv1.AddToScheme(scheme))
+			builder := fake.NewClientBuilder().WithScheme(scheme)
+			if tt.capiEndpoint != nil {
+				builder = builder.WithObjects(&clusterv1.Cluster{
+					ObjectMeta: metav1.ObjectMeta{Name: cluster.Name, Namespace: a.cfg.ManagementNamespaceOrDefault()},
+					Spec:       clusterv1.ClusterSpec{ControlPlaneEndpoint: *tt.capiEndpoint},
+				})
+			}
+			a.k8sClient = builder.Build()
+
+			got, err := a.infrastructureEndpoint(context.Background(), cluster)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

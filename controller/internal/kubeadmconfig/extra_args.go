@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	kubeadmv1beta3 "github.com/dsx-ai-factory/nvke/controller/internal/kubeadmconfig/thirdparty/kubeadmtypes/v1beta3"
 )
@@ -21,6 +22,9 @@ type ExtraArgs struct {
 	APIServer         map[string]string
 	ControllerManager map[string]string
 	Scheduler         map[string]string
+	// LoadBalancedEndpoint selects NVKE's defaults for an API endpoint behind a
+	// load balancer that NVKE does not manage.
+	LoadBalancedEndpoint bool
 }
 
 // component names a control-plane component as kubeadm's ClusterConfiguration
@@ -38,7 +42,8 @@ const (
 // kubeadm-config rewrites in configmap.go. An operator argument for one of them
 // is rejected, because NVKE's security settings and its own rollouts depend on
 // them. feature-gates is not listed: operator gates are merged with NVKE's.
-// TestNVKESetFlagsMatchRenderer fails when the renderer and this list disagree.
+// Neither are the defaults in nvkeDefaultFlags, which an operator replaces.
+// TestNVKESetFlagsMatchRenderer fails when the renderer and these lists disagree.
 //
 // A change that adds a flag here must also write NVKE's value into existing
 // clusters' kubeadm-config, as MergeOIDCIntoClusterConfiguration does:
@@ -60,7 +65,6 @@ func nvkeSetFlags(c component) []string {
 			bindAddressFlag,
 			"service-account-extend-token-expiration",
 			"tls-cipher-suites",
-			"shutdown-delay-duration",
 			"shutdown-send-retry-after",
 			"shutdown-watch-termination-grace-period",
 			encryptionProviderConfigFlagName,
@@ -74,6 +78,48 @@ func nvkeSetFlags(c component) []string {
 	default:
 		return nil
 	}
+}
+
+// nvkeDefaultFlags lists the flags NVKE sets that an operator argument replaces.
+func nvkeDefaultFlags(c component) []string {
+	if c == componentAPIServer {
+		return []string{shutdownDelayFlag}
+	}
+	return nil
+}
+
+// nvkeDefaultValue returns NVKE's value for a flag in nvkeDefaultFlags.
+func nvkeDefaultValue(c component, name string, loadBalancedEndpoint bool) (string, bool) {
+	if c == componentAPIServer && name == shutdownDelayFlag {
+		return nvkeAPIServerShutdownDelay(loadBalancedEndpoint), true
+	}
+	return "", false
+}
+
+// validateDefaultFlag checks an operator value for a flag in nvkeDefaultFlags.
+func validateDefaultFlag(name, value string) error {
+	if name == shutdownDelayFlag {
+		_, err := parseShutdownDelay(value)
+		return err
+	}
+	return nil
+}
+
+// parseShutdownDelay parses a shutdown-delay-duration value.
+func parseShutdownDelay(value string) (time.Duration, error) {
+	delay, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("flag %q must be a duration such as 45s: %w", shutdownDelayFlag, err)
+	}
+	if delay < 0 {
+		return 0, fmt.Errorf("flag %q must not be negative, got %q", shutdownDelayFlag, value)
+	}
+	return delay, nil
+}
+
+// APIServerShutdownDelay returns the operator's shutdown-delay-duration, or "".
+func (a ExtraArgs) APIServerShutdownDelay() string {
+	return a.APIServer[shutdownDelayFlag]
 }
 
 var (
@@ -131,9 +177,14 @@ func rewriteOperatorArgs(kubernetesVersion string, args ExtraArgs, previous []Ex
 		}
 		for _, p := range previous {
 			for name := range p.of(c) {
-				if _, kept := operator[name]; !kept && !slices.Contains(nvkeSetFlags(c), name) {
-					delete(base, name)
+				if _, kept := operator[name]; kept || slices.Contains(nvkeSetFlags(c), name) {
+					continue
 				}
+				if value, ok := nvkeDefaultValue(c, name, args.LoadBalancedEndpoint); ok {
+					base[name] = value
+					continue
+				}
+				delete(base, name)
 			}
 		}
 		delete(base, featureGatesFlag)
@@ -189,6 +240,13 @@ func mergeComponentArgs(c component, kubernetesVersion string, base, operator ma
 				return nil, err
 			}
 			merged[name] = gates
+			continue
+		}
+		if slices.Contains(nvkeDefaultFlags(c), name) {
+			if err := validateDefaultFlag(name, value); err != nil {
+				return nil, err
+			}
+			merged[name] = value
 			continue
 		}
 		if slices.Contains(nvkeSetFlags(c), name) {
