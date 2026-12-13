@@ -78,7 +78,8 @@ func TestFullProvisioning(t *testing.T) {
 	// Publish refuses a stream deb that no selected lock names, so the
 	// withheld stream gets no fixture.
 	published, withheld := l.streams[:len(l.streams)-1], l.streams[len(l.streams)-1]
-	// The block installs the first Calico manifests package main offers.
+	// The block installs the manifests package of main's newest Calico stream,
+	// and the locks hold one stream (TestNewestCalicoStream has several).
 	installed := append(slices.Clone(mainFixtures), l.manifests[0])
 
 	// The steps run in provision.sh's order: the image tests fail if the script
@@ -328,4 +329,36 @@ func TestOneStream(t *testing.T) {
 			assert.Equal(t, fixtureContent(pkg), c.MustExec(t, "cat", fixtureFile(pkg)), "the file %s installs", pkg)
 		})
 	}
+}
+
+// TestNewestCalicoStream publishes main with three Calico streams beside the
+// locked one's, and checks that the build source installs the manifests
+// package of the newest by version: neither the first nor the last by name.
+func TestNewestCalicoStream(t *testing.T) {
+	rt := containertest.Runtime(t)
+	t.Parallel()
+	bin := containertest.Binary(t, nvkeOSPackage)
+	arch := runtime.GOARCH
+	l := lockedPackages(t, arch)
+	require.Equal(t, []string{"nvke-cni-calico-manifests-3.30.1"}, l.manifests, "the locked Calico stream this test sorts around")
+	c := start(t, rt, containertest.Bases[0], bin)
+
+	// The catalog reads a stream from its lock's name alone.
+	streams := []string{"3.30.1", "3.31.0", "3.9.0"}
+	var calico []string
+	for _, s := range streams[1:] {
+		c.MustExec(t, "touch", fmt.Sprintf("%s/cni-calico/lock/%s/v%s.lock", ctrPackages, arch, s))
+	}
+	for _, s := range streams {
+		calico = append(calico, "nvke-cni-calico-manifests-"+s, "nvke-cni-calico-images-"+s)
+	}
+	one := l.streams[:1]
+	debs := buildDebs(t, c, slices.Concat(mainFixtures, packages(one), calico, l.ovn)...)
+	publish(t, c, path.Dir(debs["nvke-agent"]), one)
+
+	r := c.Exec(t, "bash", script(t, c, "provisioning.sh", provisionPrelude, block(t, hostProvision, "nvke-catalog"),
+		block(t, hostProvision, "nvke-build-source"), block(t, hostProvision, "nvke-build-source-cleanup")))
+	require.Equal(t, 0, r.Code, "provisioning: %s", logs(r))
+	installed := c.MustExec(t, "dpkg-query", "-W", "-f=${Package}\n", "nvke-cni-calico-manifests-*")
+	assert.Equal(t, "nvke-cni-calico-manifests-3.31.0\n", installed, "the Calico manifests packages installed")
 }

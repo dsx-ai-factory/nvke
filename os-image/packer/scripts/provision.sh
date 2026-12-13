@@ -108,8 +108,8 @@ sudo install -m 0644 "${SRC}/90-nvke-catalog.pref" /etc/apt/preferences.d/90-nvk
 #   units). ovn-kubernetes runs against the host's OVS (values-nke.yaml:
 #   ovs-node false). It is baked in because installing OVS on a live node
 #   disrupts host networking.
-# - The Calico manifests package for this image's architecture, when main
-#   offers one.
+# - The Calico manifests package of main's newest Calico stream, by version,
+#   when main offers one.
 # A missing nvke-node-identity, spire-agent or doca-openvswitch-switch fails
 # apt, and the build.
 # The server binds port 0 and writes the port it got to a file; its output
@@ -149,7 +149,7 @@ sudo install -m 0644 "${SRC}/nvke-build.list" /etc/apt/sources.list.d/nvke-build
 sudo apt-get update
 build_packages=(nvke-agent nvke-node-identity spire-agent doca-openvswitch-switch)
 calico_manifests=$(awk '$1 == "Package:" && index($2, "nvke-cni-calico-manifests-") == 1 { print $2 }' \
-  "${SRC}/debs/dists/${nvke_suite}/main/binary-$(dpkg --print-architecture)/Packages" | LC_ALL=C sort | sed -n 1p)
+  "${SRC}/debs/dists/${nvke_suite}/main/binary-$(dpkg --print-architecture)/Packages" | LC_ALL=C sort -V | sed -n '$p')
 if [[ -n "${calico_manifests}" ]]; then
   build_packages+=("${calico_manifests}")
 fi

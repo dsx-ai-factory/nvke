@@ -283,8 +283,9 @@ and uses that suite twice:
   python3's `http.server` on `127.0.0.1`, on a port picked at run time, and
   adds `/etc/apt/sources.list.d/nvke-build.list` for its `main` component,
   `signed-by` the suite's key. apt installs `nvke-agent`, `nvke-node-identity`,
-  `spire-agent`, `doca-openvswitch-switch` and, when `main` offers one, the
-  Calico manifests package from it, then `nvke-node-sysconfig`, which has to
+  `spire-agent`, `doca-openvswitch-switch` and, when `main` offers any, the
+  Calico manifests package of its newest Calico stream by version, from it,
+  then `nvke-node-sysconfig`, which has to
   follow DOCA, and `nvke-node-boot`, with their other dependencies from the
   build's Ubuntu source. A missing one of these fails the build. Once the
   [image tests](docs/ubuntu-snapshot.md#image-tests) have run, provisioning
@@ -909,8 +910,8 @@ The suite `nvke-<version>`, which is also its codename, has the architecture
   for each Calico lock `v<x>.lock`; and `nvke-cni-ovn-charts-<s>` and
   `nvke-cni-ovn-images-<s>` for each OVN lock `<s>.lock`, less any leading `v`.
   Each needs exactly one deb for `--arch`. Only the locks' file names are read.
-- `main` is every other deb, plus the Calico manifests deb, which is therefore
-  in both. The image installs that package itself at bake time
+- `main` is every other deb, plus each Calico manifests deb, which is
+  therefore in both. The image installs the newest stream's at bake time
   ([SPEC.md](SPEC.md)), while `kubernetes` holds each Calico stream whole,
   manifests and images, for `nvke-agent` to install on request.
 
