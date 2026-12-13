@@ -73,15 +73,14 @@ drive both from Go in `os-image/internal/aptrepo`, behind two small interfaces.
   fails with "can't connect to the gpg-agent", so the adapter makes its home
   under `/tmp` with a short name.
 
-Where publishing runs, and how the tools get there. The reprepro and gnupg
-additions below are the plan, made by #2208's publish change, not the tree today:
+Where publishing runs, and how the tools get there:
 
 - **Linux CI host:** the bake job of
   [os-image-artifact.yml](../../../.github/workflows/os-image-artifact.yml), on
-  the runners where `fetch-artifacts.sh` runs. Its `apt-get install` line gains
-  reprepro and gnupg beside dpkg-dev.
+  the runners where `fetch-artifacts.sh` runs. Its `apt-get install` line
+  installs reprepro and gnupg beside dpkg-dev.
 - **Linux Nix VM and macOS stock builder:** [build-tools.nix](../../nix/build-tools.nix)
-  gains reprepro. gnupg and dpkg are already there.
+  carries reprepro, gnupg and dpkg.
 - **External runners** that call
   [compose-image-inputs.py](../../packer/scripts/compose-image-inputs.py) carry
   reprepro, gpg and `nvke-os` themselves.

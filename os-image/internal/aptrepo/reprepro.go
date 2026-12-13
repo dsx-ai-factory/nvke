@@ -123,9 +123,9 @@ func checkSuite(suite Suite) error {
 // debs this call already included and returns an error wrapping
 // ErrInvalidInput that names the deb's Path and quotes reprepro. That removal
 // trusts each Deb's Package and Architecture to match its file. Any other
-// failure of reprepro, such as a missing program or a cancelled ctx, is not an
-// input error, and it uses the Reprepro up, since what it holds is then
-// unknown.
+// failure of reprepro, such as a missing program, a cancelled ctx or a
+// reprepro killed by a signal, is not an input error, and it uses the Reprepro
+// up, since what it holds is then unknown.
 func (r *Reprepro) Add(ctx context.Context, component string, debs ...Deb) error {
 	if r.spent != "" {
 		return fmt.Errorf("adding to component %s: the reprepro engine is %s", component, r.spent)
@@ -155,8 +155,10 @@ func (r *Reprepro) Add(ctx context.Context, component string, debs ...Deb) error
 		if err == nil {
 			continue
 		}
+		// Only an exit status is reprepro's answer. A signal, such as the
+		// kernel's OOM kill, stopped the include partway.
 		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
+		if !errors.As(err, &exit) || !exit.Exited() {
 			r.spent = "unusable after a failed Add"
 			return fmt.Errorf("adding %s to component %s: %w", d.Path, component, err)
 		}
