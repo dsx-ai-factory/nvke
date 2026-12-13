@@ -28,7 +28,7 @@ description: |
   Kernel and service settings every NVKE node carries, versioned and installed
   into the node image at build time: the nf_conntrack
   settings (conntrack-tune.service, the TIME_WAIT timeout, early module
-  loading), the etcd system user and its 0700 data directory, and masks for the
+  loading), the in-band IPMI modules, the etcd system user and its 0700 data directory, and masks for the
   units a node must not run (multipathd, the background apt timers and
   unattended-upgrades, and the DOCA Open vSwitch metrics exporter).
 depends:
@@ -52,6 +52,15 @@ contents:
     file_info: { mode: 0644 }
   - src: "../../../files/50-nvke-conntrack-modules.conf"
     dst: "/usr/lib/modules-load.d/50-nvke-conntrack.conf"
+    file_info: { mode: 0644 }
+
+  # In-band IPMI: load ipmi_devintf and ipmi_si at boot so /dev/ipmi0 exists
+  # for ipmitool, and keep ipmi_si loaded on a host with no BMC.
+  - src: "../../../files/50-nvke-ipmi-modules.conf"
+    dst: "/usr/lib/modules-load.d/50-nvke-ipmi.conf"
+    file_info: { mode: 0644 }
+  - src: "../../../files/50-nvke-ipmi-options.conf"
+    dst: "/usr/lib/modprobe.d/50-nvke-ipmi.conf"
     file_info: { mode: 0644 }
 
   # The etcd data directory. sysusers.d declares the user; tmpfiles.d creates

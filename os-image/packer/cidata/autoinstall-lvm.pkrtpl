@@ -135,6 +135,9 @@ autoinstall:
 %{ endif ~}
     - socat
     - ethtool
+    # In-band BMC access through /dev/ipmi0; nvke-node-sysconfig loads the
+    # IPMI modules at boot.
+    - ipmitool
 
   # all, not security: the snapshot does not serve the ISO's superseded
   # versions. Runs before the late-commands, so they see any new kernel.

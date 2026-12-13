@@ -241,6 +241,7 @@ grep -Fq -- -expandEnv /lib/systemd/system/spire-agent.service
 dpkg-query -W -f='${Status}\n' nvke-node-sysconfig | grep -Fxq 'install ok installed'
 for path in /usr/lib/nvke/configure-conntrack.sh /lib/systemd/system/conntrack-tune.service \
   /usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf /usr/lib/modules-load.d/50-nvke-conntrack.conf \
+  /usr/lib/modules-load.d/50-nvke-ipmi.conf /usr/lib/modprobe.d/50-nvke-ipmi.conf \
   /usr/lib/sysusers.d/50-nvke-etcd.conf /usr/lib/tmpfiles.d/50-nvke-etcd.conf; do
   test "$(dpkg-query -S "${path}" | cut -d: -f1)" = nvke-node-sysconfig
 done
@@ -262,6 +263,13 @@ test "$(getent passwd etcd | cut -d: -f3)" -lt 1000
 test ! -e /etc/systemd/system/conntrack-tune.service
 test ! -e /etc/sysctl.d/10-nke-conntrack-timeouts.conf
 test ! -e /etc/modules-load.d/nf_conntrack.conf
+# In-band IPMI: ipmitool is installed and the boot loaded ipmi_devintf and
+# ipmi_si. This VM has no BMC, so ipmi_si staying loaded and
+# systemd-modules-load.service succeeding is the modprobe.d option at work.
+command -v ipmitool >/dev/null
+test -d /sys/module/ipmi_devintf
+test -d /sys/module/ipmi_si
+systemctl is-active --quiet systemd-modules-load.service
 # The serial console comes from nvke-node-boot's configure-console.sh. dpkg owns
 # the script; the drop-in it generated names the device this image's
 # architecture (or SERIAL_CONSOLE) calls for, and the kernel is running with it

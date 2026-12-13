@@ -68,6 +68,7 @@ spec:
         - conntrack
         - socat
         - ethtool
+        - ipmitool                # in-band BMC access; nvke-node-sysconfig loads the modules
       # Snaps install and refresh outside the repository, and dpkg records none
       # of them, so neither the lock nor verify would see them.
       conflicts: [snapd]

@@ -30,6 +30,15 @@ The reasons are in the files themselves and in
 and never baked, why the generated file lives in `/run`, and what the shorter
 TIME_WAIT costs.
 
+### In-band IPMI
+
+| Path | What it does |
+|---|---|
+| `/usr/lib/modules-load.d/50-nvke-ipmi.conf` | Loads `ipmi_devintf` and `ipmi_si` at boot, so `ipmitool` reaches the BMC through `/dev/ipmi0`. `ipmi_devintf` has no modalias, so nothing else loads it. |
+| `/usr/lib/modprobe.d/50-nvke-ipmi.conf` | Keeps `ipmi_si` loaded on a host with no BMC (`unload_when_empty=0`). Without it the module fails with ENODEV there, and so does `systemd-modules-load.service`. |
+
+The image installs `ipmitool` itself; this package only loads the modules.
+
 ### etcd data directory
 
 | Path | What it does |

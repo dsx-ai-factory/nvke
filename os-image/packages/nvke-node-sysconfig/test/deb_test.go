@@ -110,6 +110,8 @@ func TestBuildDebContents(t *testing.T) {
 		{"conntrack unit", "conntrack-tune.service", "lib/systemd/system/conntrack-tune.service", 0o644},
 		{"TIME_WAIT timeout", "50-nvke-conntrack-timeouts.conf", "usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf", 0o644},
 		{"module loading", "50-nvke-conntrack-modules.conf", "usr/lib/modules-load.d/50-nvke-conntrack.conf", 0o644},
+		{"IPMI module loading", "50-nvke-ipmi-modules.conf", "usr/lib/modules-load.d/50-nvke-ipmi.conf", 0o644},
+		{"IPMI module options", "50-nvke-ipmi-options.conf", "usr/lib/modprobe.d/50-nvke-ipmi.conf", 0o644},
 		{"etcd user", "50-nvke-etcd-sysusers.conf", "usr/lib/sysusers.d/50-nvke-etcd.conf", 0o644},
 		{"etcd directory", "50-nvke-etcd-tmpfiles.conf", "usr/lib/tmpfiles.d/50-nvke-etcd.conf", 0o644},
 	} {
