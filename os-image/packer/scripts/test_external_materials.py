@@ -191,7 +191,12 @@ class ComposeImageInputsTest(unittest.TestCase):
         self.assertEqual(out.name, "debs")
         self.assertEqual(record["debs"], {AGENT: agent.hex(), **{name: control(package).hex() for _, name, package in BOUND_DEBS}})
 
-    def test_composes_deterministic_archive(self):
+    def test_two_composes_match_outside_the_signed_repository(self):
+        # Two composes of the same inputs match in every member's name, type,
+        # mode, ownership and mtime, and in every file's bytes outside debs/.
+        # debs/ differs: each publish signs with a fresh key, and its Release
+        # carries the clock's date (os-image/docs/adrs/20261208-apt-repository-engine.md).
+        # Byte-identical output is #2612's.
         first = self.root / "first.tar"
         second = self.root / "second.tar"
         first_result = self.run_compose(first)
