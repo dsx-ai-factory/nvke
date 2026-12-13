@@ -1089,6 +1089,89 @@ func TestTemporalExecute_PreApplyUnwindFails_EscalatesAndCascades(t *testing.T) 
 	assert.Equal(t, node0ID, rollbackOrder[0])
 }
 
+// TestTemporalExecute_PreApplyFailsCleanly_FollowsRollbackPolicy pins the
+// rollback policy on the PreApply failure path. cp-0 applies; cp-1's
+// NodeGuard.PreApply fails and its unwind succeeds, so cp-1 is
+// FailedRestored. Like a FailedRestored apply outcome, HaltOnAnyFailure
+// must cascade cp-0's Rollback, and the default policy must halt without
+// one.
+func TestTemporalExecute_PreApplyFailsCleanly_FollowsRollbackPolicy(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		policy        rollout.RollbackPolicy
+		wantStatus    rollout.ResultStatus
+		wantRollbacks int
+	}{
+		{name: "HaltOnAnyFailure cascades", policy: rollout.RollbackHaltOnAnyFailure, wantStatus: rollout.ResultRolledBack, wantRollbacks: 1},
+		{name: "default policy halts", policy: "", wantStatus: rollout.ResultFailed, wantRollbacks: 0},
+		{name: "CascadeOnUnrecoverable halts", policy: rollout.RollbackCascadeOnUnrecoverable, wantStatus: rollout.ResultFailed, wantRollbacks: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			node0ID := uuid.New()
+			node1ID := uuid.New()
+			cluster := &fakeCluster{
+				id:  uuid.New(),
+				cps: []rollout.Node{fakeNode{id: node0ID, name: "cp-0"}, fakeNode{id: node1ID, name: "cp-1"}},
+			}
+
+			env := newGuardTestEnv()
+
+			env.OnActivity(temporal.ActivityNodeGuardPreApply, mock.Anything, mock.Anything).
+				Return(&temporal.NodeGuardPreApplyResponse{
+					State: rollout.GuardState{GuardName: "drain"},
+				}, nil).Once()
+			env.OnActivity(temporal.ActivityNodeGuardPreApply, mock.Anything, mock.Anything).
+				Return(&temporal.NodeGuardPreApplyResponse{
+					State:       rollout.GuardState{GuardName: "drain"},
+					PreApplyErr: `node guard "drain" PreApply: forced fail`,
+				}, nil).Once()
+			env.OnActivity(temporal.ActivityApplyToNode, mock.Anything, mock.Anything).
+				Return(&temporal.ApplyToNodeResponse{Outcome: rollout.OutcomeApplied}, nil).Once()
+			// cp-0's PostApply after its apply, then cp-1's unwind; both succeed.
+			env.OnActivity(temporal.ActivityNodeGuardPostApply, mock.Anything, mock.Anything).
+				Return(nil).Twice()
+
+			var rollbacks []uuid.UUID
+			env.OnActivity(temporal.ActivityRollbackNode, mock.Anything, mock.Anything).
+				Run(func(args mock.Arguments) {
+					req := args.Get(1).(*temporal.RollbackRequest)
+					rollbacks = append(rollbacks, req.NodeID)
+				}).Return(nil).Maybe()
+
+			wf := func(ctx workflow.Context) (rollout.Result, error) {
+				op := rollout.Compile(&rollbackTestOp{})
+				return temporal.Execute(activityCtx(ctx), cluster, op, rollout.RolloutSpec{
+					NodeGuards:     []rollout.NodeGuardRef{{Name: "drain"}},
+					RollbackPolicy: tt.policy,
+				})
+			}
+			env.RegisterWorkflow(wf)
+			env.ExecuteWorkflow(wf)
+
+			require.True(t, env.IsWorkflowCompleted())
+			require.NoError(t, env.GetWorkflowError())
+
+			var result rollout.Result
+			require.NoError(t, env.GetWorkflowResult(&result))
+			assert.Equal(t, tt.wantStatus, result.Status)
+			require.Len(t, result.Failed(), 1)
+			assert.Equal(t, node1ID, result.Failed()[0].NodeID)
+			assert.Equal(t, rollout.OutcomeFailedRestored, result.Failed()[0].Outcome,
+				"a clean unwind must leave cp-1 FailedRestored")
+			assert.Contains(t, result.Failed()[0].Err, "forced fail")
+			require.Len(t, rollbacks, tt.wantRollbacks)
+			if tt.wantRollbacks > 0 {
+				assert.Equal(t, node0ID, rollbacks[0], "the cascade must roll back cp-0")
+			}
+		})
+	}
+}
+
 // ============================================================================
 // Behavioral coverage
 // ============================================================================
