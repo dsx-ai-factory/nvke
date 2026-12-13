@@ -598,7 +598,11 @@ func TestKindEnvAs_IsolatesTheRuntimeCNIConfig(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := kindEnvAs(tc.euid, tc.netconfPath)
+			t.Setenv("NVKECTL_RUNTIME_CLI", "")
+			got, err := kindEnvAs(tc.euid, tc.netconfPath)
+			if err != nil {
+				t.Fatalf("kindEnvAs returned error: %v", err)
+			}
 			if len(got) != len(tc.want) {
 				t.Fatalf("env = %v, want %v", got, tc.want)
 			}
