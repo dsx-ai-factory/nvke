@@ -493,7 +493,9 @@ those locks name
 ([What it publishes](#what-it-publishes)).
 The composer reads each deb's `Package` and `Architecture` control fields with
 `dpkg-deb`, never its filename. Every package must declare the requested
-`--architecture` or `all`. The `agent` binding's `Package` must be
+`--architecture` or `all`, and each Kubernetes catalog package the requested
+`--architecture` itself: publish refuses `all` there
+([What it publishes](#what-it-publishes)). The `agent` binding's `Package` must be
 `nvke-agent`, the SPIRE binding must hold exactly one deb whose
 `Package` is `spire-agent`, the inputs exactly one whose `Package` is
 each of `doca-openvswitch-switch`, `nvke-node-sysconfig`, `nvke-node-boot` and
@@ -909,7 +911,8 @@ The suite `nvke-<version>`, which is also its codename, has the architecture
   `v<x>.lock`; `nvke-cni-calico-manifests-<x>` and `nvke-cni-calico-images-<x>`
   for each Calico lock `v<x>.lock`; and `nvke-cni-ovn-charts-<s>` and
   `nvke-cni-ovn-images-<s>` for each OVN lock `<s>.lock`, less any leading `v`.
-  Each needs exactly one deb for `--arch`. Only the locks' file names are read.
+  Each needs exactly one deb whose `Architecture` is `--arch`, not `all`: the
+  locks are per architecture. Only the locks' file names are read.
 - `main` is every other deb, plus each Calico manifests deb, which is
   therefore in both. The image installs the newest stream's at bake time
   ([SPEC.md](SPEC.md)), while `kubernetes` holds each Calico stream whole,
