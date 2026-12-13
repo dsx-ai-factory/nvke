@@ -499,7 +499,12 @@ func TestInnerGPGClose(t *testing.T) {
 	require.NoError(t, g.Close())
 
 	assert.NoDirExists(t, home)
-	assert.Empty(t, processesNaming(home), "gpg-agent has stopped")
+	// gpgconf --kill waits only for gpg-connect-agent, which ends once the
+	// agent has answered KILLAGENT and closed the connection. The agent exits
+	// after that (GnuPG's agent/command.c), so Close can return first.
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.Empty(c, processesNaming(home), "gpg-agent has stopped")
+	}, 5*time.Second, 50*time.Millisecond)
 	assert.NoError(t, g.Close(), "a second Close")
 	_, _, err = g.Sign(ctx, []byte("Codename: nvke-test\n"))
 	assert.Error(t, err, "Sign after Close")
