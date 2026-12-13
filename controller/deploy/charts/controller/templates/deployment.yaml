@@ -337,6 +337,9 @@ spec:
           csi:
             driver: csi.spiffe.io
             readOnly: true
+            volumeAttributes:
+              socketPath: /spiffe-workload-api/spire-agent.sock
+              trustDomain: {{ .Values.spiffe.trustDomain | quote }}
         {{- end }}
         {{- if .Values.temporal.mtls.enabled }}
         - name: temporal-client-certs
