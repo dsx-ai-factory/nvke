@@ -106,6 +106,8 @@ services start. On a running systemd host, package installation and upgrades
 also apply the inotify settings without a reboot. This pass is limited to
 `fs.inotify` so it does not reapply conntrack settings over kube-proxy's values.
 Image installs without running systemd apply the settings at the next boot.
+If the live apply reports an error, package configuration completes with a
+warning. The boot-time sysctl pass retries the persisted configuration.
 
 A same-named file under `/etc/sysctl.d` replaces the vendor file. Later-sorting
 files override individual keys. Package upgrades preserve those operator

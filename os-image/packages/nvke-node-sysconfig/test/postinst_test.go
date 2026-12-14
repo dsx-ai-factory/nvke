@@ -29,7 +29,7 @@ func TestPostinstAppliesInotify(t *testing.T) {
 		{name: "reinstall", args: []string{"configure", "0.1.1"}, systemdRunning: true, wantApply: true},
 		{name: "image without systemd", args: []string{"configure"}},
 		{name: "abort upgrade", args: []string{"abort-upgrade", "0.1.0"}, systemdRunning: true},
-		{name: "apply failure", args: []string{"configure", "0.1.0"}, systemdRunning: true, sysctlExit: 17, wantApply: true},
+		{name: "apply failure warns", args: []string{"configure", "0.1.0"}, systemdRunning: true, sysctlExit: 17, wantApply: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -60,13 +60,14 @@ func TestPostinstAppliesInotify(t *testing.T) {
 			require.NoError(t, os.WriteFile(postinst, []byte(script), 0o755))
 			out, err := (runner.Exec{}).Run(t.Context(), runner.Cmd{
 				Name: "sh",
-				Args: append([]string{postinst}, tt.args...),
+				// Capture successful postinst warnings, which are on stderr.
+				Args: append([]string{"-c", `exec /bin/sh "$@" 2>&1`, "postinst-test", postinst}, tt.args...),
 				Env:  append(os.Environ(), "PATH="+bin, "SYSCTL_CALLS="+calls),
 			})
+			require.NoError(t, err, "%s", out)
 			if tt.sysctlExit != 0 {
-				require.Error(t, err, "%s", out)
-			} else {
-				require.NoError(t, err, "%s", out)
+				assert.Contains(t, string(out), "warning: could not apply inotify settings")
+				assert.Contains(t, string(out), "boot will retry the persisted configuration")
 			}
 			if tt.wantApply {
 				args, err := os.ReadFile(calls)

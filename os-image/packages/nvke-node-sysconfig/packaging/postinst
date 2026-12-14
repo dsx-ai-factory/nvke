@@ -30,5 +30,9 @@ fi
 # this pass to inotify: reapplying conntrack could overwrite kube-proxy's values.
 # Image installs without running systemd leave application to the next boot.
 if [ -d /run/systemd/system ]; then
-  /lib/systemd/systemd-sysctl --prefix=fs/inotify
+  # A read-only /proc/sys or another live-apply error must not leave the
+  # package half-configured. Keep the persisted settings for the boot pass.
+  if ! /lib/systemd/systemd-sysctl --prefix=fs/inotify; then
+    echo "nvke-node-sysconfig: warning: could not apply inotify settings; boot will retry the persisted configuration" >&2
+  fi
 fi

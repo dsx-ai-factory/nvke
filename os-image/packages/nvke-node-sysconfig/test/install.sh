@@ -145,6 +145,28 @@ done
 install_deb
 assert_installed_state
 
+# 3d. A running systemd host with read-only /proc/sys still gets a configured
+#     package. Only this subprocess sees the read-only mount; the disposable
+#     host's mount table stays unchanged. A normal reinstall then applies the
+#     persisted defaults again.
+set_legacy_inotify_limits
+readonly_log="$(mktemp)"
+if ! unshare --mount --propagation private /bin/bash -c '
+  set -euo pipefail
+  mount --bind /proc/sys /proc/sys
+  mount -o remount,bind,ro /proc/sys
+  DEBIAN_FRONTEND=noninteractive dpkg -i "$1"
+' readonly-proc-test "${deb}" >"${readonly_log}" 2>&1; then
+  cat "${readonly_log}" >&2
+  fail "reinstall with read-only /proc/sys failed"
+fi
+cat "${readonly_log}"
+rm -f "${readonly_log}"
+test "$(dpkg-query -W -f='${db:Status-Status}' nvke-node-sysconfig)" = installed || fail "read-only /proc/sys left the package unconfigured"
+assert_inotify_limits 128 8192 16384
+install_deb
+assert_installed_state
+
 # 4. Remove: the unit is off, the generated file is gone, the package files and the
 #    masks are gone. The etcd user and directory stay: that is node data.
 dpkg -r nvke-node-sysconfig

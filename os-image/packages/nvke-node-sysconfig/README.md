@@ -39,6 +39,9 @@ installation and upgrades also apply them without a reboot. The package runs
 `systemd-sysctl --prefix=fs/inotify` with normal file ordering, leaving
 conntrack settings untouched. Image installs without running systemd apply
 the settings at the next boot.
+If the live apply reports an error, such as a write failure under `/proc/sys`,
+the package logs a warning and completes configuration. The boot-time sysctl
+pass retries the persisted configuration.
 
 A same-named file under `/etc/sysctl.d` replaces the vendor file. Later-sorting
 files override individual values. Keep higher site limits in an operator-owned
@@ -122,6 +125,8 @@ every file, the units are masked and stopped, the etcd directory is `etcd:etcd`
 `0700`, and the etcd data was never touched. It also checks that package
 configuration replaces legacy inotify limits immediately, respects same-named
 and later-sorting operator overrides, and leaves conntrack values unchanged.
+It also reinstalls with `/proc/sys` mounted read-only in a private mount
+namespace and checks that the package remains configured.
 
 `DEB_VERSION` in the Makefile is the package version. Bump it when the content
 changes.
