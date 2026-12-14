@@ -316,10 +316,12 @@ def main() -> None:
             if len(found) != 1:
                 raise SystemExit(f"image inputs must hold exactly one deb whose Package is {wanted}, "
                                  f"found: {', '.join(found) or 'none'}")
-        calico = matching(packages, packages, lambda package: package.startswith(CALICO_MANIFESTS_PREFIX))
-        if len(calico) > 1:
-            raise SystemExit(f"image inputs must hold at most one deb whose Package starts with "
-                             f"{CALICO_MANIFESTS_PREFIX}, found: {', '.join(calico)}")
+        # Publish needs a manifests deb per Calico stream, but only one deb of each.
+        for wanted in sorted({package for package in packages.values() if package.startswith(CALICO_MANIFESTS_PREFIX)}):
+            found = matching(packages, packages, lambda package, wanted=wanted: package == wanted)
+            if len(found) > 1:
+                raise SystemExit(f"image inputs must hold at most one deb whose Package is {wanted}, "
+                                 f"found: {', '.join(found)}")
 
         # No timeout: a killed publish would leave its gpg-agent and private
         # key behind. Its stdout and stderr are the composer's.

@@ -530,7 +530,7 @@ class ComposeImageInputsTest(unittest.TestCase):
     def test_checks_cardinality_by_package(self):
         spire_binding = "the spire-agent binding must hold exactly one deb whose Package is spire-agent, found:"
         spire_inputs = "image inputs must hold exactly one deb whose Package is spire-agent, found:"
-        calico = "image inputs must hold at most one deb whose Package starts with nvke-cni-calico-manifests-, found:"
+        calico = "image inputs must hold at most one deb whose Package is nvke-cni-calico-manifests-3.30, found:"
         by_name_cases = []
         for binding, file, package in BOUND_DEBS:
             if package not in INSTALLED_BY_NAME:
@@ -557,9 +557,11 @@ class ComposeImageInputsTest(unittest.TestCase):
             ("spire-agent file name in another binding", "ovn",
              (("spire-agent_2.0_all.deb", "ovn-kubernetes"),), None),
             *by_name_cases,
-            ("two calico manifests", "calico",
-             (("a.deb", "nvke-cni-calico-manifests-3.29"), ("b.deb", "nvke-cni-calico-manifests-3.30")),
-             f"{calico} nvke-cni-calico-manifests-3.29 in a.deb, nvke-cni-calico-manifests-3.30 in b.deb"),
+            ("calico manifests of two streams", "calico",
+             (("a.deb", "nvke-cni-calico-manifests-3.29"), ("b.deb", "nvke-cni-calico-manifests-3.30")), None),
+            ("two debs of one calico manifests", "calico",
+             (("a.deb", "nvke-cni-calico-manifests-3.30"), ("b.deb", "nvke-cni-calico-manifests-3.30")),
+             f"{calico} nvke-cni-calico-manifests-3.30 in a.deb, nvke-cni-calico-manifests-3.30 in b.deb"),
             ("calico manifests file names, other Packages", "calico",
              (("nvke-cni-calico-manifests-1.deb", "calico-a"), ("nvke-cni-calico-manifests-2.deb", "calico-b")), None),
         ):

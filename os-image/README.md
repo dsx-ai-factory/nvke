@@ -499,8 +499,8 @@ The composer reads each deb's `Package` and `Architecture` control fields with
 `nvke-agent`, the SPIRE binding must hold exactly one deb whose
 `Package` is `spire-agent`, the inputs exactly one whose `Package` is
 each of `doca-openvswitch-switch`, `nvke-node-sysconfig`, `nvke-node-boot` and
-`nvke-node-identity`, and at most one whose `Package` starts with
-`nvke-cni-calico-manifests-`.
+`nvke-node-identity`, and at most one of each `nvke-cni-calico-manifests-<x>`,
+one per Calico stream.
 
 `--source-files-dir` supplies the checkout's image-owned provisioning files:
 `99-disable-network-config.cfg` and `00-dhcp-all.yaml`. Both are required,
