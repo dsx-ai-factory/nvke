@@ -214,20 +214,7 @@ Run the remaining setup commands on the VM as root. Use a Bash shell. The image 
    ls hack/gcp/{short-hostname.sh,ovs-bridge.sh,controller-capg-rbac.yaml}
    ```
 
-   If `Bootstrap fix present` is missing, stop and choose a revision that includes the fix.
-
-   **Only if the three helpers are missing while the guide is under review**, fetch the guide branch and compare the printed commit with the revision you reviewed in [PR #2732](https://github.com/dsx-ai-factory/nvke/pull/2732).
-
-   ```bash
-   git fetch origin refs/pull/2732/head
-   git rev-parse FETCH_HEAD
-   ```
-
-   If the revision matches, copy just the three reviewed files. Keep the source checkout on the revision with the bootstrap fix. Review the scripts before running them as root.
-
-   ```bash
-   git restore --source=FETCH_HEAD --worktree -- hack/gcp/short-hostname.sh hack/gcp/ovs-bridge.sh hack/gcp/controller-capg-rbac.yaml
-   ```
+   If `Bootstrap fix present` is missing or `ls` reports a missing file, stop and choose a revision that includes both. Review the scripts before running them as root.
 
 5. Read the tool versions and checksums the checkout pins.
 

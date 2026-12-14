@@ -18,7 +18,7 @@ When you're finished, [delete the workload cluster](tenant-create-cilium.md#dele
 
 ## What has been tested
 
-The [evaluation results](https://github.com/dsx-ai-factory/nvke/pull/2732) cover two separate runs. The management cluster used Kubernetes 1.37.2 and needed a workaround before the [bootstrap fix](https://github.com/dsx-ai-factory/nvke/pull/2719) merged. The workload cluster used Kubernetes 1.36.6 and Cilium 1.20.5. Neither run verified this entire sequence on a single revision. Check the versions in your checkout before choosing a Cilium release.
+The evaluation was two separate runs. The first ran the steps of the first two guides with Kubernetes 1.37.2. It ended with a `Ready` management node, CAPG running, and an NVKE API that returned an empty cluster list, and it needed a workaround before the [bootstrap fix](https://github.com/dsx-ai-factory/nvke/pull/2719) merged. The second created a workload cluster by the route the third guide describes, with Kubernetes 1.36.6 and Cilium 1.20.5. Its three nodes became `Ready` after the Cilium install, and deleting the cluster left none of its resources in the project. Neither run verified this entire sequence on a single revision. Check the versions in your checkout before choosing a Cilium release.
 
 ## Files used during installation
 
