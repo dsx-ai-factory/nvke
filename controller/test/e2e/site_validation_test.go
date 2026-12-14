@@ -4,6 +4,7 @@
 package e2e
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -706,10 +707,13 @@ var stuckReasons = []string{"CrashLoopBackOff", "ImagePullBackOff", "ErrImagePul
 // replacement is healthy is the workload check's to say. An evicted pod
 // with no owner was replaced by nothing, so it still counts.
 //
-// A Pending or Running but not Ready pod of an active Job is excused too. A
-// CronJob that fires during the check starts a pod that is Pending for a few
-// seconds, and the pod is not broken. A stuck container still counts in such a
-// pod, and so do an unschedulable one and a Failed one.
+// A Pending or Running but not Ready pod of an active Job is excused too,
+// while it is within startupWindow of its creation. A CronJob that fires
+// during the check starts a pod that is Pending for a few seconds, and the pod
+// is not broken. Past its window the pod counts again, so one that never
+// starts still fails the check. A stuck container still counts in such a pod,
+// and so do an unschedulable one and a Failed one. The caller lists pods and
+// Jobs again on every poll, so each poll judges them as they are then.
 func podProblems(pods []corev1.Pod, jobs []batchv1.Job) []string {
 	completed, active := map[string]bool{}, map[string]bool{}
 	for _, job := range jobs {
@@ -720,39 +724,91 @@ func podProblems(pods []corev1.Pod, jobs []batchv1.Job) []string {
 			active[job.Namespace+"/"+job.Name] = true
 		}
 	}
+	now := time.Now()
 	var problems []string
 	for _, pod := range pods {
-		if reason := stuckContainer(pod); reason != "" {
-			problems = append(problems, fmt.Sprintf("%s/%s: %s%s", pod.Namespace, pod.Name, reason, restartDetail(pod)))
-			continue
-		}
-		switch pod.Status.Phase {
-		case corev1.PodSucceeded:
-			continue
-		case corev1.PodRunning:
-			if podReady(&pod) || active[pod.Namespace+"/"+jobOwner(pod)] {
-				continue
-			}
-			problems = append(problems, fmt.Sprintf("%s/%s: Running, not Ready%s", pod.Namespace, pod.Name, notReadyContainers(pod)))
-		case corev1.PodFailed:
-			if owner := jobOwner(pod); owner != "" && completed[pod.Namespace+"/"+owner] {
-				continue
-			}
-			if pod.Status.Reason == "Evicted" && metav1.GetControllerOf(&pod) != nil {
-				continue
-			}
-			problems = append(problems, strings.TrimSpace(fmt.Sprintf("%s/%s: Failed %s", pod.Namespace, pod.Name, pod.Status.Reason))+podDetails(&pod))
-		case corev1.PodPending, corev1.PodUnknown:
-			if pod.Status.Phase == corev1.PodPending && !podUnschedulable(pod) && active[pod.Namespace+"/"+jobOwner(pod)] {
-				continue
-			}
-			problems = append(problems, fmt.Sprintf("%s/%s: %s%s", pod.Namespace, pod.Name, pod.Status.Phase, podDetails(&pod)))
-		default:
-			problems = append(problems, fmt.Sprintf("%s/%s: phase %q", pod.Namespace, pod.Name, pod.Status.Phase))
+		job := pod.Namespace + "/" + jobOwner(pod)
+		starting := active[job] && now.Sub(pod.CreationTimestamp.Time) <= startupWindow(pod)
+		if problem := podProblem(pod, completed[job], starting); problem != "" {
+			problems = append(problems, problem)
 		}
 	}
 	slices.Sort(problems)
 	return problems
+}
+
+// podProblem is podProblems for one pod, or "" when the pod is healthy or
+// excused. jobCompleted says the pod's Job completed; starting, that its Job is
+// active and the pod is within its startupWindow.
+func podProblem(pod corev1.Pod, jobCompleted, starting bool) string {
+	if reason := stuckContainer(pod); reason != "" {
+		return fmt.Sprintf("%s/%s: %s%s", pod.Namespace, pod.Name, reason, restartDetail(pod))
+	}
+	switch pod.Status.Phase {
+	case corev1.PodSucceeded:
+		return ""
+	case corev1.PodRunning:
+		if podReady(&pod) || starting {
+			return ""
+		}
+		return fmt.Sprintf("%s/%s: Running, not Ready%s", pod.Namespace, pod.Name, notReadyContainers(pod))
+	case corev1.PodFailed:
+		if failureExcused(pod, jobCompleted) {
+			return ""
+		}
+		return strings.TrimSpace(fmt.Sprintf("%s/%s: Failed %s", pod.Namespace, pod.Name, pod.Status.Reason)) + podDetails(&pod)
+	case corev1.PodPending, corev1.PodUnknown:
+		if pod.Status.Phase == corev1.PodPending && starting && !podUnschedulable(pod) {
+			return ""
+		}
+		return fmt.Sprintf("%s/%s: %s%s", pod.Namespace, pod.Name, pod.Status.Phase, podDetails(&pod))
+	default:
+		return fmt.Sprintf("%s/%s: phase %q", pod.Namespace, pod.Name, pod.Status.Phase)
+	}
+}
+
+// failureExcused reports whether a Failed pod is one of the two kinds
+// podProblems excuses: one whose Job completed, and an evicted one with an
+// owner.
+func failureExcused(pod corev1.Pod, jobCompleted bool) bool {
+	return (jobOwner(pod) != "" && jobCompleted) || (pod.Status.Reason == "Evicted" && metav1.GetControllerOf(&pod) != nil)
+}
+
+const (
+	// podStartFloor is the least time a starting pod of an active Job gets to
+	// become Ready: enough to pull an image and start a container.
+	podStartFloor = time.Minute
+	// podStartCap is the most it gets, whatever its probes declare: the
+	// settle wait less siteStable. A pod that was already starting when the
+	// check began counts again for at least the last siteStable of the settle
+	// wait.
+	podStartCap = siteSettle - siteStable
+)
+
+// startupWindow is how long after its creation a pod of an active Job may stay
+// Pending or Running but not Ready. A Pending pod gets podStartFloor. A Running
+// pod gets the longest start-up its containers declare, at least podStartFloor
+// and at most podStartCap. A container declares its start-up with its startup
+// probe, as initialDelaySeconds plus failureThreshold times periodSeconds, and
+// its readiness probe's initialDelaySeconds, whichever is longer. Unset fields
+// take the Kubernetes defaults. Probes run only once a container has started,
+// so they say nothing about a pod that is still Pending.
+func startupWindow(pod corev1.Pod) time.Duration {
+	window := podStartFloor
+	if pod.Status.Phase != corev1.PodRunning {
+		return window
+	}
+	for _, container := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
+		var budget int32
+		if probe := container.StartupProbe; probe != nil {
+			budget = probe.InitialDelaySeconds + cmp.Or(probe.FailureThreshold, 3)*cmp.Or(probe.PeriodSeconds, 10)
+		}
+		if probe := container.ReadinessProbe; probe != nil {
+			budget = max(budget, probe.InitialDelaySeconds)
+		}
+		window = max(window, time.Duration(budget)*time.Second)
+	}
+	return min(window, podStartCap)
 }
 
 // restartDetail is how often a pod's containers restarted and how each last
