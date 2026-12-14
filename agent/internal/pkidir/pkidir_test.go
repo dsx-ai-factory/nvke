@@ -71,6 +71,26 @@ func TestClaimRefusesAnUnmarkedDirectoryWithKeyFiles(t *testing.T) {
 	}
 }
 
+// Of two claims for different clusters on an unmarked directory, one wins and the other is refused with
+// ErrNotOwned, whichever order they run in.
+func TestConcurrentClaims(t *testing.T) {
+	for range 50 {
+		dir := t.TempDir()
+		errs := make(chan error, 2)
+		for _, id := range []string{cluster, "another-cluster"} {
+			go func() { errs <- Claim(dir, id) }()
+		}
+		first, second := <-errs, <-errs
+		failed := first
+		if first == nil {
+			failed = second
+		} else {
+			require.NoError(t, second, "one claim wins")
+		}
+		require.ErrorIs(t, failed, ErrNotOwned)
+	}
+}
+
 func TestWriteOnce(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "etcd", "ca.key")

@@ -65,6 +65,10 @@ func Claim(dir, clusterUUID string) error {
 		}
 	}
 	if err := WriteOnce(marker, []byte(clusterUUID), 0o600); err != nil {
+		// Another claim can mark the directory between the check above and this write.
+		if owner, ownerErr := Owner(dir); ownerErr == nil && owner != "" && owner != clusterUUID {
+			return fmt.Errorf("%w: %s belongs to cluster %q, not %q", ErrNotOwned, dir, owner, clusterUUID)
+		}
 		return fmt.Errorf("marking %s for cluster %s: %w", dir, clusterUUID, err)
 	}
 	return nil

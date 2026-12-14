@@ -91,7 +91,11 @@ func (s *Store) DiscardVaultResponse(name string) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("discarding the Vault response for %s: %w", name, err)
 	}
-	// Also reached when no response is stored, so a retry completes the sync that a failed attempt missed.
+	// Also reached when no response is stored, so a retry completes the sync that a failed attempt missed. With no
+	// response directory, no response was ever stored and there is nothing to sync.
+	if _, err := os.Stat(filepath.Dir(src)); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	return pkidir.SyncParents(src)
 }
 

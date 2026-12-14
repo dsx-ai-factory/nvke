@@ -156,6 +156,12 @@ func TestNoTemporaryFilesLeft(t *testing.T) {
 	assert.Empty(t, leftovers)
 }
 
+func TestDiscardVaultResponseBeforeAnyResponse(t *testing.T) {
+	s := open(t, t.TempDir())
+
+	require.NoError(t, s.DiscardVaultResponse(KubernetesCA), "nothing was stored, so there is nothing to discard")
+}
+
 func TestDiscardVaultResponse(t *testing.T) {
 	dir := t.TempDir()
 	s := open(t, dir)
