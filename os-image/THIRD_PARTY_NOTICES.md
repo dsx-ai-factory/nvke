@@ -24,7 +24,7 @@ notices-check` verifies it is up to date.
 | `github.com/spiffe/go-spiffe/v2` | Apache-2.0 | `github.com/spiffe/go-spiffe/v2@v2.10.0` | https://github.com/spiffe/go-spiffe/blob/v2.10.0/LICENSE |
 | `github.com/urfave/cli/v2` | MIT | `github.com/urfave/cli/v2@v2.27.7` | https://github.com/urfave/cli/blob/v2.27.7/LICENSE |
 | `github.com/xrash/smetrics` | MIT | `github.com/xrash/smetrics@v0.0.0-20240521201337-686a1a2994c1` | https://github.com/xrash/smetrics/blob/686a1a2994c1/LICENSE |
-| `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.63.0` | https://cs.opensource.google/go/x/net/+/v0.63.0:LICENSE |
+| `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.64.0` | https://cs.opensource.google/go/x/net/+/v0.64.0:LICENSE |
 | `golang.org/x/sys/unix` | BSD-3-Clause | `golang.org/x/sys@v0.50.0` | https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE |
 | `golang.org/x/text` | BSD-3-Clause | `golang.org/x/text@v0.44.0` | https://cs.opensource.google/go/x/text/+/v0.44.0:LICENSE |
 | `google.golang.org/genproto/googleapis/rpc/status` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261202194610-22e8acf14972` | https://github.com/googleapis/go-genproto/blob/22e8acf14972/googleapis/rpc/LICENSE |
@@ -627,7 +627,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### golang.org/x/net
 
-_BSD-3-Clause — golang.org/x/net@v0.63.0_
+_BSD-3-Clause — golang.org/x/net@v0.64.0_
 
 #### LICENSE
 

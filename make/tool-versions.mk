@@ -48,6 +48,9 @@ TELEPORT_VERSION   ?= 18.11.0
 TELEPORT_SHA256_AMD64 ?= 8d3dba03ea6b6e0d72c97e190da0595e8f0d70f5573c3a26b1908cf60caf6e3f
 # kaps-bench, whose binary the Forge lane copies out for a perf stream.
 KAPS_BENCH_IMAGE ?= nvcr.io/j7sbcjl3qgta/kaps-bench:v1.1.2
+# kaps-insight, which the Forge lane runs after the suite to explain each kaps-bench run.
+# Pinned by digest too, as it is handed credentials; bump both together.
+KAPS_INSIGHT_IMAGE ?= nvcr.io/j7sbcjl3qgta/kaps-insight:v0.4.0@sha256:3eb6d5b46a429894ea96f6a944a8fdea31324916add042435c2e7663c08b6f33
 # Recipe package the perf stream validates against, and pins to the commit it resolves to.
 KAPS_RECIPES_ROOT ?= oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:latest
 
@@ -63,6 +66,10 @@ KUBECONFORM_VERSION ?= v0.7.0
 # so amd64 is the only platform needed.
 KUBECONFORM_SHA256_AMD64 ?= c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3
 HELM_VERSION         ?= v4.2.4
+
+# Helmfile used by the nvkectl install manifest E2E workflow on Linux ARM64.
+HELMFILE_VERSION ?= v1.8.4
+HELMFILE_SHA256_LINUX_ARM64 ?= 96f898a9faf236e06c5e65bf39a7f4ca727f5e911be1b28e2c2f80adabc132ed
 
 # promtool comes from the Prometheus release archive, installed on demand by
 # chart-credential-alerts-assertions.sh for both chart-check and local use.

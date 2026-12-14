@@ -141,7 +141,7 @@ notices-check` verifies it is up to date.
 | `go.yaml.in/yaml/v4` | Apache-2.0 | `go.yaml.in/yaml/v4@v4.0.0` | https://github.com/yaml/go-yaml/blob/v4.0.0/LICENSE |
 | `golang.org/x/crypto` | BSD-3-Clause | `golang.org/x/crypto@v0.60.0` | https://cs.opensource.google/go/x/crypto/+/v0.60.0:LICENSE |
 | `golang.org/x/exp/constraints` | BSD-3-Clause | `golang.org/x/exp@v0.0.0-20261113113407-e3970619a1a4` | https://cs.opensource.google/go/x/exp/+/e3970619:LICENSE |
-| `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.63.0` | https://cs.opensource.google/go/x/net/+/v0.63.0:LICENSE |
+| `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.64.0` | https://cs.opensource.google/go/x/net/+/v0.64.0:LICENSE |
 | `golang.org/x/oauth2` | BSD-3-Clause | `golang.org/x/oauth2@v0.38.0` | https://cs.opensource.google/go/x/oauth2/+/v0.38.0:LICENSE |
 | `golang.org/x/sync` | BSD-3-Clause | `golang.org/x/sync@v0.25.0` | https://cs.opensource.google/go/x/sync/+/v0.25.0:LICENSE |
 | `golang.org/x/sys` | BSD-3-Clause | `golang.org/x/sys@v0.50.0` | https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE |
@@ -14692,7 +14692,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### golang.org/x/net
 
-_BSD-3-Clause — golang.org/x/net@v0.63.0_
+_BSD-3-Clause — golang.org/x/net@v0.64.0_
 
 #### LICENSE
 

@@ -56,6 +56,7 @@ LICENSE_SOURCE_FILTER = awk '!/(^|\/)vendor\// && !/(^|\/)testdata\// && !/^gene
 # public; the Go module cache supplies them after the first download.
 WORK_MODULES := agent \
                 auth \
+                bootstrap \
                 cluster-api-provider-provisioned \
                 controller \
                 controller/api \
@@ -65,7 +66,7 @@ WORK_MODULES := agent \
                 controller/hack/capd-reboot-controller \
                 cli \
                 controller/test/e2e \
-                management-engine \
+                cluster-service \
                 os-image \
                 release
 
@@ -120,7 +121,7 @@ PRIVATE_MODULES :=
 #
 # The chart copies existed before this and nothing maintained them -- they were
 # committed by hand and happened to match. `licenses-check` now enforces it.
-LICENSE_DESTS := controller/deploy/charts/controller management-engine/chart cluster-api-provider-provisioned/deploy/chart
+LICENSE_DESTS := controller/deploy/charts/controller cluster-service/chart cluster-api-provider-provisioned/deploy/chart
 
 # Redistributed binaries with generated third-party attribution.
 NOTICE_MODULES := agent controller cli os-image
@@ -323,9 +324,10 @@ PREFLIGHT_MODULES := controller/hack/capd-reboot-controller \
                      controller/k8s-apis \
                      agent \
                      auth \
+                     bootstrap \
                      cli \
                      controller \
-                     management-engine \
+                     cluster-service \
                      os-image \
                      release
 
@@ -357,6 +359,7 @@ CHARTS_DEPENDENTS := cli
 # matching it costs nothing.
 RACE_MODULES := agent \
                 auth \
+                bootstrap \
                 cli \
                 cluster-api-provider-provisioned \
                 controller \
@@ -539,8 +542,8 @@ build: ## Build every workspace package, and the released commands into bin/.
 	@$(MAKE) --no-print-directory -C cli build >/dev/null || exit 1
 	@cp cli/bin/nvkectl $(BIN_DIR)/ \
 		|| { echo "ERROR: cli/Makefile no longer produces bin/nvkectl."; exit 1; }
-	@echo "- building management-engine"
-	@$(MAKE) --no-print-directory -C management-engine build-bin BIN_DIR=$(BIN_DIR) VERSION=$(call cmd_version,management-engine) >/dev/null || exit 1
+	@echo "- building cluster-service"
+	@$(MAKE) --no-print-directory -C cluster-service build-bin BIN_DIR=$(BIN_DIR) VERSION=$(call cmd_version,cluster-service) >/dev/null || exit 1
 	@echo "Built into $(BIN_DIR):"
 	@ls -1 $(BIN_DIR) | sed 's/^/    /'
 

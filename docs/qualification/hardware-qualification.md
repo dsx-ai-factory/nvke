@@ -602,11 +602,26 @@ steps in the same order, so no run logic exists twice.
 | Config, suite | `qualify-e2e.sh config`, `run` | the same |
 | Scrub | `qualify-e2e.sh withhold` | the same |
 | Record | `qualify result` | `qualify result`, in-process |
-| Publish, upload | TestGrid if trusted; workflow artifacts | nothing is published; the files are kept in the run directory |
+| Publish | TestGrid if trusted | nothing is published |
+| Explain the kaps-bench runs | `qualify-e2e.sh kaps-insight`, for a stream with kaps-bench recipes outside a dry run | not run |
+| Upload | workflow artifacts | the files are kept in the run directory |
 
 The script also has an `artifacts` step that only `qualify local` calls. It
 lists what the suite wrote in `controller/test/e2e/`, which `qualify local`
 then moves into the run directory.
+
+Two steps only the workflow calls. `kaps-bench-recipes` validates a stream's
+recipes and pins their package, which `qualify local` takes from
+`E2E_KAPS_BENCH_DIR` and `E2E_KAPS_BENCH_RECIPES_ROOT` instead. `kaps-insight`
+then reviews each kaps-bench run of a stream with recipes, except in a dry run
+or a cancelled one. It never fails a run. Each review that succeeds is in the
+run's artifact under `kaps-insight/<run id>/`, with its `summary.md` in the
+job summary; if the "Review the kaps-bench runs" step ran and one is missing,
+that step's log says why. In a run that posts to Slack, a review whose run
+failed, or whose verdict is fail or incomplete, is posted in the run's thread
+as well. Before a review gets there, `withhold` removes from it the OpenSearch
+endpoint and password, the model key, the GitHub token, the jump hosts and the
+token issuer. The OpenSearch user name stays, as it is no secret.
 
 ### Planning from a fork
 
@@ -704,7 +719,7 @@ tsh status
 # 4. The script's steps. Each is `bash $SCRIPT <step>`, with the shell's
 #    environment plus what earlier steps wrote to $RUN/steps.env.
 bash $SCRIPT stream-env <plan.json> <combination> forge-l40s-amd64-ubuntu-24.04-kube-1.36
-#    -> PROVIDER=forge ARCH=amd64 GPU=l40s KUBERNETES_VERSION=1.36.3
+#    -> PROVIDER=forge ARCH=amd64 GPU=l40s KUBERNETES_VERSION=1.36.8
 #       CNI_OVN_VERSION=2.4.2, and the plan's component versions
 
 #    --from-source empties the three built versions; empty is what the
@@ -713,7 +728,8 @@ bash $SCRIPT stream-env <plan.json> <combination> forge-l40s-amd64-ubuntu-24.04-
 
 bash $SCRIPT resolve
 #    -> SITE_NVKE_CONTROLLER_BUILD=1 SITE_PROVISIONED_BUILD=1 SITE_CLI_BUILD=1,
-#       each named <commit>; SITE_IMAGES=localhost/nvke SITE_ENVIRONMENT=forge
+#       each named <commit>; NVKE_CONTROLLER_COMMIT=<full commit>,
+#       SITE_IMAGES=localhost/nvke SITE_ENVIRONMENT=forge
 #       SITE_TENANT_EXCLUDE=nico-dsx CAPABILITIES=arch=amd64,gpu=l40s
 
 bash $SCRIPT controller-image
@@ -730,7 +746,7 @@ bash $SCRIPT config
 
 bash $SCRIPT run
 #    in its own process group, so one Ctrl-C reaches Ginkgo; it runs
-go test -v -timeout 220m . -args -ginkgo.label-filter="site-controller && !nico-dsx" -ginkgo.timeout=150m -ginkgo.v -ginkgo.fail-on-empty -ginkgo.no-color -ginkgo.junit-report=qualify-e2e.junit.xml -ginkgo.json-report=qualify-e2e.report.json -e2e.config=$RUN/e2e-config.yaml -e2e.environment=forge -e2e.site-stage=full -e2e.versions="controller=<commit>,cli=<commit>,capi-provisioned=<commit>,os-image-bootloader-amd64=<url>,os-image-amd64=<url>,...,kube=1.36.3,cni-ovn=2.4.2,..." -e2e.capabilities=arch=amd64,gpu=l40s
+go test -v -timeout 220m . -args -ginkgo.label-filter="site-controller && !nico-dsx" -ginkgo.timeout=150m -ginkgo.v -ginkgo.fail-on-empty -ginkgo.no-color -ginkgo.junit-report=qualify-e2e.junit.xml -ginkgo.json-report=qualify-e2e.report.json -e2e.config=$RUN/e2e-config.yaml -e2e.environment=forge -e2e.site-stage=full -e2e.versions="controller=<commit>,cli=<commit>,capi-provisioned=<commit>,os-image-bootloader-amd64=<url>,os-image-amd64=<url>,...,kube=1.36.8,cni-ovn=2.4.2,..." -e2e.capabilities=arch=amd64,gpu=l40s -e2e.controller-commit=<full commit>
 
 bash $SCRIPT withhold
 #    scrubs the jump hosts, the token issuer and the OpenSearch endpoint and password from the log, the reports,
@@ -800,11 +816,11 @@ job; `qualify local` runs the one stream you name.
 | `l40s` | Ubuntu 24.04 on L40S, amd64, at site-1, on Kubernetes 1.36 and 1.37 |
 | `dsx` | the DSX datahalls, except GB300 |
 | `dsx-gb300` | GB300 on the third DSX datahall |
-| `perf` | the performance stream on the NVKE Scale Forge site: a tenant with three control-plane nodes, 20 workers and two monitoring nodes |
+| `perf` | the performance stream on the NVKE Scale Forge site: a tenant with three control-plane nodes, 50 workers and two monitoring nodes |
 | `full` | every Forge stream except the perf one: GB200 and L40S on Ubuntu 24.04 and 26.04, on Kubernetes 1.36 and 1.37 |
 | `kube-1.37` | every Forge stream on Kubernetes 1.37, without the 1.36 ones |
 
-A `kube` override, such as `--overrides kube=1.36.3`, goes only to the streams on
+A `kube` override, such as `--overrides kube=1.36.8`, goes only to the streams on
 that version's minor, and the streams of another minor resolve as usual. An
 override that no stream in the scope is on fails the plan. A tag cut before the
 1.37.2 lock landed, which includes every release-0.21 to release-0.23 tag, is

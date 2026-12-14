@@ -4,6 +4,7 @@
 package nodes_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -33,7 +34,7 @@ func TestUnit_PinAgentProfile(t *testing.T) {
 	require.NoError(t, newNode.ValidateSecurityProfile())
 }
 
-func TestUnit_PinAgentProfileLeavesAttestationEmptyWithoutASpireAgent(t *testing.T) {
+func TestUnit_PinAgentProfileStoresTPMWithoutASpireAgent(t *testing.T) {
 	t.Parallel()
 	spiffeCfg := config.Config{SpiffeEnabled: true, NodeAgentExternalMTLSEnabled: true, NodeAgent: config.NodeAgentConfig{
 		SpireAttestationMethod: config.SpireAttestationMethodTPM,
@@ -58,16 +59,16 @@ func TestUnit_PinAgentProfileLeavesAttestationEmptyWithoutASpireAgent(t *testing
 			cfg:            spiffeCfg,
 			wantSpireAgent: true, wantAttestation: db.SpireAttestationMethodTPM,
 		},
-		"metadata service gets no SPIRE agent and no method": {
+		"metadata service gets no SPIRE agent and tpm": {
 			cfg:            spiffeCfg,
 			settings:       db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
-			wantSpireAgent: false, wantAttestation: "",
+			wantSpireAgent: false, wantAttestation: db.SpireAttestationMethodTPM,
 			wantTokenSource: db.NodeAgentTokenSourceMetadataService,
 		},
-		"a site without SPIFFE gets no SPIRE agent and no method": {
+		"a site without SPIFFE gets no SPIRE agent and tpm": {
 			cfg:            config.Config{NodeAgent: config.NodeAgentConfig{SpireAttestationMethod: config.SpireAttestationMethodTPM}},
 			settings:       db.NewNodeAgentSettings(db.NodeAgentTokenSourceTokenExchange, ""),
-			wantSpireAgent: false, wantAttestation: "",
+			wantSpireAgent: false, wantAttestation: db.SpireAttestationMethodTPM,
 			wantTokenSource: db.NodeAgentTokenSourceTokenExchange,
 		},
 	}
@@ -82,5 +83,40 @@ func TestUnit_PinAgentProfileLeavesAttestationEmptyWithoutASpireAgent(t *testing
 			require.Equal(t, params.wantTokenSource, node.NodeAgentTokenSource())
 			require.NoError(t, node.ValidateSecurityProfile())
 		})
+	}
+}
+
+// The nodes table accepts only tpm, joinToken and dsxImds for
+// spire_attestation_method (nodes_spire_attestation_method_valid). An empty or
+// unknown value passes every check in Go and then fails the insert, which left a
+// cluster in Provisioning with no control-plane node. This pins the values
+// PinAgentProfile can produce to that set without needing a database.
+func TestUnit_PinAgentProfileStoresAMethodTheNodesTableAccepts(t *testing.T) {
+	t.Parallel()
+	accepted := map[db.SpireAttestationMethod]bool{
+		db.SpireAttestationMethodTPM:       true,
+		db.SpireAttestationMethodJoinToken: true,
+		db.SpireAttestationMethodDSXIMDS:   true,
+	}
+	configured := []config.SpireAttestationMethod{
+		"", config.SpireAttestationMethodTPM, config.SpireAttestationMethodJoinToken, config.SpireAttestationMethodDSXIMDS,
+	}
+	settings := map[string]*db.NodeAgentSettings{
+		"no settings":      nil,
+		"token exchange":   db.NewNodeAgentSettings(db.NodeAgentTokenSourceTokenExchange, ""),
+		"metadata service": db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
+	}
+	for _, spiffe := range []bool{false, true} {
+		for _, method := range configured {
+			for name, pool := range settings {
+				t.Run(fmt.Sprintf("spiffe=%t method=%q %s", spiffe, method, name), func(t *testing.T) {
+					t.Parallel()
+					cfg := config.Config{SpiffeEnabled: spiffe, NodeAgent: config.NodeAgentConfig{SpireAttestationMethod: method}}
+					var node db.Node
+					nodes.PinAgentProfile(&node, cfg, pool)
+					require.True(t, accepted[node.SpireAttestationMethod], "stored %q", node.SpireAttestationMethod)
+				})
+			}
+		}
 	}
 }

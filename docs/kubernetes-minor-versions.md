@@ -14,7 +14,7 @@ order of the changes for a new minor version.
 | | The dev and test defaults: the Tiltfiles, `hack/create-*.sh`, the local test node image in `hack/capd-kindest-node/`, `test/e2e/` and `test/fixtures/releases/` |
 | Node agent (`agent/`) | The kubeadm samples in `samples/kubeadm-deploy/`, which use the supported version |
 | CLI (`cli/`) | The generated site spec default in `internal/bootstrap/sitespec/template.yaml`, and `examples/` |
-| Deploy and management engine | `deploy/examples/local-site/` and `management-engine/config/dev/` |
+| Deploy and Cluster Service | `deploy/examples/local-site/` and `cluster-service/config/dev/` |
 | Release (`release/`) | The release qualification streams in `policy.yaml` |
 | Docs (`docs/`) | [Supported platforms and versions](overview/supported-platforms.md) and [Prepare nodes](operate/prepare-nodes.md) |
 | NVIDIA Kubernetes Recipes (NVKR) | The node image build in [`dsx-ai-factory/nvkr`](https://github.com/dsx-ai-factory/nvkr), from an NVKE release |
@@ -30,7 +30,7 @@ Each step is its own pull request.
    kubeadm rejects the configuration NVKE renders, change that in its own pull
    request. Test it as described in [Test the new version](#test-the-new-version).
 2. **Make it the supported version.** Move the controller, agent sample, CLI,
-   deploy and management engine defaults, the release streams and the docs.
+   deploy and Cluster Service defaults, the release streams and the docs.
 3. **Drop the oldest version.** Remove it from `K8S_VERSIONS`, its lock files,
    the package tests and the docs, after nothing else uses it. For example,
    `controller/hack/ci/prepare-ovn-assets.sh` reads one version's lock file by

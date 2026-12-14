@@ -18,7 +18,7 @@ import tarfile
 import tempfile
 
 
-ARCHIVE_BINDINGS = ("calico", "kubeadm-distro", "ovn", "spire-agent", "doca-ovs", "nvke-node-sysconfig")
+ARCHIVE_BINDINGS = ("calico", "kubeadm-distro", "ovn", "spire-agent", "doca-ovs", "nvke-node-sysconfig", "nvke-node-boot", "nvke-node-identity")
 MAX_ARCHIVE_MEMBERS = 16384
 MAX_PACKAGES = 16384
 MAX_PACKAGE_BYTES = 1 << 30
@@ -251,8 +251,6 @@ def main() -> None:
             raise SystemExit("agent package is empty")
         require_architecture(stage / "nvke-agent.deb", args.architecture)
         for name, mode in (
-            ("nvke-agent-spire.conf", 0o644),
-            ("wait-spiffe-socket.sh", 0o755),
             ("99-disable-network-config.cfg", 0o644),
             ("00-dhcp-all.yaml", 0o644),
         ):
@@ -276,6 +274,14 @@ def main() -> None:
         # so a second version would be picked arbitrarily.
         if len(list(debs.glob("nvke-node-sysconfig_*.deb"))) != 1:
             raise SystemExit("image inputs must contain exactly one nvke-node-sysconfig_*.deb across all bindings")
+        # provision.sh installs the first nvke-node-boot_*.deb that find returns,
+        # so a second version would be picked arbitrarily.
+        if len(list(debs.glob("nvke-node-boot_*.deb"))) != 1:
+            raise SystemExit("image inputs must contain exactly one nvke-node-boot_*.deb across all bindings")
+        # provision.sh installs the first nvke-node-identity_*.deb that find returns,
+        # so a second version would be picked arbitrarily.
+        if len(list(debs.glob("nvke-node-identity_*.deb"))) != 1:
+            raise SystemExit("image inputs must contain exactly one nvke-node-identity_*.deb across all bindings")
         if len(list(debs.glob("nvke-cni-calico-manifests-*.deb"))) > 1:
             raise SystemExit("calico inputs must contain at most one nvke-cni-calico-manifests-*.deb")
 

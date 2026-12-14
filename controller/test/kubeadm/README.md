@@ -144,7 +144,7 @@ nico-vms' own namespace and is never used for driver settings.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `NKE_BRINGUP_KUBEADM_DEB` | unset | Only for `NKE_BRINGUP_PROVISION_MODE=apt`; e.g. `nvke-kubeadm-distro-1.36.3` |
+| `NKE_BRINGUP_KUBEADM_DEB` | unset | Only for `NKE_BRINGUP_PROVISION_MODE=apt`; e.g. `nvke-kubeadm-distro-1.36.8` |
 | `NKE_BRINGUP_CALICO_VERSION` | `v3.31.4` | Upstream Calico stream to install |
 | `NKE_BRINGUP_CNI_TIMEOUT` | `20m` | Budget for the Calico install and its CRD waits |
 | `NKE_BRINGUP_READY_TIMEOUT` | `30m` | Budget for all nodes to report `Ready` |

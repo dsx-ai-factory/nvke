@@ -29,7 +29,7 @@ on:
       - 'cli/**'
       - 'controller/deploy/charts/**'
       - 'controller/api/**'
-      - 'management-engine/**'
+      - 'cluster-service/**'
       - 'go.work'
       - 'go.work.sum'
       - '.github/workflows/deploy-test.yml'

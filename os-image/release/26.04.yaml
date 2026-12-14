@@ -26,6 +26,9 @@ spec:
       - os-image/packages/cni-calico/lock
       - os-image/packages/cni-ovn/lock
       - os-image/packages/doca-ovs/lock   # local debs until third-party sources land (#2212)
+    # DOCA's rdma-core libraries replace Ubuntu's, as doca-openvswitch-switch needs.
+    prefer:
+      - {source: lock/doca-ovs, packages: [libibverbs1, ibverbs-providers, libibmad5, libibumad3]}
 
   kernel:
     amd64: linux-nvidia
@@ -59,6 +62,7 @@ spec:
         - kdump-tools             # a recommend; reserves crashkernel memory
         - nvke-agent
         - spire-agent
+        - nvke-node-sysconfig     # system settings; built from this commit (#2200)
         - nvke-cni-calico-manifests-3.30.1
         - doca-openvswitch-switch   # replaces Ubuntu's rdma-core libraries
         - lvm2

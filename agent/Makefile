@@ -318,8 +318,10 @@ package: package-all ## Default package = all arches
 .PHONY: nfpm
 nfpm: $(NFPM_BIN) ## Build the pinned Debian packaging tool.
 
+# nfpm is a build-host tool. Built without cgo it is static and runs on any
+# Linux, including a NixOS guest without nix-ld, even with CC exported.
 $(NFPM_BIN):
-	@GOBIN=$(abspath $(dir $(NFPM_BIN))) GOPROXY='https://proxy.golang.org|direct' go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v$(NFPM_VERSION)
+	@CGO_ENABLED=0 GOBIN=$(abspath $(dir $(NFPM_BIN))) GOPROXY='https://proxy.golang.org|direct' go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v$(NFPM_VERSION)
 
 # Usage: $(call build_deb,amd64)
 define build_deb
@@ -391,7 +393,13 @@ debs: deb-all
 # and emits nothing -- the failure warned about just above.
 GO_TOOLCHAIN := $(shell GOWORK=off go version | awk '{print $$3}')
 
-bin/go-licenses:
+# Rebuild retained binaries when the module, workspace Go version, tool pin or
+# selected toolchain changes. The stamp name carries the toolchain, so upgrading
+# the installed Go without editing any file still forces a rebuild.
+bin/.go-toolchain-$(GO_TOOLCHAIN):
+	@mkdir -p bin && rm -f bin/.go-toolchain-* && touch $@
+
+bin/go-licenses: go.mod ../go.work ../make/tool-versions.mk bin/.go-toolchain-$(GO_TOOLCHAIN)
 	GOTOOLCHAIN=$(GO_TOOLCHAIN) GOBIN=$(CURDIR)/bin \
 		go install github.com/google/go-licenses/v2@$(GO_LICENSES_VERSION)
 

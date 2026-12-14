@@ -2,12 +2,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
-# CC is explicit so the build does not depend on the guest's shell init.
-# OCI_BIN: the guest runs podman (builder.nix), which cni-ovn's image build needs.
-export SOURCE_ROOT="$REPO_ROOT" NKE_BUILD_IN_PLACE=1 CC=/run/current-system/sw/bin/nke-ubuntu-cc \
-  OCI_BIN=podman
-for package in kubeadm-distro cni-calico cni-ovn spire-agent doca-ovs nvke-node-sysconfig; do
-  cache=/root/.cache/nke-packages/$package
+# CC is explicit so the build does not depend on the guest's shell init. Both
+# guests put nke-ubuntu-cc on PATH: the package VM system-wide, the stock
+# builder through the package-build devShell.
+# OCI_BIN: both guests build cni-ovn's image with podman, not docker.
+export SOURCE_ROOT="$REPO_ROOT" NKE_BUILD_IN_PLACE=1 CC=nke-ubuntu-cc OCI_BIN=podman
+for package in kubeadm-distro cni-calico cni-ovn spire-agent doca-ovs nvke-node-sysconfig nvke-node-boot nvke-node-identity; do
+  # /root/.cache in the package VM; the build user's own cache in the stock builder.
+  cache=$HOME/.cache/nke-packages/$package
   for directory in bin dist; do
     mkdir -p "$cache/$directory"
     ln -sfn "$cache/$directory" "$REPO_ROOT/os-image/packages/$package/$directory"

@@ -1449,7 +1449,9 @@ With it, the spec installs nothing.
 A run needs `helm` and `kubectl` on `PATH`, the `kaps-bench` binary and `cache`
 in the kaps-bench folder, and a recipes root. For the perf stream, CI sets up `helm` and `kubectl`,
 runs `kaps-bench validate` on each recipe before it takes a machine, and sets the three flags.
-Results land in `kaps-bench-results.tar.gz` in this directory.
+Results land in `kaps-bench-results.tar.gz` in this directory. After the suite,
+the workflow's `kaps-insight` step reviews each run in it into `kaps-insight/<run id>/`,
+which holds only the reviews that succeeded.
 Every lane checks the folder, the recipes root and the two tools before it takes a machine: the site lane in its
 first step at stage `full`, the `nico-forge` lane at the start of the tenant create.
 Each run passes the tenant's worker count to the recipe as `--env NODE_COUNT`, and passes
@@ -1467,6 +1469,16 @@ the suite sets an endpoint:
 |---|---|
 | `KB_OPENSEARCH_URL` | OpenSearch endpoint. Secret. Empty publishes nothing. |
 | `KB_OPENSEARCH_USER`, `KB_OPENSEARCH_PASS` | Basic auth for the endpoint. Secret. Uploaded files keep the user name readable. |
+
+A published run's subject is the release, `-e2e.versions=controller=` as its
+version. `-e2e.controller-commit` adds the code under test: component `nvke`,
+this repository and that commit, which is what kaps-insight reads a code range
+from when it explains a KPI that moved. The `run` step of
+`release/hack/qualify-e2e.sh` passes the commit its `resolve` step found:
+`HEAD` for a controller built from the checkout, and the commit a published
+version came from, unless `QUALIFY_E2E_SITE_CONTROLLER_VERSION` swapped in a
+described version the plan holds no commit for. A commit that is not 7 to 64 lowercase hex characters stops
+the suite before it takes a machine; without one, the subject names no component.
 
 Both lanes create the same `nico-forge` tenant and both entries carry that
 label, so pick between them with `site-controller`, which only the lane that

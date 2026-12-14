@@ -46,8 +46,9 @@ on:
     paths:
       - 'controller/**'
       - 'auth/**'
+      - 'bootstrap/**'
       - 'cli/**'
-      - 'management-engine/**'
+      - 'cluster-service/**'
       - 'go.work'
       - 'go.work.sum'
       - '.github/workflows/controller-test.yml'
@@ -114,7 +115,9 @@ jobs:
           # below.
           - module: cli
             run: make test
-          - module: management-engine
+          - module: bootstrap
+            run: make test
+          - module: cluster-service
             run: make test
           # The e2e module mixes the live Ginkgo suite with ordinary root and
           # internal unit tests. Skip only TestE2E so every current and future

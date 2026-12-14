@@ -17,6 +17,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/wait"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	capiexternal "sigs.k8s.io/cluster-api/controllers/external"
 	capiconditions "sigs.k8s.io/cluster-api/util/conditions"
@@ -30,6 +31,20 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/nodes"
 	"github.com/dsx-ai-factory/nvke/controller/internal/spiffe"
 )
+
+// WaitForCAPIMachinePreTerminateInput identifies the NVKE node being torn down.
+type WaitForCAPIMachinePreTerminateInput struct {
+	NodeID uuid.UUID
+}
+
+// ReleaseCAPIMachinePreTerminateHookInput identifies the node whose cleanup finished.
+type ReleaseCAPIMachinePreTerminateHookInput struct {
+	NodeID uuid.UUID
+}
+
+type WaitForCAPIMachineDeletionInput struct {
+	NodeID uuid.UUID
+}
 
 type CreateCAPIInfraMachineForNodeInput struct {
 	NodeID uuid.UUID
@@ -126,6 +141,7 @@ func (a *Activities) createCAPISpireJoinToken(ctx context.Context, node db.Node)
 type DeleteCAPIMachineForNodeInput struct {
 	NodeID             uuid.UUID
 	MachineHealthIssue *string
+	ForceUnreachable   bool
 
 	// Optionally wait for the machine and bootstrap secret to be deleted.
 	Wait bool
@@ -150,6 +166,15 @@ func (a *Activities) DeleteCAPIMachineForNode(ctx context.Context, input DeleteC
 			Name:      node.Name,
 			Namespace: a.cfg.ManagementNamespaceOrDefault(),
 		},
+	}
+
+	if input.ForceUnreachable {
+		forcedMachine := machine.DeepCopy()
+		forcedMachine.Annotations = map[string]string{keys.MachineForceUnreachable.String(): "true"}
+		// A restarted teardown can escalate to force while CAPI is already waiting on a hook.
+		if err := a.k8sClient.Patch(ctx, forcedMachine, client.MergeFrom(machine)); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("failed to annotate Machine %s for forced teardown: %w", machine.Name, err)
+		}
 	}
 
 	// If a MachineHealthIssue is provided, apply the Machine annotation, before deleting the CAPI Machine.
@@ -205,6 +230,72 @@ func (a *Activities) DeleteCAPIMachineForNode(ctx context.Context, input DeleteC
 	}
 
 	return nil
+}
+
+// WaitForCAPIMachinePreTerminate waits for CAPI to reach the pre-terminate hooks.
+func (a *Activities) WaitForCAPIMachinePreTerminate(ctx context.Context, input WaitForCAPIMachinePreTerminateInput) error {
+	node, err := a.db.GetNode(ctx, input.NodeID)
+	if err != nil {
+		return nonRetryableIfNotFound("failed to get node", err)
+	}
+
+	key := client.ObjectKey{Namespace: a.cfg.ManagementNamespaceOrDefault(), Name: node.Name}
+	return wait.PollUntilContextCancel(ctx, 2*time.Second, true, func(ctx context.Context) (bool, error) {
+		machine := &clusterv1.Machine{}
+		if err := a.k8sClient.Get(ctx, key, machine); err != nil {
+			if apierrors.IsNotFound(err) {
+				// The Machine may never have been created or a previous teardown may have deleted it.
+				return true, nil
+			}
+			return false, fmt.Errorf("failed to get Machine %s: %w", key, err)
+		}
+
+		condition := capiconditions.Get(machine, clusterv1.MachineDeletingCondition)
+		activity.RecordHeartbeat(ctx, condition)
+		return condition != nil && condition.Status == metav1.ConditionTrue &&
+			condition.Reason == clusterv1.MachineDeletingWaitingForPreTerminateHookReason, nil
+	})
+}
+
+// ReleaseCAPIMachinePreTerminateHook allows CAPI to continue deleting the Machine after NVKE cleanup.
+func (a *Activities) ReleaseCAPIMachinePreTerminateHook(ctx context.Context, input ReleaseCAPIMachinePreTerminateHookInput) error {
+	node, err := a.db.GetNode(ctx, input.NodeID)
+	if err != nil {
+		return nonRetryableIfNotFound("failed to get node", err)
+	}
+
+	key := client.ObjectKey{Namespace: a.cfg.ManagementNamespaceOrDefault(), Name: node.Name}
+	machine := &clusterv1.Machine{}
+	if err := a.k8sClient.Get(ctx, key, machine); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to get Machine %s: %w", key, err)
+	}
+	if _, exists := machine.Annotations[constants.NVKEPreTerminateHook]; !exists {
+		return nil
+	}
+
+	patch := client.MergeFromWithOptions(machine.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	delete(machine.Annotations, constants.NVKEPreTerminateHook)
+	if err := a.k8sClient.Patch(ctx, machine, patch); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("failed to release pre-terminate hook on Machine %s: %w", key, err)
+	}
+	return nil
+}
+
+// WaitForCAPIMachineDeletion waits for CAPI to finish deleting the Machine.
+func (a *Activities) WaitForCAPIMachineDeletion(ctx context.Context, input WaitForCAPIMachineDeletionInput) error {
+	node, err := a.db.GetNode(ctx, input.NodeID)
+	if err != nil {
+		return nonRetryableIfNotFound("failed to get node", err)
+	}
+
+	machine := &clusterv1.Machine{
+		TypeMeta:   metav1.TypeMeta{APIVersion: clusterv1.GroupVersion.String(), Kind: "Machine"},
+		ObjectMeta: metav1.ObjectMeta{Namespace: a.cfg.ManagementNamespaceOrDefault(), Name: node.Name},
+	}
+	return waitForObjectDeleted(ctx, a.k8sClient, machine)
 }
 
 func (a *Activities) WaitForCAPIMachineReady(ctx context.Context, input WaitForCAPIMachineReadyInput) (string, error) {
