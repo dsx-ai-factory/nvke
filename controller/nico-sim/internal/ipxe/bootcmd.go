@@ -6,6 +6,8 @@ package ipxe
 import (
 	"fmt"
 	"strings"
+
+	"github.com/dsx-ai-factory/nvke/controller/nico-sim/internal/cloudinit"
 )
 
 // GRUBBootcmdYAML generates a cloud-init bootcmd YAML snippet that configures
@@ -97,7 +99,7 @@ func PrependBootcmd(userData, bootcmdYAML string) string {
 	}
 
 	// If userData starts with #cloud-config, insert bootcmd after it
-	if strings.HasPrefix(userData, "#cloud-config") {
+	if header, body, ok := cloudinit.SplitCloudConfigHeader(userData); ok {
 		// Check if userData already has bootcmd
 		if strings.Contains(userData, "\nbootcmd:") {
 			// Replace the existing key with the generated section. The existing
@@ -109,12 +111,8 @@ func PrependBootcmd(userData, bootcmdYAML string) string {
 				1,
 			)
 		}
-		// Insert bootcmd after the #cloud-config line
-		parts := strings.SplitN(userData, "\n", 2)
-		if len(parts) == 2 {
-			return parts[0] + "\n" + bootcmdYAML + parts[1]
-		}
-		return userData + "\n" + bootcmdYAML
+		// Insert bootcmd after the #cloud-config header
+		return header + bootcmdYAML + body
 	}
 
 	// Not cloud-config format, wrap it
