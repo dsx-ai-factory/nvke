@@ -101,20 +101,21 @@ A `metadataService` node runs no SPIRE agent and gets no join token, so it
 requires TLS/JWT with external mTLS. Neither setting can be changed after
 creation.
 
-For each `KubevirtMachine`, `KubeVirtSpiffeController` manages these objects
-in the cluster where CAPK runs the VMs, and deletes them with the
-`KubevirtMachine`:
+For each `KubevirtMachine`, `KubeVirtSpiffeController` (enabled via
+`controllers.kubeVirt.enabled: true`) manages these objects in the cluster
+where CAPK runs the VMs, and deletes them with the `KubevirtMachine`:
 
 - A `LoadBalancer` Service in front of the VM (owned by the `VirtualMachine`),
   whose assigned IP is written to `nvke.nvidia.com/agent-dial-address` on the
-  `Machine`. `nodeAgent.kubeVirt.addressPool` sets the MetalLB pool.
+  `Machine`. `controllers.kubeVirt.addressPool` sets the MetalLB pool.
 - For `metadataService` nodes, a `ClusterSPIFFEID` registering
   `spiffe://<local-trust-domain>/tenant/<subjectTenant>/service/<subjectService>/vm/<node UUID>`.
-  `nodeAgent.kubeVirt.spiffeIDClassName` must match the SPIRE controller
+  `controllers.kubeVirt.spiffeIDClassName` must match the SPIRE controller
   manager serving the metadata sidecar.
 
-Both select the `virt-launcher` pod by `nvke.nvidia.com/node-id`, which the
-controller stamps onto the `KubevirtMachine` pod template.
+Both select the `virt-launcher` pod by CAPK's machine-name and namespace
+labels. While a previous `VirtualMachine` with the same name is still deleting,
+the controller requeues until it is gone before creating the new objects.
 
 `capi.rbac.kubeVirt: true` grants these permissions in the management cluster.
 When the `KubevirtCluster` uses `infraClusterSecretRef`, the kubeconfig in

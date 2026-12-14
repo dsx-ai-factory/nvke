@@ -75,10 +75,11 @@ nodeAgent:
     dsxIdentityExchangeURL: ""
     subjectTenant: ""
     subjectService: ""
-  kubeVirt:
-    spiffeIDClassName: ""
-    addressPool: ""
   externalMTLSEnabled: false
+kubeVirtController:
+  enabled: false
+  spiffeIDClassName: ""
+  addressPool: ""
 oidc:
   managementOIDCAuth:
     enabled: false

@@ -44,6 +44,7 @@ func TestUnit_KubeVirtSpiffeControllerReconcile(t *testing.T) {
 		missingHostID    bool
 		noOwnerRef       bool
 		noVM             bool
+		deletingVM       bool
 		noLoadBalancer   bool
 		wantRequeue      bool
 		wantService      bool
@@ -66,6 +67,9 @@ func TestUnit_KubeVirtSpiffeControllerReconcile(t *testing.T) {
 		},
 		"waits for CAPK to create the VirtualMachine": {
 			tokenSource: db.NodeAgentTokenSourceMetadataService, noVM: true, wantRequeue: true,
+		},
+		"waits for a deleting VirtualMachine with the same name to finish": {
+			tokenSource: db.NodeAgentTokenSourceMetadataService, deletingVM: true, wantRequeue: true,
 		},
 		"waits for the Machine owner reference": {
 			tokenSource: db.NodeAgentTokenSourceMetadataService, noOwnerRef: true,
@@ -93,7 +97,13 @@ func TestUnit_KubeVirtSpiffeControllerReconcile(t *testing.T) {
 
 			objects := []client.Object{machine, kubeVirtMachine}
 			if !params.noVM {
-				objects = append(objects, newVirtualMachineForSpiffeTest())
+				vm := newVirtualMachineForSpiffeTest()
+				if params.deletingVM {
+					now := metav1.Now()
+					vm.SetDeletionTimestamp(&now)
+					vm.SetFinalizers([]string{"kubevirt.io/vm-finalizer"})
+				}
+				objects = append(objects, vm)
 			}
 			// Seeded only where the controller should get as far as reading an address,
 			// so the other cases can tell a Service it never created from one it did.
@@ -140,7 +150,7 @@ func TestUnit_KubeVirtSpiffeControllerReconcile(t *testing.T) {
 	}
 }
 
-func TestUnit_KubeVirtSpiffeControllerSelectsThePodByNodeID(t *testing.T) {
+func TestUnit_KubeVirtSpiffeControllerSelectsThePodByCAPKLabels(t *testing.T) {
 	t.Parallel()
 	kubeVirtMachine := newKubeVirtMachineForSpiffeTest(true)
 	controller := newKubeVirtSpiffeControllerForTest(t,
@@ -153,17 +163,22 @@ func TestUnit_KubeVirtSpiffeControllerSelectsThePodByNodeID(t *testing.T) {
 	_, err := controller.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(kubeVirtMachine)})
 	require.NoError(t, err)
 
+	wantSelector := map[string]string{
+		capiclient.KubeVirtMachineNameLabel:      "worker-0",
+		capiclient.KubeVirtMachineNamespaceLabel: "cluster-test",
+	}
+
 	service := &corev1.Service{}
 	require.NoError(t, controller.k8sClient.Get(t.Context(), types.NamespacedName{
 		Namespace: kubeVirtTestVMNamespace, Name: kubeVirtAgentObjectName(kubeVirtTestHostID),
 	}, service))
-	require.Equal(t, kubeVirtTestHostID, service.Spec.Selector[keys.NodeID.String()])
+	require.Equal(t, wantSelector, service.Spec.Selector)
 
 	registration := &spirev1alpha1.ClusterSPIFFEID{}
 	require.NoError(t, controller.k8sClient.Get(t.Context(), types.NamespacedName{
 		Name: kubeVirtAgentObjectName(kubeVirtTestHostID),
 	}, registration))
-	require.Equal(t, kubeVirtTestHostID, registration.Spec.PodSelector.MatchLabels[keys.NodeID.String()])
+	require.Equal(t, wantSelector, registration.Spec.PodSelector.MatchLabels)
 }
 
 func TestUnit_KubeVirtSpiffeControllerDeletesTheEndpointItCreated(t *testing.T) {
@@ -346,8 +361,8 @@ func newKubeVirtSpiffeControllerForTest(t *testing.T, objects ...client.Object) 
 
 	cfg := config.Config{}
 	cfg.NodeAgent.Port = "9000"
-	cfg.NodeAgent.KubeVirt.AddressPool = "vm-pool"
-	cfg.NodeAgent.KubeVirt.SPIFFEIDClassName = "spire"
+	cfg.KubeVirtController.AddressPool = "vm-pool"
+	cfg.KubeVirtController.SPIFFEIDClassName = "spire"
 	cfg.NodeAgent.TLSJWT.SubjectTenant = "org-1"
 	cfg.NodeAgent.TLSJWT.SubjectService = "nvke"
 

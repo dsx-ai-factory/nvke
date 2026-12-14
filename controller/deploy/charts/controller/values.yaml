@@ -95,6 +95,13 @@ controllers:
   nico:
     # -- Run controllers that watch NICo infrastructure resources.
     enabled: true
+  kubeVirt:
+    # -- Run the controller that exposes KubeVirt VM node agents and registers their SPIRE identities.
+    enabled: false
+    # -- className of the SPIRE controller manager that issues DSX identities to VMs.
+    spiffeIDClassName: ""
+    # -- MetalLB address pool for VM node agent Services. Must be reachable from the controller.
+    addressPool: ""
 
 kubeVip:
   # -- Optional local kube-vip ASN. Override to match the site's tenant-host ASN policy.
@@ -165,11 +172,6 @@ nodeAgent:
     # -- DSX Identity token-exchange endpoint injected into node-agent bootstrap
     # arguments when TLS/JWT is enabled.
     dsxIdentityExchangeURL: ""
-  kubeVirt:
-    # -- className of the SPIRE controller manager that issues DSX identities to VMs.
-    spiffeIDClassName: ""
-    # -- MetalLB address pool for VM node agent Services. Must be reachable from the controller.
-    addressPool: ""
   externalMTLS:
     # -- Pin an externally managed client certificate transport for newly
     # created nodes instead of the controller SPIRE X509-SVID. Keep the Secret

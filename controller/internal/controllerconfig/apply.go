@@ -109,6 +109,9 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 	cfg.NicoControllersEnabled = c.NicoControllersEnabled
 	cfg.BootstrapControllersEnabled = c.BootstrapControllersEnabled
 	cfg.KubeletServingCSRApprovalEnabled = c.KubeletServingCSRApprovalEnabled
+	cfg.KubeVirtController.Enabled = c.KubeVirtController.Enabled
+	cfg.KubeVirtController.SPIFFEIDClassName = c.KubeVirtController.SPIFFEIDClassName
+	cfg.KubeVirtController.AddressPool = c.KubeVirtController.AddressPool
 	cfg.ProfilesDir = c.ProfilesDir
 	cfg.RunbooksDir = c.RunbooksDir
 	cfg.TenantAccessEnabled = c.TenantAccessEnabled
@@ -127,8 +130,6 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 	cfg.NodeAgent.TLSJWT.DSXIdentityExchangeURL = c.NodeAgent.TLSJWT.DSXIdentityExchangeURL
 	cfg.NodeAgent.TLSJWT.SubjectTenant = c.NodeAgent.TLSJWT.SubjectTenant
 	cfg.NodeAgent.TLSJWT.SubjectService = c.NodeAgent.TLSJWT.SubjectService
-	cfg.NodeAgent.KubeVirt.SPIFFEIDClassName = c.NodeAgent.KubeVirt.SPIFFEIDClassName
-	cfg.NodeAgent.KubeVirt.AddressPool = c.NodeAgent.KubeVirt.AddressPool
 	cfg.NodeAgentExternalMTLSEnabled = c.NodeAgent.ExternalMTLSEnabled
 
 	shared := c.OIDC.ManagementOIDCAuth

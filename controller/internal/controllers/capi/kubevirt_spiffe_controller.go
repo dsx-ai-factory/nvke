@@ -170,6 +170,10 @@ func (c *KubeVirtSpiffeController) Reconcile(ctx context.Context, req ctrl.Reque
 		}
 		return ctrl.Result{}, fmt.Errorf("failed to get VirtualMachine %s/%s: %w", vmNamespace, kubeVirtMachine.GetName(), err)
 	}
+	if vm.GetDeletionTimestamp() != nil {
+		logger.Info("Waiting for the previous VirtualMachine with this name to finish deleting", "vmNamespace", vmNamespace)
+		return ctrl.Result{RequeueAfter: kubeVirtRequeueAfter}, nil
+	}
 
 	service, err := c.buildService(kubeVirtMachine.GetName(), req.Namespace, nodeID, vmNamespace)
 	if err != nil {
@@ -280,11 +284,10 @@ func kubeVirtAgentObjectName(nodeID string) string {
 	return "nvke-node-agent-" + nodeID
 }
 
-func podSelector(machineName, machineNamespace, nodeID string) map[string]string {
+func podSelector(machineName, machineNamespace string) map[string]string {
 	return map[string]string{
 		capiclient.KubeVirtMachineNameLabel:      machineName,
 		capiclient.KubeVirtMachineNamespaceLabel: machineNamespace,
-		keys.NodeID.String():                     nodeID,
 	}
 }
 
@@ -303,7 +306,7 @@ func (c *KubeVirtSpiffeController) buildService(machineName, machineNamespace, n
 		Spec: corev1.ServiceSpec{
 			Type:                  corev1.ServiceTypeLoadBalancer,
 			ExternalTrafficPolicy: corev1.ServiceExternalTrafficPolicyLocal,
-			Selector:              podSelector(machineName, machineNamespace, nodeID),
+			Selector:              podSelector(machineName, machineNamespace),
 			Ports: []corev1.ServicePort{{
 				Name:       "node-agent",
 				Protocol:   corev1.ProtocolTCP,
@@ -312,7 +315,7 @@ func (c *KubeVirtSpiffeController) buildService(machineName, machineNamespace, n
 			}},
 		},
 	}
-	if pool := c.cfg.NodeAgent.KubeVirt.AddressPool; pool != "" {
+	if pool := c.cfg.KubeVirtController.AddressPool; pool != "" {
 		service.Annotations = map[string]string{metalLBAddressPoolAnnotation: pool}
 	}
 	return service, nil
@@ -322,7 +325,7 @@ func (c *KubeVirtSpiffeController) buildClusterSPIFFEID(
 	machineName, machineNamespace, nodeID, vmNamespace string,
 ) *spirev1alpha1.ClusterSPIFFEID {
 	tlsJWT := c.cfg.NodeAgent.TLSJWT
-	selector := podSelector(machineName, machineNamespace, nodeID)
+	selector := podSelector(machineName, machineNamespace)
 	labels := map[string]string{keys.NodeID.String(): nodeID}
 	return &spirev1alpha1.ClusterSPIFFEID{
 		TypeMeta: metav1.TypeMeta{APIVersion: spirev1alpha1.SchemeGroupVersion.String(), Kind: "ClusterSPIFFEID"},
@@ -333,7 +336,7 @@ func (c *KubeVirtSpiffeController) buildClusterSPIFFEID(
 		Spec: spirev1alpha1.ClusterSPIFFEIDSpec{
 			SPIFFEIDTemplate: fmt.Sprintf("spiffe://{{ .TrustDomain }}/tenant/%s/service/%s/vm/%s",
 				tlsJWT.SubjectTenant, tlsJWT.SubjectService, nodeID),
-			ClassName:         c.cfg.NodeAgent.KubeVirt.SPIFFEIDClassName,
+			ClassName:         c.cfg.KubeVirtController.SPIFFEIDClassName,
 			Hint:              kubeVirtSVIDHint,
 			NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{namespaceNameLabel: vmNamespace}},
 			PodSelector:       &metav1.LabelSelector{MatchLabels: selector},
