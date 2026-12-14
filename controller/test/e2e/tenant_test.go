@@ -1233,11 +1233,14 @@ type terminationWaiter interface {
 }
 
 // tenantTerminating budgets the wait for Forge to take a deleted tenant's
-// machines out of service. The controller deletes the CAPI Machines within a
-// minute of accepting the delete, and Forge marks an instance Terminating as
-// soon as it is asked to release it, so a quarter hour is far more than the
-// healthy path needs.
-const tenantTerminating = 15 * time.Minute
+// machines out of service. CAPI deletes the workers first and a control-plane
+// Machine only once they are gone, and CAPNICo does not let a worker go until
+// its Forge instance has finished releasing. So the control plane's instance is
+// not asked to terminate until the workers' instances are released, and this
+// wait covers a bare-metal release, not only Forge accepting the request. A
+// gb200 has taken about 30 minutes to release, so the budget is 45. A healthy
+// run is done within a minute and never waits this long.
+const tenantTerminating = 45 * time.Minute
 
 // Every bare-metal provider must satisfy terminationWaiter. The assertion in
 // site_controller_test.go discards its error, so a provider that stops
