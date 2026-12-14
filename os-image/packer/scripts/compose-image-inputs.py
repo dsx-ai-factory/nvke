@@ -323,6 +323,7 @@ def main() -> None:
                 raise SystemExit(f"image inputs must hold at most one deb whose Package is {wanted}, "
                                  f"found: {', '.join(found)}")
 
+        packages_dir = pathlib.Path(__file__).resolve().parents[2] / "packages"
         # No timeout: a killed publish would leave its gpg-agent and private
         # key behind. Its stdout and stderr are the composer's.
         published = subprocess.run(
@@ -332,11 +333,16 @@ def main() -> None:
                 "--out", str(stage / "debs"),
                 "--version", args.version,
                 "--arch", args.architecture,
-                "--packages-dir", str(pathlib.Path(__file__).resolve().parents[2] / "packages"),
+                "--packages-dir", str(packages_dir),
             ],
             check=False,
             stdin=subprocess.DEVNULL,
         )
+        if published.returncode == 11:
+            # The locks come from this checkout, the debs from the materials.
+            raise SystemExit("nvke-os publish failed with exit status 11; if it names a locked stream with "
+                             f"no deb, the locks under {packages_dir} must match the revision the materials "
+                             "were built from")
         if published.returncode:
             raise SystemExit(f"nvke-os publish failed with exit status {published.returncode}")
         # The repository's pool holds these debs now.

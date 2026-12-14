@@ -393,6 +393,9 @@ import apt_pkg
 apt_pkg.init()
 LOCAL_REPO = "file:/usr/lib/nvke/debs/"
 KEYRING = "/usr/share/keyrings/nvke-archive-keyring.gpg"
+# Each option that turns off verification of a source, and its deb822 field.
+INSECURE = {"trusted": "Trusted", "allow-insecure": "Allow-Insecure", "allow-weak": "Allow-Weak",
+            "allow-downgrade-to-insecure": "Allow-Downgrade-To-Insecure"}
 
 def entries(path):
     """Yields (uri, options) for each enabled source in path."""
@@ -403,7 +406,8 @@ def entries(path):
             for stanza in apt_pkg.TagFile(stripped):
                 if apt_pkg.string_to_bool(stanza.get("Enabled", "yes")) == 0:
                     continue
-                options = {"trusted": stanza.get("Trusted", ""), "signed-by": stanza.get("Signed-By", "")}
+                options = {"signed-by": stanza.get("Signed-By", "")}
+                options.update((option, stanza.get(field, "")) for option, field in INSECURE.items())
                 for uri in stanza.get("URIs", "").split():
                     yield uri, options
     else:
@@ -420,8 +424,9 @@ local = []
 for path in filter(os.path.isfile, paths):
     for uri, options in entries(path):
         uri = uri.rstrip("/") + "/"
-        if apt_pkg.string_to_bool(options.get("trusted", "")) == 1:
-            print(f"{path}: {uri} carries trusted=yes")
+        for option in INSECURE:
+            if apt_pkg.string_to_bool(options.get(option, "")) == 1:
+                print(f"{path}: {uri} carries {option}=yes")
         if uri == LOCAL_REPO:
             local.append((path, options.get("signed-by", "") or "no keyring"))
 if not local:

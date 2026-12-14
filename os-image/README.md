@@ -276,6 +276,13 @@ every other deb. Before it builds anything, the script checks that `reprepro`,
 `CGO_ENABLED=0`. External runners get the same tree from the composer
 described under [Direct Packer interface](#direct-packer-interface).
 
+The signature is not provenance. Each publish signs with a fresh key that is
+then discarded ([Signing](#signing)), and the public key travels in the same
+`debs/` tree it verifies. So apt's check shows the tree is whole and
+consistent, but anyone who can change the tree can re-sign it and swap the key.
+A key held outside the build is
+[#2612](https://github.com/dsx-ai-factory/nvke/issues/2612).
+
 `provision.sh` fails unless the uploaded `debs/dists` holds exactly one suite,
 and uses that suite twice:
 
@@ -291,6 +298,7 @@ and uses that suite twice:
   [image tests](docs/ubuntu-snapshot.md#image-tests) have run, provisioning
   stops the server and removes `nvke-build.list`, both before it rebuilds the
   image's apt lists, so no node carries a source that points at the build.
+  An exit trap does both if provisioning fails before then.
 - **The signed catalog in the image.** Provisioning installs the `kubernetes`
   component, with the suite's signed `Release`, `InRelease` and `Release.gpg`,
   under `/usr/lib/nvke/debs`, and the suite's public key at
@@ -490,7 +498,9 @@ input. It passes publish no stream flags, and the stream locks from the
 `packages/` of the checkout it runs from, so publish selects every lock for
 `--architecture`, and the bindings must hold exactly one deb for each package
 those locks name
-([What it publishes](#what-it-publishes)).
+([What it publishes](#what-it-publishes)). The checkout and the materials
+must come from the same revision; when publish refuses its input, the
+composer's error says so.
 The composer reads each deb's `Package` and `Architecture` control fields with
 `dpkg-deb`, never its filename. Every package must declare the requested
 `--architecture` or `all`, and each Kubernetes catalog package the requested
@@ -627,7 +637,8 @@ that:
   error, so the catalog verifies with the image's keyring;
 - the installed `nvke-agent` is the published version, and every published
   stream installs from the catalog (`apt-get install --simulate`);
-- no apt source carries `trusted=yes`, and `file:/usr/lib/nvke/debs/` is a
+- no apt source carries `trusted`, `allow-insecure`, `allow-weak` or
+  `allow-downgrade-to-insecure`, and `file:/usr/lib/nvke/debs/` is a
   source `signed-by` `/usr/share/keyrings/nvke-archive-keyring.gpg`;
 - `/var/tmp/test_ubuntu_snapshot.py`, the image test provisioning ran, is gone.
 
@@ -1075,7 +1086,7 @@ Today the tier proves:
   `apt-get install -y --no-upgrade openvswitch-switch` leaves
   `doca-openvswitch-switch` as it was. boot-smoke's checks pass on what
   provisioning left and fail on another agent version, on the unpublished
-  stream, on a `trusted=yes` source, on the catalog without `signed-by`, with
+  stream, on a source that skips verification, on the catalog without `signed-by`, with
   no snapshot source, and on one changed byte in the catalog's `InRelease`.
   Provisioning fails on a tree with no suite or two, and on a suite without
   `spire-agent`. `compose-image-inputs.py`, run once in `ubuntu:24.04` with

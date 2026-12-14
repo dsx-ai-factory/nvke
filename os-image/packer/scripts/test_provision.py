@@ -225,6 +225,16 @@ class BootSmokeSourcesTest(unittest.TestCase):
                 # After a comment line, which apt skips.
                 {"sources.list.d/ubuntu.sources": SNAPSHOT_SOURCES + "# this pocket only\nTrusted: yes\n"},
                 f"{SNAPSHOT}/ carries trusted=yes"),
+            "the catalog with allow-insecure=yes": (
+                {"sources.list.d/nke-local.list": CATALOG.replace("[", "[allow-insecure=yes ", 1)},
+                f"{LOCAL_REPO} carries allow-insecure=yes"),
+            "a snapshot stanza with Allow-Weak: yes": (
+                {"sources.list.d/ubuntu.sources": SNAPSHOT_SOURCES + "Allow-Weak: yes\n"},
+                f"{SNAPSHOT}/ carries allow-weak=yes"),
+            "a snapshot with allow-downgrade-to-insecure=yes": (
+                {"sources.list.d/older.list":
+                 f"deb [allow-downgrade-to-insecure=yes] {SNAPSHOT} noble-proposed main\n"},
+                f"{SNAPSHOT}/ carries allow-downgrade-to-insecure=yes"),
             "no catalog source": (
                 {"sources.list.d/nke-local.list": ""},
                 f"no apt source is {LOCAL_REPO}"),

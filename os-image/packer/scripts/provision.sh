@@ -125,7 +125,8 @@ os.replace(port_file + ".new", port_file)
 server.serve_forever()
 ' "${SRC}/debs" "${SRC}/nvke-build-source.port" </dev/null >"${SRC}/nvke-build-source.log" 2>&1 &
 nvke_build_server_pid=$!
-trap 'kill "${nvke_build_server_pid}" 2>/dev/null || true' EXIT
+# A failed bake must not leave a source that points at a dead port.
+trap 'kill "${nvke_build_server_pid}" 2>/dev/null || true; sudo rm -f /etc/apt/sources.list.d/nvke-build.list' EXIT
 nvke_build_source_uri=$(python3 -c '
 import sys, time, urllib.request
 port_file, log = sys.argv[1:]
