@@ -50,7 +50,8 @@ func Claim(dir, clusterUUID string) error {
 	}
 	switch owner {
 	case clusterUUID:
-		// Rewriting the same bytes completes any directory sync that the attempt which wrote the marker missed.
+		// WriteOnce finds the same bytes and writes nothing, but it syncs the directories, which completes any sync
+		// that the attempt which wrote the marker missed, such as one a power loss cut short.
 		if err := WriteOnce(marker, []byte(owner), 0o600); err != nil {
 			return fmt.Errorf("syncing the cluster marker in %s: %w", dir, err)
 		}
