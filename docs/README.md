@@ -68,7 +68,7 @@ the site-bootstrap and tenant-cluster pages below, which it will replace.
 | [adrs/20261106-shared-nvke-crd-chart.md](adrs/20261106-shared-nvke-crd-chart.md) | Proposed shared schema packaging and ownership across NVKE installers |
 | [issue-triage.md](issue-triage.md) | How issues are triaged: the `needs-triage` and `priority/*` labels, who sets them, and what the automation does |
 | [pull-request-triage.md](pull-request-triage.md) | How pull requests are triaged: the issue each one needs, how it is routed to reviewers, and how it is vetted before CI runs |
-| [../hack/gcp/README.md](../hack/gcp/README.md) | A development and evaluation setup on one Compute Engine VM in Google Cloud, with upstream Cluster API Provider GCP on the `infra` path: two guides and their helper files |
+| [../hack/gcp/README.md](../hack/gcp/README.md) | A development and evaluation setup on one Compute Engine VM in Google Cloud, with upstream Cluster API Provider GCP on the `infra` path: three guides and their helper files |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | How to get a change reviewed and merged |
 | [../.github/workflows/README.md](../.github/workflows/README.md) | How CI is wired, and the invariants a new workflow has to hold to |
 

@@ -2,7 +2,7 @@
 
 This page describes how to install NVIDIA Kubernetes Engine (NVKE) on one Compute Engine virtual machine (VM) in Google Cloud, with the upstream Cluster API Provider GCP (CAPG) installed to create the machines of workload clusters. You prepare the VM as a node, bootstrap a one-node management cluster on it, and install the management plane with the `infra` value of `supportedInfraProviders`, which [Infrastructure providers](../../docs/operate/infrastructure-providers.md) describes. Do it after [Prepare a Google Cloud project and VM for NVKE](prepare.md), to evaluate NVKE on Google Cloud or to develop against it there.
 
-Google Cloud is not one of NVKE's infrastructure providers. With `infra`, the NVKE API accepts the Cluster API (CAPI) manifests a request carries, and the provider you install acts on them. You are done when the NVKE API answers on the VM with CAPG installed beside it. This page does not describe the cluster request or the preparation of workload cluster nodes.
+Google Cloud is not one of NVKE's infrastructure providers. With `infra`, the NVKE API accepts the Cluster API (CAPI) manifests a request carries, and the provider you install acts on them. You are done when the NVKE API answers on the VM with CAPG installed beside it. This page does not describe the cluster request or the preparation of workload cluster nodes; [Create a workload cluster on Google Cloud with Cilium](tenant-create-cilium.md) does.
 
 The setup is for evaluation and development only. The node agent accepts plaintext calls, the NVKE API has no authentication, and one VM holds the management cluster and its database. Do not reuse it for a real installation. [Plan your installation](../../docs/operate/plan-installation.md) starts the real one. [What is NVKE](../../docs/overview/what-is-nvke.md) defines the management cluster, the seed cluster and the node agent, and "Write the site spec" in [Bootstrap the management cluster](../../docs/operate/bootstrap-management-cluster.md#write-the-site-spec) describes the site spec.
 
@@ -532,6 +532,7 @@ To remove the setup, follow "Remove the project resources" in [Prepare a Google 
 
 ## Next steps
 
+- [Create a workload cluster on Google Cloud with Cilium](tenant-create-cilium.md)
 - [Infrastructure providers](../../docs/operate/infrastructure-providers.md)
 - [Preview status and known limitations](../../docs/overview/preview-status.md)
 - [Plan your installation](../../docs/operate/plan-installation.md)
