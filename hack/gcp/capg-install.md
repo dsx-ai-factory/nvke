@@ -180,7 +180,7 @@ OVN-Kubernetes needs the VM's address and default route on an Open vSwitch bridg
    |---|---|
    | `DONE` | Confirm that the default route uses the bridge (for example, `brens4`), the bridge and uplink have the same MAC address and MTU 1500, and the metadata server returns the VM name. Only then continue to bootstrap. |
    | `ROLLED BACK` | The helper reported a successful rollback. Check that the original interface has the default route and the metadata server responds. Resolve the logged error before trying `apply` again. |
-   | `ROLLBACK INCOMPLETE` | Stop, and don't bootstrap. The log line before this entry names the operation that failed. Use the next table to choose what to do. |
+   | `ROLLBACK INCOMPLETE` | Stop, and don't bootstrap. A line above this entry, before the state lines, names the operation that failed. Use the next table to choose what to do. |
    | No final entry | Check `status` again. The helper allows two minutes from `applying` for the bridge checks. Network commands and rollback can take longer. A quiet log alone doesn't tell you whether the process exited. |
 
    After `ROLLBACK INCOMPLETE`, find the failed operation in the log. Run the helper from the same path as in step 1.
@@ -191,7 +191,9 @@ OVN-Kubernetes needs the VM's address and default route on an Open vSwitch bridg
    | `ovs-vsctl could not delete` followed by the bridge name | The original netplan files are back in `/etc/netplan/`. The helper kept its record of the bridge. | Run `ovs-bridge.sh rollback` again to retry the deletion. |
    | `netplan generate failed` or `netplan apply failed` | The original netplan files are back in `/etc/netplan/`, and the helper's own netplan file is removed. If the helper also deleted the bridge, `ovs-bridge.sh rollback` stops with `nothing to roll back`. | Fix the netplan error, then run `netplan apply`. Run `ovs-bridge.sh status` and check that the original interface has the default route and the metadata server responds. |
 
-   If the log names none of these operations, compare the state below `== now` with the `before:` entry at the top of the log. When the original interface has the default route again and the metadata server responds, continue as for `ROLLED BACK`. The evaluation didn't run any of these recoveries. If they don't restore the network, rebuilding the VM, described in the next step, starts again from a known state.
+   A `rollback` that you run yourself reports on your terminal and doesn't write to the log. It succeeded if it prints the state lines and no `failed` or `could not` line. `status` keeps showing `ROLLBACK INCOMPLETE` as the last log entry until the next `apply`, so judge the repair by the state below `== now`. When the original interface has the default route again and the metadata server responds, continue as for `ROLLED BACK`.
+
+   If the log names none of these operations, compare the state below `== now` with the `before:` entry at the top of the log. The evaluation didn't run any of these recoveries. If they don't restore the network, rebuilding the VM, described in the next step, starts again from a known state.
 
 3. If there's no final entry after two minutes, check whether the detached process is still running.
 

@@ -135,7 +135,7 @@ The script writes no file in `/etc/cni/net.d`. Cilium writes its own when you in
    # First-boot preparation of a stock Ubuntu 24.04 VM on Compute Engine as an
    # NVKE node for a cluster with cniPlugin none. Runs once, as root, from
    # cloud-init. Writes no CNI configuration. Log: /var/log/nvke-node-prep.log
-   set -euo pipefail
+   set -Eeuo pipefail
    exec >>/var/log/nvke-node-prep.log 2>&1
    echo "=== node-prep start $(date -u +%FT%TZ)"
    trap 'echo "=== node-prep FAILED at line $LINENO $(date -u +%FT%TZ)"' ERR
@@ -183,7 +183,7 @@ The script writes no file in `/etc/cni/net.d`. Cilium writes its own when you in
 
    echo "--- packages"
    "${APT[@]}" update
-   K8S_PKG="$(apt-cache madison kubeadm | awk -v v="$K8S_VERSION" '$3 ~ "^" v "-" {print $3; exit}')"
+   K8S_PKG="$(apt-cache madison kubeadm | awk -v v="$K8S_VERSION" '$3 ~ "^" v "-" && n++ == 0 {print $3}')"
    "${APT[@]}" install -y "kubelet=$K8S_PKG" "kubeadm=$K8S_PKG" "kubectl=$K8S_PKG" \
      containerd.io conntrack cri-tools
    apt-mark hold kubelet kubeadm kubectl
@@ -353,7 +353,7 @@ The request describes the infrastructure in three places. The top-level `infra.c
    | Setting | Why it matters | Without it |
    |---|---|---|
    | `network.mtu: 1500` | Match the MTU of the VPC you created. | CAPG fills in 1460, and the request describes a network that doesn't exist. |
-   | `subnets` with a name and no `cidrBlock` | Refer to the existing subnet. Check the spelling against Google Cloud. | With a `cidrBlock`, a mistyped name creates a new subnet. With no `cidrBlock`, the same mistake fails the create. |
+   | `subnets` with a name and no `cidrBlock` | Refer to the existing subnet. Check the spelling against Google Cloud. | With a `cidrBlock`, CAPG tries to create a subnet with the mistyped name. With no `cidrBlock`, the same mistake fails the create. |
    | `firewall.defaultRulesManagement: Unmanaged` | Use the firewall rules you created. | CAPG tries to create two firewall rules. The management VM's service account has no permission to create them. |
    | `loadBalancerType: Internal` | Keep the load balancer private. | CAPG builds an external load balancer for the Kubernetes API server. |
    | `failureDomains` | Use the selected zone for the cluster. | CAPG can place machines in any zone of the region. |
