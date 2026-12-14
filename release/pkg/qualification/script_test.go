@@ -1243,6 +1243,13 @@ func TestKapsInsightReviewsEveryRun(t *testing.T) {
 			t.Errorf("%s: docker calls = %q, want three of %q", sh, calls, want)
 		}
 
+		t.Log("Testing: each container drops every capability and cannot gain privileges")
+		for _, line := range strings.Split(calls, "\n") {
+			if strings.HasPrefix(line, "create ") && (!strings.Contains(line, " --cap-drop ALL ") || !strings.Contains(line, " --security-opt no-new-privileges ")) {
+				t.Errorf("%s: %q, want --cap-drop ALL and --security-opt no-new-privileges", sh, line)
+			}
+		}
+
 		t.Log("Testing: no file came out of a container straight into kaps-insight/, where the upload would find it unscrubbed")
 		for _, line := range strings.Split(calls, "\n") {
 			if strings.HasPrefix(line, "cp c") && strings.Contains(line, out) {
