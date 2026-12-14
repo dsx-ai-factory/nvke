@@ -4,8 +4,8 @@
 #
 # dpkg has already put the files and the mask links in place. What is left is
 # what a file list cannot express: creating the etcd user and directory, and
-# enabling the conntrack unit. This package is installed into an image at build
-# time, so nothing here applies settings to a running node.
+# enabling the conntrack unit. On a running systemd host, also apply the inotify
+# settings so package upgrades do not require a reboot.
 set -e
 
 [ "$1" = "configure" ] || exit 0
@@ -24,4 +24,11 @@ if deb-systemd-helper --quiet was-enabled conntrack-tune.service; then
   deb-systemd-helper enable conntrack-tune.service >/dev/null
 else
   deb-systemd-helper update-state conntrack-tune.service >/dev/null
+fi
+
+# Read sysctl.d in its normal order so operator overrides still win. Limit
+# this pass to inotify: reapplying conntrack could overwrite kube-proxy's values.
+# Image installs without running systemd leave application to the next boot.
+if [ -d /run/systemd/system ]; then
+  /lib/systemd/systemd-sysctl --prefix=fs/inotify
 fi

@@ -34,6 +34,13 @@ new_tmpfiles=/usr/lib/tmpfiles.d/50-nvke-etcd.conf
 script=/usr/lib/nvke/configure-conntrack.sh
 generated=/run/sysctl.d/50-nvke-conntrack.conf
 etcd_dir=/var/lib/etcd
+inotify_overrides=(/etc/sysctl.d/50-nvke-inotify.conf /etc/sysctl.d/99-nvke-inotify-test.conf)
+for path in "${inotify_overrides[@]}"; do
+  if [ -e "${path}" ] || [ -L "${path}" ]; then
+    echo "Refusing to replace existing operator configuration at ${path}" >&2
+    exit 1
+  fi
+done
 
 # Every unit the package masks.
 masked=(multipathd.service multipathd.socket apt-daily.timer apt-daily-upgrade.timer
@@ -48,12 +55,23 @@ owned_by_package() {
   [ "$(dpkg-query -S "$1" | cut -d: -f1)" = nvke-node-sysconfig ] || fail "$1 is not owned by nvke-node-sysconfig"
 }
 
+assert_inotify_limits() {
+  test "$(sysctl -n fs.inotify.max_user_instances)" = "$1" || fail "unexpected inotify instance limit"
+  test "$(sysctl -n fs.inotify.max_user_watches)" = "$2" || fail "unexpected inotify watch limit"
+  test "$(sysctl -n fs.inotify.max_queued_events)" = "$3" || fail "unexpected inotify queue limit"
+}
+
+set_legacy_inotify_limits() {
+  sysctl -w fs.inotify.max_user_instances=128 fs.inotify.max_user_watches=8192 fs.inotify.max_queued_events=16384 >/dev/null
+}
+
 assert_installed_state() {
   for path in "${script}" "${new_unit}" "${new_timeouts}" "${inotify_conf}" "${new_modules}" "${new_sysusers}" "${new_tmpfiles}"; do
     owned_by_package "${path}"
   done
   test -x "${script}" || fail "${script} is not executable"
   test "$(systemctl is-enabled conntrack-tune.service)" = enabled || fail "conntrack-tune.service is not enabled"
+  assert_inotify_limits 8192 1048576 65536
 
   # etcd: a system user with no login, and a 0700 directory it owns.
   test "$(getent passwd etcd | cut -d: -f7)" = /bin/false || fail "the etcd user has a login shell"
@@ -81,6 +99,7 @@ systemctl enable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 |
 systemctl is-active --quiet apt-daily.timer || echo "note: apt-daily.timer is not active on this host, so the stop path is not exercised"
 
 # 2. Install.
+set_legacy_inotify_limits
 install_deb
 assert_installed_state
 
@@ -91,9 +110,13 @@ modprobe nf_conntrack 2>/dev/null || true
 systemctl start conntrack-tune.service
 systemctl is-active --quiet conntrack-tune.service || fail "conntrack-tune.service did not start"
 
-# 3. Reinstalling the same version changes nothing.
+# 3. Configuration on upgrade/reinstall applies inotify without a reboot. It
+#    must not reset unrelated conntrack settings on a running Kubernetes node.
+set_legacy_inotify_limits
+sysctl -w net.netfilter.nf_conntrack_tcp_timeout_time_wait=120 >/dev/null
 install_deb
 assert_installed_state
+test "$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_time_wait)" = 120 || fail "inotify apply changed conntrack"
 mkdir -p "${etcd_dir}/member"
 printf 'wal' >"${etcd_dir}/member/data"
 
@@ -104,6 +127,23 @@ chmod 0755 "${etcd_dir}"
 install_deb
 assert_installed_state
 test "$(cat "${etcd_dir}/member/data")" = wal || fail "the etcd data was changed"
+
+# 3c. Normal sysctl.d ordering applies on upgrade/reinstall. Both a same-named
+#     operator file and a later-sorting file must preserve higher site limits.
+for path in "${inotify_overrides[@]}"; do
+  cat >"${path}" <<'EOF'
+fs.inotify.max_user_instances = 16384
+fs.inotify.max_user_watches = 2097152
+fs.inotify.max_queued_events = 131072
+EOF
+  set_legacy_inotify_limits
+  install_deb
+  assert_inotify_limits 16384 2097152 131072
+  test "$(sysctl -n net.netfilter.nf_conntrack_tcp_timeout_time_wait)" = 120 || fail "inotify override apply changed conntrack"
+  rm -f "${path}"
+done
+install_deb
+assert_installed_state
 
 # 4. Remove: the unit is off, the generated file is gone, the package files and the
 #    masks are gone. The etcd user and directory stay: that is node data.

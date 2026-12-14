@@ -102,8 +102,10 @@ The `nvke-node-sysconfig` package installs
 `fs.inotify.max_user_instances = 8192`, `fs.inotify.max_user_watches = 1048576`,
 and `fs.inotify.max_queued_events = 65536`. Both image variants install the
 same package. The normal `systemd-sysctl` boot pass applies the values before
-services start. Package installation does not change the running kernel's
-limits. Existing nodes need explicit configuration convergence or a new image.
+services start. On a running systemd host, package installation and upgrades
+also apply the inotify settings without a reboot. This pass is limited to
+`fs.inotify` so it does not reapply conntrack settings over kube-proxy's values.
+Image installs without running systemd apply the settings at the next boot.
 
 A same-named file under `/etc/sysctl.d` replaces the vendor file. Later-sorting
 files override individual keys. Package upgrades preserve those operator
