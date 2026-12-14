@@ -151,6 +151,48 @@ func TestClient_CreateMachine_ResolvesByRole(t *testing.T) {
 	}
 }
 
+// A node set with bootstrap inputs needs no release installed: it boots from
+// their iPXE script and renders user data from them.
+func TestClient_CreateMachine_ExplicitBootstrapInputs(t *testing.T) {
+	ctx := context.Background()
+	nodeSet := db.NodeSet{KubernetesVersion: "1.32.1"}
+	nodeSet.SetNico(db.NicoNodePoolProvider{
+		DiskSelectionStrategy: db.DiskSelectionStrategyLargest,
+		IpxeScript:            "#!ipxe\nchain http://boot.example.com/{{ .DiskSelectionStrategy }}\n",
+		BootstrapFiles:        []db.CloudInitFile{{Path: "/etc/custom.conf", Content: "hello\n"}},
+		PreBootstrapCommands:  []string{"echo pre"},
+		PostBootstrapCommands: []string{"echo post"},
+	})
+	nodePool := db.NodePool{}
+	nodePool.SetNico(db.NicoNodePoolProvider{
+		InstanceTypeID: uuid.MustParse("70000000-0000-0000-0000-000000000005"),
+		SubnetIDs:      []uuid.UUID{uuid.MustParse("70000000-0000-0000-0000-000000000007")},
+	})
+	cluster := db.Cluster{Name: "cluster-a", CniPlugin: db.CNICalico}
+	cluster.SetNicoProvider(db.NicoClusterProvider{VpcID: uuid.MustParse("70000000-0000-0000-0000-000000000006")})
+
+	k8sClient := newMachineCreateClient(t)
+	node := db.Node{Name: "node-0", SpireAttestationMethod: db.SpireAttestationMethodTPM, Nico: &db.NicoNodeProvider{}}
+	require.NoError(t, New().CreateMachine(ctx, testMachineCreateDeps(k8sClient), node, nodeSet, nodePool, cluster))
+
+	nicoMachine := &nicov1.NicoMachine{}
+	require.NoError(t, k8sClient.Get(ctx, ctrlclient.ObjectKey{Namespace: constants.LegacyManagementNamespace, Name: "node-0"}, nicoMachine))
+	assert.Equal(t, "#!ipxe\nchain http://boot.example.com/largest\n", nicoMachine.Spec.IpxeScript)
+
+	secrets := &corev1.SecretList{}
+	require.NoError(t, k8sClient.List(ctx, secrets, ctrlclient.InNamespace(constants.LegacyManagementNamespace)))
+	require.Len(t, secrets.Items, 1)
+	userData := string(secrets.Items[0].Data["value"])
+	assert.Contains(t, userData, "path: /etc/custom.conf")
+	assert.Contains(t, userData, "- echo pre\n")
+	assert.Contains(t, userData, "- echo post\n")
+	assert.Contains(t, userData, "- touch /run/cloud-init.done\n")
+
+	machines := &clusterv1.MachineList{}
+	require.NoError(t, k8sClient.List(ctx, machines))
+	require.Len(t, machines.Items, 1)
+}
+
 // A pool's NVLink partition can change after a node set is created. The node set's
 // nodes, retries included, keep the node set's partition, so a retry never asks CAPNICo
 // to change the partition of an instance that already exists.

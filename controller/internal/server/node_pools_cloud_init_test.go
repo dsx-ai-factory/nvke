@@ -4,6 +4,7 @@
 package server
 
 import (
+	"encoding/json"
 	"log/slog"
 	"testing"
 
@@ -16,7 +17,29 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
+
+func TestNicoNodePoolProviderUpdate_EmptyBootstrapListsRoundTrip(t *testing.T) {
+	sent := api.NicoNodePoolProviderUpdate{
+		BootstrapFiles:        testutil.PtrTo([]api.CloudInitFile{}),
+		PreBootstrapCommands:  testutil.PtrTo([]string{}),
+		PostBootstrapCommands: testutil.PtrTo([]string{}),
+	}
+	body, err := json.Marshal(sent)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"bootstrapFiles":[],"preBootstrapCommands":[],"postBootstrapCommands":[]}`, string(body))
+
+	var received api.NicoNodePoolProviderUpdate
+	require.NoError(t, json.Unmarshal(body, &received))
+	assert.Equal(t, sent, received)
+
+	var omitted api.NicoNodePoolProviderUpdate
+	require.NoError(t, json.Unmarshal([]byte(`{}`), &omitted))
+	assert.Nil(t, omitted.BootstrapFiles)
+	assert.Nil(t, omitted.PreBootstrapCommands)
+	assert.Nil(t, omitted.PostBootstrapCommands)
+}
 
 func TestValidateCreateNodePoolRequest_CAPICloudInitInputs(t *testing.T) {
 	service := NewNodePoolService(slog.Default(), nil, config.TeleportConfig{}, nil)
@@ -99,6 +122,233 @@ func TestValidateCreateNodePoolRequest_ForgeConfigProfileIsOptional(t *testing.T
 	}
 	err := service.validateCreateNodePoolRequest(forgeCluster(), req)
 	require.NoError(t, err)
+}
+
+func TestValidateCreateNodePoolRequest_NicoReleaseOrIpxeScript(t *testing.T) {
+	service := NewNodePoolService(slog.Default(), nil, config.TeleportConfig{}, nil)
+	ipxeScript := "#!ipxe\nset disk-strategy {{ .DiskSelectionStrategy }}\nboot\n"
+	files := []api.CloudInitFile{{Path: "/etc/custom.conf", Content: "hello"}}
+
+	tests := []struct {
+		name    string
+		nico    api.NicoNodePoolProvider
+		wantErr string
+	}{
+		{name: "release", nico: api.NicoNodePoolProvider{Release: "ubuntu"}},
+		{name: "iPXE script alone", nico: api.NicoNodePoolProvider{IpxeScript: ipxeScript}},
+		{
+			name: "iPXE script with bootstrap inputs",
+			nico: api.NicoNodePoolProvider{
+				IpxeScript:            ipxeScript,
+				BootstrapFiles:        files,
+				PreBootstrapCommands:  []string{"echo pre"},
+				PostBootstrapCommands: []string{"echo post"},
+			},
+		},
+		{name: "neither", nico: api.NicoNodePoolProvider{}, wantErr: "nico: requires either release or bootstrap inputs (ipxeScript, with optional bootstrapFiles, preBootstrapCommands and postBootstrapCommands)"},
+		{
+			name:    "both",
+			nico:    api.NicoNodePoolProvider{Release: "ubuntu", IpxeScript: ipxeScript},
+			wantErr: "nico: release and bootstrap inputs (ipxeScript, bootstrapFiles, preBootstrapCommands and postBootstrapCommands) are mutually exclusive",
+		},
+		{
+			name:    "bootstrap inputs with a release",
+			nico:    api.NicoNodePoolProvider{Release: "ubuntu", PreBootstrapCommands: []string{"echo pre"}},
+			wantErr: "nico: release and bootstrap inputs (ipxeScript, bootstrapFiles, preBootstrapCommands and postBootstrapCommands) are mutually exclusive",
+		},
+		{
+			name:    "bootstrap inputs without an iPXE script",
+			nico:    api.NicoNodePoolProvider{PreBootstrapCommands: []string{"echo pre"}},
+			wantErr: "nico: cannot set bootstrapFiles, preBootstrapCommands or postBootstrapCommands without ipxeScript",
+		},
+		{name: "config profile with an iPXE script", nico: api.NicoNodePoolProvider{IpxeScript: ipxeScript, ConfigProfile: "default"}},
+		{
+			name:    "invalid iPXE script",
+			nico:    api.NicoNodePoolProvider{IpxeScript: "boot\n"},
+			wantErr: "nico: invalid ipxeScript: must begin with a #!ipxe line of its own",
+		},
+		{
+			name: "controller-managed bootstrap file",
+			nico: api.NicoNodePoolProvider{
+				IpxeScript:     ipxeScript,
+				BootstrapFiles: []api.CloudInitFile{{Path: "/etc/spire-agent/initial-trust-bundle.pem", Content: "x"}},
+			},
+			wantErr: `nico: file path "/etc/spire-agent/initial-trust-bundle.pem" is managed by the controller and must not be provided`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nico := tt.nico
+			nico.InstanceTypeID = uuid.New()
+			nico.SubnetIDs = []uuid.UUID{uuid.New()}
+			err := service.validateCreateNodePoolRequest(forgeCluster(), &api.CreateNodePoolRequest{
+				Name:             "worker",
+				NodeNamePrefix:   "worker",
+				DesiredNodeCount: 1,
+				Nico:             &nico,
+			})
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestDbNodePoolFromAPI_NicoBootstrapInputsReachThePoolAndNodeSet(t *testing.T) {
+	files := []api.CloudInitFile{{Path: "/etc/custom.conf", Owner: ptrString("root:root"), Permissions: ptrString("0644"), Content: "hello"}}
+	req := &api.CreateNodePoolRequest{
+		ClusterID:      uuid.New(),
+		Name:           "worker",
+		NodeNamePrefix: "w",
+		Nico: &api.NicoNodePoolProvider{
+			InstanceTypeID:        uuid.New(),
+			SubnetIDs:             []uuid.UUID{uuid.New()},
+			IpxeScript:            "#!ipxe\nboot\n",
+			BootstrapFiles:        files,
+			PreBootstrapCommands:  []string{"echo pre"},
+			PostBootstrapCommands: []string{"echo post"},
+		},
+	}
+
+	pool, err := dbNodePoolFromAPI(req, "1.31.0")
+	require.NoError(t, err)
+	require.NotNil(t, pool.Nico)
+	assert.Equal(t, "#!ipxe\nboot\n", pool.Nico.IpxeScript)
+	assert.Equal(t, []db.CloudInitFile{{Path: "/etc/custom.conf", Owner: "root:root", Permissions: "0644", Content: "hello"}}, pool.Nico.BootstrapFiles)
+	assert.Equal(t, []string{"echo pre"}, pool.Nico.PreBootstrapCommands)
+	assert.Equal(t, []string{"echo post"}, pool.Nico.PostBootstrapCommands)
+
+	got := apiNodePoolFromDB(&pool, db.NodePoolCounts{})
+	require.NotNil(t, got.Nico)
+	assert.Equal(t, "#!ipxe\nboot\n", got.Nico.IpxeScript)
+	assert.Equal(t, files, got.Nico.BootstrapFiles)
+	assert.Equal(t, []string{"echo pre"}, got.Nico.PreBootstrapCommands)
+	assert.Equal(t, []string{"echo post"}, got.Nico.PostBootstrapCommands)
+
+	nodeSet := apiNicoNodeSetProviderFromDB(pool.Nico)
+	require.NotNil(t, nodeSet)
+	assert.Equal(t, "#!ipxe\nboot\n", nodeSet.IpxeScript)
+	assert.Equal(t, files, nodeSet.BootstrapFiles)
+	assert.Equal(t, []string{"echo pre"}, nodeSet.PreBootstrapCommands)
+	assert.Equal(t, []string{"echo post"}, nodeSet.PostBootstrapCommands)
+}
+
+func TestApplyUpdateNodePoolRequest_NicoReleaseOrIpxeScript(t *testing.T) {
+	ipxeScript := "#!ipxe\nboot\n"
+	desiredNodeCount := 2
+	releasePool := func() *db.NodePool {
+		pool := &db.NodePool{ID: uuid.New()}
+		pool.SetNico(db.NicoNodePoolProvider{SubnetIDs: []uuid.UUID{uuid.New()}, Release: "os"})
+		return pool
+	}
+	explicitPool := func() *db.NodePool {
+		pool := &db.NodePool{ID: uuid.New()}
+		pool.SetNico(db.NicoNodePoolProvider{
+			SubnetIDs:             []uuid.UUID{uuid.New()},
+			IpxeScript:            ipxeScript,
+			BootstrapFiles:        []db.CloudInitFile{{Path: "/etc/custom.conf", Content: "hello"}},
+			PreBootstrapCommands:  []string{"echo pre"},
+			PostBootstrapCommands: []string{"echo post"},
+		})
+		return pool
+	}
+	legacyPool := func() *db.NodePool {
+		pool := &db.NodePool{ID: uuid.New()}
+		pool.SetNico(db.NicoNodePoolProvider{SubnetIDs: []uuid.UUID{uuid.New()}})
+		return pool
+	}
+
+	tests := []struct {
+		name    string
+		pool    *db.NodePool
+		req     *api.UpdateNodePoolRequest
+		want    db.NicoNodePoolProvider
+		wantErr string
+	}{
+		{
+			name: "release to bootstrap inputs",
+			pool: releasePool(),
+			req: &api.UpdateNodePoolRequest{Nico: &api.NicoNodePoolProviderUpdate{
+				Release:              ptrString(""),
+				IpxeScript:           &ipxeScript,
+				PreBootstrapCommands: testutil.PtrTo([]string{"echo pre"}),
+			}},
+			want: db.NicoNodePoolProvider{IpxeScript: ipxeScript, PreBootstrapCommands: []string{"echo pre"}},
+		},
+		{
+			name: "bootstrap inputs to release",
+			pool: explicitPool(),
+			req: &api.UpdateNodePoolRequest{Nico: &api.NicoNodePoolProviderUpdate{
+				Release:               ptrString("os"),
+				IpxeScript:            ptrString(""),
+				BootstrapFiles:        testutil.PtrTo([]api.CloudInitFile{}),
+				PreBootstrapCommands:  testutil.PtrTo([]string{}),
+				PostBootstrapCommands: testutil.PtrTo([]string{}),
+			}},
+			want: db.NicoNodePoolProvider{Release: "os"},
+		},
+		{
+			name: "replacing bootstrap inputs",
+			pool: explicitPool(),
+			req: &api.UpdateNodePoolRequest{Nico: &api.NicoNodePoolProviderUpdate{
+				PostBootstrapCommands: testutil.PtrTo([]string{"echo post-v2"}),
+			}},
+			want: db.NicoNodePoolProvider{
+				IpxeScript:            ipxeScript,
+				BootstrapFiles:        []db.CloudInitFile{{Path: "/etc/custom.conf", Content: "hello"}},
+				PreBootstrapCommands:  []string{"echo pre"},
+				PostBootstrapCommands: []string{"echo post-v2"},
+			},
+		},
+		{
+			name: "switching to a release without clearing the inputs",
+			pool: explicitPool(),
+			req: &api.UpdateNodePoolRequest{Nico: &api.NicoNodePoolProviderUpdate{
+				Release:    ptrString("os"),
+				IpxeScript: ptrString(""),
+			}},
+			wantErr: "nico: release and bootstrap inputs (ipxeScript, bootstrapFiles, preBootstrapCommands and postBootstrapCommands) are mutually exclusive",
+		},
+		{
+			name:    "adding an iPXE script without clearing the release",
+			pool:    releasePool(),
+			req:     &api.UpdateNodePoolRequest{Nico: &api.NicoNodePoolProviderUpdate{IpxeScript: &ipxeScript}},
+			wantErr: "nico: release and bootstrap inputs (ipxeScript, bootstrapFiles, preBootstrapCommands and postBootstrapCommands) are mutually exclusive",
+		},
+		{
+			name: "a controller-managed bootstrap file",
+			pool: explicitPool(),
+			req: &api.UpdateNodePoolRequest{Nico: &api.NicoNodePoolProviderUpdate{
+				BootstrapFiles: testutil.PtrTo([]api.CloudInitFile{{Path: "/etc/spire-agent/agent.conf", Content: "x"}}),
+			}},
+			wantErr: `nico: file path "/etc/spire-agent/agent.conf" is managed by the controller and must not be provided`,
+		},
+		{
+			name: "a pool with neither stays patchable",
+			pool: legacyPool(),
+			req:  &api.UpdateNodePoolRequest{DesiredNodeCount: &desiredNodeCount},
+			want: db.NicoNodePoolProvider{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, applyUpdateNodePoolRequest(forgeCluster(), tt.pool, tt.req))
+			err := validateUpdatedNodePool(forgeCluster(), tt.pool)
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, tt.pool.Nico)
+			assert.Equal(t, tt.want.Release, tt.pool.Nico.Release)
+			assert.Equal(t, tt.want.IpxeScript, tt.pool.Nico.IpxeScript)
+			assert.Equal(t, tt.want.BootstrapFiles, tt.pool.Nico.BootstrapFiles)
+			assert.Equal(t, tt.want.PreBootstrapCommands, tt.pool.Nico.PreBootstrapCommands)
+			assert.Equal(t, tt.want.PostBootstrapCommands, tt.pool.Nico.PostBootstrapCommands)
+		})
+	}
 }
 
 func TestValidateUpdatedNodePool_RejectsManagedSpirePathsWhenSpireEnabled(t *testing.T) {
