@@ -242,7 +242,7 @@ Run the remaining setup commands on the VM as root. Use a Bash shell. The image 
 
    Use these versions throughout the build. In a new shell, repeat this step to restore the variables. See [Supported platforms and versions](../../docs/overview/supported-platforms.md) for context.
 
-   **Stop on any download or checksum error.** Each `sha256sum` check is joined to the command that installs or extracts the file, so a file that fails its check isn't installed. Look for `OK` from each check. If a check prints `FAILED` or an error, stop, delete the download, and repeat the step.
+   **Stop on any download or checksum error.** Each `sha256sum` check is joined to the command that installs or extracts the file, so a file that fails its check isn't installed. Look for `OK` from each check. If a check prints `FAILED` or an error, stop, delete the download from `/tmp`, and repeat the step. A pasted block keeps running after a failed check, so read each check's output before you continue.
 
 6. Install Go.
 
