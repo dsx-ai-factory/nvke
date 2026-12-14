@@ -5,12 +5,13 @@ package files_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dsx-ai-factory/nvke/os-image/internal/runner"
 )
 
 func TestInotifyImageDefaults(t *testing.T) {
@@ -51,15 +52,17 @@ func TestInotifyBootCheck(t *testing.T) {
 			}
 			config, err := filepath.Abs(filepath.Join("..", "50-nvke-inotify.conf"))
 			require.NoError(t, err)
-			cmd := exec.Command("bash", filepath.Join("..", "..", "packer", "scripts", "check-inotify.sh"))
-			cmd.Env = append(os.Environ(), "INOTIFY_CONFIG="+config, "INOTIFY_PROC_DIR="+proc)
-			out, err := cmd.CombinedOutput()
+			out, err := (runner.Exec{}).Run(t.Context(), runner.Cmd{
+				Name: "bash",
+				Args: []string{filepath.Join("..", "..", "packer", "scripts", "check-inotify.sh")},
+				Env:  append(os.Environ(), "INOTIFY_CONFIG="+config, "INOTIFY_PROC_DIR="+proc),
+			})
 			if tt.wantError == "" {
 				require.NoError(t, err, string(out))
 				assert.Contains(t, string(out), "effective limits meet the image defaults")
 			} else {
 				require.Error(t, err, string(out))
-				assert.Contains(t, string(out), tt.wantError)
+				assert.ErrorContains(t, err, tt.wantError)
 			}
 		})
 	}

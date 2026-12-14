@@ -6,13 +6,14 @@ package nvkenodesysconfig_test
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dsx-ai-factory/nvke/os-image/internal/runner"
 )
 
 func TestPostinstAppliesInotify(t *testing.T) {
@@ -57,9 +58,11 @@ func TestPostinstAppliesInotify(t *testing.T) {
 			).Replace(string(source))
 			postinst := filepath.Join(root, "postinst")
 			require.NoError(t, os.WriteFile(postinst, []byte(script), 0o755))
-			cmd := exec.CommandContext(t.Context(), "sh", append([]string{postinst}, tt.args...)...)
-			cmd.Env = append(os.Environ(), "PATH="+bin, "SYSCTL_CALLS="+calls)
-			out, err := cmd.CombinedOutput()
+			out, err := (runner.Exec{}).Run(t.Context(), runner.Cmd{
+				Name: "sh",
+				Args: append([]string{postinst}, tt.args...),
+				Env:  append(os.Environ(), "PATH="+bin, "SYSCTL_CALLS="+calls),
+			})
 			if tt.sysctlExit != 0 {
 				require.Error(t, err, "%s", out)
 			} else {
