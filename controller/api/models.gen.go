@@ -242,6 +242,11 @@ type Cluster struct {
 	// the first check one renewal interval later.
 	NextCertRenewalDue *time.Time `json:"nextCertRenewalDue,omitempty"`
 
+	// RegisterControlPlaneNodes Setting requested at creation for registering control-plane hosts as
+	// Nodes of the cluster. The hosts still register when it is false; false
+	// only skips NVKE's post-join setup of those Nodes.
+	RegisterControlPlaneNodes *bool `json:"registerControlPlaneNodes,omitempty"`
+
 	// Conditions Lifecycle conditions.
 	Conditions ClusterConditions `json:"conditions"`
 
@@ -638,6 +643,11 @@ type CreateClusterRequest struct {
 
 	// NodePools Initial worker node pools.
 	NodePools *[]NodePoolCreateConfig `json:"nodePools,omitempty"`
+
+	// RegisterControlPlaneNodes Requested setting for registering control-plane hosts as Nodes of the
+	// cluster. The hosts still register when it is false; false only skips
+	// NVKE's post-join setup of those Nodes. Can only be set at creation.
+	RegisterControlPlaneNodes *bool `json:"registerControlPlaneNodes,omitempty"`
 
 	// ControlPlaneConfig Writable cluster-level control plane configuration supplied at cluster creation.
 	// Required when you create a cluster.

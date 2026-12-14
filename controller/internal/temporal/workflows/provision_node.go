@@ -297,25 +297,12 @@ func joinProvisionedNode(ctx workflow.Context, nodeID uuid.UUID, nodeCtx activit
 	postJoinStart := workflow.Now(ctx)
 	endPostJoin := func() { recordPhase("post_join", postJoinStart, workflow.Now(ctx)) }
 
-	if err := labelNode(ctx, nodeID); err != nil {
-		endPostJoin()
-		return fmt.Errorf("failed to label node: %w", err)
-	}
+	hasKubeNode := !nodeCtx.SkipKubeNodeSetup
 
-	// Runs after labelNode so labels requested through the API win over computed labels,
-	// and before the provisioning taint is removed so requested labels and taints are in place before workloads can schedule.
-	if err := applyNodeMetadata(ctx, nodeID); err != nil {
-		endPostJoin()
-		return fmt.Errorf("failed to apply node labels and taints: %w", err)
-	}
-
-	// Config profiles no longer supply labels, and the API rejects the control-plane role label,
-	// so kubeadm's join is the only source that can be relied on. Internal components such as the node agent rely
-	// on this label, so this is a precautionary check to avoid a node becoming schedulable without it.
-	if nodeCtx.ControlPlane {
-		if err := verifyControlPlaneRoleLabel(ctx, nodeID); err != nil {
+	if hasKubeNode {
+		if err := prepareKubeNode(ctx, nodeID, nodeCtx.ControlPlane); err != nil {
 			endPostJoin()
-			return fmt.Errorf("failed to verify control-plane role label: %w", err)
+			return err
 		}
 	}
 
@@ -328,13 +315,11 @@ func joinProvisionedNode(ctx workflow.Context, nodeID uuid.UUID, nodeCtx activit
 		}
 	}
 
-	// Remove taint (nvke.nvidia.com/provisioning=true:NoSchedule-)
-	// This taint is added via kubeadm join config.
-	// Hyphen at the end of the taint effect removes the taint
-	taintToRemove := constants.NodeTaintProvisioning()
-	if err := taintNode(ctx, nodeID, taintToRemove.Key, taintToRemove.Value, taintToRemove.Effect+"-"); err != nil {
-		endPostJoin()
-		return fmt.Errorf("failed to untaint node: %w", err)
+	if hasKubeNode {
+		if err := removeProvisioningTaint(ctx, nodeID); err != nil {
+			endPostJoin()
+			return err
+		}
 	}
 
 	if err := markNodeAsProvisioned(ctx, nodeID); err != nil {
@@ -342,6 +327,39 @@ func joinProvisionedNode(ctx workflow.Context, nodeID uuid.UUID, nodeCtx activit
 		return fmt.Errorf("failed to mark node as provisioned: %w", err)
 	}
 	endPostJoin()
+
+	return nil
+}
+
+func prepareKubeNode(ctx workflow.Context, nodeID uuid.UUID, controlPlane bool) error {
+	if err := labelNode(ctx, nodeID); err != nil {
+		return fmt.Errorf("failed to label node: %w", err)
+	}
+
+	// Runs after labelNode so labels requested through the API win over computed labels,
+	// and before the provisioning taint is removed so requested labels and taints are in place before workloads can schedule.
+	if err := applyNodeMetadata(ctx, nodeID); err != nil {
+		return fmt.Errorf("failed to apply node labels and taints: %w", err)
+	}
+
+	// Config profiles no longer supply labels, and the API rejects the control-plane role label,
+	// so kubeadm's join is the only source that can be relied on. Internal components such as the node agent rely
+	// on this label, so this is a precautionary check to avoid a node becoming schedulable without it.
+	if controlPlane {
+		if err := verifyControlPlaneRoleLabel(ctx, nodeID); err != nil {
+			return fmt.Errorf("failed to verify control-plane role label: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// removeProvisioningTaint removes the taint that the kubeadm join config adds.
+func removeProvisioningTaint(ctx workflow.Context, nodeID uuid.UUID) error {
+	taintToRemove := constants.NodeTaintProvisioning()
+	if err := taintNode(ctx, nodeID, taintToRemove.Key, taintToRemove.Value, taintToRemove.Effect+"-"); err != nil {
+		return fmt.Errorf("failed to untaint node: %w", err)
+	}
 
 	return nil
 }

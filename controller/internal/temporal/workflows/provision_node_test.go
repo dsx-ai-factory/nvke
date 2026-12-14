@@ -457,17 +457,22 @@ func coreJoinTestWorkflow(ctx workflow.Context, nodeCtx activities.NodeProvision
 
 func TestUnit_JoinProvisionedNodeCoreSetup(t *testing.T) {
 	type parameters struct {
-		controlPlane  bool
-		initialNode   bool
-		alreadyJoined bool
+		controlPlane      bool
+		initialNode       bool
+		alreadyJoined     bool
+		skipKubeNodeSetup bool
 	}
 	for name, params := range map[string]parameters{
 		"worker":                                 {},
 		"initial control plane":                  {controlPlane: true, initialNode: true},
 		"additional control plane":               {controlPlane: true},
 		"joined control plane resumes post join": {controlPlane: true, alreadyJoined: true},
+		"unregistered initial control plane":     {controlPlane: true, initialNode: true, skipKubeNodeSetup: true},
+		"unregistered additional control plane":  {controlPlane: true, skipKubeNodeSetup: true},
+		"unregistered joined control plane":      {controlPlane: true, alreadyJoined: true, skipKubeNodeSetup: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			hasKubeNode := !params.skipKubeNodeSetup
 			suite := &testsuite.WorkflowTestSuite{}
 			env := suite.NewTestWorkflowEnvironment()
 			nodeID := uuid.MustParse("60000000-0000-0000-0000-000000000002")
@@ -478,10 +483,12 @@ func TestUnit_JoinProvisionedNodeCoreSetup(t *testing.T) {
 			}
 			var a *activities.Activities
 			env.OnActivity(a.GetNode, mock.Anything, nodeID).Return(node, nil)
-			env.OnActivity(a.GetClusterForNode, mock.Anything, nodeID).Return(db.Cluster{
-				ID: clusterID, ProviderType: db.ProviderTypeCAPI,
-				Capi: &db.CAPIClusterProvider{InfraCluster: []byte(`{"kind":"DockerCluster"}`)},
-			}, nil).Once()
+			if hasKubeNode {
+				env.OnActivity(a.GetClusterForNode, mock.Anything, nodeID).Return(db.Cluster{
+					ID: clusterID, ProviderType: db.ProviderTypeCAPI,
+					Capi: &db.CAPIClusterProvider{InfraCluster: []byte(`{"kind":"DockerCluster"}`)},
+				}, nil).Once()
+			}
 			if !params.controlPlane {
 				env.OnActivity(a.WaitForParentNodePoolProvisioned, mock.Anything, mock.Anything).Return(activities.WaitForParentNodePoolProvisionedResult{}, nil).Once()
 			}
@@ -497,22 +504,26 @@ func TestUnit_JoinProvisionedNodeCoreSetup(t *testing.T) {
 					})).Return(nil).Once()
 				}
 			}
-			env.OnActivity(a.ApplyNodeMetadata, mock.Anything, mock.Anything).Return(activities.ApplyNodeMetadataResult{}, nil).Once()
-			if params.controlPlane {
-				env.OnActivity(a.VerifyControlPlaneRoleLabel, mock.Anything, nodeID).Return(nil).Once()
+			if hasKubeNode {
+				env.OnActivity(a.ApplyNodeMetadata, mock.Anything, mock.Anything).Return(activities.ApplyNodeMetadataResult{}, nil).Once()
+				if params.controlPlane {
+					env.OnActivity(a.VerifyControlPlaneRoleLabel, mock.Anything, nodeID).Return(nil).Once()
+				}
 			}
 			if !params.initialNode {
 				env.OnActivity(a.ConfigureKubeVip, mock.Anything, mock.Anything).Return(activities.ConfigureKubeVipResult{}, nil).Once()
 			}
-			env.OnActivity(a.TaintNode, mock.Anything, activities.TaintNodeInput{
-				NodeID: nodeID, TaintKey: "nvke.nvidia.com/provisioning", TaintValue: "true", TaintEffect: "NoSchedule-",
-			}).Return(activities.TaintNodeResult{}, nil).Once()
+			if hasKubeNode {
+				env.OnActivity(a.TaintNode, mock.Anything, activities.TaintNodeInput{
+					NodeID: nodeID, TaintKey: "nvke.nvidia.com/provisioning", TaintValue: "true", TaintEffect: "NoSchedule-",
+				}).Return(activities.TaintNodeResult{}, nil).Once()
+			}
 			env.OnActivity(a.UpdateNodeConditions, mock.Anything, mock.MatchedBy(func(input activities.NodeConditionsUpdate) bool {
 				return input.NodeID == nodeID && input.Conditions.Provisioned != nil && input.Conditions.Provisioned.Status == db.ConditionStatusTrue
 			})).Return(nil).Once()
 
 			env.ExecuteWorkflow(coreJoinTestWorkflow, activities.NodeProvisioningContext{
-				NodeID: nodeID, ControlPlane: params.controlPlane, ManagedByNodePool: !params.controlPlane,
+				NodeID: nodeID, ControlPlane: params.controlPlane, ManagedByNodePool: !params.controlPlane, SkipKubeNodeSetup: params.skipKubeNodeSetup,
 			})
 
 			require.NoError(t, env.GetWorkflowError())
@@ -521,6 +532,16 @@ func TestUnit_JoinProvisionedNodeCoreSetup(t *testing.T) {
 			if params.alreadyJoined {
 				env.AssertNotCalled(t, "KubeadmJoin", mock.Anything, mock.Anything)
 				env.AssertNotCalled(t, "KubeadmReset", mock.Anything, mock.Anything)
+			}
+			if !hasKubeNode {
+				env.AssertNotCalled(t, "GetClusterForNode", mock.Anything, mock.Anything)
+				env.AssertNotCalled(t, "LabelNode", mock.Anything, mock.Anything)
+				env.AssertNotCalled(t, "ApplyNodeMetadata", mock.Anything, mock.Anything)
+				env.AssertNotCalled(t, "VerifyControlPlaneRoleLabel", mock.Anything, mock.Anything)
+				env.AssertNotCalled(t, "TaintNode", mock.Anything, mock.Anything)
+			}
+			if params.initialNode {
+				env.AssertNotCalled(t, "ConfigureKubeVip", mock.Anything, mock.Anything)
 			}
 			env.AssertExpectations(t)
 		})

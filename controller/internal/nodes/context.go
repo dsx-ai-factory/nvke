@@ -39,6 +39,11 @@ func GetNodeContext(ctx context.Context, queries db.Queries, node db.Node) (db.N
 		return db.NodeSet{}, db.NodePool{}, fmt.Errorf("failed to get cluster: %w", err)
 	}
 
+	return GetControlPlaneNodeContext(ctx, queries, cluster, node)
+}
+
+// GetControlPlaneNodeContext is GetNodeContext for a control-plane node without a node pool whose cluster is already loaded.
+func GetControlPlaneNodeContext(ctx context.Context, queries db.Queries, cluster db.Cluster, node db.Node) (db.NodeSet, db.NodePool, error) {
 	snapshotCfg := cluster.ControlPlaneConfig.ControlPlaneConfigSpec
 	// if the node has a control plane configuration, use it to override the cluster control plane config
 	// otherwise, use the cluster control plane config (for older nodes that don't have a control plane configuration)

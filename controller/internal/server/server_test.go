@@ -815,6 +815,90 @@ func TestOpenAPIValidator_MachineMetadataIsCreateOnly(t *testing.T) {
 	}
 }
 
+func TestOpenAPIValidator_RegisterControlPlaneNodesIsCreateOnly(t *testing.T) {
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		body       func(t *testing.T) []byte
+		wantStatus int
+	}{
+		{
+			name:   "true on create",
+			method: http.MethodPost,
+			path:   "/api/clusters",
+			body: func(t *testing.T) []byte {
+				t.Helper()
+				return createClusterBodyWith(t, map[string]string{"registerControlPlaneNodes": "true"})
+			},
+			wantStatus: http.StatusCreated,
+		},
+		{
+			name:   "false on create",
+			method: http.MethodPost,
+			path:   "/api/clusters",
+			body: func(t *testing.T) []byte {
+				t.Helper()
+				return createClusterBodyWith(t, map[string]string{"registerControlPlaneNodes": "false"})
+			},
+			wantStatus: http.StatusCreated,
+		},
+		{
+			name:   "true on PATCH",
+			method: http.MethodPatch,
+			path:   "/api/clusters/550e8400-e29b-41d4-a716-446655440000",
+			body: func(*testing.T) []byte {
+				return []byte(`{"registerControlPlaneNodes":true}`)
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:   "false on PATCH",
+			method: http.MethodPatch,
+			path:   "/api/clusters/550e8400-e29b-41d4-a716-446655440000",
+			body: func(*testing.T) []byte {
+				return []byte(`{"registerControlPlaneNodes":false}`)
+			},
+			wantStatus: http.StatusBadRequest,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockDB := &testutil.MockDB{}
+			mockDB.MockTx = &testutil.MockTx{}
+			mockDB.GetTx = func() db.Tx { return mockDB.MockTx }
+			mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil).Maybe()
+			handler := newTestServerWithValidator(t, mockDB)
+
+			req := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, bytes.NewReader(tt.body(t)))
+			req.Header.Set("Content-Type", "application/json")
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+
+			require.Equal(t, tt.wantStatus, rr.Code, rr.Body.String())
+			if tt.wantStatus == http.StatusBadRequest {
+				require.Contains(t, rr.Body.String(), "registerControlPlaneNodes")
+			}
+		})
+	}
+}
+
+// createClusterBodyWith returns openAPIForgeCreateClusterRequest as JSON with fields set on top.
+func createClusterBodyWith(t *testing.T, fields map[string]string) []byte {
+	t.Helper()
+	baseBytes, err := json.Marshal(openAPIForgeCreateClusterRequest())
+	require.NoError(t, err)
+	var body map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(baseBytes, &body))
+	for field, value := range fields {
+		body[field] = json.RawMessage(value)
+	}
+	out, err := json.Marshal(body)
+	require.NoError(t, err)
+	return out
+}
+
 func TestOpenAPIValidator_ControlPlaneMachineMetadataIsCreateOnly(t *testing.T) {
 	for _, field := range []string{"machineAnnotations", "machineLabels"} {
 		t.Run(field, func(t *testing.T) {
