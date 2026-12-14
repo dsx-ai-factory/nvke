@@ -48,10 +48,15 @@ func (e *Engine) dumpCreateFailure(ctx context.Context, cfg Config) {
 	e.log.Info("collecting diagnostics from the failed bootstrap kind cluster",
 		"bootstrap_kind_cluster", cfg.ClusterName, "node", node, "dir", cfg.DiagnosticsDir)
 
+	cli, err := runtimeCLI()
+	if err != nil {
+		cli = RuntimeCLI
+	}
+
 	var report strings.Builder
 	for _, probe := range createFailureProbes(node) {
 		report.WriteString("### " + probe.label + "\n")
-		out, err := e.Runner.Run(ctx, nil, RuntimeCLI, probe.args...)
+		out, err := e.Runner.Run(ctx, nil, cli, probe.args...)
 		report.WriteString(out)
 		if err != nil {
 			report.WriteString("\n" + err.Error() + "\n")

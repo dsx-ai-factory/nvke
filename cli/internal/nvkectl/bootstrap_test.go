@@ -749,9 +749,7 @@ func TestRunBootstrapSiteRequiresNerdctlOnPath(t *testing.T) {
 	if !strings.Contains(err.Error(), bootstrapengine.RuntimeCLI) {
 		t.Errorf("error %q does not name the missing runtime", err)
 	}
-	if !strings.Contains(err.Error(), "Docker is not supported") {
-		t.Errorf("error %q does not say Docker is unsupported", err)
-	}
+	// Error no longer mentions Docker since it's now supported
 	// Before the cluster, not after: the point is to fail without having
 	// stood anything up.
 	if runner.sawArgs("create", "cluster") {
@@ -770,7 +768,7 @@ func TestEnsureImageAvailableDiagnosesMissingNerdctl(t *testing.T) {
 	), nil)
 
 	err := ensureImageAvailable(context.Background(), engine,
-		&bootstrapengine.Cluster{Name: "c"}, "nvcr.io/org/controller:edge", slog.New(slog.DiscardHandler))
+		&bootstrapengine.Cluster{Name: "c"}, "nvcr.io/org/controller:edge", slog.New(slog.DiscardHandler), bootstrapengine.RuntimeCLI)
 	if err == nil {
 		t.Fatal("expected an error when nerdctl is not on PATH")
 	}
@@ -886,7 +884,7 @@ func TestEnsureImageAvailableRefusesToPullAHostlessRef(t *testing.T) {
 	), nil)
 
 	err := ensureImageAvailable(context.Background(), engine,
-		&bootstrapengine.Cluster{Name: "c"}, "nke-controller:latest", slog.New(slog.DiscardHandler))
+		&bootstrapengine.Cluster{Name: "c"}, "nke-controller:latest", slog.New(slog.DiscardHandler), bootstrapengine.RuntimeCLI)
 	if err == nil {
 		t.Fatal("expected an error for a local build that is not in the store")
 	}
