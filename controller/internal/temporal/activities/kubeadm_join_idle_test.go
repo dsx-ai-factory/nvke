@@ -212,3 +212,81 @@ func TestWaitForKubeadmJoinIdleCancelsTheJoin(t *testing.T) {
 		})
 	}
 }
+
+// The activity cancels the agent's join only once JoinNode has closed, so
+// JoinNode can't send another join after the cancel.
+func TestWaitForKubeadmJoinIdleWaitsForJoinNode(t *testing.T) {
+	const closeTimeout = 300 * time.Millisecond
+	type check struct {
+		running bool
+		err     error
+	}
+	running, closed, failed := check{running: true}, check{}, check{err: errors.New("unavailable")}
+
+	tests := []struct {
+		name           string
+		workflowID     string
+		checks         []check // returned in order; the last one repeats.
+		wantChecks     int     // the number of checks before the cancel; -1 for at least two.
+		wantMinElapsed time.Duration
+	}{
+		{name: "JoinNode already closed", workflowID: "join-node-x", checks: []check{closed}, wantChecks: 1},
+		{name: "waits for JoinNode to close", workflowID: "join-node-x", checks: []check{running, running, closed}, wantChecks: 3},
+		{name: "keeps checking after an error", workflowID: "join-node-x", checks: []check{failed, closed}, wantChecks: 2},
+		{name: "cancels anyway when JoinNode doesn't close", workflowID: "join-node-x", checks: []check{running}, wantChecks: -1, wantMinElapsed: closeTimeout},
+		{name: "no JoinNode to wait for", checks: []check{running}, wantChecks: 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			node := db.Node{ID: uuid.New(), Name: "cp-joining", ControlPlane: true}
+			database := &testutil.MockDB{}
+			database.On("GetNode", mock.Anything, node.ID).Return(node, nil).Once()
+
+			var checks, checksAtCancel int
+			fakeAgent := &agenttest.FakeClient{
+				CancelKubeadmJoinHook: func(context.Context, db.Node) (bool, error) {
+					checksAtCancel = checks
+					return true, nil
+				},
+			}
+			a := &Activities{
+				db:              database,
+				nodeAgentClient: fakeAgent,
+				workflowRunning: func(_ context.Context, workflowID string) (bool, error) {
+					assert.Equal(t, tt.workflowID, workflowID)
+					next := tt.checks[min(checks, len(tt.checks)-1)]
+					checks++
+					return next.running, next.err
+				},
+			}
+
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestActivityEnvironment()
+			env.RegisterActivity(a.WaitForKubeadmJoinIdle)
+			start := time.Now()
+			val, err := env.ExecuteActivity(a.WaitForKubeadmJoinIdle, WaitForKubeadmJoinIdleInput{
+				NodeID:           node.ID,
+				Timeout:          2 * time.Second,
+				PollInterval:     20 * time.Millisecond,
+				UnreachableAfter: 500 * time.Millisecond,
+				JoinWorkflowID:   tt.workflowID,
+				JoinCloseTimeout: closeTimeout,
+			})
+			elapsed := time.Since(start)
+			require.NoError(t, err)
+
+			var outcome KubeadmJoinIdleOutcome
+			require.NoError(t, val.Get(&outcome))
+			assert.Equal(t, KubeadmJoinIdle, outcome)
+			if tt.wantChecks >= 0 {
+				assert.Equal(t, tt.wantChecks, checksAtCancel)
+			} else {
+				assert.GreaterOrEqual(t, checksAtCancel, 2)
+			}
+			assert.Equal(t, checks, checksAtCancel, "checked JoinNode after the cancel")
+			assert.GreaterOrEqual(t, elapsed, tt.wantMinElapsed)
+			database.AssertExpectations(t)
+		})
+	}
+}

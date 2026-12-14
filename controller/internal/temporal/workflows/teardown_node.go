@@ -421,14 +421,19 @@ const (
 	kubeadmJoinIdleTimeout          = 30 * time.Minute
 	kubeadmJoinIdlePollInterval     = 10 * time.Second
 	kubeadmJoinIdleUnreachableAfter = 2 * time.Minute
+	// kubeadmJoinWorkflowCloseTimeout bounds the wait for JoinNode to close.
+	// A canceled JoinNode waits for KubeadmJoin, which its heartbeat stops
+	// within seconds and its five-minute start-to-close timeout bounds.
+	kubeadmJoinWorkflowCloseTimeout = 10 * time.Minute
 )
 
 // waitForInFlightKubeadmJoin tries to stop a kubeadm join the agent may still
 // be running on a control-plane node that never joined. Canceling JoinNode doesn't
 // stop it, and a join that hasn't reached etcd-join would add the etcd member
 // back after removeControlPlaneEtcdMember, for a machine about to be deleted.
-// The activity cancels the join on the agent, and waits it out on an agent that
-// can't. Teardown goes on whatever the outcome; the activity logs which one it
+// The activity waits for JoinNode to close, so JoinNode can't start another
+// join afterwards. It then cancels the join on the agent, and waits it out on
+// an agent that can't. Teardown goes on whatever the outcome; the activity logs which one it
 // was. A node that never reached ReadyToJoin never started a join. Best
 // effort, like attemptKubeadmReset.
 func waitForInFlightKubeadmJoin(ctx workflow.Context, node db.Node) {
@@ -445,7 +450,7 @@ func waitForInFlightKubeadmJoin(ctx workflow.Context, node db.Node) {
 	var a *activities.Activities
 	options := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		// Schedule-to-close, so a retry after a lost worker doesn't restart the cap.
-		ScheduleToCloseTimeout: kubeadmJoinIdleTimeout + 5*time.Minute,
+		ScheduleToCloseTimeout: kubeadmJoinWorkflowCloseTimeout + kubeadmJoinIdleTimeout + 5*time.Minute,
 		HeartbeatTimeout:       2 * time.Minute,
 		RetryPolicy:            &temporal.RetryPolicy{MaximumAttempts: 3},
 	})
@@ -454,6 +459,8 @@ func waitForInFlightKubeadmJoin(ctx workflow.Context, node db.Node) {
 		Timeout:          kubeadmJoinIdleTimeout,
 		PollInterval:     kubeadmJoinIdlePollInterval,
 		UnreachableAfter: kubeadmJoinIdleUnreachableAfter,
+		JoinWorkflowID:   joinNodeWorkflowID(node.ID),
+		JoinCloseTimeout: kubeadmJoinWorkflowCloseTimeout,
 	}).Get(ctx, nil); err != nil {
 		logger.Warn("Waiting for an in-flight kubeadm join failed; continuing teardown", "nodeID", node.ID, "nodeName", node.Name, "error", err)
 	}
@@ -537,19 +544,20 @@ func cancelNodeProvisionWorkflow(ctx workflow.Context, nodeID uuid.UUID) error {
 	return nil
 }
 
-// cancelNodeJoinWorkflow cancels the node's JoinNode workflow. Note this stops
-// only controller-side orchestration: the agent runs kubeadm join out-of-band in its
-// own goroutine, so a join already in flight is not interrupted by this cancel.
-// For a control-plane node that never joined, waitForInFlightKubeadmJoin stops
-// it before the etcd member is removed. The subsequent kubeadm reset
-// reconciles the node's local state, overriding whatever the join goroutine left.
+// cancelNodeJoinWorkflow requests the cancel of the node's JoinNode workflow,
+// and doesn't wait for it to close. Note this stops only controller-side
+// orchestration: the agent runs kubeadm join out-of-band in its own goroutine,
+// so a join already in flight is not interrupted by this cancel. For a
+// control-plane node that never joined, waitForInFlightKubeadmJoin waits for
+// JoinNode to close and stops the join before the etcd member is removed. The
+// subsequent kubeadm reset reconciles the node's local state, overriding
+// whatever the join goroutine left.
 func cancelNodeJoinWorkflow(ctx workflow.Context, nodeID uuid.UUID) error {
 	if err := updateNodeDeletingMessage(ctx, nodeID, "Canceling join workflow"); err != nil {
 		return fmt.Errorf("failed to update node conditions: %w", err)
 	}
 
-	joinWorkflowID := fmt.Sprintf("%s%s", constants.JoinNodeWorkflowPrefix, nodeID)
-	if err := workflow.RequestCancelExternalWorkflow(ctx, joinWorkflowID, "").Get(ctx, nil); err != nil {
+	if err := workflow.RequestCancelExternalWorkflow(ctx, joinNodeWorkflowID(nodeID), "").Get(ctx, nil); err != nil {
 		var notFound *temporal.UnknownExternalWorkflowExecutionError
 		if !errors.As(err, &notFound) {
 			return fmt.Errorf("failed to cancel join workflow: %w", err)
@@ -558,6 +566,10 @@ func cancelNodeJoinWorkflow(ctx workflow.Context, nodeID uuid.UUID) error {
 	}
 
 	return nil
+}
+
+func joinNodeWorkflowID(nodeID uuid.UUID) string {
+	return constants.JoinNodeWorkflowPrefix + nodeID.String()
 }
 
 func cancelNodeRebootWorkflow(ctx workflow.Context, nodeID uuid.UUID) error {

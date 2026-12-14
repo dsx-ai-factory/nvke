@@ -651,6 +651,8 @@ func TestTeardownNodeWaitsForInFlightJoinBeforeEtcdRemoval(t *testing.T) {
 			require.Contains(t, activityNames, "DeleteCAPIMachineForNode")
 			require.Equal(t, res.nodeID, waitInput.NodeID)
 			require.Equal(t, kubeadmJoinIdleTimeout, waitInput.Timeout)
+			require.Equal(t, "join-node-"+res.nodeID.String(), waitInput.JoinWorkflowID)
+			require.Equal(t, kubeadmJoinWorkflowCloseTimeout, waitInput.JoinCloseTimeout)
 		})
 	}
 }

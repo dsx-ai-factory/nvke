@@ -5,11 +5,14 @@ package activities
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	enums "go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/activity"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -36,11 +39,18 @@ type WaitForKubeadmJoinIdleInput struct {
 	// UnreachableAfter is how long the agent may go without answering before
 	// the wait ends. It also bounds each status call.
 	UnreachableAfter time.Duration
+	// JoinWorkflowID names the node's JoinNode workflow. When set, the
+	// activity waits for it to close before it cancels the agent's join, so
+	// JoinNode can't send another join after the cancel.
+	JoinWorkflowID string
+	// JoinCloseTimeout bounds that wait. The activity cancels the agent's join
+	// when it runs out, whether or not JoinNode has closed.
+	JoinCloseTimeout time.Duration
 }
 
 // WaitForKubeadmJoinIdle makes sure the node's agent isn't running kubeadm
-// join. It first asks the agent to cancel the join, which returns once kubeadm
-// has exited. If that fails, for instance on an agent that predates
+// join. It waits for the node's JoinNode workflow to close, then asks the agent
+// to cancel the join, which returns once kubeadm has exited. If that fails, for instance on an agent that predates
 // CancelKubeadmJoin, it polls the agent until it isn't running a join, stops
 // answering for UnreachableAfter, or Timeout runs out. None of these is an
 // error; the outcome says which one happened. Overlapping joins on an agent
@@ -55,6 +65,7 @@ func (a *Activities) WaitForKubeadmJoinIdle(ctx context.Context, input WaitForKu
 		return "", fmt.Errorf("reading node: %w", err)
 	}
 
+	a.waitForJoinWorkflowClosed(ctx, node, input)
 	cancelStart := time.Now()
 	err = a.tryCancelKubeadmJoin(ctx, node, input)
 	if ctx.Err() != nil {
@@ -115,6 +126,50 @@ func (a *Activities) WaitForKubeadmJoinIdle(ctx context.Context, input WaitForKu
 		case <-ticker.C:
 		}
 	}
+}
+
+// waitForJoinWorkflowClosed waits until the node's JoinNode workflow has
+// closed, for at most JoinCloseTimeout. A canceled JoinNode closes only once
+// its KubeadmJoin activity has returned, so after that no join request from it
+// can reach the agent. A wait that runs out is logged, not returned: the
+// cancel that follows is still worth making.
+func (a *Activities) waitForJoinWorkflowClosed(ctx context.Context, node db.Node, input WaitForKubeadmJoinIdleInput) {
+	if input.JoinWorkflowID == "" {
+		return
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, input.JoinCloseTimeout)
+	defer cancel()
+
+	for {
+		running, err := a.isWorkflowRunning(waitCtx, input.JoinWorkflowID)
+		if err == nil && !running {
+			return
+		}
+		select {
+		case <-waitCtx.Done():
+			activity.GetLogger(ctx).Warn("JoinNode hasn't closed; canceling the agent's kubeadm join anyway",
+				"nodeName", node.Name, "workflowID", input.JoinWorkflowID, "running", running, "error", err)
+			return
+		case <-time.After(input.PollInterval):
+		}
+	}
+}
+
+// isWorkflowRunning reports whether the workflow's latest run is still
+// running. A workflow that doesn't exist isn't.
+func (a *Activities) isWorkflowRunning(ctx context.Context, workflowID string) (bool, error) {
+	if a.workflowRunning != nil {
+		return a.workflowRunning(ctx, workflowID)
+	}
+	desc, err := activity.GetClient(ctx).DescribeWorkflow(ctx, workflowID, "")
+	var notFound *serviceerror.NotFound
+	if errors.As(err, &notFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("describing workflow %s: %w", workflowID, err)
+	}
+	return desc.RawResponse.GetWorkflowExecutionInfo().GetStatus() == enums.WORKFLOW_EXECUTION_STATUS_RUNNING, nil
 }
 
 // tryCancelKubeadmJoin asks the agent to cancel its kubeadm join, and returns

@@ -37,6 +37,9 @@ type Activities struct {
 	// certificateRenewalReleaseBackoff overrides the first release retry wait
 	// when non-zero, so tests need not wait the real backoff.
 	certificateRenewalReleaseBackoff time.Duration
+	// workflowRunning overrides how WaitForKubeadmJoinIdle checks that a
+	// workflow is still running, so tests need no Temporal service.
+	workflowRunning func(ctx context.Context, workflowID string) (bool, error)
 }
 
 func NewActivities(
