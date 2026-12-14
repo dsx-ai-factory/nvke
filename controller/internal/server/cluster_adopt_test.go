@@ -83,6 +83,8 @@ func adoptTestRequest() *api.SelfAdoptClusterRequest {
 		Name:          "site",
 		Nico:          api.NicoClusterProvider{SiteID: uuid.New(), VpcID: uuid.New()},
 		EtcdEncrypted: true,
+		// Required: it says how the nodes being adopted already attest.
+		SpireAttestationMethod: api.SpireAttestationMethodTpm,
 	}
 }
 
@@ -312,4 +314,172 @@ func TestRejectAdoptedSettingChanges(t *testing.T) {
 			assert.Contains(t, bad.Error(), tc.wantBad)
 		})
 	}
+}
+
+// TestResolveAdoptedAttestationMethod covers the defect this field exists for:
+// an adopted node's attestation method is a property of the node, and
+// defaulting it to this deployment's own setting records the wrong one
+// wherever the two differ.
+func TestResolveAdoptedAttestationMethod(t *testing.T) {
+	spiffeOn := db.Node{SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS}
+	spiffeOff := db.Node{SpiffeEnabled: false}
+
+	tests := []struct {
+		name      string
+		requested string
+		profile   db.Node
+		want      db.SpireAttestationMethod
+		wantErr   string
+	}{
+		{
+			// There is no default, because the deployment's own setting is what
+			// recorded the wrong value.
+			name:      "an empty method is refused rather than defaulted",
+			requested: "",
+			profile:   spiffeOn,
+			wantErr:   "spireAttestationMethod is required",
+		},
+		{
+			// Nodes that attested with a TPM, adopted by a controller deployed
+			// for dsxImds.
+			name:      "tpm overrides a dsxImds deployment",
+			requested: "tpm",
+			profile:   spiffeOn,
+			want:      db.SpireAttestationMethodTPM,
+		},
+		{
+			name:      "joinToken is accepted with SPIFFE on",
+			requested: "joinToken",
+			profile:   spiffeOn,
+			want:      db.SpireAttestationMethodJoinToken,
+		},
+		{
+			name:      "dsxImds is accepted with SPIFFE on",
+			requested: "dsxImds",
+			profile:   spiffeOn,
+			want:      db.SpireAttestationMethodDSXIMDS,
+		},
+		{
+			// A TPM needs nothing from this controller, so it stays recordable
+			// even where the controller runs no SPIRE server.
+			name:      "tpm is accepted with SPIFFE off",
+			requested: "tpm",
+			profile:   spiffeOff,
+			want:      db.SpireAttestationMethodTPM,
+		},
+		{
+			name:      "dsxImds is refused with SPIFFE off",
+			requested: "dsxImds",
+			profile:   spiffeOff,
+			wantErr:   "needs SPIFFE enabled",
+		},
+		{
+			name:      "joinToken is refused with SPIFFE off",
+			requested: "joinToken",
+			profile:   spiffeOff,
+			wantErr:   "needs SPIFFE enabled",
+		},
+		{
+			name:      "a method the code does not know is refused",
+			requested: "azureImds",
+			profile:   spiffeOn,
+			wantErr:   "unknown spireAttestationMethod",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := resolveAdoptedAttestationMethod(tt.requested, tt.profile)
+
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				var badRequest *badRequestError
+				assert.ErrorAs(t, err, &badRequest, "the operator gets a 400, not a 500")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestSelfAdoptClusterRecordsTheRequestedAttestationMethod pins the field
+// reaching the node rows, which is the whole point of the option: the
+// controller is deployed for dsxImds and the adopted nodes attest with a TPM.
+func TestSelfAdoptClusterRecordsTheRequestedAttestationMethod(t *testing.T) {
+	tests := []struct {
+		name      string
+		requested api.SpireAttestationMethod
+		want      db.SpireAttestationMethod
+	}{
+		{
+			name:      "the request's method wins over the deployment's",
+			requested: api.SpireAttestationMethodTpm,
+			want:      db.SpireAttestationMethodTPM,
+		},
+		{
+			name:      "a method that differs from the deployment's is honored",
+			requested: api.SpireAttestationMethodJoinToken,
+			want:      db.SpireAttestationMethodJoinToken,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clusterID := uuid.New()
+			tx := &testutil.MockTx{}
+			store := &testutil.MockDB{MockTx: tx}
+			store.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+			store.On("ListClusters", mock.Anything, mock.Anything).Return([]db.Cluster{}, nil)
+			locked := tx.On("LockSelfAdoption", mock.Anything).Return(nil).Once()
+			tx.On("ListClusters", mock.Anything, mock.Anything).Return([]db.Cluster{}, nil).Once().NotBefore(locked)
+			tx.On("CreateCluster", mock.Anything, mock.Anything).
+				Return(db.Cluster{ID: clusterID, Name: "site", KubernetesVersion: "1.36.4"}, nil)
+			tx.On("CreateControlPlaneConfiguration", mock.Anything, mock.Anything).
+				Return(db.ControlPlaneConfiguration{ID: uuid.New(), ClusterID: clusterID}, nil).Maybe()
+			tx.On("UpdateCluster", mock.Anything, mock.Anything).Return(db.Cluster{ID: clusterID}, nil).Maybe()
+			tx.On("CreateWorkflowOutboxEntry", mock.Anything, "ProvisionCluster", mock.Anything, mock.Anything).
+				Return(db.WorkflowOutbox{}, nil)
+			tx.On("CreateNode", mock.Anything, mock.MatchedBy(func(n *db.Node) bool {
+				return n.SpireAttestationMethod == tt.want
+			})).Return(db.Node{}, nil).Twice()
+
+			svc := newAdoptTestService(store)
+			// What this controller deploys new nodes with, which is not what the
+			// nodes it is adopting do.
+			svc.nodeAgentProfile = db.Node{
+				SpiffeEnabled:          true,
+				SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS,
+			}
+			req := adoptTestRequest()
+			req.SpireAttestationMethod = tt.requested
+
+			resp, err := svc.SelfAdoptCluster(t.Context(), api.SelfAdoptClusterRequestObject{Body: req})
+
+			require.NoError(t, err)
+			require.IsType(t, api.SelfAdoptCluster201JSONResponse{}, resp)
+			tx.AssertExpectations(t)
+		})
+	}
+}
+
+// TestSelfAdoptClusterRefusesAnImpossibleAttestationMethod covers the operator
+// asking for a method this controller cannot serve.
+func TestSelfAdoptClusterRefusesAnImpossibleAttestationMethod(t *testing.T) {
+	tx := &testutil.MockTx{}
+	store := &testutil.MockDB{MockTx: tx}
+	store.On("ListClusters", mock.Anything, mock.Anything).Return([]db.Cluster{}, nil)
+
+	svc := newAdoptTestService(store)
+	svc.nodeAgentProfile = db.Node{SpiffeEnabled: false}
+	req := adoptTestRequest()
+	req.SpireAttestationMethod = api.SpireAttestationMethodDsxImds
+
+	resp, err := svc.SelfAdoptCluster(t.Context(), api.SelfAdoptClusterRequestObject{Body: req})
+
+	require.NoError(t, err)
+	require.IsType(t, api.SelfAdoptCluster400JSONResponse{}, resp)
+	assert.Contains(t, resp.(api.SelfAdoptCluster400JSONResponse).Message, "needs SPIFFE enabled")
+	tx.AssertNotCalled(t, "CreateNode", mock.Anything, mock.Anything)
 }

@@ -1272,7 +1272,7 @@ components:
       x-fern-ignore: true
       type: object
       additionalProperties: false
-      required: [name, nico, etcdEncrypted]
+      required: [name, nico, etcdEncrypted, spireAttestationMethod]
       description: |
         What NVKE does not read from the cluster it adopts. The control-plane
         nodes, the Kubernetes version and the pod and service CIDRs come from the
@@ -1280,6 +1280,8 @@ components:
         machines in that NICo site and VPC, and workers there must reach the
         cluster's API server. `orgID` is optional. NVKE only records it, returns
         it and labels its cluster metrics with it.
+
+        `spireAttestationMethod` is required. It describes the attestation method used by the nodes to be adopted.
       properties:
         name:
           type: string
@@ -1311,6 +1313,15 @@ components:
           type: boolean
           example: true
           description: Whether the cluster encrypts Secrets in etcd.
+        spireAttestationMethod:
+          description: |
+            How the adopted control-plane nodes' SPIRE agents already attest.
+            NVKE records it against each adopted node; it does not reconfigure
+            them.
+
+            `joinToken` and `dsxImds` need SPIFFE enabled on this controller.
+          allOf:
+            - $ref: "#/components/schemas/SpireAttestationMethod"
     NodeAgentConfig:
       description: Desired control-plane node-agent configuration.
       type: object
@@ -2695,6 +2706,14 @@ components:
           type: boolean
           description: Whether the node is a control-plane node.
           x-order: 9
+        spireAttestationMethod:
+          description: |
+            How this node's SPIRE agent attests, as NVKE recorded it. Omitted on
+            a node that runs no SPIRE agent.
+          allOf:
+            - $ref: "#/components/schemas/SpireAttestationMethod"
+          x-go-type-skip-optional-pointer: true
+          x-order: 10
         conditions:
           allOf:
             - $ref: "#/components/schemas/NodeConditions"
@@ -4117,6 +4136,22 @@ components:
         - "smallest"
         - "largest"
       description: Which disk the OS is installed on. Default smallest.
+      x-go-type-skip-optional-pointer: true
+
+    SpireAttestationMethod:
+      type: string
+      enum:
+        - tpm
+        - joinToken
+        - dsxImds
+      example: tpm
+      description: |
+        How a node's SPIRE agent proves its identity to the SPIRE server.
+
+        A node records this when NVKE creates or adopts it and keeps it
+        afterwards: changing a deployment's default does not reconfigure a node
+        that already exists. `joinToken` and `dsxImds` need SPIFFE enabled on
+        the controller.
       x-go-type-skip-optional-pointer: true
 
     ListReleasesResponse:

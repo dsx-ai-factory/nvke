@@ -54,7 +54,12 @@ const (
 	spireClass = "spire-mgmt-spire"
 	// The CNI version the provisioned suite's site runs.
 	cniVersion = "2.4.2"
-	pollEvery  = 10 * time.Second
+	// adoptedAttestationMethod is how the site's own nodes attest, which the
+	// adopt request has to state. They are the suite's fake hosts, built with a
+	// software TPM and attested over it in stage 1, whatever method the
+	// controller adopting them creates new nodes with.
+	adoptedAttestationMethod = "tpm"
+	pollEvery                = 10 * time.Second
 )
 
 // What nico-sim seeds for its container site, which run.sh starts as the
@@ -98,6 +103,8 @@ type nodeRecord struct {
 	ControlPlane bool                 `json:"controlPlane"`
 	NodePoolID   string               `json:"nodePoolID"`
 	Conditions   map[string]condition `json:"conditions"`
+	// SpireAttestationMethod is how this node attests, as NVKE recorded it.
+	SpireAttestationMethod string `json:"spireAttestationMethod"`
 }
 
 type clusterRecord struct {
@@ -351,6 +358,10 @@ func (s *siteUnderTest) adoptBody() map[string]any {
 		"cniPlugin":     cni,
 		"cniVersion":    cniVersion,
 		"etcdEncrypted": true,
+		// Required, and the suite is the case it exists for: these nodes attested
+		// with a TPM, while the controller adopting them may be deployed for
+		// dsxImds.
+		"spireAttestationMethod": adoptedAttestationMethod,
 	}
 }
 
@@ -428,6 +439,12 @@ func (s *siteUnderTest) checkRecords() {
 	for _, n := range s.nodes() {
 		if !n.ControlPlane || !n.Conditions["adopted"].isTrue() {
 			s.t.Fatalf("node record %s is not an adopted control-plane node: %+v", n.Name, n)
+		}
+		// The adopt request said how these nodes attest, so the record has to
+		// carry that and not whatever this controller creates new nodes with.
+		if n.SpireAttestationMethod != adoptedAttestationMethod {
+			s.t.Fatalf("adopted node %s recorded spireAttestationMethod %q, want %q",
+				n.Name, n.SpireAttestationMethod, adoptedAttestationMethod)
 		}
 		recorded = append(recorded, n.Name)
 	}
