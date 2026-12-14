@@ -289,6 +289,23 @@ func TestProvisionNode(t *testing.T) {
 	}
 }
 
+func TestProvisionNodeTakesTheSupportType(t *testing.T) {
+	forge := &fakeForge{t: t, statuses: []string{"Ready"}}
+	p := newTestProvider(t, forge, &fakeDialer{conn: &fakeConn{}})
+	p.site.SupportInstanceTypeID = "support-type-uuid"
+
+	node, _, err := p.ProvisionNode(context.Background(), testRequest())
+	if err != nil {
+		t.Fatalf("provisioning: %v", err)
+	}
+	if got := forge.created["instanceTypeId"]; got != "support-type-uuid" {
+		t.Errorf("create instanceTypeId = %v, want the site's support type", got)
+	}
+	if node.Arch != "amd64" {
+		t.Errorf("Arch = %q, want the CPU type's amd64", node.Arch)
+	}
+}
+
 func TestProvisionNodeReleasesOnFailure(t *testing.T) {
 	for name, tc := range map[string]struct {
 		statuses []string
@@ -539,7 +556,7 @@ func TestRequireCapacity(t *testing.T) {
 		t.Fatalf("new provider: %v", err)
 	}
 
-	err = p.RequireCapacity(context.Background(), map[string]string{"arch": "amd64", "gpu": "gb200"}, 2, 1)
+	err = p.RequireCapacity(context.Background(), map[string]string{"arch": "amd64", "gpu": "gb200"}, 2, 1, 0)
 	if err == nil {
 		t.Fatal("a GPU shape with unusedUsable=0 was accepted")
 	}
@@ -553,8 +570,27 @@ func TestRequireCapacity(t *testing.T) {
 	}
 
 	stats[gpuID] = `{"total":14,"used":1,"unused":13,"unusedUsable":2}`
-	if err := p.RequireCapacity(context.Background(), map[string]string{"arch": "amd64", "gpu": "gb200"}, 2, 1); err != nil {
+	if err = p.RequireCapacity(context.Background(), map[string]string{"arch": "amd64", "gpu": "gb200"}, 2, 1, 0); err != nil {
 		t.Fatalf("usable allocations for both shapes: %v", err)
+	}
+
+	const supportID = "support-type-uuid"
+	site := env.Sites["default"]
+	site.SupportInstanceTypeID = supportID
+	env.Sites["default"] = site
+	p.site = site
+	stats[supportID] = `{"total":4,"used":1,"unused":3,"unusedUsable":3}`
+	err = p.RequireCapacity(context.Background(), map[string]string{"arch": "amd64"}, 2, 3, 2)
+	if err == nil {
+		t.Fatal("a support shape with room for 3 was accepted for the site node, the control plane and 2 monitoring nodes")
+	}
+	for _, want := range []string{supportID, "need 4", "unusedUsable=3"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not mention %q:\n%v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), cpuID) {
+		t.Errorf("the workers' CPU shape has room for 3 and was reported as a shortfall:\n%v", err)
 	}
 }
 

@@ -426,7 +426,7 @@ func (p *Provider) interfaces() []standard.InterfaceCreateRequest {
 // Checked before any instance exists, because the suite would otherwise hold
 // the machines it did get until the provision timeout, and on a datahall whose
 // every machine is a tray that is capacity nothing else can use meanwhile.
-func (p *Provider) RequireCapacity(ctx context.Context, capabilities map[string]string, cpuCount, workerCount int) error {
+func (p *Provider) RequireCapacity(ctx context.Context, capabilities map[string]string, cpuCount, workerCount, monitoringCount int) error {
 	selection, err := p.opts.Env.Resolve(capabilities)
 	if err != nil {
 		return fmt.Errorf("dsx: %w", err)
@@ -448,9 +448,7 @@ func (p *Provider) RequireCapacity(ctx context.Context, capabilities map[string]
 		needs[instanceType.ID] = d
 	}
 	add(selection.CPU, cpuCount)
-	if workerCount > 0 {
-		add(selection.WorkerType(), workerCount)
-	}
+	add(selection.WorkerType(), workerCount+monitoringCount)
 	if len(needs) == 0 {
 		return nil
 	}

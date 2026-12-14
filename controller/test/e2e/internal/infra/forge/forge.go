@@ -219,6 +219,9 @@ func (p *Provider) ProvisionNode(ctx context.Context, req infra.NodeRequest) (in
 	if err != nil {
 		return infra.Node{}, nil, fmt.Errorf("forge: %w", err)
 	}
+	if support := p.site.supportType(instanceType); support.ID != "" {
+		instanceType = support
+	}
 
 	if p.opts.KeyDir != "" {
 		if kerr := provision.CheckKeyPath(p.opts.KeyDir, req.Name); kerr != nil {
@@ -398,12 +401,15 @@ func (p *Provider) interfaces() []standard.InterfaceCreateRequest {
 // RequireCapacity fails when a shape this run will create has fewer usable
 // allocations than it needs. cpuCount is the site node plus the tenant
 // control plane. workerCount is the tenant's workers, taken on the GPU shape
-// when the run asked for one and on the CPU shape otherwise.
+// when the run asked for one and on the CPU shape otherwise. monitoringCount
+// is the tenant's monitoring nodes, taken on the workers' shape. A site that
+// names a support type puts the site node, the control plane and the
+// monitoring nodes on it instead.
 //
 // CAPNICo refuses the create while unusedUsable is zero. Checked here, before
 // any instance exists, because the suite would otherwise hold the machines it
 // did get until the provision timeout.
-func (p *Provider) RequireCapacity(ctx context.Context, capabilities map[string]string, cpuCount, workerCount int) error {
+func (p *Provider) RequireCapacity(ctx context.Context, capabilities map[string]string, cpuCount, workerCount, monitoringCount int) error {
 	selection, err := p.opts.Env.Resolve(capabilities)
 	if err != nil {
 		return fmt.Errorf("forge: %w", err)
@@ -424,10 +430,9 @@ func (p *Provider) RequireCapacity(ctx context.Context, capabilities map[string]
 		d.need += n
 		needs[t.ID] = d
 	}
-	add(selection.CPU, cpuCount)
-	if workerCount > 0 {
-		add(selection.WorkerType(), workerCount)
-	}
+	add(selection.ControlPlaneType(), cpuCount)
+	add(selection.WorkerType(), workerCount)
+	add(selection.MonitoringType(), monitoringCount)
 	if len(needs) == 0 {
 		return nil
 	}

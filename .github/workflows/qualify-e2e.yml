@@ -812,6 +812,7 @@ jobs:
       FORGE_PERF_SUBNET_ID: ${{ vars.FORGE_PERF_SUBNET_ID }}
       FORGE_PERF_SSH_KEY_GROUP_ID: ${{ vars.FORGE_PERF_SSH_KEY_GROUP_ID }}
       FORGE_PERF_INSTANCE_TYPE_CPU_ID: ${{ vars.FORGE_PERF_INSTANCE_TYPE_CPU_ID }}
+      FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID: ${{ vars.FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID }}
       FORGE_PERF_CONTROL_PLANE_VIP: ${{ vars.FORGE_PERF_CONTROL_PLANE_VIP }}
       FORGE_PERF_JUMP_HOST: ${{ secrets.FORGE_PERF_JUMP_HOST }}
       # DSX_, the second provider. Its identifiers follow the same split as
@@ -1396,6 +1397,7 @@ jobs:
             "perf Forge subnet|FORGE_PERF_SUBNET_ID||FORGE_PERF_SUBNET_ID|FORGE_PERF_SUBNET_ID"
             "perf Forge SSH key group|FORGE_PERF_SSH_KEY_GROUP_ID||FORGE_PERF_SSH_KEY_GROUP_ID|FORGE_PERF_SSH_KEY_GROUP_ID"
             "perf CPU instance type|FORGE_PERF_INSTANCE_TYPE_CPU_ID||FORGE_PERF_INSTANCE_TYPE_CPU_ID|FORGE_PERF_INSTANCE_TYPE_CPU_ID"
+            "perf support instance type|FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID||FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID|FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID"
             "perf control plane VIP|FORGE_PERF_CONTROL_PLANE_VIP||FORGE_PERF_CONTROL_PLANE_VIP|FORGE_PERF_CONTROL_PLANE_VIP"
             "perf jump host|FORGE_PERF_JUMP_HOST|||"
             "stream environment|E2E_ENVIRONMENT|||"
@@ -1404,6 +1406,7 @@ jobs:
             "tenant control-plane nodes|E2E_TENANT_CONTROL_PLANE_NODES|||"
             "min worker ready percent|E2E_MIN_WORKER_READY_PERCENT|||"
             "worker readiness grace minutes|E2E_WORKER_READINESS_GRACE_MINUTES|||"
+            "node provisioning timeout minutes|E2E_NODE_PROVISIONING_TIMEOUT_MINUTES|||"
             "suite timeout minutes|SUITE_TIMEOUT_MINUTES|||"
             "kaps-bench recipes|E2E_KAPS_BENCH_RECIPES|||"
             "kaps-bench digest|KAPS_BENCH_DIGEST|||"
@@ -1508,7 +1511,7 @@ jobs:
                     source="qualification plan"
                   fi
                   ;;
-                E2E_MIN_WORKER_READY_PERCENT|E2E_WORKER_READINESS_GRACE_MINUTES)
+                E2E_MIN_WORKER_READY_PERCENT|E2E_WORKER_READINESS_GRACE_MINUTES|E2E_NODE_PROVISIONING_TIMEOUT_MINUTES)
                   if [ "${source}" = "workflow default" ] && [ "${value}" != "<unset>" ]; then
                     source="qualification plan"
                   fi

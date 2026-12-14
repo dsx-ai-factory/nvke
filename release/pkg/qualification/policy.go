@@ -96,6 +96,10 @@ type Parameters struct {
 	// KapsBenchRecipes are the kaps-bench recipes the suite runs, in order,
 	// on the tenant once its checks pass.
 	KapsBenchRecipes []string `json:"kapsBenchRecipes,omitempty"`
+
+	// NodeProvisioningTimeoutMinutes is how long the suite-built site controller lets a worker
+	// provision before it replaces the worker. Zero or unset keeps the controller's own default.
+	NodeProvisioningTimeoutMinutes int `json:"nodeProvisioningTimeoutMinutes,omitzero"`
 }
 
 // segmentName is what an environment file's or TestGrid group's name may be:
@@ -126,6 +130,9 @@ func (p Parameters) validate() error {
 	}
 	if p.WorkerReadinessGraceMinutes != nil && *p.WorkerReadinessGraceMinutes < 0 {
 		return fmt.Errorf("workerReadinessGraceMinutes is %d, which is not a duration", *p.WorkerReadinessGraceMinutes)
+	}
+	if p.NodeProvisioningTimeoutMinutes < 0 {
+		return fmt.Errorf("nodeProvisioningTimeoutMinutes is %d, which is not a duration", p.NodeProvisioningTimeoutMinutes)
 	}
 	if p.SuiteTimeoutMinutes < 0 {
 		return fmt.Errorf("suiteTimeoutMinutes is %d, which is not a duration", p.SuiteTimeoutMinutes)

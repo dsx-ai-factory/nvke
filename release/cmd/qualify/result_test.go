@@ -448,6 +448,49 @@ func TestSummarizeGinkgoReportCountsAgainstSpecsThatWillRun(t *testing.T) {
 	}
 }
 
+// A suite that replaced tenant nodes says so in the result's summary, read
+// from the report entry its tenant specs write, after the report has been
+// through the JSON file the suite writes. A failed readiness spec carries the
+// entry too, and the summary names it beside the failure count.
+func TestSummarizeGinkgoReportNamesReplacedNodes(t *testing.T) {
+	replaced := "replaced nodes: 1, w-3800 (instance 7f3c2a10-5b9e-4d21-9c47-1e8a6f0b2d35, machine fm100htes3ucb2v6eaqo6kugohkhqgq5ftg6ef8rhra79og0om38ip6gfv0); " +
+		"replacements: w-5547 (instance 9a1e4c77-0d3b-4f62-8e15-c2b9a7d45e01, machine fm100htmq1h0p4k2c8vuo6ql8d3c2bv5u0e9k1n7rjtb4m3s6a0fg2hd7c0)"
+	for _, tc := range []struct {
+		state types.SpecState
+		want  string
+	}{
+		{types.SpecStatePassed, "1/1 passed; " + replaced},
+		{types.SpecStateFailed, "0/1 passed; " + replaced},
+	} {
+		t.Run(tc.state.String(), func(t *testing.T) {
+			report := types.Report{
+				PreRunStats: types.PreRunStats{SpecsThatWillRun: 1},
+				SpecReports: types.SpecReports{{
+					LeafNodeType:  types.NodeTypeIt,
+					State:         tc.state,
+					ReportEntries: types.ReportEntries{{Name: replacedNodesEntry, Value: types.WrapEntryValue(replaced)}},
+				}},
+			}
+			b, err := json.Marshal([]types.Report{report})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "report.json")
+			if err := os.WriteFile(path, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := loadGinkgoReport(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := summarizeGinkgoReport(loaded); got != tc.want {
+				t.Errorf("summarizeGinkgoReport = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // A re-run keeps the run's ID, and the bare run URL opens on the latest
 // attempt, so a result has to link the attempt that produced it or it can
 // land on another attempt's green jobs. Outside a run there is nothing to link.

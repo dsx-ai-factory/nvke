@@ -240,6 +240,9 @@ func parameters(b *strings.Builder, p qualification.Parameters) {
 	if p.WorkerReadinessGraceMinutes != nil {
 		parts = append(parts, "worker readiness grace "+code(strconv.Itoa(*p.WorkerReadinessGraceMinutes)+"m"))
 	}
+	if p.NodeProvisioningTimeoutMinutes != 0 {
+		parts = append(parts, "node provisioning timeout "+code(strconv.Itoa(p.NodeProvisioningTimeoutMinutes)+"m"))
+	}
 	if p.SuiteTimeoutMinutes != 0 {
 		parts = append(parts, "suite timeout "+code(strconv.Itoa(p.SuiteTimeoutMinutes)+"m"))
 	}

@@ -149,19 +149,31 @@ spec:
       capabilities: {provider: forge, gpu: l40s, arch: amd64, ubuntu: "26.04", kube: "1.37"}
 
     # The perf stream, which runs in another org: the site node, the control
-    # plane and the workers all land on a high memory CPU type.
+    # plane, the monitoring nodes and the workers all land on a high memory CPU
+    # type, unless FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID names another type for
+    # all but the workers.
     # The tenant has three control-plane nodes, 50 workers and two
     # monitoring nodes, kept for the benchmark's Prometheus, and the suite
-    # may run for 400 minutes, which the timeouts around it are derived from.
+    # may run for 450 minutes, which the timeouts around it are derived from.
     # Its results go to their own TestGrid group, nvke-scale.
     # Of those minutes, up to 15 install Prometheus on the tenant when it has
     # none, and up to 30 run kaps-bench's cluster-density-v2 recipe, leaving
-    # 355 for the stream's own steps.
-    # Its tenant create wait and readiness wait each grow with the node count,
-    # 90 minutes each at 55 nodes.
+    # 405 for the stream's own steps.
+    # Perf waits for every worker: the site controller replaces a worker
+    # still provisioning after 50 minutes, so a stuck machine costs time, not a
+    # worker. Its tenant create wait grows with the node count, 90 minutes at 55
+    # nodes, and its readiness wait takes those 50 minutes on top, 140 at 55
+    # nodes. Only near the end of that wait does it settle for 95% of the
+    # workers, 48 of 50, and run on with the real count; below that it fails.
+    # A 120 minute grace starts when 95% are first Ready, so the fallback
+    # comes no earlier than 120 minutes into the wait and no later than its end.
+    # A replacement is Ready at worst 120 minutes after the cluster create (50
+    # to recycle, up to 45 for Forge to release, 25 to boot), and the wait
+    # starts 20 to 25 minutes after the create, so the fallback comes at least
+    # 20 minutes after the last replacement could have joined.
     - name: forge-cpu-amd64-ubuntu-24.04-kube-1.36-perf
       capabilities: {provider: forge, machineType: cpu, arch: amd64, ubuntu: "24.04", kube: "1.36", profile: perf}
-      parameters: {environment: forge-perf, tenantWorkers: 50, monitoringWorkers: 2, tenantControlPlaneNodes: 3, minWorkerReadyPercent: 95, workerReadinessGraceMinutes: 15, suiteTimeoutMinutes: 400, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
+      parameters: {environment: forge-perf, tenantWorkers: 50, monitoringWorkers: 2, tenantControlPlaneNodes: 3, minWorkerReadyPercent: 95, workerReadinessGraceMinutes: 120, nodeProvisioningTimeoutMinutes: 50, suiteTimeoutMinutes: 450, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
 
     # The L40S DSX stream, amd64. The gpu is matched against the model the
     # instance type provides in dsx.yaml.

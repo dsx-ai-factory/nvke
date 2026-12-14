@@ -550,7 +550,8 @@ ids are set, and a GB200 stream needs it.
 | `FORGE_SITE_2_JUMP_HOST`, `FORGE_SITE_2_TELEPORT_LOGIN` | site-2 | As for site-1 |
 | `FORGE_PERF_API_KEY` | perf | The Forge API key for the NVKE Scale org. Secret. `environments/forge-perf.yaml` names it as its key variable, so a run against that environment reads it in place of `FORGE_API_KEY`. |
 | `FORGE_PERF_ORG_ID`, `FORGE_PERF_SITE_ID`, `FORGE_PERF_VPC_ID`, `FORGE_PERF_SUBNET_ID` | perf | The NVKE Scale org and site, and the VPC and subnet its machines attach to |
-| `FORGE_PERF_SSH_KEY_GROUP_ID`, `FORGE_PERF_INSTANCE_TYPE_CPU_ID` | perf | The key group, and the high memory CPU machine type the stream uses for every node |
+| `FORGE_PERF_SSH_KEY_GROUP_ID`, `FORGE_PERF_INSTANCE_TYPE_CPU_ID` | perf | The key group, and the high memory CPU machine type the stream uses for every node, or for the workers alone when `FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID` is set |
+| `FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID` | perf | Optional. An amd64 machine type for the site node, the control plane and the monitoring nodes, leaving `FORGE_PERF_INSTANCE_TYPE_CPU_ID` to the workers. Unset keeps every node on `FORGE_PERF_INSTANCE_TYPE_CPU_ID`. |
 | `FORGE_PERF_JUMP_HOST`, `FORGE_PERF_TELEPORT_LOGIN` | perf | The jump host in front of the machines, and the login on it. The login defaults to `root`. |
 | `FORGE_PERF_CONTROL_PLANE_VIP` | perf | Address the tenant's control-plane nodes share, needed when `tenantControlPlaneNodes` is above 1 |
 
@@ -836,7 +837,12 @@ out. A stream can also carry
 the workers its tenant gets, the monitoring nodes beside them
 (`monitoringWorkers`, two on the perf stream, kept for the benchmark's
 Prometheus), the control-plane nodes its tenant gets (`tenantControlPlaneNodes`,
-one when unset, and above 1 only on Forge with `FORGE_PERF_CONTROL_PLANE_VIP` set), the suite's timeout, the TestGrid group it
+one when unset, and above 1 only on Forge with `FORGE_PERF_CONTROL_PLANE_VIP` set), how long the site controller
+the suite builds lets a worker provision before it replaces the worker (`nodeProvisioningTimeoutMinutes`, 50 on the
+perf stream, whose readiness wait grows by the same minutes and whose result names the nodes
+the controller replaced; only in the last 20 minutes of that wait does it accept 95% of its workers
+through `minWorkerReadyPercent` and `workerReadinessGraceMinutes`, naming the fallback in its result,
+and below 95% it fails), the suite's timeout, the TestGrid group it
 publishes to, which is `nvke-scale` for the perf stream, and the kaps-bench
 recipes (`kapsBenchRecipes`, such as `nvke-scale/cluster-density-v2`) the suite runs on the
 tenant once its checks pass, after it installs Prometheus in `monitoring` on a

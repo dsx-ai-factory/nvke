@@ -1388,9 +1388,29 @@ recorded and excluded from downstream node and TPM checks, still-NotReady
 tolerated workers are subtracted from each DaemonSet's desired count (floor 1),
 and the Ready worker count is passed to `kaps-bench`.
 
+`-e2e.node-provisioning-timeout=D`, 0 by default, sets `NODE_PROVISIONING_TIMEOUT`
+to D on the controller of a site the suite builds, so the controller replaces a
+worker still provisioning D after Forge allocated its machine. With D set, the
+readiness check waits D longer than it otherwise would, and the suite lists the
+tenant's nodes once a minute from the cluster create on. It records the nodes the
+controller replaced, by name, Forge instance and Forge machine, as the
+`replaced-nodes` report entry, which `qualify result` appends to the stream's
+summary, and names in that entry any window its listings did not cover. At 0 the
+controller keeps its own default.
+
+With both flags set, a run handles a stuck worker in this order. First the
+controller replaces it after D, and the readiness check waits for the
+replacement. Only once `-e2e.worker-readiness-grace` has passed since P% of the
+workers were first Ready, or at the end of the wait, does the check accept P%,
+and the `replaced-nodes` entry then names the fallback, the Ready count and each
+worker that never came up. Below P% the run fails. Perf sets D to 50 minutes, P
+to 95 and the grace to 120 minutes, so at 55 nodes its fallback comes only in
+the last 20 minutes of a 140 minute wait.
+
 On Forge the tenant gets one control-plane node, or C with
 `-e2e.tenant-control-plane-nodes=C`, and the site lane's capacity check asks for
-1 + C CPU machines. C above 1 needs the site's `controlPlaneVIP`, which
+1 + C CPU machines, or 1 + C of the support type when the site names one. C
+above 1 needs the site's `controlPlaneVIP`, which
 `environments/forge-perf.yaml` reads from `FORGE_PERF_CONTROL_PLANE_VIP`.
 At the full stage, any other provider refuses C above 1 before a machine is taken.
 
@@ -1399,13 +1419,21 @@ M nodes labeled `node-role.kubernetes.io/monitoring` and tainted
 `monitoring=true:NoSchedule`, so only Pods that tolerate the taint land there,
 and labels the workers `node-role.kubernetes.io/worker`. A site the suite
 builds then allowlists both label keys in its controller, and the capacity
-check asks for N + M workers. With M at 0, a run given
+check asks for N + M machines of the worker type, or N of the worker type and M
+of the support type when the site names one. With M at 0, a run given
 `-e2e.kaps-bench-recipes` still labels the workers
 `node-role.kubernetes.io/worker`, and a site the suite builds allowlists that
 key alone. A site the suite did not build, as in the
 `nico-forge` lane, answers the create with a 400 unless its
 controller's `nodeMetadata.allowlistedLabelKeys` already lists each key the
 run sets.
+
+A Forge site may name `supportInstanceTypeID`, which `environments/forge-perf.yaml`
+reads from `FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID` and leaves empty when that is
+unset. When it is set, the site node, the tenant's control-plane nodes and its
+monitoring nodes take that type, and the matched CPU type carries only the
+workers. A support type boots the CPU type's image, so a run whose workers are of
+another architecture is refused before its monitoring nodes are placed.
 M above 0 cannot be combined with a GPU runtime `-e2e.tenant-gpu-runtime`
 installs: such a run fails before a machine is taken.
 
