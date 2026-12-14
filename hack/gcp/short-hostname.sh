@@ -16,7 +16,7 @@
 # cloud-init to keep it, and points the short and the full name at the node's
 # address in /etc/hosts. It takes no arguments, and running it again changes
 # nothing. Run it before the node agent is installed.
-# docs/get-started/gcp-capg-install.md is the page.
+# hack/gcp/install.md is the page.
 set -Eeuo pipefail
 
 die() { printf 'short-hostname: %s\n' "$*" >&2; exit 1; }

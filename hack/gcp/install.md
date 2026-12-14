@@ -1,20 +1,20 @@
 # Install NVKE on Google Cloud with Cluster API Provider GCP
 
-This page describes how to install NVIDIA Kubernetes Engine (NVKE) on one Compute Engine virtual machine (VM) in Google Cloud, with the upstream Cluster API Provider GCP (CAPG) installed to create the machines of workload clusters. You prepare the VM as a node, bootstrap a one-node management cluster on it, and install the management plane with the `infra` value of `supportedInfraProviders`, which [Infrastructure providers](../operate/infrastructure-providers.md) describes. Do it after [Prepare a Google Cloud project and VM for NVKE](gcp-capg-prepare.md), to evaluate NVKE on Google Cloud or to develop against it there.
+This page describes how to install NVIDIA Kubernetes Engine (NVKE) on one Compute Engine virtual machine (VM) in Google Cloud, with the upstream Cluster API Provider GCP (CAPG) installed to create the machines of workload clusters. You prepare the VM as a node, bootstrap a one-node management cluster on it, and install the management plane with the `infra` value of `supportedInfraProviders`, which [Infrastructure providers](../../docs/operate/infrastructure-providers.md) describes. Do it after [Prepare a Google Cloud project and VM for NVKE](prepare.md), to evaluate NVKE on Google Cloud or to develop against it there.
 
 Google Cloud is not one of NVKE's infrastructure providers. With `infra`, the NVKE API accepts the Cluster API (CAPI) manifests a request carries, and the provider you install acts on them. You are done when the NVKE API answers on the VM with CAPG installed beside it. This page does not describe the cluster request or the preparation of workload cluster nodes.
 
-The setup is for evaluation and development only. The node agent accepts plaintext calls, the NVKE API has no authentication, and one VM holds the management cluster and its database. Do not reuse it for a real installation. [Plan your installation](../operate/plan-installation.md) starts the real one. [What is NVKE](../overview/what-is-nvke.md) defines the management cluster, the seed cluster and the node agent, and "Write the site spec" in [Bootstrap the management cluster](../operate/bootstrap-management-cluster.md#write-the-site-spec) describes the site spec.
+The setup is for evaluation and development only. The node agent accepts plaintext calls, the NVKE API has no authentication, and one VM holds the management cluster and its database. Do not reuse it for a real installation. [Plan your installation](../../docs/operate/plan-installation.md) starts the real one. [What is NVKE](../../docs/overview/what-is-nvke.md) defines the management cluster, the seed cluster and the node agent, and "Write the site spec" in [Bootstrap the management cluster](../../docs/operate/bootstrap-management-cluster.md#write-the-site-spec) describes the site spec.
 
 ## Before you begin
 
-- You have completed [Prepare a Google Cloud project and VM for NVKE](gcp-capg-prepare.md): the VM runs, its service account holds the two project roles, and `nvkectl`, the node agent's archive, the images and the OVN-Kubernetes packages are built in `/root/nvke-site`.
-- You have read [Infrastructure providers](../operate/infrastructure-providers.md).
+- You have completed [Prepare a Google Cloud project and VM for NVKE](prepare.md): the VM runs, its service account holds the two project roles, and `nvkectl`, the node agent's archive, the images and the OVN-Kubernetes packages are built in `/root/nvke-site`.
+- You have read [Infrastructure providers](../../docs/operate/infrastructure-providers.md).
 - You are connected to the VM as root, as "Connect to the VM" on that page describes. Run every command on this page there, and run the bootstrap inside `tmux`, so that a dropped connection does not stop it.
 
 ## Prepare the VM as a node
 
-The VM runs a stock Ubuntu image, not NVKE's node image, so you install what [Prepare nodes](../operate/prepare-nodes.md) expects the image to carry. The node agent runs without mutual TLS, which is the mode `nvkectl bootstrap site --disable-mtls` expects.
+The VM runs a stock Ubuntu image, not NVKE's node image, so you install what [Prepare nodes](../../docs/operate/prepare-nodes.md) expects the image to carry. The node agent runs without mutual TLS, which is the mode `nvkectl bootstrap site --disable-mtls` expects.
 
 1. Give the VM a short static hostname.
 
@@ -158,7 +158,7 @@ OVN-Kubernetes needs the node's uplink on an Open vSwitch bridge that carries th
 
    The move takes a few seconds and can interrupt your session. The script runs it in the background and puts the original network configuration back if the bridge does not carry the default route and reach the metadata server within two minutes.
 
-2. Read the result. If your session stopped answering, run the `ssh` command of "Connect to the VM" in [Prepare a Google Cloud project and VM for NVKE](gcp-capg-prepare.md#connect-to-the-vm) again and become root. The IAP tunnel stays up.
+2. Read the result. If your session stopped answering, run the `ssh` command of "Connect to the VM" in [Prepare a Google Cloud project and VM for NVKE](prepare.md#connect-to-the-vm) again and become root. The IAP tunnel stays up.
 
    ```bash
    /root/nvke-site/nvke/hack/gcp/ovs-bridge.sh status
@@ -189,7 +189,7 @@ OVN-Kubernetes needs the node's uplink on an Open vSwitch bridge that carries th
 
    The command writes `example-mgmt.kubeconfig`, a break-glass administrator kubeconfig, and `example-mgmt-etcd-encryption-key.json`, the etcd encryption key, to the working directory. Both are secrets. Move the key file off the VM and keep it with the cluster's other credentials, as the command's output says.
 
-   If the command fails, see "If the bootstrap fails" in [Bootstrap the management cluster](../operate/bootstrap-management-cluster.md#if-the-bootstrap-fails). If it prints nothing for more than ten minutes, it is still waiting for the node. From a second shell, write the seed cluster's kubeconfig as "Bootstrap diagnostics" in [Troubleshoot](../operate/troubleshoot.md#bootstrap-diagnostics) describes, and read the seed cluster's NVKE controller log with the command under "Management-plane logs" on that page. Its warnings and errors show why the node is not ready.
+   If the command fails, see "If the bootstrap fails" in [Bootstrap the management cluster](../../docs/operate/bootstrap-management-cluster.md#if-the-bootstrap-fails). If it prints nothing for more than ten minutes, it is still waiting for the node. From a second shell, write the seed cluster's kubeconfig as "Bootstrap diagnostics" in [Troubleshoot](../../docs/operate/troubleshoot.md#bootstrap-diagnostics) describes, and read the seed cluster's NVKE controller log with the command under "Management-plane logs" on that page. Its warnings and errors show why the node is not ready.
 
 3. Check the node.
 
@@ -528,10 +528,10 @@ CAPG holds no credential of its own. It asks the metadata server for a token, an
 
    The first command prints a JSON object whose `version` is the version `nvkectl version` prints. The second prints a header row and no clusters.
 
-To remove the setup, follow "Remove the project resources" in [Prepare a Google Cloud project and VM for NVKE](gcp-capg-prepare.md#remove-the-project-resources).
+To remove the setup, follow "Remove the project resources" in [Prepare a Google Cloud project and VM for NVKE](prepare.md#remove-the-project-resources).
 
 ## Next steps
 
-- [Infrastructure providers](../operate/infrastructure-providers.md)
-- [Preview status and known limitations](../overview/preview-status.md)
-- [Plan your installation](../operate/plan-installation.md)
+- [Infrastructure providers](../../docs/operate/infrastructure-providers.md)
+- [Preview status and known limitations](../../docs/overview/preview-status.md)
+- [Plan your installation](../../docs/operate/plan-installation.md)

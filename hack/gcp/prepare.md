@@ -1,8 +1,8 @@
 # Prepare a Google Cloud project and VM for NVKE
 
-This page describes how to prepare a Google Cloud project and one Compute Engine virtual machine (VM) for NVIDIA Kubernetes Engine (NVKE), and how to build NVKE from source on that VM. Do it before [Install NVKE on Google Cloud with Cluster API Provider GCP](gcp-capg-install.md), which turns the VM into a one-node management cluster with the upstream Cluster API Provider GCP (CAPG) installed.
+This page describes how to prepare a Google Cloud project and one Compute Engine virtual machine (VM) for NVIDIA Kubernetes Engine (NVKE), and how to build NVKE from source on that VM. Do it before [Install NVKE on Google Cloud with Cluster API Provider GCP](install.md), which turns the VM into a one-node management cluster with the upstream Cluster API Provider GCP (CAPG) installed.
 
-Google Cloud is not one of NVKE's infrastructure providers, and the setup is for evaluation and development only. Do not reuse it for a real installation. [Plan your installation](../operate/plan-installation.md) starts the real one. [What is NVKE](../overview/what-is-nvke.md) defines the management cluster, the seed cluster and the node agent.
+Google Cloud is not one of NVKE's infrastructure providers, and the setup is for evaluation and development only. Do not reuse it for a real installation. [Plan your installation](../../docs/operate/plan-installation.md) starts the real one. [What is NVKE](../../docs/overview/what-is-nvke.md) defines the management cluster, the seed cluster and the node agent.
 
 You create these resources in your project. Every name starts with a prefix you choose, `example-nvke` in the commands.
 
@@ -203,7 +203,7 @@ Run the commands in this section and in [Build NVKE](#build-nvke) on the VM as r
    export GO_VERSION="$(awk '/^go / {print $2; exit}' go.work)"
    ```
 
-   [Supported platforms and versions](../overview/supported-platforms.md) lists the same versions. Steps 3 to 5 read these variables. In another shell, run this step again.
+   [Supported platforms and versions](../../docs/overview/supported-platforms.md) lists the same versions. Steps 3 to 5 read these variables. In another shell, run this step again.
 
 3. Install Go.
 
@@ -411,7 +411,7 @@ Run these checks on the VM.
 
 ## Remove the project resources
 
-1. If you installed the management plane, delete every workload cluster through the NVKE API first, as [Create a workload cluster](../workload-clusters/create.md#delete-a-workload-cluster) describes, and wait until `nvkectl get clusters` prints an empty list. CAPG deletes each cluster's instances and load balancers, and it needs its project roles to do so.
+1. If you installed the management plane, delete every workload cluster through the NVKE API first, as [Create a workload cluster](../../docs/workload-clusters/create.md#delete-a-workload-cluster) describes, and wait until `nvkectl get clusters` prints an empty list. CAPG deletes each cluster's instances and load balancers, and it needs its project roles to do so.
 
 2. On your workstation, stop the IAP tunnel and delete the VM.
 
@@ -453,4 +453,4 @@ Run these checks on the VM.
 
 ## Next steps
 
-- [Install NVKE on Google Cloud with Cluster API Provider GCP](gcp-capg-install.md)
+- [Install NVKE on Google Cloud with Cluster API Provider GCP](install.md)

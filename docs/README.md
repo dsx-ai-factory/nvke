@@ -16,8 +16,6 @@ the site-bootstrap and tenant-cluster pages below, which it will replace.
 | [overview/preview-status.md](overview/preview-status.md) | What the preview supports and its known limitations |
 | [get-started/quickstart-local.md](get-started/quickstart-local.md) | Evaluate NVKE on one Linux host with mock-NICo |
 | [get-started/local-site.md](get-started/local-site.md) | The operator flow end to end on one machine: bootstrap a container node, install the management plane, create a workload cluster on simulated NICo |
-| [get-started/gcp-capg-prepare.md](get-started/gcp-capg-prepare.md) | Preparing a Google Cloud project and one Compute Engine VM for an evaluation setup, and building NVKE from source on the VM |
-| [get-started/gcp-capg-install.md](get-started/gcp-capg-install.md) | The evaluation setup on that VM: bootstrap a one-node management cluster and install the management plane with upstream Cluster API Provider GCP on the `infra` path |
 | [operate/plan-installation.md](operate/plan-installation.md) | What to decide and gather before installing |
 | [operate/build-node-images.md](operate/build-node-images.md) | Building node OS images, hosting their boot files over HTTP(S), checking downloads, and registering them for provisioning |
 | [operate/build-and-verify-node-image.md](operate/build-and-verify-node-image.md) | Building the reference node image from `os-image/`, booting it, and checking it with `nvke-os-image-check` |
@@ -70,6 +68,7 @@ the site-bootstrap and tenant-cluster pages below, which it will replace.
 | [adrs/20261106-shared-nvke-crd-chart.md](adrs/20261106-shared-nvke-crd-chart.md) | Proposed shared schema packaging and ownership across NVKE installers |
 | [issue-triage.md](issue-triage.md) | How issues are triaged: the `needs-triage` and `priority/*` labels, who sets them, and what the automation does |
 | [pull-request-triage.md](pull-request-triage.md) | How pull requests are triaged: the issue each one needs, how it is routed to reviewers, and how it is vetted before CI runs |
+| [../hack/gcp/README.md](../hack/gcp/README.md) | A development and evaluation setup on one Compute Engine VM in Google Cloud, with upstream Cluster API Provider GCP on the `infra` path: two guides and their helper files |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | How to get a change reviewed and merged |
 | [../.github/workflows/README.md](../.github/workflows/README.md) | How CI is wired, and the invariants a new workflow has to hold to |
 

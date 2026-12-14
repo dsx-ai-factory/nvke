@@ -27,10 +27,6 @@ navigation:
             path: get-started/quickstart-local.md
           - page: Run NVKE end to end on one machine
             path: get-started/local-site.md
-          - page: Prepare a Google Cloud project and VM for NVKE
-            path: get-started/gcp-capg-prepare.md
-          - page: Install NVKE on Google Cloud with Cluster API Provider GCP
-            path: get-started/gcp-capg-install.md
 
       - section: Install NVKE
         contents:
