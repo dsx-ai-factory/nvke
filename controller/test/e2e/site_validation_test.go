@@ -4,6 +4,7 @@
 package e2e
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -705,43 +706,90 @@ var stuckReasons = []string{"CrashLoopBackOff", "ImagePullBackOff", "ErrImagePul
 // keeps the pod after its controller has replaced it, and whether the
 // replacement is healthy is the workload check's to say. An evicted pod
 // with no owner was replaced by nothing, so it still counts.
+//
+// A pod of an active Job that is not Ready yet is excused within its
+// startupWindow, because a CronJob can fire during the check. Stuck,
+// unschedulable and Failed pods still count, and so does one past its window.
 func podProblems(pods []corev1.Pod, jobs []batchv1.Job) []string {
-	completed := map[string]bool{}
+	completed, active := map[string]bool{}, map[string]bool{}
 	for _, job := range jobs {
 		if jobComplete(job) {
 			completed[job.Namespace+"/"+job.Name] = true
 		}
+		if jobActive(job) {
+			active[job.Namespace+"/"+job.Name] = true
+		}
 	}
+	now := time.Now()
 	var problems []string
 	for _, pod := range pods {
-		if reason := stuckContainer(pod); reason != "" {
-			problems = append(problems, fmt.Sprintf("%s/%s: %s%s", pod.Namespace, pod.Name, reason, restartDetail(pod)))
-			continue
-		}
-		switch pod.Status.Phase {
-		case corev1.PodSucceeded:
-			continue
-		case corev1.PodRunning:
-			if podReady(&pod) {
-				continue
-			}
-			problems = append(problems, fmt.Sprintf("%s/%s: Running, not Ready%s", pod.Namespace, pod.Name, notReadyContainers(pod)))
-		case corev1.PodFailed:
-			if owner := jobOwner(pod); owner != "" && completed[pod.Namespace+"/"+owner] {
-				continue
-			}
-			if pod.Status.Reason == "Evicted" && metav1.GetControllerOf(&pod) != nil {
-				continue
-			}
-			problems = append(problems, strings.TrimSpace(fmt.Sprintf("%s/%s: Failed %s", pod.Namespace, pod.Name, pod.Status.Reason))+podDetails(&pod))
-		case corev1.PodPending, corev1.PodUnknown:
-			problems = append(problems, fmt.Sprintf("%s/%s: %s%s", pod.Namespace, pod.Name, pod.Status.Phase, podDetails(&pod)))
-		default:
-			problems = append(problems, fmt.Sprintf("%s/%s: phase %q", pod.Namespace, pod.Name, pod.Status.Phase))
+		job := pod.Namespace + "/" + jobOwner(pod)
+		starting := active[job] && now.Sub(pod.CreationTimestamp.Time) <= startupWindow(pod)
+		if problem := podProblem(pod, completed[job], starting); problem != "" {
+			problems = append(problems, problem)
 		}
 	}
 	slices.Sort(problems)
 	return problems
+}
+
+func podProblem(pod corev1.Pod, jobCompleted, starting bool) string {
+	if reason := stuckContainer(pod); reason != "" {
+		return fmt.Sprintf("%s/%s: %s%s", pod.Namespace, pod.Name, reason, restartDetail(pod))
+	}
+	switch pod.Status.Phase {
+	case corev1.PodSucceeded:
+		return ""
+	case corev1.PodRunning:
+		if podReady(&pod) || starting {
+			return ""
+		}
+		return fmt.Sprintf("%s/%s: Running, not Ready%s", pod.Namespace, pod.Name, notReadyContainers(pod))
+	case corev1.PodFailed:
+		if failureExcused(pod, jobCompleted) {
+			return ""
+		}
+		return strings.TrimSpace(fmt.Sprintf("%s/%s: Failed %s", pod.Namespace, pod.Name, pod.Status.Reason)) + podDetails(&pod)
+	case corev1.PodPending, corev1.PodUnknown:
+		if pod.Status.Phase == corev1.PodPending && starting && !podUnschedulable(pod) {
+			return ""
+		}
+		return fmt.Sprintf("%s/%s: %s%s", pod.Namespace, pod.Name, pod.Status.Phase, podDetails(&pod))
+	default:
+		return fmt.Sprintf("%s/%s: phase %q", pod.Namespace, pod.Name, pod.Status.Phase)
+	}
+}
+
+func failureExcused(pod corev1.Pod, jobCompleted bool) bool {
+	return (jobOwner(pod) != "" && jobCompleted) || (pod.Status.Reason == "Evicted" && metav1.GetControllerOf(&pod) != nil)
+}
+
+const (
+	// Allow time to pull an image and start a container.
+	podStartFloor = time.Minute
+	// Leave at least siteStable of the settle wait to detect a pod that never starts.
+	podStartCap = siteSettle - siteStable
+)
+
+// startupWindow is the longest start-up a pod's probes declare, clamped to
+// [podStartFloor, podStartCap]. A Pending pod gets the floor: probes only run
+// once a container has started.
+func startupWindow(pod corev1.Pod) time.Duration {
+	window := podStartFloor
+	if pod.Status.Phase != corev1.PodRunning {
+		return window
+	}
+	for _, container := range slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers) {
+		var budget int32
+		if probe := container.StartupProbe; probe != nil {
+			budget = probe.InitialDelaySeconds + cmp.Or(probe.FailureThreshold, 3)*cmp.Or(probe.PeriodSeconds, 10)
+		}
+		if probe := container.ReadinessProbe; probe != nil {
+			budget = max(budget, probe.InitialDelaySeconds)
+		}
+		window = max(window, time.Duration(budget)*time.Second)
+	}
+	return min(window, podStartCap)
 }
 
 // restartDetail is how often a pod's containers restarted and how each last
@@ -797,6 +845,27 @@ func jobComplete(job batchv1.Job) bool {
 		}
 	}
 	return false
+}
+
+func podUnschedulable(pod corev1.Pod) bool {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable {
+			return true
+		}
+	}
+	return false
+}
+
+func jobActive(job batchv1.Job) bool {
+	if job.Status.Active == 0 || job.Status.CompletionTime != nil {
+		return false
+	}
+	for _, c := range job.Status.Conditions {
+		if (c.Type == batchv1.JobFailed || c.Type == batchv1.JobFailureTarget) && c.Status == corev1.ConditionTrue {
+			return false
+		}
+	}
+	return true
 }
 
 func jobOwner(pod corev1.Pod) string {
