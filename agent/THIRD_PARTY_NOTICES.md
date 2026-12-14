@@ -79,12 +79,12 @@ commands are not listed, because they are not distributed.
 | [go.uber.org/zap](https://pkg.go.dev/go.uber.org/zap@v1.28.0) | MIT | go.uber.org/zap@v1.28.0 |
 | [go.yaml.in/yaml/v2](https://pkg.go.dev/go.yaml.in/yaml/v2@v2.4.4) | Apache-2.0 | go.yaml.in/yaml/v2@v2.4.4 |
 | [go.yaml.in/yaml/v3](https://pkg.go.dev/go.yaml.in/yaml/v3@v3.0.5) | MIT | go.yaml.in/yaml/v3@v3.0.5 |
-| [golang.org/x/net](https://pkg.go.dev/golang.org/x/net@v0.61.0) | BSD-3-Clause | golang.org/x/net@v0.61.0 |
+| [golang.org/x/net](https://pkg.go.dev/golang.org/x/net@v0.64.0) | BSD-3-Clause | golang.org/x/net@v0.64.0 |
 | [golang.org/x/oauth2](https://pkg.go.dev/golang.org/x/oauth2@v0.37.0) | BSD-3-Clause | golang.org/x/oauth2@v0.37.0 |
-| [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync@v0.24.0) | BSD-3-Clause | golang.org/x/sync@v0.24.0 |
-| [golang.org/x/sys/unix](https://pkg.go.dev/golang.org/x/sys@v0.49.0) | BSD-3-Clause | golang.org/x/sys@v0.49.0 |
-| [golang.org/x/term](https://pkg.go.dev/golang.org/x/term@v0.47.0) | BSD-3-Clause | golang.org/x/term@v0.47.0 |
-| [golang.org/x/text](https://pkg.go.dev/golang.org/x/text@v0.43.0) | BSD-3-Clause | golang.org/x/text@v0.43.0 |
+| [golang.org/x/sync](https://pkg.go.dev/golang.org/x/sync@v0.25.0) | BSD-3-Clause | golang.org/x/sync@v0.25.0 |
+| [golang.org/x/sys/unix](https://pkg.go.dev/golang.org/x/sys@v0.50.0) | BSD-3-Clause | golang.org/x/sys@v0.50.0 |
+| [golang.org/x/term](https://pkg.go.dev/golang.org/x/term@v0.48.0) | BSD-3-Clause | golang.org/x/term@v0.48.0 |
+| [golang.org/x/text](https://pkg.go.dev/golang.org/x/text@v0.44.0) | BSD-3-Clause | golang.org/x/text@v0.44.0 |
 | [golang.org/x/time/rate](https://pkg.go.dev/golang.org/x/time@v0.16.0) | BSD-3-Clause | golang.org/x/time@v0.16.0 |
 | [google.golang.org/genproto/googleapis/api](https://pkg.go.dev/google.golang.org/genproto/googleapis/api@v0.0.0-20261012220534-4341edf3f941) | Apache-2.0 | google.golang.org/genproto/googleapis/api@v0.0.0-20261012220534-4341edf3f941 |
 | [google.golang.org/genproto/googleapis/rpc/status](https://pkg.go.dev/google.golang.org/genproto/googleapis/rpc@v0.0.0-20261005182115-fad411399dd8) | Apache-2.0 | google.golang.org/genproto/googleapis/rpc@v0.0.0-20261005182115-fad411399dd8 |
