@@ -1,19 +1,29 @@
 # NVKE on Google Cloud with Cluster API Provider GCP
 
-A development and evaluation setup: NVKE on one Compute Engine VM, with the upstream Cluster API Provider GCP (CAPG) installed to create the machines of workload clusters. Google Cloud is not one of NVKE's infrastructure providers; [Infrastructure providers](../../docs/operate/infrastructure-providers.md) lists the supported set. The setup uses the `infra` value of `supportedInfraProviders`, with which a cluster request carries its own Cluster API manifests.
+Use one Compute Engine VM to build NVIDIA Kubernetes Engine (NVKE) and run its management cluster. You can stop when the NVKE API responds, or use it to create a separate three-node workload cluster and install Cilium.
 
-Follow the guides in order:
+**Use an isolated project for this evaluation.** The setup incurs Google Cloud charges. The NVKE API accepts unauthenticated requests, the node agents use plaintext, and pods on the management VM can use its service account. Delete workload clusters before removing the management VM or its permissions.
 
-1. [Prepare a Google Cloud project and VM for NVKE](prepare.md): the network, the VM, the build and bootstrap tools, and NVKE built from source on the VM.
-2. [Install NVKE on Google Cloud with Cluster API Provider GCP](capg-install.md): the VM as a node, a one-node management cluster, and the management plane with CAPG.
-3. [Create a workload cluster on Google Cloud with Cilium](tenant-create-cilium.md): a cluster request with `cniPlugin: none`, the first-boot script that turns a stock VM into a node, and the Cilium install that makes the nodes `Ready`.
+Google Cloud is outside the [supported infrastructure providers](../../docs/operate/infrastructure-providers.md). This example sets `supportedInfraProviders` to `infra` so you can supply Cluster API manifests in the cluster request. The upstream Cluster API Provider GCP (CAPG) then creates the Google Cloud resources.
 
-The first two guides end with an NVKE API that accepts cluster requests. The third creates one workload cluster through it and deletes it again.
+## Follow the guides in order
 
-The second guide runs each of these files at the step that needs it. Each solves one problem that is specific to Google Cloud, and none automates the setup.
+| Guide | Where to work | How to know you're done |
+|---|---|---|
+| 1. [Prepare the project and build NVKE](prepare.md) | Start on your workstation, then connect to the VM. | You can run `nvkectl` and have the images, agent archive, and OVN-Kubernetes packages. |
+| 2. [Install the management plane and CAPG](capg-install.md) | On the management VM | The management node is `Ready`, CAPG is running, and `nvkectl get clusters` returns an empty list. |
+| 3. [Create a workload cluster and install Cilium](tenant-create-cilium.md) | On the management VM, with cloud checks from your workstation | All three workload nodes are `Ready` and CoreDNS is running. |
 
-| File | What it does |
+When you're finished, [delete the workload cluster](tenant-create-cilium.md#delete-the-cluster) if you created one, then [remove the project resources](prepare.md#remove-the-project-resources).
+
+## What has been tested
+
+The [evaluation results](https://github.com/dsx-ai-factory/nvke/pull/2732) cover two separate runs. The management cluster used Kubernetes 1.37.2 and needed a workaround before the [bootstrap fix](https://github.com/dsx-ai-factory/nvke/pull/2719) merged. The workload cluster used Kubernetes 1.36.6 and Cilium 1.20.5. Neither run verified this entire sequence on a single revision. Check the versions in your checkout before choosing a Cilium release.
+
+## Files used during installation
+
+| File | What it changes |
 |---|---|
-| `short-hostname.sh` | Gives the VM a short static hostname that survives a reboot |
-| `ovs-bridge.sh` | Moves the VM's network interface onto an Open vSwitch bridge with the interface's MAC address, and puts the original netplan files back if the bridge does not come up. `status` and `rollback` are its other subcommands |
-| `controller-capg-rbac.yaml` | Grants the NVKE controller's service account rights on CAPG's kinds |
+| [short-hostname.sh](short-hostname.sh) | Sets a persistent hostname that fits in one DNS label for the site spec. |
+| [ovs-bridge.sh](ovs-bridge.sh) | Moves the VM's uplink to an Open vSwitch bridge and attempts to restore the network if its checks fail. Read the [reconnection and recovery instructions](capg-install.md#move-the-network-interface-onto-an-open-vswitch-bridge) before running it. |
+| [controller-capg-rbac.yaml](controller-capg-rbac.yaml) | Grants the NVKE controller's Kubernetes service account permission to manage CAPG resources. |

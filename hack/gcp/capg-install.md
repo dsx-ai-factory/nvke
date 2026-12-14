@@ -1,31 +1,33 @@
 # Install NVKE on Google Cloud with Cluster API Provider GCP
 
-This page describes how to install NVIDIA Kubernetes Engine (NVKE) on one Compute Engine virtual machine (VM) in Google Cloud, with the upstream Cluster API Provider GCP (CAPG) installed to create the machines of workload clusters. You prepare the VM as a node, bootstrap a one-node management cluster on it, and install the management plane with the `infra` value of `supportedInfraProviders`, which [Infrastructure providers](../../docs/operate/infrastructure-providers.md) describes. Do it after [Prepare a Google Cloud project and VM for NVKE](prepare.md), to evaluate NVKE on Google Cloud or to develop against it there.
+Turn the VM from [Prepare a Google Cloud project and VM](prepare.md) into a one-node NVKE management cluster. You'll install Kubernetes and the OVN-Kubernetes pod network first. Then you'll deploy storage, Cluster API, Cluster API Provider GCP (CAPG), and the NVKE management plane.
 
-Google Cloud is not one of NVKE's infrastructure providers. With `infra`, the NVKE API accepts the Cluster API (CAPI) manifests a request carries, and the provider you install acts on them. You are done when the NVKE API answers on the VM with CAPG installed beside it. This page does not describe the cluster request or the preparation of workload cluster nodes; [Create a workload cluster on Google Cloud with Cilium](tenant-create-cilium.md) does.
+When you finish, the NVKE API should respond on the VM and list no workload clusters. The [next guide](tenant-create-cilium.md) shows how to submit a cluster request with CAPG manifests.
 
-The setup is for evaluation and development only. The node agent accepts plaintext calls, the NVKE API has no authentication, and one VM holds the management cluster and its database. Do not reuse it for a real installation. [Plan your installation](../../docs/operate/plan-installation.md) starts the real one. [What is NVKE](../../docs/overview/what-is-nvke.md) defines the management cluster, the seed cluster and the node agent, and "Write the site spec" in [Bootstrap the management cluster](../../docs/operate/bootstrap-management-cluster.md#write-the-site-spec) describes the site spec.
+> **For evaluation only.** One VM holds the cluster and its database. The node agent accepts plaintext calls, the NVKE API has no authentication, and pods can use the VM's Google Cloud permissions. Run only trusted workloads. For a production installation, see [Plan your installation](../../docs/operate/plan-installation.md).
 
 ## Before you begin
 
-- You have completed [Prepare a Google Cloud project and VM for NVKE](prepare.md): the VM runs, its service account holds the two project roles, and `nvkectl`, the node agent's archive, the images and the OVN-Kubernetes packages are built in `/root/nvke-site`.
-- You have read [Infrastructure providers](../../docs/operate/infrastructure-providers.md).
-- You are connected to the VM as root, as "Connect to the VM" on that page describes. Run every command on this page there, and run the bootstrap inside `tmux`, so that a dropped connection does not stop it.
+- Complete the [build checks](prepare.md#verify). Confirm that the three [helper files](README.md#files-used-during-installation) are in `/root/nvke-site/nvke/hack/gcp/` and that the VM's service account still has both project roles.
+- [Connect to the VM](prepare.md#connect-to-the-vm) and become root. Run the commands on this page there unless a step explicitly directs you to your workstation. Use `tmux` for bootstrap.
+- Keep the workstation terminal with the IAP tunnel open. The network change below can interrupt SSH.
+
+This guide uses the `infra` option so that the request supplies its own Cluster API manifests. Google Cloud is outside NVKE's [supported infrastructure providers](../../docs/operate/infrastructure-providers.md).
 
 ## Prepare the VM as a node
 
-The VM runs a stock Ubuntu image, not NVKE's node image, so you install what [Prepare nodes](../../docs/operate/prepare-nodes.md) expects the image to carry. The node agent runs without mutual TLS, which is the mode `nvkectl bootstrap site --disable-mtls` expects.
+Start with the stock Ubuntu VM. Install the components that an [NVKE node image](../../docs/operate/prepare-nodes.md#what-the-image-provides) would normally provide. This evaluation disables mutual TLS in both the node agent and `nvkectl bootstrap site`.
 
 1. Give the VM a short static hostname.
 
-   A Compute Engine VM takes its full DNS name as its hostname. A node name in the site spec is a single DNS label, and the node agent identifies the node by its hostname. `hack/gcp/short-hostname.sh` sets the first label as the static hostname, tells cloud-init to keep it, and points the short and the full name at the VM's address in `/etc/hosts`.
+   The site spec uses a single DNS label for the VM. If the VM's hostname includes a domain, the helper keeps the first label. It sets that name permanently, tells cloud-init to preserve it, and updates `/etc/hosts`. Run it before installing the node agent.
 
    ```bash
    /root/nvke-site/nvke/hack/gcp/short-hostname.sh
    hostname
    ```
 
-   The script prints the hostname, the static hostname and the address the short name resolves to, which is the VM's address. `hostname` then prints the VM's name with no dots, `example-nvke-mgmt`.
+   Check that the short name resolves to the VM's internal address and that `hostname` prints a name without dots, such as `example-nvke-mgmt`.
 
 2. Install the Kubernetes packages and containerd.
 
@@ -35,7 +37,7 @@ The VM runs a stock Ubuntu image, not NVKE's node image, so you install what [Pr
    echo "$K8S_VERSION"
    ```
 
-   The command prints the Kubernetes version `nvkectl generate sitespec` writes, read from its template in the checkout. The packages must be the version the site spec names.
+   Check that the version matches the [site spec template](../../cli/internal/bootstrap/sitespec/template.yaml). Use the same version for the Kubernetes packages and the site spec. Keep this shell open so the next commands can read `K8S_VERSION`.
 
    ```bash
    install -d -m 755 /etc/apt/keyrings
@@ -79,7 +81,7 @@ The VM runs a stock Ubuntu image, not NVKE's node image, so you install what [Pr
    sed -i '/\bswap\b/s/^/#/' /etc/fstab
    ```
 
-5. Install the Container Network Interface (CNI) plugin binaries.
+5. Install the Container Network Interface (CNI) binaries used in the evaluation. Check for `OK` before extracting the archive. The evaluation didn't test skipping this step.
 
    ```bash
    CNI_ARCHIVE=cni-plugins-linux-amd64-v1.6.0.tgz
@@ -101,7 +103,7 @@ The VM runs a stock Ubuntu image, not NVKE's node image, so you install what [Pr
      apt-get install -y /root/nvke-site/ovn/nvke-cni-ovn-charts-*.deb /root/nvke-site/ovn/nvke-cni-ovn-images-*.deb
    ```
 
-   The images package loads its images into a containerd with `ctr`. It looks for `ctr` in `/usr/local/bin` unless `NKE_CTR_BIN` names another path, and `containerd.io` installs it in `/usr/bin`. `CONTAINERD_ADDRESS` names the node's containerd for this command. Without it, `ctr` uses the build containerd that your shell's environment names, and the node has no OVN-Kubernetes image.
+   The package runs `ctr` to import the OVN-Kubernetes images. `NKE_CTR_BIN` selects the binary installed by `containerd.io`. `CONTAINERD_ADDRESS` directs it to the **node** runtime for this command only. The default in your shell points to the **build** runtime, whose images the kubelet can't see.
 
    ```bash
    ctr -a /run/containerd/containerd.sock -n k8s.io images ls -q | grep ovnkube
@@ -136,7 +138,9 @@ The VM runs a stock Ubuntu image, not NVKE's node image, so you install what [Pr
      --set cluster.kubeletConfig.systemReservedMemory=2Gi > sitespec.yaml
    ```
 
-   `hosts.csv` holds the VM's name and its address, the `VM_IP` you set on your workstation. The command reads the address from the VM's route to the metadata server. `example-mgmt` is the management cluster's name. The thumbprint column stays empty, because `--disable-mtls` does not use it. The template reserves 16 GiB of memory for the system, sized for bare metal; `2Gi` leaves the rest of the VM's 32 GB to pods.
+   Check `hosts.csv` against the VM's short name and `VM_IP`. The command gets the address from the route to the metadata server. Leave the thumbprint empty for `--disable-mtls`.
+
+   The [site spec](../../docs/operate/bootstrap-management-cluster.md#write-the-site-spec) names the cluster `example-mgmt`. The `2Gi` override reduces the memory reserved for the system from the template's `16Gi`, leaving more room for pods on this VM.
 
 2. Validate the site spec.
 
@@ -148,29 +152,48 @@ The VM runs a stock Ubuntu image, not NVKE's node image, so you install what [Pr
 
 ## Move the network interface onto an Open vSwitch bridge
 
-OVN-Kubernetes needs the node's uplink on an Open vSwitch bridge that carries the node's address and default route. The node agent builds that bridge during the bootstrap when exactly one netplan file describes the interface. Ubuntu's Compute Engine image ships more than one, so you build the bridge first, and the agent then leaves the network as it finds it. Compute Engine also drops frames from any MAC address but the interface's, so the bridge takes that address.
+OVN-Kubernetes needs the VM's address and default route on an Open vSwitch bridge. The node agent expects one matching netplan configuration for the uplink. The Ubuntu image used here had more than one. The [bridge helper](ovs-bridge.sh) sets up the bridge first and preserves the interface's MAC address.
 
-1. Start the move with `hack/gcp/ovs-bridge.sh`.
+> **SSH may disconnect.** Run this step before bootstrap, while the VM is still disposable. The helper runs in the background. It saves the original netplan files under `/var/lib/nvke-gcp-ovs-bridge/` and writes its log to `/var/log/nvke-gcp-ovs-bridge.log` on the VM. It attempts a rollback if the bridge checks fail. Recovery is not guaranteed.
+
+1. Start the move once.
 
    ```bash
    /root/nvke-site/nvke/hack/gcp/ovs-bridge.sh apply
    ```
 
-   The move takes a few seconds and can interrupt your session. The script runs it in the background and puts the original network configuration back if the bridge does not carry the default route and reach the metadata server within two minutes.
+2. If SSH disconnects, wait for the network to settle. On your workstation, check that the IAP tunnel is running, then [reconnect and become root](prepare.md#connect-to-the-vm). Restart the tunnel if it exited.
 
-2. Read the result. If your session stopped answering, run the `ssh` command of "Connect to the VM" in [Prepare a Google Cloud project and VM for NVKE](prepare.md#connect-to-the-vm) again and become root. The IAP tunnel stays up.
+   On the VM, check the result.
 
    ```bash
    /root/nvke-site/nvke/hack/gcp/ovs-bridge.sh status
    ```
 
-   The log ends with `DONE`. The default route is on the bridge, `brens4` on this image, the bridge and `ens4` have the same MAC address and a maximum transmission unit (MTU) of 1500, and the metadata server answers. If the log ends with `ROLLED BACK`, the VM has its original network configuration, and the log names what failed. Fix that, then run `apply` again. If it ends with `ROLLBACK INCOMPLETE`, a step of putting the configuration back failed: read the log, then run `/root/nvke-site/nvke/hack/gcp/ovs-bridge.sh rollback`. If it ends with none of the three, the move is still running: wait and run `status` again. If the log stops changing, run the `rollback` command.
+   Read the last log entry **above** `== now`. The lines below that marker show the current network state.
 
-   If the VM does not answer after a few minutes, read its serial console from your workstation with `gcloud compute instances get-serial-port-output`.
+   | Last entry | What to do |
+   |---|---|
+   | `DONE` | Confirm that the default route uses the bridge (for example, `brens4`), the bridge and uplink have the same MAC address and MTU 1500, and the metadata server returns the VM name. Only then continue to bootstrap. |
+   | `ROLLED BACK` | The helper reported a successful rollback. Check that the original interface has the default route and the metadata server responds. Resolve the logged error before trying `apply` again. |
+   | `ROLLBACK INCOMPLETE` | Stop. Identify the failed operation in the log and inspect `/etc/netplan/` and the saved state directory. The helper may already have moved the files back and removed its bridge record. A second `rollback` can have nothing left to restore. |
+   | No final entry | Check `status` again. The helper allows two minutes from `applying` for the bridge checks. Network commands and rollback can take longer. A quiet log alone doesn't tell you whether the process exited. |
+
+3. If there's no final entry after two minutes, check whether the detached process is still running.
+
+   ```bash
+   pgrep -af '[o]vs-bridge.sh run'
+   ```
+
+   If a process is running, don't start another move or rollback. If it exited without a final entry, inspect the log and the current state before taking further action. Don't bootstrap with an unverified network.
+
+   **If SSH remains unavailable**, check the tunnel and VM status from your workstation. Serial port output can show boot messages, but the helper writes its log only on the VM. This guide has no tested procedure for repairing the network without access to the VM.
+
+   If the VM is disposable, one option is to rebuild it. Preserve anything you need first. Recreate only the management VM with the existing SSH key and service account. Leave the network and IAM bindings in place. The replacement VM will have new host keys. [Check its fingerprints](prepare.md#connect-to-the-vm) before replacing the saved host key. Repeat the build and node preparation steps.
 
 ## Bootstrap the management cluster
 
-1. Run the bootstrap.
+1. Start bootstrap in `tmux`. If you reconnected, check for an existing session with `tmux ls` and reattach with `tmux attach -t nvke` if it's still running.
 
    ```bash
    source /etc/profile.d/nvke-gcp-runtime.sh
@@ -178,7 +201,9 @@ OVN-Kubernetes needs the node's uplink on an Open vSwitch bridge that carries th
    nvkectl bootstrap site -f sitespec.yaml --disable-mtls
    ```
 
-   `nvkectl` creates a seed cluster on the second containerd, installs a temporary copy of the management plane on it, and has that copy form the management cluster on the VM through the node agent. It then deletes the seed cluster. The command takes about five minutes on this VM. For about two of them, after the line `waiting for the cluster to finish provisioning`, it prints nothing while the node agent builds the node. The command waits up to 30 minutes for the node; `--timeout` changes that.
+   `nvkectl` creates a temporary seed cluster on the build runtime. Its controller calls the node agent to form the management cluster. After bootstrap succeeds, `nvkectl` removes the seed cluster.
+
+   In the evaluation, bootstrap took about five minutes, including two minutes of silence after `waiting for the cluster to finish provisioning`. The default timeout for provisioning is 30 minutes. Use `--timeout` to change it.
 
 2. Wait for the command to finish.
 
@@ -189,7 +214,7 @@ OVN-Kubernetes needs the node's uplink on an Open vSwitch bridge that carries th
 
    The command writes `example-mgmt.kubeconfig`, a break-glass administrator kubeconfig, and `example-mgmt-etcd-encryption-key.json`, the etcd encryption key, to the working directory. Both are secrets. Move the key file off the VM and keep it with the cluster's other credentials, as the command's output says.
 
-   If the command fails, see "If the bootstrap fails" in [Bootstrap the management cluster](../../docs/operate/bootstrap-management-cluster.md#if-the-bootstrap-fails). If it prints nothing for more than ten minutes, it is still waiting for the node. From a second shell, write the seed cluster's kubeconfig as "Bootstrap diagnostics" in [Troubleshoot](../../docs/operate/troubleshoot.md#bootstrap-diagnostics) describes, and read the seed cluster's NVKE controller log with the command under "Management-plane logs" on that page. Its warnings and errors show why the node is not ready.
+   If progress stalls, open another root shell and follow [Bootstrap diagnostics](../../docs/operate/troubleshoot.md#bootstrap-diagnostics) to get the **seed cluster's** kubeconfig. Use that kubeconfig to inspect the [controller logs](../../docs/operate/troubleshoot.md#management-plane-logs). If the command exits with an error, follow [If the bootstrap fails](../../docs/operate/bootstrap-management-cluster.md#if-the-bootstrap-fails) before retrying.
 
 3. Check the node.
 
@@ -202,7 +227,7 @@ OVN-Kubernetes needs the node's uplink on an Open vSwitch bridge that carries th
 
 ## Install the management plane
 
-The management cluster has Kubernetes and its pod network, and nothing else. Install storage, Cluster API, CAPG and the NVKE management plane, in this order. Set `KUBECONFIG` as in the previous step in every shell.
+The VM now runs Kubernetes and its pod network. Install the remaining components in order. In each new root shell, set `KUBECONFIG` to `/root/nvke-site/bootstrap/example-mgmt.kubeconfig`. Confirm that `kubectl get nodes` shows the single management node before applying changes.
 
 1. Install a default StorageClass. The management plane's database claims a 40 GiB volume from it.
 
@@ -215,7 +240,7 @@ The management cluster has Kubernetes and its pod network, and nothing else. Ins
 
    `LPP_VERSION` is the `local-path-provisioner` version the checkout pins. `local-path-provisioner` keeps volumes in a directory on the node's disk, which is enough for one node.
 
-2. Copy the NVKE controller image from the second containerd into the node's.
+2. Copy the NVKE controller image from the build runtime into the node runtime.
 
    ```bash
    nerdctl save -o /root/nvke-site/nke-controller.tar nvke.local/nke-controller:site
@@ -236,7 +261,7 @@ The management cluster has Kubernetes and its pod network, and nothing else. Ins
 
    `CAPI_VERSION` is the Cluster API version the checkout pins. `clusterctl` also installs cert-manager. If `clusterctl init` reports a GitHub rate limit, set a GitHub token in `GITHUB_TOKEN` and run it again.
 
-4. Install CAPG with no stored credential.
+4. Configure CAPG to use the management VM's identity.
 
    ```bash
    GCP_B64ENCODED_CREDENTIALS="" clusterctl init --infrastructure gcp:v1.13.1 --wait-providers
@@ -244,11 +269,11 @@ The management cluster has Kubernetes and its pod network, and nothing else. Ins
    kubectl -n capg-system rollout status deploy/capg-controller-manager --timeout=180s
    ```
 
-   `clusterctl init` requires a credential value, so it gets an empty one. The second command removes the variable that points CAPG at that empty credential. CAPG then takes its identity from the metadata server, which answers with the VM's service account. Run the second command again after any upgrade of CAPG with `clusterctl`.
+   Supply an empty value to `clusterctl`, then remove `GOOGLE_APPLICATION_CREDENTIALS` so CAPG can obtain credentials from the VM's metadata server. After a `clusterctl` upgrade of CAPG, repeat the `set env` command and check the rollout again.
 
-5. Write the deploy path.
+5. Create the deployment directory.
 
-   A deploy path is a directory that tells `deploy/nvke-deploy.sh` which manifests and Helm charts to install, in which order and with which values. This one has four items: the namespaces, PostgreSQL, Temporal and the NVKE controller. The Temporal item is the one the repository's own tests use, unchanged.
+   `deploy/nvke-deploy.sh` reads `nvke-deploy.yaml` to determine what to install and in what order. Create the namespaces first, followed by PostgreSQL, Temporal, and the NVKE controller. Reuse the Temporal configuration from the repository's tests.
 
    ```bash
    install -d /root/nvke-site/deploy-path/nvke-base-config \
@@ -312,7 +337,7 @@ The management cluster has Kubernetes and its pod network, and nothing else. Ins
    EOF
    ```
 
-   A chart `path` is relative to the deploy path, so `../nvke` is the checkout beside it. Without `persistence.enabled: true` the database lives in the pod's scratch space and is lost when the pod restarts.
+   Chart paths are relative to the deployment directory, so `../nvke` points to the source checkout. Keep `persistence.enabled: true` so that PostgreSQL uses a volume instead of temporary pod storage. The volume lives on the VM's disk and won't protect the database if you delete that disk.
 
 6. Write the NVKE controller's values.
 
@@ -393,18 +418,20 @@ The management cluster has Kubernetes and its pod network, and nothing else. Ins
    EOF
    ```
 
-   The values that make this the `infra` setup:
+   These settings determine how the controller runs and which requests it accepts.
 
    | Value | Setting | Effect |
    |---|---|---|
    | `image.repository`, `image.tag`, `image.pullPolicy` | The image you built, `IfNotPresent` | The node uses the copy in its containerd. |
    | `supportedInfraProviders` | `infra` | The NVKE API accepts a request that carries Cluster API manifests, here CAPG's. |
-   | `capi.rbac.nico`, `capi.rbac.launchLayer`, `controllers.nico.enabled` | `false` | The built-in providers' custom resource definitions (CRDs) are not installed, so their grants and their reconciler are off. |
-   | `spiffe.enabled`, `nvkeOIDCAuth.enabled` | `false` | Plaintext node agents and no API authentication, matching `--disable-mtls`. |
-   | `cni.installAfterInit` | `true` | The node agent installs the CNI plugin from the packages on the node after `kubeadm init`. |
+   | `capi.rbac.nico`, `capi.rbac.launchLayer`, `controllers.nico.enabled` | `false` | Skip the provider-specific permissions for NICo and LaunchLayer and disable the NICo controller. |
+   | `spiffe.enabled`, `nvkeOIDCAuth.enabled` | `false` | Use plaintext node agent connections and disable API authentication in this evaluation. |
+   | `cni.installAfterInit` | `true` | Schedule managed CNI installation after `kubeadm init`. A request with `cniPlugin: none` still leaves networking to you. |
    | `secrets.createDbSecret` | `true` | The chart keeps the database connection string in a Secret. |
 
-7. Generate the database password, in files only root can read.
+7. Generate the database password **once**.
+
+   **If PostgreSQL has already initialized, skip this step.** Reuse the original `controller.yaml`, `postgresql.yaml`, and `temporal.yaml` in `/root/nvke-site/values/`. Running the commands again replaces the password in all three files, but PostgreSQL keeps its original password. If the files are missing, recover the original credentials before retrying the installation.
 
    ```bash
    install -d -m 700 /root/nvke-site/values
@@ -417,9 +444,7 @@ The management cluster has Kubernetes and its pod network, and nothing else. Ins
      "$DB_PASSWORD" "$DB_PASSWORD" > temporal.yaml
    ```
 
-   Run this step once. PostgreSQL keeps the password it is first installed with, so keep these files and pass them to any later install.
-
-8. Install the deploy path.
+8. Install the management plane. To preview the deployment first, add `--dry-run`. Treat any output containing credentials as sensitive.
 
    ```bash
    bash /root/nvke-site/nvke/deploy/nvke-deploy.sh install \
@@ -430,11 +455,11 @@ The management cluster has Kubernetes and its pod network, and nothing else. Ins
      --values-for temporal=/root/nvke-site/values/temporal.yaml
    ```
 
-   Add `--dry-run` to print what the command would install without installing it. The script runs `helm upgrade --install` for each item in order. The install takes about a minute, and `postgresql`, `temporal` and `nvke-controller` each end with `STATUS: deployed`. You do not need the port-forward commands the NVKE controller chart prints.
+   The script applies the namespaces and runs `helm upgrade --install` for the charts in order. Look for `STATUS: deployed` for `postgresql`, `temporal`, and `nvke-controller`. You can skip the chart's port-forward instructions because you'll call the API from the VM.
 
-9. Let the NVKE controller manage CAPG's kinds.
+9. Grant the NVKE controller permission to manage CAPG resources.
 
-   The controller chart grants rights on the kinds of its built-in providers only. `hack/gcp/controller-capg-rbac.yaml` adds a ClusterRole and a binding for the controller's service account on `gcpclusters`, `gcpclustertemplates`, `gcpmachines` and `gcpmachinetemplates`.
+   [controller-capg-rbac.yaml](controller-capg-rbac.yaml) binds a ClusterRole to the `nvke-controller` service account. It grants access to CAPG clusters, machines, and their templates in Kubernetes. CAPG uses the VM's separate Google Cloud identity to manage cloud resources.
 
    ```bash
    kubectl apply --server-side -f /root/nvke-site/nvke/hack/gcp/controller-capg-rbac.yaml
@@ -472,7 +497,7 @@ flowchart LR
     capi -- "creates instances and load balancers" --> gce["Compute Engine API"]
 ```
 
-CAPG holds no credential of its own. It asks the metadata server for a token, and the metadata server answers every caller on the VM, pods included, as the VM's service account. That is why the two project roles are enough for CAPG, and why every pod on the management cluster can use them. Run nothing on the management cluster that you do not trust with creating and deleting instances in the project.
+CAPG requests a token for the VM's service account from the metadata server. Pods on this VM can request the same credentials. Only run workloads you trust with the ability to create and delete instances in the project.
 
 ## Verify
 
@@ -500,7 +525,7 @@ CAPG holds no credential of its own. It asks the metadata server for a token, an
 
    The list holds `cluster-api` and `infrastructure-gcp` at the versions you installed. `nvkectl get providers` lists NVKE's built-in providers only, so CAPG has no row there.
 
-4. Check that CAPG has no stored credential.
+4. Check that CAPG no longer points to a credentials file through its environment.
 
    ```bash
    kubectl -n capg-system set env deploy/capg-controller-manager --list
@@ -526,7 +551,7 @@ CAPG holds no credential of its own. It asks the metadata server for a token, an
    nvkectl get clusters
    ```
 
-   The first command prints a JSON object whose `version` is the version `nvkectl version` prints. The second prints a header row and no clusters.
+   `curl` should return a JSON object with the same version as `nvkectl version`. On a new installation, `nvkectl get clusters` prints a header and no workload clusters.
 
 To remove the setup, follow "Remove the project resources" in [Prepare a Google Cloud project and VM for NVKE](prepare.md#remove-the-project-resources).
 

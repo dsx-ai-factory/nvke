@@ -1,39 +1,35 @@
 # Create a workload cluster on Google Cloud with Cilium
 
-This page describes how to create a workload cluster on Compute Engine through NVIDIA Kubernetes Engine (NVKE) and the upstream Cluster API Provider GCP (CAPG) with `cniPlugin: none`, and how to give that cluster its pod network with Cilium. Do it after [Install NVKE on Google Cloud with Cluster API Provider GCP](capg-install.md), on the VM that page leaves you with.
+Use the NVKE API on the [management VM](capg-install.md) to create one control-plane node and two workers. Cluster API Provider GCP (CAPG) creates the Google Cloud resources. You install Cilium to connect the pods.
 
-With `cniPlugin: none`, NVKE creates the cluster with no Container Network Interface (CNI) plugin and no kube-proxy, and reports it provisioned while its nodes are `NotReady`. The pod network is yours to install. You install Cilium with the cluster's kubeconfig, and the nodes become `Ready`. This page names the values Cilium needs from this cluster and shows one install command. It assumes you know Cilium and does not describe its options.
+**Expect two different readiness signals.** With `cniPlugin: none`, NVKE skips both the Container Network Interface (CNI) plugin and kube-proxy. NVKE can report the cluster as provisioned before all three nodes have registered. Wait until Kubernetes lists all three nodes, even if they're `NotReady`. After installing Cilium, verify that all three are `Ready` and CoreDNS is running.
 
-You are done when the cluster's three nodes are `Ready` and its CoreDNS pods run.
+Use this setup only for development and evaluation. Google Cloud is outside NVKE's [supported infrastructure providers](../../docs/operate/infrastructure-providers.md).
 
-Google Cloud is not one of NVKE's infrastructure providers, and the setup is for evaluation and development only. [Infrastructure providers](../../docs/operate/infrastructure-providers.md) lists the supported set.
-
-One request creates these resources in your project. Every name starts with the cluster's name, `example-wl` in the commands.
+The example names the workload cluster `example-wl`. Budget for the following resources in addition to the management VM.
 
 | Resource | Name | Purpose |
 |---|---|---|
 | Three VMs with 50 GB disks | `example-wl-cp-<SUFFIX>`, `example-wl-w-<SUFFIX>` | One control-plane node and two workers, type `e2-standard-4`, on the stock Ubuntu 24.04 image, with internal addresses only. |
-| Internal load balancer | `example-wl-api-internal`, `example-wl-apiserver-<ZONE>` | An address, a forwarding rule, a backend service, a health check and an instance group. CAPG creates them for every cluster. NVKE does not use them. |
+| Internal load balancer | `example-wl-api-internal`, `example-wl-apiserver-<ZONE>` | CAPG provisions an address, forwarding rule, backend service, health check, and instance group. This guide connects directly to the control-plane VM. |
 
 The VMs and the forwarding rule are billed for as long as the cluster exists. Stopping the management VM does not stop them.
 
 ## Before you begin
 
-- You have completed [Install NVKE on Google Cloud with Cluster API Provider GCP](capg-install.md), and every check of its Verify section passes. `nvkectl get clusters` prints a header row and no clusters.
-- The VM's service account still holds the two project roles from [Prepare a Google Cloud project and VM for NVKE](prepare.md). Without them NVKE accepts the request and no VM appears.
-- Quota in the region for 12 more vCPUs and 150 GB of balanced persistent disk, and four free addresses in the subnet: three nodes and the load balancer.
-- You have read [Infrastructure providers](../../docs/operate/infrastructure-providers.md).
-- You are connected to the VM as root. Run every command on this page there unless a step says otherwise.
-- You know how to install and operate Cilium.
+- Run the [management plane checks](capg-install.md#verify). Confirm that `nvkectl get clusters` shows no workload clusters and the management VM's service account still has both [project roles](prepare.md#prepare-the-project).
+- Allow another 12 vCPUs, 150 GB of balanced persistent disk, and four free addresses in the subnet for the three VMs and the load balancer.
+- Use a root Bash shell on the management VM unless a step says **workstation**. Keep the same shell open. Confirm `python3 -c 'import yaml'` succeeds before you start.
+- Choose a [Cilium release compatible with your Kubernetes version](https://docs.cilium.io/en/stable/network/kubernetes/compatibility/) before creating billable resources. Check the documentation for that release. This guide assumes you're familiar with Cilium.
 
-> **Warning:** The node agent on a workload cluster node accepts plaintext calls on port 15005 from the whole subnet, as it does on the management VM, and the agent can run commands as root. The first-boot script is readable in instance metadata by anyone who can read instances in the project and by every pod on the node. Put no secret in it.
+> **Use a trusted subnet.** The node agent accepts plaintext calls on port 15005 and can run commands as root. Other machines on the subnet can reach it. Anyone who can read instance metadata, including pods on the node, can read the first-boot script. Keep secrets out of the script.
 
 ## Set the names
 
-1. Set the variables the commands use, in every shell.
+1. Replace `<PROJECT_ID>` and match `REGION`, `ZONE`, and `PREFIX` to the [workstation settings](prepare.md#prepare-the-project). Choose a short, unique `CLUSTER` name using lowercase letters, digits, and hyphens. Use the same name on your workstation for verification and cleanup.
 
    ```bash
-   export PROJECT=<PROJECT_ID>
+   export PROJECT='<PROJECT_ID>'
    export REGION=us-central1
    export ZONE=us-central1-a
    export PREFIX=example-nvke
@@ -43,7 +39,7 @@ The VMs and the forwarding rule are billed for as long as the cluster exists. St
    export WL_KUBECONFIG="/dev/shm/$CLUSTER.kubeconfig"
    ```
 
-   `<PROJECT_ID>`, the region, the zone and the prefix are the values you used on the preparation page. `CLUSTER` is the workload cluster's name: lowercase letters, digits and hyphens. Every Compute Engine resource of the cluster starts with it, so keep it short and unique in the project. `KUBECONFIG` is the management cluster's kubeconfig. `WL_KUBECONFIG` is where a later step writes the workload cluster's.
+   `KUBECONFIG` points to the management cluster. Leave it set. Commands for the workload cluster pass `--kubeconfig "$WL_KUBECONFIG"` explicitly. If you change shells, restore the variables, return to `/root/nvke-site/workload` once it exists, and repeat the checks that supply values to your next step.
 
 2. Read the VM's address and the Kubernetes version of the checkout.
 
@@ -54,13 +50,13 @@ The VMs and the forwarding rule are billed for as long as the cluster exists. St
    echo "$VM_IP $K8S_VERSION"
    ```
 
-   The command prints the VM's internal address and the Kubernetes version the management cluster runs. The workload cluster uses the same version.
+   Compare the address to `VM_IP` from preparation. Check that the template version matches the management node's Kubernetes version. This example uses that same version for the workload nodes.
 
 ## Serve the node agent's archive to the subnet
 
-A workload cluster node is a stock Ubuntu VM that prepares itself at its first boot. It needs the node agent built from the commit the NVKE controller runs. Nothing publishes that archive, so the management VM serves it to its own subnet.
+Each Ubuntu VM downloads the node agent during its first boot. Serve the archive from the same source revision as the NVKE controller. Keep the HTTP server available until the nodes have finished booting.
 
-1. Copy the archive you built into a directory of its own.
+1. Copy the archive into a dedicated directory. HTTP clients on the subnet can read everything in it. Keep only the intended archive there and check that the source wildcard matches exactly one file.
 
    ```bash
    install -d -m 0755 /srv/nvke-node-artifacts
@@ -99,20 +95,20 @@ A workload cluster node is a stock Ubuntu VM that prepares itself at its first b
    curl -s -o /dev/null -w '%{http_code}\n' "http://$VM_IP:8080/$AGENT_TGZ"
    ```
 
-   The command prints `200`. If you rebuild NVKE, copy the new archive and run this step again: a node that boots with an old checksum never gets an agent.
+   Expect HTTP `200`. If you rebuild the agent, check that the directory contains only the new archive. Repeat this step, regenerate the first-boot script, and rebuild the request. A stale checksum stops the node before it can install the agent.
 
 ## Write the first-boot script
 
-The script is the whole customization of a node. It travels inside the cluster request. NVKE writes it into each machine's cloud-init data, CAPG puts that data in the instance's `user-data` metadata, and cloud-init runs the script once, as root, before the NVKE controller first calls the node.
+The cluster request carries a script for cloud-init to run as root on each VM. NVKE includes it in the machine's bootstrap data. CAPG supplies that data through instance metadata. The controller retries while the VM starts and the script installs the agent.
 
-For `cniPlugin: none` the script installs what [Prepare nodes](../../docs/operate/prepare-nodes.md) expects of any node and nothing for the pod network:
+The script prepares the [node prerequisites](../../docs/operate/prepare-nodes.md) for this evaluation.
 
 | The script installs | Why |
 |---|---|
-| The `overlay` and `br_netfilter` modules, three kernel parameters, swap off | Every Kubernetes node needs them. |
-| `containerd` with the systemd cgroup driver, and `kubelet`, `kubeadm` and `kubectl` at the cluster's version | NVKE runs `kubeadm` through the node agent. |
-| The CNI plugin binaries in `/opt/cni/bin` | Every NVKE node carries them. |
-| The node agent, without mutual TLS, last | The controller waits for the agent, so an agent that answers means every earlier step succeeded. `-d` matches the controller's `spiffe.enabled: false`. |
+| `overlay`, `br_netfilter`, kernel parameters, and swap settings | Prepare the kernel for containers and packet forwarding and disable swap. |
+| `containerd` with systemd cgroups, plus `kubelet`, `kubeadm`, and `kubectl` | Match the requested Kubernetes version so the agent can run `kubeadm`. |
+| CNI binaries in `/opt/cni/bin` | Stage the standard plugins used in this example. Installing the binaries alone doesn't configure pod networking. |
+| Node agent, installed last with `-d` | Let the controller contact the agent without mutual TLS, matching `spiffe.enabled: false`. |
 
 The script writes no file in `/etc/cni/net.d`. Cilium writes its own when you install it.
 
@@ -125,14 +121,14 @@ The script writes no file in `/etc/cni/net.d`. Cilium writes its own when you in
    echo "$CNI_PLUGINS_SHA256"
    ```
 
-   The command prints a 64-character checksum.
+   Expect a 64-character hexadecimal digest. If it is empty or invalid, stop and check the download.
 
-2. Write the script.
+2. Write the script on the management VM. Keep the `@...@` placeholders for the next step.
 
    ```bash
    install -d -m 700 /root/nvke-site/workload
    cd /root/nvke-site/workload
-   cat > node-prep.sh <<'SCRIPT'
+   cat > node-prep.sh.in <<'SCRIPT'
    #!/usr/bin/env bash
    # First-boot preparation of a stock Ubuntu 24.04 VM on Compute Engine as an
    # NVKE node for a cluster with cniPlugin none. Runs once, as root, from
@@ -214,21 +210,33 @@ The script writes no file in `/etc/cni/net.d`. Cilium writes its own when you in
    SCRIPT
    ```
 
-3. Put your values in the script, and check it.
+3. Check the inputs and substitute them into the script. Run this block in the same shell. The subshell stops on a missing value without closing your SSH session.
 
    ```bash
-   sed -i -e "s|@K8S_VERSION@|$K8S_VERSION|" -e "s|@CNI_PLUGINS_SHA256@|$CNI_PLUGINS_SHA256|" \
-     -e "s|@VM_IP@|$VM_IP|" -e "s|@AGENT_TGZ@|$AGENT_TGZ|" -e "s|@AGENT_SHA256@|$AGENT_SHA256|" node-prep.sh
-   bash -n node-prep.sh && ! grep -nE '@[A-Z0-9_]+@' node-prep.sh && wc -c node-prep.sh
+   (
+     set -eu
+     : "${K8S_VERSION:?check the Kubernetes version}" "${VM_IP:?check the management address}"
+     : "${AGENT_TGZ:?check the agent archive}" "${AGENT_SHA256:?check the agent digest}"
+     : "${CNI_PLUGINS_SHA256:?check the CNI digest}"
+     if ! [[ $AGENT_SHA256 =~ ^[[:xdigit:]]{64}$ && $CNI_PLUGINS_SHA256 =~ ^[[:xdigit:]]{64}$ ]]; then
+       echo "Expected two 64-character SHA-256 digests" >&2
+       exit 1
+     fi
+     sed -e "s|@K8S_VERSION@|$K8S_VERSION|" -e "s|@CNI_PLUGINS_SHA256@|$CNI_PLUGINS_SHA256|" \
+       -e "s|@VM_IP@|$VM_IP|" -e "s|@AGENT_TGZ@|$AGENT_TGZ|" -e "s|@AGENT_SHA256@|$AGENT_SHA256|" node-prep.sh.in > node-prep.sh
+     bash -n node-prep.sh
+     if grep -nE '@[A-Z0-9_]+@' node-prep.sh; then exit 1; fi
+     wc -c node-prep.sh
+   )
    ```
 
-   The command prints the script's size and nothing else. The NVKE API accepts at most 10,240 characters in one file of a request, and this script is about 3,200. A line with `@` names a value that was empty when you ran `sed`.
+   Continue only if you see a byte count for `node-prep.sh` and no errors or remaining placeholders. The API allows 10,240 characters per file. The dry run below reports the character count. If the check fails, correct the inputs and repeat step 3. It reads the original template from `node-prep.sh.in` each time.
 
 ## Write the cluster request
 
-The request is an NVKE cluster request on the `infra` path: the control plane and each node pool carry an `infra` block with the first-boot script, the command that runs it and a CAPG `GCPMachineTemplate`, and a top-level `infra.cluster` carries a CAPG `GCPCluster`. NVKE applies CAPG's objects as you wrote them.
+The request describes the infrastructure in three places. The top-level `infra.cluster` defines the CAPG `GCPCluster`. The control plane and the worker pool each need their own `GCPMachineTemplate` and a copy of the same first-boot script. The worker pool doesn't inherit the control plane's settings.
 
-1. Write the request.
+1. From `/root/nvke-site/workload`, write the request. The two `sed` commands indent the script to fit each YAML block.
 
    ```bash
    SCRIPT_CP="$(sed 's/^/          /' node-prep.sh)"
@@ -330,9 +338,7 @@ The request is an NVKE cluster request on the `infra` path: the control plane an
    EOF
    ```
 
-   The two `sed` commands indent the script for its two places in the file. The request holds the script twice because a node pool does not inherit the control plane's `infra` block.
-
-   The fields that matter for `cniPlugin: none`:
+   Keep these networking settings together.
 
    | Field | Value | Effect |
    |---|---|---|
@@ -340,17 +346,17 @@ The request is an NVKE cluster request on the `infra` path: the control plane an
    | `cniVersion`, custom network ranges | Absent | The NVKE API refuses both with `none`. The pod range is `192.168.0.0/16` and the Service range is `10.96.0.0/12`, NVKE's defaults. |
    | `controlPlaneKubernetesVersion` | The checkout's version | The script installs the same version's packages. |
 
-   The fields that keep CAPG from creating or changing what the preparation page made:
+   Review the CAPG settings before you submit the request.
 
-   | Field | Without it |
+   | Setting | Why it matters |
    |---|---|
-   | `network.mtu: 1500` | CAPG fills in 1460, and the object describes a network that does not exist. |
-   | `subnets` with a name and no `cidrBlock` | With a `cidrBlock`, a mistyped name creates a subnet. Without one, the create fails. |
-   | `firewall.defaultRulesManagement: Unmanaged` | CAPG creates two firewall rules, which the VM's service account has no right to do. |
-   | `loadBalancerType: Internal` | CAPG builds an external load balancer for the Kubernetes API server. |
-   | `failureDomains` | CAPG may place machines in any zone of the region. |
-   | `serviceAccounts.email` | The nodes get the project's default service account. The node account from the preparation page holds no role, so a token that a pod reads from the metadata server gives no access to the project. |
-   | `additionalMetadata` | Project-wide SSH keys reach the node. With it, a node accepts no SSH login at all. |
+   | `network.mtu: 1500` | Match the MTU of the VPC you created. |
+   | `subnets` with a name and no `cidrBlock` | Refer to the existing subnet. Check the spelling against Google Cloud. |
+   | `firewall.defaultRulesManagement: Unmanaged` | Use the firewall rules you created. CAPG doesn't need to create the default rules. |
+   | `loadBalancerType: Internal` | Keep the load balancer private. |
+   | `failureDomains` | Use the selected zone for the cluster. |
+   | `serviceAccounts.email` | Attach the workload node account instead of the project's default account. |
+   | `block-project-ssh-keys: "TRUE"` | Ignore project-wide SSH keys. The request supplies no instance keys. This setting alone doesn't disable every SSH access method. |
 
    The request names no credential. CAPG acts as the management VM's service account.
 
@@ -376,11 +382,13 @@ The request is an NVKE cluster request on the `infra` path: the control plane an
    PY
    ```
 
-   The command prints the script's size, `True` for each copy of the script, and one `created (server dry run)` line for the `GCPCluster` and for each of the two `GCPMachineTemplate` objects. It creates nothing. CAPG's schema and webhooks judge the objects, but the dry run does not call Google Cloud: a wrong subnet name, a missing role or missing quota shows only on the create.
+   **Check all three results before continuing.** The script must fit within 10,240 characters. Both copies must report `True`. Expect three successful server dry runs, one for the cluster and two for the machine templates.
+
+   The management API server validates the CAPG objects without saving them. This check doesn't submit the full request to NVKE or confirm the Google Cloud subnet, permissions, or quota.
 
 ## Create the cluster
 
-1. Submit the request.
+1. Confirm the project, zone, subnet, and service account in `$CLUSTER.yaml`. Submit the request once. It creates billable resources.
 
    ```bash
    nvkectl create cluster -f "$CLUSTER.yaml"
@@ -388,37 +396,35 @@ The request is an NVKE cluster request on the `infra` path: the control plane an
 
    The command prints the cluster's ID and returns at once. Provisioning continues in the background.
 
-2. Watch the cluster until NVKE reports it provisioned.
+2. Repeat the following command until NVKE reports the cluster as provisioned. If progress stalls, [check the controller and CAPG logs](#if-provisioning-stalls) before submitting another request.
 
    ```bash
    nvkectl get clusters
    ```
 
-   Provisioning takes about three minutes. CAPG creates the load balancer and the three VMs in the first half minute, and the first-boot script takes about a minute on each node. The NVKE controller then runs `kubeadm init` on the control-plane node without kube-proxy, installs no CNI plugin, and joins the workers.
+   An earlier evaluation took about three minutes. CAPG created the load balancer and VMs, then cloud-init prepared the nodes. The NVKE controller used the node agents to initialize the control plane and join the workers.
 
-   > **Note:** For the first half minute CAPG logs `Invalid value for field 'zone'` for each worker. NVKE asks for all three machines before the cluster's network objects are ready, and CAPG retries. The errors stop by themselves.
+   CAPG briefly logged `Invalid value for field 'zone'` for workers in that run. If the error persists, check the zone and the CAPG log. Don't assume it will clear.
 
-3. Write the cluster's kubeconfig.
+3. On the management VM, save the workload cluster's administrator kubeconfig. Use a new file so you don't overwrite an existing credential.
 
    ```bash
-   (umask 077 && nvkectl get kubeconfig "$CLUSTER" > "$WL_KUBECONFIG")
+   (umask 077 && set -C && nvkectl get kubeconfig "$CLUSTER" > "$WL_KUBECONFIG")
    ```
 
-   The file is an administrator's kubeconfig, in memory-backed storage that only root can read. Its server is the control-plane node's own address on port 6443, so it works from inside the VPC only.
+   The file is in memory-backed `/dev/shm`. Treat it as a secret. If the command fails, check for an empty or partial file before retrying. The kubeconfig uses the control-plane VM's private address on port 6443.
 
-4. Wait until the cluster lists all three nodes.
+4. Wait for **three nodes** before installing Cilium. A worker can register after NVKE reports the cluster as provisioned. Repeat this command until both workers and the control plane appear.
 
    ```bash
    kubectl --kubeconfig "$WL_KUBECONFIG" get nodes
    ```
 
-   All three nodes are `NotReady`, which is the expected state: the kubelet reports `cni plugin not initialized`. The CoreDNS pods are `Pending`, and the cluster has no kube-proxy.
-
-   > **Warning:** "Provisioned" does not mean every node has joined. A worker can register more than a minute after NVKE reports the cluster provisioned. Wait for three nodes in this list before you install Cilium. This page does not cover a node that joins after the install.
+   At this point all three nodes can be `NotReady` because the kubelet reports `cni plugin not initialized`. CoreDNS can remain `Pending`. If a node is missing, investigate [provisioning](#if-provisioning-stalls) before proceeding. This guide hasn't tested nodes joining after Cilium installation.
 
 ## Install Cilium
 
-Cilium needs four facts about this cluster. The rest of its configuration is your choice.
+Run Helm on the management VM and target the workload cluster explicitly. Check these four settings against the [Cilium guide for clusters without kube-proxy](https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/).
 
 | Cilium must | Chart value | Why |
 |---|---|---|
@@ -435,7 +441,7 @@ Cilium needs four facts about this cluster. The rest of its configuration is you
    echo "$ENDPOINT"
    ```
 
-   The command prints the control-plane node's address and port 6443.
+   Check that the output is the control-plane node's internal IPv4 address followed by `:6443`. Stop if the value is blank or differs from the endpoint in the workload kubeconfig.
 
 2. Write the two values that are the same for every such cluster.
 
@@ -443,10 +449,10 @@ Cilium needs four facts about this cluster. The rest of its configuration is you
    printf 'ipam:\n  mode: kubernetes\nkubeProxyReplacement: true\n' > cilium-values.yaml
    ```
 
-3. Install Cilium through the workload cluster's API.
+3. Replace both occurrences of `<CILIUM_VERSION>` with the compatible chart version you selected. Download the chart, then install it into the workload cluster.
 
    ```bash
-   helm pull oci://quay.io/cilium/charts/cilium --version <CILIUM_VERSION>
+   helm pull oci://quay.io/cilium/charts/cilium --version '<CILIUM_VERSION>'
    ```
 
    ```bash
@@ -455,11 +461,9 @@ Cilium needs four facts about this cluster. The rest of its configuration is you
      --kubeconfig "$WL_KUBECONFIG"
    ```
 
-   `<CILIUM_VERSION>` is a Cilium release that supports the cluster's Kubernetes version. Nothing runs on a node: Helm talks to the workload cluster's API from the management VM, and each node pulls Cilium's images from `quay.io` through the NAT gateway.
+   Helm sends the manifests to the workload API. Each node then pulls images through Cloud NAT and runs a Cilium agent. The exact set of pods, including Envoy, depends on the chart version and your values.
 
-   The chart's defaults also turn on Hubble's server in each agent and run Envoy as a DaemonSet. Turn them off in your values if you do not want them.
-
-## What happens during the create
+## How the workload cluster starts
 
 The diagram shows who acts at each step, from the request to `Ready` nodes.
 
@@ -485,7 +489,7 @@ sequenceDiagram
     V-->>You: nodes Ready
 ```
 
-A workload cluster node never connects to NVKE. The controller calls each node's agent, and it retries its first call 30 seconds, then one minute, then two minutes after the previous attempt returns. A first-boot script that ends just after an attempt therefore costs up to two minutes of waiting. That delay is why a worker can register after NVKE reports the cluster provisioned.
+The controller initiates the connection to each node agent. If the first call arrives before the agent starts, the controller retries. Check the node list directly to see when both workers have joined.
 
 ## Verify
 
@@ -495,7 +499,7 @@ A workload cluster node never connects to NVKE. The controller calls each node's
    kubectl --kubeconfig "$WL_KUBECONFIG" get nodes -o wide
    ```
 
-   All three nodes are `Ready`, about a minute after the install.
+   Expect one control-plane node and two workers, all `Ready`. In the earlier evaluation this took about a minute after installing Cilium.
 
 2. Check the pods.
 
@@ -503,78 +507,84 @@ A workload cluster node never connects to NVKE. The controller calls each node's
    kubectl --kubeconfig "$WL_KUBECONFIG" get pods -A
    ```
 
-   Every pod is `Running`: the CoreDNS pods, the four control-plane pods, and Cilium's operator, one agent per node and one Envoy pod per node. The list holds no `kube-proxy` pod.
+   Check that CoreDNS, the control-plane pods, the Cilium operator, and a Cilium agent on each node are running and ready. Expect no `kube-proxy` pod.
 
-3. Check Cilium's own view, with the tool you use for that.
+3. Check one agent's [Cilium status](https://docs.cilium.io/en/stable/operations/troubleshooting/). To check a specific node, replace `ds/cilium` with the name of the Cilium agent pod on that node.
 
-   Wait about two minutes after the install first. Until each agent's first health probe, the agents report "0/0 reachable" for the cluster.
+   ```bash
+   kubectl --kubeconfig "$WL_KUBECONFIG" -n kube-system exec ds/cilium -- cilium-dbg status
+   ```
 
-4. On your workstation, list what the cluster made in the project.
+   Look for `Cilium: Ok` and a working Kubernetes connection. If reachability shows `0/0` immediately after installation, wait for the first health probes and check again after about two minutes.
+
+4. **On your workstation**, restore `PROJECT`, `ZONE`, and `CLUSTER` from [Set the names](#set-the-names). List the workload VMs.
 
    ```bash
    gcloud --project "$PROJECT" compute instances list --filter="name~^$CLUSTER-"
    ```
 
-   The list holds three running instances. Set `PROJECT` and `CLUSTER` on the workstation first.
+   Expect three running instances.
 
-Two things look wrong on a healthy cluster:
+### How to interpret the results
 
-- **Cluster API reports the machines as `Provisioned`, never `Running`.** `kubectl -n nvke-system get machines.cluster.x-k8s.io` on the management cluster shows this for the cluster's whole life, because the nodes carry no provider ID for Cluster API to match. Judge the cluster by `nvkectl get clusters` and by its own nodes.
-- **The load balancer's address does not answer.** CAPG publishes port 443 on it, and the Kubernetes API server listens on 6443. NVKE uses the control-plane node's own address, which is the one in the kubeconfig.
+- In the evaluation, Cluster API reported `Provisioned` for machines even after Kubernetes reported `Ready`. The nodes lacked provider IDs for Cluster API to match. Use the workload cluster's node and pod checks above to judge readiness.
+- The observed load balancer listened on port 443, while the Kubernetes API used 6443. Use the private control-plane endpoint in the workload kubeconfig for this example.
 
 ## Delete the cluster
 
-1. Delete the cluster through NVKE.
+**Keep the management VM running and leave its project roles in place.** CAPG needs them to delete the instances and load balancer. Removing the VM or its permissions first can leave billable resources behind.
+
+1. On the **management VM**, check `$CLUSTER` and delete that workload cluster through NVKE. Cilium is removed along with the cluster.
 
    ```bash
    nvkectl delete cluster "$CLUSTER"
    ```
 
-   NVKE deletes the node pool, the control-plane node and its own objects, and CAPG deletes the instances and the load balancer. You do not uninstall Cilium first; it goes with the cluster. The delete takes about two minutes.
-
-2. Check that nothing is left, on the VM and then on your workstation.
+2. On the **management VM**, repeat this check until the workload cluster disappears. Deletion took about two minutes in the evaluation.
 
    ```bash
    nvkectl get clusters
    ```
+
+3. On your **workstation**, set `PROJECT` and `CLUSTER` to the same values you used above. Check for remaining instances and forwarding rules.
 
    ```bash
    gcloud --project "$PROJECT" compute instances list --filter="name~^$CLUSTER-"
    gcloud --project "$PROJECT" compute forwarding-rules list --filter="name~^$CLUSTER-"
    ```
 
-   The first command prints a header row and no clusters. The other two print nothing.
+   Neither command should list a matching resource. These checks cover only instances and forwarding rules. Check the project's disks, addresses, backend services, health checks, and instance groups for leftovers before removing the management VM.
 
-3. Remove the kubeconfig.
+4. Back on the **management VM**, remove the workload kubeconfig.
 
    ```bash
    rm -f "$WL_KUBECONFIG"
    ```
 
-> **Warning:** CAPG deletes with the same two project roles it creates with. Delete every workload cluster through NVKE before you remove the roles or the management VM, as [Remove the project resources](prepare.md#remove-the-project-resources) says. Otherwise the instances and the load balancer stay in the project and are billed until you remove them by hand.
+If you're finished with the management cluster, [remove the project resources](prepare.md#remove-the-project-resources).
 
-## If the create does not move
+## If provisioning stalls
 
-`nvkectl get clusters` stays at "Waiting for a control plane node to be ready to join" while the controller has no answer from the control-plane node's agent. These are places to look, not a tested recovery.
+If `nvkectl get clusters` stays at “Waiting for a control plane node to be ready to join,” determine whether CAPG created the VM and whether the controller can reach its agent. These checks help locate the failure. Recovery depends on the cause.
 
 | Look at | Command | Tells you |
 |---|---|---|
 | The machines | `kubectl -n nvke-system get machines.cluster.x-k8s.io,gcpmachines` | Whether CAPG made the instances at all. |
 | CAPG's log | `kubectl -n capg-system logs deploy/capg-controller-manager --since=10m` | Permission, quota and name errors from Google Cloud. |
 | The NVKE controller's log | `kubectl -n nvke-controller logs deploy/nvke-controller --since=10m` | Which step is retrying, and the node agent's answer. |
-| The instance, from your workstation | `gcloud --project "$PROJECT" compute instances get-serial-port-output <NODE> --zone "$ZONE"` | Whether the VM booted and cloud-init ran. The script's own output is in `/var/log/nvke-node-prep.log` on the node, which you cannot read: a node accepts no SSH login. |
+| VM boot messages, from your workstation | `gcloud --project "$PROJECT" compute instances get-serial-port-output <NODE> --zone "$ZONE"` | Whether the VM booted and cloud-init started. The script redirects its own output to `/var/log/nvke-node-prep.log` on the node. |
 
-`<NODE>` is the instance's name from the first command. To read the script's log, create a VM by hand with the same image, subnet and service account, an SSH key of yours, and the script as its startup script.
+For the last check, replace `<NODE>` with the Compute Engine instance name from the [workstation listing](#verify). Serial output doesn't include the script's private log. This setup doesn't provision SSH access to workload nodes. Reproducing the script on a separate diagnostic VM can help isolate a failure, but it won't recover the original log.
 
 ## What this setup does not cover
 
-- **More than one control-plane node, or a replaced one.** Cilium is given the control-plane node's own address, and every agent depends on it. CAPG's load balancer address was not tried as the API address.
-- **Changes after the install.** Not tested: adding or removing a node pool on such a cluster, a node that joins after Cilium is installed, a Kubernetes upgrade by NVKE, and an upgrade or uninstall of Cilium.
-- **Time and load.** The procedure was exercised on a three-node cluster that ran test pods for a few minutes.
-- **Cilium beyond the defaults.** Not tested: native routing, Hubble, transparent encryption, L7 policy and Cilium's own connectivity test. Native routing needs each Node's `podCIDR` to equal an alias range of its VM, which NVKE does not arrange.
-- **A VPC with narrow firewall rules.** The preparation page's rule admits everything inside the subnet.
-- **A node image.** Every node boot installs its software from `pkgs.k8s.io`, `download.docker.com`, `github.com`, Ubuntu's mirrors and the management VM, and fails if one of them does not answer.
-- **Google Cloud integration in the cluster.** The cluster has no cloud controller manager, no provider ID on its nodes, no storage driver and no Services of type `LoadBalancer`.
+- **Control-plane replacement or redundancy.** Cilium agents depend on one control-plane VM's address. The evaluation didn't use the load balancer as the API endpoint.
+- **Changes after installation.** The evaluation didn't cover adding or removing pools, late joins, Kubernetes upgrades, or upgrading or uninstalling Cilium.
+- **Sustained load.** The three-node cluster ran test pods for only a few minutes.
+- **Additional networking features.** The evaluation didn't cover native routing, Hubble, transparent encryption, L7 policy, or Cilium's connectivity test. The setup uses an overlay and doesn't configure alias IP ranges for pod traffic.
+- **Restrictive firewall rules.** The preparation guide allows all traffic inside the subnet.
+- **Prebuilt node images.** On first boot each node needs the Ubuntu mirrors, `pkgs.k8s.io`, `download.docker.com`, `github.com`, and the management VM. If downloads keep failing, the agent won't start.
+- **Google Cloud integration.** This setup installs no cloud controller manager or storage driver. Don't expect cloud provider IDs, automatic disk provisioning, or cloud load balancers for Kubernetes Services.
 
 ## Next steps
 
