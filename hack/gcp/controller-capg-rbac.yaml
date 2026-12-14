@@ -15,7 +15,7 @@
 # controller: nvke-controller, in the namespace nvke-controller. The verbs,
 # and the read of the kinds' CustomResourceDefinitions, are the ones the
 # repository grants for its Docker test provider under
-# controller/deploy/capd-e2e/. docs/get-started/gcp-capg.md is the page.
+# controller/deploy/capd-e2e/. docs/get-started/gcp-capg-install.md is the page.
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

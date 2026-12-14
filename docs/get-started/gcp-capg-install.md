@@ -1,6 +1,6 @@
-# Run NVKE on Google Cloud with Cluster API Provider GCP
+# Install NVKE on Google Cloud with Cluster API Provider GCP
 
-This page describes how to run NVIDIA Kubernetes Engine (NVKE) on one Compute Engine virtual machine (VM) in Google Cloud, with the upstream Cluster API Provider GCP (CAPG) installed to create the machines of workload clusters. You prepare the VM as a node, bootstrap a one-node management cluster on it, and install the management plane with the `infra` value of `supportedInfraProviders`, which [Infrastructure providers](../operate/infrastructure-providers.md) describes. Do it after [Prepare a Google Cloud project and VM for NVKE](gcp-capg-prepare.md), to evaluate NVKE on Google Cloud or to develop against it there.
+This page describes how to install NVIDIA Kubernetes Engine (NVKE) on one Compute Engine virtual machine (VM) in Google Cloud, with the upstream Cluster API Provider GCP (CAPG) installed to create the machines of workload clusters. You prepare the VM as a node, bootstrap a one-node management cluster on it, and install the management plane with the `infra` value of `supportedInfraProviders`, which [Infrastructure providers](../operate/infrastructure-providers.md) describes. Do it after [Prepare a Google Cloud project and VM for NVKE](gcp-capg-prepare.md), to evaluate NVKE on Google Cloud or to develop against it there.
 
 Google Cloud is not one of NVKE's infrastructure providers. With `infra`, the NVKE API accepts the Cluster API (CAPI) manifests a request carries, and the provider you install acts on them. You are done when the NVKE API answers on the VM with CAPG installed beside it. This page does not describe the cluster request or the preparation of workload cluster nodes.
 
