@@ -134,6 +134,28 @@ func TestMachineSpireEntryControllerReconcileDeletesClusterStaticEntryWhenMachin
 	require.True(t, apierrors.IsNotFound(err))
 }
 
+func TestUnit_MachineSpireEntrySurvivesNVKEPreTerminateHook(t *testing.T) {
+	t.Parallel()
+	machine := testSpireMachine(true)
+	machine.Annotations[constants.NVKEPreTerminateHook] = ""
+	machine.Annotations[clusterv1.PreTerminateDeleteHookAnnotationPrefix+"/peer"] = ""
+	entry := testSpireEntry(testTPMParent, true, time.Now())
+	controller := newTestSpireEntryController(t, machine, entry)
+	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(machine)}
+
+	_, err := controller.Reconcile(t.Context(), req)
+	require.NoError(t, err)
+	require.True(t, entryExists(t, controller.k8sClient, entry.Name))
+
+	require.NoError(t, controller.k8sClient.Get(t.Context(), req.NamespacedName, machine))
+	delete(machine.Annotations, constants.NVKEPreTerminateHook)
+	require.NoError(t, controller.k8sClient.Update(t.Context(), machine))
+
+	_, err = controller.Reconcile(t.Context(), req)
+	require.NoError(t, err)
+	require.False(t, entryExists(t, controller.k8sClient, entry.Name))
+}
+
 // TestMachineSpireEntryControllerReconcileWaitsForAgentConnection covers a
 // Machine created before the controller wrote agent-connection: it gets no
 // entry until the backfill sets the annotation, whose update reconciles it.
@@ -285,10 +307,10 @@ func TestMachineSpireEntryControllerReconcileCleansUpSiblingEntries(t *testing.T
 			nodes:    []db.Node{testNode(testOldHostID, false)},
 			wantKept: []string{machineSpireEntryName(testOldHostID)},
 		},
-		"sibling whose node record is deleting is deleted": {
-			objs:        []client.Object{testSpireEntry(testTPMParent, true, old)},
-			nodes:       []db.Node{testNode(testOldHostID, true)},
-			wantRemoved: []string{machineSpireEntryName(testOldHostID)},
+		"sibling whose node record is deleting is kept": {
+			objs:     []client.Object{testSpireEntry(testTPMParent, true, old)},
+			nodes:    []db.Node{testNode(testOldHostID, true)},
+			wantKept: []string{machineSpireEntryName(testOldHostID)},
 		},
 		"orphan sibling with same parent is deleted": {
 			objs:        []client.Object{testSpireEntry(testTPMParent, true, old)},

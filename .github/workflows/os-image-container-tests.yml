@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Runs os-image's tests with the container tier turned on.
+#
+# The container tier runs the real reprepro, gpg and dpkg-deb inside Ubuntu
+# containers, so it proves what the apt repository adapter does rather than
+# what a fake does. It runs only when NVKE_OS_CONTAINER_RUNTIME names a
+# runtime, and nothing else sets it, so without this workflow the adapter is
+# never exercised in CI. See "Container tests" in os-image/README.md.
+#
+# Each architecture runs on a runner of that architecture, because the harness
+# starts containers for the host's architecture only.
+#
+# Advisory, as "Adding an advisory workflow" in this directory's README.md
+# allows: a GitHub-hosted, secret-free job on pull_request directly. It is not
+# a branch-protection context and merge-gate.yml does not call it.
+
+name: OS Image Container Tests
+
+# The two path lists are duplicated by hand; see deb.yml. agent/** is listed
+# because the os-image module imports the agent module. Keep the two lists
+# identical.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'os-image/**'
+      - 'agent/**'
+      - 'go.work'
+      - 'go.work.sum'
+      - '.github/workflows/os-image-container-tests.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'os-image/**'
+      - 'agent/**'
+      - 'go.work'
+      - 'go.work.sum'
+      - '.github/workflows/os-image-container-tests.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  # A literal name and a per-commit group on main, for the reasons in deb.yml.
+  group: OS Image Container Tests-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  container-tests:
+    name: Test on ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    if: github.repository_id == '1323115536'
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # go.work, not os-image/go.mod; see deb.yml.
+          go-version-file: go.work
+          cache: true
+
+      # Through make, never go test directly, so the job runs what a developer
+      # runs. Both runner images already carry everything the target needs:
+      # Docker, and bash, git, python3, rsync and ssh-keygen for test-qemu. The
+      # Go tests skip any other host tool they do not find.
+      #
+      # A runner starts with no tool image, so every run builds both from the
+      # Ubuntu snapshot. On an Apple silicon Mac with podman, with
+      # snapshot.ubuntu.com answering some requests with 502 and 503, the 24.04
+      # image took about 8.5 minutes to build and internal/publish took 530s
+      # cold, against go test's default -timeout of 10m; warm, it takes 26s.
+      # 20m stays under the job's 30, so a hung package still ends in go
+      # test's goroutine dump rather than in the job being killed.
+      - name: Run the tests with the container tier
+        env:
+          NVKE_OS_CONTAINER_RUNTIME: docker
+        run: make -C os-image test GO_TEST_FLAGS=-timeout=20m

@@ -40,6 +40,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/agent/internal/k8s"
 	"github.com/dsx-ai-factory/nvke/agent/internal/redact"
+	"github.com/dsx-ai-factory/nvke/agent/internal/vaultjwt"
 	pb "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 	"github.com/dsx-ai-factory/nvke/agent/pkg/agentupgrade"
 	"github.com/dsx-ai-factory/nvke/agent/pkg/deb"
@@ -225,6 +226,10 @@ type NodeAgentServer struct {
 	spireAgentPollInterval time.Duration // overrides the SVID poll interval in tests
 	spireAgentWaitTimeout  time.Duration // overrides the SVID wait timeout in tests
 	fetchX509SVID          func(context.Context, string) (*x509svid.SVID, error)
+
+	// VaultJWTSource builds the fetcher of the JWT this agent presents to Vault, when an init asks for external PKI.
+	// Its error, or a nil source, refuses such an init.
+	VaultJWTSource func() (vaultjwt.FetchFunc, error)
 
 	// etcdHealthTimeout bounds how long the etcd manifest and defragmentation
 	// RPCs wait for the local member to report healthy after a restart. Zero
@@ -749,11 +754,11 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 		"api_encryption_key_sha256", encryptionKeyDigest(req.GetApiEncryptionKey()))
 	response := &pb.KubeadmInitStatusResponse{}
 
-	// External PKI is not supported yet. Refuse it rather than self-sign the CAs it asks for.
-	if req.GetExternalPki() != nil {
-		response.Status = ErrorStatus
-		response.ErrorMessage = "external PKI is not supported by this agent yet"
-		return response, nil
+	// Refuse an external-PKI init that cannot succeed before anything runs, rather than self-sign its CAs. It is a
+	// gRPC error because the controller drops a response's ErrorStatus, as the bundle-index check below explains.
+	if err := s.checkExternalPKI(req); err != nil {
+		slog.Error("refusing kubeadm init with external PKI", "cluster_uuid", req.GetExternalPki().GetClusterUuid(), "err", err)
+		return nil, err
 	}
 
 	s.mu.Lock()
@@ -889,6 +894,13 @@ func (s *NodeAgentServer) processKubeadmInit(args []string, req *pb.KubeadmInitR
 	ns := *s.NodeStatus
 	s.mu.Unlock()
 	defer s.flushStatus(&ns)
+
+	if err := s.provisionExternalPKI(req.GetExternalPki()); err != nil {
+		ns.Status = ErrorStatus
+		ns.ErrorMessage = err.Error()
+		ns.CurrentMessage = err.Error()
+		return
+	}
 
 	if err := s.writeFilesToDisk(req.GetFiles()); err != nil {
 		slog.Error("failed to write kubeadm prerequisite files", "err", err)

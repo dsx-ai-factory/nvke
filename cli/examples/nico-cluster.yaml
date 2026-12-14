@@ -25,7 +25,7 @@
 # This path uses `nico`; the local mock uses `infra` — see nico-mock-cluster.yaml.
 
 name: my-cluster
-controlPlaneKubernetesVersion: 1.37.2
+controlPlaneKubernetesVersion: 1.37.4
 cniPlugin: ovn-kubernetes
 etcdEncrypted: false
 

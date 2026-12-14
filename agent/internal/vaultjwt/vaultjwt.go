@@ -5,7 +5,8 @@
 // same identity sources the agent's controller authentication uses (internal/tlsjwt): a JWT-SVID straight from
 // SPIRE, a JWT-SVID exchanged through DSX Identity, or a token from the DSX metadata service.
 //
-// Tokens are not cached: the agent logs in to Vault once per signing.
+// Tokens are not cached: the agent fetches one each time it logs in to Vault, which is once per run of external
+// PKI provisioning, or again when Vault's token has expired.
 package vaultjwt
 
 import (
@@ -60,14 +61,22 @@ func FromMetadata(metadata MetadataFetcher) FetchFunc {
 	}
 }
 
+// CheckAudience refuses an audience Token would refuse: an empty one, or one of the controller's.
+func CheckAudience(audience string) error {
+	switch audience {
+	case "":
+		return errors.New("vault jwt audience is empty")
+	case tlsjwt.ControllerAudience, tlsjwt.LegacyControllerAudience:
+		return fmt.Errorf("vault jwt audience %q is the controller's", audience)
+	}
+	return nil
+}
+
 // Token returns fetch's JWT for audience, the Vault audience the agent's login role is bound to. It refuses the
 // controller's audiences, so a token the controller would accept is never handed to Vault.
 func Token(ctx context.Context, fetch FetchFunc, audience string) (string, error) {
-	switch audience {
-	case "":
-		return "", errors.New("vault jwt audience is empty")
-	case tlsjwt.ControllerAudience, tlsjwt.LegacyControllerAudience:
-		return "", fmt.Errorf("vault jwt audience %q is the controller's", audience)
+	if err := CheckAudience(audience); err != nil {
+		return "", err
 	}
 	token, err := fetch(ctx, audience)
 	if err != nil {

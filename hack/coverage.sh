@@ -50,6 +50,7 @@ coverage_dir="${COVERAGE_DIR:-${repo_root}/coverage}"
 COVERAGE_MODULES=(
 	agent
 	auth
+	bootstrap
 	cli
 	cluster-api-provider-provisioned
 	cluster-service

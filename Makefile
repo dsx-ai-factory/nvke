@@ -56,6 +56,7 @@ LICENSE_SOURCE_FILTER = awk '!/(^|\/)vendor\// && !/(^|\/)testdata\// && !/^gene
 # public; the Go module cache supplies them after the first download.
 WORK_MODULES := agent \
                 auth \
+                bootstrap \
                 cluster-api-provider-provisioned \
                 controller \
                 controller/api \
@@ -323,6 +324,7 @@ PREFLIGHT_MODULES := controller/hack/capd-reboot-controller \
                      controller/k8s-apis \
                      agent \
                      auth \
+                     bootstrap \
                      cli \
                      controller \
                      cluster-service \
@@ -357,6 +359,7 @@ CHARTS_DEPENDENTS := cli
 # matching it costs nothing.
 RACE_MODULES := agent \
                 auth \
+                bootstrap \
                 cli \
                 cluster-api-provider-provisioned \
                 controller \

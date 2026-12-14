@@ -1,6 +1,6 @@
 module github.com/dsx-ai-factory/nvke/controller/test/e2e
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/NVIDIA/infra-controller/rest-api/sdk/standard v0.0.0-20261015145118-9ff268b2d54c
@@ -77,7 +77,7 @@ require (
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v4 v4.0.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect

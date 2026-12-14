@@ -4,7 +4,7 @@
 
 If you already have nodes provisioned and running, you can manually prepare them for tier-0 bootstrap.
 
-> **Tested platforms:** Tier-0 bootstrap on pre-provisioned nodes is tested on **Ubuntu 24.04 (Noble) and 26.04 (Resolute)**. Release qualification runs **Kubernetes 1.37 and 1.36**, and `nvkectl generate sitespec` writes `1.37.2` unless you set `cluster.k8sVersion`; see [Supported platforms and versions](../overview/supported-platforms.md). Ubuntu 22.04 (Jammy) is no longer supported.
+> **Tested platforms:** Tier-0 bootstrap on pre-provisioned nodes is tested on **Ubuntu 24.04 (Noble) and 26.04 (Resolute)**. Release qualification runs **Kubernetes 1.37 and 1.36**, and `nvkectl generate sitespec` writes `1.37.4` unless you set `cluster.k8sVersion`; see [Supported platforms and versions](../overview/supported-platforms.md). Ubuntu 22.04 (Jammy) is no longer supported.
 
 ## Self-Bootstrap Models: Managed vs Unmanaged
 
@@ -99,8 +99,8 @@ echo 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.
 # CAPI SPIFFE exec-auth overlay mounts an image volume with a subPath,
 # which containerd supports from 2.2.0. On containerd 1.7 those pods
 # fail with 'failed to mkdir ""'. The NVKE reference packages pin
-# containerd 2.3.7 for Kubernetes 1.37.2
-# (os-image/packages/kubeadm-distro/lock/amd64/v1.37.2.lock).
+# containerd 2.3.7 for Kubernetes 1.37.4
+# (os-image/packages/kubeadm-distro/lock/amd64/v1.37.4.lock).
 containerd --version
 
 # Add Docker repository (for containerd.io).

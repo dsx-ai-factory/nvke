@@ -10,11 +10,11 @@
 //
 //	Band   Purpose                                   Allocated
 //	0-3    Semantic (non-error)                      success 0, internal 1, usage 2
-//	10-19  Input / preflight                         unsupported 10
+//	10-19  Input / preflight                         unsupported 10, input 11
 //	20-29  Build / verify                            (none yet)
 //	30-31  Retryable / transient                     unavailable 30, timeout 31
 //	32-39  Reserved                                  (none yet)
-//	40-59  Release / repository                      (none yet)
+//	40-59  Release / repository                      repository 40
 package errors
 
 import (
@@ -32,12 +32,18 @@ const (
 	CodeUsage Code = "NVKE-OS-E-USAGE"
 	// CodeUnsupported is a verb or option this build does not implement yet.
 	CodeUnsupported Code = "NVKE-OS-E-UNSUPPORTED"
+	// CodeInput is input the run cannot use, such as a file it cannot read or
+	// a program the host lacks. Retrying unchanged fails the same way.
+	CodeInput Code = "NVKE-OS-E-INPUT"
 	// CodeUnavailable is a dependency that is down or unreachable; retrying
 	// may succeed.
 	CodeUnavailable Code = "NVKE-OS-E-UNAVAILABLE"
 	// CodeTimeout is a run that was cancelled or ran out of time; retrying may
 	// succeed.
 	CodeTimeout Code = "NVKE-OS-E-TIMEOUT"
+	// CodeRepository is a failure building, signing or writing an apt
+	// repository from input that was accepted.
+	CodeRepository Code = "NVKE-OS-E-REPOSITORY"
 )
 
 // exitCodes is the frozen Code to exit-status map. TestExitCodeContract
@@ -46,8 +52,10 @@ var exitCodes = map[Code]int{
 	CodeInternal:    1,
 	CodeUsage:       2,
 	CodeUnsupported: 10,
+	CodeInput:       11,
 	CodeUnavailable: 30,
 	CodeTimeout:     31,
+	CodeRepository:  40,
 }
 
 // retryable marks the codes a caller may retry unchanged.
@@ -55,7 +63,7 @@ var retryable = map[Code]bool{CodeUnavailable: true, CodeTimeout: true}
 
 // AllCodes lists every declared Code in exit-status order. Go cannot enumerate
 // a const block, so a new Code is added here as well as to exitCodes.
-var AllCodes = []Code{CodeInternal, CodeUsage, CodeUnsupported, CodeUnavailable, CodeTimeout}
+var AllCodes = []Code{CodeInternal, CodeUsage, CodeUnsupported, CodeInput, CodeUnavailable, CodeTimeout, CodeRepository}
 
 // Error is a coded, wrappable error.
 type Error struct {

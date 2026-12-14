@@ -8,6 +8,7 @@ package gofail
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,9 +17,16 @@ import (
 	"go.temporal.io/api/enums/v1"
 	historypb "go.temporal.io/api/history/v1"
 	"go.temporal.io/sdk/client"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/utils/ptr"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	k8sclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/dsx-ai-factory/nvke/controller/e2e/framework"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
+	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/temporal/workflows"
 )
 
@@ -65,6 +73,9 @@ func TestGofailTeardownHookBlocksUnlessForceUnreachable(t *testing.T) {
 	databaseDSN := framework.StartPostgres(t)
 	nodeAgent := framework.StartNodeAgentServer(t)
 	kubeconfigPath := framework.WriteKubeconfig(t)
+	api := rebootAPIClient(t, kubeconfigPath)
+	managementNamespace := framework.ManagementNamespace(t)
+	require.NoError(t, api.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: managementNamespace}}))
 	taskQueue := framework.TaskQueueName("cwe-gofail-teardown-hook", t.Name())
 	gofailAddr := framework.FreeLocalhostAddress(t)
 
@@ -77,6 +88,7 @@ func TestGofailTeardownHookBlocksUnlessForceUnreachable(t *testing.T) {
 		Namespace:          "default",
 		TaskQueue:          taskQueue,
 		GofailHTTPAddr:     gofailAddr,
+		RunbooksDir:        filepath.Join(framework.RepoRoot(t), "test", "fixtures", "runbooks"),
 	})
 	t.Cleanup(func() { worker.Stop(t) })
 	worker.WaitReady(t)
@@ -91,11 +103,37 @@ func TestGofailTeardownHookBlocksUnlessForceUnreachable(t *testing.T) {
 
 	blocked := framework.SeedTeardownScenario(t, databaseDSN, "blocked")
 	forced := framework.SeedTeardownScenario(t, databaseDSN, "forced")
+	blockedMachine := createTeardownMachine(t, ctx, api, managementNamespace, blocked)
+	forcedMachine := createTeardownMachine(t, ctx, api, managementNamespace, forced)
 
 	// Run both teardowns concurrently against the one worker so the wall clock is
 	// the slower scenario rather than their sum.
 	blockedRun := startTeardown(ctx, t, server.Client(), taskQueue, blocked, false)
 	forcedRun := startTeardown(ctx, t, server.Client(), taskQueue, forced, true)
+
+	// Envtest has no CAPI controller. Simulate its pre-terminate status after
+	// observing NVKE's delete request so both workflows reach the runbook.
+	for _, machine := range []*clusterv1.Machine{blockedMachine, forcedMachine} {
+		key := k8sclient.ObjectKeyFromObject(machine)
+		require.NoError(t, wait.PollUntilContextTimeout(ctx, 250*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
+			if err := api.Get(ctx, key, machine); err != nil {
+				return false, err
+			}
+			return !machine.DeletionTimestamp.IsZero(), nil
+		}), "waiting for NVKE to request deletion of %s; worker output:\n%s", key, worker.Output())
+		machine.Status.Conditions = []metav1.Condition{{
+			Type:               clusterv1.MachineDeletingCondition,
+			Status:             metav1.ConditionTrue,
+			Reason:             clusterv1.MachineDeletingWaitingForPreTerminateHookReason,
+			LastTransitionTime: metav1.Now(),
+		}}
+		require.NoError(t, api.Status().Update(ctx, machine))
+	}
+
+	injectionCtx, stopInjectionWait := context.WithTimeout(ctx, 30*time.Second)
+	defer stopInjectionWait()
+	require.NoError(t, worker.WaitForOutput(injectionCtx, "cwe-gofail-runbook-execution-error"),
+		"the runbook failpoint did not fire; worker output:\n%s", worker.Output())
 
 	t.Log("waiting for the force-unreachable teardown to abandon the hook and reach drain")
 	forcedCtx, forcedCancel := context.WithTimeout(ctx, 6*time.Minute)
@@ -145,6 +183,30 @@ func TestGofailTeardownHookBlocksUnlessForceUnreachable(t *testing.T) {
 	}
 
 	t.Logf("blocked teardown is still retrying the hook, as intended (%s elapsed)", time.Since(testStarted).Round(time.Second))
+}
+
+func createTeardownMachine(t *testing.T, ctx context.Context, api k8sclient.Client, namespace string, scenario framework.TeardownScenario) *clusterv1.Machine {
+	t.Helper()
+	name := scenario.Name + "-target"
+	machine := &clusterv1.Machine{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        name,
+			Namespace:   namespace,
+			Finalizers:  []string{clusterv1.MachineFinalizer},
+			Annotations: map[string]string{constants.NVKEPreTerminateHook: ""},
+		},
+		Spec: clusterv1.MachineSpec{
+			ClusterName: "cwe-gofail-" + scenario.Name,
+			Bootstrap:   clusterv1.Bootstrap{DataSecretName: ptr.To(name + "-bootstrap-data")},
+			InfrastructureRef: clusterv1.ContractVersionedObjectReference{
+				APIGroup: "infrastructure.cluster.x-k8s.io",
+				Kind:     "NicoMachine",
+				Name:     name,
+			},
+		},
+	}
+	require.NoError(t, api.Create(ctx, machine))
+	return machine
 }
 
 // blockedWorkflowError reports why a run that should still be retrying instead

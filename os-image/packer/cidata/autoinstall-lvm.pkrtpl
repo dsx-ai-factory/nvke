@@ -56,8 +56,8 @@ autoinstall:
   ntp:
     enabled: true
 
-  # Every Ubuntu package comes from one snapshot (#2206), or from the live
-  # archive in a ubuntu_source=archive build; see
+  # Every Ubuntu package comes from the live archive, or from one snapshot
+  # (#2206) in a ubuntu_source=snapshot build, as a release is; see
   # os-image/docs/ubuntu-snapshot.md.
   apt:
     preserve_sources_list: false

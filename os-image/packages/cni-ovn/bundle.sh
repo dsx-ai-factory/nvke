@@ -86,10 +86,13 @@ IMAGE_REF="${IMAGE_REPO}:${IMAGE_TAG}"
 
 # The chart is a directory of the source tree; the fork publishes no chart repo.
 # git archive gives every file the commit's time, as a GitHub tarball does, so
-# the staged tree does not depend on when it was fetched.
+# the staged tree does not depend on when it was fetched. The image copies its
+# file modes from this tree, so they are fixed too, not left to the builder's
+# user and umask: GNU tar keeps archive modes by default only for root.
 src="${WORK}/src"
 mkdir -p "$src"
-git -C "$src_git" archive --format=tar "$COMMIT" | tar -x --no-same-owner -C "$src"
+git -C "$src_git" -c tar.umask=0022 archive --format=tar "$COMMIT" |
+  tar -x --no-same-owner --same-permissions -C "$src"
 chart_src="${src}/charts/ovn-kubernetes"
 [[ -f "${chart_src}/Chart.yaml" ]] || die "${REPO} ${COMMIT} has no charts/ovn-kubernetes/Chart.yaml"
 grep -qx "version: ${VERSION}" "${chart_src}/Chart.yaml" ||
