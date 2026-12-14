@@ -1,6 +1,6 @@
 # Prepare a Google Cloud project and VM for NVKE
 
-This page describes how to prepare a Google Cloud project and one Compute Engine virtual machine (VM) for NVIDIA Kubernetes Engine (NVKE), and how to build NVKE from source on that VM. Do it before [Install NVKE on Google Cloud with Cluster API Provider GCP](install.md), which turns the VM into a one-node management cluster with the upstream Cluster API Provider GCP (CAPG) installed.
+This page describes how to prepare a Google Cloud project and one Compute Engine virtual machine (VM) for NVIDIA Kubernetes Engine (NVKE), and how to build NVKE from source on that VM. Do it before [Install NVKE on Google Cloud with Cluster API Provider GCP](capg-install.md), which turns the VM into a one-node management cluster with the upstream Cluster API Provider GCP (CAPG) installed.
 
 Google Cloud is not one of NVKE's infrastructure providers, and the setup is for evaluation and development only. Do not reuse it for a real installation. [Plan your installation](../../docs/operate/plan-installation.md) starts the real one. [What is NVKE](../../docs/overview/what-is-nvke.md) defines the management cluster, the seed cluster and the node agent.
 
@@ -453,4 +453,4 @@ Run these checks on the VM.
 
 ## Next steps
 
-- [Install NVKE on Google Cloud with Cluster API Provider GCP](install.md)
+- [Install NVKE on Google Cloud with Cluster API Provider GCP](capg-install.md)

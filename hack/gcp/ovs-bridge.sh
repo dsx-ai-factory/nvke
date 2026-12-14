@@ -24,7 +24,7 @@
 # reaches the metadata server within two minutes, the script puts the
 # original netplan files back by itself. It keeps them in
 # /var/lib/nvke-gcp-ovs-bridge. The interface, its MAC address and its MTU are
-# read from the machine. hack/gcp/install.md is the page.
+# read from the machine. hack/gcp/capg-install.md is the page.
 #
 # Ubuntu on Compute Engine, as root, with openvswitch-switch installed.
 set -Eeuo pipefail
