@@ -431,8 +431,9 @@ const (
 // be running on a control-plane node that never joined. Canceling JoinNode doesn't
 // stop it, and a join that hasn't reached etcd-join would add the etcd member
 // back after removeControlPlaneEtcdMember, for a machine about to be deleted.
-// The activity waits for JoinNode to close, so JoinNode can't start another
-// join afterwards. It then cancels the join on the agent, and waits it out on
+// The activity waits for JoinNode to close, so a JoinNode that waits for
+// KubeadmJoin (see kubeadmJoinActivityOptions) can't start another join
+// afterwards. It then cancels the join on the agent, and waits it out on
 // an agent that can't. Teardown goes on whatever the outcome; the activity logs which one it
 // was. A node that never reached ReadyToJoin never started a join. Best
 // effort, like attemptKubeadmReset.

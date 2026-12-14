@@ -40,8 +40,9 @@ type WaitForKubeadmJoinIdleInput struct {
 	// the wait ends. It also bounds each status call.
 	UnreachableAfter time.Duration
 	// JoinWorkflowID names the node's JoinNode workflow. When set, the
-	// activity waits for it to close before it cancels the agent's join, so
-	// JoinNode can't send another join after the cancel.
+	// activity waits for it to close before it cancels the agent's join, so a
+	// JoinNode that waits for KubeadmJoin can't send another join after the
+	// cancel. See waitForJoinWorkflowClosed for the one that doesn't.
 	JoinWorkflowID string
 	// JoinCloseTimeout bounds that wait. The activity cancels the agent's join
 	// when it runs out, whether or not JoinNode has closed.
@@ -129,10 +130,13 @@ func (a *Activities) WaitForKubeadmJoinIdle(ctx context.Context, input WaitForKu
 }
 
 // waitForJoinWorkflowClosed waits until the node's JoinNode workflow has
-// closed, for at most JoinCloseTimeout. A canceled JoinNode closes only once
-// its KubeadmJoin activity has returned, so after that no join request from it
-// can reach the agent. A wait that runs out is logged, not returned: the
-// cancel that follows is still worth making.
+// closed, for at most JoinCloseTimeout. A canceled JoinNode that recorded the
+// join-node-wait-for-kubeadm-join version closes only once its KubeadmJoin
+// activity has returned, so after that no join request from it can reach the
+// agent. A JoinNode that scheduled KubeadmJoin before that version existed
+// closes at once; its single attempt can outlive it only on a controller that
+// is shutting down. A wait that runs out is logged, not returned: the cancel
+// that follows is still worth making.
 func (a *Activities) waitForJoinWorkflowClosed(ctx context.Context, node db.Node, input WaitForKubeadmJoinIdleInput) {
 	if input.JoinWorkflowID == "" {
 		return

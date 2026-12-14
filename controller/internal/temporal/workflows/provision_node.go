@@ -557,7 +557,8 @@ func kubeadmJoinActivityOptions(ctx workflow.Context, boundJoinAttempt bool) wor
 	// A canceled JoinNode waits for KubeadmJoin to return, so once JoinNode
 	// has closed, no ExecuteKubeadmJoin can still reach the agent. Teardown
 	// relies on this before it cancels the agent's join. The heartbeat carries
-	// the cancel to the activity.
+	// the cancel to the activity. A history without this version doesn't
+	// wait: its KubeadmJoin was scheduled by the controller before this one.
 	if workflow.GetVersion(ctx, joinNodeWaitForKubeadmJoinChangeID, workflow.DefaultVersion, 1) != workflow.DefaultVersion {
 		activityOptions.HeartbeatTimeout = 2 * time.Minute
 		activityOptions.WaitForCancellation = true
