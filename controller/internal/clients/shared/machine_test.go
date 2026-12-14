@@ -330,6 +330,24 @@ func TestUnit_MachineAnnotationsCarrySpireAttestation(t *testing.T) {
 			wantMethod:   "tpm",
 			wantSpiffeOn: "false",
 		},
+		// The row carries tpm so the nodes table accepts it, but the annotation
+		// is what the NICo SPIFFE controller reads to skip a node with no agent.
+		"metadata service runs no agent and carries no method": {
+			node: db.Node{
+				ID: id, SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodTPM,
+				NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
+			},
+			wantMethod:   "",
+			wantSpiffeOn: "true",
+		},
+		"token exchange keeps the pinned method": {
+			node: db.Node{
+				ID: id, SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodTPM,
+				NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceTokenExchange, ""),
+			},
+			wantMethod:   "tpm",
+			wantSpiffeOn: "true",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			annotations := shared.MachineAnnotations(params.node)

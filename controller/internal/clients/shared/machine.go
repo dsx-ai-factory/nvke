@@ -268,13 +268,22 @@ func MachineAnnotations(node db.Node) map[string]string {
 	if node.NodeAgentTLSJWTEnabled {
 		mode += keys.MachineAgentConnectionJWTSuffix
 	}
+	// A node that gets its token from the metadata service runs no SPIRE agent,
+	// so its annotation is empty and the NICo SPIFFE controller skips it. Its row
+	// carries tpm only to satisfy the nodes table; read as an attestation method
+	// on the Machine it would make that controller register an agent identity for
+	// a node that has none.
+	attestationMethod := string(node.SpireAttestationMethod)
+	if node.UsesMetadataServiceToken() {
+		attestationMethod = ""
+	}
 	// The controller owns drain / kube Node removal in teardown workflows. Tell CAPI to skip its
 	// drain and volume-detach waits so Machine deletion is not blocked when the
 	// workload API is unreachable.
 	return map[string]string{
 		keys.MachineAgentConnection.String():               mode,
 		keys.MachineHostID.String():                        node.ID.String(),
-		keys.MachineSpireAttestationMethod.String():        string(node.SpireAttestationMethod),
+		keys.MachineSpireAttestationMethod.String():        attestationMethod,
 		keys.MachineSpiffeEnabled.String():                 strconv.FormatBool(node.SpiffeEnabled),
 		clusterv1.ExcludeNodeDrainingAnnotation:            "cwe-controlled",
 		clusterv1.ExcludeWaitForNodeVolumeDetachAnnotation: "cwe-controlled",
