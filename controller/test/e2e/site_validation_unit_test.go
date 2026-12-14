@@ -450,8 +450,6 @@ func TestUnit_SitePodProblemsStartupWindow(t *testing.T) {
 	active := batchv1.JobStatus{Active: 1}
 	complete := batchv1.JobStatus{Succeeded: 1, CompletionTime: &metav1.Time{}, Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}}
 	failed := batchv1.JobStatus{Failed: 1, Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"}}}
-	// pod is a pod of Job owner, created age ago, whose one container has the
-	// given probes.
 	pod := func(name, owner string, age time.Duration, startup, readiness *corev1.Probe, status corev1.PodStatus) corev1.Pod {
 		return corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{
