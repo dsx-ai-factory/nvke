@@ -225,7 +225,7 @@ func (s *clusterService) CreateCluster(ctx context.Context, req api.CreateCluste
 		dbCluster.PodCIDR = network.podCIDR
 		dbCluster.ServiceCIDR = network.serviceCIDR.String()
 
-		createdCluster, err = s.recordCluster(ctx, tx, dbCluster, req.Body.ControlPlaneConfig, false)
+		createdCluster, err = s.recordCluster(ctx, tx, dbCluster, req.Body, false)
 		if err != nil {
 			return err
 		}
@@ -267,9 +267,15 @@ func (s *clusterService) recordCluster(
 	ctx context.Context,
 	tx db.Tx,
 	dbCluster db.Cluster,
-	controlPlaneConfig *api.CreateClusterControlPlaneConfig,
+	req *api.CreateClusterRequest,
 	adopted bool,
 ) (db.Cluster, error) {
+	controlPlaneConfig := req.ControlPlaneConfig
+	loadBalancer, err := resolveLoadBalancerFromCreateRequest(req)
+	if err != nil {
+		return db.Cluster{}, fmt.Errorf("failed to resolve the load balancer: %w", err)
+	}
+
 	// Persist the desired count and max surge as columns up front; the config
 	// snapshot row is created after the cluster row exists (it needs the cluster ID).
 	if controlPlaneConfig != nil {
@@ -297,6 +303,7 @@ func (s *clusterService) recordCluster(
 			s.teleportCfg.NodePoolTeleportDefault(true),
 			createdCluster.ProviderType,
 		)
+		spec.LoadBalancer = dbLoadBalancerFromAPI(loadBalancer)
 		if err := db.CreateControlPlaneConfigRowIfChanged(ctx, tx, &createdCluster, spec, db.CreateControlPlaneConfigRowOpts{
 			ChangeReason: "cluster create controlPlaneConfig",
 		}); err != nil {
@@ -352,9 +359,12 @@ func (s *clusterService) preflightCheckCreateClusterRequest(
 	if err := validatePodCIDRCapacity(network.podCIDRPrefixes, desiredNodes, cpSurge); err != nil {
 		return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
 	}
-	controlPlaneVIP := strings.TrimSpace(req.ControlPlaneVIP)
-	if controlPlaneVIP != "" {
-		if err := network.validateControlPlaneVIP(controlPlaneVIP); err != nil {
+	apiEndpoint, err := getAPIEndpointFromCreateRequest(req)
+	if err != nil {
+		return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
+	}
+	if apiEndpoint != "" {
+		if err := network.validateAPIEndpoint(apiEndpoint); err != nil {
 			return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
 		}
 	}
@@ -487,7 +497,11 @@ func (s *clusterService) ValidateCreateClusterRequestFields(req *api.CreateClust
 	}); err != nil {
 		return fmt.Errorf("controlPlaneConfig: %w", err)
 	}
-	if err := s.validateControlPlaneCapacityChange(req.ControlPlaneVIP, 0, req.ControlPlaneConfig.DesiredCount); err != nil {
+	apiEndpoint, err := getAPIEndpointFromCreateRequest(req)
+	if err != nil {
+		return err
+	}
+	if err := s.validateControlPlaneCapacityChange(apiEndpoint, 0, req.ControlPlaneConfig.DesiredCount); err != nil {
 		return err
 	}
 
@@ -762,7 +776,7 @@ func (s *clusterService) UpdateCluster(ctx context.Context, req api.UpdateCluste
 			if err := ValidateKubernetesVersionSkewWithControlPlane(dbCluster.KubernetesVersion, *req.Body.ControlPlaneKubernetesVersion); err != nil {
 				return err
 			}
-			if err := s.validateControlPlaneUpgrade(dbCluster.ControlPlaneVIP); err != nil {
+			if err := s.validateControlPlaneUpgrade(dbCluster.APIEndpoint()); err != nil {
 				return err
 			}
 
@@ -1060,7 +1074,7 @@ func (s *clusterService) applyClusterControlPlaneConfigUpdate(ctx context.Contex
 		}
 	}
 	if err := s.validateControlPlaneRollout(
-		cluster.ControlPlaneVIP,
+		cluster.APIEndpoint(),
 		db.IsControlPlaneRolloutRequired(cluster.ControlPlaneConfig.ControlPlaneConfigSpec, controlPlaneConfigSpec),
 	); err != nil {
 		return err
@@ -1234,7 +1248,7 @@ func (s *clusterService) applyClusterLevelControlPlaneSpecUpdate(
 			return newBadRequestErrorf("controlPlaneConfig.desiredCount must be at least 1")
 		}
 		if err := s.validateControlPlaneCapacityChange(
-			cluster.ControlPlaneVIP,
+			cluster.APIEndpoint(),
 			cluster.ControlPlaneConfig.DesiredCount,
 			*req.DesiredCount,
 		); err != nil {
@@ -1395,6 +1409,7 @@ func apiControlPlaneConfigFromDB(cfg db.ControlPlaneConfig) *api.ControlPlaneCon
 		APIServer:                   apiComponentConfigFromDB(cfg.APIServerExtraArgs),
 		ControllerManager:           apiComponentConfigFromDB(cfg.ControllerManagerExtraArgs),
 		Scheduler:                   apiComponentConfigFromDB(cfg.SchedulerExtraArgs),
+		LoadBalancer:                apiLoadBalancerFromDB(cfg.LoadBalancer),
 	}
 }
 
@@ -1542,8 +1557,8 @@ func (s *clusterService) DeleteCluster(ctx context.Context, req api.DeleteCluste
 
 func APIClusterFromDB(dbCluster *db.Cluster) api.Cluster {
 	var controlPlaneVIP *string
-	if dbCluster.ControlPlaneVIP != "" {
-		controlPlaneVIP = &dbCluster.ControlPlaneVIP
+	if vip := dbCluster.ControlPlaneConfig.LoadBalancer.KubeVIPAddress(); vip != "" {
+		controlPlaneVIP = &vip
 	}
 	cpNodesRecycling := apiConditionFromDB(dbCluster.Conditions.CPNodesRecycling)
 	controlPlaneUpgrading := apiConditionFromDB(dbCluster.Conditions.ControlPlaneUpgrading)
@@ -1712,15 +1727,20 @@ func DBClusterFromAPI(req *api.CreateClusterRequest) (db.Cluster, error) {
 		enableCPNodeRecycling = *req.EnableCPNodeRecycling
 	}
 	cniPlugin := db.EffectiveCNIPlugin(db.CniPlugin(req.CniPlugin))
-	controlPlaneVIP := strings.TrimSpace(req.ControlPlaneVIP)
+	loadBalancer, err := resolveLoadBalancerFromCreateRequest(req)
+	if err != nil {
+		return db.Cluster{}, err
+	}
 
 	cluster := db.Cluster{
-		Name:                  req.Name,
-		CniPlugin:             cniPlugin,
-		CniVersion:            db.EffectiveCNIVersion(cniPlugin, cniVersion),
-		EtcdEncrypted:         req.EtcdEncrypted,
-		KubernetesVersion:     req.ControlPlaneKubernetesVersion,
-		ControlPlaneVIP:       controlPlaneVIP,
+		Name:              req.Name,
+		CniPlugin:         cniPlugin,
+		CniVersion:        db.EffectiveCNIVersion(cniPlugin, cniVersion),
+		EtcdEncrypted:     req.EtcdEncrypted,
+		KubernetesVersion: req.ControlPlaneKubernetesVersion,
+		// The deprecated column mirrors kube-vip only, so an older controller keeps
+		// working after a rollback.
+		LegacyControlPlaneVIP: dbLoadBalancerFromAPI(loadBalancer).KubeVIPAddress(),
 		TeleportEnabled:       teleportEnabled,
 		EnableCPNodeRecycling: enableCPNodeRecycling,
 

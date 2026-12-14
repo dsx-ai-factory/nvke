@@ -23,10 +23,18 @@ func TestSyncMissingControlPlaneConfigsFromCPNodePools(t *testing.T) {
 	dbImpl := db.NewDB(bunDB)
 
 	imported := newValidCluster(withName("imported-site"))
+	imported.LegacyControlPlaneVIP = "10.0.0.11"
 	_, err := bunDB.NewInsert().Model(&imported).Exec(ctx)
 	require.NoError(t, err)
 	importedPool := importedControlPlanePool(imported.ID, 1)
 	_, err = bunDB.NewInsert().Model(&importedPool).Exec(ctx)
+	require.NoError(t, err)
+
+	importedNoVIP := newValidCluster(withName("imported-site-no-vip"))
+	_, err = bunDB.NewInsert().Model(&importedNoVIP).Exec(ctx)
+	require.NoError(t, err)
+	importedNoVIPPool := importedControlPlanePool(importedNoVIP.ID, 1)
+	_, err = bunDB.NewInsert().Model(&importedNoVIPPool).Exec(ctx)
 	require.NoError(t, err)
 
 	alreadySynced := newValidCluster(withName("already-synced"))
@@ -73,6 +81,12 @@ func TestSyncMissingControlPlaneConfigsFromCPNodePools(t *testing.T) {
 	require.NotNil(t, healed.ControlPlaneConfig.Nico)
 	assert.Equal(t, "nvke-sc-os", healed.ControlPlaneConfig.Nico.Release)
 	assert.Equal(t, "nvke-sc-cp", healed.ControlPlaneConfig.Nico.ConfigProfile)
+	assert.Equal(t, "10.0.0.11", healed.ControlPlaneConfig.APIEndpoint())
+	assert.True(t, healed.ControlPlaneConfig.HasManagedKubeVIP())
+
+	healedNoVIP, err := dbImpl.GetCluster(ctx, importedNoVIP.ID)
+	require.NoError(t, err)
+	assert.Equal(t, &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}}, healedNoVIP.ControlPlaneConfig.LoadBalancer)
 
 	unchanged, err := dbImpl.GetCluster(ctx, alreadySynced.ID)
 	require.NoError(t, err)

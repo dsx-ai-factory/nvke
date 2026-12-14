@@ -56,7 +56,7 @@ func (r *reconciler) reconcileNodesNeedingRollout(
 		target := cluster.ControlPlaneConfig.DesiredCount + cp.surgeBudget()
 		if deficit := target - cp.countControllerManagedNodes(); deficit > 0 {
 			if r.controlPlaneReplacementBlocked(cluster) {
-				logger.Warn("Skipping control plane scale-up because controlPlaneVIP is not configured",
+				logger.Warn("Skipping control plane scale-up because the cluster has no API endpoint configured",
 					"nodesNeedingRolloutCount", len(nodesNeedingRollout))
 				return false, nil
 			}

@@ -264,22 +264,20 @@ func TestUnit_BuildNicoVMSRequestControlPlaneVIP(t *testing.T) {
 		SiteID:            "a1b2c3d4-0001-4000-8000-000000000001",
 		VpcID:             "a1b2c3d4-0002-4000-8000-000000000001",
 		ControlPlane: ControlPlane{
-			Pools: []NodePoolSpec{{
-				Name:                  "control-plane",
-				NodeNamePrefix:        "cp",
-				DesiredNodeCount:      1,
-				InstanceTypeID:        "a1b2c3d4-0005-4000-8000-000000000001",
-				VpcPrefixIDs:          []string{"a1b2c3d4-0004-4000-8000-000000000001"},
-				SSHKeyGroupIDs:        []string{"a1b2c3d4-0006-4000-8000-000000000001"},
-				Release:               "nvke-nico-vms-24.04-amd64-fde",
-				ConfigProfile:         "nico-vms-cp",
-				DiskSelectionStrategy: "smallest",
-			}},
+			Config: &ControlPlaneConfigSpec{
+				DesiredCount:         1,
+				InstanceTypeID:       "a1b2c3d4-0005-4000-8000-000000000001",
+				Release:              "nvke-nico-vms-24.04-amd64-fde",
+				ConfigProfile:        "nico-vms-cp",
+				VpcPrefixIDs:         []string{"a1b2c3d4-0004-4000-8000-000000000001"},
+				SSHKeyGroupIDs:       []string{"a1b2c3d4-0006-4000-8000-000000000001"},
+				SystemReservedMemory: "1Gi",
+			},
 		},
 	}
 
 	tests := map[string]parameters{
-		"preserves explicit VIP": {
+		"sends an explicit VIP as loadBalancer.kubeVIP": {
 			spec: func() ClusterSpec {
 				spec := baseSpec
 				spec.ControlPlane.ControlPlaneVIP = "172.31.0.10"
@@ -287,7 +285,7 @@ func TestUnit_BuildNicoVMSRequestControlPlaneVIP(t *testing.T) {
 			}(),
 			wantVIP: "172.31.0.10",
 		},
-		"preserves empty VIP": {
+		"sends no load balancer without a VIP": {
 			spec:    baseSpec,
 			wantVIP: "",
 		},
@@ -299,8 +297,18 @@ func TestUnit_BuildNicoVMSRequestControlPlaneVIP(t *testing.T) {
 			if err != nil {
 				t.Fatalf("buildNicoVMSRequest failed: %v", err)
 			}
-			if req.ControlPlaneVIP != params.wantVIP {
-				t.Fatalf("ControlPlaneVIP = %q, want %q", req.ControlPlaneVIP, params.wantVIP)
+			if req.ControlPlaneVIP != "" {
+				t.Fatalf("the deprecated ControlPlaneVIP = %q, want it unset", req.ControlPlaneVIP)
+			}
+			loadBalancer := req.ControlPlaneConfig.LoadBalancer
+			if params.wantVIP == "" {
+				if loadBalancer != nil {
+					t.Fatalf("LoadBalancer = %+v, want nil", loadBalancer)
+				}
+				return
+			}
+			if loadBalancer == nil || loadBalancer.KubeVIP == nil || loadBalancer.KubeVIP.Vip != params.wantVIP {
+				t.Fatalf("LoadBalancer = %+v, want kubeVIP %q", loadBalancer, params.wantVIP)
 			}
 		})
 	}
