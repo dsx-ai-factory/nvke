@@ -6,6 +6,8 @@ Use the NVKE API on the [management VM](capg-install.md) to create one control-p
 
 Use this setup only for development and evaluation. Google Cloud is outside NVKE's [supported infrastructure providers](../../docs/operate/infrastructure-providers.md).
 
+[What is NVKE](../../docs/overview/what-is-nvke.md) introduces workload clusters, node pools, and the node agent. The node agent (`nvke-agent`) is the service on each node that runs kubeadm and installs the cluster's components when the NVKE controller asks. The timings and failure notes on this page come from the test runs described in [What has been tested](README.md#what-has-been-tested). This page calls those runs "the evaluation".
+
 The example names the workload cluster `example-wl`. Budget for the following resources in addition to the management VM.
 
 | Resource | Name | Purpose |
@@ -101,7 +103,7 @@ Each Ubuntu VM downloads the node agent during its first boot. Serve the archive
 
 The cluster request carries a script for cloud-init to run as root on each VM. NVKE includes it in the machine's bootstrap data. CAPG supplies that data through instance metadata. The controller retries while the VM starts and the script installs the agent.
 
-The script prepares the [node prerequisites](../../docs/operate/prepare-nodes.md) for this evaluation.
+The script prepares the [node prerequisites](../../docs/operate/prepare-nodes.md) for this setup.
 
 | The script installs | Why |
 |---|---|
@@ -348,15 +350,15 @@ The request describes the infrastructure in three places. The top-level `infra.c
 
    Review the CAPG settings before you submit the request.
 
-   | Setting | Why it matters |
-   |---|---|
-   | `network.mtu: 1500` | Match the MTU of the VPC you created. |
-   | `subnets` with a name and no `cidrBlock` | Refer to the existing subnet. Check the spelling against Google Cloud. |
-   | `firewall.defaultRulesManagement: Unmanaged` | Use the firewall rules you created. CAPG doesn't need to create the default rules. |
-   | `loadBalancerType: Internal` | Keep the load balancer private. |
-   | `failureDomains` | Use the selected zone for the cluster. |
-   | `serviceAccounts.email` | Attach the workload node account instead of the project's default account. |
-   | `block-project-ssh-keys: "TRUE"` | Ignore project-wide SSH keys. The request supplies no instance keys. This setting alone doesn't disable every SSH access method. |
+   | Setting | Why it matters | Without it |
+   |---|---|---|
+   | `network.mtu: 1500` | Match the MTU of the VPC you created. | CAPG fills in 1460, and the request describes a network that doesn't exist. |
+   | `subnets` with a name and no `cidrBlock` | Refer to the existing subnet. Check the spelling against Google Cloud. | With a `cidrBlock`, a mistyped name creates a new subnet. With no `cidrBlock`, the same mistake fails the create. |
+   | `firewall.defaultRulesManagement: Unmanaged` | Use the firewall rules you created. | CAPG tries to create two firewall rules. The management VM's service account has no permission to create them. |
+   | `loadBalancerType: Internal` | Keep the load balancer private. | CAPG builds an external load balancer for the Kubernetes API server. |
+   | `failureDomains` | Use the selected zone for the cluster. | CAPG can place machines in any zone of the region. |
+   | `serviceAccounts.email` | Attach the workload node account, which this guide grants no project roles. | The nodes get the project's default service account, and a pod can read that account's token from the metadata server. |
+   | `block-project-ssh-keys: "TRUE"` | Ignore project-wide SSH keys. The request supplies no instance keys. This setting alone doesn't disable every SSH access method. | Google Cloud applies the project's SSH keys to the nodes. |
 
    The request names no credential. CAPG acts as the management VM's service account.
 
@@ -402,7 +404,7 @@ The request describes the infrastructure in three places. The top-level `infra.c
    nvkectl get clusters
    ```
 
-   An earlier evaluation took about three minutes. CAPG created the load balancer and VMs, then cloud-init prepared the nodes. The NVKE controller used the node agents to initialize the control plane and join the workers.
+   In the evaluation, the create took about three minutes. CAPG created the load balancer and VMs, then cloud-init prepared the nodes. The NVKE controller used the node agents to initialize the control plane and join the workers.
 
    CAPG briefly logged `Invalid value for field 'zone'` for workers in that run. If the error persists, check the zone and the CAPG log. Don't assume it will clear.
 
@@ -499,7 +501,7 @@ The controller initiates the connection to each node agent. If the first call ar
    kubectl --kubeconfig "$WL_KUBECONFIG" get nodes -o wide
    ```
 
-   Expect one control-plane node and two workers, all `Ready`. In the earlier evaluation this took about a minute after installing Cilium.
+   Expect one control-plane node and two workers, all `Ready`. In the evaluation, this took about a minute after installing Cilium.
 
 2. Check the pods.
 

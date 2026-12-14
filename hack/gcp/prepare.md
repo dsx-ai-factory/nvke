@@ -4,6 +4,8 @@ Build NVIDIA Kubernetes Engine (NVKE) on the Compute Engine VM that will host yo
 
 Use a dedicated project for development or evaluation. Google Cloud is outside NVKE's [supported providers](../../docs/operate/infrastructure-providers.md). For a production deployment, start with [Plan your installation](../../docs/operate/plan-installation.md).
 
+[What is NVKE](../../docs/overview/what-is-nvke.md) introduces the management cluster and the other NVKE components named in this guide. The timings and failure notes on this page come from the test runs described in [What has been tested](README.md#what-has-been-tested). This page calls those runs "the evaluation".
+
 The examples use `example-nvke` as the resource prefix.
 
 | Resource | Name | Purpose |
@@ -54,7 +56,7 @@ Run the commands in this section on your workstation. Every `gcloud` command nam
 
 2. Create the network, subnet, and NAT gateway.
 
-   Keep `--mtu=1500`. With the default maximum transmission unit (MTU) of 1460, the management cluster's OVN-Kubernetes pod network failed to start during evaluation and bootstrap timed out.
+   Keep `--mtu=1500`. With the default maximum transmission unit (MTU) of 1460, the management cluster's OVN-Kubernetes pod network failed to start in the evaluation and bootstrap timed out.
 
    ```bash
    gcloud --project "$PROJECT" compute networks create "$PREFIX" \
@@ -88,7 +90,7 @@ Run the commands in this section on your workstation. Every `gcloud` command nam
      --source-ranges=35.191.0.0/16,130.211.0.0/22
    ```
 
-   The first rule allows IAP to reach port 22 on VMs tagged `$PREFIX-ssh`. The second allows all traffic from the subnet, including calls to the node agent on port 15005. The third allows Google Cloud health checks to reach port 6443 on workload nodes.
+   The first rule allows IAP to reach port 22 on VMs tagged `$PREFIX-ssh`. The second allows all traffic from the subnet, including the NVKE controller's calls to the node agent on port 15005. The node agent (`nvke-agent`) is the service on each node that runs kubeadm and installs the cluster's components when the controller asks. The third allows Google Cloud health checks to reach port 6443 on workload nodes.
 
 4. Create the management and workload service accounts. Allow the management account to attach the workload account to new VMs.
 
@@ -190,18 +192,29 @@ Run the remaining setup commands on the VM as root. Use a Bash shell. The image 
    apt-get install -y build-essential git dpkg-dev tmux jq curl ca-certificates gnupg python3 python3-yaml
    ```
 
-   Run `tmux new -s nvke`. Inside that session, clone NVKE and confirm the checkout contains the [bootstrap fix](https://github.com/dsx-ai-factory/nvke/pull/2719). Without it, the controller can fail to register the first node when mutual TLS is disabled.
+2. Start a `tmux` session. Run the remaining steps inside it.
+
+   ```bash
+   tmux new -s nvke
+   ```
+
+3. Clone NVKE and record the revision that `git rev-parse` prints, for troubleshooting.
 
    ```bash
    install -d -m 700 /root/nvke-site
    git clone https://github.com/dsx-ai-factory/nvke.git /root/nvke-site/nvke
    cd /root/nvke-site/nvke
    git rev-parse HEAD
+   ```
+
+4. Confirm that the checkout contains the [bootstrap fix](https://github.com/dsx-ai-factory/nvke/pull/2719) and the three helper files. Without the fix, the controller can fail to register the first node when mutual TLS is disabled.
+
+   ```bash
    git merge-base --is-ancestor 34953af1849309e06c973e0fb334856039a1953b HEAD && echo "Bootstrap fix present"
    ls hack/gcp/{short-hostname.sh,ovs-bridge.sh,controller-capg-rbac.yaml}
    ```
 
-   Record the revision for troubleshooting. If `Bootstrap fix present` is missing, stop and choose a revision that includes the fix.
+   If `Bootstrap fix present` is missing, stop and choose a revision that includes the fix.
 
    **Only if the three helpers are missing while the guide is under review**, fetch the guide branch and compare the printed commit with the revision you reviewed in [PR #2732](https://github.com/dsx-ai-factory/nvke/pull/2732).
 
@@ -216,7 +229,7 @@ Run the remaining setup commands on the VM as root. Use a Bash shell. The image 
    git restore --source=FETCH_HEAD --worktree -- hack/gcp/short-hostname.sh hack/gcp/ovs-bridge.sh hack/gcp/controller-capg-rbac.yaml
    ```
 
-2. Read the tool versions and checksums the checkout pins.
+5. Read the tool versions and checksums the checkout pins.
 
    ```bash
    cd /root/nvke-site/nvke
@@ -227,59 +240,59 @@ Run the remaining setup commands on the VM as root. Use a Bash shell. The image 
    export GO_VERSION="$(awk '/^go / {print $2; exit}' go.work)"
    ```
 
-   Use these versions throughout the build. In a new shell, repeat step 2 to restore the variables. See [Supported platforms and versions](../../docs/overview/supported-platforms.md) for context.
+   Use these versions throughout the build. In a new shell, repeat this step to restore the variables. See [Supported platforms and versions](../../docs/overview/supported-platforms.md) for context.
 
-   **Stop on any download or checksum error.** Check for `OK` from each `sha256sum` command before installing or extracting that file. Run each check separately from the install command.
+   **Stop on any download or checksum error.** Each `sha256sum` check is joined to the command that installs or extracts the file, so a file that fails its check isn't installed. Look for `OK` from each check. If a check prints `FAILED` or an error, stop, delete the download, and repeat the step.
 
-3. Install Go.
+6. Install Go.
 
    ```bash
    GO_ARCHIVE="go$GO_VERSION.linux-amd64.tar.gz"
    GO_SHA256="$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' |
      jq -r --arg f "$GO_ARCHIVE" '.[].files[] | select(.filename == $f) | .sha256')"
    curl -fsSLo "/tmp/$GO_ARCHIVE" "https://go.dev/dl/$GO_ARCHIVE"
-   echo "$GO_SHA256  /tmp/$GO_ARCHIVE" | sha256sum -c -
-   tar -C /usr/local -xzf "/tmp/$GO_ARCHIVE"
-   ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
+   echo "$GO_SHA256  /tmp/$GO_ARCHIVE" | sha256sum -c - &&
+     tar -C /usr/local -xzf "/tmp/$GO_ARCHIVE" &&
+     ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
    ```
 
-4. Install `kind`, `kubectl`, `clusterctl` and Helm.
+7. Install `kind`, `kubectl`, `clusterctl` and Helm.
 
    ```bash
    curl -fsSLo /tmp/kind "https://kind.sigs.k8s.io/dl/$KIND_VERSION/kind-linux-amd64"
-   echo "$KIND_SHA256_AMD64  /tmp/kind" | sha256sum -c -
-   install -m 0755 /tmp/kind /usr/local/bin/kind
+   echo "$KIND_SHA256_AMD64  /tmp/kind" | sha256sum -c - &&
+     install -m 0755 /tmp/kind /usr/local/bin/kind
 
    curl -fsSLo /tmp/kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
-   echo "$KUBECTL_SHA256_AMD64  /tmp/kubectl" | sha256sum -c -
-   install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
+   echo "$KUBECTL_SHA256_AMD64  /tmp/kubectl" | sha256sum -c - &&
+     install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
 
    curl -fsSLo /tmp/clusterctl \
      "https://github.com/kubernetes-sigs/cluster-api/releases/download/$CAPI_VERSION/clusterctl-linux-amd64"
-   echo "$CLUSTERCTL_SHA256_AMD64  /tmp/clusterctl" | sha256sum -c -
-   install -m 0755 /tmp/clusterctl /usr/local/bin/clusterctl
+   echo "$CLUSTERCTL_SHA256_AMD64  /tmp/clusterctl" | sha256sum -c - &&
+     install -m 0755 /tmp/clusterctl /usr/local/bin/clusterctl
 
    HELM_ARCHIVE="helm-$HELM_VERSION-linux-amd64.tar.gz"
    curl -fsSLo "/tmp/$HELM_ARCHIVE" "https://get.helm.sh/$HELM_ARCHIVE"
-   echo "$(curl -fsSL "https://get.helm.sh/$HELM_ARCHIVE.sha256sum" | cut -d' ' -f1)  /tmp/$HELM_ARCHIVE" | sha256sum -c -
-   tar -C /tmp -xzf "/tmp/$HELM_ARCHIVE" linux-amd64/helm
-   install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+   echo "$(curl -fsSL "https://get.helm.sh/$HELM_ARCHIVE.sha256sum" | cut -d' ' -f1)  /tmp/$HELM_ARCHIVE" | sha256sum -c - &&
+     tar -C /tmp -xzf "/tmp/$HELM_ARCHIVE" linux-amd64/helm &&
+     install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
    ```
 
    The node agent also runs `helm`, to install the Container Network Interface (CNI) plugin's chart during the bootstrap.
 
-5. Set up a dedicated containerd for image builds and the temporary seed cluster.
+8. Set up a dedicated containerd for image builds and the temporary seed cluster.
 
-   This VM will run two containerd instances. Install the build instance now with `nerdctl` and `buildkitd`. The [installation guide](capg-install.md#prepare-the-vm-as-a-node) sets up the other instance for the kubelet. Separate sockets, data directories, and CNI configuration keep the build tools from changing the node's network.
+   This VM will run two containerd instances. Install the build instance now with `nerdctl` and `buildkitd`. During bootstrap, `nvkectl` starts the seed cluster on the build instance, uses it to form the management cluster, and then removes it. The [installation guide](capg-install.md#prepare-the-vm-as-a-node) sets up the other instance for the kubelet. Separate sockets, data directories, and CNI configuration keep the build tools from changing the node's network.
 
    ```bash
    NERDCTL_ARCHIVE="nerdctl-full-$NERDCTL_VERSION-linux-amd64.tar.gz"
    curl -fsSLo "/tmp/$NERDCTL_ARCHIVE" \
      "https://github.com/containerd/nerdctl/releases/download/v$NERDCTL_VERSION/$NERDCTL_ARCHIVE"
-   echo "$NERDCTL_FULL_SHA256_AMD64  /tmp/$NERDCTL_ARCHIVE" | sha256sum -c -
    install -d /opt/nerdctl-full /etc/containerd-nerdctl /var/lib/containerd-nerdctl \
      /run/containerd-nerdctl /run/buildkit-nerdctl /etc/nerdctl
-   tar -C /opt/nerdctl-full -xzf "/tmp/$NERDCTL_ARCHIVE"
+   echo "$NERDCTL_FULL_SHA256_AMD64  /tmp/$NERDCTL_ARCHIVE" | sha256sum -c - &&
+     tar -C /opt/nerdctl-full -xzf "/tmp/$NERDCTL_ARCHIVE"
    ln -sf /opt/nerdctl-full/bin/nerdctl /opt/nerdctl-full/bin/buildctl /usr/local/bin/
    /opt/nerdctl-full/bin/containerd config default | sed \
      -e 's#^root = .*#root = "/var/lib/containerd-nerdctl"#' \
@@ -357,7 +370,7 @@ Run the remaining setup commands on the VM as root. Use a Bash shell. The image 
 
    `nerdctl info` prints the server's version without an error. The `cni_netconfpath` line keeps nerdctl's network configuration out of `/etc/cni/net.d`, which the node's containerd reads. The bootstrap stops if it finds nerdctl's files there.
 
-6. Raise the inotify limits. The VM runs the seed cluster and the management cluster at once during the bootstrap.
+9. Raise the inotify limits. The VM runs the seed cluster and the management cluster at once during the bootstrap.
 
    ```bash
    cat > /etc/sysctl.d/90-nvke-gcp-inotify.conf <<'EOF'
@@ -437,11 +450,11 @@ Run these checks on the VM.
 
 ## Remove the project resources
 
-Use this section only when you're finished with the evaluation. To keep going, [install the management plane](capg-install.md).
+Use this section only when you're finished with this setup. To keep going, [install the management plane](capg-install.md).
 
 1. If you created workload clusters, [delete them through NVKE](tenant-create-cilium.md#delete-the-cluster) from the management VM. Wait for `nvkectl get clusters` to show no clusters and check Google Cloud for remaining resources. Keep the VM and its IAM bindings until CAPG finishes cleanup. Otherwise, billable resources can remain.
 
-2. On your workstation, stop the IAP tunnel. In the terminal where you [set the project variables](#prepare-the-project), confirm `PROJECT`, `ZONE`, and `PREFIX` identify the evaluation resources. Then delete the management VM.
+2. On your workstation, stop the IAP tunnel. In the terminal where you [set the project variables](#prepare-the-project), confirm `PROJECT`, `ZONE`, and `PREFIX` identify the resources you created with this guide. Then delete the management VM.
 
    ```bash
    gcloud --project "$PROJECT" compute instances delete "$PREFIX-mgmt" --zone="$ZONE"
@@ -477,7 +490,7 @@ Use this section only when you're finished with the evaluation. To keep going, [
    gcloud --project "$PROJECT" compute networks delete "$PREFIX"
    ```
 
-5. On your workstation, check the contents of `$KEY_DIR`. Remove only the SSH key pair, `ssh-keys.txt`, and `known_hosts` created for this evaluation. Remove the directory if it's empty.
+5. On your workstation, check the contents of `$KEY_DIR`. Remove only the SSH key pair, `ssh-keys.txt`, and `known_hosts` created for this setup. Remove the directory if it's empty.
 
 ## Next steps
 

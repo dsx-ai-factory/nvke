@@ -4,6 +4,8 @@ Turn the VM from [Prepare a Google Cloud project and VM](prepare.md) into a one-
 
 When you finish, the NVKE API should respond on the VM and list no workload clusters. The [next guide](tenant-create-cilium.md) shows how to submit a cluster request with CAPG manifests.
 
+[What is NVKE](../../docs/overview/what-is-nvke.md) introduces the management cluster, the seed cluster, and the node agent. The node agent (`nvke-agent`) is the service on each node that runs kubeadm and installs the cluster's components when the NVKE controller asks. The timings and failure notes on this page come from the test runs described in [What has been tested](README.md#what-has-been-tested). This page calls those runs "the evaluation".
+
 > **For evaluation only.** One VM holds the cluster and its database. The node agent accepts plaintext calls, the NVKE API has no authentication, and pods can use the VM's Google Cloud permissions. Run only trusted workloads. For a production installation, see [Plan your installation](../../docs/operate/plan-installation.md).
 
 ## Before you begin
@@ -16,7 +18,7 @@ This guide uses the `infra` option so that the request supplies its own Cluster 
 
 ## Prepare the VM as a node
 
-Start with the stock Ubuntu VM. Install the components that an [NVKE node image](../../docs/operate/prepare-nodes.md#what-the-image-provides) would normally provide. This evaluation disables mutual TLS in both the node agent and `nvkectl bootstrap site`.
+Start with the stock Ubuntu VM. Install the components that an [NVKE node image](../../docs/operate/prepare-nodes.md#what-the-image-provides) would normally provide. This setup disables mutual TLS in both the node agent and `nvkectl bootstrap site`.
 
 1. Give the VM a short static hostname.
 
@@ -81,15 +83,17 @@ Start with the stock Ubuntu VM. Install the components that an [NVKE node image]
    sed -i '/\bswap\b/s/^/#/' /etc/fstab
    ```
 
-5. Install the Container Network Interface (CNI) binaries used in the evaluation. Check for `OK` before extracting the archive. The evaluation didn't test skipping this step.
+5. Install the Container Network Interface (CNI) binaries used in the evaluation. The check is joined to the extraction, so an archive that fails its check isn't extracted. Look for `OK`.
+
+   The `kubelet` package already installs these plugins through its `kubernetes-cni` dependency. This step replaces them with `v1.6.0`, the version the evaluation ran. Skipping the step is untested.
 
    ```bash
    CNI_ARCHIVE=cni-plugins-linux-amd64-v1.6.0.tgz
    CNI_URL=https://github.com/containernetworking/plugins/releases/download/v1.6.0
    curl -fsSLo "/tmp/$CNI_ARCHIVE" "$CNI_URL/$CNI_ARCHIVE"
-   echo "$(curl -fsSL "$CNI_URL/$CNI_ARCHIVE.sha256" | cut -d' ' -f1)  /tmp/$CNI_ARCHIVE" | sha256sum -c -
    install -d /opt/cni/bin
-   tar -C /opt/cni/bin -xzf "/tmp/$CNI_ARCHIVE"
+   echo "$(curl -fsSL "$CNI_URL/$CNI_ARCHIVE.sha256" | cut -d' ' -f1)  /tmp/$CNI_ARCHIVE" | sha256sum -c - &&
+     tar -C /opt/cni/bin -xzf "/tmp/$CNI_ARCHIVE"
    ```
 
 6. Install Open vSwitch and the two OVN-Kubernetes packages you built.
@@ -176,8 +180,18 @@ OVN-Kubernetes needs the VM's address and default route on an Open vSwitch bridg
    |---|---|
    | `DONE` | Confirm that the default route uses the bridge (for example, `brens4`), the bridge and uplink have the same MAC address and MTU 1500, and the metadata server returns the VM name. Only then continue to bootstrap. |
    | `ROLLED BACK` | The helper reported a successful rollback. Check that the original interface has the default route and the metadata server responds. Resolve the logged error before trying `apply` again. |
-   | `ROLLBACK INCOMPLETE` | Stop. Identify the failed operation in the log and inspect `/etc/netplan/` and the saved state directory. The helper may already have moved the files back and removed its bridge record. A second `rollback` can have nothing left to restore. |
+   | `ROLLBACK INCOMPLETE` | Stop, and don't bootstrap. The log line before this entry names the operation that failed. Use the next table to choose what to do. |
    | No final entry | Check `status` again. The helper allows two minutes from `applying` for the bridge checks. Network commands and rollback can take longer. A quiet log alone doesn't tell you whether the process exited. |
+
+   After `ROLLBACK INCOMPLETE`, find the failed operation in the log.
+
+   | Logged line | State the helper left | What to do |
+   |---|---|---|
+   | `could not move the saved netplan files back; nothing else changed` | The original netplan files are still in `/var/lib/nvke-gcp-ovs-bridge/`, and the bridge configuration is still in `/etc/netplan/`. | Resolve the cause, then run `ovs-bridge.sh rollback`. |
+   | `ovs-vsctl could not delete` followed by the bridge name | The original netplan files are back in `/etc/netplan/`. The helper kept its record of the bridge. | Run `ovs-bridge.sh rollback` again to retry the deletion. |
+   | `netplan generate failed` or `netplan apply failed` | The original netplan files are back in `/etc/netplan/`, and the helper's own netplan file is removed. If the helper also deleted the bridge, `ovs-bridge.sh rollback` stops with `nothing to roll back`. | Fix the netplan error, then run `netplan apply`. Run `ovs-bridge.sh status` and check that the original interface has the default route and the metadata server responds. |
+
+   If the log names none of these operations, compare the state below `== now` with the `before:` entry at the top of the log. The evaluation didn't run any of these recoveries. If they don't restore the network, rebuilding the VM, described in the next step, starts again from a known state.
 
 3. If there's no final entry after two minutes, check whether the detached process is still running.
 
@@ -214,7 +228,7 @@ OVN-Kubernetes needs the VM's address and default route on an Open vSwitch bridg
 
    The command writes `example-mgmt.kubeconfig`, a break-glass administrator kubeconfig, and `example-mgmt-etcd-encryption-key.json`, the etcd encryption key, to the working directory. Both are secrets. Move the key file off the VM and keep it with the cluster's other credentials, as the command's output says.
 
-   If progress stalls, open another root shell and follow [Bootstrap diagnostics](../../docs/operate/troubleshoot.md#bootstrap-diagnostics) to get the **seed cluster's** kubeconfig. Use that kubeconfig to inspect the [controller logs](../../docs/operate/troubleshoot.md#management-plane-logs). If the command exits with an error, follow [If the bootstrap fails](../../docs/operate/bootstrap-management-cluster.md#if-the-bootstrap-fails) before retrying.
+   If the command prints nothing new for more than ten minutes, open another root shell and follow [Bootstrap diagnostics](../../docs/operate/troubleshoot.md#bootstrap-diagnostics) to get the **seed cluster's** kubeconfig. Use that kubeconfig to inspect the [controller logs](../../docs/operate/troubleshoot.md#management-plane-logs). If the command exits with an error, follow [If the bootstrap fails](../../docs/operate/bootstrap-management-cluster.md#if-the-bootstrap-fails) before retrying.
 
 3. Check the node.
 
@@ -425,7 +439,7 @@ The VM now runs Kubernetes and its pod network. Install the remaining components
    | `image.repository`, `image.tag`, `image.pullPolicy` | The image you built, `IfNotPresent` | The node uses the copy in its containerd. |
    | `supportedInfraProviders` | `infra` | The NVKE API accepts a request that carries Cluster API manifests, here CAPG's. |
    | `capi.rbac.nico`, `capi.rbac.launchLayer`, `controllers.nico.enabled` | `false` | Skip the provider-specific permissions for NICo and LaunchLayer and disable the NICo controller. |
-   | `spiffe.enabled`, `nvkeOIDCAuth.enabled` | `false` | Use plaintext node agent connections and disable API authentication in this evaluation. |
+   | `spiffe.enabled`, `nvkeOIDCAuth.enabled` | `false` | Use plaintext node agent connections and disable API authentication in this setup. |
    | `cni.installAfterInit` | `true` | Schedule managed CNI installation after `kubeadm init`. A request with `cniPlugin: none` still leaves networking to you. |
    | `secrets.createDbSecret` | `true` | The chart keeps the database connection string in a Secret. |
 
@@ -455,7 +469,7 @@ The VM now runs Kubernetes and its pod network. Install the remaining components
      --values-for temporal=/root/nvke-site/values/temporal.yaml
    ```
 
-   The script applies the namespaces and runs `helm upgrade --install` for the charts in order. Look for `STATUS: deployed` for `postgresql`, `temporal`, and `nvke-controller`. You can skip the chart's port-forward instructions because you'll call the API from the VM.
+   The script applies the namespaces and runs `helm upgrade --install` for the charts in order. Look for `STATUS: deployed` for `postgresql`, `temporal`, and `nvke-controller`. In the evaluation, the install took about a minute. You can skip the chart's port-forward instructions because you'll call the API from the VM.
 
 9. Grant the NVKE controller permission to manage CAPG resources.
 
