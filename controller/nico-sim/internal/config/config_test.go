@@ -5,6 +5,7 @@ package config
 import (
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -25,4 +26,18 @@ func TestParseContainerNodeShmSize(t *testing.T) {
 			require.Equal(t, tc.want, cfg.ContainerNodeShmSize)
 		})
 	}
+}
+
+func TestEnvOrDefaultTrimsWhitespace(t *testing.T) {
+	t.Setenv("NICO_TEST_STR", " value ")
+	t.Setenv("NICO_TEST_INT", " 7 ")
+	t.Setenv("NICO_TEST_DUR", " 5s ")
+
+	require.Equal(t, "value", envOrDefault("NICO_TEST_STR", "d"))
+	n, err := envOrDefaultInt("NICO_TEST_INT", 1)
+	require.NoError(t, err)
+	require.Equal(t, 7, n)
+	d, err := envOrDefaultDuration("NICO_TEST_DUR", "1s")
+	require.NoError(t, err)
+	require.Equal(t, 5*time.Second, d)
 }
