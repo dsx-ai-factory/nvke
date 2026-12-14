@@ -1,6 +1,6 @@
 module github.com/dsx-ai-factory/nvke/management-engine
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/dsx-ai-factory/cluster-api-provider-nico v0.2.0
@@ -105,7 +105,7 @@ require (
 	go.yaml.in/yaml/v4 v4.0.0 // indirect
 	golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect

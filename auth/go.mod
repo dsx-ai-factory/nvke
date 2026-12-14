@@ -1,6 +1,6 @@
 module github.com/dsx-ai-factory/nvke/auth
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/cedar-policy/cedar-go v1.9.3
@@ -29,7 +29,7 @@ require (
 	go.yaml.in/yaml/v2 v2.4.5 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect

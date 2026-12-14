@@ -1,6 +1,6 @@
 module github.com/dsx-ai-factory/nvke/controller/nico-sim
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/NVIDIA/infra-controller/rest-api/sdk/standard v0.0.0-20261015145118-9ff268b2d54c
@@ -13,7 +13,7 @@ require (
 	github.com/uptrace/bun/dialect/sqlitedialect v1.3.0
 	github.com/vishvananda/netlink v1.3.1
 	go.yaml.in/yaml/v4 v4.0.0
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 )
 
 require (
