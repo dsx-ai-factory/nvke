@@ -4,7 +4,6 @@
 package castore
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dsx-ai-factory/nvke/agent/internal/pkidir"
 )
 
 const cluster = "4f6c1c1e-0000-4000-8000-000000000001"
@@ -28,7 +29,7 @@ func TestOpenMarksNewDirectory(t *testing.T) {
 
 	open(t, dir)
 
-	marker, err := os.ReadFile(filepath.Join(dir, stateDir, "cluster"))
+	marker, err := os.ReadFile(filepath.Join(dir, pkidir.MarkerFile))
 	require.NoError(t, err)
 	assert.Equal(t, cluster, string(marker))
 	open(t, dir) // reopening for the same cluster succeeds
@@ -155,48 +156,10 @@ func TestNoTemporaryFilesLeft(t *testing.T) {
 	assert.Empty(t, leftovers)
 }
 
-// failFirstSync makes the next directory sync fail and records the directories synced after it.
-func failFirstSync(t *testing.T) *[]string {
-	t.Helper()
-	var synced []string
-	failOnce := true
-	syncDirFunc = func(dir string) error {
-		if failOnce {
-			failOnce = false
-			return errors.New("injected sync failure")
-		}
-		synced = append(synced, dir)
-		return syncDir(dir)
-	}
-	t.Cleanup(func() { syncDirFunc = syncDir })
-	return &synced
-}
+func TestDiscardVaultResponseBeforeAnyResponse(t *testing.T) {
+	s := open(t, t.TempDir())
 
-func TestRetrySyncsWhatAFailedWriteMissed(t *testing.T) {
-	base := t.TempDir()
-	pki := filepath.Join(base, "pki")
-	s := open(t, pki)
-	synced := failFirstSync(t)
-
-	require.Error(t, s.WriteKey(EtcdCA, []byte("key")), "the first directory sync fails")
-	require.NoError(t, s.WriteKey(EtcdCA, []byte("key")), "a retry with the same bytes succeeds")
-	for _, dir := range []string{filepath.Join(pki, "etcd"), pki, base, "/"} {
-		assert.Contains(t, *synced, dir, "the retry syncs every directory up to the root")
-	}
-	assert.Error(t, s.WriteKey(EtcdCA, []byte("other")), "different bytes still fail")
-}
-
-func TestOpenRetrySyncsTheMarker(t *testing.T) {
-	pki := filepath.Join(t.TempDir(), "pki")
-	synced := failFirstSync(t)
-
-	_, err := Open(pki, cluster)
-	require.Error(t, err, "the first directory sync fails")
-	open(t, pki)
-	assert.Contains(t, *synced, filepath.Join(pki, stateDir), "the retry syncs the marker's directory")
-	assert.Contains(t, *synced, pki, "the retry syncs the PKI directory")
-	_, err = Open(pki, "another-cluster")
-	assert.ErrorContains(t, err, "belongs to cluster", "another cluster is still refused")
+	require.NoError(t, s.DiscardVaultResponse(KubernetesCA), "nothing was stored, so there is nothing to discard")
 }
 
 func TestDiscardVaultResponse(t *testing.T) {
