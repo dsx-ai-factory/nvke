@@ -290,7 +290,7 @@ func TestMatrixDerivesTheJobTimeout(t *testing.T) {
 		want := map[string]entry{
 			"forge-l40s-amd64":     {"", "", "", "", 335, 400, 20},
 			"dsx-cpu-arm64":        {"", "", "", "", 335, 400, 20},
-			"forge-cpu-amd64-perf": {"forge-perf", "3", "1", "3", 420, 485, 20},
+			"forge-cpu-amd64-perf": {"forge-perf", "3", "1", "3", 430, 495, 20},
 		}
 		for _, e := range matrix.Include {
 			got := entry{e.Environment, e.TenantWorkers, e.MonitoringWorkers, e.TenantControlPlaneNodes, e.JobTimeoutMinutes, e.JobTimeoutMinutesGPURuntime, e.KapsInsightTimeoutMinutes}
@@ -745,7 +745,7 @@ func TestRunMasksTheHostOfAWithheldURL(t *testing.T) {
 	for _, sh := range shells(t) {
 		out, err := dryRun(t, sh, copied, "", "", "false", "GITHUB_ACTIONS=true",
 			"KB_OPENSEARCH_URL=https://opensearch.example:9200", "KB_OPENSEARCH_PASS=p/ass",
-			"INFERENCE_KEY=nvapi-k/ey", "SLACK_BOT_TOKEN=xoxb-1/2", "GITHUB_TOKEN=ghs/tok", "OPENSEARCH_PASSWORD=o/pass",
+			"INFERENCE_KEY=nvapi-k/ey", "GITHUB_TOKEN=ghs/tok", "OPENSEARCH_PASSWORD=o/pass",
 			"OPENSEARCH_URL=https://insight.example:9200")
 		if err != nil {
 			t.Fatalf("%s run: %v\n%s", sh, err, out)
@@ -754,7 +754,7 @@ func TestRunMasksTheHostOfAWithheldURL(t *testing.T) {
 			t.Errorf("%s run: output = %q, want opensearch.example masked", sh, out)
 		}
 		// kaps-insight's names are a review's alone, so the run masks none of them.
-		for _, fragment := range []string{"p", "nvapi-k", "xoxb-1", "ghs", "o", "insight.example"} {
+		for _, fragment := range []string{"p", "nvapi-k", "ghs", "o", "insight.example"} {
 			if strings.Contains(out, "::add-mask::"+fragment+"\n") {
 				t.Errorf("%s run: output = %q, want no %q masked: a fragment of a password, or kaps-insight's", sh, out, fragment)
 			}
@@ -1160,8 +1160,6 @@ func insightSteps(t *testing.T, sh, bin string, env map[string]string) *steps {
 		"OPENSEARCH_PASSWORD": insightPassword,
 		"INFERENCE_KEY":       "",
 		"GITHUB_TOKEN":        insightGitHub,
-		"SLACK_BOT_TOKEN":     "",
-		"SLACK_CHANNEL":       "",
 		"FORGE_JUMP_HOST":     insightJumpHost,
 		"SSA_ISSUER":          insightIssuer,
 	})
@@ -1223,9 +1221,9 @@ func TestKapsInsightReviewsEveryRun(t *testing.T) {
 			t.Errorf("%s: job summary = %q, want the two scrubbed reviews", sh, job)
 		}
 
-		t.Log("Testing: every credential reaches the container by name, never by value, and without --slack")
+		t.Log("Testing: every credential reaches the container by name, never by value")
 		calls := readFile(t, filepath.Join(state, "calls"))
-		for _, name := range []string{"OPENSEARCH_URL", "OPENSEARCH_USERNAME", "OPENSEARCH_PASSWORD", "INFERENCE_KEY", "GITHUB_TOKEN", "SLACK_BOT_TOKEN", "SLACK_CHANNEL"} {
+		for _, name := range []string{"OPENSEARCH_URL", "OPENSEARCH_USERNAME", "OPENSEARCH_PASSWORD", "INFERENCE_KEY", "GITHUB_TOKEN"} {
 			if !strings.Contains(calls, " -e "+name+" ") {
 				t.Errorf("%s: docker calls = %q, want -e %s", sh, calls, name)
 			}
@@ -1276,37 +1274,6 @@ func TestKapsInsightReviewsEveryRun(t *testing.T) {
 		if left, err := os.ReadDir(l.env["RUNNER_TEMP"]); err != nil || len(left) != 0 {
 			t.Errorf("%s: RUNNER_TEMP holds %v (%v), want nothing", sh, left, err)
 		}
-	}
-}
-
-// A Slack note needs both the token and the channel, so --slack is given only with both.
-func TestKapsInsightPostsToSlackOnlyWithATokenAndAChannel(t *testing.T) {
-	for _, tc := range []struct {
-		name, token, channel string
-		want                 bool
-	}{
-		{"both", "xoxb-example", "C0EXAMPLE", true},
-		{"a token and no channel", "xoxb-example", "", false},
-		{"a channel and no token", "", "C0EXAMPLE", false},
-		{"neither", "", "", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			for _, sh := range shells(t) {
-				bin, state := fakeDocker(t)
-				dir := t.TempDir()
-				kapsBenchResults(t, dir, "passed-run")
-				insightSteps(t, sh, bin, map[string]string{"SLACK_BOT_TOKEN": tc.token, "SLACK_CHANNEL": tc.channel}).step(true, "kaps-insight", dir)
-				calls := readFile(t, filepath.Join(state, "calls"))
-				if got := strings.Contains(calls, "--out /tmp/out --slack\n"); got != tc.want {
-					t.Errorf("%s: --slack given = %t, want %t: %q", sh, got, tc.want, calls)
-				}
-				for _, value := range []string{tc.token, tc.channel} {
-					if value != "" && strings.Contains(calls, value) {
-						t.Errorf("%s: docker calls = %q, want no %q", sh, calls, value)
-					}
-				}
-			}
-		})
 	}
 }
 
@@ -1591,8 +1558,8 @@ func TestWithholdScrubsKapsInsightsReview(t *testing.T) {
 		t.Log("Doing: a review whose four files name every kaps-insight credential")
 		bin, state := fakeDocker(t)
 		text := "read https://opensearch.example:9200 (opensearch.example) as pass/word\n" +
-			"model key nvapi-key/abc, slack xoxb-1/2, github ghs_tok\n" +
-			"kept: pass nvapi-key xoxb-1\n"
+			"model key nvapi-key/abc, github ghs_tok\n" +
+			"kept: pass nvapi-key\n"
 		if err := os.WriteFile(filepath.Join(state, "review"), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -1602,13 +1569,12 @@ func TestWithholdScrubsKapsInsightsReview(t *testing.T) {
 			"OPENSEARCH_URL":      "https://opensearch.example:9200",
 			"OPENSEARCH_PASSWORD": "pass/word",
 			"INFERENCE_KEY":       "nvapi-key/abc",
-			"SLACK_BOT_TOKEN":     "xoxb-1/2",
 			"GITHUB_TOKEN":        "ghs_tok",
 		}).step(true, "kaps-insight", dir)
 		t.Log("Testing: each file is scrubbed of the credentials and keeps their fragments")
 		want := "read [withheld] ([withheld]) as [withheld]\n" +
-			"model key [withheld], slack [withheld], github [withheld]\n" +
-			"kept: pass nvapi-key xoxb-1\n"
+			"model key [withheld], github [withheld]\n" +
+			"kept: pass nvapi-key\n"
 		for _, f := range []string{"summary.md", "junit.xml", "brief.json", "explanations.json"} {
 			if got := readFile(t, filepath.Join(dir, "kaps-insight", "passed-run", f)); got != want {
 				t.Errorf("%s: %s scrubbed to %q, want %q", sh, f, got, want)

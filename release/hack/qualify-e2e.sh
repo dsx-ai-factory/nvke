@@ -54,6 +54,9 @@ gpu_runtime_minutes=65
 # a slow review could run the job out of time, and a job that times out
 # fails its stream, which a review is never to do.
 kaps_insight_minutes=20
+# The two steps that announce a review in Slack, which a stream with recipes
+# adds to its job's timeout for the same reason.
+kaps_insight_note_minutes=10
 
 say() { echo "$*" >&2; }
 fail() {
@@ -119,7 +122,7 @@ inputs() {
     # Credentials, every one of which may be empty: kaps-insight then does
     # without what it gives. See step_kaps_insight.
     kaps-insight)
-      echo OPENSEARCH_URL OPENSEARCH_USERNAME OPENSEARCH_PASSWORD INFERENCE_KEY GITHUB_TOKEN SLACK_BOT_TOKEN SLACK_CHANNEL
+      echo OPENSEARCH_URL OPENSEARCH_USERNAME OPENSEARCH_PASSWORD INFERENCE_KEY GITHUB_TOKEN
       ;;
   esac
 }
@@ -158,8 +161,9 @@ matrix_entries() {
   jq -c --argjson suite "${default_suite_minutes}" \
     --argjson overhead "$((cleanup_minutes + setup_minutes))" \
     --argjson gpu_runtime "${gpu_runtime_minutes}" \
-    --argjson review "${kaps_insight_minutes}" '
-    def review_minutes($s): if (($s.parameters.kapsBenchRecipes // []) | length) > 0 then $review else 0 end;
+    --argjson review "${kaps_insight_minutes}" \
+    --argjson note "${kaps_insight_note_minutes}" '
+    def review_minutes($s): if (($s.parameters.kapsBenchRecipes // []) | length) > 0 then $review + $note else 0 end;
     def entry($all; $name): ([$all[] | select(.name == $name)] | first);
     def value($all; $name): entry($all; $name) as $e | ($e.url // $e.version // "");
     def version($all; $name): entry($all; $name) as $e | ($e.version // "");
@@ -788,8 +792,8 @@ log_to() {
 # matrix_entries computes, so they cannot be set to disagree.
 # TENANT_GPU_RUNTIME adds gpu_runtime_minutes to the suite's, and so to all
 # three, and the job then reads job_timeout_minutes_gpu_runtime. kaps-bench
-# recipes add kaps_insight_minutes to the job's alone, for the review that
-# runs after the suite and its cleanup.
+# recipes add kaps_insight_minutes and kaps_insight_note_minutes to the job's
+# alone, for the review that runs after the suite and its cleanup.
 #
 # The 70 minutes between the first two is cleanup's, and it is sized
 # against cleanup rather than picked. A cleanup node entered after the
@@ -934,7 +938,7 @@ step_run() {
 withheld_vars() {
   local names='_JUMP_HOST$|^SSA_ISSUER$|^DSX_.*_API$|^KB_OPENSEARCH_URL$|^KB_OPENSEARCH_PASS$'
   if [ "${1:-}" = review ]; then
-    names="${names}|^OPENSEARCH_URL$|^OPENSEARCH_PASSWORD$|^INFERENCE_KEY$|^SLACK_BOT_TOKEN$|^GITHUB_TOKEN$"
+    names="${names}|^OPENSEARCH_URL$|^OPENSEARCH_PASSWORD$|^INFERENCE_KEY$|^GITHUB_TOKEN$"
   fi
   compgen -v | grep -E "${names}" || true
 }
@@ -946,7 +950,7 @@ withheld_vars() {
 # but KB_OPENSEARCH_PASS is one only a review's withhold reads.
 withheld_whole() {
   case "$1" in
-    KB_OPENSEARCH_PASS | OPENSEARCH_PASSWORD | INFERENCE_KEY | SLACK_BOT_TOKEN | GITHUB_TOKEN) return 0 ;;
+    KB_OPENSEARCH_PASS | OPENSEARCH_PASSWORD | INFERENCE_KEY | GITHUB_TOKEN) return 0 ;;
   esac
   return 1
 }
@@ -1068,8 +1072,6 @@ withhold() {
 #                         the earlier runs a failed one is compared with
 #   INFERENCE_KEY         the model that explains a failed check
 #   GITHUB_TOKEN          the code range, read from this repository
-#   SLACK_BOT_TOKEN, SLACK_CHANNEL
-#                         a note on a run that failed; --slack needs both
 #
 # kaps-insight replaces its own credentials, and the hosts it calls, with
 # [redacted] before it writes a file. withhold then runs over each review
@@ -1096,12 +1098,6 @@ step_kaps_insight() {
     return 0
   fi
   [ -n "${INFERENCE_KEY}" ] || say "no INFERENCE_KEY, so no model explains a failed check"
-  local slack=()
-  if [ -n "${SLACK_BOT_TOKEN}" ] && [ -n "${SLACK_CHANNEL}" ]; then
-    slack=(--slack)
-  else
-    say "no SLACK_BOT_TOKEN and SLACK_CHANNEL, so no run gets a Slack note"
-  fi
   say "kaps-insight image: ${image}"
   if ! docker pull "${image}" </dev/null >&2; then
     warn "could not pull ${image}; no kaps-bench run is reviewed"
@@ -1133,7 +1129,7 @@ step_kaps_insight() {
   local metadata run kept=0 lost=0
   while IFS= read -r metadata; do
     run="$(dirname "${metadata}")"
-    if review_run "${image}" "${run}" "${out}/$(basename "${run}")" ${slack[@]+"${slack[@]}"}; then
+    if review_run "${image}" "${run}" "${out}/$(basename "${run}")"; then
       kept=$((kept + 1))
     else
       lost=$((lost + 1))
@@ -1143,18 +1139,15 @@ step_kaps_insight() {
   return 0
 }
 
-# review_run reviews the run in folder run into out, passing the rest of its
-# arguments to kaps-insight review, and fails when it could not. It is only
-# ever called as a condition, so it handles each failure itself.
+# review_run reviews the run in folder run into out, and fails when it could
+# not. It is only ever called as a condition, so it handles each failure itself.
 review_run() {
   local image="$1" run="$2" out="$3" id status=0 f
-  shift 3
   id="$(basename "${run}")"
   say "reviewing kaps-bench run ${id}"
   if ! kaps_insight_container="$(docker create --cap-drop ALL --security-opt no-new-privileges \
     -e OPENSEARCH_URL -e OPENSEARCH_USERNAME -e OPENSEARCH_PASSWORD -e INFERENCE_KEY -e GITHUB_TOKEN \
-    -e SLACK_BOT_TOKEN -e SLACK_CHANNEL \
-    "${image}" review --run-dir /tmp/run --out /tmp/out "$@" </dev/null)"; then
+    "${image}" review --run-dir /tmp/run --out /tmp/out </dev/null)"; then
     kaps_insight_container=""
     warn "could not create a kaps-insight container for kaps-bench run ${id}"
     return 1

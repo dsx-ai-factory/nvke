@@ -617,10 +617,11 @@ then reviews each kaps-bench run of a stream with recipes, except in a dry run
 or a cancelled one. It never fails a run. Each review that succeeds is in the
 run's artifact under `kaps-insight/<run id>/`, with its `summary.md` in the
 job summary; if the "Review the kaps-bench runs" step ran and one is missing,
-that step's log says why. Before a review gets there, withhold removes from it
-the OpenSearch endpoint and password, the model key, the Slack and GitHub
-tokens, the jump hosts and the token issuer. The OpenSearch user name stays,
-as it is no secret.
+that step's log says why. In a run that posts to Slack, a review whose run
+failed, or whose verdict is fail or incomplete, is posted in the run's thread
+as well. Before a review gets there, withhold removes from it the OpenSearch
+endpoint and password, the model key, the GitHub token, the jump hosts and the
+token issuer. The OpenSearch user name stays, as it is no secret.
 
 ### Planning from a fork
 

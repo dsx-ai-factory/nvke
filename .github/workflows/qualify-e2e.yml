@@ -1691,10 +1691,6 @@ jobs:
       #       one is compared with.
       #   KAPS_INSIGHT_INFERENCE_KEY (secret)
       #       the model that explains a failed check.
-      #   KAPS_INSIGHT_SLACK_BOT_TOKEN, KAPS_INSIGHT_SLACK_CHANNEL (secrets)
-      #       where a note on a run that failed goes; the note needs both. The
-      #       channel id grants nothing, but a secret keeps it out of this
-      #       step's log header, which anyone can read.
       #   github.token
       #       this repository's commits, for the code range.
       #
@@ -1716,11 +1712,40 @@ jobs:
           OPENSEARCH_USERNAME: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_USER || '' }}
           OPENSEARCH_PASSWORD: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_PASS || '' }}
           INFERENCE_KEY: ${{ matrix.kaps_bench_recipes != '' && secrets.KAPS_INSIGHT_INFERENCE_KEY || '' }}
-          SLACK_BOT_TOKEN: ${{ matrix.kaps_bench_recipes != '' && secrets.KAPS_INSIGHT_SLACK_BOT_TOKEN || '' }}
-          SLACK_CHANNEL: ${{ matrix.kaps_bench_recipes != '' && secrets.KAPS_INSIGHT_SLACK_CHANNEL || '' }}
           GITHUB_TOKEN: ${{ matrix.kaps_bench_recipes != '' && github.token || '' }}
           SSA_ISSUER: ${{ secrets.SSA_ISSUER }}
         run: release/hack/qualify-e2e.sh kaps-insight
+
+      # A review whose run failed, or whose verdict is fail or incomplete, is
+      # announced in the run's thread, as every other qualification event is,
+      # and only when the run announces itself. The values come from the
+      # reviews withhold has already scrubbed. Both steps' minutes are in the
+      # job's timeout-minutes, as the review's are.
+      - name: Read the kaps-insight reviews for Slack
+        id: review-note
+        if: ${{ !cancelled() && env.NOTIFY == 'true' && env.DRY_RUN != 'true' && env.E2E_KAPS_BENCH_RECIPES != '' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          note="$(go run ./release/cmd/qualify review-note controller/test/e2e/kaps-insight)"
+          [ -z "${note}" ] || printf '%s\n' "${note}" >> "${GITHUB_OUTPUT}"
+
+      - name: Announce the kaps-insight review
+        if: ${{ !cancelled() && steps.review-note.outputs.verdict != '' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/notify
+        with:
+          event: qualification:kpi-review
+          token: ${{ secrets.NOTIFY_SLACK_BOT_TOKEN }}
+          data: |
+            stream=${{ matrix.stream }}
+            verdict=${{ steps.review-note.outputs.verdict }}
+            recipes=${{ steps.review-note.outputs.recipes }}
+            failed=${{ steps.review-note.outputs.failed }}
+            hypothesis=${{ steps.review-note.outputs.hypothesis }}
 
       # The Ginkgo log carries every phase boundary, remote command and
       # failure. An hour-long run is worth more than a scroll-back in the job
