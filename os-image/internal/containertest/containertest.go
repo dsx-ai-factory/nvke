@@ -48,7 +48,7 @@ const EnvRuntime = "NVKE_OS_CONTAINER_RUNTIME"
 var Bases = []string{"docker.io/library/ubuntu:24.04", "docker.io/library/ubuntu:26.04"}
 
 // ToolPackages are the Ubuntu packages ToolImage installs on top of a base.
-var ToolPackages = []string{"reprepro", "gnupg", "python3"}
+var ToolPackages = []string{"reprepro", "gnupg", "python3", "python3-apt"}
 
 const (
 	// modulePath is the module the harness looks for when it walks up from the

@@ -36,56 +36,127 @@ if [[ "${UBUNTU_SERIES}" == 26.04 ]]; then
   printf '%s\n' erofs dm-verity | sudo tee /etc/modules-load.d/nvke-kata.conf >/dev/null
 fi
 
-# The package enables the agent and creates the default environment file, but
-# the golden image has no instance identity yet: start only on first boot.
-sudo env NKE_AGENT_SKIP_START=1 dpkg -i "${SRC}/nvke-agent.deb"
+# ${SRC}/debs is the suite `nvke-os publish` signed for this build: its main
+# component holds our own debs, its kubernetes component the Kubernetes
+# catalog. The three blocks between BEGIN and END lines below run unchanged in
+# the container tests, extracted in order into one `set -euo pipefail` shell
+# that defines SRC and a sudo function. So they pass environment as
+# `sudo env NAME=value cmd`, share state only through nvke_suite,
+# nvke_build_source_uri and nvke_build_server_pid, and use only POSIX options
+# of grep, sed and find, plus awk, sort, python3, install, cp, rm, apt-get and
+# dpkg.
 
-# The image's identity ordering: nvke-agent starts after spire-agent and waits
-# for the SPIFFE socket. It is a package of its own, not part of nvke-agent's, so
-# an agent upgrade retains it, and installed after the agent it drops its
-# ordering in beside the agent's unit.
-identity_deb="$(find "${SRC}/debs" -maxdepth 1 -type f -name 'nvke-node-identity_*.deb' -print -quit 2>/dev/null || true)"
-if [[ -z "${identity_deb}" ]]; then
-  echo "no nvke-node-identity deb in ${SRC}/debs; nvke-agent would start before SPIRE and could not attest" >&2
+# BEGIN nvke-catalog
+# The image keeps the catalog, and nothing of main, as a signed local
+# repository, so cluster create's `apt-get install` of a stream or a CNI by
+# name resolves offline and apt checks the signature. The pin, below 100, lets
+# apt install a catalog package by name but never upgrade an installed package
+# from the catalog. No Kubernetes package is installed into the image.
+suites=()
+for dir in "${SRC}"/debs/dists/*/; do
+  if [[ -d "${dir}" ]]; then
+    dir="${dir%/}"
+    suites+=("${dir##*/}")
+  fi
+done
+if [[ "${#suites[@]}" -ne 1 ]]; then
+  echo "expected one suite under ${SRC}/debs/dists, found ${#suites[@]}" >&2
   exit 1
 fi
-sudo dpkg -i "${identity_deb}"
+nvke_suite="${suites[0]}"
+sudo install -m 0644 "${SRC}/debs/nvke-archive-keyring.gpg" /usr/share/keyrings/nvke-archive-keyring.gpg
+sudo install -d -m 0755 /usr/lib/nvke/debs /usr/lib/nvke/debs/dists "/usr/lib/nvke/debs/dists/${nvke_suite}" /usr/lib/nvke/debs/pool
+for name in Release InRelease Release.gpg; do
+  sudo install -m 0644 "${SRC}/debs/dists/${nvke_suite}/${name}" "/usr/lib/nvke/debs/dists/${nvke_suite}/${name}"
+done
+# find lists each directory before what it holds.
+catalog=$(find "${SRC}/debs/dists/${nvke_suite}/kubernetes" "${SRC}/debs/pool/kubernetes" -type d -o -type f)
+while IFS= read -r path; do
+  if [[ -d "${path}" ]]; then
+    sudo install -d -m 0755 "/usr/lib/nvke/debs/${path#"${SRC}/debs/"}"
+  else
+    sudo install -m 0644 "${path}" "/usr/lib/nvke/debs/${path#"${SRC}/debs/"}"
+  fi
+done <<<"${catalog}"
+printf 'deb [signed-by=/usr/share/keyrings/nvke-archive-keyring.gpg] file:/usr/lib/nvke/debs %s kubernetes\n' \
+  "${nvke_suite}" >"${SRC}/nke-local.list"
+sudo install -m 0644 "${SRC}/nke-local.list" /etc/apt/sources.list.d/nke-local.list
+printf '%s\n' 'Package: *' "Pin: release n=${nvke_suite},c=kubernetes" 'Pin-Priority: 90' >"${SRC}/90-nvke-catalog.pref"
+sudo install -m 0644 "${SRC}/90-nvke-catalog.pref" /etc/apt/preferences.d/90-nvke-catalog.pref
+# END nvke-catalog
 
-# Stage the CNI debs as a local flat apt repo, so cluster create's `apt-get
-# install nvke-cni-...` resolves offline with apt's dependency handling intact.
-# trusted=yes: the content is already on this root fs.
-if [[ -d "${SRC}/debs" ]]; then
-  sudo install -d -m 0755 /usr/lib/nvke/debs
-  sudo install -m 0644 "${SRC}"/debs/*.deb "${SRC}/debs/Packages" /usr/lib/nvke/debs/
-  echo 'deb [trusted=yes] file:/usr/lib/nvke/debs ./' | sudo tee /etc/apt/sources.list.d/nke-local.list >/dev/null
-fi
-
-# Install the Calico manifest package for this image architecture.
-calico_manifest_deb="$(find "${SRC}/debs" -maxdepth 1 -type f -name 'nvke-cni-calico-manifests-*.deb' -print -quit 2>/dev/null || true)"
-if [[ -n "${calico_manifest_deb}" ]]; then
-  sudo dpkg -i "${calico_manifest_deb}"
-fi
-
-# Install the spire-agent package. Unlike the CNI and kubeadm-distro debs --
-# which nvke-agent installs by name at cluster create, choosing a variant and a
-# version then -- SPIRE is how a node gets an identity at all, so it is baked
-# in rather than staged for later. Its postinst creates the spire user, adds it
-# to tss and enables both units, so nothing here repeats that.
-spire_agent_deb="$(find "${SRC}/debs" -maxdepth 1 -type f -name 'spire-agent_*.deb' -print -quit 2>/dev/null || true)"
-if [[ -z "${spire_agent_deb}" ]]; then
-  echo "no spire-agent deb in ${SRC}/debs; the image would have no SPIRE agent and could not join a cluster" >&2
-  exit 1
-fi
-sudo dpkg -i "${spire_agent_deb}"
-
-# NVIDIA's DOCA Open vSwitch in kernel mode, in place of Ubuntu's
-# openvswitch-switch (which it Provides, with the same units). ovn-kubernetes
-# runs against the host's OVS (values-nke.yaml: ovs-node false). It is baked in
-# because installing OVS on a live node disrupts host networking. The DOCA debs
-# come from the local repo staged above; their remaining dependencies come from
-# the build's Ubuntu source.
+# BEGIN nvke-build-source
+# Our own debs are installed with apt from main, which the guest serves from
+# ${SRC}/debs on loopback, unprivileged, for this build only. The source is
+# signed-by the suite's key and sits beside the build's Ubuntu source, which
+# supplies their remaining dependencies. nvke-build-source-cleanup removes it before
+# the image is finished: no node may carry a source that points at the build.
+# - nvke-agent: the package enables the agent and creates the default
+#   environment file, but the golden image has no instance identity yet, so
+#   NKE_AGENT_SKIP_START=1, which its maintainer scripts inherit through apt,
+#   starts it only on first boot.
+# - nvke-node-identity: the image's identity ordering, under which nvke-agent
+#   starts after spire-agent and waits for the SPIFFE socket. It is a package
+#   of its own, not part of nvke-agent's, so an agent upgrade retains it.
+# - spire-agent: unlike the CNI and kubeadm-distro debs, which nvke-agent
+#   installs from the catalog by name at cluster create, choosing a variant and
+#   a version then, SPIRE is how a node gets an identity at all, so it is baked
+#   in. Its postinst creates the spire user, adds it to tss and enables both
+#   units, so nothing here repeats that.
+# - doca-openvswitch-switch: NVIDIA's DOCA Open vSwitch in kernel mode, in
+#   place of Ubuntu's openvswitch-switch (which it Provides, with the same
+#   units). ovn-kubernetes runs against the host's OVS (values-nke.yaml:
+#   ovs-node false). It is baked in because installing OVS on a live node
+#   disrupts host networking.
+# - The Calico manifests package of main's newest Calico stream, by version,
+#   when main offers one.
+# A missing nvke-node-identity, spire-agent or doca-openvswitch-switch fails
+# apt, and the build.
+# The server binds port 0 and writes the port it got to a file; its output
+# goes to a log, so the Packer SSH session does not wait on it.
+python3 -c '
+import functools, http.server, os, sys
+directory, port_file = sys.argv[1:]
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+with open(port_file + ".new", "w") as f:
+    print(server.server_address[1], file=f)
+os.replace(port_file + ".new", port_file)
+server.serve_forever()
+' "${SRC}/debs" "${SRC}/nvke-build-source.port" </dev/null >"${SRC}/nvke-build-source.log" 2>&1 &
+nvke_build_server_pid=$!
+# A failed bake must not leave a source that points at a dead port.
+trap 'kill "${nvke_build_server_pid}" 2>/dev/null || true; sudo rm -f /etc/apt/sources.list.d/nvke-build.list' EXIT
+nvke_build_source_uri=$(python3 -c '
+import sys, time, urllib.request
+port_file, log = sys.argv[1:]
+deadline = time.monotonic() + 60
+while True:
+    try:
+        with open(port_file) as f:
+            uri = f"http://127.0.0.1:{int(f.read())}/"
+        urllib.request.urlopen(uri, timeout=5).close()
+        break
+    except (OSError, ValueError):
+        if time.monotonic() > deadline:
+            with open(log) as f:
+                sys.exit(f"the build source did not answer within 60 seconds; its output:\n{f.read()}")
+        time.sleep(0.2)
+print(uri)
+' "${SRC}/nvke-build-source.port" "${SRC}/nvke-build-source.log")
+printf 'deb [signed-by=/usr/share/keyrings/nvke-archive-keyring.gpg] %s %s main\n' \
+  "${nvke_build_source_uri}" "${nvke_suite}" >"${SRC}/nvke-build.list"
+sudo install -m 0644 "${SRC}/nvke-build.list" /etc/apt/sources.list.d/nvke-build.list
 sudo apt-get update
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y doca-openvswitch-switch
+build_packages=(nvke-agent nvke-node-identity spire-agent doca-openvswitch-switch)
+calico_manifests=$(awk '$1 == "Package:" && index($2, "nvke-cni-calico-manifests-") == 1 { print $2 }' \
+  "${SRC}/debs/dists/${nvke_suite}/main/binary-$(dpkg --print-architecture)/Packages" | LC_ALL=C sort -V | sed -n '$p')
+if [[ -n "${calico_manifests}" ]]; then
+  build_packages+=("${calico_manifests}")
+fi
+sudo env DEBIAN_FRONTEND=noninteractive NKE_AGENT_SKIP_START=1 apt-get install -y "${build_packages[@]}"
+# END nvke-build-source
+
 # Ubuntu's package enables openvswitch-switch.service; DOCA's postinst does not.
 sudo systemctl enable openvswitch-switch.service
 
@@ -97,13 +168,10 @@ sudo systemctl enable openvswitch-switch.service
 #
 # After DOCA on purpose: the package masks ovs-exporter.service, and DOCA's
 # postinst enables it. Installed in this order the unit is enabled and then
-# masked, as it always was here.
-sysconfig_deb="$(find "${SRC}/debs" -maxdepth 1 -type f -name 'nvke-node-sysconfig_*.deb' -print -quit 2>/dev/null || true)"
-if [[ -z "${sysconfig_deb}" ]]; then
-  echo "no nvke-node-sysconfig deb in ${SRC}/debs; the image would have no conntrack tuning, etcd directory or masks" >&2
-  exit 1
-fi
-sudo dpkg -i "${sysconfig_deb}"
+# masked, as it always was here. It comes from main through the build source,
+# like the packages above, but in an install of its own: apt orders one
+# install's packages by their dependencies, and none makes it wait for DOCA.
+sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-node-sysconfig
 
 # The boot configuration: the tool that points the kernel console at a serial
 # device, so boot messages and the disk-unlock prompt reach a serial console and
@@ -111,12 +179,7 @@ sudo dpkg -i "${sysconfig_deb}"
 # architecture default, or SERIAL_CONSOLE), so the package carries the tool and
 # this passes it the device. It writes the grub drop-in and runs update-grub.
 SERIAL_CONSOLE="${SERIAL_CONSOLE:?SERIAL_CONSOLE is required}"
-boot_deb="$(find "${SRC}/debs" -maxdepth 1 -type f -name 'nvke-node-boot_*.deb' -print -quit 2>/dev/null || true)"
-if [[ -z "${boot_deb}" ]]; then
-  echo "no nvke-node-boot deb in ${SRC}/debs; the image would have no serial console" >&2
-  exit 1
-fi
-sudo dpkg -i "${boot_deb}"
+sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-node-boot
 sudo /usr/lib/nvke/configure-console.sh "${SERIAL_CONSOLE}"
 
 # Give cloud-image importers a stable root-filesystem identifier. Do not rely
@@ -288,13 +351,27 @@ echo "Cleaning up package cache and trimming filesystem..."
 sudo apt-get -y --purge autoremove
 sudo apt-get clean
 
-# Image tests: every Ubuntu package came from the snapshot (#2206). They read
-# the indexes removed below. The live archive pins nothing to test against, so
-# an archive build skips them; boot-smoke still checks its sources.
+# BEGIN image-tests
+# Image tests: every Ubuntu package came from the snapshot, and every other one
+# from the catalog or the build source (#2206). They read the indexes removed
+# below, and the build source the cleanup below stops. The live archive pins
+# nothing to test against, so an archive build skips them; boot-smoke still
+# checks its sources.
 if [[ "${UBUNTU_SOURCE}" == snapshot ]]; then
-  python3 /var/tmp/test_ubuntu_snapshot.py
+  NVKE_BUILD_SOURCE_URI="${nvke_build_source_uri}" python3 /var/tmp/test_ubuntu_snapshot.py
 fi
 sudo rm -f /var/tmp/test_ubuntu_snapshot.py
+# END image-tests
+
+# BEGIN nvke-build-source-cleanup
+# Stop the build source and drop it, so the update after the cleanup below
+# indexes only the signed catalog and no node carries a source that points at
+# the build.
+kill "${nvke_build_server_pid}" || true
+wait "${nvke_build_server_pid}" || true
+sudo rm -f /etc/apt/sources.list.d/nvke-build.list
+trap - EXIT
+# END nvke-build-source-cleanup
 
 # apt's downloaded package indexes and installed man/doc/translation files
 # are dead weight on a golden image that never runs `apt-get update`/install
@@ -304,7 +381,9 @@ sudo rm -f /var/tmp/test_ubuntu_snapshot.py
 # untouched -- this only drops the separate per-package translation catalogs.
 # Keep each package's copyright file and symlinked doc directories: the SBOM
 # reads licenses from them. Links left dangling by the cleanup go too.
+# BEGIN apt-lists-removal
 sudo rm -rf /var/lib/apt/lists/*
+# END apt-lists-removal
 sudo find /usr/share/doc -mindepth 1 ! -type d ! -name copyright ! \( -type l ! -path '/usr/share/doc/*/*' \) -delete
 sudo find /usr/share/doc -mindepth 1 -type d -empty -delete
 sudo find /usr/share/doc -type l ! -exec test -e {} \; -delete

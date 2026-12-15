@@ -44,8 +44,8 @@ The chart package installs the chart under `/etc/dgx/ovn-kubernetes`. Its NVKE v
 
    - downloads the locked OVN-Kubernetes source and builds its image;
    - creates the chart and image Debian packages for the image architecture;
-   - writes a flat apt index; and
-   - stages the packages and index under `/usr/lib/nvke/debs` in the node image.
+   - publishes them in the Kubernetes catalog of the build's signed apt suite; and
+   - installs that catalog in the node image as a signed apt repository under `/usr/lib/nvke/debs`.
 
 2. Use the resulting node image for the cluster's nodes.
 

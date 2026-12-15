@@ -7,11 +7,12 @@ Builds the two Debian packages `nvke-agent` installs when it sets up OVN:
 | `nvke-cni-ovn-charts-<stream>` | The `ovn-kubernetes` Helm chart, unpacked | `/etc/dgx/ovn-kubernetes/` |
 | `nvke-cni-ovn-images-<stream>` | `ovnkube`, as one docker-archive | `/usr/lib/nvke/cni-ovn/<stream>/`, imported into containerd by `postinst` |
 
-`provision.sh` stages both into the image under `/usr/lib/nvke/debs` as a local
-apt repo. Nothing is installed at bake time: `nvke-agent` installs them by name
-at cluster create. The build machinery is shared with `cni-calico` in
-[`../cni-common/`](../cni-common/README.md); this directory holds only what is
-OVN's: `bundle.sh`, the charts spec and the lock.
+Both ship in the image's signed Kubernetes catalog, the `kubernetes` component
+of the build's suite, which `provision.sh` installs under `/usr/lib/nvke/debs`
+as a local apt repository. Nothing is installed at bake time: `nvke-agent`
+installs them by name at cluster create. The build machinery is shared with
+`cni-calico` in [`../cni-common/`](../cni-common/README.md); this directory holds
+only what is OVN's: `bundle.sh`, the charts spec and the lock.
 
 Both are built from source: the chart and the image come from NVIDIA's
 [dsx-ai-factory/ovn-kubernetes](https://github.com/dsx-ai-factory/ovn-kubernetes)
@@ -115,6 +116,11 @@ git diff -- lock
 can advance between the two runs, so resolve it once and pass the full commit to
 both (`bundle.sh` fails a build whose two locks pin different commits). Keep the
 default stream in step with `defaultOvnCniChartStream` in `agent/internal/agent/cni.go`.
+
+Delete the old stream's lock files in the same commit, unless `OVN_STREAMS`
+keeps it. With no `OVN_STREAMS` set, the image build publishes every stream
+that `lock/<arch>/` holds, and `nvke-os publish` fails the build if the build
+did not produce that stream's debs.
 
 ## Size
 

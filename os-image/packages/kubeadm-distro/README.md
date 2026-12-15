@@ -8,8 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 Builds `nvke-kubeadm-distro-<x.y.z>` Debian packages, one per Kubernetes patch
 release. Each carries kubelet, kubeadm, kubectl, containerd, runc, the CNI
 plugins, crictl, Helm and the control-plane images for that release. The
-Packer build stages the packages and a flat apt index in the OS image, and a
-node installs the one it needs at cluster create without network access.
+Packer build ships the packages in the OS image's signed Kubernetes catalog,
+the `kubernetes` component of the build's suite, and a node installs the one it
+needs at cluster create without network access.
 
 ## How it is built
 
@@ -106,7 +107,11 @@ build-host metadata (a timestamp, a path, ownership) that nfpm is not pinning.
    `make lock` on amd64 and `make lock ARCH=arm64` on arm64. Each rewrites
    `lock/<arch>/<version>.lock` and prints what changed.
 4. Review the diff with `git diff -- lock/`, every URL and every digest.
-5. Commit `lock/` with the `K8S_VERSIONS` and `bundle.sh` changes.
+5. Delete the lock of every version `K8S_VERSIONS` no longer lists. With no
+   `K8S_VERSIONS` set, the image build publishes every version that
+   `lock/<arch>/` holds, and `nvke-os publish` fails the build if the build did
+   not produce that version's debs.
+6. Commit `lock/` with the `K8S_VERSIONS` and `bundle.sh` changes.
 
 ## Provenance
 

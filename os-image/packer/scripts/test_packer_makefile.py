@@ -233,6 +233,9 @@ fi
         )
         self.write_executable(tools / "go", "#!/bin/sh\nexit 0\n")
         self.write_executable(tools / "qemu-img", "#!/bin/sh\nexit 0\n")
+        # Host package builds check that nvke-os publish's tools are present.
+        for tool in ("reprepro", "gpg", "dpkg-deb"):
+            self.write_executable(tools / tool, "#!/bin/sh\nexit 0\n")
         self.write_executable(tools / "sudo", "#!/bin/sh\nexit 0\n")
         self.write_executable(
             tools / "ssh-keygen",
@@ -1491,6 +1494,9 @@ exec "${REAL_MV:?}" "$@"
             self.write_executable(tools / "uname", '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; esac\n')
             self.write_executable(tools / "go", "#!/bin/sh\nexit 0\n")
             self.write_executable(tools / "qemu-img", "#!/bin/sh\nexit 0\n")
+            # Host package builds check that nvke-os publish's tools are present.
+            for tool in ("reprepro", "gpg", "dpkg-deb"):
+                self.write_executable(tools / tool, "#!/bin/sh\nexit 0\n")
             env = {
                 **os.environ,
                 "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",

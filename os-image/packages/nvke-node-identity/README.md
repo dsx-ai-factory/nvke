@@ -50,9 +50,8 @@ The package does not depend on `nvke-agent` or `spire-agent`, but the agent need
 `nvke-agent` is installed without `spire-agent`, it fails to start: the socket wait
 exits 1 after 60 seconds (unless the agent runs with `--disable-mtls`), and
 `/var/lib/spire-agent` does not exist for the attestation marker. The image build
-installs both. With a `Depends: spire-agent`, `provision.sh` would have to install
-`spire-agent` before this package, because it installs one package at a time with
-`dpkg -i`.
+installs both, in the same apt install as this package, from the build's signed
+suite.
 
 Why the drop-in has no `After=` reset: [the `After=` note](../../docs/identity-dropin-after.md).
 

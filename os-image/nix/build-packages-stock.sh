@@ -219,16 +219,17 @@ see_logs() {
 
 collect_artifacts() {
   [[ -e "$xchg/status-$id" ]] || die "The guest powered off with no status; $(see_logs)"
-  local status out=$runtime/out
+  local status out=$runtime/out expected=debs/nvke-archive-keyring.gpg
   status=$(<"$xchg/status-$id")
   [[ "$status" == 0 ]] || die "The package build failed in the guest (status $status); $(see_logs)"
   [[ -s "$xchg/out-$id.tar" ]] || die "The guest returned no artifacts; $(see_logs)"
   mkdir -p "$out"
   tar -xpf "$xchg/out-$id.tar" -C "$out"
-  for expected in nvke-agent.deb debs/Packages; do
-    [[ -e "$out/$expected" ]] || die "The guest returned no $expected; $(see_logs)"
-  done
-  # debs/ is the builder's own tree, so stale debs go; the rest of --output is the caller's.
+  # Checked before anything is copied, so a failed build leaves --output as it was.
+  [[ -e "$out/$expected" ]] || die "The guest returned no $expected; $(see_logs)"
+  # debs/ is the signed suite the guest published, the builder's own tree, so files
+  # an earlier build left there go; the rest of --output is the caller's, an older
+  # build's nvke-agent.deb included.
   rsync -a --exclude=/debs "$out/" "$artifacts/"
   rsync -a --delete "$out/debs/" "$artifacts/debs/"
 }
