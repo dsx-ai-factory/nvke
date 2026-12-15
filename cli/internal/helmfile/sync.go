@@ -43,12 +43,47 @@ func Sync(ctx context.Context, directory, kubeconfig string, diagnostics io.Writ
 			name == "HELMFILE_NAMESPACE" || name == "HELM_NAMESPACE" || name == "KUBECONFIG"
 	})
 	cmd.Env = append(cmd.Env, "KUBECONFIG="+target)
-	cmd.Stdout = diagnostics
-	cmd.Stderr = diagnostics
-	if err := cmd.Run(); err != nil {
+	// The child writes straight to a file. Any other writer gets a bounded copy.
+	if _, isFile := diagnostics.(*os.File); isFile || diagnostics == nil {
+		cmd.Stdout, cmd.Stderr = diagnostics, diagnostics
+		err = cmd.Run()
+	} else {
+		err = runWithCopiedOutput(cmd, diagnostics)
+	}
+	if err != nil {
 		return fmt.Errorf("sync Helmfile in %s: %w", directory, errors.Join(ctx.Err(), err))
 	}
 	return nil
+}
+
+// runWithCopiedOutput runs cmd and copies its output to diagnostics. It waits for the copy
+// for cmd.WaitDelay after cmd exits, so a writer that blocks cannot hold a cancelled sync.
+func runWithCopiedOutput(cmd *exec.Cmd, diagnostics io.Writer) error {
+	output, childOutput, err := os.Pipe()
+	if err != nil {
+		return fmt.Errorf("create output pipe: %w", err)
+	}
+	defer output.Close()
+	cmd.Stdout, cmd.Stderr = childOutput, childOutput
+	err = cmd.Start()
+	_ = childOutput.Close()
+	if err != nil {
+		return err
+	}
+	copied := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(diagnostics, output)
+		// A child that keeps writing after a failed copy gets a broken pipe.
+		_ = output.Close()
+		copied <- err
+	}()
+	err = cmd.Wait()
+	select {
+	case copyErr := <-copied:
+		return errors.Join(err, copyErr)
+	case <-time.After(cmd.WaitDelay):
+		return errors.Join(err, fmt.Errorf("copy of Helmfile output did not finish within %s of the sync stopping", cmd.WaitDelay))
+	}
 }
 
 // Give Helm time to mark an interrupted release failed before forcing remaining children to exit.

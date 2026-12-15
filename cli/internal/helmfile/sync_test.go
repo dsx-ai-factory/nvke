@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -76,6 +77,48 @@ func TestSyncCancelsHelmChildren(t *testing.T) {
 	t.Run("ignores SIGTERM", func(t *testing.T) {
 		cancelSyncWithChild(t, `trap '' TERM; echo ready; exec sleep 30`)
 	})
+}
+
+func TestSyncReturnsAfterCancelWhenDiagnosticsBlock(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "helmfile"), []byte("#!/bin/sh\necho ready\nexec sleep 30\n"), 0o700))
+
+	diagnostics := &blockingWriter{entered: make(chan struct{}), release: make(chan struct{})}
+	defer close(diagnostics.release)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- helmfile.Sync(ctx, root, "target", diagnostics) }()
+
+	select {
+	case <-diagnostics.entered:
+	case err := <-done:
+		require.FailNow(t, "sync returned before writing output", "%v", err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the sync wrote no output")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorContains(t, err, "copy of Helmfile output did not finish")
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "sync did not return while the diagnostics writer was blocked")
+	}
+}
+
+// blockingWriter blocks every Write until release is closed.
+type blockingWriter struct {
+	once    sync.Once
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (w *blockingWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.entered) })
+	<-w.release
+	return len(p), nil
 }
 
 func cancelSyncWithChild(t *testing.T, child string) string {
