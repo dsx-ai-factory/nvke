@@ -51,6 +51,9 @@ var (
 	// workerReadinessGrace is how long to keep waiting for 100% worker readiness
 	// once minWorkerReadyPercent is met before accepting partial readiness.
 	workerReadinessGrace time.Duration
+	// nodeProvisioningTimeout is how long the suite-built site controller lets a worker provision before replacing it.
+	// Zero keeps the controller's own default.
+	nodeProvisioningTimeout time.Duration
 
 	// artifactsDir is where specs write files for the run to keep, such as
 	// kube-bench scan results. Empty writes none.
@@ -76,6 +79,7 @@ func init() {
 	flag.IntVar(&tenantControlPlaneNodes, "e2e.tenant-control-plane-nodes", 1, "control-plane nodes in the Forge hardware tenant the nico-forge and site lanes create")
 	flag.IntVar(&minWorkerReadyPercent, "e2e.min-worker-ready-percent", 100, "minimum percentage of worker nodes that must finish deploying (1-100, rounded up); control-plane and monitoring nodes always require 100%")
 	flag.DurationVar(&workerReadinessGrace, "e2e.worker-readiness-grace", 15*time.Minute, "time to keep waiting for 100% worker readiness after -e2e.min-worker-ready-percent is met before accepting partial readiness")
+	flag.DurationVar(&nodeProvisioningTimeout, "e2e.node-provisioning-timeout", 0, "how long the site controller the suite builds lets a worker provision before it replaces the worker; 0 keeps the controller's default")
 	flag.StringVar(&artifactsDir, "e2e.artifacts-dir", "", "directory specs write artifacts to, such as kube-bench scan results; empty writes none")
 	flag.Func("e2e.kaps-bench-recipes", "comma separated kaps-bench recipes to run on the hardware tenant after its checks, e.g. nvke-scale/cluster-density-v2",
 		func(value string) error {

@@ -127,6 +127,9 @@
             "tenantWorkers": 3,
             "monitoringWorkers": 1,
             "tenantControlPlaneNodes": 3,
+            "minWorkerReadyPercent": 95,
+            "workerReadinessGraceMinutes": 120,
+            "nodeProvisioningTimeoutMinutes": 40,
             "suiteTimeoutMinutes": 215,
             "kapsBenchRecipes": [
               "nvke-scale/cluster-density-v2",

@@ -93,6 +93,8 @@ type tenantTest struct {
 	// step when -e2e.min-worker-ready-percent < 100 accepts partial readiness.
 	readyWorkers            int
 	toleratedUnreadyWorkers map[string]bool
+	// replacements counts the node-pool nodes the controller replaces, from the create on, when -e2e.node-provisioning-timeout is set.
+	replacements nodeReplacements
 }
 
 var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
@@ -1389,6 +1391,18 @@ func (t *tenantTest) initCluster(ctx context.Context, b testSpec) {
 	cluster, err := t.lifecycle.CreateCluster(ctx, t.spec)
 	Expect(err).NotTo(HaveOccurred(), "should create the cluster")
 	t.log.Info("Created cluster", "name", cluster.Name, "id", cluster.ID)
+	if nodeProvisioningTimeout > 0 {
+		clusterID := cluster.ID
+		t.replacements = nodeReplacements{start: time.Now()}
+		detached := context.WithoutCancel(ctx)
+		DeferCleanup(func() {
+			if CurrentSpecReport().Failed() {
+				nodes, listErr := t.nvke.ListClusterNodes(detached, clusterID)
+				t.addReplacedNodesEntry(nodes, listErr)
+			}
+		})
+		defer t.recordNodes(ctx, clusterID, readinessProgressEvery)()
+	}
 
 	By("Verifying the tenant cluster appears in the cluster list")
 	listedCluster, err := t.lifecycle.GetByName(ctx, cluster.Name)
@@ -1974,16 +1988,15 @@ func nicoForgeSpec(_ config.Config, name string, shape clusterShape) nvke.Cluste
 	// so a GB200 tenant is arm64 workers behind an amd64 control plane and
 	// each role boots the image built for its own machine.
 	//
-	// Which shape a control plane should take is not really fixed like this:
-	// it depends on what is scarce at the site, and a run ought to be able to
-	// choose. That choice is not built yet, so this is the one configuration
-	// the lane offers. A pool that names its own InstanceTypeID still
-	// overrides it, though its payloads follow the role rather than the pool,
-	// so an override that changes architecture would boot the wrong image.
+	// A site that names a support type moves the control plane and the
+	// monitoring pool onto it, leaving the workers' shape to the workers. A
+	// pool that names its own InstanceTypeID still overrides either, though
+	// its payloads follow the role rather than the pool, so an override that
+	// changes architecture would boot the wrong image.
 	selection, err := forgeEnv.Resolve(capabilities)
 	Expect(err).NotTo(HaveOccurred(), "should resolve a site offering the requested shapes")
 	site := selection.Site
-	controlPlaneType, workerType := selection.CPU, selection.WorkerType()
+	controlPlaneType, workerType := selection.ControlPlaneType(), selection.WorkerType()
 
 	versions, err := requireVersions(versionKube, versionCNIOVN)
 	Expect(err).NotTo(HaveOccurred(), "should name the Kubernetes and CNI versions under qualification")
@@ -1998,6 +2011,8 @@ func nicoForgeSpec(_ config.Config, name string, shape clusterShape) nvke.Cluste
 	// Pools come from -e2e.tenant-workers and -e2e.monitoring-workers rather than shape.workerPools.
 	pools, err := tenantWorkerPools(tenantWorkers, monitoringWorkers, kapsBenchRecipes)
 	Expect(err).NotTo(HaveOccurred(), "should build the tenant's worker pool")
+	pools, err = forgeMonitoringPool(pools, selection)
+	Expect(err).NotTo(HaveOccurred(), "should place the monitoring pool")
 	controlPlane, err := forgeControlPlane(shape, site, controlPlaneType, tenantControlPlaneNodes)
 	Expect(err).NotTo(HaveOccurred(), "should build the tenant's control plane")
 
@@ -2019,6 +2034,27 @@ func nicoForgeSpec(_ config.Config, name string, shape clusterShape) nvke.Cluste
 		ControlPlane: controlPlane,
 		Workers:      forgeNodePoolSpecs(pools, "worker", "w", site, workerType),
 	}
+}
+
+// forgeMonitoringPool returns pools with the monitoring pool on selection's monitoring type, or an error when that
+// type cannot boot the workers' image, which the monitoring nodes take.
+func forgeMonitoringPool(pools []nvke.NodePoolSpec, selection forge.Selection) ([]nvke.NodePoolSpec, error) {
+	monitoringType, workerType := selection.MonitoringType(), selection.WorkerType()
+	if monitoringType.ID == workerType.ID {
+		return pools, nil
+	}
+	out := slices.Clone(pools)
+	for i := range out {
+		if out[i].Name != monitoringPoolName {
+			continue
+		}
+		if monitoringType.Arch() != workerType.Arch() {
+			return nil, fmt.Errorf("monitoring type %s is %s and the workers' %s is %s; monitoring nodes boot the workers' image",
+				monitoringType.ID, monitoringType.Arch(), workerType.Name, workerType.Arch())
+		}
+		out[i].InstanceTypeID = monitoringType.ID
+	}
+	return out, nil
 }
 
 // forgeControlPlane returns a control plane of controlPlaneNodes nodes behind the entry's VIP, else the site's above one node, or an error.

@@ -99,6 +99,10 @@ type Site struct {
 	ControlPlaneVIP string `json:"controlPlaneVIP"`
 
 	InstanceTypes []InstanceType `json:"instanceTypes"`
+
+	// SupportInstanceTypeID, when set, is the type the site node, a tenant's control plane and its
+	// monitoring pool take in place of the CPU type, which then carries only the workers.
+	SupportInstanceTypeID string `json:"supportInstanceTypeID"`
 }
 
 // InstanceType is a machine shape the site offers, and what it provides.
@@ -255,6 +259,10 @@ type Selection struct {
 	// asking for a GB200 has already decided arm64, and stating it separately
 	// could only contradict the hardware.
 	GPU InstanceType
+
+	// Support carries the site node, the tenant control plane and the monitoring pool when the
+	// site names a supportInstanceTypeID, and is the zero value otherwise.
+	Support InstanceType
 }
 
 // HasGPU reports whether the run asked for a GPU shape.
@@ -267,6 +275,22 @@ func (s Selection) WorkerType() InstanceType {
 		return s.GPU
 	}
 	return s.CPU
+}
+
+// ControlPlaneType is the shape the tenant control plane takes: the support shape when the site names one, else CPU.
+func (s Selection) ControlPlaneType() InstanceType {
+	if s.Support.ID != "" {
+		return s.Support
+	}
+	return s.CPU
+}
+
+// MonitoringType is the shape the monitoring pool takes: the support shape when the site names one, else the workers'.
+func (s Selection) MonitoringType() InstanceType {
+	if s.Support.ID != "" {
+		return s.Support
+	}
+	return s.WorkerType()
 }
 
 // Resolve picks the site and the machine shapes that satisfy a run's
@@ -313,7 +337,7 @@ func (f *Environment) Resolve(capabilities map[string]string) (Selection, error)
 		if err != nil {
 			continue
 		}
-		selection := Selection{Site: site, CPU: cpu}
+		selection := Selection{Site: site, CPU: cpu, Support: site.supportType(cpu)}
 		if gpu != "" {
 			accelerator, err := site.MatchGPU(gpu)
 			if err != nil {
@@ -366,6 +390,15 @@ func (s Site) MatchInstanceType(capabilities map[string]string) (InstanceType, e
 		"site %q offers no instance type providing %s; it offers %s",
 		s.Key, formatCapabilities(capabilities), strings.Join(offered, ", "),
 	)
+}
+
+// supportType returns the site's support type, which boots cpu's image, or the zero value when the
+// site names none or cpu is not a CPU type.
+func (s Site) supportType(cpu InstanceType) InstanceType {
+	if s.SupportInstanceTypeID == "" || cpu.Provides[infra.CapabilityMachineType] != infra.MachineTypeCPU {
+		return InstanceType{}
+	}
+	return InstanceType{Name: "support", ID: s.SupportInstanceTypeID, Provides: cpu.Provides}
 }
 
 // MatchCPU returns this site's CPU instance type for an architecture. It

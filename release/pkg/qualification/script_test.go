@@ -236,23 +236,29 @@ func TestStreamEnvEmitsTheStreamsParameters(t *testing.T) {
 		l := newSteps(t, sh, nil)
 		l.step(true, "stream-env", p, "", "forge-cpu-amd64-perf")
 		expect(t, l.values(), map[string]string{
-			"E2E_ENVIRONMENT":                "forge-perf",
-			"E2E_TENANT_WORKERS":             "3",
-			"E2E_MONITORING_WORKERS":         "1",
-			"E2E_TENANT_CONTROL_PLANE_NODES": "3",
-			"SUITE_TIMEOUT_MINUTES":          "215",
-			"E2E_KAPS_BENCH_RECIPES":         "nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni",
+			"E2E_ENVIRONMENT":                       "forge-perf",
+			"E2E_TENANT_WORKERS":                    "3",
+			"E2E_MONITORING_WORKERS":                "1",
+			"E2E_TENANT_CONTROL_PLANE_NODES":        "3",
+			"E2E_NODE_PROVISIONING_TIMEOUT_MINUTES": "40",
+			"E2E_MIN_WORKER_READY_PERCENT":          "95",
+			"E2E_WORKER_READINESS_GRACE_MINUTES":    "120",
+			"SUITE_TIMEOUT_MINUTES":                 "215",
+			"E2E_KAPS_BENCH_RECIPES":                "nvke-scale/cluster-density-v2,nvke-scale/scalability-node-density-cni",
 		})
 
 		l = newSteps(t, sh, nil)
 		l.step(true, "stream-env", p, "", "forge-l40s-amd64")
 		expect(t, l.values(), map[string]string{
-			"E2E_ENVIRONMENT":                "",
-			"E2E_TENANT_WORKERS":             "",
-			"E2E_MONITORING_WORKERS":         "",
-			"E2E_TENANT_CONTROL_PLANE_NODES": "",
-			"SUITE_TIMEOUT_MINUTES":          "",
-			"E2E_KAPS_BENCH_RECIPES":         "",
+			"E2E_ENVIRONMENT":                       "",
+			"E2E_TENANT_WORKERS":                    "",
+			"E2E_MONITORING_WORKERS":                "",
+			"E2E_TENANT_CONTROL_PLANE_NODES":        "",
+			"E2E_NODE_PROVISIONING_TIMEOUT_MINUTES": "",
+			"E2E_MIN_WORKER_READY_PERCENT":          "",
+			"E2E_WORKER_READINESS_GRACE_MINUTES":    "",
+			"SUITE_TIMEOUT_MINUTES":                 "",
+			"E2E_KAPS_BENCH_RECIPES":                "",
 		})
 	}
 }
@@ -675,7 +681,7 @@ func dryRun(t *testing.T, sh, copied, workers, suite, gpuRuntime string, extra .
 		"SITE_NVKE_CONTROLLER_VERSION=v0.3.0", "CLI_VERSION=v0.3.0", "CAPI_PROVISIONED_VERSION=v0.3.0",
 		"OS_IMAGE_VERSIONS=os-image-amd64=https://cdn.example/image-amd64.qcow2", "CAPABILITIES=arch=amd64",
 		"NVKE_CONTROLLER_NAMESPACE=", "NVKE_CONTROLLER_SERVICE=",
-		"E2E_TENANT_WORKERS=" + workers, "E2E_MONITORING_WORKERS=", "E2E_TENANT_CONTROL_PLANE_NODES=", "E2E_MIN_WORKER_READY_PERCENT=", "E2E_WORKER_READINESS_GRACE_MINUTES=", "SUITE_TIMEOUT_MINUTES=" + suite,
+		"E2E_TENANT_WORKERS=" + workers, "E2E_MONITORING_WORKERS=", "E2E_TENANT_CONTROL_PLANE_NODES=", "E2E_MIN_WORKER_READY_PERCENT=", "E2E_WORKER_READINESS_GRACE_MINUTES=", "E2E_NODE_PROVISIONING_TIMEOUT_MINUTES=", "SUITE_TIMEOUT_MINUTES=" + suite,
 		"TENANT_GPU_RUNTIME=" + gpuRuntime,
 		"E2E_KAPS_BENCH_RECIPES=", "E2E_KAPS_BENCH_DIR=", "E2E_KAPS_BENCH_RECIPES_ROOT=",
 		"NVKE_CONTROLLER_COMMIT=",
@@ -842,7 +848,7 @@ func TestRunPassesTheStreamSettingsToGoTest(t *testing.T) {
 	}
 	for _, sh := range shells(t) {
 		out, err := dryRun(t, sh, copied, "3", "", "true", "DRY_RUN=false", "PATH="+bin+":"+os.Getenv("PATH"),
-			"E2E_MONITORING_WORKERS=1", "E2E_TENANT_CONTROL_PLANE_NODES=3", "E2E_MIN_WORKER_READY_PERCENT=95", "E2E_WORKER_READINESS_GRACE_MINUTES=15", "E2E_KAPS_BENCH_RECIPES=nvke-scale/cluster-density-v2", "E2E_KAPS_BENCH_DIR=/opt/kaps-bench",
+			"E2E_MONITORING_WORKERS=1", "E2E_TENANT_CONTROL_PLANE_NODES=3", "E2E_MIN_WORKER_READY_PERCENT=95", "E2E_WORKER_READINESS_GRACE_MINUTES=15", "E2E_NODE_PROVISIONING_TIMEOUT_MINUTES=40", "E2E_KAPS_BENCH_RECIPES=nvke-scale/cluster-density-v2", "E2E_KAPS_BENCH_DIR=/opt/kaps-bench",
 			"E2E_KAPS_BENCH_RECIPES_ROOT="+kapsRecipesRoot, "NVKE_CONTROLLER_COMMIT=6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901")
 		if err != nil {
 			t.Fatalf("%s run: %v\n%s", sh, err, out)
@@ -853,7 +859,7 @@ func TestRunPassesTheStreamSettingsToGoTest(t *testing.T) {
 		}
 		args := strings.Split(string(b), "\n")
 		for _, want := range []string{
-			"-e2e.tenant-workers=3", "-e2e.monitoring-workers=1", "-e2e.tenant-control-plane-nodes=3", "-e2e.min-worker-ready-percent=95", "-e2e.worker-readiness-grace=15m", "-e2e.tenant-gpu-runtime", "-ginkgo.timeout=215m",
+			"-e2e.tenant-workers=3", "-e2e.monitoring-workers=1", "-e2e.tenant-control-plane-nodes=3", "-e2e.min-worker-ready-percent=95", "-e2e.worker-readiness-grace=15m", "-e2e.node-provisioning-timeout=40m", "-e2e.tenant-gpu-runtime", "-ginkgo.timeout=215m",
 			"-e2e.kaps-bench-recipes=nvke-scale/cluster-density-v2", "-e2e.kaps-bench-dir=/opt/kaps-bench", "-e2e.kaps-bench-recipes-root=" + kapsRecipesRoot,
 			"-e2e.controller-commit=6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901",
 		} {
