@@ -42,14 +42,12 @@ cleanup() {
 trap cleanup EXIT
 
 "$script_dir/stage-seed.sh" "$tmp/staged" "$1" "$2"
-# Exercise the exact files an external producer would archive. The installer runs
-# after extraction at a different path and gets only the bundle and kubeconfig.
-tar -czf "$tmp/seed.tar.gz" -C "$tmp/staged" .
-mkdir "$tmp/bundle"
-tar -xzf "$tmp/seed.tar.gz" -C "$tmp/bundle"
-(cd "$tmp/bundle" && shasum -a 256 -c charts.sha256)
+# Archive the exact files an external producer would. The test unpacks the archive
+# at a different path and gets only the archive and kubeconfig.
+# COPYFILE_DISABLE avoids macOS adding extended attributes as extra tar entries.
+COPYFILE_DISABLE=1 tar -czf "$tmp/seed.tar.gz" -C "$tmp/staged" .
 
-go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/install.test" ./internal/bootstrap/helmfile
+go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/helmfile.test" ./internal/helmfile
 
 kind create cluster --name "$cluster" --kubeconfig "$kubeconfig" --wait 3m
 kind load docker-image "$1" "$2" --name "$cluster"
@@ -79,7 +77,7 @@ secret_version() {
 
 sync_and_check() {
   # Exercise caller-relative kubeconfig resolution from outside the bundle.
-  (cd "$tmp" && ./install.test -test.run '^TestInstallSourceCharts$' -bundle-dir bundle -kubeconfig kubeconfig)
+  (cd "$tmp" && ./helmfile.test -test.run '^TestUnpackAndSyncSourceCharts$' -bundle-archive seed.tar.gz -kubeconfig kubeconfig)
   kubectl --kubeconfig "$kubeconfig" wait --for=condition=Established --timeout=2m \
     crd/provisionedclusters.infrastructure.cluster.x-k8s.io \
     crd/provisionedhostclaims.infrastructure.cluster.x-k8s.io \
