@@ -145,15 +145,12 @@ func validateMachineMetadata(annotations, labels map[string]string, allowlistedA
 		NodeAgentExternalMTLSEnabled: true,
 		NodeAgentTLSJWTEnabled:       true,
 		SpireAttestationMethod:       db.SpireAttestationMethodJoinToken,
-		AgentIdentityClusterScoped:   true,
 	}))
 	if errs := apivalidation.ValidateAnnotations(completeAnnotations, field.NewPath("machineAnnotations")); len(errs) > 0 {
 		return errs.ToAggregate()
 	}
 	for _, key := range slices.Sorted(maps.Keys(annotations)) {
-		// An allowlist cannot open these: they decide the agent's identity and when its host is released.
-		if keys.MachineAgentConnection.Matches(key) || keys.MachineSpireAttestationMethod.Matches(key) || keys.MachineSpiffeEnabled.Matches(key) ||
-			keys.MachineAgentIdentityCluster.Matches(key) || key == shared.ClusterScopedSpireEntryHook {
+		if keys.MachineAgentConnection.Matches(key) || keys.MachineSpireAttestationMethod.Matches(key) || keys.MachineSpiffeEnabled.Matches(key) {
 			return fmt.Errorf("machineAnnotations: key %q is controller-owned", key)
 		}
 		if err := validateMachineMetadataKey("machineAnnotations", key, allowlistedAnnotations); err != nil {
