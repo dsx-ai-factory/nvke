@@ -131,19 +131,21 @@ e2e_stop_bundle_mirror() {
 # tilt_config.json, written the same way for both entrypoints.
 e2e_write_tilt_config() {
   local out="$1" providers="$2" nvke_controller_image="$3" vip="$4" bgp_container="$5"
-  local dsx_identity_exchange_image="${6:-}"
+  local dsx_identity_exchange_image="${6:-}" cluster_service_image_tag="${7:-}"
   jq -n \
     --arg nvke_controller_image "${nvke_controller_image}" \
     --arg site_controller_vip "${vip}" \
     --arg bgp_container_name "${bgp_container}" \
     --arg dsx_identity_exchange_image "${dsx_identity_exchange_image}" \
+    --arg cluster_service_image_tag "${cluster_service_image_tag}" \
     --argjson providers "${providers}" \
     '{
       providers: $providers,
       nvke_controller_image: $nvke_controller_image,
       site_controller_vip: $site_controller_vip,
       bgp_containers_container_name: $bgp_container_name,
-      dsx_identity_exchange_image: $dsx_identity_exchange_image
+      dsx_identity_exchange_image: $dsx_identity_exchange_image,
+      cluster_service_image_tag: $cluster_service_image_tag
     }' >"${out}"
 }
 
@@ -309,6 +311,21 @@ e2e_host_loads_openvswitch() (
       test -e /sys/module/openvswitch
     '
 )
+
+# Succeeds when the provider list names cluster-service, by name or by directory.
+e2e_cluster_service_enabled() {
+  jq -e 'any(.[]; . == "cluster-service" or (type == "object" and has("cluster-service")))' \
+    <<<"$1" >/dev/null
+}
+
+e2e_collect_cluster_service_logs() {
+  local providers="$1" kubectl_fn="$2" out_dir="$3" deployment
+  e2e_cluster_service_enabled "${providers}" || return 0
+  for deployment in cluster-service-controller-manager cluster-service-operator-api cluster-service-tenant-api; do
+    "${kubectl_fn}" -n cluster-service-system logs "deployment/${deployment}" --all-containers --tail=-1 \
+      >"${out_dir}/${deployment}.log" 2>&1
+  done
+}
 
 # Per-node evidence: console, unit status, and the journals of the units a
 # CAPD node depends on. Without this a node whose agent never binds its port is

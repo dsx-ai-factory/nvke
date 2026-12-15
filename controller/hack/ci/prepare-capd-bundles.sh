@@ -52,7 +52,7 @@ download_verified() {
     --show-error \
     --location \
     --connect-timeout 10 \
-    --max-time 30 \
+    --max-time "${CURL_MAX_TIME:-30}" \
     --retry 8 \
     --retry-all-errors \
     --retry-max-time 240 \
