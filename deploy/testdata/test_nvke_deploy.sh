@@ -96,6 +96,8 @@ case "$*" in
     fi
     printf 'oidc-provider-upstream-ca\n' ;;
   *"get statefulset"*)
+    # A warning on a successful query, as the API server can send.
+    printf 'Warning: stub warning\n' >&2
     # A site whose postgres release still runs the previous chart's StatefulSet.
     [[ -z "${STUB_OLD_POSTGRES:-}" ]] || printf 'statefulset.apps/postgres-postgresql\n' ;;
   *"capi-kubeadm-"*)
