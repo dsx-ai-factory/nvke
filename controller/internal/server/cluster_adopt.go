@@ -53,6 +53,45 @@ type adoptedCluster struct {
 type adoption struct {
 	nodes   []adoptedNode
 	network resolvedClusterNetwork
+	// spireAttestationMethod is how the adopted nodes already attest, as the
+	// request stated it.
+	spireAttestationMethod db.SpireAttestationMethod
+}
+
+// resolveAdoptedAttestationMethod returns the SPIRE attestation method to
+// record against the adopted nodes, or an error the operator can act on.
+func resolveAdoptedAttestationMethod(requested string, profile db.Node) (db.SpireAttestationMethod, error) {
+	method := db.SpireAttestationMethod(requested)
+	if method == "" {
+		// The OpenAPI schema requires it, so a request reaching here without one
+		// means the two have drifted. Guessing is the bug this field exists for.
+		return "", newBadRequestErrorf(
+			"spireAttestationMethod is required: it says how the nodes being adopted already attest",
+		)
+	}
+	switch method {
+	case db.SpireAttestationMethodTPM:
+		// A TPM needs nothing from this controller, so it is always recordable.
+	case db.SpireAttestationMethodJoinToken, db.SpireAttestationMethodDSXIMDS:
+		// Both need a SPIRE agent, which is db.Node.NeedsSpireAgent. Reported as
+		// its two conditions so the 400 names the one that actually failed.
+		switch {
+		case !profile.SpiffeEnabled:
+			return "", newBadRequestErrorf(
+				"spireAttestationMethod %q needs SPIFFE enabled on this controller", method,
+			)
+		case profile.UsesMetadataServiceToken():
+			return "", newBadRequestErrorf(
+				"spireAttestationMethod %q needs a SPIRE agent, which this controller's "+
+					"metadataService node-agent token source does not use", method,
+			)
+		}
+	default:
+		// The OpenAPI enum rejects these before the handler sees them. Kept so a
+		// spec that gains a method without the code gaining it fails here.
+		return "", newBadRequestErrorf("unknown spireAttestationMethod %q", method)
+	}
+	return method, nil
 }
 
 // SelfAdoptCluster records the cluster the controller runs on, without running
@@ -90,7 +129,7 @@ func (s *clusterService) SelfAdoptCluster(ctx context.Context, req api.SelfAdopt
 			if created, err = s.recordCluster(ctx, tx, dbCluster, body, true); err != nil {
 				return err
 			}
-			return s.createAdoptedNodes(ctx, tx, created, adopt.nodes)
+			return s.createAdoptedNodes(ctx, tx, created, adopt)
 		})
 	}
 	if errors.Is(err, db.ErrClusterNameNotUnique) {
@@ -201,6 +240,10 @@ func (s *clusterService) readAdoption(ctx context.Context, req *api.SelfAdoptClu
 	if err := network.validateCNI(cni); err != nil {
 		return nil, nil, newBadRequestErrorf("%s", err)
 	}
+	method, err := resolveAdoptedAttestationMethod(string(req.SpireAttestationMethod), s.nodeAgentProfile)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	nico := req.Nico
 	body := &api.CreateClusterRequest{
@@ -220,7 +263,7 @@ func (s *clusterService) readAdoption(ctx context.Context, req *api.SelfAdoptClu
 			NodeRebalanceDisabled: ptr.To(true),
 		},
 	}
-	return body, &adoption{nodes: nodes, network: network}, nil
+	return body, &adoption{nodes: nodes, network: network, spireAttestationMethod: method}, nil
 }
 
 // listControlPlaneNodes returns every control-plane Node of the cluster, each
@@ -291,8 +334,8 @@ func readAdoptedCluster(ctx context.Context, client ctrlclient.Reader) (adoptedC
 // the control plane. NVKE only reads through their agents (the cluster's
 // kubeconfig and kubeadm join strings), which answer once the operator moves each
 // node's SPIRE agent to this site and registers host/<node ID>.
-func (s *clusterService) createAdoptedNodes(ctx context.Context, tx db.Tx, cluster db.Cluster, adopted []adoptedNode) error {
-	for _, n := range adopted {
+func (s *clusterService) createAdoptedNodes(ctx context.Context, tx db.Tx, cluster db.Cluster, adopt *adoption) error {
+	for _, n := range adopt.nodes {
 		node := db.Node{
 			ID:                          uuid.New(),
 			ClusterID:                   cluster.ID,
@@ -312,8 +355,10 @@ func (s *clusterService) createAdoptedNodes(ctx context.Context, tx db.Tx, clust
 				Adopted:         db.NewCondition(true, "Ran before NVKE adopted the cluster"),
 			},
 			// The settings every node records at creation, so the agent is reached the same way.
+			// The attestation method is the exception: it describes how the node
+			// already attests, so it comes from the request.
 			SpiffeEnabled:                s.nodeAgentProfile.SpiffeEnabled,
-			SpireAttestationMethod:       s.nodeAgentProfile.SpireAttestationMethod,
+			SpireAttestationMethod:       adopt.spireAttestationMethod,
 			NodeAgentExternalMTLSEnabled: s.nodeAgentProfile.NodeAgentExternalMTLSEnabled,
 			NodeAgentTLSJWTEnabled:       s.nodeAgentProfile.NodeAgentTLSJWTEnabled,
 			NodeAgent:                    db.CloneNodeAgentSettings(s.nodeAgentProfile.NodeAgent),
