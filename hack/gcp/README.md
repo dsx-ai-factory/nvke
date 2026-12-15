@@ -6,6 +6,49 @@ These guides help you try NVIDIA Kubernetes Engine (NVKE) on Google Cloud. They'
 
 NVKE reaches Google Cloud through the upstream Cluster API Provider GCP (CAPG). You include CAPG's manifests in the cluster request, and CAPG creates the VMs and the load balancer.
 
+## Assumptions
+
+The diagram shows the layout these guides build, once a workload cluster exists. The addresses are the guides' example values.
+
+```mermaid
+flowchart LR
+    you["You, on your workstation"]
+    gce["Compute Engine API"]
+
+    subgraph vpc["VPC subnet 10.90.0.0/24: private addresses only, outbound through Cloud NAT"]
+        subgraph vm["Management VM, 10.90.0.2"]
+            cli["Your shell: nvkectl, kubectl, helm"]
+            subgraph mgmt["Management cluster"]
+                api["NVKE API and controller"]
+                capg["Cluster API and CAPG"]
+            end
+        end
+        subgraph wl["Workload cluster"]
+            cp["Control-plane VM: Kubernetes API, node agent"]
+            workers["Two worker VMs: node agent"]
+            lb["Internal load balancer: not used as the API endpoint"]
+        end
+    end
+
+    you -- "SSH through IAP" --> cli
+    cli --> api
+    capg -- "creates VMs" --> gce
+    api -- "gRPC, port 15005" --> wl
+    cli -- "port 6443" --> cp
+```
+
+The guides make the following assumptions. If one doesn't hold for you, expect to adapt the steps.
+
+- **Development, not production.** You want an environment to try NVKE or to develop against it. The setup leaves out the protections described at the top of this page, and nothing in it is redundant.
+- **Machine sizes.** The management VM is an `e2-standard-8` with a 200 GB disk. Each workload node is an `e2-standard-4` with a 50 GB disk. All of them run Ubuntu 24.04. The guides don't cover other machine types or images, or give a minimum size.
+- **An isolated project that you control.** You can create networks and service accounts and change the project's IAM policy. The management VM's service account gets two project-level roles, so don't use a project that other teams share.
+- **No public addresses.** You reach the management VM through an Identity-Aware Proxy (IAP) tunnel and run `nvkectl`, `kubectl`, and `helm` there. The VMs reach the internet through Cloud NAT.
+- **NVKE built from source.** You clone the repository on the management VM and build the CLI, the node agent, and the images there. The guides don't use released artifacts.
+- **Nodes prepared at first boot.** Workload nodes start from the stock Ubuntu image and install what they need from a script in the cluster request. While it boots, each node needs internet access and the management VM. There is no prebuilt node image.
+- **Cilium on the workload cluster.** You create the cluster with `cniPlugin: none` and install Cilium yourself. The management cluster uses OVN-Kubernetes.
+- **One shared network.** The workload cluster's nodes and its load balancer use the management VM's network and subnet. The guides don't cover a cluster in a network of its own.
+- **The control-plane node is the API endpoint.** NVKE sets the workload cluster's API endpoint to the control-plane VM's private address on port 6443. CAPG still creates an internal load balancer, but nothing uses it. The cluster has one control-plane node, and the guides don't cover replacing it.
+
 ## Follow the guides in order
 
 | Guide | Where to work | How to know you're done |
