@@ -15,7 +15,7 @@
 #   3. start that vTPM plumbing before `spire-agent` and `nvke-agent`, so the controller
 #      preflight sees a SPIFFE-enabled node whose TPM identity is already ready
 
-ARG KINDEST_NODE_TAG=v1.36.4
+ARG KINDEST_NODE_TAG=v1.37.0
 ARG CAPD_BASE_PLATFORM=linux/arm64
 # build-image.sh points this at the Docker Hub mirror when one is configured.
 ARG KINDEST_NODE_IMAGE=docker.io/kindest/node
@@ -57,6 +57,25 @@ RUN set -eux; \
     test -x /usr/bin/kubeadm; \
     mv /usr/bin/kubeadm /usr/bin/kubeadm.real; \
     ln -s /usr/local/sbin/kubeadm-systemverification-shim /usr/bin/kubeadm
+
+# Swap in the release kubeadm when it is a newer patch of the base's: kubeadm
+# cannot upgrade a cluster past its own version.
+ARG CAPD_KUBEADM_VERSION=
+ARG CAPD_KUBEADM_SHA256_AMD64=
+ARG CAPD_KUBEADM_SHA256_ARM64=
+RUN set -eux; \
+    base="$(/usr/bin/kubeadm.real version -o short)"; \
+    want="${CAPD_KUBEADM_VERSION}"; \
+    if [ -n "${want}" ] && [ "${want%.*}" = "${base%.*}" ] && \
+       [ "$(printf '%s\n' "${base}" "${want}" | sort -V | tail -n 1)" != "${base}" ]; then \
+      arch="$(dpkg --print-architecture)"; \
+      case "${arch}" in amd64) sum="${CAPD_KUBEADM_SHA256_AMD64}" ;; arm64) sum="${CAPD_KUBEADM_SHA256_ARM64}" ;; esac; \
+      curl -fsSL --retry 5 --retry-all-errors -o /tmp/kubeadm "https://dl.k8s.io/release/${want}/bin/linux/${arch}/kubeadm"; \
+      echo "${sum}  /tmp/kubeadm" | sha256sum -c -; \
+      install -m 0755 /tmp/kubeadm /usr/bin/kubeadm.real; \
+      rm /tmp/kubeadm; \
+    fi; \
+    /usr/bin/kubeadm.real version -o short
 
 # node-agent uses `cloud-init status` as its bootstrap completion contract.
 # nico-containers mocks cloud init by creating files and executing commands
