@@ -86,8 +86,10 @@ func manifestText(packages []dpkg.Package) string {
 	return strings.Join(lines, "\n")
 }
 
-// joinLockHashes sets LockSHA256 on each package the lock pins by digest. A
-// lock entry names no digest until it is sealed or fetched, so some stay empty.
+// joinLockHashes sets LockSHA256 on each package whose installed version is the
+// version the lock pins by digest. A drifted package gets none: the digest is
+// that of a deb that is not installed, and an SBOM must not name it. A lock
+// entry carries no digest until it is sealed or fetched, so some stay empty.
 func joinLockHashes(pkgs []manifestPackage, m dpkg.Manifest, lockPath, arch string) error {
 	data, err := os.ReadFile(lockPath)
 	if err != nil {
@@ -107,14 +109,16 @@ func joinLockHashes(pkgs []manifestPackage, m dpkg.Manifest, lockPath, arch stri
 		return oserr.New(oserr.CodeInput, "the lock %s has no packages for %s", lockPath, arch)
 	}
 	type key struct{ name, arch string }
-	sums := make(map[key]string, len(locked))
+	pins := make(map[key]release.LockedPackage, len(locked))
 	for _, p := range locked {
 		if p.SHA256 != "" {
-			sums[key{p.Name, p.Arch}] = p.SHA256
+			pins[key{p.Name, p.Arch}] = p
 		}
 	}
 	for i := range pkgs {
-		pkgs[i].LockSHA256 = sums[key{pkgs[i].Name, pkgs[i].Architecture}]
+		if p, ok := pins[key{pkgs[i].Name, pkgs[i].Architecture}]; ok && p.Version == pkgs[i].Version {
+			pkgs[i].LockSHA256 = p.SHA256
+		}
 	}
 	return nil
 }

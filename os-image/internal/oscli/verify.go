@@ -62,7 +62,12 @@ func runVerify(c *cli.Context) error {
 		}
 	}
 	layout := c.String("layout")
-	if spec != nil && layout != "" && !slices.ContainsFunc(spec.Spec.Layouts, func(l release.Layout) bool { return l.Name == layout }) {
+	if layout != "" && spec == nil {
+		// The lock names a layout only on the packages a subset installs, so it
+		// cannot tell a typo from a layout whose packages are all shared.
+		return oserr.New(oserr.CodeUsage, "--layout needs --spec, which names the layouts")
+	}
+	if layout != "" && !slices.ContainsFunc(spec.Spec.Layouts, func(l release.Layout) bool { return l.Name == layout }) {
 		return oserr.New(oserr.CodeUsage, "--layout %q is not a layout of the spec", layout)
 	}
 

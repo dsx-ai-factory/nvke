@@ -1058,7 +1058,7 @@ spec, not to chase upstream churn. A later change (#2214) makes verify a gate.
 | `--lock` | The release lock to compare with. Required. |
 | `--spec` | The release spec whose `verify` policy applies. Without it, foreign packages fail and the installed Kubernetes stream is checked, which is what both shipped specs say. |
 | `--arch` | Which of the lock's package lists to use. Default: the architecture of the root's `dpkg` package. |
-| `--layout` | A disk layout from the spec, such as `lvm` or `lvm-luks`. Default: every layout's packages are expected. |
+| `--layout` | A disk layout from the spec, such as `lvm` or `lvm-luks`. Needs `--spec`, which names the layouts: the lock cannot tell a mistyped layout from one whose packages are all shared. Default: every layout's packages are expected. |
 | `--root` | Filesystem root holding `var/lib/dpkg/status`. Default `/`. |
 | `--format` | `text` (default) or `json`. |
 
@@ -1118,7 +1118,8 @@ and writes no report, so a missing report is not a clean one.
 ### SBOM hashes
 
 `nvke-os manifest --lock <lock>` adds `lockSha256` to each package the lock pins
-by digest. When CI has a lock, `finish-image-sbom.py` copies those digests into
+by digest, when the installed version is the locked one. A drifted package gets
+none, so the SBOM never names the hash of a deb that is not installed. When CI has a lock, `finish-image-sbom.py` copies those digests into
 the CycloneDX SBOM as SHA-256 `hashes` and records `nvke:lock-sha256-coverage`.
 A package built from the commit has no digest in the committed lock, so it gets
 none.

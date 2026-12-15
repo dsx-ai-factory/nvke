@@ -125,6 +125,7 @@ func TestVerifyCommandErrors(t *testing.T) {
 		{"no status database", []string{"--root", t.TempDir(), "--lock", lock}, 2, "no dpkg status database"},
 		{"architecture the lock lacks", []string{"--root", root, "--lock", lock, "--arch", "arm64"}, 11, "no packages for the architecture"},
 		{"architecture cannot be inferred", []string{"--root", noDpkg, "--lock", lock}, 2, "pass --arch"},
+		{"layout without a spec", []string{"--root", root, "--lock", lock, "--layout", "lvm"}, 2, "--layout needs --spec"},
 		{"unknown layout", []string{"--root", root, "--lock", lock, "--spec", filepath.Join("..", "..", "release", "26.04.yaml"), "--layout", "zfs"}, 2, "not a layout of the spec"},
 		{"unreadable spec", []string{"--root", root, "--lock", lock, "--spec", filepath.Join(t.TempDir(), "none")}, 11, "loading the spec"},
 	}
@@ -139,9 +140,13 @@ func TestVerifyCommandErrors(t *testing.T) {
 
 func TestManifestJoinsTheLockSHA256(t *testing.T) {
 	sum := strings.Repeat("ab", 32)
-	lock := writeFile(t, "lock.yaml", strings.Replace(verifyLock,
+	// bash is installed at the locked version, so it takes the digest. snapd is
+	// installed at 2.68 against a lock at 2.0, so it drifted and takes none.
+	lockYAML := strings.Replace(verifyLock,
 		`{name: bash, arch: amd64, version: "5.2", origin: ubuntu}`,
-		`{name: bash, arch: amd64, version: "5.2", origin: ubuntu, sha256: "`+sum+`"}`, 1))
+		`{name: bash, arch: amd64, version: "5.3", origin: ubuntu, sha256: "`+sum+`"}`, 1)
+	lockYAML += `    - {name: snapd, arch: amd64, version: "2.0", origin: ubuntu, sha256: "` + strings.Repeat("cd", 32) + `"}` + "\n"
+	lock := writeFile(t, "lock.yaml", lockYAML)
 	root := writeRoot(t, verifyStatus)
 
 	run := func(args ...string) (int, string, string) {
@@ -165,7 +170,7 @@ func TestManifestJoinsTheLockSHA256(t *testing.T) {
 		sums[p.Name] = p.LockSHA256
 	}
 	require.Equal(t, map[string]string{"bash": sum, "dpkg": "", "snapd": ""}, sums,
-		"only a package the lock pins by digest carries one")
+		"only a package installed at the version the lock pins carries a digest; a drifted one carries none")
 
 	_, plain, _ := run()
 	require.NotContains(t, plain, "lockSha256", "without --lock the result is unchanged")
