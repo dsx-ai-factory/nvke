@@ -55,7 +55,7 @@ while IFS= read -r f; do
 done < <(find "$debs" -name '*.deb' -type f | sort)
 if (( found == 0 )); then
   echo "no debs under ${debs}; bake first, or run packer/scripts/fetch-artifacts.sh" >&2
-  exit 47
+  exit 48
 fi
 # Our debs build per architecture, so the ones present say which to resolve.
 if (( ${#archs[@]} == 0 )); then

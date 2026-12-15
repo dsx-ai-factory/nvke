@@ -42,11 +42,11 @@ func TestLockCommandRefusesBeforeResolving(t *testing.T) {
 		{"no resolver image", []string{"--spec", spec}, 2, "--resolver-image is required"},
 		{"spec that does not load", []string{image, "--spec", "nope.yaml"}, 2, "loading the spec"},
 		{"debs without an origin", []string{image, "--spec", spec, "--out", missing, "--debs", "out/debs"}, 2, "want origin=dir"},
-		{"check with no lock", []string{image, "--spec", spec, "--out", missing, "--check"}, 40, "does not exist; run nvke-os lock"},
-		{"committed lock of another major", []string{image, "--spec", spec, "--out", broken}, 43, "NVKE-OS-E-LOCK-SCHEMA"},
+		{"check with no lock", []string{image, "--spec", spec, "--out", missing, "--check"}, 41, "does not exist; run nvke-os lock"},
+		{"committed lock of another major", []string{image, "--spec", spec, "--out", broken}, 44, "NVKE-OS-E-LOCK-SCHEMA"},
 		{"first lock with no snapshot", []string{image, "--spec", spec, "--out", missing}, 2, "--snapshot is required"},
 		{"check with a snapshot", []string{image, "--spec", spec, "--out", missing, "--check", "--snapshot", "20261201T000000Z"}, 2, "no effect with --check"},
-		{"sealed committed lock", []string{image, "--spec", spec, "--out", sealed}, 43, "is sealed"},
+		{"sealed committed lock", []string{image, "--spec", spec, "--out", sealed}, 44, "is sealed"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
