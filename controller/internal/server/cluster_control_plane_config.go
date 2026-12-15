@@ -175,6 +175,15 @@ func validateCreateClusterLevelControlPlane(
 		}
 	}
 
+	loadBalancer, err := resolveLoadBalancerFromCreateRequest(req)
+	if err != nil {
+		return err
+	}
+	kubeVIPManaged := dbLoadBalancerFromAPI(loadBalancer).KubeVIPAddress() != ""
+	if err := validateHostCustomization(dbHostCustomizationFromAPI(ccpc.HostCustomization), kubeVIPManaged); err != nil {
+		return fmt.Errorf("controlPlaneConfig.%w", err)
+	}
+
 	switch providerType {
 	case db.ProviderTypeCAPI:
 		return validateCreateCAPIControlPlaneConfig(providerType, ccpc)
@@ -382,6 +391,7 @@ func controlPlaneConfigSpecFromCreateAPI(
 		APIServerExtraArgs:          componentExtraArgsFromAPI(c.APIServer),
 		ControllerManagerExtraArgs:  componentExtraArgsFromAPI(c.ControllerManager),
 		SchedulerExtraArgs:          componentExtraArgsFromAPI(c.Scheduler),
+		HostCustomization:           dbHostCustomizationFromAPI(c.HostCustomization),
 	}
 
 	if c.NodeAgentConfig != nil {

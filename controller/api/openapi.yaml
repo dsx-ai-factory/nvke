@@ -1357,6 +1357,75 @@ components:
             can set any flag NVKE doesn't set, including authentication and
             authorization flags.
           x-go-type-skip-optional-pointer: true
+    HostCustomization:
+      description: Allows writing files and executing commands during control-plane node provisioning
+      type: object
+      additionalProperties: false
+      properties:
+        preBootstrap:
+          $ref: "#/components/schemas/HostCustomizationStep"
+    HostCustomizationStep:
+      description: |
+        Files written and commands run on a control-plane node before kubeadm
+        starts. Files are written first before commands run in order. Commands
+        run as root. Failure to write a file or a non-zero exit code from a
+        command will fail the node's bootstrap. These settings are not
+        re-applied to existing nodes which had already successfully
+        bootstrapped.
+      type: object
+      additionalProperties: false
+      properties:
+        files:
+          type: array
+          maxItems: 32
+          items:
+            $ref: "#/components/schemas/HostCustomizationFile"
+          description: Files to write to the control-plane node's filesystem.
+          x-go-type-skip-optional-pointer: true
+        commands:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+            minLength: 1
+            maxLength: 4096
+          description: |
+            Shell commands to run in order. A failed bootstrap attempt is retried,
+            which reruns the commands, so they must be idempotent and safe to run
+            concurrently.
+          x-go-type-skip-optional-pointer: true
+    HostCustomizationFile:
+      description: A file written to the control-plane node's filesystem.
+      type: object
+      additionalProperties: false
+      required:
+        - path
+        - content
+        - owner
+        - permissions
+      properties:
+        path:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: |
+            Absolute path on disk. The API rejects a path that conflicts with a
+            file NVKE writes outside the kubeadm request. A path that conflicts
+            with a file NVKE sends in the kubeadm request is not rejected by the
+            API and fails the node's bootstrap as a duplicate path.
+        content:
+          type: string
+          maxLength: 10240
+          description: The content of the file.
+        owner:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: File ownership as user:group.
+        permissions:
+          type: string
+          pattern: "^0?[0-7]{3}$"
+          description: File permissions as octal.
     NodeAgentUpgradeStatus:
       description: The active agent upgrade and latest retry error.
       type: object
@@ -1471,6 +1540,8 @@ components:
           allOf:
             - $ref: "#/components/schemas/LoadBalancer"
           description: Determines how the Kubernetes API endpoint is configured. A cluster created with neither `controlPlaneVIP` nor `loadBalancer` reports `firstMachineIP`.
+        hostCustomization:
+          $ref: "#/components/schemas/HostCustomization"
     ClusterControlPlane:
       type: object
       additionalProperties: false
@@ -1646,6 +1717,8 @@ components:
           $ref: "#/components/schemas/ControlPlaneComponentConfig"
         loadBalancer:
           $ref: "#/components/schemas/LoadBalancer"
+        hostCustomization:
+          $ref: "#/components/schemas/HostCustomization"
     LoadBalancer:
       type: object
       additionalProperties: false
@@ -1767,6 +1840,13 @@ components:
           $ref: "#/components/schemas/ControlPlaneComponentConfig"
         scheduler:
           $ref: "#/components/schemas/ControlPlaneComponentConfig"
+        hostCustomization:
+          allOf:
+            - $ref: "#/components/schemas/HostCustomization"
+          description: |
+            Replaces the current value. Omitting it retains the current value and
+            passing an empty object clears it. This setting is only applied to
+            new nodes bootstrapped after the update.
     Cluster:
       description: |
         A Kubernetes cluster. Holds the Kubernetes version, network, CNI, etcd

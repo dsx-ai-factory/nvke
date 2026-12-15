@@ -152,6 +152,12 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		Files:                toNodeAgentFiles(artifacts.Files),
 		ExternalPki:          externalPKI,
 	}
+	hostFiles, hostCommands, err := a.hostCustomization(ctx, cluster, node)
+	if err != nil {
+		return err
+	}
+	req.Files = append(req.Files, hostFiles...)
+	req.PreKubeadmCommands = hostCommands
 	if cluster.EtcdEncrypted {
 		req.ApiEncryptionKey, err = a.ensureKubeAPIEncryptionKey(ctx, cluster.ID)
 		if err != nil {
@@ -205,16 +211,20 @@ func skipsKubeProxy(plugin db.CniPlugin) bool {
 	return plugin == db.CNIOvnKubernetes || plugin == db.CNINone
 }
 
-// controlPlaneExtraArgs returns the operator's control-plane arguments from the
-// snapshot the init node is pinned to, or from the cluster's current snapshot
-// when the node isn't pinned.
+// nodeControlPlaneSpec returns the control-plane config from the snapshot for the node or the cluster's current
+// snapshot when the node isn't pinned.
+func (a *Activities) nodeControlPlaneSpec(ctx context.Context, cluster db.Cluster, node db.Node) (db.ControlPlaneConfigSpec, error) {
+	if node.ControlPlaneConfigurationID == uuid.Nil {
+		return cluster.ControlPlaneConfig.ControlPlaneConfigSpec, nil
+	}
+	return a.controlPlaneConfigSnapshot(ctx, node)
+}
+
+// controlPlaneExtraArgs returns the operator's control-plane arguments from the node's snapshot.
 func (a *Activities) controlPlaneExtraArgs(ctx context.Context, cluster db.Cluster, node db.Node) (kubeadmconfig.ExtraArgs, error) {
-	spec := cluster.ControlPlaneConfig.ControlPlaneConfigSpec
-	if node.ControlPlaneConfigurationID != uuid.Nil {
-		var err error
-		if spec, err = a.controlPlaneConfigSnapshot(ctx, node); err != nil {
-			return kubeadmconfig.ExtraArgs{}, err
-		}
+	spec, err := a.nodeControlPlaneSpec(ctx, cluster, node)
+	if err != nil {
+		return kubeadmconfig.ExtraArgs{}, err
 	}
 	return extraArgsOf(spec), nil
 }

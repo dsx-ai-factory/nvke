@@ -57,6 +57,47 @@ func toNodeAgentFiles(files []kubeadmconfig.File) []*nvkeproto.File {
 	return out
 }
 
+// hostCustomization returns the pre-bootstrap files and commands to send with a control-plane node's kubeadm request.
+// The files are sent with the request's other files, and the commands in its pre-kubeadm commands.
+func (a *Activities) hostCustomization(ctx context.Context, cluster db.Cluster, node db.Node) ([]*nvkeproto.File, []string, error) {
+	if !node.ControlPlane {
+		return nil, nil, nil
+	}
+	spec, err := a.nodeControlPlaneSpec(ctx, cluster, node)
+	if err != nil {
+		return nil, nil, err
+	}
+	hc := spec.HostCustomization
+	if hc == nil || hc.PreBootstrap == nil ||
+		(len(hc.PreBootstrap.Files) == 0 && len(hc.PreBootstrap.Commands) == 0) {
+		return nil, nil, nil
+	}
+	step := hc.PreBootstrap
+
+	supported, err := a.nodeAgentClient.SupportsHostCustomization(ctx, node)
+	if err != nil {
+		return nil, nil, fmt.Errorf("checking node agent host customization capability: %w", err)
+	}
+	if !supported {
+		return nil, nil, fmt.Errorf("node agent on %s does not support host customization, upgrade the agent", node.Name)
+	}
+
+	var files []*nvkeproto.File
+	for _, file := range step.Files {
+		mode, err := file.Mode()
+		if err != nil {
+			return nil, nil, fmt.Errorf("host customization file %s: %w", file.Path, err)
+		}
+		files = append(files, &nvkeproto.File{
+			Path:    file.Path,
+			Content: []byte(file.Content),
+			Mode:    mode,
+			Owner:   file.Owner,
+		})
+	}
+	return files, step.Commands, nil
+}
+
 // clusterAuthentication uses the providers pinned on the cluster, never the live file.
 func (a *Activities) clusterAuthentication(cluster db.Cluster) kubeadmconfig.ClusterAuthentication {
 	return kubeadmconfig.ClusterAuthentication{

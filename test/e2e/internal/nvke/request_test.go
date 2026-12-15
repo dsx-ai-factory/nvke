@@ -56,6 +56,58 @@ func TestUnit_CAPDRequestPublishesFailureDomains(t *testing.T) {
 	}
 }
 
+func TestUnit_RequestCarriesHostCustomization(t *testing.T) {
+	hostCustomization := &api.HostCustomization{PreBootstrap: &api.HostCustomizationStep{Commands: []string{"true"}}}
+	nicoVMSControlPlane := &ControlPlaneConfigSpec{
+		DesiredCount:   1,
+		InstanceTypeID: "a1b2c3d4-0005-4000-8000-000000000003",
+		Release:        "nvke-nico-vms-24.04-amd64-fde",
+		ConfigProfile:  "nico-vms-cp",
+		VpcPrefixIDs:   []string{"a1b2c3d4-0004-4000-8000-000000000001"},
+	}
+
+	tests := []struct {
+		name  string
+		build func(*ControlPlaneConfigSpec) (api.CreateClusterRequest, error)
+		base  *ControlPlaneConfigSpec
+	}{
+		{
+			name: "CAPD",
+			build: func(cp *ControlPlaneConfigSpec) (api.CreateClusterRequest, error) {
+				return buildCAPDRequest(ClusterSpec{KubernetesVersion: "1.34.2", CAPDNodeImage: "node-image:local", ControlPlane: ControlPlane{Config: cp}})
+			},
+			base: &ControlPlaneConfigSpec{DesiredCount: 1},
+		},
+		{
+			name: "nico-vms",
+			build: func(cp *ControlPlaneConfigSpec) (api.CreateClusterRequest, error) {
+				return buildNicoVMSRequest(ClusterSpec{
+					KubernetesVersion: "1.34.2",
+					OrgID:             "org-1",
+					SiteID:            "a1b2c3d4-0001-4000-8000-000000000001",
+					VpcID:             "a1b2c3d4-0002-4000-8000-000000000001",
+					ControlPlane:      ControlPlane{Config: cp},
+				})
+			},
+			base: nicoVMSControlPlane,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withCustomization := *tt.base
+			withCustomization.HostCustomization = hostCustomization
+
+			req, err := tt.build(&withCustomization)
+			require.NoError(t, err)
+			require.Equal(t, hostCustomization, req.ControlPlaneConfig.HostCustomization)
+
+			req, err = tt.build(tt.base)
+			require.NoError(t, err)
+			require.Nil(t, req.ControlPlaneConfig.HostCustomization)
+		})
+	}
+}
+
 func TestUnit_ContainerCAPIReadyCommandsPreserveBundleSource(t *testing.T) {
 	t.Setenv("NKE_E2E_BUNDLE_SERVER_URL", "http://bundle-mirror/")
 	commands := ContainerCAPIReadyCommands()

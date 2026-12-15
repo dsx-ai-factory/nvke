@@ -669,6 +669,21 @@ func (s *NodeAgentServer) processKubeadmJoin(args []string, req *pb.KubeadmJoinR
 		return
 	}
 
+	if commands := req.GetPreKubeadmCommands(); len(commands) > 0 {
+		err := errors.New("host customization is only supported when joining a control-plane node")
+		if ns.Role == ControlPlaneRole {
+			err = s.runPreKubeadmCommands(commands)
+		}
+		if err != nil {
+			slog.Error("failed to apply host customization", "err", err)
+			ns.Status = ErrorStatus
+			ns.ErrorMessage = "Failed to apply host customization: " + err.Error()
+			ns.CurrentMessage = ns.ErrorMessage
+			ns.Phase = JoinPhase
+			return
+		}
+	}
+
 	// If the node role is controlPlane check for encryption settings
 	if s.NodeStatus.Role == ControlPlaneRole && req.ApiEncryptionKey != "" {
 		err = s.createBootstrapAPIEncryptionConfig(req.ApiEncryptionKey, req.ApiEncryptionKeyName)
@@ -906,6 +921,14 @@ func (s *NodeAgentServer) processKubeadmInit(args []string, req *pb.KubeadmInitR
 		slog.Error("failed to write kubeadm prerequisite files", "err", err)
 		ns.Status = ErrorStatus
 		ns.ErrorMessage = "failed to write kubeadm prerequisite files: " + err.Error()
+		return
+	}
+
+	if err := s.runPreKubeadmCommands(req.GetPreKubeadmCommands()); err != nil {
+		slog.Error("failed to apply host customization", "err", err)
+		ns.Status = ErrorStatus
+		ns.ErrorMessage = "failed to apply host customization: " + err.Error()
+		ns.CurrentMessage = ns.ErrorMessage
 		return
 	}
 
