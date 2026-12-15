@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Helm 4 support requires Tilt 0.36 or newer.
+version_settings(constraint=">=0.36.0")
+
+def _tilt_object_ref(obj):
+    kind = obj["kind"].lower()
+    name = obj["metadata"]["name"]
+    ns = obj["metadata"].get("namespace", "")
+    if ns:
+        return "%s:%s:%s" % (name, kind, ns)
+    return "%s:%s" % (name, kind)
+
+def register(ctx):
+    labels = ["3-nvke-bootstrap"]
+    prebuilt_image = ctx.cfg.get("nvke_bootstrap_image", "")
+
+    if not prebuilt_image:
+        docker_build(
+            "capi-nvke-bootstrap-manager",
+            os.path.join(ctx.provider_dir, ".."),
+            dockerfile=os.path.join(ctx.provider_dir, "Dockerfile"),
+            only=[
+                "bootstrap",
+                "cluster-service/go.mod",
+                "cluster-service/go.sum",
+                "LICENSE",
+                "NOTICE",
+            ],
+            ignore=[
+                "bootstrap/**/*_test.go",
+                "bootstrap/bin",
+                "bootstrap/config",
+            ],
+        )
+
+    manifests = kustomize(os.path.join(ctx.provider_dir, "config/default"))
+    objs = decode_yaml_stream(manifests)
+    if prebuilt_image:
+        for obj in objs:
+            if obj["kind"] == "Deployment" and obj["metadata"]["name"] == "capi-nvke-bootstrap-controller-manager":
+                obj["spec"]["template"]["spec"]["containers"][0]["image"] = prebuilt_image
+        k8s_yaml(encode_yaml_stream(objs))
+    else:
+        k8s_yaml(manifests)
+
+    k8s_resource(
+        new_name="nvke-bootstrap-config",
+        objects=[_tilt_object_ref(obj) for obj in objs if obj["kind"] != "Deployment"],
+        resource_deps=["check-management-cluster"],
+        labels=labels,
+    )
+
+    k8s_resource(
+        "capi-nvke-bootstrap-controller-manager",
+        new_name="nvke-bootstrap",
+        resource_deps=["nvke-bootstrap-config"],
+        labels=labels,
+    )
+
+    return struct(
+        controller_resource_deps=[],
+        controller_env_overrides={},
+    )
