@@ -24,8 +24,6 @@ import (
 )
 
 const (
-	// BundleMediaType is the OCI layer media type of a Helmfile bundle archive.
-	BundleMediaType = "application/vnd.nvke.helmfile.v1+gzip"
 	// Entrypoint is the file at the root of a bundle that lists its Helm releases.
 	Entrypoint = "helmfile.yaml"
 
@@ -46,7 +44,7 @@ const valsReference = "ref+"
 
 // Unpack extracts a gzip-compressed Helmfile bundle archive into the new private directory dir.
 // It accepts only the bundle layout and a helmfile.yaml without templates or vals references.
-// Every chart must match charts.sha256, and a release must use every chart and values file.
+// Every chart must match charts.sha256. Every chart and every values file must be used by a release.
 // dir must not exist. Unpack removes it when the bundle is rejected.
 func Unpack(ctx context.Context, archive []byte, dir string) (err error) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
