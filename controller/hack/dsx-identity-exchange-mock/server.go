@@ -288,14 +288,9 @@ func exchangeSubject(region, partition string, id spiffeid.ID) (spiffeid.ID, sub
 	if len(validation.IsDNS1123Label(tenant)) != 0 || len(validation.IsDNS1123Label(service)) != 0 {
 		return spiffeid.ID{}, subjectClaims{}, errors.New("tenant and service must be DNS labels")
 	}
-	if resourceType := segments[4]; resourceType != "bm" && resourceType != "dpu" && resourceType != "vm" {
-		return spiffeid.ID{}, subjectClaims{}, fmt.Errorf("unsupported resource type %q", resourceType)
-	}
-	if !resourceIDPattern.MatchString(segments[5]) {
-		return spiffeid.ID{}, subjectClaims{}, fmt.Errorf("invalid resource ID %q", segments[5])
-	}
-	if len(segments)%2 != 0 {
-		return spiffeid.ID{}, subjectClaims{}, errors.New("resource path requires complete type/ID pairs")
+	resources, err := parseResources(segments[4:])
+	if err != nil {
+		return spiffeid.ID{}, subjectClaims{}, err
 	}
 
 	trustDomain, err := spiffeid.TrustDomainFromString(strings.Join([]string{tenant, region, service, partition}, "."))
@@ -306,11 +301,30 @@ func exchangeSubject(region, partition string, id spiffeid.ID) (spiffeid.ID, sub
 	if err != nil {
 		return spiffeid.ID{}, subjectClaims{}, fmt.Errorf("build exchanged SPIFFE ID: %w", err)
 	}
-	claims := subjectClaims{Tenant: tenant, Region: region, Service: service, Partition: partition}
-	for i := 4; i < len(segments); i += 2 {
-		claims.Resource = append(claims.Resource, resourceClaim{ResourceType: segments[i], ResourceID: segments[i+1]})
-	}
+	claims := subjectClaims{Tenant: tenant, Region: region, Service: service, Partition: partition, Resource: resources}
 	return exchanged, claims, nil
+}
+
+// parseResources reads a resource path as DSX Identity does: type/ID pairs, kept in order, each type at most once.
+// It knows no resource types, so a cluster-scoped agent's /cluster/<id>/bm/<id> needs nothing special.
+func parseResources(segments []string) ([]resourceClaim, error) {
+	if len(segments) == 0 || len(segments)%2 != 0 {
+		return nil, errors.New("resource path requires complete type/ID pairs")
+	}
+	seen := make(map[string]bool)
+	resources := make([]resourceClaim, 0, len(segments)/2)
+	for i := 0; i < len(segments); i += 2 {
+		resourceType, resourceID := segments[i], segments[i+1]
+		if !resourceIDPattern.MatchString(resourceType) || !resourceIDPattern.MatchString(resourceID) {
+			return nil, fmt.Errorf("invalid resource pair %q/%q", resourceType, resourceID)
+		}
+		if seen[resourceType] {
+			return nil, fmt.Errorf("duplicate resource type %q", resourceType)
+		}
+		seen[resourceType] = true
+		resources = append(resources, resourceClaim{ResourceType: resourceType, ResourceID: resourceID})
+	}
+	return resources, nil
 }
 
 func (s *exchangeServer) handleJWKS(w http.ResponseWriter, _ *http.Request) {

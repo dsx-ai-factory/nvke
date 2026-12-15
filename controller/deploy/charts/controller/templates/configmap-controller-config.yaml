@@ -110,6 +110,7 @@ data:
         jwksURI: {{ if $tlsJwt.enabled }}{{ required "nodeAgent.tlsJwt.jwksURI is required when TLS/JWT is enabled" $tlsJwt.jwksURI | quote }}{{ else }}""{{ end }}
         algorithms: {{ if $tlsJwt.enabled }}{{ $_ := required "nodeAgent.tlsJwt.algorithms must contain at least one algorithm when TLS/JWT is enabled" (join "," $tlsJwt.algorithms) }}{{ $tlsJwt.algorithms | toJson }}{{ else }}[]{{ end }}
         subjectTrustDomain: {{ if $tlsJwt.enabled }}{{ required "nodeAgent.tlsJwt.subjectTrustDomain is required when TLS/JWT is enabled" $tlsJwt.subjectTrustDomain | quote }}{{ else }}""{{ end }}
+        cpNodeAgentSubjectTrustDomain: {{ if $tlsJwt.enabled }}{{ $tlsJwt.cpNodeAgentSubjectTrustDomain | default "" | quote }}{{ else }}""{{ end }}
         dsxIdentityExchangeURL: {{ if $tlsJwt.enabled }}{{ required "nodeAgent.tlsJwt.dsxIdentityExchangeURL is required when TLS/JWT is enabled" (trim $tlsJwt.dsxIdentityExchangeURL) | quote }}{{ else }}""{{ end }}
         subjectTenant: {{ if $tlsJwt.enabled }}{{ required "nodeAgent.tlsJwt.subjectTenant is required when TLS/JWT is enabled" (trim $tlsJwt.subjectTenant) | quote }}{{ else }}""{{ end }}
         subjectService: {{ if $tlsJwt.enabled }}{{ required "nodeAgent.tlsJwt.subjectService is required when TLS/JWT is enabled" (trim $tlsJwt.subjectService) | quote }}{{ else }}""{{ end }}

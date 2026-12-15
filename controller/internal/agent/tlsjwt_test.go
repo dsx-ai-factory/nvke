@@ -129,8 +129,45 @@ func TestUnit_VerifyNodeSubject(t *testing.T) {
 	for name, params := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			err := verifyNodeSubject(params.subject, trustDomain, nodeID)
+			err := verifyNodeSubject(params.subject, trustDomain, db.Node{ID: uuid.MustParse(nodeID)})
 			if params.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestUnit_VerifyClusterScopedNodeSubject(t *testing.T) {
+	t.Parallel()
+
+	node := db.Node{ID: uuid.New(), ClusterID: uuid.New(), ControlPlane: true, AgentIdentityClusterScoped: true}
+	nodeID, clusterID := node.ID.String(), node.ClusterID.String()
+	trustDomain, err := spiffeid.TrustDomainFromString("nke.region-1.cp-node-agent.p1")
+	require.NoError(t, err)
+	tests := map[string]struct {
+		subject string
+		wantErr bool
+	}{
+		"the node in its cluster": {subject: "spiffe://nke.region-1.cp-node-agent.p1/cluster/" + clusterID + "/bm/" + nodeID},
+		"the node in another cluster": {
+			subject: "spiffe://nke.region-1.cp-node-agent.p1/cluster/" + uuid.NewString() + "/bm/" + nodeID, wantErr: true,
+		},
+		"another node in the cluster": {
+			subject: "spiffe://nke.region-1.cp-node-agent.p1/cluster/" + clusterID + "/bm/" + uuid.NewString(), wantErr: true,
+		},
+		"the plain agent's path":    {subject: "spiffe://nke.region-1.cp-node-agent.p1/bm/" + nodeID, wantErr: true},
+		"the plain agents' domain":  {subject: "spiffe://nke.region-1.node-agent.p1/cluster/" + clusterID + "/bm/" + nodeID, wantErr: true},
+		"a VM in the cluster":       {subject: "spiffe://nke.region-1.cp-node-agent.p1/cluster/" + clusterID + "/vm/" + nodeID, wantErr: true},
+		"a suffix after the node":   {subject: "spiffe://nke.region-1.cp-node-agent.p1/cluster/" + clusterID + "/bm/" + nodeID + "/x", wantErr: true},
+		"the local ID, unexchanged": {subject: "spiffe://nke.region-1.cp-node-agent.p1/cp-node-agent/cluster/" + clusterID + "/bm/" + nodeID, wantErr: true},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := verifyNodeSubject(test.subject, trustDomain, node)
+			if test.wantErr {
 				require.Error(t, err)
 				return
 			}

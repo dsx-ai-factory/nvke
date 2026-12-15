@@ -118,15 +118,27 @@ func (c *MachineSpireEntryController) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, nil
 	}
 
-	logger.Info("Applying ClusterStaticEntry for machine", "hostID", hostID, "parentID", parentID)
-	cseName := machineSpireEntryName(hostID)
+	tlsJWT := strings.HasSuffix(agentConnection, keys.MachineAgentConnectionJWTSuffix)
 	workloadSpiffeID := spiffe.NodeAgentID(
 		c.trustDomain,
 		c.cfg.NodeAgent.TLSJWT.SubjectTenant,
 		c.cfg.NodeAgent.TLSJWT.SubjectService,
 		nodeID,
-		strings.HasSuffix(agentConnection, keys.MachineAgentConnectionJWTSuffix),
+		tlsJWT,
 	)
+	// The node record, which pins it at creation, says whether the agent runs as a cluster-scoped identity.
+	nodes, err := c.nodes.ListNodes(ctx, db.NodeFilters{ID: &nodeID})
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("failed to get node %s: %w", nodeID, err)
+	}
+	for _, node := range nodes {
+		if node.ID == nodeID && node.AgentIdentityClusterScoped {
+			workloadSpiffeID = spiffe.ClusterScopedNodeAgentID(c.trustDomain, c.cfg.NodeAgent.TLSJWT.SubjectTenant, node.ClusterID, nodeID, tlsJWT)
+		}
+	}
+
+	logger.Info("Applying ClusterStaticEntry for machine", "hostID", hostID, "parentID", parentID, "spiffeID", workloadSpiffeID)
+	cseName := machineSpireEntryName(hostID)
 	if err := c.applyClusterStaticEntry(ctx, cseName, workloadSpiffeID, parentID); err != nil {
 		return ctrl.Result{}, err
 	}

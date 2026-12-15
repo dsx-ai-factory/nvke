@@ -155,6 +155,8 @@ type TLSJWTConfig struct {
 	DSXIdentityExchangeURL string   `json:"dsxIdentityExchangeURL"`
 	SubjectTenant          string   `json:"subjectTenant"`
 	SubjectService         string   `json:"subjectService"`
+	// CPNodeAgentSubjectTrustDomain is optional: only clusters with external PKI have cluster-scoped agents.
+	CPNodeAgentSubjectTrustDomain string `json:"cpNodeAgentSubjectTrustDomain"`
 }
 
 // OIDCConfig carries the management-plane shared provider and the fleet-wide
@@ -726,7 +728,29 @@ func (t *TLSJWTConfig) validate() error {
 	if err := requireDNSLabel("subjectTenant", t.SubjectTenant); err != nil {
 		return err
 	}
-	return requireDNSLabel("subjectService", t.SubjectService)
+	if err := requireDNSLabel("subjectService", t.SubjectService); err != nil {
+		return err
+	}
+	if t.CPNodeAgentSubjectTrustDomain == "" {
+		return nil
+	}
+	if err := requireUnpadded("cpNodeAgentSubjectTrustDomain", t.CPNodeAgentSubjectTrustDomain); err != nil {
+		return err
+	}
+	cpTrustDomain, err := spiffeid.TrustDomainFromString(t.CPNodeAgentSubjectTrustDomain)
+	if err != nil {
+		return fmt.Errorf("cpNodeAgentSubjectTrustDomain must be a SPIFFE trust domain: %w", err)
+	}
+	// The parser also takes a spiffe:// URI and drops its path, so a bare name is required: what the operator wrote is
+	// then what the transport uses.
+	if cpTrustDomain.Name() != t.CPNodeAgentSubjectTrustDomain {
+		return fmt.Errorf("cpNodeAgentSubjectTrustDomain %q must be a bare trust domain name, such as %q", t.CPNodeAgentSubjectTrustDomain, cpTrustDomain.Name())
+	}
+	// subjectTrustDomain may be written as a URI, so the parsed values are compared.
+	if subject, err := spiffeid.TrustDomainFromString(t.SubjectTrustDomain); err == nil && subject == cpTrustDomain {
+		return errors.New("cpNodeAgentSubjectTrustDomain must differ from subjectTrustDomain: DSX Identity gives each service its own")
+	}
+	return nil
 }
 
 // requireDNSLabel checks one segment of the canonical local SPIFFE ID that DSX

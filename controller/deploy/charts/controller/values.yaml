@@ -149,6 +149,15 @@ nodeAgent:
       - RS256
     # -- Exact SPIFFE trust domain accepted in node-agent JWT subjects.
     subjectTrustDomain: ""
+    # -- Exact SPIFFE trust domain accepted in the JWT subjects of cluster-scoped
+    # node agents: the control-plane agents of clusters whose CAs the operator's
+    # Vault signs. They are registered as the cp-node-agent service so that Vault
+    # can let only them sign. DSX Identity builds the trust domain from the
+    # service, so their tokens do not carry subjectTrustDomain: set this to
+    # subjectTrustDomain with the service replaced by cp-node-agent, such as
+    # `<tenant>.<region>.cp-node-agent.<partition>`. Leave it empty for clusters
+    # without external PKI; cluster-scoped agents are then refused.
+    cpNodeAgentSubjectTrustDomain: ""
     # -- Tenant segment in the canonical local SPIFFE ID exchanged by DSX Identity.
     subjectTenant: ""
     # -- Service segment in the canonical local SPIFFE ID exchanged by DSX Identity.
