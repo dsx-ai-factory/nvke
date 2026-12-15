@@ -47,6 +47,8 @@ lint-shell: ## Lint every tracked shell script. (run by the merge gate)
 	 echo "  checking $$n shell scripts at severity=error"; \
 	 ./hack/shell-scripts.sh | xargs -0 shellcheck --severity=error --format=tty
 	@echo "  shell scripts: no error-level findings"
+	@$(call require_command,python3)
+	@python3 -B ./hack/test_retry.py
 
 # Facts that live in the tree and were restated in prose: the module count, the
 # binary names, the merge-gate member count, and every relative link. Each is
