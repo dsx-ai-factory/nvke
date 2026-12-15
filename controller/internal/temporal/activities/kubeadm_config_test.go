@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/testsuite"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -59,6 +60,145 @@ apiServer:
 	assert.Equal(t, 3, provider.calls)
 	assert.Equal(t, cluster, provider.cluster)
 	database.AssertExpectations(t)
+}
+
+// RewriteKubeadmExtraArgs removes every flag an earlier snapshot set, not only
+// the previous one's, and sets the target snapshot's.
+func TestRewriteKubeadmExtraArgsUsesTheSnapshotHistory(t *testing.T) {
+	ctx := context.Background()
+	snapshotA, snapshotB, snapshotC := uuid.New(), uuid.New(), uuid.New()
+	cluster := db.Cluster{ID: uuid.New(), Name: "tenant-a", ControlPlaneConfig: db.ControlPlaneConfig{ConfigurationID: snapshotC}}
+	snapshots := []db.ControlPlaneConfiguration{
+		{ID: snapshotA, Config: db.ControlPlaneConfigSpec{KubernetesVersion: "v1.36.0", SchedulerExtraArgs: map[string]string{"v": "4"}}},
+		{ID: snapshotB, Config: db.ControlPlaneConfigSpec{KubernetesVersion: "v1.36.0", APIServerExtraArgs: map[string]string{"max-requests-inflight": "800"}}},
+		{ID: snapshotC, Config: db.ControlPlaneConfigSpec{KubernetesVersion: "v1.36.0", ControllerManagerExtraArgs: map[string]string{"concurrent-deployment-syncs": "10"}}},
+	}
+	database := &testutil.MockDB{}
+	database.On("ListControlPlaneConfigurationsByCluster", mock.Anything, cluster.ID).Return(snapshots, nil).Once()
+	database.On("GetCluster", mock.Anything, cluster.ID).Return(cluster, nil)
+
+	// Snapshot B is the one kubeadm-config carries; A's flag was never removed.
+	tenantClient := newKubeadmConfigTenantClient(t, `apiVersion: kubeadm.k8s.io/v1beta3
+kind: ClusterConfiguration
+kubernetesVersion: v1.36.0
+apiServer:
+  extraArgs:
+    max-requests-inflight: "800"
+    profiling: "false"
+scheduler:
+  extraArgs:
+    v: "4"
+`)
+	a := &Activities{db: database, tenantClientProvider: &fakeTenantClientProvider{tenantClient: tenantClient}}
+
+	result, err := a.RewriteKubeadmExtraArgs(ctx, RewriteKubeadmExtraArgsInput{ClusterID: cluster.ID, ConfigurationID: snapshotC})
+	require.NoError(t, err)
+	assert.True(t, result.Changed)
+	got := readTenantKubeadmConfig(t, tenantClient)
+	assert.Contains(t, got, `concurrent-deployment-syncs: "10"`)
+	assert.Contains(t, got, `profiling: "false"`)
+	assert.NotContains(t, got, "max-requests-inflight")
+	assert.NotContains(t, got, "v: \"4\"")
+
+	database.AssertExpectations(t)
+}
+
+// A run for an older snapshot, still retrying after a newer one became current,
+// writes nothing: not its arguments and not its version.
+func TestKubeadmConfigActivitiesSkipASupersededSnapshot(t *testing.T) {
+	older, current := uuid.New(), uuid.New()
+	cluster := db.Cluster{ID: uuid.New(), Name: "tenant-a", ControlPlaneConfig: db.ControlPlaneConfig{ConfigurationID: current}}
+	database := &testutil.MockDB{}
+	database.On("GetCluster", mock.Anything, cluster.ID).Return(cluster, nil)
+	const kubeadmConfig = `apiVersion: kubeadm.k8s.io/v1beta3
+kind: ClusterConfiguration
+kubernetesVersion: v1.36.1
+scheduler:
+  extraArgs:
+    v: "4"
+`
+	tenantClient := newKubeadmConfigTenantClient(t, kubeadmConfig)
+	a := &Activities{db: database, tenantClientProvider: &fakeTenantClientProvider{tenantClient: tenantClient}}
+	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+	env.RegisterActivity(a)
+
+	value, err := env.ExecuteActivity(a.RewriteKubeadmExtraArgs, RewriteKubeadmExtraArgsInput{ClusterID: cluster.ID, ConfigurationID: older})
+	require.NoError(t, err)
+	var args RewriteKubeadmExtraArgsResult
+	require.NoError(t, value.Get(&args))
+	assert.False(t, args.Changed)
+
+	value, err = env.ExecuteActivity(a.UpdateKubeadmKubernetesVersion, UpdateKubeadmKubernetesVersionInput{
+		ClusterID: cluster.ID, KubernetesVersion: "v1.36.0", ConfigurationID: older,
+	})
+	require.NoError(t, err)
+	var version UpdateKubeadmKubernetesVersionResult
+	require.NoError(t, value.Get(&version))
+	assert.False(t, version.Changed)
+	assert.Equal(t, kubeadmConfig, readTenantKubeadmConfig(t, tenantClient))
+	database.AssertNotCalled(t, "ListControlPlaneConfigurationsByCluster", mock.Anything, mock.Anything)
+}
+
+// A run for an older snapshot that passes its first check, and resumes after a
+// newer snapshot became current and its run wrote kubeadm-config, writes nothing.
+func TestKubeadmConfigActivitiesRecheckBeforeWriting(t *testing.T) {
+	older, newer := uuid.New(), uuid.New()
+	clusterID := uuid.New()
+	clusterOn := func(snapshot uuid.UUID) db.Cluster {
+		return db.Cluster{ID: clusterID, Name: "tenant-a", ControlPlaneConfig: db.ControlPlaneConfig{ConfigurationID: snapshot}}
+	}
+	// The newer snapshot's arguments and version, as its run wrote them.
+	const kubeadmConfig = `apiVersion: kubeadm.k8s.io/v1beta3
+kind: ClusterConfiguration
+kubernetesVersion: v1.36.1
+scheduler:
+  extraArgs:
+    v: "2"
+`
+	snapshots := []db.ControlPlaneConfiguration{
+		{ID: older, Config: db.ControlPlaneConfigSpec{KubernetesVersion: "v1.36.0", SchedulerExtraArgs: map[string]string{"v": "4"}}},
+		{ID: newer, Config: db.ControlPlaneConfigSpec{KubernetesVersion: "v1.36.1", SchedulerExtraArgs: map[string]string{"v": "2"}}},
+	}
+
+	tests := []struct {
+		name     string
+		activity func(a *Activities) any
+		input    any
+	}{
+		{
+			name:     "arguments",
+			activity: func(a *Activities) any { return a.RewriteKubeadmExtraArgs },
+			input:    RewriteKubeadmExtraArgsInput{ClusterID: clusterID, ConfigurationID: older},
+		},
+		{
+			name:     "version",
+			activity: func(a *Activities) any { return a.UpdateKubeadmKubernetesVersion },
+			input:    UpdateKubeadmKubernetesVersionInput{ClusterID: clusterID, KubernetesVersion: "v1.36.0", ConfigurationID: older},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := &testutil.MockDB{}
+			// The first check sees the older snapshot current; the check after the
+			// read sees the newer one.
+			database.On("GetCluster", mock.Anything, clusterID).Return(clusterOn(older), nil).Once()
+			database.On("GetCluster", mock.Anything, clusterID).Return(clusterOn(newer), nil).Once()
+			database.On("ListControlPlaneConfigurationsByCluster", mock.Anything, clusterID).Return(snapshots, nil).Maybe()
+			tenantClient := newKubeadmConfigTenantClient(t, kubeadmConfig)
+			a := &Activities{db: database, tenantClientProvider: &fakeTenantClientProvider{tenantClient: tenantClient}}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			env.RegisterActivity(a)
+
+			value, err := env.ExecuteActivity(tt.activity(a), tt.input)
+			require.NoError(t, err)
+			var result struct{ Changed bool }
+			require.NoError(t, value.Get(&result))
+			assert.False(t, result.Changed)
+			assert.Equal(t, kubeadmConfig, readTenantKubeadmConfig(t, tenantClient))
+			database.AssertExpectations(t)
+		})
+	}
 }
 
 func TestValidateEtcdQuotaReadsMirrorPodsAndConfigMapWithOneTenantClient(t *testing.T) {

@@ -449,6 +449,28 @@ permit(principal, action == NVKE::Action::"deleteCluster", resource) when { cont
 	}
 }
 
+// RequireOperator refuses before policy, so a permit that would allow the
+// action leaves no reason.
+func TestRequireOperatorRefusesBeforePolicy(t *testing.T) {
+	t.Parallel()
+
+	lb, err := newLocalBundle(t, validBundle())
+	require.NoError(t, err)
+	d, err := lb.Authorize(t.Context(), authz.Query{
+		Principal: authn.Principal{
+			IssuerName: "keycloak", Subject: "alice", Claims: map[string]any{"organization": "acme"},
+		},
+		Action: "listReleases",
+		Resource: authz.Resource{
+			Type: "Collection", ID: "releases", Scope: authz.ScopeGlobal, RequireOperator: true,
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, authz.OutcomeDeny, d.Outcome)
+	assert.Empty(t, d.Reasons)
+	assert.False(t, d.Caller.Operator)
+}
+
 // A nil or zero LocalBundle refuses every request.
 func TestAnUnloadedLocalBundleRefuses(t *testing.T) {
 	t.Parallel()

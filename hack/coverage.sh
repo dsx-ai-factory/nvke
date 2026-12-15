@@ -50,15 +50,16 @@ coverage_dir="${COVERAGE_DIR:-${repo_root}/coverage}"
 COVERAGE_MODULES=(
 	agent
 	auth
+	bootstrap
 	cli
 	cluster-api-provider-provisioned
+	cluster-service
 	controller
 	controller/api
 	controller/deploy/charts
 	controller/k8s-apis
 	controller/nico-sim
 	controller/test/e2e
-	management-engine
 	os-image
 	release
 )
@@ -93,18 +94,10 @@ untested_packages() {
 		controller/test/kubeadm	behind `-tags kubeadm_bringup`; needs two QEMU VMs on a self-hosted runner
 		controller/test/kubeadm/internal/cloudinit	behind `-tags kubeadm_bringup`, with the suite above
 		controller/test/oidctest/envtest/cases	behind `-tags oidc_integration`; runs with pinned Kubernetes envtest assets via `make -C controller test-oidc-reference`
+		controller/test/openbao	behind `-tags openbao_integration`; runs against a pinned OpenBao dev server via `make -C deploy test`
 		controller/nico-sim/test/integration/libvirt	behind `-tags integration`; needs libvirt and a node image
 		controller/nico-sim/test/integration/qemu	behind `-tags integration`; needs QEMU and a node image
 	EOF
-
-	# Waived only where the filename suffix really excludes the tests. On macOS
-	# `go list` compiles config_darwin_test.go, so check_every_test_package_is_measured
-	# would reject this row as a stale waiver and `make coverage` would fail.
-	if [[ "$(go env GOOS)" != "darwin" ]]; then
-		printf '%s\t%s\n' \
-			'controller/nico-sim/internal/config' \
-			'behind `_darwin_test.go` filename suffix; runs in unit-tests-os.yml on macOS'
-	fi
 }
 
 # ---------------------------------------------------------------------------
@@ -169,7 +162,7 @@ owning_module() {
 profile_name() { printf '%s' "${1//\//-}"; }
 
 # Every profile belonging to a module: <name>.out, plus <name>.<suffix>.out for
-# management-engine, whose API and envtest suites are separate invocations.
+# cluster-service, whose API and envtest suites are separate invocations.
 #
 # The suffix separator is a dot, and it has to be: COVERAGE_NAME already spends
 # the dash on the path separators, so `controller-*.out` would also match
@@ -263,7 +256,7 @@ cmd_check() {
 # Sum a module's profiles into "<covered> <total> <packages>".
 #
 # Blocks are keyed and deduplicated with the highest count seen, because
-# management-engine's two suites both reach ./apis/... and double-counting
+# cluster-service's two suites both reach ./apis/... and double-counting
 # their shared blocks would inflate the denominator as well as the numerator.
 sum_profiles() {
 	awk '

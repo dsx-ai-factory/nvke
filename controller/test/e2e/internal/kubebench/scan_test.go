@@ -5,6 +5,7 @@ package kubebench
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -393,6 +394,38 @@ func TestCheckScanFailureIsNotAnArtifactsError(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrArtifacts)
 	assert.Equal(t, Outcome{}, out)
+}
+
+// TestCheckWorkloadsJudgesSectionFiveAuditsWithoutTheRegister checks that the
+// fixtures' audited 5.1.1, which the register excepts, is a violation, that
+// the manual 5.6.4 stays excepted, and that both artifacts say the register
+// was bypassed and list 5.1.1 under the heading that offers no register entry.
+func TestCheckWorkloadsJudgesSectionFiveAuditsWithoutTheRegister(t *testing.T) {
+	t.Parallel()
+
+	cs := scanCluster(t, succeeded(), testNode("cp-a", true), testNode("w-1", false))
+	outDir := filepath.Join(t.TempDir(), "kube-bench")
+	require.Contains(t, findingIDs(fixtureOutcome(t).Excepted), "5.1.1@cp-a", "the register excepts the fixture's 5.1.1")
+
+	out, err := CheckWorkloads(t.Context(), testScanner(t, cs), ClusterTenant, outDir)
+	require.NoError(t, err)
+
+	assert.Contains(t, findingIDs(out.Violations), "5.1.1@cp-a")
+	assert.Contains(t, findingIDs(out.Excepted), "5.6.4@cp-a", "a manual section 5 check stays excepted")
+
+	data, err := os.ReadFile(filepath.Join(outDir, "results.json"))
+	require.NoError(t, err)
+	var results resultsFile
+	require.NoError(t, json.Unmarshal(data, &results))
+	assert.True(t, results.Outcome.WorkloadAuditsWithoutRegister, "results.json records that the register was bypassed")
+
+	data, err = os.ReadFile(filepath.Join(outDir, "summary.txt"))
+	require.NoError(t, err)
+	summary := string(data)
+	assert.Contains(t, summary, "judged without the register")
+	heading := strings.Index(summary, "Violations of section 5's audited checks")
+	require.GreaterOrEqual(t, heading, 0, "section 5's audited checks get their own heading")
+	assert.Greater(t, strings.Index(summary, "5.1.1 WARN on cp-a"), heading, "5.1.1 is listed under that heading")
 }
 
 // fixtureOutcome is the outcome of scanning cp-a and w-1 with the fixture reports.

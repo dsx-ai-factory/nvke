@@ -198,6 +198,8 @@ func (s *NodeAgentServer) installCalico(version *semver.Version, operatorManifes
 const (
 	ovnValuesFilename       = "values-nvke.yaml"
 	legacyOVNValuesFilename = "values-nke.yaml"
+	// Applied only for an isolated cluster, so it stays out of helmValuesFileArgs.
+	ovnIsolatedValuesFilename = "values-nvke-isolated.yaml"
 )
 
 // helmValuesFileArgs appends -f flags for standard value files present under chartDir.
@@ -292,17 +294,24 @@ func containerOpenVSwitchDatapath(datapathType string) bool {
 
 // buildOvnKubernetesHelmInstallArgs returns argv for `helm upgrade --install` for an OVN chart
 // directory. imageRegistry is set before cniConfig so a per-request registry wins; upstreamRepo
-// is only read when one of them is set.
+// is only read when one of them is set. isolated adds the isolated-mode values file after NVKE's.
 //
 // `upgrade --install` and not `install`: this runs from a Temporal activity that retries, and
 // `install` fails once the release exists, so the second attempt could never succeed.
-func buildOvnKubernetesHelmInstallArgs(chartDir, apiServer, podNetworkCidr, serviceCidr, imageRegistry, upstreamRepo string, cniConfig map[string]string) []string {
+func buildOvnKubernetesHelmInstallArgs(
+	chartDir, apiServer, podNetworkCidr, serviceCidr, imageRegistry, upstreamRepo string,
+	cniConfig map[string]string,
+	isolated bool,
+) []string {
 	args := []string{
 		"upgrade", "--install",
 		"ovn-kubernetes",
 		chartDir,
 	}
 	args = append(args, helmValuesFileArgs(chartDir)...)
+	if isolated {
+		args = append(args, "-f", filepath.Join(chartDir, ovnIsolatedValuesFilename))
+	}
 	args = append(args,
 		"--set", "k8sAPIServer="+apiServer,
 		"--set-string", "podNetwork="+helmPodNetworkValue(podNetworkCidr),
@@ -368,7 +377,13 @@ func kubeadmPodNetworkCIDR(podNetworkCIDR string) string {
 	return strings.Join(selected, ",")
 }
 
-func (s *NodeAgentServer) runOvnKubernetesHelmInstallFromDir(chartDir, podNetworkCidr, serviceCidr string, cniConfig map[string]string) error {
+func (s *NodeAgentServer) runOvnKubernetesHelmInstallFromDir(chartDir, podNetworkCidr, serviceCidr string, cniConfig map[string]string, isolated bool) error {
+	// Without the file, cluster-manager waits for control-plane Nodes an isolated cluster never has.
+	if isolated {
+		if _, err := os.Stat(filepath.Join(chartDir, ovnIsolatedValuesFilename)); err != nil {
+			return fmt.Errorf("isolated cluster, but the OVN chart has no %s: %w", ovnIsolatedValuesFilename, err)
+		}
+	}
 	apiServer, err := getKubeAPIServer(KubeConfig)
 	if err != nil {
 		return fmt.Errorf(
@@ -384,7 +399,7 @@ func (s *NodeAgentServer) runOvnKubernetesHelmInstallFromDir(chartDir, podNetwor
 		}
 	}
 	cniConfig = ovnKubernetesCNIConfig(cniConfig, os.Getenv(openVSwitchDatapathTypeEnv))
-	args := buildOvnKubernetesHelmInstallArgs(chartDir, apiServer, podNetworkCidr, serviceCidr, s.CniImageRegistry, upstreamRepo, cniConfig)
+	args := buildOvnKubernetesHelmInstallArgs(chartDir, apiServer, podNetworkCidr, serviceCidr, s.CniImageRegistry, upstreamRepo, cniConfig, isolated)
 	stdout, err := s.Runner.Run("helm", args, &nvkeutils.CommandOptions{
 		Env: append(os.Environ(), "KUBECONFIG="+KubeConfig),
 	})
@@ -454,7 +469,7 @@ func (s *NodeAgentServer) installOvnK8sCNIPlugin(req *pb.InstallCNIPluginRequest
 		return err
 	}
 
-	if err := s.runOvnKubernetesHelmInstallFromDir(ovnKubernetesHelmChartDir, req.GetPodNetworkCidr(), req.GetServiceCidr(), req.GetCniConfig()); err != nil {
+	if err := s.runOvnKubernetesHelmInstallFromDir(ovnKubernetesHelmChartDir, req.GetPodNetworkCidr(), req.GetServiceCidr(), req.GetCniConfig(), false); err != nil {
 		bundleStatus.Status = ErrorStatus
 		bundleStatus.Error = err.Error()
 		return err
@@ -469,14 +484,6 @@ func aptBinaryPackageName(aptSpec string) string {
 		return strings.TrimSpace(aptSpec[:i])
 	}
 	return aptSpec
-}
-
-// effectiveCniVariant maps UNSPECIFIED to OVN (default InstallCNI product).
-func effectiveCniVariant(v pb.CniVariant) pb.CniVariant {
-	if v == pb.CniVariant_CNI_VARIANT_UNSPECIFIED {
-		return pb.CniVariant_CNI_VARIANT_OVN
-	}
-	return v
 }
 
 // alternateCniDebName returns the other spelling of a CNI deb name.
@@ -513,7 +520,6 @@ func alternateCniDebName(binPkg string) string {
 //
 // A single leading "v" on version is stripped when non-empty.
 func nvkeCniAptSpec(variant pb.CniVariant, role pb.CniAptRole, version string) (string, error) {
-	variant = effectiveCniVariant(variant)
 	pin := strings.TrimSpace(version)
 	pin = strings.TrimPrefix(pin, "v")
 	pin = strings.TrimSpace(pin)
@@ -808,7 +814,7 @@ func (s *NodeAgentServer) runCalicoKubectlApplyFromDir(root, podNetworkCidr stri
 }
 
 func (s *NodeAgentServer) runCniChartsDeploy(ctx context.Context, req *pb.InstallCNIRequest, binPkg string, bundleStatus *Bundle) error {
-	switch effectiveCniVariant(req.GetCniVariant()) {
+	switch req.GetCniVariant() {
 	case pb.CniVariant_CNI_VARIANT_UNSPECIFIED:
 		err := errors.New("cni_variant must be OVN or CALICO")
 		bundleStatus.Status = ErrorStatus
@@ -821,7 +827,7 @@ func (s *NodeAgentServer) runCniChartsDeploy(ctx context.Context, req *pb.Instal
 			bundleStatus.Error = err.Error()
 			return err
 		}
-		if err := s.runOvnKubernetesHelmInstallFromDir(chartDir, req.GetPodNetworkCidr(), req.GetServiceCidr(), req.GetCniConfig()); err != nil {
+		if err := s.runOvnKubernetesHelmInstallFromDir(chartDir, req.GetPodNetworkCidr(), req.GetServiceCidr(), req.GetCniConfig(), req.GetIsolated()); err != nil {
 			bundleStatus.Status = ErrorStatus
 			bundleStatus.Error = err.Error()
 			return err
@@ -891,7 +897,7 @@ func (s *NodeAgentServer) installCNI(ctx context.Context, req *pb.InstallCNIRequ
 		return errors.New("invalid charts package spec")
 	}
 
-	if effectiveCniVariant(req.GetCniVariant()) == pb.CniVariant_CNI_VARIANT_OVN {
+	if req.GetCniVariant() == pb.CniVariant_CNI_VARIANT_OVN {
 		if err := checkHostOpenVSwitchReady(s.Runner); err != nil {
 			slog.ErrorContext(ctx, "OVS readiness check failed", "error", err)
 			return err
@@ -915,7 +921,7 @@ func (s *NodeAgentServer) installCNI(ctx context.Context, req *pb.InstallCNIRequ
 	slog.InfoContext(ctx, "InstallCNI charts deploy",
 		"charts_spec", chartsPkgLogical,
 		"binary_package", binPkg,
-		"cni_variant", effectiveCniVariant(req.GetCniVariant()).String(),
+		"cni_variant", req.GetCniVariant().String(),
 	)
 
 	requestID := generateRequestID()

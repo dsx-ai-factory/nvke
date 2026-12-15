@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+{{- range $key, $api := dict "tenantAPI" .Values.tenantAPI "operatorAPI" .Values.operatorAPI -}}
+{{- if $api.enabled -}}
+{{- $_ := required (printf "%s.image.repository is required" $key) $api.image.repository -}}
+{{- if and (not $api.serviceAccount.create) (empty $api.serviceAccount.name) -}}
+{{- fail (printf "%s.serviceAccount.name is required when create=false" $key) -}}
+{{- end -}}
+{{- $access := default dict $api.stateAccess -}}
+{{- $mode := required (printf "%s.stateAccess.mode is required" $key) $access.mode -}}
+{{- if not (has $mode (list "inCluster" "remote")) -}}
+{{- fail (printf "%s.stateAccess.mode must be inCluster or remote" $key) -}}
+{{- end -}}
+{{- if eq $mode "remote" -}}
+{{- $_ := required (printf "%s remote access requires stateAccess.kubeconfigSecret.name" $key) $api.stateAccess.kubeconfigSecret.name -}}
+{{- $_ := required (printf "%s remote access requires stateAccess.kubeconfigSecret.key" $key) $api.stateAccess.kubeconfigSecret.key -}}
+{{- else if or $api.stateAccess.kubeconfigSecret.name $api.stateAccess.context -}}
+{{- fail (printf "%s inCluster access must not set remote credentials or context" $key) -}}
+{{- end -}}
+{{- $authEnabled := or $api.auth.configMap.name $api.auth.secret.name -}}
+{{- if and $api.auth.configMap.name $api.auth.secret.name -}}
+{{- fail (printf "%s.auth: use configMap or secret, not both" $key) -}}
+{{- end -}}
+{{- if $authEnabled -}}
+{{- if eq (clean $api.auth.mountPath) "/" -}}{{- fail (printf "%s.auth.mountPath must be a directory below /" $key) -}}{{- end -}}
+{{- if and (eq $api.stateAccess.mode "remote") (eq (clean $api.auth.mountPath) "/etc/cluster-service") -}}
+{{- fail (printf "%s.auth.mountPath conflicts with the datastore mount" $key) -}}
+{{- end -}}
+{{- range $api.extraVolumes -}}
+{{- if eq .name "api-auth" -}}{{- fail (printf "%s: volume api-auth is chart-managed" $key) -}}{{- end -}}
+{{- end -}}
+{{- range $api.extraVolumeMounts -}}
+{{- if or (eq .name "api-auth") (eq (clean .mountPath) (clean $api.auth.mountPath)) -}}
+{{- fail (printf "%s: auth mount is chart-managed" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $api.args -}}
+{{- if and $authEnabled (not (regexMatch "^-{1,2}[^=]+=" .)) -}}
+{{- fail (printf "%s: auth requires --flag=value arguments" $key) -}}
+{{- end -}}
+{{- if hasPrefix "-" . -}}
+{{- $flag := trimAll "-" (first (splitList "=" .)) -}}
+{{- if and $authEnabled (has $flag (list "auth-config" "authz-dir")) -}}
+{{- fail (printf "%s: %s is chart-managed; remove it from args" $key $flag) -}}
+{{- end -}}
+{{- if eq $flag "namespace" -}}
+{{- fail (printf "%s does not support --namespace" $key) -}}
+{{- end -}}
+{{- if has $flag (list "kubeconfig" "context" "listen") -}}
+{{- fail (printf "%s: configure %s through named chart values, not args" $key $flag) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- if and .Values.tenantAPI.enabled .Values.operatorAPI.enabled -}}
+{{- $tenant := include "cluster-service.apiServiceAccount" (dict "root" . "api" .Values.tenantAPI "surface" "tenant") -}}
+{{- $operator := include "cluster-service.apiServiceAccount" (dict "root" . "api" .Values.operatorAPI "surface" "operator") -}}
+{{- if eq $tenant $operator -}}{{- fail "tenantAPI and operatorAPI must use distinct ServiceAccounts" -}}{{- end -}}
+{{- end -}}
+
+{{- if .Values.tenantAPI.route.enabled -}}
+{{- if not .Values.tenantAPI.enabled -}}{{- fail "tenantAPI.route requires tenantAPI.enabled=true" -}}{{- end -}}
+{{- $_ := required "tenantAPI.route.hostname is required" .Values.tenantAPI.route.hostname -}}
+{{- $_ := required "tenantAPI.route.parentRef.name is required" .Values.tenantAPI.route.parentRef.name -}}
+{{- $_ := required "tenantAPI.route.parentRef.namespace is required" .Values.tenantAPI.route.parentRef.namespace -}}
+{{- $_ := required "tenantAPI.route.parentRef.sectionName is required" .Values.tenantAPI.route.parentRef.sectionName -}}
+{{- $gateway := required "tenantAPI.networkPolicy.gatewayNamespace is required" .Values.tenantAPI.networkPolicy.gatewayNamespace -}}
+{{- if empty .Values.tenantAPI.networkPolicy.gatewayPodSelector -}}
+{{- fail "tenantAPI.networkPolicy.gatewayPodSelector must select the Gateway pods" -}}
+{{- end -}}
+{{- if has $gateway .Values.operatorAPI.networkPolicy.allowedNamespaces -}}
+{{- fail "operatorAPI.networkPolicy.allowedNamespaces must not include the Gateway namespace" -}}
+{{- end -}}
+{{- $authConfig := "" -}}
+{{- $authCount := 0 -}}
+{{- $authzDir := "" -}}
+{{- $authzCount := 0 -}}
+{{- range (include "cluster-service.apiArgs" (dict "api" .Values.tenantAPI) | fromYamlArray) -}}
+{{- if not (regexMatch "^-{1,2}[^=]+=" .) -}}
+{{- fail "route-enabled tenantAPI.args must use --flag=value form" -}}
+{{- end -}}
+{{- $parts := splitList "=" . -}}
+{{- if eq (trimAll "-" (first $parts)) "auth-config" -}}
+{{- $authCount = add1 $authCount -}}
+{{- $authConfig = join "=" (rest $parts) -}}
+{{- else if eq (trimAll "-" (first $parts)) "authz-dir" -}}
+{{- $authzCount = add1 $authzCount -}}
+{{- $authzDir = join "=" (rest $parts) -}}
+{{- end -}}
+{{- end -}}
+{{- if or (ne (int $authCount) 1) (empty (trim $authConfig)) -}}
+{{- fail "tenantAPI.route requires exactly one non-empty --auth-config=<issuer-config-file> in tenantAPI.args" -}}
+{{- end -}}
+{{- if or (ne (int $authzCount) 1) (empty (trim $authzDir)) -}}
+{{- fail "tenantAPI.route requires exactly one non-empty --authz-dir=<authorization-bundle-directory> in tenantAPI.args" -}}
+{{- end -}}
+{{- end -}}

@@ -416,6 +416,54 @@ func (c *Client) WaitForControlPlaneNodesRolled(ctx context.Context, clusterID o
 	}
 }
 
+// WaitForNodePoolNodesRolled polls until the node pool has exactly desired
+// KubernetesReady nodes and none of oldNodeIDs remain. budget bounds the whole
+// roll, which replaces the pool's nodes rather than creating one.
+func (c *Client) WaitForNodePoolNodesRolled(ctx context.Context, nodePoolID openapi_types.UUID, desired int, oldNodeIDs map[openapi_types.UUID]struct{}, budget time.Duration) error {
+	deadline := time.After(budget)
+	ticker := time.NewTicker(c.opts.Poll)
+	defer ticker.Stop()
+
+	lastError := noLastError
+	for {
+		select {
+		case <-deadline:
+			return fmt.Errorf("timeout after %v waiting for node pool %s to roll (last error: %s)", budget, nodePoolID, lastError)
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for node pool %s to roll (last error: %s): %w", nodePoolID, lastError, ctx.Err())
+		case <-ticker.C:
+			nodes, err := c.ListNodePoolNodes(ctx, nodePoolID)
+			if err != nil {
+				lastError = err.Error()
+				continue
+			}
+			if len(nodes) != desired {
+				lastError = fmt.Sprintf("%d nodes present; want %d", len(nodes), desired)
+				continue
+			}
+			if err := nodePoolNodesRolled(nodes, oldNodeIDs); err != nil {
+				lastError = err.Error()
+				continue
+			}
+			return nil
+		}
+	}
+}
+
+// nodePoolNodesRolled reports an error unless every node in nodes is absent
+// from oldNodeIDs and KubernetesReady.
+func nodePoolNodesRolled(nodes []api.Node, oldNodeIDs map[openapi_types.UUID]struct{}) error {
+	for _, node := range nodes {
+		if _, old := oldNodeIDs[node.ID]; old {
+			return fmt.Errorf("old node %q still present", node.Name)
+		}
+		if ready, reason := IsNodeReady(node); !ready {
+			return fmt.Errorf("replacement node %q not ready: %s", node.Name, reason)
+		}
+	}
+	return nil
+}
+
 // controlPlaneNodesRolled reports an error unless every node in controlPlaneNodes
 // is absent from oldNodeIDs and KubernetesReady.
 func controlPlaneNodesRolled(controlPlaneNodes []api.Node, oldNodeIDs map[openapi_types.UUID]struct{}) error {

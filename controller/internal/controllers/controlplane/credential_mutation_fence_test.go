@@ -51,7 +51,7 @@ func TestControlPlaneJoinDefersDuringCredentialOperation(t *testing.T) {
 			r := &reconciler{cfg: config.Config{}, logger: slog.New(slog.DiscardHandler), controllerTemporalClient: temporal}
 			cluster := db.Cluster{ID: uuid.New(), Conditions: db.ClusterConditions{Provisioned: db.NewCondition(true, "ready"), UpdateInProgress: &db.UpdateInProgress{Type: owner}}}
 			cp := &controlPlane{nodes: []db.Node{readyNode("replacement", time.Now())}}
-			inFlight, err := r.reconcileControlPlaneJoins(t.Context(), cluster, cp)
+			inFlight, err := r.reconcileControlPlaneJoins(t.Context(), cluster, cp, true)
 			require.NoError(t, err)
 			require.False(t, inFlight)
 			require.False(t, temporal.started)

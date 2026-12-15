@@ -46,7 +46,11 @@ const (
 func validateTPMAttestationPostCreate(test *tenantTest) {
 	It("attests every node's SPIRE agent by its TPM", func(ctx context.Context) {
 		want := clusterNodeCount(test.spec)
-		var ids []string
+		tolerated := test.toleratedUnreadyWorkers
+		var (
+			ids     []string
+			skipped []string
+		)
 
 		By("Reading the SPIRE server's trust domain")
 		trustDomain, err := test.tenantClients.ManagementTrustDomain(ctx)
@@ -61,10 +65,15 @@ func validateTPMAttestationPostCreate(test *tenantTest) {
 				return fmt.Errorf("listing CAPI Machines: %w", err)
 			}
 			var err error
-			ids, err = tpmAgentIDs(trustDomain, machines.Items, want)
+			ids, skipped, err = tpmAgentIDsWithToleratedWorkers(trustDomain, machines.Items, want, tolerated)
 			return err
 		}).WithContext(ctx).WithTimeout(2*time.Minute).WithPolling(5*time.Second).Should(Succeed(),
 			"every Machine should carry a TPM agent identity")
+
+		if len(skipped) > 0 {
+			test.log.Info("TPM attestation skipped tolerated unready worker Machines",
+				"skipped", skipped)
+		}
 
 		By("Asking the SPIRE server for each attested agent")
 		for _, id := range ids {
@@ -80,18 +89,34 @@ func validateTPMAttestationPostCreate(test *tenantTest) {
 // with another Machine. want is the node count the cluster was created with:
 // fewer Machines would let a node that never got one go unchecked.
 func tpmAgentIDs(trustDomain string, machines []unstructured.Unstructured, want int) ([]string, error) {
+	ids, _, err := tpmAgentIDsWithToleratedWorkers(trustDomain, machines, want, nil)
+	return ids, err
+}
+
+// tpmAgentIDsWithToleratedWorkers exempts only the specific worker Machines
+// accepted as unready by the readiness step (plus up to len(tolerated) missing
+// Machines when a tolerated worker never created one). Control-plane Machines,
+// monitoring nodes, non-tolerated workers, and duplicate identities always fail.
+func tpmAgentIDsWithToleratedWorkers(trustDomain string, machines []unstructured.Unstructured, want int, tolerated map[string]bool) ([]string, []string, error) {
 	if trustDomain == "" {
-		return nil, errors.New("no SPIRE trust domain to build the agent IDs in")
+		return nil, nil, errors.New("no SPIRE trust domain to build the agent IDs in")
 	}
-	if len(machines) != want {
-		return nil, fmt.Errorf("%d CAPI Machines for the cluster; want one per node, %d", len(machines), want)
+	minRequired := want - len(tolerated)
+	if len(machines) < minRequired || (len(tolerated) == 0 && len(machines) != want) {
+		return nil, nil, fmt.Errorf("%d CAPI Machines for the cluster; want one per node, %d", len(machines), want)
 	}
 	var (
 		ids      []string
+		skipped  []string
 		problems []string
 		owners   = map[string]string{}
 	)
 	for _, machine := range machines {
+		_, isControlPlane := machine.GetLabels()["cluster.x-k8s.io/control-plane"]
+		if !isControlPlane && tolerated[machine.GetName()] {
+			skipped = append(skipped, machine.GetName())
+			continue
+		}
 		annotations := machine.GetAnnotations()
 		path := cmp.Or(annotations[spireAgentIDPathAnnotation], annotations[legacySpireAgentIDPathAnnotation])
 		if !strings.HasPrefix(path, tpmSpireAgentPath) || path == tpmSpireAgentPath {
@@ -107,8 +132,14 @@ func tpmAgentIDs(trustDomain string, machines []unstructured.Unstructured, want 
 	}
 	if len(problems) > 0 {
 		slices.Sort(problems)
-		return nil, errors.New(strings.Join(problems, "; "))
+		return nil, nil, errors.New(strings.Join(problems, "; "))
+	}
+	if len(ids) < minRequired {
+		slices.Sort(skipped)
+		return nil, skipped, fmt.Errorf("%d/%d Machines attested by TPM (need at least %d); skipped: %s",
+			len(ids), want, minRequired, strings.Join(skipped, ", "))
 	}
 	slices.Sort(ids)
-	return ids, nil
+	slices.Sort(skipped)
+	return ids, skipped, nil
 }

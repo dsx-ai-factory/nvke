@@ -33,3 +33,6 @@ infrastructure:
         - name: cpu.himem.t1
           id: "${FORGE_PERF_INSTANCE_TYPE_CPU_ID}"
           provides: {machineType: cpu, arch: amd64}
+      # Optional: the site node, the control plane and the monitoring nodes take this amd64 type,
+      # leaving the one above to the workers. Empty keeps every node on the one above.
+      supportInstanceTypeID: "${FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID:-}"

@@ -13,6 +13,7 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -62,6 +63,12 @@ func (a *Activities) InstallKubeLocalDNS(ctx context.Context, input InstallKubeL
 					return struct{}{}, temporal.NewNonRetryableApplicationError("cluster not found in database", "db.ErrNotFound", err)
 				}
 				return struct{}{}, fmt.Errorf("failed to get cluster %s: %w", input.ClusterID, err)
+			}
+
+			// With no pod network no DNS pod can become Ready, and the kube-dns cutover waits for one.
+			if cluster.CniPlugin == db.CNINone {
+				activity.GetLogger(ctx).Info("skipping kube-local-dns: the cluster has no CNI", "clusterID", input.ClusterID)
+				return struct{}{}, nil
 			}
 
 			tenantClient, err := a.tenantClientForCluster(ctx, cluster)

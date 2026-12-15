@@ -5,52 +5,78 @@ package engine
 
 import (
 	"context"
-	"strings"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
-// ctxCheckingRunner records the calls that received an already-canceled
-// context, which is what an exec.CommandContext-backed runner would refuse to
-// run.
-type ctxCheckingRunner struct {
+type cancelCreateRunner struct {
 	*fakeRunner
-	canceledCalls []string
+	cancel  context.CancelFunc
+	t       *testing.T
+	probes  int
+	deleted bool
 }
 
-func (r *ctxCheckingRunner) Run(ctx context.Context, env map[string]string, name string, args ...string) (string, error) {
-	if ctx.Err() != nil {
-		r.canceledCalls = append(r.canceledCalls, name+" "+joinArgs(args))
+func (r *cancelCreateRunner) Run(ctx context.Context, env map[string]string, name string, args ...string) (string, error) {
+	switch {
+	case name == "kind" && args[0] == "create":
+		r.cancel()
+		return "", ctx.Err()
+	case name == RuntimeCLI:
+		r.probes++
+		r.recordCleanupContext(ctx)
+	case name == "kind" && args[0] == "delete":
+		r.deleted = true
+		r.recordCleanupContext(ctx)
 	}
 	return r.fakeRunner.Run(ctx, env, name, args...)
 }
 
-// TestCreate_CleansUpAfterACancelledCreate pins the SIGINT case. With --retain
-// the node container survives a failed create, so the delete has to run on a
-// context that outlives the canceled one or the next bootstrap is blocked.
+func (r *cancelCreateRunner) recordCleanupContext(ctx context.Context) {
+	r.t.Helper()
+	if err := ctx.Err(); err != nil {
+		r.t.Errorf("cleanup used an already canceled context: %v", err)
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Until(deadline) > createCleanupTimeout {
+		r.t.Error("cleanup context has no bounded deadline")
+	}
+}
+
 func TestCreate_CleansUpAfterACancelledCreate(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	runner := &ctxCheckingRunner{fakeRunner: createFailureRunner()}
+	for _, tc := range []struct {
+		name string
+		keep bool
+	}{
+		{name: "delete owned seed"},
+		{name: "keep owned seed", keep: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 
-	if _, err := New(runner, nil).Create(ctx, Config{
-		ClusterName:    "test-cluster",
-		DiagnosticsDir: t.TempDir(),
-	}); err == nil {
-		t.Fatal("expected an error from a failing create")
-	}
-
-	deleted := false
-	for _, call := range runner.calls {
-		if call.name == "kind" && strings.HasPrefix(joinArgs(call.args), "delete cluster") {
-			deleted = true
-		}
-	}
-	if !deleted {
-		t.Fatalf("the retained cluster was not deleted; calls were %+v", runner.calls)
-	}
-	for _, c := range runner.canceledCalls {
-		if strings.HasPrefix(c, "kind delete cluster") {
-			t.Errorf("the delete ran on the canceled context: %v", runner.canceledCalls)
-		}
+			dir := t.TempDir()
+			runner := &cancelCreateRunner{fakeRunner: createFailureRunner(), cancel: cancel, t: t}
+			_, err := New(runner, nil).Create(ctx, Config{
+				ClusterName:       "test-cluster",
+				DiagnosticsDir:    dir,
+				KeepFailedCluster: tc.keep,
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected an error from a canceled create, got %v", err)
+			}
+			if runner.probes == 0 {
+				t.Fatal("diagnostics were skipped")
+			}
+			if _, err := os.Stat(filepath.Join(dir, createFailureReport)); err != nil {
+				t.Errorf("diagnostics report: %v", err)
+			}
+			if runner.deleted == tc.keep {
+				t.Errorf("deleted = %t with KeepFailedCluster = %t", runner.deleted, tc.keep)
+			}
+		})
 	}
 }

@@ -1949,6 +1949,95 @@ func TestRetainedClusterError(t *testing.T) {
 	})
 }
 
+func TestRunBootstrapSiteReservesNameThroughFailedCreateCleanup(t *testing.T) {
+	setBootstrapEnv(t)
+	name := "lock-test-" + uuid.NewString()
+	t.Setenv("NVKECTL_BOOTSTRAP_CLUSTER_NAME", name)
+	spec := writeSiteSpec(t, validSiteSpec)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	createStarted, finishCreate := make(chan struct{}), make(chan struct{})
+	deleteStarted, finishDelete := make(chan struct{}), make(chan struct{})
+	simulatedFailure := errors.New("partial Kind create")
+	wait := func(entered chan struct{}, proceed <-chan struct{}) {
+		close(entered)
+		select {
+		case <-proceed:
+		case <-ctx.Done():
+		}
+	}
+	winner := runnerFunc(func(callCtx context.Context, env map[string]string, command string, args ...string) (string, error) {
+		if command == "kind" {
+			switch strings.Join(args[:2], " ") {
+			case "create cluster":
+				wait(createStarted, finishCreate)
+				return "", simulatedFailure
+			case "delete cluster":
+				wait(deleteStarted, finishDelete)
+			}
+		}
+		return fakeBootstrapRunner{}.Run(callCtx, env, command, args...)
+	})
+	options := func(runner bootstrapengine.CommandRunner) *bootstrapSiteOptions {
+		return &bootstrapSiteOptions{
+			siteSpec:         spec,
+			bootstrapRunner:  runner,
+			lookPath:         runtimeOnPath,
+			dialContext:      refuseDial,
+			encryptionKeyOut: filepath.Join(t.TempDir(), "key.json"),
+		}
+	}
+	winnerOptions := options(winner)
+	winnerErr := make(chan error, 1)
+	go func() {
+		winnerErr <- runBootstrapSite(ctx, io.Discard, winnerOptions)
+	}()
+	contender := &recordingRunner{next: runnerFunc(func(callCtx context.Context, env map[string]string, command string, args ...string) (string, error) {
+		if command == "kind" && strings.Join(args[:2], " ") == "create cluster" {
+			return "", errors.New("conflicting Kind create")
+		}
+		return fakeBootstrapRunner{}.Run(callCtx, env, command, args...)
+	})}
+	assertBusy := func() {
+		t.Helper()
+		err := runBootstrapSite(ctx, io.Discard, options(contender))
+		require.ErrorContains(t, err, "another site bootstrap is using")
+		require.ErrorContains(t, err, name)
+		require.Empty(t, contender.calls)
+	}
+	select {
+	case <-createStarted:
+	case err := <-winnerErr:
+		t.Fatalf("first invocation did not reach Kind create: %v", err)
+	case <-ctx.Done():
+		t.Fatal("first invocation did not reach Kind create")
+	}
+	assertBusy()
+	otherName, err := lockBootstrapCluster(name + "-other")
+	require.NoError(t, err)
+	require.NoError(t, otherName.Close())
+	close(finishCreate)
+	select {
+	case <-deleteStarted:
+	case err := <-winnerErr:
+		t.Fatalf("first invocation did not reach Kind delete: %v", err)
+	case <-ctx.Done():
+		t.Fatal("first invocation did not reach Kind delete")
+	}
+	assertBusy()
+	close(finishDelete)
+	require.ErrorIs(t, <-winnerErr, simulatedFailure)
+
+	// A subsequent invocation can inspect the runtime after the owner exits.
+	contender.next = runnerFunc(func(context.Context, map[string]string, string, ...string) (string, error) {
+		return name + "\n", nil
+	})
+	err = runBootstrapSite(ctx, io.Discard, options(contender))
+	require.NotEmpty(t, contender.calls)
+	require.ErrorContains(t, err, "from an earlier run is still running")
+}
+
 // TestRunBootstrapSiteRefusesWhileAnEarlierBootstrapClusterRuns: the cluster
 // left by an earlier run may hold the key that run did not save. The refusal
 // says how to get it out before it says how to delete the cluster, and does

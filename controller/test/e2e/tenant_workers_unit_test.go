@@ -28,11 +28,11 @@ const forgePoolsWithoutMonitoring = `[{"name":"worker","systemReservedMemory":"1
 // capacityRecorder keeps the counts requireRunCapacity asks the provider for.
 type capacityRecorder struct {
 	infra.Provider
-	cpu, workers int
+	cpu, workers, monitoring int
 }
 
-func (c *capacityRecorder) RequireCapacity(_ context.Context, _ map[string]string, cpu, workers int) error {
-	c.cpu, c.workers = cpu, workers
+func (c *capacityRecorder) RequireCapacity(_ context.Context, _ map[string]string, cpu, workers, monitoring int) error {
+	c.cpu, c.workers, c.monitoring = cpu, workers, monitoring
 	return nil
 }
 
@@ -122,17 +122,17 @@ func TestTenantMonitoringWorkers(t *testing.T) {
 		require.Nil(t, tenantRoleLabelKeys(0, nil))
 	})
 
-	t.Run("0 with kaps-bench run specs", func(t *testing.T) {
+	t.Run("0 with kaps-bench recipes", func(t *testing.T) {
 		t.Log("Doing: building the pools of a three worker tenant with no monitoring node that runs kaps-bench")
-		runSpecs := []string{"smoke/smoke-prometheus.yaml", "baseline/cluster-density-v2.yaml"}
-		pools, err := tenantWorkerPools(3, 0, runSpecs)
+		recipes := []string{"nvke-scale/cluster-density-v2", "nvke-scale/scalability-node-density-cni"}
+		pools, err := tenantWorkerPools(3, 0, recipes)
 		require.NoError(t, err)
 
 		t.Log("Testing: the one worker pool is labeled workers, and no monitoring pool exists")
 		require.Equal(t, []nvke.NodePoolSpec{{DesiredNodeCount: 3, NodeLabels: map[string]string{"node-role.kubernetes.io/worker": ""}}}, pools)
 
 		t.Log("Testing: the site allowlists the worker label key alone")
-		require.Equal(t, []string{"node-role.kubernetes.io/worker"}, tenantRoleLabelKeys(0, runSpecs))
+		require.Equal(t, []string{"node-role.kubernetes.io/worker"}, tenantRoleLabelKeys(0, recipes))
 	})
 
 	t.Run("1", func(t *testing.T) {
@@ -180,7 +180,8 @@ func TestTenantMonitoringWorkers(t *testing.T) {
 		var checker capacityRecorder
 		require.NoError(t, requireRunCapacity(t.Context(), &checker, siteStageFull, 1, 3, 1))
 		require.Equal(t, 2, checker.cpu)
-		require.Equal(t, 4, checker.workers)
+		require.Equal(t, 3, checker.workers)
+		require.Equal(t, 1, checker.monitoring)
 
 		t.Log("Testing: the site allowlists the two node-role label keys the pools carry")
 		require.Equal(t, []string{"node-role.kubernetes.io/worker", "node-role.kubernetes.io/monitoring"}, tenantRoleLabelKeys(1, nil))
@@ -400,11 +401,11 @@ func TestNoMonitoringWithGPURuntime(t *testing.T) {
 }
 
 func TestAllowTenantNodeLabels(t *testing.T) {
-	saved, savedRunSpecs := monitoringWorkers, kapsBenchRunSpecs
-	t.Cleanup(func() { monitoringWorkers, kapsBenchRunSpecs = saved, savedRunSpecs })
+	saved, savedRecipes := monitoringWorkers, kapsBenchRecipes
+	t.Cleanup(func() { monitoringWorkers, kapsBenchRecipes = saved, savedRecipes })
 
 	t.Log("Doing: building the stack of a run with no monitoring node")
-	monitoringWorkers, kapsBenchRunSpecs = 0, nil
+	monitoringWorkers, kapsBenchRecipes = 0, nil
 	stack := allowTenantNodeLabels(site.Stack{Arch: "x86_64"})
 
 	t.Log("Testing: the stack keeps the chart's allowlist and its other fields")
@@ -412,18 +413,73 @@ func TestAllowTenantNodeLabels(t *testing.T) {
 	require.Equal(t, "x86_64", stack.Arch)
 
 	t.Log("Doing: building the stack of a run with one monitoring node, as -e2e.monitoring-workers=1 sets")
-	monitoringWorkers, kapsBenchRunSpecs = 1, nil
+	monitoringWorkers, kapsBenchRecipes = 1, nil
 	stack = allowTenantNodeLabels(site.Stack{Arch: "x86_64"})
 
 	t.Log("Testing: the stack allowlists exactly the two node-role keys")
 	require.Equal(t, []string{"node-role.kubernetes.io/worker", "node-role.kubernetes.io/monitoring"}, stack.NodeMetadataAllowlistedLabelKeys)
 	require.Equal(t, "x86_64", stack.Arch)
 
-	t.Log("Doing: building the stack of a run with no monitoring node that runs kaps-bench, as -e2e.kaps-bench-run-specs sets")
-	monitoringWorkers, kapsBenchRunSpecs = 0, []string{"baseline/cluster-density-v2.yaml"}
+	t.Log("Doing: building the stack of a run with no monitoring node that runs kaps-bench, as -e2e.kaps-bench-recipes sets")
+	monitoringWorkers, kapsBenchRecipes = 0, []string{"nvke-scale/cluster-density-v2"}
 	stack = allowTenantNodeLabels(site.Stack{Arch: "x86_64"})
 
 	t.Log("Testing: the stack allowlists the worker key alone")
 	require.Equal(t, []string{"node-role.kubernetes.io/worker"}, stack.NodeMetadataAllowlistedLabelKeys)
 	require.Equal(t, "x86_64", stack.Arch)
+}
+
+func TestSetNodeProvisioningTimeout(t *testing.T) {
+	require.Equal(t, "0s", flag.Lookup("e2e.node-provisioning-timeout").DefValue)
+
+	t.Log("Doing: building the stack of a run that sets no node provisioning timeout")
+	stack, err := setNodeProvisioningTimeout(site.Stack{Arch: "x86_64"}, 0)
+
+	t.Log("Testing: the controller keeps its own default")
+	require.NoError(t, err)
+	require.Nil(t, stack.ControllerEnv)
+
+	t.Log("Doing: building the stack of a run that sets 50 minutes, as the perf stream does")
+	stack, err = setNodeProvisioningTimeout(site.Stack{Arch: "x86_64", ControllerEnv: map[string]string{"DGXC_REGION": "us-west"}}, 50*time.Minute)
+
+	t.Log("Testing: the controller reads NODE_PROVISIONING_TIMEOUT beside the env it already had")
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"DGXC_REGION": "us-west", "NODE_PROVISIONING_TIMEOUT": "50m0s"}, stack.ControllerEnv)
+	require.Equal(t, "x86_64", stack.Arch)
+
+	t.Log("Doing: building the stack of a run that sets a negative timeout")
+	_, err = setNodeProvisioningTimeout(site.Stack{}, -time.Minute)
+
+	t.Log("Testing: the run is refused, naming the flag")
+	require.ErrorContains(t, err, "-e2e.node-provisioning-timeout")
+}
+
+func TestForgeMonitoringPool(t *testing.T) {
+	cpu := forge.InstanceType{Name: "cpu.himem.t1", ID: "cpu-type-uuid", Provides: map[string]string{"machineType": "cpu", "arch": "amd64"}}
+	pools, err := tenantWorkerPools(3, 1, nil)
+	require.NoError(t, err)
+
+	t.Log("Doing: placing the pools of a site that names no support type")
+	got, err := forgeMonitoringPool(pools, forge.Selection{CPU: cpu})
+
+	t.Log("Testing: the pools are unchanged, so the monitoring pool takes the worker type as before")
+	require.NoError(t, err)
+	require.Equal(t, pools, got)
+
+	t.Log("Doing: placing the pools of a site that names a support type")
+	support := forge.InstanceType{Name: "support", ID: "support-type-uuid", Provides: cpu.Provides}
+	got, err = forgeMonitoringPool(pools, forge.Selection{CPU: cpu, Support: support})
+
+	t.Log("Testing: the monitoring pool takes the support type and the worker pool keeps the default")
+	require.NoError(t, err)
+	require.Empty(t, got[0].InstanceTypeID)
+	require.Equal(t, "support-type-uuid", got[1].InstanceTypeID)
+	require.Empty(t, pools[1].InstanceTypeID, "the caller's pools are not written")
+
+	t.Log("Doing: placing the pools of an arm64 GPU tenant on a site whose support type is amd64")
+	gb200 := forge.InstanceType{Name: "gpu.gb200", ID: "gpu-type-uuid", Provides: map[string]string{"machineType": "gpu", "arch": "arm64", "gpu": "gb200"}}
+	_, err = forgeMonitoringPool(pools, forge.Selection{CPU: cpu, GPU: gb200, Support: support})
+
+	t.Log("Testing: the run is refused, because the monitoring nodes would boot the workers' arm64 image")
+	require.ErrorContains(t, err, "arm64")
 }

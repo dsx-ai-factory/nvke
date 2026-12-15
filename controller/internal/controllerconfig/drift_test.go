@@ -110,6 +110,7 @@ var configMapOnly = []string{
 	"allowControlPlaneWithoutVIP",
 	"clusterSelfAdoptionEnabled",
 	"bootstrapControllersEnabled",
+	"kubeletServingCSRApprovalEnabled",
 	"nodeMetadataAllowlistedLabelKeys",
 	"machineMetadataAllowlistedLabelKeys",
 	"machineMetadataAllowlistedAnnotationKeys",

@@ -375,9 +375,14 @@ build_image() {
   command -v "$oci" >/dev/null 2>&1 || die "${oci} is required to build the ${CNI} image from source (set OCI_BIN=podman to use podman)"
   # The archive is cached in ${DIST} by what went into it, so a second build of the same
   # inputs (repro-check, a rebuild) reuses it. Base-image and apt bytes are not pinned by
-  # the lock, so a rebuild would differ; delete ${DIST} to force a fresh build.
+  # the lock, so a rebuild would differ; delete ${DIST} to force a fresh build. The image
+  # copies the context's file modes, so they are part of the key.
   local key cache
-  key="$({ printf '%s\0' "$ref" "$ARCH" "$@"; cat "$dockerfile"; } | sha256sum | cut -c1-16)"
+  key="$({
+    printf '%s\0' "$ref" "$ARCH" "$@"
+    cat "$dockerfile"
+    find "$ctx" -printf '%m %P\0' | LC_ALL=C sort -z
+  } | sha256sum | cut -c1-16)"
   cache="${DIST}/image-cache/${key}.tar"
   rm -f "${WORK}/images.tar"
   if [[ -f "$cache" ]]; then

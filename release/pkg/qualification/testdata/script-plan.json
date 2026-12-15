@@ -127,10 +127,13 @@
             "tenantWorkers": 3,
             "monitoringWorkers": 1,
             "tenantControlPlaneNodes": 3,
+            "minWorkerReadyPercent": 95,
+            "workerReadinessGraceMinutes": 120,
+            "nodeProvisioningTimeoutMinutes": 40,
             "suiteTimeoutMinutes": 215,
-            "kapsBenchRunSpecs": [
-              "smoke/smoke.yaml",
-              "netperf/hostnet-stream.yaml"
+            "kapsBenchRecipes": [
+              "nvke-scale/cluster-density-v2",
+              "nvke-scale/scalability-node-density-cni"
             ]
           },
           "dependencies": [

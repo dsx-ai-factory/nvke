@@ -5,6 +5,7 @@ package constants
 
 import (
 	"github.com/google/uuid"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 )
@@ -54,6 +55,9 @@ const (
 
 	MachineCapabilityDeviceTypeNVLink = "NVLink"
 
+	// NVKEPreTerminateHook protects a CAPI Machine while NVKE tears down its node.
+	NVKEPreTerminateHook = clusterv1.PreTerminateDeleteHookAnnotationPrefix + "/nvke-pre-terminate"
+
 	// NamespaceNVKESystem is the shared management-plane namespace for tenant-access
 	// Secrets and OIDC-mode CAPI objects. The Helm chart creates it unconditionally.
 	//
@@ -97,6 +101,7 @@ const (
 	FieldManagerSpireNicoTPMBootstrapIdentity = "spire-nico-tpm-bootstrap-identity-controller"
 	FieldManagerBootstrapAuthorization        = "bootstrap-authorization-controller"
 	FieldManagerKubeletClientCSR              = "kubelet-client-csr-controller"
+	FieldManagerKubeletServingCSR             = "kubelet-serving-csr-controller"
 
 	LabelValueTerminateStatusInProgress = "InProgress"
 	LabelValueTerminateStatusNotAllowed = "NotAllowed"
@@ -111,6 +116,9 @@ const (
 
 	CAPISpireAgentConfigPath = "/etc/spire-agent/agent.conf"
 	CAPISpireTrustBundlePath = "/etc/spire-agent/initial-trust-bundle.pem"
+
+	// DSXMetadataServiceURL is the DSX metadata service address inside a VM.
+	DSXMetadataServiceURL = "http://169.254.169.254"
 )
 
 type RebootStatus string

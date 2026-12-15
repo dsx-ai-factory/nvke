@@ -1,13 +1,13 @@
 # Migrating CRs to the internal.nvke.nvidia.com group
 
-The management-engine's internal API group changed from `internal.nke.nvidia.com`
+The Cluster Service's internal API group changed from `internal.nke.nvidia.com`
 to `internal.nvke.nvidia.com`, and its cluster kind from `NKECluster` to
 `NVKECluster`, as part of the rename to NVKE.
 
 **A group change is a new CRD, not an edit.** There is no conversion webhook and
 no automatic migration: the new CRDs install alongside the old ones, and the old
 custom resources stay where they are until you copy them across. A site that
-upgrades without doing this comes up with a management-engine that sees no
+upgrades without doing this comes up with a Cluster Service that sees no
 clusters and no releases.
 
 New installs need none of this. The procedure below is for an existing site.
@@ -45,7 +45,7 @@ the controller sets it on first reconcile.
 
 ## Procedure
 
-### 1. Stop the management-engine
+### 1. Stop the Cluster Service
 
 Two controllers reconciling the same clusters through different CRDs will fight.
 
@@ -63,8 +63,8 @@ not touched. So:
   step 5 is clean.
 
 ```bash
-kubectl -n nke-system scale deployment/management-engine --replicas=0
-kubectl -n nke-system rollout status deployment/management-engine --timeout=120s
+kubectl -n nke-system scale deployment/cluster-service-controller-manager --replicas=0
+kubectl -n nke-system rollout status deployment/cluster-service-controller-manager --timeout=120s
 ```
 
 ### 2. Export the existing resources
@@ -170,7 +170,7 @@ done
 
 `ClusterReleaseChannel` has no status subresource and is skipped.
 
-Do this while the management-engine is still scaled to zero (step 1). A merge
+Do this while the Cluster Service is still scaled to zero (step 1). A merge
 patch cannot remove fields a running controller has already written, so restoring
 status after it starts could leave a partial status.
 
@@ -202,9 +202,9 @@ kubectl get clusterreleases.internal.nvke.nvidia.com,nodepoolreleases.internal.n
 Bring the controller back and let it reconcile:
 
 ```bash
-kubectl -n nke-system scale deployment/management-engine --replicas=1
-kubectl -n nke-system rollout status deployment/management-engine --timeout=300s
-kubectl -n nke-system logs deployment/management-engine --tail=100
+kubectl -n nke-system scale deployment/cluster-service-controller-manager --replicas=1
+kubectl -n nke-system rollout status deployment/cluster-service-controller-manager --timeout=300s
+kubectl -n nke-system logs deployment/cluster-service-controller-manager --tail=100
 ```
 
 Each `NVKECluster` should reach `Ready` and pick up the new finalizer:
@@ -247,7 +247,7 @@ new group.
 
 ## Rollback
 
-Before step 6, rollback is: scale the management-engine to zero, delete the new
+Before step 6, rollback is: scale the Cluster Service to zero, delete the new
 CRs, reinstall the previous chart, scale back up. The old CRs were never touched.
 
 After step 6 the old CRDs are gone and rollback means re-installing the previous

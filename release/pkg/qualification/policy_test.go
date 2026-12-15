@@ -36,6 +36,37 @@ func TestScopeMatches(t *testing.T) {
 	}
 }
 
+// TestScopeMatchesANamedStream checks that a stream the scope names is matched
+// where its selector would leave it out, and that naming one widens nothing else.
+func TestScopeMatchesANamedStream(t *testing.T) {
+	scope := Scope{Selector: map[string]string{"gpu": "gb200"}, Streams: []string{"gb300"}}
+	if !scope.Matches(StreamDefinition{Name: "gb300", Capabilities: map[string]string{"gpu": "gb300"}}) {
+		t.Error("a named stream should be matched")
+	}
+	if scope.Matches(StreamDefinition{Name: "l40s", Capabilities: map[string]string{"gpu": "l40s"}}) {
+		t.Error("a stream neither named nor selected should not be matched")
+	}
+}
+
+// TestScopeNamingStreamsWithoutASelector checks that a scope with names and
+// no selector covers only the names, not every stream as an empty selector
+// otherwise would, and that a named stream wins over Exclude.
+func TestScopeNamingStreamsWithoutASelector(t *testing.T) {
+	gb300 := StreamDefinition{Name: "gb300", Capabilities: map[string]string{"gpu": "gb300"}}
+	l40s := StreamDefinition{Name: "l40s", Capabilities: map[string]string{"gpu": "l40s"}}
+
+	named := Scope{Streams: []string{"gb300"}}
+	if !named.Matches(gb300) {
+		t.Error("the named stream should be matched")
+	}
+	if named.Matches(l40s) {
+		t.Error("a scope with names and no selector should cover only the names")
+	}
+	if !(Scope{Exclude: map[string]string{"gpu": "gb300"}, Streams: []string{"gb300"}}).Matches(gb300) {
+		t.Error("a named stream should be matched even where Exclude would take it back")
+	}
+}
+
 // TestScopeExcludes checks that a scope leaves out the streams carrying a
 // capability it excludes, with a selector or without one.
 func TestScopeExcludes(t *testing.T) {
@@ -135,6 +166,26 @@ func TestLoadPolicyRejects(t *testing.T) {
 			"tenantControlPlaneNodes is -1",
 		},
 		{
+			"a min worker ready percent above 100",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {minWorkerReadyPercent: 101}", 1),
+			"minWorkerReadyPercent is 101",
+		},
+		{
+			"a negative min worker ready percent",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {minWorkerReadyPercent: -5}", 1),
+			"minWorkerReadyPercent is -5",
+		},
+		{
+			"a negative worker readiness grace window",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {workerReadinessGraceMinutes: -1}", 1),
+			"workerReadinessGraceMinutes is -1",
+		},
+		{
+			"a negative node provisioning timeout",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {nodeProvisioningTimeoutMinutes: -1}", 1),
+			"nodeProvisioningTimeoutMinutes is -1",
+		},
+		{
 			"a negative suite timeout",
 			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {suiteTimeoutMinutes: -5}", 1),
 			"suiteTimeoutMinutes is -5",
@@ -155,26 +206,31 @@ func TestLoadPolicyRejects(t *testing.T) {
 			"not a TestGrid group's name",
 		},
 		{
-			"a kaps-bench run spec outside run-specs",
-			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRunSpecs: [../smoke.yaml]}", 1),
-			`kapsBenchRunSpecs entry "../smoke.yaml"`,
+			"a kaps-bench recipe outside the recipes root",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRecipes: [../cluster-density-v2]}", 1),
+			`kapsBenchRecipes entry "../cluster-density-v2" is not a path inside the recipes root without a comma`,
 		},
 		{
-			"a kaps-bench run spec carrying a comma",
-			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRunSpecs: [\"a,b.yaml\"]}", 1),
-			`kapsBenchRunSpecs entry "a,b.yaml"`,
+			"a kaps-bench recipe carrying a comma",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRecipes: [\"a,b.yaml\"]}", 1),
+			`kapsBenchRecipes entry "a,b.yaml"`,
 		},
 		{
-			"an empty kaps-bench run spec list",
-			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRunSpecs: []}", 1),
-			"kapsBenchRunSpecs is empty",
+			"an empty kaps-bench recipe list",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRecipes: []}", 1),
+			"kapsBenchRecipes is empty",
 		},
 		{
-			"an empty kaps-bench run spec",
-			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRunSpecs: [\"\"]}", 1),
-			`kapsBenchRunSpecs entry ""`,
+			"an empty kaps-bench recipe",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {kapsBenchRecipes: [\"\"]}", 1),
+			`kapsBenchRecipes entry ""`,
 		},
 		{"no scopes", strings.Replace(validPolicy, "    full: {}\n", "", 1), "spec.scopes is empty"},
+		{
+			"a named stream the policy does not declare",
+			strings.Replace(validPolicy, "full: {}", "full: {streams: [missing]}", 1),
+			`names stream "missing", which the policy does not declare`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := LoadPolicy(write(t, "policy.yaml", tc.body))
@@ -228,7 +284,7 @@ spec:
       capabilities: {provider: forge, kube: "1.34"}
     - name: b
       capabilities: {provider: forge, profile: perf, kube: "1.34"}
-      parameters: {environment: forge-perf, tenantWorkers: 3, monitoringWorkers: 1, tenantControlPlaneNodes: 3, suiteTimeoutMinutes: 215, testGridGroup: nvke-scale, kapsBenchRunSpecs: [smoke/smoke.yaml]}
+      parameters: {environment: forge-perf, tenantWorkers: 3, monitoringWorkers: 1, tenantControlPlaneNodes: 3, minWorkerReadyPercent: 95, workerReadinessGraceMinutes: 15, nodeProvisioningTimeoutMinutes: 40, suiteTimeoutMinutes: 215, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -236,9 +292,35 @@ spec:
 	if got := p.Spec.Streams[0].Parameters; !reflect.DeepEqual(got, Parameters{}) {
 		t.Errorf("a stream naming no parameters has %+v", got)
 	}
-	want := Parameters{Environment: "forge-perf", TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRunSpecs: []string{"smoke/smoke.yaml"}}
+	grace15 := 15
+	want := Parameters{Environment: "forge-perf", TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, MinWorkerReadyPercent: 95, WorkerReadinessGraceMinutes: &grace15, NodeProvisioningTimeoutMinutes: 40, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRecipes: []string{"nvke-scale/cluster-density-v2"}}
 	if got := p.Spec.Streams[1].Parameters; !reflect.DeepEqual(got, want) {
 		t.Errorf("parameters = %+v, want %+v", got, want)
+	}
+}
+
+// Perf waits for every worker while the controller replaces stuck
+// ones, and takes 95% only in the last 20 minutes of its 140 minute readiness
+// wait at 55 nodes: 90 minutes for the nodes plus the 50 minute timeout.
+func TestShippedPerfStreamFallsBackOnlyAtTheEnd(t *testing.T) {
+	p, err := LoadPolicy("../../policy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	perf := 0
+	for _, s := range p.Spec.Streams {
+		if s.Capabilities["profile"] != "perf" {
+			continue
+		}
+		perf++
+		got := s.Parameters
+		if got.MinWorkerReadyPercent != 95 || got.WorkerReadinessGraceMinutes == nil || *got.WorkerReadinessGraceMinutes != 120 || got.NodeProvisioningTimeoutMinutes != 50 {
+			t.Errorf("%s: minWorkerReadyPercent %d, workerReadinessGraceMinutes %v, nodeProvisioningTimeoutMinutes %d; want 95, 120 and 50",
+				s.Name, got.MinWorkerReadyPercent, got.WorkerReadinessGraceMinutes, got.NodeProvisioningTimeoutMinutes)
+		}
+	}
+	if perf == 0 {
+		t.Fatal("release/policy.yaml has no perf stream")
 	}
 }
 
@@ -327,7 +409,7 @@ func TestShippedPolicyKeepsEachDSXScopeToItsStreams(t *testing.T) {
 	const (
 		l40s  = "dsx-l40s-amd64-ubuntu-24.04-kube-1.36"
 		vr200 = "dsx-vr200-arm64-ubuntu-26.04-kube-1.36"
-		gb300 = "dsx-gb300-arm64-ubuntu-26.04-kube-1.36"
+		gb300 = "dsx-gb300-arm64-ubuntu-26.04-kube-1.37"
 	)
 	for name, want := range map[string][]string{
 		"dsx":       {l40s, vr200},
@@ -353,7 +435,7 @@ func TestShippedPolicyKeepsEachDSXScopeToItsStreams(t *testing.T) {
 }
 
 // TestShippedPolicyRunsKapsBenchOnThePerfStreamOnly checks that the perf stream
-// runs kaps-bench's smoke-prometheus and cluster-density-v2 specs and that no other stream runs kaps-bench.
+// runs kaps-bench's cluster-density-v2 recipe and that no other stream runs kaps-bench.
 func TestShippedPolicyRunsKapsBenchOnThePerfStreamOnly(t *testing.T) {
 	t.Log("Doing: loading the shipped policy")
 	p, err := LoadPolicy("../../policy.yaml")
@@ -361,14 +443,79 @@ func TestShippedPolicyRunsKapsBenchOnThePerfStreamOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	t.Log("Testing: the perf stream runs smoke/smoke-prometheus.yaml, then baseline/cluster-density-v2.yaml, and no other stream runs a run spec")
+	t.Log("Testing: the perf stream runs nvke-scale/cluster-density-v2 alone, and no other stream runs a recipe")
 	for _, s := range p.Spec.Streams {
 		var want []string
 		if s.Capabilities["profile"] == "perf" {
-			want = []string{"smoke/smoke-prometheus.yaml", "baseline/cluster-density-v2.yaml"}
+			want = []string{"nvke-scale/cluster-density-v2"}
 		}
-		if got := s.Parameters.KapsBenchRunSpecs; !reflect.DeepEqual(got, want) {
-			t.Errorf("%s runs kaps-bench run specs %q, want %q", s.Name, got, want)
+		if got := s.Parameters.KapsBenchRecipes; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s runs kaps-bench recipes %q, want %q", s.Name, got, want)
 		}
+	}
+}
+
+// kube-1.37 is the scope a run uses to qualify the next minor alone, so it must
+// select the six Forge 1.37 streams and nothing else, and the perf stream, which
+// has no 1.37 counterpart, must stay on 1.36.
+func TestShippedPolicyKube137ScopeSelectsTheForge137Streams(t *testing.T) {
+	p, err := LoadPolicy("../../policy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, ok := p.Spec.Scopes["kube-1.37"]
+	if !ok {
+		t.Fatal("the policy has no kube-1.37 scope")
+	}
+
+	t.Log("Testing: kube-1.37 selects exactly the six Forge 1.37 streams")
+	var got []string
+	for _, s := range p.Spec.Streams {
+		if scope.Matches(s) {
+			got = append(got, s.Name)
+		}
+	}
+	want := []string{
+		"forge-gb200-amd64-ubuntu-24.04-kube-1.37",
+		"forge-gb200-arm64-ubuntu-24.04-kube-1.37",
+		"forge-gb200-amd64-ubuntu-26.04-kube-1.37",
+		"forge-gb200-arm64-ubuntu-26.04-kube-1.37",
+		"forge-l40s-amd64-ubuntu-24.04-kube-1.37",
+		"forge-l40s-amd64-ubuntu-26.04-kube-1.37",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("kube-1.37 selects %v, want %v", got, want)
+	}
+
+	t.Log("Testing: the perf stream is still Kubernetes 1.36 only")
+	for _, s := range p.Spec.Streams {
+		if s.Capabilities["profile"] == "perf" && s.Capabilities["kube"] != "1.36" {
+			t.Errorf("perf stream %s is on kube %s, want 1.36", s.Name, s.Capabilities["kube"])
+		}
+	}
+}
+
+// A beta tag qualifies golden-path, and rc-promotion.yml cuts a release
+// candidate only from a golden-path run that passed, so this list is the gate.
+func TestShippedPolicyGoldenPathIsGB200AndGB300(t *testing.T) {
+	p, err := LoadPolicy("../../policy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selected []string
+	for _, s := range p.Spec.Streams {
+		if p.Spec.Scopes["golden-path"].Matches(s) {
+			selected = append(selected, s.Name)
+		}
+	}
+	want := []string{
+		"forge-gb200-amd64-ubuntu-24.04-kube-1.36",
+		"forge-gb200-arm64-ubuntu-24.04-kube-1.36",
+		"forge-gb200-amd64-ubuntu-24.04-kube-1.37",
+		"forge-gb200-arm64-ubuntu-24.04-kube-1.37",
+		"dsx-gb300-arm64-ubuntu-26.04-kube-1.37",
+	}
+	if !slices.Equal(selected, want) {
+		t.Errorf("golden-path selects %v, want %v", selected, want)
 	}
 }

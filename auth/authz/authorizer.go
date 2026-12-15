@@ -61,6 +61,7 @@ const (
 
 	// ScopeGlobal is a resource no tenant owns, such as the list of releases.
 	// Resource.Tenant is empty, and any caller may reach it, subject to policy.
+	// Resource.RequireOperator still refuses a caller who is not an operator.
 	ScopeGlobal Scope = "global"
 )
 
@@ -75,6 +76,10 @@ type Resource struct {
 
 	// Tenant is the owning tenant, as Scope describes.
 	Tenant string
+
+	// RequireOperator refuses a caller the backend did not mark as an operator,
+	// before policy runs.
+	RequireOperator bool
 }
 
 // Outcome is the verdict in a Decision.

@@ -1,0 +1,17 @@
+{{- /*
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- range $path, $_ := .Files.Glob "rbac/*.yaml" }}
+  {{- $resource := $.Files.Get $path | fromYaml }}
+  {{- if or (eq $resource.kind "ServiceAccount") (eq $resource.kind "Role") (eq $resource.kind "RoleBinding") }}
+    {{- $_ := set $resource.metadata "namespace" $.Release.Namespace }}
+  {{- end }}
+  {{- range $resource.subjects }}
+    {{- if eq .kind "ServiceAccount" }}
+      {{- $_ := set . "namespace" $.Release.Namespace }}
+    {{- end }}
+  {{- end }}
+---
+{{ toYaml $resource }}
+{{- end }}

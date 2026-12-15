@@ -21,7 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/controllerdeploy"
 	// Aliased: this file has a local variable named engine.
@@ -384,6 +384,14 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	cfg.ExtraPortMappings = append(cfg.ExtraPortMappings, bootstrapPortMappings(cweCfg)...)
 
 	engine := bootstrapengine.New(opts.bootstrapRunner, logger)
+
+	// Hold the name from the first existence check through deferred cleanup,
+	// so only the invocation that created the seed can tear it down.
+	clusterLock, err := lockBootstrapCluster(cfg.ClusterName)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = clusterLock.Close() }()
 
 	// Last checks before anything is built. Each refuses a state a fresh
 	// bootstrap cannot run over, names it, and says what to do; each costs a

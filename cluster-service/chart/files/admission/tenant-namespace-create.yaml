@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tenant-namespace-create.service.nvke.nvidia.com
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      resources: [namespaces]
+      operations: [CREATE]
+  variables:
+  # Helm replaces these lists with the subjects bound to this component.
+  - name: componentUsers
+    expression: '["system:serviceaccount:cluster-service-system:cluster-service-tenant-api"]'
+  - name: componentGroups
+    expression: '[]'
+  validations:
+  - expression: >-
+      !(request.userInfo.username in variables.componentUsers || request.userInfo.groups.exists(g, g in variables.componentGroups)) ||
+      (has(object.metadata.labels) && 'nvke.nvidia.com/tenant' in object.metadata.labels &&
+       object.metadata.labels['nvke.nvidia.com/tenant'] == 'true' &&
+       'nvke.nvidia.com/tenant-id' in object.metadata.labels &&
+       ((object.metadata.name == 'default-tenant' &&
+         object.metadata.labels['nvke.nvidia.com/tenant-id'] == 'default-tenant') ||
+        (object.metadata.labels['nvke.nvidia.com/tenant-id'] != '' &&
+         object.metadata.name == 'tenant-' + object.metadata.labels['nvke.nvidia.com/tenant-id'] &&
+         object.metadata.labels['nvke.nvidia.com/tenant-id'] != 'default' &&
+         !['kube-', 'nvke-', 'management-'].exists(prefix, object.metadata.labels['nvke.nvidia.com/tenant-id'].startsWith(prefix)))))
+    message: tenant-api may create only labeled tenant-<tenant ID> namespaces with a nonreserved tenant ID, or the labeled default-tenant fallback
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tenant-namespace-create.service.nvke.nvidia.com
+spec:
+  policyName: tenant-namespace-create.service.nvke.nvidia.com
+  validationActions: [Deny]

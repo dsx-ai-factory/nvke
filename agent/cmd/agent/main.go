@@ -24,6 +24,7 @@ import (
 
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"github.com/spiffe/go-spiffe/v2/spiffetls/tlsconfig"
+	"github.com/spiffe/go-spiffe/v2/svid/jwtsvid"
 	"github.com/spiffe/go-spiffe/v2/workloadapi"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/otel/propagation"
@@ -38,6 +39,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/agent/internal/externalmtls"
 	"github.com/dsx-ai-factory/nvke/agent/internal/grpcserver"
 	"github.com/dsx-ai-factory/nvke/agent/internal/tlsjwt"
+	"github.com/dsx-ai-factory/nvke/agent/internal/vaultjwt"
 )
 
 const (
@@ -512,6 +514,7 @@ func initializeNodeServer(cfg AgentConfig) *server.NodeAgentServer {
 	// The SPIRE RPCs read SVIDs from the socket whether or not the gRPC server uses mTLS.
 	agentServer.SPIFFESocketPath = cfg.SPIFFESocketPath
 	agentServer.ControlPlaneEndpointGate = cfg.ControlPlaneEndpointGate
+	agentServer.VaultJWTSource = func() (vaultjwt.FetchFunc, error) { return newVaultJWTFetcher(cfg) }
 	agentServer.NodeStatus.ListenStatus = "pending"
 	if err := agentServer.Persister.Persist(agentServer.NodeStatus); err != nil {
 		slog.Error("failed to persist initial status", "err", err)
@@ -519,6 +522,40 @@ func initializeNodeServer(cfg AgentConfig) *server.NodeAgentServer {
 
 	agentServer.NodeStatus.AgentVersion = cfg.Version
 	return agentServer
+}
+
+// errMetadataServiceIdentity explains why an agent that takes its token from the DSX metadata service has no Vault
+// JWT fetcher.
+var errMetadataServiceIdentity = errors.New("external PKI is not supported yet on a node whose agent takes its token " +
+	"from the DSX metadata service: DSX, not NVKE, registers that identity, with no cluster in it, so the cluster's " +
+	"Vault role would refuse it")
+
+// newVaultJWTFetcher returns the fetcher of the JWT the agent presents to Vault for external PKI, matching how it
+// gets the controller's token: SPIRE's JWT-SVID exchanged through DSX Identity, or SPIRE's JWT-SVID itself. It reads
+// configuration only; nothing is fetched until the fetcher is called. An agent that takes its token from the DSX
+// metadata service has none.
+func newVaultJWTFetcher(cfg AgentConfig) (vaultjwt.FetchFunc, error) {
+	svids := tlsjwt.WorkloadAPISVIDs(workloadAPIJWTSVIDs{socketPath: cfg.SPIFFESocketPath})
+	switch {
+	case cfg.DSXIdentityMetadataURL != "":
+		return nil, errMetadataServiceIdentity
+	case cfg.DSXIdentityExchangeURL != "":
+		exchanger, err := tlsjwt.NewExchangeClient(cfg.DSXIdentityExchangeURL, cfg.DSXIdentityCABundle, cfg.DSXIdentityTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("creating dsx identity exchange client: %w", err)
+		}
+		return vaultjwt.ThroughExchange(svids, exchanger), nil
+	default:
+		return vaultjwt.FromSPIRE(svids), nil
+	}
+}
+
+// workloadAPIJWTSVIDs fetches each JWT-SVID with its own Workload API call, so the agent holds no connection to
+// SPIRE for a token it needs only when a cluster's CAs are signed.
+type workloadAPIJWTSVIDs struct{ socketPath string }
+
+func (w workloadAPIJWTSVIDs) FetchJWTSVID(ctx context.Context, params jwtsvid.Params) (*jwtsvid.SVID, error) {
+	return workloadapi.FetchJWTSVID(ctx, params, workloadapi.WithAddr(w.socketPath))
 }
 
 func RunNodeStartup(cfg AgentConfig) (*server.NodeAgentServer, error) {

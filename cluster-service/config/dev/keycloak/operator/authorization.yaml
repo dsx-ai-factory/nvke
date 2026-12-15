@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Operator lab users carry organization nvke-operator-org and are operators.
+apiVersion: auth.nvke.nvidia.com/v1alpha1
+kind: AuthorizationConfiguration
+operatorTenant: nvke-operator-org
+issuers:
+  keycloak:
+    tenant: {claim: organization}
+    operators: true
+    claims:
+      - {name: groups, value: catalog-reader, grants: [catalog-reader]}
+      - {name: groups, value: catalog-admin, grants: [catalog-admin]}

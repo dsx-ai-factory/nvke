@@ -67,6 +67,57 @@ func TestClient_ValidateNodePoolPayload(t *testing.T) {
 	}
 }
 
+func TestValidateIpxeScript(t *testing.T) {
+	tests := []struct {
+		name    string
+		script  string
+		wantErr string
+	}{
+		{name: "plain script", script: "#!ipxe\nchain http://images.example.com/boot.efi\n"},
+		{name: "CRLF header", script: "#!ipxe\r\nchain http://images.example.com/boot.efi\r\n"},
+		{name: "disk selection strategy template", script: "#!ipxe\nset disk-strategy {{ .DiskSelectionStrategy }}\nboot\n"},
+		{name: "missing header", script: "chain http://images.example.com/boot.efi\n", wantErr: "must begin with a #!ipxe line of its own"},
+		{name: "header not on its own line", script: "#!ipxe boot\n", wantErr: "must begin with a #!ipxe line of its own"},
+		{name: "no command", script: "#!ipxe\n \n", wantErr: "must contain a command after the #!ipxe line"},
+		{name: "unparsable template", script: "#!ipxe\nset x {{ .DiskSelectionStrategy\n", wantErr: "failed to parse ipxeScript template"},
+		{
+			name:   "several disk selection strategy references",
+			script: "#!ipxe\nset a {{.DiskSelectionStrategy}}\nset b {{- .DiskSelectionStrategy -}}\nboot\n",
+		},
+		{name: "nested field", script: "#!ipxe\nset x {{ .Disk.Strategy }}\n", wantErr: "may only use plain field references such as {{ .DiskSelectionStrategy }}"},
+		{
+			name:    "conditional",
+			script:  "#!ipxe\n{{ if eq .DiskSelectionStrategy \"largest\" }}set x 1{{ else }}boot{{ end }}\n",
+			wantErr: "may only use plain field references such as {{ .DiskSelectionStrategy }}",
+		},
+		{
+			name:    "variables and printf",
+			script:  "#!ipxe\n{{ $x := \"aa\" }}{{ $x = printf \"%s%s\" $x $x }}boot\n",
+			wantErr: "may only use plain field references such as {{ .DiskSelectionStrategy }}",
+		},
+		{
+			name:    "a function on the field",
+			script:  "#!ipxe\nset x {{ printf \"%s\" .DiskSelectionStrategy }}\n",
+			wantErr: "may only use plain field references such as {{ .DiskSelectionStrategy }}",
+		},
+		{
+			name:    "a nested template",
+			script:  "#!ipxe\n{{ define \"x\" }}boot{{ end }}{{ template \"x\" }}\n",
+			wantErr: "may only use plain field references such as {{ .DiskSelectionStrategy }}",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateIpxeScript(tt.script)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
 func TestClient_ValidateNodePoolPayload_MissingNicoPayload(t *testing.T) {
 	var nodePool db.NodePool
 	nodePool.SetCapi(db.CAPINodePoolProvider{})

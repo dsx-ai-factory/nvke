@@ -282,6 +282,7 @@ func TestOpenAPIValidator_CreateCluster(t *testing.T) {
 					bodyStr := rr.Body.String()
 					assert.True(t,
 						strings.Contains(bodyStr, "controlPlaneVIP") ||
+							strings.Contains(bodyStr, "control-plane endpoint") ||
 							strings.Contains(bodyStr, "format") ||
 							strings.Contains(bodyStr, "request body"),
 						"invalid controlPlaneVIP rejection should reference the offending field or format; got %d: %s", rr.Code, bodyStr)
@@ -295,10 +296,7 @@ func TestOpenAPIValidator_CreateCluster(t *testing.T) {
 		}
 	})
 
-	// The schema bounds the shape of controlPlaneEndpoint: the type, the host
-	// length and the port range. The handler checks the rest. Both answer 400,
-	// and a valid value creates the cluster.
-	t.Run("controlPlaneEndpoint", func(t *testing.T) {
+	t.Run("loadBalancer", func(t *testing.T) {
 		mockDB := &testutil.MockDB{}
 		mockDB.MockTx = &testutil.MockTx{}
 		mockDB.GetTx = func() db.Tx { return mockDB.MockTx }
@@ -307,133 +305,102 @@ func TestOpenAPIValidator_CreateCluster(t *testing.T) {
 
 		handler := newTestServerWithValidator(t, mockDB)
 
-		baseBytes, err := json.Marshal(openAPIForgeCreateClusterRequest())
-		require.NoError(t, err)
-
-		// Four labels of 63, 63, 63 and 62 characters with three dots: 254 characters.
-		tooLongName := strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("a", 62)
-
 		tests := []struct {
-			name string
-			// fields are raw JSON values set on top of the base request.
-			fields       map[string]string
-			wantStatus   int
-			wantContains string
+			name         string
+			loadBalancer string
+			extra        map[string]any
+			expectReject bool
+			wantMessage  string
 		}{
 			{
-				name:       "an external endpoint with a DNS name and a port",
-				fields:     map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"api.tenant-a.example.internal","port":6443}}`},
-				wantStatus: http.StatusCreated,
+				name:         "firstMachineIP empty object",
+				loadBalancer: `{"firstMachineIP":{}}`,
 			},
 			{
-				name:       "an external endpoint without a port",
-				fields:     map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"172.31.0.10"}}`},
-				wantStatus: http.StatusCreated,
+				name:         "kubeVIP",
+				loadBalancer: `{"kubeVIP":{"vip":"172.31.0.10"}}`,
 			},
 			{
-				name:         "a string in place of the object",
-				fields:       map[string]string{"controlPlaneEndpoint": `"lb.example.com:6443"`},
-				wantStatus:   http.StatusBadRequest,
-				wantContains: "controlPlaneEndpoint",
+				name:         "external",
+				loadBalancer: `{"external":{"host":"172.31.0.10"}}`,
 			},
 			{
-				name:         "an object without a type",
-				fields:       map[string]string{"controlPlaneEndpoint": `{"external":{"host":"lb.example.com"}}`},
-				wantStatus:   http.StatusBadRequest,
-				wantContains: "type",
+				name:         "schema rejects an unknown key under firstMachineIP",
+				loadBalancer: `{"firstMachineIP":{"unexpected":true}}`,
+				expectReject: true,
+				wantMessage:  "request body",
 			},
 			{
-				name:         "a type that is not in the enum yet",
-				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"Infrastructure"}`},
-				wantStatus:   http.StatusBadRequest,
-				wantContains: "controlPlaneEndpoint",
+				name:         "schema rejects external without host",
+				loadBalancer: `{"external":{}}`,
+				expectReject: true,
+				wantMessage:  "request body",
 			},
 			{
-				name:         "a block of a type that is not in the schema yet",
-				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"lb.example.com"},"kubeVIP":{"address":"172.31.0.10"}}`},
-				wantStatus:   http.StatusBadRequest,
-				wantContains: "kubeVIP",
+				name:         "schema rejects kubeVIP without vip",
+				loadBalancer: `{"kubeVIP":{}}`,
+				expectReject: true,
+				wantMessage:  "request body",
 			},
 			{
-				// The schema accepts this object. Only the handler refuses it.
-				name:         "the type External without the external block",
-				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External"}`},
-				wantStatus:   http.StatusBadRequest,
-				wantContains: "controlPlaneEndpoint.external is required",
+				name:         "schema rejects an unknown key under external",
+				loadBalancer: `{"external":{"host":"172.31.0.10","port":6443}}`,
+				expectReject: true,
+				wantMessage:  "request body",
 			},
 			{
-				name:         "an external block without a host",
-				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"port":6443}}`},
-				wantStatus:   http.StatusBadRequest,
-				wantContains: "host",
+				name:         "schema rejects an unknown option",
+				loadBalancer: `{"bogus":{}}`,
+				expectReject: true,
+				wantMessage:  "request body",
 			},
 			{
-				name:         "an explicit empty host",
-				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":""}}`},
-				wantStatus:   http.StatusBadRequest,
-				wantContains: "host",
+				name:         "handler rejects no option",
+				loadBalancer: `{}`,
+				expectReject: true,
+				wantMessage:  "exactly one",
 			},
 			{
-				name:         "a host above the length limit",
-				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"` + tooLongName + `"}}`},
-				wantStatus:   http.StatusBadRequest,
-				wantContains: "host",
+				name:         "handler rejects two options",
+				loadBalancer: `{"external":{"host":"172.31.0.10"},"kubeVIP":{"vip":"172.31.0.11"}}`,
+				expectReject: true,
+				wantMessage:  "exactly one",
 			},
 			{
-				name:         "port zero",
-				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"lb.example.com","port":0}}`},
-				wantStatus:   http.StatusBadRequest,
-				wantContains: "port",
+				name:         "handler rejects a different controlPlaneVIP",
+				loadBalancer: `{"kubeVIP":{"vip":"172.31.0.10"}}`,
+				extra:        map[string]any{"controlPlaneVIP": "172.31.0.11"},
+				expectReject: true,
+				wantMessage:  "must equal the address",
 			},
 			{
-				name:         "a port above the range",
-				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"lb.example.com","port":65536}}`},
-				wantStatus:   http.StatusBadRequest,
-				wantContains: "port",
-			},
-			{
-				name:         "a port as a string",
-				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"lb.example.com","port":"6443"}}`},
-				wantStatus:   http.StatusBadRequest,
-				wantContains: "port",
-			},
-			{
-				// The schema accepts this host. Only the handler refuses it.
-				name:         "a loopback host",
-				fields:       map[string]string{"controlPlaneEndpoint": `{"type":"External","external":{"host":"127.0.0.1"}}`},
-				wantStatus:   http.StatusBadRequest,
-				wantContains: "loopback",
-			},
-			{
-				name: "together with controlPlaneVIP",
-				fields: map[string]string{
-					"controlPlaneEndpoint": `{"type":"External","external":{"host":"lb.example.com","port":6443}}`,
-					"controlPlaneVIP":      `"172.31.0.10"`,
-				},
-				wantStatus:   http.StatusBadRequest,
-				wantContains: "mutually exclusive",
+				name:         "handler rejects firstMachineIP with controlPlaneVIP",
+				loadBalancer: `{"firstMachineIP":{}}`,
+				extra:        map[string]any{"controlPlaneVIP": "172.31.0.10"},
+				expectReject: true,
+				wantMessage:  "cannot be combined",
 			},
 		}
 
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				var body map[string]json.RawMessage
-				require.NoError(t, json.Unmarshal(baseBytes, &body))
-				for field, value := range tt.fields {
-					body[field] = json.RawMessage(value)
-				}
-				bodyBytes, err := json.Marshal(body)
-				require.NoError(t, err)
-
-				req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/clusters", bytes.NewReader(bodyBytes))
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/clusters",
+					bytes.NewReader(openAPILoadBalancerCreateBody(t, tt.loadBalancer, tt.extra)))
 				req.Header.Set("Content-Type", "application/json")
 
 				rr := httptest.NewRecorder()
 				handler.ServeHTTP(rr, req)
 
-				assert.Equal(t, tt.wantStatus, rr.Code, "body: %s", rr.Body.String())
-				if tt.wantContains != "" {
-					assert.Contains(t, rr.Body.String(), tt.wantContains)
+				bodyStr := rr.Body.String()
+				if !tt.expectReject {
+					isValidationError := rr.Code == http.StatusBadRequest && strings.Contains(bodyStr, "request body")
+					assert.False(t, isValidationError, "valid loadBalancer should not be rejected by OpenAPI validator; got %d: %s", rr.Code, bodyStr)
+					return
+				}
+				assert.Equal(t, http.StatusBadRequest, rr.Code, bodyStr)
+				assert.Contains(t, bodyStr, tt.wantMessage)
+				if tt.wantMessage != "request body" {
+					assert.NotContains(t, bodyStr, "request body", "this is the handler's message, not the schema's")
 				}
 			})
 		}
@@ -959,19 +926,41 @@ func TestOpenAPIValidator_MachineMetadataIsCreateOnly(t *testing.T) {
 	}
 }
 
-// The controlPlaneEndpoint of a cluster is fixed at creation. PATCH does not
-// have the field in its schema, so the validator rejects it before the handler
-// runs.
-func TestOpenAPIValidator_ControlPlaneEndpointIsCreateOnly(t *testing.T) {
+// openAPILoadBalancerCreateBody returns a valid Forge create request body with
+// the given raw JSON under controlPlaneConfig.loadBalancer and any extra
+// top-level fields.
+func openAPILoadBalancerCreateBody(t *testing.T, loadBalancer string, extra map[string]any) []byte {
+	t.Helper()
+
+	raw, err := json.Marshal(openAPIForgeCreateClusterRequest())
+	require.NoError(t, err)
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(raw, &body))
+
+	controlPlaneConfig, ok := body["controlPlaneConfig"].(map[string]any)
+	require.True(t, ok, "the base request carries a controlPlaneConfig")
+	var decoded any
+	require.NoError(t, json.Unmarshal([]byte(loadBalancer), &decoded))
+	controlPlaneConfig["loadBalancer"] = decoded
+	for key, value := range extra {
+		body[key] = value
+	}
+
+	out, err := json.Marshal(body)
+	require.NoError(t, err)
+	return out
+}
+
+func TestOpenAPIValidator_LoadBalancerIsCreateOnly(t *testing.T) {
 	handler := newTestServerWithValidator(t, &testutil.MockDB{})
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPatch,
 		"/api/clusters/550e8400-e29b-41d4-a716-446655440000",
-		strings.NewReader(`{"controlPlaneEndpoint":{"type":"External","external":{"host":"lb.example.com","port":6443}}}`))
+		strings.NewReader(`{"controlPlaneConfig":{"loadBalancer":{"kubeVIP":{"vip":"172.31.0.10"}}}}`))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
 	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
-	require.Contains(t, rr.Body.String(), "controlPlaneEndpoint")
+	require.Contains(t, rr.Body.String(), "loadBalancer")
 }
 
 func TestOpenAPIValidator_ControlPlaneMachineMetadataIsCreateOnly(t *testing.T) {

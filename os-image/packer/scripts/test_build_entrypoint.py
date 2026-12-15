@@ -31,6 +31,9 @@ class BuildEntrypointTest(unittest.TestCase):
         make_dir.mkdir()
         shutil.copy(REPO_ROOT / "make/tool-versions.mk", make_dir)
         self.env = os.environ.copy()
+        # os-image-artifact.yml exports UBUNTU_SOURCE; each test sets its own.
+        for name in ("UBUNTU_SNAPSHOT", "UBUNTU_SNAPSHOT_BASE_URL", "UBUNTU_SOURCE"):
+            self.env.pop(name, None)
         self.env.update(
             PATH=f"{self.root}:{self.env['PATH']}",
             OVMF_CODE=str(self.root / "code.fd"),
@@ -44,6 +47,9 @@ class BuildEntrypointTest(unittest.TestCase):
         # looks for qemu-img, which the macOS CI runner lacks.
         self.script("qemu-system-aarch64", '#!/bin/sh\nif [ "$1" = -accel ]; then echo tcg; fi\n')
         self.script("qemu-img", '#!/bin/sh\nexit 0\n')
+        # Host package builds check that nvke-os publish's tools are present.
+        for tool in ("reprepro", "gpg", "dpkg-deb"):
+            self.script(tool, '#!/bin/sh\nexit 0\n')
         self.script("packer", '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
@@ -82,6 +88,28 @@ output.mkdir(parents=True, exist_ok=True)
                               f"efi_firmware_code={self.env['OVMF_CODE']}",
                               f"efi_firmware_vars={self.env['OVMF_VARS_TEMPLATE']}"):
                     self.assertIn(value, args)
+
+    def test_snapshot_variables_pass_through_only_when_set(self):
+        # The Packer default is the one place the snapshot ID lives; Make adds
+        # a -var only for an explicit override, so it never restates it.
+        for variant, extra in (
+            ("non-fde", []),
+            ("fde", ["UBUNTU_SNAPSHOT=20261119T000000Z", "UBUNTU_SNAPSHOT_BASE_URL=https://mirror.example/ubuntu",
+                     "UBUNTU_SOURCE=archive"]),
+        ):
+            with self.subTest(variant=variant, extra=extra):
+                result = self.make(f"os-image-{variant}", *extra, skip_build_setup=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                args = json.loads(Path(self.env["PACKER_ARGS"]).read_text())
+                snapshot_args = [a for a in args if a.startswith(("ubuntu_snapshot", "ubuntu_source"))]
+                if extra:
+                    self.assertEqual(snapshot_args, ["ubuntu_snapshot=20261119T000000Z",
+                                                     "ubuntu_snapshot_base_url=https://mirror.example/ubuntu",
+                                                     "ubuntu_source=archive"])
+                    for arg in snapshot_args:
+                        self.assertEqual(args[args.index(arg) - 1], "-var")
+                else:
+                    self.assertEqual(snapshot_args, [])
 
     def test_serial_console_defaults_to_empty_and_passes_an_override_through(self):
         # Empty means "use the architecture default", resolved in the template
@@ -149,6 +177,38 @@ output.mkdir(parents=True, exist_ok=True)
         self.assertIn("cannot build packages for an Ubuntu 24.04 image", result.stderr)
         del self.env["NKE_HOST_UBUNTU_SERIES"]
 
+    def test_host_check_names_a_missing_publish_tool(self):
+        # nvke-os publish runs these after every package build; --check finds a
+        # missing one before the bake starts. PATH holds only what is named here.
+        bash = shutil.which("bash")
+        tools = self.root / "isolated"
+        tools.mkdir()
+        (tools / "dirname").symlink_to(shutil.which("dirname"))
+        stubs = {
+            "uname": '#!/bin/sh\ncase "$1" in -m) echo aarch64;; -s) echo Linux;; esac\n',
+            "go": "#!/bin/sh\nexit 0\n",
+        }
+        publish_tools = ("reprepro", "gpg", "dpkg-deb")
+        for missing in (None, *publish_tools):
+            with self.subTest(missing=missing):
+                for name in publish_tools:
+                    (tools / name).unlink(missing_ok=True)
+                for name, text in stubs.items() | {(t, "#!/bin/sh\nexit 0\n") for t in publish_tools if t != missing}:
+                    (tools / name).write_text(text)
+                    (tools / name).chmod(0o755)
+                result = subprocess.run(
+                    [bash, str(PACKER_DIR / "scripts/package-builder.sh"), "--check"],
+                    env=self.env | {"PATH": str(tools), "ARCH": "arm64", "NKE_PACKAGE_BUILDER": "host",
+                                    "NKE_HOST_UBUNTU_SERIES": "24.04"},
+                    text=True, capture_output=True,
+                )
+                if missing is None:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("package builder: host", result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"{missing} is required", result.stderr)
+
     def test_explicit_host_builder_rejects_mismatched_linux(self):
         self.script("uname", '#!/bin/sh\ncase "$1" in -m) echo x86_64;; -s) echo Linux;; esac\n')
         result = self.make("check-deps", "NKE_PACKAGE_BUILDER=host")
@@ -186,6 +246,20 @@ sys.exit(1 if sys.argv[1] == "build" else 0)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(json.loads(Path(self.env["PACKER_ARGS"]).read_text()),
                          ["build", "--no-link", f"{self.packer_dir.parent}#builder-arm64"])
+
+    def test_check_deps_on_macos_goes_through_the_package_app(self):
+        # On a Mac the package app fetches nixpkgs' stock Linux builder; the
+        # Linux package VM it would otherwise realize cannot be built there.
+        self.script("uname", '#!/bin/sh\ncase "$1" in -m) echo arm64;; -s) echo Darwin;; esac\n')
+        self.script("nix", '''#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+Path(os.environ['PACKER_ARGS']).write_text(json.dumps(sys.argv[1:]))
+''')
+        result = self.make("check-deps", "NKE_PACKAGE_BUILDER=nix")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(Path(self.env["PACKER_ARGS"]).read_text()),
+                         ["run", f"{self.packer_dir.parent}#build-packages-arm64", "--", "--check"])
 
     def test_unknown_package_builder_fails_before_packer(self):
         result = self.make("check-deps", "NKE_PACKAGE_BUILDER=invalid")
@@ -242,15 +316,11 @@ class GuestUpdaterTest(unittest.TestCase):
                 shutil.copy(PACKER_DIR / "scripts/fetch-artifacts.sh", scripts)
                 files = repo / "os-image/files"
                 files.mkdir()
-                for name in (
-                    "00-dhcp-all.yaml",
-                    "99-disable-network-config.cfg",
-                    "nvke-agent-spire.conf",
-                    "wait-spiffe-socket.sh",
-                    "conntrack-tune.service",
-                    "configure-conntrack.sh",
-                    "10-nke-conntrack-timeouts.conf",
-                ):
+                staged_modes = {
+                    "00-dhcp-all.yaml": 0o644,
+                    "99-disable-network-config.cfg": 0o644,
+                }
+                for name in staged_modes:
                     shutil.copy(PACKER_DIR.parent / "files" / name, files)
                 updater = repo / "agent/bin/linux_arm64/nvke-agent-updater"
                 updater.parent.mkdir(parents=True)
@@ -259,20 +329,45 @@ class GuestUpdaterTest(unittest.TestCase):
                 artifacts.mkdir()
                 tools = root / "tools"
                 tools.mkdir()
-                # Keep the real fetch script and shell; replace compilation and
-                # guest-only cache setup, which cannot run on the test host.
-                for name in ("mkdir", "ln", "go", "check-ubuntu-elf", "readelf"):
+                logs = root / "logs"
+                logs.mkdir()
+                # Keep the real fetch script and shell; replace compilation,
+                # publishing and guest-only cache setup, which cannot run on the
+                # test host. publish's tools only need to be found.
+                for name in ("mkdir", "ln", "check-ubuntu-elf", "readelf", "reprepro", "gpg", "dpkg-deb"):
                     tool = tools / name
                     tool.write_text("#!/bin/sh\nexit 0\n")
                     tool.chmod(0o755)
-                make = tools / "make"
-                make.write_text('#!/bin/sh\nprintf "%s OCI_BIN=%s\\n" "$*" "${OCI_BIN:-unset}" >> "$TEST_MAKE_LOG"\n')
-                make.chmod(0o755)
-                log = root / "make.log"
+                record = '''#!/usr/bin/env python3
+import json, os, shutil, sys
+from pathlib import Path
+args = sys.argv[1:]
+with open(Path(os.environ["TEST_LOG"]) / (Path(sys.argv[0]).name + ".jsonl"), "a") as log:
+    debs = os.listdir(args[args.index("--debs") + 1]) if "--debs" in args else None
+    log.write(json.dumps({"argv": args, "env": dict(os.environ), "debs": debs}) + "\\n")
+'''
+                # make writes a fixture deb named after the package it builds.
+                (tools / "make").write_text(record + '''
+values = dict(arg.split("=", 1) for arg in args if "=" in arg)
+package = Path(args[args.index("-C") + 1]).name
+Path(values["DEB_OUTPUT"] if package == "agent" else Path(values["OUT_DIR"], package + ".deb")).write_text(package)
+''')
+                # go builds the stub nvke-os, which publishes a keyring and nothing more.
+                (tools / "go").write_text(record + 'shutil.copy(os.environ["TEST_NVKE_OS"], args[args.index("-o") + 1])\n')
+                (root / "nvke-os").write_text(record + '''
+out = Path(args[args.index("--out") + 1])
+out.mkdir()
+(out / "nvke-archive-keyring.gpg").write_text("keyring")
+''')
+                for stub in (tools / "make", tools / "go", root / "nvke-os"):
+                    stub.chmod(0o755)
                 env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}",
                                     "REPO_ROOT": str(repo), "ARCH": "arm64",
                                     "NKE_TARGET_UBUNTU_SERIES": "26.04",
-                                    "ARTIFACTS_DIR": str(artifacts), "TEST_MAKE_LOG": str(log),
+                                    "ARTIFACTS_DIR": str(artifacts), "TEST_LOG": str(logs),
+                                    "TEST_NVKE_OS": str(root / "nvke-os"),
+                                    # The guests export VERSION: their checkout has no .git.
+                                    "VERSION": "v1.2.3",
                                     "IMDS_AGENT_FILE": "/guest/materials/imds",
                                     "IMDS_AGENT_SHA256": "a" * 64, "IMDS_AGENT_ARCH": "arm64"}
                 env.pop("SOURCE_ROOT", None)
@@ -283,31 +378,74 @@ class GuestUpdaterTest(unittest.TestCase):
                     env=env, text=True, capture_output=True, timeout=15,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                calls = log.read_text().splitlines()
-                self.assertEqual(len(calls), 6, calls)
-                self.assertIn(f"-C {repo}/agent deb-arm64", calls[0])
-                self.assertIn(f"-C {repo}/os-image/packages/doca-ovs debs", calls[5])
-                self.assertIn("UBUNTU_SERIES=26.04", calls[5])
-                self.assertIn("IMDS_AGENT_FILE=/guest/materials/imds", calls[4])
-                self.assertIn("IMDS_AGENT_SHA256=" + "a" * 64, calls[4])
-                self.assertIn("IMDS_AGENT_ARCH=arm64", calls[4])
+                calls = [json.loads(line) for line in (logs / "make.jsonl").read_text().splitlines()]
+                builds = {Path(call["argv"][call["argv"].index("-C") + 1]): call for call in calls}
+                packages = ("kubeadm-distro", "cni-calico", "cni-ovn", "spire-agent", "doca-ovs", "nvke-node-sysconfig",
+                            "nvke-node-boot", "nvke-node-identity")
+                self.assertEqual(set(builds), {repo / "agent", *(repo / "os-image/packages" / p for p in packages)})
+                agent = builds[repo / "agent"]
+                self.assertIn("deb-arm64", agent["argv"])
+                # Both guests put the compiler on PATH.
+                self.assertEqual(agent["env"].get("CC"), "nke-ubuntu-cc")
+                self.assertIn("UBUNTU_SERIES=26.04", builds[repo / "os-image/packages/doca-ovs"]["argv"])
+                spire = builds[repo / "os-image/packages/spire-agent"]["argv"]
+                for value in ("IMDS_AGENT_FILE=/guest/materials/imds", "IMDS_AGENT_SHA256=" + "a" * 64,
+                              "IMDS_AGENT_ARCH=arm64"):
+                    self.assertIn(value, spire)
                 # The guest has podman, not docker; cni-ovn builds its image with it.
-                ovn = [call for call in calls if "/os-image/packages/cni-ovn debs" in call]
-                self.assertEqual(len(ovn), 1, calls)
-                self.assertIn("OCI_BIN=podman", ovn[0])
-                self.assertTrue((artifacts / "00-dhcp-all.yaml").is_file())
-                self.assertTrue((artifacts / "99-disable-network-config.cfg").is_file())
-                self.assertTrue((artifacts / "nvke-agent-spire.conf").is_file())
+                self.assertEqual(builds[repo / "os-image/packages/cni-ovn"]["env"].get("OCI_BIN"), "podman")
+                # Every package's deb reaches publish.
+                publish = json.loads((logs / "nvke-os.jsonl").read_text().splitlines()[-1])
+                self.assertLessEqual({"nvke-agent.deb", *(p + ".deb" for p in packages)}, set(publish["debs"]))
+                self.assertTrue((artifacts / "debs/nvke-archive-keyring.gpg").is_file())
                 # provision.sh installs these from the artifacts directory, so
                 # each must arrive byte-for-byte, with the mode it is installed with.
-                for name, mode in (("conntrack-tune.service", 0o644),
-                                   ("configure-conntrack.sh", 0o755),
-                                   ("10-nke-conntrack-timeouts.conf", 0o644)):
+                for name, mode in staged_modes.items():
                     staged = artifacts / name
                     self.assertTrue(staged.is_file(), name)
                     self.assertEqual(stat.S_IMODE(staged.stat().st_mode), mode, name)
                     self.assertEqual(staged.read_bytes(), (files / name).read_bytes(), name)
+                # The conntrack files now travel inside the nvke-node-sysconfig
+                # deb, so they are not staged loose.
+                for name in ("conntrack-tune.service", "configure-conntrack.sh",
+                             "10-nke-conntrack-timeouts.conf", "50-nvke-conntrack-timeouts.conf"):
+                    self.assertFalse((artifacts / name).exists(), name)
+                # The identity ordering travels inside the nvke-node-identity
+                # deb, so neither file is staged loose.
+                for name in ("nvke-agent-spire.conf", "50-nvke-identity.conf", "wait-spiffe-socket.sh"):
+                    self.assertFalse((artifacts / name).exists(), name)
 
+
+    def test_guest_cache_follows_home(self):
+        """The stock builder runs the guest as a normal user, not root."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            repo = root / "checkout"
+            scripts = repo / "os-image/packer/scripts"
+            scripts.mkdir(parents=True)
+            (scripts / "fetch-artifacts.sh").write_text("")
+            for package in ("kubeadm-distro", "cni-calico", "cni-ovn", "spire-agent", "doca-ovs",
+                            "nvke-node-sysconfig", "nvke-node-boot", "nvke-node-identity"):
+                (repo / "os-image/packages" / package).mkdir(parents=True)
+            updater = repo / "agent/bin/linux_arm64/nvke-agent-updater"
+            updater.parent.mkdir(parents=True)
+            updater.touch()
+            tools = root / "tools"
+            tools.mkdir()
+            for name in ("check-ubuntu-elf", "readelf"):
+                (tools / name).write_text("#!/bin/sh\nexit 0\n")
+                (tools / name).chmod(0o755)
+            home = root / "home"
+            env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(home),
+                                "REPO_ROOT": str(repo), "ARCH": "arm64"}
+            result = subprocess.run([shutil.which("bash"), str(PACKER_DIR.parent / "nix/build-guest.sh")],
+                                    env=env, text=True, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            # Each package's bin/ and dist/ persist in the user's cache, as /root's do today.
+            for package in ("kubeadm-distro", "spire-agent"):
+                for directory in ("bin", "dist"):
+                    link = repo / "os-image/packages" / package / directory
+                    self.assertEqual(os.readlink(link), str(home / ".cache/nke-packages" / package / directory))
 
 if __name__ == "__main__":
     unittest.main()

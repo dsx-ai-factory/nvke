@@ -17,14 +17,18 @@
 #             rerun-failed       re-run the failed jobs of the run, once; the
 #                                triage workflow does it when every failed job
 #                                of the first attempt names this action
-#             rerun-image-build  re-run the OS image build's failed jobs first
+#             rerun-image-build  the OS image for the tag is not published: the
+#                                triage workflow re-runs the OS image run's
+#                                failed jobs once (or waits for it, if it is
+#                                still running), then the failed jobs of the
+#                                first attempt, when it passed and published
 #             wait-then-rerun    wait before the single re-run
 #   note    what it means and what to do, for a person.
 #
 # A rule that names rerun-failed says a re-run has fixed this failure before; it
 # does not say why it failed. Add one only with a failure seen at least three
-# times and a re-run that fixed it. The other actions are recommendations: nothing
-# acts on them yet.
+# times and a re-run that fixed it. wait-then-rerun is a recommendation: nothing
+# acts on it yet.
 
 rules:
   - name: os-image-not-published
@@ -36,8 +40,11 @@ rules:
       The OS image for this tag is not published. Open the OS Image Artifact
       run for the tag. If its build failed, read why (an unreachable Ubuntu
       archive is transient), re-run its failed jobs, confirm every publish job
-      passes, then re-run the qualification. On a dispatch, the version has no
-      images: use a published one.
+      passes, then re-run the qualification. The triage workflow does this once
+      on its own for a tag run. The OS image run's artifacts last 7 days, so a
+      run older than that cannot be re-run: dispatch a new one once the images
+      are published. On a dispatch, the version has no images: use a published
+      one.
 
   - name: registry-image-not-published
     class: registry-image-not-published

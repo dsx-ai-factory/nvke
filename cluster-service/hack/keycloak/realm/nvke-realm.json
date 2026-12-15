@@ -1,0 +1,209 @@
+{
+  "realm": "nvke",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "requiredActions": [
+    {
+      "alias": "VERIFY_PROFILE",
+      "name": "Verify Profile",
+      "providerId": "VERIFY_PROFILE",
+      "enabled": false,
+      "defaultAction": false,
+      "priority": 90,
+      "config": {}
+    }
+  ],
+  "groups": [
+    {"name": "cluster-viewer", "path": "/cluster-viewer"},
+    {"name": "cluster-editor", "path": "/cluster-editor"},
+    {"name": "cluster-admin", "path": "/cluster-admin"},
+    {"name": "catalog-reader", "path": "/catalog-reader"},
+    {"name": "catalog-admin", "path": "/catalog-admin"}
+  ],
+  "users": [
+    {
+      "username": "cluster-viewer",
+      "enabled": true,
+      "email": "cluster-viewer@nvke.test",
+      "emailVerified": true,
+      "firstName": "Cluster",
+      "lastName": "Viewer",
+      "requiredActions": [],
+      "credentials": [{"type": "password", "value": "cluster-viewer", "temporary": false}],
+      "attributes": {"organization": ["nvke-dev-org"]},
+      "groups": ["/cluster-viewer"]
+    },
+    {
+      "username": "cluster-editor",
+      "enabled": true,
+      "email": "cluster-editor@nvke.test",
+      "emailVerified": true,
+      "firstName": "Cluster",
+      "lastName": "Editor",
+      "requiredActions": [],
+      "credentials": [{"type": "password", "value": "cluster-editor", "temporary": false}],
+      "attributes": {"organization": ["nvke-dev-org"]},
+      "groups": ["/cluster-editor"]
+    },
+    {
+      "username": "cluster-admin",
+      "enabled": true,
+      "email": "cluster-admin@nvke.test",
+      "emailVerified": true,
+      "firstName": "Cluster",
+      "lastName": "Admin",
+      "requiredActions": [],
+      "credentials": [{"type": "password", "value": "cluster-admin", "temporary": false}],
+      "attributes": {"organization": ["nvke-dev-org"]},
+      "groups": ["/cluster-admin"]
+    },
+    {
+      "username": "catalog-reader",
+      "enabled": true,
+      "email": "catalog-reader@nvke.test",
+      "emailVerified": true,
+      "firstName": "Catalog",
+      "lastName": "Reader",
+      "requiredActions": [],
+      "credentials": [{"type": "password", "value": "catalog-reader", "temporary": false}],
+      "attributes": {"organization": ["nvke-operator-org"]},
+      "groups": ["/catalog-reader"]
+    },
+    {
+      "username": "catalog-admin",
+      "enabled": true,
+      "email": "catalog-admin@nvke.test",
+      "emailVerified": true,
+      "firstName": "Catalog",
+      "lastName": "Admin",
+      "requiredActions": [],
+      "credentials": [{"type": "password", "value": "catalog-admin", "temporary": false}],
+      "attributes": {"organization": ["nvke-operator-org"]},
+      "groups": ["/catalog-admin"]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "nvke-cli",
+      "name": "NVKE CLI (public)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:*",
+        "http://127.0.0.1:*"
+      ],
+      "webOrigins": ["+"],
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "true"
+      },
+      "protocolMappers": [
+        {
+          "name": "nvke-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "https://nvke.tilt.local",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "groups",
+            "userinfo.token.claim": "true",
+            "multivalued": "true"
+          }
+        },
+        {
+          "name": "organization",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "organization",
+            "claim.name": "organization",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "multivalued": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "nvke-static",
+      "name": "NVKE static grants (lab)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "nvke-static-lab-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": true,
+      "redirectUris": [],
+      "webOrigins": [],
+      "protocolMappers": [
+        {
+          "name": "nvke-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "https://nvke.tilt.local",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "groups",
+            "userinfo.token.claim": "true",
+            "multivalued": "true"
+          }
+        },
+        {
+          "name": "organization",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "organization",
+            "claim.name": "organization",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "multivalued": "false"
+          }
+        }
+      ]
+    }
+  ]
+}

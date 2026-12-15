@@ -7,13 +7,14 @@
 # Usage: extract-image-sbom.sh <disk.qcow2> <out.spdx.json> <out.cdx.json>
 #
 # The CycloneDX document is reconciled with dpkg by finish-image-sbom.py, then
-# validated against the 1.6 schema.
+# validated against the 1.6 schema. With NVKE_OS set to an nvke-os binary, its
+# manifest of the same dpkg database must agree with the SBOM's package count.
 #
 # The document describes the disk that was just built, not this source tree:
 # the package set is read out of the image's own dpkg database. A node runs
 # what curtin and provision.sh left on the root filesystem, which is not
-# derivable from the Packer templates -- the autoinstall pulls whatever the
-# Ubuntu archive is serving on build day, and provision.sh then purges a
+# derivable from the Packer templates -- the autoinstall takes the versions
+# the build's Ubuntu source carries that day, and provision.sh then purges a
 # kernel flavor and fifteen firmware packages back out again.
 #
 # Subject granularity is the OS package, not the file or the Go module. The
@@ -212,4 +213,17 @@ SYFT_FILE_METADATA_SELECTION=none syft scan "dir:${ROOT}" \
 python3 "$(dirname "${BASH_SOURCE[0]}")/finish-image-sbom.py" \
   --status "${ROOT}/var/lib/dpkg/status" --sbom "${OUT_CDX}"
 cyclonedx validate --input-file "${OUT_CDX}" --input-format json --input-version v1_6 --fail-on-errors
-echo "Wrote ${OUT_CDX}: $(jq '[.components[] | select(.purl // "" | startswith("pkg:deb/"))] | length' "${OUT_CDX}") packages from $(basename "${DISK}")"
+debs="$(jq '[.components[] | select(.purl // "" | startswith("pkg:deb/"))] | length' "${OUT_CDX}")"
+echo "Wrote ${OUT_CDX}: ${debs} packages from $(basename "${DISK}")"
+
+# The SBOM lists every package dpkg counts as present, so nvke-os manifest
+# reading the same database has to agree with it.
+if [[ -n "${NVKE_OS:-}" ]]; then
+  present="$("${NVKE_OS}" manifest --root "${ROOT}" --format json |
+    jq '[.packages[] | select(.status.state != "not-installed" and .status.state != "config-files")] | length')"
+  if [[ "${present}" != "${debs}" ]]; then
+    echo "::error::nvke-os manifest lists ${present} present packages; ${OUT_CDX} lists ${debs}" >&2
+    exit 1
+  fi
+  echo "nvke-os manifest agrees: ${present} present packages"
+fi

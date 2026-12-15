@@ -225,7 +225,7 @@ func (s *clusterService) CreateCluster(ctx context.Context, req api.CreateCluste
 		dbCluster.PodCIDR = network.podCIDR
 		dbCluster.ServiceCIDR = network.serviceCIDR.String()
 
-		createdCluster, err = s.recordCluster(ctx, tx, dbCluster, req.Body.ControlPlaneConfig, false)
+		createdCluster, err = s.recordCluster(ctx, tx, dbCluster, req.Body, false)
 		if err != nil {
 			return err
 		}
@@ -267,9 +267,15 @@ func (s *clusterService) recordCluster(
 	ctx context.Context,
 	tx db.Tx,
 	dbCluster db.Cluster,
-	controlPlaneConfig *api.CreateClusterControlPlaneConfig,
+	req *api.CreateClusterRequest,
 	adopted bool,
 ) (db.Cluster, error) {
+	controlPlaneConfig := req.ControlPlaneConfig
+	loadBalancer, err := resolveLoadBalancerFromCreateRequest(req)
+	if err != nil {
+		return db.Cluster{}, fmt.Errorf("failed to resolve the load balancer: %w", err)
+	}
+
 	// Persist the desired count and max surge as columns up front; the config
 	// snapshot row is created after the cluster row exists (it needs the cluster ID).
 	if controlPlaneConfig != nil {
@@ -297,6 +303,7 @@ func (s *clusterService) recordCluster(
 			s.teleportCfg.NodePoolTeleportDefault(true),
 			createdCluster.ProviderType,
 		)
+		spec.LoadBalancer = dbLoadBalancerFromAPI(loadBalancer)
 		if err := db.CreateControlPlaneConfigRowIfChanged(ctx, tx, &createdCluster, spec, db.CreateControlPlaneConfigRowOpts{
 			ChangeReason: "cluster create controlPlaneConfig",
 		}); err != nil {
@@ -352,8 +359,14 @@ func (s *clusterService) preflightCheckCreateClusterRequest(
 	if err := validatePodCIDRCapacity(network.podCIDRPrefixes, desiredNodes, cpSurge); err != nil {
 		return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
 	}
-	if err := network.validateAPIServerEndpointFields(strings.TrimSpace(req.ControlPlaneVIP), req.ControlPlaneEndpoint); err != nil {
+	apiEndpoint, err := getAPIEndpointFromCreateRequest(req)
+	if err != nil {
 		return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
+	}
+	if apiEndpoint != "" {
+		if err := network.validateAPIEndpoint(apiEndpoint); err != nil {
+			return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
+		}
 	}
 
 	// When the control plane is configured at the cluster level for a Forge
@@ -381,6 +394,12 @@ func (s *clusterService) preflightCheckCreateClusterRequest(
 // validateNodeAgentProfile rejects new nodes of nodePool that could never
 // join under this deployment's node-agent settings, profile.
 func validateNodeAgentProfile(profile db.Node, cluster db.Cluster, nodePool db.NodePool) error {
+	// The token source is provider-independent, so it is checked here, not per
+	// provider.
+	profile.NodeAgent = db.CloneNodeAgentSettings(nodePool.NodeAgent)
+	if err := profile.ValidateNodeAgentTokenSource(); err != nil {
+		return fmt.Errorf("this deployment's node-agent settings do not support the pool's token source: %w", err)
+	}
 	validator, err := clients.GetNodeAgentProfileValidator(cluster)
 	if err != nil {
 		return err
@@ -402,6 +421,7 @@ func validateControlPlaneNodeAgentProfile(profile db.Node, cluster db.Cluster, s
 	var nodeSet db.NodeSet
 	var nodePool db.NodePool
 	nodeProvider.ApplyControlPlaneConfigPayloads(db.Node{}, spec, &nodeSet, &nodePool)
+	nodePool.NodeAgent = spec.NodeAgentConfig.NodeAgentSettings()
 	return validateNodeAgentProfile(profile, cluster, nodePool)
 }
 
@@ -477,11 +497,11 @@ func (s *clusterService) ValidateCreateClusterRequestFields(req *api.CreateClust
 	}); err != nil {
 		return fmt.Errorf("controlPlaneConfig: %w", err)
 	}
-	// The cluster row does not exist yet, so ask the endpoint question of the
-	// endpoint fields the request would store.
-	requested := db.Cluster{ControlPlaneVIP: req.ControlPlaneVIP}
-	setControlPlaneEndpointFromAPI(&requested, req.ControlPlaneEndpoint)
-	if err := s.validateControlPlaneCapacityChange(&requested, 0, req.ControlPlaneConfig.DesiredCount); err != nil {
+	apiEndpoint, err := getAPIEndpointFromCreateRequest(req)
+	if err != nil {
+		return err
+	}
+	if err := s.validateControlPlaneCapacityChange(apiEndpoint, 0, req.ControlPlaneConfig.DesiredCount); err != nil {
 		return err
 	}
 
@@ -530,6 +550,9 @@ func (s *clusterService) validateCNIChoice(plugin string, version *string) error
 	}
 	if version != nil {
 		cniVersion := strings.TrimSpace(*version)
+		if cniVersion != "" && dbCniPlugin == db.CNINone {
+			return errors.New("cniVersion cannot be set when cniPlugin is none")
+		}
 		if cniVersion != "" && !cniVersionPattern.MatchString(cniVersion) {
 			return fmt.Errorf("invalid CNI version: %s, expected semver version core X.Y.Z without leading v", *version)
 		}
@@ -627,6 +650,7 @@ func (s *clusterService) createInitialNodePools(ctx context.Context, tx db.Tx, c
 			ProvisioningMonitorDisabled: nodePoolConfig.ProvisioningMonitorDisabled,
 			RecycleBudget:               nodePoolConfig.RecycleBudget,
 			TeleportEnabled:             nodePoolConfig.TeleportEnabled,
+			NodeAgentConfig:             nodePoolConfig.NodeAgentConfig,
 			Nico:                        nodePoolConfig.Nico,
 			Infra:                       nodePoolConfig.Infra,
 			MachineAnnotations:          nodePoolConfig.MachineAnnotations,
@@ -752,7 +776,7 @@ func (s *clusterService) UpdateCluster(ctx context.Context, req api.UpdateCluste
 			if err := ValidateKubernetesVersionSkewWithControlPlane(dbCluster.KubernetesVersion, *req.Body.ControlPlaneKubernetesVersion); err != nil {
 				return err
 			}
-			if err := s.validateControlPlaneUpgrade(&dbCluster); err != nil {
+			if err := s.validateControlPlaneUpgrade(dbCluster.APIEndpoint()); err != nil {
 				return err
 			}
 
@@ -1034,6 +1058,9 @@ func (s *clusterService) applyClusterControlPlaneConfigUpdate(ctx context.Contex
 			return err
 		}
 	}
+	if err := applyControlPlaneExtraArgsUpdate(cluster.ControlPlaneConfig.ControlPlaneConfigSpec, &controlPlaneConfigSpec, req); err != nil {
+		return err
+	}
 
 	// A PATCH must not clear a required field or persist a spec that create would
 	// reject (Forge instanceTypePreference/release or the CAPI
@@ -1047,7 +1074,7 @@ func (s *clusterService) applyClusterControlPlaneConfigUpdate(ctx context.Contex
 		}
 	}
 	if err := s.validateControlPlaneRollout(
-		cluster,
+		cluster.APIEndpoint(),
 		db.IsControlPlaneRolloutRequired(cluster.ControlPlaneConfig.ControlPlaneConfigSpec, controlPlaneConfigSpec),
 	); err != nil {
 		return err
@@ -1062,6 +1089,34 @@ func (s *clusterService) applyClusterControlPlaneConfigUpdate(ctx context.Contex
 		ChangeReason: "cluster PATCH controlPlaneConfig",
 	}); err != nil {
 		return fmt.Errorf("create control plane configuration spec row: %w", err)
+	}
+	return nil
+}
+
+// applyControlPlaneExtraArgsUpdate replaces each component's arguments the
+// request carries; a component it leaves out keeps them. When the version or any
+// arguments change, the resulting arguments are checked against the target
+// version, including those carried over: a later NVKE release may have started
+// setting one of their flags.
+func applyControlPlaneExtraArgsUpdate(current db.ControlPlaneConfigSpec, spec *db.ControlPlaneConfigSpec, req *api.UpdateClusterControlPlaneConfig) error {
+	if req.APIServer != nil {
+		spec.APIServerExtraArgs = componentExtraArgsFromAPI(req.APIServer)
+	}
+	if req.ControllerManager != nil {
+		spec.ControllerManagerExtraArgs = componentExtraArgsFromAPI(req.ControllerManager)
+	}
+	if req.Scheduler != nil {
+		spec.SchedulerExtraArgs = componentExtraArgsFromAPI(req.Scheduler)
+	}
+	if spec.KubeadmConfigEqual(current) {
+		return nil
+	}
+	if err := kubeadmconfig.ValidateExtraArgs(spec.KubernetesVersion, kubeadmconfig.ExtraArgs{
+		APIServer:         spec.APIServerExtraArgs,
+		ControllerManager: spec.ControllerManagerExtraArgs,
+		Scheduler:         spec.SchedulerExtraArgs,
+	}); err != nil {
+		return newBadRequestErrorf("controlPlaneConfig: %s", err)
 	}
 	return nil
 }
@@ -1193,7 +1248,7 @@ func (s *clusterService) applyClusterLevelControlPlaneSpecUpdate(
 			return newBadRequestErrorf("controlPlaneConfig.desiredCount must be at least 1")
 		}
 		if err := s.validateControlPlaneCapacityChange(
-			cluster,
+			cluster.APIEndpoint(),
 			cluster.ControlPlaneConfig.DesiredCount,
 			*req.DesiredCount,
 		); err != nil {
@@ -1207,6 +1262,15 @@ func (s *clusterService) applyClusterLevelControlPlaneSpecUpdate(
 		cluster.ControlPlaneConfig.DesiredCount = *req.DesiredCount
 	}
 
+	if req.NodeAgentConfig != nil && req.NodeAgentConfig.Authentication != nil {
+		if err := validateNodeAgentAuthentication(req.NodeAgentConfig.Authentication); err != nil {
+			return newBadRequestErrorf("%s", err)
+		}
+		requested := dbNodeAgentAuthenticationFromAPI(req.NodeAgentConfig.Authentication)
+		if !nodeAgentAuthenticationEquivalent(requested, spec.NodeAgentConfig.Authentication) {
+			return newBadRequestErrorf("nodeAgentConfig.authentication is set at creation and cannot be changed")
+		}
+	}
 	if req.NodeAgentConfig != nil && req.NodeAgentConfig.Version != nil {
 		version, err := canonicalNodeAgentVersion(*req.NodeAgentConfig.Version)
 		if err != nil {
@@ -1345,6 +1409,7 @@ func apiControlPlaneConfigFromDB(cfg db.ControlPlaneConfig) *api.ControlPlaneCon
 		APIServer:                   apiComponentConfigFromDB(cfg.APIServerExtraArgs),
 		ControllerManager:           apiComponentConfigFromDB(cfg.ControllerManagerExtraArgs),
 		Scheduler:                   apiComponentConfigFromDB(cfg.SchedulerExtraArgs),
+		LoadBalancer:                apiLoadBalancerFromDB(cfg.LoadBalancer),
 	}
 }
 
@@ -1492,8 +1557,8 @@ func (s *clusterService) DeleteCluster(ctx context.Context, req api.DeleteCluste
 
 func APIClusterFromDB(dbCluster *db.Cluster) api.Cluster {
 	var controlPlaneVIP *string
-	if dbCluster.ControlPlaneVIP != "" {
-		controlPlaneVIP = &dbCluster.ControlPlaneVIP
+	if vip := dbCluster.ControlPlaneConfig.LoadBalancer.KubeVIPAddress(); vip != "" {
+		controlPlaneVIP = &vip
 	}
 	cpNodesRecycling := apiConditionFromDB(dbCluster.Conditions.CPNodesRecycling)
 	controlPlaneUpgrading := apiConditionFromDB(dbCluster.Conditions.ControlPlaneUpgrading)
@@ -1588,38 +1653,6 @@ func APIClusterFromDB(dbCluster *db.Cluster) api.Cluster {
 
 		Conditions:       conditions,
 		NodeAgentUpgrade: apiNodeAgentUpgradeFromDB(dbCluster.NodeAgentUpgrade),
-
-		ControlPlaneEndpoint: apiControlPlaneEndpointFromDB(dbCluster),
-	}
-}
-
-// apiControlPlaneEndpointFromDB returns the controlPlaneEndpoint of a cluster
-// response: the type and the resolved host and port. It is nil for a cluster
-// created without the field.
-func apiControlPlaneEndpointFromDB(dbCluster *db.Cluster) *api.ControlPlaneEndpoint {
-	if dbCluster.ControlPlaneEndpointType == "" {
-		return nil
-	}
-	return &api.ControlPlaneEndpoint{
-		Type: api.ControlPlaneEndpointType(dbCluster.ControlPlaneEndpointType),
-		Host: dbCluster.ControlPlaneEndpointHost,
-		Port: dbCluster.ControlPlaneEndpointPort,
-	}
-}
-
-// setControlPlaneEndpointFromAPI copies the controlPlaneEndpoint of a create
-// request into the cluster row: the type, the host and the resolved port, which
-// is the default port when the request names none. It does not check the
-// values, see resolvedClusterNetwork.validateControlPlaneEndpoint. A request
-// without the field, or with a type that has no row form, leaves the row as it is.
-func setControlPlaneEndpointFromAPI(cluster *db.Cluster, endpoint *api.ControlPlaneEndpointCreateConfig) {
-	if endpoint == nil || endpoint.Type != api.ControlPlaneEndpointTypeExternal {
-		return
-	}
-	cluster.ControlPlaneEndpointType = db.ControlPlaneEndpointTypeExternal
-	if endpoint.External != nil {
-		cluster.ControlPlaneEndpointHost = endpoint.External.Host
-		cluster.ControlPlaneEndpointPort = externalControlPlaneEndpointPort(endpoint.External)
 	}
 }
 
@@ -1694,15 +1727,20 @@ func DBClusterFromAPI(req *api.CreateClusterRequest) (db.Cluster, error) {
 		enableCPNodeRecycling = *req.EnableCPNodeRecycling
 	}
 	cniPlugin := db.EffectiveCNIPlugin(db.CniPlugin(req.CniPlugin))
-	controlPlaneVIP := strings.TrimSpace(req.ControlPlaneVIP)
+	loadBalancer, err := resolveLoadBalancerFromCreateRequest(req)
+	if err != nil {
+		return db.Cluster{}, err
+	}
 
 	cluster := db.Cluster{
-		Name:                  req.Name,
-		CniPlugin:             cniPlugin,
-		CniVersion:            db.EffectiveCNIVersion(cniPlugin, cniVersion),
-		EtcdEncrypted:         req.EtcdEncrypted,
-		KubernetesVersion:     req.ControlPlaneKubernetesVersion,
-		ControlPlaneVIP:       controlPlaneVIP,
+		Name:              req.Name,
+		CniPlugin:         cniPlugin,
+		CniVersion:        db.EffectiveCNIVersion(cniPlugin, cniVersion),
+		EtcdEncrypted:     req.EtcdEncrypted,
+		KubernetesVersion: req.ControlPlaneKubernetesVersion,
+		// The deprecated column mirrors kube-vip only, so an older controller keeps
+		// working after a rollback.
+		LegacyControlPlaneVIP: dbLoadBalancerFromAPI(loadBalancer).KubeVIPAddress(),
 		TeleportEnabled:       teleportEnabled,
 		EnableCPNodeRecycling: enableCPNodeRecycling,
 
@@ -1713,7 +1751,6 @@ func DBClusterFromAPI(req *api.CreateClusterRequest) (db.Cluster, error) {
 			ControlPlaneUpgrading: db.NewCondition(false, "No upgrade in progress"),
 		},
 	}
-	setControlPlaneEndpointFromAPI(&cluster, req.ControlPlaneEndpoint)
 
 	switch {
 	case req.Nico != nil:
@@ -1875,10 +1912,15 @@ func apiNodeAgentUpgradeFromDB(upgrade *db.NodeAgentUpgrade) *api.NodeAgentUpgra
 }
 
 func apiNodeAgentConfigFromDB(config db.NodeAgentConfig) *api.NodeAgentConfig {
-	if config.Version == "" {
+	authentication := apiNodeAgentAuthenticationFromDB(config.Authentication)
+	if config.Version == "" && authentication == nil {
 		return nil
 	}
-	return &api.NodeAgentConfig{Version: &config.Version}
+	out := &api.NodeAgentConfig{Authentication: authentication}
+	if config.Version != "" {
+		out.Version = &config.Version
+	}
+	return out
 }
 
 func agentUpgradeBlocksMaintenance(cluster db.Cluster, request *api.UpdateClusterJSONRequestBody) bool {

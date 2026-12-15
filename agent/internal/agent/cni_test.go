@@ -16,6 +16,8 @@ import (
 	nvkeutils "github.com/dsx-ai-factory/nvke/agent/pkg/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // Sample kubeconfig YAML for testing
@@ -236,6 +238,19 @@ func TestInstallCNIApplyRequiresControlPlane(t *testing.T) {
 	assert.True(t, errors.Is(err, errCNIApplyRequiresControlPlane), "got %v", err)
 }
 
+func TestInstallCNIRefusesUnspecifiedVariant(t *testing.T) {
+	s := &NodeAgentServer{
+		Runner:     &MockRunner{},
+		Persister:  &MockPersister{},
+		NodeStatus: &NodeStatus{Role: ControlPlaneRole, Architecture: "amd64"},
+	}
+	resp, err := s.InstallCNI(t.Context(), &pb.InstallCNIRequest{Version: "1.0.0"})
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Contains(t, err.Error(), "cni_variant must be OVN or CALICO")
+	assert.Empty(t, resp.GetStatus(), "nothing is installed for an unspecified variant")
+}
+
 func TestCheckHostOpenVSwitchReady(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		r := &MockRunner{
@@ -294,13 +309,10 @@ func TestNvkeCniAptSpec(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "nvke-cni-calico-manifests-3.0=3.0", spec)
 
-	spec, err = nvkeCniAptSpec(pb.CniVariant_CNI_VARIANT_UNSPECIFIED, pb.CniAptRole_CNI_APT_ROLE_IMAGES, "1")
-	assert.NoError(t, err)
-	assert.Equal(t, "nvke-cni-ovn-images-1=1", spec)
-
-	spec, err = nvkeCniAptSpec(pb.CniVariant_CNI_VARIANT_UNSPECIFIED, pb.CniAptRole_CNI_APT_ROLE_CHARTS, "")
-	assert.NoError(t, err)
-	assert.Equal(t, "nvke-cni-ovn-charts-2.4.2", spec)
+	for _, role := range []pb.CniAptRole{pb.CniAptRole_CNI_APT_ROLE_IMAGES, pb.CniAptRole_CNI_APT_ROLE_CHARTS} {
+		_, err = nvkeCniAptSpec(pb.CniVariant_CNI_VARIANT_UNSPECIFIED, role, "1")
+		assert.EqualError(t, err, "cni_variant must be OVN or CALICO", "an unspecified variant is not defaulted to ovn")
+	}
 
 	spec, err = nvkeCniAptSpec(pb.CniVariant_CNI_VARIANT_CALICO, pb.CniAptRole_CNI_APT_ROLE_IMAGES, "")
 	assert.NoError(t, err)
@@ -609,7 +621,7 @@ func TestOVNHelmArgsConstruction(t *testing.T) {
 	chartDir := t.TempDir() // no values-*.yaml; optional -f flags omitted
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			args := buildOvnKubernetesHelmInstallArgs(chartDir, tc.apiServer, tc.podNetworkCidr, tc.serviceCidr, "", "", tc.cniConfig)
+			args := buildOvnKubernetesHelmInstallArgs(chartDir, tc.apiServer, tc.podNetworkCidr, tc.serviceCidr, "", "", tc.cniConfig, false)
 			assert.GreaterOrEqual(t, len(args), tc.expectedArgs)
 			assert.Contains(t, args, "--set-string")
 			assert.Contains(t, args, tc.wantPodNetwork)
@@ -626,14 +638,14 @@ func TestOVNHelmArgsImageRegistry(t *testing.T) {
 	const upstream = "localhost/nvke"
 
 	t.Run("image registry replaces the upstream host, keeps the path", func(t *testing.T) {
-		args := buildOvnKubernetesHelmInstallArgs(chartDir, apiServer, podCIDR, svcCIDR, "my-mirror.example.com/nvke/", upstream, nil)
+		args := buildOvnKubernetesHelmInstallArgs(chartDir, apiServer, podCIDR, svcCIDR, "my-mirror.example.com/nvke/", upstream, nil, false)
 		joined := strings.Join(args, " ")
 		assert.Contains(t, joined, "--set global.imageRepositoryPrefix=my-mirror.example.com/nvke/nvke")
 		assert.Equal(t, "m.example.com/a/b", ovnImageRepository("m.example.com", "quay.io/a/b"))
 	})
 
 	t.Run("empty image registry produces no global.imageRepositoryPrefix arg", func(t *testing.T) {
-		args := buildOvnKubernetesHelmInstallArgs(chartDir, apiServer, podCIDR, svcCIDR, "", "", nil)
+		args := buildOvnKubernetesHelmInstallArgs(chartDir, apiServer, podCIDR, svcCIDR, "", "", nil, false)
 		joined := strings.Join(args, " ")
 		assert.NotContains(t, joined, "global.imageRepositoryPrefix")
 	})
@@ -641,7 +653,7 @@ func TestOVNHelmArgsImageRegistry(t *testing.T) {
 	t.Run("CniConfig global.registry overrides server-level registry", func(t *testing.T) {
 		// Helm applies --set left-to-right, last wins: the per-request value must come after the server-level one.
 		args := buildOvnKubernetesHelmInstallArgs(chartDir, apiServer, podCIDR, svcCIDR, "server-mirror.example.com", upstream,
-			map[string]string{"global.registry": "request-mirror.example.com"})
+			map[string]string{"global.registry": "request-mirror.example.com"}, false)
 		joined := strings.Join(args, " ")
 		assert.NotContains(t, joined, "global.registry=", "the wire key must not reach helm untranslated")
 		serverIdx := strings.Index(joined, "server-mirror.example.com/nvke")
@@ -717,6 +729,49 @@ func TestHelmValuesFileArgs(t *testing.T) {
 		"-f", filepath.Join(chartDir, "values-single-node-zone.yaml"),
 		"-f", filepath.Join(chartDir, "values-nke.yaml"),
 	}, helmValuesFileArgs(chartDir))
+}
+
+// The chart ships the isolated values file on every cluster, so only the request may select it.
+func TestOVNHelmArgsIsolated(t *testing.T) {
+	chartDir := t.TempDir()
+	for _, name := range []string{"Chart.yaml", "values.yaml", legacyOVNValuesFilename, ovnIsolatedValuesFilename} {
+		require.NoError(t, os.WriteFile(filepath.Join(chartDir, name), []byte("{}\n"), 0o644))
+	}
+	valuesFiles := func(args []string) []string {
+		var files []string
+		for i, arg := range args {
+			if arg == "-f" {
+				files = append(files, filepath.Base(args[i+1]))
+			}
+		}
+		return files
+	}
+
+	tests := []struct {
+		name      string
+		isolated  bool
+		wantFiles []string
+	}{
+		{"default cluster ignores the isolated file", false, []string{"values.yaml", legacyOVNValuesFilename}},
+		{"isolated cluster adds it after NVKE's values", true, []string{"values.yaml", legacyOVNValuesFilename, ovnIsolatedValuesFilename}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			args := buildOvnKubernetesHelmInstallArgs(chartDir, "https://10.0.0.1:6443", "10.244.0.0/16", "10.96.0.0/12", "", "", nil, tc.isolated)
+			assert.Equal(t, tc.wantFiles, valuesFiles(args))
+		})
+	}
+}
+
+// A package older than isolated mode would otherwise install cluster-manager pinned to control-plane Nodes.
+func TestOVNHelmInstallIsolatedNeedsValuesFile(t *testing.T) {
+	runner := &recordingRunner{}
+	server := &NodeAgentServer{Runner: runner}
+
+	err := server.runOvnKubernetesHelmInstallFromDir(t.TempDir(), "10.244.0.0/16", "10.96.0.0/12", nil, true)
+
+	require.ErrorContains(t, err, ovnIsolatedValuesFilename)
+	assert.Empty(t, runner.name, "helm must not run")
 }
 
 func TestOvnStagedImageRepository(t *testing.T) {
@@ -834,7 +889,7 @@ func TestCNIHelmArgsAreIdempotent(t *testing.T) {
 	chartDir := t.TempDir()
 
 	t.Run("ovn", func(t *testing.T) {
-		args := buildOvnKubernetesHelmInstallArgs(chartDir, "https://10.0.0.1:6443", "10.244.0.0/16", "10.96.0.0/12", "", "", nil)
+		args := buildOvnKubernetesHelmInstallArgs(chartDir, "https://10.0.0.1:6443", "10.244.0.0/16", "10.96.0.0/12", "", "", nil, false)
 		assert.Equal(t, []string{"upgrade", "--install", "ovn-kubernetes", chartDir}, args[:4])
 	})
 

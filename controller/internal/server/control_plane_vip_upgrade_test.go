@@ -5,7 +5,6 @@ package server_test
 
 import (
 	"context"
-	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -20,13 +19,22 @@ import (
 )
 
 func TestClusterService_UpdateCluster_UpgradeWithoutVIP(t *testing.T) {
-	for _, tc := range []struct {
-		override     bool
-		endpointType db.ControlPlaneEndpointType
-	}{{}, {override: true}, {endpointType: db.ControlPlaneEndpointTypeExternal}} {
-		// The upgrade is accepted with the override or with an external controlPlaneEndpoint.
-		allow := tc.override || tc.endpointType != ""
-		t.Run(fmt.Sprintf("override=%t endpointType=%s", tc.override, tc.endpointType), func(t *testing.T) {
+	tests := []struct {
+		name         string
+		allow        bool
+		loadBalancer *db.LoadBalancer
+		legacyVIP    string
+		wantAllowed  bool
+	}{
+		{name: "no endpoint is rejected"},
+		{name: "no endpoint with the development override", allow: true, wantAllowed: true},
+		{name: "kubeVIP", loadBalancer: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.10"}}, wantAllowed: true},
+		{name: "external", loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "10.0.0.20"}}, wantAllowed: true},
+		{name: "firstMachineIP is rejected", loadBalancer: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}}},
+		{name: "the deprecated column alone is rejected", legacyVIP: "10.0.0.10"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			clusterID := uuid.New()
 			oldConfigID := uuid.New()
 			newConfigID := uuid.New()
@@ -36,20 +44,21 @@ func TestClusterService_UpdateCluster_UpgradeWithoutVIP(t *testing.T) {
 			currentSpec := db.ControlPlaneConfigSpec{
 				KubernetesVersion: currentVersion,
 				Capi:              &db.CAPIControlPlaneProvider{},
+				LoadBalancer:      tt.loadBalancer,
 			}
 			cluster := db.Cluster{
-				ID:                clusterID,
-				Name:              "no-vip",
-				KubernetesVersion: currentVersion,
-				ProviderType:      db.ProviderTypeCAPI,
-				Capi:              &db.CAPIClusterProvider{},
+				ID:                    clusterID,
+				Name:                  "no-vip",
+				KubernetesVersion:     currentVersion,
+				LegacyControlPlaneVIP: tt.legacyVIP,
+				ProviderType:          db.ProviderTypeCAPI,
+				Capi:                  &db.CAPIClusterProvider{},
 				ControlPlaneConfig: db.ControlPlaneConfig{
 					ConfigurationID:        oldConfigID,
 					DesiredCount:           1,
 					MaxSurge:               1,
 					ControlPlaneConfigSpec: currentSpec,
 				},
-				ControlPlaneEndpointType: tc.endpointType,
 			}
 
 			mockDB := &mockDB{MockTx: &mockTx{}}
@@ -94,7 +103,7 @@ func TestClusterService_UpdateCluster_UpgradeWithoutVIP(t *testing.T) {
 				},
 			}, nil).Maybe()
 
-			svc := server.NewServerImpl(config.Config{AllowControlPlaneWithoutVIP: tc.override}, discardLogger(), mockDB, nil, nil)
+			svc := server.NewServerImpl(config.Config{AllowControlPlaneWithoutVIP: tt.allow}, discardLogger(), mockDB, nil, nil)
 			resp, err := svc.UpdateCluster(context.Background(), api.UpdateClusterRequestObject{
 				ClusterID: clusterID,
 				Body: &api.UpdateClusterRequest{
@@ -104,13 +113,13 @@ func TestClusterService_UpdateCluster_UpgradeWithoutVIP(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			if allow {
+			if tt.wantAllowed {
 				require.IsType(t, api.UpdateCluster200JSONResponse{}, resp)
 				mockDB.MockTx.AssertCalled(t, "UpdateCluster", mock.Anything, mock.Anything)
 			} else {
 				badRequest, ok := resp.(api.UpdateCluster400JSONResponse)
 				require.True(t, ok, "expected UpdateCluster400JSONResponse, got %T", resp)
-				assert.Contains(t, badRequest.Message, "controlPlaneVIP")
+				assert.Contains(t, badRequest.Message, "an API endpoint is required")
 				mockDB.MockTx.AssertNotCalled(t, "UpdateCluster", mock.Anything, mock.Anything)
 			}
 		})

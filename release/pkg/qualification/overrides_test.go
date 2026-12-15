@@ -13,7 +13,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/release/pkg/resolve"
 )
 
-var errNotLocked = errors.New("1.36.2 is not locked")
+var errNotLocked = errors.New("1.34.2 is not locked")
 
 func TestParseOverrides(t *testing.T) {
 	for _, tc := range []struct {
@@ -170,8 +170,54 @@ func TestPlanSurfacesAnOverrideTheStrategyRefuses(t *testing.T) {
 		return nil, errNotLocked
 	}}
 	p := newPlanner(t, testSubject, r)
-	p.Overrides = map[string]string{"kube": "1.36.2"}
+	p.Overrides = map[string]string{"kube": "1.34.2"}
 
 	_, err := p.Plan("nvke", "", "active")
-	wantError(t, err, "stream amd64-1.34: resolving kube for nvke: 1.36.2 is not locked")
+	wantError(t, err, "stream amd64-1.34: resolving kube for nvke: 1.34.2 is not locked")
+}
+
+// A version for a dependency whose constraint is the stream's names one minor,
+// so it goes to the streams of that minor and the others resolve as usual.
+func TestPlanScopesAVersionOverrideToTheStreamsItMatches(t *testing.T) {
+	r := newResolvers()
+	r["kube"] = &fake{answer: func(in map[string]string) (map[string]string, error) {
+		if v := in[resolve.InputOverrideKey]; v != "" {
+			return map[string]string{resolve.ResultVersionKey: v}, nil
+		}
+		return map[string]string{resolve.ResultVersionKey: in[resolve.InputConstraintKey] + ".9"}, nil
+	}}
+	p := newPlanner(t, testSubject, r)
+	p.Overrides = map[string]string{"kube": "1.35.4"}
+
+	t.Log("Testing: the override pins the 1.35 stream and leaves the 1.34 streams to resolve")
+	got, err := p.Plan("nvke", "", "full")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"amd64-1.34": "kube=1.34.9", "arm64-1.34": "kube=1.34.9", "amd64-1.35": "kube=1.35.4"}
+	for _, s := range got.Combinations[0].Streams {
+		if g := versionsOf(s.Dependencies); g != want[s.Name] {
+			t.Errorf("%s dependencies are %q, want %q", s.Name, g, want[s.Name])
+		}
+	}
+
+	t.Log("Testing: only the entry the override chose is marked overridden")
+	for _, s := range got.Combinations[0].Streams {
+		if want := s.Name == "amd64-1.35"; s.Dependencies[0].Overridden != want {
+			t.Errorf("%s kube overridden = %v, want %v", s.Name, s.Dependencies[0].Overridden, want)
+		}
+	}
+}
+
+// A version that names no stream's minor is a typo or the wrong scope, and a
+// plan that quietly ignored it would qualify something other than was asked.
+func TestPlanRejectsAVersionOverrideNoStreamMatches(t *testing.T) {
+	p := newPlanner(t, testSubject, newResolvers())
+	p.Overrides = map[string]string{"kube": "1.38.0"}
+
+	t.Log("Testing: an override matching no stream fails the plan and names the constraints")
+	_, err := p.Plan("nvke", "", "full")
+	if err == nil || !strings.Contains(err.Error(), "matches no stream") || !strings.Contains(err.Error(), "1.34, 1.35") {
+		t.Fatalf("err = %v, want one saying the override matches no stream and listing 1.34, 1.35", err)
+	}
 }

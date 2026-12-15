@@ -40,6 +40,15 @@ case "$mode" in
       exit 1
     }
     command -v go >/dev/null || { echo 'go is required for host package builds' >&2; exit 1; }
+    # nvke-os publish runs these after the package builds; fetch-artifacts.sh
+    # checks them again for the Nix guests, which get them from build-tools.nix.
+    for tool in reprepro:reprepro gpg:gnupg dpkg-deb:dpkg-dev; do
+      command -v "${tool%%:*}" >/dev/null || {
+        echo "${tool%%:*} is required to publish the image's apt repository" >&2
+        echo "install the ${tool#*:} apt package on a host; the Nix builds get it from os-image/nix/build-tools.nix" >&2
+        exit 1
+      }
+    done
     ;;
   nix)
     # The flake builds VMs for these hosts only; see os-image/flake.nix.
@@ -59,9 +68,15 @@ echo "package builder: $mode ($arch${target_series:+, target ubuntu $target_seri
 if [[ "${1:-}" == --check ]]; then
   if [[ "$mode" == nix ]]; then
     # Realize the guest runner now: without a matching Linux builder or a cache
-    # hit this fails here rather than part-way through an image bake.
+    # hit this fails here rather than part-way through an image bake. On macOS
+    # the package app runs nixpkgs' stock Linux builder instead of this VM,
+    # which a Mac cannot build; --check fetches that builder.
     echo "realizing the builder VM runner; this may download the guest closure"
-    nix build --no-link "$repo_root/os-image#builder-$arch"
+    if [[ "$(uname -s)" == Darwin ]]; then
+      nix run "$repo_root/os-image#build-packages-$arch" -- --check
+    else
+      nix build --no-link "$repo_root/os-image#builder-$arch"
+    fi
   fi
   exit 0
 fi

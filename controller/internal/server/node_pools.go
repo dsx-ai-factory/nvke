@@ -137,7 +137,13 @@ func (s *nodePoolService) CreateNodePool(
 	if err := s.validateCreateNodePoolRequest(cluster, req.Body); err != nil {
 		return api.CreateNodePool400JSONResponse{Message: err.Error()}, nil
 	}
-	if err := s.validateCreateNodePoolRelease(ctx, req.Body); err != nil {
+	// The release is read once, here. The version check runs again inside the
+	// transaction with the locked cluster, without another read.
+	release, hasRelease, err := s.createNodePoolRelease(ctx, req.Body)
+	if err == nil && hasRelease {
+		err = validateNodePoolReleaseKubernetesVersion(release, cluster, cluster.KubernetesVersion)
+	}
+	if err != nil {
 		var badRequestErr *badRequestError
 		if errors.As(err, &badRequestErr) {
 			return api.CreateNodePool400JSONResponse{Message: badRequestErr.Error()}, nil
@@ -157,6 +163,13 @@ func (s *nodePoolService) CreateNodePool(
 
 		if cluster.Conditions.Deleting.Status == db.ConditionStatusTrue {
 			return errClusterDeleting
+		}
+		// Check the release version again with the locked cluster: a
+		// control-plane upgrade can start after the check above.
+		if hasRelease {
+			if err := validateNodePoolReleaseKubernetesVersion(release, cluster, cluster.KubernetesVersion); err != nil {
+				return err
+			}
 		}
 
 		s.applyNodePoolDefaults(req.Body, cluster)
@@ -261,6 +274,11 @@ func (s *nodePoolService) validateCreateNodePoolRequest(cluster db.Cluster, req 
 		return err
 	}
 
+	if req.NodeAgentConfig != nil {
+		if err := validateNodeAgentAuthentication(req.NodeAgentConfig.Authentication); err != nil {
+			return newBadRequestErrorf("%s", err)
+		}
+	}
 	nodePool, err := dbNodePoolFromAPI(req, cluster.KubernetesVersion)
 	if err != nil {
 		return err
@@ -334,8 +352,17 @@ func validateCreateNicoNodePoolRequest(cluster db.Cluster, req *api.CreateNodePo
 		return fmt.Errorf("nico.instanceTypeID is required when creating a nico node pool")
 	}
 
-	if req.Nico.Release == "" {
-		return fmt.Errorf("nico.release is required when creating a nico node pool")
+	hasBootstrapInputs := req.Nico.IpxeScript != "" || len(req.Nico.BootstrapFiles) > 0 ||
+		len(req.Nico.PreBootstrapCommands) > 0 || len(req.Nico.PostBootstrapCommands) > 0
+	switch {
+	case req.Nico.Release != "" && hasBootstrapInputs:
+		return fmt.Errorf("nico: release and bootstrap inputs (ipxeScript, bootstrapFiles, preBootstrapCommands and postBootstrapCommands) are mutually exclusive")
+	case req.Nico.Release == "" && !hasBootstrapInputs:
+		return fmt.Errorf("nico: requires either release or bootstrap inputs (ipxeScript, with optional bootstrapFiles, preBootstrapCommands and postBootstrapCommands)")
+	}
+	provider := req.Nico
+	if err := validateNicoBootstrapInputs(provider.IpxeScript, dbCloudInitFilesFromAPI(provider.BootstrapFiles), provider.PreBootstrapCommands, provider.PostBootstrapCommands); err != nil {
+		return fmt.Errorf("nico: %w", err)
 	}
 
 	var nodePool db.NodePool
@@ -349,6 +376,24 @@ func validateCreateNicoNodePoolRequest(cluster db.Cluster, req *api.CreateNodePo
 		return err
 	}
 	return validator.ValidateNodePoolPayload(nodePool)
+}
+
+// validateNicoBootstrapInputs validates NICo bootstrap inputs: the iPXE
+// script, and the bootstrap files and commands, which require it.
+func validateNicoBootstrapInputs(ipxeScript string, bootstrapFiles []db.CloudInitFile, preBootstrapCommands, postBootstrapCommands []string) error {
+	if ipxeScript == "" {
+		if len(bootstrapFiles) > 0 || len(preBootstrapCommands) > 0 || len(postBootstrapCommands) > 0 {
+			return fmt.Errorf("cannot set bootstrapFiles, preBootstrapCommands or postBootstrapCommands without ipxeScript")
+		}
+		return nil
+	}
+	if err := nico.ValidateIpxeScript(ipxeScript); err != nil {
+		return fmt.Errorf("invalid ipxeScript: %w", err)
+	}
+	if files := apiCloudInitFilesFromDB(bootstrapFiles); files != nil {
+		return validateCloudInitFiles(*files)
+	}
+	return nil
 }
 
 func validateCreateLaunchLayerNodePoolRequest(cluster db.Cluster, req *api.CreateNodePoolRequest) error {
@@ -520,7 +565,7 @@ func (s *nodePoolService) UpdateNodePool(
 		if err := s.validateUpdateNodePoolRequest(cluster, req.Body); err != nil {
 			return &badRequestError{message: err.Error()}
 		}
-		if err := s.validateUpdateNodePoolRelease(ctx, dbNodePool, req.Body); err != nil {
+		if err := s.validateUpdateNodePoolRelease(ctx, cluster, dbNodePool, req.Body); err != nil {
 			return err
 		}
 		if req.Body != nil && req.Body.KubernetesVersion != nil {
@@ -657,6 +702,18 @@ func applyUpdateNodePoolRequest(cluster db.Cluster, dbNodePool *db.NodePool, req
 		if req.Nico.NvLinkLogicalPartitionID != nil {
 			nico.NvLinkLogicalPartitionID = clonePtr(req.Nico.NvLinkLogicalPartitionID)
 		}
+		if req.Nico.IpxeScript != nil {
+			nico.IpxeScript = *req.Nico.IpxeScript
+		}
+		if req.Nico.BootstrapFiles != nil {
+			nico.BootstrapFiles = dbCloudInitFilesFromAPI(*req.Nico.BootstrapFiles)
+		}
+		if req.Nico.PreBootstrapCommands != nil {
+			nico.PreBootstrapCommands = append([]string(nil), *req.Nico.PreBootstrapCommands...)
+		}
+		if req.Nico.PostBootstrapCommands != nil {
+			nico.PostBootstrapCommands = append([]string(nil), *req.Nico.PostBootstrapCommands...)
+		}
 		dbNodePool.SetNico(nico)
 
 	case db.ProviderTypeCAPI:
@@ -777,12 +834,21 @@ func validateUpdatedCAPINodePool(cluster db.Cluster, dbNodePool *db.NodePool) er
 }
 
 func validateUpdatedForgeNodePool(_ db.Cluster, dbNodePool *db.NodePool) error {
-	var diskSelectionStrategy db.DiskSelectionStrategy
-	if dbNodePool.Nico != nil {
-		diskSelectionStrategy = dbNodePool.Nico.DiskSelectionStrategy
+	if dbNodePool.Nico == nil {
+		return nil
 	}
-	if err := nico.ValidateDiskSelectionStrategy(diskSelectionStrategy); err != nil {
+	if err := nico.ValidateDiskSelectionStrategy(dbNodePool.Nico.DiskSelectionStrategy); err != nil {
 		return newBadRequestErrorf("%s", err.Error())
+	}
+	// A pool stored before releases existed carries neither and stays patchable.
+	hasBootstrapInputs := dbNodePool.Nico.IpxeScript != "" || len(dbNodePool.Nico.BootstrapFiles) > 0 ||
+		len(dbNodePool.Nico.PreBootstrapCommands) > 0 || len(dbNodePool.Nico.PostBootstrapCommands) > 0
+	if dbNodePool.Nico.Release != "" && hasBootstrapInputs {
+		return newBadRequestErrorf("nico: release and bootstrap inputs (ipxeScript, bootstrapFiles, preBootstrapCommands and postBootstrapCommands) are mutually exclusive")
+	}
+	provider := dbNodePool.Nico
+	if err := validateNicoBootstrapInputs(provider.IpxeScript, provider.BootstrapFiles, provider.PreBootstrapCommands, provider.PostBootstrapCommands); err != nil {
+		return newBadRequestErrorf("nico: %s", err.Error())
 	}
 	return nil
 }
@@ -873,13 +939,20 @@ func validateUpdateNicoNodePoolRequest(_ db.Cluster, req *api.UpdateNodePoolRequ
 	// exclusivity checked below) is re-checked against the full merged
 	// payload by validateUpdatedForgeNodePool once this patch is applied —
 	// no need to duplicate it here against the partial request.
-	// The release can be replaced but not cleared. Rejecting the empty value
-	// here rather than after the merge leaves a pool whose stored profile is
-	// already empty patchable in every other respect. The config profile is
-	// optional and may be cleared.
+	// A request that moves a pool from a release to bootstrap inputs, or back,
+	// must clear one and set the other. Checking this here rather than after
+	// the merge leaves a pool stored with neither patchable in every other
+	// respect. The config profile is optional and may be cleared.
 	if req.Nico != nil {
-		if req.Nico.Release != nil && *req.Nico.Release == "" {
-			return fmt.Errorf("nico.release cannot be cleared for a nico node pool")
+		clearsRelease := req.Nico.Release != nil && *req.Nico.Release == ""
+		clearsIpxeScript := req.Nico.IpxeScript != nil && *req.Nico.IpxeScript == ""
+		setsRelease := req.Nico.Release != nil && *req.Nico.Release != ""
+		setsIpxeScript := req.Nico.IpxeScript != nil && *req.Nico.IpxeScript != ""
+		if clearsRelease && !setsIpxeScript {
+			return fmt.Errorf("clearing nico.release requires nico.ipxeScript in the same request")
+		}
+		if clearsIpxeScript && !setsRelease {
+			return fmt.Errorf("clearing nico.ipxeScript requires nico.release in the same request")
 		}
 		if req.Nico.NvLinkLogicalPartitionID != nil && *req.Nico.NvLinkLogicalPartitionID == uuid.Nil {
 			return fmt.Errorf("nico.nvLinkLogicalPartitionID cannot be cleared for a nico node pool")
@@ -987,6 +1060,7 @@ func apiNodePoolFromDB(dbNodePool *db.NodePool, count db.NodePoolCounts) api.Nod
 		MaxSurge:                    maxSurge,
 		CurrentNodeSetID:            dbNodePool.CurrentNodeSetID,
 		TeleportEnabled:             &dbNodePool.TeleportEnabled,
+		NodeAgentConfig:             apiNodeAgentSettingsFromDB(dbNodePool.NodeAgent),
 
 		Nico:        apiNicoNodePoolProviderFromDB(dbNodePool.Nico),
 		Infra:       apiInfraNodePoolProviderFromDB(dbNodePool.Capi),
@@ -1009,7 +1083,7 @@ func apiNicoNodePoolProviderFromDB(nicoNodePoolProvider *db.NicoNodePoolProvider
 	if nicoNodePoolProvider == nil {
 		return nil
 	}
-	return &api.NicoNodePoolProvider{
+	provider := &api.NicoNodePoolProvider{
 		SubnetIDs:                append([]uuid.UUID(nil), nicoNodePoolProvider.SubnetIDs...),
 		VpcPrefixIDs:             append([]uuid.UUID(nil), nicoNodePoolProvider.VpcPrefixIDs...),
 		InstanceTypeID:           nicoNodePoolProvider.InstanceTypeID,
@@ -1019,7 +1093,14 @@ func apiNicoNodePoolProviderFromDB(nicoNodePoolProvider *db.NicoNodePoolProvider
 		Release:                  nicoNodePoolProvider.Release,
 		ConfigProfile:            nicoNodePoolProvider.ConfigProfile,
 		DiskSelectionStrategy:    api.DiskSelectionStrategyCreate(nicoNodePoolProvider.DiskSelectionStrategy),
+		IpxeScript:               nicoNodePoolProvider.IpxeScript,
+		PreBootstrapCommands:     append([]string(nil), nicoNodePoolProvider.PreBootstrapCommands...),
+		PostBootstrapCommands:    append([]string(nil), nicoNodePoolProvider.PostBootstrapCommands...),
 	}
+	if apiFiles := apiCloudInitFilesFromDB(nicoNodePoolProvider.BootstrapFiles); apiFiles != nil {
+		provider.BootstrapFiles = *apiFiles
+	}
+	return provider
 }
 
 func apiInfraNodePoolProviderFromDB(capiNodePoolProvider *db.CAPINodePoolProvider) *api.InfraNodePoolProvider {
@@ -1148,6 +1229,7 @@ func dbNodePoolFromAPI(
 		TeleportEnabled:             teleportEnabled,
 		MachineAnnotations:          db.CloneStringMap(req.MachineAnnotations),
 		MachineLabels:               db.CloneStringMap(req.MachineLabels),
+		NodeAgent:                   dbNodeAgentSettingsFromAPI(req.NodeAgentConfig),
 	}
 
 	switch {
@@ -1174,6 +1256,10 @@ func dbNodePoolFromAPI(
 			Release:                  req.Nico.Release,
 			ConfigProfile:            req.Nico.ConfigProfile,
 			DiskSelectionStrategy:    db.DiskSelectionStrategy(req.Nico.DiskSelectionStrategy),
+			IpxeScript:               req.Nico.IpxeScript,
+			BootstrapFiles:           dbCloudInitFilesFromAPI(req.Nico.BootstrapFiles),
+			PreBootstrapCommands:     append([]string(nil), req.Nico.PreBootstrapCommands...),
+			PostBootstrapCommands:    append([]string(nil), req.Nico.PostBootstrapCommands...),
 		})
 	case req.Infra != nil:
 		infraMachineTemplate, err := rawManifestFromObject(req.Infra.MachineTemplate)

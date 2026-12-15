@@ -325,6 +325,18 @@ func (s Scanner) cleanup(ctx context.Context, serviceAccount *corev1.ServiceAcco
 // and, when outDir is not empty, writes the artifacts there. When writing them
 // fails, it returns the Outcome with an error that wraps ErrArtifacts.
 func Check(ctx context.Context, s Scanner, cluster Cluster, outDir string) (Outcome, error) {
+	return check(ctx, s, cluster, outDir, false)
+}
+
+// CheckWorkloads is Check for a cluster whose workloads NVIDIA chose, such as a
+// tenant with the GPU runtime AICR installs. The register leaves section 5 to a
+// workload cluster's customer, so section 5's audited checks are judged without
+// it.
+func CheckWorkloads(ctx context.Context, s Scanner, cluster Cluster, outDir string) (Outcome, error) {
+	return check(ctx, s, cluster, outDir, true)
+}
+
+func check(ctx context.Context, s Scanner, cluster Cluster, outDir string, judgeWorkloads bool) (Outcome, error) {
 	nodes, err := s.Scan(ctx)
 	if err != nil {
 		return Outcome{}, err
@@ -334,6 +346,9 @@ func Check(ctx context.Context, s Scanner, cluster Cluster, outDir string) (Outc
 		return Outcome{}, err
 	}
 	out := Evaluate(cluster, nodes, reg)
+	if judgeWorkloads {
+		out = unexceptWorkloadAudits(out)
+	}
 	if outDir != "" {
 		if err := WriteArtifacts(outDir, nodes, out); err != nil {
 			return out, fmt.Errorf("%w: %w", ErrArtifacts, err)

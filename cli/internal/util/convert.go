@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"io"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // ErrNotMapping is returned when a YAML document is not a mapping at the top

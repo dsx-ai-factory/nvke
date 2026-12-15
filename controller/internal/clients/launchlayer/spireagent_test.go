@@ -28,10 +28,31 @@ func TestClient_SpireAgentPath(t *testing.T) {
 		orgID       string
 		wantPath    string
 		wantPending bool
+		spec        map[string]any
+		wantErr     string
 	}{
-		"builds the dsx_imds path from the organization and instance ID": {
+		"hostOSProfile uses the bare-metal agent parent": {
 			node: dsxIMDS, instanceID: "instance-123", orgID: "org-1",
+			spec:     map[string]any{"instanceType": "opaque-shape", "hostOSProfile": "ubuntu"},
 			wantPath: "/spire/agent/dsx_imds/tenant/org-1/bm/instance-123",
+		},
+		"vmProfile uses the VM agent parent": {
+			node: dsxIMDS, instanceID: "instance-123", orgID: "org-1",
+			spec:     map[string]any{"instanceType": "opaque-shape", "vmProfile": "ubuntu"},
+			wantPath: "/spire/agent/dsx_imds/tenant/org-1/vm/instance-123",
+		},
+		"an instance type using its default profile retains the historical parent": {
+			node: dsxIMDS, instanceID: "instance-123", orgID: "org-1",
+			spec:     map[string]any{"instanceType": "opaque-shape"},
+			wantPath: "/spire/agent/dsx_imds/tenant/org-1/bm/instance-123",
+		},
+		"contradictory profiles do not produce a parent": {
+			node: dsxIMDS, instanceID: "instance-123", orgID: "org-1",
+			spec: map[string]any{"vmProfile": "ubuntu", "hostOSProfile": "ubuntu"}, wantErr: "both vmProfile and hostOSProfile",
+		},
+		"a malformed profile does not produce a parent": {
+			node: dsxIMDS, instanceID: "instance-123", orgID: "org-1",
+			spec: map[string]any{"vmProfile": true}, wantErr: "spec.vmProfile",
 		},
 		"supplies no path for another attestation method": {
 			node: db.Node{SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodTPM}, instanceID: "instance-123", orgID: "org-1",
@@ -64,14 +85,20 @@ func TestClient_SpireAgentPath(t *testing.T) {
 					APIGroup: infrastructureGroup, Kind: "LaunchLayerCluster", Name: "tenant-infra",
 				}},
 			}
-			k8sClient := newSpireAgentPathTestClient(t, machine, cluster,
-				capllObject("LaunchLayerMachine", "worker-0", map[string]any{"instanceID": tt.instanceID}),
+			infraMachine := capllObject("LaunchLayerMachine", "worker-0", map[string]any{"instanceID": tt.instanceID})
+			if tt.spec != nil {
+				infraMachine.Object["spec"] = tt.spec
+			}
+			k8sClient := newSpireAgentPathTestClient(t, machine, cluster, infraMachine,
 				capllObject("LaunchLayerCluster", "tenant-infra", map[string]any{"vpc": map[string]any{"orgID": tt.orgID}}),
 			)
 
 			path, err := New().SpireAgentPath(t.Context(), k8sClient, tt.node, machine)
 
 			switch {
+			case tt.wantErr != "":
+				require.ErrorContains(t, err, tt.wantErr)
+				require.Empty(t, path)
 			case tt.wantPending:
 				require.ErrorIs(t, err, shared.ErrSpireAgentPathPending)
 			default:

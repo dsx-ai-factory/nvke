@@ -38,6 +38,11 @@ case "${tool}" in
   shellcheck)
     actual="$(shellcheck --version | awk '$1 == "version:" { print $2 }')"
     ;;
+  bao)
+    # `bao version` prints "OpenBao v2.7.2 (<commit>), built <date>".
+    actual="$(bao version 2>&1 | awk 'NR == 1 { print $2 }')"
+    actual="${actual#v}"
+    ;;
   helm)
     actual="$(helm version --short | awk -F+ '{ print $1 }')"
     ;;

@@ -227,7 +227,7 @@ func TestUnit_KubeletClientCSRControllerApprovesBootstrapRequestor(t *testing.T)
 	require.Equal(t, KubeletClientCSRApprovalReason, approved.Status.Conditions[0].Reason)
 	assertKubeletClientCSRCondition(t, controller.k8sClient, machine, metav1.ConditionFalse, KubeletClientCSRWaitingForSigningReason)
 	require.Equal(t, []string{
-		"Normal " + KubeletCSRApprovedReason + " Approved kubelet CSR worker-a-client",
+		"Normal " + KubeletClientCSRApprovedReason + " Approved kubelet client CSR worker-a-client",
 		"Normal " + KubeletClientCSRWaitingForSigningReason + " Approved 1 kubelet client CSRs",
 	}, kubeletClientCSREvents(t, controller))
 }

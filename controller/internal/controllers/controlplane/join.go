@@ -30,6 +30,10 @@ const (
 	// bound the backoff between those retries.
 	controlPlaneJoinRetryInitialInterval = 30 * time.Second
 	controlPlaneJoinRetryMaxInterval     = 5 * time.Minute
+	// joinWaitRequeueInterval is how often a reconcile held by a join in flight
+	// checks back. A join run closing writes nothing to the database, so without
+	// it a queued delete would wait for the periodic resync after the run ends.
+	joinWaitRequeueInterval = 30 * time.Second
 )
 
 // joinStatus is the state of a control-plane node's JoinNode workflow, as far as
@@ -76,7 +80,10 @@ type joinCandidate struct {
 // already in flight. The caller uses that to leave a queued delete alone until the
 // control plane has finished growing, so a cluster that is both adding and removing
 // a member does the addition first.
-func (r *reconciler) reconcileControlPlaneJoins(ctx context.Context, cluster db.Cluster, cp *controlPlane) (bool, error) {
+//
+// It starts no join until kubeadmConfigApplied: a joining node reads its
+// configuration from kubeadm-config. A join already in flight still holds the slot.
+func (r *reconciler) reconcileControlPlaneJoins(ctx context.Context, cluster db.Cluster, cp *controlPlane, kubeadmConfigApplied bool) (bool, error) {
 	if db.ControlPlaneMutationBlocked(cluster) {
 		return false, nil
 	}
@@ -132,8 +139,18 @@ func (r *reconciler) reconcileControlPlaneJoins(ctx context.Context, cluster db.
 				"nodeID", blocker.node.ID,
 				"nodeName", blocker.node.Name,
 			)
+			r.requeueAfter(joinWaitRequeueInterval)
 			return true, nil
 		}
+		return false, nil
+	}
+
+	if !kubeadmConfigApplied {
+		r.logger.Info("Deferring control-plane join until kubeadm-config carries the current configuration",
+			"clusterID", cluster.ID,
+			"nodeID", node.ID,
+			"nodeName", node.Name,
+		)
 		return false, nil
 	}
 
@@ -177,6 +194,7 @@ func (r *reconciler) reconcileControlPlaneJoins(ctx context.Context, cluster db.
 		"workflow_id", workflowID,
 		"run_id", run.GetRunID(),
 	)
+	r.requeueAfter(joinWaitRequeueInterval)
 	return true, nil
 }
 

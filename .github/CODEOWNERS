@@ -71,13 +71,14 @@ docs/ @dsx-ai-factory/nvke-write @TerryHowe @j-griffith @danbudris @jedimt @lia-
 
 # area/management-engine
 # Ensure the tests remain high quality
-/.github/workflows/management-engine/controller-test-policy.json @Jay-Madden @stephliu-nv @pwittrock
-/.github/workflows/management-engine-controller-test-policy.yml @Jay-Madden @stephliu-nv @pwittrock
-/management-engine/ @dsx-ai-factory/nvke-team-management-engine @Jay-Madden @stephliu-nv @pwittrock
+/.github/workflows/cluster-service/controller-test-policy.json @Jay-Madden @stephliu-nv @pwittrock
+/.github/workflows/cluster-service-controller-test-policy.yml @dsx-ai-factory/nvke-write @Jay-Madden @stephliu-nv @pwittrock
+/cluster-service/ @dsx-ai-factory/nvke-team-management-engine @Jay-Madden @stephliu-nv @pwittrock
 
 # Allow anyone to bump deps
-/management-engine/go.mod @dsx-ai-factory/nvke-write @dsx-ai-factory/nvke-team-management-engine @TerryHowe @rbever-nvidia
-/management-engine/go.sum @dsx-ai-factory/nvke-write @dsx-ai-factory/nvke-team-management-engine @TerryHowe @rbever-nvidia
+/cluster-service/go.mod @dsx-ai-factory/nvke-write @dsx-ai-factory/nvke-team-management-engine @TerryHowe @rbever-nvidia
+/cluster-service/go.sum @dsx-ai-factory/nvke-write @dsx-ai-factory/nvke-team-management-engine @TerryHowe @rbever-nvidia
+/cluster-service/Dockerfile @dsx-ai-factory/nvke-write @dsx-ai-factory/nvke-team-management-engine @TerryHowe @rbever-nvidia
 
 # SECURITY.md, GOVERNANCE.md, MAINTAINERS.md, CODE_OF_CONDUCT.md and LICENSE are
 # area/docs, covered by `/*.md` and `/LICENSE` above.

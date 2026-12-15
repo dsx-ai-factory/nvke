@@ -30,6 +30,7 @@ func TestLabelSystemNamespacesForPSALabelsSystemNamespacesPrivileged(t *testing.
 	}{
 		"calico":         {cniPlugin: db.CNICalico, otherNamespace: []string{tigeraOperatorNS}},
 		"ovn-kubernetes": {cniPlugin: db.CNIOvnKubernetes, otherNamespace: []string{ovnKubernetesNamespace}},
+		"none":           {cniPlugin: db.CNINone},
 		"unrecognized":   {cniPlugin: db.CniPlugin("something-else")},
 	}
 

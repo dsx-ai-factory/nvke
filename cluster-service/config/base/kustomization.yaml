@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Manager resources only. Uninstall preserves the namespace and external Secrets.
+namespace: cluster-service-system
+namePrefix: cluster-service-
+resources:
+- ../manager
+# Optional: restrict scrapers to namespaces labeled metrics: enabled.
+#- ../network-policy

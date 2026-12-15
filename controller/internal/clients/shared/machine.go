@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
+	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 )
@@ -211,23 +212,31 @@ func BuildMachine(node db.Node, nodeSet db.NodeSet, nodePool db.NodePool, cluste
 	}, nil
 }
 
-// ApplyMachine creates a CAPI Machine, or reapplies one that already exists
-// while guarding against any change to the spec's failure domain. A re-apply
-// can race a node's FailureDomain being backfilled in the database, and
-// without this guard that race would intermittently clear an
-// already-placed domain back to empty.
+// ApplyMachine creates a CAPI Machine or reapplies an active Machine while
+// preserving its failure domain. Once it starts deleting, provisioning must
+// leave the Machine alone so it cannot restore a released pre-terminate hook.
 func ApplyMachine(ctx context.Context, k8sClient client.Client, fieldManagerName string, machine *clusterv1.Machine) error {
 	existing := &clusterv1.Machine{}
 	switch err := k8sClient.Get(ctx, client.ObjectKeyFromObject(machine), existing); {
 	case apierrors.IsNotFound(err):
-		// No Machine yet; the apply below creates it with the placement this
-		// attempt computed.
+		// A concurrent create must make this attempt fail rather than apply to
+		// a Machine that may already be deleting.
+		if err := k8sClient.Create(ctx, machine, client.FieldOwner(fieldManagerName)); err != nil {
+			return fmt.Errorf("failed to create machine %s: %w", machine.Name, err)
+		}
+		return nil
 	case err != nil:
 		return fmt.Errorf("failed to get existing CAPI machine %s: %w", machine.Name, err)
-	default:
-		machine.Spec.FailureDomain = existing.Spec.FailureDomain
 	}
 
+	if !existing.DeletionTimestamp.IsZero() {
+		return nil
+	}
+
+	machine.Spec.FailureDomain = existing.Spec.FailureDomain
+	// Reject stale applies and prevent apply from recreating a deleted Machine.
+	machine.UID = existing.UID
+	machine.ResourceVersion = existing.ResourceVersion
 	if err := k8sClient.Patch(ctx, machine, client.Apply, client.FieldOwner(fieldManagerName), client.ForceOwnership); err != nil {
 		return fmt.Errorf("failed to apply machine %s: %w", machine.Name, err)
 	}
@@ -259,15 +268,26 @@ func MachineAnnotations(node db.Node) map[string]string {
 	if node.NodeAgentTLSJWTEnabled {
 		mode += keys.MachineAgentConnectionJWTSuffix
 	}
+	// A node that gets its token from the metadata service runs no SPIRE agent,
+	// so its annotation is empty and the NICo SPIFFE controller skips it. Its row
+	// carries tpm only to satisfy the nodes table; read as an attestation method
+	// on the Machine it would make that controller register an agent identity for
+	// a node that has none.
+	attestationMethod := string(node.SpireAttestationMethod)
+	if node.UsesMetadataServiceToken() {
+		attestationMethod = ""
+	}
 	// The controller owns drain / kube Node removal in teardown workflows. Tell CAPI to skip its
 	// drain and volume-detach waits so Machine deletion is not blocked when the
 	// workload API is unreachable.
 	return map[string]string{
 		keys.MachineAgentConnection.String():               mode,
 		keys.MachineHostID.String():                        node.ID.String(),
-		keys.MachineSpireAttestationMethod.String():        string(node.SpireAttestationMethod),
+		keys.MachineSpireAttestationMethod.String():        attestationMethod,
 		keys.MachineSpiffeEnabled.String():                 strconv.FormatBool(node.SpiffeEnabled),
 		clusterv1.ExcludeNodeDrainingAnnotation:            "cwe-controlled",
 		clusterv1.ExcludeWaitForNodeVolumeDetachAnnotation: "cwe-controlled",
+
+		constants.NVKEPreTerminateHook: "",
 	}
 }

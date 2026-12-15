@@ -197,6 +197,11 @@ jobs:
         # dependencies rather than the repository's build list.
         run: go install golang.org/x/vuln/cmd/govulncheck@${{ steps.versions.outputs.tool }}
 
+      # With retries, so a proxy stream reset is not a red lane (#2428).
+      - name: Download Go modules
+        working-directory: ${{ matrix.module.dir }}
+        run: '"${GITHUB_WORKSPACE}/hack/retry.sh" go list -deps ./... >/dev/null'
+
       - name: Run govulncheck
         id: scan
         shell: bash
@@ -241,7 +246,7 @@ jobs:
         # paths under GITHUB_WORKSPACE, so against RUNNER_TEMP it silently
         # returns '' and skips the upload while the job still reports green.
         if: always() && steps.scan.outputs.sarif != ''
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
           checkout_path: ${{ github.workspace }}/${{ matrix.module.dir }}

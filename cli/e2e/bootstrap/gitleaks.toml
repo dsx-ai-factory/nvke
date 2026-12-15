@@ -107,6 +107,18 @@ regexes = [
   '''^(?i:true|false|null|none|nil)$''',
 ]
 
+# A shell command that reads the password from elsewhere, not the password. The
+# Bitnami postgresql chart's install notes print
+# export POSTGRES_PASSWORD=$(kubectl get secret ...), which the attribute rule
+# reads as the value "$(kubectl".
+[[allowlists]]
+description = "a shell command substitution where a password value is expected"
+targetRules = ["nvkectl-password-attribute"]
+regexTarget = "secret"
+regexes = [
+  '''^\$\(''',
+]
+
 # nvkectl logs the SHA-256 of the etcd encryption key next to the key file's path,
 # so an operator can tell two keys apart. etcdkey.Fingerprint is a hash of the
 # key, "nothing that decrypts anything", but the default generic-api-key rule

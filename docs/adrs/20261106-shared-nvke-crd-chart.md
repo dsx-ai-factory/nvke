@@ -6,8 +6,8 @@
 ## Context
 
 The NVKE controller consumes MachineImage, ClusterRelease and NodePoolRelease,
-whose Go types are defined in Management Engine. Cluster Service uses those
-catalog definitions and additional request/configuration types. Packaging their
+whose Go types are defined in the Cluster Service module. The Cluster Service
+uses those catalog definitions and additional request/configuration types. Packaging their
 schemas independently in both application charts duplicates generated files and
 makes overlapping installation ownership likely.
 
@@ -23,8 +23,8 @@ files. The schema chart will run no controller workloads.
 
 We will preserve the existing controller chart's three-schema default through a
 conditional local dependency. Operators can reuse that owner or use one dedicated
-catalog release per cluster and disable the application dependencies. Cluster
-Service-specific schemas remain with Management Engine. Consumers will not
+catalog release per cluster and disable the application dependencies. Schemas
+specific to the Cluster Service remain with it. Consumers will not
 automatically claim schemas already managed by another installer.
 
 We will manage schema updates as retained Helm resources, with compatible-version
