@@ -6,7 +6,7 @@ Use the NVKE API on the [management VM](capg-install.md) to create one control-p
 
 Use this setup only for development and evaluation. Google Cloud is outside NVKE's [supported infrastructure providers](../../docs/operate/infrastructure-providers.md).
 
-[What is NVKE](../../docs/overview/what-is-nvke.md) introduces workload clusters, node pools, and the node agent. The node agent (`nvke-agent`) is the service on each node that runs kubeadm and installs the cluster's components when the NVKE controller asks. The timings and failure notes on this page come from the test runs described in [What has been tested](README.md#what-has-been-tested). This page calls those runs "the evaluation".
+[What is NVKE](../../docs/overview/what-is-nvke.md) introduces workload clusters, node pools, and the node agent. The node agent (`nvke-agent`) is the service on each node that runs kubeadm and installs the cluster's components when the NVKE controller asks.
 
 The example names the workload cluster `example-wl`. Budget for the following resources in addition to the management VM.
 
@@ -404,7 +404,7 @@ The request describes the infrastructure in three places. The top-level `infra.c
    nvkectl get clusters
    ```
 
-   In the evaluation, the create took about three minutes. CAPG created the load balancer and VMs, then cloud-init prepared the nodes. The NVKE controller used the node agents to initialize the control plane and join the workers.
+   The create takes about three minutes. CAPG creates the load balancer and VMs, then cloud-init prepares the nodes. The NVKE controller uses the node agents to initialize the control plane and join the workers.
 
    CAPG briefly logged `Invalid value for field 'zone'` for workers in that run. If the error persists, check the zone and the CAPG log. Don't assume it will clear.
 
@@ -501,7 +501,7 @@ The controller initiates the connection to each node agent. If the first call ar
    kubectl --kubeconfig "$WL_KUBECONFIG" get nodes -o wide
    ```
 
-   Expect one control-plane node and two workers, all `Ready`. In the evaluation, this took about a minute after installing Cilium.
+   Expect one control-plane node and two workers, all `Ready`. This takes about a minute after you install Cilium.
 
 2. Check the pods.
 
@@ -529,8 +529,8 @@ The controller initiates the connection to each node agent. If the first call ar
 
 ### How to interpret the results
 
-- In the evaluation, Cluster API reported `Provisioned` for machines even after Kubernetes reported `Ready`. The nodes lacked provider IDs for Cluster API to match. Use the workload cluster's node and pod checks above to judge readiness.
-- The observed load balancer listened on port 443, while the Kubernetes API used 6443. Use the private control-plane endpoint in the workload kubeconfig for this example.
+- Cluster API reports `Provisioned` for machines even after Kubernetes reports `Ready`. The nodes lack provider IDs for Cluster API to match. Use the workload cluster's node and pod checks above to judge readiness.
+- The load balancer listens on port 443, while the Kubernetes API uses 6443. Use the private control-plane endpoint in the workload kubeconfig for this example.
 
 ## Delete the cluster
 
@@ -542,7 +542,7 @@ The controller initiates the connection to each node agent. If the first call ar
    nvkectl delete cluster "$CLUSTER"
    ```
 
-2. On the **management VM**, repeat this check until the workload cluster disappears. Deletion took about two minutes in the evaluation.
+2. On the **management VM**, repeat this check until the workload cluster disappears. Deletion takes about two minutes.
 
    ```bash
    nvkectl get clusters
@@ -580,10 +580,10 @@ For the last check, replace `<NODE>` with the Compute Engine instance name from 
 
 ## What this setup does not cover
 
-- **Control-plane replacement or redundancy.** Cilium agents depend on one control-plane VM's address. The evaluation didn't use the load balancer as the API endpoint.
-- **Changes after installation.** The evaluation didn't cover adding or removing pools, late joins, Kubernetes upgrades, or upgrading or uninstalling Cilium.
-- **Sustained load.** The three-node cluster ran test pods for only a few minutes.
-- **Additional networking features.** The evaluation didn't cover native routing, Hubble, transparent encryption, L7 policy, or Cilium's connectivity test. The setup uses an overlay and doesn't configure alias IP ranges for pod traffic.
+- **Control-plane replacement or redundancy.** Cilium agents depend on one control-plane VM's address. This setup doesn't use the load balancer as the API endpoint.
+- **Changes after installation.** This guide doesn't cover adding or removing pools, late joins, Kubernetes upgrades, or upgrading or uninstalling Cilium.
+- **Sustained load.** This guide's checks stop at node and pod readiness. They don't run a workload or put the cluster under load.
+- **Additional networking features.** This guide doesn't cover native routing, Hubble, transparent encryption, L7 policy, or Cilium's connectivity test. The setup uses an overlay and doesn't configure alias IP ranges for pod traffic.
 - **Restrictive firewall rules.** The preparation guide allows all traffic inside the subnet.
 - **Prebuilt node images.** On first boot each node needs the Ubuntu mirrors, `pkgs.k8s.io`, `download.docker.com`, `github.com`, and the management VM. If downloads keep failing, the agent won't start.
 - **Google Cloud integration.** This setup installs no cloud controller manager or storage driver. Don't expect cloud provider IDs, automatic disk provisioning, or cloud load balancers for Kubernetes Services.

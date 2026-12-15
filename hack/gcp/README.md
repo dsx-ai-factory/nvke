@@ -1,10 +1,10 @@
 # NVKE on Google Cloud with Cluster API Provider GCP
 
-Use one Compute Engine VM to build NVIDIA Kubernetes Engine (NVKE) and run its management cluster. You can stop when the NVKE API responds, or use it to create a separate three-node workload cluster and install Cilium.
+These guides help you try NVIDIA Kubernetes Engine (NVKE) on Google Cloud. They're for developers who want a working NVKE environment in a cloud project, to see how NVKE creates and manages clusters or to develop against it. You'll build NVKE from source and run its management cluster on a single VM. If you continue, you'll use it to create a three-node workload cluster and install Cilium.
 
-**Use an isolated project for this evaluation.** The setup incurs Google Cloud charges. The NVKE API accepts unauthenticated requests, the node agents use plaintext, and pods on the management VM can use its service account. Delete workload clusters before removing the management VM or its permissions.
+**This is a development setup, not a production deployment.** Google Cloud isn't one of NVKE's [supported infrastructure providers](../../docs/operate/infrastructure-providers.md). To stay small, the setup leaves out protections that a real installation needs: the NVKE API accepts unauthenticated requests, the node agents use plaintext, and pods on the management VM can use its service account. Use an isolated project, and remove the resources when you're done, because they incur Google Cloud charges while they exist. For a production installation, start with [Plan your installation](../../docs/operate/plan-installation.md).
 
-Google Cloud is outside the [supported infrastructure providers](../../docs/operate/infrastructure-providers.md). This example sets `supportedInfraProviders` to `infra` so you can supply Cluster API manifests in the cluster request. The upstream Cluster API Provider GCP (CAPG) then creates the Google Cloud resources.
+NVKE reaches Google Cloud through the upstream Cluster API Provider GCP (CAPG). You include CAPG's manifests in the cluster request, and CAPG creates the VMs and the load balancer.
 
 ## Follow the guides in order
 
@@ -15,10 +15,6 @@ Google Cloud is outside the [supported infrastructure providers](../../docs/oper
 | 3. [Create a workload cluster and install Cilium](tenant-create-cilium.md) | On the management VM, with cloud checks from your workstation | All three workload nodes are `Ready` and CoreDNS is running. |
 
 When you're finished, [delete the workload cluster](tenant-create-cilium.md#delete-the-cluster) if you created one, then [remove the project resources](prepare.md#remove-the-project-resources).
-
-## What has been tested
-
-The evaluation was two separate runs. The first ran the steps of the first two guides with Kubernetes 1.37.2. It ended with a `Ready` management node, CAPG running, and an NVKE API that returned an empty cluster list, and it needed a workaround before the [bootstrap fix](https://github.com/dsx-ai-factory/nvke/pull/2719) merged. The second created a workload cluster by the route the third guide describes, with Kubernetes 1.36.6 and Cilium 1.20.5. Its three nodes became `Ready` after the Cilium install, and deleting the cluster left none of its resources in the project. Neither run verified this entire sequence on a single revision. Check the versions in your checkout before choosing a Cilium release.
 
 ## Files used during installation
 

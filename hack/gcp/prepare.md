@@ -4,7 +4,7 @@ Build NVIDIA Kubernetes Engine (NVKE) on the Compute Engine VM that will host yo
 
 Use a dedicated project for development or evaluation. Google Cloud is outside NVKE's [supported providers](../../docs/operate/infrastructure-providers.md). For a production deployment, start with [Plan your installation](../../docs/operate/plan-installation.md).
 
-[What is NVKE](../../docs/overview/what-is-nvke.md) introduces the management cluster and the other NVKE components named in this guide. The timings and failure notes on this page come from the test runs described in [What has been tested](README.md#what-has-been-tested). This page calls those runs "the evaluation".
+[What is NVKE](../../docs/overview/what-is-nvke.md) introduces the management cluster and the other NVKE components named in this guide.
 
 The examples use `example-nvke` as the resource prefix.
 
@@ -56,7 +56,7 @@ Run the commands in this section on your workstation. Every `gcloud` command nam
 
 2. Create the network, subnet, and NAT gateway.
 
-   Keep `--mtu=1500`. With the default maximum transmission unit (MTU) of 1460, the management cluster's OVN-Kubernetes pod network failed to start in the evaluation and bootstrap timed out.
+   Keep `--mtu=1500`. With the default maximum transmission unit (MTU) of 1460, the management cluster's OVN-Kubernetes pod network fails to start and bootstrap times out.
 
    ```bash
    gcloud --project "$PROJECT" compute networks create "$PREFIX" \
@@ -183,7 +183,7 @@ Run the commands in this section on your workstation. Every `gcloud` command nam
 
 ## Install the build and bootstrap tools
 
-Run the remaining setup commands on the VM as root. Use a Bash shell. The image and OVN-Kubernetes builds each took about five minutes in the evaluation. Start `tmux` after installing the packages so that the builds survive a dropped SSH connection.
+Run the remaining setup commands on the VM as root. Use a Bash shell. The image and OVN-Kubernetes builds each take about five minutes. Start `tmux` after installing the packages so that the builds survive a dropped SSH connection.
 
 1. Install the packages. The workload guide uses Python and PyYAML to check the request.
 

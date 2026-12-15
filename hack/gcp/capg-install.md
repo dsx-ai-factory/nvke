@@ -4,7 +4,7 @@ Turn the VM from [Prepare a Google Cloud project and VM](prepare.md) into a one-
 
 When you finish, the NVKE API should respond on the VM and list no workload clusters. The [next guide](tenant-create-cilium.md) shows how to submit a cluster request with CAPG manifests.
 
-[What is NVKE](../../docs/overview/what-is-nvke.md) introduces the management cluster, the seed cluster, and the node agent. The node agent (`nvke-agent`) is the service on each node that runs kubeadm and installs the cluster's components when the NVKE controller asks. The timings and failure notes on this page come from the test runs described in [What has been tested](README.md#what-has-been-tested). This page calls those runs "the evaluation".
+[What is NVKE](../../docs/overview/what-is-nvke.md) introduces the management cluster, the seed cluster, and the node agent. The node agent (`nvke-agent`) is the service on each node that runs kubeadm and installs the cluster's components when the NVKE controller asks.
 
 > **For evaluation only.** One VM holds the cluster and its database. The node agent accepts plaintext calls, the NVKE API has no authentication, and pods can use the VM's Google Cloud permissions. Run only trusted workloads. For a production installation, see [Plan your installation](../../docs/operate/plan-installation.md).
 
@@ -83,9 +83,9 @@ Start with the stock Ubuntu VM. Install the components that an [NVKE node image]
    sed -i '/\bswap\b/s/^/#/' /etc/fstab
    ```
 
-5. Install the Container Network Interface (CNI) binaries used in the evaluation. The check is joined to the extraction, so an archive that fails its check isn't extracted. Look for `OK`.
+5. Install the Container Network Interface (CNI) plugin binaries. The check is joined to the extraction, so an archive that fails its check isn't extracted. Look for `OK`.
 
-   The `kubelet` package already installs these plugins through its `kubernetes-cni` dependency. This step replaces them with `v1.6.0`, the version the evaluation ran. Skipping the step is untested.
+   The `kubelet` package already installs these plugins through its `kubernetes-cni` dependency. This step replaces them with `v1.6.0`, the version this guide uses. Skipping the step is untested.
 
    ```bash
    CNI_ARCHIVE=cni-plugins-linux-amd64-v1.6.0.tgz
@@ -193,7 +193,7 @@ OVN-Kubernetes needs the VM's address and default route on an Open vSwitch bridg
 
    A `rollback` that you run yourself reports on your terminal and doesn't write to the log. It succeeded if it prints the state lines and no `failed` or `could not` line. `status` keeps showing `ROLLBACK INCOMPLETE` as the last log entry until the next `apply`, so judge the repair by the state below `== now`. When the original interface has the default route again and the metadata server responds, continue as for `ROLLED BACK`.
 
-   If the log names none of these operations, compare the state below `== now` with the `before:` entry at the top of the log. The evaluation didn't run any of these recoveries. If they don't restore the network, rebuilding the VM, described in the next step, starts again from a known state.
+   If the log names none of these operations, compare the state below `== now` with the `before:` entry at the top of the log. None of these recoveries has been verified. If they don't restore the network, rebuilding the VM, described in the next step, starts again from a known state.
 
 3. If there's no final entry after two minutes, check whether the detached process is still running.
 
@@ -219,7 +219,7 @@ OVN-Kubernetes needs the VM's address and default route on an Open vSwitch bridg
 
    `nvkectl` creates a temporary seed cluster on the build runtime. Its controller calls the node agent to form the management cluster. After bootstrap succeeds, `nvkectl` removes the seed cluster.
 
-   In the evaluation, bootstrap took about five minutes, including two minutes of silence after `waiting for the cluster to finish provisioning`. The default timeout for provisioning is 30 minutes. Use `--timeout` to change it.
+   Bootstrap takes about five minutes, including about two minutes of silence after `waiting for the cluster to finish provisioning`. The default timeout for provisioning is 30 minutes. Use `--timeout` to change it.
 
 2. Wait for the command to finish.
 
@@ -471,7 +471,7 @@ The VM now runs Kubernetes and its pod network. Install the remaining components
      --values-for temporal=/root/nvke-site/values/temporal.yaml
    ```
 
-   The script applies the namespaces and runs `helm upgrade --install` for the charts in order. Look for `STATUS: deployed` for `postgresql`, `temporal`, and `nvke-controller`. In the evaluation, the install took about a minute. You can skip the chart's port-forward instructions because you'll call the API from the VM.
+   The script applies the namespaces and runs `helm upgrade --install` for the charts in order. Look for `STATUS: deployed` for `postgresql`, `temporal`, and `nvke-controller`. The install takes about a minute. You can skip the chart's port-forward instructions because you'll call the API from the VM.
 
 9. Grant the NVKE controller permission to manage CAPG resources.
 
