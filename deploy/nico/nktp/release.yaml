@@ -14,7 +14,7 @@
 # Installing it first also means the rest of the install is observed.
 chart:
   name: nktp
-  version: "0.2.0"
+  version: "0.4.0"
   repository: https://helm.ngc.nvidia.com/nvidia
 release:
   name: nktp
