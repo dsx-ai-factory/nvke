@@ -104,7 +104,7 @@ VAULT_NAMESPACE=nvke \
 unset VAULT_TOKEN
 ```
 
-Run once by an operator with an admin token. It prepares a Vault or OpenBao namespace so the controller can give each cluster's control-plane node agents their own login role and policy there. Nothing uses it yet; the controller settings land in a later change of [#2566](https://github.com/dsx-ai-factory/nvke/issues/2566).
+Run once by an operator with an admin token. It prepares a Vault or OpenBao namespace so the controller can give each cluster's control-plane node agents their own login role and policy there. The controller chart's `pki` values describe the namespace, but nothing uses them yet; that lands in a later change of [#2566](https://github.com/dsx-ai-factory/nvke/issues/2566).
 
 Requirements:
 
@@ -115,6 +115,16 @@ Requirements:
 In that namespace it creates the PKI mount `nvke-pki` with the root issuer `nvke-root` (EC P-384, 10 years, `max_path_length` 1), the JWT auth mount `nvke-jwt`, the controller's login role `nvke-controller` and its policy `nvke-controller-manage`. That policy names only the per-cluster `nvke-cluster-*` agent roles and policies. `--jwks-ca-file` is the CA for fetching the JWKS. Never add the root to a trust store.
 
 Running it again creates whatever is missing, sets the PKI mount's `max_lease_ttl` to 10 years, and rewrites the JWT config, the policy and the role.
+
+Then read back the two values that pin the root, with the same `VAULT_ADDR`, `VAULT_NAMESPACE` and a token that can read `nvke-pki`:
+
+```bash
+vault read -field=issuer_id nvke-pki/issuer/nvke-root    # pki.rootIssuerID
+vault read -field=certificate nvke-pki/issuer/nvke-root |
+  openssl x509 -outform der | openssl dgst -sha384 -r | cut -d' ' -f1    # pki.rootCertSHA384
+```
+
+The first is the issuer's ID, a UUID; the controller refuses the name `nvke-root`, which can be moved to another issuer. The second is the SHA-384 of the root certificate's DER, 96 hex characters, which every node checks each signed CA against. Set them in the controller chart with `pki.enabled: true`, `pki.vault.address` (`VAULT_ADDR`, https only), `pki.vault.namespace` (`VAULT_NAMESPACE`), and `pki.vault.caBundle` if Vault's certificate is not signed by a system root. `pki.vault.jwtAuthMount`, `pki.vault.pkiMount` and `pki.agentAudience` default to what the script creates.
 
 The test suite runs against OpenBao 2.7.2, pinned in `make/tool-versions.mk`. [`make -C deploy test`](#test) runs it through `make -C controller test-vault-pki`.
 

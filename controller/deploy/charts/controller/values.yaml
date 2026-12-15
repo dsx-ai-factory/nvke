@@ -896,6 +896,55 @@ teleport:
   # node userdata this controller creates. An existing site pins "nke".
   resourceGroupLabelValue: "nvke"
 
+# External PKI: each cluster's kubernetes, etcd and front-proxy CAs are
+# intermediates signed by a root in the operator's Vault or OpenBao, so every
+# cluster chains to one root you already run and audit.
+# deploy/setup-vault-pki.sh prepares the namespace. The controller does not
+# act on these settings yet (#2566).
+pki:
+  # -- Let clusters created from now on have their CAs signed by the root in
+  # Vault. Each such cluster keeps the settings it was created with, so editing
+  # the section later never moves it to another root. Turning this off stops new
+  # ones only: the controller still uses vault.address and vault.caBundle to
+  # delete an existing cluster's Vault role and policy at teardown, so leave the
+  # section configured until those clusters are gone. When true, the chart
+  # requires pki.vault.address, pki.vault.namespace, pki.rootIssuerID and
+  # pki.rootCertSHA384.
+  enabled: false
+  vault:
+    # -- Vault's https://host[:port]. Required when pki.enabled is true.
+    address: ""
+    # -- The namespace setup-vault-pki.sh prepared. It is dedicated to NVKE so
+    # the controller's write access reaches nothing else in your Vault, which
+    # is why the root namespace is refused. Required when pki.enabled is true.
+    namespace: ""
+    # -- Set when Vault's HTTPS certificate comes from a private CA; empty uses
+    # the system roots. It secures only the connection to Vault and is not the
+    # PKI root.
+    caBundle: ""
+    # -- Change only for a Vault prepared without setup-vault-pki.sh.
+    jwtAuthMount: "nvke-jwt"
+    # -- Change only for a Vault prepared without setup-vault-pki.sh.
+    pkiMount: "nvke-pki"
+  # -- The issuer each cluster signs with: its Vault policy grants signing on
+  # this issuer alone. Use its ID, not the name nvke-root, because a name can be
+  # moved to another issuer and the policy would follow it:
+  # `vault read -field=issuer_id nvke-pki/issuer/nvke-root`. Required when pki.enabled is true.
+  rootIssuerID: ""
+  # -- Hex SHA-384 of the root certificate's DER. Nodes refuse a signed CA that
+  # does not chain to this root, so a misconfigured Vault cannot hand a cluster
+  # a CA from another one. Required when pki.enabled is true.
+  rootCertSHA384: ""
+  # -- Audience each cluster's Vault login role is bound to. The controller
+  # never accepts it, so a token sent to Vault cannot be replayed against the
+  # controller. setup-vault-pki.sh allows only nvke:pki:agent; change both together.
+  agentAudience: "nvke:pki:agent"
+  # -- How long a cluster runs before its CAs expire. At least 720h (30 days),
+  # because a cluster's CAs are not meant to be rotated more often than
+  # monthly, and at most 87600h, the PKI mount's maximum, because Vault would
+  # silently shorten a longer one.
+  caTTL: "43800h"
+
 # Read-only credential inventory is independent of automated renewal.
 credentialMonitoring:
   # -- Enable read-only node certificate and direct tenant API CSR observations independently of renewal. When false, the inspection and CSR availability alerts and the stale and failed CSR alerts are suppressed, because nothing observes those series.

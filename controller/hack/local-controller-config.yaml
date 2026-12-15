@@ -129,3 +129,17 @@ apiAuthz:
   authorizer:
     localBundle:
       dir: ""
+# Off for host-local runs. To have Vault sign each cluster's CAs, set enabled
+# and fill in what deploy/setup-vault-pki.sh prepared.
+pki:
+  enabled: false
+  vault:
+    address: ""
+    namespace: ""
+    caBundle: ""
+    jwtAuthMount: nvke-jwt
+    pkiMount: nvke-pki
+  rootIssuerID: ""
+  rootCertSHA384: ""
+  agentAudience: nvke:pki:agent
+  caTTL: 43800h

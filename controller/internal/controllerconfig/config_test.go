@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllerconfig"
@@ -181,7 +182,7 @@ apiAuth:
   audiences: []
   issuers: []
   permissive: false
-`
+` + enabledPKI
 
 	cfg, err := controllerconfig.Load(writeConfig(t, full))
 	require.NoError(t, err)
@@ -219,6 +220,17 @@ apiAuth:
 
 	assert.True(t, cfg.Teleport.Enabled)
 	assert.Equal(t, "prod", cfg.Teleport.Environment)
+
+	assert.Equal(t, controllerconfig.PKIConfig{
+		Enabled: true,
+		Vault: controllerconfig.PKIVaultConfig{
+			Address: "https://vault.example.com:8200", Namespace: "nvke", JWTAuthMount: "nvke-jwt", PKIMount: "nvke-pki",
+		},
+		RootIssuerID:   exampleIssuerID,
+		RootCertSHA384: exampleRootSHA384,
+		AgentAudience:  "nvke:pki:agent",
+		CATTL:          metav1.Duration{Duration: 43800 * time.Hour},
+	}, cfg.PKI)
 }
 
 func TestLoadPathContract(t *testing.T) {

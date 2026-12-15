@@ -137,6 +137,33 @@ func TestRenderedChart(t *testing.T) {
 				require.Equal(t, uint32(4294967000), cfg.KubeVip.StaticPeerASN)
 			}
 
+			switch filepath.Base(render) {
+			case "pki.yaml":
+				require.Equal(t, controllerconfig.PKIConfig{
+					Enabled: true,
+					Vault: controllerconfig.PKIVaultConfig{
+						Address: "https://vault.example.test:8200", Namespace: "nvke", JWTAuthMount: "nvke-jwt", PKIMount: "nvke-pki",
+					},
+					RootIssuerID:   "0b9d2a4e-6c1f-4e8a-9d3b-7f2c5a1e8b40",
+					RootCertSHA384: strings.Repeat("0123456789abcdef", 6),
+					AgentAudience:  "nvke:pki:agent",
+					CATTL:          metav1.Duration{Duration: 8760 * time.Hour},
+				}, fromFile.PKI)
+			case "pki-empty-defaults.yaml":
+				require.True(t, fromFile.PKI.Enabled)
+				require.Equal(t, "nvke-jwt", fromFile.PKI.Vault.JWTAuthMount)
+				require.Equal(t, "nvke-pki", fromFile.PKI.Vault.PKIMount)
+				require.Equal(t, "nvke:pki:agent", fromFile.PKI.AgentAudience)
+				require.Equal(t, 43800*time.Hour, fromFile.PKI.CATTL.Duration)
+			case "pki-off.yaml":
+				require.False(t, fromFile.PKI.Enabled)
+				require.Equal(t, "https://vault.example.test:8200", fromFile.PKI.Vault.Address)
+				require.Equal(t, "nvke", fromFile.PKI.Vault.Namespace)
+				require.Equal(t, "0b9d2a4e-6c1f-4e8a-9d3b-7f2c5a1e8b40", fromFile.PKI.RootIssuerID)
+			case "defaults.yaml":
+				require.False(t, fromFile.PKI.Enabled)
+			}
+
 			if filepath.Base(render) == "dev-without-vip.yaml" {
 				require.True(t, cfg.AllowControlPlaneWithoutVIP)
 			}

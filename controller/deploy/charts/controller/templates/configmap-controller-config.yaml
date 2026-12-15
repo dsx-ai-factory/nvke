@@ -182,3 +182,26 @@ data:
       authorizer:
         localBundle:
           dir: {{ if $authz.enabled }}{{ include "controller.apiAuthz.mountPath" . | quote }}{{ else }}""{{ end }}
+    {{- /*
+    External PKI. pki.enabled only decides whether new clusters may ask for
+    it, so the rest renders what values.yaml holds either way: clusters created
+    while it was on keep reaching Vault through vault.address and
+    vault.caBundle until they are deleted. With pki.enabled, vault.address,
+    vault.namespace, rootIssuerID and rootCertSHA384 are required.
+    Unlike the other strings, caBundle is not trimmed: it is a multi-line PEM,
+    and the controller accepts whitespace around it.
+    */}}
+    {{- $pki := .Values.pki | default dict }}
+    {{- $pkiVault := $pki.vault | default dict }}
+    pki:
+      enabled: {{ if $pki.enabled }}true{{ else }}false{{ end }}
+      vault:
+        address: {{ $v := trim ($pkiVault.address | default "") }}{{ if $pki.enabled }}{{ $v = required "pki.vault.address is required when pki.enabled is true" $v }}{{ end }}{{ $v | quote }}
+        namespace: {{ $v := trim ($pkiVault.namespace | default "") }}{{ if $pki.enabled }}{{ $v = required "pki.vault.namespace is required when pki.enabled is true" $v }}{{ end }}{{ $v | quote }}
+        caBundle: {{ $pkiVault.caBundle | default "" | toJson }}
+        jwtAuthMount: {{ trim ($pkiVault.jwtAuthMount | default "") | default "nvke-jwt" | quote }}
+        pkiMount: {{ trim ($pkiVault.pkiMount | default "") | default "nvke-pki" | quote }}
+      rootIssuerID: {{ $v := trim ($pki.rootIssuerID | default "") }}{{ if $pki.enabled }}{{ $v = required "pki.rootIssuerID is required when pki.enabled is true" $v }}{{ end }}{{ $v | quote }}
+      rootCertSHA384: {{ $v := trim ($pki.rootCertSHA384 | default "") }}{{ if $pki.enabled }}{{ $v = required "pki.rootCertSHA384 is required when pki.enabled is true" $v }}{{ end }}{{ $v | quote }}
+      agentAudience: {{ trim ($pki.agentAudience | default "") | default "nvke:pki:agent" | quote }}
+      caTTL: {{ trim (toString ($pki.caTTL | default "")) | default "43800h" | quote }}
