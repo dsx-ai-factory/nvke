@@ -103,12 +103,8 @@ func TestUnit_ExchangeSubjectRejectsUnsupportedSource(t *testing.T) {
 		"unrelated workload": {path: "/nke-service/nke-controller", wantErr: "invalid local SPIFFE identity path"},
 		"legacy node agent":  {path: "/host/45f59791-87df-4e85-9430-e565166ad020", wantErr: "invalid local SPIFFE identity path"},
 		"unpaired suffix":    {path: "/tenant/nke/service/nvke-controller/bm/cwe/role", wantErr: "complete type/ID pairs"},
-		"a cluster but no host": {
-			path: "/tenant/nke/service/cp-node-agent/cluster/4f6c1c1e-0000-4000-8000-000000000001", wantErr: "unsupported resource type",
-		},
-		"a cluster ahead of a non-host": {
-			path: "/tenant/nke/service/cp-node-agent/cluster/c1/process/agent", wantErr: "unsupported resource type",
-		},
+		"a repeated type":    {path: "/tenant/nke/service/cp-node-agent/bm/a/bm/b", wantErr: `duplicate resource type "bm"`},
+		"an invalid type":    {path: "/tenant/nke/service/cp-node-agent/_bm/a", wantErr: "invalid resource pair"},
 	}
 	for name, params := range tests {
 		t.Run(name, func(t *testing.T) {
