@@ -296,10 +296,11 @@ helm_install() {
 # skip_create_if_absent; under --dry-run it is reported and the install goes on.
 guard_postgres_release() {
   local release="$1" namespace="$2" out
-  if ! out="$(kubectl_read -n "${namespace}" get statefulset --ignore-not-found \
-    -l "app.kubernetes.io/instance=${release},app.kubernetes.io/name=postgresql" -o name)"; then
-    [[ -n "${DRY_RUN}" ]] || die "cannot tell whether release ${release} in ${namespace} still runs a PostgreSQL StatefulSet: ${out}"
-    log "cannot probe release ${release} in ${namespace} for a PostgreSQL StatefulSet (${out})"
+  # stdout only: a warning on a successful query goes to stderr, not into out.
+  if ! out="$(kubectl ${KUBECONFIG_PATH:+--kubeconfig "${KUBECONFIG_PATH}"} -n "${namespace}" get statefulset \
+    --ignore-not-found -l "app.kubernetes.io/instance=${release},app.kubernetes.io/name=postgresql" -o name)"; then
+    [[ -n "${DRY_RUN}" ]] || die "cannot tell whether release ${release} in ${namespace} still runs a PostgreSQL StatefulSet"
+    log "cannot probe release ${release} in ${namespace} for a PostgreSQL StatefulSet"
     return 0
   fi
   [[ -z "${out}" ]] || die "release ${release} in namespace ${namespace} runs ${out}, from the previous PostgreSQL chart.
