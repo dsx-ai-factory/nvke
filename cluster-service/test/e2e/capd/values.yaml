@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+manager:
+  infrastructureTemplateConfigMap: cluster-service-infra-templates
+  nvkeController:
+    endpoint: http://nvke-controller.nvke-controller.svc.cluster.local:8080/api
+    tokenSecret:
+      name: cluster-service-e2e-manager-token
+tenantAPI:
+  enabled: true
+  auth:
+    configMap:
+      name: cluster-service-tenant-auth
+operatorAPI:
+  enabled: true
+  auth:
+    configMap:
+      name: cluster-service-operator-auth

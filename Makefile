@@ -764,6 +764,19 @@ test-e2e-backend-ci: ## Run a backend E2E suite (CAPD by default) with local con
 test-e2e-backend-local: ## Run the CAPD E2E suite the way a developer does. macOS uses Colima, Linux uses the host Docker daemon.
 	./controller/hack/local-backend-e2e.sh
 
+# The lane settings match .github/workflows/capd-cluster-service-e2e.yml. The environment overrides each one.
+# The node image has its own tag because a post-init CNI image must not replace the :local one.
+.PHONY: test-e2e-cluster-service-local
+test-e2e-cluster-service-local: export LOCAL_NKE_E2E_PROVIDERS ?= ["capi_core","bgp-containers","capd","capd-reboot-controller",{"cluster-service":"../cluster-service/test/e2e/capd"}]
+test-e2e-cluster-service-local: export LOCAL_NKE_E2E_LABEL_FILTER ?= cluster-service
+test-e2e-cluster-service-local: export INSTALL_CNI_AFTER_INIT ?= true
+test-e2e-cluster-service-local: export CAPD_NODE_IMAGE ?= cwe-capd-kindest-node:cluster-service-post-init
+test-e2e-cluster-service-local: export CAPD_KINDEST_NODE_IMAGE ?= $(CAPD_NODE_IMAGE)
+test-e2e-cluster-service-local: export LOCAL_NKE_E2E_KUBECONFIG ?= $(CURDIR)/controller/.local/cluster-service-inspect/kubeconfig
+test-e2e-cluster-service-local: ## Run the Cluster Service cluster and node pool journey on CAPD the way a developer does.
+	mkdir -p -m 700 "$(dir $(LOCAL_NKE_E2E_KUBECONFIG))"
+	./controller/hack/local-backend-e2e.sh
+
 ##@ Security
 
 .PHONY: secrets-check
