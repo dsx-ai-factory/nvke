@@ -215,8 +215,8 @@ func (r *renderer) site() {
 	// postgresql and temporal read the one password from the same Secret.
 	postgresql := map[string]any{"auth": map[string]any{"existingSecret": databaseSecret}}
 	if cs.Mirror != "" {
-		// The chart refuses an image outside its own registry unless told so.
-		postgresql["global"] = map[string]any{"imageRegistry": cs.Mirror, "security": map[string]any{"allowInsecureImages": true}}
+		// The chart has no registry key; the digest it pins still selects the image.
+		postgresql["image"] = map[string]any{"repository": cs.Mirror + "/library/postgres"}
 	}
 	r.siteValues("postgresql", postgresql)
 	temporal := map[string]any{"server": map[string]any{"config": map[string]any{"persistence": map[string]any{
