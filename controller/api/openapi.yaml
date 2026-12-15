@@ -3517,13 +3517,15 @@ components:
           type: array
           items:
             type: string
-          description: Commands run in order before the controller's bootstrap commands.
+          description: Commands run in order before the controller's node bootstrap commands.
           x-go-type-skip-optional-pointer: true
         postBootstrapCommands:
           type: array
           items:
             type: string
-          description: Commands run in order after the controller's bootstrap commands.
+          description: |
+            Commands run in order after the controller's node bootstrap commands and before
+            Kubernetes bootstrap.
           x-go-type-skip-optional-pointer: true
 
     NicoNodePoolProviderUpdate:
@@ -3588,14 +3590,14 @@ components:
             type: string
           description: |
             Replaces the list; [] clears it. Commands run in order before the controller's
-            bootstrap commands.
+            node bootstrap commands.
         postBootstrapCommands:
           type: array
           items:
             type: string
           description: |
             Replaces the list; [] clears it. Commands run in order after the controller's
-            bootstrap commands.
+            node bootstrap commands and before Kubernetes bootstrap.
 
     NicoNodeSetProvider:
       type: object
@@ -3648,13 +3650,15 @@ components:
           type: array
           items:
             type: string
-          description: Commands run in order before the controller's bootstrap commands.
+          description: Commands run in order before the controller's node bootstrap commands.
           x-go-type-skip-optional-pointer: true
         postBootstrapCommands:
           type: array
           items:
             type: string
-          description: Commands run in order after the controller's bootstrap commands.
+          description: |
+            Commands run in order after the controller's node bootstrap commands and before
+            Kubernetes bootstrap.
           x-go-type-skip-optional-pointer: true
 
     LaunchLayerSecurityGroupRefs:
@@ -3911,13 +3915,15 @@ components:
           type: array
           items:
             type: string
-          description: Commands run in order before the controller's bootstrap commands.
+          description: Commands run in order before the controller's node bootstrap commands.
           x-go-type-skip-optional-pointer: true
         postBootstrapCommands:
           type: array
           items:
             type: string
-          description: Commands run in order after the controller's bootstrap commands.
+          description: |
+            Commands run in order after the controller's node bootstrap commands and before
+            Kubernetes bootstrap.
           x-go-type-skip-optional-pointer: true
 
     NicoControlPlaneProviderCreate:
@@ -3986,13 +3992,15 @@ components:
           type: array
           items:
             type: string
-          description: Commands run in order before the controller's bootstrap commands.
+          description: Commands run in order before the controller's node bootstrap commands.
           x-go-type-skip-optional-pointer: true
         postBootstrapCommands:
           type: array
           items:
             type: string
-          description: Commands run in order after the controller's bootstrap commands.
+          description: |
+            Commands run in order after the controller's node bootstrap commands and before
+            Kubernetes bootstrap.
           x-go-type-skip-optional-pointer: true
 
     NicoControlPlaneProviderUpdate:
@@ -4062,14 +4070,15 @@ components:
             type: string
           description: |
             Replaces the list; [] clears it. Commands run in order before the controller's
-            bootstrap commands. Changing it starts a control-plane rollout.
+            node bootstrap commands. Changing it starts a control-plane rollout.
         postBootstrapCommands:
           type: array
           items:
             type: string
           description: |
             Replaces the list; [] clears it. Commands run in order after the controller's
-            bootstrap commands. Changing it starts a control-plane rollout.
+            node bootstrap commands and before Kubernetes bootstrap. Changing it starts a
+            control-plane rollout.
 
     LaunchLayerControlPlaneProvider:
       type: object

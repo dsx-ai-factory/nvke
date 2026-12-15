@@ -1229,10 +1229,11 @@ type NicoControlPlaneProvider struct {
 	// IpxeScript iPXE script that boots the control-plane nodes.
 	IpxeScript string `json:"ipxeScript,omitempty"`
 
-	// PostBootstrapCommands Commands run in order after the controller's bootstrap commands.
+	// PostBootstrapCommands Commands run in order after the controller's node bootstrap commands and before
+	// Kubernetes bootstrap.
 	PostBootstrapCommands []string `json:"postBootstrapCommands,omitempty"`
 
-	// PreBootstrapCommands Commands run in order before the controller's bootstrap commands.
+	// PreBootstrapCommands Commands run in order before the controller's node bootstrap commands.
 	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 
 	// Release Name of a release the Operator has supplied to the management plane.
@@ -1266,10 +1267,11 @@ type NicoControlPlaneProviderCreate struct {
 	// IpxeScript iPXE script that boots the control-plane nodes.
 	IpxeScript string `json:"ipxeScript,omitempty"`
 
-	// PostBootstrapCommands Commands run in order after the controller's bootstrap commands.
+	// PostBootstrapCommands Commands run in order after the controller's node bootstrap commands and before
+	// Kubernetes bootstrap.
 	PostBootstrapCommands []string `json:"postBootstrapCommands,omitempty"`
 
-	// PreBootstrapCommands Commands run in order before the controller's bootstrap commands.
+	// PreBootstrapCommands Commands run in order before the controller's node bootstrap commands.
 	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 
 	// Release Name of a release the Operator has supplied to the management plane.
@@ -1306,11 +1308,12 @@ type NicoControlPlaneProviderUpdate struct {
 	IpxeScript *string `json:"ipxeScript,omitempty"`
 
 	// PostBootstrapCommands Replaces the list; [] clears it. Commands run in order after the controller's
-	// bootstrap commands. Changing it starts a control-plane rollout.
+	// node bootstrap commands and before Kubernetes bootstrap. Changing it starts a
+	// control-plane rollout.
 	PostBootstrapCommands *[]string `json:"postBootstrapCommands,omitempty"`
 
 	// PreBootstrapCommands Replaces the list; [] clears it. Commands run in order before the controller's
-	// bootstrap commands. Changing it starts a control-plane rollout.
+	// node bootstrap commands. Changing it starts a control-plane rollout.
 	PreBootstrapCommands *[]string `json:"preBootstrapCommands,omitempty"`
 
 	// Release Name of a release. Changing it starts a control-plane rollout. An empty
@@ -1354,10 +1357,11 @@ type NicoNodePoolProvider struct {
 	// NvLinkLogicalPartitionID NVLink logical partition. An update can set or replace it, which creates a new NodeSet.
 	NvLinkLogicalPartitionID *openapi_types.UUID `json:"nvLinkLogicalPartitionID,omitempty"`
 
-	// PostBootstrapCommands Commands run in order after the controller's bootstrap commands.
+	// PostBootstrapCommands Commands run in order after the controller's node bootstrap commands and before
+	// Kubernetes bootstrap.
 	PostBootstrapCommands []string `json:"postBootstrapCommands,omitempty"`
 
-	// PreBootstrapCommands Commands run in order before the controller's bootstrap commands.
+	// PreBootstrapCommands Commands run in order before the controller's node bootstrap commands.
 	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 
 	// Release Name of a release the Operator has supplied to the management plane.
@@ -1400,11 +1404,11 @@ type NicoNodePoolProviderUpdate struct {
 	NvLinkLogicalPartitionID *openapi_types.UUID `json:"nvLinkLogicalPartitionID,omitempty"`
 
 	// PostBootstrapCommands Replaces the list; [] clears it. Commands run in order after the controller's
-	// bootstrap commands.
+	// node bootstrap commands and before Kubernetes bootstrap.
 	PostBootstrapCommands *[]string `json:"postBootstrapCommands,omitempty"`
 
 	// PreBootstrapCommands Replaces the list; [] clears it. Commands run in order before the controller's
-	// bootstrap commands.
+	// node bootstrap commands.
 	PreBootstrapCommands *[]string `json:"preBootstrapCommands,omitempty"`
 
 	// Release Name of a release. Changing it rolls the pool's nodes to the new release. An
@@ -1447,10 +1451,11 @@ type NicoNodeSetProvider struct {
 	// NvLinkLogicalPartitionID NVLink logical partition that nodes in this node set attach to.
 	NvLinkLogicalPartitionID *openapi_types.UUID `json:"nvLinkLogicalPartitionID,omitempty"`
 
-	// PostBootstrapCommands Commands run in order after the controller's bootstrap commands.
+	// PostBootstrapCommands Commands run in order after the controller's node bootstrap commands and before
+	// Kubernetes bootstrap.
 	PostBootstrapCommands []string `json:"postBootstrapCommands,omitempty"`
 
-	// PreBootstrapCommands Commands run in order before the controller's bootstrap commands.
+	// PreBootstrapCommands Commands run in order before the controller's node bootstrap commands.
 	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 
 	// Release Name of a release the Operator has supplied to the management plane.
