@@ -198,3 +198,13 @@ waivers:
     owner: "Jonathan Meier"
     review: "2027-06-14"
     baseline: "controller/api/v0.0.82"
+  - change: "property_added"
+    path: "$.components.schemas['Node']"
+    property: "required"
+    reason: >
+      `spireAttestationMethod` becomes required on Node. Every node already
+      carries one: the column admits only tpm, joinToken and dsxImds, so the
+      field was never absent and no response changes.
+    owner: "Jonathan Meier"
+    review: "2027-06-15"
+    baseline: "controller/api/v0.0.82"

@@ -40,12 +40,14 @@ func TestAPINodeFromDBSpireAttestationMethod(t *testing.T) {
 	}
 }
 
-// TestAPINodeFromDBOmitsAnEmptyAttestationMethod pins that a node with no
-// method serializes without the field rather than with an empty string, which
-// the schema's enum does not allow.
-func TestAPINodeFromDBOmitsAnEmptyAttestationMethod(t *testing.T) {
-	encoded, err := json.Marshal(apiNodeFromDB(&db.Node{ID: uuid.New()}))
+// TestAPINodeFromDBAlwaysReportsAnAttestationMethod pins that the field is
+// required: every node carries a method, so none is ever omitted.
+func TestAPINodeFromDBAlwaysReportsAnAttestationMethod(t *testing.T) {
+	encoded, err := json.Marshal(apiNodeFromDB(&db.Node{
+		ID:                     uuid.New(),
+		SpireAttestationMethod: db.SpireAttestationMethodTPM,
+	}))
 
 	require.NoError(t, err)
-	assert.NotContains(t, string(encoded), "spireAttestationMethod")
+	assert.Contains(t, string(encoded), `"spireAttestationMethod":"tpm"`)
 }

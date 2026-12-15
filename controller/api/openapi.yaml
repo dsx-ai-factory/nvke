@@ -2667,6 +2667,7 @@ components:
         - name
         - controlPlane
         - conditions
+        - spireAttestationMethod
       properties:
         id:
           type: string
@@ -2710,7 +2711,6 @@ components:
           description: How this node's SPIRE agent attests, as NVKE recorded it.
           allOf:
             - $ref: "#/components/schemas/SpireAttestationMethod"
-          x-go-type-skip-optional-pointer: true
           x-order: 10
         conditions:
           allOf:

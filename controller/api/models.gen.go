@@ -1431,7 +1431,7 @@ type Node struct {
 	ControlPlane bool `json:"controlPlane"`
 
 	// SpireAttestationMethod How this node's SPIRE agent attests, as NVKE recorded it.
-	SpireAttestationMethod SpireAttestationMethod `json:"spireAttestationMethod,omitempty"`
+	SpireAttestationMethod SpireAttestationMethod `json:"spireAttestationMethod"`
 
 	// Conditions Lifecycle and health conditions.
 	Conditions NodeConditions `json:"conditions"`
