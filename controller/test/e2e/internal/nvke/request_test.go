@@ -230,6 +230,34 @@ func TestBuildNicoVMSNodePoolBootstrapInputs(t *testing.T) {
 	require.Equal(t, []string{"touch /run/post"}, pool.Nico.PostBootstrapCommands)
 }
 
+func TestBuildNicoVMSControlPlaneConfigBootstrapInputs(t *testing.T) {
+	owner, permissions := "root:root", "0644"
+	files := []api.CloudInitFile{{Path: "/etc/nvke-e2e/marker", Owner: &owner, Permissions: &permissions, Content: "file\n"}}
+	spec := ClusterSpec{ControlPlane: ControlPlane{Config: &ControlPlaneConfigSpec{
+		DesiredCount:          1,
+		InstanceTypeID:        uuid.NewString(),
+		VpcPrefixIDs:          []string{uuid.NewString()},
+		ConfigProfile:         "test-config",
+		IpxeScript:            "#!ipxe\nboot\n",
+		BootstrapFiles:        files,
+		PreBootstrapCommands:  []string{"set -eu"},
+		PostBootstrapCommands: []string{"touch /run/post"},
+	}}}
+
+	cfg, err := buildNicoVMSControlPlaneConfig(spec)
+	require.NoError(t, err)
+	require.NotNil(t, cfg.Nico)
+	require.Empty(t, cfg.Nico.Release)
+	require.Equal(t, "#!ipxe\nboot\n", cfg.Nico.IpxeScript)
+	require.Equal(t, files, cfg.Nico.BootstrapFiles)
+	require.Equal(t, []string{"set -eu"}, cfg.Nico.PreBootstrapCommands)
+	require.Equal(t, []string{"touch /run/post"}, cfg.Nico.PostBootstrapCommands)
+
+	spec.ControlPlane.Config.IpxeScript = ""
+	_, err = buildNicoVMSControlPlaneConfig(spec)
+	require.EqualError(t, err, "control plane config requires release or ipxeScript, and configProfile")
+}
+
 func TestCAPDNodePoolRequest(t *testing.T) {
 	clusterID := uuid.New()
 	req, err := CAPDNodePoolRequest(clusterID, NodePoolSpec{

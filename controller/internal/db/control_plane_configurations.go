@@ -133,6 +133,10 @@ type NicoControlPlaneProvider struct {
 	DiskSelectionStrategy  DiskSelectionStrategy `json:"disk_selection_strategy,omitempty"`
 	ConfigProfile          string                `json:"config_profile,omitempty"`
 	SSHKeyGroupIDs         []uuid.UUID           `json:"ssh_key_group_ids,omitempty"`
+	IpxeScript             string                `json:"ipxe_script,omitempty"`
+	BootstrapFiles         []CloudInitFile       `json:"bootstrap_files,omitempty"`
+	PreBootstrapCommands   []string              `json:"pre_bootstrap_commands,omitempty"`
+	PostBootstrapCommands  []string              `json:"post_bootstrap_commands,omitempty"`
 }
 
 type CAPIControlPlaneProvider struct {
@@ -312,6 +316,10 @@ func cloneNicoControlPlaneProvider(provider *NicoControlPlaneProvider) *NicoCont
 		DiskSelectionStrategy:  provider.DiskSelectionStrategy,
 		ConfigProfile:          provider.ConfigProfile,
 		SSHKeyGroupIDs:         append([]uuid.UUID(nil), provider.SSHKeyGroupIDs...),
+		IpxeScript:             provider.IpxeScript,
+		BootstrapFiles:         append([]CloudInitFile(nil), provider.BootstrapFiles...),
+		PreBootstrapCommands:   append([]string(nil), provider.PreBootstrapCommands...),
+		PostBootstrapCommands:  append([]string(nil), provider.PostBootstrapCommands...),
 	}
 }
 
@@ -402,6 +410,18 @@ func ComputeControlPlaneRolloutChanges(pinned, desired ControlPlaneConfigSpec) [
 		if pinnedNico.ConfigProfile != desiredNico.ConfigProfile {
 			changes = append(changes, ControlPlaneRolloutChange{Field: "configProfile", From: pinnedNico.ConfigProfile, To: desiredNico.ConfigProfile})
 		}
+		if pinnedNico.IpxeScript != desiredNico.IpxeScript {
+			changes = append(changes, ControlPlaneRolloutChange{Field: "ipxeScript", From: "previous script", To: "updated script"})
+		}
+		if !apiequality.Semantic.DeepEqual(pinnedNico.BootstrapFiles, desiredNico.BootstrapFiles) {
+			changes = append(changes, ControlPlaneRolloutChange{Field: "bootstrapFiles", From: "previous files", To: "updated files"})
+		}
+		if !apiequality.Semantic.DeepEqual(pinnedNico.PreBootstrapCommands, desiredNico.PreBootstrapCommands) {
+			changes = append(changes, ControlPlaneRolloutChange{Field: "preBootstrapCommands", From: "previous commands", To: "updated commands"})
+		}
+		if !apiequality.Semantic.DeepEqual(pinnedNico.PostBootstrapCommands, desiredNico.PostBootstrapCommands) {
+			changes = append(changes, ControlPlaneRolloutChange{Field: "postBootstrapCommands", From: "previous commands", To: "updated commands"})
+		}
 	}
 	if pinnedCAPI, err := pinned.CAPIProvider(); err == nil {
 		desiredCAPI, err := desired.CAPIProvider()
@@ -486,8 +506,8 @@ func ExtraArgsJSON(args map[string]string) string {
 
 // IsControlPlaneRolloutRequired reports whether two control-plane config snapshots
 // differ in a field that requires replacing (recycling) a control-plane node: the
-// Kubernetes version, a component's extraArgs, the release, or the config
-// profile. It is a thin predicate over ComputeControlPlaneRolloutChanges, so the
+// Kubernetes version, a component's extraArgs, the release, the config profile,
+// or the bootstrap inputs. It is a thin predicate over ComputeControlPlaneRolloutChanges, so the
 // boolean and the reported diff can never disagree. The common (unchanged) case
 // allocates nothing, since ComputeControlPlaneRolloutChanges returns a nil slice
 // when the snapshots match.
