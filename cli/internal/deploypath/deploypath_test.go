@@ -327,7 +327,7 @@ func TestRender_FromSiteSpec(t *testing.T) {
 	if items, err := Items(out); err != nil || len(items) < 2 || items[0].Name != "nvke-base-config" || items[1].Name != "site-credentials" || items[1].Type != TypeManifest {
 		t.Errorf("item list: %v %v", items, err)
 	}
-	if _, has := pg["global"]; has {
+	if _, has := pg["image"]; has {
 		t.Error("postgresql mirror keys without a mirror")
 	}
 	if dig(tp, "server", "image") != nil || tp["web"] != nil {
@@ -543,7 +543,7 @@ func TestRender_SiteSpecOptions(t *testing.T) {
 		t.Errorf("spire mirror: %v", sp)
 	}
 	pg := readValues(t, filepath.Join(out, "postgresql", SiteValuesFile))
-	if dig(pg, "global", "imageRegistry") != "mirror.example.test:5000" || dig(pg, "global", "security", "allowInsecureImages") != true {
+	if dig(pg, "image", "repository") != "mirror.example.test:5000/library/postgres" {
 		t.Errorf("postgresql mirror: %v", pg)
 	}
 	tp := readValues(t, filepath.Join(out, "temporal", SiteValuesFile))

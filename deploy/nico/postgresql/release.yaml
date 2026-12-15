@@ -9,9 +9,9 @@
 #
 # The release name is load-bearing and must stay `postgres`: nvke-deploy.sh
 # refuses to upgrade a `postgres` release built from another chart (see
-# guard_postgres_release), and the chart's fullnameOverride keeps the Service
-# at postgres-postgresql.postgres.svc.cluster.local, which both
-# ../temporal/values.yaml and ../controller/overlay.yaml address.
+# guard_postgres_release). The chart's fullnameOverride keeps the Service at
+# postgres-postgresql.postgres.svc.cluster.local, which ../temporal/values.yaml
+# and ../controller/overlay.yaml address.
 chart:
   name: postgresql
   # No version: the chart at path carries its own.

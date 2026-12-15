@@ -135,6 +135,7 @@ expect "a site without the old postgres StatefulSet installs postgresql" 'helm u
 pg_out="$(STUB_OLD_POSTGRES=1 PATH="${stubs}:${PATH}" bash "${EXECUTOR}" install --deploy-path "${NICO}" --config "${CONFIG}" --dry-run 2>&1)" && fail "a site still on the old postgres StatefulSet exited 0"
 expect "the old postgres StatefulSet stops the install" 'release postgres in namespace postgres runs statefulset.apps/postgres-postgresql, from the previous PostgreSQL chart' "${pg_out}"
 reject "and postgresql is not upgraded over it" 'helm upgrade --install postgres ' "${pg_out}"
+reject "and no item is applied before the refusal" '^=== item ' "${pg_out}"
 expect "capnico.yaml applied as committed" "kubectl apply --server-side -f ${NICO}/capnico/capnico.yaml" "${out}"
 expect "a template item is rendered by the executor when --config is given" "kubectl apply --server-side -f .*/20-nico-credentials.yaml" "${out}"
 

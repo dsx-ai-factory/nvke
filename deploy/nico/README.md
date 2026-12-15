@@ -55,6 +55,8 @@ What the node needs, all present on the reference instance type:
   `../../controller/deploy/charts/postgresql`
 - egress to `spiffe.github.io` and `go.temporal.io` (the spire-crds and temporal
   repositories), and GitHub if the spire chart is materialised there
+- egress to `docker.io` for the Postgres image, unless the stack config sets
+  `mirror`
 - for the nktp item, egress to `helm.ngc.nvidia.com` and NGC's download hosts
   `files.ngc.nvidia.com`, `xfiles.ngc.nvidia.com` and `xlfiles.ngc.nvidia.com`
   ([NGC network protocols](https://docs.nvidia.com/ngc/latest/ngc-user-guide.html#nvidia-ngc-network-protocols)),

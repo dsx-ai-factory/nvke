@@ -7,6 +7,9 @@
 # auth.existingSecret, and both of Temporal's datastores read the same one.
 # A hand install sets the SAME value on all three, or the Temporal schema
 # job crash-loops with "password authentication failed".
+# Follow release.namespace rather than the chart's default of postgres.
+namespaceOverride: ""
+
 auth:
   username: postgres
   database: postgres
