@@ -132,6 +132,8 @@ func NewServer(
 					handleError(w, logger, message, statusCode)
 				},
 			}),
+			// Listed after the validator, so it runs before it.
+			omitEmptyBody,
 		},
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			logger.Error("OpenAPI StdServer error", "error", err)
@@ -218,6 +220,19 @@ func NewServer(
 	}
 
 	return srv, nil
+}
+
+// omitEmptyBody drops the Content-Type of a request whose body is empty, so the request validator treats the body
+// as omitted. The generated handlers read a request with Content-Length 0 as having no body, but kin-openapi
+// v0.154.0 decodes an empty body that names a documented media type, so an optional JSON body sent empty, as by
+// DELETE /nodes/{nodeID} with Content-Type: application/json, was refused as invalid JSON.
+func omitEmptyBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength == 0 {
+			r.Header.Del("Content-Type")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // stdServerErrorStatus maps oapi-codegen-generated request-parsing errors to
