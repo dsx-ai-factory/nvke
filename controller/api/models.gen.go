@@ -1858,7 +1858,11 @@ type Release struct {
 // cluster's API server. `orgID` is optional. NVKE only records it, returns
 // it and labels its cluster metrics with it.
 //
-// `spireAttestationMethod` is required. It describes the attestation method used by the nodes to be adopted.
+// `spireAttestationMethod` is required and says how the nodes being
+// adopted already attest; NVKE records it against each one and does not
+// reconfigure them. `joinToken` and `dsxImds` additionally need SPIFFE
+// enabled on this controller and a node agent that attests to SPIRE,
+// which one taking its token from the metadata service does not.
 type SelfAdoptClusterRequest struct {
 	// CniPlugin The CNI the cluster runs. Defaults to ovn-kubernetes. Workers install its
 	// packages, and on ovn-kubernetes NVKE configures Open vSwitch and the OVN
@@ -1877,11 +1881,8 @@ type SelfAdoptClusterRequest struct {
 	// Nico NICo identifiers for the cluster. Fixed at creation.
 	Nico NicoClusterProvider `json:"nico"`
 
-	// SpireAttestationMethod How the adopted control-plane nodes' SPIRE agents already attest.
-	// NVKE records it against each adopted node; it does not reconfigure
-	// them.
-	//
-	// `joinToken` and `dsxImds` need SPIFFE enabled on this controller.
+	// SpireAttestationMethod How a node's SPIRE agent proves its identity to the SPIRE server. A node
+	// records this when NVKE creates or adopts it and keeps it afterwards.
 	SpireAttestationMethod SpireAttestationMethod `json:"spireAttestationMethod"`
 }
 

@@ -1281,7 +1281,11 @@ components:
         cluster's API server. `orgID` is optional. NVKE only records it, returns
         it and labels its cluster metrics with it.
 
-        `spireAttestationMethod` is required. It describes the attestation method used by the nodes to be adopted.
+        `spireAttestationMethod` is required and says how the nodes being
+        adopted already attest; NVKE records it against each one and does not
+        reconfigure them. `joinToken` and `dsxImds` additionally need SPIFFE
+        enabled on this controller and a node agent that attests to SPIRE,
+        which one taking its token from the metadata service does not.
       properties:
         name:
           type: string
@@ -1314,14 +1318,7 @@ components:
           example: true
           description: Whether the cluster encrypts Secrets in etcd.
         spireAttestationMethod:
-          description: |
-            How the adopted control-plane nodes' SPIRE agents already attest.
-            NVKE records it against each adopted node; it does not reconfigure
-            them.
-
-            `joinToken` and `dsxImds` need SPIFFE enabled on this controller.
-          allOf:
-            - $ref: "#/components/schemas/SpireAttestationMethod"
+          $ref: "#/components/schemas/SpireAttestationMethod"
     NodeAgentConfig:
       description: Desired control-plane node-agent configuration.
       type: object

@@ -73,12 +73,17 @@ func resolveAdoptedAttestationMethod(requested string, profile db.Node) (db.Spir
 	case db.SpireAttestationMethodTPM:
 		// A TPM needs nothing from this controller, so it is always recordable.
 	case db.SpireAttestationMethodJoinToken, db.SpireAttestationMethodDSXIMDS:
-		// Both reach this controller's SPIRE server, which it has only with SPIFFE on.
-		candidate := profile
-		candidate.SpireAttestationMethod = method
-		if !candidate.NeedsSpireAgent() {
+		// Both need a SPIRE agent, which is db.Node.NeedsSpireAgent. Reported as
+		// its two conditions so the 400 names the one that actually failed.
+		switch {
+		case !profile.SpiffeEnabled:
 			return "", newBadRequestErrorf(
 				"spireAttestationMethod %q needs SPIFFE enabled on this controller", method,
+			)
+		case profile.UsesMetadataServiceToken():
+			return "", newBadRequestErrorf(
+				"spireAttestationMethod %q needs a SPIRE agent, which this controller's "+
+					"metadataService node-agent token source does not use", method,
 			)
 		}
 	default:

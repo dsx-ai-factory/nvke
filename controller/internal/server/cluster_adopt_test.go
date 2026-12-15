@@ -323,6 +323,12 @@ func TestRejectAdoptedSettingChanges(t *testing.T) {
 func TestResolveAdoptedAttestationMethod(t *testing.T) {
 	spiffeOn := db.Node{SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodDSXIMDS}
 	spiffeOff := db.Node{SpiffeEnabled: false}
+	// SPIFFE is on, but the agent takes its token from the metadata service and
+	// so runs no SPIRE agent.
+	metadataService := db.Node{
+		SpiffeEnabled: true,
+		NodeAgent:     db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, "http://169.254.169.254"),
+	}
 
 	tests := []struct {
 		name      string
@@ -378,6 +384,18 @@ func TestResolveAdoptedAttestationMethod(t *testing.T) {
 			requested: "joinToken",
 			profile:   spiffeOff,
 			wantErr:   "needs SPIFFE enabled",
+		},
+		{
+			name:      "a metadataService token source is named as the cause, not SPIFFE",
+			requested: "dsxImds",
+			profile:   metadataService,
+			wantErr:   "metadataService node-agent token source",
+		},
+		{
+			name:      "tpm is still accepted on a metadataService profile",
+			requested: "tpm",
+			profile:   metadataService,
+			want:      db.SpireAttestationMethodTPM,
 		},
 		{
 			name:      "a method the code does not know is refused",
