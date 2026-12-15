@@ -49,7 +49,7 @@ mkdir "$tmp/bundle"
 tar -xzf "$tmp/seed.tar.gz" -C "$tmp/bundle"
 (cd "$tmp/bundle" && shasum -a 256 -c charts.sha256)
 
-go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/install.test" ./internal/bootstrap/helmfile
+go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/install.test" ./internal/helmfile
 
 kind create cluster --name "$cluster" --kubeconfig "$kubeconfig" --wait 3m
 kind load docker-image "$1" "$2" --name "$cluster"

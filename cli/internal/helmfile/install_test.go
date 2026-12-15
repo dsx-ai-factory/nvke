@@ -16,7 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/helmfile"
+	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
 )
 
 func TestInstall(t *testing.T) {
