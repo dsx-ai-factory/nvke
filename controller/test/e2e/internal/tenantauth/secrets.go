@@ -10,6 +10,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -150,6 +151,14 @@ func AssertKubeconfigAndTrustBundleDeleted(ctx context.Context, c client.Client,
 		}
 	}
 	return nil
+}
+
+// AssertAdminKubeconfigPublished observes the admin Secret's metadata before testing its removal.
+func AssertAdminKubeconfigPublished(ctx context.Context, c client.Reader, clusterName string) error {
+	key := client.ObjectKey{Namespace: mgmtns.Namespace(), Name: adminKubeconfigSecretName(clusterName)}
+	secret := &metav1.PartialObjectMetadata{}
+	secret.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Secret"))
+	return c.Get(ctx, key, secret)
 }
 
 // AssertAdminKubeconfigDeleted checks that the always-published admin
