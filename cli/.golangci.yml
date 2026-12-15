@@ -22,6 +22,7 @@ run:
 
 linters:
   enable:
+    - depguard
     - errorlint
     - goheader
     - misspell
@@ -30,6 +31,15 @@ linters:
     - unconvert
     - usestdlibvars
   settings:
+    depguard:
+      rules:
+        main:
+          list-mode: lax
+          files:
+            - $all
+          deny:
+            - pkg: gopkg.in/yaml.v3
+              desc: "archived; use go.yaml.in/yaml/v3"
     # Mirrors controller/.golangci.yml and controller/nico-sim/.golangci.yml.
     # goheader with no template silently passes everything, so the template is
     # the whole point of enabling it.
