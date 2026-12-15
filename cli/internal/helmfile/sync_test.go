@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -107,6 +108,26 @@ func TestSyncReturnsAfterCancelWhenDiagnosticsBlock(t *testing.T) {
 		require.FailNow(t, "sync did not return while the diagnostics writer was blocked")
 	}
 }
+
+func TestSyncFinishesWhenDiagnosticsFail(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	finished := filepath.Join(root, "finished")
+	t.Setenv("TEST_FINISHED", finished)
+	// The sync writes before and after a pause, so a closed pipe would stop it before the last line.
+	script := "#!/bin/sh\nset -e\necho first\nsleep 0.3\necho second\n: >\"$TEST_FINISHED\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "helmfile"), []byte(script), 0o700))
+
+	err := helmfile.Sync(t.Context(), root, "target", failingWriter{})
+	require.ErrorIs(t, err, errDiagnosticsFailed)
+	require.FileExists(t, finished, "a failed diagnostics write must not stop the sync")
+}
+
+var errDiagnosticsFailed = errors.New("diagnostics failed")
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errDiagnosticsFailed }
 
 // blockingWriter blocks every Write until release is closed.
 type blockingWriter struct {
