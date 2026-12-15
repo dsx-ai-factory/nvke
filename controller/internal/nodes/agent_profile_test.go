@@ -34,7 +34,7 @@ func TestUnit_PinAgentProfile(t *testing.T) {
 	require.NoError(t, newNode.ValidateSecurityProfile())
 }
 
-func TestUnit_PinAgentProfileStoresTPMWithoutASpireAgent(t *testing.T) {
+func TestUnit_PinAgentProfileLeavesAttestationEmptyWithoutASpireAgent(t *testing.T) {
 	t.Parallel()
 	spiffeCfg := config.Config{SpiffeEnabled: true, NodeAgentExternalMTLSEnabled: true, NodeAgent: config.NodeAgentConfig{
 		SpireAttestationMethod: config.SpireAttestationMethodTPM,
@@ -59,16 +59,16 @@ func TestUnit_PinAgentProfileStoresTPMWithoutASpireAgent(t *testing.T) {
 			cfg:            spiffeCfg,
 			wantSpireAgent: true, wantAttestation: db.SpireAttestationMethodTPM,
 		},
-		"metadata service gets no SPIRE agent and tpm": {
+		"metadata service gets no SPIRE agent and no method": {
 			cfg:            spiffeCfg,
 			settings:       db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),
-			wantSpireAgent: false, wantAttestation: db.SpireAttestationMethodTPM,
+			wantSpireAgent: false, wantAttestation: "",
 			wantTokenSource: db.NodeAgentTokenSourceMetadataService,
 		},
-		"a site without SPIFFE gets no SPIRE agent and tpm": {
+		"a site without SPIFFE gets no SPIRE agent and no method": {
 			cfg:            config.Config{NodeAgent: config.NodeAgentConfig{SpireAttestationMethod: config.SpireAttestationMethodTPM}},
 			settings:       db.NewNodeAgentSettings(db.NodeAgentTokenSourceTokenExchange, ""),
-			wantSpireAgent: false, wantAttestation: db.SpireAttestationMethodTPM,
+			wantSpireAgent: false, wantAttestation: "",
 			wantTokenSource: db.NodeAgentTokenSourceTokenExchange,
 		},
 	}
@@ -86,14 +86,13 @@ func TestUnit_PinAgentProfileStoresTPMWithoutASpireAgent(t *testing.T) {
 	}
 }
 
-// The nodes table accepts only tpm, joinToken and dsxImds for
-// spire_attestation_method (nodes_spire_attestation_method_valid). An empty or
-// unknown value passes every check in Go and then fails the insert, which left a
-// cluster in Provisioning with no control-plane node. This pins the values
-// PinAgentProfile can produce to that set without needing a database.
+// spire_attestation_method accepts only these four values
+// (nodes_spire_attestation_method_valid). Any other passes every check in Go and
+// then fails the insert, so this pins what PinAgentProfile can produce.
 func TestUnit_PinAgentProfileStoresAMethodTheNodesTableAccepts(t *testing.T) {
 	t.Parallel()
 	accepted := map[db.SpireAttestationMethod]bool{
+		"":                                 true,
 		db.SpireAttestationMethodTPM:       true,
 		db.SpireAttestationMethodJoinToken: true,
 		db.SpireAttestationMethodDSXIMDS:   true,

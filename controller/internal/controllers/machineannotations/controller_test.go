@@ -68,6 +68,7 @@ func TestReconcileSetsControllerOwnedAnnotations(t *testing.T) {
 				keys.MachineSpiffeEnabled:          "true",
 			},
 		},
+		// No SPIFFE means no agent, so the method is cleared rather than corrected.
 		"stale values are corrected": {
 			node: db.Node{NodeAgentExternalMTLSEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodTPM},
 			annotations: map[string]string{
@@ -78,7 +79,7 @@ func TestReconcileSetsControllerOwnedAnnotations(t *testing.T) {
 			},
 			want: map[keys.Key]string{
 				keys.MachineAgentConnection:        "external-mtls",
-				keys.MachineSpireAttestationMethod: "tpm",
+				keys.MachineSpireAttestationMethod: "",
 				keys.MachineSpiffeEnabled:          "false",
 			},
 		},

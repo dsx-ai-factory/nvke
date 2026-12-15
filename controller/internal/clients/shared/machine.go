@@ -268,13 +268,11 @@ func MachineAnnotations(node db.Node) map[string]string {
 	if node.NodeAgentTLSJWTEnabled {
 		mode += keys.MachineAgentConnectionJWTSuffix
 	}
-	// A node that gets its token from the metadata service runs no SPIRE agent,
-	// so its annotation is empty and the NICo SPIFFE controller skips it. Its row
-	// carries tpm only to satisfy the nodes table; read as an attestation method
-	// on the Machine it would make that controller register an agent identity for
-	// a node that has none.
+	// A node with no agent can still carry a method: adoption records whatever
+	// its request stated and accepts tpm from any profile. Left on the Machine it
+	// has the NICo SPIFFE controller register an identity for a node with none.
 	attestationMethod := string(node.SpireAttestationMethod)
-	if node.UsesMetadataServiceToken() {
+	if !node.NeedsSpireAgent() {
 		attestationMethod = ""
 	}
 	// The controller owns drain / kube Node removal in teardown workflows. Tell CAPI to skip its
