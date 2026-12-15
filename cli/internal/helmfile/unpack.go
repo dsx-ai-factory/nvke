@@ -28,9 +28,9 @@ const (
 	Entrypoint = "helmfile.yaml"
 
 	chartSumsFile    = "charts.sha256"
-	maxUnpackedBytes = 256 << 20
+	maxUnpackedBytes = 256 << 20 // 256 MiB
 	maxMembers       = 4096
-	maxMetadataBytes = 1 << 20
+	maxMetadataBytes = 1 << 20 // 1 MiB
 )
 
 var (
