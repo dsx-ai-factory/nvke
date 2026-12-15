@@ -31,8 +31,9 @@ const (
 	ConfigAPIVersion = "auth.nvke.nvidia.com/v1alpha1"
 	// ConfigAPIVersionLegacy is the pre-rename spelling, accepted beside
 	// ConfigAPIVersion. Only Load checks apiVersion, and the controller no
-	// longer calls Load, so a leftover nke-auth-config ConfigMap carrying it
-	// is never parsed.
+	// longer calls Load. A leftover nke-auth-config ConfigMap is parsed only
+	// when a cluster-service operatorAPI or tenantAPI auth.configMap.name
+	// value names it.
 	//
 	// No release is scheduled to remove it. Gate: no caller of Load, inside
 	// this module or importing it, passes a file with this spelling. Such a
