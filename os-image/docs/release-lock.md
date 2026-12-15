@@ -75,8 +75,12 @@ file canonical: it must read strictly and write back byte for byte.
 
 ## Fields
 
-C = `lock --check`, R = render, P = publish, V = verify. Verify reads only the
-sealed lock that publish writes, never the committed one.
+C = `lock --check`, R = render, P = publish, V = verify. The verify gate reads
+only the sealed lock that publish writes, never the committed one. Observe mode
+(`nvke-os verify`, #2205) takes any lock with `--lock` and CI gives it the
+committed one, so the packages built from the commit have no version to compare
+and are matched by name only. See the
+[README](../README.md#verify-an-image-against-the-lock).
 
 | Field | Meaning | Read by |
 |---|---|---|

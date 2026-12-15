@@ -21,13 +21,14 @@ packer/                   # QEMU golden-image build
 files/                    # units + SPIRE template + first-boot script
 cmd/nvke-os-image-check/   # checker entrypoint
 cmd/nvke-os/              # image CLI: every verb, including build-only ones
-cmd/nvke-os-node/         # node CLI: manifest and verify only
+cmd/nvke-os-node/         # node CLI: manifest and verify only (the same code as nvke-os)
 internal/check/           # dial + gRPC reflection / GetKubeadmStatus
 internal/oscli/           # shared command layer: usage contract, per-verb --format, exit codes
 internal/errors/          # coded errors and their banded exit statuses
 internal/runner/          # runs external programs behind an interface; Func stands in for it in tests
 internal/aptrepo/         # apt repository Engine and Signer, and their reprepro and gpg adapter
 internal/aptrepo/aptrepotest/ # in-memory Engine and Signer fakes for code above the engine
+internal/verify/          # nvke-os verify: manifest-versus-lock comparison, as sets
 internal/catalog/         # selects the Kubernetes catalog from the stream locks and the built debs
 internal/publish/         # nvke-os publish: the signed local apt repository from the built debs
 internal/containertest/   # container-tier harness: the runtime switch, tool images, containers, fixture debs

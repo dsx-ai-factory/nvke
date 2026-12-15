@@ -9,6 +9,17 @@
 # The CycloneDX document is reconciled with dpkg by finish-image-sbom.py, then
 # validated against the 1.6 schema. With NVKE_OS set to an nvke-os binary, its
 # manifest of the same dpkg database must agree with the SBOM's package count.
+# With NVKE_LOCK also set to a release lock, each package the lock pins by
+# digest gets that SHA-256 as a CycloneDX hash. A lock that cannot be read, or
+# holds nothing for the image's architecture, fails the run: a lock that was
+# asked for and silently ignored would leave the hashes off without a trace.
+# NVKE_LOCK_FAILURE=warn turns that failure into a warning and an SBOM without
+# hashes, for the observe-mode build that must not fail on the lock.
+#
+# NVKE_VERIFY_REPORT, with NVKE_LOCK, also writes `nvke-os verify`'s JSON report
+# on the image's package database to that path. NVKE_SPEC supplies the verify
+# policy and NVKE_LAYOUT the disk layout. Verify observes: it never fails the
+# run on drift, and with NVKE_LOCK_FAILURE=warn not on being unable to run.
 #
 # The document describes the disk that was just built, not this source tree:
 # the package set is read out of the image's own dpkg database. A node runs
@@ -210,8 +221,27 @@ SYFT_FILE_METADATA_SELECTION=none syft scan "dir:${ROOT}" \
   --output "cyclonedx-json@1.6=${OUT_CDX}" \
   --source-name "$(basename "${DISK}")"
 
-python3 "$(dirname "${BASH_SOURCE[0]}")/finish-image-sbom.py" \
-  --status "${ROOT}/var/lib/dpkg/status" --sbom "${OUT_CDX}"
+# lock_problem reports a lock that could not be used, as an error or, in observe
+# mode, as a warning the build goes on past.
+lock_problem() {
+  if [[ "${NVKE_LOCK_FAILURE:-fail}" == "warn" ]]; then
+    echo "::warning::$1; the SBOM has no lock hashes" >&2
+    return 0
+  fi
+  echo "::error::$1" >&2
+  exit 1
+}
+
+finish_args=(--status "${ROOT}/var/lib/dpkg/status" --sbom "${OUT_CDX}")
+if [[ -n "${NVKE_LOCK:-}" ]]; then
+  [[ -n "${NVKE_OS:-}" ]] || { echo "::error::NVKE_LOCK needs NVKE_OS to read it" >&2; exit 1; }
+  if "${NVKE_OS}" manifest --root "${ROOT}" --lock "${NVKE_LOCK}" --format json > "${WORK}/manifest-lock.json"; then
+    finish_args+=(--lock-hashes "${WORK}/manifest-lock.json")
+  else
+    lock_problem "nvke-os could not read ${NVKE_LOCK} for ${DISK}"
+  fi
+fi
+python3 "$(dirname "${BASH_SOURCE[0]}")/finish-image-sbom.py" "${finish_args[@]}"
 cyclonedx validate --input-file "${OUT_CDX}" --input-format json --input-version v1_6 --fail-on-errors
 debs="$(jq '[.components[] | select(.purl // "" | startswith("pkg:deb/"))] | length' "${OUT_CDX}")"
 echo "Wrote ${OUT_CDX}: ${debs} packages from $(basename "${DISK}")"
@@ -226,4 +256,32 @@ if [[ -n "${NVKE_OS:-}" ]]; then
     exit 1
   fi
   echo "nvke-os manifest agrees: ${present} present packages"
+fi
+
+# The drift report. It reads the same extracted root and runs in observe mode:
+# whatever it finds, the run goes on.
+if [[ -n "${NVKE_LOCK:-}" && -n "${NVKE_VERIFY_REPORT:-}" ]]; then
+  verify_args=(--root "${ROOT}" --lock "${NVKE_LOCK}")
+  [[ -z "${NVKE_SPEC:-}" ]] || verify_args+=(--spec "${NVKE_SPEC}")
+  [[ -z "${NVKE_LAYOUT:-}" ]] || verify_args+=(--layout "${NVKE_LAYOUT}")
+  if "${NVKE_OS}" verify "${verify_args[@]}" --format json > "${NVKE_VERIFY_REPORT}"; then
+    "${NVKE_OS}" verify "${verify_args[@]}" --format text > "${NVKE_VERIFY_REPORT%.json}.txt"
+    echo "Wrote ${NVKE_VERIFY_REPORT}: $(tail -n 1 "${NVKE_VERIFY_REPORT%.json}.txt")"
+    if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+      {
+        echo "### Verify against the lock: $(basename "${DISK}")"
+        echo '```'
+        cat "${NVKE_VERIFY_REPORT%.json}.txt"
+        echo '```'
+      } >> "${GITHUB_STEP_SUMMARY}"
+    fi
+  else
+    rm -f "${NVKE_VERIFY_REPORT}"
+    if [[ "${NVKE_LOCK_FAILURE:-fail}" == "warn" ]]; then
+      echo "::warning::nvke-os verify could not compare ${DISK} with ${NVKE_LOCK}" >&2
+    else
+      echo "::error::nvke-os verify could not compare ${DISK} with ${NVKE_LOCK}" >&2
+      exit 1
+    fi
+  fi
 fi
