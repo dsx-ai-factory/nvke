@@ -67,7 +67,7 @@ notices-check` verifies it is up to date.
 | `github.com/google/uuid` | BSD-3-Clause | `github.com/google/uuid@v1.6.0` | https://github.com/google/uuid/blob/v1.6.0/LICENSE |
 | `github.com/gorilla/mux` | BSD-3-Clause | `github.com/gorilla/mux@v1.8.1` | https://github.com/gorilla/mux/blob/v1.8.1/LICENSE |
 | `github.com/gravitational/teleport/api` | Apache-2.0 | `github.com/gravitational/teleport/api@v0.0.0-20251224210154-05b9362bd4d6` | https://github.com/gravitational/teleport/blob/05b9362bd4d6/api/LICENSE |
-| `github.com/gravitational/trace` | Apache-2.0 | `github.com/gravitational/trace@v1.6.0` | https://github.com/gravitational/trace/blob/v1.6.0/LICENSE |
+| `github.com/gravitational/trace` | Apache-2.0 | `github.com/gravitational/trace@v1.5.4` | https://github.com/gravitational/trace/blob/v1.5.4/LICENSE |
 | `github.com/grpc-ecosystem/go-grpc-middleware/v2/util/backoffutils` | Apache-2.0 | `github.com/grpc-ecosystem/go-grpc-middleware/v2@v2.3.3` | https://github.com/grpc-ecosystem/go-grpc-middleware/blob/v2.3.3/LICENSE |
 | `github.com/grpc-ecosystem/grpc-gateway/v2` | BSD-3-Clause | `github.com/grpc-ecosystem/grpc-gateway/v2@v2.34.0` | https://github.com/grpc-ecosystem/grpc-gateway/blob/v2.34.0/LICENSE |
 | `github.com/jinzhu/inflection` | MIT | `github.com/jinzhu/inflection@v1.0.0` | https://github.com/jinzhu/inflection/blob/v1.0.0/LICENSE |
@@ -5803,7 +5803,7 @@ Apache License
 
 ### github.com/gravitational/trace
 
-_Apache-2.0 — github.com/gravitational/trace@v1.6.0_
+_Apache-2.0 — github.com/gravitational/trace@v1.5.4_
 
 #### LICENSE
 
