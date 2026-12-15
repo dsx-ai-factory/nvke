@@ -115,7 +115,8 @@ func TestSyncFinishesWhenDiagnosticsFail(t *testing.T) {
 	finished := filepath.Join(root, "finished")
 	t.Setenv("TEST_FINISHED", finished)
 	// The sync writes before and after a pause, so a closed pipe would stop it before the last line.
-	script := "#!/bin/sh\nset -e\necho first\nsleep 0.3\necho second\n: >\"$TEST_FINISHED\"\n"
+	// A child that outlives it keeps the pipe open, which must not hide the write error.
+	script := "#!/bin/sh\nset -e\necho first\nsleep 0.3\necho second\n: >\"$TEST_FINISHED\"\nsleep 3 &\n"
 	require.NoError(t, os.WriteFile(filepath.Join(root, "helmfile"), []byte(script), 0o700))
 
 	err := helmfile.Sync(t.Context(), root, "target", failingWriter{})

@@ -74,11 +74,11 @@ func runWithCopiedOutput(cmd *exec.Cmd, diagnostics io.Writer) error {
 	copied := make(chan error, 1)
 	go func() {
 		_, err := io.Copy(diagnostics, output)
+		copied <- err
 		if err != nil {
 			// Keep reading after a failed write. A closed pipe would stop Helm partway through a release.
 			_, _ = io.Copy(io.Discard, output)
 		}
-		copied <- err
 	}()
 	err = cmd.Wait()
 	select {
