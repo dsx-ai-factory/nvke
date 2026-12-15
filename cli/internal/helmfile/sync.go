@@ -19,7 +19,8 @@ import (
 )
 
 // Sync runs helmfile sync for the unpacked bundle in directory against kubeconfig and streams tool output to diagnostics.
-// A relative kubeconfig is resolved from the caller's directory.
+// A relative kubeconfig is resolved from the caller's directory. After the sync stops, Sync waits
+// at most one second for diagnostics to take the remaining output and fails past that.
 func Sync(ctx context.Context, directory, kubeconfig string, diagnostics io.Writer) error {
 	if directory == "" || kubeconfig == "" {
 		return errors.New("helmfile sync requires a bundle directory and an explicit kubeconfig")
@@ -43,7 +44,7 @@ func Sync(ctx context.Context, directory, kubeconfig string, diagnostics io.Writ
 			name == "HELMFILE_NAMESPACE" || name == "HELM_NAMESPACE" || name == "KUBECONFIG"
 	})
 	cmd.Env = append(cmd.Env, "KUBECONFIG="+target)
-	// The child writes straight to a file. Any other writer gets a bounded copy.
+	// The child writes straight to a file. Any other writer gets a copy with a bounded wait.
 	if _, isFile := diagnostics.(*os.File); isFile || diagnostics == nil {
 		cmd.Stdout, cmd.Stderr = diagnostics, diagnostics
 		err = cmd.Run()
