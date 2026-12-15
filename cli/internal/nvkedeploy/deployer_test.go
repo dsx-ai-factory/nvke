@@ -6,6 +6,7 @@ package nvkedeploy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -19,7 +20,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 
@@ -78,10 +78,10 @@ func TestDeployRejectsUnsupportedDeploymentTool(t *testing.T) {
 func TestDeployLeaseConcurrentClaim(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	client.PrependReactor("create", "leases", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewAlreadyExists(schema.GroupResource{Resource: "leases"}, deployLeaseName)
+		return true, nil, apierrors.NewAlreadyExists(coordv1.Resource("leases"), deployLeaseName)
 	})
 	err := withDeployLease(t.Context(), client.CoordinationV1().Leases(metav1.NamespaceSystem), func(context.Context) error {
-		t.Fatal("installation started after another claimant created the Lease")
+		t.Fatal("deploy started after another claimant created the Lease")
 		return nil
 	})
 	require.ErrorIs(t, err, errDeployBusy)
@@ -111,6 +111,15 @@ func TestDeployLeaseRenewsThroughShutdown(t *testing.T) {
 	})
 }
 
+// expiredDeployLease returns a Lease that the holder "old" stopped renewing two terms ago.
+func expiredDeployLease() *coordv1.Lease {
+	old := metav1.NewMicroTime(time.Now().Add(-2 * leaseDuration))
+	return &coordv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: deployLeaseName, Namespace: metav1.NamespaceSystem, ResourceVersion: "5"},
+		Spec:       coordv1.LeaseSpec{HolderIdentity: new("old"), RenewTime: &old, LeaseDurationSeconds: new(int32(leaseDuration / time.Second))},
+	}
+}
+
 func TestDeployLeaseTakeover(t *testing.T) {
 	for _, renewedWhileObserving := range []bool{false, true} {
 		name := "expired"
@@ -120,16 +129,12 @@ func TestDeployLeaseTakeover(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				start := time.Now()
-				old := metav1.NewMicroTime(start.Add(-2 * leaseDuration))
-				client := fake.NewSimpleClientset(&coordv1.Lease{
-					ObjectMeta: metav1.ObjectMeta{Name: deployLeaseName, Namespace: metav1.NamespaceSystem, ResourceVersion: "5"},
-					Spec:       coordv1.LeaseSpec{HolderIdentity: new("old"), RenewTime: &old, LeaseDurationSeconds: new(int32(leaseDuration / time.Second))},
-				})
+				client := fake.NewSimpleClientset(expiredDeployLease())
 				client.PrependReactor("update", "leases", func(action clienttesting.Action) (bool, runtime.Object, error) {
 					update := action.(clienttesting.UpdateAction).GetObject().(*coordv1.Lease)
 					require.Equal(t, "5", update.ResourceVersion)
 					if renewedWhileObserving {
-						return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "leases"}, deployLeaseName, errors.New("changed"))
+						return true, nil, apierrors.NewConflict(coordv1.Resource("leases"), deployLeaseName, errors.New("changed"))
 					}
 					return false, nil, nil
 				})
@@ -159,7 +164,7 @@ func TestDeployLeaseLossCancelsWork(t *testing.T) {
 			if err := client.Tracker().Update(action.GetResource(), replacement, action.GetNamespace()); err != nil {
 				return true, nil, err
 			}
-			return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "leases"}, deployLeaseName, errors.New("replaced"))
+			return true, nil, apierrors.NewConflict(coordv1.Resource("leases"), deployLeaseName, errors.New("replaced"))
 		})
 		err := withDeployLease(t.Context(), leases, func(ctx context.Context) error {
 			<-ctx.Done()
@@ -172,38 +177,52 @@ func TestDeployLeaseLossCancelsWork(t *testing.T) {
 	})
 }
 
-func TestDeployLeaseRenewalSurvivesLostResponse(t *testing.T) {
+func TestDeployLeaseDeletionCancelsWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		leases := fake.NewSimpleClientset().CoordinationV1().Leases(metav1.NamespaceSystem)
+		start := time.Now()
+		err := withDeployLease(t.Context(), leases, func(ctx context.Context) error {
+			require.NoError(t, leases.Delete(ctx, deployLeaseName, metav1.DeleteOptions{}))
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		require.ErrorContains(t, err, "lost install Lease")
+		require.Less(t, time.Since(start), leaseDuration/2, "a missing Lease must not wait for the renewal deadline")
+	})
+}
+
+func TestDeployLeaseRenewalSurvivesLostResponses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := fake.NewSimpleClientset()
 		leases := client.CoordinationV1().Leases(metav1.NamespaceSystem)
 		updates := 0
+		committed := ""
 		client.PrependReactor("update", "leases", func(action clienttesting.Action) (bool, runtime.Object, error) {
 			updates++
 			update := action.(clienttesting.UpdateAction).GetObject().(*coordv1.Lease).DeepCopy()
-			switch updates {
-			case 1:
-				// The server commits the renewal and the response is lost.
-				update.ResourceVersion = "2"
-				require.NoError(t, client.Tracker().Update(action.GetResource(), update, action.GetNamespace()))
-				return true, nil, apierrors.NewTimeoutError("response lost", 0)
-			case 2:
-				require.NotEqual(t, "2", update.ResourceVersion)
-				return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "leases"}, deployLeaseName, errors.New("stale"))
-			default:
-				require.Equal(t, "2", update.ResourceVersion)
+			if committed != "" {
+				require.Equal(t, committed, update.ResourceVersion, "a renewal must start from the server's copy")
+			}
+			if updates%2 == 0 {
+				committed = ""
 				return false, nil, nil
 			}
+			// The server commits every other renewal and the response is lost.
+			committed = fmt.Sprintf("lost-%d", updates)
+			update.ResourceVersion = committed
+			require.NoError(t, client.Tracker().Update(action.GetResource(), update, action.GetNamespace()))
+			return true, nil, apierrors.NewTimeoutError("response lost", 0)
 		})
 		err := withDeployLease(t.Context(), leases, func(ctx context.Context) error {
 			select {
 			case <-ctx.Done():
 				return context.Cause(ctx)
-			case <-time.After(leaseDuration):
+			case <-time.After(2 * leaseDuration):
 				return nil
 			}
 		})
 		require.NoError(t, err)
-		require.Greater(t, updates, 2)
+		require.Greater(t, updates, 4)
 	})
 }
 
@@ -212,11 +231,10 @@ func TestDeployLeaseAcquireCleansUpAfterFailedWrite(t *testing.T) {
 		name      string
 		takeover  bool
 		committed bool
-		wantLease bool
 	}{
 		{name: "create commits without a response", committed: true},
 		{name: "takeover commits without a response", takeover: true, committed: true},
-		{name: "takeover is rejected", takeover: true, wantLease: true},
+		{name: "takeover is rejected", takeover: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -224,11 +242,7 @@ func TestDeployLeaseAcquireCleansUpAfterFailedWrite(t *testing.T) {
 				client := fake.NewSimpleClientset()
 				verb := "create"
 				if tt.takeover {
-					old := metav1.NewMicroTime(time.Now().Add(-2 * leaseDuration))
-					client = fake.NewSimpleClientset(&coordv1.Lease{
-						ObjectMeta: metav1.ObjectMeta{Name: deployLeaseName, Namespace: metav1.NamespaceSystem},
-						Spec:       coordv1.LeaseSpec{HolderIdentity: new("old"), RenewTime: &old, LeaseDurationSeconds: new(int32(leaseDuration / time.Second))},
-					})
+					client = fake.NewSimpleClientset(expiredDeployLease())
 					verb = "update"
 				}
 				client.PrependReactor(verb, "leases", func(action clienttesting.Action) (bool, runtime.Object, error) {
@@ -247,7 +261,7 @@ func TestDeployLeaseAcquireCleansUpAfterFailedWrite(t *testing.T) {
 				require.Error(t, err)
 				require.NotErrorIs(t, err, errDeployBusy)
 				current, err := leases.Get(t.Context(), deployLeaseName, metav1.GetOptions{})
-				if !tt.wantLease {
+				if tt.committed {
 					require.True(t, apierrors.IsNotFound(err))
 					return
 				}

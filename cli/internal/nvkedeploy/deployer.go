@@ -29,7 +29,10 @@ const (
 	requestTimeout  = 5 * time.Second
 )
 
-var errDeployBusy = errors.New("an NVKE install is already running on this cluster")
+var (
+	errDeployBusy      = errors.New("an NVKE install is already running on this cluster")
+	errDeployLeaseLost = errors.New("another holder has the install Lease")
+)
 
 // BundleDeployer deploys a fetched NVKE bundle on the cluster selected by Kubeconfig.
 type BundleDeployer struct {
@@ -70,13 +73,15 @@ func withDeployLease(ctx context.Context, leases coordclient.LeaseInterface, dep
 		return fmt.Errorf("acquire install Lease: %w", err)
 	}
 
+	holder := *lease.Spec.HolderIdentity
+
 	workCtx, cancelWork := context.WithCancelCause(ctx)
 	// Keep renewing until the work (including the deployment tool's child processes) has stopped.
 	renewCtx, stopRenew := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if err := renewDeployLease(renewCtx, leases, lease); err != nil {
+		if err := renewDeployLease(renewCtx, leases, holder); err != nil {
 			cancelWork(fmt.Errorf("lost install Lease: %w", err))
 		}
 	}()
@@ -90,7 +95,7 @@ func withDeployLease(ctx context.Context, leases coordclient.LeaseInterface, dep
 		if cause != nil && !errors.Is(err, cause) {
 			err = errors.Join(err, cause)
 		}
-		err = errors.Join(err, releaseDeployLease(cleanup, leases, *lease.Spec.HolderIdentity))
+		err = errors.Join(err, releaseDeployLease(cleanup, leases, holder))
 	}()
 	return deploy(workCtx)
 }
@@ -119,7 +124,7 @@ func acquireDeployLease(ctx context.Context, leases coordclient.LeaseInterface) 
 		case <-time.After(duration):
 		}
 	}
-	now := metav1.NewMicroTime(time.Now())
+	now := metav1.NowMicro()
 	spec := coordv1.LeaseSpec{
 		HolderIdentity: new(rand.Text()), LeaseDurationSeconds: new(int32(leaseDuration / time.Second)),
 		AcquireTime: &now, RenewTime: &now,
@@ -147,7 +152,7 @@ func acquireDeployLease(ctx context.Context, leases coordclient.LeaseInterface) 
 	return current, nil
 }
 
-func renewDeployLease(ctx context.Context, leases coordclient.LeaseInterface, lease *coordv1.Lease) error {
+func renewDeployLease(ctx context.Context, leases coordclient.LeaseInterface, holder string) error {
 	ticker := time.NewTicker(renewInterval)
 	defer ticker.Stop()
 	lastRenewal := time.Now()
@@ -163,54 +168,46 @@ func renewDeployLease(ctx context.Context, leases coordclient.LeaseInterface, le
 		if now.Sub(lastRenewal) >= leaseDuration/2 {
 			return errors.Join(errors.New("renewal deadline exceeded"), renewErr)
 		}
-		next := lease.DeepCopy()
-		renewed := metav1.NewMicroTime(now)
-		next.Spec.RenewTime = &renewed
+		// Read before each write. A renewal that commits without a response makes a kept copy stale.
 		request, cancel := context.WithTimeout(ctx, requestTimeout)
-		updated, err := leases.Update(request, next, metav1.UpdateOptions{})
-		cancel()
+		lease, err := heldDeployLease(request, leases, holder)
 		if err == nil {
-			lease = updated
-			lastRenewal = now
-			renewErr = nil
-			continue
+			lease.Spec.RenewTime = new(metav1.NewMicroTime(now))
+			_, err = leases.Update(request, lease, metav1.UpdateOptions{})
 		}
-		if ctx.Err() != nil {
+		cancel()
+		switch {
+		case err == nil:
+			lastRenewal, renewErr = now, nil
+		case ctx.Err() != nil:
 			return nil
-		}
-		if apierrors.IsConflict(err) {
-			// A renewal that commits without a response leaves this copy stale. Continue while this deploy holds the Lease.
-			request, cancel = context.WithTimeout(ctx, requestTimeout)
-			current, readErr := leases.Get(request, deployLeaseName, metav1.GetOptions{})
-			cancel()
-			if readErr != nil {
-				err = readErr
-			} else if current.Spec.HolderIdentity != nil && *current.Spec.HolderIdentity == *lease.Spec.HolderIdentity {
-				lease = current
-				if current.Spec.RenewTime != nil && current.Spec.RenewTime.After(lastRenewal) {
-					lastRenewal = current.Spec.RenewTime.Time
-				}
-				continue
-			}
-		}
-		if apierrors.IsNotFound(err) || apierrors.IsConflict(err) || apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+		case errors.Is(err, errDeployLeaseLost) || apierrors.IsNotFound(err) || apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
 			return err
+		default:
+			renewErr = err
 		}
-		renewErr = err
 	}
 }
 
-func releaseDeployLease(ctx context.Context, leases coordclient.LeaseInterface, holder string) error {
+// heldDeployLease reads the Lease. It returns errDeployLeaseLost when holder does not hold it.
+func heldDeployLease(ctx context.Context, leases coordclient.LeaseInterface, holder string) (*coordv1.Lease, error) {
 	current, err := leases.Get(ctx, deployLeaseName, metav1.GetOptions{})
 	if err != nil {
-		return fmt.Errorf("read install Lease for release: %w", err)
+		return nil, err
 	}
 	if current.Spec.HolderIdentity == nil || *current.Spec.HolderIdentity != holder {
-		return errors.New("install Lease holder changed before release")
+		return nil, errDeployLeaseLost
 	}
-	err = leases.Delete(ctx, deployLeaseName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{
-		UID: &current.UID, ResourceVersion: &current.ResourceVersion,
-	}})
+	return current, nil
+}
+
+func releaseDeployLease(ctx context.Context, leases coordclient.LeaseInterface, holder string) error {
+	current, err := heldDeployLease(ctx, leases, holder)
+	if err == nil {
+		err = leases.Delete(ctx, deployLeaseName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{
+			UID: &current.UID, ResourceVersion: &current.ResourceVersion,
+		}})
+	}
 	if err != nil {
 		return fmt.Errorf("release install Lease: %w", err)
 	}
