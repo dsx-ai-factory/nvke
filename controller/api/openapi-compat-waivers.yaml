@@ -197,4 +197,4 @@ waivers:
       published client surface; its only in-tree caller is internal e2e tests.
     owner: "Jonathan Meier"
     review: "2027-06-14"
-    baseline: "controller/api/v0.0.80"
+    baseline: "controller/api/v0.0.82"

@@ -1430,8 +1430,7 @@ type Node struct {
 	// ControlPlane Whether the node is a control-plane node.
 	ControlPlane bool `json:"controlPlane"`
 
-	// SpireAttestationMethod How this node's SPIRE agent attests, as NVKE recorded it. Omitted on
-	// a node that runs no SPIRE agent.
+	// SpireAttestationMethod How this node's SPIRE agent attests, as NVKE recorded it.
 	SpireAttestationMethod SpireAttestationMethod `json:"spireAttestationMethod,omitempty"`
 
 	// Conditions Lifecycle and health conditions.
@@ -1891,12 +1890,8 @@ type SelfAdoptClusterRequest struct {
 // zone label on them.
 type SelfAdoptClusterRequestCniPlugin string
 
-// SpireAttestationMethod How a node's SPIRE agent proves its identity to the SPIRE server.
-//
-// A node records this when NVKE creates or adopts it and keeps it
-// afterwards: changing a deployment's default does not reconfigure a node
-// that already exists. `joinToken` and `dsxImds` need SPIFFE enabled on
-// the controller.
+// SpireAttestationMethod How a node's SPIRE agent proves its identity to the SPIRE server. A node
+// records this when NVKE creates or adopts it and keeps it afterwards.
 type SpireAttestationMethod string
 
 // SpireServer A SPIRE server address the cluster's SPIRE agents dial.

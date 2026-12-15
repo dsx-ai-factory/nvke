@@ -2707,9 +2707,7 @@ components:
           description: Whether the node is a control-plane node.
           x-order: 9
         spireAttestationMethod:
-          description: |
-            How this node's SPIRE agent attests, as NVKE recorded it. Omitted on
-            a node that runs no SPIRE agent.
+          description: How this node's SPIRE agent attests, as NVKE recorded it.
           allOf:
             - $ref: "#/components/schemas/SpireAttestationMethod"
           x-go-type-skip-optional-pointer: true
@@ -4146,12 +4144,8 @@ components:
         - dsxImds
       example: tpm
       description: |
-        How a node's SPIRE agent proves its identity to the SPIRE server.
-
-        A node records this when NVKE creates or adopts it and keeps it
-        afterwards: changing a deployment's default does not reconfigure a node
-        that already exists. `joinToken` and `dsxImds` need SPIFFE enabled on
-        the controller.
+        How a node's SPIRE agent proves its identity to the SPIRE server. A node
+        records this when NVKE creates or adopts it and keeps it afterwards.
       x-go-type-skip-optional-pointer: true
 
     ListReleasesResponse:
