@@ -657,8 +657,8 @@ func TestBootstrapManifest_NamesTheEmbeddedCAPNICoImage(t *testing.T) {
 //	crane digest <ref>
 func TestBootstrapManifest_CAPNICoDigestIsTheTagsDigest(t *testing.T) {
 	const (
-		ref    = "ghcr.io/dsx-ai-factory/cluster-api-provider-nico/controller:v0.3.0-rc.1"
-		digest = "sha256:167b85fac27ceceb041b3a7378dddca95c5c0286a34a8537b7c16415f6453db7"
+		ref    = "ghcr.io/dsx-ai-factory/cluster-api-provider-nico/controller:v0.4.0-rc.1"
+		digest = "sha256:ecf80961a2494fd7ab00462f2d23c7a9803c17eb428e7e7b211e69f5bdca7461"
 	)
 	listed := manifest.Load().Components[manifest.ComponentCAPNICo].Images[manifest.ImageCAPNICo]
 	if listed.Ref != ref || listed.Digest != digest {
