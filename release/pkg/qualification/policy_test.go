@@ -332,7 +332,7 @@ func TestShippedPolicyKeepsThePerfStreamToItsScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const perf = "forge-cpu-amd64-ubuntu-24.04-kube-1.36-perf"
+	const perf = "forge-cpu-amd64-ubuntu-24.04-kube-1.37-perf"
 	for name, scope := range p.Spec.Scopes {
 		var selected []string
 		for _, s := range p.Spec.Streams {
@@ -456,8 +456,8 @@ func TestShippedPolicyRunsKapsBenchOnThePerfStreamOnly(t *testing.T) {
 }
 
 // kube-1.37 is the scope a run uses to qualify the next minor alone, so it must
-// select the six Forge 1.37 streams and nothing else, and the perf stream, which
-// has no 1.37 counterpart, must stay on 1.36.
+// select the six Forge 1.37 streams and nothing else. The perf stream is on 1.37
+// too, and only the perf scope selects it.
 func TestShippedPolicyKube137ScopeSelectsTheForge137Streams(t *testing.T) {
 	p, err := LoadPolicy("../../policy.yaml")
 	if err != nil {
@@ -487,10 +487,10 @@ func TestShippedPolicyKube137ScopeSelectsTheForge137Streams(t *testing.T) {
 		t.Errorf("kube-1.37 selects %v, want %v", got, want)
 	}
 
-	t.Log("Testing: the perf stream is still Kubernetes 1.36 only")
+	t.Log("Testing: the perf stream is on Kubernetes 1.37")
 	for _, s := range p.Spec.Streams {
-		if s.Capabilities["profile"] == "perf" && s.Capabilities["kube"] != "1.36" {
-			t.Errorf("perf stream %s is on kube %s, want 1.36", s.Name, s.Capabilities["kube"])
+		if s.Capabilities["profile"] == "perf" && s.Capabilities["kube"] != "1.37" {
+			t.Errorf("perf stream %s is on kube %s, want 1.37", s.Name, s.Capabilities["kube"])
 		}
 	}
 }
