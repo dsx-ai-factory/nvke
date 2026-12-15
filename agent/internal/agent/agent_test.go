@@ -2121,3 +2121,122 @@ registerNode: false
 	assert.Equal(t, os.FileMode(kubeletHardenedFileMode), info.Mode().Perm(),
 		"hardening must run after the config rewrite, not before")
 }
+
+func TestProcessKubeadmInit_HostCustomization(t *testing.T) {
+	tests := []struct {
+		name         string
+		commands     []string
+		failOn       string
+		wantCommands []string
+		wantStatus   string
+		wantMessage  string
+	}{
+		{
+			name:         "commands run before kubeadm init",
+			commands:     []string{"one", "two"},
+			wantCommands: []string{"one", "two", "init"},
+			wantStatus:   ReadyStatus,
+		},
+		{
+			name:         "a failing command stops kubeadm and reports its output",
+			commands:     []string{"one", "fail"},
+			failOn:       "fail",
+			wantCommands: []string{"one", "fail"},
+			wantStatus:   ErrorStatus,
+			wantMessage:  "host customization command 2 (fail) failed: exit status 1: it broke",
+		},
+		{
+			name:         "no commands leaves init unchanged",
+			wantCommands: []string{"init"},
+			wantStatus:   ReadyStatus,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var commands []string
+			server := newKubeadmFileTestServer(t)
+			server.NodeStatus = &NodeStatus{Status: PendingStatus, Phase: InitPhase, Role: ControlPlaneRole}
+			server.Runner = hostCustomizationRunner(t, &commands, tc.failOn, "it broke")
+
+			server.processKubeadmInit([]string{"init", "--upload-certs"}, &pb.KubeadmInitRequest{NoCniInstall: true, PreKubeadmCommands: tc.commands})
+
+			assert.Equal(t, tc.wantCommands, commands)
+			assert.Equal(t, tc.wantStatus, server.NodeStatus.Status)
+			if tc.wantMessage != "" {
+				assert.Contains(t, server.NodeStatus.CurrentMessage, tc.wantMessage,
+					"CurrentMessage is the only message the status RPC returns to the controller")
+			}
+		})
+	}
+}
+
+func TestProcessKubeadmJoin_HostCustomization(t *testing.T) {
+	commands := []string{"one"}
+	tests := []struct {
+		name          string
+		role          string
+		kubeadmStatus string
+		commands      []string
+		failOn        string
+		wantCommands  []string
+		wantStatus    string
+		wantMessage   string
+	}{
+		{
+			name:         "a control-plane join runs commands before kubeadm join",
+			role:         ControlPlaneRole,
+			commands:     commands,
+			wantCommands: []string{"one", "join"},
+			wantStatus:   ReadyStatus,
+		},
+		{
+			name:          "a retry resets first, then reruns the commands, then joins",
+			role:          ControlPlaneRole,
+			kubeadmStatus: joinFailedStatus,
+			commands:      commands,
+			wantCommands:  []string{"reset", "one", "join"},
+			wantStatus:    ReadyStatus,
+		},
+		{
+			name:         "a failing command stops kubeadm and reports its output",
+			role:         ControlPlaneRole,
+			commands:     commands,
+			failOn:       "one",
+			wantCommands: []string{"one"},
+			wantStatus:   ErrorStatus,
+			wantMessage:  "host customization command 1 (one) failed: exit status 1: it broke",
+		},
+		{
+			name:        "a worker join is refused and nothing runs",
+			role:        WorkerRole,
+			commands:    commands,
+			wantStatus:  ErrorStatus,
+			wantMessage: "only supported when joining a control-plane node",
+		},
+		{
+			name:         "a worker join without commands is unchanged",
+			role:         WorkerRole,
+			wantCommands: []string{"join"},
+			wantStatus:   ReadyStatus,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var ran []string
+			server := newKubeadmFileTestServer(t)
+			server.NodeStatus = &NodeStatus{Status: PendingStatus, Phase: JoinPhase, Role: tc.role, KubeadmStatus: tc.kubeadmStatus}
+			server.Runner = hostCustomizationRunner(t, &ran, tc.failOn, "it broke")
+
+			server.processKubeadmJoin([]string{"join", "10.0.0.1:6443"}, &pb.KubeadmJoinRequest{PreKubeadmCommands: tc.commands})
+
+			assert.Equal(t, tc.wantCommands, ran)
+			assert.Equal(t, tc.wantStatus, server.NodeStatus.Status)
+			if tc.wantMessage != "" {
+				assert.Contains(t, server.NodeStatus.CurrentMessage, tc.wantMessage,
+					"CurrentMessage is the only message the status RPC returns to the controller")
+			}
+		})
+	}
+}

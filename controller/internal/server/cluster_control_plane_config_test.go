@@ -1273,3 +1273,183 @@ func TestControlPlaneVIPOverrideCreateAndScale(t *testing.T) {
 		})
 	}
 }
+
+func TestAPIControlPlaneConfigIncludesHostCustomization(t *testing.T) {
+	hc := &db.HostCustomization{PreBootstrap: &db.HostCustomizationStep{Commands: []string{"echo hi"}}}
+
+	response := apiControlPlaneConfigFromDB(db.ControlPlaneConfig{ControlPlaneConfigSpec: db.ControlPlaneConfigSpec{HostCustomization: hc}})
+
+	require.Equal(t, apiHostCustomizationFromDB(hc), response.HostCustomization)
+}
+
+func TestControlPlaneConfigSpecFromCreateAPI_HostCustomization(t *testing.T) {
+	c := &api.CreateClusterControlPlaneConfig{
+		DesiredCount: 1,
+		HostCustomization: &api.HostCustomization{PreBootstrap: &api.HostCustomizationStep{
+			Files:    []api.HostCustomizationFile{{Path: "/etc/motd", Content: "hi", Owner: "root:root", Permissions: "0644"}},
+			Commands: []string{"echo hi"},
+		}},
+	}
+
+	spec := controlPlaneConfigSpecFromCreateAPI(c, "1.36.3", false, db.ProviderTypeCAPI)
+
+	require.NotNil(t, spec.HostCustomization)
+	require.Equal(t, dbHostCustomizationFromAPI(c.HostCustomization), spec.HostCustomization)
+}
+
+func TestApplyClusterControlPlaneConfigUpdate_HostCustomization(t *testing.T) {
+	stored := &db.HostCustomization{PreBootstrap: &db.HostCustomizationStep{
+		Files:    []db.HostCustomizationFile{{Path: "/etc/old", Content: "old", Owner: "root:root", Permissions: "0644"}},
+		Commands: []string{"echo old"},
+	}}
+	maxSurge := 1
+
+	tests := []struct {
+		name      string
+		current   *db.HostCustomization
+		noVIP     bool
+		adopted   bool
+		req       api.UpdateClusterControlPlaneConfig
+		wantWrite bool
+		want      *db.HostCustomization
+		wantErr   string
+	}{
+		{
+			name:    "a value replaces the stored files and commands",
+			current: stored,
+			req: api.UpdateClusterControlPlaneConfig{HostCustomization: &api.HostCustomization{PreBootstrap: &api.HostCustomizationStep{
+				Files:    []api.HostCustomizationFile{{Path: "/etc/new", Content: "new", Owner: "root:root", Permissions: "0600"}},
+				Commands: []string{"echo new"},
+			}}},
+			wantWrite: true,
+			want: &db.HostCustomization{PreBootstrap: &db.HostCustomizationStep{
+				Files:    []db.HostCustomizationFile{{Path: "/etc/new", Content: "new", Owner: "root:root", Permissions: "0600"}},
+				Commands: []string{"echo new"},
+			}},
+		},
+		{
+			name:      "an empty value clears it",
+			current:   stored,
+			req:       api.UpdateClusterControlPlaneConfig{HostCustomization: &api.HostCustomization{PreBootstrap: &api.HostCustomizationStep{}}},
+			wantWrite: true,
+		},
+		{
+			name:      "an empty object clears it",
+			current:   stored,
+			req:       api.UpdateClusterControlPlaneConfig{HostCustomization: &api.HostCustomization{}},
+			wantWrite: true,
+		},
+		{
+			name:    "leaving it out keeps it",
+			current: stored,
+			req:     api.UpdateClusterControlPlaneConfig{MaxSurge: &maxSurge},
+		},
+		{
+			name:    "the same value again writes nothing",
+			current: stored,
+			req: api.UpdateClusterControlPlaneConfig{HostCustomization: &api.HostCustomization{PreBootstrap: &api.HostCustomizationStep{
+				Files:    []api.HostCustomizationFile{{Path: "/etc/old", Content: "old", Owner: "root:root", Permissions: "0644"}},
+				Commands: []string{"echo old"},
+			}}},
+		},
+		{
+			name: "a path NVKE manages is rejected",
+			req: api.UpdateClusterControlPlaneConfig{HostCustomization: &api.HostCustomization{PreBootstrap: &api.HostCustomizationStep{
+				Files: []api.HostCustomizationFile{{Path: "/etc/spire-agent/agent.conf", Content: "x", Owner: "root:root", Permissions: "0644"}},
+			}}},
+			wantErr: "managed by NVKE",
+		},
+		{
+			name: "the kube-vip manifest is rejected while NVKE runs kube-vip",
+			req: api.UpdateClusterControlPlaneConfig{HostCustomization: &api.HostCustomization{PreBootstrap: &api.HostCustomizationStep{
+				Files: []api.HostCustomizationFile{{Path: "/etc/kubernetes/manifests/kube-vip.yaml", Content: "x", Owner: "root:root", Permissions: "0644"}},
+			}}},
+			wantErr: "managed by NVKE",
+		},
+		{
+			name:  "the kube-vip manifest is allowed without a VIP, and needs no rollout",
+			noVIP: true,
+			req: api.UpdateClusterControlPlaneConfig{HostCustomization: &api.HostCustomization{PreBootstrap: &api.HostCustomizationStep{
+				Files: []api.HostCustomizationFile{{Path: "/etc/kubernetes/manifests/kube-vip.yaml", Content: "x", Owner: "root:root", Permissions: "0644"}},
+			}}},
+			wantWrite: true,
+			want: &db.HostCustomization{PreBootstrap: &db.HostCustomizationStep{
+				Files: []db.HostCustomizationFile{{Path: "/etc/kubernetes/manifests/kube-vip.yaml", Content: "x", Owner: "root:root", Permissions: "0644"}},
+			}},
+		},
+		{
+			name:    "an adopted control plane is rejected, even for an empty value",
+			adopted: true,
+			req:     api.UpdateClusterControlPlaneConfig{HostCustomization: &api.HostCustomization{PreBootstrap: &api.HostCustomizationStep{}}},
+			wantErr: "adopted control plane",
+		},
+		{
+			name: "a blank command is rejected",
+			req: api.UpdateClusterControlPlaneConfig{HostCustomization: &api.HostCustomization{PreBootstrap: &api.HostCustomizationStep{
+				Commands: []string{"  "},
+			}}},
+			wantErr: "commands[0] must not be blank",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			currentID := uuid.New()
+			spec := db.ControlPlaneConfigSpec{
+				KubernetesVersion: "1.36.3",
+				HostCustomization: tt.current,
+				LoadBalancer:      &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "172.31.0.10"}},
+			}
+			cluster := &db.Cluster{
+				ID:                uuid.New(),
+				KubernetesVersion: "1.36.3",
+				ControlPlaneConfig: db.ControlPlaneConfig{
+					ConfigurationID:        currentID,
+					DesiredCount:           3,
+					ControlPlaneConfigSpec: spec,
+				},
+			}
+			if tt.adopted {
+				cluster.Conditions.Adopted = db.NewCondition(true, "Adopted")
+			}
+			if tt.noVIP {
+				spec.LoadBalancer = nil
+				cluster.ControlPlaneConfig.ControlPlaneConfigSpec = spec
+				cluster.ControlPlaneConfig.DesiredCount = 1
+			}
+			var before []byte
+			if tt.current != nil {
+				before, _ = json.Marshal(tt.current)
+			}
+			tx := &testutil.MockTx{}
+			tx.On("GetControlPlaneConfiguration", mock.Anything, currentID).
+				Return(db.ControlPlaneConfiguration{ID: currentID, ClusterID: cluster.ID, Config: spec}, nil).Maybe()
+			var written *db.ControlPlaneConfigSpec
+			tx.On("CreateControlPlaneConfiguration", mock.Anything, mock.Anything).Run(func(a mock.Arguments) {
+				written = &a.Get(1).(*db.ControlPlaneConfiguration).Config
+			}).Return(db.ControlPlaneConfiguration{ID: uuid.New(), ClusterID: cluster.ID}, nil).Maybe()
+
+			svc := clusterService{}
+			err := svc.applyClusterControlPlaneConfigUpdate(t.Context(), tx, cluster, &tt.req)
+
+			if tt.wantErr != "" {
+				var badRequest *badRequestError
+				require.ErrorAs(t, err, &badRequest)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				assert.Nil(t, written, "a rejected update writes no snapshot")
+				return
+			}
+			require.NoError(t, err)
+			if !tt.wantWrite {
+				assert.Nil(t, written)
+				return
+			}
+			require.NotNil(t, written)
+			assert.Equal(t, tt.want, written.HostCustomization)
+			if tt.current != nil {
+				after, _ := json.Marshal(tt.current)
+				assert.JSONEq(t, string(before), string(after), "the snapshot existing nodes are pinned to is not modified")
+			}
+		})
+	}
+}

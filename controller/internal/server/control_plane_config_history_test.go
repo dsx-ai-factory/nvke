@@ -18,6 +18,101 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
 
+func TestControlPlaneConfigDiff_HostCustomization(t *testing.T) {
+	spec := func(paths []string, commands ...string) *db.ControlPlaneConfigSpec {
+		step := &db.HostCustomizationStep{Commands: commands}
+		for _, path := range paths {
+			step.Files = append(step.Files, db.HostCustomizationFile{Path: path, Content: "s3cret", Owner: "root:root", Permissions: "0600"})
+		}
+		return &db.ControlPlaneConfigSpec{HostCustomization: &db.HostCustomization{PreBootstrap: step}}
+	}
+
+	tests := map[string]struct {
+		prev, curr *db.ControlPlaneConfigSpec
+		want       []api.ControlPlaneConfigField
+	}{
+		"unchanged records nothing": {
+			prev: spec([]string{"/etc/a"}, "echo a"),
+			curr: spec([]string{"/etc/a"}, "echo a"),
+			want: []api.ControlPlaneConfigField{},
+		},
+		"none to something records the files and the commands": {
+			prev: &db.ControlPlaneConfigSpec{},
+			curr: spec([]string{"/etc/a", "/etc/b"}, "echo a", "echo b"),
+			want: []api.ControlPlaneConfigField{
+				{
+					Field: "hostCustomization.preBootstrap", From: ptrString("none"),
+					To: `files: ["/etc/a" root:root 0600, "/etc/b" root:root 0600], commands: ["echo a", "echo b"]`,
+				},
+			},
+		},
+		"a swapped file shows its path": {
+			prev: spec([]string{"/etc/a"}, "echo a"),
+			curr: spec([]string{"/etc/b"}, "echo a"),
+			want: []api.ControlPlaneConfigField{
+				{
+					Field: "hostCustomization.preBootstrap",
+					From:  ptrString(`files: ["/etc/a" root:root 0600], commands: ["echo a"]`),
+					To:    `files: ["/etc/b" root:root 0600], commands: ["echo a"]`,
+				},
+			},
+		},
+		"a path containing a comma differs from two paths": {
+			prev: spec([]string{"/etc/a, /etc/b"}),
+			curr: spec([]string{"/etc/a", "/etc/b"}),
+			want: []api.ControlPlaneConfigField{
+				{
+					Field: "hostCustomization.preBootstrap",
+					From:  ptrString(`files: ["/etc/a, /etc/b" root:root 0600], commands: []`),
+					To:    `files: ["/etc/a" root:root 0600, "/etc/b" root:root 0600], commands: []`,
+				},
+			},
+		},
+		"a changed permission shows on both sides": {
+			prev: spec([]string{"/etc/a"}),
+			curr: &db.ControlPlaneConfigSpec{HostCustomization: &db.HostCustomization{PreBootstrap: &db.HostCustomizationStep{
+				Files: []db.HostCustomizationFile{{Path: "/etc/a", Content: "s3cret", Owner: "root:root", Permissions: "0640"}},
+			}}},
+			want: []api.ControlPlaneConfigField{
+				{
+					Field: "hostCustomization.preBootstrap",
+					From:  ptrString(`files: ["/etc/a" root:root 0600], commands: []`),
+					To:    `files: ["/etc/a" root:root 0640], commands: []`,
+				},
+			},
+		},
+		"a changed command shows its text": {
+			prev: spec([]string{"/etc/a"}, "echo a"),
+			curr: spec([]string{"/etc/a"}, "echo b"),
+			want: []api.ControlPlaneConfigField{
+				{
+					Field: "hostCustomization.preBootstrap",
+					From:  ptrString(`files: ["/etc/a" root:root 0600], commands: ["echo a"]`),
+					To:    `files: ["/etc/a" root:root 0600], commands: ["echo b"]`,
+				},
+			},
+		},
+		"clearing it is recorded": {
+			prev: spec([]string{"/etc/a"}, "echo a"),
+			curr: &db.ControlPlaneConfigSpec{},
+			want: []api.ControlPlaneConfigField{
+				{Field: "hostCustomization.preBootstrap", From: ptrString(`files: ["/etc/a" root:root 0600], commands: ["echo a"]`), To: "none"},
+			},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := controlPlaneConfigDiff(tt.prev, tt.curr)
+
+			assert.Equal(t, tt.want, got)
+			for _, field := range got {
+				assert.NotContains(t, field.To, "s3cret")
+			}
+		})
+	}
+}
+
 func TestGetClusterControlPlaneConfigHistory(t *testing.T) {
 	ctx := context.Background()
 	clusterID := uuid.MustParse("550e8400-e29b-41d4-a716-446655440001")

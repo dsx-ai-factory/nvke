@@ -24,41 +24,45 @@ import (
 	nvkeproto "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 )
 
-func TestSupportsKubeadmFilesViaReflection(t *testing.T) {
-	tests := map[string]struct {
-		descriptor         *descriptorpb.FileDescriptorProto
-		reflectionDisabled bool
-		wantSupported      bool
-	}{
-		"current agent exposes both fields": {
-			descriptor:    currentNodeAgentDescriptor(),
-			wantSupported: true,
-		},
-		"legacy agent exposes neither field": {
-			descriptor: descriptorWithoutKubeadmFiles(),
-		},
-		"agent missing one field uses fallback": {
-			descriptor: descriptorWithoutKubeadmFiles("KubeadmJoinRequest"),
-		},
-		"agent without reflection uses fallback": {
-			reflectionDisabled: true,
-		},
-	}
+func TestSupportsRequestFieldViaReflection(t *testing.T) {
+	for _, field := range []string{"files", "pre_kubeadm_commands"} {
+		t.Run(field, func(t *testing.T) {
+			tests := map[string]struct {
+				descriptor         *descriptorpb.FileDescriptorProto
+				reflectionDisabled bool
+				wantSupported      bool
+			}{
+				"current agent exposes both fields": {
+					descriptor:    currentNodeAgentDescriptor(),
+					wantSupported: true,
+				},
+				"legacy agent exposes neither field": {
+					descriptor: descriptorWithoutField(field),
+				},
+				"agent missing one field uses fallback": {
+					descriptor: descriptorWithoutField(field, "KubeadmJoinRequest"),
+				},
+				"agent without reflection uses fallback": {
+					reflectionDisabled: true,
+				},
+			}
 
-	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
-			conn := newReflectionTestConnection(t, test.descriptor, test.reflectionDisabled)
+			for name, test := range tests {
+				t.Run(name, func(t *testing.T) {
+					conn := newReflectionTestConnection(t, test.descriptor, test.reflectionDisabled)
 
-			supported, err := supportsKubeadmFiles(context.Background(), conn)
+					supported, err := supportsRequestField(context.Background(), conn, field)
 
-			require.NoError(t, err)
-			require.Equal(t, test.wantSupported, supported)
+					require.NoError(t, err)
+					require.Equal(t, test.wantSupported, supported)
+				})
+			}
 		})
 	}
 }
 
 func TestSupportsKubeadmFilesRejectsNilConnection(t *testing.T) {
-	_, err := supportsKubeadmFiles(context.Background(), nil)
+	_, err := supportsRequestField(context.Background(), nil, "files")
 
 	require.EqualError(t, err, "grpc connection is nil")
 }
@@ -80,9 +84,9 @@ func TestSupportsKubeadmFilesReadsStatusAfterSendEOF(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			supported, err := supportsKubeadmFiles(context.Background(), &sendEOFReflectionConn{
+			supported, err := supportsRequestField(context.Background(), &sendEOFReflectionConn{
 				recvErr: test.recvErr,
-			})
+			}, "files")
 
 			if test.wantError != "" {
 				require.ErrorContains(t, err, test.wantError)
@@ -131,7 +135,7 @@ func currentNodeAgentDescriptor() *descriptorpb.FileDescriptorProto {
 	)
 }
 
-func descriptorWithoutKubeadmFiles(messages ...string) *descriptorpb.FileDescriptorProto {
+func descriptorWithoutField(field string, messages ...string) *descriptorpb.FileDescriptorProto {
 	if len(messages) == 0 {
 		messages = []string{"KubeadmInitRequest", "KubeadmJoinRequest"}
 	}
@@ -146,9 +150,9 @@ func descriptorWithoutKubeadmFiles(messages ...string) *descriptorpb.FileDescrip
 			continue
 		}
 		fields := message.GetField()[:0]
-		for _, field := range message.GetField() {
-			if field.GetName() != "files" {
-				fields = append(fields, field)
+		for _, f := range message.GetField() {
+			if f.GetName() != field {
+				fields = append(fields, f)
 			}
 		}
 		message.Field = fields

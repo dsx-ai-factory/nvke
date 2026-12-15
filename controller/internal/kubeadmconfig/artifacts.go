@@ -14,6 +14,12 @@ type BootstrapArtifacts struct {
 	Files []File
 }
 
+// ManagedFilePaths returns the paths of the files that kubeadm init and join requests can carry in
+// BootstrapArtifacts.Files.
+func ManagedFilePaths() []string {
+	return []string{defaultKubeletPatchFile, defaultAPIServerPatchFile, defaultAuditPolicyFile, defaultOIDCAuthConfigPath}
+}
+
 // File is a spec for file to be written to disk.
 type File struct {
 	Path    string
