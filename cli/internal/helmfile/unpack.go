@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -44,8 +45,9 @@ var (
 const valsReference = "ref+"
 
 // Unpack extracts a gzip-compressed Helmfile bundle archive into the new private directory dir.
-// It accepts only the bundle layout and a helmfile.yaml without templates or vals references,
-// and checks every chart against charts.sha256. dir must not exist. Unpack removes it when the bundle is rejected.
+// It accepts only the bundle layout and a helmfile.yaml without templates or vals references.
+// Every chart must match charts.sha256, and a release must use every chart and values file.
+// dir must not exist. Unpack removes it when the bundle is rejected.
 func Unpack(ctx context.Context, archive []byte, dir string) (err error) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
@@ -58,7 +60,7 @@ func Unpack(ctx context.Context, archive []byte, dir string) (err error) {
 	if err := extract(ctx, archive, dir); err != nil {
 		return err
 	}
-	config, err := readHelmfileConfig(dir)
+	config, err := readHelmfileConfig(ctx, dir)
 	if err != nil {
 		return err
 	}
@@ -170,9 +172,9 @@ type helmfileConfig struct {
 	}
 }
 
-// readHelmfileConfig decodes the bundle's helmfile.yaml. It rejects templates, unknown fields
-// and values that are not literal.
-func readHelmfileConfig(dir string) (helmfileConfig, error) {
+// readHelmfileConfig decodes the bundle's helmfile.yaml. It rejects templates, unknown fields,
+// values that are not literal and values files that no release uses.
+func readHelmfileConfig(ctx context.Context, dir string) (helmfileConfig, error) {
 	var config helmfileConfig
 	raw, err := os.ReadFile(filepath.Join(dir, Entrypoint))
 	if err != nil {
@@ -192,19 +194,30 @@ func readHelmfileConfig(dir string) (helmfileConfig, error) {
 	if len(config.Releases) == 0 {
 		return config, errors.New("expected at least one Helmfile release")
 	}
+	valuesFiles := make(map[string]bool)
 	for _, release := range config.Releases {
+		if err := ctx.Err(); err != nil {
+			return config, err
+		}
 		if dynamicScalar(release.Name) || dynamicScalar(release.Namespace) || slices.ContainsFunc(release.Needs, dynamicScalar) {
 			return config, fmt.Errorf("release %q: name, namespace and needs must be literal", release.Name)
 		}
-		if err := verifyReleaseValues(dir, release.Values); err != nil {
+		if err := verifyReleaseValues(dir, release.Values, valuesFiles); err != nil {
 			return config, fmt.Errorf("release %q: %w", release.Name, err)
 		}
+	}
+	bundled, err := os.ReadDir(filepath.Join(dir, "values"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return config, err
+	}
+	if len(bundled) != len(valuesFiles) {
+		return config, errors.New("bundle contains a values file that no release uses")
 	}
 	return config, nil
 }
 
-// verifyCharts checks that every release uses a local chart listed in charts.sha256 and that
-// each listed chart matches its digest and is used.
+// verifyCharts checks that every release uses a local chart listed in charts.sha256, that each
+// listed chart matches its digest, and that a release uses every listed and every bundled chart.
 func verifyCharts(ctx context.Context, dir string, config helmfileConfig) error {
 	sums, err := readChartSums(dir)
 	if err != nil {
@@ -212,8 +225,8 @@ func verifyCharts(ctx context.Context, dir string, config helmfileConfig) error 
 	}
 	used := make(map[string]bool)
 	for _, release := range config.Releases {
-		path := strings.TrimPrefix(release.Chart, "./")
-		if release.Chart != "./"+path || !chartPath.MatchString(path) || sums[path] == "" {
+		path, local := strings.CutPrefix(release.Chart, "./")
+		if !local || !chartPath.MatchString(path) || sums[path] == "" {
 			return fmt.Errorf("release %q requires a checksummed local chart, got %q", release.Name, release.Chart)
 		}
 		if used[path] {
@@ -236,11 +249,19 @@ func verifyCharts(ctx context.Context, dir string, config helmfileConfig) error 
 	if len(used) != len(sums) {
 		return errors.New("chart checksum list contains unused entries")
 	}
+	bundled, err := os.ReadDir(filepath.Join(dir, "charts"))
+	if err != nil {
+		return err
+	}
+	if len(bundled) != len(used) {
+		return errors.New("bundle contains a chart that no release uses")
+	}
 	return nil
 }
 
 // verifyReleaseValues accepts literal inline values and bundled values files without vals references.
-func verifyReleaseValues(dir string, values []yaml.Node) error {
+// It records each accepted values file in valuesFiles and reads it once.
+func verifyReleaseValues(dir string, values []yaml.Node, valuesFiles map[string]bool) error {
 	for _, value := range values {
 		switch value.Kind {
 		case yaml.MappingNode:
@@ -251,6 +272,9 @@ func verifyReleaseValues(dir string, values []yaml.Node) error {
 			if value.ShortTag() != "!!str" || !valuesPath.MatchString(value.Value) {
 				return fmt.Errorf("unsupported values path %q", value.Value)
 			}
+			if valuesFiles[value.Value] {
+				continue
+			}
 			raw, err := os.ReadFile(filepath.Join(dir, value.Value))
 			if err != nil {
 				return err
@@ -259,6 +283,7 @@ func verifyReleaseValues(dir string, values []yaml.Node) error {
 			if bytes.Contains(raw, []byte(valsReference)) {
 				return fmt.Errorf("values file %q contains a vals reference", value.Value)
 			}
+			valuesFiles[value.Value] = true
 		default:
 			return errors.New("expected inline values or a local YAML file")
 		}
@@ -290,7 +315,8 @@ func dynamicScalar(s string) bool {
 }
 
 func dynamicValues(node *yaml.Node) bool {
-	if dynamicScalar(node.Value) {
+	// Helmfile decodes a binary scalar to a string before vals reads it.
+	if node.ShortTag() == "!!binary" || dynamicScalar(node.Value) {
 		return true
 	}
 	return slices.ContainsFunc(node.Content, dynamicValues)

@@ -25,7 +25,7 @@ func TestUnpack(t *testing.T) {
 	// A producer archives the bundle directory itself, so the root is a member.
 	members := append([]helmfiletest.TarMember{{Name: "./", Type: tar.TypeDir}}, helmfiletest.BundleMembers("chart")...)
 	// Helmfile passes template text in a plain values file through to the chart.
-	members[1].Data += "    values: [values/spire.yaml]\n"
+	members[1].Data += "    values: [values/spire.yaml, values/spire.yaml]\n"
 	members = append(members, helmfiletest.TarMember{Name: "values/spire.yaml", Data: "id: \"spiffe://{{ .TrustDomain }}\"\n", Type: tar.TypeReg})
 	dir := filepath.Join(t.TempDir(), "bundle")
 	require.NoError(t, helmfile.Unpack(t.Context(), helmfiletest.BundleArchive(t, members...), dir))
@@ -90,6 +90,11 @@ func TestUnpackRejects(t *testing.T) {
 			m[0].Data += "    values: [values/extra.yaml]\n"
 			return append(m, helmfiletest.TarMember{Name: "values/extra.yaml", Data: "password: ref+exec://id\n", Type: tar.TypeReg})
 		}, want: "vals reference"},
+		{name: "binary vals reference", members: changeHelmfile(func(s string) string {
+			return s + "    values: [{label: !!binary cmVmK2VudjovL0hPTUU=}]\n"
+		}), want: "literal inline values"},
+		{name: "chart that no release uses", members: add(helmfiletest.TarMember{Name: "charts/unused.tgz", Data: "chart", Type: tar.TypeReg}), want: "chart that no release uses"},
+		{name: "values file that no release uses", members: add(helmfiletest.TarMember{Name: "values/unused.yaml", Data: "password: ref+exec://id\n", Type: tar.TypeReg}), want: "values file that no release uses"},
 		{name: "unsafe name", members: add(helmfiletest.TarMember{Name: "../outside", Type: tar.TypeReg}), want: "unsupported bundle file"},
 		{name: "link", members: add(helmfiletest.TarMember{Name: "values/linked.yaml", Type: tar.TypeSymlink}), want: "unsupported type"},
 		{name: "duplicate file", members: add(helmfiletest.TarMember{Name: "charts/postgres.tgz", Data: "other", Type: tar.TypeReg}), want: "duplicate"},
