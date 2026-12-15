@@ -1,0 +1,63 @@
+{
+  "total_count": 1,
+  "workflow_runs": [
+    {
+      "id": 44854367013,
+      "name": "OS Image Artifact",
+      "node_id": "WFR_kwLOTt0kEM8AAAAKcYdTJQ",
+      "head_branch": "v0.24.0-beta.16",
+      "head_sha": "5412816acb8ce32094ef1618046b61d693465954",
+      "path": ".github/workflows/os-image-artifact.yml",
+      "display_title": "feat(os-image): ship a CycloneDX 1.6 SBOM reconciled with dpkg beside…",
+      "run_number": 1423,
+      "event": "push",
+      "status": "completed",
+      "conclusion": "success",
+      "workflow_id": 338809840,
+      "check_suite_id": 121403641132,
+      "check_suite_node_id": "CS_kwDOTt0kEM8AAAAcRDiNLA",
+      "url": "https://api.github.com/repos/dsx-ai-factory/nvke/actions/runs/44854367013",
+      "html_url": "https://github.com/dsx-ai-factory/nvke/actions/runs/44854367013",
+      "pull_requests": [],
+      "created_at": "2026-11-21T02:10:12Z",
+      "updated_at": "2026-12-01T16:42:05Z",
+      "actor": {
+        "login": "REDACTED"
+      },
+      "run_attempt": 4,
+      "referenced_workflows": [
+        {
+          "path": "dsx-ai-factory/nvke/.github/workflows/e2e-pr-path-filter.yml@5412816acb8ce32094ef1618046b61d693465954",
+          "sha": "5412816acb8ce32094ef1618046b61d693465954",
+          "ref": "refs/tags/v0.24.0-beta.16"
+        }
+      ],
+      "run_started_at": "2026-12-01T16:12:32Z",
+      "triggering_actor": {
+        "login": "REDACTED"
+      },
+      "jobs_url": "https://api.github.com/repos/dsx-ai-factory/nvke/actions/runs/44854367013/jobs",
+      "logs_url": "https://api.github.com/repos/dsx-ai-factory/nvke/actions/runs/44854367013/logs",
+      "check_suite_url": "https://api.github.com/repos/dsx-ai-factory/nvke/check-suites/121403641132",
+      "artifacts_url": "https://api.github.com/repos/dsx-ai-factory/nvke/actions/runs/44854367013/artifacts",
+      "cancel_url": "https://api.github.com/repos/dsx-ai-factory/nvke/actions/runs/44854367013/cancel",
+      "rerun_url": "https://api.github.com/repos/dsx-ai-factory/nvke/actions/runs/44854367013/rerun",
+      "previous_attempt_url": "https://api.github.com/repos/dsx-ai-factory/nvke/actions/runs/44854367013/attempts/3",
+      "workflow_url": "https://api.github.com/repos/dsx-ai-factory/nvke/actions/workflows/338809840",
+      "head_commit": {
+        "id": "5412816acb8ce32094ef1618046b61d693465954",
+        "tree_id": "54c5c0de7b8c3d3b922dd1c79e082bd049ffe3a4",
+        "message": "REDACTED",
+        "timestamp": "2026-11-20T17:20:54Z",
+        "author": {
+          "name": "REDACTED",
+          "email": "REDACTED"
+        },
+        "committer": {
+          "name": "REDACTED",
+          "email": "REDACTED"
+        }
+      }
+    }
+  ]
+}
