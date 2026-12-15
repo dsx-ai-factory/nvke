@@ -117,6 +117,11 @@ type Cluster struct {
 	// SpireServer is the SPIRE server last requested for the cluster's nodes.
 	// Nil means none was requested.
 	SpireServer *ClusterSpireServer `bun:"spire_server,type:jsonb"`
+
+	// ExternalPKI is the external-PKI settings the cluster was created with;
+	// nil means its CAs are not signed by a Vault root. It is set only at
+	// creation; UpdateCluster never writes it.
+	ExternalPKI *ClusterExternalPKI `bun:"external_pki,type:jsonb,nullzero"`
 }
 
 // APIEndpoint returns the cluster's API endpoint address, or an empty string when
@@ -733,9 +738,13 @@ func (q *queriesImpl) CreateCluster(ctx context.Context, cluster *Cluster) (Clus
 
 func (q *queriesImpl) UpdateCluster(ctx context.Context, cluster *Cluster) (Cluster, error) {
 	cluster.UpdatedAt = time.Now()
+	// RETURNING reads the pinned value back. Scanning NULL into a pointer that
+	// is already set zeroes what it points at instead of clearing it, so it is
+	// cleared first.
+	cluster.ExternalPKI = nil
 	res, err := q.db.NewUpdate().Model(cluster).
-		ExcludeColumn("oidc_providers").
-		WherePK().Returning("oidc_providers").Exec(ctx)
+		ExcludeColumn("oidc_providers", "external_pki").
+		WherePK().Returning("oidc_providers, external_pki").Exec(ctx)
 	if err != nil {
 		return Cluster{}, err
 	}
