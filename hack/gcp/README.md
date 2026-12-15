@@ -14,7 +14,7 @@ NVKE reaches Google Cloud through the upstream Cluster API Provider GCP (CAPG). 
 | 2. [Install the management plane and CAPG](capg-install.md) | On the management VM | The management node is `Ready`, CAPG is running, and `nvkectl get clusters` returns an empty list. |
 | 3. [Create a workload cluster and install Cilium](tenant-create-cilium.md) | On the management VM, with cloud checks from your workstation | All three workload nodes are `Ready` and CoreDNS is running. |
 
-When you're finished, [delete the workload cluster](tenant-create-cilium.md#delete-the-cluster) if you created one, then [remove the project resources](prepare.md#remove-the-project-resources).
+When you're finished, [delete the workload cluster](tenant-create-cilium.md#delete-the-cluster) if you created one, then delete the Google Cloud resources that [the first guide](prepare.md) created.
 
 ## Files used during installation
 

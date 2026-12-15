@@ -563,8 +563,6 @@ The controller initiates the connection to each node agent. If the first call ar
    rm -f "$WL_KUBECONFIG"
    ```
 
-If you're finished with the management cluster, [remove the project resources](prepare.md#remove-the-project-resources).
-
 ## If provisioning stalls
 
 If `nvkectl get clusters` stays at “Waiting for a control plane node to be ready to join,” determine whether CAPG created the VM and whether the controller can reach its agent. These checks help locate the failure. Recovery depends on the cause.
@@ -592,4 +590,3 @@ For the last check, replace `<NODE>` with the Compute Engine instance name from 
 
 - [Access a workload cluster](../../docs/workload-clusters/access.md)
 - [Infrastructure providers](../../docs/operate/infrastructure-providers.md)
-- [Remove the project resources](prepare.md#remove-the-project-resources)

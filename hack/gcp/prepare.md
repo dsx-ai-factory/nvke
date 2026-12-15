@@ -32,7 +32,7 @@ Check the following before you create any resources.
 
 > **Use only trusted workloads.** Pods on the management VM can request credentials from the metadata server and use the VM's project roles to create and delete instances. The firewall also allows all traffic within the subnet.
 
-The VM, disk, and network resources can incur charges. Follow [Remove the project resources](#remove-the-project-resources) when you're done.
+The VM, disk, and network resources incur charges while they exist. Delete them when you're done.
 
 ## Prepare the project
 
@@ -40,7 +40,7 @@ Run the commands in this section on your workstation. Every `gcloud` command nam
 
 1. Replace `<PROJECT_ID>` with your project ID. Choose an unused prefix and a fresh key directory. Use a zone in the selected region and an unused `VM_IP` in `SUBNET_RANGE`. Keep the subnet separate from the pod range (`192.168.0.0/16`) and Service range (`10.96.0.0/12`).
 
-   Run this block in each workstation terminal you use, including the one for cleanup.
+   Run this block in each workstation terminal you use.
 
    ```bash
    export PROJECT='<PROJECT_ID>'
@@ -183,22 +183,16 @@ Run the commands in this section on your workstation. Every `gcloud` command nam
 
 ## Install the build and bootstrap tools
 
-Run the remaining setup commands on the VM as root. Use a Bash shell. The image and OVN-Kubernetes builds each take about five minutes. Start `tmux` after installing the packages so that the builds survive a dropped SSH connection.
+Run the remaining setup commands on the VM as root. Use a Bash shell. The image and OVN-Kubernetes builds each take about five minutes.
 
 1. Install the packages. The workload guide uses Python and PyYAML to check the request.
 
    ```bash
    apt-get update
-   apt-get install -y build-essential git dpkg-dev tmux jq curl ca-certificates gnupg python3 python3-yaml
+   apt-get install -y build-essential git dpkg-dev jq curl ca-certificates gnupg python3 python3-yaml
    ```
 
-2. Start a `tmux` session. Run the remaining steps inside it.
-
-   ```bash
-   tmux new -s nvke
-   ```
-
-3. Clone NVKE and record the revision that `git rev-parse` prints, for troubleshooting.
+2. Clone NVKE and record the revision that `git rev-parse` prints, for troubleshooting.
 
    ```bash
    install -d -m 700 /root/nvke-site
@@ -207,7 +201,7 @@ Run the remaining setup commands on the VM as root. Use a Bash shell. The image 
    git rev-parse HEAD
    ```
 
-4. Confirm that the checkout contains the [bootstrap fix](https://github.com/dsx-ai-factory/nvke/pull/2719) and the three helper files. Without the fix, the controller can fail to register the first node when mutual TLS is disabled.
+3. Confirm that the checkout contains the [bootstrap fix](https://github.com/dsx-ai-factory/nvke/pull/2719) and the three helper files. Without the fix, the controller can fail to register the first node when mutual TLS is disabled.
 
    ```bash
    git merge-base --is-ancestor 34953af1849309e06c973e0fb334856039a1953b HEAD && echo "Bootstrap fix present"
@@ -216,7 +210,7 @@ Run the remaining setup commands on the VM as root. Use a Bash shell. The image 
 
    If `Bootstrap fix present` is missing or `ls` reports a missing file, stop and choose a revision that includes both. Review the scripts before running them as root.
 
-5. Read the tool versions and checksums the checkout pins.
+4. Read the tool versions and checksums the checkout pins.
 
    ```bash
    cd /root/nvke-site/nvke
@@ -231,7 +225,7 @@ Run the remaining setup commands on the VM as root. Use a Bash shell. The image 
 
    **Stop on any download or checksum error.** Each `sha256sum` check is joined to the command that installs or extracts the file, so a file that fails its check isn't installed. Look for `OK` from each check. If a check prints `FAILED` or an error, stop, delete the download from `/tmp`, and repeat the step. A pasted block keeps running after a failed check, so read each check's output before you continue.
 
-6. Install Go.
+5. Install Go.
 
    ```bash
    GO_ARCHIVE="go$GO_VERSION.linux-amd64.tar.gz"
@@ -243,7 +237,7 @@ Run the remaining setup commands on the VM as root. Use a Bash shell. The image 
      ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
    ```
 
-7. Install `kind`, `kubectl`, `clusterctl` and Helm.
+6. Install `kind`, `kubectl`, `clusterctl` and Helm.
 
    ```bash
    curl -fsSLo /tmp/kind "https://kind.sigs.k8s.io/dl/$KIND_VERSION/kind-linux-amd64"
@@ -268,7 +262,7 @@ Run the remaining setup commands on the VM as root. Use a Bash shell. The image 
 
    The node agent also runs `helm`, to install the Container Network Interface (CNI) plugin's chart during the bootstrap.
 
-8. Set up a dedicated containerd for image builds and the temporary seed cluster.
+7. Set up a dedicated containerd for image builds and the temporary seed cluster.
 
    This VM will run two containerd instances. Install the build instance now with `nerdctl` and `buildkitd`. During bootstrap, `nvkectl` starts the seed cluster on the build instance, uses it to form the management cluster, and then removes it. The [installation guide](capg-install.md#prepare-the-vm-as-a-node) sets up the other instance for the kubelet. Separate sockets, data directories, and CNI configuration keep the build tools from changing the node's network.
 
@@ -357,7 +351,7 @@ Run the remaining setup commands on the VM as root. Use a Bash shell. The image 
 
    `nerdctl info` prints the server's version without an error. The `cni_netconfpath` line keeps nerdctl's network configuration out of `/etc/cni/net.d`, which the node's containerd reads. The bootstrap stops if it finds nerdctl's files there.
 
-9. Raise the inotify limits. The VM runs the seed cluster and the management cluster at once during the bootstrap.
+8. Raise the inotify limits. The VM runs the seed cluster and the management cluster at once during the bootstrap.
 
    ```bash
    cat > /etc/sysctl.d/90-nvke-gcp-inotify.conf <<'EOF'
@@ -434,50 +428,6 @@ Run these checks on the VM.
    ```
 
    The command lists the archive and the two packages.
-
-## Remove the project resources
-
-Use this section only when you're finished with this setup. To keep going, [install the management plane](capg-install.md).
-
-1. If you created workload clusters, [delete them through NVKE](tenant-create-cilium.md#delete-the-cluster) from the management VM. Wait for `nvkectl get clusters` to show no clusters and check Google Cloud for remaining resources. Keep the VM and its IAM bindings until CAPG finishes cleanup. Otherwise, billable resources can remain.
-
-2. On your workstation, stop the IAP tunnel. In the terminal where you [set the project variables](#prepare-the-project), confirm `PROJECT`, `ZONE`, and `PREFIX` identify the resources you created with this guide. Then delete the management VM.
-
-   ```bash
-   gcloud --project "$PROJECT" compute instances delete "$PREFIX-mgmt" --zone="$ZONE"
-   ```
-
-3. Remove the two project role bindings, then delete the service accounts.
-
-   ```bash
-   gcloud --project "$PROJECT" projects remove-iam-policy-binding "$PROJECT" --condition=None \
-     --member="serviceAccount:$MGMT_SA" --role=roles/compute.instanceAdmin.v1
-
-   gcloud --project "$PROJECT" projects remove-iam-policy-binding "$PROJECT" --condition=None \
-     --member="serviceAccount:$MGMT_SA" --role=roles/compute.loadBalancerAdmin
-
-   gcloud --project "$PROJECT" iam service-accounts delete "$MGMT_SA"
-
-   gcloud --project "$PROJECT" iam service-accounts delete "$NODE_SA"
-   ```
-
-4. Delete the firewall rules, the NAT gateway, the router, the subnet and the network, in this order.
-
-   ```bash
-   gcloud --project "$PROJECT" compute firewall-rules delete \
-     "$PREFIX-allow-iap-ssh" "$PREFIX-allow-internal" "$PREFIX-allow-healthchecks"
-
-   gcloud --project "$PROJECT" compute routers nats delete "$PREFIX-nat" \
-     --router="$PREFIX-router" --region="$REGION"
-
-   gcloud --project "$PROJECT" compute routers delete "$PREFIX-router" --region="$REGION"
-
-   gcloud --project "$PROJECT" compute networks subnets delete "$PREFIX-subnet" --region="$REGION"
-
-   gcloud --project "$PROJECT" compute networks delete "$PREFIX"
-   ```
-
-5. On your workstation, check the contents of `$KEY_DIR`. Remove only the SSH key pair, `ssh-keys.txt`, and `known_hosts` created for this setup. Remove the directory if it's empty.
 
 ## Next steps
 

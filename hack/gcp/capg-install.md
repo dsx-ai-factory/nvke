@@ -11,7 +11,7 @@ When you finish, the NVKE API should respond on the VM and list no workload clus
 ## Before you begin
 
 - Complete the [build checks](prepare.md#verify). Confirm that the three [helper files](README.md#files-used-during-installation) are in `/root/nvke-site/nvke/hack/gcp/` and that the VM's service account still has both project roles.
-- [Connect to the VM](prepare.md#connect-to-the-vm) and become root. Run the commands on this page there unless a step explicitly directs you to your workstation. Use `tmux` for bootstrap.
+- [Connect to the VM](prepare.md#connect-to-the-vm) and become root. Run the commands on this page there unless a step explicitly directs you to your workstation.
 - Keep the workstation terminal with the IAP tunnel open. The network change below can interrupt SSH.
 
 This guide uses the `infra` option so that the request supplies its own Cluster API manifests. Google Cloud is outside NVKE's [supported infrastructure providers](../../docs/operate/infrastructure-providers.md).
@@ -209,7 +209,7 @@ OVN-Kubernetes needs the VM's address and default route on an Open vSwitch bridg
 
 ## Bootstrap the management cluster
 
-1. Start bootstrap in `tmux`. If you reconnected, check for an existing session with `tmux ls` and reattach with `tmux attach -t nvke` if it's still running.
+1. Start bootstrap.
 
    ```bash
    source /etc/profile.d/nvke-gcp-runtime.sh
@@ -568,8 +568,6 @@ CAPG requests a token for the VM's service account from the metadata server. Pod
    ```
 
    `curl` should return a JSON object with the same version as `nvkectl version`. On a new installation, `nvkectl get clusters` prints a header and no workload clusters.
-
-To remove the setup, follow "Remove the project resources" in [Prepare a Google Cloud project and VM for NVKE](prepare.md#remove-the-project-resources).
 
 ## Next steps
 
