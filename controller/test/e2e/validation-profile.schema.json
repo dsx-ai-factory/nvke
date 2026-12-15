@@ -76,6 +76,10 @@
         "workloadVersions": { "$ref": "#/$defs/workloadVersions" },
         "apiServer": { "$ref": "#/$defs/apiServer" },
         "reservedMemory": { "$ref": "#/$defs/reservedMemory" },
+        "scope": {
+          "enum": ["cluster", "namespaces"],
+          "description": "How much of the cluster the health checks hold to: cluster, the default, or namespaces, for a tenant cluster shared with workloads NVKE neither installs nor depends on. Problems outside kube-system, tenant.namespaces and the declared components' namespaces are reported, not failed. Other checks stay cluster-wide."
+        },
         "namespace": { "type": "string", "description": "The tenant namespace the validation ServiceAccount may create in, where the probe pods run. Default nvke-validate." },
         "probe": {
           "description": "What the probe pods run.",

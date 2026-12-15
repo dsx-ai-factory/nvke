@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os/exec"
 	"regexp"
 	"sort"
@@ -18,6 +19,9 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -51,15 +55,28 @@ func validatePostReadyKubeVipRouteWithdrawal(test *tenantTest) {
 		for _, target := range targets {
 			expectedHops = append(expectedHops, target.ip)
 		}
-		target := targets[0]
-		Expect(runDockerCommand(ctx, "inspect", target.name)).To(Succeed(),
-			"CAPD node %s must map to a Docker container with the same name", target.name)
 
 		By("Waiting for all control-plane nodes to advertise the API VIP")
 		Eventually(func(ctx context.Context) ([]string, error) {
 			return bgpNextHops(ctx, bgpContainer, vip)
 		}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).
 			Should(ConsistOf(expectedHops))
+
+		By("Opening a watch through the VIP and finding the node serving it")
+		adminConfig := expectSucceed(test.tenantClients.AdminRESTConfig(ctx, test.cluster.Name))
+		first, firstPort, err := openVIPWatch(ctx, adminConfig, vip)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(first.Stop)
+		target := expectSucceed(nodeHoldingConnection(ctx, targets, firstPort))
+		Expect(runDockerCommand(ctx, "inspect", target.name)).To(Succeed(),
+			"CAPD node %s must map to a Docker container with the same name", target.name)
+
+		remainingHops := make([]string, 0, len(targets)-1)
+		for _, t := range targets {
+			if t.name != target.name {
+				remainingHops = append(remainingHops, t.ip)
+			}
+		}
 
 		manifestRemoved := false
 		DeferCleanup(func(ctx context.Context) {
@@ -83,7 +100,6 @@ func validatePostReadyKubeVipRouteWithdrawal(test *tenantTest) {
 		withdrawalDeadline := time.Now().Add(time.Minute)
 
 		By("Verifying kube-vip withdraws only the failed node's BGP path within one minute")
-		remainingHops := append([]string(nil), expectedHops[1:]...)
 		withdrawalTimeout := time.Until(withdrawalDeadline)
 		Expect(withdrawalTimeout).To(BeNumerically(">", 0), "apiserver shutdown consumed the one-minute withdrawal deadline")
 		Eventually(func(ctx context.Context) ([]string, error) {
@@ -100,6 +116,20 @@ func validatePostReadyKubeVipRouteWithdrawal(test *tenantTest) {
 			return assertKubeAPIServerContainerStopped(ctx, target.name)
 		}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(time.Second).Should(Succeed())
 
+		By("Verifying the watch held by the stopped node terminates")
+		Eventually(func() bool { return watchClosed(first) }).WithTimeout(30 * time.Second).WithPolling(time.Second).Should(BeTrue())
+
+		By("Reconnecting through the same VIP lands on a remaining node")
+		second, secondPort, err := openVIPWatch(ctx, adminConfig, vip)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(second.Stop)
+		holder := expectSucceed(nodeHoldingConnection(ctx, targets, secondPort))
+		Expect(holder.name).NotTo(Equal(target.name))
+
+		By("Closing the second watch from the client")
+		second.Stop()
+		Eventually(func() bool { return watchClosed(second) }).WithTimeout(5 * time.Second).WithPolling(100 * time.Millisecond).Should(BeTrue())
+
 		By("Restoring kube-apiserver and verifying its BGP path returns")
 		Expect(restoreKubeAPIServerManifest(ctx, target.name)).To(Succeed())
 		manifestRemoved = false
@@ -113,11 +143,65 @@ func validatePostReadyKubeVipRouteWithdrawal(test *tenantTest) {
 	}, Label("lifecycle", "post-ready", "kube-vip-route-withdrawal"), NodeTimeout(10*time.Minute))
 }
 
+func openVIPWatch(ctx context.Context, base *rest.Config, vip string) (watch.Interface, string, error) {
+	cfg := rest.CopyConfig(base)
+	cfg.Host = "https://" + net.JoinHostPort(vip, "6443")
+	cfg.Timeout = 0
+	var port string
+	cfg.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, addr)
+		if err == nil {
+			_, port, _ = net.SplitHostPort(conn.LocalAddr().String())
+		}
+		return conn, err
+	}
+	clientset, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, "", fmt.Errorf("creating clientset for %s: %w", vip, err)
+	}
+	w, err := clientset.CoreV1().Namespaces().Watch(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, "", fmt.Errorf("opening watch through %s: %w", vip, err)
+	}
+	return w, port, nil
+}
+
+func nodeHoldingConnection(ctx context.Context, targets []controlPlaneRouteTarget, clientPort string) (controlPlaneRouteTarget, error) {
+	for _, target := range targets {
+		out, err := exec.CommandContext(ctx, "docker", "exec", target.name,
+			"ss", "-tnH", "state", "established", "( sport = :6443 )").Output()
+		if err != nil {
+			return controlPlaneRouteTarget{}, fmt.Errorf("listing apiserver connections on %s: %w", target.name, err)
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) > 0 && strings.HasSuffix(fields[len(fields)-1], ":"+clientPort) {
+				return target, nil
+			}
+		}
+	}
+	return controlPlaneRouteTarget{}, fmt.Errorf("no control-plane node holds a connection from client port %s", clientPort)
+}
+
+func watchClosed(w watch.Interface) bool {
+	for {
+		select {
+		case _, ok := <-w.ResultChan():
+			if !ok {
+				return true
+			}
+		default:
+			return false
+		}
+	}
+}
+
 func controlPlaneVIP(test *tenantTest) (string, error) {
-	if test.cluster.ControlPlaneVIP == nil || strings.TrimSpace(*test.cluster.ControlPlaneVIP) == "" {
+	vip := kubeVIPAddress(*test.cluster)
+	if vip == "" {
 		return "", fmt.Errorf("cluster %s has no control-plane VIP", test.cluster.ID)
 	}
-	return *test.cluster.ControlPlaneVIP, nil
+	return vip, nil
 }
 
 func controlPlaneRouteTargets(ctx context.Context, tenantClient client.Client) ([]controlPlaneRouteTarget, error) {

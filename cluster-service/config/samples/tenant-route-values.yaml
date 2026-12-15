@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Runtime APIs only; schemas, admission policies and RBAC must already exist.
+# The installer supplies tenant-authentication with the full authn/authz bundle.
+controller:
+  enabled: false
+state:
+  enabled: false
+tenantAPI:
+  enabled: true
+  auth:
+    configMap:
+      name: tenant-authentication
+  route:
+    enabled: true
+    hostname: api.example.com
+    parentRef:
+      name: shared-gateway
+      namespace: gateway-system
+      sectionName: https
+  networkPolicy:
+    gatewayNamespace: gateway-system
+    # Replace with labels on the Gateway data-plane pods.
+    gatewayPodSelector:
+      app.kubernetes.io/name: example-gateway

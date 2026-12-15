@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"time"
 
@@ -21,6 +22,17 @@ import (
 // NodeAgentConfig stores the exact desired agent release.
 type NodeAgentConfig struct {
 	Version string `json:"version,omitempty"`
+	// Authentication is fixed at creation and pinned onto each control-plane node.
+	Authentication *NodeAgentAuthentication `json:"authentication,omitempty"`
+}
+
+// NodeAgentSettings returns the settings in the same shape a node pool
+// carries, so both share one pinning path.
+func (n NodeAgentConfig) NodeAgentSettings() *NodeAgentSettings {
+	if n.Authentication == nil {
+		return nil
+	}
+	return &NodeAgentSettings{Authentication: n.Authentication}
 }
 
 // ControlPlaneConfigSpec is the snapshot payload stored in
@@ -48,6 +60,69 @@ type ControlPlaneConfigSpec struct {
 	APIServerExtraArgs         map[string]string `json:"api_server_extra_args,omitempty" bun:"-"`
 	ControllerManagerExtraArgs map[string]string `json:"controller_manager_extra_args,omitempty" bun:"-"`
 	SchedulerExtraArgs         map[string]string `json:"scheduler_extra_args,omitempty" bun:"-"`
+
+	// LoadBalancer is how the cluster's Kubernetes API endpoint is configured.
+	LoadBalancer *LoadBalancer `json:"load_balancer,omitempty" bun:"-"`
+}
+
+// LoadBalancer specifies how a cluster's Kubernetes API endpoint is configured. Exactly
+// one mode should be set per cluster.
+type LoadBalancer struct {
+	// External is an address that forwards traffic to each control-plane node, which
+	// the operator is responsible for managing. NVKE uses the address as the API
+	// server endpoint and does not configure kube-vip.
+	External *ExternalLoadBalancer `json:"external,omitempty"`
+	// KubeVIP is a virtual IP that NVKE uses as the API server endpoint and
+	// advertises over BGP with a managed kube-vip instance.
+	KubeVIP *KubeVIPLoadBalancer `json:"kube_vip,omitempty"`
+	// FirstMachineIP uses the first control-plane node's IP as the API server
+	// endpoint and does not configure kube-vip.
+	FirstMachineIP *FirstMachineIPLoadBalancer `json:"first_machine_ip,omitempty"`
+}
+
+type ExternalLoadBalancer struct {
+	Host string `json:"host"`
+}
+
+type KubeVIPLoadBalancer struct {
+	VIP string `json:"vip"`
+}
+
+type FirstMachineIPLoadBalancer struct{}
+
+func (l *LoadBalancer) Endpoint() string {
+	switch {
+	case l == nil:
+		return ""
+	case l.External != nil:
+		return l.External.Host
+	case l.KubeVIP != nil:
+		return l.KubeVIP.VIP
+	default:
+		return ""
+	}
+}
+
+// KubeVIPAddress returns the kube-vip VIP, and an empty string for any other mode.
+// It is the value for the deprecated controlPlaneVIP field and the
+// clusters.control_plane_vip column.
+func (l *LoadBalancer) KubeVIPAddress() string {
+	if l == nil || l.KubeVIP == nil {
+		return ""
+	}
+	return l.KubeVIP.VIP
+}
+
+// APIEndpoint returns the cluster's API endpoint address, or an empty string when
+// it has none or uses the first control-plane node's IP. It reads only the stored
+// load balancer and the deprecated control_plane_vip column is never read.
+func (c ControlPlaneConfigSpec) APIEndpoint() string {
+	return c.LoadBalancer.Endpoint()
+}
+
+// HasManagedKubeVIP reports whether NVKE configures kube-vip for the cluster.
+func (c ControlPlaneConfigSpec) HasManagedKubeVIP() bool {
+	return c.LoadBalancer != nil && c.LoadBalancer.KubeVIP != nil
 }
 
 type NicoControlPlaneProvider struct {
@@ -202,6 +277,26 @@ func normalizeConfigSpec(cfg ControlPlaneConfigSpec) ControlPlaneConfigSpec {
 	out.Nico = cloneNicoControlPlaneProvider(cfg.Nico)
 	out.Capi = cloneCAPIControlPlaneProvider(cfg.Capi)
 	out.LaunchLayer = cloneLaunchLayerControlPlaneProvider(cfg.LaunchLayer)
+	out.LoadBalancer = cloneLoadBalancer(cfg.LoadBalancer)
+	return out
+}
+
+func cloneLoadBalancer(lb *LoadBalancer) *LoadBalancer {
+	if lb == nil {
+		return nil
+	}
+	out := &LoadBalancer{}
+	if lb.External != nil {
+		external := *lb.External
+		out.External = &external
+	}
+	if lb.KubeVIP != nil {
+		kubeVIP := *lb.KubeVIP
+		out.KubeVIP = &kubeVIP
+	}
+	if lb.FirstMachineIP != nil {
+		out.FirstMachineIP = &FirstMachineIPLoadBalancer{}
+	}
 	return out
 }
 
@@ -266,7 +361,7 @@ func cloneRawMessages(in []json.RawMessage) []json.RawMessage {
 // ControlPlaneRolloutChange is a single rollout-relevant field that differs
 // between two control-plane config snapshots.
 type ControlPlaneRolloutChange struct {
-	Field string // "kubernetesVersion", "release", or "configProfile"
+	Field string // for example "kubernetesVersion", "release" or "apiServer.extraArgs"
 	From  string
 	To    string
 }
@@ -281,6 +376,18 @@ func ComputeControlPlaneRolloutChanges(pinned, desired ControlPlaneConfigSpec) [
 	var changes []ControlPlaneRolloutChange
 	if pinned.KubernetesVersion != desired.KubernetesVersion {
 		changes = append(changes, ControlPlaneRolloutChange{Field: "kubernetesVersion", From: pinned.KubernetesVersion, To: desired.KubernetesVersion})
+	}
+	for _, args := range []struct {
+		field           string
+		pinned, desired map[string]string
+	}{
+		{"apiServer.extraArgs", pinned.APIServerExtraArgs, desired.APIServerExtraArgs},
+		{"controllerManager.extraArgs", pinned.ControllerManagerExtraArgs, desired.ControllerManagerExtraArgs},
+		{"scheduler.extraArgs", pinned.SchedulerExtraArgs, desired.SchedulerExtraArgs},
+	} {
+		if !maps.Equal(args.pinned, args.desired) {
+			changes = append(changes, ControlPlaneRolloutChange{Field: args.field, From: ExtraArgsJSON(args.pinned), To: ExtraArgsJSON(args.desired)})
+		}
 	}
 	// A CAPI cluster has no nico payload on either side, so both read as the
 	// zero value and the profile comparisons below are a no-op for it.
@@ -357,13 +464,33 @@ func controlPlaneInfraTemplatesEqual(pinned, desired json.RawMessage) bool {
 	return apiequality.Semantic.DeepEqual(pinnedObject, desiredObject)
 }
 
+// KubeadmConfigEqual reports whether two snapshots agree on every field
+// kube-system/kubeadm-config holds: the Kubernetes version and each
+// component's extraArgs.
+func (c ControlPlaneConfigSpec) KubeadmConfigEqual(other ControlPlaneConfigSpec) bool {
+	return c.KubernetesVersion == other.KubernetesVersion &&
+		maps.Equal(c.APIServerExtraArgs, other.APIServerExtraArgs) &&
+		maps.Equal(c.ControllerManagerExtraArgs, other.ControllerManagerExtraArgs) &&
+		maps.Equal(c.SchedulerExtraArgs, other.SchedulerExtraArgs)
+}
+
+// ExtraArgsJSON renders a component's extraArgs as JSON with sorted keys, and
+// "{}" when there are none.
+func ExtraArgsJSON(args map[string]string) string {
+	if len(args) == 0 {
+		return "{}"
+	}
+	out, _ := json.Marshal(args) //nolint:errchkjson // a map[string]string always encodes
+	return string(out)
+}
+
 // IsControlPlaneRolloutRequired reports whether two control-plane config snapshots
 // differ in a field that requires replacing (recycling) a control-plane node: the
-// Kubernetes version, the release, or the config profile. It is a thin
-// predicate over ComputeControlPlaneRolloutChanges, so the boolean and the
-// reported diff can never disagree. The common (unchanged) case allocates nothing,
-// since ComputeControlPlaneRolloutChanges returns a nil slice when the snapshots
-// match.
+// Kubernetes version, a component's extraArgs, the release, or the config
+// profile. It is a thin predicate over ComputeControlPlaneRolloutChanges, so the
+// boolean and the reported diff can never disagree. The common (unchanged) case
+// allocates nothing, since ComputeControlPlaneRolloutChanges returns a nil slice
+// when the snapshots match.
 func IsControlPlaneRolloutRequired(a, b ControlPlaneConfigSpec) bool {
 	return len(ComputeControlPlaneRolloutChanges(a, b)) > 0
 }

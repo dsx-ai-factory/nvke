@@ -131,6 +131,17 @@ notifications:
     severity: warning
     message_template: |
       {{.Event.reason}} The qualification is left to a person. <{{.Event.os_run_url}}|the OS image run>
+  # kaps-insight's review of a stream's kaps-bench runs, when one failed or its
+  # KPI verdict is fail or incomplete. `qualify review-note` gives every value
+  # but the stream. A diagnosis, like a triage finding: it mentions nobody.
+  - name: kpi-review
+    title: "📉 KPI review: {{.Event.verdict}}"
+    severity: warning
+    message_template: |
+      Stream *{{.Event.stream}}* · {{.Event.recipes}}
+      Failing: {{.Event.failed}}{{if .Event.hypothesis}}
+      Hypothesis: {{.Event.hypothesis}}{{end}}
+      The full review is in the job summary of <{{.Context.run_url}}|Run #{{.Context.run_number}}>
 
   # The outcome, one notification each, so the colour says which it was. The
   # severity of a notification is fixed, so a single one would show a failure in
@@ -180,6 +191,8 @@ subscriptions:
         notification: triage-image-wait
       - name: "qualification:triage-image-stopped"
         notification: triage-image-stopped
+      - name: "qualification:kpi-review"
+        notification: kpi-review
       - name: "qualification:passed"
         notification: qualification-passed
       - name: "qualification:stopped"

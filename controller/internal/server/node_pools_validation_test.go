@@ -414,24 +414,42 @@ func TestValidateUpdateNodePoolRequest_WrongProvider(t *testing.T) {
 	require.EqualError(t, err, "nico is not supported, please use infra")
 }
 
-// Clearing the release is expressible in the request, and rejected: a Forge
-// node pool always has one. The config profile is optional and may be cleared.
-func TestValidateUpdateForgeNodePoolRequest_RejectsClearedRelease(t *testing.T) {
+// A request that moves a pool from a release to bootstrap inputs, or back,
+// must clear one and set the other.
+func TestValidateUpdateForgeNodePoolRequest_ReleaseOrIpxeScript(t *testing.T) {
 	svc := &nodePoolService{}
+	ipxeScript := "#!ipxe\nboot\n"
 	cases := []struct {
 		name string
-		req  *api.UpdateNodePoolRequest
+		nico *api.NicoNodePoolProviderUpdate
 		want string
 	}{
 		{
-			name: "release",
-			req:  &api.UpdateNodePoolRequest{Nico: &api.NicoNodePoolProviderUpdate{Release: ptrString("")}},
-			want: "nico.release cannot be cleared for a nico node pool",
+			name: "clearing the release alone",
+			nico: &api.NicoNodePoolProviderUpdate{Release: ptrString("")},
+			want: "clearing nico.release requires nico.ipxeScript in the same request",
+		},
+		{
+			name: "clearing the release for an iPXE script",
+			nico: &api.NicoNodePoolProviderUpdate{Release: ptrString(""), IpxeScript: &ipxeScript},
+		},
+		{
+			name: "clearing the iPXE script alone",
+			nico: &api.NicoNodePoolProviderUpdate{IpxeScript: ptrString("")},
+			want: "clearing nico.ipxeScript requires nico.release in the same request",
+		},
+		{
+			name: "clearing the iPXE script for a release",
+			nico: &api.NicoNodePoolProviderUpdate{IpxeScript: ptrString(""), Release: ptrString("os")},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := svc.validateUpdateNodePoolRequest(forgeCluster(), tc.req)
+			err := svc.validateUpdateNodePoolRequest(forgeCluster(), &api.UpdateNodePoolRequest{Nico: tc.nico})
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
 			require.EqualError(t, err, tc.want)
 		})
 	}

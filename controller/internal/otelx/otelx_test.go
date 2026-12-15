@@ -107,7 +107,7 @@ func TestNewResourceMalformedEnvironment(t *testing.T) {
 		require.True(t, ok)
 		require.Equal(t, "svc", value.AsString())
 		require.Contains(t, logs.String(), "level=WARN")
-		require.Contains(t, logs.String(), "badentry")
+		require.Contains(t, logs.String(), "partial resource")
 	})
 
 	t.Run("export on fails", func(t *testing.T) {

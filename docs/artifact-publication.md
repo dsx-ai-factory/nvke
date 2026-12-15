@@ -401,7 +401,7 @@ attested. That is follow-up work along the pattern in `image-nvcr.yml`.
 ## Cluster Service
 
 The manager, tenant API, operator API and state-containing chart use the
-[Cluster Service publication workflow](../management-engine/docs/artifact-publication.md).
+[Cluster Service publication workflow](../cluster-service/docs/artifact-publication.md).
 They use the shared repository version and source revision, with digest-pinned
 images in each destination's chart. Images and charts publish only to NVCR;
 betas stay in the NVKE destination, while main and release builds also go to DSX.

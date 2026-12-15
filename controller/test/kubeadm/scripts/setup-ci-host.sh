@@ -99,9 +99,10 @@ DHCP_RANGE_END="${NICO_VMS_DHCP_RANGE_END:-${BRIDGE_PREFIX}.239}"
 
 # ── 1. Pre-flight ───────────────────────────────────────────────────────────
 
-# Runners are ephemeral single-tenant EC2 VMs with passwordless sudo, not
-# containers, so -n (never prompt) must succeed. Fail loudly if it does not
-# rather than hanging on a password prompt no one can answer.
+# Runners are ephemeral with passwordless sudo: full VMs on the L4 GPU label,
+# container pods on the ARC KVM scale sets. So -n (never prompt) must succeed
+# on both. Fail loudly if it does not rather than hanging on a password prompt
+# no one can answer.
 sudo -n true 2>/dev/null || fail "passwordless sudo is required to create the bridge and iptables rules"
 
 # Lifted from setup-linux.sh:66-82. Resolving the package by architecture turns

@@ -87,7 +87,7 @@ func (s *clusterService) SelfAdoptCluster(ctx context.Context, req api.SelfAdopt
 			// OIDC issuer, so it reaches the cluster with the admin kubeconfig.
 			dbCluster.OIDCAuthEnabled = false
 
-			if created, err = s.recordCluster(ctx, tx, dbCluster, body.ControlPlaneConfig, true); err != nil {
+			if created, err = s.recordCluster(ctx, tx, dbCluster, body, true); err != nil {
 				return err
 			}
 			return s.createAdoptedNodes(ctx, tx, created, adopt.nodes)
@@ -316,6 +316,7 @@ func (s *clusterService) createAdoptedNodes(ctx context.Context, tx db.Tx, clust
 			SpireAttestationMethod:       s.nodeAgentProfile.SpireAttestationMethod,
 			NodeAgentExternalMTLSEnabled: s.nodeAgentProfile.NodeAgentExternalMTLSEnabled,
 			NodeAgentTLSJWTEnabled:       s.nodeAgentProfile.NodeAgentTLSJWTEnabled,
+			NodeAgent:                    db.CloneNodeAgentSettings(s.nodeAgentProfile.NodeAgent),
 		}
 		if _, err := tx.CreateNode(ctx, &node); err != nil {
 			return fmt.Errorf("recording adopted node %s: %w", n.Name, err)

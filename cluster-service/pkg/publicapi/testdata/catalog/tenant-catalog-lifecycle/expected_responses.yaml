@@ -1,0 +1,135 @@
+- body:
+    metadata:
+      name: hidden-channel
+      uid: UID
+    spec:
+      default_version: "1.35"
+      lifecycle:
+        deprecated: false
+      versions:
+      - kubernetes_version: 1.35.2
+        version: "1.35"
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "213"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    has_more: false
+    items:
+    - metadata:
+        name: deprecated-channel
+        uid: UID
+      spec:
+        default_version: 1.35.2
+        lifecycle:
+          deprecated: true
+        versions:
+        - kubernetes_version: 1.35.2
+          version: 1.35.2
+        - kubernetes_version: 1.35.2
+          version: "1.35"
+    page_key: ""
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "312"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    code: not_found
+    status: 404
+    title: The resource was not found.
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "72"
+    Content-Type:
+    - application/problem+json
+    Date:
+    - DATE
+  statusCode: 404
+- body:
+    metadata:
+      name: standard-class
+      uid: UID
+    spec:
+      control_plane:
+        replicas: 3
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "124"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    has_more: false
+    items:
+    - metadata:
+        name: standard-class
+        uid: UID
+      spec:
+        control_plane:
+          replicas: 3
+    page_key: ""
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "167"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    metadata:
+      name: hidden-profile
+      uid: UID
+    spec:
+      architecture: amd64
+      lifecycle:
+        deprecated: false
+      operating_system:
+        family: ubuntu
+        version: "24.04"
+      profile: ubuntu-gpu
+      tag: "2026.11"
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "245"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200
+- body:
+    has_more: false
+    items: []
+    page_key: ""
+  headers:
+    Cache-Control:
+    - no-store
+    Content-Length:
+    - "44"
+    Content-Type:
+    - application/json
+    Date:
+    - DATE
+  statusCode: 200

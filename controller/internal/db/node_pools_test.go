@@ -89,6 +89,23 @@ func TestNodePoolProviderGettersAndSetters(t *testing.T) {
 	require.Equal(t, "next-os", nodePool.Nico.Release)
 	require.Equal(t, "next-config", nodePool.Nico.ConfigProfile)
 	require.Equal(t, "32Gi", nodePool.SystemReservedMemory)
+
+	files := []db.CloudInitFile{{Path: "/etc/example", Content: "v1"}}
+	preCommands := []string{"echo pre"}
+	postCommands := []string{"echo post"}
+	nodePool.SetNico(db.NicoNodePoolProvider{
+		IpxeScript:            "#!ipxe\nboot\n",
+		BootstrapFiles:        files,
+		PreBootstrapCommands:  preCommands,
+		PostBootstrapCommands: postCommands,
+	})
+	files[0].Content = "changed"
+	preCommands[0] = "changed"
+	postCommands[0] = "changed"
+	require.Equal(t, "#!ipxe\nboot\n", nodePool.Nico.IpxeScript)
+	require.Equal(t, []db.CloudInitFile{{Path: "/etc/example", Content: "v1"}}, nodePool.Nico.BootstrapFiles)
+	require.Equal(t, []string{"echo pre"}, nodePool.Nico.PreBootstrapCommands)
+	require.Equal(t, []string{"echo post"}, nodePool.Nico.PostBootstrapCommands)
 }
 
 func TestNodePoolResolveProviderType(t *testing.T) {

@@ -103,6 +103,14 @@ on:
           - both
           - amd64
           - arm64
+      ubuntu_source:
+        description: "Where the bake takes Ubuntu packages from: the live archive, or the pinned snapshot, which a release builds from. Run snapshot as the last bake before a release. An archive bake is not reproducible, so a tag refuses it; this only applies to a manual run."
+        required: false
+        default: archive
+        type: choice
+        options:
+          - archive
+          - snapshot
 
 permissions: {}
 
@@ -130,6 +138,11 @@ env:
   # this workflow only reads, and os-image-cache.yml, on main, is the only
   # writer.
   BUILD_CACHE_REGION: us-east-1
+  # Where the bake takes Ubuntu from (os-image/docs/ubuntu-snapshot.md): a
+  # manual run's input, the pinned snapshot on a tag, which builds a release,
+  # and otherwise empty. The packer Makefile and boot-smoke read it, and both
+  # default to the live archive, so it adds no -var to a branch or main run.
+  UBUNTU_SOURCE: ${{ github.event.inputs.ubuntu_source || (startsWith(github.ref, 'refs/tags/') && 'snapshot' || '') }}
   BUILD_CACHE_ISO_PREFIX: nvke/os-image/iso
 
 jobs:
@@ -207,8 +220,13 @@ jobs:
           # Empty on a tag push, so a tag builds both.
           WANT: ${{ github.event.inputs.arch }}
           BETA: ${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-beta.') }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
         run: |
           set -euo pipefail
+          if [[ "${UBUNTU_SOURCE:-}" == archive && "${TAG:-}" == true ]]; then
+            echo "::error::a tag builds a release, which must be reproducible: run it with ubuntu_source snapshot"
+            exit 1
+          fi
           amd64='{"arch":"amd64"}'
           arm64='{"arch":"arm64"}'
           case "${WANT:-both}" in
@@ -307,7 +325,10 @@ jobs:
         working-directory: os-image/packer/scripts
         env:
           NKE_TEST_PACKER: packer
-        run: python3 -B -m unittest test_capture_apt_acquisitions.CaptureAPTTest.test_real_packer_renders_autoinstall_capture_configuration
+        run: >-
+          python3 -B -m unittest
+          test_capture_apt_acquisitions.CaptureAPTTest.test_real_packer_renders_autoinstall_capture_configuration
+          test_provision.UbuntuSourceDefaultTest.test_real_packer_defaults_to_the_live_archive
 
       - name: Validate the Packer directory project
         env:
@@ -408,7 +429,7 @@ jobs:
           version: ${{ steps.versions.outputs.oras_version }}
 
       - name: Set up syft
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: ${{ steps.versions.outputs.syft_version }}
 
@@ -479,11 +500,27 @@ jobs:
       # cost is negligible and it keeps this step identical across the
       # matrix.
       # dpkg-dev: dpkg-scanpackages indexes the CNI debs fetch-artifacts.sh builds.
+      # gnupg: building the kubeadm-distro debs verifies runc's signature with gpg.
+      # reprepro: nvke-os publish builds an apt suite with it and signs the suite
+      # with gpg.
       - name: Install QEMU, cloud-localds, swtpm, OVMF/AAVMF, 7z, xorriso, dpkg-dev, and libguestfs
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-x86 qemu-system-arm qemu-utils cloud-image-utils genisoimage unzip swtpm ovmf qemu-efi-aarch64 p7zip-full xorriso dpkg-dev libguestfs-tools jq
+          # Mirrors sometimes list a package they no longer serve (404 despite
+          # apt-get update). Retry with a growing wait, about 10 minutes in all.
+          # This covers brief mirror failures only; a longer one needs a re-run.
+          for attempt in 1 2 3 4 5; do
+            if sudo apt-get update -qq &&
+              sudo apt-get install -y -qq -o Acquire::Retries=3 qemu-system-x86 qemu-system-arm qemu-utils cloud-image-utils genisoimage unzip swtpm ovmf qemu-efi-aarch64 p7zip-full xorriso dpkg-dev libguestfs-tools jq reprepro gnupg; then
+              break
+            fi
+            if [ "${attempt}" -eq 5 ]; then
+              echo "::error::apt could not install the build tools after ${attempt} attempts"
+              exit 1
+            fi
+            echo "apt attempt ${attempt} failed; retrying in $((attempt * 60))s"
+            sleep $((attempt * 60))
+          done
           qemu-system-x86_64 --version | head -1
           qemu-system-aarch64 --version | head -1
           qemu-img --version | head -1
@@ -630,7 +667,7 @@ jobs:
         id: cache_aws
         if: vars.NVKE_GHA_CACHE_READ_ROLE_ARN != ''
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ vars.NVKE_GHA_CACHE_READ_ROLE_ARN }}
           aws-region: ${{ env.BUILD_CACHE_REGION }}
@@ -1140,7 +1177,7 @@ jobs:
           echo "verified ${#disks[@]} disk(s) against ${sums}"
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ steps.meta.outputs.role_arn }}
           aws-region: ${{ steps.meta.outputs.region }}

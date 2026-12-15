@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -366,6 +367,185 @@ func TestUnit_SitePodProblemsCatchStuckAndEvicted(t *testing.T) {
 		"ns/loop: container app CrashLoopBackOff",
 		"ns/pull: container init ImagePullBackOff",
 	}, podProblems([]corev1.Pod{crashLooping, initPull, evictedOwned, evictedBare}, nil))
+}
+
+func TestUnit_SitePodProblemsActiveJob(t *testing.T) {
+	cronJob := []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "CronJob", Name: "inventory", Controller: ptr.To(true)}}
+	job := func(name string, status batchv1.JobStatus) batchv1.Job {
+		return batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: name, OwnerReferences: cronJob}, Status: status}
+	}
+	failedCondition := []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"}}
+	jobs := []batchv1.Job{
+		job("active", batchv1.JobStatus{Active: 1}),
+		job("idle", batchv1.JobStatus{}),
+		job("completed", batchv1.JobStatus{Active: 1, CompletionTime: &metav1.Time{}}),
+		job("failing", batchv1.JobStatus{Active: 1, Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailureTarget, Status: corev1.ConditionTrue}}}),
+		job("failed", batchv1.JobStatus{Failed: 1, Conditions: failedCondition}),
+	}
+	pod := func(owner string, status corev1.PodStatus) corev1.Pod {
+		meta := metav1.ObjectMeta{Namespace: "ns", Name: "p", CreationTimestamp: metav1.Now()}
+		if owner != "" {
+			meta.OwnerReferences = []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: owner, Controller: ptr.To(true)}}
+		}
+		return corev1.Pod{ObjectMeta: meta, Status: status}
+	}
+	creating := corev1.PodStatus{
+		Phase:             corev1.PodPending,
+		ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}}}},
+	}
+	unready := corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: "app"}}}
+	stuck := func(reason string) corev1.PodStatus {
+		return corev1.PodStatus{
+			Phase:             corev1.PodPending,
+			ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason}}}},
+		}
+	}
+	failedPod := corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Error"}
+	unschedulable := corev1.PodStatus{
+		Phase:      corev1.PodPending,
+		Conditions: []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, Message: "0/2 nodes are available"}},
+	}
+
+	tests := []struct {
+		name string
+		pod  corev1.Pod
+		want []string
+	}{
+		{name: "a Pending pod of an active Job is excused", pod: pod("active", creating)},
+		{name: "a Running, not Ready pod of an active Job is excused", pod: pod("active", unready)},
+		{name: "a crash-looping container in an active Job's pod counts", pod: pod("active", stuck("CrashLoopBackOff")), want: []string{"ns/p: container app CrashLoopBackOff"}},
+		{name: "an image pull back-off in an active Job's pod counts", pod: pod("active", stuck("ImagePullBackOff")), want: []string{"ns/p: container app ImagePullBackOff"}},
+		{name: "an image pull error in an active Job's pod counts", pod: pod("active", stuck("ErrImagePull")), want: []string{"ns/p: container app ErrImagePull"}},
+		{name: "a config error in an active Job's pod counts", pod: pod("active", stuck("CreateContainerConfigError")), want: []string{"ns/p: container app CreateContainerConfigError"}},
+		{name: "an unschedulable pod of an active Job counts", pod: pod("active", unschedulable), want: []string{"ns/p: Pending: PodScheduled=False Unschedulable (0/2 nodes are available)"}},
+		{name: "a Failed pod of an active Job counts", pod: pod("active", failedPod), want: []string{"ns/p: Failed Error"}},
+		{name: "a Failed pod of a failed Job counts", pod: pod("failed", failedPod), want: []string{"ns/p: Failed Error"}},
+		{name: "a Pending pod of a failed Job counts", pod: pod("failed", creating), want: []string{"ns/p: Pending: container app waiting ContainerCreating"}},
+		{name: "a Pending pod of a failing Job counts", pod: pod("failing", creating), want: []string{"ns/p: Pending: container app waiting ContainerCreating"}},
+		{name: "a Pending pod of a Job with no active pods counts", pod: pod("idle", creating), want: []string{"ns/p: Pending: container app waiting ContainerCreating"}},
+		{name: "a Pending pod of a completed Job counts", pod: pod("completed", creating), want: []string{"ns/p: Pending: container app waiting ContainerCreating"}},
+		{name: "a Pending pod of a Job that is not listed counts", pod: pod("gone", creating), want: []string{"ns/p: Pending: container app waiting ContainerCreating"}},
+		{name: "a Pending pod with no owner counts", pod: pod("", creating), want: []string{"ns/p: Pending: container app waiting ContainerCreating"}},
+		{name: "a Running, not Ready pod with no owner counts", pod: pod("", unready), want: []string{"ns/p: Running, not Ready (containers app)"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, podProblems([]corev1.Pod{tt.pod}, jobs))
+		})
+	}
+
+	t.Run("a Job of the same name in another namespace does not excuse the pod", func(t *testing.T) {
+		other := job("active", batchv1.JobStatus{Active: 1})
+		other.Namespace = "other"
+		require.Equal(t, []string{"ns/p: Pending: container app waiting ContainerCreating"}, podProblems([]corev1.Pod{pod("active", creating)}, []batchv1.Job{other}))
+	})
+}
+
+func TestUnit_SitePodProblemsStartupWindow(t *testing.T) {
+	now := time.Now()
+	cronJob := []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "CronJob", Name: "inventory", Controller: ptr.To(true)}}
+	job := func(name string, status batchv1.JobStatus) batchv1.Job {
+		return batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: name, OwnerReferences: cronJob}, Status: status}
+	}
+	active := batchv1.JobStatus{Active: 1}
+	complete := batchv1.JobStatus{Succeeded: 1, CompletionTime: &metav1.Time{}, Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}}
+	failed := batchv1.JobStatus{Failed: 1, Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"}}}
+	pod := func(name, owner string, age time.Duration, startup, readiness *corev1.Probe, status corev1.PodStatus) corev1.Pod {
+		return corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: "ns", Name: name, CreationTimestamp: metav1.NewTime(now.Add(-age)),
+				OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: owner, Controller: ptr.To(true)}},
+			},
+			Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: "app", StartupProbe: startup, ReadinessProbe: readiness}}},
+			Status: status,
+		}
+	}
+	creating := corev1.PodStatus{
+		Phase:             corev1.PodPending,
+		ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}}}},
+	}
+	unready := corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: "app"}}}
+	succeeded := corev1.PodStatus{Phase: corev1.PodSucceeded}
+	failedPod := corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Error"}
+	pending := func(name string) string { return "ns/" + name + ": Pending: container app waiting ContainerCreating" }
+	notReady := func(name string) string { return "ns/" + name + ": Running, not Ready (containers app)" }
+	// slowStart declares 5 minutes: 30 + 27 * 10 seconds.
+	slowStart := &corev1.Probe{InitialDelaySeconds: 30, FailureThreshold: 27}
+	jobs := []batchv1.Job{job("run", active)}
+
+	t.Run("a CronJob pod seconds old is excused", func(t *testing.T) {
+		require.Empty(t, podProblems([]corev1.Pod{pod("p", "run", 2*time.Second, nil, nil, creating)}, jobs))
+	})
+	t.Run("with no probes the window is the floor", func(t *testing.T) {
+		require.Equal(t, podStartFloor, startupWindow(pod("p", "run", 0, nil, nil, creating)))
+		require.Empty(t, podProblems([]corev1.Pod{pod("p", "run", podStartFloor-5*time.Second, nil, nil, creating)}, jobs))
+		require.Equal(t, []string{pending("p")}, podProblems([]corev1.Pod{pod("p", "run", podStartFloor+5*time.Second, nil, nil, creating)}, jobs))
+	})
+	t.Run("a startup probe raises the window above the floor", func(t *testing.T) {
+		require.Equal(t, 150*time.Second, startupWindow(pod("p", "run", 0, &corev1.Probe{InitialDelaySeconds: 120}, nil, unready)),
+			"failureThreshold 3 and periodSeconds 10 when unset")
+		require.Equal(t, 100*time.Second, startupWindow(pod("p", "run", 0, nil, &corev1.Probe{InitialDelaySeconds: 100}, unready)),
+			"a readiness probe's initial delay without a startup probe")
+		require.Equal(t, 100*time.Second, startupWindow(pod("p", "run", 0, &corev1.Probe{PeriodSeconds: 1, FailureThreshold: 1}, &corev1.Probe{InitialDelaySeconds: 100}, unready)),
+			"the longer of a short startup probe and the readiness probe's initial delay")
+		require.Empty(t, podProblems([]corev1.Pod{pod("p", "run", 2*time.Minute, &corev1.Probe{InitialDelaySeconds: 120}, nil, unready)}, jobs))
+	})
+	t.Run("a Pending pod gets the floor whatever its probes declare", func(t *testing.T) {
+		require.Equal(t, podStartFloor, startupWindow(pod("p", "run", 0, slowStart, nil, creating)))
+		require.Equal(t, []string{pending("p")}, podProblems([]corev1.Pod{pod("p", "run", podStartFloor+5*time.Second, slowStart, nil, creating)}, jobs))
+	})
+	t.Run("the window is capped below the settle wait", func(t *testing.T) {
+		require.Less(t, podStartCap, siteSettle)
+		require.Equal(t, podStartCap, startupWindow(pod("p", "run", 0, slowStart, nil, unready)))
+		require.Empty(t, podProblems([]corev1.Pod{pod("p", "run", podStartCap-5*time.Second, slowStart, nil, unready)}, jobs))
+		require.Equal(t, []string{notReady("p")}, podProblems([]corev1.Pod{pod("p", "run", podStartCap+5*time.Second, slowStart, nil, unready)}, jobs),
+			"past the cap, though within the probe's 5 minutes")
+	})
+	t.Run("a pod older than its window counts again", func(t *testing.T) {
+		probe := &corev1.Probe{InitialDelaySeconds: 120}
+		require.Equal(t, []string{notReady("p")}, podProblems([]corev1.Pod{pod("p", "run", 3*time.Minute, probe, nil, unready)}, jobs))
+	})
+	t.Run("each poll judges the pods and Jobs it is given", func(t *testing.T) {
+		// Poll 1: run-1 completed; run-2 has just started its pod.
+		require.Empty(t, podProblems(
+			[]corev1.Pod{pod("p1", "run-1", 2*time.Minute, nil, nil, succeeded), pod("p2", "run-2", time.Second, nil, nil, creating)},
+			[]batchv1.Job{job("run-1", complete), job("run-2", active)},
+		))
+		// Poll 2: run-2 completed and run-3 started a pod of its own.
+		require.Empty(t, podProblems(
+			[]corev1.Pod{pod("p2", "run-2", 10*time.Second, nil, nil, succeeded), pod("p3", "run-3", time.Second, nil, nil, creating)},
+			[]batchv1.Job{job("run-2", complete), job("run-3", active)},
+		))
+		// Poll 3: run-3 failed; its pod counts though it is seconds old.
+		require.Equal(t, []string{"ns/p3: Failed Error"}, podProblems(
+			[]corev1.Pod{pod("p2", "run-2", 12*time.Second, nil, nil, succeeded), pod("p3", "run-3", 3*time.Second, nil, nil, failedPod)},
+			[]batchv1.Job{job("run-2", complete), job("run-3", failed)},
+		))
+		// Poll 4: run-4's pod is still Pending past the floor.
+		require.Equal(t, []string{pending("p4")}, podProblems(
+			[]corev1.Pod{pod("p4", "run-4", podStartFloor+time.Second, nil, nil, creating)},
+			[]batchv1.Job{job("run-4", active)},
+		))
+	})
+	t.Run("each of several CronJobs' pods gets its own window", func(t *testing.T) {
+		// Two CronJobs fired on the same minute; a third Job's pod is past its window.
+		require.Empty(t, podProblems(
+			[]corev1.Pod{pod("p1", "inventory-1", time.Second, nil, nil, creating), pod("p2", "reunseal-1", time.Second, nil, nil, creating)},
+			[]batchv1.Job{job("inventory-1", active), job("reunseal-1", active)},
+		))
+		require.Equal(t, []string{pending("p3")}, podProblems(
+			[]corev1.Pod{
+				pod("p1", "inventory-1", time.Second, nil, nil, creating),
+				pod("p2", "reunseal-1", 2*time.Second, nil, nil, unready),
+				pod("p3", "syncer-1", podStartFloor+time.Second, nil, nil, creating),
+			},
+			[]batchv1.Job{job("inventory-1", active), job("reunseal-1", active), job("syncer-1", active)},
+		))
+	})
+	t.Run("a stuck container counts at once in a starting pod", func(t *testing.T) {
+		stuck := corev1.PodStatus{Phase: corev1.PodPending, ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"}}}}}
+		require.Equal(t, []string{"ns/p: container app ImagePullBackOff"}, podProblems([]corev1.Pod{pod("p", "run", time.Second, nil, nil, stuck)}, jobs))
+	})
 }
 
 func TestUnit_SiteProblemsSayWhy(t *testing.T) {

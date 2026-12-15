@@ -16,6 +16,9 @@ controller/hack/capd-reboot-controller/capd-reboot-controller
 # work -- git does not descend into an excluded directory, so a negation naming
 # a file inside it would never match.
 !/release/
+# The node OS release specs and their schema package are source too.
+!/os-image/release/
+!/os-image/internal/release/
 
 # `qualify plan --output plan.json`, written at the checkout root. Anchored to
 # the root, since --output defaults to stdout and a run has to ask for the file

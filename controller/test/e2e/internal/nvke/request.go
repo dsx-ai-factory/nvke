@@ -63,6 +63,12 @@ type NodePoolSpec struct {
 	NodeLabels map[string]string
 	// NodeTaints are applied to the pool's nodes at creation by every builder but NICo VMs.
 	NodeTaints []api.NodeTaint
+	// IpxeScript, BootstrapFiles, PreBootstrapCommands and PostBootstrapCommands are a NICo VMs pool's explicit
+	// bootstrap inputs, used in place of Release.
+	IpxeScript            string
+	BootstrapFiles        []api.CloudInitFile
+	PreBootstrapCommands  []string
+	PostBootstrapCommands []string
 }
 
 // ControlPlane describes the control-plane pools plus cluster-wide knobs.
@@ -349,7 +355,6 @@ func buildCAPNicoRequest(spec ClusterSpec, payloads func(controlPlane bool) Node
 		CniPlugin:                     requestedCNIPlugin(spec.CNIPlugin),
 		CniVersion:                    requestedCNIVersion(spec.CNIVersion),
 		EtcdEncrypted:                 spec.ControlPlane.EtcdEncrypted,
-		ControlPlaneVIP:               spec.ControlPlane.ControlPlaneVIP,
 		Infra: &api.InfraClusterProvider{
 			Cluster: map[string]any{
 				"apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
@@ -410,6 +415,7 @@ func buildNicoControlPlaneConfig(clusterName string, vpcID uuid.UUID, spec Clust
 	return &api.CreateClusterControlPlaneConfig{
 		DesiredCount:         cp.DesiredCount,
 		MaxSurge:             cp.MaxSurge,
+		LoadBalancer:         kubeVIPLoadBalancer(spec.ControlPlane.ControlPlaneVIP),
 		SystemReservedMemory: pool.SystemReservedMemory,
 		NodeLabels:           cp.NodeLabels,
 		Infra: &api.InfraControlPlaneProvider{
@@ -526,7 +532,6 @@ func buildCAPDRequest(spec ClusterSpec) (api.CreateClusterRequest, error) {
 	req.CniPlugin = requestedCNIPlugin(spec.CNIPlugin)
 	req.CniVersion = requestedCNIVersion(spec.CNIVersion)
 	req.EtcdEncrypted = spec.ControlPlane.EtcdEncrypted
-	req.ControlPlaneVIP = spec.ControlPlane.ControlPlaneVIP
 	applyNetworkConfig(&req, spec.Network)
 	if req.Infra == nil {
 		return api.CreateClusterRequest{}, fmt.Errorf("CAPD cluster skeleton is missing infra.cluster")
@@ -581,6 +586,7 @@ func buildCAPDControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControlPla
 	}
 	cfg.DesiredCount = spec.ControlPlane.Config.DesiredCount
 	cfg.MaxSurge = spec.ControlPlane.Config.MaxSurge
+	cfg.LoadBalancer = kubeVIPLoadBalancer(spec.ControlPlane.ControlPlaneVIP)
 	if spec.ControlPlane.Config.SystemReservedMemory != "" {
 		cfg.SystemReservedMemory = spec.ControlPlane.Config.SystemReservedMemory
 	}
@@ -658,7 +664,6 @@ func buildNicoVMSRequest(spec ClusterSpec) (api.CreateClusterRequest, error) {
 		CniPlugin:                     requestedCNIPlugin(spec.CNIPlugin),
 		CniVersion:                    requestedCNIVersion(spec.CNIVersion),
 		EtcdEncrypted:                 spec.ControlPlane.EtcdEncrypted,
-		ControlPlaneVIP:               spec.ControlPlane.ControlPlaneVIP,
 		TeleportEnabled:               &teleportDisabled,
 		Nico: &api.NicoClusterProvider{
 			OrgID:  spec.OrgID,
@@ -722,6 +727,7 @@ func buildNicoVMSControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControl
 	return &api.CreateClusterControlPlaneConfig{
 		DesiredCount: cp.DesiredCount,
 		MaxSurge:     cp.MaxSurge,
+		LoadBalancer: kubeVIPLoadBalancer(spec.ControlPlane.ControlPlaneVIP),
 		Nico: &api.NicoControlPlaneProviderCreate{
 			InstanceTypePreference: []uuid.UUID{instanceTypeID},
 			VpcPrefixIDs:           vpcPrefixIDs,
@@ -733,6 +739,13 @@ func buildNicoVMSControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControl
 		TeleportEnabled:      &teleportDisabled,
 		NodeLabels:           cp.NodeLabels,
 	}, nil
+}
+
+func kubeVIPLoadBalancer(vip string) *api.LoadBalancer {
+	if vip == "" {
+		return nil
+	}
+	return &api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{Vip: vip}}
 }
 
 func applyNetworkConfig(req *api.CreateClusterRequest, spec *ClusterNetworkSpec) {
@@ -771,6 +784,10 @@ func buildNicoVMSNodePool(spec NodePoolSpec) (api.NodePoolCreateConfig, error) {
 			Release:               spec.Release,
 			ConfigProfile:         spec.ConfigProfile,
 			DiskSelectionStrategy: api.DiskSelectionStrategyCreate(spec.DiskSelectionStrategy),
+			IpxeScript:            spec.IpxeScript,
+			BootstrapFiles:        spec.BootstrapFiles,
+			PreBootstrapCommands:  spec.PreBootstrapCommands,
+			PostBootstrapCommands: spec.PostBootstrapCommands,
 		},
 	}
 	if spec.SystemReservedMemory != "" {
@@ -835,6 +852,7 @@ func nodePoolRequest(clusterID uuid.UUID, pool api.NodePoolCreateConfig) api.Cre
 		ProvisioningMonitorDisabled: pool.ProvisioningMonitorDisabled,
 		RecycleBudget:               pool.RecycleBudget,
 		TeleportEnabled:             pool.TeleportEnabled,
+		NodeAgentConfig:             pool.NodeAgentConfig,
 	}
 }
 

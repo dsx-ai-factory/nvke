@@ -261,16 +261,20 @@ RUN set -eux; \
 # tries each host in turn and falls back to `server`, so a host that does not
 # resolve costs one failed dial. The hosts.toml contents are echoed into the build
 # log; a pull that goes to upstream at dial-up speed is otherwise invisible.
+# containerd reads certs.d under the host an image reference names, and charts
+# such as Bitnami's postgresql name registry-1.docker.io rather than docker.io,
+# so that host gets the same file.
 ARG NKE_E2E_DOCKERHUB_MIRROR=
 RUN set -eu; \
     mirror_block() { \
       [ -n "${NKE_E2E_DOCKERHUB_MIRROR}" ] || return 0; \
       printf '[host."https://%s"]\n  capabilities = ["pull", "resolve"]\n\n' "${NKE_E2E_DOCKERHUB_MIRROR}"; \
     }; \
-    mkdir -p /etc/containerd/certs.d/docker.io /etc/containerd/certs.d/registry.k8s.io; \
+    mkdir -p /etc/containerd/certs.d/docker.io /etc/containerd/certs.d/registry-1.docker.io /etc/containerd/certs.d/registry.k8s.io; \
     { printf 'server = "https://registry-1.docker.io"\n\n'; mirror_block; \
       printf '[host."http://registry-mirror:5000"]\n  capabilities = ["pull", "resolve"]\n'; } \
       > /etc/containerd/certs.d/docker.io/hosts.toml; \
+    cp /etc/containerd/certs.d/docker.io/hosts.toml /etc/containerd/certs.d/registry-1.docker.io/hosts.toml; \
     { printf 'server = "https://registry.k8s.io"\n\n'; mirror_block; \
       printf '[host."http://registry-k8s-mirror:5000"]\n  capabilities = ["pull", "resolve"]\n'; } \
       > /etc/containerd/certs.d/registry.k8s.io/hosts.toml; \

@@ -143,20 +143,30 @@ func teardownNode(ctx workflow.Context, input TeardownNodeInput, labels nodeMetr
 		return fmt.Errorf("failed to cancel node reboot workflow: %w", err)
 	}
 
-	clusterRemoveStart := workflow.Now(ctx)
-	needsKubeCleanup, err := prepareNodeForInfrastructureDeletion(ctx, input)
-	if err != nil {
-		recordPhase("cluster_remove", clusterRemoveStart, workflow.Now(ctx))
-		return fmt.Errorf("failed to run cluster cleanup phase: %w", err)
-	}
-	recordPhase("cluster_remove", clusterRemoveStart, workflow.Now(ctx))
-
 	infraDeleteStart := workflow.Now(ctx)
-	if err := teardownCAPIMachine(ctx, input.NodeID, input.MachineHealthIssue); err != nil {
-		recordPhase("capi_delete", infraDeleteStart, workflow.Now(ctx))
+	err := teardownCAPIMachine(ctx, input.NodeID, input.MachineHealthIssue, input.ForceUnreachable)
+	recordPhase("capi_delete", infraDeleteStart, workflow.Now(ctx))
+	if err != nil {
 		return err
 	}
-	recordPhase("capi_delete", infraDeleteStart, workflow.Now(ctx))
+	if err := waitForCAPIMachinePreTerminate(ctx, input.NodeID); err != nil {
+		return err
+	}
+
+	clusterRemoveStart := workflow.Now(ctx)
+	needsKubeCleanup, err := prepareNodeForInfrastructureDeletion(ctx, input)
+	recordPhase("cluster_remove", clusterRemoveStart, workflow.Now(ctx))
+	if err != nil {
+		return fmt.Errorf("failed to run cluster cleanup phase: %w", err)
+	}
+
+	if err := releaseCAPIMachinePreTerminateHook(ctx, input.NodeID); err != nil {
+		return err
+	}
+
+	if err := waitForCAPIMachineDeletion(ctx, input.NodeID); err != nil {
+		return err
+	}
 
 	if needsKubeCleanup {
 		if err := deleteKubeNode(ctx, input); err != nil {
@@ -487,7 +497,7 @@ func attemptKubeadmReset(ctx workflow.Context, nodeID uuid.UUID, isControlPlane 
 	}
 }
 
-func teardownCAPIMachine(ctx workflow.Context, nodeID uuid.UUID, machineHealthIssue *MachineHealthIssue) error {
+func teardownCAPIMachine(ctx workflow.Context, nodeID uuid.UUID, machineHealthIssue *MachineHealthIssue, forceUnreachable bool) error {
 	var a *activities.Activities
 
 	var capiMachineHealthIssue *string
@@ -508,11 +518,36 @@ func teardownCAPIMachine(ctx workflow.Context, nodeID uuid.UUID, machineHealthIs
 		activities.DeleteCAPIMachineForNodeInput{
 			NodeID:             nodeID,
 			MachineHealthIssue: capiMachineHealthIssue,
+			ForceUnreachable:   forceUnreachable,
 		},
 	).Get(ctx, nil); err != nil {
 		return fmt.Errorf("failed to delete capi machine: %w", err)
 	}
 
+	return nil
+}
+
+func waitForCAPIMachinePreTerminate(ctx workflow.Context, nodeID uuid.UUID) error {
+	var a *activities.Activities
+	if err := workflow.ExecuteActivity(withK8sDeleteWaitOptions(ctx), a.WaitForCAPIMachinePreTerminate, activities.WaitForCAPIMachinePreTerminateInput{NodeID: nodeID}).Get(ctx, nil); err != nil {
+		return fmt.Errorf("failed to wait for CAPI Machine pre-terminate: %w", err)
+	}
+	return nil
+}
+
+func releaseCAPIMachinePreTerminateHook(ctx workflow.Context, nodeID uuid.UUID) error {
+	var a *activities.Activities
+	if err := workflow.ExecuteActivity(withDBOptions(ctx), a.ReleaseCAPIMachinePreTerminateHook, activities.ReleaseCAPIMachinePreTerminateHookInput{NodeID: nodeID}).Get(ctx, nil); err != nil {
+		return fmt.Errorf("failed to release CAPI Machine pre-terminate hook: %w", err)
+	}
+	return nil
+}
+
+func waitForCAPIMachineDeletion(ctx workflow.Context, nodeID uuid.UUID) error {
+	var a *activities.Activities
+	if err := workflow.ExecuteActivity(withK8sDeleteWaitOptions(ctx), a.WaitForCAPIMachineDeletion, activities.WaitForCAPIMachineDeletionInput{NodeID: nodeID}).Get(ctx, nil); err != nil {
+		return fmt.Errorf("failed to wait for CAPI Machine deletion: %w", err)
+	}
 	return nil
 }
 

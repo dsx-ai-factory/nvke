@@ -8,12 +8,16 @@
 package qualification_test
 
 import (
+	"archive/tar"
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -82,6 +86,8 @@ type steps struct {
 	shell string
 	env   map[string]string
 	file  string
+	// script is a copy of the script to run in place of this checkout's, when set.
+	script string
 }
 
 func newSteps(t *testing.T, shell string, env map[string]string) *steps {
@@ -137,7 +143,11 @@ func (l *steps) set(k, v string) {
 // the step's outcome is not the one wanted.
 func (l *steps) step(wantOK bool, args ...string) string {
 	l.t.Helper()
-	cmd := exec.CommandContext(l.t.Context(), l.shell, append([]string{script}, args...)...)
+	path := script
+	if l.script != "" {
+		path = l.script
+	}
+	cmd := exec.CommandContext(l.t.Context(), l.shell, append([]string{path}, args...)...)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "STEP_ENV=" + l.file}
 	for k, v := range l.env {
 		cmd.Env = append(cmd.Env, k+"="+v)
@@ -248,8 +258,9 @@ func TestStreamEnvEmitsTheStreamsParameters(t *testing.T) {
 }
 
 // The job's timeout follows from the suite's: the default suite timeout gives
-// the job timeout the workflow always had, and the GPU runtime adds its 65
-// minutes to either.
+// the job timeout the workflow always had, the GPU runtime adds its 65
+// minutes to either, and a stream with kaps-bench recipes adds the 20 its
+// review after the suite may take, which every entry carries as that step's own.
 func TestMatrixDerivesTheJobTimeout(t *testing.T) {
 	p := plan(t)
 	for _, sh := range shells(t) {
@@ -266,6 +277,7 @@ func TestMatrixDerivesTheJobTimeout(t *testing.T) {
 				TenantControlPlaneNodes     string `json:"tenant_control_plane_nodes"`
 				JobTimeoutMinutes           int    `json:"job_timeout_minutes"`
 				JobTimeoutMinutesGPURuntime int    `json:"job_timeout_minutes_gpu_runtime"`
+				KapsInsightTimeoutMinutes   int    `json:"kaps_insight_timeout_minutes"`
 			} `json:"include"`
 		}
 		if err := json.Unmarshal(out, &matrix); err != nil {
@@ -273,15 +285,15 @@ func TestMatrixDerivesTheJobTimeout(t *testing.T) {
 		}
 		type entry struct {
 			environment, workers, monitoring, controlPlanes string
-			timeout, gpuRuntime                             int
+			timeout, gpuRuntime, review                     int
 		}
 		want := map[string]entry{
-			"forge-l40s-amd64":     {"", "", "", "", 335, 400},
-			"dsx-cpu-arm64":        {"", "", "", "", 335, 400},
-			"forge-cpu-amd64-perf": {"forge-perf", "3", "1", "3", 400, 465},
+			"forge-l40s-amd64":     {"", "", "", "", 335, 400, 20},
+			"dsx-cpu-arm64":        {"", "", "", "", 335, 400, 20},
+			"forge-cpu-amd64-perf": {"forge-perf", "3", "1", "3", 430, 495, 20},
 		}
 		for _, e := range matrix.Include {
-			got := entry{e.Environment, e.TenantWorkers, e.MonitoringWorkers, e.TenantControlPlaneNodes, e.JobTimeoutMinutes, e.JobTimeoutMinutesGPURuntime}
+			got := entry{e.Environment, e.TenantWorkers, e.MonitoringWorkers, e.TenantControlPlaneNodes, e.JobTimeoutMinutes, e.JobTimeoutMinutesGPURuntime, e.KapsInsightTimeoutMinutes}
 			if got != want[e.Stream] {
 				t.Errorf("%s: %s matrix entry = %+v, want %+v", sh, e.Stream, got, want[e.Stream])
 			}
@@ -311,8 +323,95 @@ func TestResolveAPublishedStream(t *testing.T) {
 				"os-image-bootloader-arm64=https://cdn.example/bootloader-arm64.raw," +
 				"os-image-arm64=https://cdn.example/image-arm64.qcow2," +
 				"kube=v1.36.0,cni-ovn=1.2.3,kind=v0.30.0,clusterctl=v1.11.0,nerdctl=2.1.0",
+			// The fixture's controller is described at the plan's commit, which is HEAD.
+			"NVKE_CONTROLLER_COMMIT": git(t, "rev-parse", "HEAD"),
 		})
 	}
+}
+
+// A published controller's commit is the one its version came from: the plan's
+// for a described version, the release tag's for a tagged one, and none for a
+// described version a stream's environment swapped in, whose commit the plan
+// does not hold.
+func TestResolveNamesThePublishedControllersCommit(t *testing.T) {
+	p := plan(t)
+	tagged := taggedRepo(t, "controller/v9.9.9")
+	for _, tc := range []struct {
+		name     string
+		script   string
+		env      map[string]string
+		after    map[string]string
+		want     string
+		wantSaid string
+	}{
+		{name: "a version described at the plan's commit", want: git(t, "rev-parse", "HEAD")},
+		{
+			name:   "a release tag, annotated, peeled to its commit",
+			script: tagged.script,
+			after:  map[string]string{"SITE_NVKE_CONTROLLER_VERSION": "v9.9.9", "NVKE_CONTROLLER_VERSION_STRATEGY": "gitTag"},
+			want:   tagged.commit,
+		},
+		{
+			name:   "a release tag swapped in for the plan's controller",
+			script: tagged.script,
+			env:    map[string]string{"QUALIFY_E2E_SITE_CONTROLLER_VERSION": "v9.9.9"},
+			after:  map[string]string{"NVKE_CONTROLLER_VERSION_STRATEGY": "gitTag"},
+			want:   tagged.commit,
+		},
+		{
+			name:     "a described version swapped in for the plan's controller",
+			env:      map[string]string{"QUALIFY_E2E_SITE_CONTROLLER_VERSION": "v9.9.9-1-g0123456"},
+			want:     "",
+			wantSaid: "its commit is unknown",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sh := range shells(t) {
+				l := newSteps(t, sh, tc.env)
+				l.script = tc.script
+				l.step(true, "stream-env", p, "", "forge-l40s-amd64")
+				for k, v := range tc.after {
+					l.set(k, v)
+				}
+				out := l.step(true, "resolve")
+				got, ok := l.values()["NVKE_CONTROLLER_COMMIT"]
+				if !ok || got != tc.want {
+					t.Errorf("%s: NVKE_CONTROLLER_COMMIT = %q (set: %t), want %q", sh, got, ok, tc.want)
+				}
+				if !strings.Contains(out, tc.wantSaid) {
+					t.Errorf("%s: output = %q, want %q in it", sh, out, tc.wantSaid)
+				}
+			}
+		})
+	}
+}
+
+// tagged is a repository holding the script, with an annotated tag on its one commit.
+type tagged struct{ script, commit string }
+
+// taggedRepo copies the script into a new repository and tags its commit, so a
+// tagged controller resolves without a fetch and without touching this clone's tags.
+func taggedRepo(t *testing.T, tag string) tagged {
+	t.Helper()
+	copied := copiedScript(t)
+	root := filepath.Join(filepath.Dir(copied), "..", "..")
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{
+			"-C", root, "-c", "user.name=test", "-c", "user.email=test@example.com",
+			"-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+		}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "--quiet")
+	run("add", ".")
+	run("commit", "--quiet", "-m", "the script")
+	run("tag", "--annotate", "--message", "a release", tag)
+	return tagged{script: copied, commit: run("rev-parse", "HEAD")}
 }
 
 // An empty version is how a run asks for a component to be built from the
@@ -336,6 +435,7 @@ func TestResolveBuildsWhatNamesNoVersion(t *testing.T) {
 			"CLI_VERSION":                  head,
 			"SITE_NVKECTL":                 "cli/dist/nvkectl-linux-amd64",
 			"SITE_IMAGES":                  "ghcr.io/dsx-ai-factory/nvke",
+			"NVKE_CONTROLLER_COMMIT":       git(t, "rev-parse", "HEAD"),
 		})
 	}
 }
@@ -575,9 +675,10 @@ func dryRun(t *testing.T, sh, copied, workers, suite, gpuRuntime string, extra .
 		"SITE_NVKE_CONTROLLER_VERSION=v0.3.0", "CLI_VERSION=v0.3.0", "CAPI_PROVISIONED_VERSION=v0.3.0",
 		"OS_IMAGE_VERSIONS=os-image-amd64=https://cdn.example/image-amd64.qcow2", "CAPABILITIES=arch=amd64",
 		"NVKE_CONTROLLER_NAMESPACE=", "NVKE_CONTROLLER_SERVICE=",
-		"E2E_TENANT_WORKERS=" + workers, "E2E_MONITORING_WORKERS=", "E2E_TENANT_CONTROL_PLANE_NODES=", "SUITE_TIMEOUT_MINUTES=" + suite,
+		"E2E_TENANT_WORKERS=" + workers, "E2E_MONITORING_WORKERS=", "E2E_TENANT_CONTROL_PLANE_NODES=", "E2E_MIN_WORKER_READY_PERCENT=", "E2E_WORKER_READINESS_GRACE_MINUTES=", "SUITE_TIMEOUT_MINUTES=" + suite,
 		"TENANT_GPU_RUNTIME=" + gpuRuntime,
 		"E2E_KAPS_BENCH_RECIPES=", "E2E_KAPS_BENCH_DIR=", "E2E_KAPS_BENCH_RECIPES_ROOT=",
+		"NVKE_CONTROLLER_COMMIT=",
 	}
 	cmd.Env = append(cmd.Env, extra...)
 	out, err := cmd.CombinedOutput()
@@ -643,15 +744,20 @@ func TestRunMasksTheHostOfAWithheldURL(t *testing.T) {
 	}
 	for _, sh := range shells(t) {
 		out, err := dryRun(t, sh, copied, "", "", "false", "GITHUB_ACTIONS=true",
-			"KB_OPENSEARCH_URL=https://opensearch.example:9200", "KB_OPENSEARCH_PASS=p/ass")
+			"KB_OPENSEARCH_URL=https://opensearch.example:9200", "KB_OPENSEARCH_PASS=p/ass",
+			"INFERENCE_KEY=nvapi-k/ey", "GITHUB_TOKEN=ghs/tok", "OPENSEARCH_PASSWORD=o/pass",
+			"OPENSEARCH_URL=https://insight.example:9200")
 		if err != nil {
 			t.Fatalf("%s run: %v\n%s", sh, err, out)
 		}
 		if !strings.Contains(out, "::add-mask::opensearch.example\n") {
 			t.Errorf("%s run: output = %q, want opensearch.example masked", sh, out)
 		}
-		if strings.Contains(out, "::add-mask::p\n") {
-			t.Errorf("%s run: output = %q, want no fragment of the password masked", sh, out)
+		// kaps-insight's names are a review's alone, so the run masks none of them.
+		for _, fragment := range []string{"p", "nvapi-k", "ghs", "o", "insight.example"} {
+			if strings.Contains(out, "::add-mask::"+fragment+"\n") {
+				t.Errorf("%s run: output = %q, want no %q masked: a fragment of a password, or kaps-insight's", sh, out, fragment)
+			}
 		}
 	}
 }
@@ -693,6 +799,37 @@ func TestRunPassesTheKapsBenchSettings(t *testing.T) {
 	}
 }
 
+// TestRunPassesTheControllerCommit checks that a dry run shows the controller's
+// commit as its own flag only when resolve named one, and never in -e2e.versions.
+func TestRunPassesTheControllerCommit(t *testing.T) {
+	const commit = "6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901"
+	copied := copiedScript(t)
+	for _, tc := range []struct {
+		name, commit, want, notWant string
+	}{
+		{"a commit resolve named", commit, "  -e2e.controller-commit=" + commit + "\n", ""},
+		{"no commit", "", "", "-e2e.controller-commit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sh := range shells(t) {
+				out, err := dryRun(t, sh, copied, "", "", "false", "NVKE_CONTROLLER_COMMIT="+tc.commit)
+				if err != nil {
+					t.Fatalf("%s run: %v\n%s", sh, err, out)
+				}
+				if !strings.Contains(out, tc.want) {
+					t.Errorf("%s run: output = %q, want %q in it", sh, out, tc.want)
+				}
+				if tc.notWant != "" && strings.Contains(out, tc.notWant) {
+					t.Errorf("%s run: output = %q, want no %q in it", sh, out, tc.notWant)
+				}
+				if _, versions, _ := strings.Cut(out, "-e2e.versions="); strings.Contains(strings.SplitN(versions, "\n", 2)[0], "commit") {
+					t.Errorf("%s run: -e2e.versions carries the commit: %q", sh, out)
+				}
+			}
+		})
+	}
+}
+
 // TestRunPassesTheStreamSettingsToGoTest checks that a run hands go test the
 // flags and timeout the dry run shows, through a go on PATH that records them.
 func TestRunPassesTheStreamSettingsToGoTest(t *testing.T) {
@@ -705,8 +842,8 @@ func TestRunPassesTheStreamSettingsToGoTest(t *testing.T) {
 	}
 	for _, sh := range shells(t) {
 		out, err := dryRun(t, sh, copied, "3", "", "true", "DRY_RUN=false", "PATH="+bin+":"+os.Getenv("PATH"),
-			"E2E_MONITORING_WORKERS=1", "E2E_TENANT_CONTROL_PLANE_NODES=3", "E2E_KAPS_BENCH_RECIPES=nvke-scale/cluster-density-v2", "E2E_KAPS_BENCH_DIR=/opt/kaps-bench",
-			"E2E_KAPS_BENCH_RECIPES_ROOT="+kapsRecipesRoot)
+			"E2E_MONITORING_WORKERS=1", "E2E_TENANT_CONTROL_PLANE_NODES=3", "E2E_MIN_WORKER_READY_PERCENT=95", "E2E_WORKER_READINESS_GRACE_MINUTES=15", "E2E_KAPS_BENCH_RECIPES=nvke-scale/cluster-density-v2", "E2E_KAPS_BENCH_DIR=/opt/kaps-bench",
+			"E2E_KAPS_BENCH_RECIPES_ROOT="+kapsRecipesRoot, "NVKE_CONTROLLER_COMMIT=6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901")
 		if err != nil {
 			t.Fatalf("%s run: %v\n%s", sh, err, out)
 		}
@@ -716,8 +853,9 @@ func TestRunPassesTheStreamSettingsToGoTest(t *testing.T) {
 		}
 		args := strings.Split(string(b), "\n")
 		for _, want := range []string{
-			"-e2e.tenant-workers=3", "-e2e.monitoring-workers=1", "-e2e.tenant-control-plane-nodes=3", "-e2e.tenant-gpu-runtime", "-ginkgo.timeout=215m",
+			"-e2e.tenant-workers=3", "-e2e.monitoring-workers=1", "-e2e.tenant-control-plane-nodes=3", "-e2e.min-worker-ready-percent=95", "-e2e.worker-readiness-grace=15m", "-e2e.tenant-gpu-runtime", "-ginkgo.timeout=215m",
 			"-e2e.kaps-bench-recipes=nvke-scale/cluster-density-v2", "-e2e.kaps-bench-dir=/opt/kaps-bench", "-e2e.kaps-bench-recipes-root=" + kapsRecipesRoot,
+			"-e2e.controller-commit=6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901",
 		} {
 			if !slices.Contains(args, want) {
 				t.Errorf("%s run: go test got %q, want %q among them", sh, args, want)
@@ -870,6 +1008,357 @@ func TestArtifactsCollectTheArtifactsDirectory(t *testing.T) {
 	}
 }
 
+// TestArtifactsCollectKapsInsightsReviews checks that the artifacts step lists
+// the kaps-insight step's folder, and that a run removes one an earlier run left.
+func TestArtifactsCollectKapsInsightsReviews(t *testing.T) {
+	copied := copiedScript(t)
+	dir := filepath.Join(filepath.Dir(copied), "..", "..", "controller", "test", "e2e", "kaps-insight")
+	for _, sh := range shells(t) {
+		if err := os.MkdirAll(filepath.Join(dir, "run-a"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.CommandContext(t.Context(), sh, copied, "artifacts").CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "/controller/test/e2e/kaps-insight\n") {
+			t.Errorf("%s artifacts: err = %v, output = %q, want kaps-insight listed", sh, err, out)
+		}
+
+		if out, err := dryRun(t, sh, copied, "", "", "false"); err != nil {
+			t.Fatalf("%s run: %v\n%s", sh, err, out)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("%s run: stale kaps-insight is still there: %v", sh, err)
+		}
+	}
+}
+
+// The values the kaps-insight tests give the step, each of which the fake
+// kaps-insight writes into its review for withhold to find.
+const (
+	insightOpenSearch = "https://opensearch.example:9200"
+	insightPassword   = "open-search-pass"
+	insightGitHub     = "ghs_example-token"
+	insightJumpHost   = "jump-1.example"
+	insightIssuer     = "https://issuer.example/realms/nvke"
+)
+
+// fakeDocker writes a docker to bin that plays kaps-insight review for each run
+// copied into a container: a run whose id starts with broken exits 1, one
+// starting with nojunit writes no junit.xml, one starting with failed also
+// writes brief.json, and every one writes summary.md and junit.xml naming the
+// step's credentials, as a review that leaked them would. With a file named
+// review in state, it writes that file's text as each of the four files
+// instead. It records each call in state/calls, and keeps what was copied into
+// container cN under state/cN/run.
+//
+// bin and state are under a folder whose name has a space and an apostrophe,
+// so the fake reads its state folder from a file beside it rather than having
+// the path quoted into it.
+func fakeDocker(t *testing.T) (bin, state string) {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "it's here")
+	bin, state = filepath.Join(root, "bin"), filepath.Join(root, "state")
+	for _, d := range []string{bin, state} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(bin, "state-dir"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fake := `#!/bin/sh
+state=$(cat "${0%/*}/state-dir")
+printf '%s\n' "$*" >>"$state/calls"
+case "$1" in
+pull) exit "${FAKE_DOCKER_PULL_EXIT:-0}" ;;
+create)
+  n=$(( $(cat "$state/n" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" >"$state/n"
+  mkdir "$state/c$n"
+  echo "c$n"
+  ;;
+cp)
+  case "$2" in
+  c[0-9]*:*)
+    c=${2%%:*}
+    f=$(basename "${2#*:}")
+    [ -f "$state/$c/out/$f" ] || { echo "Could not find the file $f" >&2; exit 1; }
+    cp "$state/$c/out/$f" "$3"
+    ;;
+  *)
+    c=${3%%:*}
+    cp -Rp "$2" "$state/$c/run" && basename "$2" >"$state/$c/id"
+    ;;
+  esac
+  ;;
+start)
+  c=$3
+  id=$(cat "$state/$c/id")
+  case "$id" in broken*) echo "can't read the run" >&2; exit 1 ;; esac
+  mkdir -p "$state/$c/out"
+  if [ -f "$state/review" ]; then
+    for f in summary.md junit.xml brief.json explanations.json; do cp "$state/review" "$state/$c/out/$f"; done
+    exit 0
+  fi
+  printf '# KPI review of %s\n\nread %s as %s through %s with %s for %s\n' "$id" "$OPENSEARCH_URL" "$OPENSEARCH_PASSWORD" "$FORGE_JUMP_HOST" "$GITHUB_TOKEN" "$SSA_ISSUER" >"$state/$c/out/summary.md"
+  case "$id" in nojunit*) ;; *) printf '<testsuite name="%s" hostname="%s"/>\n' "$id" "$OPENSEARCH_URL" >"$state/$c/out/junit.xml" ;; esac
+  case "$id" in failed*) echo '{}' >"$state/$c/out/brief.json" ;; esac
+  ;;
+rm) touch "$state/$3.removed" ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(fake), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return bin, state
+}
+
+// kapsBenchResults writes dir/kaps-bench-results.tar.gz with a folder for each
+// run id, as kaps-bench writes them: 0700 folders and 0600 files.
+func kapsBenchResults(t *testing.T, dir string, runs ...string) {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, id := range runs {
+		for _, name := range []string{id + "/", id + "/metadata.json", id + "/measurements/", id + "/measurements/kpi.json"} {
+			h := &tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o600, Size: 2}
+			if strings.HasSuffix(name, "/") {
+				h = &tar.Header{Name: name, Typeflag: tar.TypeDir, Mode: 0o700}
+			}
+			if err := tw.WriteHeader(h); err != nil {
+				t.Fatal(err)
+			}
+			if h.Typeflag == tar.TypeReg {
+				if _, err := tw.Write([]byte("{}")); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "kaps-bench-results.tar.gz"), buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// insightSteps returns the steps with the kaps-insight step's inputs, a docker
+// from bin on PATH, and the step summary and runner temp folder in their own files.
+func insightSteps(t *testing.T, sh, bin string, env map[string]string) *steps {
+	t.Helper()
+	l := newSteps(t, sh, map[string]string{
+		"PATH":                bin + ":" + os.Getenv("PATH"),
+		"KAPS_INSIGHT_IMAGE":  "registry.example/kaps-insight:test",
+		"RUNNER_TEMP":         t.TempDir(),
+		"GITHUB_STEP_SUMMARY": filepath.Join(t.TempDir(), "summary.md"),
+		"OPENSEARCH_URL":      insightOpenSearch,
+		"OPENSEARCH_USERNAME": "kaps",
+		"OPENSEARCH_PASSWORD": insightPassword,
+		"INFERENCE_KEY":       "",
+		"GITHUB_TOKEN":        insightGitHub,
+		"FORGE_JUMP_HOST":     insightJumpHost,
+		"SSA_ISSUER":          insightIssuer,
+	})
+	for k, v := range env {
+		l.env[k] = v
+	}
+	return l
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestKapsInsightReviewsEveryRun(t *testing.T) {
+	for _, sh := range shells(t) {
+		t.Log("Doing: reviewing an archive of three runs, one of which kaps-insight cannot read")
+		bin, state := fakeDocker(t)
+		dir := t.TempDir()
+		kapsBenchResults(t, dir, "passed-run", "failed-run", "broken-run")
+		l := insightSteps(t, sh, bin, nil)
+		said := l.step(true, "kaps-insight", dir)
+
+		t.Log("Testing: each run it could review has its own folder, and the one it could not has none and is named")
+		out := filepath.Join(dir, "kaps-insight")
+		for _, f := range []string{"passed-run/summary.md", "passed-run/junit.xml", "failed-run/summary.md", "failed-run/junit.xml", "failed-run/brief.json"} {
+			if _, err := os.Stat(filepath.Join(out, f)); err != nil {
+				t.Errorf("%s: %v", sh, err)
+			}
+		}
+		for _, f := range []string{"passed-run/brief.json", "broken-run"} {
+			if _, err := os.Stat(filepath.Join(out, f)); !os.IsNotExist(err) {
+				t.Errorf("%s: %s is there: %v", sh, f, err)
+			}
+		}
+		for _, want := range []string{"kaps-bench run broken-run", "reviewed 2 kaps-bench run(s); 1 could not be reviewed"} {
+			if !strings.Contains(said, want) {
+				t.Errorf("%s: output = %q, want %q in it", sh, said, want)
+			}
+		}
+
+		t.Log("Testing: what kaps-insight wrote is scrubbed of the step's credentials, the run's jump host and the issuer")
+		summary := readFile(t, filepath.Join(out, "passed-run", "summary.md"))
+		if want := "# KPI review of passed-run\n\nread [withheld] as [withheld] through [withheld] with [withheld] for [withheld]\n"; summary != want {
+			t.Errorf("%s: summary.md = %q, want %q", sh, summary, want)
+		}
+		if junit := readFile(t, filepath.Join(out, "passed-run", "junit.xml")); strings.Contains(junit, "opensearch.example") {
+			t.Errorf("%s: junit.xml = %q, want the endpoint withheld", sh, junit)
+		}
+
+		t.Log("Testing: each scrubbed summary is in the job summary, and nothing else")
+		job := readFile(t, l.env["GITHUB_STEP_SUMMARY"])
+		if !strings.Contains(job, "# KPI review of passed-run") || !strings.Contains(job, "# KPI review of failed-run") ||
+			strings.Contains(job, "broken-run") || strings.Contains(job, insightPassword) {
+			t.Errorf("%s: job summary = %q, want the two scrubbed reviews", sh, job)
+		}
+
+		t.Log("Testing: every credential reaches the container by name, never by value")
+		calls := readFile(t, filepath.Join(state, "calls"))
+		for _, name := range []string{"OPENSEARCH_URL", "OPENSEARCH_USERNAME", "OPENSEARCH_PASSWORD", "INFERENCE_KEY", "GITHUB_TOKEN"} {
+			if !strings.Contains(calls, " -e "+name+" ") {
+				t.Errorf("%s: docker calls = %q, want -e %s", sh, calls, name)
+			}
+		}
+		for _, value := range []string{insightOpenSearch, insightPassword, insightGitHub, insightIssuer} {
+			if strings.Contains(calls, value) {
+				t.Errorf("%s: docker calls = %q, want no %q", sh, calls, value)
+			}
+		}
+		// The issuer is the step's only for withhold: kaps-insight is not given it.
+		if strings.Contains(calls, " -e SSA_ISSUER ") {
+			t.Errorf("%s: docker calls = %q, want no -e SSA_ISSUER", sh, calls)
+		}
+		if want := " registry.example/kaps-insight:test review --run-dir /tmp/run --out /tmp/out\n"; strings.Count(calls, want) != 3 {
+			t.Errorf("%s: docker calls = %q, want three of %q", sh, calls, want)
+		}
+
+		t.Log("Testing: each container drops every capability and cannot gain privileges")
+		for _, line := range strings.Split(calls, "\n") {
+			if strings.HasPrefix(line, "create ") && (!strings.Contains(line, " --cap-drop ALL ") || !strings.Contains(line, " --security-opt no-new-privileges ")) {
+				t.Errorf("%s: %q, want --cap-drop ALL and --security-opt no-new-privileges", sh, line)
+			}
+		}
+
+		t.Log("Testing: no file came out of a container straight into kaps-insight/, where the upload would find it unscrubbed")
+		for _, line := range strings.Split(calls, "\n") {
+			if strings.HasPrefix(line, "cp c") && strings.Contains(line, out) {
+				t.Errorf("%s: %q copies into %s", sh, line, out)
+			}
+		}
+
+		t.Log("Testing: the run folders were readable by the image's user, and nothing is left behind")
+		for c := 1; c <= 3; c++ {
+			run := filepath.Join(state, "c"+strconv.Itoa(c), "run")
+			for path, want := range map[string]os.FileMode{run: 0o005, filepath.Join(run, "metadata.json"): 0o004, filepath.Join(run, "measurements", "kpi.json"): 0o004} {
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Mode().Perm()&want != want {
+					t.Errorf("%s: %s is %v, want others to have %v", sh, path, info.Mode().Perm(), want)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(state, "c"+strconv.Itoa(c)+".removed")); err != nil {
+				t.Errorf("%s: container c%d was not removed: %v", sh, c, err)
+			}
+		}
+		if left, err := os.ReadDir(l.env["RUNNER_TEMP"]); err != nil || len(left) != 0 {
+			t.Errorf("%s: RUNNER_TEMP holds %v (%v), want nothing", sh, left, err)
+		}
+	}
+}
+
+// A review that cannot be finished leaves nothing in kaps-insight/ and nothing
+// in the job summary: not one without junit.xml, and not one withhold could
+// not scrub, which never went there to be scrubbed.
+func TestKapsInsightKeepsNoReviewItCouldNotFinish(t *testing.T) {
+	for _, tc := range []struct {
+		name, run string
+		env       map[string]string
+		want      string
+	}{
+		{"a junit.xml that cannot be copied out", "nojunit-run", nil, "could not copy junit.xml of kaps-bench run nojunit-run"},
+		{
+			"a review withhold cannot scrub", "passed-run",
+			map[string]string{"OPENSEARCH_URL": insightOpenSearch + "\nhttps://second.example"},
+			"could not scrub the review of kaps-bench run passed-run",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sh := range shells(t) {
+				bin, state := fakeDocker(t)
+				dir := t.TempDir()
+				kapsBenchResults(t, dir, tc.run)
+				l := insightSteps(t, sh, bin, tc.env)
+				said := l.step(true, "kaps-insight", dir)
+				for _, want := range []string{tc.want, "reviewed 0 kaps-bench run(s); 1 could not be reviewed"} {
+					if !strings.Contains(said, want) {
+						t.Errorf("%s: output = %q, want %q in it", sh, said, want)
+					}
+				}
+				if _, err := os.Stat(filepath.Join(dir, "kaps-insight", tc.run)); !os.IsNotExist(err) {
+					t.Errorf("%s: kaps-insight/%s is there: %v", sh, tc.run, err)
+				}
+				if job, err := os.ReadFile(l.env["GITHUB_STEP_SUMMARY"]); err == nil && len(job) > 0 {
+					t.Errorf("%s: job summary = %q, want nothing", sh, job)
+				}
+				if _, err := os.Stat(filepath.Join(state, "c1.removed")); err != nil {
+					t.Errorf("%s: the container was not removed: %v", sh, err)
+				}
+				if left, err := os.ReadDir(l.env["RUNNER_TEMP"]); err != nil || len(left) != 0 {
+					t.Errorf("%s: RUNNER_TEMP holds %v (%v), want nothing", sh, left, err)
+				}
+			}
+		})
+	}
+}
+
+// With nothing to review, or no image, the step says why and ends 0, and leaves
+// no review from an earlier run.
+func TestKapsInsightEndsCleanlyWithNothingToReview(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		archive bool
+		env     map[string]string
+		want    string
+	}{
+		{"no archive", false, nil, "no kaps-bench run to review"},
+		{"an image that cannot be pulled", true, map[string]string{"FAKE_DOCKER_PULL_EXIT": "1"}, "could not pull registry.example/kaps-insight:test"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sh := range shells(t) {
+				bin, state := fakeDocker(t)
+				dir := t.TempDir()
+				if tc.archive {
+					kapsBenchResults(t, dir, "passed-run")
+				}
+				stale := filepath.Join(dir, "kaps-insight", "old-run")
+				if err := os.MkdirAll(stale, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if out := insightSteps(t, sh, bin, tc.env).step(true, "kaps-insight", dir); !strings.Contains(out, tc.want) {
+					t.Errorf("%s: output = %q, want %q in it", sh, out, tc.want)
+				}
+				if _, err := os.Stat(filepath.Dir(stale)); !os.IsNotExist(err) {
+					t.Errorf("%s: an earlier review is still there: %v", sh, err)
+				}
+				if calls, err := os.ReadFile(filepath.Join(state, "calls")); err == nil && strings.Contains(string(calls), "create") {
+					t.Errorf("%s: a container was created: %q", sh, calls)
+				}
+			}
+		})
+	}
+}
+
 // TestRunRefusesASuiteTimeoutThatIsNotANumber checks that a suite timeout that
 // is not a number of minutes stops the run step.
 func TestRunRefusesASuiteTimeoutThatIsNotANumber(t *testing.T) {
@@ -930,6 +1419,28 @@ func TestWithholdScrubsJumpHostsAndTheIssuer(t *testing.T) {
 			if string(got) != want {
 				t.Errorf("%s: %s scrubbed to %q, want %q", sh, f, got, want)
 			}
+		}
+	}
+}
+
+// A value that holds another is scrubbed whole, though its variable comes second.
+func TestWithholdScrubsAValueThatHoldsAnother(t *testing.T) {
+	for _, sh := range shells(t) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "qualify-e2e.log"), []byte("through jump.example and jump.example-perf\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l := newSteps(t, sh, map[string]string{
+			"FORGE_JUMP_HOST":      "jump.example",
+			"FORGE_PERF_JUMP_HOST": "jump.example-perf",
+		})
+		l.step(true, "withhold", dir)
+		got, err := os.ReadFile(filepath.Join(dir, "qualify-e2e.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "through [withheld] and [withheld]\n"; string(got) != want {
+			t.Errorf("%s: scrubbed to %q, want %q", sh, got, want)
 		}
 	}
 }
@@ -1036,6 +1547,82 @@ func TestWithholdScrubsThePasswordLineByLine(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A review's withhold scrubs kaps-insight's credentials from all four of its
+// files: the endpoint by its host too, and each token and password whole, so a
+// fragment of one that looks like a host stays where it occurs alone.
+func TestWithholdScrubsKapsInsightsReview(t *testing.T) {
+	for _, sh := range shells(t) {
+		t.Log("Doing: a review whose four files name every kaps-insight credential")
+		bin, state := fakeDocker(t)
+		text := "read https://opensearch.example:9200 (opensearch.example) as pass/word\n" +
+			"model key nvapi-key/abc, github ghs_tok\n" +
+			"kept: pass nvapi-key\n"
+		if err := os.WriteFile(filepath.Join(state, "review"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		kapsBenchResults(t, dir, "passed-run")
+		insightSteps(t, sh, bin, map[string]string{
+			"OPENSEARCH_URL":      "https://opensearch.example:9200",
+			"OPENSEARCH_PASSWORD": "pass/word",
+			"INFERENCE_KEY":       "nvapi-key/abc",
+			"GITHUB_TOKEN":        "ghs_tok",
+		}).step(true, "kaps-insight", dir)
+		t.Log("Testing: each file is scrubbed of the credentials and keeps their fragments")
+		want := "read [withheld] ([withheld]) as [withheld]\n" +
+			"model key [withheld], github [withheld]\n" +
+			"kept: pass nvapi-key\n"
+		for _, f := range []string{"summary.md", "junit.xml", "brief.json", "explanations.json"} {
+			if got := readFile(t, filepath.Join(dir, "kaps-insight", "passed-run", f)); got != want {
+				t.Errorf("%s: %s scrubbed to %q, want %q", sh, f, got, want)
+			}
+		}
+	}
+}
+
+// The suite's withhold reads the run's own values and never kaps-insight's,
+// which a shell running qualify local may export for anything else. An
+// OPENSEARCH_URL with a line break, which no withhold can scrub, neither fails
+// the suite's withhold nor is taken out of its files, while a review's
+// withhold scrubs the same endpoint.
+func TestWithholdLeavesKapsInsightsCredentialsToItsReview(t *testing.T) {
+	const url = "https://insight.example:9200"
+	for _, sh := range shells(t) {
+		t.Log("Doing: the suite's withhold, with kaps-insight's names exported beside the run's jump host")
+		dir := t.TempDir()
+		log := filepath.Join(dir, "qualify-e2e.log")
+		if err := os.WriteFile(log, []byte("read "+url+" with ghs_tok through jump-1.example\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, exported := range []string{url, url + "\nhttps://second.example"} {
+			l := newSteps(t, sh, map[string]string{
+				"OPENSEARCH_URL":  exported,
+				"GITHUB_TOKEN":    "ghs_tok",
+				"INFERENCE_KEY":   "nvapi-key",
+				"FORGE_JUMP_HOST": "jump-1.example",
+			})
+			l.step(true, "withhold", dir)
+		}
+		t.Log("Testing: the run's jump host is scrubbed and kaps-insight's values are left")
+		if got, want := readFile(t, log), "read "+url+" with ghs_tok through [withheld]\n"; got != want {
+			t.Errorf("%s: qualify-e2e.log scrubbed to %q, want %q", sh, got, want)
+		}
+
+		t.Log("Doing: a review that names the same endpoint")
+		bin, state := fakeDocker(t)
+		if err := os.WriteFile(filepath.Join(state, "review"), []byte("read "+url+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		reviewed := t.TempDir()
+		kapsBenchResults(t, reviewed, "passed-run")
+		insightSteps(t, sh, bin, map[string]string{"OPENSEARCH_URL": url}).step(true, "kaps-insight", reviewed)
+		t.Log("Testing: the review's withhold scrubs it")
+		if got, want := readFile(t, filepath.Join(reviewed, "kaps-insight", "passed-run", "summary.md")), "read [withheld]\n"; got != want {
+			t.Errorf("%s: the review's summary.md scrubbed to %q, want %q", sh, got, want)
+		}
 	}
 }
 

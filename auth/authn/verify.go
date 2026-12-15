@@ -368,6 +368,11 @@ func classifyParseError(claims jwt.MapClaims, err error) FailureReason {
 		return ReasonUnknownIssuer
 	case errors.Is(err, jwt.ErrTokenRequiredClaimMissing):
 		return missingClaimReason(claims)
+	case errors.Is(err, jwt.ErrInvalidType):
+		if _, audErr := claims.GetAudience(); audErr != nil {
+			return ReasonAudienceMismatch
+		}
+		return ReasonBadSignature
 	default:
 		return ReasonBadSignature
 	}
@@ -375,7 +380,7 @@ func classifyParseError(claims jwt.MapClaims, err error) FailureReason {
 
 // missingClaimReason attributes an ErrTokenRequiredClaimMissing to "exp" or
 // "aud". Not a presence test: golang-jwt raises this when a claim RESOLVES to
-// nothing, and `aud: []`, `aud: ""` and `aud: 1234` are all present and empty.
+// nothing, and `aud: []` and `aud: ""` are both present and empty.
 func missingClaimReason(claims jwt.MapClaims) FailureReason {
 	if exp, err := claims.GetExpirationTime(); err == nil && exp == nil {
 		return ReasonExpired

@@ -333,7 +333,13 @@ func TestUnit_SiteCNPGScopedClusterProblems(t *testing.T) {
 		"scoped, every one outside scope": {scope, nil, []unstructured.Unstructured{elsewhere}, []string{"none is in a namespace " + fieldScope + " covers"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			require.Equal(t, tc.want, cnpgScopedClusterProblems(tc.scope, tc.in, tc.other))
+			require.Equal(t, tc.want, cnpgScopedClusterProblems(tc.scope, fieldScope, tc.in, tc.other))
+		})
+	}
+	for _, field := range []string{"managementCluster.scope", "tenant.scope"} {
+		t.Run(field, func(t *testing.T) {
+			require.Equal(t, []string{"none is in a namespace " + field + " covers"},
+				cnpgScopedClusterProblems(scope, field, nil, []unstructured.Unstructured{elsewhere}))
 		})
 	}
 }

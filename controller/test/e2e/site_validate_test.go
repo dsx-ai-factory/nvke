@@ -88,7 +88,7 @@ func siteValidateFromProfile(p profileManagementCluster, getenv func(string) str
 	if err != nil {
 		return siteValidateSettings{}, err
 	}
-	scoped, err := scopedToNamespaces(p.Scope)
+	scoped, err := scopedToNamespaces(p.Scope, fieldScope)
 	if err != nil {
 		return siteValidateSettings{}, err
 	}
@@ -100,7 +100,8 @@ func siteValidateFromProfile(p profileManagementCluster, getenv func(string) str
 	}
 	var scope siteScope
 	if scoped {
-		scope = newSiteScope(namespaces, expect, controllerNamespace)
+		scope = newSiteScope(namespaces, expect)
+		scope[controllerNamespace] = true
 	}
 	if _, err := parseRequireEnv(keepOnFailureEnv, getenv(keepOnFailureEnv)); err != nil {
 		return siteValidateSettings{}, err
@@ -117,6 +118,7 @@ func siteValidateFromProfile(p profileManagementCluster, getenv func(string) str
 			excusedNamespace: ownNamespace,
 			certManager:      true,
 			scope:            scope,
+			scopeField:       fieldScope,
 		},
 		expect: expect,
 	}, nil
@@ -147,27 +149,27 @@ func profileProbeImage(p profileProbe) probeImage {
 	return image
 }
 
-// scopedToNamespaces reads fieldScope: whether the checks hold to the
-// management cluster's namespaces rather than the whole cluster.
-func scopedToNamespaces(raw string) (bool, error) {
+// scopedToNamespaces reads whether the checks hold to the section's
+// namespaces rather than the whole cluster.
+func scopedToNamespaces(raw, field string) (bool, error) {
 	switch strings.TrimSpace(raw) {
 	case "", siteScopeCluster:
 		return false, nil
 	case siteScopeNamespaces:
 		return true, nil
 	}
-	return false, fmt.Errorf("%s: want %s or %s, got %q", fieldScope, siteScopeCluster, siteScopeNamespaces, raw)
+	return false, fmt.Errorf("%s: want %s or %s, got %q", field, siteScopeCluster, siteScopeNamespaces, raw)
 }
 
 // newSiteScope is the required namespaces and the declared components' own,
-// reusing the lists a management cluster already gives rather than a second one to keep in
+// reusing the lists a cluster already gives rather than a second one to keep in
 // step. The checks a broken neighbor can still break nvke through, nodes,
 // the API server and admission webhooks among them, stay cluster-wide.
-// kube-system and the controller's namespace are always in it: a list that
-// replaces the default one and leaves them out would otherwise move the CNI,
-// CoreDNS and the controller itself outside what fails a check.
-func newSiteScope(namespaces []siteNamespace, expect siteExpectations, controllerNamespace string) siteScope {
-	scope := siteScope{kubeSystemNamespace: true, controllerNamespace: true}
+// kube-system is always in it: a list that replaces the default one and
+// leaves it out would otherwise move the CNI and CoreDNS outside what fails
+// a check. A management cluster also adds the controller's namespace.
+func newSiteScope(namespaces []siteNamespace, expect siteExpectations) siteScope {
+	scope := siteScope{kubeSystemNamespace: true}
 	for _, ns := range namespaces {
 		scope[ns.name] = true
 	}

@@ -89,6 +89,10 @@ type tenantTest struct {
 	// k8sClientset reads what the controller-runtime k8sClient cannot: the log
 	// of a failed verifier pod.
 	k8sClientset kubernetes.Interface
+	// readyWorkers and toleratedUnreadyWorkers are populated by the readiness
+	// step when -e2e.min-worker-ready-percent < 100 accepts partial readiness.
+	readyWorkers            int
+	toleratedUnreadyWorkers map[string]bool
 }
 
 var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
@@ -118,7 +122,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 			etcdEncrypted: true,
 		},
 		options:  nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
-		validate: validations{provisioningOnly: true, mokkaGPU: true, cisBenchmark: true},
+		validate: validations{provisioningOnly: true, mokkaGPU: true, cisBenchmark: true, loadBalancerKubeVIP: true},
 	}),
 	Entry("CAPD", Ordered, ContinueOnFailure, Label("capd", "happy-path", "kube-vip-route-withdrawal", "cert-renewal"), testSpec{
 		buildSpec: capdSpec,
@@ -190,6 +194,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		shape: clusterShape{
 			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1, NodeLabels: map[string]string{controlPlaneTestLabelKey: "true"}},
 			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+			kubernetesVersion:  controlPlaneControllerStartKubernetesVersion,
 		},
 		// 15m, matching the nico-containers entry below. The roll waits on a
 		// replacement node reaching KubernetesReady, and the local-entrypoint
@@ -209,6 +214,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		shape: clusterShape{
 			controlPlaneConfig:     &nvke.ControlPlaneConfigSpec{DesiredCount: 1},
 			withoutControlPlaneVIP: true,
+			kubernetesVersion:      controlPlaneControllerStartKubernetesVersion,
 		},
 		options:  nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
 		validate: validations{provisioningOnly: true, controlPlaneController: true, noVIPControllerScale: true, noVIPUpgrade: true},
@@ -239,6 +245,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		shape: clusterShape{
 			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
 			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
+			kubernetesVersion:  controlPlaneControllerStartKubernetesVersion,
 		},
 		options: nvke.Options{Provision: 15 * time.Minute, Delete: 10 * time.Minute, Poll: 5 * time.Second},
 		validate: validations{
@@ -252,7 +259,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 	Entry("nico-vms control-plane controller (no CP node pool)", Ordered, ContinueOnFailure, Label("nico-vms", "cp-controller"), testSpec{
 		buildSpec: nicoVMSSpec,
 		shape: clusterShape{
-			kubernetesVersion: "1.36.3",
+			kubernetesVersion: "1.37.4",
 			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{
 				DesiredCount:         1,
 				InstanceTypeID:       nicoVMSLargeInstanceID,
@@ -337,7 +344,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 	Entry("nico-vms", Ordered, ContinueOnFailure, Label("nico-vms", "happy-path"), testSpec{
 		buildSpec: nicoVMSSpec,
 		shape: clusterShape{
-			kubernetesVersion: "1.36.3",
+			kubernetesVersion: "1.37.4",
 			// OVN-Kubernetes, via the nico-vms default. Open vSwitch is asserted
 			// on the "nico-vms ovn" entry below. Large instances kept:
 			// cpu2-mem2gb was sized against ovnkube-node.
@@ -375,7 +382,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 	Entry("nico-vms ovn", Ordered, ContinueOnFailure, Label("nico-vms", "ovn"), testSpec{
 		buildSpec: nicoVMSSpec,
 		shape: clusterShape{
-			kubernetesVersion: "1.36.3",
+			kubernetesVersion: "1.37.4",
 			cniPlugin:         CNIPluginOVN,
 			// Large instances: cpu2-mem2gb was sized against ovnkube-node.
 			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1, InstanceTypeID: nicoVMSLargeInstanceID},
@@ -383,6 +390,19 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		},
 		options:  nvke.Options{Provision: 45 * time.Minute, Delete: 10 * time.Minute, Poll: 10 * time.Second},
 		validate: validations{openVSwitch: true, ovnNetworking: true},
+	}),
+	// The worker pool boots from explicit bootstrap inputs rather than a
+	// release. The control plane keeps its release.
+	Entry("nico-vms bootstrap inputs", Ordered, ContinueOnFailure, Label("nico-vms", "happy-path", "bootstrap-inputs"), testSpec{
+		buildSpec: nicoVMSSpec,
+		shape: clusterShape{
+			kubernetesVersion:  "1.36.3",
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1, InstanceTypeID: nicoVMSLargeInstanceID},
+			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1, InstanceTypeID: nicoVMSLargeInstanceID}},
+			bootstrapInputs:    true,
+		},
+		options:  nvke.Options{Provision: 30 * time.Minute, Delete: 10 * time.Minute, Poll: 10 * time.Second},
+		validate: validations{bootstrapInputs: true},
 	}),
 	Entry("CAPD with etcd encryption", Ordered, ContinueOnFailure, Label("capd", "extended", "encryption"), testSpec{
 		buildSpec: capdSpec,
@@ -429,7 +449,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 	Entry("nico-vms multi pod CIDRs", Ordered, ContinueOnFailure, Label("nico-vms", "multi-pod-cidrs"), testSpec{
 		buildSpec: nicoVMSMultiPodCIDRSpec,
 		shape: clusterShape{
-			kubernetesVersion:  "1.36.3",
+			kubernetesVersion:  "1.37.4",
 			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3, InstanceTypeID: nicoVMSLargeInstanceID},
 			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1, InstanceTypeID: nicoVMSLargeInstanceID}},
 		},
@@ -560,6 +580,15 @@ func requireNoMonitoringWithGPURuntime(plan tenantGPURuntimePlan, monitoring int
 	return nil
 }
 
+// kubeVIPAddress returns the cluster's kube-vip address from controlPlaneConfig.loadBalancer.kubeVIP,
+// and an empty string for any other mode.
+func kubeVIPAddress(cluster api.Cluster) string {
+	if cluster.ControlPlaneConfig == nil || cluster.ControlPlaneConfig.LoadBalancer == nil || cluster.ControlPlaneConfig.LoadBalancer.KubeVIP == nil {
+		return ""
+	}
+	return strings.TrimSpace(cluster.ControlPlaneConfig.LoadBalancer.KubeVIP.Vip)
+}
+
 // requireControlPlaneVIP refuses more than one control-plane node on a site with no VIP.
 func requireControlPlaneVIP(controlPlaneNodes int, vip string) error {
 	if controlPlaneNodes > 1 && strings.TrimSpace(vip) == "" {
@@ -635,6 +664,8 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				gpuRuntime := planTenantGPURuntime(tenantGPURuntime, capabilities, capabilitiesErr)
 				Expect(requireNoMonitoringWithGPURuntime(gpuRuntime, monitoringWorkers)).To(Succeed())
 				Expect(requireKapsBenchTools(kapsBenchRecipes, kapsBenchDir, kapsBenchRecipesRoot)).To(Succeed())
+				Expect(validateMinWorkerReadyPercent(minWorkerReadyPercent)).To(Succeed())
+				Expect(validateWorkerReadinessGrace(workerReadinessGrace)).To(Succeed())
 			}
 			test = expectSucceed(setupTenantTest(ctx, expectSucceed(resolve()), spec.options))
 			if spec.createVia == clientNvkectl {
@@ -720,6 +751,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				}
 				validateNodePoolScale(&test, whileScaledUp)
 			}
+			if spec.validate.bootstrapInputs {
+				validateBootstrapInputs(&test)
+			}
 			if spec.validate.reboot {
 				validateLabelReboot(&test)
 			}
@@ -755,6 +789,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			}
 			if spec.validate.noVIPUpgrade {
 				validateNoVIPUpgradeRefused(&test)
+			}
+			if spec.validate.loadBalancerKubeVIP {
+				validateLoadBalancerKubeVIP(&test)
 			}
 			if spec.validate.controlPlaneControllerRollingUpdate {
 				validateControllerManagedControlPlaneRollingUpdate(&test)
@@ -1022,6 +1059,9 @@ type clusterShape struct {
 	// defaults an entry leaves unset (see capdControlPlaneConfig,
 	// nicoControlPlaneConfig, nicoVMSControlPlaneConfig, forgeControlPlaneConfig).
 	controlPlaneConfig *nvke.ControlPlaneConfigSpec
+	// bootstrapInputs provisions the NICo VMs worker pools from explicit
+	// bootstrap inputs instead of a release.
+	bootstrapInputs bool
 }
 
 type validations struct {
@@ -1060,6 +1100,10 @@ type validations struct {
 	csrApproval bool
 	// scale exercises worker node pool scale-up and scale-down.
 	scale bool
+	// bootstrapInputs verifies a worker pool built from explicit bootstrap
+	// inputs, scales it, and replaces its nodes after an input change, after a
+	// move onto a release, and after a move back.
+	bootstrapInputs bool
 	// reboot applies nke.nvidia.com/reboot to a worker and waits for remediation.
 	reboot bool
 	// etcdEncryption verifies encryption configured during cluster creation.
@@ -1097,6 +1141,11 @@ type validations struct {
 	// The noVIP flags add rejection checks to single-node no-VIP rows.
 	noVIPControllerScale bool
 	noVIPUpgrade         bool
+	// loadBalancerKubeVIP runs validateLoadBalancerKubeVIP on a cluster created with
+	// controlPlaneConfig.loadBalancer.kubeVIP. It validates the API reports the endpoint
+	// as both loadBalancer.kubeVIP and controlPlaneVIP, kube-vip runs, the cluster can be
+	// access through the VIP, and the node advertises the VIP route to BGP.
+	loadBalancerKubeVIP bool
 	// controlPlaneControllerRollingUpdate PATCHes the cluster-level
 	// controlPlaneConfig with a new config profile to bump the control-plane
 	// configuration revision and asserts the controller-managed control-plane
@@ -1184,11 +1233,14 @@ type terminationWaiter interface {
 }
 
 // tenantTerminating budgets the wait for Forge to take a deleted tenant's
-// machines out of service. The controller deletes the CAPI Machines within a
-// minute of accepting the delete, and Forge marks an instance Terminating as
-// soon as it is asked to release it, so a quarter hour is far more than the
-// healthy path needs.
-const tenantTerminating = 15 * time.Minute
+// machines out of service. CAPI deletes the workers first and a control-plane
+// Machine only once they are gone, and CAPNICo does not let a worker go until
+// its Forge instance has finished releasing. So the control plane's instance is
+// not asked to terminate until the workers' instances are released, and this
+// wait covers a bare-metal release, not only Forge accepting the request. A
+// gb200 has taken about 30 minutes to release, so the budget is 45. A healthy
+// run is done within a minute and never waits this long.
+const tenantTerminating = 45 * time.Minute
 
 // Every bare-metal provider must satisfy terminationWaiter. The assertion in
 // site_controller_test.go discards its error, so a provider that stops
@@ -1329,6 +1381,9 @@ func (t *tenantTest) initCluster(ctx context.Context, b testSpec) {
 		t.spec.ControlPlane.ControlPlaneVIP = vip
 	}
 	t.log.Info("Using control-plane VIP (empty means none configured)", "controlPlaneVIP", t.spec.ControlPlane.ControlPlaneVIP)
+	if b.shape.bootstrapInputs {
+		t.fillNicoVMSIpxeScript(ctx)
+	}
 
 	By(fmt.Sprintf("Creating the %s tenant cluster", t.spec.Backend))
 	cluster, err := t.lifecycle.CreateCluster(ctx, t.spec)
@@ -1472,7 +1527,7 @@ func (t *tenantTest) tenantInstances(ctx context.Context) []string {
 // testSpec entries above.
 const (
 	clusterNamePrefix        = "e2e" // CreateCluster appends the backend and a timestamp
-	defaultKubernetesVersion = "1.36.3"
+	defaultKubernetesVersion = "1.36.8"
 	CNIPluginOVN             = "ovn-kubernetes"
 	capdControlPlaneVIP      = "172.31.1.1"
 
@@ -1507,8 +1562,8 @@ func (t *tenantTest) availableControlPlaneVIP(ctx context.Context, preferred str
 
 	used := make(map[string]struct{}, len(clusters))
 	for _, cluster := range clusters {
-		if cluster.ControlPlaneVIP != nil {
-			used[*cluster.ControlPlaneVIP] = struct{}{}
+		if vip := kubeVIPAddress(cluster); vip != "" {
+			used[vip] = struct{}{}
 		}
 	}
 
@@ -2155,7 +2210,7 @@ var nicoVMSRelease = "nvke-nico-vms-24.04-" + runtime.GOARCH + "-fde"
 // identifiers. kube-vip is left enabled (the nico-vms BGP speaker advertises
 // the control-plane VIP), unlike the CAPD topology.
 func nicoVMSSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterSpec {
-	return nvke.ClusterSpec{
+	spec := nvke.ClusterSpec{
 		Name:              name,
 		Backend:           nvke.BackendNicoVMS,
 		KubernetesVersion: cmp.Or(shape.kubernetesVersion, defaultKubernetesVersion),
@@ -2172,6 +2227,10 @@ func nicoVMSSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterS
 		},
 		Workers: nicoVMSNodePoolSpecs(shape.workerPools, "worker", "w", nicoVMSRelease, nicoVMSWConfigProfile),
 	}
+	if shape.bootstrapInputs {
+		withNicoVMSBootstrapInputs(&spec)
+	}
+	return spec
 }
 
 func nicoVMSNodePoolSpecs(pools []nvke.NodePoolSpec, defaultName, defaultNodeNamePrefix, defaultRelease, defaultConfigProfile string) []nvke.NodePoolSpec {

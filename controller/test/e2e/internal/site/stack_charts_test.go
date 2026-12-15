@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"sigs.k8s.io/yaml"
 
@@ -132,8 +133,24 @@ func helmTemplate(t *testing.T, install string) (string, error) {
 	for _, v := range []string{"HELM_CACHE_HOME", "HELM_CONFIG_HOME", "HELM_DATA_HOME"} {
 		t.Setenv(v, filepath.Join(home, v))
 	}
-	return runTool(t, "bash", "-c", cmd)
+	for attempt := 1; ; attempt++ {
+		out, err := runTool(t, "bash", "-c", cmd)
+		if err == nil || attempt == chartFetchAttempts || !chartFetchTransient.MatchString(err.Error()) {
+			return out, err
+		}
+		t.Logf("chart download failed, retrying (attempt %d): %v", attempt, err)
+		time.Sleep(chartFetchRetryInterval)
+	}
 }
+
+// chartFetchTransient matches a chart download that a retry fixes: a 5xx, or
+// GitHub's 618 for a release-asset URL whose signature expired.
+var chartFetchTransient = regexp.MustCompile(`failed to fetch .*: (5\d\d|618)\b`)
+
+const (
+	chartFetchAttempts      = 3
+	chartFetchRetryInterval = 5 * time.Second
+)
 
 func documents(t *testing.T, manifest string) []map[string]any {
 	t.Helper()

@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# dpkg has already put the files and the mask links in place. What is left is
+# what a file list cannot express: creating the etcd user and directory, and
+# enabling the conntrack unit. This package is installed into an image at build
+# time, so nothing here applies settings to a running node.
+set -e
+
+[ "$1" = "configure" ] || exit 0
+
+# The etcd user, then the directory it owns. Both are no-ops when they already
+# exist with the right owner; a directory with the wrong owner is corrected in
+# place, and its contents are never touched. Neither runs
+# through systemd, so this works in the Packer build VM and a chroot alike.
+systemd-sysusers /usr/lib/sysusers.d/50-nvke-etcd.conf
+systemd-tmpfiles --create /usr/lib/tmpfiles.d/50-nvke-etcd.conf
+
+# Enabled for the next boot, the way debhelper does it: deb-systemd-helper
+# enables the unit on first install and on a reinstall after remove, and leaves
+# it disabled on a reinstall if the operator disabled it since.
+if deb-systemd-helper --quiet was-enabled conntrack-tune.service; then
+  deb-systemd-helper enable conntrack-tune.service >/dev/null
+else
+  deb-systemd-helper update-state conntrack-tune.service >/dev/null
+fi

@@ -30,6 +30,42 @@ func TestKapsBenchFlags(t *testing.T) {
 		require.NotNil(t, f, name)
 		require.Empty(t, f.DefValue, name)
 	}
+	t.Log("Testing: -e2e.controller-commit is registered and empty by default, so a run that names none publishes no component")
+	f := flag.Lookup("e2e.controller-commit")
+	require.NotNil(t, f)
+	require.Empty(t, f.DefValue)
+}
+
+func TestParseControllerCommit(t *testing.T) {
+	const full = "6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901"
+	for _, tc := range []struct {
+		name  string
+		value string
+		ok    bool
+	}{
+		{name: "a full commit", value: full, ok: true},
+		{name: "a SHA-256 commit", value: strings.Repeat("ab", 32), ok: true},
+		{name: "the shortest commit kaps-bench takes", value: "6c74357", ok: true},
+		{name: "no commit", value: "", ok: true},
+		{name: "a commit too short to name one", value: "6c7435"},
+		{name: "a commit longer than SHA-256", value: strings.Repeat("a", 65)},
+		{name: "an upper-case commit", value: strings.ToUpper(full)},
+		{name: "a version in place of a commit", value: "v0.24.0-3-g6c74357"},
+		{name: "a commit with a trailing newline", value: full + "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			commit, err := parseControllerCommit(tc.value)
+			if tc.ok {
+				t.Log("Testing: the commit is kept as given")
+				require.NoError(t, err)
+				require.Equal(t, tc.value, commit)
+				return
+			}
+			t.Log("Testing: the value is refused before a machine is taken, not when kaps-bench publishes")
+			require.ErrorContains(t, err, "-e2e.controller-commit")
+			require.Empty(t, commit)
+		})
+	}
 }
 
 func TestParseKapsBenchRecipes(t *testing.T) {
@@ -209,32 +245,53 @@ func TestKapsBenchRunArgs(t *testing.T) {
 }
 
 func TestKapsBenchPublishArgs(t *testing.T) {
+	const commit = "6c74357a1b2c3d4e5f60718293a4b5c6d7e8f901"
 	release := []string{"--subject", "kind=release", "--subject", "release.version=v0.24.0", "--subject", "release.source=nvke"}
+	component := []string{
+		"--subject", "component.name=nvke",
+		"--subject", "component.repo=https://github.com/dsx-ai-factory/nvke",
+		"--subject", "component.commit=" + commit,
+	}
+	actions := map[string]string{
+		"GITHUB_SERVER_URL":  "https://github.com",
+		"GITHUB_REPOSITORY":  "dsx-ai-factory/nvke",
+		"GITHUB_RUN_ID":      "42",
+		"GITHUB_RUN_ATTEMPT": "2",
+	}
+	runURL := []string{"--tag", "ci_job_url=https://github.com/dsx-ai-factory/nvke/actions/runs/42/attempts/2"}
 	for _, tc := range []struct {
-		name string
-		vars map[string]string
-		want []string
+		name   string
+		vars   map[string]string
+		commit string
+		want   []string
 	}{
 		{
 			name: "a GitHub Actions run links its attempt",
-			vars: map[string]string{
-				"GITHUB_SERVER_URL":  "https://github.com",
-				"GITHUB_REPOSITORY":  "dsx-ai-factory/nvke",
-				"GITHUB_RUN_ID":      "42",
-				"GITHUB_RUN_ATTEMPT": "2",
-			},
-			want: append([]string{"--tag", "ci_job_url=https://github.com/dsx-ai-factory/nvke/actions/runs/42/attempts/2"}, release...),
+			vars: actions,
+			want: append(slices.Clone(runURL), release...),
 		},
 		{
 			name: "a run with no run ID has no ci_job_url",
 			vars: map[string]string{"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "dsx-ai-factory/nvke"},
 			want: release,
 		},
+		{
+			name:   "a GitHub Actions run with its commit names the component after the release",
+			vars:   actions,
+			commit: commit,
+			want:   slices.Concat(runURL, release, component),
+		},
+		{
+			name:   "a run outside GitHub Actions with its commit names the component",
+			commit: commit,
+			want:   slices.Concat(release, component),
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Log("Doing: the publish flags for release v0.24.0")
-			args := kapsBenchPublishArgs("v0.24.0", func(name string) string { return tc.vars[name] })
-			t.Log("Testing: the run's subject is the release, tagged inside GitHub Actions with its run")
+			t.Log("Doing: the publish flags for release v0.24.0, with the commit when the run knows it")
+			args := kapsBenchPublishArgs("v0.24.0", tc.commit, func(name string) string { return tc.vars[name] })
+			t.Log("Testing: the run's subject is the release, with this repository at the commit only when there is one, " +
+				"tagged inside GitHub Actions with its run")
 			require.Equal(t, tc.want, args)
 		})
 	}
@@ -381,55 +438,92 @@ func TestKapsBenchSetupRunsOnce(t *testing.T) {
 }
 
 func TestInstallPrometheus(t *testing.T) {
-	const crd = "customresourcedefinition.apiextensions.k8s.io/prometheuses.monitoring.coreos.com"
+	const (
+		crd      = "echo customresourcedefinition.apiextensions.k8s.io/prometheuses.monitoring.coreos.com"
+		cr       = "echo prometheus.monitoring.coreos.com/prometheus-kube-prometheus-prometheus"
+		getCRD   = "get crd prometheuses.monitoring.coreos.com --ignore-not-found -o name"
+		getCR    = "get prometheuses.monitoring.coreos.com --namespace monitoring -o name"
+		wait     = "wait prometheuses.monitoring.coreos.com --all --namespace monitoring --for=condition=Available --timeout 5m0s"
+		listPods = "get pods --namespace monitoring --selector app.kubernetes.io/name=prometheus,app.kubernetes.io/managed-by=prometheus-operator -o json"
+		pending  = `printf '%s\n' '{"items":[{"metadata":{"name":"prometheus-prometheus-kube-prometheus-prometheus-0"},` +
+			`"status":{"phase":"Pending","conditions":[{"type":"Ready","status":"False","reason":"ContainersNotReady"}],` +
+			`"containerStatuses":[{"name":"prometheus","state":{"waiting":{"reason":"ImagePullBackOff"}}}]}}]}'`
+	)
 	tests := []struct {
-		name     string
-		kubectl  string
-		helm     string
-		installs bool
-		expected []string
+		name                  string
+		crd, prometheus, wait string
+		pods, helm            string
+		installs              bool
+		calls, expected       []string
 	}{
-		{name: "no Prometheus on the tenant", installs: true},
-		{name: "a Prometheus already on the tenant", kubectl: "echo " + crd},
+		{name: "no Prometheus on the tenant", prometheus: cr, installs: true, calls: []string{getCRD, getCR, wait}},
+		{name: "a Prometheus already on the tenant", crd: crd, prometheus: cr, calls: []string{getCRD, getCR, wait}},
 		{
 			name:     "kubectl cannot reach the tenant",
-			kubectl:  "echo 'error: You must be logged in to the server (Unauthorized)' >&2; exit 1",
+			crd:      "echo 'error: You must be logged in to the server (Unauthorized)' >&2; exit 1",
+			calls:    []string{getCRD},
 			expected: []string{"kubectl get crd prometheuses.monitoring.coreos.com --ignore-not-found -o name: exit status 1", "(Unauthorized)"},
 		},
 		{
 			name:     "helm fails the install",
 			helm:     "echo 'Error: INSTALLATION FAILED: context deadline exceeded' >&2; exit 1",
 			installs: true,
+			calls:    []string{getCRD},
 			expected: []string{"helm install prometheus kube-prometheus-stack", "INSTALLATION FAILED"},
+		},
+		{
+			name:     "the CRD is there but no Prometheus in monitoring",
+			crd:      crd,
+			calls:    []string{getCRD, getCR},
+			expected: []string{"no Prometheus in namespace monitoring"},
+		},
+		{
+			name:       "Prometheus never becomes Available",
+			prometheus: cr,
+			wait:       "echo 'error: timed out waiting for the condition on prometheuses/prometheus-kube-prometheus-prometheus' >&2; exit 1",
+			pods:       pending,
+			installs:   true,
+			calls:      []string{getCRD, getCR, wait, listPods},
+			expected: []string{
+				"kubectl " + wait + ": exit status 1", "timed out waiting for the condition",
+				"prometheus-prometheus-kube-prometheus-prometheus-0 phase Pending, ready false",
+				"Ready=False ContainersNotReady", "container prometheus waiting ImagePullBackOff",
+			},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Log("Doing: kubectl and helm stand-ins on PATH that record their arguments in the run dir")
-			record := `printf '%s\n' "$@" > "${HOME}/${0##*/}.args"` + "\n"
-			t.Setenv("PATH", writeTools(t, map[string]string{"kubectl": record + tc.kubectl, "helm": record + tc.helm}))
+			kubectl := `printf '%s\n' "$*" >> "${HOME}/kubectl.calls"` + "\n" +
+				`case "$1 $2" in` + "\n" +
+				`"get crd") ` + tc.crd + " ;;\n" +
+				`"get prometheuses.monitoring.coreos.com") ` + tc.prometheus + " ;;\n" +
+				`"wait prometheuses.monitoring.coreos.com") ` + tc.wait + " ;;\n" +
+				`"get pods") ` + tc.pods + " ;;\n" +
+				"esac\n"
+			helm := `printf '%s\n' "$@" > "${HOME}/helm.args"` + "\n" + tc.helm
+			t.Setenv("PATH", writeTools(t, map[string]string{"kubectl": kubectl, "helm": helm}))
 			run := &tenantToolRun{dir: t.TempDir()}
-			args := func(tool string) []string {
-				b, err := os.ReadFile(filepath.Join(run.dir, tool+".args"))
-				require.NoError(t, err)
-				return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-			}
 
 			err := installPrometheus(t.Context(), run)
-			t.Log("Testing: the tenant is asked for the Prometheus Operator's CRD first")
-			require.Equal(t, []string{"get", "crd", "prometheuses.monitoring.coreos.com", "--ignore-not-found", "-o", "name"}, args("kubectl"))
+			t.Log("Testing: kubectl asks for the CRD first, then waits for the Prometheus on either path")
+			calls, readErr := os.ReadFile(filepath.Join(run.dir, "kubectl.calls"))
+			require.NoError(t, readErr)
+			require.Equal(t, tc.calls, strings.Split(strings.TrimSuffix(string(calls), "\n"), "\n"))
 			if tc.installs {
 				values := filepath.Join(run.dir, "kube-prometheus-stack-values.yaml")
 				t.Log("Testing: with no CRD, helm installs the release kaps-bench expects and never upgrades one")
+				helmArgs, helmErr := os.ReadFile(filepath.Join(run.dir, "helm.args"))
+				require.NoError(t, helmErr)
 				require.Equal(t, []string{
 					"install", "prometheus", "kube-prometheus-stack",
 					"--repo", "https://prometheus-community.github.io/helm-charts", "--version", "76.5.0",
 					"--namespace", "monitoring", "--create-namespace",
 					"--values", values,
 					"--wait", "--timeout", "10m0s",
-				}, args("helm"))
-				written, readErr := os.ReadFile(values)
-				require.NoError(t, readErr)
+				}, strings.Split(strings.TrimSuffix(string(helmArgs), "\n"), "\n"))
+				written, valuesErr := os.ReadFile(values)
+				require.NoError(t, valuesErr)
 				require.Equal(t, kubePrometheusStackValues, written)
 			} else {
 				t.Log("Testing: helm is never run, so a Prometheus already there is left as it is")
@@ -439,7 +533,7 @@ func TestInstallPrometheus(t *testing.T) {
 				require.NoError(t, err)
 				return
 			}
-			t.Log("Testing: the error names the command and carries its output")
+			t.Log("Testing: the error names the command or namespace and carries what went wrong")
 			for _, want := range tc.expected {
 				require.ErrorContains(t, err, want)
 			}

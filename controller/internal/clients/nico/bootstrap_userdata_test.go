@@ -19,6 +19,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/clients/shared"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
+	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/nodecontract"
 )
@@ -153,6 +154,20 @@ func TestUnit_RenderUserData(t *testing.T) {
 				assert.Contains(t, userData, "teleportProxy=teleport.example.com:443\n")
 				assert.Contains(t, userData, "teleportJoinMethod=tpm\n")
 				assert.Contains(t, userData, "teleportLabels=environment: test\n")
+			},
+		},
+		"a node without a SPIRE agent renders no SPIRE settings": {
+			config:                baseConfig,
+			template:              userDataTemplate,
+			node:                  db.Node{Name: "test-node", SpiffeEnabled: true, NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, constants.DSXMetadataServiceURL)},
+			diskSelectionStrategy: db.DiskSelectionStrategyLargest,
+			kubernetesVersion:     "v1.33.0",
+			teleport:              &TeleportUserDataConfig{},
+			cluster:               db.Cluster{CniPlugin: db.CNICalico, CniVersion: "3.31.5"},
+			verify: func(t *testing.T, userData string) {
+				t.Helper()
+				assert.Contains(t, userData, "spiffeEnabled=false\n")
+				assert.Contains(t, userData, "trustDomain=\n")
 			},
 		},
 		"renders Calico package names": {

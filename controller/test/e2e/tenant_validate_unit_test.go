@@ -19,6 +19,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
+	"github.com/dsx-ai-factory/nvke/controller/test/e2e/internal/controller"
 	"github.com/dsx-ai-factory/nvke/controller/test/e2e/internal/kube"
 )
 
@@ -63,6 +64,75 @@ func TestUnit_TenantValidateFromProfileUnsetSkipsEverything(t *testing.T) {
 	require.False(t, settings.enabled)
 	require.Empty(t, settings.cluster)
 	require.Empty(t, settings.tokenSecret)
+}
+
+func TestUnit_TenantValidateScope(t *testing.T) {
+	absent := filepath.Join(t.TempDir(), "absent")
+	for _, raw := range []string{"", "cluster", " cluster "} {
+		t.Run("scope "+raw, func(t *testing.T) {
+			settings, err := tenantValidateFromProfile(profileTenant{Scope: raw}, envMap(nil), absent)
+			require.NoError(t, err)
+			require.Nil(t, settings.checks.scope, "%q checks the whole cluster", raw)
+		})
+	}
+
+	for name, tc := range map[string]struct {
+		expect profileExpectations
+		want   siteScope
+		line   string
+	}{
+		"defaults": {
+			want: siteScope{"kube-system": true},
+			line: "tenant.scope: namespaces: kube-system",
+		},
+		"listed namespaces and components": {
+			expect: profileExpectations{
+				Namespaces: []string{"team-a", " gpu-operator "},
+				Components: []profileComponent{{Name: componentArgoCD}, {Name: componentCNPG, Namespace: "databases"}},
+			},
+			want: siteScope{"kube-system": true, "team-a": true, "gpu-operator": true, "argocd": true, "databases": true},
+			line: "tenant.scope: namespaces: argocd, databases, gpu-operator, kube-system, team-a",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			settings, err := tenantValidateFromProfile(profileTenant{profileExpectations: tc.expect, Scope: " namespaces "},
+				envMap(map[string]string{controller.EnvNamespace: "other-controller"}), absent)
+			require.NoError(t, err, "the tenant needs no probe namespace setting outside a pod")
+			require.Equal(t, tc.want, settings.checks.scope)
+			require.NotContains(t, settings.checks.scope, controller.ServiceNamespace)
+			require.NotContains(t, settings.checks.scope, "other-controller")
+			require.NotContains(t, settings.checks.scope, "")
+			require.Contains(t, settings.describe(), tc.line)
+			require.Equal(t, defaultTenantNamespace, settings.checks.probeNamespace)
+			require.Equal(t, defaultTenantNamespace, settings.checks.excusedNamespace)
+			behavior := tenantBehaviorSettings(settings, settings.checks, api.Cluster{})
+			require.Equal(t, settings.checks.scope, behavior.checks.scope)
+			require.Contains(t, behavior.checks.describe(), tc.line)
+		})
+	}
+
+	_, err := tenantValidateFromProfile(profileTenant{Scope: "namespace"}, envMap(nil), absent)
+	require.EqualError(t, err, `tenant.scope: want cluster or namespaces, got "namespace"`)
+}
+
+func TestUnit_TenantSplitScopePodProblems(t *testing.T) {
+	settings, err := tenantValidateFromProfile(profileTenant{
+		Scope:               "namespaces",
+		Namespace:           "probes",
+		profileExpectations: profileExpectations{Namespaces: []string{"team-a"}},
+	}, envMap(nil), filepath.Join(t.TempDir(), "absent"))
+	require.NoError(t, err)
+	pods := []corev1.Pod{podIn("team-a"), podIn("other-team"), podIn("probes")}
+	for i := range pods {
+		pods[i].Status = corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Error"}
+	}
+	checked, excused := excusePods(pods, settings.checks.excusedNamespace)
+	require.Equal(t, 1, excused)
+	in, out := splitScope(settings.checks.scope, checked, func(pod corev1.Pod) string { return pod.Namespace })
+	require.Equal(t, []corev1.Pod{pods[0]}, in)
+	require.Equal(t, []corev1.Pod{pods[1]}, out)
+	require.Equal(t, []string{"team-a/p: Failed Error"}, podProblems(in, nil))
+	require.Equal(t, []string{"other-team/p: Failed Error"}, podProblems(out, nil))
 }
 
 func TestUnit_TenantValidateToggle(t *testing.T) {
@@ -143,6 +213,11 @@ func TestUnit_TenantClusterNamed(t *testing.T) {
 	require.ErrorContains(t, err, "2 clusters named")
 }
 
+func withKubeVIP(cluster api.Cluster, vip string) api.Cluster {
+	cluster.ControlPlaneConfig = &api.ControlPlaneConfig{LoadBalancer: &api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{Vip: vip}}}
+	return cluster
+}
+
 func TestUnit_TenantRESTConfig(t *testing.T) {
 	secret := func(data map[string]string) *corev1.Secret {
 		s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "runner", Name: "blue-reader"}, Data: map[string][]byte{}}
@@ -151,7 +226,7 @@ func TestUnit_TenantRESTConfig(t *testing.T) {
 		}
 		return s
 	}
-	withVIP := api.Cluster{Name: "blue", ControlPlaneVIP: ptr.To("10.0.0.10")}
+	withVIP := withKubeVIP(api.Cluster{Name: "blue"}, "10.0.0.10")
 
 	config, err := tenantRESTConfig(withVIP, secret(map[string]string{tenantTokenKey: " tok\n", tenantCAKey: "CA"}))
 	require.NoError(t, err)
@@ -173,15 +248,15 @@ func TestUnit_TenantRESTConfig(t *testing.T) {
 
 func TestUnit_TenantExpectations(t *testing.T) {
 	expect := tenantExpectations(siteExpectations{components: map[string]string{componentCertManager: "cert-manager"}},
-		api.Cluster{EtcdEncrypted: true, ControlPlaneVIP: ptr.To("10.0.0.10")})
+		withKubeVIP(api.Cluster{EtcdEncrypted: true}, "10.0.0.10"))
 	require.True(t, expect.etcdEncrypted)
 	require.Equal(t, map[string]string{componentCertManager: "cert-manager", componentKubeVIP: kubeSystemNamespace}, expect.components)
 
 	listed := siteExpectations{components: map[string]string{componentKubeVIP: "vip"}}
-	require.Equal(t, "vip", tenantExpectations(listed, api.Cluster{ControlPlaneVIP: ptr.To("10.0.0.10")}).components[componentKubeVIP],
+	require.Equal(t, "vip", tenantExpectations(listed, withKubeVIP(api.Cluster{}, "10.0.0.10")).components[componentKubeVIP],
 		"the run's namespace for kube-vip wins")
 
-	plain := tenantExpectations(siteExpectations{etcdEncrypted: true}, api.Cluster{ControlPlaneVIP: ptr.To(" ")})
+	plain := tenantExpectations(siteExpectations{etcdEncrypted: true}, withKubeVIP(api.Cluster{}, " "))
 	require.True(t, plain.etcdEncrypted, "the record adds to the run's expectations, never removes")
 	require.Nil(t, plain.components)
 }

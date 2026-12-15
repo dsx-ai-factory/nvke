@@ -183,6 +183,7 @@ const (
 	MachineRebootCompleteTimestamp Key = "reboot-complete-timestamp"
 	MachineReboot                  Key = "reboot"
 	MachineHealthIssue             Key = "machine-health-issue"
+	MachineForceUnreachable        Key = "force-unreachable"
 	MachineSpireAgentSpiffeIDPath  Key = "spire-agent-spiffe-id-path"
 	MachineSpireAttestationMethod  Key = "spire-attestation-method"
 	MachineSpiffeEnabled           Key = "spiffe-enabled"

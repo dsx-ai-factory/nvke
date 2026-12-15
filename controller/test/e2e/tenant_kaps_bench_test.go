@@ -9,11 +9,13 @@ import (
 	"compress/gzip"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -40,9 +42,19 @@ const (
 	prometheusNamespace = "monitoring"
 	// prometheusInstallTimeout is how long helm waits for kube-prometheus-stack to become ready.
 	prometheusInstallTimeout = 10 * time.Minute
-	// prometheusSpecTimeout bounds the Prometheus spec, leaving helm time to report its own timeout.
-	prometheusSpecTimeout = prometheusInstallTimeout + 5*time.Minute
+	// prometheusReadyTimeout is how long kubectl waits for Prometheus to be Available.
+	prometheusReadyTimeout = 5 * time.Minute
+	// prometheusSpecTimeout bounds the Prometheus spec, leaving helm and kubectl time to report timeouts.
+	prometheusSpecTimeout = prometheusInstallTimeout + prometheusReadyTimeout + 2*time.Minute
+	// prometheusPodSelector matches the pods the Prometheus Operator runs for each Prometheus.
+	prometheusPodSelector = "app.kubernetes.io/name=prometheus,app.kubernetes.io/managed-by=prometheus-operator"
+	// kapsBenchComponent and kapsBenchComponentRepo name the code a published run measured, with its commit.
+	kapsBenchComponent     = "nvke"
+	kapsBenchComponentRepo = "https://github.com/dsx-ai-factory/nvke"
 )
+
+// controllerCommitPattern is the commit kaps-bench accepts in a run's subject.
+var controllerCommitPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
 // kubePrometheusStackValues is embedded so the compiled suite needs no checkout beside it.
 //
@@ -57,16 +69,16 @@ type kapsBenchSetup struct {
 	err  error
 }
 
-// validateTenantKapsBench installs Prometheus on a tenant that has none, then runs each recipe as its own spec.
+// validateTenantKapsBench installs Prometheus on a tenant that has none and waits for it, then runs each recipe.
 func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 	labels := Label("kaps-bench")
-	It("installs Prometheus on the tenant unless it has one", func(ctx context.Context) {
+	It("installs Prometheus on the tenant unless it has one and waits for it to be Available", func(ctx context.Context) {
 		skipAfterFailure(failed)
 		// Ginkgo's spec context carries no deadline, so this one lets a capped token be reported.
 		tokenCtx, cancel := context.WithTimeout(ctx, prometheusSpecTimeout)
 		defer cancel()
 		tools := newTenantToolRun(tokenCtx, test, prometheusSpecTimeout+5*time.Minute, "Prometheus install admin token")
-		By("Installing kube-prometheus-stack into namespace monitoring unless the tenant has a Prometheus")
+		By("Installing kube-prometheus-stack into namespace monitoring unless the tenant has a Prometheus, then waiting for it to be Available")
 		Expect(installPrometheus(ctx, tools)).To(Succeed(), "the tenant should have a Prometheus for kaps-bench")
 	}, labels, NodeTimeout(prometheusSpecTimeout))
 	var setup kapsBenchSetup
@@ -96,16 +108,66 @@ func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 			var publishArgs []string
 			if len(tools.env) > 0 {
 				// Read only when publishing: a run against the kube context may name no controller version.
-				publishArgs = kapsBenchPublishArgs(expectSucceed(requireVersion(versionController)), os.Getenv)
+				publishArgs = kapsBenchPublishArgs(expectSucceed(requireVersion(versionController)), controllerCommit, os.Getenv)
 			}
-			args := kapsBenchRunArgs(recipe, kapsBenchRecipesRoot, kapsBenchDir, tools.kubeconfig, filepath.Join(work, "cluster-context.yaml"), filepath.Join(work, "output"), tenantWorkers, publishArgs)
+			readyWorkers := test.readyWorkers
+			if minWorkerReadyPercent < 100 {
+				if live, err := countReadyWorkersInCluster(ctx, test); err != nil {
+					GinkgoLogr.Info("could not refresh Ready worker count before kaps-bench recipe; using recorded count", "recipe", recipe, "err", err)
+				} else {
+					Expect(live).To(BeNumerically(">", 0), "no Ready worker nodes available for kaps-bench recipe %s", recipe)
+					readyWorkers = live
+					test.readyWorkers = live
+				}
+			}
+			workers := effectiveKapsBenchWorkers(tenantWorkers, readyWorkers)
+			args := kapsBenchRunArgs(recipe, kapsBenchRecipesRoot, kapsBenchDir, tools.kubeconfig, filepath.Join(work, "cluster-context.yaml"), filepath.Join(work, "output"), workers, publishArgs)
 			binary := filepath.Join(kapsBenchDir, "kaps-bench")
 			Expect(tools.try(runCtx, kapsBenchDir, binary, args...)).To(Succeed(), "kaps-bench recipe %s should pass", recipe)
 		}, labels, NodeTimeout(kapsBenchTimeout))
 	}
 }
 
-// installPrometheus installs kube-prometheus-stack with helm unless the tenant has the Prometheus CRD.
+// countReadyWorkersInCluster counts tenant Kubernetes worker nodes that are currently Ready.
+func countReadyWorkersInCluster(ctx context.Context, test *tenantTest) (int, error) {
+	admin, err := test.tenantClients.GetAdminClient(ctx, test.cluster.Name)
+	if err != nil {
+		return 0, err
+	}
+	var nodes corev1.NodeList
+	if listErr := admin.List(ctx, &nodes); listErr != nil {
+		return 0, listErr
+	}
+	pools, err := test.nvke.ListNodePools(ctx, test.cluster.ID)
+	if err != nil {
+		return 0, err
+	}
+	workerPoolIDs := make(map[string]bool, len(pools))
+	for _, p := range pools {
+		if p.Name != monitoringPoolName {
+			workerPoolIDs[p.ID.String()] = true
+		}
+	}
+	clusterNodes, err := test.nvke.ListClusterNodes(ctx, test.cluster.ID)
+	if err != nil {
+		return 0, err
+	}
+	workerNames := make(map[string]bool, len(clusterNodes))
+	for _, n := range clusterNodes {
+		if workerPoolIDs[n.NodePoolID.String()] {
+			workerNames[n.Name] = true
+		}
+	}
+	ready := 0
+	for _, n := range nodes.Items {
+		if workerNames[n.Name] && nodeReady(n) {
+			ready++
+		}
+	}
+	return ready, nil
+}
+
+// installPrometheus installs kube-prometheus-stack unless the tenant has its CRD, then waits for it.
 func installPrometheus(ctx context.Context, r *tenantToolRun) error {
 	crd, err := r.output(ctx, "kubectl", "get", "crd", "prometheuses.monitoring.coreos.com", "--ignore-not-found", "-o", "name")
 	if err != nil {
@@ -113,13 +175,60 @@ func installPrometheus(ctx context.Context, r *tenantToolRun) error {
 	}
 	if crd != "" {
 		GinkgoLogr.Info("the tenant already has a Prometheus, so none is installed", "crd", crd)
-		return nil
+	} else {
+		values := filepath.Join(r.dir, "kube-prometheus-stack-values.yaml")
+		if err := os.WriteFile(values, kubePrometheusStackValues, 0o600); err != nil {
+			return fmt.Errorf("writing the kube-prometheus-stack values: %w", err)
+		}
+		if err := r.try(ctx, r.dir, "helm", prometheusInstallArgs(values)...); err != nil {
+			return err
+		}
 	}
-	values := filepath.Join(r.dir, "kube-prometheus-stack-values.yaml")
-	if err := os.WriteFile(values, kubePrometheusStackValues, 0o600); err != nil {
-		return fmt.Errorf("writing the kube-prometheus-stack values: %w", err)
+	return waitForPrometheus(ctx, r)
+}
+
+// waitForPrometheus returns once each Prometheus in the namespace is Available, all its pods Ready.
+func waitForPrometheus(ctx context.Context, r *tenantToolRun) error {
+	found, err := r.output(ctx, "kubectl", "get", "prometheuses.monitoring.coreos.com", "--namespace", prometheusNamespace, "-o", "name")
+	if err != nil {
+		return err
 	}
-	return r.try(ctx, r.dir, "helm", prometheusInstallArgs(values)...)
+	if found == "" {
+		return fmt.Errorf("no Prometheus in namespace %s, where kaps-bench looks for one", prometheusNamespace)
+	}
+	if err := r.try(ctx, r.dir, "kubectl", prometheusWaitArgs()...); err != nil {
+		return fmt.Errorf("%w\nPrometheus pods in namespace %s:\n%s", err, prometheusNamespace, prometheusPodStatus(ctx, r))
+	}
+	return nil
+}
+
+// prometheusWaitArgs returns kubectl's arguments to wait for each Prometheus to be Available.
+func prometheusWaitArgs() []string {
+	return []string{
+		"wait", "prometheuses.monitoring.coreos.com", "--all", "--namespace", prometheusNamespace,
+		"--for=condition=Available", "--timeout", prometheusReadyTimeout.String(),
+	}
+}
+
+// prometheusPodStatus returns each Prometheus pod's phase and what keeps it from being Ready.
+func prometheusPodStatus(ctx context.Context, r *tenantToolRun) string {
+	out, err := r.output(ctx, "kubectl", "get", "pods", "--namespace", prometheusNamespace, "--selector", prometheusPodSelector, "-o", "json")
+	if err != nil {
+		return err.Error()
+	}
+	var pods corev1.PodList
+	if err := json.Unmarshal([]byte(out), &pods); err != nil {
+		return fmt.Sprintf("decoding the Prometheus pods: %v", err)
+	}
+	if len(pods.Items) == 0 {
+		return "none"
+	}
+	lines := make([]string, 0, len(pods.Items))
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		lines = append(lines, fmt.Sprintf("%s phase %s, ready %t%s", pod.Name, pod.Status.Phase, podReady(pod), podDetails(pod)))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // prometheusInstallArgs returns helm's arguments for the release, chart and values kaps-bench expects.
@@ -178,6 +287,14 @@ func parseKapsBenchRecipes(value string) ([]string, error) {
 	return recipes, nil
 }
 
+// parseControllerCommit returns value, refusing one kaps-bench would refuse only once a run is published.
+func parseControllerCommit(value string) (string, error) {
+	if value != "" && !controllerCommitPattern.MatchString(value) {
+		return "", fmt.Errorf("-e2e.controller-commit %q is not a commit: kaps-bench takes 7 to 64 lowercase hex characters", value)
+	}
+	return value, nil
+}
+
 // requireKapsBenchTools returns an error naming each tool, folder or setting the recipes cannot run with.
 func requireKapsBenchTools(recipes []string, dir, recipesRoot string) error {
 	if len(recipes) == 0 {
@@ -233,7 +350,9 @@ func kapsBenchRunArgs(recipe, recipesRoot, dir, kubeconfig, clusterContext, outp
 }
 
 // kapsBenchPublishArgs returns a published run's tag and subject flags, ci_job_url only in GitHub Actions.
-func kapsBenchPublishArgs(release string, getenv func(string) string) []string {
+// The component is named only with its commit: kaps-bench takes a repo and a commit together, and the
+// commit is what gives kaps-insight a code range to read.
+func kapsBenchPublishArgs(release, commit string, getenv func(string) string) []string {
 	var args []string
 	server, repo, runID := getenv("GITHUB_SERVER_URL"), getenv("GITHUB_REPOSITORY"), getenv("GITHUB_RUN_ID")
 	if server != "" && repo != "" && runID != "" {
@@ -243,7 +362,14 @@ func kapsBenchPublishArgs(release string, getenv func(string) string) []string {
 		}
 		args = append(args, "--tag", "ci_job_url="+runURL)
 	}
-	return append(args, "--subject", "kind=release", "--subject", "release.version="+release, "--subject", "release.source=nvke")
+	args = append(args, "--subject", "kind=release", "--subject", "release.version="+release, "--subject", "release.source=nvke")
+	if commit == "" {
+		return args
+	}
+	return append(args,
+		"--subject", "component.name="+kapsBenchComponent,
+		"--subject", "component.repo="+kapsBenchComponentRepo,
+		"--subject", "component.commit="+commit)
 }
 
 // kapsBenchClusterContext returns the cluster context kaps-bench records a tenant's runs under.

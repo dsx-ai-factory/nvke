@@ -23,6 +23,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/temporal/workflows"
 )
 
 // The API raises ControlPlaneUpgrading when it stores the target, so while the
@@ -33,7 +34,10 @@ func TestReconcileK8sUpgrade_UpdatesKubeadmConfigMapWhileUpgrading(t *testing.T)
 
 	clusterID := uuid.MustParse("cccccccc-cccc-cccc-cccc-cccccccccccc")
 	const version = "1.37.2"
-	workflowID := constants.UpdateKubeadmCMWorkflowPrefix + clusterID.String() + "-" + version
+	// Keyed per snapshot: an upgrade that also changes the arguments is one
+	// snapshot, so one run carries both.
+	configurationID := uuid.MustParse("dddddddd-dddd-dddd-dddd-dddddddddddd")
+	workflowID := constants.UpdateKubeadmCMWorkflowPrefix + clusterID.String() + "-" + configurationID.String()
 
 	tests := []struct {
 		name string
@@ -87,12 +91,20 @@ func TestReconcileK8sUpgrade_UpdatesKubeadmConfigMapWhileUpgrading(t *testing.T)
 				desc = &tc.WorkflowExecutionDescription{RawResponse: resp}
 			}
 			temporalClient.On("DescribeWorkflow", mock.Anything, workflowID, "").Return(desc, err).Once()
+			if resp.GetWorkflowExecutionInfo().GetStatus() == enums.WORKFLOW_EXECUTION_STATUS_COMPLETED {
+				finished := &temporalmocks.WorkflowRun{}
+				finished.On("Get", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+					*args.Get(1).(*workflows.UpdateKubeadmConfigMapResult) = workflows.UpdateKubeadmConfigMapResult{ConfigurationID: configurationID}
+				}).Return(nil).Once()
+				temporalClient.On("GetWorkflow", mock.Anything, workflowID, "").Return(finished).Once()
+			}
 			var workflowRun *temporalmocks.WorkflowRun
 			if tt.wantStart {
 				workflowRun = &temporalmocks.WorkflowRun{}
 				workflowRun.On("GetRunID").Return("run").Maybe()
-				temporalClient.On("ExecuteWorkflow", mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-					Return(workflowRun, nil).Once()
+				temporalClient.On("ExecuteWorkflow", mock.Anything, mock.Anything, mock.Anything, workflows.UpdateKubeadmConfigMapInput{
+					ClusterID: clusterID, KubernetesVersion: version, ConfigurationID: configurationID,
+				}).Return(workflowRun, nil).Once()
 			}
 
 			r := &reconciler{
@@ -101,9 +113,10 @@ func TestReconcileK8sUpgrade_UpdatesKubeadmConfigMapWhileUpgrading(t *testing.T)
 				controllerTemporalClient: temporalClient,
 			}
 			cluster := db.Cluster{
-				ID:                clusterID,
-				Name:              "test-cluster",
-				KubernetesVersion: version,
+				ID:                 clusterID,
+				Name:               "test-cluster",
+				KubernetesVersion:  version,
+				ControlPlaneConfig: db.ControlPlaneConfig{ConfigurationID: configurationID},
 				Conditions: db.ClusterConditions{
 					ControlPlaneUpgrading: db.NewCondition(true, "upgrading control plane to "+version),
 				},

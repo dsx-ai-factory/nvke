@@ -76,8 +76,8 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		return err
 	}
 
-	// Use the control plane VIP if set, otherwise fallback to the node IP
-	controlPlaneEndpoint := cluster.ControlPlaneVIP
+	// Use the cluster's API endpoint if set, otherwise fall back to the node IP
+	controlPlaneEndpoint := cluster.APIEndpoint()
 	if controlPlaneEndpoint == "" {
 		controlPlaneEndpoint = node.IP
 	}
@@ -208,11 +208,7 @@ func (a *Activities) controlPlaneExtraArgs(ctx context.Context, cluster db.Clust
 			return kubeadmconfig.ExtraArgs{}, err
 		}
 	}
-	return kubeadmconfig.ExtraArgs{
-		APIServer:         spec.APIServerExtraArgs,
-		ControllerManager: spec.ControllerManagerExtraArgs,
-		Scheduler:         spec.SchedulerExtraArgs,
-	}, nil
+	return extraArgsOf(spec), nil
 }
 
 func (a *Activities) waitForKubeadmInitReady(ctx context.Context, node db.Node, skipCNIStatus bool) error {

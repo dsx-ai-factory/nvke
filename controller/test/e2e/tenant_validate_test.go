@@ -22,7 +22,6 @@ import (
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
@@ -58,6 +57,8 @@ const (
 	// fieldGPUNodes is how many nodes must advertise GPUs. Unset skips the
 	// GPU checks.
 	fieldGPUNodes = "tenant.gpu.nodes"
+	// fieldTenantScope names the tenant's health check scope in the profile.
+	fieldTenantScope = "tenant.scope"
 )
 
 const (
@@ -137,6 +138,14 @@ func tenantValidateFromProfile(p profileTenant, getenv func(string) string, name
 	if err != nil {
 		return tenantValidateSettings{}, err
 	}
+	scoped, err := scopedToNamespaces(p.Scope, fieldTenantScope)
+	if err != nil {
+		return tenantValidateSettings{}, err
+	}
+	var scope siteScope
+	if scoped {
+		scope = newSiteScope(namespaces, expect)
+	}
 	if _, err := parseRequireEnv(keepOnFailureEnv, getenv(keepOnFailureEnv)); err != nil {
 		return tenantValidateSettings{}, err
 	}
@@ -157,6 +166,8 @@ func tenantValidateFromProfile(p profileTenant, getenv func(string) string, name
 			excusedNamespace: namespace,
 			tenant:           true,
 			certManager:      certManager,
+			scope:            scope,
+			scopeField:       fieldTenantScope,
 		},
 		expect: expect,
 	}, nil
@@ -165,9 +176,10 @@ func tenantValidateFromProfile(p profileTenant, getenv func(string) string, name
 // tenantTarget is the tenant as found: the controller's record of it, the
 // controller API that holds the record, and a config that reaches it.
 type tenantTarget struct {
-	record     api.Cluster
-	controller *nvke.Client
-	restConfig *rest.Config
+	record                  api.Cluster
+	controller              *nvke.Client
+	restConfig              *rest.Config
+	toleratedUnreadyWorkers map[string]bool
 }
 
 // describe lists the settings the run resolved, for the report. It names the
@@ -195,7 +207,7 @@ func (t *tenantTarget) describe() []string {
 		"API server: " + t.restConfig.Host,
 		"recorded Kubernetes version: " + t.record.ControlPlaneKubernetesVersion,
 		fmt.Sprintf("recorded etcd encryption: %t", t.record.EtcdEncrypted),
-		"recorded control-plane VIP: " + ptr.Deref(t.record.ControlPlaneVIP, "none"),
+		"recorded control-plane VIP: " + cmp.Or(kubeVIPAddress(t.record), "none"),
 	}
 }
 
@@ -269,7 +281,7 @@ func tenantRESTConfig(record api.Cluster, secret *corev1.Secret) (*rest.Config, 
 	}
 	server := strings.TrimSpace(string(secret.Data[tenantServerKey]))
 	if server == "" {
-		vip := strings.TrimSpace(ptr.Deref(record.ControlPlaneVIP, ""))
+		vip := kubeVIPAddress(record)
 		if vip == "" {
 			return nil, fmt.Errorf("cluster %s has no control-plane VIP, so Secret %s must name its API server under %q", record.Name, where, tenantServerKey)
 		}
@@ -287,7 +299,7 @@ func tenantRESTConfig(record api.Cluster, secret *corev1.Secret) (*rest.Config, 
 // kube-vip where it records a VIP.
 func tenantExpectations(expect siteExpectations, record api.Cluster) siteExpectations {
 	expect.etcdEncrypted = expect.etcdEncrypted || record.EtcdEncrypted
-	if strings.TrimSpace(ptr.Deref(record.ControlPlaneVIP, "")) != "" {
+	if kubeVIPAddress(record) != "" {
 		if _, listed := expect.components[componentKubeVIP]; !listed {
 			components := map[string]string{componentKubeVIP: siteComponentNamespaces[componentKubeVIP]}
 			for name, namespace := range expect.components {
@@ -352,6 +364,9 @@ func validateTenant(resolve func() *tenantTarget, settings tenantValidateSetting
 			addPoolTaints(declared, pool, members)
 		}
 		return declared, nil
+	}
+	if minWorkerReadyPercent < 100 {
+		checks.toleratedUnreadyNodes = func() map[string]bool { return resolve().toleratedUnreadyWorkers }
 	}
 
 	validateSitePostDeploy(func() (site.Cluster, site.Spec, bool) {
@@ -425,7 +440,12 @@ func laneTenantTarget(test *tenantTest, failed func() bool, created func(remove 
 					return clientset.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{})
 				})
 			}
-			target = &tenantTarget{record: *test.cluster, controller: test.nvke, restConfig: restConfig}
+			target = &tenantTarget{
+				record:                  *test.cluster,
+				controller:              test.nvke,
+				restConfig:              restConfig,
+				toleratedUnreadyWorkers: test.toleratedUnreadyWorkers,
+			}
 			AddReportEntry("tenant validation target", strings.Join(target.describe(), "\n"))
 		}
 		return target
@@ -473,6 +493,13 @@ func validateTenantRecord(resolve func() *tenantTarget, settings tenantValidateS
 			if err := c.List(ctx, &nodes); err != nil {
 				return err
 			}
+			if len(target.toleratedUnreadyWorkers) > 0 {
+				stillUnready := stillUnreadyToleratedWorkers(target.toleratedUnreadyWorkers, nodes.Items)
+				recorded = filterOutToleratedAPINodes(recorded, stillUnready)
+				nodes.Items = slices.DeleteFunc(nodes.Items, func(n corev1.Node) bool {
+					return stillUnready[n.Name]
+				})
+			}
 			return joinProblems("nodes", recordedNodeProblems(recorded, nodes.Items))
 		}).WithContext(ctx).WithTimeout(siteCheck).WithPolling(sitePoll).Should(Succeed())
 	}, Label("tenant", "readiness"), NodeTimeout(siteCheck+time.Minute))
@@ -482,9 +509,13 @@ func validateTenantRecord(resolve func() *tenantTarget, settings tenantValidateS
 		pools := expectSucceed(target.controller.ListNodePools(ctx, target.record.ID))
 		var nodes corev1.NodeList
 		Expect(c.List(ctx, &nodes)).To(Succeed())
+		stillUnready := stillUnreadyToleratedWorkers(target.toleratedUnreadyWorkers, nodes.Items)
 		problems := make([]string, 0, len(pools))
 		for _, pool := range pools {
 			members := expectSucceed(target.controller.ListNodePoolNodes(ctx, pool.ID))
+			if len(stillUnready) > 0 && pool.Name != monitoringPoolName {
+				members = filterOutToleratedAPINodes(members, stillUnready)
+			}
 			problems = append(problems, nodePoolMetadataProblems(pool, members, nodes.Items)...)
 		}
 		Expect(joinProblems("node pool nodes", problems)).To(Succeed())

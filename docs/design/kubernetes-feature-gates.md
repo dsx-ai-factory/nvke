@@ -4,7 +4,7 @@
 
 ## Summary
 
-Platform operators set Kubernetes feature gates on a `ControlPlaneClass`, one map per control-plane component, and every cluster that selects the class gets them. The management engine turns each map into a `feature-gates` flag and passes it to the NVKE controller in that component's `extraArgs`. The controller's API takes `extraArgs` for kube-apiserver, kube-controller-manager and kube-scheduler, not feature gates as such, so the same field carries any other flag a platform needs later. The controller renders each component's arguments as given. Whether a flag or gate is valid for the Kubernetes version, and whether it works with the rest of the system, is the caller's responsibility. The controller rejects only an argument that NVKE sets itself. Arguments are stored with the Kubernetes version in each control-plane snapshot, so they carry through node replacement, scale-out and upgrades, and a change to them rolls the control plane like any other change to a snapshot.
+Platform operators set Kubernetes feature gates on a `ControlPlaneClass`, one map per control-plane component, and every cluster that selects the class gets them. The Cluster Service turns each map into a `feature-gates` flag and passes it to the NVKE controller in that component's `extraArgs`. The controller's API takes `extraArgs` for kube-apiserver, kube-controller-manager and kube-scheduler, not feature gates as such, so the same field carries any other flag a platform needs later. The controller renders each component's arguments as given. Whether a flag or gate is valid for the Kubernetes version, and whether it works with the rest of the system, is the caller's responsibility. The controller rejects only an argument that NVKE sets itself. Arguments are stored with the Kubernetes version in each control-plane snapshot, so they carry through node replacement, scale-out and upgrades, and a change to them rolls the control plane like any other change to a snapshot.
 
 Node pool kubelet gates are still under review; see [Node pools](#node-pools).
 
@@ -25,11 +25,11 @@ A component refuses to start when it is given a gate it doesn't know, a locked g
 
 ### What NVKE does today
 
-NVKE runs every component with the upstream default gates, and neither the REST API nor the management engine has a field to change a gate or add a flag ([supported platforms](../overview/supported-platforms.md#kubernetes-feature-gates)). The only gate NVKE sets is `ImageVolume`, which `controller/internal/kubeadmconfig/render.go` turns on, on kube-apiserver and the kubelet, for versions before 1.36. That code already guards against passing a gate the version doesn't have, because a kube-apiserver that does not start leaves a cluster half built.
+NVKE runs every component with the upstream default gates, and neither the REST API nor the Cluster Service has a field to change a gate or add a flag ([supported platforms](../overview/supported-platforms.md#kubernetes-feature-gates)). The only gate NVKE sets is `ImageVolume`, which `controller/internal/kubeadmconfig/render.go` turns on, on kube-apiserver and the kubelet, for versions before 1.36. That code already guards against passing a gate the version doesn't have, because a kube-apiserver that does not start leaves a cluster half built.
 
 NVKE sets flags of its own on every control-plane component, through the `extraArgs` of each component in kubeadm's `ClusterConfiguration` (`clusterConfiguration` in `controller/internal/kubeadmconfig/init.go`). On kube-apiserver these include the admission plugins, audit logging, TLS cipher suites, profiling and graceful shutdown. kube-controller-manager and kube-scheduler get `profiling` and `bind-address`, and kube-controller-manager also gets its node eviction settings. Some are added only when a feature is on, such as the etcd encryption and authentication configuration flags. kubeadm adds its own flags under these, and an `extraArgs` entry replaces kubeadm's value for the same flag.
 
-The management engine creates and updates clusters through the controller's REST API (`management-engine/internal/nvkecontroller/client.go`). An `NVKECluster` selects a `ControlPlaneClass`, which holds the platform operator's control-plane settings, and a release channel, which decides the Kubernetes version. On every reconcile, the engine builds the control-plane request from the class and sends the controller an update for any field that differs from what the controller reports (`ensureCluster` in `management-engine/controllers/nvkecluster_controller.go`).
+The Cluster Service creates and updates clusters through the controller's REST API (`cluster-service/internal/nvkecontroller/client.go`). An `NVKECluster` selects a `ControlPlaneClass`, which holds the platform operator's control-plane settings, and a release channel, which decides the Kubernetes version. On every reconcile, the service builds the control-plane request from the class and sends the controller an update for any field that differs from what the controller reports (`ensureCluster` in `cluster-service/controllers/nvkecluster_controller.go`).
 
 Control-plane nodes are bootstrapped with `kubeadm init` and `kubeadm join`. kubeadm keeps the control plane's configuration in the workload cluster, in the `kube-system/kubeadm-config` ConfigMap, and a control-plane node that joins later reads its component flags from there. Every node that joins, worker or control plane, also takes its kubelet configuration from the `kube-system/kubelet-config` ConfigMap written at `kubeadm init`, with the patch files NVKE writes merged over it. `kubeadm join` ignores the `KubeletConfiguration` document NVKE renders into the join file.
 
@@ -58,7 +58,7 @@ A platform operator who needs a gate that is off by default has no supported way
 ## Non-goals
 
 - **Checking flags or gates against the Kubernetes version.** The caller makes sure they are valid and work with the rest of the system. A check in the controller is [later work](#later-work).
-- **Deciding which gates or flags are allowed.** Which a platform offers is policy for the platform operator and the management engine, not the controller. The controller passes alpha gates through like any other.
+- **Deciding which gates or flags are allowed.** Which a platform offers is policy for the platform operator and the Cluster Service, not the controller. The controller passes alpha gates through like any other.
 - **Overriding flags NVKE sets.** See [Arguments NVKE sets](#arguments-nvke-sets).
 - **Volumes for flags that name a file.** A flag such as `--admission-control-config-file` needs the file on the host and mounted into the static pod. This design adds no `extraVolumes` or files.
 - **kube-proxy and etcd arguments.** NVKE doesn't pass operator arguments to either.
@@ -111,15 +111,15 @@ spec:
         MaxUnavailableStatefulSet: true
 ```
 
-The class keeps the gate-shaped field, which is easier for a platform operator to write and to compare, and the management engine turns it into flags. `resolveNVKEControllerClass` renders each component's map as one `feature-gates` value, sorted by gate name so the same map always produces the same string, and puts it in that component's `extraArgs` in the create request. `ensureCluster` compares the rendered arguments with the cluster's stored ones, as it does `infra` and `maxSurge`, and sends the components that differ in the update. Every cluster that selects the class gets the change.
+The class keeps the gate-shaped field, which is easier for a platform operator to write and to compare, and the Cluster Service turns it into flags. `resolveNVKEControllerClass` renders each component's map as one `feature-gates` value, sorted by gate name so the same map always produces the same string, and puts it in that component's `extraArgs` in the create request. `ensureCluster` compares the rendered arguments with the cluster's stored ones, as it does `infra` and `maxSurge`, and sends the components that differ in the update. Every cluster that selects the class gets the change.
 
-Other flags can be added to the class the same way, each as a field the engine renders into `extraArgs`. This design adds only `featureGates`.
+Other flags can be added to the class the same way, each as a field the service renders into `extraArgs`. This design adds only `featureGates`.
 
 ### Node pools
 
 `NodePoolCreateConfig` gets `kubeletFeatureGates`, a map from gate name to `true` or `false`. The kubelet takes gates in its configuration file, not as a flag, so the node pool side keeps a gate map. It works the same way otherwise: passed through as given, stored on the pool and copied into each node set next to the Kubernetes version. A change creates a new node set (`NodePoolNeedsNewNodeSet` in `controller/internal/db/node_sets.go`), which replaces the pool's nodes.
 
-The node pool side is still under review. Where the management engine takes a pool's gates from is open; see [Open questions](#open-questions).
+The node pool side is still under review. Where the Cluster Service takes a pool's gates from is open. See [Open questions](#open-questions).
 
 ## Validation
 
@@ -165,9 +165,9 @@ A node's kubelet `featureGates` is the `kubeletFeatureGates` of its node set, me
 
 An upgrade carries the stored arguments to the target version unchanged. For the control plane, the update handler already appends a snapshot with the target version, and the arguments are copied into it. For a node pool, the node pool controller copies the pool's map into the new node set it creates for the target version. If the same request changes the arguments, the new ones go into the new snapshot or node set instead.
 
-The controller doesn't check the arguments against the target version. A flag or gate the target version has removed, or a gate it has locked to the other value, stops the new nodes' components; see [When an argument is wrong](#when-an-argument-is-wrong). The caller changes the arguments before the upgrade, or in the same request.
+Only NVKE's own rules are re-run against the target version, on the arguments carried over too: a flag NVKE has started setting since they were stored is rejected with a 400 naming it, and the caller drops it in the same request. Nothing checks whether a flag or gate exists in the target version. A flag or gate the target version has removed, or a gate it has locked to the other value, stops the new nodes' components; see [When an argument is wrong](#when-an-argument-is-wrong). The caller changes the arguments before the upgrade, or in the same request.
 
-**Control plane, today.** The upgrade reconciler (`controller/internal/controllers/controlplane/k8s_upgrade.go`) already writes the target version into `kubeadm-config` before it starts replacing control-plane nodes. It does that through the `UpdateKubeadmConfigMap` workflow, which calls `EnsureKubernetesVersionInClusterConfiguration` in `controller/internal/kubeadmconfig/reconcile.go`. In the same step, it rewrites each component's operator arguments from the new snapshot: it removes the flags the previous snapshot set and the new one doesn't, and sets the new values. Because operator arguments can't name a flag NVKE sets, this never touches NVKE's flags. `feature-gates` is recomputed from the new snapshot and the gates NVKE sets on the target version, and replaces the old value rather than adding to it, so a pre-1.36 cluster's `ImageVolume=true` is dropped. It uses the same `reconcileClusterConfiguration` helper, which already handles both the v1beta3 and v1beta4 shapes. The rest of the upgrade is unchanged: new-version nodes replace old ones, then `kubeadm upgrade apply` upgrades the add-ons.
+**Control plane, today.** The upgrade reconciler (`controller/internal/controllers/controlplane/k8s_upgrade.go`) already writes the target version into `kubeadm-config` before it starts replacing control-plane nodes. It does that through the `UpdateKubeadmConfigMap` workflow, which calls `EnsureKubernetesVersionInClusterConfiguration` in `controller/internal/kubeadmconfig/reconcile.go`. In the same step, it rewrites each component's operator arguments from the new snapshot: it removes the flags any earlier snapshot set and the new one doesn't, and sets the new values. Because operator arguments can't name a flag NVKE sets, this never touches NVKE's flags. `feature-gates` is recomputed from the new snapshot and the gates NVKE sets on the target version, and replaces the old value rather than adding to it, so a pre-1.36 cluster's `ImageVolume=true` is dropped. It uses the same `reconcileClusterConfiguration` helper, which already handles both the v1beta3 and v1beta4 shapes. The rest of the upgrade is unchanged: new-version nodes replace old ones, then `kubeadm upgrade apply` upgrades the add-ons.
 
 **Control plane, under isolation.** There is no ConfigMap to update. Each new-version host renders its configuration file from the new snapshot. A host still on the old version stays pinned to the old snapshot until it is replaced. If its file is rewritten before then, for example to update etcd membership, the rewrite renders from that snapshot too. Otherwise a phase re-run there would start old-version components with the new arguments.
 
@@ -179,7 +179,7 @@ The controller doesn't check the arguments against the target version. A flag or
 
 A control-plane update with different `extraArgs` appends a snapshot, and because they are rollout fields, the control-plane nodes are replaced one at a time, as for any other rollout change.
 
-**Today.** Before the first node is replaced, the rollout rewrites the operator arguments in `kubeadm-config` from the new snapshot, with the same step the upgrade uses. Otherwise replacement nodes would join with the old arguments.
+**Today.** Before the first node is replaced, the rollout rewrites the operator arguments in `kubeadm-config` from the new snapshot, with the same step the upgrade uses. Otherwise replacement nodes would join with the old arguments. No control-plane node joins until the rewrite is done. With `enableCPNodeRecycling: false` the rewrite still happens, so nodes added or replaced later get the new arguments, but running nodes keep the old ones until recycling is turned on or they are replaced; their rollout-required condition shows the difference.
 
 **Control-plane isolation.** Each replacement host renders from the new snapshot. No ConfigMap step is needed.
 
@@ -193,11 +193,13 @@ A flag the version doesn't know, a gate it doesn't know, a gate locked to the ot
 
 A flag can also be accepted and still break the cluster, for example one that points at a file that isn't on the host, or one that overrides a value kubeadm sets.
 
-The fix is to correct the arguments with another update. How a stuck rollout picks up the corrected snapshot is the controller's existing rollout behavior, which this design doesn't change.
+The join fails at kubeadm's `wait-control-plane` phase and is retried. With `maxSurge: 0` the old node was removed first, so the control plane is one node short until this is fixed.
+
+The fix is an update with corrected arguments. The controller rewrites `kubeadm-config` from the corrected snapshot, even while the rollout is stalled, and the stuck node's next join attempt reads the corrected arguments and joins. The node is still pinned to the bad snapshot, so the rollout then replaces it like any other node on an older snapshot.
 
 ## Security considerations
 
-Setting arguments needs the same permission as creating or updating the cluster, and an argument affects only that cluster. That permission is now worth more: a caller of the controller API can set any kube-apiserver flag NVKE doesn't set, including ones that change authentication, authorization or which API versions are served. Through the management engine, arguments come from `ControlPlaneClass`, which the platform operator publishes and tenants only select, and the class exposes only feature gates, so tenants can't set either.
+Setting arguments needs the same permission as creating or updating the cluster, and an argument affects only that cluster. That permission is now worth more: a caller of the controller API can set any kube-apiserver flag NVKE doesn't set, including ones that change authentication, authorization or which API versions are served. Through the Cluster Service, arguments come from `ControlPlaneClass`, which the platform operator publishes and tenants only select, and the class exposes only feature gates, so tenants can't set either.
 
 The flags NVKE sets for security, such as the admission plugins, audit logging, TLS cipher suites and profiling, can't be overridden; see [Arguments NVKE sets](#arguments-nvke-sets). Alpha gates are passed through. Whether to offer them is the platform operator's decision.
 
@@ -209,15 +211,15 @@ With today's bootstrap, the control-plane arguments live in `kube-system/kubeadm
 - **Reserved flags:** a test renders every configuration the renderer supports and fails if it sets a flag missing from the list of flags NVKE sets.
 - **Handlers:** an operator argument for a flag NVKE sets, a `feature-gates` value that doesn't parse, and a gate that contradicts NVKE's each return 400 and write nothing. A create stores the arguments in the first snapshot. An upgrade copies them into the new snapshot. An update that changes them appends a snapshot that `ComputeControlPlaneRolloutChanges` reports as a rollout.
 - **`kubeadm-config`:** the upgrade and the argument-change rollout set the new arguments, remove flags the new snapshot no longer sets, leave NVKE's flags alone, and recompute `feature-gates`.
-- **Management engine:** a class with gates produces a create request with a sorted `feature-gates` value in each component's `extraArgs`, and a change to the class produces one update with the new arguments.
+- **Cluster Service:** a class with gates produces a create request with a sorted `feature-gates` value in each component's `extraArgs`, and a change to the class produces one update with the new arguments.
 - **End to end:** on a local cluster through Tilt and CAPD, each component's flags appear on its static pod, and `featureGates` appears in each worker's kubelet configuration.
 
 ## Delivery
 
 Each step is its own pull request, in this order:
 
-1. Control-plane `extraArgs` in the controller: create and update, the list of flags NVKE sets, storage in the snapshot, the rollout fields, rendering for today's bootstrap, and the `kubeadm-config` step for upgrades and argument changes.
-2. `ControlPlaneClass.featureGates` in the management engine, rendered into `extraArgs` on create and update.
+1. Control-plane `extraArgs` in the controller, in two pull requests: creation, with the list of flags NVKE sets, storage in the snapshot and rendering for today's bootstrap (#2395); then update, the rollout fields, the `kubeadm-config` step for upgrades and argument changes, and recovery from a bad argument.
+2. `ControlPlaneClass.featureGates` in the Cluster Service, rendered into `extraArgs` on create and update.
 3. Node pool `kubeletFeatureGates`, with rendering and a database migration for pools and node sets, once the node pool review settles where the gates come from.
 4. The documentation and a demo script. See [Documentation](#documentation).
 
@@ -229,14 +231,14 @@ Control-plane isolation is delivered separately. Whichever lands second carries 
 
 These are outside this design. Each needs its own design before work starts.
 
-- **Checking gates against the Kubernetes version.** If wrong gates turn out to be a problem in practice, the controller checks a parsed `feature-gates` value in the request: that each gate exists in the version it will run on, isn't locked to the other value, and has its dependencies on. It belongs in the controller, not the management engine, because a gate that stops a component is a problem for every caller, including NVKE's own clusters. Kubernetes publishes the data per version in `test/compatibility_lifecycle/reference/versioned_feature_list.yaml`, and the registry in `k8s.io/kubernetes/pkg/features` records each gate's dependencies, so the check can be generated rather than maintained by hand. Upgrades would run the same check against the target version. Kubernetes publishes no equivalent for flags.
+- **Checking gates against the Kubernetes version.** If wrong gates turn out to be a problem in practice, the controller checks a parsed `feature-gates` value in the request: that each gate exists in the version it will run on, isn't locked to the other value, and has its dependencies on. It belongs in the controller, not the Cluster Service, because a gate that stops a component is a problem for every caller, including NVKE's own clusters. Kubernetes publishes the data per version in `test/compatibility_lifecycle/reference/versioned_feature_list.yaml`, and the registry in `k8s.io/kubernetes/pkg/features` records each gate's dependencies, so the check can be generated rather than maintained by hand. Upgrades would run the same check against the target version. Kubernetes publishes no equivalent for flags.
 - **Gates NVKE requires.** NVKE may rely on unlocked, on-by-default gates, such as the DRA betas on 1.36, that an operator could turn off. Rejecting those needs a list of them, and the owners of NVKE's GPU stack to say what goes on it.
 - **Other flags on `ControlPlaneClass`.** For example kube-apiserver `--runtime-config`: some gates also need an API version that is off by default. On 1.36, a `DeviceTaintRule` needs `DRADeviceTaintRules` and `resource.k8s.io/v1beta2=true`. On 1.37 it needs neither. The controller already takes it through `extraArgs`; only the class field is missing.
 - **Volumes and files for flags that name a file.**
 
 ## Open questions
 
-- **Where node pool gates come from in the management engine.** `NVKECluster` node pools have no class today, and the engine only updates a pool's node count. Whether gates go on the pool, on a new pool class or elsewhere is for the node pool review, and so is whether the controller's node pool API should take kubelet configuration more generally, as the control plane takes `extraArgs`.
+- **Where node pool gates come from in the Cluster Service.** `NVKECluster` node pools have no class today, and the service only updates a pool's node count. Whether gates go on the pool, on a new pool class or elsewhere is for the node pool review, and so is whether the controller's node pool API should take kubelet configuration more generally, as the control plane takes `extraArgs`.
 - **Control-plane isolation.** That design is still in draft, and this one assumes three things of it:
   - every render of a control-plane host's configuration file, including a rewrite after bootstrap, reads the snapshot that host is pinned to;
   - a worker's `KubeletConfiguration` is rendered by NVKE from the database for its node set on every join, not taken from a control-plane host's file;

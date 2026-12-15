@@ -148,6 +148,7 @@ type profileTenant struct {
 	Namespace           string       `yaml:"namespace"`
 	Probe               profileProbe `yaml:"probe"`
 	GPU                 profileGPU   `yaml:"gpu"`
+	Scope               string       `yaml:"scope"`
 }
 
 type profileGPU struct {

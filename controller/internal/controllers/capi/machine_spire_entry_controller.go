@@ -90,7 +90,8 @@ func (c *MachineSpireEntryController) Reconcile(ctx context.Context, req ctrl.Re
 
 	hostID := keys.MachineHostID.Value(machine.GetAnnotations())
 	if !machine.DeletionTimestamp.IsZero() {
-		if hostID == "" {
+		_, hasNVKEHook := machine.Annotations[constants.NVKEPreTerminateHook]
+		if hostID == "" || hasNVKEHook {
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, c.deleteClusterStaticEntry(ctx, hostID)
@@ -140,7 +141,7 @@ func (c *MachineSpireEntryController) Reconcile(ctx context.Context, req ctrl.Re
 	return ctrl.Result{}, nil
 }
 
-// deleteOrphanedSiblings deletes managed entries sharing parentID with keepName whose node record is gone or being deleted.
+// deleteOrphanedSiblings deletes managed entries sharing parentID with keepName whose node record is gone.
 func (c *MachineSpireEntryController) deleteOrphanedSiblings(ctx context.Context, keepName, parentID string) error {
 	entries, err := c.listManagedEntries(ctx)
 	if err != nil {
@@ -156,7 +157,7 @@ func (c *MachineSpireEntryController) deleteOrphanedSiblings(ctx context.Context
 		return nil
 	}
 
-	live, err := c.liveNodeIDs(ctx, false)
+	live, err := c.liveNodeIDs(ctx)
 	if err != nil {
 		return err
 	}
@@ -165,7 +166,7 @@ func (c *MachineSpireEntryController) deleteOrphanedSiblings(ctx context.Context
 		if _, ok := live[entryNodeID(entry)]; ok {
 			continue
 		}
-		if err := c.deleteEntry(ctx, entry, "sibling entry's node record is gone or being deleted"); err != nil {
+		if err := c.deleteEntry(ctx, entry, "sibling entry's node record is gone"); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -196,7 +197,7 @@ func (c *MachineSpireEntryController) sweepOrphanedEntries(ctx context.Context, 
 	if len(entries) == 0 {
 		return nil
 	}
-	existing, err := c.liveNodeIDs(ctx, true)
+	existing, err := c.liveNodeIDs(ctx)
 	if err != nil {
 		return err
 	}
@@ -244,19 +245,14 @@ func isManagedHostEntry(entry *spirev1alpha1.ClusterStaticEntry) bool {
 	return labels[keys.ManagedBy.Legacy()] == legacyCWEManagedBy && strings.HasPrefix(entry.Name, machineSpireEntryName(""))
 }
 
-// liveNodeIDs returns the IDs of nodes with an NVKE record, the source of truth for which nodes run an agent. An adopted
-// control-plane node has a record and no Machine, so its operator-applied entry stays. Unless includeDeleting, a record
-// being deleted is left out.
-func (c *MachineSpireEntryController) liveNodeIDs(ctx context.Context, includeDeleting bool) (map[string]struct{}, error) {
+// liveNodeIDs returns the IDs of all nodes with an NVKE record, including deleting and adopted nodes.
+func (c *MachineSpireEntryController) liveNodeIDs(ctx context.Context) (map[string]struct{}, error) {
 	nodes, err := c.nodes.ListNodes(ctx, db.NodeFilters{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list nodes: %w", err)
 	}
 	ids := make(map[string]struct{}, len(nodes))
 	for i := range nodes {
-		if !includeDeleting && nodes[i].Conditions.Deleting.Status == db.ConditionStatusTrue {
-			continue
-		}
 		ids[nodes[i].ID.String()] = struct{}{}
 	}
 	return ids, nil

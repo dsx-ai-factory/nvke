@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Tenant lab users share organization nvke-dev-org, so their clusters land in tenant-nvke-dev-org.
+# nvke-operator-org is reserved, so an operator token is refused here.
+apiVersion: auth.nvke.nvidia.com/v1alpha1
+kind: AuthorizationConfiguration
+operatorTenant: nvke-operator-org
+issuers:
+  keycloak:
+    tenant: {claim: organization}
+    claims:
+      - {name: groups, value: cluster-viewer, grants: [cluster-viewer]}
+      - {name: groups, value: cluster-editor, grants: [cluster-editor]}
+      - {name: groups, value: cluster-admin, grants: [cluster-admin]}

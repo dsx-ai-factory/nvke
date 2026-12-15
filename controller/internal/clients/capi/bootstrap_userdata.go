@@ -91,7 +91,7 @@ func (*Client) renderBootstrapUserData(
 	// config. Asking anyway blocks provisioning: the dial fails, the activity
 	// retries forever, and the cluster never leaves Provisioning.
 	var trustDomain, trustBundle string
-	if node.SpiffeEnabled {
+	if node.NeedsSpireAgent() {
 		trustDomain, trustBundle, err = deps.GetTrustDomainBundle(ctx, deps.Config)
 		if err != nil {
 			return "", fmt.Errorf("failed to get trust domain and bundle: %w", err)
@@ -107,7 +107,7 @@ func (*Client) renderBootstrapUserData(
 			Content:     file.Content,
 		})
 	}
-	if node.SpiffeEnabled {
+	if node.NeedsSpireAgent() {
 		dsxIMDSPluginChecksum := deps.Config.NodeAgent.DSXImds.PluginChecksum
 		if dsxIMDSPluginChecksum == "" {
 			dsxIMDSPluginChecksum = "${DSX_IMDS_PLUGIN_CHECKSUM}"

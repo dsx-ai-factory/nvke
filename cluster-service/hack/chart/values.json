@@ -1,0 +1,75 @@
+{
+  "state": {
+    "enabled": true,
+    "crds": {
+      "install": true
+    },
+    "namespace": "",
+    "rbac": {
+      "metricsAuth": false,
+      "subjects": [],
+      "tenantAPISubjects": [],
+      "operatorAPISubjects": []
+    },
+    "configMaps": []
+  },
+  "controller": {
+    "enabled": true
+  },
+  "manager": {
+    "stateNamespace": "",
+    "stateAccess": {
+      "mode": "inCluster",
+      "kubeconfigSecret": {
+        "name": "",
+        "key": "kubeconfig"
+      }
+    },
+    "infrastructureTemplateConfigMap": "",
+    "nvkeController": {
+      "endpoint": "",
+      "tokenSecret": {
+        "name": "",
+        "key": "token"
+      }
+    }
+  },
+  "tenantAPI": {
+    "route": {
+      "enabled": false,
+      "hostname": "",
+      "parentRef": {
+        "name": "",
+        "namespace": "",
+        "sectionName": ""
+      }
+    },
+    "networkPolicy": {
+      "gatewayNamespace": "",
+      "gatewayPodSelector": {}
+    },
+    "auth": {
+      "configMap": {
+        "name": ""
+      },
+      "mountPath": "/etc/cluster-service-auth",
+      "secret": {
+        "name": ""
+      }
+    }
+  },
+  "operatorAPI": {
+    "networkPolicy": {
+      "allowedNamespaces": []
+    },
+    "auth": {
+      "configMap": {
+        "name": ""
+      },
+      "mountPath": "/etc/cluster-service-auth",
+      "secret": {
+        "name": ""
+      }
+    }
+  }
+}

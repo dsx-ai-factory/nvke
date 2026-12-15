@@ -38,7 +38,7 @@ Leave out anything the reader cannot open: Jira, Slack, Confluence, internal Git
 Put it in the top-level component that owns the decision, in `<component>/docs/adrs/`. Create that directory with the first ADR. Do not add empty directories ahead of it.
 
 - `controller/docs/adrs/` for the controller. The directory is `controller/`, singular. A subdirectory such as `controller/nico-sim/` lives here unless the decision binds another top-level component.
-- `management-engine/docs/adrs/` for the cluster service.
+- `cluster-service/docs/adrs/` for the cluster service.
 - The same rule for `agent/`, `cluster-api-provider-provisioned/`, `cli/`, `os-image/`, and `release/`.
 
 Put it in this directory when it binds more than one component, or when it is about the repository as a whole.

@@ -673,7 +673,7 @@ apiAuthz:
         issuers:
           local-kubernetes:
             serviceAccounts:
-              - {namespace: management-engine-system, name: management-engine-controller-manager, grants: [admin]}
+              - {namespace: cluster-service-system, name: cluster-service-controller-manager, grants: [admin]}
 ```
 
 The chart renders the `apiAuthz` section of `nvke-controller-config` (`enabled`,
