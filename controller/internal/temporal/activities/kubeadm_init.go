@@ -76,8 +76,8 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		return err
 	}
 
-	// Use the control plane VIP if set, otherwise fallback to the node IP
-	controlPlaneEndpoint := cluster.ControlPlaneVIP
+	// Use the cluster's API endpoint if set, otherwise fall back to the node IP
+	controlPlaneEndpoint := cluster.APIEndpoint()
 	if controlPlaneEndpoint == "" {
 		controlPlaneEndpoint = node.IP
 	}

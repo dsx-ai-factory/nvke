@@ -72,6 +72,11 @@ jobs:
             go.work.sum
             controller/go.sum
 
+      # With retries, so a proxy stream reset is not a red lane (#2428).
+      - name: Download Go modules
+        working-directory: controller
+        run: ../hack/retry.sh go list -deps ./hack/openapi-compat >/dev/null
+
       - name: Check the specification against the newest published API tag
         working-directory: controller
         run: make api-compat-check API_COMPAT_REPORT=.local/openapi-changes.json

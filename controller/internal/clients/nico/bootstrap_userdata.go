@@ -21,9 +21,9 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/utils"
 )
 
-// renderBootstrapUserData renders the template-less Forge/NICo node's
-// cloud-init user data from the first-boot template of its release.
-func (*Client) renderBootstrapUserData(
+// renderBootstrapUserDataFromTemplate renders the template-less Forge/NICo
+// node's cloud-init user data from the first-boot template of its release.
+func (*Client) renderBootstrapUserDataFromTemplate(
 	ctx context.Context,
 	deps shared.MachineCreateDeps,
 	userDataTemplate string,

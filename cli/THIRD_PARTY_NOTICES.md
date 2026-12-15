@@ -25,7 +25,7 @@ notices-check` verifies it is up to date.
 | `github.com/felixge/httpsnoop` | MIT | `github.com/felixge/httpsnoop@v1.1.0` | https://github.com/felixge/httpsnoop/blob/v1.1.0/LICENSE.txt |
 | `github.com/fsnotify/fsnotify` | BSD-3-Clause | `github.com/fsnotify/fsnotify@v1.9.0` | https://github.com/fsnotify/fsnotify/blob/v1.9.0/LICENSE |
 | `github.com/fxamacker/cbor/v2` | MIT | `github.com/fxamacker/cbor/v2@v2.9.1` | https://github.com/fxamacker/cbor/blob/v2.9.1/LICENSE |
-| `github.com/getkin/kin-openapi` | MIT | `github.com/getkin/kin-openapi@v0.153.0` | https://github.com/getkin/kin-openapi/blob/v0.153.0/LICENSE |
+| `github.com/getkin/kin-openapi` | MIT | `github.com/getkin/kin-openapi@v0.154.0` | https://github.com/getkin/kin-openapi/blob/v0.154.0/LICENSE |
 | `github.com/go-logr/logr` | Apache-2.0 | `github.com/go-logr/logr@v1.4.4` | https://github.com/go-logr/logr/blob/v1.4.4/LICENSE |
 | `github.com/go-logr/stdr` | Apache-2.0 | `github.com/go-logr/stdr@v1.2.2` | https://github.com/go-logr/stdr/blob/v1.2.2/LICENSE |
 | `github.com/go-openapi/jsonpointer` | Apache-2.0 | `github.com/go-openapi/jsonpointer@v1.0.1` | https://github.com/go-openapi/jsonpointer/blob/v1.0.1/LICENSE |
@@ -65,8 +65,8 @@ notices-check` verifies it is up to date.
 | `github.com/subosito/gotenv` | MIT | `github.com/subosito/gotenv@v1.6.0` | https://github.com/subosito/gotenv/blob/v1.6.0/LICENSE |
 | `github.com/x448/float16` | MIT | `github.com/x448/float16@v0.8.4` | https://github.com/x448/float16/blob/v0.8.4/LICENSE |
 | `go.opentelemetry.io/auto/sdk` | Apache-2.0 | `go.opentelemetry.io/auto/sdk@v1.2.2` | https://github.com/open-telemetry/opentelemetry-go-instrumentation/blob/sdk/v1.2.2/sdk/LICENSE |
-| `go.opentelemetry.io/contrib/bridges/otelslog` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/contrib/bridges/otelslog@v0.21.0` | https://github.com/open-telemetry/opentelemetry-go-contrib/blob/bridges/otelslog/v0.21.0/bridges/otelslog/LICENSE |
-| `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.72.0` | https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/net/http/otelhttp/v0.72.0/instrumentation/net/http/otelhttp/LICENSE |
+| `go.opentelemetry.io/contrib/bridges/otelslog` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/contrib/bridges/otelslog@v0.21.1` | https://github.com/open-telemetry/opentelemetry-go-contrib/blob/bridges/otelslog/v0.21.1/bridges/otelslog/LICENSE |
+| `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.73.0` | https://github.com/open-telemetry/opentelemetry-go-contrib/blob/instrumentation/net/http/otelhttp/v0.73.0/instrumentation/net/http/otelhttp/LICENSE |
 | `go.opentelemetry.io/otel` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/v1.48.0/LICENSE |
 | `go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.24.0` | https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlplog/otlploggrpc/v0.24.0/exporters/otlp/otlplog/otlploggrpc/LICENSE |
 | `go.opentelemetry.io/otel/exporters/otlp/otlptrace` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/exporters/otlp/otlptrace/v1.48.0/exporters/otlp/otlptrace/LICENSE |
@@ -76,24 +76,23 @@ notices-check` verifies it is up to date.
 | `go.opentelemetry.io/otel/sdk` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/sdk@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/sdk/v1.48.0/sdk/LICENSE |
 | `go.opentelemetry.io/otel/sdk/log` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/sdk/log@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/sdk/log/v1.48.0/sdk/log/LICENSE |
 | `go.opentelemetry.io/otel/trace` | Apache-2.0 / BSD-3-Clause | `go.opentelemetry.io/otel/trace@v1.48.0` | https://github.com/open-telemetry/opentelemetry-go/blob/trace/v1.48.0/trace/LICENSE |
-| `go.opentelemetry.io/proto/otlp` | Apache-2.0 | `go.opentelemetry.io/proto/otlp@v1.11.1` | https://github.com/open-telemetry/opentelemetry-proto-go/blob/otlp/v1.11.1/otlp/LICENSE |
+| `go.opentelemetry.io/proto/otlp` | Apache-2.0 | `go.opentelemetry.io/proto/otlp@v1.12.0` | https://github.com/open-telemetry/opentelemetry-proto-go/blob/otlp/v1.12.0/otlp/LICENSE |
 | `go.yaml.in/yaml/v2` | Apache-2.0 | `go.yaml.in/yaml/v2@v2.4.5` | https://github.com/yaml/go-yaml/blob/v2.4.5/LICENSE |
 | `go.yaml.in/yaml/v3` | MIT | `go.yaml.in/yaml/v3@v3.0.6` | https://github.com/yaml/go-yaml/blob/v3.0.6/LICENSE |
 | `go.yaml.in/yaml/v4` | Apache-2.0 | `go.yaml.in/yaml/v4@v4.0.0` | https://github.com/yaml/go-yaml/blob/v4.0.0/LICENSE |
-| `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.64.0` | https://cs.opensource.google/go/x/net/+/v0.64.0:LICENSE |
+| `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.65.0` | https://cs.opensource.google/go/x/net/+/v0.65.0:LICENSE |
 | `golang.org/x/oauth2` | BSD-3-Clause | `golang.org/x/oauth2@v0.38.0` | https://cs.opensource.google/go/x/oauth2/+/v0.38.0:LICENSE |
 | `golang.org/x/sync` | BSD-3-Clause | `golang.org/x/sync@v0.25.0` | https://cs.opensource.google/go/x/sync/+/v0.25.0:LICENSE |
-| `golang.org/x/sys/unix` | BSD-3-Clause | `golang.org/x/sys@v0.50.0` | https://cs.opensource.google/go/x/sys/+/v0.50.0:LICENSE |
-| `golang.org/x/term` | BSD-3-Clause | `golang.org/x/term@v0.48.0` | https://cs.opensource.google/go/x/term/+/v0.48.0:LICENSE |
-| `golang.org/x/text` | BSD-3-Clause | `golang.org/x/text@v0.44.0` | https://cs.opensource.google/go/x/text/+/v0.44.0:LICENSE |
+| `golang.org/x/sys/unix` | BSD-3-Clause | `golang.org/x/sys@v0.51.0` | https://cs.opensource.google/go/x/sys/+/v0.51.0:LICENSE |
+| `golang.org/x/term` | BSD-3-Clause | `golang.org/x/term@v0.49.0` | https://cs.opensource.google/go/x/term/+/v0.49.0:LICENSE |
+| `golang.org/x/text` | BSD-3-Clause | `golang.org/x/text@v0.45.0` | https://cs.opensource.google/go/x/text/+/v0.45.0:LICENSE |
 | `golang.org/x/time/rate` | BSD-3-Clause | `golang.org/x/time@v0.16.0` | https://cs.opensource.google/go/x/time/+/v0.16.0:LICENSE |
-| `google.golang.org/genproto/googleapis/api/httpbody` | Apache-2.0 | `google.golang.org/genproto/googleapis/api@v0.0.0-20261202194610-22e8acf14972` | https://github.com/googleapis/go-genproto/blob/22e8acf14972/googleapis/api/LICENSE |
-| `google.golang.org/genproto/googleapis/rpc` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261202194610-22e8acf14972` | https://github.com/googleapis/go-genproto/blob/22e8acf14972/googleapis/rpc/LICENSE |
-| `google.golang.org/grpc` | Apache-2.0 | `google.golang.org/grpc@v1.85.0` | https://github.com/grpc/grpc-go/blob/v1.85.0/LICENSE |
+| `google.golang.org/genproto/googleapis/api/httpbody` | Apache-2.0 | `google.golang.org/genproto/googleapis/api@v0.0.0-20261208174415-ec42e8b014cb` | https://github.com/googleapis/go-genproto/blob/ec42e8b014cb/googleapis/api/LICENSE |
+| `google.golang.org/genproto/googleapis/rpc` | Apache-2.0 | `google.golang.org/genproto/googleapis/rpc@v0.0.0-20261208174415-ec42e8b014cb` | https://github.com/googleapis/go-genproto/blob/ec42e8b014cb/googleapis/rpc/LICENSE |
+| `google.golang.org/grpc` | Apache-2.0 | `google.golang.org/grpc@v1.86.0` | https://github.com/grpc/grpc-go/blob/v1.86.0/LICENSE |
 | `google.golang.org/protobuf` | BSD-3-Clause | `google.golang.org/protobuf@v1.36.12` | https://github.com/protocolbuffers/protobuf-go/blob/v1.36.12/LICENSE |
 | `gopkg.in/evanphx/json-patch.v4` | BSD-3-Clause | `gopkg.in/evanphx/json-patch.v4@v4.13.0` | https://github.com/evanphx/json-patch/blob/v4.13.0/LICENSE |
 | `gopkg.in/inf.v0` | BSD-3-Clause | `gopkg.in/inf.v0@v0.9.1` | https://github.com/go-inf/inf/blob/v0.9.1/LICENSE |
-| `gopkg.in/yaml.v3` | MIT | `gopkg.in/yaml.v3@v3.0.1` | https://github.com/go-yaml/yaml/blob/v3.0.1/LICENSE |
 | `k8s.io/api` | Apache-2.0 | `k8s.io/api@v0.37.3` | https://github.com/kubernetes/api/blob/v0.37.3/LICENSE |
 | `k8s.io/apimachinery/pkg` | Apache-2.0 | `k8s.io/apimachinery@v0.37.3` | https://github.com/kubernetes/apimachinery/blob/v0.37.3/LICENSE |
 | `k8s.io/apimachinery/third_party/forked/golang` | BSD-3-Clause | `k8s.io/apimachinery@v0.37.3` | https://github.com/kubernetes/apimachinery/blob/v0.37.3/third_party/forked/golang/LICENSE |
@@ -104,7 +103,7 @@ notices-check` verifies it is up to date.
 | `k8s.io/kube-openapi/pkg/validation/spec` | Apache-2.0 | `k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad` | https://github.com/kubernetes/kube-openapi/blob/d427ff9ee9ad/pkg/validation/spec/LICENSE |
 | `k8s.io/utils` | Apache-2.0 | `k8s.io/utils@v0.0.0-20260626114624-be93311217bd` | https://github.com/kubernetes/utils/blob/be93311217bd/LICENSE |
 | `k8s.io/utils/internal/third_party/forked/golang/net` | BSD-3-Clause | `k8s.io/utils@v0.0.0-20260626114624-be93311217bd` | https://github.com/kubernetes/utils/blob/be93311217bd/internal/third_party/forked/golang/LICENSE |
-| `oras.land/oras-go/v2` | Apache-2.0 | `oras.land/oras-go/v2@v2.7.0` | https://github.com/oras-project/oras-go/blob/v2.7.0/LICENSE |
+| `oras.land/oras-go/v2` | Apache-2.0 | `oras.land/oras-go/v2@v2.7.1` | https://github.com/oras-project/oras-go/blob/v2.7.1/LICENSE |
 | `sigs.k8s.io/json` | Apache-2.0 / BSD-3-Clause | `sigs.k8s.io/json@v0.0.0-20250730193827-2d320260d730` | https://github.com/kubernetes-sigs/json/blob/2d320260d730/LICENSE |
 | `sigs.k8s.io/randfill` | Apache-2.0 | `sigs.k8s.io/randfill@v1.0.0` | https://github.com/kubernetes-sigs/randfill/blob/v1.0.0/LICENSE |
 | `sigs.k8s.io/structured-merge-diff/v6` | Apache-2.0 | `sigs.k8s.io/structured-merge-diff/v6@v6.4.2` | https://github.com/kubernetes-sigs/structured-merge-diff/blob/v6.4.2/LICENSE |
@@ -357,7 +356,7 @@ SOFTWARE.
 
 ### github.com/getkin/kin-openapi
 
-_MIT — github.com/getkin/kin-openapi@v0.153.0_
+_MIT — github.com/getkin/kin-openapi@v0.154.0_
 
 #### LICENSE
 
@@ -6309,7 +6308,7 @@ _Apache-2.0 — go.opentelemetry.io/auto/sdk@v1.2.2_
 
 ### go.opentelemetry.io/contrib/bridges/otelslog
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/contrib/bridges/otelslog@v0.21.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/contrib/bridges/otelslog@v0.21.1_
 
 #### LICENSE
 
@@ -6549,7 +6548,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp
 
-_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.72.0_
+_Apache-2.0 / BSD-3-Clause — go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.73.0_
 
 #### LICENSE
 
@@ -8949,7 +8948,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### go.opentelemetry.io/proto/otlp
 
-_Apache-2.0 — go.opentelemetry.io/proto/otlp@v1.11.1_
+_Apache-2.0 — go.opentelemetry.io/proto/otlp@v1.12.0_
 
 #### LICENSE
 
@@ -9708,7 +9707,7 @@ http://www.apache.org/licenses/LICENSE-2.0
 
 ### golang.org/x/net
 
-_BSD-3-Clause — golang.org/x/net@v0.64.0_
+_BSD-3-Clause — golang.org/x/net@v0.65.0_
 
 #### LICENSE
 
@@ -9819,7 +9818,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### golang.org/x/sys/unix
 
-_BSD-3-Clause — golang.org/x/sys@v0.50.0_
+_BSD-3-Clause — golang.org/x/sys@v0.51.0_
 
 #### LICENSE
 
@@ -9856,7 +9855,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### golang.org/x/term
 
-_BSD-3-Clause — golang.org/x/term@v0.48.0_
+_BSD-3-Clause — golang.org/x/term@v0.49.0_
 
 #### LICENSE
 
@@ -9893,7 +9892,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### golang.org/x/text
 
-_BSD-3-Clause — golang.org/x/text@v0.44.0_
+_BSD-3-Clause — golang.org/x/text@v0.45.0_
 
 #### LICENSE
 
@@ -9967,7 +9966,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### google.golang.org/genproto/googleapis/api/httpbody
 
-_Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261202194610-22e8acf14972_
+_Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261208174415-ec42e8b014cb_
 
 #### LICENSE
 
@@ -10179,7 +10178,7 @@ _Apache-2.0 — google.golang.org/genproto/googleapis/api@v0.0.0-20261202194610-
 
 ### google.golang.org/genproto/googleapis/rpc
 
-_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261202194610-22e8acf14972_
+_Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261208174415-ec42e8b014cb_
 
 #### LICENSE
 
@@ -10391,7 +10390,7 @@ _Apache-2.0 — google.golang.org/genproto/googleapis/rpc@v0.0.0-20261202194610-
 
 ### google.golang.org/grpc
 
-_Apache-2.0 — google.golang.org/grpc@v1.85.0_
+_Apache-2.0 — google.golang.org/grpc@v1.86.0_
 
 #### LICENSE
 
@@ -10727,85 +10726,6 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-```
-
-### gopkg.in/yaml.v3
-
-_MIT — gopkg.in/yaml.v3@v3.0.1_
-
-#### LICENSE
-
-```text
-
-This project is covered by two different licenses: MIT and Apache.
-
-#### MIT License ####
-
-The following files were ported to Go from C files of libyaml, and thus
-are still covered by their original MIT license, with the additional
-copyright staring in 2011 when the project was ported over:
-
-    apic.go emitterc.go parserc.go readerc.go scannerc.go
-    writerc.go yamlh.go yamlprivateh.go
-
-Copyright (c) 2006-2010 Kirill Simonov
-Copyright (c) 2006-2011 Kirill Simonov
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-of the Software, and to permit persons to whom the Software is furnished to do
-so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-### Apache License ###
-
-All the remaining project files are covered by the Apache license:
-
-Copyright (c) 2011-2019 Canonical Ltd
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-
-```
-
-#### NOTICE
-
-```text
-Copyright 2011-2016 Canonical Ltd.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
 
 ```
 
@@ -12395,7 +12315,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### oras.land/oras-go/v2
 
-_Apache-2.0 — oras.land/oras-go/v2@v2.7.0_
+_Apache-2.0 — oras.land/oras-go/v2@v2.7.1_
 
 #### LICENSE
 

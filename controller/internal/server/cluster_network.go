@@ -213,19 +213,22 @@ func isContainedInPrivateAddressSpace(prefix netip.Prefix) bool {
 	return false
 }
 
-func (n resolvedClusterNetwork) validateControlPlaneVIP(vip string) error {
-	addr, err := netip.ParseAddr(vip)
+func (n resolvedClusterNetwork) validateAPIEndpoint(apiEndpoint string) error {
+	addr, err := netip.ParseAddr(apiEndpoint)
 	if err != nil {
-		return fmt.Errorf("invalid controlPlaneVIP %q: %w", vip, err)
+		return fmt.Errorf("invalid control-plane endpoint %q: %w", apiEndpoint, err)
 	}
 	if !addr.Is4() {
-		return fmt.Errorf("invalid controlPlaneVIP %q: must be an IPv4 address", vip)
+		return fmt.Errorf("invalid control-plane endpoint %q: must be an IPv4 address", apiEndpoint)
+	}
+	if !addr.IsGlobalUnicast() {
+		return newBadRequestErrorf("invalid control-plane endpoint %q: must be a routable unicast address", apiEndpoint)
 	}
 	for _, podPrefix := range n.podCIDRPrefixes {
 		if podPrefix.Contains(addr) {
 			return newBadRequestErrorf(
-				"controlPlaneVIP %q overlaps %s %q",
-				vip,
+				"control-plane endpoint %q overlaps %s %q",
+				apiEndpoint,
 				"network.podCIDR",
 				podPrefix,
 			)
@@ -233,8 +236,8 @@ func (n resolvedClusterNetwork) validateControlPlaneVIP(vip string) error {
 	}
 	if n.serviceCIDR.Contains(addr) {
 		return newBadRequestErrorf(
-			"controlPlaneVIP %q overlaps %s %q",
-			vip,
+			"control-plane endpoint %q overlaps %s %q",
+			apiEndpoint,
 			"network.serviceCIDR",
 			n.serviceCIDR,
 		)

@@ -112,6 +112,14 @@ jobs:
             go.work.sum
             **/go.sum
 
+      # With retries, so a proxy stream reset is not a red lane (#2428). The
+      # two packages the chart checks run `go test` in.
+      - name: Download Go modules
+        run: >-
+          hack/retry.sh go list -deps -test
+          ./controller/internal/controllerconfig ./cluster-api-provider-provisioned/hack
+          >/dev/null
+
       # One entry point covers linting, rendered-manifest validation, apiAuth,
       # tenant RBAC, and package-version assertions locally and in CI.
       - name: Check the chart

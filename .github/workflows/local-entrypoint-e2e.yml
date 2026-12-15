@@ -28,6 +28,8 @@ on:
       - controller/hack/backend-e2e-lib.sh
       # The entrypoint builds the node image, so this lane owns changes to it.
       - controller/hack/capd-kindest-node/**
+      # Pins the node image build reads (kubeadm, SPIRE, TPM plugin).
+      - make/tool-versions.mk
       # It reaches the node image, the management cluster and the bundle mirror
       # through these, so a change to any of them changes what this lane runs.
       - controller/Makefile.dev

@@ -38,6 +38,7 @@ func TestUnit_NicoSpiffeControllerReconcile(t *testing.T) {
 		deleting      bool
 		missingHostID bool
 		invalidHostID bool
+		emptyMethod   bool
 		wantErr       string
 		wantPath      string
 	}
@@ -93,6 +94,14 @@ func TestUnit_NicoSpiffeControllerReconcile(t *testing.T) {
 			ownerRef:      true,
 			missingHostID: true,
 		},
+		// A node on the metadata service runs no SPIRE agent; its Machine carries
+		// the annotation with an empty value, so there is no agent path to record
+		// even though the NicoMachine has a TPM hash.
+		"skips a node that runs no SPIRE agent": {
+			status:      nicov1.NicoMachineStatus{TpmEkPubHash: "hash-current", PrimaryDPUMachineID: "dpu-123"},
+			ownerRef:    true,
+			emptyMethod: true,
+		},
 		"rejects an invalid host ID": {
 			method:        config.SpireAttestationMethodTPM,
 			status:        nicov1.NicoMachineStatus{TpmEkPubHash: "hash-current"},
@@ -112,6 +121,9 @@ func TestUnit_NicoSpiffeControllerReconcile(t *testing.T) {
 			}
 			if params.invalidHostID {
 				machine.Annotations[keys.MachineHostID.String()] = "not-a-uuid"
+			}
+			if params.emptyMethod {
+				machine.Annotations[keys.MachineSpireAttestationMethod.String()] = ""
 			}
 			nicoMachine := newNicoMachineForSpiffeTest(params.status, params.ownerRef, params.deleting)
 			controller := newNicoSpiffeControllerForTest(t, machine, nicoMachine)

@@ -619,7 +619,8 @@ jobs:
     # 335 is the default suite timeout of 150 minutes plus 185. A stream that
     # sets suiteTimeoutMinutes in release/policy.yaml gets that plus the same
     # 185, which the matrix carries, so the job always outlasts the suite and
-    # its cleanup.
+    # its cleanup. A stream with kaps-bench recipes gets 20 more, for the
+    # kaps-insight review after the suite.
     #
     # tenant-gpu-runtime moves every clock out by the 65 minutes its two specs
     # may take, which the matrix carries as a second job timeout. Read from
@@ -811,6 +812,7 @@ jobs:
       FORGE_PERF_SUBNET_ID: ${{ vars.FORGE_PERF_SUBNET_ID }}
       FORGE_PERF_SSH_KEY_GROUP_ID: ${{ vars.FORGE_PERF_SSH_KEY_GROUP_ID }}
       FORGE_PERF_INSTANCE_TYPE_CPU_ID: ${{ vars.FORGE_PERF_INSTANCE_TYPE_CPU_ID }}
+      FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID: ${{ vars.FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID }}
       FORGE_PERF_CONTROL_PLANE_VIP: ${{ vars.FORGE_PERF_CONTROL_PLANE_VIP }}
       FORGE_PERF_JUMP_HOST: ${{ secrets.FORGE_PERF_JUMP_HOST }}
       # DSX_, the second provider. Its identifiers follow the same split as
@@ -1395,6 +1397,7 @@ jobs:
             "perf Forge subnet|FORGE_PERF_SUBNET_ID||FORGE_PERF_SUBNET_ID|FORGE_PERF_SUBNET_ID"
             "perf Forge SSH key group|FORGE_PERF_SSH_KEY_GROUP_ID||FORGE_PERF_SSH_KEY_GROUP_ID|FORGE_PERF_SSH_KEY_GROUP_ID"
             "perf CPU instance type|FORGE_PERF_INSTANCE_TYPE_CPU_ID||FORGE_PERF_INSTANCE_TYPE_CPU_ID|FORGE_PERF_INSTANCE_TYPE_CPU_ID"
+            "perf support instance type|FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID||FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID|FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID"
             "perf control plane VIP|FORGE_PERF_CONTROL_PLANE_VIP||FORGE_PERF_CONTROL_PLANE_VIP|FORGE_PERF_CONTROL_PLANE_VIP"
             "perf jump host|FORGE_PERF_JUMP_HOST|||"
             "stream environment|E2E_ENVIRONMENT|||"
@@ -1403,6 +1406,7 @@ jobs:
             "tenant control-plane nodes|E2E_TENANT_CONTROL_PLANE_NODES|||"
             "min worker ready percent|E2E_MIN_WORKER_READY_PERCENT|||"
             "worker readiness grace minutes|E2E_WORKER_READINESS_GRACE_MINUTES|||"
+            "node provisioning timeout minutes|E2E_NODE_PROVISIONING_TIMEOUT_MINUTES|||"
             "suite timeout minutes|SUITE_TIMEOUT_MINUTES|||"
             "kaps-bench recipes|E2E_KAPS_BENCH_RECIPES|||"
             "kaps-bench digest|KAPS_BENCH_DIGEST|||"
@@ -1507,7 +1511,7 @@ jobs:
                     source="qualification plan"
                   fi
                   ;;
-                E2E_MIN_WORKER_READY_PERCENT|E2E_WORKER_READINESS_GRACE_MINUTES)
+                E2E_MIN_WORKER_READY_PERCENT|E2E_WORKER_READINESS_GRACE_MINUTES|E2E_NODE_PROVISIONING_TIMEOUT_MINUTES)
                   if [ "${source}" = "workflow default" ] && [ "${value}" != "<unset>" ]; then
                     source="qualification plan"
                   fi
@@ -1660,6 +1664,92 @@ jobs:
             --junit controller/test/e2e/qualify-e2e.junit.xml \
             --stream "${{ matrix.stream }}"
 
+      # kaps-insight, the scale team's reader of kaps-bench results, explains
+      # each run the suite archived in kaps-bench-results.tar.gz: the KPI
+      # verdict, and for a check that failed, what in the code under test
+      # could have moved it. One folder per run it could review in
+      # controller/test/e2e/kaps-insight/, and each summary.md in the job
+      # summary. qualify-e2e.sh says how; this says when and with what.
+      #
+      # Advice, never a gate. The script carries on past a run it cannot
+      # review and ends 0; continue-on-error covers what it cannot catch, and
+      # timeout-minutes bounds a model or a host that does not answer. The
+      # matrix carries that bound, and the same minutes are in the job's
+      # timeout-minutes for a stream with recipes, so a slow review cannot run
+      # the job out of time and fail the stream. After the result is recorded
+      # and published, so a review can neither change nor delay what the
+      # stream qualified. !cancelled(), not the implicit success(), because a
+      # red suite is the run most worth explaining; a cancelled run has no
+      # outcome to explain, and its upload and teardown should not wait on one.
+      #
+      # Only a stream with kaps-bench recipes has runs to review, and a dry
+      # run has none. The image is on NVCR, which "Log in to NVCR" covers for
+      # exactly those streams.
+      #
+      # Every credential is optional. Without one, kaps-insight does without
+      # what it gives, and summary.md and junit.xml are written all the same:
+      #
+      #   KB_OPENSEARCH_URL, KB_OPENSEARCH_USER, KB_OPENSEARCH_PASS
+      #       kaps-bench's own secrets, read here: the earlier runs a failed
+      #       one is compared with.
+      #   KAPS_INSIGHT_INFERENCE_KEY (secret)
+      #       the model that explains a failed check.
+      #   github.token
+      #       this repository's commits, for the code range.
+      #
+      # Each is passed under the name kaps-insight reads, and scoped to the
+      # stream's recipes as the suite's are, so no other stream hands this
+      # step anything.
+      #
+      # SSA_ISSUER is here for withhold alone, as it is on "Withhold
+      # credentials from the run log": the script scrubs it out of each
+      # review, with the jump hosts the job already sets, and never passes it
+      # to kaps-insight.
+      - name: Review the kaps-bench runs
+        if: ${{ !cancelled() && env.DRY_RUN != 'true' && env.E2E_KAPS_BENCH_RECIPES != '' }}
+        continue-on-error: true
+        timeout-minutes: ${{ matrix.kaps_insight_timeout_minutes }}
+        shell: bash
+        env:
+          OPENSEARCH_URL: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_URL || '' }}
+          OPENSEARCH_USERNAME: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_USER || '' }}
+          OPENSEARCH_PASSWORD: ${{ matrix.kaps_bench_recipes != '' && secrets.KB_OPENSEARCH_PASS || '' }}
+          INFERENCE_KEY: ${{ matrix.kaps_bench_recipes != '' && secrets.KAPS_INSIGHT_INFERENCE_KEY || '' }}
+          GITHUB_TOKEN: ${{ matrix.kaps_bench_recipes != '' && github.token || '' }}
+          SSA_ISSUER: ${{ secrets.SSA_ISSUER }}
+        run: release/hack/qualify-e2e.sh kaps-insight
+
+      # A review whose run failed, or whose verdict is fail or incomplete, is
+      # announced in the run's thread, as every other qualification event is,
+      # and only when the run announces itself. The values come from the
+      # reviews withhold has already scrubbed. Both steps' minutes are in the
+      # job's timeout-minutes, as the review's are.
+      - name: Read the kaps-insight reviews for Slack
+        id: review-note
+        if: ${{ !cancelled() && env.NOTIFY == 'true' && env.DRY_RUN != 'true' && env.E2E_KAPS_BENCH_RECIPES != '' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          note="$(go run ./release/cmd/qualify review-note controller/test/e2e/kaps-insight)"
+          [ -z "${note}" ] || printf '%s\n' "${note}" >> "${GITHUB_OUTPUT}"
+
+      - name: Announce the kaps-insight review
+        if: ${{ !cancelled() && steps.review-note.outputs.verdict != '' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/notify
+        with:
+          event: qualification:kpi-review
+          token: ${{ secrets.NOTIFY_SLACK_BOT_TOKEN }}
+          data: |
+            stream=${{ matrix.stream }}
+            verdict=${{ steps.review-note.outputs.verdict }}
+            recipes=${{ steps.review-note.outputs.recipes }}
+            failed=${{ steps.review-note.outputs.failed }}
+            hypothesis=${{ steps.review-note.outputs.hypothesis }}
+
       # The Ginkgo log carries every phase boundary, remote command and
       # failure. An hour-long run is worth more than a scroll-back in the job
       # view, and a green one is the reference for diagnosing the next red
@@ -1687,6 +1777,14 @@ jobs:
       # re-run's upload does not collide with the first attempt's.
       #
       # kaps-bench-results.tar.gz is kaps-bench's output dir, redacted on the runner before it is written.
+      #
+      # kaps-insight/<run id>/ is kaps-insight's review of each kaps-bench run
+      # it could review. The review step scrubs each one in its temp folder
+      # and only then moves it here, so an upload after that step was
+      # cancelled or timed out finds nothing unscrubbed. Only summary.md and
+      # junit.xml: brief.json and explanations.json, what it read about other
+      # runs from OpenSearch and the model's answers in full, stay on the
+      # runner.
       - name: Upload the run log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1699,6 +1797,8 @@ jobs:
             controller/test/e2e/tenant-diagnostics.json
             controller/test/e2e/site-cluster-state.txt
             controller/test/e2e/kaps-bench-results.tar.gz
+            controller/test/e2e/kaps-insight/*/summary.md
+            controller/test/e2e/kaps-insight/*/junit.xml
             controller/test/e2e/site-bundle*
             qualify-result.json
             ${{ runner.temp }}/run-inputs.txt

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -65,9 +64,7 @@ func validatePostReadyNodeOperations(test *tenantTest) {
 		tenantClient := expectSucceed(test.tenantClients.GetClient(ctx, test.cluster.Name))
 		previousRenewTime := expectSucceed(nodeLeaseRenewTime(ctx, tenantClient, worker.Name))
 
-		Expect(test.cluster.ControlPlaneVIP).NotTo(BeNil(), "CAPD cluster should report its control-plane VIP")
-		vip := strings.TrimSpace(*test.cluster.ControlPlaneVIP)
-		Expect(vip).NotTo(BeEmpty(), "CAPD cluster should report a non-empty control-plane VIP")
+		vip := expectSucceed(controlPlaneVIP(test))
 		input := struct {
 			Server string `json:"server"`
 		}{Server: "https://" + net.JoinHostPort(vip, "6443")}

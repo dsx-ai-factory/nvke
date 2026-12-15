@@ -15,7 +15,7 @@
 #   3. start that vTPM plumbing before `spire-agent` and `nvke-agent`, so the controller
 #      preflight sees a SPIFFE-enabled node whose TPM identity is already ready
 
-ARG KINDEST_NODE_TAG=v1.36.4
+ARG KINDEST_NODE_TAG=v1.37.0
 ARG CAPD_BASE_PLATFORM=linux/arm64
 # build-image.sh points this at the Docker Hub mirror when one is configured.
 ARG KINDEST_NODE_IMAGE=docker.io/kindest/node
@@ -57,6 +57,25 @@ RUN set -eux; \
     test -x /usr/bin/kubeadm; \
     mv /usr/bin/kubeadm /usr/bin/kubeadm.real; \
     ln -s /usr/local/sbin/kubeadm-systemverification-shim /usr/bin/kubeadm
+
+# Swap in the release kubeadm when it is a newer patch of the base's: kubeadm
+# cannot upgrade a cluster past its own version.
+ARG CAPD_KUBEADM_VERSION=
+ARG CAPD_KUBEADM_SHA256_AMD64=
+ARG CAPD_KUBEADM_SHA256_ARM64=
+RUN set -eux; \
+    base="$(/usr/bin/kubeadm.real version -o short)"; \
+    want="${CAPD_KUBEADM_VERSION}"; \
+    if [ -n "${want}" ] && [ "${want%.*}" = "${base%.*}" ] && \
+       [ "$(printf '%s\n' "${base}" "${want}" | sort -V | tail -n 1)" != "${base}" ]; then \
+      arch="$(dpkg --print-architecture)"; \
+      case "${arch}" in amd64) sum="${CAPD_KUBEADM_SHA256_AMD64}" ;; arm64) sum="${CAPD_KUBEADM_SHA256_ARM64}" ;; esac; \
+      curl -fsSL --retry 5 --retry-all-errors -o /tmp/kubeadm "https://dl.k8s.io/release/${want}/bin/linux/${arch}/kubeadm"; \
+      echo "${sum}  /tmp/kubeadm" | sha256sum -c -; \
+      install -m 0755 /tmp/kubeadm /usr/bin/kubeadm.real; \
+      rm /tmp/kubeadm; \
+    fi; \
+    /usr/bin/kubeadm.real version -o short
 
 # node-agent uses `cloud-init status` as its bootstrap completion contract.
 # nico-containers mocks cloud init by creating files and executing commands
@@ -283,16 +302,20 @@ RUN set -eux; \
 # tries each host in turn and falls back to `server`, so a host that does not
 # resolve costs one failed dial. The hosts.toml contents are echoed into the build
 # log; a pull that goes to upstream at dial-up speed is otherwise invisible.
+# containerd reads certs.d under the host an image reference names, and charts
+# such as Bitnami's postgresql name registry-1.docker.io rather than docker.io,
+# so that host gets the same file.
 ARG NKE_E2E_DOCKERHUB_MIRROR=
 RUN set -eu; \
     mirror_block() { \
       [ -n "${NKE_E2E_DOCKERHUB_MIRROR}" ] || return 0; \
       printf '[host."https://%s"]\n  capabilities = ["pull", "resolve"]\n\n' "${NKE_E2E_DOCKERHUB_MIRROR}"; \
     }; \
-    mkdir -p /etc/containerd/certs.d/docker.io /etc/containerd/certs.d/registry.k8s.io; \
+    mkdir -p /etc/containerd/certs.d/docker.io /etc/containerd/certs.d/registry-1.docker.io /etc/containerd/certs.d/registry.k8s.io; \
     { printf 'server = "https://registry-1.docker.io"\n\n'; mirror_block; \
       printf '[host."http://registry-mirror:5000"]\n  capabilities = ["pull", "resolve"]\n'; } \
       > /etc/containerd/certs.d/docker.io/hosts.toml; \
+    cp /etc/containerd/certs.d/docker.io/hosts.toml /etc/containerd/certs.d/registry-1.docker.io/hosts.toml; \
     { printf 'server = "https://registry.k8s.io"\n\n'; mirror_block; \
       printf '[host."http://registry-k8s-mirror:5000"]\n  capabilities = ["pull", "resolve"]\n'; } \
       > /etc/containerd/certs.d/registry.k8s.io/hosts.toml; \

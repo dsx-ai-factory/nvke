@@ -178,3 +178,33 @@ waivers:
     owner: "Nathan Herz"
     review: "2027-06-04"
     baseline: "controller/api/v0.0.75"
+  - change: "object_removed"
+    path: "$.components.schemas['CloudInitFile']"
+    property: "x-fern-ignore"
+    reason: >
+      Publishes CloudInitFile in the docs so NICo node pools can use it for bootstrapFiles.
+      The schema is unchanged on the wire; no consumer adapts.
+    owner: "Miancheng Lin"
+    review: "2027-06-07"
+    baseline: "controller/api/v0.0.76"
+  - change: "property_added"
+    path: "$.components.schemas['SelfAdoptClusterRequest']"
+    property: "required"
+    reason: >
+      `spireAttestationMethod` becomes required on POST
+      /clusters/self-adopt. It says how the nodes being adopted already attest. It was previously taken from the
+      adopting controller's own nodeAgent.spireAttestationMethod, which may not be the same attestation type. The endpoint is x-fern-ignore and is not part of the
+      published client surface; its only in-tree caller is internal e2e tests.
+    owner: "Jonathan Meier"
+    review: "2027-06-14"
+    baseline: "controller/api/v0.0.82"
+  - change: "property_added"
+    path: "$.components.schemas['Node']"
+    property: "required"
+    reason: >
+      `spireAttestationMethod` becomes required on Node. Every node already
+      carries one: the column admits only tpm, joinToken and dsxImds, so the
+      field was never absent and no response changes.
+    owner: "Jonathan Meier"
+    review: "2027-06-15"
+    baseline: "controller/api/v0.0.82"

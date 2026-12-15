@@ -27,6 +27,8 @@ import (
 
 const (
 	runtimeManagerLeaderElectionID = "controller.nke.nvidia.com"
+	managementClientQPS            = float32(50)
+	managementClientBurst          = 100
 )
 
 type AddToSchemeFunc func(scheme *runtime.Scheme) error
@@ -58,6 +60,10 @@ func NewRuntimeClient(addToSchemes ...AddToSchemeFunc) (client.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to build Kubernetes config: %w", err)
 	}
+	// Concurrent Machine deletion polls and hook releases share this client.
+	// The client-go defaults (5 QPS, burst 10) can starve short-lived writes.
+	config.QPS = managementClientQPS
+	config.Burst = managementClientBurst
 
 	return client.New(config, client.Options{Scheme: scheme})
 }

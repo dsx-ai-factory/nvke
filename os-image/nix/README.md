@@ -66,9 +66,10 @@ arrives as an empty directory, and the builder's own state and output
 directories are left out.
 The first build takes longer; later builds reuse a persistent disk containing
 the Nix store and compiler/download caches.
-The builder copies top-level artifacts, replacing same-named files such as
-`nvke-agent.deb`, and synchronizes `debs/` with deletion of stale packages.
-Unrelated files outside `debs/` are preserved. See the [module README](../README.md)
+The builder copies top-level files back, replacing same-named ones, and
+replaces `debs/` with the signed suite `fetch-artifacts.sh` published, deleting
+files an earlier build left there. Unrelated files outside `debs/` are
+preserved. See the [module README](../README.md)
 for how this fits into an OS image build and for `check-deps`.
 
 `os-image/flake.nix` is the Nix configuration; `flake.lock` pins its dependencies.
@@ -149,6 +150,10 @@ link against the host's glibc. Both lists come from `nix/build-tools.nix`; the
 shell adds podman, which the VM gets from its podman module. The VM's base
 system is not part of the shell. On macOS this is the shell the stock builder's
 guest runs the build in.
+
+`build-tools.nix` includes reprepro, gnupg and dpkg, which
+[`nvke-os publish`](../README.md#publish-the-local-apt-repository) runs to build
+and sign an apt repository.
 
 ## How the builder produces Ubuntu-compatible binaries
 

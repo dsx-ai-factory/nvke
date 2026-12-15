@@ -438,55 +438,92 @@ func TestKapsBenchSetupRunsOnce(t *testing.T) {
 }
 
 func TestInstallPrometheus(t *testing.T) {
-	const crd = "customresourcedefinition.apiextensions.k8s.io/prometheuses.monitoring.coreos.com"
+	const (
+		crd      = "echo customresourcedefinition.apiextensions.k8s.io/prometheuses.monitoring.coreos.com"
+		cr       = "echo prometheus.monitoring.coreos.com/prometheus-kube-prometheus-prometheus"
+		getCRD   = "get crd prometheuses.monitoring.coreos.com --ignore-not-found -o name"
+		getCR    = "get prometheuses.monitoring.coreos.com --namespace monitoring -o name"
+		wait     = "wait prometheuses.monitoring.coreos.com --all --namespace monitoring --for=condition=Available --timeout 5m0s"
+		listPods = "get pods --namespace monitoring --selector app.kubernetes.io/name=prometheus,app.kubernetes.io/managed-by=prometheus-operator -o json"
+		pending  = `printf '%s\n' '{"items":[{"metadata":{"name":"prometheus-prometheus-kube-prometheus-prometheus-0"},` +
+			`"status":{"phase":"Pending","conditions":[{"type":"Ready","status":"False","reason":"ContainersNotReady"}],` +
+			`"containerStatuses":[{"name":"prometheus","state":{"waiting":{"reason":"ImagePullBackOff"}}}]}}]}'`
+	)
 	tests := []struct {
-		name     string
-		kubectl  string
-		helm     string
-		installs bool
-		expected []string
+		name                  string
+		crd, prometheus, wait string
+		pods, helm            string
+		installs              bool
+		calls, expected       []string
 	}{
-		{name: "no Prometheus on the tenant", installs: true},
-		{name: "a Prometheus already on the tenant", kubectl: "echo " + crd},
+		{name: "no Prometheus on the tenant", prometheus: cr, installs: true, calls: []string{getCRD, getCR, wait}},
+		{name: "a Prometheus already on the tenant", crd: crd, prometheus: cr, calls: []string{getCRD, getCR, wait}},
 		{
 			name:     "kubectl cannot reach the tenant",
-			kubectl:  "echo 'error: You must be logged in to the server (Unauthorized)' >&2; exit 1",
+			crd:      "echo 'error: You must be logged in to the server (Unauthorized)' >&2; exit 1",
+			calls:    []string{getCRD},
 			expected: []string{"kubectl get crd prometheuses.monitoring.coreos.com --ignore-not-found -o name: exit status 1", "(Unauthorized)"},
 		},
 		{
 			name:     "helm fails the install",
 			helm:     "echo 'Error: INSTALLATION FAILED: context deadline exceeded' >&2; exit 1",
 			installs: true,
+			calls:    []string{getCRD},
 			expected: []string{"helm install prometheus kube-prometheus-stack", "INSTALLATION FAILED"},
+		},
+		{
+			name:     "the CRD is there but no Prometheus in monitoring",
+			crd:      crd,
+			calls:    []string{getCRD, getCR},
+			expected: []string{"no Prometheus in namespace monitoring"},
+		},
+		{
+			name:       "Prometheus never becomes Available",
+			prometheus: cr,
+			wait:       "echo 'error: timed out waiting for the condition on prometheuses/prometheus-kube-prometheus-prometheus' >&2; exit 1",
+			pods:       pending,
+			installs:   true,
+			calls:      []string{getCRD, getCR, wait, listPods},
+			expected: []string{
+				"kubectl " + wait + ": exit status 1", "timed out waiting for the condition",
+				"prometheus-prometheus-kube-prometheus-prometheus-0 phase Pending, ready false",
+				"Ready=False ContainersNotReady", "container prometheus waiting ImagePullBackOff",
+			},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Log("Doing: kubectl and helm stand-ins on PATH that record their arguments in the run dir")
-			record := `printf '%s\n' "$@" > "${HOME}/${0##*/}.args"` + "\n"
-			t.Setenv("PATH", writeTools(t, map[string]string{"kubectl": record + tc.kubectl, "helm": record + tc.helm}))
+			kubectl := `printf '%s\n' "$*" >> "${HOME}/kubectl.calls"` + "\n" +
+				`case "$1 $2" in` + "\n" +
+				`"get crd") ` + tc.crd + " ;;\n" +
+				`"get prometheuses.monitoring.coreos.com") ` + tc.prometheus + " ;;\n" +
+				`"wait prometheuses.monitoring.coreos.com") ` + tc.wait + " ;;\n" +
+				`"get pods") ` + tc.pods + " ;;\n" +
+				"esac\n"
+			helm := `printf '%s\n' "$@" > "${HOME}/helm.args"` + "\n" + tc.helm
+			t.Setenv("PATH", writeTools(t, map[string]string{"kubectl": kubectl, "helm": helm}))
 			run := &tenantToolRun{dir: t.TempDir()}
-			args := func(tool string) []string {
-				b, err := os.ReadFile(filepath.Join(run.dir, tool+".args"))
-				require.NoError(t, err)
-				return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-			}
 
 			err := installPrometheus(t.Context(), run)
-			t.Log("Testing: the tenant is asked for the Prometheus Operator's CRD first")
-			require.Equal(t, []string{"get", "crd", "prometheuses.monitoring.coreos.com", "--ignore-not-found", "-o", "name"}, args("kubectl"))
+			t.Log("Testing: kubectl asks for the CRD first, then waits for the Prometheus on either path")
+			calls, readErr := os.ReadFile(filepath.Join(run.dir, "kubectl.calls"))
+			require.NoError(t, readErr)
+			require.Equal(t, tc.calls, strings.Split(strings.TrimSuffix(string(calls), "\n"), "\n"))
 			if tc.installs {
 				values := filepath.Join(run.dir, "kube-prometheus-stack-values.yaml")
 				t.Log("Testing: with no CRD, helm installs the release kaps-bench expects and never upgrades one")
+				helmArgs, helmErr := os.ReadFile(filepath.Join(run.dir, "helm.args"))
+				require.NoError(t, helmErr)
 				require.Equal(t, []string{
 					"install", "prometheus", "kube-prometheus-stack",
 					"--repo", "https://prometheus-community.github.io/helm-charts", "--version", "76.5.0",
 					"--namespace", "monitoring", "--create-namespace",
 					"--values", values,
 					"--wait", "--timeout", "10m0s",
-				}, args("helm"))
-				written, readErr := os.ReadFile(values)
-				require.NoError(t, readErr)
+				}, strings.Split(strings.TrimSuffix(string(helmArgs), "\n"), "\n"))
+				written, valuesErr := os.ReadFile(values)
+				require.NoError(t, valuesErr)
 				require.Equal(t, kubePrometheusStackValues, written)
 			} else {
 				t.Log("Testing: helm is never run, so a Prometheus already there is left as it is")
@@ -496,7 +533,7 @@ func TestInstallPrometheus(t *testing.T) {
 				require.NoError(t, err)
 				return
 			}
-			t.Log("Testing: the error names the command and carries its output")
+			t.Log("Testing: the error names the command or namespace and carries what went wrong")
 			for _, want := range tc.expected {
 				require.ErrorContains(t, err, want)
 			}

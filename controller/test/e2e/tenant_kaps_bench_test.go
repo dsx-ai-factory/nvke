@@ -9,6 +9,7 @@ import (
 	"compress/gzip"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -41,8 +42,12 @@ const (
 	prometheusNamespace = "monitoring"
 	// prometheusInstallTimeout is how long helm waits for kube-prometheus-stack to become ready.
 	prometheusInstallTimeout = 10 * time.Minute
-	// prometheusSpecTimeout bounds the Prometheus spec, leaving helm time to report its own timeout.
-	prometheusSpecTimeout = prometheusInstallTimeout + 5*time.Minute
+	// prometheusReadyTimeout is how long kubectl waits for Prometheus to be Available.
+	prometheusReadyTimeout = 5 * time.Minute
+	// prometheusSpecTimeout bounds the Prometheus spec, leaving helm and kubectl time to report timeouts.
+	prometheusSpecTimeout = prometheusInstallTimeout + prometheusReadyTimeout + 2*time.Minute
+	// prometheusPodSelector matches the pods the Prometheus Operator runs for each Prometheus.
+	prometheusPodSelector = "app.kubernetes.io/name=prometheus,app.kubernetes.io/managed-by=prometheus-operator"
 	// kapsBenchComponent and kapsBenchComponentRepo name the code a published run measured, with its commit.
 	kapsBenchComponent     = "nvke"
 	kapsBenchComponentRepo = "https://github.com/dsx-ai-factory/nvke"
@@ -64,16 +69,16 @@ type kapsBenchSetup struct {
 	err  error
 }
 
-// validateTenantKapsBench installs Prometheus on a tenant that has none, then runs each recipe as its own spec.
+// validateTenantKapsBench installs Prometheus on a tenant that has none and waits for it, then runs each recipe.
 func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 	labels := Label("kaps-bench")
-	It("installs Prometheus on the tenant unless it has one", func(ctx context.Context) {
+	It("installs Prometheus on the tenant unless it has one and waits for it to be Available", func(ctx context.Context) {
 		skipAfterFailure(failed)
 		// Ginkgo's spec context carries no deadline, so this one lets a capped token be reported.
 		tokenCtx, cancel := context.WithTimeout(ctx, prometheusSpecTimeout)
 		defer cancel()
 		tools := newTenantToolRun(tokenCtx, test, prometheusSpecTimeout+5*time.Minute, "Prometheus install admin token")
-		By("Installing kube-prometheus-stack into namespace monitoring unless the tenant has a Prometheus")
+		By("Installing kube-prometheus-stack into namespace monitoring unless the tenant has a Prometheus, then waiting for it to be Available")
 		Expect(installPrometheus(ctx, tools)).To(Succeed(), "the tenant should have a Prometheus for kaps-bench")
 	}, labels, NodeTimeout(prometheusSpecTimeout))
 	var setup kapsBenchSetup
@@ -162,7 +167,7 @@ func countReadyWorkersInCluster(ctx context.Context, test *tenantTest) (int, err
 	return ready, nil
 }
 
-// installPrometheus installs kube-prometheus-stack with helm unless the tenant has the Prometheus CRD.
+// installPrometheus installs kube-prometheus-stack unless the tenant has its CRD, then waits for it.
 func installPrometheus(ctx context.Context, r *tenantToolRun) error {
 	crd, err := r.output(ctx, "kubectl", "get", "crd", "prometheuses.monitoring.coreos.com", "--ignore-not-found", "-o", "name")
 	if err != nil {
@@ -170,13 +175,60 @@ func installPrometheus(ctx context.Context, r *tenantToolRun) error {
 	}
 	if crd != "" {
 		GinkgoLogr.Info("the tenant already has a Prometheus, so none is installed", "crd", crd)
-		return nil
+	} else {
+		values := filepath.Join(r.dir, "kube-prometheus-stack-values.yaml")
+		if err := os.WriteFile(values, kubePrometheusStackValues, 0o600); err != nil {
+			return fmt.Errorf("writing the kube-prometheus-stack values: %w", err)
+		}
+		if err := r.try(ctx, r.dir, "helm", prometheusInstallArgs(values)...); err != nil {
+			return err
+		}
 	}
-	values := filepath.Join(r.dir, "kube-prometheus-stack-values.yaml")
-	if err := os.WriteFile(values, kubePrometheusStackValues, 0o600); err != nil {
-		return fmt.Errorf("writing the kube-prometheus-stack values: %w", err)
+	return waitForPrometheus(ctx, r)
+}
+
+// waitForPrometheus returns once each Prometheus in the namespace is Available, all its pods Ready.
+func waitForPrometheus(ctx context.Context, r *tenantToolRun) error {
+	found, err := r.output(ctx, "kubectl", "get", "prometheuses.monitoring.coreos.com", "--namespace", prometheusNamespace, "-o", "name")
+	if err != nil {
+		return err
 	}
-	return r.try(ctx, r.dir, "helm", prometheusInstallArgs(values)...)
+	if found == "" {
+		return fmt.Errorf("no Prometheus in namespace %s, where kaps-bench looks for one", prometheusNamespace)
+	}
+	if err := r.try(ctx, r.dir, "kubectl", prometheusWaitArgs()...); err != nil {
+		return fmt.Errorf("%w\nPrometheus pods in namespace %s:\n%s", err, prometheusNamespace, prometheusPodStatus(ctx, r))
+	}
+	return nil
+}
+
+// prometheusWaitArgs returns kubectl's arguments to wait for each Prometheus to be Available.
+func prometheusWaitArgs() []string {
+	return []string{
+		"wait", "prometheuses.monitoring.coreos.com", "--all", "--namespace", prometheusNamespace,
+		"--for=condition=Available", "--timeout", prometheusReadyTimeout.String(),
+	}
+}
+
+// prometheusPodStatus returns each Prometheus pod's phase and what keeps it from being Ready.
+func prometheusPodStatus(ctx context.Context, r *tenantToolRun) string {
+	out, err := r.output(ctx, "kubectl", "get", "pods", "--namespace", prometheusNamespace, "--selector", prometheusPodSelector, "-o", "json")
+	if err != nil {
+		return err.Error()
+	}
+	var pods corev1.PodList
+	if err := json.Unmarshal([]byte(out), &pods); err != nil {
+		return fmt.Sprintf("decoding the Prometheus pods: %v", err)
+	}
+	if len(pods.Items) == 0 {
+		return "none"
+	}
+	lines := make([]string, 0, len(pods.Items))
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		lines = append(lines, fmt.Sprintf("%s phase %s, ready %t%s", pod.Name, pod.Status.Phase, podReady(pod), podDetails(pod)))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // prometheusInstallArgs returns helm's arguments for the release, chart and values kaps-bench expects.

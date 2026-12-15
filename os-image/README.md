@@ -29,7 +29,7 @@ consumers whose other software pins that release — see `UBUNTU_RELEASE` under
 | `docs/full-disk-encryption.md` | FDE variant: build, verify, failure modes |
 | `demo-fde.sh` | Runs the host-FDE acceptance scenarios against a built image |
 | `cmd/nvke-os-image-check` | Connectivity checker (Go) |
-| `cmd/nvke-os`, `cmd/nvke-os-node` | Image CLI and its node-side subset (Go, skeleton) |
+| `cmd/nvke-os`, `cmd/nvke-os-node` | Image CLI and its node-side subset (Go): `nvke-os` has [`publish`](#publish-the-local-apt-repository), and `nvke-os-node` has no build-only verb |
 
 ## Build the OS image
 
@@ -43,6 +43,7 @@ Common prerequisites for image builds:
 | `qemu-system-x86_64` or `qemu-system-aarch64`, `qemu-img`, `cloud-localds`, `swtpm`, OVMF/AAVMF | any | via your package manager |
 | `xorriso`, `p7zip-full` (`7z`) | any | via your package manager |
 | `dpkg-dev` (`dpkg-deb`, `dpkg-scanpackages`) | any | via your package manager |
+| `reprepro`, `gnupg` (`gpg`) | any | host builds: via your package manager; Nix VM builds bring their own from [nix/build-tools.nix](nix/build-tools.nix) |
 
 Package-builder prerequisites depend on the selected mode:
 
@@ -191,20 +192,24 @@ particular Mac/QEMU combination still needs live validation. Apple Silicon macOS
 host Packer/ISO tools. The boot scripts also need `cloud-localds`, SSH and, for
 smoke tests, `timeout`.
 Run `make -C os-image test-qemu` for the selection and build-entrypoint tests
-and the macOS package-build driver tests, none of which boots a VM.
+and both package-build drivers' tests, none of which boots a VM.
 
-The build checks package-builder prerequisites before starting Packer — Go for
-host builds, Nix for VM builds; `make -C os-image/packer check-deps ARCH=arm64`
+The build checks package-builder prerequisites before starting Packer — Go,
+reprepro, gpg and dpkg-deb for host builds, Nix for VM builds;
+`make -C os-image/packer check-deps ARCH=arm64`
 runs that check on its own. The agent package uses nfpm, pinned in
 `make/tool-versions.mk`.
 
 `nvke-agent` is built as a Debian package from this checkout's `agent/` source
-using `make -C agent deb-<arch>` and installed with dpkg during provisioning.
+using `make -C agent deb-<arch>`, published into the build's signed suite, and
+installed with apt from the [build-only source](#the-builds-apt-repository)
+during provisioning.
 Host package builds require Linux matching the target architecture with cgo
 enabled, as required by the agent package's libc linkage check. Nix mode supplies
 that Linux environment and toolchain inside the VM. The package owns the agent, updater,
 and both systemd units. Startup is deferred during the bake with
-`NKE_AGENT_SKIP_START=1`; a systemd drop-in preserves the image's SPIRE ordering
+`NKE_AGENT_SKIP_START=1`, which apt passes on to the package's maintainer
+scripts; a systemd drop-in preserves the image's SPIRE ordering
 and socket wait across package upgrades.
 The baked agent is whatever your checkout says — no prebuilt artifact is
 pulled. To bake a released agent, check out its `vX.Y.Z` tag first.
@@ -220,7 +225,8 @@ Open vSwitch is NVIDIA's DOCA build, `doca-openvswitch-switch`, in kernel mode,
 not Ubuntu's `openvswitch-switch`. Its debs come from NVIDIA's DOCA apt
 repository through [`packages/doca-ovs/`](packages/doca-ovs/), pinned per Ubuntu
 release and architecture by SHA-256 in its lock, and provisioning installs them
-from the image's local repo. Nodes never contact the DOCA repository. Changing
+from the build-only source. They do not ship in the image's own repository,
+which holds only the Kubernetes catalog. Nodes never contact the DOCA repository. Changing
 the OVS version means building a new image; it is never upgraded in place.
 
 Both variants install Ubuntu's NVIDIA-tuned kernel (`kernel.package` in
@@ -256,6 +262,54 @@ preserves its basename, and verifies that the copied publication bytes are
 identical. By default, the Makefile exports `PACKER_CACHE_DIR` under the ignored
 `packer/iso-cache/` tree so Packer's build/download cache does not dirty the
 checkout; callers may override that directory without changing the recipe.
+
+### The build's apt repository
+
+The bake takes NVKE's own debs from one signed apt suite. `fetch-artifacts.sh`
+builds every package into a scratch directory, then publishes them all with
+[`nvke-os publish`](#publish-the-local-apt-repository) as the suite
+`nvke-<version>` at `packer/artifacts/debs`. `<version>` is `VERSION` when it
+is set, else the checkout's `git describe --tags --always --dirty --match 'v*'`.
+The suite's `kubernetes` component is the Kubernetes catalog, and `main` holds
+every other deb. Before it builds anything, the script checks that `reprepro`,
+`gpg` and `dpkg-deb` are on `PATH`; it builds `nvke-os` itself, with
+`CGO_ENABLED=0`. External runners get the same tree from the composer
+described under [Direct Packer interface](#direct-packer-interface).
+
+The signature is not provenance. Each publish signs with a fresh key that is
+then discarded ([Signing](#signing)), and the public key travels in the same
+`debs/` tree it verifies. So apt's check shows the tree is whole and
+consistent, but anyone who can change the tree can re-sign it and swap the key.
+A key held outside the build is
+[#2612](https://github.com/dsx-ai-factory/nvke/issues/2612).
+
+`provision.sh` fails unless the uploaded `debs/dists` holds exactly one suite,
+and uses that suite twice:
+
+- **The build-only source.** The guest serves the uploaded suite with
+  python3's `http.server` on `127.0.0.1`, on a port picked at run time, and
+  adds `/etc/apt/sources.list.d/nvke-build.list` for its `main` component,
+  `signed-by` the suite's key. apt installs `nvke-agent`, `nvke-node-identity`,
+  `spire-agent`, `doca-openvswitch-switch` and, when `main` offers any, the
+  Calico manifests package of its newest Calico stream by version, from it,
+  then `nvke-node-sysconfig`, which has to
+  follow DOCA, and `nvke-node-boot`, with their other dependencies from the
+  build's Ubuntu source. A missing one of these fails the build. Once the
+  [image tests](docs/ubuntu-snapshot.md#image-tests) have run, provisioning
+  stops the server and removes `nvke-build.list`, both before it rebuilds the
+  image's apt lists, so no node carries a source that points at the build.
+  An exit trap does both if provisioning fails before then.
+- **The signed catalog in the image.** Provisioning installs the `kubernetes`
+  component, with the suite's signed `Release`, `InRelease` and `Release.gpg`,
+  under `/usr/lib/nvke/debs`, and the suite's public key at
+  `/usr/share/keyrings/nvke-archive-keyring.gpg`.
+  `/etc/apt/sources.list.d/nke-local.list` names the catalog as a `file:`
+  source, `signed-by` that keyring, so apt checks its signature, and the
+  image's apt lists index this source alone.
+  `/etc/apt/preferences.d/90-nvke-catalog.pref` pins the catalog at 90. Below
+  100, apt installs a catalog package by name, such as the Kubernetes stream
+  `nvke-agent` asks for at cluster create, but never upgrades an installed
+  package from it.
 
 ### Direct Packer interface
 
@@ -308,7 +362,17 @@ packages. Its sibling `materials/` directory must contain:
 
 - `installer-iso`, the prepared installer ISO;
 - `image-inputs`, a tar archive whose root contains the same prepared files that Make
-  stages in `packer/artifacts/`.
+  stages in `packer/artifacts/`: `debs/`, the tree `nvke-os publish` built
+  for the image's architecture, and the seven provisioning files listed under
+  `--source-files-dir` below. It holds no `nvke-agent.deb` and no flat
+  `Packages` index; the agent is in the suite.
+
+This `image-inputs` layout is a breaking interface change for direct Packer
+callers. An archive in the earlier layout, with `nvke-agent.deb` at its root and
+a flat `debs/Packages` index, still passes `packer validate` and the digest
+check: nothing reads its contents until `provision.sh`, after the unattended
+install, fails with `expected one suite under .../debs/dists, found 0`. Build
+the archive with this checkout's `compose-image-inputs.py`.
 
 The explicit `architecture` is the caller's requested build intent, while the
 two manifest records are the independently authenticated material facts. Packer
@@ -403,7 +467,8 @@ packer/scripts/compose-image-inputs.py \
   --materials-dir /run/nke-image/materials \
   --source-files-dir files \
   --output /run/nke-image/image-inputs.tar \
-  --source-date-epoch "$SOURCE_DATE_EPOCH"
+  --source-date-epoch "$SOURCE_DATE_EPOCH" \
+  --version "$VERSION"
 
 packer/scripts/patch-installer-iso.sh \
   /run/nke-image/materials/ubuntu-installer.iso \
@@ -423,11 +488,29 @@ only the resulting `.deb` files with
 `packages/doca-ovs` also needs `UBUNTU_SERIES`: DOCA builds each Ubuntu release
 separately and its filenames do not say which, so the composer cannot catch a
 `doca-ovs` binding fetched for the wrong release.
-The composer regenerates `Packages` itself. The SPIRE binding must contain
-exactly one `spire-agent_*.deb`, the inputs exactly one
-`doca-openvswitch-switch_*.deb`, exactly one `nvke-node-sysconfig_*.deb`, exactly one `nvke-node-boot_*.deb` and exactly one `nvke-node-identity_*.deb`; Calico inputs may contain at most one
-`nvke-cni-calico-manifests-*.deb`. Every package must declare the requested
-`--architecture` or `all`, checked with `dpkg-deb`.
+The composer writes no flat `Packages` index. It publishes the agent and every
+bound deb with [`nvke-os publish`](#publish-the-local-apt-repository) as the
+archive's `debs/`, the signed suite `nvke-<version>`, where `--version` is the
+image version as `git describe` prints it. So the runner puts `nvke-os`, built
+from `cmd/nvke-os` with `CGO_ENABLED=0`, on `PATH` with `reprepro`, `gpg` and
+`dpkg-deb`; the composer names each one that is missing before it reads any
+input. It passes publish no stream flags, and the stream locks from the
+`packages/` of the checkout it runs from, so publish selects every lock for
+`--architecture`, and the bindings must hold exactly one deb for each package
+those locks name
+([What it publishes](#what-it-publishes)). The checkout and the materials
+must come from the same revision; when publish refuses its input, the
+composer's error says so.
+The composer reads each deb's `Package` and `Architecture` control fields with
+`dpkg-deb`, never its filename. Every package must declare the requested
+`--architecture` or `all`, and each Kubernetes catalog package the requested
+`--architecture` itself: publish refuses `all` there
+([What it publishes](#what-it-publishes)). The `agent` binding's `Package` must be
+`nvke-agent`, the SPIRE binding must hold exactly one deb whose
+`Package` is `spire-agent`, the inputs exactly one whose `Package` is
+each of `doca-openvswitch-switch`, `nvke-node-sysconfig`, `nvke-node-boot` and
+`nvke-node-identity`, and at most one of each `nvke-cni-calico-manifests-<x>`,
+one per Calico stream.
 
 `--source-files-dir` supplies the checkout's image-owned provisioning files:
 `99-disable-network-config.cfg` and `00-dhcp-all.yaml`. Both are required,
@@ -444,7 +527,9 @@ packages, plus one standalone agent package, for 16,385 packages total. The
 limits are 1 GiB per package and 7 GiB aggregate package bytes, including the
 standalone agent. It normalizes archive
 directory permissions independently of the host
-umask, and preserves all staged versions in the local APT index. The ISO patcher
+umask. The signed suite keeps one version of each package per component, so
+two staged debs with the same `Package` fail `nvke-os publish` with an input
+error, and the composer with it. The ISO patcher
 accepts a prepared local ISO and performs no acquisition. The runner must verify
 the source ISO against its authenticated upstream digest, for example Ubuntu's
 signed `SHA256SUMS`, before either ISO tool parses it. The patched ISO digest
@@ -534,6 +619,28 @@ firmware is discovered automatically):
 
 The smoke test copies the qcow2 to a larger virtual disk. It then boots that
 disk and verifies that the first-boot service expands the root filesystem.
+
+It also compares the image's signed catalog with the
+[repository the bake published](#the-builds-apt-repository).
+`NVKE_PUBLISHED_REPO` names that tree and defaults to `packer/artifacts/debs`,
+where `prepare-artifacts` leaves it, so run `boot-smoke` in the checkout that
+baked the image, or point the variable at the tree the bake consumed. Before
+it boots anything, it reads the `nvke-agent` version from the suite's `main`
+index and the `nvke-kubeadm-distro-<version>` streams from its `kubernetes`
+index, both for the image's architecture. It fails there, naming
+`NVKE_PUBLISHED_REPO`, when the directory is missing, `dists/` holds other than
+exactly one suite, either index is missing, `main` has no `nvke-agent` stanza
+or several, or `kubernetes` has no stream. In the booted image it then checks
+that:
+
+- `apt-get update` of `nke-local.list` alone succeeds with no warning or
+  error, so the catalog verifies with the image's keyring;
+- the installed `nvke-agent` is the published version, and every published
+  stream installs from the catalog (`apt-get install --simulate`);
+- no apt source carries `trusted`, `allow-insecure`, `allow-weak` or
+  `allow-downgrade-to-insecure`, and `file:/usr/lib/nvke/debs/` is a
+  source `signed-by` `/usr/share/keyrings/nvke-archive-keyring.gpg`;
+- `/var/tmp/test_ubuntu_snapshot.py`, the image test provisioning ran, is gone.
 
 ## Interactive VM
 
@@ -762,6 +869,173 @@ checker consumes the record and logs the token's `sub` claim as
 UUID the controller dialled. The checker does not verify the signature; only
 the controller validates the token.
 
+## Publish the local apt repository
+
+`nvke-os publish` builds a signed apt repository with one suite from the debs
+a build produced. `make -C os-image build` writes `os-image/bin/nvke-os`;
+`nvke-os-node` does not have the verb.
+
+```bash
+nvke-os publish \
+  --debs /srv/nvke/debs \
+  --out /srv/nvke/repo \
+  --version "$(git describe --tags --always --dirty --match 'v*')" \
+  --arch amd64 \
+  --packages-dir os-image/packages
+```
+
+| Flag | Required | Meaning |
+|---|---|---|
+| `--debs` | yes | Directory holding the built debs, each built for `--arch` or `all`. A deb for another architecture is an input error. |
+| `--out` | yes | Directory to create the repository at. It must not exist; its parent must. |
+| `--version` | yes | Image version, as `git describe` prints it. The suite is `nvke-<version>`. |
+| `--arch` | yes | `amd64` or `arm64`, the suite's one architecture. |
+| `--packages-dir` | yes | Directory holding the stream locks, `os-image/packages`. |
+| `--k8s-versions` | no | Kubernetes streams. Each `<x>`, with or without a leading `v`, selects `kubeadm-distro/lock/<arch>/v<x>.lock`. |
+| `--calico-versions` | no | Calico streams. Each `<x>`, with or without a leading `v`, selects `cni-calico/lock/<arch>/v<x>.lock`. |
+| `--ovn-streams` | no | OVN-Kubernetes streams. Each `<s>` selects `cni-ovn/lock/<arch>/<s>.lock`. |
+| `--format` | no | `text` (the default) or `json`. |
+
+Each stream flag takes a LIST separated by spaces or commas, such as
+`--k8s-versions 1.36.3,1.37.2`. An absent or empty LIST selects every lock of
+that kind for `--arch`. A stream with no lock is an input error, and so is a
+catalog deb in `--debs` that no selected lock names, so narrow `--debs` with
+the streams.
+
+`--version` must start with a letter or a digit and hold only letters, digits,
+`.`, `+`, `~` and `-` (`^[A-Za-z0-9][A-Za-z0-9.+~-]*$`). `git describe` output
+such as `v1.2.3-4-gabcdef0-dirty`, and a bare commit, both qualify. Anything
+else is a usage error.
+
+### What it publishes
+
+publish reads every regular file named `*.deb` directly in `--debs`, in name
+order, and nothing else: it skips subdirectories, symlinks and every other
+file. It reads each deb's `Package`, `Version` and `Architecture` with
+`dpkg-deb --field`, so a file name never matters.
+
+The suite `nvke-<version>`, which is also its codename, has the architecture
+`--arch` and two components:
+
+- `kubernetes` is the Kubernetes catalog, which `internal/catalog` selects
+  from the stream locks: `nvke-kubeadm-distro-<x>` for each Kubernetes lock
+  `v<x>.lock`; `nvke-cni-calico-manifests-<x>` and `nvke-cni-calico-images-<x>`
+  for each Calico lock `v<x>.lock`; and `nvke-cni-ovn-charts-<s>` and
+  `nvke-cni-ovn-images-<s>` for each OVN lock `<s>.lock`, less any leading `v`.
+  Each needs exactly one deb whose `Architecture` is `--arch`, not `all`: the
+  locks are per architecture. Only the locks' file names are read.
+- `main` is every other deb, plus each Calico manifests deb, which is
+  therefore in both. The image installs the newest stream's at bake time
+  ([SPEC.md](SPEC.md)), while `kubernetes` holds each Calico stream whole,
+  manifests and images, for `nvke-agent` to install on request.
+
+publish neither filters nor removes duplicates. Two debs of one `Package` in a
+component, or a deb whose `Architecture` is neither `--arch` nor `all`, is an
+input error.
+
+```text
+<out>/
+├── nvke-archive-keyring.gpg        public key, binary, for apt's signed-by
+├── dists/nvke-<version>/
+│   ├── Release
+│   ├── InRelease                   Release, clearsigned
+│   ├── Release.gpg                 Release's detached signature
+│   ├── main/binary-<arch>/         main's indexes
+│   └── kubernetes/binary-<arch>/   kubernetes's indexes
+└── pool/                           the debs
+```
+
+Every directory is 0755 and every file 0644, whatever the umask.
+
+publish builds the tree in a new `.nvke-publish-*` directory in `--out`'s
+parent and renames it to `--out` only once it is complete. An existing
+`--out`, a dangling symlink included, is refused and left untouched. publish
+checks `--out` and its parent before it reads a deb, and `--out` again just
+before the rename. On any failure it removes the staging directory, so nothing
+is at `--out`.
+
+### Result and exit codes
+
+Progress goes to stderr, and the result to stdout. As text:
+
+```text
+suite: nvke-<version>
+out: <out>
+keyring: <out>/nvke-archive-keyring.gpg
+main: <n> packages
+kubernetes: <n> packages
+```
+
+With `--format json`, one line, shown wrapped here:
+
+```json
+{
+  "schemaVersion": "os.nvke.dev/publish-result/v1",
+  "suite": "nvke-<version>",
+  "out": "<out>",
+  "keyring": "<out>/nvke-archive-keyring.gpg",
+  "components": {
+    "main": [{"package": "nvke-agent", "version": "<Version>", "architecture": "amd64"}],
+    "kubernetes": [{"package": "nvke-kubeadm-distro-1.36.3", "version": "<Version>", "architecture": "amd64"}]
+  }
+}
+```
+
+`out` is `--out` as given. Each component lists its debs sorted by `package`,
+and an empty one is `[]`. A breaking change to the shape moves
+`schemaVersion`.
+
+A failure prints `nvke-os: [<code>] <message>` on stderr and exits:
+
+| Exit | Code | When |
+|---|---|---|
+| 0 | | The repository is at `--out`. |
+| 1 | `NVKE-OS-E-INTERNAL` | An unexpected internal failure. |
+| 2 | `NVKE-OS-E-USAGE` | A required flag is missing, `--version`, `--arch` or `--format` is invalid, or the command line has an unknown flag or a stray argument. |
+| 11 | `NVKE-OS-E-INPUT` | Input the run cannot use; retrying unchanged fails the same way. `--out` exists or cannot be checked; `--out`'s parent is missing, is not a directory or cannot be checked; `--debs` is missing or holds no deb; `dpkg-deb` cannot read a deb, or the deb lacks `Package`, `Version` or `Architecture`; any catalog error: a missing lock, a locked package with no deb or more than one, a locked package's deb for another architecture, or a catalog deb that no selected lock names; a duplicate `Package` or a wrong `Architecture` in a component; a deb reprepro refuses, such as one with no `Section` or `Priority`; or `dpkg-deb`, `reprepro`, `gpg` or `gpgconf` is not on `PATH`. |
+| 31 | `NVKE-OS-E-TIMEOUT` | The run was cancelled, as by SIGINT or SIGTERM. Retrying may succeed. |
+| 40 | `NVKE-OS-E-REPOSITORY` | Any other failure of dpkg-deb, reprepro, gpg or the host, building, signing or writing the repository from accepted input, such as a dpkg-deb or reprepro killed by a signal. |
+
+### Signing
+
+Each run makes a fresh ed25519 key, with no passphrase and no expiry, in a
+`GNUPGHOME` of its own: a short `/tmp/nvke-gpg-*` directory, because gpg-agent
+puts its socket there and a socket path is limited to about 100 bytes. Before
+it exits, publish stops that gpg-agent and removes the `GNUPGHOME` with the
+private key; reprepro's configuration and database, in a private
+`nvke-reprepro-*` directory under `$TMPDIR` (else `/tmp`), go too. The key is
+never committed, and nothing of it is written anywhere but the public keyring
+in the tree.
+
+gpg signs the Release file into `InRelease` and `Release.gpg`, both over
+SHA-512. apt verifies them against the keyring with `signed-by`:
+
+```text
+deb [signed-by=<out>/nvke-archive-keyring.gpg] <url> nvke-<version> main kubernetes
+```
+
+The Release file's `Date` and the key's creation time come from the clock:
+publish removes `SOURCE_DATE_EPOCH` from the environment of every reprepro and
+gpg call. Two runs over the same debs therefore make different keys and
+signatures, and each Release file carries the time of its own run.
+
+Signing sits behind the `Signer` interface in `internal/aptrepo`, the seam
+through which an external signer can replace the local key later
+([#2612](https://github.com/dsx-ai-factory/nvke/issues/2612)). The
+[apt repository engine decision](docs/adrs/20261208-apt-repository-engine.md)
+records why.
+
+### Tools
+
+publish runs `dpkg-deb`, `reprepro`, `gpg` and `gpgconf` from `PATH`:
+
+| Where | Tools |
+|---|---|
+| Linux host | `reprepro`, `gnupg` and `dpkg-dev` from the package manager, and Go to build `nvke-os`; see [Build the OS image](#build-the-os-image). |
+| Nix paths: the Linux package VM and the macOS stock builder | [nix/build-tools.nix](nix/build-tools.nix), which carries reprepro, gnupg, dpkg and Go. |
+| External runners | `nvke-os`, `reprepro`, `gpg` and `dpkg-deb`, which they carry themselves. |
+| macOS host | Neither reprepro nor gpg. Its unit tests use the `aptrepotest` fakes, and real publishing is proven in the [container tier](#container-tests). |
+
 ## Container tests
 
 The container tier runs the real tools, reprepro, gpg and dpkg-deb among them,
@@ -782,6 +1056,43 @@ Today the tier proves:
   failing against another key; the Release file's `Date` and the key's
   creation time taken from the clock even when `SOURCE_DATE_EPOCH` is set; and
   no `GNUPGHOME` or `gpg-agent` left after `Close`.
+- **`nvke-os publish`** in `internal/publish`, the built binary against the
+  real tools in `ubuntu:24.04` and `ubuntu:26.04`, with the stream locks under
+  `packages/` and a fixture deb for each package they name: the JSON result
+  and each component's `Packages` index hold exactly the expected packages;
+  the tree's top level is `dists`, `pool` and the keyring, every directory
+  0755 and every file 0644 under umask 077; the Release file's `Date` comes
+  from the clock with `SOURCE_DATE_EPOCH` set; and no `GNUPGHOME` or reprepro
+  directory is left. On both bases apt verifies the suite through `signed-by`
+  and installs from it, and still verifies it through `Release.gpg` with
+  `InRelease` removed. A tampered `InRelease`, a tampered `Release` and
+  another run's key each fail `apt-get update` with a signature error, and
+  apt then has nothing to install from the suite. A locked deb missing from
+  `--debs` exits 11 with `NVKE-OS-E-INPUT`, naming the package, and creates
+  nothing at `--out`.
+- **The image build's scripts** in `internal/provisiontest`, against the real
+  apt, reprepro and gpg in `ubuntu:24.04` and `ubuntu:26.04`. The tests read
+  the blocks of `provision.sh` and `boot-smoke.sh` between their `BEGIN` and
+  `END` marker lines when they run, so they run the code the bake runs. On a
+  suite that `nvke-os publish` built from fixture debs for every locked stream
+  but one, provisioning installs `nvke-agent`, whose postinst sees
+  `NKE_AGENT_SKIP_START=1`, `spire-agent`, `doca-openvswitch-switch` and a
+  Calico manifests package from the build-only source, then leaves no HTTP
+  server, no source naming `127.0.0.1` and no `trusted=yes` source.
+  `test_ubuntu_snapshot.py` passes with `NVKE_BUILD_SOURCE_URI` as
+  provisioning sets it and fails, naming the agent, with it unset or empty. A
+  published stream installs by name from the catalog, which `apt-cache policy`
+  shows at priority 90, and the pre-kubeadm commands'
+  `apt-get install -y --no-upgrade openvswitch-switch` leaves
+  `doca-openvswitch-switch` as it was. boot-smoke's checks pass on what
+  provisioning left and fail on another agent version, on the unpublished
+  stream, on a source that skips verification, on the catalog without `signed-by`, with
+  no snapshot source, and on one changed byte in the catalog's `InRelease`.
+  Provisioning fails on a tree with no suite or two, and on a suite without
+  `spire-agent`. `compose-image-inputs.py`, run once in `ubuntu:24.04` with
+  the real `nvke-os`, writes an archive whose top level is `debs` and the
+  seven provisioning files, and apt verifies its suite and simulates
+  installing `nvke-agent` and a stream from it.
 - **The harness's own contracts** in `internal/containertest`: containers of
   the host's architecture with loopback as their only network, removed when
   the test ends; copying files and trees in and out; serving a directory over
@@ -813,6 +1124,24 @@ With docker, set the variable to `docker`. `gmake` is GNU make
 ([CONTRIBUTING.md](../CONTRIBUTING.md#prerequisites)); where GNU make is
 `make`, use that.
 
+### In CI
+
+[`.github/workflows/os-image-container-tests.yml`](../.github/workflows/os-image-container-tests.yml)
+runs the tier for every push and pull request to `main` that touches
+`os-image/**`, `agent/**`, `go.work`, `go.work.sum` or the workflow itself,
+and on manual dispatch. On `ubuntu-24.04` for amd64 and `ubuntu-24.04-arm` for
+arm64, since the harness starts containers of the host's architecture only, it
+runs:
+
+```bash
+NVKE_OS_CONTAINER_RUNTIME=docker make -C os-image test GO_TEST_FLAGS=-timeout=20m
+```
+
+The job is advisory: it is not a branch-protection context, and
+`merge-gate.yml` does not call it. Its absence is not a pass, so on a pull
+request that touches those paths, check that `Test on amd64` and
+`Test on arm64` are present, not only green.
+
 ### Network
 
 The tier uses the network only to make its images:
@@ -820,9 +1149,9 @@ The tier uses the network only to make its images:
 - It pulls `docker.io/library/ubuntu:24.04` and
   `docker.io/library/ubuntu:26.04` for `linux/<host architecture>` when the
   runtime does not have them.
-- It builds one tool image per base, installing reprepro, gnupg and python3
-  from the Ubuntu snapshot pinned by the defaults of `ubuntu_snapshot` and
-  `ubuntu_snapshot_base_url` in `packer/variables.pkr.hcl`
+- It builds one tool image per base, installing reprepro, gnupg, python3 and
+  python3-apt from the Ubuntu snapshot pinned by the defaults of
+  `ubuntu_snapshot` and `ubuntu_snapshot_base_url` in `packer/variables.pkr.hcl`
   ([docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md)). `UBUNTU_SNAPSHOT` and
   `UBUNTU_SNAPSHOT_BASE_URL` do not change it. apt checks the snapshot with
   the base's own Ubuntu archive keyring. For that build only, apt gets the
@@ -849,10 +1178,15 @@ A run also leaves the Linux binaries it built for the containers in
 `nvke-os-containertest-*` directories, and empty `nvke-os-test-lock-*.lock`
 files, under `$TMPDIR` (else `/tmp`).
 
-`go test` caches a passing result. The cache sees the code and the files and
-environment variables the tests read, not the runtime or its images, so a
-second run with nothing changed reports `(cached)` and starts no container. To
-force a rerun:
+`go test` caches a passing result. The cache key covers the test's own code,
+the environment variables it reads, and the size and modification time of the
+files it reads. It does not cover the runtime or its images, or the `nvke-os`
+binary that the publish tests build and run in the containers: `go test` does
+not see what that build read, such as `internal/oscli`. So a second run reports
+`(cached)` and starts no container when nothing changed, and also when only
+code reached through `cmd/nvke-os` changed. In CI every checkout gives the
+files the tests read a new modification time, so the tier always runs there.
+To force a rerun, as after an edit to `internal/oscli`:
 
 ```bash
 NVKE_OS_CONTAINER_RUNTIME=podman GO_TEST_FLAGS=-count=1 gmake -C os-image test

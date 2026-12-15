@@ -10,7 +10,7 @@
 # images set GOTOOLCHAIN=local, so a lower tag does not download a newer
 # toolchain -- it fails with "go.mod requires go >= ...". Keep this builder
 # aligned with go.work and the other Dockerfiles in this repository.
-FROM golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
+FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
 ENV GOPROXY=https://proxy.golang.org|direct
 
 # ------------------------------------------------------------

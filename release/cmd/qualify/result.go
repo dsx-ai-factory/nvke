@@ -16,6 +16,9 @@ import (
 	"github.com/dsx-ai-factory/nvke/release/pkg/qualification"
 )
 
+// replacedNodesEntry is the report entry the e2e suite writes naming the tenant nodes the controller replaced.
+const replacedNodesEntry = "replaced-nodes"
+
 // resultCmd builds the result command, which records what one stream of one
 // combination qualified from the plan it ran from and the Ginkgo report it
 // wrote.
@@ -188,7 +191,15 @@ func summarizeGinkgoReport(report types.Report) string {
 	its := report.SpecReports.WithLeafNodeType(types.NodeTypeIt)
 	total := report.PreRunStats.SpecsThatWillRun
 	passed := its.CountWithState(types.SpecStatePassed)
-	return fmt.Sprintf("%d/%d passed", passed, total)
+	summary := fmt.Sprintf("%d/%d passed", passed, total)
+	for _, spec := range report.SpecReports {
+		for _, entry := range spec.ReportEntries {
+			if entry.Name == replacedNodesEntry {
+				summary += "; " + entry.StringRepresentation()
+			}
+		}
+	}
+	return summary
 }
 
 // runURLFromEnv builds the URL of this attempt of the GitHub Actions run from

@@ -11,6 +11,8 @@ MANAGER_LDFLAGS := -X 'main.version=$(VERSION)' $(RELEASE_LDFLAGS)
 GO_TEST_FLAGS ?=
 GINKGO_FLAGS ?=
 LINT_FLAGS ?=
+CONTAINER_TOOL ?= docker
+IMG ?= capi-nvke-bootstrap-manager:latest
 .DEFAULT_GOAL := help
 
 SHELL = /usr/bin/env bash -o pipefail
@@ -78,17 +80,23 @@ build: fmt vet ## Build manager binary.
 	$(GO) build ./...
 	CGO_ENABLED=0 $(GO) build -buildvcs=false -trimpath -ldflags "$(MANAGER_LDFLAGS)" -o $(BIN_DIR)/manager ./cmd
 
+.PHONY: docker-build
+docker-build: ## Build manager container image from repository root.
+	$(CONTAINER_TOOL) build -f Dockerfile --build-arg VERSION=$(VERSION) -t $(IMG) ..
+
 ##@ Dependencies
 
 LOCALBIN ?= $(shell pwd)/bin
 $(LOCALBIN):
 	mkdir -p "$(LOCALBIN)"
 
+KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 GINKGO ?= $(LOCALBIN)/ginkgo
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
 
+KUSTOMIZE_VERSION ?= v5.8.1
 GINKGO_VERSION ?= $(call gomodver,github.com/onsi/ginkgo/v2)
 ENVTEST_VERSION ?= $(shell v='$(call gomodver,sigs.k8s.io/controller-runtime)'; \
   [ -n "$$v" ] || { echo "Set ENVTEST_VERSION manually (controller-runtime replace has no tag)" >&2; exit 1; }; \
@@ -100,6 +108,11 @@ GOLANGCI_LINT_VERSION ?= v2.14.0
 
 include ../make/tool-versions.mk
 include ../make/coverage.mk
+
+.PHONY: kustomize
+kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
+$(KUSTOMIZE): $(LOCALBIN)
+	$(call go-install-tool,$(KUSTOMIZE),sigs.k8s.io/kustomize/kustomize/v5,$(KUSTOMIZE_VERSION))
 
 .PHONY: controller-gen
 controller-gen: $(CONTROLLER_GEN) ## Download controller-gen locally if necessary.

@@ -199,6 +199,12 @@ func TestNodePoolMatchesNodeSet(t *testing.T) {
 	}{
 		{"release", func(p *db.NicoNodePoolProvider) { p.Release = "old" }},
 		{"config profile", func(p *db.NicoNodePoolProvider) { p.ConfigProfile = "old" }},
+		{"ipxe script", func(p *db.NicoNodePoolProvider) { p.IpxeScript = "#!ipxe\nboot\n" }},
+		{"bootstrap files", func(p *db.NicoNodePoolProvider) {
+			p.BootstrapFiles = []db.CloudInitFile{{Path: "/etc/example", Content: "old"}}
+		}},
+		{"pre-bootstrap commands", func(p *db.NicoNodePoolProvider) { p.PreBootstrapCommands = []string{"echo old"} }},
+		{"post-bootstrap commands", func(p *db.NicoNodePoolProvider) { p.PostBootstrapCommands = []string{"echo old"} }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			pool.SetNico(db.NicoNodePoolProvider{Release: "new", ConfigProfile: "new"})
@@ -208,6 +214,11 @@ func TestNodePoolMatchesNodeSet(t *testing.T) {
 			require.False(t, db.NodePoolMatchesNodeSet(pool, snapshot))
 		})
 	}
+	// A node set stored before bootstrap inputs existed has none of their keys;
+	// an empty list on the pool must not roll it.
+	pool.SetNico(db.NicoNodePoolProvider{Release: "new", BootstrapFiles: []db.CloudInitFile{}, PreBootstrapCommands: []string{}})
+	snapshot.Nico = &db.NicoNodePoolProvider{Release: "new"}
+	require.True(t, db.NodePoolMatchesNodeSet(pool, snapshot))
 	pool.SetLaunchLayer(db.LaunchLayerNodePoolProvider{HostOSProfile: "new", VMProfile: "new"})
 	snapshot.SetLaunchLayer(*pool.LaunchLayer)
 	require.True(t, db.NodePoolMatchesNodeSet(pool, snapshot))

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -591,7 +592,7 @@ func siteCapabilities(run map[string]string) map[string]string {
 // same question in its own API's terms.
 func requireRunCapacity(ctx context.Context, provider infra.Provider, stage string, controlPlaneNodes, workers, monitoring int) error {
 	checker, ok := provider.(interface {
-		RequireCapacity(ctx context.Context, selector map[string]string, cpu, workers int) error
+		RequireCapacity(ctx context.Context, selector map[string]string, cpu, workers, monitoring int) error
 	})
 	if !ok {
 		return fmt.Errorf("provider %T cannot check allocation stats", provider)
@@ -601,7 +602,7 @@ func requireRunCapacity(ctx context.Context, provider infra.Provider, stage stri
 		return err
 	}
 	if stage == siteStageDeployment {
-		return checker.RequireCapacity(ctx, capabilities, 1, 0)
+		return checker.RequireCapacity(ctx, capabilities, 1, 0, 0)
 	}
 	if _, err := tenantWorkerPools(workers, monitoring, nil); err != nil {
 		return err
@@ -609,7 +610,7 @@ func requireRunCapacity(ctx context.Context, provider infra.Provider, stage stri
 	if controlPlaneNodes < 1 {
 		return fmt.Errorf("-e2e.tenant-control-plane-nodes is %d, and a hardware tenant needs at least 1", controlPlaneNodes)
 	}
-	return checker.RequireCapacity(ctx, capabilities, 1+controlPlaneNodes, workers+monitoring)
+	return checker.RequireCapacity(ctx, capabilities, 1+controlPlaneNodes, workers, monitoring)
 }
 
 // newInfraProvider builds what creates this run's site node, as the run's
@@ -1268,7 +1269,7 @@ func newStack(cfg config.Config, arch string) (site.Stack, []string, error) {
 	}
 	unameArch := map[string]string{"amd64": "x86_64", "arm64": "arm64"}[arch]
 	GinkgoLogr.Info("deploying the stack", "controller", controller.Ref(), "profiles", profiles.Ref())
-	return allowTenantNodeLabels(site.Stack{
+	stack, err := setNodeProvisioningTimeout(allowTenantNodeLabels(site.Stack{
 		Assets:     assets,
 		Controller: controller,
 		Profiles:   profiles,
@@ -1284,13 +1285,35 @@ func newStack(cfg config.Config, arch string) (site.Stack, []string, error) {
 		// minted token is redacted the same way the Forge key is. Asked of the
 		// config rather than listed here: this function cannot know which
 		// field of a provider it does not name is a secret.
-	}), append([]string{os.Getenv(envForgeAPIKey), tenantPassword, dbPassword}, deployConfig.Credentials()...), nil
+	}), nodeProvisioningTimeout)
+	if err != nil {
+		return site.Stack{}, nil, err
+	}
+	return stack, append([]string{os.Getenv(envForgeAPIKey), tenantPassword, dbPassword}, deployConfig.Credentials()...), nil
 }
 
 // allowTenantNodeLabels returns stack allowlisting the reserved node-role labels this run's tenant pools set.
 func allowTenantNodeLabels(stack site.Stack) site.Stack {
 	stack.NodeMetadataAllowlistedLabelKeys = tenantRoleLabelKeys(monitoringWorkers, kapsBenchRecipes)
 	return stack
+}
+
+// setNodeProvisioningTimeout returns stack with its controller replacing a worker still provisioning after timeout.
+// Zero returns stack unchanged, because the controller reads a zero NODE_PROVISIONING_TIMEOUT as never replace.
+func setNodeProvisioningTimeout(stack site.Stack, timeout time.Duration) (site.Stack, error) {
+	if timeout < 0 {
+		return site.Stack{}, fmt.Errorf("-e2e.node-provisioning-timeout is %s, which is not a duration", timeout)
+	}
+	if timeout == 0 {
+		return stack, nil
+	}
+	controllerEnv := maps.Clone(stack.ControllerEnv)
+	if controllerEnv == nil {
+		controllerEnv = map[string]string{}
+	}
+	controllerEnv["NODE_PROVISIONING_TIMEOUT"] = timeout.String()
+	stack.ControllerEnv = controllerEnv
+	return stack, nil
 }
 
 // apiServerReachable reports whether the forwarded kubeconfig reaches the

@@ -478,12 +478,16 @@ func TestStartRequestedTeardownForcesDeleteWhenAgentBecomesUnavailable(t *testin
 func TestLiveDeleteVIPOverridePreservesSafety(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name      string
-		allow     bool
-		count     int
-		wantError string
+		name         string
+		allow        bool
+		loadBalancer *db.LoadBalancer
+		count        int
+		wantError    string
 	}{
-		{name: "default rejects without VIP", count: 4, wantError: "controlPlaneVIP"},
+		{name: "default rejects without VIP", count: 4, wantError: "an API endpoint is required"},
+		{name: "default rejects firstMachineIP", loadBalancer: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}}, count: 4, wantError: "an API endpoint is required"},
+		{name: "kubeVIP permits replacement intent", loadBalancer: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.10"}}, count: 4},
+		{name: "external permits replacement intent", loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "10.0.0.20"}}, count: 4},
 		{name: "override permits replacement intent", allow: true, count: 4},
 		{name: "override keeps quorum floor", allow: true, count: 3, wantError: "below the minimum of 3"},
 		{name: "override protects last joined node", allow: true, count: 1, wantError: "last joined control-plane node"},
@@ -498,9 +502,11 @@ func TestLiveDeleteVIPOverridePreservesSafety(t *testing.T) {
 			target := cpNodes[0]
 			tx := &testutil.MockTx{}
 			tx.On("GetNode", mock.Anything, target.ID).Return(target, nil).Once()
-			tx.On("GetClusterForUpdate", mock.Anything, target.ClusterID).Return(db.Cluster{ID: target.ClusterID}, nil).Once()
+			cluster := db.Cluster{ID: target.ClusterID}
+			cluster.ControlPlaneConfig.LoadBalancer = tc.loadBalancer
+			tx.On("GetClusterForUpdate", mock.Anything, target.ClusterID).Return(cluster, nil).Once()
 			tx.On("GetNodeForUpdate", mock.Anything, target.ID).Return(target, nil).Once()
-			if tc.allow {
+			if tc.allow || cluster.APIEndpoint() != "" {
 				expectControlPlaneCensus(tx, cpNodes)
 			}
 			if tc.wantError == "" {

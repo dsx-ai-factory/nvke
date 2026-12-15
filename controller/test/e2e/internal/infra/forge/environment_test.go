@@ -141,6 +141,27 @@ func TestCheckedInEnvironmentsParseForgePerf(t *testing.T) {
 		}
 	})
 
+	t.Run("the support instance type id is read from its variable, empty when unset", func(t *testing.T) {
+		for _, want := range []string{"support-type-uuid", ""} {
+			t.Setenv("FORGE_PERF_INSTANCE_TYPE_SUPPORT_ID", want)
+			env, err := environment.LoadPath("forge-perf", path)
+			if err != nil {
+				t.Fatalf("loading %s: %v", path, err)
+			}
+			forge, err := Decode(env.Infrastructure)
+			if err != nil {
+				t.Fatalf("decoding %s as forge: %v", path, err)
+			}
+			site, err := forge.Site("site-1")
+			if err != nil {
+				t.Fatalf("site-1 is not usable: %v", err)
+			}
+			if site.SupportInstanceTypeID != want {
+				t.Errorf("support instance type id = %q, want %q", site.SupportInstanceTypeID, want)
+			}
+		}
+	})
+
 	t.Run("an unset instance type id fails at load naming the variable", func(t *testing.T) {
 		t.Setenv(idVariable, "")
 		_, err := environment.LoadPath("forge-perf", path)
@@ -520,5 +541,49 @@ func TestResolveMixesArchitectures(t *testing.T) {
 	}
 	if got := selection.WorkerType().Name; got != "cpu.x86_64" {
 		t.Errorf("worker shape = %q, want the CPU one", got)
+	}
+}
+
+// TestResolveTakesTheSupportType checks that a site naming no support type
+// resolves every role as before, and that one naming it moves the site node,
+// the control plane and the monitoring pool onto it while the workers stay.
+func TestResolveTakesTheSupportType(t *testing.T) {
+	env := &Environment{Org: Org{ID: "o"}, Sites: map[string]Site{"site-1": {
+		ID: "s", VpcID: "v", SubnetID: "n", SSHKeyGroupID: "k",
+		InstanceTypes: []InstanceType{{Name: "cpu.himem.t1", ID: "cpu-type-uuid", Provides: map[string]string{"machineType": "cpu", "arch": "amd64"}}},
+	}}}
+	capabilities := map[string]string{"machineType": "cpu", "arch": "amd64"}
+
+	selection, err := env.Resolve(capabilities)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for role, got := range map[string]InstanceType{"control plane": selection.ControlPlaneType(), "worker": selection.WorkerType(), "monitoring": selection.MonitoringType()} {
+		if got.ID != "cpu-type-uuid" {
+			t.Errorf("with no support type, the %s type is %q, want cpu-type-uuid", role, got.ID)
+		}
+	}
+
+	site := env.Sites["site-1"]
+	site.SupportInstanceTypeID = "support-type-uuid"
+	env.Sites["site-1"] = site
+	selection, err = env.Resolve(capabilities)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for role, tc := range map[string]struct {
+		got  InstanceType
+		want string
+	}{
+		"control plane": {selection.ControlPlaneType(), "support-type-uuid"},
+		"monitoring":    {selection.MonitoringType(), "support-type-uuid"},
+		"worker":        {selection.WorkerType(), "cpu-type-uuid"},
+	} {
+		if tc.got.ID != tc.want {
+			t.Errorf("with a support type, the %s type is %q, want %q", role, tc.got.ID, tc.want)
+		}
+	}
+	if got := selection.ControlPlaneType().Arch(); got != "amd64" {
+		t.Errorf("support type arch = %q, want the CPU type's amd64, whose image it boots", got)
 	}
 }

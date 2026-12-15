@@ -93,6 +93,34 @@ func TestReadinessGraceGate(t *testing.T) {
 	require.True(t, accept)
 }
 
+// TestPerfReadinessFallback holds the perf stream's 120 minute grace against its 140 minute readiness wait at 55 nodes.
+func TestPerfReadinessFallback(t *testing.T) {
+	const grace, budget = 120 * time.Minute, 140 * time.Minute
+	start := time.Date(2026, 12, 14, 10, 20, 0, 0, time.UTC)
+
+	t.Log("Doing: meeting the 95% threshold 5 minutes into the wait while two workers are still pending")
+	early := newReadinessGraceGate(grace, start.Add(budget))
+	accept, _ := early.check(start.Add(5*time.Minute), true)
+	require.False(t, accept)
+
+	t.Log("Testing: it keeps waiting for every worker until 125 minutes in, past the worst-case replacement")
+	accept, _ = early.check(start.Add(124*time.Minute+59*time.Second), true)
+	require.False(t, accept)
+	accept, _ = early.check(start.Add(125*time.Minute), true)
+	require.True(t, accept)
+
+	t.Log("Doing: meeting the threshold only 100 minutes in")
+	late := newReadinessGraceGate(grace, start.Add(budget))
+	accept, _ = late.check(start.Add(100*time.Minute), true)
+	require.False(t, accept)
+
+	t.Log("Testing: it takes the threshold at the end of the wait, not before")
+	accept, _ = late.check(start.Add(139*time.Minute), true)
+	require.False(t, accept)
+	accept, _ = late.check(start.Add(budget-4*time.Second), true)
+	require.True(t, accept)
+}
+
 func TestEffectiveKapsBenchWorkers(t *testing.T) {
 	require.Equal(t, 48, effectiveKapsBenchWorkers(50, 48))
 	require.Equal(t, 50, effectiveKapsBenchWorkers(50, 0))
@@ -288,4 +316,157 @@ func TestStillUnreadyToleratedWorkers(t *testing.T) {
 
 	got := stillUnreadyToleratedWorkers(tolerated, nodes)
 	require.Equal(t, map[string]bool{"w-missing": true, "w-notready": true}, got)
+}
+
+func TestNodeReplacements(t *testing.T) {
+	const timeout = 40 * time.Minute
+	created := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	controlPlane := api.Node{ID: uuid.New(), Name: "cp-1", ControlPlane: true, Nico: &api.NicoNodeProvider{InstanceID: "4b1f0c2e-77a9-4c3d-9e58-0a6d2f913b7c"}}
+	healthy := api.Node{ID: uuid.New(), Name: "w-1201", Nico: &api.NicoNodeProvider{InstanceID: "c83e5a19-2f4b-4d70-b6e1-95d0a7c4f218"}}
+	stuck := api.Node{ID: uuid.New(), Name: "w-3800"}
+	allocated := stuck
+	allocated.Nico = &api.NicoNodeProvider{InstanceID: "7f3c2a10-5b9e-4d21-9c47-1e8a6f0b2d35"}
+	const machineID = "fm100htes3ucb2v6eaqo6kugohkhqgq5ftg6ef8rhra79og0om38ip6gfv0"
+	booted := stuck
+	booted.Nico = &api.NicoNodeProvider{InstanceID: "7f3c2a10-5b9e-4d21-9c47-1e8a6f0b2d35", MachineID: machineID}
+	replacement := api.Node{ID: uuid.New(), Name: "w-5547"}
+	listErr := fmt.Errorf("listing nodes for cluster %s: unexpected status 503 Service Unavailable", uuid.New())
+
+	t.Run("nothing replaced, reported once", func(t *testing.T) {
+		t.Log("Doing: listing a tenant from its create whose nodes all stay, then reporting it from the readiness pass")
+		r := nodeReplacements{start: created}
+		r.record([]api.Node{controlPlane, healthy, stuck}, created.Add(time.Minute))
+		got, ok := r.report([]api.Node{controlPlane, healthy, allocated}, nil, created.Add(30*time.Minute), timeout)
+
+		t.Log("Testing: the entry says no node was replaced")
+		require.True(t, ok)
+		require.Equal(t, "replaced nodes: 0", got)
+
+		t.Log("Doing: reporting again, as the readiness spec's cleanup does when a later check in it fails")
+		got, ok = r.report([]api.Node{controlPlane, healthy, allocated}, nil, created.Add(35*time.Minute), timeout)
+
+		t.Log("Testing: no second entry is written")
+		require.False(t, ok)
+		require.Empty(t, got)
+	})
+
+	t.Run("a worker replaced during the create wait, reported from a failed spec", func(t *testing.T) {
+		t.Log("Doing: listing a worker before Forge allocates its instance, once it has one, once it has a machine, after the controller removed it, and its replacement")
+		r := nodeReplacements{start: created}
+		r.record([]api.Node{controlPlane, healthy, stuck}, created.Add(time.Minute))
+		r.record([]api.Node{controlPlane, healthy, allocated}, created.Add(2*time.Minute))
+		for minute := 3; minute <= 41; minute++ {
+			worker := allocated
+			if minute >= 20 {
+				worker = booted
+			}
+			r.record([]api.Node{controlPlane, healthy, worker}, created.Add(time.Duration(minute)*time.Minute))
+		}
+		r.record([]api.Node{controlPlane, healthy}, created.Add(42*time.Minute))
+		r.record([]api.Node{controlPlane, healthy, replacement}, created.Add(43*time.Minute))
+
+		t.Log("Doing: reporting from the create spec's cleanup, whose final listing fails")
+		got, ok := r.report(nil, listErr, created.Add(44*time.Minute), timeout)
+
+		t.Log("Testing: the entry names the removed worker with its last instance and the machine a later listing showed, its replacement, and the uncovered last minute")
+		require.True(t, ok)
+		require.Equal(t,
+			"replaced nodes: 1, w-3800 (instance 7f3c2a10-5b9e-4d21-9c47-1e8a6f0b2d35, machine "+machineID+"); "+
+				"replacements: w-5547 (instance unknown, machine unknown); "+
+				"the final listing failed ("+listErr.Error()+"), so a node replaced after the last listing may be missing",
+			got)
+
+		t.Log("Doing: reporting again from the readiness spec")
+		_, ok = r.report([]api.Node{controlPlane, healthy, replacement}, nil, created.Add(60*time.Minute), timeout)
+
+		t.Log("Testing: the tenant keeps its one entry")
+		require.False(t, ok)
+	})
+
+	t.Run("a worker the controller is still deleting counts once", func(t *testing.T) {
+		deleting := allocated
+		deleting.Conditions.Deleting = api.Condition{Status: api.ConditionStatusTrue, Message: "Node provisioning exceeded timeout of 50m0s"}
+
+		t.Log("Doing: reporting a tenant whose final listing still holds the worker the controller is deleting, listed with its machine only at first")
+		r := nodeReplacements{start: created}
+		for minute := 1; minute <= 50; minute++ {
+			worker := allocated
+			if minute <= 25 {
+				worker = booted
+			}
+			r.record([]api.Node{controlPlane, healthy, worker}, created.Add(time.Duration(minute)*time.Minute))
+		}
+		got, ok := r.report([]api.Node{controlPlane, healthy, deleting}, nil, created.Add(51*time.Minute), timeout)
+
+		t.Log("Testing: the entry counts it as being replaced, not a bare 0, and keeps the machine the later listings lacked")
+		require.True(t, ok)
+		require.Equal(t, "replaced nodes: 1, w-3800 (instance 7f3c2a10-5b9e-4d21-9c47-1e8a6f0b2d35, machine "+machineID+", being replaced); replacements: none", got)
+
+		t.Log("Doing: listing the same worker deleting, then gone, then its replacement")
+		r = nodeReplacements{start: created}
+		for minute := 1; minute <= 79; minute++ {
+			worker := allocated
+			if minute > 50 {
+				worker = deleting
+			}
+			r.record([]api.Node{controlPlane, healthy, worker}, created.Add(time.Duration(minute)*time.Minute))
+		}
+		r.record([]api.Node{controlPlane, healthy}, created.Add(80*time.Minute))
+		got, _ = r.report([]api.Node{controlPlane, healthy, replacement}, nil, created.Add(81*time.Minute), timeout)
+
+		t.Log("Testing: it is counted once, by its last instance, beside its replacement")
+		require.Equal(t, "replaced nodes: 1, w-3800 (instance 7f3c2a10-5b9e-4d21-9c47-1e8a6f0b2d35, machine unknown); replacements: w-5547 (instance unknown, machine unknown)", got)
+	})
+
+	t.Run("a run that fell back to the threshold says so", func(t *testing.T) {
+		t.Log("Doing: listing a worker that got its machine and never came up, then accepting 49 of 50 Ready workers")
+		r := nodeReplacements{start: created}
+		for minute := 1; minute <= 140; minute++ {
+			r.record([]api.Node{controlPlane, healthy, booted}, created.Add(time.Duration(minute)*time.Minute))
+		}
+		r.fellBackToThreshold(49, 50, []unreadyWorker{{Name: "w-3800", Pool: "worker", NodeID: stuck.ID.String(), Reason: "KubernetesReady=False"}})
+		got, _ := r.report([]api.Node{controlPlane, healthy, booted}, nil, created.Add(141*time.Minute), timeout)
+
+		t.Log("Testing: the entry names the fallback, the real count and the worker with its instance and machine")
+		require.Equal(t, "replaced nodes: 0; fell back to threshold: 49/50 workers Ready; never came up: w-3800 (instance 7f3c2a10-5b9e-4d21-9c47-1e8a6f0b2d35, machine "+machineID+")", got)
+
+		t.Log("Doing: accepting the threshold without a worker the final listing is the first to show")
+		late := api.Node{ID: uuid.New(), Name: "w-6120", Nico: &api.NicoNodeProvider{
+			InstanceID: "2d8e6b40-1c7f-4a93-b5e2-7f04c9a1d3e6", MachineID: "fm100htb7lq2m0c4ve8ruf1kd6n9a3p5s2xg7j0h4yw6tz8e1oq3ic5r9b0",
+		}}
+		r = nodeReplacements{start: created}
+		for minute := 1; minute <= 140; minute++ {
+			r.record([]api.Node{controlPlane, healthy}, created.Add(time.Duration(minute)*time.Minute))
+		}
+		r.fellBackToThreshold(1, 2, []unreadyWorker{{Name: "w-6120", Pool: "worker", NodeID: late.ID.String(), Reason: "KubernetesReady=False"}})
+		got, _ = r.report([]api.Node{controlPlane, healthy, late}, nil, created.Add(141*time.Minute), timeout)
+
+		t.Log("Testing: the worker is named with the ids the final listing gave it")
+		require.Equal(t, "replaced nodes: 0; fell back to threshold: 1/2 workers Ready; never came up: "+
+			"w-6120 (instance 2d8e6b40-1c7f-4a93-b5e2-7f04c9a1d3e6, machine fm100htb7lq2m0c4ve8ruf1kd6n9a3p5s2xg7j0h4yw6tz8e1oq3ic5r9b0)", got)
+	})
+
+	t.Run("windows the listings did not cover are named, never a bare 0", func(t *testing.T) {
+		t.Log("Doing: reporting a tenant whose nodes were never listed")
+		var never nodeReplacements
+		got, _ := never.report(nil, listErr, created, timeout)
+
+		t.Log("Testing: the count is unknown")
+		require.Equal(t, "replaced nodes: unknown, the tenant's nodes were never listed; the final listing failed ("+listErr.Error()+"), so a node replaced after the last listing may be missing", got)
+
+		t.Log("Doing: counting a reused tenant from the readiness wait only")
+		var reused nodeReplacements
+		got, _ = reused.report([]api.Node{controlPlane, healthy}, nil, created, timeout)
+
+		t.Log("Testing: the entry says the create wait was not counted")
+		require.Equal(t, "replaced nodes: 0; counted from the readiness wait, so a node replaced during the create wait is missing", got)
+
+		t.Log("Doing: listing a tenant whose listings failed for 49 minutes in a row")
+		gapped := nodeReplacements{start: created}
+		gapped.record([]api.Node{controlPlane, healthy}, created.Add(time.Minute))
+		got, _ = gapped.report([]api.Node{controlPlane, healthy}, nil, created.Add(50*time.Minute), timeout)
+
+		t.Log("Testing: the entry names the gap that exceeds the timeout")
+		require.Equal(t, "replaced nodes: 0; listings were up to 49m0s apart, longer than the 40m0s timeout, so a node replaced between two may be missing", got)
+	})
 }

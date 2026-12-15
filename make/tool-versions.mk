@@ -48,6 +48,9 @@ TELEPORT_VERSION   ?= 18.11.0
 TELEPORT_SHA256_AMD64 ?= 8d3dba03ea6b6e0d72c97e190da0595e8f0d70f5573c3a26b1908cf60caf6e3f
 # kaps-bench, whose binary the Forge lane copies out for a perf stream.
 KAPS_BENCH_IMAGE ?= nvcr.io/j7sbcjl3qgta/kaps-bench:v1.1.2
+# kaps-insight, which the Forge lane runs after the suite to explain each kaps-bench run.
+# Pinned by digest too, as it is handed credentials; bump both together.
+KAPS_INSIGHT_IMAGE ?= nvcr.io/j7sbcjl3qgta/kaps-insight:v0.4.0@sha256:3eb6d5b46a429894ea96f6a944a8fdea31324916add042435c2e7663c08b6f33
 # Recipe package the perf stream validates against, and pins to the commit it resolves to.
 KAPS_RECIPES_ROOT ?= oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:latest
 
@@ -55,8 +58,8 @@ KAPS_RECIPES_ROOT ?= oci://nvcr.io/j7sbcjl3qgta/kaps-recipes:latest
 # runs on the lane's amd64 runner whatever the tenant's architecture, so amd64
 # is the only platform needed. aicr_<version>_linux_amd64.tar.gz.
 # 1.2.0 is the first release with the NVKE recipe (gb200-nvke-ubuntu-training).
-AICR_VERSION ?= 1.4.0
-AICR_SHA256_AMD64 ?= b427d9054733b36bb077f66475189e2a3e94a9fcb58adac1d06041ae06fe1792
+AICR_VERSION ?= 1.5.0
+AICR_SHA256_AMD64 ?= df25c148e8d175e83cde3b8cc406881033837a718264d3d7d6e3a2c8b2582188
 
 KUBECONFORM_VERSION ?= v0.7.0
 # .github/actions/setup-kubeconform installs it for chart.yml, on ubuntu-latest,
@@ -228,3 +231,10 @@ ENVTEST_K8S_VERSION      ?= 1.34.1
 # is regenerated with `make lock`, never hand-edited.
 SPIRE_VERSION      ?= 1.14.1
 TPM_PLUGIN_VERSION ?= 1.9.0
+
+# Release kubeadm the CAPD node image installs over an older patch of its
+# kindest/node base. Remove, with the kubeadm block in
+# controller/hack/capd-kindest-node, once that base tag is at this patch or newer.
+CAPD_KUBEADM_VERSION      ?= v1.37.4
+CAPD_KUBEADM_SHA256_AMD64 ?= f1f1220ac7efed54cae24a273207986317677c086f45c0ef95e4359b20bd7acd
+CAPD_KUBEADM_SHA256_ARM64 ?= ca49dc50d601a6bce96417140d8fdd48d6bdadaf8a685c714bd2d8e0221fcc32

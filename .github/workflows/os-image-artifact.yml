@@ -500,6 +500,9 @@ jobs:
       # cost is negligible and it keeps this step identical across the
       # matrix.
       # dpkg-dev: dpkg-scanpackages indexes the CNI debs fetch-artifacts.sh builds.
+      # gnupg: building the kubeadm-distro debs verifies runc's signature with gpg.
+      # reprepro: nvke-os publish builds an apt suite with it and signs the suite
+      # with gpg.
       - name: Install QEMU, cloud-localds, swtpm, OVMF/AAVMF, 7z, xorriso, dpkg-dev, and libguestfs
         run: |
           set -euo pipefail
@@ -508,7 +511,7 @@ jobs:
           # This covers brief mirror failures only; a longer one needs a re-run.
           for attempt in 1 2 3 4 5; do
             if sudo apt-get update -qq &&
-              sudo apt-get install -y -qq -o Acquire::Retries=3 qemu-system-x86 qemu-system-arm qemu-utils cloud-image-utils genisoimage unzip swtpm ovmf qemu-efi-aarch64 p7zip-full xorriso dpkg-dev libguestfs-tools jq; then
+              sudo apt-get install -y -qq -o Acquire::Retries=3 qemu-system-x86 qemu-system-arm qemu-utils cloud-image-utils genisoimage unzip swtpm ovmf qemu-efi-aarch64 p7zip-full xorriso dpkg-dev libguestfs-tools jq reprepro gnupg; then
               break
             fi
             if [ "${attempt}" -eq 5 ]; then

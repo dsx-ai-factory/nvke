@@ -40,9 +40,7 @@ BUNDLE_DEPS ?=
 ##@ Build
 
 .PHONY: debs
-debs: check-host check-deb-tools bundle ## Build the content and images debs into OUT_DIR, and reindex it.
-	@# A .deb left from a different VERSIONS would be indexed too.
-	rm -f "$(OUT_DIR)"/nke-$(CNI)-*.deb
+debs: check-host check-deb-tools bundle clean-debs ## Build the content and images debs into OUT_DIR, and reindex it.
 	@set -eu; \
 	for v in $(VERSIONS); do \
 		CNI="$(CNI)" PRODUCT="$(PRODUCT)" CONTENT_SPEC="$(CONTENT_SPEC)" CONTENT_KIND="$(CONTENT_KIND)" \
@@ -52,6 +50,12 @@ debs: check-host check-deb-tools bundle ## Build the content and images debs int
 	@# Index everything in OUT_DIR: the CNI packages share it.
 	@cd "$(OUT_DIR)" && dpkg-scanpackages . /dev/null >Packages
 	@echo "wrote $(OUT_DIR)/Packages"
+
+.PHONY: clean-debs
+clean-debs: check-out-dir ## Remove this package's debs, of every stream, from OUT_DIR. `debs` runs it first.
+	@# A deb left from a different VERSIONS would be indexed too. build-deb.sh
+	@# names them nvke-$(CNI)-<kind>-<stream>_<revision>_<arch>.deb.
+	rm -f "$(OUT_DIR)"/nvke-$(CNI)-*.deb
 
 .PHONY: bundle
 bundle: check-host $(BUNDLE_DEPS) $(BIN_DIR)/crane ## Download, verify and stage the upstream artifacts into DIST_DIR.
@@ -131,8 +135,16 @@ check-host: ## Fail early when this host cannot run the bundle step.
 		exit 1; \
 	fi
 
+.PHONY: check-out-dir
+check-out-dir: ## Fail unless OUT_DIR is an absolute path.
+	@case "$(OUT_DIR)" in \
+	  /*) ;; \
+	  "") echo "$(CNI): OUT_DIR is required, as an absolute path." >&2; exit 1 ;; \
+	  *) echo "$(CNI): OUT_DIR must be an absolute path, got '$(OUT_DIR)'." >&2; exit 1 ;; \
+	esac
+
 .PHONY: check-deb-tools
-check-deb-tools: $(NFPM_BIN) ## Fail early when the Debian packaging tools are missing.
+check-deb-tools: $(NFPM_BIN) check-out-dir ## Fail early when the Debian packaging tools are missing.
 	@set -eu; \
 	if [ "$$(uname -s)" != "Linux" ]; then \
 		echo "$(CNI): packages are built on a Linux host only; this is $$(uname -s)." >&2; \
@@ -143,11 +155,6 @@ check-deb-tools: $(NFPM_BIN) ## Fail early when the Debian packaging tools are m
 		echo "  install it with: apt install dpkg-dev" >&2; \
 		exit 1; \
 	fi
-	@case "$(OUT_DIR)" in \
-	  /*) ;; \
-	  "") echo "$(CNI): OUT_DIR is required, as an absolute path." >&2; exit 1 ;; \
-	  *) echo "$(CNI): OUT_DIR must be an absolute path, got '$(OUT_DIR)'." >&2; exit 1 ;; \
-	esac
 
 .PHONY: clean
 clean: ## Remove the built tools and the downloaded artifact tree.

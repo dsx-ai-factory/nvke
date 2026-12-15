@@ -117,7 +117,7 @@ jobs:
           # Any resolvable node image parses it, and kindest/node is the image
           # capd-kindest-node derives that local one from in the first place.
           check cli/e2e/bootstrap/substrate/node/Dockerfile       cli/e2e/bootstrap/substrate/node \
-                --build-arg BASE_IMAGE=kindest/node:v1.36.4
+                --build-arg BASE_IMAGE=kindest/node:v1.37.0
           # Tiltfile builds controller.tilt from a temporary directory holding bin/,
           # profiles/ and ui/, so its real context does not exist in the tree.
           # Using controller/ instead fails on CopyIgnoredFile, because
@@ -284,7 +284,7 @@ jobs:
 
       - name: Upload the image scan SARIF
         if: always() && steps.image-scan.outputs.sarif != ''
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: ${{ steps.image-scan.outputs.sarif }}
           category: grype-image

@@ -118,6 +118,15 @@ func TestResolveNodeConfig(t *testing.T) {
 	updatedWorkerProvider.NvLinkLogicalPartitionID = &updatedPartitionID
 	updatedWorkerNodePool.SetNico(updatedWorkerProvider)
 
+	explicitNodeSet := db.NodeSet{KubernetesVersion: "1.33.0"}
+	explicitNodeSet.SetNico(db.NicoNodePoolProvider{
+		DiskSelectionStrategy: db.DiskSelectionStrategyLargest,
+		IpxeScript:            "#!ipxe\nchain http://boot.example.com/node\n",
+		BootstrapFiles:        []db.CloudInitFile{{Path: "/etc/custom.conf", Content: "hello\n"}},
+		PreBootstrapCommands:  []string{"echo pre"},
+		PostBootstrapCommands: []string{"echo post"},
+	})
+
 	type parameters struct {
 		nodeSet  db.NodeSet
 		nodePool db.NodePool
@@ -172,6 +181,23 @@ func TestResolveNodeConfig(t *testing.T) {
 				IsControlPlaneRole:       false,
 				InfinibandPartitionID:    &infinibandPartitionID,
 				NVLinkLogicalPartitionID: &nvLinkLogicalPartitionID,
+			},
+		},
+		"bootstrap inputs come from the node set": {
+			nodeSet:  explicitNodeSet,
+			nodePool: workerNodePool,
+			want: NodeConfig{
+				DiskSelectionStrategy: db.DiskSelectionStrategyLargest,
+				KubernetesVersion:     "1.33.0",
+				InstanceTypeID:        workerInstanceTypeID,
+				SSHKeyGroupIDs:        []uuid.UUID{uuid.MustParse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")},
+				VpcPrefixIDs:          []uuid.UUID{workerVpcPrefixID},
+				NodePoolID:            workerNodePoolID,
+				InfinibandPartitionID: &infinibandPartitionID,
+				IpxeScript:            "#!ipxe\nchain http://boot.example.com/node\n",
+				BootstrapFiles:        []db.CloudInitFile{{Path: "/etc/custom.conf", Content: "hello\n"}},
+				PreBootstrapCommands:  []string{"echo pre"},
+				PostBootstrapCommands: []string{"echo post"},
 			},
 		},
 	}

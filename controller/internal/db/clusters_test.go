@@ -531,11 +531,14 @@ func TestSyncClusterControlPlaneConfigFromCPNodePools_PreservesClusterOverrides(
 	customInst := uuid.MustParse("aaaaaaaa-0000-0000-0000-000000000099")
 	poolInst := uuid.MustParse("aaaaaaaa-0000-0000-0000-000000000001")
 
+	loadBalancer := &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.11"}}
+
 	cluster := newValidCluster(withName("cluster-preserve-cp-config"))
 	cluster.ControlPlaneConfig = db.ControlPlaneConfig{
 		MaxSurge: 1,
 		ControlPlaneConfigSpec: db.ControlPlaneConfigSpec{
 			ProvisioningMonitorDisabled: true,
+			LoadBalancer:                loadBalancer,
 		},
 	}
 	cluster.ControlPlaneConfig.SetNico(db.NicoControlPlaneProvider{
@@ -543,7 +546,7 @@ func TestSyncClusterControlPlaneConfigFromCPNodePools_PreservesClusterOverrides(
 	})
 	_, err := bunDB.NewInsert().Model(&cluster).Exec(ctx)
 	require.NoError(t, err)
-	initialSnapshotCfg := db.ControlPlaneConfigSpec{ProvisioningMonitorDisabled: true}
+	initialSnapshotCfg := db.ControlPlaneConfigSpec{ProvisioningMonitorDisabled: true, LoadBalancer: loadBalancer}
 	initialSnapshotCfg.SetNico(db.NicoControlPlaneProvider{
 		InstanceTypePreference: []uuid.UUID{customInst},
 	})
@@ -602,6 +605,7 @@ func TestSyncClusterControlPlaneConfigFromCPNodePools_PreservesClusterOverrides(
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{customInst, poolInst}, updatedNico.InstanceTypePreference)
 	assert.True(t, updated.ControlPlaneConfig.ProvisioningMonitorDisabled)
+	assert.Equal(t, loadBalancer, updated.ControlPlaneConfig.LoadBalancer)
 }
 
 func TestLoadClusterControlPlaneConfig_LoadsSnapshotConfig(t *testing.T) {

@@ -36,7 +36,7 @@ import (
 	"testing"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // TestMain sets nvkectlBin and nvkectlExpectedVersion once for the suite.

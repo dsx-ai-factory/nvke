@@ -20,7 +20,7 @@ on:
       - '**/go.sum'
       - 'hack/check-tool-version.sh'
       - 'cli/e2e/bootstrap-with-manifest/**'
-      - 'cli/internal/bootstrap/helmfile/**'
+      - 'cli/internal/helmfile/**'
       - 'cluster-api-provider-provisioned/**'
       - 'cli/internal/bootstrap/controllerdeploy/manifests/*-values.yaml'
       - 'cli/internal/bootstrap/manifest/bootstrap-manifest.yaml'
