@@ -76,7 +76,7 @@ cannot verify the suite. #2213 reads as A: "the installer's generated sources
 are disabled" and "the build installs only from the suite".
 
 Whichever is picked, the ISO's base system is not at the locked versions. The
-closure step in [closure-proof.md](closure-proof.md) removes packages the base
+closure step, proved in #2768, removes packages the base
 does not need. It does not downgrade one the ISO ships newer than the lock. Open
 question 3 asks who does.
 
@@ -103,8 +103,8 @@ design:
    installs with `--allow-downgrades`, or the lock only takes versions at or
    above what the ISO ships.
 4. **What does "verify clean, origin included" check?** dpkg's status database
-   has no origin, so [`nvke-os verify`](../README.md#verify-an-image-against-the-lock)
-   compares names and versions and cannot see where a package came from. The
+   has no origin, so `nvke-os verify` (#2205) compares names and versions and
+   cannot see where a package came from. The
    image test that did, `test_ubuntu_snapshot.py`, asked the build's apt which
    source serves each installed version. A replacement has to do the same with
    the suite, or verify needs an origin source.
