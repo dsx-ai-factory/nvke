@@ -1,0 +1,120 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# OpenBao in dev mode, for local NVKE external PKI work. Dev mode keeps
+# everything in memory: a restarted pod is an empty, unsealed server, and the
+# openbao-setup Tilt resource has to run again. The root token is not in this
+# file; Tilt generates it into the openbao-root-token Secret.
+#
+# It runs in spire-server because its serving certificate comes from the
+# namespaced Issuer nvke-oidc-upstream-ca there.
+
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: openbao-tls
+  namespace: spire-server
+spec:
+  secretName: openbao-tls
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  dnsNames: __DNS_NAMES__
+  ipAddresses: __IP_ADDRESSES__
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: nvke-oidc-upstream-ca
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-listener
+  namespace: spire-server
+data:
+  # Added to the dev server's own plain-HTTP loopback listener, which stays on
+  # 127.0.0.1:8202. Its cluster port is 8203, clear of this listener's 8201.
+  listener.hcl: |
+    listener "tcp" {
+      address       = "0.0.0.0:8200"
+      tls_cert_file = "/openbao/tls/tls.crt"
+      tls_key_file  = "/openbao/tls/tls.key"
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openbao
+  namespace: spire-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: openbao
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: openbao
+          image: __IMAGE__
+          imagePullPolicy: IfNotPresent
+          command:
+            - bao
+            - server
+            - -dev
+            - -dev-no-store-token
+            - -dev-listen-address=127.0.0.1:8202
+            - -config=/openbao/config/listener.hcl
+          env:
+            - name: BAO_DEV_ROOT_TOKEN_ID
+              valueFrom:
+                secretKeyRef:
+                  name: openbao-root-token
+                  key: token
+          ports:
+            - name: https
+              containerPort: 8200
+          readinessProbe:
+            httpGet:
+              path: /v1/sys/health
+              port: https
+              scheme: HTTPS
+            initialDelaySeconds: 2
+            periodSeconds: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: config
+              mountPath: /openbao/config
+              readOnly: true
+            - name: tls
+              mountPath: /openbao/tls
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: openbao-listener
+        - name: tls
+          secret:
+            secretName: openbao-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openbao
+  namespace: spire-server
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: openbao
+  ports:
+    - name: https
+      port: 8200
+      targetPort: https
+      nodePort: __NODE_PORT__

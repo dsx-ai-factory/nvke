@@ -19,6 +19,7 @@ load("ext://uibutton", "cmd_button", "text_input")
 #   "capi-syscmp"             -- CAPI system component addon provider
 #   "dsx-identity-exchange"   -- DSX-compatible JWT exchange test double
 #   "dsx-imds-attestation"    -- local DSX IMDS node-attestation fixture
+#   "openbao"                 -- OpenBao dev server set up for NVKE external PKI (off by default)
 #   "nvke-bootstrap"          -- NVKE worker bootstrap provider
 #   {"my-provider": "/path/to/folder"} -- external, Tiltfile at <folder>/Tiltfile
 # Default: ["capi_core", "bgp-containers", "capd", "capd-reboot-controller"]
@@ -41,6 +42,9 @@ load("ext://uibutton", "cmd_button", "text_input")
 #   ctx.kind_cluster_name (string) Name of the active Kind management cluster.
 #   ctx.spire_trust_domain (string) Trust domain configured for the local SPIRE server.
 #   ctx.site_controller_vip (string) Address reachable from local tenant nodes.
+#   ctx.tenant_gateway_ip (string) Host address the SPIRE NodePorts are port-forwarded on
+#                                 so tenants reach them at site_controller_vip; empty when
+#                                 tenants reach the Kind node's NodePorts directly.
 #   ctx.provider_dir  (string)  Absolute path to the provider's root directory.
 #
 # Output — returned struct with:
@@ -74,6 +78,7 @@ _builtin_provider_dirs = {
     "capi-syscmp": os.path.join(config.main_dir, "hack/capi-syscmp-provider"),
     "dsx-identity-exchange": os.path.join(config.main_dir, "hack/dsx-identity-exchange-mock"),
     "dsx-imds-attestation": os.path.join(config.main_dir, "hack/dsx-imds-attestation"),
+    "openbao": os.path.join(config.main_dir, "hack/openbao"),
     "cluster-service": os.path.join(config.main_dir, "../cluster-service"),
     "nvke-bootstrap": os.path.join(config.main_dir, "../bootstrap"),
 }
@@ -382,6 +387,15 @@ elif _on_mac:
 else:
     _kind_site_controller_vip = _kind_host_ip
 
+# The host address the gateway port-forwards below bind on, when tenants dial a
+# host address rather than a Kind node (see "Bind the SPIRE server and OIDC
+# discovery NodePorts" further down).
+_tenant_gateway_ip = ""
+if _mac_vm_tenants and not SITE_CONTROLLER_VIP_OVERRIDE:
+    _tenant_gateway_ip = _vmnet_gateway_ip
+elif not _on_mac and not SITE_CONTROLLER_VIP_OVERRIDE:
+    _tenant_gateway_ip = _kind_host_ip
+
 # Collect integration points from all providers.
 _all_controller_resource_deps = []
 # Default controller env overrides applied before any provider overrides. Providers
@@ -440,6 +454,7 @@ for _entry in _provider_entries:
         kind_cluster_name = KIND_CLUSTER_NAME_VALUE,
         spire_trust_domain = SPIRE_TRUST_DOMAIN,
         site_controller_vip = _kind_site_controller_vip,
+        tenant_gateway_ip = _tenant_gateway_ip,
         provider_dir = _provider_dir,
     ))
     _all_controller_resource_deps += _provider_controller_field(_provider_name, _result, "resource_deps")
@@ -1001,11 +1016,9 @@ local_resource(
 # The exception on macOS is VM-only tenants: they dial the vmnet gateway, which
 # is a host address, so bind the same forwards there. The address appears when
 # the first darwin-qemu VM starts; the retry loop covers the gap.
-_tenant_gateway_ip = ""
-if _mac_vm_tenants and not SITE_CONTROLLER_VIP_OVERRIDE:
-    _tenant_gateway_ip = _vmnet_gateway_ip
-elif not _on_mac and not SITE_CONTROLLER_VIP_OVERRIDE:
-    _tenant_gateway_ip = _kind_host_ip
+#
+# _tenant_gateway_ip is computed next to _kind_site_controller_vip, so that
+# providers receive it too.
 if _tenant_gateway_ip:
     local_resource(
         "port-forward-spire-server-kind-gw",

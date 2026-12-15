@@ -1,0 +1,141 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# OpenBao for NVKE external PKI development: a dev-mode server with an HTTPS
+# NodePort, prepared by deploy/setup-vault-pki.sh in the namespace nvke. The
+# controller is not configured to use it.
+
+# Same release as OPENBAO_VERSION in make/tool-versions.mk; the digest is the
+# multi-arch index of the v2.7.2 image.
+OPENBAO_IMAGE = "openbao/openbao:2.7.2@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f"
+OPENBAO_NAMESPACE = "spire-server"
+OPENBAO_NODE_PORT = 30446
+OPENBAO_TOKEN_SECRET = "openbao-root-token"
+
+# The issuer of the SPIRE OIDC discovery provider: NKE_OIDC_ISSUER_URL in controller/Tiltfile.
+SPIRE_OIDC_ISSUER = "https://nke.site-controller.internal"
+
+def register(ctx):
+    labels = ["1-infra"]
+    vip = ctx.site_controller_vip
+    if vip == "":
+        fail("Provider 'openbao' needs the site-controller VIP; set site_controller_vip in tilt_config.json.")
+    out_dir = os.path.join(ctx.main_dir, ".local/openbao")
+
+    dns_names = ["localhost", "openbao.%s.svc" % OPENBAO_NAMESPACE, "openbao.%s.svc.cluster.local" % OPENBAO_NAMESPACE]
+    ip_addresses = ["127.0.0.1"]
+    for address in [vip, ctx.tenant_gateway_ip]:
+        if address == "":
+            continue
+        sans = ip_addresses if _looks_like_ipv4(address) else dns_names
+        if address not in sans:
+            sans.append(address)
+
+    deploy_yaml = str(read_file(os.path.join(ctx.provider_dir, "deploy.yaml")))
+    deploy_yaml = deploy_yaml.replace("__IMAGE__", OPENBAO_IMAGE)
+    deploy_yaml = deploy_yaml.replace("__DNS_NAMES__", encode_json(dns_names))
+    deploy_yaml = deploy_yaml.replace("__IP_ADDRESSES__", encode_json(ip_addresses))
+    deploy_yaml = deploy_yaml.replace("__NODE_PORT__", str(OPENBAO_NODE_PORT))
+    k8s_yaml(blob(deploy_yaml))
+
+    # The dev root token is generated here, once per cluster, and never written
+    # to the repository. The pod reads it from the Secret.
+    local_resource(
+        "openbao-root-token",
+        labels=labels,
+        cmd=["bash", "-c", """
+          set -euo pipefail
+          if ! kubectl -n %s get secret %s >/dev/null 2>&1; then
+            openssl rand -hex 32 | tr -d '\\n' |
+              kubectl -n %s create secret generic %s --from-file=token=/dev/stdin
+          fi
+        """ % (OPENBAO_NAMESPACE, OPENBAO_TOKEN_SECRET, OPENBAO_NAMESPACE, OPENBAO_TOKEN_SECRET)],
+        resource_deps=["spire-server"],
+    )
+
+    k8s_resource(
+        workload="openbao",
+        new_name="openbao",
+        objects=[
+            "openbao-tls:certificate:%s" % OPENBAO_NAMESPACE,
+            "openbao-listener:configmap:%s" % OPENBAO_NAMESPACE,
+        ],
+        labels=labels,
+        resource_deps=["spire-server", "oidc-upstream-ca-issuer", "openbao-root-token"],
+        port_forwards=["%d:8200" % OPENBAO_NODE_PORT],
+        links=[link("https://localhost:%d/ui/" % OPENBAO_NODE_PORT, "OpenBao UI")],
+    )
+
+    # Tenants dial the VIP. When that is a host address rather than a Kind
+    # node, bind the port there too, like the SPIRE NodePorts.
+    if ctx.tenant_gateway_ip:
+        local_resource(
+            "port-forward-openbao-kind-gw",
+            labels=labels,
+            serve_cmd="while true; do kubectl -n %s port-forward --address %s svc/openbao %d:8200 || true; sleep 2; done" % (
+                OPENBAO_NAMESPACE, ctx.tenant_gateway_ip, OPENBAO_NODE_PORT),
+            resource_deps=["openbao"],
+            readiness_probe=probe(exec=exec_action(["nc", "-z", ctx.tenant_gateway_ip, str(OPENBAO_NODE_PORT)]), period_secs=5, failure_threshold=2),
+            allow_parallel=True,
+        )
+
+    # OpenBao validates JWTs against SPIRE's JWKS, fetched from inside the
+    # cluster through the VIP. The JWT auth mount trusts one issuer, and CAPD's
+    # node agents present SPIRE JWT-SVIDs even with the dsx-identity-exchange
+    # provider, so the controller presents its SPIRE JWT-SVID too.
+    jwks_url = "https://%s:30443/keys" % vip
+    issuer = SPIRE_OIDC_ISSUER
+    # The ClusterSPIFFEID nvke-service (deploy/k8s/spire-nvke-services-spiffe-id.yaml)
+    # for the nvke-controller service account.
+    controller_subject = "spiffe://%s/nvke-service/nvke-controller" % ctx.spire_trust_domain
+    jwks_deps = ["spire-oidc-provider-nodeport"]
+    if ctx.tenant_gateway_ip:
+        jwks_deps.append("port-forward-spire-oidc-kind-gw")
+
+    setup_script = os.path.join(ctx.provider_dir, "setup.sh")
+    # The OIDC upstream CA issued both the JWKS endpoints' and OpenBao's serving certificates.
+    local_resource(
+        "openbao-setup",
+        labels=labels,
+        cmd=["bash", "-c", """
+          set -euo pipefail
+          out_dir="%s"
+          mkdir -p "${out_dir}"
+          kubectl -n spire-server get secret oidc-provider-upstream-ca \
+            -o go-template='{{ index .data "ca.crt" | base64decode }}' >"${out_dir}/ca.crt"
+          test -s "${out_dir}/ca.crt"
+          VAULT_TOKEN="$(kubectl -n %s get secret %s -o go-template='{{ .data.token | base64decode }}')"
+          export VAULT_TOKEN VAULT_ADDR="https://localhost:%d" VAULT_CACERT="${out_dir}/ca.crt"
+          "%s" "${out_dir}" \
+            --jwks-url "%s" \
+            --jwt-bound-issuer "%s" \
+            --jwt-subject-for-nvke-controller "%s" \
+            --jwks-ca-file "${out_dir}/ca.crt"
+          echo "https://%s:%d" >"${out_dir}/addr"
+          echo "OpenBao address:     https://%s:%d (CA: ${out_dir}/ca.crt)"
+        """ % (
+            out_dir,
+            OPENBAO_NAMESPACE, OPENBAO_TOKEN_SECRET,
+            OPENBAO_NODE_PORT,
+            setup_script,
+            jwks_url, issuer, controller_subject,
+            vip, OPENBAO_NODE_PORT,
+            vip, OPENBAO_NODE_PORT,
+        )],
+        deps=[setup_script, os.path.join(ctx.main_dir, "../deploy/setup-vault-pki.sh")],
+        resource_deps=["openbao", "oidc-upstream-ca-ready"] + jwks_deps,
+    )
+
+    return struct(
+        controller_resource_deps=[],
+        controller_env_overrides={},
+    )
+
+def _looks_like_ipv4(value):
+    parts = value.split(".")
+    if len(parts) != 4:
+        return False
+    for part in parts:
+        if not part.isdigit() or int(part) > 255:
+            return False
+    return True
