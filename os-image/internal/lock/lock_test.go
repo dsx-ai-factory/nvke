@@ -289,15 +289,16 @@ func TestMergeKeepsOtherArchitectures(t *testing.T) {
 		b.Packages = map[string][]release.LockedPackage{"arm64": slices.Clone(arm64), "riscv64": slices.Clone(arm64)}
 		return &b
 	}
-	merged, kept, err := Merge(spec, base(), amd64)
+	merged, kept, missing, err := Merge(spec, base(), amd64)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"arm64"}, kept)
+	assert.Empty(t, missing)
 	assert.Equal(t, []string{"amd64", "arm64"}, slices.Sorted(maps.Keys(merged.Packages)), "an architecture the spec dropped goes")
 
 	t.Run("arch all differs", func(t *testing.T) {
 		b := base()
 		b.Packages["arm64"] = append(b.Packages["arm64"], release.LockedPackage{Name: "nvke-node-base", Arch: "all", Origin: "local/nvke"})
-		_, _, err := Merge(spec, b, amd64)
+		_, _, _, err := Merge(spec, b, amd64)
 		require.ErrorContains(t, err, "nvke-node-base:all")
 	})
 	t.Run("arch all bytes differ", func(t *testing.T) {
@@ -306,14 +307,31 @@ func TestMergeKeepsOtherArchitectures(t *testing.T) {
 		fresh.Packages = map[string][]release.LockedPackage{"amd64": {all}}
 		all.SHA256 = sumB
 		b.Packages["arm64"] = append(b.Packages["arm64"], all)
-		_, _, err := Merge(spec, b, &fresh)
+		_, _, _, err := Merge(spec, b, &fresh)
 		require.ErrorContains(t, err, "tzdata:all")
 	})
-	t.Run("snapshot moved", func(t *testing.T) {
-		b := base()
-		b.Inputs.Ubuntu.Snapshot = "20200101T000000Z"
-		_, _, err := Merge(spec, b, amd64)
-		assertCode(t, err, oserr.CodeUsage, "relock every architecture")
+	// arm64 resolved from other inputs is stale, so it goes rather than stays.
+	for name, change := range map[string]func(*release.Lock){
+		"snapshot moved":         func(b *release.Lock) { b.Inputs.Ubuntu.Snapshot = "20200101T000000Z" },
+		"spec changed":           func(b *release.Lock) { b.Metadata.Spec = "sha256:" + sumB },
+		"component lock changed": func(b *release.Lock) { b.Inputs.Locks = []release.LockedFile{{Path: "x/v1.lock", SHA256: sumB}} },
+		"resolver changed":       func(b *release.Lock) { b.Metadata.Resolver.Version = "0.0" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := base()
+			change(b)
+			merged, kept, missing, err := Merge(spec, b, amd64)
+			require.NoError(t, err)
+			assert.Empty(t, kept)
+			assert.Equal(t, []string{"arm64"}, missing)
+			assert.NotContains(t, merged.Packages, "arm64")
+		})
+	}
+	t.Run("first lock of one architecture", func(t *testing.T) {
+		_, kept, missing, err := Merge(spec, nil, amd64)
+		require.NoError(t, err)
+		assert.Empty(t, kept)
+		assert.Equal(t, []string{"arm64"}, missing)
 	})
 }
 
@@ -345,6 +363,8 @@ func TestCheck(t *testing.T) {
 	spec, o, f := setup(t)
 	committed, err := Resolve(context.Background(), spec, o)
 	require.NoError(t, err)
+	// The fixtures resolve amd64; --arch keeps Check to it, beside a committed arm64.
+	committed.Packages["arm64"] = []release.LockedPackage{{Name: "bash", Arch: "arm64", Version: "1", Origin: "ubuntu", Size: 1, SHA256: sumA, Filename: "p"}}
 	require.NoError(t, Check(context.Background(), spec, o, committed))
 
 	t.Run("spec changed", func(t *testing.T) {
@@ -366,10 +386,11 @@ func TestCheck(t *testing.T) {
 		err := Check(context.Background(), spec, o, committed)
 		assertCode(t, err, oserr.CodeLockStale, `amd64: bash:amd64 version "5.2-1" -> "5.2-2"`)
 	})
-	t.Run("one architecture of two", func(t *testing.T) {
-		both := *committed
-		both.Packages = map[string][]release.LockedPackage{"amd64": committed.Packages["amd64"], "arm64": {{Name: "bash", Arch: "arm64", Version: "1", Origin: "ubuntu", Size: 1, SHA256: sumA, Filename: "p"}}}
-		require.NoError(t, Check(context.Background(), spec, o, &both))
+	t.Run("partial lock", func(t *testing.T) {
+		partial := *committed
+		partial.Packages = map[string][]release.LockedPackage{"amd64": committed.Packages["amd64"]}
+		err := Check(context.Background(), spec, o, &partial)
+		assertCode(t, err, oserr.CodeLockStale, "the lock has no arm64 packages; relock arm64")
 	})
 }
 
@@ -405,4 +426,19 @@ func TestField(t *testing.T) {
 	assert.Equal(t, "1:2.0", Field(st, "Version"))
 	assert.Empty(t, Field(st, "Provides"))
 	assert.True(t, strings.HasPrefix(Field(st, "Depends"), "b,"))
+}
+
+func TestResolveNeedsKernelAndBootloader(t *testing.T) {
+	spec, o, _ := setup(t)
+	for name, edit := range map[string]func(*release.Release){
+		"no kernel":     func(s *release.Release) { s.Spec.Kernel = map[string]string{"arm64": "linux-nvidia-64k"} },
+		"no bootloader": func(s *release.Release) { s.Spec.Bootloader = map[string][]string{} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			edited := *spec
+			edit(&edited)
+			_, err := Resolve(context.Background(), &edited, o)
+			assertCode(t, err, oserr.CodeUsage, "spec has no kernel or bootloader for amd64")
+		})
+	}
 }

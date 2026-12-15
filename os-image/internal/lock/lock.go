@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -106,32 +107,40 @@ func Resolve(ctx context.Context, spec *release.Release, o Options) (*release.Lo
 }
 
 // Merge keeps base's other architectures that spec still builds beside
-// fresh's, so one architecture can be relocked on its own host, and returns
-// the ones it kept. A kept architecture must share fresh's snapshot and
-// resolver, or the lock would claim it was resolved with them.
-func Merge(spec *release.Release, base, fresh *release.Lock) (*release.Lock, []string, error) {
-	if base == nil {
-		return fresh, nil, nil
-	}
+// fresh's, so one architecture can be relocked on its own host. It keeps one
+// only when base was resolved from the same spec, inputs and resolver as
+// fresh, and drops it otherwise. It returns the architectures it kept, and
+// those spec builds that the result has no packages for.
+func Merge(spec *release.Release, base, fresh *release.Lock) (*release.Lock, []string, []string, error) {
 	out := *fresh
 	out.Packages = maps.Clone(fresh.Packages)
-	var kept []string
+	var kept, missing []string
 	for _, arch := range spec.Spec.Architectures {
-		pkgs, ok := base.Packages[arch]
-		if _, fresh := fresh.Packages[arch]; fresh || !ok {
+		if _, ok := fresh.Packages[arch]; ok {
 			continue
 		}
-		if base.Inputs.Ubuntu != fresh.Inputs.Ubuntu || base.Metadata.Resolver != fresh.Metadata.Resolver {
-			return nil, nil, oserr.New(oserr.CodeUsage,
-				"the snapshot or resolver moved, and the committed %s packages were resolved with the old one; relock every architecture", arch)
+		pkgs, ok := []release.LockedPackage(nil), false
+		if base != nil && sameResolution(base, fresh) {
+			pkgs, ok = base.Packages[arch]
+		}
+		if !ok {
+			missing = append(missing, arch)
+			continue
 		}
 		out.Packages[arch] = pkgs
 		kept = append(kept, arch)
 	}
 	if err := sameAllEverywhere(&out); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return &out, kept, nil
+	return &out, kept, missing, nil
+}
+
+// sameResolution reports whether a and b were resolved from the same spec,
+// inputs and resolver.
+func sameResolution(a, b *release.Lock) bool {
+	return a.Metadata.Spec == b.Metadata.Spec && a.Metadata.Resolver == b.Metadata.Resolver &&
+		reflect.DeepEqual(a.Inputs, b.Inputs)
 }
 
 // debOrigins lists the origins whose debs the caller supplies.
@@ -147,6 +156,9 @@ func debOrigins(spec *release.Release) []string {
 }
 
 func resolveArch(ctx context.Context, spec *release.Release, o Options, arch string, comps components) ([]release.LockedPackage, string, error) {
+	if spec.Spec.Kernel[arch] == "" || len(spec.Spec.Bootloader[arch]) == 0 {
+		return nil, "", oserr.New(oserr.CodeUsage, "spec has no kernel or bootloader for %s", arch)
+	}
 	sources, err := Sources(spec, o, arch)
 	if err != nil {
 		return nil, "", err

@@ -170,3 +170,16 @@ func keys(m map[string]lock.Resolved) []string {
 	}
 	return out
 }
+
+func TestParseInst(t *testing.T) {
+	out := []byte("NOTE: simulation\n" +
+		"Inst bash (5.2-1 Ubuntu:24.04/noble [amd64])\n" +
+		"Inst tzdata [2024a-1] (2024b-1 Ubuntu:24.04/noble-updates [all])\n" +
+		"Conf bash (5.2-1 Ubuntu:24.04/noble [amd64])\n")
+	got, err := parseInst(out)
+	require.NoError(t, err)
+	assert.Equal(t, [][3]string{{"bash", "5.2-1", "amd64"}, {"tzdata", "2024b-1", "all"}}, got)
+
+	_, err = parseInst([]byte("Inst bash 5.2-1 amd64\n"))
+	require.ErrorContains(t, err, `cannot parse apt-get's line "Inst bash 5.2-1 amd64"`)
+}

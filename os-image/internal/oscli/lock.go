@@ -101,7 +101,7 @@ func runLock(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	l, kept, err := lock.Merge(spec, committed, fresh)
+	l, kept, missing, err := lock.Merge(spec, committed, fresh)
 	if err != nil {
 		return err
 	}
@@ -113,7 +113,11 @@ func runLock(c *cli.Context) error {
 		return oserr.Wrap(oserr.CodeInternal, err, "writing %s", out)
 	}
 	for _, arch := range kept {
-		fmt.Fprintf(c.App.ErrWriter, "kept the committed %s packages; relock %s too if its inputs changed\n", arch, arch)
+		fmt.Fprintf(c.App.ErrWriter, "kept the committed %s packages, resolved from the same inputs\n", arch)
+	}
+	// A partial lock fails the gate, so the author must finish it first.
+	for _, arch := range missing {
+		fmt.Fprintf(c.App.ErrWriter, "%s has no %s packages yet: relock %s on its own host before committing it\n", out, arch, arch)
 	}
 	var counts []string
 	for _, arch := range spec.Spec.Architectures {

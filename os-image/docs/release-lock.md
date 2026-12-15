@@ -225,13 +225,15 @@ The check stops at the first failure:
    "the spec changed since the lock was written; run nvke-os lock".
 3. Check each `inputs.locks[].sha256` against its file. The set of `*.lock`
    files must match what the spec's lock directories hold.
-4. Re-resolve at the pinned snapshot. The result must be byte-identical to the
+4. Every architecture the spec builds must have packages, or it fails with
+   `LOCK-STALE`: a partial lock is never done.
+5. Re-resolve at the pinned snapshot. The result must be byte-identical to the
    committed file, or the check prints a per-package report. If the snapshot's
    `InRelease` answers 404 or 410, the snapshot is past retention; any other
    fetch failure is `UNAVAILABLE` (30).
 
-With `--arch`, step 4 resolves and compares that architecture's packages only.
-Step 3 still checks every component lock file, whatever its architecture.
+With `--arch`, step 5 resolves and compares that architecture's packages only.
+Steps 3 and 4 still cover every architecture.
 
 `nvke-os lock` keeps the pinned snapshot. Only `--snapshot <id>` moves it, so a
 spec edit never drags in upstream churn.
@@ -277,16 +279,22 @@ make -C os-image lock-check SERIES=26.04            # what CI runs
 - Our debs build on their own architecture (kubeadm-distro runs `kubeadm`), so
   each architecture is usually locked on its own host. With no `LOCK_ARCHS`,
   `lock.sh` resolves the architectures the debs cover.
-- Relocking one architecture keeps the committed others, and says so. It
-  refuses when the snapshot or resolver moves, since the kept packages were
-  resolved with the old one: that needs every architecture's debs at once.
+- Relocking one architecture keeps a committed other only when it was resolved
+  from the same spec, inputs and resolver, and says so. Otherwise, as after a
+  spec, component lock or snapshot change, it drops the other and names it.
+  The lock is then partial: relock the missing architecture on its own host,
+  which keeps the first since the inputs now match. `lock --check` and the
+  gate's `TestCommittedLocks` fail on a partial lock, so it cannot merge.
 - `LOCK_SNAPSHOT` applies to `lock` only; `lock-check` uses the committed
   snapshot.
 - The base image has no CA certificates. `lock.sh` copies the host's bundle in,
   or installs `ca-certificates` in the container. They secure the transport
   only: apt verifies the archive by its signature.
 - CI runs `lock-check` in every non-FDE image leg, for that leg's series and
-  architecture, after the bake has built the debs.
+  architecture, after the bake has built the debs. When it fails, the leg
+  relocks its architecture and uploads `release-lock-<series>-<arch>`. If the
+  inputs changed, that lock holds only the leg's architecture: copy it into
+  `release/` and relock the other architecture locally to finish it.
 
 ## Compatibility
 

@@ -321,18 +321,34 @@ func (s *session) Resolve(ctx context.Context, names []string) ([]lock.Resolved,
 		}
 		return nil, oserr.Wrap(oserr.CodeInternal, err, "running apt-get")
 	}
+	insts, err := parseInst(out)
+	if err != nil {
+		return nil, err
+	}
 	var got []lock.Resolved
-	for line := range strings.SplitSeq(string(out), "\n") {
-		m := inst.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		name, version, arch := m[1], m[2], m[3]
-		r, err := s.lookup(name, version, arch)
+	for _, m := range insts {
+		r, err := s.lookup(m[0], m[1], m[2])
 		if err != nil {
 			return nil, err
 		}
 		got = append(got, r)
+	}
+	return got, nil
+}
+
+// parseInst returns each Inst line's name, version and architecture. A line
+// in a format it doesn't know fails, rather than drop a package silently.
+func parseInst(out []byte) ([][3]string, error) {
+	var got [][3]string
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if !strings.HasPrefix(line, "Inst ") {
+			continue
+		}
+		m := inst.FindStringSubmatch(line)
+		if m == nil {
+			return nil, oserr.New(oserr.CodeInternal, "cannot parse apt-get's line %q", line)
+		}
+		got = append(got, [3]string{m[1], m[2], m[3]})
 	}
 	return got, nil
 }

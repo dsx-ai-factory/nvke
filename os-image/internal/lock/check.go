@@ -33,6 +33,12 @@ func Check(ctx context.Context, spec *release.Release, o Options, committed *rel
 	if moved := diffFiles(committed.Inputs.Locks, files); len(moved) > 0 {
 		return oserr.New(oserr.CodeInputMoved, "component lock files changed since the lock was written; run nvke-os lock:\n%s", strings.Join(moved, "\n"))
 	}
+	// Every architecture, whatever --arch says: a partial lock is never done.
+	for _, arch := range spec.Spec.Architectures {
+		if len(committed.Packages[arch]) == 0 {
+			return oserr.New(oserr.CodeLockStale, "the lock has no %s packages; relock %s", arch, arch)
+		}
+	}
 	o.Archive, o.Snapshot = committed.Inputs.Ubuntu.Archive, committed.Inputs.Ubuntu.Snapshot
 	fresh, err := Resolve(ctx, spec, o)
 	if err != nil {
