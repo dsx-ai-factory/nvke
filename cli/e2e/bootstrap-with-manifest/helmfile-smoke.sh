@@ -47,7 +47,7 @@ trap cleanup EXIT
 # COPYFILE_DISABLE avoids macOS adding extended attributes as extra tar entries.
 COPYFILE_DISABLE=1 tar -czf "$tmp/seed.tar.gz" -C "$tmp/staged" .
 
-go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/install.test" ./internal/helmfile
+go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/helmfile.test" ./internal/helmfile
 
 kind create cluster --name "$cluster" --kubeconfig "$kubeconfig" --wait 3m
 kind load docker-image "$1" "$2" --name "$cluster"
@@ -77,7 +77,7 @@ secret_version() {
 
 sync_and_check() {
   # Exercise caller-relative kubeconfig resolution from outside the bundle.
-  (cd "$tmp" && ./install.test -test.run '^TestUnpackAndSyncSourceCharts$' -bundle-archive seed.tar.gz -kubeconfig kubeconfig)
+  (cd "$tmp" && ./helmfile.test -test.run '^TestUnpackAndSyncSourceCharts$' -bundle-archive seed.tar.gz -kubeconfig kubeconfig)
   kubectl --kubeconfig "$kubeconfig" wait --for=condition=Established --timeout=2m \
     crd/provisionedclusters.infrastructure.cluster.x-k8s.io \
     crd/provisionedhostclaims.infrastructure.cluster.x-k8s.io \
