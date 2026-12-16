@@ -1,0 +1,2271 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+  labels:
+    cluster.x-k8s.io/provider: control-plane-nvke
+    cluster.x-k8s.io/v1beta2: v1alpha1
+  name: nvkecontrolplanes.controlplane.cluster.x-k8s.io
+spec:
+  group: controlplane.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: NVKEControlPlane
+    listKind: NVKEControlPlaneList
+    plural: nvkecontrolplanes
+    shortNames:
+    - nvkecp
+    singular: nvkecontrolplane
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.initialization.controlPlaneInitialized
+      name: Initialized
+      type: boolean
+    - jsonPath: .status.replicas
+      name: Replicas
+      type: integer
+    - jsonPath: .status.version
+      name: Version
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: NVKEControlPlane is the Schema for the nvkecontrolplanes API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: NVKEControlPlaneSpec defines the desired state of an NVKEControlPlane.
+            properties:
+              certificates:
+                description: Certificates configures control plane host certificates.
+                properties:
+                  renewal:
+                    description: Renewal sets when host certificates are renewed.
+                    properties:
+                      beforePercentage:
+                        default: 20
+                        description: |-
+                          BeforePercentage is the percentage of the issued certificate's lifetime
+                          remaining when renewal becomes due.
+                        format: int32
+                        maximum: 100
+                        minimum: 0
+                        type: integer
+                    type: object
+                type: object
+              controlPlaneEndpoint:
+                description: |-
+                  ControlPlaneEndpoint reports the API server address. The provider fills
+                  it in; omit it from the manifest.
+                minProperties: 1
+                properties:
+                  host:
+                    description: host is the hostname on which the API server is serving.
+                    maxLength: 512
+                    minLength: 1
+                    type: string
+                  port:
+                    description: port is the port on which the API server is serving.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                type: object
+              hostCustomization:
+                description: |-
+                  HostCustomization writes files and runs commands before Kubernetes
+                  bootstrap.
+                properties:
+                  cloudInit:
+                    description: CloudInit writes files and runs commands during first
+                      boot.
+                    properties:
+                      commands:
+                        description: Commands contains shell command strings in execution
+                          order.
+                        items:
+                          type: string
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      files:
+                        description: Files is the set of complete file contents to
+                          write for this stage.
+                        items:
+                          description: |-
+                            HostFile writes complete content at one host path. Exactly one content source
+                            must be selected.
+                          properties:
+                            content:
+                              description: Content is literal content, including an
+                                empty file.
+                              type: string
+                            contentFrom:
+                              description: ContentFrom resolves a key from an immutable
+                                management-cluster object.
+                              properties:
+                                configMapKeyRef:
+                                  description: ConfigMapKeyRef selects a key containing
+                                    non-secret file content.
+                                  properties:
+                                    key:
+                                      description: Key is the name of the data entry
+                                        to read from the referenced object.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[-._a-zA-Z0-9]+$
+                                      type: string
+                                    name:
+                                      description: Name is the object's name in that
+                                        namespace.
+                                      maxLength: 253
+                                      minLength: 1
+                                      type: string
+                                    namespace:
+                                      description: Namespace is the namespace containing
+                                        the referenced object.
+                                      maxLength: 63
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  - namespace
+                                  type: object
+                                secretKeyRef:
+                                  description: SecretKeyRef selects a Secret key containing
+                                    the file contents.
+                                  properties:
+                                    key:
+                                      description: Key is the name of the data entry
+                                        to read from the referenced object.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[-._a-zA-Z0-9]+$
+                                      type: string
+                                    name:
+                                      description: Name is the object's name in that
+                                        namespace.
+                                      maxLength: 253
+                                      minLength: 1
+                                      type: string
+                                    namespace:
+                                      description: Namespace is the namespace containing
+                                        the referenced object.
+                                      maxLength: 63
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  - namespace
+                                  type: object
+                              type: object
+                              x-kubernetes-validations:
+                              - message: select exactly one ConfigMap or Secret key
+                                  reference
+                                rule: has(self.configMapKeyRef) != has(self.secretKeyRef)
+                            owner:
+                              description: Owner is the Unix owner:group for the file.
+                              minLength: 1
+                              type: string
+                            path:
+                              description: Path is the absolute destination on the
+                                host.
+                              pattern: ^/
+                              type: string
+                            permissions:
+                              description: Permissions is a quoted four-digit octal
+                                mode such as 0600.
+                              pattern: ^0[0-7]{3}$
+                              type: string
+                          required:
+                          - owner
+                          - path
+                          - permissions
+                          type: object
+                          x-kubernetes-validations:
+                          - message: select exactly one of content and contentFrom
+                            rule: has(self.content) != has(self.contentFrom)
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - path
+                        x-kubernetes-list-type: map
+                    type: object
+                  preBootstrap:
+                    description: |-
+                      PreBootstrap runs through authenticated agent calls after first-boot
+                      preparation and before Kubernetes bootstrapping.
+                    properties:
+                      commands:
+                        description: Commands contains shell command strings in execution
+                          order.
+                        items:
+                          type: string
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      files:
+                        description: Files is the set of complete file contents to
+                          write for this stage.
+                        items:
+                          description: |-
+                            HostFile writes complete content at one host path. Exactly one content source
+                            must be selected.
+                          properties:
+                            content:
+                              description: Content is literal content, including an
+                                empty file.
+                              type: string
+                            contentFrom:
+                              description: ContentFrom resolves a key from an immutable
+                                management-cluster object.
+                              properties:
+                                configMapKeyRef:
+                                  description: ConfigMapKeyRef selects a key containing
+                                    non-secret file content.
+                                  properties:
+                                    key:
+                                      description: Key is the name of the data entry
+                                        to read from the referenced object.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[-._a-zA-Z0-9]+$
+                                      type: string
+                                    name:
+                                      description: Name is the object's name in that
+                                        namespace.
+                                      maxLength: 253
+                                      minLength: 1
+                                      type: string
+                                    namespace:
+                                      description: Namespace is the namespace containing
+                                        the referenced object.
+                                      maxLength: 63
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  - namespace
+                                  type: object
+                                secretKeyRef:
+                                  description: SecretKeyRef selects a Secret key containing
+                                    the file contents.
+                                  properties:
+                                    key:
+                                      description: Key is the name of the data entry
+                                        to read from the referenced object.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[-._a-zA-Z0-9]+$
+                                      type: string
+                                    name:
+                                      description: Name is the object's name in that
+                                        namespace.
+                                      maxLength: 253
+                                      minLength: 1
+                                      type: string
+                                    namespace:
+                                      description: Namespace is the namespace containing
+                                        the referenced object.
+                                      maxLength: 63
+                                      minLength: 1
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  - namespace
+                                  type: object
+                              type: object
+                              x-kubernetes-validations:
+                              - message: select exactly one ConfigMap or Secret key
+                                  reference
+                                rule: has(self.configMapKeyRef) != has(self.secretKeyRef)
+                            owner:
+                              description: Owner is the Unix owner:group for the file.
+                              minLength: 1
+                              type: string
+                            path:
+                              description: Path is the absolute destination on the
+                                host.
+                              pattern: ^/
+                              type: string
+                            permissions:
+                              description: Permissions is a quoted four-digit octal
+                                mode such as 0600.
+                              pattern: ^0[0-7]{3}$
+                              type: string
+                          required:
+                          - owner
+                          - path
+                          - permissions
+                          type: object
+                          x-kubernetes-validations:
+                          - message: select exactly one of content and contentFrom
+                            rule: has(self.content) != has(self.contentFrom)
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - path
+                        x-kubernetes-list-type: map
+                    type: object
+                type: object
+              kubernetesConfig:
+                default: {}
+                description: |-
+                  KubernetesConfig configures Kubernetes control plane components and
+                  CoreDNS.
+                properties:
+                  apiServer:
+                    default: {}
+                    description: |-
+                      APIServer configures the API server, authentication, encryption, and
+                      auditing.
+                    properties:
+                      audit:
+                        default: {}
+                        description: Audit configures API request audit logs.
+                        properties:
+                          disable:
+                            default: false
+                            description: Disable turns off provider-managed auditing.
+                            type: boolean
+                          log:
+                            default:
+                              file: {}
+                            description: |-
+                              Log selects file or stdout output and controls audit log formatting.
+                              Omitting log uses file logging with the file defaults. Setting mode or
+                              format without an output requires an explicit file: {} or stdout: {}.
+                            properties:
+                              file:
+                                description: File writes an audit log on each control
+                                  plane host.
+                                properties:
+                                  compress:
+                                    default: false
+                                    description: Compress compresses rotated log files.
+                                    type: boolean
+                                  maxAgeDays:
+                                    default: 30
+                                    description: MaxAgeDays is the maximum age in
+                                      days of rotated log files.
+                                    format: int32
+                                    minimum: 0
+                                    type: integer
+                                  maxBackups:
+                                    default: 10
+                                    description: MaxBackups is the maximum number
+                                      of rotated log files to retain.
+                                    format: int32
+                                    minimum: 0
+                                    type: integer
+                                  maxSizeMB:
+                                    default: 100
+                                    description: MaxSizeMB is the log file size in
+                                      megabytes that triggers rotation.
+                                    format: int32
+                                    minimum: 0
+                                    type: integer
+                                  path:
+                                    default: /var/log/kubernetes/audit.log
+                                    description: Path is the absolute host log path.
+                                    pattern: ^/
+                                    type: string
+                                type: object
+                              format:
+                                default: json
+                                description: Format selects the native audit serialization
+                                  format.
+                                enum:
+                                - json
+                                - legacy
+                                type: string
+                              mode:
+                                default: blocking
+                                description: Mode controls audit event delivery.
+                                enum:
+                                - batch
+                                - blocking
+                                - blocking-strict
+                                type: string
+                              stdout:
+                                description: Stdout writes audit events to the API-server
+                                  container's standard output.
+                                type: object
+                            type: object
+                            x-kubernetes-validations:
+                            - message: select exactly one of file and stdout audit
+                                outputs
+                              rule: has(self.file) != has(self.stdout)
+                          policy:
+                            description: |-
+                              Policy is a native Kubernetes audit Policy object. Unknown fields and
+                              rule order are preserved.
+                            type: object
+                            x-kubernetes-preserve-unknown-fields: true
+                        type: object
+                      authenticationConfig:
+                        description: |-
+                          AuthenticationConfig is a native apiserver.config.k8s.io/v1
+                          AuthenticationConfiguration object. Only apiVersion and kind are
+                          schema-validated; all other fields are preserved.
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
+                        x-kubernetes-validations:
+                        - message: authenticationConfig must use apiserver.config.k8s.io/v1
+                          rule: has(self.apiVersion) && self.apiVersion == 'apiserver.config.k8s.io/v1'
+                        - message: authenticationConfig must have kind AuthenticationConfiguration
+                          rule: has(self.kind) && self.kind == 'AuthenticationConfiguration'
+                      certSANs:
+                        description: CertSANs adds serving-certificate names.
+                        items:
+                          type: string
+                        type: array
+                        x-kubernetes-list-type: set
+                      encryption:
+                        default: {}
+                        description: Encryption manages API-object encryption at rest
+                          on etcd.
+                        properties:
+                          disabled:
+                            default: false
+                            description: |-
+                              Disabled opts out at creation. Encryption cannot be disabled after it has
+                              been enabled.
+                            type: boolean
+                            x-kubernetes-validations:
+                            - message: encryption cannot be disabled after it has
+                                been enabled
+                              rule: oldSelf || !self
+                          resources:
+                            default:
+                            - secrets
+                            - configmaps
+                            - persistentvolumeclaims
+                            - persistentvolumes
+                            - serviceaccounts
+                            - events
+                            - services
+                            description: |-
+                              Resources selects the Kubernetes object types encrypted in etcd. This set
+                              cannot change after creation.
+                            items:
+                              enum:
+                              - secrets
+                              - configmaps
+                              - persistentvolumeclaims
+                              - persistentvolumes
+                              - serviceaccounts
+                              - events
+                              - services
+                              type: string
+                            maxItems: 7
+                            minItems: 1
+                            type: array
+                            x-kubernetes-list-type: set
+                            x-kubernetes-validations:
+                            - message: encrypted resource selection is immutable
+                              rule: self == oldSelf
+                          secretbox:
+                            default: {}
+                            description: Secretbox configures the keys used for secretbox
+                              encryption.
+                            properties:
+                              keyName:
+                                default: key-1
+                                description: |-
+                                  KeyName names the desired encryption key and its entry in the managed
+                                  Secret.
+                                maxLength: 253
+                                minLength: 1
+                                pattern: ^[-._a-zA-Z0-9]+$
+                                type: string
+                              keySecretRef:
+                                description: KeySecretRef selects where the provider
+                                  stores its encryption keys.
+                                properties:
+                                  name:
+                                    description: Name is the object's name in that
+                                      namespace.
+                                    maxLength: 253
+                                    minLength: 1
+                                    type: string
+                                  namespace:
+                                    description: Namespace is the namespace containing
+                                      the referenced object.
+                                    maxLength: 63
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - name
+                                - namespace
+                                type: object
+                            type: object
+                        type: object
+                      extraArgs:
+                        description: ExtraArgs supplies native string-valued arguments
+                          to the API server.
+                        items:
+                          description: |-
+                            ComponentArg is a native component command-line argument without its leading
+                            double dash.
+                          properties:
+                            name:
+                              description: Name is the component's flag name.
+                              minLength: 1
+                              type: string
+                            value:
+                              description: Value is the literal string passed to the
+                                flag, including an empty value.
+                              type: string
+                          required:
+                          - name
+                          - value
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      extraEnvs:
+                        description: ExtraEnvs supplies environment variables for
+                          the main container.
+                        items:
+                          description: |-
+                            ComponentEnv supplies a literal container environment value. Workload Secrets
+                            and ConfigMaps cannot be referenced by these static Pods.
+                          properties:
+                            name:
+                              description: Name identifies the environment variable.
+                              minLength: 1
+                              type: string
+                            value:
+                              description: Value is passed literally; valueFrom is
+                                not supported.
+                              type: string
+                          required:
+                          - name
+                          - value
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      extraVolumes:
+                        description: ExtraVolumes mounts host paths on the pod.
+                        items:
+                          description: HostPathMount exposes a host file or directory
+                            to a static-Pod container.
+                          properties:
+                            hostPath:
+                              description: HostPath is the absolute source path on
+                                each control plane host.
+                              pattern: ^/
+                              type: string
+                            mountPath:
+                              description: MountPath is the absolute path visible
+                                inside the container.
+                              pattern: ^/
+                              type: string
+                            name:
+                              description: Name identifies the volume within the Pod.
+                              minLength: 1
+                              type: string
+                            pathType:
+                              description: PathType controls checks on hostPath. Omission
+                                performs no type check.
+                              enum:
+                              - ""
+                              - DirectoryOrCreate
+                              - Directory
+                              - FileOrCreate
+                              - File
+                              - Socket
+                              - CharDevice
+                              - BlockDevice
+                              type: string
+                            readOnly:
+                              description: ReadOnly mounts the source without container
+                                write access when true.
+                              type: boolean
+                          required:
+                          - hostPath
+                          - mountPath
+                          - name
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      imageRepository:
+                        description: |-
+                          ImageRepository overrides kubernetesConfig.imageRepository for this
+                          component.
+                        type: string
+                      protectSystemNamespace:
+                        default: true
+                        description: |-
+                          ProtectSystemNamespace rejects the "system:" prefix in final usernames
+                          and groups for every JWT issuer.
+                        type: boolean
+                    type: object
+                  controllerManager:
+                    description: ControllerManager configures the controller-manager
+                      static Pod.
+                    properties:
+                      extraArgs:
+                        description: ExtraArgs supplies native string-valued arguments
+                          to the component.
+                        items:
+                          description: |-
+                            ComponentArg is a native component command-line argument without its leading
+                            double dash.
+                          properties:
+                            name:
+                              description: Name is the component's flag name.
+                              minLength: 1
+                              type: string
+                            value:
+                              description: Value is the literal string passed to the
+                                flag, including an empty value.
+                              type: string
+                          required:
+                          - name
+                          - value
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      extraEnvs:
+                        description: ExtraEnvs supplies environment variables for
+                          the main container.
+                        items:
+                          description: |-
+                            ComponentEnv supplies a literal container environment value. Workload Secrets
+                            and ConfigMaps cannot be referenced by these static Pods.
+                          properties:
+                            name:
+                              description: Name identifies the environment variable.
+                              minLength: 1
+                              type: string
+                            value:
+                              description: Value is passed literally; valueFrom is
+                                not supported.
+                              type: string
+                          required:
+                          - name
+                          - value
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      extraVolumes:
+                        description: ExtraVolumes mounts host paths on the pod.
+                        items:
+                          description: HostPathMount exposes a host file or directory
+                            to a static-Pod container.
+                          properties:
+                            hostPath:
+                              description: HostPath is the absolute source path on
+                                each control plane host.
+                              pattern: ^/
+                              type: string
+                            mountPath:
+                              description: MountPath is the absolute path visible
+                                inside the container.
+                              pattern: ^/
+                              type: string
+                            name:
+                              description: Name identifies the volume within the Pod.
+                              minLength: 1
+                              type: string
+                            pathType:
+                              description: PathType controls checks on hostPath. Omission
+                                performs no type check.
+                              enum:
+                              - ""
+                              - DirectoryOrCreate
+                              - Directory
+                              - FileOrCreate
+                              - File
+                              - Socket
+                              - CharDevice
+                              - BlockDevice
+                              type: string
+                            readOnly:
+                              description: ReadOnly mounts the source without container
+                                write access when true.
+                              type: boolean
+                          required:
+                          - hostPath
+                          - mountPath
+                          - name
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      imageRepository:
+                        description: |-
+                          ImageRepository overrides kubernetesConfig.imageRepository for this
+                          component.
+                        type: string
+                    type: object
+                  coreDNS:
+                    description: CoreDNS configures the CoreDNS deployment.
+                    properties:
+                      imageRepository:
+                        description: ImageRepository overrides the CoreDNS image repository.
+                        type: string
+                      imageTag:
+                        description: ImageTag overrides the CoreDNS image tag.
+                        minLength: 1
+                        type: string
+                    type: object
+                  etcd:
+                    description: Etcd configures managed etcd.
+                    properties:
+                      local:
+                        description: Local configures stacked etcd on every control
+                          plane Machine.
+                        properties:
+                          dataDir:
+                            description: DataDir is the absolute host directory containing
+                              etcd data.
+                            pattern: ^/
+                            type: string
+                          extraArgs:
+                            description: ExtraArgs supplies native etcd arguments.
+                            items:
+                              description: |-
+                                ComponentArg is a native component command-line argument without its leading
+                                double dash.
+                              properties:
+                                name:
+                                  description: Name is the component's flag name.
+                                  minLength: 1
+                                  type: string
+                                value:
+                                  description: Value is the literal string passed
+                                    to the flag, including an empty value.
+                                  type: string
+                              required:
+                              - name
+                              - value
+                              type: object
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          extraEnvs:
+                            description: ExtraEnvs supplies environment variables
+                              for the etcd container.
+                            items:
+                              description: |-
+                                ComponentEnv supplies a literal container environment value. Workload Secrets
+                                and ConfigMaps cannot be referenced by these static Pods.
+                              properties:
+                                name:
+                                  description: Name identifies the environment variable.
+                                  minLength: 1
+                                  type: string
+                                value:
+                                  description: Value is passed literally; valueFrom
+                                    is not supported.
+                                  type: string
+                              required:
+                              - name
+                              - value
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          imageRepository:
+                            description: ImageRepository overrides the shared component
+                              repository.
+                            type: string
+                          imageTag:
+                            description: ImageTag overrides the etcd image tag selected
+                              for spec.version.
+                            minLength: 1
+                            type: string
+                          partitions:
+                            description: |-
+                              Partitions assigns selected resources to separate etcd clusters. Names
+                              and resource assignments are creation-only.
+                            items:
+                              description: EtcdPartition describes one additional
+                                stacked etcd cluster.
+                              properties:
+                                dataDir:
+                                  description: DataDir is the absolute host directory
+                                    containing this cluster's data.
+                                  pattern: ^/
+                                  type: string
+                                extraArgs:
+                                  description: ExtraArgs supplies native etcd arguments.
+                                  items:
+                                    description: |-
+                                      ComponentArg is a native component command-line argument without its leading
+                                      double dash.
+                                    properties:
+                                      name:
+                                        description: Name is the component's flag
+                                          name.
+                                        minLength: 1
+                                        type: string
+                                      value:
+                                        description: Value is the literal string passed
+                                          to the flag, including an empty value.
+                                        type: string
+                                    required:
+                                    - name
+                                    - value
+                                    type: object
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                extraEnvs:
+                                  description: ExtraEnvs supplies environment variables
+                                    for the etcd container.
+                                  items:
+                                    description: |-
+                                      ComponentEnv supplies a literal container environment value. Workload Secrets
+                                      and ConfigMaps cannot be referenced by these static Pods.
+                                    properties:
+                                      name:
+                                        description: Name identifies the environment
+                                          variable.
+                                        minLength: 1
+                                        type: string
+                                      value:
+                                        description: Value is passed literally; valueFrom
+                                          is not supported.
+                                        type: string
+                                    required:
+                                    - name
+                                    - value
+                                    type: object
+                                  type: array
+                                  x-kubernetes-list-map-keys:
+                                  - name
+                                  x-kubernetes-list-type: map
+                                imageRepository:
+                                  description: ImageRepository overrides the shared
+                                    component repository.
+                                  type: string
+                                imageTag:
+                                  description: ImageTag overrides the etcd image tag
+                                    for this partition.
+                                  minLength: 1
+                                  type: string
+                                name:
+                                  description: |-
+                                    Name identifies this cluster's manifests and member records. The name
+                                    "primary" is reserved for the default cluster.
+                                  maxLength: 63
+                                  minLength: 1
+                                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                                  type: string
+                                  x-kubernetes-validations:
+                                  - message: primary is reserved for the default etcd
+                                      cluster
+                                    rule: self != 'primary'
+                                ports:
+                                  description: Ports assigns this partition's client,
+                                    peer, and metrics listeners.
+                                  properties:
+                                    client:
+                                      description: Client receives API-server and
+                                        etcd client requests.
+                                      format: int32
+                                      maximum: 65535
+                                      minimum: 1
+                                      type: integer
+                                    metrics:
+                                      description: Metrics exposes this etcd instance's
+                                        metrics and health listener.
+                                      format: int32
+                                      maximum: 65535
+                                      minimum: 1
+                                      type: integer
+                                    peer:
+                                      description: Peer receives replication and membership
+                                        traffic from other members.
+                                      format: int32
+                                      maximum: 65535
+                                      minimum: 1
+                                      type: integer
+                                  required:
+                                  - client
+                                  - metrics
+                                  - peer
+                                  type: object
+                                  x-kubernetes-validations:
+                                  - message: partition client, peer, and metrics ports
+                                      must be distinct
+                                    rule: self.client != self.peer && self.client
+                                      != self.metrics && self.peer != self.metrics
+                                  - message: partition ports must not use primary
+                                      etcd ports 2379, 2380, or 2381
+                                    rule: '[self.client, self.peer, self.metrics].all(port,
+                                      !(port in [2379, 2380, 2381]))'
+                                resources:
+                                  description: Resources selects built-in Kubernetes
+                                    resources stored in this cluster.
+                                  items:
+                                    description: APIResource identifies Kubernetes
+                                      storage by group and plural resource name.
+                                    properties:
+                                      group:
+                                        description: Group is the exact API group.
+                                          The empty string selects core resources.
+                                        maxLength: 253
+                                        pattern: ^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$
+                                        type: string
+                                      resource:
+                                        description: Resource is the plural resource
+                                          name, without a subresource or selector.
+                                        maxLength: 253
+                                        minLength: 1
+                                        pattern: ^[a-z][a-z0-9]*$
+                                        type: string
+                                    required:
+                                    - group
+                                    - resource
+                                    type: object
+                                  minItems: 1
+                                  type: array
+                                  x-kubernetes-list-map-keys:
+                                  - group
+                                  - resource
+                                  x-kubernetes-list-type: map
+                              required:
+                              - name
+                              - ports
+                              - resources
+                              type: object
+                              x-kubernetes-validations:
+                              - message: partitions require an explicit dataDir
+                                rule: has(self.dataDir)
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                            x-kubernetes-validations:
+                            - message: client, peer, and metrics ports must be unique
+                                across all partitions
+                              rule: 'self.transformMapEntry(i, p, {p.ports.client:
+                                true, p.ports.peer: true, p.ports.metrics: true}).size()
+                                == size(self) * 3'
+                            - message: etcd partition resource assignments must be
+                                unique across partitions
+                              rule: '!self.exists(p1, self.exists(p2, p1.name != p2.name
+                                && p1.resources.exists(r1, p2.resources.exists(r2,
+                                r1.group == r2.group && r1.resource == r2.resource))))'
+                        type: object
+                    required:
+                    - local
+                    type: object
+                  imageRepository:
+                    default: registry.k8s.io
+                    description: |-
+                      ImageRepository is the fallback registry/repository prefix for component
+                      images.
+                    type: string
+                  kubelet:
+                    description: Kubelet configures the kubelet on control plane hosts.
+                    properties:
+                      configuration:
+                        description: |-
+                          Configuration is a native KubeletConfiguration object. Only kind is
+                          schema-validated; all other fields are preserved.
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
+                        x-kubernetes-validations:
+                        - message: configuration must have kind KubeletConfiguration
+                          rule: has(self.kind) && self.kind == 'KubeletConfiguration'
+                      extraArgs:
+                        description: ExtraArgs supplies kubelet flags.
+                        items:
+                          description: |-
+                            ComponentArg is a native component command-line argument without its leading
+                            double dash.
+                          properties:
+                            name:
+                              description: Name is the component's flag name.
+                              minLength: 1
+                              type: string
+                            value:
+                              description: Value is the literal string passed to the
+                                flag, including an empty value.
+                              type: string
+                          required:
+                          - name
+                          - value
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      standalone:
+                        default: false
+                        description: Standalone prevents the CP machines from registering
+                          as Kubernetes Nodes.
+                        type: boolean
+                    type: object
+                  scheduler:
+                    description: Scheduler configures the scheduler static Pod.
+                    properties:
+                      extraArgs:
+                        description: ExtraArgs supplies native string-valued arguments
+                          to the component.
+                        items:
+                          description: |-
+                            ComponentArg is a native component command-line argument without its leading
+                            double dash.
+                          properties:
+                            name:
+                              description: Name is the component's flag name.
+                              minLength: 1
+                              type: string
+                            value:
+                              description: Value is the literal string passed to the
+                                flag, including an empty value.
+                              type: string
+                          required:
+                          - name
+                          - value
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      extraEnvs:
+                        description: ExtraEnvs supplies environment variables for
+                          the main container.
+                        items:
+                          description: |-
+                            ComponentEnv supplies a literal container environment value. Workload Secrets
+                            and ConfigMaps cannot be referenced by these static Pods.
+                          properties:
+                            name:
+                              description: Name identifies the environment variable.
+                              minLength: 1
+                              type: string
+                            value:
+                              description: Value is passed literally; valueFrom is
+                                not supported.
+                              type: string
+                          required:
+                          - name
+                          - value
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      extraVolumes:
+                        description: ExtraVolumes mounts host paths on the pod.
+                        items:
+                          description: HostPathMount exposes a host file or directory
+                            to a static-Pod container.
+                          properties:
+                            hostPath:
+                              description: HostPath is the absolute source path on
+                                each control plane host.
+                              pattern: ^/
+                              type: string
+                            mountPath:
+                              description: MountPath is the absolute path visible
+                                inside the container.
+                              pattern: ^/
+                              type: string
+                            name:
+                              description: Name identifies the volume within the Pod.
+                              minLength: 1
+                              type: string
+                            pathType:
+                              description: PathType controls checks on hostPath. Omission
+                                performs no type check.
+                              enum:
+                              - ""
+                              - DirectoryOrCreate
+                              - Directory
+                              - FileOrCreate
+                              - File
+                              - Socket
+                              - CharDevice
+                              - BlockDevice
+                              type: string
+                            readOnly:
+                              description: ReadOnly mounts the source without container
+                                write access when true.
+                              type: boolean
+                          required:
+                          - hostPath
+                          - mountPath
+                          - name
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      imageRepository:
+                        description: |-
+                          ImageRepository overrides kubernetesConfig.imageRepository for this
+                          component.
+                        type: string
+                    type: object
+                type: object
+              lifecycle:
+                description: Lifecycle bounds how much of the control plane changes
+                  at once.
+                minProperties: 1
+                properties:
+                  provisioning:
+                    default:
+                      maxInFlight: 1
+                    description: |-
+                      Provisioning bounds concurrent host preparation. When omitted, maxInFlight
+                      defaults to 1 so create, scale-up, and rolling replacement serialize new hosts.
+                    minProperties: 1
+                    properties:
+                      maxInFlight:
+                        default: 1
+                        description: MaxInFlight caps how many new hosts are prepared
+                          in parallel.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
+                  update:
+                    description: Update bounds in-place and rolling updates.
+                    minProperties: 1
+                    properties:
+                      rollingReplacement:
+                        description: RollingReplacement bounds a rolling replacement.
+                        minProperties: 1
+                        properties:
+                          maxSurge:
+                            default: 1
+                            description: |-
+                              MaxSurge is zero or one and defaults to one. One prepares a replacement
+                              before deleting an outdated Machine; zero deletes first.
+                            format: int32
+                            maximum: 1
+                            minimum: 0
+                            type: integer
+                        type: object
+                    required:
+                    - rollingReplacement
+                    type: object
+                type: object
+              loadBalancer:
+                description: LoadBalancer selects how clients reach the Kubernetes
+                  API server.
+                properties:
+                  external:
+                    description: External uses spec.controlPlaneEndpoint from the
+                      owning Cluster.
+                    type: object
+                  firstMachineIP:
+                    description: FirstMachineIP uses the initializing Machine's address.
+                      Development only.
+                    type: object
+                  kubeVIP:
+                    description: KubeVIP runs provider-managed active/active BGP kube-vip
+                      as a static Pod.
+                    properties:
+                      bgp:
+                        description: BGP configures the local ASN and the gateway
+                          peer.
+                        properties:
+                          localASN:
+                            description: LocalASN is the nonzero ASN advertised by
+                              kube-vip.
+                            format: int64
+                            maximum: 4294967295
+                            minimum: 1
+                            type: integer
+                          peers:
+                            description: Peers configures the host's gateway BGP peer.
+                              Exactly one entry.
+                            items:
+                              description: KubeVIPBGPPeer discovers its address per
+                                host and selects one peer ASN source.
+                              properties:
+                                addressFrom:
+                                  description: AddressFrom selects per-host gateway
+                                    discovery.
+                                  properties:
+                                    defaultGateway:
+                                      description: DefaultGateway selects the host's
+                                        default gateway as the BGP peer.
+                                      type: object
+                                  required:
+                                  - defaultGateway
+                                  type: object
+                                asn:
+                                  description: ASN supplies a nonzero static peer
+                                    ASN.
+                                  format: int64
+                                  maximum: 4294967295
+                                  minimum: 1
+                                  type: integer
+                                asnFrom:
+                                  description: ASNFrom obtains the peer ASN dynamically.
+                                  properties:
+                                    imds:
+                                      description: IMDS obtains the peer ASN from
+                                        the instance metadata service.
+                                      properties:
+                                        url:
+                                          description: URL is the metadata endpoint
+                                            queried from each control plane host.
+                                          format: uri
+                                          minLength: 1
+                                          type: string
+                                      required:
+                                      - url
+                                      type: object
+                                  required:
+                                  - imds
+                                  type: object
+                              required:
+                              - addressFrom
+                              type: object
+                              x-kubernetes-validations:
+                              - message: select exactly one of asn and asnFrom
+                                rule: has(self.asn) != has(self.asnFrom)
+                            maxItems: 1
+                            minItems: 1
+                            type: array
+                            x-kubernetes-list-type: atomic
+                        required:
+                        - localASN
+                        - peers
+                        type: object
+                      extraEnvs:
+                        description: |-
+                          ExtraEnvs adds literal container environment variables. Names the provider
+                          owns are rejected.
+                        items:
+                          description: |-
+                            KubeVIPEnv supplies an additional literal kube-vip environment value without
+                            overriding the provider's BGP, addressing, or health-check configuration.
+                          properties:
+                            name:
+                              description: Name identifies a non-reserved kube-vip
+                                environment variable.
+                              minLength: 1
+                              type: string
+                              x-kubernetes-validations:
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'vip_arp'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'port'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'vip_nodename'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'vip_interface'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'vip_cidr'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'dns_mode'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'cp_enable'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'cp_namespace'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'svc_enable'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'svc_leasename'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'bgp_enable'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'address'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'bgp_peeraddress'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'bgp_peeras'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'bgp_as'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'bgp_routerid'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'bgp_sourceif'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'prometheus_server'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'control_plane_health_check_address'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'control_plane_health_check_period_seconds'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'control_plane_health_check_timeout_seconds'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'control_plane_health_check_failure_threshold'
+                              - message: the provider owns this kube-vip environment
+                                  variable
+                                rule: self != 'control_plane_health_check_ca_path'
+                            value:
+                              description: Value is passed literally to the kube-vip
+                                container.
+                              type: string
+                          required:
+                          - name
+                          - value
+                          type: object
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - name
+                        x-kubernetes-list-type: map
+                      gracefulWithdrawal:
+                        default: {}
+                        description: GracefulWithdrawal controls deliberate withdrawal
+                          before retirement.
+                        properties:
+                          disabled:
+                            default: false
+                            description: Disabled skips deliberate VIP withdrawal.
+                            type: boolean
+                          failurePolicy:
+                            default: Block
+                            description: FailurePolicy controls retirement after withdrawal
+                              fails or times out.
+                            enum:
+                            - Block
+                            - Continue
+                            type: string
+                          timeoutSeconds:
+                            default: 0
+                            description: |-
+                              TimeoutSeconds limits the wait for VIP withdrawal. Zero waits without a
+                              deadline.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                        type: object
+                      healthCheck:
+                        default: {}
+                        description: HealthCheck probes the local API server's HTTPS
+                          /readyz endpoint.
+                        properties:
+                          failureThreshold:
+                            default: 3
+                            description: |-
+                              FailureThreshold is the number of failed checks before withdrawing the
+                              virtual IP advertisement.
+                            format: int32
+                            minimum: 1
+                            type: integer
+                          periodSeconds:
+                            default: 5
+                            description: PeriodSeconds is the interval between health
+                              checks.
+                            format: int32
+                            minimum: 1
+                            type: integer
+                          timeoutSeconds:
+                            default: 10
+                            description: TimeoutSeconds limits an individual health
+                              check.
+                            format: int32
+                            minimum: 1
+                            type: integer
+                        type: object
+                      imageRepository:
+                        default: ghcr.io/kube-vip
+                        description: ImageRepository is the kube-vip image repository
+                          prefix.
+                        minLength: 1
+                        type: string
+                      imageTag:
+                        default: v1.2.4
+                        description: ImageTag selects the kube-vip release.
+                        minLength: 1
+                        type: string
+                      vip:
+                        description: |-
+                          VIP is the advertised IPv4 address and managed control plane endpoint. It
+                          is immutable after creation.
+                        format: ipv4
+                        type: string
+                        x-kubernetes-validations:
+                        - message: the managed VIP is immutable
+                          rule: self == oldSelf
+                    required:
+                    - bgp
+                    - vip
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: select exactly one of kubeVIP, external, and firstMachineIP
+                  rule: '(has(self.kubeVIP) ? 1 : 0) + (has(self.external) ? 1 : 0)
+                    + (has(self.firstMachineIP) ? 1 : 0) == 1'
+                - message: load-balancer ownership is immutable
+                  rule: has(self.kubeVIP) == has(oldSelf.kubeVIP) && has(self.external)
+                    == has(oldSelf.external) && has(self.firstMachineIP) == has(oldSelf.firstMachineIP)
+              machineTemplate:
+                description: MachineTemplate describes the control-plane Machines
+                  to create.
+                properties:
+                  metadata:
+                    description: |-
+                      ObjectMeta supplies labels and annotations for the created Machines and
+                      infrastructure machines.
+                    minProperties: 1
+                    properties:
+                      annotations:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          annotations is an unstructured key value map stored with a resource that may be
+                          set by external tools to store and retrieve arbitrary metadata. They are not
+                          queryable and should be preserved when modifying objects.
+                          More info: http://kubernetes.io/docs/user-guide/annotations
+                        type: object
+                      labels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          labels is a map of string keys and values that can be used to organize and categorize
+                          (scope and select) objects. May match selectors of replication controllers
+                          and services.
+                          More info: http://kubernetes.io/docs/user-guide/labels
+                        type: object
+                    type: object
+                  spec:
+                    description: Spec selects the infrastructure template and Machine
+                      lifecycle settings.
+                    properties:
+                      deletion:
+                        description: |-
+                          Deletion configures the CAPI Machine controller's Node handling on
+                          teardown. Standalone hosts skip Node-specific steps.
+                        minProperties: 1
+                        properties:
+                          nodeDeletionTimeoutSeconds:
+                            description: |-
+                              NodeDeletionTimeoutSeconds limits attempts to delete the registered Node.
+                              Zero means unlimited; omission uses the Machine default.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          nodeDrainTimeoutSeconds:
+                            description: |-
+                              NodeDrainTimeoutSeconds limits the total time spent draining the Node.
+                              Zero means unlimited; omission uses the CAPI Machine default.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          nodeVolumeDetachTimeoutSeconds:
+                            description: |-
+                              NodeVolumeDetachTimeoutSeconds limits the wait for volumes to detach.
+                              Zero means unlimited; omission uses the Machine default.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                        type: object
+                      infrastructureRef:
+                        description: |-
+                          InfrastructureRef identifies the infrastructure provider's Machine
+                          template in the control plane's namespace, as the Cluster API contract
+                          reference (apiGroup + kind + name).
+                        properties:
+                          apiGroup:
+                            description: |-
+                              apiGroup is the group of the resource being referenced.
+                              apiGroup must be fully qualified domain name.
+                              The corresponding version for this reference will be looked up from the contract
+                              labels of the corresponding CRD of the resource being referenced.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                          kind:
+                            description: |-
+                              kind of the resource being referenced.
+                              kind must consist of alphanumeric characters or '-', start with an alphabetic character, and end with an alphanumeric character.
+                            maxLength: 63
+                            minLength: 1
+                            pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                            type: string
+                          name:
+                            description: |-
+                              name of the resource being referenced.
+                              name must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                        required:
+                        - apiGroup
+                        - kind
+                        - name
+                        type: object
+                      readinessGates:
+                        description: |-
+                          ReadinessGates adds Machine conditions that must be satisfied before a
+                          Machine is ready. Supported only when kubelet.standalone is false.
+                        items:
+                          description: MachineReadinessGate names a Machine condition
+                            used as a readiness gate.
+                          properties:
+                            conditionType:
+                              description: |-
+                                ConditionType refers to a condition with matching type in the Machine's
+                                condition list.
+                              maxLength: 316
+                              minLength: 1
+                              pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                              type: string
+                            polarity:
+                              description: Polarity of the conditionType. When omitted,
+                                the default is Positive.
+                              enum:
+                              - Positive
+                              - Negative
+                              type: string
+                          required:
+                          - conditionType
+                          type: object
+                        maxItems: 32
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - conditionType
+                        x-kubernetes-list-type: map
+                      taints:
+                        description: Taints are reconciled by core CAPI on registered
+                          Nodes.
+                        items:
+                          description: |-
+                            MachineTaint defines a taint equivalent to corev1.Taint, with a propagation
+                            field.
+                          properties:
+                            effect:
+                              description: Effect is the effect for the taint.
+                              enum:
+                              - NoSchedule
+                              - PreferNoSchedule
+                              - NoExecute
+                              type: string
+                            key:
+                              description: Key is the taint key to be applied to a
+                                node.
+                              maxLength: 317
+                              minLength: 1
+                              pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*\/)?([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9]$
+                              type: string
+                            propagation:
+                              description: Propagation defines how this taint is propagated
+                                to nodes.
+                              enum:
+                              - Always
+                              - OnInitialization
+                              type: string
+                            value:
+                              description: Value is the taint value corresponding
+                                to the taint key.
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$
+                              type: string
+                          required:
+                          - effect
+                          - key
+                          - propagation
+                          type: object
+                        maxItems: 64
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - key
+                        - effect
+                        x-kubernetes-list-type: map
+                    required:
+                    - infrastructureRef
+                    type: object
+                required:
+                - spec
+                type: object
+              managementAccess:
+                description: |-
+                  ManagementAccess selects the authentication method in the generated
+                  kubeconfig Secret.
+                properties:
+                  clientCertificate:
+                    description: |-
+                      ClientCertificate configures kubeconfig authentication with a client
+                      certificate and private key.
+                    type: object
+                  spiffeJWTPlugin:
+                    description: SPIFFEJWTPlugin configures the SPIRE credential plugin.
+                    properties:
+                      exchangeEndpoint:
+                        description: ExchangeEndpoint supplies SPIFFE_JWT_EXCHANGE_ENDPOINT.
+                        format: uri
+                        type: string
+                      path:
+                        description: |-
+                          Path is the plugin executable path in the environment using the
+                          kubeconfig.
+                        minLength: 1
+                        type: string
+                      socket:
+                        description: Socket is the Unix URI of the Workload API used
+                          by the plugin.
+                        pattern: ^unix:///
+                        type: string
+                    required:
+                    - path
+                    - socket
+                    type: object
+                type: object
+                x-kubernetes-validations:
+                - message: select exactly one of clientCertificate and spiffeJWTPlugin
+                  rule: has(self.clientCertificate) != has(self.spiffeJWTPlugin)
+              nodeAgent:
+                description: NodeAgent configures the provider's connection to each
+                  host agent.
+                properties:
+                  authentication:
+                    description: |-
+                      Authentication configures how the provider and node agent authenticate
+                      each other.
+                    properties:
+                      spiffeMTLS:
+                        description: SPIFFEMTLS uses SPIFFE certificates for mutual
+                          TLS.
+                        type: object
+                      tlsJWT:
+                        description: |-
+                          TLSJWT obtains a local JWT-SVID, exchanges it, and presents the resulting
+                          identity token to the controller.
+                        properties:
+                          algorithms:
+                            description: |-
+                              Algorithms lists the signature algorithms accepted when verifying the
+                              node agent's exchanged JWT.
+                            items:
+                              type: string
+                            minItems: 1
+                            type: array
+                            x-kubernetes-list-type: set
+                          controllerIdentity:
+                            description: ControllerIdentity selects how the agent
+                              authenticates the controller.
+                            properties:
+                              externalCertificate:
+                                description: |-
+                                  ExternalCertificate uses the client certificate and trust bundle from a
+                                  management-cluster Secret.
+                                properties:
+                                  certificateSecretRef:
+                                    description: |-
+                                      CertificateSecretRef identifies a Secret containing tls.crt, tls.key, and
+                                      ca.crt.
+                                    properties:
+                                      name:
+                                        description: Name is the object's name in
+                                          that namespace.
+                                        maxLength: 253
+                                        minLength: 1
+                                        type: string
+                                      namespace:
+                                        description: Namespace is the namespace containing
+                                          the referenced object.
+                                        maxLength: 63
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - name
+                                    - namespace
+                                    type: object
+                                required:
+                                - certificateSecretRef
+                                type: object
+                              spiffe:
+                                description: SPIFFE uses the controller's X.509-SVID.
+                                type: object
+                            type: object
+                            x-kubernetes-validations:
+                            - message: select exactly one of spiffe or externalCertificate
+                              rule: has(self.spiffe) != has(self.externalCertificate)
+                          issuer:
+                            description: Issuer is the expected issuer of the exchanged
+                              identity token.
+                            format: uri
+                            minLength: 1
+                            type: string
+                          jwksURI:
+                            description: JWKSURI supplies the provider's verification
+                              keys for the exchanged token.
+                            format: uri
+                            minLength: 1
+                            type: string
+                          subject:
+                            description: Subject identifies the node-agent workload.
+                            properties:
+                              service:
+                                description: Service is the service segment used by
+                                  local workload registration.
+                                minLength: 1
+                                type: string
+                              tenant:
+                                description: Tenant is the tenant segment used by
+                                  local workload registration.
+                                minLength: 1
+                                type: string
+                              trustDomain:
+                                description: TrustDomain is the expected domain of
+                                  the exchanged JWT subject.
+                                maxLength: 255
+                                minLength: 1
+                                type: string
+                            required:
+                            - service
+                            - tenant
+                            - trustDomain
+                            type: object
+                          tokenExchange:
+                            description: TokenExchange configures the node's exchange
+                              request.
+                            properties:
+                              caBundle:
+                                description: CABundle supplies an optional trust bundle
+                                  for the exchange endpoint.
+                                properties:
+                                  configMapKeyRef:
+                                    description: ConfigMapKeyRef selects the public
+                                      bundle to write on the host.
+                                    properties:
+                                      key:
+                                        description: Key is the name of the data entry
+                                          to read from the referenced object.
+                                        maxLength: 253
+                                        minLength: 1
+                                        pattern: ^[-._a-zA-Z0-9]+$
+                                        type: string
+                                      name:
+                                        description: Name is the object's name in
+                                          that namespace.
+                                        maxLength: 253
+                                        minLength: 1
+                                        type: string
+                                      namespace:
+                                        description: Namespace is the namespace containing
+                                          the referenced object.
+                                        maxLength: 63
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - key
+                                    - name
+                                    - namespace
+                                    type: object
+                                required:
+                                - configMapKeyRef
+                                type: object
+                              url:
+                                description: URL receives the JWT-SVID and returns
+                                  the identity token.
+                                format: uri
+                                minLength: 1
+                                type: string
+                            required:
+                            - url
+                            type: object
+                        required:
+                        - algorithms
+                        - controllerIdentity
+                        - issuer
+                        - jwksURI
+                        - subject
+                        - tokenExchange
+                        type: object
+                    type: object
+                    x-kubernetes-validations:
+                    - message: spiffeMTLS and tlsJWT are mutually exclusive
+                      rule: '!(has(self.spiffeMTLS) && has(self.tlsJWT))'
+                  port:
+                    description: Port is the TCP port on which the node agent listens.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                  spiffe:
+                    description: SPIFFE declares the local identity domain and Workload
+                      API socket.
+                    properties:
+                      trustDomain:
+                        description: TrustDomain is the domain in the node agent's
+                          SPIFFE identity.
+                        maxLength: 255
+                        minLength: 1
+                        type: string
+                      workloadAPISocket:
+                        description: |-
+                          WorkloadAPISocket is the Unix socket URI from which the node agent obtains
+                          SPIFFE certificates or JWTs.
+                        pattern: ^unix:///
+                        type: string
+                    required:
+                    - trustDomain
+                    - workloadAPISocket
+                    type: object
+                  update:
+                    description: Update selects how to deliver node agent version
+                      updates.
+                    properties:
+                      apt:
+                        description: APT uses the APT repositories already configured
+                          on the host.
+                        type: object
+                      bundle:
+                        description: Bundle uses a configured server to download agent
+                          bundles.
+                        properties:
+                          serverURL:
+                            description: ServerURL is the URL of the server that supplies
+                              agent update bundles.
+                            format: uri
+                            minLength: 1
+                            type: string
+                        required:
+                        - serverURL
+                        type: object
+                    type: object
+                    x-kubernetes-validations:
+                    - message: select exactly one of apt or bundle
+                      rule: has(self.apt) != has(self.bundle)
+                  version:
+                    description: Version is an optional exact agent release.
+                    minLength: 1
+                    type: string
+                required:
+                - port
+                - spiffe
+                type: object
+                x-kubernetes-validations:
+                - message: update is required when version is set
+                  rule: '!has(self.version) || has(self.update)'
+              replicas:
+                default: 1
+                description: |-
+                  Replicas is the desired number of control-plane Machines. It must be a
+                  positive odd count to preserve stacked-etcd quorum. Omission defaults to 1.
+                  Zero is not supported.
+                format: int32
+                minimum: 1
+                type: integer
+                x-kubernetes-validations:
+                - message: replicas must be an odd count
+                  rule: self % 2 == 1
+              spireAgent:
+                description: SpireAgent configures a SPIRE agent on every control
+                  plane host.
+                properties:
+                  attestation:
+                    description: Attestation selects how this host proves its identity
+                      to SPIRE.
+                    properties:
+                      dsxImds:
+                        description: DSXIMDS configures the host-image-provided metadata
+                          attestor plugin.
+                        properties:
+                          endpoint:
+                            description: Endpoint is the metadata service URL reached
+                              from the host.
+                            format: uri
+                            minLength: 1
+                            type: string
+                          pluginChecksum:
+                            description: PluginChecksum is the expected SHA-256 checksum
+                              of the plugin executable.
+                            pattern: ^[a-fA-F0-9]{64}$
+                            type: string
+                          pluginPath:
+                            description: PluginPath is the absolute executable path
+                              provided by the image.
+                            pattern: ^/
+                            type: string
+                        required:
+                        - endpoint
+                        - pluginChecksum
+                        - pluginPath
+                        type: object
+                      joinToken:
+                        description: JoinToken creates a fresh per-Machine bootstrap
+                          token. Not for production.
+                        properties:
+                          apiEndpoint:
+                            description: APIEndpoint optionally selects a distinct
+                              administrative endpoint.
+                            type: string
+                          ttl:
+                            description: TTL is the requested join-token lifetime,
+                              such as 10m or 1h.
+                            type: string
+                            x-kubernetes-validations:
+                            - message: join-token ttl must be a positive duration
+                              rule: duration(self) > duration('0s')
+                        required:
+                        - ttl
+                        type: object
+                      tpm:
+                        description: TPM configures the host-image-provided TPM attestor
+                          plugin.
+                        properties:
+                          pluginChecksum:
+                            description: PluginChecksum is the expected SHA-256 checksum
+                              of the plugin executable.
+                            pattern: ^[a-fA-F0-9]{64}$
+                            type: string
+                          pluginPath:
+                            description: PluginPath is the absolute executable path
+                              provided by the image.
+                            pattern: ^/
+                            type: string
+                        required:
+                        - pluginChecksum
+                        - pluginPath
+                        type: object
+                    type: object
+                    x-kubernetes-validations:
+                    - message: select exactly one of joinToken, tpm, or dsxImds
+                      rule: '(has(self.joinToken) ? 1 : 0) + (has(self.tpm) ? 1 :
+                        0) + (has(self.dsxImds) ? 1 : 0) == 1'
+                  dataDir:
+                    description: DataDir is the SPIRE agent's local persistent-data
+                      directory.
+                    pattern: ^/
+                    type: string
+                  logLevel:
+                    description: LogLevel sets the SPIRE agent's logging verbosity.
+                    type: string
+                  server:
+                    description: Server is the SPIRE server connection used by the
+                      host agent.
+                    properties:
+                      address:
+                        description: Address is the SPIRE server host name or address.
+                        minLength: 1
+                        type: string
+                      port:
+                        description: Port is the SPIRE server's listening port.
+                        format: int32
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    required:
+                    - address
+                    - port
+                    type: object
+                  socketPath:
+                    description: SocketPath is the absolute host path where SPIRE
+                      serves the Workload API.
+                    pattern: ^/
+                    type: string
+                  trustBundle:
+                    description: |-
+                      TrustBundle references the CA bundle used to authenticate the SPIRE
+                      server.
+                    properties:
+                      configMapKeyRef:
+                        description: ConfigMapKeyRef selects the public bundle to
+                          write on the host.
+                        properties:
+                          key:
+                            description: Key is the name of the data entry to read
+                              from the referenced object.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[-._a-zA-Z0-9]+$
+                            type: string
+                          name:
+                            description: Name is the object's name in that namespace.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                          namespace:
+                            description: Namespace is the namespace containing the
+                              referenced object.
+                            maxLength: 63
+                            minLength: 1
+                            type: string
+                        required:
+                        - key
+                        - name
+                        - namespace
+                        type: object
+                    required:
+                    - configMapKeyRef
+                    type: object
+                  trustDomain:
+                    description: TrustDomain is the domain of identities issued by
+                      the SPIRE server.
+                    maxLength: 255
+                    minLength: 1
+                    type: string
+                required:
+                - attestation
+                - server
+                - socketPath
+                - trustBundle
+                - trustDomain
+                type: object
+              version:
+                description: Version is the desired Kubernetes release, such as v1.36.1
+                  or 1.36.1.
+                maxLength: 256
+                pattern: ^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$
+                type: string
+                x-kubernetes-validations:
+                - message: Kubernetes 1.34.0 or newer is required
+                  rule: semver(self, true).compareTo(semver('1.34.0')) >= 0
+            required:
+            - loadBalancer
+            - machineTemplate
+            - managementAccess
+            - version
+            type: object
+            x-kubernetes-validations:
+            - message: partition names and resource mappings are creation-only
+              rule: '((has(self.kubernetesConfig) && has(self.kubernetesConfig.etcd)
+                && has(self.kubernetesConfig.etcd.local.partitions)) ? self.kubernetesConfig.etcd.local.partitions.transformMapEntry(i,
+                p, {p.name: dyn(p.resources)}) : {}) == ((has(oldSelf.kubernetesConfig)
+                && has(oldSelf.kubernetesConfig.etcd) && has(oldSelf.kubernetesConfig.etcd.local.partitions))
+                ? oldSelf.kubernetesConfig.etcd.local.partitions.transformMapEntry(i,
+                p, {p.name: dyn(p.resources)}) : {})'
+            - message: readinessGates require kubelet.standalone to be false
+              rule: '!(has(self.machineTemplate.spec.readinessGates) && has(self.kubernetesConfig)
+                && has(self.kubernetesConfig.kubelet) && has(self.kubernetesConfig.kubelet.standalone)
+                && self.kubernetesConfig.kubelet.standalone)'
+          status:
+            description: NVKEControlPlaneStatus defines the observed state of an NVKEControlPlane.
+            properties:
+              availableReplicas:
+                description: |-
+                  AvailableReplicas is the number of control-plane Machines that are
+                  available.
+                format: int32
+                minimum: 0
+                type: integer
+              conditions:
+                description: Conditions describes the current state of the control
+                  plane.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              externalManagedControlPlane:
+                description: |-
+                  ExternalManagedControlPlane tells Cluster API whether the control plane
+                  runs without registered Kubernetes Nodes. It is true in standalone mode
+                  and false in registered mode.
+                type: boolean
+              initialization:
+                description: Initialization reports the state the control-plane contract
+                  requires.
+                minProperties: 1
+                properties:
+                  controlPlaneInitialized:
+                    description: ControlPlaneInitialized is true once the target API
+                      server is reachable.
+                    type: boolean
+                type: object
+              nextCertRenewalDue:
+                description: |-
+                  NextCertRenewalDue is the next scheduled host-certificate renewal. A
+                  value in the past is overdue unless a certificate-renewal operation is
+                  currently in Operation.
+                format: date-time
+                type: string
+              observedGeneration:
+                description: ObservedGeneration is the generation observed by the
+                  provider.
+                format: int64
+                minimum: 0
+                type: integer
+              operation:
+                description: |-
+                  Operation reports the in-flight, resumable progress of a multi-phase
+                  control-plane operation such as etcd encryption, data-encryption-key
+                  rotation, or certificate renewal. It is unset when no such operation is
+                  running. The provider reads it to resume after a restart, stay fenced
+                  after a failure, and serialize against conflicting spec changes; the
+                  OperationInProgress condition surfaces the same state for gating and
+                  visibility.
+                properties:
+                  failed:
+                    description: |-
+                      Failed is true once the operation has failed and retains the control-plane
+                      fence until an operator clears it.
+                    type: boolean
+                  owner:
+                    description: |-
+                      Owner identifies the execution that holds the operation, for example a
+                      Temporal workflow or lease ID, so a later reconcile can tell whether an
+                      in-flight operation is its own.
+                    type: string
+                  phase:
+                    description: |-
+                      Phase is the resumable phase within the operation's lifecycle, for example
+                      "PromotePrimary" during key rotation. Phases are operation-specific.
+                    type: string
+                  retiredNodes:
+                    description: |-
+                      RetiredNodes lists control-plane Machines an operator declared permanently
+                      lost while a failed operation held the fence; only their removal may pass
+                      the retained fence, so the operation can converge on the survivors.
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: set
+                  startedAt:
+                    description: StartedAt is when the operation began.
+                    format: date-time
+                    type: string
+                  type:
+                    description: Type is the operation currently in flight.
+                    enum:
+                    - EtcdEncryption
+                    - EtcdKeyRotation
+                    - CertificateRenewal
+                    type: string
+                required:
+                - type
+                type: object
+              readyReplicas:
+                description: ReadyReplicas is the number of control-plane Machines
+                  that are ready.
+                format: int32
+                minimum: 0
+                type: integer
+              replicas:
+                description: Replicas is the number of control-plane Machines the
+                  provider owns.
+                format: int32
+                minimum: 0
+                type: integer
+              selector:
+                description: Selector is the label selector in string form for the
+                  scale subresource.
+                type: string
+              upToDateReplicas:
+                description: |-
+                  UpToDateReplicas is the number of control-plane Machines that match the
+                  desired spec.
+                format: int32
+                minimum: 0
+                type: integer
+              version:
+                description: |-
+                  Version is the Kubernetes version observed across the control-plane
+                  Machines.
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      scale:
+        labelSelectorPath: .status.selector
+        specReplicasPath: .spec.replicas
+        statusReplicasPath: .status.replicas
+      status: {}

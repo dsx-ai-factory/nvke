@@ -143,7 +143,8 @@ exist.
 | Generated API | [../controller/api/README.md](../controller/api/README.md) |
 | `nico-sim` VM and container simulator | [../controller/nico-sim/README.md](../controller/nico-sim/README.md) |
 | Reference node OS image | [../os-image/README.md](../os-image/README.md) |
-| Cluster API provider | [../cluster-api-provider-provisioned/README.md](../cluster-api-provider-provisioned/README.md) |
+| Cluster API infrastructure provider | [../cluster-api-provider-provisioned/README.md](../cluster-api-provider-provisioned/README.md) |
+| Cluster API control-plane provider | [../cluster-api-provider-nvke-controlplane/README.md](../cluster-api-provider-nvke-controlplane/README.md) |
 | CAPD reboot test helper | [../controller/hack/capd-reboot-controller/README.md](../controller/hack/capd-reboot-controller/README.md) |
 
 Deeper module documentation:

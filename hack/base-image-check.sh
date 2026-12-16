@@ -22,9 +22,12 @@
 #                           golang, distroless    via ARG      base-image-update.sh
 #   cluster-api-provider-provisioned/Dockerfile
 #                           golang, alpine        via ARG      base-image-update.sh
+#   cluster-api-provider-nvke-controlplane/Dockerfile
+#                           golang, alpine        via ARG      base-image-update.sh
 #
-# cluster-api-provider-provisioned has no directly-named base at all -- all
-# three of its FROM lines go through an ARG or a previous stage.
+# cluster-api-provider-provisioned and cluster-api-provider-nvke-controlplane
+# have no directly-named base at all -- all three of each file's FROM lines go
+# through an ARG or a previous stage.
 #
 # #888 moved both files off `FROM ${BASE_REGISTRY}/...` and onto the ARG form
 # on the understanding that an ARG default was the parseable one. It is not.

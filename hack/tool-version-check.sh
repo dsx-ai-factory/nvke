@@ -6,8 +6,8 @@
 # the tree declares one of the same names, which is the only way the two can
 # disagree.
 #
-# Two copies of controller-tools v0.20.1 (cluster-api-provider-provisioned and
-# cluster-service) and two of the TPM plugin 1.9.0 (the spire-agent package
+# Three copies of controller-tools v0.20.1 (cluster-api-provider-provisioned,
+# cluster-api-provider-nvke-controlplane, and cluster-service) and two of the TPM plugin 1.9.0 (the spire-agent package
 # and the CAPD bundle script) sat in the tree agreeing with each other, held
 # there by a comment reading "move them together". Agreement maintained by
 # whoever remembers is agreement until someone does not: the failure is a green

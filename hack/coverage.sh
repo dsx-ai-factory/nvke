@@ -52,6 +52,7 @@ COVERAGE_MODULES=(
 	auth
 	bootstrap
 	cli
+	cluster-api-provider-nvke-controlplane
 	cluster-api-provider-provisioned
 	cluster-service
 	controller

@@ -13,7 +13,8 @@
 # their bases by digest, and its header records the cost: Dependabot's `docker`
 # ecosystem reads an image named on a `FROM` and stops there. It does not
 # resolve an `ARG ..._IMAGE=` default, so the golang and alpine bases of the
-# two published images -- controller/ and cluster-api-provider-provisioned/ --
+# published images -- controller/, cluster-api-provider-provisioned/, and
+# cluster-api-provider-nvke-controlplane/ --
 # are watched by nothing. Pinned and unwatched is the worst of both: the digest
 # that ships is immutable, and it also never moves, so an upstream base rebuild
 # that fixes a CVE never reaches a release until somebody notices by hand.

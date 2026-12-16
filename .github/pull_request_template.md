@@ -30,6 +30,7 @@ Related: <!-- #123 or N/A -->
 - [ ] gRPC API (`agent/pkg/agent/proto/`)
 - [ ] nvkectl CLI (`cli/`)
 - [ ] Cluster API provider provisioned (`cluster-api-provider-provisioned/`)
+- [ ] NVKE control-plane provider (`cluster-api-provider-nvke-controlplane/`)
 - [ ] Cluster API bootstrap provider (`bootstrap/`)
 - [ ] Helm charts or deployment (`controller/deploy/`)
 - [ ] NVKE telemetry pipeline (NKTP) integration (`deploy/nico/nktp/`)

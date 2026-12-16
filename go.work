@@ -1,6 +1,6 @@
 // Go workspace for every module in the repository.
 //
-// All fourteen modules resolve from public dependencies. Go downloads modules
+// All sixteen modules resolve from public dependencies. Go downloads modules
 // into its cache on first use; no committed vendor tree or NVIDIA credentials
 // are required. See docs/go-workspace.md.
 go 1.27.5
@@ -10,6 +10,7 @@ use (
 	./auth
 	./bootstrap
 	./cli
+	./cluster-api-provider-nvke-controlplane
 	./cluster-api-provider-provisioned
 	./cluster-service
 	./controller

@@ -57,6 +57,7 @@ LICENSE_SOURCE_FILTER = awk '!/(^|\/)vendor\// && !/(^|\/)testdata\// && !/^gene
 WORK_MODULES := agent \
                 auth \
                 bootstrap \
+                cluster-api-provider-nvke-controlplane \
                 cluster-api-provider-provisioned \
                 controller \
                 controller/api \
@@ -388,6 +389,7 @@ RACE_MODULES := agent \
                 auth \
                 bootstrap \
                 cli \
+                cluster-api-provider-nvke-controlplane \
                 cluster-api-provider-provisioned \
                 controller \
                 controller/k8s-apis \

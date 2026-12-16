@@ -102,6 +102,7 @@ jobs:
           check controller/Dockerfile                    .
           check controller/test/e2e/Dockerfile           .
           check cluster-api-provider-provisioned/Dockerfile .
+          check cluster-api-provider-nvke-controlplane/Dockerfile .
           check controller/hack/capd-reboot-controller/Dockerfile controller/hack/capd-reboot-controller
           check agent/Dockerfile.nke-builder             agent
 

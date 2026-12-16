@@ -42,6 +42,8 @@ clusters on demand. The main components are:
   through SPIFFE/SPIRE mTLS.
 - **`cluster-api-provider-provisioned/`** — the Cluster API infrastructure
   provider for hosts that NVKE provisions before CAPI bootstraps them.
+- **`cluster-api-provider-nvke-controlplane/`** — the Cluster API control-plane
+  provider that reconciles `NVKEControlPlane`.
 
 ## Naming the NVKE controller
 
@@ -100,6 +102,7 @@ checkout, and do not stub a dependency to make the build pass.
 | `cli/` | nvkectl CLI implementation and e2e fixtures | Yes |
 | `auth/authn/` | NVKE API authentication library, used by the controller | Yes |
 | `auth/authz/` | NVKE API authorization library: the client, the backend interface, the isolation check and the tenant ID rules | Yes |
+| `cluster-api-provider-nvke-controlplane/` | NVKE Cluster API control-plane provider | Yes |
 | `cluster-api-provider-provisioned/` | Provisioned Cluster API infrastructure provider | Yes |
 | `controller/internal/` | Controller server, controllers, Temporal workflows and activities, database layer | Yes |
 | `controller/api/openapi.yaml` | OpenAPI 3.0 spec — **the source of truth for the REST API** | Yes |
@@ -108,9 +111,12 @@ checkout, and do not stub a dependency to make the build pass.
 | `docs/` | Repository-level documentation | Yes |
 | `os-image/` | Reference node OS image spec, Packer recipe, `nvke-os-image-check` | Yes |
 | `controller/api/*.gen.go` | oapi-codegen output | **No — regenerate** |
+| `cluster-api-provider-nvke-controlplane/api/v1alpha1/zz_generated.deepcopy.go` | controller-gen output | **No — regenerate** |
 | `cluster-api-provider-provisioned/api/v1alpha1/zz_generated.deepcopy.go` | controller-gen output | **No — regenerate** |
 | `controller/k8s-apis/v1/zz_generated.deepcopy.go` | controller-gen output | **No — regenerate** |
 | `controller/deploy/charts/controller/files/crds/*.yaml` | controller-gen output from `controller/k8s-apis/v1` | **No — regenerate** |
+| `cluster-api-provider-nvke-controlplane/config/crd/bases/*.yaml` | controller-gen output | **No — regenerate** |
+| `cluster-api-provider-nvke-controlplane/config/rbac/role.yaml` | controller-gen output | **No — regenerate** |
 | `cluster-api-provider-provisioned/config/crd/bases/*.yaml` | controller-gen output | **No — regenerate** |
 | `cluster-api-provider-provisioned/config/rbac/role.yaml` | controller-gen output | **No — regenerate** |
 | `cluster-service/config/crd/bases/*.yaml` | `cluster-service` controller-gen output | **No — regenerate** |
@@ -135,6 +141,9 @@ Keep the controller chart's `version`, `appVersion`, and README version badge at
 - Change the provisioned provider API by editing its Go types and markers,
   **then running `make generate manifests`** in
   `cluster-api-provider-provisioned/`.
+- Change the NVKE control-plane provider API by editing its Go types and markers,
+  **then running `make generate manifests`** in
+  `cluster-api-provider-nvke-controlplane/`.
 - Add unit tests, table-driven cases, and mock implementations of the existing
   interfaces.
 - Improve documentation under `docs/`, the module `docs/` directories, and the
@@ -319,7 +328,7 @@ owner, in `controller/api/openapi-compat-waivers.yaml` — never by disabling th
 check. See
 [controller/hack/openapi-compat/README.md](controller/hack/openapi-compat/README.md).
 
-In `cluster-api-provider-provisioned/`:
+In `cluster-api-provider-provisioned/` and `cluster-api-provider-nvke-controlplane/`:
 
 ```bash
 make generate-check

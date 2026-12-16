@@ -23,6 +23,7 @@ go.sum @dsx-ai-factory/nvke-write @TerryHowe @rbever-nvidia
 /controller/ @dsx-ai-factory/nvke-write @TerryHowe @vwilson-nvidia @rbever-nvidia @danbudris @jedimt @abhay-krishna @mmeha @miancheng7
 /auth/ @dsx-ai-factory/nvke-write @TerryHowe @vwilson-nvidia @rbever-nvidia @danbudris @vignesh-goutham
 /cluster-api-provider-provisioned/ @dsx-ai-factory/nvke-write @jonathanmeier5 @rbever-nvidia @TerryHowe
+/cluster-api-provider-nvke-controlplane/ @dsx-ai-factory/nvke-write @TerryHowe @mmeha @chaochn47 @abhay-krishna @danbudris
 
 # area/agent — renamed from node-agent in #36
 /agent/ @dsx-ai-factory/nvke-write @TerryHowe @j-griffith @chaochn47 @abhay-krishna @vwilson-nvidia
