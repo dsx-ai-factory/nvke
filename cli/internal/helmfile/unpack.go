@@ -24,6 +24,8 @@ import (
 )
 
 const (
+	// BundleMediaType is the OCI layer media type of a Helmfile bundle archive.
+	BundleMediaType = "application/vnd.nvke.helmfile.v1+gzip"
 	// Entrypoint is the file at the root of a bundle that lists its Helm releases.
 	Entrypoint = "helmfile.yaml"
 
