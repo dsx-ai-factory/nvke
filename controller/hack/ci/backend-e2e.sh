@@ -850,7 +850,7 @@ log "compiling the ${BACKEND} E2E suite for linux/${host_arch}"
 export GOPROXY="${GOPROXY:-https://proxy.golang.org|direct}"
 e2e_built=false
 for attempt in 1 2 3; do
-  if (cd test/e2e && CGO_ENABLED=0 GOOS=linux GOARCH="${host_arch}" go test -c -o "${E2E_BIN}" .); then
+  if (cd ../test/e2e && CGO_ENABLED=0 GOOS=linux GOARCH="${host_arch}" go test -c -o "${E2E_BIN}" .); then
     e2e_built=true
     break
   fi

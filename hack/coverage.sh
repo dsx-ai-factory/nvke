@@ -59,7 +59,7 @@ COVERAGE_MODULES=(
 	controller/deploy/charts
 	controller/k8s-apis
 	controller/nico-sim
-	controller/test/e2e
+	test/e2e
 	os-image
 	release
 )
@@ -389,7 +389,7 @@ cmd_report() {
 # line produces, and the state that leaves CI green while a suite is gone.
 #
 # The .go-file count separates "has nothing to measure" from "was not measured".
-# A package of nothing but _test.go files -- controller/test/e2e itself,
+# A package of nothing but _test.go files -- test/e2e itself,
 # os-image/files/test, controller/hack/capd-kindest-node -- contributes no
 # statements by construction, so it can never appear in a profile however
 # thoroughly it runs.

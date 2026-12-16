@@ -22,7 +22,7 @@
 #      Set NVKECTL_E2E_CONTROL_PLANE_VIP="" only with NVKECTL_E2E_NODES=1 to
 #      exercise the supported single-node configuration without kube-vip.
 #   4d. kube-bench scans every node of that cluster against the CIS benchmark
-#      and NVKE's exception register (controller/test/e2e/internal/kubebench).
+#      and NVKE's exception register (test/e2e/internal/kubebench).
 #      A failed scan does not stop the run: stage 5 and the teardown still run,
 #      and the suite fails at the end, naming the scan.
 #   5. Traefik serves a whoami Deployment on that cluster: hosts that already
@@ -1298,7 +1298,7 @@ cis_scan_result=""
 cis_scan_summary="${DIAGNOSTICS_DIR}/kube-bench/summary.txt"
 rm -rf "${DIAGNOSTICS_DIR}/kube-bench"
 NVKE_CIS_SITE_SCAN=true KUBECONFIG="${TENANT_KUBECONFIG}" \
-  "${GO}" test -C "${REPO_ROOT}/controller/test/e2e" -count=1 -timeout 30m -run '^TestE2E$' . \
+  "${GO}" test -C "${REPO_ROOT}/test/e2e" -count=1 -timeout 30m -run '^TestE2E$' . \
   -args -ginkgo.label-filter=cis-site -ginkgo.fail-on-empty -ginkgo.no-color -ginkgo.v \
   "-e2e.artifacts-dir=${DIAGNOSTICS_DIR}" || cis_scan_rc=$?
 # The scan writes summary.txt only once it has judged the cluster. Without it

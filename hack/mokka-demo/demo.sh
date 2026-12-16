@@ -10,7 +10,7 @@ set -euo pipefail
 
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Shared with the e2e suite, which embeds it.
-values="${repo}/controller/test/e2e/testdata/mokka-gpu-operator-values.yaml"
+values="${repo}/test/e2e/testdata/mokka-gpu-operator-values.yaml"
 
 CLUSTER="${CLUSTER:?set CLUSTER to the NVKE workload cluster name}"
 POOL="${POOL:-mokka-gpu}"

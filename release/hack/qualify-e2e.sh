@@ -30,7 +30,7 @@
 set -Eeuo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-e2e="${root}/controller/test/e2e"
+e2e="${root}/test/e2e"
 cd "${root}"
 
 STEP_ENV="${STEP_ENV:-${GITHUB_ENV:-/dev/stdout}}"
@@ -308,7 +308,7 @@ step_stream_env() {
 # and no explanation.
 #
 # Not SITE_NVKE_CONTROLLER_COMMIT, which would read as the obvious name:
-# controller/test/e2e/Makefile already takes that one from the environment
+# test/e2e/Makefile already takes that one from the environment
 # as the twelve-character GIT_VERSION a built controller image is tagged and
 # built with, and site-inputs runs after this step with $GITHUB_ENV in its
 # environment. The same name here would change that build as a side effect.
@@ -552,7 +552,7 @@ resolve_capabilities() {
 # A named version stages the published nvkectl rather than one built
 # here, so a candidate can pair a published CLI with a published controller.
 # site-inputs does the pull and the checks
-# (controller/test/e2e/hack/fetch-nvkectl.sh); this
+# (test/e2e/hack/fetch-nvkectl.sh); this
 # step only names the artifact and where the staged binary lands, which
 # is the Makefile's SITE_NVKECTL.
 #
@@ -653,7 +653,7 @@ step_controller_image() {
 # from the resolve step and decide whether the controller and capi-provisioned
 # archives and nvkectl are built here or were published.
 step_site_inputs() {
-  make -C controller/test/e2e site-inputs \
+  make -C test/e2e site-inputs \
     SITE_NVKE_CONTROLLER_VERSION="${SITE_NVKE_CONTROLLER_VERSION}" \
     SITE_NVKE_CONTROLLER_BUILD="${SITE_NVKE_CONTROLLER_BUILD}" \
     SITE_NVKE_CONTROLLER_REPOSITORY="${SITE_NVKE_CONTROLLER_REPOSITORY}" \
@@ -698,7 +698,7 @@ step_kaps_bench_recipes() {
 # -e2e.versions keys, the jump host is the resolved site's and comes
 # from that provider's environment file, and every secret is read from
 # the environment by the suite itself -- see the const block at the top
-# of controller/test/e2e/qualify_e2e_test.go.
+# of test/e2e/qualify_e2e_test.go.
 step_config() {
   # The jump host is not asserted here. A provider can declare more
   # than one site, each with its own jump host -- forge.yaml does

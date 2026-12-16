@@ -396,7 +396,7 @@ if [[ -n "${LOCAL_NKE_E2E_BUILD_TAGS:-}" ]]; then
 fi
 for attempt in 1 2 3; do
   if (
-    cd "${repo_root}/test/e2e"
+    cd "${repo_root}/../test/e2e"
     GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="${host_arch}" \
       go test -c ${e2e_build_flags[@]+"${e2e_build_flags[@]}"} -o "${e2e_binary}" .
   ); then

@@ -65,14 +65,14 @@ WORK_MODULES := agent \
                 controller/nico-sim \
                 controller/hack/capd-reboot-controller \
                 cli \
-                controller/test/e2e \
+                test/e2e \
                 cluster-service \
                 os-image \
                 release
 
 # Modules whose commands `build` can compile with `go build -o bin/ ./cmd/...`,
 # which names each binary after its package directory. controller/api and
-# controller/test/e2e hold library and test code with no ./cmd. The agent's
+# test/e2e hold library and test code with no ./cmd. The agent's
 # samples/ and sample-clients/ are package main but are examples, not artefacts.
 #
 # controller does not belong here: its command is ./cmd/worker, but the binary
@@ -324,8 +324,8 @@ coverage-check: ## Check the coverage registry against the tree. Runs no tests.
 	@./hack/coverage.sh check
 
 test-compile: ## Type-check test variants that need external services to run.
-	@echo "- compile controller/test/e2e"
-	@cd controller/test/e2e && CGO_ENABLED=1 $(GO) vet ./...
+	@echo "- compile test/e2e"
+	@cd test/e2e && CGO_ENABLED=1 $(GO) vet ./...
 	@echo "- compile controller/e2e with gofail"
 	@cd controller && CGO_ENABLED=1 $(GO) vet -tags gofail ./e2e/...
 	@echo "- compile nico-sim integration tests"
@@ -344,7 +344,7 @@ test-compile: ## Type-check test variants that need external services to run.
 #
 # controller/api has no fmt target because its Go is generated.
 PREFLIGHT_MODULES := controller/hack/capd-reboot-controller \
-                     controller/test/e2e \
+                     test/e2e \
                      controller/nico-sim \
                      controller/api \
                      controller/deploy/charts \
@@ -361,7 +361,7 @@ PREFLIGHT_MODULES := controller/hack/capd-reboot-controller \
 # controller/api ships no tests of its own, so linting and testing it alone
 # compiles nothing that uses it. These are the modules that import it, and a
 # change to the API has to build them to mean anything.
-API_DEPENDENTS := controller cli controller/test/e2e
+API_DEPENDENTS := controller cli test/e2e
 
 # The modules that import controller/k8s-apis, so a change to the release types
 # builds what reads them.
@@ -392,7 +392,7 @@ RACE_MODULES := agent \
                 controller \
                 controller/k8s-apis \
                 controller/nico-sim \
-                controller/test/e2e \
+                test/e2e \
                 os-image
 
 # Root lint covers every module CI lints. Root fmt excludes generated API code,
@@ -542,7 +542,7 @@ preflight: ## Lint and test the modules you changed. MODULES=... to choose them 
 
 build: ## Build every workspace package, and the released commands into bin/.
 	@# Compile everything first. Building only ./cmd/... left controller/api and
-	@# controller/test/e2e with no compile coverage anywhere in CI, and this
+	@# test/e2e with no compile coverage anywhere in CI, and this
 	@# change re-versioned both of them.
 	@# -buildvcs=false because every binary here takes its version from the -X
 	@# ldflags below, not from Go's VCS stamp. VCS status can fail in worktrees
