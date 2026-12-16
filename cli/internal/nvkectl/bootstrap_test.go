@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	certificatesv1 "k8s.io/api/certificates/v1"
@@ -38,6 +39,8 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	oras "oras.land/oras-go/v2"
+	"oras.land/oras-go/v2/content/memory"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/controllerdeploy"
 	bootstrapengine "github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/engine"
@@ -47,6 +50,8 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/clients"
 	"github.com/dsx-ai-factory/nvke/cli/internal/config"
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath/stackconfig"
+	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
+	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile/helmfiletest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
 )
@@ -2815,4 +2820,48 @@ func TestControllerTracing(t *testing.T) {
 	}
 	// A context without a run, as a test or library caller has, exports nothing.
 	assert.Equal(t, controllerdeploy.TracingConfig{}, controllerTracing(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil))))
+}
+
+func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
+	const repository = "registry.example.com/nvke/seed"
+	store := memory.New()
+	archive := helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...)
+	layer, err := oras.PushBytes(t.Context(), store, helmfile.BundleMediaType, archive)
+	require.NoError(t, err)
+	manifest, err := oras.PackManifest(t.Context(), store, oras.PackManifestVersion1_1, "application/vnd.nvke.install.v1",
+		oras.PackManifestOptions{Layers: []ocispec.Descriptor{layer}})
+	require.NoError(t, err)
+	pin := manifest.Digest.String()
+	require.NoError(t, store.Tag(t.Context(), manifest, pin))
+
+	tests := []struct {
+		name       string
+		seed       string
+		cosignExit string
+		want       string
+	}{
+		{"verified bundle", repository + "@" + pin, "0", "bootstrapping a site from bundles is not implemented"},
+		{"rejected signature", repository + "@" + pin, "1", "verify signature"},
+		{"bundle without a digest", repository, "0", "NVKECTL_SEED_BUNDLE must be"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setBootstrapEnv(t)
+			cosign := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(cosign, "cosign"), []byte("#!/bin/sh\nexit \"$COSIGN_EXIT\"\n"), 0o700))
+			t.Setenv("PATH", cosign)
+			t.Setenv("COSIGN_EXIT", tt.cosignExit)
+			t.Setenv("NVKECTL_SEED_BUNDLE", tt.seed)
+			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
+			kind := &recordingRunner{next: fakeBootstrapRunner{}}
+			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
+				siteSpec:        writeSiteSpec(t, validSiteSpec),
+				bootstrapRunner: kind,
+				lookPath:        runtimeOnPath,
+				openRepository:  func(string) (oras.ReadOnlyTarget, error) { return store, nil },
+			})
+			require.ErrorContains(t, err, tt.want)
+			require.Empty(t, kind.calls, "Kind ran before the bundles were fetched")
+		})
+	}
 }
