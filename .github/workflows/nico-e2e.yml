@@ -50,6 +50,8 @@ on:
       # builds it whenever NKE_E2E_USE_STACK=true.)
       - "!controller/deploy/capd-e2e/**"
       - "!controller/hack/dsx-identity-exchange-mock/**"
+      # The suite this lane runs.
+      - "test/e2e/**"
       - "auth/**"
       - "agent/**"
       - Makefile

@@ -53,7 +53,7 @@ stronger rule by internal-config-check, which fails the merge gate if a known
 identifier comes back."""
 condition = "AND"
 paths = [
-  '''^controller/test/e2e/environments/forge\.yaml$''',
+  '''^test/e2e/environments/forge\.yaml$''',
 ]
 regexes = [
   '''[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
@@ -70,7 +70,7 @@ file rather than to the file as a whole, so a real credential added beside
 them is still caught."""
 condition = "AND"
 paths = [
-  '''^controller/test/e2e/internal/site/redact_test\.go$''',
+  '''^test/e2e/internal/site/redact_test\.go$''',
 ]
 regexes = [
   '''nvapi-0123456789abcdefghij''',

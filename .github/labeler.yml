@@ -17,6 +17,7 @@ area/controller:
       - any-glob-to-any-file:
           - "cluster-api-provider-provisioned/**"
           - "auth/**"
+          - "test/e2e/**"
 
 area/agent:
   - changed-files:
@@ -85,7 +86,7 @@ area/nktp:
       - any-glob-to-any-file:
           - "deploy/nico/nktp/**"
           - "docs/nktp/**"
-          - "controller/test/e2e/internal/nktp/**"
+          - "test/e2e/internal/nktp/**"
 
 area/management-engine:
   - changed-files:

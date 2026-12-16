@@ -100,7 +100,7 @@ jobs:
           # The controller Dockerfile builds from the repository root: the
           # module lives in the root Go workspace and needs go.work.
           check controller/Dockerfile                    .
-          check controller/test/e2e/Dockerfile           .
+          check test/e2e/Dockerfile           .
           check cluster-api-provider-provisioned/Dockerfile .
           check controller/hack/capd-reboot-controller/Dockerfile controller/hack/capd-reboot-controller
           check agent/Dockerfile.nke-builder             agent
@@ -329,7 +329,7 @@ jobs:
   # The site validation image, built the way a site builds it from a release
   # tag, and pushed only to a registry that lives for the job. Its own job, so
   # it neither waits on nor adds to the controller build above. A real build
-  # because its context is an allowlist (controller/test/e2e/Dockerfile.dockerignore):
+  # because its context is an allowlist (test/e2e/Dockerfile.dockerignore):
   # a file the suite embeds that the list misses fails only when the image is
   # built.
   validate-image:
@@ -371,11 +371,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          make -C controller/test/e2e validate-image-oci \
+          make -C test/e2e validate-image-oci \
             VALIDATE_DIGEST_FILE="${RUNNER_TEMP}/first.txt" \
             VALIDATE_OCI="${RUNNER_TEMP}/first.oci.tar"
           find . -path ./.git -prune -o -type f -exec touch -d '2000-01-01T00:00:00Z' {} +
-          make -C controller/test/e2e validate-image-oci \
+          make -C test/e2e validate-image-oci \
             VALIDATE_BUILDX_ARGS=--no-cache \
             VALIDATE_DIGEST_FILE="${RUNNER_TEMP}/second.txt" \
             VALIDATE_OCI="${RUNNER_TEMP}/second.oci.tar"
@@ -411,7 +411,7 @@ jobs:
           REPO: ${{ steps.registry.outputs.repo }}
         run: |
           set -euo pipefail
-          make -C controller/test/e2e validate-image-push \
+          make -C test/e2e validate-image-push \
             VALIDATE_REPO="${REPO}" VALIDATE_PUSH_TAGS=ci \
             VALIDATE_DIGEST_FILE="${RUNNER_TEMP}/pushed.txt"
           first="$(cat "${RUNNER_TEMP}/first.txt")"
@@ -435,7 +435,7 @@ jobs:
         run: |
           set -euo pipefail
           docker buildx build \
-            --file controller/test/e2e/Dockerfile \
+            --file test/e2e/Dockerfile \
             --platform linux/amd64 --load \
             --tag nvke/nvke-validate:ci \
             .
