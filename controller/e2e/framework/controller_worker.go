@@ -34,13 +34,9 @@ const (
 	ControllerGofailFailpointName   = "CWERunbookWorkerCrash"
 	ControllerGofailWorkerCrashLine = "cwe-gofail-runbook-worker-crash"
 
-	// ControllerGofailExecutionErrorFailpoint fails the named runbook immediately
-	// instead of hanging it, for scenarios about retry budgets rather than
-	// heartbeat loss.
-	ControllerGofailExecutionErrorFailpoint = "CWERunbookExecutionError"
-	controllerWorkerReadyTimeout            = 20 * time.Second
-	controllerGofailRequestTimeout          = 5 * time.Second
-	controllerWorkerReadyLog                = "Starting Temporal worker"
+	controllerWorkerReadyTimeout   = 20 * time.Second
+	controllerGofailRequestTimeout = 5 * time.Second
+	controllerWorkerReadyLog       = "Starting Temporal worker"
 )
 
 var (

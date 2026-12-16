@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/api/enums/v1"
+	historypb "go.temporal.io/api/history/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
 	"google.golang.org/grpc/codes"
@@ -186,4 +187,46 @@ func softVerificationOptions(t testing.TB, ctx context.Context, temporalClient c
 	}
 	require.FailNow(t, "soft verification activity is missing")
 	return time.Time{}, 0
+}
+
+// waitForActivityScheduled polls history until the named activity is scheduled
+// or ctx expires.
+func waitForActivityScheduled(ctx context.Context, temporalClient client.Client, run client.WorkflowRun, activityName string) error {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		scheduled, err := activityScheduled(ctx, temporalClient, run, activityName)
+		if err != nil {
+			return err
+		}
+		if scheduled {
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func activityScheduled(ctx context.Context, temporalClient client.Client, run client.WorkflowRun, activityName string) (bool, error) {
+	iter := temporalClient.GetWorkflowHistory(ctx, run.GetID(), run.GetRunID(), false,
+		enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	for iter.HasNext() {
+		event, err := iter.Next()
+		if err != nil {
+			return false, err
+		}
+		attrs, ok := event.GetAttributes().(*historypb.HistoryEvent_ActivityTaskScheduledEventAttributes)
+		if !ok {
+			continue
+		}
+		if attrs.ActivityTaskScheduledEventAttributes.GetActivityType().GetName() == activityName {
+			return true, nil
+		}
+	}
+	return false, nil
 }

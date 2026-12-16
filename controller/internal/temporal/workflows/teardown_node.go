@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,13 +21,6 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/temporal/activities"
 )
 
-type HookType string
-
-const (
-	BeforeRemoveNode HookType = "before-remove"
-	AfterRemoveNode  HookType = "after-remove"
-)
-
 type TeardownNodeInput = nodes.TeardownNodeInput
 
 type MachineHealthIssue = nodes.MachineHealthIssue
@@ -39,15 +31,6 @@ const (
 	// forceDrainMaxAttempts is the maximum number of attempts of a drain that can
 	// force-delete pods.
 	forceDrainMaxAttempts = 3
-
-	// forceUnreachableHookMaxAttempts bounds teardown-hook retries when the node
-	// is being force-deleted as unreachable, so a hook that can never succeed
-	// against a dead node fails fast instead of retrying forever.
-	forceUnreachableHookMaxAttempts = 3
-
-	// forceUnreachableRunbookEnvKey is exported to teardown hook runbooks when
-	// the operator has declared the node unreachable.
-	forceUnreachableRunbookEnvKey = "FORCE_UNREACHABLE"
 )
 
 // NewMachineHealthIssueFromJSON creates a MachineHealthIssue from JSON data,
@@ -172,9 +155,6 @@ func teardownNode(ctx workflow.Context, input TeardownNodeInput, labels nodeMetr
 		if err := deleteKubeNode(ctx, input); err != nil {
 			return fmt.Errorf("failed to complete cluster cleanup phase: failed to delete kube node: %w", err)
 		}
-		if err := runTeardownHooks(ctx, input, AfterRemoveNode); err != nil {
-			return fmt.Errorf("failed to complete cluster cleanup phase: failed to run afterRemoveNode hooks: %w", err)
-		}
 	}
 
 	if err := workflow.ExecuteActivity(withDBOptions(ctx), a.DeleteNode, input.NodeID).Get(ctx, nil); err != nil {
@@ -200,7 +180,7 @@ func prepareNodeForInfrastructureDeletion(
 	var a *activities.Activities
 
 	// The input flag is baked into the workflow start event and can be stale. Read
-	// ahead of the remove-node hooks, which need a live control plane like drain does.
+	// before live removal, which needs a surviving control plane for drain and etcd cleanup.
 	var cluster db.Cluster
 	if err := workflow.ExecuteActivity(withDBOptions(ctx), a.GetClusterForNode, input.NodeID).Get(ctx, &cluster); err != nil {
 		return false, fmt.Errorf("failed to get cluster: %w", err)
@@ -209,10 +189,6 @@ func prepareNodeForInfrastructureDeletion(
 		logger.Info("Cluster is deleting; skipping live removal for node teardown",
 			"nodeID", input.NodeID, "clusterID", cluster.ID)
 		return false, resetNodeForClusterTeardown(ctx, input)
-	}
-
-	if err := runTeardownHooks(ctx, input, BeforeRemoveNode); err != nil {
-		return false, fmt.Errorf("failed to run beforeRemoveNode hooks: %w", err)
 	}
 
 	var node db.Node
@@ -634,127 +610,6 @@ func withKubeadmResetOptions(ctx workflow.Context) workflow.Context {
 			MaximumAttempts: 3,
 		},
 	})
-}
-
-func runTeardownHooks(ctx workflow.Context, input TeardownNodeInput, hookType HookType) error {
-	var a *activities.Activities
-
-	logger := workflow.GetLogger(ctx)
-	nodeID := input.NodeID
-
-	var configProfile activities.ConfigProfile
-	if err := workflow.ExecuteActivity(withDBOptions(ctx), a.GetNodeConfigProfile, activities.GetNodeConfigProfileInput{
-		NodeID: nodeID,
-	}).Get(ctx, &configProfile); err != nil {
-		return fmt.Errorf("failed to get config profile: %w", err)
-	}
-
-	var hooks []*activities.HookSpec
-	switch hookType {
-	case BeforeRemoveNode:
-		hooks = configProfile.Hooks.BeforeRemoveNode
-	case AfterRemoveNode:
-		hooks = configProfile.Hooks.AfterRemoveNode
-	default:
-		return fmt.Errorf("invalid teardown hook type: %s", hookType)
-	}
-
-	if len(hooks) == 0 {
-		return nil
-	}
-
-	// Get node name for the runbooks
-	var node db.Node
-	if err := workflow.ExecuteActivity(withDBOptions(ctx), a.GetNode, nodeID).Get(ctx, &node); err != nil {
-		return fmt.Errorf("failed to get node: %w", err)
-	}
-
-	// Get the cluster for this node
-	var cluster db.Cluster
-	if err := workflow.ExecuteActivity(withDBOptions(ctx), a.GetClusterForNode, nodeID).Get(ctx, &cluster); err != nil {
-		return fmt.Errorf("failed to get cluster for node: %w", err)
-	}
-
-	// Teardown hooks run as cluster runbooks, which need a joined control-plane
-	// node other than the target to execute them: the target is being removed and,
-	// when it is the unreachable node an operator is force-deleting, dispatching
-	// the hook to it wedges the teardown. Same reasoning as the live-removal skip
-	// in prepareNodeForInfrastructureDeletion; this also covers the
-	// never-provisioned cluster, where no API server ever existed to run kubectl against.
-	hasSurvivingJoinedCP, err := hasJoinedControlPlaneNodeExcluding(ctx, cluster.ID, nodeID)
-	if err != nil {
-		return err
-	}
-	if !hasSurvivingJoinedCP {
-		logger.Info("Skipping teardown hooks: no surviving joined control plane node to execute them",
-			"hookType", hookType, "nodeID", nodeID, "clusterID", cluster.ID)
-		return nil
-	}
-
-	// The default policy retries a failing hook forever. That is the right
-	// behavior for a healthy node — the hooks protect data (CNPG switchover,
-	// Longhorn replica migration) and must not be skipped silently. But when the
-	// operator has declared the node unreachable, the hooks' own waits can never
-	// be satisfied: evict-cnpg-node blocks on PVCs whose owning pod will never
-	// terminate because the kubelet is gone. Bound the retries so the tolerate
-	// branch below is actually reachable instead of the workflow spinning
-	// forever.
-	maximumAttempts := int32(0)
-	if input.ForceUnreachable {
-		maximumAttempts = forceUnreachableHookMaxAttempts
-	}
-	execRunbookActivityOptions := workflow.ActivityOptions{
-		StartToCloseTimeout: 35 * time.Minute,
-		HeartbeatTimeout:    defaultRunbookActivityHeartbeatTimeout(),
-		RetryPolicy: &temporal.RetryPolicy{
-			InitialInterval: 1 * time.Minute,
-			MaximumInterval: 5 * time.Minute,
-			MaximumAttempts: maximumAttempts,
-		},
-	}
-
-	for _, hook := range hooks {
-		if hook == nil || hook.Runbook == nil {
-			return fmt.Errorf("invalid hook configuration: hook or hook.Runbook is nil")
-		}
-		if err := workflow.ExecuteActivity(
-			workflow.WithActivityOptions(ctx, execRunbookActivityOptions),
-			a.ExecuteClusterRunbook,
-			activities.ExecuteClusterRunbookInput{
-				ClusterID:     cluster.ID,
-				RunbookName:   hook.Runbook.Name,
-				RunbookEnv:    teardownHookRunbookEnv(hook.Runbook.Env, input.ForceUnreachable),
-				RunbookArgs:   []string{node.Name},
-				ExcludeNodeID: &nodeID,
-			},
-		).Get(ctx, nil); err != nil {
-			if input.ForceUnreachable {
-				logger.Warn("teardown hook runbook failed, continuing due to force_unreachable",
-					"hookType", hookType, "runbook", hook.Runbook.Name, "nodeID", nodeID, "error", err)
-				continue
-			}
-			return fmt.Errorf("failed to run %s runbook %s: %w", hookType, hook.Runbook.Name, err)
-		}
-	}
-
-	return nil
-}
-
-// teardownHookRunbookEnv returns the environment for a teardown hook runbook,
-// adding FORCE_UNREACHABLE when the operator has declared the node unreachable
-// so hooks can take a dead-node code path instead of waiting on the target. The
-// hook's configured environment is copied rather than mutated: it is owned by
-// the cached config profile and shared across executions.
-func teardownHookRunbookEnv(hookEnv map[string]string, forceUnreachable bool) map[string]string {
-	if !forceUnreachable {
-		return hookEnv
-	}
-
-	env := make(map[string]string, len(hookEnv)+1)
-	maps.Copy(env, hookEnv)
-	env[forceUnreachableRunbookEnvKey] = runbookEnvTrue
-
-	return env
 }
 
 func updateNodeDeletingMessage(ctx workflow.Context, nodeID uuid.UUID, message string) error {
