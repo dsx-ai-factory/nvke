@@ -194,6 +194,10 @@ func apiNodeFromDB(dbNode *db.Node) api.Node {
 		LaunchLayer:  apiLaunchLayerNodeProviderFromDB(dbNode.LaunchLayer),
 		ControlPlane: dbNode.ControlPlane,
 		Conditions:   nodeConditions,
+		// Recorded at creation and never updated, so it says how this node
+		// attests rather than how NVKE would set up a node today. A node with no
+		// SPIRE agent carries no method, and omitempty leaves it out.
+		SpireAttestationMethod: api.SpireAttestationMethod(dbNode.SpireAttestationMethod),
 	}
 }
 

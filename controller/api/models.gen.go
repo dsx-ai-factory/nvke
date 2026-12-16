@@ -140,6 +140,13 @@ const (
 	SelfAdoptClusterRequestCniPluginOvnKubernetes SelfAdoptClusterRequestCniPlugin = "ovn-kubernetes"
 )
 
+// Defines values for SpireAttestationMethod.
+const (
+	SpireAttestationMethodDsxImds   SpireAttestationMethod = "dsxImds"
+	SpireAttestationMethodJoinToken SpireAttestationMethod = "joinToken"
+	SpireAttestationMethodTpm       SpireAttestationMethod = "tpm"
+)
+
 // Defines values for UpdateInProgressType.
 const (
 	UpdateInProgressTypeCertificateRenewal UpdateInProgressType = "certificate_renewal"
@@ -1390,6 +1397,9 @@ type Node struct {
 	// ControlPlane Whether the node is a control-plane node.
 	ControlPlane bool `json:"controlPlane"`
 
+	// SpireAttestationMethod How this node's SPIRE agent attests, as NVKE recorded it.
+	SpireAttestationMethod SpireAttestationMethod `json:"spireAttestationMethod"`
+
 	// Conditions Lifecycle and health conditions.
 	Conditions NodeConditions `json:"conditions"`
 
@@ -1751,6 +1761,11 @@ type Release struct {
 // machines in that NICo site and VPC, and workers there must reach the
 // cluster's API server. `orgID` is optional. NVKE only records it, returns
 // it and labels its cluster metrics with it.
+//
+// `spireAttestationMethod` is required and says how the nodes being
+// adopted already attest; NVKE records it against each one and does not
+// reconfigure them. `joinToken` and `dsxImds` additionally need SPIFFE
+// enabled on this controller.
 type SelfAdoptClusterRequest struct {
 	// CniPlugin The CNI the cluster runs. Defaults to ovn-kubernetes. Workers install its
 	// packages, and on ovn-kubernetes NVKE configures Open vSwitch and the OVN
@@ -1768,12 +1783,20 @@ type SelfAdoptClusterRequest struct {
 
 	// Nico NICo identifiers for the cluster. Fixed at creation.
 	Nico NicoClusterProvider `json:"nico"`
+
+	// SpireAttestationMethod How a node's SPIRE agent proves its identity to the SPIRE server. A node
+	// records this when NVKE creates or adopts it and keeps it afterwards.
+	SpireAttestationMethod SpireAttestationMethod `json:"spireAttestationMethod"`
 }
 
 // SelfAdoptClusterRequestCniPlugin The CNI the cluster runs. Defaults to ovn-kubernetes. Workers install its
 // packages, and on ovn-kubernetes NVKE configures Open vSwitch and the OVN
 // zone label on them.
 type SelfAdoptClusterRequestCniPlugin string
+
+// SpireAttestationMethod How a node's SPIRE agent proves its identity to the SPIRE server. A node
+// records this when NVKE creates or adopts it and keeps it afterwards.
+type SpireAttestationMethod string
 
 // SpireServer A SPIRE server address the cluster's SPIRE agents dial.
 type SpireServer struct {
