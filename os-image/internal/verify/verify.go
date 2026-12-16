@@ -143,10 +143,25 @@ func Compare(l *release.Lock, m dpkg.Manifest, opts Options) (*Report, error) {
 	}
 
 	installed := map[key]dpkg.Package{}
+	// dpkg can hold a half-installed package with no Architecture field. It
+	// cannot be keyed by architecture, so a lock entry finds it by name: it is
+	// then incomplete, not missing.
+	noArch := map[string]dpkg.Package{}
 	for _, p := range m.Packages {
-		if p.Present() && p.Architecture != "" {
+		switch {
+		case !p.Present():
+		case p.Architecture == "":
+			noArch[p.Name] = p
+		default:
 			installed[key{p.Name, p.Architecture}] = p
 		}
+	}
+	lookup := func(k key) (dpkg.Package, bool) {
+		if have, ok := installed[k]; ok {
+			return have, true
+		}
+		have, ok := noArch[k.name]
+		return have, ok
 	}
 
 	var inLayout []release.LockedPackage
@@ -156,7 +171,7 @@ func Compare(l *release.Lock, m dpkg.Manifest, opts Options) (*Report, error) {
 		}
 	}
 
-	streams := installedStreams(inLayout, installed)
+	streams := installedStreams(inLayout, lookup)
 	checkStream := policy.Components["kubernetes"] == "installed-stream"
 
 	r := &Report{
@@ -197,7 +212,7 @@ func Compare(l *release.Lock, m dpkg.Manifest, opts Options) (*Report, error) {
 			continue
 		}
 		r.Summary.Expected++
-		have, present := installed[key{p.Name, p.Arch}]
+		have, present := lookup(key{p.Name, p.Arch})
 		if !present {
 			r.add(Finding{
 				Kind: KindMissing, Severity: SeverityFail, Package: p.Name, Arch: p.Arch,
@@ -254,13 +269,13 @@ func Compare(l *release.Lock, m dpkg.Manifest, opts Options) (*Report, error) {
 
 // installedStreams lists the Kubernetes-component streams with at least one
 // package present: the streams the image carries, and so the ones it is held to.
-func installedStreams(locked []release.LockedPackage, installed map[key]dpkg.Package) []string {
+func installedStreams(locked []release.LockedPackage, lookup func(key) (dpkg.Package, bool)) []string {
 	var streams []string
 	for _, p := range locked {
 		if p.Component != "kubernetes" {
 			continue
 		}
-		if _, ok := installed[key{p.Name, p.Arch}]; ok && !slices.Contains(streams, p.Stream) {
+		if _, ok := lookup(key{p.Name, p.Arch}); ok && !slices.Contains(streams, p.Stream) {
 			streams = append(streams, p.Stream)
 		}
 	}

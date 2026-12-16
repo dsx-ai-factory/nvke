@@ -339,3 +339,18 @@ func TestCompareErrors(t *testing.T) {
 	_, err := verify.Compare(lock(lp("bash", "amd64", "5.2")), status(t, "bash 5.2"), verify.Options{Arch: "arm64"})
 	require.ErrorIs(t, err, verify.ErrNoArch)
 }
+
+// A half-installed package can lack an Architecture field. It is still the
+// locked package, in the wrong state: incomplete, not missing.
+func TestCompareFindsAPackageWithNoArchitectureByName(t *testing.T) {
+	m, err := dpkg.Parse(strings.NewReader("Package: nvke-agent\nStatus: install ok half-installed\nVersion: 0.25.0\n\n"))
+	require.NoError(t, err)
+
+	r, err := verify.Compare(lock(lp("nvke-agent", "amd64", "0.25.0")), m, verify.Options{Arch: "amd64"})
+
+	require.NoError(t, err)
+	require.Len(t, r.Findings, 1)
+	require.Equal(t, verify.KindIncomplete, r.Findings[0].Kind)
+	require.Equal(t, "nvke-agent", r.Findings[0].Package)
+	require.Equal(t, 0, r.Summary.Missing)
+}
