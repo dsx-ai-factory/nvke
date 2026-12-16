@@ -19,7 +19,7 @@ type DeploymentTool string
 // Helmfile deploys a bundle with the helmfile binary.
 const Helmfile DeploymentTool = "helmfile"
 
-// DeploymentToolFuncs unpacks and deploys the bundles of one deployment tool.
+// DeploymentToolFuncs holds the bundle layer type and the unpack and deploy functions of one deployment tool.
 type DeploymentToolFuncs struct {
 	// BundleMediaType is the OCI layer media type of the tool's bundle archive.
 	BundleMediaType string
@@ -33,7 +33,7 @@ var deploymentTools = map[DeploymentTool]DeploymentToolFuncs{
 	Helmfile: {BundleMediaType: helmfile.BundleMediaType, Unpack: helmfile.Unpack, Deploy: helmfile.Sync},
 }
 
-// LookupDeploymentTool returns the functions of the supported deployment tool.
+// LookupDeploymentTool returns the functions of tool. It fails for a tool that is not supported.
 func LookupDeploymentTool(tool DeploymentTool) (DeploymentToolFuncs, error) {
 	funcs, ok := deploymentTools[tool]
 	if !ok {

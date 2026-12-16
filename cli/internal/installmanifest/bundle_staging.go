@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/opencontainers/go-digest"
@@ -30,7 +31,6 @@ const (
 // BundleType names a bundle of an install manifest by the cluster it is installed on.
 type BundleType string
 
-// The bundle types of an install manifest.
 const (
 	SeedBundle            BundleType = "seed"
 	ManagementPlaneBundle BundleType = "management-plane"
@@ -39,7 +39,7 @@ const (
 // bundleTypes lists the bundle types in the order they are downloaded and staged.
 var bundleTypes = []BundleType{SeedBundle, ManagementPlaneBundle}
 
-// BundleDescriptor identifies a pinned OCI manifest or an explicitly local archive.
+// BundleDescriptor identifies a bundle by a pinned OCI manifest or by a local archive.
 // Exactly one of Repository and LocalArchive is set.
 type BundleDescriptor struct {
 	Repository     string // Registry and repository, without a tag or digest.
@@ -73,9 +73,10 @@ type selectedBundle struct {
 	archive    []byte
 }
 
-// WithStagedBundles downloads every bundle in selected, verifies each signature and unpacks each
-// bundle with its deployment tool. It calls use with the staged bundle of each type and removes
-// the staged files on return.
+// WithStagedBundles downloads every bundle in selected, verifies the signature of each registry bundle
+// and unpacks each bundle with its deployment tool. It calls use with the staged bundle of each type
+// and removes the staged files on return. diagnostics receives the output of Cosign and a warning
+// for each unsigned bundle.
 func (s BundleSource) WithStagedBundles(
 	ctx context.Context,
 	selected map[BundleType]BundleDescriptor,
@@ -161,8 +162,13 @@ func (s BundleSource) checkDescriptor(d BundleDescriptor) error {
 		}
 		return nil
 	}
-	if ref, err := registry.ParseReference(d.Repository); err != nil || ref.Reference != "" {
+	ref, err := registry.ParseReference(d.Repository)
+	if err != nil || ref.Registry+"/"+ref.Repository != d.Repository {
 		return fmt.Errorf("repository %q must name a registry and repository without a tag or digest", d.Repository)
+	}
+	// Cosign reads a host without a dot or a port as a Docker Hub namespace, and a leading dash as an option.
+	if strings.HasPrefix(ref.Registry, "-") || !strings.ContainsAny(ref.Registry, ".:") {
+		return fmt.Errorf("registry host %q must contain a dot or a port and must not start with a dash", ref.Registry)
 	}
 	if s.Policy.PublicKey == "" {
 		return errors.New("a signed bundle requires the operator's Cosign public key")
@@ -193,6 +199,7 @@ func (s BundleSource) download(ctx context.Context, b selectedBundle) ([]byte, e
 }
 
 func readLocalArchive(ctx context.Context, path string, pin digest.Digest) ([]byte, error) {
+	// O_NONBLOCK keeps a FIFO without a writer from blocking the open.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
