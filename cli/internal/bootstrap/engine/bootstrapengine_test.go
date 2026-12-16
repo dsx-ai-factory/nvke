@@ -135,6 +135,104 @@ func TestCreate_PropagatesKindError(t *testing.T) {
 	}
 }
 
+func TestWithSeedCluster_DeletesOnlyTheClusterItCreated(t *testing.T) {
+	const (
+		clusterName = "nvke-seed-test"
+		kubeconfig  = "/seed/kubeconfig"
+	)
+	errUse := errors.New("use failed")
+	deleteCall := "delete cluster --name " + clusterName + " --kubeconfig " + kubeconfig
+	tests := []struct {
+		name         string
+		mirror       string
+		outputs      []fakeOutput
+		useErr       error
+		wantUse      bool
+		wantErr      bool
+		wantLastCall string
+	}{
+		{
+			name:         "use succeeds",
+			outputs:      []fakeOutput{{}, {}, {}}, // get clusters, create cluster, delete cluster
+			wantUse:      true,
+			wantLastCall: deleteCall,
+		},
+		{
+			name:         "use fails",
+			outputs:      []fakeOutput{{}, {}, {}}, // get clusters, create cluster, delete cluster
+			useErr:       errUse,
+			wantUse:      true,
+			wantErr:      true,
+			wantLastCall: deleteCall,
+		},
+		{
+			name:         "cluster already exists",
+			outputs:      []fakeOutput{{output: clusterName + "\n"}}, // get clusters
+			wantErr:      true,
+			wantLastCall: "get clusters",
+		},
+		{
+			name:   "mirror setup fails after create",
+			mirror: "mirror.example.com",
+			outputs: []fakeOutput{
+				{},                                      // get clusters
+				{},                                      // create cluster
+				{err: errors.New("mirror unavailable")}, // exec: docker.io hosts.toml
+				{},                                      // delete cluster
+			},
+			wantErr:      true,
+			wantLastCall: deleteCall,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := &fakeRunner{outputs: tt.outputs}
+			e := New(runner, nil)
+			used := false
+			err := e.WithSeedCluster(t.Context(), Config{ClusterName: clusterName, DockerHubMirror: tt.mirror}, kubeconfig, func(cluster *Cluster) error {
+				used = true
+				if *cluster != (Cluster{Name: clusterName, KubeconfigPath: kubeconfig}) {
+					t.Errorf("use got %+v", *cluster)
+				}
+				return tt.useErr
+			})
+			if (err != nil) != tt.wantErr || (tt.useErr != nil && !errors.Is(err, tt.useErr)) {
+				t.Fatalf("err = %v, wantErr %v, use error %v", err, tt.wantErr, tt.useErr)
+			}
+			if used != tt.wantUse {
+				t.Errorf("use called = %v, want %v", used, tt.wantUse)
+			}
+			if got := joinArgs(runner.calls[len(runner.calls)-1].args); got != tt.wantLastCall {
+				t.Errorf("last call = %q, want %q", got, tt.wantLastCall)
+			}
+			if len(runner.calls) > 1 && !strings.Contains(joinArgs(runner.calls[1].args), "--kubeconfig "+kubeconfig) {
+				t.Errorf("create call %v does not write the given kubeconfig", runner.calls[1].args)
+			}
+		})
+	}
+}
+
+func TestWithSeedCluster_RejectsItsArgumentsBeforeKindRuns(t *testing.T) {
+	tests := []struct {
+		name       string
+		kubeconfig string
+		cfg        Config
+	}{
+		{"relative kubeconfig", "kubeconfig", Config{ClusterName: "test-cluster"}},
+		{"keep failed cluster", "/seed/kubeconfig", Config{ClusterName: "test-cluster", KeepFailedCluster: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := &fakeRunner{}
+			e := New(runner, nil)
+			err := e.WithSeedCluster(t.Context(), tt.cfg, tt.kubeconfig, func(*Cluster) error { return nil })
+			if err == nil || len(runner.calls) != 0 {
+				t.Fatalf("err = %v with %d kind calls, want an error and no calls", err, len(runner.calls))
+			}
+		})
+	}
+}
+
 func TestDelete_IsSafeWhenNothingWasCreated(t *testing.T) {
 	runner := &fakeRunner{outputs: []fakeOutput{{output: "Deleted clusters: [\"test-cluster\"]\n"}}}
 	e := New(runner, nil)
