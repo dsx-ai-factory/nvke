@@ -294,8 +294,8 @@ func TestSlug(t *testing.T) {
 		{"NVKE_E2E.Suite!", "nvke-e2e-suite"},
 		{"", ""},
 	} {
-		if got := slug(tc.in); got != tc.want {
-			t.Errorf("slug(%q) = %q, want %q", tc.in, got, tc.want)
+		if got := SuiteSlug(tc.in); got != tc.want {
+			t.Errorf("SuiteSlug(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }

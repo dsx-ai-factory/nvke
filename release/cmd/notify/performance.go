@@ -1,0 +1,224 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"archive/tar"
+	"cmp"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/url"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/dsx-ai-factory/nvke/release/internal/notify"
+	"github.com/dsx-ai-factory/nvke/release/internal/notify/githubctx"
+	"github.com/dsx-ai-factory/nvke/release/internal/notify/provider"
+	"github.com/dsx-ai-factory/nvke/release/internal/notify/slack"
+	"github.com/dsx-ai-factory/nvke/release/internal/notify/state"
+	"github.com/dsx-ai-factory/nvke/release/internal/publish/testgrid"
+	"github.com/dsx-ai-factory/nvke/release/pkg/qualification"
+)
+
+// Only the fields needed from kaps-bench v1 metadata. Never forward the
+// environment, error text or measurements to Slack.
+type performanceRun struct {
+	ID                     string `json:"run_id"`
+	Recipe, Engine, Status string
+	FailureStage           string `json:"failure_stage"`
+	Started                string `json:"started_at"`
+	Finished               string `json:"finished_at"`
+	Verdict                struct{ Result string }
+	Kubernetes             struct{ Version string }
+	Env                    struct {
+		Resolved []struct{ Name, Value string }
+	}
+}
+
+func performanceCmd() *cobra.Command {
+	var stateDir, resultFile string
+	cmd := &cobra.Command{
+		Use:   "performance ARCHIVE",
+		Short: "Reply in the qualification thread for each kaps-bench run",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			token, key := os.Getenv(tokenEnv), githubctx.StateKey(os.Getenv)
+			if token == "" || key == "" {
+				return nil
+			}
+			cfg, err := notify.Load(defaultConfig)
+			if err != nil {
+				return err
+			}
+			f, err := os.Open(args[0])
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			n := notify.Notifier{
+				Config:    cfg,
+				State:     state.File{Dir: stateDir},
+				Providers: map[string]provider.Provider{"slack": &slack.Client{Token: token}},
+				Secrets:   []string{token},
+				ReplyOnly: true,
+			}
+			// Missing stream context costs only its labels and TestGrid link.
+			result, err := qualification.LoadResult(resultFile)
+			if err != nil {
+				result = &qualification.Result{}
+			}
+			ctx := githubctx.Collect(os.Getenv)
+			return readPerformance(f, func(run performanceRun) {
+				data := notify.Data{Context: ctx, Event: run.fields(result)}
+				sent, err := n.Trigger(cmd.Context(), "qualification:performance-"+run.outcome(), data, key)
+				if err != nil || sent.Posted == 0 {
+					warn(cmd, "could not deliver a performance result")
+				}
+			}, func() { warn(cmd, "incomplete performance result due to invalid metadata") })
+		},
+	}
+	cmd.Flags().StringVar(&stateDir, "state-dir", defaultStateAt, "directory with the saved Slack thread")
+	cmd.Flags().StringVar(&resultFile, "result", "qualify-result.json", "qualification result for this stream")
+	return cmd
+}
+
+// Stream the archive without extracting any paths or loading measurements.
+func readPerformance(src io.Reader, post func(performanceRun), invalid func()) error {
+	gz, err := gzip.NewReader(src)
+	if err != nil {
+		return errors.New("cannot open kaps-bench archive")
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return errors.New("cannot read kaps-bench archive")
+		}
+		dir, file := path.Split(strings.TrimPrefix(h.Name, "./"))
+		id := strings.TrimSuffix(dir, "/")
+		if h.Typeflag != tar.TypeReg || file != "metadata.json" || id == "" || strings.Contains(id, "/") {
+			continue
+		}
+		var run performanceRun
+		raw, err := io.ReadAll(io.LimitReader(tr, 8<<20))
+		if err != nil || h.Size > 8<<20 || json.Unmarshal(raw, &run) != nil {
+			invalid()
+			run = performanceRun{}
+		}
+		run.ID = cmp.Or(run.ID, id)
+		post(run)
+	}
+}
+
+func (r performanceRun) outcome() string {
+	switch {
+	case r.Status == "failed" || r.Verdict.Result == "fail":
+		return "failed"
+	case r.Status == "success" && r.Verdict.Result == "pass":
+		return "passed"
+	default:
+		return "incomplete"
+	}
+}
+
+func (r performanceRun) fields(result *qualification.Result) map[string]string {
+	stream := result.Status.Combination.Stream
+	var lines []string
+	add := func(label, value string) {
+		if value != "" {
+			lines = append(lines, label+" · "+strings.Join(strings.Fields(value), " "))
+		}
+	}
+	add("NVKE", result.Spec.Version)
+	add("Kubernetes", cmp.Or(r.Kubernetes.Version, stream.Capabilities["kube"]))
+	add("Recipe", r.Recipe)
+	for _, v := range r.Env.Resolved {
+		if v.Name == "NODE_COUNT" {
+			if count, err := strconv.Atoi(v.Value); err == nil && count > 0 {
+				add("Workers", strconv.Itoa(count))
+			}
+			break
+		}
+	}
+	start, _ := time.Parse(time.RFC3339Nano, r.Started)
+	end, _ := time.Parse(time.RFC3339Nano, r.Finished)
+	window := !start.IsZero() && end.After(start)
+	if window {
+		add("Duration", end.Sub(start).Round(time.Second).String())
+	}
+	add("Run ID", r.ID)
+	if r.FailureStage == "publish" {
+		lines = append(lines, "Dashboard publication failed. Results may be unavailable.")
+	}
+	fields := map[string]string{"details": strings.Join(lines, "\n"), "grid_url": "", "kpi_url": "", "metrics_url": ""}
+	if u := dashboard("TESTGRID_BASE_URL"); u != nil && stream.Result != qualification.ResultErrored && stream.Suite != "" {
+		group := cmp.Or(stream.Parameters.TestGridGroup, result.Spec.Subject)
+		fields["grid_url"] = u.JoinPath("dashboard-groups", group, group+"-"+stream.Name, "tabs", testgrid.SuiteSlug(stream.Suite)).String()
+	}
+	if r.ID == "" {
+		return fields
+	}
+	if u := dashboard("KAPS_KPI_DASHBOARD_URL"); u != nil {
+		q := u.Query()
+		q.Set("var-kpi_run_id", r.ID)
+		if r.Recipe != "" {
+			q.Set("var-recipe", r.Recipe)
+		}
+		u.RawQuery = q.Encode()
+		fields["kpi_url"] = u.String()
+	}
+	if u := dashboard("KAPS_METRICS_DASHBOARD_URL"); u != nil && r.Engine == "kube-burner" {
+		q := u.Query()
+		q.Set("var-run_id", r.ID)
+		if r.Recipe != "" {
+			q.Set("var-recipe", r.Recipe)
+		}
+		if window {
+			q.Set("from", strconv.FormatInt(start.Add(-time.Minute).UnixMilli(), 10))
+			q.Set("to", strconv.FormatInt(end.Add(time.Minute).UnixMilli(), 10))
+		}
+		u.RawQuery = q.Encode()
+		fields["metrics_url"] = u.String()
+	}
+	return fields
+}
+
+// Keep malformed or credential-bearing configuration out of Slack and logs.
+func dashboard(name string) *url.URL {
+	raw := os.Getenv(name)
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "<>|# \\") {
+		return nil
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil || len(raw) > 1024 {
+		return nil
+	}
+	if u.Port() != "" {
+		if port, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
+			return nil
+		}
+	}
+	if len(q) > 0 {
+		_, err := strconv.ParseUint(q.Get("orgId"), 10, 32)
+		if err != nil || len(q) != 1 || len(q["orgId"]) != 1 || name == "TESTGRID_BASE_URL" {
+			return nil
+		}
+	}
+	return u
+}

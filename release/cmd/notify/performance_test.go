@@ -1,0 +1,121 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"errors"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/dsx-ai-factory/nvke/release/internal/notify"
+	"github.com/dsx-ai-factory/nvke/release/pkg/qualification"
+)
+
+func TestPerformanceArchive(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, entry := range []struct{ name, body string }{
+		{"one/measurements/metadata.json", "{}"},
+		{"one/metadata.json", `{"run_id":"one","status":"success","verdict":{"result":"pass"},"engine":"kube-burner","recipe":"scale/test","started_at":"2026-01-01T00:00:00Z","finished_at":"2026-01-01T00:05:00Z","env":{"resolved":[{"name":"NODE_COUNT","value":"50"},{"name":"OTHER","value":"private"}]}}`},
+		{"two/metadata.json", "{"},
+		{"three/metadata.json", `{"status":"success","verdict":{"result":"fail"}}`},
+		{"four/metadata.json", `{"status":"failed","failure_stage":"publish","verdict":{"result":"pass"}}`},
+		{"five/metadata.json", `{"status":"success","verdict":{"result":"incomplete"}}`},
+		{"six/metadata.json", `{"status":"success"}`},
+	} {
+		if err := tw.WriteHeader(&tar.Header{Name: entry.name, Size: int64(len(entry.body))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(entry.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	var runs []performanceRun
+	bad := 0
+	if err := readPerformance(&buf, func(r performanceRun) { runs = append(runs, r) }, func() { bad++ }); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 6 || bad != 1 {
+		t.Fatalf("got %d runs, %d invalid", len(runs), bad)
+	}
+	cfg, err := notify.Load(shipped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KAPS_KPI_DASHBOARD_URL", "https://example.org/d/detail?orgId=2")
+	t.Setenv("KAPS_METRICS_DASHBOARD_URL", "https://example.org/d/report?orgId=2")
+	t.Setenv("TESTGRID_BASE_URL", "https://grid.example.org")
+	result := &qualification.Result{}
+	result.Spec.Version = "v1"
+	stream := &result.Status.Combination.Stream
+	stream.Suite = "NVKE E2E Suite"
+	stream.Name = "forge-1.37"
+	stream.Parameters.TestGridGroup = "scale"
+	for i, want := range []string{"passed", "incomplete", "failed", "failed", "incomplete", "incomplete"} {
+		r := runs[i]
+		matches := cfg.Match("qualification:performance-" + r.outcome())
+		if len(matches) != 1 {
+			t.Fatalf("unexpected matches for %s", r.ID)
+		}
+		fields := r.fields(result)
+		msg, err := notify.Render(matches[0].Notification, notify.Data{Context: map[string]string{"run_url": "https://example.org/run", "run_number": "42"}, Event: fields})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(msg.Title, want) || !strings.Contains(msg.Body, "var-kpi_run_id="+r.ID) || !strings.Contains(msg.Body, "https://grid.example.org/dashboard-groups/scale/scale-forge-1.37/tabs/nvke-e2e-suite") || strings.Contains(msg.Body, "private") {
+			t.Errorf("%s: %+v", r.ID, msg)
+		}
+		if i == 0 {
+			for _, fragment := range []string{"Workers · 50", "Duration · 5m0s", "NVKE · v1", "var-recipe=scale%2Ftest", "GitHub Run #42"} {
+				if !strings.Contains(msg.Body, fragment) {
+					t.Errorf("missing %q in %s", fragment, msg.Body)
+				}
+			}
+			link, err := url.Parse(fields["metrics_url"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := link.Query()
+			if q.Get("orgId") != "2" || q.Get("var-run_id") != "one" || q.Get("from") != "1767225540000" || q.Get("to") != "1767225960000" {
+				t.Errorf("bad report query %v", q)
+			}
+		} else if fields["metrics_url"] != "" {
+			t.Error("unexpected engine link")
+		}
+		if i == 3 && !strings.Contains(msg.Body, "publication failed") {
+			t.Error("no publication warning")
+		}
+	}
+}
+
+func TestOptionalPerformanceLinks(t *testing.T) {
+	r := performanceRun{ID: "run", Engine: "kube-burner", Started: "invalid"}
+	result := &qualification.Result{}
+	t.Setenv("TESTGRID_BASE_URL", "https://grid.example.org")
+	t.Setenv("KAPS_METRICS_DASHBOARD_URL", "https://example.org/report")
+	for _, bad := range []string{"", "http://example.org", "https://user:pass@example.org", "https://example.org/bad|link", "https://example.org/?token=abc", "https://example.org/%xy", "https:///missing", "https://example.org:99999", "https://example.org/?orgId=bad"} {
+		t.Setenv("KAPS_KPI_DASHBOARD_URL", bad)
+		fields := r.fields(result)
+		if fields["grid_url"] != "" || fields["kpi_url"] != "" || fields["metrics_url"] != "https://example.org/report?var-run_id=run" {
+			t.Errorf("unexpected links %v", fields)
+		}
+	}
+	t.Setenv("KAPS_METRICS_DASHBOARD_URL", "")
+	cfg, err := notify.Load(shipped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := notify.Render(cfg.Match("qualification:performance-incomplete")[0].Notification, notify.Data{Context: map[string]string{"run_url": "https://example.org/run", "run_number": "1"}, Event: r.fields(result)})
+	if err != nil || msg.Body != "Run ID · run\n<https://example.org/run|GitHub Run #1>" {
+		t.Fatalf("missing fallback: %q, %v", msg.Body, err)
+	}
+}

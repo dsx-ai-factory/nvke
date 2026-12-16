@@ -279,7 +279,7 @@ func (d *Destination) buildPrefix(result *qualification.Result) (string, error) 
 
 	group := cmp.Or(stream.Parameters.TestGridGroup, result.Spec.Subject)
 	dashboard := stream.Name
-	tab := slug(stream.Suite)
+	tab := SuiteSlug(stream.Suite)
 
 	build := fmt.Sprintf("%019d-%s", result.Spec.FinishedAt.UTC().UnixNano(), result.Spec.Identity.RunID)
 	if result.Spec.Identity.RunAttempt != "" {
@@ -290,11 +290,11 @@ func (d *Destination) buildPrefix(result *qualification.Result) (string, error) 
 	return fmt.Sprintf("groups/%s/%s/%s/%s/", group, dashboard, tab, build), nil
 }
 
-// slug lowercases s and replaces every run of characters that are not
+// SuiteSlug lowercases s and replaces every run of characters that are not
 // lowercase letters, digits, or hyphens with a single hyphen, so a Ginkgo
 // SuiteDescription like "NVKE E2E Suite" becomes a valid GCS path segment:
 // "nvke-e2e-suite".
-func slug(s string) string {
+func SuiteSlug(s string) string {
 	var b strings.Builder
 	lastHyphen := false
 	for _, r := range strings.ToLower(s) {

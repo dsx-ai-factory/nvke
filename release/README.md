@@ -209,6 +209,26 @@ the stream to run on. The e2e suite requires every version a Forge run uses
 when one is missing. It carries no default for them, so the plan is the one
 place the versions come from.
 
+## Performance notifications
+
+When qualification notifications are enabled, `notify performance` replies
+in the existing thread for each archived kaps-bench run before kaps-insight
+reviews it. A pass requires both successful execution and a passing KPI
+verdict. A failed run or failed verdict takes precedence. Missing verdicts
+are incomplete. Neither notification delivery nor the review gates the stream.
+
+Optional Actions secrets supply HTTPS links. Keep credentials out of the URLs.
+
+| Secret | Value |
+| --- | --- |
+| `KAPS_KPI_DASHBOARD_URL` | Grafana KPI detail dashboard URL, including the organization query (`?orgId=…`) |
+| `KAPS_METRICS_DASHBOARD_URL` | Grafana kube-burner report URL with the same organization query |
+| `TESTGRID_BASE_URL` | TestGrid origin, without the group or dashboard path |
+
+Missing or invalid settings omit individual links. The metrics link is for
+kube-burner runs only. TestGrid links to the published suite tab, which can
+take time to reflect the new build. Dashboard availability is never probed.
+
 ## What this is not
 
 `build/` produces the artifacts for one component. `release/` never builds

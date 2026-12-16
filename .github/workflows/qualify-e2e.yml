@@ -1653,6 +1653,7 @@ jobs:
       # an errored result (Ginkgo never ran) -- see its own doc. Nothing
       # here needs to branch on that.
       - name: Publish the qualification result
+        id: publish-qualification
         if: always() && env.DRY_RUN != 'true' && env.QUALIFY_PUBLISH_TRUSTED == 'true'
         shell: bash
         env:
@@ -1663,6 +1664,23 @@ jobs:
             --result qualify-result.json \
             --junit controller/test/e2e/qualify-e2e.junit.xml \
             --stream "${{ matrix.stream }}"
+
+      # Reply in the thread restored by "Announce that the stream started".
+      # The archive already contains each verdict, even if review later times out.
+      - name: Announce performance results
+        if: ${{ !cancelled() && env.NOTIFY == 'true' && env.DRY_RUN != 'true' && env.E2E_KAPS_BENCH_RECIPES != '' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.NOTIFY_SLACK_BOT_TOKEN }}
+          KAPS_KPI_DASHBOARD_URL: ${{ secrets.KAPS_KPI_DASHBOARD_URL }}
+          KAPS_METRICS_DASHBOARD_URL: ${{ secrets.KAPS_METRICS_DASHBOARD_URL }}
+          TESTGRID_BASE_URL: ${{ steps.publish-qualification.outcome == 'success' && secrets.TESTGRID_BASE_URL || '' }}
+        run: |
+          go run ./release/cmd/notify performance \
+            --state-dir "${RUNNER_TEMP}/notify-state" \
+            --result qualify-result.json controller/test/e2e/kaps-bench-results.tar.gz
 
       # kaps-insight, the scale team's reader of kaps-bench results, explains
       # each run the suite archived in kaps-bench-results.tar.gz: the KPI
