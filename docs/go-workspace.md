@@ -1,7 +1,8 @@
 # The Go workspace
 
-This repository holds fifteen Go modules. The root `go.work` ties them together,
-so one `make build` covers the whole tree and one Go toolchain version applies.
+This repository is a multi-module Go workspace. The root `go.work` ties the
+modules together, so one `make build` covers the whole tree and one Go toolchain
+version applies.
 `go.work`, `go.work.sum`, and the module manifests are committed; the generated
 `vendor/` tree is not. All dependencies, including
 `github.com/dsx-ai-factory/cluster-api-provider-nico`, are public. Go downloads
@@ -25,6 +26,7 @@ but no NVIDIA credentials.
 | `test/e2e` | yes | end-to-end tests |
 | `os-image` | yes | node-image tooling |
 | `release` | yes | release qualification tooling |
+| `tools` | yes | shared development, testing, and linting utilities |
 
 ## Everyday use
 

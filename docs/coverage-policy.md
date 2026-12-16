@@ -100,12 +100,12 @@ go tool cover -func=coverage/controller.out        # per function, on stdout
 
 ### Which modules collect
 
-Fourteen of the fifteen workspace modules. `controller/api` holds generated OpenAPI
-types and a generated client, and `controller/hack/capd-reboot-controller` is a
-development helper run by hand; neither has a test file. Both are declared as
-such in `hack/coverage.sh`, and `make coverage-check` fails if either gains one
-without being moved — a module that starts testing and does not start collecting
-is the drift this is here to catch.
+Every workspace module with tests collects coverage. `controller/hack/capd-reboot-controller`
+is a development helper run by hand, and `tools` holds shared development,
+testing, and linting utilities exercised by consumer suites; neither has a test
+file. Both are declared as such in `hack/coverage.sh`, and `make coverage-check`
+fails if either gains one without being moved — a module that starts testing and
+does not start collecting is the drift this is here to catch.
 
 ## What fails, and what it means
 
