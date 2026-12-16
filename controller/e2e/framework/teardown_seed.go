@@ -19,18 +19,8 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 )
 
-// TeardownHookConfigProfile is the fixture profile carrying a beforeRemoveNode
-// hook. It must exist under test/fixtures/profiles/configProfiles.
-const TeardownHookConfigProfile = "gofail-teardown-hooks"
-
-// TeardownHookRunbook is the hook runbook the fixture profile declares, and the
-// one e2e scenarios target with the CWERunbookExecutionError failpoint.
-const TeardownHookRunbook = "evict-cnpg-node"
-
-// TeardownScenario is one seeded cluster for a teardown e2e: the control-plane
-// node under teardown plus a surviving joined peer. The peer matters — teardown
-// skips both the hooks and live removal when the target is the only joined
-// control-plane node, since it would be the sole runbook executor.
+// TeardownScenario is a seeded cluster with two joined control-plane nodes,
+// reused by the reboot scenarios to provide a surviving tenant API executor.
 type TeardownScenario struct {
 	Name        string
 	ClusterID   uuid.UUID
@@ -38,9 +28,8 @@ type TeardownScenario struct {
 	SurvivorNde uuid.UUID
 }
 
-// SeedTeardownScenario inserts a cluster whose control-plane pool uses the
-// teardown-hook config profile, and returns its identifiers. Each call creates
-// independent records so scenarios can run concurrently against one worker.
+// SeedTeardownScenario inserts a cluster and its joined control-plane pair.
+// Each call creates independent records for scenarios sharing one worker.
 func SeedTeardownScenario(t testing.TB, dsn, name string) TeardownScenario {
 	t.Helper()
 
@@ -122,7 +111,6 @@ func seedTeardownScenarioTx(ctx context.Context, tx db.Tx, scenario TeardownScen
 	nodePool.SetNico(db.NicoNodePoolProvider{
 		InstanceTypeID:        instanceTypeID,
 		Release:               "test",
-		ConfigProfile:         TeardownHookConfigProfile,
 		SubnetIDs:             []uuid.UUID{},
 		VpcPrefixIDs:          []uuid.UUID{},
 		SSHKeyGroupIDs:        []uuid.UUID{},
@@ -141,7 +129,6 @@ func seedTeardownScenarioTx(ctx context.Context, tx db.Tx, scenario TeardownScen
 	}
 	nodeSet.SetNico(db.NicoNodePoolProvider{
 		Release:               "test",
-		ConfigProfile:         TeardownHookConfigProfile,
 		SubnetIDs:             []uuid.UUID{},
 		VpcPrefixIDs:          []uuid.UUID{},
 		DiskSelectionStrategy: db.DiskSelectionStrategySmallest,

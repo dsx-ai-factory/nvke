@@ -37,278 +37,83 @@ import (
 const (
 	beforeRemoveNodeRunbook = "evict-cnpg-node"
 	afterRemoveNodeRunbook  = "delete-longhorn-node"
-	runbookEtcdMemberRemove = "etcd-member-remove"
 )
 
-func TestTeardownNodeHooksSkippedWhenClusterNeverProvisioned(t *testing.T) {
-	database, res := setupTestDB(t, seedOpts{
-		clusterProvisioned: false,
-		cpNodeJoined:       false,
-	})
-
-	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
-
-	// ExecuteClusterRunbook is NOT mocked — if the workflow calls it,
-	// the test will panic with an unexpected activity call.
-
-	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
-		NodeID:      res.nodeID,
-		AllowCPNode: true,
-	})
-
-	require.True(t, env.IsWorkflowCompleted())
-	require.NoError(t, env.GetWorkflowError())
-}
-
-func TestTeardownNodeHooksRunWhenClusterProvisioned(t *testing.T) {
-	database, res := setupTestDB(t, seedOpts{
-		clusterProvisioned: true,
-		cpNodeJoined:       true,
-	})
-
-	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
-
-	// Expect beforeRemoveNode hook
-	env.OnActivity(a.ExecuteClusterRunbook, mock.Anything, mock.MatchedBy(func(input activities.ExecuteClusterRunbookInput) bool {
-		return input.RunbookName == beforeRemoveNodeRunbook
-	})).Return(activities.ExecuteClusterRunbookResult{}, nil).Once()
-
-	// Expect afterRemoveNode hook
-	env.OnActivity(a.ExecuteClusterRunbook, mock.Anything, mock.MatchedBy(func(input activities.ExecuteClusterRunbookInput) bool {
-		return input.RunbookName == afterRemoveNodeRunbook
-	})).Return(activities.ExecuteClusterRunbookResult{}, nil).Once()
-
-	var teardownSteps []string
-	env.SetOnActivityStartedListener(func(activityInfo *activity.Info, _ context.Context, args converter.EncodedValues) {
-		if activityInfo.ActivityType.Name != "ExecuteClusterRunbook" {
-			teardownSteps = append(teardownSteps, activityInfo.ActivityType.Name)
-			return
-		}
-
-		var input activities.ExecuteClusterRunbookInput
-		require.NoError(t, args.Get(&input))
-		teardownSteps = append(teardownSteps, input.RunbookName)
-	})
-
-	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
-		NodeID:      res.nodeID,
-		AllowCPNode: true,
-	})
-
-	require.True(t, env.IsWorkflowCompleted())
-	require.NoError(t, env.GetWorkflowError())
-	env.AssertExpectations(t)
-
-	beforeHookIndex := slices.Index(teardownSteps, beforeRemoveNodeRunbook)
-	gracefulShutdownIndex := slices.Index(teardownSteps, "StartControlPlaneGracefulShutdown")
-	etcdRemoveIndex := slices.Index(teardownSteps, "RemoveEtcdMember")
-	requestDeletionIndex := slices.Index(teardownSteps, "DeleteCAPIMachineForNode")
-	preTerminateIndex := slices.Index(teardownSteps, "WaitForCAPIMachinePreTerminate")
-	releaseIndex := slices.Index(teardownSteps, "ReleaseCAPIMachinePreTerminateHook")
-	infraDeletionIndex := slices.Index(teardownSteps, "WaitForCAPIMachineDeletion")
-	kubeNodeDeletionIndex := slices.Index(teardownSteps, "DeleteKubeNode")
-	afterHookIndex := slices.Index(teardownSteps, afterRemoveNodeRunbook)
-	require.NotEqual(t, -1, beforeHookIndex)
-	require.NotEqual(t, -1, gracefulShutdownIndex)
-	require.NotEqual(t, -1, etcdRemoveIndex)
-	require.NotEqual(t, -1, requestDeletionIndex)
-	require.NotEqual(t, -1, preTerminateIndex)
-	require.NotEqual(t, -1, releaseIndex)
-	require.NotEqual(t, -1, infraDeletionIndex)
-	require.NotEqual(t, -1, kubeNodeDeletionIndex)
-	require.NotEqual(t, -1, afterHookIndex)
-	require.Less(t, requestDeletionIndex, preTerminateIndex)
-	require.Less(t, preTerminateIndex, beforeHookIndex)
-	require.Less(t, gracefulShutdownIndex, etcdRemoveIndex,
-		"etcd member removal must run after graceful shutdown")
-	require.Less(t, etcdRemoveIndex, releaseIndex,
-		"etcd member removal must complete before NVKE releases its hook")
-	require.Less(t, releaseIndex, infraDeletionIndex)
-	require.Less(t, infraDeletionIndex, kubeNodeDeletionIndex,
-		"infrastructure deletion must complete before Kubernetes node deletion")
-	require.Less(t, kubeNodeDeletionIndex, afterHookIndex,
-		"Longhorn cleanup must run after Kubernetes node deletion")
-}
-
-func TestTeardownNodeHooksRunWhenNotProvisionedButCPJoined(t *testing.T) {
-	database, res := setupTestDB(t, seedOpts{
-		clusterProvisioned: false,
-		cpNodeJoined:       true,
-	})
-
-	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
-
-	// Expect beforeRemoveNode hook
-	env.OnActivity(a.ExecuteClusterRunbook, mock.Anything, mock.MatchedBy(func(input activities.ExecuteClusterRunbookInput) bool {
-		return input.RunbookName == beforeRemoveNodeRunbook
-	})).Return(activities.ExecuteClusterRunbookResult{}, nil).Once()
-
-	// Expect afterRemoveNode hook
-	env.OnActivity(a.ExecuteClusterRunbook, mock.Anything, mock.MatchedBy(func(input activities.ExecuteClusterRunbookInput) bool {
-		return input.RunbookName == afterRemoveNodeRunbook
-	})).Return(activities.ExecuteClusterRunbookResult{}, nil).Once()
-
-	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
-		NodeID:      res.nodeID,
-		AllowCPNode: true,
-	})
-
-	require.True(t, env.IsWorkflowCompleted())
-	require.NoError(t, env.GetWorkflowError())
-	env.AssertExpectations(t)
-}
-
-func TestTeardownNodeHooksSkippedWhenConfigProfileOmitted(t *testing.T) {
-	database, res := setupTestDB(t, seedOpts{
-		clusterProvisioned: true,
-		cpNodeJoined:       true,
-		omitConfigProfile:  true,
-	})
-
-	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
-
-	// ExecuteClusterRunbook is NOT mocked — if the workflow calls it,
-	// the test will panic with an unexpected activity call.
-	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
-		NodeID:      res.nodeID,
-		AllowCPNode: true,
-	})
-
-	require.True(t, env.IsWorkflowCompleted())
-	require.NoError(t, env.GetWorkflowError())
-}
-
-// Teardown hooks execute as cluster runbooks, so they must never be dispatched
-// to the node being removed — on a force-delete that node is exactly the
-// unreachable one.
-func TestTeardownNodeHooksExcludeTargetNodeAsExecutor(t *testing.T) {
-	database, res := setupTestDB(t, seedOpts{
-		clusterProvisioned: true,
-		cpNodeJoined:       true,
-	})
-
-	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
-
-	var hookInputs []activities.ExecuteClusterRunbookInput
-	env.OnActivity(a.ExecuteClusterRunbook, mock.Anything, mock.MatchedBy(func(input activities.ExecuteClusterRunbookInput) bool {
-		return input.RunbookName == beforeRemoveNodeRunbook || input.RunbookName == afterRemoveNodeRunbook
-	})).Return(func(_ context.Context, input activities.ExecuteClusterRunbookInput) (activities.ExecuteClusterRunbookResult, error) {
-		hookInputs = append(hookInputs, input)
-		return activities.ExecuteClusterRunbookResult{}, nil
-	}, nil).Twice()
-
-	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
-		NodeID:      res.nodeID,
-		AllowCPNode: true,
-	})
-
-	require.True(t, env.IsWorkflowCompleted())
-	require.NoError(t, env.GetWorkflowError())
-	require.Len(t, hookInputs, 2)
-	for _, input := range hookInputs {
-		require.NotNil(t, input.ExcludeNodeID, "hook %s must exclude the target node", input.RunbookName)
-		require.Equal(t, res.nodeID, *input.ExcludeNodeID)
-		require.NotContains(t, input.RunbookEnv, "FORCE_UNREACHABLE",
-			"hook %s must not advertise force mode on a normal teardown", input.RunbookName)
+func TestUnit_TeardownNodeIgnoresLegacyHooks(t *testing.T) {
+	type parameters struct {
+		force   bool
+		worker  bool
+		profile string
 	}
-}
-
-// With no surviving joined CP there is no executor for the hooks —
-// the only candidate would be the node under teardown. Same skip as the
-// live-removal path when there is no surviving joined CP.
-func TestTeardownNodeHooksSkippedWhenNoSurvivingJoinedCP(t *testing.T) {
-	database, res := setupTestDB(t, seedOpts{
-		clusterProvisioned:        true,
-		onlyJoinedCPUnderTeardown: true,
-	})
-
-	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
-		omitClusterRunbookMock: true,
-	})
-
-	// ExecuteClusterRunbook is NOT mocked — if the workflow calls it,
-	// the test fails with an unexpected activity call.
-	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
-		NodeID:      res.nodeID,
-		AllowCPNode: true,
-	})
-
-	require.True(t, env.IsWorkflowCompleted())
-	require.NoError(t, env.GetWorkflowError())
-}
-
-// A failing teardown hook must stall a normal teardown (the hooks protect
-// data) but must not stall a force-delete, where the hook's waits can never
-// be satisfied because the node is gone.
-func TestTeardownNodeHookFailureToleratedOnlyWhenForceUnreachable(t *testing.T) {
-	tests := []struct {
-		name             string
-		forceUnreachable bool
-		wantErr          bool
-	}{
-		{name: "hook failure fails teardown", forceUnreachable: false, wantErr: true},
-		{name: "hook failure tolerated when force unreachable", forceUnreachable: true, wantErr: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, params := range map[string]parameters{
+		"control plane with legacy hooks": {profile: "hooks"},
+		"forced control plane":            {force: true, profile: "hooks"},
+		"worker with legacy hooks":        {worker: true, profile: "hooks"},
+		"forced worker":                   {force: true, worker: true, profile: "hooks"},
+		"missing profile file":            {profile: "missing"},
+		"malformed profile file":          {profile: "malformed"},
+		"no config profile":               {},
+	} {
+		t.Run(name, func(t *testing.T) {
 			database, res := setupTestDB(t, seedOpts{
-				clusterProvisioned: true,
-				cpNodeJoined:       true,
+				clusterProvisioned: true, cpNodeJoined: true,
+				workerNodePool: params.worker, omitConfigProfile: params.profile == "",
 			})
-
-			env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
-
-			var hookEnvs []map[string]string
-			env.OnActivity(a.ExecuteClusterRunbook, mock.Anything, mock.MatchedBy(func(input activities.ExecuteClusterRunbookInput) bool {
-				return input.RunbookName == beforeRemoveNodeRunbook || input.RunbookName == afterRemoveNodeRunbook
-			})).Return(func(_ context.Context, input activities.ExecuteClusterRunbookInput) (activities.ExecuteClusterRunbookResult, error) {
-				hookEnvs = append(hookEnvs, input.RunbookEnv)
-				return activities.ExecuteClusterRunbookResult{}, errors.New("PVCs still exist: node is unreachable")
-			}, nil).Maybe()
-
-			if !tt.forceUnreachable {
-				// The normal path retries the hook forever on purpose, so the
-				// workflow never finishes on its own. Bound the test explicitly
-				// rather than leaning on the harness' own execution timeout:
-				// cancel after an hour of skipped time and assert the teardown
-				// was still stuck in the hook.
-				env.RegisterDelayedCallback(env.CancelWorkflow, time.Hour)
+			profilePath := filepath.Join(res.profilesDir, "configProfiles", "test-profile.yaml")
+			switch params.profile {
+			case "missing":
+				require.NoError(t, os.Remove(profilePath))
+			case "malformed":
+				require.NoError(t, os.WriteFile(profilePath, []byte("hooks: [invalid"), 0o644))
 			}
-
-			env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
-				NodeID:           res.nodeID,
-				AllowCPNode:      true,
-				ForceUnreachable: tt.forceUnreachable,
+			env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
+			var steps []string
+			env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
+				steps = append(steps, info.ActivityType.Name)
 			})
-
+			env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{NodeID: res.nodeID, AllowCPNode: true, ForceUnreachable: params.force})
 			require.True(t, env.IsWorkflowCompleted())
-			if tt.wantErr {
-				require.Error(t, env.GetWorkflowError())
-				// Retries are unbounded without force_unreachable: the hook was
-				// still being attempted when the cancel landed, well past the
-				// force-delete budget.
-				require.Greater(t, len(hookEnvs), forceUnreachableHookMaxAttempts,
-					"the normal path must keep retrying a failing hook instead of giving up")
-				for _, hookEnv := range hookEnvs {
-					require.NotContains(t, hookEnv, "FORCE_UNREACHABLE",
-						"hooks must not be told the node is unreachable on a normal teardown")
-				}
-
-				return
-			}
-
 			require.NoError(t, env.GetWorkflowError())
-			// Both hooks ran and gave up: the retry budget must be bounded, or
-			// the tolerate branch is unreachable and the workflow spins forever.
-			require.Len(t, hookEnvs, 2*forceUnreachableHookMaxAttempts,
-				"each hook should be attempted exactly forceUnreachableHookMaxAttempts times")
-			for _, hookEnv := range hookEnvs {
-				require.Equal(t, "true", hookEnv["FORCE_UNREACHABLE"],
-					"hooks must be told the node is unreachable so they can skip dead-node waits")
+			env.AssertExpectations(t)
+			require.NotContains(t, steps, "GetNodeConfigProfile")
+			require.NotContains(t, steps, "ExecuteClusterRunbook")
+			ordered := []string{"DeleteCAPIMachineForNode", "WaitForCAPIMachinePreTerminate", "DrainKubeNode"}
+			if !params.worker {
+				ordered = append(ordered, "StartControlPlaneGracefulShutdown", "RemoveEtcdMember")
 			}
+			ordered = append(ordered, "KubeadmReset", "ReleaseCAPIMachinePreTerminateHook", "WaitForCAPIMachineDeletion", "DeleteKubeNode", "DeleteNode")
+			last := -1
+			for _, step := range ordered {
+				index := slices.Index(steps, step)
+				require.Greater(t, index, last, "%s missing or out of order in %v", step, steps)
+				last = index
+			}
+			_, err := database.GetNode(t.Context(), res.nodeID)
+			require.ErrorIs(t, err, db.ErrNotFound)
 		})
 	}
+}
+
+func TestUnit_TeardownNodeWaitsForPreTerminate(t *testing.T) {
+	database, res := setupTestDB(t, seedOpts{clusterProvisioned: true, cpNodeJoined: true})
+	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{preTerminateDelay: time.Minute})
+	var steps []string
+	observedBlocked := false
+	env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
+		steps = append(steps, info.ActivityType.Name)
+	})
+	env.RegisterDelayedCallback(func() {
+		observedBlocked = true
+		require.Contains(t, steps, "DeleteCAPIMachineForNode")
+		require.NotContains(t, steps, "DrainKubeNode")
+		require.NotContains(t, steps, "ReleaseCAPIMachinePreTerminateHook")
+		require.NotContains(t, steps, "DeleteNode")
+	}, 30*time.Second)
+	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{NodeID: res.nodeID, AllowCPNode: true})
+	require.NoError(t, env.GetWorkflowError())
+	require.True(t, observedBlocked, "the same teardown must remain blocked until the pre-terminate wait finishes")
+	require.Contains(t, steps, "DrainKubeNode")
+	require.Contains(t, steps, "DeleteNode")
 }
 
 func TestTeardownNodeDrainAndRunbookActivitiesHaveHeartbeatTimeout(t *testing.T) {
@@ -352,9 +157,7 @@ func TestTeardownNodeCPNodeGuardSkipsTeardown(t *testing.T) {
 		omitConfigProfile:  true,
 	})
 
-	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
-		omitClusterRunbookMock: true,
-	})
+	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
 
 	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
 		NodeID:      res.nodeID,
@@ -376,7 +179,6 @@ func TestTeardownNodeSkipRemoveFromClusterResetsOnly(t *testing.T) {
 	})
 
 	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
-		omitClusterRunbookMock:    true,
 		omitKubeadmResetMock:      true,
 		omitDeleteCAPIMachineMock: true,
 	})
@@ -411,7 +213,6 @@ func TestTeardownNodeResetsOnlyWhenClusterIsDeletingDespiteInput(t *testing.T) {
 	})
 
 	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
-		omitClusterRunbookMock:    true,
 		omitKubeadmResetMock:      true,
 		omitDeleteCAPIMachineMock: true,
 	})
@@ -444,7 +245,7 @@ func TestTeardownNodeResetsOnlyWhenClusterIsDeletingDespiteInput(t *testing.T) {
 
 // Tearing down the last joined CP with SkipRemoveFromCluster=false
 // (e.g. DELETE /api/nodePools racing cluster delete) must not attempt drain —
-// ExecuteClusterRunbook excludes the target, leaving zero executor candidates.
+// the tenant API and etcd membership update require a surviving control plane.
 func TestTeardownNodeSkipsLiveRemovalWhenNoSurvivingJoinedCP(t *testing.T) {
 	database, res := setupTestDB(t, seedOpts{
 		clusterProvisioned:        true,
@@ -453,7 +254,6 @@ func TestTeardownNodeSkipsLiveRemovalWhenNoSurvivingJoinedCP(t *testing.T) {
 	})
 
 	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
-		omitClusterRunbookMock:    true,
 		omitKubeadmResetMock:      true,
 		omitDeleteCAPIMachineMock: true,
 	})
@@ -465,17 +265,8 @@ func TestTeardownNodeSkipsLiveRemovalWhenNoSurvivingJoinedCP(t *testing.T) {
 	env.OnActivity(a.DeleteCAPIMachineForNode, mock.Anything, mock.Anything).Return(nil).Once()
 
 	var activityNames []string
-	var runbookNames []string
-	env.SetOnActivityStartedListener(func(activityInfo *activity.Info, _ context.Context, args converter.EncodedValues) {
+	env.SetOnActivityStartedListener(func(activityInfo *activity.Info, _ context.Context, _ converter.EncodedValues) {
 		activityNames = append(activityNames, activityInfo.ActivityType.Name)
-		if activityInfo.ActivityType.Name != "ExecuteClusterRunbook" {
-			return
-		}
-		var input activities.ExecuteClusterRunbookInput
-		if err := args.Get(&input); err != nil {
-			return
-		}
-		runbookNames = append(runbookNames, input.RunbookName)
 	})
 
 	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
@@ -486,7 +277,7 @@ func TestTeardownNodeSkipsLiveRemovalWhenNoSurvivingJoinedCP(t *testing.T) {
 	require.True(t, env.IsWorkflowCompleted())
 	require.NoError(t, env.GetWorkflowError())
 	env.AssertExpectations(t)
-	require.Empty(t, runbookNames, "etcd removal must not run without a surviving joined CP")
+	require.NotContains(t, activityNames, "RemoveEtcdMember", "etcd removal must not run without a surviving joined CP")
 	require.NotContains(t, activityNames, "DeleteKubeNode")
 
 	_, err := database.GetNode(context.Background(), res.nodeID)
@@ -507,7 +298,6 @@ func TestTeardownNodeSkipsLiveRemovalWhenOnlySurvivingCPIsDeleting(t *testing.T)
 	})
 
 	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
-		omitClusterRunbookMock:    true,
 		omitKubeadmResetMock:      true,
 		omitDeleteCAPIMachineMock: true,
 	})
@@ -723,22 +513,12 @@ func TestTeardownNodeWorkerPoolSkipsEtcdRemoval(t *testing.T) {
 	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
 
 	var activityNames []string
-	var runbookNames []string
 	var drainInput activities.DrainKubeNodeInput
 	env.SetOnActivityStartedListener(func(activityInfo *activity.Info, _ context.Context, args converter.EncodedValues) {
 		activityNames = append(activityNames, activityInfo.ActivityType.Name)
 		if activityInfo.ActivityType.Name == "DrainKubeNode" {
 			require.NoError(t, args.Get(&drainInput))
 		}
-		if activityInfo.ActivityType.Name != "ExecuteClusterRunbook" {
-			return
-		}
-
-		var input activities.ExecuteClusterRunbookInput
-		if err := args.Get(&input); err != nil {
-			return
-		}
-		runbookNames = append(runbookNames, input.RunbookName)
 	})
 
 	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
@@ -748,9 +528,7 @@ func TestTeardownNodeWorkerPoolSkipsEtcdRemoval(t *testing.T) {
 
 	require.True(t, env.IsWorkflowCompleted())
 	require.NoError(t, env.GetWorkflowError())
-	require.NotContains(t, runbookNames, "drain-kube-node")
-	require.NotContains(t, runbookNames, "delete-kube-node")
-	require.NotContains(t, runbookNames, runbookEtcdMemberRemove)
+	require.NotContains(t, activityNames, "RemoveEtcdMember")
 	require.Contains(t, activityNames, "DrainKubeNode")
 	require.Contains(t, activityNames, "DeleteKubeNode")
 	require.True(t, drainInput.ForceDrainOnFailure, "worker drains must preserve force-delete fallback")
@@ -1085,10 +863,10 @@ type workflowEnvOpts struct {
 	deleteKubeNodeErr         error
 	kubeadmResetErr           error
 	waitForMachineDeletionErr error
-	omitClusterRunbookMock    bool
 	omitKubeadmResetMock      bool
 	omitDeleteCAPIMachineMock bool
 	omitDrainMock             bool
+	preTerminateDelay         time.Duration
 	drainErr                  error
 	joinIdleErr               error
 }
@@ -1109,7 +887,6 @@ func setupWorkflowEnv(t *testing.T, database db.DB, profilesDir string, opts wor
 	env.RegisterActivity(a.GetNode)
 	env.RegisterActivity(a.GetClusterForNode)
 	env.RegisterActivity(a.ListControlPlaneNodes)
-	env.RegisterActivity(a.GetNodeConfigProfile)
 	env.RegisterActivity(a.DeleteNode)
 
 	// Mock external activities and workflow operations
@@ -1119,14 +896,6 @@ func setupWorkflowEnv(t *testing.T, database db.DB, profilesDir string, opts wor
 	}
 	env.OnActivity(a.DeleteKubeNode, mock.Anything, mock.Anything).Return(opts.deleteKubeNodeErr).Maybe()
 	env.OnActivity(a.RemoveEtcdMember, mock.Anything, mock.Anything).Return(nil).Maybe()
-	if !opts.omitClusterRunbookMock {
-		env.OnActivity(a.ExecuteClusterRunbook, mock.Anything, mock.MatchedBy(func(input activities.ExecuteClusterRunbookInput) bool {
-			return input.RunbookName != beforeRemoveNodeRunbook && input.RunbookName != afterRemoveNodeRunbook
-		})).Return(
-			clusterRunbookResultFunc(),
-			nil,
-		).Maybe()
-	}
 	env.OnActivity(a.StartControlPlaneGracefulShutdown, mock.Anything, mock.Anything).Return(
 		gracefulShutdownStartResultFunc(opts),
 		nil,
@@ -1144,7 +913,7 @@ func setupWorkflowEnv(t *testing.T, database db.DB, profilesDir string, opts wor
 		if !opts.omitDeleteCAPIMachineMock {
 			env.OnActivity(a.DeleteCAPIMachineForNode, mock.Anything, mock.Anything).Return(nil).Maybe()
 		}
-		env.OnActivity(a.WaitForCAPIMachinePreTerminate, mock.Anything, mock.Anything).Return(nil).Maybe()
+		env.OnActivity(a.WaitForCAPIMachinePreTerminate, mock.Anything, mock.Anything).Return(nil).After(opts.preTerminateDelay).Maybe()
 		env.OnActivity(a.ReleaseCAPIMachinePreTerminateHook, mock.Anything, mock.Anything).Return(nil).Maybe()
 		env.OnActivity(a.WaitForCAPIMachineDeletion, mock.Anything, mock.Anything).Return(opts.waitForMachineDeletionErr).Maybe()
 	}
@@ -1154,16 +923,6 @@ func setupWorkflowEnv(t *testing.T, database db.DB, profilesDir string, opts wor
 	env.OnRequestCancelExternalWorkflow(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
 
 	return env, a
-}
-
-func clusterRunbookResultFunc() func(context.Context, activities.ExecuteClusterRunbookInput) (activities.ExecuteClusterRunbookResult, error) {
-	return func(_ context.Context, _ activities.ExecuteClusterRunbookInput) (activities.ExecuteClusterRunbookResult, error) {
-		return activities.ExecuteClusterRunbookResult{
-			NodeID:   uuid.New(),
-			NodeName: "executor-node",
-			NodeIP:   "10.0.0.2",
-		}, nil
-	}
 }
 
 func gracefulShutdownStartResultFunc(opts workflowEnvOpts) func(context.Context, activities.StartControlPlaneGracefulShutdownInput) (activities.ControlPlaneGracefulShutdownOperation, error) {
@@ -1193,7 +952,7 @@ func writeConfigProfile(t *testing.T, profilesDir, name, content string) {
 
 func TestClusterTeardownDeletesInfrastructureWhenAgentResetFails(t *testing.T) {
 	database, res := setupTestDB(t, seedOpts{clusterProvisioned: true, cpNodeJoined: true, omitConfigProfile: true})
-	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{omitClusterRunbookMock: true, omitKubeadmResetMock: true, omitDeleteCAPIMachineMock: true})
+	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{omitKubeadmResetMock: true, omitDeleteCAPIMachineMock: true})
 	env.OnActivity(a.KubeadmReset, mock.Anything, mock.Anything).Return(activities.KubeadmResetResult{}, errors.New("agent connection refused")).Times(3)
 	env.OnActivity(a.DeleteCAPIMachineForNode, mock.Anything, mock.Anything).Return(nil).Once()
 	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{NodeID: res.nodeID, AllowCPNode: true, SkipRemoveFromCluster: true})
