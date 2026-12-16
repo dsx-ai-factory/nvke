@@ -122,6 +122,26 @@ func (a ExtraArgs) APIServerShutdownDelay() string {
 	return a.APIServer[shutdownDelayFlag]
 }
 
+// LongestAPIServerShutdownDelay returns the longest operator
+// shutdown-delay-duration in args, or "" when none of them sets one.
+func LongestAPIServerShutdownDelay(args ...ExtraArgs) (string, error) {
+	longest, longestDelay := "", time.Duration(-1)
+	for _, a := range args {
+		value := a.APIServerShutdownDelay()
+		if value == "" {
+			continue
+		}
+		delay, err := parseShutdownDelay(value)
+		if err != nil {
+			return "", err
+		}
+		if delay > longestDelay {
+			longest, longestDelay = value, delay
+		}
+	}
+	return longest, nil
+}
+
 var (
 	// flagNameRE accepts only lowercase words joined by single hyphens.
 	// Components parse flags with pflag's WordSepNormalizeFunc, which turns "_"

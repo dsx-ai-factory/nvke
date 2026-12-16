@@ -23,10 +23,23 @@ func TestKubeadmJoinTerminationGraceFollowsOperatorShutdownDelay(t *testing.T) {
 	tests := []struct {
 		name          string
 		operatorDelay string
+		snapshotDelay string
 		wantGrace     string
 	}{
 		{name: "NVKE's delay behind a load balancer", wantGrace: "terminationGracePeriodSeconds: 75\n"},
 		{name: "a longer operator delay", operatorDelay: "60s", wantGrace: "terminationGracePeriodSeconds: 105\n"},
+		{
+			name:          "a longer delay in another of the cluster's configurations",
+			operatorDelay: "60s",
+			snapshotDelay: "90s",
+			wantGrace:     "terminationGracePeriodSeconds: 135\n",
+		},
+		{
+			name:          "a shorter delay in another of the cluster's configurations",
+			operatorDelay: "60s",
+			snapshotDelay: "45s",
+			wantGrace:     "terminationGracePeriodSeconds: 105\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -36,7 +49,17 @@ func TestKubeadmJoinTerminationGraceFollowsOperatorShutdownDelay(t *testing.T) {
 			if tt.operatorDelay != "" {
 				cluster.ControlPlaneConfig.APIServerExtraArgs = map[string]string{"shutdown-delay-duration": tt.operatorDelay}
 			}
-			database := snapshotJoinDatabase(cluster, joiningNode, joinedNode, nodeSet, nodePool)
+			var snapshots []db.ControlPlaneConfiguration
+			if tt.snapshotDelay != "" {
+				snapshots = append(snapshots, db.ControlPlaneConfiguration{
+					ClusterID: cluster.ID,
+					Config: db.ControlPlaneConfigSpec{
+						LoadBalancer:       cluster.ControlPlaneConfig.LoadBalancer,
+						APIServerExtraArgs: map[string]string{"shutdown-delay-duration": tt.snapshotDelay},
+					},
+				})
+			}
+			database := snapshotJoinDatabase(cluster, joiningNode, joinedNode, nodeSet, nodePool, snapshots...)
 			tenantClient := newKubeadmConfigTenantClient(t, snapshotKubeadmClusterConfiguration())
 			require.NoError(t, tenantClient.Create(context.Background(), etcdMirrorPod(joinedNode.Name,
 				"--quota-backend-bytes="+kubeadmconfig.EtcdQuotaBackendBytes)))

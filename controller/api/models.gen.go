@@ -578,7 +578,7 @@ type CreateClusterControlPlaneConfig struct {
 	LaunchLayer *LaunchLayerControlPlaneProvider `json:"launchLayer,omitempty"`
 
 	// LoadBalancer Determines how the Kubernetes API endpoint is configured. Set exactly one
-	// of `external`, `kubeVIP`, `firstMachineIP` or `infrastructure` during cluster creation.
+	// of `external`, `kubeVIP` or `firstMachineIP` during cluster creation.
 	// The deprecated top-level `controlPlaneVIP` may be sent with `kubeVIP` or
 	// `external` only when it equals their address. When neither `controlPlaneVIP`
 	// nor `controlPlaneConfig.loadBalancer` is provided, the first control-plane
@@ -918,6 +918,7 @@ type InfraNodeSetProvider struct {
 }
 
 // InfrastructureLoadBalancer Use the endpoint that the Cluster API infrastructure provider reports, for a cluster with `infra`.
+// Set instead of `external`, `kubeVIP` or `firstMachineIP`.
 type InfrastructureLoadBalancer = map[string]interface{}
 
 // KubeVIPLoadBalancer A virtual IP that NVKE uses as the API server endpoint and advertises over
@@ -1161,7 +1162,7 @@ type ListReleasesResponse struct {
 }
 
 // LoadBalancer Determines how the Kubernetes API endpoint is configured. Set exactly one
-// of `external`, `kubeVIP`, `firstMachineIP` or `infrastructure` during cluster creation.
+// of `external`, `kubeVIP` or `firstMachineIP` during cluster creation.
 // The deprecated top-level `controlPlaneVIP` may be sent with `kubeVIP` or
 // `external` only when it equals their address. When neither `controlPlaneVIP`
 // nor `controlPlaneConfig.loadBalancer` is provided, the first control-plane
@@ -1181,6 +1182,7 @@ type LoadBalancer struct {
 	FirstMachineIP *FirstMachineIPLoadBalancer `json:"firstMachineIP,omitempty"`
 
 	// Infrastructure Use the endpoint that the Cluster API infrastructure provider reports, for a cluster with `infra`.
+	// Set instead of `external`, `kubeVIP` or `firstMachineIP`.
 	Infrastructure *InfrastructureLoadBalancer `json:"infrastructure,omitempty"`
 
 	// KubeVIP A virtual IP that NVKE uses as the API server endpoint and advertises over

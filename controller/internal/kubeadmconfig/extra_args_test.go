@@ -370,6 +370,35 @@ func testExtraArgs() ExtraArgs {
 	}
 }
 
+func TestLongestAPIServerShutdownDelay(t *testing.T) {
+	withDelay := func(value string) ExtraArgs {
+		return ExtraArgs{APIServer: map[string]string{shutdownDelayFlag: value}}
+	}
+	tests := []struct {
+		name    string
+		args    []ExtraArgs
+		want    string
+		wantErr bool
+	}{
+		{name: "no arguments", want: ""},
+		{name: "no delay set", args: []ExtraArgs{{}, {APIServer: map[string]string{"v": "2"}}}, want: ""},
+		{name: "one delay", args: []ExtraArgs{{}, withDelay("45s")}, want: "45s"},
+		{name: "the longest of several", args: []ExtraArgs{withDelay("45s"), withDelay("2m"), withDelay("90s")}, want: "2m"},
+		{name: "an invalid delay", args: []ExtraArgs{withDelay("45s"), withDelay("soon")}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := LongestAPIServerShutdownDelay(tt.args...)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
 func TestRewriteOperatorArgsRestoresNVKEDefault(t *testing.T) {
 	tests := []struct {
 		name         string

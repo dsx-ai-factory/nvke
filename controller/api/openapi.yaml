@@ -1646,7 +1646,7 @@ components:
       additionalProperties: false
       description: |
         Determines how the Kubernetes API endpoint is configured. Set exactly one
-        of `external`, `kubeVIP`, `firstMachineIP` or `infrastructure` during cluster creation.
+        of `external`, `kubeVIP` or `firstMachineIP` during cluster creation.
         The deprecated top-level `controlPlaneVIP` may be sent with `kubeVIP` or
         `external` only when it equals their address. When neither `controlPlaneVIP`
         nor `controlPlaneConfig.loadBalancer` is provided, the first control-plane
@@ -1659,6 +1659,7 @@ components:
         firstMachineIP:
           $ref: "#/components/schemas/FirstMachineIPLoadBalancer"
         infrastructure:
+          x-fern-ignore: true
           $ref: "#/components/schemas/InfrastructureLoadBalancer"
     ExternalLoadBalancer:
       type: object
@@ -1703,10 +1704,12 @@ components:
         unless the controller deployment enables the development-only
         `allowControlPlaneWithoutVIP` setting.
     InfrastructureLoadBalancer:
+      x-fern-ignore: true
       type: object
       additionalProperties: false
       description: |
         Use the endpoint that the Cluster API infrastructure provider reports, for a cluster with `infra`.
+        Set instead of `external`, `kubeVIP` or `firstMachineIP`.
     UpdateClusterControlPlaneConfig:
       type: object
       additionalProperties: false
