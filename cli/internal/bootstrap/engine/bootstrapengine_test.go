@@ -135,34 +135,110 @@ func TestCreate_PropagatesKindError(t *testing.T) {
 	}
 }
 
-func TestWithDisposableKindClusterDeletesOnlyOwnedCluster(t *testing.T) {
-	const name = "nvke-owned-cluster-test"
-	for _, tc := range []struct {
-		name        string
-		outputs     []fakeOutput
-		lastCommand string
+func TestWithDisposableKindCluster_DeletesOnlyTheClusterItCreated(t *testing.T) {
+	const (
+		clusterName = "nvke-disposable-test"
+		kubeconfig  = "/disposable/kubeconfig"
+	)
+	errUse := errors.New("use failed")
+	deleteCall := "delete cluster --name " + clusterName + " --kubeconfig " + kubeconfig
+	tests := []struct {
+		name         string
+		mirror       string
+		outputs      []fakeOutput
+		useErr       error
+		wantUse      bool
+		wantErr      bool
+		wantLastCall string
 	}{
-		{"pre-existing cluster", []fakeOutput{{output: name + "\n"}}, "get"},
-		{"mirror failed after create", []fakeOutput{{}, {}, {err: errors.New("mirror unavailable")}, {}}, "delete"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			runner := &fakeRunner{outputs: tc.outputs}
-			config := filepath.Join(t.TempDir(), "kubeconfig")
-			kind := New(runner, nil)
-			kind.LockRoot = t.TempDir()
-			err := kind.WithDisposableKindCluster(t.Context(), Config{ClusterName: name, DockerHubMirror: "mirror.example.com"}, config, func(*Cluster) error { t.Fatal("unexpected callback"); return nil })
-			if err == nil {
-				t.Fatal("expected cluster setup error")
+		{
+			name:         "use succeeds",
+			outputs:      []fakeOutput{{}, {}, {}}, // get clusters, create cluster, delete cluster
+			wantUse:      true,
+			wantLastCall: deleteCall,
+		},
+		{
+			name:         "use fails",
+			outputs:      []fakeOutput{{}, {}, {}}, // get clusters, create cluster, delete cluster
+			useErr:       errUse,
+			wantUse:      true,
+			wantErr:      true,
+			wantLastCall: deleteCall,
+		},
+		{
+			name:         "cluster already exists",
+			outputs:      []fakeOutput{{output: clusterName + "\n"}}, // get clusters
+			wantErr:      true,
+			wantLastCall: "get clusters",
+		},
+		{
+			name:   "mirror setup fails after create",
+			mirror: "mirror.example.com",
+			outputs: []fakeOutput{
+				{},                                      // get clusters
+				{},                                      // create cluster
+				{err: errors.New("mirror unavailable")}, // exec: docker.io hosts.toml
+				{},                                      // delete cluster
+			},
+			wantErr:      true,
+			wantLastCall: deleteCall,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := &fakeRunner{outputs: tt.outputs}
+			e := New(runner, nil)
+			e.LockRoot = t.TempDir()
+			used := false
+			err := e.WithDisposableKindCluster(t.Context(), Config{ClusterName: clusterName, DockerHubMirror: tt.mirror}, kubeconfig, func(cluster *Cluster) error {
+				used = true
+				if *cluster != (Cluster{Name: clusterName, KubeconfigPath: kubeconfig}) {
+					t.Errorf("use got %+v", *cluster)
+				}
+				if held, reserveErr := ReserveClusterName(clusterName, e.LockRoot); reserveErr == nil {
+					_ = held.Close()
+					t.Error("the cluster name is not reserved while use runs")
+				}
+				return tt.useErr
+			})
+			if (err != nil) != tt.wantErr || (tt.useErr != nil && !errors.Is(err, tt.useErr)) {
+				t.Fatalf("err = %v, wantErr %v, use error %v", err, tt.wantErr, tt.useErr)
 			}
-			if len(runner.calls) == 0 {
-				t.Fatalf("Kind was not called: %v", err)
+			if used != tt.wantUse {
+				t.Errorf("use called = %v, want %v", used, tt.wantUse)
 			}
-			last := runner.calls[len(runner.calls)-1]
-			if last.args[0] != tc.lastCommand {
-				t.Fatalf("last call %v, want %s", last.args, tc.lastCommand)
+			if got := joinArgs(runner.calls[len(runner.calls)-1].args); got != tt.wantLastCall {
+				t.Errorf("last call = %q, want %q", got, tt.wantLastCall)
 			}
-			if tc.lastCommand == "delete" && last.args[len(last.args)-1] != config {
-				t.Fatalf("delete used incorrect kubeconfig: %v", last.args)
+			if len(runner.calls) > 1 && !strings.Contains(joinArgs(runner.calls[1].args), "--kubeconfig "+kubeconfig) {
+				t.Errorf("create call %v does not write the given kubeconfig", runner.calls[1].args)
+			}
+			released, err := ReserveClusterName(clusterName, e.LockRoot)
+			if err != nil {
+				t.Fatalf("the cluster name is still reserved after return: %v", err)
+			}
+			_ = released.Close()
+		})
+	}
+}
+
+func TestWithDisposableKindCluster_RejectsItsArgumentsBeforeKindRuns(t *testing.T) {
+	tests := []struct {
+		name       string
+		kubeconfig string
+		cfg        Config
+	}{
+		{"relative kubeconfig", "kubeconfig", Config{ClusterName: "test-cluster"}},
+		{"keep failed cluster", "/disposable/kubeconfig", Config{ClusterName: "test-cluster", KeepFailedCluster: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := &fakeRunner{}
+			e := New(runner, nil)
+			e.LockRoot = t.TempDir()
+			err := e.WithDisposableKindCluster(t.Context(), tt.cfg, tt.kubeconfig, func(*Cluster) error { return nil })
+			if err == nil || len(runner.calls) != 0 {
+				t.Fatalf("err = %v with %d kind calls, want an error and no calls", err, len(runner.calls))
 			}
 		})
 	}
