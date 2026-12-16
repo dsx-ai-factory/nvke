@@ -233,7 +233,7 @@ func provisionNode(ctx workflow.Context, input ProvisionNodeInput, labels nodeMe
 		return fmt.Errorf("failed to wait for node preflight to succeed: %w", err)
 	}
 
-	if err := configureCNIPrerequisites(ctx, input.NodeID); err != nil {
+	if err := configureCNIPrerequisites(ctx, input.NodeID, nodeCtx.ControlPlane); err != nil {
 		endHostPrep()
 		return fmt.Errorf("failed to configure CNI prerequisites: %w", err)
 	}
@@ -401,7 +401,7 @@ func waitForNodePreflight(ctx workflow.Context, nodeID uuid.UUID) error {
 	return nil
 }
 
-func configureCNIPrerequisites(ctx workflow.Context, nodeID uuid.UUID) error {
+func configureCNIPrerequisites(ctx workflow.Context, nodeID uuid.UUID, controlPlane bool) error {
 	var a *activities.Activities
 
 	var cluster db.Cluster
@@ -409,7 +409,9 @@ func configureCNIPrerequisites(ctx workflow.Context, nodeID uuid.UUID) error {
 		return fmt.Errorf("failed to get cluster using nodeID: %w", err)
 	}
 
-	if cluster.CniPlugin == db.CNIOvnKubernetes {
+	// An isolated control-plane host stays out of the OVN dataplane, so it gets no OVS bridge.
+	isolatedControlPlaneHost := controlPlane && cluster.IsolatedControlPlane()
+	if cluster.CniPlugin == db.CNIOvnKubernetes && !isolatedControlPlaneHost {
 		workflowInfo := workflow.GetInfo(ctx)
 		operationID := fmt.Sprintf(
 			"open-vswitch/%s/%s/%s",
