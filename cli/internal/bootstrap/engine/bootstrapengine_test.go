@@ -135,10 +135,10 @@ func TestCreate_PropagatesKindError(t *testing.T) {
 	}
 }
 
-func TestWithDisposableKindCluster_DeletesOnlyTheClusterItCreated(t *testing.T) {
+func TestWithSeedCluster_DeletesOnlyTheClusterItCreated(t *testing.T) {
 	const (
-		clusterName = "nvke-disposable-test"
-		kubeconfig  = "/disposable/kubeconfig"
+		clusterName = "nvke-seed-test"
+		kubeconfig  = "/seed/kubeconfig"
 	)
 	errUse := errors.New("use failed")
 	deleteCall := "delete cluster --name " + clusterName + " --kubeconfig " + kubeconfig
@@ -190,7 +190,7 @@ func TestWithDisposableKindCluster_DeletesOnlyTheClusterItCreated(t *testing.T) 
 			e := New(runner, nil)
 			e.LockRoot = t.TempDir()
 			used := false
-			err := e.WithDisposableKindCluster(t.Context(), Config{ClusterName: clusterName, DockerHubMirror: tt.mirror}, kubeconfig, func(cluster *Cluster) error {
+			err := e.WithSeedCluster(t.Context(), Config{ClusterName: clusterName, DockerHubMirror: tt.mirror}, kubeconfig, func(cluster *Cluster) error {
 				used = true
 				if *cluster != (Cluster{Name: clusterName, KubeconfigPath: kubeconfig}) {
 					t.Errorf("use got %+v", *cluster)
@@ -222,21 +222,21 @@ func TestWithDisposableKindCluster_DeletesOnlyTheClusterItCreated(t *testing.T) 
 	}
 }
 
-func TestWithDisposableKindCluster_RejectsItsArgumentsBeforeKindRuns(t *testing.T) {
+func TestWithSeedCluster_RejectsItsArgumentsBeforeKindRuns(t *testing.T) {
 	tests := []struct {
 		name       string
 		kubeconfig string
 		cfg        Config
 	}{
 		{"relative kubeconfig", "kubeconfig", Config{ClusterName: "test-cluster"}},
-		{"keep failed cluster", "/disposable/kubeconfig", Config{ClusterName: "test-cluster", KeepFailedCluster: true}},
+		{"keep failed cluster", "/seed/kubeconfig", Config{ClusterName: "test-cluster", KeepFailedCluster: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			runner := &fakeRunner{}
 			e := New(runner, nil)
 			e.LockRoot = t.TempDir()
-			err := e.WithDisposableKindCluster(t.Context(), tt.cfg, tt.kubeconfig, func(*Cluster) error { return nil })
+			err := e.WithSeedCluster(t.Context(), tt.cfg, tt.kubeconfig, func(*Cluster) error { return nil })
 			if err == nil || len(runner.calls) != 0 {
 				t.Fatalf("err = %v with %d kind calls, want an error and no calls", err, len(runner.calls))
 			}

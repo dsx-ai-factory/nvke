@@ -62,7 +62,7 @@ const (
 	IsolatedCNIConfDir = "/etc/containerd-nerdctl/net.d"
 
 	// createCleanupTimeout bounds each cleanup step: the diagnostics and the delete after a
-	// failed create, and the delete of a disposable cluster. They run on a context
+	// failed create, and the delete in WithSeedCluster. They run on a context
 	// detached from the caller's, so they need a stop of their own.
 	createCleanupTimeout = 2 * time.Minute
 )
@@ -225,7 +225,7 @@ type Cluster struct {
 type Engine struct {
 	Runner CommandRunner
 	log    *slog.Logger
-	// LockRoot holds the name reservations of disposable clusters. Empty uses the directory shared by bootstrap runs.
+	// LockRoot holds the name reservation of WithSeedCluster. Empty uses the directory shared by bootstrap runs.
 	LockRoot string
 }
 
@@ -340,15 +340,15 @@ func (e *Engine) create(ctx context.Context, cfg Config, kubeconfig string) (*Cl
 	return cluster, nil
 }
 
-// WithDisposableKindCluster creates a Kind cluster, calls use and deletes the cluster.
+// WithSeedCluster creates the seed cluster, calls use and deletes the cluster.
 // It holds the cluster name reservation throughout. It fails without deleting a cluster that already exists.
 // kubeconfig must be a fresh absolute path in a private directory. cfg.KeepFailedCluster must be false.
-func (e *Engine) WithDisposableKindCluster(ctx context.Context, cfg Config, kubeconfig string, use func(*Cluster) error) (err error) {
+func (e *Engine) WithSeedCluster(ctx context.Context, cfg Config, kubeconfig string, use func(*Cluster) error) (err error) {
 	if !filepath.IsAbs(kubeconfig) {
 		return fmt.Errorf("bootstrapengine: kubeconfig path %q is not absolute", kubeconfig)
 	}
 	if cfg.KeepFailedCluster {
-		return errors.New("bootstrapengine: a disposable cluster cannot set Config.KeepFailedCluster")
+		return errors.New("bootstrapengine: WithSeedCluster always deletes the cluster and rejects Config.KeepFailedCluster")
 	}
 	lock, err := ReserveClusterName(cfg.ClusterName, e.LockRoot)
 	if err != nil {
