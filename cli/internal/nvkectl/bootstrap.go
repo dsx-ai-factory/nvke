@@ -385,10 +385,19 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		return err
 	}
 
-	// Before the dry-run return, so a malformed bundle variable fails the dry run.
+	// Before the dry-run return, so a bundle variable that a real run rejects fails the dry run.
 	selected, err := selectedBundles()
 	if err != nil {
 		return err
+	}
+	fetcher := installmanifest.BundleFetcher{OpenRepository: opts.openRepository, Policy: installmanifest.SignerPolicy{PublicKey: os.Getenv(bundleSignerKeyEnv)}}
+	if fetcher.OpenRepository == nil {
+		fetcher.OpenRepository = deploypath.Registries(nil)
+	}
+	if len(selected) > 0 {
+		if err := fetcher.CheckDescriptors(selected); err != nil {
+			return err
+		}
 	}
 
 	if opts.dryRun {
@@ -398,10 +407,6 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 
 	// Fetch and verify the bundles before the cluster name is taken and Kind runs.
 	if len(selected) > 0 {
-		fetcher := installmanifest.BundleFetcher{OpenRepository: opts.openRepository, Policy: installmanifest.SignerPolicy{PublicKey: os.Getenv(bundleSignerKeyEnv)}}
-		if fetcher.OpenRepository == nil {
-			fetcher.OpenRepository = deploypath.Registries(nil)
-		}
 		return fetcher.WithFetchedBundles(ctx, selected, os.Stderr, func(map[installmanifest.BundleType]installmanifest.FetchedBundle) error {
 			return errors.New("the bundles are verified; bootstrapping a site from bundles is not implemented")
 		})

@@ -2846,6 +2846,9 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 		{name: "rejected signature", seed: repository + "@" + pin, signerKey: "operator.pub", cosignExit: "1", want: "verify signature"},
 		{name: "bundle without a digest", seed: repository, signerKey: "operator.pub", want: "NVKECTL_SEED_BUNDLE must be"},
 		{name: "bundle without a digest in a dry run", seed: repository, signerKey: "operator.pub", dryRun: true, want: "NVKECTL_SEED_BUNDLE must be"},
+		{name: "digest that is not SHA-256 in a dry run", seed: repository + "@sha1:abc", signerKey: "operator.pub", dryRun: true, want: "expected a pinned SHA-256 digest"},
+		{name: "tag in a dry run", seed: repository + ":latest@" + pin, signerKey: "operator.pub", dryRun: true, want: "without a tag or digest"},
+		{name: "registry host without a dot in a dry run", seed: "registry/nvke/seed@" + pin, signerKey: "operator.pub", dryRun: true, want: "must contain a dot or a port"},
 		{name: "no signer key", seed: repository + "@" + pin, want: "NVKECTL_BUNDLE_SIGNER_KEY must name"},
 	}
 	for _, tt := range tests {

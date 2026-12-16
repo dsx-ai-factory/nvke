@@ -138,6 +138,12 @@ func (f BundleFetcher) WithFetchedBundles(
 	return use(fetched)
 }
 
+// CheckDescriptors rejects a selection that WithFetchedBundles cannot fetch. It reads no bundle.
+func (f BundleFetcher) CheckDescriptors(selected map[BundleType]BundleDescriptor) error {
+	_, err := f.checkSelection(selected)
+	return err
+}
+
 // checkSelection checks every descriptor in selected and returns the bundles in fetch order.
 func (f BundleFetcher) checkSelection(selected map[BundleType]BundleDescriptor) ([]selectedBundle, error) {
 	if len(selected) == 0 {
