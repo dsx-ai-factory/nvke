@@ -54,16 +54,25 @@ TEST_PROCS ?= 5
 # TEST_RACE=false runs the tests without the race detector. Only the macOS leg
 # of unit-tests-os.yml sets it; every other caller keeps the default.
 TEST_RACE ?= true
+GO_RACE_FLAG = $(if $(filter true,$(TEST_RACE)),-race)
 GINKGO_RACE_FLAG = $(if $(filter true,$(TEST_RACE)),--race)
 
 .PHONY: test
-test: fmt vet setup-envtest ginkgo ## Run controller envtest suite.
+test: test-api test-controller ## Run API schema and controller envtest suites.
+
+.PHONY: test-api
+test-api: fmt vet ## Run API schema and CEL validation tests.
 	@$(COVERAGE_MKDIR)
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" $(GINKGO_FLAGS) $(GINKGO_RACE_FLAG) --procs=$(TEST_PROCS) --cover --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,) ./controllers/...
+	$(GO) test $(GO_TEST_FLAGS) $(GO_RACE_FLAG) -coverprofile=$(call coverprofile,api) -covermode=$(GO_COVER_MODE) ./api/...
+
+.PHONY: test-controller
+test-controller: fmt vet setup-envtest ginkgo ## Run controller envtest suite.
+	@$(COVERAGE_MKDIR)
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" $(GINKGO_FLAGS) $(GINKGO_RACE_FLAG) --procs=$(TEST_PROCS) --cover --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,controllers) ./controllers/...
 
 .PHONY: test-update
 test-update: export TESTUTIL_UPDATE_EXPECTED=true
-test-update: test ## Run controller tests and update expected fixture goldens.
+test-update: test-controller ## Run controller tests and update expected fixture goldens.
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint with custom plugins.
