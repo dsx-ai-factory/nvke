@@ -6,7 +6,7 @@ These guides help you try NVIDIA Kubernetes Engine (NVKE) on Google Cloud. They'
 
 NVKE reaches Google Cloud through the upstream Cluster API Provider GCP (CAPG). You include CAPG's manifests in the cluster request, and CAPG creates the VMs and the load balancer.
 
-## Assumptions
+## Assumptions & Tradeoffs
 
 The diagram shows the layout these guides build, once a workload cluster exists. The addresses are the guides' example values.
 
@@ -37,7 +37,7 @@ flowchart LR
     cli -- "port 6443" --> cp
 ```
 
-The guides make the following assumptions. If one doesn't hold for you, expect to adapt the steps.
+The guides make the following assumptions and tradeoffs. If one doesn't work for you, expect to adapt the steps.
 
 - **Development, not production.** You want an environment to try NVKE or to develop against it. The setup leaves out the protections described at the top of this page, and nothing in it is redundant.
 - **Machine sizes.** The management VM is an `e2-standard-8` with a 200 GB disk. Each workload node is an `e2-standard-4` with a 50 GB disk. All of them run Ubuntu 24.04. The guides don't cover other machine types or images, or give a minimum size.
@@ -48,6 +48,7 @@ The guides make the following assumptions. If one doesn't hold for you, expect t
 - **Cilium on the workload cluster.** You create the cluster with `cniPlugin: none` and install Cilium yourself. The management cluster uses OVN-Kubernetes.
 - **One shared network.** The workload cluster's nodes and its load balancer use the management VM's network and subnet. The guides don't cover a cluster in a network of its own.
 - **The control-plane node is the API endpoint.** NVKE sets the workload cluster's API endpoint to the control-plane VM's private address on port 6443. CAPG still creates an internal load balancer, but nothing uses it. The cluster has one control-plane node, and the guides don't cover replacing it.
+- **GPU clusters that need a capacity reservation aren't supported yet.** The CAPG release these guides install can't set a machine's reservation affinity, so a workload node can't name the Compute Engine reservation that holds its GPU capacity. [CAPG issue 1579](https://github.com/kubernetes-sigs/cluster-api-provider-gcp/issues/1579) tracks adding that field. The guides don't cover GPU nodes.
 
 ## Follow the guides in order
 
