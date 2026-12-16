@@ -310,6 +310,12 @@ Setting only the attestation method is not enough: the chart refuses to render
 without `operatorTenant`. See
 [hack/dsx-imds-attestation/README.md](hack/dsx-imds-attestation/README.md).
 
+### OpenBao for external PKI
+
+The `openbao` provider runs an OpenBao dev server for external PKI work
+([#2566](https://github.com/dsx-ai-factory/nvke/issues/2566)). It is off by
+default. See [hack/openbao/README.md](hack/openbao/README.md).
+
 ### TPM support in Docker
 
 TPM is one of the node-attestation mechanisms CWE/NVKE uses to establish SPIRE
