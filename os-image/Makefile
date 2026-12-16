@@ -76,9 +76,19 @@ build: ## Build nvke-os-image-check, nvke-os and nvke-os-node into bin/.
 compile: ## Type-check every package, including the ones with no binary.
 	$(GO) build ./...
 
-test: test-qemu ## Run this module's tests. (run by the merge gate)
+# nvke-os render builds debs with nfpm; its tests run this pinned build.
+NFPM_BIN := $(CURDIR)/bin/nfpm-v$(NFPM_VERSION)/nfpm
+
+test: test-qemu $(NFPM_BIN) ## Run this module's tests. (run by the merge gate)
 	@$(COVERAGE_MKDIR)
-	$(GO) test $(GO_TEST_FLAGS) $(GO_COVER_FLAGS) ./...
+	NFPM_BIN="$(NFPM_BIN)" $(GO) test $(GO_TEST_FLAGS) $(GO_COVER_FLAGS) ./...
+
+.PHONY: nfpm
+nfpm: $(NFPM_BIN) ## Build the pinned nfpm (goreleaser) into ./bin, for nvke-os render.
+
+# Without cgo it is static, as the package Makefiles build it.
+$(NFPM_BIN):
+	@CGO_ENABLED=0 GOBIN=$(dir $(NFPM_BIN)) $(GO) install github.com/goreleaser/nfpm/v2/cmd/nfpm@v$(NFPM_VERSION)
 
 fmt: ## Format the source with golangci-lint's formatters.
 	@$(GOLANGCI_LINT_RUN) fmt ./...

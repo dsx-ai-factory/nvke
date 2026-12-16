@@ -299,6 +299,48 @@ make -C os-image lock-check SERIES=26.04            # what CI runs
   `validate-packer` fail first and no leg builds, so relock it locally with
   `make -C os-image lock SERIES=<ver>` on each architecture's host.
 
+## Render
+
+`nvke-os render` (#2207) builds the `render` entries of a lock: `nvke-node-base`
+and one `nvke-node-<group>` per `spec.metapackages` group, all
+`Architecture: all`, with the pinned nfpm (`make -C os-image nfpm`).
+
+```bash
+nvke-os render --spec os-image/release/26.04.yaml --version "$(git describe --tags --always --dirty --match 'v*')" \
+  --out out/render --nfpm os-image/bin/nfpm-v2.47.0/nfpm
+```
+
+- **Depends.** The base depends on the spec's `depends`, then on every group.
+  A group depends on its members. Each dependency is pinned as the lock pins
+  it:
+  - an entry with a version, one version on every architecture, becomes
+    `name (= version)`, replacing the spec's own constraint, which apt already
+    met. Today that is every Ubuntu and `lock/*` dependency of both specs;
+  - a `local/*` entry, built per commit, stays a bare name;
+  - a name the architectures lock at different versions keeps the spec's
+    entry, since an `all` package has one `Depends`;
+  - each group is pinned to the render's own version, so the base never
+    upgrades without its groups.
+- **Conflicts** are the spec's `conflicts`, as written.
+- **Section.** The base is `metapackages`, which apt never marks auto
+  (`Never-MarkAuto-Sections`), so the closure step cannot make the OS
+  removable ([closure proof](https://github.com/dsx-ai-factory/nvke/pull/2768)).
+  A group is `admin`, so a group the base drops is autoremoved.
+- **Version.** `--version` is `git describe` output, turned into a Debian
+  version as `agent/Makefile` does: a `v` tag loses its `v`, and a bare commit
+  becomes `0.0.0-<commit>`.
+- **Bytes.** Every deb carries the fixed `mtime` the packages under
+  `os-image/packages` use, and nfpm runs without `SOURCE_DATE_EPOCH`, so the
+  same spec, lock and version give the same bytes.
+- **Refusals.** A lock resolved from another spec, or whose `render` entries
+  are not exactly the rendered packages, is `LOCK-STALE` (41): relock first.
+  A missing lock is `INPUT-MISSING` (48), and a missing nfpm `INPUT` (11).
+
+Tests compare each control file with a golden file under
+`internal/render/testdata`, render twice to compare bytes, and, in the
+container tier, install, upgrade and remove the debs with apt on 24.04 and
+26.04.
+
 ## Compatibility
 
 - Within `nvke.dev/v1`, changes are additive only: new optional fields, or
