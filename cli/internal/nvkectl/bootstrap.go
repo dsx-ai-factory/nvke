@@ -279,6 +279,7 @@ const (
 )
 
 // selectedBundles returns the bundles that the bundle variables name.
+// It is a placeholder until nvkectl reads an install manifest. The variables are subject to change.
 func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
 	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{}
 	for bundleType, name := range map[installmanifest.BundleType]string{
