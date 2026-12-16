@@ -225,6 +225,8 @@ type Cluster struct {
 type Engine struct {
 	Runner CommandRunner
 	log    *slog.Logger
+	// LockRoot holds the name reservations of disposable clusters. Empty uses the directory shared by bootstrap runs.
+	LockRoot string
 }
 
 // New returns an Engine backed by runner. A nil runner defaults to
@@ -242,6 +244,12 @@ func New(runner CommandRunner, log *slog.Logger) *Engine {
 // Create stands up the ephemeral Kind cluster described by cfg and waits for
 // it to be Ready. The caller must Delete it.
 func (e *Engine) Create(ctx context.Context, cfg Config) (*Cluster, error) {
+	return e.create(ctx, cfg, "")
+}
+
+// create stands up the cluster for Create. With an explicit kubeconfig, it returns the cluster
+// together with an error when Kind created it but its setup failed, so the caller can delete it.
+func (e *Engine) create(ctx context.Context, cfg Config, kubeconfig string) (*Cluster, error) {
 	if cfg.ClusterName == "" {
 		return nil, fmt.Errorf("bootstrapengine: Config.ClusterName is required")
 	}
@@ -276,6 +284,9 @@ func (e *Engine) Create(ctx context.Context, cfg Config) (*Cluster, error) {
 		// same end state as before, minus the missing evidence.
 		"--retain",
 	}
+	if kubeconfig != "" {
+		args = append(args, "--kubeconfig", kubeconfig)
+	}
 	if cfg.WaitReady > 0 {
 		args = append(args, "--wait", cfg.WaitReady.String())
 	}
@@ -296,7 +307,7 @@ func (e *Engine) Create(ctx context.Context, cfg Config) (*Cluster, error) {
 		if cfg.KeepFailedCluster {
 			e.log.Warn("--keep-bootstrap-cluster set: leaving the failed bootstrap kind cluster in place",
 				"bootstrap_kind_cluster", cfg.ClusterName)
-		} else if deleteErr := e.Delete(deleteCtx, cfg.ClusterName); deleteErr != nil {
+		} else if deleteErr := e.deleteCluster(deleteCtx, cfg.ClusterName, kubeconfig); deleteErr != nil {
 			e.log.Error("could not clean up after a failed create",
 				"bootstrap_kind_cluster", cfg.ClusterName, "err", deleteErr)
 		}
@@ -305,12 +316,19 @@ func (e *Engine) Create(ctx context.Context, cfg Config) (*Cluster, error) {
 
 	// Before anything pulls: the cluster exists from here on, so a failure
 	// leaves it for the caller's Delete, like a failed kubeconfig fetch does.
+	var owned *Cluster
+	if kubeconfig != "" {
+		owned = &Cluster{Name: cfg.ClusterName, KubeconfigPath: kubeconfig}
+	}
 	if cfg.DockerHubMirror != "" {
 		if err := e.configureDockerHubMirror(ctx, cfg); err != nil {
-			return nil, fmt.Errorf("bootstrap kind cluster %s created but the docker.io mirror was not configured: %w", cfg.ClusterName, err)
+			return owned, fmt.Errorf("bootstrap kind cluster %s created but the docker.io mirror was not configured: %w", cfg.ClusterName, err)
 		}
 	}
 
+	if owned != nil {
+		return owned, nil
+	}
 	kubeconfigPath, err := e.Kubeconfig(ctx, cfg.ClusterName)
 	if err != nil {
 		// The cluster came up but we could not retrieve its kubeconfig —
@@ -326,16 +344,50 @@ func (e *Engine) Create(ctx context.Context, cfg Config) (*Cluster, error) {
 	}, nil
 }
 
+// WithDisposableKindCluster creates a Kind cluster, calls use and deletes the cluster.
+// It holds the cluster name reservation throughout. kubeconfig must be a fresh
+// absolute path in a caller-owned private directory.
+func (e *Engine) WithDisposableKindCluster(ctx context.Context, cfg Config, kubeconfig string, use func(*Cluster) error) (err error) {
+	if !filepath.IsAbs(kubeconfig) || cfg.KeepFailedCluster {
+		return errors.New("disposable cluster requires an absolute kubeconfig path and cannot keep a failed cluster")
+	}
+	lock, err := ReserveClusterName(cfg.ClusterName, e.LockRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, lock.Close()) }()
+	cluster, err := e.create(ctx, cfg, kubeconfig)
+	if cluster != nil {
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), createCleanupTimeout)
+			defer cancel()
+			err = errors.Join(err, e.deleteCluster(cleanup, cfg.ClusterName, kubeconfig))
+		}()
+	}
+	if err != nil {
+		return err
+	}
+	return use(cluster)
+}
+
 // Delete tears down the named cluster. Deleting a cluster that does not
 // exist is not an error — teardown has to be safe to call from a deferred
 // cleanup even when Create failed partway through.
 func (e *Engine) Delete(ctx context.Context, clusterName string) error {
+	return e.deleteCluster(ctx, clusterName, "")
+}
+
+func (e *Engine) deleteCluster(ctx context.Context, clusterName, kubeconfig string) error {
 	if clusterName == "" {
 		return fmt.Errorf("bootstrapengine: clusterName is required")
 	}
 
 	e.log.Info("deleting bootstrap kind cluster", "bootstrap_kind_cluster", clusterName)
-	out, err := e.Runner.Run(ctx, kindEnv(), "kind", "delete", "cluster", "--name", clusterName)
+	args := []string{"delete", "cluster", "--name", clusterName}
+	if kubeconfig != "" {
+		args = append(args, "--kubeconfig", kubeconfig)
+	}
+	out, err := e.Runner.Run(ctx, kindEnv(), "kind", args...)
 	if err != nil {
 		return fmt.Errorf("kind delete cluster %s: %w\n%s", clusterName, err, out)
 	}

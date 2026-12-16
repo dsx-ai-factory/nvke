@@ -135,6 +135,39 @@ func TestCreate_PropagatesKindError(t *testing.T) {
 	}
 }
 
+func TestWithDisposableKindClusterDeletesOnlyOwnedCluster(t *testing.T) {
+	const name = "nvke-owned-cluster-test"
+	for _, tc := range []struct {
+		name        string
+		outputs     []fakeOutput
+		lastCommand string
+	}{
+		{"pre-existing cluster", []fakeOutput{{output: name + "\n"}}, "get"},
+		{"mirror failed after create", []fakeOutput{{}, {}, {err: errors.New("mirror unavailable")}, {}}, "delete"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := &fakeRunner{outputs: tc.outputs}
+			config := filepath.Join(t.TempDir(), "kubeconfig")
+			kind := New(runner, nil)
+			kind.LockRoot = t.TempDir()
+			err := kind.WithDisposableKindCluster(t.Context(), Config{ClusterName: name, DockerHubMirror: "mirror.example.com"}, config, func(*Cluster) error { t.Fatal("unexpected callback"); return nil })
+			if err == nil {
+				t.Fatal("expected cluster setup error")
+			}
+			if len(runner.calls) == 0 {
+				t.Fatalf("Kind was not called: %v", err)
+			}
+			last := runner.calls[len(runner.calls)-1]
+			if last.args[0] != tc.lastCommand {
+				t.Fatalf("last call %v, want %s", last.args, tc.lastCommand)
+			}
+			if tc.lastCommand == "delete" && last.args[len(last.args)-1] != config {
+				t.Fatalf("delete used incorrect kubeconfig: %v", last.args)
+			}
+		})
+	}
+}
+
 func TestDelete_IsSafeWhenNothingWasCreated(t *testing.T) {
 	runner := &fakeRunner{outputs: []fakeOutput{{output: "Deleted clusters: [\"test-cluster\"]\n"}}}
 	e := New(runner, nil)
