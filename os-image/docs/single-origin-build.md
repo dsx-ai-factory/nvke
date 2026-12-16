@@ -67,16 +67,16 @@ There are three ways to deal with it:
 
 | Option | How | Cost |
 |---|---|---|
-| **A. The suite, over Packer's HTTP server** | Serve the suite from the host beside `user-data`, and point `apt.primary` and the `sources_list` at it. | One origin from the first byte. The installer's apt has to accept the signed suite (open question 1), and Packer has to serve a directory beside `http_content` (open question 2). |
+| **A. The suite, over Packer's HTTP server** | Serve the suite from the host beside `user-data`, and point `apt.primary` and the `sources_list` at it. | One origin from the first byte. The installer's apt has to accept the signed suite (open question 1), and Packer cannot serve a directory beside `http_content`, so it needs another route (open question 2). |
 | **B. The snapshot for the installer only** | Keep the snapshot source during the install. Disable it before `provision.sh`. | Smallest change. The installer still installs from a second origin, so the lock does not cover what the installer put there. The closure step (below) has to remove or replace any package whose version differs from the lock. |
-| **C. The ISO pool only** | `fallback: abort` off, no mirror, `updates` off. | The ISO's versions are not the locked ones, so everything the installer installs is drift until provision replaces it. |
+| **C. The ISO pool only** | `fallback: offline-install`, no mirror, `updates` off. | The ISO's versions are not the locked ones, so everything the installer installs is drift until provision replaces it. |
 
 The recommendation is **A**, with **B** as the fallback if the installer's apt
-cannot verify the suite. #2213 reads as A: "the installer's generated sources
-are disabled" and "the build installs only from the suite".
+cannot verify the suite. #2213 reads as A: "the build installs only from the
+suite". Its "the installer's generated sources are disabled" fits A and B alike.
 
 Whichever is picked, the ISO's base system is not at the locked versions. The
-closure step, proved in #2768, removes packages the base
+closure step, which #2768 proves (not yet merged), removes packages the base
 does not need. It does not downgrade one the ISO ships newer than the lock. Open
 question 3 asks who does.
 
@@ -84,18 +84,20 @@ question 3 asks who does.
 
 Checked in the repository: the three places above, that Packer serves the
 autoinstall from `http_content`, and that `provision.sh` already serves the
-suite's `main` component on loopback. Not checked, and each can change the
-design:
+suite's `main` component on loopback. Question 2 was checked against the Packer
+SDK. The others are not checked, and each can change the design:
 
 1. **Can the installer's apt verify the suite?** The suite is signed with a key
    made for the build. The installer has no copy of it. `Signed-By` can carry an
    inline key in newer apt, and curtin's `apt.sources` takes a `key`. Which of
    them the installer's apt, on both series and both architectures, accepts is
    unknown.
-2. **Can Packer serve a directory and `http_content` together?** The suite is
-   gigabytes of debs. `http_content` is for small files, and its documentation
-   says it works like `http_directory`. Whether both can be set at once is not
-   checked.
+2. **Packer cannot serve a directory beside `http_content`.** The suite is
+   gigabytes of debs, and `http_content` holds its files in memory. The Packer
+   SDK documents `http_content` as conflicting with `http_directory`, and
+   rejects a template that sets both. Option A needs `http_directory` with
+   `user-data` rendered to disk, the autoinstall on `cd_content`, or a separate
+   host server.
 3. **Who brings the installed system to the locked versions?** The ISO and
    `updates: all` can leave a package at a version newer than the suite's. A
    metapackage with unversioned Depends does not downgrade it, so verify reports
