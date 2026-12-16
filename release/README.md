@@ -214,8 +214,8 @@ place the versions come from.
 When qualification notifications are enabled, `notify performance` replies
 in the existing thread for each archived kaps-bench run before kaps-insight
 reviews it. A pass requires both successful execution and a passing KPI
-verdict. A failed run or failed verdict takes precedence. Missing verdicts
-are incomplete. Neither notification delivery nor the review gates the stream.
+verdict. Missing KPIs (`kpi_missing`) are incomplete. Execution failures and
+failed verdicts are failures. Neither notification delivery nor the review gates the stream.
 
 Optional Actions secrets supply HTTPS links. Keep credentials out of the URLs.
 
@@ -225,7 +225,8 @@ Optional Actions secrets supply HTTPS links. Keep credentials out of the URLs.
 | `KAPS_METRICS_DASHBOARD_URL` | Grafana kube-burner report URL with the same organization query |
 | `TESTGRID_BASE_URL` | TestGrid origin, without the group or dashboard path |
 
-Missing or invalid settings omit individual links. The metrics link is for
+Missing or invalid settings omit individual links. Grafana links require
+OpenSearch publishing (`KB_OPENSEARCH_URL`). The metrics link is for
 kube-burner runs only. TestGrid links to the published suite tab, which can
 take time to reflect the new build. Dashboard availability is never probed.
 

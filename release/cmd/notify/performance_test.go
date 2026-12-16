@@ -26,7 +26,7 @@ func TestPerformanceArchive(t *testing.T) {
 		{"two/metadata.json", "{"},
 		{"three/metadata.json", `{"status":"success","verdict":{"result":"fail"}}`},
 		{"four/metadata.json", `{"status":"failed","failure_stage":"publish","verdict":{"result":"pass"}}`},
-		{"five/metadata.json", `{"status":"success","verdict":{"result":"incomplete"}}`},
+		{"five/metadata.json", `{"status":"failed","failure_stage":"kpi_missing","verdict":{"result":"incomplete"}}`},
 		{"six/metadata.json", `{"status":"success"}`},
 	} {
 		if err := tw.WriteHeader(&tar.Header{Name: entry.name, Size: int64(len(entry.body))}); err != nil {

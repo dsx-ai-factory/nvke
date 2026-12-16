@@ -1674,8 +1674,8 @@ jobs:
         shell: bash
         env:
           SLACK_BOT_TOKEN: ${{ secrets.NOTIFY_SLACK_BOT_TOKEN }}
-          KAPS_KPI_DASHBOARD_URL: ${{ secrets.KAPS_KPI_DASHBOARD_URL }}
-          KAPS_METRICS_DASHBOARD_URL: ${{ secrets.KAPS_METRICS_DASHBOARD_URL }}
+          KAPS_KPI_DASHBOARD_URL: ${{ secrets.KB_OPENSEARCH_URL != '' && secrets.KAPS_KPI_DASHBOARD_URL || '' }}
+          KAPS_METRICS_DASHBOARD_URL: ${{ secrets.KB_OPENSEARCH_URL != '' && secrets.KAPS_METRICS_DASHBOARD_URL || '' }}
           TESTGRID_BASE_URL: ${{ steps.publish-qualification.outcome == 'success' && secrets.TESTGRID_BASE_URL || '' }}
         run: |
           go run ./release/cmd/notify performance \

@@ -127,6 +127,9 @@ func readPerformance(src io.Reader, post func(performanceRun), invalid func()) e
 
 func (r performanceRun) outcome() string {
 	switch {
+	// kaps-bench marks missing KPIs as failed even with --non-blocking.
+	case r.FailureStage == "kpi_missing" && r.Verdict.Result == "incomplete":
+		return "incomplete"
 	case r.Status == "failed" || r.Verdict.Result == "fail":
 		return "failed"
 	case r.Status == "success" && r.Verdict.Result == "pass":
