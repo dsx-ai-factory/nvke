@@ -54,11 +54,12 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            go_test_flags: -race
-          # No -race: the Linux leg races every module, and the race detector
-          # makes this leg slower and timing-flaky on a 10x-billed runner (#2783).
+            race: true
+          # No race detector: the Linux leg races every module, and the
+          # detector makes this leg slower and timing-flaky on a 10x-billed
+          # runner (#2783).
           - os: macos-latest
-            go_test_flags: ""
+            race: false
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,5 +105,8 @@ jobs:
       # unit lanes, so this cannot pass on something they would reject.
       - name: Run unit tests
         env:
-          GO_TEST_FLAGS: ${{ matrix.go_test_flags }}
+          GO_TEST_FLAGS: ${{ matrix.race && '-race' || '' }}
+          # Modules that hardcode the detector (bootstrap, cluster-service)
+          # read this instead of GO_TEST_FLAGS.
+          TEST_RACE: ${{ matrix.race }}
         run: make test

@@ -51,11 +51,15 @@ vet: ## Run go vet against code.
 	go vet ./...
 
 TEST_PROCS ?= 5
+# TEST_RACE=false runs the tests without the race detector. Only the macOS leg
+# of unit-tests-os.yml sets it; every other caller keeps the default.
+TEST_RACE ?= true
+GINKGO_RACE_FLAG = $(if $(filter true,$(TEST_RACE)),--race)
 
 .PHONY: test
 test: fmt vet setup-envtest ginkgo ## Run controller envtest suite.
 	@$(COVERAGE_MKDIR)
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" $(GINKGO_FLAGS) --race --procs=$(TEST_PROCS) --cover --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,) ./controllers/...
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" $(GINKGO_FLAGS) $(GINKGO_RACE_FLAG) --procs=$(TEST_PROCS) --cover --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,) ./controllers/...
 
 .PHONY: test-update
 test-update: export TESTUTIL_UPDATE_EXPECTED=true
