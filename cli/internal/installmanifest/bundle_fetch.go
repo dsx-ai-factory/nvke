@@ -78,7 +78,7 @@ type selectedBundle struct {
 // and unpacks each bundle with its deployment tool. It calls use with the fetched bundle of each type
 // and removes the unpacked files on return. diagnostics receives the output of Cosign and a warning
 // for each unsigned bundle.
-func (s BundleFetcher) WithFetchedBundles(
+func (f BundleFetcher) WithFetchedBundles(
 	ctx context.Context,
 	selected map[BundleType]BundleDescriptor,
 	diagnostics io.Writer,
@@ -104,14 +104,14 @@ func (s BundleFetcher) WithFetchedBundles(
 		}
 		tool, err := LookupDeploymentTool(d.DeploymentTool)
 		if err == nil {
-			err = s.checkDescriptor(d)
+			err = f.checkDescriptor(d)
 		}
 		if err != nil {
 			return fmt.Errorf("%s bundle %s: %w", bundleType, d.Digest, err)
 		}
 		bundles = append(bundles, selectedBundle{bundleType: bundleType, descriptor: d, tool: tool})
 	}
-	parent := s.TempDir
+	parent := f.TempDir
 	if parent == "" {
 		parent = os.TempDir()
 	}
@@ -127,14 +127,14 @@ func (s BundleFetcher) WithFetchedBundles(
 
 	// Download every bundle before trusting any of them.
 	for i, b := range bundles {
-		bundles[i].archive, err = s.download(ctx, b)
+		bundles[i].archive, err = f.download(ctx, b)
 		if err != nil {
 			return fmt.Errorf("download %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
 		}
 	}
 	fetched := make(map[BundleType]FetchedBundle)
 	for _, b := range bundles {
-		fetched[b.bundleType], err = s.verifyAndUnpack(ctx, root, b, diagnostics)
+		fetched[b.bundleType], err = f.verifyAndUnpack(ctx, root, b, diagnostics)
 		if err != nil {
 			return fmt.Errorf("verify and unpack %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
 		}
@@ -146,7 +146,7 @@ func (s BundleFetcher) WithFetchedBundles(
 }
 
 // checkDescriptor rejects a descriptor that cannot be fetched. It reads nothing.
-func (s BundleFetcher) checkDescriptor(d BundleDescriptor) error {
+func (f BundleFetcher) checkDescriptor(d BundleDescriptor) error {
 	pin := digest.Digest(d.Digest)
 	if err := pin.Validate(); err != nil || pin.Algorithm() != digest.SHA256 {
 		return errors.New("expected a pinned SHA-256 digest")
@@ -158,7 +158,7 @@ func (s BundleFetcher) checkDescriptor(d BundleDescriptor) error {
 		if !filepath.IsAbs(d.LocalArchive) {
 			return fmt.Errorf("local archive path %q must be absolute", d.LocalArchive)
 		}
-		if !s.Policy.AllowUnsignedLocal {
+		if !f.Policy.AllowUnsignedLocal {
 			return errors.New("a local archive is unsigned and requires operator opt-in")
 		}
 		return nil
@@ -171,21 +171,21 @@ func (s BundleFetcher) checkDescriptor(d BundleDescriptor) error {
 	if strings.HasPrefix(ref.Registry, "-") || !strings.ContainsAny(ref.Registry, ".:") {
 		return fmt.Errorf("registry host %q must contain a dot or a port and must not start with a dash", ref.Registry)
 	}
-	if s.Policy.PublicKey == "" {
+	if f.Policy.PublicKey == "" {
 		return errors.New("a signed bundle requires the operator's Cosign public key")
 	}
-	if s.OpenRepository == nil {
+	if f.OpenRepository == nil {
 		return errors.New("a signed bundle requires a repository opener")
 	}
 	return nil
 }
 
-func (s BundleFetcher) download(ctx context.Context, b selectedBundle) ([]byte, error) {
+func (f BundleFetcher) download(ctx context.Context, b selectedBundle) ([]byte, error) {
 	d := b.descriptor
 	if d.LocalArchive != "" {
 		return readLocalArchive(ctx, d.LocalArchive, digest.Digest(d.Digest))
 	}
-	store, err := s.OpenRepository(d.Repository)
+	store, err := f.OpenRepository(d.Repository)
 	if err != nil {
 		return nil, err
 	}
@@ -226,11 +226,11 @@ func readLocalArchive(ctx context.Context, path string, pin digest.Digest) ([]by
 	return raw, nil
 }
 
-func (s BundleFetcher) verifyAndUnpack(ctx context.Context, root string, b selectedBundle, diagnostics io.Writer) (FetchedBundle, error) {
+func (f BundleFetcher) verifyAndUnpack(ctx context.Context, root string, b selectedBundle, diagnostics io.Writer) (FetchedBundle, error) {
 	d := b.descriptor
 	signed := d.LocalArchive == ""
 	if signed {
-		if err := s.Policy.verifySignature(ctx, root, d, diagnostics); err != nil {
+		if err := f.Policy.verifySignature(ctx, root, d, diagnostics); err != nil {
 			return FetchedBundle{}, err
 		}
 	}
