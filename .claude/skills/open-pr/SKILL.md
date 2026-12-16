@@ -29,12 +29,13 @@ executable checklist, not a replacement for it.
 2. Run `make preflight` from the repository root. It lints and tests the
    modules you changed and adds workspace and license checks when relevant.
 3. Review the author, subject, signature and sign-off of every commit in the
-   PR range, including commits already on the fork. Fetch and use the actual
-   upstream base ref. For PRs into upstream `main`, with upstream named
-   `origin`, run:
+   PR range, including commits already on the fork. Compare against upstream,
+   not your fork's `main`, which is usually stale. With your fork as `origin`
+   and this repository as `upstream`, as CONTRIBUTING.md sets up, run:
 
    ```sh
-   git log --format='%h %G? %an <%ae> %s%n%(trailers:key=Signed-off-by)' origin/main..HEAD
+   git fetch upstream
+   git log --format='%h %G? %an <%ae> %s%n%(trailers:key=Signed-off-by)' upstream/main..HEAD
    ```
 
    For missing DCO on a published commit, use the exact author identity and
