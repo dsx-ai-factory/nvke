@@ -142,7 +142,7 @@ infrastructure:
       instanceTypes:
         - name: datahall-2-nvke-tenant
           id: "${DSX_DATAHALL_2_INSTANCE_TYPE_ID:-}"
-          provides: {machineType: gpu, arch: arm64, gpu: vr200}
+          provides: {machineType: gpu, arch: arm64, gpu: vr-nvl72}
 
     # arm64 with no DPU on any machine, which limits this datahall to a FLAT
     # VPC. Its ids, API host and CA are its own; nothing above is reused here.
