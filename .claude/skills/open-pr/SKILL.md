@@ -38,9 +38,15 @@ executable checklist, not a replacement for it.
    git log --format='%h %G? %an <%ae> %s%n%(trailers:key=Signed-off-by)' upstream/main..HEAD
    ```
 
-   For missing DCO on a published commit, use the exact author identity and
-   remediation wording printed by the DCO check. This preserves branch
-   history. See [DCO remediation](../../../CONTRIBUTING.md#sign-your-commits-dco)
+   To add missing sign-offs to your own commits, rewrite the branch:
+
+   ```sh
+   git rebase -S --keep-base --signoff upstream/main
+   git push --force-with-lease
+   ```
+
+   If others already build on the branch, use the remediation wording printed
+   by the DCO check instead. See [DCO remediation](../../../CONTRIBUTING.md#sign-your-commits-dco)
    and [verified signatures](../../../CONTRIBUTING.md#verified-signatures)
    for the available fixes.
 
