@@ -14,13 +14,20 @@ import (
 // integer fails here because callers branch on it.
 func TestExitCodeContract(t *testing.T) {
 	snapshot := map[Code]int{
-		CodeInternal:    1,
-		CodeUsage:       2,
-		CodeUnsupported: 10,
-		CodeInput:       11,
-		CodeUnavailable: 30,
-		CodeTimeout:     31,
-		CodeRepository:  40,
+		CodeInternal:         1,
+		CodeUsage:            2,
+		CodeUnsupported:      10,
+		CodeInput:            11,
+		CodeUnavailable:      30,
+		CodeTimeout:          31,
+		CodeRepository:       40,
+		CodeLockStale:        41,
+		CodeSnapshotExpired:  42,
+		CodeLockUnresolvable: 43,
+		CodeLockSchema:       44,
+		CodeInputMoved:       45,
+		CodeLockConflict:     46,
+		CodeInputMissing:     48,
 	}
 	if len(AllCodes) != len(snapshot) || len(exitCodes) != len(snapshot) {
 		t.Fatalf("AllCodes=%d exitCodes=%d snapshot=%d; add a new code to all three", len(AllCodes), len(exitCodes), len(snapshot))
