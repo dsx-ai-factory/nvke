@@ -219,9 +219,9 @@ func download(ctx context.Context, client *http.Client, url, path string, e rele
 		return true, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusOK:
-	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusGone:
 		// The snapshot does not hold what the lock names.
 		return false, fmt.Errorf("%w: the archive answers %s", aptrepo.ErrInvalidInput, resp.Status)
 	default:
