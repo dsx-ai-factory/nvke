@@ -118,6 +118,8 @@ type clusterService struct {
 	managementNamespace string
 	// selfAdoptionEnabled serves SelfAdoptCluster (clusterSelfAdoptionEnabled). Off, it answers 400.
 	selfAdoptionEnabled bool
+	// installCNIAfterInit mirrors the controller setting; an isolated control plane needs it.
+	installCNIAfterInit bool
 }
 
 func NewClusterService(
@@ -427,6 +429,9 @@ func validateControlPlaneNodeAgentProfile(profile db.Node, cluster db.Cluster, s
 
 func (s *clusterService) ValidateCreateClusterRequestFields(req *api.CreateClusterRequest) error {
 	if err := validateClusterName(req.Name); err != nil {
+		return err
+	}
+	if err := validateControlPlaneIsolation(req, s.installCNIAfterInit); err != nil {
 		return err
 	}
 
@@ -1669,7 +1674,18 @@ func APIClusterFromDB(dbCluster *db.Cluster) api.Cluster {
 
 		Conditions:       conditions,
 		NodeAgentUpgrade: apiNodeAgentUpgradeFromDB(dbCluster.NodeAgentUpgrade),
+
+		ControlPlaneIsolation: apiControlPlaneIsolationFromDB(*dbCluster),
 	}
+}
+
+// apiControlPlaneIsolationFromDB omits the experimental field unless the cluster is isolated.
+func apiControlPlaneIsolationFromDB(cluster db.Cluster) *api.ClusterControlPlaneIsolation {
+	if !cluster.IsolatedControlPlane() {
+		return nil
+	}
+	isolation := api.ClusterControlPlaneIsolationIsolated
+	return &isolation
 }
 
 func apiLaunchLayerClusterProviderFromDB(provider *db.LaunchLayerClusterProvider) *api.LaunchLayerClusterProvider {
@@ -1729,6 +1745,29 @@ func apiInfraClusterProviderFromDB(capiClusterProvider *db.CAPIClusterProvider) 
 	return &api.InfraClusterProvider{Cluster: capiCluster}
 }
 
+// validateControlPlaneIsolation rejects an isolated control plane on any CNI but
+// ovn-kubernetes, the only chart with isolated-mode values, and on a controller
+// that installs CNI during kubeadm init, which has no isolated mode.
+func validateControlPlaneIsolation(req *api.CreateClusterRequest, installCNIAfterInit bool) error {
+	if req.ControlPlaneIsolation == nil {
+		return nil
+	}
+	switch *req.ControlPlaneIsolation {
+	case api.CreateClusterRequestControlPlaneIsolationNone:
+		return nil
+	case api.CreateClusterRequestControlPlaneIsolationIsolated:
+		if plugin := db.EffectiveCNIPlugin(db.CniPlugin(req.CniPlugin)); plugin != db.CNIOvnKubernetes {
+			return fmt.Errorf("controlPlaneIsolation isolated requires cniPlugin ovn-kubernetes, not %s", plugin)
+		}
+		if !installCNIAfterInit {
+			return errors.New("controlPlaneIsolation isolated requires a controller with installCNIAfterInit enabled")
+		}
+		return nil
+	default:
+		return fmt.Errorf("controlPlaneIsolation must be none or isolated, not %q", *req.ControlPlaneIsolation)
+	}
+}
+
 func DBClusterFromAPI(req *api.CreateClusterRequest) (db.Cluster, error) {
 	var teleportEnabled bool
 	if req.TeleportEnabled != nil {
@@ -1747,6 +1786,10 @@ func DBClusterFromAPI(req *api.CreateClusterRequest) (db.Cluster, error) {
 	if err != nil {
 		return db.Cluster{}, err
 	}
+	controlPlaneIsolation := db.ControlPlaneIsolationNone
+	if req.ControlPlaneIsolation != nil {
+		controlPlaneIsolation = db.ControlPlaneIsolation(*req.ControlPlaneIsolation)
+	}
 
 	cluster := db.Cluster{
 		Name:              req.Name,
@@ -1759,6 +1802,7 @@ func DBClusterFromAPI(req *api.CreateClusterRequest) (db.Cluster, error) {
 		LegacyControlPlaneVIP: dbLoadBalancerFromAPI(loadBalancer).KubeVIPAddress(),
 		TeleportEnabled:       teleportEnabled,
 		EnableCPNodeRecycling: enableCPNodeRecycling,
+		ControlPlaneIsolation: controlPlaneIsolation,
 
 		Conditions: db.ClusterConditions{
 			Provisioning:          db.NewCondition(true, "Starting provisioning"),

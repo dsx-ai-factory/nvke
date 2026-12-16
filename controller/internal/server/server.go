@@ -313,6 +313,7 @@ func NewServerImpl(
 	clusterService.k8sClient = k8sReader
 	clusterService.managementNamespace = cfg.ManagementNamespaceOrDefault()
 	clusterService.selfAdoptionEnabled = cfg.ClusterSelfAdoptionEnabled
+	clusterService.installCNIAfterInit = cfg.InstallCNIAfterInit
 	// The deployment template carries no token source; each request overlays the
 	// pool's.
 	nodes.PinAgentProfile(&clusterService.nodeAgentProfile, cfg, nil)

@@ -23,7 +23,44 @@ import (
 )
 
 func configureOpenVSwitchTestWorkflow(ctx workflow.Context, nodeID uuid.UUID) error {
-	return configureCNIPrerequisites(ctx, nodeID)
+	return configureCNIPrerequisites(ctx, nodeID, false)
+}
+
+func configureControlPlaneOpenVSwitchTestWorkflow(ctx workflow.Context, nodeID uuid.UUID) error {
+	return configureCNIPrerequisites(ctx, nodeID, true)
+}
+
+func TestConfigureCNIPrerequisitesIsolatedControlPlane(t *testing.T) {
+	isolated := db.Cluster{CniPlugin: db.CNIOvnKubernetes, ControlPlaneIsolation: db.ControlPlaneIsolationIsolated}
+	tests := []struct {
+		name     string
+		cluster  db.Cluster
+		workflow func(workflow.Context, uuid.UUID) error
+		wantOVS  bool
+	}{
+		{"an isolated control-plane host gets no OVS bridge", isolated, configureControlPlaneOpenVSwitchTestWorkflow, false},
+		{"a worker in an isolated cluster still gets one", isolated, configureOpenVSwitchTestWorkflow, true},
+		{"a control-plane host in a default cluster still gets one", db.Cluster{CniPlugin: db.CNIOvnKubernetes}, configureControlPlaneOpenVSwitchTestWorkflow, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeID := uuid.New()
+			testSuite := &testsuite.WorkflowTestSuite{}
+			env := testSuite.NewTestWorkflowEnvironment()
+			var a *activities.Activities
+			env.OnActivity(a.GetClusterForNode, mock.Anything, nodeID).Return(tt.cluster, nil).Once()
+			if tt.wantOVS {
+				env.OnActivity(a.ConfigureOpenVSwitch, mock.Anything, mock.Anything).
+					Return(activities.ConfigureOpenVSwitchResult{Path: "rpc"}, nil).Once()
+			}
+
+			env.ExecuteWorkflow(tt.workflow, nodeID)
+
+			require.True(t, env.IsWorkflowCompleted())
+			require.NoError(t, env.GetWorkflowError())
+			env.AssertExpectations(t)
+		})
+	}
 }
 
 func TestConfigureCNIPrerequisitesUsesTypedOpenVSwitchActivityForOVN(t *testing.T) {
