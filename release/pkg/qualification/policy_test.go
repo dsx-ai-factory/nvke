@@ -407,14 +407,14 @@ func TestShippedPolicyKeepsEachDSXScopeToItsStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	const (
-		l40s  = "dsx-l40s-amd64-ubuntu-24.04-kube-1.36"
-		vr200 = "dsx-vr200-arm64-ubuntu-26.04-kube-1.36"
-		gb300 = "dsx-gb300-arm64-ubuntu-26.04-kube-1.37"
+		l40s    = "dsx-l40s-amd64-ubuntu-24.04-kube-1.36"
+		vrNVL72 = "dsx-vr-nvl72-arm64-ubuntu-26.04-kube-1.37"
+		gb300   = "dsx-gb300-arm64-ubuntu-26.04-kube-1.37"
 	)
 	for name, want := range map[string][]string{
-		"dsx":       {l40s, vr200},
+		"dsx":       {l40s, vrNVL72},
 		"dsx-amd64": {l40s},
-		"dsx-arm64": {vr200},
+		"dsx-arm64": {vrNVL72},
 		"dsx-gb300": {gb300},
 	} {
 		scope, ok := p.Spec.Scopes[name]

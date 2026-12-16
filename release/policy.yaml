@@ -198,9 +198,10 @@ spec:
     # publishes 26.04 for both arches on every beta, under
     # nvke-packages/os-image/releases/<version>/<arch>/. Proven on 2026-11-02:
     # run 41481335380 took this stream through stage full --- site controller,
-    # stack and a two-node tenant --- at 51 of 51 specs.
-    - name: dsx-vr200-arm64-ubuntu-26.04-kube-1.36
-      capabilities: {provider: dsx, gpu: vr200, arch: arm64, ubuntu: "26.04", kube: "1.36"}
+    # stack and a two-node tenant --- at 51 of 51 specs. That run was on
+    # Kubernetes 1.36, so 1.37 is unproven on this substrate.
+    - name: dsx-vr-nvl72-arm64-ubuntu-26.04-kube-1.37
+      capabilities: {provider: dsx, gpu: vr-nvl72, arch: arm64, ubuntu: "26.04", kube: "1.37"}
 
     # The GB300 DSX stream, arm64. 26.04 as above.
     #
