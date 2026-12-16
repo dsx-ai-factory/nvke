@@ -707,6 +707,7 @@ func main() {
 		server.WithAllowLegacyCalicoClusterCreation(controllerCfg.AllowLegacyCalicoClusterCreation),
 		server.WithNodeAgentClient(nodeAgentClient),
 		server.WithAuthorization(authorize),
+		server.WithPKI(&controllerCfg.PKI),
 	)
 	if err != nil {
 		logger.Error("Failed to construct HTTP server", "error", err)

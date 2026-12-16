@@ -44,6 +44,7 @@ type options struct {
 	allowLegacyCalicoClusterCreation bool
 	nodeAgentClient                  agent.Client
 	authorize                        api.StrictMiddlewareFunc
+	pki                              *controllerconfig.PKIConfig
 }
 
 // WithFleetOIDC sets the nvke-controller-config OIDC section new clusters are pinned from.
@@ -61,6 +62,13 @@ func WithAllowLegacyCalicoClusterCreation(allow bool) Option {
 // state. Without it, such handlers report every node unreachable.
 func WithNodeAgentClient(c agent.Client) Option {
 	return func(o *options) { o.nodeAgentClient = c }
+}
+
+// WithPKI sets the nvke-controller-config pki section a cluster created with
+// certificateAuthorities.signer vault is pinned from. Without it, or with
+// pki.enabled false, such a request is refused.
+func WithPKI(pki *controllerconfig.PKIConfig) Option {
+	return func(o *options) { o.pki = pki }
 }
 
 // WithAuthorization authorizes every API operation with authorize. Without it,
@@ -313,6 +321,7 @@ func NewServerImpl(
 	clusterService.k8sClient = k8sReader
 	clusterService.managementNamespace = cfg.ManagementNamespaceOrDefault()
 	clusterService.selfAdoptionEnabled = cfg.ClusterSelfAdoptionEnabled
+	clusterService.pki = o.pki
 	// The deployment template carries no token source; each request overlays the
 	// pool's.
 	nodes.PinAgentProfile(&clusterService.nodeAgentProfile, cfg, nil)

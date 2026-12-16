@@ -41,9 +41,8 @@ type ClusterExternalPKI struct {
 }
 
 // NewClusterExternalPKI returns the value to pin on the cluster clusterID when it is created under pki, or nil when
-// pki is off. pki must already have passed controllerconfig validation, which Load applies. Nothing calls it yet:
-// the API option that asks for external PKI comes in a later change of
-// https://github.com/dsx-ai-factory/nvke/issues/2566.
+// pki is off. pki must already have passed controllerconfig validation, which Load applies. CreateCluster calls it
+// for a request with certificateAuthorities.signer vault.
 func NewClusterExternalPKI(pki controllerconfig.PKIConfig, clusterID uuid.UUID) (*ClusterExternalPKI, error) {
 	if !pki.Enabled {
 		return nil, nil //nolint:nilnil // off is not an error, and there is nothing to pin.

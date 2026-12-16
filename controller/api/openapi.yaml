@@ -1268,6 +1268,8 @@ components:
             When true, control-plane upgrades and configuration changes replace nodes
             automatically. When false, the default, nodes needing replacement are reported as
             pending and wait for an operator.
+        certificateAuthorities:
+          $ref: "#/components/schemas/CertificateAuthorities"
     SelfAdoptClusterRequest:
       x-fern-ignore: true
       type: object
@@ -1864,6 +1866,14 @@ components:
           description: Infra provider fields.
         nodeAgentUpgrade:
           $ref: "#/components/schemas/NodeAgentUpgradeStatus"
+        certificateAuthorities:
+          allOf:
+            - $ref: "#/components/schemas/CertificateAuthorities"
+          readOnly: true
+          description: |
+            Who signs the cluster's certificate authorities. Fixed at creation.
+            Absent for an adopted cluster, whose certificate authorities NVKE did
+            not create.
     UpdateClusterRequest:
       description: Changes to a cluster. All fields are optional; unknown fields are rejected.
       type: object
@@ -1944,6 +1954,36 @@ components:
         serviceCIDR:
           type: string
           description: IPv4 service CIDR in effect.
+
+    CertificateAuthorities:
+      type: object
+      additionalProperties: false
+      required:
+        - signer
+      description: |
+        Who signs the cluster's Kubernetes, etcd and front-proxy certificate
+        authorities. Chosen at creation and fixed for the cluster's life. A
+        cluster created without it is `selfSigned`.
+      properties:
+        signer:
+          $ref: "#/components/schemas/CertificateAuthoritySigner"
+    CertificateAuthoritySigner:
+      type: string
+      enum:
+        - selfSigned
+        - vault
+      example: selfSigned
+      description: |
+        `selfSigned`, the default: the cluster's CAs are self-signed roots its
+        control plane creates.
+
+        `vault`: they are intermediates signed by the NVKE root in the
+        Operator's Vault, which the controller's `pki` configuration names.
+        Refused with 400 unless the controller has `pki.enabled`, and unless
+        the cluster's control-plane nodes run a SPIRE agent NVKE configures:
+        SPIFFE enabled on the controller, and a node agent that does not take
+        its token from the metadata service.
+      x-go-type-skip-optional-pointer: true
 
     ListClustersResponse:
       description: A list of clusters.
