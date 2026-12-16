@@ -10,7 +10,7 @@ inside, step by step, and why it is built
 the way it is. It is a reference for changing the lane. To run it, read
 [hardware-qualification.md](hardware-qualification.md), the operator's guide.
 
-The code it describes lives in `controller/test/e2e/`, and paths below are
+The code it describes lives in `test/e2e/`, and paths below are
 relative to the repository root.
 
 Alongside this: [environments.md](environments.md) for declaring the hardware

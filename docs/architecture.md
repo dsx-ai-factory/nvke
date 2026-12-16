@@ -48,7 +48,7 @@ CRD types, and test and development tooling.
 | `auth/` | none | The NVKE API authentication library, `auth/authn`, used by the controller |
 | `bootstrap/` | none | Cluster API bootstrap provider scaffold |
 | `controller/nico-sim/` | `nico-sim`, `nico-simctl` | Forge-compatible VM and Docker-container simulator used by tests and development |
-| `controller/test/e2e/` | none | The end to end suite |
+| `test/e2e/` | none | The end to end suite |
 | `controller/hack/capd-reboot-controller/` | `capd-reboot-controller` | Test helper for CAPD reboot behaviour |
 | `cluster-service/` | none | The Cluster Service, including NVKECluster and NodePool |
 | `os-image/` | `nvke-os-image-check` | OS image checks |

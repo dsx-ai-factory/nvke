@@ -159,7 +159,7 @@ test-artifact: ## Test a supplied NVKECTL_ARTIFACT binary; requires NVKECTL_ARTI
 # commands worth covering this way.
 #
 # Self-contained: no live cluster or external service required, unlike
-# controller/test/e2e. Safe for a pull-request lane. See e2e/bootstrap/run.sh
+# test/e2e. Safe for a pull-request lane. See e2e/bootstrap/run.sh
 # for what it currently exercises and why it grows in step with bootstrap
 # site.
 test-e2e-bootstrap: build

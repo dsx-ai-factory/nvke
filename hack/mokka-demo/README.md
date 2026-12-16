@@ -6,7 +6,7 @@ The demo:
 
 1. Creates a node pool whose `nodeLabels` select Mokka. It copies the instance type, release and network of an existing worker pool, so it needs no provider-specific input.
 2. Installs Mokka on the nodes with that label, and only on them.
-3. Installs GPU Operator with [`mokka-gpu-operator-values.yaml`](../../controller/test/e2e/testdata/mokka-gpu-operator-values.yaml): Mokka stands in for the driver and container toolkit.
+3. Installs GPU Operator with [`mokka-gpu-operator-values.yaml`](../../test/e2e/testdata/mokka-gpu-operator-values.yaml): Mokka stands in for the driver and container toolkit.
 4. Runs a pod that requests one GPU on a labeled node.
 
 It prints `PASS` or `FAIL` for each check and exits non-zero if any fails:
@@ -46,7 +46,7 @@ It runs against any NVKE site, for example a DSX OS Simulator site or the [local
 
 ## In CI
 
-The e2e suite's `CAPD core` entry (`controller/test/e2e/tenant_test.go`) runs the same checks in Go, plus those of [`mixed-gpus/`](mixed-gpus/README.md), on two workers labeled with different Mokka profiles, in the pull-request E2E runs on CPU runners. To run only that entry against a local stack:
+The e2e suite's `CAPD core` entry (`test/e2e/tenant_test.go`) runs the same checks in Go, plus those of [`mixed-gpus/`](mixed-gpus/README.md), on two workers labeled with different Mokka profiles, in the pull-request E2E runs on CPU runners. To run only that entry against a local stack:
 
 ```bash
 cd controller

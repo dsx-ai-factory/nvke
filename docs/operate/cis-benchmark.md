@@ -6,7 +6,7 @@ NVIDIA Kubernetes Engine (NVKE) configures the management cluster and every work
 
 NVKE adopts every check kube-bench runs for the benchmark it targets, from Level 1 and Level 2 of the benchmark alike. It does not pick a subset of Level 2 controls.
 
-NVKE scans with kube-bench v0.17.0 and its `cis-2.0` benchmark, which follows CIS Kubernetes Benchmark 2.0.1. The image and benchmark are pinned in `controller/test/e2e/internal/kubebench/kubebench.go`, and change together when NVKE moves to a newer kube-bench release.
+NVKE scans with kube-bench v0.17.0 and its `cis-2.0` benchmark, which follows CIS Kubernetes Benchmark 2.0.1. The image and benchmark are pinned in `test/e2e/internal/kubebench/kubebench.go`, and change together when NVKE moves to a newer kube-bench release.
 
 ## What NVKE configures
 
@@ -34,7 +34,7 @@ etcd encryption at rest is set per cluster. A cluster that encrypts etcd passes 
 
 ## The exception register
 
-The exception register, `controller/test/e2e/internal/kubebench/exceptions.yaml`, lists the checks NVKE accepts not passing as kube-bench reports them, each with its reason in NVKE's own words. A check that does not pass and has no entry fails the scan, such as 1.2.27 and 1.2.28 on a cluster that does not encrypt etcd. Because it is a file in the repository, each NVKE release carries the register that matches its configuration. An operator who needs an entry opens an issue on the NVKE repository with the check and why the cluster cannot pass it. Entries change only through pull requests, each with its reason.
+The exception register, `test/e2e/internal/kubebench/exceptions.yaml`, lists the checks NVKE accepts not passing as kube-bench reports them, each with its reason in NVKE's own words. A check that does not pass and has no entry fails the scan, such as 1.2.27 and 1.2.28 on a cluster that does not encrypt etcd. Because it is a file in the repository, each NVKE release carries the register that matches its configuration. An operator who needs an entry opens an issue on the NVKE repository with the check and why the cluster cannot pass it. Entries change only through pull requests, each with its reason.
 
 An entry falls into one of these groups:
 

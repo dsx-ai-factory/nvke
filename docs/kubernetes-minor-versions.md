@@ -46,7 +46,7 @@ must use the new version: the kubeadm check or the Tilt with CAPD upgrade.
 |---|---|---|
 | kubeadm | The new kubeadm accepts the configuration NVKE renders and the samples in `agent/samples/kubeadm-deploy/` | [`kubeadm config validate`](https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-config/) with the new kubeadm binary |
 | Tilt with Cluster API Docker (CAPD) | A workload cluster created on the supported version, the default, with its control plane upgraded to the new one | "CAPI + Tilt Development (Recommended)" in [`controller/README.md`](../controller/README.md), then `WAIT=true TARGET_VERSION=<NEW_VERSION> ./hack/capd-upgrade.sh` from `controller/`, which returns when the control-plane upgrade finishes. The script builds the node image from `kindest/node:v<NEW_VERSION>`, so pick a patch that kind publishes; it can differ from the staged one. |
-| CAPD end-to-end suite | That the change does not break the supported version, which the suite runs on | `make test-e2e-capd-local` in `controller/`, as described in [`controller/test/e2e/README.md`](../controller/test/e2e/README.md) |
+| CAPD end-to-end suite | That the change does not break the supported version, which the suite runs on | `make test-e2e-capd-local` in `controller/`, as described in [`test/e2e/README.md`](../test/e2e/README.md) |
 | nico-sim VMs | Nodes as virtual machines, closer to real machines | [`controller/nico-sim/README.md`](../controller/nico-sim/README.md) |
 | Local site | The operator flow, from site bootstrap to a workload cluster | [Run NVKE end to end on one machine](get-started/local-site.md) |
 
