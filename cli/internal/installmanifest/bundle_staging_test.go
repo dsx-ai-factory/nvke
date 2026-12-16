@@ -5,12 +5,15 @@ package installmanifest_test
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -53,10 +56,46 @@ func requireEmptyStage(t *testing.T, dir string) {
 	require.Empty(t, entries)
 }
 
+func stagedSeedEntrypoints(t *testing.T, stagingParent string) []string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(stagingParent, "*", "seed", helmfile.Entrypoint))
+	require.NoError(t, err)
+	return matches
+}
+
+// pushBundle stores one layer under a manifest of the given artifact type and returns the manifest digest.
+func pushBundle(t *testing.T, artifact, layerType string, content []byte) (*memory.Store, string) {
+	t.Helper()
+	ctx := t.Context()
+	store := memory.New()
+	layer, err := oras.PushBytes(ctx, store, layerType, content)
+	require.NoError(t, err)
+	desc, err := oras.PackManifest(ctx, store, oras.PackManifestVersion1_1, artifact, oras.PackManifestOptions{Layers: []ocispec.Descriptor{layer}})
+	require.NoError(t, err)
+	require.NoError(t, store.Tag(ctx, desc, desc.Digest.String()))
+	return store, desc.Digest.String()
+}
+
+// fakeCosign makes script the only cosign on PATH.
+func fakeCosign(t *testing.T, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "cosign"), []byte(script), 0o700))
+	t.Setenv("PATH", dir)
+}
+
+// The recording Cosign also reports whether a seed was already extracted.
+const recordingCosign = `#!/bin/sh
+printf '%s\n' "$@" > "$ARG_LOG"
+for seed in "$STAGING"/*/seed; do [ -e "$seed" ] && echo extracted >> "$ARG_LOG"; done
+exit "${COSIGN_EXIT:-0}"
+`
+
 func TestStageManagementPlaneOnly(t *testing.T) {
 	source := unsignedSource(t)
 	site := localBundle(t, helmfiletest.BundleMembers("chart"))
-	err := source.WithStagedBundles(t.Context(), selectedBundles{installmanifest.ManagementPlaneBundle: site}, io.Discard, func(staged stagedBundles) error {
+	var diagnostics bytes.Buffer
+	err := source.WithStagedBundles(t.Context(), selectedBundles{installmanifest.ManagementPlaneBundle: site}, &diagnostics, func(staged stagedBundles) error {
 		require.Len(t, staged, 1)
 		managementPlane := staged[installmanifest.ManagementPlaneBundle]
 		require.False(t, managementPlane.Verified)
@@ -66,6 +105,7 @@ func TestStageManagementPlaneOnly(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
+	require.Equal(t, "management-plane bundle "+site.Digest+" is unsigned; install is unverified\n", diagnostics.String())
 	requireEmptyStage(t, source.StagingParent)
 }
 
@@ -90,9 +130,14 @@ func TestRejectsSelectionBeforeDownload(t *testing.T) {
 		{"bundle type", selectedBundles{"tenant": seed}, `unknown bundle type "tenant", expected one of ["seed" "management-plane"]`},
 		{"deployment tool", withManagementPlane(func(d *installmanifest.BundleDescriptor) { d.DeploymentTool = "argocd" }), `unsupported deployment tool "argocd"`},
 		{"digest", withManagementPlane(func(d *installmanifest.BundleDescriptor) { d.Digest = "sha256:short" }), "expected a pinned SHA-256 digest"},
+		{"digest algorithm", withManagementPlane(func(d *installmanifest.BundleDescriptor) { d.Digest = digest.SHA512.FromString("bundle").String() }), "expected a pinned SHA-256 digest"},
 		{"relative local archive", withManagementPlane(func(d *installmanifest.BundleDescriptor) { d.LocalArchive = "bundle.tar.gz" }), "must be absolute"},
 		{"repository and local archive", withManagementPlane(func(d *installmanifest.BundleDescriptor) { d.Repository = "example.org/nvke/site" }), "either a repository or a local archive"},
 		{"repository with a tag", withManagementPlane(inRegistry("example.org/nvke/site:latest")), "without a tag or digest"},
+		{"repository with an empty tag", withManagementPlane(inRegistry("example.org/nvke/site:")), "without a tag or digest"},
+		{"repository with an empty digest", withManagementPlane(inRegistry("example.org/nvke/site@")), "without a tag or digest"},
+		{"registry host without a dot or a port", withManagementPlane(inRegistry("registry/nvke/site")), "must contain a dot or a port"},
+		{"registry host that starts with a dash", withManagementPlane(inRegistry("--output-file=example.org/nvke/site")), "must not start with a dash"},
 		{"no signer key", withManagementPlane(inRegistry("example.org/nvke/site")), "Cosign public key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -106,6 +151,32 @@ func TestRejectsSelectionBeforeDownload(t *testing.T) {
 			if len(tc.selected) == 2 {
 				require.ErrorContains(t, err, "management-plane bundle")
 			}
+			requireEmptyStage(t, source.StagingParent)
+		})
+	}
+}
+
+func TestRejectsMissingDiagnosticsCallbackAndOpener(t *testing.T) {
+	local := selectedBundles{installmanifest.SeedBundle: localBundle(t, helmfiletest.BundleMembers("chart"))}
+	inRegistry := selectedBundles{installmanifest.SeedBundle: {
+		Repository: "example.org/nvke/seed", Digest: digest.FromString("manifest").String(), DeploymentTool: installmanifest.Helmfile,
+	}}
+	for _, tc := range []struct {
+		name        string
+		selected    selectedBundles
+		diagnostics io.Writer
+		use         func(stagedBundles) error
+		want        string
+	}{
+		{"no diagnostics", local, nil, unexpectedUse(t), "requires diagnostics and a staged bundle callback"},
+		{"no callback", local, io.Discard, nil, "requires diagnostics and a staged bundle callback"},
+		{"no repository opener", inRegistry, io.Discard, unexpectedUse(t), "requires a repository opener"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := unsignedSource(t)
+			source.Policy.PublicKey = "operator.pub"
+			err := source.WithStagedBundles(t.Context(), tc.selected, tc.diagnostics, tc.use)
+			require.ErrorContains(t, err, tc.want)
 			requireEmptyStage(t, source.StagingParent)
 		})
 	}
@@ -144,9 +215,7 @@ func TestCancelDuringSecondBundle(t *testing.T) {
 	source := unsignedSource(t)
 	source.Policy.PublicKey = "operator.pub"
 	source.OpenRepository = func(string) (oras.ReadOnlyTarget, error) {
-		matches, err := filepath.Glob(filepath.Join(source.StagingParent, "*", "seed", helmfile.Entrypoint))
-		require.NoError(t, err)
-		require.Empty(t, matches)
+		require.Empty(t, stagedSeedEntrypoints(t, source.StagingParent))
 		cancel()
 		return nil, ctx.Err()
 	}
@@ -158,9 +227,9 @@ func TestCancelDuringSecondBundle(t *testing.T) {
 	requireEmptyStage(t, source.StagingParent)
 }
 
-type cancelAfterStage func([]byte) (int, error)
+type writerFunc func([]byte) (int, error)
 
-func (w cancelAfterStage) Write(p []byte) (int, error) { return w(p) }
+func (w writerFunc) Write(p []byte) (int, error) { return w(p) }
 
 func TestCancelAfterSeedStaged(t *testing.T) {
 	for _, tc := range []struct {
@@ -174,10 +243,8 @@ func TestCancelAfterSeedStaged(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			source := unsignedSource(t)
-			diagnostics := cancelAfterStage(func(p []byte) (int, error) {
-				matches, err := filepath.Glob(filepath.Join(source.StagingParent, "*", "seed", helmfile.Entrypoint))
-				require.NoError(t, err)
-				require.Len(t, matches, 1)
+			diagnostics := writerFunc(func(p []byte) (int, error) {
+				require.Len(t, stagedSeedEntrypoints(t, source.StagingParent), 1)
 				require.Contains(t, string(p), "seed bundle")
 				cancel()
 				return len(p), nil
@@ -194,7 +261,7 @@ func TestCancelAfterSeedStaged(t *testing.T) {
 	}
 }
 
-func TestOCISubjectAndFormat(t *testing.T) {
+func TestRegistryBundleTypeAndSignature(t *testing.T) {
 	bundle := helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...)
 	for _, tc := range []struct {
 		name, artifact, layer string
@@ -210,27 +277,15 @@ func TestOCISubjectAndFormat(t *testing.T) {
 		{name: "incorrect layer", artifact: artifactType, layer: "application/octet-stream", content: bundle, want: "expected artifact type"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			store := memory.New()
-			layer, err := oras.PushBytes(ctx, store, tc.layer, tc.content)
-			require.NoError(t, err)
-			desc, err := oras.PackManifest(ctx, store, oras.PackManifestVersion1_1, tc.artifact, oras.PackManifestOptions{Layers: []ocispec.Descriptor{layer}})
-			require.NoError(t, err)
-			require.NoError(t, store.Tag(ctx, desc, desc.Digest.String()))
-
-			// The recording Cosign also reports whether a seed was already extracted.
-			dir := t.TempDir()
-			log := filepath.Join(dir, "args")
+			store, pin := pushBundle(t, tc.artifact, tc.layer, tc.content)
+			log := filepath.Join(t.TempDir(), "args")
 			staging := t.TempDir()
 			t.Setenv("ARG_LOG", log)
 			t.Setenv("STAGING", staging)
-			status := "0"
 			if tc.rejectSignature {
-				status = "1"
+				t.Setenv("COSIGN_EXIT", "1")
 			}
-			cosign := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARG_LOG\"\nfor seed in \"$STAGING\"/*/seed; do [ -e \"$seed\" ] && echo extracted >> \"$ARG_LOG\"; done\nexit " + status + "\n"
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "cosign"), []byte(cosign), 0o700))
-			t.Setenv("PATH", dir)
+			fakeCosign(t, recordingCosign)
 
 			const repo = "example.org/nvke/seed"
 			source := installmanifest.BundleSource{
@@ -238,14 +293,16 @@ func TestOCISubjectAndFormat(t *testing.T) {
 				OpenRepository: func(r string) (oras.ReadOnlyTarget, error) { require.Equal(t, repo, r); return store, nil },
 				Policy:         installmanifest.SignerPolicy{PublicKey: "operator.pub", AllowUnsignedLocal: true},
 			}
-			seed := installmanifest.BundleDescriptor{Repository: repo, Digest: desc.Digest.String(), DeploymentTool: installmanifest.Helmfile}
+			seed := installmanifest.BundleDescriptor{Repository: repo, Digest: pin, DeploymentTool: installmanifest.Helmfile}
 			used := false
-			err = source.WithStagedBundles(ctx, selectedBundles{installmanifest.SeedBundle: seed}, io.Discard, func(staged stagedBundles) error {
+			var diagnostics bytes.Buffer
+			err := source.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, &diagnostics, func(staged stagedBundles) error {
 				used = true
 				require.True(t, staged[installmanifest.SeedBundle].Verified)
 				return nil
 			})
 			requireEmptyStage(t, staging)
+			require.Empty(t, diagnostics.String())
 			if tc.want == "" {
 				require.NoError(t, err)
 				require.True(t, used)
@@ -259,7 +316,98 @@ func TestOCISubjectAndFormat(t *testing.T) {
 			}
 			args, err := os.ReadFile(log)
 			require.NoError(t, err)
-			require.Equal(t, []string{"verify", "--key", "operator.pub", repo + "@" + desc.Digest.String()}, strings.Fields(string(args)))
+			require.Equal(t, []string{"verify", "--key", "operator.pub", repo + "@" + pin}, strings.Fields(string(args)))
+		})
+	}
+}
+
+func TestCosignArgumentsFollowSignerPolicy(t *testing.T) {
+	const repo = "registry.example.org:5000/nvke/seed"
+	store, pin := pushBundle(t, artifactType, helmfile.BundleMediaType, helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...))
+	for _, tc := range []struct {
+		name   string
+		policy installmanifest.SignerPolicy
+		want   []string
+	}{
+		{"offline key", installmanifest.SignerPolicy{OfflineKey: true}, []string{"--insecure-ignore-tlog", "--offline", "--trusted-root", "key-trusted-root.json"}},
+		{"plain HTTP host", installmanifest.SignerPolicy{PlainHTTP: []string{"registry.example.org:5000"}}, []string{"--allow-http-registry"}},
+		{"plain HTTP for another host", installmanifest.SignerPolicy{PlainHTTP: []string{"registry.example.org"}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := filepath.Join(t.TempDir(), "args")
+			staging := t.TempDir()
+			t.Setenv("ARG_LOG", log)
+			t.Setenv("STAGING", staging)
+			fakeCosign(t, recordingCosign)
+
+			tc.policy.PublicKey = "operator.pub"
+			source := installmanifest.BundleSource{
+				StagingParent:  staging,
+				OpenRepository: func(string) (oras.ReadOnlyTarget, error) { return store, nil },
+				Policy:         tc.policy,
+			}
+			seed := installmanifest.BundleDescriptor{Repository: repo, Digest: pin, DeploymentTool: installmanifest.Helmfile}
+			err := source.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, io.Discard, func(stagedBundles) error { return nil })
+			require.NoError(t, err)
+
+			recorded, err := os.ReadFile(log)
+			require.NoError(t, err)
+			args := strings.Fields(string(recorded))
+			for i, arg := range args {
+				// The trusted root is written under the staging directory, whose name is random.
+				if strings.HasPrefix(arg, staging) {
+					args[i] = filepath.Base(arg)
+				}
+			}
+			want := append([]string{"verify", "--key", "operator.pub"}, tc.want...)
+			require.Equal(t, append(want, repo+"@"+pin), args)
+		})
+	}
+}
+
+func TestCancelledSignatureCheckDoesNotWaitForOpenOutput(t *testing.T) {
+	store, pin := pushBundle(t, artifactType, helmfile.BundleMediaType, helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...))
+	// The background process outlives Cosign and keeps its output open.
+	fakeCosign(t, `#!/bin/sh
+/bin/sleep 20 &
+echo started >&2
+wait
+`)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	source := installmanifest.BundleSource{
+		StagingParent:  t.TempDir(),
+		OpenRepository: func(string) (oras.ReadOnlyTarget, error) { return store, nil },
+		Policy:         installmanifest.SignerPolicy{PublicKey: "operator.pub"},
+	}
+	seed := installmanifest.BundleDescriptor{Repository: "example.org/nvke/seed", Digest: pin, DeploymentTool: installmanifest.Helmfile}
+	diagnostics := writerFunc(func(p []byte) (int, error) { cancel(); return len(p), nil })
+
+	start := time.Now()
+	err := source.WithStagedBundles(ctx, selectedBundles{installmanifest.SeedBundle: seed}, diagnostics, unexpectedUse(t))
+	require.ErrorIs(t, err, context.Canceled)
+	require.Less(t, time.Since(start), 10*time.Second)
+	requireEmptyStage(t, source.StagingParent)
+}
+
+func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, "fifo")
+	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+	oversize := filepath.Join(dir, "oversize.tar.gz")
+	require.NoError(t, os.WriteFile(oversize, nil, 0o600))
+	require.NoError(t, os.Truncate(oversize, 150<<20+1))
+	for _, tc := range []struct{ name, path string }{
+		{"directory", dir},
+		{"FIFO without a writer", fifo},
+		{"file over the size limit", oversize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := unsignedSource(t)
+			local := installmanifest.BundleDescriptor{LocalArchive: tc.path, Digest: digest.FromString("bundle").String(), DeploymentTool: installmanifest.Helmfile}
+			err := source.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
+			require.ErrorContains(t, err, "local bundle must be a regular file of at most 150 MiB")
+			requireEmptyStage(t, source.StagingParent)
 		})
 	}
 }
