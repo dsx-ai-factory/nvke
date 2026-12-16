@@ -36,29 +36,29 @@ func localBundle(t *testing.T, members []helmfiletest.TarMember) installmanifest
 	return installmanifest.BundleDescriptor{LocalArchive: path, Digest: digest.FromBytes(archive).String(), DeploymentTool: installmanifest.Helmfile}
 }
 
-func unsignedStager(t *testing.T) installmanifest.BundleStager {
-	return installmanifest.BundleStager{StagingParent: t.TempDir(), Policy: installmanifest.SignerPolicy{AllowUnsignedLocal: true}}
+func unsignedFetcher(t *testing.T) installmanifest.BundleFetcher {
+	return installmanifest.BundleFetcher{TempParent: t.TempDir(), Policy: installmanifest.SignerPolicy{AllowUnsignedLocal: true}}
 }
 
 type (
 	selectedBundles = map[installmanifest.BundleType]installmanifest.BundleDescriptor
-	stagedBundles   = map[installmanifest.BundleType]installmanifest.StagedBundle
+	fetchedBundles  = map[installmanifest.BundleType]installmanifest.FetchedBundle
 )
 
-func unexpectedUse(t *testing.T) func(stagedBundles) error {
-	return func(stagedBundles) error { t.Fatal("unexpected use of invalid bundles"); return nil }
+func unexpectedUse(t *testing.T) func(fetchedBundles) error {
+	return func(fetchedBundles) error { t.Fatal("unexpected use of invalid bundles"); return nil }
 }
 
-func requireEmptyStage(t *testing.T, dir string) {
+func requireEmptyTempParent(t *testing.T, dir string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Empty(t, entries)
 }
 
-func stagedSeedEntrypoints(t *testing.T, stagingParent string) []string {
+func unpackedSeedEntrypoints(t *testing.T, tempParent string) []string {
 	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(stagingParent, "*", "seed", helmfile.Entrypoint))
+	matches, err := filepath.Glob(filepath.Join(tempParent, "*", "seed", helmfile.Entrypoint))
 	require.NoError(t, err)
 	return matches
 }
@@ -87,17 +87,17 @@ func fakeCosign(t *testing.T, script string) {
 // The recording Cosign also reports whether a seed was already extracted.
 const recordingCosign = `#!/bin/sh
 printf '%s\n' "$@" > "$ARG_LOG"
-for seed in "$STAGING"/*/seed; do [ -e "$seed" ] && echo extracted >> "$ARG_LOG"; done
+for seed in "$TEMP_PARENT"/*/seed; do [ -e "$seed" ] && echo extracted >> "$ARG_LOG"; done
 exit "${COSIGN_EXIT:-0}"
 `
 
-func TestStageManagementPlaneOnly(t *testing.T) {
-	stager := unsignedStager(t)
+func TestFetchManagementPlaneOnly(t *testing.T) {
+	fetcher := unsignedFetcher(t)
 	site := localBundle(t, helmfiletest.BundleMembers("chart"))
 	var diagnostics bytes.Buffer
-	err := stager.WithStagedBundles(t.Context(), selectedBundles{installmanifest.ManagementPlaneBundle: site}, &diagnostics, func(staged stagedBundles) error {
-		require.Len(t, staged, 1)
-		managementPlane := staged[installmanifest.ManagementPlaneBundle]
+	err := fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.ManagementPlaneBundle: site}, &diagnostics, func(fetched fetchedBundles) error {
+		require.Len(t, fetched, 1)
+		managementPlane := fetched[installmanifest.ManagementPlaneBundle]
 		require.False(t, managementPlane.Verified)
 		require.Equal(t, installmanifest.Helmfile, managementPlane.DeploymentTool)
 		require.FileExists(t, filepath.Join(managementPlane.Directory, helmfile.Entrypoint))
@@ -106,7 +106,7 @@ func TestStageManagementPlaneOnly(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "management-plane bundle "+site.Digest+" is unsigned; install is unverified\n", diagnostics.String())
-	requireEmptyStage(t, stager.StagingParent)
+	requireEmptyTempParent(t, fetcher.TempParent)
 }
 
 func TestRejectsSelectionBeforeDownload(t *testing.T) {
@@ -141,17 +141,17 @@ func TestRejectsSelectionBeforeDownload(t *testing.T) {
 		{"no signer key", withManagementPlane(inRegistry("example.org/nvke/site")), "Cosign public key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stager := unsignedStager(t)
-			stager.OpenRepository = func(string) (oras.ReadOnlyTarget, error) {
+			fetcher := unsignedFetcher(t)
+			fetcher.OpenRepository = func(string) (oras.ReadOnlyTarget, error) {
 				t.Fatal("unexpected repository access")
 				return nil, nil
 			}
-			err := stager.WithStagedBundles(t.Context(), tc.selected, io.Discard, unexpectedUse(t))
+			err := fetcher.WithFetchedBundles(t.Context(), tc.selected, io.Discard, unexpectedUse(t))
 			require.ErrorContains(t, err, tc.want)
 			if len(tc.selected) == 2 {
 				require.ErrorContains(t, err, "management-plane bundle")
 			}
-			requireEmptyStage(t, stager.StagingParent)
+			requireEmptyTempParent(t, fetcher.TempParent)
 		})
 	}
 }
@@ -165,19 +165,19 @@ func TestRejectsMissingDiagnosticsCallbackAndOpener(t *testing.T) {
 		name        string
 		selected    selectedBundles
 		diagnostics io.Writer
-		use         func(stagedBundles) error
+		use         func(fetchedBundles) error
 		want        string
 	}{
-		{"no diagnostics", local, nil, unexpectedUse(t), "requires diagnostics and a staged bundle callback"},
-		{"no callback", local, io.Discard, nil, "requires diagnostics and a staged bundle callback"},
+		{"no diagnostics", local, nil, unexpectedUse(t), "requires diagnostics and a fetched bundle callback"},
+		{"no callback", local, io.Discard, nil, "requires diagnostics and a fetched bundle callback"},
 		{"no repository opener", inRegistry, io.Discard, unexpectedUse(t), "requires a repository opener"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stager := unsignedStager(t)
-			stager.Policy.PublicKey = "operator.pub"
-			err := stager.WithStagedBundles(t.Context(), tc.selected, tc.diagnostics, tc.use)
+			fetcher := unsignedFetcher(t)
+			fetcher.Policy.PublicKey = "operator.pub"
+			err := fetcher.WithFetchedBundles(t.Context(), tc.selected, tc.diagnostics, tc.use)
 			require.ErrorContains(t, err, tc.want)
-			requireEmptyStage(t, stager.StagingParent)
+			requireEmptyTempParent(t, fetcher.TempParent)
 		})
 	}
 }
@@ -197,14 +197,14 @@ func TestInvalidSecondBundleStopsBeforeUse(t *testing.T) {
 		}, "unsupported type"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stager := unsignedStager(t)
+			fetcher := unsignedFetcher(t)
 			first := localBundle(t, helmfiletest.BundleMembers("chart"))
 			second := localBundle(t, tc.change(helmfiletest.BundleMembers("chart")))
 			selected := selectedBundles{installmanifest.SeedBundle: first, installmanifest.ManagementPlaneBundle: second}
-			err := stager.WithStagedBundles(t.Context(), selected, io.Discard, unexpectedUse(t))
-			require.ErrorContains(t, err, "stage management-plane bundle")
+			err := fetcher.WithFetchedBundles(t.Context(), selected, io.Discard, unexpectedUse(t))
+			require.ErrorContains(t, err, "verify and unpack management-plane bundle")
 			require.ErrorContains(t, err, tc.want)
-			requireEmptyStage(t, stager.StagingParent)
+			requireEmptyTempParent(t, fetcher.TempParent)
 		})
 	}
 }
@@ -212,26 +212,26 @@ func TestInvalidSecondBundleStopsBeforeUse(t *testing.T) {
 func TestCancelDuringSecondBundle(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	stager := unsignedStager(t)
-	stager.Policy.PublicKey = "operator.pub"
-	stager.OpenRepository = func(string) (oras.ReadOnlyTarget, error) {
-		require.Empty(t, stagedSeedEntrypoints(t, stager.StagingParent))
+	fetcher := unsignedFetcher(t)
+	fetcher.Policy.PublicKey = "operator.pub"
+	fetcher.OpenRepository = func(string) (oras.ReadOnlyTarget, error) {
+		require.Empty(t, unpackedSeedEntrypoints(t, fetcher.TempParent))
 		cancel()
 		return nil, ctx.Err()
 	}
 	first := localBundle(t, helmfiletest.BundleMembers("chart"))
 	second := installmanifest.BundleDescriptor{Repository: "example.org/bundles/site", Digest: first.Digest, DeploymentTool: installmanifest.Helmfile}
 	selected := selectedBundles{installmanifest.SeedBundle: first, installmanifest.ManagementPlaneBundle: second}
-	err := stager.WithStagedBundles(ctx, selected, io.Discard, unexpectedUse(t))
+	err := fetcher.WithFetchedBundles(ctx, selected, io.Discard, unexpectedUse(t))
 	require.ErrorIs(t, err, context.Canceled)
-	requireEmptyStage(t, stager.StagingParent)
+	requireEmptyTempParent(t, fetcher.TempParent)
 }
 
 type writerFunc func([]byte) (int, error)
 
 func (w writerFunc) Write(p []byte) (int, error) { return w(p) }
 
-func TestCancelAfterSeedStaged(t *testing.T) {
+func TestCancelAfterSeedFetched(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
 		withSecondBundle bool
@@ -242,9 +242,9 @@ func TestCancelAfterSeedStaged(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			stager := unsignedStager(t)
+			fetcher := unsignedFetcher(t)
 			diagnostics := writerFunc(func(p []byte) (int, error) {
-				require.Len(t, stagedSeedEntrypoints(t, stager.StagingParent), 1)
+				require.Len(t, unpackedSeedEntrypoints(t, fetcher.TempParent), 1)
 				require.Contains(t, string(p), "seed bundle")
 				cancel()
 				return len(p), nil
@@ -254,9 +254,9 @@ func TestCancelAfterSeedStaged(t *testing.T) {
 			if tc.withSecondBundle {
 				selected[installmanifest.ManagementPlaneBundle] = localBundle(t, helmfiletest.BundleMembers("chart"))
 			}
-			err := stager.WithStagedBundles(ctx, selected, diagnostics, unexpectedUse(t))
+			err := fetcher.WithFetchedBundles(ctx, selected, diagnostics, unexpectedUse(t))
 			require.ErrorIs(t, err, context.Canceled)
-			requireEmptyStage(t, stager.StagingParent)
+			requireEmptyTempParent(t, fetcher.TempParent)
 		})
 	}
 }
@@ -279,29 +279,29 @@ func TestRegistryBundleTypeAndSignature(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store, pin := pushBundle(t, tc.artifact, tc.layer, tc.content)
 			log := filepath.Join(t.TempDir(), "args")
-			staging := t.TempDir()
+			tempParent := t.TempDir()
 			t.Setenv("ARG_LOG", log)
-			t.Setenv("STAGING", staging)
+			t.Setenv("TEMP_PARENT", tempParent)
 			if tc.rejectSignature {
 				t.Setenv("COSIGN_EXIT", "1")
 			}
 			fakeCosign(t, recordingCosign)
 
 			const repo = "example.org/nvke/seed"
-			stager := installmanifest.BundleStager{
-				StagingParent:  staging,
+			fetcher := installmanifest.BundleFetcher{
+				TempParent:     tempParent,
 				OpenRepository: func(r string) (oras.ReadOnlyTarget, error) { require.Equal(t, repo, r); return store, nil },
 				Policy:         installmanifest.SignerPolicy{PublicKey: "operator.pub", AllowUnsignedLocal: true},
 			}
 			seed := installmanifest.BundleDescriptor{Repository: repo, Digest: pin, DeploymentTool: installmanifest.Helmfile}
 			used := false
 			var diagnostics bytes.Buffer
-			err := stager.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, &diagnostics, func(staged stagedBundles) error {
+			err := fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, &diagnostics, func(fetched fetchedBundles) error {
 				used = true
-				require.True(t, staged[installmanifest.SeedBundle].Verified)
+				require.True(t, fetched[installmanifest.SeedBundle].Verified)
 				return nil
 			})
-			requireEmptyStage(t, staging)
+			requireEmptyTempParent(t, tempParent)
 			require.Empty(t, diagnostics.String())
 			if tc.want == "" {
 				require.NoError(t, err)
@@ -335,27 +335,27 @@ func TestCosignArgumentsFollowSignerPolicy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "args")
-			staging := t.TempDir()
+			tempParent := t.TempDir()
 			t.Setenv("ARG_LOG", log)
-			t.Setenv("STAGING", staging)
+			t.Setenv("TEMP_PARENT", tempParent)
 			fakeCosign(t, recordingCosign)
 
 			tc.policy.PublicKey = "operator.pub"
-			stager := installmanifest.BundleStager{
-				StagingParent:  staging,
+			fetcher := installmanifest.BundleFetcher{
+				TempParent:     tempParent,
 				OpenRepository: func(string) (oras.ReadOnlyTarget, error) { return store, nil },
 				Policy:         tc.policy,
 			}
 			seed := installmanifest.BundleDescriptor{Repository: repo, Digest: pin, DeploymentTool: installmanifest.Helmfile}
-			err := stager.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, io.Discard, func(stagedBundles) error { return nil })
+			err := fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, io.Discard, func(fetchedBundles) error { return nil })
 			require.NoError(t, err)
 
 			recorded, err := os.ReadFile(log)
 			require.NoError(t, err)
 			args := strings.Fields(string(recorded))
 			for i, arg := range args {
-				// The trusted root is written under the staging directory, whose name is random.
-				if strings.HasPrefix(arg, staging) {
+				// The trusted root is written under the temporary directory, whose name is random.
+				if strings.HasPrefix(arg, tempParent) {
 					args[i] = filepath.Base(arg)
 				}
 			}
@@ -375,8 +375,8 @@ wait
 `)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	stager := installmanifest.BundleStager{
-		StagingParent:  t.TempDir(),
+	fetcher := installmanifest.BundleFetcher{
+		TempParent:     t.TempDir(),
 		OpenRepository: func(string) (oras.ReadOnlyTarget, error) { return store, nil },
 		Policy:         installmanifest.SignerPolicy{PublicKey: "operator.pub"},
 	}
@@ -384,10 +384,10 @@ wait
 	diagnostics := writerFunc(func(p []byte) (int, error) { cancel(); return len(p), nil })
 
 	start := time.Now()
-	err := stager.WithStagedBundles(ctx, selectedBundles{installmanifest.SeedBundle: seed}, diagnostics, unexpectedUse(t))
+	err := fetcher.WithFetchedBundles(ctx, selectedBundles{installmanifest.SeedBundle: seed}, diagnostics, unexpectedUse(t))
 	require.ErrorIs(t, err, context.Canceled)
 	require.Less(t, time.Since(start), 10*time.Second)
-	requireEmptyStage(t, stager.StagingParent)
+	requireEmptyTempParent(t, fetcher.TempParent)
 }
 
 func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
@@ -403,23 +403,23 @@ func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
 		{"file over the size limit", oversize},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			stager := unsignedStager(t)
+			fetcher := unsignedFetcher(t)
 			local := installmanifest.BundleDescriptor{LocalArchive: tc.path, Digest: digest.FromString("bundle").String(), DeploymentTool: installmanifest.Helmfile}
-			err := stager.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
+			err := fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
 			require.ErrorContains(t, err, "local bundle must be a regular file of at most 150 MiB")
-			requireEmptyStage(t, stager.StagingParent)
+			requireEmptyTempParent(t, fetcher.TempParent)
 		})
 	}
 }
 
 func TestUnsignedLocalRequiresOptInAndPin(t *testing.T) {
 	local := localBundle(t, helmfiletest.BundleMembers("chart"))
-	stager := installmanifest.BundleStager{StagingParent: t.TempDir()}
-	err := stager.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
+	fetcher := installmanifest.BundleFetcher{TempParent: t.TempDir()}
+	err := fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
 	require.ErrorContains(t, err, "operator opt-in")
 	local.Digest = digest.FromString("other archive").String()
-	stager.Policy.AllowUnsignedLocal = true
-	err = stager.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
+	fetcher.Policy.AllowUnsignedLocal = true
+	err = fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
 	require.ErrorContains(t, err, "local bundle digest is")
-	requireEmptyStage(t, stager.StagingParent)
+	requireEmptyTempParent(t, fetcher.TempParent)
 }

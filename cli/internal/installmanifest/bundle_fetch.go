@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package installmanifest verifies and stages the bundles selected by a resolved install manifest.
+// Package installmanifest fetches and verifies the bundles selected by a resolved install manifest.
 package installmanifest
 
 import (
@@ -36,7 +36,7 @@ const (
 	ManagementPlaneBundle BundleType = "management-plane"
 )
 
-// bundleTypes lists the bundle types in the order they are downloaded and staged.
+// bundleTypes lists the bundle types in the order they are fetched.
 var bundleTypes = []BundleType{SeedBundle, ManagementPlaneBundle}
 
 // BundleDescriptor identifies a bundle by a pinned OCI manifest or by a local archive.
@@ -48,24 +48,25 @@ type BundleDescriptor struct {
 	DeploymentTool DeploymentTool
 }
 
-// BundleStager downloads, verifies and stages bundles. OpenRepository carries the caller's credentials
+// BundleFetcher downloads, verifies and unpacks bundles. OpenRepository carries the caller's credentials
 // and transport policy for downloads only. Cosign checks signatures with its own registry client,
 // which reads credentials from the Docker config.
-type BundleStager struct {
-	StagingParent  string // Parent directory for temporary bundle files. Empty uses the system temp directory.
+type BundleFetcher struct {
+	TempParent     string // Parent directory for temporary bundle files. Empty uses the system temp directory.
 	OpenRepository func(string) (oras.ReadOnlyTarget, error)
 	Policy         SignerPolicy
 }
 
-// StagedBundle identifies the checked files available during WithStagedBundles.
+// FetchedBundle is a bundle that was downloaded, checked and unpacked into Directory.
+// The directory exists until WithFetchedBundles returns.
 // Verified is false for an unsigned local archive.
-type StagedBundle struct {
+type FetchedBundle struct {
 	Directory      string
 	Verified       bool
 	DeploymentTool DeploymentTool
 }
 
-// selectedBundle is one bundle on its way through WithStagedBundles.
+// selectedBundle is one bundle on its way through WithFetchedBundles.
 type selectedBundle struct {
 	bundleType BundleType
 	descriptor BundleDescriptor
@@ -73,21 +74,21 @@ type selectedBundle struct {
 	archive    []byte
 }
 
-// WithStagedBundles downloads every bundle in selected, verifies the signature of each registry bundle
-// and unpacks each bundle with its deployment tool. It calls use with the staged bundle of each type
-// and removes the staged files on return. diagnostics receives the output of Cosign and a warning
+// WithFetchedBundles downloads every bundle in selected, verifies the signature of each registry bundle
+// and unpacks each bundle with its deployment tool. It calls use with the fetched bundle of each type
+// and removes the unpacked files on return. diagnostics receives the output of Cosign and a warning
 // for each unsigned bundle.
-func (s BundleStager) WithStagedBundles(
+func (s BundleFetcher) WithFetchedBundles(
 	ctx context.Context,
 	selected map[BundleType]BundleDescriptor,
 	diagnostics io.Writer,
-	use func(map[BundleType]StagedBundle) error,
+	use func(map[BundleType]FetchedBundle) error,
 ) (err error) {
 	if diagnostics == nil || use == nil {
-		return errors.New("bundle staging requires diagnostics and a staged bundle callback")
+		return errors.New("bundle fetch requires diagnostics and a fetched bundle callback")
 	}
 	if len(selected) == 0 {
-		return errors.New("bundle staging requires at least one selected bundle")
+		return errors.New("bundle fetch requires at least one selected bundle")
 	}
 	for _, bundleType := range slices.Sorted(maps.Keys(selected)) {
 		if !slices.Contains(bundleTypes, bundleType) {
@@ -110,7 +111,7 @@ func (s BundleStager) WithStagedBundles(
 		}
 		bundles = append(bundles, selectedBundle{bundleType: bundleType, descriptor: d, tool: tool})
 	}
-	parent := s.StagingParent
+	parent := s.TempParent
 	if parent == "" {
 		parent = os.TempDir()
 	}
@@ -131,21 +132,21 @@ func (s BundleStager) WithStagedBundles(
 			return fmt.Errorf("download %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
 		}
 	}
-	staged := make(map[BundleType]StagedBundle)
+	fetched := make(map[BundleType]FetchedBundle)
 	for _, b := range bundles {
-		staged[b.bundleType], err = s.stage(ctx, root, b, diagnostics)
+		fetched[b.bundleType], err = s.verifyAndUnpack(ctx, root, b, diagnostics)
 		if err != nil {
-			return fmt.Errorf("stage %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
+			return fmt.Errorf("verify and unpack %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return use(staged)
+	return use(fetched)
 }
 
-// checkDescriptor rejects a descriptor that cannot be staged. It reads nothing.
-func (s BundleStager) checkDescriptor(d BundleDescriptor) error {
+// checkDescriptor rejects a descriptor that cannot be fetched. It reads nothing.
+func (s BundleFetcher) checkDescriptor(d BundleDescriptor) error {
 	pin := digest.Digest(d.Digest)
 	if err := pin.Validate(); err != nil || pin.Algorithm() != digest.SHA256 {
 		return errors.New("expected a pinned SHA-256 digest")
@@ -179,7 +180,7 @@ func (s BundleStager) checkDescriptor(d BundleDescriptor) error {
 	return nil
 }
 
-func (s BundleStager) download(ctx context.Context, b selectedBundle) ([]byte, error) {
+func (s BundleFetcher) download(ctx context.Context, b selectedBundle) ([]byte, error) {
 	d := b.descriptor
 	if d.LocalArchive != "" {
 		return readLocalArchive(ctx, d.LocalArchive, digest.Digest(d.Digest))
@@ -225,22 +226,22 @@ func readLocalArchive(ctx context.Context, path string, pin digest.Digest) ([]by
 	return raw, nil
 }
 
-func (s BundleStager) stage(ctx context.Context, root string, b selectedBundle, diagnostics io.Writer) (StagedBundle, error) {
+func (s BundleFetcher) verifyAndUnpack(ctx context.Context, root string, b selectedBundle, diagnostics io.Writer) (FetchedBundle, error) {
 	d := b.descriptor
 	signed := d.LocalArchive == ""
 	if signed {
 		if err := s.Policy.verifySignature(ctx, root, d, diagnostics); err != nil {
-			return StagedBundle{}, err
+			return FetchedBundle{}, err
 		}
 	}
 	dir := filepath.Join(root, string(b.bundleType))
 	if err := b.tool.Unpack(ctx, b.archive, dir); err != nil {
-		return StagedBundle{}, err
+		return FetchedBundle{}, err
 	}
 	if !signed {
 		fmt.Fprintf(diagnostics, "%s bundle %s is unsigned; install is unverified\n", b.bundleType, d.Digest)
 	}
-	return StagedBundle{Directory: dir, Verified: signed, DeploymentTool: d.DeploymentTool}, nil
+	return FetchedBundle{Directory: dir, Verified: signed, DeploymentTool: d.DeploymentTool}, nil
 }
 
 type contextReader struct {
