@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	certificatesv1 "k8s.io/api/certificates/v1"
@@ -38,6 +39,8 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	oras "oras.land/oras-go/v2"
+	"oras.land/oras-go/v2/content/memory"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/controllerdeploy"
 	bootstrapengine "github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/engine"
@@ -47,6 +50,9 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/clients"
 	"github.com/dsx-ai-factory/nvke/cli/internal/config"
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath/stackconfig"
+	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
+	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile/helmfiletest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy/nvkedeploytest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
 )
@@ -2815,4 +2821,81 @@ func TestControllerTracing(t *testing.T) {
 	}
 	// A context without a run, as a test or library caller has, exports nothing.
 	assert.Equal(t, controllerdeploy.TracingConfig{}, controllerTracing(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil))))
+}
+
+// seedKindRunner answers Kind as fakeBootstrapRunner does and writes a kubeconfig for api when Kind creates the seed.
+type seedKindRunner struct{ api string }
+
+func (r seedKindRunner) Run(ctx context.Context, env map[string]string, name string, args ...string) (string, error) {
+	if i := slices.Index(args, "--kubeconfig"); name == "kind" && args[0] == "create" && i >= 0 {
+		return "", nvkedeploytest.WriteKubeconfig(args[i+1], r.api)
+	}
+	return fakeBootstrapRunner{}.Run(ctx, env, name, args...)
+}
+
+func TestRunBootstrapSiteFromBundles(t *testing.T) {
+	const repository = "registry.example.com/nvke/seed"
+	store := memory.New()
+	archive := helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...)
+	layer, err := oras.PushBytes(t.Context(), store, helmfile.BundleMediaType, archive)
+	require.NoError(t, err)
+	manifest, err := oras.PackManifest(t.Context(), store, oras.PackManifestVersion1_1, "application/vnd.nvke.install.v1",
+		oras.PackManifestOptions{Layers: []ocispec.Descriptor{layer}})
+	require.NoError(t, err)
+	pin := manifest.Digest.String()
+	require.NoError(t, store.Tag(t.Context(), manifest, pin))
+
+	tests := []struct {
+		name       string
+		seed       string
+		signerKey  string
+		cosignExit string
+		dryRun     bool
+		want       string
+		wantKind   []string
+	}{
+		{
+			name: "verified bundle", seed: repository + "@" + pin, signerKey: "operator.pub", cosignExit: "0",
+			want: "provisioning a site from bundles is not implemented", wantKind: []string{"get", "create", "delete"},
+		},
+		{name: "rejected signature", seed: repository + "@" + pin, signerKey: "operator.pub", cosignExit: "1", want: "verify signature"},
+		{name: "bundle without a digest", seed: repository, signerKey: "operator.pub", want: "NVKECTL_SEED_BUNDLE must be"},
+		{name: "bundle without a digest in a dry run", seed: repository, signerKey: "operator.pub", dryRun: true, want: "NVKECTL_SEED_BUNDLE must be"},
+		{name: "no signer key", seed: repository + "@" + pin, want: "NVKECTL_BUNDLE_SIGNER_KEY must name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tools := t.TempDir()
+			syncs := filepath.Join(tools, "syncs")
+			require.NoError(t, os.WriteFile(filepath.Join(tools, "cosign"), []byte("#!/bin/sh\nexit \"$COSIGN_EXIT\"\n"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(tools, "helmfile"), []byte("#!/bin/sh\necho \"$*\" >> \"$SYNCS\"\n"), 0o700))
+			t.Setenv("PATH", tools)
+			t.Setenv("SYNCS", syncs)
+			t.Setenv("COSIGN_EXIT", tt.cosignExit)
+			t.Setenv("NVKECTL_SEED_BUNDLE", tt.seed)
+			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", tt.signerKey)
+			kind := &recordingRunner{next: seedKindRunner{api: nvkedeploytest.NewKubernetesAPI(t, func() {})}}
+			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
+				siteSpec:        writeSiteSpec(t, validSiteSpec),
+				dryRun:          tt.dryRun,
+				bootstrapRunner: kind,
+				lookPath:        runtimeOnPath,
+				openRepository:  func(string) (oras.ReadOnlyTarget, error) { return store, nil },
+			})
+			require.ErrorContains(t, err, tt.want)
+			var kindCommands []string
+			for _, call := range kind.calls {
+				kindCommands = append(kindCommands, call[0])
+			}
+			require.Equal(t, tt.wantKind, kindCommands, "Kind runs only after every bundle is verified")
+			if tt.wantKind == nil {
+				require.NoFileExists(t, syncs)
+				return
+			}
+			synced, err := os.ReadFile(syncs)
+			require.NoError(t, err)
+			require.Equal(t, 1, strings.Count(string(synced), "\n"), "the seed bundle is synced once")
+			require.Contains(t, string(synced), "--file helmfile.yaml sync")
+		})
+	}
 }

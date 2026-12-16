@@ -22,7 +22,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
+	oras "oras.land/oras-go/v2"
 
+	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/controllerdeploy"
 	// Aliased: this file has a local variable named engine.
 	bootstrapengine "github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/engine"
@@ -34,7 +36,10 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/untaint"
 	"github.com/dsx-ai-factory/nvke/cli/internal/clients"
 	"github.com/dsx-ai-factory/nvke/cli/internal/config"
+	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath"
 	"github.com/dsx-ai-factory/nvke/cli/internal/envalias"
+	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
 )
 
@@ -126,6 +131,9 @@ type bootstrapSiteOptions struct {
 	// Nil uses a net.Dialer; tests substitute it so no real host is dialled.
 	dialContext                 func(ctx context.Context, network, address string) (net.Conn, error)
 	allowControlPlaneWithoutVIP bool
+
+	// openRepository opens the repository a bundle is downloaded from. Nil uses deploypath.Registries; tests replace it.
+	openRepository func(string) (oras.ReadOnlyTarget, error)
 }
 
 const (
@@ -265,9 +273,69 @@ func bootstrapSettings() []string {
 	return names
 }
 
+// The bundle variables select the bundles to bootstrap from. Each bundle is <registry>/<repository>@sha256:<digest>.
+const (
+	seedBundleEnv            = "NVKECTL_SEED_BUNDLE"
+	managementPlaneBundleEnv = "NVKECTL_MANAGEMENT_PLANE_BUNDLE"
+	bundleSignerKeyEnv       = "NVKECTL_BUNDLE_SIGNER_KEY" // Path of the Cosign public key.
+)
+
+// selectedBundles returns the bundles that the bundle variables name.
+// It is a placeholder until nvkectl reads an install manifest. The variables are subject to change.
+func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
+	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{}
+	for _, bundle := range []struct {
+		bundleType installmanifest.BundleType
+		variable   string
+	}{
+		{installmanifest.SeedBundle, seedBundleEnv},
+		{installmanifest.ManagementPlaneBundle, managementPlaneBundleEnv},
+	} {
+		value := os.Getenv(bundle.variable)
+		if value == "" {
+			continue
+		}
+		repository, pin, ok := strings.Cut(value, "@")
+		if !ok {
+			return nil, fmt.Errorf("%s must be <registry>/<repository>@sha256:<digest>, got %q", bundle.variable, value)
+		}
+		selected[bundle.bundleType] = installmanifest.BundleDescriptor{Repository: repository, Digest: pin, DeploymentTool: installmanifest.Helmfile}
+	}
+	if len(selected) > 0 && os.Getenv(bundleSignerKeyEnv) == "" {
+		return nil, fmt.Errorf("%s must name the Cosign public key that signed the bundles", bundleSignerKeyEnv)
+	}
+	return selected, nil
+}
+
 // cleanupTimeout bounds each post-failure cleanup step. The steps run on a
 // context detached from the command's, so they need a stop of their own.
 const cleanupTimeout = 2 * time.Minute
+
+// siteFromBundles fetches the bundles, deploys the seed bundle on a Kind seed cluster and stops before it provisions the site.
+// It is a placeholder until nvkectl maps the site spec onto the bundle values.
+func siteFromBundles(
+	ctx context.Context,
+	selected map[installmanifest.BundleType]installmanifest.BundleDescriptor,
+	opts *bootstrapSiteOptions,
+	logger *slog.Logger,
+) error {
+	fetcher := installmanifest.BundleFetcher{OpenRepository: opts.openRepository, Policy: installmanifest.SignerPolicy{PublicKey: os.Getenv(bundleSignerKeyEnv)}}
+	if fetcher.OpenRepository == nil {
+		fetcher.OpenRepository = deploypath.Registries(nil)
+	}
+	kind := bootstrapengine.DefaultConfig()
+	kind.DiagnosticsDir = opts.diagnosticsDir
+	// Hold the name so that only this run creates and deletes the seed.
+	clusterLock, err := lockBootstrapCluster(kind.ClusterName)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = clusterLock.Close() }()
+	seed := bootstrap.SeedConfig{Engine: bootstrapengine.New(opts.bootstrapRunner, logger), Kind: kind}
+	return bootstrap.SiteFromBundles(ctx, selected, fetcher, seed, os.Stderr, func(context.Context, nvkedeploy.BundleDeployer) (string, error) {
+		return "", errors.New("the seed stack is deployed; provisioning a site from bundles is not implemented")
+	})
+}
 
 // bootstrapPortMappings returns the host ports the Kind cluster publishes: the
 // controller API on 127.0.0.1 only, and the SPIRE server on every address when
@@ -345,6 +413,12 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		return err
 	}
 
+	// Before the dry-run return, so a malformed bundle variable fails the dry run.
+	selected, err := selectedBundles()
+	if err != nil {
+		return err
+	}
+
 	if opts.dryRun {
 		fmt.Fprintln(out, "\nDry run: site spec is valid. No workflow dispatched.")
 		return nil
@@ -357,6 +431,9 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// error can say what is actually wrong.
 	if err := requireContainerRuntime(opts.lookPath); err != nil {
 		return err
+	}
+	if len(selected) > 0 {
+		return siteFromBundles(ctx, selected, opts, logger)
 	}
 
 	// Step 2: stand up the ephemeral bootstrap Kind cluster the controller will run on.

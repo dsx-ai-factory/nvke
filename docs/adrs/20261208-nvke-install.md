@@ -121,6 +121,9 @@ specified in the bundles.
 All supported installers will need to be included on the host that the install
 is run from.   Currently, that is only `helmfile`.
 
+The host also needs `cosign`.  `nvkectl` runs it to verify the signature of
+each bundle that comes from a registry.
+
 ## Options considered
 
 - **Install Manifest Satisfied by External System (chosen):** dsx-ai-factory
