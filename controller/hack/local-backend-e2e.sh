@@ -70,6 +70,7 @@ collect_diagnostics() {
       >"${state_dir}/cwe.log" 2>&1
     kubectl -n capd-system logs deployment/capd-controller-manager --all-containers --tail=-1 \
       >"${state_dir}/capd-controller.log" 2>&1
+    e2e_collect_cluster_service_logs "${local_e2e_providers:-}" kubectl "${state_dir}"
   fi
 
   if docker inspect "${runner_name}" >/dev/null 2>&1; then

@@ -1,0 +1,86 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: CAPD Cluster Service E2E
+
+on:
+  push:
+    branches:
+      - main
+      - "pull-request/[0-9]+"
+    paths:
+      - "cluster-service/**"
+      - "controller/**"
+      # Unrelated controller subtrees: dedicated CI lanes or local dev helpers.
+      - "!controller/test/kubeadm/**"
+      - "!controller/test/oidctest/**"
+      - "!controller/test/openbao/**"
+      - "!controller/e2e/**"
+      - "!controller/hack/openapi-compat/**"
+      - "!controller/hack/chart-*-assertions.*"
+      - "!controller/hack/authz-demo/**"
+      - "!controller/hack/remote-sync/**"
+      - "!controller/hack/mac-vm-dev-*.sh"
+      - "!controller/hack/ci/nico-vms-e2e.sh"
+      - "!controller/hack/ci/kind-stack-from-release.sh"
+      - "!controller/hack/ci/kind-stack-from-release/**"
+      # This CAPD workflow does not use these NICo and DSX identity exchange paths.
+      - "!controller/nico-sim/**"
+      - "!controller/hack/nico-provider/**"
+      - "!controller/deploy/capnico-e2e/**"
+      - "!controller/hack/create-nico-vms-cluster.sh"
+      - "!controller/hack/stage-nico-vms-image.sh"
+      - "!controller/hack/capnico-*.sh"
+      - "!controller/hack/dsx-identity-exchange-mock/**"
+      - "auth/**"
+      - "agent/**"
+      - Makefile
+      - .github/workflows/capd-cluster-service-e2e.yml
+      - .github/workflows/backend-e2e.yml
+      - .github/workflows/e2e-pr-path-filter.yml
+      - hack/e2e-path-filter.py
+      - .github/actions/setup-kind/**
+  schedule:
+    - cron: '45 3,15 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: CAPD Cluster Service E2E-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  changes:
+    uses: ./.github/workflows/e2e-pr-path-filter.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
+  cluster-service:
+    needs: changes
+    if: needs.changes.outputs.run_e2e == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: linux-amd64-cpu16
+          - arch: arm64
+            runner: linux-arm64-cpu16
+    uses: ./.github/workflows/backend-e2e.yml
+    permissions:
+      contents: read
+    with:
+      # The bundle mirror's DNS label includes this ID, the architecture, the run ID and the attempt.
+      backend: svc
+      arch: ${{ matrix.arch }}
+      runner: ${{ matrix.runner }}
+      label-filter: cluster-service
+      # Tilt installs the Cluster Service chart with images built from this commit.
+      providers: '["capi_core", "bgp-containers", "capd", "capd-reboot-controller", {"cluster-service": "../cluster-service/test/e2e/capd"}]'
+      install-cni-after-init: true
+      # The CAPD Tilt setup installs the CAPNICo CRDs from the pinned module.
+      needs-capnico-source: true
+      timeout-minutes: 75

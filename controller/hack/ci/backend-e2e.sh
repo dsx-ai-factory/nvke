@@ -518,6 +518,7 @@ collect_diagnostics() {
           >"${STATE_DIR}/capd-reboot-controller.log" 2>&1
         runner_exec kubectl -n "${CONTROLLER_NAME}" logs "deployment/${CONTROLLER_NAME}" --all-containers --tail=-1 \
           >"${STATE_DIR}/cwe.log" 2>&1
+        e2e_collect_cluster_service_logs "${NKE_E2E_PROVIDERS}" ci_kubectl "${STATE_DIR}"
         if [[ "${DSX_IDENTITY_EXCHANGE_ENABLED}" == "true" ]]; then
           runner_exec kubectl -n spire-server logs deployment/dsx-identity-exchange-mock --all-containers --tail=-1 \
             >"${STATE_DIR}/dsx-identity-exchange.log" 2>&1
@@ -702,6 +703,8 @@ NVKE_CONTROLLER_PROFILES_TILT_IMAGE="docker.local/cwe-profiles:tilt"
 # Matches the ref the manifest names; Tilt builds the same tag via custom_build.
 CAPD_REBOOT_IMAGE="ko.local/capd-reboot-controller"
 DSX_IDENTITY_EXCHANGE_IMAGE=""
+CLUSTER_SERVICE_IMAGE_TAG=""
+cluster_service_images=()
 
 # Before any of the builds below, not after them. This is a property of the
 # runner's kernel, so nothing built in between can change the answer, and on a
@@ -760,6 +763,24 @@ if [[ "${DSX_IDENTITY_EXCHANGE_ENABLED}" == "true" ]]; then
   docker image inspect "${DSX_IDENTITY_EXCHANGE_IMAGE}" >"${STATE_DIR}/dsx-identity-exchange-image.json"
 fi
 
+if e2e_cluster_service_enabled "${NKE_E2E_PROVIDERS}"; then
+  CLUSTER_SERVICE_IMAGE_TAG="e2e-${git_short_sha}"
+  mapfile -t cluster_service_build_args < <(dockerhub_build_args "${WORKSPACE_ROOT}/cluster-service/Dockerfile")
+  # The image names are the chart's defaults. The targets share one builder stage.
+  for target in manager tenant-api operator-api; do
+    image="cluster-service-${target}:${CLUSTER_SERVICE_IMAGE_TAG}"
+    log "building Cluster Service image ${image}"
+    DOCKER_BUILDKIT=1 build_with_retry \
+      --platform "linux/${host_arch}" \
+      --file "${WORKSPACE_ROOT}/cluster-service/Dockerfile" \
+      --target "${target}" \
+      "${cluster_service_build_args[@]}" \
+      --tag "${image}" \
+      "${WORKSPACE_ROOT}"
+    cluster_service_images+=("${image}")
+  done
+fi
+
 NODE_AGENT_VERSION="${NODE_AGENT_VERSION:-$(
   git -C "${WORKSPACE_ROOT}" describe --tags --always --dirty --match 'v*' 2>/dev/null \
     || git -C "${WORKSPACE_ROOT}" rev-parse --short HEAD
@@ -806,8 +827,8 @@ printf '%s  %s\n' "${TILT_SHA256}" "${tilt_archive}" | sha256sum -c -
 tar -xzf "${tilt_archive}" -C "${TMP_DIR}" tilt
 chmod +x "${TILT_BIN}"
 
-log "archiving the controller working tree for the inner runner"
-git -C "${WORKSPACE_ROOT}" ls-files --cached --others --exclude-standard -z controller | \
+log "archiving source for the inner runner"
+git -C "${WORKSPACE_ROOT}" ls-files --cached --others --exclude-standard -z -- controller cluster-service | \
   while IFS= read -r -d '' source_path; do
     if [[ -e "${WORKSPACE_ROOT}/${source_path}" || -L "${WORKSPACE_ROOT}/${source_path}" ]]; then
       printf '%s\0' "${source_path}"
@@ -817,7 +838,6 @@ git -C "${WORKSPACE_ROOT}" ls-files --cached --others --exclude-standard -z cont
     --directory "${WORKSPACE_ROOT}" \
     --null \
     --files-from=- \
-    --transform='s,^controller/,,' \
     --create \
     --gzip \
     --file "${SOURCE_ARCHIVE}"
@@ -914,6 +934,9 @@ fi
 if [[ -n "${DSX_IDENTITY_EXCHANGE_IMAGE}" ]]; then
   kind load docker-image --name "${KIND_CLUSTER_NAME}" "${DSX_IDENTITY_EXCHANGE_IMAGE}"
 fi
+for image in "${cluster_service_images[@]}"; do
+  kind load docker-image --name "${KIND_CLUSTER_NAME}" "${image}"
+done
 kind get kubeconfig --internal --name "${KIND_CLUSTER_NAME}" >"${MANAGEMENT_KUBECONFIG}"
 
 log "starting the CAPD bundle mirror on the Kind Docker network"
@@ -970,12 +993,8 @@ if [[ "${NICO_SIM_BINARY_PREBUILT}" == "true" ]]; then
   docker cp "${NICO_SIM_BIN}" "${RUNNER_NAME}:/tmp/cwe-nico-sim"
 fi
 
-# The NICo backend builds CAPNICo from a checkout. The source archive is
-# extracted with --transform s,^controller/,, so /workspace/cloud-workflow-engine
-# holds the CONTROLLER directory, not the monorepo root. That makes the
-# Tiltfile's relative default resolve outside /workspace, so the path is passed
-# explicitly as CAPNICO_SOURCE_DIR at the tilt invocation below rather than
-# inferred. Every other backend skips this entirely.
+# CAPD Tilt runs install CRDs from the pinned CAPNICo source.
+# The NICo backend also uses it to build the provider.
 if [[ -n "${CAPNICO_SOURCE_SRC:-}" ]]; then
   if [[ ! -d "${CAPNICO_SOURCE_SRC}" ]]; then
     log "CAPNICO_SOURCE_SRC is set but not a directory: ${CAPNICO_SOURCE_SRC}"
@@ -1008,12 +1027,12 @@ runner_exec sh -lc '
   fi
 '
 
-runner_exec mkdir -p /workspace/cloud-workflow-engine
-runner_exec tar -xzf /state/cwe-source.tgz -C /workspace/cloud-workflow-engine
+runner_exec mkdir -p /workspace
+runner_exec tar -xzf /state/cwe-source.tgz -C /workspace
+# Existing runner commands and release fixtures use this path for controller/.
+runner_exec ln -s /workspace/controller /workspace/cloud-workflow-engine
 
-# The source archive carries only controller/ (tar --transform), so the
-# executor and its helpers under deploy/ at the monorepo root are not in it.
-# Stage them separately. Only when the stack path is selected.
+# Stage the deploy executor and its helpers when the stack path is selected.
 if [[ "${NKE_E2E_USE_STACK:-false}" == "true" ]]; then
   # docker cp will not create a missing parent, so the root has to exist before
   # the first copy. It used to arrive as a side effect of mkdir -p on the
@@ -1102,7 +1121,7 @@ fi
 : "${NKE_E2E_RELEASES_DIR:=/workspace/cloud-workflow-engine/test/fixtures/fleet-releases}"
 e2e_write_tilt_config "${TMP_DIR}/tilt_config.json" \
   "${NKE_E2E_PROVIDERS}" "${NVKE_CONTROLLER_IMAGE}" "${management_vip}" "${BGP_CONTAINER_NAME}" \
-  "${DSX_IDENTITY_EXCHANGE_IMAGE}"
+  "${DSX_IDENTITY_EXCHANGE_IMAGE}" "${CLUSTER_SERVICE_IMAGE_TAG}"
 if [[ "${NICO_PROVIDER_ENABLED}" == true ]]; then
   jq '.nico_vms_observability = false | .nico_sim_backends = ["container"]' "${TMP_DIR}/tilt_config.json" \
     >"${TMP_DIR}/tilt_config.json.tmp"
@@ -1243,6 +1262,7 @@ fi
   CNPG_TEMPORAL_PASSWORD=example-password \
   NVKE_CONTROLLER_PROFILES_DIR=/workspace/cloud-workflow-engine/test/fixtures/profiles \
   CAPNICO_SOURCE_DIR="${CAPNICO_SOURCE_CONTAINER_DIR}" \
+  CAPD_NODE_IMAGE="${CAPD_NODE_IMAGE}" \
   CAPD_KINDEST_NODE_IMAGE="${CAPD_NODE_IMAGE}" \
   CAPD_KINDEST_NODE_IMAGE_PREBUILT=true \
   NICO_SIM_BINARY_PREBUILT="${NICO_SIM_BINARY_PREBUILT}" \

@@ -1165,6 +1165,43 @@ To iterate faster, run a single filter instead:
 LOCAL_NKE_E2E_LABEL_FILTER="capd && cp-controller" make test-e2e-capd-local
 ```
 
+`CURL_MAX_TIME=300` gives a slow connection more time to download the node bundles.
+
+#### Using an existing Docker host
+
+On macOS every local CAPD run starts the `default` Colima profile with 10 CPUs and 24 GiB of memory.
+It fails if that profile already exists at a smaller size, which is what `make host-up` creates for development.
+
+To use a Docker daemon that already runs, such as another Colima profile, point `DOCKER_HOST` at it and skip the bootstrap.
+If its kernel does not expose `/dev/vtpmx`, also select join-token attestation, as CI does.
+
+```bash
+export COLIMA_PROFILE=<profile>
+export DOCKER_HOST="unix://$HOME/.colima/$COLIMA_PROFILE/docker.sock"
+LOCAL_NVKE_E2E_REUSE_DOCKER_HOST=true CAPD_SPIRE_ATTESTATION_METHOD=joinToken make test-e2e-capd-local
+```
+
+### Cluster Service cluster and node pool journey on CAPD
+
+The [CAPD specs](cluster_service_test.go) run the cluster and node pool journey through the Helm-installed tenant and operator APIs.
+A failed run with `lifecycle.preserveOnFailure` keeps the cluster.
+[CI runs the specs on amd64 and arm64](../../../.github/workflows/capd-cluster-service-e2e.yml).
+
+With [Docker and `controller/.env.tilt`](../../README.md#first-run) configured, run from the repository root in Flox with Tilt stopped.
+
+```bash
+make test-e2e-cluster-service-local
+```
+
+`LOCAL_NKE_E2E_LABEL_FILTER` and [an existing Docker host](#using-an-existing-docker-host) work as they do for `make test-e2e-capd-local`.
+
+Once Cluster Service is installed, watch the cluster and its node pools from a second terminal at the repository root.
+
+```bash
+kubectl --kubeconfig controller/.local/cluster-service-inspect/kubeconfig -n tenant-test \
+  get nvkeclusters --watch -o custom-columns='NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,POOLS:.status.nodePools[*].name,READY_NODES:.status.nodePools[*].readyReplicas,PROFILES:.status.nodePools[*].currentRelease.name'
+```
+
 ### Release provisioning matrix
 
 The `nico-vms && releases` matrix gives each supported active release an
