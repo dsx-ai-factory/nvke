@@ -30,13 +30,15 @@ spec:
     l40s:
       selector: {provider: forge, ubuntu: "24.04", gpu: l40s}
 
-    # Kubernetes 1.37 on its own: every Forge stream of that minor, for a run
-    # that wants to qualify it without the 1.36 lanes. golden-path, l40s and
-    # full select the 1.37 streams as well, because a stream is added to the
-    # scopes that match its capabilities.
+    # Kubernetes 1.37 on its own: every Forge stream of that minor except the
+    # perf one, for a run that wants to qualify it without the 1.36 lanes.
+    # golden-path, l40s and full select the 1.37 streams as well, because a
+    # stream is added to the scopes that match its capabilities. The perf
+    # stream is left out, as from full, so this scope does not hold the perf
+    # stream's site; the perf scope selects it.
     kube-1.37:
       selector: {kube: "1.37"}
-      exclude: {provider: dsx}
+      exclude: {provider: dsx, profile: perf}
 
     # The DSX streams on their own. A provider selector is the only one that
     # separates the two lanes: the DSX streams carry their GPU model as the
@@ -171,8 +173,8 @@ spec:
     # to recycle, up to 45 for Forge to release, 25 to boot), and the wait
     # starts 20 to 25 minutes after the create, so the fallback comes at least
     # 20 minutes after the last replacement could have joined.
-    - name: forge-cpu-amd64-ubuntu-24.04-kube-1.36-perf
-      capabilities: {provider: forge, machineType: cpu, arch: amd64, ubuntu: "24.04", kube: "1.36", profile: perf}
+    - name: forge-cpu-amd64-ubuntu-24.04-kube-1.37-perf
+      capabilities: {provider: forge, machineType: cpu, arch: amd64, ubuntu: "24.04", kube: "1.37", profile: perf}
       parameters: {environment: forge-perf, tenantWorkers: 50, monitoringWorkers: 2, tenantControlPlaneNodes: 3, minWorkerReadyPercent: 95, workerReadinessGraceMinutes: 120, nodeProvisioningTimeoutMinutes: 50, suiteTimeoutMinutes: 450, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
 
     # The L40S DSX stream, amd64. The gpu is matched against the model the

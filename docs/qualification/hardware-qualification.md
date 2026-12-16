@@ -272,7 +272,8 @@ go run ./release/cmd/qualify local --stream forge-l40s-amd64-ubuntu-24.04-kube-1
 Unless you pass `--plan`, the stream is looked up in the plan of `--scope`,
 which is `full` unless you name another. With `--plan`, it is looked up in that
 file and `--scope` is ignored. The `full` scope includes the Kubernetes 1.37
-streams, so `--scope` is optional for them. To plan only that minor, name the
+Forge streams except perf, so `--scope` is optional for them, and the perf
+stream needs `--scope perf`. To plan only that minor, name the
 `kube-1.37` scope. A stream outside the scope you name stops the run with
 `stream ... not found`:
 
@@ -817,9 +818,9 @@ job; `qualify local` runs the one stream you name.
 | `l40s` | Ubuntu 24.04 on L40S, amd64, at site-1, on Kubernetes 1.36 and 1.37 |
 | `dsx` | the DSX datahalls, except GB300 |
 | `dsx-gb300` | GB300 on the third DSX datahall |
-| `perf` | the performance stream on the NVKE Scale Forge site: a tenant with three control-plane nodes, 50 workers and two monitoring nodes |
+| `perf` | the performance stream on the NVKE Scale Forge site, on Kubernetes 1.37: a tenant with three control-plane nodes, 50 workers and two monitoring nodes |
 | `full` | every Forge stream except the perf one: GB200 and L40S on Ubuntu 24.04 and 26.04, on Kubernetes 1.36 and 1.37 |
-| `kube-1.37` | every Forge stream on Kubernetes 1.37, without the 1.36 ones |
+| `kube-1.37` | every Forge stream on Kubernetes 1.37 except the perf one, without the 1.36 ones |
 
 A `kube` override, such as `--overrides kube=1.36.8`, goes only to the streams on
 that version's minor, and the streams of another minor resolve as usual. An
@@ -831,8 +832,8 @@ qualified by dispatching from its release branch, because planning it from
 The perf stream holds the NVKE Scale site for hours, so only a beta tag pushed
 on a perf day (through `Qualify perf`), a dispatch that names `perf`, or a run
 that takes its scope from the repository variable `QUALIFY_E2E_SCOPE` while it
-is `perf`, such as a `qualify-e2e` label run, runs it, and `full` leaves it
-out. A stream can also carry
+is `perf`, such as a `qualify-e2e` label run, runs it, and `full` and
+`kube-1.37` leave it out. A stream can also carry
 `parameters` in `release/policy.yaml`: the environment file it runs against,
 the workers its tenant gets, the monitoring nodes beside them
 (`monitoringWorkers`, two on the perf stream, kept for the benchmark's
