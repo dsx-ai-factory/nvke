@@ -6,4 +6,8 @@ kind: NVKEConfig
 metadata:
   name: config-1
   namespace: default
-spec: {}
+spec:
+  bootstrapIdentity:
+    type: External
+    external:
+      bootstrapKubeconfigPath: /etc/nvke/bootstrap/external.kubeconfig

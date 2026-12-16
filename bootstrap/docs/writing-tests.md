@@ -1,8 +1,10 @@
 # Writing Controller Tests
 
-Controller behavior in `bootstrap/` is tested exclusively through envtest YAML
-fixtures under `controllers/testdata/`. Do not add ordinary Go unit tests or
-ad-hoc Ginkgo specs; CI rejects them.
+Controller behavior in `bootstrap/` (`cmd/` and `controllers/`) is tested
+exclusively through envtest YAML fixtures under `controllers/testdata/`. Do not
+add ordinary Go unit tests or ad-hoc Ginkgo specs there; CI rejects them. CRD
+OpenAPI and CEL schema validation tests live separately in
+`api/v1alpha1/schema_test.go`.
 
 - Use create, update, and delete case sets driven by YAML fixtures.
 - Group cases only when their settled generation differs.

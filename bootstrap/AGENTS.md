@@ -5,6 +5,6 @@
 
 ## Rules
 
-- Do not add Go unit tests; add YAML fixtures under `controllers/testdata/`.
+- Do not add Go unit tests under `cmd/` or `controllers/`; test controller behavior with YAML fixtures under `controllers/testdata/`. CRD OpenAPI and CEL schema tests live in `api/v1alpha1/schema_test.go`.
 - Mutate reconciled CRs in memory and persist only via deferred `patch.Helper.Patch` in `Reconcile`.
 - Keep inline comment blocks to 3 lines and 300 characters or fewer.

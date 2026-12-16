@@ -6,6 +6,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.20.1
+  labels:
+    cluster.x-k8s.io/provider: bootstrap-nvke
+    cluster.x-k8s.io/v1beta2: v1alpha1
   name: nvkeconfigs.bootstrap.cluster.x-k8s.io
 spec:
   group: bootstrap.cluster.x-k8s.io
@@ -20,16 +23,26 @@ spec:
   versions:
   - additionalPrinterColumns:
     - description: Cluster
-      jsonPath: .metadata.labels['cluster.x-k8s.io/cluster-name']
+      jsonPath: .metadata.labels['cluster\.x-k8s\.io/cluster-name']
       name: Cluster
+      type: string
+    - description: Bootstrap identity type
+      jsonPath: .spec.bootstrapIdentity.type
+      name: Identity
+      type: string
+    - description: Reconciliation paused
+      jsonPath: .status.conditions[?(@.type=="Paused")].status
+      name: Paused
+      priority: 10
       type: string
     - description: Bootstrap data secret is created
       jsonPath: .status.initialization.dataSecretCreated
-      name: DataSecretCreated
+      name: Data secret created
       type: string
     - description: Name of Secret containing bootstrap data
       jsonPath: .status.dataSecretName
-      name: DataSecretName
+      name: Data secret name
+      priority: 10
       type: string
     - description: Time duration since creation of NVKEConfig
       jsonPath: .metadata.creationTimestamp
@@ -58,12 +71,666 @@ spec:
           metadata:
             type: object
           spec:
-            description: NVKEConfigSpec defines the desired state of NVKEConfig.
+            description: NVKEConfigSpec defines the desired state of NVKEConfig for
+              a worker Machine.
+            properties:
+              bootCommands:
+                description: |-
+                  bootCommands specifies commands to run very early in boot via the cloud-init bootcmd module.
+                  bootcmd runs on every boot; use cloud-init-per to run a bootcmd once, and put one-shot
+                  join commands in preBootstrapCommands.
+                items:
+                  maxLength: 10240
+                  minLength: 1
+                  type: string
+                maxItems: 1000
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+              bootstrapIdentity:
+                description: bootstrapIdentity selects and configures how kubelet
+                  authenticates for TLS bootstrap.
+                properties:
+                  dsxIMDS:
+                    description: dsxIMDS configures direct DSX IMDS bootstrap identity.
+                      Used when type is DSXIMDS.
+                    properties:
+                      audience:
+                        description: |-
+                          audience overrides the audience for the workload Kubernetes API.
+                          Defaults to the CAPI Cluster name.
+                        maxLength: 256
+                        minLength: 1
+                        type: string
+                      endpoint:
+                        description: |-
+                          endpoint is the IMDS base URL used by the exec plugin.
+                          Defaults to the controller configuration (http://169.254.169.254).
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                      execPluginPath:
+                        description: |-
+                          execPluginPath overrides the DSX IMDS exec plugin binary path.
+                          Defaults to the controller configuration (/opt/dsx/bin/dsx-imds-credential).
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                    type: object
+                  external:
+                    description: external configures an operator-supplied bootstrap
+                      kubeconfig. Used when type is External.
+                    properties:
+                      bootstrapKubeconfigPath:
+                        description: |-
+                          bootstrapKubeconfigPath is the required absolute path on the worker where
+                          the join process reads the bootstrap kubeconfig.
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                        x-kubernetes-validations:
+                        - message: bootstrapKubeconfigPath must be an absolute path
+                          rule: self.startsWith('/')
+                    required:
+                    - bootstrapKubeconfigPath
+                    type: object
+                  spire:
+                    description: spire configures SPIRE-backed bootstrap identity.
+                      Used when type is SPIRE.
+                    properties:
+                      agentConfigPath:
+                        description: |-
+                          agentConfigPath is the destination path for the generated SPIRE agent config file.
+                          Defaults to the controller configuration (/etc/spire-agent/agent.conf).
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                      execPluginPath:
+                        description: |-
+                          execPluginPath is the credential executable invoked by kubelet.
+                          Defaults to the controller configuration (/opt/spiffe/bin/k8s-spiffe-workload-jwt-exec-auth).
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                      jwt:
+                        description: jwt configures the JWT-SVID requested by the
+                          exec plugin.
+                        properties:
+                          audience:
+                            description: |-
+                              audience overrides the JWT audience for the workload Kubernetes API.
+                              Defaults to the CAPI Cluster name.
+                            maxLength: 256
+                            minLength: 1
+                            type: string
+                          hint:
+                            description: |-
+                              hint selects the bootstrap workload identity when multiple entries match.
+                              Defaults to the controller configuration (kubelet-bootstrap).
+                            maxLength: 256
+                            minLength: 1
+                            type: string
+                        type: object
+                      nodeAttestor:
+                        description: nodeAttestor configures how the host SPIRE agent
+                          authenticates to the SPIRE server.
+                        properties:
+                          joinToken:
+                            description: joinToken holds settings for the JoinToken
+                              node attestor.
+                            properties:
+                              ttl:
+                                description: ttl overrides the per-Machine join token
+                                  lifetime from the controller configuration.
+                                maxLength: 32
+                                type: string
+                                x-kubernetes-validations:
+                                - message: ttl must be a positive duration
+                                  rule: duration(self) > duration('0s')
+                            type: object
+                          pluginCmd:
+                            description: |-
+                              pluginCmd overrides the external attestor plugin binary path.
+                              Defaults to the controller configuration (/usr/local/lib/spire-agent/tpm_attestor_agent). Omit for JoinToken.
+                            maxLength: 512
+                            minLength: 1
+                            type: string
+                          type:
+                            description: 'type selects the node attestor: TPM or JoinToken.'
+                            enum:
+                            - TPM
+                            - JoinToken
+                            type: string
+                        required:
+                        - type
+                        type: object
+                        x-kubernetes-validations:
+                        - message: joinToken is only allowed when type is JoinToken
+                          rule: self.type == 'JoinToken' || !has(self.joinToken)
+                        - message: pluginCmd must be omitted when type is JoinToken
+                          rule: self.type != 'JoinToken' || !has(self.pluginCmd)
+                      serverAddress:
+                        description: |-
+                          serverAddress is the SPIRE server host and port (host:port).
+                          Defaults to the controller configuration.
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                      trustBundlePath:
+                        description: |-
+                          trustBundlePath is the destination on the worker for the initial PEM trust bundle.
+                          Defaults to the controller configuration (/etc/spire-agent/initial-trust-bundle.pem).
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                      trustBundleRef:
+                        description: trustBundleRef overrides the default SPIRE trust
+                          bundle with a Secret reference.
+                        properties:
+                          key:
+                            description: key is the key within the Secret's data map.
+                            maxLength: 256
+                            minLength: 1
+                            type: string
+                          name:
+                            description: name is the Secret name in the NVKEConfig's
+                              namespace.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                        required:
+                        - key
+                        - name
+                        type: object
+                      trustDomain:
+                        description: |-
+                          trustDomain is the SPIFFE trust domain.
+                          Defaults to the controller configuration.
+                        maxLength: 255
+                        minLength: 1
+                        type: string
+                      workloadAPIEndpoint:
+                        description: |-
+                          workloadAPIEndpoint is the Workload API socket used by the exec plugin.
+                          Defaults to the controller configuration (unix:///tmp/spire-agent/public/api.sock).
+                        maxLength: 512
+                        minLength: 1
+                        type: string
+                    required:
+                    - nodeAttestor
+                    type: object
+                  type:
+                    description: type selects the credential source for kubelet's
+                      first CSR.
+                    enum:
+                    - SPIRE
+                    - DSXIMDS
+                    - External
+                    type: string
+                required:
+                - type
+                type: object
+                x-kubernetes-validations:
+                - message: spire is required when type is SPIRE and forbidden otherwise
+                  rule: 'self.type == ''SPIRE'' ? has(self.spire) : !has(self.spire)'
+                - message: dsxIMDS is only allowed when type is DSXIMDS
+                  rule: self.type == 'DSXIMDS' || !has(self.dsxIMDS)
+                - message: external is required when type is External and forbidden
+                    otherwise
+                  rule: 'self.type == ''External'' ? has(self.external) : !has(self.external)'
+              diskSetup:
+                description: diskSetup specifies partition tables and filesystems
+                  to configure via cloud-init.
+                minProperties: 1
+                properties:
+                  filesystems:
+                    description: filesystems specifies the list of file systems to
+                      setup.
+                    items:
+                      description: Filesystem defines a file system to be created
+                        via cloud-init fs_setup.
+                      properties:
+                        device:
+                          description: device specifies the device name.
+                          maxLength: 256
+                          minLength: 1
+                          type: string
+                        extraOpts:
+                          description: extraOpts defines extra options to pass when
+                            creating the file system.
+                          items:
+                            maxLength: 256
+                            minLength: 1
+                            type: string
+                          maxItems: 100
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        filesystem:
+                          description: filesystem specifies the file system type.
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                        label:
+                          description: label specifies the file system label to be
+                            used.
+                          maxLength: 512
+                          minLength: 1
+                          type: string
+                        overwrite:
+                          description: overwrite defines whether to overwrite any
+                            existing filesystem.
+                          type: boolean
+                        partition:
+                          description: partition specifies the partition to use ("auto|any",
+                            "auto", "any", "none", or a partition number).
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                        replaceFS:
+                          description: replaceFS instructs cloud-init to replace a
+                            file system of the given type.
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                      required:
+                      - device
+                      - filesystem
+                      type: object
+                    maxItems: 100
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  partitions:
+                    description: partitions specifies the list of the partitions to
+                      setup.
+                    items:
+                      description: Partition defines how to create and layout a partition.
+                      properties:
+                        device:
+                          description: device is the name of the device.
+                          maxLength: 256
+                          minLength: 1
+                          type: string
+                        diskLayout:
+                          description: |-
+                            diskLayout specifies an ordered list of partitions, where each item defines the
+                            percentage of disk space and optional partition type for that partition.
+                            The sum of all partition percentages must not be greater than 100.
+                            Mutually exclusive with layout.
+                          items:
+                            description: PartitionSpec defines the size and optional
+                              type for a partition.
+                            properties:
+                              partitionType:
+                                description: |-
+                                  partitionType is the optional partition type (Linux, LinuxSwap, LinuxRAID,
+                                  LVM, Fat32, NTFS, LinuxExtended, or a full GPT partition GUID).
+                                maxLength: 36
+                                minLength: 1
+                                type: string
+                                x-kubernetes-validations:
+                                - message: partitionType must be one of Linux, LinuxSwap,
+                                    LinuxRAID, LVM, Fat32, NTFS, LinuxExtended or
+                                    a full GPT partition GUID
+                                  rule: self.matches('^(Linux|LinuxSwap|LinuxRAID|LVM|Fat32|NTFS|LinuxExtended|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$')
+                              percentage:
+                                description: percentage of disk that the partition
+                                  takes (1-100).
+                                format: int32
+                                maximum: 100
+                                minimum: 1
+                                type: integer
+                            required:
+                            - percentage
+                            type: object
+                          maxItems: 100
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: atomic
+                          x-kubernetes-validations:
+                          - message: the sum of all partition percentages must not
+                              be greater than 100
+                            rule: self.map(p, p.percentage).sum() <= 100
+                        layout:
+                          description: |-
+                            layout specifies the device layout.
+                            If true, a single partition is created for the entire device.
+                            If false, do not partition or ignore existing partitioning.
+                            Mutually exclusive with diskLayout.
+                          type: boolean
+                        overwrite:
+                          description: |-
+                            overwrite describes whether to skip checks and create the partition if a partition or filesystem is found on the device.
+                            Default is false.
+                          type: boolean
+                        tableType:
+                          description: 'tableType specifies the type of partition
+                            table: mbr or gpt.'
+                          enum:
+                          - mbr
+                          - gpt
+                          type: string
+                      required:
+                      - device
+                      type: object
+                      x-kubernetes-validations:
+                      - message: exactly one of the fields in [layout diskLayout]
+                          must be set
+                        rule: '[has(self.layout),has(self.diskLayout)].filter(x,x==true).size()
+                          == 1'
+                    maxItems: 100
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
+              files:
+                description: files specifies extra files to write via cloud-init write_files.
+                items:
+                  description: File defines the input for generating write_files in
+                    cloud-init.
+                  properties:
+                    append:
+                      description: append specifies whether to append Content to existing
+                        file if Path exists.
+                      type: boolean
+                    content:
+                      description: content is the actual content of the file.
+                      maxLength: 65536
+                      minLength: 1
+                      type: string
+                    contentFrom:
+                      description: contentFrom is a referenced source of content to
+                        populate the file.
+                      properties:
+                        secret:
+                          description: secret represents a Secret that should populate
+                            this file.
+                          properties:
+                            key:
+                              description: key is the key in the Secret's data map
+                                for this value.
+                              maxLength: 256
+                              minLength: 1
+                              type: string
+                            name:
+                              description: name of the Secret in the NVKEConfig's
+                                namespace to use.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - key
+                          - name
+                          type: object
+                      required:
+                      - secret
+                      type: object
+                    defer:
+                      description: |-
+                        defer determines whether writing the file is deferred until the cloud-init final stage,
+                        after users are created and packages are installed.
+                      type: boolean
+                    encoding:
+                      description: encoding specifies the encoding of the file contents.
+                      enum:
+                      - base64
+                      - gzip
+                      - gzip+base64
+                      type: string
+                    owner:
+                      description: owner specifies the ownership of the file, e.g.
+                        "root:root".
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    path:
+                      description: path specifies the full path on disk where to store
+                        the file.
+                      maxLength: 512
+                      minLength: 1
+                      type: string
+                    permissions:
+                      description: permissions specifies the permissions to assign
+                        to the file, e.g. "0640".
+                      maxLength: 16
+                      minLength: 1
+                      type: string
+                  required:
+                  - path
+                  type: object
+                  x-kubernetes-validations:
+                  - message: only one of content or contentFrom may be specified for
+                      a single file
+                    rule: '!(has(self.content) && has(self.contentFrom))'
+                maxItems: 200
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+                x-kubernetes-validations:
+                - message: duplicate non-append file paths are not allowed
+                  rule: self.all(x, (has(x.append) && x.append) || self.exists_one(y,
+                    (!has(y.append) || !y.append) && x.path == y.path))
+              mounts:
+                description: mounts specifies mount points to configure via cloud-init.
+                items:
+                  description: MountPoints defines input for generated mounts in cloud-init.
+                  items:
+                    maxLength: 512
+                    minLength: 1
+                    type: string
+                  maxItems: 100
+                  minItems: 1
+                  type: array
+                maxItems: 100
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+              nodeRegistration:
+                description: nodeRegistration holds worker kubelet and Node registration
+                  overrides.
+                properties:
+                  criSocket:
+                    description: |-
+                      criSocket overrides the container runtime socket path.
+                      Defaults to the controller configuration (unix:///var/run/containerd/containerd.sock).
+                    maxLength: 512
+                    minLength: 1
+                    type: string
+                  disableAfterJoin:
+                    description: |-
+                      disableAfterJoin controls whether bootstrap configures kubelet with registerNode: false
+                      after join succeeds so a deleted node does not re-register on reboot.
+                      Defaults to true.
+                    type: boolean
+                  kubeletExtraArgs:
+                    description: kubeletExtraArgs passes extra command-line arguments
+                      to kubelet.
+                    items:
+                      description: Arg represents a command-line argument with a name
+                        and a value.
+                      properties:
+                        name:
+                          description: name is the flag name without leading dashes.
+                          maxLength: 256
+                          minLength: 1
+                          type: string
+                        value:
+                          description: value is the flag value.
+                          maxLength: 1024
+                          minLength: 0
+                          type: string
+                      required:
+                      - name
+                      - value
+                      type: object
+                    maxItems: 100
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                    x-kubernetes-validations:
+                    - message: kubeletExtraArgs name must be unique
+                      rule: self.all(x, self.exists_one(y, x.name == y.name))
+                  name:
+                    description: name sets the Node object name. Defaults to the node
+                      hostname.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                type: object
+              ntp:
+                description: ntp specifies NTP configuration for cloud-init.
+                minProperties: 1
+                properties:
+                  enabled:
+                    description: enabled specifies whether NTP should be enabled.
+                    type: boolean
+                  servers:
+                    description: servers specifies which NTP servers to use.
+                    items:
+                      maxLength: 512
+                      minLength: 1
+                      type: string
+                    maxItems: 100
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
+              postBootstrapCommands:
+                description: postBootstrapCommands specifies commands to run after
+                  worker join succeeds in cloud-init runcmd.
+                items:
+                  maxLength: 10240
+                  minLength: 1
+                  type: string
+                maxItems: 1000
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+              preBootstrapCommands:
+                description: preBootstrapCommands specifies commands to run before
+                  worker join in cloud-init runcmd.
+                items:
+                  maxLength: 10240
+                  minLength: 1
+                  type: string
+                maxItems: 1000
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+              users:
+                description: users specifies extra users to create via cloud-init.
+                items:
+                  description: User defines the input for a generated user in cloud-init.
+                  properties:
+                    gecos:
+                      description: gecos specifies the gecos to use for the user.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    groups:
+                      description: groups specifies the additional groups for the
+                        user.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    homeDir:
+                      description: homeDir specifies the home directory to use for
+                        the user.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    inactive:
+                      description: inactive specifies whether to mark the user as
+                        inactive.
+                      type: boolean
+                    lockPassword:
+                      description: lockPassword specifies if password login should
+                        be disabled.
+                      type: boolean
+                    name:
+                      description: name specifies the user name.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    passwd:
+                      description: passwd specifies a hashed password for the user.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    passwdFrom:
+                      description: passwdFrom is a referenced source of passwd to
+                        populate the passwd.
+                      properties:
+                        secret:
+                          description: secret represents a Secret that should populate
+                            this password.
+                          properties:
+                            key:
+                              description: key is the key in the Secret's data map
+                                for this value.
+                              maxLength: 256
+                              minLength: 1
+                              type: string
+                            name:
+                              description: name of the Secret in the NVKEConfig's
+                                namespace to use.
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - key
+                          - name
+                          type: object
+                      required:
+                      - secret
+                      type: object
+                    primaryGroup:
+                      description: primaryGroup specifies the primary group for the
+                        user.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    shell:
+                      description: shell specifies the user's shell.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                    sshAuthorizedKeys:
+                      description: sshAuthorizedKeys specifies a list of ssh authorized
+                        keys for the user.
+                      items:
+                        maxLength: 2048
+                        minLength: 1
+                        type: string
+                      maxItems: 100
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    sudo:
+                      description: sudo specifies a sudo role for the user.
+                      maxLength: 256
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  type: object
+                  x-kubernetes-validations:
+                  - message: only one of passwd or passwdFrom may be specified for
+                      a single user
+                    rule: '!(has(self.passwd) && has(self.passwdFrom))'
+                maxItems: 100
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+            required:
+            - bootstrapIdentity
             type: object
           status:
             description: NVKEConfigStatus defines the observed state of NVKEConfig.
             properties:
               conditions:
+                description: conditions reports the current status of the NVKEConfig.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -124,22 +791,30 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               dataSecretName:
+                description: dataSecretName is the name of the Secret storing the
+                  rendered cloud-init user data.
                 maxLength: 253
                 minLength: 1
                 type: string
               initialization:
-                description: NVKEConfigInitializationStatus observes the NVKEConfig
-                  initialization contract.
+                description: initialization provides observations of the bootstrap
+                  initialization process.
                 minProperties: 1
                 properties:
                   dataSecretCreated:
+                    description: dataSecretCreated is true once the bootstrap data
+                      Secret has been created.
                     type: boolean
                 type: object
               observedGeneration:
+                description: observedGeneration is the latest generation observed
+                  by the controller.
                 format: int64
                 minimum: 1
                 type: integer
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true
