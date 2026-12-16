@@ -257,6 +257,8 @@ func download(ctx context.Context, client *http.Client, stall time.Duration, url
 		return true, fmt.Errorf("%w: %w", ErrUnavailable, cmp.Or(context.Cause(attempt), err))
 	}
 	defer resp.Body.Close()
+	// The headers arrived, so the body gets a full interval of its own.
+	timer.Reset(stall)
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound, http.StatusGone:

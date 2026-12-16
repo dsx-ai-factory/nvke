@@ -68,6 +68,16 @@ func newArchive(t *testing.T, names ...string) *archive {
 			case "headers":
 				<-r.Context().Done()
 				return
+			case "slow":
+				// Headers just inside the interval, then the body just inside a
+				// second one: neither phase stalls.
+				time.Sleep(200 * time.Millisecond)
+				w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+				time.Sleep(200 * time.Millisecond)
+				_, _ = w.Write(body)
+				return
 			case "body":
 				w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 				_, _ = w.Write(body[:1])
@@ -130,7 +140,7 @@ func lockedRun(t *testing.T, l *release.Lock, cache string, extra ...string) (*a
 		NewSigner: func(context.Context) (aptrepo.Signer, error) { return &aptrepotest.Signer{Key: []byte("marker")}, nil },
 		Log:       slog.New(slog.DiscardHandler),
 		RetryWait: time.Millisecond,
-		Stall:     100 * time.Millisecond,
+		Stall:     300 * time.Millisecond,
 	}
 	_, err := publish.Publish(context.Background(), deps, publish.Options{
 		Debs: debs, Out: out, Version: "v1.2.3", Arch: "amd64", PackagesDir: packagesDir, Lock: l, Cache: cache,
@@ -301,6 +311,17 @@ func TestPublishLockedStall(t *testing.T) {
 			assert.Equal(t, 2, a.hitsOf("bash"), "the stalled attempt is retried")
 		})
 	}
+}
+
+// Slow headers and a slow body are each within the interval, so one attempt
+// is enough.
+func TestPublishLockedSlowNotStalled(t *testing.T) {
+	a := newArchive(t, "bash")
+	a.hang = func(string, int) string { return "slow" }
+	l := lockOf(a, append(slices.Clone(ours), a.ubuntu("bash"))...)
+	_, _, err := lockedRun(t, l, t.TempDir())
+	require.NoError(t, err)
+	assert.Equal(t, 1, a.hitsOf("bash"))
 }
 
 func TestValidateLock(t *testing.T) {
