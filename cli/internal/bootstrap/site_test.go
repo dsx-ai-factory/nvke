@@ -151,7 +151,7 @@ printf '%s|%s|%s|%s\n' "$chart" "$PWD" "$KUBECONFIG" "$*" >> "$SYNC_LOG"
 	return f
 }
 
-// Run the actual entry point, checking the shared cleanup contract on every exit.
+// run calls SiteFromBundles and checks the cleanup contract that every exit shares.
 func (f *siteFixture) run(t *testing.T, provision func(context.Context, nvkedeploy.BundleDeployer) (string, error)) error {
 	t.Helper()
 	err := bootstrap.SiteFromBundles(f.ctx, f.selected, f.fetcher, f.config, io.Discard, provision)

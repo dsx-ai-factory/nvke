@@ -61,9 +61,8 @@ const (
 	// instead of SharedCNIConfDir.
 	IsolatedCNIConfDir = "/etc/containerd-nerdctl/net.d"
 
-	// createCleanupTimeout bounds each cleanup step: the diagnostics and the delete after a
-	// failed create, and the delete in WithSeedCluster. They run on a context
-	// detached from the caller's, so they need a stop of their own.
+	// createCleanupTimeout bounds each cleanup step that runs detached from the caller's context:
+	// the diagnostics and the delete after a failed create, and the delete in WithSeedCluster.
 	createCleanupTimeout = 2 * time.Minute
 )
 
@@ -338,9 +337,8 @@ func (e *Engine) create(ctx context.Context, cfg Config, kubeconfig string) (*Cl
 	return cluster, nil
 }
 
-// WithSeedCluster creates the seed cluster, calls use and deletes the cluster.
-// It fails without deleting a cluster that already exists. The caller keeps other runs from using the same cluster name.
-// kubeconfig must be a fresh absolute path in a private directory. cfg.KeepFailedCluster must be false.
+// WithSeedCluster creates the seed cluster, calls use and deletes the cluster. It fails on an existing cluster and leaves it in place.
+// kubeconfig must be a fresh absolute path in a private directory. The caller keeps other runs from using the same cluster name.
 func (e *Engine) WithSeedCluster(ctx context.Context, cfg Config, kubeconfig string, use func(*Cluster) error) (err error) {
 	if !filepath.IsAbs(kubeconfig) {
 		return fmt.Errorf("bootstrapengine: kubeconfig path %q is not absolute", kubeconfig)

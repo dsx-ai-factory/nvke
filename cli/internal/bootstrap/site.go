@@ -16,9 +16,9 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 )
 
-// SiteFromBundles verifies the bundles in selected, runs the seed and calls provision while the seed is running.
+// SiteFromBundles fetches the bundles in selected, runs the seed and calls provision while the seed is running.
 // When a management-plane bundle is selected, provision must return the provisioned site's kubeconfig.
-// SiteFromBundles deploys that bundle on the site after releasing the seed. The caller owns the site and its kubeconfig.
+// SiteFromBundles deploys that bundle on the site after deleting the seed. The caller owns the site and its kubeconfig.
 func SiteFromBundles(
 	ctx context.Context,
 	selected map[installmanifest.BundleType]installmanifest.BundleDescriptor,

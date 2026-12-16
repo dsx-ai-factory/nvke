@@ -53,7 +53,7 @@ func (r *dockerRunner) Run(ctx context.Context, env map[string]string, name stri
 	return (engine.ExecCommandRunner{}).Run(ctx, env, name, args...)
 }
 
-// The first Helmfile output proves the deploy is inside sync and holds the Lease.
+// helmfileOutput calls onStart at the first Helmfile output, which proves the deploy is inside sync and holds the Lease.
 type helmfileOutput struct {
 	io.Writer
 	once    sync.Once
