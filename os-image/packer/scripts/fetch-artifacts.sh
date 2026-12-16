@@ -163,6 +163,22 @@ fi
 if [[ -n "${OVN_STREAMS:-}" ]]; then
   publish_args+=(--ovn-streams "${OVN_STREAMS}")
 fi
+# PUBLISH_LOCKED=1 publishes the release lock's set (#2611): the rendered
+# metapackages join our debs, and main holds exactly the lock's set, its Ubuntu
+# packages fetched from the snapshot. Off until the build installs from the
+# suite (#2211). LOCK_DEB_CACHE keeps those debs across runs.
+if [[ "${PUBLISH_LOCKED:-0}" == 1 ]]; then
+  spec="${repo_root}/os-image/release/${UBUNTU_SERIES}.yaml"
+  make -C "${repo_root}/os-image" nfpm
+  nfpm_bin="${repo_root}/os-image/bin/nfpm-v$(make -s --no-print-directory -C "${repo_root}" print-NFPM_VERSION)/nfpm"
+  echo "rendering the metapackages (${spec})"
+  "${scratch}/nvke-os" render --spec "${spec}" --version "${version}" --out "${scratch}/render" --nfpm "${nfpm_bin}"
+  mv -- "${scratch}/render"/*.deb "${scratch}/"
+  publish_args+=(--lock "${spec%.yaml}.lock.yaml")
+  if [[ -n "${LOCK_DEB_CACHE:-}" ]]; then
+    publish_args+=(--cache "${LOCK_DEB_CACHE}")
+  fi
+fi
 rm -rf -- "${ARTIFACTS_DIR}/debs" "${ARTIFACTS_DIR}/nvke-agent.deb"
 echo "publishing suite nvke-${version} (${ARTIFACTS_DIR}/debs)"
 "${scratch}/nvke-os" publish "${publish_args[@]}"
