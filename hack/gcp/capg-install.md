@@ -201,7 +201,7 @@ OVN-Kubernetes needs the VM's address and default route on an Open vSwitch bridg
    pgrep -af '[o]vs-bridge.sh run'
    ```
 
-   If a process is running, don't start another move or rollback. If it exited without a final entry, inspect the log and the current state before taking further action. Don't bootstrap with an unverified network.
+   If a process is running, don't start another move or rollback. If it exited without a final entry, copy `/var/log/nvke-gcp-ovs-bridge.log` to another file, because the next `apply` overwrites it. Then run `ovs-bridge.sh rollback`. If it stops with `nothing to roll back`, the helper exited before it changed the network configuration. Otherwise, judge the result as step 2 describes for a `rollback` that you run yourself. This recovery hasn't been verified either. Don't bootstrap with an unverified network.
 
    **If SSH remains unavailable**, check the tunnel and VM status from your workstation. Serial port output can show boot messages, but the helper writes its log only on the VM. This guide has no tested procedure for repairing the network without access to the VM.
 

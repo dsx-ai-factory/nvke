@@ -398,7 +398,7 @@ The request describes the infrastructure in three places. The top-level `infra.c
 
    The command prints the cluster's ID and returns at once. Provisioning continues in the background.
 
-2. Repeat the following command until NVKE reports the cluster as provisioned. If progress stalls, [check the controller and CAPG logs](#if-provisioning-stalls) before submitting another request.
+2. Repeat the following command until the `STATUS` column reads `Provisioned`. If the status stays `Provisioning`, [check the controller and CAPG logs](#if-provisioning-stalls) before submitting another request.
 
    ```bash
    nvkectl get clusters
@@ -426,7 +426,7 @@ The request describes the infrastructure in three places. The top-level `infra.c
 
 ## Install Cilium
 
-Run Helm on the management VM and target the workload cluster explicitly. Check these four settings against the [Cilium guide for clusters without kube-proxy](https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/).
+Run Helm on the management VM and target the workload cluster explicitly. With `WL_KUBECONFIG` empty, `kubectl` and Helm would use `KUBECONFIG`, which points to the management cluster. The commands in steps 1 and 3 fail with an error in that case. Check these four settings against the [Cilium guide for clusters without kube-proxy](https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/).
 
 | Cilium must | Chart value | Why |
 |---|---|---|
@@ -438,7 +438,7 @@ Run Helm on the management VM and target the workload cluster explicitly. Check 
 1. Read the API server's address from the cluster.
 
    ```bash
-   ENDPOINT="$(kubectl --kubeconfig "$WL_KUBECONFIG" -n kube-system get cm kubeadm-config \
+   ENDPOINT="$(kubectl --kubeconfig "${WL_KUBECONFIG:?}" -n kube-system get cm kubeadm-config \
      -o jsonpath='{.data.ClusterConfiguration}' | awk '$1 == "controlPlaneEndpoint:" {print $2}')"
    echo "$ENDPOINT"
    ```
@@ -460,7 +460,7 @@ Run Helm on the management VM and target the workload cluster explicitly. Check 
    ```bash
    helm install cilium "cilium-<CILIUM_VERSION>.tgz" --namespace kube-system -f cilium-values.yaml \
      --set k8sServiceHost="${ENDPOINT%:*}" --set k8sServicePort="${ENDPOINT##*:}" \
-     --kubeconfig "$WL_KUBECONFIG"
+     --kubeconfig "${WL_KUBECONFIG:?}"
    ```
 
    Helm sends the manifests to the workload API. Each node then pulls images through Cloud NAT and runs a Cilium agent. The exact set of pods, including Envoy, depends on the chart version and your values.
@@ -548,14 +548,15 @@ The controller initiates the connection to each node agent. If the first call ar
    nvkectl get clusters
    ```
 
-3. On your **workstation**, set `PROJECT` and `CLUSTER` to the same values you used above. Check for remaining instances and forwarding rules.
+3. On your **workstation**, set `PROJECT` and `CLUSTER` to the same values you used above. Before you remove the management VM, check that none of the cluster's resources is left.
 
    ```bash
-   gcloud --project "$PROJECT" compute instances list --filter="name~^$CLUSTER-"
-   gcloud --project "$PROJECT" compute forwarding-rules list --filter="name~^$CLUSTER-"
+   for kind in instances disks addresses forwarding-rules backend-services health-checks instance-groups; do
+     gcloud --project "${PROJECT:?}" compute "$kind" list --filter="name~^${CLUSTER:?}-" --format='value(name)'
+   done
    ```
 
-   Neither command should list a matching resource. These checks cover only instances and forwarding rules. Check the project's disks, addresses, backend services, health checks, and instance groups for leftovers before removing the management VM.
+   The loop prints the name of each resource that is left, and no name when the delete removed them all. It stops with an error if `PROJECT` or `CLUSTER` isn't set. `gcloud` can warn that the filter key `name` was not present in any resource. That warning means the project has no resource of that kind.
 
 4. Back on the **management VM**, remove the workload kubeconfig.
 
@@ -565,7 +566,13 @@ The controller initiates the connection to each node agent. If the first call ar
 
 ## If provisioning stalls
 
-If `nvkectl get clusters` stays at “Waiting for a control plane node to be ready to join,” determine whether CAPG created the VM and whether the controller can reach its agent. These checks help locate the failure. Recovery depends on the cause.
+If `STATUS` stays `Provisioning` well past three minutes, read the cluster's conditions on the management VM.
+
+```bash
+nvkectl get clusters "$CLUSTER" -o yaml
+```
+
+The `provisioning` condition's message names what the controller is waiting for, such as `Waiting for a control plane node to be ready to join`. Then determine whether CAPG created the VMs and whether the controller can reach each node's agent. These checks help locate the failure. Recovery depends on the cause.
 
 | Look at | Command | Tells you |
 |---|---|---|
