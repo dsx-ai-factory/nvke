@@ -56,13 +56,14 @@ message FileExistsPreflightCheck {
 
 ### `check_cloud_init_status` behavior
 
-The agent runs `cloud-init status` and interprets output:
+The agent runs `cloud-init status --long` and interprets output:
 
 | Output | Agent `status` | Caller action |
 |--------|----------------|---------------|
-| contains `status: done` | `ready` | Proceed |
-| contains `status: running` | `notready` | Poll / retry |
-| contains `status: error` | `error` | Fail (permanent) |
+| `status: done` | `ready` | Proceed |
+| `status: running` | `notready` | Poll / retry |
+| `status: disabled` | `ready` / `notready` / `error` | Inspects `/run/cloud-init/status.json` and `/run/cloud-init/result.json`: `ready` only when this boot finished `modules-final` (`stage: null`, `modules-final.finished` set) with no fatal errors; `error` if fatal errors were recorded; otherwise `notready` |
+| `status: error` | `error` | Fail (`error` status; controller surfaces an ordinary error to Temporal) |
 
 The result name is always `cloud-init-status`.
 
@@ -171,8 +172,11 @@ The controller calls this RPC from the `NodePreflight` Temporal activity in
 
 1. **`GetAgentVersion`** — confirms the agent process is reachable and returns
    its version.
-2. **Version gate** — agents older than `v0.1.24` skip strict preflight (no
-   `CheckCloudInitStatus` support) and treat reachability as sufficient.
+2. **Version gate** — for cloud-init-only `ExecuteNodePreflight` requests (no
+   `checks` or `kubeadm_preflight`), agents older than `v0.25.0` run the
+   controller's embedded `node-preflight-cloud-init.sh` fallback script over
+   `ExecuteScript` so older node agents get the same `cloud-init status` and
+   `status: disabled` disambiguation as `v0.25.0+` native `ExecuteNodePreflight`.
 3. **`ExecuteNodePreflight`** — typically with `check_cloud_init_status: {}`
    (CAPD/docker-machine nodes may use a sentinel `file_exists` check instead;
    see `nodePreflightRequestForNode` in that activity).
