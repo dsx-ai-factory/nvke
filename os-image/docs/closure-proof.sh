@@ -120,8 +120,9 @@ case "${ROOTS}" in
 esac
 # shellcheck disable=SC2086 # one word per package name
 apt-get install -y -qq ${WANT} >/dev/null
-# Installing a package that is already installed does not change its mark, so a
-# root that the installer had put on the image stays auto.
+# apt-get install marks an installed, up-to-date package manual, but a package the
+# install upgrades keeps its auto mark. So the roots listed here are the ones the
+# install upgraded, which depends on how far the image lags the archive.
 STILL_AUTO=$(comm -12 <(echo "${WANT}") <(apt-mark showauto | sort -u) | tr '\n' ' ')
 echo "roots that apt-get install left auto: ${STILL_AUTO:-none}"
 # shellcheck disable=SC2086
@@ -173,7 +174,11 @@ case "${VARIANT}" in
   bare3)
     expect present "linux-image-${RUNNING}" "the running kernel: apt always keeps it"
     expect absent linux-image-5.0.0-1-generic "neither running nor the newest other kernel"
-    expect absent linux-image-7.0.0-1-generic "neither running nor the newest other kernel"
+    if [[ "${ROOTS}" == lock ]]; then
+      expect absent linux-image-7.0.0-1-generic "neither running nor the newest other kernel: 99 is"
+    else
+      expect present linux-image-7.0.0-1-generic "the newest other kernel: 99 is not installed"
+    fi
     ;;
 esac
 

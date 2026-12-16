@@ -61,24 +61,27 @@ Three findings change the cutover.
 ### The base alone is not enough
 
 With `ROOTS=base`, which is "mark everything auto, install `nvke-node-base`,
-autoremove", the step removes the bootloader and layout packages and the spec's
-kernel, none of which the base needs. The step has to install everything the lock
-requests for the layout, or the base has to name them. The `lock` runs install the
+autoremove", the step removes the bootloader and layout stand-ins, which the base
+does not need. This control does not install the spec's kernel, so it shows
+nothing about removing it: the script asserts only that it is absent. The step
+has to install everything the lock requests for the layout, or the base has to
+name them. The `lock` runs install the
 base, the kernel, the two stand-ins and the required set.
 
 In the control no required package was removed on either image. The `lock` runs
 install the required set as roots, so the result does not depend on how far apt's
 own protection of `Essential` and `Priority: required` packages reaches.
 
-### Installing a root does not mark it manual
+### A root that the install upgrades stays auto
 
-`apt-get install <package>` does not change the mark of a package that is already
-installed. In the `lock` runs these roots stayed auto after the install:
-`dpkg`, `libc-bin`, `mount`, `perl-base`, `tar` and `util-linux` on both images,
-`bsdutils` on 24.04, `login`, `login.defs` and `passwd` on 26.04, and
-`linux-image-nvidia` when the installer had already put the flavor metapackage on
-the image. A new package is marked manual, which is why the `bare3` run did not
-list `linux-image-nvidia`.
+`apt-get install <package>` sets an installed, up-to-date auto package to manual:
+`apt` prints "set to manually installed". A package the install upgrades keeps its
+auto mark. In the `lock` runs these roots stayed auto after the install, and the
+list depends on how far the container image lags the archive: `dpkg`, `perl-base`
+and `linux-image-nvidia` on 24.04 today, among others. `linux-image-nvidia` is the
+one that matters most: the installer had put the flavor metapackage on the image,
+and the base's version upgrades it. A new package is marked manual, which is why
+the `bare3` run did not list `linux-image-nvidia`.
 
 So step 2 is install, then `apt-mark manual <every root>`. After that the script
 checks that the manual set is exactly the requested roots. Without it, the spec's
@@ -114,8 +117,8 @@ with `linux-image-5.0.0-1-generic`.
 
 The case that matters is the build VM's. The installer's NVIDIA kernel is the
 running one, and it is installed behind `linux-image-nvidia`. The base brings the
-locked version. The running kernel stays, because it is booted, and so does the
-old flavor's metapackage. The ISO's `linux-generic` kernel is the other family: it
+locked version. The running kernel stays, because it is booted. The metapackage is
+the same `linux-image-nvidia`, now at the locked version. The ISO's `linux-generic` kernel is the other family: it
 never boots, and `purge_generic_kernel` already purges it by exact name.
 
 ## What the cutover has to do
@@ -127,13 +130,19 @@ never boots, and `purge_generic_kernel` already purges it by exact name.
   `linux-*` packages before the base is installed, install the base, then purge
   the recorded kernel packages that the lock does not need. Derive the list from
   dpkg, not from a flavor name, so it also covers the Apple-silicon
-  `linux-generic` override. This keeps what `purge_generic_kernel` does today, and
-  its guard against purging the running kernel.
-- **Purge last.** In the build VM the installer's NVIDIA kernel is the running
-  one, and purging it removes `/lib/modules/<release>`, so a module loaded after
-  that, such as by `modprobe`, would fail. This is reasoned, not run here. The
-  purge belongs after every other package step and before the cache cleanup and
-  trim. The current `purge_generic_kernel` runs in the same place.
+  `linux-generic` override. Two kernels are in play, and they differ:
+  - The ISO's never-booted `linux-generic` family. Purging it is what
+    `purge_generic_kernel` does today, behind its guard against purging a running
+    generic kernel.
+  - The installer's NVIDIA kernel, which is the running one in the build VM. The
+    closure step keeps it, as the runs show, so either it stays in the image, and
+    verify reports it as foreign, or the cutover purges it. That is open: see
+    below.
+- **Purge last.** If the running kernel is purged, that removes
+  `/lib/modules/<release>`, so a module loaded after that, such as by `modprobe`,
+  would fail. This is reasoned, not run here. The purge belongs after every other
+  package step and before the cache cleanup and trim. The current
+  `purge_generic_kernel` runs in the same place.
 - **Do not rely on `Section: metapackages`.** `01autoremove` lists that section
   under `Never-MarkAuto-Sections`, which stops apt from marking a package auto as
   a side effect of an install. It does not stop `apt-mark auto`: on both apt
@@ -147,7 +156,9 @@ never boots, and `purge_generic_kernel` already purges it by exact name.
   holds only as a recommendation would be missing from the image. That is a
   larger risk than leftovers. The reverse also holds: apt keeps an installer
   leftover that an installed package recommends
-  (`APT::AutoRemove::RecommendsImportant`), and the `bc` case shows it. Where the
+  (`APT::AutoRemove::RecommendsImportant`). The `bc` case does not show that: `bc`
+  is not on the image, and step 5 installs it as a recommendation. A review of
+  this page saw a leftover kept that way. Where the
   lock does not hold such a package, observe-mode verify reports it as foreign.
   The script does not run a case with Recommends off or with
   `RecommendsImportant=false`.
@@ -164,6 +175,14 @@ the build VM is running it. **That item is still open.**
   above, not run.
 - It does not run in a VM. The Packer bake or a cloud image is where the running
   NVIDIA kernel, at the installer's version, is replaced by the locked version.
+- Purging the running kernel is blocked by default. `linux-base`'s
+  `linux-check-removal`, which the kernel's prerm runs, aborts the removal of the
+  running kernel unless `DEBIAN_FRONTEND=noninteractive` is set: its "Abort kernel
+  removal?" question defaults to true. I confirmed that text and the check in
+  `linux-base` on both images. `provision.sh` runs plain `sudo apt-get`, and the
+  Packer `environment_vars` do not set it, so the purge would most likely fail the
+  bake. The cutover has to pass it through `sudo` (`sudo DEBIAN_FRONTEND=noninteractive
+  apt-get ...`) or preseed the answer. This was not run.
 - FDE is not covered. A LUKS image rebuilds its initramfs when the kernel
   changes, and that is the part of first boot that must stay unchanged.
 - The bootloader and layout packages are stood in for by `efibootmgr` and
