@@ -18,6 +18,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/os-image/internal/lock"
 	"github.com/dsx-ai-factory/nvke/os-image/internal/lock/apt"
 	"github.com/dsx-ai-factory/nvke/os-image/internal/release"
+	"github.com/dsx-ai-factory/nvke/os-image/internal/runner"
 )
 
 // LockCommand resolves a release spec with apt and writes its lock, or with
@@ -68,7 +69,7 @@ func runLock(c *cli.Context) error {
 	}
 	o := lock.Options{
 		Root: c.String("root"), Archive: lock.DefaultArchive, Snapshot: c.String("snapshot"),
-		Debs: debs, Resolver: apt.Resolver{}, Image: image, Archs: c.StringSlice("arch"),
+		Debs: debs, Resolver: apt.Resolver{Run: runner.Exec{}}, Image: image, Archs: c.StringSlice("arch"),
 	}
 
 	if c.Bool("check") {
@@ -176,7 +177,7 @@ func indexDebs(c *cli.Context) (map[string][]string, error) {
 		if !ok || origin == "" || dir == "" {
 			return nil, oserr.New(oserr.CodeUsage, "--debs %q: want origin=dir, such as local/nvke=out/debs", arg)
 		}
-		stanzas, err := apt.IndexDebs(c.Context, filepath.Clean(dir))
+		stanzas, err := apt.IndexDebs(c.Context, runner.Exec{}, filepath.Clean(dir))
 		if err != nil {
 			return nil, err
 		}

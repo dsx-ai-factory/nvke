@@ -6,6 +6,7 @@ package apt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +19,7 @@ import (
 
 	oserr "github.com/dsx-ai-factory/nvke/os-image/internal/errors"
 	"github.com/dsx-ai-factory/nvke/os-image/internal/lock"
+	"github.com/dsx-ai-factory/nvke/os-image/internal/runner"
 )
 
 const sum = "ecdb6e87f94d9a9c5aa51e89c8b635b1f364476f318a92782b46542407627745"
@@ -102,6 +104,61 @@ func TestOpenFailsOnAnUnreachableSource(t *testing.T) {
 	assert.Equal(t, oserr.CodeSnapshotExpired, code(t, err))
 }
 
+// fakeApt answers apt-get --version, and fails args[1] (update or install)
+// with fail.
+func fakeApt(fail error) runner.Func {
+	return func(ctx context.Context, c runner.Cmd) ([]byte, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if c.Args[0] == "--version" {
+			return []byte("apt 3.2.1 (amd64)\n"), nil
+		}
+		return []byte("Reading package lists...\n"), fail
+	}
+}
+
+func TestOpenFake(t *testing.T) {
+	local := []lock.Source{{Origin: "local/nvke", Stanzas: []string{pkg("nvke-agent", "1", "")}}}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	tests := []struct {
+		name string
+		ctx  context.Context
+		run  runner.Func
+		want oserr.Code
+	}{
+		{"apt-get not on PATH", context.Background(), func(context.Context, runner.Cmd) ([]byte, error) {
+			return nil, fmt.Errorf("running apt-get: %w", &exec.Error{Name: "apt-get", Err: exec.ErrNotFound})
+		}, oserr.CodeUnsupported},
+		{"update fails", context.Background(), fakeApt(errors.New("exit status 100")), oserr.CodeUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Resolver{Run: tt.run}.Open(tt.ctx, "amd64", local)
+			assert.Equal(t, tt.want, code(t, err))
+		})
+	}
+	_, err := Resolver{Run: fakeApt(nil)}.Open(cancelled, "amd64", local)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestResolveFake(t *testing.T) {
+	s := &session{run: fakeApt(fmt.Errorf("running apt-get: %w: E: Unable to locate package x", &exec.ExitError{})), root: t.TempDir()}
+	_, err := s.Resolve(context.Background(), []string{"x"})
+	assert.Equal(t, oserr.CodeLockUnresolvable, code(t, err))
+	assert.Contains(t, err.Error(), "Unable to locate package x", "apt's stderr is reported")
+
+	s.run = fakeApt(errors.New("broken pipe"))
+	_, err = s.Resolve(context.Background(), []string{"x"})
+	assert.Equal(t, oserr.CodeInternal, code(t, err))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = s.Resolve(ctx, []string{"x"})
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
 func TestUpdateError(t *testing.T) {
 	status := http.StatusNotFound
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -130,6 +187,9 @@ func TestUpdateError(t *testing.T) {
 func TestListPrefix(t *testing.T) {
 	assert.Equal(t, "snapshot.ubuntu.com_ubuntu_20261119T000000Z_", listPrefix("https://snapshot.ubuntu.com/ubuntu/20261119T000000Z"))
 	assert.Equal(t, "_tmp_root_repos_3_", listPrefix("file:/tmp/root/repos/3"))
+	// apt quotes its bad set, such as _ and ~, and spaces.
+	assert.Equal(t, "_tmp_a%5fb%7ec%20d_repos_3_", listPrefix("file:/tmp/a_b~c d/repos/3"))
+	assert.Equal(t, "mirror.example:8080_doca_", listPrefix("https://mirror.example:8080/doca/"))
 }
 
 func TestIndexDebs(t *testing.T) {
@@ -146,7 +206,7 @@ func TestIndexDebs(t *testing.T) {
 	out, err := exec.Command("dpkg-deb", "--build", "--root-owner-group", build, filepath.Join(dir, "nvke-agent_1.0_amd64.deb")).CombinedOutput()
 	require.NoError(t, err, string(out))
 
-	got, err := IndexDebs(context.Background(), dir)
+	got, err := IndexDebs(context.Background(), runner.Exec{}, dir)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "nvke-agent", lock.Field(got[0], "Package"))
@@ -154,11 +214,11 @@ func TestIndexDebs(t *testing.T) {
 	assert.Equal(t, "./nvke-agent_1.0_amd64.deb", lock.Field(got[0], "Filename"))
 	assert.Len(t, lock.Field(got[0], "SHA256"), 64)
 
-	_, err = IndexDebs(context.Background(), t.TempDir())
+	_, err = IndexDebs(context.Background(), runner.Exec{}, t.TempDir())
 	assert.Equal(t, oserr.CodeInputMissing, code(t, err))
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "broken_1_amd64.deb"), []byte("not a deb"), 0o644))
-	_, err = IndexDebs(context.Background(), dir)
+	_, err = IndexDebs(context.Background(), runner.Exec{}, dir)
 	assert.Equal(t, oserr.CodeUsage, code(t, err))
 	assert.Contains(t, err.Error(), "broken_1_amd64.deb is not a readable deb")
 }

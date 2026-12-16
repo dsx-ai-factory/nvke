@@ -292,9 +292,12 @@ make -C os-image lock-check SERIES=26.04            # what CI runs
   only: apt verifies the archive by its signature.
 - CI runs `lock-check` in every non-FDE image leg, for that leg's series and
   architecture, after the bake has built the debs. When it fails, the leg
-  relocks its architecture and uploads `release-lock-<series>-<arch>`. If the
-  inputs changed, that lock holds only the leg's architecture: copy it into
-  `release/` and relock the other architecture locally to finish it.
+  relocks its architecture and uploads `release-lock-<series>-<arch>`. That
+  lock refreshes only the leg's architecture: copy it into `release/` and
+  relock the other architecture locally to finish it.
+- A spec or component lock change never reaches that step. The gate tests in
+  `validate-packer` fail first and no leg builds, so relock it locally with
+  `make -C os-image lock SERIES=<ver>` on each architecture's host.
 
 ## Compatibility
 

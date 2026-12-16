@@ -844,8 +844,8 @@ jobs:
         run: make -C os-image lock-check SERIES="${UBUNTU_RELEASE%.*}" LOCK_ARCHS="${LOCK_ARCH}"
 
       # On a stale lock, relock this architecture from the same debs and
-      # upload it, since they build only on their own architecture. After an
-      # input change it holds this architecture only; relock the other locally.
+      # upload it, since they build only on their own architecture. A spec or
+      # component lock change fails validate-packer first, so relock that locally.
       - name: Relock this architecture
         id: relock
         if: failure() && steps.lock-check.outcome == 'failure'

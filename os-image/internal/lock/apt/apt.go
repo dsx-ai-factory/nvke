@@ -25,10 +25,13 @@ import (
 
 	oserr "github.com/dsx-ai-factory/nvke/os-image/internal/errors"
 	"github.com/dsx-ai-factory/nvke/os-image/internal/lock"
+	"github.com/dsx-ai-factory/nvke/os-image/internal/runner"
 )
 
 // Resolver runs apt-get from PATH.
 type Resolver struct {
+	// Run runs apt-get; nil is runner.Exec.
+	Run runner.Runner
 	// Client fetches InRelease to tell an expired snapshot from an outage.
 	Client *http.Client
 }
@@ -37,14 +40,27 @@ var _ lock.Resolver = Resolver{}
 
 // Open writes a scratch root for sources and runs apt-get update in it.
 func (r Resolver) Open(ctx context.Context, arch string, sources []lock.Source) (lock.Session, error) {
-	if _, err := exec.LookPath("apt-get"); err != nil {
+	run := r.Run
+	if run == nil {
+		run = runner.Exec{}
+	}
+	version, err := run.Run(ctx, runner.Cmd{Name: "apt-get", Args: []string{"--version"}})
+	switch {
+	case errors.Is(err, exec.ErrNotFound):
 		return nil, oserr.New(oserr.CodeUnsupported, "apt-get is not on PATH; nvke-os lock runs in the target series' image (make -C os-image lock)")
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case err != nil:
+		return nil, oserr.Wrap(oserr.CodeInternal, err, "reading apt's version")
 	}
 	root, err := os.MkdirTemp("", "nvke-os-lock-")
 	if err != nil {
 		return nil, oserr.Wrap(oserr.CodeInternal, err, "creating the scratch root")
 	}
-	s := &session{root: root, arch: arch, origins: map[string]string{}, pinned: map[string]string{}}
+	s := &session{run: run, root: root, arch: arch, origins: map[string]string{}, pinned: map[string]string{}}
+	if f := strings.Fields(string(version)); len(f) > 1 {
+		s.version = f[1]
+	}
 	if err := s.write(sources); err != nil {
 		_ = s.Close()
 		return nil, oserr.Wrap(oserr.CodeInternal, err, "writing the scratch root")
@@ -57,14 +73,6 @@ func (r Resolver) Open(ctx context.Context, arch string, sources []lock.Source) 
 	if err := s.load(); err != nil {
 		_ = s.Close()
 		return nil, oserr.Wrap(oserr.CodeInternal, err, "reading apt's lists")
-	}
-	out, err := exec.CommandContext(ctx, "apt-get", "--version").Output()
-	if err != nil {
-		_ = s.Close()
-		return nil, oserr.Wrap(oserr.CodeInternal, err, "reading apt's version")
-	}
-	if f := strings.Fields(string(out)); len(f) > 1 {
-		s.version = f[1]
 	}
 	return s, nil
 }
@@ -105,6 +113,7 @@ func (r Resolver) updateError(ctx context.Context, sources []lock.Source, out []
 }
 
 type session struct {
+	run                 runner.Runner
 	root, arch, version string
 	// origins maps the start of a list file's name to its source's origin.
 	origins map[string]string
@@ -211,15 +220,29 @@ func writeFlat(dir string, src lock.Source) error {
 	return os.WriteFile(filepath.Join(dir, "Release"), []byte(release), 0o644)
 }
 
-// listPrefix is how apt names list files for uri: the URI without its scheme,
-// every slash an underscore.
+// listPrefix is how apt names list files for uri (URItoFileName): the URI
+// without its scheme, quoted, then every slash an underscore.
 func listPrefix(uri string) string {
 	if _, rest, ok := strings.Cut(uri, "://"); ok {
 		uri = rest
 	} else {
 		uri = strings.TrimPrefix(uri, "file:")
 	}
-	return strings.ReplaceAll(strings.TrimSuffix(uri, "/"), "/", "_") + "_"
+	return strings.ReplaceAll(quote(strings.TrimSuffix(uri, "/")), "/", "_") + "_"
+}
+
+// quote is apt's QuoteString with URItoFileName's bad set.
+func quote(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c <= 0x20 || c >= 0x7f || strings.IndexByte(`\|{}[]<>"^~_=!@#$%&*`, c) >= 0 {
+			fmt.Fprintf(&b, "%%%02x", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // config is the whole of apt's configuration for a session. APT_CONFIG is
@@ -246,9 +269,10 @@ Debug::NoLocking "true";
 
 // apt runs an apt command against the scratch root.
 func (s *session) apt(ctx context.Context, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, append([]string{"-q"}, args...)...)
-	cmd.Env = append(os.Environ(), "APT_CONFIG="+filepath.Join(s.root, "apt.conf"), "DEBIAN_FRONTEND=noninteractive", "LC_ALL=C")
-	return cmd.CombinedOutput()
+	return s.run.Run(ctx, runner.Cmd{
+		Name: name, Args: append([]string{"-q"}, args...),
+		Env: append(os.Environ(), "APT_CONFIG="+filepath.Join(s.root, "apt.conf"), "DEBIAN_FRONTEND=noninteractive", "LC_ALL=C"),
+	})
 }
 
 // load indexes every Packages list apt fetched.
@@ -317,7 +341,7 @@ func (s *session) Resolve(ctx context.Context, names []string) ([]lock.Resolved,
 		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			return nil, oserr.New(oserr.CodeLockUnresolvable, "apt cannot install the request:\n%s", tail(out))
+			return nil, oserr.Wrap(oserr.CodeLockUnresolvable, err, "apt cannot install the request:\n%s", tail(out))
 		}
 		return nil, oserr.Wrap(oserr.CodeInternal, err, "running apt-get")
 	}
