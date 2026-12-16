@@ -322,10 +322,12 @@ nvke-os render --spec os-image/release/26.04.yaml --version "$(git describe --ta
   - each group is pinned to the render's own version, so the base never
     upgrades without its groups.
 - **Conflicts** are the spec's `conflicts`, as written.
-- **Section.** The base is `metapackages`, which apt never marks auto
-  (`Never-MarkAuto-Sections`), so the closure step cannot make the OS
-  removable ([closure proof](https://github.com/dsx-ai-factory/nvke/pull/2768)).
-  A group is `admin`, so a group the base drops is autoremoved.
+- **Section.** The base is `metapackages`, as Ubuntu's are, and a group is
+  `admin`, so a group the base drops is autoremoved. The section does not keep
+  the base manual: apt 2.8 and 3.2 still mark a `metapackages` package auto
+  when another package pulls it in. The closure step installs the base by
+  name, which marks it manual
+  ([closure proof](https://github.com/dsx-ai-factory/nvke/pull/2768)).
 - **Version.** `--version` is `git describe` output, turned into a Debian
   version as `agent/Makefile` does: a `v` tag loses its `v`, and a bare commit
   becomes `0.0.0-<commit>`. A pre-release tag's hyphen becomes `~`, so

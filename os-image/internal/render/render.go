@@ -38,9 +38,9 @@ const (
 type Package struct {
 	Name    string
 	Version string
-	// Section is metapackages for the base, which apt never marks auto
-	// (Never-MarkAuto-Sections), and admin for a group, so a group the base
-	// drops can be autoremoved.
+	// Section is metapackages for the base, as Ubuntu's are, and admin for a
+	// group, so a group the base drops can be autoremoved. The section doesn't
+	// keep the base manual; installing it by name does.
 	Section     string
 	Description string
 	Depends     []string
