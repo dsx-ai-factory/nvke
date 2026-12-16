@@ -104,6 +104,13 @@ func TestPerformanceArchive(t *testing.T) {
 		if !strings.HasSuffix(msg.Title, want) || strings.Contains(msg.Body, "var-kpi_run_id="+r.ID) != (i == 0 || i == 6) || !strings.Contains(msg.Body, "https://grid.example.org/dashboard-groups/scale/scale-forge-1.37/tabs/nvke-e2e-suite") || strings.Contains(msg.Body, "private") {
 			t.Errorf("%s: %+v", r.ID, msg)
 		}
+		if want == "failed" && r.FailureStage != "" {
+			if !strings.Contains(msg.Body, "Failure stage · "+r.FailureStage+"\n") {
+				t.Errorf("%s: missing failure stage in %q", r.ID, msg.Body)
+			}
+		} else if strings.Contains(msg.Body, "Failure stage") {
+			t.Errorf("%s: unexpected failure stage in %q", r.ID, msg.Body)
+		}
 		if i == 0 {
 			for _, fragment := range []string{"Workers · 50", "Duration · 5m0s", "NVKE · v1", "var-recipe=scale%2Ftest", "GitHub Run #42"} {
 				if !strings.Contains(msg.Body, fragment) {

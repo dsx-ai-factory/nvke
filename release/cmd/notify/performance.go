@@ -224,6 +224,9 @@ func (r performanceRun) fields(result *qualification.Result, state types.SpecSta
 	add("NVKE", result.Spec.Version)
 	add("Kubernetes", cmp.Or(r.Kubernetes.Version, stream.Capabilities["kube"]))
 	add("Recipe", r.Recipe)
+	if r.outcome(state) == "failed" {
+		add("Failure stage", r.FailureStage)
+	}
 	for _, v := range r.Env.Resolved {
 		if v.Name == "NODE_COUNT" {
 			if count, err := strconv.Atoi(v.Value); err == nil && count > 0 {
