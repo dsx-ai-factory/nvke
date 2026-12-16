@@ -181,8 +181,8 @@ func oneNicoNodeNoVIP(t *testing.T) func(string) string {
 	return func(text string) string {
 		t.Helper()
 		out := strings.Replace(text, "count: 3", "count: 1", 1)
-		out = strings.Replace(out, `  controlPlaneVIP: "10.0.0.100"`+"\n", "", 1)
-		if out == text || strings.Contains(out, "controlPlaneVIP: ") {
+		out = strings.Replace(out, "  loadBalancer:\n    kubeVIP:\n      vip: \"10.0.0.100\"\n", "", 1)
+		if out == text || strings.Contains(out, "loadBalancer:") {
 			t.Fatal("the nico example changed; update oneNicoNodeNoVIP")
 		}
 		return out

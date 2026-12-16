@@ -405,7 +405,7 @@ done
 
 vip_line=""
 if [ -n "${CONTROL_PLANE_VIP}" ]; then
-  vip_line="  controlPlaneVIP: ${CONTROL_PLANE_VIP}"
+  vip_line=$'  loadBalancer:\n    kubeVIP:\n      vip: '"${CONTROL_PLANE_VIP}"
 fi
 
 cat >"${RENDERED_SITESPEC}" <<EOF

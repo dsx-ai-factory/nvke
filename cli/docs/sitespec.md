@@ -43,7 +43,7 @@ this document uses. Run it with an unknown path to list what it accepts:
 
 ```bash
 nvkectl generate sitespec my-tier0-site --nodes hosts.csv \
-  --set cluster.controlPlaneVIP=10.10.50.10 \
+  --set cluster.loadBalancer.kubeVIP.vip=10.10.50.10 \
   --set cluster.podCidr=10.244.0.0/16 > sitespec.yaml
 ```
 
@@ -276,7 +276,8 @@ applies every file in `infra.nico.releases`.
 | `cluster.k8sVersion` | string | yes | Plain semantic version, e.g. `1.32.0` (no leading `v`). |
 | `cluster.cniName` | string | no | Defaults to and must be `ovn-kubernetes`. |
 | `cluster.cniVersion` | string | no | CNI plugin version. Empty uses the node-agent default. |
-| `cluster.controlPlaneVIP` | string | for multiple nodes | IPv4 control-plane VIP. Required when `cluster.nodes` has more than one entry, or `infra.nico.controlPlane.count` is more than one. A single-node cluster may omit it and use that node's IP as its fixed endpoint, except with `nico`: the node has no address until NICo allocates it, so the controller stack install needs the VIP even for one node (the bootstrap does not, and warns). Set it before the bootstrap: it cannot be added once the site cluster exists. `bootstrap site` and `validate sitespec` warn without it, and `render deploy-path` refuses the spec. See below. |
+| `cluster.loadBalancer` | mapping | for multiple nodes | How the Kubernetes API endpoint is provided. Replaces `cluster.controlPlaneVIP` and cannot be combined with it. Set exactly one of `kubeVIP`, `external` or `firstMachineIP`. A cluster with more than one control-plane node needs this or `controlPlaneVIP`. See below. |
+| `cluster.controlPlaneVIP` | string | for multiple nodes | Deprecated: use `cluster.loadBalancer.kubeVIP.vip`. IPv4 control-plane VIP. Required when `cluster.nodes` has more than one entry, or `infra.nico.controlPlane.count` is more than one, unless `cluster.loadBalancer` provides the endpoint. A single-node cluster may omit it and use that node's IP as its fixed endpoint, except with `nico`: the node has no address until NICo allocates it, so the controller stack install needs an API endpoint from `cluster.loadBalancer` or this field even for one node (the bootstrap does not, and warns). Set it before the bootstrap: it cannot be added once the site cluster exists. `bootstrap site` and `validate sitespec` warn without it, and `render deploy-path` refuses the spec. See below. |
 | `cluster.podCidr` | string | yes | Valid CIDR. A comma-separated list of CIDRs is allowed. Must not overlap `serviceCidr`. |
 | `cluster.serviceCidr` | string | yes | Valid CIDR. |
 | `cluster.nodeAgentPort` | string | no | Port number 1–65535. Defaults to `15005`. |
@@ -330,10 +331,15 @@ so a file it passes is one `bootstrap site` accepts on this host; pass
 - `podCidr` / `serviceCidr` are parsed as CIDRs; `podCidr` also accepts a
   comma-separated list and validates each entry. No `podCidr` entry may
   overlap `serviceCidr`.
-- `controlPlaneVIP`, when set, must parse as a routable unicast IPv4 address,
-  and must not fall inside `podCidr` or `serviceCidr`. It may equal a declared
-  node IP.
-- `controlPlaneVIP` is required when `cluster.nodes` contains more than one
+- When set, `controlPlaneVIP`, `loadBalancer.kubeVIP.vip` and
+  `loadBalancer.external.host` must be a routable unicast IPv4 address outside
+  `podCidr` and `serviceCidr`. A declared node IP is allowed.
+- `cluster.loadBalancer` must set exactly one of `external`, `kubeVIP` or
+  `firstMachineIP`, and cannot be combined with `controlPlaneVIP`.
+  `firstMachineIP` is refused when the cluster has more than one control-plane
+  node.
+- An endpoint (`controlPlaneVIP`, `loadBalancer.kubeVIP.vip` or
+  `loadBalancer.external.host`) is required when `cluster.nodes` contains more than one
   node, or `infra.nico.controlPlane.count` is more than one. With `nico` it is
   needed for one node too: the bootstrap runs without it, but the controller
   stack install is refused, and the VIP cannot be added once the site cluster
@@ -403,6 +409,11 @@ A set variable takes precedence over the file value.
 
 A malformed `NVKECTL_CLUSTER_NODES` entry fails the load rather than being
 silently discarded.
+
+`cluster.loadBalancer` has no environment variable. Set `loadBalancer.kubeVIP.vip`
+or `loadBalancer.external.host` in the file or with `generate sitespec --set`, and
+write `loadBalancer.firstMachineIP: {}` in the file, because `--set` only sets
+values and this has none. `CLUSTER_CONTROL_PLANE_VIP` sets only the deprecated `cluster.controlPlaneVIP`.
 
 `INIT_NODE_IP` and `INIT_NODE_NAME` are not supported. The site spec does not
 select a node for `kubeadm init`; the bootstrap process selects it downstream.
@@ -533,13 +544,25 @@ kubectl taint nodes --all node-role.kubernetes.io/control-plane:NoSchedule- \
 
 ## The control-plane VIP
 
+`cluster.loadBalancer` chooses how the Kubernetes API endpoint is provided. Set
+exactly one option. With more than one control-plane node, use `kubeVIP.vip` or
+`external.host`:
+
+| Option | Endpoint | What NVKE does | Notes |
+|---|---|---|---|
+| `kubeVIP.vip` | The VIP | Runs kube-vip on every control-plane node and advertises the VIP over BGP. kubeadm uses the VIP as its `controlPlaneEndpoint`. | The BGP and address rules below apply. |
+| `external.host` | The address | Runs no kube-vip. kubeadm uses the address as its `controlPlaneEndpoint`. | NVKE does not set the address up. It must already reach the API on the control-plane nodes, for example through a load balancer or a kube-vip you run. Only the address rules below apply. |
+| `firstMachineIP: {}` | The first control-plane node's IP | Runs no kube-vip. kubeadm uses that IP as its `controlPlaneEndpoint`. | For development only, with one control-plane node and no failover. The controller will not scale it above one node, upgrade it, or replace its nodes unless it runs with the development override. Equivalent to leaving out `loadBalancer` and `controlPlaneVIP` on a single-node site. With `nico` the controller stack install needs `kubeVIP.vip`, `external.host`, or the deprecated `controlPlaneVIP` instead, because the node has no address until NICo allocates it. |
+
+### kubeVIP and controlPlaneVIP
+
 `cluster.controlPlaneVIP` is an IPv4 address that fronts the Kubernetes API for
-every control-plane node. It is required when `cluster.nodes` contains more than
-one node, or `infra.nico.controlPlane.count` is more than one with `nico`. When set, the controller runs kube-vip on each node,
+every control-plane node. Unless `cluster.loadBalancer` provides the endpoint, it
+is required when `cluster.nodes` contains more than one node, or `infra.nico.controlPlane.count` is more than one with `nico`. When set, the controller runs kube-vip on each node,
 kubeadm uses the VIP as the `controlPlaneEndpoint`, and the kubeconfig `bootstrap
 site` writes points at it. A single-node cluster with `provisioned` may leave it
-empty and use that node's IP as its fixed endpoint; with `nico` it needs the VIP
-even for one node, because the node has no address until NICo allocates it and
+empty and use that node's IP as its fixed endpoint; with `nico` it needs an endpoint from
+`cluster.loadBalancer` or this field even for one node, because the node has no address until NICo allocates it and
 the controller stack install refuses a site with nothing to reach the controller
 at. The controller selects a control-plane node that reports
 ready to join, so the endpoint does not necessarily use the first node listed in
@@ -551,12 +574,12 @@ advertises it with local AS 65100 to each node's default gateway, peer AS
 route. Without BGP routing to the initializing node, the other control-plane
 nodes cannot reach the VIP to join.
 
-The address must be a routable unicast IPv4 address: the unspecified, loopback,
-multicast, link-local and broadcast forms are refused, because the other
-control-plane nodes have to dial it to join. It must also sit outside `podCidr`
-and `serviceCidr` and must not be a node IP, or it collides with the cluster's
-own networks or a node. Loading the site spec rejects a VIP that breaks any of
-these rules.
+The `kubeVIP.vip` and `external.host` address must be a routable unicast IPv4
+address: the unspecified, loopback, multicast, link-local and broadcast forms are
+refused, because the other control-plane nodes have to dial it to join. It must
+also sit outside `podCidr` and `serviceCidr`, or it collides with the cluster's
+own networks. A node's IP is allowed. Loading the site spec rejects an address
+that breaks these rules.
 
 ## Relationship to the tier-0 bootstrap template
 

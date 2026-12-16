@@ -183,7 +183,7 @@ func TestValidateSiteSpec_NicoOneNodeWithoutVIP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const warning = "warning: cluster.controlPlaneVIP is not set"
+	const warning = "warning: no API endpoint address is set"
 	for _, bootstrapOnly := range []bool{false, true} {
 		var out strings.Builder
 		err := runValidateSiteSpec(&out, &validateSiteSpecOptions{siteSpec: path, bootstrapOnly: bootstrapOnly})
@@ -359,18 +359,36 @@ func TestValidateSiteSpec_NicoSpecIsValidWithoutBootstrapInputs(t *testing.T) {
 }
 
 func TestControlPlaneVIPOverrideCLIFlags(t *testing.T) {
-	body := strings.Replace(threeNodeSiteSpec, "  controlPlaneVIP: 10.0.0.100\n", "", 1)
-	path := writeSiteSpec(t, body)
-	for _, command := range [][]string{
-		{"validate", "sitespec", "-f", path},
-		{"bootstrap", "site", "-f", path, "--dry-run"},
-	} {
-		if _, _, err := runGenerate(t, command...); err == nil {
-			t.Fatalf("%v accepted multiple control planes without the flag", command)
-		}
-		args := append(append([]string{}, command...), "--allow-control-plane-without-vip")
-		if _, _, err := runGenerate(t, args...); err != nil {
-			t.Fatalf("%v: %v", args, err)
-		}
+	tests := []struct {
+		name     string
+		endpoint string
+		oneNode  bool
+	}{
+		{name: "no endpoint", endpoint: ""},
+		{name: "firstMachineIP", endpoint: "  loadBalancer:\n    firstMachineIP: {}\n"},
+		{name: "one node, no endpoint", endpoint: "", oneNode: true},
+		{name: "one node, firstMachineIP", endpoint: "  loadBalancer:\n    firstMachineIP: {}\n", oneNode: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Replace(threeNodeSiteSpec, "  controlPlaneVIP: 10.0.0.100\n", tc.endpoint, 1)
+			if tc.oneNode {
+				body = strings.Replace(body, "    - name: node2\n      ip: 10.0.0.2\n    - name: node3\n      ip: 10.0.0.3\n", "", 1)
+			}
+			path := writeSiteSpec(t, body)
+			for _, command := range [][]string{
+				{"validate", "sitespec", "-f", path},
+				{"bootstrap", "site", "-f", path, "--dry-run"},
+			} {
+				// Only a multi-node control plane needs the flag.
+				if _, _, err := runGenerate(t, command...); (err != nil) == tc.oneNode {
+					t.Fatalf("%v without the flag: err = %v, want an error only for several control planes", command, err)
+				}
+				args := append(append([]string{}, command...), "--allow-control-plane-without-vip")
+				if _, _, err := runGenerate(t, args...); err != nil {
+					t.Fatalf("%v: %v", args, err)
+				}
+			}
+		})
 	}
 }

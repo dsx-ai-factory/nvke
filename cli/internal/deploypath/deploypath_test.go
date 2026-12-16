@@ -288,7 +288,7 @@ func TestRender_FromSiteSpec(t *testing.T) {
 			t.Errorf("the committed deploy path gained %s", f)
 		}
 	}
-	vip := spec.Cluster.ControlPlaneVIP
+	vip := spec.Cluster.ControlPlaneEndpoint()
 	td := spec.Spire.TrustDomain
 	ctl := readValues(t, filepath.Join(out, "controller", SiteValuesFile))
 	if dig(ctl, "spiffe", "trustDomain") != td || dig(ctl, "spiffe", "spire", "serverAddress") != vip ||

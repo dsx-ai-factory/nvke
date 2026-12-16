@@ -174,11 +174,11 @@ fi
 
 info "Fetching cluster $CLUSTER_ID..."
 cluster_json=$(api_get "/clusters/${CLUSTER_ID}")
-VIP=$(echo "$cluster_json" | jq -r '.controlPlaneVIP // empty')
+VIP=$(echo "$cluster_json" | jq -r '.controlPlaneConfig.loadBalancer | (.kubeVIP.vip // .external.host) // empty')
 CLUSTER_NAME=${CLUSTER_NAME:-$(echo "$cluster_json" | jq -r '.name')}
 
 if [[ -z "$VIP" ]]; then
-  die "Cluster has no controlPlaneVIP set"
+  die "Cluster has no loadBalancer kubeVIP or external address set"
 fi
 info "Cluster VIP: $VIP"
 

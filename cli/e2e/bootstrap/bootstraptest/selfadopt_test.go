@@ -238,7 +238,9 @@ func (s *siteUnderTest) call(method, path string, body any) (int, []byte) {
 		if err != nil {
 			s.t.Fatal(err)
 		}
-		req.Header.Set("Content-Type", "application/json")
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		resp, err := (&http.Client{Timeout: 2 * time.Minute}).Do(req)
 		if err != nil {
 			if method != http.MethodGet && !errors.Is(err, syscall.ECONNREFUSED) {
@@ -618,7 +620,7 @@ rm -f /run/spire-agent/agent-data.json
 systemctl restart spire-agent
 for i in $(seq 90); do spire-agent api fetch x509 2>/dev/null | grep -q 'spiffe://%[4]s/host/%[5]s' && break; sleep 2; done
 spire-agent api fetch x509 | grep -q 'spiffe://%[4]s/host/%[5]s'
-systemctl restart nvke-agent`, strings.TrimSpace(bundle), s.inv.Cluster.ControlPlaneVIP, port, td, n.ID))
+systemctl restart nvke-agent`, strings.TrimSpace(bundle), s.inv.Cluster.ControlPlaneEndpoint(), port, td, n.ID))
 		s.t.Logf("moved node %s's SPIRE agent to the site and registered host/%s", n.Name, n.ID)
 	}
 	s.eventually("every adopted node's agent is ready", 10*time.Minute, func() (bool, string) {

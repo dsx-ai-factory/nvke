@@ -62,12 +62,12 @@ this command ignores the inventory environment variables, so a site spec never
 carries a value nobody typed.`,
 		Example: `  # Generate a site spec and bootstrap from it
   nvkectl generate sitespec my-tier0-site --nodes hosts.csv \
-    --set cluster.controlPlaneVIP=10.10.50.10 > sitespec.yaml
+    --set cluster.loadBalancer.kubeVIP.vip=10.10.50.10 > sitespec.yaml
   nvkectl bootstrap site -f sitespec.yaml
 
   # Override fields the CSV does not carry
   nvkectl generate sitespec my-tier0-site --nodes hosts.csv \
-    --set cluster.controlPlaneVIP=10.10.50.10 \
+    --set cluster.loadBalancer.kubeVIP.vip=10.10.50.10 \
     --set cluster.podCidr=10.244.0.0/16 > sitespec.yaml`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,

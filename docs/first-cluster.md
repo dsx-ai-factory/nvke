@@ -287,7 +287,7 @@ cp-03,10.10.50.4,<sha256 of the node's TPM EK>
 
 ```bash
 nvkectl generate sitespec my-site --nodes hosts.csv \
-  --set cluster.controlPlaneVIP=10.10.50.10 \
+  --set cluster.loadBalancer.kubeVIP.vip=10.10.50.10 \
   --set cluster.podCidr=10.244.0.0/16 \
   --set spire.trustDomain=site.example.com \
   --set spire.upstreamCA=true > sitespec.yaml
@@ -297,7 +297,7 @@ export NVKECTL_SPIRE_CA_CERT_FILE=./spire-ca.crt NVKECTL_SPIRE_CA_KEY_FILE=./spi
 nvkectl bootstrap site -f sitespec.yaml --dry-run   # validate, touch nothing
 ```
 
-`cluster.controlPlaneVIP` is advertised over BGP, so the network must peer
+`cluster.loadBalancer.kubeVIP.vip` is advertised over BGP, so the network must peer
 with the nodes. See [sitespec.md](../cli/docs/sitespec.md).
 
 Read what it rendered. Unset fields get defaults that are silent rather than

@@ -1588,8 +1588,8 @@ func TestValidate_NicoControlPlaneVIP(t *testing.T) {
 			inv.Cluster.ControlPlaneVIP = tc.vip
 			err := inv.Validate()
 			if tc.wantErr {
-				if err == nil || !strings.Contains(err.Error(), pathControlPlaneVIP+" is required") {
-					t.Fatalf("Validate error = %v, want %s is required", err, pathControlPlaneVIP)
+				if err == nil || !strings.Contains(err.Error(), pathLoadBalancerKubeVIPVIP+" or "+pathLoadBalancerExternalHost+" (or the deprecated "+pathControlPlaneVIP+") is required") {
+					t.Fatalf("Validate error = %v, want the endpoint address to be required", err)
 				}
 				return
 			}
@@ -1970,5 +1970,88 @@ func TestLoadNicoControlPlaneVIPOverride(t *testing.T) {
 	}
 	if strings.Contains(spec.NicoVIPWarning(), "one-node") {
 		t.Fatal("the warning describes a three-node dev site as one node")
+	}
+}
+
+func TestControllerEndpoint_LoadBalancer(t *testing.T) {
+	tests := []struct {
+		name         string
+		setup        func(inv *SiteSpec)
+		wantEndpoint string
+		wantErr      bool
+	}{
+		{
+			name:         "external",
+			setup:        func(inv *SiteSpec) { inv.Cluster.LoadBalancer = externalLB("10.0.0.100") },
+			wantEndpoint: "10.0.0.100",
+		},
+		{
+			name:         "kubeVIP",
+			setup:        func(inv *SiteSpec) { inv.Cluster.LoadBalancer = kubeVIPLB("10.0.0.101") },
+			wantEndpoint: "10.0.0.101",
+		},
+		{
+			name: "firstMachineIP with one node is that node",
+			setup: func(inv *SiteSpec) {
+				inv.Cluster.Nodes = inv.Cluster.Nodes[:1]
+				inv.Cluster.LoadBalancer = firstMachineIPLB()
+			},
+			wantEndpoint: "10.0.0.1",
+		},
+		{
+			name: "nico with kubeVIP",
+			setup: func(inv *SiteSpec) {
+				makeNico(inv)
+				inv.Cluster.LoadBalancer = kubeVIPLB("10.0.0.101")
+			},
+			wantEndpoint: "10.0.0.101",
+		},
+		{
+			name: "nico with firstMachineIP has no endpoint",
+			setup: func(inv *SiteSpec) {
+				makeNico(inv)
+				inv.Infra.Nico.ControlPlane.Count = 1
+				inv.Cluster.LoadBalancer = firstMachineIPLB()
+			},
+			wantErr: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			inv := minimalValid()
+			inv.Cluster.ControlPlaneVIP = ""
+			tc.setup(inv)
+			ep, err := inv.ControllerEndpoint()
+			if tc.wantErr {
+				if err == nil {
+					t.Errorf("ControllerEndpoint() = %q; want an error", ep)
+				}
+				return
+			}
+			if err != nil || ep != tc.wantEndpoint {
+				t.Errorf("ControllerEndpoint() = %q, %v; want %q", ep, err, tc.wantEndpoint)
+			}
+		})
+	}
+}
+
+func TestNicoVIPWarning_LoadBalancer(t *testing.T) {
+	tests := []struct {
+		name string
+		spec SiteSpec
+		want bool
+	}{
+		{name: "nico with external", spec: SiteSpec{Infra: Infra{Provider: ProviderNico}, Cluster: Cluster{LoadBalancer: externalLB("10.0.0.100")}}},
+		{name: "nico with kubeVIP", spec: SiteSpec{Infra: Infra{Provider: ProviderNico}, Cluster: Cluster{LoadBalancer: kubeVIPLB("10.0.0.100")}}},
+		{name: "nico with firstMachineIP", spec: SiteSpec{Infra: Infra{Provider: ProviderNico}, Cluster: Cluster{LoadBalancer: firstMachineIPLB()}}, want: true},
+		{name: "provisioned with firstMachineIP", spec: SiteSpec{Cluster: Cluster{LoadBalancer: firstMachineIPLB()}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.spec.NicoVIPWarning()
+			if tc.want != (got != "") {
+				t.Errorf("NicoVIPWarning() = %q, want a warning: %v", got, tc.want)
+			}
+		})
 	}
 }

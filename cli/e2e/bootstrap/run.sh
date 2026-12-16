@@ -832,7 +832,7 @@ fi
 # Omit the VIP field when disabled.
 vip_set=()
 if [ -n "${CONTROL_PLANE_VIP}" ]; then
-  vip_set=(--set "cluster.controlPlaneVIP=${CONTROL_PLANE_VIP}")
+  vip_set=(--set "cluster.loadBalancer.kubeVIP.vip=${CONTROL_PLANE_VIP}")
 fi
 
 log "generating the site spec: nvkectl generate sitespec ${E2E_CLUSTER_NAME} --nodes ${NVKECTL_E2E_HOSTS_CSV}"
@@ -860,8 +860,8 @@ grep -qE "^[[:space:]]*trustDomain:[[:space:]]*['\"]?${SPIRE_TRUST_DOMAIN}['\"]?
   fail "SPIRE trust domain ${SPIRE_TRUST_DOMAIN} did not reach ${RENDERED_SITESPEC}"
 if [ -n "${CONTROL_PLANE_VIP}" ]; then
   # Quoted or unquoted, either is valid YAML for a string scalar.
-  grep -qE "^[[:space:]]*controlPlaneVIP:[[:space:]]*\"?${CONTROL_PLANE_VIP}\"?[[:space:]]*$" "${RENDERED_SITESPEC}" ||
-    { log "FAIL: controlPlaneVIP ${CONTROL_PLANE_VIP} did not reach ${RENDERED_SITESPEC}"; exit 1; }
+  grep -qE "^[[:space:]]*vip:[[:space:]]*\"?${CONTROL_PLANE_VIP}\"?[[:space:]]*$" "${RENDERED_SITESPEC}" ||
+    { log "FAIL: loadBalancer.kubeVIP.vip ${CONTROL_PLANE_VIP} did not reach ${RENDERED_SITESPEC}"; exit 1; }
   log "control-plane VIP set to ${CONTROL_PLANE_VIP} in the site spec"
 fi
 log "allowlisting ${expected_nodes} EK thumbprint(s)"
