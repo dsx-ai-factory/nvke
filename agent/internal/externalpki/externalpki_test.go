@@ -380,7 +380,9 @@ func TestProvisionResumesWithTheStoredKey(t *testing.T) {
 	etcdKey, err := os.ReadFile(filepath.Join(dir, "etcd/ca.key"))
 	require.NoError(t, err, "the key was stored before Vault was asked")
 
+	v.mu.Lock()
 	delete(v.failSign, cn("etcd"))
+	v.mu.Unlock()
 	require.NoError(t, Provision(bounded(t), v.option(), dir, agentJWT))
 	assert.Equal(t, 1, v.signCount(cn("kubernetes")), "a stored CA is not signed again")
 	assert.Equal(t, 1, v.signCount(cn("etcd")))
