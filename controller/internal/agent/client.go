@@ -60,6 +60,8 @@ type Client interface {
 	ConvergeNodeAgent(ctx context.Context, node db.Node, target, method string) (string, bool, error)
 	ReconfigureSpireAgent(ctx context.Context, node db.Node, req *nvkeproto.ReconfigureSpireAgentRequest) (*nvkeproto.ReconfigureSpireAgentResponse, error)
 	GetSpireAgentStatus(ctx context.Context, node db.Node) (*nvkeproto.GetSpireAgentStatusResponse, error)
+	SupportsKubeadmInitExternalPKI(ctx context.Context, node db.Node) (bool, error)
+	InspectKubernetesCertificates(ctx context.Context, node db.Node) (*nvkeproto.InspectKubernetesCertificatesResponse, error)
 }
 
 type NodeAgentClient struct {
@@ -256,6 +258,9 @@ func (c *NodeAgentClient) ExecuteKubeadmInit(ctx context.Context, node db.Node, 
 	defer cleanup()
 
 	if err := requireKubeadmEncryptionKeyName(ctx, conn, req.GetApiEncryptionKeyName()); err != nil {
+		return nil, err
+	}
+	if err := requireKubeadmInitExternalPKI(ctx, conn, node, req); err != nil {
 		return nil, err
 	}
 	resp, err := nvkeproto.NewNodeAgentClient(conn).ExecuteKubeadmInit(ctx, req)

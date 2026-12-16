@@ -258,7 +258,8 @@ func defaultDSXExchanger(exchangeURL string) (dsxidentity.Exchanger, error) {
 	return dsxidentity.NewExchangeClient(exchangeURL, "", dsxIdentityExchangeTimeout)
 }
 
-// Option configures Activities beyond what NewActivities takes.
+// Option configures Activities beyond what NewActivities takes. It is a function, not a method, because the worker
+// registers every exported method of Activities as an activity.
 type Option func(*Activities)
 
 // WithPKI gives the activities the external-PKI configuration, which says how to reach Vault and log in to it.

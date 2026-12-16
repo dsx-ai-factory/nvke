@@ -104,6 +104,13 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		return a.waitForKubeadmInitReady(ctx, node, skipCNIInstall)
 	}
 
+	// Resolved before anything is staged on the node, so a cluster that cannot get Vault-signed CAs fails here
+	// instead of reaching an agent that would self-sign them.
+	externalPKI, err := a.kubeadmInitExternalPKI(ctx, cluster, node)
+	if err != nil {
+		return err
+	}
+
 	initConfig := &kubeadmconfig.InitConfig{
 		NodeIP:                node.IP,
 		APIServerEndpoint:     controlPlaneEndpoint,
@@ -143,6 +150,7 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		ApiEncryptionEnabled: cluster.EtcdEncrypted,
 		ObjectsToEncrypt:     []string{"secrets"},
 		Files:                toNodeAgentFiles(artifacts.Files),
+		ExternalPki:          externalPKI,
 	}
 	if cluster.EtcdEncrypted {
 		req.ApiEncryptionKey, err = a.ensureKubeAPIEncryptionKey(ctx, cluster.ID)
@@ -185,7 +193,7 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 	}
 
 	if _, err := a.nodeAgentClient.ExecuteKubeadmInit(ctx, node, req); err != nil {
-		return fmt.Errorf("failed to execute kubeadm init on node %s: %w", node.Name, err)
+		return kubeadmInitError(node, req, err)
 	}
 
 	return a.waitForKubeadmInitReady(ctx, node, skipCNIInstall)

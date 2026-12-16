@@ -38,7 +38,8 @@ type Activities struct {
 	// certificateRenewalReleaseBackoff overrides the first release retry wait
 	// when non-zero, so tests need not wait the real backoff.
 	certificateRenewalReleaseBackoff time.Duration
-	// pki says how to reach the Vault that external-PKI clusters' CAs are signed through.
+	// pki is the live nvke-controller-config pki section. A cluster's external PKI is pinned on the cluster; only
+	// the Vault address and CA bundle, which are not pinned, and the controller's own login are read from here.
 	pki controllerconfig.PKIConfig
 	// fetchJWTSVID and newDSXExchanger produce the JWT the controller logs in to Vault with.
 	fetchJWTSVID    jwtSVIDFetcher
