@@ -354,3 +354,56 @@ func TestCompareFindsAPackageWithNoArchitectureByName(t *testing.T) {
 	require.Equal(t, "nvke-agent", r.Findings[0].Package)
 	require.Equal(t, 0, r.Summary.Missing)
 }
+
+func noArchManifest(t *testing.T, stanzas ...string) dpkg.Manifest {
+	t.Helper()
+	m, err := dpkg.Parse(strings.NewReader(strings.Join(stanzas, "\n\n") + "\n\n"))
+	require.NoError(t, err)
+	return m
+}
+
+func TestCompareReportsAnUnlockedPackageWithNoArchitecture(t *testing.T) {
+	m := noArchManifest(t,
+		"Package: bash\nStatus: install ok installed\nArchitecture: amd64\nVersion: 5.2",
+		"Package: evil-tool\nStatus: install ok half-installed\nVersion: 1.0",
+	)
+
+	r, err := verify.Compare(lock(lp("bash", "amd64", "5.2")), m, verify.Options{Arch: "amd64"})
+
+	require.NoError(t, err)
+	require.Len(t, r.Findings, 1)
+	require.Equal(t, verify.KindForeign, r.Findings[0].Kind)
+	require.Equal(t, "evil-tool", r.Findings[0].Package)
+	require.Empty(t, r.Findings[0].Arch)
+	require.Equal(t, 2, r.Summary.Installed, "the record with no architecture is installed state too")
+}
+
+func TestCompareJudgesAPackageWithNoArchitectureByNameAlone(t *testing.T) {
+	l := lock(lp("bash", "amd64", "5.2"), lp("clevis", "amd64", "20", layouts("lvm-luks")))
+	m := noArchManifest(t,
+		"Package: bash\nStatus: install ok half-installed\nVersion: 5.2",
+		"Package: clevis\nStatus: install ok half-installed\nVersion: 20",
+	)
+
+	r, err := verify.Compare(l, m, verify.Options{Arch: "amd64", Layout: "lvm"})
+
+	require.NoError(t, err)
+	require.Len(t, r.Findings, 2)
+	require.Equal(t, verify.KindIncomplete, r.Findings[0].Kind, "bash is locked, so it is incomplete rather than foreign")
+	require.Equal(t, "bash", r.Findings[0].Package)
+	require.Equal(t, verify.KindOtherLayout, r.Findings[1].Kind)
+	require.Equal(t, "clevis", r.Findings[1].Package)
+}
+
+func TestCompareClaimsAPackageWithNoArchitectureOnce(t *testing.T) {
+	m := noArchManifest(t, "Package: tzdata\nStatus: install ok half-installed\nVersion: 2026a")
+
+	r, err := verify.Compare(lock(lp("tzdata", "amd64", "2026a"), lp("tzdata", "all", "2026a")), m, verify.Options{Arch: "amd64"})
+
+	require.NoError(t, err)
+	var kinds []verify.Kind
+	for _, f := range r.Findings {
+		kinds = append(kinds, f.Kind)
+	}
+	require.ElementsMatch(t, []verify.Kind{verify.KindIncomplete, verify.KindMissing}, kinds, "one record answers one lock entry")
+}

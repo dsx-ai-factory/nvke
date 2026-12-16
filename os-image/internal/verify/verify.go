@@ -145,7 +145,8 @@ func Compare(l *release.Lock, m dpkg.Manifest, opts Options) (*Report, error) {
 	installed := map[key]dpkg.Package{}
 	// dpkg can hold a half-installed package with no Architecture field. It
 	// cannot be keyed by architecture, so a lock entry finds it by name: it is
-	// then incomplete, not missing.
+	// then incomplete, not missing. One record answers one lock entry, so a lock
+	// that lists the name under two architectures does not report it twice.
 	noArch := map[string]dpkg.Package{}
 	for _, p := range m.Packages {
 		switch {
@@ -186,7 +187,7 @@ func Compare(l *release.Lock, m dpkg.Manifest, opts Options) (*Report, error) {
 	if checkStream {
 		r.Streams = streams
 	}
-	r.Summary.Installed = len(installed)
+	r.Summary.Installed = len(installed) + len(noArch)
 
 	// The foreign test's known set is the expected packages plus those of a
 	// Kubernetes stream this image does not carry: such a package is not foreign
@@ -207,12 +208,16 @@ func Compare(l *release.Lock, m dpkg.Manifest, opts Options) (*Report, error) {
 		delete(otherLayout, k)
 	}
 
+	claimed := map[string]bool{}
 	for _, p := range inLayout {
 		if checkStream && p.Component == "kubernetes" && !slices.Contains(streams, p.Stream) {
 			continue
 		}
 		r.Summary.Expected++
-		have, present := lookup(key{p.Name, p.Arch})
+		have, present := installed[key{p.Name, p.Arch}]
+		if n, ok := noArch[p.Name]; !present && ok && !claimed[p.Name] {
+			have, present, claimed[p.Name] = n, true, true
+		}
 		if !present {
 			r.add(Finding{
 				Kind: KindMissing, Severity: SeverityFail, Package: p.Name, Arch: p.Arch,
@@ -240,11 +245,29 @@ func Compare(l *release.Lock, m dpkg.Manifest, opts Options) (*Report, error) {
 		}
 	}
 
+	// The records no lock entry claimed: keyed by architecture, and those with
+	// none, which the known and other-layout rules then judge by name alone.
+	extra := map[key]dpkg.Package{}
 	for k, have := range installed {
-		if known[k] {
+		extra[k] = have
+	}
+	for name, have := range noArch {
+		if !claimed[name] {
+			extra[key{name, ""}] = have
+		}
+	}
+	knownName, otherName := map[string]bool{}, map[string]bool{}
+	for k := range known {
+		knownName[k.name] = true
+	}
+	for k := range otherLayout {
+		otherName[k.name] = true
+	}
+	for k, have := range extra {
+		if known[k] || (k.arch == "" && knownName[k.name]) {
 			continue
 		}
-		if otherLayout[k] {
+		if otherLayout[k] || (k.arch == "" && otherName[k.name]) {
 			r.add(Finding{Kind: KindOtherLayout, Severity: SeverityWarn, Package: k.name, Arch: k.arch, Installed: have.Version})
 			continue
 		}

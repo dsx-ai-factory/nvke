@@ -223,6 +223,38 @@ class FinishImageSBOMTest(unittest.TestCase):
         self.assertEqual(properties[FINISH.LOCK_SHA256_PROPERTY], "ab" * 32)
         self.assertEqual(properties[FINISH.LOCK_MISMATCH_PROPERTY], "true")
 
+    def test_a_mismatched_component_is_not_counted_as_covered(self):
+        digest = "ab" * 32
+        sbom = {"components": [dict(component("bash"), hashes=[{"alg": "SHA-256", "content": "ef" * 32}]), component("tzdata", arch="all")]}
+        entries = FINISH.parse_status(
+            stanza("bash", "install ok installed") + "\n\n" + stanza("tzdata", "install ok installed", arch="all") + "\n"
+        )
+        with patch("sys.stderr", io.StringIO()):
+            FINISH.finish(sbom, entries, {("bash", "amd64"): digest, ("tzdata", "all"): digest})
+        coverage = [p["value"] for p in sbom["metadata"]["properties"] if p["name"] == FINISH.LOCK_COVERAGE_PROPERTY]
+        self.assertEqual(coverage, ["1/2"], "bash carries a hash the lock disagrees with")
+
+    def test_lock_unreadable_is_not_the_status_argparse_uses_for_a_usage_error(self):
+        self.assertNotEqual(FINISH.EXIT_LOCK_UNREADABLE, 2)
+        with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
+            FINISH.main(["--no-such-flag"])
+        self.assertNotEqual(raised.exception.code, FINISH.EXIT_LOCK_UNREADABLE)
+
+    def test_main_names_an_unreadable_lock_without_an_annotation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status = root / "status"
+            status.write_text(stanza("bash", "install ok installed") + "\n", encoding="utf-8")
+            sbom = root / "image.cdx.json"
+            sbom.write_text(json.dumps({"components": [component("bash")]}), encoding="utf-8")
+            bad = root / "manifest.json"
+            bad.write_text("{not json", encoding="utf-8")
+            err = io.StringIO()
+            with patch("sys.stderr", err):
+                FINISH.main(["--status", str(status), "--sbom", str(sbom), "--lock-hashes", str(bad)])
+            self.assertIn("reading", err.getvalue())
+            self.assertNotIn("::error::", err.getvalue(), "observe mode must not paint a passing build red")
+
     def test_a_scanner_sha256_equal_to_the_locks_is_not_flagged(self):
         properties = self.finish_one("ab" * 32, "ab" * 32)
         self.assertEqual(properties[FINISH.LOCK_SHA256_PROPERTY], "ab" * 32)

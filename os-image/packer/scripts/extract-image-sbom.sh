@@ -243,12 +243,12 @@ if [[ -n "${NVKE_LOCK:-}" ]]; then
     lock_problem "nvke-os could not read ${NVKE_LOCK} for ${DISK}"
   fi
 fi
-# finish-image-sbom.py exits 2 when only the lock manifest was unreadable: in
+# finish-image-sbom.py exits 3 when only the lock manifest was unreadable: in
 # observe mode the build goes on without lock digests. Any other failure, such as
 # an SBOM that disagrees with dpkg, still fails the step.
 finish_rc=0
 python3 "$(dirname "${BASH_SOURCE[0]}")/finish-image-sbom.py" "${finish_args[@]}" || finish_rc=$?
-if [[ "${finish_rc}" -eq 2 ]]; then
+if [[ "${finish_rc}" -eq 3 ]]; then
   lock_problem "finish-image-sbom.py could not read the lock manifest for ${DISK}"
   python3 "$(dirname "${BASH_SOURCE[0]}")/finish-image-sbom.py" --status "${ROOT}/var/lib/dpkg/status" --sbom "${OUT_CDX}"
 elif [[ "${finish_rc}" -ne 0 ]]; then

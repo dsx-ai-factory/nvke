@@ -23,8 +23,8 @@ LOCK_SHA256_PROPERTY = "nvke:lock-sha256"
 LOCK_MISMATCH_PROPERTY = "nvke:lock-sha256-mismatch"
 # Exit status for a lock manifest that cannot be read, apart from 1 for an SBOM
 # that disagrees with dpkg: the build may go on without lock digests, never
-# without that check.
-EXIT_LOCK_UNREADABLE = 2
+# without that check. Not 2, which argparse uses for a bad command line.
+EXIT_LOCK_UNREADABLE = 3
 UNKNOWN_LICENSE = "NOASSERTION"
 # dpkg states the SBOM excludes: dpkg does not count these as installed.
 ABSENT_STATES = {"not-installed", "config-files"}
@@ -85,7 +85,9 @@ def load_lock_hashes(text):
 
 
 def add_lock_hash(component, identity, lock_hashes):
-    """Record the lock's SHA-256 on a deb component; return the digest or None.
+    """Record the lock's SHA-256 on a deb component; return whether it counts as covered.
+
+    Covered means the lock names a digest and nothing in the SBOM contradicts it.
 
     It is a property, not a CycloneDX hash: the lock names the deb apt chose, and
     dpkg's status cannot confirm that the installed bytes are that deb. A rebuilt
@@ -96,14 +98,15 @@ def add_lock_hash(component, identity, lock_hashes):
     """
     digest = lock_hashes.get(identity)
     if digest is None:
-        return None
+        return False
     properties = component.setdefault("properties", [])
     properties.append({"name": LOCK_SHA256_PROPERTY, "value": digest})
     own = {h.get("content") for h in component.get("hashes", []) if h.get("alg") == "SHA-256"}
     if own and digest not in own:
         properties.append({"name": LOCK_MISMATCH_PROPERTY, "value": "true"})
         print(f"::warning::{identity[0]}:{identity[1]} has a SHA-256 in the SBOM that is not the lock's", file=sys.stderr)
-    return digest
+        return False
+    return True
 
 
 def finish(sbom, entries, lock_hashes=None):
@@ -199,7 +202,9 @@ def main(argv=None):
         try:
             lock_hashes = load_lock_hashes(args.lock_hashes.read_text(encoding="utf-8"))
         except (OSError, ValueError, KeyError, TypeError) as error:
-            print(f"::error::reading {args.lock_hashes}: {error}", file=sys.stderr)
+            # No annotation: the caller decides whether this is an error or, in
+            # observe mode, a warning, and says so.
+            print(f"reading {args.lock_hashes}: {error}", file=sys.stderr)
             return EXIT_LOCK_UNREADABLE
     covered, total, problems = finish(sbom, entries, lock_hashes)
     if problems:

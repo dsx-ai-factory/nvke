@@ -155,6 +155,7 @@ class ExtractImageSBOMTest(unittest.TestCase):
             result, sbom = self.run_script(Path(tmp), lock_failure="warn", lock_manifest="garbage")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("::warning::finish-image-sbom.py could not read the lock manifest", result.stderr)
+            self.assertNotIn("::error::", result.stderr, "observe mode must not paint a passing build red")
             self.assertEqual(self.lock_digests(sbom), [])
             self.assertEqual(len(sbom["components"]), 1, "the SBOM is still reconciled with dpkg")
 
