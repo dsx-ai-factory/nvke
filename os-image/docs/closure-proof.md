@@ -3,99 +3,172 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Proof: the image holds exactly the metapackage closure
+# The closure step, run with real apt
 
 The build installs a stock Ubuntu with autoinstall, then `provision.sh` makes the
 image hold the closure of `nvke-node-base` and nothing else (#2211). The step
 that does it is:
 
 1. mark every installed package auto;
-2. install `nvke-node-base`, which marks only the base manual;
+2. install the lock's roots by name and mark them manual;
 3. `apt-get --purge autoremove`.
 
-This page records what that step does with real apt, and where it falls short.
-The script is [`closure-proof.sh`](closure-proof.sh). It builds empty `.deb`
-files and runs the three steps in an Ubuntu container, and it checks its own
-results.
+This page records what that step does with real apt, and what it leaves open. It
+does not prove the whole of #2211: see [What this does not prove](#what-this-does-not-prove).
+The script is [`closure-proof.sh`](closure-proof.sh). It builds empty `.deb` files
+into a local repository and runs the steps in an Ubuntu container, and it checks
+its own results.
+
+The roots are not only the base. The lock requests the base, `kernel[arch]`,
+`bootloader[arch]`, the layout's depends, and every `Essential: yes` and
+`Priority: required` package, as separate requests
+([release-lock.md](release-lock.md)). The base itself carries none of the kernel,
+bootloader or layout packages. The script models that.
+
+This is a hand-run proof, not a test, so it does not go through
+`internal/containertest`. The command takes the runtime from
+`NVKE_OS_CONTAINER_RUNTIME`, as the tests do, and uses docker when it is unset.
 
 ```bash
+runtime="${NVKE_OS_CONTAINER_RUNTIME:-docker}"
 for image in ubuntu:24.04 ubuntu:26.04; do
-  for variant in meta bare notrunning; do
-    docker run --rm -i -e VARIANT="${variant}" "${image}" bash -s < os-image/docs/closure-proof.sh
+  for variant in running generic bare3; do
+    "${runtime}" run --rm -i -e VARIANT="${variant}" -e ROOTS=lock "${image}" bash -s < os-image/docs/closure-proof.sh
   done
+  "${runtime}" run --rm -i -e VARIANT=running -e ROOTS=base "${image}" bash -s < os-image/docs/closure-proof.sh
 done
 ```
 
+I ran all eight runs, on `ubuntu:24.04` (apt 2.8.4) and `ubuntu:26.04` (apt 3.2.2),
+and all passed.
+
 ## What it shows
 
-Run on `ubuntu:24.04` and `ubuntu:26.04`, in all three variants:
+`VARIANT` is how the installer's kernels are installed. `ROOTS=lock` installs the
+roots the lock requests. `ROOTS=base` installs the base alone, as a control.
 
 | Package | Result | Why |
 |---|---|---|
-| `tree`, `bc` | removed | Installer leftovers that nothing in the base needs |
+| `tree` | removed | An installer leftover that nothing in the closure needs |
 | `jq` | kept | The base depends on it |
-| `nvke-node-base` | kept | The only manual package |
-| `linux-image-<spec kernel>` | kept | The base depends on it |
-| the installer's kernel | **kept** | See below |
+| `bc` | kept | The base recommends it, and the lock resolves with Recommends on |
+| `efibootmgr`, `cryptsetup-bin` | kept with `ROOTS=lock`, **removed** with `ROOTS=base` | Stand-ins for the bootloader and layout packages, which the base does not name |
+| the spec's kernel | kept with `ROOTS=lock` | `linux-image-nvidia` is a root, and it brings the versioned kernel |
+| the running kernel | **kept** | See below |
 
-Everything outside the kernels behaves as the design needs. A package leaves the
-image when no package in the closure needs it, and a package the base needs stays
-whatever the installer marked it.
+Three findings change the cutover.
 
-## Autoremove does not remove the installer's kernel
+### The base alone is not enough
 
-The installer's kernel survived in every variant, including the control where it
-is neither the running kernel nor behind a metapackage. apt says why when asked
-with `-o Debug::pkgAutoRemove=true`:
+With `ROOTS=base`, which is "mark everything auto, install `nvke-node-base`,
+autoremove", the step removes the bootloader and layout packages and the spec's
+kernel, none of which the base needs. The step has to install everything the lock
+requests for the layout, or the base has to name them. The `lock` runs install the
+base, the kernel, the two stand-ins and the required set.
+
+In the control no required package was removed on either image. The `lock` runs
+install the required set as roots, so the result does not depend on how far apt's
+own protection of `Essential` and `Priority: required` packages reaches.
+
+### Installing a root does not mark it manual
+
+`apt-get install <package>` does not change the mark of a package that is already
+installed. In the `lock` runs these roots stayed auto after the install:
+`dpkg`, `libc-bin`, `mount`, `perl-base`, `tar` and `util-linux` on both images,
+`bsdutils` on 24.04, `login`, `login.defs` and `passwd` on 26.04, and
+`linux-image-nvidia` when the installer had already put the flavor metapackage on
+the image. A new package is marked manual, which is why the `bare3` run did not
+list `linux-image-nvidia`.
+
+So step 2 is install, then `apt-mark manual <every root>`. After that the script
+checks that the manual set is exactly the requested roots. Without it, the spec's
+kernel would be kept only because `linux-image-nvidia` is protected by
+`NeverAutoRemove`, below, and not because the lock asked for it.
+
+### The running kernel survives, and so does a metapackage's kernel
+
+`Debug::pkgAutoRemove` shows apt's kernel rule:
 
 ```text
+Found kernel 5.0.0-1-generic(5.0.0-1)
 Found kernel 6.8.0-64-generic(6.8.0-64-generic)
+Found kernel 7.0.0-1-generic(7.0.0-1)
 Found kernel 99.0.0-1-nvidia(99.0.0-1)
 Amount of kernels to keep 2
+Keeping booted kernel 6.8.0-64-generic
 Keeping previous kernel 99.0.0-1
 ```
 
 `/etc/apt/apt.conf.d/01autoremove` lists `VersionedKernelPackages`: every
-`linux-.*`, `.*-modules` and `.*-kernel` package. apt keeps the running kernel and
-the two newest installed kernel versions, matched by version, whatever their auto
-mark. The installer's kernel is kept while it is the running one, which it is in
-the build VM, and also while it is among the two newest, as the control shows.
+`linux-.*`, `.*-modules` and `.*-kernel` package. apt keeps two kernels in total:
+the booted one and the newest other one, whatever their auto mark. In the `bare3`
+run, with the running kernel, 5.0.0-1, 7.0.0-1 and the spec's 99.0.0-1 installed,
+apt kept the running kernel and 99.0.0-1 and removed the other two.
 
-This is why `provision.sh` already purges the installer's kernel family by exact
-name, in `purge_generic_kernel`. The closure step does not replace that purge.
+The same file lists `NeverAutoRemove`: `^linux-image-[a-z0-9]*$` and
+`^linux-image-[a-z0-9]*-[a-z0-9]*$`, plus `^firmware-linux.*` and
+`^linux-firmware$`. A flavor metapackage such as `linux-image-generic` or
+`linux-image-nvidia` is never autoremoved, and it keeps its versioned kernel. In
+the `generic` run the ISO's `linux-generic` went, and `linux-image-generic` stayed
+with `linux-image-5.0.0-1-generic`.
+
+The case that matters is the build VM's. The installer's NVIDIA kernel is the
+running one, and it is installed behind `linux-image-nvidia`. The base brings the
+locked version. The running kernel stays, because it is booted, and so does the
+old flavor's metapackage. The ISO's `linux-generic` kernel is the other family: it
+never boots, and `purge_generic_kernel` already purges it by exact name.
 
 ## What the cutover has to do
 
-- **Keep an explicit purge of the installer's kernel.** Record the installed
+- **Install every root, then mark every root manual.** Install what the lock
+  requests for the layout, not the base alone, and run `apt-mark manual` on all
+  of it. Assert in `boot-smoke` or verify that `nvke-node-base` is manual.
+- **Keep an explicit purge of the installer's kernels.** Record the installed
   `linux-*` packages before the base is installed, install the base, then purge
-  the recorded kernel packages that the base's closure does not need. Derive the
-  list from dpkg, not from a flavor name, so it also covers the Apple-silicon
-  `linux-generic` override.
-- **Purge last.** In the build VM the installer's kernel is the running one, and
-  purging it removes `/lib/modules/<release>`, so a module loaded after that, such
-  as by `modprobe`, would fail. This is reasoned, not run here. The purge belongs after every other
-  package step and before the cache cleanup and trim. The current
-  `purge_generic_kernel` runs in the same place.
-- **Render the base with `Section: metapackages`.** `01autoremove` lists that
-  section under `Never-MarkAuto-Sections`, so apt never marks the base auto. A
-  later `apt-mark auto` would otherwise make the whole closure removable. This is
-  a note for the metapackage renderer (#2207).
-- **Recommends may keep leftovers.** apt's default is to keep a package that an
-  installed package recommends (`APT::AutoRemove::RecommendsImportant`). This
-  proof installs with `--no-install-recommends` and so does not exercise it.
-  Observe-mode verify reports any such leftover as foreign when the lock does not
-  hold it.
+  the recorded kernel packages that the lock does not need. Derive the list from
+  dpkg, not from a flavor name, so it also covers the Apple-silicon
+  `linux-generic` override. This keeps what `purge_generic_kernel` does today, and
+  its guard against purging the running kernel.
+- **Purge last.** In the build VM the installer's NVIDIA kernel is the running
+  one, and purging it removes `/lib/modules/<release>`, so a module loaded after
+  that, such as by `modprobe`, would fail. This is reasoned, not run here. The
+  purge belongs after every other package step and before the cache cleanup and
+  trim. The current `purge_generic_kernel` runs in the same place.
+- **Do not rely on `Section: metapackages`.** `01autoremove` lists that section
+  under `Never-MarkAuto-Sections`, which stops apt from marking a package auto as
+  a side effect of an install. It does not stop `apt-mark auto`: on both apt
+  versions, `apt-mark auto` on a `Section: metapackages` package marks it auto.
+  A package that is pulled in as a dependency is auto whatever its section. The
+  base stays manual because it is installed by name and marked manual. This
+  corrects the note for the metapackage renderer (#2207): the section is harmless,
+  but it protects nothing here.
+- **Install with Recommends on.** The lock resolves with Recommends on, so the
+  base install must too. With `--no-install-recommends`, a package the lock
+  holds only as a recommendation would be missing from the image. That is a
+  larger risk than leftovers. The reverse also holds: apt keeps an installer
+  leftover that an installed package recommends
+  (`APT::AutoRemove::RecommendsImportant`), and the `bc` case shows it. Where the
+  lock does not hold such a package, observe-mode verify reports it as foreign.
+  The script does not run a case with Recommends off or with
+  `RecommendsImportant=false`.
 
 ## What this does not prove
 
-The container's kernel is the host's, so the proof stands in for a real boot:
+The container's kernel is the host's, so the proof stands in for a real boot only
+in part. #2211 asks the proof to include replacing the installer's kernel while
+the build VM is running it. **That item is still open.**
 
-- It never boots the replacement kernel. The spec's kernel is an empty package, so
-  initramfs, GRUB and the first boot are not exercised.
-- It does not purge a running kernel. That the build VM keeps working while its
-  kernel's modules disappear is argued above, not run.
+- It does not boot a replacement kernel or purge a running one. The kernels are
+  empty packages, so initramfs, GRUB and the first boot are not exercised. That
+  the build VM keeps working while its kernel's modules disappear is argued
+  above, not run.
+- It does not run in a VM. The Packer bake or a cloud image is where the running
+  NVIDIA kernel, at the installer's version, is replaced by the locked version.
 - FDE is not covered. A LUKS image rebuilds its initramfs when the kernel
   changes, and that is the part of first boot that must stay unchanged.
+- The bootloader and layout packages are stood in for by `efibootmgr` and
+  `cryptsetup-bin`, not the real lock's set, and the required set is whatever the
+  container image has installed.
 
 The cutover change runs these in the real bake, and `boot-smoke` is where they
 are checked.
