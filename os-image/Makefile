@@ -86,9 +86,10 @@ test: test-qemu $(NFPM_BIN) ## Run this module's tests. (run by the merge gate)
 .PHONY: nfpm
 nfpm: $(NFPM_BIN) ## Build the pinned nfpm (goreleaser) into ./bin, for nvke-os render.
 
-# Without cgo it is static, as the package Makefiles build it.
+# Without cgo it is static, as the package Makefiles build it. The GOPROXY is
+# agent/Makefile's, so a restricted default proxy falls back to direct.
 $(NFPM_BIN):
-	@CGO_ENABLED=0 GOBIN=$(dir $(NFPM_BIN)) $(GO) install github.com/goreleaser/nfpm/v2/cmd/nfpm@v$(NFPM_VERSION)
+	@CGO_ENABLED=0 GOBIN=$(dir $(NFPM_BIN)) GOPROXY='https://proxy.golang.org|direct' $(GO) install github.com/goreleaser/nfpm/v2/cmd/nfpm@v$(NFPM_VERSION)
 
 fmt: ## Format the source with golangci-lint's formatters.
 	@$(GOLANGCI_LINT_RUN) fmt ./...

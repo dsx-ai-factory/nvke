@@ -111,9 +111,13 @@ func TestPackages(t *testing.T) {
 
 func TestDebVersion(t *testing.T) {
 	for describe, want := range map[string]string{
-		"v1.2.3":                  "1.2.3",
-		"v1.2.3-4-gabcdef0-dirty": "1.2.3-4-gabcdef0-dirty",
-		"587f4bbd":                "0.0.0-587f4bbd", // a bare commit never sorts above a release
+		"v1.2.3":                        "1.2.3",
+		"v1.2.3-4-gabcdef0-dirty":       "1.2.3-4-gabcdef0-dirty",
+		"v1.2.3-dirty":                  "1.2.3-dirty",
+		"v0.25.0-rc.5":                  "0.25.0~rc.5", // sorts below 0.25.0
+		"v0.25.0-rc.5-3-gabcdef0":       "0.25.0~rc.5-3-gabcdef0",
+		"v0.25.0-rc.5-3-gabcdef0-dirty": "0.25.0~rc.5-3-gabcdef0-dirty",
+		"587f4bbd":                      "0.0.0-587f4bbd", // a bare commit never sorts above a release
 	} {
 		assert.Equal(t, want, render.DebVersion(describe), describe)
 	}
@@ -242,6 +246,9 @@ func TestBuildRefuses(t *testing.T) {
 		require.NoError(t, err)
 		assert.DirExists(t, out)
 		assert.Equal(t, out, filepath.Dir(paths[0]))
+		info, err := os.Stat(out)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o755), info.Mode().Perm(), "another user can read the debs")
 	})
 	t.Run("nfpm runs without SOURCE_DATE_EPOCH", func(t *testing.T) {
 		t.Setenv("SOURCE_DATE_EPOCH", "315532800")

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -46,14 +47,21 @@ type Package struct {
 	Conflicts   []string
 }
 
+// describeSuffix is what git describe adds after the tag.
+var describeSuffix = regexp.MustCompile(`-\d+-g[0-9a-f]+(-dirty)?$|-dirty$`)
+
 // DebVersion turns git describe output into a Debian version the way
 // agent/Makefile does: a v tag loses its v, and a bare commit is put under
-// 0.0.0- so it never sorts above a release.
+// 0.0.0- so it never sorts above a release. A pre-release's hyphen becomes ~,
+// so 0.25.0 sorts above 0.25.0~rc.5.
 func DebVersion(describe string) string {
-	if v, ok := strings.CutPrefix(describe, "v"); ok {
-		return v
+	v, ok := strings.CutPrefix(describe, "v")
+	if !ok {
+		return "0.0.0-" + describe
 	}
-	return "0.0.0-" + describe
+	suffix := describeSuffix.FindString(v)
+	tag := strings.TrimSuffix(v, suffix)
+	return strings.Replace(tag, "-", "~", 1) + suffix
 }
 
 // Packages renders the base and its groups at version, a git describe. Each
@@ -218,6 +226,10 @@ func Build(ctx context.Context, run runner.Runner, nfpm, out string, pkgs []Pack
 		}); err != nil {
 			return nil, buildError(ctx, err, p.Name)
 		}
+	}
+	// MkdirTemp makes it 0700; publish may run as another user.
+	if err := os.Chmod(staged, 0o755); err != nil {
+		return nil, oserr.Wrap(oserr.CodeInternal, err, "setting the mode of %s", staged)
 	}
 	if err := os.Rename(staged, out); err != nil {
 		return nil, oserr.Wrap(oserr.CodeInternal, err, "moving the debs to %s", out)

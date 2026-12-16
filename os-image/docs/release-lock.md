@@ -328,7 +328,10 @@ nvke-os render --spec os-image/release/26.04.yaml --version "$(git describe --ta
   A group is `admin`, so a group the base drops is autoremoved.
 - **Version.** `--version` is `git describe` output, turned into a Debian
   version as `agent/Makefile` does: a `v` tag loses its `v`, and a bare commit
-  becomes `0.0.0-<commit>`.
+  becomes `0.0.0-<commit>`. A pre-release tag's hyphen becomes `~`, so
+  `v0.25.0-rc.5` renders `0.25.0~rc.5`, which dpkg sorts below `0.25.0`.
+- **Output.** `--out` must not exist. The debs are built beside it and renamed
+  into place, mode 0755, so a publish run as another user can read them.
 - **Bytes.** Every deb carries the fixed `mtime` the packages under
   `os-image/packages` use, and nfpm runs without `SOURCE_DATE_EPOCH`, so the
   same spec, lock and version give the same bytes.
