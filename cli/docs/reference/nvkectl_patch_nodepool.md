@@ -29,7 +29,7 @@ everything else on the node pool is left as it is. Pass the patch inline with
 --patch, or from a file (or stdin via -) with --patch-file. Exactly one of
 the two is required.
 
-nvkectl can set desiredNodeCount so far. The API
+nvkectl can set desiredNodeCount, nico.release, nico.ipxeScript, nico.bootstrapFiles, nico.preBootstrapCommands, nico.postBootstrapCommands so far. The API
 accepts more, but anything else is rejected before the request is sent.
 
 Example — scale a pool:

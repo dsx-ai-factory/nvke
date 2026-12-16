@@ -105,6 +105,48 @@ nodeTaints:
 	}
 }
 
+// TestCreateNodePoolSendsNicoBootstrapInputs verifies that a NICo pool's
+// bootstrap inputs reach the wire as written.
+func TestCreateNodePoolSendsNicoBootstrapInputs(t *testing.T) {
+	fake, clientFn := newFakeCWE(t, seed{clusterName: "alpha", name: "existing", desiredNodeCount: 1})
+	clusterID := fake.clusterIDFor(t, "alpha")
+
+	spec := fmt.Sprintf(`clusterID: %s
+name: gpu-workers
+nodeNamePrefix: gpu
+desiredNodeCount: 2
+nico:
+  ipxeScript: "#!ipxe\nboot\n"
+  bootstrapFiles: [{path: /etc/custom.conf, owner: "root:root", permissions: "0644", content: hello}]
+  preBootstrapCommands: [echo pre]
+  postBootstrapCommands: [echo post]
+`, clusterID)
+
+	if _, err := run(t, NewCreateCmd(clientFn), "-f", writeSpec(t, "pool.yaml", spec)); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	bodies := fake.createBodies()
+	if len(bodies) != 1 {
+		t.Fatalf("create bodies = %v, want 1", bodies)
+	}
+	nico, ok := bodies[0]["nico"].(map[string]any)
+	if !ok {
+		t.Fatalf("nico = %#v, want an object", bodies[0]["nico"])
+	}
+	want := map[string]any{
+		"ipxeScript":            "#!ipxe\nboot\n",
+		"bootstrapFiles":        []any{map[string]any{"path": "/etc/custom.conf", "owner": "root:root", "permissions": "0644", "content": "hello"}},
+		"preBootstrapCommands":  []any{"echo pre"},
+		"postBootstrapCommands": []any{"echo post"},
+	}
+	for field, value := range want {
+		if !reflect.DeepEqual(nico[field], value) {
+			t.Errorf("nico.%s = %#v, want %#v", field, nico[field], value)
+		}
+	}
+}
+
 func TestCreateNodePoolFromStdin(t *testing.T) {
 	fake, clientFn := newFakeCWE(t, seed{clusterName: "alpha", name: "existing", desiredNodeCount: 1})
 	clusterID := fake.clusterIDFor(t, "alpha")
