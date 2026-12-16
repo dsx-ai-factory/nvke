@@ -454,6 +454,16 @@ func TestSetNodeProvisioningTimeout(t *testing.T) {
 	require.ErrorContains(t, err, "-e2e.node-provisioning-timeout")
 }
 
+func TestTenantTerminatingTimeout(t *testing.T) {
+	t.Log("Testing: a run that sets no timeout waits 45 minutes")
+	require.Equal(t, "45m0s", flag.Lookup("e2e.tenant-terminating-timeout").DefValue)
+	require.NoError(t, validateTenantTerminatingTimeout(2*time.Hour))
+
+	t.Log("Testing: a zero or negative timeout is refused, naming the flag")
+	require.ErrorContains(t, validateTenantTerminatingTimeout(0), "-e2e.tenant-terminating-timeout")
+	require.ErrorContains(t, validateTenantTerminatingTimeout(-time.Minute), "-e2e.tenant-terminating-timeout")
+}
+
 func TestForgeMonitoringPool(t *testing.T) {
 	cpu := forge.InstanceType{Name: "cpu.himem.t1", ID: "cpu-type-uuid", Provides: map[string]string{"machineType": "cpu", "arch": "amd64"}}
 	pools, err := tenantWorkerPools(3, 1, nil)

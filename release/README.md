@@ -357,7 +357,8 @@ environment file it runs against, the workers its tenant gets, the monitoring
 nodes it gets beside them (`monitoringWorkers`), the control-plane nodes its
 tenant gets (`tenantControlPlaneNodes`, which only Forge applies), how long the site
 controller the suite builds lets a worker provision before it replaces the worker
-(`nodeProvisioningTimeoutMinutes`), the suite's timeout in
+(`nodeProvisioningTimeoutMinutes`), how long the suite waits for a deleted tenant's
+instances to reach Terminating (`tenantTerminatingTimeoutMinutes`), the suite's timeout in
 minutes, the TestGrid group it publishes to in place of the
 subject's (`testGridGroup`) and the kaps-bench recipes the suite runs on the
 tenant once its checks pass (`kapsBenchRecipes`). They configure the run and nothing selects on

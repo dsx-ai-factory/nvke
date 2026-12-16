@@ -243,6 +243,9 @@ func parameters(b *strings.Builder, p qualification.Parameters) {
 	if p.NodeProvisioningTimeoutMinutes != 0 {
 		parts = append(parts, "node provisioning timeout "+code(strconv.Itoa(p.NodeProvisioningTimeoutMinutes)+"m"))
 	}
+	if p.TenantTerminatingTimeoutMinutes != 0 {
+		parts = append(parts, "tenant terminating timeout "+code(strconv.Itoa(p.TenantTerminatingTimeoutMinutes)+"m"))
+	}
 	if p.SuiteTimeoutMinutes != 0 {
 		parts = append(parts, "suite timeout "+code(strconv.Itoa(p.SuiteTimeoutMinutes)+"m"))
 	}
