@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Install signed seed and management-plane bundles on two disposable Kind clusters.
+# Deploy signed seed and management-plane bundles on two disposable Kind clusters.
 # See README.md for the local image builds and invocation.
 
 set -euo pipefail
@@ -81,9 +81,10 @@ publish seed "$tmp/producer"
 seed_digest=$digest
 publish site "$tmp/site"
 site_digest=$digest
-mkdir "$tmp/consumer"
+# The test keeps its state under $tmp, so the cleanup removes it after a timeout too.
+mkdir "$tmp/consumer" "$tmp/state"
 go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/bootstrap.test" ./internal/bootstrap
-"$tmp/bootstrap.test" -test.v -test.run '^TestRegistryToKind$' -test.timeout 45m \
+TMPDIR="$tmp/state" "$tmp/bootstrap.test" -test.v -test.run '^TestRegistryToKind$' -test.timeout 45m \
   -registry "$host" -seed-digest "$seed_digest" -site-digest "$site_digest" -signer "$tmp/signer.pub" -wrong-signer "$tmp/other.pub" \
   -temp-dir "$tmp/consumer" -cluster "$cluster" -provider-image "$1" -controller-image "$2" \
   -check "$script_dir/check-stack.sh"
