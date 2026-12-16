@@ -268,10 +268,12 @@ func MachineAnnotations(node db.Node) map[string]string {
 	if node.NodeAgentTLSJWTEnabled {
 		mode += keys.MachineAgentConnectionJWTSuffix
 	}
-	// A node with no agent publishes no method: every node on a site without
-	// SPIFFE, and every node on the metadata service. Its row can still carry
-	// one, since adoption accepts tpm from any profile, and on the Machine that
-	// has the NICo SPIFFE controller register an identity for a node with none.
+	// A node that runs no SPIRE agent publishes no attestation method. That is
+	// every node on a site without SPIFFE, and every node on the metadata
+	// service. Its row can still carry one: adoption records the method from
+	// its request, which accepts tpm whatever the profile. Published on the
+	// Machine, that value makes the NICo SPIFFE controller register an agent
+	// identity for a node that has none.
 	attestationMethod := string(node.SpireAttestationMethod)
 	if !node.NeedsSpireAgent() {
 		attestationMethod = ""
