@@ -75,6 +75,13 @@ func TestDeployRejectsUnsupportedDeploymentTool(t *testing.T) {
 	require.ErrorContains(t, deployer.Deploy(t.Context()), `unsupported deployment tool "argocd"`)
 }
 
+func TestDeployRejectsEmptyKubeconfig(t *testing.T) {
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, os.WriteFile(kubeconfig, nil, 0o600))
+	err := BundleDeployer{Bundle: installmanifest.FetchedBundle{DeploymentTool: installmanifest.Helmfile}, Kubeconfig: kubeconfig, Diagnostics: io.Discard}.Deploy(t.Context())
+	require.ErrorContains(t, err, "load stack kubeconfig")
+}
+
 func TestDeployLeaseConcurrentClaim(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	client.PrependReactor("create", "leases", func(clienttesting.Action) (bool, runtime.Object, error) {

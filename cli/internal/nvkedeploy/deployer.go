@@ -51,13 +51,19 @@ func (d BundleDeployer) Deploy(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := clientcmd.BuildConfigFromFlags("", d.Kubeconfig)
+	rules := &clientcmd.ClientConfigLoadingRules{ExplicitPath: d.Kubeconfig}
+	kubeconfig, err := rules.Load()
+	if err != nil {
+		return fmt.Errorf("load stack kubeconfig: %w", err)
+	}
+	// The direct client config fails on an empty kubeconfig. The deferred one falls back to the in-cluster config.
+	cfg, err := clientcmd.NewNonInteractiveClientConfig(*kubeconfig, kubeconfig.CurrentContext, &clientcmd.ConfigOverrides{}, rules).ClientConfig()
 	if err != nil {
 		return fmt.Errorf("load stack kubeconfig: %w", err)
 	}
 	client, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
-		return err
+		return fmt.Errorf("create Kubernetes client: %w", err)
 	}
 	return withDeployLease(ctx, client.CoordinationV1().Leases(metav1.NamespaceSystem), func(ctx context.Context) error {
 		if err := ensureDatabaseSecrets(ctx, client.CoreV1()); err != nil {

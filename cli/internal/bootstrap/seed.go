@@ -28,7 +28,13 @@ type SeedConfig struct {
 
 // WithSeed creates the Kind seed, deploys bundle on it and calls ready with the seed's deployer.
 // It deletes the seed and its kubeconfig on return.
-func WithSeed(ctx context.Context, cfg SeedConfig, bundle installmanifest.FetchedBundle, diagnostics io.Writer, ready func(nvkedeploy.BundleDeployer) error) (err error) {
+func WithSeed(
+	ctx context.Context,
+	cfg SeedConfig,
+	bundle installmanifest.FetchedBundle,
+	diagnostics io.Writer,
+	ready func(nvkedeploy.BundleDeployer) error,
+) (err error) {
 	if cfg.Engine == nil || ready == nil {
 		return errors.New("seed requires an engine and ready callback")
 	}
@@ -38,7 +44,7 @@ func WithSeed(ctx context.Context, cfg SeedConfig, bundle installmanifest.Fetche
 	}
 	parent, err = filepath.Abs(parent)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve seed temporary directory: %w", err)
 	}
 	dir, err := os.MkdirTemp(parent, "nvke-seed-")
 	if err != nil {
