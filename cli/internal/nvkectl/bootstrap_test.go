@@ -52,6 +52,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath/stackconfig"
 	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
 	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile/helmfiletest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy/nvkedeploytest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
 )
@@ -2822,7 +2823,17 @@ func TestControllerTracing(t *testing.T) {
 	assert.Equal(t, controllerdeploy.TracingConfig{}, controllerTracing(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil))))
 }
 
-func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
+// seedKindRunner answers Kind as fakeBootstrapRunner does and writes a kubeconfig for api when Kind creates the seed.
+type seedKindRunner struct{ api string }
+
+func (r seedKindRunner) Run(ctx context.Context, env map[string]string, name string, args ...string) (string, error) {
+	if i := slices.Index(args, "--kubeconfig"); name == "kind" && args[0] == "create" && i >= 0 {
+		return "", nvkedeploytest.WriteKubeconfig(args[i+1], r.api)
+	}
+	return fakeBootstrapRunner{}.Run(ctx, env, name, args...)
+}
+
+func TestRunBootstrapSiteFromBundles(t *testing.T) {
 	const repository = "registry.example.com/nvke/seed"
 	store := memory.New()
 	archive := helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...)
@@ -2841,8 +2852,12 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 		cosignExit string
 		dryRun     bool
 		want       string
+		wantKind   []string
 	}{
-		{name: "verified bundle", seed: repository + "@" + pin, signerKey: "operator.pub", cosignExit: "0", want: "bootstrapping a site from bundles is not implemented"},
+		{
+			name: "verified bundle", seed: repository + "@" + pin, signerKey: "operator.pub", cosignExit: "0",
+			want: "provisioning a site from bundles is not implemented", wantKind: []string{"get", "create", "delete"},
+		},
 		{name: "rejected signature", seed: repository + "@" + pin, signerKey: "operator.pub", cosignExit: "1", want: "verify signature"},
 		{name: "bundle without a digest", seed: repository, signerKey: "operator.pub", want: "NVKECTL_SEED_BUNDLE must be"},
 		{name: "bundle without a digest in a dry run", seed: repository, signerKey: "operator.pub", dryRun: true, want: "NVKECTL_SEED_BUNDLE must be"},
@@ -2850,21 +2865,37 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cosign := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(cosign, "cosign"), []byte("#!/bin/sh\nexit \"$COSIGN_EXIT\"\n"), 0o700))
-			t.Setenv("PATH", cosign)
+			tools := t.TempDir()
+			syncs := filepath.Join(tools, "syncs")
+			require.NoError(t, os.WriteFile(filepath.Join(tools, "cosign"), []byte("#!/bin/sh\nexit \"$COSIGN_EXIT\"\n"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(tools, "helmfile"), []byte("#!/bin/sh\necho \"$*\" >> \"$SYNCS\"\n"), 0o700))
+			t.Setenv("PATH", tools)
+			t.Setenv("SYNCS", syncs)
 			t.Setenv("COSIGN_EXIT", tt.cosignExit)
 			t.Setenv("NVKECTL_SEED_BUNDLE", tt.seed)
 			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", tt.signerKey)
-			kind := &recordingRunner{next: fakeBootstrapRunner{}}
+			kind := &recordingRunner{next: seedKindRunner{api: nvkedeploytest.NewKubernetesAPI(t, func() {})}}
 			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
 				siteSpec:        writeSiteSpec(t, validSiteSpec),
 				dryRun:          tt.dryRun,
 				bootstrapRunner: kind,
+				lookPath:        runtimeOnPath,
 				openRepository:  func(string) (oras.ReadOnlyTarget, error) { return store, nil },
 			})
 			require.ErrorContains(t, err, tt.want)
-			require.Empty(t, kind.calls, "Kind ran before the bundles were fetched")
+			var kindCommands []string
+			for _, call := range kind.calls {
+				kindCommands = append(kindCommands, call[0])
+			}
+			require.Equal(t, tt.wantKind, kindCommands, "Kind runs only after every bundle is verified")
+			if tt.wantKind == nil {
+				require.NoFileExists(t, syncs)
+				return
+			}
+			synced, err := os.ReadFile(syncs)
+			require.NoError(t, err)
+			require.Equal(t, 1, strings.Count(string(synced), "\n"), "the seed bundle is synced once")
+			require.Contains(t, string(synced), "--file helmfile.yaml sync")
 		})
 	}
 }

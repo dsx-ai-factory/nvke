@@ -24,6 +24,7 @@ import (
 	"go.yaml.in/yaml/v3"
 	oras "oras.land/oras-go/v2"
 
+	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/controllerdeploy"
 	// Aliased: this file has a local variable named engine.
 	bootstrapengine "github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/engine"
@@ -38,6 +39,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath"
 	"github.com/dsx-ai-factory/nvke/cli/internal/envalias"
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
 )
 
@@ -309,6 +311,32 @@ func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDes
 // context detached from the command's, so they need a stop of their own.
 const cleanupTimeout = 2 * time.Minute
 
+// siteFromBundles fetches the bundles, deploys the seed bundle on a Kind seed cluster and stops before it provisions the site.
+// It is a placeholder until nvkectl maps the site spec onto the bundle values.
+func siteFromBundles(
+	ctx context.Context,
+	selected map[installmanifest.BundleType]installmanifest.BundleDescriptor,
+	opts *bootstrapSiteOptions,
+	logger *slog.Logger,
+) error {
+	fetcher := installmanifest.BundleFetcher{OpenRepository: opts.openRepository, Policy: installmanifest.SignerPolicy{PublicKey: os.Getenv(bundleSignerKeyEnv)}}
+	if fetcher.OpenRepository == nil {
+		fetcher.OpenRepository = deploypath.Registries(nil)
+	}
+	kind := bootstrapengine.DefaultConfig()
+	kind.DiagnosticsDir = opts.diagnosticsDir
+	// Hold the name so that only this run creates and deletes the seed.
+	clusterLock, err := lockBootstrapCluster(kind.ClusterName)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = clusterLock.Close() }()
+	seed := bootstrap.SeedConfig{Engine: bootstrapengine.New(opts.bootstrapRunner, logger), Kind: kind}
+	return bootstrap.SiteFromBundles(ctx, selected, fetcher, seed, os.Stderr, func(context.Context, nvkedeploy.BundleDeployer) (string, error) {
+		return "", errors.New("the seed stack is deployed; provisioning a site from bundles is not implemented")
+	})
+}
+
 // bootstrapPortMappings returns the host ports the Kind cluster publishes: the
 // controller API on 127.0.0.1 only, and the SPIRE server on every address when
 // the TPM attestor is enabled, since nodes outside the host dial it.
@@ -396,17 +424,6 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		return nil
 	}
 
-	// Fetch and verify the bundles before the cluster name is taken and Kind runs.
-	if len(selected) > 0 {
-		fetcher := installmanifest.BundleFetcher{OpenRepository: opts.openRepository, Policy: installmanifest.SignerPolicy{PublicKey: os.Getenv(bundleSignerKeyEnv)}}
-		if fetcher.OpenRepository == nil {
-			fetcher.OpenRepository = deploypath.Registries(nil)
-		}
-		return fetcher.WithFetchedBundles(ctx, selected, os.Stderr, func(map[installmanifest.BundleType]installmanifest.FetchedBundle) error {
-			return errors.New("the bundles are verified; bootstrapping a site from bundles is not implemented")
-		})
-	}
-
 	// Before anything is stood up: the whole command runs on
 	// nerdctl/containerd, and the first thing to reach for it is kind, which
 	// execs it internally. That failure surfaces as kind's own "failed to list
@@ -414,6 +431,9 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// error can say what is actually wrong.
 	if err := requireContainerRuntime(opts.lookPath); err != nil {
 		return err
+	}
+	if len(selected) > 0 {
+		return siteFromBundles(ctx, selected, opts, logger)
 	}
 
 	// Step 2: stand up the ephemeral bootstrap Kind cluster the controller will run on.
