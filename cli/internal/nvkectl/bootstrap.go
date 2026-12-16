@@ -43,7 +43,8 @@ const (
 	siteSubcommand = "site"
 )
 
-// Tests use a private directory so they do not contend with live bootstrap runs.
+// bootstrapLockRoot is the directory of the cluster name reservations. Empty selects the shared one.
+// It is a variable so tests use a private directory.
 var bootstrapLockRoot string
 
 // newBootstrapCmd is the "bootstrap" command group. Site bootstrap is the only

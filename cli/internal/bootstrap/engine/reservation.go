@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -15,14 +16,11 @@ import (
 // Runs with different TMPDIR values can share one container runtime.
 const lockRoot = "/tmp"
 
-// ReserveClusterName holds the per-user Kind name reservation until its file is closed.
-// An empty root uses the shared lock directory across bootstrap invocations.
+// ReserveClusterName reserves the Kind cluster name for the current user. It fails when another process holds the name.
+// Closing the returned file releases the name. An empty root selects the directory shared by bootstrap runs.
 func ReserveClusterName(name, root string) (*os.File, error) {
-	if root == "" {
-		root = lockRoot
-	}
 	uid := os.Geteuid()
-	dir := filepath.Join(root, fmt.Sprintf("nvkectl-bootstrap-%d", uid))
+	dir := filepath.Join(cmp.Or(root, lockRoot), fmt.Sprintf("nvkectl-bootstrap-%d", uid))
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, fmt.Errorf("creating bootstrap lock directory: %w", err)
 	}

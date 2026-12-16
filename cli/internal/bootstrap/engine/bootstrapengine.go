@@ -61,9 +61,9 @@ const (
 	// instead of SharedCNIConfDir.
 	IsolatedCNIConfDir = "/etc/containerd-nerdctl/net.d"
 
-	// createCleanupTimeout bounds each of the diagnostics and the teardown that follow a
-	// failed create. They run on a context detached from the caller's, so they
-	// need a stop of their own.
+	// createCleanupTimeout bounds each cleanup step: the diagnostics and the delete after a
+	// failed create, and the delete of a disposable cluster. They run on a context
+	// detached from the caller's, so they need a stop of their own.
 	createCleanupTimeout = 2 * time.Minute
 )
 
@@ -244,11 +244,15 @@ func New(runner CommandRunner, log *slog.Logger) *Engine {
 // Create stands up the ephemeral Kind cluster described by cfg and waits for
 // it to be Ready. The caller must Delete it.
 func (e *Engine) Create(ctx context.Context, cfg Config) (*Cluster, error) {
-	return e.create(ctx, cfg, "")
+	cluster, err := e.create(ctx, cfg, "")
+	if err != nil {
+		return nil, err
+	}
+	return cluster, nil
 }
 
-// create stands up the cluster for Create. With an explicit kubeconfig, it returns the cluster
-// together with an error when Kind created it but its setup failed, so the caller can delete it.
+// create is Create with Kind writing the kubeconfig to the given path when one is set.
+// It returns the cluster with the error when Kind created the cluster.
 func (e *Engine) create(ctx context.Context, cfg Config, kubeconfig string) (*Cluster, error) {
 	if cfg.ClusterName == "" {
 		return nil, fmt.Errorf("bootstrapengine: Config.ClusterName is required")
@@ -316,40 +320,35 @@ func (e *Engine) create(ctx context.Context, cfg Config, kubeconfig string) (*Cl
 
 	// Before anything pulls: the cluster exists from here on, so a failure
 	// leaves it for the caller's Delete, like a failed kubeconfig fetch does.
-	var owned *Cluster
-	if kubeconfig != "" {
-		owned = &Cluster{Name: cfg.ClusterName, KubeconfigPath: kubeconfig}
-	}
+	cluster := &Cluster{Name: cfg.ClusterName, KubeconfigPath: kubeconfig}
 	if cfg.DockerHubMirror != "" {
 		if err := e.configureDockerHubMirror(ctx, cfg); err != nil {
-			return owned, fmt.Errorf("bootstrap kind cluster %s created but the docker.io mirror was not configured: %w", cfg.ClusterName, err)
+			return cluster, fmt.Errorf("bootstrap kind cluster %s created but the docker.io mirror was not configured: %w", cfg.ClusterName, err)
 		}
 	}
 
-	if owned != nil {
-		return owned, nil
-	}
-	kubeconfigPath, err := e.Kubeconfig(ctx, cfg.ClusterName)
-	if err != nil {
-		// The cluster came up but we could not retrieve its kubeconfig —
-		// leave it running rather than silently deleting state the caller
-		// might want to inspect; they can Delete explicitly once notified.
-		return nil, fmt.Errorf("bootstrap kind cluster %s created but kubeconfig fetch failed: %w", cfg.ClusterName, err)
+	if kubeconfig == "" {
+		if cluster.KubeconfigPath, err = e.Kubeconfig(ctx, cfg.ClusterName); err != nil {
+			// The cluster came up but we could not retrieve its kubeconfig —
+			// leave it running rather than silently deleting state the caller
+			// might want to inspect; they can Delete explicitly once notified.
+			return cluster, fmt.Errorf("bootstrap kind cluster %s created but kubeconfig fetch failed: %w", cfg.ClusterName, err)
+		}
 	}
 
 	e.log.Info("bootstrap kind cluster ready", "bootstrap_kind_cluster", cfg.ClusterName)
-	return &Cluster{
-		Name:           cfg.ClusterName,
-		KubeconfigPath: kubeconfigPath,
-	}, nil
+	return cluster, nil
 }
 
 // WithDisposableKindCluster creates a Kind cluster, calls use and deletes the cluster.
-// It holds the cluster name reservation throughout. kubeconfig must be a fresh
-// absolute path in a caller-owned private directory.
+// It holds the cluster name reservation throughout. It fails without deleting a cluster that already exists.
+// kubeconfig must be a fresh absolute path in a private directory. cfg.KeepFailedCluster must be false.
 func (e *Engine) WithDisposableKindCluster(ctx context.Context, cfg Config, kubeconfig string, use func(*Cluster) error) (err error) {
-	if !filepath.IsAbs(kubeconfig) || cfg.KeepFailedCluster {
-		return errors.New("disposable cluster requires an absolute kubeconfig path and cannot keep a failed cluster")
+	if !filepath.IsAbs(kubeconfig) {
+		return fmt.Errorf("bootstrapengine: kubeconfig path %q is not absolute", kubeconfig)
+	}
+	if cfg.KeepFailedCluster {
+		return errors.New("bootstrapengine: a disposable cluster cannot set Config.KeepFailedCluster")
 	}
 	lock, err := ReserveClusterName(cfg.ClusterName, e.LockRoot)
 	if err != nil {
