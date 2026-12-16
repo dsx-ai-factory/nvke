@@ -104,6 +104,9 @@ type Parameters struct {
 	// TenantTerminatingTimeoutMinutes is how long the suite waits for a deleted tenant's
 	// instances to reach Terminating. Zero or unset keeps the suite's own default.
 	TenantTerminatingTimeoutMinutes int `json:"tenantTerminatingTimeoutMinutes,omitzero"`
+	// EarlyReplaceAfterMinutes is how long a worker may provision without its node agent answering before
+	// the suite replaces it, new node first. Zero or unset never replaces early.
+	EarlyReplaceAfterMinutes int `json:"earlyReplaceAfterMinutes,omitzero"`
 }
 
 // segmentName is what an environment file's or TestGrid group's name may be:
@@ -140,6 +143,10 @@ func (p Parameters) validate() error {
 	}
 	if p.TenantTerminatingTimeoutMinutes < 0 {
 		return fmt.Errorf("tenantTerminatingTimeoutMinutes is %d, which is not a duration", p.TenantTerminatingTimeoutMinutes)
+	}
+	if p.EarlyReplaceAfterMinutes < 0 || p.EarlyReplaceAfterMinutes > 0 && p.EarlyReplaceAfterMinutes >= p.NodeProvisioningTimeoutMinutes {
+		return fmt.Errorf("earlyReplaceAfterMinutes is %d, must be 0 or shorter than nodeProvisioningTimeoutMinutes (%d)",
+			p.EarlyReplaceAfterMinutes, p.NodeProvisioningTimeoutMinutes)
 	}
 	if p.SuiteTimeoutMinutes < 0 {
 		return fmt.Errorf("suiteTimeoutMinutes is %d, which is not a duration", p.SuiteTimeoutMinutes)

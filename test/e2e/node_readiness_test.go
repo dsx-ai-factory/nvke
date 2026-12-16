@@ -6,13 +6,16 @@ package e2e
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -26,6 +29,15 @@ import (
 
 // replacedNodesEntry is the report entry naming the tenant nodes the controller replaced; qualify result reads it.
 const replacedNodesEntry = "replaced-nodes"
+
+// earlyReplacementWait is how long an early replacement waits for a new node to be claimed before the pool shrinks back.
+const earlyReplacementWait = 10 * time.Minute
+
+// earlyRestoreTimeout bounds each call that sets a raised pool back once its caller's context is gone.
+const earlyRestoreTimeout = time.Minute
+
+// maxEarlyReplacements is the most stuck workers of one pool the readiness wait replaces together.
+const maxEarlyReplacements = 3
 
 // nodeReplacements tracks a tenant's node-pool nodes from its create on, to name the ones the controller replaced.
 type nodeReplacements struct {
@@ -46,12 +58,53 @@ type nodeReplacements struct {
 	reported bool
 	// fallback is the readiness wait settling for the worker threshold, or nil when every worker came up.
 	fallback *workerFallback
+	// early holds the batches of stuck workers the readiness wait tried to replace, the last one in flight until restored.
+	early []*earlyReplacement
+	// deferred holds the stuck workers left to the controller's own replacement.
+	deferred map[openapi_types.UUID]bool
 }
 
 // workerFallback is the Ready and desired worker counts a readiness wait settled for, and the workers left out.
 type workerFallback struct {
 	ready, desired int
 	unready        []unreadyWorker
+}
+
+// earlyReplacementClient is the part of the NVKE API an early replacement calls.
+type earlyReplacementClient interface {
+	ListNodePools(ctx context.Context, clusterID openapi_types.UUID) ([]api.NodePool, error)
+	UpdateNodePoolDesiredCount(ctx context.Context, id openapi_types.UUID, desired int) (*api.NodePool, error)
+	GetNode(ctx context.Context, nodeID openapi_types.UUID) (*api.Node, error)
+	DeleteNode(ctx context.Context, id openapi_types.UUID, opts ...nvke.DeleteNodeOption) error
+}
+
+// earlyAction is the API work one listing calls for: shrink back the batch in flight, or raise a pool and remove a batch.
+type earlyAction struct {
+	restore, replace *earlyReplacement
+	// deferred holds the stuck workers of the batch's pool beyond maxEarlyReplacements.
+	deferred []api.Node
+}
+
+// earlyReplacement is a batch of stuck workers of one pool the readiness wait replaces by raising the pool, then removing them.
+type earlyReplacement struct {
+	// stuck holds the workers as listed when they were declared stuck at removedAt.
+	stuck     []api.Node
+	removedAt time.Time
+	// pool is the node pool's name, desired the spec's node count it goes back to, and before its nodes when it was raised.
+	pool    string
+	desired int
+	before  map[openapi_types.UUID]bool
+	// replacements holds the new nodes of the pool claimed by the last listing before the pool shrank back.
+	replacements []api.Node
+	// removed holds the workers deleted, and restored is set once the pool is back at desired.
+	removed  map[openapi_types.UUID]bool
+	restored bool
+	// after is the provisioning time past which the workers were declared stuck.
+	after time.Duration
+	// raised is the desired count the pool holds while the batch is in flight.
+	raised int
+	// rows holds every new row of the pool listed while the batch was in flight, claimed or not.
+	rows map[openapi_types.UUID]bool
 }
 
 // validateNodeReadinessPostCreate checks that the complete desired topology is
@@ -81,6 +134,7 @@ func validateNodeReadinessPostCreate(test *tenantTest, timeout time.Duration) {
 			}
 			test.collectDiagnostics(detached, test.cluster.ID)
 		})
+		DeferCleanup(func() error { return test.replacements.shrinkBackInFlight(detached, test.nvke, test.log) })
 
 		By("Asserting the controller reports KubernetesReady for every desired node")
 		// A worker the controller replaces after nodeProvisioningTimeout boots again, so the wait grows by that timeout.
@@ -110,7 +164,12 @@ func validateNodeReadinessPostCreate(test *tenantTest, timeout time.Duration) {
 			return err
 		}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(1 * time.Second).Should(Succeed())
 
-		test.log.Info("All desired tenant nodes are ready", "count", expectedNodeCount, "nodes", readyNodeNames)
+		tolerated := slices.Sorted(maps.Keys(test.toleratedUnreadyWorkers))
+		msg := "All desired tenant nodes are ready"
+		if len(tolerated) > 0 {
+			msg = "Tenant nodes are ready except the tolerated unready workers"
+		}
+		test.log.Info(msg, "ready", len(readyNodeNames), "desired", expectedNodeCount, "tolerated", tolerated, "nodes", readyNodeNames)
 		// A canary: a small tenant is Ready in about 14 minutes, so hitting 45 is a 3x regression.
 		// It grows a minute per node above ten, since a larger tenant takes longer to join.
 		// Extra 6m covers post-acceptance diagnostics (2m), tenant client setup (1m), and tenant node check (2m).
@@ -172,6 +231,8 @@ func (t *tenantTest) nodesReadyWithProgress(every, budget time.Duration) func(co
 	start := time.Now()
 	var last time.Time
 	gate := newReadinessGraceGate(workerReadinessGrace, start.Add(budget))
+	// latestStart leaves a replacement its whole wait and one more listing before the budget ends.
+	latestStart := start.Add(budget - earlyReplacementWait - every)
 	return func(ctx context.Context) error {
 		// A replaced node's row lasts at least nodeProvisioningTimeout, so a listing a minute sees every one.
 		if nodeProvisioningTimeout > 0 && time.Since(t.replacements.listedAt) >= every {
@@ -180,6 +241,11 @@ func (t *tenantTest) nodesReadyWithProgress(every, budget time.Duration) func(co
 				return err
 			}
 			t.replacements.record(nodes, time.Now())
+			if earlyReplaceAfter > 0 {
+				if err := t.replaceStuckWorker(ctx, t.nvke, nodes, time.Now(), latestStart); err != nil {
+					return err
+				}
+			}
 		}
 		err := t.assertDesiredNodesReadyWithGate(ctx, gate)
 		if err == nil && nodeProvisioningTimeout > 0 {
@@ -218,6 +284,209 @@ func (t *tenantTest) recordNodes(ctx context.Context, id openapi_types.UUID, eve
 		cancel()
 		wg.Wait()
 	}
+}
+
+// replaceStuckWorker lists the node pools when no batch is in flight and carries out the early replacement step one listing of nodes calls for.
+func (t *tenantTest) replaceStuckWorker(ctx context.Context, c earlyReplacementClient, nodes []api.Node, now, latestStart time.Time) error {
+	// A batch in flight only settles or waits, so a failed pool listing cannot hold its pool raised.
+	var pools []api.NodePool
+	if t.replacements.inFlight() == nil {
+		var err error
+		if pools, err = c.ListNodePools(ctx, t.cluster.ID); err != nil {
+			return err
+		}
+	}
+	action, err := t.replacements.nextEarlyAction(nodes, pools, expectedNodeCounts(t.spec), now, latestStart, earlyReplaceAfter)
+	if err != nil {
+		return err
+	}
+	return t.replacements.apply(ctx, c, t.log, action)
+}
+
+// nextEarlyAction returns the step one listing calls for: shrink back the batch in flight, start one, or none.
+func (r *nodeReplacements) nextEarlyAction(nodes []api.Node, pools []api.NodePool, desired map[string]int,
+	now, latestStart time.Time, after time.Duration,
+) (earlyAction, error) {
+	inFlight := r.inFlight()
+	if inFlight != nil && inFlight.settle(nodes, now) {
+		return earlyAction{restore: inFlight}, nil
+	}
+	if inFlight != nil || now.After(latestStart) {
+		return earlyAction{}, nil
+	}
+	attempted := map[openapi_types.UUID]bool{}
+	for _, e := range r.early {
+		for _, w := range e.stuck {
+			attempted[w.ID] = true
+		}
+	}
+	// blocked holds the pools with a row being deleted, so a batch's rows are gone before its pool is raised again.
+	blocked := map[openapi_types.UUID]bool{}
+	removed := r.removedEarly()
+	for _, n := range nodes {
+		if n.Conditions.Deleting.Status == api.ConditionStatusTrue || removed[n.ID] {
+			blocked[n.NodePoolID] = true
+		}
+	}
+	var stuck []api.Node
+	for _, n := range nodes {
+		if !blocked[n.NodePoolID] && !r.deferred[n.ID] && !attempted[n.ID] && nvke.IsWorkerStuckProvisioning(n, now, after) &&
+			(len(stuck) == 0 || n.NodePoolID == stuck[0].NodePoolID) {
+			stuck = append(stuck, n)
+		}
+	}
+	if len(stuck) == 0 {
+		return earlyAction{}, nil
+	}
+	first := stuck[0]
+	j := slices.IndexFunc(pools, func(p api.NodePool) bool { return p.ID == first.NodePoolID })
+	if j < 0 {
+		return earlyAction{}, fmt.Errorf("stuck worker %s is in node pool %s, which the cluster does not list", first.Name, first.NodePoolID)
+	}
+	pool := pools[j]
+	want, ok := desired[pool.Name]
+	if !ok {
+		return earlyAction{}, fmt.Errorf("stuck worker %s is in node pool %q, which the spec does not ask for", first.Name, pool.Name)
+	}
+	if pool.DesiredNodeCount != want {
+		return earlyAction{}, fmt.Errorf("node pool %q has desired count %d and the spec asks for %d, so stuck worker %s is not replaced",
+			pool.Name, pool.DesiredNodeCount, want, first.Name)
+	}
+	k := min(len(stuck), maxEarlyReplacements)
+	e := &earlyReplacement{stuck: stuck[:k], removedAt: now, pool: pool.Name, desired: want, before: map[openapi_types.UUID]bool{}, after: after}
+	for _, n := range nodes {
+		if n.NodePoolID == first.NodePoolID {
+			e.before[n.ID] = true
+		}
+	}
+	return earlyAction{replace: e, deferred: stuck[k:]}, nil
+}
+
+// apply shrinks back action.restore, or raises the pool of action.replace by its batch and force-removes each worker still stuck.
+func (r *nodeReplacements) apply(ctx context.Context, c earlyReplacementClient, log logr.Logger, action earlyAction) error {
+	if action.restore != nil {
+		return action.restore.shrinkBack(ctx, c, log)
+	}
+	if len(action.deferred) > 0 && r.deferred == nil {
+		r.deferred = map[openapi_types.UUID]bool{}
+		log.Info("leaving stuck workers beyond a batch to the controller's own replacement", "nodes", joinNodeNames(action.deferred), "batchLimit", maxEarlyReplacements)
+	}
+	for _, d := range action.deferred {
+		r.deferred[d.ID] = true
+	}
+	e := action.replace
+	if e == nil {
+		return nil
+	}
+	poolID := e.stuck[0].NodePoolID
+	e.raised = e.desired + len(e.stuck)
+	for _, w := range e.stuck {
+		log.Info("replacing a stuck worker, new node first", "node", w.Name, "pool", e.pool, "raisedTo", e.raised,
+			"instance", cmp.Or(nicoInstanceID(w), "unknown"), "machine", cmp.Or(nicoMachineID(w), "unknown"),
+			"provisioningSince", w.Conditions.Provisioning.LastTransitionTime.UTC().Format(time.RFC3339), "declaredStuckAt", e.removedAt.UTC().Format(time.RFC3339),
+			"nodeAgentReady", w.Conditions.NodeAgentReady.Message, "provisioning", w.Conditions.Provisioning.Message)
+	}
+	// e is recorded before the raise, so the exit restores the pool whatever fails below.
+	r.early = append(r.early, e)
+	var errs []error
+	if _, err := c.UpdateNodePoolDesiredCount(ctx, poolID, e.raised); err != nil {
+		log.Info("early replacement failed", "operation", "raise", "pool", e.pool, "err", err.Error())
+		errs = append(errs, err)
+	} else {
+		for _, w := range e.stuck {
+			if err := e.remove(ctx, c, log, w); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	if len(e.removed) == len(e.stuck) {
+		return nil
+	}
+	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), earlyRestoreTimeout)
+	defer cancel()
+	lowered := e.desired + len(e.removed)
+	if _, err := c.UpdateNodePoolDesiredCount(restoreCtx, poolID, lowered); err != nil {
+		log.Info("could not lower the raised pool, so it stays raised until the batch shrinks back", "pool", e.pool, "raisedTo", e.raised, "err", err.Error())
+		return errors.Join(append(errs, err)...)
+	}
+	log.Info("lowered the raised pool to the workers removed", "pool", e.pool, "desiredCount", lowered)
+	e.raised = lowered
+	e.restored = len(e.removed) == 0
+	return errors.Join(errs...)
+}
+
+// remove reads w again and force-removes it while it is still stuck, logging a recovered worker or a failed call.
+func (e *earlyReplacement) remove(ctx context.Context, c earlyReplacementClient, log logr.Logger, w api.Node) error {
+	operation := "get"
+	node, err := c.GetNode(ctx, w.ID)
+	if err == nil {
+		if !nvke.IsWorkerStuckProvisioning(*node, e.removedAt, e.after) {
+			log.Info("worker recovered before removal", "node", w.Name, "pool", e.pool)
+			return nil
+		}
+		operation = "delete"
+		err = c.DeleteNode(ctx, w.ID, nvke.WithForceUnreachable())
+	}
+	if err != nil {
+		log.Info("early replacement failed", "operation", operation, "node", w.Name, "pool", e.pool, "err", err.Error())
+		return err
+	}
+	if e.removed == nil {
+		e.removed = map[openapi_types.UUID]bool{}
+	}
+	e.removed[w.ID] = true
+	return nil
+}
+
+// shrinkBackInFlight sets the pool of a batch still in flight back to desired, within earlyRestoreTimeout.
+func (r *nodeReplacements) shrinkBackInFlight(ctx context.Context, c earlyReplacementClient, log logr.Logger) error {
+	e := r.inFlight()
+	if e == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, earlyRestoreTimeout)
+	defer cancel()
+	return e.shrinkBack(ctx, c, log)
+}
+
+// inFlight returns the batch whose pool is still raised, or nil.
+func (r *nodeReplacements) inFlight() *earlyReplacement {
+	if n := len(r.early); n > 0 && !r.early[n-1].restored {
+		return r.early[n-1]
+	}
+	return nil
+}
+
+// removedEarly returns the IDs of the workers the readiness wait removed early, or nil when it removed none.
+func (r *nodeReplacements) removedEarly() map[openapi_types.UUID]bool {
+	var ids map[openapi_types.UUID]bool
+	for _, e := range r.early {
+		for _, w := range e.stuck {
+			if e.removed[w.ID] {
+				if ids == nil {
+					ids = map[openapi_types.UUID]bool{}
+				}
+				ids[w.ID] = true
+			}
+		}
+	}
+	return ids
+}
+
+// removedEarlyNames returns the names of the workers the readiness wait removed early, or nil when it removed none.
+func (r *nodeReplacements) removedEarlyNames() map[string]bool {
+	var names map[string]bool
+	for _, e := range r.early {
+		for _, w := range e.stuck {
+			if e.removed[w.ID] {
+				if names == nil {
+					names = map[string]bool{}
+				}
+				names[w.Name] = true
+			}
+		}
+	}
+	return names
 }
 
 // addReplacedNodesEntry logs and reports the node-pool nodes the controller replaced, once per tenant.
@@ -287,6 +556,70 @@ func (r *nodeReplacements) fellBackToThreshold(ready, desired int, unready []unr
 	r.fallback = &workerFallback{ready: ready, desired: desired, unready: unready}
 }
 
+// settle records the new rows of the pool and those claimed so far, and reports whether the pool can shrink back.
+func (e *earlyReplacement) settle(nodes []api.Node, now time.Time) bool {
+	e.replacements = nil
+	for _, n := range nodes {
+		if n.NodePoolID != e.stuck[0].NodePoolID || e.before[n.ID] {
+			continue
+		}
+		if e.rows == nil {
+			e.rows = map[openapi_types.UUID]bool{}
+		}
+		e.rows[n.ID] = true
+		if n.Conditions.ProvisioningClaimed.Status == api.ConditionStatusTrue || n.Conditions.Provisioning.Status == api.ConditionStatusTrue {
+			e.replacements = append(e.replacements, n)
+		}
+	}
+	return len(e.replacements) >= len(e.removed) || now.Sub(e.removedAt) >= earlyReplacementWait
+}
+
+// shrinkBack sets the pool back to desired and marks e restored.
+func (e *earlyReplacement) shrinkBack(ctx context.Context, c earlyReplacementClient, log logr.Logger) error {
+	if _, err := c.UpdateNodePoolDesiredCount(ctx, e.stuck[0].NodePoolID, e.desired); err != nil {
+		return err
+	}
+	e.restored = true
+	if len(e.replacements) == 0 {
+		log.Info("no new node was claimed, so the pool shrank back without a replacement", "pool", e.pool, "removed", len(e.removed))
+	} else {
+		log.Info("new nodes were claimed, so the pool shrank back", "pool", e.pool, "removed", len(e.removed), "replacements", joinNodeNames(e.replacements))
+	}
+	return nil
+}
+
+// describe returns each removed worker with its machine and last messages, then the new nodes with when each was Ready.
+func (e *earlyReplacement) describe(seen map[openapi_types.UUID]api.Node) string {
+	var workers []string
+	for _, w := range e.stuck {
+		if !e.removed[w.ID] {
+			continue
+		}
+		ids := cmp.Or(seen[w.ID], w)
+		c := w.Conditions
+		workers = append(workers, fmt.Sprintf("%s (pool %s raised to %d, instance %s, machine %s, provisioning since %s, declared stuck at %s, nodeAgentReady %q, provisioning %q)",
+			w.Name, e.pool, e.raised, cmp.Or(nicoInstanceID(ids), "unknown"), cmp.Or(nicoMachineID(ids), "unknown"),
+			c.Provisioning.LastTransitionTime.UTC().Format(time.RFC3339), e.removedAt.UTC().Format(time.RFC3339), c.NodeAgentReady.Message, c.Provisioning.Message))
+	}
+	var replacements []string
+	for _, n := range e.replacements {
+		node := cmp.Or(seen[n.ID], n)
+		if node.Conditions.KubernetesReady.Status == api.ConditionStatusTrue {
+			replacements = append(replacements, fmt.Sprintf("%s (Ready at %s)", node.Name, node.Conditions.KubernetesReady.LastTransitionTime.UTC().Format(time.RFC3339)))
+		} else {
+			replacements = append(replacements, node.Name+" (not Ready)")
+		}
+	}
+	by := strings.Join(replacements, ", ")
+	switch {
+	case by == "" && e.restored:
+		by = "none, no new node was claimed before the pool shrank back"
+	case by == "":
+		by = "a new node not yet claimed"
+	}
+	return strings.Join(workers, ", ") + " by " + by
+}
+
 // describe returns the fallback with each unready worker as the last listing showed it.
 func (f *workerFallback) describe(seen map[openapi_types.UUID]api.Node) string {
 	nodes := make([]api.Node, 0, len(f.unready))
@@ -300,18 +633,24 @@ func (f *workerFallback) describe(seen map[openapi_types.UUID]api.Node) string {
 		nodes = append(nodes, node)
 	}
 	return fmt.Sprintf("fell back to threshold: %d/%d workers Ready; never came up: %s",
-		f.ready, f.desired, strings.Join(describeNodes(nodes, ""), ", "))
+		f.ready, f.desired, describeNodes(nodes))
 }
 
-// summary returns how many listed nodes the last listing lacked or showed deleting, naming them, their replacements
-// and any window it missed.
+// summary returns how many listed nodes the last listing lacked, naming them, the nodes being deleted, their replacements,
+// the suite's early replacements and any window it missed.
 func (r *nodeReplacements) summary(timeout time.Duration) string {
 	if r.listings == 0 {
 		return "replaced nodes: unknown, the tenant's nodes were never listed"
 	}
+	early := map[openapi_types.UUID]bool{}
+	for _, e := range r.early {
+		maps.Copy(early, e.removed)
+		maps.Copy(early, e.rows)
+	}
 	var removed, deleting, added []api.Node
 	for id, node := range r.seen {
 		switch {
+		case early[id]:
 		case !r.current[id]:
 			removed = append(removed, node)
 		case node.Conditions.Deleting.Status == api.ConditionStatusTrue:
@@ -320,9 +659,24 @@ func (r *nodeReplacements) summary(timeout time.Duration) string {
 			added = append(added, node)
 		}
 	}
-	summary := fmt.Sprintf("replaced nodes: %d", len(removed)+len(deleting))
-	if replaced := append(describeNodes(removed, ""), describeNodes(deleting, ", being replaced")...); len(replaced) > 0 {
-		summary += fmt.Sprintf(", %s; replacements: %s", strings.Join(replaced, ", "), cmp.Or(strings.Join(describeNodes(added, ""), ", "), "none"))
+	summary := fmt.Sprintf("replaced nodes: %d", len(removed))
+	if len(removed) > 0 {
+		summary += ", " + describeNodes(removed)
+	}
+	if len(deleting) > 0 {
+		summary += "; being deleted by the controller: " + describeNodes(deleting)
+	}
+	if len(removed)+len(deleting) > 0 {
+		summary += "; replacements: " + cmp.Or(describeNodes(added), "none")
+	}
+	var batches []string
+	for _, e := range r.early {
+		if len(e.removed) > 0 {
+			batches = append(batches, e.describe(r.seen))
+		}
+	}
+	if len(batches) > 0 {
+		summary += "; replaced early by the suite: " + strings.Join(batches, ", ")
 	}
 	if r.fallback != nil {
 		summary += "; " + r.fallback.describe(r.seen)
@@ -337,15 +691,24 @@ func (r *nodeReplacements) summary(timeout time.Duration) string {
 	return summary
 }
 
-// describeNodes returns nodes as "name (instance id, machine id<note>)", sorted by name.
-func describeNodes(nodes []api.Node, note string) []string {
+// describeNodes returns nodes as "name (instance id, machine id)", sorted by name and joined by commas.
+func describeNodes(nodes []api.Node) string {
 	slices.SortFunc(nodes, func(a, b api.Node) int { return strings.Compare(a.Name, b.Name) })
 	described := make([]string, 0, len(nodes))
 	for _, node := range nodes {
-		described = append(described, fmt.Sprintf("%s (instance %s, machine %s%s)",
-			node.Name, cmp.Or(nicoInstanceID(node), "unknown"), cmp.Or(nicoMachineID(node), "unknown"), note))
+		described = append(described, fmt.Sprintf("%s (instance %s, machine %s)",
+			node.Name, cmp.Or(nicoInstanceID(node), "unknown"), cmp.Or(nicoMachineID(node), "unknown")))
 	}
-	return described
+	return strings.Join(described, ", ")
+}
+
+// joinNodeNames returns the names of nodes in order, joined by commas.
+func joinNodeNames(nodes []api.Node) string {
+	names := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		names = append(names, n.Name)
+	}
+	return strings.Join(names, ", ")
 }
 
 // nicoInstanceID returns the Forge instance a node runs on, or empty before Forge allocates one.
@@ -369,6 +732,10 @@ func nicoMachineID(node api.Node) string {
 // 100% until gate's grace window expires, then accepts partial readiness and
 // records the unready workers by name.
 func (t *tenantTest) assertDesiredNodesReadyWithGate(ctx context.Context, gate *readinessGraceGate) error {
+	// A raised pool fails the desired-count check, which must not restart the grace window.
+	if e := t.replacements.inFlight(); e != nil {
+		return fmt.Errorf("early replacement of stuck workers %s in flight, node pool %s raised to %d", joinNodeNames(e.stuck), e.pool, e.raised)
+	}
 	if err := t.assertDesiredNodesReady(ctx); err == nil {
 		t.toleratedUnreadyWorkers = nil
 		return nil
@@ -390,7 +757,7 @@ func (t *tenantTest) assertDesiredNodesReadyWithGate(ctx context.Context, gate *
 	if err != nil {
 		return err
 	}
-	readyWorkers, unready, err := evaluateControllerNodeReadiness(pools, nodes, expectedNodeCounts(t.spec), minWorkerReadyPercent)
+	readyWorkers, unready, err := evaluateControllerNodeReadiness(pools, nodes, t.replacements.removedEarly(), expectedNodeCounts(t.spec), minWorkerReadyPercent)
 	if err != nil {
 		gate.check(time.Now(), false)
 		return err
@@ -423,7 +790,7 @@ func (t *tenantTest) assertDesiredNodesReadyWithGate(ctx context.Context, gate *
 // cluster KubernetesReady, including a controller-managed control plane. The
 // caller controls retries.
 func (t *tenantTest) assertDesiredNodesReady(ctx context.Context) error {
-	if err := t.nvke.AssertNodeConditions(ctx, t.cluster.ID, expectedNodeCounts(t.spec), nvke.IsNodeReady); err != nil {
+	if err := t.nvke.AssertNodeConditions(ctx, t.cluster.ID, expectedNodeCounts(t.spec), t.replacements.removedEarly(), nvke.IsNodeReady); err != nil {
 		return err
 	}
 	if desired := controlPlaneConfigNodeCount(t.spec); desired > 0 {
@@ -455,7 +822,11 @@ func validateNodesReadyInCluster(
 			poolNameByID[p.ID.String()] = p.Name
 		}
 		expectedByPool := make(map[string][]string, len(expectedPools))
+		removed := test.replacements.removedEarly()
 		for _, n := range clusterNodes {
+			if removed[n.ID] {
+				continue
+			}
 			if name, ok := poolNameByID[n.NodePoolID.String()]; ok {
 				if _, want := expectedPools[name]; want {
 					expectedByPool[name] = append(expectedByPool[name], n.Name)
@@ -505,7 +876,7 @@ func validateNodesReadyInCluster(
 		return readyNames, nil
 	}
 
-	expectedNodes, err := test.nvke.ListExpectedNodes(ctx, test.cluster.ID, expectedPools)
+	expectedNodes, err := test.nvke.ListExpectedNodes(ctx, test.cluster.ID, expectedPools, test.replacements.removedEarly())
 	if err != nil {
 		return nil, err
 	}

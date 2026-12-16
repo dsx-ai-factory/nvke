@@ -191,6 +191,21 @@ func TestLoadPolicyRejects(t *testing.T) {
 			"tenantTerminatingTimeoutMinutes is -1",
 		},
 		{
+			"a negative early replacement",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {earlyReplaceAfterMinutes: -1, nodeProvisioningTimeoutMinutes: 50}", 1),
+			"earlyReplaceAfterMinutes is -1",
+		},
+		{
+			"an early replacement no shorter than the node provisioning timeout",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {earlyReplaceAfterMinutes: 50, nodeProvisioningTimeoutMinutes: 50}", 1),
+			"earlyReplaceAfterMinutes is 50",
+		},
+		{
+			"an early replacement without a node provisioning timeout",
+			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {earlyReplaceAfterMinutes: 30}", 1),
+			"earlyReplaceAfterMinutes is 30",
+		},
+		{
 			"a negative suite timeout",
 			strings.Replace(validPolicy, `      capabilities: {kube: "1.34"}`, "      capabilities: {kube: \"1.34\"}\n      parameters: {suiteTimeoutMinutes: -5}", 1),
 			"suiteTimeoutMinutes is -5",
@@ -289,7 +304,7 @@ spec:
       capabilities: {provider: forge, kube: "1.34"}
     - name: b
       capabilities: {provider: forge, profile: perf, kube: "1.34"}
-      parameters: {environment: forge-perf, tenantWorkers: 3, monitoringWorkers: 1, tenantControlPlaneNodes: 3, minWorkerReadyPercent: 95, workerReadinessGraceMinutes: 15, nodeProvisioningTimeoutMinutes: 40, tenantTerminatingTimeoutMinutes: 120, suiteTimeoutMinutes: 215, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
+      parameters: {environment: forge-perf, tenantWorkers: 3, monitoringWorkers: 1, tenantControlPlaneNodes: 3, minWorkerReadyPercent: 95, workerReadinessGraceMinutes: 15, nodeProvisioningTimeoutMinutes: 40, tenantTerminatingTimeoutMinutes: 120, earlyReplaceAfterMinutes: 20, suiteTimeoutMinutes: 215, testGridGroup: nvke-scale, kapsBenchRecipes: [nvke-scale/cluster-density-v2]}
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +313,7 @@ spec:
 		t.Errorf("a stream naming no parameters has %+v", got)
 	}
 	grace15 := 15
-	want := Parameters{Environment: "forge-perf", TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, MinWorkerReadyPercent: 95, WorkerReadinessGraceMinutes: &grace15, NodeProvisioningTimeoutMinutes: 40, TenantTerminatingTimeoutMinutes: 120, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRecipes: []string{"nvke-scale/cluster-density-v2"}}
+	want := Parameters{Environment: "forge-perf", TenantWorkers: 3, MonitoringWorkers: 1, TenantControlPlaneNodes: 3, MinWorkerReadyPercent: 95, WorkerReadinessGraceMinutes: &grace15, NodeProvisioningTimeoutMinutes: 40, TenantTerminatingTimeoutMinutes: 120, SuiteTimeoutMinutes: 215, TestGridGroup: "nvke-scale", KapsBenchRecipes: []string{"nvke-scale/cluster-density-v2"}, EarlyReplaceAfterMinutes: 20}
 	if got := p.Spec.Streams[1].Parameters; !reflect.DeepEqual(got, want) {
 		t.Errorf("parameters = %+v, want %+v", got, want)
 	}
@@ -326,6 +341,26 @@ func TestShippedPerfStreamFallsBackOnlyAtTheEnd(t *testing.T) {
 	}
 	if perf == 0 {
 		t.Fatal("release/policy.yaml has no perf stream")
+	}
+}
+
+// TestShippedPolicyReplacesEarlyOnlyOnThePerfStream checks that only the perf stream replaces stuck workers early, after 30 minutes.
+func TestShippedPolicyReplacesEarlyOnlyOnThePerfStream(t *testing.T) {
+	t.Log("Doing: loading the shipped policy")
+	p, err := LoadPolicy("../../policy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Log("Testing: the perf stream sets earlyReplaceAfterMinutes to 30 and no other stream sets it")
+	for _, s := range p.Spec.Streams {
+		want := 0
+		if s.Capabilities["profile"] == "perf" {
+			want = 30
+		}
+		if got := s.Parameters.EarlyReplaceAfterMinutes; got != want {
+			t.Errorf("%s sets earlyReplaceAfterMinutes %d, want %d", s.Name, got, want)
+		}
 	}
 }
 

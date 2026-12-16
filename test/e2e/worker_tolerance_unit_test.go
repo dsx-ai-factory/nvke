@@ -4,11 +4,17 @@
 package e2e
 
 import (
+	"cmp"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
+	"github.com/go-logr/logr/funcr"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -17,7 +23,20 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
+	"github.com/dsx-ai-factory/nvke/test/e2e/internal/nvke"
 )
+
+// fakeEarlyReplacementClient records each call and returns the rereads and the delete and pool update errors a test sets.
+type fakeEarlyReplacementClient struct {
+	calls       []string
+	listErr     error
+	deleteErr   error
+	restoreErrs []error
+	raiseErr    error
+	reread      api.Node
+	rereads     map[uuid.UUID]api.Node
+	deleteErrs  map[uuid.UUID]error
+}
 
 func TestMinWorkerReadyPercentFlagAndValidation(t *testing.T) {
 	require.Equal(t, "100", flag.Lookup("e2e.min-worker-ready-percent").DefValue)
@@ -33,6 +52,20 @@ func TestMinWorkerReadyPercentFlagAndValidation(t *testing.T) {
 	require.NoError(t, validateWorkerReadinessGrace(0))
 	require.NoError(t, validateWorkerReadinessGrace(15*time.Minute))
 	require.ErrorContains(t, validateWorkerReadinessGrace(-time.Second), "-e2e.worker-readiness-grace")
+}
+
+func TestEarlyReplaceAfterFlagAndValidation(t *testing.T) {
+	t.Log("Testing: the flag is off by default")
+	require.Equal(t, "0s", flag.Lookup("e2e.early-replace-after").DefValue)
+
+	t.Log("Testing: off, or shorter than the controller's own timeout, is accepted")
+	require.NoError(t, validateEarlyReplaceAfter(0, 0))
+	require.NoError(t, validateEarlyReplaceAfter(30*time.Minute, 50*time.Minute))
+
+	t.Log("Testing: negative, or not shorter than the controller's timeout, is refused")
+	require.ErrorContains(t, validateEarlyReplaceAfter(-time.Minute, 50*time.Minute), "-e2e.early-replace-after")
+	require.ErrorContains(t, validateEarlyReplaceAfter(50*time.Minute, 50*time.Minute), "-e2e.node-provisioning-timeout")
+	require.ErrorContains(t, validateEarlyReplaceAfter(30*time.Minute, 0), "-e2e.node-provisioning-timeout")
 }
 
 func TestMinRequiredWorkersRoundsUp(t *testing.T) {
@@ -167,7 +200,7 @@ func TestEvaluateControllerNodeReadiness(t *testing.T) {
 	}
 
 	t.Run("accepts 48/50 workers at 95% when monitoring is 100% ready", func(t *testing.T) {
-		readyCount, unready, err := evaluateControllerNodeReadiness(pools, makeNodes(48, 2), expected, 95)
+		readyCount, unready, err := evaluateControllerNodeReadiness(pools, makeNodes(48, 2), nil, expected, 95)
 		require.NoError(t, err)
 		require.Equal(t, 48, readyCount)
 		require.Len(t, unready, 2)
@@ -176,13 +209,28 @@ func TestEvaluateControllerNodeReadiness(t *testing.T) {
 	})
 
 	t.Run("rejects 47/50 workers at 95%", func(t *testing.T) {
-		_, _, err := evaluateControllerNodeReadiness(pools, makeNodes(47, 2), expected, 95)
+		_, _, err := evaluateControllerNodeReadiness(pools, makeNodes(47, 2), nil, expected, 95)
 		require.ErrorContains(t, err, "47/50 ready nodes; need at least 48")
 	})
 
 	t.Run("rejects unready monitoring node even when workers meet threshold", func(t *testing.T) {
-		_, _, err := evaluateControllerNodeReadiness(pools, makeNodes(50, 1), expected, 95)
+		_, _, err := evaluateControllerNodeReadiness(pools, makeNodes(50, 1), nil, expected, 95)
 		require.ErrorContains(t, err, `node pool "monitoring" has 1/2 ready nodes; need at least 2`)
+	})
+
+	t.Run("leaves out only the workers the suite removed early", func(t *testing.T) {
+		t.Log("Doing: listing 50 Ready workers beside a worker removed early and one the controller is recycling, both deleting")
+		deleting := api.NodeConditions{Deleting: api.Condition{Status: api.ConditionStatusTrue}, KubernetesReady: api.Condition{Status: api.ConditionStatusFalse}}
+		removedEarly := api.Node{ID: uuid.New(), Name: "w-7200", NodePoolID: workerPoolID, Conditions: deleting}
+		recycled := api.Node{ID: uuid.New(), Name: "w-7201", NodePoolID: workerPoolID, Conditions: deleting}
+		nodes := append(makeNodes(50, 2), removedEarly, recycled)
+		readyCount, unready, err := evaluateControllerNodeReadiness(pools, nodes, map[uuid.UUID]bool{removedEarly.ID: true}, expected, 95)
+
+		t.Log("Testing: the worker removed early is not counted, and the recycled one is still named unready")
+		require.NoError(t, err)
+		require.Equal(t, 50, readyCount)
+		require.Len(t, unready, 1)
+		require.Equal(t, "w-7201", unready[0].Name)
 	})
 }
 
@@ -271,7 +319,7 @@ func TestTPMAgentIDsWithToleratedWorkers(t *testing.T) {
 			machine("w-1", "", false),
 			machine("w-2", "", false),
 		}
-		ids, skipped, err := tpmAgentIDsWithToleratedWorkers("example.org", machines, 4, map[string]bool{"w-1": true, "w-2": true})
+		ids, skipped, err := tpmAgentIDsWithToleratedWorkers("example.org", machines, 4, map[string]bool{"w-1": true, "w-2": true}, nil)
 		require.NoError(t, err)
 		require.Len(t, ids, 2)
 		require.Equal(t, []string{"w-1", "w-2"}, skipped)
@@ -283,7 +331,7 @@ func TestTPMAgentIDsWithToleratedWorkers(t *testing.T) {
 			machine("m-0", "", false),
 			machine("w-1", "/spire/agent/tpm/w1", false),
 		}
-		_, _, err := tpmAgentIDsWithToleratedWorkers("example.org", machines, 3, map[string]bool{"w-1": true})
+		_, _, err := tpmAgentIDsWithToleratedWorkers("example.org", machines, 3, map[string]bool{"w-1": true}, nil)
 		require.ErrorContains(t, err, "Machine m-0")
 	})
 
@@ -292,8 +340,41 @@ func TestTPMAgentIDsWithToleratedWorkers(t *testing.T) {
 			machine("cp-0", "", true),
 			machine("w-0", "/spire/agent/tpm/w0", false),
 		}
-		_, _, err := tpmAgentIDsWithToleratedWorkers("example.org", machines, 2, map[string]bool{"cp-0": true})
+		_, _, err := tpmAgentIDsWithToleratedWorkers("example.org", machines, 2, map[string]bool{"cp-0": true}, nil)
 		require.ErrorContains(t, err, "Machine cp-0")
+	})
+
+	removed := nodeReplacements{early: []*earlyReplacement{
+		{stuck: []api.Node{{Name: "w-7200"}}, removed: map[uuid.UUID]bool{uuid.Nil: true}},
+		{stuck: []api.Node{{Name: "w-7201"}}, restored: true},
+	}}
+
+	t.Run("drops the Machine of a worker removed early and attests every other node", func(t *testing.T) {
+		t.Log("Doing: listing every Machine of a 3-node tenant, its replacement included, beside the Machine of the worker removed early")
+		machines := []unstructured.Unstructured{
+			machine("cp-0", "/spire/agent/tpm/cp0", true),
+			machine("w-7199", "/spire/agent/tpm/w7199", false),
+			machine("w-7200", "", false),
+			machine("w-7300", "/spire/agent/tpm/w7300", false),
+		}
+		ids, skipped, err := tpmAgentIDsWithToleratedWorkers("example.org", machines, 3, nil, removed.removedEarlyNames())
+
+		t.Log("Testing: the removed worker's Machine is left out, so the other three meet the exact count")
+		require.NoError(t, err)
+		require.Len(t, ids, 3)
+		require.Empty(t, skipped)
+	})
+
+	t.Run("a missing Machine fails even after the removed worker's Machine is gone", func(t *testing.T) {
+		t.Log("Doing: listing a 3-node tenant whose removed worker's Machine is gone and whose replacement has none")
+		machines := []unstructured.Unstructured{
+			machine("cp-0", "/spire/agent/tpm/cp0", true),
+			machine("w-7199", "/spire/agent/tpm/w7199", false),
+		}
+		_, _, err := tpmAgentIDsWithToleratedWorkers("example.org", machines, 3, nil, removed.removedEarlyNames())
+
+		t.Log("Testing: the removed worker lowers no requirement, so the count is still exact")
+		require.ErrorContains(t, err, "2 CAPI Machines for the cluster; want one per node, 3")
 	})
 }
 
@@ -398,9 +479,9 @@ func TestNodeReplacements(t *testing.T) {
 		}
 		got, ok := r.report([]api.Node{controlPlane, healthy, deleting}, nil, created.Add(51*time.Minute), timeout)
 
-		t.Log("Testing: the entry counts it as being replaced, not a bare 0, and keeps the machine the later listings lacked")
+		t.Log("Testing: the entry names it as being deleted by the controller without counting it replaced, and keeps the machine the later listings lacked")
 		require.True(t, ok)
-		require.Equal(t, "replaced nodes: 1, w-3800 (instance 7f3c2a10-5b9e-4d21-9c47-1e8a6f0b2d35, machine "+machineID+", being replaced); replacements: none", got)
+		require.Equal(t, "replaced nodes: 0; being deleted by the controller: w-3800 (instance 7f3c2a10-5b9e-4d21-9c47-1e8a6f0b2d35, machine "+machineID+"); replacements: none", got)
 
 		t.Log("Doing: listing the same worker deleting, then gone, then its replacement")
 		r = nodeReplacements{start: created}
@@ -469,4 +550,572 @@ func TestNodeReplacements(t *testing.T) {
 		t.Log("Testing: the entry names the gap that exceeds the timeout")
 		require.Equal(t, "replaced nodes: 0; listings were up to 49m0s apart, longer than the 40m0s timeout, so a node replaced between two may be missing", got)
 	})
+
+	t.Run("a surplus row of a batch's raise deleted after the shrink back is no controller replacement", func(t *testing.T) {
+		pool := uuid.New()
+		removedAt := created.Add(36 * time.Minute)
+		stuck := api.Node{ID: uuid.New(), Name: "w-7200", NodePoolID: pool, Conditions: api.NodeConditions{
+			Provisioning: api.Condition{Status: api.ConditionStatusTrue, LastTransitionTime: created.Add(5 * time.Minute)},
+		}}
+		peer := api.Node{ID: uuid.New(), Name: "w-7199", NodePoolID: pool}
+		deleting := stuck
+		deleting.Conditions.Deleting.Status = api.ConditionStatusTrue
+		claimed := api.Node{ID: uuid.New(), Name: "w-7300", NodePoolID: pool, Conditions: api.NodeConditions{
+			ProvisioningClaimed: api.Condition{Status: api.ConditionStatusTrue},
+		}}
+		surplus := api.Node{ID: uuid.New(), Name: "w-7301", NodePoolID: pool}
+		e := &earlyReplacement{
+			stuck: []api.Node{stuck}, pool: "workers", desired: 50, removed: map[uuid.UUID]bool{stuck.ID: true},
+			before: map[uuid.UUID]bool{stuck.ID: true, peer.ID: true}, removedAt: removedAt, raised: 51,
+		}
+		r := nodeReplacements{start: created, early: []*earlyReplacement{e}}
+
+		t.Log("Doing: listing the pool with the batch's claimed new node and an unclaimed Pending row, then shrinking back")
+		r.record([]api.Node{controlPlane, peer, stuck}, created.Add(30*time.Minute))
+		raised := []api.Node{controlPlane, peer, deleting, claimed, surplus}
+		r.record(raised, created.Add(38*time.Minute))
+		require.True(t, e.settle(raised, created.Add(38*time.Minute)))
+		e.restored = true
+
+		t.Log("Doing: reporting once the controller deleted the stuck worker and the surplus row")
+		got, _ := r.report([]api.Node{controlPlane, peer, claimed}, nil, created.Add(50*time.Minute), timeout)
+
+		t.Log("Testing: neither row counts as a controller replacement, and the worker is named once under the suite's batch")
+		require.Equal(t, "replaced nodes: 0; replaced early by the suite: w-7200 (pool workers raised to 51, instance unknown, machine unknown, "+
+			`provisioning since 2026-12-14T10:05:00Z, declared stuck at 2026-12-14T10:36:00Z, nodeAgentReady "", provisioning "") by w-7300 (not Ready)`, got)
+	})
+
+	t.Run("a worker the suite replaced early, new node first", func(t *testing.T) {
+		pool := uuid.New()
+		removedAt := created.Add(36 * time.Minute)
+		early := api.Node{ID: uuid.New(), Name: "w-7200", NodePoolID: pool, Nico: &api.NicoNodeProvider{InstanceID: "7f3c2a10-5b9e-4d21-9c47-1e8a6f0b2d35"}, Conditions: api.NodeConditions{
+			Provisioning: api.Condition{
+				Status: api.ConditionStatusTrue, LastTransitionTime: created.Add(5 * time.Minute),
+				Message: "preflight attempt 31 failed: dial tcp 10.0.4.17:8443: i/o timeout",
+			},
+			NodeAgentReady: api.Condition{Status: api.ConditionStatusFalse, Message: "dial tcp 10.0.4.17:8443: i/o timeout"},
+		}}
+		peer := api.Node{ID: uuid.New(), Name: "w-7199", NodePoolID: pool, Conditions: api.NodeConditions{
+			ProvisioningClaimed: api.Condition{Status: api.ConditionStatusTrue},
+		}}
+		otherPool := api.Node{ID: uuid.New(), Name: "m-0001", NodePoolID: uuid.New(), Conditions: api.NodeConditions{
+			ProvisioningClaimed: api.Condition{Status: api.ConditionStatusTrue},
+		}}
+		deleting := early
+		deleting.Conditions.Deleting.Status = api.ConditionStatusTrue
+		pending := api.Node{ID: uuid.New(), Name: "w-7300", NodePoolID: pool}
+		claimed := pending
+		claimed.Conditions.ProvisioningClaimed.Status = api.ConditionStatusTrue
+		ready := claimed
+		ready.Conditions.KubernetesReady = api.Condition{Status: api.ConditionStatusTrue, LastTransitionTime: created.Add(58 * time.Minute)}
+
+		t.Log("Doing: listing the pool a minute after the suite raised it by one and removed the stuck worker")
+		e := &earlyReplacement{
+			stuck: []api.Node{early}, pool: "workers", desired: 50, removed: map[uuid.UUID]bool{early.ID: true},
+			before: map[uuid.UUID]bool{early.ID: true, peer.ID: true}, removedAt: removedAt, raised: 51,
+		}
+		settled := e.settle([]api.Node{controlPlane, peer, otherPool, deleting, pending}, removedAt.Add(time.Minute))
+
+		t.Log("Testing: an old node of the pool, a node of another pool or a new node not yet claimed is not the replacement")
+		require.False(t, settled)
+
+		t.Log("Doing: listing once the new node is claimed")
+		settled = e.settle([]api.Node{controlPlane, peer, otherPool, deleting, claimed}, removedAt.Add(2*time.Minute))
+
+		t.Log("Testing: the pool may go back to its desired count, and the new node is recorded")
+		require.True(t, settled)
+		require.Equal(t, []uuid.UUID{claimed.ID}, nodeIDs(e.replacements))
+
+		t.Log("Doing: listing the pool of a batch of two removed workers with no new node for 9, then 10 minutes")
+		second, third := early, early
+		second.ID, second.Name, second.Nico = uuid.New(), "w-7201", nil
+		third.ID, third.Name, third.Nico = uuid.New(), "w-7203", nil
+		fallback := &earlyReplacement{
+			stuck: []api.Node{second, third}, pool: "workers", desired: 50, removed: map[uuid.UUID]bool{second.ID: true, third.ID: true},
+			before: map[uuid.UUID]bool{second.ID: true, third.ID: true}, removedAt: removedAt, raised: 52,
+		}
+		require.False(t, fallback.settle([]api.Node{controlPlane}, removedAt.Add(9*time.Minute)))
+		settled = fallback.settle([]api.Node{controlPlane}, removedAt.Add(earlyReplacementWait))
+
+		t.Log("Testing: after the wait the pool goes back to its desired count with no replacement")
+		require.True(t, settled)
+		require.Empty(t, fallback.replacements)
+
+		t.Log("Doing: reporting a tenant with both early replacements and a third whose delete failed, the first one's machine listed only before its removal and its new node Ready")
+		e.restored, fallback.restored = true, true
+		failed := &earlyReplacement{stuck: []api.Node{{ID: uuid.New(), Name: "w-7202", NodePoolID: pool}}, pool: "workers", desired: 50, restored: true}
+		withMachine := early
+		withMachine.Nico = &api.NicoNodeProvider{InstanceID: early.Nico.InstanceID, MachineID: machineID}
+		r := nodeReplacements{start: created, early: []*earlyReplacement{e, fallback, failed}}
+		r.record([]api.Node{controlPlane, peer, withMachine}, created.Add(30*time.Minute))
+		got, _ := r.report([]api.Node{controlPlane, peer, deleting, ready}, nil, created.Add(59*time.Minute), timeout)
+
+		t.Log("Testing: the entry names each worker removed early once, with its machine, pool, times, last messages and new nodes, and leaves out the one never removed")
+		require.Equal(t, "replaced nodes: 0; "+
+			"replaced early by the suite: w-7200 (pool workers raised to 51, instance 7f3c2a10-5b9e-4d21-9c47-1e8a6f0b2d35, machine "+machineID+", "+
+			"provisioning since 2026-12-14T10:05:00Z, declared stuck at 2026-12-14T10:36:00Z, "+
+			`nodeAgentReady "dial tcp 10.0.4.17:8443: i/o timeout", provisioning "preflight attempt 31 failed: dial tcp 10.0.4.17:8443: i/o timeout") `+
+			"by w-7300 (Ready at 2026-12-14T10:58:00Z), "+
+			"w-7201 (pool workers raised to 52, instance unknown, machine unknown, provisioning since 2026-12-14T10:05:00Z, declared stuck at 2026-12-14T10:36:00Z, "+
+			`nodeAgentReady "dial tcp 10.0.4.17:8443: i/o timeout", provisioning "preflight attempt 31 failed: dial tcp 10.0.4.17:8443: i/o timeout"), `+
+			"w-7203 (pool workers raised to 52, instance unknown, machine unknown, provisioning since 2026-12-14T10:05:00Z, declared stuck at 2026-12-14T10:36:00Z, "+
+			`nodeAgentReady "dial tcp 10.0.4.17:8443: i/o timeout", provisioning "preflight attempt 31 failed: dial tcp 10.0.4.17:8443: i/o timeout") `+
+			"by none, no new node was claimed before the pool shrank back", got)
+
+		t.Log("Doing: reporting the same tenant once the worker removed early is gone and its new node is listed")
+		gone := nodeReplacements{start: created, early: r.early}
+		gone.record([]api.Node{controlPlane, peer, withMachine}, created.Add(30*time.Minute))
+		goneGot, _ := gone.report([]api.Node{controlPlane, peer, ready}, nil, created.Add(59*time.Minute), timeout)
+
+		t.Log("Testing: neither the worker nor its new node shows up again as a controller replacement")
+		require.Equal(t, got, goneGot)
+	})
+}
+
+func TestNextEarlyAction(t *testing.T) {
+	const after = 30 * time.Minute
+	now := time.Date(2026, 12, 15, 15, 47, 0, 0, time.UTC)
+	latestStart := now.Add(time.Hour)
+	poolID, monitoringID := uuid.New(), uuid.New()
+	pools := []api.NodePool{{ID: poolID, Name: "workers", DesiredNodeCount: 50}, {ID: monitoringID, Name: "monitoring", DesiredNodeCount: 2}}
+	desired := map[string]int{"workers": 50, "monitoring": 2}
+	healthy := api.Node{ID: uuid.New(), Name: "w-7199", NodePoolID: poolID, Conditions: api.NodeConditions{
+		Provisioned: api.Condition{Status: api.ConditionStatusTrue}, NodeAgentReady: api.Condition{Status: api.ConditionStatusTrue},
+	}}
+	stuckWorker := func(name string) api.Node {
+		return api.Node{ID: uuid.New(), Name: name, NodePoolID: poolID, Conditions: api.NodeConditions{
+			Provisioning:   api.Condition{Status: api.ConditionStatusTrue, LastTransitionTime: now.Add(-45 * time.Minute)},
+			NodeAgentReady: api.Condition{Status: api.ConditionStatusFalse, Message: "dial tcp 10.0.4.17:8443: i/o timeout"},
+		}}
+	}
+	stuck := stuckWorker("w-7200")
+	stuckMonitoring := stuckWorker("m-0001")
+	stuckMonitoring.NodePoolID = monitoringID
+	five := []api.Node{stuck, stuckWorker("w-7201"), stuckWorker("w-7202"), stuckWorker("w-7203"), stuckWorker("w-7204")}
+	olderDeleting := api.Node{ID: uuid.New(), Name: "w-7100", NodePoolID: poolID, Conditions: api.NodeConditions{
+		Deleting: api.Condition{Status: api.ConditionStatusTrue},
+	}}
+	deleteRequested := olderDeleting
+	deleteRequested.Conditions = api.NodeConditions{DeleteRequested: api.Condition{Status: api.ConditionStatusTrue}}
+	claimedNode := func(name string) api.Node {
+		return api.Node{ID: uuid.New(), Name: name, NodePoolID: poolID, Conditions: api.NodeConditions{
+			ProvisioningClaimed: api.Condition{Status: api.ConditionStatusTrue},
+		}}
+	}
+	claimed, claimed2, claimed3 := claimedNode("w-7300"), claimedNode("w-7301"), claimedNode("w-7302")
+	inFlight := func() nodeReplacements {
+		return nodeReplacements{early: []*earlyReplacement{{
+			stuck: []api.Node{olderDeleting}, removedAt: now.Add(-time.Minute), pool: "workers", desired: 50, raised: 51,
+			removed: map[uuid.UUID]bool{olderDeleting.ID: true}, before: map[uuid.UUID]bool{olderDeleting.ID: true, healthy.ID: true, stuck.ID: true},
+		}}}
+	}
+	batchInFlight := func(removedAt time.Time, removedWorkers ...api.Node) nodeReplacements {
+		if removedWorkers == nil {
+			removedWorkers = five[1:4]
+		}
+		removed := map[uuid.UUID]bool{}
+		for _, w := range removedWorkers {
+			removed[w.ID] = true
+		}
+		return nodeReplacements{early: []*earlyReplacement{{
+			stuck: five[1:4], removedAt: removedAt, pool: "workers", desired: 50, raised: 53, removed: removed,
+			before: map[uuid.UUID]bool{healthy.ID: true, five[0].ID: true, five[1].ID: true, five[2].ID: true, five[3].ID: true},
+		}}}
+	}
+	removedBefore := func() nodeReplacements {
+		r := inFlight()
+		r.early[0].restored = true
+		return r
+	}
+	attempted := func() nodeReplacements {
+		return nodeReplacements{early: []*earlyReplacement{{stuck: []api.Node{stuck}, pool: "workers", desired: 50, restored: true}}}
+	}
+
+	cases := []struct {
+		name         string
+		r            nodeReplacements
+		nodes        []api.Node
+		latestStart  time.Time
+		wantReplace  []uuid.UUID
+		wantRestore  bool
+		wantDeferred []uuid.UUID
+		wantPool     string
+	}{
+		{name: "a stuck worker raises its pool to the spec's count plus one", nodes: []api.Node{healthy, stuck}, latestStart: latestStart, wantReplace: nodeIDs([]api.Node{stuck})},
+		{name: "three stuck workers in one listing make one batch", nodes: append([]api.Node{healthy}, five[:3]...), latestStart: latestStart, wantReplace: nodeIDs(five[:3])},
+		{
+			name: "five stuck workers make a batch of three and leave two to the controller", nodes: append([]api.Node{healthy}, five...), latestStart: latestStart,
+			wantReplace: nodeIDs(five[:3]), wantDeferred: nodeIDs(five[3:]),
+		},
+		{name: "no batch while a row of the pool is deleting", nodes: []api.Node{healthy, olderDeleting, stuck}, latestStart: latestStart},
+		{
+			name: "a pool with a row deleting leaves the batch to a stuck worker of another pool", nodes: []api.Node{healthy, olderDeleting, stuck, stuckMonitoring},
+			latestStart: latestStart, wantReplace: nodeIDs([]api.Node{stuckMonitoring}), wantPool: "monitoring",
+		},
+		{name: "no batch while a worker removed early is still listed", r: removedBefore(), nodes: []api.Node{healthy, deleteRequested, stuck}, latestStart: latestStart},
+		{name: "a batch once the worker removed early is gone", r: removedBefore(), nodes: []api.Node{healthy, stuck}, latestStart: latestStart, wantReplace: nodeIDs([]api.Node{stuck})},
+		{name: "no new batch near the deadline", nodes: []api.Node{healthy, stuck}, latestStart: now.Add(-time.Second)},
+		{name: "no second batch while one is in flight, and the worker waits", r: inFlight(), nodes: []api.Node{healthy, stuck}, latestStart: latestStart},
+		{name: "the one in flight shrinks back once its new node is claimed", r: inFlight(), nodes: []api.Node{healthy, olderDeleting, stuck, claimed}, latestStart: latestStart, wantRestore: true},
+		{
+			name: "a batch of three stays raised with one of three new nodes claimed", r: batchInFlight(now.Add(-time.Minute)),
+			nodes: []api.Node{healthy, five[0], claimed}, latestStart: latestStart,
+		},
+		{
+			name: "a batch of three shrinks back once three new nodes are claimed", r: batchInFlight(now.Add(-time.Minute)),
+			nodes: []api.Node{healthy, five[0], claimed, claimed2, claimed3}, latestStart: latestStart, wantRestore: true,
+		},
+		{
+			name: "a batch of three with one recovered stays raised with one new node claimed", r: batchInFlight(now.Add(-time.Minute), five[1], five[2]),
+			nodes: []api.Node{healthy, five[0], five[3], claimed}, latestStart: latestStart,
+		},
+		{
+			name: "a batch of three with one recovered shrinks back once two new nodes are claimed", r: batchInFlight(now.Add(-time.Minute), five[1], five[2]),
+			nodes: []api.Node{healthy, five[0], five[3], claimed, claimed2}, latestStart: latestStart, wantRestore: true,
+		},
+		{
+			name: "a batch of three shrinks back after the wait with one new node claimed", r: batchInFlight(now.Add(-earlyReplacementWait)),
+			nodes: []api.Node{healthy, five[0], claimed}, latestStart: latestStart, wantRestore: true,
+		},
+		{name: "no second attempt on a worker whose delete failed", r: attempted(), nodes: []api.Node{healthy, stuck}, latestStart: latestStart},
+		{name: "no start on a worker left to the controller earlier", r: nodeReplacements{deferred: map[uuid.UUID]bool{stuck.ID: true}}, nodes: []api.Node{healthy, stuck}, latestStart: latestStart},
+		{name: "a worker whose node agent answered once is not stuck", nodes: []api.Node{healthy, readyToJoin(stuck)}, latestStart: latestStart},
+		{name: "nothing stuck", nodes: []api.Node{healthy}, latestStart: latestStart},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Log("Doing: deciding the step for a listing of", len(tc.nodes), "nodes")
+			action, err := tc.r.nextEarlyAction(tc.nodes, pools, desired, now, tc.latestStart, after)
+			require.NoError(t, err)
+
+			t.Log("Testing: the step raises the pool for a batch, shrinks it back, leaves workers to the controller, or does nothing")
+			require.Equal(t, tc.wantRestore, action.restore != nil)
+			require.Equal(t, tc.wantDeferred, nodeIDs(action.deferred))
+			require.Equal(t, tc.wantReplace != nil, action.replace != nil)
+			if tc.wantReplace != nil {
+				require.Equal(t, tc.wantReplace, nodeIDs(action.replace.stuck))
+				require.Equal(t, cmp.Or(tc.wantPool, "workers"), action.replace.pool)
+				require.Equal(t, desired[action.replace.pool], action.replace.desired)
+			}
+		})
+	}
+
+	t.Run("a worker that waited starts the next batch once the one in flight is restored", func(t *testing.T) {
+		t.Log("Doing: deciding for a stuck worker while a batch is in flight, then again once that batch is restored and its row is gone")
+		r := inFlight()
+		action, err := r.nextEarlyAction([]api.Node{healthy, olderDeleting, stuck}, pools, desired, now, latestStart, after)
+		require.NoError(t, err)
+		require.Equal(t, earlyAction{}, action)
+		r.early[0].restored = true
+		action, err = r.nextEarlyAction([]api.Node{healthy, claimed, stuck}, pools, desired, now, latestStart, after)
+
+		t.Log("Testing: the worker is not left to the controller, and the next listing starts its batch")
+		require.NoError(t, err)
+		require.Empty(t, r.deferred)
+		require.NotNil(t, action.replace)
+		require.Equal(t, nodeIDs([]api.Node{stuck}), nodeIDs(action.replace.stuck))
+	})
+
+	t.Run("a pool the spec does not ask for is an error", func(t *testing.T) {
+		t.Log("Doing: deciding for a stuck worker whose pool the spec does not name")
+		_, err := (&nodeReplacements{}).nextEarlyAction([]api.Node{stuck}, pools, map[string]int{}, now, latestStart, after)
+
+		t.Log("Testing: the step is refused rather than guessed")
+		require.ErrorContains(t, err, `node pool "workers", which the spec does not ask for`)
+	})
+
+	t.Run("a live desired count other than the spec's is an error", func(t *testing.T) {
+		t.Log("Doing: deciding for a stuck worker whose pool someone else set to 52")
+		raised := []api.NodePool{{ID: poolID, Name: "workers", DesiredNodeCount: 52}}
+		_, err := (&nodeReplacements{}).nextEarlyAction([]api.Node{healthy, stuck}, raised, desired, now, latestStart, after)
+
+		t.Log("Testing: the step is refused, so the suite never raises from a count it did not expect")
+		require.ErrorContains(t, err, `node pool "workers" has desired count 52 and the spec asks for 50`)
+	})
+}
+
+func TestReplaceStuckWorkerRestoresWithoutListingPools(t *testing.T) {
+	removedAt := time.Date(2026, 12, 15, 15, 47, 0, 0, time.UTC)
+	stuck := api.Node{ID: uuid.New(), Name: "w-7200", NodePoolID: uuid.New()}
+	test := tenantTest{log: logr.Discard(), cluster: &api.Cluster{ID: uuid.New()}, replacements: nodeReplacements{early: []*earlyReplacement{{
+		stuck: []api.Node{stuck}, pool: "workers", desired: 50, raised: 51, removedAt: removedAt,
+		removed: map[uuid.UUID]bool{stuck.ID: true}, before: map[uuid.UUID]bool{stuck.ID: true},
+	}}}}
+	c := &fakeEarlyReplacementClient{listErr: errors.New("listing node pools: unexpected status 503 Service Unavailable")}
+
+	t.Log("Doing: a listing after the wait of a batch in flight, while the node pool listing fails")
+	err := test.replaceStuckWorker(t.Context(), c, nil, removedAt.Add(earlyReplacementWait), removedAt.Add(time.Hour))
+
+	t.Log("Testing: the pool goes back to its desired count without listing the node pools")
+	require.NoError(t, err)
+	require.Equal(t, []string{"desired 50, ctx err <nil>, deadline false"}, c.calls)
+	require.Nil(t, test.replacements.inFlight())
+}
+
+func TestApplyEarlyAction(t *testing.T) {
+	declaredAt := time.Date(2026, 12, 15, 15, 47, 0, 0, time.UTC)
+	poolID := uuid.New()
+	stuckWorker := func(name string) api.Node {
+		return api.Node{ID: uuid.New(), Name: name, NodePoolID: poolID, Conditions: api.NodeConditions{
+			Provisioning:   api.Condition{Status: api.ConditionStatusTrue, LastTransitionTime: declaredAt.Add(-45 * time.Minute)},
+			NodeAgentReady: api.Condition{Status: api.ConditionStatusFalse, Message: "dial tcp 10.0.4.17:8443: i/o timeout"},
+		}}
+	}
+	stuck := stuckWorker("w-7200")
+	three := []api.Node{stuck, stuckWorker("w-7201"), stuckWorker("w-7202")}
+	replacement := func(workers ...api.Node) *earlyReplacement {
+		return &earlyReplacement{stuck: workers, removedAt: declaredAt, pool: "workers", desired: 50, after: 30 * time.Minute}
+	}
+	raiseDeleteEach := []string{"desired 53, ctx err <nil>, deadline false", "get", "delete forceUnreachable true", "get", "delete forceUnreachable true", "get", "delete forceUnreachable true"}
+
+	t.Run("raise to the spec's count plus one, then delete", func(t *testing.T) {
+		t.Log("Doing: replacing a stuck worker that is still stuck when read again")
+		c := &fakeEarlyReplacementClient{reread: stuck}
+		var r nodeReplacements
+		require.NoError(t, r.apply(t.Context(), c, logr.Discard(), earlyAction{replace: replacement(stuck)}))
+
+		t.Log("Testing: the pool is raised to 51, the worker is read again before the forced delete, and it is in flight")
+		require.Equal(t, []string{"desired 51, ctx err <nil>, deadline false", "get", "delete forceUnreachable true"}, c.calls)
+		require.NotNil(t, r.inFlight())
+		require.Equal(t, map[uuid.UUID]bool{stuck.ID: true}, r.removedEarly())
+	})
+
+	t.Run("a batch of three raises the pool to the spec's count plus three, then deletes each", func(t *testing.T) {
+		t.Log("Doing: replacing three stuck workers found in one listing, each still stuck when read again")
+		c := &fakeEarlyReplacementClient{reread: stuck}
+		var r nodeReplacements
+		require.NoError(t, r.apply(t.Context(), c, logr.Discard(), earlyAction{replace: replacement(three...)}))
+
+		t.Log("Testing: one raise to 53, then a read and a forced delete per worker, and the batch is in flight with all three removed")
+		require.Equal(t, raiseDeleteEach, c.calls)
+		require.Equal(t, 53, r.inFlight().raised)
+		require.Equal(t, map[uuid.UUID]bool{three[0].ID: true, three[1].ID: true, three[2].ID: true}, r.removedEarly())
+	})
+
+	t.Run("a worker of three recovered before removal sets the raise to the spec's count plus two", func(t *testing.T) {
+		t.Log("Doing: replacing three stuck workers, the second of which has its node agent answer before its delete")
+		recovered := three[1]
+		recovered.Conditions.NodeAgentReady = api.Condition{Status: api.ConditionStatusTrue, LastTransitionTime: declaredAt.Add(time.Second)}
+		c := &fakeEarlyReplacementClient{reread: stuck, rereads: map[uuid.UUID]api.Node{recovered.ID: recovered}}
+		var r nodeReplacements
+		log, lines := capturedLog()
+		require.NoError(t, r.apply(t.Context(), c, log, earlyAction{replace: replacement(three...)}))
+
+		t.Log("Testing: two deletes, the raise set to 52 on a bounded context, and only the two removed count as removed")
+		require.Equal(t, []string{
+			"desired 53, ctx err <nil>, deadline false", "get", "delete forceUnreachable true", "get", "get", "delete forceUnreachable true",
+			"desired 52, ctx err <nil>, deadline true",
+		}, c.calls)
+		require.Equal(t, 52, r.inFlight().raised)
+		require.Equal(t, map[uuid.UUID]bool{three[0].ID: true, three[2].ID: true}, r.removedEarly())
+
+		t.Log("Testing: the log names the recovered worker and the lowered raise")
+		require.Contains(t, *lines, `"level"=0 "msg"="worker recovered before removal" "node"="w-7201" "pool"="workers"`)
+		require.Contains(t, *lines, `"level"=0 "msg"="lowered the raised pool to the workers removed" "pool"="workers" "desiredCount"=52`)
+	})
+
+	t.Run("a failed delete for one of three lowers the raise by one", func(t *testing.T) {
+		t.Log("Doing: replacing three stuck workers, the API refusing the third one's delete")
+		deleteErr := fmt.Errorf("deleting node %s: unexpected status 409 Conflict", three[2].ID)
+		c := &fakeEarlyReplacementClient{reread: stuck, deleteErrs: map[uuid.UUID]error{three[2].ID: deleteErr}}
+		var r nodeReplacements
+		log, lines := capturedLog()
+		err := r.apply(t.Context(), c, log, earlyAction{replace: replacement(three...)})
+
+		t.Log("Testing: the error is returned, the raise goes from 53 to 52, and the two deleted stay in flight as removed")
+		require.ErrorIs(t, err, deleteErr)
+		require.Equal(t, append(slices.Clone(raiseDeleteEach), "desired 52, ctx err <nil>, deadline true"), c.calls)
+		require.Equal(t, 52, r.inFlight().raised)
+		require.Equal(t, map[uuid.UUID]bool{three[0].ID: true, three[1].ID: true}, r.removedEarly())
+		require.Contains(t, *lines, `"level"=0 "msg"="early replacement failed" "operation"="delete" "node"="w-7202" "pool"="workers" "err"="`+deleteErr.Error()+`"`)
+	})
+
+	t.Run("a worker recovered before removal rolls the pool back without a delete", func(t *testing.T) {
+		t.Log("Doing: replacing a stuck worker whose node agent answers between the listing and the delete")
+		recovered := stuck
+		recovered.Conditions.NodeAgentReady = api.Condition{Status: api.ConditionStatusTrue, LastTransitionTime: declaredAt.Add(time.Second)}
+		c := &fakeEarlyReplacementClient{reread: recovered}
+		var r nodeReplacements
+		log, lines := capturedLog()
+		require.NoError(t, r.apply(t.Context(), c, log, earlyAction{replace: replacement(stuck)}))
+
+		t.Log("Testing: no delete is sent, the pool is set back to desired, the worker is not removed and is not tried again")
+		require.Equal(t, []string{"desired 51, ctx err <nil>, deadline false", "get", "desired 50, ctx err <nil>, deadline true"}, c.calls)
+		require.Nil(t, r.inFlight())
+		require.Empty(t, r.removedEarly())
+		action, err := r.nextEarlyAction([]api.Node{stuck}, []api.NodePool{{ID: stuck.NodePoolID, Name: "workers", DesiredNodeCount: 50}},
+			map[string]int{"workers": 50}, declaredAt, declaredAt.Add(time.Hour), 30*time.Minute)
+		require.NoError(t, err)
+		require.Nil(t, action.replace)
+
+		t.Log("Testing: the log names the recovered worker, its pool and the rollback")
+		require.Equal(t, []string{
+			`"level"=0 "msg"="worker recovered before removal" "node"="w-7200" "pool"="workers"`,
+			`"level"=0 "msg"="lowered the raised pool to the workers removed" "pool"="workers" "desiredCount"=50`,
+		}, (*lines)[1:])
+	})
+
+	t.Run("a failed raise rolls the pool back without a delete", func(t *testing.T) {
+		t.Log("Doing: replacing a stuck worker whose pool raise the API refuses")
+		raiseErr := errors.New("updating node pool: unexpected status 409 Conflict")
+		c := &fakeEarlyReplacementClient{raiseErr: raiseErr}
+		var r nodeReplacements
+		log, lines := capturedLog()
+		err := r.apply(t.Context(), c, log, earlyAction{replace: replacement(stuck)})
+
+		t.Log("Testing: the error is returned, no delete is sent, the pool is set back to desired, and the log names the failed raise")
+		require.ErrorIs(t, err, raiseErr)
+		require.Equal(t, []string{"desired 51, ctx err <nil>, deadline false", "desired 50, ctx err <nil>, deadline true"}, c.calls)
+		require.Nil(t, r.inFlight())
+		require.Empty(t, r.removedEarly())
+		require.Equal(t, []string{
+			`"level"=0 "msg"="early replacement failed" "operation"="raise" "pool"="workers" "err"="` + raiseErr.Error() + `"`,
+			`"level"=0 "msg"="lowered the raised pool to the workers removed" "pool"="workers" "desiredCount"=50`,
+		}, (*lines)[1:])
+	})
+
+	t.Run("a failed delete rolls the pool back even on a canceled context", func(t *testing.T) {
+		t.Log("Doing: replacing a stuck worker whose delete the API refuses, on a context canceled meanwhile")
+		deleteErr := fmt.Errorf("deleting node %s: unexpected status 409 Conflict", stuck.ID)
+		c := &fakeEarlyReplacementClient{deleteErr: deleteErr, reread: stuck}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		var r nodeReplacements
+		log, lines := capturedLog()
+		err := r.apply(ctx, c, log, earlyAction{replace: replacement(stuck)})
+
+		t.Log("Testing: the error is returned, the pool goes back to desired on a live bounded context, and no worker counts as removed")
+		require.ErrorIs(t, err, deleteErr)
+		require.Equal(t, []string{"desired 51, ctx err context canceled, deadline false", "get", "delete forceUnreachable true", "desired 50, ctx err <nil>, deadline true"}, c.calls)
+		require.Nil(t, r.inFlight())
+		require.Empty(t, r.removedEarly())
+
+		t.Log("Testing: the log names the failed call, the worker, its pool, the error and the rollback")
+		require.Equal(t, []string{
+			`"level"=0 "msg"="early replacement failed" "operation"="delete" "node"="w-7200" "pool"="workers" "err"="` + deleteErr.Error() + `"`,
+			`"level"=0 "msg"="lowered the raised pool to the workers removed" "pool"="workers" "desiredCount"=50`,
+		}, (*lines)[1:])
+	})
+
+	t.Run("a failed delete whose rollback fails is restored on exit", func(t *testing.T) {
+		t.Log("Doing: replacing a stuck worker whose delete and rollback both fail, then ending the readiness wait")
+		deleteErr := fmt.Errorf("deleting node %s: unexpected status 503 Service Unavailable", stuck.ID)
+		restoreErr := errors.New("updating node pool: unexpected status 503 Service Unavailable")
+		c := &fakeEarlyReplacementClient{deleteErr: deleteErr, restoreErrs: []error{restoreErr}, reread: stuck}
+		var r nodeReplacements
+		log, lines := capturedLog()
+		err := r.apply(t.Context(), c, log, earlyAction{replace: replacement(stuck)})
+		require.ErrorIs(t, err, deleteErr)
+		require.ErrorIs(t, err, restoreErr)
+		require.Equal(t, `"level"=0 "msg"="could not lower the raised pool, so it stays raised until the batch shrinks back" "pool"="workers" "raisedTo"=51 "err"="`+
+			restoreErr.Error()+`"`, (*lines)[len(*lines)-1])
+
+		t.Log("Testing: the raised pool stays in flight without counting the worker as removed, and the exit sets it back")
+		require.NotNil(t, r.inFlight())
+		require.Empty(t, r.removedEarly())
+		require.NoError(t, r.shrinkBackInFlight(t.Context(), c, logr.Discard()))
+		require.Equal(t, "desired 50, ctx err <nil>, deadline true", c.calls[len(c.calls)-1])
+		require.Nil(t, r.inFlight())
+	})
+
+	t.Run("deferred workers stay with the controller", func(t *testing.T) {
+		t.Log("Doing: applying a step that leaves two stuck workers to the controller")
+		c := &fakeEarlyReplacementClient{}
+		var r nodeReplacements
+		log, lines := capturedLog()
+		require.NoError(t, r.apply(t.Context(), c, log, earlyAction{deferred: three[1:]}))
+
+		t.Log("Testing: no API call is made, the workers are recorded so no later listing replaces them, and the log says so once")
+		require.Empty(t, c.calls)
+		require.Equal(t, map[uuid.UUID]bool{three[1].ID: true, three[2].ID: true}, r.deferred)
+		require.Len(t, *lines, 1)
+	})
+
+	t.Run("the readiness wait's exit shrinks back the batch in flight", func(t *testing.T) {
+		t.Log("Doing: ending the readiness wait with a batch of three in flight, then again")
+		c := &fakeEarlyReplacementClient{}
+		r := nodeReplacements{early: []*earlyReplacement{replacement(three...)}}
+		require.NoError(t, r.shrinkBackInFlight(t.Context(), c, logr.Discard()))
+		require.NoError(t, r.shrinkBackInFlight(t.Context(), c, logr.Discard()))
+
+		t.Log("Testing: the pool goes back to desired once on a bounded context, and nothing is left in flight")
+		require.Equal(t, []string{"desired 50, ctx err <nil>, deadline true"}, c.calls)
+		require.Nil(t, r.inFlight())
+	})
+}
+
+func TestReadinessWaitKeepsTheGraceWindowWhileAReplacementIsInFlight(t *testing.T) {
+	t.Log("Doing: checking readiness with the 95% threshold met 10 minutes ago and a batch of two in flight")
+	metAt := time.Now().Add(-10 * time.Minute)
+	gate := newReadinessGraceGate(15*time.Minute, time.Time{})
+	gate.thresholdMetAt = metAt
+	two := []api.Node{{ID: uuid.New(), Name: "w-7200"}, {ID: uuid.New(), Name: "w-7201"}}
+	test := tenantTest{replacements: nodeReplacements{early: []*earlyReplacement{
+		{stuck: two, pool: "workers", desired: 50, raised: 52, removed: map[uuid.UUID]bool{two[0].ID: true, two[1].ID: true}},
+	}}}
+	err := test.assertDesiredNodesReadyWithGate(t.Context(), gate)
+
+	t.Log("Testing: the check waits for the batch without restarting the grace window")
+	require.ErrorContains(t, err, "early replacement of stuck workers w-7200, w-7201 in flight, node pool workers raised to 52")
+	require.Equal(t, metAt, gate.thresholdMetAt)
+}
+
+// nodeIDs returns the IDs of nodes in order, or nil when there are none.
+func nodeIDs(nodes []api.Node) []uuid.UUID {
+	if len(nodes) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, 0, len(nodes))
+	for _, n := range nodes {
+		ids = append(ids, n.ID)
+	}
+	return ids
+}
+
+// readyToJoin returns node with its ReadyToJoin condition True.
+func readyToJoin(node api.Node) api.Node {
+	node.Conditions.ReadyToJoin.Status = api.ConditionStatusTrue
+	return node
+}
+
+// capturedLog returns a logger and the lines it writes, each line its key-value pairs.
+func capturedLog() (logr.Logger, *[]string) {
+	var lines []string
+	return funcr.New(func(_, args string) { lines = append(lines, args) }, funcr.Options{}), &lines
+}
+
+func (f *fakeEarlyReplacementClient) ListNodePools(context.Context, uuid.UUID) ([]api.NodePool, error) {
+	f.calls = append(f.calls, "list pools")
+	return nil, f.listErr
+}
+
+func (f *fakeEarlyReplacementClient) UpdateNodePoolDesiredCount(ctx context.Context, _ uuid.UUID, desired int) (*api.NodePool, error) {
+	_, deadline := ctx.Deadline()
+	f.calls = append(f.calls, fmt.Sprintf("desired %d, ctx err %v, deadline %t", desired, ctx.Err(), deadline))
+	if !deadline && f.raiseErr != nil {
+		return nil, f.raiseErr
+	}
+	if deadline && len(f.restoreErrs) > 0 {
+		err := f.restoreErrs[0]
+		f.restoreErrs = f.restoreErrs[1:]
+		return nil, err
+	}
+	return &api.NodePool{}, nil
+}
+
+func (f *fakeEarlyReplacementClient) GetNode(_ context.Context, id uuid.UUID) (*api.Node, error) {
+	f.calls = append(f.calls, "get")
+	if node, ok := f.rereads[id]; ok {
+		return &node, nil
+	}
+	return &f.reread, nil
+}
+
+func (f *fakeEarlyReplacementClient) DeleteNode(_ context.Context, id uuid.UUID, opts ...nvke.DeleteNodeOption) error {
+	req := api.DeleteNodeRequest{}
+	for _, opt := range opts {
+		opt(&req)
+	}
+	f.calls = append(f.calls, fmt.Sprintf("delete forceUnreachable %t", req.ForceUnreachable))
+	return cmp.Or(f.deleteErrs[id], f.deleteErr)
 }

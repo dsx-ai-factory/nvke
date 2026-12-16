@@ -131,6 +131,7 @@
             "workerReadinessGraceMinutes": 120,
             "nodeProvisioningTimeoutMinutes": 40,
             "tenantTerminatingTimeoutMinutes": 120,
+            "earlyReplaceAfterMinutes": 20,
             "suiteTimeoutMinutes": 215,
             "kapsBenchRecipes": [
               "nvke-scale/cluster-density-v2",

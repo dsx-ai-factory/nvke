@@ -41,6 +41,14 @@ func validateWorkerReadinessGrace(d time.Duration) error {
 	return nil
 }
 
+// validateEarlyReplaceAfter rejects an early replacement that the controller's own replacement after timeout would beat.
+func validateEarlyReplaceAfter(after, timeout time.Duration) error {
+	if after < 0 || after > 0 && after >= timeout {
+		return fmt.Errorf("-e2e.early-replace-after is %s, must be 0 or shorter than -e2e.node-provisioning-timeout (%s)", after, timeout)
+	}
+	return nil
+}
+
 // minRequiredWorkers returns ceil(desired * pct / 100) using exact integer math.
 func minRequiredWorkers(desired, pct int) int {
 	if desired <= 0 {
@@ -172,10 +180,11 @@ func filterOutToleratedAPINodes(nodes []api.Node, tolerated map[string]bool) []a
 }
 
 // evaluateControllerNodeReadiness checks controller-reported node readiness across
-// expectedPools, enforcing 100% for monitoring pools and poolMinReadyCount for worker pools.
+// expectedPools, leaving out the nodes in skip, enforcing 100% for monitoring pools and poolMinReadyCount for worker pools.
 func evaluateControllerNodeReadiness(
 	pools []api.NodePool,
 	nodes []api.Node,
+	skip map[openapi_types.UUID]bool,
 	expectedPools map[string]int,
 	pct int,
 ) (int, []unreadyWorker, error) {
@@ -190,6 +199,9 @@ func evaluateControllerNodeReadiness(
 
 	nodesByPoolID := make(map[openapi_types.UUID][]api.Node)
 	for _, n := range nodes {
+		if skip[n.ID] {
+			continue
+		}
 		nodesByPoolID[n.NodePoolID] = append(nodesByPoolID[n.NodePoolID], n)
 	}
 

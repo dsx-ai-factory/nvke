@@ -1439,6 +1439,24 @@ controller replaced, by name, Forge instance and Forge machine, as the
 summary, and names in that entry any window its listings did not cover. At 0 the
 controller keeps its own default.
 
+`-e2e.early-replace-after=E`, 0 by default and shorter than D when set, makes the
+readiness check replace a worker still provisioning E after Forge allocated its
+machine whose node agent never answered. It replaces up to 3 such workers of one
+node pool at a time, new nodes first, and only when that pool has no node being
+deleted and its desired count is the spec's: it raises the pool by the number of
+workers, deletes each one still stuck with `forceUnreachable`, lowers the pool
+again by any worker it did not delete, and sets the pool back once as many new
+nodes of that pool are claimed as workers were deleted, after 10 minutes
+otherwise, or when the readiness check ends. A worker found stuck while a batch
+is in flight waits for the next batch; stuck workers beyond 3 in one listing are
+left to the controller's replacement after D. No replacement starts in the last
+11 minutes of the readiness check. Readiness, TPM attestation and the tenant
+checks leave out only the workers replaced this way. Each such worker is named
+in the `replaced-nodes` entry with its pool and raised count, Forge instance and
+machine, when it began provisioning and was declared stuck, its last
+`nodeAgentReady` and `provisioning` messages, and its batch's new nodes with when
+each was Ready.
+
 `-e2e.tenant-terminating-timeout=D`, 45m by default, is how long the suite waits
 after a tenant delete for Forge to report the tenant's instances Terminating. Control
 planes get there only after the workers' bare-metal release, so a stream on

@@ -46,7 +46,7 @@ const (
 func validateTPMAttestationPostCreate(test *tenantTest) {
 	It("attests every node's SPIRE agent by its TPM", func(ctx context.Context) {
 		want := clusterNodeCount(test.spec)
-		tolerated := test.toleratedUnreadyWorkers
+		removed := test.replacements.removedEarlyNames()
 		var (
 			ids     []string
 			skipped []string
@@ -65,7 +65,7 @@ func validateTPMAttestationPostCreate(test *tenantTest) {
 				return fmt.Errorf("listing CAPI Machines: %w", err)
 			}
 			var err error
-			ids, skipped, err = tpmAgentIDsWithToleratedWorkers(trustDomain, machines.Items, want, tolerated)
+			ids, skipped, err = tpmAgentIDsWithToleratedWorkers(trustDomain, machines.Items, want, test.toleratedUnreadyWorkers, removed)
 			return err
 		}).WithContext(ctx).WithTimeout(2*time.Minute).WithPolling(5*time.Second).Should(Succeed(),
 			"every Machine should carry a TPM agent identity")
@@ -89,7 +89,7 @@ func validateTPMAttestationPostCreate(test *tenantTest) {
 // with another Machine. want is the node count the cluster was created with:
 // fewer Machines would let a node that never got one go unchecked.
 func tpmAgentIDs(trustDomain string, machines []unstructured.Unstructured, want int) ([]string, error) {
-	ids, _, err := tpmAgentIDsWithToleratedWorkers(trustDomain, machines, want, nil)
+	ids, _, err := tpmAgentIDsWithToleratedWorkers(trustDomain, machines, want, nil, nil)
 	return ids, err
 }
 
@@ -97,10 +97,12 @@ func tpmAgentIDs(trustDomain string, machines []unstructured.Unstructured, want 
 // accepted as unready by the readiness step (plus up to len(tolerated) missing
 // Machines when a tolerated worker never created one). Control-plane Machines,
 // monitoring nodes, non-tolerated workers, and duplicate identities always fail.
-func tpmAgentIDsWithToleratedWorkers(trustDomain string, machines []unstructured.Unstructured, want int, tolerated map[string]bool) ([]string, []string, error) {
+// Machines of workers in removed are left out before counting, since their replacements fill their slots.
+func tpmAgentIDsWithToleratedWorkers(trustDomain string, machines []unstructured.Unstructured, want int, tolerated, removed map[string]bool) ([]string, []string, error) {
 	if trustDomain == "" {
 		return nil, nil, errors.New("no SPIRE trust domain to build the agent IDs in")
 	}
+	machines = slices.DeleteFunc(slices.Clone(machines), func(m unstructured.Unstructured) bool { return removed[m.GetName()] })
 	minRequired := want - len(tolerated)
 	if len(machines) < minRequired || (len(tolerated) == 0 && len(machines) != want) {
 		return nil, nil, fmt.Errorf("%d CAPI Machines for the cluster; want one per node, %d", len(machines), want)

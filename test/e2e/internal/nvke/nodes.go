@@ -20,11 +20,12 @@ import (
 type NodeCondition func(api.Node) (bool, string)
 
 // AssertNodeConditions checks every requested condition on the nodes belonging
-// to expectedNodePools. The caller controls retries.
+// to expectedNodePools, leaving out the nodes in skip. The caller controls retries.
 func (c *Client) AssertNodeConditions(
 	ctx context.Context,
 	clusterID openapi_types.UUID,
 	expectedNodePools map[string]int,
+	skip map[openapi_types.UUID]bool,
 	conditions ...NodeCondition,
 ) error {
 	for i, condition := range conditions {
@@ -33,7 +34,7 @@ func (c *Client) AssertNodeConditions(
 		}
 	}
 
-	nodes, err := c.ListExpectedNodes(ctx, clusterID, expectedNodePools)
+	nodes, err := c.ListExpectedNodes(ctx, clusterID, expectedNodePools, skip)
 	if err != nil {
 		return fmt.Errorf("asserting node conditions for cluster %s: %w", clusterID, err)
 	}
@@ -107,12 +108,13 @@ func (c *Client) CollectNodeDiagnostics(ctx context.Context, clusterID openapi_t
 	return out
 }
 
-// ListExpectedNodes returns the cluster nodes that belong to expectedNodePools
+// ListExpectedNodes returns the cluster nodes that belong to expectedNodePools, leaving out the nodes in skip,
 // after verifying each pool's desired and actual node counts.
 func (c *Client) ListExpectedNodes(
 	ctx context.Context,
 	clusterID openapi_types.UUID,
 	expectedNodePools map[string]int,
+	skip map[openapi_types.UUID]bool,
 ) ([]api.Node, error) {
 	nodePools, err := c.ListNodePools(ctx, clusterID)
 	if err != nil {
@@ -150,7 +152,7 @@ func (c *Client) ListExpectedNodes(
 	expectedNodes := make([]api.Node, 0)
 	nodeCountsByPoolID := make(map[openapi_types.UUID]int, len(expectedPoolsByID))
 	for _, node := range clusterNodes {
-		if _, expected := expectedPoolsByID[node.NodePoolID]; !expected {
+		if _, expected := expectedPoolsByID[node.NodePoolID]; !expected || skip[node.ID] {
 			continue
 		}
 		expectedNodes = append(expectedNodes, node)
@@ -236,6 +238,20 @@ func IsNodeReady(node api.Node) (bool, string) {
 		detail += fmt.Sprintf(" (%q)", condition.Message)
 	}
 	return false, detail
+}
+
+// IsWorkerStuckProvisioning reports whether node is a worker provisioning for longer than after whose node agent never answered since it began.
+func IsWorkerStuckProvisioning(node api.Node, now time.Time, after time.Duration) bool {
+	c := node.Conditions
+	return !node.ControlPlane &&
+		c.Provisioning.Status == api.ConditionStatusTrue &&
+		c.Provisioned.Status != api.ConditionStatusTrue &&
+		c.NodeAgentReady.Status != api.ConditionStatusTrue &&
+		!c.NodeAgentReady.LastTransitionTime.After(c.Provisioning.LastTransitionTime) &&
+		c.ReadyToJoin.Status != api.ConditionStatusTrue &&
+		c.Deleting.Status != api.ConditionStatusTrue &&
+		!c.Provisioning.LastTransitionTime.IsZero() &&
+		now.Sub(c.Provisioning.LastTransitionTime) > after
 }
 
 // DeleteNodeExpectingRefusal requires DeleteNode to be refused with a 400 and
