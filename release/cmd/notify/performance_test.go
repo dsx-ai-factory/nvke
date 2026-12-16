@@ -22,12 +22,17 @@ func TestPerformanceArchive(t *testing.T) {
 	tw := tar.NewWriter(gz)
 	for _, entry := range []struct{ name, body string }{
 		{"one/measurements/metadata.json", "{}"},
-		{"one/metadata.json", `{"run_id":"one","status":"success","verdict":{"result":"pass"},"engine":"kube-burner","recipe":"scale/test","started_at":"2026-01-01T00:00:00Z","finished_at":"2026-01-01T00:05:00Z","env":{"resolved":[{"name":"NODE_COUNT","value":"50"},{"name":"OTHER","value":"private"}]}}`},
+		{"one/metadata.json", `{"run_id":"one","status":"success","verdict":{"result":"pass"},"engine":"kube-burner","published":{"kube-burner":3},"recipe":"scale/test","started_at":"2026-01-01T00:00:00Z","finished_at":"2026-01-01T00:05:00Z","env":{"resolved":[{"name":"NODE_COUNT","value":"50"},{"name":"OTHER","value":"private"}]}}`},
 		{"two/metadata.json", "{"},
 		{"three/metadata.json", `{"status":"success","verdict":{"result":"fail"}}`},
 		{"four/metadata.json", `{"status":"failed","failure_stage":"publish","verdict":{"result":"pass"}}`},
 		{"five/metadata.json", `{"status":"failed","failure_stage":"kpi_missing","verdict":{"result":"incomplete"}}`},
 		{"six/metadata.json", `{"status":"success"}`},
+		{"seven/metadata.json", `{"status":"failed","failure_stage":"kpi_missing","verdict":{"result":"incomplete"},"error":"kpi_missing: checks; publish: private"}`},
+		{"eight/metadata.json", `{"status":"failed","failure_stage":"kpi_missing","verdict":{"result":"incomplete"},"prepare":{"teardown_failed":1}}`},
+		{"nine/metadata.json", `{"status":"failed","failure_stage":"preflight","engine":"kube-burner"}`},
+		{"019abcde-0000-7000-8000-123456789abc/measurements/data.jsonl", "{}"},
+		{"019abcde-0000-7000-8000-123456789abc/measurements/other.jsonl", "{}"},
 	} {
 		if err := tw.WriteHeader(&tar.Header{Name: entry.name, Size: int64(len(entry.body))}); err != nil {
 			t.Fatal(err)
@@ -44,7 +49,7 @@ func TestPerformanceArchive(t *testing.T) {
 	if err := readPerformance(&buf, func(r performanceRun) { runs = append(runs, r) }, func() { bad++ }); err != nil {
 		t.Fatal(err)
 	}
-	if len(runs) != 6 || bad != 1 {
+	if len(runs) != 10 || bad != 1 {
 		t.Fatalf("got %d runs, %d invalid", len(runs), bad)
 	}
 	cfg, err := notify.Load(shipped)
@@ -60,7 +65,7 @@ func TestPerformanceArchive(t *testing.T) {
 	stream.Suite = "NVKE E2E Suite"
 	stream.Name = "forge-1.37"
 	stream.Parameters.TestGridGroup = "scale"
-	for i, want := range []string{"passed", "incomplete", "failed", "failed", "incomplete", "incomplete"} {
+	for i, want := range []string{"passed", "incomplete", "failed", "failed", "incomplete", "incomplete", "failed", "failed", "failed", "incomplete"} {
 		r := runs[i]
 		matches := cfg.Match("qualification:performance-" + r.outcome())
 		if len(matches) != 1 {
@@ -71,7 +76,7 @@ func TestPerformanceArchive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasSuffix(msg.Title, want) || !strings.Contains(msg.Body, "var-kpi_run_id="+r.ID) || !strings.Contains(msg.Body, "https://grid.example.org/dashboard-groups/scale/scale-forge-1.37/tabs/nvke-e2e-suite") || strings.Contains(msg.Body, "private") {
+		if !strings.HasSuffix(msg.Title, want) || strings.Contains(msg.Body, "var-kpi_run_id="+r.ID) != (r.Verdict.Result != "") || !strings.Contains(msg.Body, "https://grid.example.org/dashboard-groups/scale/scale-forge-1.37/tabs/nvke-e2e-suite") || strings.Contains(msg.Body, "private") {
 			t.Errorf("%s: %+v", r.ID, msg)
 		}
 		if i == 0 {
@@ -91,14 +96,15 @@ func TestPerformanceArchive(t *testing.T) {
 		} else if fields["metrics_url"] != "" {
 			t.Error("unexpected engine link")
 		}
-		if i == 3 && !strings.Contains(msg.Body, "publication failed") {
+		if (i == 3 || i == 6) && !strings.Contains(msg.Body, "publication failed") {
 			t.Error("no publication warning")
 		}
 	}
 }
 
 func TestOptionalPerformanceLinks(t *testing.T) {
-	r := performanceRun{ID: "run", Engine: "kube-burner", Started: "invalid"}
+	r := performanceRun{ID: "run", Engine: "kube-burner", Started: "invalid", Published: map[string]int{"kube-burner": 1}}
+	r.Verdict.Result = "pass"
 	result := &qualification.Result{}
 	t.Setenv("TESTGRID_BASE_URL", "https://grid.example.org")
 	t.Setenv("KAPS_METRICS_DASHBOARD_URL", "https://example.org/report")

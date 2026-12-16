@@ -12,7 +12,8 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"path"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,12 +34,17 @@ import (
 type performanceRun struct {
 	ID                     string `json:"run_id"`
 	Recipe, Engine, Status string
-	FailureStage           string `json:"failure_stage"`
-	Started                string `json:"started_at"`
-	Finished               string `json:"finished_at"`
-	Verdict                struct{ Result string }
-	Kubernetes             struct{ Version string }
-	Env                    struct {
+	Error                  string
+	Published              map[string]int
+	Prepare                struct {
+		TeardownFailed int `json:"teardown_failed"`
+	}
+	FailureStage string `json:"failure_stage"`
+	Started      string `json:"started_at"`
+	Finished     string `json:"finished_at"`
+	Verdict      struct{ Result string }
+	Kubernetes   struct{ Version string }
+	Env          struct {
 		Resolved []struct{ Name, Value string }
 	}
 }
@@ -93,6 +99,9 @@ func performanceCmd() *cobra.Command {
 	return cmd
 }
 
+// kaps-bench v1 uses UUIDv7 directories, including for interrupted runs.
+var runDirectory = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$`)
+
 // Stream the archive without extracting any paths or loading measurements.
 func readPerformance(src io.Reader, post func(performanceRun), invalid func()) error {
 	gz, err := gzip.NewReader(src)
@@ -101,6 +110,14 @@ func readPerformance(src io.Reader, post func(performanceRun), invalid func()) e
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
+	seen := map[string]bool{}
+	defer func() {
+		for id, complete := range seen {
+			if !complete {
+				post(performanceRun{ID: id})
+			}
+		}
+	}()
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -109,11 +126,17 @@ func readPerformance(src io.Reader, post func(performanceRun), invalid func()) e
 		if err != nil {
 			return errors.New("cannot read kaps-bench archive")
 		}
-		dir, file := path.Split(strings.TrimPrefix(h.Name, "./"))
-		id := strings.TrimSuffix(dir, "/")
-		if h.Typeflag != tar.TypeReg || file != "metadata.json" || id == "" || strings.Contains(id, "/") {
+		id, file, ok := strings.Cut(strings.TrimPrefix(h.Name, "./"), "/")
+		if !ok || id == "" || seen[id] {
 			continue
 		}
+		if runDirectory.MatchString(id) {
+			seen[id] = false
+		}
+		if h.Typeflag != tar.TypeReg || file != "metadata.json" {
+			continue
+		}
+		seen[id] = true
 		var run performanceRun
 		raw, err := io.ReadAll(io.LimitReader(tr, 8<<20))
 		if err != nil || h.Size > 8<<20 || json.Unmarshal(raw, &run) != nil {
@@ -125,8 +148,16 @@ func readPerformance(src io.Reader, post func(performanceRun), invalid func()) e
 	}
 }
 
+// The first failure keeps its stage. kaps-bench appends later failures
+// as "; stage: message" in the local document. Never print the message.
+func (r performanceRun) failedAt(stage string) bool {
+	return r.FailureStage == stage || strings.Contains(r.Error, "; "+stage+": ")
+}
+
 func (r performanceRun) outcome() string {
 	switch {
+	case r.Prepare.TeardownFailed > 0 || r.failedAt("publish") || r.failedAt("teardown") || r.failedAt("canceled"):
+		return "failed"
 	// kaps-bench marks missing KPIs as failed even with --non-blocking.
 	case r.FailureStage == "kpi_missing" && r.Verdict.Result == "incomplete":
 		return "incomplete"
@@ -165,7 +196,7 @@ func (r performanceRun) fields(result *qualification.Result) map[string]string {
 		add("Duration", end.Sub(start).Round(time.Second).String())
 	}
 	add("Run ID", r.ID)
-	if r.FailureStage == "publish" {
+	if r.failedAt("publish") {
 		lines = append(lines, "Dashboard publication failed. Results may be unavailable.")
 	}
 	fields := map[string]string{"details": strings.Join(lines, "\n"), "grid_url": "", "kpi_url": "", "metrics_url": ""}
@@ -176,7 +207,7 @@ func (r performanceRun) fields(result *qualification.Result) map[string]string {
 	if r.ID == "" {
 		return fields
 	}
-	if u := dashboard("KAPS_KPI_DASHBOARD_URL"); u != nil {
+	if u := dashboard("KAPS_KPI_DASHBOARD_URL"); u != nil && slices.Contains([]string{"pass", "fail", "incomplete"}, r.Verdict.Result) {
 		q := u.Query()
 		q.Set("var-kpi_run_id", r.ID)
 		if r.Recipe != "" {
@@ -185,7 +216,7 @@ func (r performanceRun) fields(result *qualification.Result) map[string]string {
 		u.RawQuery = q.Encode()
 		fields["kpi_url"] = u.String()
 	}
-	if u := dashboard("KAPS_METRICS_DASHBOARD_URL"); u != nil && r.Engine == "kube-burner" {
+	if u := dashboard("KAPS_METRICS_DASHBOARD_URL"); u != nil && r.Engine == "kube-burner" && (r.Published[r.Engine] > 0 || r.Published["collect-prometheus"] > 0) {
 		q := u.Query()
 		q.Set("var-run_id", r.ID)
 		if r.Recipe != "" {
