@@ -19,10 +19,14 @@ and what is not.
 
 ## Where Ubuntu packages come from today
 
-Three places read an Ubuntu source, all set by #2206:
+Three places read an Ubuntu source, all set by #2206. `ubuntu_source` picks it:
+the default, `archive`, takes the live archive, and `snapshot` (what a release
+builds with) takes the pinned `snapshot.ubuntu.com` snapshot. Everything below
+that names the snapshot is the `ubuntu_source=snapshot` build.
 
 1. **The installer.** `packer/cidata/autoinstall-lvm.pkrtpl` points curtin's
-   `apt.primary` and `apt.security` at the snapshot, writes the installed
+   `apt.primary` and `apt.security` at the snapshot (in an `archive` build it
+   leaves them at the live archive), writes the installed
    system's sources from an explicit `sources_list`, installs its `packages:`
    list, and runs `updates: all`. The base system comes from the ISO. The
    autoinstall is served to the VM by Packer's HTTP server, the
@@ -31,7 +35,8 @@ Three places read an Ubuntu source, all set by #2206:
 2. **`provision.sh`.** It serves the suite's `main` component on loopback and
    installs our own debs with apt, beside the snapshot source, which supplies
    their remaining dependencies.
-3. **The image.** It keeps the snapshot source. `test_ubuntu_snapshot.py` fails
+3. **The image.** It keeps the build's Ubuntu source, the snapshot or the live
+   archive. `test_ubuntu_snapshot.py` fails
    the bake when a package is at a version none of the snapshot, the local
    catalog or the build source serves, and `boot-smoke` checks the sources after
    first boot.
@@ -50,7 +55,13 @@ component, the suite holds the whole locked set. Then:
   installs resolve from the suite alone.
 - **The image.** At the end of the build the only apt source left is the
   Kubernetes catalog, which `provision.sh` already installs. The Ubuntu sources
-  and the build-only source are gone.
+  and the build-only source are gone. This contradicts `SPEC.md`'s "Ubuntu apt
+  sources" row, which keeps the build's Ubuntu source in the image because a node
+  that resolves Ubuntu dependencies at run time, for a third-party repository the
+  agent adds, needs it. Catalog packages are unaffected: #2667's lock simulates
+  each of them against the layout. Third-party ones lose their source, so this
+  ticket changes that row and `ubuntu-snapshot.md`, and the consequence belongs
+  to #2212.
 - **The variables.** `ubuntu_source`, `ubuntu_snapshot` and
   `ubuntu_snapshot_base_url` leave Packer. The lock owns the snapshot ID, and
   only `nvke-os lock` and `nvke-os publish` reach `snapshot.ubuntu.com`.
@@ -67,8 +78,8 @@ There are three ways to deal with it:
 
 | Option | How | Cost |
 |---|---|---|
-| **A. The suite, over Packer's HTTP server** | Serve the suite from the host beside `user-data`, and point `apt.primary` and the `sources_list` at it. | One origin from the first byte. The installer's apt has to accept the signed suite (open question 1), and Packer cannot serve a directory beside `http_content`, so it needs another route (open question 2). |
-| **B. The snapshot for the installer only** | Keep the snapshot source during the install. Disable it before `provision.sh`. | Smallest change. The installer still installs from a second origin, so the lock does not cover what the installer put there. The closure step (below) has to remove or replace any package whose version differs from the lock. |
+| **A. The suite, over Packer's HTTP server** | Serve the suite from the host beside `user-data`, and point `apt.primary` and the `sources_list` at it. | One origin from the first byte. The suite is not shaped like an Ubuntu mirror (open question 6), the installer's apt has to accept it signed (open question 1), and Packer cannot serve a directory beside `http_content`, so it needs another route (open question 2). |
+| **B. The snapshot for the installer only** | Keep the snapshot source during the install. Disable it before `provision.sh`. | Smallest change. The installer still installs from a second origin, so the lock does not cover what the installer put there. The closure step (below) has to remove any package that is not in the lock, and cannot downgrade one that is newer. |
 | **C. The ISO pool only** | `fallback: offline-install`, no mirror, `updates` off. | The ISO's versions are not the locked ones, so everything the installer installs is drift until provision replaces it. |
 
 The recommendation is **A**, with **B** as the fallback if the installer's apt
@@ -76,22 +87,24 @@ cannot verify the suite. #2213 reads as A: "the build installs only from the
 suite". Its "the installer's generated sources are disabled" fits A and B alike.
 
 Whichever is picked, the ISO's base system is not at the locked versions. The
-closure step, which #2768 proves (not yet merged), removes packages the base
+closure step, which #2768 tests (not yet merged), removes packages the base
 does not need. It does not downgrade one the ISO ships newer than the lock. Open
 question 3 asks who does.
 
 ## Open questions
 
-Checked in the repository: the three places above, that Packer serves the
+Checked in the repository: the three places above, the default `ubuntu_source`, that Packer serves the
 autoinstall from `http_content`, and that `provision.sh` already serves the
 suite's `main` component on loopback. Question 2 was checked against the Packer
 SDK. The others are not checked, and each can change the design:
 
 1. **Can the installer's apt verify the suite?** The suite is signed with a key
    made for the build. The installer has no copy of it. `Signed-By` can carry an
-   inline key in newer apt, and curtin's `apt.sources` takes a `key`. Which of
-   them the installer's apt, on both series and both architectures, accepts is
-   unknown.
+   inline key in newer apt: an inline armored `Signed-By:` in a deb822 `.sources`
+   file verified a gpg-signed `InRelease` on apt 2.8.4 and 3.2.2. What is unknown
+   is whether curtin and subiquity carry `apt.sources` with a `key:`, or a raw
+   `sources_list`, intact to the installer's own `apt-get update`, on both series
+   and both architectures.
 2. **Packer cannot serve a directory beside `http_content`.** The suite is
    gigabytes of debs, and `http_content` holds its files in memory. The Packer
    SDK documents `http_content` as conflicting with `http_directory`, and
@@ -99,20 +112,46 @@ SDK. The others are not checked, and each can change the design:
    `user-data` rendered to disk, the autoinstall on `cd_content`, or a separate
    host server.
 3. **Who brings the installed system to the locked versions?** The ISO and
-   `updates: all` can leave a package at a version newer than the suite's. A
-   metapackage with unversioned Depends does not downgrade it, so verify reports
-   drift. Either the renderer (#2207) pins exact versions, or `provision.sh`
-   installs with `--allow-downgrades`, or the lock only takes versions at or
+   `updates: all` can leave a package at a version newer than the suite's. Tried
+   in `ubuntu:24.04` and `ubuntu:26.04` containers, with xpkg 2 installed and the
+   suite serving xpkg 1:
+
+   | Case | Result |
+   |---|---|
+   | Unversioned dependency | stays at 2: drift |
+   | `(= 1)` dependency (#2775 renders these) | the install fails: `Unable to correct problems` (24.04), `Reached two conflicting assignments` (26.04) |
+   | The same with `--allow-downgrades` | the same failure |
+   | `Pin: release o=nvke`, `Pin-Priority: 1001`, then `dist-upgrade` | a real downgrade to 1 |
+
+   So `--allow-downgrades` is not an option: it only lets apt downgrade a package
+   it has already chosen to. The `=` pins turn a newer installed version into a
+   build failure, and a 1001 pin on the suite is the mechanism that downgrades,
+   transitive packages included. The lock could also take only versions at or
    above what the ISO ships.
 4. **What does "verify clean, origin included" check?** dpkg's status database
    has no origin, so `nvke-os verify` (#2205) compares names and versions and
-   cannot see where a package came from. The
-   image test that did, `test_ubuntu_snapshot.py`, asked the build's apt which
-   source serves each installed version. A replacement has to do the same with
-   the suite, or verify needs an origin source.
-5. **The kernel.** #2211 keeps an explicit purge of the installer's kernel. A
-   suite-only installer has to find a kernel in the suite, so the suite's `main`
-   has to hold the installer's kernel and the spec's. That is a #2611 question.
+   cannot see where a package came from. `test_ubuntu_snapshot.py` asked the
+   build's apt which source serves each installed version. That is membership,
+   not provenance: an ISO-installed package passes when the source also serves
+   its version, and the same check against the suite has the same limit. Decide
+   which is wanted. If it is provenance, `apt-acquisition-capture.md` already
+   records the sha256 and size of every archive apt consumed, and the lock records
+   the sha256 of every package. Matching the two proves byte-level provenance
+   with no new dpkg field.
+5. **The kernel.** #2211 keeps an explicit purge of the installer's kernel.
+   `kernel.package` can name the spec's kernel, so a suite-only installer needs
+   only that kernel in the suite. `provision.sh` calls the extra kernel "the live
+   ISO's default linux-generic", which suggests it comes from the ISO and not the
+   mirror. That is not confirmed. If it holds, the suite needs no second kernel.
+   It is a #2611 question.
+6. **The suite is not shaped like an Ubuntu mirror.** It is one dist,
+   `nvke-<version>`, with the components `main` and `kubernetes`. The installer's
+   `sources_list` (`autoinstall-lvm.pkrtpl`) asks `$PRIMARY` and `$SECURITY` for
+   `$RELEASE`, `-updates`, `-backports` and `-security`. Pointing `apt.primary`
+   at the suite asks for four dists that do not exist, and `fallback: abort`
+   stops the install. Option A has to rewrite `sources_list` to
+   `Suites: nvke-<version>` with `Components: main`, drop `security`, and confirm
+   the installer's mirror check accepts a URI that is not an archive.
 
 ## Sequence
 
