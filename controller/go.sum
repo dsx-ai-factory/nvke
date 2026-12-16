@@ -1269,6 +1269,8 @@ github.com/spiffe/go-spiffe/v2 v2.5.0/go.mod h1:P+NxobPc6wXhVtINNtFjNWGBTreew1GB
 github.com/spiffe/go-spiffe/v2 v2.6.0/go.mod h1:gm2SeUoMZEtpnzPNs2Csc0D/gX33k1xIx7lEzqblHEs=
 github.com/spiffe/go-spiffe/v2 v2.10.0 h1:NtsyMvT62Gfw4ROT4hGQU8fnH4H7m8DA4MKzu6TsiA0=
 github.com/spiffe/go-spiffe/v2 v2.10.0/go.mod h1:I6aOFf4fUqV35U4zIpJxEqTcvbkeY/yjGP+l+tpmXbo=
+github.com/spiffe/k8s-spiffe-workload-jwt-exec-auth v1.0.1 h1:gcS8TbQwfTg15m26nEsKAQG6pYGRPEzwEfgXufQBSqw=
+github.com/spiffe/k8s-spiffe-workload-jwt-exec-auth v1.0.1/go.mod h1:M91gZs9o1y3KZnVbklAa9jrDQkqx6XwDgGEX/4K/N5c=
 github.com/spiffe/spire-api-sdk v1.16.1 h1:c8rDT13TCx4gTIFbWDmrV23tMxvvxoplgMEvB1g+zAA=
 github.com/spiffe/spire-api-sdk v1.16.1/go.mod h1:9hXJcMzatM1KwAtBDO3s6HccDCic++/5c2yOc5Iln8Y=
 github.com/spiffe/spire-controller-manager v0.8.1 h1:g4DEeTALLIw0mVG9VkldIyzxSdncKLuXW2dX+Dl2t+k=

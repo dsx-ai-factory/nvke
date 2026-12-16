@@ -6,9 +6,8 @@
 #
 # Dependabot does NOT update these two. Its docker ecosystem reads an image
 # named on a FROM and does not resolve an ARG default, so these digests are
-# bumped by hand. (The SPIFFE base below is a direct FROM and is still covered.)
-# See the header of hack/base-image-check.sh for the evidence and the trade-off
-# in closing it.
+# bumped by hand. See the header of hack/base-image-check.sh for the evidence
+# and the trade-off in closing it.
 #
 # Internal builds override these rather than BASE_REGISTRY, for example
 #   docker build --build-arg GOLANG_IMAGE=dockerhub.nvidia.com/golang:1.27.5@sha256:... .
@@ -16,8 +15,6 @@
 # to the same digest.
 ARG GOLANG_IMAGE=docker.io/golang:1.27.5@sha256:6db9523eb7ed8157357b9730693b4f860d7b087b22b3beda68c31f222a90f3c4
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian12:debug-nonroot@sha256:d5563cc7f2f44313f332e91138cc8c6a158899afeeeab2fce3b0f9ccdb3cf9ee
-
-FROM ghcr.io/spiffe/k8s-spiffe-workload-jwt-exec-auth:1.0.1@sha256:ac41337c043e986596dcabc961d569daf9f16a261fe307e665e0562238c30fb3 AS spiffe-jwt-exec-auth
 
 # Set up golang build container. It runs on the build platform and
 # cross-compiles for the target, so an image for the other architecture is
@@ -43,6 +40,16 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} BUILD_VERSION=${B
 # The runtime image has no shell to run mkdir in, so the empty mount point for
 # operator-supplied profiles is made here and copied across.
 RUN mkdir -p /out/profiles
+# The SPIFFE JWT exec-auth plugin is third-party code, built here from the
+# version pinned by the `tool` directive in controller/go.mod (hash-verified in
+# go.sum, bumped by Dependabot's gomod ecosystem) rather than copied from the
+# upstream release image. The upstream binary is built with the toolchain and
+# dependency versions of its own release, so it carries fixes only when upstream
+# cuts a new one. Building it here compiles it with this image's Go and the
+# workspace's golang.org/x/net and go-jose versions.
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w" -o /out/k8s-spiffe-workload-jwt-exec-auth \
+    github.com/spiffe/k8s-spiffe-workload-jwt-exec-auth/cmd
 
 ########################################################################
 # Runtime image: distroless static, which carries CA certificates, time zone
@@ -53,7 +60,7 @@ FROM ${RUNTIME_IMAGE}
 
 WORKDIR /
 COPY --from=builder /workspace/controller/bin/controller /usr/local/bin/controller
-COPY --from=spiffe-jwt-exec-auth /ko-app/cmd /opt/spiffe/bin/k8s-spiffe-workload-jwt-exec-auth
+COPY --from=builder /out/k8s-spiffe-workload-jwt-exec-auth /opt/spiffe/bin/k8s-spiffe-workload-jwt-exec-auth
 
 # OS/config profiles are operator-supplied at runtime (profilesDir), not baked
 # into the image.
