@@ -248,6 +248,7 @@ func (c *Controller) createPendingNode(ctx context.Context, tx db.Tx, cluster db
 		},
 	}
 	nodes.PinAgentProfile(&dbNode, c.cfg, nodeSet.NodeAgent)
+	nodes.PinAgentIdentity(&dbNode, &cluster)
 	nodeProvider, err := clients.GetNewNodeProvider(cluster)
 	if err != nil {
 		return db.Node{}, err

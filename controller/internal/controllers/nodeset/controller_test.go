@@ -149,6 +149,31 @@ func TestUnit_Reconcile(t *testing.T) {
 				})).Return(db.Node{}, nil).Once()
 			},
 		},
+		"a worker of an external-PKI cluster keeps a node-scoped agent identity": {
+			nodeSet: func() db.NodeSet {
+				nodeSet := baseNodeSet
+				nodeSet.SetCapi(db.CAPINodePoolProvider{})
+				return nodeSet
+			}(),
+			cfg: config.Config{SpiffeEnabled: true},
+			setup: func(mockDB *testutil.MockDB, mockTx *testutil.MockTx, nodeSet db.NodeSet) {
+				capiNodePool := baseNodePool
+				capiNodePool.SetCapi(db.CAPINodePoolProvider{})
+				mockDB.MockTx = mockTx
+				mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+				mockTx.On("GetNodeSet", mock.Anything, nodeSet.ID).Return(nodeSet, nil)
+				mockTx.On("GetNodePool", mock.Anything, nodePoolID).Return(capiNodePool, nil)
+				mockTx.On("ListNodes", mock.Anything, db.NodeFilters{NodeSetID: &nodeSetID}).Return([]db.Node{}, nil).Once()
+				mockTx.On("GetCluster", mock.Anything, clusterID).Return(db.Cluster{
+					ID: clusterID, Name: "c", ProviderType: db.ProviderTypeCAPI,
+					ExternalPKI: &db.ClusterExternalPKI{VaultRole: "nvke-cluster-" + clusterID.String()},
+				}, nil).Once()
+				mockTx.On("ListClusterNodeNames", mock.Anything, clusterID).Return([]string{}, nil).Once()
+				mockTx.On("CreateNode", mock.Anything, mock.MatchedBy(func(node *db.Node) bool {
+					return !node.ControlPlane && !node.AgentIdentityClusterScoped
+				})).Return(db.Node{}, nil).Once()
+			},
+		},
 		"deletes unclaimed pending node when above desired count": {
 			nodeSet: db.NodeSet{
 				ID:           nodeSetID,

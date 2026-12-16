@@ -115,6 +115,7 @@ func (r *reconciler) createPendingNode(
 		},
 	}
 	nodes.PinAgentProfile(&pendingNode, r.cfg, cluster.ControlPlaneConfig.NodeAgentConfig.NodeAgentSettings())
+	nodes.PinAgentIdentity(&pendingNode, &cluster)
 
 	newNodeProvider.ApplyPlaceholderNodePayload(&pendingNode)
 
