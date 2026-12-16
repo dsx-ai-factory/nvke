@@ -135,6 +135,18 @@ var configMapOnly = []string{
 	"controlPlaneFailureDomainFallback.gracePeriod",
 	"kubeVip.localASN",
 	"kubeVip.staticPeerASN",
+	// External PKI started in nvke-controller-config, and config.Config does
+	// not carry it: the controller reads it from the file.
+	"pki.enabled",
+	"pki.vault.address",
+	"pki.vault.namespace",
+	"pki.vault.caBundle",
+	"pki.vault.jwtAuthMount",
+	"pki.vault.pkiMount",
+	"pki.rootIssuerID",
+	"pki.rootCertSHA384",
+	"pki.agentAudience",
+	"pki.caTTL",
 }
 
 // chartDeployment is the template whose env block decides what the chart sets.

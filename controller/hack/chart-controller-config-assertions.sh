@@ -189,6 +189,29 @@ render teleport \
   --set-string teleport.proxyAddress=teleport.example.test:443 \
   --set-string teleport.environment=prod
 
+# Padded on purpose: the template must trim these.
+pki_sha384="$(printf '0123456789abcdef%.0s' 1 2 3 4 5 6)"
+pki_enabled=(
+  --set pki.enabled=true
+  --set-string 'pki.vault.address= https://vault.example.test:8200 '
+  --set-string 'pki.vault.namespace= nvke '
+  --set-string 'pki.rootIssuerID= 0b9d2a4e-6c1f-4e8a-9d3b-7f2c5a1e8b40 '
+  --set-string "pki.rootCertSHA384= ${pki_sha384} "
+)
+render pki "${pki_enabled[@]}" --set-string pki.caTTL=8760h
+# Empty and null settings with a chart default fall back to it.
+render pki-empty-defaults "${pki_enabled[@]}" \
+  --set-string pki.vault.jwtAuthMount= \
+  --set-string pki.vault.pkiMount= \
+  --set-string pki.agentAudience= \
+  --set pki.caTTL=null
+for key in pki.vault.address pki.vault.namespace pki.rootIssuerID pki.rootCertSHA384; do
+  refuse "${key} is required when pki.enabled is true" "${pki_enabled[@]}" --set-string "${key}="
+done
+# Off stops new clusters only: the Vault settings still render, for the clusters created while it was on.
+render pki-off "${pki_enabled[@]}" --set pki.enabled=false
+printf '  pki renders when enabled or off, and refuses a missing required setting when enabled\n'
+
 render profiles-image \
   --set profiles.image.enabled=true \
   --set-string profiles.image.tag=test \

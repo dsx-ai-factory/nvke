@@ -74,6 +74,8 @@ type Config struct {
 	ClusterSelfAdoptionEnabled               bool                       `json:"clusterSelfAdoptionEnabled"`
 
 	ControlPlaneFailureDomainFallback ControlPlaneFailureDomainFallbackConfig `json:"controlPlaneFailureDomainFallback"`
+
+	PKI PKIConfig `json:"pki"`
 }
 
 // KubeVipConfig configures kube-vip BGP ASNs.
@@ -539,6 +541,10 @@ func (c *Config) Validate() error {
 
 	if err := c.ControlPlaneFailureDomainFallback.validate(); err != nil {
 		return fmt.Errorf("controlPlaneFailureDomainFallback: %w", err)
+	}
+
+	if err := c.PKI.validate(); err != nil {
+		return fmt.Errorf("pki: %w", err)
 	}
 
 	return nil
