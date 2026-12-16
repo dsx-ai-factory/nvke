@@ -57,24 +57,30 @@ func TestUnit_VersionAtLeast(t *testing.T) {
 
 func TestUnit_ExecuteNodePreflightCompatibility(t *testing.T) {
 	type parameters struct {
-		version      string
-		nativeCode   codes.Code
-		fieldError   string
-		output       string
-		scriptStatus string
-		scriptExit   int32
-		scriptError  string
-		scriptCode   codes.Code
-		wantNative   int
-		wantScripts  int
-		wantStatus   string
-		wantError    string
+		version          string
+		nativeCode       codes.Code
+		fieldError       string
+		output           string
+		scriptStatus     string
+		scriptExit       int32
+		scriptError      string
+		scriptCode       codes.Code
+		wantNative       int
+		wantScripts      int
+		wantStatus       string
+		wantError        string
+		wantErrorMessage string
 	}
 	tests := map[string]parameters{
-		"old bypasses unsupported RPC":           {version: "v0.1.7", output: "notready", wantScripts: 1, wantStatus: "notready"},
+		"old bypasses unsupported RPC":           {version: "v0.1.7", output: "notready", wantScripts: 1, wantStatus: "notready", wantErrorMessage: "bootstrap completion check pending"},
+		"old notready surfaces detail":           {version: "v0.1.7", output: "notready: cloud-init status disabled (missing /run/cloud-init/status.json)", wantScripts: 1, wantStatus: "notready", wantErrorMessage: "cloud-init status disabled (missing /run/cloud-init/status.json)"},
+		"0.1.24 uses updated fallback script":    {version: "v0.1.24", output: "ready", wantScripts: 1, wantStatus: "ready"},
+		"0.1.29 uses updated fallback script":    {version: "v0.1.29", output: "ready", wantScripts: 1, wantStatus: "ready"},
+		"0.24.2 uses updated fallback script":    {version: "v0.24.2", output: "ready", wantScripts: 1, wantStatus: "ready"},
+		"0.25.0-rc.5 uses updated fallback":      {version: "v0.25.0-rc.5", output: "ready", wantScripts: 1, wantStatus: "ready"},
 		"old git describe":                       {version: "v0.1.23-2-gabcdef", output: "ready", wantScripts: 1, wantStatus: "ready"},
-		"supported stays native":                 {version: "v0.1.24", wantNative: 1, wantStatus: "ready"},
-		"supported git describe stays native":    {version: "v0.1.24-2-gabcdef", wantNative: 1, wantStatus: "ready"},
+		"supported stays native":                 {version: "v0.25.0", wantNative: 1, wantStatus: "ready"},
+		"supported git describe stays native":    {version: "v0.25.0-2-gabcdef", wantNative: 1, wantStatus: "ready"},
 		"unknown native":                         {wantNative: 1, wantStatus: "ready"},
 		"malformed native":                       {version: "unknown", wantNative: 1, wantStatus: "ready"},
 		"missing RPC remains native error":       {nativeCode: codes.Unimplemented, wantNative: 1, wantError: "Unimplemented"},
@@ -92,6 +98,8 @@ func TestUnit_ExecuteNodePreflightCompatibility(t *testing.T) {
 		"script error message":                   {version: "0.1.7", scriptError: "permission denied", wantScripts: 1, wantError: "permission denied"},
 		"script transport failure":               {version: "0.1.7", scriptCode: codes.Unavailable, wantScripts: 1, wantError: "Unavailable"},
 		"malformed output":                       {version: "0.1.7", output: "ready\nnotready", wantScripts: 1, wantError: "invalid readiness"},
+		"empty notready detail rejected":         {version: "0.1.7", output: "notready:   ", wantScripts: 1, wantError: "invalid readiness"},
+		"multiline notready detail rejected":     {version: "0.1.7", output: "notready: line1\nline2", wantScripts: 1, wantError: "invalid readiness"},
 	}
 	for name, params := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -106,6 +114,9 @@ func TestUnit_ExecuteNodePreflightCompatibility(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 				require.Equal(t, params.wantStatus, resp.GetStatus())
+				if params.wantErrorMessage != "" {
+					require.Equal(t, params.wantErrorMessage, resp.GetErrorMessage())
+				}
 			}
 			require.Equal(t, params.wantNative, fixture.nativeCalls)
 			require.Len(t, fixture.scripts, params.wantScripts)
@@ -163,29 +174,68 @@ func preflightTestClient(t *testing.T, fixture *preflightTestServer) nvkeproto.N
 }
 
 func TestUnit_PreflightCloudInitScript(t *testing.T) {
+	completedStatusJSON := `{
+ "v1": {
+  "datasource": "DataSourceNone",
+  "init": {"errors": [], "finished": 28.78, "recoverable_errors": {}, "start": 28.68},
+  "init-local": {"errors": [], "finished": 27.23, "recoverable_errors": {}, "start": 27.19},
+  "modules-config": {"errors": [], "finished": 29.68, "recoverable_errors": {}, "start": 29.64},
+  "modules-final": {"errors": [], "finished": 30.34, "recoverable_errors": {}, "start": 30.29},
+  "stage": null
+ }
+}`
+	runningStatusJSON := `{"v1": {"datasource": "DataSourceNone", "modules-final": {"errors": [], "finished": null, "start": 30.29}, "stage": "modules-final"}}`
+	stageErrorStatusJSON := `{"v1": {"datasource": "DataSourceNone", "init": {"errors": ["init boom"], "finished": 28.78}, "modules-final": {"errors": [], "finished": 30.34}, "stage": null}}`
+	emptyResultJSON := `{"v1": {"datasource": "DataSourceNone", "errors": []}}`
+	errorResultJSON := `{"v1": {"datasource": "DataSourceNone", "errors": ["runcmd failed"]}}`
+	disabledReport := "status: disabled\nextended_status: disabled\nboot_status_code: disabled-by-generator\ndetail: DataSourceNone"
+
 	type parameters struct {
-		report    string
-		exit      string
-		want      string
-		wantError bool
-		marker    string
+		report        string
+		exit          string
+		want          string
+		wantDetailSub string
+		wantError     bool
+		wantErrorSub  string
+		marker        string
+		statusJSON    string
+		resultJSON    string
+		symlinkFiles  bool
 	}
 	tests := map[string]parameters{
-		"done":                     {report: "status: done", want: "ready"},
-		"running":                  {report: "status: running", want: "notready"},
-		"disabled":                 {report: "status: disabled", want: "notready"},
-		"empty":                    {want: "notready"},
-		"misleading detail":        {report: "status: running\ndetail: done", want: "notready"},
-		"first line wins":          {report: "status: running\nstatus: done", want: "notready"},
-		"recoverable done":         {report: "status: done", exit: "2", want: "ready"},
-		"recoverable running":      {report: "status: running", exit: "2", want: "notready"},
-		"recoverable error":        {report: "status: error", exit: "2", wantError: true},
-		"command unavailable":      {exit: "127", wantError: true},
-		"error":                    {report: "status: error", wantError: true},
-		"unrecoverable":            {report: "status: done", exit: "1", wantError: true},
-		"marker":                   {marker: "file", want: "ready"},
-		"invalid marker directory": {marker: "directory", wantError: true},
-		"invalid marker symlink":   {marker: "symlink", wantError: true},
+		"done":                          {report: "status: done", want: "ready"},
+		"running":                       {report: "status: running", want: "notready", wantDetailSub: "running"},
+		"disabled without run files":    {report: disabledReport, want: "notready", wantDetailSub: "missing"},
+		"disabled after completed run":  {report: disabledReport, statusJSON: completedStatusJSON, resultJSON: emptyResultJSON, symlinkFiles: true, want: "ready"},
+		"disabled after degraded run":   {report: disabledReport, exit: "2", statusJSON: completedStatusJSON, resultJSON: emptyResultJSON, want: "ready"},
+		"disabled mid-runcmd":           {report: disabledReport, statusJSON: runningStatusJSON, want: "notready", wantDetailSub: "modules-final"},
+		"disabled without result.json":  {report: disabledReport, statusJSON: completedStatusJSON, want: "notready", wantDetailSub: "result.json"},
+		"disabled with result errors":   {report: disabledReport, statusJSON: completedStatusJSON, resultJSON: errorResultJSON, wantError: true, wantErrorSub: "runcmd failed"},
+		"disabled with stage errors":    {report: disabledReport, statusJSON: stageErrorStatusJSON, resultJSON: emptyResultJSON, wantError: true, wantErrorSub: "init boom"},
+		"disabled result err no status": {report: disabledReport, resultJSON: errorResultJSON, wantError: true, wantErrorSub: "runcmd failed"},
+		"disabled stage err no result":  {report: disabledReport, statusJSON: stageErrorStatusJSON, wantError: true, wantErrorSub: "init boom"},
+		"disabled malformed stage err":  {report: disabledReport, statusJSON: `{"v1":{"stage":null,"modules-final":{"finished":30,"errors":"runcmd failed"}}}`, resultJSON: emptyResultJSON, want: "notready", wantDetailSub: "invalid stage modules-final errors"},
+		"disabled null stage errors":    {report: disabledReport, statusJSON: `{"v1":{"stage":null,"modules-final":{"finished":30,"errors":null}}}`, resultJSON: emptyResultJSON, want: "notready", wantDetailSub: "invalid stage modules-final errors"},
+		"disabled bad init finished":    {report: disabledReport, statusJSON: `{"v1":{"stage":null,"init":{"finished":"bad"},"modules-final":{"finished":30,"errors":[]}}}`, resultJSON: emptyResultJSON, want: "notready", wantDetailSub: "invalid stage init finished"},
+		"disabled corrupt result json":  {report: disabledReport, statusJSON: completedStatusJSON, resultJSON: `{not-json`, want: "notready", wantDetailSub: "invalid JSON"},
+		"disabled init err bad final":   {report: disabledReport, statusJSON: `{"v1":{"stage":null,"init":{"errors":["init boom"]},"modules-final":{"finished":"bad"}}}`, resultJSON: emptyResultJSON, wantError: true, wantErrorSub: "init boom"},
+		"disabled missing stage w/ err": {report: disabledReport, statusJSON: `{"v1":{"init":{"errors":["init boom"]}}}`, resultJSON: emptyResultJSON, wantError: true, wantErrorSub: "init boom"},
+		"disabled nonstandard json NaN": {report: disabledReport, statusJSON: completedStatusJSON, resultJSON: `{"v1":{"errors":[],"extra":NaN}}`, want: "notready", wantDetailSub: "invalid JSON"},
+		"disabled incomplete status":    {report: disabledReport, statusJSON: `{"v1": {"stage": null}}`, resultJSON: emptyResultJSON, want: "notready", wantDetailSub: "modules-final"},
+		"disabled corrupt status json":  {report: disabledReport, statusJSON: `{not-json`, want: "notready", wantDetailSub: "invalid JSON"},
+		"empty":                         {want: "notready", wantDetailSub: "empty"},
+		"unrecognized report preserved": {report: "cloud-init failed to load metadata", want: "notready", wantDetailSub: "cloud-init failed to load metadata"},
+		"misleading detail":             {report: "status: running\ndetail: done", want: "notready", wantDetailSub: "running"},
+		"first line wins":               {report: "status: running\nstatus: done", want: "notready", wantDetailSub: "running"},
+		"recoverable done":              {report: "status: done", exit: "2", want: "ready"},
+		"recoverable running":           {report: "status: running", exit: "2", want: "notready", wantDetailSub: "running"},
+		"recoverable error":             {report: "status: error", exit: "2", wantError: true, wantErrorSub: "cloud-init error status"},
+		"command unavailable":           {exit: "127", wantError: true, wantErrorSub: "cloud-init exited 127"},
+		"error":                         {report: "status: error", wantError: true, wantErrorSub: "cloud-init error status"},
+		"unrecoverable":                 {report: "status: done", exit: "1", wantError: true, wantErrorSub: "cloud-init exited 1"},
+		"marker":                        {marker: "file", want: "ready"},
+		"invalid marker directory":      {marker: "directory", wantError: true, wantErrorSub: "not a regular file"},
+		"invalid marker symlink":        {marker: "symlink", wantError: true, wantErrorSub: "not a regular file"},
 	}
 	for name, params := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -200,8 +250,29 @@ func TestUnit_PreflightCloudInitScript(t *testing.T) {
 			case "symlink":
 				require.NoError(t, os.Symlink("absent", marker))
 			}
+			runDir := filepath.Join(dir, "run-cloud-init")
+			require.NoError(t, os.MkdirAll(runDir, 0o700))
+			writeRunFile := func(filename, content string) {
+				if content == "" {
+					return
+				}
+				dest := filepath.Join(runDir, filename)
+				if params.symlinkFiles {
+					dataDir := filepath.Join(dir, "cloud-data")
+					require.NoError(t, os.MkdirAll(dataDir, 0o700))
+					target := filepath.Join(dataDir, filename)
+					require.NoError(t, os.WriteFile(target, []byte(content), 0o600))
+					require.NoError(t, os.Symlink(target, dest))
+					return
+				}
+				require.NoError(t, os.WriteFile(dest, []byte(content), 0o600))
+			}
+			writeRunFile("status.json", params.statusJSON)
+			writeRunFile("result.json", params.resultJSON)
+
 			script := cloudInitCompletionScript
 			script = strings.ReplaceAll(script, "/var/lib/dsxos/.cidata-consumed", marker)
+			script = strings.ReplaceAll(script, "/run/cloud-init", runDir)
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "cloud-init"), []byte("#!/bin/bash\nprintf '%s\\n' \"$TEST_REPORT\"\nexit \"${TEST_EXIT:-0}\"\n"), 0o700))
 			command := exec.CommandContext(t.Context(), "bash")
 			command.Stdin = strings.NewReader(script)
@@ -209,9 +280,17 @@ func TestUnit_PreflightCloudInitScript(t *testing.T) {
 			out, err := command.CombinedOutput()
 			if params.wantError {
 				require.Error(t, err)
+				if params.wantErrorSub != "" {
+					require.Contains(t, string(out), params.wantErrorSub)
+				}
 			} else {
 				require.NoError(t, err, string(out))
-				require.Equal(t, params.want, strings.TrimSpace(string(out)))
+				state, detail, ok := parseCloudInitCompletionScriptOutput(strings.TrimSpace(string(out)))
+				require.True(t, ok, "unexpected script output: %q", string(out))
+				require.Equal(t, params.want, state)
+				if params.wantDetailSub != "" {
+					require.Contains(t, detail, params.wantDetailSub)
+				}
 			}
 		})
 	}
