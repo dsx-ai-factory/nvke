@@ -5,7 +5,6 @@
 set -Eeuo pipefail
 
 MIRROR_HOST="${NKE_E2E_DOCKERHUB_MIRROR:-dc.local.gha-runners.nvidia.com}"
-POSTGRES_CHART_VERSION="${NKE_E2E_POSTGRES_CHART_VERSION:-18.5.15}"
 KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME:-capd-registry-probe}"
 BUILDER_NAME="capd-registry-probe-${GITHUB_RUN_ID:-$$}"
 BUILDER_NAME="${BUILDER_NAME//[^a-zA-Z0-9_.-]/-}"
@@ -104,18 +103,6 @@ create_buildkit_builder() {
   docker buildx inspect "${BUILDER_NAME}" --bootstrap
 }
 
-probe_helm_direct() {
-  helm show chart \
-    oci://registry-1.docker.io/bitnamicharts/postgresql \
-    --version "${POSTGRES_CHART_VERSION}" >/dev/null
-}
-
-probe_helm_mirror() {
-  helm show chart \
-    "oci://${MIRROR_HOST}/bitnamicharts/postgresql" \
-    --version "${POSTGRES_CHART_VERSION}" >/dev/null
-}
-
 probe_kind_mirror() {
   local node_name="${KIND_CLUSTER_NAME}-control-plane"
 
@@ -151,7 +138,7 @@ create_kind_probe_cluster() {
       --wait 5m
 }
 
-for command in curl docker getent helm kind sed; do
+for command in curl docker getent kind sed; do
   command -v "${command}" >/dev/null || {
     log "${command} is required"
     exit 1
@@ -211,15 +198,6 @@ if [[ "${buildkit_builder_ok}" == true ]]; then
   fi
 fi
 
-log "checking Helm's OCI paths for PostgreSQL ${POSTGRES_CHART_VERSION}"
-if run_probe helm-docker-hub "direct Docker Hub OCI chart lookup" probe_helm_direct; then
-  :
-fi
-helm_mirror_ok=false
-if run_probe helm-runner-mirror "OCI chart lookup through ${MIRROR_HOST}" probe_helm_mirror; then
-  helm_mirror_ok=true
-fi
-
 log "checking the pasted Kind mirror patch against Kind $(kind version)"
 KIND_CLUSTER_OWNED=true
 kind_mirror_ok=false
@@ -258,7 +236,6 @@ if [[ "${mirror_api_ok}" == true && \
       "${daemon_mirror_ok}" == true && \
       "${buildkit_config_ok}" == true && \
       "${buildkit_ok}" == true && \
-      "${helm_mirror_ok}" == true && \
       "${kind_legacy_ok}" == true && \
       "${kind_mirror_ok}" == true ]]; then
   log "all runner-mirror paths needed by the CAPD E2E are usable"
