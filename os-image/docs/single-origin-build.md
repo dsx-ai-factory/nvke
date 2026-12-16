@@ -123,21 +123,27 @@ SDK. The others are not checked, and each can change the design:
    | The same with `--allow-downgrades` | the same failure |
    | `Pin: release o=nvke`, `Pin-Priority: 1001`, then `dist-upgrade` | a real downgrade to 1 |
 
-   So `--allow-downgrades` is not an option: it only lets apt downgrade a package
-   it has already chosen to. The `=` pins turn a newer installed version into a
-   build failure, and a 1001 pin on the suite is the mechanism that downgrades,
-   transitive packages included. The lock could also take only versions at or
-   above what the ISO ships.
+   `--allow-downgrades` alone does not help: it only lets apt downgrade a package
+   it has already chosen to, and the `=` pins turn a newer installed version into
+   a build failure. A 1001 pin on the suite is what makes apt choose the
+   downgrade, transitive packages included. An unattended `apt-get -y`, which
+   `provision.sh` uses, would still need `--allow-downgrades` to perform it, so
+   the mechanism is the pin plus the flag. That second part is from apt's source
+   and is not tried here. The lock could also take only versions at or above what
+   the ISO ships.
 4. **What does "verify clean, origin included" check?** dpkg's status database
    has no origin, so `nvke-os verify` (#2205) compares names and versions and
    cannot see where a package came from. `test_ubuntu_snapshot.py` asked the
    build's apt which source serves each installed version. That is membership,
    not provenance: an ISO-installed package passes when the source also serves
    its version, and the same check against the suite has the same limit. Decide
-   which is wanted. If it is provenance, `apt-acquisition-capture.md` already
-   records the sha256 and size of every archive apt consumed, and the lock records
-   the sha256 of every package. Matching the two proves byte-level provenance
-   with no new dpkg field.
+   which is wanted. If it is provenance, the optional capture
+   (`apt-acquisition-capture.md`, off by default) records the sha256 and size of
+   the archives apt consumed, and the lock records the sha256 of every package.
+   Matching the two shows the captured bytes are the locked bytes. It does not
+   show which source supplied them: the capture's repository URIs are candidate
+   locations, not observed sources, and it leaves out the base ISO and anything
+   installed after the export. Naming the actual source needs other evidence.
 5. **The kernel.** #2211 keeps an explicit purge of the installer's kernel.
    `kernel.package` can name the spec's kernel, so a suite-only installer needs
    only that kernel in the suite. `provision.sh` calls the extra kernel "the live
