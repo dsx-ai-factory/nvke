@@ -76,7 +76,7 @@ const (
 
 var (
 	// vaultName matches a Vault mount, role or issuer name. It is a copy of the pattern the node agent's
-	// vault.CheckNames applies (agent/internal/vault/client.go), so a name the controller accepts is one the agent
+	// vault.CheckNames applies (agent/pkg/vault/client.go), so a name the controller accepts is one the agent
 	// accepts; the controller does not import agent packages.
 	vaultName = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$`)
 

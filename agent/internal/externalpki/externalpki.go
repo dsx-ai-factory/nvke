@@ -32,9 +32,9 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/agent/internal/castore"
 	"github.com/dsx-ai-factory/nvke/agent/internal/clusterpki"
-	"github.com/dsx-ai-factory/nvke/agent/internal/vault"
 	"github.com/dsx-ai-factory/nvke/agent/internal/vaultjwt"
 	pb "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
+	"github.com/dsx-ai-factory/nvke/agent/pkg/vault"
 )
 
 // cas are the CAs kubeadm reads, with the name each one's common name carries.

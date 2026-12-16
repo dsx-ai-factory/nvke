@@ -220,7 +220,7 @@ test: ## Run tests (run by the merge gate)
 # instead of handing the tests an empty NVKE_TEST_OPENBAO_BIN.
 .PHONY: test-vault
 test-vault: ## Run the Vault client tests against a pinned OpenBao dev server over TLS.
-	bin="$$(../hack/install-openbao.sh)" && NVKE_TEST_OPENBAO_BIN="$$bin" go test -tags=openbao_integration -count=1 -run OpenBao ./internal/vault/...
+	bin="$$(../hack/install-openbao.sh)" && NVKE_TEST_OPENBAO_BIN="$$bin" go test -tags=openbao_integration -count=1 -run OpenBao ./pkg/vault/...
 
 # Sources in this module carry the repository's Apache-2.0 identifier, per the
 # "License headers" section of the root CONTRIBUTING.md. Ignored paths are

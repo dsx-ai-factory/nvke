@@ -40,6 +40,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/agent/internal/grpcserver"
 	"github.com/dsx-ai-factory/nvke/agent/internal/tlsjwt"
 	"github.com/dsx-ai-factory/nvke/agent/internal/vaultjwt"
+	"github.com/dsx-ai-factory/nvke/agent/pkg/dsxidentity"
 )
 
 const (
@@ -366,7 +367,7 @@ func buildTokenSource(ctx context.Context, cfg AgentConfig, audience string) (tl
 		return nil, fmt.Errorf("failed to create jwt-svid source: %w", err)
 	}
 
-	exchanger, err := tlsjwt.NewExchangeClient(cfg.DSXIdentityExchangeURL, cfg.DSXIdentityCABundle, cfg.DSXIdentityTimeout)
+	exchanger, err := dsxidentity.NewExchangeClient(cfg.DSXIdentityExchangeURL, cfg.DSXIdentityCABundle, cfg.DSXIdentityTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create dsx identity exchange client: %w", err)
 	}
@@ -540,7 +541,7 @@ func newVaultJWTFetcher(cfg AgentConfig) (vaultjwt.FetchFunc, error) {
 	case cfg.DSXIdentityMetadataURL != "":
 		return nil, errMetadataServiceIdentity
 	case cfg.DSXIdentityExchangeURL != "":
-		exchanger, err := tlsjwt.NewExchangeClient(cfg.DSXIdentityExchangeURL, cfg.DSXIdentityCABundle, cfg.DSXIdentityTimeout)
+		exchanger, err := dsxidentity.NewExchangeClient(cfg.DSXIdentityExchangeURL, cfg.DSXIdentityCABundle, cfg.DSXIdentityTimeout)
 		if err != nil {
 			return nil, fmt.Errorf("creating dsx identity exchange client: %w", err)
 		}
