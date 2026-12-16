@@ -4,6 +4,7 @@
 package spiffe
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -40,4 +41,27 @@ func ClusterScopedNodeAgentID(trustDomain, subjectTenant string, clusterID, node
 // ClusterScopedNodeAgentPath is the path DSX Identity leaves in a cluster-scoped node agent's exchanged ID.
 func ClusterScopedNodeAgentPath(clusterID, nodeID uuid.UUID) string {
 	return fmt.Sprintf("/cluster/%s/bm/%s", clusterID, nodeID)
+}
+
+// ClusterScopedNodeAgentSubjectGlob returns the glob that a Vault login role matches against the JWT subject of every
+// cluster-scoped node agent of clusterID, in the form Vault sees it:
+//   - with TLS-JWT, the DSX identity token's subject, spiffe://<exchangedTrustDomain>/cluster/<cluster-id>/bm/*;
+//   - otherwise the JWT-SVID's subject, spiffe://<trustDomain>/cp-node-agent/cluster/<cluster-id>/bm/*.
+//
+// It refuses an empty trust domain for the form it needs, which would bind the role to no agent at all.
+func ClusterScopedNodeAgentSubjectGlob(trustDomain, exchangedTrustDomain string, clusterID uuid.UUID, tlsJWT bool) (string, error) {
+	if clusterID == uuid.Nil {
+		return "", errors.New("cluster-scoped node agent subject needs a cluster ID")
+	}
+	if tlsJWT {
+		if exchangedTrustDomain == "" {
+			return "", errors.New("cluster-scoped node agents use TLS-JWT, but no trust domain is set for their exchanged subject " +
+				"(nodeAgent.tlsJWT.cpNodeAgentSubjectTrustDomain)")
+		}
+		return fmt.Sprintf("spiffe://%s/cluster/%s/bm/*", exchangedTrustDomain, clusterID), nil
+	}
+	if trustDomain == "" {
+		return "", errors.New("cluster-scoped node agent subject needs the SPIFFE trust domain, which is unset")
+	}
+	return fmt.Sprintf("spiffe://%s/%s/cluster/%s/bm/*", trustDomain, ClusterScopedNodeAgentService, clusterID), nil
 }

@@ -546,7 +546,48 @@ func (c *Config) Validate() error {
 	if err := c.PKI.validate(); err != nil {
 		return fmt.Errorf("pki: %w", err)
 	}
+	vaultInUse := c.PKI.Enabled || c.PKI.Vault.Address != ""
+	// The controller logs in to Vault with its own JWT-SVID, and binds each cluster's role to its agents' SPIFFE IDs.
+	if vaultInUse && !c.Spire.SpiffeEnabled {
+		return errors.New("pki requires spire.spiffeEnabled: the controller logs in to Vault with its SPIFFE identity and binds each " +
+			"external-PKI cluster's Vault role to its control-plane node agents' SPIFFE IDs")
+	}
+	if err := c.PKI.ControllerLogin.validateIssuer(vaultInUse, c.NodeAgent.TLSJWT.Enabled); err != nil {
+		return fmt.Errorf("pki: controllerLogin: %w", err)
+	}
+	// With TLS-JWT, an external-PKI cluster's Vault role is bound to the exchanged subject of its control-plane node
+	// agents, which lives in this trust domain; without it the controller cannot write the role.
+	if vaultInUse && c.NodeAgent.TLSJWT.Enabled && c.NodeAgent.TLSJWT.CPNodeAgentSubjectTrustDomain == "" {
+		return errors.New("nodeAgent.tlsJWT.cpNodeAgentSubjectTrustDomain is required when pki is in use and nodeAgent.tlsJWT.enabled " +
+			"is true: each external-PKI cluster's Vault role is bound to its control-plane node agents' subject in that trust domain")
+	}
+	if err := c.checkPKIAudiencesOutsideAPIAuth(); err != nil {
+		return fmt.Errorf("pki: %w", err)
+	}
 
+	return nil
+}
+
+// checkPKIAudiencesOutsideAPIAuth refuses a Vault login audience that the controller's API also accepts: a token sent to
+// Vault for it could be replayed against the API.
+func (c *Config) checkPKIAudiencesOutsideAPIAuth() error {
+	if !c.APIAuth.Enabled {
+		return nil
+	}
+	for _, pkiAudience := range []struct{ field, value string }{
+		{"agentAudience", c.PKI.AgentAudience},
+		{"controllerLogin.audience", c.PKI.ControllerLogin.Audience},
+	} {
+		if pkiAudience.value == "" {
+			continue
+		}
+		for _, issuer := range c.APIAuth.Issuers {
+			if slices.Contains(issuer.EffectiveAudiences(c.APIAuth.Audiences), pkiAudience.value) {
+				return fmt.Errorf("%s %q is an audience the controller's API accepts, so a token sent to Vault for it could be "+
+					"replayed against the API", pkiAudience.field, pkiAudience.value)
+			}
+		}
+	}
 	return nil
 }
 

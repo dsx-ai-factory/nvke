@@ -44,7 +44,11 @@ func startIssuer(t *testing.T) (*oidc.Server, []string) {
 
 // vaultEnv is the environment of a run against s with its root token, in the namespace nvke.
 func vaultEnv(s *server) map[string]string {
-	return map[string]string{"VAULT_ADDR": "http://" + s.addr, "VAULT_TOKEN": s.rootToken, "VAULT_NAMESPACE": "nvke"}
+	env := map[string]string{"VAULT_ADDR": s.url(), "VAULT_TOKEN": s.rootToken, "VAULT_NAMESPACE": "nvke"}
+	if s.caFile != "" {
+		env["VAULT_CACERT"] = s.caFile
+	}
+	return env
 }
 
 // runSetup runs the script against s with the root token and a new issuer's flags.

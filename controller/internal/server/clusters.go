@@ -34,16 +34,17 @@ import (
 )
 
 const (
-	clusterIDConst  = "clusterID"
-	adoptedConst    = "adopted"
-	databaseConst   = "database"
-	failedValue     = "Failed"
-	healthz         = "/healthz"
-	readyz          = "/readyz"
-	metrics         = "/metrics"
-	nodePoolIDConst = "nodePoolID"
-	okValue         = "ok"
-	temporal        = "temporal"
+	clusterIDConst   = "clusterID"
+	adoptedConst     = "adopted"
+	externalPKIConst = "externalPKI"
+	databaseConst    = "database"
+	failedValue      = "Failed"
+	healthz          = "/healthz"
+	readyz           = "/readyz"
+	metrics          = "/metrics"
+	nodePoolIDConst  = "nodePoolID"
+	okValue          = "ok"
+	temporal         = "temporal"
 )
 
 var (
@@ -321,8 +322,9 @@ func (s *clusterService) recordCluster(
 		ClusterID:    createdCluster.ID,
 		ClusterName:  createdCluster.Name,
 	}, map[string]interface{}{
-		clusterIDConst: createdCluster.ID,
-		adoptedConst:   adopted,
+		clusterIDConst:   createdCluster.ID,
+		adoptedConst:     adopted,
+		externalPKIConst: createdCluster.ExternalPKI != nil,
 	})
 	if err != nil {
 		return db.Cluster{}, fmt.Errorf("failed to create workflow outbox entry for cluster: %w", err)
@@ -1527,6 +1529,9 @@ func (s *clusterService) DeleteCluster(ctx context.Context, req api.DeleteCluste
 		// teardown resets workers without draining them, so their pools go first
 		// through the node pool delete, which drains and releases each worker.
 		workflowInput := map[string]interface{}{clusterIDConst: dbCluster.ID}
+		if dbCluster.ExternalPKI != nil {
+			workflowInput[externalPKIConst] = true
+		}
 		if dbCluster.IsAdopted() {
 			pools, err := tx.ListNodePools(ctx, db.NodePoolFilters{ClusterID: &dbCluster.ID})
 			if err != nil {

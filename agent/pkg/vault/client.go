@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package vault is the agent's client for the two Vault (or OpenBao) calls external PKI needs: a JWT login and
-// signing a cluster CA's CSR as an intermediate. It uses net/http directly: the Vault and OpenBao Go clients are
+// Package vault is NVKE's client for the Vault (or OpenBao) calls external PKI needs. The node agent logs in with a JWT
+// and has a cluster CA's CSR signed as an intermediate; the NVKE controller logs in with a JWT and writes and deletes
+// each cluster's JWT login role and ACL policy. It uses net/http directly: the Vault and OpenBao Go clients are
 // MPL-2.0, which the repository's license check rejects.
 //
 // The client only speaks HTTPS, trusts only the given CA when one is given, never follows redirects (they would
@@ -21,6 +22,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -197,16 +199,28 @@ func ParseSignResponse(raw []byte) (Signed, error) {
 
 // do POSTs body to /v1/path and returns the response body of a 200.
 func (c *Client) do(ctx context.Context, token, path string, body any) ([]byte, error) {
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		return nil, fmt.Errorf("encoding request: %w", err)
+	return c.send(ctx, http.MethodPost, token, path, body, http.StatusOK)
+}
+
+// send sends body, or no body when it is nil, to /v1/path and returns the response body of a status in ok. Any other
+// status is an *Error.
+func (c *Client) send(ctx context.Context, method, token, path string, body any, ok ...int) ([]byte, error) {
+	var payload io.Reader = http.NoBody
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("encoding request: %w", err)
+		}
+		payload = bytes.NewReader(encoded)
 	}
 	target := c.base.JoinPath("v1", path)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(encoded))
+	req, err := http.NewRequestWithContext(ctx, method, target.String(), payload)
 	if err != nil {
 		return nil, fmt.Errorf("building request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("X-Vault-Request", "true")
 	if token != "" {
 		req.Header.Set("X-Vault-Token", token)
@@ -221,7 +235,7 @@ func (c *Client) do(ctx context.Context, token, path string, body any) ([]byte, 
 	defer func() { _ = resp.Body.Close() }()
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
 	tooLarge := len(raw) > maxResponseSize
-	if resp.StatusCode != http.StatusOK {
+	if !slices.Contains(ok, resp.StatusCode) {
 		// The status decides whether a retry can help, so keep it even when the body is unreadable or too large.
 		vaultErr := &Error{Status: resp.StatusCode}
 		var decoded struct {
@@ -239,6 +253,114 @@ func (c *Client) do(ctx context.Context, token, path string, body any) ([]byte, 
 		return nil, fmt.Errorf("vault response exceeds %d bytes", maxResponseSize)
 	}
 	return raw, nil
+}
+
+// JWTRole is a JWT login role that the NVKE controller writes for a cluster: a JWT whose sub claim matches SubjectGlob
+// and whose audience is Audience gets a token that holds Policy alone, without the default policy, for TokenTTL and
+// no longer. It is the only shape of role the client writes, and the one deploy/setup-vault-pki.sh lets the
+// controller write.
+type JWTRole struct {
+	SubjectGlob string
+	Audience    string
+	Policy      string
+	TokenTTL    time.Duration
+}
+
+// WriteJWTRole creates or replaces the role name on the JWT auth mount with role, written whole: every parameter is
+// sent, so a rewrite leaves nothing of an earlier version behind.
+func (c *Client) WriteJWTRole(ctx context.Context, token, mount, name string, role JWTRole) error {
+	if err := CheckNames(mount, name, role.Policy); err != nil {
+		return err
+	}
+	switch {
+	case token == "":
+		return errors.New("vault token is empty")
+	case role.SubjectGlob == "" || role.Audience == "":
+		return errors.New("jwt role needs a subject glob and an audience")
+	case role.TokenTTL < time.Second:
+		return fmt.Errorf("jwt role token TTL %s is under a second", role.TokenTTL)
+	}
+	ttl := vaultDuration(role.TokenTTL)
+	// bound_audiences and token_policies go as single strings, the values deploy/setup-vault-pki.sh's management
+	// policy matches; it refuses a comma-separated list.
+	_, err := c.send(ctx, http.MethodPost, token, "auth/"+mount+"/role/"+name, map[string]any{
+		"role_type":               "jwt",
+		"user_claim":              "sub",
+		"bound_claims_type":       "glob",
+		"bound_claims":            map[string]string{"sub": role.SubjectGlob},
+		"bound_audiences":         role.Audience,
+		"token_policies":          role.Policy,
+		"token_no_default_policy": true,
+		"token_ttl":               ttl,
+		"token_max_ttl":           ttl,
+	}, http.StatusOK, http.StatusNoContent)
+	if err != nil {
+		return fmt.Errorf("writing vault role %s/%s: %w", mount, name, err)
+	}
+	return nil
+}
+
+// DeleteJWTRole deletes the role name on the JWT auth mount. A role that is already gone is not an error.
+func (c *Client) DeleteJWTRole(ctx context.Context, token, mount, name string) error {
+	if err := CheckNames(mount, name); err != nil {
+		return err
+	}
+	if err := c.remove(ctx, token, "auth/"+mount+"/role/"+name); err != nil {
+		return fmt.Errorf("deleting vault role %s/%s: %w", mount, name, err)
+	}
+	return nil
+}
+
+// WritePolicy creates or replaces the ACL policy name with the HCL text policy.
+func (c *Client) WritePolicy(ctx context.Context, token, name, policy string) error {
+	if err := CheckNames(name); err != nil {
+		return err
+	}
+	switch {
+	case token == "":
+		return errors.New("vault token is empty")
+	case policy == "":
+		return errors.New("vault policy text is empty")
+	}
+	_, err := c.send(ctx, http.MethodPut, token, "sys/policies/acl/"+name, map[string]string{"policy": policy},
+		http.StatusOK, http.StatusNoContent)
+	if err != nil {
+		return fmt.Errorf("writing vault policy %s: %w", name, err)
+	}
+	return nil
+}
+
+// DeletePolicy deletes the ACL policy name. A policy that is already gone is not an error.
+func (c *Client) DeletePolicy(ctx context.Context, token, name string) error {
+	if err := CheckNames(name); err != nil {
+		return err
+	}
+	if err := c.remove(ctx, token, "sys/policies/acl/"+name); err != nil {
+		return fmt.Errorf("deleting vault policy %s: %w", name, err)
+	}
+	return nil
+}
+
+// remove sends DELETE to /v1/path. Vault answers a delete of what does not exist with success, or with 404 on some
+// paths; both mean it is gone.
+func (c *Client) remove(ctx context.Context, token, path string) error {
+	if token == "" {
+		return errors.New("vault token is empty")
+	}
+	_, err := c.send(ctx, http.MethodDelete, token, path, nil, http.StatusOK, http.StatusNoContent, http.StatusNotFound)
+	return err
+}
+
+// vaultDuration writes d in Vault's duration syntax in its largest whole unit, such as 5m for five minutes.
+func vaultDuration(d time.Duration) string {
+	switch {
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%dh", d/time.Hour)
+	case d%time.Minute == 0:
+		return fmt.Sprintf("%dm", d/time.Minute)
+	default:
+		return fmt.Sprintf("%ds", d/time.Second)
+	}
 }
 
 // CheckNames refuses a Vault mount, role or issuer name the client would refuse, so a caller can check them up front.

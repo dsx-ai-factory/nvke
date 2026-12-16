@@ -30,6 +30,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/agent"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
+	"github.com/dsx-ai-factory/nvke/controller/internal/controllerconfig"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/kube"
 	"github.com/dsx-ai-factory/nvke/controller/internal/rollout"
@@ -153,6 +154,7 @@ func NewWorker(
 	nodeAgentTransport *agent.Transport,
 	trustDomain string,
 	tenantClientProvider *kube.DBClusterTenantClientProvider,
+	pki controllerconfig.PKIConfig,
 ) (worker.Worker, error) {
 	controllerClientCABundle := ""
 	if cfg.NodeAgentExternalMTLSEnabled {
@@ -173,6 +175,7 @@ func NewWorker(
 		trustDomain,
 		tenantClientProvider,
 		controllerClientCABundle,
+		activities.WithPKI(pki),
 	))
 
 	w.RegisterWorkflow(workflows.ProvisionCluster)

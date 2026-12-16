@@ -725,6 +725,7 @@ func main() {
 		nodeAgentTransport,
 		trustDomain,
 		tenantClientProvider,
+		controllerCfg.PKI,
 	)
 	if err != nil {
 		logger.Error("Failed to create Temporal worker", "error", err)

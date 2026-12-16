@@ -151,16 +151,18 @@ render join-token \
   --set spiffe.enabled=true \
   --set-string nodeAgent.spireAttestationMethod=joinToken
 
-render tls-jwt \
-  --set spiffe.enabled=true \
-  --set nodeAgent.tlsJwt.enabled=true \
-  --set-string nodeAgent.tlsJwt.issuer=https://issuer.example.test \
-  --set-string nodeAgent.tlsJwt.jwksURI=https://issuer.example.test/keys \
-  --set 'nodeAgent.tlsJwt.algorithms={RS256,ES256}' \
-  --set-string nodeAgent.tlsJwt.subjectTrustDomain=example.test \
-  --set-string 'nodeAgent.tlsJwt.dsxIdentityExchangeURL= https://exchange.example.test ' \
-  --set-string 'nodeAgent.tlsJwt.subjectTenant= operator-1 ' \
+tls_jwt=(
+  --set spiffe.enabled=true
+  --set nodeAgent.tlsJwt.enabled=true
+  --set-string nodeAgent.tlsJwt.issuer=https://issuer.example.test
+  --set-string nodeAgent.tlsJwt.jwksURI=https://issuer.example.test/keys
+  --set 'nodeAgent.tlsJwt.algorithms={RS256,ES256}'
+  --set-string nodeAgent.tlsJwt.subjectTrustDomain=example.test
+  --set-string 'nodeAgent.tlsJwt.dsxIdentityExchangeURL= https://exchange.example.test '
+  --set-string 'nodeAgent.tlsJwt.subjectTenant= operator-1 '
   --set-string nodeAgent.tlsJwt.subjectService=nke-node-agent
+)
+render tls-jwt "${tls_jwt[@]}"
 
 render external-mtls \
   --set nodeAgent.externalMTLS.enabled=true \
@@ -191,19 +193,27 @@ render teleport \
 
 # Padded on purpose: the template must trim these.
 pki_sha384="$(printf '0123456789abcdef%.0s' 1 2 3 4 5 6)"
+# pki requires SPIFFE: the controller logs in to Vault with its SPIFFE identity.
 pki_enabled=(
+  --set spiffe.enabled=true
   --set pki.enabled=true
   --set-string 'pki.vault.address= https://vault.example.test:8200 '
   --set-string 'pki.vault.namespace= nvke '
   --set-string 'pki.rootIssuerID= 0b9d2a4e-6c1f-4e8a-9d3b-7f2c5a1e8b40 '
   --set-string "pki.rootCertSHA384= ${pki_sha384} "
 )
-render pki "${pki_enabled[@]}" --set-string pki.caTTL=8760h
+# The controller refuses exchangeURL unless the node agents use TLS-JWT too: the JWT auth mount trusts one issuer.
+# With TLS-JWT, it also needs the trust domain each cluster's Vault role binds its control-plane agents in.
+render pki "${pki_enabled[@]}" "${tls_jwt[@]}" --set-string pki.caTTL=8760h \
+  --set-string 'pki.controllerLogin.exchangeURL= https://identity.example.test/v1/token/exchange ' \
+  --set-string nodeAgent.tlsJwt.cpNodeAgentSubjectTrustDomain=operator-1.region-1.cp-node-agent.p1
 # Empty and null settings with a chart default fall back to it.
 render pki-empty-defaults "${pki_enabled[@]}" \
   --set-string pki.vault.jwtAuthMount= \
   --set-string pki.vault.pkiMount= \
   --set-string pki.agentAudience= \
+  --set-string pki.controllerLogin.role= \
+  --set-string pki.controllerLogin.audience= \
   --set pki.caTTL=null
 for key in pki.vault.address pki.vault.namespace pki.rootIssuerID pki.rootCertSHA384; do
   refuse "${key} is required when pki.enabled is true" "${pki_enabled[@]}" --set-string "${key}="

@@ -75,7 +75,7 @@ func TestLoadMinimalConfig(t *testing.T) {
 func TestLoadFullConfig(t *testing.T) {
 	t.Parallel()
 
-	const full = `
+	full := `
 agentReadiness:
   workers: 8
   timeout: 30s
@@ -127,6 +127,7 @@ nodeAgent:
     dsxIdentityExchangeURL: https://exchange.example.com
     subjectTenant: acme
     subjectService: nke-node-agent
+    cpNodeAgentSubjectTrustDomain: acme.region-1.cp-node-agent.p1
   externalMTLSEnabled: true
 oidc:
   managementOIDCAuth:
@@ -182,7 +183,7 @@ apiAuth:
   audiences: []
   issuers: []
   permissive: false
-` + enabledPKI
+` + strings.Replace(enabledPKI, `exchangeURL: ""`, "exchangeURL: https://identity.example.com/v1/token/exchange", 1)
 
 	cfg, err := controllerconfig.Load(writeConfig(t, full))
 	require.NoError(t, err)
@@ -230,6 +231,9 @@ apiAuth:
 		RootCertSHA384: exampleRootSHA384,
 		AgentAudience:  "nvke:pki:agent",
 		CATTL:          metav1.Duration{Duration: 43800 * time.Hour},
+		ControllerLogin: controllerconfig.PKIControllerLoginConfig{
+			Role: "nvke-controller", Audience: "nvke:pki:controller", ExchangeURL: "https://identity.example.com/v1/token/exchange",
+		},
 	}, cfg.PKI)
 }
 
