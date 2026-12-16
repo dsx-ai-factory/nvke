@@ -35,6 +35,8 @@ on:
       - "!controller/hack/create-nico-vms-cluster.sh"
       - "!controller/hack/stage-nico-vms-image.sh"
       - "!controller/hack/capnico-*.sh"
+      # The suite this lane runs.
+      - "test/e2e/**"
       - "auth/**"
       - "agent/**"
       - .github/workflows/capd-dsx-identity-exchange-e2e.yml

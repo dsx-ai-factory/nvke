@@ -13,7 +13,7 @@ Read this before adding a site, adding an instance type, or adding a second
 provider. [hardware-qualification-design.md](hardware-qualification-design.md) covers what
 happens after a machine is chosen.
 
-Files live in `controller/test/e2e/environments/`, one per environment, named
+Files live in `test/e2e/environments/`, one per environment, named
 by the value of `-e2e.environment`. There are three: `forge.yaml`,
 `forge-perf.yaml` for the Forge site for performance runs, and `dsx.yaml` for
 the DSX datahalls. One file per *provider and org*: a datahall or site is an

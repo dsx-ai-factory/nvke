@@ -34,7 +34,7 @@ import (
 
 // validateImageDir is where the validation image's Dockerfile and its make
 // target live.
-const validateImageDir = "controller/test/e2e"
+const validateImageDir = "test/e2e"
 
 // validateJUnit is the report the image writes into its artifacts directory.
 const validateJUnit = "junit-test-report.xml"

@@ -164,9 +164,9 @@ first release that publishes it.
 
 DSX receives the controller image from `image-nvcr.yml`, after the NVKE multi-arch
 manifest exists, and the controller chart from `chart-publish-nvcr.yml`. It
-does not receive the site validation image (`controller/test/e2e/Dockerfile`),
+does not receive the site validation image (`test/e2e/Dockerfile`),
 which is published nowhere: a site builds it from its controller's release tag
-(see "Building the image yourself" in `controller/test/e2e/README.md`). Both
+(see "Building the image yourself" in `test/e2e/README.md`). Both
 workflows use separate credentials from the same protected GitHub environment:
 
 | Name | Type | Purpose |

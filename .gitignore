@@ -101,14 +101,22 @@ cli/e2e/bootstrap/.bootstrap-known-secrets.json
 # the diagnostics tarball carry captured spec output, which on this lane is
 # remote command output, so an accidental commit is a disclosure rather than
 # noise.
-controller/test/e2e/qualify-e2e.log
-controller/test/e2e/qualify-e2e.junit.xml
-controller/test/e2e/qualify-e2e.report.json
-controller/test/e2e/nvkectl-diagnostics.tar.gz
-controller/test/e2e/site-cluster-state.txt
-controller/test/e2e/tenant-diagnostics.json
-controller/test/e2e/site-bundle*
-controller/test/e2e/kaps-bench-results.tar.gz
+test/e2e/qualify-e2e.log
+test/e2e/qualify-e2e.junit.xml
+test/e2e/qualify-e2e.report.json
+test/e2e/nvkectl-diagnostics.tar.gz
+test/e2e/site-cluster-state.txt
+test/e2e/tenant-diagnostics.json
+test/e2e/site-bundle*
+test/e2e/kaps-bench-results.tar.gz
+
+# The suite's local run state, which controller/.gitignore covered before the
+# suite moved to test/e2e. e2e-config.yaml can carry hosts and credentials.
+test/e2e/e2e-config.yaml
+test/e2e/**/*.kubeconfig.local
+test/e2e/.cache/
+test/e2e/coverage.txt
+test/e2e/cover.html
 
 # Coverage profiles. make/coverage.mk points every module's `go test` here, and
 # hack/coverage.sh reads the directory. Nothing in it is committed: a profile

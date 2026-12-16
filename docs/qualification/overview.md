@@ -28,7 +28,7 @@ are reading about:
 flowchart LR
     Q["qualification<br/>decides what to prove,<br/>records what was proven"]
     E["environment provisioning<br/>makes a real system exist,<br/>then releases it<br/>hardware-qualification.md"]
-    S["the e2e suite<br/>asserts behaviour, identically<br/>on every backend<br/>controller/test/e2e/README.md"]
+    S["the e2e suite<br/>asserts behaviour, identically<br/>on every backend<br/>test/e2e/README.md"]
 
     Q -->|"a cell: versions and capabilities"| E
     E -->|"a live system under test"| S
@@ -213,6 +213,6 @@ Related, outside this directory:
 
 | Path | Contents |
 |---|---|
-| `controller/test/e2e/README.md` | running the e2e suite: labels, configuration, and the lane's prerequisites |
+| `test/e2e/README.md` | running the e2e suite: labels, configuration, and the lane's prerequisites |
 | `.github/workflows/qualify-e2e.yml` | the workflow itself |
 | `RELEASE.md` | how a release is cut once a candidate qualifies |

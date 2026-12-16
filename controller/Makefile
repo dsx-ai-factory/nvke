@@ -249,7 +249,7 @@ test-integration-teleport: ## Execute Teleport client integration tests (require
 	@bash -c '[ -f .env.local ] && set -a && source .env.local && set +a; \
 		go test -tags=integration -timeout=2m ./internal/teleport/...'
 
-E2E_DIR := test/e2e
+E2E_DIR := ../test/e2e
 E2E_TIMEOUT ?= 2h
 OIDC_ACCEPTANCE_LABEL_FILTER ?= oidc-acceptance
 # Ginkgo CLI flags, e.g. ARGS='--label-filter="nico-vms && happy-path"'

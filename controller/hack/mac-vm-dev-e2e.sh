@@ -28,7 +28,7 @@ mkdir -p "${STATE_DIR}"
 jq -n --arg context "kind-${KIND_CLUSTER_NAME}" \
   '{kube: {context: $context}, lifecycle: {preserveOnFailure: true}}' >"${STATE_DIR}/e2e-config.json"
 
-cd "${CONTROLLER_DIR}/test/e2e"
+cd "${REPO_ROOT}/test/e2e"
 # The fleet releases fixture gives the release matrix its metadata, as in CI.
 # Ginkgo enforces the timeout; Go's own would kill the run without a report.
 NVKE_CONTROLLER_RELEASES_DIR="${CONTROLLER_DIR}/test/fixtures/fleet-releases" run go test -v -timeout 0 . -args \

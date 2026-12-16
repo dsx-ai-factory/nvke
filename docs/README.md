@@ -162,7 +162,7 @@ Deeper module documentation:
 
 | Document | Contents |
 |---|---|
-| [../controller/test/e2e/README.md](../controller/test/e2e/README.md) | The end to end suite |
+| [../test/e2e/README.md](../test/e2e/README.md) | The end to end suite |
 | [../hack/rotation-demo/README.md](../hack/rotation-demo/README.md) | Credential renewal/key-rotation evidence collector (no live evidence included) |
 | [../hack/mokka-demo/README.md](../hack/mokka-demo/README.md) | Simulated GPU nodes with Mokka: a node pool, GPU Operator and a GPU pod, without GPUs |
 | [qualification/overview.md](qualification/overview.md) | Release qualification: what it is, what a run proves, and what is not covered yet |

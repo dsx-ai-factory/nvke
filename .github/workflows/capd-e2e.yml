@@ -44,8 +44,10 @@ on:
       - "!controller/hack/stage-nico-vms-image.sh"
       - "!controller/hack/capnico-*.sh"
       - "!controller/hack/dsx-identity-exchange-mock/**"
+      # The suite this lane runs.
+      - "test/e2e/**"
       # These specs use the Cluster Service APIs and run in its CAPD workflow.
-      - "!controller/test/e2e/cluster_service*_test.go"
+      - "!test/e2e/cluster_service*_test.go"
       - "auth/**"
       - "agent/**"
       - Makefile

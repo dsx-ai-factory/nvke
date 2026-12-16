@@ -83,9 +83,9 @@ jobs:
             goversion: controller/nico-sim/go.mod
             gowork: "off"
             timeout: 15
-          - name: controller/test/e2e
-            dir: controller/test/e2e
-            goversion: controller/test/e2e/go.mod
+          - name: test/e2e
+            dir: test/e2e
+            goversion: test/e2e/go.mod
             gowork: "off"
             timeout: 15
           - name: capd-reboot-controller

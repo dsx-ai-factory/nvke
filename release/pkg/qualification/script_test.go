@@ -657,7 +657,7 @@ func copiedScript(t *testing.T) string {
 	}
 	root := t.TempDir()
 	copied := filepath.Join(root, "release", "hack", "qualify-e2e.sh")
-	for _, dir := range []string{filepath.Dir(copied), filepath.Join(root, "controller", "test", "e2e")} {
+	for _, dir := range []string{filepath.Dir(copied), filepath.Join(root, "test", "e2e")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -968,13 +968,13 @@ func TestKapsBenchRecipesRefuses(t *testing.T) {
 // kaps-bench's results and that a run removes a stale archive first.
 func TestArtifactsCollectKapsBenchResults(t *testing.T) {
 	copied := copiedScript(t)
-	results := filepath.Join(filepath.Dir(copied), "..", "..", "controller", "test", "e2e", "kaps-bench-results.tar.gz")
+	results := filepath.Join(filepath.Dir(copied), "..", "..", "test", "e2e", "kaps-bench-results.tar.gz")
 	for _, sh := range shells(t) {
 		if err := os.WriteFile(results, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		out, err := exec.CommandContext(t.Context(), sh, copied, "artifacts").CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "/controller/test/e2e/kaps-bench-results.tar.gz\n") {
+		if err != nil || !strings.Contains(string(out), "/test/e2e/kaps-bench-results.tar.gz\n") {
 			t.Errorf("%s artifacts: err = %v, output = %q, want kaps-bench-results.tar.gz listed", sh, err, out)
 		}
 
@@ -992,7 +992,7 @@ func TestArtifactsCollectKapsBenchResults(t *testing.T) {
 // left rather than stopping on it.
 func TestArtifactsCollectTheArtifactsDirectory(t *testing.T) {
 	copied := copiedScript(t)
-	dir := filepath.Join(filepath.Dir(copied), "..", "..", "controller", "test", "e2e", "qualify-e2e-artifacts")
+	dir := filepath.Join(filepath.Dir(copied), "..", "..", "test", "e2e", "qualify-e2e-artifacts")
 	for _, sh := range shells(t) {
 		if err := os.MkdirAll(filepath.Join(dir, "kube-bench"), 0o700); err != nil {
 			t.Fatal(err)
@@ -1001,7 +1001,7 @@ func TestArtifactsCollectTheArtifactsDirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, err := exec.CommandContext(t.Context(), sh, copied, "artifacts").CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "/controller/test/e2e/qualify-e2e-artifacts\n") {
+		if err != nil || !strings.Contains(string(out), "/test/e2e/qualify-e2e-artifacts\n") {
 			t.Errorf("%s artifacts: err = %v, output = %q, want qualify-e2e-artifacts listed", sh, err, out)
 		}
 
@@ -1018,13 +1018,13 @@ func TestArtifactsCollectTheArtifactsDirectory(t *testing.T) {
 // the kaps-insight step's folder, and that a run removes one an earlier run left.
 func TestArtifactsCollectKapsInsightsReviews(t *testing.T) {
 	copied := copiedScript(t)
-	dir := filepath.Join(filepath.Dir(copied), "..", "..", "controller", "test", "e2e", "kaps-insight")
+	dir := filepath.Join(filepath.Dir(copied), "..", "..", "test", "e2e", "kaps-insight")
 	for _, sh := range shells(t) {
 		if err := os.MkdirAll(filepath.Join(dir, "run-a"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		out, err := exec.CommandContext(t.Context(), sh, copied, "artifacts").CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "/controller/test/e2e/kaps-insight\n") {
+		if err != nil || !strings.Contains(string(out), "/test/e2e/kaps-insight\n") {
 			t.Errorf("%s artifacts: err = %v, output = %q, want kaps-insight listed", sh, err, out)
 		}
 

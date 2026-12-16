@@ -32,6 +32,8 @@ on:
       - "!controller/hack/stage-nico-vms-image.sh"
       - "!controller/hack/capnico-*.sh"
       - "!controller/hack/dsx-identity-exchange-mock/**"
+      # The suite this lane runs.
+      - "test/e2e/**"
       - "auth/**"
       - "agent/**"
       - Makefile

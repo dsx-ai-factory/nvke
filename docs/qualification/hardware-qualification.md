@@ -492,7 +492,7 @@ serial console, which carries cloud-init's output, is the way in.
 Beside the key, `<run-dir>/node-keys/<node>.json` records how the node is
 reached: its address, login and jump host, and the kept kubeconfig, with no
 credential. `qualify validate` reads it to run the
-[validation image](../../controller/test/e2e/README.md#from-a-workstation)
+[validation image](../../test/e2e/README.md#from-a-workstation)
 against the kept management cluster, through the same jump host, with the run's versions:
 
 ```bash
@@ -609,7 +609,7 @@ steps in the same order, so no run logic exists twice.
 | Upload | workflow artifacts | the files are kept in the run directory |
 
 The script also has an `artifacts` step that only `qualify local` calls. It
-lists what the suite wrote in `controller/test/e2e/`, which `qualify local`
+lists what the suite wrote in `test/e2e/`, which `qualify local`
 then moves into the run directory.
 
 Two steps only the workflow calls. `kaps-bench-recipes` validates a stream's
@@ -662,7 +662,7 @@ over what it runs, to debug a spec or develop the suite.
 | Environment and tenants | from the stream's provider, with the other provider's tenant entries excluded | you pick `-e2e.environment`, and a label filter that excludes the other provider's tenant |
 | Suite flags | CI's: label `site-controller`, `-timeout 220m`, `-ginkgo.timeout=150m`, the JUnit and JSON reports | whatever you pass |
 | Ctrl-C | the first one reaches Ginkgo once, so its teardown runs | depends on how you start it; a second Ctrl-C reaching Ginkgo skips its cleanup and leaks the instance |
-| After the run | withhold, collect into the run directory, `plan-as-run.json`, `qualify-result.json` | the raw outputs in `controller/test/e2e/`, nothing scrubbed, nothing recorded |
+| After the run | withhold, collect into the run directory, `plan-as-run.json`, `qualify-result.json` | the raw outputs in `test/e2e/`, nothing scrubbed, nothing recorded |
 
 Running the suite directly can do what `qualify local` does not:
 
@@ -739,7 +739,7 @@ bash $SCRIPT controller-image
 
 bash $SCRIPT site-inputs
 #    which runs
-make -C controller/test/e2e site-inputs SITE_NVKE_CONTROLLER_VERSION=<commit> SITE_NVKE_CONTROLLER_BUILD=1 SITE_NVKE_CONTROLLER_REPOSITORY=nvke-controller SITE_ARCH=amd64 SITE_CLI_BUILD=1 SITE_CLI_VERSION=<commit> SITE_IMAGE_REGISTRY=localhost/nvke SITE_PROVISIONED_VERSION=<commit> SITE_PROVISIONED_BUILD=1 SITE_INPUTS=$RUN/site-inputs
+make -C test/e2e site-inputs SITE_NVKE_CONTROLLER_VERSION=<commit> SITE_NVKE_CONTROLLER_BUILD=1 SITE_NVKE_CONTROLLER_REPOSITORY=nvke-controller SITE_ARCH=amd64 SITE_CLI_BUILD=1 SITE_CLI_VERSION=<commit> SITE_IMAGE_REGISTRY=localhost/nvke SITE_PROVISIONED_VERSION=<commit> SITE_PROVISIONED_BUILD=1 SITE_INPUTS=$RUN/site-inputs
 #    -> $RUN/site-inputs/controller.tar, capi-provisioned.tar, profiles.tar,
 #       and cli/dist/nvkectl-linux-amd64
 
@@ -754,7 +754,7 @@ bash $SCRIPT withhold
 #    scrubs the jump hosts, the token issuer and the OpenSearch endpoint and password from the log, the reports,
 #    tenant-diagnostics.json and site-cluster-state.txt
 bash $SCRIPT artifacts
-#    lists what the suite wrote in controller/test/e2e/, which is moved to $RUN
+#    lists what the suite wrote in test/e2e/, which is moved to $RUN
 
 # 5. The record, in-process.
 #    $RUN/plan-as-run.json: the plan, with the built components named <commit>
@@ -797,7 +797,7 @@ of their own.
 ### Known limits
 
 - Two runs from one checkout at once collide: the suite writes its log and
-  reports in `controller/test/e2e/` before they are moved.
+  reports in `test/e2e/` before they are moved.
 - Do not rebase or switch branches in the checkout while a run is going. The
   suite is compiled from it when the `run` step starts, and the site inputs
   are built from it.

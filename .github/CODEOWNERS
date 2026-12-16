@@ -21,6 +21,8 @@ go.sum @dsx-ai-factory/nvke-write @TerryHowe @rbever-nvidia
 
 # area/controller — Cloud Workflow Engine
 /controller/ @dsx-ai-factory/nvke-write @TerryHowe @vwilson-nvidia @rbever-nvidia @danbudris @jedimt @abhay-krishna @mmeha @miancheng7
+# The end to end suite, moved out of /controller/ with the same owners.
+/test/e2e/ @dsx-ai-factory/nvke-write @TerryHowe @vwilson-nvidia @rbever-nvidia @danbudris @jedimt @abhay-krishna @mmeha @miancheng7
 /auth/ @dsx-ai-factory/nvke-write @TerryHowe @vwilson-nvidia @rbever-nvidia @danbudris @vignesh-goutham
 /cluster-api-provider-provisioned/ @dsx-ai-factory/nvke-write @jonathanmeier5 @rbever-nvidia @TerryHowe
 
@@ -64,7 +66,7 @@ docs/ @dsx-ai-factory/nvke-write @TerryHowe @j-griffith @danbudris @jedimt @lia-
 # dsx-ai-factory/nvke-telemetry-pipeline.
 /deploy/nico/nktp/ @dsx-ai-factory/nvke-write @dsx-ai-factory/nktp-maintainers
 /docs/nktp/ @dsx-ai-factory/nvke-write @dsx-ai-factory/nktp-maintainers
-/controller/test/e2e/internal/nktp/ @dsx-ai-factory/nvke-write @dsx-ai-factory/nktp-maintainers
+/test/e2e/internal/nktp/ @dsx-ai-factory/nvke-write @dsx-ai-factory/nktp-maintainers
 
 # area/deps again: dependabot.yml beats /.github/.
 /.github/dependabot.yml @dsx-ai-factory/nvke-write @TerryHowe @rbever-nvidia
