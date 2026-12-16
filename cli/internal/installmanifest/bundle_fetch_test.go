@@ -132,7 +132,7 @@ func TestRejectsSelectionBeforeDownload(t *testing.T) {
 		{"digest", withManagementPlane(func(d *installmanifest.BundleDescriptor) { d.Digest = "sha256:short" }), "expected a pinned SHA-256 digest"},
 		{"digest algorithm", withManagementPlane(func(d *installmanifest.BundleDescriptor) { d.Digest = digest.SHA512.FromString("bundle").String() }), "expected a pinned SHA-256 digest"},
 		{"relative local archive", withManagementPlane(func(d *installmanifest.BundleDescriptor) { d.LocalArchive = "bundle.tar.gz" }), "must be absolute"},
-		{"repository and local archive", withManagementPlane(func(d *installmanifest.BundleDescriptor) { d.Repository = "example.org/nvke/site" }), "either a repository or a local archive"},
+		{"repository and local archive", withManagementPlane(func(d *installmanifest.BundleDescriptor) { d.Repository = "example.org/nvke/site" }), "a repository or a local archive, got both"},
 		{"repository with a tag", withManagementPlane(inRegistry("example.org/nvke/site:latest")), "without a tag or digest"},
 		{"repository with an empty tag", withManagementPlane(inRegistry("example.org/nvke/site:")), "without a tag or digest"},
 		{"repository with an empty digest", withManagementPlane(inRegistry("example.org/nvke/site@")), "without a tag or digest"},

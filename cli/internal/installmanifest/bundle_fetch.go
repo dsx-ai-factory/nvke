@@ -27,7 +27,7 @@ import (
 
 const (
 	artifactType    = "application/vnd.nvke.install.v1"
-	maxArchiveBytes = 150 << 20 // 150 MiB
+	maxArchiveBytes = 150 << 20 // 150 MiB. Bounds the bytes held in memory before the signature check.
 )
 
 // BundleType names a bundle of an install manifest by the cluster it is installed on.
@@ -99,29 +99,10 @@ func (f BundleFetcher) WithFetchedBundles(
 	if diagnostics == nil || use == nil {
 		return errors.New("bundle fetch requires diagnostics and a fetched bundle callback")
 	}
-	if len(selected) == 0 {
-		return errors.New("bundle fetch requires at least one selected bundle")
-	}
-	for _, bundleType := range slices.Sorted(maps.Keys(selected)) {
-		if !slices.Contains(bundleTypes, bundleType) {
-			return fmt.Errorf("unknown bundle type %q, expected one of %q", bundleType, bundleTypes)
-		}
-	}
 	// Reject every unusable descriptor before reading any bundle.
-	var bundles []selectedBundle
-	for _, bundleType := range bundleTypes {
-		d, ok := selected[bundleType]
-		if !ok {
-			continue
-		}
-		tool, err := LookupDeploymentTool(d.DeploymentTool)
-		if err == nil {
-			err = f.checkDescriptor(d)
-		}
-		if err != nil {
-			return fmt.Errorf("%s bundle %s: %w", bundleType, d.Digest, err)
-		}
-		bundles = append(bundles, selectedBundle{bundleType: bundleType, descriptor: d, tool: tool})
+	bundles, err := f.checkSelection(selected)
+	if err != nil {
+		return err
 	}
 	parent := f.TempDir
 	if parent == "" {
@@ -129,11 +110,11 @@ func (f BundleFetcher) WithFetchedBundles(
 	}
 	parent, err = filepath.Abs(parent)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve bundle temporary directory: %w", err)
 	}
 	root, err := os.MkdirTemp(parent, "nvke-bundles-")
 	if err != nil {
-		return err
+		return fmt.Errorf("create bundle temporary directory: %w", err)
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(root)) }()
 
@@ -157,14 +138,49 @@ func (f BundleFetcher) WithFetchedBundles(
 	return use(fetched)
 }
 
+// checkSelection checks every descriptor in selected and returns the bundles in fetch order.
+func (f BundleFetcher) checkSelection(selected map[BundleType]BundleDescriptor) ([]selectedBundle, error) {
+	if len(selected) == 0 {
+		return nil, errors.New("bundle fetch requires at least one selected bundle")
+	}
+	for _, bundleType := range slices.Sorted(maps.Keys(selected)) {
+		if !slices.Contains(bundleTypes, bundleType) {
+			return nil, fmt.Errorf("unknown bundle type %q, expected one of %q", bundleType, bundleTypes)
+		}
+	}
+	var bundles []selectedBundle
+	for _, bundleType := range bundleTypes {
+		d, ok := selected[bundleType]
+		if !ok {
+			continue
+		}
+		tool, err := LookupDeploymentTool(d.DeploymentTool)
+		if err == nil {
+			err = f.checkDescriptor(d)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s bundle %s: %w", bundleType, d.Digest, err)
+		}
+		bundles = append(bundles, selectedBundle{bundleType: bundleType, descriptor: d, tool: tool})
+	}
+	return bundles, nil
+}
+
 // checkDescriptor rejects a descriptor that cannot be fetched. It reads nothing.
 func (f BundleFetcher) checkDescriptor(d BundleDescriptor) error {
 	pin := digest.Digest(d.Digest)
-	if err := pin.Validate(); err != nil || pin.Algorithm() != digest.SHA256 {
-		return errors.New("expected a pinned SHA-256 digest")
+	if err := pin.Validate(); err != nil {
+		return fmt.Errorf("expected a pinned SHA-256 digest: %w", err)
 	}
-	if (d.Repository == "") == (d.LocalArchive == "") {
-		return errors.New("expected either a repository or a local archive")
+	if pin.Algorithm() != digest.SHA256 {
+		return fmt.Errorf("expected a pinned SHA-256 digest, got %s", pin.Algorithm())
+	}
+	// Exactly one source is set.
+	switch {
+	case d.Repository == "" && d.LocalArchive == "":
+		return errors.New("expected a repository or a local archive, got neither")
+	case d.Repository != "" && d.LocalArchive != "":
+		return errors.New("expected a repository or a local archive, got both")
 	}
 	if d.LocalArchive != "" {
 		if !filepath.IsAbs(d.LocalArchive) {
@@ -176,12 +192,19 @@ func (f BundleFetcher) checkDescriptor(d BundleDescriptor) error {
 		return nil
 	}
 	ref, err := registry.ParseReference(d.Repository)
-	if err != nil || ref.Registry+"/"+ref.Repository != d.Repository {
+	if err != nil {
+		return fmt.Errorf("repository %q must name a registry and repository: %w", d.Repository, err)
+	}
+	if ref.Registry+"/"+ref.Repository != d.Repository {
 		return fmt.Errorf("repository %q must name a registry and repository without a tag or digest", d.Repository)
 	}
-	// Cosign reads a host without a dot or a port as a Docker Hub namespace, and a leading dash as an option.
-	if strings.HasPrefix(ref.Registry, "-") || !strings.ContainsAny(ref.Registry, ".:") {
-		return fmt.Errorf("registry host %q must contain a dot or a port and must not start with a dash", ref.Registry)
+	// Cosign reads a leading dash as an option.
+	if strings.HasPrefix(ref.Registry, "-") {
+		return fmt.Errorf("registry host %q must not start with a dash", ref.Registry)
+	}
+	// Cosign reads a host without a dot or a port as a Docker Hub namespace.
+	if !strings.ContainsAny(ref.Registry, ".:") {
+		return fmt.Errorf("registry host %q must contain a dot or a port", ref.Registry)
 	}
 	if f.Policy.PublicKey == "" {
 		return errors.New("a signed bundle requires the operator's Cosign public key")
@@ -199,11 +222,11 @@ func (f BundleFetcher) download(ctx context.Context, b selectedBundle) ([]byte, 
 	}
 	store, err := f.OpenRepository(d.Repository)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open repository %s: %w", d.Repository, err)
 	}
 	file, err := ocifile.Read(ctx, store, d.Digest, maxArchiveBytes)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read bundle from %s: %w", d.Repository, err)
 	}
 	if got, layer := file.Manifest.ArtifactType, file.Manifest.Layers[0].MediaType; got != artifactType || layer != b.tool.BundleMediaType {
 		return nil, fmt.Errorf("expected artifact type %s with a %s layer, got %s with a %s layer", artifactType, b.tool.BundleMediaType, got, layer)
@@ -215,19 +238,19 @@ func readLocalArchive(ctx context.Context, path string, pin digest.Digest) ([]by
 	// O_NONBLOCK keeps a FIFO without a writer from blocking the open.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open local bundle: %w", err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("inspect local bundle: %w", err)
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxArchiveBytes {
 		return nil, fmt.Errorf("local bundle must be a regular file of at most %d MiB", maxArchiveBytes>>20)
 	}
 	raw, err := io.ReadAll(io.LimitReader(contextReader{ctx, f}, maxArchiveBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read local bundle: %w", err)
 	}
 	if len(raw) > maxArchiveBytes {
 		return nil, fmt.Errorf("local bundle exceeds %d MiB", maxArchiveBytes>>20)
@@ -265,7 +288,7 @@ func (p SignerPolicy) verifySignature(ctx context.Context, root string, d Bundle
 		// An empty trusted root keeps Cosign from initializing the public Sigstore trust store.
 		trustedRoot := filepath.Join(root, "key-trusted-root.json")
 		if err := os.WriteFile(trustedRoot, []byte(emptyTrustedRoot), 0o600); err != nil {
-			return err
+			return fmt.Errorf("write Cosign trusted root: %w", err)
 		}
 		args = append(args, "--insecure-ignore-tlog", "--offline", "--trusted-root", trustedRoot)
 	}
