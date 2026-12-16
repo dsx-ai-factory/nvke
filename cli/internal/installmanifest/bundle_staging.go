@@ -48,10 +48,10 @@ type BundleDescriptor struct {
 	DeploymentTool DeploymentTool
 }
 
-// BundleSource downloads, verifies and stages bundles. OpenRepository carries the caller's credentials
+// BundleStager downloads, verifies and stages bundles. OpenRepository carries the caller's credentials
 // and transport policy for downloads only. Cosign checks signatures with its own registry client,
 // which reads credentials from the Docker config.
-type BundleSource struct {
+type BundleStager struct {
 	StagingParent  string // Parent directory for temporary bundle files. Empty uses the system temp directory.
 	OpenRepository func(string) (oras.ReadOnlyTarget, error)
 	Policy         SignerPolicy
@@ -77,7 +77,7 @@ type selectedBundle struct {
 // and unpacks each bundle with its deployment tool. It calls use with the staged bundle of each type
 // and removes the staged files on return. diagnostics receives the output of Cosign and a warning
 // for each unsigned bundle.
-func (s BundleSource) WithStagedBundles(
+func (s BundleStager) WithStagedBundles(
 	ctx context.Context,
 	selected map[BundleType]BundleDescriptor,
 	diagnostics io.Writer,
@@ -144,8 +144,8 @@ func (s BundleSource) WithStagedBundles(
 	return use(staged)
 }
 
-// checkDescriptor rejects a descriptor that this source cannot stage. It reads nothing.
-func (s BundleSource) checkDescriptor(d BundleDescriptor) error {
+// checkDescriptor rejects a descriptor that cannot be staged. It reads nothing.
+func (s BundleStager) checkDescriptor(d BundleDescriptor) error {
 	pin := digest.Digest(d.Digest)
 	if err := pin.Validate(); err != nil || pin.Algorithm() != digest.SHA256 {
 		return errors.New("expected a pinned SHA-256 digest")
@@ -179,7 +179,7 @@ func (s BundleSource) checkDescriptor(d BundleDescriptor) error {
 	return nil
 }
 
-func (s BundleSource) download(ctx context.Context, b selectedBundle) ([]byte, error) {
+func (s BundleStager) download(ctx context.Context, b selectedBundle) ([]byte, error) {
 	d := b.descriptor
 	if d.LocalArchive != "" {
 		return readLocalArchive(ctx, d.LocalArchive, digest.Digest(d.Digest))
@@ -225,7 +225,7 @@ func readLocalArchive(ctx context.Context, path string, pin digest.Digest) ([]by
 	return raw, nil
 }
 
-func (s BundleSource) stage(ctx context.Context, root string, b selectedBundle, diagnostics io.Writer) (StagedBundle, error) {
+func (s BundleStager) stage(ctx context.Context, root string, b selectedBundle, diagnostics io.Writer) (StagedBundle, error) {
 	d := b.descriptor
 	signed := d.LocalArchive == ""
 	if signed {

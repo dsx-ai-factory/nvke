@@ -36,8 +36,8 @@ func localBundle(t *testing.T, members []helmfiletest.TarMember) installmanifest
 	return installmanifest.BundleDescriptor{LocalArchive: path, Digest: digest.FromBytes(archive).String(), DeploymentTool: installmanifest.Helmfile}
 }
 
-func unsignedSource(t *testing.T) installmanifest.BundleSource {
-	return installmanifest.BundleSource{StagingParent: t.TempDir(), Policy: installmanifest.SignerPolicy{AllowUnsignedLocal: true}}
+func unsignedStager(t *testing.T) installmanifest.BundleStager {
+	return installmanifest.BundleStager{StagingParent: t.TempDir(), Policy: installmanifest.SignerPolicy{AllowUnsignedLocal: true}}
 }
 
 type (
@@ -92,10 +92,10 @@ exit "${COSIGN_EXIT:-0}"
 `
 
 func TestStageManagementPlaneOnly(t *testing.T) {
-	source := unsignedSource(t)
+	stager := unsignedStager(t)
 	site := localBundle(t, helmfiletest.BundleMembers("chart"))
 	var diagnostics bytes.Buffer
-	err := source.WithStagedBundles(t.Context(), selectedBundles{installmanifest.ManagementPlaneBundle: site}, &diagnostics, func(staged stagedBundles) error {
+	err := stager.WithStagedBundles(t.Context(), selectedBundles{installmanifest.ManagementPlaneBundle: site}, &diagnostics, func(staged stagedBundles) error {
 		require.Len(t, staged, 1)
 		managementPlane := staged[installmanifest.ManagementPlaneBundle]
 		require.False(t, managementPlane.Verified)
@@ -106,7 +106,7 @@ func TestStageManagementPlaneOnly(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "management-plane bundle "+site.Digest+" is unsigned; install is unverified\n", diagnostics.String())
-	requireEmptyStage(t, source.StagingParent)
+	requireEmptyStage(t, stager.StagingParent)
 }
 
 func TestRejectsSelectionBeforeDownload(t *testing.T) {
@@ -141,17 +141,17 @@ func TestRejectsSelectionBeforeDownload(t *testing.T) {
 		{"no signer key", withManagementPlane(inRegistry("example.org/nvke/site")), "Cosign public key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			source := unsignedSource(t)
-			source.OpenRepository = func(string) (oras.ReadOnlyTarget, error) {
+			stager := unsignedStager(t)
+			stager.OpenRepository = func(string) (oras.ReadOnlyTarget, error) {
 				t.Fatal("unexpected repository access")
 				return nil, nil
 			}
-			err := source.WithStagedBundles(t.Context(), tc.selected, io.Discard, unexpectedUse(t))
+			err := stager.WithStagedBundles(t.Context(), tc.selected, io.Discard, unexpectedUse(t))
 			require.ErrorContains(t, err, tc.want)
 			if len(tc.selected) == 2 {
 				require.ErrorContains(t, err, "management-plane bundle")
 			}
-			requireEmptyStage(t, source.StagingParent)
+			requireEmptyStage(t, stager.StagingParent)
 		})
 	}
 }
@@ -173,11 +173,11 @@ func TestRejectsMissingDiagnosticsCallbackAndOpener(t *testing.T) {
 		{"no repository opener", inRegistry, io.Discard, unexpectedUse(t), "requires a repository opener"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			source := unsignedSource(t)
-			source.Policy.PublicKey = "operator.pub"
-			err := source.WithStagedBundles(t.Context(), tc.selected, tc.diagnostics, tc.use)
+			stager := unsignedStager(t)
+			stager.Policy.PublicKey = "operator.pub"
+			err := stager.WithStagedBundles(t.Context(), tc.selected, tc.diagnostics, tc.use)
 			require.ErrorContains(t, err, tc.want)
-			requireEmptyStage(t, source.StagingParent)
+			requireEmptyStage(t, stager.StagingParent)
 		})
 	}
 }
@@ -197,14 +197,14 @@ func TestInvalidSecondBundleStopsBeforeUse(t *testing.T) {
 		}, "unsupported type"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			source := unsignedSource(t)
+			stager := unsignedStager(t)
 			first := localBundle(t, helmfiletest.BundleMembers("chart"))
 			second := localBundle(t, tc.change(helmfiletest.BundleMembers("chart")))
 			selected := selectedBundles{installmanifest.SeedBundle: first, installmanifest.ManagementPlaneBundle: second}
-			err := source.WithStagedBundles(t.Context(), selected, io.Discard, unexpectedUse(t))
+			err := stager.WithStagedBundles(t.Context(), selected, io.Discard, unexpectedUse(t))
 			require.ErrorContains(t, err, "stage management-plane bundle")
 			require.ErrorContains(t, err, tc.want)
-			requireEmptyStage(t, source.StagingParent)
+			requireEmptyStage(t, stager.StagingParent)
 		})
 	}
 }
@@ -212,19 +212,19 @@ func TestInvalidSecondBundleStopsBeforeUse(t *testing.T) {
 func TestCancelDuringSecondBundle(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	source := unsignedSource(t)
-	source.Policy.PublicKey = "operator.pub"
-	source.OpenRepository = func(string) (oras.ReadOnlyTarget, error) {
-		require.Empty(t, stagedSeedEntrypoints(t, source.StagingParent))
+	stager := unsignedStager(t)
+	stager.Policy.PublicKey = "operator.pub"
+	stager.OpenRepository = func(string) (oras.ReadOnlyTarget, error) {
+		require.Empty(t, stagedSeedEntrypoints(t, stager.StagingParent))
 		cancel()
 		return nil, ctx.Err()
 	}
 	first := localBundle(t, helmfiletest.BundleMembers("chart"))
 	second := installmanifest.BundleDescriptor{Repository: "example.org/bundles/site", Digest: first.Digest, DeploymentTool: installmanifest.Helmfile}
 	selected := selectedBundles{installmanifest.SeedBundle: first, installmanifest.ManagementPlaneBundle: second}
-	err := source.WithStagedBundles(ctx, selected, io.Discard, unexpectedUse(t))
+	err := stager.WithStagedBundles(ctx, selected, io.Discard, unexpectedUse(t))
 	require.ErrorIs(t, err, context.Canceled)
-	requireEmptyStage(t, source.StagingParent)
+	requireEmptyStage(t, stager.StagingParent)
 }
 
 type writerFunc func([]byte) (int, error)
@@ -242,9 +242,9 @@ func TestCancelAfterSeedStaged(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			source := unsignedSource(t)
+			stager := unsignedStager(t)
 			diagnostics := writerFunc(func(p []byte) (int, error) {
-				require.Len(t, stagedSeedEntrypoints(t, source.StagingParent), 1)
+				require.Len(t, stagedSeedEntrypoints(t, stager.StagingParent), 1)
 				require.Contains(t, string(p), "seed bundle")
 				cancel()
 				return len(p), nil
@@ -254,9 +254,9 @@ func TestCancelAfterSeedStaged(t *testing.T) {
 			if tc.withSecondBundle {
 				selected[installmanifest.ManagementPlaneBundle] = localBundle(t, helmfiletest.BundleMembers("chart"))
 			}
-			err := source.WithStagedBundles(ctx, selected, diagnostics, unexpectedUse(t))
+			err := stager.WithStagedBundles(ctx, selected, diagnostics, unexpectedUse(t))
 			require.ErrorIs(t, err, context.Canceled)
-			requireEmptyStage(t, source.StagingParent)
+			requireEmptyStage(t, stager.StagingParent)
 		})
 	}
 }
@@ -288,7 +288,7 @@ func TestRegistryBundleTypeAndSignature(t *testing.T) {
 			fakeCosign(t, recordingCosign)
 
 			const repo = "example.org/nvke/seed"
-			source := installmanifest.BundleSource{
+			stager := installmanifest.BundleStager{
 				StagingParent:  staging,
 				OpenRepository: func(r string) (oras.ReadOnlyTarget, error) { require.Equal(t, repo, r); return store, nil },
 				Policy:         installmanifest.SignerPolicy{PublicKey: "operator.pub", AllowUnsignedLocal: true},
@@ -296,7 +296,7 @@ func TestRegistryBundleTypeAndSignature(t *testing.T) {
 			seed := installmanifest.BundleDescriptor{Repository: repo, Digest: pin, DeploymentTool: installmanifest.Helmfile}
 			used := false
 			var diagnostics bytes.Buffer
-			err := source.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, &diagnostics, func(staged stagedBundles) error {
+			err := stager.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, &diagnostics, func(staged stagedBundles) error {
 				used = true
 				require.True(t, staged[installmanifest.SeedBundle].Verified)
 				return nil
@@ -341,13 +341,13 @@ func TestCosignArgumentsFollowSignerPolicy(t *testing.T) {
 			fakeCosign(t, recordingCosign)
 
 			tc.policy.PublicKey = "operator.pub"
-			source := installmanifest.BundleSource{
+			stager := installmanifest.BundleStager{
 				StagingParent:  staging,
 				OpenRepository: func(string) (oras.ReadOnlyTarget, error) { return store, nil },
 				Policy:         tc.policy,
 			}
 			seed := installmanifest.BundleDescriptor{Repository: repo, Digest: pin, DeploymentTool: installmanifest.Helmfile}
-			err := source.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, io.Discard, func(stagedBundles) error { return nil })
+			err := stager.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, io.Discard, func(stagedBundles) error { return nil })
 			require.NoError(t, err)
 
 			recorded, err := os.ReadFile(log)
@@ -375,7 +375,7 @@ wait
 `)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	source := installmanifest.BundleSource{
+	stager := installmanifest.BundleStager{
 		StagingParent:  t.TempDir(),
 		OpenRepository: func(string) (oras.ReadOnlyTarget, error) { return store, nil },
 		Policy:         installmanifest.SignerPolicy{PublicKey: "operator.pub"},
@@ -384,10 +384,10 @@ wait
 	diagnostics := writerFunc(func(p []byte) (int, error) { cancel(); return len(p), nil })
 
 	start := time.Now()
-	err := source.WithStagedBundles(ctx, selectedBundles{installmanifest.SeedBundle: seed}, diagnostics, unexpectedUse(t))
+	err := stager.WithStagedBundles(ctx, selectedBundles{installmanifest.SeedBundle: seed}, diagnostics, unexpectedUse(t))
 	require.ErrorIs(t, err, context.Canceled)
 	require.Less(t, time.Since(start), 10*time.Second)
-	requireEmptyStage(t, source.StagingParent)
+	requireEmptyStage(t, stager.StagingParent)
 }
 
 func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
@@ -403,23 +403,23 @@ func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
 		{"file over the size limit", oversize},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			source := unsignedSource(t)
+			stager := unsignedStager(t)
 			local := installmanifest.BundleDescriptor{LocalArchive: tc.path, Digest: digest.FromString("bundle").String(), DeploymentTool: installmanifest.Helmfile}
-			err := source.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
+			err := stager.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
 			require.ErrorContains(t, err, "local bundle must be a regular file of at most 150 MiB")
-			requireEmptyStage(t, source.StagingParent)
+			requireEmptyStage(t, stager.StagingParent)
 		})
 	}
 }
 
 func TestUnsignedLocalRequiresOptInAndPin(t *testing.T) {
 	local := localBundle(t, helmfiletest.BundleMembers("chart"))
-	source := installmanifest.BundleSource{StagingParent: t.TempDir()}
-	err := source.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
+	stager := installmanifest.BundleStager{StagingParent: t.TempDir()}
+	err := stager.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
 	require.ErrorContains(t, err, "operator opt-in")
 	local.Digest = digest.FromString("other archive").String()
-	source.Policy.AllowUnsignedLocal = true
-	err = source.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
+	stager.Policy.AllowUnsignedLocal = true
+	err = stager.WithStagedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
 	require.ErrorContains(t, err, "local bundle digest is")
-	requireEmptyStage(t, source.StagingParent)
+	requireEmptyStage(t, stager.StagingParent)
 }
