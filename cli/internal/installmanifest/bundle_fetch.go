@@ -52,7 +52,7 @@ type BundleDescriptor struct {
 // and transport policy for downloads only. Cosign checks signatures with its own registry client,
 // which reads credentials from the Docker config.
 type BundleFetcher struct {
-	TempParent     string // Parent directory for temporary bundle files. Empty uses the system temp directory.
+	TempDir        string // Directory that holds the temporary bundle files. Empty uses the system temp directory.
 	OpenRepository func(string) (oras.ReadOnlyTarget, error)
 	Policy         SignerPolicy
 }
@@ -111,7 +111,7 @@ func (s BundleFetcher) WithFetchedBundles(
 		}
 		bundles = append(bundles, selectedBundle{bundleType: bundleType, descriptor: d, tool: tool})
 	}
-	parent := s.TempParent
+	parent := s.TempDir
 	if parent == "" {
 		parent = os.TempDir()
 	}

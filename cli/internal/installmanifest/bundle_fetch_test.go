@@ -37,7 +37,7 @@ func localBundle(t *testing.T, members []helmfiletest.TarMember) installmanifest
 }
 
 func unsignedFetcher(t *testing.T) installmanifest.BundleFetcher {
-	return installmanifest.BundleFetcher{TempParent: t.TempDir(), Policy: installmanifest.SignerPolicy{AllowUnsignedLocal: true}}
+	return installmanifest.BundleFetcher{TempDir: t.TempDir(), Policy: installmanifest.SignerPolicy{AllowUnsignedLocal: true}}
 }
 
 type (
@@ -49,16 +49,16 @@ func unexpectedUse(t *testing.T) func(fetchedBundles) error {
 	return func(fetchedBundles) error { t.Fatal("unexpected use of invalid bundles"); return nil }
 }
 
-func requireEmptyTempParent(t *testing.T, dir string) {
+func requireEmptyTempDir(t *testing.T, dir string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Empty(t, entries)
 }
 
-func unpackedSeedEntrypoints(t *testing.T, tempParent string) []string {
+func unpackedSeedEntrypoints(t *testing.T, tempDir string) []string {
 	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(tempParent, "*", "seed", helmfile.Entrypoint))
+	matches, err := filepath.Glob(filepath.Join(tempDir, "*", "seed", helmfile.Entrypoint))
 	require.NoError(t, err)
 	return matches
 }
@@ -87,7 +87,7 @@ func fakeCosign(t *testing.T, script string) {
 // The recording Cosign also reports whether a seed was already extracted.
 const recordingCosign = `#!/bin/sh
 printf '%s\n' "$@" > "$ARG_LOG"
-for seed in "$TEMP_PARENT"/*/seed; do [ -e "$seed" ] && echo extracted >> "$ARG_LOG"; done
+for seed in "$TEMP_DIR"/*/seed; do [ -e "$seed" ] && echo extracted >> "$ARG_LOG"; done
 exit "${COSIGN_EXIT:-0}"
 `
 
@@ -106,7 +106,7 @@ func TestFetchManagementPlaneOnly(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "management-plane bundle "+site.Digest+" is unsigned; install is unverified\n", diagnostics.String())
-	requireEmptyTempParent(t, fetcher.TempParent)
+	requireEmptyTempDir(t, fetcher.TempDir)
 }
 
 func TestRejectsSelectionBeforeDownload(t *testing.T) {
@@ -151,7 +151,7 @@ func TestRejectsSelectionBeforeDownload(t *testing.T) {
 			if len(tc.selected) == 2 {
 				require.ErrorContains(t, err, "management-plane bundle")
 			}
-			requireEmptyTempParent(t, fetcher.TempParent)
+			requireEmptyTempDir(t, fetcher.TempDir)
 		})
 	}
 }
@@ -177,7 +177,7 @@ func TestRejectsMissingDiagnosticsCallbackAndOpener(t *testing.T) {
 			fetcher.Policy.PublicKey = "operator.pub"
 			err := fetcher.WithFetchedBundles(t.Context(), tc.selected, tc.diagnostics, tc.use)
 			require.ErrorContains(t, err, tc.want)
-			requireEmptyTempParent(t, fetcher.TempParent)
+			requireEmptyTempDir(t, fetcher.TempDir)
 		})
 	}
 }
@@ -204,7 +204,7 @@ func TestInvalidSecondBundleStopsBeforeUse(t *testing.T) {
 			err := fetcher.WithFetchedBundles(t.Context(), selected, io.Discard, unexpectedUse(t))
 			require.ErrorContains(t, err, "verify and unpack management-plane bundle")
 			require.ErrorContains(t, err, tc.want)
-			requireEmptyTempParent(t, fetcher.TempParent)
+			requireEmptyTempDir(t, fetcher.TempDir)
 		})
 	}
 }
@@ -215,7 +215,7 @@ func TestCancelDuringSecondBundle(t *testing.T) {
 	fetcher := unsignedFetcher(t)
 	fetcher.Policy.PublicKey = "operator.pub"
 	fetcher.OpenRepository = func(string) (oras.ReadOnlyTarget, error) {
-		require.Empty(t, unpackedSeedEntrypoints(t, fetcher.TempParent))
+		require.Empty(t, unpackedSeedEntrypoints(t, fetcher.TempDir))
 		cancel()
 		return nil, ctx.Err()
 	}
@@ -224,7 +224,7 @@ func TestCancelDuringSecondBundle(t *testing.T) {
 	selected := selectedBundles{installmanifest.SeedBundle: first, installmanifest.ManagementPlaneBundle: second}
 	err := fetcher.WithFetchedBundles(ctx, selected, io.Discard, unexpectedUse(t))
 	require.ErrorIs(t, err, context.Canceled)
-	requireEmptyTempParent(t, fetcher.TempParent)
+	requireEmptyTempDir(t, fetcher.TempDir)
 }
 
 type writerFunc func([]byte) (int, error)
@@ -244,7 +244,7 @@ func TestCancelAfterSeedFetched(t *testing.T) {
 			defer cancel()
 			fetcher := unsignedFetcher(t)
 			diagnostics := writerFunc(func(p []byte) (int, error) {
-				require.Len(t, unpackedSeedEntrypoints(t, fetcher.TempParent), 1)
+				require.Len(t, unpackedSeedEntrypoints(t, fetcher.TempDir), 1)
 				require.Contains(t, string(p), "seed bundle")
 				cancel()
 				return len(p), nil
@@ -256,7 +256,7 @@ func TestCancelAfterSeedFetched(t *testing.T) {
 			}
 			err := fetcher.WithFetchedBundles(ctx, selected, diagnostics, unexpectedUse(t))
 			require.ErrorIs(t, err, context.Canceled)
-			requireEmptyTempParent(t, fetcher.TempParent)
+			requireEmptyTempDir(t, fetcher.TempDir)
 		})
 	}
 }
@@ -279,9 +279,9 @@ func TestRegistryBundleTypeAndSignature(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store, pin := pushBundle(t, tc.artifact, tc.layer, tc.content)
 			log := filepath.Join(t.TempDir(), "args")
-			tempParent := t.TempDir()
+			tempDir := t.TempDir()
 			t.Setenv("ARG_LOG", log)
-			t.Setenv("TEMP_PARENT", tempParent)
+			t.Setenv("TEMP_DIR", tempDir)
 			if tc.rejectSignature {
 				t.Setenv("COSIGN_EXIT", "1")
 			}
@@ -289,7 +289,7 @@ func TestRegistryBundleTypeAndSignature(t *testing.T) {
 
 			const repo = "example.org/nvke/seed"
 			fetcher := installmanifest.BundleFetcher{
-				TempParent:     tempParent,
+				TempDir:        tempDir,
 				OpenRepository: func(r string) (oras.ReadOnlyTarget, error) { require.Equal(t, repo, r); return store, nil },
 				Policy:         installmanifest.SignerPolicy{PublicKey: "operator.pub", AllowUnsignedLocal: true},
 			}
@@ -301,7 +301,7 @@ func TestRegistryBundleTypeAndSignature(t *testing.T) {
 				require.True(t, fetched[installmanifest.SeedBundle].Verified)
 				return nil
 			})
-			requireEmptyTempParent(t, tempParent)
+			requireEmptyTempDir(t, tempDir)
 			require.Empty(t, diagnostics.String())
 			if tc.want == "" {
 				require.NoError(t, err)
@@ -335,14 +335,14 @@ func TestCosignArgumentsFollowSignerPolicy(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "args")
-			tempParent := t.TempDir()
+			tempDir := t.TempDir()
 			t.Setenv("ARG_LOG", log)
-			t.Setenv("TEMP_PARENT", tempParent)
+			t.Setenv("TEMP_DIR", tempDir)
 			fakeCosign(t, recordingCosign)
 
 			tc.policy.PublicKey = "operator.pub"
 			fetcher := installmanifest.BundleFetcher{
-				TempParent:     tempParent,
+				TempDir:        tempDir,
 				OpenRepository: func(string) (oras.ReadOnlyTarget, error) { return store, nil },
 				Policy:         tc.policy,
 			}
@@ -355,7 +355,7 @@ func TestCosignArgumentsFollowSignerPolicy(t *testing.T) {
 			args := strings.Fields(string(recorded))
 			for i, arg := range args {
 				// The trusted root is written under the temporary directory, whose name is random.
-				if strings.HasPrefix(arg, tempParent) {
+				if strings.HasPrefix(arg, tempDir) {
 					args[i] = filepath.Base(arg)
 				}
 			}
@@ -376,7 +376,7 @@ wait
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	fetcher := installmanifest.BundleFetcher{
-		TempParent:     t.TempDir(),
+		TempDir:        t.TempDir(),
 		OpenRepository: func(string) (oras.ReadOnlyTarget, error) { return store, nil },
 		Policy:         installmanifest.SignerPolicy{PublicKey: "operator.pub"},
 	}
@@ -387,7 +387,7 @@ wait
 	err := fetcher.WithFetchedBundles(ctx, selectedBundles{installmanifest.SeedBundle: seed}, diagnostics, unexpectedUse(t))
 	require.ErrorIs(t, err, context.Canceled)
 	require.Less(t, time.Since(start), 10*time.Second)
-	requireEmptyTempParent(t, fetcher.TempParent)
+	requireEmptyTempDir(t, fetcher.TempDir)
 }
 
 func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
@@ -407,19 +407,19 @@ func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
 			local := installmanifest.BundleDescriptor{LocalArchive: tc.path, Digest: digest.FromString("bundle").String(), DeploymentTool: installmanifest.Helmfile}
 			err := fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
 			require.ErrorContains(t, err, "local bundle must be a regular file of at most 150 MiB")
-			requireEmptyTempParent(t, fetcher.TempParent)
+			requireEmptyTempDir(t, fetcher.TempDir)
 		})
 	}
 }
 
 func TestUnsignedLocalRequiresOptInAndPin(t *testing.T) {
 	local := localBundle(t, helmfiletest.BundleMembers("chart"))
-	fetcher := installmanifest.BundleFetcher{TempParent: t.TempDir()}
+	fetcher := installmanifest.BundleFetcher{TempDir: t.TempDir()}
 	err := fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
 	require.ErrorContains(t, err, "operator opt-in")
 	local.Digest = digest.FromString("other archive").String()
 	fetcher.Policy.AllowUnsignedLocal = true
 	err = fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
 	require.ErrorContains(t, err, "local bundle digest is")
-	requireEmptyTempParent(t, fetcher.TempParent)
+	requireEmptyTempDir(t, fetcher.TempDir)
 }
