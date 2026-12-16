@@ -50,6 +50,7 @@ type fakeVault struct {
 	failSign   map[string]failure  // by common name
 	commonName func(string) string // the common name Vault puts in the certificate
 	notBefore  time.Time
+	onInjected func() // called as each injected sign failure is about to be answered
 }
 
 // failure is an HTTP status Vault answers a sign request with, times times, or always when times is negative. With
@@ -109,6 +110,9 @@ func (v *fakeVault) serve(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1/nvke-pki/issuer/nvke-root/sign-intermediate" && v.token != "" && r.Header.Get("X-Vault-Token") == v.token:
 		cn, _ := body["common_name"].(string)
 		if f := v.failSign[cn]; f.times != 0 {
+			if v.onInjected != nil {
+				v.onInjected()
+			}
 			f.times--
 			v.failSign[cn] = f
 			if f.expireToken {
@@ -193,6 +197,23 @@ func shortly(t *testing.T) context.Context { return withTimeout(t, time.Second) 
 // bounded is a context for a Provision expected to finish, so a regression to endless retrying fails the test
 // instead of hanging it.
 func bounded(t *testing.T) context.Context { return withTimeout(t, 10*time.Second) }
+
+// untilRetried is a context for a Provision expected to keep retrying a sign request that Vault keeps failing. It
+// ends when that request is sent a second time, so the first failure has been answered and recorded, however slow
+// the machine is; bounded's limit still applies.
+func untilRetried(t *testing.T, v *fakeVault) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithCancel(bounded(t))
+	sent := 0
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.onInjected = func() {
+		if sent++; sent == 2 {
+			cancel()
+		}
+	}
+	return ctx
+}
 
 func withTimeout(t *testing.T, d time.Duration) context.Context {
 	t.Helper()
@@ -304,6 +325,7 @@ func TestProvisionStopsRetryingWhenItsContextEnds(t *testing.T) {
 	tests := []struct {
 		name    string
 		setup   func(*fakeVault)
+		ctx     func(*testing.T, *fakeVault) context.Context // shortly when nil
 		jwt     func(context.Context, string) (string, error)
 		wantErr string
 	}{
@@ -312,6 +334,7 @@ func TestProvisionStopsRetryingWhenItsContextEnds(t *testing.T) {
 			setup: func(v *fakeVault) {
 				v.failSign[cn("kubernetes")] = failure{status: http.StatusServiceUnavailable, times: -1}
 			},
+			ctx:     untilRetried,
 			wantErr: "http 503",
 		},
 		{
@@ -335,11 +358,15 @@ func TestProvisionStopsRetryingWhenItsContextEnds(t *testing.T) {
 			if jwt == nil {
 				jwt = agentJWT
 			}
+			ctx := shortly(t)
+			if tt.ctx != nil {
+				ctx = tt.ctx(t, v)
+			}
 
-			err := Provision(shortly(t), opt, t.TempDir(), jwt)
+			err := Provision(ctx, opt, t.TempDir(), jwt)
 
 			require.ErrorContains(t, err, tt.wantErr, "the last failure is reported")
-			assert.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.ErrorIs(t, err, ctx.Err(), "Provision stopped because its context ended")
 		})
 	}
 }
@@ -349,7 +376,7 @@ func TestProvisionResumesWithTheStoredKey(t *testing.T) {
 	dir := t.TempDir()
 	v.failSign[cn("etcd")] = failure{status: http.StatusServiceUnavailable, times: -1}
 
-	require.ErrorContains(t, Provision(shortly(t), v.option(), dir, agentJWT), "http 503")
+	require.ErrorContains(t, Provision(untilRetried(t, v), v.option(), dir, agentJWT), "http 503")
 	etcdKey, err := os.ReadFile(filepath.Join(dir, "etcd/ca.key"))
 	require.NoError(t, err, "the key was stored before Vault was asked")
 
