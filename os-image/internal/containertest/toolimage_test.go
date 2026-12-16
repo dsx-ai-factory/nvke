@@ -253,7 +253,8 @@ func TestToolImage(t *testing.T) {
 			assert.Equal(t, 0, r.Code, "%s --version: %s", tool, r.Stderr)
 		}
 		assert.NotEqual(t, 0, c.Exec(t, "sh", "-c", "command -v sqv").Code, "sqv is not installed")
-		assert.Equal(t, base[strings.LastIndex(base, ":")+1:],
+		_, version, _ := strings.Cut(BaseName(base), ":")
+		assert.Equal(t, version,
 			c.MustExec(t, "sh", "-c", `. /etc/os-release && printf %s "$VERSION_ID"`))
 		assert.Equal(t, runtime.GOARCH, strings.TrimSpace(c.MustExec(t, "dpkg", "--print-architecture")))
 

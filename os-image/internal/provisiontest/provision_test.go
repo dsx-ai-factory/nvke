@@ -103,7 +103,7 @@ func TestFullProvisioning(t *testing.T) {
 	sourcesCheck := []string{"set -euo pipefail\nubuntu_source=snapshot\nexpected_snapshot=$1\n", block(t, hostBootSmoke, "apt-sources-check")}
 
 	for _, base := range containertest.Bases {
-		t.Run(base[strings.LastIndex(base, "/")+1:], func(t *testing.T) {
+		t.Run(containertest.BaseName(base), func(t *testing.T) {
 			t.Parallel()
 			c := start(t, rt, base, bin)
 			debs := buildDebs(t, c, slices.Concat(mainFixtures, packages(published), l.calico, l.ovn)...)
@@ -291,7 +291,7 @@ func TestOneStream(t *testing.T) {
 	buildBlock := block(t, hostProvision, "nvke-build-source")
 
 	for _, base := range containertest.Bases {
-		t.Run(base[strings.LastIndex(base, "/")+1:], func(t *testing.T) {
+		t.Run(containertest.BaseName(base), func(t *testing.T) {
 			t.Parallel()
 			c := start(t, rt, base, bin)
 			catalog := script(t, c, "nvke-catalog.sh", provisionPrelude, catalogBlock)

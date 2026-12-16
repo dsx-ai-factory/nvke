@@ -107,7 +107,7 @@ func forBases(t *testing.T, f func(t *testing.T, rt, base string)) {
 func eachBase(t *testing.T, rt string, f func(t *testing.T, rt, base string)) {
 	t.Helper()
 	for _, base := range Bases {
-		t.Run(base[strings.LastIndex(base, "/")+1:], func(t *testing.T) {
+		t.Run(BaseName(base), func(t *testing.T) {
 			t.Parallel()
 			f(t, rt, base)
 		})

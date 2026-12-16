@@ -237,7 +237,7 @@ func TestContainers(t *testing.T) {
 	suite := "nvke-" + imageVersion
 
 	for _, base := range containertest.Bases {
-		t.Run(base[strings.LastIndex(base, "/")+1:], func(t *testing.T) {
+		t.Run(containertest.BaseName(base), func(t *testing.T) {
 			t.Parallel()
 			c := containertest.Start(t, rt, containertest.ToolImage(t, rt, base))
 			c.CopyIn(t, bin, ctrNVKEOS)

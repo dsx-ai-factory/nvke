@@ -44,8 +44,21 @@ import (
 // EnvRuntime names the environment variable that turns the container tier on.
 const EnvRuntime = "NVKE_OS_CONTAINER_RUNTIME"
 
-// Bases are the Ubuntu images the container tests run against.
-var Bases = []string{"docker.io/library/ubuntu:24.04", "docker.io/library/ubuntu:26.04"}
+// Bases are the Ubuntu images the container tests run against, pinned by
+// digest: ToolImage installs from the snapshot in packer/variables.pkr.hcl,
+// and apt will not downgrade a base package that is newer than the snapshot.
+// Move a digest only together with that snapshot.
+var Bases = []string{
+	"docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391", // noble-20261120.1
+	"docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd", // resolute-20261123
+}
+
+// BaseName is base without its registry path or digest, e.g. ubuntu:24.04,
+// for use as a subtest name.
+func BaseName(base string) string {
+	name, _, _ := strings.Cut(base[strings.LastIndex(base, "/")+1:], "@")
+	return name
+}
 
 // ToolPackages are the Ubuntu packages ToolImage installs on top of a base.
 var ToolPackages = []string{"reprepro", "gnupg", "python3", "python3-apt"}
