@@ -39,6 +39,10 @@ const (
 	// KindHeld is a locked package on hold. It is reported, not judged: a hold
 	// is the administrator's request.
 	KindHeld Kind = "held"
+	// KindOtherLayout is a package the lock holds only for another disk layout
+	// and the image carries. It is neither expected nor foreign, so it is its
+	// own kind: a clean report must not hide it.
+	KindOtherLayout Kind = "other-layout"
 )
 
 // Severity is how the spec's verify policy rates a finding.
@@ -78,6 +82,7 @@ type Summary struct {
 	Drift          int `json:"drift"`
 	Incomplete     int `json:"incomplete"`
 	Held           int `json:"held"`
+	OtherLayout    int `json:"otherLayout"`
 	// Expected is the size of the locked set the image was compared with, and
 	// Installed the number of packages dpkg counts as present.
 	Expected  int `json:"expected"`
@@ -94,7 +99,10 @@ type Report struct {
 	Layout        string `json:"layout,omitempty"`
 	// Streams are the Kubernetes-component streams found installed, when the
 	// policy checks the installed stream only.
-	Streams  []string  `json:"streams,omitempty"`
+	Streams []string `json:"streams,omitempty"`
+	// Warnings are problems with the comparison itself, such as a lock that was
+	// not resolved from the spec it is compared under.
+	Warnings []string  `json:"warnings,omitempty"`
 	Findings []Finding `json:"findings"`
 	Summary  Summary   `json:"summary"`
 }
@@ -165,12 +173,23 @@ func Compare(l *release.Lock, m dpkg.Manifest, opts Options) (*Report, error) {
 	}
 	r.Summary.Installed = len(installed)
 
-	// Every lock entry is in the foreign test's known set, expected or not: a
-	// package of a stream this image does not carry is not foreign if it turns
-	// up, only unexpected as missing.
+	// The foreign test's known set is the expected packages plus those of a
+	// Kubernetes stream this image does not carry: such a package is not foreign
+	// if it turns up, only unexpected as missing. A package locked only for
+	// another layout is not known: it is reported as other-layout.
 	known := map[key]bool{}
+	otherLayout := map[key]bool{}
 	for _, p := range locked {
-		known[key{p.Name, p.Arch}] = true
+		k := key{p.Name, p.Arch}
+		switch {
+		case opts.Layout != "" && len(p.Layouts) > 0 && !slices.Contains(p.Layouts, opts.Layout):
+			otherLayout[k] = true
+		default:
+			known[k] = true
+		}
+	}
+	for k := range known {
+		delete(otherLayout, k)
 	}
 
 	for _, p := range inLayout {
@@ -208,6 +227,10 @@ func Compare(l *release.Lock, m dpkg.Manifest, opts Options) (*Report, error) {
 
 	for k, have := range installed {
 		if known[k] {
+			continue
+		}
+		if otherLayout[k] {
+			r.add(Finding{Kind: KindOtherLayout, Severity: SeverityWarn, Package: k.name, Arch: k.arch, Installed: have.Version})
 			continue
 		}
 		f := Finding{
@@ -253,7 +276,7 @@ func allowed(globs []string, name string) bool {
 }
 
 func kindOrder(k Kind) int {
-	return slices.Index([]Kind{KindMissing, KindDrift, KindIncomplete, KindForeign, KindHeld}, k)
+	return slices.Index([]Kind{KindMissing, KindDrift, KindIncomplete, KindForeign, KindOtherLayout, KindHeld}, k)
 }
 
 func (r *Report) add(f Finding) {
@@ -267,6 +290,8 @@ func (r *Report) add(f Finding) {
 		r.Summary.Incomplete++
 	case KindHeld:
 		r.Summary.Held++
+	case KindOtherLayout:
+		r.Summary.OtherLayout++
 	case KindForeign:
 		if f.Allowed {
 			r.Summary.AllowedForeign++

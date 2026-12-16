@@ -241,7 +241,17 @@ if [[ -n "${NVKE_LOCK:-}" ]]; then
     lock_problem "nvke-os could not read ${NVKE_LOCK} for ${DISK}"
   fi
 fi
-python3 "$(dirname "${BASH_SOURCE[0]}")/finish-image-sbom.py" "${finish_args[@]}"
+# finish-image-sbom.py exits 2 when only the lock manifest was unreadable: in
+# observe mode the build goes on without lock digests. Any other failure, such as
+# an SBOM that disagrees with dpkg, still fails the step.
+finish_rc=0
+python3 "$(dirname "${BASH_SOURCE[0]}")/finish-image-sbom.py" "${finish_args[@]}" || finish_rc=$?
+if [[ "${finish_rc}" -eq 2 ]]; then
+  lock_problem "finish-image-sbom.py could not read the lock manifest for ${DISK}"
+  python3 "$(dirname "${BASH_SOURCE[0]}")/finish-image-sbom.py" --status "${ROOT}/var/lib/dpkg/status" --sbom "${OUT_CDX}"
+elif [[ "${finish_rc}" -ne 0 ]]; then
+  exit "${finish_rc}"
+fi
 cyclonedx validate --input-file "${OUT_CDX}" --input-format json --input-version v1_6 --fail-on-errors
 debs="$(jq '[.components[] | select(.purl // "" | startswith("pkg:deb/"))] | length' "${OUT_CDX}")"
 echo "Wrote ${OUT_CDX}: ${debs} packages from $(basename "${DISK}")"
@@ -265,7 +275,10 @@ if [[ -n "${NVKE_LOCK:-}" && -n "${NVKE_VERIFY_REPORT:-}" ]]; then
   [[ -z "${NVKE_SPEC:-}" ]] || verify_args+=(--spec "${NVKE_SPEC}")
   [[ -z "${NVKE_LAYOUT:-}" ]] || verify_args+=(--layout "${NVKE_LAYOUT}")
   if "${NVKE_OS}" verify "${verify_args[@]}" --format json > "${NVKE_VERIFY_REPORT}"; then
-    "${NVKE_OS}" verify "${verify_args[@]}" --format text > "${NVKE_VERIFY_REPORT%.json}.txt"
+    # The text form is a second run over the same inputs; observe mode does not
+    # fail the build if it alone cannot run.
+    "${NVKE_OS}" verify "${verify_args[@]}" --format text > "${NVKE_VERIFY_REPORT%.json}.txt" ||
+      echo "::warning::nvke-os verify could not render the text report for ${DISK}" >&2
     echo "Wrote ${NVKE_VERIFY_REPORT}: $(tail -n 1 "${NVKE_VERIFY_REPORT%.json}.txt")"
     if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
       {

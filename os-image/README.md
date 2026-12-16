@@ -1074,6 +1074,7 @@ apt would do: the lock is apt's own answer, so alternatives, virtual packages an
 | `drift` | Both hold it, at different versions. Skipped for a lock entry with no version, as for a package built from the commit. | `fail` |
 | `incomplete` | A locked package is present but short of installed: unpacked, half-configured, triggers pending or reinstall required. | `fail` |
 | `foreign` | The image holds a package the lock does not. | the spec's `verify.foreignPackages`, `fail` or `warn`; `info` when `verify.allowForeign` lists it |
+| `other-layout` | The image holds a package the lock lists only for another disk layout, such as `clevis` on a non-FDE image. It is neither expected nor foreign, so it gets its own kind. | `warn` |
 | `held` | A locked package is on hold. It is reported, not judged. | `warn` |
 
 `allowForeign` entries are globs on the package name. With `verify.components`
@@ -1089,13 +1090,15 @@ lock nvke-node (resolute, snapshot 20261119T000000Z), arch amd64, layout lvm, ob
 fail missing    socat:amd64 1.8 locked
 fail drift      bash:amd64 5.3 installed, 5.2 locked
 fail foreign    snapd:amd64 2.68 installed
-1 missing, 1 drift, 0 incomplete, 1 foreign (0 allowed), 0 held; 2 expected, 3 installed; 3 would fail
+1 missing, 1 drift, 0 incomplete, 1 foreign (0 allowed), 0 other-layout, 0 held; 2 expected, 3 installed; 3 would fail
 ```
 
 With `--format json` the result is one object, the report, with
 `schemaVersion` `os.nvke.dev/verify-report/v1`, the `lock`, `series`, `snapshot`,
-`arch` and `layout` compared, the installed `streams`, the `findings` and a
-`summary` of counts. A breaking change to the shape moves `schemaVersion`.
+`arch` and `layout` compared, the installed `streams`, any `warnings`, the
+`findings` and a `summary` of counts. With `--spec`, a warning says when the
+lock's `metadata.spec` digest or series is not the spec's: the lock is stale for
+that spec, and the report compares against the wrong set. A breaking change to the shape moves `schemaVersion`.
 
 ### Exit codes
 
@@ -1119,8 +1122,11 @@ and writes no report, so a missing report is not a clean one.
 
 `nvke-os manifest --lock <lock>` adds `lockSha256` to each package the lock pins
 by digest, when the installed version is the locked one. A drifted package gets
-none, so the SBOM never names the hash of a deb that is not installed. When CI has a lock, `finish-image-sbom.py` copies those digests into
-the CycloneDX SBOM as SHA-256 `hashes` and records `nvke:lock-sha256-coverage`.
+none, so the SBOM never names the digest of a deb that is not installed. When CI
+has a lock, `finish-image-sbom.py` copies those digests into the CycloneDX SBOM as
+the component property `nvke:lock-sha256` and records `nvke:lock-sha256-coverage`.
+It is a property and not a CycloneDX `hash` on purpose: the lock names the deb apt
+chose, and dpkg's status cannot confirm that the installed bytes are that deb.
 A package built from the commit has no digest in the committed lock, so it gets
 none.
 

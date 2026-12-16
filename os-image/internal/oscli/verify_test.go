@@ -89,6 +89,20 @@ func TestVerifyCommandAppliesTheSpecPolicy(t *testing.T) {
 	require.Contains(t, stdout, "foreign")
 }
 
+func TestVerifyCommandWarnsWhenTheLockIsNotFromTheSpec(t *testing.T) {
+	root := writeRoot(t, verifyStatus)
+	lock := writeFile(t, "lock.yaml", verifyLock)
+	spec := filepath.Join("..", "..", "release", "26.04.yaml")
+
+	code, stdout, stderr := runVerify(t, "--root", root, "--lock", lock, "--spec", spec)
+	require.Equal(t, 0, code, stderr)
+	require.Contains(t, stdout, "warn the lock was resolved from spec")
+
+	code, stdout, stderr = runVerify(t, "--root", root, "--lock", lock)
+	require.Equal(t, 0, code, stderr)
+	require.NotContains(t, stdout, "resolved from spec", "without a spec there is nothing to compare the lock with")
+}
+
 func TestVerifyCommandJSON(t *testing.T) {
 	root := writeRoot(t, verifyStatus)
 	lock := writeFile(t, "lock.yaml", verifyLock)

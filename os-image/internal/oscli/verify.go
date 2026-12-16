@@ -97,7 +97,27 @@ func runVerify(c *cli.Context) error {
 	case err != nil:
 		return oserr.Wrap(oserr.CodeInternal, err, "comparing with the lock %s", lockPath)
 	}
+	if spec != nil {
+		report.Warnings = lockSpecWarnings(lock, spec)
+	}
 	return writeResult(c, report, verifyText(report))
+}
+
+// lockSpecWarnings names the ways the lock was not resolved from the spec it is
+// compared under. A stale lock gives a confident report against the wrong set,
+// so the report says so; it does not stop the comparison.
+func lockSpecWarnings(lock *release.Lock, spec *release.Release) []string {
+	var warnings []string
+	if lock.Metadata.Series != spec.Metadata.Series {
+		warnings = append(warnings, fmt.Sprintf("the lock is for series %s and the spec for %s", lock.Metadata.Series, spec.Metadata.Series))
+	}
+	switch digest, err := release.SpecDigest(spec); {
+	case err != nil:
+		warnings = append(warnings, fmt.Sprintf("cannot digest the spec to check the lock against it: %v", err))
+	case digest != lock.Metadata.Spec:
+		warnings = append(warnings, fmt.Sprintf("the lock was resolved from spec %s, not this spec (%s)", lock.Metadata.Spec, digest))
+	}
+	return warnings
 }
 
 // nativeArch is the architecture of dpkg itself, which every image holds and
@@ -120,12 +140,15 @@ func verifyText(r *verify.Report) string {
 		fmt.Fprintf(&b, ", layout %s", r.Layout)
 	}
 	b.WriteString(", observe mode\n")
+	for _, w := range r.Warnings {
+		fmt.Fprintf(&b, "warn %s\n", w)
+	}
 	for _, f := range r.Findings {
 		fmt.Fprintf(&b, "%-4s %-10s %s:%s%s\n", f.Severity, f.Kind, f.Package, f.Arch, findingDetail(f))
 	}
 	s := r.Summary
-	fmt.Fprintf(&b, "%d missing, %d drift, %d incomplete, %d foreign (%d allowed), %d held; %d expected, %d installed; %d would fail",
-		s.Missing, s.Drift, s.Incomplete, s.Foreign, s.AllowedForeign, s.Held, s.Expected, s.Installed, r.Failing())
+	fmt.Fprintf(&b, "%d missing, %d drift, %d incomplete, %d foreign (%d allowed), %d other-layout, %d held; %d expected, %d installed; %d would fail",
+		s.Missing, s.Drift, s.Incomplete, s.Foreign, s.AllowedForeign, s.OtherLayout, s.Held, s.Expected, s.Installed, r.Failing())
 	return b.String()
 }
 

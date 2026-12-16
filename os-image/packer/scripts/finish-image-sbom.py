@@ -19,6 +19,11 @@ from urllib.parse import parse_qs, urlsplit
 STATUS_PROPERTY = "nvke:dpkg:status"
 COVERAGE_PROPERTY = "nvke:license-coverage"
 LOCK_COVERAGE_PROPERTY = "nvke:lock-sha256-coverage"
+LOCK_SHA256_PROPERTY = "nvke:lock-sha256"
+# Exit status for a lock manifest that cannot be read, apart from 1 for an SBOM
+# that disagrees with dpkg: the build may go on without lock digests, never
+# without that check.
+EXIT_LOCK_UNREADABLE = 2
 UNKNOWN_LICENSE = "NOASSERTION"
 # dpkg states the SBOM excludes: dpkg does not count these as installed.
 ABSENT_STATES = {"not-installed", "config-files"}
@@ -79,21 +84,24 @@ def load_lock_hashes(text):
 
 
 def add_lock_hash(component, identity, lock_hashes):
-    """Add the lock's SHA-256 to a deb component; report whether it had one."""
+    """Record the lock's SHA-256 on a deb component; report whether it had one.
+
+    It is a property, not a CycloneDX hash: the lock names the deb apt chose, and
+    dpkg's status cannot confirm that the installed bytes are that deb. A rebuilt
+    deb with the same version would otherwise carry a digest that is not its own.
+    """
     digest = lock_hashes.get(identity)
     if digest is None:
         return False
-    hashes = component.setdefault("hashes", [])
-    if not any(h.get("alg") == "SHA-256" for h in hashes):
-        hashes.append({"alg": "SHA-256", "content": digest})
+    component.setdefault("properties", []).append({"name": LOCK_SHA256_PROPERTY, "value": digest})
     return True
 
 
 def finish(sbom, entries, lock_hashes=None):
     """Rewrite sbom in place from entries; return (covered, total, problems).
 
-    With lock_hashes, each deb component the lock pins by digest also gets a
-    SHA-256 hash, and the metadata records how many did.
+    With lock_hashes, each deb component the lock pins by digest also gets the
+    lock's SHA-256 as a property, and the metadata records how many did.
     """
     by_identity = {(entry["package"], entry.get("architecture", "")): entry for entry in entries}
     kept, removed, problems = [], set(), []
@@ -183,7 +191,7 @@ def main(argv=None):
             lock_hashes = load_lock_hashes(args.lock_hashes.read_text(encoding="utf-8"))
         except (OSError, ValueError, KeyError, TypeError) as error:
             print(f"::error::reading {args.lock_hashes}: {error}", file=sys.stderr)
-            return 1
+            return EXIT_LOCK_UNREADABLE
     covered, total, problems = finish(sbom, entries, lock_hashes)
     if problems:
         for problem in problems:

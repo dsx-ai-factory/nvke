@@ -190,11 +190,15 @@ class FinishImageSBOMTest(unittest.TestCase):
         )
         _, _, problems = FINISH.finish(sbom, entries, lock_hashes)
         self.assertEqual(problems, [])
-        hashes = {c["name"]: c.get("hashes") for c in sbom["components"]}
-        self.assertEqual(hashes["bash"], [{"alg": "SHA-256", "content": digest}])
-        self.assertEqual(hashes["tzdata"], [{"alg": "SHA-256", "content": "cd" * 32}])
-        self.assertIsNone(hashes["nvke-agent"], "built from the commit: the lock names no digest")
-        self.assertIsNone(hashes["zsh"], "not in the lock")
+        for c in sbom["components"]:
+            self.assertNotIn("hashes", c, "the lock's digest is not the installed bytes' hash")
+        digests = {
+            c["name"]: [p["value"] for p in c.get("properties", []) if p["name"] == FINISH.LOCK_SHA256_PROPERTY] for c in sbom["components"]
+        }
+        self.assertEqual(digests["bash"], [digest])
+        self.assertEqual(digests["tzdata"], ["cd" * 32])
+        self.assertEqual(digests["nvke-agent"], [], "built from the commit: the lock names no digest")
+        self.assertEqual(digests["zsh"], [], "not in the lock")
         coverage = [p["value"] for p in sbom["metadata"]["properties"] if p["name"] == FINISH.LOCK_COVERAGE_PROPERTY]
         self.assertEqual(coverage, ["2/4"])
 
@@ -202,6 +206,7 @@ class FinishImageSBOMTest(unittest.TestCase):
         sbom = {"components": [component("bash")]}
         FINISH.finish(sbom, FINISH.parse_status(stanza("bash", "install ok installed") + "\n"))
         self.assertNotIn("hashes", sbom["components"][0])
+        self.assertNotIn(FINISH.LOCK_SHA256_PROPERTY, [p["name"] for p in sbom["components"][0]["properties"]])
         names = [p["name"] for p in sbom["metadata"]["properties"]]
         self.assertNotIn(FINISH.LOCK_COVERAGE_PROPERTY, names)
 
@@ -222,7 +227,7 @@ class FinishImageSBOMTest(unittest.TestCase):
             bad.write_text("{not json", encoding="utf-8")
             with patch("sys.stderr", io.StringIO()):
                 code = FINISH.main(["--status", str(status), "--sbom", str(sbom), "--lock-hashes", str(bad)])
-            self.assertEqual(code, 1)
+            self.assertEqual(code, FINISH.EXIT_LOCK_UNREADABLE)
             self.assertEqual(sbom.read_text(encoding="utf-8"), original)
 
 

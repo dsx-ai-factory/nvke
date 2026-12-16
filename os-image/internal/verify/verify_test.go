@@ -166,6 +166,25 @@ func TestCompare(t *testing.T) {
 			},
 		},
 		{
+			name:   "a package locked only for another layout is reported, not silently known",
+			lock:   lock(lp("bash", "amd64", "5.2"), lp("clevis", "amd64", "20", layouts("lvm-luks"))),
+			status: []string{"bash 5.2", "clevis 20"},
+			opts:   verify.Options{Layout: "lvm"},
+			want:   []want{{verify.KindOtherLayout, verify.SeverityWarn, "clevis"}},
+		},
+		{
+			name:   "a package locked for another layout that is absent raises nothing",
+			lock:   lock(lp("bash", "amd64", "5.2"), lp("clevis", "amd64", "20", layouts("lvm-luks"))),
+			status: []string{"bash 5.2"},
+			opts:   verify.Options{Layout: "lvm"},
+		},
+		{
+			name:   "a package locked for this layout is not other-layout",
+			lock:   lock(lp("clevis", "amd64", "20", layouts("lvm-luks"))),
+			status: []string{"clevis 20"},
+			opts:   verify.Options{Layout: "lvm-luks"},
+		},
+		{
 			name:   "a held package at the locked version is reported, not failed",
 			lock:   lock(lp("kubelet", "amd64", "1.34.2-1.1")),
 			status: []string{"kubelet 1.34.2-1.1 hold ok installed"},
@@ -213,10 +232,11 @@ func TestCompare(t *testing.T) {
 			want:   []want{{verify.KindForeign, verify.SeverityFail, "libc6"}},
 		},
 		{
-			name:   "a layout-only package is not expected on another layout and is not foreign there",
+			name:   "a layout-only package is not expected on another layout and is not foreign there, but is reported",
 			lock:   lock(lp("lvm2", "amd64", "2.03"), lp("clevis", "amd64", "20", layouts("lvm-luks"))),
 			status: []string{"lvm2 2.03", "clevis 20"},
 			opts:   verify.Options{Layout: "lvm", Policy: failForeign},
+			want:   []want{{verify.KindOtherLayout, verify.SeverityWarn, "clevis"}},
 		},
 		{
 			name:   "a layout-only package is missing on its own layout",
