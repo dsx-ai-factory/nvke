@@ -1081,6 +1081,10 @@ apt would do: the lock is apt's own answer, so alternatives, virtual packages an
 set to `kubernetes: installed-stream`, a Kubernetes stream is expected only when
 one of its packages is installed, so an image carrying one Kubernetes stream is
 not held to the others.
+The cost of that rule: an image that lacks a whole stream, because none of its
+packages is installed, reports nothing for it. `installed-stream` cannot catch
+a stream that was dropped from the image entirely, and neither can the gate in
+#2214 while the policy is set that way.
 
 Severity says what the gate will do with a finding. In observe mode it is only a
 label, and the last line counts the findings that would fail.

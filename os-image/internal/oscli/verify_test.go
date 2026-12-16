@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dsx-ai-factory/nvke/os-image/internal/oscli"
+	"github.com/dsx-ai-factory/nvke/os-image/internal/release"
 	"github.com/dsx-ai-factory/nvke/os-image/internal/verify"
 )
 
@@ -192,4 +194,40 @@ func TestManifestJoinsTheLockSHA256(t *testing.T) {
 	code, _, stderr = run("--lock", lock, "--arch", "arm64")
 	require.Equal(t, 11, code)
 	require.Contains(t, stderr, "no packages for arm64")
+}
+
+// TestVerifyAgainstTheExampleLock reads the lock in the shape `nvke-os lock`
+// writes, with digests, sizes, filenames, layouts and streams, so a change to
+// the lock format that breaks the reader fails here and not on a node. The
+// image is the lock's own amd64 list, so the right comparison finds nothing.
+func TestVerifyAgainstTheExampleLock(t *testing.T) {
+	lockPath := filepath.Join("..", "..", "docs", "examples", "26.04.lock.yaml")
+	data, err := os.ReadFile(lockPath)
+	require.NoError(t, err)
+	lock, err := release.ParseLock(data)
+	require.NoError(t, err)
+
+	var status strings.Builder
+	var layoutOnly string
+	for _, p := range lock.Packages["amd64"] {
+		version := p.Version
+		if version == "" {
+			version = "0.0.0-built-from-commit"
+		}
+		fmt.Fprintf(&status, "Package: %s\nStatus: install ok installed\nArchitecture: %s\nVersion: %s\n\n", p.Name, p.Arch, version)
+		if len(p.Layouts) > 0 {
+			layoutOnly = p.Name
+		}
+	}
+	require.NotEmpty(t, layoutOnly, "the example lock has a layout-only package")
+	root := writeRoot(t, status.String())
+
+	code, stdout, stderr := runVerify(t, "--root", root, "--lock", lockPath, "--arch", "amd64", "--format", "json")
+	require.Equal(t, 0, code, stderr)
+	var report verify.Report
+	require.NoError(t, json.Unmarshal([]byte(stdout), &report))
+	require.Empty(t, report.Findings, "an image that is the lock's list matches it")
+	require.Equal(t, lock.Metadata.Series, report.Series)
+	require.Equal(t, lock.Inputs.Ubuntu.Snapshot, report.Snapshot)
+	require.Positive(t, report.Summary.Expected)
 }

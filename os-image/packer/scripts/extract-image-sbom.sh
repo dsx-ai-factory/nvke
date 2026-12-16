@@ -10,11 +10,13 @@
 # validated against the 1.6 schema. With NVKE_OS set to an nvke-os binary, its
 # manifest of the same dpkg database must agree with the SBOM's package count.
 # With NVKE_LOCK also set to a release lock, each package the lock pins by
-# digest gets that SHA-256 as a CycloneDX hash. A lock that cannot be read, or
-# holds nothing for the image's architecture, fails the run: a lock that was
-# asked for and silently ignored would leave the hashes off without a trace.
-# NVKE_LOCK_FAILURE=warn turns that failure into a warning and an SBOM without
-# hashes, for the observe-mode build that must not fail on the lock.
+# digest gets that SHA-256 as the component property nvke:lock-sha256 (a property,
+# not a CycloneDX hash: dpkg cannot confirm the installed bytes are the locked
+# deb). A lock that cannot be read, or holds nothing for the image's
+# architecture, fails the run: a lock that was asked for and silently ignored
+# would leave the digests off without a trace. NVKE_LOCK_FAILURE=warn turns
+# that failure into a warning and an SBOM without digests, for the observe-mode
+# build that must not fail on the lock.
 #
 # NVKE_VERIFY_REPORT, with NVKE_LOCK, also writes `nvke-os verify`'s JSON report
 # on the image's package database to that path. NVKE_SPEC supplies the verify
@@ -225,7 +227,7 @@ SYFT_FILE_METADATA_SELECTION=none syft scan "dir:${ROOT}" \
 # mode, as a warning the build goes on past.
 lock_problem() {
   if [[ "${NVKE_LOCK_FAILURE:-fail}" == "warn" ]]; then
-    echo "::warning::$1; the SBOM has no lock hashes" >&2
+    echo "::warning::$1; the SBOM has no lock digests" >&2
     return 0
   fi
   echo "::error::$1" >&2

@@ -210,10 +210,23 @@ class FinishImageSBOMTest(unittest.TestCase):
         names = [p["name"] for p in sbom["metadata"]["properties"]]
         self.assertNotIn(FINISH.LOCK_COVERAGE_PROPERTY, names)
 
-    def test_keeps_a_sha256_the_scanner_already_wrote(self):
-        sbom = {"components": [dict(component("bash"), hashes=[{"alg": "SHA-256", "content": "ef" * 32}])]}
-        FINISH.finish(sbom, FINISH.parse_status(stanza("bash", "install ok installed") + "\n"), {("bash", "amd64"): "ab" * 32})
-        self.assertEqual(sbom["components"][0]["hashes"], [{"alg": "SHA-256", "content": "ef" * 32}])
+    def finish_one(self, scanner_hash, lock_digest):
+        sbom = {"components": [dict(component("bash"), hashes=[{"alg": "SHA-256", "content": scanner_hash}])]}
+        with patch("sys.stderr", io.StringIO()):
+            FINISH.finish(sbom, FINISH.parse_status(stanza("bash", "install ok installed") + "\n"), {("bash", "amd64"): lock_digest})
+        component_ = sbom["components"][0]
+        self.assertEqual(component_["hashes"], [{"alg": "SHA-256", "content": scanner_hash}], "the scanner's hash is never replaced")
+        return {p["name"]: p["value"] for p in component_["properties"]}
+
+    def test_flags_a_scanner_sha256_that_is_not_the_locks(self):
+        properties = self.finish_one("ef" * 32, "ab" * 32)
+        self.assertEqual(properties[FINISH.LOCK_SHA256_PROPERTY], "ab" * 32)
+        self.assertEqual(properties[FINISH.LOCK_MISMATCH_PROPERTY], "true")
+
+    def test_a_scanner_sha256_equal_to_the_locks_is_not_flagged(self):
+        properties = self.finish_one("ab" * 32, "ab" * 32)
+        self.assertEqual(properties[FINISH.LOCK_SHA256_PROPERTY], "ab" * 32)
+        self.assertNotIn(FINISH.LOCK_MISMATCH_PROPERTY, properties)
 
     def test_main_refuses_an_unreadable_lock_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:

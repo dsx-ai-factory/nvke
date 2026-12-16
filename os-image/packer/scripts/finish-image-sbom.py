@@ -20,6 +20,7 @@ STATUS_PROPERTY = "nvke:dpkg:status"
 COVERAGE_PROPERTY = "nvke:license-coverage"
 LOCK_COVERAGE_PROPERTY = "nvke:lock-sha256-coverage"
 LOCK_SHA256_PROPERTY = "nvke:lock-sha256"
+LOCK_MISMATCH_PROPERTY = "nvke:lock-sha256-mismatch"
 # Exit status for a lock manifest that cannot be read, apart from 1 for an SBOM
 # that disagrees with dpkg: the build may go on without lock digests, never
 # without that check.
@@ -84,17 +85,25 @@ def load_lock_hashes(text):
 
 
 def add_lock_hash(component, identity, lock_hashes):
-    """Record the lock's SHA-256 on a deb component; report whether it had one.
+    """Record the lock's SHA-256 on a deb component; return the digest or None.
 
     It is a property, not a CycloneDX hash: the lock names the deb apt chose, and
     dpkg's status cannot confirm that the installed bytes are that deb. A rebuilt
     deb with the same version would otherwise carry a digest that is not its own.
+    A SHA-256 the scanner already wrote is left alone; when it differs from the
+    lock's, the component is marked, because that is evidence the installed deb
+    is not the locked one.
     """
     digest = lock_hashes.get(identity)
     if digest is None:
-        return False
-    component.setdefault("properties", []).append({"name": LOCK_SHA256_PROPERTY, "value": digest})
-    return True
+        return None
+    properties = component.setdefault("properties", [])
+    properties.append({"name": LOCK_SHA256_PROPERTY, "value": digest})
+    own = {h.get("content") for h in component.get("hashes", []) if h.get("alg") == "SHA-256"}
+    if own and digest not in own:
+        properties.append({"name": LOCK_MISMATCH_PROPERTY, "value": "true"})
+        print(f"::warning::{identity[0]}:{identity[1]} has a SHA-256 in the SBOM that is not the lock's", file=sys.stderr)
+    return digest
 
 
 def finish(sbom, entries, lock_hashes=None):
