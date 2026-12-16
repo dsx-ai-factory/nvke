@@ -39,7 +39,7 @@ on:
       - "agent/pkg/agent/proto/node_agent.proto"
       - "controller/internal/temporal/activities/configure_open_vswitch.go"
       - "controller/internal/temporal/workflows/provision_node.go"
-      - "controller/test/e2e/**"
+      - "test/e2e/**"
       # Without these, a change to the lane's own definition or its gate does
       # not run it.
       - .github/workflows/nico-vms-e2e.yml

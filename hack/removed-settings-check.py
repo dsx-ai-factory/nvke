@@ -51,7 +51,7 @@ ALLOWED = {
     # setting. The script was not part of #1399.
     ("controller/scripts/cwe-to-platform-crs.sh", "CWE_API_URL"),
     # A test that asserts nvkectl's bootstrap does not set the old name.
-    ("controller/test/e2e/internal/site/spec_test.go", "CWE_IMAGE"),
+    ("test/e2e/internal/site/spec_test.go", "CWE_IMAGE"),
 }
 
 

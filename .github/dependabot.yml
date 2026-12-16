@@ -4,7 +4,7 @@ version: 2
 updates:
   # Go modules anywhere in the tree. This is a nested multi-module monorepo
   # (agent, controller, controller/api, controller/nico-sim,
-  # controller/test/e2e, controller/hack/*, ...), so the recursive "/**/*" glob
+  # test/e2e, controller/hack/*, ...), so the recursive "/**/*" glob
   # is required — "/*" only matches depth-1 dirs and would miss the nested modules.
   # New components with their own go.mod are picked up automatically.
   - package-ecosystem: gomod
@@ -34,7 +34,7 @@ updates:
       #
       #   k8s.io/api | dependency_file_not_resolvable
       #     go: finding module for package k8s.io/api/autoscaling/v2beta1
-      #     github.com/dsx-ai-factory/nvke/controller/test/e2e/internal/kube imports
+      #     github.com/dsx-ai-factory/nvke/test/e2e/internal/kube imports
       #       k8s.io/client-go/kubernetes/scheme imports
       #       k8s.io/api/autoscaling/v2beta1
       kubernetes:

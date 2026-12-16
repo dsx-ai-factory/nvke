@@ -118,7 +118,7 @@ is the drift this is here to catch.
 | `holds tests and compiles, but reaches no coverage profile` | The module's test target never reached that package. |
 | `waives <dir>, which no longer exists` | A stale waiver, which keeps a suite excluded long after the reason is gone. |
 
-A package of nothing but `_test.go` files — `controller/test/e2e` itself,
+A package of nothing but `_test.go` files — `test/e2e` itself,
 `os-image/files/test`, `controller/hack/capd-kindest-node` — is exempt from the
 profile checks. It has no statements of its own for coverage to attribute, so it
 cannot appear in a profile however thoroughly it runs. It is still compiled and

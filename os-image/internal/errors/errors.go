@@ -14,7 +14,10 @@
 //	20-29  Build / verify                            (none yet)
 //	30-31  Retryable / transient                     unavailable 30, timeout 31
 //	32-39  Reserved                                  (none yet)
-//	40-59  Release / repository                      repository 40
+//	40-59  Release / repository                      repository 40, lock-stale 41,
+//	                                                 snapshot-expired 42, lock-unresolvable 43,
+//	                                                 lock-schema 44, input-moved 45,
+//	                                                 lock-conflict 46, input-missing 48
 package errors
 
 import (
@@ -44,18 +47,41 @@ const (
 	// CodeRepository is a failure building, signing or writing an apt
 	// repository from input that was accepted.
 	CodeRepository Code = "NVKE-OS-E-REPOSITORY"
+	// CodeLockStale is a committed lock that no longer matches its spec or a
+	// fresh resolution.
+	CodeLockStale Code = "NVKE-OS-E-LOCK-STALE"
+	// CodeSnapshotExpired is a snapshot the archive no longer serves.
+	CodeSnapshotExpired Code = "NVKE-OS-E-SNAPSHOT-EXPIRED"
+	// CodeLockUnresolvable is a request apt cannot satisfy.
+	CodeLockUnresolvable Code = "NVKE-OS-E-LOCK-UNRESOLVABLE"
+	// CodeLockSchema is a malformed lock, or one of an unknown major version.
+	CodeLockSchema Code = "NVKE-OS-E-LOCK-SCHEMA"
+	// CodeInputMoved is a pinned input that no longer matches its pin.
+	CodeInputMoved Code = "NVKE-OS-E-INPUT-MOVED"
+	// CodeLockConflict is a package resolved two ways, or a name two sources
+	// provide that the spec does not settle.
+	CodeLockConflict Code = "NVKE-OS-E-LOCK-CONFLICT"
+	// CodeInputMissing is a spec input that is not on disk.
+	CodeInputMissing Code = "NVKE-OS-E-INPUT-MISSING"
 )
 
 // exitCodes is the frozen Code to exit-status map. TestExitCodeContract
 // snapshots it.
 var exitCodes = map[Code]int{
-	CodeInternal:    1,
-	CodeUsage:       2,
-	CodeUnsupported: 10,
-	CodeInput:       11,
-	CodeUnavailable: 30,
-	CodeTimeout:     31,
-	CodeRepository:  40,
+	CodeInternal:         1,
+	CodeUsage:            2,
+	CodeUnsupported:      10,
+	CodeInput:            11,
+	CodeUnavailable:      30,
+	CodeTimeout:          31,
+	CodeRepository:       40,
+	CodeLockStale:        41,
+	CodeSnapshotExpired:  42,
+	CodeLockUnresolvable: 43,
+	CodeLockSchema:       44,
+	CodeInputMoved:       45,
+	CodeLockConflict:     46,
+	CodeInputMissing:     48,
 }
 
 // retryable marks the codes a caller may retry unchanged.
@@ -63,7 +89,11 @@ var retryable = map[Code]bool{CodeUnavailable: true, CodeTimeout: true}
 
 // AllCodes lists every declared Code in exit-status order. Go cannot enumerate
 // a const block, so a new Code is added here as well as to exitCodes.
-var AllCodes = []Code{CodeInternal, CodeUsage, CodeUnsupported, CodeInput, CodeUnavailable, CodeTimeout, CodeRepository}
+var AllCodes = []Code{
+	CodeInternal, CodeUsage, CodeUnsupported, CodeInput, CodeUnavailable, CodeTimeout,
+	CodeRepository, CodeLockStale, CodeSnapshotExpired, CodeLockUnresolvable, CodeLockSchema,
+	CodeInputMoved, CodeLockConflict, CodeInputMissing,
+}
 
 // Error is a coded, wrappable error.
 type Error struct {

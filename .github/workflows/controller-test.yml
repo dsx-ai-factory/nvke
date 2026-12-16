@@ -10,7 +10,7 @@
 #
 # Not covered by the test job, deliberately:
 # controller/hack/capd-reboot-controller has no _test.go files at all. The root
-# controller/test/e2e package mixes ordinary unit tests with TestE2E, which
+# test/e2e package mixes ordinary unit tests with TestE2E, which
 # needs a live cluster in KUBECONFIG; the job below skips only TestE2E.
 #
 # The `compile` job below covers those heavier suites in the one way a pull
@@ -45,6 +45,7 @@ on:
     branches: [main]
     paths:
       - 'controller/**'
+      - 'test/e2e/**'
       - 'auth/**'
       - 'bootstrap/**'
       - 'cli/**'
@@ -123,7 +124,7 @@ jobs:
           # internal unit tests. Skip only TestE2E so every current and future
           # root-package unit test runs without needing an allowlist. That is
           # how the bare-binary fixture-path regression is caught cheaply.
-          - module: controller/test/e2e
+          - module: test/e2e
             run: make test
     steps:
       - name: Checkout
@@ -178,7 +179,7 @@ jobs:
   # `go build ./...` does not cover this. It ignores _test.go entirely, and
   # ignores any file behind a build tag nothing sets. So:
   #
-  #   - controller/test/e2e is a separate module of test files with no
+  #   - test/e2e is a separate module of test files with no
   #     non-test package. The unit job above compiles the root package and runs
   #     everything except the live TestE2E entrypoint; vet keeps an explicit
   #     compile-only assertion for the whole suite.
@@ -205,10 +206,10 @@ jobs:
       matrix:
         include:
           - name: test/e2e
-            dir: controller/test/e2e
+            dir: test/e2e
             run: go vet ./...
           - name: test/e2e OIDC acceptance
-            dir: controller/test/e2e
+            dir: test/e2e
             gowork: "off"
             tags: oidc_acceptance
             run: GOWORK=off go test -c -tags oidc_acceptance -o /tmp/oidc-acceptance.test .

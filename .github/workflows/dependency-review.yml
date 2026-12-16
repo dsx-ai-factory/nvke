@@ -60,7 +60,7 @@ jobs:
       #
       # Every module is in it -- agent, cli, cluster-api-provider-provisioned,
       # controller, controller/api, controller/hack/capd-reboot-controller,
-      # controller/nico-sim, controller/test/e2e, os-image -- so this check is
+      # controller/nico-sim, test/e2e, os-image -- so this check is
       # covering and not merely configured. vendor/ and go.sum contribute
       # nothing: zero entries match either.
       #

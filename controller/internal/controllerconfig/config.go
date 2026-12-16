@@ -887,9 +887,9 @@ func validateDiscoveryURL(issuerURL, discoveryURL string) error {
 // regenerates that config. Gate: tenantaccess.pruneLegacyRBAC has run on every
 // site, so that no platform-owned RBAC still carries the nke: name once a
 // fleet-wide provider may mint nke: usernames and groups.
-// cli/internal/bootstrap/sitespec and controller/test/e2e/internal/oidc each
+// cli/internal/bootstrap/sitespec and test/e2e/internal/oidc each
 // keep their own copy of this list, and
-// controller/test/e2e/internal/oidc/testdata/auth-config.yaml pins the
+// test/e2e/internal/oidc/testdata/auth-config.yaml pins the
 // generated rules, so all three move with it.
 func ReservedIdentityPrefixes() []string {
 	return []string{"system:", "kubeadm:", "nke:", "nvke:", "nvidia:"}

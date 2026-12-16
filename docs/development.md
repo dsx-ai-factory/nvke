@@ -85,10 +85,10 @@ the issue or design discussion.
 Use real hardware when a simulation cannot reproduce the dependency.
 Use the [qualification guide](qualification/overview.md) for the existing hardware workflow.
 
-Use the existing [E2E suite](../controller/test/e2e/README.md#adding-new-tests)
+Use the existing [E2E suite](../test/e2e/README.md#adding-new-tests)
 and [simulator setup](../controller/nico-sim/README.md#selecting-a-backend).
 Add or extend a scenario that exercises the changed operation.
-The [core PR suites](../controller/test/e2e/README.md#useful-ginkgo-cli-commands)
+The [core PR suites](../test/e2e/README.md#useful-ginkgo-cli-commands)
 cover creation, readiness, deletion, and access cleanup.
 Run the relevant scenario explicitly when the change falls outside that coverage.
 

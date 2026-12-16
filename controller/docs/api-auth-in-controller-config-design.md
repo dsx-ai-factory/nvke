@@ -27,8 +27,8 @@ Every fleet site has the same shape: one issuer, `local-kubernetes`, the managem
 Outside the controller, these read the configuration:
 
 - `nvkectl` (`cli/internal/auth/source.go`) treats a missing `nke-auth-config` as "authentication off" and mints a ServiceAccount token for `audiences[0]` of its `auth.yaml` otherwise.
-- The e2e suite's token helper (`controller/test/e2e/internal/authtoken`) reads the audiences from `nke-auth-config` the same way.
-- The e2e suite's `detectAuthnEnforcement` (`controller/test/e2e/authn_test.go`) treats a missing `AUTH_CONFIG_PATH` on the controller Deployment as "authentication off", and reads `permissiveMode` from `nvke-controller-config` otherwise.
+- The e2e suite's token helper (`test/e2e/internal/authtoken`) reads the audiences from `nke-auth-config` the same way.
+- The e2e suite's `detectAuthnEnforcement` (`test/e2e/authn_test.go`) treats a missing `AUTH_CONFIG_PATH` on the controller Deployment as "authentication off", and reads `permissiveMode` from `nvke-controller-config` otherwise.
 - `hack/nvke-token.sh` and `hack/nvke-auth-demo.sh` read `AUTH_CONFIG_PATH` from the Deployment the same way.
 
 ## Goals

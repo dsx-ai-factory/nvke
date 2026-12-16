@@ -22,7 +22,7 @@ but no NVIDIA credentials.
 | `controller/k8s-apis` | yes | Kubernetes API types for the release CRDs |
 | `controller/hack/capd-reboot-controller` | yes | CAPD test helper |
 | `controller/nico-sim` | yes | local NICo simulator |
-| `controller/test/e2e` | yes | end-to-end tests |
+| `test/e2e` | yes | end-to-end tests |
 | `os-image` | yes | node-image tooling |
 | `release` | yes | release qualification tooling |
 

@@ -28,7 +28,7 @@ const testGridMessageLimit = 140
 // failureCauseProperty names the test-case property that carries a failure's
 // cause: the text of the error the failing assertion was about. The e2e suite
 // records it as a Ginkgo report entry when an assertion fails
-// (controller/test/e2e/failure_format_test.go), and Ginkgo's JUnit reporter
+// (test/e2e/failure_format_test.go), and Ginkgo's JUnit reporter
 // writes each report entry as a property holding its JSON-encoded value.
 const failureCauseProperty = "failure-cause"
 

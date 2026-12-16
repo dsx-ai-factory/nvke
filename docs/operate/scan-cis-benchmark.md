@@ -18,14 +18,14 @@ This page describes how to scan a cluster with kube-bench and judge the result a
 
    ```bash
    NVKE_CIS_SITE_SCAN=true KUBECONFIG=<KUBECONFIG> \
-     go test -C controller/test/e2e -run '^TestE2E$' -timeout 30m . \
+     go test -C test/e2e -run '^TestE2E$' -timeout 30m . \
      -args -ginkgo.label-filter=cis-site -e2e.artifacts-dir=<RESULTS_DIR>
    ```
 
    - `<KUBECONFIG>`: the absolute path to the cluster's kubeconfig.
    - `<RESULTS_DIR>`: the absolute path to a directory for the results, such as `/tmp/cis-scan`.
 
-   Both paths must be absolute, because `go test -C` runs the scan from `controller/test/e2e` and a relative path resolves from there.
+   Both paths must be absolute, because `go test -C` runs the scan from `test/e2e` and a relative path resolves from there.
 
    The scan runs only when `NVKE_CIS_SITE_SCAN` is `true`, so it only scans the cluster you point it at. `go test` exits with `0` when the cluster passes, and with a non-zero status when it does not. Without `NVKE_CIS_SITE_SCAN=true`, `go test` also exits with `0`, but skips the scan and writes no summary, so the next step is how you confirm the scan ran. The scan does not clear `<RESULTS_DIR>`, so use a new, empty directory for each scan: a summary left by an earlier scan would look like this one's.
 

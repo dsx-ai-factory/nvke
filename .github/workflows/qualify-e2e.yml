@@ -1554,7 +1554,7 @@ jobs:
             if [ "${DRY_RUN}" != "true" ]; then
               echo
               echo "--- e2e-config.yaml (what the suite reads) ---"
-              cat controller/test/e2e/e2e-config.yaml
+              cat test/e2e/e2e-config.yaml
             fi
           } | tee "${OUT}"
 
@@ -1628,7 +1628,7 @@ jobs:
           set -Eeuo pipefail
           go run ./release/cmd/qualify result \
             --plan plan.json \
-            --report controller/test/e2e/qualify-e2e.report.json \
+            --report test/e2e/qualify-e2e.report.json \
             --combination "${{ matrix.combination }}" \
             --stream "${{ matrix.stream }}" \
             --started-at "${{ steps.start-time.outputs.started-at }}" \
@@ -1662,7 +1662,7 @@ jobs:
           set -Eeuo pipefail
           go run ./release/cmd/qualify publish \
             --result qualify-result.json \
-            --junit controller/test/e2e/qualify-e2e.junit.xml \
+            --junit test/e2e/qualify-e2e.junit.xml \
             --stream "${{ matrix.stream }}"
 
       # Reply in the thread restored by "Announce that the stream started".
@@ -1680,14 +1680,14 @@ jobs:
         run: |
           go run ./release/cmd/notify performance \
             --state-dir "${RUNNER_TEMP}/notify-state" \
-            --report controller/test/e2e/qualify-e2e.report.json \
-            --result qualify-result.json controller/test/e2e/kaps-bench-results.tar.gz
+            --report test/e2e/qualify-e2e.report.json \
+            --result qualify-result.json test/e2e/kaps-bench-results.tar.gz
 
       # kaps-insight, the scale team's reader of kaps-bench results, explains
       # each run the suite archived in kaps-bench-results.tar.gz: the KPI
       # verdict, and for a check that failed, what in the code under test
       # could have moved it. One folder per run it could review in
-      # controller/test/e2e/kaps-insight/, and each summary.md in the job
+      # test/e2e/kaps-insight/, and each summary.md in the job
       # summary. qualify-e2e.sh says how; this says when and with what.
       #
       # Advice, never a gate. The script carries on past a run it cannot
@@ -1751,7 +1751,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          note="$(go run ./release/cmd/qualify review-note controller/test/e2e/kaps-insight)"
+          note="$(go run ./release/cmd/qualify review-note test/e2e/kaps-insight)"
           [ -z "${note}" ] || printf '%s\n' "${note}" >> "${GITHUB_OUTPUT}"
 
       - name: Announce the kaps-insight review
@@ -1810,15 +1810,15 @@ jobs:
         with:
           name: forge-site-${{ env.SITE_STAGE }}-${{ matrix.stream }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            controller/test/e2e/qualify-e2e.log
-            controller/test/e2e/qualify-e2e.junit.xml
-            controller/test/e2e/nvkectl-diagnostics.tar.gz
-            controller/test/e2e/tenant-diagnostics.json
-            controller/test/e2e/site-cluster-state.txt
-            controller/test/e2e/kaps-bench-results.tar.gz
-            controller/test/e2e/kaps-insight/*/summary.md
-            controller/test/e2e/kaps-insight/*/junit.xml
-            controller/test/e2e/site-bundle*
+            test/e2e/qualify-e2e.log
+            test/e2e/qualify-e2e.junit.xml
+            test/e2e/nvkectl-diagnostics.tar.gz
+            test/e2e/tenant-diagnostics.json
+            test/e2e/site-cluster-state.txt
+            test/e2e/kaps-bench-results.tar.gz
+            test/e2e/kaps-insight/*/summary.md
+            test/e2e/kaps-insight/*/junit.xml
+            test/e2e/site-bundle*
             qualify-result.json
             ${{ runner.temp }}/run-inputs.txt
             ${{ runner.temp }}/tbot.log

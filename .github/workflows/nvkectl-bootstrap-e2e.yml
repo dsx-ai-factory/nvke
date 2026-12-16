@@ -81,6 +81,8 @@ on:
       - '!controller/hack/capd-reboot-controller/**'
       - '!controller/deploy/capd-e2e/**'
       - '!controller/hack/dsx-identity-exchange-mock/**'
+      # The CIS scan this lane runs is a spec of the e2e suite.
+      - 'test/e2e/**'
       - 'auth/**'
       # The provisioned suite installs the site's stack from deploy/nico.
       - 'deploy/**'

@@ -5,7 +5,7 @@ client, server and model types generated from it.
 
 It is a Go module of its own so that a consumer can depend on the API types
 without pulling in the engine and everything the engine needs. It is imported by
-`controller`, `cli` and `controller/test/e2e`.
+`controller`, `cli` and `test/e2e`.
 
 ## What is written by hand, and what is generated
 
@@ -250,7 +250,7 @@ The authored tests in this module cover the stdlib OIDC issuer under
 `testutil/oidc`, which the controller reference and end-to-end suites share.
 `make test` runs those tests and compiles the generated API package. It does not
 catch a break in generated Go consumers, so build `controller`, `cli` and
-`controller/test/e2e` too before opening a pull request. A break in the contract
+`test/e2e` too before opening a pull request. A break in the contract
 is `api-compat-check`'s job, and that check runs from `controller/`.
 
 There is no `fmt` target, on purpose. Formatting the generated files belongs to
