@@ -7,17 +7,22 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -287,7 +292,7 @@ func TestPublishHelpListsEveryFlag(t *testing.T) {
 	exit, stdout, stderr := fx.run(context.Background(), []string{"nvke-os", "publish", "--help"})
 
 	require.Equal(t, 0, exit, "stderr=%q", stderr)
-	for _, flag := range []string{"--debs", "--out", "--version", "--arch", "--packages-dir", "--k8s-versions", "--calico-versions", "--ovn-streams", "--format"} {
+	for _, flag := range []string{"--debs", "--out", "--version", "--arch", "--packages-dir", "--k8s-versions", "--calico-versions", "--ovn-streams", "--lock", "--cache", "--format"} {
 		require.Contains(t, stdout, flag)
 	}
 }
@@ -313,6 +318,7 @@ func TestPublishUsage(t *testing.T) {
 		usageCase{"bad --arch", func(fx *publishFixture) []string { return setFlag(fx.args(), "--arch", "x86_64") }},
 		usageCase{"bad --format", func(fx *publishFixture) []string { return fx.args("--format", "yaml") }},
 		usageCase{"a stray argument", func(fx *publishFixture) []string { return fx.args("extra") }},
+		usageCase{"--cache without --lock", func(fx *publishFixture) []string { return fx.args("--cache", fx.out+"-cache") }},
 	)
 
 	for _, tc := range tests {
@@ -639,6 +645,79 @@ func TestPublishErrors(t *testing.T) {
 				_, err := os.Lstat(fx.out)
 				require.ErrorIs(t, err, fs.ErrNotExist)
 			}
+		})
+	}
+}
+
+// lockYAML is a lock that lists the fixture's amd64 main debs and one Ubuntu
+// package, bash, served from archive with the given sha256.
+func lockYAML(archive, sum string) string {
+	return `apiVersion: nvke.dev/v1
+kind: Lock
+inputs:
+  ubuntu: {archive: "` + archive + `", snapshot: "20260101T000000Z"}
+packages:
+  amd64:
+    - {name: bash, arch: amd64, version: "1", origin: ubuntu, size: 4, sha256: "` + sum + `", filename: pool/bash.deb}
+    - {name: nvke-agent, arch: amd64, origin: local/nvke}
+    - {name: nvke-cni-calico-manifests-0.81.1, arch: amd64, origin: lock/cni-calico}
+    - {name: nvke-cni-calico-manifests-0.82.1, arch: amd64, origin: lock/cni-calico}
+    - {name: spire-agent, arch: amd64, origin: lock/spire-agent}
+`
+}
+
+// --lock fetches the locked Ubuntu debs into main, and each way it fails has
+// its own exit status.
+func TestPublishLock(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/20260101T000000Z/pool/bash.deb" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("bash"))
+	}))
+	t.Cleanup(srv.Close)
+	sum := sha256.Sum256([]byte("bash"))
+	good := hex.EncodeToString(sum[:])
+
+	tests := []struct {
+		name     string
+		lock     string
+		wantExit int
+		wantCode string
+	}{
+		{name: "the locked set", lock: lockYAML(srv.URL, good)},
+		{name: "a checksum mismatch", lock: lockYAML(srv.URL, strings.Repeat("0", 64)), wantExit: 47, wantCode: "NVKE-OS-E-CHECKSUM"},
+		{name: "a missing lock", wantExit: 48, wantCode: "NVKE-OS-E-INPUT-MISSING"},
+		{name: "a lock of another kind", lock: "apiVersion: nvke.dev/v1\nkind: Release\n", wantExit: 44, wantCode: "NVKE-OS-E-LOCK-SCHEMA"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newPublishFixture(t, allDebs("amd64"), fakes{})
+			fx.deps.RetryWait = time.Millisecond
+			lock := filepath.Join(t.TempDir(), "26.04.lock.yaml")
+			if tc.lock != "" {
+				require.NoError(t, os.WriteFile(lock, []byte(tc.lock), 0o644))
+			}
+
+			exit, stdout, stderr := fx.run(context.Background(), fx.args("--lock", lock, "--format", "json"))
+
+			require.Equal(t, tc.wantExit, exit, "stderr=%q", stderr)
+			if tc.wantExit != 0 {
+				require.Contains(t, stderr, tc.wantCode)
+				_, err := os.Lstat(fx.out)
+				require.ErrorIs(t, err, fs.ErrNotExist)
+				return
+			}
+			var got struct {
+				Components struct{ Main []struct{ Package string } } `json:"components"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+			var main []string
+			for _, d := range got.Components.Main {
+				main = append(main, d.Package)
+			}
+			require.Equal(t, []string{"bash", "nvke-agent", "nvke-cni-calico-manifests-0.81.1", "nvke-cni-calico-manifests-0.82.1", "spire-agent"}, main)
 		})
 	}
 }

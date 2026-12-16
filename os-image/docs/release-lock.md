@@ -238,8 +238,8 @@ Steps 3 and 4 still cover every architecture.
 `nvke-os lock` keeps the pinned snapshot. Only `--snapshot <id>` moves it, so a
 spec edit never drags in upstream churn.
 
-**Exit codes (41–48).** 40 is publish's `REPOSITORY`, and 47 is reserved for
-publish.
+**Exit codes (41–48).** 40 is publish's `REPOSITORY`, and 47 is publish's
+too.
 
 | Exit | Code | When |
 |---|---|---|
@@ -346,6 +346,10 @@ nvke-os render --spec os-image/release/26.04.yaml --version "$(git describe --ta
   are not exactly the rendered packages (by name: they carry no version until
   the lock is sealed), is `LOCK-STALE` (41): relock first.
   A missing lock is `INPUT-MISSING` (48), and a missing nfpm `INPUT` (11).
+
+`nvke-os publish --lock` then puts the rendered debs, our locked debs and every
+locked Ubuntu package into the suite's `main`, and nothing else (see the
+README's "The locked set").
 
 Tests compare each control file with a golden file under
 `internal/render/testdata`, render twice to compare bytes, and, in the
