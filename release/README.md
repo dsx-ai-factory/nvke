@@ -213,9 +213,10 @@ place the versions come from.
 
 When qualification notifications are enabled, `notify performance` replies
 in the existing thread for each archived kaps-bench run before kaps-insight
-reviews it. A pass requires both successful execution and a passing KPI
-verdict. Missing KPIs (`kpi_missing`) are incomplete. Execution failures and
-failed verdicts are failures. Neither notification delivery nor the review gates the stream.
+reviews it. A pass requires a passing recipe spec in the Ginkgo report,
+successful execution and a passing KPI verdict. Missing KPIs (`kpi_missing`) are incomplete. Execution failures and
+failed verdicts are failures. Unconfirmed passes are incomplete. Neither
+notification delivery nor the review gates the stream.
 
 Optional Actions secrets supply HTTPS links. Keep credentials out of the URLs.
 

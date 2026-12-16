@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onsi/ginkgo/v2/types"
 	"github.com/spf13/cobra"
 
 	"github.com/dsx-ai-factory/nvke/release/internal/notify"
@@ -50,7 +51,7 @@ type performanceRun struct {
 }
 
 func performanceCmd() *cobra.Command {
-	var stateDir, resultFile string
+	var stateDir, resultFile, reportFile string
 	cmd := &cobra.Command{
 		Use:   "performance ARCHIVE",
 		Short: "Reply in the qualification thread for each kaps-bench run",
@@ -85,9 +86,10 @@ func performanceCmd() *cobra.Command {
 				result = &qualification.Result{}
 			}
 			ctx := githubctx.Collect(os.Getenv)
+			specs := recipeSpecs(reportFile)
 			return readPerformance(f, func(run performanceRun) {
 				data := notify.Data{Context: ctx, Event: run.fields(result)}
-				sent, err := n.Trigger(cmd.Context(), "qualification:performance-"+run.outcome(), data, key)
+				sent, err := n.Trigger(cmd.Context(), "qualification:performance-"+run.outcome(specs), data, key)
 				if err != nil || sent.Posted == 0 {
 					warn(cmd, "could not deliver a performance result")
 				}
@@ -95,6 +97,7 @@ func performanceCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&stateDir, "state-dir", defaultStateAt, "directory with the saved Slack thread")
+	cmd.Flags().StringVar(&reportFile, "report", "", "Ginkgo JSON report for recipe execution outcomes")
 	cmd.Flags().StringVar(&resultFile, "result", "qualify-result.json", "qualification result for this stream")
 	return cmd
 }
@@ -154,16 +157,54 @@ func (r performanceRun) failedAt(stage string) bool {
 	return r.FailureStage == stage || strings.Contains(r.Error, "; "+stage+": ")
 }
 
-func (r performanceRun) outcome() string {
+// A command can fail after writing successful local metadata. Match its
+// Ginkgo interval because the recipe path and metadata name may differ.
+func recipeSpecs(file string) []types.SpecReport {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var reports []struct {
+		SpecReports []struct {
+			LeafNodeText       string
+			State              types.SpecState
+			StartTime, EndTime time.Time
+		}
+	}
+	if json.NewDecoder(f).Decode(&reports) != nil || len(reports) == 0 {
+		return nil
+	}
+	var specs []types.SpecReport
+	for _, spec := range reports[0].SpecReports {
+		if strings.HasPrefix(spec.LeafNodeText, "runs kaps-bench recipe ") {
+			specs = append(specs, types.SpecReport{State: spec.State, StartTime: spec.StartTime, EndTime: spec.EndTime})
+		}
+	}
+	return specs
+}
+
+func (r performanceRun) outcome(specs []types.SpecReport) string {
+	start, _ := time.Parse(time.RFC3339Nano, r.Started)
+	var passed bool
+	for _, spec := range specs {
+		if start.IsZero() || start.Before(spec.StartTime) || start.After(spec.EndTime) {
+			continue
+		}
+		if spec.State.Is(types.SpecStateFailureStates) {
+			return "failed"
+		}
+		passed = passed || spec.State == types.SpecStatePassed
+	}
 	switch {
-	case r.Prepare.TeardownFailed > 0 || r.failedAt("publish") || r.failedAt("teardown") || r.failedAt("canceled"):
+	case r.Prepare.TeardownFailed > 0 || r.failedAt("publish") || r.failedAt("teardown") || r.failedAt("canceled") || r.failedAt("preflight"):
 		return "failed"
 	// kaps-bench marks missing KPIs as failed even with --non-blocking.
 	case r.FailureStage == "kpi_missing" && r.Verdict.Result == "incomplete":
 		return "incomplete"
 	case r.Status == "failed" || r.Verdict.Result == "fail":
 		return "failed"
-	case r.Status == "success" && r.Verdict.Result == "pass":
+	case passed && r.Status == "success" && r.Verdict.Result == "pass":
 		return "passed"
 	default:
 		return "incomplete"
@@ -207,7 +248,7 @@ func (r performanceRun) fields(result *qualification.Result) map[string]string {
 	if r.ID == "" {
 		return fields
 	}
-	if u := dashboard("KAPS_KPI_DASHBOARD_URL"); u != nil && slices.Contains([]string{"pass", "fail", "incomplete"}, r.Verdict.Result) {
+	if u := dashboard("KAPS_KPI_DASHBOARD_URL"); u != nil && r.Published["evaluate"] > 0 && slices.Contains([]string{"pass", "fail", "incomplete"}, r.Verdict.Result) {
 		q := u.Query()
 		q.Set("var-kpi_run_id", r.ID)
 		if r.Recipe != "" {

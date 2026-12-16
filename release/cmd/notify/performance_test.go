@@ -9,6 +9,8 @@ import (
 	"compress/gzip"
 	"errors"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -22,13 +24,13 @@ func TestPerformanceArchive(t *testing.T) {
 	tw := tar.NewWriter(gz)
 	for _, entry := range []struct{ name, body string }{
 		{"one/measurements/metadata.json", "{}"},
-		{"one/metadata.json", `{"run_id":"one","status":"success","verdict":{"result":"pass"},"engine":"kube-burner","published":{"kube-burner":3},"recipe":"scale/test","started_at":"2026-01-01T00:00:00Z","finished_at":"2026-01-01T00:05:00Z","env":{"resolved":[{"name":"NODE_COUNT","value":"50"},{"name":"OTHER","value":"private"}]}}`},
+		{"one/metadata.json", `{"run_id":"one","status":"success","verdict":{"result":"pass"},"engine":"kube-burner","published":{"kube-burner":3,"evaluate":1},"recipe":"scale/test","started_at":"2026-01-01T00:00:00Z","finished_at":"2026-01-01T00:05:00Z","env":{"resolved":[{"name":"NODE_COUNT","value":"50"},{"name":"OTHER","value":"private"}]}}`},
 		{"two/metadata.json", "{"},
 		{"three/metadata.json", `{"status":"success","verdict":{"result":"fail"}}`},
-		{"four/metadata.json", `{"status":"failed","failure_stage":"publish","verdict":{"result":"pass"}}`},
+		{"four/metadata.json", `{"status":"failed","failure_stage":"publish","published":{"evaluate":0},"verdict":{"result":"pass"}}`},
 		{"five/metadata.json", `{"status":"failed","failure_stage":"kpi_missing","verdict":{"result":"incomplete"}}`},
 		{"six/metadata.json", `{"status":"success"}`},
-		{"seven/metadata.json", `{"status":"failed","failure_stage":"kpi_missing","verdict":{"result":"incomplete"},"error":"kpi_missing: checks; publish: private"}`},
+		{"seven/metadata.json", `{"status":"failed","failure_stage":"kpi_missing","published":{"evaluate":2},"verdict":{"result":"incomplete"},"error":"kpi_missing: checks; publish: private"}`},
 		{"eight/metadata.json", `{"status":"failed","failure_stage":"kpi_missing","verdict":{"result":"incomplete"},"prepare":{"teardown_failed":1}}`},
 		{"nine/metadata.json", `{"status":"failed","failure_stage":"preflight","engine":"kube-burner"}`},
 		{"019abcde-0000-7000-8000-123456789abc/measurements/data.jsonl", "{}"},
@@ -65,9 +67,29 @@ func TestPerformanceArchive(t *testing.T) {
 	stream.Suite = "NVKE E2E Suite"
 	stream.Name = "forge-1.37"
 	stream.Parameters.TestGridGroup = "scale"
+	report := filepath.Join(t.TempDir(), "report.json")
+	const spec = `[{"SpecReports":[
+ {"LeafNodeText":"other test","State":"failed","StartTime":"2025-12-31T23:59:00Z","EndTime":"2026-01-01T00:06:00Z"},
+ {"LeafNodeText":"runs kaps-bench recipe scale/test","State":"passed","StartTime":"2025-12-31T23:59:00Z","EndTime":"2026-01-01T00:06:00Z"},
+ {"LeafNodeText":"runs kaps-bench recipe scale/other","State":"failed","StartTime":"2026-01-01T00:07:00Z","EndTime":"2026-01-01T00:10:00Z"}
+ ]}]`
+	if err := os.WriteFile(report, []byte(spec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	specs := recipeSpecs(report)
+	late := runs[0]
+	late.Started = "2026-01-01T00:08:00Z"
+	if late.outcome(specs) != "failed" || runs[0].outcome(nil) != "incomplete" {
+		t.Fatal("unconfirmed command reported a pass")
+	}
+	preflight := runs[4]
+	preflight.Error = "kpi_missing: checks; preflight: write report"
+	if preflight.outcome(specs) != "failed" {
+		t.Fatal("missed secondary preflight failure")
+	}
 	for i, want := range []string{"passed", "incomplete", "failed", "failed", "incomplete", "incomplete", "failed", "failed", "failed", "incomplete"} {
 		r := runs[i]
-		matches := cfg.Match("qualification:performance-" + r.outcome())
+		matches := cfg.Match("qualification:performance-" + r.outcome(specs))
 		if len(matches) != 1 {
 			t.Fatalf("unexpected matches for %s", r.ID)
 		}
@@ -76,7 +98,7 @@ func TestPerformanceArchive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasSuffix(msg.Title, want) || strings.Contains(msg.Body, "var-kpi_run_id="+r.ID) != (r.Verdict.Result != "") || !strings.Contains(msg.Body, "https://grid.example.org/dashboard-groups/scale/scale-forge-1.37/tabs/nvke-e2e-suite") || strings.Contains(msg.Body, "private") {
+		if !strings.HasSuffix(msg.Title, want) || strings.Contains(msg.Body, "var-kpi_run_id="+r.ID) != (i == 0 || i == 6) || !strings.Contains(msg.Body, "https://grid.example.org/dashboard-groups/scale/scale-forge-1.37/tabs/nvke-e2e-suite") || strings.Contains(msg.Body, "private") {
 			t.Errorf("%s: %+v", r.ID, msg)
 		}
 		if i == 0 {
@@ -103,7 +125,7 @@ func TestPerformanceArchive(t *testing.T) {
 }
 
 func TestOptionalPerformanceLinks(t *testing.T) {
-	r := performanceRun{ID: "run", Engine: "kube-burner", Started: "invalid", Published: map[string]int{"kube-burner": 1}}
+	r := performanceRun{ID: "run", Engine: "kube-burner", Started: "invalid", Published: map[string]int{"kube-burner": 1, "evaluate": 1}}
 	r.Verdict.Result = "pass"
 	result := &qualification.Result{}
 	t.Setenv("TESTGRID_BASE_URL", "https://grid.example.org")
