@@ -235,6 +235,14 @@ func TestBuildRefuses(t *testing.T) {
 		assertCode(t, err, oserr.CodeInternal, "building nvke-node-base with nfpm")
 		assert.NoDirExists(t, out)
 	})
+	t.Run("a trailing slash on out", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "debs")
+		ok := runner.Func(func(context.Context, runner.Cmd) ([]byte, error) { return nil, nil })
+		paths, err := render.Build(context.Background(), ok, "nfpm", out+string(filepath.Separator), pkgs)
+		require.NoError(t, err)
+		assert.DirExists(t, out)
+		assert.Equal(t, out, filepath.Dir(paths[0]))
+	})
 	t.Run("nfpm runs without SOURCE_DATE_EPOCH", func(t *testing.T) {
 		t.Setenv("SOURCE_DATE_EPOCH", "315532800")
 		out := filepath.Join(t.TempDir(), "debs")

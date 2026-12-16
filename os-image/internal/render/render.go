@@ -180,6 +180,8 @@ type nfpmConfig struct {
 // Build writes each package's deb into out, which must not exist, with the
 // nfpm binary at nfpm, and returns the debs' paths.
 func Build(ctx context.Context, run runner.Runner, nfpm, out string, pkgs []Package) ([]string, error) {
+	// Dir of "debs/" is "debs" itself.
+	out = filepath.Clean(out)
 	if _, err := os.Lstat(out); err == nil {
 		return nil, oserr.New(oserr.CodeUsage, "%s already exists", out)
 	} else if !errors.Is(err, os.ErrNotExist) {
