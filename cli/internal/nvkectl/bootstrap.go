@@ -106,9 +106,6 @@ type bootstrapSiteOptions struct {
 	// without a real kind binary or container runtime.
 	bootstrapRunner bootstrapengine.CommandRunner
 
-	// openRepository overrides the registry client that downloads bundles. Nil reads the Docker config.
-	openRepository func(string) (oras.ReadOnlyTarget, error)
-
 	// cweRunner overrides the CommandRunner controllerdeploy uses (helm/kubectl).
 	// Nil in production; tests set it to a fake for the same reason as
 	// bootstrapRunner above.
@@ -132,6 +129,9 @@ type bootstrapSiteOptions struct {
 	// Nil uses a net.Dialer; tests substitute it so no real host is dialled.
 	dialContext                 func(ctx context.Context, network, address string) (net.Conn, error)
 	allowControlPlaneWithoutVIP bool
+
+	// openRepository opens the repository a bundle is downloaded from. Nil uses deploypath.Registries; tests replace it.
+	openRepository func(string) (oras.ReadOnlyTarget, error)
 }
 
 const (
@@ -282,19 +282,25 @@ const (
 // It is a placeholder until nvkectl reads an install manifest. The variables are subject to change.
 func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
 	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{}
-	for bundleType, name := range map[installmanifest.BundleType]string{
-		installmanifest.SeedBundle:            seedBundleEnv,
-		installmanifest.ManagementPlaneBundle: managementPlaneBundleEnv,
+	for _, bundle := range []struct {
+		bundleType installmanifest.BundleType
+		variable   string
+	}{
+		{installmanifest.SeedBundle, seedBundleEnv},
+		{installmanifest.ManagementPlaneBundle, managementPlaneBundleEnv},
 	} {
-		value := os.Getenv(name)
+		value := os.Getenv(bundle.variable)
 		if value == "" {
 			continue
 		}
 		repository, pin, ok := strings.Cut(value, "@")
 		if !ok {
-			return nil, fmt.Errorf("%s must be <registry>/<repository>@sha256:<digest>, got %q", name, value)
+			return nil, fmt.Errorf("%s must be <registry>/<repository>@sha256:<digest>, got %q", bundle.variable, value)
 		}
-		selected[bundleType] = installmanifest.BundleDescriptor{Repository: repository, Digest: pin, DeploymentTool: installmanifest.Helmfile}
+		selected[bundle.bundleType] = installmanifest.BundleDescriptor{Repository: repository, Digest: pin, DeploymentTool: installmanifest.Helmfile}
+	}
+	if len(selected) > 0 && os.Getenv(bundleSignerKeyEnv) == "" {
+		return nil, fmt.Errorf("%s must name the Cosign public key that signed the bundles", bundleSignerKeyEnv)
 	}
 	return selected, nil
 }
@@ -379,16 +385,18 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		return err
 	}
 
+	// Before the dry-run return, so a malformed bundle variable fails the dry run.
+	selected, err := selectedBundles()
+	if err != nil {
+		return err
+	}
+
 	if opts.dryRun {
 		fmt.Fprintln(out, "\nDry run: site spec is valid. No workflow dispatched.")
 		return nil
 	}
 
 	// Fetch and verify the bundles before the cluster name is taken and Kind runs.
-	selected, err := selectedBundles()
-	if err != nil {
-		return err
-	}
 	if len(selected) > 0 {
 		fetcher := installmanifest.BundleFetcher{OpenRepository: opts.openRepository, Policy: installmanifest.SignerPolicy{PublicKey: os.Getenv(bundleSignerKeyEnv)}}
 		if fetcher.OpenRepository == nil {
