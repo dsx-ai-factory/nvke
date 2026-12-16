@@ -48,7 +48,7 @@ The guides make the following assumptions and tradeoffs. If one doesn't work for
 - **Cilium on the workload cluster.** You create the cluster with `cniPlugin: none` and install Cilium yourself. The management cluster uses OVN-Kubernetes.
 - **One shared network.** The workload cluster's nodes and its load balancer use the management VM's network and subnet. The guides don't cover a cluster in a network of its own.
 - **The control-plane node is the API endpoint.** NVKE sets the workload cluster's API endpoint to the control-plane VM's private address on port 6443. CAPG still creates an internal load balancer, but nothing uses it. The cluster has one control-plane node, and the guides don't cover replacing it.
-- **GPU clusters that need a capacity reservation aren't supported yet.** The CAPG release these guides install can't set a machine's reservation affinity, so a workload node can't name the Compute Engine reservation that holds its GPU capacity. [CAPG issue 1579](https://github.com/kubernetes-sigs/cluster-api-provider-gcp/issues/1579) tracks adding that field. The guides don't cover GPU nodes.
+- **GPU clusters that need a capacity reservation aren't supported yet.** The CAPG release these guides install can't set a machine's reservation affinity, so a workload node can't name the Compute Engine reservation that holds its GPU capacity. [CAPG issue 1579](https://github.com/kubernetes-sigs/cluster-api-provider-gcp/issues/1579) tracks adding that field. The workload guide [outlines a GPU node pool](tenant-create-cilium.md#add-a-gpu-node-pool) for capacity that needs no reservation named.
 
 ## Follow the guides in order
 

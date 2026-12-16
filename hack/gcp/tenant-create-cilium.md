@@ -532,6 +532,87 @@ The controller initiates the connection to each node agent. If the first call ar
 - Cluster API reports `Provisioned` for machines even after Kubernetes reports `Ready`. The nodes lack provider IDs for Cluster API to match. Use the workload cluster's node and pod checks above to judge readiness.
 - The load balancer listens on port 443, while the Kubernetes API uses 6443. Use the private control-plane endpoint in the workload kubeconfig for this example.
 
+## Add a GPU node pool
+
+GPU nodes join an existing cluster as another node pool. **This section is an outline, not a procedure. It hasn't been run as written.** It shows the pool's request and the command that creates it, and leaves GPU quota, capacity, and the GPU runtime to you.
+
+The CAPG release this guide installs can't name a capacity reservation on a machine. The pool needs capacity that a VM can get without naming one: on-demand capacity, or a reservation that VMs consume automatically. See [Assumptions & Tradeoffs](README.md#assumptions--tradeoffs).
+
+1. From `/root/nvke-site/workload`, write the pool's request. Replace `<CLUSTER_ID>` with the `ID` that `nvkectl get clusters` prints for the cluster. The example uses `a3-megagpu-8g`, a machine type that includes eight NVIDIA H100 GPUs.
+
+   ```bash
+   SCRIPT_GPU="$(sed 's/^/        /' node-prep.sh)"
+   cat > "$CLUSTER-gpu-pool.yaml" <<EOF
+   clusterID: <CLUSTER_ID>
+   name: gpu
+   nodeNamePrefix: gpu
+   desiredNodeCount: 1
+   nodeLabels:
+     pool: gpu
+   nodeTaints:
+     - key: nvidia.com/gpu
+       value: present
+       effect: NoSchedule
+   infra:
+     bootstrapFiles:
+       - path: /usr/local/sbin/nvke-node-prep.sh
+         permissions: "0755"
+         content: |
+   $SCRIPT_GPU
+     preKubeadmCommands:
+       - /usr/local/sbin/nvke-node-prep.sh
+     machineTemplate:
+       apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+       kind: GCPMachineTemplate
+       spec:
+         template:
+           spec:
+             instanceType: a3-megagpu-8g
+             image: projects/ubuntu-os-accelerator-images/global/images/family/ubuntu-accelerator-2404-amd64-with-nvidia-595
+             rootDeviceSize: 200
+             rootDeviceType: pd-balanced
+             subnet: $PREFIX-subnet
+             publicIP: false
+             onHostMaintenance: Terminate
+             serviceAccounts:
+               email: $NODE_SA
+               scopes: ["https://www.googleapis.com/auth/cloud-platform"]
+             additionalLabels:
+               purpose: $PREFIX
+             additionalMetadata:
+               - key: block-project-ssh-keys
+                 value: "TRUE"
+   EOF
+   ```
+
+   These fields differ from the worker pool in the cluster request.
+
+   | Field | Value | Why |
+   |---|---|---|
+   | `clusterID` | The cluster's ID | A pool request names its cluster by ID, not by name. |
+   | `nodeTaints` | `nvidia.com/gpu`, `NoSchedule` | Keeps pods that don't tolerate the taint off the GPU nodes. |
+   | `instanceType` | `a3-megagpu-8g` | The machine type brings its eight H100 GPUs, so the template lists no accelerators. |
+   | `image` | Canonical's Ubuntu 24.04 accelerator image | The NVIDIA driver is already installed, so the first-boot script needs no driver step. |
+   | `rootDeviceSize` | `200` | Leaves room for the GPU runtime's images and for workload images. |
+   | `onHostMaintenance` | `Terminate` | A GPU VM can't live-migrate during host maintenance. |
+
+2. Create the pool, then watch for its node.
+
+   ```bash
+   nvkectl create nodepool -f "$CLUSTER-gpu-pool.yaml"
+   kubectl --kubeconfig "${WL_KUBECONFIG:?}" get nodes -l pool=gpu
+   ```
+
+   NVKE reports the pool as `Provisioned` as soon as it accepts the request, so use the node list to tell when the node has joined. To change the node count later, run `nvkectl patch nodepool gpu --cluster "$CLUSTER" --patch 'desiredNodeCount: <COUNT>'`.
+
+3. Install a GPU runtime in the workload cluster. Kubernetes doesn't offer `nvidia.com/gpu` to pods until a device plugin runs on the node. The [NVIDIA GPU Operator](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/getting-started.html) installs one. Because the image has the driver, turn off the Operator's driver container with `driver.enabled=false`.
+
+4. When you're done, delete the pool. NVKE removes its VMs.
+
+   ```bash
+   nvkectl delete nodepool gpu --cluster "$CLUSTER"
+   ```
+
 ## Delete the cluster
 
 **Keep the management VM running and leave its project roles in place.** CAPG needs them to delete the instances and load balancer. Removing the VM or its permissions first can leave billable resources behind.
@@ -586,7 +667,7 @@ For the last check, replace `<NODE>` with the Compute Engine instance name from 
 ## What this setup does not cover
 
 - **Control-plane replacement or redundancy.** Cilium agents depend on one control-plane VM's address. This setup doesn't use the load balancer as the API endpoint.
-- **Changes after installation.** This guide doesn't cover adding or removing pools, late joins, Kubernetes upgrades, or upgrading or uninstalling Cilium.
+- **Changes after installation.** Apart from the [GPU node pool outline](#add-a-gpu-node-pool), this guide doesn't cover adding or removing pools, late joins, Kubernetes upgrades, or upgrading or uninstalling Cilium.
 - **Sustained load.** This guide's checks stop at node and pod readiness. They don't run a workload or put the cluster under load.
 - **Additional networking features.** This guide doesn't cover native routing, Hubble, transparent encryption, L7 policy, or Cilium's connectivity test. The setup uses an overlay and doesn't configure alias IP ranges for pod traffic.
 - **Restrictive firewall rules.** The preparation guide allows all traffic inside the subnet.
