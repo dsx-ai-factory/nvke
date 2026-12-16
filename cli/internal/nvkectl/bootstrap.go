@@ -43,6 +43,9 @@ const (
 	siteSubcommand = "site"
 )
 
+// Tests use a private directory so they do not contend with live bootstrap runs.
+var bootstrapLockRoot string
+
 // newBootstrapCmd is the "bootstrap" command group. Site bootstrap is the only
 // subcommand today; the group leaves room for further bootstrap targets.
 func newBootstrapCmd() *cobra.Command {
@@ -387,7 +390,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 
 	// Hold the name from the first existence check through deferred cleanup,
 	// so only the invocation that created the seed can tear it down.
-	clusterLock, err := lockBootstrapCluster(cfg.ClusterName)
+	clusterLock, err := bootstrapengine.ReserveClusterName(cfg.ClusterName, bootstrapLockRoot)
 	if err != nil {
 		return err
 	}
