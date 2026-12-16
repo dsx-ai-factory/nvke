@@ -690,6 +690,7 @@ func TestPublishLock(t *testing.T) {
 		{name: "a checksum mismatch", lock: lockYAML(srv.URL, strings.Repeat("0", 64)), wantExit: 47, wantCode: "NVKE-OS-E-CHECKSUM"},
 		{name: "a missing lock", wantExit: 48, wantCode: "NVKE-OS-E-INPUT-MISSING"},
 		{name: "a lock of another kind", lock: "apiVersion: nvke.dev/v1\nkind: Release\n", wantExit: 44, wantCode: "NVKE-OS-E-LOCK-SCHEMA"},
+		{name: "an Ubuntu entry without a sha256", lock: lockYAML(srv.URL, ""), wantExit: 44, wantCode: "NVKE-OS-E-LOCK-SCHEMA"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

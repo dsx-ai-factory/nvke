@@ -962,7 +962,8 @@ and `kubernetes` is chosen as above:
   packages included. publish fetches each from
   `<inputs.ubuntu.archive>/<snapshot>/<filename>` and checks its size and
   sha256 against the lock. It retries a failed fetch three times, and never a
-  404.
+  404. A fetch that gets no headers, or no body bytes, for a minute counts as
+  failed.
 - A deb of ours wins over a locked Ubuntu package of the same name.
 
 `fetch-artifacts.sh` does this when `PUBLISH_LOCKED=1`: it renders the
@@ -1020,7 +1021,7 @@ A failure prints `nvke-os: [<code>] <message>` on stderr and exits:
 | 30 | `NVKE-OS-E-UNAVAILABLE` | With `--lock`, the Ubuntu snapshot stayed unreachable after every retry. Retrying may succeed. |
 | 31 | `NVKE-OS-E-TIMEOUT` | The run was cancelled, as by SIGINT or SIGTERM. Retrying may succeed. |
 | 40 | `NVKE-OS-E-REPOSITORY` | Any other failure of dpkg-deb, reprepro, gpg or the host, building, signing or writing the repository from accepted input, such as a dpkg-deb or reprepro killed by a signal. |
-| 44 | `NVKE-OS-E-LOCK-SCHEMA` | `--lock` is not a lock. |
+| 44 | `NVKE-OS-E-LOCK-SCHEMA` | `--lock` is not a lock, or it lacks the snapshot, or an Ubuntu entry lacks its version, size, sha256 or filename. Checked before any fetch. |
 | 47 | `NVKE-OS-E-CHECKSUM` | With `--lock`, a fetched deb's size or sha256, or one of our debs' version or sha256, is not the lock's. |
 | 48 | `NVKE-OS-E-INPUT-MISSING` | `--lock` does not exist. |
 

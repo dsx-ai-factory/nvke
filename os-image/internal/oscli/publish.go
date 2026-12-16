@@ -119,6 +119,10 @@ func publishCommand(deps publish.Deps) *cli.Command {
 				if l, err = release.ParseLock(raw); err != nil {
 					return oserr.Wrap(oserr.CodeLockSchema, err, "%s", path)
 				}
+				// Before any fetch, so a bad entry is not reported as a checksum.
+				if err := publish.ValidateLock(l); err != nil {
+					return oserr.Wrap(oserr.CodeLockSchema, err, "%s", path)
+				}
 			}
 
 			deps := deps

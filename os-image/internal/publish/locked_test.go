@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +37,8 @@ type archive struct {
 	mu   sync.Mutex
 	hits map[string]int
 	fail func(path string, hit int) int
+	// hang, when it returns "headers" or "body", stalls that part of a reply.
+	hang func(path string, hit int) string
 }
 
 func newArchive(t *testing.T, names ...string) *archive {
@@ -59,6 +62,19 @@ func newArchive(t *testing.T, names ...string) *archive {
 		if !ok {
 			http.NotFound(w, r)
 			return
+		}
+		if a.hang != nil {
+			switch a.hang(r.URL.Path, hit) {
+			case "headers":
+				<-r.Context().Done()
+				return
+			case "body":
+				w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+				_, _ = w.Write(body[:1])
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+				return
+			}
 		}
 		_, _ = w.Write(body)
 	}))
@@ -114,6 +130,7 @@ func lockedRun(t *testing.T, l *release.Lock, cache string, extra ...string) (*a
 		NewSigner: func(context.Context) (aptrepo.Signer, error) { return &aptrepotest.Signer{Key: []byte("marker")}, nil },
 		Log:       slog.New(slog.DiscardHandler),
 		RetryWait: time.Millisecond,
+		Stall:     100 * time.Millisecond,
 	}
 	_, err := publish.Publish(context.Background(), deps, publish.Options{
 		Debs: debs, Out: out, Version: "v1.2.3", Arch: "amd64", PackagesDir: packagesDir, Lock: l, Cache: cache,
@@ -264,4 +281,43 @@ func TestPublishLockedRetryAndCache(t *testing.T) {
 	_, _, err = lockedRun(t, l, cache)
 	require.NoError(t, err)
 	assert.Equal(t, 2, a.hitsOf("bash"), "the second run reads the cache")
+}
+
+// A snapshot that stops answering, before its headers or partway through a
+// body, is retried rather than waited on.
+func TestPublishLockedStall(t *testing.T) {
+	for _, part := range []string{"headers", "body"} {
+		t.Run(part, func(t *testing.T) {
+			a := newArchive(t, "bash")
+			a.hang = func(_ string, hit int) string {
+				if hit == 1 {
+					return part
+				}
+				return ""
+			}
+			l := lockOf(a, append(slices.Clone(ours), a.ubuntu("bash"))...)
+			_, _, err := lockedRun(t, l, t.TempDir())
+			require.NoError(t, err)
+			assert.Equal(t, 2, a.hitsOf("bash"), "the stalled attempt is retried")
+		})
+	}
+}
+
+func TestValidateLock(t *testing.T) {
+	a := newArchive(t, "bash")
+	good := a.ubuntu("bash")
+	require.NoError(t, publish.ValidateLock(lockOf(a, good)))
+
+	for name, edit := range map[string]func(*release.LockedPackage){
+		"no sha256":   func(p *release.LockedPackage) { p.SHA256 = "" },
+		"no size":     func(p *release.LockedPackage) { p.Size = 0 },
+		"no version":  func(p *release.LockedPackage) { p.Version = "" },
+		"no filename": func(p *release.LockedPackage) { p.Filename = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := good
+			edit(&p)
+			assert.ErrorIs(t, publish.ValidateLock(lockOf(a, p)), release.ErrInvalidLock)
+		})
+	}
 }

@@ -68,6 +68,9 @@ type Deps struct {
 	// RetryWait is the first wait between fetch attempts; it doubles each
 	// time. Zero is a second.
 	RetryWait time.Duration
+	// Stall is how long a fetch waits for headers, or between body reads,
+	// before it retries. Zero is a minute.
+	Stall time.Duration
 }
 
 // Options say what to publish and where.

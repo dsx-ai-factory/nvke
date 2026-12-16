@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -31,14 +32,47 @@ var ErrChecksum = errors.New("deb does not match the lock")
 // ErrUnavailable is an archive that stayed unreachable after every retry.
 var ErrUnavailable = errors.New("archive unavailable")
 
+// errStalled cancels an attempt that waited too long for the archive.
+var errStalled = errors.New("the archive sent nothing")
+
+// sha256Hex is a lowercase hex sha256.
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 const (
 	// fetchAttempts is how often one deb is tried.
 	fetchAttempts = 4
+	// stallTimeout bounds the wait for response headers and between body
+	// reads; a slow transfer that keeps moving is not cut off.
+	stallTimeout = time.Minute
 	// fetchWorkers is how many debs download at once.
 	fetchWorkers = 8
 	// ubuntuOrigin is the lock's origin for a package from the snapshot.
 	ubuntuOrigin = "ubuntu"
 )
+
+// ValidateLock checks what publish reads from l: the snapshot, and each Ubuntu
+// entry's version, size, sha256 and filename. The error wraps
+// release.ErrInvalidLock.
+func ValidateLock(l *release.Lock) error {
+	var errs []error
+	if l.Inputs.Ubuntu.Archive == "" || l.Inputs.Ubuntu.Snapshot == "" {
+		errs = append(errs, errors.New("inputs.ubuntu: archive and snapshot are required"))
+	}
+	for arch, pkgs := range l.Packages {
+		for _, p := range pkgs {
+			if p.Origin != ubuntuOrigin {
+				continue
+			}
+			if p.Version == "" || p.Size <= 0 || !sha256Hex.MatchString(p.SHA256) || p.Filename == "" {
+				errs = append(errs, fmt.Errorf("packages.%s: %s:%s needs version, size, sha256 and filename", arch, p.Name, p.Arch))
+			}
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("%w: %w", release.ErrInvalidLock, err)
+	}
+	return nil
+}
 
 // locked returns main as the lock lists it for arch: our debs the lock names,
 // and every locked Ubuntu package, fetched into dir. A locked name that our
@@ -190,7 +224,7 @@ func fetchOne(ctx context.Context, deps Deps, snap release.LockedSnapshot, e rel
 			}
 		}
 		var retry bool
-		retry, err = download(ctx, deps.HTTP, url, deb.Path, e)
+		retry, err = download(ctx, deps.HTTP, cmp.Or(deps.Stall, stallTimeout), url, deb.Path, e)
 		if err == nil || !retry {
 			break
 		}
@@ -203,11 +237,15 @@ func fetchOne(ctx context.Context, deps Deps, snap release.LockedSnapshot, e rel
 
 // download writes url to path if it matches e, and says whether a failure is
 // worth retrying.
-func download(ctx context.Context, client *http.Client, url, path string, e release.LockedPackage) (retry bool, err error) {
+func download(ctx context.Context, client *http.Client, stall time.Duration, url, path string, e release.LockedPackage) (retry bool, err error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	attempt, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timer := time.AfterFunc(stall, func() { cancel(errStalled) })
+	defer timer.Stop()
+	req, err := http.NewRequestWithContext(attempt, http.MethodGet, url, nil)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", aptrepo.ErrInvalidInput, err)
 	}
@@ -216,7 +254,7 @@ func download(ctx context.Context, client *http.Client, url, path string, e rele
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		return true, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		return true, fmt.Errorf("%w: %w", ErrUnavailable, cmp.Or(context.Cause(attempt), err))
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
@@ -232,13 +270,16 @@ func download(ctx context.Context, client *http.Client, url, path string, e rele
 		return false, err
 	}
 	defer os.Remove(tmp.Name())
-	err = check(io.TeeReader(resp.Body, tmp), url, e)
+	err = check(io.TeeReader(&idleReader{r: resp.Body, timer: timer, d: stall}, tmp), url, e)
+	timer.Stop()
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}
 	switch {
 	case ctx.Err() != nil:
 		return false, ctx.Err()
+	case errors.Is(context.Cause(attempt), errStalled):
+		return true, fmt.Errorf("%w: %w", ErrUnavailable, errStalled)
 	case errors.Is(err, ErrChecksum):
 		// A cut-off transfer looks the same as a moved file; try again.
 		return true, err
@@ -246,4 +287,18 @@ func download(ctx context.Context, client *http.Client, url, path string, e rele
 		return true, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	return false, os.Rename(tmp.Name(), path)
+}
+
+// idleReader restarts timer at every read, so it fires only when the body
+// stops moving for d.
+type idleReader struct {
+	r     io.Reader
+	timer *time.Timer
+	d     time.Duration
+}
+
+func (i *idleReader) Read(p []byte) (int, error) {
+	n, err := i.r.Read(p)
+	i.timer.Reset(i.d)
+	return n, err
 }
