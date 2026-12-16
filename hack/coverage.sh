@@ -70,8 +70,12 @@ COVERAGE_MODULES=(
 #
 #   controller/hack/capd-reboot-controller      a development helper for the
 #                                               CAPD backend, run by hand.
+#   tools                                       shared development, testing,
+#                                               and linting utilities exercised
+#                                               by consumer suites.
 NO_TEST_MODULES=(
 	controller/hack/capd-reboot-controller
+	tools
 )
 
 # Test suites a build tag keeps out of the default build, so a coverage run

@@ -113,6 +113,11 @@ jobs:
             goversion: release/go.mod
             gowork: "off"
             timeout: 15
+          - name: tools
+            dir: tools
+            goversion: tools/go.mod
+            gowork: "off"
+            timeout: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

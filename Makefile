@@ -68,7 +68,8 @@ WORK_MODULES := agent \
                 test/e2e \
                 cluster-service \
                 os-image \
-                release
+                release \
+                tools
 
 # Modules whose commands `build` can compile with `go build -o bin/ ./cmd/...`,
 # which names each binary after its package directory. controller/api and
@@ -356,7 +357,8 @@ PREFLIGHT_MODULES := controller/hack/capd-reboot-controller \
                      controller \
                      cluster-service \
                      os-image \
-                     release
+                     release \
+                     tools
 
 # controller/api ships no tests of its own, so linting and testing it alone
 # compiles nothing that uses it. These are the modules that import it, and a
