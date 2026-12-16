@@ -13,11 +13,18 @@ img="nvke-pkgtest:${ubuntu}"
 docker build -q --build-arg "UBUNTU=${ubuntu}" -t "${img}" "${here}" >/dev/null
 cid="$(docker run -d --privileged --cgroupns=host --tmpfs /run --tmpfs /tmp "${img}")"
 trap 'docker rm -f "${cid}" >/dev/null' EXIT
+ready=""
 for _ in $(seq 60); do
   s="$(docker exec "${cid}" systemctl is-system-running 2>/dev/null || true)"
-  case "${s}" in running|degraded) break ;; esac
+  case "${s}" in running|degraded) ready=1; break ;; esac
   sleep 1
 done
+if [[ -z "${ready}" ]]; then
+  # Running the test on a host that never booted fails as an unrelated systemctl error.
+  echo "container systemd did not reach running or degraded in 60s (last state: ${s:-none})" >&2
+  docker logs "${cid}" >&2 || true
+  exit 1
+fi
 echo "container systemd: ${s}"
 docker cp "${deb}" "${cid}:/opt/pkg.deb"
 docker cp "${script}" "${cid}:/opt/install.sh"
