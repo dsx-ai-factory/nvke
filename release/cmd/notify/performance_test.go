@@ -79,21 +79,24 @@ func TestPerformanceArchive(t *testing.T) {
 	specs := recipeSpecs(report)
 	late := runs[0]
 	late.Started = "2026-01-01T00:08:00Z"
-	if late.outcome(specs) != "failed" || runs[0].outcome(nil) != "incomplete" {
+	if late.outcome(late.recipeState(specs)) != "failed" || runs[0].outcome(runs[0].recipeState(nil)) != "incomplete" {
 		t.Fatal("unconfirmed command reported a pass")
+	}
+	if !strings.Contains(late.fields(result, late.recipeState(specs))["details"], "publication unconfirmed") {
+		t.Error("no warning for an interrupted upload")
 	}
 	preflight := runs[4]
 	preflight.Error = "kpi_missing: checks; preflight: write report"
-	if preflight.outcome(specs) != "failed" {
+	if preflight.outcome(preflight.recipeState(specs)) != "failed" {
 		t.Fatal("missed secondary preflight failure")
 	}
 	for i, want := range []string{"passed", "incomplete", "failed", "failed", "incomplete", "incomplete", "failed", "failed", "failed", "incomplete"} {
 		r := runs[i]
-		matches := cfg.Match("qualification:performance-" + r.outcome(specs))
+		matches := cfg.Match("qualification:performance-" + r.outcome(r.recipeState(specs)))
 		if len(matches) != 1 {
 			t.Fatalf("unexpected matches for %s", r.ID)
 		}
-		fields := r.fields(result)
+		fields := r.fields(result, r.recipeState(specs))
 		msg, err := notify.Render(matches[0].Notification, notify.Data{Context: map[string]string{"run_url": "https://example.org/run", "run_number": "42"}, Event: fields})
 		if err != nil {
 			t.Fatal(err)
@@ -106,6 +109,10 @@ func TestPerformanceArchive(t *testing.T) {
 				if !strings.Contains(msg.Body, fragment) {
 					t.Errorf("missing %q in %s", fragment, msg.Body)
 				}
+			}
+			kpi, err := url.Parse(fields["kpi_url"])
+			if err != nil || kpi.Query().Get("from") != "1759449600000" || kpi.Query().Get("to") != "1767225960000" || strings.Contains(msg.Body, "unconfirmed") {
+				t.Errorf("unexpected result %s", msg.Body)
 			}
 			link, err := url.Parse(fields["metrics_url"])
 			if err != nil {
@@ -132,7 +139,7 @@ func TestOptionalPerformanceLinks(t *testing.T) {
 	t.Setenv("KAPS_METRICS_DASHBOARD_URL", "https://example.org/report")
 	for _, bad := range []string{"", "http://example.org", "https://user:pass@example.org", "https://example.org/bad|link", "https://example.org/?token=abc", "https://example.org/%xy", "https:///missing", "https://example.org:99999", "https://example.org/?orgId=bad"} {
 		t.Setenv("KAPS_KPI_DASHBOARD_URL", bad)
-		fields := r.fields(result)
+		fields := r.fields(result, r.recipeState(nil))
 		if fields["grid_url"] != "" || fields["kpi_url"] != "" || fields["metrics_url"] != "https://example.org/report?var-run_id=run" {
 			t.Errorf("unexpected links %v", fields)
 		}
@@ -142,7 +149,7 @@ func TestOptionalPerformanceLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := notify.Render(cfg.Match("qualification:performance-incomplete")[0].Notification, notify.Data{Context: map[string]string{"run_url": "https://example.org/run", "run_number": "1"}, Event: r.fields(result)})
+	msg, err := notify.Render(cfg.Match("qualification:performance-incomplete")[0].Notification, notify.Data{Context: map[string]string{"run_url": "https://example.org/run", "run_number": "1"}, Event: r.fields(result, r.recipeState(nil))})
 	if err != nil || msg.Body != "Run ID · run\n<https://example.org/run|GitHub Run #1>" {
 		t.Fatalf("missing fallback: %q, %v", msg.Body, err)
 	}

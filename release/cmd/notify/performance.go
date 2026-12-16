@@ -88,8 +88,9 @@ func performanceCmd() *cobra.Command {
 			ctx := githubctx.Collect(os.Getenv)
 			specs := recipeSpecs(reportFile)
 			return readPerformance(f, func(run performanceRun) {
-				data := notify.Data{Context: ctx, Event: run.fields(result)}
-				sent, err := n.Trigger(cmd.Context(), "qualification:performance-"+run.outcome(specs), data, key)
+				state := run.recipeState(specs)
+				data := notify.Data{Context: ctx, Event: run.fields(result, state)}
+				sent, err := n.Trigger(cmd.Context(), "qualification:performance-"+run.outcome(state), data, key)
 				if err != nil || sent.Posted == 0 {
 					warn(cmd, "could not deliver a performance result")
 				}
@@ -184,19 +185,20 @@ func recipeSpecs(file string) []types.SpecReport {
 	return specs
 }
 
-func (r performanceRun) outcome(specs []types.SpecReport) string {
+func (r performanceRun) recipeState(specs []types.SpecReport) types.SpecState {
 	start, _ := time.Parse(time.RFC3339Nano, r.Started)
-	var passed bool
 	for _, spec := range specs {
-		if start.IsZero() || start.Before(spec.StartTime) || start.After(spec.EndTime) {
-			continue
+		if !start.IsZero() && !start.Before(spec.StartTime) && start.Before(spec.EndTime) {
+			return spec.State
 		}
-		if spec.State.Is(types.SpecStateFailureStates) {
-			return "failed"
-		}
-		passed = passed || spec.State == types.SpecStatePassed
 	}
+	return types.SpecStateInvalid
+}
+
+func (r performanceRun) outcome(state types.SpecState) string {
 	switch {
+	case state.Is(types.SpecStateFailureStates):
+		return "failed"
 	case r.Prepare.TeardownFailed > 0 || r.failedAt("publish") || r.failedAt("teardown") || r.failedAt("canceled") || r.failedAt("preflight"):
 		return "failed"
 	// kaps-bench marks missing KPIs as failed even with --non-blocking.
@@ -204,14 +206,14 @@ func (r performanceRun) outcome(specs []types.SpecReport) string {
 		return "incomplete"
 	case r.Status == "failed" || r.Verdict.Result == "fail":
 		return "failed"
-	case passed && r.Status == "success" && r.Verdict.Result == "pass":
+	case state == types.SpecStatePassed && r.Status == "success" && r.Verdict.Result == "pass":
 		return "passed"
 	default:
 		return "incomplete"
 	}
 }
 
-func (r performanceRun) fields(result *qualification.Result) map[string]string {
+func (r performanceRun) fields(result *qualification.Result, state types.SpecState) map[string]string {
 	stream := result.Status.Combination.Stream
 	var lines []string
 	add := func(label, value string) {
@@ -251,6 +253,11 @@ func (r performanceRun) fields(result *qualification.Result) map[string]string {
 	if u := dashboard("KAPS_KPI_DASHBOARD_URL"); u != nil && r.Published["evaluate"] > 0 && slices.Contains([]string{"pass", "fail", "incomplete"}, r.Verdict.Result) {
 		q := u.Query()
 		q.Set("var-kpi_run_id", r.ID)
+		if window {
+			// Keep the dashboard's 90 days of history relative to this run.
+			q.Set("from", strconv.FormatInt(start.AddDate(0, 0, -90).UnixMilli(), 10))
+			q.Set("to", strconv.FormatInt(end.Add(time.Minute).UnixMilli(), 10))
+		}
 		if r.Recipe != "" {
 			q.Set("var-recipe", r.Recipe)
 		}
@@ -269,6 +276,10 @@ func (r performanceRun) fields(result *qualification.Result) map[string]string {
 		}
 		u.RawQuery = q.Encode()
 		fields["metrics_url"] = u.String()
+	}
+	// A process interrupted during upload can leave local counts on disk.
+	if state != types.SpecStatePassed && !r.failedAt("publish") && (fields["kpi_url"] != "" || fields["metrics_url"] != "") {
+		fields["details"] += "\nDashboard publication unconfirmed. Results may be incomplete."
 	}
 	return fields
 }
