@@ -11,6 +11,11 @@ RELEASE_LDFLAGS ?= -s -w -buildid=
 MANAGER_LDFLAGS := -X 'main.version=$(VERSION)' $(RELEASE_LDFLAGS)
 GO_TEST_FLAGS ?=
 GINKGO_FLAGS ?=
+# TEST_RACE=false runs the tests without the race detector. Only the macOS leg
+# of unit-tests-os.yml sets it; every other caller keeps the default.
+TEST_RACE ?= true
+GO_RACE_FLAG = $(if $(filter true,$(TEST_RACE)),-race)
+GINKGO_RACE_FLAG = $(if $(filter true,$(TEST_RACE)),--race)
 LINT_FLAGS ?=
 OPENAPI_FIELD_NAMING ?= snake_case
 .DEFAULT_GOAL := help
@@ -112,14 +117,14 @@ UNIT_PACKAGES = $(shell $(GO) list ./... | grep -v -E '/(apis|controllers)(/|$$)
 .PHONY: test-unit
 test-unit: fmt vet ## Run unit tests without a Kubernetes API server.
 	@$(COVERAGE_MKDIR)
-	$(GO) test $(GO_TEST_FLAGS) -race -coverprofile=$(call coverprofile,unit) -covermode=$(GO_COVER_MODE) $(UNIT_PACKAGES)
+	$(GO) test $(GO_TEST_FLAGS) $(GO_RACE_FLAG) -coverprofile=$(call coverprofile,unit) -covermode=$(GO_COVER_MODE) $(UNIT_PACKAGES)
 	python3 -B ./hack/test_publish.py
 
 .PHONY: test-integration
 test-integration: ENVTEST_K8S_VERSION=1.37.0
 test-integration: fmt vet setup-envtest ginkgo ## Run resource and public API integration tests with an isolated envtest API server.
 	@$(COVERAGE_MKDIR)
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" $(GINKGO_FLAGS) --tags=integration_test --race --procs=$(TEST_PROCS) --cover --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,integration) ./pkg/resource ./pkg/publicapi
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" $(GINKGO_FLAGS) --tags=integration_test $(GINKGO_RACE_FLAG) --procs=$(TEST_PROCS) --cover --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,integration) ./pkg/resource ./pkg/publicapi
 
 .PHONY: test-api
 # Separate test invocations need distinct profiles to avoid overwriting coverage.
@@ -127,12 +132,12 @@ test-integration: fmt vet setup-envtest ginkgo ## Run resource and public API in
 # module's, and the suffixes come from make/coverage.mk.
 test-api: manifests generate fmt vet setup-envtest ## Run API tests.
 	@$(COVERAGE_MKDIR)
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" $(GO) test $(GO_TEST_FLAGS) -race -coverprofile=$(call coverprofile,apis) -covermode=$(GO_COVER_MODE) ./apis/...
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" $(GO) test $(GO_TEST_FLAGS) $(GO_RACE_FLAG) -coverprofile=$(call coverprofile,apis) -covermode=$(GO_COVER_MODE) ./apis/...
 
 .PHONY: test-controller
 test-controller: test-unit manifests generate fmt vet setup-envtest ginkgo ## Run controller envtest fixtures.
 	@$(COVERAGE_MKDIR)
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" --race --procs=$(TEST_PROCS) --cover --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,controllers) ./controllers/...
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" "$(GINKGO)" $(GINKGO_RACE_FLAG) --procs=$(TEST_PROCS) --cover --covermode=$(GO_COVER_MODE) --output-dir=$(COVERAGE_DIR) --coverprofile=$(call coverprofile_name,controllers) ./controllers/...
 
 .PHONY: test-update
 test-update: export TESTUTIL_UPDATE_EXPECTED=true

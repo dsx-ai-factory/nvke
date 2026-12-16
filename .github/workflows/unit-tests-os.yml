@@ -52,7 +52,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            race: true
+          # No race detector: the Linux leg races every module, and the
+          # detector makes this leg slower and timing-flaky on a 10x-billed
+          # runner (#2783).
+          - os: macos-latest
+            race: false
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -94,9 +101,12 @@ jobs:
           make --version | head -1
           echo "TMPDIR=${TMPDIR:-unset}"
 
-      # Same command a developer runs. -race matches the two existing unit
-      # lanes, so this cannot pass on something they would reject.
+      # Same command a developer runs. -race on Linux matches the two existing
+      # unit lanes, so this cannot pass on something they would reject.
       - name: Run unit tests
         env:
-          GO_TEST_FLAGS: -race
+          GO_TEST_FLAGS: ${{ matrix.race && '-race' || '' }}
+          # Modules that hardcode the detector (bootstrap, cluster-service)
+          # read this instead of GO_TEST_FLAGS.
+          TEST_RACE: ${{ matrix.race }}
         run: make test
