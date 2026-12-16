@@ -3,7 +3,7 @@
 
 name: nvkectl install manifest e2e
 
-# Install the seed and management-plane stacks on separate Kind clusters.
+# Deploy the seed and management-plane bundles on separate Kind clusters.
 on:
   pull_request:
     paths: &helmfile-smoke-paths
@@ -127,7 +127,7 @@ jobs:
           printf '%s  helmfile.tar.gz\n' "$helmfile_sha256" | sha256sum -c -
           tar -xzf helmfile.tar.gz helmfile
 
-          curl -fsSL --retry 5 --retry-all-errors -o cosign \
+          curl -fsSL --retry 8 --retry-all-errors --retry-max-time 240 -o cosign \
             "https://github.com/sigstore/cosign/releases/download/${cosign_version}/cosign-linux-arm64"
           printf '%s  cosign\n' "$cosign_sha256" | sha256sum -c -
           chmod +x cosign
