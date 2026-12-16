@@ -843,7 +843,8 @@ the suite builds lets a worker provision before it replaces the worker (`nodePro
 perf stream, whose readiness wait grows by the same minutes and whose result names the nodes
 the controller replaced; only in the last 20 minutes of that wait does it accept 95% of its workers
 through `minWorkerReadyPercent` and `workerReadinessGraceMinutes`, naming the fallback in its result,
-and below 95% it fails), the suite's timeout, the TestGrid group it
+and below 95% it fails), how long the suite waits for a deleted tenant's instances to reach Terminating
+(`tenantTerminatingTimeoutMinutes`, 45 when unset and 120 on the perf stream), the suite's timeout, the TestGrid group it
 publishes to, which is `nvke-scale` for the perf stream, and the kaps-bench
 recipes (`kapsBenchRecipes`, such as `nvke-scale/cluster-density-v2`) the suite runs on the
 tenant once its checks pass, after it installs Prometheus in `monitoring` on a

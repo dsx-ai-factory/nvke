@@ -1439,6 +1439,11 @@ controller replaced, by name, Forge instance and Forge machine, as the
 summary, and names in that entry any window its listings did not cover. At 0 the
 controller keeps its own default.
 
+`-e2e.tenant-terminating-timeout=D`, 45m by default, is how long the suite waits
+after a tenant delete for Forge to report the tenant's instances Terminating. Control
+planes get there only after the workers' bare-metal release, so a stream on
+hardware that releases slowly raises it. It must be positive.
+
 With both flags set, a run handles a stuck worker in this order. First the
 controller replaces it after D, and the readiness check waits for the
 replacement. Only once `-e2e.worker-readiness-grace` has passed since P% of the

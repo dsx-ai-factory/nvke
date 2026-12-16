@@ -669,6 +669,7 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				Expect(requireKapsBenchTools(kapsBenchRecipes, kapsBenchDir, kapsBenchRecipesRoot)).To(Succeed())
 				Expect(validateMinWorkerReadyPercent(minWorkerReadyPercent)).To(Succeed())
 				Expect(validateWorkerReadinessGrace(workerReadinessGrace)).To(Succeed())
+				Expect(validateTenantTerminatingTimeout(tenantTerminatingTimeout)).To(Succeed())
 			}
 			test = expectSucceed(setupTenantTest(ctx, expectSucceed(resolve()), spec.options))
 			if spec.createVia == clientNvkectl {
@@ -866,7 +867,7 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			} else {
 				deleted = test.deleteClusterAndWait(ctx, &deleteAccepted)
 			}
-		}, Label("lifecycle"), NodeTimeout(80*time.Minute))
+		}, Label("lifecycle"), NodeTimeout(max(80*time.Minute, tenantTerminatingTimeout+35*time.Minute)))
 
 		Describe("after cluster deletion", func() {
 			BeforeEach(func() {
@@ -1236,15 +1237,24 @@ type terminationWaiter interface {
 	WaitTerminating(ctx context.Context, ids []string) error
 }
 
-// tenantTerminating budgets the wait for Forge to take a deleted tenant's
+// tenantTerminatingTimeout budgets the wait for Forge to take a deleted tenant's
 // machines out of service. CAPI deletes the workers first and a control-plane
 // Machine only once they are gone, and CAPNICo does not let a worker go until
 // its Forge instance has finished releasing. So the control plane's instance is
 // not asked to terminate until the workers' instances are released, and this
 // wait covers a bare-metal release, not only Forge accepting the request. A
-// gb200 has taken about 30 minutes to release, so the budget is 45. A healthy
-// run is done within a minute and never waits this long.
-const tenantTerminating = 45 * time.Minute
+// gb200 has taken about 30 minutes to release, so the default is 45; streams
+// with slower releases raise it. A healthy run is done within a minute and
+// never waits this long.
+var tenantTerminatingTimeout time.Duration
+
+// validateTenantTerminatingTimeout refuses a wait that could not see a single poll.
+func validateTenantTerminatingTimeout(d time.Duration) error {
+	if d <= 0 {
+		return fmt.Errorf("-e2e.tenant-terminating-timeout is %s, must be positive", d)
+	}
+	return nil
+}
 
 // Every bare-metal provider must satisfy terminationWaiter. The assertion in
 // site_controller_test.go discards its error, so a provider that stops
@@ -1505,7 +1515,7 @@ func (t *tenantTest) deleteClusterAndWait(ctx context.Context, accepted *bool) b
 	*accepted = true
 	if len(instances) > 0 {
 		By("Waiting for Forge to report the tenant's instances Terminating")
-		waitCtx, cancel := context.WithTimeout(ctx, tenantTerminating)
+		waitCtx, cancel := context.WithTimeout(ctx, tenantTerminatingTimeout)
 		defer cancel()
 		Expect(t.mgmt.Instances.WaitTerminating(waitCtx, instances)).To(Succeed())
 		terminatingTenants[t.cluster.ID] = true
