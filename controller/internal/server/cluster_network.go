@@ -10,6 +10,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/network"
 )
 
 const (
@@ -214,33 +215,5 @@ func isContainedInPrivateAddressSpace(prefix netip.Prefix) bool {
 }
 
 func (n resolvedClusterNetwork) validateAPIEndpoint(apiEndpoint string) error {
-	addr, err := netip.ParseAddr(apiEndpoint)
-	if err != nil {
-		return fmt.Errorf("invalid control-plane endpoint %q: %w", apiEndpoint, err)
-	}
-	if !addr.Is4() {
-		return fmt.Errorf("invalid control-plane endpoint %q: must be an IPv4 address", apiEndpoint)
-	}
-	if !addr.IsGlobalUnicast() {
-		return newBadRequestErrorf("invalid control-plane endpoint %q: must be a routable unicast address", apiEndpoint)
-	}
-	for _, podPrefix := range n.podCIDRPrefixes {
-		if podPrefix.Contains(addr) {
-			return newBadRequestErrorf(
-				"control-plane endpoint %q overlaps %s %q",
-				apiEndpoint,
-				"network.podCIDR",
-				podPrefix,
-			)
-		}
-	}
-	if n.serviceCIDR.Contains(addr) {
-		return newBadRequestErrorf(
-			"control-plane endpoint %q overlaps %s %q",
-			apiEndpoint,
-			"network.serviceCIDR",
-			n.serviceCIDR,
-		)
-	}
-	return nil
+	return network.ValidateAPIEndpoint(apiEndpoint, n.podCIDRPrefixes, n.serviceCIDR)
 }
