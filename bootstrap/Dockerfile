@@ -7,12 +7,11 @@ ARG VERSION=dev
 ARG TARGETOS
 ARG TARGETARCH
 
-WORKDIR /workspace/bootstrap
-COPY bootstrap/go.mod bootstrap/go.sum ./
-COPY cluster-service/go.mod cluster-service/go.sum /workspace/cluster-service/
+WORKDIR /workspace
+COPY go.mod go.sum ./
 RUN go mod download
 
-COPY bootstrap/ ./
+COPY . ./
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -buildvcs=false -trimpath -ldflags "-X main.version=${VERSION} -s -w -buildid=" -o /out/manager ./cmd

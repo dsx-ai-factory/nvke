@@ -30,7 +30,7 @@ import (
 
 	v1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
 	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/resource"
-	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/test/fixture"
+	"github.com/dsx-ai-factory/nvke/tools/pkg/test/fixture"
 )
 
 // apiConformance validates fixture traffic against the contract served by the same API.

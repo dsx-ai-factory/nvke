@@ -94,8 +94,8 @@ build: fmt vet ## Build manager binary.
 	CGO_ENABLED=0 $(GO) build -buildvcs=false -trimpath -ldflags "$(MANAGER_LDFLAGS)" -o $(BIN_DIR)/manager ./cmd
 
 .PHONY: docker-build
-docker-build: ## Build manager container image from repository root.
-	$(CONTAINER_TOOL) build -f Dockerfile --build-arg VERSION=$(VERSION) -t $(IMG) ..
+docker-build: ## Build manager container image.
+	$(CONTAINER_TOOL) build -f Dockerfile --build-arg VERSION=$(VERSION) -t $(IMG) .
 
 ##@ Dependencies
 
@@ -152,7 +152,7 @@ $(GINKGO): $(LOCALBIN)
 
 .PHONY: golangci-lint
 golangci-lint: $(GOLANGCI_LINT) ## Build custom golangci-lint with module plugins.
-$(GOLANGCI_LINT): .custom-gcl.yml $(wildcard ../cluster-service/tools/deferredpatch/*.go) go.mod go.sum Makefile | $(LOCALBIN)
+$(GOLANGCI_LINT): .custom-gcl.yml go.mod go.sum Makefile ../tools/go.mod $(wildcard ../tools/deferredpatch/*.go) | $(LOCALBIN)
 	$(call go-install-tool,$(GOLANGCI_LINT),github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION))
 	"$(GOLANGCI_LINT)" custom --destination "$(LOCALBIN)" --name golangci-lint-custom
 	mv -f "$(LOCALBIN)/golangci-lint-custom" "$(GOLANGCI_LINT)"

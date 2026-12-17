@@ -30,7 +30,7 @@ import (
 	internalv1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
 	"github.com/dsx-ai-factory/nvke/cluster-service/internal/fake"
 	"github.com/dsx-ai-factory/nvke/cluster-service/internal/nvkecontroller"
-	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/test/fixture"
+	"github.com/dsx-ai-factory/nvke/tools/pkg/test/fixture"
 	// +kubebuilder:scaffold:imports
 )
 

@@ -25,7 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	bootstrapv1 "github.com/dsx-ai-factory/nvke/bootstrap/api/v1alpha1"
-	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/test/fixture"
+	"github.com/dsx-ai-factory/nvke/tools/pkg/test/fixture"
 	// +kubebuilder:scaffold:imports
 )
 
