@@ -103,19 +103,20 @@ jobs:
           allow='^(go\.work\.sum|([^/]+/)*(go\.mod|go\.sum|THIRD_PARTY_NOTICES\.md))$'
           out="${RUNNER_TEMP}/regen"
           mkdir -p "${out}"
-          { git diff --name-only; git ls-files --others --exclude-standard; } | sort -u > "${out}/changed.txt"
-          if [ ! -s "${out}/changed.txt" ]; then
+          { git diff --name-only --diff-filter=d; git ls-files --others --exclude-standard; } | sort -u > "${out}/changed.txt"
+          git diff --name-only --diff-filter=D > "${out}/deleted.txt"
+          if [ ! -s "${out}/changed.txt" ] && [ ! -s "${out}/deleted.txt" ]; then
             echo "Generated files are already current."
             echo "changed=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
-          if bad="$(grep -Ev "${allow}" "${out}/changed.txt")"; then
+          if bad="$(cat "${out}/changed.txt" "${out}/deleted.txt" | grep -Ev "${allow}")"; then
             echo "::error::The regen touched files outside the allowlist:"
             echo "${bad}"
             exit 1
           fi
-          tar -cf "${out}/files.tar" --files-from "${out}/changed.txt" --ignore-failed-read
-          cat "${out}/changed.txt"
+          tar -cf "${out}/files.tar" --files-from "${out}/changed.txt"
+          cat "${out}/changed.txt" "${out}/deleted.txt"
           echo "changed=true" >> "${GITHUB_OUTPUT}"
 
       - name: Upload changed files
@@ -125,6 +126,7 @@ jobs:
           name: dependabot-regen
           path: |
             ${{ runner.temp }}/regen/changed.txt
+            ${{ runner.temp }}/regen/deleted.txt
             ${{ runner.temp }}/regen/files.tar
           retention-days: 1
           if-no-files-found: error
@@ -162,27 +164,31 @@ jobs:
           set -euo pipefail
           dir="${RUNNER_TEMP}/regen"
           allow='^(go\.work\.sum|([^/]+/)*(go\.mod|go\.sum|THIRD_PARTY_NOTICES\.md))$'
-          if grep -Ev "${allow}" "${dir}/changed.txt" | grep -q . \
-            || grep -E '(^/|(^|/)\.\.(/|$))' "${dir}/changed.txt" | grep -q .; then
-            echo "::error::changed.txt names a path outside the allowlist."
+          if cat "${dir}/changed.txt" "${dir}/deleted.txt" | grep -Ev "${allow}" | grep -q . \
+            || cat "${dir}/changed.txt" "${dir}/deleted.txt" | grep -E '(^/|(^|/)\.\.(/|$))' | grep -q .; then
+            echo "::error::A file list names a path outside the allowlist."
             exit 1
           fi
           mkdir "${dir}/tree"
-          tar -xf "${dir}/files.tar" -C "${dir}/tree" --no-same-owner --files-from "${dir}/changed.txt" 2>/dev/null || true
+          if [ -s "${dir}/changed.txt" ]; then
+            tar -xf "${dir}/files.tar" -C "${dir}/tree" --no-same-owner --files-from "${dir}/changed.txt"
+          fi
 
-          # A listed path missing from the tar was deleted by the regen.
           : > "${dir}/add.ndjson"
           : > "${dir}/del.ndjson"
           while IFS= read -r path; do
             f="${dir}/tree/${path}"
-            if [ -f "${f}" ] && [ ! -L "${f}" ]; then
-              base64 -w0 "${f}" > "${dir}/b64"
-              jq -nc --arg path "${path}" --rawfile contents "${dir}/b64" \
-                '{path: $path, contents: $contents}' >> "${dir}/add.ndjson"
-            else
-              jq -nc --arg path "${path}" '{path: $path}' >> "${dir}/del.ndjson"
+            if [ ! -f "${f}" ] || [ -L "${f}" ]; then
+              echo "::error::${path} is missing from the archive or is not a regular file."
+              exit 1
             fi
+            base64 -w0 "${f}" > "${dir}/b64"
+            jq -nc --arg path "${path}" --rawfile contents "${dir}/b64" \
+              '{path: $path, contents: $contents}' >> "${dir}/add.ndjson"
           done < "${dir}/changed.txt"
+          while IFS= read -r path; do
+            jq -nc --arg path "${path}" '{path: $path}' >> "${dir}/del.ndjson"
+          done < "${dir}/deleted.txt"
 
           # DCO requires a sign-off from the commit author, here the App's bot user.
           bot="${APP_SLUG}[bot]"
