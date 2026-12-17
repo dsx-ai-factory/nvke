@@ -124,6 +124,17 @@ func (a *Activities) kubeadmJoin(ctx context.Context, node db.Node) (KubeadmJoin
 	joinConfig.KubernetesVersion = cluster.KubernetesVersion
 	joinConfig.SystemReservedMemory = nodePool.SystemReservedMemory
 	joinConfig.KubeReservedMemory = nodePool.KubeReservedMemory
+	if node.ControlPlane {
+		extraArgs, argsErr := a.controlPlaneExtraArgs(ctx, cluster, node)
+		if argsErr != nil {
+			return KubeadmJoinResult{}, argsErr
+		}
+		joinConfig.LoadBalancedEndpoint = extraArgs.LoadBalancedEndpoint
+		joinConfig.APIServerShutdownDelay, err = a.joinAPIServerShutdownDelay(ctx, cluster, extraArgs)
+		if err != nil {
+			return KubeadmJoinResult{}, err
+		}
+	}
 
 	if authn := a.clusterAuthentication(cluster); node.ControlPlane && authn.Needed() {
 		joinConfig.AuthenticationConfig, err = kubeadmconfig.BuildClusterAuthenticationConfig(ctx, a.k8sClient, authn)
@@ -358,4 +369,26 @@ func stripJoinString(s string) string {
 	s = strings.ReplaceAll(s, "\t", "")
 	s = strings.ReplaceAll(s, "\\", "")
 	return s
+}
+
+// joinAPIServerShutdownDelay returns the shutdown-delay-duration a joining
+// control-plane node sizes its API server termination grace period from: the
+// longest across its pinned configuration and every configuration of the
+// cluster. kubeadm join applies the flags kubeadm-config carries, which can come
+// from a newer configuration than the node's.
+func (a *Activities) joinAPIServerShutdownDelay(ctx context.Context, cluster db.Cluster, pinned kubeadmconfig.ExtraArgs) (string, error) {
+	snapshots, err := a.db.ListControlPlaneConfigurationsByCluster(ctx, cluster.ID)
+	if err != nil {
+		return "", fmt.Errorf("listing control-plane configurations: %w", err)
+	}
+	args := make([]kubeadmconfig.ExtraArgs, 0, len(snapshots)+2)
+	args = append(args, pinned, extraArgsOf(cluster.ControlPlaneConfig.ControlPlaneConfigSpec))
+	for _, snapshot := range snapshots {
+		args = append(args, extraArgsOf(snapshot.Config))
+	}
+	delay, err := kubeadmconfig.LongestAPIServerShutdownDelay(args...)
+	if err != nil {
+		return "", fmt.Errorf("sizing the API server termination grace period: %w", err)
+	}
+	return delay, nil
 }

@@ -340,8 +340,10 @@ func snapshotJoinDatabase(
 	joinedNode db.Node,
 	nodeSet db.NodeSet,
 	nodePool db.NodePool,
+	snapshots ...db.ControlPlaneConfiguration,
 ) *testutil.MockDB {
 	database := &testutil.MockDB{MockTx: snapshotAdmissionTx(cluster, joiningNode)}
+	database.On("ListControlPlaneConfigurationsByCluster", mock.Anything, cluster.ID).Return(snapshots, nil).Maybe()
 	database.On("RunInTx", mock.Anything, mock.Anything).Return(nil).Once()
 	database.On("GetCluster", mock.Anything, cluster.ID).Return(cluster, nil).Once()
 	database.On("ListNodes", mock.Anything, mock.MatchedBy(func(filters db.NodeFilters) bool {

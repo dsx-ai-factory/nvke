@@ -35,13 +35,13 @@ func resolveLoadBalancerFromCreateRequest(req *api.CreateClusterRequest) (*api.L
 	}
 
 	optionsSet := 0
-	for _, isSet := range []bool{requested.External != nil, requested.KubeVIP != nil, requested.FirstMachineIP != nil} {
+	for _, isSet := range []bool{requested.External != nil, requested.KubeVIP != nil, requested.FirstMachineIP != nil, requested.Infrastructure != nil} {
 		if isSet {
 			optionsSet++
 		}
 	}
 	if optionsSet != 1 {
-		return nil, errors.New("controlPlaneConfig.loadBalancer must set exactly one of external, kubeVIP or firstMachineIP")
+		return nil, errors.New("controlPlaneConfig.loadBalancer must set exactly one of external, kubeVIP, firstMachineIP or infrastructure")
 	}
 
 	out := &api.LoadBalancer{}
@@ -61,6 +61,11 @@ func resolveLoadBalancerFromCreateRequest(req *api.CreateClusterRequest) (*api.L
 		}
 		out.KubeVIP = &api.KubeVIPLoadBalancer{Vip: vip}
 		endpointAddress = vip
+	case requested.Infrastructure != nil:
+		if req.Infra == nil {
+			return nil, errors.New("controlPlaneConfig.loadBalancer.infrastructure requires infra")
+		}
+		out.Infrastructure = &api.InfrastructureLoadBalancer{}
 	default:
 		out.FirstMachineIP = &api.FirstMachineIPLoadBalancer{}
 	}
@@ -68,6 +73,9 @@ func resolveLoadBalancerFromCreateRequest(req *api.CreateClusterRequest) (*api.L
 	if deprecatedVIP != "" {
 		if out.FirstMachineIP != nil {
 			return nil, errors.New("controlPlaneVIP cannot be combined with controlPlaneConfig.loadBalancer.firstMachineIP")
+		}
+		if out.Infrastructure != nil {
+			return nil, errors.New("controlPlaneVIP cannot be combined with controlPlaneConfig.loadBalancer.infrastructure")
 		}
 		if deprecatedVIP != endpointAddress {
 			return nil, fmt.Errorf(
@@ -110,6 +118,9 @@ func dbLoadBalancerFromAPI(lb *api.LoadBalancer) *db.LoadBalancer {
 	if lb.FirstMachineIP != nil {
 		out.FirstMachineIP = &db.FirstMachineIPLoadBalancer{}
 	}
+	if lb.Infrastructure != nil {
+		out.Infrastructure = &db.InfrastructureLoadBalancer{}
+	}
 	return out
 }
 
@@ -126,6 +137,9 @@ func apiLoadBalancerFromDB(lb *db.LoadBalancer) *api.LoadBalancer {
 	}
 	if lb.FirstMachineIP != nil {
 		out.FirstMachineIP = &api.FirstMachineIPLoadBalancer{}
+	}
+	if lb.Infrastructure != nil {
+		out.Infrastructure = &api.InfrastructureLoadBalancer{}
 	}
 	return out
 }

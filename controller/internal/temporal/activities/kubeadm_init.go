@@ -6,12 +6,16 @@ package activities
 import (
 	"context"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	nvkeproto "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 
@@ -76,12 +80,6 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		return err
 	}
 
-	// Use the cluster's API endpoint if set, otherwise fall back to the node IP
-	controlPlaneEndpoint := cluster.APIEndpoint()
-	if controlPlaneEndpoint == "" {
-		controlPlaneEndpoint = node.IP
-	}
-
 	status, err := a.nodeAgentClient.GetKubeadmStatus(ctx, node)
 	if err != nil {
 		return fmt.Errorf("failed to get kubeadm status: %w", err)
@@ -102,6 +100,17 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 			}
 		}
 		return a.waitForKubeadmInitReady(ctx, node, skipCNIInstall)
+	}
+
+	// Use the cluster's API endpoint if set, otherwise fall back to the node IP
+	controlPlaneEndpoint := cluster.APIEndpoint()
+	if cluster.ControlPlaneConfig.LoadBalancer != nil && cluster.ControlPlaneConfig.LoadBalancer.Infrastructure != nil {
+		if controlPlaneEndpoint, err = a.infrastructureEndpoint(ctx, cluster); err != nil {
+			return err
+		}
+	}
+	if controlPlaneEndpoint == "" {
+		controlPlaneEndpoint = node.IP
 	}
 
 	initConfig := &kubeadmconfig.InitConfig{
@@ -209,6 +218,24 @@ func (a *Activities) controlPlaneExtraArgs(ctx context.Context, cluster db.Clust
 		}
 	}
 	return extraArgsOf(spec), nil
+}
+
+// infrastructureEndpoint returns the host:port on the CAPI Cluster. It fails
+// until the infrastructure provider reports one, and the activity retries.
+func (a *Activities) infrastructureEndpoint(ctx context.Context, cluster db.Cluster) (string, error) {
+	if a.k8sClient == nil {
+		return "", fmt.Errorf("kubernetes client is not configured")
+	}
+	capiCluster := &clusterv1.Cluster{}
+	key := ctrlclient.ObjectKey{Name: cluster.Name, Namespace: a.cfg.ManagementNamespaceOrDefault()}
+	if err := a.k8sClient.Get(ctx, key, capiCluster); err != nil {
+		return "", fmt.Errorf("getting CAPI cluster %s: %w", cluster.Name, err)
+	}
+	endpoint := capiCluster.Spec.ControlPlaneEndpoint
+	if !endpoint.IsValid() {
+		return "", fmt.Errorf("the infrastructure provider has not reported a control-plane endpoint for cluster %s yet", cluster.Name)
+	}
+	return net.JoinHostPort(endpoint.Host, strconv.Itoa(int(endpoint.Port))), nil
 }
 
 func (a *Activities) waitForKubeadmInitReady(ctx context.Context, node db.Node, skipCNIStatus bool) error {

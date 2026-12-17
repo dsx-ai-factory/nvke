@@ -1343,7 +1343,9 @@ components:
             type: string
           description: >-
             Flags for this component, as a map from flag name without the leading
-            "--" to its value. A flag NVKE sets on the component is rejected.
+            "--" to its value. A flag NVKE sets on the component is rejected,
+            except the API server's shutdown-delay-duration, which replaces
+            NVKE's default.
             feature-gates is merged with the gates NVKE sets, and a gate that
             contradicts NVKE's is rejected, as are AllAlpha and AllBeta. Flags
             and gates are not checked against the Kubernetes version. A caller
@@ -1656,6 +1658,9 @@ components:
           $ref: "#/components/schemas/KubeVIPLoadBalancer"
         firstMachineIP:
           $ref: "#/components/schemas/FirstMachineIPLoadBalancer"
+        infrastructure:
+          x-fern-ignore: true
+          $ref: "#/components/schemas/InfrastructureLoadBalancer"
     ExternalLoadBalancer:
       type: object
       additionalProperties: false
@@ -1698,6 +1703,13 @@ components:
         beyond one node, upgrading, and replacing nodes require `external` or `kubeVIP`
         unless the controller deployment enables the development-only
         `allowControlPlaneWithoutVIP` setting.
+    InfrastructureLoadBalancer:
+      x-fern-ignore: true
+      type: object
+      additionalProperties: false
+      description: |
+        Use the endpoint that the Cluster API infrastructure provider reports, for a cluster with `infra`.
+        Set instead of `external`, `kubeVIP` or `firstMachineIP`.
     UpdateClusterControlPlaneConfig:
       type: object
       additionalProperties: false

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -78,6 +79,9 @@ type LoadBalancer struct {
 	// FirstMachineIP uses the first control-plane node's IP as the API server
 	// endpoint and does not configure kube-vip.
 	FirstMachineIP *FirstMachineIPLoadBalancer `json:"first_machine_ip,omitempty"`
+	// Infrastructure uses the endpoint that the CAPI infrastructure provider
+	// reports on the CAPI Cluster.
+	Infrastructure *InfrastructureLoadBalancer `json:"infrastructure,omitempty"`
 }
 
 type ExternalLoadBalancer struct {
@@ -90,6 +94,8 @@ type KubeVIPLoadBalancer struct {
 
 type FirstMachineIPLoadBalancer struct{}
 
+type InfrastructureLoadBalancer struct{}
+
 func (l *LoadBalancer) Endpoint() string {
 	switch {
 	case l == nil:
@@ -101,6 +107,16 @@ func (l *LoadBalancer) Endpoint() string {
 	default:
 		return ""
 	}
+}
+
+// HasStableEndpoint reports whether the API endpoint outlives each control-plane node.
+func (l *LoadBalancer) HasStableEndpoint() bool {
+	return strings.TrimSpace(l.Endpoint()) != "" || (l != nil && l.Infrastructure != nil)
+}
+
+// IsUnmanaged reports whether the API endpoint is a load balancer that NVKE does not manage.
+func (l *LoadBalancer) IsUnmanaged() bool {
+	return l != nil && (l.External != nil || l.Infrastructure != nil)
 }
 
 // KubeVIPAddress returns the kube-vip VIP, and an empty string for any other mode.
@@ -300,6 +316,9 @@ func cloneLoadBalancer(lb *LoadBalancer) *LoadBalancer {
 	}
 	if lb.FirstMachineIP != nil {
 		out.FirstMachineIP = &FirstMachineIPLoadBalancer{}
+	}
+	if lb.Infrastructure != nil {
+		out.Infrastructure = &InfrastructureLoadBalancer{}
 	}
 	return out
 }
