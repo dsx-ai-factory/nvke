@@ -174,6 +174,17 @@ func TestOptionalPerformanceLinks(t *testing.T) {
 			t.Errorf("unexpected links %v", fields)
 		}
 	}
+	t.Setenv("KAPS_KPI_DASHBOARD_URL", "")
+	t.Setenv("TESTGRID_BASE_URL", "https://grid.example.org/dashboard-groups/private")
+	warnings.Reset()
+	links := loadDashboards(cmd)
+	if links.grid.Host != "" || !strings.Contains(warnings.String(), "TESTGRID_BASE_URL") || strings.Contains(warnings.String(), "private") {
+		t.Fatalf("expected a redacted warning for a TestGrid dashboard path, got %q", warnings.String())
+	}
+	t.Setenv("TESTGRID_BASE_URL", "https://grid.example.org/")
+	if loadDashboards(cmd).grid.Host != "grid.example.org" {
+		t.Error("rejected TestGrid origin with trailing slash")
+	}
 	t.Setenv("KAPS_METRICS_DASHBOARD_URL", "")
 	cfg, err := notify.Load(shipped)
 	if err != nil {

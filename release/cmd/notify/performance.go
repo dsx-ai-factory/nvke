@@ -381,6 +381,9 @@ func dashboard(name, raw string) *url.URL {
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "<>|# \\") {
 		return nil
 	}
+	if name == "TESTGRID_BASE_URL" && u.EscapedPath() != "" && u.EscapedPath() != "/" {
+		return nil
+	}
 	q, err := url.ParseQuery(u.RawQuery)
 	if err != nil || len(raw) > 1024 {
 		return nil
