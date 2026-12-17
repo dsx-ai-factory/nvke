@@ -1,6 +1,6 @@
 # Create a workload cluster on Google Cloud with Cilium
 
-Use the NVKE API on the [management VM](capg-install.md) to create one control-plane node and two workers. Cluster API Provider GCP (CAPG) creates the Google Cloud resources. You install Cilium to connect the pods.
+Use the NVKE API on the [management VM](capg-install.md) to create one control-plane node and two workers. Cluster API Provider GCP (CAPG) creates the Google Cloud resources, including a Virtual Private Cloud (VPC) network for the cluster. You connect that network to the management VM's network with VPC Network Peering, and you install Cilium to connect the pods.
 
 **Expect two different readiness signals.** With `cniPlugin: none`, NVKE skips both the Container Network Interface (CNI) plugin and kube-proxy. NVKE can report the cluster as provisioned before all three nodes have registered. Wait until Kubernetes lists all three nodes, even if they're `NotReady`. After installing Cilium, verify that all three are `Ready` and CoreDNS is running.
 
@@ -12,23 +12,31 @@ The example names the workload cluster `example-wl`. Budget for the following re
 
 | Resource | Name | Purpose |
 |---|---|---|
+| VPC network and subnet | `example-wl`, `example-wl-subnet` | The cluster's own network, which CAPG creates and deletes with the cluster. The example gives the subnet the range `10.91.0.0/24`. |
+| Cloud Router and Cloud NAT gateway | `example-wl-router`, `example-wl-nat` | Outbound access for the nodes. CAPG adds both to a network it creates. |
+| Firewall rules | `example-wl-internal`, `example-wl-healthchecks`, `example-wl-mgmt` | Traffic between the nodes, load balancer health checks, and the management VM's calls to the Kubernetes API server and the node agents. |
 | Three VMs with 50 GB disks | `example-wl-cp-<SUFFIX>`, `example-wl-w-<SUFFIX>` | One control-plane node and two workers, type `e2-standard-4`, on the stock Ubuntu 24.04 image, with internal addresses only. |
 | Internal load balancer | `example-wl-api-internal`, `example-wl-apiserver-<ZONE>` | CAPG provisions an address, forwarding rule, backend service, health check, and instance group. This guide connects directly to the control-plane VM. |
+| VPC Network Peering | `example-nvke-to-example-wl`, `example-wl-to-example-nvke` | The path between the two networks. You create both halves. |
+| Firewall rule in the management network | `example-nvke-allow-example-wl` | Lets the nodes download the node agent from the management VM. You create it. |
+| Project role bindings | Two more roles for `example-nvke-mgmt` | Let CAPG create and delete networks and firewall rules. You bind them before the create and remove them after the delete. |
 
-The VMs and the forwarding rule are billed for as long as the cluster exists. Stopping the management VM does not stop them.
+The VMs, the forwarding rule, and the NAT gateway are billed for as long as the cluster exists. Stopping the management VM does not stop them.
 
 ## Before you begin
 
 - Run the [management plane checks](capg-install.md#verify). Confirm that `nvkectl get clusters` shows no workload clusters and the management VM's service account still has both [project roles](prepare.md#prepare-the-project).
-- Allow another 12 vCPUs, 150 GB of balanced persistent disk, and four free addresses in the subnet for the three VMs and the load balancer.
+- Allow another 12 vCPUs and 150 GB of balanced persistent disk for the three VMs. Check that the project's quotas allow one more VPC network, Cloud Router, and external address.
+- Choose a range for the cluster's subnet. It must not overlap the management subnet, the pod range (`192.168.0.0/16`), or the Service range (`10.96.0.0/12`). The example uses `10.91.0.0/24`.
+- On your workstation, you need permission to change the project's IAM policy and to create firewall rules and network peerings.
 - Use a root Bash shell on the management VM unless a step says **workstation**. Keep the same shell open. Confirm `python3 -c 'import yaml'` succeeds before you start.
 - Choose a [Cilium release compatible with your Kubernetes version](https://docs.cilium.io/en/stable/network/kubernetes/compatibility/) before creating billable resources. Check the documentation for that release. This guide assumes you're familiar with Cilium.
 
-> **Use a trusted subnet.** The node agent accepts plaintext calls on port 15005 and can run commands as root. Other machines on the subnet can reach it. Anyone who can read instance metadata, including pods on the node, can read the first-boot script. Keep secrets out of the script.
+> **Use a trusted network.** The node agent accepts plaintext calls on port 15005 and can run commands as root. The management VM and every machine on the cluster's subnet can reach it. Anyone who can read instance metadata, including pods on the node, can read the first-boot script. Keep secrets out of the script.
 
 ## Set the names
 
-1. Replace `<PROJECT_ID>` and match `REGION`, `ZONE`, and `PREFIX` to the [workstation settings](prepare.md#prepare-the-project). Choose a short, unique `CLUSTER` name using lowercase letters, digits, and hyphens. Use the same name on your workstation for verification and cleanup.
+1. Replace `<PROJECT_ID>` and match `REGION`, `ZONE`, and `PREFIX` to the [workstation settings](prepare.md#prepare-the-project). Choose a short, unique `CLUSTER` name using lowercase letters, digits, and hyphens. CAPG gives the cluster's network the same name. Set `WL_SUBNET_RANGE` to the range you chose for the cluster's subnet.
 
    ```bash
    export PROJECT='<PROJECT_ID>'
@@ -36,6 +44,7 @@ The VMs and the forwarding rule are billed for as long as the cluster exists. St
    export ZONE=us-central1-a
    export PREFIX=example-nvke
    export CLUSTER=example-wl
+   export WL_SUBNET_RANGE=10.91.0.0/24
    export NODE_SA="$PREFIX-node@$PROJECT.iam.gserviceaccount.com"
    export KUBECONFIG=/root/nvke-site/bootstrap/example-mgmt.kubeconfig
    export WL_KUBECONFIG="/dev/shm/$CLUSTER.kubeconfig"
@@ -54,11 +63,25 @@ The VMs and the forwarding rule are billed for as long as the cluster exists. St
 
    Compare the address to `VM_IP` from preparation. Check that the template version matches the management node's Kubernetes version. This example uses that same version for the workload nodes.
 
-## Serve the node agent's archive to the subnet
+3. **On your workstation**, set the same values in the terminal you'll use for the Google Cloud steps. Then check that the project has no network with the cluster's name.
+
+   ```bash
+   export PROJECT='<PROJECT_ID>'
+   export ZONE=us-central1-a
+   export PREFIX=example-nvke
+   export CLUSTER=example-wl
+   export WL_SUBNET_RANGE=10.91.0.0/24
+   export MGMT_SA="$PREFIX-mgmt@$PROJECT.iam.gserviceaccount.com"
+   gcloud --project "$PROJECT" compute networks list --filter="name=$CLUSTER" --format='value(name)'
+   ```
+
+   Expect no output. If the command prints the name, choose another `CLUSTER` in both shells. CAPG would otherwise place the cluster in the existing network.
+
+## Serve the node agent's archive to the workload nodes
 
 Each Ubuntu VM downloads the node agent during its first boot. Serve the archive from the same source revision as the NVKE controller. Keep the HTTP server available until the nodes have finished booting.
 
-1. Copy the archive into a dedicated directory. HTTP clients on the subnet can read everything in it. Keep only the intended archive there and check that the source wildcard matches exactly one file.
+1. Copy the archive into a dedicated directory. Any machine that can reach port 8080 on the management VM can read everything in it. Keep only the intended archive there and check that the source wildcard matches exactly one file.
 
    ```bash
    install -d -m 0755 /srv/nvke-node-artifacts
@@ -87,7 +110,7 @@ Each Ubuntu VM downloads the node agent during its first boot. Serve the archive
    systemctl enable --now nvke-node-artifacts.service
    ```
 
-   The preparation page's rule `example-nvke-allow-internal` already admits port 8080 from the subnet.
+   The workload nodes are in another network. You admit their subnet to port 8080 when you [connect the management network](#connect-the-management-network).
 
 3. Check that the archive is served, and record its name and checksum.
 
@@ -269,7 +292,7 @@ The request describes the infrastructure in three places. The top-level `infra.c
                image: projects/ubuntu-os-cloud/global/images/family/ubuntu-2404-lts-amd64
                rootDeviceSize: 50
                rootDeviceType: pd-balanced
-               subnet: $PREFIX-subnet
+               subnet: $CLUSTER-subnet
                publicIP: false
                serviceAccounts:
                  email: $NODE_SA
@@ -302,7 +325,7 @@ The request describes the infrastructure in three places. The top-level `infra.c
                  image: projects/ubuntu-os-cloud/global/images/family/ubuntu-2404-lts-amd64
                  rootDeviceSize: 50
                  rootDeviceType: pd-balanced
-                 subnet: $PREFIX-subnet
+                 subnet: $CLUSTER-subnet
                  publicIP: false
                  serviceAccounts:
                    email: $NODE_SA
@@ -325,20 +348,46 @@ The request describes the infrastructure in three places. The top-level `infra.c
          additionalLabels:
            purpose: $PREFIX
          network:
-           name: $PREFIX
+           name: $CLUSTER
            mtu: 1500
            autoCreateSubnetworks: false
            subnets:
-             - name: $PREFIX-subnet
+             - name: $CLUSTER-subnet
                region: $REGION
+               cidrBlock: $WL_SUBNET_RANGE
            firewall:
              defaultRulesManagement: Unmanaged
+             firewallRules:
+               - name: $CLUSTER-internal
+                 description: Between the cluster's nodes
+                 sourceRanges: [$WL_SUBNET_RANGE]
+                 allowed:
+                   - IPProtocol: TCP
+                   - IPProtocol: UDP
+                   - IPProtocol: ICMP
+                   - IPProtocol: SCTP
+               - name: $CLUSTER-healthchecks
+                 description: Google Cloud health checks to the API server
+                 sourceRanges: [35.191.0.0/16, 130.211.0.0/22]
+                 allowed:
+                   - IPProtocol: TCP
+                     ports: ["6443"]
+               - name: $CLUSTER-mgmt
+                 description: The management VM to the API server and the node agents
+                 sourceRanges: [$VM_IP/32]
+                 allowed:
+                   - IPProtocol: TCP
+                     ports: ["6443", "15005"]
+                   - IPProtocol: ICMP
          loadBalancer:
            loadBalancerType: Internal
            internalLoadBalancer:
-             subnet: $PREFIX-subnet
+             subnet: $CLUSTER-subnet
    EOF
+   grep -nE 'cidrBlock|sourceRanges' "$CLUSTER.yaml"
    ```
+
+   The `grep` prints four lines. Expect the range you chose on the first two, Google Cloud's two health-check ranges on the third, and the management VM's address followed by `/32` on the fourth. An empty value means a variable from [Set the names](#set-the-names) is unset. Restore it and write the request again.
 
    Keep these networking settings together.
 
@@ -352,13 +401,22 @@ The request describes the infrastructure in three places. The top-level `infra.c
 
    | Setting | Why it matters | Without it |
    |---|---|---|
-   | `network.mtu: 1500` | Match the MTU of the VPC you created. | CAPG fills in 1460, and the request describes a network that doesn't exist. |
-   | `subnets` with a name and no `cidrBlock` | Refer to the existing subnet. Check the spelling against Google Cloud. | With a `cidrBlock`, CAPG tries to create a subnet with the mistyped name. With no `cidrBlock`, the same mistake fails the create. |
-   | `firewall.defaultRulesManagement: Unmanaged` | Use the firewall rules you created. | CAPG tries to create two firewall rules. The management VM's service account has no permission to create them. |
+   | `network.name` | Name a network that doesn't exist. CAPG creates it with a Cloud Router and a NAT gateway, and deletes all three with the cluster. | With the name of an existing network, CAPG places the cluster in that network and creates none. |
+   | `network.mtu: 1500` | Match the MTU of the management VM's network. | CAPG fills in 1460. |
+   | `subnets` with a name and a `cidrBlock` | CAPG creates the subnet with that range. | With no `cidrBlock`, CAPG looks for an existing subnet of that name, and the create fails. |
+   | `firewall.defaultRulesManagement: Unmanaged` with `firewallRules` | CAPG creates the three listed rules and no others. A new network admits no incoming traffic until a rule allows it. | With no rules listed, nothing reaches the nodes, from each other or from the management VM. |
    | `loadBalancerType: Internal` | Keep the load balancer private. | CAPG builds an external load balancer for the Kubernetes API server. |
    | `failureDomains` | Use the selected zone for the cluster. | CAPG can place machines in any zone of the region. |
    | `serviceAccounts.email` | Attach the workload node account, which this guide grants no project roles. | The nodes get the project's default service account, and a pod can read that account's token from the metadata server. |
    | `block-project-ssh-keys: "TRUE"` | Ignore project-wide SSH keys. The request supplies no instance keys. This setting alone doesn't disable every SSH access method. | Google Cloud applies the project's SSH keys to the nodes. |
+
+   The request lists three firewall rules for the cluster's network.
+
+   | Rule | Source | Admits | Why |
+   |---|---|---|---|
+   | `example-wl-internal` | The cluster's subnet | TCP, UDP, ICMP, and SCTP | Traffic between the nodes, including Cilium's tunnel. A listed rule can't name all protocols, so the rule names these four. |
+   | `example-wl-healthchecks` | Google Cloud's health-check ranges | TCP 6443 | The load balancer's health checks of the API server. |
+   | `example-wl-mgmt` | The management VM's address | TCP 6443 and 15005, and ICMP | The NVKE controller, Cluster API, `kubectl`, and Helm reach the API server. The controller reaches each node agent. |
 
    The request names no credential. CAPG acts as the management VM's service account.
 
@@ -386,11 +444,60 @@ The request describes the infrastructure in three places. The top-level `infra.c
 
    **Check all three results before continuing.** The script must fit within 10,240 characters. Both copies must report `True`. Expect three successful server dry runs, one for the cluster and two for the machine templates.
 
-   The management API server validates the CAPG objects without saving them. This check doesn't submit the full request to NVKE or confirm the Google Cloud subnet, permissions, or quota.
+   The management API server validates the CAPG objects without saving them. This check doesn't submit the full request to NVKE or confirm the Google Cloud names, permissions, or quota.
+
+## Connect the management network
+
+The cluster's network starts with no path to the management VM's network. The nodes need the management VM to download the node agent. The NVKE controller needs the API server and each node agent. VPC Network Peering connects the two networks, and CAPG can't create a peering. CAPG also needs two more project roles before it can create a network.
+
+Run the steps of this section **on your workstation**, in the terminal where you [set the names](#set-the-names).
+
+1. Grant CAPG the roles that let it create and delete networks, subnets, routers, and firewall rules.
+
+   ```bash
+   gcloud --project "$PROJECT" projects add-iam-policy-binding "$PROJECT" --condition=None \
+     --member="serviceAccount:$MGMT_SA" --role=roles/compute.networkAdmin
+
+   gcloud --project "$PROJECT" projects add-iam-policy-binding "$PROJECT" --condition=None \
+     --member="serviceAccount:$MGMT_SA" --role=roles/compute.securityAdmin
+   ```
+
+   These bindings cover every network and firewall rule in the project, and pods on the management VM can use them. You remove them [after you delete the cluster](#delete-the-cluster).
+
+2. Admit the cluster's subnet to the archive's port on the management VM.
+
+   ```bash
+   gcloud --project "$PROJECT" compute firewall-rules create "$PREFIX-allow-$CLUSTER" \
+     --network="$PREFIX" --direction=INGRESS --action=allow --rules=tcp:8080 \
+     --source-ranges="$WL_SUBNET_RANGE" --target-tags="$PREFIX-ssh"
+   ```
+
+   The management VM is the only machine that the preparation guide tags `example-nvke-ssh`, so the rule applies to that VM alone.
+
+3. Create the management network's half of the peering.
+
+   ```bash
+   gcloud --project "$PROJECT" compute networks peerings create "$PREFIX-to-$CLUSTER" \
+     --network="$PREFIX" --peer-project="$PROJECT" --peer-network="$CLUSTER"
+   ```
+
+   Google Cloud accepts this half before the cluster's network exists. The peering stays `INACTIVE` until the other half exists. You create that half while CAPG creates the cluster.
 
 ## Create the cluster
 
-1. Confirm the project, zone, subnet, and service account in `$CLUSTER.yaml`. Submit the request once. It creates billable resources.
+1. **On your workstation**, start the loop that creates the cluster network's half of the peering. Leave it running and go on to step 2.
+
+   ```bash
+   for attempt in $(seq 1 120); do
+     gcloud --project "$PROJECT" compute networks peerings create "$CLUSTER-to-$PREFIX" \
+       --network="$CLUSTER" --peer-project="$PROJECT" --peer-network="$PREFIX" && break
+     sleep 5
+   done
+   ```
+
+   Start the loop first, because the nodes need the path during their first boot. Each attempt fails with an error until CAPG has created the network and Google Cloud reports the network as ready. The loop stops at the first success, or after 120 attempts.
+
+2. On the management VM, confirm the project, zone, subnet range, and service account in `$CLUSTER.yaml`. Submit the request once. It creates billable resources.
 
    ```bash
    nvkectl create cluster -f "$CLUSTER.yaml"
@@ -398,17 +505,25 @@ The request describes the infrastructure in three places. The top-level `infra.c
 
    The command prints the cluster's ID and returns at once. Provisioning continues in the background.
 
-2. Repeat the following command until the `STATUS` column reads `Provisioned`. If the status stays `Provisioning`, [check the controller and CAPG logs](#if-provisioning-stalls) before submitting another request.
+3. **On your workstation**, wait for the loop to stop. Then check the peering.
+
+   ```bash
+   gcloud --project "$PROJECT" compute networks peerings list --network="$CLUSTER"
+   ```
+
+   Expect `ACTIVE` in the `STATE` column. The state is `ACTIVE` only when both halves exist. If the loop ended without a success, read its last error and run the `gcloud` command from step 1 again by hand. Without the peering, the nodes can't download the node agent, and the cluster stays in `Provisioning`.
+
+4. On the management VM, repeat the following command until the `STATUS` column reads `Provisioned`. If the status stays `Provisioning`, [check the peering and the controller and CAPG logs](#if-provisioning-stalls) before submitting another request.
 
    ```bash
    nvkectl get clusters
    ```
 
-   The create takes about three minutes. CAPG creates the load balancer and VMs, then cloud-init prepares the nodes. The NVKE controller uses the node agents to initialize the control plane and join the workers.
+   Expect the create to take about five minutes. CAPG creates the network, the router, the firewall rules, and the subnet, then the load balancer and the VMs. Then cloud-init prepares the nodes. The NVKE controller uses the node agents to initialize the control plane and join the workers.
 
-   CAPG briefly logged `Invalid value for field 'zone'` for workers in that run. If the error persists, check the zone and the CAPG log. Don't assume it will clear.
+   CAPG can briefly log `Invalid value for field 'zone'` for workers. If the error persists, check the zone and the CAPG log. Don't assume it will clear.
 
-3. On the management VM, save the workload cluster's administrator kubeconfig. Use a new file so you don't overwrite an existing credential.
+5. On the management VM, save the workload cluster's administrator kubeconfig. Use a new file so you don't overwrite an existing credential.
 
    ```bash
    (umask 077 && set -C && nvkectl get kubeconfig "$CLUSTER" > "$WL_KUBECONFIG")
@@ -416,7 +531,7 @@ The request describes the infrastructure in three places. The top-level `infra.c
 
    The file is in memory-backed `/dev/shm`. Treat it as a secret. If the command fails, check for an empty or partial file before retrying. The kubeconfig uses the control-plane VM's private address on port 6443.
 
-4. Wait for **three nodes** before installing Cilium. A worker can register after NVKE reports the cluster as provisioned. Repeat this command until both workers and the control plane appear.
+6. Wait for **three nodes** before installing Cilium. A worker can register after NVKE reports the cluster as provisioned. Repeat this command until both workers and the control plane appear.
 
    ```bash
    kubectl --kubeconfig "$WL_KUBECONFIG" get nodes
@@ -433,7 +548,7 @@ Run Helm on the management VM and target the workload cluster explicitly. With `
 | Take pod ranges from Kubernetes | `ipam.mode: kubernetes` | Kubernetes has already given each Node a `/24` of `192.168.0.0/16` as its `podCIDR`. Cilium's own default pool, `10.0.0.0/8`, contains the node subnet and the Service range. |
 | Serve Services itself | `kubeProxyReplacement: true` | NVKE installs no kube-proxy with `cniPlugin: none`. |
 | Reach the Kubernetes API server at its own address | `k8sServiceHost`, `k8sServicePort` | With no kube-proxy, nothing serves the `kubernetes` Service address until Cilium runs. |
-| Carry pod traffic between nodes in a tunnel | The chart's default, VXLAN on UDP 8472 | The VPC does not route pod addresses. The rule `example-nvke-allow-internal` admits UDP 8472 and Cilium's health port, TCP 4240, between nodes. A VPC with narrower rules needs both opened. |
+| Carry pod traffic between nodes in a tunnel | The chart's default, VXLAN on UDP 8472 | The cluster's network does not route pod addresses. The rule `example-wl-internal` admits UDP 8472 and Cilium's health port, TCP 4240, between nodes. Narrower rules need both opened. |
 
 1. Read the API server's address from the cluster.
 
@@ -479,7 +594,8 @@ sequenceDiagram
     participant V as Workload cluster nodes
     You->>N: nvkectl create cluster
     N->>C: GCPCluster, a Machine and first-boot data for each node
-    C->>G: load balancer, then three instances
+    C->>G: network, subnet, and firewall rules, then load balancer and three instances
+    You->>G: second half of the peering, from your workstation
     G->>V: boot
     V->>V: cloud-init runs the first-boot script, node agent starts last
     loop until the node agent answers
@@ -571,7 +687,7 @@ The CAPG release this guide installs can't name a capacity reservation on a mach
              image: projects/ubuntu-os-accelerator-images/global/images/family/ubuntu-accelerator-2404-amd64-with-nvidia-595
              rootDeviceSize: 200
              rootDeviceType: pd-balanced
-             subnet: $PREFIX-subnet
+             subnet: $CLUSTER-subnet
              publicIP: false
              onHostMaintenance: Terminate
              serviceAccounts:
@@ -615,7 +731,7 @@ The CAPG release this guide installs can't name a capacity reservation on a mach
 
 ## Delete the cluster
 
-**Keep the management VM running and leave its project roles in place.** CAPG needs them to delete the instances and load balancer. Removing the VM or its permissions first can leave billable resources behind.
+**Keep the management VM running and leave its project roles in place.** CAPG needs them to delete the instances, the load balancer, and the network. Removing the VM or its permissions first can leave billable resources behind.
 
 1. On the **management VM**, check `$CLUSTER` and delete that workload cluster through NVKE. Cilium is removed along with the cluster.
 
@@ -623,7 +739,7 @@ The CAPG release this guide installs can't name a capacity reservation on a mach
    nvkectl delete cluster "$CLUSTER"
    ```
 
-2. On the **management VM**, repeat this check until the workload cluster disappears. Deletion takes about two minutes.
+2. On the **management VM**, repeat this check until the workload cluster disappears. Deletion takes about three minutes.
 
    ```bash
    nvkectl get clusters
@@ -632,14 +748,36 @@ The CAPG release this guide installs can't name a capacity reservation on a mach
 3. On your **workstation**, set `PROJECT` and `CLUSTER` to the same values you used above. Before you remove the management VM, check that none of the cluster's resources is left.
 
    ```bash
-   for kind in instances disks addresses forwarding-rules backend-services health-checks instance-groups; do
-     gcloud --project "${PROJECT:?}" compute "$kind" list --filter="name~^${CLUSTER:?}-" --format='value(name)'
+   for kind in instances disks addresses forwarding-rules backend-services health-checks instance-groups routers firewall-rules networks; do
+     gcloud --project "${PROJECT:?}" compute "$kind" list --filter="name~^${CLUSTER:?}(-|\$)" --format='value(name)'
    done
+   gcloud --project "${PROJECT:?}" compute networks subnets list --filter="name~^${CLUSTER:?}-" --format='value(name)'
    ```
 
-   The loop prints the name of each resource that is left, and no name when the delete removed them all. It stops with an error if `PROJECT` or `CLUSTER` isn't set. `gcloud` can warn that the filter key `name` was not present in any resource. That warning means the project has no resource of that kind.
+   The commands print the name of each resource that is left, and no name when the delete removed them all. They stop with an error if `PROJECT` or `CLUSTER` isn't set. `gcloud` can warn that the filter key `name` was not present in any resource. That warning means the project has no resource of that kind.
 
-4. Back on the **management VM**, remove the workload kubeconfig.
+4. On your **workstation**, remove what you created for the cluster in the management network. Continue only if step 3 printed no name.
+
+   ```bash
+   gcloud --project "$PROJECT" compute networks peerings delete "$PREFIX-to-$CLUSTER" --network="$PREFIX"
+   gcloud --project "$PROJECT" compute firewall-rules delete "$PREFIX-allow-$CLUSTER"
+   ```
+
+   CAPG deleted the cluster's half of the peering with the cluster's network. The management network's half stays `INACTIVE` until you delete it.
+
+5. On your **workstation**, remove the two roles that let CAPG manage networks and firewall rules.
+
+   ```bash
+   gcloud --project "$PROJECT" projects remove-iam-policy-binding "$PROJECT" --condition=None \
+     --member="serviceAccount:$MGMT_SA" --role=roles/compute.networkAdmin
+
+   gcloud --project "$PROJECT" projects remove-iam-policy-binding "$PROJECT" --condition=None \
+     --member="serviceAccount:$MGMT_SA" --role=roles/compute.securityAdmin
+   ```
+
+   Keep the two roles from the preparation guide if you plan to create another cluster.
+
+6. Back on the **management VM**, remove the workload kubeconfig.
 
    ```bash
    rm -f "$WL_KUBECONFIG"
@@ -647,7 +785,7 @@ The CAPG release this guide installs can't name a capacity reservation on a mach
 
 ## If provisioning stalls
 
-If `STATUS` stays `Provisioning` well past three minutes, read the cluster's conditions on the management VM.
+If `STATUS` stays `Provisioning` well past five minutes, read the cluster's conditions on the management VM.
 
 ```bash
 nvkectl get clusters "$CLUSTER" -o yaml
@@ -657,6 +795,7 @@ The `provisioning` condition's message names what the controller is waiting for,
 
 | Look at | Command | Tells you |
 |---|---|---|
+| The peering, from your workstation | `gcloud --project "$PROJECT" compute networks peerings list --network="$CLUSTER"` | Whether the two networks are connected. Without an `ACTIVE` peering, the nodes can't download the node agent and the controller can't reach them. |
 | The machines | `kubectl -n nvke-system get machines.cluster.x-k8s.io,gcpmachines` | Whether CAPG made the instances at all. |
 | CAPG's log | `kubectl -n capg-system logs deploy/capg-controller-manager --since=10m` | Permission, quota and name errors from Google Cloud. |
 | The NVKE controller's log | `kubectl -n nvke-controller logs deploy/nvke-controller --since=10m` | Which step is retrying, and the node agent's answer. |
@@ -670,7 +809,8 @@ For the last check, replace `<NODE>` with the Compute Engine instance name from 
 - **Changes after installation.** Apart from the [GPU node pool outline](#add-a-gpu-node-pool), this guide doesn't cover adding or removing pools, late joins, Kubernetes upgrades, or upgrading or uninstalling Cilium.
 - **Sustained load.** This guide's checks stop at node and pod readiness. They don't run a workload or put the cluster under load.
 - **Additional networking features.** This guide doesn't cover native routing, Hubble, transparent encryption, L7 policy, or Cilium's connectivity test. The setup uses an overlay and doesn't configure alias IP ranges for pod traffic.
-- **Restrictive firewall rules.** The preparation guide allows all traffic inside the subnet.
+- **Restrictive firewall rules.** The request allows all TCP, UDP, ICMP, and SCTP traffic between the cluster's nodes.
+- **Other network layouts.** This guide doesn't cover a cluster in the management VM's network, Shared VPC, or a VPN. It creates one workload cluster. Each further cluster needs its own range and its own peering, and VPC Network Peering doesn't route between two networks through a third.
 - **Prebuilt node images.** On first boot each node needs the Ubuntu mirrors, `pkgs.k8s.io`, `download.docker.com`, `github.com`, and the management VM. If downloads keep failing, the agent won't start.
 - **Google Cloud integration.** This setup installs no cloud controller manager or storage driver. Don't expect cloud provider IDs, automatic disk provisioning, or cloud load balancers for Kubernetes Services.
 

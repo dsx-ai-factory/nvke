@@ -10,9 +10,9 @@ The examples use `example-nvke` as the resource prefix.
 
 | Resource | Name | Purpose |
 |---|---|---|
-| Virtual Private Cloud (VPC) network and subnet | `example-nvke`, `example-nvke-subnet` | The network of the VM and of every workload cluster node. |
+| Virtual Private Cloud (VPC) network and subnet | `example-nvke`, `example-nvke-subnet` | The management VM's network. A workload cluster gets a network of its own. |
 | Cloud Router and Cloud NAT gateway | `example-nvke-router`, `example-nvke-nat` | Outbound access for machines that have no public address. |
-| Firewall rules | `example-nvke-allow-iap-ssh`, `example-nvke-allow-internal`, `example-nvke-allow-healthchecks` | SSH through Identity-Aware Proxy (IAP), traffic inside the subnet, and load balancer health checks. |
+| Firewall rules | `example-nvke-allow-iap-ssh`, `example-nvke-allow-internal` | SSH through Identity-Aware Proxy (IAP) and traffic inside the subnet. |
 | Service accounts | `example-nvke-mgmt`, `example-nvke-node` | CAPG uses the management VM's account. The workload nodes use a separate account that this guide grants no project roles. |
 | VM | `example-nvke-mgmt` | The build host, the bootstrap host and the management cluster's one node. |
 | Project role bindings | Two roles for `example-nvke-mgmt` | Let CAPG create instances and load balancers. |
@@ -84,13 +84,9 @@ Run the commands in this section on your workstation. Every `gcloud` command nam
    gcloud --project "$PROJECT" compute firewall-rules create "$PREFIX-allow-internal" \
      --network="$PREFIX" --direction=INGRESS --action=allow --rules=all \
      --source-ranges="$SUBNET_RANGE"
-
-   gcloud --project "$PROJECT" compute firewall-rules create "$PREFIX-allow-healthchecks" \
-     --network="$PREFIX" --direction=INGRESS --action=allow --rules=tcp:6443 \
-     --source-ranges=35.191.0.0/16,130.211.0.0/22
    ```
 
-   The first rule allows IAP to reach port 22 on VMs tagged `$PREFIX-ssh`. The second allows all traffic from the subnet, including the NVKE controller's calls to the node agent on port 15005. The node agent (`nvke-agent`) is the service on each node that runs kubeadm and installs the cluster's components when the controller asks. The third allows Google Cloud health checks to reach port 6443 on workload nodes.
+   The first rule allows IAP to reach port 22 on VMs tagged `$PREFIX-ssh`. The second allows all traffic from the subnet. The workload guide adds the rules that a workload cluster needs.
 
 4. Create the management and workload service accounts. Allow the management account to attach the workload account to new VMs.
 
@@ -260,7 +256,7 @@ Run the remaining setup commands on the VM as root. Use a Bash shell. The image 
      install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
    ```
 
-   The node agent also runs `helm`, to install the Container Network Interface (CNI) plugin's chart during the bootstrap.
+   The node agent also runs `helm`, to install the Container Network Interface (CNI) plugin's chart during the bootstrap. The node agent (`nvke-agent`) is the service on each node that runs kubeadm and installs the cluster's components when the NVKE controller asks.
 
 7. Set up a dedicated containerd for image builds and the temporary seed cluster.
 
