@@ -286,20 +286,6 @@ func TestShortHashIsStableAndEightChars(t *testing.T) {
 	}
 }
 
-func TestSlug(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"NVKE E2E Suite", "nvke-e2e-suite"},
-		{"nvke-e2e-suite", "nvke-e2e-suite"},
-		{"  NVKE   E2E  Suite  ", "nvke-e2e-suite"},
-		{"NVKE_E2E.Suite!", "nvke-e2e-suite"},
-		{"", ""},
-	} {
-		if got := SuiteSlug(tc.in); got != tc.want {
-			t.Errorf("SuiteSlug(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
 func TestReleaseTagStripsLeadingV(t *testing.T) {
 	for _, tc := range []struct{ version, want string }{
 		{"v1.0.0", "1.0.0"},

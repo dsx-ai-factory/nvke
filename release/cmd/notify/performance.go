@@ -26,7 +26,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/release/internal/notify/provider"
 	"github.com/dsx-ai-factory/nvke/release/internal/notify/slack"
 	"github.com/dsx-ai-factory/nvke/release/internal/notify/state"
-	"github.com/dsx-ai-factory/nvke/release/internal/publish/testgrid"
+	"github.com/dsx-ai-factory/nvke/release/internal/testgridpath"
 	"github.com/dsx-ai-factory/nvke/release/pkg/qualification"
 )
 
@@ -304,7 +304,7 @@ func (r performanceRun) fields(result *qualification.Result, state types.SpecSta
 	fields := map[string]string{"details": strings.Join(lines, "\n"), "grid_url": "", "kpi_url": "", "metrics_url": ""}
 	if u := dashboard("TESTGRID_BASE_URL"); u != nil && stream.Result != qualification.ResultErrored && stream.Suite != "" {
 		group := cmp.Or(stream.Parameters.TestGridGroup, result.Spec.Subject)
-		fields["grid_url"] = u.JoinPath("dashboard-groups", group, group+"-"+stream.Name, "tabs", testgrid.SuiteSlug(stream.Suite)).String()
+		fields["grid_url"] = u.JoinPath("dashboard-groups", group, group+"-"+stream.Name, "tabs", testgridpath.SuiteSlug(stream.Suite)).String()
 	}
 	if r.ID == "" {
 		return fields
