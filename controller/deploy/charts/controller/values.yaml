@@ -89,6 +89,10 @@ controllers:
   bootstrap:
     # -- Run the Kubernetes-native bootstrap controllers. Each runs only for Machines that opt in by label.
     enabled: false
+  clusterApiControlPlane:
+    # -- Run the cluster-api-control-plane reconciler for NVKEControlPlane. Requires the NVKEControlPlane CRD and
+    # get/list/watch RBAC on nvkecontrolplanes (granted by `capi.rbac.create`); without them the worker fails to start.
+    enabled: false
   kubeletServingCSRApproval:
     # -- Run the Machine-scoped kubelet serving CSR approver. Each Machine still opts in by label.
     enabled: false
