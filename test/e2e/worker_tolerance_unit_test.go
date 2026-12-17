@@ -722,6 +722,156 @@ func TestNodeReplacements(t *testing.T) {
 			`provisioning since 2026-12-14T10:05:00Z, declared stuck at 2026-12-14T10:36:00Z, nodeAgentReady "", provisioning "") by w-7300 (not Ready)`, got)
 	})
 
+	t.Run("a batch's new node after the shrink back", func(t *testing.T) {
+		pool := uuid.New()
+		stuck := api.Node{ID: uuid.New(), Name: "w-7200", NodePoolID: pool, Conditions: api.NodeConditions{
+			Provisioning: api.Condition{Status: api.ConditionStatusTrue, LastTransitionTime: created.Add(5 * time.Minute)},
+		}}
+		peer := api.Node{ID: uuid.New(), Name: "w-7199", NodePoolID: pool}
+		claimed := api.Node{ID: uuid.New(), Name: "w-7300", NodePoolID: pool, Conditions: api.NodeConditions{
+			ProvisioningClaimed: api.Condition{Status: api.ConditionStatusTrue},
+		}}
+		deleting := claimed
+		deleting.Conditions.Deleting.Status = api.ConditionStatusTrue
+		newer := api.Node{ID: uuid.New(), Name: "w-7400", NodePoolID: pool}
+		batch := func(t *testing.T) nodeReplacements {
+			t.Helper()
+			e := &earlyReplacement{
+				stuck: []api.Node{stuck}, pool: "workers", desired: 50, removed: map[uuid.UUID]bool{stuck.ID: true},
+				before: map[uuid.UUID]bool{stuck.ID: true, peer.ID: true}, removedAt: created.Add(36 * time.Minute), raised: 51,
+			}
+			r := nodeReplacements{start: created, early: []*earlyReplacement{e}}
+			r.record([]api.Node{controlPlane, peer, stuck}, created.Add(30*time.Minute))
+			raised := []api.Node{controlPlane, peer, claimed}
+			r.record(raised, created.Add(38*time.Minute))
+			require.True(t, e.settle(raised, created.Add(38*time.Minute)))
+			e.restored = true
+			return r
+		}
+		const early = "replaced early by the suite: w-7200 (pool workers raised to 51, instance unknown, machine unknown, " +
+			`provisioning since 2026-12-14T10:05:00Z, declared stuck at 2026-12-14T10:36:00Z, nodeAgentReady "", provisioning "") by w-7300 `
+
+		t.Run("while it is being deleted", func(t *testing.T) {
+			t.Log("Doing: reporting once the controller is deleting the batch's claimed new node")
+			r := batch(t)
+			got, _ := r.report([]api.Node{controlPlane, peer, deleting}, nil, created.Add(50*time.Minute), timeout)
+
+			t.Log("Testing: the new node is named as being deleted by the controller, and the batch line says so")
+			require.Equal(t, "replaced nodes: 0; being deleted by the controller: w-7300 (instance unknown, machine unknown); replacements: none; "+
+				early+"(being deleted by the controller)", got)
+		})
+
+		t.Run("once it is gone", func(t *testing.T) {
+			t.Log("Doing: reporting once the controller deleted the batch's claimed new node and listed another")
+			r := batch(t)
+			got, _ := r.report([]api.Node{controlPlane, peer, newer}, nil, created.Add(50*time.Minute), timeout)
+
+			t.Log("Testing: the new node counts as replaced by the controller beside its replacement, and the batch line says it was deleted")
+			require.Equal(t, "replaced nodes: 1, w-7300 (instance unknown, machine unknown); replacements: w-7400 (instance unknown, machine unknown); "+
+				early+"(deleted by the controller)", got)
+		})
+
+		t.Run("while the controller replaces another worker", func(t *testing.T) {
+			t.Log("Doing: listing a worker the controller removes in the same listing that first shows the batch's new node, then its replacement")
+			other := api.Node{ID: uuid.New(), Name: "w-7198", NodePoolID: pool}
+			backfill := api.Node{ID: uuid.New(), Name: "w-7401", NodePoolID: pool}
+			e := &earlyReplacement{
+				stuck: []api.Node{stuck}, pool: "workers", desired: 50, removed: map[uuid.UUID]bool{stuck.ID: true},
+				before: map[uuid.UUID]bool{stuck.ID: true, peer.ID: true, other.ID: true}, removedAt: created.Add(36 * time.Minute), raised: 51,
+			}
+			r := nodeReplacements{start: created, early: []*earlyReplacement{e}}
+			r.record([]api.Node{controlPlane, peer, other, stuck}, created.Add(30*time.Minute))
+			raised := []api.Node{controlPlane, peer, claimed}
+			r.record(raised, created.Add(38*time.Minute))
+			require.True(t, e.settle(raised, created.Add(38*time.Minute)))
+			e.restored = true
+			got, _ := r.report([]api.Node{controlPlane, peer, claimed, backfill}, nil, created.Add(50*time.Minute), timeout)
+
+			t.Log("Testing: only the controller's own replacement is listed, never the batch's new node")
+			require.Equal(t, "replaced nodes: 1, w-7198 (instance unknown, machine unknown); replacements: w-7401 (instance unknown, machine unknown); "+
+				early+"(not Ready)", got)
+		})
+
+		t.Run("a later backfill once only the suite removed a worker", func(t *testing.T) {
+			t.Log("Doing: listing a new row after the shrink back, then a worker the controller removes")
+			backfill := api.Node{ID: uuid.New(), Name: "w-7500", NodePoolID: pool}
+			r := batch(t)
+			r.record([]api.Node{controlPlane, peer, claimed, backfill}, created.Add(45*time.Minute))
+			got, _ := r.report([]api.Node{controlPlane, claimed, backfill}, nil, created.Add(50*time.Minute), timeout)
+
+			t.Log("Testing: the row listed before the controller's removal is not its replacement")
+			require.Equal(t, "replaced nodes: 1, w-7199 (instance unknown, machine unknown); replacements: none; "+early+"(not Ready)", got)
+		})
+
+		t.Run("a later backfill once the nodeset deleted an unclaimed surplus row", func(t *testing.T) {
+			t.Log("Doing: listing the raise with an unclaimed Pending row, its removal after the shrink back, a new row, then a worker the controller removes")
+			surplus := api.Node{ID: uuid.New(), Name: "w-7301", NodePoolID: pool}
+			backfill := api.Node{ID: uuid.New(), Name: "w-7500", NodePoolID: pool}
+			e := &earlyReplacement{
+				stuck: []api.Node{stuck}, pool: "workers", desired: 50, removed: map[uuid.UUID]bool{stuck.ID: true},
+				before: map[uuid.UUID]bool{stuck.ID: true, peer.ID: true}, removedAt: created.Add(36 * time.Minute), raised: 51,
+			}
+			r := nodeReplacements{start: created, early: []*earlyReplacement{e}}
+			r.record([]api.Node{controlPlane, peer, stuck}, created.Add(30*time.Minute))
+			raised := []api.Node{controlPlane, peer, claimed, surplus}
+			r.record(raised, created.Add(38*time.Minute))
+			require.True(t, e.settle(raised, created.Add(38*time.Minute)))
+			e.restored = true
+			r.record([]api.Node{controlPlane, peer, claimed}, created.Add(40*time.Minute))
+			r.record([]api.Node{controlPlane, peer, claimed, backfill}, created.Add(45*time.Minute))
+			got, _ := r.report([]api.Node{controlPlane, claimed, backfill}, nil, created.Add(50*time.Minute), timeout)
+
+			t.Log("Testing: the row listed before the controller's removal is not its replacement")
+			require.Equal(t, "replaced nodes: 1, w-7199 (instance unknown, machine unknown); replacements: none; "+early+"(not Ready)", got)
+		})
+
+		t.Run("once a later batch removed it early", func(t *testing.T) {
+			t.Log("Doing: declaring the batch's new node stuck in a second batch that removes it and claims w-7310")
+			stuckAgain := claimed
+			stuckAgain.Conditions.Provisioning = api.Condition{Status: api.ConditionStatusTrue, LastTransitionTime: created.Add(40 * time.Minute)}
+			second := api.Node{ID: uuid.New(), Name: "w-7310", NodePoolID: pool}
+			r := batch(t)
+			r.early = append(r.early, &earlyReplacement{
+				stuck: []api.Node{stuckAgain}, pool: "workers", desired: 50, removed: map[uuid.UUID]bool{claimed.ID: true},
+				removedAt: created.Add(60 * time.Minute), raised: 51, replacements: []api.Node{second}, restored: true,
+			})
+			r.record([]api.Node{controlPlane, peer, claimed, second}, created.Add(62*time.Minute))
+			got, _ := r.report([]api.Node{controlPlane, peer, second}, nil, created.Add(70*time.Minute), timeout)
+
+			t.Log("Testing: the first batch says the suite replaced its new node, and the second batch names it")
+			require.Equal(t, "replaced nodes: 0; "+early+"(replaced early by the suite), "+
+				"w-7300 (pool workers raised to 51, instance unknown, machine unknown, provisioning since 2026-12-14T10:40:00Z, declared stuck at 2026-12-14T11:00:00Z, "+
+				`nodeAgentReady "", provisioning "") by w-7310 (not Ready)`, got)
+		})
+	})
+
+	t.Run("each node pool opens its own controller-replacement window", func(t *testing.T) {
+		workerPool, monitoringPool := uuid.New(), uuid.New()
+		kept := api.Node{ID: uuid.New(), Name: "w-1201", NodePoolID: workerPool}
+		recycled := api.Node{ID: uuid.New(), Name: "w-1202", NodePoolID: workerPool}
+		recycledBy := api.Node{ID: uuid.New(), Name: "w-1203", NodePoolID: workerPool}
+		stuckMonitoring := api.Node{ID: uuid.New(), Name: "m-0001", NodePoolID: monitoringPool, Conditions: api.NodeConditions{
+			Provisioning: api.Condition{Status: api.ConditionStatusTrue, LastTransitionTime: created.Add(5 * time.Minute)},
+		}}
+		monitoring := api.Node{ID: uuid.New(), Name: "m-0002", NodePoolID: monitoringPool}
+		backfill := api.Node{ID: uuid.New(), Name: "m-0003", NodePoolID: monitoringPool}
+		r := nodeReplacements{start: created, early: []*earlyReplacement{{
+			stuck: []api.Node{stuckMonitoring}, pool: "monitoring", desired: 2, raised: 3, removed: map[uuid.UUID]bool{stuckMonitoring.ID: true},
+			before: map[uuid.UUID]bool{stuckMonitoring.ID: true, monitoring.ID: true}, removedAt: created.Add(36 * time.Minute), restored: true,
+		}}}
+
+		t.Log("Doing: listing the suite's removal of a monitoring node and the controller's removal of a worker, its replacement, then a monitoring backfill")
+		r.record([]api.Node{controlPlane, kept, recycled, stuckMonitoring, monitoring}, created.Add(30*time.Minute))
+		r.record([]api.Node{controlPlane, kept, monitoring}, created.Add(38*time.Minute))
+		r.record([]api.Node{controlPlane, kept, recycledBy, monitoring}, created.Add(40*time.Minute))
+		got, _ := r.report([]api.Node{controlPlane, kept, recycledBy, monitoring, backfill}, nil, created.Add(50*time.Minute), timeout)
+
+		t.Log("Testing: only the worker pool's new node is the controller's replacement")
+		require.Equal(t, "replaced nodes: 1, w-1202 (instance unknown, machine unknown); replacements: w-1203 (instance unknown, machine unknown); "+
+			"replaced early by the suite: m-0001 (pool monitoring raised to 3, instance unknown, machine unknown, provisioning since 2026-12-14T10:05:00Z, "+
+			`declared stuck at 2026-12-14T10:36:00Z, nodeAgentReady "", provisioning "") by none, no new node was claimed before the pool shrank back`, got)
+	})
+
 	t.Run("a worker the suite replaced early, new node first", func(t *testing.T) {
 		pool := uuid.New()
 		removedAt := created.Add(36 * time.Minute)

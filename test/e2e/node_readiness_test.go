@@ -51,9 +51,9 @@ type nodeReplacements struct {
 	// seen holds every node-pool node listed with its last instance and machine ids, and firstSeen its first listing.
 	seen      map[openapi_types.UUID]api.Node
 	firstSeen map[openapi_types.UUID]int
-	// current holds the nodes of the last listing, and removedAt the first listing that missed a node seen before.
+	// current holds the nodes of the last listing, and removedAt each pool's first listing missing a node the controller removed.
 	current   map[openapi_types.UUID]bool
-	removedAt int
+	removedAt map[openapi_types.UUID]int
 	// reported is set once the entry is added, so a tenant reports once.
 	reported bool
 	// fallback is the readiness wait settling for the worker threshold, or nil when every worker came up.
@@ -489,6 +489,11 @@ func (r *nodeReplacements) removedEarlyNames() map[string]bool {
 	return names
 }
 
+// surplusRow reports whether node is a row of a batch's raise that no provisioning workflow claimed.
+func (r *nodeReplacements) surplusRow(id openapi_types.UUID, node api.Node) bool {
+	return !nodeClaimed(node) && slices.ContainsFunc(r.early, func(e *earlyReplacement) bool { return e.rows[id] })
+}
+
 // addReplacedNodesEntry logs and reports the node-pool nodes the controller replaced, once per tenant.
 func (t *tenantTest) addReplacedNodesEntry(final []api.Node, listErr error) {
 	summary, ok := t.replacements.report(final, listErr, time.Now(), nodeProvisioningTimeout)
@@ -529,8 +534,15 @@ func (r *nodeReplacements) record(nodes []api.Node, at time.Time) {
 		}
 		r.seen[node.ID] = node
 	}
-	if r.removedAt == 0 && len(r.current) < len(r.seen) {
-		r.removedAt = r.listings
+	removedEarly := r.removedEarly()
+	for id, node := range r.seen {
+		if r.current[id] || removedEarly[id] || r.surplusRow(id, node) || r.removedAt[node.NodePoolID] > 0 {
+			continue
+		}
+		if r.removedAt == nil {
+			r.removedAt = map[openapi_types.UUID]int{}
+		}
+		r.removedAt[node.NodePoolID] = r.listings
 	}
 }
 
@@ -567,7 +579,7 @@ func (e *earlyReplacement) settle(nodes []api.Node, now time.Time) bool {
 			e.rows = map[openapi_types.UUID]bool{}
 		}
 		e.rows[n.ID] = true
-		if n.Conditions.ProvisioningClaimed.Status == api.ConditionStatusTrue || n.Conditions.Provisioning.Status == api.ConditionStatusTrue {
+		if nodeClaimed(n) {
 			e.replacements = append(e.replacements, n)
 		}
 	}
@@ -588,8 +600,8 @@ func (e *earlyReplacement) shrinkBack(ctx context.Context, c earlyReplacementCli
 	return nil
 }
 
-// describe returns each removed worker with its machine and last messages, then the new nodes with when each was Ready.
-func (e *earlyReplacement) describe(seen map[openapi_types.UUID]api.Node) string {
+// describe returns each removed worker with its machine and last messages, then each new node's state in the last listing.
+func (e *earlyReplacement) describe(seen map[openapi_types.UUID]api.Node, current, removedEarly map[openapi_types.UUID]bool) string {
 	var workers []string
 	for _, w := range e.stuck {
 		if !e.removed[w.ID] {
@@ -604,9 +616,16 @@ func (e *earlyReplacement) describe(seen map[openapi_types.UUID]api.Node) string
 	var replacements []string
 	for _, n := range e.replacements {
 		node := cmp.Or(seen[n.ID], n)
-		if node.Conditions.KubernetesReady.Status == api.ConditionStatusTrue {
+		switch {
+		case removedEarly[n.ID]:
+			replacements = append(replacements, node.Name+" (replaced early by the suite)")
+		case !current[n.ID]:
+			replacements = append(replacements, node.Name+" (deleted by the controller)")
+		case node.Conditions.Deleting.Status == api.ConditionStatusTrue:
+			replacements = append(replacements, node.Name+" (being deleted by the controller)")
+		case node.Conditions.KubernetesReady.Status == api.ConditionStatusTrue:
 			replacements = append(replacements, fmt.Sprintf("%s (Ready at %s)", node.Name, node.Conditions.KubernetesReady.LastTransitionTime.UTC().Format(time.RFC3339)))
-		} else {
+		default:
 			replacements = append(replacements, node.Name+" (not Ready)")
 		}
 	}
@@ -642,20 +661,22 @@ func (r *nodeReplacements) summary(timeout time.Duration) string {
 	if r.listings == 0 {
 		return "replaced nodes: unknown, the tenant's nodes were never listed"
 	}
-	early := map[openapi_types.UUID]bool{}
+	removedEarly, batchRows := map[openapi_types.UUID]bool{}, map[openapi_types.UUID]bool{}
 	for _, e := range r.early {
-		maps.Copy(early, e.removed)
-		maps.Copy(early, e.rows)
+		maps.Copy(removedEarly, e.removed)
+		maps.Copy(batchRows, e.rows)
 	}
 	var removed, deleting, added []api.Node
 	for id, node := range r.seen {
 		switch {
-		case early[id]:
+		case removedEarly[id]:
+		case !r.current[id] && r.surplusRow(id, node):
 		case !r.current[id]:
 			removed = append(removed, node)
 		case node.Conditions.Deleting.Status == api.ConditionStatusTrue:
 			deleting = append(deleting, node)
-		case r.removedAt > 0 && r.firstSeen[id] >= r.removedAt:
+		case batchRows[id]:
+		case r.removedAt[node.NodePoolID] > 0 && r.firstSeen[id] >= r.removedAt[node.NodePoolID]:
 			added = append(added, node)
 		}
 	}
@@ -672,7 +693,7 @@ func (r *nodeReplacements) summary(timeout time.Duration) string {
 	var batches []string
 	for _, e := range r.early {
 		if len(e.removed) > 0 {
-			batches = append(batches, e.describe(r.seen))
+			batches = append(batches, e.describe(r.seen, r.current, removedEarly))
 		}
 	}
 	if len(batches) > 0 {
@@ -725,6 +746,11 @@ func nicoMachineID(node api.Node) string {
 		return ""
 	}
 	return node.Nico.MachineID
+}
+
+// nodeClaimed reports whether a provisioning workflow has claimed node.
+func nodeClaimed(node api.Node) bool {
+	return node.Conditions.ProvisioningClaimed.Status == api.ConditionStatusTrue || node.Conditions.Provisioning.Status == api.ConditionStatusTrue
 }
 
 // assertDesiredNodesReadyWithGate polls for 100% of desired nodes first. When
