@@ -4,6 +4,7 @@
 package e2e
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -17,6 +18,9 @@ import (
 )
 
 const monitoringPoolName = "monitoring"
+
+// errNodePoolSurplus is the readiness error for a node pool listing more nodes than it wants.
+var errNodePoolSurplus = errors.New("node pool has surplus nodes")
 
 // unreadyWorker records a worker node that did not finish deploying or reach Ready.
 type unreadyWorker struct {
@@ -69,13 +73,16 @@ func poolMinReadyCount(poolName string, desired, pct int) int {
 	return minRequiredWorkers(desired, pct)
 }
 
-// effectiveKapsBenchWorkers returns the actual Ready worker count when partial
-// worker tolerance recorded one, falling back to the requested count otherwise.
-func effectiveKapsBenchWorkers(requested, ready int) int {
-	if ready > 0 {
-		return ready
+// effectiveKapsBenchWorkers returns ready when partial worker tolerance recorded one and requested otherwise,
+// or an error when rejectSurplus is set and ready is above requested.
+func effectiveKapsBenchWorkers(requested, ready int, rejectSurplus bool) (int, error) {
+	if rejectSurplus && ready > requested {
+		return 0, fmt.Errorf("%d Ready workers; the tenant requested %d", ready, requested)
 	}
-	return requested
+	if ready > 0 {
+		return ready, nil
+	}
+	return requested, nil
 }
 
 // readinessGraceGate waits for 100% of workers first, then holds for grace
@@ -112,6 +119,12 @@ func (g *readinessGraceGate) check(now time.Time, thresholdMet bool) (bool, time
 		return true, 0
 	}
 	return false, g.grace - elapsed
+}
+
+// observe feeds the gate one poll's readiness error and reports whether readiness can be accepted, and the grace left.
+func (g *readinessGraceGate) observe(now time.Time, err error) (bool, time.Duration) {
+	accept, remaining := g.check(now, err == nil || errors.Is(err, errNodePoolSurplus))
+	return accept && err == nil, remaining
 }
 
 func toleratedWorkerSet(unready []unreadyWorker) map[string]bool {
@@ -187,10 +200,12 @@ func evaluateControllerNodeReadiness(
 	skip map[openapi_types.UUID]bool,
 	expectedPools map[string]int,
 	pct int,
+	rejectSurplus bool,
 ) (int, []unreadyWorker, error) {
 	var (
 		readyWorkerCount int
 		unready          []unreadyWorker
+		surplus          error
 	)
 	poolByName := make(map[string]api.NodePool, len(pools))
 	for _, p := range pools {
@@ -224,10 +239,13 @@ func evaluateControllerNodeReadiness(
 
 		poolNodes := nodesByPoolID[pool.ID]
 		minReady := poolMinReadyCount(poolName, desired, pct)
-		readyInPool := 0
+		readyInPool, current := 0, 0
 		var poolUnready []unreadyWorker
 
 		for _, n := range poolNodes {
+			if n.Conditions.Deleting.Status != api.ConditionStatusTrue {
+				current++
+			}
 			ok, reason := nvke.IsNodeReady(n)
 			if ok {
 				readyInPool++
@@ -252,6 +270,10 @@ func evaluateControllerNodeReadiness(
 			}
 		}
 
+		if rejectSurplus && current > desired {
+			surplus = errors.Join(surplus, fmt.Errorf("%w: controller node pool %q reports %d nodes; want %d",
+				errNodePoolSurplus, poolName, current, desired))
+		}
 		if readyInPool < minReady {
 			return 0, poolUnready, fmt.Errorf(
 				"node pool %q has %d/%d ready nodes; need at least %d (minWorkerReadyPercent=%d%%)",
@@ -265,7 +287,7 @@ func evaluateControllerNodeReadiness(
 		unready = append(unready, poolUnready...)
 	}
 
-	return readyWorkerCount, unready, nil
+	return readyWorkerCount, unready, surplus
 }
 
 // evaluateTenantNodeReadiness checks tenant Kubernetes Node Ready conditions.

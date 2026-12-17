@@ -757,12 +757,11 @@ func (t *tenantTest) assertDesiredNodesReadyWithGate(ctx context.Context, gate *
 	if err != nil {
 		return err
 	}
-	readyWorkers, unready, err := evaluateControllerNodeReadiness(pools, nodes, t.replacements.removedEarly(), expectedNodeCounts(t.spec), minWorkerReadyPercent)
+	readyWorkers, unready, err := evaluateControllerNodeReadiness(pools, nodes, t.replacements.removedEarly(), expectedNodeCounts(t.spec), minWorkerReadyPercent, earlyReplaceAfter > 0)
+	accept, remaining := gate.observe(time.Now(), err)
 	if err != nil {
-		gate.check(time.Now(), false)
 		return err
 	}
-	accept, remaining := gate.check(time.Now(), true)
 	if !accept {
 		return fmt.Errorf("threshold met (%d ready workers, %d still pending); waiting up to %s grace window for 100%% readiness",
 			readyWorkers, len(unready), remaining.Round(time.Second))

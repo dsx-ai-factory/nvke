@@ -154,9 +154,60 @@ func TestPerfReadinessFallback(t *testing.T) {
 	require.True(t, accept)
 }
 
+func TestReadinessGraceGateObserve(t *testing.T) {
+	t0 := time.Date(2026, 12, 14, 10, 20, 0, 0, time.UTC)
+	gate := newReadinessGraceGate(15*time.Minute, t0.Add(time.Hour))
+	surplus := fmt.Errorf("%w: controller node pool %q reports %d nodes; want %d", errNodePoolSurplus, "workers", 51, 50)
+
+	t.Log("Doing: meeting the threshold, then polling a pool that lists 51 of 50 rows when the grace window ends")
+	accept, _ := gate.observe(t0, nil)
+	require.False(t, accept)
+	accept, _ = gate.observe(t0.Add(15*time.Minute), surplus)
+
+	t.Log("Testing: the surplus poll is never accepted and keeps the window started at the threshold")
+	require.False(t, accept)
+	require.Equal(t, t0, gate.thresholdMetAt)
+
+	t.Log("Doing: polling once the surplus row is gone")
+	accept, _ = gate.observe(t0.Add(16*time.Minute), nil)
+
+	t.Log("Testing: readiness is accepted without waiting out a new window")
+	require.True(t, accept)
+
+	t.Log("Doing: polling with any other readiness error")
+	accept, _ = gate.observe(t0.Add(17*time.Minute), errors.New(`controller does not report expected node pool "workers"`))
+
+	t.Log("Testing: the window restarts")
+	require.False(t, accept)
+	require.True(t, gate.thresholdMetAt.IsZero())
+}
+
 func TestEffectiveKapsBenchWorkers(t *testing.T) {
-	require.Equal(t, 48, effectiveKapsBenchWorkers(50, 48))
-	require.Equal(t, 50, effectiveKapsBenchWorkers(50, 0))
+	tests := []struct {
+		name           string
+		ready, workers int
+		rejectSurplus  bool
+		err            string
+	}{
+		{name: "a recorded Ready count below the request", ready: 48, workers: 48, rejectSurplus: true},
+		{name: "no recorded Ready count", ready: 0, workers: 50, rejectSurplus: true},
+		{name: "a recorded Ready count above the request with early replacement on", ready: 51, rejectSurplus: true, err: "51 Ready workers; the tenant requested 50"},
+		{name: "a recorded Ready count above the request with early replacement off", ready: 51, workers: 51},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Logf("Doing: choosing kaps-bench's worker count for 50 requested and %d Ready, early replacement on: %t", tt.ready, tt.rejectSurplus)
+			workers, err := effectiveKapsBenchWorkers(50, tt.ready, tt.rejectSurplus)
+
+			t.Log("Testing: the count is the Ready one or the request, and above the request only with early replacement off")
+			if tt.err != "" {
+				require.EqualError(t, err, tt.err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.workers, workers)
+		})
+	}
 }
 
 func TestEvaluateControllerNodeReadiness(t *testing.T) {
@@ -200,7 +251,7 @@ func TestEvaluateControllerNodeReadiness(t *testing.T) {
 	}
 
 	t.Run("accepts 48/50 workers at 95% when monitoring is 100% ready", func(t *testing.T) {
-		readyCount, unready, err := evaluateControllerNodeReadiness(pools, makeNodes(48, 2), nil, expected, 95)
+		readyCount, unready, err := evaluateControllerNodeReadiness(pools, makeNodes(48, 2), nil, expected, 95, true)
 		require.NoError(t, err)
 		require.Equal(t, 48, readyCount)
 		require.Len(t, unready, 2)
@@ -209,12 +260,12 @@ func TestEvaluateControllerNodeReadiness(t *testing.T) {
 	})
 
 	t.Run("rejects 47/50 workers at 95%", func(t *testing.T) {
-		_, _, err := evaluateControllerNodeReadiness(pools, makeNodes(47, 2), nil, expected, 95)
+		_, _, err := evaluateControllerNodeReadiness(pools, makeNodes(47, 2), nil, expected, 95, true)
 		require.ErrorContains(t, err, "47/50 ready nodes; need at least 48")
 	})
 
 	t.Run("rejects unready monitoring node even when workers meet threshold", func(t *testing.T) {
-		_, _, err := evaluateControllerNodeReadiness(pools, makeNodes(50, 1), nil, expected, 95)
+		_, _, err := evaluateControllerNodeReadiness(pools, makeNodes(50, 1), nil, expected, 95, true)
 		require.ErrorContains(t, err, `node pool "monitoring" has 1/2 ready nodes; need at least 2`)
 	})
 
@@ -224,13 +275,99 @@ func TestEvaluateControllerNodeReadiness(t *testing.T) {
 		removedEarly := api.Node{ID: uuid.New(), Name: "w-7200", NodePoolID: workerPoolID, Conditions: deleting}
 		recycled := api.Node{ID: uuid.New(), Name: "w-7201", NodePoolID: workerPoolID, Conditions: deleting}
 		nodes := append(makeNodes(50, 2), removedEarly, recycled)
-		readyCount, unready, err := evaluateControllerNodeReadiness(pools, nodes, map[uuid.UUID]bool{removedEarly.ID: true}, expected, 95)
+		readyCount, unready, err := evaluateControllerNodeReadiness(pools, nodes, map[uuid.UUID]bool{removedEarly.ID: true}, expected, 95, true)
 
 		t.Log("Testing: the worker removed early is not counted, and the recycled one is still named unready")
 		require.NoError(t, err)
 		require.Equal(t, 50, readyCount)
 		require.Len(t, unready, 1)
 		require.Equal(t, "w-7201", unready[0].Name)
+	})
+
+	t.Run("rejects a worker pool with more workers than desired", func(t *testing.T) {
+		t.Log("Doing: listing 51 Ready workers and one unready worker for a pool that wants 50")
+		ready := api.Node{ID: uuid.New(), Name: "w-7202", NodePoolID: workerPoolID, Conditions: api.NodeConditions{
+			KubernetesReady: api.Condition{Status: api.ConditionStatusTrue},
+		}}
+		unready := api.Node{ID: uuid.New(), Name: "w-7203", NodePoolID: workerPoolID}
+		readyCount, unreadyWorkers, err := evaluateControllerNodeReadiness(pools, append(makeNodes(50, 2), ready, unready), nil, expected, 95, true)
+
+		t.Log("Testing: readiness fails with the surplus error and still returns the 51 Ready workers and the unready one")
+		require.ErrorIs(t, err, errNodePoolSurplus)
+		require.ErrorContains(t, err, `controller node pool "workers" reports 52 nodes; want 50`)
+		require.Equal(t, 51, readyCount)
+		require.Len(t, unreadyWorkers, 1)
+		require.Equal(t, "w-7203", unreadyWorkers[0].Name)
+	})
+
+	t.Run("leaves out a row the controller is deleting", func(t *testing.T) {
+		t.Log("Doing: listing 50 Ready workers beside a claimed worker the controller is deleting")
+		deleting := api.Node{ID: uuid.New(), Name: "w-7204", NodePoolID: workerPoolID, Conditions: api.NodeConditions{
+			ProvisioningClaimed: api.Condition{Status: api.ConditionStatusTrue},
+			Deleting:            api.Condition{Status: api.ConditionStatusTrue},
+		}}
+		readyCount, _, err := evaluateControllerNodeReadiness(pools, append(makeNodes(50, 2), deleting), nil, expected, 95, true)
+
+		t.Log("Testing: the row being deleted is no surplus, so 50 of 50 Ready workers pass")
+		require.NoError(t, err)
+		require.Equal(t, 50, readyCount)
+	})
+
+	t.Run("rejects a surplus row no provisioning workflow claimed yet, only with early replacement on", func(t *testing.T) {
+		t.Log("Doing: listing 50 Ready workers beside an unclaimed Pending row the scheduler may still claim, with early replacement on")
+		pending := api.Node{ID: uuid.New(), Name: "w-7205", NodePoolID: workerPoolID, Conditions: api.NodeConditions{
+			Pending: api.Condition{Status: api.ConditionStatusTrue},
+		}}
+		_, _, err := evaluateControllerNodeReadiness(pools, append(makeNodes(50, 2), pending), nil, expected, 95, true)
+
+		t.Log("Testing: the Pending row counts, so readiness fails with the surplus error")
+		require.ErrorIs(t, err, errNodePoolSurplus)
+		require.ErrorContains(t, err, `controller node pool "workers" reports 51 nodes; want 50`)
+
+		t.Log("Doing: listing the same pool with early replacement off, as a rollout with surge leaves it")
+		readyCount, _, err := evaluateControllerNodeReadiness(pools, append(makeNodes(50, 2), pending), nil, expected, 95, false)
+
+		t.Log("Testing: the extra row is no error, so 50 of 50 Ready workers pass")
+		require.NoError(t, err)
+		require.Equal(t, 50, readyCount)
+	})
+
+	t.Run("a threshold miss beside a surplus is no surplus error", func(t *testing.T) {
+		monitoringSurplus := api.Node{ID: uuid.New(), Name: "m-02", NodePoolID: monPoolID, Conditions: api.NodeConditions{
+			KubernetesReady: api.Condition{Status: api.ConditionStatusTrue},
+		}}
+		workerSurplus := api.Node{ID: uuid.New(), Name: "w-7206", NodePoolID: workerPoolID}
+		tests := []struct {
+			name  string
+			nodes []api.Node
+			want  string
+		}{
+			{
+				name:  "surplus in monitoring, 47 of 50 workers Ready",
+				nodes: append(makeNodes(47, 2), monitoringSurplus),
+				want:  `node pool "workers" has 47/50 ready nodes; need at least 48`,
+			},
+			{
+				name:  "51 worker rows with 46 Ready",
+				nodes: append(makeNodes(46, 2), workerSurplus),
+				want:  `node pool "workers" has 46/50 ready nodes; need at least 48`,
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Log("Doing: evaluating a pool that misses the 95% threshold while a pool lists more rows than it wants")
+				_, _, err := evaluateControllerNodeReadiness(pools, tt.nodes, nil, expected, 95, true)
+
+				t.Log("Testing: the threshold error comes alone, so the poll restarts the grace window")
+				require.ErrorContains(t, err, tt.want)
+				require.NotErrorIs(t, err, errNodePoolSurplus)
+				gate := newReadinessGraceGate(15*time.Minute, time.Time{})
+				gate.thresholdMetAt = time.Date(2026, 12, 14, 10, 20, 0, 0, time.UTC)
+				accept, _ := gate.observe(gate.thresholdMetAt.Add(time.Minute), err)
+				require.False(t, accept)
+				require.True(t, gate.thresholdMetAt.IsZero())
+			})
+		}
 	})
 }
 
