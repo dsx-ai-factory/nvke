@@ -202,6 +202,10 @@ feed:
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
+	// Canceled before every entry was sent: out has gaps.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 

@@ -105,13 +105,15 @@ func Packages(spec *release.Release, l *release.Lock, version string) ([]Package
 }
 
 // lockedVersions maps each package the lock pins by version to that version,
-// when every architecture that holds it agrees. Catalog entries are included:
+// when every architecture holds it at that one version; an architecture that
+// gets the name only through Provides could not meet a pin. Catalog entries are included:
 // lock leaves out of the catalog anything the base installs, so a spec never
 // depends on one, but one it did depend on would still be pinned. Debs built
 // from the commit stay bare names even when a sealed lock gives them versions,
 // and so does a name any architecture takes from one.
 func lockedVersions(spec *release.Release, l *release.Lock) map[string]string {
 	seen := map[string]map[string]bool{}
+	archs := map[string]int{}
 	local := map[string]bool{}
 	for _, arch := range spec.Spec.Architectures {
 		for _, p := range l.Packages[arch] {
@@ -126,11 +128,12 @@ func lockedVersions(spec *release.Release, l *release.Lock) map[string]string {
 				seen[p.Name] = map[string]bool{}
 			}
 			seen[p.Name][p.Version] = true
+			archs[p.Name]++
 		}
 	}
 	out := map[string]string{}
 	for name, versions := range seen {
-		if len(versions) == 1 && !local[name] {
+		if len(versions) == 1 && !local[name] && archs[name] == len(spec.Spec.Architectures) {
 			out[name] = slices.Collect(maps.Keys(versions))[0]
 		}
 	}
