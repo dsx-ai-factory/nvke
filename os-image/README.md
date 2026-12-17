@@ -29,7 +29,7 @@ consumers whose other software pins that release — see `UBUNTU_RELEASE` under
 | `docs/full-disk-encryption.md` | FDE variant: build, verify, failure modes |
 | `demo-fde.sh` | Runs the host-FDE acceptance scenarios against a built image |
 | `cmd/nvke-os-image-check` | Connectivity checker (Go) |
-| `cmd/nvke-os`, `cmd/nvke-os-node` | Image CLI and its node-side subset (Go): `nvke-os` has [`publish`](#publish-the-local-apt-repository) and [`render`](docs/release-lock.md#render), and `nvke-os-node` has no build-only verb |
+| `cmd/nvke-os`, `cmd/nvke-os-node` | Image CLI and its node-side subset (Go): `nvke-os` has [`publish`](#publish-the-local-apt-repository) and [`render`](docs/release-lock.md#render), and both have [`manifest` and `verify`](#verify-an-image-against-the-lock); `nvke-os-node` has no build-only verb |
 
 ## Build the OS image
 
@@ -1035,6 +1035,104 @@ publish runs `dpkg-deb`, `reprepro`, `gpg` and `gpgconf` from `PATH`:
 | Nix paths: the Linux package VM and the macOS stock builder | [nix/build-tools.nix](nix/build-tools.nix), which carries reprepro, gnupg, dpkg and Go. |
 | External runners | `nvke-os`, `reprepro`, `gpg` and `dpkg-deb`, which they carry themselves. |
 | macOS host | Neither reprepro nor gpg. Its unit tests use the `aptrepotest` fakes, and real publishing is proven in the [container tier](#container-tests). |
+
+## Verify an image against the lock
+
+`nvke-os verify` compares the packages an image or a node holds with a
+[release lock](docs/release-lock.md). `nvke-os-node verify` is the same code, for
+a running node. It reads the dpkg status database under `--root` (default `/`,
+the running node) and never changes it.
+
+```bash
+nvke-os verify --root /mnt/image --lock os-image/release/26.04.lock.yaml \
+  --spec os-image/release/26.04.yaml --layout lvm
+```
+
+**Observe mode.** Verify reports differences and exits 0 whatever it finds. Only
+a run that cannot compare at all fails. Expect large drift until the build
+installs from a pinned Ubuntu snapshot (#2206): read the report to correct the
+spec, not to chase upstream churn. A later change (#2214) makes verify a gate.
+
+| Flag | Meaning |
+|---|---|
+| `--lock` | The release lock to compare with. Required. |
+| `--spec` | The release spec whose `verify` policy applies. Without it, foreign packages fail and the installed Kubernetes stream is checked, which is what both shipped specs say. |
+| `--arch` | Which of the lock's package lists to use. Default: the architecture of the root's `dpkg` package. |
+| `--layout` | A disk layout from the spec, such as `lvm` or `lvm-luks`. Needs `--spec`, which names the layouts: the lock cannot tell a mistyped layout from one whose packages are all shared. Default: every layout's packages are expected. |
+| `--root` | Filesystem root holding `var/lib/dpkg/status`. Default `/`. |
+| `--format` | `text` (default) or `json`. |
+
+### What it reports
+
+Verify compares two sets of (name, architecture) pairs. It does not predict what
+apt would do: the lock is apt's own answer, so alternatives, virtual packages and
+`Provides` are already resolved to the concrete names the lock lists.
+
+| Kind | Meaning | Severity |
+|---|---|---|
+| `missing` | The lock holds the package and the image does not. A package dpkg keeps only as `config-files` counts as absent. | `fail` |
+| `drift` | Both hold it, at different versions. Skipped for a lock entry with no version, as for a package built from the commit. | `fail` |
+| `incomplete` | A locked package is present but short of installed: unpacked, half-configured, triggers pending or reinstall required. | `fail` |
+| `foreign` | The image holds a package the lock does not. | the spec's `verify.foreignPackages`, `fail` or `warn`; `info` when `verify.allowForeign` lists it |
+| `other-layout` | The image holds a package the lock lists only for another disk layout, such as `clevis` on a non-FDE image. It is neither expected nor foreign, so it gets its own kind. | `warn` |
+| `held` | A locked package is on hold. It is reported, not judged. | `warn` |
+
+`allowForeign` entries are globs on the package name. With `verify.components`
+set to `kubernetes: installed-stream`, a Kubernetes stream is expected only when
+one of its packages is installed, so an image carrying one Kubernetes stream is
+not held to the others.
+The cost of that rule: an image that lacks a whole stream, because none of its
+packages is installed, reports nothing for it. `installed-stream` cannot catch
+a stream that was dropped from the image entirely, and neither can the gate in
+#2214 while the policy is set that way.
+
+Severity says what the gate will do with a finding. In observe mode it is only a
+label, and the last line counts the findings that would fail.
+
+```text
+lock nvke-node (resolute, snapshot 20261119T000000Z), arch amd64, layout lvm, observe mode
+fail missing    socat:amd64 1.8 locked
+fail drift      bash:amd64 5.3 installed, 5.2 locked
+fail foreign    snapd:amd64 2.68 installed
+1 missing, 1 drift, 0 incomplete, 1 foreign (0 allowed), 0 other-layout, 0 held; 2 expected, 3 installed; 3 would fail
+```
+
+With `--format json` the result is one object, the report, with
+`schemaVersion` `os.nvke.dev/verify-report/v1`, the `lock`, `series`, `snapshot`,
+`arch` and `layout` compared, the installed `streams`, any `warnings`, the
+`findings` and a `summary` of counts. With `--spec`, a warning says when the
+lock's `metadata.spec` digest or series is not the spec's: the lock is stale for
+that spec, and the report compares against the wrong set. A breaking change to the shape moves `schemaVersion`.
+
+### Exit codes
+
+| Exit | Code | When |
+|---|---|---|
+| 0 | | The comparison ran, with or without findings. |
+| 2 | `NVKE-OS-E-USAGE` | `--lock` is missing, the root has no dpkg status database, `--arch` cannot be inferred, or `--layout` is not a layout of the spec. |
+| 11 | `NVKE-OS-E-INPUT` | The lock or spec cannot be read or is invalid, or the lock holds nothing for the architecture. |
+| 1 | `NVKE-OS-E-INTERNAL` | The dpkg status database is malformed. |
+
+### In CI
+
+The build's "Extract SBOMs from the qcow2" step runs verify on every image in the
+matrix, against `os-image/release/<series>.lock.yaml` and its spec, with the
+layout the variant bakes. The report is `<disk>.verify.json` and `.verify.txt`,
+in the step summary and in the `verify-report-<arch><flavor>-<variant>` artifact.
+It never fails the build. Until a lock is committed, the step says there is none
+and writes no report, so a missing report is not a clean one.
+
+### SBOM hashes
+
+`nvke-os manifest --lock <lock>` adds `lockSha256` to each package the lock pins
+by digest, when the installed version is the locked one. A drifted package gets
+none, so the SBOM never names the digest of a deb that is not installed. When CI
+has a lock, `finish-image-sbom.py` copies those digests into the CycloneDX SBOM as
+the component property `nvke:lock-sha256` and records `nvke:lock-sha256-coverage`.
+It is a property and not a CycloneDX `hash` on purpose: the lock names the deb apt
+chose, and dpkg's status cannot confirm that the installed bytes are that deb.
+A package built from the commit has no digest in the committed lock, so it gets
+none.
 
 ## Container tests
 

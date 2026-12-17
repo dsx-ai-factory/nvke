@@ -164,6 +164,117 @@ class FinishImageSBOMTest(unittest.TestCase):
             self.assertIn("bash:amd64 (hold ok installed) is in the dpkg database but not in the SBOM", stderr.getvalue())
             self.assertEqual(sbom.read_text(encoding="utf-8"), original)
 
+    def test_adds_the_lock_sha256_to_packages_the_lock_pins(self):
+        digest = "ab" * 32
+        manifest = {
+            "packages": [
+                {"name": "bash", "architecture": "amd64", "lockSha256": digest},
+                {"name": "nvke-agent", "architecture": "amd64"},
+                {"name": "tzdata", "architecture": "all", "lockSha256": "cd" * 32},
+            ]
+        }
+        lock_hashes = FINISH.load_lock_hashes(json.dumps(manifest))
+        self.assertEqual(lock_hashes, {("bash", "amd64"): digest, ("tzdata", "all"): "cd" * 32})
+
+        sbom = {"components": [component("bash"), component("nvke-agent"), component("tzdata", arch="all"), component("zsh")]}
+        entries = FINISH.parse_status(
+            "\n\n".join(
+                [
+                    stanza("bash", "install ok installed"),
+                    stanza("nvke-agent", "install ok installed"),
+                    stanza("tzdata", "install ok installed", arch="all"),
+                    stanza("zsh", "install ok installed"),
+                ]
+            )
+            + "\n"
+        )
+        _, _, problems = FINISH.finish(sbom, entries, lock_hashes)
+        self.assertEqual(problems, [])
+        for c in sbom["components"]:
+            self.assertNotIn("hashes", c, "the lock's digest is not the installed bytes' hash")
+        digests = {
+            c["name"]: [p["value"] for p in c.get("properties", []) if p["name"] == FINISH.LOCK_SHA256_PROPERTY] for c in sbom["components"]
+        }
+        self.assertEqual(digests["bash"], [digest])
+        self.assertEqual(digests["tzdata"], ["cd" * 32])
+        self.assertEqual(digests["nvke-agent"], [], "built from the commit: the lock names no digest")
+        self.assertEqual(digests["zsh"], [], "not in the lock")
+        coverage = [p["value"] for p in sbom["metadata"]["properties"] if p["name"] == FINISH.LOCK_COVERAGE_PROPERTY]
+        self.assertEqual(coverage, ["2/4"])
+
+    def test_without_a_lock_the_sbom_gets_no_hashes_and_no_lock_coverage(self):
+        sbom = {"components": [component("bash")]}
+        FINISH.finish(sbom, FINISH.parse_status(stanza("bash", "install ok installed") + "\n"))
+        self.assertNotIn("hashes", sbom["components"][0])
+        self.assertNotIn(FINISH.LOCK_SHA256_PROPERTY, [p["name"] for p in sbom["components"][0]["properties"]])
+        names = [p["name"] for p in sbom["metadata"]["properties"]]
+        self.assertNotIn(FINISH.LOCK_COVERAGE_PROPERTY, names)
+
+    def finish_one(self, scanner_hash, lock_digest):
+        sbom = {"components": [dict(component("bash"), hashes=[{"alg": "SHA-256", "content": scanner_hash}])]}
+        with patch("sys.stderr", io.StringIO()):
+            FINISH.finish(sbom, FINISH.parse_status(stanza("bash", "install ok installed") + "\n"), {("bash", "amd64"): lock_digest})
+        component_ = sbom["components"][0]
+        self.assertEqual(component_["hashes"], [{"alg": "SHA-256", "content": scanner_hash}], "the scanner's hash is never replaced")
+        return {p["name"]: p["value"] for p in component_["properties"]}
+
+    def test_flags_a_scanner_sha256_that_is_not_the_locks(self):
+        properties = self.finish_one("ef" * 32, "ab" * 32)
+        self.assertEqual(properties[FINISH.LOCK_SHA256_PROPERTY], "ab" * 32)
+        self.assertEqual(properties[FINISH.LOCK_MISMATCH_PROPERTY], "true")
+
+    def test_a_mismatched_component_is_not_counted_as_covered(self):
+        digest = "ab" * 32
+        sbom = {"components": [dict(component("bash"), hashes=[{"alg": "SHA-256", "content": "ef" * 32}]), component("tzdata", arch="all")]}
+        entries = FINISH.parse_status(
+            stanza("bash", "install ok installed") + "\n\n" + stanza("tzdata", "install ok installed", arch="all") + "\n"
+        )
+        with patch("sys.stderr", io.StringIO()):
+            FINISH.finish(sbom, entries, {("bash", "amd64"): digest, ("tzdata", "all"): digest})
+        coverage = [p["value"] for p in sbom["metadata"]["properties"] if p["name"] == FINISH.LOCK_COVERAGE_PROPERTY]
+        self.assertEqual(coverage, ["1/2"], "bash carries a hash the lock disagrees with")
+
+    def test_lock_unreadable_is_not_the_status_argparse_uses_for_a_usage_error(self):
+        self.assertNotEqual(FINISH.EXIT_LOCK_UNREADABLE, 2)
+        with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
+            FINISH.main(["--no-such-flag"])
+        self.assertNotEqual(raised.exception.code, FINISH.EXIT_LOCK_UNREADABLE)
+
+    def test_main_names_an_unreadable_lock_without_an_annotation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status = root / "status"
+            status.write_text(stanza("bash", "install ok installed") + "\n", encoding="utf-8")
+            sbom = root / "image.cdx.json"
+            sbom.write_text(json.dumps({"components": [component("bash")]}), encoding="utf-8")
+            bad = root / "manifest.json"
+            bad.write_text("{not json", encoding="utf-8")
+            err = io.StringIO()
+            with patch("sys.stderr", err):
+                FINISH.main(["--status", str(status), "--sbom", str(sbom), "--lock-hashes", str(bad)])
+            self.assertIn("reading", err.getvalue())
+            self.assertNotIn("::error::", err.getvalue(), "observe mode must not paint a passing build red")
+
+    def test_a_scanner_sha256_equal_to_the_locks_is_not_flagged(self):
+        properties = self.finish_one("ab" * 32, "ab" * 32)
+        self.assertEqual(properties[FINISH.LOCK_SHA256_PROPERTY], "ab" * 32)
+        self.assertNotIn(FINISH.LOCK_MISMATCH_PROPERTY, properties)
+
+    def test_main_refuses_an_unreadable_lock_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            status = root / "status"
+            status.write_text(stanza("bash", "install ok installed") + "\n", encoding="utf-8")
+            sbom = root / "image.cdx.json"
+            original = json.dumps({"components": [component("bash")]})
+            sbom.write_text(original, encoding="utf-8")
+            bad = root / "manifest.json"
+            bad.write_text("{not json", encoding="utf-8")
+            with patch("sys.stderr", io.StringIO()):
+                code = FINISH.main(["--status", str(status), "--sbom", str(sbom), "--lock-hashes", str(bad)])
+            self.assertEqual(code, FINISH.EXIT_LOCK_UNREADABLE)
+            self.assertEqual(sbom.read_text(encoding="utf-8"), original)
+
 
 if __name__ == "__main__":
     unittest.main()

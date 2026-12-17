@@ -911,6 +911,7 @@ jobs:
         env:
           DISK: ${{ steps.disks.outputs.disk }}
           VARIANT: ${{ matrix.variant }}
+          UBUNTU_RELEASE: ${{ matrix.ubuntu_release }}
           LUKS_PASSPHRASE: ${{ steps.versions.outputs.luks_passphrase }}
         run: |
           set -euo pipefail
@@ -918,9 +919,46 @@ jobs:
           # passphrase to the other variant would be harmless but misleading.
           passphrase=""
           [[ "${VARIANT}" == "fde" ]] && passphrase="${LUKS_PASSPHRASE}"
-          LUKS_PASSPHRASE="${passphrase}" NVKE_OS=os-image/bin/nvke-os \
+
+          # Verify, in observe mode (#2205): compare the image with the
+          # release lock and report the drift. It never fails the build; that
+          # is the gate's job (#2214). The spec and lock are named by the
+          # series, 24.04.5 -> 24.04. Until a lock is committed there is
+          # nothing to compare with, and the step says so rather than skipping
+          # silently, so a missing report is not mistaken for a clean one.
+          series="$(cut -d. -f1,2 <<< "${UBUNTU_RELEASE}")"
+          spec="os-image/release/${series}.yaml"
+          lock="os-image/release/${series}.lock.yaml"
+          layout="lvm"
+          [[ "${VARIANT}" == "fde" ]] && layout="lvm-luks"
+          verify_env=()
+          if [[ -f "${lock}" ]]; then
+            verify_env=(NVKE_LOCK="${lock}" NVKE_SPEC="${spec}" NVKE_LAYOUT="${layout}"
+              NVKE_LOCK_FAILURE=warn NVKE_VERIFY_REPORT="dist/${DISK%.qcow2}.verify.json")
+          else
+            echo "::notice::no ${lock} is committed yet, so ${DISK} was not verified against a lock"
+            echo "### Verify against the lock: ${DISK}" >> "${GITHUB_STEP_SUMMARY}"
+            echo "No \`${lock}\` is committed yet; nothing to compare with." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+          env LUKS_PASSPHRASE="${passphrase}" NVKE_OS=os-image/bin/nvke-os "${verify_env[@]}" \
             os-image/packer/scripts/extract-image-sbom.sh \
               "dist/${DISK}" "dist/${DISK%.qcow2}.spdx.json" "dist/${DISK%.qcow2}.cdx.json"
+
+      # The drift report, for whoever closes the gap between the spec and the
+      # image. Not a gate: nothing downstream reads it, and a leg with no
+      # committed lock has none to upload.
+      - name: Upload the verify report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-report-${{ matrix.arch }}${{ matrix.tag_suffix }}-${{ matrix.variant }}
+          path: |
+            dist/*.verify.json
+            dist/*.verify.txt
+          if-no-files-found: ignore
+          retention-days: 30
 
       # --artifact-platform is still marked experimental in the ORAS CLI. It is
       # load-bearing: without it the manifest has no platform in its config and

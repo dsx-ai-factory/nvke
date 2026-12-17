@@ -75,8 +75,12 @@ file canonical: it must read strictly and write back byte for byte.
 
 ## Fields
 
-C = `lock --check`, R = render, P = publish, V = verify. Verify reads only the
-sealed lock that publish writes, never the committed one.
+C = `lock --check`, R = render, P = publish, V = verify. The verify gate reads
+only the sealed lock that publish writes, never the committed one. Observe mode
+(`nvke-os verify`, #2205) takes any lock with `--lock` and CI gives it the
+committed one, so the packages built from the commit have no version to compare
+and are matched by name only. See the
+[README](../README.md#verify-an-image-against-the-lock).
 
 | Field | Meaning | Read by |
 |---|---|---|
@@ -93,7 +97,7 @@ sealed lock that publish writes, never the committed one.
 | `component` | Suite component. Absent means `main`; `kubernetes` is used today | C P V |
 | `layouts` | Present only when a subset of the spec's layouts installs the package | C V |
 | `stream` | Catalog key for `component: kubernetes`: `kubernetes/<v>`, `calico/<v>` or `ovn/<v>` | C V |
-| `size`, `sha256` | From the Packages stanza, or from the deb | C P V |
+| `size`, `sha256` | From the Packages stanza, or from the deb. Verify does not compare them; the SBOM records `sha256` as a property | C P |
 | `filename` | Pool path, for `ubuntu` and `mirror/*` only. Publish fetches `<archive>/<snapshot>/<filename>` | C P |
 | `seal` | Only in the copy publish writes: the release version and commit | P V |
 
