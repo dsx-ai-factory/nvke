@@ -109,4 +109,7 @@ jobs:
           # Modules that hardcode the detector (bootstrap, cluster-service)
           # read this instead of GO_TEST_FLAGS.
           TEST_RACE: ${{ matrix.race }}
+          # The stack chart tests fetch Bitnami charts from Docker Hub, which
+          # rejects hosted runners' shared addresses. See helmTemplate.
+          NKE_E2E_DOCKERHUB_MIRROR: mirror.gcr.io
         run: make test

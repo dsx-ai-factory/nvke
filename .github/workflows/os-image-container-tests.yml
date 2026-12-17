@@ -30,6 +30,7 @@ on:
       - 'go.work'
       - 'go.work.sum'
       - '.github/workflows/os-image-container-tests.yml'
+      - '.github/actions/setup-dockerhub-mirror/**'
   pull_request:
     branches: [main]
     paths:
@@ -38,6 +39,7 @@ on:
       - 'go.work'
       - 'go.work.sum'
       - '.github/workflows/os-image-container-tests.yml'
+      - '.github/actions/setup-dockerhub-mirror/**'
   workflow_dispatch:
 
 permissions: {}
@@ -75,6 +77,10 @@ jobs:
           # go.work, not os-image/go.mod; see deb.yml.
           go-version-file: go.work
           cache: true
+
+      # The Ubuntu bases are docker.io references.
+      - name: Set up Docker Hub mirror
+        uses: ./.github/actions/setup-dockerhub-mirror
 
       # Through make, never go test directly, so the job runs what a developer
       # runs. Both runner images already carry everything the target needs:

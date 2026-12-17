@@ -129,13 +129,21 @@ func helmInstalls(t *testing.T, dryRun string) map[string]string {
 func helmTemplate(t *testing.T, install string) (string, error) {
 	t.Helper()
 	cmd := strings.Replace(strings.TrimSpace(install), "helm upgrade --install ", "helm template ", 1)
+	transient := chartFetchTransient
+	if mirror := os.Getenv("NKE_E2E_DOCKERHUB_MIRROR"); mirror != "" {
+		if !mirrorHost.MatchString(mirror) {
+			t.Fatalf("invalid NKE_E2E_DOCKERHUB_MIRROR: %q", mirror)
+		}
+		cmd = strings.ReplaceAll(cmd, "oci://registry-1.docker.io/", "oci://"+mirror+"/")
+		transient = chartFetchTransientMirrored
+	}
 	home := t.TempDir()
 	for _, v := range []string{"HELM_CACHE_HOME", "HELM_CONFIG_HOME", "HELM_DATA_HOME"} {
 		t.Setenv(v, filepath.Join(home, v))
 	}
 	for attempt := 1; ; attempt++ {
 		out, err := runTool(t, "bash", "-c", cmd)
-		if err == nil || attempt == chartFetchAttempts || !chartFetchTransient.MatchString(err.Error()) {
+		if err == nil || attempt == chartFetchAttempts || !transient.MatchString(err.Error()) {
 			return out, err
 		}
 		t.Logf("chart download failed, retrying (attempt %d): %v", attempt, err)
@@ -146,6 +154,13 @@ func helmTemplate(t *testing.T, install string) (string, error) {
 // chartFetchTransient matches a chart download that a retry fixes: a 5xx, or
 // GitHub's 618 for a release-asset URL whose signature expired.
 var chartFetchTransient = regexp.MustCompile(`failed to fetch .*: (5\d\d|618)\b`)
+
+// chartFetchTransientMirrored adds the Docker Hub mirror's 404 for a chart it
+// has not cached yet, which a second fetch gets; see helm-dockerhub-mirror.sh.
+var chartFetchTransientMirrored = regexp.MustCompile(chartFetchTransient.String() + `|failed to perform "Fetch`)
+
+// mirrorHost is what NKE_E2E_DOCKERHUB_MIRROR may hold: it goes into a shell command.
+var mirrorHost = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:\d{1,5})?$`)
 
 const (
 	chartFetchAttempts      = 3

@@ -322,6 +322,8 @@ func TestUnit_ValidateProfileCoversEveryInput(t *testing.T) {
 		"NVKE_E2E_NODE_AGENT_BUNDLE_VOLUME",
 		"NVKE_E2E_NODE_AGENT_UPGRADE",
 		"NVKE_E2E_RBAC_CONFIGMAP",
+		// Where the runner can reach Docker Hub from, not a property of the site.
+		"NKE_E2E_DOCKERHUB_MIRROR",
 	}
 
 	input := regexp.MustCompile(`"((?:NVKE_SITE|NVKE_MGMT_CLUSTER|NVKE_TENANT|NVKE_CONTROLLER|NVKE_VALIDATE|NVKE_E2E|NKE_E2E)_[A-Z0-9_]*[A-Z0-9])"`)
