@@ -52,8 +52,8 @@ var describeSuffix = regexp.MustCompile(`-\d+-g[0-9a-f]+(-dirty)?$|-dirty$`)
 
 // DebVersion turns git describe output into a Debian version the way
 // agent/Makefile does: a v tag loses its v, and a bare commit is put under
-// 0.0.0- so it never sorts above a release. A pre-release's hyphen becomes ~,
-// so 0.25.0 sorts above 0.25.0~rc.5.
+// 0.0.0- so it never sorts above a release. A pre-release tag is vX.Y.Z-rc.N
+// (or -beta.N); its first hyphen becomes ~, so 0.25.0 sorts above 0.25.0~rc.5.
 func DebVersion(describe string) string {
 	v, ok := strings.CutPrefix(describe, "v")
 	if !ok {
@@ -105,12 +105,14 @@ func Packages(spec *release.Release, l *release.Lock, version string) ([]Package
 }
 
 // lockedVersions maps each package the lock pins by version to that version,
-// when every architecture that holds it agrees.
+// when every architecture that holds it agrees. Catalog entries are included:
+// lock leaves out of the catalog anything the base installs, so a spec never
+// depends on one, but one it did depend on would still be pinned.
 func lockedVersions(spec *release.Release, l *release.Lock) map[string]string {
 	seen := map[string]map[string]bool{}
 	for _, arch := range spec.Spec.Architectures {
 		for _, p := range l.Packages[arch] {
-			if p.Version == "" || p.Component != "" {
+			if p.Version == "" {
 				continue
 			}
 			if seen[p.Name] == nil {
@@ -129,8 +131,8 @@ func lockedVersions(spec *release.Release, l *release.Lock) map[string]string {
 }
 
 // pin rewrites each dependency the lock pins as name (= version), dropping the
-// spec's own constraint, which the locked version already meets. The spec
-// allows only a name or a constrained one.
+// spec's own constraint, which the locked version already meets. Spec
+// validation rejects alternatives (a | b), so the first word is the name.
 func pin(depends []string, pins map[string]string) []string {
 	out := make([]string, 0, len(depends))
 	for _, dep := range depends {
@@ -144,7 +146,8 @@ func pin(depends []string, pins map[string]string) []string {
 }
 
 // matchLock fails unless the lock's render entries on every architecture are
-// exactly the packages rendered.
+// exactly the packages rendered. Only names are compared: render entries carry
+// no version until the lock is sealed, which must then compare versions too.
 func matchLock(spec *release.Release, l *release.Lock, pkgs []Package) error {
 	var want []string
 	for _, p := range pkgs {

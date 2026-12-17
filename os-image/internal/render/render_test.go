@@ -109,6 +109,34 @@ func TestPackages(t *testing.T) {
 	assert.Equal(t, []string{"lvm2 (= 2.03.31-2ubuntu3)"}, tools.Depends)
 }
 
+// TestPackagesPinsACatalogDependency pins a lock/* dependency that carries a
+// component, as any other locked one.
+func TestPackagesPinsACatalogDependency(t *testing.T) {
+	_, l := fixture(t)
+	spec, err := release.Parse([]byte(strings.Replace(specYAML, "mawk,", "mawk, nvke-kubeadm-distro-1.37.4,", 1)))
+	require.NoError(t, err)
+	l.Metadata.Spec, err = release.SpecDigest(spec)
+	require.NoError(t, err)
+	pkgs, err := render.Packages(spec, l, version)
+	require.NoError(t, err)
+	assert.Contains(t, pkgs[0].Depends, "nvke-kubeadm-distro-1.37.4 (= 2)")
+}
+
+// TestSpecRejectsAlternatives guards pin, which reads a dependency's first
+// word as its name and would drop the rest of "a | b".
+func TestSpecRejectsAlternatives(t *testing.T) {
+	for name, edit := range map[string][2]string{
+		"base":        {"mawk,", "mawk | gawk,"},
+		"metapackage": {"tools: [lvm2]", "tools: [lvm2 | thin-provisioning-tools]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := release.Parse([]byte(strings.Replace(specYAML, edit[0], edit[1], 1)))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "is not a package name or a constrained one")
+		})
+	}
+}
+
 func TestDebVersion(t *testing.T) {
 	for describe, want := range map[string]string{
 		"v1.2.3":                        "1.2.3",
@@ -117,6 +145,7 @@ func TestDebVersion(t *testing.T) {
 		"v0.25.0-rc.5":                  "0.25.0~rc.5", // sorts below 0.25.0
 		"v0.25.0-rc.5-3-gabcdef0":       "0.25.0~rc.5-3-gabcdef0",
 		"v0.25.0-rc.5-3-gabcdef0-dirty": "0.25.0~rc.5-3-gabcdef0-dirty",
+		"v1.0.0-rc-1":                   "1.0.0~rc-1",     // only the first hyphen; still below 1.0.0
 		"587f4bbd":                      "0.0.0-587f4bbd", // a bare commit never sorts above a release
 	} {
 		assert.Equal(t, want, render.DebVersion(describe), describe)

@@ -315,7 +315,9 @@ nvke-os render --spec os-image/release/26.04.yaml --version "$(git describe --ta
   it:
   - an entry with a version, one version on every architecture, becomes
     `name (= version)`, replacing the spec's own constraint, which apt already
-    met. Today that is every Ubuntu and `lock/*` dependency of both specs;
+    met. Today that is every Ubuntu and `lock/*` dependency of both specs. A
+    dependency can only be an entry with no alternatives (`a | b`), which spec
+    validation rejects;
   - a `local/*` entry, built per commit, stays a bare name;
   - a name the architectures lock at different versions keeps the spec's
     entry, since an `all` package has one `Depends`;
@@ -330,15 +332,17 @@ nvke-os render --spec os-image/release/26.04.yaml --version "$(git describe --ta
   ([closure proof](https://github.com/dsx-ai-factory/nvke/pull/2768)).
 - **Version.** `--version` is `git describe` output, turned into a Debian
   version as `agent/Makefile` does: a `v` tag loses its `v`, and a bare commit
-  becomes `0.0.0-<commit>`. A pre-release tag's hyphen becomes `~`, so
-  `v0.25.0-rc.5` renders `0.25.0~rc.5`, which dpkg sorts below `0.25.0`.
+  becomes `0.0.0-<commit>`. A pre-release tag is `vX.Y.Z-rc.N` or
+  `vX.Y.Z-beta.N`, and its first hyphen becomes `~`, so `v0.25.0-rc.5` renders
+  `0.25.0~rc.5`, which dpkg sorts below `0.25.0`.
 - **Output.** `--out` must not exist. The debs are built beside it and renamed
   into place, mode 0755, so a publish run as another user can read them.
 - **Bytes.** Every deb carries the fixed `mtime` the packages under
   `os-image/packages` use, and nfpm runs without `SOURCE_DATE_EPOCH`, so the
   same spec, lock and version give the same bytes.
 - **Refusals.** A lock resolved from another spec, or whose `render` entries
-  are not exactly the rendered packages, is `LOCK-STALE` (41): relock first.
+  are not exactly the rendered packages (by name: they carry no version until
+  the lock is sealed), is `LOCK-STALE` (41): relock first.
   A missing lock is `INPUT-MISSING` (48), and a missing nfpm `INPUT` (11).
 
 Tests compare each control file with a golden file under
