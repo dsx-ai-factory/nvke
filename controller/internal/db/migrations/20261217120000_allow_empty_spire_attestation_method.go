@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	allowEmptySpireAttestationMethodMigration = "20261215120000_allow_empty_spire_attestation_method"
+	allowEmptySpireAttestationMethodMigration = "20261217120000_allow_empty_spire_attestation_method"
 )
 
 //nolint:gochecknoinits // Bun registers migrations at package initialization.
