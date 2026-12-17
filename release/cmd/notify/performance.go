@@ -9,6 +9,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -61,7 +62,12 @@ func performanceCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			token, key := os.Getenv(tokenEnv), githubctx.StateKey(os.Getenv)
-			if token == "" || key == "" {
+			if token == "" {
+				warn(cmd, tokenEnv+" is not set, skipping performance notifications")
+				return nil
+			}
+			if key == "" {
+				warn(cmd, "missing state key, skipping performance notifications")
 				return nil
 			}
 			cfg, err := notify.Load(defaultConfig)
@@ -70,6 +76,7 @@ func performanceCmd() *cobra.Command {
 			}
 			f, err := os.Open(args[0])
 			if errors.Is(err, os.ErrNotExist) {
+				warn(cmd, "kaps-bench archive missing, skipping performance notifications")
 				return nil
 			}
 			if err != nil {
@@ -86,13 +93,15 @@ func performanceCmd() *cobra.Command {
 			// Missing stream context costs only its labels and TestGrid link.
 			result, err := qualification.LoadResult(resultFile)
 			if err != nil {
+				warn(cmd, "could not load qualification result, omitting stream context and TestGrid link")
 				result = &qualification.Result{}
 			}
 			ctx := githubctx.Collect(os.Getenv)
 			specs := recipeSpecs(cmd, reportFile)
+			links := loadDashboards(cmd)
 			return readPerformance(f, func(run performanceRun) {
 				state := run.recipeState(specs)
-				data := notify.Data{Context: ctx, Event: run.fields(result, state)}
+				data := notify.Data{Context: ctx, Event: run.fields(result, state, links)}
 				sent, err := n.Trigger(cmd.Context(), "qualification:performance-"+run.outcome(state), data, key)
 				warnPerformanceDelivery(cmd, run.ID, sent, err, n.Secrets)
 			}, func() { warn(cmd, "incomplete performance result due to invalid metadata") })
@@ -135,7 +144,7 @@ var runDirectory = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89
 func readPerformance(src io.Reader, post func(performanceRun), invalid func()) error {
 	gz, err := gzip.NewReader(src)
 	if err != nil {
-		return errors.New("cannot open kaps-bench archive")
+		return fmt.Errorf("cannot open kaps-bench archive: %w", err)
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
@@ -153,7 +162,7 @@ func readPerformance(src io.Reader, post func(performanceRun), invalid func()) e
 			return nil
 		}
 		if err != nil {
-			return errors.New("cannot read kaps-bench archive")
+			return fmt.Errorf("cannot read kaps-bench archive: %w", err)
 		}
 		id, file, ok := strings.Cut(strings.TrimPrefix(h.Name, "./"), "/")
 		if !ok || id == "" || seen[id] {
@@ -269,7 +278,7 @@ func (r performanceRun) outcome(state types.SpecState) string {
 	}
 }
 
-func (r performanceRun) fields(result *qualification.Result, state types.SpecState) map[string]string {
+func (r performanceRun) fields(result *qualification.Result, state types.SpecState, links performanceDashboards) map[string]string {
 	stream := result.Status.Combination.Stream
 	var lines []string
 	add := func(label, value string) {
@@ -302,14 +311,14 @@ func (r performanceRun) fields(result *qualification.Result, state types.SpecSta
 		lines = append(lines, "Dashboard publication failed. Results may be unavailable.")
 	}
 	fields := map[string]string{"details": strings.Join(lines, "\n"), "grid_url": "", "kpi_url": "", "metrics_url": ""}
-	if u := dashboard("TESTGRID_BASE_URL"); u != nil && stream.Result != qualification.ResultErrored && stream.Suite != "" {
+	if u := links.grid; u.Host != "" && stream.Result != qualification.ResultErrored && stream.Suite != "" {
 		group := cmp.Or(stream.Parameters.TestGridGroup, result.Spec.Subject)
 		fields["grid_url"] = u.JoinPath("dashboard-groups", group, group+"-"+stream.Name, "tabs", testgridpath.SuiteSlug(stream.Suite)).String()
 	}
 	if r.ID == "" {
 		return fields
 	}
-	if u := dashboard("KAPS_KPI_DASHBOARD_URL"); u != nil && r.Published["evaluate"] > 0 && slices.Contains([]string{"pass", "fail", "incomplete"}, r.Verdict.Result) {
+	if u := links.kpi; u.Host != "" && r.Published["evaluate"] > 0 && slices.Contains([]string{"pass", "fail", "incomplete"}, r.Verdict.Result) {
 		q := u.Query()
 		q.Set("var-kpi_run_id", r.ID)
 		if window {
@@ -323,7 +332,7 @@ func (r performanceRun) fields(result *qualification.Result, state types.SpecSta
 		u.RawQuery = q.Encode()
 		fields["kpi_url"] = u.String()
 	}
-	if u := dashboard("KAPS_METRICS_DASHBOARD_URL"); u != nil && r.Engine == "kube-burner" && (r.Published[r.Engine] > 0 || r.Published["collect-prometheus"] > 0) {
+	if u := links.metrics; u.Host != "" && r.Engine == "kube-burner" && (r.Published[r.Engine] > 0 || r.Published["collect-prometheus"] > 0) {
 		q := u.Query()
 		q.Set("var-run_id", r.ID)
 		if r.Recipe != "" {
@@ -343,9 +352,31 @@ func (r performanceRun) fields(result *qualification.Result, state types.SpecSta
 	return fields
 }
 
+type performanceDashboards struct {
+	grid, kpi, metrics url.URL
+}
+
+func loadDashboards(cmd *cobra.Command) performanceDashboards {
+	load := func(name string) url.URL {
+		raw := os.Getenv(name)
+		if raw == "" {
+			return url.URL{}
+		}
+		if u := dashboard(name, raw); u != nil {
+			return *u
+		}
+		warn(cmd, "invalid "+name+", omitting dashboard link")
+		return url.URL{}
+	}
+	return performanceDashboards{
+		grid:    load("TESTGRID_BASE_URL"),
+		kpi:     load("KAPS_KPI_DASHBOARD_URL"),
+		metrics: load("KAPS_METRICS_DASHBOARD_URL"),
+	}
+}
+
 // Keep malformed or credential-bearing configuration out of Slack and logs.
-func dashboard(name string) *url.URL {
-	raw := os.Getenv(name)
+func dashboard(name, raw string) *url.URL {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "<>|# \\") {
 		return nil

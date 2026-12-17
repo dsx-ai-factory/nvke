@@ -220,16 +220,21 @@ notification delivery nor the review gates the stream.
 
 Optional Actions secrets supply HTTPS links. Keep credentials out of the URLs.
 
-| Secret | Value |
+| Secret | Example value |
 | --- | --- |
-| `KAPS_KPI_DASHBOARD_URL` | Grafana KPI detail dashboard URL, including the organization query (`?orgId=…`) |
-| `KAPS_METRICS_DASHBOARD_URL` | Grafana kube-burner report URL with the same organization query |
-| `TESTGRID_BASE_URL` | TestGrid origin, without the group or dashboard path |
+| `KAPS_KPI_DASHBOARD_URL` | `https://grafana.example.org/d/kaps-bench-kpi-detail-v1/?orgId=1` |
+| `KAPS_METRICS_DASHBOARD_URL` | `https://grafana.example.org/d/kube-burner-report-v1/?orgId=1` |
+| `TESTGRID_BASE_URL` | `https://testgrid.example.org` |
 
-Missing or invalid settings omit individual links. Grafana links require
-OpenSearch publishing (`KB_OPENSEARCH_URL`). The metrics link is for
-kube-burner runs only. TestGrid links to the published suite tab, which can
-take time to reflect the new build. Dashboard availability is never probed.
+Use the TestGrid origin without a dashboard path. Grafana URLs accept only
+an optional numeric `orgId` query parameter. Remove `from`, `to`, `refresh`
+and other browser parameters. Missing settings omit individual links.
+Invalid settings also log a warning with the secret name.
+
+Grafana links require OpenSearch publishing (`KB_OPENSEARCH_URL`).
+The metrics link is for kube-burner runs only. TestGrid links to the
+published suite tab, which can take time to reflect the new build.
+Dashboard availability is never probed.
 
 ## What this is not
 

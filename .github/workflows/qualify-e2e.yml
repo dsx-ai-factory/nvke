@@ -619,8 +619,8 @@ jobs:
     # 335 is the default suite timeout of 150 minutes plus 185. A stream that
     # sets suiteTimeoutMinutes in release/policy.yaml gets that plus the same
     # 185, which the matrix carries, so the job always outlasts the suite and
-    # its cleanup. A stream with kaps-bench recipes gets 20 more, for the
-    # kaps-insight review after the suite.
+    # its cleanup. A stream with kaps-bench recipes gets 35 more minutes for
+    # the kaps-insight review and notifications after the suite.
     #
     # tenant-gpu-runtime moves every clock out by the 65 minutes its two specs
     # may take, which the matrix carries as a second job timeout. Read from

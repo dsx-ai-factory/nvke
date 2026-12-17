@@ -8,11 +8,14 @@ import (
 	"bytes"
 	"compress/gzip"
 	"errors"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/onsi/ginkgo/v2/types"
 
 	"github.com/dsx-ai-factory/nvke/release/internal/notify"
 	"github.com/dsx-ai-factory/nvke/release/pkg/qualification"
@@ -81,6 +84,7 @@ func TestPerformanceArchive(t *testing.T) {
 	cmd.SetErr(&warnings)
 	cmd.SetOut(&warnings)
 	specs := recipeSpecs(cmd, report)
+	links := loadDashboards(cmd)
 	if warnings.Len() != 0 {
 		t.Fatalf("unexpected warning: %s", warnings.String())
 	}
@@ -89,7 +93,7 @@ func TestPerformanceArchive(t *testing.T) {
 	if late.outcome(late.recipeState(specs)) != "failed" || runs[0].outcome(runs[0].recipeState(nil)) != "incomplete" {
 		t.Fatal("unconfirmed command reported a pass")
 	}
-	if !strings.Contains(late.fields(result, late.recipeState(specs))["details"], "publication unconfirmed") {
+	if !strings.Contains(late.fields(result, late.recipeState(specs), links)["details"], "publication unconfirmed") {
 		t.Error("no warning for an interrupted upload")
 	}
 	preflight := runs[4]
@@ -103,7 +107,7 @@ func TestPerformanceArchive(t *testing.T) {
 		if len(matches) != 1 {
 			t.Fatalf("unexpected matches for %s", r.ID)
 		}
-		fields := r.fields(result, r.recipeState(specs))
+		fields := r.fields(result, r.recipeState(specs), links)
 		msg, err := notify.Render(matches[0].Notification, notify.Data{Context: map[string]string{"run_url": "https://example.org/run", "run_number": "42", "run_attempt": "2"}, Event: fields})
 		if err != nil {
 			t.Fatal(err)
@@ -151,9 +155,21 @@ func TestOptionalPerformanceLinks(t *testing.T) {
 	result := &qualification.Result{}
 	t.Setenv("TESTGRID_BASE_URL", "https://grid.example.org")
 	t.Setenv("KAPS_METRICS_DASHBOARD_URL", "https://example.org/report")
+	var warnings bytes.Buffer
+	cmd := performanceCmd()
+	cmd.SetOut(&warnings)
+	cmd.SetErr(&warnings)
 	for _, bad := range []string{"", "http://example.org", "https://user:pass@example.org", "https://example.org/bad|link", "https://example.org/?token=abc", "https://example.org/%xy", "https:///missing", "https://example.org:99999", "https://example.org/?orgId=bad"} {
 		t.Setenv("KAPS_KPI_DASHBOARD_URL", bad)
-		fields := r.fields(result, r.recipeState(nil))
+		warnings.Reset()
+		fields := r.fields(result, r.recipeState(nil), loadDashboards(cmd))
+		if bad == "" {
+			if warnings.Len() != 0 {
+				t.Errorf("unset dashboard warned: %q", warnings.String())
+			}
+		} else if strings.Count(warnings.String(), "KAPS_KPI_DASHBOARD_URL") != 1 || strings.Contains(warnings.String(), bad) {
+			t.Errorf("unexpected warning: %q", warnings.String())
+		}
 		if fields["grid_url"] != "" || fields["kpi_url"] != "" || fields["metrics_url"] != "https://example.org/report?var-run_id=run" {
 			t.Errorf("unexpected links %v", fields)
 		}
@@ -163,7 +179,7 @@ func TestOptionalPerformanceLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := notify.Render(cfg.Match("qualification:performance-incomplete")[0].Notification, notify.Data{Context: map[string]string{"run_url": "https://example.org/run", "run_number": "1", "run_attempt": ""}, Event: r.fields(result, r.recipeState(nil))})
+	msg, err := notify.Render(cfg.Match("qualification:performance-incomplete")[0].Notification, notify.Data{Context: map[string]string{"run_url": "https://example.org/run", "run_number": "1", "run_attempt": ""}, Event: r.fields(result, r.recipeState(nil), loadDashboards(cmd))})
 	if err != nil || msg.Body != "Run ID · run\n<https://example.org/run|GitHub Run #1>" {
 		t.Fatalf("missing fallback: %q, %v", msg.Body, err)
 	}
@@ -234,4 +250,68 @@ func TestPerformanceStageNamedLikeCheck(t *testing.T) {
 	if !r.failedAt("publish") || r.outcome(r.recipeState(nil)) != "failed" {
 		t.Error("missed subsequent upload failure")
 	}
+}
+
+func TestPerformanceOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		state                 types.SpecState
+		status, verdict, want string
+	}{
+		{types.SpecStatePassed, "success", "pass", "passed"},
+		{types.SpecStatePassed, "success", "incomplete", "incomplete"},
+		{types.SpecStatePassed, "success", "", "incomplete"},
+		{types.SpecStatePassed, "", "pass", "incomplete"},
+		{types.SpecStateInterrupted, "success", "pass", "failed"},
+	} {
+		r := performanceRun{Status: tc.status}
+		r.Verdict.Result = tc.verdict
+		if got := r.outcome(tc.state); got != tc.want {
+			t.Errorf("state %v, status %q, verdict %q: got %s, want %s", tc.state, tc.status, tc.verdict, got, tc.want)
+		}
+	}
+}
+
+func TestPerformanceArchiveErrors(t *testing.T) {
+	if err := readPerformance(strings.NewReader("invalid gzip"), nil, nil); !errors.Is(err, gzip.ErrHeader) {
+		t.Errorf("expected gzip header error, got %v", err)
+	}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	if _, err := gz.Write([]byte("short tar header")); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := readPerformance(&buf, nil, nil); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("expected truncated tar error, got %v", err)
+	}
+}
+
+func TestPerformanceInputWarnings(t *testing.T) {
+	t.Chdir("../../..")
+	t.Setenv("GITHUB_REF_TYPE", "")
+	t.Setenv("GITHUB_RUN_ID", "")
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "private.tar.gz")
+	check := func(token, key, want string) {
+		t.Helper()
+		t.Setenv(tokenEnv, token)
+		t.Setenv("NOTIFY_STATE_KEY", key)
+		out, err := run(t, "performance", archive, "--result", filepath.Join(dir, "private.json"), "--state-dir", dir)
+		if err != nil || !strings.Contains(out, want) || strings.Contains(out, "private") {
+			t.Fatalf("expected %q, got %q, %v", want, out, err)
+		}
+	}
+	check("", "key", tokenEnv)
+	check("private-token", "", "missing state key")
+	check("private-token", "key", "archive missing")
+	var buf bytes.Buffer
+	if err := gzip.NewWriter(&buf).Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archive, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("private-token", "key", "could not load qualification result")
 }
