@@ -1,0 +1,210 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Commits the generated files a Dependabot Go module bump leaves stale.
+#
+# Dependabot rewrites go.mod and go.sum and nothing else, so every Go bump
+# fails the `notices` and `workspace` members of the merge gate until someone
+# runs `make work-sync` and `make notices` and pushes the result. This does
+# that.
+#
+# Two jobs, so pull request code never runs next to a write credential:
+#
+#   regen   runs the make targets with a read-only token and no secrets, and
+#           uploads only the changed files that are on an allowlist.
+#   commit  runs no checkout and no make. It re-checks the allowlist and
+#           creates the commit through the GraphQL API as the release bot App.
+#
+# The commit goes through the API, not `git push`, because GitHub signs a
+# commit an App creates that way, so it shows as Verified. It needs a token
+# other than GITHUB_TOKEN, whose events start no workflows, so the merge gate
+# would never re-run on the new head.
+#
+# A run started by Dependabot can read only Dependabot secrets, so
+# RELEASE_BOT_CLIENT and RELEASE_BOT_SECRET must also exist there.
+#
+# The bot's commit does not start this workflow again: its actor is the App,
+# not Dependabot.
+
+name: Dependabot Regen
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  # A literal name, not ${{ github.workflow }}. See merge-gate.yml.
+  group: Dependabot Regen-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  GOPROXY: https://proxy.golang.org|direct
+
+jobs:
+  regen:
+    name: Regenerate go.work.sum and notices
+    if: >-
+      github.repository_id == '1323115536' &&
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'dependabot/go_modules/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.collect.outputs.changed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The head, not the merge ref: the commit lands on the head branch.
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: true
+          cache-dependency-path: |
+            go.work.sum
+            **/go.sum
+
+      - name: Refresh the workspace
+        run: |
+          set -euo pipefail
+          make work-download
+          make work-sync
+
+      # Same downloads as notices-check.yml.
+      - name: Download Go modules for notices
+        env:
+          GOWORK: "off"
+        run: |
+          set -euo pipefail
+          retry="${GITHUB_WORKSPACE}/hack/retry.sh"
+          for m in $(make --no-print-directory print-NOTICE_MODULES); do
+            (cd "${m}" && GOWORK='' "${retry}" go list -deps ./... >/dev/null)
+            (cd "${m}" && GOWORK=off "${retry}" go list -deps ./... >/dev/null)
+          done
+
+      - name: Regenerate THIRD_PARTY_NOTICES.md
+        env:
+          GOWORK: "off"
+        run: make notices
+
+      - name: Collect changed files
+        id: collect
+        run: |
+          set -euo pipefail
+          allow='^(go\.work\.sum|([^/]+/)*(go\.mod|go\.sum|THIRD_PARTY_NOTICES\.md))$'
+          out="${RUNNER_TEMP}/regen"
+          mkdir -p "${out}"
+          { git diff --name-only; git ls-files --others --exclude-standard; } | sort -u > "${out}/changed.txt"
+          if [ ! -s "${out}/changed.txt" ]; then
+            echo "Generated files are already current."
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if bad="$(grep -Ev "${allow}" "${out}/changed.txt")"; then
+            echo "::error::The regen touched files outside the allowlist:"
+            echo "${bad}"
+            exit 1
+          fi
+          tar -cf "${out}/files.tar" --files-from "${out}/changed.txt" --ignore-failed-read
+          cat "${out}/changed.txt"
+          echo "changed=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload changed files
+        if: steps.collect.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependabot-regen
+          path: |
+            ${{ runner.temp }}/regen/changed.txt
+            ${{ runner.temp }}/regen/files.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  commit:
+    name: Commit the regenerated files
+    needs: regen
+    if: needs.regen.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Download changed files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dependabot-regen
+          path: ${{ runner.temp }}/regen
+
+      - name: Mint the release bot token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RELEASE_BOT_CLIENT }}
+          private-key: ${{ secrets.RELEASE_BOT_SECRET }}
+          permission-contents: write
+
+      - name: Create the commit
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          dir="${RUNNER_TEMP}/regen"
+          allow='^(go\.work\.sum|([^/]+/)*(go\.mod|go\.sum|THIRD_PARTY_NOTICES\.md))$'
+          if grep -Ev "${allow}" "${dir}/changed.txt" | grep -q . \
+            || grep -E '(^/|(^|/)\.\.(/|$))' "${dir}/changed.txt" | grep -q .; then
+            echo "::error::changed.txt names a path outside the allowlist."
+            exit 1
+          fi
+          mkdir "${dir}/tree"
+          tar -xf "${dir}/files.tar" -C "${dir}/tree" --no-same-owner --files-from "${dir}/changed.txt" 2>/dev/null || true
+
+          # A listed path missing from the tar was deleted by the regen.
+          : > "${dir}/add.ndjson"
+          : > "${dir}/del.ndjson"
+          while IFS= read -r path; do
+            f="${dir}/tree/${path}"
+            if [ -f "${f}" ] && [ ! -L "${f}" ]; then
+              base64 -w0 "${f}" > "${dir}/b64"
+              jq -nc --arg path "${path}" --rawfile contents "${dir}/b64" \
+                '{path: $path, contents: $contents}' >> "${dir}/add.ndjson"
+            else
+              jq -nc --arg path "${path}" '{path: $path}' >> "${dir}/del.ndjson"
+            fi
+          done < "${dir}/changed.txt"
+
+          # DCO requires a sign-off from the commit author, here the App's bot user.
+          bot="${APP_SLUG}[bot]"
+          bot_id="$(gh api "users/${bot}" --jq .id)"
+          signoff="Signed-off-by: ${bot} <${bot_id}+${bot}@users.noreply.github.com>"
+
+          jq -n \
+            --arg repo "${REPOSITORY}" --arg branch "${BRANCH}" --arg head "${HEAD_SHA}" \
+            --arg body "Generated by make work-sync and make notices."$'\n\n'"${signoff}" \
+            --slurpfile add "${dir}/add.ndjson" --slurpfile del "${dir}/del.ndjson" \
+            '{
+              query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid url } } }",
+              variables: { input: {
+                branch: { repositoryNameWithOwner: $repo, branchName: $branch },
+                expectedHeadOid: $head,
+                message: { headline: "build: regenerate go.work.sum and third-party notices", body: $body },
+                fileChanges: { additions: $add, deletions: $del }
+              } }
+            }' > "${dir}/payload.json"
+
+          # expectedHeadOid makes this fail rather than overwrite a newer push;
+          # that push starts its own run.
+          gh api graphql --input "${dir}/payload.json" \
+            --jq '.data.createCommitOnBranch.commit | "Committed \(.oid): \(.url)"' \
+            | tee -a "${GITHUB_STEP_SUMMARY}"
