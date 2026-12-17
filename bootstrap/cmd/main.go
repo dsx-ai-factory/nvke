@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"os"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
@@ -22,6 +24,7 @@ import (
 
 	bootstrapv1 "github.com/dsx-ai-factory/nvke/bootstrap/api/v1alpha1"
 	"github.com/dsx-ai-factory/nvke/bootstrap/controllers"
+	"github.com/dsx-ai-factory/nvke/bootstrap/internal/config"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -50,6 +53,8 @@ func main() {
 	var enableHTTP2 bool
 	var metricsCertPath, metricsCertName, metricsCertKey string
 
+	providerCfg := config.Default()
+
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metric endpoint binds to; 0 disables it.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
 	flag.BoolVar(&leaderElect, "leader-elect", false, "Enable leader election for the controller manager.")
@@ -71,6 +76,7 @@ func main() {
 	flag.StringVar(&metricsCertName, "metrics-cert-name", "tls.crt", "Metrics certificate filename.")
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "Metrics private key filename.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false, "Enable HTTP/2 for metrics.")
+	providerCfg.BindFlags(flag.CommandLine)
 
 	zapOpts := zap.Options{}
 	zapOpts.BindFlags(flag.CommandLine)
@@ -101,6 +107,11 @@ func main() {
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 
+	if err := providerCfg.Finalize(); err != nil {
+		setupLog.Error(err, "invalid provider configuration")
+		os.Exit(1)
+	}
+
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                  scheme,
 		Metrics:                 metricsOptions,
@@ -109,6 +120,11 @@ func main() {
 		LeaderElectionNamespace: leaderElectionNamespace,
 		LeaderElectionID:        "nvke.bootstrap.cluster.x-k8s.io",
 		Cache:                   cache.Options{DefaultNamespaces: watchNamespaces},
+		Client: client.Options{
+			Cache: &client.CacheOptions{
+				DisableFor: []client.Object{&corev1.Secret{}},
+			},
+		},
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
@@ -118,6 +134,7 @@ func main() {
 
 	if err := (&controllers.NVKEConfigReconciler{
 		Client: mgr.GetClient(),
+		Config: providerCfg,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "NVKEConfig")
 		os.Exit(1)

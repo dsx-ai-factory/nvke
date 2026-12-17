@@ -1,0 +1,65 @@
+---
+items:
+- apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+  kind: NVKEConfig
+  metadata:
+    creationTimestamp: null
+    generation: 1
+    name: nvkeconfig-1
+    namespace: default
+    ownerReferences:
+    - apiVersion: cluster.x-k8s.io/v1beta2
+      kind: Machine
+      name: machine-1
+      uid: 00000000-0000-0000-0000-000000000000
+  spec:
+    bootstrapIdentity:
+      external:
+        bootstrapKubeconfigPath: /etc/nvke/bootstrap/external.kubeconfig
+      type: External
+    files:
+    - contentFrom:
+        secret:
+          key: kubeconfig
+          name: missing-kubeconfig-secret
+      path: /etc/nvke/bootstrap/external.kubeconfig
+  status:
+    conditions:
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: 'resolving file "/etc/nvke/bootstrap/external.kubeconfig": secret not
+        ready: Secret default/missing-kubeconfig-secret not found'
+      observedGeneration: 1
+      reason: DataSecretGenerationFailed
+      status: "False"
+      type: DataSecretAvailable
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: ""
+      observedGeneration: 1
+      reason: NotDeleting
+      status: "False"
+      type: Deleting
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: ""
+      observedGeneration: 1
+      reason: NotPaused
+      status: "False"
+      type: Paused
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: '* DataSecretAvailable: resolving file "/etc/nvke/bootstrap/external.kubeconfig":
+        secret not ready: Secret default/missing-kubeconfig-secret not found'
+      observedGeneration: 1
+      reason: NotReady
+      status: "False"
+      type: Ready
+    observedGeneration: 1
+metadata: {}
+---
+items:
+- data:
+    tls.crt: ZXhhbXBsZS1jbHVzdGVyLWNhLWNlcnQ=
+  metadata:
+    creationTimestamp: null
+    name: cluster-1-ca
+    namespace: default
+  type: cluster.x-k8s.io/secret
+metadata: {}

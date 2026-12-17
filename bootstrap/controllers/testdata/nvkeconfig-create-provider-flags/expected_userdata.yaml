@@ -1,0 +1,168 @@
+## template: jinja
+#cloud-config
+# {% set nvke = {"cluster_name":"cluster-1","machine_name":"machine-1"} %}
+runcmd:
+- mkdir -p /etc/kubernetes/kubelet.conf.d
+- /bin/bash /run/nvke/bootstrap-worker.sh && mkdir -p /run/cluster-api && echo success
+  > /run/cluster-api/bootstrap-success.complete
+write_files:
+- content: example-cluster-ca-cert
+  owner: root:root
+  path: /etc/kubernetes/pki/ca.crt
+  permissions: "0644"
+- content: |
+    apiVersion: kubelet.config.k8s.io/v1beta1
+    authentication:
+      anonymous:
+        enabled: false
+      webhook:
+        enabled: true
+      x509:
+        clientCAFile: /etc/kubernetes/pki/ca.crt
+    authorization:
+      mode: Webhook
+    cgroupDriver: systemd
+    clusterDNS:
+    - 10.96.0.10
+    - 169.254.20.10
+    clusterDomain: site.local
+    containerRuntimeEndpoint: unix:///run/crio/crio.sock
+    kind: KubeletConfiguration
+    maxParallelImagePulls: 4
+    podPidsLimit: 16384
+    registerWithTaints:
+    - effect: NoSchedule
+      key: node.cluster.x-k8s.io/uninitialized
+    rotateCertificates: true
+    seccompDefault: true
+    serializeImagePulls: false
+    serverTLSBootstrap: true
+    tlsCipherSuites:
+    - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+    - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+    - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+    - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+    - TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305
+    - TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305
+  owner: root:root
+  path: /var/lib/kubelet/config.yaml
+  permissions: "0640"
+- content: |
+    [Service]
+    Environment="KUBELET_KUBECONFIG_ARGS=--bootstrap-kubeconfig=/etc/nvke/bootstrap/external.kubeconfig --kubeconfig=/etc/kubernetes/kubelet.conf"
+    Environment="KUBELET_CONFIG_ARGS=--config=/var/lib/kubelet/config.yaml"
+    Environment="KUBELET_NVKE_ARGS=--config-dir=/etc/kubernetes/kubelet.conf.d --hostname-override=machine-1"
+    EnvironmentFile=-/etc/default/kubelet
+    ExecStart=
+    ExecStart=/usr/bin/kubelet $KUBELET_KUBECONFIG_ARGS $KUBELET_CONFIG_ARGS $KUBELET_NVKE_ARGS $KUBELET_EXTRA_ARGS
+  owner: root:root
+  path: /etc/systemd/system/kubelet.service.d/20-nvke-bootstrap.conf
+  permissions: "0600"
+- content: |
+    #!/usr/bin/env bash
+    # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+    # SPDX-License-Identifier: Apache-2.0
+    set -euo pipefail
+
+    CA_CERT_PATH='/etc/kubernetes/pki/ca.crt'
+    BOOTSTRAP_KUBECONFIG='/etc/nvke/bootstrap/external.kubeconfig'
+    KUBELET_KUBECONFIG='/etc/kubernetes/kubelet.conf'
+    KUBELET_CONFIG='/var/lib/kubelet/config.yaml'
+    KUBELET_DROPIN_DIR='/etc/kubernetes/kubelet.conf.d'
+    CRI_SOCKET_PATH='/run/crio/crio.sock'
+    NODE_NAME='machine-1'
+    CLEANUP_BOOTSTRAP_KUBECONFIG=false
+    DISABLE_REGISTRATION_AFTER_JOIN=true
+
+    : "${CA_CERT_PATH:?CA_CERT_PATH must be set}"
+    : "${BOOTSTRAP_KUBECONFIG:?BOOTSTRAP_KUBECONFIG must be set}"
+    : "${KUBELET_KUBECONFIG:?KUBELET_KUBECONFIG must be set}"
+    : "${KUBELET_CONFIG:?KUBELET_CONFIG must be set}"
+    : "${KUBELET_DROPIN_DIR:?KUBELET_DROPIN_DIR must be set}"
+    : "${CRI_SOCKET_PATH:=}"
+    : "${NODE_NAME:=}"
+    : "${CLEANUP_BOOTSTRAP_KUBECONFIG:=false}"
+    : "${DISABLE_REGISTRATION_AFTER_JOIN:=true}"
+
+    readonly LOG_INTERVAL_SECONDS=60
+
+    log() { echo "[nvke-bootstrap] $*"; }
+    die() { echo "[nvke-bootstrap] ERROR: $*" >&2; exit 1; }
+
+    for f in "$CA_CERT_PATH" "$KUBELET_CONFIG" "$BOOTSTRAP_KUBECONFIG"; do
+      [ -s "$f" ] || die "required file missing or empty: $f"
+    done
+    mkdir -p "$KUBELET_DROPIN_DIR"
+
+    if systemctl is-active --quiet systemd-resolved && [ -s /run/systemd/resolve/resolv.conf ]; then
+      resolv_dropin="${KUBELET_DROPIN_DIR}/00-nvke-resolv-conf.conf"
+      cat <<'EOF' >"${resolv_dropin}.tmp"
+    apiVersion: kubelet.config.k8s.io/v1beta1
+    kind: KubeletConfiguration
+    resolvConf: /run/systemd/resolve/resolv.conf
+    EOF
+      chmod 0644 "${resolv_dropin}.tmp"
+      mv -f "${resolv_dropin}.tmp" "$resolv_dropin"
+    fi
+
+    if [ -n "$CRI_SOCKET_PATH" ]; then
+      log "Waiting for CRI socket ${CRI_SOCKET_PATH}"
+      elapsed=0
+      while [ ! -S "$CRI_SOCKET_PATH" ]; do
+        [ "$elapsed" -ge 60 ] && die "timed out waiting 60s for CRI socket at ${CRI_SOCKET_PATH}"
+        sleep 1
+        elapsed=$((elapsed + 1))
+      done
+    fi
+
+    log "Starting kubelet service"
+    systemctl daemon-reload
+    systemctl enable kubelet
+    systemctl restart kubelet
+
+    log "Waiting for TLS bootstrap (${KUBELET_KUBECONFIG})"
+    elapsed=0
+    while [ ! -s "$KUBELET_KUBECONFIG" ] || ! systemctl is-active --quiet kubelet; do
+      sleep 2
+      elapsed=$((elapsed + 2))
+      if [ $((elapsed % LOG_INTERVAL_SECONDS)) -eq 0 ]; then
+        log "Still waiting for TLS bootstrap (${KUBELET_KUBECONFIG}, elapsed=${elapsed}s)"
+        journalctl -u kubelet -n 10 --no-pager >&2 || true
+      fi
+    done
+    log "Kubelet TLS bootstrap succeeded"
+
+    if [ "$CLEANUP_BOOTSTRAP_KUBECONFIG" = "true" ]; then
+      rm -f "$BOOTSTRAP_KUBECONFIG"
+    fi
+
+    command -v kubectl >/dev/null 2>&1 || die "kubectl not found to verify Node registration"
+
+    node_name="$(printf '%s' "${NODE_NAME:-$(hostname)}" | tr '[:upper:]' '[:lower:]')"
+
+    log "Waiting for Node ${node_name} to register"
+    elapsed=0
+    while ! kubectl --kubeconfig="$KUBELET_KUBECONFIG" --request-timeout=10s get node "$node_name" >/dev/null 2>&1; do
+      sleep 2
+      elapsed=$((elapsed + 2))
+      if [ $((elapsed % LOG_INTERVAL_SECONDS)) -eq 0 ]; then
+        log "Still waiting for Node ${node_name} registration (elapsed=${elapsed}s)"
+        journalctl -u kubelet -n 10 --no-pager >&2 || true
+      fi
+    done
+    log "Node ${node_name} registered"
+
+    if [ "$DISABLE_REGISTRATION_AFTER_JOIN" = "true" ]; then
+      disable_dropin="${KUBELET_DROPIN_DIR}/99-nvke-disable-registration.conf"
+      cat <<'EOF' >"${disable_dropin}.tmp"
+    apiVersion: kubelet.config.k8s.io/v1beta1
+    kind: KubeletConfiguration
+    registerNode: false
+    EOF
+      chmod 0640 "${disable_dropin}.tmp"
+      mv -f "${disable_dropin}.tmp" "$disable_dropin"
+      log "Disabled kubelet self-registration for subsequent restarts (${disable_dropin})"
+    fi
+  owner: root:root
+  path: /run/nvke/bootstrap-worker.sh
+  permissions: "0750"
