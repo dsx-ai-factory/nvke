@@ -104,7 +104,7 @@ VAULT_NAMESPACE=nvke \
 unset VAULT_TOKEN
 ```
 
-Run once by an operator with an admin token. It prepares a Vault or OpenBao namespace so the controller can give each cluster's control-plane node agents their own login role and policy there. The controller chart's `pki` values describe the namespace. While it provisions a cluster that uses external PKI, the controller logs in as `nvke-controller` and writes the cluster's ACL policy and login role, both `nvke-cluster-<cluster-uuid>`; it deletes both when the cluster is torn down. Clusters do not ask for external PKI yet; that lands in a later change of [#2566](https://github.com/dsx-ai-factory/nvke/issues/2566).
+Run once by an operator with an admin token. It prepares a Vault or OpenBao namespace so the controller can give each cluster's control-plane node agents their own login role and policy there. The controller chart's `pki` values describe the namespace. While it provisions a cluster that uses external PKI, the controller logs in as `nvke-controller` and writes the cluster's ACL policy and login role, both `nvke-cluster-<cluster-uuid>`; it deletes both when the cluster is torn down. A cluster asks for it at creation with `certificateAuthorities: {signer: vault}`, which the controller refuses unless `pki.enabled` is set.
 
 Requirements:
 

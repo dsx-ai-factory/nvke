@@ -30,6 +30,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/kubeadmconfig"
 	"github.com/dsx-ai-factory/nvke/controller/internal/naming"
+	"github.com/dsx-ai-factory/nvke/controller/internal/nodes"
 	"github.com/dsx-ai-factory/nvke/controller/internal/otelx"
 )
 
@@ -119,6 +120,9 @@ type clusterService struct {
 	managementNamespace string
 	// selfAdoptionEnabled serves SelfAdoptCluster (clusterSelfAdoptionEnabled). Off, it answers 400.
 	selfAdoptionEnabled bool
+	// pki is the nvke-controller-config pki section a cluster created with
+	// certificateAuthorities.signer vault is pinned from. Nil is off.
+	pki *controllerconfig.PKIConfig
 }
 
 func NewClusterService(
@@ -147,12 +151,62 @@ func NewClusterService(
 func (s *clusterService) applyClusterDefaults(req *api.CreateClusterRequest, cluster *db.Cluster) error {
 	cluster.OIDCAuthEnabled = s.oidcAuthEnabled
 	s.pinFleetOIDCProviders(cluster)
+	if err := s.pinExternalPKI(req, cluster); err != nil {
+		return err
+	}
 
 	if req.TeleportEnabled == nil {
 		cluster.TeleportEnabled = s.teleportCfg.DefaultClusterEnabled
 	}
 
 	return nil
+}
+
+// pinExternalPKI pins the pki configuration on a cluster whose CAs the
+// operator's Vault signs. It gives the cluster its ID here rather than leaving
+// it to the database, because the Vault role and policy pinned with it are
+// named after the ID.
+func (s *clusterService) pinExternalPKI(req *api.CreateClusterRequest, cluster *db.Cluster) error {
+	externalPKI, err := s.requestsExternalPKI(req)
+	if err != nil {
+		return newBadRequestErrorf("%s", err)
+	}
+	if !externalPKI {
+		return nil
+	}
+	cluster.ID = uuid.New()
+	pinned, err := db.NewClusterExternalPKI(*s.pki, cluster.ID)
+	if err != nil {
+		return fmt.Errorf("pinning the cluster's external PKI: %w", err)
+	}
+	cluster.ExternalPKI = pinned
+	return nil
+}
+
+// requestsExternalPKI reports whether req asks for the cluster's CAs to be
+// signed by the operator's Vault. It refuses that unless this controller has
+// pki enabled and SPIFFE on: a control-plane node's agent signs in to Vault with
+// the SPIRE identity NVKE registers for it.
+func (s *clusterService) requestsExternalPKI(req *api.CreateClusterRequest) (bool, error) {
+	if req.CertificateAuthorities == nil {
+		return false, nil
+	}
+	switch signer := req.CertificateAuthorities.Signer; signer {
+	case api.CertificateAuthoritySignerSelfSigned:
+		return false, nil
+	case api.CertificateAuthoritySignerVault:
+		if s.pki == nil || !s.pki.Enabled {
+			return false, errors.New("certificateAuthorities.signer vault is not enabled on this controller deployment (pki.enabled)")
+		}
+		if !s.nodeAgentProfile.SpiffeEnabled {
+			return false, errors.New("certificateAuthorities.signer vault requires SPIFFE on this controller deployment (spire.spiffeEnabled): " +
+				"control-plane node agents sign in to Vault with the SPIRE identity NVKE registers for them")
+		}
+		return true, nil
+	default:
+		return false, fmt.Errorf("invalid certificateAuthorities.signer %q, valid signers: %s, %s",
+			signer, api.CertificateAuthoritySignerSelfSigned, api.CertificateAuthoritySignerVault)
+	}
 }
 
 // pinFleetOIDCProviders pins none before Kubernetes 1.34, which cannot read the
@@ -402,6 +456,14 @@ func validateNodeAgentProfile(profile db.Node, cluster db.Cluster, nodePool db.N
 	if err := profile.ValidateNodeAgentTokenSource(); err != nil {
 		return fmt.Errorf("this deployment's node-agent settings do not support the pool's token source: %w", err)
 	}
+	// A control-plane node of a cluster with external PKI is pinned a
+	// cluster-scoped identity, which the node's insert would refuse without a
+	// SPIRE agent NVKE configures.
+	profile.ControlPlane = nodePool.ControlPlane
+	nodes.PinAgentIdentity(&profile, &cluster)
+	if profile.AgentIdentityClusterScoped && !profile.NeedsSpireAgent() {
+		return fmt.Errorf("the cluster's CAs are signed by the operator's Vault: %w", db.ErrClusterScopedIdentityRequiresSpireAgent)
+	}
 	validator, err := clients.GetNodeAgentProfileValidator(cluster)
 	if err != nil {
 		return err
@@ -424,6 +486,7 @@ func validateControlPlaneNodeAgentProfile(profile db.Node, cluster db.Cluster, s
 	var nodePool db.NodePool
 	nodeProvider.ApplyControlPlaneConfigPayloads(db.Node{}, spec, &nodeSet, &nodePool)
 	nodePool.NodeAgent = spec.NodeAgentConfig.NodeAgentSettings()
+	nodePool.ControlPlane = true
 	return validateNodeAgentProfile(profile, cluster, nodePool)
 }
 
@@ -482,8 +545,18 @@ func (s *clusterService) ValidateCreateClusterRequestFields(req *api.CreateClust
 	if err := validateCreateClusterLevelControlPlane(req, nodePools, providerType, s.allowlistedLabelKeys); err != nil {
 		return err
 	}
+	externalPKI, err := s.requestsExternalPKI(req)
+	if err != nil {
+		return err
+	}
+	validationCluster := db.Cluster{ProviderType: providerType}
+	if externalPKI {
+		// The real value is pinned once the cluster has its ID; any non-nil one
+		// validates the control plane's agent identity as it will be pinned.
+		validationCluster.ExternalPKI = &db.ClusterExternalPKI{}
+	}
 	controlPlaneSpec := controlPlaneConfigSpecFromCreateAPI(req.ControlPlaneConfig, req.ControlPlaneKubernetesVersion, false, providerType)
-	if err := validateControlPlaneNodeAgentProfile(s.nodeAgentProfile, db.Cluster{ProviderType: providerType}, controlPlaneSpec); err != nil {
+	if err := validateControlPlaneNodeAgentProfile(s.nodeAgentProfile, validationCluster, controlPlaneSpec); err != nil {
 		return err
 	}
 	if req.ControlPlaneConfig == nil {
@@ -1672,8 +1745,24 @@ func APIClusterFromDB(dbCluster *db.Cluster) api.Cluster {
 		Infra:       apiInfraClusterProviderFromDB(dbCluster.Capi),
 		LaunchLayer: apiLaunchLayerClusterProviderFromDB(dbCluster.LaunchLayer),
 
-		Conditions:       conditions,
-		NodeAgentUpgrade: apiNodeAgentUpgradeFromDB(dbCluster.NodeAgentUpgrade),
+		Conditions:             conditions,
+		NodeAgentUpgrade:       apiNodeAgentUpgradeFromDB(dbCluster.NodeAgentUpgrade),
+		CertificateAuthorities: apiCertificateAuthoritiesFromDB(dbCluster),
+	}
+}
+
+// apiCertificateAuthoritiesFromDB names who signs a cluster's CAs: the
+// operator's Vault when the cluster has external PKI pinned, otherwise the
+// cluster itself. It names no one for an adopted cluster, whose CAs NVKE did not
+// create and so cannot vouch for.
+func apiCertificateAuthoritiesFromDB(cluster *db.Cluster) *api.CertificateAuthorities {
+	switch {
+	case cluster.ExternalPKI != nil:
+		return &api.CertificateAuthorities{Signer: api.CertificateAuthoritySignerVault}
+	case cluster.IsAdopted():
+		return nil
+	default:
+		return &api.CertificateAuthorities{Signer: api.CertificateAuthoritySignerSelfSigned}
 	}
 }
 

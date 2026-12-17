@@ -16,6 +16,12 @@ const (
 	BearerAuthScopes = "bearerAuth.Scopes"
 )
 
+// Defines values for CertificateAuthoritySigner.
+const (
+	CertificateAuthoritySignerSelfSigned CertificateAuthoritySigner = "selfSigned"
+	CertificateAuthoritySignerVault      CertificateAuthoritySigner = "vault"
+)
+
 // Defines values for CertificateRenewalStatusState.
 const (
 	CertificateRenewalStatusStateAccepted  CertificateRenewalStatusState = "accepted"
@@ -154,6 +160,33 @@ const (
 	UpdateInProgressTypeSpireServerUpdate  UpdateInProgressType = "spire_server_update"
 )
 
+// CertificateAuthorities Who signs the cluster's Kubernetes, etcd and front-proxy certificate
+// authorities. Chosen at creation and fixed for the cluster's life. A
+// cluster created without it is `selfSigned`.
+type CertificateAuthorities struct {
+	// Signer `selfSigned`, the default: the cluster's CAs are self-signed roots its
+	// control plane creates.
+	//
+	// `vault`: they are intermediates signed by the NVKE root in the
+	// Operator's Vault, which the controller's `pki` configuration names.
+	// Refused with 400 unless the controller has `pki.enabled`, and unless
+	// the cluster's control-plane nodes run a SPIRE agent NVKE configures:
+	// SPIFFE enabled on the controller, and a node agent that does not take
+	// its token from the metadata service.
+	Signer CertificateAuthoritySigner `json:"signer"`
+}
+
+// CertificateAuthoritySigner `selfSigned`, the default: the cluster's CAs are self-signed roots its
+// control plane creates.
+//
+// `vault`: they are intermediates signed by the NVKE root in the
+// Operator's Vault, which the controller's `pki` configuration names.
+// Refused with 400 unless the controller has `pki.enabled`, and unless
+// the cluster's control-plane nodes run a SPIRE agent NVKE configures:
+// SPIFFE enabled on the controller, and a node agent that does not take
+// its token from the metadata service.
+type CertificateAuthoritySigner string
+
 // CertificateRenewalStatus The recorded lifecycle state and outcome of a certificate-renewal cycle.
 type CertificateRenewalStatus struct {
 	// CycleID The Temporal workflow ID that owns this certificate-renewal cycle.
@@ -249,6 +282,11 @@ type Cluster struct {
 	// Unset until the controller first sees the cluster, which schedules
 	// the first check one renewal interval later.
 	NextCertRenewalDue *time.Time `json:"nextCertRenewalDue,omitempty"`
+
+	// CertificateAuthorities Who signs the cluster's certificate authorities. Fixed at creation.
+	// Absent for an adopted cluster, whose certificate authorities NVKE did
+	// not create.
+	CertificateAuthorities *CertificateAuthorities `json:"certificateAuthorities,omitempty"`
 
 	// Conditions Lifecycle conditions.
 	Conditions ClusterConditions `json:"conditions"`
@@ -662,6 +700,11 @@ type CreateClusterRequest struct {
 
 	// NodePools Initial worker node pools.
 	NodePools *[]NodePoolCreateConfig `json:"nodePools,omitempty"`
+
+	// CertificateAuthorities Who signs the cluster's Kubernetes, etcd and front-proxy certificate
+	// authorities. Chosen at creation and fixed for the cluster's life. A
+	// cluster created without it is `selfSigned`.
+	CertificateAuthorities *CertificateAuthorities `json:"certificateAuthorities,omitempty"`
 
 	// ControlPlaneConfig Writable cluster-level control plane configuration supplied at cluster creation.
 	// Required when you create a cluster.
