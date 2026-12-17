@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/temporal"
@@ -453,6 +454,28 @@ func TestUnit_ProvisionNodeCoreSetup(t *testing.T) {
 
 func coreJoinTestWorkflow(ctx workflow.Context, nodeCtx activities.NodeProvisioningContext) error {
 	return joinProvisionedNode(ctx, nodeCtx.NodeID, nodeCtx, nodeMetricLabels{}, nodeCtx.ControlPlane)
+}
+
+// A canceled JoinNode must not close while KubeadmJoin still runs: teardown
+// treats a closed JoinNode as one that can send no more join requests. The
+// test environment cancels activities without waiting, so this checks the
+// options.
+func TestUnit_KubeadmJoinWaitsForCancellation(t *testing.T) {
+	for name, bound := range map[string]bool{"bounded": true, "unbounded": false} {
+		t.Run(name, func(t *testing.T) {
+			suite := &testsuite.WorkflowTestSuite{}
+			env := suite.NewTestWorkflowEnvironment()
+			var options workflow.ActivityOptions
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				options = kubeadmJoinActivityOptions(ctx, bound)
+				return nil
+			})
+
+			require.NoError(t, env.GetWorkflowError())
+			assert.True(t, options.WaitForCancellation)
+			assert.Equal(t, 2*time.Minute, options.HeartbeatTimeout)
+		})
+	}
 }
 
 func TestUnit_JoinProvisionedNodeCoreSetup(t *testing.T) {

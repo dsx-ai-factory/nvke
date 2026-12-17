@@ -49,6 +49,10 @@ type KubeadmJoinResult struct {
 }
 
 func (a *Activities) KubeadmJoin(ctx context.Context, input KubeadmJoinInput) (KubeadmJoinResult, error) {
+	// The heartbeat is how a cancel of JoinNode reaches this activity.
+	heartbeatCancel := startActivityHeartbeat(ctx)
+	defer heartbeatCancel()
+
 	node, err := a.db.GetNode(ctx, input.NodeID)
 	if err != nil {
 		return KubeadmJoinResult{}, fmt.Errorf("failed to get node: %w", err)

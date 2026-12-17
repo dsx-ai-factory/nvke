@@ -22,6 +22,10 @@ import (
 
 const (
 	ProvisionNodeWorkflowType = "ProvisionNode"
+
+	// joinNodeWaitForKubeadmJoinChangeID versions joinNode waiting for a
+	// canceled KubeadmJoin to return.
+	joinNodeWaitForKubeadmJoinChangeID = "join-node-wait-for-kubeadm-join"
 )
 
 type ProvisionNodeInput struct {
@@ -505,23 +509,9 @@ func isNodeJoined(ctx workflow.Context, nodeID uuid.UUID) (bool, error) {
 func joinNode(ctx workflow.Context, nodeID uuid.UUID, boundJoinAttempt bool) (bool, error) {
 	var a *activities.Activities
 
-	joinMaximumAttempts := int32(0) // Retry indefinitely.
-	if boundJoinAttempt {
-		joinMaximumAttempts = 1
-	}
-
-	activityOptions := workflow.ActivityOptions{
-		StartToCloseTimeout: 5 * time.Minute,
-		RetryPolicy: &temporal.RetryPolicy{
-			InitialInterval: 1 * time.Minute,
-			MaximumInterval: 5 * time.Minute,
-			MaximumAttempts: joinMaximumAttempts,
-		},
-	}
-
 	var result activities.KubeadmJoinResult
 	if err := workflow.ExecuteActivity(
-		workflow.WithActivityOptions(ctx, activityOptions),
+		workflow.WithActivityOptions(ctx, kubeadmJoinActivityOptions(ctx, boundJoinAttempt)),
 		a.KubeadmJoin,
 		activities.KubeadmJoinInput{
 			NodeID:                           nodeID,
@@ -548,6 +538,32 @@ func joinNode(ctx workflow.Context, nodeID uuid.UUID, boundJoinAttempt bool) (bo
 	}
 
 	return false, nil
+}
+
+func kubeadmJoinActivityOptions(ctx workflow.Context, boundJoinAttempt bool) workflow.ActivityOptions {
+	joinMaximumAttempts := int32(0) // Retry indefinitely.
+	if boundJoinAttempt {
+		joinMaximumAttempts = 1
+	}
+
+	activityOptions := workflow.ActivityOptions{
+		StartToCloseTimeout: 5 * time.Minute,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval: 1 * time.Minute,
+			MaximumInterval: 5 * time.Minute,
+			MaximumAttempts: joinMaximumAttempts,
+		},
+	}
+	// A canceled JoinNode waits for KubeadmJoin to return, so once JoinNode
+	// has closed, no ExecuteKubeadmJoin can still reach the agent. Teardown
+	// relies on this before it cancels the agent's join. The heartbeat carries
+	// the cancel to the activity. A history without this version doesn't
+	// wait: its KubeadmJoin was scheduled by the controller before this one.
+	if workflow.GetVersion(ctx, joinNodeWaitForKubeadmJoinChangeID, workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+		activityOptions.HeartbeatTimeout = 2 * time.Minute
+		activityOptions.WaitForCancellation = true
+	}
+	return activityOptions
 }
 
 // cleanBeforeControlPlaneRejoin makes a serialized control-plane join repeatable.

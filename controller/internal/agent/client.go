@@ -35,6 +35,7 @@ type Client interface {
 	InstallCNI(ctx context.Context, node db.Node, req *nvkeproto.InstallCNIRequest) (*nvkeproto.InstallCNIResponse, error)
 	ExecuteKubeadmJoin(ctx context.Context, node db.Node, req *nvkeproto.KubeadmJoinRequest) (*nvkeproto.KubeadmJoinStatusResponse, error)
 	ExecuteKubeadmReset(ctx context.Context, node db.Node, req *nvkeproto.KubeadmResetRequest) (*nvkeproto.KubeadmResetStatusResponse, error)
+	CancelKubeadmJoin(ctx context.Context, node db.Node) (bool, error)
 	ReconfigureKubeletAPIServer(ctx context.Context, node db.Node, req *nvkeproto.ReconfigureKubeletAPIServerRequest) (*nvkeproto.ReconfigureKubeletAPIServerResponse, error)
 	StartOpenVSwitchReconciliation(ctx context.Context, node db.Node, req *nvkeproto.StartOpenVSwitchReconciliationRequest) (*nvkeproto.StartOpenVSwitchReconciliationResponse, error)
 	GetOpenVSwitchReconciliationStatus(ctx context.Context, node db.Node, req *nvkeproto.GetOpenVSwitchReconciliationStatusRequest) (*nvkeproto.GetOpenVSwitchReconciliationStatusResponse, error)
@@ -299,6 +300,23 @@ func (c *NodeAgentClient) ExecuteKubeadmReset(ctx context.Context, node db.Node,
 		return nil, fmt.Errorf("failed to execute kubeadm reset on node %s: %w", node.Name, err)
 	}
 	return resp, nil
+}
+
+// CancelKubeadmJoin stops a kubeadm join the agent is still running and returns
+// once kubeadm has exited. It reports whether a join was running. An agent that
+// predates the RPC answers Unimplemented.
+func (c *NodeAgentClient) CancelKubeadmJoin(ctx context.Context, node db.Node) (bool, error) {
+	conn, cleanup, err := c.getGRPCConnection(ctx, node)
+	if err != nil {
+		return false, fmt.Errorf("failed to cancel kubeadm join on node %s: %w", node.Name, err)
+	}
+	defer cleanup()
+
+	resp, err := nvkeproto.NewNodeAgentClient(conn).CancelKubeadmJoin(ctx, &nvkeproto.CancelKubeadmJoinRequest{})
+	if err != nil {
+		return false, fmt.Errorf("failed to cancel kubeadm join on node %s: %w", node.Name, err)
+	}
+	return resp.GetCanceled(), nil
 }
 
 func (c *NodeAgentClient) ReconfigureKubeletAPIServer(ctx context.Context, node db.Node, req *nvkeproto.ReconfigureKubeletAPIServerRequest) (*nvkeproto.ReconfigureKubeletAPIServerResponse, error) {
