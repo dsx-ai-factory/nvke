@@ -137,7 +137,7 @@ notifications:
     severity: success
     message_template: &performance |
       {{.Event.details}}
-      {{if .Event.kpi_url}}<{{.Event.kpi_url}}|KPI Results> · {{end}}{{if .Event.metrics_url}}<{{.Event.metrics_url}}|Performance Metrics> · {{end}}{{if .Event.grid_url}}<{{.Event.grid_url}}|TestGrid> · {{end}}<{{.Context.run_url}}|GitHub Run #{{.Context.run_number}}>
+      {{if .Event.kpi_url}}<{{.Event.kpi_url}}|KPI Results> · {{end}}{{if .Event.metrics_url}}<{{.Event.metrics_url}}|Performance Metrics> · {{end}}{{if .Event.grid_url}}<{{.Event.grid_url}}|TestGrid> · {{end}}<{{.Context.run_url}}{{if .Context.run_attempt}}/attempts/{{.Context.run_attempt}}{{end}}|GitHub Run #{{.Context.run_number}}>
 
   - name: performance-failed
     title: "❌ Performance tests failed"

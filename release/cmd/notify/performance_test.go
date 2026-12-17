@@ -104,7 +104,7 @@ func TestPerformanceArchive(t *testing.T) {
 			t.Fatalf("unexpected matches for %s", r.ID)
 		}
 		fields := r.fields(result, r.recipeState(specs))
-		msg, err := notify.Render(matches[0].Notification, notify.Data{Context: map[string]string{"run_url": "https://example.org/run", "run_number": "42"}, Event: fields})
+		msg, err := notify.Render(matches[0].Notification, notify.Data{Context: map[string]string{"run_url": "https://example.org/run", "run_number": "42", "run_attempt": "2"}, Event: fields})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -119,7 +119,7 @@ func TestPerformanceArchive(t *testing.T) {
 			t.Errorf("%s: unexpected failure stage in %q", r.ID, msg.Body)
 		}
 		if i == 0 {
-			for _, fragment := range []string{"Workers · 50", "Duration · 5m0s", "NVKE · v1", "var-recipe=scale%2Ftest", "GitHub Run #42"} {
+			for _, fragment := range []string{"Workers · 50", "Duration · 5m0s", "NVKE · v1", "var-recipe=scale%2Ftest", "<https://example.org/run/attempts/2|GitHub Run #42>"} {
 				if !strings.Contains(msg.Body, fragment) {
 					t.Errorf("missing %q in %s", fragment, msg.Body)
 				}
@@ -163,7 +163,7 @@ func TestOptionalPerformanceLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := notify.Render(cfg.Match("qualification:performance-incomplete")[0].Notification, notify.Data{Context: map[string]string{"run_url": "https://example.org/run", "run_number": "1"}, Event: r.fields(result, r.recipeState(nil))})
+	msg, err := notify.Render(cfg.Match("qualification:performance-incomplete")[0].Notification, notify.Data{Context: map[string]string{"run_url": "https://example.org/run", "run_number": "1", "run_attempt": ""}, Event: r.fields(result, r.recipeState(nil))})
 	if err != nil || msg.Body != "Run ID · run\n<https://example.org/run|GitHub Run #1>" {
 		t.Fatalf("missing fallback: %q, %v", msg.Body, err)
 	}
@@ -220,5 +220,18 @@ func TestPerformanceDeliveryWarnings(t *testing.T) {
 	got := out.String()
 	if strings.Count(got, "\n") != 1 || strings.ContainsAny(got, "\r") || strings.Contains(got, "private") || strings.Contains(got, "%0A") || !strings.Contains(got, "could not deliver performance result for run "+id+": invalid_auth") {
 		t.Fatalf("unexpected delivery warning: %q", got)
+	}
+}
+
+func TestPerformanceStageNamedLikeCheck(t *testing.T) {
+	r := performanceRun{Status: "failed", FailureStage: "kpi_missing", Error: "kpi_missing: 2 of 2 checks failed: latency: missing: no samples; publish: missing: no samples"}
+	r.Verdict.Result = "incomplete"
+	r.Verdict.Failing = []string{"latency", "publish"}
+	if r.failedAt("publish") || r.outcome(r.recipeState(nil)) != "incomplete" {
+		t.Error("KPI named publish reported as an upload failure")
+	}
+	r.Error += "; publish: upload failed"
+	if !r.failedAt("publish") || r.outcome(r.recipeState(nil)) != "failed" {
+		t.Error("missed subsequent upload failure")
 	}
 }

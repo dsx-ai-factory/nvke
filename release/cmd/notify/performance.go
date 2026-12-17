@@ -43,9 +43,12 @@ type performanceRun struct {
 	FailureStage string `json:"failure_stage"`
 	Started      string `json:"started_at"`
 	Finished     string `json:"finished_at"`
-	Verdict      struct{ Result string }
-	Kubernetes   struct{ Version string }
-	Env          struct {
+	Verdict      struct {
+		Result  string
+		Failing []string
+	}
+	Kubernetes struct{ Version string }
+	Env        struct {
 		Resolved []struct{ Name, Value string }
 	}
 }
@@ -177,7 +180,21 @@ func readPerformance(src io.Reader, post func(performanceRun), invalid func()) e
 // The first failure keeps its stage. kaps-bench appends later failures
 // as "; stage: message" in the local document. Never print the message.
 func (r performanceRun) failedAt(stage string) bool {
-	return r.FailureStage == stage || strings.Contains(r.Error, "; "+stage+": ")
+	if r.FailureStage == stage {
+		return true
+	}
+	for part := range strings.SplitSeq(r.Error, "; ") {
+		reason, ok := strings.CutPrefix(part, stage+": ")
+		if !ok {
+			continue
+		}
+		// The same separator introduces named KPI failures.
+		if slices.Contains(r.Verdict.Failing, stage) && (strings.HasPrefix(reason, "missing: ") || strings.HasPrefix(reason, "invalid: ") || strings.HasPrefix(reason, "observed ")) {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // A command can fail after writing successful local metadata. Match its
