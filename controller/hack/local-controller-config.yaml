@@ -143,3 +143,7 @@ pki:
   rootCertSHA384: ""
   agentAudience: nvke:pki:agent
   caTTL: 43800h
+  controllerLogin:
+    role: nvke-controller
+    audience: nvke:pki:controller
+    exchangeURL: ""

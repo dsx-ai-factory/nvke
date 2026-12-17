@@ -148,6 +148,9 @@ func TestRenderedChart(t *testing.T) {
 					RootCertSHA384: strings.Repeat("0123456789abcdef", 6),
 					AgentAudience:  "nvke:pki:agent",
 					CATTL:          metav1.Duration{Duration: 8760 * time.Hour},
+					ControllerLogin: controllerconfig.PKIControllerLoginConfig{
+						Role: "nvke-controller", Audience: "nvke:pki:controller", ExchangeURL: "https://identity.example.test/v1/token/exchange",
+					},
 				}, fromFile.PKI)
 			case "pki-empty-defaults.yaml":
 				require.True(t, fromFile.PKI.Enabled)
@@ -155,6 +158,8 @@ func TestRenderedChart(t *testing.T) {
 				require.Equal(t, "nvke-pki", fromFile.PKI.Vault.PKIMount)
 				require.Equal(t, "nvke:pki:agent", fromFile.PKI.AgentAudience)
 				require.Equal(t, 43800*time.Hour, fromFile.PKI.CATTL.Duration)
+				require.Equal(t, controllerconfig.PKIControllerLoginConfig{Role: "nvke-controller", Audience: "nvke:pki:controller"},
+					fromFile.PKI.ControllerLogin)
 			case "pki-off.yaml":
 				require.False(t, fromFile.PKI.Enabled)
 				require.Equal(t, "https://vault.example.test:8200", fromFile.PKI.Vault.Address)

@@ -41,6 +41,10 @@ const enabledPKI = `pki:
   rootCertSHA384: ` + exampleRootSHA384 + `
   agentAudience: nvke:pki:agent
   caTTL: 43800h
+  controllerLogin:
+    role: nvke-controller
+    audience: nvke:pki:controller
+    exchangeURL: ""
 `
 
 // selfSignedPEM returns a throwaway CA certificate in PEM.
@@ -87,7 +91,7 @@ func TestValidatePKI(t *testing.T) {
 		{name: "absent is off", pki: ""},
 		{name: "off requires nothing", pki: "pki:\n  enabled: false\n"},
 		{name: "off keeps what is set", pki: replace("enabled: true", "enabled: false")},
-		{name: "off with only the address", pki: "pki:\n  enabled: false\n  vault:\n    address: https://vault.example.com:8200\n"},
+		{name: "off with only the address and login", pki: "pki:\n  enabled: false\n  vault:\n    address: https://vault.example.com:8200\n  controllerLogin:\n    role: nvke-controller\n    audience: nvke:pki:controller\n"},
 		{
 			name:    "off still checks what is set",
 			pki:     strings.Replace(replace("enabled: true", "enabled: false"), "namespace: nvke", "namespace: root", 1),
@@ -153,13 +157,109 @@ func TestValidatePKI(t *testing.T) {
 		{name: "a caTTL under 30 days", pki: replace("caTTL: 43800h", "caTTL: 719h"), wantErr: "got 719h0m0s"},
 		{name: "off still checks a caTTL that is set", pki: "pki:\n  enabled: false\n  caTTL: 1h\n", wantErr: "got 1h0m0s"},
 		{name: "a caTTL past the mount's maximum", pki: replace("caTTL: 43800h", "caTTL: 87601h"), wantErr: "got 87601h0m0s"},
+
+		{name: "a role below a path", pki: replace("role: nvke-controller", "role: ops/nvke-controller")},
+		{name: "missing controllerLogin", pki: replace("  controllerLogin:\n    role: nvke-controller\n    audience: nvke:pki:controller\n    exchangeURL: \"\"\n", ""), wantErr: "pki: controllerLogin: role is required while pki is enabled or a Vault address is set"},
+		{name: "missing controller role", pki: replace("role: nvke-controller", `role: ""`), wantErr: "pki: controllerLogin: role is required while pki is enabled or a Vault address is set"},
+		{name: "controller role with a dot segment", pki: replace("role: nvke-controller", "role: ../nvke-controller"), wantErr: `role "../nvke-controller" is not a valid Vault name`},
+		{name: "controller role with a space", pki: replace("role: nvke-controller", `role: "nvke controller"`), wantErr: `role "nvke controller" is not a valid Vault name`},
+		{name: "missing controller audience", pki: replace("audience: nvke:pki:controller", `audience: ""`), wantErr: "pki: controllerLogin: audience is required while pki is enabled or a Vault address is set"},
+		{
+			name:    "controller audience shared with the agents",
+			pki:     replace("audience: nvke:pki:controller", "audience: nvke:pki:agent"),
+			wantErr: `pki: controllerLogin: audience "nvke:pki:agent" must differ from agentAudience`,
+		},
+		{
+			name:    "controller audience the controller's API accepts",
+			pki:     replace("audience: nvke:pki:controller", "audience: nvke-controller"),
+			wantErr: `pki: controllerLogin: audience "nvke-controller" is one the NVKE controller accepts on its own API`,
+		},
+		{name: "padded controller audience", pki: replace("audience: nvke:pki:controller", `audience: " nvke:pki:controller"`), wantErr: "has leading or trailing whitespace"},
+		{name: "http exchange URL", pki: replace(`exchangeURL: ""`, "exchangeURL: http://identity.example.com/exchange"), wantErr: "exchangeURL must be an absolute https URL"},
+		{name: "relative exchange URL", pki: replace(`exchangeURL: ""`, "exchangeURL: /exchange"), wantErr: "exchangeURL must be an absolute https URL"},
+		{name: "exchange URL with a user", pki: replace(`exchangeURL: ""`, "exchangeURL: https://ops@identity.example.com/exchange"), wantErr: "exchangeURL must be an absolute https URL"},
+		{name: "padded exchange URL", pki: replace(`exchangeURL: ""`, `exchangeURL: "https://identity.example.com "`), wantErr: `exchangeURL "https://identity.example.com " has leading or trailing whitespace`},
+		{
+			// The controller still logs in to delete the Vault access of clusters created while pki was on.
+			name:    "off with a Vault address still requires controllerLogin",
+			pki:     strings.Replace(replace("enabled: true", "enabled: false"), "role: nvke-controller", `role: ""`, 1),
+			wantErr: "pki: controllerLogin: role is required while pki is enabled or a Vault address is set",
+		},
+		{
+			name:    "off still checks a controllerLogin that is set",
+			pki:     strings.Replace(replace("enabled: true", "enabled: false"), "role: nvke-controller", "role: ../nvke-controller", 1),
+			wantErr: `role "../nvke-controller" is not a valid Vault name`,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			cfg, err := controllerconfig.Load(writeConfig(t, minimalConfig+tt.pki))
+			cfg, err := controllerconfig.Load(writeConfig(t, withSPIFFE(minimalConfig)+tt.pki))
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+			assert.Nil(t, cfg)
+		})
+	}
+}
+
+func TestValidatePKIControllerLoginIssuer(t *testing.T) {
+	t.Parallel()
+
+	const tlsJWT = `  tlsJWT:
+    enabled: true
+    issuer: https://issuer.example.com
+    jwksURI: https://issuer.example.com/keys
+    algorithms: [RS256]
+    subjectTrustDomain: example.org
+    dsxIdentityExchangeURL: https://exchange.example.com
+    subjectTenant: acme
+    subjectService: nke-node-agent
+    cpNodeAgentSubjectTrustDomain: acme.region-1.cp-node-agent.p1
+`
+	exchanged := strings.Replace(enabledPKI, `exchangeURL: ""`, "exchangeURL: https://identity.example.com/v1/token/exchange", 1)
+
+	tests := []struct {
+		name    string
+		yaml    string
+		wantErr string
+	}{
+		{name: "SPIRE tokens for the node agents and the controller", yaml: attestationConfig(true, "tpm") + enabledPKI},
+		{name: "DSX Identity tokens for the node agents and the controller", yaml: attestationConfig(true, "tpm") + tlsJWT + exchanged},
+		{name: "off without a Vault address ignores the controller's issuer", yaml: attestationConfig(true, "tpm") + tlsJWT + "pki:\n  enabled: false\n"},
+		{
+			// The controller still logs in to delete the Vault access of clusters created while pki was on.
+			name:    "off with a Vault address still checks the controller's issuer",
+			yaml:    attestationConfig(true, "tpm") + tlsJWT + strings.Replace(enabledPKI, "enabled: true", "enabled: false", 1),
+			wantErr: "pki: controllerLogin: exchangeURL is required when nodeAgent.tlsJWT.enabled is true",
+		},
+		{
+			name:    "TLS-JWT without the control-plane agents' trust domain",
+			yaml:    attestationConfig(true, "tpm") + strings.Replace(tlsJWT, "    cpNodeAgentSubjectTrustDomain: acme.region-1.cp-node-agent.p1\n", "", 1) + exchanged,
+			wantErr: "nodeAgent.tlsJWT.cpNodeAgentSubjectTrustDomain is required when pki is in use",
+		},
+		{
+			name:    "an exchanged controller token and SPIRE node agent tokens",
+			yaml:    attestationConfig(true, "tpm") + exchanged,
+			wantErr: "pki: controllerLogin: exchangeURL is set, but nodeAgent.tlsJWT.enabled is false",
+		},
+		{
+			name:    "a SPIRE controller token and DSX Identity node agent tokens",
+			yaml:    attestationConfig(true, "tpm") + tlsJWT + enabledPKI,
+			wantErr: "pki: controllerLogin: exchangeURL is required when nodeAgent.tlsJWT.enabled is true",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, err := controllerconfig.Load(writeConfig(t, tt.yaml))
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 				return
@@ -177,4 +277,76 @@ func TestReservedPKIAgentAudiences(t *testing.T) {
 	// The first two are the node agent's tlsjwt.ControllerAudience and LegacyControllerAudience, which it refuses to
 	// send to Vault; the third is the controller's own Vault login audience.
 	assert.Equal(t, []string{"nvke-controller", "nke-controller", "nvke:pki:controller"}, controllerconfig.ReservedPKIAgentAudiences())
+}
+
+// A token sent to Vault must not carry an audience the controller's API accepts, or it could be replayed there.
+func TestValidatePKIAudiencesOutsideAPIAuth(t *testing.T) {
+	t.Parallel()
+
+	apiAuth := func(audiences, issuerAudiences string) string {
+		return "apiAuth:\n  enabled: true\n  audiences: " + audiences + "\n  issuers:" + apiAuthIssuer + issuerAudiences
+	}
+	tests := []struct {
+		name    string
+		apiAuth string
+		pki     string
+		wantErr string
+	}{
+		{name: "distinct audiences", apiAuth: apiAuth(`["https://nke.example.internal"]`, ""), pki: enabledPKI},
+		{
+			name:    "controller audience the API accepts",
+			apiAuth: apiAuth(`["https://nke.example.internal", "nvke:pki:controller"]`, ""),
+			pki:     enabledPKI,
+			wantErr: `pki: controllerLogin.audience "nvke:pki:controller" is an audience the controller's API accepts`,
+		},
+		{
+			name:    "agent audience an issuer overrides the API to accept",
+			apiAuth: apiAuth(`["https://nke.example.internal"]`, "      audiences: [\"nvke:pki:agent\"]\n"),
+			pki:     enabledPKI,
+			wantErr: `pki: agentAudience "nvke:pki:agent" is an audience the controller's API accepts`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := controllerconfig.Load(writeConfig(t, withSPIFFE(minimalConfigWithoutAPIAuth)+tt.apiAuth+tt.pki))
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+// withSPIFFE turns SPIFFE on in a document built from baseConfigWithoutAPIAuth; pki requires it.
+func withSPIFFE(doc string) string {
+	return strings.Replace(doc, "spire:\n  joinTokenTTL: 1h\n", "spire:\n  spiffeEnabled: true\n  joinTokenTTL: 1h\n", 1)
+}
+
+func TestValidatePKIRequiresSPIFFE(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		pki     string
+		wantErr string
+	}{
+		{name: "pki on without SPIFFE", pki: enabledPKI, wantErr: "pki requires spire.spiffeEnabled"},
+		{name: "pki off with a Vault address, without SPIFFE", pki: "pki:\n  enabled: false\n  vault:\n    address: https://vault.example.com:8200\n  controllerLogin:\n    role: nvke-controller\n    audience: nvke:pki:controller\n", wantErr: "pki requires spire.spiffeEnabled"},
+		{name: "pki off and unset, without SPIFFE", pki: "pki:\n  enabled: false\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := controllerconfig.Load(writeConfig(t, minimalConfig+tt.pki))
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
 }

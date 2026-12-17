@@ -899,8 +899,9 @@ teleport:
 # External PKI: each cluster's kubernetes, etcd and front-proxy CAs are
 # intermediates signed by a root in the operator's Vault or OpenBao, so every
 # cluster chains to one root you already run and audit.
-# deploy/setup-vault-pki.sh prepares the namespace. The controller does not
-# act on these settings yet (#2566).
+# deploy/setup-vault-pki.sh prepares the namespace. The controller writes each
+# such cluster's Vault login role and policy while provisioning it, and deletes
+# them at teardown.
 pki:
   # -- Let clusters created from now on have their CAs signed by the root in
   # Vault. Each such cluster keeps the settings it was created with, so editing
@@ -909,7 +910,7 @@ pki:
   # delete an existing cluster's Vault role and policy at teardown, so leave the
   # section configured until those clusters are gone. When true, the chart
   # requires pki.vault.address, pki.vault.namespace, pki.rootIssuerID and
-  # pki.rootCertSHA384.
+  # pki.rootCertSHA384. Requires spiffe.enabled.
   enabled: false
   vault:
     # -- Vault's https://host[:port]. Required when pki.enabled is true.
@@ -944,6 +945,19 @@ pki:
   # monthly, and at most 87600h, the PKI mount's maximum, because Vault would
   # silently shorten a longer one.
   caTTL: "43800h"
+  controllerLogin:
+    # -- Vault login role the controller uses to create and delete each cluster's role and policy.
+    # setup-vault-pki.sh creates nvke-controller, bound to the controller's SPIFFE ID alone and allowed to manage only
+    # nvke-cluster-* names. Change only for a Vault prepared without setup-vault-pki.sh.
+    role: "nvke-controller"
+    # -- Audience of the token the controller logs in with. It differs from pki.agentAudience so a node agent's
+    # token can never log in as the controller. setup-vault-pki.sh binds the controller's role to
+    # nvke:pki:controller; change both together.
+    audience: "nvke:pki:controller"
+    # -- DSX Identity token-exchange URL (https). Set it exactly when nodeAgent.tlsJwt.enabled is true: Vault's JWT
+    # auth mount trusts one issuer, so the controller's token must come from DSX Identity whenever the node agents'
+    # tokens do, and the controller refuses to start otherwise. Empty logs in with the SPIRE JWT-SVID directly.
+    exchangeURL: ""
 
 # Read-only credential inventory is independent of automated renewal.
 credentialMonitoring:

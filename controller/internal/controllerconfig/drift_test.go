@@ -147,6 +147,9 @@ var configMapOnly = []string{
 	"pki.rootCertSHA384",
 	"pki.agentAudience",
 	"pki.caTTL",
+	"pki.controllerLogin.role",
+	"pki.controllerLogin.audience",
+	"pki.controllerLogin.exchangeURL",
 }
 
 // chartDeployment is the template whose env block decides what the chart sets.

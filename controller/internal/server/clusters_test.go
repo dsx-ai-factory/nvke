@@ -958,6 +958,19 @@ func TestClusterService_DeleteCluster(t *testing.T) {
 				}).Return(db.WorkflowOutbox{}, nil)
 			},
 		},
+		{
+			name:      "an external-PKI cluster's teardown deletes its Vault access",
+			clusterID: clusterID,
+			setupMockCalls: func(tx *mockTx) {
+				tx.On("GetClusterForUpdate", mock.Anything, clusterID).Return(db.Cluster{
+					ID: clusterID, ExternalPKI: &db.ClusterExternalPKI{},
+				}, nil)
+				tx.On("UpdateCluster", mock.Anything, mock.Anything).Return(db.Cluster{}, nil)
+				tx.On("CreateWorkflowOutboxEntry", mock.Anything, "TeardownCluster", mock.Anything, map[string]interface{}{
+					"clusterID": clusterID, "externalPKI": true,
+				}).Return(db.WorkflowOutbox{}, nil)
+			},
+		},
 	}
 
 	for _, tt := range tests {

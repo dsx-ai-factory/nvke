@@ -17,12 +17,20 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/temporal/activities"
 )
 
+const (
+	// clusterVaultCleanupTimeout bounds how long teardown waits for Vault to delete a cluster's role and policy.
+	clusterVaultCleanupTimeout = 30 * time.Minute
+)
+
 type TeardownClusterInput struct {
 	ClusterID uuid.UUID
 	// Adopted marks a cluster recorded by POST /clusters/self-adopt. Deleting it
 	// removes only NVKE's records and its Cluster API objects. Its nodes keep
 	// running, and DELETE refuses it while it has node pools.
 	Adopted bool
+	// ExternalPKI marks a cluster created with external PKI: its Vault role and policy are deleted once its control
+	// plane is gone. A workflow started before the field existed reads it as false and replays unchanged.
+	ExternalPKI bool
 }
 
 func TeardownCluster(ctx workflow.Context, input TeardownClusterInput) error {
@@ -68,6 +76,13 @@ func teardownCluster(ctx workflow.Context, input TeardownClusterInput) error {
 
 	if err := deleteEtcdEncryptionKeySecret(ctx, input.ClusterID); err != nil {
 		return fmt.Errorf("failed to delete etcd encryption key secret: %w", err)
+	}
+
+	// The control-plane agents are gone, so nothing needs the cluster's Vault role any more.
+	if input.ExternalPKI {
+		if err := deleteClusterVaultAccess(ctx, input.ClusterID); err != nil {
+			return err
+		}
 	}
 
 	if err := workflow.ExecuteActivity(
@@ -222,6 +237,41 @@ func deleteEtcdEncryptionKeySecret(ctx workflow.Context, clusterID uuid.UUID) er
 	}
 
 	return nil
+}
+
+// deleteClusterVaultAccess deletes the Vault login role and policy of an external-PKI cluster; it does nothing for
+// another cluster. A Vault the controller cannot reach or log in to must not keep a cluster from being deleted, so
+// after clusterVaultCleanupTimeout, or at once for an error no retry can fix, it logs what it left in Vault and lets
+// teardown go on. The role left behind admits only the deleted cluster's control-plane agents, whose SPIRE entries
+// are gone.
+func deleteClusterVaultAccess(ctx workflow.Context, clusterID uuid.UUID) error {
+	var a *activities.Activities
+
+	err := workflow.ExecuteActivity(
+		withClusterVaultCleanupOptions(ctx),
+		a.DeleteClusterVaultAccess,
+		activities.DeleteClusterVaultAccessInput{
+			ClusterID:                       clusterID,
+			ClusterDeletingConditionMessage: "Deleting the cluster's Vault role and policy",
+		},
+	).Get(ctx, nil)
+	if err == nil {
+		return nil
+	}
+	if temporal.IsCanceledError(err) {
+		return err
+	}
+	name := db.ClusterVaultNamePrefix + clusterID.String()
+	workflow.GetLogger(ctx).Warn("Could not delete the cluster's Vault role and policy; delete them by hand",
+		"cluster", clusterID, "role", name, "policy", name, "error", err)
+	return nil
+}
+
+// withClusterVaultCleanupOptions are withClusterVaultAccessOptions bounded by clusterVaultCleanupTimeout.
+func withClusterVaultCleanupOptions(ctx workflow.Context) workflow.Context {
+	options := workflow.GetActivityOptions(withClusterVaultAccessOptions(ctx))
+	options.ScheduleToCloseTimeout = clusterVaultCleanupTimeout
+	return workflow.WithActivityOptions(ctx, options)
 }
 
 func updateClusterDeletingMessage(ctx workflow.Context, clusterID uuid.UUID, message string) error {

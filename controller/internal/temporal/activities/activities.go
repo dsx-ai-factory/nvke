@@ -15,6 +15,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/agent"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
+	"github.com/dsx-ai-factory/nvke/controller/internal/controllerconfig"
 	"github.com/dsx-ai-factory/nvke/controller/internal/credentialaudit"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/metrics"
@@ -37,6 +38,11 @@ type Activities struct {
 	// certificateRenewalReleaseBackoff overrides the first release retry wait
 	// when non-zero, so tests need not wait the real backoff.
 	certificateRenewalReleaseBackoff time.Duration
+	// pki says how to reach the Vault that external-PKI clusters' CAs are signed through.
+	pki controllerconfig.PKIConfig
+	// fetchJWTSVID and newDSXExchanger produce the JWT the controller logs in to Vault with.
+	fetchJWTSVID    jwtSVIDFetcher
+	newDSXExchanger dsxExchangerFactory
 }
 
 func NewActivities(
@@ -47,8 +53,9 @@ func NewActivities(
 	trustDomain string,
 	tenantClientProvider TenantClientProvider,
 	controllerClientCABundle string,
+	opts ...Option,
 ) *Activities {
-	return &Activities{
+	a := &Activities{
 		cfg:                      cfg,
 		db:                       database,
 		k8sClient:                k8sClient,
@@ -58,7 +65,13 @@ func NewActivities(
 		controllerClientCABundle: controllerClientCABundle,
 		getTrustDomainBundle:     spiffe.GetTrustDomainAndBundle,
 		credentialAudit:          credentialaudit.NewRecorder(database, nil, metrics.RecordCredentialAuditWrite),
+		fetchJWTSVID:             defaultJWTSVIDFetcher(cfg.SpiffeEndpointSocket),
+		newDSXExchanger:          defaultDSXExchanger,
 	}
+	for _, opt := range opts {
+		opt(a)
+	}
+	return a
 }
 
 func (a *Activities) nodeAgentBootstrapFiles(node db.Node) ([]db.CloudInitFile, error) {

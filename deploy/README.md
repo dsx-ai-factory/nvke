@@ -104,7 +104,7 @@ VAULT_NAMESPACE=nvke \
 unset VAULT_TOKEN
 ```
 
-Run once by an operator with an admin token. It prepares a Vault or OpenBao namespace so the controller can give each cluster's control-plane node agents their own login role and policy there. The controller chart's `pki` values describe the namespace, but nothing uses them yet; that lands in a later change of [#2566](https://github.com/dsx-ai-factory/nvke/issues/2566).
+Run once by an operator with an admin token. It prepares a Vault or OpenBao namespace so the controller can give each cluster's control-plane node agents their own login role and policy there. The controller chart's `pki` values describe the namespace. While it provisions a cluster that uses external PKI, the controller logs in as `nvke-controller` and writes the cluster's ACL policy and login role, both `nvke-cluster-<cluster-uuid>`; it deletes both when the cluster is torn down. Clusters do not ask for external PKI yet; that lands in a later change of [#2566](https://github.com/dsx-ai-factory/nvke/issues/2566).
 
 Requirements:
 
@@ -124,7 +124,7 @@ vault read -field=certificate nvke-pki/issuer/nvke-root |
   openssl x509 -outform der | openssl dgst -sha384 -r | cut -d' ' -f1    # pki.rootCertSHA384
 ```
 
-The first is the issuer's ID, a UUID; the controller refuses the name `nvke-root`, which can be moved to another issuer. The second is the SHA-384 of the root certificate's DER, 96 hex characters, which every node checks each signed CA against. Set them in the controller chart with `pki.enabled: true`, `pki.vault.address` (`VAULT_ADDR`, https only), `pki.vault.namespace` (`VAULT_NAMESPACE`), and `pki.vault.caBundle` if Vault's certificate is not signed by a system root. `pki.vault.jwtAuthMount`, `pki.vault.pkiMount` and `pki.agentAudience` default to what the script creates.
+The first is the issuer's ID, a UUID; the controller refuses the name `nvke-root`, which can be moved to another issuer. The second is the SHA-384 of the root certificate's DER, 96 hex characters, which every node checks each signed CA against. Set them in the controller chart with `pki.enabled: true`, `pki.vault.address` (`VAULT_ADDR`, https only), `pki.vault.namespace` (`VAULT_NAMESPACE`), and `pki.vault.caBundle` if Vault's certificate is not signed by a system root. `pki.vault.jwtAuthMount`, `pki.vault.pkiMount` and `pki.agentAudience` default to what the script creates. The controller logs in with a JWT-SVID for `pki.controllerLogin.audience` (default `nvke:pki:controller`) from its SPIFFE workload API, to the role `pki.controllerLogin.role` (default `nvke-controller`); `--jwt-subject-for-nvke-controller` must be the subject Vault sees. Set `pki.controllerLogin.exchangeURL` to a DSX Identity token-exchange URL when Vault trusts DSX Identity rather than SPIRE: the controller then exchanges the JWT-SVID there first. Set it exactly when `nodeAgent.tlsJwt.enabled` is true. The JWT auth mount trusts one issuer, so the controller's token must come from where the node agents' tokens come from; the controller refuses to start otherwise.
 
 The test suite runs against OpenBao 2.7.2, pinned in `make/tool-versions.mk`. [`make -C deploy test`](#test) runs it through `make -C controller test-vault-pki`.
 

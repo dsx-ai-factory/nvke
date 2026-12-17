@@ -193,6 +193,7 @@ data:
     */}}
     {{- $pki := .Values.pki | default dict }}
     {{- $pkiVault := $pki.vault | default dict }}
+    {{- $pkiLogin := $pki.controllerLogin | default dict }}
     pki:
       enabled: {{ if $pki.enabled }}true{{ else }}false{{ end }}
       vault:
@@ -205,3 +206,7 @@ data:
       rootCertSHA384: {{ $v := trim ($pki.rootCertSHA384 | default "") }}{{ if $pki.enabled }}{{ $v = required "pki.rootCertSHA384 is required when pki.enabled is true" $v }}{{ end }}{{ $v | quote }}
       agentAudience: {{ trim ($pki.agentAudience | default "") | default "nvke:pki:agent" | quote }}
       caTTL: {{ trim (toString ($pki.caTTL | default "")) | default "43800h" | quote }}
+      controllerLogin:
+        role: {{ trim ($pkiLogin.role | default "") | default "nvke-controller" | quote }}
+        audience: {{ trim ($pkiLogin.audience | default "") | default "nvke:pki:controller" | quote }}
+        exchangeURL: {{ trim ($pkiLogin.exchangeURL | default "") | quote }}

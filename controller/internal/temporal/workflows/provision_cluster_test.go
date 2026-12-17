@@ -130,3 +130,82 @@ func TestLabelSystemNamespacesForPSARetriesAreBounded(t *testing.T) {
 func labelSystemNamespacesForPSATestWorkflow(ctx workflow.Context, clusterID uuid.UUID) error {
 	return labelSystemNamespacesForPSA(ctx, clusterID, "Labeling system namespaces for Pod Security Admission")
 }
+
+// provisionUntilNodeWait runs ProvisionCluster with the CAPI scaffold and, when ensure is set, the Vault step, and stops
+// it at the wait for a control-plane node, recording the order they ran in.
+func provisionUntilNodeWait(t *testing.T, externalPKI bool, ensure func(context.Context, activities.EnsureClusterVaultAccessInput) error) ([]string, error) {
+	t.Helper()
+	clusterID := uuid.New()
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestWorkflowEnvironment()
+	a := &activities.Activities{}
+	var calls []string
+
+	env.OnActivity(a.ApplyCAPIClusterResources, mock.Anything, mock.Anything).
+		Return(func(context.Context, activities.ApplyCAPIClusterResourcesInput) error {
+			calls = append(calls, "ApplyCAPIClusterResources")
+			return nil
+		}).Once()
+	if ensure != nil {
+		env.OnActivity(a.EnsureClusterVaultAccess, mock.Anything, activities.EnsureClusterVaultAccessInput{
+			ClusterID:                           clusterID,
+			ClusterProvisioningConditionMessage: "Creating the cluster's Vault role and policy",
+		}).Return(func(ctx context.Context, in activities.EnsureClusterVaultAccessInput) error {
+			calls = append(calls, "EnsureClusterVaultAccess")
+			return ensure(ctx, in)
+		}).Once()
+	}
+	env.OnActivity(a.WaitForControlPlaneNodeReadyToJoin, mock.Anything, mock.Anything).
+		Return(func(context.Context, activities.WaitForControlPlaneNodeReadyToJoinInput) (activities.WaitForControlPlaneNodeReadyToJoinResult, error) {
+			calls = append(calls, "WaitForControlPlaneNodeReadyToJoin")
+			return activities.WaitForControlPlaneNodeReadyToJoinResult{}, temporal.NewNonRetryableApplicationError("stop here", "Test", nil)
+		}).Maybe()
+	env.OnActivity(a.UpdateClusterConditions, mock.Anything, mock.Anything).Return(nil).Maybe()
+
+	env.ExecuteWorkflow(ProvisionCluster, ProvisionClusterInput{ClusterID: clusterID, ExternalPKI: externalPKI})
+
+	require.True(t, env.IsWorkflowCompleted())
+	env.AssertExpectations(t)
+	return calls, env.GetWorkflowError()
+}
+
+func TestProvisionClusterEnsuresVaultAccessBeforeTheControlPlane(t *testing.T) {
+	tests := []struct {
+		name        string
+		externalPKI bool
+		ensure      func(context.Context, activities.EnsureClusterVaultAccessInput) error
+		wantCalls   []string
+		wantErr     string
+	}{
+		{
+			name:        "after the CAPI scaffold and before the node wait",
+			externalPKI: true,
+			ensure:      func(context.Context, activities.EnsureClusterVaultAccessInput) error { return nil },
+			wantCalls:   []string{"ApplyCAPIClusterResources", "EnsureClusterVaultAccess", "WaitForControlPlaneNodeReadyToJoin"},
+			wantErr:     "stop here",
+		},
+		{
+			name:        "a Vault refusal stops provisioning before any node is used",
+			externalPKI: true,
+			ensure: func(context.Context, activities.EnsureClusterVaultAccessInput) error {
+				return temporal.NewNonRetryableApplicationError("permission denied", "ClusterVaultAccess", nil)
+			},
+			wantCalls: []string{"ApplyCAPIClusterResources", "EnsureClusterVaultAccess"},
+			wantErr:   "failed to create the cluster's Vault role and policy",
+		},
+		{
+			// Also how a workflow started before ExternalPKI existed replays: the field reads as false.
+			name:      "a cluster without external PKI skips it",
+			wantCalls: []string{"ApplyCAPIClusterResources", "WaitForControlPlaneNodeReadyToJoin"},
+			wantErr:   "stop here",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls, err := provisionUntilNodeWait(t, tt.externalPKI, tt.ensure)
+
+			require.ErrorContains(t, err, tt.wantErr)
+			require.Equal(t, tt.wantCalls, calls)
+		})
+	}
+}

@@ -10,6 +10,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"io"
 	"net"
@@ -27,6 +29,12 @@ import (
 type server struct {
 	addr      string
 	rootToken string
+	// scheme is http, or https for a server startTLSServer started.
+	scheme string
+	// caPEM and caFile are the dev CA that signs an https server's certificate; empty for http.
+	caPEM  []byte
+	caFile string
+	http   *http.Client
 }
 
 // response is one reply from the server.
@@ -43,17 +51,32 @@ var client = &http.Client{Timeout: 30 * time.Second}
 // creates the namespace nvke, and stops the server when the test ends.
 func startServer(t *testing.T) *server {
 	t.Helper()
+	return startServerWith(t, false)
+}
+
+// startTLSServer is startServer serving https with a dev CA, for clients that refuse plain http.
+func startTLSServer(t *testing.T) *server {
+	t.Helper()
+	return startServerWith(t, true)
+}
+
+func startServerWith(t *testing.T, useTLS bool) *server {
+	t.Helper()
 	bin := os.Getenv("NVKE_TEST_OPENBAO_BIN")
 	require.NotEmpty(t, bin, "NVKE_TEST_OPENBAO_BIN is not set; run `make -C controller test-vault-pki`")
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	s := &server{addr: ln.Addr().String(), rootToken: rand.Text()}
+	s := &server{addr: ln.Addr().String(), rootToken: rand.Text(), scheme: "http", http: client}
 	require.NoError(t, ln.Close())
 
 	logFile, err := os.Create(filepath.Join(t.TempDir(), "openbao.log"))
 	require.NoError(t, err)
-	cmd := exec.CommandContext(context.Background(), bin, "server", "-dev", "-dev-no-store-token", //nolint:gosec // the binary comes from the test environment
-		"-dev-root-token-id="+s.rootToken, "-dev-listen-address="+s.addr)
+	args := []string{"server", "-dev", "-dev-no-store-token", "-dev-root-token-id=" + s.rootToken, "-dev-listen-address=" + s.addr}
+	certDir := t.TempDir()
+	if useTLS {
+		args = append(args, "-dev-tls", "-dev-tls-cert-dir="+certDir)
+	}
+	cmd := exec.CommandContext(context.Background(), bin, args...) //nolint:gosec // the binary comes from the test environment
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() {
@@ -62,12 +85,27 @@ func startServer(t *testing.T) *server {
 		_ = logFile.Close()
 	})
 
+	if useTLS {
+		s.caFile = filepath.Join(certDir, "vault-ca.pem")
+		require.Eventually(t, func() bool {
+			s.caPEM, err = os.ReadFile(s.caFile)
+			return err == nil && len(s.caPEM) > 0
+		}, 30*time.Second, 100*time.Millisecond, "OpenBao did not write its dev CA; see %s", logFile.Name())
+		roots := x509.NewCertPool()
+		require.True(t, roots.AppendCertsFromPEM(s.caPEM))
+		s.scheme = "https"
+		s.http = &http.Client{
+			Timeout:   client.Timeout,
+			Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}},
+		}
+	}
+
 	require.Eventually(t, func() bool {
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+s.addr+"/v1/sys/health", http.NoBody)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, s.url()+"/v1/sys/health", http.NoBody)
 		if err != nil {
 			return false
 		}
-		resp, err := client.Do(req)
+		resp, err := s.http.Do(req)
 		if err != nil {
 			return false
 		}
@@ -81,6 +119,11 @@ func startServer(t *testing.T) *server {
 	return s
 }
 
+// url is the server's base URL.
+func (s *server) url() string {
+	return s.scheme + "://" + s.addr
+}
+
 // do sends one request to /v1/<path>. An empty token or namespace sends no such header, and a nil body no body.
 func (s *server) do(t *testing.T, token, namespace, method, path string, body any) response {
 	t.Helper()
@@ -90,7 +133,7 @@ func (s *server) do(t *testing.T, token, namespace, method, path string, body an
 		require.NoError(t, err)
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(context.Background(), method, "http://"+s.addr+"/v1/"+path, rd)
+	req, err := http.NewRequestWithContext(context.Background(), method, s.url()+"/v1/"+path, rd)
 	require.NoError(t, err)
 	if token != "" {
 		req.Header.Set("X-Vault-Token", token)
@@ -98,7 +141,7 @@ func (s *server) do(t *testing.T, token, namespace, method, path string, body an
 	if namespace != "" {
 		req.Header.Set("X-Vault-Namespace", namespace)
 	}
-	resp, err := client.Do(req)
+	resp, err := s.http.Do(req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)

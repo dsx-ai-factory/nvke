@@ -143,7 +143,9 @@ pkg/
 ├── agent/proto/    # NodeAgent gRPC proto definitions
 ├── auth/           # Token interceptor for gRPC auth
 ├── deb/            # Debian package helpers
-└── utils/          # Shared utilities (bundles, cmd-runner, etc.)
+├── dsxidentity/    # DSX Identity RFC 8693 token-exchange client, shared with the NVKE controller
+├── utils/          # Shared utilities (bundles, cmd-runner, etc.)
+└── vault/          # Vault/OpenBao HTTPS client for external PKI, shared with the NVKE controller
 
 scripts/            # Installation scripts bundled with releases
 samples/            # Sample configurations and clients

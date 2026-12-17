@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package tlsjwt
+// Package dsxidentity is a client for the DSX Identity RFC 8693 token-exchange endpoint: it trades a SPIRE JWT-SVID
+// for a DSX-signed identity token that keeps the SVID's audience. The node agent and the NVKE controller both use it.
+package dsxidentity
 
 import (
 	"context"

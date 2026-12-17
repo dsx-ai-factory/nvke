@@ -33,6 +33,9 @@ type ProvisionClusterInput struct {
 	// kubeadm init never runs, and its DNS and namespace labels stay with its
 	// operator.
 	Adopted bool
+	// ExternalPKI marks a cluster created with external PKI: its Vault role and policy are created before kubeadm
+	// init. A workflow started before the field existed reads it as false and replays unchanged.
+	ExternalPKI bool
 }
 
 func ProvisionCluster(ctx workflow.Context, input ProvisionClusterInput) error {
@@ -60,6 +63,14 @@ func provisionCluster(ctx workflow.Context, input ProvisionClusterInput) error {
 	}
 
 	if !input.Adopted {
+		// An external-PKI cluster's control-plane agents log in to its Vault role to have its CAs signed before
+		// kubeadm init, so the role must exist first.
+		if input.ExternalPKI {
+			if err := ensureClusterVaultAccess(ctx, input.ClusterID); err != nil {
+				return fmt.Errorf("failed to create the cluster's Vault role and policy: %w", err)
+			}
+		}
+
 		if err := initControlPlane(ctx, input.ClusterID); err != nil {
 			return err
 		}
@@ -126,6 +137,35 @@ func provisionCAPIClusterResources(ctx workflow.Context, clusterID uuid.UUID) er
 		a.ApplyCAPIClusterResources,
 		activities.ApplyCAPIClusterResourcesInput{ClusterID: clusterID},
 	).Get(ctx, nil)
+}
+
+// ensureClusterVaultAccess writes the Vault policy and login role of an external-PKI cluster; it does nothing for
+// another cluster. A refusal from Vault, or a configuration that cannot reach it, fails at once; anything else, such
+// as a sealed Vault, is retried until it clears.
+func ensureClusterVaultAccess(ctx workflow.Context, clusterID uuid.UUID) error {
+	var a *activities.Activities
+
+	return workflow.ExecuteActivity(
+		withClusterVaultAccessOptions(ctx),
+		a.EnsureClusterVaultAccess,
+		activities.EnsureClusterVaultAccessInput{
+			ClusterID:                           clusterID,
+			ClusterProvisioningConditionMessage: "Creating the cluster's Vault role and policy",
+		},
+	).Get(ctx, nil)
+}
+
+// withClusterVaultAccessOptions are the options of the activities that write and delete a cluster's Vault role and
+// policy: a few Vault requests each, retried without end unless the error says a retry cannot help.
+func withClusterVaultAccessOptions(ctx workflow.Context) workflow.Context {
+	return workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: 2 * time.Minute,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval: 10 * time.Second,
+			MaximumInterval: 1 * time.Minute,
+			MaximumAttempts: 0,
+		},
+	})
 }
 
 func waitForControlPlaneNodeReadyToJoin(ctx workflow.Context, clusterID uuid.UUID) (uuid.UUID, error) {
