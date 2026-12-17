@@ -37,7 +37,8 @@ type archive struct {
 	mu   sync.Mutex
 	hits map[string]int
 	fail func(path string, hit int) int
-	// hang, when it returns "headers" or "body", stalls that part of a reply.
+	// hang, when it returns "headers" or "body", stalls that part of a reply;
+	// "endless" sends the body and then never stops.
 	hang func(path string, hit int) string
 }
 
@@ -78,6 +79,12 @@ func newArchive(t *testing.T, names ...string) *archive {
 				time.Sleep(200 * time.Millisecond)
 				_, _ = w.Write(body)
 				return
+			case "endless":
+				for {
+					if _, err := w.Write(body); err != nil {
+						return
+					}
+				}
 			case "body":
 				w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 				_, _ = w.Write(body[:1])
@@ -179,28 +186,12 @@ func TestPublishLockedSet(t *testing.T) {
 	}
 }
 
-// A deb of ours wins over a locked Ubuntu package of the same name, which is
-// never fetched.
-func TestPublishLockedOursWins(t *testing.T) {
-	a := newArchive(t, "spire-agent", "bash")
-	theirs := a.ubuntu("spire-agent")
-	entries := slices.DeleteFunc(slices.Clone(ours), func(e release.LockedPackage) bool { return e.Name == "spire-agent" })
-	l := lockOf(a, slices.Concat(entries, []release.LockedPackage{theirs, a.ubuntu("bash")})...)
-
-	engine, _, err := lockedRun(t, l, "")
-
-	require.NoError(t, err)
-	assert.Zero(t, a.hitsOf("spire-agent"))
-	i := slices.IndexFunc(engine.Added["main"], func(d aptrepo.Deb) bool { return d.Package == "spire-agent" })
-	require.NotEqual(t, -1, i)
-	assert.Equal(t, "1.0-test", engine.Added["main"][i].Version, "our build, not Ubuntu's")
-}
-
 func TestPublishLockedFailures(t *testing.T) {
 	tests := []struct {
 		name    string
 		edit    func(a *archive, bash *release.LockedPackage, entries []release.LockedPackage) []release.LockedPackage
 		fail    func(path string, hit int) int
+		extra   []string
 		wantErr error
 		// hits is how often bash is requested.
 		hits int
@@ -249,6 +240,23 @@ func TestPublishLockedFailures(t *testing.T) {
 			},
 			wantErr: publish.ErrChecksum,
 		},
+		{
+			// lock refuses that collision, so the lock is stale.
+			name: "our deb with a locked Ubuntu name",
+			edit: func(_ *archive, _ *release.LockedPackage, e []release.LockedPackage) []release.LockedPackage {
+				e[slices.IndexFunc(e, func(p release.LockedPackage) bool { return p.Name == "spire-agent" })] = release.LockedPackage{
+					Name: "spire-agent", Arch: "amd64", Version: "1", Origin: "ubuntu",
+					Size: 1, SHA256: strings.Repeat("0", 64), Filename: "pool/spire-agent.deb",
+				}
+				return e
+			},
+			wantErr: publish.ErrChecksum,
+		},
+		{
+			name:    "two debs of one package",
+			extra:   []string{"spire-agent-again=spire-agent"},
+			wantErr: aptrepo.ErrInvalidInput,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -260,7 +268,7 @@ func TestPublishLockedFailures(t *testing.T) {
 				entries = tc.edit(a, &bash, entries)
 			}
 
-			_, out, err := lockedRun(t, lockOf(a, append(entries, bash)...), "")
+			_, out, err := lockedRun(t, lockOf(a, append(entries, bash)...), "", tc.extra...)
 
 			require.ErrorIs(t, err, tc.wantErr)
 			if tc.hits != 0 {
@@ -322,6 +330,25 @@ func TestPublishLockedSlowNotStalled(t *testing.T) {
 	_, _, err := lockedRun(t, l, t.TempDir())
 	require.NoError(t, err)
 	assert.Equal(t, 1, a.hitsOf("bash"))
+}
+
+// A body that runs past the lock's size fails once one byte too many arrives,
+// rather than being read to its end.
+func TestPublishLockedLongBody(t *testing.T) {
+	a := newArchive(t, "bash")
+	a.hang = func(string, int) string { return "endless" }
+	l := lockOf(a, append(slices.Clone(ours), a.ubuntu("bash"))...)
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := lockedRun(t, l, "")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, publish.ErrChecksum)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the fetch read past the lock's size")
+	}
 }
 
 func TestValidateLock(t *testing.T) {

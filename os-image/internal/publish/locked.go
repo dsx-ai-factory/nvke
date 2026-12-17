@@ -75,8 +75,9 @@ func ValidateLock(l *release.Lock) error {
 }
 
 // locked returns main as the lock lists it for arch: our debs the lock names,
-// and every locked Ubuntu package, fetched into dir. A locked name that our
-// debs also hold is ours.
+// and every locked Ubuntu package, fetched into dir. A locked Ubuntu name that
+// our debs also hold means the lock is stale, since lock refuses that
+// collision unless the spec prefers our deb, and then records ours.
 func locked(ctx context.Context, deps Deps, log *slog.Logger, opts Options, ours []aptrepo.Deb, dir string) ([]aptrepo.Deb, error) {
 	l := opts.Lock
 	entries := l.Packages[opts.Arch]
@@ -85,6 +86,9 @@ func locked(ctx context.Context, deps Deps, log *slog.Logger, opts Options, ours
 	}
 	byName := map[string]aptrepo.Deb{}
 	for _, d := range ours {
+		if prev, dup := byName[d.Package]; dup {
+			return nil, fmt.Errorf("%w: %s and %s are both %s", aptrepo.ErrInvalidInput, prev.Path, d.Path, d.Package)
+		}
 		byName[d.Package] = d
 	}
 	listed := map[string]bool{}
@@ -99,8 +103,8 @@ func locked(ctx context.Context, deps Deps, log *slog.Logger, opts Options, ours
 		d, have := byName[e.Name]
 		switch {
 		case have && e.Origin == ubuntuOrigin:
-			log.InfoContext(ctx, "our deb replaces the locked Ubuntu package", "package", e.Name)
-			main = append(main, d)
+			// The rendered base pins Ubuntu's version, which our deb would not meet.
+			return nil, fmt.Errorf("%w: %s holds %s, which the lock takes from Ubuntu; run nvke-os lock", ErrChecksum, d.Path, e.Name)
 		case have:
 			if err := matchLock(d, e); err != nil {
 				return nil, err
@@ -272,7 +276,8 @@ func download(ctx context.Context, client *http.Client, stall time.Duration, url
 		return false, err
 	}
 	defer os.Remove(tmp.Name())
-	err = check(io.TeeReader(&idleReader{r: resp.Body, timer: timer, d: stall}, tmp), url, e)
+	// One byte past the size is enough to fail the check.
+	err = check(io.TeeReader(&idleReader{r: io.LimitReader(resp.Body, e.Size+1), timer: timer, d: stall}, tmp), url, e)
 	timer.Stop()
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr

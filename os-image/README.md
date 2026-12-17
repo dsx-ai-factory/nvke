@@ -964,9 +964,10 @@ and `kubernetes` is chosen as above:
   sha256 against the lock. It retries a failed fetch three times, and never a
   404. A fetch that gets no headers, or no body bytes, for a minute counts as
   failed.
-- A deb of ours wins over a locked Ubuntu package of the same name. That deb
-  replaces the Ubuntu entry, so the lock's version and sha256 for it are not
-  checked: the lock named Ubuntu's deb, not ours.
+- A deb of ours with the name of a locked Ubuntu package fails with
+  `CHECKSUM` (47): lock refuses that collision unless `inputs.prefer` names
+  our deb, and then records ours, so the lock is stale. Two debs of ours with
+  one package name fail with `INPUT` (11), as without `--lock`.
 
 `fetch-artifacts.sh` does this when `PUBLISH_LOCKED=1`: it renders the
 metapackages from `release/<series>.yaml` and publishes with that spec's lock.
