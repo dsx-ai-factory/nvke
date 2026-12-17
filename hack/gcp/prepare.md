@@ -2,7 +2,7 @@
 
 Build NVIDIA Kubernetes Engine (NVKE) on the Compute Engine VM that will host your management cluster. Start on your workstation to set up networking, access, and the VM. Then connect to the VM to install the tools and build the artifacts for [installing NVKE and CAPG](capg-install.md).
 
-Use a dedicated project for development or evaluation. Google Cloud is outside NVKE's [supported providers](../../docs/operate/infrastructure-providers.md). For a production deployment, start with [Plan your installation](../../docs/operate/plan-installation.md).
+Prefer a dedicated development project. In a shared project, coordinate IAM changes, resource names, and IP ranges with the owners. Google Cloud is outside NVKE's [supported providers](../../docs/operate/infrastructure-providers.md). For a production deployment, start with [Plan your installation](../../docs/operate/plan-installation.md).
 
 [What is NVKE](../../docs/overview/what-is-nvke.md) introduces the management cluster and the other NVKE components named in this guide.
 

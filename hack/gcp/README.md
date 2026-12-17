@@ -2,7 +2,7 @@
 
 These guides help you try NVIDIA Kubernetes Engine (NVKE) on Google Cloud. They're for developers who want a working NVKE environment in a cloud project, to see how NVKE creates and manages clusters or to develop against it. You'll build NVKE from source and run its management cluster on a single VM. If you continue, you'll use it to create a three-node workload cluster and install Cilium.
 
-**This is a development setup, not a production deployment.** Google Cloud isn't one of NVKE's [supported infrastructure providers](../../docs/operate/infrastructure-providers.md). To stay small, the setup leaves out protections that a real installation needs: the NVKE API accepts unauthenticated requests, the node agents use plaintext, and pods on the management VM can use its service account. Use an isolated project, and remove the resources when you're done, because they incur Google Cloud charges while they exist. For a production installation, start with [Plan your installation](../../docs/operate/plan-installation.md).
+**Use this setup for development only.** Google Cloud isn't one of NVKE's [supported infrastructure providers](../../docs/operate/infrastructure-providers.md). The NVKE API accepts unauthenticated requests, node agents use plaintext, and pods on the management VM can use its service account. Remove resources when you're done to stop charges. For a production installation, start with [Plan your installation](../../docs/operate/plan-installation.md).
 
 NVKE reaches Google Cloud through the upstream Cluster API Provider GCP (CAPG). You include CAPG's manifests in the cluster request, and CAPG creates the workload cluster's network, VMs, and load balancer.
 
@@ -45,7 +45,7 @@ The guides make the following assumptions and tradeoffs. If one doesn't work for
 
 - **Development, not production.** You want an environment to try NVKE or to develop against it. The setup leaves out the protections described at the top of this page, and nothing in it is redundant.
 - **Machine sizes.** The management VM is an `e2-standard-8` with a 200 GB disk. Each workload node is an `e2-standard-4` with a 50 GB disk. All of them run Ubuntu 24.04. The guides don't cover other machine types or images, or give a minimum size.
-- **An isolated project that you control.** You can create networks and service accounts and change the project's IAM policy. The management VM's service account gets two project-level roles, and two more while a workload cluster exists, so don't use a project that other teams share.
+- **Project access.** You can create networks and service accounts and change the project's IAM policy. Prefer a dedicated project because the management VM's service account has project-wide roles. In a shared project, coordinate IAM changes, resource names, and IP ranges with the owners.
 - **No public addresses.** You reach the management VM through an Identity-Aware Proxy (IAP) tunnel and run `nvkectl`, `kubectl`, and `helm` there. The VMs reach the internet through Cloud NAT.
 - **NVKE built from source.** You clone the repository on the management VM and build the CLI, the node agent, and the images there. The guides don't use released artifacts.
 - **Nodes prepared at first boot.** Workload nodes start from the stock Ubuntu image and install what they need from a script in the cluster request. While it boots, each node needs internet access and the management VM. There is no prebuilt node image.
