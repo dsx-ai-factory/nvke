@@ -182,7 +182,9 @@ the build VM is running it. **That item is still open.**
   `linux-base` on both images. `provision.sh` runs plain `sudo apt-get`, and the
   Packer `environment_vars` do not set it, so the purge would most likely fail the
   bake. The cutover has to pass it through `sudo` (`sudo DEBIAN_FRONTEND=noninteractive
-  apt-get ...`) or preseed the answer. This was not run.
+  apt-get ...`). Preseeding the answer does not help: the helper resets the
+  question's `seen` flag before it asks, and only `DEBIAN_FRONTEND=noninteractive`
+  skips that branch. This was not run.
 - FDE is not covered. A LUKS image rebuilds its initramfs when the kernel
   changes, and that is the part of first boot that must stay unchanged.
 - The bootloader and layout packages are stood in for by `efibootmgr` and
