@@ -22,7 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
-	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/test/fixture"
+	"github.com/dsx-ai-factory/nvke/tools/pkg/test/fixture"
 )
 
 var _ = fixture.DescribeCaseSet(func() fixture.CaseSet {

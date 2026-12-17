@@ -19,19 +19,12 @@ def register(ctx):
     if not prebuilt_image:
         docker_build(
             "capi-nvke-bootstrap-manager",
-            os.path.join(ctx.provider_dir, ".."),
+            ctx.provider_dir,
             dockerfile=os.path.join(ctx.provider_dir, "Dockerfile"),
-            only=[
-                "bootstrap",
-                "cluster-service/go.mod",
-                "cluster-service/go.sum",
-                "LICENSE",
-                "NOTICE",
-            ],
             ignore=[
-                "bootstrap/**/*_test.go",
-                "bootstrap/bin",
-                "bootstrap/config",
+                "**/*_test.go",
+                "bin",
+                "config",
             ],
         )
 

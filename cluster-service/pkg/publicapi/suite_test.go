@@ -28,7 +28,7 @@ import (
 
 	v1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
 	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/resource"
-	"github.com/dsx-ai-factory/nvke/cluster-service/pkg/test/fixture"
+	"github.com/dsx-ai-factory/nvke/tools/pkg/test/fixture"
 )
 
 // TestPublicAPI runs the operator and tenant API fixture suites against envtest.

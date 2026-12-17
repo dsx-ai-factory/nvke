@@ -3,11 +3,9 @@
 
 # Include only Go sources, module manifests, and license files.
 **
-!bootstrap/**/*.go
-!bootstrap/go.mod
-!bootstrap/go.sum
-!cluster-service/go.mod
-!cluster-service/go.sum
+!**/*.go
+!go.mod
+!go.sum
 !LICENSE
 !NOTICE
 **/*_test.go

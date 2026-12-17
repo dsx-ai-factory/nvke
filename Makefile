@@ -122,7 +122,8 @@ PRIVATE_MODULES :=
 #
 # The chart copies existed before this and nothing maintained them -- they were
 # committed by hand and happened to match. `licenses-check` now enforces it.
-LICENSE_DESTS := controller/deploy/charts/controller cluster-service/chart cluster-api-provider-provisioned/deploy/chart
+LICENSE_DESTS := controller/deploy/charts/controller cluster-service/chart cluster-api-provider-provisioned/deploy/chart bootstrap
+LICENSE_FILES := $(foreach d,$(LICENSE_DESTS),$(d)/LICENSE $(d)/NOTICE)
 
 # Redistributed binaries with generated third-party attribution.
 NOTICE_MODULES := agent controller cli os-image
@@ -377,6 +378,9 @@ AUTH_DEPENDENTS := controller
 # costs the cli suite a run it cannot fail.
 CHARTS_DEPENDENTS := cli
 
+# The modules that import tools, so a fixture or linter change exercises its consumers.
+TOOLS_DEPENDENTS := bootstrap cluster-service
+
 # The modules CI tests with -race. agent-test.yml races agent; the unit-test
 # matrix in controller-test.yml sets GO_TEST_FLAGS: -race for the whole job, so
 # every module in that matrix is raced, not just controller.
@@ -466,6 +470,7 @@ preflight: ## Lint and test the modules you changed. MODULES=... to choose them 
 				(auth) printf '%s\n' $(AUTH_DEPENDENTS) ;; \
 				(controller/deploy/charts) printf '%s\n' $(CHARTS_DEPENDENTS) ;; \
 				(controller/k8s-apis) printf '%s\n' $(K8S_APIS_DEPENDENTS) ;; \
+				(tools) printf '%s\n' $(TOOLS_DEPENDENTS) ;; \
 			esac; \
 		done | sort -u); \
 	fi; \
@@ -672,11 +677,11 @@ licenses-check: licenses ## Verify the shipped LICENSE and NOTICE copies match t
 	@# The image and the chart redistribute this work, so they carry its terms.
 	@# Both read from a copy inside their own build context, and a copy is a
 	@# thing that goes stale -- this is the assertion that it has not.
-	@git diff --exit-code -- $(LICENSE_DESTS) \
+	@git diff --exit-code -- $(LICENSE_FILES) \
 		|| { echo "ERROR: a shipped LICENSE/NOTICE copy is stale. Run 'make licenses' and commit the change."; exit 1; }
 	@# git diff says nothing about a path git is not tracking, so a newly added
 	@# destination would otherwise pass while shipping nothing.
-	@untracked=$$(git ls-files --others --exclude-standard -- $(LICENSE_DESTS)); \
+	@untracked=$$(git ls-files --others --exclude-standard -- $(LICENSE_FILES)); \
 	 [ -z "$$untracked" ] \
 		|| { echo "ERROR: these shipped licence files are not tracked:"; printf '%s\n' "$$untracked" | sed 's/^/    /'; exit 1; }
 	@echo "Shipped LICENSE and NOTICE copies are current."
