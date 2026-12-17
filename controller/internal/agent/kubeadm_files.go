@@ -37,6 +37,16 @@ func (c *NodeAgentClient) SupportsKubeadmFiles(ctx context.Context, node db.Node
 }
 
 func supportsKubeadmFiles(ctx context.Context, conn grpc.ClientConnInterface) (bool, error) {
+	symbols, err := kubeadmFilesFieldSymbols()
+	if err != nil {
+		return false, err
+	}
+	return supportsSymbols(ctx, conn, symbols)
+}
+
+// supportsSymbols reports whether the agent's gRPC reflection knows every symbol. An agent without reflection, or
+// one that does not know a symbol, does not support it; any other failure is an error.
+func supportsSymbols(ctx context.Context, conn grpc.ClientConnInterface, symbols []string) (bool, error) {
 	if conn == nil {
 		return false, fmt.Errorf("grpc connection is nil")
 	}
@@ -47,10 +57,6 @@ func supportsKubeadmFiles(ctx context.Context, conn grpc.ClientConnInterface) (b
 	}
 	defer func() { _ = stream.CloseSend() }()
 
-	symbols, err := kubeadmFilesFieldSymbols()
-	if err != nil {
-		return false, err
-	}
 	for _, symbol := range symbols {
 		if err := stream.Send(&reflectionpb.ServerReflectionRequest{
 			MessageRequest: &reflectionpb.ServerReflectionRequest_FileContainingSymbol{

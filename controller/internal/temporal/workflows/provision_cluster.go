@@ -71,7 +71,7 @@ func provisionCluster(ctx workflow.Context, input ProvisionClusterInput) error {
 			}
 		}
 
-		if err := initControlPlane(ctx, input.ClusterID); err != nil {
+		if err := initControlPlane(ctx, input.ClusterID, input.ExternalPKI); err != nil {
 			return err
 		}
 
@@ -103,7 +103,7 @@ func provisionCluster(ctx workflow.Context, input ProvisionClusterInput) error {
 // ready to join, put kube-vip on it, run kubeadm init and the CNI, and mark it
 // joined. The remaining control-plane nodes join through JoinNode, started by
 // the control-plane controller.
-func initControlPlane(ctx workflow.Context, clusterID uuid.UUID) error {
+func initControlPlane(ctx workflow.Context, clusterID uuid.UUID, externalPKI bool) error {
 	initialNodeID, err := waitForControlPlaneNodeReadyToJoin(ctx, clusterID)
 	if err != nil {
 		return fmt.Errorf("failed to wait for a control plane node to be ready to join: %w", err)
@@ -111,7 +111,7 @@ func initControlPlane(ctx workflow.Context, clusterID uuid.UUID) error {
 	if err := configureInitialNodeKubeVip(ctx, clusterID, initialNodeID); err != nil {
 		return fmt.Errorf("failed to configure initial node KubeVip: %w", err)
 	}
-	if err := kubeadmInitWithCNI(ctx, clusterID, initialNodeID); err != nil {
+	if err := kubeadmInitWithCNI(ctx, clusterID, initialNodeID, externalPKI); err != nil {
 		return err
 	}
 	if err := markInitialNodeAsJoined(ctx, initialNodeID); err != nil {
@@ -227,7 +227,7 @@ func configureInitialNodeKubeVip(ctx workflow.Context, clusterID, initialNodeID 
 // kubeadmInitWithCNI initializes the control plane and brings up cluster
 // networking. CNI is installed either by the agent during kubeadm init, or
 // afterwards by the InstallCNI activity; CNIInstallMode chooses which.
-func kubeadmInitWithCNI(ctx workflow.Context, clusterID, initialNodeID uuid.UUID) error {
+func kubeadmInitWithCNI(ctx workflow.Context, clusterID, initialNodeID uuid.UUID, externalPKI bool) error {
 	var a *activities.Activities
 
 	installCNIAfterInit := false
@@ -244,6 +244,13 @@ func kubeadmInitWithCNI(ctx workflow.Context, clusterID, initialNodeID uuid.UUID
 
 	if err := kubeadmInit(ctx, clusterID, initialNodeID, installCNIAfterInit); err != nil {
 		return fmt.Errorf("failed to initialize Kubernetes control plane: %w", err)
+	}
+
+	// It runs before the post-init CNI, so a cluster with the wrong CAs goes no further.
+	if externalPKI {
+		if err := verifyExternalPKI(ctx, clusterID, initialNodeID); err != nil {
+			return err
+		}
 	}
 
 	if !installCNIAfterInit {
@@ -275,6 +282,32 @@ func kubeadmInit(ctx workflow.Context, clusterID, initialNodeID uuid.UUID, insta
 		},
 	).Get(ctx, nil); err != nil {
 		return fmt.Errorf("failed to initialize Kubernetes control plane: %w", err)
+	}
+
+	return nil
+}
+
+// verifyExternalPKI checks that a cluster with external PKI got the CAs Vault
+// signed; the activity does nothing for a cluster without it. A failed check is
+// not retried. An unreachable agent is, like the steps around it.
+func verifyExternalPKI(ctx workflow.Context, clusterID, initialNodeID uuid.UUID) error {
+	var a *activities.Activities
+
+	activityOptions := workflow.ActivityOptions{
+		StartToCloseTimeout: 2 * time.Minute,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    10 * time.Second,
+			MaximumInterval:    5 * time.Minute,
+			BackoffCoefficient: 2,
+			MaximumAttempts:    0, // Retry indefinitely
+		},
+	}
+	if err := workflow.ExecuteActivity(
+		workflow.WithActivityOptions(ctx, activityOptions),
+		a.VerifyExternalPKI,
+		activities.VerifyExternalPKIInput{ClusterID: clusterID, InitialNodeID: initialNodeID},
+	).Get(ctx, nil); err != nil {
+		return fmt.Errorf("failed to verify the cluster CAs signed by Vault: %w", err)
 	}
 
 	return nil

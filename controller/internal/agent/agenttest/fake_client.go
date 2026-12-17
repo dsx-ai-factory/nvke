@@ -102,6 +102,35 @@ type FakeClient struct {
 	// GetKubeadmStatusHook, when set, produces the response for GetKubeadmStatus.
 	// Without it the fake reports an empty status.
 	GetKubeadmStatusHook func(ctx context.Context, node db.Node) (*nvkeproto.KubeadmStatusResponse, error)
+
+	// ExternalPKIUnsupported makes SupportsKubeadmInitExternalPKI report an agent
+	// that does not know KubeadmInitRequest.external_pki.
+	ExternalPKIUnsupported  bool
+	ExternalPKISupportErr   error
+	ExternalPKISupportCalls []uuid.UUID
+
+	// KubeadmInitRequests records every ExecuteKubeadmInit request, which then
+	// returns ExecuteKubeadmInitErr.
+	KubeadmInitRequests   []*nvkeproto.KubeadmInitRequest
+	ExecuteKubeadmInitErr error
+
+	// InspectKubernetesCertificatesHook, when set, produces the response for
+	// InspectKubernetesCertificates. Without it the fake returns an error.
+	InspectKubernetesCertificatesHook func(ctx context.Context, node db.Node) (*nvkeproto.InspectKubernetesCertificatesResponse, error)
+}
+
+// SupportsKubeadmInitExternalPKI implements agent.Client from ExternalPKIUnsupported and ExternalPKISupportErr.
+func (f *FakeClient) SupportsKubeadmInitExternalPKI(_ context.Context, node db.Node) (bool, error) {
+	f.ExternalPKISupportCalls = append(f.ExternalPKISupportCalls, node.ID)
+	return !f.ExternalPKIUnsupported, f.ExternalPKISupportErr
+}
+
+// InspectKubernetesCertificates implements agent.Client through InspectKubernetesCertificatesHook.
+func (f *FakeClient) InspectKubernetesCertificates(ctx context.Context, node db.Node) (*nvkeproto.InspectKubernetesCertificatesResponse, error) {
+	if f.InspectKubernetesCertificatesHook == nil {
+		return nil, errors.New("InspectKubernetesCertificatesHook is nil")
+	}
+	return f.InspectKubernetesCertificatesHook(ctx, node)
 }
 
 func (f *FakeClient) GetEtcdEncryptionKeyIdentity(_ context.Context, node db.Node, digest string) (string, error) {
@@ -191,7 +220,11 @@ func (f *FakeClient) StartKubeVIPRestore(_ context.Context, node db.Node, operat
 	return &nvkeproto.NodeAgentOperationStatus{}, nil
 }
 
-func (f *FakeClient) ExecuteKubeadmInit(context.Context, db.Node, *nvkeproto.KubeadmInitRequest) (*nvkeproto.KubeadmInitStatusResponse, error) {
+func (f *FakeClient) ExecuteKubeadmInit(_ context.Context, _ db.Node, req *nvkeproto.KubeadmInitRequest) (*nvkeproto.KubeadmInitStatusResponse, error) {
+	f.KubeadmInitRequests = append(f.KubeadmInitRequests, req)
+	if f.ExecuteKubeadmInitErr != nil {
+		return nil, f.ExecuteKubeadmInitErr
+	}
 	return &nvkeproto.KubeadmInitStatusResponse{}, nil
 }
 

@@ -21,10 +21,11 @@ import (
 type kubeadmInitWithCNITestInput struct {
 	ClusterID     uuid.UUID
 	InitialNodeID uuid.UUID
+	ExternalPKI   bool
 }
 
 func kubeadmInitWithCNITestWorkflow(ctx workflow.Context, input kubeadmInitWithCNITestInput) error {
-	return kubeadmInitWithCNI(ctx, input.ClusterID, input.InitialNodeID)
+	return kubeadmInitWithCNI(ctx, input.ClusterID, input.InitialNodeID, input.ExternalPKI)
 }
 
 func TestKubeadmInitWithCNIInstallMode(t *testing.T) {
@@ -62,6 +63,7 @@ func TestKubeadmInitWithCNIInstallMode(t *testing.T) {
 				return true
 			})).Return(nil).Once()
 			env.OnActivity(a.InstallCNI, mock.Anything, mock.Anything).Return(nil)
+			env.OnActivity(a.VerifyExternalPKI, mock.Anything, mock.Anything).Return(nil)
 
 			env.ExecuteWorkflow(kubeadmInitWithCNITestWorkflow, kubeadmInitWithCNITestInput{ClusterID: clusterID, InitialNodeID: nodeID})
 
