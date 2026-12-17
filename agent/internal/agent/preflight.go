@@ -4,7 +4,9 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +20,12 @@ import (
 const (
 	defaultCloudInitStatusCheckName = "cloud-init-status"
 	dsxCIDATAConsumedPath           = "/var/lib/dsxos/.cidata-consumed"
+	cloudInitStatusJSONPath         = "/run/cloud-init/status.json"
+	cloudInitResultJSONPath         = "/run/cloud-init/result.json"
+	cloudInitStageInitLocal         = "init-local"
+	cloudInitStageInit              = "init"
+	cloudInitStageModulesConfig     = "modules-config"
+	cloudInitStageModulesFinal      = "modules-final"
 )
 
 // cloudInitStatusRecoverableExitCode is the exit code `cloud-init status` uses
@@ -142,7 +150,7 @@ func (s *NodeAgentServer) runCloudInitStatusPreflightCheck() (*pb.NodePreflightR
 		}
 	}
 
-	passed, message, permanentErr := evaluateCloudInitStatus(report)
+	passed, message, permanentErr := s.evaluateCloudInitStatusWithFallback(report)
 	if permanentErr != nil {
 		return nil, fmt.Errorf("check_cloud_init_status: %w", permanentErr)
 	}
@@ -182,6 +190,175 @@ func evaluateCloudInitStatus(output string) (bool, string, error) {
 		return false, "cloud-init status returned empty output", nil
 	}
 	return false, fmt.Sprintf("cloud-init not done: %s", outputTrimmed), nil
+}
+
+type cloudInitStageStatus struct {
+	Errors   json.RawMessage `json:"errors"`
+	Finished json.RawMessage `json:"finished"`
+}
+
+type cloudInitStatusV1 struct {
+	Stage         json.RawMessage `json:"stage"`
+	InitLocal     json.RawMessage `json:"init-local"`
+	Init          json.RawMessage `json:"init"`
+	ModulesConfig json.RawMessage `json:"modules-config"`
+	ModulesFinal  json.RawMessage `json:"modules-final"`
+}
+
+type cloudInitStatusFile struct {
+	V1 *cloudInitStatusV1 `json:"v1"`
+}
+
+type cloudInitResultV1 struct {
+	Errors *[]any `json:"errors"`
+}
+
+type cloudInitResultFile struct {
+	V1 *cloudInitResultV1 `json:"v1"`
+}
+
+// evaluateCloudInitStatusWithFallback disambiguates `status: disabled`.
+// On autoinstall hosts, a `systemctl daemon-reload` during or after runcmd can
+// cause cloud-init-generator to write /run/cloud-init/disabled, masking an
+// already-completed (or failed) run on this boot. Because /run/cloud-init is on
+// boot-scoped tmpfs, status.json and result.json only exist when cloud-init ran
+// on the current boot.
+func (s *NodeAgentServer) evaluateCloudInitStatusWithFallback(output string) (bool, string, error) {
+	outputTrimmed := strings.TrimSpace(output)
+	if cloudInitState(outputTrimmed) != "disabled" {
+		return evaluateCloudInitStatus(outputTrimmed)
+	}
+	return s.evaluateDisabledCloudInitStatus(outputTrimmed)
+}
+
+func inspectCloudInitStages(v1 *cloudInitStatusV1) ([]any, string, bool) {
+	stages := []struct {
+		name string
+		raw  json.RawMessage
+	}{
+		{name: cloudInitStageInitLocal, raw: v1.InitLocal},
+		{name: cloudInitStageInit, raw: v1.Init},
+		{name: cloudInitStageModulesConfig, raw: v1.ModulesConfig},
+		{name: cloudInitStageModulesFinal, raw: v1.ModulesFinal},
+	}
+
+	var (
+		stageErrors          []any
+		stageInvalid         string
+		modulesFinalFinished bool
+	)
+	for _, entry := range stages {
+		trimmed := bytes.TrimSpace(entry.raw)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			continue
+		}
+		var stage cloudInitStageStatus
+		if err := json.Unmarshal(trimmed, &stage); err != nil {
+			stageInvalid = fmt.Sprintf("invalid stage %s in %s", entry.name, cloudInitStatusJSONPath)
+			continue
+		}
+		if rawErrs := bytes.TrimSpace(stage.Errors); len(rawErrs) > 0 {
+			var errs *[]any
+			if err := json.Unmarshal(rawErrs, &errs); err != nil || errs == nil {
+				stageInvalid = fmt.Sprintf("invalid stage %s errors in %s", entry.name, cloudInitStatusJSONPath)
+			} else {
+				stageErrors = append(stageErrors, *errs...)
+			}
+		}
+		if rawFin := bytes.TrimSpace(stage.Finished); len(rawFin) > 0 && !bytes.Equal(rawFin, []byte("null")) {
+			var finished float64
+			if err := json.Unmarshal(rawFin, &finished); err != nil {
+				stageInvalid = fmt.Sprintf("invalid stage %s finished in %s", entry.name, cloudInitStatusJSONPath)
+			} else if entry.name == cloudInitStageModulesFinal {
+				modulesFinalFinished = true
+			}
+		}
+	}
+
+	return stageErrors, stageInvalid, modulesFinalFinished
+}
+
+func (s *NodeAgentServer) evaluateDisabledCloudInitStatus(report string) (bool, string, error) {
+	statusPath, err := s.resolveNodeAbsolutePath(cloudInitStatusJSONPath)
+	if err != nil {
+		return false, "", fmt.Errorf("resolve %s: %w", cloudInitStatusJSONPath, err)
+	}
+	var (
+		statusDoc            cloudInitStatusFile
+		statusReason         string
+		stageErrors          []any
+		stageInvalid         string
+		modulesFinalFinished bool
+	)
+	statusBytes, err := os.ReadFile(statusPath)
+	switch {
+	case err == nil:
+		if unmarshalErr := json.Unmarshal(statusBytes, &statusDoc); unmarshalErr != nil {
+			statusReason = fmt.Sprintf("invalid %s: %v", cloudInitStatusJSONPath, unmarshalErr)
+		} else if statusDoc.V1 == nil {
+			statusReason = fmt.Sprintf("incomplete %s", cloudInitStatusJSONPath)
+		} else {
+			trimmedStage := bytes.TrimSpace(statusDoc.V1.Stage)
+			switch {
+			case len(trimmedStage) == 0:
+				statusReason = fmt.Sprintf("incomplete %s", cloudInitStatusJSONPath)
+			case !bytes.Equal(trimmedStage, []byte("null")):
+				return false, fmt.Sprintf("cloud-init not done (stage %s running): %s", trimmedStage, report), nil
+			}
+			stageErrors, stageInvalid, modulesFinalFinished = inspectCloudInitStages(statusDoc.V1)
+		}
+	case os.IsNotExist(err):
+		statusReason = fmt.Sprintf("missing %s", cloudInitStatusJSONPath)
+	default:
+		return false, "", fmt.Errorf("read %s: %w", cloudInitStatusJSONPath, err)
+	}
+
+	resultPath, err := s.resolveNodeAbsolutePath(cloudInitResultJSONPath)
+	if err != nil {
+		return false, "", fmt.Errorf("resolve %s: %w", cloudInitResultJSONPath, err)
+	}
+	var (
+		resultDoc    cloudInitResultFile
+		resultReason string
+		resultErrors []any
+	)
+	resultBytes, err := os.ReadFile(resultPath)
+	switch {
+	case err == nil:
+		if unmarshalErr := json.Unmarshal(resultBytes, &resultDoc); unmarshalErr != nil {
+			resultReason = fmt.Sprintf("invalid %s: %v", cloudInitResultJSONPath, unmarshalErr)
+		} else if resultDoc.V1 == nil || resultDoc.V1.Errors == nil {
+			resultReason = fmt.Sprintf("incomplete %s", cloudInitResultJSONPath)
+		} else {
+			resultErrors = *resultDoc.V1.Errors
+		}
+	case os.IsNotExist(err):
+		resultReason = fmt.Sprintf("missing %s", cloudInitResultJSONPath)
+	default:
+		return false, "", fmt.Errorf("read %s: %w", cloudInitResultJSONPath, err)
+	}
+
+	allErrors := make([]any, 0, len(resultErrors)+len(stageErrors))
+	allErrors = append(allErrors, resultErrors...)
+	allErrors = append(allErrors, stageErrors...)
+	if len(allErrors) > 0 {
+		return false, "", fmt.Errorf("cloud-init error status (disabled after run): errors=%v: %s", allErrors, report)
+	}
+
+	if statusReason != "" {
+		return false, fmt.Sprintf("cloud-init not done (%s): %s", statusReason, report), nil
+	}
+	if stageInvalid != "" {
+		return false, fmt.Sprintf("cloud-init not done (%s): %s", stageInvalid, report), nil
+	}
+	if resultReason != "" {
+		return false, fmt.Sprintf("cloud-init not done (%s): %s", resultReason, report), nil
+	}
+	if !modulesFinalFinished {
+		return false, fmt.Sprintf("cloud-init not done (modules-final not finished): %s", report), nil
+	}
+
+	return true, fmt.Sprintf("cloud-init done (completed before disabled): %s", report), nil
 }
 
 func nodePreflightErrorResponse(message string) *pb.ExecuteNodePreflightResponse {

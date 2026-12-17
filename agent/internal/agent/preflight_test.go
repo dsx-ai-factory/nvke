@@ -332,6 +332,318 @@ func TestExecuteNodePreflight(t *testing.T) {
 	})
 }
 
+func TestExecuteNodePreflight_CloudInitDisabled(t *testing.T) {
+	completedStatusJSON := `{
+ "v1": {
+  "datasource": "DataSourceNone",
+  "init": {"errors": [], "finished": 28.78, "recoverable_errors": {}, "start": 28.68},
+  "init-local": {"errors": [], "finished": 27.23, "recoverable_errors": {}, "start": 27.19},
+  "modules-config": {"errors": [], "finished": 29.68, "recoverable_errors": {}, "start": 29.64},
+  "modules-final": {"errors": [], "finished": 30.34, "recoverable_errors": {}, "start": 30.29},
+  "stage": null
+ }
+}`
+	degradedStatusJSON := `{
+ "v1": {
+  "datasource": "DataSourceNone",
+  "init": {"errors": [], "finished": 28.78, "recoverable_errors": {"WARNING": ["minor warning"]}, "start": 28.68},
+  "init-local": {"errors": [], "finished": 27.23, "recoverable_errors": {}, "start": 27.19},
+  "modules-config": {"errors": [], "finished": 29.68, "recoverable_errors": {}, "start": 29.64},
+  "modules-final": {"errors": [], "finished": 30.34, "recoverable_errors": {}, "start": 30.29},
+  "stage": null
+ }
+}`
+	runningStatusJSON := `{
+ "v1": {
+  "datasource": "DataSourceNone",
+  "init": {"errors": [], "finished": 28.78, "start": 28.68},
+  "modules-final": {"errors": [], "finished": null, "start": 30.29},
+  "stage": "modules-final"
+ }
+}`
+	stageErrorStatusJSON := `{
+ "v1": {
+  "datasource": "DataSourceNone",
+  "init": {"errors": ["init boom"], "finished": 28.78, "start": 28.68},
+  "modules-final": {"errors": [], "finished": 30.34, "start": 30.29},
+  "stage": null
+ }
+}`
+	emptyResultJSON := `{"v1": {"datasource": "DataSourceNone", "errors": []}}`
+	errorResultJSON := `{"v1": {"datasource": "DataSourceNone", "errors": ["runcmd failed"]}}`
+	disabledReport := strings.Join([]string{
+		"status: disabled",
+		"extended_status: disabled",
+		"boot_status_code: disabled-by-generator",
+		"detail: DataSourceNone",
+	}, "\n")
+
+	tests := []struct {
+		name       string
+		runErr     error
+		setupFiles func(t *testing.T, root string)
+		wantStatus string
+		wantPassed bool
+		wantErrSub string
+		wantMsgSub string
+	}{
+		{
+			name: "completed run with symlinked status and result is ready",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				dataDir := filepath.Join(root, "var", "lib", "cloud", "data")
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(dataDir, 0o755))
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				statusTarget := filepath.Join(dataDir, "status.json")
+				resultTarget := filepath.Join(dataDir, "result.json")
+				require.NoError(t, os.WriteFile(statusTarget, []byte(completedStatusJSON), 0o644))
+				require.NoError(t, os.WriteFile(resultTarget, []byte(emptyResultJSON), 0o644))
+				require.NoError(t, os.Symlink(statusTarget, filepath.Join(runDir, "status.json")))
+				require.NoError(t, os.Symlink(resultTarget, filepath.Join(runDir, "result.json")))
+			},
+			wantStatus: ReadyStatus,
+			wantPassed: true,
+			wantMsgSub: "completed before disabled",
+		},
+		{
+			name:   "degraded completed run with exit 2 and recoverable warnings is ready",
+			runErr: cloudInitExitError(t, cloudInitStatusRecoverableExitCode),
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(degradedStatusJSON), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "result.json"), []byte(emptyResultJSON), 0o644))
+			},
+			wantStatus: ReadyStatus,
+			wantPassed: true,
+			wantMsgSub: "completed before disabled",
+		},
+		{
+			name: "disabled mid-runcmd stays notready",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(runningStatusJSON), 0o644))
+			},
+			wantStatus: NotReadyStatus,
+			wantPassed: false,
+			wantErrSub: `"modules-final"`,
+		},
+		{
+			name: "disabled without result.json stays notready",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(completedStatusJSON), 0o644))
+			},
+			wantStatus: NotReadyStatus,
+			wantPassed: false,
+			wantErrSub: cloudInitResultJSONPath,
+		},
+		{
+			name:       "disabled with no /run/cloud-init files stays notready",
+			setupFiles: func(t *testing.T, _ string) { t.Helper() },
+			wantStatus: NotReadyStatus,
+			wantPassed: false,
+			wantErrSub: cloudInitStatusJSONPath,
+		},
+		{
+			name: "disabled after fatal result.json errors returns error",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(completedStatusJSON), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "result.json"), []byte(errorResultJSON), 0o644))
+			},
+			wantStatus: ErrorStatus,
+			wantErrSub: "runcmd failed",
+		},
+		{
+			name: "disabled after fatal stage errors returns error",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(stageErrorStatusJSON), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "result.json"), []byte(emptyResultJSON), 0o644))
+			},
+			wantStatus: ErrorStatus,
+			wantErrSub: "init boom",
+		},
+		{
+			name: "disabled with incomplete status.json stays notready",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(`{"v1": {"stage": null}}`), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "result.json"), []byte(emptyResultJSON), 0o644))
+			},
+			wantStatus: NotReadyStatus,
+			wantPassed: false,
+			wantErrSub: "modules-final not finished",
+		},
+		{
+			name: "disabled with corrupt status.json stays notready",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(`{not-json`), 0o644))
+			},
+			wantStatus: NotReadyStatus,
+			wantPassed: false,
+			wantErrSub: "invalid /run/cloud-init/status.json",
+		},
+		{
+			name: "disabled with malformed stage errors stays notready",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(`{"v1":{"stage":null,"modules-final":{"finished":30,"errors":"runcmd failed"}}}`), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "result.json"), []byte(emptyResultJSON), 0o644))
+			},
+			wantStatus: NotReadyStatus,
+			wantPassed: false,
+			wantErrSub: "invalid stage modules-final errors",
+		},
+		{
+			name: "disabled with null stage errors stays notready",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(`{"v1":{"stage":null,"modules-final":{"finished":30,"errors":null}}}`), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "result.json"), []byte(emptyResultJSON), 0o644))
+			},
+			wantStatus: NotReadyStatus,
+			wantPassed: false,
+			wantErrSub: "invalid stage modules-final errors",
+		},
+		{
+			name: "disabled with malformed non-final finished timestamp stays notready",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(`{"v1":{"stage":null,"init":{"finished":"bad"},"modules-final":{"finished":30,"errors":[]}}}`), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "result.json"), []byte(emptyResultJSON), 0o644))
+			},
+			wantStatus: NotReadyStatus,
+			wantPassed: false,
+			wantErrSub: "invalid stage init finished",
+		},
+		{
+			name: "disabled with corrupt result.json stays notready",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(completedStatusJSON), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "result.json"), []byte(`{not-json`), 0o644))
+			},
+			wantStatus: NotReadyStatus,
+			wantPassed: false,
+			wantErrSub: "invalid /run/cloud-init/result.json",
+		},
+		{
+			name: "disabled with fatal init error and malformed modules-final timestamp returns error",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(`{"v1":{"stage":null,"init":{"errors":["init boom"]},"modules-final":{"finished":"bad"}}}`), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "result.json"), []byte(emptyResultJSON), 0o644))
+			},
+			wantStatus: ErrorStatus,
+			wantErrSub: "init boom",
+		},
+		{
+			name: "disabled with fatal result.json error and missing status.json returns error",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "result.json"), []byte(errorResultJSON), 0o644))
+			},
+			wantStatus: ErrorStatus,
+			wantErrSub: "runcmd failed",
+		},
+		{
+			name: "disabled with fatal stage error and missing result.json returns error",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(stageErrorStatusJSON), 0o644))
+			},
+			wantStatus: ErrorStatus,
+			wantErrSub: "init boom",
+		},
+		{
+			name: "disabled with missing stage key and fatal stage error returns error",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "status.json"), []byte(`{"v1":{"init":{"errors":["init boom"]}}}`), 0o644))
+				require.NoError(t, os.WriteFile(filepath.Join(runDir, "result.json"), []byte(emptyResultJSON), 0o644))
+			},
+			wantStatus: ErrorStatus,
+			wantErrSub: "init boom",
+		},
+		{
+			name: "disabled with unreadable status.json returns error",
+			setupFiles: func(t *testing.T, root string) {
+				t.Helper()
+				if os.Geteuid() == 0 {
+					t.Skip("root bypasses file permissions")
+				}
+				runDir := filepath.Join(root, "run", "cloud-init")
+				require.NoError(t, os.MkdirAll(runDir, 0o755))
+				statusPath := filepath.Join(runDir, "status.json")
+				require.NoError(t, os.WriteFile(statusPath, []byte(completedStatusJSON), 0o000))
+				t.Cleanup(func() { _ = os.Chmod(statusPath, 0o644) })
+			},
+			wantStatus: ErrorStatus,
+			wantErrSub: "read /run/cloud-init/status.json",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := cloudInitStatusServer(t, []byte(disabledReport+"\n"), tc.runErr)
+			tc.setupFiles(t, srv.RootPath)
+
+			resp, err := srv.ExecuteNodePreflight(context.Background(), &pb.ExecuteNodePreflightRequest{
+				CheckCloudInitStatus: &pb.CheckCloudInitStatus{},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantStatus, resp.GetStatus())
+			if tc.wantErrSub != "" {
+				assert.Contains(t, resp.GetErrorMessage(), tc.wantErrSub)
+			} else {
+				assert.Empty(t, resp.GetErrorMessage())
+			}
+			if tc.wantStatus == ErrorStatus {
+				assert.Empty(t, resp.GetResults())
+				return
+			}
+			require.Len(t, resp.GetResults(), 1)
+			assert.Equal(t, tc.wantPassed, resp.GetResults()[0].GetPassed())
+			if tc.wantMsgSub != "" {
+				assert.Contains(t, resp.GetResults()[0].GetMessage(), tc.wantMsgSub)
+			}
+		})
+	}
+}
+
 func TestEvaluateCloudInitStatus(t *testing.T) {
 	t.Run("done", func(t *testing.T) {
 		passed, message, err := evaluateCloudInitStatus("status: done\n")
