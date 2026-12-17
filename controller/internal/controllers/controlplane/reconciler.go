@@ -92,6 +92,18 @@ func (r *reconciler) reconcile(ctx context.Context, cluster db.Cluster) error {
 		return fmt.Errorf("reading control plane: %w", err)
 	}
 
+	capiCluster, err := capiCluster(ctx, r.k8sClient, cluster, r.cfg.ManagementNamespaceOrDefault())
+	if err != nil {
+		return err
+	}
+
+	infraHasBeenProvisioned := capiCluster.Status.Initialization.InfrastructureProvisioned
+	if infraHasBeenProvisioned == nil || !*infraHasBeenProvisioned {
+		// The controller watches the capi cluster, when it changes, we'll get a new reconcile request
+		r.logger.Info("Cluster infrastructure hasn't been provisioned yet")
+		return nil
+	}
+
 	// The order below is deliberate: everything that does not change etcd
 	// membership runs first and is never held up by a delete, and the two steps
 	// that do change it -- join and teardown -- are ordered grow before shrink.
@@ -106,12 +118,12 @@ func (r *reconciler) reconcile(ctx context.Context, cluster db.Cluster) error {
 		return nil
 	}
 
-	// Only the steps that choose a failure domain wait for discovery: scale-up,
-	// rollout, rebalance and scale-down. Remediation, the Kubernetes upgrade, joins
-	// and recorded deletes do not read placement, so a discovery failure must not
-	// hold them up.
-	allocator, placementKnown := r.discoverPlacement(ctx, cluster, controlPlane)
+	cluster, err = r.reconcileControlPlaneVIP(ctx, cluster, capiCluster)
+	if err != nil {
+		return fmt.Errorf("reconciling control plane VIP: %w", err)
+	}
 
+	allocator, placementKnown := r.discoverPlacement(ctx, cluster, controlPlane)
 	if placementKnown {
 		// Host creation only. A pending or in-flight delete must not stall it: the
 		// replacement host is exactly what lets the control plane shrink safely.

@@ -208,3 +208,17 @@ waivers:
     owner: "Jonathan Meier"
     review: "2027-06-15"
     baseline: "controller/api/v0.0.82"
+  - change: "property_removed"
+    path: "$.components.schemas['KubeVIPLoadBalancer']"
+    property: "required"
+    reason: >
+      `vip` is no longer required on KubeVIPLoadBalancer. A cluster created
+      with `vipFrom` has no address until NVKE reads it from the
+      infrastructure cluster, so a client reading that cluster sees `vip`
+      empty until then. Requests are unchanged for existing callers: `vip`
+      alone is still accepted, and the server requires exactly one of `vip`
+      or `vipFrom`. A client that reads `kubeVIP.vip` must treat an empty
+      value as not yet known when `vipFrom` is set.
+    owner: "Guillermo Gaston"
+    review: "2027-06-17"
+    baseline: "controller/api/v0.0.86"

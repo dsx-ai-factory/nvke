@@ -343,6 +343,28 @@ func TestOpenAPIValidator_CreateCluster(t *testing.T) {
 				wantMessage:  "request body",
 			},
 			{
+				name:         "kubeVIP with the address read from the infrastructure cluster",
+				loadBalancer: `{"kubeVIP":{"vipFrom":{"infraCluster":{}}}}`,
+			},
+			{
+				name:         "schema rejects kubeVIP vipFrom without a source",
+				loadBalancer: `{"kubeVIP":{"vipFrom":{}}}`,
+				expectReject: true,
+				wantMessage:  "request body",
+			},
+			{
+				name:         "schema rejects an unknown key under infraCluster",
+				loadBalancer: `{"kubeVIP":{"vipFrom":{"infraCluster":{"name":"other"}}}}`,
+				expectReject: true,
+				wantMessage:  "request body",
+			},
+			{
+				name:         "handler rejects kubeVIP with both vip and vipFrom",
+				loadBalancer: `{"kubeVIP":{"vip":"172.31.0.10","vipFrom":{"infraCluster":{}}}}`,
+				expectReject: true,
+				wantMessage:  "exactly one of vip or vipFrom",
+			},
+			{
 				name:         "schema rejects an unknown key under external",
 				loadBalancer: `{"external":{"host":"172.31.0.10","port":6443}}`,
 				expectReject: true,

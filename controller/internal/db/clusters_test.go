@@ -117,6 +117,28 @@ func TestListClusters(t *testing.T) {
 	}
 }
 
+func TestGetClusterByName(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	bunDB := testutil.SetupDB(ctx, t, (*db.Cluster)(nil), (*db.ControlPlaneConfiguration)(nil))
+	dbImpl := db.NewDB(bunDB)
+
+	want := db.Cluster{ID: uuid.New(), Name: "cluster-a"}
+	other := db.Cluster{ID: uuid.New(), Name: "cluster-b"}
+	for _, cluster := range []db.Cluster{want, other} {
+		_, err := dbImpl.CreateCluster(ctx, &cluster)
+		require.NoError(t, err)
+	}
+
+	got, err := dbImpl.GetClusterByName(ctx, "cluster-a")
+	require.NoError(t, err)
+	assert.Equal(t, want.ID, got.ID)
+
+	_, err = dbImpl.GetClusterByName(ctx, "cluster-c")
+	require.ErrorIs(t, err, db.ErrNotFound)
+}
+
 func TestClusterProviderGettersAndSetters(t *testing.T) {
 	siteID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
 	vpcID := uuid.MustParse("22222222-2222-2222-2222-222222222222")

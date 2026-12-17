@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/sqlitedialect"
+
+	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 )
 
 // SetupDB creates an in-memory SQLite database for testing.
@@ -119,4 +121,32 @@ func createTableForSQLite(ctx context.Context, db *bun.DB, model interface{}) er
 
 	_, err = db.ExecContext(ctx, queryStr)
 	return err
+}
+
+// WithoutRowLocks returns database with the row locks taken inside a
+// transaction turned into plain reads. SQLite rejects the FOR UPDATE that
+// PostgreSQL uses for them. Nothing is lost on a SetupDB database: it allows one
+// connection, so transactions already run one at a time.
+func WithoutRowLocks(database db.DB) db.DB {
+	return withoutRowLocksDB{DB: database}
+}
+
+type withoutRowLocksDB struct{ db.DB }
+
+func (d withoutRowLocksDB) RunInTx(ctx context.Context, fn func(context.Context, db.Tx) error) error {
+	return d.DB.RunInTx(ctx, func(ctx context.Context, tx db.Tx) error { return fn(ctx, withoutRowLocksTx{Tx: tx}) })
+}
+
+type withoutRowLocksTx struct{ db.Tx }
+
+func (t withoutRowLocksTx) GetClusterForUpdate(ctx context.Context, id uuid.UUID) (db.Cluster, error) {
+	return t.GetCluster(ctx, id)
+}
+
+func (t withoutRowLocksTx) GetNodePoolForUpdate(ctx context.Context, id uuid.UUID) (db.NodePool, error) {
+	return t.GetNodePool(ctx, id)
+}
+
+func (t withoutRowLocksTx) GetNodeForUpdate(ctx context.Context, id uuid.UUID) (db.Node, error) {
+	return t.GetNode(ctx, id)
 }

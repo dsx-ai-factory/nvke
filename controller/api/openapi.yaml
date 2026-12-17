@@ -1676,19 +1676,42 @@ components:
     KubeVIPLoadBalancer:
       type: object
       additionalProperties: false
-      required:
-        - vip
+      minProperties: 1
       description: |
         A virtual IP that NVKE uses as the API server endpoint and advertises over
         BGP with a managed kube-vip instance. This mode has the same behavior as the deprecated
         `controlPlaneVIP` setting and permits scaling up above one node, upgrades, and node replacement.
+        Set exactly one of `vip` or `vipFrom` during cluster creation.
       properties:
         vip:
           type: string
           format: ipv4
+          x-go-type-skip-optional-pointer: true
           description: |
             IPv4 address of the virtual IP. Must be a routable unicast address, so not loopback, unspecified,
             multicast, link-local or broadcast, and must not fall inside the pod or service CIDR.
+            When the cluster was created with `vipFrom`, this field is empty until NVKE has read the
+            address from that source, and reports the address afterwards.
+        vipFrom:
+          $ref: "#/components/schemas/KubeVIPSource"
+    KubeVIPSource:
+      type: object
+      additionalProperties: false
+      required:
+        - infraCluster
+      description: |
+        Where NVKE reads the virtual IP from when the caller does not supply it.
+      properties:
+        infraCluster:
+          $ref: "#/components/schemas/InfraClusterVIPSource"
+    InfraClusterVIPSource:
+      type: object
+      additionalProperties: false
+      description: |
+        Read the virtual IP from `status.vip.address` of the cluster's infrastructure cluster,
+        the object that the Cluster API `Cluster` names in `spec.infrastructureRef`. NVKE reads
+        the address once the infrastructure is provisioned, before it creates the first
+        control-plane node. The infrastructure provider reserves the address and owns its lifetime.
     FirstMachineIPLoadBalancer:
       type: object
       additionalProperties: false

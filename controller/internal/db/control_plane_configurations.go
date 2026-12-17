@@ -85,8 +85,23 @@ type ExternalLoadBalancer struct {
 }
 
 type KubeVIPLoadBalancer struct {
-	VIP string `json:"vip"`
+	// VIP is the virtual IP. It is empty while VIPFrom is set and the address
+	// has not been read from that source yet.
+	VIP string `json:"vip,omitempty"`
+	// VIPFrom is where NVKE reads the virtual IP from when the caller did not
+	// supply it. It stays set after the address is read into VIP, so the stored
+	// configuration shows where the address came from.
+	VIPFrom *KubeVIPSource `json:"vip_from,omitempty"`
 }
+
+// KubeVIPSource is a source NVKE reads the kube-vip virtual IP from.
+type KubeVIPSource struct {
+	// InfraCluster reads the address from status.vip.address of the cluster's
+	// infrastructure cluster.
+	InfraCluster *InfraClusterVIPSource `json:"infra_cluster,omitempty"`
+}
+
+type InfraClusterVIPSource struct{}
 
 type FirstMachineIPLoadBalancer struct{}
 
@@ -101,6 +116,14 @@ func (l *LoadBalancer) Endpoint() string {
 	default:
 		return ""
 	}
+}
+
+// HasStableEndpoint reports whether the cluster's API endpoint does not depend
+// on a single control-plane node, so the control plane can grow past one node
+// and have its nodes replaced. It is true for the external and kubeVIP modes,
+// including a kubeVIP whose address has not been read from its source yet.
+func (l *LoadBalancer) HasStableEndpoint() bool {
+	return l != nil && (l.External != nil || l.KubeVIP != nil)
 }
 
 // KubeVIPAddress returns the kube-vip VIP, and an empty string for any other mode.
@@ -296,6 +319,13 @@ func cloneLoadBalancer(lb *LoadBalancer) *LoadBalancer {
 	}
 	if lb.KubeVIP != nil {
 		kubeVIP := *lb.KubeVIP
+		if lb.KubeVIP.VIPFrom != nil {
+			vipFrom := *lb.KubeVIP.VIPFrom
+			if vipFrom.InfraCluster != nil {
+				vipFrom.InfraCluster = &InfraClusterVIPSource{}
+			}
+			kubeVIP.VIPFrom = &vipFrom
+		}
 		out.KubeVIP = &kubeVIP
 	}
 	if lb.FirstMachineIP != nil {

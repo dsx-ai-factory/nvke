@@ -14,8 +14,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/api/serviceerror"
 	tc "go.temporal.io/sdk/client"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
+	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllers/dbreconcile"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllers/dbreconcile/dbwrapper"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -62,7 +68,7 @@ func TestControlPlaneJoinDefersDuringCredentialOperation(t *testing.T) {
 func TestControlPlaneReconcileDefersMembership(t *testing.T) {
 	for _, owner := range fenceOwners {
 		t.Run(string(owner), func(t *testing.T) {
-			cluster := db.Cluster{ID: uuid.New(), ProviderType: db.ProviderTypeCAPI, ControlPlaneConfig: db.ControlPlaneConfig{DesiredCount: 3}, Conditions: db.ClusterConditions{Provisioned: db.NewCondition(true, "ready"), UpdateInProgress: &db.UpdateInProgress{Type: owner}}}
+			cluster := db.Cluster{ID: uuid.New(), Name: "my-cluster", ProviderType: db.ProviderTypeCAPI, ControlPlaneConfig: db.ControlPlaneConfig{DesiredCount: 3}, Conditions: db.ClusterConditions{Provisioned: db.NewCondition(true, "ready"), UpdateInProgress: &db.UpdateInProgress{Type: owner}}}
 			tx := &testutil.MockTx{}
 			store := &testutil.MockDB{MockTx: tx}
 			store.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
@@ -70,7 +76,8 @@ func TestControlPlaneReconcileDefersMembership(t *testing.T) {
 			tx.On("ListNodes", mock.Anything, mock.Anything).Return([]db.Node{}, nil).Once()
 			tx.On("ListNodePools", mock.Anything, mock.Anything).Return([]db.NodePool{}, nil).Maybe()
 			temporal := &fencedTemporal{}
-			controller := NewController(config.Config{}, slog.Default(), dbwrapper.New(store, slog.Default()), temporal, nil, nil, nil)
+			k8sClient := provisionedCAPIClusterClient(t, cluster.Name)
+			controller := NewController(config.Config{}, slog.Default(), dbwrapper.New(store, slog.Default()), temporal, k8sClient, k8sClient, nil)
 			_, err := controller.Reconcile(t.Context(), dbreconcile.ClusterKey(cluster.ID))
 			require.NoError(t, err)
 			require.False(t, temporal.started)
@@ -79,4 +86,14 @@ func TestControlPlaneReconcileDefersMembership(t *testing.T) {
 			tx.AssertExpectations(t)
 		})
 	}
+}
+
+func provisionedCAPIClusterClient(t *testing.T, name string) client.Client {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	require.NoError(t, clusterv1.AddToScheme(scheme))
+	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(&clusterv1.Cluster{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: constants.LegacyManagementNamespace},
+		Status:     clusterv1.ClusterStatus{Initialization: infrastructureProvisionedStatus()},
+	}).Build()
 }

@@ -182,7 +182,7 @@ func TestReadFailureDomainsWithoutAPlacementView(t *testing.T) {
 	}
 }
 
-func TestControllerRequeuesWithoutPlacingWhileClusterInfrastructureIsNotReady(t *testing.T) {
+func TestControllerWaitsWithoutPlacingWhileClusterInfrastructureIsNotReady(t *testing.T) {
 	t.Parallel()
 
 	clusterID := uuid.New()
@@ -241,9 +241,10 @@ func TestControllerRequeuesWithoutPlacingWhileClusterInfrastructureIsNotReady(t 
 
 	result, err := controller.Reconcile(context.Background(), dbreconcile.ClusterKey(clusterID))
 
-	require.NoError(t, err, "a discovery failure must not roll back the reconcile's remediation and delete writes")
-	assert.Equal(t, failureDomainRetryInterval, result.RequeueAfter)
+	require.NoError(t, err)
+	assert.Zero(t, result.RequeueAfter)
 	mockTx.AssertNotCalled(t, "UpdateNode", mock.Anything, mock.Anything)
+	mockTx.AssertNotCalled(t, "CreateNode", mock.Anything, mock.Anything)
 	mockDB.AssertExpectations(t)
 	mockTx.AssertExpectations(t)
 }

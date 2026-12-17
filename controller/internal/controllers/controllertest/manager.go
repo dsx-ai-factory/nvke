@@ -7,6 +7,7 @@ package controllertest
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -23,9 +24,37 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	crfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 )
+
+// testManager warms all registered controllers before starting any workers.
+// Each controller's Warmup starts its sources and waits for them to sync.
+type testManager struct {
+	manager.Manager
+	warmups []func(context.Context) error
+}
+
+func (m *testManager) Add(r manager.Runnable) error {
+	if c, ok := r.(interface {
+		Warmup(ctx context.Context) error
+	}); ok {
+		m.warmups = append(m.warmups, c.Warmup)
+		// We run Warmup ourselves, so register only Start with the manager.
+		r = manager.RunnableFunc(r.Start)
+	}
+	return m.Manager.Add(r)
+}
+
+func (m *testManager) Start(ctx context.Context) error {
+	for _, warmup := range m.warmups {
+		if err := warmup(ctx); err != nil {
+			return fmt.Errorf("starting controller sources: %w", err)
+		}
+	}
+	return m.Manager.Start(ctx)
+}
 
 // NewManager creates a real controller-runtime manager backed by an in-memory
 // Kubernetes client and informer cache. If scheme is nil, the client-go scheme
@@ -40,13 +69,14 @@ func NewManager(scheme *runtime.Scheme) (manager.Manager, error) {
 		Build()
 	mapper := meta.NewDefaultRESTMapper(nil)
 
-	return ctrl.NewManager(&rest.Config{
+	mgr, err := ctrl.NewManager(&rest.Config{
 		Host: "https://example.invalid",
 		TLSClientConfig: rest.TLSClientConfig{
 			Insecure: true,
 		},
 	}, ctrl.Options{
-		Scheme: scheme,
+		Scheme:     scheme,
+		Controller: config.Controller{EnableWarmup: new(true)},
 		Logger: logr.FromSlogHandler(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 			Level: slog.LevelDebug,
 		})),
@@ -63,6 +93,10 @@ func NewManager(scheme *runtime.Scheme) (manager.Manager, error) {
 		HealthProbeBindAddress: "0",
 		PprofBindAddress:       "0",
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &testManager{Manager: mgr}, nil
 }
 
 // StartManager creates a manager, registers controllers through register, and
@@ -86,13 +120,17 @@ func StartManager(
 	return mgr
 }
 
-// Start runs mgr in the background and stops it during test cleanup.
+// Start waits for all controller watches to be ready before returning.
+// The manager runs in the background until test cleanup.
 func Start(ctx context.Context, tb testing.TB, mgr manager.Manager) {
 	tb.Helper()
 
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
-	go func() { done <- mgr.Start(runCtx) }()
+	go func() {
+		defer close(done)
+		done <- mgr.Start(runCtx)
+	}()
 	tb.Cleanup(func() {
 		cancel()
 		select {
@@ -104,4 +142,16 @@ func Start(ctx context.Context, tb testing.TB, mgr manager.Manager) {
 			tb.Error("Manager did not stop within the deadline")
 		}
 	})
+
+	select {
+	// testManager finishes source warmup before it starts the underlying
+	// manager, so election cannot complete while a watch is still starting.
+	case <-mgr.Elected():
+	case err := <-done:
+		tb.Fatalf("manager stopped during startup: %v", err)
+	case <-ctx.Done():
+		tb.Fatalf("manager startup canceled: %v", ctx.Err())
+	case <-time.After(10 * time.Second):
+		tb.Fatal("manager did not start within the deadline")
+	}
 }

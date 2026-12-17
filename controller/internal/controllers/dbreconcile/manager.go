@@ -99,6 +99,7 @@ func AddController(mgr manager.Manager, controller Controller) error {
 				Namespace:     watch.Namespace,
 				LabelSelector: selector,
 			},
+			watch.Predicates...,
 		))
 	}
 

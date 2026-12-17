@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -18,6 +19,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 )
+
+// The fake client cannot replay events from a list's resource version.
+// Wait for the initial watch as well as the list before allowing writes.
+type fakeInformer struct {
+	toolscache.SharedIndexInformer
+	watching atomic.Bool
+}
+
+func (i *fakeInformer) HasSynced() bool {
+	return i.watching.Load() && i.SharedIndexInformer.HasSynced()
+}
 
 type fakeCache struct {
 	client   client.WithWatch
@@ -93,6 +105,7 @@ func (c *fakeCache) informerForObject(object client.Object) (cache.Informer, err
 		listOptions = append(listOptions, client.InNamespace(namespace))
 	}
 
+	informer := &fakeInformer{}
 	listWatch := &toolscache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, _ metav1.ListOptions) (runtime.Object, error) {
 			list, err := c.newList(listGVK)
@@ -109,10 +122,14 @@ func (c *fakeCache) informerForObject(object client.Object) (cache.Informer, err
 			if err != nil {
 				return nil, err
 			}
-			return c.client.Watch(ctx, list, listOptions...)
+			w, err := c.client.Watch(ctx, list, listOptions...)
+			if err == nil {
+				informer.watching.Store(true)
+			}
+			return w, err
 		},
 	}
-	informer := toolscache.NewSharedIndexInformer(
+	informer.SharedIndexInformer = toolscache.NewSharedIndexInformer(
 		toolscache.ToListWatcherWithWatchListSemantics(listWatch, watchListUnsupported{}),
 		object.DeepCopyObject(),
 		0,

@@ -49,7 +49,7 @@ func TestInspectionObservationUnavailableDoesNotLookHealthy(t *testing.T) {
 
 func TestReconcileRetriesFailedInspectionSoonerAndSettlesOnSuccess(t *testing.T) {
 	ctx := context.Background()
-	database := inspectionSQLiteDB{DB: db.NewDB(testutil.SetupDB(ctx, t, (*db.Node)(nil)))}
+	database := testutil.WithoutRowLocks(db.NewDB(testutil.SetupDB(ctx, t, (*db.Node)(nil))))
 	node, err := database.CreateNode(ctx, &db.Node{ID: uuid.New(), ClusterID: uuid.New(), Name: "managed-node", SpireAttestationMethod: db.SpireAttestationMethodTPM, Conditions: db.NodeConditions{Joined: db.NewCondition(true, "joined")}})
 	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -119,7 +119,7 @@ func TestReconcileRetriesFailedInspectionSoonerAndSettlesOnSuccess(t *testing.T)
 // the ledger holds an inspection, so a repeat after a failed write is recorded.
 func TestReconcileMarksInspectionAuditRecordedOnlyAfterStoredWrite(t *testing.T) {
 	ctx := context.Background()
-	database := inspectionSQLiteDB{DB: db.NewDB(testutil.SetupDB(ctx, t, (*db.Node)(nil)))}
+	database := testutil.WithoutRowLocks(db.NewDB(testutil.SetupDB(ctx, t, (*db.Node)(nil))))
 	node, err := database.CreateNode(ctx, &db.Node{ID: uuid.New(), ClusterID: uuid.New(), Name: "managed-node", SpireAttestationMethod: db.SpireAttestationMethodTPM, Conditions: db.NodeConditions{Joined: db.NewCondition(true, "joined")}})
 	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -222,7 +222,7 @@ func (s *inspectorStub) InspectKubernetesCertificates(context.Context, db.Node) 
 
 func TestReconcilePersistsPublicObservationsAndPreservesLifecycleConditions(t *testing.T) {
 	ctx := context.Background()
-	database := inspectionSQLiteDB{DB: db.NewDB(testutil.SetupDB(ctx, t, (*db.Node)(nil)))}
+	database := testutil.WithoutRowLocks(db.NewDB(testutil.SetupDB(ctx, t, (*db.Node)(nil))))
 	now := time.Now().UTC().Truncate(time.Second)
 	node, err := database.CreateNode(ctx, &db.Node{ID: uuid.New(), ClusterID: uuid.New(), Name: "managed-node", SpireAttestationMethod: db.SpireAttestationMethodTPM, Conditions: db.NodeConditions{Joined: db.NewCondition(true, "joined"), KubernetesReady: db.NewCondition(true, "ready")}})
 	require.NoError(t, err)
@@ -286,20 +286,6 @@ func TestReconcilePersistsInspectionWithoutNodeUpdate(t *testing.T) {
 	tx.AssertNotCalled(t, "UpdateNode", mock.Anything, mock.Anything)
 }
 
-// SQLite serializes this test on one connection and does not implement FOR UPDATE.
-// The adapter preserves real transactions/JSON persistence while translating that lock read.
-type inspectionSQLiteDB struct{ db.DB }
-
-func (d inspectionSQLiteDB) RunInTx(ctx context.Context, fn func(context.Context, db.Tx) error) error {
-	return d.DB.RunInTx(ctx, func(ctx context.Context, tx db.Tx) error { return fn(ctx, inspectionSQLiteTx{Tx: tx}) })
-}
-
-type inspectionSQLiteTx struct{ db.Tx }
-
-func (t inspectionSQLiteTx) GetNodeForUpdate(ctx context.Context, id uuid.UUID) (db.Node, error) {
-	return t.Tx.GetNode(ctx, id)
-}
-
 // blockingInspector holds every probe until released and closes concurrent once
 // two probes are in flight at the same time.
 type blockingInspector struct {
@@ -336,7 +322,7 @@ func (s *blockingInspector) InspectKubernetesCertificates(ctx context.Context, _
 // whichever node the source lists first.
 func TestSetupWithManagerInspectsOtherNodesWhileOneProbeBlocks(t *testing.T) {
 	ctx := t.Context()
-	database := inspectionSQLiteDB{DB: db.NewDB(testutil.SetupDB(ctx, t, (*db.Cluster)(nil), (*db.NodePool)(nil), (*db.NodeSet)(nil), (*db.Node)(nil)))}
+	database := testutil.WithoutRowLocks(db.NewDB(testutil.SetupDB(ctx, t, (*db.Cluster)(nil), (*db.NodePool)(nil), (*db.NodeSet)(nil), (*db.Node)(nil))))
 	for _, name := range []string{"first-node", "second-node"} {
 		_, err := database.CreateNode(ctx, &db.Node{ID: uuid.New(), ClusterID: uuid.New(), Name: name, SpireAttestationMethod: db.SpireAttestationMethodTPM, Conditions: db.NodeConditions{Joined: db.NewCondition(true, "joined")}})
 		require.NoError(t, err)

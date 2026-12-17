@@ -644,9 +644,12 @@ func EffectiveCNIVersion(plugin CniPlugin, version string) string {
 	return ""
 }
 
+//nolint:interfacebloat // Data access layer interfaces commonly have many methods
 type ClusterQueries interface {
 	ListClusters(ctx context.Context, filters ClusterFilters) ([]Cluster, error)
 	GetCluster(ctx context.Context, id uuid.UUID) (Cluster, error)
+	// GetClusterByName returns the cluster with the given name. Names are unique.
+	GetClusterByName(ctx context.Context, name string) (Cluster, error)
 	// GetClusterForUpdate locks the cluster row with SELECT ... FOR UPDATE, blocking
 	// concurrent mutators until the enclosing tx commits or rolls back. Use only
 	// inside RunInTx on write paths that need mutual exclusion (e.g., UpdateCluster
@@ -698,6 +701,21 @@ func (q *queriesImpl) ListClusters(ctx context.Context, filters ClusterFilters) 
 func (q *queriesImpl) GetCluster(ctx context.Context, id uuid.UUID) (Cluster, error) {
 	var cluster Cluster
 	err := q.db.NewSelect().Model(&cluster).Where("id = ?", id).Scan(ctx)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Cluster{}, ErrNotFound
+		}
+		return Cluster{}, err
+	}
+	if err := LoadClusterControlPlaneConfig(ctx, q, &cluster); err != nil {
+		return Cluster{}, err
+	}
+	return cluster, nil
+}
+
+func (q *queriesImpl) GetClusterByName(ctx context.Context, name string) (Cluster, error) {
+	var cluster Cluster
+	err := q.db.NewSelect().Model(&cluster).Where("name = ?", name).Scan(ctx)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Cluster{}, ErrNotFound

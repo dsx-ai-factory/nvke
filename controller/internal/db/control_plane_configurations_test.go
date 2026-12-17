@@ -408,6 +408,48 @@ func TestControlPlaneConfigSpec_HasManagedKubeVIP(t *testing.T) {
 	}
 }
 
+func TestLoadBalancer_HasStableEndpoint(t *testing.T) {
+	tests := []struct {
+		name         string
+		loadBalancer *db.LoadBalancer
+		want         bool
+	}{
+		{name: "no load balancer", want: false},
+		{name: "empty load balancer", loadBalancer: &db.LoadBalancer{}, want: false},
+		{name: "kubeVIP", loadBalancer: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.10"}}, want: true},
+		{
+			name:         "kubeVIP whose address is not read from its source yet",
+			loadBalancer: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIPFrom: &db.KubeVIPSource{InfraCluster: &db.InfraClusterVIPSource{}}}},
+			want:         true,
+		},
+		{name: "external", loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "10.0.0.10"}}, want: true},
+		{name: "firstMachineIP", loadBalancer: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.loadBalancer.HasStableEndpoint())
+		})
+	}
+}
+
+// Reading the address into a kubeVIP created with vipFrom writes a new
+// configuration snapshot. It must not look like a change that replaces nodes.
+func TestIsControlPlaneRolloutRequired_KubeVIPAddressRead(t *testing.T) {
+	source := &db.KubeVIPSource{InfraCluster: &db.InfraClusterVIPSource{}}
+	before := db.ControlPlaneConfigSpec{
+		KubernetesVersion: "1.34.2",
+		LoadBalancer:      &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIPFrom: source}},
+	}
+	after := db.ControlPlaneConfigSpec{
+		KubernetesVersion: "1.34.2",
+		LoadBalancer:      &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.10", VIPFrom: source}},
+	}
+
+	require.False(t, before.Equal(after))
+	require.False(t, db.IsControlPlaneRolloutRequired(before, after))
+}
+
 func TestCluster_LoadBalancerAccessors(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -492,6 +534,9 @@ func TestControlPlaneConfigSpec_EqualLoadBalancer(t *testing.T) {
 		return &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: host}}
 	}
 	firstMachineIP := func() *db.LoadBalancer { return &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}} }
+	kubeVIPFrom := func(vip string) *db.LoadBalancer {
+		return &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: vip, VIPFrom: &db.KubeVIPSource{InfraCluster: &db.InfraClusterVIPSource{}}}}
+	}
 
 	tests := []struct {
 		name  string
@@ -505,6 +550,9 @@ func TestControlPlaneConfigSpec_EqualLoadBalancer(t *testing.T) {
 		{name: "a different option with the same address", a: kubeVIP("10.0.0.10"), b: external("10.0.0.10"), equal: false},
 		{name: "none versus an empty load balancer that is set", a: nil, b: &db.LoadBalancer{}, equal: false},
 		{name: "none versus firstMachineIP", a: nil, b: firstMachineIP(), equal: false},
+		{name: "equal sources in separate allocations", a: kubeVIPFrom(""), b: kubeVIPFrom(""), equal: true},
+		{name: "a source before and after its address is read", a: kubeVIPFrom(""), b: kubeVIPFrom("10.0.0.10"), equal: false},
+		{name: "the same address with and without a source", a: kubeVIP("10.0.0.10"), b: kubeVIPFrom("10.0.0.10"), equal: false},
 	}
 
 	for _, tt := range tests {
@@ -531,6 +579,16 @@ func TestControlPlaneConfigSpec_LoadBalancerJSONRoundTrip(t *testing.T) {
 			name:     "kubeVIP",
 			lb:       &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.11"}},
 			wantJSON: `{"kube_vip":{"vip":"10.0.0.11"}}`,
+		},
+		{
+			name:     "kubeVIP from the infrastructure cluster, before the address is read",
+			lb:       &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIPFrom: &db.KubeVIPSource{InfraCluster: &db.InfraClusterVIPSource{}}}},
+			wantJSON: `{"kube_vip":{"vip_from":{"infra_cluster":{}}}}`,
+		},
+		{
+			name:     "kubeVIP from the infrastructure cluster, after the address is read",
+			lb:       &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.11", VIPFrom: &db.KubeVIPSource{InfraCluster: &db.InfraClusterVIPSource{}}}},
+			wantJSON: `{"kube_vip":{"vip":"10.0.0.11","vip_from":{"infra_cluster":{}}}}`,
 		},
 		{
 			name:     "firstMachineIP",
