@@ -2,7 +2,7 @@
 
 Use the NVKE API on the [management VM](capg-install.md) to create one control-plane node and two workers. Cluster API Provider GCP (CAPG) creates the Google Cloud resources, including a Virtual Private Cloud (VPC) network for the cluster. You connect that network to the management VM's network with VPC Network Peering, and you install Cilium to connect the pods.
 
-**Expect two different readiness signals.** With `cniPlugin: none`, NVKE skips both the Container Network Interface (CNI) plugin and kube-proxy. NVKE can report the cluster as provisioned before all three nodes have registered. Wait until Kubernetes lists all three nodes, even if they're `NotReady`. After installing Cilium, verify that all three are `Ready` and CoreDNS is running.
+With `cniPlugin: none`, NVKE skips both the Container Network Interface (CNI) plugin and kube-proxy. NVKE can report the cluster as provisioned before all three nodes have registered. Wait until Kubernetes lists all three nodes, even if they're `NotReady`. After installing Cilium, verify that all three are `Ready` and CoreDNS is running.
 
 Use this setup only for development and evaluation. Google Cloud is outside NVKE's [supported infrastructure providers](../../docs/operate/infrastructure-providers.md).
 
@@ -650,7 +650,7 @@ The controller initiates the connection to each node agent. If the first call ar
 
 ## Add a GPU node pool
 
-GPU nodes join an existing cluster as another node pool. **This section is an outline, not a procedure. It hasn't been run as written.** It shows the pool's request and the command that creates it, and leaves GPU quota, capacity, and the GPU runtime to you.
+GPU nodes join an existing cluster as another node pool. **This section is an outline, not a procedure.** It shows the pool's request and the command that creates it, and leaves GPU quota, capacity, and the GPU runtime to you.
 
 The CAPG release this guide installs can't name a capacity reservation on a machine. The pool needs capacity that a VM can get without naming one: on-demand capacity, or a reservation that VMs consume automatically. See [Assumptions & Tradeoffs](README.md#assumptions--tradeoffs).
 
