@@ -671,6 +671,7 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				Expect(validateWorkerReadinessGrace(workerReadinessGrace)).To(Succeed())
 				Expect(validateTenantTerminatingTimeout(tenantTerminatingTimeout)).To(Succeed())
 			}
+			Expect(validateEarlyReplaceAfter(earlyReplaceAfter, nodeProvisioningTimeout)).To(Succeed())
 			test = expectSucceed(setupTenantTest(ctx, expectSucceed(resolve()), spec.options))
 			if spec.createVia == clientNvkectl {
 				// Torn down in AfterAll. A DeferCleanup registered here would run

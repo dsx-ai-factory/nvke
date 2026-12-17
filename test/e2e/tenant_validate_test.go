@@ -180,6 +180,8 @@ type tenantTarget struct {
 	controller              *nvke.Client
 	restConfig              *rest.Config
 	toleratedUnreadyWorkers map[string]bool
+	// removedEarly names the workers the readiness wait removed early, whose rows may outlive the checks.
+	removedEarly map[string]bool
 }
 
 // describe lists the settings the run resolved, for the report. It names the
@@ -445,6 +447,7 @@ func laneTenantTarget(test *tenantTest, failed func() bool, created func(remove 
 				controller:              test.nvke,
 				restConfig:              restConfig,
 				toleratedUnreadyWorkers: test.toleratedUnreadyWorkers,
+				removedEarly:            test.replacements.removedEarlyNames(),
 			}
 			AddReportEntry("tenant validation target", strings.Join(target.describe(), "\n"))
 		}
@@ -489,6 +492,7 @@ func validateTenantRecord(resolve func() *tenantTarget, settings tenantValidateS
 			if err != nil {
 				return err
 			}
+			recorded = filterOutToleratedAPINodes(recorded, target.removedEarly)
 			var nodes corev1.NodeList
 			if err := c.List(ctx, &nodes); err != nil {
 				return err
@@ -512,7 +516,7 @@ func validateTenantRecord(resolve func() *tenantTarget, settings tenantValidateS
 		stillUnready := stillUnreadyToleratedWorkers(target.toleratedUnreadyWorkers, nodes.Items)
 		problems := make([]string, 0, len(pools))
 		for _, pool := range pools {
-			members := expectSucceed(target.controller.ListNodePoolNodes(ctx, pool.ID))
+			members := filterOutToleratedAPINodes(expectSucceed(target.controller.ListNodePoolNodes(ctx, pool.ID)), target.removedEarly)
 			if len(stillUnready) > 0 && pool.Name != monitoringPoolName {
 				members = filterOutToleratedAPINodes(members, stillUnready)
 			}

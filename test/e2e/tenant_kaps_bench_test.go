@@ -120,7 +120,8 @@ func validateTenantKapsBench(test *tenantTest, failed func() bool) {
 					test.readyWorkers = live
 				}
 			}
-			workers := effectiveKapsBenchWorkers(tenantWorkers, readyWorkers)
+			workers, workersErr := effectiveKapsBenchWorkers(tenantWorkers, readyWorkers, earlyReplaceAfter > 0)
+			Expect(workersErr).NotTo(HaveOccurred(), "kaps-bench recipe %s should run on no more workers than the tenant requested", recipe)
 			args := kapsBenchRunArgs(recipe, kapsBenchRecipesRoot, kapsBenchDir, tools.kubeconfig, filepath.Join(work, "cluster-context.yaml"), filepath.Join(work, "output"), workers, publishArgs)
 			binary := filepath.Join(kapsBenchDir, "kaps-bench")
 			Expect(tools.try(runCtx, kapsBenchDir, binary, args...)).To(Succeed(), "kaps-bench recipe %s should pass", recipe)

@@ -1408,6 +1408,7 @@ jobs:
             "worker readiness grace minutes|E2E_WORKER_READINESS_GRACE_MINUTES|||"
             "node provisioning timeout minutes|E2E_NODE_PROVISIONING_TIMEOUT_MINUTES|||"
             "tenant terminating timeout minutes|E2E_TENANT_TERMINATING_TIMEOUT_MINUTES|||"
+            "early replace after minutes|E2E_EARLY_REPLACE_AFTER_MINUTES|||"
             "suite timeout minutes|SUITE_TIMEOUT_MINUTES|||"
             "kaps-bench recipes|E2E_KAPS_BENCH_RECIPES|||"
             "kaps-bench digest|KAPS_BENCH_DIGEST|||"
@@ -1512,7 +1513,7 @@ jobs:
                     source="qualification plan"
                   fi
                   ;;
-                E2E_MIN_WORKER_READY_PERCENT|E2E_WORKER_READINESS_GRACE_MINUTES|E2E_NODE_PROVISIONING_TIMEOUT_MINUTES|E2E_TENANT_TERMINATING_TIMEOUT_MINUTES)
+                E2E_MIN_WORKER_READY_PERCENT|E2E_WORKER_READINESS_GRACE_MINUTES|E2E_NODE_PROVISIONING_TIMEOUT_MINUTES|E2E_TENANT_TERMINATING_TIMEOUT_MINUTES|E2E_EARLY_REPLACE_AFTER_MINUTES)
                   if [ "${source}" = "workflow default" ] && [ "${value}" != "<unset>" ]; then
                     source="qualification plan"
                   fi
