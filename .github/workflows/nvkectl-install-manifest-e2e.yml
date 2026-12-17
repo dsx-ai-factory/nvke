@@ -8,6 +8,7 @@ on:
   pull_request:
     paths: &helmfile-smoke-paths
       - '.dockerignore'
+      - '.github/actions/setup-dockerhub-mirror/**'
       - '.github/actions/setup-kind/**'
       - '.github/workflows/nvkectl-install-manifest-e2e.yml'
       - 'LICENSE'
@@ -109,10 +110,20 @@ jobs:
 
           echo "$bin" >> "$GITHUB_PATH"
 
+      # Covers the Kind node image and anything else the daemon pulls.
+      - name: Set up Docker Hub mirror
+        uses: ./.github/actions/setup-dockerhub-mirror
+
+      # The build args too: they name the mirror outright rather than relying
+      # on the daemon's mirror reaching BuildKit.
       - name: Build NVKE seed images
         run: |
-          docker build -t "$PROVIDER_IMAGE" -f cluster-api-provider-provisioned/Dockerfile .
-          docker build -t "$CONTROLLER_IMAGE" -f controller/Dockerfile .
+          set -euo pipefail
+          source controller/hack/backend-e2e-lib.sh
+          mapfile -t provider_args < <(dockerhub_build_args cluster-api-provider-provisioned/Dockerfile)
+          mapfile -t controller_args < <(dockerhub_build_args controller/Dockerfile)
+          docker build "${provider_args[@]}" -t "$PROVIDER_IMAGE" -f cluster-api-provider-provisioned/Dockerfile .
+          docker build "${controller_args[@]}" -t "$CONTROLLER_IMAGE" -f controller/Dockerfile .
 
       - name: Run Helmfile source-chart smoke test
         env:

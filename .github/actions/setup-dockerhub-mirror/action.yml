@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Points a GitHub-hosted runner's Docker daemon at a Docker Hub pull-through
+# mirror and exports NKE_E2E_DOCKERHUB_MIRROR for the scripts that read it.
+#
+# Hosted runners share egress addresses, and Docker Hub answers anonymous pulls
+# from them with "429 too many failed login attempts" or "401 incorrect
+# username or password" when another tenant on the address sends bad
+# credentials. The daemon tries the mirror first and falls back to Docker Hub.
+# Only the daemon's own pulls use it: a docker-container buildx builder and
+# helm's OCI client need it configured separately.
+
+name: Set up Docker Hub mirror
+description: Route the runner's Docker Hub pulls through a pull-through mirror
+
+inputs:
+  mirror:
+    description: Registry host of the Docker Hub pull-through mirror.
+    required: false
+    default: mirror.gcr.io
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        MIRROR: ${{ inputs.mirror }}
+      run: |
+        set -euo pipefail
+        if [[ ! "${MIRROR}" =~ ^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$ ]]; then
+          echo "::error::invalid mirror host: ${MIRROR}"
+          exit 1
+        fi
+        # Merge into the runner image's daemon.json, which carries its own settings.
+        conf=/etc/docker/daemon.json
+        current='{}'
+        if sudo test -s "${conf}"; then
+          current=$(sudo cat "${conf}")
+        fi
+        jq --arg m "https://${MIRROR}" '.["registry-mirrors"] = [$m]' <<<"${current}" |
+          sudo tee "${conf}" >/dev/null
+        sudo systemctl restart docker
+        for _ in $(seq 1 30); do
+          docker info >/dev/null 2>&1 && break
+          sleep 1
+        done
+        docker info --format '{{json .RegistryConfig.Mirrors}}'
+        echo "NKE_E2E_DOCKERHUB_MIRROR=${MIRROR}" >>"${GITHUB_ENV}"
