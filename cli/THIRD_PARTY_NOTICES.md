@@ -93,10 +93,10 @@ notices-check` verifies it is up to date.
 | `google.golang.org/protobuf` | BSD-3-Clause | `google.golang.org/protobuf@v1.36.12` | https://github.com/protocolbuffers/protobuf-go/blob/v1.36.12/LICENSE |
 | `gopkg.in/evanphx/json-patch.v4` | BSD-3-Clause | `gopkg.in/evanphx/json-patch.v4@v4.13.0` | https://github.com/evanphx/json-patch/blob/v4.13.0/LICENSE |
 | `gopkg.in/inf.v0` | BSD-3-Clause | `gopkg.in/inf.v0@v0.9.1` | https://github.com/go-inf/inf/blob/v0.9.1/LICENSE |
-| `k8s.io/api` | Apache-2.0 | `k8s.io/api@v0.37.3` | https://github.com/kubernetes/api/blob/v0.37.3/LICENSE |
-| `k8s.io/apimachinery/pkg` | Apache-2.0 | `k8s.io/apimachinery@v0.37.3` | https://github.com/kubernetes/apimachinery/blob/v0.37.3/LICENSE |
-| `k8s.io/apimachinery/third_party/forked/golang` | BSD-3-Clause | `k8s.io/apimachinery@v0.37.3` | https://github.com/kubernetes/apimachinery/blob/v0.37.3/third_party/forked/golang/LICENSE |
-| `k8s.io/client-go` | Apache-2.0 | `k8s.io/client-go@v0.37.3` | https://github.com/kubernetes/client-go/blob/v0.37.3/LICENSE |
+| `k8s.io/api` | Apache-2.0 | `k8s.io/api@v0.37.4` | https://github.com/kubernetes/api/blob/v0.37.4/LICENSE |
+| `k8s.io/apimachinery/pkg` | Apache-2.0 | `k8s.io/apimachinery@v0.37.4` | https://github.com/kubernetes/apimachinery/blob/v0.37.4/LICENSE |
+| `k8s.io/apimachinery/third_party/forked/golang` | BSD-3-Clause | `k8s.io/apimachinery@v0.37.4` | https://github.com/kubernetes/apimachinery/blob/v0.37.4/third_party/forked/golang/LICENSE |
+| `k8s.io/client-go` | Apache-2.0 | `k8s.io/client-go@v0.37.4` | https://github.com/kubernetes/client-go/blob/v0.37.4/LICENSE |
 | `k8s.io/klog/v2` | Apache-2.0 | `k8s.io/klog/v2@v2.140.0` | https://github.com/kubernetes/klog/blob/v2.140.0/LICENSE |
 | `k8s.io/kube-openapi/pkg` | Apache-2.0 | `k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad` | https://github.com/kubernetes/kube-openapi/blob/d427ff9ee9ad/LICENSE |
 | `k8s.io/kube-openapi/pkg/internal/third_party/go-json-experiment/json` | BSD-3-Clause | `k8s.io/kube-openapi@v0.0.0-20260721132016-d427ff9ee9ad` | https://github.com/kubernetes/kube-openapi/blob/d427ff9ee9ad/pkg/internal/third_party/go-json-experiment/json/LICENSE |
@@ -10731,7 +10731,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### k8s.io/api
 
-_Apache-2.0 — k8s.io/api@v0.37.3_
+_Apache-2.0 — k8s.io/api@v0.37.4_
 
 #### LICENSE
 
@@ -10943,7 +10943,7 @@ _Apache-2.0 — k8s.io/api@v0.37.3_
 
 ### k8s.io/apimachinery/pkg
 
-_Apache-2.0 — k8s.io/apimachinery@v0.37.3_
+_Apache-2.0 — k8s.io/apimachinery@v0.37.4_
 
 #### LICENSE
 
@@ -11155,7 +11155,7 @@ _Apache-2.0 — k8s.io/apimachinery@v0.37.3_
 
 ### k8s.io/apimachinery/third_party/forked/golang
 
-_BSD-3-Clause — k8s.io/apimachinery@v0.37.3_
+_BSD-3-Clause — k8s.io/apimachinery@v0.37.4_
 
 #### LICENSE
 
@@ -11192,7 +11192,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### k8s.io/client-go
 
-_Apache-2.0 — k8s.io/client-go@v0.37.3_
+_Apache-2.0 — k8s.io/client-go@v0.37.4_
 
 #### LICENSE
 
