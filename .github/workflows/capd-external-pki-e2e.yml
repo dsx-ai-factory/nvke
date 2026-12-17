@@ -19,7 +19,6 @@ on:
   push:
     branches:
       - main
-      - "pull-request/[0-9]+"
     paths:
       - "controller/**"
       # Unrelated controller subtrees: dedicated CI lanes or local dev helpers.
