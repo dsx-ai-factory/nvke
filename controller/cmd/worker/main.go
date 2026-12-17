@@ -406,6 +406,7 @@ func main() {
 			logger.Error("Failed to set up KubeVirt SPIFFE controller", "error", err)
 			os.Exit(1)
 		}
+		logger.Info("KubeVirt controller enabled")
 	} else {
 		logger.Info("KubeVirt controller disabled by configuration")
 	}

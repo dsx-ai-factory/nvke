@@ -33,7 +33,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	capiclient "github.com/dsx-ai-factory/nvke/controller/internal/clients/capi"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -41,6 +40,16 @@ import (
 )
 
 const (
+	// CAPK's API is named rather than imported because its Go module pulls in
+	// KubeVirt's module tree.
+	kubeVirtInfraGroup      = "infrastructure.cluster.x-k8s.io"
+	kubeVirtInfraAPIVersion = "v1alpha1"
+	kubeVirtMachineKind     = "KubevirtMachine"
+	kubeVirtClusterKind     = "KubevirtCluster"
+
+	kubeVirtMachineNameLabel      = "capk.cluster.x-k8s.io/kubevirt-machine-name"
+	kubeVirtMachineNamespaceLabel = "capk.cluster.x-k8s.io/kubevirt-machine-namespace"
+
 	kubeVirtVMAPIVersion = "kubevirt.io/v1"
 	kubeVirtVMKind       = "VirtualMachine"
 
@@ -59,9 +68,13 @@ const (
 	kubeVirtRequeueAfter = 15 * time.Second
 )
 
+func isKubeVirtMachineRef(ref clusterv1.ContractVersionedObjectReference) bool {
+	return ref.APIGroup == kubeVirtInfraGroup && ref.Kind == kubeVirtMachineKind
+}
+
 func newKubeVirtMachine() *unstructured.Unstructured {
 	obj := &unstructured.Unstructured{}
-	obj.SetGroupVersionKind(schema.GroupVersionKind{Group: capiclient.KubeVirtInfraGroup, Version: capiclient.KubeVirtInfraAPIVersion, Kind: capiclient.KubeVirtMachineKind})
+	obj.SetGroupVersionKind(schema.GroupVersionKind{Group: kubeVirtInfraGroup, Version: kubeVirtInfraAPIVersion, Kind: kubeVirtMachineKind})
 	return obj
 }
 
@@ -85,7 +98,7 @@ func NewKubeVirtSpiffeController(k8sClient client.Client, cfg config.Config, log
 }
 
 func KubeVirtMachineCRDInstalled(mapper meta.RESTMapper) (bool, error) {
-	return crdInstalled(mapper, schema.GroupVersion{Group: capiclient.KubeVirtInfraGroup, Version: capiclient.KubeVirtInfraAPIVersion}, capiclient.KubeVirtMachineKind)
+	return crdInstalled(mapper, schema.GroupVersion{Group: kubeVirtInfraGroup, Version: kubeVirtInfraAPIVersion}, kubeVirtMachineKind)
 }
 
 func (c *KubeVirtSpiffeController) SetupWithManager(mgr ctrl.Manager) error {
@@ -102,7 +115,7 @@ func (c *KubeVirtSpiffeController) SetupWithManager(mgr ctrl.Manager) error {
 
 func kubeVirtMachineRequestsForMachine(_ context.Context, obj client.Object) []reconcile.Request {
 	machine, ok := obj.(*clusterv1.Machine)
-	if !ok || !capiclient.IsKubeVirtMachineRef(machine.Spec.InfrastructureRef) || machine.Spec.InfrastructureRef.Name == "" {
+	if !ok || !isKubeVirtMachineRef(machine.Spec.InfrastructureRef) || machine.Spec.InfrastructureRef.Name == "" {
 		return nil
 	}
 	return []reconcile.Request{{NamespacedName: client.ObjectKey{
@@ -286,8 +299,8 @@ func kubeVirtAgentObjectName(nodeID string) string {
 
 func podSelector(machineName, machineNamespace string) map[string]string {
 	return map[string]string{
-		capiclient.KubeVirtMachineNameLabel:      machineName,
-		capiclient.KubeVirtMachineNamespaceLabel: machineNamespace,
+		kubeVirtMachineNameLabel:      machineName,
+		kubeVirtMachineNamespaceLabel: machineNamespace,
 	}
 }
 
@@ -380,7 +393,7 @@ func (c *KubeVirtSpiffeController) infraClusterSecretRef(
 ) (client.ObjectKey, bool, error) {
 	kubeVirtCluster := &unstructured.Unstructured{}
 	kubeVirtCluster.SetGroupVersionKind(schema.GroupVersionKind{
-		Group: capiclient.KubeVirtInfraGroup, Version: capiclient.KubeVirtInfraAPIVersion, Kind: capiclient.KubeVirtClusterKind,
+		Group: kubeVirtInfraGroup, Version: kubeVirtInfraAPIVersion, Kind: kubeVirtClusterKind,
 	})
 	key := client.ObjectKey{Namespace: machine.Namespace, Name: machine.Spec.ClusterName}
 	if err := c.k8sClient.Get(ctx, key, kubeVirtCluster); err != nil {

@@ -167,10 +167,10 @@ func validateCreateClusterLevelControlPlane(
 		return errClusterMaxSurgeTooHigh
 	}
 	if ccpc.NodeAgentConfig != nil {
-		if err := validateNodeAgentAuthentication(ccpc.NodeAgentConfig.Authentication); err != nil {
+		if err := validateNodeAgentAuthentication(defaultNodeAgentAuthentication(ccpc.NodeAgentConfig.Authentication)); err != nil {
 			return err
 		}
-		if err := validateNodeAgentDialAddress(ccpc.NodeAgentConfig.DialAddress); err != nil {
+		if err := validateNodeAgentDialAddress(defaultNodeAgentDialAddress(ccpc.NodeAgentConfig.DialAddress)); err != nil {
 			return err
 		}
 	}
@@ -388,8 +388,8 @@ func controlPlaneConfigSpecFromCreateAPI(
 		if c.NodeAgentConfig.Version != nil {
 			spec.NodeAgentConfig.Version = *c.NodeAgentConfig.Version
 		}
-		spec.NodeAgentConfig.Authentication = dbNodeAgentAuthenticationFromAPI(c.NodeAgentConfig.Authentication)
-		spec.NodeAgentConfig.DialAddress = dbNodeAgentDialAddressFromAPI(c.NodeAgentConfig.DialAddress)
+		spec.NodeAgentConfig.Authentication = dbNodeAgentAuthenticationFromAPI(defaultNodeAgentAuthentication(c.NodeAgentConfig.Authentication))
+		spec.NodeAgentConfig.DialAddress = dbNodeAgentDialAddressFromAPI(defaultNodeAgentDialAddress(c.NodeAgentConfig.DialAddress))
 	}
 	switch providerType {
 	case db.ProviderTypeNico:

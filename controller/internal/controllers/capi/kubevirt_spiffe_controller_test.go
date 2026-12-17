@@ -23,7 +23,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	capiclient "github.com/dsx-ai-factory/nvke/controller/internal/clients/capi"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
@@ -164,8 +163,8 @@ func TestUnit_KubeVirtSpiffeControllerSelectsThePodByCAPKLabels(t *testing.T) {
 	require.NoError(t, err)
 
 	wantSelector := map[string]string{
-		capiclient.KubeVirtMachineNameLabel:      "worker-0",
-		capiclient.KubeVirtMachineNamespaceLabel: "cluster-test",
+		kubeVirtMachineNameLabel:      "worker-0",
+		kubeVirtMachineNamespaceLabel: "cluster-test",
 	}
 
 	service := &corev1.Service{}
@@ -246,17 +245,17 @@ func TestUnit_KubeVirtSpiffeControllerMachineWatchMapping(t *testing.T) {
 	}
 	tests := map[string]parameters{
 		"routes a Machine to its KubevirtMachine infrastructure reference": {
-			apiGroup: capiclient.KubeVirtInfraGroup, kind: capiclient.KubeVirtMachineKind,
+			apiGroup: kubeVirtInfraGroup, kind: kubeVirtMachineKind,
 			name: "kv-infra-1", wantName: "kv-infra-1",
 		},
 		"ignores another infrastructure kind": {
-			apiGroup: capiclient.KubeVirtInfraGroup, kind: "NicoMachine", name: "nico-infra-1",
+			apiGroup: kubeVirtInfraGroup, kind: "NicoMachine", name: "nico-infra-1",
 		},
 		"ignores another API group": {
-			apiGroup: "example.org", kind: capiclient.KubeVirtMachineKind, name: "kv-infra-1",
+			apiGroup: "example.org", kind: kubeVirtMachineKind, name: "kv-infra-1",
 		},
 		"ignores a missing infrastructure name": {
-			apiGroup: capiclient.KubeVirtInfraGroup, kind: capiclient.KubeVirtMachineKind,
+			apiGroup: kubeVirtInfraGroup, kind: kubeVirtMachineKind,
 		},
 		"ignores a non-Machine object": {other: true},
 	}
@@ -298,7 +297,7 @@ func newMachineForKubeVirtSpiffeTest(tokenSource db.NodeAgentTokenSource) *clust
 		Spec: clusterv1.MachineSpec{
 			ClusterName: "tenant",
 			InfrastructureRef: clusterv1.ContractVersionedObjectReference{
-				APIGroup: capiclient.KubeVirtInfraGroup, Kind: capiclient.KubeVirtMachineKind, Name: "worker-0",
+				APIGroup: kubeVirtInfraGroup, Kind: kubeVirtMachineKind, Name: "worker-0",
 			},
 		},
 	}
@@ -354,8 +353,8 @@ func newKubeVirtSpiffeControllerForTest(t *testing.T, objects ...client.Object) 
 	require.NoError(t, spirev1alpha1.AddToScheme(scheme))
 
 	kubeVirtCluster := &unstructured.Unstructured{Object: map[string]any{}}
-	kubeVirtCluster.SetAPIVersion(capiclient.KubeVirtInfraGroup + "/" + capiclient.KubeVirtInfraAPIVersion)
-	kubeVirtCluster.SetKind(capiclient.KubeVirtClusterKind)
+	kubeVirtCluster.SetAPIVersion(kubeVirtInfraGroup + "/" + kubeVirtInfraAPIVersion)
+	kubeVirtCluster.SetKind(kubeVirtClusterKind)
 	kubeVirtCluster.SetNamespace("cluster-test")
 	kubeVirtCluster.SetName("tenant")
 

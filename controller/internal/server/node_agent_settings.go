@@ -17,20 +17,61 @@ var (
 	ErrNodeAgentDialAddressNotExclusive    = errors.New("node-agent dialAddress takes at most one of machineAddress or machineAnnotation")
 )
 
-func validateNodeAgentSettings(settings *api.NodeAgentSettings) error {
-	if settings == nil {
+func defaultNodeAgentDialAddress(dialAddress *api.NodeAgentDialAddress) api.NodeAgentDialAddress {
+	if dialAddress == nil || (dialAddress.MachineAddress == nil && dialAddress.MachineAnnotation == nil) {
+		return api.NodeAgentDialAddress{MachineAddress: &api.NodeAgentMachineAddressDial{}}
+	}
+	out := api.NodeAgentDialAddress{MachineAddress: dialAddress.MachineAddress}
+	if dialAddress.MachineAnnotation != nil {
+		key := keys.MachineAgentDialAddress.String()
+		if dialAddress.MachineAnnotation.Key != nil && *dialAddress.MachineAnnotation.Key != "" {
+			key = *dialAddress.MachineAnnotation.Key
+		}
+		out.MachineAnnotation = &api.NodeAgentMachineAnnotationDial{Key: &key}
+	}
+	return out
+}
+
+func defaultNodeAgentAuthentication(authentication *api.NodeAgentAuthentication) *api.NodeAgentAuthentication {
+	if authentication == nil || authentication.TLSJWT == nil {
 		return nil
 	}
+	if authentication.TLSJWT.TokenExchange == nil && authentication.TLSJWT.MetadataService == nil {
+		return nil
+	}
+	tlsJWT := &api.NodeAgentTLSJWTAuth{TokenExchange: authentication.TLSJWT.TokenExchange}
+	if authentication.TLSJWT.MetadataService != nil {
+		baseURL := constants.DSXMetadataServiceURL
+		if authentication.TLSJWT.MetadataService.BaseURL != nil && *authentication.TLSJWT.MetadataService.BaseURL != "" {
+			baseURL = *authentication.TLSJWT.MetadataService.BaseURL
+		}
+		tlsJWT.MetadataService = &api.NodeAgentMetadataServiceAuth{BaseURL: &baseURL}
+	}
+	return &api.NodeAgentAuthentication{TLSJWT: tlsJWT}
+}
+
+func defaultNodeAgentSettings(settings *api.NodeAgentSettings) api.NodeAgentSettings {
+	var auth *api.NodeAgentAuthentication
+	var dial *api.NodeAgentDialAddress
+	if settings != nil {
+		auth = settings.Authentication
+		dial = settings.DialAddress
+	}
+	defaultedDial := defaultNodeAgentDialAddress(dial)
+	return api.NodeAgentSettings{
+		Authentication: defaultNodeAgentAuthentication(auth),
+		DialAddress:    &defaultedDial,
+	}
+}
+
+func validateNodeAgentSettings(settings api.NodeAgentSettings) error {
 	if err := validateNodeAgentAuthentication(settings.Authentication); err != nil {
 		return err
 	}
-	return validateNodeAgentDialAddress(settings.DialAddress)
+	return validateNodeAgentDialAddress(*settings.DialAddress)
 }
 
-func validateNodeAgentDialAddress(dialAddress *api.NodeAgentDialAddress) error {
-	if dialAddress == nil {
-		return nil
-	}
+func validateNodeAgentDialAddress(dialAddress api.NodeAgentDialAddress) error {
 	if dialAddress.MachineAddress != nil && dialAddress.MachineAnnotation != nil {
 		return ErrNodeAgentDialAddressNotExclusive
 	}
@@ -45,7 +86,7 @@ func nodeAgentDialAddressEquivalent(a, b *db.NodeAgentDialAddress) bool {
 // validateNodeAgentAuthentication runs before conversion, so the converter
 // can pick a source without validating.
 func validateNodeAgentAuthentication(authentication *api.NodeAgentAuthentication) error {
-	if authentication == nil || authentication.TLSJWT == nil {
+	if authentication == nil {
 		return nil
 	}
 	if authentication.TLSJWT.TokenExchange != nil && authentication.TLSJWT.MetadataService != nil {
@@ -62,36 +103,18 @@ func nodeAgentAuthenticationEquivalent(a, b *db.NodeAgentAuthentication) bool {
 		left.MetadataServiceBaseURL() == right.MetadataServiceBaseURL()
 }
 
-func dbNodeAgentSettingsFromAPI(settings *api.NodeAgentSettings) *db.NodeAgentSettings {
-	if settings == nil {
-		return nil
-	}
-	out := &db.NodeAgentSettings{
+func dbNodeAgentSettingsFromAPI(settings api.NodeAgentSettings) *db.NodeAgentSettings {
+	return &db.NodeAgentSettings{
 		Authentication: dbNodeAgentAuthenticationFromAPI(settings.Authentication),
-		DialAddress:    dbNodeAgentDialAddressFromAPI(settings.DialAddress),
+		DialAddress:    dbNodeAgentDialAddressFromAPI(*settings.DialAddress),
 	}
-	if out.Authentication == nil && out.DialAddress == nil {
-		return nil
-	}
-	return out
 }
 
-func dbNodeAgentDialAddressFromAPI(dialAddress *api.NodeAgentDialAddress) *db.NodeAgentDialAddress {
-	if dialAddress == nil {
-		return nil
+func dbNodeAgentDialAddressFromAPI(dialAddress api.NodeAgentDialAddress) *db.NodeAgentDialAddress {
+	if dialAddress.MachineAnnotation != nil {
+		return &db.NodeAgentDialAddress{MachineAnnotation: &db.NodeAgentMachineAnnotationDial{Key: *dialAddress.MachineAnnotation.Key}}
 	}
-	switch {
-	case dialAddress.MachineAnnotation != nil:
-		key := keys.MachineAgentDialAddress.String()
-		if requested := dialAddress.MachineAnnotation.Key; requested != nil && *requested != "" {
-			key = *requested
-		}
-		return &db.NodeAgentDialAddress{MachineAnnotation: &db.NodeAgentMachineAnnotationDial{Key: key}}
-	case dialAddress.MachineAddress != nil:
-		return &db.NodeAgentDialAddress{MachineAddress: &db.NodeAgentMachineAddressDial{}}
-	default:
-		return nil
-	}
+	return &db.NodeAgentDialAddress{MachineAddress: &db.NodeAgentMachineAddressDial{}}
 }
 
 func apiNodeAgentDialAddressFromDB(dialAddress *db.NodeAgentDialAddress) *api.NodeAgentDialAddress {
@@ -123,24 +146,14 @@ func apiNodeAgentSettingsFromDB(settings *db.NodeAgentSettings) *api.NodeAgentSe
 	return out
 }
 
-// dbNodeAgentAuthenticationFromAPI resolves what the caller left out, so the
-// node is pinned to the address it was created against.
 func dbNodeAgentAuthenticationFromAPI(authentication *api.NodeAgentAuthentication) *db.NodeAgentAuthentication {
-	if authentication == nil || authentication.TLSJWT == nil {
+	if authentication == nil {
 		return nil
 	}
-	switch {
-	case authentication.TLSJWT.MetadataService != nil:
-		baseURL := constants.DSXMetadataServiceURL
-		if url := authentication.TLSJWT.MetadataService.BaseURL; url != nil && *url != "" {
-			baseURL = *url
-		}
-		return db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, baseURL).Authentication
-	case authentication.TLSJWT.TokenExchange != nil:
-		return db.NewNodeAgentSettings(db.NodeAgentTokenSourceTokenExchange, "").Authentication
-	default:
-		return nil
+	if authentication.TLSJWT.MetadataService != nil {
+		return db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, *authentication.TLSJWT.MetadataService.BaseURL).Authentication
 	}
+	return db.NewNodeAgentSettings(db.NodeAgentTokenSourceTokenExchange, "").Authentication
 }
 
 func apiNodeAgentAuthenticationFromDB(authentication *db.NodeAgentAuthentication) *api.NodeAgentAuthentication {
