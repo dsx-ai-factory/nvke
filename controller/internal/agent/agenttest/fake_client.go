@@ -117,6 +117,17 @@ type FakeClient struct {
 	// InspectKubernetesCertificatesHook, when set, produces the response for
 	// InspectKubernetesCertificates. Without it the fake returns an error.
 	InspectKubernetesCertificatesHook func(ctx context.Context, node db.Node) (*nvkeproto.InspectKubernetesCertificatesResponse, error)
+
+	// The shared-material RPCs record each call and answer through their hook.
+	// A nil hook fails the call.
+	BeginSharedMaterialReceiveCalls []uuid.UUID
+	BeginSharedMaterialReceiveHook  func(db.Node, *nvkeproto.BeginSharedMaterialReceiveRequest) (*nvkeproto.BeginSharedMaterialReceiveResponse, error)
+	ExportSharedMaterialCalls       []uuid.UUID
+	ExportSharedMaterialHook        func(db.Node, *nvkeproto.ExportSharedMaterialRequest) (*nvkeproto.ExportSharedMaterialResponse, error)
+	InstallSharedMaterialCalls      []uuid.UUID
+	InstallSharedMaterialHook       func(db.Node, *nvkeproto.InstallSharedMaterialRequest) (*nvkeproto.InstallSharedMaterialResponse, error)
+	GetKubeadmJoinCommandCalls      []uuid.UUID
+	GetKubeadmJoinCommandHook       func(db.Node) (*nvkeproto.GetKubeadmJoinCommandResponse, error)
 }
 
 // SupportsKubeadmInitExternalPKI implements agent.Client from ExternalPKIUnsupported and ExternalPKISupportErr.
@@ -390,4 +401,44 @@ func (f *FakeClient) GetSpireAgentStatus(ctx context.Context, node db.Node) (*nv
 		return nil, errors.New("GetSpireAgentStatusHook is nil")
 	}
 	return f.GetSpireAgentStatusHook(ctx, node)
+}
+
+// BeginSharedMaterialReceive implements agent.Client through BeginSharedMaterialReceiveHook.
+func (f *FakeClient) BeginSharedMaterialReceive(
+	_ context.Context,
+	node db.Node,
+	req *nvkeproto.BeginSharedMaterialReceiveRequest,
+) (*nvkeproto.BeginSharedMaterialReceiveResponse, error) {
+	f.BeginSharedMaterialReceiveCalls = append(f.BeginSharedMaterialReceiveCalls, node.ID)
+	if f.BeginSharedMaterialReceiveHook == nil {
+		return nil, errors.New("BeginSharedMaterialReceiveHook is nil")
+	}
+	return f.BeginSharedMaterialReceiveHook(node, req)
+}
+
+// ExportSharedMaterial implements agent.Client through ExportSharedMaterialHook.
+func (f *FakeClient) ExportSharedMaterial(_ context.Context, node db.Node, req *nvkeproto.ExportSharedMaterialRequest) (*nvkeproto.ExportSharedMaterialResponse, error) {
+	f.ExportSharedMaterialCalls = append(f.ExportSharedMaterialCalls, node.ID)
+	if f.ExportSharedMaterialHook == nil {
+		return nil, errors.New("ExportSharedMaterialHook is nil")
+	}
+	return f.ExportSharedMaterialHook(node, req)
+}
+
+// InstallSharedMaterial implements agent.Client through InstallSharedMaterialHook.
+func (f *FakeClient) InstallSharedMaterial(_ context.Context, node db.Node, req *nvkeproto.InstallSharedMaterialRequest) (*nvkeproto.InstallSharedMaterialResponse, error) {
+	f.InstallSharedMaterialCalls = append(f.InstallSharedMaterialCalls, node.ID)
+	if f.InstallSharedMaterialHook == nil {
+		return nil, errors.New("InstallSharedMaterialHook is nil")
+	}
+	return f.InstallSharedMaterialHook(node, req)
+}
+
+// GetKubeadmJoinCommand implements agent.Client through GetKubeadmJoinCommandHook.
+func (f *FakeClient) GetKubeadmJoinCommand(_ context.Context, node db.Node) (*nvkeproto.GetKubeadmJoinCommandResponse, error) {
+	f.GetKubeadmJoinCommandCalls = append(f.GetKubeadmJoinCommandCalls, node.ID)
+	if f.GetKubeadmJoinCommandHook == nil {
+		return nil, errors.New("GetKubeadmJoinCommandHook is nil")
+	}
+	return f.GetKubeadmJoinCommandHook(node)
 }
