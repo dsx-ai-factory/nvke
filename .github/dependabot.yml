@@ -86,6 +86,12 @@ updates:
       # there. Nothing here requires the root module. Bump it by hand.
       - dependency-name: "github.com/gravitational/teleport/api"
 
+      # v1.6.0 removed RawTrace.Traces, which teleport/api's trail package
+      # still uses, so the controller stops compiling. Drop this once a
+      # teleport/api release requires trace v1.6.0 or later.
+      - dependency-name: "github.com/gravitational/trace"
+        versions: [">=1.6.0"]
+
       # Nothing above the pinned v1.3.0 resolves. v1.4.x requires its own
       # sdk/standard submodule at v0.0.0-00010101000000-000000000000, the
       # placeholder a local replace leaves behind; v1.5.0 renamed the module
