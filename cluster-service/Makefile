@@ -290,13 +290,18 @@ setup-envtest: envtest ## Download the binaries required for ENVTEST in the loca
 
 .PHONY: envtest
 envtest: $(ENVTEST) ## Download setup-envtest locally if necessary.
-$(ENVTEST): $(LOCALBIN)
+$(ENVTEST): FORCE | $(LOCALBIN)
 	$(call go-install-tool,$(ENVTEST),sigs.k8s.io/controller-runtime/tools/setup-envtest,$(ENVTEST_VERSION))
 
 .PHONY: ginkgo
 ginkgo: $(GINKGO) ## Download the Ginkgo CLI locally if necessary.
-$(GINKGO): $(LOCALBIN)
+$(GINKGO): FORCE | $(LOCALBIN)
 	$(call go-install-tool,$(GINKGO),github.com/onsi/ginkgo/v2/ginkgo,$(GINKGO_VERSION))
+
+# Always run the tool recipes: the version comes from the go.work build list,
+# and go-install-tool is a no-op when the pinned binary is already linked.
+.PHONY: FORCE
+FORCE:
 
 .PHONY: kubebuilder
 kubebuilder: $(KUBEBUILDER) ## Download the pinned Kubebuilder CLI.
