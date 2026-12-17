@@ -213,7 +213,7 @@ type ExternalBootstrapIdentity struct {
 
 // NodeRegistrationOptions holds worker kubelet and Node registration overrides.
 type NodeRegistrationOptions struct {
-	// name sets the Node object name. Defaults to the node hostname.
+	// name sets the Node object name. Defaults to the owning Machine name.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
@@ -233,6 +233,8 @@ type NodeRegistrationOptions struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=100
 	// +kubebuilder:validation:XValidation:rule="self.all(x, self.exists_one(y, x.name == y.name))",message="kubeletExtraArgs name must be unique"
+	// +kubebuilder:validation:XValidation:rule="self.all(x, x.name.replace('_', '-') != 'hostname-override')",message="use nodeRegistration.name instead of hostname-override in kubeletExtraArgs"
+	// +kubebuilder:validation:XValidation:rule="self.all(x, !(x.name.replace('_', '-') in ['bootstrap-kubeconfig', 'kubeconfig', 'config', 'config-dir']))",message="bootstrap-kubeconfig, kubeconfig, config, and config-dir are managed by the bootstrap provider and cannot be set in kubeletExtraArgs"
 	KubeletExtraArgs []Arg `json:"kubeletExtraArgs,omitempty"`
 
 	// disableAfterJoin controls whether bootstrap configures kubelet with registerNode: false

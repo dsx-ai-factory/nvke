@@ -31,21 +31,6 @@ const (
 )
 
 const (
-	// CertificatesAvailableCondition documents whether the cluster CA certificates
-	// required for generating the bootstrap data Secret are available.
-	CertificatesAvailableCondition = "CertificatesAvailable"
-
-	// CertificatesAvailableReason surfaces when the required cluster CA certificates are available.
-	CertificatesAvailableReason = clusterv1.AvailableReason
-
-	// WaitingForClusterCAReason surfaces while waiting for the cluster CA Secret to become available.
-	WaitingForClusterCAReason = "WaitingForClusterCA"
-
-	// CertificatesFailedReason surfaces unexpected failures while reading cluster CA certificates.
-	CertificatesFailedReason = "CertificatesFailed"
-)
-
-const (
 	// DataSecretAvailableCondition reports whether the bootstrap data Secret has been created.
 	DataSecretAvailableCondition = "DataSecretAvailable"
 
@@ -54,15 +39,6 @@ const (
 
 	// DataSecretNotAvailableReason surfaces when the bootstrap data Secret is not yet available.
 	DataSecretNotAvailableReason = clusterv1.NotAvailableReason
-
-	// ControlPlaneNotSupportedReason surfaces when an NVKEConfig is attached to a control plane Machine.
-	ControlPlaneNotSupportedReason = "ControlPlaneNotSupported"
-
-	// WaitingForControlPlaneEndpointReason surfaces while waiting for Cluster.spec.controlPlaneEndpoint to be set.
-	WaitingForControlPlaneEndpointReason = "WaitingForControlPlaneEndpoint"
-
-	// WaitingForBootstrapIdentityReason surfaces while waiting for the worker's bootstrap identity credentials.
-	WaitingForBootstrapIdentityReason = "WaitingForBootstrapIdentity"
 
 	// InvalidConfigurationReason surfaces when the NVKEConfig or Cluster configuration is invalid.
 	InvalidConfigurationReason = "InvalidConfiguration"

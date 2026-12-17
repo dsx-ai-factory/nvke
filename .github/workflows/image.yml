@@ -102,6 +102,7 @@ jobs:
           check controller/Dockerfile                    .
           check test/e2e/Dockerfile           .
           check cluster-api-provider-provisioned/Dockerfile .
+          check bootstrap/Dockerfile                     bootstrap
           check controller/hack/capd-reboot-controller/Dockerfile controller/hack/capd-reboot-controller
           check agent/Dockerfile.nke-builder             agent
 
@@ -141,6 +142,22 @@ jobs:
       - name: Show image
         shell: bash
         run: docker image inspect nvke/capd-reboot-controller:ci --format 'built {{.RepoTags}} {{.Size}} bytes'
+
+      # Real build rather than --check alone because bootstrap/Dockerfile.dockerignore
+      # is an allowlist: an omitted go:embed asset only fails during Go compilation.
+      - name: Build bootstrap provider image (amd64)
+        shell: bash
+        run: |
+          docker buildx build \
+            --file bootstrap/Dockerfile \
+            --platform linux/amd64 \
+            --tag nvke/capi-nvke-bootstrap-manager:ci \
+            --load \
+            bootstrap
+
+      - name: Show bootstrap provider image
+        shell: bash
+        run: docker image inspect nvke/capi-nvke-bootstrap-manager:ci --format 'built {{.RepoTags}} {{.Size}} bytes'
 
       # A real end-to-end controller image build: it compiles the controller
       # inside the build, resolving public Go modules without credentials. The context is the

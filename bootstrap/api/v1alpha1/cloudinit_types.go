@@ -367,6 +367,7 @@ type Arg struct {
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`
 	Name string `json:"name,omitempty"`
 
 	// value is the flag value.

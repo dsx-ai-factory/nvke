@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Include only Go sources, module manifests, and license files.
+# Include only Go sources, embedded assets, module manifests, and license files.
 **
 !**/*.go
+!internal/join/bootstrap-worker.sh
 !go.mod
 !go.sum
 !LICENSE
