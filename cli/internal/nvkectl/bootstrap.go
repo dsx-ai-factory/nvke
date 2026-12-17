@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
+	oras "oras.land/oras-go/v2"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/controllerdeploy"
 	// Aliased: this file has a local variable named engine.
@@ -34,7 +35,9 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/untaint"
 	"github.com/dsx-ai-factory/nvke/cli/internal/clients"
 	"github.com/dsx-ai-factory/nvke/cli/internal/config"
+	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath"
 	"github.com/dsx-ai-factory/nvke/cli/internal/envalias"
+	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
 )
 
@@ -126,6 +129,9 @@ type bootstrapSiteOptions struct {
 	// Nil uses a net.Dialer; tests substitute it so no real host is dialled.
 	dialContext                 func(ctx context.Context, network, address string) (net.Conn, error)
 	allowControlPlaneWithoutVIP bool
+
+	// openRepository opens the repository a bundle is downloaded from. Nil uses deploypath.Registries; tests replace it.
+	openRepository func(string) (oras.ReadOnlyTarget, error)
 }
 
 const (
@@ -265,6 +271,40 @@ func bootstrapSettings() []string {
 	return names
 }
 
+// The bundle variables select the bundles to bootstrap from. Each bundle is <registry>/<repository>@sha256:<digest>.
+const (
+	seedBundleEnv            = "NVKECTL_SEED_BUNDLE"
+	managementPlaneBundleEnv = "NVKECTL_MANAGEMENT_PLANE_BUNDLE"
+	bundleSignerKeyEnv       = "NVKECTL_BUNDLE_SIGNER_KEY" // Path of the Cosign public key.
+)
+
+// selectedBundles returns the bundles that the bundle variables name.
+// It is a placeholder until nvkectl reads an install manifest. The variables are subject to change.
+func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
+	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{}
+	for _, bundle := range []struct {
+		bundleType installmanifest.BundleType
+		variable   string
+	}{
+		{installmanifest.SeedBundle, seedBundleEnv},
+		{installmanifest.ManagementPlaneBundle, managementPlaneBundleEnv},
+	} {
+		value := os.Getenv(bundle.variable)
+		if value == "" {
+			continue
+		}
+		repository, pin, ok := strings.Cut(value, "@")
+		if !ok {
+			return nil, fmt.Errorf("%s must be <registry>/<repository>@sha256:<digest>, got %q", bundle.variable, value)
+		}
+		selected[bundle.bundleType] = installmanifest.BundleDescriptor{Repository: repository, Digest: pin, DeploymentTool: installmanifest.Helmfile}
+	}
+	if len(selected) > 0 && os.Getenv(bundleSignerKeyEnv) == "" {
+		return nil, fmt.Errorf("%s must name the Cosign public key that signed the bundles", bundleSignerKeyEnv)
+	}
+	return selected, nil
+}
+
 // cleanupTimeout bounds each post-failure cleanup step. The steps run on a
 // context detached from the command's, so they need a stop of their own.
 const cleanupTimeout = 2 * time.Minute
@@ -345,9 +385,31 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		return err
 	}
 
+	// Before the dry-run return, so a bundle variable that a real run rejects fails the dry run.
+	selected, err := selectedBundles()
+	if err != nil {
+		return err
+	}
+	fetcher := installmanifest.BundleFetcher{OpenRepository: opts.openRepository, Policy: installmanifest.SignerPolicy{PublicKey: os.Getenv(bundleSignerKeyEnv)}}
+	if fetcher.OpenRepository == nil {
+		fetcher.OpenRepository = deploypath.Registries(nil)
+	}
+	if len(selected) > 0 {
+		if err := fetcher.CheckDescriptors(selected); err != nil {
+			return err
+		}
+	}
+
 	if opts.dryRun {
 		fmt.Fprintln(out, "\nDry run: site spec is valid. No workflow dispatched.")
 		return nil
+	}
+
+	// Fetch and verify the bundles before the cluster name is taken and Kind runs.
+	if len(selected) > 0 {
+		return fetcher.WithFetchedBundles(ctx, selected, os.Stderr, func(map[installmanifest.BundleType]installmanifest.FetchedBundle) error {
+			return errors.New("the bundles are verified; bootstrapping a site from bundles is not implemented")
+		})
 	}
 
 	// Before anything is stood up: the whole command runs on
