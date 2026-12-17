@@ -18,12 +18,9 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/nodes"
 )
 
-// A node's pinned security profile is a set of columns with check constraints
-// (nodes_spire_attestation_method_valid and its neighbors). PinAgentProfile
-// once stored an empty attestation method for a node with no SPIRE agent: every
-// check in Go passed and the insert failed in Postgres, so a cluster sat in
-// Provisioning with no control-plane node. This inserts what PinAgentProfile
-// produces into the migrated schema.
+// Nothing in Go enforces the check constraints on the nodes columns
+// PinAgentProfile pins, so a value it is free to produce can still fail its
+// insert. This inserts what it produces into the migrated schema.
 func TestIntegration_PinnedAgentProfileSatisfiesTheNodesTable(t *testing.T) {
 	ctx := t.Context()
 	database := newMigratedPostgres(ctx, t)
@@ -62,12 +59,15 @@ func TestIntegration_PinnedAgentProfileSatisfiesTheNodesTable(t *testing.T) {
 		})
 	}
 
-	// The check is real: the value PinAgentProfile used to store is refused.
-	t.Run("an empty attestation method is refused", func(t *testing.T) {
-		var node db.Node
-		nodes.PinAgentProfile(&node, config.Config{}, nil)
-		node.SpireAttestationMethod = ""
+	// Accepting the empty method does not make either check inert.
+	t.Run("an unknown attestation method is refused", func(t *testing.T) {
+		node := db.Node{SpiffeEnabled: true, SpireAttestationMethod: "vtpm"}
 		require.ErrorContains(t, insertPinnedProfile(t, database, node), "nodes_spire_attestation_method_valid")
+	})
+
+	t.Run("attesting without a SPIFFE transport is refused", func(t *testing.T) {
+		node := db.Node{SpireAttestationMethod: db.SpireAttestationMethodJoinToken}
+		require.ErrorContains(t, insertPinnedProfile(t, database, node), "nodes_spire_attestation_transport_valid")
 	})
 }
 

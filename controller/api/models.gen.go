@@ -1488,8 +1488,10 @@ type Node struct {
 	// ControlPlane Whether the node is a control-plane node.
 	ControlPlane bool `json:"controlPlane"`
 
-	// SpireAttestationMethod How this node's SPIRE agent attests, as NVKE recorded it.
-	SpireAttestationMethod SpireAttestationMethod `json:"spireAttestationMethod"`
+	// SpireAttestationMethod How this node's SPIRE agent attests, as NVKE recorded it. Absent
+	// when NVKE recorded none, which it does for a node that runs no
+	// SPIRE agent. Nodes recorded before that can still report tpm.
+	SpireAttestationMethod SpireAttestationMethod `json:"spireAttestationMethod,omitempty"`
 
 	// Conditions Lifecycle and health conditions.
 	Conditions NodeConditions `json:"conditions"`

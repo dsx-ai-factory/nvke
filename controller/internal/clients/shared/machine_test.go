@@ -325,14 +325,13 @@ func TestUnit_MachineAnnotationsCarrySpireAttestation(t *testing.T) {
 			wantMethod:   "dsxImds",
 			wantSpiffeOn: "true",
 		},
-		"SPIFFE off keeps the pinned method": {
+		// Neither publishes the method its row carries. Adoption writes such a row.
+		"SPIFFE off runs no agent and publishes no method": {
 			node:         db.Node{ID: id, SpireAttestationMethod: db.SpireAttestationMethodTPM},
-			wantMethod:   "tpm",
+			wantMethod:   "",
 			wantSpiffeOn: "false",
 		},
-		// The row carries tpm so the nodes table accepts it, but the annotation
-		// is what the NICo SPIFFE controller reads to skip a node with no agent.
-		"metadata service runs no agent and carries no method": {
+		"metadata service runs no agent and publishes no method": {
 			node: db.Node{
 				ID: id, SpiffeEnabled: true, SpireAttestationMethod: db.SpireAttestationMethodTPM,
 				NodeAgent: db.NewNodeAgentSettings(db.NodeAgentTokenSourceMetadataService, ""),

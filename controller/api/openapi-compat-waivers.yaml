@@ -198,13 +198,17 @@ waivers:
     owner: "Jonathan Meier"
     review: "2027-06-14"
     baseline: "controller/api/v0.0.82"
-  - change: "property_added"
+  - change: "property_removed"
     path: "$.components.schemas['Node']"
     property: "required"
     reason: >
-      `spireAttestationMethod` becomes required on Node. Every node already
-      carries one: the column admits only tpm, joinToken and dsxImds, so the
-      field was never absent and no response changes.
-    owner: "Jonathan Meier"
-    review: "2027-06-15"
-    baseline: "controller/api/v0.0.82"
+      `spireAttestationMethod` stops being required on Node. A node that runs
+      no SPIRE agent never attests, so it now carries no method, and a required
+      field whose enum is tpm, joinToken and dsxImds cannot say that. Absent
+      rather than an added empty enum value, so no consumer has to treat "" as
+      a method. A consumer that reads the field must handle it being missing;
+      one that reads it as a Go string needs no change, since the generated
+      field stays a plain string and is simply empty.
+    owner: "Suket Sharma"
+    review: "2027-06-16"
+    baseline: "controller/api/v0.0.86"

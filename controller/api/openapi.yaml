@@ -2664,7 +2664,6 @@ components:
         - name
         - controlPlane
         - conditions
-        - spireAttestationMethod
       properties:
         id:
           type: string
@@ -2705,9 +2704,13 @@ components:
           description: Whether the node is a control-plane node.
           x-order: 9
         spireAttestationMethod:
-          description: How this node's SPIRE agent attests, as NVKE recorded it.
+          description: |
+            How this node's SPIRE agent attests, as NVKE recorded it. Absent
+            when NVKE recorded none, which it does for a node that runs no
+            SPIRE agent. Nodes recorded before that can still report tpm.
           allOf:
             - $ref: "#/components/schemas/SpireAttestationMethod"
+          x-go-type-skip-optional-pointer: true
           x-order: 10
         conditions:
           allOf:
