@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	cloud.google.com/go/storage v1.71.1
-	github.com/onsi/ginkgo/v2 v2.36.0
+	github.com/onsi/ginkgo/v2 v2.37.0
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/crypto v0.61.0
 	golang.org/x/mod v0.44.0
