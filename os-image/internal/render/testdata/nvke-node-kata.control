@@ -1,0 +1,10 @@
+Package: nvke-node-kata
+Version: 1.2.3-4-gabcdef0
+Section: admin
+Priority: optional
+Architecture: all
+Maintainer: NVKE <nke-dev@exchange.nvidia.com>
+Installed-Size: 0
+Depends: erofs-utils (= 1.9.1-1)
+Description: NVKE node OS: the kata group
+ A metapackage nvke-node-base depends on, rendered by nvke-os render from the release lock.

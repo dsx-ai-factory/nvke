@@ -34,5 +34,6 @@ func newApp() *cli.App {
 		oscli.VerifyCommand(),
 		oscli.PublishCommand(),
 		oscli.LockCommand(),
+		oscli.RenderCommand(),
 	)
 }
