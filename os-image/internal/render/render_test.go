@@ -139,6 +139,20 @@ func TestPackagesFromASealedLock(t *testing.T) {
 	assert.Contains(t, pkgs[0].Depends, "nvke-node-kata (= 1.2.3-4-gabcdef0)")
 }
 
+// TestPackagesMixedOrigins keeps a name bare when one architecture takes it
+// from a local deb, whose version the shared Depends could not meet.
+func TestPackagesMixedOrigins(t *testing.T) {
+	spec, l := fixture(t)
+	for i, p := range l.Packages["arm64"] {
+		if p.Name == "mawk" {
+			l.Packages["arm64"][i] = release.LockedPackage{Name: "mawk", Arch: "arm64", Origin: "local/nvke"}
+		}
+	}
+	pkgs, err := render.Packages(spec, l, version)
+	require.NoError(t, err)
+	assert.Contains(t, pkgs[0].Depends, "mawk")
+}
+
 // TestSpecRejectsAlternatives guards pin, which reads a dependency's first
 // word as its name and would drop the rest of "a | b".
 func TestSpecRejectsAlternatives(t *testing.T) {

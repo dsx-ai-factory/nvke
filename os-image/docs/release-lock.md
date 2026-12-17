@@ -319,7 +319,8 @@ nvke-os render --spec os-image/release/26.04.yaml --version "$(git describe --ta
     dependency can only be an entry with no alternatives (`a | b`), which spec
     validation rejects;
   - a `local/*` entry, built per commit, stays a bare name, even when a sealed
-    lock records its version;
+    lock records its version, and so does a name another architecture takes
+    from one;
   - a name the architectures lock at different versions keeps the spec's
     entry, since an `all` package has one `Depends`;
   - each group is pinned to the render's own version, so the base never
