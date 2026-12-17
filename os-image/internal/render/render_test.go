@@ -122,6 +122,23 @@ func TestPackagesPinsACatalogDependency(t *testing.T) {
 	assert.Contains(t, pkgs[0].Depends, "nvke-kubeadm-distro-1.37.4 (= 2)")
 }
 
+// TestPackagesFromASealedLock keeps a local deb a bare name though the sealed
+// lock records its version.
+func TestPackagesFromASealedLock(t *testing.T) {
+	spec, l := fixture(t)
+	for arch := range l.Packages {
+		for i := range l.Packages[arch] {
+			if p := &l.Packages[arch][i]; p.Version == "" {
+				p.Version = "1.2.3-4-gabcdef0"
+			}
+		}
+	}
+	pkgs, err := render.Packages(spec, l, version)
+	require.NoError(t, err)
+	assert.Contains(t, pkgs[0].Depends, "nvke-agent")
+	assert.Contains(t, pkgs[0].Depends, "nvke-node-kata (= 1.2.3-4-gabcdef0)")
+}
+
 // TestSpecRejectsAlternatives guards pin, which reads a dependency's first
 // word as its name and would drop the rest of "a | b".
 func TestSpecRejectsAlternatives(t *testing.T) {
