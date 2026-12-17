@@ -114,6 +114,15 @@ func (m *MockDB) GetCluster(ctx context.Context, id uuid.UUID) (db.Cluster, erro
 	return v, args.Error(1)
 }
 
+func (m *MockDB) GetClusterByName(ctx context.Context, name string) (db.Cluster, error) {
+	args := m.Called(ctx, name)
+	v, ok := args.Get(0).(db.Cluster)
+	if !ok {
+		return db.Cluster{}, args.Error(1)
+	}
+	return v, args.Error(1)
+}
+
 func (m *MockDB) SyncClusterControlPlaneConfigFromCPNodePools(ctx context.Context, clusterID uuid.UUID) error {
 	args := m.Called(ctx, clusterID)
 	return args.Error(0)
@@ -318,6 +327,15 @@ func (m *MockTx) ListClusters(ctx context.Context, filters db.ClusterFilters) ([
 
 func (m *MockTx) GetCluster(ctx context.Context, id uuid.UUID) (db.Cluster, error) {
 	args := m.Called(ctx, id)
+	v, ok := args.Get(0).(db.Cluster)
+	if !ok {
+		return db.Cluster{}, args.Error(1)
+	}
+	return v, args.Error(1)
+}
+
+func (m *MockTx) GetClusterByName(ctx context.Context, name string) (db.Cluster, error) {
+	args := m.Called(ctx, name)
 	v, ok := args.Get(0).(db.Cluster)
 	if !ok {
 		return db.Cluster{}, args.Error(1)

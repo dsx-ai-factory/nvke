@@ -14,8 +14,11 @@ import (
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/client"
 	"k8s.io/utils/ptr"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/util/predicates"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/agent"
@@ -59,16 +62,38 @@ func NewController(
 	}
 }
 
-// SetupWithManager wires the controller into controller-runtime with DB-backed sources.
+// SetupWithManager wires the controller into controller-runtime. It reconciles a
+// cluster when its database rows change, and when its CAPI Cluster reports the
+// infrastructure provisioned.
 func (c *Controller) SetupWithManager(mgr manager.Manager) error {
-	return dbreconcile.SetupController(
-		mgr,
-		"control-plane-controller",
-		c,
-		dbwrapper.NewClusterSource(c.db, dbfilters.Cluster{}),
-		dbwrapper.NewNodePoolSource(c.db, dbfilters.NodePool{ControlPlane: ptr.To(true)}, nodePoolClusterKeys),
-		dbwrapper.NewNodeSource(c.db, dbfilters.Node{ControlPlane: ptr.To(true)}, nodeClusterKeys),
-	)
+	return dbreconcile.AddController(mgr, dbreconcile.Controller{
+		Name:       "control-plane-controller",
+		Reconciler: c,
+		Sources: []dbreconcile.Source{
+			dbwrapper.NewClusterSource(c.db, dbfilters.Cluster{}),
+			dbwrapper.NewNodePoolSource(c.db, dbfilters.NodePool{ControlPlane: ptr.To(true)}, nodePoolClusterKeys),
+			dbwrapper.NewNodeSource(c.db, dbfilters.Node{ControlPlane: ptr.To(true)}, nodeClusterKeys),
+		},
+		Watches: []dbreconcile.KubeWatch{{
+			Object:     &clusterv1.Cluster{},
+			Namespace:  c.cfg.ManagementNamespaceOrDefault(),
+			Map:        c.capiClusterKeys,
+			Predicates: []predicate.Predicate{predicates.ClusterUpdateInfraProvisioned(mgr.GetScheme(), mgr.GetLogger())},
+		}},
+	})
+}
+
+// capiClusterKeys maps a CAPI Cluster to the cluster row of the same name.
+func (c *Controller) capiClusterKeys(ctx context.Context, capiCluster ctrlclient.Object) []dbreconcile.Key {
+	cluster, err := c.db.GetClusterByName(ctx, capiCluster.GetName())
+	if errors.Is(err, db.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		c.logger.Warn("Could not look up the cluster of a changed CAPI Cluster", "clusterName", capiCluster.GetName(), "err", err)
+		return nil
+	}
+	return []dbreconcile.Key{dbreconcile.ClusterKey(cluster.ID)}
 }
 
 func nodePoolClusterKeys(_ context.Context, nodePool db.NodePool) ([]dbreconcile.Key, error) {

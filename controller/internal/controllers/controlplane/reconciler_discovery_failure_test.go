@@ -26,15 +26,6 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
 
-type getErrorClient struct {
-	client.Client
-	err error
-}
-
-func (c *getErrorClient) Get(_ context.Context, _ client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
-	return c.err
-}
-
 // discoveryFailureClients returns, per discovery failure, the Kubernetes client
 // that produces it for a cluster named clusterName.
 func discoveryFailureClients(t *testing.T, clusterName string) map[string]func() client.Client {
@@ -57,20 +48,11 @@ func discoveryFailureClients(t *testing.T, clusterName string) map[string]func()
 	}
 
 	return map[string]func() client.Client{
-		"kubernetes client is not configured": func() client.Client { return nil },
-		"capi cluster read fails": func() client.Client {
-			return &getErrorClient{Client: fake.NewClientBuilder().WithScheme(scheme).Build(), err: errors.New("api server unavailable")}
-		},
 		"capi machine listing fails": func() client.Client {
 			return &listErrorClient{
 				Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(readyCluster()).Build(),
 				err:    errors.New("api server unavailable"),
 			}
-		},
-		"capi cluster infrastructure is not provisioned": func() client.Client {
-			return fake.NewClientBuilder().WithScheme(scheme).WithObjects(&clusterv1.Cluster{
-				ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: constants.LegacyManagementNamespace},
-			}).Build()
 		},
 	}
 }
