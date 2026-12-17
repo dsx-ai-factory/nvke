@@ -31,3 +31,12 @@ func PinAgentProfile(node *db.Node, cfg config.Config, settings *db.NodeAgentSet
 		node.SpireAttestationMethod = db.SpireAttestationMethodTPM
 	}
 }
+
+// PinAgentIdentity records at node creation whether the node's agent runs as a
+// cluster-scoped identity: it does on a control-plane node of a cluster whose
+// CAs the operator's Vault signs, and never on a worker. node.ControlPlane must
+// already be set. The flag never changes afterwards, so the identity Vault
+// binds cannot move to another cluster.
+func PinAgentIdentity(node *db.Node, cluster *db.Cluster) {
+	node.AgentIdentityClusterScoped = node.ControlPlane && cluster.ExternalPKI != nil
+}

@@ -120,3 +120,30 @@ func TestUnit_PinAgentProfileStoresAMethodTheNodesTableAccepts(t *testing.T) {
 		}
 	}
 }
+
+func TestUnit_PinAgentIdentity(t *testing.T) {
+	t.Parallel()
+
+	externalPKI := &db.ClusterExternalPKI{VaultRole: "nvke-cluster-example"}
+	tests := map[string]struct {
+		controlPlane bool
+		externalPKI  *db.ClusterExternalPKI
+		want         bool
+	}{
+		"control-plane node of an external-PKI cluster is cluster-scoped": {controlPlane: true, externalPKI: externalPKI, want: true},
+		"worker of an external-PKI cluster is not":                        {externalPKI: externalPKI},
+		"control-plane node of a self-signed cluster is not":              {controlPlane: true},
+		"worker of a self-signed cluster is not":                          {},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// Set first, so the test sees a false written over it.
+			node := db.Node{ControlPlane: tt.controlPlane, AgentIdentityClusterScoped: !tt.want}
+
+			nodes.PinAgentIdentity(&node, &db.Cluster{ExternalPKI: tt.externalPKI})
+
+			require.Equal(t, tt.want, node.AgentIdentityClusterScoped)
+		})
+	}
+}

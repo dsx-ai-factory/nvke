@@ -107,6 +107,46 @@ func TestCreatePendingNode_PinsNodeAgentTokenSource(t *testing.T) {
 	mockTx.AssertExpectations(t)
 }
 
+func TestCreatePendingNode_PinsAgentIdentity(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		externalPKI *db.ClusterExternalPKI
+		want        bool
+	}{
+		{name: "self-signed cluster keeps a node-scoped identity"},
+		{name: "external-PKI cluster gets a cluster-scoped identity", externalPKI: &db.ClusterExternalPKI{VaultRole: "nvke-cluster-example"}, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			mockTx := &testutil.MockTx{}
+			mockTx.On("CreateNode", mock.Anything, mock.MatchedBy(func(node *db.Node) bool {
+				return node.ControlPlane && node.AgentIdentityClusterScoped == tt.want
+			})).Return(db.Node{}, nil).Once()
+
+			r := &reconciler{db: mockTx, logger: slog.Default(), cfg: config.Config{SpiffeEnabled: true}}
+			cluster := db.Cluster{
+				ID:           uuid.New(),
+				Name:         "test-cluster",
+				ProviderType: db.ProviderTypeCAPI,
+				ControlPlaneConfig: db.ControlPlaneConfig{
+					ConfigurationID:        uuid.New(),
+					ControlPlaneConfigSpec: db.ControlPlaneConfigSpec{Capi: &db.CAPIControlPlaneProvider{}},
+				},
+				ExternalPKI: tt.externalPKI,
+			}
+			newNodeProvider, err := clients.GetNewNodeProvider(cluster)
+			require.NoError(t, err)
+
+			_, err = r.createPendingNode(context.Background(), cluster, nil, "", newNodeProvider)
+			require.NoError(t, err)
+			mockTx.AssertExpectations(t)
+		})
+	}
+}
+
 func TestCreatePendingNode_ProviderPayload(t *testing.T) {
 	t.Parallel()
 
