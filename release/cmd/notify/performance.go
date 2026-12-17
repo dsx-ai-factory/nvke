@@ -86,14 +86,12 @@ func performanceCmd() *cobra.Command {
 				result = &qualification.Result{}
 			}
 			ctx := githubctx.Collect(os.Getenv)
-			specs := recipeSpecs(reportFile)
+			specs := recipeSpecs(cmd, reportFile)
 			return readPerformance(f, func(run performanceRun) {
 				state := run.recipeState(specs)
 				data := notify.Data{Context: ctx, Event: run.fields(result, state)}
 				sent, err := n.Trigger(cmd.Context(), "qualification:performance-"+run.outcome(state), data, key)
-				if err != nil || sent.Posted == 0 {
-					warn(cmd, "could not deliver a performance result")
-				}
+				warnPerformanceDelivery(cmd, run.ID, sent, err, n.Secrets)
 			}, func() { warn(cmd, "incomplete performance result due to invalid metadata") })
 		},
 	}
@@ -101,6 +99,30 @@ func performanceCmd() *cobra.Command {
 	cmd.Flags().StringVar(&reportFile, "report", "", "Ginkgo JSON report for recipe execution outcomes")
 	cmd.Flags().StringVar(&resultFile, "result", "qualify-result.json", "qualification result for this stream")
 	return cmd
+}
+
+var diagnosticURL = regexp.MustCompile(`(?i)https?://[^[:space:]]+`)
+
+func warnPerformanceDelivery(cmd *cobra.Command, id string, sent notify.Result, err error, secrets []string) {
+	if err == nil && sent.Posted > 0 {
+		return
+	}
+	result := "performance result"
+	if runDirectory.MatchString(id) {
+		result += " for run " + id
+	}
+	if err == nil {
+		warn(cmd, result+" produced no Slack posts")
+		return
+	}
+	detail := notify.Redact(err.Error(), secrets)
+	detail = diagnosticURL.ReplaceAllString(detail, "[redacted]")
+	// Keep joined errors on one annotation line, including encoded line breaks.
+	detail = strings.Join(strings.Fields(detail), " ")
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		detail = strings.ReplaceAll(detail, "%", "%25")
+	}
+	warn(cmd, "could not deliver "+result+": "+detail)
 }
 
 // kaps-bench v1 uses UUIDv7 directories, including for interrupted runs.
@@ -160,10 +182,17 @@ func (r performanceRun) failedAt(stage string) bool {
 
 // A command can fail after writing successful local metadata. Match its
 // Ginkgo interval because the recipe path and metadata name may differ.
-func recipeSpecs(file string) []types.SpecReport {
+func recipeSpecs(cmd *cobra.Command, file string) []types.SpecReport {
+	unavailable := func(reason string) []types.SpecReport {
+		warn(cmd, "Ginkgo report "+reason+". Unconfirmed passes will be reported as incomplete")
+		return nil
+	}
+	if file == "" {
+		return unavailable("was not provided")
+	}
 	f, err := os.Open(file)
 	if err != nil {
-		return nil
+		return unavailable("could not be opened")
 	}
 	defer f.Close()
 	var reports []struct {
@@ -173,14 +202,24 @@ func recipeSpecs(file string) []types.SpecReport {
 			StartTime, EndTime time.Time
 		}
 	}
-	if json.NewDecoder(f).Decode(&reports) != nil || len(reports) == 0 {
-		return nil
+	dec := json.NewDecoder(f)
+	if dec.Decode(&reports) != nil {
+		return unavailable("could not be decoded")
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return unavailable("contains trailing data")
+	}
+	if len(reports) == 0 {
+		return unavailable("contains no suites")
 	}
 	var specs []types.SpecReport
 	for _, spec := range reports[0].SpecReports {
 		if strings.HasPrefix(spec.LeafNodeText, "runs kaps-bench recipe ") {
 			specs = append(specs, types.SpecReport{State: spec.State, StartTime: spec.StartTime, EndTime: spec.EndTime})
 		}
+	}
+	if len(specs) == 0 {
+		return unavailable("contains no kaps-bench recipe specs")
 	}
 	return specs
 }

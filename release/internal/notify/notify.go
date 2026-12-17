@@ -202,24 +202,26 @@ var slackToken = regexp.MustCompile(`(?:xoxe\.)?(?:xox[a-z]|xapp)-[A-Za-z0-9-]+`
 
 const redacted = "[redacted]"
 
+// Redact removes configured secrets and Slack tokens from messages and diagnostics.
+func Redact(s string, secrets []string) string {
+	for _, secret := range secrets {
+		if secret != "" {
+			s = strings.ReplaceAll(s, secret, redacted)
+		}
+	}
+	return slackToken.ReplaceAllString(s, redacted)
+}
+
 // scrub removes secrets from a message. The templates and the context are built
 // not to carry one; this is the second line, for a value that arrives in an
 // event a workflow passed.
 func scrub(m *Message, secrets []string) {
-	clean := func(s string) string {
-		for _, secret := range secrets {
-			if secret != "" {
-				s = strings.ReplaceAll(s, secret, redacted)
-			}
-		}
-		return slackToken.ReplaceAllString(s, redacted)
-	}
-	m.Title = clean(m.Title)
-	m.Body = clean(m.Body)
+	m.Title = Redact(m.Title, secrets)
+	m.Body = Redact(m.Body, secrets)
 	// Copied, because the slice is the config's and a message must not edit it.
 	mentions := make([]string, len(m.Mentions))
 	for i, mention := range m.Mentions {
-		mentions[i] = clean(mention)
+		mentions[i] = Redact(mention, secrets)
 	}
 	m.Mentions = mentions
 }

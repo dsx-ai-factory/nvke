@@ -76,7 +76,14 @@ func TestPerformanceArchive(t *testing.T) {
 	if err := os.WriteFile(report, []byte(spec), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	specs := recipeSpecs(report)
+	var warnings bytes.Buffer
+	cmd := performanceCmd()
+	cmd.SetErr(&warnings)
+	cmd.SetOut(&warnings)
+	specs := recipeSpecs(cmd, report)
+	if warnings.Len() != 0 {
+		t.Fatalf("unexpected warning: %s", warnings.String())
+	}
 	late := runs[0]
 	late.Started = "2026-01-01T00:08:00Z"
 	if late.outcome(late.recipeState(specs)) != "failed" || runs[0].outcome(runs[0].recipeState(nil)) != "incomplete" {
@@ -159,5 +166,59 @@ func TestOptionalPerformanceLinks(t *testing.T) {
 	msg, err := notify.Render(cfg.Match("qualification:performance-incomplete")[0].Notification, notify.Data{Context: map[string]string{"run_url": "https://example.org/run", "run_number": "1"}, Event: r.fields(result, r.recipeState(nil))})
 	if err != nil || msg.Body != "Run ID · run\n<https://example.org/run|GitHub Run #1>" {
 		t.Fatalf("missing fallback: %q, %v", msg.Body, err)
+	}
+}
+
+func TestMissingRecipeSpecsWarnOnce(t *testing.T) {
+	t.Setenv("GITHUB_ACTIONS", "true")
+	for _, tc := range []struct{ name, body, want string }{
+		{"omitted", "", "not provided"},
+		{"missing", "", "could not be opened"},
+		{"malformed", "private data", "could not be decoded"},
+		{"trailing", "[] private data", "trailing data"},
+		{"empty", "[]", "no suites"},
+		{"unrelated", `[{"SpecReports":[{"LeafNodeText":"other test"}]}]`, "no kaps-bench recipe specs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := ""
+			if tc.name != "omitted" {
+				path = filepath.Join(t.TempDir(), "private-report.json")
+			}
+			if tc.body != "" {
+				if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var out bytes.Buffer
+			cmd := performanceCmd()
+			cmd.SetOut(&out)
+			specs := recipeSpecs(cmd, path)
+			if len(specs) != 0 || strings.Count(out.String(), "\n") != 1 || !strings.Contains(out.String(), tc.want) || strings.Contains(out.String(), "private") {
+				t.Fatalf("unexpected specs or warning: %v %q", specs, out.String())
+			}
+		})
+	}
+}
+
+func TestPerformanceDeliveryWarnings(t *testing.T) {
+	t.Setenv("GITHUB_ACTIONS", "true")
+	const id = "019abcde-0000-7000-8000-123456789abc"
+	var out bytes.Buffer
+	cmd := performanceCmd()
+	cmd.SetOut(&out)
+	warnPerformanceDelivery(cmd, id, notify.Result{Posted: 1}, nil, nil)
+	if out.Len() != 0 {
+		t.Fatalf("success warned: %q", out.String())
+	}
+	warnPerformanceDelivery(cmd, id, notify.Result{}, nil, nil)
+	if !strings.Contains(out.String(), "performance result for run "+id+" produced no Slack posts") {
+		t.Fatalf("unexpected zero-post warning: %q", out.String())
+	}
+	out.Reset()
+	err := errors.Join(errors.New("invalid_auth: private-key"), errors.New("xoxb-private\r\nhttps://private.example/test %0Aextra"))
+	warnPerformanceDelivery(cmd, id, notify.Result{}, err, []string{"private-key"})
+	got := out.String()
+	if strings.Count(got, "\n") != 1 || strings.ContainsAny(got, "\r") || strings.Contains(got, "private") || strings.Contains(got, "%0A") || !strings.Contains(got, "could not deliver performance result for run "+id+": invalid_auth") {
+		t.Fatalf("unexpected delivery warning: %q", got)
 	}
 }
