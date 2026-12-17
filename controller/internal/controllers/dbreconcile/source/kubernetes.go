@@ -10,6 +10,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	crsource "sigs.k8s.io/controller-runtime/pkg/source"
 )
 
@@ -24,6 +25,8 @@ type KubernetesSourceOptions struct {
 // and delete events to reconcile requests. mapFunc must not be nil.
 //
 // Namespace and label filtering is applied client-side to each mapped object.
+// predicates run before that filtering, and an event is mapped only when all of
+// them accept it.
 // Configure the manager cache separately when the informer itself must be
 // namespace- or label-scoped.
 func NewKubernetesSource[object client.Object, request comparable](
@@ -31,8 +34,9 @@ func NewKubernetesSource[object client.Object, request comparable](
 	obj object,
 	mapFunc handler.TypedMapFunc[object, request],
 	opts KubernetesSourceOptions,
+	predicates ...predicate.TypedPredicate[object],
 ) crsource.TypedSyncingSource[request] {
-	return crsource.TypedKind(theCache, obj, newKubernetesEventHandler(mapFunc, opts))
+	return crsource.TypedKind(theCache, obj, newKubernetesEventHandler(mapFunc, opts), predicates...)
 }
 
 func newKubernetesEventHandler[object client.Object, request comparable](

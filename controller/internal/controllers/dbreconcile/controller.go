@@ -9,6 +9,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	crsource "sigs.k8s.io/controller-runtime/pkg/source"
 )
@@ -43,4 +44,7 @@ type KubeWatch struct {
 	Namespace     string
 	LabelSelector *metav1.LabelSelector
 	Map           func(context.Context, client.Object) []Key
+	// Predicates filter events before the get passed to Map.
+	// All predicates have to pass. No predicates allow every event.
+	Predicates []predicate.Predicate
 }
