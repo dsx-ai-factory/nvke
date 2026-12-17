@@ -83,7 +83,7 @@ func TestObserverPreservesLastAPIObservationAfterCacheDisconnect(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			server, cached, live := syncedCSRReaders(t, ctx, test.items)
-			database := csrObserverSQLiteDB{DB: db.NewDB(testutil.SetupDB(ctx, t, (*db.Cluster)(nil)))}
+			database := testutil.WithoutRowLocks(db.NewDB(testutil.SetupDB(ctx, t, (*db.Cluster)(nil))))
 			cluster, err := database.CreateCluster(ctx, &db.Cluster{ID: uuid.New(), Name: "observed-cluster"})
 			require.NoError(t, err)
 			mgr := &csrObserverManager{cached: cached, live: live}
@@ -139,7 +139,7 @@ func TestObserverWritesOnlyChangedSnapshotsOrHeartbeats(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			database := csrObserverSQLiteDB{DB: db.NewDB(testutil.SetupDB(ctx, t, (*db.Cluster)(nil)))}
+			database := testutil.WithoutRowLocks(db.NewDB(testutil.SetupDB(ctx, t, (*db.Cluster)(nil))))
 			stored := db.CredentialCSRObservation{ObservedAt: time.Now().UTC().Add(-test.storedAge), Pending: 1, OldestPendingAt: &created}
 			cluster, err := database.CreateCluster(ctx, &db.Cluster{ID: uuid.New(), Name: "observed-cluster", Conditions: db.ClusterConditions{CredentialCSRs: &stored}})
 			require.NoError(t, err)
@@ -165,7 +165,7 @@ func TestObserverWritesOnlyChangedSnapshotsOrHeartbeats(t *testing.T) {
 func TestObserverWriteDoesNotQueueClusterReconciles(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	sqlite := csrObserverSQLiteDB{DB: db.NewDB(testutil.SetupDB(ctx, t, (*db.Cluster)(nil)))}
+	sqlite := testutil.WithoutRowLocks(db.NewDB(testutil.SetupDB(ctx, t, (*db.Cluster)(nil))))
 	wrapper := dbwrapper.New(sqlite, slog.New(slog.DiscardHandler))
 	// Started before the cluster exists, so the source seeds nothing.
 	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[dbreconcile.Key]())
@@ -315,17 +315,4 @@ func (m *csrObserverManager) GetAPIReader() client.Reader { return m.live }
 func (m *csrObserverManager) Add(runnable manager.Runnable) error {
 	m.runnable = runnable
 	return nil
-}
-
-// SQLite supports the real JSON transaction path but does not implement FOR UPDATE.
-type csrObserverSQLiteDB struct{ db.DB }
-
-func (d csrObserverSQLiteDB) RunInTx(ctx context.Context, fn func(context.Context, db.Tx) error) error {
-	return d.DB.RunInTx(ctx, func(ctx context.Context, tx db.Tx) error { return fn(ctx, csrObserverSQLiteTx{Tx: tx}) })
-}
-
-type csrObserverSQLiteTx struct{ db.Tx }
-
-func (t csrObserverSQLiteTx) GetClusterForUpdate(ctx context.Context, id uuid.UUID) (db.Cluster, error) {
-	return t.Tx.GetCluster(ctx, id)
 }
