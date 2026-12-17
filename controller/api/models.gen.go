@@ -853,6 +853,12 @@ type InfraClusterProvider struct {
 	Cluster map[string]interface{} `json:"cluster,omitempty"`
 }
 
+// InfraClusterVIPSource Read the virtual IP from `status.vip.address` of the cluster's infrastructure cluster,
+// the object that the Cluster API `Cluster` names in `spec.infrastructureRef`. NVKE reads
+// the address once the infrastructure is provisioned, before it creates the first
+// control-plane node. The infrastructure provider reserves the address and owns its lifetime.
+type InfraClusterVIPSource = map[string]interface{}
+
 // InfraControlPlaneProvider Infra provider fields for cluster-level control plane configuration. Mutually exclusive with `nico`.
 type InfraControlPlaneProvider struct {
 	// BootstrapFiles Cloud-init write_files entries for CAPI-backed control plane nodes
@@ -920,10 +926,25 @@ type InfraNodeSetProvider struct {
 // KubeVIPLoadBalancer A virtual IP that NVKE uses as the API server endpoint and advertises over
 // BGP with a managed kube-vip instance. This mode has the same behavior as the deprecated
 // `controlPlaneVIP` setting and permits scaling up above one node, upgrades, and node replacement.
+// Set exactly one of `vip` or `vipFrom` during cluster creation.
 type KubeVIPLoadBalancer struct {
 	// Vip IPv4 address of the virtual IP. Must be a routable unicast address, so not loopback, unspecified,
 	// multicast, link-local or broadcast, and must not fall inside the pod or service CIDR.
-	Vip string `json:"vip"`
+	// When the cluster was created with `vipFrom`, this field is empty until NVKE has read the
+	// address from that source, and reports the address afterwards.
+	Vip string `json:"vip,omitempty"`
+
+	// VipFrom Where NVKE reads the virtual IP from when the caller does not supply it.
+	VipFrom *KubeVIPSource `json:"vipFrom,omitempty"`
+}
+
+// KubeVIPSource Where NVKE reads the virtual IP from when the caller does not supply it.
+type KubeVIPSource struct {
+	// InfraCluster Read the virtual IP from `status.vip.address` of the cluster's infrastructure cluster,
+	// the object that the Cluster API `Cluster` names in `spec.infrastructureRef`. NVKE reads
+	// the address once the infrastructure is provisioned, before it creates the first
+	// control-plane node. The infrastructure provider reserves the address and owns its lifetime.
+	InfraCluster InfraClusterVIPSource `json:"infraCluster"`
 }
 
 // LaunchLayerClusterOwner The LaunchLayer identity requests are attributed to.
@@ -1180,6 +1201,7 @@ type LoadBalancer struct {
 	// KubeVIP A virtual IP that NVKE uses as the API server endpoint and advertises over
 	// BGP with a managed kube-vip instance. This mode has the same behavior as the deprecated
 	// `controlPlaneVIP` setting and permits scaling up above one node, upgrades, and node replacement.
+	// Set exactly one of `vip` or `vipFrom` during cluster creation.
 	KubeVIP *KubeVIPLoadBalancer `json:"kubeVIP,omitempty"`
 }
 

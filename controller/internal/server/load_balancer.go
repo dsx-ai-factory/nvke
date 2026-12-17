@@ -17,6 +17,9 @@ Returns how a create request configures the Kubernetes API endpoint. At most one
 If no mode is provided, it is returned as firstMachineIP and the cluster will use the first control-plane node's IP as
 the cluster endpoint.
 
+A kubeVIP mode sets exactly one of vip or vipFrom. With vipFrom the address is not known yet, so it is returned empty
+and the control-plane controller fills it in once the infrastructure cluster publishes it.
+
 A request which sets only the deprecated controlPlaneVIP is returned as loadBalancer.kubeVIP with that address. When
 controlPlaneVIP is sent together with loadBalancer, it must equal the kubeVIP or external mode address and it cannot
 be combined with firstMachineIP.
@@ -55,6 +58,19 @@ func resolveLoadBalancerFromCreateRequest(req *api.CreateClusterRequest) (*api.L
 		out.External = &api.ExternalLoadBalancer{Host: host}
 		endpointAddress = host
 	case requested.KubeVIP != nil:
+		if vipFrom := requested.KubeVIP.VipFrom; vipFrom != nil {
+			if strings.TrimSpace(requested.KubeVIP.Vip) != "" {
+				return nil, errors.New("controlPlaneConfig.loadBalancer.kubeVIP must set exactly one of vip or vipFrom")
+			}
+			if vipFrom.InfraCluster == nil {
+				return nil, errors.New("controlPlaneConfig.loadBalancer.kubeVIP.vipFrom must set infraCluster")
+			}
+			if deprecatedVIP != "" {
+				return nil, errors.New("controlPlaneVIP cannot be combined with controlPlaneConfig.loadBalancer.kubeVIP.vipFrom")
+			}
+			out.KubeVIP = &api.KubeVIPLoadBalancer{VipFrom: &api.KubeVIPSource{InfraCluster: api.InfraClusterVIPSource{}}}
+			return out, nil
+		}
 		vip, err := trimRequiredAddress("controlPlaneConfig.loadBalancer.kubeVIP.vip", requested.KubeVIP.Vip)
 		if err != nil {
 			return nil, err
@@ -106,6 +122,12 @@ func dbLoadBalancerFromAPI(lb *api.LoadBalancer) *db.LoadBalancer {
 	}
 	if lb.KubeVIP != nil {
 		out.KubeVIP = &db.KubeVIPLoadBalancer{VIP: strings.TrimSpace(lb.KubeVIP.Vip)}
+		if vipFrom := lb.KubeVIP.VipFrom; vipFrom != nil {
+			out.KubeVIP.VIPFrom = &db.KubeVIPSource{}
+			if vipFrom.InfraCluster != nil {
+				out.KubeVIP.VIPFrom.InfraCluster = &db.InfraClusterVIPSource{}
+			}
+		}
 	}
 	if lb.FirstMachineIP != nil {
 		out.FirstMachineIP = &db.FirstMachineIPLoadBalancer{}
@@ -123,6 +145,12 @@ func apiLoadBalancerFromDB(lb *db.LoadBalancer) *api.LoadBalancer {
 	}
 	if lb.KubeVIP != nil {
 		out.KubeVIP = &api.KubeVIPLoadBalancer{Vip: lb.KubeVIP.VIP}
+		if vipFrom := lb.KubeVIP.VIPFrom; vipFrom != nil {
+			out.KubeVIP.VipFrom = &api.KubeVIPSource{}
+			if vipFrom.InfraCluster != nil {
+				out.KubeVIP.VipFrom.InfraCluster = api.InfraClusterVIPSource{}
+			}
+		}
 	}
 	if lb.FirstMachineIP != nil {
 		out.FirstMachineIP = &api.FirstMachineIPLoadBalancer{}

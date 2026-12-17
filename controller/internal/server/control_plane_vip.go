@@ -3,10 +3,6 @@
 
 package server
 
-import (
-	"strings"
-)
-
 const (
 	controlPlaneVIPRequiredMessage = "an API endpoint is required to increase desired control-plane capacity above one; " +
 		"recreate the cluster with controlPlaneConfig.loadBalancer.kubeVIP or controlPlaneConfig.loadBalancer.external configured"
@@ -19,22 +15,22 @@ const (
 
 // validateControlPlaneCapacityChange lets existing no-VIP clusters keep or reduce capacity,
 // but rejects growth beyond one control-plane node unless the dev override is enabled.
-func (s *clusterService) validateControlPlaneCapacityChange(controlPlaneVIP string, current, desired int) error {
-	if !s.allowControlPlaneWithoutVIP && strings.TrimSpace(controlPlaneVIP) == "" && desired > 1 && desired > current {
+func (s *clusterService) validateControlPlaneCapacityChange(hasStableEndpoint bool, current, desired int) error {
+	if !s.allowControlPlaneWithoutVIP && !hasStableEndpoint && desired > 1 && desired > current {
 		return newBadRequestErrorf("%s", controlPlaneVIPRequiredMessage)
 	}
 	return nil
 }
 
-func (s *clusterService) validateControlPlaneUpgrade(controlPlaneVIP string) error {
-	if !s.allowControlPlaneWithoutVIP && strings.TrimSpace(controlPlaneVIP) == "" {
+func (s *clusterService) validateControlPlaneUpgrade(hasStableEndpoint bool) error {
+	if !s.allowControlPlaneWithoutVIP && !hasStableEndpoint {
 		return newBadRequestErrorf("%s", controlPlaneVIPUpgradeMessage)
 	}
 	return nil
 }
 
-func (s *clusterService) validateControlPlaneRollout(controlPlaneVIP string, rolloutRequired bool) error {
-	if !s.allowControlPlaneWithoutVIP && strings.TrimSpace(controlPlaneVIP) == "" && rolloutRequired {
+func (s *clusterService) validateControlPlaneRollout(hasStableEndpoint, rolloutRequired bool) error {
+	if !s.allowControlPlaneWithoutVIP && !hasStableEndpoint && rolloutRequired {
 		return newBadRequestErrorf("%s", controlPlaneVIPRolloutMessage)
 	}
 	return nil

@@ -23,6 +23,7 @@ func TestControlPlaneReplacementBlocked(t *testing.T) {
 		{name: "no endpoint", want: true},
 		{name: "no endpoint with the development override", allowNoVIP: true},
 		{name: "kubeVIP", loadBalancer: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.10"}}},
+		{name: "kubeVIP whose address is not read from its source yet", loadBalancer: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIPFrom: &db.KubeVIPSource{InfraCluster: &db.InfraClusterVIPSource{}}}}},
 		{name: "external", loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "10.0.0.20"}}},
 		{name: "firstMachineIP", loadBalancer: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}}, want: true},
 		{name: "the deprecated column alone", legacyVIP: "10.0.0.10", want: true},

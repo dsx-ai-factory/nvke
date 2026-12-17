@@ -106,6 +106,28 @@ func TestGetAPIEndpointFromCreateRequest(t *testing.T) {
 			wantErr: "controlPlaneConfig.loadBalancer.external.host must not be empty",
 		},
 		{
+			name: "kubeVIP vipFrom has no address yet",
+			req:  lbRequest(&api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{VipFrom: &api.KubeVIPSource{InfraCluster: api.InfraClusterVIPSource{}}}}, ""),
+		},
+		{
+			name: "kubeVIP with both vip and vipFrom",
+			req: lbRequest(&api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{
+				Vip:     "172.31.0.12",
+				VipFrom: &api.KubeVIPSource{InfraCluster: api.InfraClusterVIPSource{}},
+			}}, ""),
+			wantErr: "controlPlaneConfig.loadBalancer.kubeVIP must set exactly one of vip or vipFrom",
+		},
+		{
+			name:    "kubeVIP vipFrom without a source",
+			req:     lbRequest(&api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{VipFrom: &api.KubeVIPSource{}}}, ""),
+			wantErr: "controlPlaneConfig.loadBalancer.kubeVIP.vipFrom must set infraCluster",
+		},
+		{
+			name:    "kubeVIP vipFrom with controlPlaneVIP",
+			req:     lbRequest(&api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{VipFrom: &api.KubeVIPSource{InfraCluster: api.InfraClusterVIPSource{}}}}, "172.31.0.10"),
+			wantErr: "controlPlaneVIP cannot be combined with controlPlaneConfig.loadBalancer.kubeVIP.vipFrom",
+		},
+		{
 			name:    "whitespace-only kubeVIP vip",
 			req:     lbRequest(&api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{Vip: "  "}}, ""),
 			wantErr: "controlPlaneConfig.loadBalancer.kubeVIP.vip must not be empty",
@@ -147,6 +169,11 @@ func TestDBLoadBalancerFromAPI(t *testing.T) {
 			want: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "172.31.0.12"}},
 		},
 		{
+			name: "kubeVIP vipFrom",
+			in:   &api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{VipFrom: &api.KubeVIPSource{InfraCluster: api.InfraClusterVIPSource{}}}},
+			want: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIPFrom: &db.KubeVIPSource{InfraCluster: &db.InfraClusterVIPSource{}}}},
+		},
+		{
 			name: "firstMachineIP",
 			in:   &api.LoadBalancer{FirstMachineIP: &api.FirstMachineIPLoadBalancer{}},
 			want: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}},
@@ -180,6 +207,22 @@ func TestAPILoadBalancerFromDB(t *testing.T) {
 			name: "kubeVIP",
 			in:   &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "172.31.0.12"}},
 			want: &api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{Vip: "172.31.0.12"}},
+		},
+		{
+			name: "kubeVIP vipFrom before the address is read",
+			in:   &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIPFrom: &db.KubeVIPSource{InfraCluster: &db.InfraClusterVIPSource{}}}},
+			want: &api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{VipFrom: &api.KubeVIPSource{InfraCluster: api.InfraClusterVIPSource{}}}},
+		},
+		{
+			name: "kubeVIP vipFrom after the address is read",
+			in: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{
+				VIP:     "172.31.0.12",
+				VIPFrom: &db.KubeVIPSource{InfraCluster: &db.InfraClusterVIPSource{}},
+			}},
+			want: &api.LoadBalancer{KubeVIP: &api.KubeVIPLoadBalancer{
+				Vip:     "172.31.0.12",
+				VipFrom: &api.KubeVIPSource{InfraCluster: api.InfraClusterVIPSource{}},
+			}},
 		},
 		{
 			name: "firstMachineIP",
