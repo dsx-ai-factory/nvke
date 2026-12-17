@@ -102,6 +102,10 @@ type FakeClient struct {
 	// GetKubeadmStatusHook, when set, produces the response for GetKubeadmStatus.
 	// Without it the fake reports an empty status.
 	GetKubeadmStatusHook func(ctx context.Context, node db.Node) (*nvkeproto.KubeadmStatusResponse, error)
+
+	// ReconfigureNodeAgentArgsHook produces the response for that RPC. Like the
+	// spire hooks above it records no calls; a hook that needs to must synchronize itself.
+	ReconfigureNodeAgentArgsHook func(ctx context.Context, node db.Node, args []string) (*nvkeproto.ReconfigureNodeAgentArgsResponse, error)
 }
 
 func (f *FakeClient) GetEtcdEncryptionKeyIdentity(_ context.Context, node db.Node, digest string) (string, error) {
@@ -349,6 +353,14 @@ func (f *FakeClient) ReconfigureSpireAgent(ctx context.Context, node db.Node, re
 		return nil, errors.New("ReconfigureSpireAgentHook is nil")
 	}
 	return f.ReconfigureSpireAgentHook(ctx, node, req)
+}
+
+// ReconfigureNodeAgentArgs implements agent.Client through ReconfigureNodeAgentArgsHook.
+func (f *FakeClient) ReconfigureNodeAgentArgs(ctx context.Context, node db.Node, args []string) (*nvkeproto.ReconfigureNodeAgentArgsResponse, error) {
+	if f.ReconfigureNodeAgentArgsHook == nil {
+		return nil, errors.New("ReconfigureNodeAgentArgsHook is nil")
+	}
+	return f.ReconfigureNodeAgentArgsHook(ctx, node, args)
 }
 
 // GetSpireAgentStatus implements agent.Client through GetSpireAgentStatusHook.
