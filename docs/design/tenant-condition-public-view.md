@@ -100,7 +100,7 @@ Operators see the new reasons too. Automation that tests for `reason == Reconcil
 
 ### Node-pool errors: by text, one line at a time
 
-`NodePoolsReconciled` holds every pool's errors in one message, one line per error, under one reason, so one reason can't describe each pool. The public view splits the message into lines, matches each line, prefixes the result with "Node pool {nodePool}:" and joins the lines.
+`NodePoolsReconciled` holds every pool's errors in one message, one line per error, under one reason, so one reason can't describe each pool. The public view splits the message into lines, matches each line, prefixes the result with "Node pool `{nodePool}`:" and joins the lines.
 
 Today a pool's update error and node-profile error are joined first and wrapped with `reconcile node pool %q:` after, so only the first line names the pool. The reconciler will wrap each error with the pool name before joining. Operators reading `NodePoolsReconciled` then see each line's pool too.
 
@@ -165,7 +165,7 @@ The public view hides `NVKEControllerControlPlaneUpgrading` and `NVKEControllerC
 | Where | The cluster |
 | True when | Either source condition is True |
 | False when | Both are False or absent |
-| Message when True | "Upgrading the control plane to Kubernetes {version}." while the Kubernetes version changes, with `{version}` from the cluster's resolved release; otherwise "Replacing the control-plane nodes." |
+| Message when True | "Upgrading the control plane to Kubernetes `{version}`." while the Kubernetes version changes, with `{version}` from the cluster's resolved release; otherwise "Replacing the control-plane nodes." |
 | Effect on `Ready` and `Available` | None |
 
 It reports every control-plane update, whoever caused it: a tenant's change, a newer release the operator published to the tenant's channel, or an operator's node-image change. The NVKE controller doesn't record the cause, and an operator-caused upgrade is already visible to the tenant through `current_release`. Messages don't mention a cause.
@@ -223,19 +223,19 @@ Shown as they are: "Not yet provisioned", "Starting provisioning", "Waiting for 
 |---|---|---|
 | Not reported yet | `ConfigurationPending` | Cluster configuration has not been processed yet |
 | Infrastructure template missing, empty or invalid | `ServiceConfigurationError` | The cluster can't be configured because of a service configuration problem. It is retried automatically. If it doesn't resolve, contact your operator for support. |
-| Requested channel version doesn't parse | `InvalidReleaseVersion` | Release version {version} is not a valid version. Set `release.channel.version` to a version such as 1.36, or leave it empty to follow the channel. |
-| Release channel not found | `ReleaseChannelNotFound` | Release channel {channel} does not exist. Choose a channel from `/v1/cluster-release-channels`. |
-| No release in the channel qualifies for the version | `ReleaseNotAvailable` | Release channel {channel} has no available release for version {version}. Choose another version or channel, or contact your operator. |
-| Channel's version list misconfigured | `ReleaseUnavailable` | Channel {channel} can't be used right now: its list of versions is misconfigured. Choose another channel or version, or contact your operator to fix the channel. |
-| Channel lists a release that doesn't exist | `ReleaseUnavailable` | The release selected from channel {channel} can't be used right now: the channel lists a release that doesn't exist. Choose another channel or version, or contact your operator to fix the channel. |
-| Release without an exact Kubernetes version | `ReleaseUnavailable` | The release selected from channel {channel} can't be used right now: it doesn't specify an exact Kubernetes version. Choose another channel or version, or contact your operator to fix this release. |
-| Release's machine image not found | `ReleaseUnavailable` | The release selected from channel {channel} can't be used right now: its machine image isn't available. Choose another channel or version, or contact your operator to fix this release. |
-| Release's node setup can't be rendered | `ReleaseUnavailable` | The release selected from channel {channel} can't be used right now: its node setup configuration is invalid. Choose another channel or version, or contact your operator to fix this release. |
-| Control-plane class not found | `ControlPlaneClassNotFound` | Control-plane class {controlPlaneClass} does not exist. Choose a class from `/v1/control-plane-classes`. |
-| Control-plane class without replicas | `ControlPlaneClassMisconfigured` | Control-plane class {controlPlaneClass} can't be used right now: it is misconfigured. Choose another class, or contact your operator to fix it. |
+| Requested channel version doesn't parse | `InvalidReleaseVersion` | Release version `{version}` is not a valid version. Set `release.channel.version` to a version such as 1.36, or leave it empty to follow the channel. |
+| Release channel not found | `ReleaseChannelNotFound` | Release channel `{channel}` does not exist. Choose a channel from `/v1/cluster-release-channels`. |
+| No release in the channel qualifies for the version | `ReleaseNotAvailable` | Release channel `{channel}` has no available release for version `{version}`. Choose another version or channel, or contact your operator. |
+| Channel's version list misconfigured | `ReleaseUnavailable` | Channel `{channel}` can't be used right now: its list of versions is misconfigured. Choose another channel or version, or contact your operator to fix the channel. |
+| Channel lists a release that doesn't exist | `ReleaseUnavailable` | The release selected from channel `{channel}` can't be used right now: the channel lists a release that doesn't exist. Choose another channel or version, or contact your operator to fix the channel. |
+| Release without an exact Kubernetes version | `ReleaseUnavailable` | The release selected from channel `{channel}` can't be used right now: it doesn't specify an exact Kubernetes version. Choose another channel or version, or contact your operator to fix this release. |
+| Release's machine image not found | `ReleaseUnavailable` | The release selected from channel `{channel}` can't be used right now: its machine image isn't available. Choose another channel or version, or contact your operator to fix this release. |
+| Release's node setup can't be rendered | `ReleaseUnavailable` | The release selected from channel `{channel}` can't be used right now: its node setup configuration is invalid. Choose another channel or version, or contact your operator to fix this release. |
+| Control-plane class not found | `ControlPlaneClassNotFound` | Control-plane class `{controlPlaneClass}` does not exist. Choose a class from `/v1/control-plane-classes`. |
+| Control-plane class without replicas | `ControlPlaneClassMisconfigured` | Control-plane class `{controlPlaneClass}` can't be used right now: it is misconfigured. Choose another class, or contact your operator to fix it. |
 | Custom authentication requested | `InvalidSpec` | Custom authentication is not supported; remove `authentication`. |
-| Network ranges other than one IPv4 pod and one IPv4 service range | `InvalidClusterNetwork` | Cluster network: exactly one IPv4 {pod or service} CIDR is required. |
-| Network range not a valid IPv4 CIDR | `InvalidClusterNetwork` | Cluster network: the {pod or service} range must be a valid IPv4 CIDR. |
+| Network ranges other than one IPv4 pod and one IPv4 service range | `InvalidClusterNetwork` | Cluster network: exactly one IPv4 `{pod or service}` CIDR is required. |
+| Network range not a valid IPv4 CIDR | `InvalidClusterNetwork` | Cluster network: the `{pod or service}` range must be a valid IPv4 CIDR. |
 | Backend cluster deleting while the cluster isn't | `InfrastructureRemoved` | The cluster's infrastructure is being removed by the service. Contact your operator for support. |
 | A required backend name or ID missing, or a UID not persisted | `InternalServiceError` | An internal service error occurred. Contact your operator for support. |
 | Catalogue object read failure other than not found; NVKE controller 5xx, timeout, cancellation, unreadable response or 404 | `TemporaryError` | A temporary internal server error occurred. It is retried automatically. If it doesn't resolve, contact your operator for support. |
@@ -245,15 +245,15 @@ An NVKE controller 404 reaches a condition only when an object disappears betwee
 
 ### Node-pool errors
 
-Every line starts with "Node pool {nodePool}:".
+Every line starts with "Node pool `{nodePool}`:".
 
 | Error | Public reason | Public message after the prefix |
 |---|---|---|
 | Not reported yet | `ConfigurationPending` | Node pool configuration has not been processed yet (no prefix) |
-| Node profile not found | `NodeProfileNotFound` | node profile {nodeProfile} does not exist. Choose a profile from `/v1/node-profiles`. |
-| Node profile deprecated | `NodeProfileDeprecated` | node profile {nodeProfile} is deprecated and can't be selected. Choose another profile. |
-| Node profile published by more than one NodeProfile | `NodeProfileCatalogError` | node profile {nodeProfile} can't be used right now: it is misconfigured. Choose another profile, or contact your operator to fix it. |
-| Node profile's machine image not found | `NodeProfileCatalogError` | node profile {nodeProfile} can't be used right now: its machine image isn't available. Choose another profile, or contact your operator to fix it. |
+| Node profile not found | `NodeProfileNotFound` | node profile `{nodeProfile}` does not exist. Choose a profile from `/v1/node-profiles`. |
+| Node profile deprecated | `NodeProfileDeprecated` | node profile `{nodeProfile}` is deprecated and can't be selected. Choose another profile. |
+| Node profile published by more than one NodeProfile | `NodeProfileCatalogError` | node profile `{nodeProfile}` can't be used right now: it is misconfigured. Choose another profile, or contact your operator to fix it. |
+| Node profile's machine image not found | `NodeProfileCatalogError` | node profile `{nodeProfile}` can't be used right now: its machine image isn't available. Choose another profile, or contact your operator to fix it. |
 | Invalid replicas | `InvalidNodePoolSpec` | replicas must be zero or greater |
 | Invalid rollout settings | `InvalidNodePoolSpec` | The reconciler's sentence as it is: it names only spec fields |
 | Node-pool template missing or invalid | `ServiceConfigurationError` | it can't be configured because of a service configuration problem. It is retried automatically. If it doesn't resolve, contact your operator for support. |
