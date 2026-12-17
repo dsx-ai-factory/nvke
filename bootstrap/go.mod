@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/dsx-ai-factory/nvke/tools v0.0.0-20261216222331-5f005b24afb8
-	github.com/onsi/ginkgo/v2 v2.36.0
+	github.com/onsi/ginkgo/v2 v2.37.0
 	github.com/onsi/gomega v1.45.0
 	k8s.io/api v0.37.4
 	k8s.io/apiextensions-apiserver v0.37.4
