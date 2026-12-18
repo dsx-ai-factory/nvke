@@ -214,19 +214,46 @@ func TestUnit_HostPort(t *testing.T) {
 }
 
 func TestClusterAgentJWT(t *testing.T) {
+	const nodeID = "11111111-2222-4333-8444-555555555555"
 	id := externalPKITestClusterID
-	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"spiffe://example.test/tenant/t1/service/cp-node-agent/cluster/` + id + `/bm/node"}`))
-	token := "header." + claims + ".signature"
-	raw, err := json.Marshal([]any{map[string]any{"svids": []any{map[string]string{"svid": token}}}, map[string]any{"bundles": map[string]any{}}})
-	require.NoError(t, err)
-	got, err := clusterAgentJWT(raw, id)
-	require.NoError(t, err)
-	require.Equal(t, token, got)
-	got, err = clusterAgentJWT(raw, "another-cluster")
-	require.Error(t, err)
-	require.Empty(t, got)
-	require.NotContains(t, err.Error(), token)
-	_, err = clusterAgentJWT([]byte("malformed credential response"), id)
+	// CAPD uses the non-TLS-JWT identity produced by ClusterScopedNodeAgentID.
+	native := "spiffe://example.test/cp-node-agent/cluster/" + id + "/bm/" + nodeID
+	tokenFor := func(subject string) string {
+		claims, err := json.Marshal(map[string]string{"sub": subject})
+		require.NoError(t, err)
+		return "header." + base64.RawURLEncoding.EncodeToString(claims) + ".signature"
+	}
+	for _, tt := range []struct {
+		name    string
+		subject string
+		want    bool
+	}{
+		{name: "CAPD native cluster identity", subject: native, want: true},
+		{name: "another cluster", subject: "spiffe://example.test/cp-node-agent/cluster/another-cluster/bm/" + nodeID},
+		{name: "legacy host identity", subject: "spiffe://example.test/host/" + nodeID},
+		{name: "tenant exchange input is not the CAPD identity", subject: "spiffe://example.test/tenant/t1/service/cp-node-agent/cluster/" + id + "/bm/" + nodeID},
+		{name: "missing node", subject: "spiffe://example.test/cp-node-agent/cluster/" + id + "/bm/"},
+		{name: "extra path", subject: native + "/other"},
+		{name: "nested service path", subject: "spiffe://example.test/other/cp-node-agent/cluster/" + id + "/bm/" + nodeID},
+		{name: "wrong scheme", subject: "https://example.test/cp-node-agent/cluster/" + id + "/bm/" + nodeID},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			token := tokenFor(tt.subject)
+			// SPIRE's CLI prints the SVID response and JWT bundles as an array.
+			raw, err := json.Marshal([]any{map[string]any{"svids": []any{map[string]string{"svid": token}}}, map[string]any{"bundles": map[string]any{}}})
+			require.NoError(t, err)
+			got, err := clusterAgentJWT(raw, id)
+			if tt.want {
+				require.NoError(t, err)
+				require.Equal(t, token, got)
+			} else {
+				require.Error(t, err)
+				require.Empty(t, got)
+				require.NotContains(t, err.Error(), token)
+			}
+		})
+	}
+	_, err := clusterAgentJWT([]byte("malformed credential response"), id)
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "malformed credential response")
 }

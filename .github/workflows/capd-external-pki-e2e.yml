@@ -9,8 +9,8 @@
 # SPIRE JWT-SVIDs while the controller's identity is exchanged, and a JWT auth
 # mount trusts one issuer.
 #
-# Vetted pull requests run through copy-pr-bot mirror branches, as in CAPD
-# E2E. Main, scheduled and manual runs use the same success-criteria suite.
+# Pull requests do not run this lane: it runs on main, on a schedule and on
+# demand, so a break still surfaces without a 16-CPU runner per pull request.
 
 name: CAPD external PKI E2E
 
@@ -18,7 +18,6 @@ on:
   push:
     branches:
       - main
-      - "pull-request/[0-9]+"
     paths:
       - "controller/**"
       # Unrelated controller subtrees: dedicated CI lanes or local dev helpers.
@@ -54,8 +53,6 @@ on:
       - make/tool-versions.mk
       - .github/workflows/capd-external-pki-e2e.yml
       - .github/workflows/backend-e2e.yml
-      - .github/workflows/e2e-pr-path-filter.yml
-      - hack/e2e-path-filter.py
       # Installs the pinned kind and kubectl the suite runs on.
       - .github/actions/setup-kind/**
   # Twice a day, like every other e2e lane. A schedule ignores the paths above,
@@ -73,17 +70,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  changes:
-    uses: ./.github/workflows/e2e-pr-path-filter.yml
-    permissions:
-      contents: read
-      pull-requests: read
-
   # One architecture: nothing in the signing path differs between them.
   # Fault scenarios are serial because they seal the shared test backend.
   capd-external-pki:
-    needs: changes
-    if: needs.changes.outputs.run_e2e == 'true'
     uses: ./.github/workflows/backend-e2e.yml
     permissions:
       contents: read

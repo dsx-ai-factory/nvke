@@ -15,6 +15,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/url"
 	"os/exec"
 	"strings"
 	"time"
@@ -89,7 +90,16 @@ func clusterAgentJWT(raw []byte, clusterID string) (string, error) {
 			var claims struct {
 				Sub string `json:"sub"`
 			}
-			if json.Unmarshal(raw, &claims) == nil && strings.Contains(claims.Sub, "/service/cp-node-agent/cluster/"+clusterID+"/bm/") {
+			if json.Unmarshal(raw, &claims) != nil {
+				continue
+			}
+			subject, err := url.Parse(claims.Sub)
+			if err != nil || subject.Scheme != "spiffe" || subject.Host == "" || subject.RawQuery != "" || subject.Fragment != "" {
+				continue
+			}
+			// CAPD uses the native identity, without the TLS-JWT tenant/service prefix.
+			path := strings.Split(subject.Path, "/")
+			if len(path) == 6 && path[1] == "cp-node-agent" && path[2] == "cluster" && path[3] == clusterID && path[4] == "bm" && path[5] != "" {
 				return svid.SVID, nil
 			}
 		}
