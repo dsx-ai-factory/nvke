@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Combined installation. Replace infrastructure templates for your provider.
+# Runtime-local templates, also used with remote-controller-values.yaml.
+# Replace infrastructure templates for your provider.
 manager:
   infrastructureTemplateConfigMap: infra-templates
   nvkeController:

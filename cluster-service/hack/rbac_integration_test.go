@@ -101,9 +101,6 @@ func TestChartRBACAuthorization(t *testing.T) {
 	}
 	for component := range identities {
 		for _, resource := range []string{"secrets", "configmaps"} {
-			if component == "manager" && resource == "configmaps" {
-				continue
-			}
 			checks = append(checks, permissionCheck{
 				component, "", resource, "org-a", "private", "get list watch create patch update delete", false,
 			})

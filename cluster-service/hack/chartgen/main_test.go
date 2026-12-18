@@ -137,7 +137,7 @@ func changeCanonicalSources(t *testing.T, omitEnv bool) {
 	manager["envFrom"] = []any{map[string]any{"configMapRef": map[string]any{"name": "source-env-settings"}}}
 	args, _, _ := unstructured.NestedSlice(manager, "args")
 	manager["args"] = append(args, "--nvke-controller-endpoint=https://source.invalid/api",
-		"--infra-template-configmap", "source-template")
+		"--infra-template-dir", "source-template")
 
 	if err := unstructured.SetNestedField(manager, int64(37), "readinessProbe", "initialDelaySeconds"); err != nil {
 		t.Fatal(err)
@@ -219,7 +219,7 @@ func TestFilterManagerArgs(t *testing.T) {
 			[]string{"--leader-elect", "--zap-log-level=debug"}, false},
 		{"inline references", []string{"--kubeconfig=/tmp/config", "--context=state",
 			"--leader-election-namespace=state", "--nvke-controller-endpoint=http://source.invalid",
-			"--nvke-controller-token-file=/tmp/token", "--infra-template-configmap=source"}, []string{}, false},
+			"--nvke-controller-token-file=/tmp/token", "--infra-template-dir=source"}, []string{}, false},
 		{"split reference", []string{"--nvke-controller-endpoint", "http://source.invalid", "--leader-elect"},
 			[]string{"--leader-elect"}, false},
 		{"ordinary value", []string{"--namespace", "context", "--leader-elect"},

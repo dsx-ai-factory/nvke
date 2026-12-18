@@ -112,6 +112,9 @@ func customize(chart string) error {
 	}
 	s := string(data)
 	replacements := [][2]string{
+		{"        kubectl.kubernetes.io/default-container: manager", "        kubectl.kubernetes.io/default-container: manager\n{{ include \"cluster-service.infraTemplateChecksum\" . }}"},
+		{"        - mountPath: /etc/cluster-service-infra\n          name: infrastructure-templates\n          readOnly: true\n", ""},
+		{"      - configMap:\n          name: infra-templates\n        name: infrastructure-templates\n", ""},
 		{"automountServiceAccountToken: false",
 			"automountServiceAccountToken: {{ eq .Values.manager.stateAccess.mode \"inCluster\" }}"},
 		{"        {{- range .Values.manager.args }}\n        - {{ . }}\n        {{- end }}",
@@ -254,7 +257,7 @@ func customizeValues(path string) error {
 // filterManagerArgs leaves connection and election settings to named chart inputs.
 func filterManagerArgs(args []string) ([]string, error) {
 	return filterNamedArgs(args, "kubeconfig", "context", "leader-election-namespace",
-		"nvke-controller-endpoint", "nvke-controller-token-file", "infra-template-configmap")
+		"nvke-controller-endpoint", "nvke-controller-token-file", "infra-template-dir", "infra-template-configmap")
 }
 
 func filterNamedArgs(args []string, owned ...string) ([]string, error) {

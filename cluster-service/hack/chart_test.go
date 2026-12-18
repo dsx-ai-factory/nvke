@@ -186,7 +186,11 @@ func TestChartModes(t *testing.T) {
 			manager := containers[0].(map[string]any)
 			mounts, _, _ := unstructured.NestedSlice(manager, "volumeMounts")
 			volumes, _, _ := unstructured.NestedSlice(pod, "volumes")
-			if (len(mounts) == 1) != tc.remote || (len(volumes) == 1) != tc.remote {
+			wantVolumes := 1
+			if tc.remote {
+				wantVolumes++
+			}
+			if len(mounts) != wantVolumes || len(volumes) != wantVolumes {
 				t.Fatalf("wrong kubeconfig mounts: %v %v", mounts, volumes)
 			}
 			args, _, _ := unstructured.NestedStringSlice(manager, "args")
@@ -200,7 +204,7 @@ func TestChartModes(t *testing.T) {
 				t.Fatalf("wrong kubeconfig arguments: %v", args)
 			}
 			if tc.remote {
-				secret := volumes[0].(map[string]any)["secret"].(map[string]any)
+				secret := volumes[1].(map[string]any)["secret"].(map[string]any)
 				if secret["secretName"] != "client" {
 					t.Fatalf("wrong Secret: %v", secret)
 				}
@@ -825,7 +829,7 @@ func TestChartExistingManagerIdentity(t *testing.T) {
 func TestChartOwnedFlags(t *testing.T) {
 	for _, name := range []string{
 		"leader-election-namespace", "nvke-controller-endpoint", "nvke-controller-token-file",
-		"infra-template-configmap", "kubeconfig", "context",
+		"infra-template-dir", "infra-template-configmap", "kubeconfig", "context",
 	} {
 		for _, prefix := range []string{"-", "--"} {
 			t.Run(prefix+name, func(t *testing.T) {
@@ -1077,5 +1081,51 @@ func TestChartNumericNamespaces(t *testing.T) {
 		if len(namespaces) != 1 || namespaces["123"] != 1 {
 			t.Fatalf("%s namespaces changed: %v", kind, namespaces)
 		}
+	}
+}
+
+func TestChartMountedInfrastructureTemplate(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		t.Run(fmt.Sprint(remote), func(t *testing.T) {
+			values := fmt.Sprintf(`{
+    "state":{"enabled":%t,"namespace":"state","configMaps":[{"name":"infra","namespace":"runtime","data":{"clusterTmpl":"first"}}]},
+    "manager":{"infrastructureTemplateConfigMap":"infra","stateNamespace":"state",
+      "stateAccess":{"mode":%q,"kubeconfigSecret":{"name":"client","key":"config"}}}
+   }`, !remote, map[bool]string{false: "inCluster", true: "remote"}[remote])
+			objects, output, err := renderChart(t, values)
+			if err != nil {
+				t.Fatalf("render: %v\n%s", err, output)
+			}
+			if len(objectsOfKind(objects, "ConfigMap")) != 1 {
+				t.Fatal("runtime template not delivered")
+			}
+			deployment := objectsOfKind(objects, "Deployment")[0]
+			containers, _, _ := unstructured.NestedSlice(deployment.Object, "spec", "template", "spec", "containers")
+			args, _, _ := unstructured.NestedStringSlice(containers[0].(map[string]any), "args")
+			if !strings.Contains(strings.Join(args, " "), "--infra-template-dir=/etc/cluster-service-infra") {
+				t.Fatal(args)
+			}
+			volumes, _, _ := unstructured.NestedSlice(deployment.Object, "spec", "template", "spec", "volumes")
+			found := false
+			for _, raw := range volumes {
+				volume := raw.(map[string]any)
+				if volume["name"] == "infrastructure-templates" {
+					name, _, _ := unstructured.NestedString(volume, "configMap", "name")
+					found = name == "infra"
+				}
+			}
+			if !found {
+				t.Fatal("template ConfigMap is not mounted")
+			}
+			checksum, _, _ := unstructured.NestedString(deployment.Object, "spec", "template", "metadata", "annotations", "checksum/infrastructure-template")
+			changed, output, err := renderChart(t, strings.Replace(values, `"first"`, `"second"`, 1))
+			if err != nil {
+				t.Fatalf("render changed template: %v\n%s", err, output)
+			}
+			next, _, _ := unstructured.NestedString(objectsOfKind(changed, "Deployment")[0].Object, "spec", "template", "metadata", "annotations", "checksum/infrastructure-template")
+			if checksum == "" || checksum == next {
+				t.Fatal("template update does not trigger a rollout")
+			}
+		})
 	}
 }

@@ -53,7 +53,7 @@ func main() {
 	var enableHTTP2 bool
 	var metricsCertPath, metricsCertName, metricsCertKey string
 	var nvkeControllerEndpoint, nvkeControllerTokenFile string
-	var infraTemplateConfigMapName string
+	var infraTemplateDirectory string
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metric endpoint binds to; 0 disables it.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -92,10 +92,10 @@ func main() {
 	)
 
 	flag.StringVar(
-		&infraTemplateConfigMapName,
-		"infra-template-configmap",
-		"",
-		"ConfigMap name for the infrastructure request body template",
+		&infraTemplateDirectory,
+		"infra-template-dir",
+		"/etc/cluster-service-infra",
+		"Directory containing clusterTmpl, controlplaneTmpl and nodepoolTmpl",
 	)
 
 	zapOpts := zap.Options{}
@@ -127,14 +127,9 @@ func main() {
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 
-	if infraTemplateConfigMapName == "" {
-		setupLog.Error(nil, "--infra-template-configmap is required")
-		os.Exit(1)
-	}
-
-	controllerNamespace := os.Getenv("POD_NAMESPACE")
-	if controllerNamespace == "" {
-		setupLog.Error(nil, "POD_NAMESPACE is required")
+	infraTemplates, err := controllers.LoadInfrastructureTemplates(infraTemplateDirectory)
+	if err != nil {
+		setupLog.Error(err, "load infrastructure templates")
 		os.Exit(1)
 	}
 
@@ -165,10 +160,9 @@ func main() {
 	ctx := ctrl.SetupSignalHandler()
 
 	if err := (&controllers.NVKEClusterReconciler{
-		Client:                     mgr.GetClient(),
-		NVKEController:             nvkeControllerClient,
-		InfraTemplateConfigMapName: infraTemplateConfigMapName,
-		ControllerNamespace:        controllerNamespace,
+		Client:                  mgr.GetClient(),
+		NVKEController:          nvkeControllerClient,
+		InfrastructureTemplates: infraTemplates,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "NVKECluster")
 		os.Exit(1)

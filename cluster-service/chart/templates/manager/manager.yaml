@@ -36,6 +36,7 @@ spec:
     metadata:
       annotations:
         kubectl.kubernetes.io/default-container: manager
+{{ include "cluster-service.infraTemplateChecksum" . }}
         {{- with .Values.manager.pod }}
         {{- with .annotations }}
         {{- with omit . "kubectl.kubernetes.io/default-container" }}
