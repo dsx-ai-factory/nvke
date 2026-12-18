@@ -1250,11 +1250,20 @@ if [[ "${NICO_PROVIDER_ENABLED}" == true ]]; then
   tilt_exec=runner_exec_detached
   tilt_mode=up
 fi
+# Authorization only where the filter selects the authz specs: the CAPD and NICo
+# full runs when they fall back to Tilt. The deploy path's controller overlay
+# turns it on itself. An authz not preceded by ! counts as selecting them.
+tilt_authz_enabled=false
+authz_selected='(^|[^!])authz'
+if [[ "${NKE_E2E_LABEL_FILTER:-}" =~ ${authz_selected} ]]; then
+  tilt_authz_enabled=true
+fi
 "${tilt_exec}" env \
   KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME}" \
   NVKE_CONTROLLER_PROFILES_PRELOADED=true \
   TENANT_ACCESS_ENABLED=true \
   NKE_OIDC_AUTH_ENABLED=true \
+  NKE_AUTHZ_ENABLED="${tilt_authz_enabled}" \
   DGXC_TENANT_USER=capd-e2e \
   DGXC_TENANT_PASSWORD=example-password \
   CNPG_SUPERUSER_PASSWORD=example-password \

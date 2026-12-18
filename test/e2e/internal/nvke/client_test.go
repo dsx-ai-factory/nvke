@@ -104,3 +104,52 @@ func TestListExpectedNodesLeavesOutSkippedNodes(t *testing.T) {
 	t.Log("Testing: every row counts, as before any early replacement")
 	require.ErrorContains(t, err, `controller node pool "workers" reports 3 nodes; want 2`)
 }
+
+func TestExplainAuthzRefusals(t *testing.T) {
+	tests := []struct {
+		name       string
+		status     int
+		body       string
+		wantStatus string
+	}{
+		{
+			name:       "authorization's 403 names the grant",
+			status:     http.StatusForbidden,
+			body:       `{"message":"Not authorized"}`,
+			wantStatus: authzRefusedStatus,
+		},
+		{
+			name:       "authentication's 403 is left alone",
+			status:     http.StatusForbidden,
+			body:       `{"message":"Not admitted"}`,
+			wantStatus: "403 Forbidden",
+		},
+		{
+			name:       "a 404 is left alone",
+			status:     http.StatusNotFound,
+			body:       `{"message":"Not authorized"}`,
+			wantStatus: "404 Not Found",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer server.Close()
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, http.NoBody)
+			require.NoError(t, err)
+			resp, err := explainAuthzRefusals(server.Client()).Do(req)
+			require.NoError(t, err)
+			defer func() { _ = resp.Body.Close() }()
+
+			require.Equal(t, tt.wantStatus, resp.Status)
+			require.Equal(t, tt.status, resp.StatusCode)
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			require.Equal(t, tt.body, string(body), "the body must reach the caller unchanged")
+		})
+	}
+}

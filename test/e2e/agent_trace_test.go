@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -19,7 +18,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/dsx-ai-factory/nvke/test/e2e/internal/controller"
 	"github.com/dsx-ai-factory/nvke/test/e2e/internal/kube"
 )
 
@@ -61,42 +59,19 @@ func validateAgentTracePostCreate(test *tenantTest) {
 }
 
 func controllerWorkflowTraceID(ctx context.Context, clientset kubernetes.Interface, workflowID string) (string, error) {
-	namespace := controller.Namespace()
-	deployment, err := clientset.AppsV1().Deployments(namespace).Get(ctx, controller.Deployment(), metav1.GetOptions{})
-	if err != nil {
-		return "", fmt.Errorf("getting the controller deployment: %w", err)
-	}
-	selector, err := metav1.LabelSelectorAsSelector(deployment.Spec.Selector)
-	if err != nil {
-		return "", fmt.Errorf("building the controller pod selector: %w", err)
-	}
-	pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String()})
-	if err != nil {
-		return "", fmt.Errorf("listing controller pods: %w", err)
-	}
-	if len(pods.Items) == 0 {
-		return "", errors.New("the controller deployment has no pods")
-	}
-
-	var observed []string
 	sinceSeconds := int64(controllerLogWindow.Seconds())
 	limitBytes := int64(controllerLogLimit)
-	for i := range pods.Items {
-		for _, previous := range []bool{false, true} {
-			logs, readErr := clientset.CoreV1().Pods(namespace).GetLogs(pods.Items[i].Name, &corev1.PodLogOptions{
-				Container:    controller.Deployment(),
-				Previous:     previous,
-				SinceSeconds: &sinceSeconds,
-				LimitBytes:   &limitBytes,
-			}).DoRaw(ctx)
-			if readErr != nil {
-				if previous {
-					continue
-				}
-				return "", fmt.Errorf("reading controller pod %s logs: %w", pods.Items[i].Name, readErr)
-			}
-			observed = append(observed, traceIDsForWorkflow(logs, workflowID)...)
+	var observed []string
+	for _, previous := range []bool{false, true} {
+		logs, err := controllerLogs(ctx, clientset, corev1.PodLogOptions{
+			Previous:     previous,
+			SinceSeconds: &sinceSeconds,
+			LimitBytes:   &limitBytes,
+		})
+		if err != nil {
+			return "", err
 		}
+		observed = append(observed, traceIDsForWorkflow(logs, workflowID)...)
 	}
 	if len(observed) == 0 {
 		return "", fmt.Errorf("controller logs have no trace ID for workflow %s", workflowID)

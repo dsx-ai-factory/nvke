@@ -33,9 +33,18 @@ const (
 	// oidcEnabledKey turns on tenant OIDC JWT auth for clusters created from
 	// then on.
 	oidcEnabledKey = "oidc.managementOIDCAuth.enabled"
+
+	// APIAuthSection and APIAuthzSection are the config.yaml sections of
+	// authentication and authorization. Each has an enabled and a permissive
+	// key.
+	APIAuthSection  = "apiAuth"
+	APIAuthzSection = "apiAuthz"
 	// PermissiveKey decides whether a failed authentication check rejects the
 	// request or is only counted.
-	PermissiveKey = "apiAuth.permissive"
+	PermissiveKey = APIAuthSection + ".permissive"
+	// AuthzPermissiveKey decides whether a request authorization refuses gets
+	// 403 or is served, counted and logged.
+	AuthzPermissiveKey = APIAuthzSection + ".permissive"
 )
 
 // ControllerSetting returns the value at key, a dotted config.yaml path such as
@@ -50,19 +59,19 @@ func ControllerSetting(data map[string]string, key string) (any, error) {
 	return value, err
 }
 
-// APIAuthEnabled reports apiAuth.enabled in data, the data of the controller's
-// nvke-controller-config ConfigMap. A controller older than the apiAuth section
-// has no such key, which reads as false.
-func APIAuthEnabled(data map[string]string) (bool, error) {
+// SectionEnabled reports section.enabled, such as apiAuth.enabled, in data, the
+// data of the controller's nvke-controller-config ConfigMap. A controller older
+// than the section has no such key, which reads as false.
+func SectionEnabled(data map[string]string, section string) (bool, error) {
 	settings, err := parseControllerConfig(data)
 	if err != nil {
 		return false, err
 	}
-	section, ok := settings["apiAuth"].(map[string]any)
+	values, ok := settings[section].(map[string]any)
 	if !ok {
 		return false, nil
 	}
-	return section["enabled"] == true, nil
+	return values["enabled"] == true, nil
 }
 
 // OIDCEnabled reports whether the controller has tenant OIDC JWT auth turned on
@@ -95,15 +104,31 @@ func SetOIDCEnabled(ctx context.Context, c client.Client, enabled bool) error {
 	return err
 }
 
-// SetPermissiveMode sets apiAuth.permissive in nvke-controller-config, restarts the
-// controller and waits for the rollout, returning the value it replaced so a
-// caller can put it back. The second result reports whether the ConfigMap was
-// written. It stays true when the restart after the write fails, and the caller
-// must put the old value back then too: the enforcing specs read the mode from
-// the ConfigMap, so a permissive value left there makes them skip.
-func SetPermissiveMode(ctx context.Context, c client.Client, permissive bool) (bool, bool, error) {
-	previous, written, err := setControllerSetting(ctx, c, PermissiveKey, permissive)
-	return previous == true, written, err
+// SetPermissiveMode sets apiAuth.permissive in nvke-controller-config, restarts
+// the controller and waits for the rollout. When apiAuthz.enabled is true it
+// sets apiAuthz.permissive to the same value in the same write, because the
+// controller refuses to start with permissive authentication in front of
+// enforcing authorization.
+//
+// It returns the values it replaced, keyed by setting, to pass back to
+// SetControllerSettings. The second result reports whether the ConfigMap was
+// written. It stays true when the restart after the write fails, and the
+// caller must restore the old values then too: the enforcing specs read the
+// mode from the ConfigMap, so a permissive value left there makes them skip.
+func SetPermissiveMode(ctx context.Context, c client.Client, permissive bool) (map[string]any, bool, error) {
+	var cm corev1.ConfigMap
+	if err := c.Get(ctx, client.ObjectKey{Namespace: controller.Namespace(), Name: ControllerConfigMap}, &cm); err != nil {
+		return nil, false, fmt.Errorf("getting ConfigMap %s/%s: %w", controller.Namespace(), ControllerConfigMap, err)
+	}
+	authz, err := SectionEnabled(cm.Data, APIAuthzSection)
+	if err != nil {
+		return nil, false, err
+	}
+	values := map[string]any{PermissiveKey: permissive}
+	if authz {
+		values[AuthzPermissiveKey] = permissive
+	}
+	return SetControllerSettings(ctx, c, values)
 }
 
 // setControllerSetting sets one key of nvke-controller-config and restarts the

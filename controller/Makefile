@@ -233,9 +233,8 @@ test-health: ## Run the health-labeled subset of the test/e2e suite against the 
 # with a message naming deploy/k8s/nvke-spire-client.yaml when that scaffolding
 # is absent. test-authn-spire is the way to run only that one.
 #
-# The permissive specs have no target: they need an NVKE deployed with
-# apiAuth.permissive: true, which is a different deployment. Run them against one
-# with `make test-e2e ARGS='--label-filter=authn-permissive'`.
+# authn-permissive has no target; it flips the deployment itself. Run it with
+# `make test-e2e ARGS='--label-filter=authn-permissive'`.
 .PHONY: test-authn
 test-authn: ## Run the authn-labeled subset of the test/e2e suite against the cluster in KUBECONFIG.
 	$(MAKE) test-e2e E2E_TIMEOUT=20m ARGS='--label-filter=authn'
@@ -243,6 +242,13 @@ test-authn: ## Run the authn-labeled subset of the test/e2e suite against the cl
 .PHONY: test-authn-spire
 test-authn-spire: ## Run the SPIRE JWT-SVID authentication spec against the cluster in KUBECONFIG.
 	$(MAKE) test-e2e E2E_TIMEOUT=20m ARGS='--label-filter=authn-spire'
+
+# The authorization specs. They need an NVKE controller enforcing
+# authentication and authorization, such as Tilt with NKE_AUTHZ_ENABLED=true.
+# authz-permissive flips the deployment itself and puts it back.
+.PHONY: test-authz
+test-authz: ## Run the authz and authz-permissive specs of the test/e2e suite against the cluster in KUBECONFIG.
+	$(MAKE) test-e2e E2E_TIMEOUT=30m ARGS='--label-filter="authz || authz-permissive"'
 
 .PHONY: test-integration-teleport
 test-integration-teleport: ## Execute Teleport client integration tests (requires valid credentials).

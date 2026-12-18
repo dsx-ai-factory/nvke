@@ -147,6 +147,23 @@ fi
 export NODE_AGENT_REPO_PATH
 export KIND_CLUSTER_NAME="${kind_cluster_name}"
 export CAPD_NODE_AGENT_LOCAL_BUILD="${CAPD_NODE_AGENT_LOCAL_BUILD:-true}"
+# Authorization on, as in CI's full runs, so the default filter's authz specs
+# run rather than skip. Left unset when the environment or .env.tilt sets
+# NKE_AUTHZ_ENABLED, sets NKE_AUTH_ENABLED to anything but true (authorization
+# needs authentication), or sets NVKE_AUTHZ_DEMO=true, which configures
+# apiAuthz itself.
+tilt_env_value() {
+  [[ -f "${repo_root}/.env.tilt" ]] || return 0
+  sed -n "s/^$1=//p" "${repo_root}/.env.tilt" | tail -n 1 | tr -d "\"'"
+}
+auth_enabled="${NKE_AUTH_ENABLED:-$(tilt_env_value NKE_AUTH_ENABLED)}"
+if [[ -z "${NKE_AUTHZ_ENABLED:-}" && -z "$(tilt_env_value NKE_AUTHZ_ENABLED)" &&
+  "${auth_enabled:-true}" == true &&
+  "${NVKE_AUTHZ_DEMO:-$(tilt_env_value NVKE_AUTHZ_DEMO)}" != true ]]; then
+  export NKE_AUTHZ_ENABLED=true
+fi
+authz_enabled="${NKE_AUTHZ_ENABLED:-$(tilt_env_value NKE_AUTHZ_ENABLED)}"
+log "NVKE API authorization: NKE_AUTHZ_ENABLED=${authz_enabled:-false}"
 export CAPD_SPIRE_ATTESTATION_METHOD="${CAPD_SPIRE_ATTESTATION_METHOD:-$(e2e_attestation_method)}"
 export NODE_AGENT_SPIRE_ATTESTATION_METHOD="${CAPD_SPIRE_ATTESTATION_METHOD}"
 log "SPIRE node attestation: ${CAPD_SPIRE_ATTESTATION_METHOD}"

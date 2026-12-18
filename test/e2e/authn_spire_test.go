@@ -52,15 +52,15 @@ var _ = Describe("NVKE API authentication with a SPIRE JWT-SVID", Label("authn",
 		defer cancel()
 
 		// Three skips, because any one of these missing makes the spec a lie.
-		mode, err := detectAuthnEnforcement(tctx, clientset)
+		mode, err := detectEnforcement(tctx, clientset, nvke.APIAuthSection)
 		Expect(err).NotTo(HaveOccurred(), "read the NVKE deployment's enforcement mode")
-		if mode == authnModeDisabled {
+		if mode == enforcementDisabled {
 			authnAbsentf(
 				"authentication is OFF: apiAuth.enabled in %s/%s is false, so the middleware is not in the request chain and no SVID could be rejected",
 				controller.Namespace(), nvke.ControllerConfigMap,
 			)
 		}
-		if mode != authnModeEnforcing {
+		if mode != enforcementEnforcing {
 			// Permissive answers 200 to everything, so both cases below would
 			// pass against an NVKE that never heard of SPIRE.
 			Skip(fmt.Sprintf(

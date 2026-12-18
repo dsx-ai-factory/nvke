@@ -186,30 +186,115 @@ func TestNodeAgentMethodReportsWriteWhenRestartFails(t *testing.T) {
 	require.Equal(t, false, mode)
 }
 
-func TestAPIAuthEnabled(t *testing.T) {
+func TestSectionEnabled(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name    string
+		section string
 		data    map[string]string
 		want    bool
 		wantErr string
 	}{
-		{name: "enabled", data: map[string]string{controllerConfigKey: "apiAuth:\n  enabled: true\n"}, want: true},
-		{name: "disabled", data: map[string]string{controllerConfigKey: "apiAuth:\n  enabled: false\n"}},
-		{name: "a controller older than apiAuth has no section, which is off", data: map[string]string{controllerConfigKey: "permissiveMode: true\n"}},
-		{name: "no config.yaml", data: map[string]string{}, wantErr: "has no config.yaml"},
+		{name: "apiAuth enabled", section: APIAuthSection, data: map[string]string{controllerConfigKey: "apiAuth:\n  enabled: true\n"}, want: true},
+		{name: "apiAuth disabled", section: APIAuthSection, data: map[string]string{controllerConfigKey: "apiAuth:\n  enabled: false\n"}},
+		{name: "a controller older than apiAuth has no section, which is off", section: APIAuthSection, data: map[string]string{controllerConfigKey: "permissiveMode: true\n"}},
+		{name: "apiAuthz enabled", section: APIAuthzSection, data: map[string]string{controllerConfigKey: "apiAuthz:\n  enabled: true\n"}, want: true},
+		{name: "apiAuthz disabled", section: APIAuthzSection, data: map[string]string{controllerConfigKey: "apiAuthz:\n  enabled: false\n"}},
+		{
+			name:    "a controller older than apiAuthz has no section, which is off",
+			section: APIAuthzSection,
+			data:    map[string]string{controllerConfigKey: "apiAuth:\n  enabled: true\n"},
+		},
+		{name: "no config.yaml", section: APIAuthSection, data: map[string]string{}, wantErr: "has no config.yaml"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := APIAuthEnabled(tt.data)
+			got, err := SectionEnabled(tt.data, tt.section)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// The controller refuses to start with permissive authentication in front of
+// enforcing authorization, so the authentication flip carries authorization
+// with it whenever authorization is on, and leaves a deployment without it alone.
+func TestSetPermissiveModeFollowsAuthorization(t *testing.T) {
+	t.Parallel()
+	scheme := runtime.NewScheme()
+	require.NoError(t, appsv1.AddToScheme(scheme))
+	require.NoError(t, corev1.AddToScheme(scheme))
+	replicas := int32(1)
+
+	tests := []struct {
+		name         string
+		config       string
+		wantPrevious map[string]any
+		wantAuthz    any
+	}{
+		{
+			name:         "authorization on: both flip in one write",
+			config:       "apiAuth:\n  enabled: true\n  permissive: false\napiAuthz:\n  enabled: true\n  permissive: false\n",
+			wantPrevious: map[string]any{PermissiveKey: false, AuthzPermissiveKey: false},
+			wantAuthz:    true,
+		},
+		{
+			name:         "authorization off: apiAuthz.permissive is left alone",
+			config:       "apiAuth:\n  enabled: true\n  permissive: false\napiAuthz:\n  enabled: false\n  permissive: false\n",
+			wantPrevious: map[string]any{PermissiveKey: false},
+			wantAuthz:    false,
+		},
+		{
+			// SetControllerSettings refuses a key the ConfigMap lacks.
+			name:         "a controller older than apiAuthz: no apiAuthz key is written",
+			config:       "apiAuth:\n  enabled: true\n  permissive: false\n",
+			wantPrevious: map[string]any{PermissiveKey: false},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cm := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Namespace: controller.Namespace(), Name: ControllerConfigMap},
+				Data:       map[string]string{controllerConfigKey: tt.config},
+			}
+			deployment := &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{Namespace: controller.Namespace(), Name: controller.Deployment()},
+				Spec:       appsv1.DeploymentSpec{Replicas: &replicas},
+				Status:     appsv1.DeploymentStatus{Replicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1},
+			}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cm, deployment).Build()
+
+			previous, written, err := SetPermissiveMode(t.Context(), c, true)
+			require.NoError(t, err)
+			require.True(t, written)
+			assert.Equal(t, tt.wantPrevious, previous)
+
+			var stored corev1.ConfigMap
+			require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(cm), &stored))
+			authn, err := ControllerSetting(stored.Data, PermissiveKey)
+			require.NoError(t, err)
+			assert.Equal(t, true, authn)
+			if tt.wantAuthz != nil {
+				authz, authzErr := ControllerSetting(stored.Data, AuthzPermissiveKey)
+				require.NoError(t, authzErr)
+				assert.Equal(t, tt.wantAuthz, authz)
+			}
+
+			_, _, err = SetControllerSettings(t.Context(), c, previous)
+			require.NoError(t, err)
+			require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(cm), &stored))
+			for key, want := range tt.wantPrevious {
+				got, err := ControllerSetting(stored.Data, key)
+				require.NoError(t, err)
+				assert.Equal(t, want, got, "%s after the restore", key)
+			}
 		})
 	}
 }

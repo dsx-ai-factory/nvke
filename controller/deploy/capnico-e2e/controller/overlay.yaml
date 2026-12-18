@@ -9,7 +9,7 @@
 #
 # The chart renders this configuration into apiAuth in the controller's
 # settings ConfigMap. It matches the identities deploy/k8s/nvke-auth-dev.yaml
-# creates: same audience, same admitted service account.
+# creates: same audience, same admitted service accounts.
 apiAuth:
   enabled: true
   permissive: false
@@ -31,6 +31,28 @@ apiAuth:
             # the namespace, nke-e2e included.
             - namespace: nke-clients
               name: nke-client
+            # The authz specs' callers: one with the viewer role and one with
+            # no role, both admitted so a 403 comes from authorization.
+            - namespace: nke-clients
+              name: nvke-viewer
+            - namespace: nke-clients
+              name: nvke-norole
+
+# Enforcing, on the chart's admin and viewer roles. Every caller apiAuth admits
+# above needs a grant here or gets 403; nvke-norole has none so the authz specs
+# see it refused. The authz-permissive spec flips apiAuthz.permissive for its
+# own duration, and authn-permissive flips it with apiAuth.permissive.
+apiAuthz:
+  enabled: true
+  permissive: false
+  authorizer:
+    localBundle:
+      config:
+        issuers:
+          local-kubernetes:
+            serviceAccounts:
+              - {namespace: nke-clients, name: nke-client, grants: [admin]}
+              - {namespace: nke-clients, name: nvke-viewer, grants: [viewer]}
 
 # The controller reconciles CAPI objects, so it needs the RBAC for them.
 # The controller accepts only the API provider blocks named here, and this lane needs
@@ -155,8 +177,8 @@ profiles:
     repository: docker.local/cwe-profiles
     tag: tilt
 
-# apiAuth is set at the top of this file. The Tiltfile drives it from
-# NKE_AUTH_ENABLED and NKE_PERMISSIVE_MODE instead.
+# apiAuth and apiAuthz are set at the top of this file. The Tiltfile drives
+# them from NKE_AUTH_ENABLED, NKE_PERMISSIVE_MODE and NKE_AUTHZ_ENABLED instead.
 
 spiffe:
   enabled: true

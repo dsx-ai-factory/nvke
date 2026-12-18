@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# The NVKE API authorization configuration Tilt deploys with
+# NKE_AUTHZ_ENABLED=true. The Tiltfile sets apiAuthz.permissive itself. The
+# grants match the e2e controller overlays, plus the Cluster Service, which
+# hack/tilt-controller-api-auth-values.yaml admits. nvke-norole is admitted
+# there and granted nothing here, so the authz specs see it refused.
+apiAuthz:
+  enabled: true
+  authorizer:
+    localBundle:
+      config:
+        issuers:
+          local-kubernetes:
+            serviceAccounts:
+              - {namespace: nke-clients, name: nke-client, grants: [admin]}
+              - {namespace: nke-clients, name: nvke-viewer, grants: [viewer]}
+              - {namespace: cluster-service-system, name: cluster-service-controller-manager, grants: [admin]}

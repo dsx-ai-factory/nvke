@@ -145,13 +145,13 @@ jobs:
       arch: ${{ matrix.arch }}
       runner: ${{ matrix.runner }}
       # Mirror branches select only the bounded core entry and health probes.
-      # Full runs select every CAPD entry plus `health` and the authn specs, both
-      # of which need a deployed, enforcing NVKE. authn-spire is excluded (needs
-      # SPIRE pod attestation not wired in CAPD). Keep the full expression in
-      # step with e2e_suite_filter in hack/backend-e2e-lib.sh.
+      # Full runs select every CAPD entry plus `health` and the authn and authz
+      # specs, all of which need a deployed, enforcing NVKE. authn-spire is
+      # excluded (needs SPIRE pod attestation not wired in CAPD). Keep the full
+      # expression in step with e2e_suite_filter in hack/backend-e2e-lib.sh.
       # CAPD nodes are containers, with no TPM and no GPU, so a spec that needs
       # either is excluded whatever else selects it.
-      label-filter: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'pull-request/') && '(core-docker || health) && !tpm-attestation && !gpu' || '((capd || health) || (authn && !authn-spire) || authn-permissive) && !tpm-attestation && !gpu' }}
+      label-filter: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'pull-request/') && '(core-docker || health) && !tpm-attestation && !gpu' || '((capd || health) || (authn && !authn-spire) || authn-permissive || authz || authz-permissive) && !tpm-attestation && !gpu' }}
       providers: '["capi_core", "bgp-containers", "capd", "capd-reboot-controller"]'
       # copy-pr-bot mirrors PRs onto pull-request/<n> for self-hosted runners.
       # Mirrored runs select the smaller core/health suite; 30 minutes leaves
@@ -160,8 +160,8 @@ jobs:
       # 150-minute allowance.
       timeout-minutes: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'pull-request/') && 30 || 150 }}
       # Turn "authentication is not deployed" from a per-spec skip into a failure:
-      # the authn specs run in the full runs, and without this a broken auth
-      # deployment would leave them silently skipped and the job green.
+      # the authn and authz specs run in the full runs, and without this a broken
+      # auth deployment would leave them silently skipped and the job green.
       require-authn: ${{ github.event_name != 'push' || !startsWith(github.ref_name, 'pull-request/') }}
       nvkectl-smoke: true
       needs-capnico-source: true

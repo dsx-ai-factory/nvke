@@ -122,15 +122,15 @@ jobs:
       arch: ${{ matrix.arch }}
       runner: ${{ matrix.runner }}
       # Mirror branches select only the bounded core entry and health probes.
-      # Comprehensive runs use the same expression as the CAPD lane. Health and
-      # authn hit the
-      # management-cluster controller, not the tenant backend, so this lane already
-      # pays for them. authn-spire is out because it needs SPIRE pod attestation
-      # the container-backed backends do not wire up. The label filter keeps this
-      # job focused on the nico-containers specs; nico-vms uses its own job below. Keep the full
-      # expression in step with e2e_suite_filter in hack/backend-e2e-lib.sh.
+      # Comprehensive runs use the same expression as the CAPD lane. Health,
+      # authn and authz hit the management-cluster controller, not the tenant
+      # backend, so this lane already pays for them. authn-spire is out because
+      # it needs SPIRE pod attestation the container-backed backends do not wire
+      # up. The label filter keeps this job focused on the nico-containers specs;
+      # nico-vms uses its own job below. Keep the full expression in step with
+      # e2e_suite_filter in hack/backend-e2e-lib.sh.
       # nico-containers machines are containers, with no TPM and no GPU.
-      label-filter: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'pull-request/') && '(core-nico || health) && !tpm-attestation && !gpu' || '((nico-containers || health) || (authn && !authn-spire) || authn-permissive) && !tpm-attestation && !gpu' }}
+      label-filter: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'pull-request/') && '(core-nico || health) && !tpm-attestation && !gpu' || '((nico-containers || health) || (authn && !authn-spire) || authn-permissive || authz || authz-permissive) && !tpm-attestation && !gpu' }}
       # The nico provider installs CAPNICo, starts nico-sim by default, and
       # brings its own node image step. capi_core is required.
       providers: '["capi_core", "bgp-containers", "nico"]'
@@ -140,8 +140,8 @@ jobs:
       # Full runs cover the extended NICo container scenarios, so they retain
       # their 240-minute allowance.
       timeout-minutes: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'pull-request/') && 30 || 240 }}
-      # Without this, a broken auth deployment turns the authn specs into
-      # skips and the lane stays green having tested nothing new.
+      # Without this, a broken auth deployment turns the authn and authz specs
+      # into skips and the lane stays green having tested nothing new.
       require-authn: ${{ github.event_name != 'push' || !startsWith(github.ref_name, 'pull-request/') }}
       # Same controller and the same REST API as CAPD, so this asserts nothing new about
       # nvkectl. It is on because it costs a minute on a lane that already runs,

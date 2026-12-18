@@ -58,8 +58,9 @@ on:
         default: 90
       require-authn:
         description: >-
-          Fail rather than skip when the deployment is not authenticating. Only
-          meaningful for a backend whose label-filter selects the authn specs.
+          Fail rather than skip when the deployment is not authenticating, or not
+          authorizing where label-filter selects the authz specs. Only meaningful
+          for a backend whose label-filter selects the authn or authz specs.
         required: false
         type: boolean
         default: false
