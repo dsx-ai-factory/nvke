@@ -176,6 +176,20 @@ func TestValidateInvalidInputs(t *testing.T) {
 		{"duplicate node ip", func(i *SiteSpec) {
 			i.Cluster.Nodes = append(i.Cluster.Nodes, Node{Name: "node2", IP: "10.0.0.1"})
 		}, "ip \"10.0.0.1\" is used"},
+		{"duplicate node ip in two IPv6 spellings", func(i *SiteSpec) {
+			i.Cluster.Nodes[0].IP = "fd00::1"
+			i.Cluster.ControlPlaneVIP = "10.0.0.100"
+			i.Cluster.Nodes = append(i.Cluster.Nodes,
+				Node{Name: "node2", IP: "fd00:0:0:0:0:0:0:1"},
+				Node{Name: "node3", IP: "10.0.0.3"})
+		}, "node ip \"fd00::1\" is used 2 times"},
+		{"duplicate node ip as IPv4-mapped IPv6", func(i *SiteSpec) {
+			i.Cluster.Nodes[0].IP = "::ffff:10.10.50.4"
+			i.Cluster.ControlPlaneVIP = "10.0.0.100"
+			i.Cluster.Nodes = append(i.Cluster.Nodes,
+				Node{Name: "node2", IP: "10.10.50.4"},
+				Node{Name: "node3", IP: "10.0.0.3"})
+		}, "node ip \"10.10.50.4\" is used 2 times"},
 		{"missing k8sVersion", func(i *SiteSpec) { i.Cluster.K8sVersion = "" }, pathK8sVersion},
 		{"bad k8sVersion", func(i *SiteSpec) { i.Cluster.K8sVersion = "v1.32" }, pathK8sVersion},
 		{"missing cni", func(i *SiteSpec) { i.Cluster.CniName = "" }, pathCniName},
