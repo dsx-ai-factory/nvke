@@ -76,6 +76,18 @@ type LaunchLayerClusterProvider struct {
 	SecurityGroups       []LaunchLayerSecurityGroup `json:"security_groups,omitempty"`
 }
 
+// SharedMaterialMode says how a cluster's control-plane nodes get the shared
+// CA and service-account keys. It is set at creation and never changes.
+type SharedMaterialMode string
+
+const (
+	// SharedMaterialModeLegacy distributes the keys with kubeadm
+	// --upload-certs. Pre-existing and adopted clusters have it.
+	SharedMaterialModeLegacy SharedMaterialMode = "legacy"
+	// SharedMaterialModeSealed relays the keys sealed to each joining node.
+	SharedMaterialModeSealed SharedMaterialMode = "sealed"
+)
+
 type Cluster struct {
 	ID                uuid.UUID `bun:"type:uuid,pk,default:gen_random_uuid()"`
 	Name              string    `bun:"type:text,notnull"`
@@ -122,6 +134,10 @@ type Cluster struct {
 	// nil means its CAs are not signed by a Vault root. It is set only at
 	// creation; UpdateCluster never writes it.
 	ExternalPKI *ClusterExternalPKI `bun:"external_pki,type:jsonb,nullzero"`
+
+	// SharedMaterialMode is set only at creation. Empty on insert stores the
+	// column default, legacy.
+	SharedMaterialMode SharedMaterialMode `bun:"shared_material_mode,type:text,notnull,default:'legacy'"`
 }
 
 // APIEndpoint returns the cluster's API endpoint address, or an empty string when

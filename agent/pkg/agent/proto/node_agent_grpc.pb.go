@@ -395,17 +395,18 @@ type NodeAgentClient interface {
 	// relay returns Unimplemented for every relay RPC.
 	BeginSharedMaterialReceive(ctx context.Context, in *BeginSharedMaterialReceiveRequest, opts ...grpc.CallOption) (*BeginSharedMaterialReceiveResponse, error)
 	// ExportSharedMaterial seals this node's shared material to recipient for
-	// cluster_id. It fails with FailedPrecondition when this node has pinned no
-	// cluster or another cluster, or holds no shared material, and with
-	// InvalidArgument for a recipient whose public key doesn't parse or that
-	// carries an attestation.
+	// cluster_id. It fails with FailedPrecondition when no cluster or another
+	// cluster claimed this node's PKI directory, or the node holds no shared
+	// material, and with InvalidArgument for a recipient whose public key doesn't
+	// parse or that carries an attestation.
 	ExportSharedMaterial(ctx context.Context, in *ExportSharedMaterialRequest, opts ...grpc.CallOption) (*ExportSharedMaterialResponse, error)
 	// InstallSharedMaterial opens sealed with the pending one-time key, which it
 	// destroys, checks each private key against its certificate or public key,
-	// writes the material to the PKI directory, and pins cluster_id. It fails
-	// with Aborted when no pending key opens sealed; a new
-	// BeginSharedMaterialReceive starts over. It fails with FailedPrecondition on
-	// a node pinned to another cluster, for a cluster_id other than the one
+	// claims the PKI directory for cluster_id, and writes the material there. A
+	// failed install claims nothing. It fails with Aborted when no pending key
+	// opens sealed; a new BeginSharedMaterialReceive starts over. It fails with
+	// FailedPrecondition on a node that another cluster claimed, on an unclaimed
+	// node that holds a key file, for a cluster_id other than the one
 	// BeginSharedMaterialReceive recorded, or when the material fails its checks
 	// or differs from the material already installed.
 	InstallSharedMaterial(ctx context.Context, in *InstallSharedMaterialRequest, opts ...grpc.CallOption) (*InstallSharedMaterialResponse, error)
@@ -1355,17 +1356,18 @@ type NodeAgentServer interface {
 	// relay returns Unimplemented for every relay RPC.
 	BeginSharedMaterialReceive(context.Context, *BeginSharedMaterialReceiveRequest) (*BeginSharedMaterialReceiveResponse, error)
 	// ExportSharedMaterial seals this node's shared material to recipient for
-	// cluster_id. It fails with FailedPrecondition when this node has pinned no
-	// cluster or another cluster, or holds no shared material, and with
-	// InvalidArgument for a recipient whose public key doesn't parse or that
-	// carries an attestation.
+	// cluster_id. It fails with FailedPrecondition when no cluster or another
+	// cluster claimed this node's PKI directory, or the node holds no shared
+	// material, and with InvalidArgument for a recipient whose public key doesn't
+	// parse or that carries an attestation.
 	ExportSharedMaterial(context.Context, *ExportSharedMaterialRequest) (*ExportSharedMaterialResponse, error)
 	// InstallSharedMaterial opens sealed with the pending one-time key, which it
 	// destroys, checks each private key against its certificate or public key,
-	// writes the material to the PKI directory, and pins cluster_id. It fails
-	// with Aborted when no pending key opens sealed; a new
-	// BeginSharedMaterialReceive starts over. It fails with FailedPrecondition on
-	// a node pinned to another cluster, for a cluster_id other than the one
+	// claims the PKI directory for cluster_id, and writes the material there. A
+	// failed install claims nothing. It fails with Aborted when no pending key
+	// opens sealed; a new BeginSharedMaterialReceive starts over. It fails with
+	// FailedPrecondition on a node that another cluster claimed, on an unclaimed
+	// node that holds a key file, for a cluster_id other than the one
 	// BeginSharedMaterialReceive recorded, or when the material fails its checks
 	// or differs from the material already installed.
 	InstallSharedMaterial(context.Context, *InstallSharedMaterialRequest) (*InstallSharedMaterialResponse, error)
