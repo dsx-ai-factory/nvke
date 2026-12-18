@@ -250,7 +250,26 @@ func TestPublishLockedFailures(t *testing.T) {
 				}
 				return e
 			},
-			wantErr: publish.ErrChecksum,
+			wantErr: publish.ErrStaleLock,
+		},
+		{
+			name: "one Ubuntu package locked twice",
+			edit: func(_ *archive, bash *release.LockedPackage, e []release.LockedPackage) []release.LockedPackage {
+				again := *bash
+				again.Arch = "all"
+				return append(e, again)
+			},
+			wantErr: aptrepo.ErrInvalidInput,
+		},
+		{
+			name:    "archive refuses access",
+			fail:    func(string, int) int { return http.StatusForbidden },
+			wantErr: aptrepo.ErrInvalidInput, hits: 1,
+		},
+		{
+			name:    "archive rate-limits",
+			fail:    func(string, int) int { return http.StatusTooManyRequests },
+			wantErr: publish.ErrUnavailable, hits: 4,
 		},
 		{
 			name:    "two debs of one package",
