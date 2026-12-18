@@ -204,7 +204,6 @@ Each known 4xx error is handled in one of these ways:
 | CRD validation | The input breaks an existing CRD rule; this design adds none (see [Open questions](#open-questions)) | The create or update response | Not involved: the error is shown as it is |
 | Reconciler validation | The input can be checked against other objects before calling the NVKE controller; the reconciler records a terminal error and stops retrying | `Synced` and `Ready` | Mapped through the catalog |
 | Catalog mapping | Only the NVKE controller can detect the error, from its own state | `Synced` and `Ready` | Mapped through the catalog, without the reconciler's wrapper and the HTTP prefix |
-| Unmatched-message setting | The error needs a control-plane VIP, until the infrastructure no longer needs one | `Synced` and `Ready` | No catalog entry: a generic message with `hide-unmatched`, or the NVKE controller's text without the reconciler's wrapper and the HTTP prefix with `expose-unmatched` |
 
 The next table records each case.
 
