@@ -127,6 +127,20 @@ snapshot the lock names, the suite and the Ubuntu source serve the same versions
 This is the install path only; the A/B comparison with the switch off that
 defaults it on is not recorded yet.
 
+`packer/scripts/compare-images.sh [--expected FILE] <off.qcow2> <on.qcow2> <out-dir>`
+is that comparison: bake one commit twice at the lock's snapshot, switch off
+and on (`dry_run=true`, `ubuntu_source=snapshot`), then run it on each pair of
+images. It reads both with libguestfs, as `extract-image-sbom.sh` does (the FDE
+variant needs `LUKS_PASSPHRASE`), and writes a diff per section into
+`<out-dir>`: the installed packages, `/etc` (less `machine-id`, SSH host keys and
+the like), unit enablement, the grub defaults and `linux` lines, each
+initramfs's file list, package-owned files that no longer match their md5sums,
+and files no package owns. A kernel version is replaced by `KVER`, so the kernel
+moving to the locked version shows only in the packages. `summary.md` is the
+table for the pull request. `--expected` takes one regular expression per line
+for the differences you can name; the run exits 0 only if every changed line
+matches one.
+
 `SERIAL_CONSOLE` selects the UART the **installed** system sends kernel output
 to. Empty (the default) keeps the architecture default — `ttyS0` on amd64,
 `ttyAMA0` on arm64 — so Forge and tenant nodes are unaffected. CSC
