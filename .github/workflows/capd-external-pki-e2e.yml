@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# External PKI (#2566): CAPD clusters whose CAs are intermediates signed by an
+# OpenBao the lane runs on demand. It needs the openbao Tilt provider, which
+# runs OpenBao and turns the controller's pki settings on; the CAPD E2E lane
+# deploys from the capd-e2e deploy path, which has neither. The DSX identity
+# exchange lane cannot carry these specs either: its node agents log in with
+# SPIRE JWT-SVIDs while the controller's identity is exchanged, and a JWT auth
+# mount trusts one issuer.
+#
+# It runs on main, twice a day and on demand, not on pull requests: no merge
+# check depends on it, and a pull request does not pay for a lane it rarely
+# breaks.
+
+name: CAPD external PKI E2E
+
+on:
+  push:
+    branches:
+      - main
+      - "pull-request/[0-9]+"
+    paths:
+      - "controller/**"
+      # Unrelated controller subtrees: dedicated CI lanes or local dev helpers.
+      - "!controller/test/kubeadm/**"
+      - "!controller/test/oidctest/**"
+      - "!controller/test/openbao/**"
+      - "!controller/e2e/**"
+      - "!controller/hack/openapi-compat/**"
+      - "!controller/hack/chart-*-assertions.*"
+      - "!controller/hack/authz-demo/**"
+      - "!controller/hack/remote-sync/**"
+      - "!controller/hack/mac-vm-dev-*.sh"
+      - "!controller/hack/ci/nico-vms-e2e.sh"
+      - "!controller/hack/ci/kind-stack-from-release.sh"
+      - "!controller/hack/ci/kind-stack-from-release/**"
+      - "!controller/hack/dsx-identity-exchange-mock/**"
+      # NICo-only subtrees; never used by CAPD external PKI E2E.
+      - "!controller/nico-sim/**"
+      - "!controller/hack/nico-provider/**"
+      - "!controller/deploy/capnico-e2e/**"
+      - "!controller/hack/create-nico-vms-cluster.sh"
+      - "!controller/hack/stage-nico-vms-image.sh"
+      - "!controller/hack/capnico-*.sh"
+      # The suite this lane runs.
+      - "test/e2e/**"
+      - "auth/**"
+      - "agent/**"
+      # The openbao provider's setup: the Vault setup script, and the pinned
+      # bao CLI it installs.
+      - deploy/setup-vault-pki.sh
+      - hack/install-openbao.sh
+      - hack/read-tool-version.sh
+      - make/tool-versions.mk
+      - .github/workflows/capd-external-pki-e2e.yml
+      - .github/workflows/backend-e2e.yml
+      - .github/workflows/e2e-pr-path-filter.yml
+      - hack/e2e-path-filter.py
+      # Installs the pinned kind and kubectl the suite runs on.
+      - .github/actions/setup-kind/**
+  # Twice a day, like every other e2e lane. A schedule ignores the paths above,
+  # so a break they filtered out, or one a flake hid, still surfaces within
+  # twelve hours. 4,16 at :00, after the 2,14 and 3,15 ladders the other lanes
+  # use.
+  schedule:
+    - cron: '0 4,16 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: CAPD external PKI E2E-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  changes:
+    uses: ./.github/workflows/e2e-pr-path-filter.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
+  # One architecture: nothing in the signing path differs between them. The
+  # outage entry (external-pki-outage) races provisioning, so it is run by hand.
+  capd-external-pki:
+    needs: changes
+    if: needs.changes.outputs.run_e2e == 'true'
+    uses: ./.github/workflows/backend-e2e.yml
+    permissions:
+      contents: read
+    with:
+      backend: capd-external-pki
+      arch: amd64
+      runner: linux-amd64-cpu16
+      label-filter: external-pki
+      providers: '["capi_core", "bgp-containers", "capd", "capd-reboot-controller", "openbao"]'
+      install-cni-after-init: true
+      needs-capnico-source: true
+      timeout-minutes: 75
+      use-nke-stack: false

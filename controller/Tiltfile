@@ -54,6 +54,10 @@ load("ext://uibutton", "cmd_button", "text_input")
 #                                               the controller's env list reach it; settings in
 #                                               nvke-controller-config go through controller_chart_flags.
 #   controller_chart_flags (list[string], optional) Additional Helm flags for the controller.
+#   controller_deps    (list[string], optional) Files the controller's Helm release is redeployed
+#                                               on, such as those a --set-file in
+#                                               controller_chart_flags reads. They need not
+#                                               exist when this file is loaded.
 #   spire_chart_flags  (list[string], optional) Additional Helm flags for SPIRE.
 #   spire_resource_deps (list[string], optional) Tilt resources SPIRE should depend on.
 #   preflight_script   (string, optional)       Bash fragment appended to the
@@ -411,6 +415,7 @@ _all_controller_env_overrides = {
 }
 _all_preflight_fragments = []
 _all_controller_chart_flags = []
+_all_controller_deps = []
 _all_spire_chart_flags = []
 _all_spire_resource_deps = []
 
@@ -460,6 +465,7 @@ for _entry in _provider_entries:
     _all_controller_resource_deps += _provider_controller_field(_provider_name, _result, "resource_deps")
     _all_controller_env_overrides.update(_provider_controller_field(_provider_name, _result, "env_overrides"))
     _all_controller_chart_flags += _provider_controller_field(_provider_name, _result, "chart_flags", [])
+    _all_controller_deps += getattr(_result, "controller_deps", [])
     _all_spire_chart_flags += getattr(_result, "spire_chart_flags", [])
     _all_spire_resource_deps += getattr(_result, "spire_resource_deps", [])
     if getattr(_result, "preflight_script", ""):
@@ -1468,7 +1474,7 @@ helm_resource(
       "hack/tilt-controller-chart-values.yaml",
       "hack/tilt-controller-api-auth-values.yaml",
       "deploy/charts/controller",
-    ] + ([_authz_demo_values_path] if _authz_demo_values_path else []),
+    ] + ([_authz_demo_values_path] if _authz_demo_values_path else []) + _all_controller_deps,
     flags=_controller_chart_flags,
     resource_deps=_controller_resource_deps,
     port_forwards=[CONTROLLER_HTTP_PORT + ":8080"],

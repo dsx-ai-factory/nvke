@@ -189,6 +189,33 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		},
 		options: nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
 	}),
+	// External PKI (#2566): the cluster's CAs are intermediates the root in
+	// OpenBao signs. Both rows need the openbao Tilt provider, which turns pki
+	// on in the controller, so neither carries "capd": the CAPD deploy-path runs
+	// have no OpenBao. "external-pki" selects both, and the CAPD external PKI
+	// E2E workflow runs them; a run can leave the three-node row out with
+	// !external-pki-ha.
+	Entry("CAPD with external PKI", Ordered, ContinueOnFailure, Label("external-pki"), testSpec{
+		buildSpec: capdSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1},
+			certificateSigner:  api.CertificateAuthoritySignerVault,
+		},
+		options:  nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{provisioningOnly: true, externalPKI: true},
+	}),
+	// Three control-plane nodes, so two of them join: kubeadm's upload-certs has
+	// to carry the first node's intermediates to them rather than either joining
+	// node minting its own.
+	Entry("CAPD HA with external PKI", Ordered, ContinueOnFailure, Label("external-pki", "external-pki-ha"), testSpec{
+		buildSpec: capdSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			certificateSigner:  api.CertificateAuthoritySignerVault,
+		},
+		options:  nvke.Options{Provision: 15 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{provisioningOnly: true, externalPKI: true},
+	}),
 	// Opt-in via the "cp-controller" label: it exercises cluster-level
 	// control-plane-controller provisioning (no control-plane node pool) and its
 	// update, rolling-update and delete specs.
@@ -725,6 +752,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				validateOIDCPostCreate(&test)
 			}
 			validateNodeReadinessPostCreate(&test, provision)
+			if spec.validate.externalPKI {
+				validateExternalPKIPostCreate(&test)
+			}
 			if spec.validate.cisBenchmark {
 				validateCISBenchmark(&test, "after creation")
 			}
@@ -909,6 +939,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			if spec.validate.etcdEncryption {
 				validateEtcdEncryptionPostDelete(&test)
 			}
+			if spec.validate.externalPKI {
+				validateExternalPKIPostDelete(&test)
+			}
 		})
 
 		AfterAll(func(ctx context.Context) {
@@ -1089,6 +1122,10 @@ type clusterShape struct {
 	// upgradeTo lists the versions the upgrade moves the control plane to, in
 	// order. When it is empty, the upgrade uses upgradeHops.
 	upgradeTo []string
+	// certificateSigner is the create request's certificateAuthorities.signer.
+	// Empty leaves certificateAuthorities out, so the CAs are self-signed. Only
+	// capdSpec reads it.
+	certificateSigner api.CertificateAuthoritySigner
 }
 
 type validations struct {
@@ -1232,6 +1269,13 @@ type validations struct {
 	// again. The entry must run with ContinueOnFailure, so that the mode is
 	// restored when the scan does not report the change.
 	cisBenchmarkDrift bool
+	// externalPKI asserts a cluster created with certificateAuthorities.signer
+	// vault: every control-plane node's CAs are intermediates of the root in the
+	// openbao provider's OpenBao and its trust files hold nothing else, OpenSSL
+	// verifies the API server only with partial-chain trust, and the cluster's
+	// Vault role and policy exist while it does and are gone after it is
+	// deleted. See external_pki_test.go.
+	externalPKI bool
 }
 
 // managementCluster is the cluster the controller runs on, which a tenant test reaches
@@ -1690,6 +1734,10 @@ func nicoVMSControlPlaneConfig(cfg *nvke.ControlPlaneConfigSpec) *nvke.ControlPl
 
 // capdSpec builds a CAPD topology with the requested cluster shape.
 func capdSpec(cfg config.Config, name string, shape clusterShape) nvke.ClusterSpec {
+	var authorities *api.CertificateAuthorities
+	if shape.certificateSigner != "" {
+		authorities = &api.CertificateAuthorities{Signer: shape.certificateSigner}
+	}
 	return nvke.ClusterSpec{
 		Name:              name,
 		Backend:           nvke.BackendCAPD,
@@ -1702,7 +1750,8 @@ func capdSpec(cfg config.Config, name string, shape clusterShape) nvke.ClusterSp
 			ControlPlaneVIP: shape.controlPlaneVIP,
 			Config:          capdControlPlaneConfig(shape.controlPlaneConfig),
 		},
-		Workers: capdNodePoolSpecs(shape.workerPools, "worker", "w"),
+		Workers:                capdNodePoolSpecs(shape.workerPools, "worker", "w"),
+		CertificateAuthorities: authorities,
 	}
 }
 

@@ -6,6 +6,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os/exec"
@@ -280,6 +281,9 @@ func runDockerCommand(ctx context.Context, args ...string) error {
 // the container after the node; nico-sim appends the first eight characters of
 // the instance ID (controller/nico-sim/internal/container/service.go), so the
 // node name is a prefix there rather than the whole name.
+// errNoNodeContainer is the error nodeContainerName wraps when no container runs for the node.
+var errNoNodeContainer = errors.New("no running container")
+
 func nodeContainerName(ctx context.Context, nodeName string) (string, error) {
 	command := exec.CommandContext(ctx,
 		"docker", "ps", "--format", "{{.Names}}",
@@ -290,6 +294,9 @@ func nodeContainerName(ctx context.Context, nodeName string) (string, error) {
 		return "", commandError(command, err, output)
 	}
 	names := strings.Fields(string(output))
+	if len(names) == 0 {
+		return "", fmt.Errorf("node %s: %w", nodeName, errNoNodeContainer)
+	}
 	if len(names) != 1 {
 		return "", fmt.Errorf("expected one running container for node %s, found %v", nodeName, names)
 	}

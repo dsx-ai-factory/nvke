@@ -1335,6 +1335,38 @@ Run the nico-vms multi-pod-CIDR scenario and its pod-CIDR validation:
 ginkgo run -v --label-filter="multi-pod-cidrs && (pod-cidr || lifecycle)" ./test/e2e
 ```
 
+## External PKI
+
+The `external-pki` entries create CAPD clusters with
+`certificateAuthorities: {signer: vault}` (#2566). They need the `openbao` Tilt
+provider, which runs OpenBao and turns the controller's `pki` settings on (see
+[controller/hack/openbao/README.md](../../controller/hack/openbao/README.md)); without it
+the first spec fails, naming `pki.enabled`. They carry no `capd` label, because
+the CAPD deploy-path runs have no OpenBao.
+The CAPD external PKI E2E workflow runs them, with that provider, on `main`,
+twice a day and on demand.
+
+| Label | Entry | Asserts |
+|---|---|---|
+| `external-pki` | `CAPD with external PKI`, one control-plane node | The cluster reports `signer: vault`. On every control-plane node, `ca.crt`, `etcd/ca.crt` and `front-proxy-ca.crt` each hold exactly one certificate: the CA `<cluster ID>-kubernetes-ca`, `-etcd-ca` or `-front-proxy-ca`, with path length 0, signed directly by the root issuer `pki.rootIssuerID` names, whose SHA-384 is `pki.rootCertSHA384`. The published kubeconfig does not carry the root. The Vault login role and ACL policy `nvke-cluster-<cluster ID>` exist, and are gone once the cluster is deleted. |
+| `openssl` | both entries | `openssl s_client` verifies the API server against the intermediate-only `ca.crt` with `-partial_chain`, and fails without it with code 2 or 20, for want of the root. That failure is the accepted risk for OpenSSL clients; the spec asserts it so a change in either direction is noticed. Needs `openssl` in the CAPD node image: the spec runs it in the node container. |
+| `external-pki-ha` | `CAPD HA with external PKI`, three control-plane nodes | All of the above, and every node holds the same three CAs: the joining nodes got the first node's through upload-certs. |
+| `external-pki-outage` | `External PKI with OpenBao sealed before the first control-plane node initializes` | Seals OpenBao once the controller has written the cluster's role and policy, and checks no node had its CAs yet, on disk or in its node agent's log. It waits for a node agent to log, after the seal, that its attempt failed for want of Vault: a 503, or no answer once the Service stops routing to the sealed server. Then, for five minutes the cluster is not provisioned, and no node holds a CA that is not the cluster's intermediate, so kubeadm never fell back to self-signed CAs. Once OpenBao is unsealed the cluster provisions with the intermediates. |
+
+The specs reach OpenBao by exec into its pod, where the `bao` CLI uses the dev
+root token from the container's environment, and read node files with
+`docker exec` into the CAPD node containers. The outage spec seals the server
+rather than scaling it to zero, because a dev-mode server keeps everything in
+memory and a new pod has no root; it unseals with the key the dev server logs
+at start. It races provisioning and seals the shared OpenBao, so no CI lane
+selects its label, and it skips itself unless `NVKE_E2E_EXTERNAL_PKI_OUTAGE` is
+`true`: run it by hand.
+
+```bash
+ginkgo run -v --label-filter="external-pki" ./test/e2e
+NVKE_E2E_EXTERNAL_PKI_OUTAGE=true ginkgo run -v --label-filter="external-pki-outage" ./test/e2e
+```
+
 ## Brownfield OIDC enablement e2e
 
 `validateBrownfieldOIDC` (label `oidc-enable`) creates an OIDC-off cluster and turns
