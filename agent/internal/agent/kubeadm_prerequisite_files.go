@@ -174,9 +174,7 @@ func (s *NodeAgentServer) resolveKubeadmFileOwner(owner string) (int, int, error
 }
 
 func (s *NodeAgentServer) resolveFilePath(path string) string {
-	if s.RootPath == "" {
-		return path
-	}
+	// Match the cleaned path used by the writer even without a root prefix.
 	return filepath.Join(s.RootPath, path)
 }
 
