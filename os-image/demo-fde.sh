@@ -343,6 +343,14 @@ else
   else
     report "conntrack-limits-sized-to-node" "FAIL" "${CONNTRACK##*check-conntrack: }"
   fi
+
+  # The sysconfig package installs the same inotify defaults in FDE images.
+  # Use the non-FDE boot check, which accepts higher site limits.
+  if INOTIFY="$(ssh_guest bash -s <"${ROOT}/packer/scripts/check-inotify.sh" 2>&1)"; then
+    report "inotify-limits" "PASS" "${INOTIFY##*check-inotify: }"
+  else
+    report "inotify-limits" "FAIL" "${INOTIFY##*check-inotify: }"
+  fi
 fi
 stop_vm
 
