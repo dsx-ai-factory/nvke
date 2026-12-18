@@ -28,6 +28,8 @@ import (
 
 	nicov1 "github.com/dsx-ai-factory/cluster-api-provider-nico/api/v1alpha1"
 
+	cpv1 "github.com/dsx-ai-factory/nvke/controller/control-plane/api/v1alpha1"
+	nvkecontrolplane "github.com/dsx-ai-factory/nvke/controller/control-plane/controllers"
 	internalv1 "github.com/dsx-ai-factory/nvke/controller/k8s-apis/v1"
 
 	"github.com/dsx-ai-factory/nvke/auth/authn"
@@ -221,6 +223,7 @@ func main() {
 		kubeadmv1.AddToScheme,
 		nicov1.AddToScheme,
 		internalv1.AddToScheme,
+		cpv1.AddToScheme,
 	)
 	if err != nil {
 		logger.Error("Failed to create Kubernetes controller manager", "error", err)
@@ -318,6 +321,7 @@ func main() {
 		"enableKubeVirtController", cfg.KubeVirtController.Enabled,
 		"enableBootstrapControllers", cfg.BootstrapControllersEnabled,
 		"enableKubeletServingCSRApproval", cfg.KubeletServingCSRApprovalEnabled,
+		"enableClusterAPIControlPlane", cfg.ClusterAPIControlPlaneEnabled,
 		"enableSpiffe", cfg.SpiffeEnabled,
 		"enableTenantAccess", cfg.TenantAccessEnabled)
 
@@ -330,6 +334,18 @@ func main() {
 	if !machineCRDInstalled {
 		logger.Error("Required CAPI Machine CRD is not installed; install Cluster API before starting the NVKE controller")
 		os.Exit(1)
+	}
+
+	if cfg.ClusterAPIControlPlaneEnabled {
+		if err := (&nvkecontrolplane.NVKEControlPlaneReconciler{
+			Client: k8sControllerManager.GetClient(),
+			Scheme: k8sControllerManager.GetScheme(),
+		}).SetupWithManager(k8sControllerManager); err != nil {
+			logger.Error("Failed to set up NVKEControlPlane controller", "error", err)
+			os.Exit(1)
+		}
+	} else {
+		logger.Info("NVKEControlPlane controller disabled")
 	}
 
 	if err := startupmigrations.BackfillMachinePreTerminateHooks(ctx, dbInstance, managementK8sClient, cfg.ManagementNamespaceOrDefault()); err != nil {

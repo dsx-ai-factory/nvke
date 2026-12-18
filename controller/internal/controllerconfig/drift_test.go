@@ -114,6 +114,7 @@ var configMapOnly = []string{
 	"kubeVirtController.enabled",
 	"kubeVirtController.spiffeIDClassName",
 	"kubeVirtController.addressPool",
+	"clusterApiControlPlaneEnabled",
 	"nodeMetadataAllowlistedLabelKeys",
 	"machineMetadataAllowlistedLabelKeys",
 	"machineMetadataAllowlistedAnnotationKeys",

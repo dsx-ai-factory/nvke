@@ -14,12 +14,14 @@ GOBIN = $(shell go env GOPATH)/bin
 endif
 
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
-# CONTROLLER_TOOLS_VERSION comes from make/tool-versions.mk, which owns it
-# for this tree and for cluster-service/.
+SETUP_ENVTEST ?= $(LOCALBIN)/setup-envtest
+# CONTROLLER_TOOLS_VERSION, SETUP_ENVTEST_VERSION and ENVTEST_K8S_VERSION come
+# from make/tool-versions.mk, which owns them for this tree and for
+# cluster-service/.
 include ../../make/tool-versions.mk
 
 .DEFAULT_GOAL := help
-.PHONY: help test controller-gen generate manifests generate-check
+.PHONY: help test setup-envtest test-envtest controller-gen generate manifests generate-check
 
 help: ## Show the available targets.
 	@echo "Usage: make <target>"
@@ -28,6 +30,15 @@ help: ## Show the available targets.
 
 test: ## Run unit tests for this package (also covered by controller `make test`).
 	go test $(GO_TEST_FLAGS) ./...
+
+setup-envtest: ## Install the pinned setup-envtest binary and the Kubernetes assets it selects.
+	@mkdir -p "$(LOCALBIN)"
+	@GOBIN="$(LOCALBIN)" go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(SETUP_ENVTEST_VERSION)
+	@"$(SETUP_ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" >/dev/null
+
+test-envtest: setup-envtest ## Run the controller tests against a real API server (envtest).
+	KUBEBUILDER_ASSETS="$$("$(SETUP_ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" \
+		go test $(GO_TEST_FLAGS) -count=1 ./controllers/...
 
 controller-gen: ## Install the pinned controller-gen binary.
 	@if [ "$$($(CONTROLLER_GEN) --version 2>/dev/null)" != "Version: $(CONTROLLER_TOOLS_VERSION)" ]; then \

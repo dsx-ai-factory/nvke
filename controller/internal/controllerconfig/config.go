@@ -58,6 +58,7 @@ type Config struct {
 	BootstrapControllersEnabled              bool                       `json:"bootstrapControllersEnabled"`
 	KubeletServingCSRApprovalEnabled         bool                       `json:"kubeletServingCSRApprovalEnabled"`
 	KubeVirtController                       KubeVirtControllerConfig   `json:"kubeVirtController"`
+	ClusterAPIControlPlaneEnabled            bool                       `json:"clusterApiControlPlaneEnabled"`
 	ProfilesDir                              string                     `json:"profilesDir"`
 	RunbooksDir                              string                     `json:"runbooksDir"`
 	TenantAccessEnabled                      bool                       `json:"tenantAccessEnabled"`
