@@ -577,7 +577,9 @@ func downloadAndExtractFromHTTP(b *Bundle) (string, error) {
 		out.Close()
 		return "", fmt.Errorf("failed to write temp archive: %w", copyErr)
 	}
-	out.Close()
+	if closeErr := out.Close(); closeErr != nil {
+		return "", fmt.Errorf("failed to close temp archive: %w", closeErr)
+	}
 	// Extract the archive contents, stripping the top-level directory.
 	// The download deadline also stops an extract that outlives it.
 	cmd := exec.CommandContext(ctx, "tar", "-xzf", tmpFile, "--strip-components=1", "-C", outputDir)
