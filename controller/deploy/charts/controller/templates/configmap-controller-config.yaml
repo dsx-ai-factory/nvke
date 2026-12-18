@@ -89,6 +89,8 @@ data:
     allowLegacyCalicoClusterCreation: {{ .Values.cni.allowLegacyCalicoClusterCreation }}
     allowControlPlaneWithoutVIP: {{ .Values.allowControlPlaneWithoutVIP }}
     clusterSelfAdoptionEnabled: {{ include "controller.controllerConfig.orGoDefault" (list .Values.clusterSelfAdoptionEnabled false) }}
+    sharedMaterial:
+      defaultMode: {{ include "controller.sharedMaterialDefaultMode" . | quote }}
     controlPlaneFailureDomainFallback:
       gracePeriod: {{ .Values.controlPlaneFailureDomainFallback.gracePeriod | default "10m" | quote }}
     nicoControllersEnabled: {{ include "controller.controllerConfig.orGoDefault" (list .Values.controllers.nico.enabled true) }}

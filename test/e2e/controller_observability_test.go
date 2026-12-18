@@ -121,6 +121,29 @@ func sumCounter(exposition, metric string, labels ...string) (int, error) {
 // options.Previous, a pod whose container never restarted has no previous log
 // and adds nothing.
 func controllerLogs(ctx context.Context, clientset kubernetes.Interface, options corev1.PodLogOptions) ([]byte, error) {
+	podLogs, err := controllerPodLogs(ctx, clientset, options)
+	if err != nil {
+		return nil, err
+	}
+	var logs []byte
+	for _, podLog := range podLogs {
+		logs = append(logs, podLog.logs...)
+		logs = append(logs, '\n')
+	}
+	return logs, nil
+}
+
+// controllerPodLog is one NVKE controller container's log.
+type controllerPodLog struct {
+	source string
+	logs   []byte
+	// truncated is true when the log reached options.LimitBytes, so lines
+	// after the limit were not read.
+	truncated bool
+}
+
+// controllerPodLogs is controllerLogs with each pod's log kept apart.
+func controllerPodLogs(ctx context.Context, clientset kubernetes.Interface, options corev1.PodLogOptions) ([]controllerPodLog, error) {
 	namespace := controller.Namespace()
 	deployment, err := clientset.AppsV1().Deployments(namespace).Get(ctx, controller.Deployment(), metav1.GetOptions{})
 	if err != nil {
@@ -139,7 +162,7 @@ func controllerLogs(ctx context.Context, clientset kubernetes.Interface, options
 	}
 
 	options.Container = controller.Deployment()
-	var logs []byte
+	var logs []controllerPodLog
 	for i := range pods.Items {
 		raw, err := clientset.CoreV1().Pods(namespace).GetLogs(pods.Items[i].Name, &options).DoRaw(ctx)
 		if err != nil {
@@ -148,8 +171,12 @@ func controllerLogs(ctx context.Context, clientset kubernetes.Interface, options
 			}
 			return nil, fmt.Errorf("reading the log of NVKE controller pod %s/%s: %w", namespace, pods.Items[i].Name, err)
 		}
-		logs = append(logs, raw...)
-		logs = append(logs, '\n')
+		source := "controller pod " + pods.Items[i].Name
+		if options.Previous {
+			source += " (previous container)"
+		}
+		truncated := options.LimitBytes != nil && int64(len(raw)) >= *options.LimitBytes
+		logs = append(logs, controllerPodLog{source: source, logs: raw, truncated: truncated})
 	}
 	return logs, nil
 }

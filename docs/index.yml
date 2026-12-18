@@ -76,6 +76,8 @@ navigation:
             path: workload-clusters/upgrade.md
           - page: Workload cluster Kubernetes certificate renewal
             path: ../controller/docs/certificate-renewal.md
+          - page: Control-plane shared material
+            path: ../controller/docs/shared-material.md
 
       - section: Operate
         contents:
