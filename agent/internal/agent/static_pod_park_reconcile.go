@@ -214,8 +214,16 @@ func (s *NodeAgentServer) interruptedStaticPodParkingOperations() []string {
 func (s *NodeAgentServer) failInterruptedStaticPodParkingOperations(ctx context.Context, ids []string) error {
 	s.mu.Lock()
 	s.ensureNodeAgentOperationStateLocked()
+	// Settle on a copy and move the in-memory records only once the write
+	// landed (#2487). Settled in memory first, a Persist that failed left them
+	// terminal there while state.json still said running: the retry found
+	// nothing left to settle, skipped Persist, and reported success, and the
+	// next restart resurrected the operation as running. A record whose write
+	// fails therefore stays non-terminal, which is what keeps it retryable.
+	statusCopy := s.nodeStatusSnapshotLocked()
+	settled := make(map[string]NodeAgentOperation, len(ids))
 	for _, id := range ids {
-		op, ok := s.NodeStatus.NodeAgentOperations[id]
+		op, ok := statusCopy.NodeAgentOperations[id]
 		if !ok {
 			continue
 		}
@@ -224,18 +232,22 @@ func (s *NodeAgentServer) failInterruptedStaticPodParkingOperations(ctx context.
 		// in the agent log; this record only says the attempt died.
 		op.ErrorMessage = "the agent restarted while this operation was running; " +
 			"it did not complete and any static-pod manifests it had parked are restored at startup"
-		s.NodeStatus.NodeAgentOperations[id] = op
+		statusCopy.NodeAgentOperations[id] = op
+		settled[id] = op
 	}
-	statusCopy := s.nodeStatusSnapshotLocked()
 	s.mu.Unlock()
 
 	slog.WarnContext(ctx, "failing operations left running by an agent restart", "operationIDs", ids)
-	if s.Persister == nil {
-		return nil
+	if s.Persister != nil {
+		if err := s.Persister.Persist(&statusCopy); err != nil {
+			return fmt.Errorf("persist interrupted operation records: %w", err)
+		}
 	}
-	if err := s.Persister.Persist(&statusCopy); err != nil {
-		return fmt.Errorf("persist interrupted operation records: %w", err)
+	s.mu.Lock()
+	for id, op := range settled {
+		s.NodeStatus.NodeAgentOperations[id] = op
 	}
+	s.mu.Unlock()
 	return nil
 }
 
