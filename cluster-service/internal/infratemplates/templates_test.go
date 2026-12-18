@@ -4,6 +4,7 @@
 package infratemplates
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,11 +20,17 @@ func TestLoad(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
+			expected := make(map[string]string, 3)
 			for _, key := range []string{"cluster.tpl", "controlplane.tpl", "nodepool.tpl"} {
 				if tc.name == "missing" && key == "nodepool.tpl" {
 					continue
 				}
-				if err := os.WriteFile(filepath.Join(dir, key), []byte(tc.body), 0600); err != nil {
+				body := tc.body
+				if tc.want == "" {
+					body += "\n" + key
+				}
+				expected[key] = body
+				if err := os.WriteFile(filepath.Join(dir, key), []byte(body), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -40,8 +47,8 @@ func TestLoad(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "cluster.tpl"), []byte("changed"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if templates["cluster.tpl"] != tc.body {
-				t.Fatal("loaded template changed after startup")
+			if !maps.Equal(templates, expected) {
+				t.Fatalf("loaded templates = %v, want %v", templates, expected)
 			}
 		})
 	}
