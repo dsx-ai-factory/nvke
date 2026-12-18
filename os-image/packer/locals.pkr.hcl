@@ -48,10 +48,16 @@ locals {
   # (linux-meta-nvidia-bos) and version as linux-nvidia-bos-64k. 24.04 has no
   # BOS series, so it keeps linux-nvidia-64k. var.kernel_package overrides the
   # kernel, e.g. linux-generic for Apple-silicon HVF guests.
-  nvidia_kernel_package = (var.kernel_package != "" ? var.kernel_package
-    : local.architecture == "arm64"
+  #
+  # Installed from the suite (#2211), the spec names the image's kernel and
+  # provision.sh installs it, so this is only what the installer boots with:
+  # the flavor, not the 26.04 BOS series.
+  spec_nvidia_kernel_package = (local.architecture == "arm64"
     ? (var.ubuntu_series == "26.04" ? "linux-nvidia-64k-hwe-26.04" : "linux-nvidia-64k")
-    : "linux-nvidia")
+  : "linux-nvidia")
+  installer_nvidia_kernel_package = (local.architecture == "arm64" ? "linux-nvidia-64k" : "linux-nvidia")
+  nvidia_kernel_package = (var.kernel_package != "" ? var.kernel_package
+  : var.install_from_suite ? local.installer_nvidia_kernel_package : local.spec_nvidia_kernel_package)
   # The INSTALLED system's console only. boot_command below keeps the installer
   # on the first UART, because the build VM maps `-serial file:` there and
   # moving it would blank the log used to diagnose a stuck bake. Overridable

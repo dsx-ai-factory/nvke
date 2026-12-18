@@ -7,6 +7,7 @@ import (
 	"context"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -20,7 +21,8 @@ import (
 )
 
 // installSpec depends only on fixture packages, so dpkg never replaces a
-// package the base image needs.
+// package the base image needs. The kernel and the bootloader are fixtures
+// too: the base of the host's architecture depends on them.
 const installSpec = `apiVersion: nvke.dev/v1
 kind: Release
 metadata: {name: nvke-node, series: resolute}
@@ -28,8 +30,8 @@ spec:
   architectures: [amd64, arm64]
   inputs:
     ubuntu: {pockets: [release], components: [main]}
-  kernel: {amd64: linux-nvidia, arm64: linux-nvidia-64k}
-  bootloader: {amd64: [grub-efi-amd64-signed], arm64: [grub-efi-arm64-signed]}
+  kernel: {amd64: nvke-fixture-kernel, arm64: nvke-fixture-kernel}
+  bootloader: {amd64: [nvke-fixture-boot], arm64: [nvke-fixture-boot]}
   packages:
     base: {name: nvke-node-base, depends: [nvke-fixture-a], conflicts: [nvke-fixture-snapd]}
   metapackages: {kata: [nvke-fixture-b]}
@@ -39,8 +41,8 @@ spec:
     - name: lvm
 `
 
-// renderAt renders installSpec at version, with the lock holding
-// nvke-fixture-a and nvke-fixture-b at fixtureVersion, and returns the debs.
+// renderAt renders installSpec's base for the host's architecture at version,
+// with the lock holding the fixtures at fixtureVersion, and returns the debs.
 func renderAt(t *testing.T, nfpm, version, fixtureVersion string) []string {
 	t.Helper()
 	spec, err := release.Parse([]byte(installSpec))
@@ -52,11 +54,13 @@ func renderAt(t *testing.T, nfpm, version, fixtureVersion string) []string {
 		l.Packages[arch] = []release.LockedPackage{
 			{Name: "nvke-fixture-a", Arch: "all", Version: fixtureVersion, Origin: "ubuntu"},
 			{Name: "nvke-fixture-b", Arch: "all", Version: fixtureVersion, Origin: "ubuntu"},
-			{Name: "nvke-node-base", Arch: "all", Origin: "render"},
+			{Name: "nvke-fixture-boot", Arch: "all", Version: fixtureVersion, Origin: "ubuntu"},
+			{Name: "nvke-fixture-kernel", Arch: "all", Version: fixtureVersion, Origin: "ubuntu"},
+			{Name: "nvke-node-base", Arch: arch, Origin: "render"},
 			{Name: "nvke-node-kata", Arch: "all", Origin: "render"},
 		}
 	}
-	pkgs, err := render.Packages(spec, l, version)
+	pkgs, err := render.Packages(spec, l, version, runtime.GOARCH)
 	require.NoError(t, err)
 	debs, err := render.Build(context.Background(), runner.Exec{}, nfpm, filepath.Join(t.TempDir(), "debs"), pkgs)
 	require.NoError(t, err)
@@ -103,33 +107,38 @@ func TestContainers(t *testing.T) {
 			// Install: the base takes its pinned dependencies and its group, and
 			// removes what it conflicts with.
 			c.MustExec(t, "dpkg", "-i", fixture("nvke-fixture-snapd", "1.0"))
-			r := apt(append([]string{"install"}, append(base1, fixture("nvke-fixture-a", "1.0"), fixture("nvke-fixture-b", "1.0"))...)...)
+			r := apt(append([]string{"install"}, append(base1, fixture("nvke-fixture-a", "1.0"), fixture("nvke-fixture-b", "1.0"),
+				fixture("nvke-fixture-kernel", "1.0"), fixture("nvke-fixture-boot", "1.0"))...)...)
 			require.Equal(t, 0, r.Code, r.Stderr)
 			assert.Equal(t, "1.0.0", versionOf("nvke-node-base"))
 			assert.Equal(t, "1.0.0", versionOf("nvke-node-kata"))
 			assert.Equal(t, "1.0", versionOf("nvke-fixture-a"))
+			assert.Equal(t, "1.0", versionOf("nvke-fixture-kernel"), "the base names its architecture's kernel")
+			assert.Equal(t, "1.0", versionOf("nvke-fixture-boot"), "and its bootloader")
 			assert.Empty(t, versionOf("nvke-fixture-snapd"), "the base conflicts with it")
 			// As the closure step leaves them: only the base is manual.
-			c.MustExec(t, "apt-mark", "auto", "nvke-node-kata", "nvke-fixture-a", "nvke-fixture-b")
+			c.MustExec(t, "apt-mark", "auto", "nvke-node-kata", "nvke-fixture-a", "nvke-fixture-b", "nvke-fixture-kernel", "nvke-fixture-boot")
 
 			// Upgrade: the group is pinned to the base's version, so the base
 			// cannot move without it, and the pinned dependencies move with both.
 			r = apt(append([]string{"install", base2[0]}, fixture("nvke-fixture-a", "2.0"))...)
 			assert.NotEqual(t, 0, r.Code, "the base upgraded without its group")
 			assert.Contains(t, r.Stdout+r.Stderr, "nvke-node-kata (= 1.1.0)")
-			r = apt(append([]string{"install"}, append(base2, fixture("nvke-fixture-a", "2.0"), fixture("nvke-fixture-b", "2.0"))...)...)
+			r = apt(append([]string{"install"}, append(base2, fixture("nvke-fixture-a", "2.0"), fixture("nvke-fixture-b", "2.0"),
+				fixture("nvke-fixture-kernel", "2.0"), fixture("nvke-fixture-boot", "2.0"))...)...)
 			require.Equal(t, 0, r.Code, r.Stderr)
 			assert.Equal(t, "1.1.0", versionOf("nvke-node-base"))
 			assert.Equal(t, "1.1.0", versionOf("nvke-node-kata"))
 			assert.Equal(t, "2.0", versionOf("nvke-fixture-a"))
 			assert.Equal(t, "2.0", versionOf("nvke-fixture-b"))
+			assert.Equal(t, "2.0", versionOf("nvke-fixture-kernel"), "the pinned kernel moves with the base")
 
 			// Remove: purging the base lets autoremove take the closure.
 			r = apt("purge", "nvke-node-base")
 			require.Equal(t, 0, r.Code, r.Stderr)
 			r = apt("--purge", "autoremove")
 			require.Equal(t, 0, r.Code, r.Stderr)
-			for _, name := range []string{"nvke-node-base", "nvke-node-kata", "nvke-fixture-a", "nvke-fixture-b"} {
+			for _, name := range []string{"nvke-node-base", "nvke-node-kata", "nvke-fixture-a", "nvke-fixture-b", "nvke-fixture-kernel", "nvke-fixture-boot"} {
 				assert.Empty(t, versionOf(name), "%s is still installed", name)
 			}
 		})

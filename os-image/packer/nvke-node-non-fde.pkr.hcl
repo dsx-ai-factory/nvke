@@ -44,6 +44,7 @@ source "qemu" "nvke-non-fde" {
       apt_capture_configuration = file("${local.project_root}/cidata/apt-capture.conf")
       ubuntu_source             = var.ubuntu_source
       ubuntu_snapshot_uri       = local.ubuntu_snapshot_uri
+      install_from_suite        = var.install_from_suite
     })
     "/meta-data" = "instance-id: nke-packer-non-fde\nlocal-hostname: nke-packer-non-fde\n"
   }
@@ -162,7 +163,7 @@ build {
   }
 
   provisioner "shell" {
-    environment_vars = ["ROOT_FS_LABEL=${var.root_fs_label}", "KERNEL_PACKAGE=${local.nvidia_kernel_package}", "UBUNTU_SERIES=${var.ubuntu_series}", "UBUNTU_SNAPSHOT_URI=${local.ubuntu_snapshot_uri}", "UBUNTU_SOURCE=${var.ubuntu_source}", "SERIAL_CONSOLE=${local.serial_console}"]
+    environment_vars = ["ROOT_FS_LABEL=${var.root_fs_label}", "KERNEL_PACKAGE=${local.nvidia_kernel_package}", "UBUNTU_SERIES=${var.ubuntu_series}", "UBUNTU_SNAPSHOT_URI=${local.ubuntu_snapshot_uri}", "UBUNTU_SOURCE=${var.ubuntu_source}", "SERIAL_CONSOLE=${local.serial_console}", "INSTALL_FROM_SUITE=${var.install_from_suite ? 1 : 0}", "LAYOUT=lvm"]
     script           = "${local.project_root}/scripts/provision.sh"
   }
 

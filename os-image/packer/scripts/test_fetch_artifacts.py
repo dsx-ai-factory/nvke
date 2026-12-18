@@ -86,6 +86,10 @@ if args[0] == "render":
     Path(options["--out"]).mkdir()
     Path(options["--out"], "nvke-node-base_1_all.deb").write_text("base")
     sys.exit(0)
+if args[0] == "roots":
+    record("nvke-os")
+    print(options["--layout"] + "-package")
+    sys.exit(0)
 record("nvke-os", debs=sorted(os.listdir(options["--debs"])))
 out = Path(options["--out"])
 if out.exists() or out.is_symlink() or os.environ.get("STUB_OUT_EXISTS"):
@@ -220,7 +224,8 @@ class FetchArtifactsTest(unittest.TestCase):
                     for name, flag in STREAM_FLAGS.items():
                         self.assertEqual(flags.get(flag), overrides.get(name), flag)
                     self.assertNotIn("--lock", flags, "the locked set is off by default")
-                    self.assertEqual([c for c in run.calls("nvke-os") if c["argv"][0] == "render"], [])
+                    self.assertEqual([c for c in run.calls("nvke-os") if c["argv"][0] in ("render", "roots")], [])
+                    self.assertFalse((run.artifacts / "roots").exists())
 
                     nvke_os_builds = [call for call in run.calls("go") if "./cmd/nvke-os" in call["argv"]]
                     self.assertTrue(nvke_os_builds)
@@ -245,7 +250,7 @@ class FetchArtifactsTest(unittest.TestCase):
             with self.subTest(arch=arch):
                 run = self.fetch(arch, VERSION="v1.2.3", PUBLISH_LOCKED="1", LOCK_DEB_CACHE="/cache")
                 self.assertEqual(run.result.returncode, 0, run.result.stderr)
-                render, publish = run.calls("nvke-os")
+                render, *roots, publish = run.calls("nvke-os")
                 given = options(render)
                 self.assertEqual(render["argv"][0], "render")
                 self.assertEqual(given["--spec"], str(CHECKOUT / "os-image/release/26.04.yaml"))
@@ -255,6 +260,12 @@ class FetchArtifactsTest(unittest.TestCase):
                 flags = options(publish)
                 self.assertEqual(flags["--lock"], str(CHECKOUT / "os-image/release/26.04.lock.yaml"))
                 self.assertEqual(flags["--cache"], "/cache")
+                # One list of roots per layout, staged for provision.sh.
+                self.assertEqual([options(r)["--layout"] for r in roots], ["lvm", "lvm-luks"])
+                self.assertEqual(given["--arch"], arch, "the base is rendered for the image's architecture")
+                self.assertEqual({options(r)["--spec"] for r in roots}, {given["--spec"]})
+                self.assertEqual((run.artifacts / "roots/lvm").read_text(), "lvm-package\n")
+                self.assertEqual((run.artifacts / "roots/lvm-luks").read_text(), "lvm-luks-package\n")
 
     def test_failed_publish_fails_with_its_status_and_leaves_no_scratch_directory(self):
         for arch in ARCHES:

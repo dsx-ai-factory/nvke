@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package render turns a release spec and its lock into the node
-// metapackages: nvke-node-base and one nvke-node-<group> per metapackage
-// group. nfpm builds the debs.
+// metapackages: nvke-node-base, one per architecture, and one
+// nvke-node-<group> per metapackage group. nfpm builds the debs.
 package render
 
 import (
@@ -38,6 +38,9 @@ const (
 type Package struct {
 	Name    string
 	Version string
+	// Arch is the architecture the deb is built for: the base's own, since it
+	// names that architecture's kernel and bootloader, and all for a group.
+	Arch string
 	// Section is metapackages for the base, as Ubuntu's are, and admin for a
 	// group, so a group the base drops can be autoremoved. The section doesn't
 	// keep the base manual; installing it by name does.
@@ -64,11 +67,20 @@ func DebVersion(describe string) string {
 	return strings.Replace(tag, "-", "~", 1) + suffix
 }
 
-// Packages renders the base and its groups at version, a git describe. Each
-// dependency the lock pins by version on every architecture, with the same
-// version, is pinned with (= version); the groups are pinned to version.
-// Anything else is kept as the spec writes it.
-func Packages(spec *release.Release, l *release.Lock, version string) ([]Package, error) {
+// Packages renders the base for arch and its groups at version, a git
+// describe. The base depends on the spec's common list and on arch's kernel and
+// bootloader, so each architecture's base pins its own versions, the kernel
+// among them. A group is one deb for every architecture, so it pins only what
+// the lock holds at one version on all of them. A dependency the lock pins is
+// written (= version); anything else is kept as the spec writes it.
+func Packages(spec *release.Release, l *release.Lock, version, arch string) ([]Package, error) {
+	s := &spec.Spec
+	if !slices.Contains(s.Architectures, arch) {
+		return nil, oserr.New(oserr.CodeUsage, "the spec has no architecture %q", arch)
+	}
+	if s.Kernel[arch] == "" || len(s.Bootloader[arch]) == 0 {
+		return nil, oserr.New(oserr.CodeUsage, "the spec has no kernel or bootloader for %s", arch)
+	}
 	digest, err := release.SpecDigest(spec)
 	if err != nil {
 		return nil, oserr.Wrap(oserr.CodeInternal, err, "digesting the spec")
@@ -76,15 +88,15 @@ func Packages(spec *release.Release, l *release.Lock, version string) ([]Package
 	if l.Metadata.Spec != digest {
 		return nil, oserr.New(oserr.CodeLockStale, "the lock was resolved from another spec; run nvke-os lock")
 	}
-	pins := lockedVersions(spec, l)
+	archPins := lockedVersions(l, []string{arch})
+	groupPins := lockedVersions(l, s.Architectures)
 	deb := DebVersion(version)
-	groups := slices.Sorted(maps.Keys(spec.Spec.Metapackages))
+	groups := slices.Sorted(maps.Keys(s.Metapackages))
 
-	s := &spec.Spec
 	base := Package{
-		Name: s.Packages.Base.Name, Version: deb, Section: "metapackages",
+		Name: s.Packages.Base.Name, Version: deb, Arch: arch, Section: "metapackages",
 		Description: "NVKE node OS\nThe metapackage whose closure is the NVKE node OS, rendered by nvke-os render from the release lock.",
-		Depends:     pin(s.Packages.Base.Depends, pins),
+		Depends:     pin(slices.Concat(s.Packages.Base.Depends, []string{s.Kernel[arch]}, s.Bootloader[arch]), archPins),
 		Conflicts:   slices.Clone(s.Packages.Base.Conflicts),
 	}
 	for _, g := range groups {
@@ -93,12 +105,12 @@ func Packages(spec *release.Release, l *release.Lock, version string) ([]Package
 	out := []Package{base}
 	for _, g := range groups {
 		out = append(out, Package{
-			Name: release.GroupPackage(g), Version: deb, Section: "admin",
+			Name: release.GroupPackage(g), Version: deb, Arch: "all", Section: "admin",
 			Description: fmt.Sprintf("NVKE node OS: the %s group\nA metapackage nvke-node-base depends on, rendered by nvke-os render from the release lock.", g),
-			Depends:     pin(s.Metapackages[g], pins),
+			Depends:     pin(s.Metapackages[g], groupPins),
 		})
 	}
-	if err := matchLock(spec, l, out); err != nil {
+	if err := matchLock(l, arch, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -111,11 +123,11 @@ func Packages(spec *release.Release, l *release.Lock, version string) ([]Package
 // depends on one, but one it did depend on would still be pinned. Debs built
 // from the commit stay bare names even when a sealed lock gives them versions,
 // and so does a name any architecture takes from one.
-func lockedVersions(spec *release.Release, l *release.Lock) map[string]string {
+func lockedVersions(l *release.Lock, archs []string) map[string]string {
 	seen := map[string]map[string]bool{}
-	archs := map[string]int{}
+	count := map[string]int{}
 	local := map[string]bool{}
-	for _, arch := range spec.Spec.Architectures {
+	for _, arch := range archs {
 		for _, p := range l.Packages[arch] {
 			if p.Origin == Origin || strings.HasPrefix(p.Origin, "local/") {
 				local[p.Name] = true
@@ -128,12 +140,12 @@ func lockedVersions(spec *release.Release, l *release.Lock) map[string]string {
 				seen[p.Name] = map[string]bool{}
 			}
 			seen[p.Name][p.Version] = true
-			archs[p.Name]++
+			count[p.Name]++
 		}
 	}
 	out := map[string]string{}
 	for name, versions := range seen {
-		if len(versions) == 1 && !local[name] && archs[name] == len(spec.Spec.Architectures) {
+		if len(versions) == 1 && !local[name] && count[name] == len(archs) {
 			out[name] = slices.Collect(maps.Keys(versions))[0]
 		}
 	}
@@ -155,32 +167,30 @@ func pin(depends []string, pins map[string]string) []string {
 	return out
 }
 
-// matchLock fails unless the lock's render entries on every architecture are
-// exactly the packages rendered. Only names are compared: render entries carry
-// no version until the lock is sealed, which must then compare versions too.
-func matchLock(spec *release.Release, l *release.Lock, pkgs []Package) error {
+// matchLock fails unless the lock's render entries for arch are exactly the
+// packages rendered, by name and architecture. Render entries carry no version
+// until the lock is sealed, which must then compare versions too.
+func matchLock(l *release.Lock, arch string, pkgs []Package) error {
 	var want []string
 	for _, p := range pkgs {
-		want = append(want, p.Name)
+		want = append(want, p.Name+":"+p.Arch)
 	}
 	slices.Sort(want)
-	for _, arch := range spec.Spec.Architectures {
-		var got []string
-		for _, p := range l.Packages[arch] {
-			if p.Origin == Origin {
-				got = append(got, p.Name)
-			}
+	var got []string
+	for _, p := range l.Packages[arch] {
+		if p.Origin == Origin {
+			got = append(got, p.Name+":"+p.Arch)
 		}
-		slices.Sort(got)
-		if !slices.Equal(got, want) {
-			return oserr.New(oserr.CodeLockStale, "the lock's %s render entries are %v, but the spec renders %v; run nvke-os lock", arch, got, want)
-		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		return oserr.New(oserr.CodeLockStale, "the lock's %s render entries are %v, but the spec renders %v; run nvke-os lock", arch, got, want)
 	}
 	return nil
 }
 
 // Filename is the deb's name in Build's output directory.
-func (p Package) Filename() string { return fmt.Sprintf("%s_%s_all.deb", p.Name, p.Version) }
+func (p Package) Filename() string { return fmt.Sprintf("%s_%s_%s.deb", p.Name, p.Version, p.Arch) }
 
 // nfpmConfig is the part of nfpm's configuration a metapackage needs.
 type nfpmConfig struct {
@@ -221,7 +231,7 @@ func Build(ctx context.Context, run runner.Runner, nfpm, out string, pkgs []Pack
 	defer os.RemoveAll(staged)
 	for _, p := range pkgs {
 		cfg, err := yaml.Marshal(nfpmConfig{
-			Name: p.Name, Arch: "all", Platform: "linux", Version: p.Version, VersionSchema: "none",
+			Name: p.Name, Arch: p.Arch, Platform: "linux", Version: p.Version, VersionSchema: "none",
 			Section: p.Section, Priority: "optional", Maintainer: maintainer, MTime: MTime,
 			Description: p.Description, Depends: p.Depends, Conflicts: p.Conflicts,
 		})

@@ -76,6 +76,104 @@ class ProvisionSeriesGateTest(unittest.TestCase):
 BOOT_SMOKE = SCRIPT.with_name("boot-smoke.sh")
 
 
+class ProvisionSuiteSwitchTest(unittest.TestCase):
+    """INSTALL_FROM_SUITE is the switch of #2211: 0 or 1, and 1 names the layout."""
+
+    def invoke(self, root, **overrides):
+        release_file = root / "os-release"
+        release_file.write_text('ID=ubuntu\nVERSION_ID="26.04"\n')
+        tools = root / "tools"
+        tools.mkdir()
+        sudo = tools / "sudo"
+        sudo.write_text('#!/usr/bin/env bash\necho reached-sudo >&2\nexit 97\n')
+        sudo.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if k not in ("INSTALL_FROM_SUITE", "LAYOUT")}
+        env.update(PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", ROOT_FS_LABEL="root", UBUNTU_SERIES="26.04",
+                   OS_RELEASE=str(release_file), UBUNTU_SOURCE="archive")
+        env.update(overrides)
+        return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, check=False)
+
+    def test_off_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.invoke(Path(tmp)).returncode, 97)
+
+    def test_unknown_value_fails_before_provisioning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.invoke(Path(tmp), INSTALL_FROM_SUITE="yes")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("INSTALL_FROM_SUITE", result.stderr)
+            self.assertNotIn("reached-sudo", result.stderr)
+
+    def test_on_needs_a_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.invoke(Path(tmp), INSTALL_FROM_SUITE="1")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("LAYOUT", result.stderr)
+            self.assertNotIn("reached-sudo", result.stderr)
+
+    def test_on_with_a_layout_proceeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.invoke(Path(tmp), INSTALL_FROM_SUITE="1", LAYOUT="lvm").returncode, 97)
+
+
+def provision_block(name):
+    text = SCRIPT.read_text()
+    match = re.search(rf"^# BEGIN {name}\n(.*?)^# END {name}\n", text, re.S | re.M)
+    assert match, name
+    return match.group(1)
+
+
+class InstallerKernelPurgeTest(unittest.TestCase):
+    """The installer's running kernel goes when the lock does not need it, and stays when it does."""
+
+    STUBS = {
+        "uname": 'echo 6.8.0-1030-nvidia',
+        "dpkg-query": (
+            "printf '%s\\t%s\\n' linux-image-6.8.0-1030-nvidia 'install ok installed' "
+            "linux-modules-6.8.0-1030-nvidia 'install ok installed' linux-headers-6.8.0-1030 'install ok installed' "
+            "linux-headers-6.8.0-1030-nvidia 'deinstall ok config-files' linux-image-nvidia 'install ok installed' "
+            "linux-image-6.8.0-1031-nvidia 'install ok installed' bash 'install ok installed'"
+        ),
+        "apt-mark": 'printf "nvke-node-base\\nlinux-nvidia\\n"',
+        # Purging the running kernel drags the manual root out only when the root depends on it.
+        "apt-get": (
+            'if [ "$1 $2" = "-s purge" ]; then echo "Remv $3 [1]"; '
+            '[ "$NEEDED" = 1 ] && echo "Remv linux-nvidia [1]"; exit 0; fi; echo "unexpected: $*" >&2; exit 9'
+        ),
+    }
+
+    def run_block(self, needed):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / "tools"
+            tools.mkdir()
+            for name, body in self.STUBS.items():
+                (tools / name).write_text(f"#!/usr/bin/env bash\n{body}\n")
+                (tools / name).chmod(0o755)
+            log = root / "sudo.log"
+            script = root / "run.sh"
+            script.write_text(
+                "set -euo pipefail\n"
+                f"sudo() {{ echo \"$*\" >>{shlex.quote(str(log))}; }}\n"
+                + provision_block("nvke-installer-kernel") + "purge_installer_kernel\n"
+            )
+            env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "NEEDED": "1" if needed else "0"}
+            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return log.read_text() if log.exists() else ""
+
+    def test_a_kernel_the_lock_replaced_is_purged_non_interactively_through_sudo(self):
+        got = self.run_block(needed=False)
+        self.assertEqual(
+            got,
+            "env DEBIAN_FRONTEND=noninteractive apt-get -y purge linux-image-6.8.0-1030-nvidia "
+            "linux-modules-6.8.0-1030-nvidia linux-headers-6.8.0-1030\n",
+        )
+
+    def test_a_kernel_the_lock_needs_stays(self):
+        self.assertEqual(self.run_block(needed=True), "")
+
+
 def boot_smoke_block(name):
     """The lines of boot-smoke.sh between `# BEGIN <name>` and `# END <name>`."""
     block = BOOT_SMOKE.read_text().split(f"# BEGIN {name}", 1)[1].split(f"# END {name}", 1)[0]

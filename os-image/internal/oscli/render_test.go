@@ -42,14 +42,16 @@ func nfpmCalls(calls *[][]string) runner.Runner {
 
 func TestRenderUsage(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "debs")
-	args := []string{"--spec", renderSpec, "--version", "v1.2.3", "--out", out}
+	args := []string{"--spec", renderSpec, "--arch", "amd64", "--version", "v1.2.3", "--out", out}
 	tests := map[string][]string{
 		"no --spec":    args[2:],
-		"no --version": slices.Concat(args[:2], args[4:]),
-		"no --out":     args[:4],
-		"bad version":  {"--spec", renderSpec, "--version", "v1/2", "--out", out},
+		"no --arch":    slices.Concat(args[:2], args[4:]),
+		"no --version": slices.Concat(args[:4], args[6:]),
+		"no --out":     args[:6],
+		"bad version":  {"--spec", renderSpec, "--arch", "amd64", "--version", "v1/2", "--out", out},
 		"bad format":   append(slices.Clone(args), "--format", "yaml"),
-		"bad spec":     {"--spec", "nope.yaml", "--version", "v1.2.3", "--out", out},
+		"bad spec":     {"--spec", "nope.yaml", "--arch", "amd64", "--version", "v1.2.3", "--out", out},
+		"bad arch":     {"--spec", renderSpec, "--arch", "riscv64", "--version", "v1.2.3", "--out", out},
 	}
 	for name, args := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -80,7 +82,7 @@ func TestRenderRefusesItsLock(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls [][]string
 			exit, _, stderr := runRender(t, nfpmCalls(&calls),
-				"--spec", renderSpec, "--lock", tc.lock, "--version", "v1.2.3", "--out", filepath.Join(t.TempDir(), "debs"))
+				"--spec", renderSpec, "--arch", "amd64", "--lock", tc.lock, "--version", "v1.2.3", "--out", filepath.Join(t.TempDir(), "debs"))
 			require.Equal(t, tc.exit, exit, "stderr=%q", stderr)
 			require.Contains(t, stderr, tc.want)
 			require.Empty(t, calls)
@@ -92,7 +94,7 @@ func TestRenderJSON(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "debs")
 	var calls [][]string
 	exit, stdout, stderr := runRender(t, nfpmCalls(&calls),
-		"--spec", renderSpec, "--version", "v1.2.3-4-gabcdef0", "--out", out, "--nfpm", "/opt/nfpm", "--format", "json")
+		"--spec", renderSpec, "--arch", "amd64", "--version", "v1.2.3-4-gabcdef0", "--out", out, "--nfpm", "/opt/nfpm", "--format", "json")
 	require.Equal(t, 0, exit, "stderr=%q", stderr)
 
 	var got struct {
@@ -115,7 +117,7 @@ func TestRenderJSON(t *testing.T) {
 
 func TestRenderWithoutNFPM(t *testing.T) {
 	exit, _, stderr := runRender(t, runner.Exec{},
-		"--spec", renderSpec, "--version", "v1.2.3", "--out", filepath.Join(t.TempDir(), "debs"), "--nfpm", "nvke-no-such-nfpm")
+		"--spec", renderSpec, "--arch", "amd64", "--version", "v1.2.3", "--out", filepath.Join(t.TempDir(), "debs"), "--nfpm", "nvke-no-such-nfpm")
 	require.Equal(t, 11, exit, "stderr=%q", stderr)
 	require.Contains(t, stderr, "render needs nfpm")
 }

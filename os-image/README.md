@@ -114,6 +114,19 @@ overrides the ID for one build, and `UBUNTU_SNAPSHOT_BASE_URL` points the
 build at a mirror of the service. See
 [docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md).
 
+`INSTALL_FROM_SUITE=1` (#2211) makes the image the closure of `nvke-node-base`,
+installed from the build's signed suite. It is off by default. On, the suite
+holds the release lock's set (`fetch-artifacts.sh` runs with `PUBLISH_LOCKED=1`),
+and `provision.sh` marks every installed package auto, installs `nvke-node-base`,
+which is built for the image's architecture and names its kernel and
+bootloader, and the roots `nvke-os roots` lists for the image's layout (the
+layout's own packages, which the base cannot name), marks them manual, purges the installer's kernel when the lock replaced it, and
+lets the final autoremove remove the rest. The autoinstall then installs only
+`lvm2` and, on FDE, the LUKS packages. Bake with `UBUNTU_SOURCE=snapshot`: at the
+snapshot the lock names, the suite and the Ubuntu source serve the same versions.
+This is the install path only; the A/B comparison with the switch off that
+defaults it on is not recorded yet.
+
 `SERIAL_CONSOLE` selects the UART the **installed** system sends kernel output
 to. Empty (the default) keeps the architecture default — `ttyS0` on amd64,
 `ttyAMA0` on arm64 — so Forge and tenant nodes are unaffected. CSC

@@ -340,6 +340,23 @@ fi
 test ! -e /var/tmp/nke-image
 test ! -e /var/tmp/test_ubuntu_snapshot.py
 
+# An image installed from the suite (#2211) holds nvke-node-base, which only that
+# build installs, so the checks run when it is there. It is manual, so the
+# autoremove that made the image its closure keeps it; the build's own source
+# and its pin are gone, and no source of any kind skips verification.
+if dpkg-query -W -f='${Status}\n' nvke-node-base 2>/dev/null | grep -Fxq 'install ok installed'; then
+    apt-mark showmanual | grep -Fxq nvke-node-base
+    test ! -e /etc/apt/sources.list.d/nvke-build.list
+    test ! -e /etc/apt/preferences.d/91-nvke-build.pref
+    if grep -rEiq 'trusted[=:] *(yes|true)' /etc/apt/sources.list /etc/apt/sources.list.d; then
+        echo "an apt source sets trusted=yes" >&2
+        exit 1
+    fi
+    # The base reaches nothing but its own closure: the spec's kernel is installed.
+    kernel_release="$(uname -r)"
+    dpkg-query -W -f='${Status}\n' "linux-image-${kernel_release}" | grep -Fxq 'install ok installed'
+fi
+
 # OVN runs Open vSwitch on the host, and the pre-kubeadm commands no longer
 # reach a repository that could supply it, so the image has to carry it.
 command -v ovs-vsctl >/dev/null

@@ -170,7 +170,8 @@ func resolveArch(ctx context.Context, spec *release.Release, o Options, arch str
 	defer session.Close()
 
 	s := &spec.Spec
-	common := append([]string{s.Packages.Base.Name, s.Kernel[arch]}, session.Required()...)
+	// The base names the kernel and the bootloader of arch, so asking for it asks for them.
+	common := append([]string{s.Packages.Base.Name}, session.Required()...)
 
 	// One resolution per layout, merged; a union would let one layout's
 	// choices leak into another's.
@@ -251,7 +252,7 @@ func Sources(spec *release.Release, o Options, arch string) ([]Source, error) {
 	for _, origin := range debOrigins(spec) {
 		out = append(out, Source{Origin: origin, Stanzas: forArch(o.Debs[origin], arch), Pin: pins[origin]})
 	}
-	out = append(out, Source{Origin: "render", Stanzas: append(Render(spec), Requests(spec, arch)...)})
+	out = append(out, Source{Origin: "render", Stanzas: append(Render(spec, arch), Requests(spec)...)})
 	return out, nil
 }
 
@@ -261,14 +262,14 @@ const requestPrefix = "nvke-os-request-"
 // RequestPackage is the package whose Depends is layout's request.
 func RequestPackage(layout string) string { return requestPrefix + layout }
 
-// Requests are stanzas that depend on arch's boot packages and each layout's
-// depends, as written, so apt keeps their version constraints and
-// alternatives. Resolution drops them from its answer.
-func Requests(spec *release.Release, arch string) []string {
+// Requests are stanzas that depend on each layout's depends, as written, so apt
+// keeps their version constraints and alternatives. Resolution drops them from
+// its answer. The boot packages are not here: the base names them.
+func Requests(spec *release.Release) []string {
 	s := &spec.Spec
 	out := make([]string, 0, len(s.Layouts))
 	for _, layout := range s.Layouts {
-		out = append(out, stanza(RequestPackage(layout.Name), append(slices.Clone(s.Bootloader[arch]), layout.Depends...), nil))
+		out = append(out, stanza(RequestPackage(layout.Name), "all", layout.Depends, nil))
 	}
 	return out
 }
@@ -282,12 +283,16 @@ func resolve(ctx context.Context, session Session, names []string) ([]Resolved, 
 	return slices.DeleteFunc(got, func(r Resolved) bool { return strings.HasPrefix(r.Name, requestPrefix) }), nil
 }
 
-// Render is the control data of the packages render will build: the base,
-// depending on every group, and one package per group. Resolution needs only
-// their relationships, so they carry no version of their own.
-func Render(spec *release.Release) []string {
+// Render is the control data of the packages render will build for arch: the
+// base, which depends on arch's kernel and bootloader and on every group, and
+// one package per group. Resolution needs only their relationships, so they
+// carry no version of their own. The base is built per architecture, so each
+// architecture's lock pins its own kernel; the groups are the same on both.
+func Render(spec *release.Release, arch string) []string {
 	s := &spec.Spec
 	depends := slices.Clone(s.Packages.Base.Depends)
+	depends = append(depends, s.Kernel[arch])
+	depends = append(depends, s.Bootloader[arch]...)
 	groups := make([]string, 0, len(s.Metapackages))
 	for g := range s.Metapackages {
 		groups = append(groups, g)
@@ -296,16 +301,16 @@ func Render(spec *release.Release) []string {
 	for _, g := range groups {
 		depends = append(depends, release.GroupPackage(g))
 	}
-	out := []string{stanza(s.Packages.Base.Name, depends, s.Packages.Base.Conflicts)}
+	out := []string{stanza(s.Packages.Base.Name, arch, depends, s.Packages.Base.Conflicts)}
 	for _, g := range groups {
-		out = append(out, stanza(release.GroupPackage(g), s.Metapackages[g], nil))
+		out = append(out, stanza(release.GroupPackage(g), "all", s.Metapackages[g], nil))
 	}
 	return out
 }
 
-func stanza(name string, depends, conflicts []string) string {
+func stanza(name, arch string, depends, conflicts []string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Package: %s\nVersion: 0\nArchitecture: all\nMaintainer: NVKE\n", name)
+	fmt.Fprintf(&b, "Package: %s\nVersion: 0\nArchitecture: %s\nMaintainer: NVKE\n", name, arch)
 	if len(depends) > 0 {
 		fmt.Fprintf(&b, "Depends: %s\n", strings.Join(depends, ", "))
 	}
@@ -314,7 +319,7 @@ func stanza(name string, depends, conflicts []string) string {
 	}
 	// apt refuses to simulate a stanza with no size or hash. Neither is ever
 	// fetched, so placeholders do.
-	fmt.Fprintf(&b, "Filename: ./%s_0_all.deb\nSize: 1\nSHA256: %s\nDescription: rendered by nvke-os\n", name, placeholderSHA256)
+	fmt.Fprintf(&b, "Filename: ./%s_0_%s.deb\nSize: 1\nSHA256: %s\nDescription: rendered by nvke-os\n", name, arch, placeholderSHA256)
 	return b.String()
 }
 
