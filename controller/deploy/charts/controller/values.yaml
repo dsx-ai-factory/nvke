@@ -649,7 +649,6 @@ apiAuthz:
             NVKE::Action::"getNodePool",
             NVKE::Action::"getNodeSet",
             NVKE::Action::"listClusters",
-            NVKE::Action::"listConfigProfiles",
             NVKE::Action::"listNodePools",
             NVKE::Action::"listNodeSets",
             NVKE::Action::"listNodes",
