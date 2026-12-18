@@ -44,7 +44,7 @@
 {{- if eq $flag "leader-election-namespace" -}}
 {{- fail "the chart sets --leader-election-namespace from manager.stateNamespace" -}}
 {{- end -}}
-{{- if eq $flag "infra-template-configmap" -}}
+{{- if has $flag (list "infra-template-dir" "infra-template-configmap") -}}
 {{- fail "configure infrastructure templates with manager.infrastructureTemplateConfigMap, not manager.args" -}}
 {{- end -}}
 {{- if has $flag (list "nvke-controller-endpoint" "nvke-controller-token-file") -}}
