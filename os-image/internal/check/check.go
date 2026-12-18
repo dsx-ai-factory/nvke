@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 
 	"github.com/spiffe/go-spiffe/v2/spiffegrpc/grpccredentials"
@@ -78,13 +79,23 @@ func NormalizeEndpoint(raw string) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("endpoint is required")
 	}
-	if _, _, err := net.SplitHostPort(raw); err == nil {
-		return raw, nil
+	host, port, err := net.SplitHostPort(raw)
+	if err != nil {
+		host, port = raw, DefaultPort
+		if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
+			host = raw[1 : len(raw)-1]
+		} else if strings.Contains(raw, ":") {
+			return "", fmt.Errorf("endpoint %q: IPv6 addresses must be [host]:port or wrapped in brackets", raw)
+		}
 	}
-	if strings.Contains(raw, ":") && !strings.HasPrefix(raw, "[") {
-		return "", fmt.Errorf("endpoint %q: IPv6 addresses must be [host]:port or wrapped in brackets", raw)
+	host = strings.TrimSpace(host)
+	if host == "" || strings.ContainsAny(host, "[]") {
+		return "", fmt.Errorf("endpoint %q: host is required", raw)
 	}
-	return net.JoinHostPort(raw, DefaultPort), nil
+	if p, err := strconv.ParseUint(port, 10, 16); err != nil || p == 0 {
+		return "", fmt.Errorf("endpoint %q: port must be 1-65535", raw)
+	}
+	return net.JoinHostPort(host, port), nil
 }
 
 // Probe dials endpoint over SPIFFE mTLS, lists gRPC services, and calls
