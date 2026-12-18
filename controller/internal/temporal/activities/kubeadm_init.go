@@ -104,7 +104,7 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 
 	// Use the cluster's API endpoint if set, otherwise fall back to the node IP
 	controlPlaneEndpoint := cluster.APIEndpoint()
-	if cluster.ControlPlaneConfig.LoadBalancer != nil && cluster.ControlPlaneConfig.LoadBalancer.Infrastructure != nil {
+	if cluster.UsesInfrastructureEndpoint() {
 		if controlPlaneEndpoint, err = a.infrastructureEndpoint(ctx, cluster); err != nil {
 			return err
 		}

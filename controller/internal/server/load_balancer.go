@@ -20,6 +20,8 @@ the cluster endpoint.
 A request which sets only the deprecated controlPlaneVIP is returned as loadBalancer.kubeVIP with that address. When
 controlPlaneVIP is sent together with loadBalancer, it must equal the kubeVIP or external mode address and it cannot
 be combined with firstMachineIP.
+
+An external mode without a host uses the endpoint the CAPI infrastructure provider reports, so it requires infra.
 */
 func resolveLoadBalancerFromCreateRequest(req *api.CreateClusterRequest) (*api.LoadBalancer, error) {
 	deprecatedVIP := strings.TrimSpace(req.ControlPlaneVIP)
@@ -35,22 +37,22 @@ func resolveLoadBalancerFromCreateRequest(req *api.CreateClusterRequest) (*api.L
 	}
 
 	optionsSet := 0
-	for _, isSet := range []bool{requested.External != nil, requested.KubeVIP != nil, requested.FirstMachineIP != nil, requested.Infrastructure != nil} {
+	for _, isSet := range []bool{requested.External != nil, requested.KubeVIP != nil, requested.FirstMachineIP != nil} {
 		if isSet {
 			optionsSet++
 		}
 	}
 	if optionsSet != 1 {
-		return nil, errors.New("controlPlaneConfig.loadBalancer must set exactly one of external, kubeVIP, firstMachineIP or infrastructure")
+		return nil, errors.New("controlPlaneConfig.loadBalancer must set exactly one of external, kubeVIP or firstMachineIP")
 	}
 
 	out := &api.LoadBalancer{}
 	endpointAddress := ""
 	switch {
 	case requested.External != nil:
-		host, err := trimRequiredAddress("controlPlaneConfig.loadBalancer.external.host", requested.External.Host)
-		if err != nil {
-			return nil, err
+		host := strings.TrimSpace(requested.External.Host)
+		if host == "" && req.Infra == nil {
+			return nil, errors.New("controlPlaneConfig.loadBalancer.external.host is required")
 		}
 		out.External = &api.ExternalLoadBalancer{Host: host}
 		endpointAddress = host
@@ -61,11 +63,6 @@ func resolveLoadBalancerFromCreateRequest(req *api.CreateClusterRequest) (*api.L
 		}
 		out.KubeVIP = &api.KubeVIPLoadBalancer{Vip: vip}
 		endpointAddress = vip
-	case requested.Infrastructure != nil:
-		if req.Infra == nil {
-			return nil, errors.New("controlPlaneConfig.loadBalancer.infrastructure requires infra")
-		}
-		out.Infrastructure = &api.InfrastructureLoadBalancer{}
 	default:
 		out.FirstMachineIP = &api.FirstMachineIPLoadBalancer{}
 	}
@@ -74,8 +71,8 @@ func resolveLoadBalancerFromCreateRequest(req *api.CreateClusterRequest) (*api.L
 		if out.FirstMachineIP != nil {
 			return nil, errors.New("controlPlaneVIP cannot be combined with controlPlaneConfig.loadBalancer.firstMachineIP")
 		}
-		if out.Infrastructure != nil {
-			return nil, errors.New("controlPlaneVIP cannot be combined with controlPlaneConfig.loadBalancer.infrastructure")
+		if out.External != nil && endpointAddress == "" {
+			return nil, errors.New("controlPlaneVIP cannot be combined with controlPlaneConfig.loadBalancer.external without a host")
 		}
 		if deprecatedVIP != endpointAddress {
 			return nil, fmt.Errorf(
@@ -118,9 +115,6 @@ func dbLoadBalancerFromAPI(lb *api.LoadBalancer) *db.LoadBalancer {
 	if lb.FirstMachineIP != nil {
 		out.FirstMachineIP = &db.FirstMachineIPLoadBalancer{}
 	}
-	if lb.Infrastructure != nil {
-		out.Infrastructure = &db.InfrastructureLoadBalancer{}
-	}
 	return out
 }
 
@@ -137,9 +131,6 @@ func apiLoadBalancerFromDB(lb *db.LoadBalancer) *api.LoadBalancer {
 	}
 	if lb.FirstMachineIP != nil {
 		out.FirstMachineIP = &api.FirstMachineIPLoadBalancer{}
-	}
-	if lb.Infrastructure != nil {
-		out.Infrastructure = &api.InfrastructureLoadBalancer{}
 	}
 	return out
 }

@@ -331,10 +331,10 @@ func TestOpenAPIValidator_CreateCluster(t *testing.T) {
 				wantMessage:  "request body",
 			},
 			{
-				name:         "schema rejects external without host",
+				name:         "handler rejects external without host",
 				loadBalancer: `{"external":{}}`,
 				expectReject: true,
-				wantMessage:  "request body",
+				wantMessage:  "controlPlaneConfig.loadBalancer.external.host is required",
 			},
 			{
 				name:         "schema rejects kubeVIP without vip",

@@ -49,7 +49,7 @@ func TestGetAPIEndpointFromCreateRequest(t *testing.T) {
 			req:  lbRequest(&api.LoadBalancer{FirstMachineIP: &api.FirstMachineIPLoadBalancer{}}, ""),
 		},
 		{
-			name: "infrastructure has no address",
+			name: "external without a host on infra has no address",
 			req:  infraLBRequest(""),
 		},
 		{
@@ -75,7 +75,7 @@ func TestGetAPIEndpointFromCreateRequest(t *testing.T) {
 		{
 			name:    "empty loadBalancer",
 			req:     lbRequest(&api.LoadBalancer{}, ""),
-			wantErr: "exactly one of external, kubeVIP, firstMachineIP or infrastructure",
+			wantErr: "exactly one of external, kubeVIP or firstMachineIP",
 		},
 		{
 			name: "external and kubeVIP",
@@ -105,19 +105,19 @@ func TestGetAPIEndpointFromCreateRequest(t *testing.T) {
 			wantErr: "controlPlaneVIP cannot be combined with controlPlaneConfig.loadBalancer.firstMachineIP",
 		},
 		{
-			name:    "infrastructure without infra",
-			req:     lbRequest(&api.LoadBalancer{Infrastructure: &api.InfrastructureLoadBalancer{}}, ""),
-			wantErr: "controlPlaneConfig.loadBalancer.infrastructure requires infra",
+			name:    "external without a host and without infra",
+			req:     lbRequest(&api.LoadBalancer{External: &api.ExternalLoadBalancer{}}, ""),
+			wantErr: "controlPlaneConfig.loadBalancer.external.host is required",
 		},
 		{
-			name:    "infrastructure with controlPlaneVIP",
+			name:    "whitespace-only external host without infra",
+			req:     lbRequest(&api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: "  "}}, ""),
+			wantErr: "controlPlaneConfig.loadBalancer.external.host is required",
+		},
+		{
+			name:    "external without a host with controlPlaneVIP",
 			req:     infraLBRequest("172.31.0.10"),
-			wantErr: "controlPlaneVIP cannot be combined with controlPlaneConfig.loadBalancer.infrastructure",
-		},
-		{
-			name:    "empty external host",
-			req:     lbRequest(&api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: ""}}, ""),
-			wantErr: "controlPlaneConfig.loadBalancer.external.host must not be empty",
+			wantErr: "controlPlaneVIP cannot be combined with controlPlaneConfig.loadBalancer.external without a host",
 		},
 		{
 			name:    "whitespace-only kubeVIP vip",
@@ -166,9 +166,9 @@ func TestDBLoadBalancerFromAPI(t *testing.T) {
 			want: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}},
 		},
 		{
-			name: "infrastructure",
-			in:   &api.LoadBalancer{Infrastructure: &api.InfrastructureLoadBalancer{}},
-			want: &db.LoadBalancer{Infrastructure: &db.InfrastructureLoadBalancer{}},
+			name: "external without a host",
+			in:   &api.LoadBalancer{External: &api.ExternalLoadBalancer{}},
+			want: &db.LoadBalancer{External: &db.ExternalLoadBalancer{}},
 		},
 	}
 
@@ -206,9 +206,9 @@ func TestAPILoadBalancerFromDB(t *testing.T) {
 			want: &api.LoadBalancer{FirstMachineIP: &api.FirstMachineIPLoadBalancer{}},
 		},
 		{
-			name: "infrastructure",
-			in:   &db.LoadBalancer{Infrastructure: &db.InfrastructureLoadBalancer{}},
-			want: &api.LoadBalancer{Infrastructure: &api.InfrastructureLoadBalancer{}},
+			name: "external without a host",
+			in:   &db.LoadBalancer{External: &db.ExternalLoadBalancer{}},
+			want: &api.LoadBalancer{External: &api.ExternalLoadBalancer{}},
 		},
 	}
 
@@ -227,7 +227,7 @@ func lbRequest(lb *api.LoadBalancer, legacyVIP string) *api.CreateClusterRequest
 }
 
 func infraLBRequest(legacyVIP string) *api.CreateClusterRequest {
-	req := lbRequest(&api.LoadBalancer{Infrastructure: &api.InfrastructureLoadBalancer{}}, legacyVIP)
+	req := lbRequest(&api.LoadBalancer{External: &api.ExternalLoadBalancer{}}, legacyVIP)
 	req.Infra = &api.InfraClusterProvider{}
 	return req
 }

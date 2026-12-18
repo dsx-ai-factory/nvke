@@ -106,7 +106,7 @@ func TestInfrastructureEndpoint(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cluster := db.Cluster{Name: "tenant-a"}
-			cluster.ControlPlaneConfig.LoadBalancer = &db.LoadBalancer{Infrastructure: &db.InfrastructureLoadBalancer{}}
+			cluster.ControlPlaneConfig.LoadBalancer = &db.LoadBalancer{External: &db.ExternalLoadBalancer{}}
 
 			a := &Activities{}
 			scheme := runtime.NewScheme()

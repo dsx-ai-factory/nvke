@@ -71,7 +71,8 @@ type ControlPlaneConfigSpec struct {
 type LoadBalancer struct {
 	// External is an address that forwards traffic to each control-plane node, which
 	// the operator is responsible for managing. NVKE uses the address as the API
-	// server endpoint and does not configure kube-vip.
+	// server endpoint and does not configure kube-vip. Without a host, the address
+	// is the endpoint the CAPI infrastructure provider reports on the CAPI Cluster.
 	External *ExternalLoadBalancer `json:"external,omitempty"`
 	// KubeVIP is a virtual IP that NVKE uses as the API server endpoint and
 	// advertises over BGP with a managed kube-vip instance.
@@ -79,9 +80,6 @@ type LoadBalancer struct {
 	// FirstMachineIP uses the first control-plane node's IP as the API server
 	// endpoint and does not configure kube-vip.
 	FirstMachineIP *FirstMachineIPLoadBalancer `json:"first_machine_ip,omitempty"`
-	// Infrastructure uses the endpoint that the CAPI infrastructure provider
-	// reports on the CAPI Cluster.
-	Infrastructure *InfrastructureLoadBalancer `json:"infrastructure,omitempty"`
 }
 
 type ExternalLoadBalancer struct {
@@ -93,8 +91,6 @@ type KubeVIPLoadBalancer struct {
 }
 
 type FirstMachineIPLoadBalancer struct{}
-
-type InfrastructureLoadBalancer struct{}
 
 func (l *LoadBalancer) Endpoint() string {
 	switch {
@@ -111,12 +107,18 @@ func (l *LoadBalancer) Endpoint() string {
 
 // HasStableEndpoint reports whether the API endpoint outlives each control-plane node.
 func (l *LoadBalancer) HasStableEndpoint() bool {
-	return strings.TrimSpace(l.Endpoint()) != "" || (l != nil && l.Infrastructure != nil)
+	return strings.TrimSpace(l.Endpoint()) != "" || l.IsUnmanaged()
 }
 
 // IsUnmanaged reports whether the API endpoint is a load balancer that NVKE does not manage.
 func (l *LoadBalancer) IsUnmanaged() bool {
-	return l != nil && (l.External != nil || l.Infrastructure != nil)
+	return l != nil && l.External != nil
+}
+
+// UsesInfrastructureEndpoint reports whether the API endpoint is the one the CAPI
+// infrastructure provider reports: an external load balancer without a host.
+func (l *LoadBalancer) UsesInfrastructureEndpoint() bool {
+	return l.IsUnmanaged() && strings.TrimSpace(l.External.Host) == ""
 }
 
 // KubeVIPAddress returns the kube-vip VIP, and an empty string for any other mode.
@@ -316,9 +318,6 @@ func cloneLoadBalancer(lb *LoadBalancer) *LoadBalancer {
 	}
 	if lb.FirstMachineIP != nil {
 		out.FirstMachineIP = &FirstMachineIPLoadBalancer{}
-	}
-	if lb.Infrastructure != nil {
-		out.Infrastructure = &InfrastructureLoadBalancer{}
 	}
 	return out
 }

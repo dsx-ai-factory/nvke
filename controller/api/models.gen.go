@@ -829,7 +829,7 @@ type EtcdKeyRotationStatusState string
 type ExternalLoadBalancer struct {
 	// Host IPv4 address of the endpoint. Must be a routable unicast address, so not loopback, unspecified,
 	// multicast, link-local or broadcast, and must not fall inside the pod or service CIDR.
-	Host string `json:"host"`
+	Host string `json:"host,omitempty"`
 }
 
 // FirstMachineIPLoadBalancer Use the first control-plane node's IP as the API server endpoint and do not configure
@@ -916,10 +916,6 @@ type InfraNodeSetProvider struct {
 	// PreKubeadmCommands Cloud-init runcmd entries for CAPI-backed nodes
 	PreKubeadmCommands []string `json:"preKubeadmCommands,omitempty"`
 }
-
-// InfrastructureLoadBalancer Use the endpoint that the Cluster API infrastructure provider reports, for a cluster with `infra`.
-// Set instead of `external`, `kubeVIP` or `firstMachineIP`.
-type InfrastructureLoadBalancer = map[string]interface{}
 
 // KubeVIPLoadBalancer A virtual IP that NVKE uses as the API server endpoint and advertises over
 // BGP with a managed kube-vip instance. This mode has the same behavior as the deprecated
@@ -1180,10 +1176,6 @@ type LoadBalancer struct {
 	// unless the controller deployment enables the development-only
 	// `allowControlPlaneWithoutVIP` setting.
 	FirstMachineIP *FirstMachineIPLoadBalancer `json:"firstMachineIP,omitempty"`
-
-	// Infrastructure Use the endpoint that the Cluster API infrastructure provider reports, for a cluster with `infra`.
-	// Set instead of `external`, `kubeVIP` or `firstMachineIP`.
-	Infrastructure *InfrastructureLoadBalancer `json:"infrastructure,omitempty"`
 
 	// KubeVIP A virtual IP that NVKE uses as the API server endpoint and advertises over
 	// BGP with a managed kube-vip instance. This mode has the same behavior as the deprecated

@@ -24,7 +24,7 @@ func TestControlPlaneEndpointGates(t *testing.T) {
 		{name: "no endpoint with the development override", allowNoVIP: true},
 		{name: "kubeVIP", loadBalancer: &db.LoadBalancer{KubeVIP: &db.KubeVIPLoadBalancer{VIP: "10.0.0.10"}}},
 		{name: "external", loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "10.0.0.20"}}},
-		{name: "infrastructure", loadBalancer: &db.LoadBalancer{Infrastructure: &db.InfrastructureLoadBalancer{}}},
+		{name: "external without a host", loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{}}},
 		{name: "firstMachineIP", loadBalancer: &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}}, wantRejected: true},
 		{name: "the deprecated column alone", legacyVIP: "10.0.0.10", wantRejected: true},
 	}

@@ -208,3 +208,13 @@ waivers:
     owner: "Jonathan Meier"
     review: "2027-06-15"
     baseline: "controller/api/v0.0.82"
+  - change: "property_removed"
+    path: "$.components.schemas['ExternalLoadBalancer']"
+    property: "required"
+    reason: >
+      `external.host` becomes optional on requests for an internal, test-only case.
+      Every existing cluster keeps its `host`; only clusters created without one
+      return `external` without `host`. Clients that read `host` should allow it to be absent.
+    owner: "Pablo Mercado"
+    review: "2027-06-18"
+    baseline: "controller/api/v0.0.85"

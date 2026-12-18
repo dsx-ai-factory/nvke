@@ -136,29 +136,6 @@ func TestPublicOpenAPIHidesCreateTimeCNISelection(t *testing.T) {
 	assert.Contains(t, fullCreateCluster.Properties, "cniVersion")
 }
 
-func TestPublicOpenAPIHidesInfrastructureLoadBalancer(t *testing.T) {
-	t.Parallel()
-
-	got, err := publicOpenAPI([]byte(api.OpenapiYAML))
-	require.NoError(t, err)
-
-	loader := openapi3.NewLoader()
-	doc, err := loader.LoadFromData(got)
-	require.NoError(t, err)
-	require.NoError(t, doc.Validate(context.Background()))
-
-	loadBalancer := doc.Components.Schemas["LoadBalancer"].Value
-	assert.NotContains(t, loadBalancer.Properties, "infrastructure")
-	assert.Contains(t, loadBalancer.Properties, "external")
-	assert.NotContains(t, doc.Components.Schemas, "InfrastructureLoadBalancer")
-	assert.NotContains(t, string(got), "`infrastructure`")
-
-	fullDoc, err := api.GetSwagger()
-	require.NoError(t, err)
-	assert.Contains(t, fullDoc.Components.Schemas["LoadBalancer"].Value.Properties, "infrastructure")
-	assert.Contains(t, fullDoc.Components.Schemas, "InfrastructureLoadBalancer")
-}
-
 func TestPublicOpenAPIRequiredNamesAreProperties(t *testing.T) {
 	t.Parallel()
 

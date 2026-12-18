@@ -20,7 +20,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
 
-func TestSetControlPlaneEndpointKeepsLoadBalancerEndpoint(t *testing.T) {
+func TestSetControlPlaneEndpointKeepsInfrastructureEndpoint(t *testing.T) {
 	const providerHost = "tenant-a-apiserver.example.internal"
 	tests := []struct {
 		name         string
@@ -29,14 +29,20 @@ func TestSetControlPlaneEndpointKeepsLoadBalancerEndpoint(t *testing.T) {
 		want         clusterv1.APIEndpoint
 	}{
 		{
-			name:         "a load-balanced cluster keeps the provider's endpoint",
-			loadBalancer: &db.LoadBalancer{Infrastructure: &db.InfrastructureLoadBalancer{}},
+			name:         "external without a host keeps the provider's endpoint",
+			loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{}},
 			current:      clusterv1.APIEndpoint{Host: providerHost, Port: 443},
 			want:         clusterv1.APIEndpoint{Host: providerHost, Port: 443},
 		},
 		{
-			name:         "a load-balanced cluster with no endpoint yet gets the kubeconfig's",
+			name:         "external without a host and no endpoint yet gets the kubeconfig's",
+			loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{}},
+			want:         clusterv1.APIEndpoint{Host: "kubeconfig.example.internal", Port: 6443},
+		},
+		{
+			name:         "external with a host replaces a different provider endpoint",
 			loadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "10.0.0.20"}},
+			current:      clusterv1.APIEndpoint{Host: providerHost, Port: 443},
 			want:         clusterv1.APIEndpoint{Host: "kubeconfig.example.internal", Port: 6443},
 		},
 		{

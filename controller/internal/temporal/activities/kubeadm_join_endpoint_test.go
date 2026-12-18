@@ -45,7 +45,7 @@ func TestKubeadmJoinTerminationGraceFollowsOperatorShutdownDelay(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cluster, joiningNode, joinedNode, nodeSet, nodePool := snapshotJoinRecords()
 			cluster.OIDCAuthEnabled = false
-			cluster.ControlPlaneConfig.LoadBalancer = &db.LoadBalancer{Infrastructure: &db.InfrastructureLoadBalancer{}}
+			cluster.ControlPlaneConfig.LoadBalancer = &db.LoadBalancer{External: &db.ExternalLoadBalancer{}}
 			if tt.operatorDelay != "" {
 				cluster.ControlPlaneConfig.APIServerExtraArgs = map[string]string{"shutdown-delay-duration": tt.operatorDelay}
 			}

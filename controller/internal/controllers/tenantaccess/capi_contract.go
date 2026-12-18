@@ -132,8 +132,8 @@ func (c *Controller) setControlPlaneEndpoint(ctx context.Context, cluster db.Clu
 		return nil
 	}
 
-	// A valid endpoint on a load-balanced cluster belongs to whoever runs the load balancer.
-	if current := capiCluster.Spec.ControlPlaneEndpoint; cluster.HasUnmanagedLoadBalancer() && current.IsValid() {
+	// The infrastructure provider owns a valid endpoint it reported.
+	if current := capiCluster.Spec.ControlPlaneEndpoint; cluster.UsesInfrastructureEndpoint() && current.IsValid() {
 		c.logger.Warn("CAPI cluster control-plane endpoint differs from the cluster's; leaving it unchanged",
 			"clusterName", cluster.Name, "capiHost", current.Host, "capiPort", current.Port, "host", host, "port", port)
 		return nil

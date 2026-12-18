@@ -130,9 +130,9 @@ func (c Cluster) HasStableAPIEndpoint() bool {
 	return c.ControlPlaneConfig.LoadBalancer.HasStableEndpoint()
 }
 
-// HasUnmanagedLoadBalancer reports whether the cluster's API endpoint is a load balancer that NVKE does not manage.
-func (c Cluster) HasUnmanagedLoadBalancer() bool {
-	return c.ControlPlaneConfig.LoadBalancer.IsUnmanaged()
+// UsesInfrastructureEndpoint reports whether the cluster's API endpoint is the one the CAPI infrastructure provider reports.
+func (c Cluster) UsesInfrastructureEndpoint() bool {
+	return c.ControlPlaneConfig.LoadBalancer.UsesInfrastructureEndpoint()
 }
 
 // HasManagedKubeVIP reports whether NVKE configures kube-vip for the cluster.
