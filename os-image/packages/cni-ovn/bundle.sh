@@ -146,10 +146,14 @@ EOF
 # the cluster is isolated. Helm replaces the nodeSelectorTerms list rather than
 # merging it. The anti-affinity restates the subchart default so an upstream
 # change cannot put both replicas on one worker. Above one replica the subchart
-# renders a PodDisruptionBudget.
+# renders a PodDisruptionBudget. The subchart tolerates every taint, cordons
+# included, so a drained worker would take its replica straight back and the
+# lease, keyed on the node name, would never move; no taint needs tolerating
+# once the replicas stay off control-plane Nodes.
 cat >"${STAGE}/charts/ovn-kubernetes/values-nvke-isolated.yaml" <<'EOF'
 ovnkube-control-plane:
   replicas: 2
+  tolerations: []
   affinity:
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
@@ -200,6 +204,8 @@ if command -v helm >/dev/null 2>&1; then
     die "the isolated render does not run 2 cluster-manager replicas; check ovnkube-control-plane.replicas"
   grep -qE '^ +operator: DoesNotExist$' <<<"$cluster_manager" ||
     die "the isolated render does not keep cluster-manager off control-plane Nodes; check ovnkube-control-plane.affinity"
+  ! grep -qE '^ +(- )?operator: Exists$' <<<"$cluster_manager" ||
+    die "the isolated render lets cluster-manager tolerate cordoned workers; check ovnkube-control-plane.tolerations"
   grep -q '^  name: ovnkube-control-plane-pdb$' <<<"$isolated_manifest" ||
     die "the isolated render has no cluster-manager PodDisruptionBudget"
 else
