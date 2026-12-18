@@ -1092,6 +1092,7 @@ func TestChartMountedInfrastructureTemplate(t *testing.T) {
       {"name":"infra","namespace":"runtime","data":{"cluster.tpl":"first"}}
     ]},
     "manager":{"infrastructureTemplateConfigMap":"infra","stateNamespace":"state",
+      "pod":{"annotations":{"checksum/infrastructure-template":"user-value","example.org/note":"retained"}},
       "stateAccess":{"mode":%q,"kubeconfigSecret":{"name":"client","key":"config"}}}
    }`, !remote, map[bool]string{false: "inCluster", true: "remote"}[remote])
 			objects, output, err := renderChart(t, values)
@@ -1121,6 +1122,12 @@ func TestChartMountedInfrastructureTemplate(t *testing.T) {
 			}
 			checksum, _, _ := unstructured.NestedString(deployment.Object,
 				"spec", "template", "metadata", "annotations", "checksum/infrastructure-template")
+			note, _, _ := unstructured.NestedString(deployment.Object,
+				"spec", "template", "metadata", "annotations", "example.org/note")
+			if strings.Count(string(output), "checksum/infrastructure-template:") != 1 ||
+				checksum == "user-value" || note != "retained" {
+				t.Fatal("incorrect annotation ownership")
+			}
 			changed, output, err := renderChart(t, strings.Replace(values, `"first"`, `"second"`, 1))
 			if err != nil {
 				t.Fatalf("render changed template: %v\n%s", err, output)

@@ -112,6 +112,8 @@ func customize(chart string) error {
 	}
 	s := string(data)
 	replacements := [][2]string{
+		{`        {{- with omit . "kubectl.kubernetes.io/default-container" }}`,
+			`        {{- with omit . "kubectl.kubernetes.io/default-container" "checksum/infrastructure-template" }}`},
 		{"        kubectl.kubernetes.io/default-container: manager",
 			"        kubectl.kubernetes.io/default-container: manager\n" +
 				"{{ include \"cluster-service.infraTemplateChecksum\" . }}"},

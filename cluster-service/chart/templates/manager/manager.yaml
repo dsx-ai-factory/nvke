@@ -39,7 +39,7 @@ spec:
 {{ include "cluster-service.infraTemplateChecksum" . }}
         {{- with .Values.manager.pod }}
         {{- with .annotations }}
-        {{- with omit . "kubectl.kubernetes.io/default-container" }}
+        {{- with omit . "kubectl.kubernetes.io/default-container" "checksum/infrastructure-template" }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
         {{- end }}
