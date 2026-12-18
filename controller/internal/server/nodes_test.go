@@ -1074,6 +1074,59 @@ func TestNodeService_GetNode_ControlPlaneRollout(t *testing.T) {
 	mockDB.AssertExpectations(t)
 }
 
+// A retry must use the intent on the locked node, even if membership has
+// changed or the first (unlocked) read saw a different state.
+func TestNodeService_RetryControlPlaneDelete(t *testing.T) {
+	kubeVIP := testutil.KubeVIPControlPlaneConfig("192.0.2.10")
+	external := db.ControlPlaneConfig{
+		ControlPlaneConfigSpec: db.ControlPlaneConfigSpec{
+			LoadBalancer: &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "api.example.test"}},
+		},
+	}
+	for _, tc := range []struct {
+		name         string
+		lockedIntent bool
+		config       db.ControlPlaneConfig
+	}{
+		{"accepted before another member left", true, kubeVIP},
+		{"accepted before another member left with an external endpoint", true, external},
+		{"accepted before the endpoint was removed", true, db.ControlPlaneConfig{}},
+		{"fresh last-member delete", false, external},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			locked := db.Node{
+				ID: uuid.New(), ClusterID: uuid.New(), ControlPlane: true,
+				Conditions: db.NodeConditions{
+					Joined:          db.NewCondition(true, "Joined"),
+					DeleteRequested: db.NewCondition(tc.lockedIntent, "test intent"),
+				},
+			}
+			unlocked := locked
+			unlocked.Conditions.DeleteRequested = db.NewCondition(!tc.lockedIntent, "earlier read")
+			tx := &mockTx{}
+			tx.On("GetNode", mock.Anything, locked.ID).Return(unlocked, nil)
+			tx.On("GetClusterForUpdate", mock.Anything, locked.ClusterID).Return(db.Cluster{ID: locked.ClusterID, ControlPlaneConfig: tc.config}, nil)
+			tx.On("GetNodeForUpdate", mock.Anything, locked.ID).Return(locked, nil)
+			tx.On("ListNodePools", mock.Anything, mock.Anything).Return([]db.NodePool{}, nil).Maybe()
+			tx.On("ListNodes", mock.Anything, mock.Anything).Return([]db.Node{locked}, nil).Maybe()
+			database := &mockDB{MockTx: tx}
+			database.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+			resp, err := server.NewNodeService(&slog.Logger{}, database).DeleteNode(context.Background(), api.DeleteNodeRequestObject{NodeID: locked.ID})
+			require.NoError(t, err)
+			if tc.lockedIntent {
+				require.IsType(t, api.DeleteNode202Response{}, resp)
+				tx.AssertNumberOfCalls(t, "ListNodes", 0)
+			} else {
+				require.IsType(t, api.DeleteNode400JSONResponse{}, resp)
+				assert.Contains(t, resp.(api.DeleteNode400JSONResponse).Message, "last joined")
+			}
+			tx.AssertNumberOfCalls(t, "UpdateNode", 0)
+			tx.AssertNumberOfCalls(t, "CreateWorkflowOutboxEntry", 0)
+			tx.AssertExpectations(t)
+		})
+	}
+}
+
 // TestNodeService_DeleteControlPlaneNodeThroughController covers the API half of
 // the controller-owned delete: a control-plane delete is
 // accepted as intent (202, no teardown queued) or refused at the quorum floor
