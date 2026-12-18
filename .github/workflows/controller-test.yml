@@ -52,6 +52,10 @@ on:
       - 'cluster-service/**'
       - 'go.work'
       - 'go.work.sum'
+      - 'deploy/setup-vault-pki.sh'
+      - 'hack/install-openbao.sh'
+      - 'hack/read-tool-version.sh'
+      - 'make/tool-versions.mk'
       - '.github/workflows/controller-test.yml'
   workflow_call:
   workflow_dispatch: {}
@@ -101,8 +105,11 @@ jobs:
           # Neither needs a service, and until now nothing ran either: the
           # tagged file in ./internal/agent was not even type-checked, because
           # no target vetted that package with the tag.
+          # The real-backend PKI suite uses a pinned local binary and no cluster
+          # or external credentials. It enforces the generated signing ACLs on
+          # every pull request, including cross-cluster and parameter denials.
           - module: controller
-            run: make test test-integration-local
+            run: make test test-integration-local test-vault-pki
           - module: controller/nico-sim
             run: make test
           - module: controller/deploy/charts

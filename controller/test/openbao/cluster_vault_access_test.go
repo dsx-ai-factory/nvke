@@ -13,6 +13,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -169,7 +170,7 @@ func TestClusterVaultAccessLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		commonName := clusterA.ID.String() + "-kubernetes-ca"
 		raw, err := agent.SignIntermediate(ctx, token, vault.SignRequest{
-			PKIMount: ext.PKIMount, IssuerRef: ext.RootIssuerID, CSRPEM: csrPEM(t, commonName), CommonName: commonName, TTL: time.Hour,
+			PKIMount: ext.PKIMount, IssuerRef: ext.RootIssuerID, CSRPEM: csrPEM(t, commonName), CommonName: commonName, TTL: time.Duration(ext.CATTLSeconds) * time.Second,
 		})
 		require.NoError(t, err)
 		signed, err := vault.ParseSignResponse(raw)
@@ -185,7 +186,7 @@ func TestClusterVaultAccessLifecycle(t *testing.T) {
 		denied := f.s.do(t, token, "nvke", http.MethodPut, "sys/policies/acl/"+ext.VaultPolicy, map[string]any{"policy": "x"})
 		assert.Equal(t, http.StatusForbidden, denied.status, string(denied.raw))
 		_, err = agent.SignIntermediate(ctx, token, vault.SignRequest{
-			PKIMount: ext.PKIMount, IssuerRef: "nvke-root", CSRPEM: csrPEM(t, commonName), CommonName: commonName, TTL: time.Hour,
+			PKIMount: ext.PKIMount, IssuerRef: "nvke-root", CSRPEM: csrPEM(t, commonName), CommonName: commonName, TTL: time.Duration(ext.CATTLSeconds) * time.Second,
 		})
 		assert.ErrorContains(t, err, "permission denied")
 	})
@@ -236,4 +237,77 @@ func TestClusterVaultAccessRefusedByThePolicy(t *testing.T) {
 	var appErr *temporal.ApplicationError
 	require.ErrorAs(t, err, &appErr)
 	assert.True(t, appErr.NonRetryable())
+}
+
+// TestClusterVaultSigningPolicy checks the signing authorization of a token obtained through its own cluster role.
+// Refusing another cluster's login role alone does not constrain the shared issuer's signing endpoint.
+func TestClusterVaultSigningPolicy(t *testing.T) {
+	f := newClusterVaultFixture(t)
+	clusterA, clusterB := f.newCluster(t), f.newCluster(t)
+	require.NoError(t, f.ensure(t, clusterA.ID))
+	require.NoError(t, f.ensure(t, clusterB.ID))
+
+	for _, pair := range [][2]db.Cluster{{clusterA, clusterB}, {clusterB, clusterA}} {
+		own, other := pair[0], pair[1]
+		t.Run(own.ID.String(), func(t *testing.T) {
+			ext := own.ExternalPKI
+			token, err := f.agentClient(t).Login(context.Background(), ext.JWTAuthMount, ext.VaultRole, f.agentJWT(t, own.ID, uuid.New()))
+			require.NoError(t, err)
+			path := ext.PKIMount + "/issuer/" + ext.RootIssuerID + "/sign-intermediate"
+			request := func(commonName string) map[string]any {
+				return map[string]any{
+					"csr": csrPEM(t, commonName), "common_name": commonName,
+					"ttl": fmt.Sprintf("%ds", ext.CATTLSeconds), "format": "pem",
+					"max_path_length": "0", "use_csr_values": false,
+				}
+			}
+			for _, label := range []string{"kubernetes", "etcd", "front-proxy"} {
+				t.Run("own "+label+" CA", func(t *testing.T) {
+					name := own.ID.String() + "-" + label + "-ca"
+					resp := f.s.do(t, token, "nvke", http.MethodPost, path, request(name))
+					require.Equal(t, http.StatusOK, resp.status, string(resp.raw))
+					certPEM, ok := resp.data["certificate"].(string)
+					require.True(t, ok)
+					block, _ := pem.Decode([]byte(certPEM))
+					require.NotNil(t, block)
+					cert, err := x509.ParseCertificate(block.Bytes)
+					require.NoError(t, err)
+					assert.Equal(t, name, cert.Subject.CommonName)
+					assert.True(t, cert.MaxPathLenZero)
+				})
+				t.Run("another cluster's "+label+" CA", func(t *testing.T) {
+					resp := f.s.do(t, token, "nvke", http.MethodPost, path, request(other.ID.String()+"-"+label+"-ca"))
+					assert.Equal(t, http.StatusForbidden, resp.status, "another cluster's CA name was authorized")
+				})
+			}
+			name := own.ID.String() + "-kubernetes-ca"
+			for key, value := range map[string]any{
+				"common_name": "unrelated-ca", "ttl": "3600s", "max_path_length": 1,
+				"use_csr_values": true, "format": "pem_bundle", "organization": "unrequested",
+			} {
+				t.Run("changed "+key, func(t *testing.T) {
+					body := request(name)
+					body[key] = value
+					resp := f.s.do(t, token, "nvke", http.MethodPost, path, body)
+					assert.Equal(t, http.StatusForbidden, resp.status, "changed %s was authorized", key)
+				})
+			}
+			for _, value := range []any{"1", "-1", 0} {
+				t.Run(fmt.Sprintf("path length %v (%T)", value, value), func(t *testing.T) {
+					body := request(name)
+					body["max_path_length"] = value
+					resp := f.s.do(t, token, "nvke", http.MethodPost, path, body)
+					assert.Equal(t, http.StatusForbidden, resp.status)
+				})
+			}
+			for _, key := range []string{"csr", "common_name", "ttl", "format", "max_path_length", "use_csr_values"} {
+				t.Run("omitted "+key, func(t *testing.T) {
+					body := request(name)
+					delete(body, key)
+					resp := f.s.do(t, token, "nvke", http.MethodPost, path, body)
+					assert.Equal(t, http.StatusForbidden, resp.status, "omitted %s passed authorization", key)
+				})
+			}
+		})
+	}
 }

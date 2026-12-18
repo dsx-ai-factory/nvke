@@ -168,6 +168,16 @@ func TestControllerManagePermissions(t *testing.T) {
 			wantStatus: http.StatusNoContent, why: "cluster teardown removes its policy",
 		},
 	}
+	// The same prefixed path is forbidden outside the NVKE namespace, even
+	// when the target namespace exists and the controller knows its name.
+	created := s.do(t, s.rootToken, "", http.MethodPost, "sys/namespaces/other", map[string]any{})
+	require.Equal(t, http.StatusOK, created.status)
+	for _, namespace := range []string{"", "other"} {
+		t.Run("policy outside NVKE namespace "+namespace, func(t *testing.T) {
+			resp := s.do(t, token, namespace, http.MethodPut, clusterPolicy, agentPolicy)
+			require.Equal(t, http.StatusForbidden, resp.status)
+		})
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resp := s.do(t, token, "nvke", tt.method, tt.path, tt.body)

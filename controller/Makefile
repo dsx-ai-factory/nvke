@@ -284,7 +284,7 @@ openbao-assets: ## Download and verify the pinned OpenBao binary; prints its pat
 # The path is captured in its own statement so a failed install stops the recipe
 # instead of handing the tests an empty NVKE_TEST_OPENBAO_BIN.
 test-vault-pki: ## Run the OpenBao-backed Vault PKI tests against a pinned dev server.
-	bin="$$(../hack/install-openbao.sh)" && NVKE_TEST_OPENBAO_BIN="$$bin" go test -tags=openbao_integration -count=1 ./test/openbao/...
+	bin="$$(../hack/install-openbao.sh)" && NVKE_TEST_OPENBAO_BIN="$$bin" go test $(GO_TEST_FLAGS) -tags=openbao_integration -count=1 ./test/openbao/...
 
 .PHONY: oidc-envtest-assets test-oidc-reference test-oidc-acceptance-live
 oidc-envtest-assets: ## Install the pinned setup-envtest and resolve the pinned Kubernetes assets.

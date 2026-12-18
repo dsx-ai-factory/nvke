@@ -121,6 +121,7 @@ func externalPKICluster() db.Cluster {
 		AgentAudience:  "nvke:pki:agent",
 		VaultRole:      name,
 		VaultPolicy:    name,
+		CATTLSeconds:   86400,
 	}}
 }
 
@@ -176,7 +177,19 @@ func TestEnsureClusterVaultAccessWritesPolicyThenRole(t *testing.T) {
 				loginCall(),
 				{
 					Method: http.MethodPut, Path: "/v1/sys/policies/acl/" + name, Namespace: "nvke", Token: "s.controller",
-					Body: map[string]any{"policy": "path \"nvke-pki/issuer/" + testVaultIssuerID + "/sign-intermediate\" {\n  capabilities = [\"update\"]\n}\n"},
+					Body: map[string]any{"policy": fmt.Sprintf(`path "nvke-pki/issuer/%s/sign-intermediate" {
+  capabilities = ["update"]
+  required_parameters = ["csr", "common_name", "ttl", "format", "max_path_length", "use_csr_values"]
+  allowed_parameters = {
+    "csr" = []
+    "common_name" = ["%s-kubernetes-ca", "%s-etcd-ca", "%s-front-proxy-ca"]
+    "ttl" = ["86400s"]
+    "format" = ["pem"]
+    "max_path_length" = ["0"]
+    "use_csr_values" = [false]
+  }
+}
+`, testVaultIssuerID, cluster.ID, cluster.ID, cluster.ID)},
 				},
 				{
 					Method: http.MethodPost, Path: "/v1/auth/nvke-jwt/role/" + name, Namespace: "nvke", Token: "s.controller",
@@ -328,6 +341,11 @@ func TestClusterVaultAccessErrors(t *testing.T) {
 			name:    "a pinned mount Vault would refuse",
 			prepare: func(s *setup) { s.cluster.ExternalPKI.PKIMount = "../sys" },
 			wantErr: "invalid vault",
+		},
+		{
+			name:    "no positive pinned CA TTL",
+			prepare: func(s *setup) { s.cluster.ExternalPKI.CATTLSeconds = 0 },
+			wantErr: "non-positive CA TTL",
 		},
 		{
 			name:    "no pinned namespace",

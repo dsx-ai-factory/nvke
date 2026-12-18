@@ -180,7 +180,7 @@ func TestSignIntermediate(t *testing.T) {
 	assert.Equal(t, "/v1/nvke-pki/issuer/nvke-root/sign-intermediate", path)
 	assert.Equal(t, "s.token", token)
 	assert.Equal(t, map[string]any{
-		"csr": "CSR", "common_name": "kubernetes-ca abc", "ttl": "5400s", "format": "pem", "max_path_length": float64(0), "use_csr_values": false,
+		"csr": "CSR", "common_name": "kubernetes-ca abc", "ttl": "5400s", "format": "pem", "max_path_length": "0", "use_csr_values": false,
 	}, body)
 	signed, err := ParseSignResponse(raw)
 	require.NoError(t, err)
