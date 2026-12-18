@@ -143,6 +143,7 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/spf13/cobra v1.10.2 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
+	github.com/spiffe/k8s-spiffe-workload-jwt-exec-auth v1.0.1 // indirect
 	github.com/stretchr/objx v0.5.3 // indirect
 	github.com/tmthrgd/go-hex v0.0.0-20190904060850-447a3041c3bc // indirect
 	github.com/twmb/murmur3 v1.1.8 // indirect
@@ -195,3 +196,5 @@ replace (
 // build list ("ambiguous import"). Pin the stub monolithic module, which no
 // longer carries the duplicated packages.
 replace google.golang.org/genproto => google.golang.org/genproto v0.0.0-20260810153831-ec0a7760b754
+
+tool github.com/spiffe/k8s-spiffe-workload-jwt-exec-auth/cmd

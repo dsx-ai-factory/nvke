@@ -47,11 +47,14 @@ cd "${MODULE_ROOT}"
 
 OUTPUT="${OUTPUT:-${MODULE_ROOT}/THIRD_PARTY_NOTICES.md}"
 
-# The binaries shipped in the container images: the CWE worker, and the
-# cluster-api-provider-provisioned manager, whose image ships this same file.
+# The binaries shipped in the container images: the CWE worker, the
+# cluster-api-provider-provisioned manager, whose image ships this same file,
+# and the SPIFFE JWT exec-auth plugin that the controller image builds from the
+# module pinned by the `tool` directive in go.mod.
 # nico-sim and nico-simctl are development tooling and are not distributed.
-# PACKAGES entries are relative to this module.
-read -r -a PACKAGES <<< "${PACKAGES:-./cmd/worker ../cluster-api-provider-provisioned/cmd/manager}"
+# PACKAGES entries are relative to this module, or an absolute module path for a
+# package built from a `tool` directive.
+read -r -a PACKAGES <<< "${PACKAGES:-./cmd/worker ../cluster-api-provider-provisioned/cmd/manager github.com/spiffe/k8s-spiffe-workload-jwt-exec-auth/cmd}"
 
 # What the header says the file covers. cli and os-image share this script and
 # keep the original text; only a file that also covers the provider manager names it.
@@ -59,6 +62,10 @@ SCOPE=$'the released\n`cloud-workflow-engine` worker binary'
 case " ${PACKAGES[*]} " in
     *cluster-api-provider-provisioned/cmd/manager*)
         SCOPE=$'the released\n`cloud-workflow-engine` worker binary and the\n`cluster-api-provider-provisioned` manager binary' ;;
+esac
+case " ${PACKAGES[*]} " in
+    *k8s-spiffe-workload-jwt-exec-auth/cmd*)
+        SCOPE+=$',\nand the `k8s-spiffe-workload-jwt-exec-auth` plugin' ;;
 esac
 
 # Pinned, not inherited from the host — see the header. Matches the primary
