@@ -54,9 +54,9 @@ gpu_runtime_minutes=65
 # a slow review could run the job out of time, and a job that times out
 # fails its stream, which a review is never to do.
 kaps_insight_minutes=20
-# The two steps that announce a review in Slack, which a stream with recipes
+# The three steps for performance results and review in Slack, which a stream with recipes
 # adds to its job's timeout for the same reason.
-kaps_insight_note_minutes=10
+performance_note_minutes=15
 
 say() { echo "$*" >&2; }
 fail() {
@@ -162,7 +162,7 @@ matrix_entries() {
     --argjson overhead "$((cleanup_minutes + setup_minutes))" \
     --argjson gpu_runtime "${gpu_runtime_minutes}" \
     --argjson review "${kaps_insight_minutes}" \
-    --argjson note "${kaps_insight_note_minutes}" '
+    --argjson note "${performance_note_minutes}" '
     def review_minutes($s): if (($s.parameters.kapsBenchRecipes // []) | length) > 0 then $review + $note else 0 end;
     def entry($all; $name): ([$all[] | select(.name == $name)] | first);
     def value($all; $name): entry($all; $name) as $e | ($e.url // $e.version // "");
@@ -798,7 +798,7 @@ log_to() {
 # matrix_entries computes, so they cannot be set to disagree.
 # TENANT_GPU_RUNTIME adds gpu_runtime_minutes to the suite's, and so to all
 # three, and the job then reads job_timeout_minutes_gpu_runtime. kaps-bench
-# recipes add kaps_insight_minutes and kaps_insight_note_minutes to the job's
+# recipes add kaps_insight_minutes and performance_note_minutes to the job's
 # alone, for the review that runs after the suite and its cleanup.
 #
 # The 70 minutes between the first two is cleanup's, and it is sized
