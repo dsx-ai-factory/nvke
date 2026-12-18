@@ -124,6 +124,8 @@ layout's own packages, which the base cannot name), marks them manual, purges th
 lets the final autoremove remove the rest. The autoinstall then installs only
 `lvm2` and, on FDE, the LUKS packages. Bake with `UBUNTU_SOURCE=snapshot`: at the
 snapshot the lock names, the suite and the Ubuntu source serve the same versions.
+Run `boot-smoke` with `INSTALL_FROM_SUITE=1` for such an image, so it fails if
+`nvke-node-base` is missing instead of skipping its checks.
 This is the install path only; the A/B comparison with the switch off that
 defaults it on is not recorded yet.
 

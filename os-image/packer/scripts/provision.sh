@@ -341,8 +341,8 @@ fi
 
 # The installer's NVIDIA kernel is the one this VM booted, so apt kept it when
 # the base replaced it with the locked version (docs/closure-proof.md). Purge it
-# when the lock does not need it: its packages are those of the running release,
-# and one that purging would drag a manual package (the base or a root) out with
+# when the lock does not need it: its packages are those of the running release
+# and its ABI, and one that purging would drag a manual package (the base or a root) out with
 # stays, which is the case when the running kernel is the locked one. linux-base
 # refuses to remove the running kernel unless DEBIAN_FRONTEND=noninteractive
 # reaches its prerm, and sudo strips it, so it goes through env. Last among the
@@ -351,7 +351,13 @@ fi
 purge_installer_kernel() {
   local running base candidates cand removed keep purge=()
   running="$(uname -r)"
-  base="${running%-*}"
+  # The ABI is the version and the build number, whatever the flavor after them
+  # (-nvidia, -nvidia-64k): the headers and tools packages are named by it.
+  if [[ "${running}" =~ ^[0-9.]+-[0-9]+ ]]; then
+    base="${BASH_REMATCH[0]}"
+  else
+    base="${running}"
+  fi
   candidates="$(dpkg-query -W -f='${Package}\t${Status}\n' |
     awk -F'\t' -v running="${running}" -v base="${base}" '
       function ends(s, suffix) { return length(s) > length(suffix) && substr(s, length(s) - length(suffix) + 1) == suffix }

@@ -189,7 +189,8 @@ timeout 30 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o ConnectTimeout=5 -o BatchMode=yes \
     ubuntu@127.0.0.1 bash -s -- "$(printf '%q ' "${ROOT_FS_LABEL}" "${target_disk_bytes}" "${UBUNTU_SOURCE:-archive}" \
-        "${expected_console}" "${UBUNTU_SNAPSHOT_URI:-}" "${published_agent_version}" "${published_streams}")" <<'EOF'
+        "${expected_console}" "${UBUNTU_SNAPSHOT_URI:-}" "${published_agent_version}" "${published_streams}" \
+        "${INSTALL_FROM_SUITE:-0}")" <<'EOF'
 set -euo pipefail
 root_fs_label=$1
 target_disk_bytes=$2
@@ -198,6 +199,7 @@ expected_console=$4
 expected_snapshot=$5
 expected_agent_version=$6
 expected_streams=$7
+install_from_suite=$8
 test "$(findmnt -n -o LABEL /)" = "${root_fs_label}"
 systemctl is-active lvm-growth-firstboot.service
 root_bytes=$(df -B1 --output=size / | tail -n 1 | tr -d ' ')
@@ -341,10 +343,19 @@ test ! -e /var/tmp/nke-image
 test ! -e /var/tmp/test_ubuntu_snapshot.py
 
 # An image installed from the suite (#2211) holds nvke-node-base, which only that
-# build installs, so the checks run when it is there. It is manual, so the
+# build installs. INSTALL_FROM_SUITE=1 names such a build, so the base missing
+# then fails the run rather than skipping the checks. The base is manual, so the
 # autoremove that made the image its closure keeps it; the build's own source
 # and its pin are gone, and no source of any kind skips verification.
+base_installed=0
 if dpkg-query -W -f='${Status}\n' nvke-node-base 2>/dev/null | grep -Fxq 'install ok installed'; then
+    base_installed=1
+fi
+if [[ "${install_from_suite}" == 1 && "${base_installed}" -eq 0 ]]; then
+    echo "boot-smoke: INSTALL_FROM_SUITE=1, but nvke-node-base is not installed" >&2
+    exit 1
+fi
+if [[ "${base_installed}" -eq 1 ]]; then
     apt-mark showmanual | grep -Fxq nvke-node-base
     test ! -e /etc/apt/sources.list.d/nvke-build.list
     test ! -e /etc/apt/preferences.d/91-nvke-build.pref
@@ -352,9 +363,18 @@ if dpkg-query -W -f='${Status}\n' nvke-node-base 2>/dev/null | grep -Fxq 'instal
         echo "an apt source sets trusted=yes" >&2
         exit 1
     fi
-    # The base reaches nothing but its own closure: the spec's kernel is installed.
+    # The kernel that booted is the base's, not the installer's: the purge left
+    # one versioned kernel image, and it is the running one. An Apple-silicon
+    # HVF build keeps linux-generic beside it on purpose, and is the exception.
     kernel_release="$(uname -r)"
-    dpkg-query -W -f='${Status}\n' "linux-image-${kernel_release}" | grep -Fxq 'install ok installed'
+    kernel_images="$(dpkg-query -W -f='${Package} ${Status}\n' 'linux-image-[0-9]*' | awk '$NF == "installed" { print $1 }')"
+    if ! dpkg-query -W -f='${Status}\n' linux-generic 2>/dev/null | grep -Fxq 'install ok installed'; then
+        if test "${kernel_images}" != "linux-image-${kernel_release}"; then
+            echo "boot-smoke: the installed kernel images are not just the running ${kernel_release}: ${kernel_images}" >&2
+            exit 1
+        fi
+    fi
+    grep -Fxq "linux-image-${kernel_release}" <<<"${kernel_images}"
 fi
 
 # OVN runs Open vSwitch on the host, and the pre-kubeadm commands no longer

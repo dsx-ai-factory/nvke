@@ -439,18 +439,30 @@ class CaptureAPTTest(unittest.TestCase):
         snapshot = "https://snapshot.ubuntu.com/ubuntu/20261119T000000Z"
         for series in ("24.04", "26.04"):
             for capture in (False, True):
-                for encrypted, source in itertools.product((False, True), ("snapshot", "archive")):
-                    with self.subTest(series=series, capture=capture, encrypted=encrypted, source=source):
+                for encrypted, source, from_suite in itertools.product((False, True), ("snapshot", "archive"), (False, True)):
+                    with self.subTest(series=series, capture=capture, encrypted=encrypted, source=source, from_suite=from_suite):
                         values = dict(ssh_public_key="ssh-ed25519 fixture", luks_enabled=encrypted,
                                       luks_passphrase="fixture-only", nvidia_kernel_package="linux-nvidia",
                                       capture_apt_acquisitions=capture,
                                       apt_capture_configuration=configuration, ubuntu_series=series,
-                                      ubuntu_source=source, ubuntu_snapshot_uri=snapshot)
+                                      ubuntu_source=source, ubuntu_snapshot_uri=snapshot,
+                                      install_from_suite=from_suite)
                         expression = f"jsonencode(yamldecode(templatefile({json.dumps(template)}, {json.dumps(values)})))\n"
                         result = subprocess.run([os.environ["NKE_TEST_PACKER"], "console", "-config-type=hcl2"],
                                                 input=expression, check=True, capture_output=True, text=True, timeout=30)
                         autoinstall = json.loads(result.stdout)["autoinstall"]
-                        self.assertEqual("erofs-utils" in autoinstall["packages"], series == "26.04")
+                        packages = autoinstall["packages"]
+                        if from_suite:
+                            # #2211: nvke-node-base brings the rest, so the installer
+                            # needs lvm2, the LUKS packages, and python3-apt for the capture.
+                            self.assertEqual(
+                                "lvm2" in packages and ("cryptsetup" in packages) == encrypted
+                                and ("python3-apt" in packages) == capture, True, packages)
+                            self.assertNotIn("erofs-utils", packages)
+                            self.assertNotIn("socat", packages)
+                        else:
+                            self.assertEqual("erofs-utils" in packages, series == "26.04")
+                            self.assertIn("socat", packages)
                         apt = autoinstall["apt"]
                         if source == "snapshot":
                             # #2206: installer and target take Ubuntu only from the

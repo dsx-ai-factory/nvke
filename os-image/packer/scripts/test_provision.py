@@ -126,28 +126,37 @@ def provision_block(name):
 class InstallerKernelPurgeTest(unittest.TestCase):
     """The installer's running kernel goes when the lock does not need it, and stays when it does."""
 
-    STUBS = {
-        "uname": 'echo 6.8.0-1030-nvidia',
-        "dpkg-query": (
-            "printf '%s\\t%s\\n' linux-image-6.8.0-1030-nvidia 'install ok installed' "
-            "linux-modules-6.8.0-1030-nvidia 'install ok installed' linux-headers-6.8.0-1030 'install ok installed' "
-            "linux-headers-6.8.0-1030-nvidia 'deinstall ok config-files' linux-image-nvidia 'install ok installed' "
-            "linux-image-6.8.0-1031-nvidia 'install ok installed' bash 'install ok installed'"
-        ),
-        "apt-mark": 'printf "nvke-node-base\\nlinux-nvidia\\n"',
-        # Purging the running kernel drags the manual root out only when the root depends on it.
-        "apt-get": (
-            'if [ "$1 $2" = "-s purge" ]; then echo "Remv $3 [1]"; '
-            '[ "$NEEDED" = 1 ] && echo "Remv linux-nvidia [1]"; exit 0; fi; echo "unexpected: $*" >&2; exit 9'
-        ),
+    # The kernel packages the installer left, by running release.
+    KERNELS = {
+        "amd64": ("6.8.0-1030-nvidia", [
+            "linux-image-6.8.0-1030-nvidia", "linux-modules-6.8.0-1030-nvidia", "linux-headers-6.8.0-1030",
+            "linux-nvidia-headers-6.8.0-1030", "linux-nvidia-tools-6.8.0-1030"]),
+        # Two words of flavor: the headers and tools are named by the ABI alone.
+        "arm64": ("7.0.0-1025-nvidia-64k", [
+            "linux-image-7.0.0-1025-nvidia-64k", "linux-modules-7.0.0-1025-nvidia-64k", "linux-headers-7.0.0-1025",
+            "linux-nvidia-64k-headers-7.0.0-1025", "linux-nvidia-64k-tools-7.0.0-1025"]),
     }
+    # Not the running kernel's, so never candidates.
+    OTHERS = ["linux-image-nvidia", "linux-image-6.8.0-1031-nvidia", "linux-nvidia-headers-6.8.0-1031", "bash"]
 
-    def run_block(self, needed):
+    def run_block(self, arch, needed):
+        running, kernel = self.KERNELS[arch]
+        listed = [*kernel, *self.OTHERS]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             tools = root / "tools"
             tools.mkdir()
-            for name, body in self.STUBS.items():
+            rows = "".join(f"{name}\tinstall ok installed\n" for name in listed)
+            rows += "linux-headers-" + running + "\tdeinstall ok config-files\n"
+            stubs = {
+                "uname": f"echo {running}",
+                "dpkg-query": f"printf '%b' {shlex.quote(rows)}",
+                "apt-mark": 'printf "nvke-node-base\\nlinux-nvidia\\n"',
+                # Purging the running kernel drags the manual root out only when the root depends on it.
+                "apt-get": ('if [ "$1 $2" = "-s purge" ]; then echo "Remv $3 [1]"; '
+                            '[ "$NEEDED" = 1 ] && echo "Remv linux-nvidia [1]"; exit 0; fi; echo "unexpected: $*" >&2; exit 9'),
+            }
+            for name, body in stubs.items():
                 (tools / name).write_text(f"#!/usr/bin/env bash\n{body}\n")
                 (tools / name).chmod(0o755)
             log = root / "sudo.log"
@@ -163,15 +172,15 @@ class InstallerKernelPurgeTest(unittest.TestCase):
             return log.read_text() if log.exists() else ""
 
     def test_a_kernel_the_lock_replaced_is_purged_non_interactively_through_sudo(self):
-        got = self.run_block(needed=False)
-        self.assertEqual(
-            got,
-            "env DEBIAN_FRONTEND=noninteractive apt-get -y purge linux-image-6.8.0-1030-nvidia "
-            "linux-modules-6.8.0-1030-nvidia linux-headers-6.8.0-1030\n",
-        )
+        for arch, (_, kernel) in self.KERNELS.items():
+            with self.subTest(arch=arch):
+                self.assertEqual(self.run_block(arch, needed=False),
+                                 "env DEBIAN_FRONTEND=noninteractive apt-get -y purge " + " ".join(kernel) + "\n")
 
     def test_a_kernel_the_lock_needs_stays(self):
-        self.assertEqual(self.run_block(needed=True), "")
+        for arch in self.KERNELS:
+            with self.subTest(arch=arch):
+                self.assertEqual(self.run_block(arch, needed=True), "")
 
 
 def boot_smoke_block(name):
@@ -423,13 +432,13 @@ class PublishedExpectationsTest(unittest.TestCase):
 
 
 class BootSmokeGuestHandoffTest(unittest.TestCase):
-    """boot-smoke's ssh hand-off: the guest's bash gets its seven arguments intact, and the script on stdin."""
+    """boot-smoke's ssh hand-off: the guest's bash gets its eight arguments intact, and the script on stdin."""
 
     # Resolved before a test puts the guest's bash stub first on PATH.
     BASH = shutil.which("bash")
     STREAMS = "nvke-kubeadm-distro-1.35.3 nvke-kubeadm-distro-1.36.3"
 
-    def run_handoff(self, snapshot_uri, source=None):
+    def run_handoff(self, snapshot_uri, source=None, from_suite=None):
         with tempfile.TemporaryDirectory() as tmp:
             args, stdin, tools = Path(tmp) / "args", Path(tmp) / "stdin", Path(tmp) / "tools"
             tools.mkdir()
@@ -458,6 +467,9 @@ class BootSmokeGuestHandoffTest(unittest.TestCase):
             env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
             env.pop("UBUNTU_SNAPSHOT_URI", None)
             env.pop("UBUNTU_SOURCE", None)
+            env.pop("INSTALL_FROM_SUITE", None)
+            if from_suite is not None:
+                env["INSTALL_FROM_SUITE"] = from_suite
             if snapshot_uri is not None:
                 env["UBUNTU_SNAPSHOT_URI"] = snapshot_uri
             if source is not None:
@@ -476,8 +488,14 @@ class BootSmokeGuestHandoffTest(unittest.TestCase):
             with self.subTest(UBUNTU_SOURCE=source, UBUNTU_SNAPSHOT_URI=snapshot_uri):
                 args, stdin = self.run_handoff(snapshot_uri, source)
                 self.assertEqual(args, ["-s", "--", "cloudimg-rootfs", "21474836480", expected_source, "ttyS0",
-                                        snapshot_uri or "", "1.2.3-1", self.STREAMS])
+                                        snapshot_uri or "", "1.2.3-1", self.STREAMS, "0"])
                 self.assertEqual(stdin, script)
+
+    def test_the_guest_is_told_whether_the_build_installed_from_the_suite(self):
+        for from_suite, expected in ((None, "0"), ("0", "0"), ("1", "1")):
+            with self.subTest(INSTALL_FROM_SUITE=from_suite):
+                args, _ = self.run_handoff(None, None, from_suite)
+                self.assertEqual(args[-1], expected)
 
 
 class BootSmokeArgumentsTest(unittest.TestCase):
