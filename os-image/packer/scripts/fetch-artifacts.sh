@@ -173,6 +173,8 @@ if [[ "${PUBLISH_LOCKED:-0}" == 1 ]]; then
   nfpm_bin="${repo_root}/os-image/bin/nfpm-v$(make -s --no-print-directory -C "${repo_root}" print-NFPM_VERSION)/nfpm"
   echo "rendering the metapackages (${spec})"
   "${scratch}/nvke-os" render --spec "${spec}" --version "${version}" --out "${scratch}/render" --nfpm "${nfpm_bin}"
+  # ${scratch} is publish's --debs, so the rendered debs join ours there; the
+  # nvke-os binary beside them is not a deb, and publish ignores it.
   mv -- "${scratch}/render"/*.deb "${scratch}/"
   publish_args+=(--lock "${spec%.yaml}.lock.yaml")
   if [[ -n "${LOCK_DEB_CACHE:-}" ]]; then

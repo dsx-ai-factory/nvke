@@ -165,6 +165,8 @@ func publishError(ctx context.Context, err error) error {
 	switch {
 	case ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 		return oserr.Wrap(oserr.CodeTimeout, err, "publish canceled")
+	case errors.Is(err, publish.ErrStaleLock):
+		return oserr.Wrap(oserr.CodeLockStale, err, "the lock does not match the debs")
 	case errors.Is(err, publish.ErrChecksum):
 		return oserr.Wrap(oserr.CodeChecksum, err, "a deb does not match the lock")
 	case errors.Is(err, publish.ErrUnavailable):

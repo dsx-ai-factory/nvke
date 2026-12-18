@@ -242,8 +242,8 @@ Steps 3 and 4 still cover every architecture.
 `nvke-os lock` keeps the pinned snapshot. Only `--snapshot <id>` moves it, so a
 spec edit never drags in upstream churn.
 
-**Exit codes (41–48).** 40 is publish's `REPOSITORY`, and 47 is publish's
-too.
+**Exit codes (41–48).** 40 is publish's `REPOSITORY` and 47 is publish's
+`CHECKSUM`. Publish also uses 41 for a deb of ours with a locked Ubuntu name.
 
 | Exit | Code | When |
 |---|---|---|
