@@ -179,9 +179,12 @@ func (r *reconciler) reconcileControlPlaneJoins(ctx context.Context, cluster db.
 		NodeID:       node.ID,
 		NodeName:     node.Name,
 	})
-	run, err := r.controllerTemporalClient.ExecuteWorkflow(ctx, options, workflows.JoinNode, workflows.JoinNodeInput{
-		NodeID: node.ID,
-	})
+	input := workflows.JoinNodeInput{NodeID: node.ID}
+	if cluster.IsolatedControlPlaneBootstrap {
+		input.ClusterID = cluster.ID
+		input.IsolatedControlPlaneBootstrap = true
+	}
+	run, err := r.controllerTemporalClient.ExecuteWorkflow(ctx, options, workflows.JoinNode, input)
 	otelx.EndWorkflowSpan(span, err)
 	if err != nil {
 		return false, fmt.Errorf("starting JoinNode workflow for node %s: %w", node.Name, err)

@@ -11,6 +11,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	renderer "github.com/dsx-ai-factory/nvke/agent/pkg/kubeadmconfig"
+
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllerconfig"
 	"github.com/dsx-ai-factory/nvke/controller/internal/nvkerbac"
@@ -20,7 +22,7 @@ import (
 // kubernetesVersion can read the v1 AuthenticationConfiguration this package
 // renders, which needs 1.34 or later.
 func SupportsAuthenticationConfiguration(kubernetesVersion string) bool {
-	return supportsAnonymousAuthConfig(kubernetesVersion)
+	return renderer.SupportsAuthenticationConfiguration(kubernetesVersion)
 }
 
 // ClusterAuthentication is what a cluster's AuthenticationConfiguration is built from.

@@ -268,6 +268,10 @@ func (m *MockDB) UpdateNode(ctx context.Context, node *db.Node) (db.Node, error)
 	return v, args.Error(1)
 }
 
+func (m *MockDB) UpdateNodeControlPlaneMembership(ctx context.Context, node *db.Node) error {
+	return m.Called(ctx, node).Error(0)
+}
+
 func (m *MockDB) UpdateNodeTeleportRegistered(ctx context.Context, nodeID uuid.UUID, condition db.Condition) error {
 	args := m.Called(ctx, nodeID, condition)
 	return args.Error(0)
@@ -544,6 +548,10 @@ func (m *MockTx) GetNodeForUpdate(ctx context.Context, id uuid.UUID) (db.Node, e
 }
 
 func (m *MockTx) UpdateNodeCertificateInspection(ctx context.Context, node *db.Node) error {
+	return m.Called(ctx, node).Error(0)
+}
+
+func (m *MockTx) UpdateNodeControlPlaneMembership(ctx context.Context, node *db.Node) error {
 	return m.Called(ctx, node).Error(0)
 }
 

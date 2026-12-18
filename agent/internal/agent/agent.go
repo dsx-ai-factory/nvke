@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/google/uuid"
 	"github.com/spiffe/go-spiffe/v2/svid/x509svid"
 	sqids "github.com/sqids/sqids-go"
 
@@ -40,6 +41,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/agent/internal/k8s"
 	"github.com/dsx-ai-factory/nvke/agent/internal/redact"
+	"github.com/dsx-ai-factory/nvke/agent/internal/relayops"
 	"github.com/dsx-ai-factory/nvke/agent/internal/vaultjwt"
 	pb "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 	"github.com/dsx-ai-factory/nvke/agent/pkg/agentupgrade"
@@ -95,10 +97,12 @@ const (
 	kubeAPIServerAdvertiseEndpointAnnotation = "kubeadm.kubernetes.io/kube-apiserver.advertise-address.endpoint"
 	// uploadCertsConfigPath is the kubeadm config that the agent writes for the upload-certs phase.
 	uploadCertsConfigPath = NVKEDir + "/kubeadm-upload-certs-config.yaml"
+	uploadCertsFlag       = "--upload-certs"
 
-	kubeadmCmdInit  = "init"
-	kubeadmCmdJoin  = "join"
-	kubeadmCmdPhase = "phase"
+	kubeadmCmdInit    = "init"
+	kubeadmCmdJoin    = "join"
+	kubeadmCmdPhase   = "phase"
+	kubeadmConfigFlag = "--config"
 
 	scriptStatusSuccess = "Success"
 
@@ -251,6 +255,14 @@ type NodeAgentServer struct {
 	// cannot rewrite the upload-certs config while kubeadm reads it for another.
 	uploadCertsMu sync.Mutex
 
+	// relayOpsOnce builds relayExporter and relayInstaller once; see relayOps.
+	relayOpsOnce   sync.Once
+	relayExporter  *relayops.Exporter
+	relayInstaller *relayops.Installer
+	// contextRunner overrides, in tests, the context-aware runner that
+	// GetKubeadmJoinCommand uses. Nil means ExecRunner.
+	contextRunner nvkeutils.ContextCommandRunner
+
 	// ControlPlaneEndpointGate takes this node out of a control-plane load
 	// balancer the node does not run. The zero value means no gate.
 	ControlPlaneEndpointGate ControlPlaneEndpointGate
@@ -263,6 +275,8 @@ type NodeAgentServer struct {
 	// authentication configuration, and to report its previous one after a
 	// rollback. Zero means the production default.
 	authenticationConfigReloadTimeout time.Duration
+	controlPlaneBootstrapMu           sync.Mutex                 // serializes isolated and legacy kubeadm admission.
+	joinEtcdClient                    controlPlaneJoinEtcdClient // overrides the remote etcd client in tests.
 }
 
 // Real implementations
@@ -599,6 +613,11 @@ func (s *NodeAgentServer) ExecuteKubeadmJoin(
 	req *pb.KubeadmJoinRequest,
 ) (*pb.KubeadmJoinStatusResponse, error) {
 	defer logRPCSpan(ctx, "ExecuteKubeadmJoin")()
+	s.controlPlaneBootstrapMu.Lock()
+	defer s.controlPlaneBootstrapMu.Unlock()
+	if err := s.checkLegacyKubeadmBootstrap(); err != nil {
+		return nil, err
+	}
 	response := &pb.KubeadmJoinStatusResponse{
 		Status: PendingStatus,
 		Phase:  JoinPhase,
@@ -688,7 +707,7 @@ func (s *NodeAgentServer) processKubeadmJoin(args []string, req *pb.KubeadmJoinR
 			ns.Phase = JoinPhase
 			return
 		}
-		joinArgs := []string{"join", "--config", "/tmp/kubeadm-join-config.yaml"} //nolint:goconst // kubeadm argv fragment; naming each CLI flag reads worse than the literal
+		joinArgs := []string{kubeadmCmdJoin, kubeadmConfigFlag, "/tmp/kubeadm-join-config.yaml"}
 		if isLocalDev() {
 			// SystemVerification checks kernel config via `modprobe configs` + /proc/config.gz.
 			// On production bare-metal Ubuntu this succeeds (kernel ships with the configs module).
@@ -730,6 +749,15 @@ func (s *NodeAgentServer) processKubeadmJoin(args []string, req *pb.KubeadmJoinR
 	ns.CompletedPhases = append(ns.CompletedPhases, JoinPhase)
 }
 
+// initUploadCertsArgs returns --upload-certs, or nothing when the request
+// relays the shared material, so init creates no kubeadm-certs Secret.
+func initUploadCertsArgs(req *pb.KubeadmInitRequest) []string {
+	if req.GetRelaySharedMaterial() {
+		return nil
+	}
+	return []string{uploadCertsFlag}
+}
+
 // kubeadmResetArgs is the argv every kubeadm reset in this package starts from.
 func kubeadmResetArgs() []string {
 	return []string{"reset", "-f"} //nolint:goconst // kubeadm argv fragment; naming each CLI flag reads worse than the literal
@@ -750,6 +778,11 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 	req *pb.KubeadmInitRequest,
 ) (*pb.KubeadmInitStatusResponse, error) {
 	defer logRPCSpan(ctx, "ExecuteKubeadmInit")()
+	s.controlPlaneBootstrapMu.Lock()
+	defer s.controlPlaneBootstrapMu.Unlock()
+	if err := s.checkLegacyKubeadmBootstrap(); err != nil {
+		return nil, err
+	}
 	slog.Info("issuing kubeadm init call", "request", loggableInitRequest(req),
 		"api_encryption_key_sha256", encryptionKeyDigest(req.GetApiEncryptionKey()))
 	response := &pb.KubeadmInitStatusResponse{}
@@ -796,8 +829,8 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 			"init",
 			fmt.Sprintf("--pod-network-cidr=%s", kubeadmPodNetworkCIDR(req.PodNetworkCidr)),
 			fmt.Sprintf("--control-plane-endpoint=%s", req.ControlPlaneEndpoint),
-			"--upload-certs", //nolint:goconst // kubeadm argv fragment; naming each CLI flag reads worse than the literal
 		}
+		args = append(args, initUploadCertsArgs(req)...)
 
 		if req.ServiceCidr != "" {
 			args = append(args, fmt.Sprintf("--service-cidr=%s", req.ServiceCidr))
@@ -839,7 +872,20 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 		return nil, status.Error(codes.FailedPrecondition, bundleIndexUnconfiguredMessage(s.BundleServerURL))
 	}
 
+	clusterID, err := relayInitClusterID(req)
+	if err != nil {
+		return nil, sharedMaterialError("ExecuteKubeadmInit", invalidRequest(err))
+	}
+
 	s.mu.Lock()
+	if clusterID != uuid.Nil {
+		// The claim comes before kubeadm writes any key, so a retried init
+		// finds its own claim, and another cluster's leftover keys are refused.
+		if err := s.claimPKIDir(clusterID); err != nil {
+			s.mu.Unlock()
+			return nil, sharedMaterialError("ExecuteKubeadmInit", err)
+		}
+	}
 	s.NodeStatus.Role = ControlPlaneRole
 	s.NodeStatus.IsMaster = true
 	s.NodeStatus.Phase = InitPhase
@@ -863,18 +909,39 @@ func (s *NodeAgentServer) ExecuteKubeadmInit(
 	return resp, nil
 }
 
+// relayInitClusterID returns the cluster ID that claims a relay init's PKI
+// directory, or uuid.Nil for a legacy init. A relay init must carry its
+// cluster ID: a node whose PKI directory no cluster claimed refuses every
+// export.
+func relayInitClusterID(req *pb.KubeadmInitRequest) (uuid.UUID, error) {
+	if !req.GetRelaySharedMaterial() {
+		return uuid.Nil, nil
+	}
+	id, err := uuid.Parse(req.GetClusterId())
+	if err != nil || id == uuid.Nil {
+		return uuid.Nil, errors.New("relay_shared_material needs a cluster_id that is a UUID")
+	}
+	return id, nil
+}
+
 // kubeadmFailureMessage summarizes why kubeadm exited, for the one status field
 // the orchestrator can see. kubeadm ends with the phase it failed in
 // ("error execution phase wait-control-plane: ..."), which is the single most
 // useful line, so prefer it and fall back to the process error.
 func kubeadmFailureMessage(err error, output []byte, credentials *redact.Credentials) string {
 	const limit = 300
-	best := ""
+	best, preflightError := "", ""
 	for _, line := range strings.Split(string(output), "\n") {
 		line = strings.TrimSpace(line)
+		if preflightError == "" && strings.HasPrefix(line, "[ERROR ") {
+			preflightError = line
+		}
 		if strings.HasPrefix(line, "error") || strings.Contains(line, "error execution phase") {
 			best = line
 		}
+	}
+	if preflightError != "" {
+		best = preflightError
 	}
 	if best == "" {
 		best = strings.TrimSpace(err.Error())
@@ -917,8 +984,7 @@ func (s *NodeAgentServer) processKubeadmInit(args []string, req *pb.KubeadmInitR
 			ns.ErrorMessage = "failed to write init config file"
 			return
 		}
-		// If it turns out we're using a config file, just overwrite the args that were built
-		args = []string{"init", "--config", configPath, "--upload-certs"}
+		args = append([]string{kubeadmCmdInit, kubeadmConfigFlag, configPath}, initUploadCertsArgs(req)...)
 		if isLocalDev() {
 			// SystemVerification checks kernel config via `modprobe configs` + /proc/config.gz.
 			// On production bare-metal Ubuntu this succeeds (kernel ships with the configs module).
@@ -1303,6 +1369,11 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	req *pb.KubeadmResetRequest,
 ) (*pb.KubeadmResetStatusResponse, error) {
 	defer logRPCSpan(ctx, "ExecuteKubeadmReset")()
+	s.controlPlaneBootstrapMu.Lock()
+	defer s.controlPlaneBootstrapMu.Unlock()
+	if s.controlPlaneBootstrapInProgress() {
+		return nil, status.Error(codes.FailedPrecondition, "isolated control-plane bootstrap is running")
+	}
 	slog.Info("executing kubeadm reset")
 
 	defer s.Persister.Persist(s.NodeStatus) //nolint:all
@@ -1331,12 +1402,19 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 			s.NodeStatus.Status = ErrorStatus
 			return nil, err
 		}
-		cmdArgs = append(cmdArgs, "--config", "/tmp/kubeadm-reset-config.yaml")
+		cmdArgs = append(cmdArgs, kubeadmConfigFlag, "/tmp/kubeadm-reset-config.yaml")
 	}
 
 	start := time.Now()
 	output, err := s.Runner.Run("kubeadm", cmdArgs, &nvkeutils.CommandOptions{})
 	slog.Info("kubeadm reset finished", "duration", time.Since(start).String(), "cmdArgs", cmdArgs, "err", err, "output", string(output))
+	var isolationCleanupErr error
+	if err == nil {
+		isolationCleanupErr = s.removeIsolatedKubeletDropIn()
+		if isolationCleanupErr != nil {
+			err = isolationCleanupErr
+		}
+	}
 	s.mu.Lock()
 	if err != nil {
 		slog.Error("failed to reset node", "err", err, "output", string(output))
@@ -1344,13 +1422,18 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 		s.NodeStatus.CurrentMessage = err.Error()
 	} else {
 		s.NodeStatus.Status = "reset"
+		// The node is clean, so the next join skips its own reset, which would
+		// remove shared material installed after this reset.
+		if s.NodeStatus.KubeadmStatus == joinFailedStatus {
+			s.NodeStatus.KubeadmStatus = ""
+		}
 		s.NodeStatus.CNIPluginStatus = ""
 		s.NodeStatus.CurrentMessage = "node successfully reset/deleted"
 		s.NodeStatus.CompletedPhases = append(s.NodeStatus.CompletedPhases, string(ResetPhase))
 	}
 	s.mu.Unlock()
 
-	err = cleanupCNIFiles()
+	err = cleanupCNIFiles(s.RootPath)
 	if err != nil {
 		slog.Error("failed to cleanup CNI files", "err", err)
 		s.mu.Lock()
@@ -1359,6 +1442,9 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 		s.mu.Unlock()
 	}
 
+	if isolationCleanupErr != nil {
+		return nil, status.Errorf(codes.Internal, "cleaning up isolated control-plane state: %v", isolationCleanupErr)
+	}
 	return &pb.KubeadmResetStatusResponse{}, nil
 }
 
@@ -1414,7 +1500,7 @@ func (s *NodeAgentServer) runKubeadmPreflight(
 		}, nil
 	}
 
-	args := []string{phase, "phase", "preflight", "--config", configPath}
+	args := []string{phase, "phase", "preflight", kubeadmConfigFlag, configPath}
 	output, err := s.Runner.Run("kubeadm", args, &nvkeutils.CommandOptions{})
 	rawOutput := string(output)
 	results := parsePreflightOutput(rawOutput)
@@ -1506,18 +1592,19 @@ func parsePreflightLine(line, prefix string) (string, string) {
 	return name, msg
 }
 
-// Clean up and CNI files
-func cleanupCNIFiles() error {
-	_, err := os.Stat("/var/lib/openvswitch")
+// cleanupCNIFiles removes the OVN databases and the CNI configuration under
+// root.
+func cleanupCNIFiles(root string) error {
+	_, err := os.Stat(filepath.Join(root, "/var/lib/openvswitch"))
 	if os.IsNotExist(err) {
 		return nil
 	}
-	ovsMatches, err := filepath.Glob(filepath.Join("/var/lib/openvswitch", "ovn*.db"))
+	ovsMatches, err := filepath.Glob(filepath.Join(root, "/var/lib/openvswitch", "ovn*.db"))
 	if err != nil {
 		return fmt.Errorf("error finding files: %v", err)
 	}
 
-	cniMatches, err := filepath.Glob(filepath.Join("/etc/cni/net.d", "*"))
+	cniMatches, err := filepath.Glob(filepath.Join(root, "/etc/cni/net.d", "*"))
 	if err != nil {
 		return fmt.Errorf("error finding files: %v", err)
 	}
@@ -1651,7 +1738,7 @@ func (s *NodeAgentServer) UpdateAndFetchKubeAdmJoinStrings(
 
 // uploadControlPlaneCerts runs the kubeadm upload-certs phase with the config at configPath and returns the certificate key it prints.
 func (s *NodeAgentServer) uploadControlPlaneCerts(configPath string) (string, error) {
-	args := []string{kubeadmCmdInit, kubeadmCmdPhase, "upload-certs", "--upload-certs", "--config", configPath}
+	args := []string{kubeadmCmdInit, kubeadmCmdPhase, "upload-certs", uploadCertsFlag, kubeadmConfigFlag, configPath}
 	cmd := "kubeadm " + strings.Join(args, " ")
 	output, err := s.Runner.Run("kubeadm", args, &nvkeutils.CommandOptions{})
 	out := strings.TrimSpace(string(output))

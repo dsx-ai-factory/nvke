@@ -9,6 +9,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	renderer "github.com/dsx-ai-factory/nvke/agent/pkg/kubeadmconfig"
 )
 
 const (
@@ -34,14 +36,14 @@ const (
 // extraArg+volume via typed structs with no validate (init.go), so parity needs
 // none.
 func EnsureOIDCInClusterConfiguration(ctx context.Context, c client.Client) (bool, error) {
-	return reconcileClusterConfiguration(ctx, c, "merging OIDC", MergeOIDCIntoClusterConfiguration, false)
+	return reconcileClusterConfiguration(ctx, c, "merging OIDC", renderer.MergeOIDCIntoClusterConfiguration, false)
 }
 
 // ValidateEncryptionInClusterConfiguration verifies that the persisted kubeadm
 // ClusterConfiguration can be reconciled to the same API encryption settings
 // emitted for greenfield clusters, without writing the ConfigMap.
 func ValidateEncryptionInClusterConfiguration(ctx context.Context, c client.Client) error {
-	_, err := reconcileClusterConfiguration(ctx, c, "validating API encryption", MergeEncryptionIntoClusterConfiguration, true)
+	_, err := reconcileClusterConfiguration(ctx, c, "validating API encryption", renderer.MergeEncryptionIntoClusterConfiguration, true)
 	return err
 }
 
@@ -49,7 +51,7 @@ func ValidateEncryptionInClusterConfiguration(ctx context.Context, c client.Clie
 // ClusterConfiguration to the same API encryption settings emitted for
 // greenfield clusters.
 func EnsureEncryptionInClusterConfiguration(ctx context.Context, c client.Client) (bool, error) {
-	return reconcileClusterConfiguration(ctx, c, "merging API encryption", MergeEncryptionIntoClusterConfiguration, false)
+	return reconcileClusterConfiguration(ctx, c, "merging API encryption", renderer.MergeEncryptionIntoClusterConfiguration, false)
 }
 
 // EtcdQuotaInClusterConfiguration reads quota-backend-bytes from the persisted
@@ -59,7 +61,7 @@ func EtcdQuotaInClusterConfiguration(ctx context.Context, c client.Client) (stri
 	if err != nil {
 		return "", err
 	}
-	quota, err := EtcdQuotaFromClusterConfiguration(raw)
+	quota, err := renderer.EtcdQuotaFromClusterConfiguration(raw)
 	if err != nil {
 		return "", fmt.Errorf("reading local etcd quota from ClusterConfiguration: %w", err)
 	}
@@ -81,7 +83,7 @@ func EnsureKubernetesVersionInClusterConfiguration(ctx context.Context, c client
 		c,
 		"updating Kubernetes version",
 		func(raw []byte) ([]byte, bool, error) {
-			return SetKubernetesVersionInClusterConfiguration(raw, version)
+			return renderer.SetKubernetesVersionInClusterConfiguration(raw, version)
 		},
 		false,
 		guard,
@@ -99,7 +101,7 @@ func EnsureKubernetesVersionInClusterConfiguration(ctx context.Context, c client
 // two have to land in that order or the threshold waits for the following
 // upgrade to notice it is eligible.
 func EnsureBootstrapDefragInClusterConfiguration(ctx context.Context, c client.Client) (bool, error) {
-	return reconcileClusterConfiguration(ctx, c, "merging etcd defragmentation settings", MergeBootstrapDefragIntoClusterConfiguration, false)
+	return reconcileClusterConfiguration(ctx, c, "merging etcd defragmentation settings", renderer.MergeBootstrapDefragIntoClusterConfiguration, false)
 }
 
 // EnsureOperatorExtraArgsInClusterConfiguration rewrites the operator's
@@ -123,7 +125,7 @@ func EnsureOperatorExtraArgsInClusterConfiguration(
 		c,
 		"rewriting operator extraArgs",
 		func(raw []byte) ([]byte, bool, error) {
-			return SetOperatorExtraArgsInClusterConfiguration(raw, kubernetesVersion, args, previous)
+			return renderer.SetOperatorExtraArgsInClusterConfiguration(raw, kubernetesVersion, args, previous)
 		},
 		false,
 		guard,

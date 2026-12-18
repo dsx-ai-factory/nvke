@@ -311,14 +311,14 @@ func TestBuildCombinedAuthenticationConfigRenders(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	file, err := GenerateAPIServerAuthenticationConfig(config, supportedK8sVersion)
+	file, err := GenerateAPIServerAuthenticationConfig(config, "v1.34.2")
 	require.NoError(t, err)
-	assert.Equal(t, defaultOIDCAuthConfigPath, file.Path)
+	assert.Equal(t, OIDCAuthConfigPath, file.Path)
 
 	var parsed apiserverv1.AuthenticationConfiguration
 	require.NoError(t, yaml.Unmarshal(file.Content, &parsed))
 	assert.Equal(t, apiserverv1.SchemeGroupVersion.String(), parsed.APIVersion)
-	assert.Equal(t, authenticationConfigurationKind, parsed.Kind)
+	assert.Equal(t, "AuthenticationConfiguration", parsed.Kind)
 	assert.Equal(t, config.JWT, parsed.JWT)
 	require.NotNil(t, parsed.Anonymous)
 	assert.True(t, parsed.Anonymous.Enabled)

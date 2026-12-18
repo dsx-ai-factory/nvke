@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
@@ -17,8 +18,11 @@ import (
 )
 
 type nodeAgentOperationSpec struct {
-	ID   string
-	Type string
+	ID              string
+	Type            string
+	Target          string
+	Preflight       func() error
+	MarkInterrupted bool
 }
 
 type nodeAgentOperationProgress interface {
@@ -27,6 +31,13 @@ type nodeAgentOperationProgress interface {
 }
 
 type nodeAgentOperationFunc func(context.Context, nodeAgentOperationProgress) error
+
+type nodeAgentOperationError struct {
+	error
+	reason string
+}
+
+func (e nodeAgentOperationError) Unwrap() error { return e.error }
 
 type nodeAgentOperationProgressImpl struct {
 	server      *NodeAgentServer
@@ -93,9 +104,19 @@ func (n *NodeAgentServer) startNodeAgentOperation(
 	if err != nil {
 		return NodeAgentOperation{}, err
 	}
+	if shouldStart && spec.Preflight != nil {
+		if err := spec.Preflight(); err != nil {
+			return NodeAgentOperation{}, err
+		}
+	}
 	if statusCopy != nil {
 		if err := n.persistNodeAgentOperationSnapshot(*statusCopy, op); err != nil {
 			return NodeAgentOperation{}, status.Errorf(codes.Internal, "persist agent operation: %v", err)
+		}
+		if !shouldStart {
+			n.mu.Lock()
+			n.NodeStatus.NodeAgentOperations[op.ID] = op
+			n.mu.Unlock()
 		}
 	}
 	if shouldStart {
@@ -123,8 +144,20 @@ func (n *NodeAgentServer) beginNodeAgentOperation(spec nodeAgentOperationSpec) (
 			return NodeAgentOperation{}, nil, false, status.Errorf(codes.FailedPrecondition,
 				"operation %s already exists with type %s", spec.ID, existing.Type)
 		}
+		if existing.Target != spec.Target {
+			return NodeAgentOperation{}, nil, false, status.Errorf(codes.FailedPrecondition,
+				"operation %s belongs to a different target", spec.ID)
+		}
 		if _, active := n.activeOperations[spec.ID]; active || nodeAgentOperationTerminal(existing.Phase) {
 			return existing, nil, false, nil
+		}
+		if spec.MarkInterrupted {
+			existing.Phase = NodeAgentOperationPhaseFailed
+			existing.ErrorMessage = "agent restarted during the operation; inspect the local control plane before retrying"
+			existing.Interrupted = true
+			statusCopy := n.nodeStatusSnapshotLocked()
+			statusCopy.NodeAgentOperations[existing.ID] = existing
+			return existing, &statusCopy, false, nil
 		}
 		return NodeAgentOperation{}, nil, false, inactiveNodeAgentOperationError(existing)
 	}
@@ -135,10 +168,11 @@ func (n *NodeAgentServer) beginNodeAgentOperation(spec nodeAgentOperationSpec) (
 	}
 
 	op := NodeAgentOperation{
-		ID:    spec.ID,
-		Type:  spec.Type,
-		Phase: NodeAgentOperationPhaseRunning,
-		Step:  "queued",
+		ID:     spec.ID,
+		Type:   spec.Type,
+		Phase:  NodeAgentOperationPhaseRunning,
+		Step:   "queued",
+		Target: spec.Target,
 	}
 	statusCopy := n.nodeStatusSnapshotLocked()
 	if statusCopy.NodeAgentOperations == nil {
@@ -267,6 +301,10 @@ func (n *NodeAgentServer) finishNodeAgentOperation(operationID string, operation
 	if operationErr != nil {
 		op.Phase = NodeAgentOperationPhaseFailed
 		op.ErrorMessage = operationErr.Error()
+		var classified nodeAgentOperationError
+		if errors.As(operationErr, &classified) {
+			op.FailureReason = classified.reason
+		}
 		if strings.TrimSpace(op.Step) == "" || op.Step == "queued" {
 			op.Step = "failed"
 		}

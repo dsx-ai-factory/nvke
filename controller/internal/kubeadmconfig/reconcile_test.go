@@ -15,6 +15,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	renderer "github.com/dsx-ai-factory/nvke/agent/pkg/kubeadmconfig"
 )
 
 func kubeadmConfigCM(clusterConfig string) *corev1.ConfigMap {
@@ -48,7 +50,7 @@ apiServer:
 	// The persisted ClusterConfiguration now carries the OIDC arg + volume, and
 	// the v1beta3 map shape is preserved.
 	updated := readClusterConfig(t, c)
-	merged, _, err := MergeOIDCIntoClusterConfiguration([]byte(v1beta3))
+	merged, _, err := renderer.MergeOIDCIntoClusterConfiguration([]byte(v1beta3))
 	require.NoError(t, err)
 	assert.Equal(t, string(merged), updated)
 }
@@ -61,7 +63,7 @@ apiServer:
   - name: profiling
     value: "false"
 `
-	already, _, err := MergeOIDCIntoClusterConfiguration([]byte(base))
+	already, _, err := renderer.MergeOIDCIntoClusterConfiguration([]byte(base))
 	require.NoError(t, err)
 
 	c := fake.NewClientBuilder().WithObjects(kubeadmConfigCM(string(already))).Build()
@@ -113,7 +115,7 @@ apiServer:
 	require.NoError(t, err)
 	assert.True(t, changed)
 
-	merged, _, err := MergeEncryptionIntoClusterConfiguration([]byte(base))
+	merged, _, err := renderer.MergeEncryptionIntoClusterConfiguration([]byte(base))
 	require.NoError(t, err)
 	assert.Equal(t, string(merged), readClusterConfig(t, c))
 
@@ -175,19 +177,19 @@ scheduler:
 	argsP := ExtraArgs{Scheduler: map[string]string{"v": "4"}}
 	argsA := ExtraArgs{Scheduler: map[string]string{"v": "2"}}
 	stalledA := func(ctx context.Context) (bool, error) {
-		changed, err := EnsureOperatorExtraArgsInClusterConfiguration(ctx, c, noImageVolumeVersion, argsP, []ExtraArgs{argsP, argsA}, nil, snapshotB)
+		changed, err := EnsureOperatorExtraArgsInClusterConfiguration(ctx, c, "v1.36.0", argsP, []ExtraArgs{argsP, argsA}, nil, snapshotB)
 		require.NoError(t, err)
 		assert.False(t, changed, "B's arguments are already in kubeadm-config")
 		return true, nil
 	}
 
-	_, err := EnsureOperatorExtraArgsInClusterConfiguration(ctx, c, noImageVolumeVersion, argsA, []ExtraArgs{argsP}, stalledA, snapshotA)
+	_, err := EnsureOperatorExtraArgsInClusterConfiguration(ctx, c, "v1.36.0", argsA, []ExtraArgs{argsP}, stalledA, snapshotA)
 	require.Error(t, err)
 	assert.True(t, apierrors.IsConflict(err), "A's write fails its resourceVersion check: %v", err)
 
 	// A's retry finds B current and writes nothing.
 	superseded := func(context.Context) (bool, error) { return false, nil }
-	changed, err := EnsureOperatorExtraArgsInClusterConfiguration(ctx, c, noImageVolumeVersion, argsA, []ExtraArgs{argsP}, superseded, snapshotA)
+	changed, err := EnsureOperatorExtraArgsInClusterConfiguration(ctx, c, "v1.36.0", argsA, []ExtraArgs{argsP}, superseded, snapshotA)
 	require.NoError(t, err)
 	assert.False(t, changed)
 

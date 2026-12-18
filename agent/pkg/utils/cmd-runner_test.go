@@ -5,6 +5,7 @@ package utils
 
 import (
 	"bytes"
+	"context"
 	"log"
 	"os"
 	"path/filepath"
@@ -411,4 +412,43 @@ func TestExecRunnerLogsRedactedArguments(t *testing.T) {
 	assert.NotContains(t, logs.String(), key)
 	assert.Contains(t, logs.String(), "aaaaaa.<redacted>")
 	assert.Contains(t, logs.String(), "--node-name gpu-01")
+}
+
+func TestExecRunnerRunContextSplitOutput(t *testing.T) {
+	runner := &ExecRunner{}
+
+	output, err := runner.RunContext(context.Background(), "/bin/sh", []string{"-c", "echo stdout; echo stderr >&2"}, nil)
+
+	assert.NoError(t, err)
+	assert.Equal(t, "stdout\n", string(output.Stdout))
+	assert.Equal(t, "stderr\n", string(output.Stderr))
+}
+
+func TestExecRunnerRunContextKillsCommandWhenContextEnds(t *testing.T) {
+	runner := &ExecRunner{}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, err := runner.RunContext(ctx, "sleep", []string{"30"}, nil)
+
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(start), 5*time.Second, "the command should stop when the context ends")
+}
+
+func TestExecRunnerRunContextWithOptions(t *testing.T) {
+	runner := &ExecRunner{}
+	tmpDir, err := filepath.EvalSymlinks(t.TempDir())
+	assert.NoError(t, err)
+	opts := &CommandOptions{
+		Env:   []string{"RUN_CONTEXT_TEST=yes"},
+		Dir:   tmpDir,
+		Stdin: strings.NewReader("test input"),
+	}
+
+	output, err := runner.RunContext(context.Background(), "/bin/sh", []string{"-c", "pwd -P; echo $RUN_CONTEXT_TEST; cat"}, opts)
+
+	assert.NoError(t, err)
+	assert.Equal(t, tmpDir+"\nyes\ntest input", string(output.Stdout))
+	assert.Empty(t, output.Stderr)
 }

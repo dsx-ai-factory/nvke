@@ -29,6 +29,7 @@ type InstallCNIInput struct {
 	InitialNodeID uuid.UUID
 
 	ClusterProvisioningConditionMessage string
+	SkipIfDisabled                      bool
 }
 
 // postInitCNIVariant maps a cluster's CNI plugin to the variant the agent expects.
@@ -90,6 +91,9 @@ func (a *Activities) installCNI(ctx context.Context, input InstallCNIInput) erro
 	cluster, err := a.db.GetCluster(ctx, input.ClusterID)
 	if err != nil {
 		return fmt.Errorf("failed to get cluster: %w", err)
+	}
+	if input.SkipIfDisabled && cluster.CniPlugin == db.CNINone {
+		return nil
 	}
 	node, err := a.db.GetNode(ctx, input.InitialNodeID)
 	if err != nil {

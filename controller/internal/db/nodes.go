@@ -65,6 +65,8 @@ type Node struct {
 	FailureDomainUnavailableSince *time.Time `bun:"type:timestamptz,nullzero"`
 	// FailureDomainsTried lists the domains this pending node was moved away from.
 	FailureDomainsTried []string `bun:"type:text[],array"`
+	// EtcdMemberID holds the hexadecimal member ID verified by isolated bootstrap.
+	EtcdMemberID string `bun:"etcd_member_id,type:text,notnull,default:''"`
 }
 
 type NicoNodeProvider struct {
@@ -401,6 +403,9 @@ type NodeQueries interface {
 	// UpdateNodeCertificateInspection writes only the certificate_inspection column
 	// and leaves updated_at alone, for periodic observations that are not node changes.
 	UpdateNodeCertificateInspection(ctx context.Context, node *Node) error
+	// UpdateNodeControlPlaneMembership updates the membership and conditions of
+	// a node locked for update by the caller.
+	UpdateNodeControlPlaneMembership(ctx context.Context, node *Node) error
 	DeleteNode(ctx context.Context, id uuid.UUID) error
 
 	// TryAcquireNodeProvisioningLock tries to acquire a transaction-level advisory lock for a specific node.
@@ -612,13 +617,22 @@ func (q *queriesImpl) UpdateNode(ctx context.Context, node *Node) (Node, error) 
 	node.UpdatedAt = time.Now()
 	res, err := q.db.NewUpdate().Model(node).
 		ExcludeColumn("spiffe_enabled", "spire_attestation_method", "node_agent_external_mtls_enabled", "node_agent_tls_jwt_enabled",
-			"agent_identity_cluster_scoped", "node_agent").
+			"agent_identity_cluster_scoped", "node_agent", "etcd_member_id").
 		WherePK().Returning("id, spiffe_enabled, spire_attestation_method, node_agent_external_mtls_enabled, node_agent_tls_jwt_enabled, " +
-		"agent_identity_cluster_scoped, node_agent").Exec(ctx)
+		"agent_identity_cluster_scoped, node_agent, etcd_member_id").Exec(ctx)
 	if err != nil {
 		return Node{}, err
 	}
 	return *node, notFoundErrIfNoRowsAffected(res)
+}
+
+func (q *queriesImpl) UpdateNodeControlPlaneMembership(ctx context.Context, node *Node) error {
+	node.UpdatedAt = time.Now()
+	res, err := q.db.NewUpdate().Model(node).Column("etcd_member_id", "conditions", "updated_at").WherePK().Exec(ctx)
+	if err != nil {
+		return err
+	}
+	return notFoundErrIfNoRowsAffected(res)
 }
 
 func (q *queriesImpl) UpdateNodeCertificateInspection(ctx context.Context, node *Node) error {

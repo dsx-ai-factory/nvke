@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	nvkeproto "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 
@@ -51,6 +53,11 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 	cluster, err := a.db.GetCluster(ctx, input.ClusterID)
 	if err != nil {
 		return fmt.Errorf("failed to get cluster: %w", err)
+	}
+	if cluster.IsolatedControlPlaneBootstrap {
+		return temporal.NewNonRetryableApplicationError(
+			"isolated seed bootstrap requires InitControlPlane", "IsolatedControlPlaneRequiresTypedBootstrap", nil,
+		)
 	}
 	node, err := a.db.GetNode(ctx, input.InitialNodeID)
 	if err != nil {
@@ -104,6 +111,13 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		return a.waitForKubeadmInitReady(ctx, node, skipCNIInstall)
 	}
 
+	relaySharedMaterial := usesSharedMaterialRelay(cluster)
+	if relaySharedMaterial {
+		if err := a.checkSharedMaterialRelaySupport(ctx, node); err != nil {
+			return err
+		}
+	}
+
 	initConfig := &kubeadmconfig.InitConfig{
 		NodeIP:                node.IP,
 		APIServerEndpoint:     controlPlaneEndpoint,
@@ -143,6 +157,10 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 		ApiEncryptionEnabled: cluster.EtcdEncrypted,
 		ObjectsToEncrypt:     []string{"secrets"},
 		Files:                toNodeAgentFiles(artifacts.Files),
+		RelaySharedMaterial:  relaySharedMaterial,
+	}
+	if relaySharedMaterial {
+		req.ClusterId = cluster.ID.String()
 	}
 	if cluster.EtcdEncrypted {
 		req.ApiEncryptionKey, err = a.ensureKubeAPIEncryptionKey(ctx, cluster.ID)
@@ -195,6 +213,28 @@ func (a *Activities) kubeadmInit(ctx context.Context, input KubeadmInitInput) er
 // routes Services itself, and a cluster with no CNI leaves that to the user's CNI.
 func skipsKubeProxy(plugin db.CniPlugin) bool {
 	return plugin == db.CNIOvnKubernetes || plugin == db.CNINone
+}
+
+// checkSharedMaterialRelaySupport fails before kubeadm init when the init
+// node's agent lacks the shared-material relay. Such an agent drops
+// relay_shared_material and cluster_id, runs kubeadm init with --upload-certs
+// and pins nothing, so no control-plane node could join the cluster later. The
+// probe is BeginSharedMaterialReceive with an empty request: an agent with the
+// relay refuses it with InvalidArgument and changes nothing, and one without
+// it returns Unimplemented.
+func (a *Activities) checkSharedMaterialRelaySupport(ctx context.Context, node db.Node) error {
+	_, err := a.nodeAgentClient.BeginSharedMaterialReceive(ctx, node, &nvkeproto.BeginSharedMaterialReceiveRequest{})
+	code := status.Code(err)
+	if code == codes.OK || code == codes.InvalidArgument {
+		return nil
+	}
+	if code == codes.Unimplemented {
+		return temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("the node agent on node %s does not support the shared-material relay; upgrade it to a version that supports the relay before it initializes a cluster", node.Name),
+			SharedMaterialRelayUnsupportedType, nil,
+		)
+	}
+	return fmt.Errorf("failed to check shared-material relay support on node %s: %w", node.Name, err)
 }
 
 // controlPlaneExtraArgs returns the operator's control-plane arguments from the

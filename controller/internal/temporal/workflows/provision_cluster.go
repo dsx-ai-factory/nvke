@@ -33,6 +33,9 @@ type ProvisionClusterInput struct {
 	// kubeadm init never runs, and its DNS and namespace labels stay with its
 	// operator.
 	Adopted bool
+
+	// IsolatedControlPlaneBootstrap is the cluster's creation-time opt-in.
+	IsolatedControlPlaneBootstrap bool
 }
 
 func ProvisionCluster(ctx workflow.Context, input ProvisionClusterInput) error {
@@ -60,7 +63,7 @@ func provisionCluster(ctx workflow.Context, input ProvisionClusterInput) error {
 	}
 
 	if !input.Adopted {
-		if err := initControlPlane(ctx, input.ClusterID); err != nil {
+		if err := initControlPlane(ctx, input.ClusterID, input.IsolatedControlPlaneBootstrap); err != nil {
 			return err
 		}
 
@@ -92,13 +95,22 @@ func provisionCluster(ctx workflow.Context, input ProvisionClusterInput) error {
 // ready to join, put kube-vip on it, run kubeadm init and the CNI, and mark it
 // joined. The remaining control-plane nodes join through JoinNode, started by
 // the control-plane controller.
-func initControlPlane(ctx workflow.Context, clusterID uuid.UUID) error {
+func initControlPlane(ctx workflow.Context, clusterID uuid.UUID, isolatedBootstrap bool) error {
+	isolated := useIsolatedControlPlaneBootstrap(ctx, isolatedBootstrap)
+	if isolated {
+		if err := verifyIsolatedControlPlaneOptIn(ctx, clusterID); err != nil {
+			return err
+		}
+	}
 	initialNodeID, err := waitForControlPlaneNodeReadyToJoin(ctx, clusterID)
 	if err != nil {
 		return fmt.Errorf("failed to wait for a control plane node to be ready to join: %w", err)
 	}
 	if err := configureInitialNodeKubeVip(ctx, clusterID, initialNodeID); err != nil {
 		return fmt.Errorf("failed to configure initial node KubeVip: %w", err)
+	}
+	if isolated {
+		return initIsolatedControlPlane(ctx, clusterID, initialNodeID)
 	}
 	if err := kubeadmInitWithCNI(ctx, clusterID, initialNodeID); err != nil {
 		return err
@@ -209,7 +221,7 @@ func kubeadmInitWithCNI(ctx workflow.Context, clusterID, initialNodeID uuid.UUID
 	if !installCNIAfterInit {
 		return nil
 	}
-	return installCNI(ctx, clusterID, initialNodeID)
+	return installCNI(ctx, clusterID, initialNodeID, false)
 }
 
 func kubeadmInit(ctx workflow.Context, clusterID, initialNodeID uuid.UUID, installCNIAfterInit bool) error {
@@ -240,7 +252,7 @@ func kubeadmInit(ctx workflow.Context, clusterID, initialNodeID uuid.UUID, insta
 	return nil
 }
 
-func installCNI(ctx workflow.Context, clusterID, initialNodeID uuid.UUID) error {
+func installCNI(ctx workflow.Context, clusterID, initialNodeID uuid.UUID, skipIfDisabled bool) error {
 	var a *activities.Activities
 
 	activityOptions := workflow.ActivityOptions{
@@ -259,6 +271,7 @@ func installCNI(ctx workflow.Context, clusterID, initialNodeID uuid.UUID) error 
 			ClusterID:                           clusterID,
 			InitialNodeID:                       initialNodeID,
 			ClusterProvisioningConditionMessage: "Installing cluster networking",
+			SkipIfDisabled:                      skipIfDisabled,
 		},
 	).Get(ctx, nil); err != nil {
 		return fmt.Errorf("failed to install cluster networking: %w", err)

@@ -237,6 +237,7 @@ ADDLICENSE_IGNORES := \
 	-ignore 'vendor/**' \
 	-ignore 'hack/**' \
 	-ignore '**/*.pb.go' \
+	-ignore 'pkg/kubeadmconfig/testdata/**' \
 	-ignore 'samples/kubeadm-deploy/calico.yaml'
 
 .PHONY: license

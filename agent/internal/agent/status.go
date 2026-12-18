@@ -155,12 +155,15 @@ const (
 )
 
 type NodeAgentOperation struct {
-	ID           string                  `json:"id"`
-	Type         string                  `json:"type"`
-	Phase        NodeAgentOperationPhase `json:"phase"`
-	Step         string                  `json:"step"`
-	Result       string                  `json:"result,omitempty"`
-	ErrorMessage string                  `json:"errorMessage"`
+	ID            string                  `json:"id"`
+	Type          string                  `json:"type"`
+	Phase         NodeAgentOperationPhase `json:"phase"`
+	Step          string                  `json:"step"`
+	Result        string                  `json:"result,omitempty"`
+	ErrorMessage  string                  `json:"errorMessage"`
+	Target        string                  `json:"target,omitempty"`
+	Interrupted   bool                    `json:"interrupted,omitempty"`
+	FailureReason string                  `json:"failureReason,omitempty"`
 }
 
 // InstalledDebPackage mirrors deb.Package / proto InstalledPackage for persisted node status.

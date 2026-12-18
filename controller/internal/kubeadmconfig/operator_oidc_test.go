@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	authenticationcel "k8s.io/apiserver/pkg/authentication/cel"
 	"k8s.io/apiserver/pkg/cel/lazy"
+	"k8s.io/utils/ptr"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/controllerconfig"
@@ -107,7 +108,7 @@ func TestBuildOperatorJWTAuthenticatorOptionalGroupsAndEmptyPrefixes(t *testing.
 			name:           "explicit empty group prefix",
 			groupsClaim:    "roles",
 			wantGroups:     true,
-			wantGroupsPref: stringPtr(""),
+			wantGroupsPref: ptr.To(""),
 		},
 	}
 
@@ -503,12 +504,12 @@ func TestBuildOIDCAuthenticationConfigSharedProviderUnchanged(t *testing.T) {
 	assert.Equal(t, OIDCProvider{
 		Issuer: OIDCIssuer{
 			URL:                  "https://shared.example.com",
-			DiscoveryURL:         stringPtr("https://discovery.example.com/.well-known/openid-configuration"),
+			DiscoveryURL:         ptr.To("https://discovery.example.com/.well-known/openid-configuration"),
 			CertificateAuthority: string(caBundle),
 			Audiences:            []string{"tenant-42"},
 		},
 		ClaimMappings: OIDCClaimMappings{
-			Username: OIDCPrefixedClaimOrExpression{Claim: "sub", Prefix: stringPtr("")},
+			Username: OIDCPrefixedClaimOrExpression{Claim: "sub", Prefix: ptr.To("")},
 		},
 	}, got.JWT[0])
 }

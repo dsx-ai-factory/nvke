@@ -22,13 +22,13 @@ import (
 )
 
 // sharedAuthConfigGolden is the fixture the greenfield bootstrap path already
-// asserts, from kubeadmconfig/init_test.go and join_test.go.
+// asserts in the shared agent kubeadmconfig package.
 //
 // Read from kubeadmconfig rather than copied here on purpose. The doc comment on
 // BuildOIDCAuthenticationConfig says greenfield and brownfield render
 // byte-identical output, and one shared file is what enforces it. A copy would
 // let the two drift while both tests stayed green.
-const sharedAuthConfigGolden = "../../../kubeadmconfig/testdata/auth_config_simple.yaml"
+const sharedAuthConfigGolden = "../../../../../agent/pkg/kubeadmconfig/testdata/auth_config_simple.yaml"
 
 // TestBuildApplyToNodePayload_MatchesGreenfieldGolden closes the gap the doc
 // comment on BuildOIDCAuthenticationConfig claims is closed.

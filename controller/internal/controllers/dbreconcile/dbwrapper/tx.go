@@ -160,6 +160,18 @@ func (tx *reconcileTx) UpdateNode(ctx context.Context, node *db.Node) (db.Node, 
 	return updated, nil
 }
 
+func (tx *reconcileTx) UpdateNodeControlPlaneMembership(ctx context.Context, node *db.Node) error {
+	previous, err := tx.Tx.GetNode(ctx, node.ID)
+	if err != nil {
+		return err
+	}
+	if err := tx.Tx.UpdateNodeControlPlaneMembership(ctx, node); err != nil {
+		return err
+	}
+	tx.nodes = append(tx.nodes, previous, *node)
+	return nil
+}
+
 func (tx *reconcileTx) UpdateNodeTeleportRegistered(ctx context.Context, nodeID uuid.UUID, condition db.Condition) error {
 	previous, err := tx.Tx.GetNode(ctx, nodeID)
 	if err != nil {

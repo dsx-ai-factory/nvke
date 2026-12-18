@@ -76,6 +76,16 @@ type LaunchLayerClusterProvider struct {
 	SecurityGroups       []LaunchLayerSecurityGroup `json:"security_groups,omitempty"`
 }
 
+// SharedMaterialMode is the cluster's creation-time shared PKI distribution mode.
+type SharedMaterialMode string
+
+const (
+	// SharedMaterialModeLegacy distributes shared PKI through kubeadm upload-certs.
+	SharedMaterialModeLegacy SharedMaterialMode = "legacy"
+	// SharedMaterialModeSealed relays shared PKI sealed to each joining node.
+	SharedMaterialModeSealed SharedMaterialMode = "sealed"
+)
+
 type Cluster struct {
 	ID                uuid.UUID `bun:"type:uuid,pk,default:gen_random_uuid()"`
 	Name              string    `bun:"type:text,notnull"`
@@ -117,6 +127,12 @@ type Cluster struct {
 	// SpireServer is the SPIRE server last requested for the cluster's nodes.
 	// Nil means none was requested.
 	SpireServer *ClusterSpireServer `bun:"spire_server,type:jsonb"`
+
+	// IsolatedControlPlaneBootstrap is selected at creation and applies to
+	// the seed and every later control-plane join. The create API leaves it off.
+	IsolatedControlPlaneBootstrap bool `bun:"isolated_control_plane_bootstrap,type:boolean,notnull,default:false"`
+	// SharedMaterialMode is set at creation. The database default is legacy.
+	SharedMaterialMode SharedMaterialMode `bun:"shared_material_mode,type:text,notnull,default:'legacy'"`
 }
 
 // APIEndpoint returns the cluster's API endpoint address, or an empty string when
@@ -734,8 +750,8 @@ func (q *queriesImpl) CreateCluster(ctx context.Context, cluster *Cluster) (Clus
 func (q *queriesImpl) UpdateCluster(ctx context.Context, cluster *Cluster) (Cluster, error) {
 	cluster.UpdatedAt = time.Now()
 	res, err := q.db.NewUpdate().Model(cluster).
-		ExcludeColumn("oidc_providers").
-		WherePK().Returning("oidc_providers").Exec(ctx)
+		ExcludeColumn("oidc_providers", "isolated_control_plane_bootstrap", "shared_material_mode").
+		WherePK().Returning("oidc_providers, isolated_control_plane_bootstrap, shared_material_mode").Exec(ctx)
 	if err != nil {
 		return Cluster{}, err
 	}

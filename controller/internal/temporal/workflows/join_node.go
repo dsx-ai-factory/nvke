@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/metrics"
@@ -19,7 +20,9 @@ const (
 
 // JoinNodeInput starts kubeadm join and post-join for a host that is already ReadyToJoin.
 type JoinNodeInput struct {
-	NodeID uuid.UUID
+	NodeID                        uuid.UUID
+	ClusterID                     uuid.UUID
+	IsolatedControlPlaneBootstrap bool
 }
 
 // JoinNode joins a node that has already completed host provisioning. Worker
@@ -48,7 +51,8 @@ func JoinNode(ctx workflow.Context, input JoinNodeInput) error {
 	// Bound the join to a single attempt so a failure fails this workflow run;
 	// the workflow-level RetryPolicy set by the control-plane controller owns the
 	// retry budget (retry X times, then rotate to the next control-plane node).
-	if err := joinProvisionedNode(ctx, input.NodeID, nodeCtx, labels, true); err != nil {
+	isolated := useIsolatedControlPlaneBootstrap(ctx, input.IsolatedControlPlaneBootstrap)
+	if err := runControlPlaneJoin(ctx, input, nodeCtx, labels, isolated); err != nil {
 		// Best effort to update the node conditions to indicate the join failed
 		if err := updateNodeProvisioningMessage(ctx, input.NodeID, fmt.Sprintf("Workflow failed: %s", err)); err != nil {
 			logger.Error("failed to update node conditions", "error", err)
@@ -56,7 +60,15 @@ func JoinNode(ctx workflow.Context, input JoinNodeInput) error {
 		if !workflow.IsReplaying(ctx) {
 			metrics.RecordProvisionFailed(labels.ClusterName, labels.NodeType, workflow.Now(ctx).Sub(workflowStart))
 		}
+		var appErr *temporal.ApplicationError
+		if isolated && errors.As(err, &appErr) && appErr.NonRetryable() {
+			return appErr
+		}
 		return fmt.Errorf("failed to join node: %w", err)
+	}
+	if isolated {
+		logger.Info("Isolated control-plane bootstrap complete", "nodeID", input.NodeID)
+		return nil
 	}
 
 	// Report provision-completed end-to-end to match the inline worker path

@@ -29,6 +29,14 @@ func NewClientRegistry(kubeconfigPath string) *ClientRegistry {
 	return &ClientRegistry{kubeconfigPath: kubeconfigPath}
 }
 
+// Invalidate discards clients that were built with credentials from a previous cluster.
+func (r *ClientRegistry) Invalidate() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.client = nil
+	r.localClient = nil
+}
+
 // Client returns the cached clientset after the first successful build.
 func (r *ClientRegistry) Client() (kubernetes.Interface, error) {
 	r.mu.Lock()

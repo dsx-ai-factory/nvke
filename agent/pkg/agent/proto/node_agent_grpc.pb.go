@@ -79,6 +79,8 @@ const (
 	NodeAgent_ExportSharedMaterial_FullMethodName                         = "/proto.NodeAgent/ExportSharedMaterial"
 	NodeAgent_InstallSharedMaterial_FullMethodName                        = "/proto.NodeAgent/InstallSharedMaterial"
 	NodeAgent_GetKubeadmJoinCommand_FullMethodName                        = "/proto.NodeAgent/GetKubeadmJoinCommand"
+	NodeAgent_InitControlPlane_FullMethodName                             = "/proto.NodeAgent/InitControlPlane"
+	NodeAgent_JoinControlPlane_FullMethodName                             = "/proto.NodeAgent/JoinControlPlane"
 )
 
 // NodeAgentClient is the client API for NodeAgent service.
@@ -395,17 +397,18 @@ type NodeAgentClient interface {
 	// relay returns Unimplemented for every relay RPC.
 	BeginSharedMaterialReceive(ctx context.Context, in *BeginSharedMaterialReceiveRequest, opts ...grpc.CallOption) (*BeginSharedMaterialReceiveResponse, error)
 	// ExportSharedMaterial seals this node's shared material to recipient for
-	// cluster_id. It fails with FailedPrecondition when this node has pinned no
-	// cluster or another cluster, or holds no shared material, and with
-	// InvalidArgument for a recipient whose public key doesn't parse or that
-	// carries an attestation.
+	// cluster_id. It fails with FailedPrecondition when no cluster or another
+	// cluster claimed this node's PKI directory, or the node holds no shared
+	// material, and with InvalidArgument for a recipient whose public key doesn't
+	// parse or that carries an attestation.
 	ExportSharedMaterial(ctx context.Context, in *ExportSharedMaterialRequest, opts ...grpc.CallOption) (*ExportSharedMaterialResponse, error)
 	// InstallSharedMaterial opens sealed with the pending one-time key, which it
 	// destroys, checks each private key against its certificate or public key,
-	// writes the material to the PKI directory, and pins cluster_id. It fails
-	// with Aborted when no pending key opens sealed; a new
-	// BeginSharedMaterialReceive starts over. It fails with FailedPrecondition on
-	// a node pinned to another cluster, for a cluster_id other than the one
+	// claims the PKI directory for cluster_id, and writes the material there. A
+	// failed install claims nothing. It fails with Aborted when no pending key
+	// opens sealed; a new BeginSharedMaterialReceive starts over. It fails with
+	// FailedPrecondition on a node that another cluster claimed, on an unclaimed
+	// node that holds a key file, for a cluster_id other than the one
 	// BeginSharedMaterialReceive recorded, or when the material fails its checks
 	// or differs from the material already installed.
 	InstallSharedMaterial(ctx context.Context, in *InstallSharedMaterialRequest, opts ...grpc.CallOption) (*InstallSharedMaterialResponse, error)
@@ -413,6 +416,11 @@ type NodeAgentClient interface {
 	// token and the CA hash. Unlike UpdateAndFetchKubeAdmJoinStrings, it
 	// uploads no certificates.
 	GetKubeadmJoinCommand(ctx context.Context, in *GetKubeadmJoinCommandRequest, opts ...grpc.CallOption) (*GetKubeadmJoinCommandResponse, error)
+	// InitControlPlane starts or polls bootstrap of the first control-plane host.
+	InitControlPlane(ctx context.Context, in *InitControlPlaneRequest, opts ...grpc.CallOption) (*InitControlPlaneResponse, error)
+	// JoinControlPlane starts or polls bootstrap of an additional control-plane
+	// host after the shared-material relay installs PKI for the cluster.
+	JoinControlPlane(ctx context.Context, in *JoinControlPlaneRequest, opts ...grpc.CallOption) (*JoinControlPlaneResponse, error)
 }
 
 type nodeAgentClient struct {
@@ -1041,6 +1049,26 @@ func (c *nodeAgentClient) GetKubeadmJoinCommand(ctx context.Context, in *GetKube
 	return out, nil
 }
 
+func (c *nodeAgentClient) InitControlPlane(ctx context.Context, in *InitControlPlaneRequest, opts ...grpc.CallOption) (*InitControlPlaneResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(InitControlPlaneResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_InitControlPlane_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *nodeAgentClient) JoinControlPlane(ctx context.Context, in *JoinControlPlaneRequest, opts ...grpc.CallOption) (*JoinControlPlaneResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(JoinControlPlaneResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_JoinControlPlane_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NodeAgentServer is the server API for NodeAgent service.
 // All implementations must embed UnimplementedNodeAgentServer
 // for forward compatibility
@@ -1355,17 +1383,18 @@ type NodeAgentServer interface {
 	// relay returns Unimplemented for every relay RPC.
 	BeginSharedMaterialReceive(context.Context, *BeginSharedMaterialReceiveRequest) (*BeginSharedMaterialReceiveResponse, error)
 	// ExportSharedMaterial seals this node's shared material to recipient for
-	// cluster_id. It fails with FailedPrecondition when this node has pinned no
-	// cluster or another cluster, or holds no shared material, and with
-	// InvalidArgument for a recipient whose public key doesn't parse or that
-	// carries an attestation.
+	// cluster_id. It fails with FailedPrecondition when no cluster or another
+	// cluster claimed this node's PKI directory, or the node holds no shared
+	// material, and with InvalidArgument for a recipient whose public key doesn't
+	// parse or that carries an attestation.
 	ExportSharedMaterial(context.Context, *ExportSharedMaterialRequest) (*ExportSharedMaterialResponse, error)
 	// InstallSharedMaterial opens sealed with the pending one-time key, which it
 	// destroys, checks each private key against its certificate or public key,
-	// writes the material to the PKI directory, and pins cluster_id. It fails
-	// with Aborted when no pending key opens sealed; a new
-	// BeginSharedMaterialReceive starts over. It fails with FailedPrecondition on
-	// a node pinned to another cluster, for a cluster_id other than the one
+	// claims the PKI directory for cluster_id, and writes the material there. A
+	// failed install claims nothing. It fails with Aborted when no pending key
+	// opens sealed; a new BeginSharedMaterialReceive starts over. It fails with
+	// FailedPrecondition on a node that another cluster claimed, on an unclaimed
+	// node that holds a key file, for a cluster_id other than the one
 	// BeginSharedMaterialReceive recorded, or when the material fails its checks
 	// or differs from the material already installed.
 	InstallSharedMaterial(context.Context, *InstallSharedMaterialRequest) (*InstallSharedMaterialResponse, error)
@@ -1373,6 +1402,11 @@ type NodeAgentServer interface {
 	// token and the CA hash. Unlike UpdateAndFetchKubeAdmJoinStrings, it
 	// uploads no certificates.
 	GetKubeadmJoinCommand(context.Context, *GetKubeadmJoinCommandRequest) (*GetKubeadmJoinCommandResponse, error)
+	// InitControlPlane starts or polls bootstrap of the first control-plane host.
+	InitControlPlane(context.Context, *InitControlPlaneRequest) (*InitControlPlaneResponse, error)
+	// JoinControlPlane starts or polls bootstrap of an additional control-plane
+	// host after the shared-material relay installs PKI for the cluster.
+	JoinControlPlane(context.Context, *JoinControlPlaneRequest) (*JoinControlPlaneResponse, error)
 	mustEmbedUnimplementedNodeAgentServer()
 }
 
@@ -1550,6 +1584,12 @@ func (UnimplementedNodeAgentServer) InstallSharedMaterial(context.Context, *Inst
 }
 func (UnimplementedNodeAgentServer) GetKubeadmJoinCommand(context.Context, *GetKubeadmJoinCommandRequest) (*GetKubeadmJoinCommandResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetKubeadmJoinCommand not implemented")
+}
+func (UnimplementedNodeAgentServer) InitControlPlane(context.Context, *InitControlPlaneRequest) (*InitControlPlaneResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method InitControlPlane not implemented")
+}
+func (UnimplementedNodeAgentServer) JoinControlPlane(context.Context, *JoinControlPlaneRequest) (*JoinControlPlaneResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method JoinControlPlane not implemented")
 }
 func (UnimplementedNodeAgentServer) mustEmbedUnimplementedNodeAgentServer() {}
 
@@ -2601,6 +2641,42 @@ func _NodeAgent_GetKubeadmJoinCommand_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeAgent_InitControlPlane_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InitControlPlaneRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).InitControlPlane(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_InitControlPlane_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).InitControlPlane(ctx, req.(*InitControlPlaneRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NodeAgent_JoinControlPlane_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(JoinControlPlaneRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).JoinControlPlane(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_JoinControlPlane_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).JoinControlPlane(ctx, req.(*JoinControlPlaneRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NodeAgent_ServiceDesc is the grpc.ServiceDesc for NodeAgent service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2827,6 +2903,14 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetKubeadmJoinCommand",
 			Handler:    _NodeAgent_GetKubeadmJoinCommand_Handler,
+		},
+		{
+			MethodName: "InitControlPlane",
+			Handler:    _NodeAgent_InitControlPlane_Handler,
+		},
+		{
+			MethodName: "JoinControlPlane",
+			Handler:    _NodeAgent_JoinControlPlane_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

@@ -270,6 +270,9 @@ func (s *clusterService) recordCluster(
 	req *api.CreateClusterRequest,
 	adopted bool,
 ) (db.Cluster, error) {
+	if dbCluster.IsolatedControlPlaneBootstrap && (adopted || dbCluster.SharedMaterialMode != db.SharedMaterialModeSealed) {
+		return db.Cluster{}, errors.New("isolated control-plane bootstrap requires a new cluster with sealed shared material")
+	}
 	controlPlaneConfig := req.ControlPlaneConfig
 	loadBalancer, err := resolveLoadBalancerFromCreateRequest(req)
 	if err != nil {
@@ -315,15 +318,19 @@ func (s *clusterService) recordCluster(
 	}
 
 	workflowID := constants.ProvisionClusterWorkflowPrefix + createdCluster.ID.String()
+	workflowInput := map[string]interface{}{
+		clusterIDConst: createdCluster.ID,
+		adoptedConst:   adopted,
+	}
+	if createdCluster.IsolatedControlPlaneBootstrap && !adopted {
+		workflowInput["isolatedControlPlaneBootstrap"] = true
+	}
 	err = enqueueWorkflow(ctx, tx, otelx.WorkflowAttributes{
 		WorkflowType: "ProvisionCluster",
 		WorkflowID:   workflowID,
 		ClusterID:    createdCluster.ID,
 		ClusterName:  createdCluster.Name,
-	}, map[string]interface{}{
-		clusterIDConst: createdCluster.ID,
-		adoptedConst:   adopted,
-	})
+	}, workflowInput)
 	if err != nil {
 		return db.Cluster{}, fmt.Errorf("failed to create workflow outbox entry for cluster: %w", err)
 	}

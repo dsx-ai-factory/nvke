@@ -128,7 +128,10 @@ func (s *NodeAgentServer) newEtcdMemberClient() (etcdMemberClient, error) {
 	if s.etcdClient != nil {
 		return s.etcdClient, nil
 	}
+	return s.newKubeadmEtcdClient([]string{etcdLocalEndpoint})
+}
 
+func (s *NodeAgentServer) newKubeadmEtcdClient(endpoints []string) (*kubeadmEtcdClient, error) {
 	cert, err := tls.LoadX509KeyPair(
 		filepath.Join(s.RootPath, etcdHealthcheckClientCert),
 		filepath.Join(s.RootPath, etcdHealthcheckClientKey),
@@ -151,7 +154,7 @@ func (s *NodeAgentServer) newEtcdMemberClient() (etcdMemberClient, error) {
 		RootCAs:      roots,
 	}
 	client, err := clientv3.New(clientv3.Config{
-		Endpoints:   []string{etcdLocalEndpoint},
+		Endpoints:   endpoints,
 		DialTimeout: etcdClientDialTimeout,
 		TLS:         tlsConfig,
 	})

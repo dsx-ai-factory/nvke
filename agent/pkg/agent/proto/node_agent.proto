@@ -372,18 +372,19 @@ service NodeAgent {
   rpc BeginSharedMaterialReceive(BeginSharedMaterialReceiveRequest) returns (BeginSharedMaterialReceiveResponse) {}
 
   // ExportSharedMaterial seals this node's shared material to recipient for
-  // cluster_id. It fails with FailedPrecondition when this node has pinned no
-  // cluster or another cluster, or holds no shared material, and with
-  // InvalidArgument for a recipient whose public key doesn't parse or that
-  // carries an attestation.
+  // cluster_id. It fails with FailedPrecondition when no cluster or another
+  // cluster claimed this node's PKI directory, or the node holds no shared
+  // material, and with InvalidArgument for a recipient whose public key doesn't
+  // parse or that carries an attestation.
   rpc ExportSharedMaterial(ExportSharedMaterialRequest) returns (ExportSharedMaterialResponse) {}
 
   // InstallSharedMaterial opens sealed with the pending one-time key, which it
   // destroys, checks each private key against its certificate or public key,
-  // writes the material to the PKI directory, and pins cluster_id. It fails
-  // with Aborted when no pending key opens sealed; a new
-  // BeginSharedMaterialReceive starts over. It fails with FailedPrecondition on
-  // a node pinned to another cluster, for a cluster_id other than the one
+  // claims the PKI directory for cluster_id, and writes the material there. A
+  // failed install claims nothing. It fails with Aborted when no pending key
+  // opens sealed; a new BeginSharedMaterialReceive starts over. It fails with
+  // FailedPrecondition on a node that another cluster claimed, on an unclaimed
+  // node that holds a key file, for a cluster_id other than the one
   // BeginSharedMaterialReceive recorded, or when the material fails its checks
   // or differs from the material already installed.
   rpc InstallSharedMaterial(InstallSharedMaterialRequest) returns (InstallSharedMaterialResponse) {}
@@ -392,6 +393,13 @@ service NodeAgent {
   // token and the CA hash. Unlike UpdateAndFetchKubeAdmJoinStrings, it
   // uploads no certificates.
   rpc GetKubeadmJoinCommand(GetKubeadmJoinCommandRequest) returns (GetKubeadmJoinCommandResponse) {}
+
+  // InitControlPlane starts or polls bootstrap of the first control-plane host.
+  rpc InitControlPlane(InitControlPlaneRequest) returns (InitControlPlaneResponse) {}
+
+  // JoinControlPlane starts or polls bootstrap of an additional control-plane
+  // host after the shared-material relay installs PKI for the cluster.
+  rpc JoinControlPlane(JoinControlPlaneRequest) returns (JoinControlPlaneResponse) {}
 }
 
 message GetSupportBundleRequest {
@@ -549,8 +557,8 @@ message KubeadmInitRequest {
   // material through the relay instead. False keeps the legacy behavior.
   bool relay_shared_material = 25;
   // The cluster this node initializes, as a UUID. relay_shared_material
-  // requires it: the node pins it, and ExportSharedMaterial then serves only
-  // requests for it.
+  // requires it: init claims the node's PKI directory for it, and
+  // ExportSharedMaterial then serves only requests for it.
   string cluster_id = 26;
 }
 
@@ -1598,4 +1606,112 @@ message GetKubeadmJoinCommandRequest {}
 message GetKubeadmJoinCommandResponse {
   // kubeadm join <endpoint> --token <token> --discovery-token-ca-cert-hash <hash>
   string join_command = 1;
+}
+
+// ControlPlaneBootstrapMode controls kubelet registration on the host.
+enum ControlPlaneBootstrapMode {
+  CONTROL_PLANE_BOOTSTRAP_MODE_UNSPECIFIED = 0;
+  // The kubelet runs static Pods without registering a Node or creating mirror Pods.
+  CONTROL_PLANE_BOOTSTRAP_MODE_ISOLATED = 1;
+  // The kubelet registers as a control-plane Node.
+  CONTROL_PLANE_BOOTSTRAP_MODE_REGISTERED = 2;
+}
+
+enum ControlPlaneHostEnvironment {
+  CONTROL_PLANE_HOST_ENVIRONMENT_UNSPECIFIED = 0;
+  CONTROL_PLANE_HOST_ENVIRONMENT_NATIVE = 1;
+  CONTROL_PLANE_HOST_ENVIRONMENT_CONTAINER = 2;
+}
+
+// ControlPlaneBootstrapFailureReason classifies terminal operation failures.
+enum ControlPlaneBootstrapFailureReason {
+  CONTROL_PLANE_BOOTSTRAP_FAILURE_REASON_UNSPECIFIED = 0;
+  CONTROL_PLANE_BOOTSTRAP_FAILURE_REASON_EXECUTION_FAILED = 1;
+  CONTROL_PLANE_BOOTSTRAP_FAILURE_REASON_INTERRUPTED = 2;
+  CONTROL_PLANE_BOOTSTRAP_FAILURE_REASON_ETCD_RECOVERY_REQUIRED = 3;
+}
+
+// ControlPlaneBootstrap holds the desired settings shared by init and join.
+// The agent renders the kubeadm configuration for these settings.
+message ControlPlaneBootstrap {
+  reserved 3 to 7;
+  reserved "pki", "api_encryption_key", "api_encryption_key_name", "kubeadm_config", "staged_files";
+
+  ControlPlaneCluster cluster = 1;
+  ControlPlaneHost host = 2;
+  // Present when Kubernetes API data encryption is enabled.
+  ControlPlaneAPIEncryption api_encryption = 8;
+}
+
+message ControlPlaneCluster {
+  reserved 3;
+  reserved "isolated";
+
+  // Non-nil cluster UUID used by the CP-48 relay.
+  string cluster_id = 1;
+  string kubernetes_version = 2;
+  ControlPlaneBootstrapMode mode = 4;
+  // Stable DNS name or IP with port used by clients.
+  string api_endpoint = 5;
+  string pod_network_cidr = 6;
+  string service_cidr = 7;
+  string image_repository = 8;
+  bool skip_kube_proxy = 9;
+  // A single Kubernetes AuthenticationConfiguration object.
+  // The agent applies it to the API server's authentication configuration.
+  bytes authentication_configuration_json = 10;
+  ControlPlaneComponentArguments component_arguments = 11;
+}
+
+message ControlPlaneComponentArguments {
+  // Operator flags keyed by flag name without "--".
+  map<string, string> api_server = 1;
+  map<string, string> controller_manager = 2;
+  map<string, string> scheduler = 3;
+}
+
+message ControlPlaneHost {
+  string name = 1;
+  string advertise_address = 2;
+  string system_reserved_memory = 3;
+  string kube_reserved_memory = 4;
+  ControlPlaneHostEnvironment environment = 5;
+}
+
+message ControlPlaneAPIEncryption {
+  // Secret. The base64-encoded API encryption key shared by the control-plane hosts.
+  string key = 1;
+  string key_name = 2;
+  repeated string resources = 3;
+}
+
+message InitControlPlaneRequest {
+  // Repeat the request with the same ID and inputs to poll this attempt.
+  string operation_id = 1;
+  ControlPlaneBootstrap bootstrap = 2;
+}
+
+message InitControlPlaneResponse {
+  NodeAgentOperationStatus operation = 1;
+  // Hexadecimal member ID when known.
+  string etcd_member_id = 2;
+  ControlPlaneBootstrapFailureReason failure_reason = 3;
+}
+
+message JoinControlPlaneRequest {
+  reserved 4;
+  reserved "etcd_peer_url";
+
+  // Repeat the request with the same ID and inputs to poll this attempt.
+  string operation_id = 1;
+  ControlPlaneBootstrap bootstrap = 2;
+  // HTTPS client endpoints of existing etcd members.
+  repeated string existing_etcd_endpoints = 3;
+}
+
+message JoinControlPlaneResponse {
+  NodeAgentOperationStatus operation = 1;
+  // Hexadecimal local member ID, or the matching stale member ID on recovery.
+  string etcd_member_id = 2;
+  ControlPlaneBootstrapFailureReason failure_reason = 3;
 }
