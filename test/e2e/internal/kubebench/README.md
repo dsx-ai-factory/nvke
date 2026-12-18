@@ -11,6 +11,8 @@ It runs in four CI lanes:
 
 None of these lanes is part of the merge gate.
 
+The CIS demo, [`hack/cis-demo/demo.sh`](../../../../hack/cis-demo/README.md), runs the same scans on the local CAPD stack. No CI lane runs it.
+
 A qualification run that installs the GPU runtime with AICR (`-e2e.tenant-gpu-runtime`, `qualify local --tenant-gpu-runtime`) also scans its tenant twice without judging it: right before the install, and again right after AICR's deployment checks. The scan before sees only NVKE's components and Kubernetes' own, so it is the baseline for the scan after. A finding that only the second one reports most likely came with the components AICR installs, but check its workload before acting on it: NVKE's own workloads can also change between the two scans. `reportCISBenchmark` puts each summary in its spec's report entry and the log, and the results go under `qualify-e2e-artifacts/kube-bench/<cluster>/before-the-GPU-runtime-install/` and `after-the-GPU-runtime-install/`, which `qualify local` moves into its run directory. The findings do not fail the run. NVIDIA, not a customer, chose all of them, so both scans judge section 5's audited checks without the register (`CheckWorkloads`).
 
 ## What a scan does
