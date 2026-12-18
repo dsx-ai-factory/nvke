@@ -186,9 +186,11 @@ The public view hides `NVKEControllerControlPlaneUpgrading` and `NVKEControllerC
 |---|---|
 | Resource | Cluster |
 | True when | Either source condition is True |
-| False when | Both are False or absent |
+| False when | Neither is True, and at least one is False |
+| Unknown when | Both are Unknown or absent |
 | Reason and message when True | `UpgradingControlPlane` with "Upgrading the control plane to Kubernetes `{version}`." while the Kubernetes version changes, with `{version}` from the cluster's resolved release; otherwise `ReplacingControlPlaneNodes` with "Replacing the control-plane nodes." |
 | Reason when False | `NoUpdateInProgress`, with no message |
+| Reason and message when Unknown | `UpdateStatusUnknown` with "Control-plane update status is not available yet." |
 | Effect on `Ready` and `Available` | None |
 
 The condition does not distinguish tenant-initiated updates from operator-initiated ones. Its messages describe the operation without attributing a cause.
@@ -342,7 +344,7 @@ The tests cover:
 - **Configuration:** the default and both public views, rejection of unknown flag values, and the Helm argument.
 - **Response rendering:** allowed conditions, preserved fields, several problems in one summary, identical lines written once, unchanged reasons, field naming, and both unmatched-message settings.
 - **Message values:** pool names, node-profile names and label or taint keys shown only when they match the tenant's spec, and no internal names in rendered messages.
-- **Control-plane updates:** either source True, both False or absent, the three fixed reasons, upgrade and replacement wording, and no effect on `Ready` or `Available`.
+- **Control-plane updates:** either source True, at least one False, both Unknown or absent, the four fixed reasons, upgrade and replacement wording, and no effect on `Ready` or `Available`.
 
 ## Open questions
 
