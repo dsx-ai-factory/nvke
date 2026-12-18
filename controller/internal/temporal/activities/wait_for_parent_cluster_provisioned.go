@@ -23,7 +23,7 @@ type WaitForParentClusterProvisionedInput struct {
 
 type WaitForParentClusterProvisionedResult struct{}
 
-// WaitForParentClusterProvisioned polls the database until a cluster is provisioned.
+// WaitForParentClusterProvisioned waits until the cluster can accept node joins.
 func (a *Activities) WaitForParentClusterProvisioned(
 	ctx context.Context,
 	input WaitForParentClusterProvisionedInput,
@@ -52,7 +52,7 @@ func (a *Activities) waitForParentClusterProvisioned(
 		return WaitForParentClusterProvisionedResult{}, fmt.Errorf("failed to get node pool: %w", err)
 	}
 
-	logger.Info("Waiting for cluster to be provisioned", "clusterID", nodePool.ClusterID)
+	logger.Info("Waiting for cluster to accept node joins", "clusterID", nodePool.ClusterID)
 	pollCtx := db.WithoutQuerySpans(ctx)
 
 	for {
@@ -65,16 +65,15 @@ func (a *Activities) waitForParentClusterProvisioned(
 			return WaitForParentClusterProvisionedResult{}, fmt.Errorf("failed to get cluster: %w", err)
 		}
 
-		// Check if the cluster is provisioned
-		if cluster.Conditions.Provisioned.Status == db.ConditionStatusTrue {
-			logger.Info("Cluster is provisioned", "clusterID", nodePool.ClusterID)
+		if cluster.ReadyForNodeJoins() {
+			logger.Info("Cluster can accept node joins", "clusterID", nodePool.ClusterID)
 			return WaitForParentClusterProvisionedResult{}, nil
 		}
 
 		// Sleep before polling again
 		select {
 		case <-ctx.Done():
-			return WaitForParentClusterProvisionedResult{}, fmt.Errorf("context canceled while waiting for cluster provisioning: %w", ctx.Err())
+			return WaitForParentClusterProvisionedResult{}, fmt.Errorf("context canceled while waiting for cluster to accept node joins: %w", ctx.Err())
 		case <-time.After(pollInterval):
 			// Continue polling
 		}

@@ -90,8 +90,8 @@ func (r *reconciler) reconcileControlPlaneJoins(ctx context.Context, cluster db.
 	if r.controllerTemporalClient == nil {
 		return false, nil
 	}
-	if cluster.Conditions.Provisioned.Status != db.ConditionStatusTrue {
-		r.logger.Debug("Skipping control-plane joins: cluster is not provisioned",
+	if !cluster.ReadyForNodeJoins() {
+		r.logger.Debug("Deferring control-plane joins until the cluster can accept them",
 			"clusterID", cluster.ID,
 			"clusterName", cluster.Name,
 		)

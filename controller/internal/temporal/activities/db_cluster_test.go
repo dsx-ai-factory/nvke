@@ -24,15 +24,19 @@ func TestUpdateClusterConditionsLocksAndPreservesOtherConditions(t *testing.T) {
 			clusterID := uuid.New()
 			updateFailed := db.Condition{Status: status, Message: "previous update failure", LastTransitionTime: time.Now()}
 			upgrading := db.NewCondition(true, "Upgrade in progress")
+			bootstrapReady := db.NewCondition(true, "Control plane can accept node joins")
 			database := &testutil.MockDB{MockTx: &testutil.MockTx{}}
 			database.On("RunInTx", mock.Anything, mock.Anything).Return(nil).Once()
 			database.MockTx.On("GetClusterForUpdate", mock.Anything, clusterID).Return(db.Cluster{
-				ID:         clusterID,
-				Conditions: db.ClusterConditions{UpdateFailed: &updateFailed, ControlPlaneUpgrading: upgrading},
+				ID: clusterID,
+				Conditions: db.ClusterConditions{
+					UpdateFailed: &updateFailed, ControlPlaneUpgrading: upgrading, ControlPlaneBootstrapReady: bootstrapReady,
+				},
 			}, nil).Once()
 			database.MockTx.On("UpdateCluster", mock.Anything, mock.MatchedBy(func(c *db.Cluster) bool {
 				return c.ID == clusterID && c.Conditions.UpdateFailed.Equal(updateFailed) &&
 					c.Conditions.ControlPlaneUpgrading.Equal(upgrading) &&
+					c.Conditions.ControlPlaneBootstrapReady.Equal(bootstrapReady) &&
 					c.Conditions.Provisioned.Status == db.ConditionStatusTrue && c.Conditions.Provisioned.Message == "Provisioned"
 			})).Return(db.Cluster{}, nil).Once()
 			a := &Activities{db: database}

@@ -23,6 +23,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/temporal/workflows"
 )
 
 func TestReconcileControlPlaneJoinsOmitsEmptyNodePoolIDFromLookupLog(t *testing.T) {
@@ -79,6 +80,37 @@ func TestReconcileControlPlaneJoinsOmitsEmptyNodePoolIDFromLookupLog(t *testing.
 	require.Equal(t, "test-control-plane-node", record["node_name"])
 	require.Equal(t, workflowID, record["workflow_id"])
 	require.Equal(t, runID, record["run_id"])
+}
+
+func TestReconcileControlPlaneJoinsStartsAfterIsolatedSeedBootstrap(t *testing.T) {
+	clusterID, nodeID := uuid.New(), uuid.New()
+	workflowID := "join-node-" + nodeID.String()
+	cluster := db.Cluster{
+		ID: clusterID,
+		Conditions: db.ClusterConditions{
+			Provisioned:                db.NewCondition(false, "DNS installation pending"),
+			ControlPlaneBootstrapReady: db.NewCondition(true, "seed ready"),
+		},
+		IsolatedControlPlaneBootstrap: true,
+	}
+	cp := &controlPlane{nodes: []db.Node{{
+		ID: nodeID, ControlPlane: true, Conditions: db.NodeConditions{ReadyToJoin: db.NewCondition(true, "ready")},
+	}}}
+	workflowRun := &temporalmocks.WorkflowRun{}
+	workflowRun.On("GetRunID").Return("run-id").Once()
+	temporalClient := &temporalmocks.Client{}
+	temporalClient.On("DescribeWorkflow", mock.Anything, workflowID, "").
+		Return(nil, serviceerror.NewNotFound("workflow not found")).Once()
+	temporalClient.On("ExecuteWorkflow", mock.Anything, mock.Anything, mock.Anything, workflows.JoinNodeInput{
+		NodeID: nodeID, ClusterID: clusterID, IsolatedControlPlaneBootstrap: true,
+	}).Return(workflowRun, nil).Once()
+	r := &reconciler{logger: slog.New(slog.DiscardHandler), controllerTemporalClient: temporalClient}
+
+	started, err := r.reconcileControlPlaneJoins(t.Context(), cluster, cp, true)
+	require.NoError(t, err)
+	require.True(t, started)
+	temporalClient.AssertExpectations(t)
+	workflowRun.AssertExpectations(t)
 }
 
 // Until kubeadm-config carries the current snapshot no join starts, but a join

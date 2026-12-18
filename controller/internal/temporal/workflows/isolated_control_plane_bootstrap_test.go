@@ -19,14 +19,18 @@ import (
 
 func TestProvisionClusterSelectsBootstrapMode(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		optedIn  bool
-		version  workflow.Version
-		isolated bool
+		name        string
+		optedIn     bool
+		version     workflow.Version
+		isolated    bool
+		joinVersion workflow.Version
+		dnsFails    bool
 	}{
 		{name: "default cluster uses kubeadm"},
 		{name: "earlier workflow version keeps kubeadm", optedIn: true, version: workflow.DefaultVersion},
-		{name: "opted-in cluster initializes isolated seed", optedIn: true, version: 1, isolated: true},
+		{name: "previous isolated history waits for DNS", optedIn: true, version: 1, isolated: true, joinVersion: workflow.DefaultVersion},
+		{name: "isolated cluster accepts joins before DNS", optedIn: true, version: 1, isolated: true, joinVersion: 1},
+		{name: "isolated cluster requires DNS to become provisioned", optedIn: true, version: 1, isolated: true, joinVersion: 1, dnsFails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clusterID, seedID := uuid.New(), uuid.New()
@@ -42,7 +46,9 @@ func TestProvisionClusterSelectsBootstrapMode(t *testing.T) {
 			vip := env.OnActivity(a.ConfigureKubeVip, mock.Anything, mock.MatchedBy(func(in activities.ConfigureKubeVipInput) bool {
 				return in.ClusterID == clusterID && in.NodeID == seedID && !in.ConfigureSuperAdmin
 			})).Return(activities.ConfigureKubeVipResult{}, nil).Once()
+			var seed *testsuite.MockCallWrapper
 			if tc.isolated {
+				env.OnGetVersion(isolatedControlPlaneJoinReadyChangeID, workflow.DefaultVersion, 1).Return(tc.joinVersion).Once()
 				env.OnActivity(a.VerifyIsolatedControlPlaneOptIn, mock.Anything, clusterID).Return(nil).Once()
 				init := env.OnActivity(a.InitControlPlane, mock.Anything, activities.ControlPlaneBootstrapInput{
 					ClusterID: clusterID, NodeID: seedID, OperationID: "isolated-control-plane-init-" + seedID.String(),
@@ -50,7 +56,7 @@ func TestProvisionClusterSelectsBootstrapMode(t *testing.T) {
 				cni := env.OnActivity(a.InstallCNI, mock.Anything, mock.MatchedBy(func(in activities.InstallCNIInput) bool {
 					return in.ClusterID == clusterID && in.InitialNodeID == seedID && in.SkipIfDisabled
 				})).Return(nil).Once().NotBefore(init)
-				env.OnActivity(a.RecordIsolatedControlPlaneMember, mock.Anything, activities.IsolatedControlPlaneMember{
+				seed = env.OnActivity(a.RecordIsolatedControlPlaneMember, mock.Anything, activities.IsolatedControlPlaneMember{
 					ClusterID: clusterID, NodeID: seedID, EtcdMemberID: "a1",
 				}).Return(nil).Once().NotBefore(cni)
 			} else {
@@ -58,19 +64,45 @@ func TestProvisionClusterSelectsBootstrapMode(t *testing.T) {
 				init := env.OnActivity(a.KubeadmInit, mock.Anything, mock.MatchedBy(func(in activities.KubeadmInitInput) bool {
 					return in.ClusterID == clusterID && in.InitialNodeID == seedID
 				})).Return(nil).Once().NotBefore(vip)
-				env.OnActivity(a.UpdateNodeConditions, mock.Anything, mock.MatchedBy(func(in activities.NodeConditionsUpdate) bool {
+				seed = env.OnActivity(a.UpdateNodeConditions, mock.Anything, mock.MatchedBy(func(in activities.NodeConditionsUpdate) bool {
 					return in.NodeID == seedID && in.Conditions.Joined != nil && in.Conditions.Joined.Status == db.ConditionStatusTrue
 				})).Return(nil).Once().NotBefore(init)
 			}
-			env.OnActivity(a.InstallKubeLocalDNS, mock.Anything, mock.Anything).Return(nil).Once()
-			env.OnActivity(a.LabelSystemNamespacesForPSA, mock.Anything, mock.Anything).Return(nil).Once()
-			env.OnActivity(a.UpdateClusterConditions, mock.Anything, mock.MatchedBy(func(in activities.ClusterConditionsUpdate) bool {
-				return in.ClusterID == clusterID && in.Conditions.Provisioned != nil && in.Conditions.Provisioned.Status == db.ConditionStatusTrue
-			})).Return(nil).Once()
+			dns := env.OnActivity(a.InstallKubeLocalDNS, mock.Anything, mock.Anything).Once()
+			labels := env.OnActivity(a.LabelSystemNamespacesForPSA, mock.Anything, mock.Anything).Return(nil).Once()
+			last := labels
+			if tc.joinVersion == 1 {
+				// Isolated hosts need registered workers before CoreDNS can schedule.
+				labels.NotBefore(seed)
+				ready := env.OnActivity(a.UpdateClusterConditions, mock.Anything, mock.MatchedBy(func(in activities.ClusterConditionsUpdate) bool {
+					ready := in.Conditions.ControlPlaneBootstrapReady
+					return in.ClusterID == clusterID && ready != nil && ready.Status == db.ConditionStatusTrue && in.Conditions.Provisioned == nil
+				})).Return(nil).Once().NotBefore(labels)
+				last = dns.NotBefore(ready)
+			} else {
+				dns.NotBefore(seed)
+				labels.NotBefore(dns)
+			}
+			if tc.dnsFails {
+				dns.Return(temporal.NewNonRetryableApplicationError("DNS unavailable", "DNSError", nil))
+				env.OnActivity(a.UpdateClusterConditions, mock.Anything, mock.MatchedBy(func(in activities.ClusterConditionsUpdate) bool {
+					return in.ClusterID == clusterID && in.Conditions.Provisioning != nil &&
+						in.Conditions.Provisioning.Status == db.ConditionStatusFalse && in.Conditions.Provisioned == nil
+				})).Return(nil).Once().NotBefore(dns)
+			} else {
+				dns.Return(nil)
+				env.OnActivity(a.UpdateClusterConditions, mock.Anything, mock.MatchedBy(func(in activities.ClusterConditionsUpdate) bool {
+					return in.ClusterID == clusterID && in.Conditions.Provisioned != nil && in.Conditions.Provisioned.Status == db.ConditionStatusTrue
+				})).Return(nil).Once().NotBefore(last)
+			}
 
 			env.ExecuteWorkflow(ProvisionCluster, ProvisionClusterInput{ClusterID: clusterID, IsolatedControlPlaneBootstrap: tc.optedIn})
 
-			require.NoError(t, env.GetWorkflowError())
+			if tc.dnsFails {
+				require.ErrorContains(t, env.GetWorkflowError(), "DNS unavailable")
+			} else {
+				require.NoError(t, env.GetWorkflowError())
+			}
 			env.AssertExpectations(t)
 		})
 	}

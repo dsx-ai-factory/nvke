@@ -20,9 +20,10 @@ type ClusterConditionsUpdate struct {
 }
 
 type ClusterConditions struct {
-	Provisioning *ConditionUpdate `json:"provisioning,omitempty"`
-	Provisioned  *ConditionUpdate `json:"provisioned,omitempty"`
-	Deleting     *ConditionUpdate `json:"deleting,omitempty"`
+	Provisioning               *ConditionUpdate `json:"provisioning,omitempty"`
+	Provisioned                *ConditionUpdate `json:"provisioned,omitempty"`
+	Deleting                   *ConditionUpdate `json:"deleting,omitempty"`
+	ControlPlaneBootstrapReady *ConditionUpdate `json:"controlPlaneBootstrapReady,omitempty"`
 }
 
 // UpdateClusterConditions updates the conditions of a cluster in the database.
@@ -47,6 +48,7 @@ func (a *Activities) UpdateClusterConditions(ctx context.Context, update Cluster
 		updateCondition(&cluster.Conditions.Provisioning, update.Conditions.Provisioning)
 		updateCondition(&cluster.Conditions.Provisioned, update.Conditions.Provisioned)
 		updateCondition(&cluster.Conditions.Deleting, update.Conditions.Deleting)
+		updateCondition(&cluster.Conditions.ControlPlaneBootstrapReady, update.Conditions.ControlPlaneBootstrapReady)
 
 		// Update cluster with merged conditions
 		_, err = tx.UpdateCluster(ctx, &cluster)

@@ -594,11 +594,20 @@ type ClusterConditions struct {
 	// version and operator arguments kube-system/kubeadm-config carries. Nil
 	// until the controller first records one. Internal: not in the API.
 	ControlPlaneConfigApplied uuid.UUID `json:"controlPlaneConfigApplied,omitzero"`
+	// ControlPlaneBootstrapReady lets nodes join an isolated cluster while DNS
+	// is waiting for workers. It is internal to the controller.
+	ControlPlaneBootstrapReady Condition `json:"controlPlaneBootstrapReady,omitzero"`
 }
 
 // IsAdopted reports whether the cluster was recorded by POST /clusters/self-adopt.
 func (c Cluster) IsAdopted() bool {
 	return c.Conditions.Adopted.Status == ConditionStatusTrue
+}
+
+// ReadyForNodeJoins reports whether new nodes can join the cluster.
+func (c Cluster) ReadyForNodeJoins() bool {
+	return c.Conditions.Provisioned.Status == ConditionStatusTrue ||
+		(c.IsolatedControlPlaneBootstrap && c.Conditions.ControlPlaneBootstrapReady.Status == ConditionStatusTrue)
 }
 
 type ClusterFilters struct {

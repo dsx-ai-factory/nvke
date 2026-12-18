@@ -23,7 +23,8 @@ const (
 
 	// psaLabelSystemNamespacesChangeID gates LabelSystemNamespacesForPSA in
 	// every workflow that runs it.
-	psaLabelSystemNamespacesChangeID = "psa-label-system-namespaces"
+	psaLabelSystemNamespacesChangeID      = "psa-label-system-namespaces"
+	isolatedControlPlaneJoinReadyChangeID = "isolated-control-plane-join-ready"
 )
 
 type ProvisionClusterInput struct {
@@ -63,8 +64,22 @@ func provisionCluster(ctx workflow.Context, input ProvisionClusterInput) error {
 	}
 
 	if !input.Adopted {
-		if err := initControlPlane(ctx, input.ClusterID, input.IsolatedControlPlaneBootstrap); err != nil {
+		isolated := useIsolatedControlPlaneBootstrap(ctx, input.IsolatedControlPlaneBootstrap)
+		if err := initControlPlane(ctx, input.ClusterID, isolated); err != nil {
 			return err
+		}
+
+		// CoreDNS needs workers when the seed does not register as a Kubernetes Node.
+		// Finish the seed and prepare system namespaces before releasing node joins.
+		labelMessage := "Labeling system namespaces for Pod Security Admission"
+		earlyJoin := isolated && workflow.GetVersion(ctx, isolatedControlPlaneJoinReadyChangeID, workflow.DefaultVersion, 1) >= 1
+		if earlyJoin {
+			if err := labelSystemNamespacesForPSA(ctx, input.ClusterID, labelMessage); err != nil {
+				return err
+			}
+			if err := markControlPlaneBootstrapReady(ctx, input.ClusterID); err != nil {
+				return fmt.Errorf("failed to mark control plane ready for node joins: %w", err)
+			}
 		}
 
 		// This could be expanded into an add-on system later, but for now this is the only thing we install after cluster creation
@@ -73,8 +88,8 @@ func provisionCluster(ctx workflow.Context, input ProvisionClusterInput) error {
 		}
 
 		// Clusters provisioned before this step existed must replay without it.
-		if workflow.GetVersion(ctx, psaLabelSystemNamespacesChangeID, workflow.DefaultVersion, 1) >= 1 {
-			if err := labelSystemNamespacesForPSA(ctx, input.ClusterID, "Labeling system namespaces for Pod Security Admission"); err != nil {
+		if !earlyJoin && workflow.GetVersion(ctx, psaLabelSystemNamespacesChangeID, workflow.DefaultVersion, 1) >= 1 {
+			if err := labelSystemNamespacesForPSA(ctx, input.ClusterID, labelMessage); err != nil {
 				return err
 			}
 		}
@@ -95,8 +110,7 @@ func provisionCluster(ctx workflow.Context, input ProvisionClusterInput) error {
 // ready to join, put kube-vip on it, run kubeadm init and the CNI, and mark it
 // joined. The remaining control-plane nodes join through JoinNode, started by
 // the control-plane controller.
-func initControlPlane(ctx workflow.Context, clusterID uuid.UUID, isolatedBootstrap bool) error {
-	isolated := useIsolatedControlPlaneBootstrap(ctx, isolatedBootstrap)
+func initControlPlane(ctx workflow.Context, clusterID uuid.UUID, isolated bool) error {
 	if isolated {
 		if err := verifyIsolatedControlPlaneOptIn(ctx, clusterID); err != nil {
 			return err
@@ -381,6 +395,20 @@ func markClusterAsProvisioned(ctx workflow.Context, clusterID uuid.UUID) error {
 			Provisioned: &activities.ConditionUpdate{
 				Status:  db.ConditionStatusTrue,
 				Message: "Provisioned cluster",
+			},
+		},
+	}).Get(ctx, nil)
+}
+
+func markControlPlaneBootstrapReady(ctx workflow.Context, clusterID uuid.UUID) error {
+	var a *activities.Activities
+
+	return workflow.ExecuteActivity(withDBOptions(ctx), a.UpdateClusterConditions, activities.ClusterConditionsUpdate{
+		ClusterID: clusterID,
+		Conditions: activities.ClusterConditions{
+			ControlPlaneBootstrapReady: &activities.ConditionUpdate{
+				Status:  db.ConditionStatusTrue,
+				Message: "Control plane can accept node joins",
 			},
 		},
 	}).Get(ctx, nil)
