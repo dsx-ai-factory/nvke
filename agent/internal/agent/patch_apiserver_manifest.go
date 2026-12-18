@@ -543,6 +543,14 @@ func validatePatchAPIServerManifestRequest(req *pb.PatchAPIServerManifestRequest
 		if err != nil {
 			return fmt.Errorf("file entry %d: %w", i, err)
 		}
+		// Staging checks these too, but only after the manifest is backed up and
+		// rewritten, and not at all for a file whose content already matches.
+		if _, err := validateKubeadmFileMode(f.GetMode()); err != nil {
+			return fmt.Errorf("file entry %d (%s): invalid mode: %w", i, cleaned, err)
+		}
+		if _, _, err := splitKubeadmFileOwner(f.GetOwner()); err != nil {
+			return fmt.Errorf("file entry %d (%s): invalid owner: %w", i, cleaned, err)
+		}
 		seen[cleaned] = struct{}{}
 	}
 

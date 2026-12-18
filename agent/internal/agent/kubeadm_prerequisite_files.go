@@ -139,17 +139,27 @@ func validateKubeadmFileMode(mode uint32) (os.FileMode, error) {
 	return os.FileMode(mode), nil
 }
 
-func (s *NodeAgentServer) resolveKubeadmFileOwner(owner string) (int, int, error) {
+// splitKubeadmFileOwner checks the user:group format of owner without looking
+// either name up, so it does not depend on the node.
+func splitKubeadmFileOwner(owner string) (string, string, error) {
 	if owner == "" {
-		return 0, 0, fmt.Errorf("owner is required")
+		return "", "", fmt.Errorf("owner is required")
 	}
 	if strings.Count(owner, ":") != 1 {
-		return 0, 0, fmt.Errorf("owner must use user:group format")
+		return "", "", fmt.Errorf("owner must use user:group format")
 	}
 
 	userName, groupName, _ := strings.Cut(owner, ":")
 	if userName == "" || groupName == "" {
-		return 0, 0, fmt.Errorf("owner must use user:group format")
+		return "", "", fmt.Errorf("owner must use user:group format")
+	}
+	return userName, groupName, nil
+}
+
+func (s *NodeAgentServer) resolveKubeadmFileOwner(owner string) (int, int, error) {
+	userName, groupName, err := splitKubeadmFileOwner(owner)
+	if err != nil {
+		return 0, 0, err
 	}
 
 	usr, err := s.kubeadmFileOps.lookupUser(userName)
