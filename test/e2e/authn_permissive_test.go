@@ -5,10 +5,7 @@ package e2e
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -53,7 +50,7 @@ var _ = Describe("NVKE API authentication in permissive mode", Ordered, Label("a
 				controller.Namespace(), authtoken.ControllerConfigMapName, controller.Namespace(), authtoken.ConfigMapName,
 			)
 		}
-		if mode == authnModeDisabled {
+		if mode == enforcementDisabled {
 			authnAbsentf(
 				"authentication is OFF: apiAuth.enabled in %s/%s is false, so there is no middleware to put into permissive mode",
 				controller.Namespace(), nvke.ControllerConfigMap,
@@ -73,38 +70,33 @@ var _ = Describe("NVKE API authentication in permissive mode", Ordered, Label("a
 				restoreCtx, restoreCancel := context.WithTimeout(ctx, permissiveRolloutTimeout)
 				defer restoreCancel()
 
-				_, _, restoreErr := nvke.SetPermissiveMode(restoreCtx, runtimeClient, previous)
-				Expect(restoreErr).NotTo(HaveOccurred(), "restore apiAuth.permissive=%t", previous)
+				_, _, restoreErr := nvke.SetControllerSettings(restoreCtx, runtimeClient, previous)
+				Expect(restoreErr).NotTo(HaveOccurred(), "restore %v", previous)
 
 				// Checked, not assumed. The enforcing specs skip themselves while the
 				// deployment is permissive, so a restore that quietly failed would turn
 				// the rest of the authn pass green without running any of it.
-				mode, modeErr := detectAuthnEnforcement(restoreCtx, clientset)
+				mode, modeErr := detectEnforcement(restoreCtx, clientset, nvke.APIAuthSection)
 				Expect(modeErr).NotTo(HaveOccurred(), "re-read the enforcement mode after restoring it")
-				Expect(mode).NotTo(Equal(authnModePermissive),
+				Expect(mode).NotTo(Equal(enforcementPermissive),
 					"the deployment was left permissive; every enforcing spec after this one would skip")
+				if previous[nvke.AuthzPermissiveKey] == false {
+					authzMode, authzErr := detectEnforcement(restoreCtx, clientset, nvke.APIAuthzSection)
+					Expect(authzErr).NotTo(HaveOccurred(), "re-read the authorization mode after restoring it")
+					Expect(authzMode).To(Equal(enforcementEnforcing),
+						"the deployment was left with permissive authorization; every enforcing authz spec after this one would skip")
+				}
 			})
 		}
 		Expect(err).NotTo(HaveOccurred(), "put Deployment %s/%s into permissive mode",
 			controller.Namespace(), controller.Deployment())
 
-		tctx, cancel := context.WithTimeout(ctx, authnTimeout)
-		defer cancel()
-
-		// The metrics listener is a second server on a second port, reachable
-		// only because the Service publishes `metrics` alongside `http`. The
-		// probe makes a missing port say so rather than read as a dead NVKE.
-		metrics, err = kube.SharedServiceForwarder(restConfig, controller.Namespace(), controller.Service(), nvkeControllerMetricsPort)
-		Expect(err).NotTo(HaveOccurred(), "build a port-forward to the metrics listener")
-
-		_, _, err = metrics.Get(tctx, metricsPath)
-		Expect(err).NotTo(HaveOccurred(),
-			"could not reach %s on the %q port of Service %s/%s; the chart publishes it from .Values.metrics.port and a Service without it makes the permissive counter unassertable",
-			metricsPath, nvkeControllerMetricsPort, controller.Namespace(), controller.Service())
+		metrics = controllerMetricsForwarder(ctx, restConfig)
 	})
 
 	It("serves the three rejection cases and counts them as would_reject", func(ctx SpecContext) {
-		before := authWouldRejectCount(ctx, metrics)
+		before, err := authWouldRejectCount(ctx, metrics)
+		Expect(err).NotTo(HaveOccurred(), "read %s{%s}", authMetricName, wouldRejectLabel)
 
 		// The same cases authn_test.go asserts 401, 401 and 403 for.
 		wrongAudience, err := authtoken.New(clientset, authtoken.Options{Audience: authnWrongAudience})
@@ -133,8 +125,9 @@ var _ = Describe("NVKE API authentication in permissive mode", Ordered, Label("a
 
 		// Exactly three: an operator decides whether it is safe to enforce by
 		// reading this number, so double-counting matters.
-		Eventually(func() int {
-			return authWouldRejectCount(ctx, metrics) - before
+		Eventually(func() (int, error) {
+			count, readErr := authWouldRejectCount(ctx, metrics)
+			return count - before, readErr
 		}).WithTimeout(30*time.Second).WithPolling(2*time.Second).Should(Equal(3),
 			"three requests that enforcement would have refused must advance nvke_auth_requests_total{outcome=\"would_reject\"} by three")
 
@@ -146,18 +139,13 @@ var _ = Describe("NVKE API authentication in permissive mode", Ordered, Label("a
 		status, body, _ := authnListClusters(ctx, authnClient(restConfig, admitted))
 		Expect(status).To(Equal(http.StatusOK), "response body: %s", body)
 
-		Consistently(func() int {
-			return authWouldRejectCount(ctx, metrics) - before
+		Consistently(func() (int, error) {
+			count, readErr := authWouldRejectCount(ctx, metrics)
+			return count - before, readErr
 		}).WithTimeout(6*time.Second).WithPolling(2*time.Second).Should(Equal(3),
 			"an admitted caller is authenticated, not would_reject")
 	})
 })
-
-// nvkeControllerMetricsPort is the port name the metrics listener is published on. A name
-// and not 9090, because the chart renders the number from .Values.metrics.port.
-const nvkeControllerMetricsPort = "metrics"
-
-const metricsPath = "/metrics"
 
 // permissiveRolloutTimeout bounds one flip of apiAuth.permissive and the restart
 // that follows it.
@@ -170,54 +158,16 @@ const (
 	wouldRejectLabel = `outcome="would_reject"`
 )
 
-func authWouldRejectCount(ctx context.Context, metrics *kube.ServiceForwarder) int {
-	GinkgoHelper()
-	tctx, cancel := context.WithTimeout(ctx, authnTimeout)
-	defer cancel()
-
-	status, body, err := metrics.Get(tctx, metricsPath)
-	Expect(err).NotTo(HaveOccurred(), "GET %s", metricsPath)
-	Expect(status).To(Equal(http.StatusOK), "GET %s returned %d: %s", metricsPath, status, body)
-
-	total, err := sumWouldRejectCounter(string(body))
-	Expect(err).NotTo(HaveOccurred(), "parse %s{%s} from the exposition output", authMetricName, wouldRejectLabel)
-	return total
-}
-
-// sumWouldRejectCounter adds up every sample of nvke_auth_requests_total carrying
+// authWouldRejectCount sums every sample of nvke_auth_requests_total carrying
 // wouldRejectLabel. A sum, because the counter is also labeled by reason and
-// issuer, so the spec's three cases land in three series. Substring, because
-// client_golang sorts label pairs and outcome lands between issuer and reason.
-// No matching series is zero: a fresh pod has none.
-func sumWouldRejectCounter(exposition string) (int, error) {
-	const label = wouldRejectLabel
-	total := 0
-	for _, line := range strings.Split(exposition, "\n") {
-		openIdx := strings.Index(line, "{")
-		closeIdx := strings.LastIndex(line, "}")
-		if openIdx < 0 || closeIdx < openIdx || line[:openIdx] != authMetricName {
-			continue
-		}
-		if !strings.Contains(line[openIdx+1:closeIdx], label) {
-			continue
-		}
-		// `name{labels} value [timestamp]`, and counters are floats on the wire.
-		fields := strings.Fields(line[closeIdx+1:])
-		if len(fields) == 0 {
-			return 0, fmt.Errorf("malformed exposition line %q", line)
-		}
-		value, err := strconv.ParseFloat(fields[0], 64)
-		if err != nil {
-			return 0, fmt.Errorf("parsing the value of %q: %w", line, err)
-		}
-		total += int(value)
-	}
-	return total, nil
+// issuer, so the spec's three cases land in three series.
+func authWouldRejectCount(ctx context.Context, metrics *kube.ServiceForwarder) (int, error) {
+	return controllerMetric(ctx, metrics, authMetricName, wouldRejectLabel)
 }
 
 // A parser that silently returned zero would make the delta assertion above
 // pass for an NVKE that counted nothing.
-func TestSumWouldRejectCounter(t *testing.T) {
+func TestSumCounterWouldReject(t *testing.T) {
 	const exposition = `# HELP nvke_auth_requests_total Total API requests evaluated by authentication.
 # TYPE nvke_auth_requests_total counter
 nvke_auth_requests_total{issuer="local-kubernetes",outcome="authenticated",reason=""} 7
@@ -230,35 +180,35 @@ nvke_auth_requests_total{issuer="unknown",outcome="rejected",reason="no_token"} 
 	// Returning 3 from an exposition whose samples total 14 is also what proves
 	// the label filter is applied at all.
 	t.Run("sums every would_reject series", func(t *testing.T) {
-		got, err := sumWouldRejectCounter(exposition)
+		got, err := sumCounter(exposition, authMetricName, wouldRejectLabel)
 		if err != nil {
-			t.Fatalf("sumWouldRejectCounter: %v", err)
+			t.Fatalf("sumCounter: %v", err)
 		}
 		// Three series, one each; reading any single one would give 1.
 		if got != 3 {
-			t.Fatalf("sumWouldRejectCounter = %d, want 3", got)
+			t.Fatalf("sumCounter = %d, want 3", got)
 		}
 	})
 
 	t.Run("does not match another counter with the same suffix", func(t *testing.T) {
 		// A prefix match would fold the _shadow series into the total.
 		shadowed := exposition + authMetricName + `_shadow{outcome="would_reject"} 99` + "\n"
-		got, err := sumWouldRejectCounter(shadowed)
+		got, err := sumCounter(shadowed, authMetricName, wouldRejectLabel)
 		if err != nil {
-			t.Fatalf("sumWouldRejectCounter: %v", err)
+			t.Fatalf("sumCounter: %v", err)
 		}
 		if got != 3 {
-			t.Fatalf("sumWouldRejectCounter = %d, want 3", got)
+			t.Fatalf("sumCounter = %d, want 3", got)
 		}
 	})
 
 	t.Run("no matching series is zero", func(t *testing.T) {
-		got, err := sumWouldRejectCounter("# no samples yet\n")
+		got, err := sumCounter("# no samples yet\n", authMetricName, wouldRejectLabel)
 		if err != nil {
-			t.Fatalf("sumWouldRejectCounter: %v", err)
+			t.Fatalf("sumCounter: %v", err)
 		}
 		if got != 0 {
-			t.Fatalf("sumWouldRejectCounter = %d, want 0", got)
+			t.Fatalf("sumCounter = %d, want 0", got)
 		}
 	})
 
@@ -266,7 +216,7 @@ nvke_auth_requests_total{issuer="unknown",outcome="rejected",reason="no_token"} 
 		// Returning zero would read as "nothing was counted", which is what a
 		// broken deployment produces.
 		broken := authMetricName + `{outcome="would_reject",reason="x"} NaNsense` + "\n"
-		if _, err := sumWouldRejectCounter(broken); err == nil {
+		if _, err := sumCounter(broken, authMetricName, wouldRejectLabel); err == nil {
 			t.Fatal("expected an error for an unparseable sample value")
 		}
 	})

@@ -54,7 +54,7 @@ var _ = Describe("NVKE API authentication", Label("authn"), func() {
 				controller.Namespace(), authtoken.ControllerConfigMapName, controller.Namespace(), authtoken.ConfigMapName,
 			)
 		}
-		if mode == authnModeDisabled {
+		if mode == enforcementDisabled {
 			authnAbsentf(
 				"authentication is OFF: apiAuth.enabled in %s/%s is false, so the authentication middleware is not in the request chain even though ConfigMap %s carries an audience",
 				controller.Namespace(), nvke.ControllerConfigMap, authtoken.ConfigMapName,
@@ -66,7 +66,7 @@ var _ = Describe("NVKE API authentication", Label("authn"), func() {
 	// middleware counts would_reject and serves anyway, so 200 is correct.
 	requireEnforcing := func() {
 		GinkgoHelper()
-		if mode == authnModePermissive {
+		if mode == enforcementPermissive {
 			Skip(fmt.Sprintf(
 				"authentication is PERMISSIVE: apiAuth.permissive is true in %s/%s, so a rejected request is counted and then served, and 200 is the correct answer to this case",
 				controller.Namespace(), nvke.ControllerConfigMap,
@@ -192,9 +192,9 @@ var _ = Describe("NVKE API authentication", Label("authn"), func() {
 const authnProbeUUID = "00000000-0000-0000-0000-000000000000"
 
 const (
-	authnModeDisabled   = "disabled"
-	authnModePermissive = "permissive"
-	authnModeEnforcing  = "enforcing"
+	enforcementDisabled   = "disabled"
+	enforcementPermissive = "permissive"
+	enforcementEnforcing  = "enforcing"
 )
 
 // From controller/deploy/k8s/nvke-auth-dev.yaml; .invalid is reserved and cannot collide.
@@ -208,30 +208,30 @@ const (
 // so anything slower is a broken transport.
 const authnTimeout = 60 * time.Second
 
-// detectAuthnEnforcement reports whether the NVKE controller's authentication
-// middleware is absent, permissive or enforcing, from apiAuth.enabled and
-// apiAuth.permissive in its nvke-controller-config.
-func detectAuthnEnforcement(ctx context.Context, clientset kubernetes.Interface) (string, error) {
+// detectEnforcement reports whether section of the NVKE controller's
+// nvke-controller-config, apiAuth or apiAuthz, is off, permissive or enforcing,
+// from its enabled and permissive keys.
+func detectEnforcement(ctx context.Context, clientset kubernetes.Interface, section string) (string, error) {
 	settings, err := clientset.CoreV1().ConfigMaps(controller.Namespace()).Get(ctx, nvke.ControllerConfigMap, metav1.GetOptions{})
 	if err != nil {
 		return "", fmt.Errorf("getting ConfigMap %s/%s: %w", controller.Namespace(), nvke.ControllerConfigMap, err)
 	}
-	enabled, err := nvke.APIAuthEnabled(settings.Data)
+	enabled, err := nvke.SectionEnabled(settings.Data, section)
 	if err != nil {
 		return "", err
 	}
 	if !enabled {
-		return authnModeDisabled, nil
+		return enforcementDisabled, nil
 	}
 
-	permissive, err := nvke.ControllerSetting(settings.Data, nvke.PermissiveKey)
+	permissive, err := nvke.ControllerSetting(settings.Data, section+".permissive")
 	if err != nil {
 		return "", err
 	}
 	if permissive == true {
-		return authnModePermissive, nil
+		return enforcementPermissive, nil
 	}
-	return authnModeEnforcing, nil
+	return enforcementEnforcing, nil
 }
 
 // controllerContainer picks the NVKE container by name: a scan over all of them would
@@ -270,26 +270,28 @@ func authnDeployment(ctx context.Context, clientset kubernetes.Interface) (strin
 	audience, found, err := authtoken.AudienceFromCluster(tctx, clientset)
 	Expect(err).NotTo(HaveOccurred(), "read the deployment's auth configuration")
 
-	mode, err := detectAuthnEnforcement(tctx, clientset)
+	mode, err := detectEnforcement(tctx, clientset, nvke.APIAuthSection)
 	Expect(err).NotTo(HaveOccurred(), "read the NVKE deployment's enforcement mode")
 
 	return audience, found, mode
 }
 
-// authnAbsentf ends a spec that found no authentication deployed. It skips by
-// default; NKE_E2E_REQUIRE_AUTHN makes it fail instead, because every spec here
-// gates on artifacts that vanish with the feature, so deleting the feature and
-// its configuration would turn the pass green and silent. Absence only.
+// authnAbsentf ends a spec whose deployment lacks what it tests: no
+// authentication, no authorization, or for the authz specs, authorization that
+// does not enforce. It skips by default; NKE_E2E_REQUIRE_AUTHN makes it fail
+// instead, because every spec here gates on artifacts that vanish with the
+// feature, so deleting the feature and its configuration would turn the pass
+// green and silent.
 func authnAbsentf(format string, args ...any) {
 	GinkgoHelper()
 	message := fmt.Sprintf(format, args...)
 	if authnRequired() {
-		Fail(fmt.Sprintf("%s asserts this cluster authenticates, and it does not. %s", authnRequireEnv, message))
+		Fail(fmt.Sprintf("%s asserts this cluster deploys what this spec tests, and it does not. %s", authnRequireEnv, message))
 	}
 	Skip(message)
 }
 
-// authnRequireEnv turns every "not deployed" skip into a failure; unset skips.
+// authnRequireEnv turns every authnAbsentf skip into a failure; unset skips.
 const authnRequireEnv = "NKE_E2E_REQUIRE_AUTHN"
 
 func authnRequired() bool {
@@ -384,47 +386,68 @@ func expectNoTokenEcho(body []byte, token string) {
 	}
 }
 
-// TestDetectAuthnEnforcement covers the classification the skips depend on: a
+// TestDetectEnforcement covers the classification the skips depend on: a
 // skipped negative spec looks like one that never existed, and no cluster has
 // more than one of the three states.
-func TestDetectAuthnEnforcement(t *testing.T) {
-	settings := func(enabled, permissive bool) *corev1.ConfigMap {
-		config := fmt.Sprintf("metricsListenAddress: 127.0.0.1:9090\napiAuth:\n  enabled: %t\n  permissive: %t\n", enabled, permissive)
+func TestDetectEnforcement(t *testing.T) {
+	settings := func(config string) *corev1.ConfigMap {
 		return &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Namespace: controller.Namespace(), Name: nvke.ControllerConfigMap},
-			Data:       map[string]string{"config.yaml": config},
+			Data:       map[string]string{"config.yaml": "metricsListenAddress: 127.0.0.1:9090\n" + config},
 		}
 	}
 
 	tests := []struct {
-		name       string
-		enabled    bool
-		permissive bool
-		want       string
+		name    string
+		section string
+		config  string
+		want    string
 	}{
-		{name: "apiAuth.enabled false is authentication off", want: authnModeDisabled},
-		{name: "apiAuth.enabled is enforcing", enabled: true, want: authnModeEnforcing},
-		{name: "apiAuth.enabled with apiAuth.permissive true is permissive", enabled: true, permissive: true, want: authnModePermissive},
+		{name: "apiAuth.enabled false is authentication off", section: nvke.APIAuthSection, config: "apiAuth:\n  enabled: false\n  permissive: false\n", want: enforcementDisabled},
+		{name: "apiAuth.enabled is enforcing", section: nvke.APIAuthSection, config: "apiAuth:\n  enabled: true\n  permissive: false\n", want: enforcementEnforcing},
+		{
+			name:    "apiAuth.enabled with apiAuth.permissive true is permissive",
+			section: nvke.APIAuthSection,
+			config:  "apiAuth:\n  enabled: true\n  permissive: true\n",
+			want:    enforcementPermissive,
+		},
+		{name: "no apiAuthz section is authorization off", section: nvke.APIAuthzSection, config: "apiAuth:\n  enabled: true\n  permissive: false\n", want: enforcementDisabled},
+		{name: "apiAuthz.enabled false is authorization off", section: nvke.APIAuthzSection, config: "apiAuthz:\n  enabled: false\n  permissive: false\n", want: enforcementDisabled},
+		{name: "apiAuthz.enabled is enforcing", section: nvke.APIAuthzSection, config: "apiAuthz:\n  enabled: true\n  permissive: false\n", want: enforcementEnforcing},
+		{
+			name:    "apiAuthz.enabled with apiAuthz.permissive true is permissive",
+			section: nvke.APIAuthzSection,
+			config:  "apiAuthz:\n  enabled: true\n  permissive: true\n",
+			want:    enforcementPermissive,
+		},
+		{
+			name:    "apiAuth.permissive does not make authorization permissive",
+			section: nvke.APIAuthzSection,
+			config:  "apiAuth:\n  enabled: true\n  permissive: true\napiAuthz:\n  enabled: true\n  permissive: false\n",
+			want:    enforcementEnforcing,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := detectAuthnEnforcement(context.Background(), fake.NewClientset(settings(tt.enabled, tt.permissive)))
+			got, err := detectEnforcement(context.Background(), fake.NewClientset(settings(tt.config)), tt.section)
 			if err != nil {
-				t.Fatalf("detectAuthnEnforcement: %v", err)
+				t.Fatalf("detectEnforcement: %v", err)
 			}
 			if got != tt.want {
-				t.Fatalf("detectAuthnEnforcement = %q, want %q", got, tt.want)
+				t.Fatalf("detectEnforcement = %q, want %q", got, tt.want)
 			}
 		})
 	}
 
-	t.Run("a missing nvke-controller-config is an error, not a mode", func(t *testing.T) {
-		// Skipping here would turn a broken kubeconfig into a green run.
-		if _, err := detectAuthnEnforcement(context.Background(), fake.NewClientset()); err == nil {
-			t.Fatal("expected an error when nvke-controller-config cannot be read")
-		}
-	})
+	for _, section := range []string{nvke.APIAuthSection, nvke.APIAuthzSection} {
+		t.Run(section+": a missing nvke-controller-config is an error, not a mode", func(t *testing.T) {
+			// Skipping here would turn a broken kubeconfig into a green run.
+			if _, err := detectEnforcement(context.Background(), fake.NewClientset(), section); err == nil {
+				t.Fatal("expected an error when nvke-controller-config cannot be read")
+			}
+		})
+	}
 }
 
 // A parse reading CI's "true" as false would take the assertion away silently.

@@ -197,6 +197,41 @@ make test-authn-spire
 `controller/hack/nvke-auth-demo.sh` drives the same four credentials with `curl` and needs
 no Go at all.
 
+## Authorization specs
+
+The specs call every operation in `controller/api/openapi.yaml`. No request
+changes anything: path IDs are random UUIDs, and every write names something
+that does not exist or that its handler refuses before it writes.
+`authzRequests` in `authz_test.go` holds each operation's request, and a new
+operation without one fails `make test` in `test/e2e`.
+
+| Label | What it covers | Deployment it needs |
+|---|---|---|
+| `authz` | No token -> 401 on every operation. `nke-clients/nke-client` (admin) is never refused. `nke-clients/nvke-viewer` (viewer) reaches every GET and gets 403 `Not authorized` on every write. `nke-clients/nvke-norole` (no role) gets 403 on every operation. Each refusal advances `nvke_authz_decisions_total{outcome="deny"}` for its action by one and is logged as `refused request` with the caller's subject. `nvke_authz_enabled{mode="enforcing"}` is 1. | Enforcing authentication and authorization (`apiAuthz.enabled` true, both `permissive` false) |
+| `authz-permissive` | With `apiAuthz.permissive` true, `nvke-norole` reaches every operation, and each is still counted as `deny` and logged as `authorization would have refused this request`. `nvke_authz_enabled{mode="permissive"}` is 1. It flips the deployment itself and puts it back. | As `authz`; it arranges permissive authorization for its own duration |
+
+Both skip themselves, with the reason, unless `nvke-controller-config` sets
+`apiAuthz.enabled` true and `apiAuthz.permissive` false.
+`NKE_E2E_REQUIRE_AUTHN=true` turns that skip into a failure.
+
+`authn-permissive` sets `apiAuthz.permissive` along with `apiAuth.permissive`
+while authorization is on, because the controller refuses to start with
+permissive authentication in front of enforcing authorization.
+
+**Prerequisites.** The callers come from `controller/deploy/k8s/nvke-auth-dev.yaml`.
+The e2e controller overlays admit them and grant the roles in `apiAuthz`. Under
+Tilt, set `NKE_AUTHZ_ENABLED=true`, which applies
+`controller/hack/tilt-controller-api-authz-values.yaml` with the same grants.
+`controller/hack/local-backend-e2e.sh` sets it unless the environment or
+`.env.tilt` sets it, turns authentication off or turns on the authorization
+demo.
+
+From `controller/`:
+
+```bash
+make test-authz
+```
+
 ## Validation image
 
 `Dockerfile` packages the suite as an image that validates a running

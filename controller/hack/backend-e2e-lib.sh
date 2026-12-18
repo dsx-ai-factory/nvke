@@ -357,12 +357,13 @@ E2E_CAPD_PROVIDERS='["capi_core", "bgp-containers", "capd", "capd-reboot-control
 
 # The label filter for the full suite, built from the backend's ginkgo label. It
 # runs every entry for the backend, cp-controller entries included, plus the
-# `health` probes against the deployed controller and the authentication specs.
+# `health` probes against the deployed controller, and the authentication and
+# authorization specs.
 # authn-spire stays out because it needs SPIRE pod attestation that neither
 # container-backed backend wires up. The CI workflows pass the same expression
 # as `label-filter` for their full runs; keep the three in step.
 e2e_suite_filter() {
-  printf '((%s || health) || (authn && !authn-spire) || authn-permissive) && !tpm-attestation && !gpu' "$1"
+  printf '((%s || health) || (authn && !authn-spire) || authn-permissive || authz || authz-permissive) && !tpm-attestation && !gpu' "$1"
 }
 
 # Kept for callers that still name CAPD directly.

@@ -8,9 +8,11 @@
 package nvke
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -85,7 +87,7 @@ func NewClientWithTokenSource(restConfig *rest.Config, opts Options, tokens Toke
 		return nil, fmt.Errorf("building NVKE port-forward: %w", err)
 	}
 
-	clientOpts := []api.ClientOption{api.WithHTTPClient(forwarder.HTTPClient())}
+	clientOpts := []api.ClientOption{api.WithHTTPClient(explainAuthzRefusals(forwarder.HTTPClient()))}
 	if tokens != nil {
 		clientOpts = append(clientOpts, api.WithRequestEditorFn(bearerToken(tokens)))
 	}
@@ -95,6 +97,48 @@ func NewClientWithTokenSource(restConfig *rest.Config, opts Options, tokens Toke
 		return nil, fmt.Errorf("building API client: %w", err)
 	}
 	return &Client{api: apiClient, opts: WithDefaults(opts)}, nil
+}
+
+const (
+	// authzRefusedBody is in the body of authorization's 403. Authentication's
+	// 403 says Not admitted instead.
+	authzRefusedBody = `"Not authorized"`
+
+	// authzRefusedStatus replaces the status line of authorization's 403. Every
+	// error in this file prints the status line, so a spec that gets this 403
+	// says where to look.
+	authzRefusedStatus = "403 Forbidden (authorization refused the caller: grant its service account a role in the lane's apiAuthz values)"
+)
+
+// explainAuthzRefusals returns a copy of client whose responses carry
+// authzRefusedStatus when authorization refuses a request.
+func explainAuthzRefusals(client *http.Client) *http.Client {
+	explained := *client
+	next := client.Transport
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	explained.Transport = authzRefusalTransport{next: next}
+	return &explained
+}
+
+type authzRefusalTransport struct{ next http.RoundTripper }
+
+func (t authzRefusalTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err != nil || resp.StatusCode != http.StatusForbidden {
+		return resp, err
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, fmt.Errorf("reading the 403 body: %w", err)
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	if bytes.Contains(body, []byte(authzRefusedBody)) {
+		resp.Status = authzRefusedStatus
+	}
+	return resp, nil
 }
 
 // bearerToken sets Authorization on every request. The token is fetched per

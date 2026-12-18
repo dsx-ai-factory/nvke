@@ -34,6 +34,28 @@ metadata:
     namespace: nke-clients
 ---
 apiVersion: v1
+kind: ServiceAccount
+metadata:
+    labels:
+        app.kubernetes.io/component: api-auth-dev
+        app.kubernetes.io/name: cloud-workflow-engine
+        app.kubernetes.io/part-of: cloud-workflow-engine
+        nke.nvidia.com/purpose: nke-auth-dev
+    name: nvke-viewer
+    namespace: nke-clients
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+    labels:
+        app.kubernetes.io/component: api-auth-dev
+        app.kubernetes.io/name: cloud-workflow-engine
+        app.kubernetes.io/part-of: cloud-workflow-engine
+        nke.nvidia.com/purpose: nke-auth-dev
+    name: nvke-norole
+    namespace: nke-clients
+---
+apiVersion: v1
 kind: Namespace
 metadata:
     labels:
@@ -80,6 +102,8 @@ rules:
         - ""
       resourceNames:
         - nke-client
+        - nvke-viewer
+        - nvke-norole
       resources:
         - serviceaccounts/token
       verbs:
