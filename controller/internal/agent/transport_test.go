@@ -7,6 +7,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -31,6 +35,63 @@ func TestUnit_DialRejectsNodeWithNoIP(t *testing.T) {
 			require.Nil(t, conn)
 			require.Nil(t, cleanup)
 			require.ErrorIs(t, err, ErrNoAddress)
+		})
+	}
+}
+
+func TestUnit_DialHostReadsThePublishedMachineAnnotation(t *testing.T) {
+	t.Parallel()
+	const dialKey = "nvke.nvidia.com/agent-dial-address"
+
+	annotationNode := db.Node{Name: "worker-0", IP: "10.0.0.10", NodeAgent: &db.NodeAgentSettings{
+		DialAddress: &db.NodeAgentDialAddress{
+			MachineAnnotation: &db.NodeAgentMachineAnnotationDial{Key: dialKey},
+		},
+	}}
+
+	type parameters struct {
+		node        db.Node
+		annotations map[string]string
+		wantHost    string
+		wantErr     error
+	}
+	tests := map[string]parameters{
+		"published annotation wins over node IP": {
+			node:        annotationNode,
+			annotations: map[string]string{dialKey: "10.90.0.42"},
+			wantHost:    "10.90.0.42",
+		},
+		"missing annotation returns ErrNoAddress": {
+			node:    annotationNode,
+			wantErr: ErrNoAddress,
+		},
+		"default dials node IP": {
+			node:        db.Node{Name: "worker-0", IP: "10.0.0.10"},
+			annotations: map[string]string{dialKey: "10.90.0.42"},
+			wantHost:    "10.0.0.10",
+		},
+	}
+
+	for name, params := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			scheme := runtime.NewScheme()
+			require.NoError(t, clusterv1.AddToScheme(scheme))
+			machine := &clusterv1.Machine{ObjectMeta: metav1.ObjectMeta{
+				Name: "worker-0", Namespace: "nke-system", Annotations: params.annotations,
+			}}
+			transport := &Transport{
+				cfg:      config.Config{ManagementNamespace: "nke-system"},
+				machines: fake.NewClientBuilder().WithScheme(scheme).WithObjects(machine).Build(),
+			}
+
+			host, err := transport.dialHost(t.Context(), params.node)
+			if params.wantErr != nil {
+				require.ErrorIs(t, err, params.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, params.wantHost, host)
 		})
 	}
 }

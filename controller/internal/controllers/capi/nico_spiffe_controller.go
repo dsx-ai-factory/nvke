@@ -63,7 +63,7 @@ func machineIdentityWatchPredicate() predicate.Predicate {
 		// Ignore updates from this controller's own SPIRE agent-path annotation.
 		UpdateFunc: func(e event.UpdateEvent) bool {
 			oldAnnotations, newAnnotations := e.ObjectOld.GetAnnotations(), e.ObjectNew.GetAnnotations()
-			for _, key := range []keys.Key{keys.MachineHostID, keys.MachineSpireAttestationMethod, keys.MachineSpiffeEnabled} {
+			for _, key := range []keys.Key{keys.MachineHostID, keys.MachineSpireAttestationMethod, keys.MachineSpiffeEnabled, keys.MachineAgentTokenSource} {
 				if key.Value(oldAnnotations) != key.Value(newAnnotations) {
 					return true
 				}

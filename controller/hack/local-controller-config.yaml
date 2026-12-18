@@ -76,6 +76,10 @@ nodeAgent:
     subjectTenant: ""
     subjectService: ""
   externalMTLSEnabled: false
+kubeVirtController:
+  enabled: false
+  spiffeIDClassName: ""
+  addressPool: ""
 oidc:
   managementOIDCAuth:
     enabled: false

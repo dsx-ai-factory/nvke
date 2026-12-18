@@ -109,6 +109,9 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 	cfg.NicoControllersEnabled = c.NicoControllersEnabled
 	cfg.BootstrapControllersEnabled = c.BootstrapControllersEnabled
 	cfg.KubeletServingCSRApprovalEnabled = c.KubeletServingCSRApprovalEnabled
+	cfg.KubeVirtController.Enabled = c.KubeVirtController.Enabled
+	cfg.KubeVirtController.SPIFFEIDClassName = c.KubeVirtController.SPIFFEIDClassName
+	cfg.KubeVirtController.AddressPool = c.KubeVirtController.AddressPool
 	cfg.ProfilesDir = c.ProfilesDir
 	cfg.RunbooksDir = c.RunbooksDir
 	cfg.TenantAccessEnabled = c.TenantAccessEnabled

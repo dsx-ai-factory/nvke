@@ -99,6 +99,12 @@ type TLSJWTConfig struct {
 	DSXIdentityExchangeURL string `controllerconfig:"nodeAgent.tlsJWT.dsxIdentityExchangeURL"`
 }
 
+type KubeVirtControllerConfig struct {
+	Enabled           bool   `controllerconfig:"kubeVirtController.enabled"`
+	SPIFFEIDClassName string `controllerconfig:"kubeVirtController.spiffeIDClassName"`
+	AddressPool       string `controllerconfig:"kubeVirtController.addressPool"`
+}
+
 // NodeAgentConfig configures connections to and SPIRE attestation for managed node agents.
 type NodeAgentConfig struct {
 	// Port is the secure port that the NVKE node agent listens on.
@@ -363,6 +369,8 @@ type Config struct {
 	SpireJoinTokenTTL time.Duration `controllerconfig:"spire.joinTokenTTL"`
 
 	NodeAgent NodeAgentConfig `envPrefix:"NODE_AGENT_"`
+
+	KubeVirtController KubeVirtControllerConfig
 
 	// NodeAgentExternalMTLSEnabled selects an externally issued client
 	// certificate as the base transport pinned to newly created nodes instead

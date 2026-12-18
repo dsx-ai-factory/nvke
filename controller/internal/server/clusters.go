@@ -1342,12 +1342,21 @@ func (s *clusterService) applyClusterLevelControlPlaneSpecUpdate(
 	}
 
 	if req.NodeAgentConfig != nil && req.NodeAgentConfig.Authentication != nil {
-		if err := validateNodeAgentAuthentication(req.NodeAgentConfig.Authentication); err != nil {
+		auth := defaultNodeAgentAuthentication(req.NodeAgentConfig.Authentication)
+		if err := validateNodeAgentAuthentication(auth); err != nil {
 			return newBadRequestErrorf("%s", err)
 		}
-		requested := dbNodeAgentAuthenticationFromAPI(req.NodeAgentConfig.Authentication)
-		if !nodeAgentAuthenticationEquivalent(requested, spec.NodeAgentConfig.Authentication) {
+		if !nodeAgentAuthenticationEquivalent(dbNodeAgentAuthenticationFromAPI(auth), spec.NodeAgentConfig.Authentication) {
 			return newBadRequestErrorf("nodeAgentConfig.authentication is set at creation and cannot be changed")
+		}
+	}
+	if req.NodeAgentConfig != nil && req.NodeAgentConfig.DialAddress != nil {
+		dialAddress := defaultNodeAgentDialAddress(req.NodeAgentConfig.DialAddress)
+		if err := validateNodeAgentDialAddress(dialAddress); err != nil {
+			return newBadRequestErrorf("%s", err)
+		}
+		if !nodeAgentDialAddressEquivalent(dbNodeAgentDialAddressFromAPI(dialAddress), spec.NodeAgentConfig.DialAddress) {
+			return newBadRequestErrorf("nodeAgentConfig.dialAddress is set at creation and cannot be changed")
 		}
 	}
 	if req.NodeAgentConfig != nil && req.NodeAgentConfig.Version != nil {
@@ -2023,10 +2032,14 @@ func apiNodeAgentUpgradeFromDB(upgrade *db.NodeAgentUpgrade) *api.NodeAgentUpgra
 
 func apiNodeAgentConfigFromDB(config db.NodeAgentConfig) *api.NodeAgentConfig {
 	authentication := apiNodeAgentAuthenticationFromDB(config.Authentication)
-	if config.Version == "" && authentication == nil {
+	dialAddress := apiNodeAgentDialAddressFromDB(config.DialAddress)
+	if config.Version == "" && authentication == nil && dialAddress == nil {
 		return nil
 	}
-	out := &api.NodeAgentConfig{Authentication: authentication}
+	out := &api.NodeAgentConfig{
+		Authentication: authentication,
+		DialAddress:    dialAddress,
+	}
 	if config.Version != "" {
 		out.Version = &config.Version
 	}

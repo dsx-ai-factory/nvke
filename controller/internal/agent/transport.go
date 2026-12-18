@@ -20,6 +20,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/dsx-ai-factory/nvke/auth/authn"
 
@@ -54,6 +56,7 @@ type Transport struct {
 	// externalClientCertificateNewURN carries the new-form controller URN. It is
 	// optional: nil means every node is dialed with externalClientCertificate.
 	externalClientCertificateNewURN *tls.Certificate
+	machines                        client.Reader
 }
 
 // NewTransport builds the node-agent transport for this deployment. When
@@ -63,6 +66,7 @@ func NewTransport(
 	ctx context.Context,
 	cfg config.Config,
 	trustDomain string,
+	machines client.Reader,
 	logger *slog.Logger,
 ) (*Transport, error) {
 	if logger == nil {
@@ -115,16 +119,42 @@ func NewTransport(
 		logger:                          tlsJWTLogger,
 		externalClientCertificate:       externalClientCertificate,
 		externalClientCertificateNewURN: newURNCertificate,
+		machines:                        machines,
 	}, nil
+}
+
+func (t *Transport) dialHost(ctx context.Context, node db.Node) (string, error) {
+	key := node.MachineAnnotationDialKey()
+	if key == "" {
+		if node.IP == "" {
+			return "", ErrNoAddress
+		}
+		return node.IP, nil
+	}
+	if t.machines == nil {
+		return "", fmt.Errorf("%w: no Machine reader to resolve annotation %s", ErrNoAddress, key)
+	}
+	machine := &clusterv1.Machine{}
+	if err := t.machines.Get(ctx, client.ObjectKey{
+		Namespace: t.cfg.ManagementNamespaceOrDefault(),
+		Name:      node.Name,
+	}, machine); err != nil {
+		return "", fmt.Errorf("failed to read machine %s for the node agent address: %w", node.Name, err)
+	}
+	if host := machine.Annotations[key]; host != "" {
+		return host, nil
+	}
+	return "", ErrNoAddress
 }
 
 // Dial opens a connection to the node's agent and returns it with the cleanup
 // the caller must invoke.
 func (t *Transport) Dial(ctx context.Context, node db.Node) (*grpc.ClientConn, func(), error) {
-	if node.IP == "" {
-		return nil, nil, ErrNoAddress
+	host, err := t.dialHost(ctx, node)
+	if err != nil {
+		return nil, nil, err
 	}
-	endpoint := net.JoinHostPort(node.IP, t.cfg.NodeAgent.Port)
+	endpoint := net.JoinHostPort(host, t.cfg.NodeAgent.Port)
 
 	var closeFuncs []func() error
 	cleanup := func() {

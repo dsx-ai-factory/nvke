@@ -57,6 +57,7 @@ type Config struct {
 	NicoControllersEnabled                   bool                       `json:"nicoControllersEnabled"`
 	BootstrapControllersEnabled              bool                       `json:"bootstrapControllersEnabled"`
 	KubeletServingCSRApprovalEnabled         bool                       `json:"kubeletServingCSRApprovalEnabled"`
+	KubeVirtController                       KubeVirtControllerConfig   `json:"kubeVirtController"`
 	ProfilesDir                              string                     `json:"profilesDir"`
 	RunbooksDir                              string                     `json:"runbooksDir"`
 	TenantAccessEnabled                      bool                       `json:"tenantAccessEnabled"`
@@ -159,6 +160,12 @@ type TLSJWTConfig struct {
 	SubjectService         string   `json:"subjectService"`
 	// CPNodeAgentSubjectTrustDomain is optional: only clusters with external PKI have cluster-scoped agents.
 	CPNodeAgentSubjectTrustDomain string `json:"cpNodeAgentSubjectTrustDomain"`
+}
+
+type KubeVirtControllerConfig struct {
+	Enabled           bool   `json:"enabled"`
+	SPIFFEIDClassName string `json:"spiffeIDClassName"`
+	AddressPool       string `json:"addressPool"`
 }
 
 // OIDCConfig carries the management-plane shared provider and the fleet-wide

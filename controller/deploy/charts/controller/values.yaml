@@ -95,6 +95,13 @@ controllers:
   nico:
     # -- Run controllers that watch NICo infrastructure resources.
     enabled: true
+  kubeVirt:
+    # -- Run the controller that exposes KubeVirt VM node agents and registers their SPIRE identities.
+    enabled: false
+    # -- className of the SPIRE controller manager that issues DSX identities to VMs.
+    spiffeIDClassName: ""
+    # -- MetalLB address pool for VM node agent Services. Must be reachable from the controller.
+    addressPool: ""
 
 kubeVip:
   # -- Optional local kube-vip ASN. Override to match the site's tenant-host ASN policy.
@@ -461,6 +468,9 @@ capi:
     # launchlayermachinetemplates). Only applies when `create` is true.
     # Keep it true while CAPLL's CRDs are installed.
     launchLayer: true
+    # -- Grant RBAC for CAPK's CRDs and the per-VM Services and ClusterSPIFFEIDs.
+    # Only applies when `create` is true.
+    kubeVirt: false
 
 kubeadm:
   # -- OCI registry kubeadm uses for control-plane component images.

@@ -15,6 +15,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/api"
 	"github.com/dsx-ai-factory/nvke/controller/internal/constants"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
+	"github.com/dsx-ai-factory/nvke/controller/internal/keys"
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
 
@@ -133,6 +134,70 @@ func TestNodeAgentTokenSourceDefaultResentIsNotAChange(t *testing.T) {
 
 	req = &api.UpdateClusterControlPlaneConfig{NodeAgentConfig: &api.NodeAgentConfig{
 		Authentication: nodeAgentMetadataServiceAPI(nil),
+	}}
+	err := service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, req, &spec)
+	require.ErrorContains(t, err, "set at creation and cannot be changed")
+}
+
+func TestNodeAgentDialAddressCannotBeChangedByAnUpdate(t *testing.T) {
+	service := clusterService{}
+	ctx := context.Background()
+	defaultKey := keys.MachineAgentDialAddress.String()
+	spec := db.ControlPlaneConfigSpec{
+		NodeAgentConfig: db.NodeAgentConfig{
+			DialAddress: &db.NodeAgentDialAddress{
+				MachineAnnotation: &db.NodeAgentMachineAnnotationDial{Key: defaultKey},
+			},
+		},
+	}
+	cluster := db.Cluster{}
+
+	same := &api.UpdateClusterControlPlaneConfig{NodeAgentConfig: &api.NodeAgentConfig{
+		DialAddress: &api.NodeAgentDialAddress{MachineAnnotation: &api.NodeAgentMachineAnnotationDial{}},
+	}}
+	require.NoError(t, service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, same, &spec))
+	require.Equal(t, defaultKey, spec.NodeAgentConfig.NodeAgentSettings().MachineAnnotationDialKey())
+
+	toNodeIP := &api.UpdateClusterControlPlaneConfig{NodeAgentConfig: &api.NodeAgentConfig{
+		DialAddress: &api.NodeAgentDialAddress{MachineAddress: &api.NodeAgentMachineAddressDial{}},
+	}}
+	err := service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, toNodeIP, &spec)
+	require.ErrorContains(t, err, "set at creation and cannot be changed")
+
+	otherKey := &api.UpdateClusterControlPlaneConfig{NodeAgentConfig: &api.NodeAgentConfig{
+		DialAddress: &api.NodeAgentDialAddress{MachineAnnotation: &api.NodeAgentMachineAnnotationDial{Key: ptr.To("example.org/dial")}},
+	}}
+	err = service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, otherKey, &spec)
+	require.ErrorContains(t, err, "set at creation and cannot be changed")
+
+	both := &api.UpdateClusterControlPlaneConfig{NodeAgentConfig: &api.NodeAgentConfig{
+		DialAddress: &api.NodeAgentDialAddress{
+			MachineAddress:    &api.NodeAgentMachineAddressDial{},
+			MachineAnnotation: &api.NodeAgentMachineAnnotationDial{},
+		},
+	}}
+	err = service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, both, &spec)
+	require.ErrorContains(t, err, ErrNodeAgentDialAddressNotExclusive.Error())
+}
+
+func TestNodeAgentDialAddressDefaultResentIsNotAChange(t *testing.T) {
+	service := clusterService{nodeAgentUpdateMethod: "apt"}
+	ctx := context.Background()
+	spec := db.ControlPlaneConfigSpec{}
+	cluster := db.Cluster{}
+
+	version := "v1.2.3"
+	req := &api.UpdateClusterControlPlaneConfig{
+		NodeAgentConfig: &api.NodeAgentConfig{
+			DialAddress: &api.NodeAgentDialAddress{MachineAddress: &api.NodeAgentMachineAddressDial{}},
+			Version:     &version,
+		},
+	}
+	require.NoError(t, service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, req, &spec))
+	require.Equal(t, "v1.2.3", spec.NodeAgentConfig.Version)
+
+	req = &api.UpdateClusterControlPlaneConfig{NodeAgentConfig: &api.NodeAgentConfig{
+		DialAddress: &api.NodeAgentDialAddress{MachineAnnotation: &api.NodeAgentMachineAnnotationDial{}},
 	}}
 	err := service.applyClusterLevelControlPlaneSpecUpdate(ctx, &cluster, req, &spec)
 	require.ErrorContains(t, err, "set at creation and cannot be changed")

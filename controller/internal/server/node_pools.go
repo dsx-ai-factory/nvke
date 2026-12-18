@@ -275,7 +275,7 @@ func (s *nodePoolService) validateCreateNodePoolRequest(cluster db.Cluster, req 
 	}
 
 	if req.NodeAgentConfig != nil {
-		if err := validateNodeAgentAuthentication(req.NodeAgentConfig.Authentication); err != nil {
+		if err := validateNodeAgentSettings(defaultNodeAgentSettings(req.NodeAgentConfig)); err != nil {
 			return newBadRequestErrorf("%s", err)
 		}
 	}
@@ -1204,6 +1204,11 @@ func dbNodePoolFromAPI(
 		teleportEnabled = *req.TeleportEnabled
 	}
 
+	var nodeAgent *db.NodeAgentSettings
+	if req.NodeAgentConfig != nil {
+		nodeAgent = dbNodeAgentSettingsFromAPI(defaultNodeAgentSettings(req.NodeAgentConfig))
+	}
+
 	nodePool := db.NodePool{
 		ID:                   nodePoolID,
 		ClusterID:            req.ClusterID,
@@ -1229,7 +1234,7 @@ func dbNodePoolFromAPI(
 		TeleportEnabled:             teleportEnabled,
 		MachineAnnotations:          db.CloneStringMap(req.MachineAnnotations),
 		MachineLabels:               db.CloneStringMap(req.MachineLabels),
-		NodeAgent:                   dbNodeAgentSettingsFromAPI(req.NodeAgentConfig),
+		NodeAgent:                   nodeAgent,
 	}
 
 	switch {
