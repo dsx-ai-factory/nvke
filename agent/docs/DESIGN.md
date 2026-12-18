@@ -392,7 +392,8 @@ Defined in `pkg/agent/proto/node_agent.proto`. Grouped conceptually:
 - **Init:** either full `initConfig` YAML (`kubeadm init --config`) or CLI flags
   built from `podNetworkCidr`/`controlPlaneEndpoint`/`serviceCidr`/certSANs; pins
   `--kubernetes-version` (request field → kubeadm binary version). `--upload-certs`
-  unless `relay_shared_material` is set. Parses CP + worker
+  unless `relay_shared_material` is set
+  ([shared material](../../controller/docs/shared-material.md)). Parses CP + worker
   join strings from output into state. Optionally runs legacy in-init CNI (see
   9.2). Disables kubelet self-registration on success.
 - **Join:** role inferred from `--control-plane` / `controlPlane:` in config. Writes
