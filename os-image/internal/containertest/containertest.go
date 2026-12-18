@@ -28,6 +28,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -44,13 +45,46 @@ import (
 // EnvRuntime names the environment variable that turns the container tier on.
 const EnvRuntime = "NVKE_OS_CONTAINER_RUNTIME"
 
-// Bases are the Ubuntu images the container tests run against, pinned by
-// digest: ToolImage installs from the snapshot in packer/variables.pkr.hcl,
-// and apt will not downgrade a base package that is newer than the snapshot.
-// Move a digest only together with that snapshot.
-var Bases = []string{
-	"docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391", // noble-20261120.1
-	"docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd", // resolute-20261123
+//go:embed bases/Dockerfile
+var baseDockerfile string
+
+// Bases are the digest-pinned Ubuntu images used by the container tests.
+var Bases = mustParseBases(baseDockerfile)
+
+func mustParseBases(dockerfile string) []string {
+	bases, err := parseBases(dockerfile)
+	if err != nil {
+		panic(err)
+	}
+	return bases
+}
+
+// parseBases reads the pins-only Dockerfile, not general Dockerfile syntax.
+func parseBases(dockerfile string) ([]string, error) {
+	var bases []string
+	for i, line := range strings.Split(dockerfile, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 4 || fields[0] != "FROM" || fields[2] != "AS" {
+			return nil, fmt.Errorf("bases/Dockerfile:%d: want FROM <image:tag@sha256:digest> AS <name>", i+1)
+		}
+		ref, digest, pinned := strings.Cut(fields[1], "@sha256:")
+		_, tag, tagged := strings.Cut(BaseName(ref), ":")
+		if !pinned || !tagged || tag == "" || len(digest) != 64 || strings.ToLower(digest) != digest {
+			return nil, fmt.Errorf("bases/Dockerfile:%d: image %q must have a tag and SHA-256 digest", i+1, fields[1])
+		}
+		if _, err := hex.DecodeString(digest); err != nil {
+			return nil, fmt.Errorf("bases/Dockerfile:%d: invalid SHA-256 digest: %w", i+1, err)
+		}
+		bases = append(bases, fields[1])
+	}
+	if len(bases) == 0 {
+		return nil, errors.New("bases/Dockerfile: no image pins")
+	}
+	return bases, nil
 }
 
 // BaseName is base without its registry path or digest, e.g. ubuntu:24.04,
