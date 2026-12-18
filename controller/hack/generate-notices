@@ -52,7 +52,8 @@ OUTPUT="${OUTPUT:-${MODULE_ROOT}/THIRD_PARTY_NOTICES.md}"
 # and the SPIFFE JWT exec-auth plugin that the controller image builds from the
 # module pinned by the `tool` directive in go.mod.
 # nico-sim and nico-simctl are development tooling and are not distributed.
-# PACKAGES entries are relative to this module.
+# PACKAGES entries are relative to this module, or an absolute module path for a
+# package built from a `tool` directive.
 read -r -a PACKAGES <<< "${PACKAGES:-./cmd/worker ../cluster-api-provider-provisioned/cmd/manager github.com/spiffe/k8s-spiffe-workload-jwt-exec-auth/cmd}"
 
 # What the header says the file covers. cli and os-image share this script and

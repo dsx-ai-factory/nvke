@@ -18,8 +18,7 @@
 # resolve an `ARG ..._IMAGE=` default, and a `FROM ${VAR}` is invisible to it
 # either way. So of the bases this script enforces:
 #
-#   controller/Dockerfile   SPIFFE jwt-exec-auth  direct FROM  Dependabot bumps it
-#                           golang, distroless    via ARG      base-image-update.sh
+#   controller/Dockerfile   golang, distroless    via ARG      base-image-update.sh
 #   cluster-api-provider-provisioned/Dockerfile
 #                           golang, alpine        via ARG      base-image-update.sh
 #
