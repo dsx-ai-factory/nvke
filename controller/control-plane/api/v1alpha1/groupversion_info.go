@@ -5,8 +5,7 @@
 // control-plane provider.
 //
 // NVKEControlPlane is the custom resource a Cluster references through
-// spec.controlPlaneRef. This package is the generate scaffolding for the CRD:
-// empty spec, no reconciler.
+// spec.controlPlaneRef.
 //
 // This package must not import controller/internal. It stays extractable.
 // +kubebuilder:object:generate=true
