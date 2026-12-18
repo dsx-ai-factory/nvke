@@ -1357,7 +1357,10 @@ branches, `main`, twice a day, and on demand. The lane is advisory.
 | Teardown | The cluster's role and policy disappear after deletion. |
 | OpenSSL client | `s_client` succeeds with `-partial_chain` and reports missing issuer code 2 or 20 without it. |
 
+These scenarios require fresh clusters and reject `lifecycle.reuseCluster`.
 The fault scenarios run serially because they seal the shared test backend.
+They require `NVKE_E2E_EXTERNAL_PKI_OUTAGE=true` before setup. The dedicated
+CI lane sets this flag automatically. Other lanes leave it off.
 The server keeps its data in memory, so the tests seal it instead of restarting
 it. Cleanup unseals it with its dev-mode key before cluster deletion. Credentials
 travel through stdin and are excluded from test output.
@@ -1367,8 +1370,8 @@ Agent tests separately cover a retry after partial issuance and reuse of saved
 responses. This CAPD lane does not qualify NVault infrastructure or hardware.
 
 ```bash
-ginkgo run -v --label-filter="external-pki" ./test/e2e
-ginkgo run -v --label-filter="external-pki-outage" ./test/e2e
+NVKE_E2E_EXTERNAL_PKI_OUTAGE=true ginkgo run -v --label-filter="external-pki" ./test/e2e
+NVKE_E2E_EXTERNAL_PKI_OUTAGE=true ginkgo run -v --label-filter="external-pki-outage" ./test/e2e
 ```
 
 ## Brownfield OIDC enablement e2e

@@ -206,6 +206,7 @@ func validateExternalPKIOfflineRenewal(test *tenantTest) {
 		if controlPlaneNodeCount(test.spec) != 1 {
 			Skip("the single-control-plane row covers this scenario")
 		}
+		requireExternalPKIOutage()
 		bao := expectSucceed(newOpenBao(ctx, test))
 		root := expectSucceed(bao.rootCertificate(ctx))
 		nodes := expectSucceed(test.nvke.ListClusterNodesByControlPlane(ctx, test.cluster.ID, true))
@@ -257,12 +258,20 @@ func validateExternalPKIOfflineRenewal(test *tenantTest) {
 			if err != nil {
 				return err
 			}
-			for component, id := range beforeIDs {
-				if afterIDs[component] == id {
-					return fmt.Errorf("component %s did not restart", component)
-				}
-			}
-			return nil
+			return checkExternalPKIRestarts(beforeIDs, afterIDs)
 		}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
 	}, Label("external-pki"), NodeTimeout(25*time.Minute))
+}
+
+func checkExternalPKIRestarts(before, after map[string]string) error {
+	for component, id := range before {
+		current, ok := after[component]
+		if !ok || current == "" {
+			return fmt.Errorf("component %s has no running container after renewal", component)
+		}
+		if current == id {
+			return fmt.Errorf("component %s did not restart", component)
+		}
+	}
+	return nil
 }

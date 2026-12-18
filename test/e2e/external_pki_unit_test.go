@@ -230,3 +230,48 @@ func TestClusterAgentJWT(t *testing.T) {
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "malformed credential response")
 }
+
+func TestExternalPKIFixturesRequireFreshClusters(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		pkiFixture bool
+		reuse      string
+		wantErr    bool
+	}{
+		{name: "fresh PKI fixture", pkiFixture: true},
+		{name: "reused PKI fixture", pkiFixture: true, reuse: "existing", wantErr: true},
+		{name: "ordinary fixture may reuse", reuse: "existing"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateExternalPKIReuse(tt.pkiFixture, tt.reuse)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "lifecycle.reuseCluster is unsupported")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestExternalPKIRestartsRequireOriginalComponents(t *testing.T) {
+	before := map[string]string{"etcd/node-a": "old"}
+	for _, tt := range []struct {
+		name    string
+		after   map[string]string
+		wantErr string
+	}{
+		{name: "same component restarted", after: map[string]string{"etcd/node-a": "new"}},
+		{name: "replacement node is not the original component", after: map[string]string{"etcd/node-b": "new"}, wantErr: "has no running container"},
+		{name: "empty container ID", after: map[string]string{"etcd/node-a": ""}, wantErr: "has no running container"},
+		{name: "original container still running", after: map[string]string{"etcd/node-a": "old"}, wantErr: "did not restart"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkExternalPKIRestarts(before, tt.after)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}

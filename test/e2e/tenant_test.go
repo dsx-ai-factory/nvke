@@ -1459,6 +1459,7 @@ func (t *tenantTest) initCluster(ctx context.Context, b testSpec) {
 	// flag goes through `nvkectl create cluster`. validateNvkectlPostCreate checks it.
 	t.spec.EnableCPNodeRecycling = b.createVia == clientNvkectl
 	Expect(validateCAPDFailureDomainReuse(t.spec, b.validate.controlPlaneController, t.cfg.Lifecycle.ReuseCluster)).To(Succeed())
+	Expect(validateExternalPKIReuse(b.validate.externalPKI || b.validate.defaultPKI, t.cfg.Lifecycle.ReuseCluster)).To(Succeed())
 	if b.validate.controlPlaneController && t.spec.Backend == nvke.BackendCAPD {
 		Expect(t.spec.CAPDFailureDomains).NotTo(BeEmpty(), "CAPD control-plane-controller rows must advertise failure domains")
 	}

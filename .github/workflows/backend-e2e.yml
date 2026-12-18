@@ -131,6 +131,8 @@ jobs:
       # bitnamicharts anonymously.
       NKE_E2E_DOCKERHUB_MIRROR: mirror.gcr.io
       NKE_E2E_LABEL_FILTER: ${{ inputs.label-filter }}
+      # Only this lane owns a disposable PKI backend that fault specs may seal.
+      NVKE_E2E_EXTERNAL_PKI_OUTAGE: ${{ inputs.backend == 'capd-external-pki' && 'true' || 'false' }}
       NKE_E2E_PROVIDERS: ${{ inputs.providers }}
       NKE_E2E_REQUIRE_AUTHN: ${{ inputs.require-authn }}
       NKE_E2E_NVKECTL_SMOKE: ${{ inputs.nvkectl-smoke }}

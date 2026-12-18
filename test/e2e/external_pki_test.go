@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -634,11 +635,32 @@ func validateExternalPKIPostDelete(test *tenantTest) {
 	}, Label("external-pki"), NodeTimeout(3*time.Minute))
 }
 
+// externalPKIOutageEnv permits sealing the disposable backend. The dedicated CI
+// lane enables it automatically; other runs must opt in before any setup.
+const externalPKIOutageEnv = "NVKE_E2E_EXTERNAL_PKI_OUTAGE"
+
+func requireExternalPKIOutage() {
+	GinkgoHelper()
+	if os.Getenv(externalPKIOutageEnv) != "true" {
+		Skip("set " + externalPKIOutageEnv + "=true to permit sealing the disposable test backend")
+	}
+}
+
+// Each PKI row creates its own signer and pinned parameters. Reusing a cluster
+// can select the wrong signer or a TTL that differs from the live configuration.
+func validateExternalPKIReuse(pkiFixture bool, reuseCluster string) error {
+	if pkiFixture && reuseCluster != "" {
+		return errors.New("lifecycle.reuseCluster is unsupported for external-PKI fixtures because the signer and pinned signing parameters require a fresh cluster")
+	}
+	return nil
+}
+
 // Seal before the create request so the failure cannot race initial signing.
 // The same cluster must recover through the controller's retry path, and the
 // backend must contain exactly the three installed intermediates afterwards.
 var _ = Describe("External PKI creation while Vault is unavailable", Serial, Label("external-pki", "external-pki-outage"), func() {
 	It("retries creation without self-signed fallback or extra intermediates", func(ctx context.Context) {
+		requireExternalPKIOutage()
 		test := expectSucceed(setupTenantTest(ctx, expectSucceed(configuredManagement()), nvke.Options{
 			Provision: 20 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second,
 		}))
@@ -670,6 +692,13 @@ var _ = Describe("External PKI creation while Vault is unavailable", Serial, Lab
 			return cluster.Conditions.Provisioned.Message
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).WithPolling(time.Second).Should(Satisfy(vaultUnavailable))
 		Consistently(func(ctx context.Context) error {
+			sealed, err := bao.sealed(ctx)
+			if err != nil {
+				return err
+			}
+			if !sealed {
+				return errors.New("Vault became unsealed during the outage hold")
+			}
 			cluster, err := test.nvke.GetCluster(ctx, test.cluster.ID)
 			if err != nil {
 				return err
