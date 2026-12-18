@@ -34,7 +34,7 @@ We will have the reconciler set a specific reason on `ClusterReconciled` in plac
 - **Cluster-service cluster errors:** are matched by their new reason on `ClusterReconciled`.
 - **Node-pool errors:** are mapped one line at a time, with the reconciler naming the pool on every line.
 - **NVKE controller progress messages:** are matched by phrase.
-- **NVKE controller 4xx errors:** are handled by status and message pattern, with validation in the cluster service where possible and masking otherwise. Errors that need a control-plane virtual IP (VIP) show the NVKE controller's text, without the wrapper and the HTTP prefix, until the infrastructure no longer needs a VIP.
+- **NVKE controller 4xx errors:** are handled by status and message pattern, with validation in the cluster service where possible and masking otherwise. Errors that need a control-plane virtual IP (VIP) have no catalog entry, so they follow the unmatched-message setting until the infrastructure no longer needs a VIP.
 
 The [design](../../../docs/design/tenant-condition-public-view.md) has the matching rules and the message catalog.
 

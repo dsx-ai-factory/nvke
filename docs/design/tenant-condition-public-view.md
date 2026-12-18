@@ -68,7 +68,7 @@ tenantAPI:
     - --public-conditions=hide-unmatched
 ```
 
-Choose the value by how much of the service's internal workings the deployment's tenants may see. Leave it unset when they may see everything. Use `expose-unmatched` when they should get the public view but may still see internal details in messages the catalog doesn't cover. Use `hide-unmatched` when they must see no internal details. The one exception, in both public views, is errors that need a control-plane virtual IP (VIP): they show the NVKE controller's text until the infrastructure no longer needs a VIP (see [NVKE controller 4xx errors](#nvke-controller-4xx-errors)).
+Choose the value by how much of the service's internal workings the deployment's tenants may see. Leave it unset when they may see everything. Use `expose-unmatched` when they should get the public view but may still see internal details in messages the catalog doesn't cover. Use `hide-unmatched` when they must see no internal details.
 
 Only the tenant API takes the flag. The operator API serves release, control-plane class and node-profile resources only, not `NVKECluster`.
 
@@ -176,7 +176,7 @@ A message that no entry matches depends on the flag:
 
   The NVKE controller's own text is unchanged and may still contain internal details.
 
-NVKE controller 4xx errors don't reach this fallback: each has its own handling.
+NVKE controller 4xx errors don't reach this fallback, except those that need a control-plane virtual IP (VIP) (see [NVKE controller 4xx errors](#nvke-controller-4xx-errors)).
 
 ## ControlPlaneUpdating
 
@@ -204,7 +204,7 @@ Each known 4xx error is handled in one of these ways:
 | CRD validation | The input breaks an existing CRD rule; this design adds none (see [Open questions](#open-questions)) | The create or update response | Not involved: the error is shown as it is |
 | Reconciler validation | The input can be checked against other objects before calling the NVKE controller; the reconciler records a terminal error and stops retrying | `Synced` and `Ready` | Mapped through the catalog |
 | Catalog mapping | Only the NVKE controller can detect the error, from its own state | `Synced` and `Ready` | Mapped through the catalog, without the reconciler's wrapper and the HTTP prefix |
-| Shown without internal layers | The error needs a control-plane VIP, until the infrastructure no longer needs one | `Synced` and `Ready` | The NVKE controller's text, without the reconciler's wrapper and the HTTP prefix |
+| Unmatched-message setting | The error needs a control-plane VIP, until the infrastructure no longer needs one | `Synced` and `Ready` | No catalog entry: a generic message with `hide-unmatched`, or the NVKE controller's text without the reconciler's wrapper and the HTTP prefix with `expose-unmatched` |
 
 The next table records each case.
 
@@ -219,7 +219,7 @@ The next table records each case.
 | A change while an operator operation holds the cluster (409) | Masked: "The change can't be applied yet because maintenance is in progress on this cluster. It is retried automatically. If it doesn't resolve, contact your operator for support." The reconciler waits instead of calling while the NVKE controller reports an update in progress |
 | Upgrade blocked by node pools on an older version | Masked: "The upgrade can't be applied because some node pools run a Kubernetes version that is too old. Contact your operator for support." |
 | An upgrade already in progress | Masked: "An upgrade is already in progress. The new version is applied after it finishes. It is retried automatically. If it doesn't resolve, contact your operator for support." |
-| Errors that need a control-plane VIP: more than one control-plane replica, a Kubernetes upgrade, or replacing control-plane nodes | The NVKE controller's text as it is, without the reconciler's wrapping and the HTTP prefix, until the infrastructure no longer needs a VIP. These entries are removed then |
+| Errors that need a control-plane VIP: more than one control-plane replica, a Kubernetes upgrade, or replacing control-plane nodes | No catalog entry, so the unmatched-message setting applies: a generic message with `hide-unmatched`, or the NVKE controller's text without the reconciler's wrapping and the HTTP prefix with `expose-unmatched`. Entries may be added once the infrastructure no longer needs a VIP |
 
 Other 4xx errors can't be reached through the cluster service: it never sends the fields involved, or it checks first. Any that do arrive, and any 5xx, timeout or unreadable response, get the temporary-error message.
 
