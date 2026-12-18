@@ -64,6 +64,10 @@ func TestInitControlPlaneRefusesUnsafeState(t *testing.T) {
 		{"worker credentials", func(t *testing.T, s *NodeAgentServer, _ *pb.InitControlPlaneRequest) {
 			writeSeedTestFile(t, s, "/etc/kubernetes/kubelet.conf", "fixture")
 		}, codes.FailedPrecondition, "kubelet credential"},
+		{"registered host has an isolated kubelet drop-in", func(t *testing.T, s *NodeAgentServer, req *pb.InitControlPlaneRequest) {
+			req.Bootstrap.Cluster.Mode = pb.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_REGISTERED
+			writeSeedTestFile(t, s, isolatedKubeletDropInPath, "fixture")
+		}, codes.FailedPrecondition, "reset the isolated kubelet"},
 		{"legacy init pending", func(_ *testing.T, s *NodeAgentServer, _ *pb.InitControlPlaneRequest) {
 			s.NodeStatus = &NodeStatus{Phase: InitPhase, Status: PendingStatus}
 		}, codes.FailedPrecondition, "legacy kubeadm bootstrap is pending"},
@@ -97,6 +101,21 @@ func (r *seedRunner) Run(cmd string, args []string, _ *nvkeutils.CommandOptions)
 }
 
 func TestInitControlPlaneStartsOnceAndReportsMember(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		registered bool
+	}{
+		{name: "isolated kubelet"},
+		{name: "registered kubelet", registered: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testInitControlPlaneStartsOnceAndReportsMember(t, tc.registered)
+		})
+	}
+}
+
+func testInitControlPlaneStartsOnceAndReportsMember(t *testing.T, registered bool) {
+	t.Helper()
 	s := newKubeadmFileTestServer(t)
 	s.etcdClient = &fakeEtcdMemberClient{localID: 0xabc1, leaderID: 0xabc1}
 	persister := &recordingPersister{}
@@ -128,19 +147,29 @@ func TestInitControlPlaneStartsOnceAndReportsMember(t *testing.T) {
 	}}
 
 	req := seedInitRequest()
+	if registered {
+		req.Bootstrap.Cluster.Mode = pb.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_REGISTERED
+	}
 	req.Bootstrap.Cluster.SkipKubeProxy = true
 	req.Bootstrap.ApiEncryption = &pb.ControlPlaneAPIEncryption{Key: testKey1, KeyName: "key-1", Resources: []string{"secrets"}}
 	started, err := s.InitControlPlane(t.Context(), req)
 	require.NoError(t, err)
 	require.Equal(t, pb.NodeAgentOperationPhase_NODE_AGENT_OPERATION_PHASE_RUNNING, started.GetOperation().GetPhase())
 	ctx := t.Context()
-	for _, want := range []command{
+	expected := []command{
 		{"systemctl", []string{"daemon-reload"}},
 		{"kubeadm", []string{
 			"init", "--config", s.resolveFilePath(controlPlaneBootstrapConfigPath),
 			"--skip-phases=kubeconfig/kubelet,mark-control-plane,kubelet-finalize,upload-certs,show-join-command,addon/kube-proxy",
 		}},
-	} {
+	}
+	if registered {
+		expected = []command{{"kubeadm", []string{
+			"init", "--config", s.resolveFilePath(controlPlaneBootstrapConfigPath),
+			"--skip-phases=upload-certs,show-join-command,addon/kube-proxy",
+		}}}
+	}
+	for _, want := range expected {
 		select {
 		case got := <-calls:
 			require.Equal(t, want, got)
@@ -152,9 +181,13 @@ func TestInitControlPlaneStartsOnceAndReportsMember(t *testing.T) {
 	owner, err := pkidir.Owner(s.resolveFilePath(kubeadmPKIDir))
 	require.NoError(t, err)
 	require.Equal(t, seedTestClusterID, owner)
-	dropIn, err := os.ReadFile(s.resolveFilePath(isolatedKubeletDropInPath))
-	require.NoError(t, err)
-	require.Contains(t, string(dropIn), "KUBELET_KUBECONFIG_ARGS=")
+	if registered {
+		require.NoFileExists(t, s.resolveFilePath(isolatedKubeletDropInPath))
+	} else {
+		dropIn, err := os.ReadFile(s.resolveFilePath(isolatedKubeletDropInPath))
+		require.NoError(t, err)
+		require.Contains(t, string(dropIn), "KUBELET_KUBECONFIG_ARGS=")
+	}
 	info, err := os.Stat(s.resolveFilePath(controlPlaneBootstrapConfigPath))
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
@@ -164,6 +197,12 @@ func TestInitControlPlaneStartsOnceAndReportsMember(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "kubeadm-init", poll.GetOperation().GetStep())
 	conflict := seedInitRequest()
+	if !registered {
+		conflict.Bootstrap.Cluster.Mode = pb.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_REGISTERED
+	}
+	_, err = s.InitControlPlane(ctx, conflict)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	conflict.Bootstrap.Cluster.Mode = req.Bootstrap.Cluster.Mode
 	conflict.Bootstrap.Host.Name = "other-seed"
 	_, err = s.InitControlPlane(ctx, conflict)
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))

@@ -153,7 +153,7 @@ func (n *NodeAgentServer) beginNodeAgentOperation(spec nodeAgentOperationSpec) (
 		}
 		if spec.MarkInterrupted {
 			existing.Phase = NodeAgentOperationPhaseFailed
-			existing.ErrorMessage = "agent restarted during the operation; inspect the local control plane before retrying"
+			existing.ErrorMessage = "agent restarted during the operation; inspect the host state before retrying"
 			existing.Interrupted = true
 			statusCopy := n.nodeStatusSnapshotLocked()
 			statusCopy.NodeAgentOperations[existing.ID] = existing

@@ -32,9 +32,57 @@ const (
 	initControlPlaneOperation       = "init-control-plane"
 	controlPlaneBootstrapConfigPath = NVKEDir + "/control-plane-bootstrap/kubeadm.yaml"
 	isolatedKubeletDropInPath       = "/etc/systemd/system/kubelet.service.d/20-nvke-isolated.conf"
+	kubeadmPhaseMarkControlPlane    = "mark-control-plane"
+	kubeadmPhaseKubeletFinalize     = "kubelet-finalize"
+	controlPlaneBootstrapRunning    = "control-plane bootstrap is running"
 )
 
-// InitControlPlane starts or reports the recorded state of an isolated seed initialization.
+type controlPlaneKubeadmPlan struct {
+	initSkipPhases    []string
+	joinPreparePhases [][]string
+	joinStartPhases   [][]string
+	joinFinishPhases  [][]string
+	registered        bool
+}
+
+func newControlPlaneKubeadmPlan(cluster *pb.ControlPlaneCluster) controlPlaneKubeadmPlan {
+	plan := controlPlaneKubeadmPlan{
+		initSkipPhases: []string{"upload-certs", "show-join-command"},
+		joinPreparePhases: [][]string{
+			{kubeadmPhaseCerts, kubeadmPhaseAll},
+			{kubeadmPhaseKubeconfig, "admin"},
+			{kubeadmPhaseKubeconfig, "controller-manager"},
+			{kubeadmPhaseKubeconfig, "scheduler"},
+		},
+		joinStartPhases: [][]string{{"etcd", "local"}, {"control-plane", kubeadmPhaseAll}},
+		registered:      cluster.GetMode() == pb.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_REGISTERED,
+	}
+	// Seed init retains the kubeadm ConfigMap and token phases needed by workers.
+	if plan.registered {
+		// Create the kubelet credentials only after etcd admits the join. A
+		// failed learner add leaves the host eligible for another attempt.
+		plan.joinStartPhases = append(plan.joinStartPhases, []string{kubeadmPhaseKubeconfig, "kubelet"})
+		plan.joinFinishPhases = [][]string{{kubeadmPhaseMarkControlPlane}, {kubeadmPhaseKubeletFinalize, kubeadmPhaseAll}}
+	} else {
+		plan.initSkipPhases = append([]string{"kubeconfig/kubelet", kubeadmPhaseMarkControlPlane, kubeadmPhaseKubeletFinalize}, plan.initSkipPhases...)
+	}
+	plan.joinStartPhases = append(plan.joinStartPhases, []string{"kubelet-start"})
+	if cluster.GetSkipKubeProxy() {
+		plan.initSkipPhases = append(plan.initSkipPhases, "addon/kube-proxy")
+	}
+	return plan
+}
+
+func (p controlPlaneKubeadmPlan) operationTarget(clusterID, host string) string {
+	target := clusterID + "/" + host
+	if p.registered {
+		// Keep existing isolated attempts pollable under their original target.
+		return target + "/registered"
+	}
+	return target
+}
+
+// InitControlPlane starts or reports the recorded state of a seed initialization.
 func (s *NodeAgentServer) InitControlPlane(ctx context.Context, req *pb.InitControlPlaneRequest) (*pb.InitControlPlaneResponse, error) {
 	defer logRPCSpan(ctx, "InitControlPlane")()
 
@@ -47,21 +95,22 @@ func (s *NodeAgentServer) InitControlPlane(ctx context.Context, req *pb.InitCont
 	s.controlPlaneBootstrapMu.Lock()
 	defer s.controlPlaneBootstrapMu.Unlock()
 
+	plan := newControlPlaneKubeadmPlan(bootstrap.GetCluster())
 	var artifacts *kubeadmconfig.BootstrapArtifacts
 	spec := nodeAgentOperationSpec{
 		ID:              req.GetOperationId(),
 		Type:            initControlPlaneOperation,
-		Target:          clusterID + "/" + host,
+		Target:          plan.operationTarget(clusterID, host),
 		MarkInterrupted: true,
 		Preflight: func() error {
 			rendered, err := kubeadmconfig.RenderControlPlaneBootstrap(bootstrap)
 			if err != nil {
-				return status.Errorf(codes.InvalidArgument, "rendering isolated control-plane configuration: %v", err)
+				return status.Errorf(codes.InvalidArgument, "rendering control-plane configuration: %v", err)
 			}
 			if err := validateControlPlaneBootstrapEncryption(bootstrap.GetApiEncryption()); err != nil {
 				return status.Errorf(codes.InvalidArgument, "invalid API encryption configuration: %v", err)
 			}
-			if err := s.claimSeedPKI(clusterID); err != nil {
+			if err := s.claimSeedPKI(clusterID, plan.registered); err != nil {
 				return err
 			}
 			artifacts = rendered
@@ -69,7 +118,7 @@ func (s *NodeAgentServer) InitControlPlane(ctx context.Context, req *pb.InitCont
 		},
 	}
 	op, err := s.startNodeAgentOperation(spec, func(ctx context.Context, progress nodeAgentOperationProgress) error {
-		return s.runControlPlaneInit(ctx, artifacts, bootstrap, progress)
+		return s.runControlPlaneInit(ctx, artifacts, bootstrap, plan, progress)
 	})
 	if err != nil {
 		return nil, err
@@ -107,9 +156,9 @@ func controlPlaneBootstrapFailure(op NodeAgentOperation) pb.ControlPlaneBootstra
 	}
 }
 
-func (s *NodeAgentServer) checkControlPlaneBootstrapAdmission() error {
+func (s *NodeAgentServer) checkControlPlaneBootstrapAdmission(registered bool) error {
 	if s.controlPlaneBootstrapInProgress() {
-		return status.Error(codes.FailedPrecondition, "isolated control-plane bootstrap is running")
+		return status.Error(codes.FailedPrecondition, controlPlaneBootstrapRunning)
 	}
 	s.mu.Lock()
 	kubeadmPending := s.NodeStatus.Status == PendingStatus &&
@@ -117,6 +166,12 @@ func (s *NodeAgentServer) checkControlPlaneBootstrapAdmission() error {
 	s.mu.Unlock()
 	if kubeadmPending {
 		return status.Error(codes.FailedPrecondition, "legacy kubeadm bootstrap is pending")
+	}
+
+	if registered {
+		if err := s.checkKubeletRegistration(); err != nil {
+			return err
+		}
 	}
 
 	for _, path := range []string{"/etc/kubernetes/kubelet.conf", "/etc/kubernetes/bootstrap-kubelet.conf"} {
@@ -139,8 +194,8 @@ func (s *NodeAgentServer) controlPlanePKIDirectory() (string, error) {
 	return pkiDir, nil
 }
 
-func (s *NodeAgentServer) claimSeedPKI(clusterID string) error {
-	if err := s.checkControlPlaneBootstrapAdmission(); err != nil {
+func (s *NodeAgentServer) claimSeedPKI(clusterID string, registered bool) error {
+	if err := s.checkControlPlaneBootstrapAdmission(registered); err != nil {
 		return err
 	}
 	pkiDir, err := s.controlPlanePKIDirectory()
@@ -189,13 +244,14 @@ func (s *NodeAgentServer) runControlPlaneInit(
 	ctx context.Context,
 	artifacts *kubeadmconfig.BootstrapArtifacts,
 	bootstrap *pb.ControlPlaneBootstrap,
+	plan controlPlaneKubeadmPlan,
 	progress nodeAgentOperationProgress,
 ) error {
 	s.staticPodMutationMu.Lock()
 	defer s.staticPodMutationMu.Unlock()
 
 	progress.SetStep("prepare-host")
-	cleanup, err := s.stageControlPlaneBootstrap(artifacts, bootstrap.GetApiEncryption())
+	cleanup, err := s.stageControlPlaneBootstrap(artifacts, bootstrap.GetApiEncryption(), plan.registered)
 	if err != nil {
 		return err
 	}
@@ -203,13 +259,7 @@ func (s *NodeAgentServer) runControlPlaneInit(
 	configPath := s.resolveFilePath(controlPlaneBootstrapConfigPath)
 
 	progress.SetStep("kubeadm-init")
-	// Keep kubeadm's config uploads, bootstrap token, and addon phases for
-	// workers. Skip phases that need a registered seed node or kubeadm's PKI relay.
-	skip := []string{"kubeconfig/kubelet", "mark-control-plane", "kubelet-finalize", "upload-certs", "show-join-command"}
-	if bootstrap.GetCluster().GetSkipKubeProxy() {
-		skip = append(skip, "addon/kube-proxy")
-	}
-	args := []string{kubeadmCmdInit, kubeadmConfigFlag, configPath, "--skip-phases=" + strings.Join(skip, ",")}
+	args := []string{kubeadmCmdInit, kubeadmConfigFlag, configPath, "--skip-phases=" + strings.Join(plan.initSkipPhases, ",")}
 	output, runErr := s.Runner.Run("kubeadm", args, nil)
 	if err := s.hardenKubeletFileModes(); err != nil {
 		slog.Error("failed to tighten kubelet file modes", "err", err)
@@ -232,10 +282,12 @@ func (s *NodeAgentServer) runControlPlaneInit(
 		return fmt.Errorf("waiting for the seed etcd member: %w", err)
 	}
 	progress.SetResult(strconv.FormatUint(etcdStatus.Header.GetMemberId(), 16))
-	return s.completeControlPlaneBootstrap(ctx, InitPhase, "isolated control plane initialized", "init succeeded")
+	return s.completeControlPlaneBootstrap(ctx, InitPhase, "control plane initialized", "init succeeded", nil)
 }
 
-func (s *NodeAgentServer) stageControlPlaneBootstrap(artifacts *kubeadmconfig.BootstrapArtifacts, encryption *pb.ControlPlaneAPIEncryption) (func(), error) {
+func (s *NodeAgentServer) stageControlPlaneBootstrap(
+	artifacts *kubeadmconfig.BootstrapArtifacts, encryption *pb.ControlPlaneAPIEncryption, registered bool,
+) (func(), error) {
 	if encryption != nil {
 		if err := s.writeAPIEncryptionConfig(encryption.GetKey(), encryption.GetKeyName(), false, encryption.GetResources(), true); err != nil {
 			return nil, fmt.Errorf("preparing API encryption configuration: %w", err)
@@ -247,17 +299,22 @@ func (s *NodeAgentServer) stageControlPlaneBootstrap(artifacts *kubeadmconfig.Bo
 	for _, file := range artifacts.Files {
 		files = append(files, &pb.File{Path: file.Path, Content: file.Content, Mode: file.Mode, Owner: file.Owner})
 	}
-	files = append(files,
-		&pb.File{Path: isolatedKubeletDropInPath, Mode: 0o600, Owner: bootstrapFileOwner, Content: []byte("[Service]\nEnvironment=\"KUBELET_KUBECONFIG_ARGS=\"\n")},
-		&pb.File{Path: controlPlaneBootstrapConfigPath, Mode: 0o600, Owner: bootstrapFileOwner, Content: artifacts.ConfigYAML},
-	)
+	if !registered {
+		files = append(files,
+			&pb.File{Path: isolatedKubeletDropInPath, Mode: 0o600, Owner: bootstrapFileOwner, Content: []byte("[Service]\nEnvironment=\"KUBELET_KUBECONFIG_ARGS=\"\n")},
+		)
+	}
+	files = append(files, &pb.File{Path: controlPlaneBootstrapConfigPath, Mode: 0o600, Owner: bootstrapFileOwner, Content: artifacts.ConfigYAML})
 	if err := s.writeFilesToDisk(files); err != nil {
-		return nil, fmt.Errorf("staging isolated control-plane files: %w", err)
+		return nil, fmt.Errorf("staging control-plane files: %w", err)
 	}
 	cleanup := func() {
 		if err := os.Remove(configPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			slog.Error("failed to remove temporary control-plane kubeadm configuration", "path", configPath, "err", err)
 		}
+	}
+	if registered {
+		return cleanup, nil
 	}
 	if _, err := s.Runner.Run("systemctl", []string{"daemon-reload"}, nil); err != nil {
 		cleanup()
@@ -266,12 +323,17 @@ func (s *NodeAgentServer) stageControlPlaneBootstrap(artifacts *kubeadmconfig.Bo
 	return cleanup, nil
 }
 
-func (s *NodeAgentServer) completeControlPlaneBootstrap(ctx context.Context, phase, message, kubeadmStatus string) error {
+func (s *NodeAgentServer) completeControlPlaneBootstrap(ctx context.Context, phase, message, kubeadmStatus string, finalize func() error) error {
 	if registry, ok := s.clientRegistry.(*k8s.ClientRegistry); ok {
 		registry.Invalidate()
 	}
 	if err := s.waitForAPIServerReady(ctx); err != nil {
 		return fmt.Errorf("waiting for the local API server: %w", err)
+	}
+	if finalize != nil {
+		if err := finalize(); err != nil {
+			return err
+		}
 	}
 
 	s.mu.Lock()
@@ -305,10 +367,14 @@ func (s *NodeAgentServer) controlPlaneBootstrapInProgress() bool {
 
 func (s *NodeAgentServer) checkLegacyKubeadmBootstrap() error {
 	if s.controlPlaneBootstrapInProgress() {
-		return status.Error(codes.FailedPrecondition, "isolated control-plane bootstrap is running")
+		return status.Error(codes.FailedPrecondition, controlPlaneBootstrapRunning)
 	}
+	return s.checkKubeletRegistration()
+}
+
+func (s *NodeAgentServer) checkKubeletRegistration() error {
 	if _, err := os.Lstat(s.resolveFilePath(isolatedKubeletDropInPath)); err == nil {
-		return status.Error(codes.FailedPrecondition, "reset the isolated kubelet before legacy kubeadm bootstrap")
+		return status.Error(codes.FailedPrecondition, "reset the isolated kubelet before registering the host")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return status.Errorf(codes.Internal, "checking for isolated kubelet configuration: %v", err)
 	}

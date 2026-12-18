@@ -1372,7 +1372,7 @@ func (s *NodeAgentServer) ExecuteKubeadmReset(
 	s.controlPlaneBootstrapMu.Lock()
 	defer s.controlPlaneBootstrapMu.Unlock()
 	if s.controlPlaneBootstrapInProgress() {
-		return nil, status.Error(codes.FailedPrecondition, "isolated control-plane bootstrap is running")
+		return nil, status.Error(codes.FailedPrecondition, controlPlaneBootstrapRunning)
 	}
 	slog.Info("executing kubeadm reset")
 

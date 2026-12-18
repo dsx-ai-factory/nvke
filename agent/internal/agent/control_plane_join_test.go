@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,6 +97,7 @@ type joinMembershipClient struct {
 	members  []*etcdserverpb.Member
 	added    []string
 	promoted []uint64
+	addErr   error
 }
 
 func joinTestResponseHeader() *etcdserverpb.ResponseHeader {
@@ -108,6 +110,9 @@ func (c *joinMembershipClient) MemberList(context.Context, ...clientv3.OpOption)
 
 func (c *joinMembershipClient) MemberAddAsLearner(_ context.Context, peers []string) (*clientv3.MemberAddResponse, error) {
 	c.added = append(c.added, peers...)
+	if c.addErr != nil {
+		return nil, c.addErr
+	}
 	member := &etcdserverpb.Member{ID: testJoinMemberID, IsLearner: true, PeerURLs: peers}
 	c.members = append(c.members, member)
 	return &clientv3.MemberAddResponse{Header: joinTestResponseHeader(), Member: member, Members: c.members}, nil
@@ -133,8 +138,19 @@ func TestJoinControlPlaneReconcilesEtcdBeforePromotion(t *testing.T) {
 		add           bool
 		promote       bool
 		recovery      string
+		registered    bool
+		addFailure    string
 	}{
 		{name: "fresh host adds and promotes one learner", add: true, promote: true},
+		{name: "registered host finalizes the kubelet after promotion", add: true, promote: true, registered: true},
+		{
+			name: "registered host with local state and no kubeconfig needs recovery", localState: true, remoteHost: "second",
+			recovery: "without a kubelet kubeconfig", registered: true,
+		},
+		{
+			name: "failed learner add leaves registered kubelet credentials unstaged", add: true, registered: true,
+			addFailure: "etcd is unavailable",
+		},
 		{name: "resumes an unstarted learner", remoteLearner: true, promote: true},
 		{name: "promotes a running learner", localState: true, remoteHost: "second", remoteLearner: true, promote: true},
 		{name: "accepts an already promoted local member", localState: true, remoteHost: "second"},
@@ -152,6 +168,9 @@ func TestJoinControlPlaneReconcilesEtcdBeforePromotion(t *testing.T) {
 			remote := &joinMembershipClient{members: []*etcdserverpb.Member{{
 				ID: 1, Name: "seed", PeerURLs: []string{"https://192.0.2.2:2380"},
 			}}}
+			if tc.addFailure != "" {
+				remote.addErr = errors.New(tc.addFailure)
+			}
 			if tc.remoteLearner || tc.remoteHost != "" {
 				remote.members = append(remote.members, &etcdserverpb.Member{
 					ID:       testJoinMemberID,
@@ -188,7 +207,7 @@ func TestJoinControlPlaneReconcilesEtcdBeforePromotion(t *testing.T) {
 				if command != "kubeadm" {
 					return nil, nil
 				}
-				kubeadmPhases = append(kubeadmPhases, args[2])
+				kubeadmPhases = append(kubeadmPhases, strings.Join(args[2:len(args)-2], "/"))
 				if args[2] == "etcd" {
 					content, err := os.ReadFile(s.resolveFilePath(controlPlaneBootstrapConfigPath))
 					rendered = string(content)
@@ -200,6 +219,9 @@ func TestJoinControlPlaneReconcilesEtcdBeforePromotion(t *testing.T) {
 			}}
 
 			req := joiningControlPlaneRequest()
+			if tc.registered {
+				req.Bootstrap.Cluster.Mode = pb.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_REGISTERED
+			}
 			started, err := s.JoinControlPlane(t.Context(), req)
 			require.NoError(t, err)
 			require.Equal(t, pb.NodeAgentOperationPhase_NODE_AGENT_OPERATION_PHASE_RUNNING, started.GetOperation().GetPhase())
@@ -214,6 +236,14 @@ func TestJoinControlPlaneReconcilesEtcdBeforePromotion(t *testing.T) {
 				require.Equal(t, pb.ControlPlaneBootstrapFailureReason_CONTROL_PLANE_BOOTSTRAP_FAILURE_REASON_ETCD_RECOVERY_REQUIRED,
 					finished.GetFailureReason())
 				require.Contains(t, finished.GetOperation().GetErrorMessage(), tc.recovery)
+				if tc.registered {
+					require.Equal(t, "abc2", finished.GetEtcdMemberId())
+				}
+			} else if tc.addFailure != "" {
+				require.Equal(t, pb.ControlPlaneBootstrapFailureReason_CONTROL_PLANE_BOOTSTRAP_FAILURE_REASON_EXECUTION_FAILED,
+					finished.GetFailureReason())
+				require.Contains(t, finished.GetOperation().GetErrorMessage(), tc.addFailure)
+				require.NotContains(t, kubeadmPhases, "kubeconfig/kubelet")
 			} else {
 				require.Equal(t, pb.NodeAgentOperationPhase_NODE_AGENT_OPERATION_PHASE_SUCCEEDED, finished.GetOperation().GetPhase(),
 					finished.GetOperation().GetErrorMessage())
@@ -231,8 +261,19 @@ func TestJoinControlPlaneReconcilesEtcdBeforePromotion(t *testing.T) {
 			}
 			if tc.localState {
 				require.Empty(t, kubeadmPhases)
-			} else if tc.recovery == "" {
-				require.Equal(t, []string{"certs", "kubeconfig", "kubeconfig", "kubeconfig", "etcd", "control-plane", "kubelet-start"}, kubeadmPhases)
+			} else if tc.recovery == "" && tc.addFailure == "" {
+				expected := []string{
+					"certs/all", "kubeconfig/admin", "kubeconfig/controller-manager", "kubeconfig/scheduler", "etcd/local", "control-plane/all",
+				}
+				if tc.registered {
+					expected = append(expected, "kubeconfig/kubelet")
+					require.NoFileExists(t, s.resolveFilePath(isolatedKubeletDropInPath))
+				}
+				expected = append(expected, "kubelet-start")
+				if tc.registered {
+					expected = append(expected, "mark-control-plane", "kubelet-finalize/all")
+				}
+				require.Equal(t, expected, kubeadmPhases)
 				require.Contains(t, rendered, "second=https://192.0.2.3:2380,seed=https://192.0.2.2:2380")
 				require.Contains(t, rendered, "initial-cluster-state")
 				require.NotContains(t, rendered, "bootstrapTokens")

@@ -21,13 +21,13 @@ import (
 )
 
 // RenderControlPlaneBootstrap renders kubeadm artifacts from the typed inputs
-// for an isolated control-plane host. The agent configures API encryption
+// for a control-plane host. The agent configures API encryption
 // separately before starting the static Pods.
 func RenderControlPlaneBootstrap(bootstrap *pb.ControlPlaneBootstrap) (*BootstrapArtifacts, error) {
 	return renderControlPlaneBootstrap(bootstrap, false, "")
 }
 
-// RenderControlPlaneJoin renders the init phases used by an isolated control-plane
+// RenderControlPlaneJoin renders the init phases used by a control-plane
 // join. initialCluster is the current etcd membership, including the joining
 // learner. It can be empty when rendering the certificate preparation phases.
 func RenderControlPlaneJoin(bootstrap *pb.ControlPlaneBootstrap, initialCluster string) (*BootstrapArtifacts, error) {
@@ -39,8 +39,10 @@ func renderControlPlaneBootstrap(bootstrap *pb.ControlPlaneBootstrap, joining bo
 	if cluster == nil || host == nil {
 		return nil, errors.New("cluster and host settings are required")
 	}
-	if cluster.GetMode() != pb.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_ISOLATED {
-		return nil, errors.New("bootstrap requires isolated control-plane mode")
+	mode := cluster.GetMode()
+	if mode != pb.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_ISOLATED &&
+		mode != pb.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_REGISTERED {
+		return nil, errors.New("bootstrap requires isolated or registered control-plane mode")
 	}
 	if id, err := uuid.Parse(cluster.GetClusterId()); err != nil || id == uuid.Nil {
 		return nil, errors.New("cluster_id must be a non-nil UUID")
@@ -80,7 +82,7 @@ func renderControlPlaneBootstrap(bootstrap *pb.ControlPlaneBootstrap, joining bo
 			ControllerManager: args.GetControllerManager(),
 			Scheduler:         args.GetScheduler(),
 		},
-		IsolatedControlPlane: true,
+		IsolatedControlPlane: mode == pb.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_ISOLATED,
 		joiningControlPlane:  joining,
 		etcdInitialCluster:   initialCluster,
 	}

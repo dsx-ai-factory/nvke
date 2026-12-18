@@ -74,11 +74,11 @@ func TestRenderControlPlaneBootstrapRejectsInvalidInputs(t *testing.T) {
 			want:   "cluster and host settings are required",
 		},
 		{
-			name: "registered mode is pending",
+			name: "mode is required",
 			change: func(b *pb.ControlPlaneBootstrap) {
-				b.Cluster.Mode = pb.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_REGISTERED
+				b.Cluster.Mode = pb.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_UNSPECIFIED
 			},
-			want: "requires isolated control-plane mode",
+			want: "requires isolated or registered control-plane mode",
 		},
 		{
 			name:   "nil cluster UUID",
@@ -109,6 +109,17 @@ func TestRenderControlPlaneBootstrapRejectsInvalidInputs(t *testing.T) {
 			require.ErrorContains(t, err, tt.want)
 			assert.Nil(t, artifacts)
 		})
+	}
+}
+
+func TestRenderRegisteredControlPlaneJoinKeepsNormalKubeletSettings(t *testing.T) {
+	request := validBootstrapRequest()
+	request.Cluster.Mode = pb.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_REGISTERED
+	artifacts, err := RenderControlPlaneJoin(request, "seed=https://192.0.2.2:2380")
+	require.NoError(t, err)
+	assert.Contains(t, string(artifacts.ConfigYAML), "directory: "+defaultPatchesDirectory)
+	for _, file := range artifacts.Files {
+		assert.NotContains(t, file.Path, isolatedControlPlanePatchesDirectory)
 	}
 }
 

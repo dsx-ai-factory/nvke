@@ -48,7 +48,7 @@ type ControlPlaneBootstrapResult struct {
 	EtcdMemberID string
 }
 
-// InitControlPlane starts or polls initialization of an isolated seed.
+// InitControlPlane starts or polls initialization of a seed with sealed shared material.
 // The activity loads sensitive settings directly from the management cluster.
 func (a *Activities) InitControlPlane(ctx context.Context, input ControlPlaneBootstrapInput) (ControlPlaneBootstrapResult, error) {
 	cluster, node, err := a.controlPlaneBootstrapNode(ctx, input)
@@ -147,11 +147,15 @@ func (a *Activities) controlPlaneBootstrapRequest(
 	if err != nil {
 		return nil, err
 	}
+	mode := nvkeproto.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_REGISTERED
+	if cluster.IsolatedControlPlaneBootstrap {
+		mode = nvkeproto.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_ISOLATED
+	}
 	bootstrap := &nvkeproto.ControlPlaneBootstrap{
 		Cluster: &nvkeproto.ControlPlaneCluster{
 			ClusterId:         cluster.ID.String(),
 			KubernetesVersion: cluster.KubernetesVersion,
-			Mode:              nvkeproto.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_ISOLATED,
+			Mode:              mode,
 			ApiEndpoint:       controlPlaneBootstrapAPIEndpoint(cluster.APIEndpoint(), defaultEndpoint),
 			PodNetworkCidr:    cluster.PodCIDR,
 			ServiceCidr:       cluster.ServiceCIDR,

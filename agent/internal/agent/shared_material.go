@@ -130,7 +130,7 @@ func (s *NodeAgentServer) ExportSharedMaterial(
 	s.controlPlaneBootstrapMu.Lock()
 	defer s.controlPlaneBootstrapMu.Unlock()
 	if s.controlPlaneBootstrapInProgress() {
-		return nil, status.Error(codes.FailedPrecondition, "control-plane bootstrap is running")
+		return nil, status.Error(codes.FailedPrecondition, controlPlaneBootstrapRunning)
 	}
 	if err := s.checkPKIOwner(clusterID); err != nil {
 		return nil, sharedMaterialError("ExportSharedMaterial", err)
@@ -175,7 +175,7 @@ func (s *NodeAgentServer) InstallSharedMaterial(
 			return nil, sharedMaterialError("InstallSharedMaterial", err)
 		}
 		if !complete {
-			return nil, status.Error(codes.FailedPrecondition, "control-plane bootstrap is running")
+			return nil, status.Error(codes.FailedPrecondition, controlPlaneBootstrapRunning)
 		}
 	}
 	_, installer := s.relayOps()

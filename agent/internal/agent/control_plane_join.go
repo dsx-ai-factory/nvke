@@ -45,7 +45,7 @@ type controlPlaneJoinEtcdClient interface {
 	Close() error
 }
 
-// JoinControlPlane starts or reports bootstrap of an additional isolated host.
+// JoinControlPlane starts or reports bootstrap of an additional control-plane host.
 func (s *NodeAgentServer) JoinControlPlane(ctx context.Context, req *pb.JoinControlPlaneRequest) (*pb.JoinControlPlaneResponse, error) {
 	defer logRPCSpan(ctx, "JoinControlPlane")()
 
@@ -58,12 +58,13 @@ func (s *NodeAgentServer) JoinControlPlane(ctx context.Context, req *pb.JoinCont
 	s.controlPlaneBootstrapMu.Lock()
 	defer s.controlPlaneBootstrapMu.Unlock()
 
+	plan := newControlPlaneKubeadmPlan(bootstrap.GetCluster())
 	var artifacts *kubeadmconfig.BootstrapArtifacts
 	var endpoints []string
 	spec := nodeAgentOperationSpec{
 		ID:              req.GetOperationId(),
 		Type:            joinControlPlaneOperation,
-		Target:          clusterID + "/" + host,
+		Target:          plan.operationTarget(clusterID, host),
 		MarkInterrupted: true,
 		Preflight: func() error {
 			endpoints = slices.Clone(req.GetExistingEtcdEndpoints())
@@ -77,12 +78,12 @@ func (s *NodeAgentServer) JoinControlPlane(ctx context.Context, req *pb.JoinCont
 			}
 			rendered, err := kubeadmconfig.RenderControlPlaneJoin(bootstrap, "")
 			if err != nil {
-				return status.Errorf(codes.InvalidArgument, "rendering isolated control-plane configuration: %v", err)
+				return status.Errorf(codes.InvalidArgument, "rendering control-plane configuration: %v", err)
 			}
 			if err := validateControlPlaneBootstrapEncryption(bootstrap.GetApiEncryption()); err != nil {
 				return status.Errorf(codes.InvalidArgument, "invalid API encryption configuration: %v", err)
 			}
-			if err := s.checkControlPlaneBootstrapAdmission(); err != nil {
+			if err := s.checkControlPlaneBootstrapAdmission(plan.registered); err != nil {
 				return err
 			}
 			if err := s.checkJoinPKI(clusterID); err != nil {
@@ -93,7 +94,7 @@ func (s *NodeAgentServer) JoinControlPlane(ctx context.Context, req *pb.JoinCont
 		},
 	}
 	op, err := s.startNodeAgentOperation(spec, func(ctx context.Context, progress nodeAgentOperationProgress) error {
-		return s.runControlPlaneJoin(ctx, bootstrap, artifacts, endpoints, progress)
+		return s.runControlPlaneJoin(ctx, bootstrap, artifacts, endpoints, plan, progress)
 	})
 	if err != nil {
 		return nil, err
@@ -171,6 +172,7 @@ func (s *NodeAgentServer) runControlPlaneJoin(
 	bootstrap *pb.ControlPlaneBootstrap,
 	artifacts *kubeadmconfig.BootstrapArtifacts,
 	endpoints []string,
+	plan controlPlaneKubeadmPlan,
 	progress nodeAgentOperationProgress,
 ) error {
 	s.staticPodMutationMu.Lock()
@@ -186,23 +188,15 @@ func (s *NodeAgentServer) runControlPlaneJoin(
 	if err != nil {
 		return fmt.Errorf("inspecting local control-plane state: %w", err)
 	}
-
 	if !localState {
 		progress.SetStep("prepare-host")
-		cleanup, err := s.stageControlPlaneBootstrap(artifacts, bootstrap.GetApiEncryption())
+		cleanup, err := s.stageControlPlaneBootstrap(artifacts, bootstrap.GetApiEncryption(), plan.registered)
 		if err != nil {
 			return err
 		}
 		defer cleanup()
-		for _, phase := range [][]string{
-			{kubeadmPhaseCerts, kubeadmPhaseAll},
-			{kubeadmPhaseKubeconfig, "admin"},
-			{kubeadmPhaseKubeconfig, "controller-manager"},
-			{kubeadmPhaseKubeconfig, "scheduler"},
-		} {
-			if err := s.runControlPlaneJoinPhase(bootstrap, phase); err != nil {
-				return err
-			}
+		if err := s.runControlPlaneJoinPhases(bootstrap, plan.joinPreparePhases); err != nil {
+			return err
 		}
 	}
 
@@ -240,6 +234,11 @@ func (s *NodeAgentServer) runControlPlaneJoin(
 		if member == nil {
 			return recoveryRequired(errors.New("local control-plane state exists without a matching etcd member"))
 		}
+		if plan.registered {
+			// Admission required the kubelet kubeconfig to be absent. Report the
+			// matching member so recovery can account for both pieces of state.
+			return recoveryRequired(errors.New("local control-plane state exists without a kubelet kubeconfig"))
+		}
 	} else {
 		if member != nil && (!member.GetIsLearner() || member.GetName() != "" || len(member.GetClientURLs()) != 0) {
 			return recoveryRequired(errors.New("matching etcd member has started but local control-plane state is absent"))
@@ -276,7 +275,7 @@ func (s *NodeAgentServer) runControlPlaneJoin(
 			return err
 		}
 		progress.SetStep("start-static-pods")
-		if err := s.startJoiningControlPlane(bootstrap, initialCluster); err != nil {
+		if err := s.startJoiningControlPlane(bootstrap, initialCluster, plan.joinStartPhases); err != nil {
 			return err
 		}
 	}
@@ -310,7 +309,14 @@ func (s *NodeAgentServer) runControlPlaneJoin(
 	if st.Header.GetClusterId() != clusterID || st.Header.GetMemberId() != member.GetID() || st.IsLearner {
 		return recoveryRequired(errors.New("local etcd status does not identify the expected voting member"))
 	}
-	return s.completeControlPlaneBootstrap(ctx, JoinPhase, "isolated control plane joined", "join succeeded")
+	var finalize func() error
+	if plan.registered {
+		finalize = func() error {
+			progress.SetStep("finalize-kubelet")
+			return s.runControlPlaneJoinPhases(bootstrap, plan.joinFinishPhases)
+		}
+	}
+	return s.completeControlPlaneBootstrap(ctx, JoinPhase, "control plane joined", "join succeeded", finalize)
 }
 
 func recoveryRequired(err error) error {
@@ -354,7 +360,7 @@ func etcdJoinInitialCluster(members []*etcdserverpb.Member, host, peerURL string
 	return strings.Join(peers, ","), nil
 }
 
-func (s *NodeAgentServer) startJoiningControlPlane(bootstrap *pb.ControlPlaneBootstrap, initialCluster string) error {
+func (s *NodeAgentServer) startJoiningControlPlane(bootstrap *pb.ControlPlaneBootstrap, initialCluster string, phases [][]string) error {
 	artifacts, err := kubeadmconfig.RenderControlPlaneJoin(bootstrap, initialCluster)
 	if err != nil {
 		return fmt.Errorf("rendering etcd membership for join: %w", err)
@@ -364,13 +370,20 @@ func (s *NodeAgentServer) startJoiningControlPlane(bootstrap *pb.ControlPlaneBoo
 	}}); err != nil {
 		return fmt.Errorf("staging kubeadm join phases: %w", err)
 	}
-	for _, phase := range [][]string{{"etcd", "local"}, {"control-plane", kubeadmPhaseAll}, {"kubelet-start"}} {
-		if err := s.runControlPlaneJoinPhase(bootstrap, phase); err != nil {
-			return err
-		}
+	if err := s.runControlPlaneJoinPhases(bootstrap, phases); err != nil {
+		return err
 	}
 	if err := s.hardenKubeletFileModes(); err != nil {
 		return fmt.Errorf("hardening kubelet file modes: %w", err)
+	}
+	return nil
+}
+
+func (s *NodeAgentServer) runControlPlaneJoinPhases(bootstrap *pb.ControlPlaneBootstrap, phases [][]string) error {
+	for _, phase := range phases {
+		if err := s.runControlPlaneJoinPhase(bootstrap, phase); err != nil {
+			return err
+		}
 	}
 	return nil
 }

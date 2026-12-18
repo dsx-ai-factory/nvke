@@ -44,6 +44,7 @@ func TestInitControlPlaneActivityRetriesTheSameOperation(t *testing.T) {
 	cluster.OIDCProviders = []db.ClusterOIDCProvider{snapshotOperatorProvider()}
 	cluster.EtcdEncrypted = true
 	cluster.SharedMaterialMode = db.SharedMaterialModeSealed
+	cluster.IsolatedControlPlaneBootstrap = true
 	seed.IP = "2001:db8::10"
 	pool.SystemReservedMemory = "2Gi"
 	pool.KubeReservedMemory = "1Gi"
@@ -175,6 +176,7 @@ func TestJoinControlPlaneActivityUsesExistingPeersAndReturnsRecoveryDetails(t *t
 	require.Equal(t, input.OperationID, request.GetOperationId())
 	require.Equal(t, []string{"https://192.0.2.10:2379", "https://[2001:db8::12]:2379"}, request.GetExistingEtcdEndpoints())
 	require.Equal(t, "192.0.2.10:6443", request.GetBootstrap().GetCluster().GetApiEndpoint())
+	require.Equal(t, nvkeproto.ControlPlaneBootstrapMode_CONTROL_PLANE_BOOTSTRAP_MODE_REGISTERED, request.GetBootstrap().GetCluster().GetMode())
 	database.AssertExpectations(t)
 }
 
