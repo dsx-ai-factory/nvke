@@ -84,7 +84,7 @@ func selectHosts(
 // selector. An empty selector matches every host.
 func labelsMatch(hostLabels, selector map[string]string) bool {
 	for key, want := range selector {
-		if hostLabels[key] != want {
+		if got, ok := hostLabels[key]; !ok || got != want {
 			return false
 		}
 	}
