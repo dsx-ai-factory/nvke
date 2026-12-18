@@ -1124,7 +1124,7 @@ func TestChartMountedInfrastructureTemplate(t *testing.T) {
 				"spec", "template", "metadata", "annotations", "checksum/infrastructure-template")
 			note, _, _ := unstructured.NestedString(deployment.Object,
 				"spec", "template", "metadata", "annotations", "example.org/note")
-			if strings.Count(string(output), "checksum/infrastructure-template:") != 1 ||
+			if strings.Count(output, "checksum/infrastructure-template:") != 1 ||
 				checksum == "user-value" || note != "retained" {
 				t.Fatal("incorrect annotation ownership")
 			}
