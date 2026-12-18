@@ -158,12 +158,14 @@ func (c *Client) SignIntermediate(ctx context.Context, token string, req SignReq
 	case req.TTL < time.Second:
 		return nil, fmt.Errorf("sign request TTL %s is under a second", req.TTL)
 	}
+	// Vault ACL parameter allowlists compare types strictly. Send the path length as
+	// a string so it matches the policy and the PKI backend still parses zero.
 	raw, err := c.do(ctx, token, req.PKIMount+"/issuer/"+req.IssuerRef+"/sign-intermediate", map[string]any{
 		"csr":             req.CSRPEM,
 		"common_name":     req.CommonName,
 		"ttl":             fmt.Sprintf("%ds", int64(req.TTL/time.Second)),
 		"format":          "pem",
-		"max_path_length": 0,
+		"max_path_length": "0",
 		"use_csr_values":  false,
 	})
 	if err != nil {

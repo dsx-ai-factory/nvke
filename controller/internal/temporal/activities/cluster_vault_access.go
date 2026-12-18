@@ -97,6 +97,9 @@ func (a *Activities) ensureClusterVaultAccess(ctx context.Context, clusterID uui
 	if err := a.checkClusterVaultAccess(cluster.ID, ext); err != nil {
 		return clusterVaultPrecondition(err)
 	}
+	if ext.CATTLSeconds <= 0 {
+		return clusterVaultPrecondition(fmt.Errorf("cluster %s has non-positive CA TTL %ds pinned", cluster.ID, ext.CATTLSeconds))
+	}
 	tlsJWT := a.cfg.NodeAgent.TLSJWT
 	subject, err := spiffe.ClusterScopedNodeAgentSubjectGlob(a.trustDomain, tlsJWT.CPNodeAgentSubjectTrustDomain, cluster.ID, tlsJWT.Enabled)
 	if err != nil {
@@ -108,7 +111,7 @@ func (a *Activities) ensureClusterVaultAccess(ctx context.Context, clusterID uui
 		return err
 	}
 	// The policy goes first, so the role never grants a policy that does not exist yet.
-	if err := client.WritePolicy(ctx, token, ext.VaultPolicy, ClusterVaultPolicy(ext)); err != nil {
+	if err := client.WritePolicy(ctx, token, ext.VaultPolicy, ClusterVaultPolicy(cluster.ID, ext)); err != nil {
 		return classifyVaultError(err)
 	}
 	if err := client.WriteJWTRole(ctx, token, ext.JWTAuthMount, ext.VaultRole, ClusterVaultRole(ext, subject)); err != nil {
@@ -143,11 +146,24 @@ func (a *Activities) deleteClusterVaultAccess(ctx context.Context, clusterID uui
 	return nil
 }
 
-// ClusterVaultPolicy is the ACL policy of an external-PKI cluster: it lets a token sign an intermediate with the
-// cluster's root issuer, and nothing else. The names in it have passed vault.CheckNames, which admits no quote or
-// brace, so they cannot break out of the path string.
-func ClusterVaultPolicy(ext *db.ClusterExternalPKI) string {
-	return fmt.Sprintf("path \"%s/issuer/%s/sign-intermediate\" {\n  capabilities = [\"update\"]\n}\n", ext.PKIMount, ext.RootIssuerID)
+// ClusterVaultPolicy lets an agent sign only its cluster's three CA names, with the pinned signing parameters.
+// The names have passed vault.CheckNames and clusterID is a UUID, so none can escape an HCL string.
+func ClusterVaultPolicy(clusterID uuid.UUID, ext *db.ClusterExternalPKI) string {
+	return fmt.Sprintf(`path "%s/issuer/%s/sign-intermediate" {
+  capabilities = ["update"]
+  required_parameters = ["csr", "common_name", "ttl", "format", "max_path_length", "use_csr_values"]
+  allowed_parameters = {
+    "csr" = []
+    "common_name" = ["%s", "%s", "%s"]
+    "ttl" = ["%ds"]
+    "format" = ["pem"]
+    "max_path_length" = ["0"]
+    "use_csr_values" = [false]
+  }
+}
+`, ext.PKIMount, ext.RootIssuerID,
+		externalPKICommonName(clusterID, "kubernetes"), externalPKICommonName(clusterID, "etcd"),
+		externalPKICommonName(clusterID, "front-proxy"), ext.CATTLSeconds)
 }
 
 // ClusterVaultRole is the JWT login role of an external-PKI cluster: a JWT for the agent audience whose subject
