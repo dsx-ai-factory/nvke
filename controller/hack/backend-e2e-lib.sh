@@ -195,8 +195,9 @@ e2e_run_ginkgo() {
 # touches it: a label-filter exclusion prints nothing, only a spec that started
 # and skipped does.
 E2E_EXPECTED_RUNTIME_SKIPS=(
-  pod_cidr_test.go # multi-CIDR rollover, encoded only by the nico-vms specs
-  oidc_test.go     # OIDC is off in the deployments this runs against
+  pod_cidr_test.go              # multi-CIDR rollover, encoded only by the nico-vms specs
+  oidc_test.go                  # OIDC is off in the deployments this runs against
+  external_pki_security_test.go # the isolation spec runs in the single-control-plane row; the HA row skips it
 )
 
 # Fails a leg on any runtime skip not listed above. Ginkgo reports these only
