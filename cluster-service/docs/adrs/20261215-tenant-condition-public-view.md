@@ -27,9 +27,11 @@ A built-in catalog supplies public messages for the cluster's `Ready`, `Availabl
 
 We will add a new condition, `ControlPlaneUpdating`, to the public view to report control-plane upgrades and control-plane node replacement. These operations do not affect whether the cluster is `Ready` or `Available`, but tenants still need to see that an update is in progress. This information is currently reported by `NVKEControllerControlPlaneUpgrading` and `NVKEControllerCPNodesRecycling`, both of which are hidden in the public view.
 
+We will have the reconciler set a specific reason on `ClusterReconciled` in place of `ReconcileFailed`, such as `ReleaseChannelNotFound` or `ServiceConfigurationError`, so the public view can find a cluster error's catalog message by reason instead of matching its text. The error still appears in the cluster's `Synced` and `Ready`, which keep their own reasons; only their message differs between the two views.
+
 ### Catalog matching
 
-- **Cluster-service cluster errors:** get specific reasons where the reconciler records them. The public view uses those reasons to find catalog entries but doesn't show them.
+- **Cluster-service cluster errors:** are matched by their new reason on `ClusterReconciled`.
 - **Node-pool errors:** are mapped one line at a time, with the reconciler naming the pool on every line.
 - **NVKE controller progress messages:** are matched by phrase.
 - **NVKE controller 4xx errors:** are handled by status and message pattern, with validation in the cluster service where possible and masking otherwise. Errors that need a control-plane virtual IP (VIP) show the NVKE controller's text, without the wrapper and the HTTP prefix, until the infrastructure no longer needs a VIP.
@@ -40,7 +42,7 @@ The [design](../../../docs/design/tenant-condition-public-view.md) has the match
 
 The response schema stays the same, so clients need no new fields to read the public view.
 
-Operators will see more specific error reasons, such as `ReleaseChannelNotFound` instead of `ReconcileFailed`. Any automation that checks for `reason == ReconcileFailed` will need to handle the new reasons.
+Operators will see more specific error reasons on `ClusterReconciled`, such as `ReleaseChannelNotFound` instead of `ReconcileFailed`. Any automation that checks that condition for `reason == ReconcileFailed` will need to handle the new reasons.
 
 The catalog must keep up with new errors and changed source text. A missing match either hides the cause behind a generic message or exposes internal text, depending on the fallback setting. Tests for catalog entries must cover the source messages they match.
 
