@@ -112,8 +112,11 @@ func customize(chart string) error {
 	}
 	s := string(data)
 	replacements := [][2]string{
-		{"        kubectl.kubernetes.io/default-container: manager", "        kubectl.kubernetes.io/default-container: manager\n{{ include \"cluster-service.infraTemplateChecksum\" . }}"},
-		{"        - mountPath: /etc/cluster-service-infra\n          name: infrastructure-templates\n          readOnly: true\n", ""},
+		{"        kubectl.kubernetes.io/default-container: manager",
+			"        kubectl.kubernetes.io/default-container: manager\n" +
+				"{{ include \"cluster-service.infraTemplateChecksum\" . }}"},
+		{"        - mountPath: /etc/cluster-service-infra\n" +
+			"          name: infrastructure-templates\n          readOnly: true\n", ""},
 		{"      - configMap:\n          name: infra-templates\n        name: infrastructure-templates\n", ""},
 		{"automountServiceAccountToken: false",
 			"automountServiceAccountToken: {{ eq .Values.manager.stateAccess.mode \"inCluster\" }}"},

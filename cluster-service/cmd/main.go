@@ -24,6 +24,7 @@ import (
 
 	internalv1 "github.com/dsx-ai-factory/nvke/cluster-service/apis/v1"
 	"github.com/dsx-ai-factory/nvke/cluster-service/controllers"
+	"github.com/dsx-ai-factory/nvke/cluster-service/internal/infratemplates"
 	"github.com/dsx-ai-factory/nvke/cluster-service/internal/nvkecontroller"
 	// +kubebuilder:scaffold:imports
 )
@@ -95,7 +96,7 @@ func main() {
 		&infraTemplateDirectory,
 		"infra-template-dir",
 		"/etc/cluster-service-infra",
-		"Directory containing clusterTmpl, controlplaneTmpl and nodepoolTmpl",
+		"Directory containing cluster.tpl, controlplane.tpl and nodepool.tpl",
 	)
 
 	zapOpts := zap.Options{}
@@ -127,7 +128,7 @@ func main() {
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zapOpts)))
 
-	infraTemplates, err := controllers.LoadInfrastructureTemplates(infraTemplateDirectory)
+	infraTemplates, err := infratemplates.Load(infraTemplateDirectory)
 	if err != nil {
 		setupLog.Error(err, "load infrastructure templates")
 		os.Exit(1)

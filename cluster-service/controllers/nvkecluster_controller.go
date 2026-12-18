@@ -134,9 +134,9 @@ func (r *NVKEClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 }
 
 func (r *NVKEClusterReconciler) reconcileCluster(ctx context.Context, cluster *internalv1.NVKECluster) (ctrl.Result, error) {
-	clusterTemplate := r.InfrastructureTemplates[clusterTemplateKey]
-	nodePoolTemplate := r.InfrastructureTemplates[nodePoolTemplateKey]
-	controlPlaneTemplate := r.InfrastructureTemplates[controlPlaneTemplateKey]
+	clusterTemplate := r.InfrastructureTemplates["cluster.tpl"]
+	nodePoolTemplate := r.InfrastructureTemplates["nodepool.tpl"]
+	controlPlaneTemplate := r.InfrastructureTemplates["controlplane.tpl"]
 
 	release, err := r.resolveClusterRelease(ctx, cluster)
 	if err == nil {

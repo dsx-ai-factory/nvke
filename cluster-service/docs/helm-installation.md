@@ -35,8 +35,8 @@ The sample delivers a development infrastructure template ConfigMap through
 its contents with templates for your provider, preserving literal Go template expressions.
 
 The manager mounts `manager.infrastructureTemplateConfigMap` from its own cluster
-and release namespace, including with a remote datastore. It loads `clusterTmpl`,
-`controlplaneTmpl` and `nodepoolTmpl` once at startup and rejects missing, empty or
+and release namespace, including with a remote datastore. It loads `cluster.tpl`,
+`controlplane.tpl` and `nodepool.tpl` once at startup and rejects missing, empty or
 syntactically invalid templates. Direct manager runs select the directory with
 `--infra-template-dir`. The manager needs no ConfigMap API permissions.
 

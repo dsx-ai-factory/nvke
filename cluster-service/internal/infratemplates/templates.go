@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package controllers
+package infratemplates
 
 import (
 	"fmt"
@@ -11,11 +11,11 @@ import (
 	"text/template"
 )
 
-// LoadInfrastructureTemplates reads deployment configuration once, before reconciliation starts.
+// Load reads deployment configuration once, before reconciliation starts.
 // Restart the manager to apply changes to the mounted ConfigMap.
-func LoadInfrastructureTemplates(directory string) (map[string]string, error) {
+func Load(directory string) (map[string]string, error) {
 	templates := make(map[string]string, 3)
-	for _, key := range []string{clusterTemplateKey, controlPlaneTemplateKey, nodePoolTemplateKey} {
+	for _, key := range []string{"cluster.tpl", "controlplane.tpl", "nodepool.tpl"} {
 		path := filepath.Join(directory, key)
 		data, err := os.ReadFile(path)
 		if err != nil {

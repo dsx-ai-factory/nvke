@@ -291,7 +291,7 @@ func TestChartStateConfiguration(t *testing.T) {
         "name": "infra",
         "namespace": "tenant-a",
         "data": {
-          "clusterTmpl": "{{ .BootstrapFilesJSON }}"
+          "cluster.tpl": "{{ .BootstrapFilesJSON }}"
         }
       }
     ],
@@ -330,7 +330,7 @@ func TestChartStateConfiguration(t *testing.T) {
 	if len(maps) != 1 || maps[0].GetNamespace() != "tenant-a" {
 		t.Fatalf("wrong ConfigMaps: %v", maps)
 	}
-	value, _, _ := unstructured.NestedString(maps[0].Object, "data", "clusterTmpl")
+	value, _, _ := unstructured.NestedString(maps[0].Object, "data", "cluster.tpl")
 	if value != "{{ .BootstrapFilesJSON }}" {
 		t.Fatalf("chart evaluated application template: %q", value)
 	}
@@ -588,7 +588,7 @@ func TestChartExamples(t *testing.T) {
 					}
 					if object.GetKind() == "ConfigMap" && object.GetName() == "infra-templates" {
 						found = true
-						for _, key := range []string{"clusterTmpl", "controlplaneTmpl", "nodepoolTmpl"} {
+						for _, key := range []string{"cluster.tpl", "controlplane.tpl", "nodepool.tpl"} {
 							value, _, _ := unstructured.NestedString(object.Object, "data", key)
 							if value == "" {
 								t.Fatalf("example missing %s", key)
@@ -1088,7 +1088,9 @@ func TestChartMountedInfrastructureTemplate(t *testing.T) {
 	for _, remote := range []bool{false, true} {
 		t.Run(fmt.Sprint(remote), func(t *testing.T) {
 			values := fmt.Sprintf(`{
-    "state":{"enabled":%t,"namespace":"state","configMaps":[{"name":"infra","namespace":"runtime","data":{"clusterTmpl":"first"}}]},
+    "state":{"enabled":%t,"namespace":"state","configMaps":[
+      {"name":"infra","namespace":"runtime","data":{"cluster.tpl":"first"}}
+    ]},
     "manager":{"infrastructureTemplateConfigMap":"infra","stateNamespace":"state",
       "stateAccess":{"mode":%q,"kubeconfigSecret":{"name":"client","key":"config"}}}
    }`, !remote, map[bool]string{false: "inCluster", true: "remote"}[remote])
@@ -1117,12 +1119,14 @@ func TestChartMountedInfrastructureTemplate(t *testing.T) {
 			if !found {
 				t.Fatal("template ConfigMap is not mounted")
 			}
-			checksum, _, _ := unstructured.NestedString(deployment.Object, "spec", "template", "metadata", "annotations", "checksum/infrastructure-template")
+			checksum, _, _ := unstructured.NestedString(deployment.Object,
+				"spec", "template", "metadata", "annotations", "checksum/infrastructure-template")
 			changed, output, err := renderChart(t, strings.Replace(values, `"first"`, `"second"`, 1))
 			if err != nil {
 				t.Fatalf("render changed template: %v\n%s", err, output)
 			}
-			next, _, _ := unstructured.NestedString(objectsOfKind(changed, "Deployment")[0].Object, "spec", "template", "metadata", "annotations", "checksum/infrastructure-template")
+			next, _, _ := unstructured.NestedString(objectsOfKind(changed, "Deployment")[0].Object,
+				"spec", "template", "metadata", "annotations", "checksum/infrastructure-template")
 			if checksum == "" || checksum == next {
 				t.Fatal("template update does not trigger a rollout")
 			}
