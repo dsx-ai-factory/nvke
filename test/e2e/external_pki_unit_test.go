@@ -9,6 +9,8 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"math/big"
 	"testing"
@@ -209,4 +211,22 @@ func TestUnit_HostPort(t *testing.T) {
 			require.Equal(t, want, got)
 		})
 	}
+}
+
+func TestClusterAgentJWT(t *testing.T) {
+	id := externalPKITestClusterID
+	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"spiffe://example.test/tenant/t1/service/cp-node-agent/cluster/` + id + `/bm/node"}`))
+	token := "header." + claims + ".signature"
+	raw, err := json.Marshal([]any{map[string]any{"svids": []any{map[string]string{"svid": token}}}, map[string]any{"bundles": map[string]any{}}})
+	require.NoError(t, err)
+	got, err := clusterAgentJWT(raw, id)
+	require.NoError(t, err)
+	require.Equal(t, token, got)
+	got, err = clusterAgentJWT(raw, "another-cluster")
+	require.Error(t, err)
+	require.Empty(t, got)
+	require.NotContains(t, err.Error(), token)
+	_, err = clusterAgentJWT([]byte("malformed credential response"), id)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "malformed credential response")
 }

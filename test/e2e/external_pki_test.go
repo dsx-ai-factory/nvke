@@ -18,7 +18,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -78,6 +77,8 @@ type externalPKISettings struct {
 	pkiMount       string
 	rootIssuerID   string
 	rootCertSHA384 string
+	agentAudience  string
+	caTTL          string
 }
 
 // readExternalPKISettings reads the controller's pki settings, and fails when pki is off: every external-PKI spec
@@ -102,10 +103,12 @@ func readExternalPKISettings(ctx context.Context, c client.Client) (externalPKIS
 		"pki.vault.pkiMount":     &s.pkiMount,
 		"pki.rootIssuerID":       &s.rootIssuerID,
 		"pki.rootCertSHA384":     &s.rootCertSHA384,
+		"pki.agentAudience":      &s.agentAudience,
+		"pki.caTTL":              &s.caTTL,
 	} {
-		value, err := nvke.ControllerSetting(cm.Data, key)
-		if err != nil {
-			return externalPKISettings{}, err
+		value, readErr := nvke.ControllerSetting(cm.Data, key)
+		if readErr != nil {
+			return externalPKISettings{}, readErr
 		}
 		text, ok := value.(string)
 		if !ok || strings.TrimSpace(text) == "" {
@@ -113,6 +116,11 @@ func readExternalPKISettings(ctx context.Context, c client.Client) (externalPKIS
 		}
 		*dst = strings.TrimSpace(text)
 	}
+	ttl, err := time.ParseDuration(s.caTTL)
+	if err != nil || ttl < time.Second {
+		return externalPKISettings{}, errors.New("pki.caTTL is not a positive duration")
+	}
+	s.caTTL = fmt.Sprintf("%ds", int64(ttl/time.Second))
 	return s, nil
 }
 
@@ -517,6 +525,9 @@ const (
 )
 
 func validateExternalPKIPostCreate(test *tenantTest) {
+	validateExternalPKIIsolation(test)
+	validateExternalPKIOfflineRenewal(test)
+
 	var (
 		bao  *openBao
 		root *x509.Certificate
@@ -623,162 +634,66 @@ func validateExternalPKIPostDelete(test *tenantTest) {
 	}, Label("external-pki"), NodeTimeout(3*time.Minute))
 }
 
-// externalPKIOutageEnv must be true for the outage scenario to run.
-const externalPKIOutageEnv = "NVKE_E2E_EXTERNAL_PKI_OUTAGE"
-
-// The outage scenario: OpenBao is sealed after the controller has written the
-// cluster's role and policy, before the first control-plane node can have its
-// CAs signed, and unsealed only after a hold. A sealed server answers 503 and
-// fails its readiness probe, which is what an unavailable Vault looks like to
-// the agent; scaling the dev server to zero would not do, because dev mode keeps
-// everything in memory and a new pod has no root.
-//
-// It races the controller's provisioning and seals the shared OpenBao, so it
-// runs only when externalPKIOutageEnv is true, and carries only the
-// external-pki-outage label, which no CI lane selects: run it with that
-// variable set and --label-filter=external-pki-outage against a stack with the
-// openbao provider.
-var _ = Describe("External PKI with OpenBao sealed before the first control-plane node initializes", Ordered, ContinueOnFailure, Serial,
-	Label("external-pki-outage"), func() {
-		const hold = 5 * time.Minute
-		timeouts := nvke.Options{Provision: 20 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second}
-
-		var (
-			test     tenantTest
-			bao      *openBao
-			root     *x509.Certificate
-			sealed   bool
-			sealedAt time.Time
-			deleted  bool
-		)
-
-		BeforeAll(func(ctx context.Context) {
-			if os.Getenv(externalPKIOutageEnv) != "true" {
-				Skip(fmt.Sprintf("%s is not true", externalPKIOutageEnv))
-			}
-			test = expectSucceed(setupTenantTest(ctx, expectSucceed(configuredManagement()), timeouts))
-			bao = expectSucceed(newOpenBao(ctx, &test))
-			Expect(bao.sealed(ctx)).To(BeFalse(), "OpenBao should start unsealed")
-			root = expectSucceed(bao.rootCertificate(ctx))
-		})
-
-		AfterAll(func(ctx context.Context) {
-			// Unseal first: every later spec in the run needs OpenBao. Ask OpenBao rather than trust sealed, because a
-			// seal call that returned an error may still have sealed it.
-			// An unseal failure is reported after the delete, so it does not leave the cluster behind.
-			var unsealErr error
-			if bao != nil {
-				if isSealed, err := bao.sealed(ctx); err != nil || isSealed {
-					unsealErr = bao.unseal(ctx)
-				}
-				sealed = false
-			}
-			if test.cluster != nil && !deleted {
+// Seal before the create request so the failure cannot race initial signing.
+// The same cluster must recover through the controller's retry path, and the
+// backend must contain exactly the three installed intermediates afterwards.
+var _ = Describe("External PKI creation while Vault is unavailable", Serial, Label("external-pki", "external-pki-outage"), func() {
+	It("retries creation without self-signed fallback or extra intermediates", func(ctx context.Context) {
+		test := expectSucceed(setupTenantTest(ctx, expectSucceed(configuredManagement()), nvke.Options{
+			Provision: 20 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second,
+		}))
+		bao := expectSucceed(newOpenBao(ctx, &test))
+		root := expectSucceed(bao.rootCertificate(ctx))
+		// Cleanup always restores the shared backend before deleting the cluster.
+		DeferCleanup(func(ctx context.Context) {
+			Expect(bao.unseal(ctx)).To(Succeed())
+			if test.cluster != nil {
 				Expect(test.nvke.DeleteCluster(ctx, test.cluster.ID)).To(Succeed())
 				Expect(test.nvke.WaitForClusterDeleted(ctx, test.cluster.ID)).To(Succeed())
 			}
-			Expect(unsealErr).NotTo(HaveOccurred(), "unsealing OpenBao")
 		}, NodeTimeout(10*time.Minute))
-
-		It("seals OpenBao once the controller has written the cluster's Vault role and policy", func(ctx context.Context) {
-			spec := capdSpec(test.cfg, clusterNamePrefix+"-pki-outage", clusterShape{
-				controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1},
-				certificateSigner:  api.CertificateAuthoritySignerVault,
-			})
-			spec.Name = fmt.Sprintf("%s-%s", spec.Name, spec.Backend)
-			spec.ControlPlane.ControlPlaneVIP = expectSucceed(test.availableControlPlaneVIP(ctx, preferredControlPlaneVIP(spec.Backend)))
-			test.spec = spec
-
-			By("Creating a single-control-plane cluster whose CAs Vault signs")
-			test.cluster = expectSucceed(test.nvke.CreateCluster(ctx, spec))
-			test.log.Info("Created cluster", "name", test.cluster.Name, "id", test.cluster.ID)
-
-			By("Waiting for the cluster's Vault role and policy")
-			Eventually(func(ctx context.Context) error {
-				role, policy, err := bao.clusterAccess(ctx, test.cluster.ID.String())
-				if err != nil {
-					return err
-				}
-				if !role || !policy {
-					return fmt.Errorf("login role exists: %t, ACL policy exists: %t", role, policy)
-				}
-				return nil
-			}).WithContext(ctx).WithTimeout(3 * time.Minute).WithPolling(time.Second).Should(Succeed())
-
-			By("Sealing OpenBao")
-			Expect(bao.seal(ctx)).To(Succeed())
-			sealed = true
-			Expect(bao.sealed(ctx)).To(BeTrue())
-			// Count only records from after OpenBao reported itself sealed. journalctl --since has one-second
-			// resolution, so start at the next whole second.
-			sealedAt = time.Now().Truncate(time.Second).Add(time.Second)
-
-			By("Checking no control-plane node had its CAs signed before the seal")
-			Expect(assertNoClusterCAsYet(ctx, &test)).To(Succeed(),
-				"the first control-plane node got its CAs before OpenBao was sealed, so this run cannot show the outage")
-		}, NodeTimeout(10*time.Minute))
-
-		It("neither provisions nor falls back to self-signed CAs while OpenBao is sealed", func(ctx context.Context) {
-			if !sealed {
-				Skip("OpenBao was not sealed")
-			}
-			By("Waiting for a control-plane node agent to be refused by the sealed OpenBao")
-			Eventually(func(ctx context.Context) error {
-				return sealedVaultRefusal(ctx, &test, sealedAt)
-			}).WithContext(ctx).WithTimeout(10 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
-
-			By(fmt.Sprintf("Holding OpenBao sealed for %s", hold))
-			Consistently(func(ctx context.Context) error {
-				isSealed, err := bao.sealed(ctx)
-				if err != nil {
-					return err
-				}
-				if !isSealed {
-					return errors.New("OpenBao was unsealed during the hold")
-				}
-				cluster, err := test.nvke.GetCluster(ctx, test.cluster.ID)
-				if err != nil {
-					return err
-				}
-				if cluster.Conditions.Provisioned.Status == api.ConditionStatusTrue {
-					return errors.New("the cluster is provisioned although Vault cannot sign its CAs")
-				}
-				return assertNoSelfSignedCAs(ctx, &test, root)
-			}).WithContext(ctx).WithTimeout(hold).WithPolling(15 * time.Second).Should(Succeed())
-		}, NodeTimeout(hold+15*time.Minute))
-
-		It("provisions with the cluster's intermediates once OpenBao is unsealed", func(ctx context.Context) {
-			if test.cluster == nil {
-				Skip("the cluster was not created")
-			}
-			if sealed {
-				By("Unsealing OpenBao")
-				Expect(bao.unseal(ctx)).To(Succeed())
-				sealed = false
-			}
-			By("Waiting for the cluster to be provisioned")
-			ready, err := test.nvke.WaitForClusterReady(ctx, test.cluster.ID)
+		Expect(bao.seal(ctx)).To(Succeed())
+		Expect(bao.sealed(ctx)).To(BeTrue())
+		spec := capdSpec(test.cfg, clusterNamePrefix+"-pki-outage", clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1},
+			certificateSigner:  api.CertificateAuthoritySignerVault,
+		})
+		spec.ControlPlane.ControlPlaneVIP = expectSucceed(test.availableControlPlaneVIP(ctx, preferredControlPlaneVIP(spec.Backend)))
+		test.spec = spec
+		test.cluster = expectSucceed(test.nvke.CreateCluster(ctx, spec))
+		By("Observing a real Vault availability failure in the provisioning condition")
+		Eventually(func(ctx context.Context) string {
+			cluster, err := test.nvke.GetCluster(ctx, test.cluster.ID)
 			if err != nil {
-				test.collectDiagnostics(context.WithoutCancel(ctx), test.cluster.ID)
+				return ""
 			}
-			Expect(err).NotTo(HaveOccurred())
-			test.cluster = ready
-			Expect(checkControlPlaneCAs(ctx, &test, root)).To(Succeed())
-		}, NodeTimeout(30*time.Minute))
-
-		It("deletes the cluster and its Vault role and policy", func(ctx context.Context) {
-			if test.cluster == nil {
-				Skip("the cluster was not created")
+			return cluster.Conditions.Provisioned.Message
+		}).WithContext(ctx).WithTimeout(3 * time.Minute).WithPolling(time.Second).Should(Satisfy(vaultUnavailable))
+		Consistently(func(ctx context.Context) error {
+			cluster, err := test.nvke.GetCluster(ctx, test.cluster.ID)
+			if err != nil {
+				return err
 			}
-			Expect(test.nvke.DeleteCluster(ctx, test.cluster.ID)).To(Succeed())
-			Expect(test.nvke.WaitForClusterDeleted(ctx, test.cluster.ID)).To(Succeed())
-			deleted = true
-			role, policy, err := bao.clusterAccess(ctx, test.cluster.ID.String())
-			Expect(err).NotTo(HaveOccurred())
-			Expect(role).To(BeFalse(), "login role after the delete")
-			Expect(policy).To(BeFalse(), "ACL policy after the delete")
-		}, NodeTimeout(10*time.Minute))
-	})
+			if cluster.Conditions.Provisioned.Status == api.ConditionStatusTrue {
+				return errors.New("the cluster provisioned while Vault was sealed")
+			}
+			return assertNoClusterCAsYet(ctx, &test)
+		}).WithContext(ctx).WithTimeout(30 * time.Second).WithPolling(5 * time.Second).Should(Succeed())
+		Expect(bao.unseal(ctx)).To(Succeed())
+		test.cluster = expectSucceed(test.nvke.WaitForClusterReady(ctx, test.cluster.ID))
+		Expect(checkControlPlaneCAs(ctx, &test, root)).To(Succeed())
+		issued := expectSucceed(bao.clusterCertificates(ctx, test.cluster.ID.String()))
+		Expect(issued).To(HaveLen(3))
+		nodes := expectSucceed(test.nvke.ListClusterNodesByControlPlane(ctx, test.cluster.ID, true))
+		Expect(nodes).To(HaveLen(1))
+		installed := expectSucceed(checkNodeCAs(ctx, nodes[0].Name, root, test.cluster.ID.String()))
+		for _, ca := range externalPKICAs {
+			records := issued[test.cluster.ID.String()+"-"+ca.suffix]
+			Expect(records).To(HaveLen(1), ca.suffix)
+			Expect(records[0].Raw).To(Equal(installed[ca.path].Raw), ca.suffix)
+		}
+	}, NodeTimeout(30*time.Minute))
+})
 
 // assertNoClusterCAsYet fails when any control-plane node already holds a kubeadm CA, or its node agent has logged
 // that Vault signed them: the files alone cannot tell an unsent request from a signed one not yet written.
@@ -854,67 +769,10 @@ func agentRecordsFor(log []byte, clusterID string) []agentLogRecord {
 	return records
 }
 
-// sealedVaultRefusal reports whether a control-plane node's agent logged, at or after sealedAt, that its external-PKI
-// attempt failed for want of Vault: a 503, the answer of a sealed server, or no answer, once the Service has stopped
-// routing to the server that fails its readiness probe. The texts are agent/pkg/vault's.
-func sealedVaultRefusal(ctx context.Context, test *tenantTest, sealedAt time.Time) error {
-	nodes, err := test.nvke.ListClusterNodesByControlPlane(ctx, test.cluster.ID, true)
-	if err != nil {
-		return err
-	}
-	for _, node := range nodes {
-		container, err := nodeContainerName(ctx, node.Name)
-		if errors.Is(err, errNoNodeContainer) {
-			continue
-		} else if err != nil {
-			return err
-		}
-		records, err := externalPKIAgentRecords(ctx, container, test.cluster.ID.String(), sealedAt)
-		if err != nil {
-			return err
-		}
-		for _, record := range records {
-			if record.Msg == agentVaultNotReadyMsg && vaultUnavailable(record.Err) {
-				return nil
-			}
-		}
-	}
-	return errors.New("no control-plane node agent has been refused by the sealed OpenBao yet")
-}
-
 // vaultUnavailable reports whether a node agent's error says Vault answered 503 or could not be reached, as opposed
 // to, for example, its JWT source not being ready.
 func vaultUnavailable(agentErr string) bool {
 	return strings.Contains(agentErr, "vault returned http 503") ||
 		strings.Contains(agentErr, "calling vault: ") ||
 		strings.Contains(agentErr, "reading vault response: ")
-}
-
-// assertNoSelfSignedCAs fails when a control-plane node holds a kubeadm CA that is not the cluster's intermediate,
-// which is what a fallback to kubeadm's self-signed CAs would leave. A CA that is not there yet is fine.
-func assertNoSelfSignedCAs(ctx context.Context, test *tenantTest, root *x509.Certificate) error {
-	nodes, err := test.nvke.ListClusterNodesByControlPlane(ctx, test.cluster.ID, true)
-	if err != nil {
-		return err
-	}
-	for _, node := range nodes {
-		if _, err := nodeContainerName(ctx, node.Name); errors.Is(err, errNoNodeContainer) {
-			continue
-		} else if err != nil {
-			return err
-		}
-		for _, ca := range externalPKICAs {
-			data, err := capdNodeFile(ctx, node.Name, ca.path)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if _, err := checkTrustFile(data, root, test.cluster.ID.String(), ca); err != nil {
-				return fmt.Errorf("on %s while OpenBao is sealed: %w", node.Name, err)
-			}
-		}
-	}
-	return nil
 }

@@ -195,7 +195,7 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 	// have no OpenBao. "external-pki" selects both, and the CAPD external PKI
 	// E2E workflow runs them; a run can leave the three-node row out with
 	// !external-pki-ha.
-	Entry("CAPD with external PKI", Ordered, ContinueOnFailure, Label("external-pki"), testSpec{
+	Entry("CAPD with external PKI", Ordered, ContinueOnFailure, Serial, Label("external-pki"), testSpec{
 		buildSpec: capdSpec,
 		shape: clusterShape{
 			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1},
@@ -204,10 +204,16 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		options:  nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
 		validate: validations{provisioningOnly: true, externalPKI: true},
 	}),
+	Entry("CAPD without external PKI on a PKI-enabled site", Ordered, ContinueOnFailure, Serial, Label("external-pki"), testSpec{
+		buildSpec: capdSpec,
+		shape:     clusterShape{controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1}},
+		options:   nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
+		validate:  validations{provisioningOnly: true, defaultPKI: true},
+	}),
 	// Three control-plane nodes, so two of them join: kubeadm's upload-certs has
 	// to carry the first node's intermediates to them rather than either joining
 	// node minting its own.
-	Entry("CAPD HA with external PKI", Ordered, ContinueOnFailure, Label("external-pki", "external-pki-ha"), testSpec{
+	Entry("CAPD HA with external PKI", Ordered, ContinueOnFailure, Serial, Label("external-pki", "external-pki-ha"), testSpec{
 		buildSpec: capdSpec,
 		shape: clusterShape{
 			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
@@ -755,6 +761,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			if spec.validate.externalPKI {
 				validateExternalPKIPostCreate(&test)
 			}
+			if spec.validate.defaultPKI {
+				validateDefaultPKIPostCreate(&test)
+			}
 			if spec.validate.cisBenchmark {
 				validateCISBenchmark(&test, "after creation")
 			}
@@ -1276,6 +1285,7 @@ type validations struct {
 	// Vault role and policy exist while it does and are gone after it is
 	// deleted. See external_pki_test.go.
 	externalPKI bool
+	defaultPKI  bool
 }
 
 // managementCluster is the cluster the controller runs on, which a tenant test reaches

@@ -9,9 +9,8 @@
 # SPIRE JWT-SVIDs while the controller's identity is exchanged, and a JWT auth
 # mount trusts one issuer.
 #
-# It runs on main, twice a day and on demand, not on pull requests: no merge
-# check depends on it, and a pull request does not pay for a lane it rarely
-# breaks.
+# Vetted pull requests run through copy-pr-bot mirror branches, as in CAPD
+# E2E. Main, scheduled and manual runs use the same success-criteria suite.
 
 name: CAPD external PKI E2E
 
@@ -19,6 +18,7 @@ on:
   push:
     branches:
       - main
+      - "pull-request/[0-9]+"
     paths:
       - "controller/**"
       # Unrelated controller subtrees: dedicated CI lanes or local dev helpers.
@@ -79,8 +79,8 @@ jobs:
       contents: read
       pull-requests: read
 
-  # One architecture: nothing in the signing path differs between them. The
-  # outage entry (external-pki-outage) races provisioning, so it is run by hand.
+  # One architecture: nothing in the signing path differs between them.
+  # Fault scenarios are serial because they seal the shared test backend.
   capd-external-pki:
     needs: changes
     if: needs.changes.outputs.run_e2e == 'true'
@@ -95,5 +95,5 @@ jobs:
       providers: '["capi_core", "bgp-containers", "capd", "capd-reboot-controller", "openbao"]'
       install-cni-after-init: true
       needs-capnico-source: true
-      timeout-minutes: 75
+      timeout-minutes: 120
       use-nke-stack: false
