@@ -116,13 +116,10 @@ func Packages(spec *release.Release, l *release.Lock, version, arch string) ([]P
 	return out, nil
 }
 
-// lockedVersions maps each package the lock pins by version to that version,
-// when every architecture holds it at that one version; an architecture that
-// gets the name only through Provides could not meet a pin. Catalog entries are included:
-// lock leaves out of the catalog anything the base installs, so a spec never
-// depends on one, but one it did depend on would still be pinned. Debs built
-// from the commit stay bare names even when a sealed lock gives them versions,
-// and so does a name any architecture takes from one.
+// lockedVersions maps each name the lock pins to its version, when every
+// architecture in archs locks it at that one version; one that only Provides it
+// could not meet a pin. Catalog entries count too. Our debs, and any name an
+// architecture takes from them, stay bare names.
 func lockedVersions(l *release.Lock, archs []string) map[string]string {
 	seen := map[string]map[string]bool{}
 	count := map[string]int{}

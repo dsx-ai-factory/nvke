@@ -688,6 +688,12 @@ func TestPublishLock(t *testing.T) {
 	}{
 		{name: "the locked set", lock: lockYAML(srv.URL, good)},
 		{name: "a checksum mismatch", lock: lockYAML(srv.URL, strings.Repeat("0", 64)), wantExit: 47, wantCode: "NVKE-OS-E-CHECKSUM"},
+		{
+			name: "a stale lock",
+			lock: strings.Replace(lockYAML(srv.URL, good), "{name: spire-agent, arch: amd64, origin: lock/spire-agent}",
+				`{name: spire-agent, arch: amd64, version: "1", origin: ubuntu, size: 1, sha256: "`+good+`", filename: pool/spire-agent.deb}`, 1),
+			wantExit: 41, wantCode: "NVKE-OS-E-LOCK-STALE",
+		},
 		{name: "a missing lock", wantExit: 48, wantCode: "NVKE-OS-E-INPUT-MISSING"},
 		{name: "a lock of another kind", lock: "apiVersion: nvke.dev/v1\nkind: Release\n", wantExit: 44, wantCode: "NVKE-OS-E-LOCK-SCHEMA"},
 		{name: "an Ubuntu entry without a sha256", lock: lockYAML(srv.URL, ""), wantExit: 44, wantCode: "NVKE-OS-E-LOCK-SCHEMA"},

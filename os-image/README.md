@@ -1000,13 +1000,15 @@ and `kubernetes` is chosen as above:
 - Every package the lock lists from `ubuntu`, kernel, bootloader and layout
   packages included. publish fetches each from
   `<inputs.ubuntu.archive>/<snapshot>/<filename>` and checks its size and
-  sha256 against the lock. It retries a failed fetch three times, and never a
-  404. A fetch that gets no headers, or no body bytes, for a minute counts as
+  sha256 against the lock. It retries a failed fetch three times when the
+  archive answers 408, 429 or 5xx, or not at all; any other status fails at
+  once. A fetch that gets no headers, or no body bytes, for a minute counts as
   failed.
 - A deb of ours with the name of a locked Ubuntu package fails with
-  `CHECKSUM` (47): lock refuses that collision unless `inputs.prefer` names
+  `LOCK-STALE` (41): lock refuses that collision unless `inputs.prefer` names
   our deb, and then records ours, so the lock is stale. Two debs of ours with
-  one package name fail with `INPUT` (11), as without `--lock`.
+  one package name fail with `INPUT` (11), as without `--lock`, and so does a
+  lock that lists one name twice for an architecture.
 
 `fetch-artifacts.sh` does this when `PUBLISH_LOCKED=1`: it renders the
 metapackages from `release/<series>.yaml` and publishes with that spec's lock.
@@ -1059,10 +1061,11 @@ A failure prints `nvke-os: [<code>] <message>` on stderr and exits:
 | 0 | | The repository is at `--out`. |
 | 1 | `NVKE-OS-E-INTERNAL` | An unexpected internal failure. |
 | 2 | `NVKE-OS-E-USAGE` | A required flag is missing, `--version`, `--arch` or `--format` is invalid, or the command line has an unknown flag or a stray argument. |
-| 11 | `NVKE-OS-E-INPUT` | Input the run cannot use; retrying unchanged fails the same way. `--out` exists or cannot be checked; `--out`'s parent is missing, is not a directory or cannot be checked; `--debs` is missing or holds no deb; `dpkg-deb` cannot read a deb, or the deb lacks `Package`, `Version` or `Architecture`; any catalog error: a missing lock, a locked package with no deb or more than one, a locked package's deb for another architecture, or a catalog deb that no selected lock names; a duplicate `Package` or a wrong `Architecture` in a component; a deb reprepro refuses, such as one with no `Section` or `Priority`; or `dpkg-deb`, `reprepro`, `gpg` or `gpgconf` is not on `PATH`. With `--lock`, also: a lock with no packages for `--arch`, a locked deb of ours that `--debs` lacks, or a locked Ubuntu package the snapshot answers 404 or 410 for. |
+| 11 | `NVKE-OS-E-INPUT` | Input the run cannot use; retrying unchanged fails the same way. `--out` exists or cannot be checked; `--out`'s parent is missing, is not a directory or cannot be checked; `--debs` is missing or holds no deb; `dpkg-deb` cannot read a deb, or the deb lacks `Package`, `Version` or `Architecture`; any catalog error: a missing lock, a locked package with no deb or more than one, a locked package's deb for another architecture, or a catalog deb that no selected lock names; a duplicate `Package` or a wrong `Architecture` in a component; a deb reprepro refuses, such as one with no `Section` or `Priority`; or `dpkg-deb`, `reprepro`, `gpg` or `gpgconf` is not on `PATH`. With `--lock`, also: a lock with no packages for `--arch`, a locked deb of ours that `--debs` lacks, a lock that lists one name twice for `--arch`, or a locked Ubuntu package the snapshot answers with a status other than 200, 408, 429 or 5xx, such as 403 or 404. |
 | 30 | `NVKE-OS-E-UNAVAILABLE` | With `--lock`, the Ubuntu snapshot stayed unreachable after every retry. Retrying may succeed. |
 | 31 | `NVKE-OS-E-TIMEOUT` | The run was cancelled, as by SIGINT or SIGTERM. Retrying may succeed. |
 | 40 | `NVKE-OS-E-REPOSITORY` | Any other failure of dpkg-deb, reprepro, gpg or the host, building, signing or writing the repository from accepted input, such as a dpkg-deb or reprepro killed by a signal. |
+| 41 | `NVKE-OS-E-LOCK-STALE` | With `--lock`, a deb of ours has the name of a locked Ubuntu package; run `nvke-os lock`. |
 | 44 | `NVKE-OS-E-LOCK-SCHEMA` | `--lock` is not a lock, or it lacks the snapshot, or an Ubuntu entry lacks its version, size, sha256 or filename. Checked before any fetch. |
 | 47 | `NVKE-OS-E-CHECKSUM` | With `--lock`, a fetched deb's size or sha256, or one of our debs' version or sha256, is not the lock's. |
 | 48 | `NVKE-OS-E-INPUT-MISSING` | `--lock` does not exist. |
