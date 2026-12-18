@@ -331,12 +331,11 @@ func NewServerImpl(
 	nodeService.allowControlPlaneWithoutVIP = cfg.AllowControlPlaneWithoutVIP
 
 	return &serverImpl{
-		clusterService:       *clusterService,
-		nodePoolService:      *nodePoolService,
-		nodeSetService:       *NewNodeSetService(logger, database, temporalClient),
-		nodeService:          *nodeService,
-		releaseService:       *NewReleaseService(logger, k8sReader),
-		configProfileService: *NewConfigProfileService(cfg, logger),
+		clusterService:  *clusterService,
+		nodePoolService: *nodePoolService,
+		nodeSetService:  *NewNodeSetService(logger, database, temporalClient),
+		nodeService:     *nodeService,
+		releaseService:  *NewReleaseService(logger, k8sReader),
 	}
 }
 
@@ -346,5 +345,4 @@ type serverImpl struct {
 	nodeSetService
 	nodeService
 	releaseService
-	configProfileService
 }

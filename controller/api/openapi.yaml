@@ -1098,25 +1098,6 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
-  /configProfiles:
-    get:
-      x-fern-ignore: true
-      tags: [Catalog]
-      summary: List config profiles
-      operationId: listConfigProfiles
-      description: Lists the config profiles available to the management plane.
-      responses:
-        "200":
-          description: A list of config profiles
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ListConfigProfilesResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-
 components:
   responses:
     # Both come from the authentication middleware, which runs before routing, so
@@ -3394,18 +3375,6 @@ components:
           description: The name of the release
           x-order: 1
 
-    ConfigProfile:
-      x-fern-ignore: true
-      description: A config profile available to the management plane.
-      type: object
-      required:
-        - name
-      properties:
-        name:
-          type: string
-          description: The name of the config profile
-          x-order: 1
-
     NicoClusterProvider:
       type: object
       additionalProperties: false
@@ -4326,16 +4295,3 @@ components:
           items:
             $ref: "#/components/schemas/Release"
           description: The list of releases
-
-    ListConfigProfilesResponse:
-      x-fern-ignore: true
-      description: A list of config profiles.
-      type: object
-      required:
-        - configProfiles
-      properties:
-        configProfiles:
-          type: array
-          items:
-            $ref: "#/components/schemas/ConfigProfile"
-          description: The list of config profiles

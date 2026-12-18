@@ -396,12 +396,6 @@ type Condition struct {
 // ConditionStatus Condition status.
 type ConditionStatus string
 
-// ConfigProfile A config profile available to the management plane.
-type ConfigProfile struct {
-	// Name The name of the config profile
-	Name string `json:"name"`
-}
-
 // ControlPlaneComponentConfig Arguments for one control-plane component.
 type ControlPlaneComponentConfig struct {
 	// ExtraArgs Flags for this component, as a map from flag name without the leading "--" to its value. A flag NVKE sets on the component is rejected. feature-gates is merged with the gates NVKE sets, and a gate that contradicts NVKE's is rejected, as are AllAlpha and AllBeta. Flags and gates are not checked against the Kubernetes version. A caller can set any flag NVKE doesn't set, including authentication and authorization flags.
@@ -1168,12 +1162,6 @@ type LaunchLayerSecurityGroups struct {
 type ListClustersResponse struct {
 	// Clusters Clusters.
 	Clusters []Cluster `json:"clusters"`
-}
-
-// ListConfigProfilesResponse A list of config profiles.
-type ListConfigProfilesResponse struct {
-	// ConfigProfiles The list of config profiles
-	ConfigProfiles []ConfigProfile `json:"configProfiles"`
 }
 
 // ListNodePoolsResponse A list of node pools.
