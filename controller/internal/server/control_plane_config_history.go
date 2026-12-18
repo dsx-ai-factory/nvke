@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
+	"strings"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -93,5 +95,31 @@ func controlPlaneConfigDiff(prev, curr *db.ControlPlaneConfigSpec) []api.Control
 	addIfChanged("controllerManager.extraArgs", db.ExtraArgsJSON(prev.ControllerManagerExtraArgs), db.ExtraArgsJSON(curr.ControllerManagerExtraArgs))
 	addIfChanged("scheduler.extraArgs", db.ExtraArgsJSON(prev.SchedulerExtraArgs), db.ExtraArgsJSON(curr.SchedulerExtraArgs))
 
+	if !reflect.DeepEqual(prev.HostCustomization, curr.HostCustomization) {
+		from := hostCustomizationSummary(prev.HostCustomization)
+		fields = append(fields, api.ControlPlaneConfigField{
+			Field: "hostCustomization.preBootstrap",
+			From:  &from,
+			To:    hostCustomizationSummary(curr.HostCustomization),
+		})
+	}
+
 	return fields
+}
+
+// This HostCustomization summary includes each file's path, owner and permissions and the commands, but not file contents.
+func hostCustomizationSummary(hc *db.HostCustomization) string {
+	if hc == nil || hc.PreBootstrap == nil {
+		return "none"
+	}
+	step := hc.PreBootstrap
+	files := make([]string, 0, len(step.Files))
+	for _, file := range step.Files {
+		files = append(files, fmt.Sprintf("%s %s %s", strconv.Quote(file.Path), file.Owner, file.Permissions))
+	}
+	commands := make([]string, 0, len(step.Commands))
+	for _, command := range step.Commands {
+		commands = append(commands, strconv.Quote(command))
+	}
+	return fmt.Sprintf("files: [%s], commands: [%s]", strings.Join(files, ", "), strings.Join(commands, ", "))
 }

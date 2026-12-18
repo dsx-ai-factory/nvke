@@ -142,6 +142,12 @@ func (a *Activities) kubeadmJoin(ctx context.Context, node db.Node) (KubeadmJoin
 		KubeadmJoinString: joinString,
 		Files:             toNodeAgentFiles(artifacts.Files),
 	}
+	hostFiles, hostCommands, err := a.hostCustomization(ctx, cluster, node)
+	if err != nil {
+		return KubeadmJoinResult{}, err
+	}
+	req.Files = append(req.Files, hostFiles...)
+	req.PreKubeadmCommands = hostCommands
 
 	if node.ControlPlane && cluster.EtcdEncrypted {
 		req.ApiEncryptionKey, err = a.requireKubeAPIEncryptionKey(ctx, cluster.ID)

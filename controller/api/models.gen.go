@@ -425,6 +425,9 @@ type ControlPlaneConfig struct {
 	// DesiredCount The desired number of cluster-level control plane nodes. Creating a cluster with or increasing this count above 1 requires an API endpoint on the cluster (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredCount int `json:"desiredCount,omitempty"`
 
+	// HostCustomization Allows writing files and executing commands during control-plane node provisioning
+	HostCustomization *HostCustomization `json:"hostCustomization,omitempty"`
+
 	// Infra Infra provider control plane fields.
 	Infra *InfraControlPlaneProvider `json:"infra,omitempty"`
 
@@ -606,6 +609,9 @@ type CreateClusterControlPlaneConfig struct {
 
 	// DesiredCount The desired number of cluster-level control plane nodes. Must be at least 1. Values above 1 require an API endpoint on the cluster (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredCount int `json:"desiredCount"`
+
+	// HostCustomization Allows writing files and executing commands during control-plane node provisioning
+	HostCustomization *HostCustomization `json:"hostCustomization,omitempty"`
 
 	// Infra Infra provider fields for cluster-level control plane configuration. Mutually exclusive with `nico`.
 	Infra *InfraControlPlaneProvider `json:"infra,omitempty"`
@@ -886,6 +892,51 @@ type FirstMachineIPLoadBalancer = map[string]interface{}
 type GenericError struct {
 	// Message What went wrong.
 	Message string `json:"message"`
+}
+
+// HostCustomization Allows writing files and executing commands during control-plane node provisioning
+type HostCustomization struct {
+	// PreBootstrap Files written and commands run on a control-plane node before kubeadm
+	// starts. Files are written first before commands run in order. Commands
+	// run as root. Failure to write a file or a non-zero exit code from a
+	// command will fail the node's bootstrap. These settings are not
+	// re-applied to existing nodes which had already successfully
+	// bootstrapped.
+	PreBootstrap *HostCustomizationStep `json:"preBootstrap,omitempty"`
+}
+
+// HostCustomizationFile A file written to the control-plane node's filesystem.
+type HostCustomizationFile struct {
+	// Content The content of the file.
+	Content string `json:"content"`
+
+	// Owner File ownership as user:group.
+	Owner string `json:"owner"`
+
+	// Path Absolute path on disk. The API rejects a path that conflicts with a
+	// file NVKE writes outside the kubeadm request. A path that conflicts
+	// with a file NVKE sends in the kubeadm request is not rejected by the
+	// API and fails the node's bootstrap as a duplicate path.
+	Path string `json:"path"`
+
+	// Permissions File permissions as octal.
+	Permissions string `json:"permissions"`
+}
+
+// HostCustomizationStep Files written and commands run on a control-plane node before kubeadm
+// starts. Files are written first before commands run in order. Commands
+// run as root. Failure to write a file or a non-zero exit code from a
+// command will fail the node's bootstrap. These settings are not
+// re-applied to existing nodes which had already successfully
+// bootstrapped.
+type HostCustomizationStep struct {
+	// Commands Shell commands to run in order. A failed bootstrap attempt is retried,
+	// which reruns the commands, so they must be idempotent and safe to run
+	// concurrently.
+	Commands []string `json:"commands,omitempty"`
+
+	// Files Files to write to the control-plane node's filesystem.
+	Files []HostCustomizationFile `json:"files,omitempty"`
 }
 
 // InfraClusterProvider CAPI infrastructure fields for a cluster: the caller supplies the CAPI manifests
@@ -2055,6 +2106,11 @@ type UpdateClusterControlPlaneConfig struct {
 	// DesiredCount The desired number of cluster-level control plane nodes. Must be at least 1.
 	// Increasing the count above 1 requires an API endpoint on the cluster (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredCount *int `json:"desiredCount,omitempty"`
+
+	// HostCustomization Replaces the current value. Omitting it retains the current value and
+	// passing an empty object clears it. This setting is only applied to
+	// new nodes bootstrapped after the update.
+	HostCustomization *HostCustomization `json:"hostCustomization,omitempty"`
 
 	// Infra The mutable infra provider control plane fields. Every field carries three states: omitted
 	// leaves the stored value alone, a value replaces it, and an empty value clears it.

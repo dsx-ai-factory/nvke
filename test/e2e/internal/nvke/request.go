@@ -107,6 +107,7 @@ type ControlPlaneConfigSpec struct {
 	BootstrapFiles        []api.CloudInitFile
 	PreBootstrapCommands  []string
 	PostBootstrapCommands []string
+	HostCustomization     *api.HostCustomization
 }
 
 // ClusterNetworkSpec describes the non-default network configuration to pass
@@ -425,6 +426,7 @@ func buildNicoControlPlaneConfig(clusterName string, vpcID uuid.UUID, spec Clust
 		LoadBalancer:         kubeVIPLoadBalancer(spec.ControlPlane.ControlPlaneVIP),
 		SystemReservedMemory: pool.SystemReservedMemory,
 		NodeLabels:           cp.NodeLabels,
+		HostCustomization:    cp.HostCustomization,
 		Infra: &api.InfraControlPlaneProvider{
 			PreKubeadmCommands: pool.Infra.PreKubeadmCommands,
 			MachineTemplate:    pool.Infra.MachineTemplate,
@@ -598,6 +600,7 @@ func buildCAPDControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControlPla
 		cfg.SystemReservedMemory = spec.ControlPlane.Config.SystemReservedMemory
 	}
 	cfg.NodeLabels = spec.ControlPlane.Config.NodeLabels
+	cfg.HostCustomization = spec.ControlPlane.Config.HostCustomization
 	if cfg.Infra == nil {
 		return nil, fmt.Errorf("CAPD control plane config skeleton is missing infra.machineTemplate")
 	}
@@ -749,6 +752,7 @@ func buildNicoVMSControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControl
 		SystemReservedMemory: systemReserved,
 		TeleportEnabled:      &teleportDisabled,
 		NodeLabels:           cp.NodeLabels,
+		HostCustomization:    cp.HostCustomization,
 	}, nil
 }
 
