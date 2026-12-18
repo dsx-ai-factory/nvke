@@ -286,6 +286,15 @@ func joinProvisionedNode(ctx workflow.Context, nodeID uuid.UUID, nodeCtx activit
 		if boundJoinAttempt {
 			cleanBeforeControlPlaneRejoin(ctx, nodeID)
 		}
+		// Runs after the cleanup, because its kubeadm reset empties the PKI
+		// directory, so each attempt receives the shared material again.
+		// Workflows started before the relay existed must replay without it.
+		if nodeCtx.ControlPlane && workflow.GetVersion(ctx, sharedMaterialDeliverChangeID, workflow.DefaultVersion, 1) >= 1 {
+			if err := deliverSharedMaterial(ctx, nodeID); err != nil {
+				recordPhase("join", joinStart, workflow.Now(ctx))
+				return fmt.Errorf("failed to run the shared-material relay before kubeadm join: %w", err)
+			}
+		}
 		isInitialNode, err = joinNode(ctx, nodeID, boundJoinAttempt)
 		if err != nil {
 			recordPhase("join", joinStart, workflow.Now(ctx))

@@ -39,7 +39,8 @@ type JoinConfig struct {
 	ControlPlane bool
 	// NodeIP is required for joining control plane nodes.
 	NodeIP string
-	// CertificateKey is required for joining control plane nodes.
+	// CertificateKey is required for joining control plane nodes, unless
+	// RelaySharedMaterial is set.
 	CertificateKey           string
 	APIServerEndpoint        string
 	NodeName                 string
@@ -64,14 +65,22 @@ type JoinConfig struct {
 	// KubeReservedMemory is the memory reserved for Kubernetes processes by the
 	// kubelet configuration patch. It defaults to 2Gi when empty.
 	KubeReservedMemory string
+	// RelaySharedMaterial is true when the cluster's shared CA and
+	// service-account keys reach a control-plane node through the relay before
+	// the join. A control-plane join then needs no certificate key.
+	RelaySharedMaterial bool
 }
 
 // NewJoinConfigFromString parses the join configuration from a kubeadm join string.
-// The join string for a control-plane node should be in the format:
+// controlPlane comes from the node record, not the join string, because a relay
+// join string has no --control-plane flag. relaySharedMaterial is true for a
+// cluster that relays its shared material; its control-plane join needs no
+// certificate key, and ignores one in the join string.
+// A legacy control-plane join string should be in the format:
 // `kubeadm join <api-endpoint> --control-plane --certificate-key <key> --token <token> --discovery-token-ca-cert-hash <hash>`.
-// The join string for a worker node should be in the format:
+// A worker join string, and every join string of a relay cluster, should be in the format:
 // `kubeadm join <api-endpoint> --token <token> --discovery-token-ca-cert-hash <hash>`.
-func NewJoinConfigFromString(nodeIP, nodeName, joinString string) (*JoinConfig, error) {
+func NewJoinConfigFromString(nodeIP, nodeName, joinString string, controlPlane, relaySharedMaterial bool) (*JoinConfig, error) {
 	joinString = strings.TrimSpace(joinString)
 
 	if !strings.HasPrefix(joinString, "kubeadm join ") {
@@ -91,18 +100,20 @@ func NewJoinConfigFromString(nodeIP, nodeName, joinString string) (*JoinConfig, 
 	}
 
 	config := &JoinConfig{
-		APIServerEndpoint: apiServerEndpoint,
-		NodeIP:            nodeIP,
-		NodeName:          nodeName,
+		APIServerEndpoint:   apiServerEndpoint,
+		NodeIP:              nodeIP,
+		NodeName:            nodeName,
+		ControlPlane:        controlPlane,
+		RelaySharedMaterial: relaySharedMaterial,
 	}
 
 	for i := 1; i < len(parts); i++ {
 		switch parts[i] {
-		case "--control-plane":
-			config.ControlPlane = true
 		case "--certificate-key":
 			if i+1 < len(parts) {
-				config.CertificateKey = parts[i+1]
+				if !relaySharedMaterial {
+					config.CertificateKey = parts[i+1]
+				}
 				i++
 			}
 		case "--token":
@@ -136,7 +147,7 @@ func NewJoinConfigFromString(nodeIP, nodeName, joinString string) (*JoinConfig, 
 	if config.DiscoveryTokenCACertHash == "" {
 		return nil, ErrMissingHash
 	}
-	if config.ControlPlane && config.CertificateKey == "" {
+	if config.ControlPlane && !config.RelaySharedMaterial && config.CertificateKey == "" {
 		return nil, ErrMissingCertificateKey
 	}
 	if config.NodeName == "" {
@@ -225,7 +236,7 @@ func (config *JoinConfig) Validate() error {
 		if config.NodeIP == "" {
 			return errors.New("advertise address is required for control plane nodes")
 		}
-		if config.CertificateKey == "" {
+		if !config.RelaySharedMaterial && config.CertificateKey == "" {
 			return errors.New("certificate key is required for control plane nodes")
 		}
 	}
