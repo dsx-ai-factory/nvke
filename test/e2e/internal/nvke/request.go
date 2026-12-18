@@ -147,6 +147,10 @@ type ClusterSpec struct {
 	// NicoFailureDomainLabelKey is the NicoCluster's failureDomainLabelKey. Empty
 	// leaves it unset, so CAPNICo publishes no failure domains.
 	NicoFailureDomainLabelKey string
+
+	// CertificateAuthorities is the create request's certificateAuthorities. Nil
+	// leaves the field out, so the cluster's CAs are self-signed.
+	CertificateAuthorities *api.CertificateAuthorities
 }
 
 // NodePayloads are the two things that turn a bare machine into an NVKE node:
@@ -236,6 +240,10 @@ func BuildCreateRequest(spec ClusterSpec) (api.CreateClusterRequest, error) {
 	if spec.EnableCPNodeRecycling {
 		enable := true
 		req.EnableCPNodeRecycling = &enable
+	}
+	if spec.CertificateAuthorities != nil {
+		authorities := *spec.CertificateAuthorities
+		req.CertificateAuthorities = &authorities
 	}
 	return req, nil
 }
