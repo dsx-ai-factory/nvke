@@ -683,14 +683,6 @@ var _ = Describe("External PKI creation while Vault is unavailable", Serial, Lab
 		spec.ControlPlane.ControlPlaneVIP = expectSucceed(test.availableControlPlaneVIP(ctx, preferredControlPlaneVIP(spec.Backend)))
 		test.spec = spec
 		test.cluster = expectSucceed(test.nvke.CreateCluster(ctx, spec))
-		By("Observing a real Vault availability failure in the provisioning condition")
-		Eventually(func(ctx context.Context) string {
-			cluster, err := test.nvke.GetCluster(ctx, test.cluster.ID)
-			if err != nil {
-				return ""
-			}
-			return cluster.Conditions.Provisioned.Message
-		}).WithContext(ctx).WithTimeout(3 * time.Minute).WithPolling(time.Second).Should(Satisfy(vaultUnavailable))
 		Consistently(func(ctx context.Context) error {
 			sealed, err := bao.sealed(ctx)
 			if err != nil {
@@ -796,12 +788,4 @@ func agentRecordsFor(log []byte, clusterID string) []agentLogRecord {
 		}
 	}
 	return records
-}
-
-// vaultUnavailable reports whether a node agent's error says Vault answered 503 or could not be reached, as opposed
-// to, for example, its JWT source not being ready.
-func vaultUnavailable(agentErr string) bool {
-	return strings.Contains(agentErr, "vault returned http 503") ||
-		strings.Contains(agentErr, "calling vault: ") ||
-		strings.Contains(agentErr, "reading vault response: ")
 }

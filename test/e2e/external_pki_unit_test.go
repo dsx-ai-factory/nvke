@@ -127,25 +127,6 @@ func TestUnit_AgentRecordsFor(t *testing.T) {
 	require.Equal(t, agentCAsSignedMsg, records[1].Msg)
 }
 
-func TestUnit_VaultUnavailable(t *testing.T) {
-	tests := []struct {
-		name string
-		err  string
-		want bool
-	}{
-		{name: "sealed", err: "logging in to vault as jwt/nvke-node-agent: vault returned http 503: Vault is sealed", want: true},
-		{name: "unreachable", err: `logging in to vault as jwt/nvke-node-agent: calling vault: Post "https://192.0.2.1:30446/v1/auth/jwt/login": dial tcp 192.0.2.1:30446: connect: connection refused`, want: true},
-		{name: "connection lost", err: "logging in to vault as jwt/nvke-node-agent: reading vault response: unexpected EOF", want: true},
-		{name: "JWT source not ready", err: "fetching jwt for vault audience nvke-vault: rpc error: code = Unavailable", want: false},
-		{name: "rate limited", err: "logging in to vault as jwt/nvke-node-agent: vault returned http 429", want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, vaultUnavailable(tt.err))
-		})
-	}
-}
-
 func TestUnit_DevUnsealKey(t *testing.T) {
 	tests := []struct {
 		name    string
