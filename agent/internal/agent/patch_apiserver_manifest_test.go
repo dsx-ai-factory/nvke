@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -575,6 +576,91 @@ func TestPatchAPIServerManifest_RestoreLaneFailedNotRestored(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before, after, "restore still rewrites the original bytes even when readiness is unconfirmed")
 	assert.NotEmpty(t, resp.GetBackupManifestPath())
+}
+
+func TestPatchAPIServerManifest_PartialFileRollback(t *testing.T) {
+	tests := []struct {
+		name        string
+		failRestore bool
+	}{
+		{"rollback succeeds", false},
+		{"rollback fails despite a ready apiserver", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newPatchTestServer(t, okReadyzHandler(http.StatusOK))
+			seedPatchManifest(t, srv, baselinePatchManifest)
+			const first = "/etc/kubernetes/oidc/first.yaml"
+			const added = "/etc/kubernetes/oidc/added.yaml"
+			const last = "/etc/kubernetes/oidc/last.yaml"
+			firstPath := filepath.Join(srv.RootPath, first)
+			lastPath := filepath.Join(srv.RootPath, last)
+			require.NoError(t, os.MkdirAll(filepath.Dir(firstPath), 0o700))
+			require.NoError(t, os.WriteFile(firstPath, []byte("old"), 0o600))
+			require.NoError(t, os.WriteFile(lastPath, []byte("untouched"), 0o600))
+			srv.kubeadmFileOps.chown = func(tmp string, _, _ int) error {
+				content, err := os.ReadFile(tmp)
+				require.NoError(t, err)
+				switch string(content) {
+				case "trigger":
+					return errors.New("staging failed")
+				case "old":
+					if tc.failRestore {
+						return errors.New("restore failed")
+					}
+				case "untouched":
+					t.Error("rollback tried to rewrite a file that was never committed")
+				}
+				return nil
+			}
+
+			req := &pb.PatchAPIServerManifestRequest{Files: []*pb.File{
+				{Path: first, Content: []byte("new"), Mode: 0o600, Owner: "root:root"},
+				{Path: added, Content: []byte("extra"), Mode: 0o600, Owner: "root:root"},
+				{Path: last, Content: []byte("trigger"), Mode: 0o600, Owner: "root:root"},
+			}}
+			resp, err := srv.PatchAPIServerManifest(t.Context(), req)
+			require.NoError(t, err)
+			assert.Contains(t, resp.GetErrorMessage(), "staging failed")
+			assert.NoFileExists(t, filepath.Join(srv.RootPath, added))
+			content, err := os.ReadFile(firstPath)
+			require.NoError(t, err)
+			if tc.failRestore {
+				assert.Equal(t, pb.PatchAPIServerManifestResponse_OUTCOME_FAILED_NOT_RESTORED, resp.GetOutcome())
+				assert.Contains(t, resp.GetErrorMessage(), "restore failed")
+				assert.Equal(t, "new", string(content))
+			} else {
+				assert.Equal(t, pb.PatchAPIServerManifestResponse_OUTCOME_FAILED_RESTORED, resp.GetOutcome())
+				assert.Equal(t, "old", string(content))
+			}
+		})
+	}
+}
+
+func TestPatchAPIServerManifest_ReportsFailedRemovalDuringRollback(t *testing.T) {
+	srv := newPatchTestServer(t, okReadyzHandler(http.StatusOK))
+	seedPatchManifest(t, srv, baselinePatchManifest)
+	const added = "/etc/kubernetes/oidc/added.yaml"
+	path := filepath.Join(srv.RootPath, added)
+	srv.kubeadmFileOps.chown = func(_ string, _, _ int) error {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return nil
+		}
+		// Make the first path impossible to unlink before failing the second write.
+		require.NoError(t, os.Remove(path))
+		require.NoError(t, os.Mkdir(path, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(path, "child"), nil, 0o600))
+		return errors.New("staging failed")
+	}
+	req := &pb.PatchAPIServerManifestRequest{Files: []*pb.File{
+		{Path: added, Content: []byte("new"), Mode: 0o600, Owner: "root:root"},
+		{Path: "/etc/kubernetes/oidc/last.yaml", Content: []byte("last"), Mode: 0o600, Owner: "root:root"},
+	}}
+	resp, err := srv.PatchAPIServerManifest(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, pb.PatchAPIServerManifestResponse_OUTCOME_FAILED_NOT_RESTORED, resp.GetOutcome())
+	assert.Contains(t, resp.GetErrorMessage(), "staging failed")
+	assert.Contains(t, resp.GetErrorMessage(), "remove staged file")
 }
 
 func TestPatchAPIServerManifest_OverwriteRollbackRestoresPriorFile(t *testing.T) {
