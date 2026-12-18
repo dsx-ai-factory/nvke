@@ -552,6 +552,11 @@ func validatePatchAPIServerManifestRequest(req *pb.PatchAPIServerManifestRequest
 		if err != nil {
 			return fmt.Errorf("remove_files entry %d: %w", i, err)
 		}
+		// Writing and removing the same path never converges: each retry undoes
+		// the previous one.
+		if _, written := seen[cleaned]; written {
+			return fmt.Errorf("remove_files entry %d: path %s is also in files", i, cleaned)
+		}
 		removeSeen[cleaned] = struct{}{}
 	}
 
