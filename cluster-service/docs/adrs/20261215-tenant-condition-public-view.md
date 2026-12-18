@@ -5,7 +5,7 @@
 
 ## Context
 
-The tenant API returns every condition stored on an `NVKECluster`, including messages containing backend cluster names, controller errors, workflow steps and retry counts.
+The tenant API returns every condition stored on an `NVKECluster`, including messages containing backend cluster names, NVKE controller errors, workflow steps and retry counts.
 
 Operators need this detail to diagnose failures. Tenant-facing messages should explain the cluster's state and what action to take without exposing the service's internal implementation. Deployments serving internal teams may still want the full diagnostic detail.
 
@@ -15,26 +15,26 @@ We will add an optional public view that filters conditions and renders messages
 
 - With no flag, the tenant API returns today's view. This is the default.
 - `--public-conditions=hide-unmatched` selects the public view and replaces unmatched messages with a generic message.
-- `--public-conditions=expose-unmatched` selects the public view but keeps the original wording of messages without a matching catalogue entry.
+- `--public-conditions=expose-unmatched` selects the public view but keeps the original wording of messages without a matching catalog entry.
 
   Note: Unmatched messages have their summary condition prefixes and cluster-service error wrappers removed, including the backend cluster name and HTTP status prefix. The underlying message is unchanged.
 
 The flag follows `--field-naming`: it is parsed at startup, rejects unknown values, and is set through `tenantAPI.args` in Helm.
 
-The public view keeps `Ready`, `Available`, `Synced`, `Deleting` and `ReleaseSupported` on the cluster, and `Ready` on node pools. Every other stored condition, including one added later, is hidden. Retained conditions keep their status and timestamps.
+The public view keeps `Ready`, `Available`, `Synced`, `Deleting` and `ReleaseSupported` on the cluster, and `Ready` on node pools. Every other stored condition, including one added later, is hidden. Retained conditions keep their status, reason and timestamps; only the messages of `Ready`, `Available` and `Synced` change.
 
-A built-in catalogue supplies public reasons and messages for the cluster's `Ready`, `Available` and `Synced` and each node pool's `Ready`. Catalogue messages avoid internal terminology and explain what the tenant can do to resolve the issue, whether to wait for an automatic retry, or when to contact their administrator or the operator. Any resource names or configuration values included in these messages come only from the tenant's own resource and spec.
+A built-in catalog supplies public messages for the cluster's `Ready`, `Available` and `Synced` and each node pool's `Ready`. Catalog messages avoid internal terminology and explain what the tenant can do to resolve the issue, whether to wait for an automatic retry, or when to contact their administrator or the operator. Any resource names or configuration values included in these messages come only from the tenant's own resource and spec.
 
 We will add a new condition, `ControlPlaneUpdating`, to the public view to report control-plane upgrades and control-plane node replacement. These operations do not affect whether the cluster is `Ready` or `Available`, but tenants still need to see that an update is in progress. This information is currently reported by `NVKEControllerControlPlaneUpgrading` and `NVKEControllerCPNodesRecycling`, both of which are hidden in the public view.
 
-### Cataloging logic
+### Catalog matching
 
-- **Cluster-service cluster errors:** get specific reasons where the reconciler records them. The public view maps those reasons to catalogue entries.
+- **Cluster-service cluster errors:** get specific reasons where the reconciler records them. The public view uses those reasons to find catalog entries but doesn't show them.
 - **Node-pool errors:** are mapped one line at a time, with the reconciler naming the pool on every line.
 - **NVKE controller progress messages:** are matched by phrase.
-- **NVKE controller 4xx errors:** are handled by status and message pattern, with validation in the cluster service where possible and masking otherwise.
+- **NVKE controller 4xx errors:** are handled by status and message pattern, with validation in the cluster service where possible and masking otherwise. Errors that need a control-plane virtual IP (VIP) show the NVKE controller's text, without the wrapper and the HTTP prefix, until the infrastructure no longer needs a VIP.
 
-The [design](../../../docs/design/tenant-condition-public-view.md) has the matching rules and the message catalogue.
+The [design](../../../docs/design/tenant-condition-public-view.md) has the matching rules and the message catalog.
 
 ## Consequences
 
@@ -42,7 +42,7 @@ The response schema stays the same, so clients need no new fields to read the pu
 
 Operators will see more specific error reasons, such as `ReleaseChannelNotFound` instead of `ReconcileFailed`. Any automation that checks for `reason == ReconcileFailed` will need to handle the new reasons.
 
-The catalogue must keep up with new errors and changed source text. A missing match either hides the cause behind a generic message or exposes internal text, depending on the fallback setting. Tests for catalogue entries must cover the source messages they match.
+The catalog must keep up with new errors and changed source text. A missing match either hides the cause behind a generic message or exposes internal text, depending on the fallback setting. Tests for catalog entries must cover the source messages they match.
 
 An external deployment that leaves the flag unset still exposes internal detail.
 
