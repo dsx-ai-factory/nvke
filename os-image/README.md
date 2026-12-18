@@ -894,6 +894,8 @@ nvke-os publish \
 | `--k8s-versions` | no | Kubernetes streams. Each `<x>`, with or without a leading `v`, selects `kubeadm-distro/lock/<arch>/v<x>.lock`. |
 | `--calico-versions` | no | Calico streams. Each `<x>`, with or without a leading `v`, selects `cni-calico/lock/<arch>/v<x>.lock`. |
 | `--ovn-streams` | no | OVN-Kubernetes streams. Each `<s>` selects `cni-ovn/lock/<arch>/<s>.lock`. |
+| `--lock` | no | A release lock. `main` then holds exactly its set for `--arch`; see [The locked set](#the-locked-set). |
+| `--cache` | no | Directory that keeps the Ubuntu debs `--lock` fetches, by sha256, across runs. Needs `--lock`. |
 | `--format` | no | `text` (the default) or `json`. |
 
 Each stream flag takes a LIST separated by spaces or commas, such as
@@ -929,7 +931,7 @@ The suite `nvke-<version>`, which is also its codename, has the architecture
   ([SPEC.md](SPEC.md)), while `kubernetes` holds each Calico stream whole,
   manifests and images, for `nvke-agent` to install on request.
 
-publish neither filters nor removes duplicates. Two debs of one `Package` in a
+Without `--lock`, publish neither filters nor removes duplicates. Two debs of one `Package` in a
 component, or a deb whose `Architecture` is neither `--arch` nor `all`, is an
 input error.
 
@@ -946,6 +948,32 @@ input error.
 ```
 
 Every directory is 0755 and every file 0644, whatever the umask.
+
+### The locked set
+
+With `--lock`, `main` holds exactly what the lock lists for `--arch` (#2611),
+and `kubernetes` is chosen as above:
+
+- Each of our debs in `--debs` that the lock lists, such as `nvke-agent`, DOCA
+  and the metapackages `nvke-os render` built. Where the lock pins a version,
+  or a sha256, the deb must match it. A deb the lock does not list is left out,
+  and a locked one that `--debs` lacks is an input error.
+- Every package the lock lists from `ubuntu`, kernel, bootloader and layout
+  packages included. publish fetches each from
+  `<inputs.ubuntu.archive>/<snapshot>/<filename>` and checks its size and
+  sha256 against the lock. It retries a failed fetch three times, and never a
+  404. A fetch that gets no headers, or no body bytes, for a minute counts as
+  failed.
+- A deb of ours with the name of a locked Ubuntu package fails with
+  `CHECKSUM` (47): lock refuses that collision unless `inputs.prefer` names
+  our deb, and then records ours, so the lock is stale. Two debs of ours with
+  one package name fail with `INPUT` (11), as without `--lock`.
+
+`fetch-artifacts.sh` does this when `PUBLISH_LOCKED=1`: it renders the
+metapackages from `release/<series>.yaml` and publishes with that spec's lock.
+The switch is off by default, so the suite stays what it was until the build
+installs from it (#2211). Each architecture's locked Ubuntu set is about
+1.2 GB. `LOCK_DEB_CACHE` keeps it between builds.
 
 publish builds the tree in a new `.nvke-publish-*` directory in `--out`'s
 parent and renames it to `--out` only once it is complete. An existing
@@ -992,9 +1020,13 @@ A failure prints `nvke-os: [<code>] <message>` on stderr and exits:
 | 0 | | The repository is at `--out`. |
 | 1 | `NVKE-OS-E-INTERNAL` | An unexpected internal failure. |
 | 2 | `NVKE-OS-E-USAGE` | A required flag is missing, `--version`, `--arch` or `--format` is invalid, or the command line has an unknown flag or a stray argument. |
-| 11 | `NVKE-OS-E-INPUT` | Input the run cannot use; retrying unchanged fails the same way. `--out` exists or cannot be checked; `--out`'s parent is missing, is not a directory or cannot be checked; `--debs` is missing or holds no deb; `dpkg-deb` cannot read a deb, or the deb lacks `Package`, `Version` or `Architecture`; any catalog error: a missing lock, a locked package with no deb or more than one, a locked package's deb for another architecture, or a catalog deb that no selected lock names; a duplicate `Package` or a wrong `Architecture` in a component; a deb reprepro refuses, such as one with no `Section` or `Priority`; or `dpkg-deb`, `reprepro`, `gpg` or `gpgconf` is not on `PATH`. |
+| 11 | `NVKE-OS-E-INPUT` | Input the run cannot use; retrying unchanged fails the same way. `--out` exists or cannot be checked; `--out`'s parent is missing, is not a directory or cannot be checked; `--debs` is missing or holds no deb; `dpkg-deb` cannot read a deb, or the deb lacks `Package`, `Version` or `Architecture`; any catalog error: a missing lock, a locked package with no deb or more than one, a locked package's deb for another architecture, or a catalog deb that no selected lock names; a duplicate `Package` or a wrong `Architecture` in a component; a deb reprepro refuses, such as one with no `Section` or `Priority`; or `dpkg-deb`, `reprepro`, `gpg` or `gpgconf` is not on `PATH`. With `--lock`, also: a lock with no packages for `--arch`, a locked deb of ours that `--debs` lacks, or a locked Ubuntu package the snapshot answers 404 or 410 for. |
+| 30 | `NVKE-OS-E-UNAVAILABLE` | With `--lock`, the Ubuntu snapshot stayed unreachable after every retry. Retrying may succeed. |
 | 31 | `NVKE-OS-E-TIMEOUT` | The run was cancelled, as by SIGINT or SIGTERM. Retrying may succeed. |
 | 40 | `NVKE-OS-E-REPOSITORY` | Any other failure of dpkg-deb, reprepro, gpg or the host, building, signing or writing the repository from accepted input, such as a dpkg-deb or reprepro killed by a signal. |
+| 44 | `NVKE-OS-E-LOCK-SCHEMA` | `--lock` is not a lock, or it lacks the snapshot, or an Ubuntu entry lacks its version, size, sha256 or filename. Checked before any fetch. |
+| 47 | `NVKE-OS-E-CHECKSUM` | With `--lock`, a fetched deb's size or sha256, or one of our debs' version or sha256, is not the lock's. |
+| 48 | `NVKE-OS-E-INPUT-MISSING` | `--lock` does not exist. |
 
 ### Signing
 

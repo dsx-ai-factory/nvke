@@ -61,6 +61,8 @@ const (
 	// CodeLockConflict is a package resolved two ways, or a name two sources
 	// provide that the spec does not settle.
 	CodeLockConflict Code = "NVKE-OS-E-LOCK-CONFLICT"
+	// CodeChecksum is a deb whose size or sha256 is not the lock's.
+	CodeChecksum Code = "NVKE-OS-E-CHECKSUM"
 	// CodeInputMissing is a spec input that is not on disk.
 	CodeInputMissing Code = "NVKE-OS-E-INPUT-MISSING"
 )
@@ -81,6 +83,7 @@ var exitCodes = map[Code]int{
 	CodeLockSchema:       44,
 	CodeInputMoved:       45,
 	CodeLockConflict:     46,
+	CodeChecksum:         47,
 	CodeInputMissing:     48,
 }
 
@@ -92,7 +95,7 @@ var retryable = map[Code]bool{CodeUnavailable: true, CodeTimeout: true}
 var AllCodes = []Code{
 	CodeInternal, CodeUsage, CodeUnsupported, CodeInput, CodeUnavailable, CodeTimeout,
 	CodeRepository, CodeLockStale, CodeSnapshotExpired, CodeLockUnresolvable, CodeLockSchema,
-	CodeInputMoved, CodeLockConflict, CodeInputMissing,
+	CodeInputMoved, CodeLockConflict, CodeChecksum, CodeInputMissing,
 }
 
 // Error is a coded, wrappable error.

@@ -153,6 +153,16 @@ func TestPackagesMixedOrigins(t *testing.T) {
 	assert.Contains(t, pkgs[0].Depends, "mawk")
 }
 
+// TestPackagesNameMissingOnOneArch keeps a name bare when one architecture
+// locks no package of that name, as when another provides it.
+func TestPackagesNameMissingOnOneArch(t *testing.T) {
+	spec, l := fixture(t)
+	l.Packages["arm64"] = slices.DeleteFunc(l.Packages["arm64"], func(p release.LockedPackage) bool { return p.Name == "mawk" })
+	pkgs, err := render.Packages(spec, l, version)
+	require.NoError(t, err)
+	assert.Contains(t, pkgs[0].Depends, "mawk")
+}
+
 // TestSpecRejectsAlternatives guards pin, which reads a dependency's first
 // word as its name and would drop the rest of "a | b".
 func TestSpecRejectsAlternatives(t *testing.T) {

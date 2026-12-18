@@ -403,3 +403,95 @@ func TestContainers(t *testing.T) {
 		})
 	}
 }
+
+// TestContainersLocked publishes with --lock against the real reprepro, with
+// made-up Ubuntu debs served as a snapshot, then has apt install the base and
+// a layout package from the suite alone.
+func TestContainersLocked(t *testing.T) {
+	rt := containertest.Runtime(t)
+	t.Parallel()
+	bin := containertest.Binary(t, nvkeOSPackage)
+	arch := runtime.GOARCH
+	want := lockedFixtures(t, arch)
+	suite := "nvke-" + imageVersion
+	const snapshot = "20260101T000000Z"
+	// ubuntuFixtures are served as the snapshot; only the first two are locked.
+	ubuntuFixtures := []containertest.Deb{
+		{Package: "nvke-fx-lib", Version: fixtureVersion, Architecture: arch},
+		{Package: "nvke-fx-luks", Version: fixtureVersion, Architecture: arch, Depends: []string{"nvke-fx-lib"}},
+		{Package: "nvke-fx-unlocked", Version: fixtureVersion, Architecture: arch},
+	}
+
+	for _, base := range containertest.Bases {
+		t.Run(containertest.BaseName(base), func(t *testing.T) {
+			t.Parallel()
+			c := containertest.Start(t, rt, containertest.ToolImage(t, rt, base))
+			c.CopyIn(t, bin, ctrNVKEOS)
+			for _, kind := range lockKinds {
+				c.CopyIn(t, filepath.Join(hostPackages, kind, "lock"), path.Join(ctrPackages, kind, "lock"))
+			}
+			pool := ctrDir + "/archive/" + snapshot + "/pool"
+			c.MustExec(t, "mkdir", "-p", pool)
+			var entries []string
+			for _, d := range ubuntuFixtures {
+				d.Files = map[string]string{fixtureFile(d.Package): fixtureContent(d.Package)}
+				built := c.BuildDeb(t, d)
+				c.MustExec(t, "mv", built, pool)
+				file := path.Join(pool, path.Base(built))
+				sum := strings.Fields(c.MustExec(t, "sha256sum", file))[0]
+				size := strings.TrimSpace(c.MustExec(t, "stat", "-c", "%s", file))
+				layouts := ""
+				if d.Package == "nvke-fx-luks" {
+					layouts = "layouts: [lvm-luks], "
+				}
+				if d.Package != "nvke-fx-unlocked" {
+					entries = append(entries, fmt.Sprintf(`{name: %s, arch: %s, version: "%s", origin: ubuntu, %ssize: %s, sha256: "%s", filename: pool/%s}`,
+						d.Package, arch, fixtureVersion, layouts, size, sum, path.Base(built)))
+				}
+			}
+			var debFile string
+			for _, pkg := range slices.Concat(mainFixtures, want.kubernetes) {
+				debFile = c.BuildDeb(t, containertest.Deb{
+					Package: pkg, Version: fixtureVersion, Architecture: arch,
+					Files: map[string]string{fixtureFile(pkg): fixtureContent(pkg)},
+				})
+			}
+			c.BuildDeb(t, containertest.Deb{
+				Package: "nvke-node-base", Version: fixtureVersion, Architecture: "all",
+				Depends: []string{"nvke-fx-lib", "nvke-agent"},
+			})
+			for _, pkg := range want.main {
+				origin := "local/nvke"
+				if strings.HasPrefix(pkg, "nvke-cni-calico-manifests-") {
+					origin = "lock/cni-calico"
+				}
+				entries = append(entries, fmt.Sprintf("{name: %s, arch: %s, origin: %s}", pkg, arch, origin))
+			}
+			entries = append(entries, "{name: nvke-node-base, arch: all, origin: render}")
+			url := c.Serve(t, ctrDir+"/archive")
+			lock := fmt.Sprintf("apiVersion: nvke.dev/v1\nkind: Lock\ninputs:\n  ubuntu: {archive: %q, snapshot: %q}\npackages:\n  %s:\n    - %s\n",
+				url, snapshot, arch, strings.Join(entries, "\n    - "))
+			hostLock := filepath.Join(t.TempDir(), "lock.yaml")
+			require.NoError(t, os.WriteFile(hostLock, []byte(lock), 0o644))
+			c.CopyIn(t, hostLock, ctrDir+"/lock.yaml")
+			out := ctrDir + "/repo"
+
+			r := c.Exec(t, ctrNVKEOS, "publish", "--debs", path.Dir(debFile), "--out", out, "--version", imageVersion,
+				"--arch", arch, "--packages-dir", ctrPackages, "--lock", ctrDir+"/lock.yaml", "--format", "json")
+
+			require.Equal(t, 0, r.Code, "publish: stdout:\n%s\nstderr:\n%s", r.Stdout, r.Stderr)
+			index := c.MustExec(t, "cat", path.Join(out, "dists", suite, "main", "binary-"+arch, "Packages"))
+			wantMain := slices.Concat(want.main, []string{"nvke-fx-lib", "nvke-fx-luks", "nvke-node-base"})
+			slices.Sort(wantMain)
+			assert.Equal(t, wantMain, packageNames(index), "main holds exactly the locked set")
+
+			setSource(t, c, sourceLine(out+"/"+keyringName, c.Serve(t, out), suite))
+			update := c.Exec(t, "apt-get", "update")
+			require.Equal(t, 0, update.Code, "apt-get update: stdout:\n%s\nstderr:\n%s", update.Stdout, update.Stderr)
+			c.MustExec(t, "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "nvke-node-base", "nvke-fx-luks")
+			for _, pkg := range []string{"nvke-fx-lib", "nvke-fx-luks", "nvke-agent"} {
+				assert.Equal(t, fixtureContent(pkg), c.MustExec(t, "cat", fixtureFile(pkg)), "the file %s installs", pkg)
+			}
+		})
+	}
+}

@@ -43,7 +43,7 @@ PUBLISH_TOOLS = {"reprepro": "reprepro", "gpg": "gnupg", "dpkg-deb": "dpkg-dev"}
 # The real programs the script and package-builder.sh run. PATH holds only
 # these and the stubs, so a tool installed on the test host cannot stand in
 # for a missing one.
-REAL_PROGRAMS = ("bash", "dirname", "git", "install", "mkdir", "mktemp", "rm")
+REAL_PROGRAMS = ("bash", "dirname", "git", "install", "mkdir", "mktemp", "mv", "rm")
 
 # Each stub records a call as a JSON line in STUB_LOG/<name>.jsonl.
 RECORD = '''
@@ -59,7 +59,11 @@ record("make")
 args = sys.argv[1:]
 values = dict(arg.split("=", 1) for arg in args if "=" in arg)
 package = Path(args[args.index("-C") + 1]).name
-if package == "agent":
+if "print-NFPM_VERSION" in args:
+    print("9.9.9")
+elif "nfpm" in args:
+    pass
+elif package == "agent":
     Path(values["DEB_OUTPUT"]).write_text("agent")
 else:
     Path(values["OUT_DIR"], package + ".deb").write_text(package)
@@ -77,6 +81,11 @@ shutil.copy(os.environ["STUB_NVKE_OS"], args[args.index("-o") + 1])
 NVKE_OS = RECORD + '''
 args = sys.argv[1:]
 options = dict(zip(args[1::2], args[2::2]))
+if args[0] == "render":
+    record("nvke-os")
+    Path(options["--out"]).mkdir()
+    Path(options["--out"], "nvke-node-base_1_all.deb").write_text("base")
+    sys.exit(0)
 record("nvke-os", debs=sorted(os.listdir(options["--debs"])))
 out = Path(options["--out"])
 if out.exists() or out.is_symlink() or os.environ.get("STUB_OUT_EXISTS"):
@@ -146,7 +155,8 @@ class FetchArtifactsTest(unittest.TestCase):
         (artifacts / "debs/old.deb").write_text("stale")
         (artifacts / "nvke-agent.deb").write_text("stale")
 
-        env = {k: v for k, v in os.environ.items() if k not in ("VERSION", "NKE_BUILD_IN_PLACE", *OVERRIDES)}
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("VERSION", "NKE_BUILD_IN_PLACE", "PUBLISH_LOCKED", "LOCK_DEB_CACHE", *OVERRIDES)}
         env.update(PATH=str(tools), ARCH=arch, ARTIFACTS_DIR=str(artifacts), SOURCE_ROOT=str(CHECKOUT),
                    NKE_TARGET_UBUNTU_SERIES="26.04", NKE_HOST_UBUNTU_SERIES="26.04", NKE_PACKAGE_BUILDER="host",
                    IMDS_AGENT_ARCH=arch, **IMDS, STUB_LOG=str(logs), STUB_NVKE_OS=str(root / "nvke-os"))
@@ -209,6 +219,8 @@ class FetchArtifactsTest(unittest.TestCase):
                     self.assertEqual(flags["--packages-dir"], str(CHECKOUT / "os-image/packages"))
                     for name, flag in STREAM_FLAGS.items():
                         self.assertEqual(flags.get(flag), overrides.get(name), flag)
+                    self.assertNotIn("--lock", flags, "the locked set is off by default")
+                    self.assertEqual([c for c in run.calls("nvke-os") if c["argv"][0] == "render"], [])
 
                     nvke_os_builds = [call for call in run.calls("go") if "./cmd/nvke-os" in call["argv"]]
                     self.assertTrue(nvke_os_builds)
@@ -227,6 +239,22 @@ class FetchArtifactsTest(unittest.TestCase):
                         self.assertEqual(stat.S_IMODE(staged.stat().st_mode), mode, name)
                         self.assertEqual(staged.read_bytes(), (CHECKOUT / "os-image/files" / name).read_bytes(), name)
                     self.assertFalse(Path(flags["--debs"]).exists())
+
+    def test_publish_locked_renders_and_publishes_the_lock(self):
+        for arch in ARCHES:
+            with self.subTest(arch=arch):
+                run = self.fetch(arch, VERSION="v1.2.3", PUBLISH_LOCKED="1", LOCK_DEB_CACHE="/cache")
+                self.assertEqual(run.result.returncode, 0, run.result.stderr)
+                render, publish = run.calls("nvke-os")
+                given = options(render)
+                self.assertEqual(render["argv"][0], "render")
+                self.assertEqual(given["--spec"], str(CHECKOUT / "os-image/release/26.04.yaml"))
+                self.assertEqual(given["--version"], "v1.2.3")
+                self.assertEqual(given["--nfpm"], str(CHECKOUT / "os-image/bin/nfpm-v9.9.9/nfpm"))
+                self.assertIn("nvke-node-base_1_all.deb", publish["debs"])
+                flags = options(publish)
+                self.assertEqual(flags["--lock"], str(CHECKOUT / "os-image/release/26.04.lock.yaml"))
+                self.assertEqual(flags["--cache"], "/cache")
 
     def test_failed_publish_fails_with_its_status_and_leaves_no_scratch_directory(self):
         for arch in ARCHES:

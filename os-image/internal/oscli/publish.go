@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/os-image/internal/catalog"
 	oserr "github.com/dsx-ai-factory/nvke/os-image/internal/errors"
 	"github.com/dsx-ai-factory/nvke/os-image/internal/publish"
+	"github.com/dsx-ai-factory/nvke/os-image/internal/release"
 	"github.com/dsx-ai-factory/nvke/os-image/internal/runner"
 )
 
@@ -85,6 +87,8 @@ func publishCommand(deps publish.Deps) *cli.Command {
 			&cli.StringFlag{Name: "k8s-versions", Usage: "Kubernetes streams to publish, separated by spaces or commas (default: every lock)"},
 			&cli.StringFlag{Name: "calico-versions", Usage: "Calico streams to publish, separated by spaces or commas (default: every lock)"},
 			&cli.StringFlag{Name: "ovn-streams", Usage: "OVN-Kubernetes streams to publish, separated by spaces or commas (default: every lock)"},
+			&cli.StringFlag{Name: "lock", Usage: "release lock; main then holds exactly its set for --arch, Ubuntu packages fetched from its snapshot"},
+			&cli.StringFlag{Name: "cache", Usage: "directory keeping fetched Ubuntu debs by sha256 across runs (needs --lock)"},
 			formatFlag(),
 		},
 		Action: func(c *cli.Context) error {
@@ -103,6 +107,24 @@ func publishCommand(deps publish.Deps) *cli.Command {
 				return oserr.New(oserr.CodeUsage, "--format must be text or json, got %q", format)
 			}
 
+			if c.String("cache") != "" && c.String("lock") == "" {
+				return oserr.New(oserr.CodeUsage, "--cache needs --lock")
+			}
+			var l *release.Lock
+			if path := c.String("lock"); path != "" {
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					return oserr.Wrap(oserr.CodeInputMissing, err, "reading the lock")
+				}
+				if l, err = release.ParseLock(raw); err != nil {
+					return oserr.Wrap(oserr.CodeLockSchema, err, "%s", path)
+				}
+				// Before any fetch, so a bad entry is not reported as a checksum.
+				if err := publish.ValidateLock(l); err != nil {
+					return oserr.Wrap(oserr.CodeLockSchema, err, "%s", path)
+				}
+			}
+
 			deps := deps
 			deps.Log = slog.New(slog.NewTextHandler(c.App.ErrWriter, nil))
 			result, err := publish.Publish(c.Context, deps, publish.Options{
@@ -116,6 +138,8 @@ func publishCommand(deps publish.Deps) *cli.Command {
 					Calico:     listFlag(c, "calico-versions"),
 					OVN:        listFlag(c, "ovn-streams"),
 				},
+				Lock:  l,
+				Cache: c.String("cache"),
 			})
 			if err != nil {
 				return publishError(c.Context, err)
@@ -141,6 +165,10 @@ func publishError(ctx context.Context, err error) error {
 	switch {
 	case ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 		return oserr.Wrap(oserr.CodeTimeout, err, "publish canceled")
+	case errors.Is(err, publish.ErrChecksum):
+		return oserr.Wrap(oserr.CodeChecksum, err, "a deb does not match the lock")
+	case errors.Is(err, publish.ErrUnavailable):
+		return oserr.Wrap(oserr.CodeUnavailable, err, "the Ubuntu snapshot is unreachable")
 	case errors.Is(err, aptrepo.ErrInvalidInput):
 		return oserr.Wrap(oserr.CodeInput, err, "publish cannot use its input")
 	case errors.Is(err, exec.ErrNotFound) && errors.As(err, &missing):

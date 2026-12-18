@@ -17,14 +17,17 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dsx-ai-factory/nvke/os-image/internal/aptrepo"
 	"github.com/dsx-ai-factory/nvke/os-image/internal/catalog"
+	"github.com/dsx-ai-factory/nvke/os-image/internal/release"
 	"github.com/dsx-ai-factory/nvke/os-image/internal/runner"
 )
 
@@ -60,6 +63,14 @@ type Deps struct {
 	NewSigner func(ctx context.Context) (aptrepo.Signer, error)
 	// Log receives progress. Nil logs to slog.Default().
 	Log *slog.Logger
+	// HTTP fetches locked Ubuntu debs. Nil is http.DefaultClient.
+	HTTP *http.Client
+	// RetryWait is the first wait between fetch attempts; it doubles each
+	// time. Zero is a second.
+	RetryWait time.Duration
+	// Stall is how long a fetch waits for headers, or between body reads,
+	// before it retries. Zero is a minute.
+	Stall time.Duration
 }
 
 // Options say what to publish and where.
@@ -70,6 +81,13 @@ type Options struct {
 	Debs, Out, Version, Arch, PackagesDir string
 	// Streams selects the Kubernetes catalog's streams.
 	Streams catalog.Streams
+	// Lock, when set, makes main exactly the lock's set for Arch: the debs in
+	// Debs it lists, each a version the lock allows, and every Ubuntu package
+	// it lists, fetched from its snapshot and checked against its sha256.
+	Lock *release.Lock
+	// Cache keeps fetched Ubuntu debs by sha256 across runs. Empty fetches
+	// into a directory beside Out that is removed at the end.
+	Cache string
 }
 
 // Result is a published repository.
@@ -98,6 +116,12 @@ type Result struct {
 // signer are closed before Publish returns, whenever they implement
 // io.Closer, and a failure to close fails the run.
 //
+// With Lock, main is exactly the lock's set for Arch (see Options.Lock): a deb
+// in Debs the lock does not list is left out, and a locked package that is
+// neither in Debs nor from Ubuntu fails as input. A deb of ours wins over a
+// locked Ubuntu package of the same name. A deb that is not the lock's wraps
+// ErrChecksum, and an archive that stays down ErrUnavailable.
+//
 // An error wraps aptrepo.ErrInvalidInput when the input is at fault: Out's
 // parent is missing, is not a directory or cannot be checked, Out exists or
 // cannot be checked, Debs is missing or holds no deb, dpkg-deb cannot read a
@@ -125,6 +149,21 @@ func Publish(ctx context.Context, deps Deps, opts Options) (Result, error) {
 	components, err := split(debs, opts)
 	if err != nil {
 		return Result{}, err
+	}
+	if opts.Lock != nil {
+		dir := opts.Cache
+		if dir == "" {
+			if dir, err = os.MkdirTemp(filepath.Dir(out), ".nvke-publish-fetch-"); err != nil {
+				return Result{}, fmt.Errorf("making the fetch directory beside %s: %w", out, err)
+			}
+			defer os.RemoveAll(dir)
+		} else if err := os.MkdirAll(dir, 0o755); err != nil {
+			return Result{}, fmt.Errorf("%w: making the cache: %w", aptrepo.ErrInvalidInput, err)
+		}
+		components[mainComponent], err = locked(ctx, deps, log, opts, components[mainComponent], dir)
+		if err != nil {
+			return Result{}, err
+		}
 	}
 	suite := aptrepo.Suite{
 		Codename:      SuiteName(opts.Version),

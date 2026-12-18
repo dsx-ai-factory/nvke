@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -40,9 +41,14 @@ func layout(t *testing.T, packages ...string) (debs, packagesDir string, run run
 	debs, packagesDir = t.TempDir(), t.TempDir()
 	fields := map[string]string{}
 	for _, p := range packages {
-		path := filepath.Join(debs, p+".deb")
+		// file=package names a deb whose file is not its package's name.
+		file, pkg, ok := strings.Cut(p, "=")
+		if !ok {
+			pkg = file
+		}
+		path := filepath.Join(debs, file+".deb")
 		require.NoError(t, os.WriteFile(path, nil, 0o644))
-		fields[path] = fmt.Sprintf("Package: %s\nVersion: 1.0-test\nArchitecture: amd64\n", p)
+		fields[path] = fmt.Sprintf("Package: %s\nVersion: 1.0-test\nArchitecture: amd64\n", pkg)
 	}
 	for kind, lock := range map[string]string{"kubeadm-distro": "v0.91.1.lock", "cni-calico": "v0.81.1.lock", "cni-ovn": "0.71.1.lock"} {
 		dir := filepath.Join(packagesDir, kind, "lock", "amd64")
