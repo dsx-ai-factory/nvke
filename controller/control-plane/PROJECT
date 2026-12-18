@@ -1,0 +1,22 @@
+# Scaffolded once by kubebuilder v4 and maintained by hand.
+# This file is a layout record only. This directory lives in the controller
+# module and has no cmd/main.go, so the kubebuilder CLI cannot scaffold into it.
+# Generate code with `make generate manifests`, and update this file when adding a kind.
+# More info: https://book.kubebuilder.io/reference/project-config.html
+cliVersion: 4.11.1
+domain: cluster.x-k8s.io
+layout:
+- go.kubebuilder.io/v4
+projectName: control-plane
+repo: github.com/dsx-ai-factory/nvke/controller/control-plane
+resources:
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: cluster.x-k8s.io
+  group: controlplane
+  kind: NVKEControlPlane
+  path: github.com/dsx-ai-factory/nvke/controller/control-plane/api/v1alpha1
+  version: v1alpha1
+version: "3"
