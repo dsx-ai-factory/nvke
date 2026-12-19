@@ -93,8 +93,8 @@ class CompareImagesTest(unittest.TestCase):
         root.mkdir()
         return make_image(root, **kwargs)
 
-    def compare(self, a, b, *extra):
-        out = self.dir / "out"
+    def compare(self, a, b, *extra, out_name="out"):
+        out = self.dir / out_name
         result = subprocess.run(["bash", str(self.script), *extra, str(a), str(b), str(out)], env=self.env,
                                 capture_output=True, text=True, check=False)
         return result, out
@@ -155,10 +155,10 @@ class CompareImagesTest(unittest.TestCase):
                                 env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def run_expected(self, a, b, text):
+    def run_expected(self, a, b, text, out_name="out"):
         expected = self.dir / "expected"
         expected.write_text(text)
-        return self.compare(a, b, "--expected", str(expected))
+        return self.compare(a, b, "--expected", str(expected), out_name=out_name)
 
     def test_every_alternative_of_a_pattern_keeps_its_anchor(self):
         a = self.image("a", packages=(("bash", "5.2"), ("tree", "2.1")))
@@ -166,8 +166,9 @@ class CompareImagesTest(unittest.TestCase):
         result, _ = self.run_expected(a, b, "^tree:amd64 |^jq:amd64 \n")
         self.assertEqual(result.returncode, 0, result.stderr)
         # An anchored pattern is not a substring match on the other alternative.
-        result, _ = self.run_expected(a, b, "^ree:amd64 |^q:amd64 \n")
-        self.assertEqual(result.returncode, 1)
+        result, out = self.run_expected(a, b, "^ree:amd64 |^q:amd64 \n", out_name="out2")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual((out / "packages.unexplained").read_text(), "-tree:amd64 2.1\n+jq:amd64 1.7\n")
 
     def test_an_expected_file_with_no_pattern_allows_no_difference(self):
         a = self.image("a", packages=(("bash", "5.2"), ("tree", "2.1")))
