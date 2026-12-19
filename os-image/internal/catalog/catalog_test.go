@@ -581,3 +581,68 @@ func TestCollectRealTree(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectWithoutCalico(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, retained := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/retained=%t", arch, retained), func(t *testing.T) {
+				root := writeTree(t, standardLocks)
+				if !retained {
+					require.NoError(t, os.RemoveAll(filepath.Join(root, "cni-calico")))
+				}
+				// writeTree creates amd64 locks; copy the fixture names for arm64.
+				if arch == "arm64" {
+					for kind, names := range standardLocks {
+						if kind == "cni-calico" && !retained {
+							continue
+						}
+						dir := filepath.Join(root, kind, "lock", arch)
+						require.NoError(t, os.MkdirAll(dir, 0o755))
+						for _, n := range names {
+							if strings.HasSuffix(n, "/") {
+								require.NoError(t, os.Mkdir(filepath.Join(dir, n), 0o755))
+								continue
+							}
+							require.NoError(t, os.WriteFile(filepath.Join(dir, n), nil, 0o644))
+						}
+					}
+				}
+				good := slices.DeleteFunc(debsFor(root, arch, standardPackages), func(d catalog.Deb) bool { return catalog.IsCalico(d.Package) })
+				cases := []struct {
+					name    string
+					streams catalog.Streams
+					debs    []catalog.Deb
+					want    error
+				}{
+					{"success", catalog.Streams{WithoutCalico: true}, good, nil},
+					{"legacy requires Calico", catalog.Streams{}, good, catalog.ErrMissingDeb},
+					{"missing OVN", catalog.Streams{WithoutCalico: true}, without(good, "nvke-cni-ovn-images-0.71.1"), catalog.ErrMissingDeb},
+					{"missing Kubernetes", catalog.Streams{WithoutCalico: true}, without(good, "nvke-kubeadm-distro-0.91.1"), catalog.ErrMissingDeb},
+					{"duplicate", catalog.Streams{WithoutCalico: true}, append(slices.Clone(good), good[0]), catalog.ErrAmbiguous},
+					{"unlocked", catalog.Streams{WithoutCalico: true}, append(slices.Clone(good), catalog.Deb{Path: "stray", Package: "nvke-cni-ovn-images-99", Architecture: arch}), catalog.ErrUnlocked},
+					{"wrong architecture", catalog.Streams{WithoutCalico: true}, append(without(good, good[0].Package), catalog.Deb{Path: "wrong", Package: good[0].Package, Architecture: "all"}), catalog.ErrArchitecture},
+					{"misleading Calico filename", catalog.Streams{WithoutCalico: true}, append(slices.Clone(good), catalog.Deb{Path: "innocent.deb", Package: "nvke-cni-calico-images-0.81.1", Architecture: arch}), catalog.ErrUnlocked},
+					{"conflicting streams", catalog.Streams{WithoutCalico: true, Calico: []string{"0.81.1"}}, good, errors.New("conflict")},
+				}
+				if !retained {
+					cases[1].want = catalog.ErrNoLock
+				}
+				for _, tc := range cases {
+					t.Run(tc.name, func(t *testing.T) {
+						got, err := catalog.Collect(root, arch, tc.streams, tc.debs)
+						if tc.want == nil {
+							require.NoError(t, err)
+							require.Equal(t, entriesFor(good), got)
+						} else {
+							require.Error(t, err)
+							if tc.name != "conflicting streams" {
+								require.ErrorIs(t, err, tc.want)
+							}
+							require.Nil(t, got)
+						}
+					})
+				}
+			})
+		}
+	}
+}

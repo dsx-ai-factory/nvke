@@ -892,6 +892,7 @@ nvke-os publish \
 | `--arch` | yes | `amd64` or `arm64`, the suite's one architecture. |
 | `--packages-dir` | yes | Directory holding the stream locks, `os-image/packages`. |
 | `--k8s-versions` | no | Kubernetes streams. Each `<x>`, with or without a leading `v`, selects `kubeadm-distro/lock/<arch>/v<x>.lock`. |
+| `--without-calico` | no | Exclude Calico locks and packages. Conflicts with nonempty `--calico-versions` and rejects Calico debs and selected-architecture lock entries. |
 | `--calico-versions` | no | Calico streams. Each `<x>`, with or without a leading `v`, selects `cni-calico/lock/<arch>/v<x>.lock`. |
 | `--ovn-streams` | no | OVN-Kubernetes streams. Each `<s>` selects `cni-ovn/lock/<arch>/<s>.lock`. |
 | `--lock` | no | A release lock. `main` then holds exactly its set for `--arch`; see [The locked set](#the-locked-set). |
@@ -900,9 +901,14 @@ nvke-os publish \
 
 Each stream flag takes a LIST separated by spaces or commas, such as
 `--k8s-versions 1.36.3,1.37.2`. An absent or empty LIST selects every lock of
-that kind for `--arch`. A stream with no lock is an input error, and so is a
+that kind for `--arch`, except Calico when `--without-calico` is set. A stream
+with no lock is an input error, and so is a
 catalog deb in `--debs` that no selected lock names, so narrow `--debs` with
-the streams.
+the streams. With `--without-calico`, no Calico lock directory is needed;
+Kubernetes and OVN locks and debs remain required. Calico debs in `--debs`
+and Calico packages in the selected architecture's release lock are rejected,
+not silently omitted. This flag affects publishing only: the current image
+composer and bake still require Calico.
 
 `--version` must start with a letter or a digit and hold only letters, digits,
 `.`, `+`, `~` and `-` (`^[A-Za-z0-9][A-Za-z0-9.+~-]*$`). `git describe` output
@@ -922,7 +928,7 @@ The suite `nvke-<version>`, which is also its codename, has the architecture
 - `kubernetes` is the Kubernetes catalog, which `internal/catalog` selects
   from the stream locks: `nvke-kubeadm-distro-<x>` for each Kubernetes lock
   `v<x>.lock`; `nvke-cni-calico-manifests-<x>` and `nvke-cni-calico-images-<x>`
-  for each Calico lock `v<x>.lock`; and `nvke-cni-ovn-charts-<s>` and
+  for each Calico lock `v<x>.lock` unless Calico is excluded; and `nvke-cni-ovn-charts-<s>` and
   `nvke-cni-ovn-images-<s>` for each OVN lock `<s>.lock`, less any leading `v`.
   Each needs exactly one deb whose `Architecture` is `--arch`, not `all`: the
   locks are per architecture. Only the locks' file names are read.

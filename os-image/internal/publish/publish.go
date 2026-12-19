@@ -129,6 +129,16 @@ type Result struct {
 // or the engine refuses a deb. A missing program, a done ctx and every other
 // failure are returned wrapped, and not as input errors.
 func Publish(ctx context.Context, deps Deps, opts Options) (Result, error) {
+	if opts.Streams.WithoutCalico && len(opts.Streams.Calico) > 0 {
+		return Result{}, fmt.Errorf("%w: Calico streams cannot be selected with Calico excluded", aptrepo.ErrInvalidInput)
+	}
+	if opts.Streams.WithoutCalico && opts.Lock != nil {
+		for _, pkg := range opts.Lock.Packages[opts.Arch] {
+			if catalog.IsCalico(pkg.Name) {
+				return Result{}, fmt.Errorf("%w: Calico excluded but lock contains %s", aptrepo.ErrInvalidInput, pkg.Name)
+			}
+		}
+	}
 	log := deps.Log
 	if log == nil {
 		log = slog.Default()
