@@ -149,6 +149,22 @@ func TestDecodeYAMLFeatures(t *testing.T) {
 		assert.Equal(t, map[string]string{"2001-12-14": "2001-12-14"}, got.Items)
 	})
 
+	t.Run("rejects invalid timestamp value", func(t *testing.T) {
+		t.Parallel()
+
+		var got mapConfig
+		err := strictyaml.Decode("test.yaml", []byte("items:\n  k: !!timestamp invalid\n"), &got)
+		assert.ErrorContains(t, err, "parse test.yaml:")
+	})
+
+	t.Run("rejects invalid timestamp key", func(t *testing.T) {
+		t.Parallel()
+
+		var got mapConfig
+		err := strictyaml.Decode("test.yaml", []byte("items:\n  !!timestamp invalid: v\n"), &got)
+		assert.ErrorContains(t, err, "parse test.yaml:")
+	})
+
 	t.Run("rejects cyclic alias", func(t *testing.T) {
 		t.Parallel()
 
