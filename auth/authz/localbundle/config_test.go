@@ -64,7 +64,17 @@ func TestNewRefusesABadConfig(t *testing.T) {
 		{
 			name:    "a duplicate key",
 			config:  keycloak(`{tenant: {claim: org}, operators: false, operators: true}`),
-			wantErr: `parse authorization.yaml: yaml: unmarshal errors:` + "\n" + `  line 3: key "operators" already set in map`,
+			wantErr: `parse authorization.yaml: line 3: duplicate key "operators"`,
+		},
+		{
+			name: "colliding issuer key types",
+			config: configHeader + `issuers:
+  true:
+    tenant: {fixed: tenant-a}
+  "true":
+    tenant: {fixed: tenant-b}
+`,
+			wantErr: `parse authorization.yaml: line 6: duplicate key "true"`,
 		},
 		{
 			name:    "two spellings of a service account's name",
