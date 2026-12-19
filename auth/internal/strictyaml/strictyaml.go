@@ -20,6 +20,7 @@ import (
 const (
 	errCyclicAlias   = "line %d: cyclic YAML alias"
 	errMergeTarget   = "line %d: merge key requires a mapping or sequence of mappings"
+	tagTimestamp     = "!!timestamp"
 	maxExpandedNodes = 100_000
 )
 
@@ -134,12 +135,12 @@ func (c *converter) nodeToValue(node *yamlv3.Node) (any, error) {
 		}
 		return out, nil
 	case yamlv3.ScalarNode:
-		if node.ShortTag() == "!!timestamp" {
-			return node.Value, nil
-		}
 		var val any
 		if err := node.Decode(&val); err != nil {
 			return nil, err
+		}
+		if node.ShortTag() == tagTimestamp {
+			return node.Value, nil
 		}
 		return val, nil
 	}
@@ -264,13 +265,12 @@ func (c *converter) scalarKey(node *yamlv3.Node) (string, error) {
 	if resolved == nil || resolved.Kind != yamlv3.ScalarNode {
 		return "", fmt.Errorf("line %d: non-scalar map key", node.Line)
 	}
-	if resolved.ShortTag() == "!!timestamp" {
-		return resolved.Value, nil
-	}
-
 	var val any
 	if err := resolved.Decode(&val); err != nil {
 		return "", err
+	}
+	if resolved.ShortTag() == tagTimestamp {
+		return resolved.Value, nil
 	}
 	switch typed := val.(type) {
 	case nil:
