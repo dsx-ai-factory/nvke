@@ -1,0 +1,273 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: OS Image A/B
+
+# The A/B bake of INSTALL_FROM_SUITE (#2211): each leg bakes one image twice at
+# the same commit, once with the switch off and once with it on, boots both
+# (boot-smoke for non-FDE, demo-fde.sh for FDE), and compares them with
+# os-image/packer/scripts/compare-images.sh. One job per leg bakes both, so the
+# two images share a runner, a commit and a snapshot, and no disk is moved
+# between jobs.
+#
+# Manual only, and it publishes nothing: no GHCR, NVCR or S3 step, and no
+# token that could write a package. The report (summary.md and a diff per
+# section) is always uploaded; the qcow2 pair only when upload_images is set,
+# because each is several GiB.
+#
+# Distinct from os-image-artifact.yml, which bakes and publishes the release
+# images with the switch off. This file does not replace or gate it. Advisory,
+# not a merge-gate member: it takes about an hour a leg on a KVM runner.
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: "Which legs to build."
+        required: false
+        default: both
+        type: choice
+        options:
+          - both
+          - amd64
+          - arm64
+      ubuntu_source:
+        description: "Where both bakes take Ubuntu packages from. Snapshot makes the pair reproducible; an archive pair can differ by whatever the archive changed between the two bakes."
+        required: false
+        default: snapshot
+        type: choice
+        options:
+          - snapshot
+          - archive
+      upload_images:
+        description: "Also upload both qcow2s of each leg as artifacts. Each is several GiB; the report is uploaded either way."
+        required: false
+        default: false
+        type: boolean
+      expected_file:
+        description: "Path in the repository of a compare-images.sh --expected file: one regex per line for the differences that are explained. Empty reports every difference without failing the run; a file that is given fails it on any difference it does not explain."
+        required: false
+        default: ""
+        type: string
+
+permissions: {}
+
+concurrency:
+  # A literal name, NOT ${{ github.workflow }}; see os-image-artifact.yml.
+  group: OS Image A/B-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UBUNTU_SOURCE: ${{ github.event.inputs.ubuntu_source }}
+
+jobs:
+  ab:
+    if: github.repository_id == '1323115536'
+    name: A/B bake (${{ matrix.arch }}, ubuntu ${{ matrix.ubuntu_release }}, ${{ matrix.variant }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event.inputs.arch == 'both' && '["amd64","arm64"]' || format('["{0}"]', github.event.inputs.arch)) }}
+        ubuntu_release: ["26.04.1", "24.04.5"]
+        variant: [fde, non-fde]
+    # Every bake needs /dev/kvm: the arc-*-kvm bare-metal scale sets, as in
+    # os-image-artifact.yml.
+    runs-on: arc-${{ matrix.arch }}-kvm
+    # Two bakes (14-27 minutes each with a warm ISO cache; a cold arm64 ISO
+    # adds ~25), two boots and the comparison.
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      CNI_DOCKERHUB_MIRROR: mirror.gcr.io
+      KVM_SETTLE_RETRIES: "6"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: true
+          cache-dependency-path: |
+            go.work.sum
+            **/go.sum
+
+      - name: Install make
+        run: |
+          command -v make >/dev/null || {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq make
+          }
+
+      - name: Read pinned tool versions
+        id: versions
+        run: |
+          {
+            echo "packer_version=$(make --no-print-directory print-PACKER_VERSION)"
+            echo "packer_sha256_amd64=$(make --no-print-directory print-PACKER_SHA256_AMD64)"
+            echo "packer_sha256_arm64=$(make --no-print-directory print-PACKER_SHA256_ARM64)"
+            echo "luks_passphrase=$(make --no-print-directory -C os-image/packer print-LUKS_PASSPHRASE)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Resolve the version
+        id: version
+        run: echo "version=$(release/hack/describe-version.sh "${GITHUB_SHA}")" >> "$GITHUB_OUTPUT"
+
+      - name: Build the os-image binaries
+        working-directory: os-image
+        env:
+          BUILD_VERSION: ${{ steps.version.outputs.version }}
+        run: make build CHECK_VERSION="${BUILD_VERSION}"
+
+      - name: Install QEMU, swtpm, OVMF/AAVMF, xorriso, dpkg-dev, libguestfs and the apt repository tools
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if sudo apt-get update -qq &&
+              sudo apt-get install -y -qq -o Acquire::Retries=3 qemu-system-x86 qemu-system-arm qemu-utils cloud-image-utils genisoimage unzip swtpm ovmf qemu-efi-aarch64 p7zip-full xorriso dpkg-dev libguestfs-tools jq reprepro gnupg; then
+              break
+            fi
+            if [ "${attempt}" -eq 5 ]; then
+              echo "::error::apt could not install the build tools after ${attempt} attempts"
+              exit 1
+            fi
+            echo "apt attempt ${attempt} failed; retrying in $((attempt * 60))s"
+            sleep $((attempt * 60))
+          done
+
+      # The same gate as os-image-artifact.yml: without usable KVM the bake
+      # falls back to tcg, which has never finished for arm64.
+      - name: Enable KVM access
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          if [[ ! -c /dev/kvm ]]; then
+            echo "::error::This runner did not expose /dev/kvm (${ARCH} leg)"
+            exit 1
+          fi
+          if [[ -d /run/udev ]] && command -v udevadm >/dev/null; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+              | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --settle --name-match=kvm
+          else
+            sudo chmod 666 /dev/kvm
+          fi
+          exec 3<>/dev/kvm
+          exec 3>&-
+          ( cd os-image/packer && ACCELERATOR=kvm REQUIRE_ACCELERATION=1 \
+            bash -ec '
+              . ./scripts/qemu-arch.sh
+              nvke_qemu_env "${ARCH}"
+              printf "quit\\n" | timeout 60 "${QEMU_BIN}" \
+                -machine "${QEMU_MACHINE}" -cpu "${QEMU_CPU}" "${ACCEL_ARGS[@]}" \
+                -S -no-user-config -nodefaults -display none -monitor stdio
+            ' )
+
+      - name: Install Packer
+        env:
+          PACKER_VERSION: ${{ steps.versions.outputs.packer_version }}
+          PACKER_SHA256: ${{ steps.versions.outputs.packer_sha256_amd64 }}
+          PACKER_SHA256_ARM64: ${{ steps.versions.outputs.packer_sha256_arm64 }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          expected="${PACKER_SHA256}"
+          [[ "${ARCH}" == "arm64" ]] && expected="${PACKER_SHA256_ARM64}"
+          zip="packer_${PACKER_VERSION}_linux_${ARCH}.zip"
+          tmp="$(mktemp -d)"
+          curl -fsSL --retry 8 --retry-all-errors --retry-max-time 240 \
+            -o "${tmp}/${zip}" \
+            "https://releases.hashicorp.com/packer/${PACKER_VERSION}/${zip}"
+          actual="$(sha256sum "${tmp}/${zip}" | awk '{print $1}')"
+          if [[ "${actual}" != "${expected}" ]]; then
+            echo "::error::checksum mismatch for ${zip}: got ${actual}, expected ${expected}"
+            exit 1
+          fi
+          unzip -d "${tmp}" "${tmp}/${zip}" packer
+          sudo install -m 0755 "${tmp}/packer" /usr/local/bin/packer
+          packer version
+
+      # A is the switch off, B is on. Each pass bakes, boots the image, and
+      # moves the disk to ab/<name>.qcow2 before the next pass starts from
+      # clean scratch (not `make clean`, which would drop the ISO cache).
+      - name: Bake and boot A (INSTALL_FROM_SUITE off) and B (on)
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCH: ${{ matrix.arch }}
+          UBUNTU_RELEASE: ${{ matrix.ubuntu_release }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          mkdir -p ab
+          if [[ "${ARCH}" == arm64 ]]; then
+            ovmf=(OVMF_CODE=/usr/share/AAVMF/AAVMF_CODE.fd OVMF_VARS_TEMPLATE=/usr/share/AAVMF/AAVMF_VARS.fd)
+          else
+            ovmf=(OVMF_CODE=/usr/share/OVMF/OVMF_CODE_4M.fd OVMF_VARS_TEMPLATE=/usr/share/OVMF/OVMF_VARS_4M.fd)
+          fi
+          for pass in off on; do
+            switch=0
+            [[ "${pass}" == on ]] && switch=1
+            echo "::group::bake ${pass} (INSTALL_FROM_SUITE=${switch})"
+            make -C os-image/packer clean-packer-scratch
+            make -C os-image/packer "clean-${VARIANT}-output"
+            make -C os-image/packer "os-image-${VARIANT}" \
+              ARCH="${ARCH}" ACCELERATOR=kvm UBUNTU_RELEASE="${UBUNTU_RELEASE}" \
+              INSTALL_FROM_SUITE="$([[ "${switch}" == 1 ]] && echo 1 || echo '')"
+            echo "::endgroup::"
+            if [[ "${VARIANT}" == fde ]]; then
+              (cd os-image && ARCH="${ARCH}" ./demo-fde.sh)
+            else
+              INSTALL_FROM_SUITE="${switch}" make -C os-image boot-smoke ARCH="${ARCH}" "${ovmf[@]}"
+            fi
+            qcow=(os-image/packer/output-"${VARIANT}"/*.qcow2)
+            [[ "${#qcow[@]}" -eq 1 && -f "${qcow[0]}" ]] || { echo "::error::expected one qcow2 for ${pass}, found ${#qcow[@]}"; exit 1; }
+            mv -- "${qcow[0]}" "ab/${pass}.qcow2"
+          done
+
+      - name: Compare A and B
+        env:
+          LUKS_PASSPHRASE: ${{ steps.versions.outputs.luks_passphrase }}
+          EXPECTED_FILE: ${{ github.event.inputs.expected_file }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ -n "${EXPECTED_FILE}" ]]; then
+            args+=(--expected "${EXPECTED_FILE}")
+          fi
+          status=0
+          os-image/packer/scripts/compare-images.sh "${args[@]}" ab/off.qcow2 ab/on.qcow2 ab/report || status=$?
+          if [[ -f ab/report/summary.md ]]; then
+            {
+              echo "### ${{ matrix.arch }}, ubuntu ${{ matrix.ubuntu_release }}, ${{ matrix.variant }}"
+              cat ab/report/summary.md
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
+          exit "${status}"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ab-report-${{ matrix.arch }}-${{ matrix.ubuntu_release }}-${{ matrix.variant }}
+          path: ab/report/
+          if-no-files-found: warn
+          retention-days: 30
+
+      # A qcow2 is already compressed, so the artifact is not compressed again.
+      - name: Upload the images
+        if: always() && github.event.inputs.upload_images == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ab-images-${{ matrix.arch }}-${{ matrix.ubuntu_release }}-${{ matrix.variant }}
+          path: |
+            ab/off.qcow2
+            ab/on.qcow2
+          compression-level: 0
+          if-no-files-found: warn
+          retention-days: 7

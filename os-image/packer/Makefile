@@ -83,6 +83,11 @@ UBUNTU_SNAPSHOT ?=
 UBUNTU_SNAPSHOT_BASE_URL ?=
 UBUNTU_SOURCE ?=
 
+# INSTALL_FROM_SUITE=1 is the switch of #2211: the build installs nvke-node-base
+# from its signed suite, which holds the release lock's set. Empty keeps the
+# build as it was.
+INSTALL_FROM_SUITE ?=
+
 # amd64 or arm64. Drives the ISO default, source package preparation, and the
 # explicit Packer architecture variable that selects QEMU, firmware, console,
 # and NVIDIA kernel behavior.
@@ -415,6 +420,7 @@ prepare-artifacts: preflight
 	ARTIFACTS_DIR="$$stage" \
 	ARCH="$(ARCH)" \
 	NKE_TARGET_UBUNTU_SERIES="$(UBUNTU_SERIES)" \
+	$(if $(filter 1,$(INSTALL_FROM_SUITE)),PUBLISH_LOCKED=1) \
 	"$(PACKER_ROOT)/scripts/fetch-artifacts.sh"; \
 	if [ -L "$$artifacts" ] || { [ -e "$$artifacts" ] && [ ! -d "$$artifacts" ]; }; then \
 		echo "refusing unsafe artifact staging path: $$artifacts" >&2; \
@@ -611,6 +617,7 @@ _os-image-fde: prepare-image-build
 		$(if $(UBUNTU_SNAPSHOT),-var "ubuntu_snapshot=$(UBUNTU_SNAPSHOT)") \
 		$(if $(UBUNTU_SNAPSHOT_BASE_URL),-var "ubuntu_snapshot_base_url=$(UBUNTU_SNAPSHOT_BASE_URL)") \
 		$(if $(UBUNTU_SOURCE),-var "ubuntu_source=$(UBUNTU_SOURCE)") \
+		$(if $(filter 1,$(INSTALL_FROM_SUITE)),-var "install_from_suite=true") \
 		"$(PACKER_PROJECT)"
 	mkdir "$(CURDIR)/output-fde"
 	mv "$(PACKER_OUTPUT_DIRECTORY_FDE)/fde/nvke-node.qcow2" \
@@ -657,6 +664,7 @@ _os-image-non-fde: prepare-image-build
 		$(if $(UBUNTU_SNAPSHOT),-var "ubuntu_snapshot=$(UBUNTU_SNAPSHOT)") \
 		$(if $(UBUNTU_SNAPSHOT_BASE_URL),-var "ubuntu_snapshot_base_url=$(UBUNTU_SNAPSHOT_BASE_URL)") \
 		$(if $(UBUNTU_SOURCE),-var "ubuntu_source=$(UBUNTU_SOURCE)") \
+		$(if $(filter 1,$(INSTALL_FROM_SUITE)),-var "install_from_suite=true") \
 		"$(PACKER_PROJECT)"
 	mkdir "$(CURDIR)/output-non-fde"
 	mv "$(PACKER_OUTPUT_DIRECTORY_NON_FDE)/non-fde/nvke-node.qcow2" \

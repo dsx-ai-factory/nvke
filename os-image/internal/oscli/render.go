@@ -45,13 +45,14 @@ func renderCommand(run runner.Runner) *cli.Command {
 		Flags: []cli.Flag{
 			&cli.StringFlag{Name: "spec", Usage: "release spec, such as os-image/release/26.04.yaml (required)"},
 			&cli.StringFlag{Name: "lock", Usage: "the spec's lock (default: <spec>.lock.yaml beside the spec)"},
+			&cli.StringFlag{Name: "arch", Usage: "architecture to build nvke-node-base for, amd64 or arm64 (required)"},
 			&cli.StringFlag{Name: "version", Usage: "image version, as git describe prints it (required)"},
 			&cli.StringFlag{Name: "out", Usage: "directory to write the debs to; it must not exist (required)"},
 			&cli.StringFlag{Name: "nfpm", Value: "nfpm", EnvVars: []string{"NFPM_BIN"}, Usage: "nfpm binary"},
 			formatFlag(),
 		},
 		Action: func(c *cli.Context) error {
-			for _, name := range []string{"spec", "version", "out"} {
+			for _, name := range []string{"spec", "arch", "version", "out"} {
 				if c.String(name) == "" {
 					return oserr.New(oserr.CodeUsage, "--%s is required", name)
 				}
@@ -80,7 +81,7 @@ func renderCommand(run runner.Runner) *cli.Command {
 				return oserr.Wrap(oserr.CodeLockSchema, err, "%s", lockPath)
 			}
 
-			pkgs, err := render.Packages(spec, l, c.String("version"))
+			pkgs, err := render.Packages(spec, l, c.String("version"), c.String("arch"))
 			if err != nil {
 				return err
 			}

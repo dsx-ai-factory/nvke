@@ -566,7 +566,7 @@ packages:
     - {name: nvke-kubeadm-distro-1.35.12, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.35.12}
     - {name: nvke-kubeadm-distro-1.36.8, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.36.8}
     - {name: nvke-kubeadm-distro-1.37.4, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.37.4}
-    - {name: nvke-node-base, arch: all, origin: render}
+    - {name: nvke-node-base, arch: amd64, origin: render}
     - {name: nvke-node-boot, arch: all, origin: local/nvke}
     - {name: nvke-node-identity, arch: all, origin: local/nvke}
     - {name: nvke-node-kata, arch: all, origin: render}
@@ -1327,7 +1327,7 @@ packages:
     - {name: nvke-kubeadm-distro-1.35.12, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.35.12}
     - {name: nvke-kubeadm-distro-1.36.8, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.36.8}
     - {name: nvke-kubeadm-distro-1.37.4, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.37.4}
-    - {name: nvke-node-base, arch: all, origin: render}
+    - {name: nvke-node-base, arch: arm64, origin: render}
     - {name: nvke-node-boot, arch: all, origin: local/nvke}
     - {name: nvke-node-identity, arch: all, origin: local/nvke}
     - {name: nvke-node-kata, arch: all, origin: render}

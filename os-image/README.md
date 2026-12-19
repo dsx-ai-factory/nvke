@@ -114,6 +114,35 @@ overrides the ID for one build, and `UBUNTU_SNAPSHOT_BASE_URL` points the
 build at a mirror of the service. See
 [docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md).
 
+`INSTALL_FROM_SUITE=1` (#2211) makes the image the closure of `nvke-node-base`,
+installed from the build's signed suite. It is off by default. On, the suite
+holds the release lock's set (`fetch-artifacts.sh` runs with `PUBLISH_LOCKED=1`),
+and `provision.sh` marks every installed package auto, installs `nvke-node-base`,
+which is built for the image's architecture and names its kernel and
+bootloader, and the roots `nvke-os roots` lists for the image's layout (the
+layout's own packages, which the base cannot name), marks them manual, purges the installer's kernel when the lock replaced it, and
+lets the final autoremove remove the rest. The autoinstall then installs only
+`lvm2` and, on FDE, the LUKS packages. Bake with `UBUNTU_SOURCE=snapshot`: at the
+snapshot the lock names, the suite and the Ubuntu source serve the same versions.
+Run `boot-smoke` with `INSTALL_FROM_SUITE=1` for such an image, so it fails if
+`nvke-node-base` is missing instead of skipping its checks.
+This is the install path only; the A/B comparison with the switch off that
+defaults it on is not recorded yet.
+
+`packer/scripts/compare-images.sh [--expected FILE] <off.qcow2> <on.qcow2> <out-dir>`
+is that comparison: bake one commit twice at the lock's snapshot, switch off
+and on (`dry_run=true`, `ubuntu_source=snapshot`), then run it on each pair of
+images. It reads both with libguestfs, as `extract-image-sbom.sh` does (the FDE
+variant needs `LUKS_PASSPHRASE`), and writes a diff per section into
+`<out-dir>`: the installed packages, `/etc` (less `machine-id`, SSH host keys and
+the like), unit enablement, the grub defaults and `linux` lines, each
+initramfs's file list, package-owned files that no longer match their md5sums,
+and files no package owns. A kernel version is replaced by `KVER`, so the kernel
+moving to the locked version shows only in the packages. `summary.md` is the
+table for the pull request. `--expected` takes one regular expression per line
+for the differences you can name; the run exits 0 only if every changed line
+matches one.
+
 `SERIAL_CONSOLE` selects the UART the **installed** system sends kernel output
 to. Empty (the default) keeps the architecture default — `ttyS0` on amd64,
 `ttyAMA0` on arm64 — so Forge and tenant nodes are unaffected. CSC
@@ -161,7 +190,9 @@ much slower. Image builds accept `kvm`, `hvf` or `tcg` and nothing else;
 the nico-sim VM backend, not a release path: they default `KERNEL_PACKAGE` to
 `linux-generic`, because Apple silicon has no 64K page granule and the
 `linux-nvidia-64k` kernel cannot boot there. Release images keep the
-architecture default kernel. See
+architecture default kernel. With `INSTALL_FROM_SUITE=1` the base also brings the
+NVIDIA kernel, so the bake keeps both and pins the generic one as grub's top-level
+entry (`GRUB_TOP_LEVEL` in `/etc/default/grub.d/90-nvke-default-kernel.cfg`). See
 [Full NVKE stack on macOS](../controller/nico-sim/README.md#full-nvke-stack-on-macos).
 Make stages artifacts in its owned `packer/artifacts/`
 directory; Packer uploads them to `/var/tmp/nke-image`, which the provisioner removes before
