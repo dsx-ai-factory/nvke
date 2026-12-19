@@ -42,11 +42,17 @@ var (
 )
 
 // Streams names the streams to select per kind. A nil or empty list selects
-// every lock of that kind for the architecture. Kubernetes and Calico entries
-// may carry a leading v; OVN entries are lock names without .lock.
+// every lock of that kind for the architecture, except Calico when excluded.
+// Kubernetes and Calico entries may carry a leading v; OVN entries are lock
+// names without .lock.
 type Streams struct {
 	Kubernetes, Calico, OVN []string
+	// WithoutCalico excludes Calico locks and packages.
+	WithoutCalico bool
 }
+
+// IsCalico reports whether a Package belongs to the Calico catalog.
+func IsCalico(name string) bool { return strings.HasPrefix(name, calico.prefix) }
 
 // Deb is a built deb: its file and the Package and Architecture control
 // fields the caller read from it.
@@ -84,7 +90,7 @@ var (
 
 // Collect returns one Entry per package the stream locks under
 // packagesDir/<kind>/lock/<arch> select, for the kinds kubeadm-distro,
-// cni-calico and cni-ovn, sorted by Path. A Kubernetes or Calico entry x selects
+// cni-calico and cni-ovn, sorted by Path, unless Calico is excluded. A Kubernetes or Calico entry x selects
 // lock v<x>.lock (a leading v on x is dropped first), and an OVN entry s selects
 // lock <s>.lock. Only lock file names are read, and a deb's Path is never
 // opened.
@@ -103,6 +109,10 @@ func Collect(packagesDir, arch string, streams Streams, debs []Deb) ([]Entry, er
 		return nil, fmt.Errorf("unsupported architecture %q: want amd64 or arm64", arch)
 	}
 
+	if streams.WithoutCalico && len(streams.Calico) > 0 {
+		return nil, fmt.Errorf("calico streams cannot be selected with Calico excluded")
+	}
+
 	var errs []error
 	expected := map[string]bool{}
 	// checked holds the prefixes of the kinds whose lock directory holds a
@@ -113,6 +123,9 @@ func Collect(packagesDir, arch string, streams Streams, debs []Deb) ([]Entry, er
 		kind
 		entries []string
 	}{{kubernetes, streams.Kubernetes}, {calico, streams.Calico}, {ovn, streams.OVN}} {
+		if streams.WithoutCalico && k.dir == calico.dir {
+			continue
+		}
 		packages, locked, kindErrs := k.expect(filepath.Join(packagesDir, k.dir, "lock", arch), k.entries)
 		errs = append(errs, kindErrs...)
 		for _, p := range packages {
@@ -126,6 +139,8 @@ func Collect(packagesDir, arch string, streams Streams, debs []Deb) ([]Entry, er
 	candidates := map[string][]string{}
 	for _, d := range debs {
 		switch {
+		case streams.WithoutCalico && IsCalico(d.Package):
+			errs = append(errs, fmt.Errorf("%w: Calico excluded: %s at %s", ErrUnlocked, d.Package, d.Path))
 		case expected[d.Package] && d.Architecture == arch:
 			candidates[d.Package] = append(candidates[d.Package], d.Path)
 		case expected[d.Package]:
