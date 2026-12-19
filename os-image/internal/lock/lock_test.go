@@ -111,7 +111,7 @@ func setup(t *testing.T) (*release.Release, Options, *fake) {
 		required: []string{"bash"},
 		base: []Resolved{
 			ubuntu("bash", "5.2-1"),
-			{Name: "nvke-node-base", Arch: "all", Version: "0", Origin: "render", Size: 1, SHA256: placeholderSHA256},
+			{Name: "nvke-node-base", Arch: "amd64", Version: "0", Origin: "render", Size: 1, SHA256: placeholderSHA256},
 			{Name: "nvke-node-kata", Arch: "all", Version: "0", Origin: "render", Size: 1, SHA256: placeholderSHA256},
 			{Name: "nvke-agent", Arch: "amd64", Version: "0.25.0-3-gabc", Origin: "local/nvke", Size: 5, SHA256: sumA},
 			// The component lock names this deb's hash, so it is pinned in full.
@@ -161,21 +161,22 @@ func TestResolve(t *testing.T) {
 	// Pin classes.
 	assert.Equal(t, release.LockedPackage{Name: "bash", Arch: "amd64", Version: "5.2-1", Origin: "ubuntu", Size: 10, SHA256: sumA, Filename: "pool/main/bash.deb"}, got["bash"])
 	assert.Equal(t, release.LockedPackage{Name: "nvke-agent", Arch: "amd64", Origin: "local/nvke"}, got["nvke-agent"])
-	assert.Equal(t, release.LockedPackage{Name: "nvke-node-base", Arch: "all", Origin: "render"}, got["nvke-node-base"])
+	assert.Equal(t, release.LockedPackage{Name: "nvke-node-base", Arch: "amd64", Origin: "render"}, got["nvke-node-base"], "the base is built per architecture")
 	assert.Equal(t, release.LockedPackage{Name: "libibverbs1", Arch: "amd64", Version: "2607.0.8-1", Origin: "lock/doca", Size: 7, SHA256: sumB}, got["libibverbs1"])
 	assert.Equal(t, release.LockedPackage{
 		Name: "nvke-kubeadm-distro-1.37.2", Arch: "amd64", Version: "2", Origin: "lock/kubeadm-distro",
 		Component: "kubernetes", Stream: "kubernetes/1.37.2",
 	}, got["nvke-kubeadm-distro-1.37.2"])
 
-	// Each request carries the base, kernel, required set and a layout's
-	// request package, which depends on the boot packages and the layout's
-	// depends as written. The request packages are not in the lock.
+	// Each request carries the base, which names the kernel and the boot
+	// packages, the required set and a layout's request package, which depends
+	// on the layout's depends as written. The request packages are not in the lock.
 	for _, r := range f.requests {
-		assert.Subset(t, r, []string{"nvke-node-base", "linux-nvidia", "bash"})
+		assert.Subset(t, r, []string{"nvke-node-base", "bash"})
+		assert.NotContains(t, r, "linux-nvidia", "the base names it")
 		assert.True(t, slices.ContainsFunc(r, func(n string) bool { return strings.HasPrefix(n, requestPrefix) }))
 	}
-	assert.Contains(t, f.render, stanza(RequestPackage("lvm-luks"), []string{"grub-efi-amd64-signed", "cryptsetup (>= 2:2.7)"}, nil))
+	assert.Contains(t, f.render, stanza(RequestPackage("lvm-luks"), "all", []string{"cryptsetup (>= 2:2.7)"}, nil))
 	assert.NotContains(t, got, RequestPackage("lvm"))
 
 	var buf bytes.Buffer
@@ -269,14 +270,20 @@ func TestCatalogWithStream(t *testing.T) {
 func TestRender(t *testing.T) {
 	spec, err := release.Parse([]byte(specYAML))
 	require.NoError(t, err)
-	got := Render(spec)
+	got := Render(spec, "amd64")
 	require.Len(t, got, 2)
 	assert.Contains(t, got[0], "Package: nvke-node-base\n")
-	assert.Contains(t, got[0], "Depends: ubuntu-minimal, nvke-agent, nvke-node-kata\n")
+	assert.Equal(t, "amd64", Field(got[0], "Architecture"), "the base is per architecture")
+	assert.Contains(t, got[0], "Depends: ubuntu-minimal, nvke-agent, linux-nvidia, grub-efi-amd64-signed, nvke-node-kata\n")
 	assert.Contains(t, got[0], "Conflicts: snapd\n")
+	assert.Contains(t, got[0], "Filename: ./nvke-node-base_0_amd64.deb\n")
 	assert.Contains(t, got[1], "Package: nvke-node-kata\n")
 	assert.Contains(t, got[1], "Depends: erofs-utils (>= 1.8.2)\n")
 	assert.Equal(t, "all", Field(got[1], "Architecture"))
+
+	arm := Render(spec, "arm64")
+	assert.Equal(t, "arm64", Field(arm[0], "Architecture"))
+	assert.Contains(t, arm[0], "Depends: ubuntu-minimal, nvke-agent, linux-nvidia-64k, grub-efi-arm64-signed, nvke-node-kata\n")
 }
 
 func TestMergeKeepsOtherArchitectures(t *testing.T) {
@@ -297,9 +304,9 @@ func TestMergeKeepsOtherArchitectures(t *testing.T) {
 
 	t.Run("arch all differs", func(t *testing.T) {
 		b := base()
-		b.Packages["arm64"] = append(b.Packages["arm64"], release.LockedPackage{Name: "nvke-node-base", Arch: "all", Origin: "local/nvke"})
+		b.Packages["arm64"] = append(b.Packages["arm64"], release.LockedPackage{Name: "nvke-node-kata", Arch: "all", Origin: "local/nvke"})
 		_, _, _, err := Merge(spec, b, amd64)
-		require.ErrorContains(t, err, "nvke-node-base:all")
+		require.ErrorContains(t, err, "nvke-node-kata:all")
 	})
 	t.Run("arch all bytes differ", func(t *testing.T) {
 		b, fresh := base(), *amd64
