@@ -143,6 +143,14 @@ table for the pull request. `--expected` takes one regular expression per line
 for the differences you can name; the run exits 0 only if every changed line
 matches one.
 
+In CI, dispatch `os-image-artifact.yml` twice on the same ref, with
+`dry_run=true`, `ubuntu_source=snapshot` and `upload_images=true`: once with
+`install_from_suite=false` and once with `true`. Both inputs are off by default
+and apply to a manual run only. Each leg uploads its disk as
+`qcow2-<off|on>-<arch><suffix>-<variant>`; download both sides and run the
+script on each pair. The two runs share a concurrency group, so a push to the
+pull request's mirror branch cancels one that is still running.
+
 `SERIAL_CONSOLE` selects the UART the **installed** system sends kernel output
 to. Empty (the default) keeps the architecture default — `ttyS0` on amd64,
 `ttyAMA0` on arm64 — so Forge and tenant nodes are unaffected. CSC
