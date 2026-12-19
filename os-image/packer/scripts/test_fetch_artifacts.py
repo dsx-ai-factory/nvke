@@ -130,7 +130,7 @@ def assignments(call):
 
 
 class FetchArtifactsTest(unittest.TestCase):
-    def fetch(self, arch, *, missing=None, git_fails=False, **values):
+    def fetch(self, arch, *, missing=None, git_fails=False, stale_roots=False, **values):
         """Run the script for arch on the host builder path. A value of None unsets that variable."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -158,6 +158,9 @@ class FetchArtifactsTest(unittest.TestCase):
         (artifacts / "debs").mkdir(parents=True)
         (artifacts / "debs/old.deb").write_text("stale")
         (artifacts / "nvke-agent.deb").write_text("stale")
+        if stale_roots:
+            (artifacts / "roots").mkdir()
+            (artifacts / "roots/lvm").write_text("stale\n")
 
         env = {k: v for k, v in os.environ.items()
                if k not in ("VERSION", "NKE_BUILD_IN_PLACE", "PUBLISH_LOCKED", "LOCK_DEB_CACHE", *OVERRIDES)}
@@ -266,6 +269,12 @@ class FetchArtifactsTest(unittest.TestCase):
                 self.assertEqual({options(r)["--spec"] for r in roots}, {given["--spec"]})
                 self.assertEqual((run.artifacts / "roots/lvm").read_text(), "lvm-package\n")
                 self.assertEqual((run.artifacts / "roots/lvm-luks").read_text(), "lvm-luks-package\n")
+
+    def test_publish_locked_replaces_the_roots_of_an_earlier_run(self):
+        run = self.fetch("amd64", VERSION="v1.2.3", PUBLISH_LOCKED="1", stale_roots=True)
+        self.assertEqual(run.result.returncode, 0, run.result.stderr)
+        self.assertEqual((run.artifacts / "roots/lvm").read_text(), "lvm-package\n")
+        self.assertFalse((run.artifacts / "roots/roots").exists(), "the new lists nested inside the old directory")
 
     def test_failed_publish_fails_with_its_status_and_leaves_no_scratch_directory(self):
         for arch in ARCHES:

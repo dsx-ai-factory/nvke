@@ -190,7 +190,9 @@ much slower. Image builds accept `kvm`, `hvf` or `tcg` and nothing else;
 the nico-sim VM backend, not a release path: they default `KERNEL_PACKAGE` to
 `linux-generic`, because Apple silicon has no 64K page granule and the
 `linux-nvidia-64k` kernel cannot boot there. Release images keep the
-architecture default kernel. See
+architecture default kernel. With `INSTALL_FROM_SUITE=1` the base also brings the
+NVIDIA kernel, so the bake keeps both and pins the generic one as grub's top-level
+entry (`GRUB_TOP_LEVEL` in `/etc/default/grub.d/90-nvke-default-kernel.cfg`). See
 [Full NVKE stack on macOS](../controller/nico-sim/README.md#full-nvke-stack-on-macos).
 Make stages artifacts in its owned `packer/artifacts/`
 directory; Packer uploads them to `/var/tmp/nke-image`, which the provisioner removes before

@@ -153,8 +153,8 @@ class InstallerKernelPurgeTest(unittest.TestCase):
                 "dpkg-query": f"printf '%b' {shlex.quote(rows)}",
                 "apt-mark": 'printf "nvke-node-base\\nlinux-nvidia\\n"',
                 # Purging the running kernel drags the manual root out only when the root depends on it.
-                "apt-get": ('if [ "$1 $2" = "-s purge" ]; then echo "Remv $3 [1]"; '
-                            '[ "$NEEDED" = 1 ] && echo "Remv linux-nvidia [1]"; exit 0; fi; echo "unexpected: $*" >&2; exit 9'),
+                "apt-get": ('if [ "$1 $2" = "-s purge" ]; then echo "Purg $3 [1]"; '
+                            '[ "$NEEDED" = 1 ] && echo "Purg linux-nvidia [1]"; exit 0; fi; echo "unexpected: $*" >&2; exit 9'),
             }
             for name, body in stubs.items():
                 (tools / name).write_text(f"#!/usr/bin/env bash\n{body}\n")
@@ -181,6 +181,68 @@ class InstallerKernelPurgeTest(unittest.TestCase):
         for arch in self.KERNELS:
             with self.subTest(arch=arch):
                 self.assertEqual(self.run_block(arch, needed=True), "")
+
+
+class RootsReadTest(unittest.TestCase):
+    """read_roots turns a layout's list into the packages to install beside the base."""
+
+    def roots(self, content):
+        with tempfile.TemporaryDirectory() as tmp:
+            listing = Path(tmp) / "roots"
+            listing.write_text(content)
+            script = Path(tmp) / "run.sh"
+            script.write_text("set -euo pipefail\n" + provision_block("nvke-roots")
+                              + f'read_roots {shlex.quote(str(listing))}\nprintf "[%s]\\n" "${{nvke_roots[@]+"${{nvke_roots[@]}}"}}"\n')
+            result = subprocess.run(["bash", str(script)], capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.splitlines()
+
+    def test_a_layout_with_no_packages_has_no_roots(self):
+        # lvm has no depends: the list is one newline, which is not a package named "".
+        self.assertEqual(self.roots("\n"), ["[]"])
+
+    def test_each_line_is_a_root(self):
+        self.assertEqual(self.roots("cryptsetup\n\ncryptsetup-initramfs\n"), ["[cryptsetup]", "[cryptsetup-initramfs]"])
+
+
+class GenericKernelPinTest(unittest.TestCase):
+    """A linux-generic build starts the generic kernel whatever the other kernels' versions (#2211)."""
+
+    def run_block(self, kernels):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            boot = root / "boot"
+            boot.mkdir()
+            for name in kernels:
+                (boot / f"vmlinuz-{name}").write_text("")
+            tools = root / "tools"
+            tools.mkdir()
+            (root / "src").mkdir()
+            log = root / "sudo.log"
+            script = root / "run.sh"
+            block = provision_block("nvke-generic-kernel-pin").replace("/boot", str(boot))
+            script.write_text(
+                "set -euo pipefail\n"
+                f"SRC={shlex.quote(str(root / 'src'))}\n"
+                f"sudo() {{ echo \"$*\" >>{shlex.quote(str(log))}; }}\n"
+                + block + "pin_generic_kernel\n"
+            )
+            result = subprocess.run(["bash", str(script)], capture_output=True, text=True, check=False)
+            conf = root / "src/90-nvke-default-kernel.cfg"
+            return result, (conf.read_text() if conf.exists() else ""), (log.read_text() if log.exists() else "")
+
+    def test_the_newest_generic_kernel_is_the_top_level_entry_even_beside_a_newer_nvidia_one(self):
+        result, conf, log = self.run_block(["6.8.0-31-generic", "6.8.0-9-generic", "7.0.0-1025-nvidia-64k"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(conf, r"^GRUB_TOP_LEVEL=.*/vmlinuz-6\.8\.0-31-generic\n$")
+        self.assertIn("/etc/default/grub.d/90-nvke-default-kernel.cfg", log)
+        self.assertTrue(log.rstrip().endswith("update-grub"), log)
+
+    def test_no_generic_kernel_fails_the_build(self):
+        result, conf, _ = self.run_block(["7.0.0-1025-nvidia-64k"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no generic kernel", result.stderr)
+        self.assertEqual(conf, "")
 
 
 def boot_smoke_block(name):

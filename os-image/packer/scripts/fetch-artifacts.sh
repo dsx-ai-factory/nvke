@@ -193,6 +193,8 @@ echo "publishing suite nvke-${version} (${ARTIFACTS_DIR}/debs)"
 
 files_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../files" && pwd)"
 if [[ -d "${scratch}/roots" ]]; then
+  # Replace the lists of an earlier run: moving onto a directory nests inside it.
+  rm -rf -- "${ARTIFACTS_DIR}/roots"
   mv -- "${scratch}/roots" "${ARTIFACTS_DIR}/roots"
 fi
 install -m 0644 "${files_dir}/00-dhcp-all.yaml" "${ARTIFACTS_DIR}/00-dhcp-all.yaml"

@@ -175,10 +175,18 @@ if [[ "${INSTALL_FROM_SUITE:-0}" == 1 ]]; then
   # layout's packages, which it cannot, installed beside it by name. A
   # KERNEL_PACKAGE=linux-generic build (Apple-silicon HVF) wants the generic
   # kernel booted, so it is a root too and the image holds both kernels.
-  nvke_roots=()
-  while IFS= read -r root; do
-    nvke_roots+=("${root}")
-  done <"${SRC}/roots/${LAYOUT:?LAYOUT is required when INSTALL_FROM_SUITE=1}"
+# BEGIN nvke-roots
+  read_roots() {
+    nvke_roots=()
+    local root
+    while IFS= read -r root; do
+      # A layout with no packages of its own (lvm) has an empty list: one newline.
+      [[ -n "${root}" ]] || continue
+      nvke_roots+=("${root}")
+    done <"$1"
+  }
+# END nvke-roots
+  read_roots "${SRC}/roots/${LAYOUT:?LAYOUT is required when INSTALL_FROM_SUITE=1}"
   if [[ "${KERNEL_PACKAGE:-}" == linux-generic ]]; then
     nvke_roots+=(linux-generic)
   fi
@@ -366,7 +374,7 @@ purge_installer_kernel() {
   manual="$(apt-mark showmanual)"
   for cand in ${candidates}; do
     keep=0
-    removed="$(apt-get -s purge "${cand}" | awk '$1 == "Remv" { print $2 }')"
+    removed="$(apt-get -s purge "${cand}" | awk '$1 == "Purg" || $1 == "Remv" { print $2 }')"
     for pkg in ${removed}; do
       if [[ "${pkg}" != "${cand}" ]] && grep -qxF "${pkg}" <<<"${manual}"; then
         keep=1
@@ -381,8 +389,30 @@ purge_installer_kernel() {
   fi
 }
 # END nvke-installer-kernel
-if [[ "${INSTALL_FROM_SUITE}" == 1 && "${KERNEL_PACKAGE:-}" != linux-generic ]]; then
-  purge_installer_kernel
+# A KERNEL_PACKAGE=linux-generic build keeps the NVIDIA kernel the base names
+# beside the generic one, and grub starts the newest version by default, which
+# can be the NVIDIA kernel that does not boot under HVF. GRUB_TOP_LEVEL puts the
+# generic kernel first, so the default entry no longer depends on version order.
+# BEGIN nvke-generic-kernel-pin
+pin_generic_kernel() {
+  local generic
+  generic="$({ compgen -G '/boot/vmlinuz-*-generic' || true; } | sed 's|.*/||' | LC_ALL=C sort -V | sed -n '$p')"
+  if [[ -z "${generic}" ]]; then
+    echo "provision: KERNEL_PACKAGE=linux-generic but no generic kernel is installed in /boot" >&2
+    return 1
+  fi
+  printf 'GRUB_TOP_LEVEL=/boot/%s\n' "${generic}" >"${SRC}/90-nvke-default-kernel.cfg"
+  sudo install -d -m 0755 /etc/default/grub.d
+  sudo install -m 0644 "${SRC}/90-nvke-default-kernel.cfg" /etc/default/grub.d/90-nvke-default-kernel.cfg
+  sudo update-grub
+}
+# END nvke-generic-kernel-pin
+if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
+  if [[ "${KERNEL_PACKAGE:-}" == linux-generic ]]; then
+    pin_generic_kernel
+  else
+    purge_installer_kernel
+  fi
 fi
 
 # Ubuntu splits linux-firmware into one binary package per hardware vendor,

@@ -182,12 +182,14 @@ extract() {
   # packages: name:arch version, installed only.
   gf download /var/lib/dpkg/status "${dir}/dpkg-status"
   awk -F': ' '
+    # The last word of the status is the state: half-installed is not installed.
+    function installed(status,   words, n) { n = split(status, words, " "); return n > 0 && words[n] == "installed" && status !~ /^deinstall/ }
     /^Package: / { name = $2 }
     /^Architecture: / { arch = $2 }
     /^Version: / { version = $2 }
     /^Status: / { status = $2 }
-    NF == 0 { if (name != "" && status ~ /installed$/ && status !~ /^deinstall/) print name ":" arch, version; name = arch = version = status = "" }
-    END { if (name != "" && status ~ /installed$/ && status !~ /^deinstall/) print name ":" arch, version }' \
+    NF == 0 { if (name != "" && installed(status)) print name ":" arch, version; name = arch = version = status = "" }
+    END { if (name != "" && installed(status)) print name ":" arch, version }' \
     "${dir}/dpkg-status" | LC_ALL=C sort >"${dir}/packages"
 
   # etc, with the same files left out of both.
@@ -203,9 +205,11 @@ extract() {
 
   # boot: the grub defaults, and the kernel command lines grub will start.
   {
-    for file in /etc/default/grub /etc/default/grub.d/*; do
-      [[ "$(gf exists "${file}" 2>/dev/null || true)" == true ]] && { echo "== ${file}"; gf cat "${file}"; }
-    done
+    # The drop-ins are listed by the guest: the host shell would expand the glob
+    # against the host's own files.
+    while read -r file; do
+      [[ -n "${file}" && "$(gf exists "${file}" 2>/dev/null || true)" == true ]] && { echo "== ${file}"; gf cat "${file}"; }
+    done < <(echo /etc/default/grub; gf glob-expand '/etc/default/grub.d/*' 2>/dev/null || true)
     if [[ "$(gf exists /boot/grub/grub.cfg)" == true ]]; then
       echo "== /boot/grub/grub.cfg"
       gf cat /boot/grub/grub.cfg | grep -E '^[[:space:]]*(linux|initrd)[[:space:]]' | sed 's/^[[:space:]]*//'
@@ -245,7 +249,7 @@ extract B "${DISK_B}" "${WORK}/b"
 differ() {
   local section="$1" status=0
   case "${section}" in
-    etc) diff -r -u "${WORK}/a/etc" "${WORK}/b/etc" >"${OUT}/${section}.diff" || status=$? ;;
+    etc) diff -r -u --no-dereference "${WORK}/a/etc" "${WORK}/b/etc" >"${OUT}/${section}.diff" || status=$? ;;
     units)
       { diff -u "${WORK}/a/unit-links" "${WORK}/b/unit-links" || true; diff -u "${WORK}/a/unit-files" "${WORK}/b/unit-files" || true; } \
         >"${OUT}/${section}.diff"
@@ -257,27 +261,64 @@ differ() {
   return "${status}"
 }
 
-# explained splits a section's changed lines into those a pattern in EXPECTED
-# matches and those none does, and prints the second.
+# changes writes the changed lines of a section's diff, each marked: + or - for
+# a line of a file, ! for a record of a file only one side has, of a type or
+# symlink that differs, or of a binary difference. The counts in each hunk
+# header tell its lines from the diff's own headers, so a line of content that
+# reads "--- old" is kept. Paths are shown without the work directory.
+changes() {
+  awk '
+    {
+      if (old > 0 || new > 0) {
+        c = substr($0, 1, 1)
+        if (c == "-") { print; old-- } else if (c == "+") { print; new-- } else if (c != "\\") { old--; new-- }
+        next
+      }
+      if ($1 == "@@") {
+        n = split($2, o, ","); old = (n > 1) ? o[2] + 0 : 1
+        n = split($3, w, ","); new = (n > 1) ? w[2] + 0 : 1
+        next
+      }
+      if ($0 ~ /^(Only in |Binary files |File |Symbolic links )/) print "!" $0
+    }' "${OUT}/$1.diff" | sed "s|${WORK}/a/|A:/|g; s|${WORK}/b/|B:/|g"
+}
+
+# unexplained prints the changed lines no pattern in EXPECTED matches. A pattern
+# is an ERE for the content of a line, after its marker: one anchored with ^
+# matches at the start of the content, whichever alternative of it.
 unexplained() {
-  local section="$1"
-  # A changed line is one the diff marks + or -, less its own header lines.
-  grep -E '^[+-]' "${OUT}/${section}.diff" | grep -Ev '^(\+\+\+|---) ' >"${WORK}/changed" || true
+  local section="$1" status=0
+  changes "${section}" >"${WORK}/changed"
   if [[ -z "${EXPECTED}" ]]; then
     cat "${WORK}/changed"
     return
   fi
-  # A pattern describes content, not the diff's + or -, so each is put after
-  # the marker: one anchored with ^ at the start of the content, any other
-  # anywhere in the line.
-  local patterns="${WORK}/patterns"
-  grep -Ev '^[[:space:]]*(#|$)' "${EXPECTED}" | awk '{ if (substr($0, 1, 1) == "^") print "^[+-]" substr($0, 2); else print "^[+-].*" $0 }' >"${patterns}" || true
-  if [[ -s "${patterns}" ]]; then
-    grep -Evf "${patterns}" "${WORK}/changed" || true
-  else
-    cat "${WORK}/changed"
-  fi
+  cut -c2- "${WORK}/changed" >"${WORK}/content"
+  # grep exits 1 for no match and 2 for an error, such as a pattern that is not a regex.
+  grep -nE -f "${WORK}/patterns" "${WORK}/content" >"${WORK}/matched" || status=$?
+  [[ "${status}" -le 1 ]] || { echo "compare-images: matching ${section} against ${EXPECTED} failed" >&2; exit 1; }
+  # The first file may be empty, so the files are told apart by name, not by NR == FNR.
+  cut -d: -f1 "${WORK}/matched" >"${WORK}/matched-lines"
+  awk 'FILENAME == ARGV[1] { seen[$1] = 1; next } !(FNR in seen)' "${WORK}/matched-lines" "${WORK}/changed"
 }
+
+# expected_patterns checks each pattern of EXPECTED is a regex and writes them,
+# less comments and blank lines, to ${WORK}/patterns.
+expected_patterns() {
+  local status=0 line
+  grep -Ev '^[[:space:]]*(#|$)' "${EXPECTED}" >"${WORK}/patterns" || status=$?
+  [[ "${status}" -le 1 ]] || { echo "compare-images: cannot read ${EXPECTED}" >&2; exit 1; }
+  while IFS= read -r line; do
+    status=0
+    grep -E -e "${line}" </dev/null >/dev/null 2>&1 || status=$?
+    [[ "${status}" -le 1 ]] || { echo "compare-images: not a regular expression in ${EXPECTED}: ${line}" >&2; exit 1; }
+  done <"${WORK}/patterns"
+  # A pattern file with no pattern matches nothing; an empty -f file does.
+  [[ -s "${WORK}/patterns" ]] || EXPECTED=""
+}
+if [[ -n "${EXPECTED}" ]]; then
+  expected_patterns
+fi
 
 SECTIONS=(packages etc units boot initramfs owned unowned)
 total=0
@@ -294,7 +335,7 @@ details=""
 for section in "${SECTIONS[@]}"; do
   changed=0
   if ! differ "${section}"; then
-    changed="$(grep -E '^[+-]' "${OUT}/${section}.diff" | grep -Evc '^(\+\+\+|---) ' || true)"
+    changed="$(changes "${section}" | wc -l | tr -d ' ')"
   fi
   unexplained "${section}" >"${OUT}/${section}.unexplained"
   left="$(wc -l <"${OUT}/${section}.unexplained" | tr -d ' ')"

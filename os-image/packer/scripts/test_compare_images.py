@@ -155,6 +155,73 @@ class CompareImagesTest(unittest.TestCase):
                                 env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def run_expected(self, a, b, text):
+        expected = self.dir / "expected"
+        expected.write_text(text)
+        return self.compare(a, b, "--expected", str(expected))
+
+    def test_every_alternative_of_a_pattern_keeps_its_anchor(self):
+        a = self.image("a", packages=(("bash", "5.2"), ("tree", "2.1")))
+        b = self.image("b", packages=(("bash", "5.2"), ("jq", "1.7")))
+        result, _ = self.run_expected(a, b, "^tree:amd64 |^jq:amd64 \n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # An anchored pattern is not a substring match on the other alternative.
+        result, _ = self.run_expected(a, b, "^ree:amd64 |^q:amd64 \n")
+        self.assertEqual(result.returncode, 1)
+
+    def test_a_pattern_that_is_not_a_regex_fails_rather_than_explains_nothing_missing(self):
+        a = self.image("a", packages=(("bash", "5.2"), ("tree", "2.1")))
+        b = self.image("b", packages=(("bash", "5.2"),))
+        result, _ = self.run_expected(a, b, "^tree:amd64 \n[\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not a regular expression", result.stderr)
+
+    def test_a_line_of_content_that_looks_like_a_diff_header_is_a_change(self):
+        a, b = self.image("a", etc={"motd": "-- old\n"}), self.image("b", etc={"motd": "++ new\n"})
+        result, out = self.compare(a, b)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("| etc | 2 | 2 |", (out / "summary.md").read_text())
+
+    def test_a_file_only_one_image_has_is_a_change_even_when_empty(self):
+        a, b = self.image("a"), self.image("b", etc={"extra.conf": ""})
+        result, out = self.compare(a, b)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("| etc | 1 | 1 |", (out / "summary.md").read_text())
+        self.assertIn("Only in B:/etc", (out / "etc.unexplained").read_text())
+        self.assertIn("extra.conf", (out / "etc.unexplained").read_text())
+        expected = self.dir / "expected"
+        expected.write_text("^something else\n")
+        again = subprocess.run(["bash", str(self.script), "--expected", str(expected), str(a), str(b), str(self.dir / "o2")],
+                               env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(again.returncode, 1)
+        expected.write_text("extra\\.conf\n")
+        third = subprocess.run(["bash", str(self.script), "--expected", str(expected), str(a), str(b), str(self.dir / "o3")],
+                               env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(third.returncode, 0, third.stderr)
+
+    def test_symlinks_are_compared_as_links_not_followed(self):
+        a, b = self.image("a"), self.image("b")
+        os.symlink("../run/systemd/resolve/stub-resolv.conf", self.dir / "a/fs/etc/resolv.conf")
+        os.symlink("/run/other", self.dir / "b/fs/etc/resolv.conf")
+        result, out = self.compare(a, b)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("resolv.conf", (out / "etc.unexplained").read_text())
+
+    def test_only_a_package_that_is_installed_is_listed(self):
+        a, b = self.image("a"), self.image("b")
+        status = self.dir / "b/fs/var/lib/dpkg/status"
+        status.write_text(status.read_text() + "Package: broken\nStatus: install reinstreq half-installed\nArchitecture: amd64\nVersion: 1\n\n")
+        result, out = self.compare(a, b)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((out / "packages.diff").read_text(), "")
+
+    def test_a_grub_drop_in_only_the_guest_has_is_compared(self):
+        a, b = self.image("a"), self.image("b")
+        (self.dir / "b/fs/etc/default/grub.d/60-guest-only.cfg").write_text("GRUB_GFXPAYLOAD_LINUX=text\n")
+        result, out = self.compare(a, b)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("+GRUB_GFXPAYLOAD_LINUX=text", (out / "boot.diff").read_text())
+
     def test_refuses_an_existing_out_and_a_missing_disk(self):
         a = self.image("a")
         (self.dir / "out").mkdir()
