@@ -289,7 +289,10 @@ changes() {
 unexplained() {
   local section="$1" status=0
   changes "${section}" >"${WORK}/changed"
-  if [[ -z "${EXPECTED}" ]]; then
+  # No --expected, or one with no pattern in it (an empty -f file would match
+  # every line), explains nothing: every change is left. The gate below still
+  # runs for a file that was given, so an empty one allows no difference.
+  if [[ -z "${EXPECTED}" || ! -s "${WORK}/patterns" ]]; then
     cat "${WORK}/changed"
     return
   fi
@@ -313,8 +316,6 @@ expected_patterns() {
     grep -E -e "${line}" </dev/null >/dev/null 2>&1 || status=$?
     [[ "${status}" -le 1 ]] || { echo "compare-images: not a regular expression in ${EXPECTED}: ${line}" >&2; exit 1; }
   done <"${WORK}/patterns"
-  # A pattern file with no pattern matches nothing; an empty -f file does.
-  [[ -s "${WORK}/patterns" ]] || EXPECTED=""
 }
 if [[ -n "${EXPECTED}" ]]; then
   expected_patterns

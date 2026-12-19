@@ -169,6 +169,19 @@ class CompareImagesTest(unittest.TestCase):
         result, _ = self.run_expected(a, b, "^ree:amd64 |^q:amd64 \n")
         self.assertEqual(result.returncode, 1)
 
+    def test_an_expected_file_with_no_pattern_allows_no_difference(self):
+        a = self.image("a", packages=(("bash", "5.2"), ("tree", "2.1")))
+        b = self.image("b", packages=(("bash", "5.2"),))
+        for name, text in (("empty", ""), ("comments only", "# nothing is expected\n\n")):
+            with self.subTest(name):
+                result, out = self.run_expected(a, b, text)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual((out / "packages.unexplained").read_text(), "-tree:amd64 2.1\n")
+                shutil.rmtree(out)
+        same = self.image("c", packages=(("bash", "5.2"),))
+        result, _ = self.run_expected(b, same, "")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_a_pattern_that_is_not_a_regex_fails_rather_than_explains_nothing_missing(self):
         a = self.image("a", packages=(("bash", "5.2"), ("tree", "2.1")))
         b = self.image("b", packages=(("bash", "5.2"),))
