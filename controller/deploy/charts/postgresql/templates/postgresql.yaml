@@ -85,12 +85,13 @@ spec:
           image: {{ include "postgresql.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
-            # postgres:18 moved the image default to
-            # /var/lib/postgresql/18/docker and now refuses to start when it
-            # finds a mount at the old path. Pin PGDATA back so the data
-            # directory stays on the volume mounted below.
+            # Newer postgres images default PGDATA to
+            # /var/lib/postgresql/<major>/docker and refuse to start when they
+            # find a mount at the old path. Pin PGDATA to a subdirectory of the
+            # volume mounted below: the volume root can contain lost+found
+            # (ext4), and initdb refuses a non-empty data directory.
             - name: PGDATA
-              value: /var/lib/postgresql/data
+              value: /var/lib/postgresql/data/pgdata
             - name: POSTGRES_USER
               valueFrom:
                 secretKeyRef:

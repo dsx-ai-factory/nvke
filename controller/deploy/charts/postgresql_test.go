@@ -77,3 +77,50 @@ func TestPostgreSQLCredentials(t *testing.T) {
 		}
 	})
 }
+
+func TestPostgreSQLDataDirectory(t *testing.T) {
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("helm required for render checks")
+	}
+	chart := filepath.Join(t.TempDir(), "postgresql")
+	if err := Extract(Postgresql, chart); err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		mountPath = "/var/lib/postgresql/data"
+		pgdata    = "/var/lib/postgresql/data/pgdata"
+	)
+	for _, test := range []struct {
+		name    string
+		extra   []string
+		wantPVC bool
+	}{
+		{name: "emptyDir"},
+		{name: "persistentVolumeClaim", extra: []string{"--set", "persistence.enabled=true"}, wantPVC: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			args := append([]string{"template", "test", chart, "--set-string", "auth.password=example-password"}, test.extra...)
+			output, err := exec.CommandContext(t.Context(), helm, args...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("helm template: %v\n%s", err, output)
+			}
+			rendered := string(output)
+			wantPGDATA := fmt.Sprintf("- name: PGDATA\n              value: %s\n", pgdata)
+			if !strings.Contains(rendered, wantPGDATA) {
+				t.Errorf("PGDATA must be %s", pgdata)
+			}
+			wantMount := fmt.Sprintf("volumeMounts:\n            - name: data\n              mountPath: %s\n", mountPath)
+			if !strings.Contains(rendered, wantMount) {
+				t.Errorf("data volume must be mounted at %s", mountPath)
+			}
+			if strings.Contains(rendered, "persistentVolumeClaim:") != test.wantPVC {
+				t.Errorf("unexpected persistentVolumeClaim presence (want %v)", test.wantPVC)
+			}
+			if strings.Contains(rendered, "emptyDir:") == test.wantPVC {
+				t.Errorf("unexpected emptyDir presence (want persistentVolumeClaim=%v)", test.wantPVC)
+			}
+		})
+	}
+}
