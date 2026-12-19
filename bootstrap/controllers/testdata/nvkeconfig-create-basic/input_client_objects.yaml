@@ -4,7 +4,7 @@
 apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
 kind: NVKEConfig
 metadata:
-  name: config-1
+  name: nvkeconfig-1
   namespace: default
 spec:
   bootstrapIdentity:

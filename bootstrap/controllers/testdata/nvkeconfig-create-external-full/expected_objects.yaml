@@ -1,0 +1,162 @@
+---
+items:
+- apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+  kind: NVKEConfig
+  metadata:
+    creationTimestamp: null
+    generation: 1
+    name: nvkeconfig-1
+    namespace: default
+    ownerReferences:
+    - apiVersion: cluster.x-k8s.io/v1beta2
+      kind: Machine
+      name: machine-1
+      uid: 00000000-0000-0000-0000-000000000000
+  spec:
+    bootCommands:
+    - cloud-init-per once boot-marker echo booted
+    bootstrapIdentity:
+      external:
+        bootstrapKubeconfigPath: /etc/nvke/bootstrap/external.kubeconfig
+      type: External
+    diskSetup:
+      filesystems:
+      - device: /dev/nvme0n1
+        filesystem: ext4
+        label: data
+        overwrite: true
+        partition: "1"
+      partitions:
+      - device: /dev/nvme0n1
+        diskLayout:
+        - partitionType: Linux
+          percentage: 80
+        - partitionType: LinuxSwap
+          percentage: 20
+        overwrite: true
+        tableType: gpt
+    files:
+    - contentFrom:
+        secret:
+          key: kubeconfig
+          name: worker-ext-kubeconfig
+      owner: root:root
+      path: /etc/nvke/bootstrap/external.kubeconfig
+      permissions: "0600"
+    - content: '{{ nvke.cluster_name }}'
+      owner: root:root
+      path: /etc/example/cluster-name
+      permissions: "0644"
+    - append: true
+      content: |2
+
+        {{ nvke.machine_name }}
+      defer: true
+      path: /etc/example/cluster-name
+    mounts:
+    - - LABEL=data
+      - /var/lib/containerd
+      - ext4
+      - defaults,noatime
+      - "0"
+      - "2"
+    nodeRegistration:
+      criSocket: unix:///run/containerd/containerd.sock
+      disableAfterJoin: false
+      kubeletExtraArgs:
+      - name: node-labels
+        value: role=gpu,pool=alpha
+      - name: v
+        value: "4"
+      name: '{{ nvke.machine_name }}'
+    ntp:
+      enabled: true
+      servers:
+      - ntp1.example.invalid
+      - ntp2.example.invalid
+    postBootstrapCommands:
+    - logger 'Joined {{ nvke.cluster_name }}'
+    preBootstrapCommands:
+    - logger "Bootstrapping {{ nvke.machine_name }} for {{ nvke.cluster_name }}"
+    users:
+    - groups: sudo
+      name: ops
+      passwdFrom:
+        secret:
+          key: hash
+          name: worker-user-passwd
+      shell: /bin/bash
+      sshAuthorizedKeys:
+      - ssh-ed25519 AAAAEXAMPLE ops@example
+      sudo: ALL=(ALL) NOPASSWD:ALL
+  status:
+    conditions:
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: ""
+      observedGeneration: 1
+      reason: Available
+      status: "True"
+      type: DataSecretAvailable
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: ""
+      observedGeneration: 1
+      reason: NotDeleting
+      status: "False"
+      type: Deleting
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: ""
+      observedGeneration: 1
+      reason: NotPaused
+      status: "False"
+      type: Paused
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: ""
+      observedGeneration: 1
+      reason: Ready
+      status: "True"
+      type: Ready
+    dataSecretName: nvkeconfig-1
+    initialization:
+      dataSecretCreated: true
+    observedGeneration: 1
+metadata: {}
+---
+items:
+- data:
+    tls.crt: ZXhhbXBsZS1jbHVzdGVyLWNhLWNlcnQ=
+  metadata:
+    creationTimestamp: null
+    name: cluster-1-ca
+    namespace: default
+  type: cluster.x-k8s.io/secret
+- data:
+    format: Y2xvdWQtY29uZmln
+    value: <decoded in expected_userdata.yaml>
+  metadata:
+    creationTimestamp: null
+    labels:
+      cluster.x-k8s.io/cluster-name: cluster-1
+    name: nvkeconfig-1
+    namespace: default
+    ownerReferences:
+    - apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+      controller: true
+      kind: NVKEConfig
+      name: nvkeconfig-1
+      uid: 00000000-0000-0000-0000-000000000000
+  type: cluster.x-k8s.io/secret
+- data:
+    kubeconfig: YXBpVmVyc2lvbjogdjEKa2luZDogQ29uZmlnCmNsdXN0ZXJzOiBbXQ==
+  metadata:
+    creationTimestamp: null
+    name: worker-ext-kubeconfig
+    namespace: default
+  type: Opaque
+- data:
+    hash: ZXhhbXBsZS1oYXNoZWQtcGFzc3dvcmQ=
+  metadata:
+    creationTimestamp: null
+    name: worker-user-passwd
+    namespace: default
+  type: Opaque
+metadata: {}

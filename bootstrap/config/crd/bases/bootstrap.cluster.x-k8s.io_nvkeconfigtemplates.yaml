@@ -590,6 +590,7 @@ spec:
                                     dashes.
                                   maxLength: 256
                                   minLength: 1
+                                  pattern: ^[a-zA-Z0-9][a-zA-Z0-9_-]*$
                                   type: string
                                 value:
                                   description: value is the flag value.
@@ -609,9 +610,17 @@ spec:
                             x-kubernetes-validations:
                             - message: kubeletExtraArgs name must be unique
                               rule: self.all(x, self.exists_one(y, x.name == y.name))
+                            - message: use nodeRegistration.name instead of hostname-override
+                                in kubeletExtraArgs
+                              rule: self.all(x, x.name.replace('_', '-') != 'hostname-override')
+                            - message: bootstrap-kubeconfig, kubeconfig, config, and
+                                config-dir are managed by the bootstrap provider and
+                                cannot be set in kubeletExtraArgs
+                              rule: self.all(x, !(x.name.replace('_', '-') in ['bootstrap-kubeconfig',
+                                'kubeconfig', 'config', 'config-dir']))
                           name:
                             description: name sets the Node object name. Defaults
-                              to the node hostname.
+                              to the owning Machine name.
                             maxLength: 253
                             minLength: 1
                             type: string

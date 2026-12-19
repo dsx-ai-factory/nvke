@@ -1,0 +1,29 @@
+---
+items: []
+metadata: {}
+---
+items:
+- data:
+    tls.crt: ZXhhbXBsZS1jbHVzdGVyLWNhLWNlcnQ=
+  metadata:
+    creationTimestamp: null
+    name: cluster-1-ca
+    namespace: default
+  type: cluster.x-k8s.io/secret
+- data:
+    format: Y2xvdWQtY29uZmln
+    value: <decoded in expected_userdata.yaml>
+  metadata:
+    creationTimestamp: null
+    labels:
+      cluster.x-k8s.io/cluster-name: cluster-1
+    name: nvkeconfig-1
+    namespace: default
+    ownerReferences:
+    - apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+      controller: true
+      kind: NVKEConfig
+      name: nvkeconfig-1
+      uid: 00000000-0000-0000-0000-000000000000
+  type: cluster.x-k8s.io/secret
+metadata: {}

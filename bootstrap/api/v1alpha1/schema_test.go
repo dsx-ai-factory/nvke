@@ -655,6 +655,150 @@ spec:
 			wantErrSubstr: "kubeletExtraArgs name must be unique",
 		},
 		{
+			name: "rejects hostname-override in kubeletExtraArgs",
+			manifest: `
+apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+kind: NVKEConfig
+metadata:
+  name: worker-1
+  namespace: default
+spec:
+  bootstrapIdentity:
+    type: DSXIMDS
+  nodeRegistration:
+    kubeletExtraArgs:
+      - name: hostname-override
+        value: custom-node
+`,
+			wantErrSubstr: "use nodeRegistration.name instead of hostname-override in kubeletExtraArgs",
+		},
+		{
+			name: "rejects underscore hostname_override in kubeletExtraArgs",
+			manifest: `
+apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+kind: NVKEConfig
+metadata:
+  name: worker-1
+  namespace: default
+spec:
+  bootstrapIdentity:
+    type: DSXIMDS
+  nodeRegistration:
+    kubeletExtraArgs:
+      - name: hostname_override
+        value: custom-node
+`,
+			wantErrSubstr: "use nodeRegistration.name instead of hostname-override in kubeletExtraArgs",
+		},
+		{
+			name: "rejects bootstrap-kubeconfig in kubeletExtraArgs",
+			manifest: `
+apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+kind: NVKEConfig
+metadata:
+  name: worker-1
+  namespace: default
+spec:
+  bootstrapIdentity:
+    type: DSXIMDS
+  nodeRegistration:
+    kubeletExtraArgs:
+      - name: bootstrap-kubeconfig
+        value: /etc/custom/bootstrap.kubeconfig
+`,
+			wantErrSubstr: "bootstrap-kubeconfig, kubeconfig, config, and config-dir are managed by the bootstrap provider",
+		},
+		{
+			name: "rejects underscore bootstrap_kubeconfig in kubeletExtraArgs",
+			manifest: `
+apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+kind: NVKEConfig
+metadata:
+  name: worker-1
+  namespace: default
+spec:
+  bootstrapIdentity:
+    type: DSXIMDS
+  nodeRegistration:
+    kubeletExtraArgs:
+      - name: bootstrap_kubeconfig
+        value: /etc/custom/bootstrap.kubeconfig
+`,
+			wantErrSubstr: "bootstrap-kubeconfig, kubeconfig, config, and config-dir are managed by the bootstrap provider",
+		},
+		{
+			name: "rejects config-dir in kubeletExtraArgs",
+			manifest: `
+apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+kind: NVKEConfig
+metadata:
+  name: worker-1
+  namespace: default
+spec:
+  bootstrapIdentity:
+    type: DSXIMDS
+  nodeRegistration:
+    kubeletExtraArgs:
+      - name: config-dir
+        value: /etc/custom/kubelet.conf.d
+`,
+			wantErrSubstr: "bootstrap-kubeconfig, kubeconfig, config, and config-dir are managed by the bootstrap provider",
+		},
+		{
+			name: "rejects embedded value in kubeletExtraArgs name",
+			manifest: `
+apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+kind: NVKEConfig
+metadata:
+  name: worker-1
+  namespace: default
+spec:
+  bootstrapIdentity:
+    type: DSXIMDS
+  nodeRegistration:
+    kubeletExtraArgs:
+      - name: kubeconfig=/var/lib/kubelet/custom.conf
+        value: ""
+`,
+			wantErrSubstr: "should match '^[a-zA-Z0-9][a-zA-Z0-9_-]*$'",
+		},
+		{
+			name: "rejects whitespace in kubeletExtraArgs name",
+			manifest: `
+apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+kind: NVKEConfig
+metadata:
+  name: worker-1
+  namespace: default
+spec:
+  bootstrapIdentity:
+    type: DSXIMDS
+  nodeRegistration:
+    kubeletExtraArgs:
+      - name: "v 4"
+        value: ""
+`,
+			wantErrSubstr: "should match '^[a-zA-Z0-9][a-zA-Z0-9_-]*$'",
+		},
+		{
+			name: "rejects leading dashes in kubeletExtraArgs name",
+			manifest: `
+apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+kind: NVKEConfig
+metadata:
+  name: worker-1
+  namespace: default
+spec:
+  bootstrapIdentity:
+    type: DSXIMDS
+  nodeRegistration:
+    kubeletExtraArgs:
+      - name: --node-ip
+        value: 10.0.0.1
+`,
+			wantErrSubstr: "should match '^[a-zA-Z0-9][a-zA-Z0-9_-]*$'",
+		},
+		{
 			name: "accepts duplicate file paths when appending",
 			manifest: `
 apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
