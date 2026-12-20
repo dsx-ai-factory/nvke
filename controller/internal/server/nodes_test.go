@@ -1087,11 +1087,16 @@ func TestNodeService_RetryControlPlaneDelete(t *testing.T) {
 		name         string
 		lockedIntent bool
 		config       db.ControlPlaneConfig
+		mutation     db.OperationType
 	}{
-		{"accepted before another member left", true, kubeVIP},
-		{"accepted before another member left with an external endpoint", true, external},
-		{"accepted before the endpoint was removed", true, db.ControlPlaneConfig{}},
-		{"fresh last-member delete", false, external},
+		{"accepted before another member left", true, kubeVIP, ""},
+		{"accepted before another member left with an external endpoint", true, external, ""},
+		{"accepted before the endpoint was removed", true, db.ControlPlaneConfig{}, ""},
+		{"accepted before etcd encryption gained ownership", true, kubeVIP, db.OperationTypeEtcdEncryption},
+		{"accepted before etcd key rotation gained ownership", true, kubeVIP, db.OperationTypeEtcdKeyRotation},
+		{"accepted before certificate renewal gained ownership", true, kubeVIP, db.OperationTypeCertRenewal},
+		{"fresh last-member delete", false, external, ""},
+		{"fresh delete during credential mutation", false, external, db.OperationTypeCertRenewal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			locked := db.Node{
@@ -1105,7 +1110,11 @@ func TestNodeService_RetryControlPlaneDelete(t *testing.T) {
 			unlocked.Conditions.DeleteRequested = db.NewCondition(!tc.lockedIntent, "earlier read")
 			tx := &mockTx{}
 			tx.On("GetNode", mock.Anything, locked.ID).Return(unlocked, nil)
-			tx.On("GetClusterForUpdate", mock.Anything, locked.ClusterID).Return(db.Cluster{ID: locked.ClusterID, ControlPlaneConfig: tc.config}, nil)
+			cluster := db.Cluster{ID: locked.ClusterID, ControlPlaneConfig: tc.config}
+			if tc.mutation != "" {
+				cluster.Conditions.UpdateInProgress = &db.UpdateInProgress{Type: tc.mutation}
+			}
+			tx.On("GetClusterForUpdate", mock.Anything, locked.ClusterID).Return(cluster, nil)
 			tx.On("GetNodeForUpdate", mock.Anything, locked.ID).Return(locked, nil)
 			tx.On("ListNodePools", mock.Anything, mock.Anything).Return([]db.NodePool{}, nil).Maybe()
 			tx.On("ListNodes", mock.Anything, mock.Anything).Return([]db.Node{locked}, nil).Maybe()
@@ -1113,10 +1122,14 @@ func TestNodeService_RetryControlPlaneDelete(t *testing.T) {
 			database.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
 			resp, err := server.NewNodeService(&slog.Logger{}, database).DeleteNode(context.Background(), api.DeleteNodeRequestObject{NodeID: locked.ID})
 			require.NoError(t, err)
-			if tc.lockedIntent {
+			switch {
+			case tc.lockedIntent:
 				require.IsType(t, api.DeleteNode202Response{}, resp)
 				tx.AssertNumberOfCalls(t, "ListNodes", 0)
-			} else {
+			case tc.mutation != "":
+				require.IsType(t, api.DeleteNode409JSONResponse{}, resp)
+				tx.AssertNumberOfCalls(t, "ListNodes", 0)
+			default:
 				require.IsType(t, api.DeleteNode400JSONResponse{}, resp)
 				assert.Contains(t, resp.(api.DeleteNode400JSONResponse).Message, "last joined")
 			}

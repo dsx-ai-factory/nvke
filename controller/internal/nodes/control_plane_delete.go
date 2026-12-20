@@ -85,13 +85,13 @@ func guardLiveNodeDelete(ctx context.Context, tx db.Tx, nodeID uuid.UUID, allowW
 	}
 
 	if dbNode.ControlPlane {
-		if db.ControlPlaneMutationBlocked(cluster) {
-			return db.Node{}, db.ErrControlPlaneMutationBlocked
-		}
-		// The locked row already records an accepted request. Rechecking the API endpoint
-		// or membership here can turn a retry into a refusal after topology changes.
+		// Acknowledge the intent on the locked row without admitting a new
+		// mutation. The controller still checks the credential lock before teardown.
 		if IsDeleteRequested(dbNode) {
 			return db.Node{}, ErrDeleteAlreadyRequested
+		}
+		if db.ControlPlaneMutationBlocked(cluster) {
+			return db.Node{}, db.ErrControlPlaneMutationBlocked
 		}
 		if !allowWithoutVIP && strings.TrimSpace(cluster.APIEndpoint()) == "" {
 			return db.Node{}, ErrControlPlaneVIPRequired
