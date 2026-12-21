@@ -1199,11 +1199,13 @@ components:
         cniPlugin:
           x-fern-ignore: true
           type: string
-          enum: [calico, ovn-kubernetes]
+          enum: [calico, ovn-kubernetes, none]
           example: "ovn-kubernetes"
           description: |
             CNI plugin. Defaults to ovn-kubernetes when omitted. calico is a disabled-by-default
             legacy override. Custom `network` CIDRs require ovn-kubernetes to be set explicitly.
+            none installs no CNI and no kube-proxy: the cluster's nodes stay NotReady until you
+            install your own CNI. It accepts neither `cniVersion` nor custom `network` CIDRs.
           x-go-type-skip-optional-pointer: true
           x-order: 6
         cniVersion:
@@ -1211,7 +1213,7 @@ components:
           type: string
           pattern: '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'
           example: "2.4.2"
-          description: CNI version, as X.Y.Z. Defaults to 3.30.1 for legacy calico or 2.4.2 for ovn-kubernetes.
+          description: CNI version, as X.Y.Z. Defaults to 3.30.1 for legacy calico or 2.4.2 for ovn-kubernetes. Not allowed when cniPlugin is none.
           x-order: 7
         etcdEncrypted:
           type: boolean

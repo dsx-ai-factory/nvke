@@ -41,6 +41,8 @@ func TestKubeadmInitWithCNIInstallMode(t *testing.T) {
 		{name: "calico leaves the install to the agent when disabled", plugin: db.CNICalico},
 		{name: "a plugin with no post-init install never reaches InstallCNI", plugin: db.CniPlugin("flannel"), installCNIAfterInit: true},
 		{name: "a plugin with no post-init install is left to the agent when disabled", plugin: db.CniPlugin("flannel")},
+		{name: "none never reaches InstallCNI", plugin: db.CNINone, installCNIAfterInit: true},
+		{name: "none is left to the agent when disabled", plugin: db.CNINone},
 	}
 
 	for _, tt := range tests {

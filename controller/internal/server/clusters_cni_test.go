@@ -87,6 +87,27 @@ func TestClusterService_CreateClusterCNIPlugin(t *testing.T) {
 			wantMessage: "calico cluster creation is disabled",
 		},
 		{
+			name:        "none is stored with no version",
+			plugin:      api.CreateClusterRequestCniPluginNone,
+			wantStatus:  http.StatusCreated,
+			wantPlugin:  db.CNINone,
+			wantVersion: "",
+		},
+		{
+			name:        "none is refused a CNI version",
+			plugin:      api.CreateClusterRequestCniPluginNone,
+			cniVersion:  &ovnVersion,
+			wantStatus:  http.StatusBadRequest,
+			wantMessage: "cniVersion cannot be set when cniPlugin is none",
+		},
+		{
+			name:        "none is refused custom CIDRs",
+			plugin:      api.CreateClusterRequestCniPluginNone,
+			network:     &api.ClusterNetworkCreateConfig{PodCIDR: "10.64.0.0/16"},
+			wantStatus:  http.StatusBadRequest,
+			wantMessage: "custom pod or service CIDRs require CNI plugin",
+		},
+		{
 			name:              "calico is refused custom CIDRs",
 			plugin:            api.CreateClusterRequestCniPluginCalico,
 			network:           &api.ClusterNetworkCreateConfig{PodCIDR: "10.64.0.0/16"},
