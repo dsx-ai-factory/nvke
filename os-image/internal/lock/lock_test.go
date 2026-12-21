@@ -286,6 +286,14 @@ func TestRender(t *testing.T) {
 	assert.Contains(t, arm[0], "Depends: ubuntu-minimal, nvke-agent, linux-nvidia-64k, grub-efi-arm64-signed, nvke-node-kata\n")
 }
 
+func TestRenderDependsOnTheKernelTools(t *testing.T) {
+	spec, err := release.Parse([]byte(specYAML))
+	require.NoError(t, err)
+	spec.Spec.KernelTools = map[string][]string{"amd64": {"linux-tools-nvidia"}}
+	assert.Contains(t, Render(spec, "amd64")[0], "linux-nvidia, grub-efi-amd64-signed, linux-tools-nvidia, nvke-node-kata\n")
+	assert.Contains(t, Render(spec, "arm64")[0], "linux-nvidia-64k, grub-efi-arm64-signed, nvke-node-kata\n", "an architecture without tools is unchanged")
+}
+
 func TestMergeKeepsOtherArchitectures(t *testing.T) {
 	spec, o, _ := setup(t)
 	amd64, err := Resolve(context.Background(), spec, o)

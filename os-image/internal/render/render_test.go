@@ -198,6 +198,26 @@ func TestPackagesPerArchitecture(t *testing.T) {
 	assertCode(t, err, oserr.CodeUsage, `no architecture "riscv64"`)
 }
 
+func TestPackagesDependOnTheKernelTools(t *testing.T) {
+	spec, l := fixture(t)
+	before, err := render.Packages(spec, l, version, "arm64")
+	require.NoError(t, err)
+	beforeAmd, err := render.Packages(spec, l, version, "amd64")
+	require.NoError(t, err)
+
+	spec.Spec.KernelTools = map[string][]string{"arm64": {"libfoo"}}
+	digest, err := release.SpecDigest(spec)
+	require.NoError(t, err)
+	l.Metadata.Spec = digest // the edit changed the spec the lock must name
+	arm, err := render.Packages(spec, l, version, "arm64")
+	require.NoError(t, err)
+	assert.Len(t, arm[0].Depends, len(before[0].Depends)+1, "the arm64 base names its kernel tools")
+	assert.Contains(t, arm[0].Depends, "libfoo (= 1.1-1)", "pinned to the lock's version")
+	amd, err := render.Packages(spec, l, version, "amd64")
+	require.NoError(t, err)
+	assert.Len(t, amd[0].Depends, len(beforeAmd[0].Depends), "an architecture without tools is unchanged")
+}
+
 // TestSpecRejectsAlternatives guards pin, which reads a dependency's first
 // word as its name and would drop the rest of "a | b".
 func TestSpecRejectsAlternatives(t *testing.T) {
