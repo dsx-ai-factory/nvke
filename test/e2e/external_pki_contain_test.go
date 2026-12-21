@@ -8,6 +8,8 @@ import (
 	"errors"
 	"net"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -18,7 +20,14 @@ import (
 	"github.com/dsx-ai-factory/nvke/test/e2e/internal/nvke"
 )
 
-const containRemoteScript = "../../agent/scripts/nvke-contain-remote.sh"
+// containRemoteScript is found from this file, not the working directory: the suite
+// does not run from test/e2e in CI.
+func containRemoteScript() string {
+	GinkgoHelper()
+	_, file, _, ok := runtime.Caller(0)
+	Expect(ok).To(BeTrue(), "cannot locate the break-glass script")
+	return filepath.Join(filepath.Dir(file), "..", "..", "agent", "scripts", "nvke-contain-remote.sh")
+}
 
 // The break-glass scripts contain a real control-plane node, and the node stays
 // contained. The cluster is deleted afterwards, which also shows that a contained
@@ -51,7 +60,7 @@ var _ = Describe("External PKI node containment", Serial, Label("external-pki", 
 
 		// A second run proves the scripts are safe to repeat on a real node.
 		for run := 1; run <= 2; run++ {
-			command := exec.CommandContext(ctx, "bash", containRemoteScript, "docker", container)
+			command := exec.CommandContext(ctx, "bash", containRemoteScript(), "docker", container)
 			output, err := command.CombinedOutput()
 			Expect(err).NotTo(HaveOccurred(), "run %d:\n%s", run, output)
 			Expect(string(output)).To(ContainSubstring("all 1 node(s) contained"), "run %d", run)
