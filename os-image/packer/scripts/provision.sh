@@ -268,6 +268,29 @@ sudo rm -f /home/ubuntu/.ssh/authorized_keys
 
 sudo install -d -m 0755 /etc/cloud/cloud.cfg.d /etc/netplan
 sudo install -m 0644 "${SRC}/99-disable-network-config.cfg" /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
+# Install site discovery settings after cloud-init clean removes ds-identify.cfg.
+if [[ -f "${SRC}/99-site-datasource.cfg" ]]; then
+  python3 - "${SRC}/99-site-datasource.cfg" <<'PYTHON'
+import sys
+import yaml
+
+with open(sys.argv[1]) as source:
+    try:
+        config = yaml.safe_load(source)
+    except yaml.YAMLError:
+        sys.exit("Invalid YAML in cloud-init datasource file")
+if not isinstance(config, dict) or config.keys() - {"datasource_list", "datasource"}:
+    sys.exit("Only datasource_list and datasource are allowed")
+sources = config.get("datasource_list")
+if not isinstance(sources, list) or not sources or not all(isinstance(s, str) and s for s in sources):
+    sys.exit("datasource_list must be a nonempty list of names")
+if not isinstance(config.get("datasource", {}), dict):
+    sys.exit("datasource must be a mapping")
+PYTHON
+  sudo install -m 0644 "${SRC}/99-site-datasource.cfg" /etc/cloud/cloud.cfg.d/99-site-datasource.cfg
+  # Let cloud-init probe the configured sources even without firmware hints.
+  printf '%s\n' 'policy: enabled' | sudo tee /etc/cloud/ds-identify.cfg >/dev/null
+fi
 sudo install -m 0600 "${SRC}/00-dhcp-all.yaml" /etc/netplan/00-dhcp-all.yaml
 # Remove the installer config so DHCP cannot also run on a bridged physical NIC.
 sudo rm -f /etc/netplan/50-cloud-init.yaml

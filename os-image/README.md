@@ -554,6 +554,9 @@ one per Calico stream.
 `--source-files-dir` supplies the checkout's image-owned provisioning files:
 `99-disable-network-config.cfg` and `00-dhcp-all.yaml`. Both are required,
 copied unchanged, and staged with the same modes as the Make build.
+An optional `--cloud-init-datasource-file` adds the site's
+[discovery settings](#site-specific-datasource-discovery) to the same archive.
+Include this input in the runner's authentication checks when supplied.
 
 The runner must authenticate these files before calling the composer and keep
 the authenticated bytes immutable until composition returns. The composer
@@ -757,6 +760,48 @@ The baked `nvke-agent` is built from the tagged commit's `agent/` source, so
 the agent version is fixed by the ref the workflow runs on.
 
 ## First boot (cloud-init)
+
+### Site-specific datasource discovery
+
+By default both image variants keep Ubuntu's datasource discovery. Prefer
+a deployment-time NoCloud seed or discovery hint when the platform can
+deliver it to the installed OS. An installer kernel argument alone does
+not carry over to the installed kernel.
+
+For sites where the imager cannot seed the encrypted root and firmware
+does not identify the metadata service, supply a trusted local file when
+building either image. Use an absolute path to a regular file outside the
+checkout. For example, to try a local NoCloud seed first (also used by the
+boot smoke test) and then a trusted EC2-compatible endpoint:
+
+```yaml
+datasource_list: [ NoCloud, Ec2 ]
+datasource:
+  Ec2:
+    metadata_urls: [ "http://169.254.169.254" ]
+    strict_id: false
+    timeout: 5
+    max_wait: 20
+```
+
+```sh
+make -C os-image/packer os-image-fde CLOUD_INIT_DATASOURCE_FILE=/absolute/path/site.cfg
+```
+
+The same option works with `os-image-non-fde`. The file becomes part of the
+`image-inputs` digest. After cleaning the installer seed, provisioning
+installs it as `/etc/cloud/cloud.cfg.d/99-site-datasource.cfg` and sets
+`policy: enabled` in `/etc/cloud/ds-identify.cfg` so cloud-init probes the
+listed sources. Only `datasource_list` (required) and `datasource` are
+accepted at the top level. Keep secrets and instance user-data out of this
+world-readable file.
+
+Setting `strict_id: false` relaxes EC2 platform identification. Use this
+example only where the network ensures that the intended metadata service
+answers the request. Ensure it is reachable on every boot. Store site
+images separately from standard images because their filenames are unchanged.
+
+### Instance user-data
 
 Do **not** bake SPIRE server, trust domain, bundle, or join token. Pass them
 as instance user-data, for example:

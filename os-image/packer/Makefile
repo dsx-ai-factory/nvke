@@ -387,6 +387,11 @@ check-acceleration:
 # consuming already-prepared image inputs.
 prepare-artifacts: preflight
 	@set -eu; \
+	site_cfg="$${CLOUD_INIT_DATASOURCE_FILE:-}"; \
+	if [ -n "$$site_cfg" ] && { [ ! -f "$$site_cfg" ] || [ -L "$$site_cfg" ] || [ ! -s "$$site_cfg" ]; }; then \
+		echo "CLOUD_INIT_DATASOURCE_FILE must be a nonempty regular file, not a symlink" >&2; \
+		exit 1; \
+	fi; \
 	artifacts="$(ARTIFACTS)"; \
 	if [ -L "$$artifacts" ] || { [ -e "$$artifacts" ] && [ ! -d "$$artifacts" ]; }; then \
 		echo "refusing unsafe artifact staging path: $$artifacts" >&2; \
@@ -422,6 +427,9 @@ prepare-artifacts: preflight
 	NKE_TARGET_UBUNTU_SERIES="$(UBUNTU_SERIES)" \
 	$(if $(filter 1,$(INSTALL_FROM_SUITE)),PUBLISH_LOCKED=1) \
 	"$(PACKER_ROOT)/scripts/fetch-artifacts.sh"; \
+	if [ -n "$$site_cfg" ]; then \
+		install -m 0644 -- "$$site_cfg" "$$stage/99-site-datasource.cfg"; \
+	fi; \
 	if [ -L "$$artifacts" ] || { [ -e "$$artifacts" ] && [ ! -d "$$artifacts" ]; }; then \
 		echo "refusing unsafe artifact staging path: $$artifacts" >&2; \
 		exit 1; \
