@@ -122,6 +122,14 @@ type Cluster struct {
 	// nil means its CAs are not signed by a Vault root. It is set only at
 	// creation; UpdateCluster never writes it.
 	ExternalPKI *ClusterExternalPKI `bun:"external_pki,type:jsonb,nullzero"`
+
+	// ControlPlaneIsolation is set at creation; UpdateCluster never writes it.
+	ControlPlaneIsolation ControlPlaneIsolation `bun:"control_plane_isolation,type:text,nullzero,notnull,default:'none'"`
+}
+
+// IsolatedControlPlane reports whether the cluster's control-plane hosts stay off the cluster network.
+func (c Cluster) IsolatedControlPlane() bool {
+	return c.ControlPlaneIsolation == ControlPlaneIsolationIsolated
 }
 
 // APIEndpoint returns the cluster's API endpoint address, or an empty string when
@@ -612,6 +620,17 @@ const (
 	DefaultOvnKubernetesCNIVersion           = "2.4.2"
 )
 
+// ControlPlaneIsolation says whether a cluster's control-plane hosts join the cluster network.
+type ControlPlaneIsolation string
+
+const (
+	// ControlPlaneIsolationNone is a cluster whose control-plane hosts are ordinary Nodes on the cluster network.
+	ControlPlaneIsolationNone ControlPlaneIsolation = "none"
+	// ControlPlaneIsolationIsolated is a cluster whose control-plane hosts register no Node and
+	// stay out of the CNI dataplane.
+	ControlPlaneIsolationIsolated ControlPlaneIsolation = "isolated"
+)
+
 func ListCNIPlugins() []CniPlugin {
 	return []CniPlugin{CNICalico, CNIOvnKubernetes, CNINone}
 }
@@ -747,8 +766,8 @@ func (q *queriesImpl) UpdateCluster(ctx context.Context, cluster *Cluster) (Clus
 	// cleared first.
 	cluster.ExternalPKI = nil
 	res, err := q.db.NewUpdate().Model(cluster).
-		ExcludeColumn("oidc_providers", "external_pki").
-		WherePK().Returning("oidc_providers, external_pki").Exec(ctx)
+		ExcludeColumn("oidc_providers", "external_pki", "control_plane_isolation").
+		WherePK().Returning("oidc_providers, external_pki, control_plane_isolation").Exec(ctx)
 	if err != nil {
 		return Cluster{}, err
 	}

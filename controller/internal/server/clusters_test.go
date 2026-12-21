@@ -2414,6 +2414,48 @@ func TestClusterService_CreateClusterRejectsExtraArgsBeforeTransaction(t *testin
 	}
 }
 
+// The validation table lives in control_plane_isolation_test.go; this checks the validator calls it.
+func TestValidateCreateClusterRequestFields_ControlPlaneIsolation(t *testing.T) {
+	svc := server.NewClusterService(discardLogger(), nil, nil, config.TeleportConfig{}, false, nil, true, "")
+	req := baseNicoClusterCreateRequest()
+	req.CniPlugin = api.CreateClusterRequestCniPluginOvnKubernetes
+	isolated := api.CreateClusterRequestControlPlaneIsolationIsolated
+	req.ControlPlaneIsolation = &isolated
+
+	err := svc.ValidateCreateClusterRequestFields(req)
+
+	require.EqualError(t, err, "controlPlaneIsolation isolated requires a controller with installCNIAfterInit enabled")
+}
+
+func TestControlPlaneIsolationRoundTrip(t *testing.T) {
+	isolated := api.CreateClusterRequestControlPlaneIsolationIsolated
+	none := api.CreateClusterRequestControlPlaneIsolationNone
+	wantIsolated := api.ClusterControlPlaneIsolationIsolated
+	tests := []struct {
+		name      string
+		isolation *api.CreateClusterRequestControlPlaneIsolation
+		wantDB    db.ControlPlaneIsolation
+		wantAPI   *api.ClusterControlPlaneIsolation
+	}{
+		{"omitted is stored as none and not returned", nil, db.ControlPlaneIsolationNone, nil},
+		{"none is stored and not returned", &none, db.ControlPlaneIsolationNone, nil},
+		{"isolated is stored and returned", &isolated, db.ControlPlaneIsolationIsolated, &wantIsolated},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := baseNicoClusterCreateRequest()
+			req.ControlPlaneIsolation = tt.isolation
+
+			cluster, err := server.DBClusterFromAPI(req)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantDB, cluster.ControlPlaneIsolation)
+
+			apiCluster := server.APIClusterFromDB(&cluster)
+			require.Equal(t, tt.wantAPI, apiCluster.ControlPlaneIsolation)
+		})
+	}
+}
+
 func TestValidateCreateClusterRequestFields_RequiresExactlyOneProvider(t *testing.T) {
 	svc := server.NewClusterService(discardLogger(), nil, nil, config.TeleportConfig{}, false, nil, false, "")
 
