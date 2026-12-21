@@ -207,6 +207,14 @@ if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
   df -h /
   # An install marks a new package manual but leaves an upgraded one auto.
   sudo apt-mark manual "${nvke_closure[@]}" doca-openvswitch-switch >/dev/null
+  # The installer can leave a package newer than the lock names (the live archive
+  # is ahead of the lock's snapshot, and the ISO ships point-release versions),
+  # and an unversioned dependency is satisfied by it, so the installs above leave
+  # it be. With the suite pinned at 1001, dist-upgrade moves every package the
+  # suite serves to the suite's version: the image holds the locked set whatever
+  # the installer pulled.
+  sudo env DEBIAN_FRONTEND=noninteractive NKE_AGENT_SKIP_START=1 apt-get -y --allow-downgrades dist-upgrade
+  sudo apt-get clean
   build_packages=()
 else
 build_packages=(nvke-agent nvke-node-identity spire-agent doca-openvswitch-switch)

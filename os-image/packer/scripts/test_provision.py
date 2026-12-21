@@ -28,11 +28,13 @@ class ProvisionSeriesGateTest(unittest.TestCase):
         sudo.write_text('#!/usr/bin/env bash\necho reached-sudo >&2\nexit 97\n')
         sudo.chmod(0o755)
         env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
-               "ROOT_FS_LABEL": "root", "UBUNTU_SERIES": requested, "LAYOUT": "lvm",
+               "ROOT_FS_LABEL": "root", "UBUNTU_SERIES": requested,
                "OS_RELEASE": str(release_file)}
         # A manual run with install_from_suite exports the switch to every step.
         for name in ("INSTALL_FROM_SUITE", "LAYOUT"):
             env.pop(name, None)
+        # The switch defaults on, which names a layout; set it after the pop.
+        env["LAYOUT"] = "lvm"
         for name, value in (("UBUNTU_SOURCE", source), ("UBUNTU_SNAPSHOT_URI", snapshot_uri)):
             env.pop(name, None)
             if value is not None:
@@ -639,6 +641,29 @@ class PackerUploadsTheImageTestsTest(unittest.TestCase):
                 self.assertIn('"UBUNTU_SNAPSHOT_URI=${local.ubuntu_snapshot_uri}"', provision)
                 self.assertIn('"UBUNTU_SOURCE=${var.ubuntu_source}"', provision)
                 self.assertIn("ubuntu_source             = var.ubuntu_source", text)
+
+
+class ClosureOrderTest(unittest.TestCase):
+    """The suite's closure step installs, marks, then moves every package to the
+    suite's version, with the cache emptied between installs."""
+
+    def test_closure_installs_marks_then_dist_upgrades(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        steps = [
+            "apt-get install -y --allow-downgrades doca-openvswitch-switch",
+            'apt-get install -y --allow-downgrades "${nvke_closure[@]}"',
+            "apt-mark manual",
+            "apt-get -y --allow-downgrades dist-upgrade",
+        ]
+        positions = [text.index(step) for step in steps]
+        self.assertEqual(positions, sorted(positions), "the closure steps run in this order")
+
+    def test_cache_is_emptied_before_each_closure_install(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        for install in ("doca-openvswitch-switch", '"${nvke_closure[@]}"'):
+            line = f"apt-get install -y --allow-downgrades {install}"
+            preceding = text[: text.index(line)].splitlines()[-3:]
+            self.assertTrue(any("apt-get clean" in l for l in preceding), f"apt-get clean before {install}")
 
 
 if __name__ == "__main__":
