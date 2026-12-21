@@ -131,9 +131,6 @@ type ClientInterface interface {
 
 	UpdateClusterSpireServer(ctx context.Context, clusterID openapi_types.UUID, body UpdateClusterSpireServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListConfigProfiles request
-	ListConfigProfiles(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// ListNodePools request
 	ListNodePools(ctx context.Context, params *ListNodePoolsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -332,18 +329,6 @@ func (c *Client) UpdateClusterSpireServerWithBody(ctx context.Context, clusterID
 
 func (c *Client) UpdateClusterSpireServer(ctx context.Context, clusterID openapi_types.UUID, body UpdateClusterSpireServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateClusterSpireServerRequest(c.Server, clusterID, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-func (c *Client) ListConfigProfiles(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListConfigProfilesRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -909,33 +894,6 @@ func NewUpdateClusterSpireServerRequestWithBody(server string, clusterID openapi
 	}
 
 	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewListConfigProfilesRequest generates requests for ListConfigProfiles
-func NewListConfigProfilesRequest(server string) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/configProfiles")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("GET", queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
 
 	return req, nil
 }
@@ -1543,9 +1501,6 @@ type ClientWithResponsesInterface interface {
 
 	UpdateClusterSpireServerWithResponse(ctx context.Context, clusterID openapi_types.UUID, body UpdateClusterSpireServerJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateClusterSpireServerClientResponse, error)
 
-	// ListConfigProfilesWithResponse request
-	ListConfigProfilesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListConfigProfilesClientResponse, error)
-
 	// ListNodePoolsWithResponse request
 	ListNodePoolsWithResponse(ctx context.Context, params *ListNodePoolsParams, reqEditors ...RequestEditorFn) (*ListNodePoolsClientResponse, error)
 
@@ -1823,30 +1778,6 @@ func (r UpdateClusterSpireServerClientResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r UpdateClusterSpireServerClientResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-type ListConfigProfilesClientResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	JSON200      *ListConfigProfilesResponse
-	JSON401      *Unauthorized
-	JSON403      *Forbidden
-}
-
-// Status returns HTTPResponse.Status
-func (r ListConfigProfilesClientResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ListConfigProfilesClientResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -2242,15 +2173,6 @@ func (c *ClientWithResponses) UpdateClusterSpireServerWithResponse(ctx context.C
 		return nil, err
 	}
 	return ParseUpdateClusterSpireServerClientResponse(rsp)
-}
-
-// ListConfigProfilesWithResponse request returning *ListConfigProfilesClientResponse
-func (c *ClientWithResponses) ListConfigProfilesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListConfigProfilesClientResponse, error) {
-	rsp, err := c.ListConfigProfiles(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListConfigProfilesClientResponse(rsp)
 }
 
 // ListNodePoolsWithResponse request returning *ListNodePoolsClientResponse
@@ -2790,46 +2712,6 @@ func ParseUpdateClusterSpireServerClientResponse(rsp *http.Response) (*UpdateClu
 			return nil, err
 		}
 		response.JSON409 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListConfigProfilesClientResponse parses an HTTP response from a ListConfigProfilesWithResponse call
-func ParseListConfigProfilesClientResponse(rsp *http.Response) (*ListConfigProfilesClientResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListConfigProfilesClientResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest ListConfigProfilesResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
-		var dest Unauthorized
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON401 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
-		var dest Forbidden
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON403 = &dest
 
 	}
 
