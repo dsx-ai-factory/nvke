@@ -80,9 +80,9 @@ timeout=${NVKE_CONTAIN_TIMEOUT:-60}
 results=$(mktemp -d)
 trap 'rm -rf "$results"' EXIT
 
-# Each transport runs in a subshell that execs it, so the background pid is the
-# transport itself and the watchdog below can kill it.
-pids=()
+# Each target runs in a wrapper that records its transport's pid and, when the
+# transport exits, its status. A target with no status file is still running.
+wrappers=()
 for i in "${!targets[@]}"; do
 	target=${targets[$i]}
 	(
@@ -93,46 +93,57 @@ for i in "${!targets[@]}"; do
 			jump_args=()
 			[ -n "$jump" ] && jump_args=(-J "$jump")
 			# The "+" form keeps an empty array from tripping set -u on bash 3.2 (macOS).
-			exec ssh -o BatchMode=yes -o ConnectTimeout=10 ${jump_args[@]+"${jump_args[@]}"} "$dest" sudo sh -s
+			cmd=(ssh -o BatchMode=yes -o ConnectTimeout=10 ${jump_args[@]+"${jump_args[@]}"} "$dest" sudo sh -s)
 			;;
 		docker)
-			exec docker exec -i "$target" sh -s
+			cmd=(docker exec -i "$target" sh -s)
 			;;
 		esac
-	) <"$node_script" >"$results/$i.out" 2>&1 &
-	pids+=($!)
+		"${cmd[@]}" <"$node_script" >"$results/$i.out" 2>&1 &
+		echo $! >"$results/$i.pid"
+		wait $!
+		echo $? >"$results/$i.rc"
+	) &
+	wrappers+=($!)
 done
 
-# One node that connects and then hangs must not hold back the other results.
+# A node that connects and then hangs must not hold back the other results, and its
+# exit status cannot be trusted: some transports exit 0 when they are terminated. So
+# a target still running at the deadline is marked timed out, whatever status it ends
+# with, and a transport that ignores SIGTERM is killed after a short grace period.
 (
 	sleep "$timeout"
-	touch "$results/timed-out"
-	kill "${pids[@]}" 2>/dev/null
+	for i in "${!targets[@]}"; do
+		if [ ! -e "$results/$i.rc" ]; then
+			touch "$results/$i.timed-out"
+			kill "$(cat "$results/$i.pid" 2>/dev/null)" 2>/dev/null
+		fi
+	done
+	sleep 2
+	for i in "${!targets[@]}"; do
+		if [ -e "$results/$i.timed-out" ]; then
+			kill -9 "$(cat "$results/$i.pid" 2>/dev/null)" 2>/dev/null
+		fi
+	done
 ) >/dev/null 2>&1 &
 watchdog=$!
 
-rcs=()
-for i in "${!pids[@]}"; do
-	wait "${pids[$i]}"
-	rcs+=($?)
-done
+wait "${wrappers[@]}"
 kill "$watchdog" 2>/dev/null
 
 failed=0
 for i in "${!targets[@]}"; do
-	rc=${rcs[$i]}
-	case $rc in
-	0) state="contained" ;;
-	1) state="NOT CONTAINED" ;;
-	143)
-		if [ -e "$results/timed-out" ]; then
-			state="TIMED OUT after ${timeout}s (not confirmed)"
-		else
-			state="UNREACHABLE (exit $rc)"
-		fi
-		;;
-	*) state="UNREACHABLE (exit $rc)" ;;
-	esac
+	rc=$(cat "$results/$i.rc" 2>/dev/null || echo "?")
+	if [ -e "$results/$i.timed-out" ]; then
+		state="TIMED OUT after ${timeout}s (not confirmed)"
+		rc=timed-out
+	else
+		case $rc in
+		0) state="contained" ;;
+		1) state="NOT CONTAINED" ;;
+		*) state="UNREACHABLE (exit $rc)" ;;
+		esac
+	fi
 	[ "$rc" = 0 ] || failed=$((failed + 1))
 	printf '%-40s %s\n' "${targets[$i]}" "$state"
 	if [ "$rc" != 0 ]; then

@@ -91,6 +91,8 @@ const dockerStub = `#!/bin/sh
 echo "docker $*" >> "$STUB_DIR/transport-calls"
 case $3 in
 down*) cat > /dev/null; echo "no route to host" >&2; exit 255 ;;
+hangzero*) trap 'exit 0' TERM; cat > /dev/null; sleep 30 & wait ;;
+stubborn*) trap '' TERM; cat > /dev/null; while :; do sleep 1; done ;;
 hang*) cat > /dev/null; exec sleep 30 ;;
 esac
 exec sh -s
@@ -361,4 +363,31 @@ func TestContainNodeScriptFinishesAnInterruptedParking(t *testing.T) {
 	assert.Equal(t, 0, rc, out)
 	assert.NoFileExists(t, f.unitFile())
 	assert.Equal(t, "[Unit]\n", f.read("kubelet.service.nvke-contained"))
+}
+
+// Some transports, such as the docker CLI, exit 0 when they are terminated. A target
+// that was still running at the deadline must never be reported as contained.
+func TestContainRemoteDoesNotTrustTheExitStatusOfATimedOutTarget(t *testing.T) {
+	f := newContainFixture(t)
+	f.extraEnv = []string{"NVKE_CONTAIN_TIMEOUT=5"}
+
+	out, rc := f.run("bash", remoteScriptPath, "docker", "node-a", "hangzero-b")
+
+	assert.Equal(t, 1, rc, out)
+	assert.Regexp(t, `hangzero-b\s+TIMED OUT`, out)
+	assert.NotRegexp(t, `hangzero-b\s+contained`, out)
+	assert.Regexp(t, `node-a\s+contained`, out)
+}
+
+// A transport that ignores SIGTERM must not block the run indefinitely.
+func TestContainRemoteKillsATransportThatIgnoresTerm(t *testing.T) {
+	f := newContainFixture(t)
+	f.extraEnv = []string{"NVKE_CONTAIN_TIMEOUT=5"}
+	start := time.Now()
+
+	out, rc := f.run("bash", remoteScriptPath, "docker", "node-a", "stubborn-b")
+
+	assert.Equal(t, 1, rc, out)
+	assert.Regexp(t, `stubborn-b\s+TIMED OUT`, out)
+	assert.Less(t, time.Since(start), 25*time.Second, "the run waited for a transport that ignores SIGTERM")
 }
