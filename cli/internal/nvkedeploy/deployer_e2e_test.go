@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ import (
 var (
 	registryHost     = flag.String("registry", "", "disposable registry host")
 	seedDigest       = flag.String("seed-digest", "", "seed OCI manifest digest")
+	siteDigest       = flag.String("site-digest", "", "management-plane fixture OCI manifest digest")
 	signerKey        = flag.String("signer", "", "operator public key")
 	wrongSignerKey   = flag.String("wrong-signer", "", "untrusted public key")
 	tempDir          = flag.String("temp-dir", "", "consumer temporary directory")
@@ -45,6 +47,18 @@ func (dockerRunner) Run(ctx context.Context, env map[string]string, name string,
 		env["KIND_EXPERIMENTAL_PROVIDER"] = "docker"
 	}
 	return (engine.ExecCommandRunner{}).Run(ctx, env, name, args...)
+}
+
+// helmfileOutput calls onStart at the first Helmfile output, which proves the deploy is inside sync and holds the Lease.
+type helmfileOutput struct {
+	io.Writer
+	once    sync.Once
+	onStart func()
+}
+
+func (w *helmfileOutput) Write(p []byte) (int, error) {
+	w.once.Do(w.onStart)
+	return w.Writer.Write(p)
 }
 
 func TestRegistryToKind(t *testing.T) {
@@ -65,16 +79,19 @@ func TestRegistryToKind(t *testing.T) {
 	t.Setenv("KIND_EXPERIMENTAL_PROVIDER", "docker")
 	// Kind records the seed in this file and leaves the user's kubeconfig alone.
 	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "kubeconfig"))
-	seedState := t.TempDir()
+	seedState, siteState := t.TempDir(), t.TempDir()
 	hosts := []string{*registryHost}
 	fetcher := installmanifest.BundleFetcher{
 		TempDir:        *tempDir,
 		OpenRepository: deploypath.Registries(hosts),
 		Policy:         installmanifest.SignerPolicy{PublicKey: *wrongSignerKey, OfflineKey: true, PlainHTTP: hosts},
 	}
+	siteBundle := installmanifest.BundleDescriptor{Repository: *registryHost + "/nvke/site", Digest: *siteDigest, DeploymentTool: installmanifest.Helmfile}
 	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{
-		installmanifest.SeedBundle: {Repository: *registryHost + "/nvke/seed", Digest: *seedDigest, DeploymentTool: installmanifest.Helmfile},
+		installmanifest.SeedBundle:            {Repository: *registryHost + "/nvke/seed", Digest: *seedDigest, DeploymentTool: installmanifest.Helmfile},
+		installmanifest.ManagementPlaneBundle: siteBundle,
 	}
+	require.NotEqual(t, *seedDigest, *siteDigest)
 	var cosignOutput bytes.Buffer
 	_, _, err := fetcher.FetchBundles(ctx, selected, io.MultiWriter(os.Stderr, &cosignOutput))
 	require.ErrorContains(t, err, "verify signature for "+*registryHost+"/nvke/seed@"+*seedDigest)
@@ -85,32 +102,65 @@ func TestRegistryToKind(t *testing.T) {
 	fetcher.Policy.PublicKey = *signerKey
 	fetched, removeBundles, err := fetcher.FetchBundles(ctx, selected, os.Stderr)
 	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, removeBundles())
-		requireEmptyDir(t, *tempDir)
-	}()
+	t.Cleanup(func() { require.NoError(t, removeBundles()) })
 	kind := engine.New(dockerRunner{}, nil)
-	cluster, err := kind.Create(ctx, engine.Config{ClusterName: *clusterName, WaitReady: 3 * time.Minute})
-	require.NoError(t, err)
-	defer func() {
-		// The delete runs after ctx is cancelled too.
-		deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-		defer cancel()
-		require.NoError(t, kind.Delete(deleteCtx, cluster.Name))
-	}()
+	// deployer creates a Kind cluster that holds the local images and returns the deployer of bundle on it.
+	// The cluster is deleted when the test ends.
+	deployer := func(name string, bundle installmanifest.FetchedBundle) nvkedeploy.BundleDeployer {
+		cluster, err := kind.Create(ctx, engine.Config{ClusterName: name, WaitReady: 3 * time.Minute})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			if t.Failed() {
+				_ = run(context.WithoutCancel(ctx), "kubectl", "--kubeconfig", cluster.KubeconfigPath, "--request-timeout=5s", "get", "pods", "-A")
+			}
+			// The delete runs after ctx is cancelled too.
+			deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+			defer cancel()
+			require.NoError(t, kind.Delete(deleteCtx, name))
+		})
+		t.Logf("Loading local Docker images %s and %s into %s", *providerImage, *controllerImage, name)
+		require.NoError(t, run(ctx, "kind", "load", "docker-image", *providerImage, *controllerImage, "--name", name))
+		return nvkedeploy.BundleDeployer{Bundle: bundle, Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr}
+	}
 
-	t.Logf("Loading local Docker images %s and %s into %s", *providerImage, *controllerImage, cluster.Name)
-	require.NoError(t, run(ctx, "kind", "load", "docker-image", *providerImage, *controllerImage, "--name", cluster.Name))
-	seed := nvkedeploy.BundleDeployer{Bundle: fetched[installmanifest.SeedBundle], Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr}
-	defer func() {
-		if t.Failed() {
-			_ = run(context.WithoutCancel(ctx), "kubectl", "--kubeconfig", seed.Kubeconfig, "--request-timeout=5s", "get", "pods", "-A")
-		}
-	}()
+	seed := deployer(*clusterName, fetched[installmanifest.SeedBundle])
 	// A second deploy reuses the credentials of the first.
 	for _, revision := range []string{"1", "2"} {
 		require.NoError(t, seed.Deploy(ctx))
 		require.NoError(t, run(ctx, *stackCheckScript, seed.Kubeconfig, seedState, revision, "nvkectl-bootstrap.nke.local"))
+	}
+
+	// A second Kind cluster stands in for the provisioned site.
+	site := deployer(*clusterName+"-site", fetched[installmanifest.ManagementPlaneBundle])
+	require.NoError(t, site.Deploy(ctx))
+	require.NoError(t, run(ctx, *stackCheckScript, site.Kubeconfig, siteState, "1", "nvkectl-site.nke.local"))
+	require.NoError(t, removeBundles())
+	requireEmptyDir(t, *tempDir)
+
+	// Sync the existing site from its bundle alone.
+	siteOnly := map[installmanifest.BundleType]installmanifest.BundleDescriptor{installmanifest.ManagementPlaneBundle: siteBundle}
+	fetched, removeSiteBundle, err := fetcher.FetchBundles(ctx, siteOnly, os.Stderr)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, removeSiteBundle()) })
+	contender := nvkedeploy.BundleDeployer{Bundle: fetched[installmanifest.ManagementPlaneBundle], Kubeconfig: site.Kubeconfig, Diagnostics: io.Discard}
+	var overlapErr error
+	first := contender
+	first.Diagnostics = &helmfileOutput{Writer: os.Stderr, onStart: func() {
+		overlapErr = contender.Deploy(ctx)
+	}}
+	require.NoError(t, first.Deploy(ctx))
+	require.ErrorContains(t, overlapErr, "an NVKE install is already running on this cluster")
+	require.NoError(t, removeSiteBundle())
+	requireEmptyDir(t, *tempDir)
+	require.NoError(t, run(ctx, *stackCheckScript, site.Kubeconfig, siteState, "2", "nvkectl-site.nke.local"))
+	for _, file := range []string{"cluster-uid", "password"} {
+		seed, err := os.ReadFile(filepath.Join(seedState, file))
+		require.NoError(t, err)
+		site, err := os.ReadFile(filepath.Join(siteState, file))
+		require.NoError(t, err)
+		require.NotEmpty(t, seed)
+		require.NotEmpty(t, site)
+		require.False(t, bytes.Equal(seed, site), "%s must differ between seed and site", file)
 	}
 }
 

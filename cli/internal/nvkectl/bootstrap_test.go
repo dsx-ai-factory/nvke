@@ -52,6 +52,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath/stackconfig"
 	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
 	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile/helmfiletest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy/nvkedeploytest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
@@ -2974,4 +2975,68 @@ func TestRunBootstrapSiteDeploysTheSeedBundle(t *testing.T) {
 	left, err := filepath.Glob(filepath.Join(bundles, "nvke-bundles-*"))
 	require.NoError(t, err)
 	require.Empty(t, left, "the fetched bundles are removed")
+}
+
+func TestRunBootstrapSiteDeploysTheManagementPlaneBundle(t *testing.T) {
+	failure := errors.New("injected failure")
+	for _, tc := range []struct {
+		name      string
+		deployErr error
+	}{
+		{name: "the bundle is deployed on the site cluster"},
+		{name: "a failed deploy names the site kubeconfig", deployErr: failure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setBootstrapEnv(t)
+			startFakeCWEAPI(t, true)
+			store, pin := pushSeedBundle(t)
+			tools := t.TempDir()
+			syncs := filepath.Join(tools, "syncs")
+			require.NoError(t, os.WriteFile(filepath.Join(tools, "cosign"), []byte("#!/bin/sh\nexit 0\n"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(tools, "helmfile"), []byte("#!/bin/sh\necho \"$*\" >> \"$SYNCS\"\n"), 0o700))
+			t.Setenv("PATH", tools)
+			t.Setenv("SYNCS", syncs)
+			t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+pin)
+			t.Setenv("NVKECTL_MANAGEMENT_PLANE_BUNDLE", seedBundleRepository+"@"+pin)
+			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
+			t.Setenv("TMPDIR", t.TempDir())
+
+			kind := &recordingRunner{next: seedKindRunner{api: nvkedeploytest.ServeKubernetesAPI(t)}}
+			kubeconfigOut := filepath.Join(t.TempDir(), "nvke-site.kubeconfig")
+			var events []string
+			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
+				siteSpec:        writeSiteSpec(t, validSiteSpec),
+				bootstrapRunner: kind,
+				cweRunner:       newFakeCWERunner(t),
+				kubeconfigOut:   kubeconfigOut,
+				lookPath:        runtimeOnPath,
+				dialContext:     refuseDial,
+				untaintControlPlane: func(context.Context, string, *slog.Logger) ([]string, error) {
+					events = append(events, "untaint")
+					return nil, nil
+				},
+				dumpSpireEntries: func(context.Context, string, string) (int, error) { return 1, nil },
+				encryptionKeyOut: filepath.Join(t.TempDir(), "key.json"),
+				openRepository:   func(string) (oras.ReadOnlyTarget, error) { return store, nil },
+				deployManagementPlane: func(_ context.Context, site nvkedeploy.BundleDeployer) error {
+					events = append(events, "deploy on "+site.Kubeconfig)
+					require.DirExists(t, site.Bundle.Directory, "the fetched bundle lives until the deploy returns")
+					require.False(t, kind.sawArgs("delete", "cluster"), "the bootstrap cluster runs during the deploy")
+					return tc.deployErr
+				},
+			})
+			if tc.deployErr != nil {
+				require.ErrorIs(t, err, failure)
+				require.ErrorContains(t, err, kubeconfigOut)
+			} else {
+				require.NoError(t, err)
+			}
+			// The control plane is schedulable before the stack is deployed on it.
+			require.Equal(t, []string{"untaint", "deploy on " + kubeconfigOut}, events)
+			synced, err := os.ReadFile(syncs)
+			require.NoError(t, err)
+			require.Equal(t, 1, strings.Count(string(synced), "\n"), "only the seed bundle is synced on the bootstrap cluster")
+			require.True(t, kind.sawArgs("delete", "cluster"), "a failure after the handover does not keep the bootstrap cluster")
+		})
+	}
 }

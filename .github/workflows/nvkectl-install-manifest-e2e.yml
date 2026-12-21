@@ -3,7 +3,7 @@
 
 name: nvkectl install manifest e2e
 
-# Deploy a signed seed bundle on a Kind cluster.
+# Deploy the seed and management-plane bundles on separate Kind clusters.
 on:
   pull_request:
     paths: &helmfile-smoke-paths
