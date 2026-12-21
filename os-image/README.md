@@ -1001,8 +1001,8 @@ and `kubernetes` is chosen as above:
   packages included. publish fetches each from
   `<inputs.ubuntu.archive>/<snapshot>/<filename>` and checks its size and
   sha256 against the lock. It retries a failed fetch three times, and never a
-  404 or 410. A fetch that gets no headers, or no body bytes, for a minute counts as
-  failed.
+  404 or 410. A fetch that gets no headers, or no body bytes, for a minute
+  counts as failed.
 - A deb of ours with the name of a locked Ubuntu package fails with
   `LOCK-STALE` (41): lock refuses that collision unless `inputs.prefer` names
   our deb, and then records ours, so the lock is stale. Two debs of ours with

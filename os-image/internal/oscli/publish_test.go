@@ -649,8 +649,6 @@ func TestPublishErrors(t *testing.T) {
 	}
 }
 
-// lockYAML is a lock that lists the fixture's amd64 main debs and one Ubuntu
-// package, bash, served from archive with the given sha256.
 // staleLockYAML is lockYAML with spire-agent, which our debs hold, locked from
 // Ubuntu; it fails if lockYAML no longer has the entry it replaces.
 func staleLockYAML(t *testing.T, archive, sum string) string {
@@ -662,6 +660,8 @@ func staleLockYAML(t *testing.T, archive, sum string) string {
 		`{name: spire-agent, arch: amd64, version: "1", origin: ubuntu, size: 1, sha256: "`+sum+`", filename: pool/spire-agent.deb}`, 1)
 }
 
+// lockYAML is a lock that lists the fixture's amd64 main debs and one Ubuntu
+// package, bash, served from archive with the given sha256.
 func lockYAML(archive, sum string) string {
 	return `apiVersion: nvke.dev/v1
 kind: Lock
