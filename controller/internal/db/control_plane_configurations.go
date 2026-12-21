@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -64,6 +65,9 @@ type ControlPlaneConfigSpec struct {
 
 	// LoadBalancer is how the cluster's Kubernetes API endpoint is configured.
 	LoadBalancer *LoadBalancer `json:"load_balancer,omitempty" bun:"-"`
+	// HostCustomization allows writing files and executing commands during
+	// control-plane node provisioning.
+	HostCustomization *HostCustomization `json:"host_customization,omitempty" bun:"-"`
 }
 
 // LoadBalancer specifies how a cluster's Kubernetes API endpoint is configured. Exactly
@@ -124,6 +128,35 @@ func (c ControlPlaneConfigSpec) APIEndpoint() string {
 // HasManagedKubeVIP reports whether NVKE configures kube-vip for the cluster.
 func (c ControlPlaneConfigSpec) HasManagedKubeVIP() bool {
 	return c.LoadBalancer != nil && c.LoadBalancer.KubeVIP != nil
+}
+
+// HostCustomization allows writing files and executing commands during
+// control-plane node provisioning.
+type HostCustomization struct {
+	PreBootstrap *HostCustomizationStep `json:"pre_bootstrap,omitempty"`
+}
+
+// HostCustomizationStep is the files and commands applied in one step. Files are
+// written first, then the commands run as root, in order.
+type HostCustomizationStep struct {
+	Files    []HostCustomizationFile `json:"files,omitempty"`
+	Commands []string                `json:"commands,omitempty"`
+}
+
+// HostCustomizationFile is a file written to the control-plane node's filesystem.
+type HostCustomizationFile struct {
+	Path        string `json:"path"`
+	Content     string `json:"content"`
+	Owner       string `json:"owner"`
+	Permissions string `json:"permissions"`
+}
+
+func (f HostCustomizationFile) Mode() (uint32, error) {
+	mode, err := strconv.ParseUint(f.Permissions, 8, 32)
+	if err != nil || mode == 0 || mode&^0o777 != 0 {
+		return 0, fmt.Errorf("permissions must be octal permission bits such as 0644")
+	}
+	return uint32(mode), nil
 }
 
 type NicoControlPlaneProvider struct {
@@ -283,6 +316,7 @@ func normalizeConfigSpec(cfg ControlPlaneConfigSpec) ControlPlaneConfigSpec {
 	out.Capi = cloneCAPIControlPlaneProvider(cfg.Capi)
 	out.LaunchLayer = cloneLaunchLayerControlPlaneProvider(cfg.LaunchLayer)
 	out.LoadBalancer = cloneLoadBalancer(cfg.LoadBalancer)
+	out.HostCustomization = cloneHostCustomization(cfg.HostCustomization)
 	return out
 }
 
@@ -303,6 +337,18 @@ func cloneLoadBalancer(lb *LoadBalancer) *LoadBalancer {
 		out.FirstMachineIP = &FirstMachineIPLoadBalancer{}
 	}
 	return out
+}
+
+func cloneHostCustomization(hc *HostCustomization) *HostCustomization {
+	if hc == nil || hc.PreBootstrap == nil || (len(hc.PreBootstrap.Files) == 0 && len(hc.PreBootstrap.Commands) == 0) {
+		return nil
+	}
+	return &HostCustomization{
+		PreBootstrap: &HostCustomizationStep{
+			Files:    append([]HostCustomizationFile(nil), hc.PreBootstrap.Files...),
+			Commands: append([]string(nil), hc.PreBootstrap.Commands...),
+		},
+	}
 }
 
 func cloneNicoControlPlaneProvider(provider *NicoControlPlaneProvider) *NicoControlPlaneProvider {

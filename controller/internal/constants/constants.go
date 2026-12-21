@@ -118,6 +118,8 @@ const (
 	CAPISpireAgentConfigPath = "/etc/spire-agent/agent.conf"
 	CAPISpireTrustBundlePath = "/etc/spire-agent/initial-trust-bundle.pem"
 
+	KubeAPIEncryptionConfigPath = "/etc/kubernetes/kube-api-encryption/encryption-config.yaml"
+
 	// DSXMetadataServiceURL is the DSX metadata service address inside a VM.
 	DSXMetadataServiceURL = "http://169.254.169.254"
 )

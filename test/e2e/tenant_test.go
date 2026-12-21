@@ -127,10 +127,10 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		options:  nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
 		validate: validations{provisioningOnly: true, mokkaGPU: true, cisBenchmark: true, loadBalancerKubeVIP: true},
 	}),
-	Entry("CAPD", Ordered, ContinueOnFailure, Label("capd", "happy-path", "kube-vip-route-withdrawal", "cert-renewal"), testSpec{
+	Entry("CAPD", Ordered, ContinueOnFailure, Label("capd", "happy-path", "kube-vip-route-withdrawal", "cert-renewal", "host-customization"), testSpec{
 		buildSpec: capdSpec,
 		shape: clusterShape{
-			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3, HostCustomization: hostCustomizationFixture()},
 			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
 		},
 		options: nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
@@ -143,6 +143,8 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 			nodePoolCascade: true, nodeReplacement: true,
 			manualScaleDown: true, clusterConfig: true,
 			kubeVipRouteWithdrawal: true,
+			// With three control-plane nodes, we are testing host customization for init and join
+			hostCustomization: true,
 		},
 	}),
 	// The CLI row: the same CAPD lifecycle as the rows above, driven through the
@@ -795,6 +797,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			if spec.validate.csrApproval {
 				validateKubeletServingCSRApproval(&test)
 			}
+			if spec.validate.hostCustomization {
+				validateHostCustomization(&test)
+			}
 			if spec.validate.etcdEncryption {
 				validateEtcdEncryption(&test)
 			}
@@ -1171,6 +1176,9 @@ type validations struct {
 	// csrApproval rotates a Ready worker's kubelet serving certificate and
 	// verifies that the tenant CSR controller approves and obtains a new one.
 	csrApproval bool
+	// hostCustomization verifies the entry's controlPlaneConfig.hostCustomization
+	// ran on every control-plane node before kubeadm.
+	hostCustomization bool
 	// scale exercises worker node pool scale-up and scale-down.
 	scale bool
 	// bootstrapInputs verifies a control plane and a worker pool built from

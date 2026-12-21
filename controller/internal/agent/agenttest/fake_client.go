@@ -26,18 +26,21 @@ type FakeClient struct {
 	InstallCNIRequests []InstallCNICall
 	InstallCNIErr      error
 
-	AgentVersion               string
-	AgentVersionErr            error
-	AgentVersionCalls          int
-	KubeadmFilesUnsupported    bool
-	KubeadmFilesSupportErr     error
-	KubeadmFilesSupportCalls   []uuid.UUID
-	ScheduleNodeRebootResponse *nvkeproto.ScheduleNodeRebootResponse
-	ScheduleNodeRebootErr      error
-	ScheduleNodeRebootCalls    []uuid.UUID
-	GetNodeBootInfoResponse    *nvkeproto.GetNodeBootInfoResponse
-	GetNodeBootInfoErr         error
-	GetNodeBootInfoCalls       []uuid.UUID
+	AgentVersion                  string
+	AgentVersionErr               error
+	AgentVersionCalls             int
+	KubeadmFilesUnsupported       bool
+	KubeadmFilesSupportErr        error
+	KubeadmFilesSupportCalls      []uuid.UUID
+	HostCustomizationUnsupported  bool
+	HostCustomizationSupportErr   error
+	HostCustomizationSupportCalls []uuid.UUID
+	ScheduleNodeRebootResponse    *nvkeproto.ScheduleNodeRebootResponse
+	ScheduleNodeRebootErr         error
+	ScheduleNodeRebootCalls       []uuid.UUID
+	GetNodeBootInfoResponse       *nvkeproto.GetNodeBootInfoResponse
+	GetNodeBootInfoErr            error
+	GetNodeBootInfoCalls          []uuid.UUID
 
 	PreflightResp     *nvkeproto.ExecuteNodePreflightResponse
 	PreflightErr      error
@@ -157,6 +160,11 @@ func (f *FakeClient) GetAgentVersion(context.Context, db.Node) (string, error) {
 func (f *FakeClient) SupportsKubeadmFiles(_ context.Context, node db.Node) (bool, error) {
 	f.KubeadmFilesSupportCalls = append(f.KubeadmFilesSupportCalls, node.ID)
 	return !f.KubeadmFilesUnsupported, f.KubeadmFilesSupportErr
+}
+
+func (f *FakeClient) SupportsHostCustomization(_ context.Context, node db.Node) (bool, error) {
+	f.HostCustomizationSupportCalls = append(f.HostCustomizationSupportCalls, node.ID)
+	return !f.HostCustomizationUnsupported, f.HostCustomizationSupportErr
 }
 
 func (f *FakeClient) GetKubeadmStatus(ctx context.Context, node db.Node) (*nvkeproto.KubeadmStatusResponse, error) {

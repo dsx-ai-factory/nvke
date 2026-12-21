@@ -552,6 +552,11 @@ message KubeadmInitRequest {
   // requires it: the node pins it, and ExportSharedMaterial then serves only
   // requests for it.
   string cluster_id = 26;
+  // Shell commands run as root, in order, after files are written and before
+  // kubeadm init. A command that fails stops the run, kubeadm does not run and
+  // the status is set to error. Commands must be idempotent because they may be
+  // re-executed during provisioning retries.
+  repeated string pre_kubeadm_commands = 27;
 }
 
 message KubeadmInitStatusRequest {}
@@ -573,6 +578,12 @@ message KubeadmJoinRequest {
   string certificate_key = 4;
   repeated File files = 5;
   string api_encryption_key_name = 6;
+  // Shell commands run as root, in order, after files are written and before
+  // kubeadm join. A command that fails stops the run, kubeadm does not run and
+  // the status is set to error. Commands must be idempotent because they may be
+  // re-executed during provisioning retries. This is only supported when joining
+  // a control-plane node.
+  repeated string pre_kubeadm_commands = 7;
 }
 
 message KubeadmJoinStatusRequest {}
