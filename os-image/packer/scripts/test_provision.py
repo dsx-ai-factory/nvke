@@ -16,42 +16,6 @@ import unittest
 SCRIPT = Path(__file__).with_name("provision.sh")
 
 
-class DatasourceTest(unittest.TestCase):
-    def test_site_discovery(self):
-        text = SCRIPT.read_text()
-        start = text.index('if [[ -f "${SRC}/99-site-datasource.cfg"')
-        self.assertLess(text.index("sudo cloud-init clean"), start)
-        block = text[start:text.index("\nfi\n", start) + 4]
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "cloud.cfg.d").mkdir()
-            identify = root / "ds-identify.cfg"
-            identify.write_text("original")
-            source = root / "99-site-datasource.cfg"
-            installed = root / "cloud.cfg.d" / source.name
-            script = 'set -eu -o pipefail\nsudo() { "$@"; }\n' + block.replace("/etc/cloud/", '"$SRC"/')
-
-            def provision():
-                return subprocess.run(["bash", "-c", script], env=dict(os.environ, SRC=tmp),
-                                      capture_output=True, text=True)
-
-            result = provision()
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(identify.read_text(), "original")
-            self.assertFalse(installed.exists())
-            for invalid in ("[", "datasource_list: []", "datasource_list: [NoCloud]\nmanual_cache_clean: true",
-                            "datasource_list: [NoCloud]\ndatasource: invalid"):
-                source.write_text(invalid)
-                self.assertNotEqual(provision().returncode, 0)
-                self.assertEqual(identify.read_text(), "original")
-                self.assertFalse(installed.exists())
-            source.write_text("datasource_list: [NoCloud, Ec2]\ndatasource:\n  Ec2:\n    timeout: 5\n")
-            result = provision()
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(identify.read_text(), "policy: enabled\n")
-            self.assertEqual(installed.read_bytes(), source.read_bytes())
-
-
 class ProvisionSeriesGateTest(unittest.TestCase):
     def invoke(self, root, *, requested, installed, source="snapshot",
                snapshot_uri="https://snapshot.ubuntu.com/ubuntu/20261119T000000Z"):

@@ -763,18 +763,23 @@ the agent version is fixed by the ref the workflow runs on.
 
 ### Site-specific datasource discovery
 
-By default both image variants keep Ubuntu's datasource discovery. Prefer
-a deployment-time NoCloud seed or discovery hint when the platform can
-deliver it to the installed OS. An installer kernel argument alone does
-not carry over to the installed kernel.
+Both image variants keep Ubuntu's default discovery unless you supply
+`CLOUD_INIT_DATASOURCE_FILE`. Use a trusted cloud-init configuration file
+containing only datasource settings. Provisioning copies it verbatim to
+`/etc/cloud/cloud.cfg.d/99-site-datasource.cfg` and sets `policy: enabled`
+in `/etc/cloud/ds-identify.cfg` after cleaning the installer seed. The file
+is world-readable. Keep secrets and instance user-data out of it.
 
-For sites where the imager cannot seed the encrypted root and firmware
-does not identify the metadata service, supply a trusted local file when
-building either image. Use an absolute path to a regular file outside the
-checkout. For example, to try a local NoCloud seed first (also used by the
-boot smoke test) and then a trusted EC2-compatible endpoint:
+#### NICo example
 
-```yaml
+When the imager cannot write a seed to the encrypted root, cloud-init can
+fetch instance user-data from NICo's EC2-compatible metadata service (FMDS).
+This example tries a local NoCloud seed first, then FMDS. Run from the
+repository root with your usual build inputs:
+
+```sh
+site_cfg=$(mktemp)
+cat > "$site_cfg" <<'EOF'
 datasource_list: [ NoCloud, Ec2 ]
 datasource:
   Ec2:
@@ -782,24 +787,18 @@ datasource:
     strict_id: false
     timeout: 5
     max_wait: 20
+EOF
+make -C os-image/packer os-image-fde ARCH=arm64 CLOUD_INIT_DATASOURCE_FILE="$site_cfg"
 ```
 
-```sh
-make -C os-image/packer os-image-fde CLOUD_INIT_DATASOURCE_FILE=/absolute/path/site.cfg
-```
+Use `strict_id: false` only on a network where you trust the service at
+that address. FMDS must remain reachable after tenant networking starts
+so cloud-init can check the instance identity on reboot.
 
-The same option works with `os-image-non-fde`. The file becomes part of the
-`image-inputs` digest. After cleaning the installer seed, provisioning
-installs it as `/etc/cloud/cloud.cfg.d/99-site-datasource.cfg` and sets
-`policy: enabled` in `/etc/cloud/ds-identify.cfg` so cloud-init probes the
-listed sources. Only `datasource_list` (required) and `datasource` are
-accepted at the top level. Keep secrets and instance user-data out of this
-world-readable file.
-
-Setting `strict_id: false` relaxes EC2 platform identification. Use this
-example only where the network ensures that the intended metadata service
-answers the request. Ensure it is reachable on every boot. Store site
-images separately from standard images because their filenames are unchanged.
+Point the NICo provisioning profile at the resulting QCOW2 and supply
+user-data through the profile. On a host without a local seed, verify that
+`cloud-id` reports `ec2` and `cloud-init query instance_id` matches the
+NICo assignment. With a local seed, expect `nocloud`.
 
 ### Instance user-data
 

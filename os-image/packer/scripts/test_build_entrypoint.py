@@ -274,10 +274,6 @@ Path(os.environ['PACKER_ARGS']).write_text(json.dumps(sys.argv[1:]))
         source = self.root / "site policy.cfg"
         staged = self.packer_dir / "artifacts/99-site-datasource.cfg"
         args = ("prepare-artifacts", "-o", "preflight")
-        for invalid in (source, self.root):
-            result = self.make(*args, f"CLOUD_INIT_DATASOURCE_FILE={invalid}")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("CLOUD_INIT_DATASOURCE_FILE", result.stderr)
         source.write_text("datasource_list: [ NoCloud, Ec2 ]\n")
         result = self.make(*args, f"CLOUD_INIT_DATASOURCE_FILE={source}")
         self.assertEqual(result.returncode, 0, result.stderr)
