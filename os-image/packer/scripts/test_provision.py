@@ -30,6 +30,9 @@ class ProvisionSeriesGateTest(unittest.TestCase):
         env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
                "ROOT_FS_LABEL": "root", "UBUNTU_SERIES": requested,
                "OS_RELEASE": str(release_file)}
+        # A manual run with install_from_suite exports the switch to every step.
+        for name in ("INSTALL_FROM_SUITE", "LAYOUT"):
+            env.pop(name, None)
         for name, value in (("UBUNTU_SOURCE", source), ("UBUNTU_SNAPSHOT_URI", snapshot_uri)):
             env.pop(name, None)
             if value is not None:
