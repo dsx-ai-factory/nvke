@@ -91,7 +91,6 @@ func StampForgeIdentity(node *db.Node, infraMachine *unstructured.Unstructured) 
 type MachineCreateDeps struct {
 	K8sClient        client.Client
 	FieldManagerName string
-	ProfilesDir      string
 	Namespace        string
 
 	// Config is the subset of Activities' own config a client's bootstrap

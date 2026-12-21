@@ -7,11 +7,38 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	commonpb "go.temporal.io/api/common/v1"
+	"go.temporal.io/sdk/converter"
 
 	rollouttemporal "github.com/dsx-ai-factory/nvke/controller/internal/rollout/temporal"
 	"github.com/dsx-ai-factory/nvke/controller/internal/temporal/activities"
 )
+
+func TestUnit_NodeProvisioningContextDecodesRecordedResult(t *testing.T) {
+	payload := &commonpb.Payload{
+		Metadata: map[string][]byte{converter.MetadataEncoding: []byte(converter.MetadataEncodingJSON)},
+		Data: []byte(`{
+			"NodeID": "60000000-0000-0000-0000-000000000002",
+			"ConfigProfile": "legacy-profile",
+			"ManagedByNodePool": true,
+			"NodeAgentVersion": "v0.1.2",
+			"NodeAgentUpdateMethod": "apt",
+			"ControlPlane": true
+		}`),
+	}
+
+	var result activities.NodeProvisioningContext
+	require.NoError(t, NewDataConverter().FromPayload(payload, &result))
+	require.Equal(t, activities.NodeProvisioningContext{
+		NodeID:                uuid.MustParse("60000000-0000-0000-0000-000000000002"),
+		ManagedByNodePool:     true,
+		NodeAgentVersion:      "v0.1.2",
+		NodeAgentUpdateMethod: "apt",
+		ControlPlane:          true,
+	}, result)
+}
 
 func TestLegacyAndRolloutActivityMethodNamesDoNotCollide(t *testing.T) {
 	legacyType := reflect.TypeOf((*activities.Activities)(nil))

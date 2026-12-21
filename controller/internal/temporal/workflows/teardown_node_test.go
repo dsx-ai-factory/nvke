@@ -6,9 +6,6 @@ package workflows
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -34,39 +31,23 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
 
-const (
-	beforeRemoveNodeRunbook = "evict-cnpg-node"
-	afterRemoveNodeRunbook  = "delete-longhorn-node"
-)
-
-func TestUnit_TeardownNodeIgnoresLegacyHooks(t *testing.T) {
+func TestUnit_TeardownNodeActivityOrder(t *testing.T) {
 	type parameters struct {
-		force   bool
-		worker  bool
-		profile string
+		force  bool
+		worker bool
 	}
 	for name, params := range map[string]parameters{
-		"control plane with legacy hooks": {profile: "hooks"},
-		"forced control plane":            {force: true, profile: "hooks"},
-		"worker with legacy hooks":        {worker: true, profile: "hooks"},
-		"forced worker":                   {force: true, worker: true, profile: "hooks"},
-		"missing profile file":            {profile: "missing"},
-		"malformed profile file":          {profile: "malformed"},
-		"no config profile":               {},
+		"control plane":        {},
+		"forced control plane": {force: true},
+		"worker":               {worker: true},
+		"forced worker":        {force: true, worker: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			database, res := setupTestDB(t, seedOpts{
 				clusterProvisioned: true, cpNodeJoined: true,
-				workerNodePool: params.worker, omitConfigProfile: params.profile == "",
+				workerNodePool: params.worker,
 			})
-			profilePath := filepath.Join(res.profilesDir, "configProfiles", "test-profile.yaml")
-			switch params.profile {
-			case "missing":
-				require.NoError(t, os.Remove(profilePath))
-			case "malformed":
-				require.NoError(t, os.WriteFile(profilePath, []byte("hooks: [invalid"), 0o644))
-			}
-			env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
+			env, _ := setupWorkflowEnv(t, database, workflowEnvOpts{})
 			var steps []string
 			env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
 				steps = append(steps, info.ActivityType.Name)
@@ -75,8 +56,6 @@ func TestUnit_TeardownNodeIgnoresLegacyHooks(t *testing.T) {
 			require.True(t, env.IsWorkflowCompleted())
 			require.NoError(t, env.GetWorkflowError())
 			env.AssertExpectations(t)
-			require.NotContains(t, steps, "GetNodeConfigProfile")
-			require.NotContains(t, steps, "ExecuteClusterRunbook")
 			ordered := []string{"DeleteCAPIMachineForNode", "WaitForCAPIMachinePreTerminate", "DrainKubeNode"}
 			if !params.worker {
 				ordered = append(ordered, "StartControlPlaneGracefulShutdown", "RemoveEtcdMember")
@@ -96,7 +75,7 @@ func TestUnit_TeardownNodeIgnoresLegacyHooks(t *testing.T) {
 
 func TestUnit_TeardownNodeWaitsForPreTerminate(t *testing.T) {
 	database, res := setupTestDB(t, seedOpts{clusterProvisioned: true, cpNodeJoined: true})
-	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{preTerminateDelay: time.Minute})
+	env, _ := setupWorkflowEnv(t, database, workflowEnvOpts{preTerminateDelay: time.Minute})
 	var steps []string
 	observedBlocked := false
 	env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
@@ -116,21 +95,20 @@ func TestUnit_TeardownNodeWaitsForPreTerminate(t *testing.T) {
 	require.Contains(t, steps, "DeleteNode")
 }
 
-func TestTeardownNodeDrainAndRunbookActivitiesHaveHeartbeatTimeout(t *testing.T) {
+func TestUnit_TeardownNodeActivityHeartbeatTimeouts(t *testing.T) {
 	database, res := setupTestDB(t, seedOpts{
 		clusterProvisioned: true,
 		cpNodeJoined:       true,
-		omitConfigProfile:  true,
 	})
 
-	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
+	env, _ := setupWorkflowEnv(t, database, workflowEnvOpts{})
 
-	var observedRunbookHeartbeatTimeout time.Duration
+	var observedEtcdRemovalHeartbeatTimeout time.Duration
 	var observedDrainHeartbeatTimeout time.Duration
 	var drainInput activities.DrainKubeNodeInput
 	env.SetOnActivityStartedListener(func(activityInfo *activity.Info, _ context.Context, args converter.EncodedValues) {
 		if activityInfo.ActivityType.Name == "RemoveEtcdMember" {
-			observedRunbookHeartbeatTimeout = activityInfo.HeartbeatTimeout
+			observedEtcdRemovalHeartbeatTimeout = activityInfo.HeartbeatTimeout
 		}
 		if activityInfo.ActivityType.Name == "DrainKubeNode" {
 			observedDrainHeartbeatTimeout = activityInfo.HeartbeatTimeout
@@ -145,7 +123,7 @@ func TestTeardownNodeDrainAndRunbookActivitiesHaveHeartbeatTimeout(t *testing.T)
 
 	require.True(t, env.IsWorkflowCompleted())
 	require.NoError(t, env.GetWorkflowError())
-	require.Equal(t, defaultRunbookActivityHeartbeatTimeout(), observedRunbookHeartbeatTimeout)
+	require.Equal(t, defaultRunbookActivityHeartbeatTimeout(), observedEtcdRemovalHeartbeatTimeout)
 	require.Equal(t, time.Minute, observedDrainHeartbeatTimeout)
 	require.False(t, drainInput.ForceDrainOnFailure, "control-plane drains must not force-delete pods by default")
 }
@@ -154,10 +132,9 @@ func TestTeardownNodeCPNodeGuardSkipsTeardown(t *testing.T) {
 	database, res := setupTestDB(t, seedOpts{
 		clusterProvisioned: true,
 		cpNodeJoined:       true,
-		omitConfigProfile:  true,
 	})
 
-	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
+	env, _ := setupWorkflowEnv(t, database, workflowEnvOpts{})
 
 	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{
 		NodeID:      res.nodeID,
@@ -175,10 +152,9 @@ func TestTeardownNodeSkipRemoveFromClusterResetsOnly(t *testing.T) {
 	database, res := setupTestDB(t, seedOpts{
 		clusterProvisioned: true,
 		cpNodeJoined:       true,
-		omitConfigProfile:  true,
 	})
 
-	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
+	env, a := setupWorkflowEnv(t, database, workflowEnvOpts{
 		omitKubeadmResetMock:      true,
 		omitDeleteCAPIMachineMock: true,
 	})
@@ -209,10 +185,9 @@ func TestTeardownNodeResetsOnlyWhenClusterIsDeletingDespiteInput(t *testing.T) {
 		cpNodeJoined:       true,
 		clusterDeleting:    true,
 		workerNodePool:     true,
-		omitConfigProfile:  true,
 	})
 
-	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
+	env, a := setupWorkflowEnv(t, database, workflowEnvOpts{
 		omitKubeadmResetMock:      true,
 		omitDeleteCAPIMachineMock: true,
 	})
@@ -250,10 +225,9 @@ func TestTeardownNodeSkipsLiveRemovalWhenNoSurvivingJoinedCP(t *testing.T) {
 	database, res := setupTestDB(t, seedOpts{
 		clusterProvisioned:        true,
 		onlyJoinedCPUnderTeardown: true,
-		omitConfigProfile:         true,
 	})
 
-	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
+	env, a := setupWorkflowEnv(t, database, workflowEnvOpts{
 		omitKubeadmResetMock:      true,
 		omitDeleteCAPIMachineMock: true,
 	})
@@ -294,10 +268,9 @@ func TestTeardownNodeSkipsLiveRemovalWhenOnlySurvivingCPIsDeleting(t *testing.T)
 		cpNodeJoined:        true,
 		survivingCPDeleting: true,
 		workerNodePool:      true,
-		omitConfigProfile:   true,
 	})
 
-	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
+	env, a := setupWorkflowEnv(t, database, workflowEnvOpts{
 		omitKubeadmResetMock:      true,
 		omitDeleteCAPIMachineMock: true,
 	})
@@ -331,10 +304,9 @@ func TestTeardownNodeForceUnreachableContinuesAfterDrainFailure(t *testing.T) {
 		clusterProvisioned: true,
 		cpNodeJoined:       true,
 		workerNodePool:     true,
-		omitConfigProfile:  true,
 	})
 
-	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
+	env, _ := setupWorkflowEnv(t, database, workflowEnvOpts{
 		drainErr: errors.New("eviction blocked by PodDisruptionBudget"),
 	})
 	var deleteInput activities.DeleteCAPIMachineForNodeInput
@@ -359,10 +331,9 @@ func TestTeardownNodeForceUnreachableContinuesAfterGracefulShutdownFailure(t *te
 	database, res := setupTestDB(t, seedOpts{
 		clusterProvisioned: true,
 		cpNodeJoined:       true,
-		omitConfigProfile:  true,
 	})
 
-	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
+	env, _ := setupWorkflowEnv(t, database, workflowEnvOpts{
 		failGracefulShutdownStart: true,
 	})
 
@@ -387,10 +358,9 @@ func TestTeardownNodeSkipsGracefulShutdownWhenCPNeverJoined(t *testing.T) {
 		clusterProvisioned:  true,
 		cpNodeJoined:        true, // a surviving joined CP peer exists
 		targetCPNeverJoined: true, // the surge under teardown never joined
-		omitConfigProfile:   true,
 	})
 
-	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
+	env, _ := setupWorkflowEnv(t, database, workflowEnvOpts{})
 
 	var activityNames []string
 	env.SetOnActivityStartedListener(func(activityInfo *activity.Info, _ context.Context, _ converter.EncodedValues) {
@@ -435,9 +405,8 @@ func TestTeardownNodeWaitsForInFlightJoinBeforeEtcdRemoval(t *testing.T) {
 				cpNodeJoined:        true,
 				targetCPNeverJoined: true,
 				targetReadyToJoin:   true,
-				omitConfigProfile:   true,
 			})
-			env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{joinIdleErr: tt.waitErr})
+			env, _ := setupWorkflowEnv(t, database, workflowEnvOpts{joinIdleErr: tt.waitErr})
 
 			var activityNames []string
 			var waitInput activities.WaitForKubeadmJoinIdleInput
@@ -465,7 +434,7 @@ func TestTeardownNodeWaitsForInFlightJoinBeforeEtcdRemoval(t *testing.T) {
 }
 
 func TestTeardownNodeSkipsJoinWait(t *testing.T) {
-	neverJoined := seedOpts{clusterProvisioned: true, cpNodeJoined: true, targetCPNeverJoined: true, omitConfigProfile: true}
+	neverJoined := seedOpts{clusterProvisioned: true, cpNodeJoined: true, targetCPNeverJoined: true}
 	readyToJoin := neverJoined
 	readyToJoin.targetReadyToJoin = true
 
@@ -474,7 +443,7 @@ func TestTeardownNodeSkipsJoinWait(t *testing.T) {
 		seed       seedOpts
 		oldHistory bool
 	}{
-		{name: "joined node", seed: seedOpts{clusterProvisioned: true, cpNodeJoined: true, omitConfigProfile: true}},
+		{name: "joined node", seed: seedOpts{clusterProvisioned: true, cpNodeJoined: true}},
 		{name: "node that never reached ReadyToJoin", seed: neverJoined},
 		{name: "teardown recorded before the wait existed", seed: readyToJoin, oldHistory: true},
 	}
@@ -482,7 +451,7 @@ func TestTeardownNodeSkipsJoinWait(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			database, res := setupTestDB(t, tt.seed)
-			env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
+			env, _ := setupWorkflowEnv(t, database, workflowEnvOpts{})
 			if tt.oldHistory {
 				env.OnGetVersion(kubeadmJoinIdleChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
 			}
@@ -507,10 +476,9 @@ func TestTeardownNodeWorkerPoolSkipsEtcdRemoval(t *testing.T) {
 		clusterProvisioned: true,
 		cpNodeJoined:       true,
 		workerNodePool:     true,
-		omitConfigProfile:  true,
 	})
 
-	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{})
+	env, _ := setupWorkflowEnv(t, database, workflowEnvOpts{})
 
 	var activityNames []string
 	var drainInput activities.DrainKubeNodeInput
@@ -538,10 +506,9 @@ func TestTeardownNodeDeletesInfrastructureBeforeKubeNode(t *testing.T) {
 	database, res := setupTestDB(t, seedOpts{
 		clusterProvisioned: true,
 		cpNodeJoined:       true,
-		omitConfigProfile:  true,
 	})
 
-	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
+	env, _ := setupWorkflowEnv(t, database, workflowEnvOpts{
 		kubeadmResetErr: temporal.NewNonRetryableApplicationError(
 			"node-agent unavailable",
 			"NodeAgentUnavailable",
@@ -585,10 +552,9 @@ func TestTeardownNodeDoesNotDeleteKubeNodeWhenInfrastructureDeletionFails(t *tes
 	database, res := setupTestDB(t, seedOpts{
 		clusterProvisioned: true,
 		cpNodeJoined:       true,
-		omitConfigProfile:  true,
 	})
 
-	env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
+	env, _ := setupWorkflowEnv(t, database, workflowEnvOpts{
 		waitForMachineDeletionErr: temporal.NewNonRetryableApplicationError(
 			"provider deletion failed",
 			"ProviderDeletionFailed",
@@ -628,10 +594,9 @@ func TestUnit_TeardownNodeCompletesWithoutCAPIMachine(t *testing.T) {
 				cpNodeJoined:        true,
 				workerNodePool:      !restarted,
 				targetCPNeverJoined: !restarted,
-				omitConfigProfile:   true,
 			})
 			if restarted {
-				firstRun, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{
+				firstRun, _ := setupWorkflowEnv(t, database, workflowEnvOpts{
 					deleteKubeNodeErr: temporal.NewNonRetryableApplicationError("tenant API unavailable", "TestError", nil),
 				})
 				firstRun.ExecuteWorkflow(TeardownNode, TeardownNodeInput{NodeID: res.nodeID, AllowCPNode: true})
@@ -644,7 +609,7 @@ func TestUnit_TeardownNodeCompletesWithoutCAPIMachine(t *testing.T) {
 			require.NoError(t, corev1.AddToScheme(scheme))
 			require.NoError(t, clusterv1.AddToScheme(scheme))
 			machineClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-			env, _ := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{machineClient: machineClient})
+			env, _ := setupWorkflowEnv(t, database, workflowEnvOpts{machineClient: machineClient})
 			var cleanupStarted bool
 			env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
 				if info.ActivityType.Name == "DeleteKubeNode" {
@@ -665,16 +630,6 @@ func TestUnit_TeardownNodeCompletesWithoutCAPIMachine(t *testing.T) {
 
 // --- helpers ---
 
-var testHooksConfig = fmt.Sprintf(`
-hooks:
-  beforeRemoveNode:
-    - runbook:
-        name: %s
-  afterRemoveNode:
-    - runbook:
-        name: %s
-`, beforeRemoveNodeRunbook, afterRemoveNodeRunbook)
-
 type seedOpts struct {
 	clusterProvisioned        bool
 	cpNodeJoined              bool
@@ -684,14 +639,11 @@ type seedOpts struct {
 	survivingCPDeleting       bool // the peer CP is joined but is itself being torn down
 	clusterDeleting           bool // cluster is being torn down, whatever the workflow input says
 	workerNodePool            bool
-	configProfileName         string
-	omitConfigProfile         bool
 	forgeMachineID            string
 }
 
 type seedResult struct {
-	nodeID      uuid.UUID
-	profilesDir string
+	nodeID uuid.UUID
 }
 
 func setupTestDB(t *testing.T, opts seedOpts) (db.DB, seedResult) {
@@ -711,15 +663,6 @@ func setupTestDB(t *testing.T, opts seedOpts) (db.DB, seedResult) {
 	clusterID := uuid.New()
 	nodePoolID := uuid.New()
 	nodeSetID := uuid.New()
-
-	configProfileName := opts.configProfileName
-	if configProfileName == "" && !opts.omitConfigProfile {
-		configProfileName = "test-profile"
-	}
-	profilesDir := t.TempDir()
-	if configProfileName != "" {
-		writeConfigProfile(t, profilesDir, configProfileName, testHooksConfig)
-	}
 
 	clusterConditions := db.ClusterConditions{}
 	if opts.clusterProvisioned {
@@ -742,12 +685,9 @@ func setupTestDB(t *testing.T, opts seedOpts) (db.DB, seedResult) {
 	_, err := database.CreateCluster(ctx, &cluster)
 	require.NoError(t, err)
 
-	// The pools and node sets below all carry the same Forge config; it lives in
-	// the nested nico payload, which is where the provisioning context reads the
-	// config profile that decides whether hooks run.
-	nicoProfiles := db.NicoNodePoolProvider{
+	// Pools and node sets share the same NICo provider fixture.
+	nicoProvider := db.NicoNodePoolProvider{
 		Release:        "test",
-		ConfigProfile:  configProfileName,
 		SubnetIDs:      []uuid.UUID{},
 		VpcPrefixIDs:   []uuid.UUID{},
 		SSHKeyGroupIDs: []uuid.UUID{},
@@ -769,7 +709,7 @@ func setupTestDB(t *testing.T, opts seedOpts) (db.DB, seedResult) {
 			ControlPlane:   false,
 			NodeLabels:     map[string]string{},
 		}
-		workerPool.SetNico(nicoProfiles)
+		workerPool.SetNico(nicoProvider)
 		_, err = database.CreateNodePool(ctx, &workerPool)
 		require.NoError(t, err)
 
@@ -777,7 +717,7 @@ func setupTestDB(t *testing.T, opts seedOpts) (db.DB, seedResult) {
 			ID:         testNodeSetID,
 			NodePoolID: testNodePoolID,
 		}
-		workerNodeSet.SetNico(nicoProfiles)
+		workerNodeSet.SetNico(nicoProvider)
 		_, err = database.CreateNodeSet(ctx, &workerNodeSet)
 		require.NoError(t, err)
 
@@ -793,7 +733,7 @@ func setupTestDB(t *testing.T, opts seedOpts) (db.DB, seedResult) {
 		ControlPlane:   true,
 		NodeLabels:     map[string]string{},
 	}
-	cpPool.SetNico(nicoProfiles)
+	cpPool.SetNico(nicoProvider)
 	_, err = database.CreateNodePool(ctx, &cpPool)
 	require.NoError(t, err)
 
@@ -801,7 +741,7 @@ func setupTestDB(t *testing.T, opts seedOpts) (db.DB, seedResult) {
 		ID:         nodeSetID,
 		NodePoolID: nodePoolID,
 	}
-	cpNodeSet.SetNico(nicoProfiles)
+	cpNodeSet.SetNico(nicoProvider)
 	_, err = database.CreateNodeSet(ctx, &cpNodeSet)
 	require.NoError(t, err)
 
@@ -854,7 +794,7 @@ func setupTestDB(t *testing.T, opts seedOpts) (db.DB, seedResult) {
 		require.NoError(t, err)
 	}
 
-	return database, seedResult{nodeID: nodeID, profilesDir: profilesDir}
+	return database, seedResult{nodeID: nodeID}
 }
 
 type workflowEnvOpts struct {
@@ -871,7 +811,7 @@ type workflowEnvOpts struct {
 	joinIdleErr               error
 }
 
-func setupWorkflowEnv(t *testing.T, database db.DB, profilesDir string, opts workflowEnvOpts) (*testsuite.TestWorkflowEnvironment, *activities.Activities) {
+func setupWorkflowEnv(t *testing.T, database db.DB, opts workflowEnvOpts) (*testsuite.TestWorkflowEnvironment, *activities.Activities) {
 	t.Helper()
 
 	testSuite := &testsuite.WorkflowTestSuite{}
@@ -880,7 +820,7 @@ func setupWorkflowEnv(t *testing.T, database db.DB, profilesDir string, opts wor
 		DeadlockDetectionTimeout: 5 * time.Second,
 	})
 
-	a := activities.NewActivities(config.Config{ProfilesDir: profilesDir}, database, opts.machineClient, nil, "", nil, "")
+	a := activities.NewActivities(config.Config{}, database, opts.machineClient, nil, "", nil, "")
 
 	// Register real DB activities
 	env.RegisterActivity(a.GetNodePoolForNode)
@@ -943,16 +883,9 @@ func gracefulShutdownStartResultFunc(opts workflowEnvOpts) func(context.Context,
 	}
 }
 
-func writeConfigProfile(t *testing.T, profilesDir, name, content string) {
-	t.Helper()
-	dir := filepath.Join(profilesDir, "configProfiles")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(content), 0o644))
-}
-
 func TestClusterTeardownDeletesInfrastructureWhenAgentResetFails(t *testing.T) {
-	database, res := setupTestDB(t, seedOpts{clusterProvisioned: true, cpNodeJoined: true, omitConfigProfile: true})
-	env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{omitKubeadmResetMock: true, omitDeleteCAPIMachineMock: true})
+	database, res := setupTestDB(t, seedOpts{clusterProvisioned: true, cpNodeJoined: true})
+	env, a := setupWorkflowEnv(t, database, workflowEnvOpts{omitKubeadmResetMock: true, omitDeleteCAPIMachineMock: true})
 	env.OnActivity(a.KubeadmReset, mock.Anything, mock.Anything).Return(activities.KubeadmResetResult{}, errors.New("agent connection refused")).Times(3)
 	env.OnActivity(a.DeleteCAPIMachineForNode, mock.Anything, mock.Anything).Return(nil).Once()
 	env.ExecuteWorkflow(TeardownNode, TeardownNodeInput{NodeID: res.nodeID, AllowCPNode: true, SkipRemoveFromCluster: true})
@@ -984,8 +917,8 @@ func TestNodeDeletionStopsOnCleanupFailureWithoutForceUnreachable(t *testing.T) 
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			database, res := setupTestDB(t, seedOpts{clusterProvisioned: true, cpNodeJoined: true, omitConfigProfile: true})
-			env, _ := setupWorkflowEnv(t, database, res.profilesDir, test.opts)
+			database, res := setupTestDB(t, seedOpts{clusterProvisioned: true, cpNodeJoined: true})
+			env, _ := setupWorkflowEnv(t, database, test.opts)
 			var activityNames []string
 			env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
 				activityNames = append(activityNames, info.ActivityType.Name)
@@ -1066,9 +999,8 @@ func TestTeardownNodeDrainRetryBudget(t *testing.T) {
 				clusterProvisioned: true,
 				cpNodeJoined:       true,
 				workerNodePool:     test.workerNodePool,
-				omitConfigProfile:  true,
 			})
-			env, a := setupWorkflowEnv(t, database, res.profilesDir, workflowEnvOpts{omitDrainMock: true})
+			env, a := setupWorkflowEnv(t, database, workflowEnvOpts{omitDrainMock: true})
 			env.OnActivity(a.DrainKubeNode, mock.Anything, mock.Anything).
 				Return(errors.New("eviction blocked by PodDisruptionBudget")).Times(blockedDrains)
 			env.OnActivity(a.DrainKubeNode, mock.Anything, mock.Anything).Return(nil).Maybe()

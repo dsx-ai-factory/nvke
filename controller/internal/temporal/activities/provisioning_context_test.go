@@ -19,11 +19,8 @@ import (
 func TestProvisioningContextKeepsAgentSnapshotThroughJoin(t *testing.T) {
 	node := db.Node{ID: uuid.New(), ClusterID: uuid.New(), ControlPlane: true, ControlPlaneConfigurationID: uuid.New()}
 	configuration := db.ControlPlaneConfiguration{Config: db.ControlPlaneConfigSpec{NodeAgentConfig: db.NodeAgentConfig{Version: "v0.1.2"}}}
-	cluster := db.Cluster{ID: node.ClusterID, ProviderType: db.ProviderTypeCAPI}
 	database := &testutil.MockDB{MockTx: &testutil.MockTx{}}
 	database.On("GetNode", mock.Anything, node.ID).Return(node, nil)
-	database.On("GetCluster", mock.Anything, node.ClusterID).Return(cluster, nil)
-	database.On("GetControlPlaneConfiguration", mock.Anything, node.ControlPlaneConfigurationID).Return(configuration, nil)
 	database.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
 	database.MockTx.On("GetNodeForUpdate", mock.Anything, node.ID).Return(node, nil).Once()
 	database.MockTx.On("GetControlPlaneConfiguration", mock.Anything, node.ControlPlaneConfigurationID).Return(configuration, nil).Once()

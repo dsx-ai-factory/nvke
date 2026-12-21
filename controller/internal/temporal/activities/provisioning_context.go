@@ -12,12 +12,10 @@ import (
 	"go.temporal.io/sdk/temporal"
 
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
-	"github.com/dsx-ai-factory/nvke/controller/internal/nodes"
 )
 
 type NodeProvisioningContext struct {
 	NodeID                uuid.UUID
-	ConfigProfile         string
 	ManagedByNodePool     bool // True when the node is managed by a node pool (has a non-nil node pool ID).
 	NodeAgentVersion      string
 	NodeAgentUpdateMethod string
@@ -34,27 +32,8 @@ func (a *Activities) GetNodeProvisioningContext(ctx context.Context, nodeID uuid
 		return NodeProvisioningContext{}, err
 	}
 
-	nodeSet, _, err := nodes.GetNodeContext(ctx, a.db, node)
-	if err != nil {
-		return NodeProvisioningContext{}, fmt.Errorf("failed to resolve node context: %w", err)
-	}
-	// Intentionally not routed through a provider-capability client: a
-	// single nil-safe field read, the same shape as the already-exempted
-	// db-layer accessors, just one layer higher. CAPI has no config-profile
-	// concept to read instead. Revisit only if resolving this needs more
-	// than one field or more than a nil check.
-	configProfile := ""
-	if nodeSet.Nico != nil {
-		nicoNodeSetProvider, err := nodeSet.NicoProvider()
-		if err != nil {
-			return NodeProvisioningContext{}, fmt.Errorf("failed to read node set nico provider: %w", err)
-		}
-		configProfile = nicoNodeSetProvider.ConfigProfile
-	}
-
 	return NodeProvisioningContext{
 		NodeID:                node.ID,
-		ConfigProfile:         configProfile,
 		ManagedByNodePool:     node.IsManagedByNodePool(),
 		NodeAgentVersion:      snapshot.Version,
 		NodeAgentUpdateMethod: snapshot.Method,
