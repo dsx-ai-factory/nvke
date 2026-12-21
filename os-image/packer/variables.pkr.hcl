@@ -118,8 +118,8 @@ variable "ssh_public_key_file" {
 
 variable "disk_size" {
   type        = string
-  default     = "12G"
-  description = "Build-time disk size shared by both variants, with headroom for the installer and FDE overhead. The deployed disk grows on first boot."
+  default     = "16G"
+  description = "Build-time disk size shared by both variants, with headroom for the installer, FDE overhead and, on 26.04, the lock's kernel installed beside the installer's before the closure step removes it. The deployed disk grows on first boot."
 }
 
 variable "serial_console" {
