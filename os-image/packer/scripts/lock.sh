@@ -38,12 +38,13 @@ doca=" $(awk '$1 == "artifact" { print $2 }' "$os_image"/packages/doca-ovs/lock/
 # A build that publishes the locked suite (PUBLISH_LOCKED=1, #2211) also holds the
 # locked Ubuntu debs and the rendered metapackages in the pool. They are what the
 # lock resolved to, not inputs to it, so they are skipped: only our own debs file
-# under a spec input, as with the switch off.
+# under a spec input, as with the switch off. The lock quotes a filename whose
+# version holds a "~", so the quotes come off before the name is compared.
 lock_file="$os_image/release/${series}.lock.yaml"
 declare -A resolved=() rendered=()
 if [[ -f "$lock_file" ]]; then
   while IFS= read -r deb; do resolved["$(basename "$deb")"]=1; done \
-    < <(sed -n '/origin: ubuntu,/s/.*filename: \([^}]*\)}.*/\1/p' "$lock_file")
+    < <(sed -n '/origin: ubuntu,/s/.*filename: \([^}]*\)}.*/\1/p' "$lock_file" | tr -d '"')
   while IFS= read -r pkg; do rendered["$pkg"]=1; done \
     < <(sed -n '/origin: render}/s/.*{name: \([^,]*\),.*/\1/p' "$lock_file")
 fi

@@ -25,7 +25,9 @@ class LockPoolWalkTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         text = LOCK.read_text(encoding="utf-8")
-        cls.ubuntu_deb = os.path.basename(re.search(r"origin: ubuntu,.*?filename: ([^}]+)\}", text).group(1))
+        cls.ubuntu_deb = os.path.basename(re.search(r"origin: ubuntu,.*?filename: ([^\"}]+)\}", text).group(1))
+        # A version with "~" makes the lock quote the filename; those are most of the pool.
+        cls.quoted_ubuntu_deb = os.path.basename(re.search(r'origin: ubuntu,.*?filename: "([^"]+~[^"]+)"\}', text).group(1))
         cls.rendered = re.search(r"\{name: ([^,]+), arch: amd64, origin: render\}", text).group(1)
 
     def run_lock(self, *debs):
@@ -49,6 +51,10 @@ class LockPoolWalkTest(unittest.TestCase):
 
     def test_locked_ubuntu_deb_and_rendered_metapackage_are_skipped(self):
         result = self.run_lock(self.ubuntu_deb, f"{self.rendered}_1.0_amd64.deb", "nvke-agent_1.0_amd64.deb")
+        self.assertEqual(result.returncode, REACHED_DOCKER, result.stderr)
+
+    def test_locked_ubuntu_deb_with_a_quoted_filename_is_skipped(self):
+        result = self.run_lock(self.quoted_ubuntu_deb, "nvke-agent_1.0_amd64.deb")
         self.assertEqual(result.returncode, REACHED_DOCKER, result.stderr)
 
     def test_only_skipped_debs_is_no_build(self):
