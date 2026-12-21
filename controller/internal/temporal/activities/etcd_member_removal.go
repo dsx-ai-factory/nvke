@@ -13,6 +13,7 @@ import (
 	"go.temporal.io/sdk/activity"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"k8s.io/utils/ptr"
 
 	nvkeproto "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 
@@ -65,7 +66,7 @@ func (a *Activities) RemoveEtcdMember(ctx context.Context, input EtcdMemberRemov
 func (a *Activities) pickEtcdMemberRemovalExecutor(ctx context.Context, input EtcdMemberRemovalInput) (db.Node, error) {
 	controlPlaneNodes, err := a.db.ListNodes(ctx, db.NodeFilters{
 		ClusterID:    &input.ClusterID,
-		ControlPlane: pointerTo(true),
+		ControlPlane: ptr.To(true),
 	})
 	if err != nil {
 		return db.Node{}, fmt.Errorf("failed to list control plane nodes for etcd member removal: %w", err)

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/sdk/temporal"
+	"k8s.io/utils/ptr"
 
 	nvkeproto "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 
@@ -300,7 +301,7 @@ func setupNodePreflightRequestTest(
 		SystemReservedMemory: "1Gi",
 		NodeLabels:           map[string]string{},
 		KubernetesVersion:    "1.34.0",
-		CurrentNodeSetID:     pointerTo(nodeSetID),
+		CurrentNodeSetID:     ptr.To(nodeSetID),
 	}
 	nodeSet := db.NodeSet{
 		ID:                   nodeSetID,

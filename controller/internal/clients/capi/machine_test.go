@@ -32,7 +32,7 @@ func TestClient_renderInfraMachine(t *testing.T) {
 		cluster := db.Cluster{ID: uuid.New(), Name: "test-cluster", ProviderType: db.ProviderTypeCAPI}
 		node := db.Node{Name: "worker-0"}
 
-		obj, err := New().renderInfraMachine("", "capi-test-cluster", node, nodeSet, db.NodePool{}, cluster)
+		obj, err := New().renderInfraMachine("capi-test-cluster", node, nodeSet, db.NodePool{}, cluster)
 		require.NoError(t, err)
 
 		assert.Equal(t, "worker-0", obj.GetName())
@@ -41,7 +41,7 @@ func TestClient_renderInfraMachine(t *testing.T) {
 	})
 
 	t.Run("missing provider payload errors", func(t *testing.T) {
-		_, err := New().renderInfraMachine("", "ns", db.Node{}, db.NodeSet{}, db.NodePool{}, db.Cluster{})
+		_, err := New().renderInfraMachine("ns", db.Node{}, db.NodeSet{}, db.NodePool{}, db.Cluster{})
 		require.Error(t, err)
 		require.ErrorIs(t, err, db.ErrMissingProviderPayload)
 	})
@@ -50,7 +50,7 @@ func TestClient_renderInfraMachine(t *testing.T) {
 		nodeSet := db.NodeSet{}
 		nodeSet.SetCapi(db.CAPINodePoolProvider{InfraMachineTemplate: json.RawMessage(`{`)})
 
-		_, err := New().renderInfraMachine("", "ns", db.Node{}, nodeSet, db.NodePool{}, db.Cluster{})
+		_, err := New().renderInfraMachine("ns", db.Node{}, nodeSet, db.NodePool{}, db.Cluster{})
 		require.Error(t, err)
 	})
 }
