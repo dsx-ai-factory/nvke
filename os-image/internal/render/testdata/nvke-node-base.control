@@ -2,10 +2,10 @@ Package: nvke-node-base
 Version: 1.2.3-4-gabcdef0
 Section: metapackages
 Priority: optional
-Architecture: all
+Architecture: amd64
 Maintainer: NVKE <nke-dev@exchange.nvidia.com>
 Installed-Size: 0
-Depends: ubuntu-minimal (= 1.570.4), nvke-agent, mawk (= 1.3.4.20250131-1), libfoo (>= 1), nvke-node-kata (= 1.2.3-4-gabcdef0), nvke-node-tools (= 1.2.3-4-gabcdef0)
+Depends: ubuntu-minimal (= 1.570.4), nvke-agent, mawk (= 1.3.4.20250131-1), libfoo (= 1.0-1), linux-nvidia (= 7.0.0.1010.amd64), grub-efi-amd64-signed (= 2.14-1), nvke-node-kata (= 1.2.3-4-gabcdef0), nvke-node-tools (= 1.2.3-4-gabcdef0)
 Conflicts: snapd, unattended-upgrades
 Description: NVKE node OS
  The metapackage whose closure is the NVKE node OS, rendered by nvke-os render from the release lock.

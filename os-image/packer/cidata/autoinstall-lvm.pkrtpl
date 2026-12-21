@@ -118,6 +118,13 @@ autoinstall:
     # dracut image that prompts for the passphrase at console.
     - initramfs-tools
 %{ endif ~}
+%{ if install_from_suite ~}
+    # The rest of the node's packages come from nvke-node-base, which
+    # scripts/provision.sh installs from the build's signed suite (#2211).
+%{ if capture_apt_acquisitions ~}
+    - python3-apt
+%{ endif ~}
+%{ else ~}
     - python3
     - python3-apt
     - openssh-server
@@ -135,6 +142,7 @@ autoinstall:
 %{ endif ~}
     - socat
     - ethtool
+%{ endif ~}
 
   # all, not security: the snapshot does not serve the ISO's superseded
   # versions. Runs before the late-commands, so they see any new kernel.
