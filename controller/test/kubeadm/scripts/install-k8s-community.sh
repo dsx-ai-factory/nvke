@@ -16,11 +16,11 @@
 # each binary; the GitHub release tarballs get an expected digest passed in.
 set -euo pipefail
 
-K8S_VERSION="${K8S_VERSION:-v1.36.3}"
-CONTAINERD_VERSION="${CONTAINERD_VERSION:-2.3.0}"
-RUNC_VERSION="${RUNC_VERSION:-v1.2.5}"
+K8S_VERSION="${K8S_VERSION:-v1.37.4}"
+CONTAINERD_VERSION="${CONTAINERD_VERSION:-2.3.7}"
+RUNC_VERSION="${RUNC_VERSION:-v1.5.3}"
 CNI_VERSION="${CNI_VERSION:-v1.6.0}"
-CRICTL_VERSION="${CRICTL_VERSION:-v1.36.0}"
+CRICTL_VERSION="${CRICTL_VERSION:-v1.37.0}"
 # Ask the guest rather than thread an arch through cloud-init. Defaulting to
 # amd64 put amd64 binaries in an arm64 guest, which only failed once kubeadm
 # ran. dpkg's names are the ones the downloads below expect.
