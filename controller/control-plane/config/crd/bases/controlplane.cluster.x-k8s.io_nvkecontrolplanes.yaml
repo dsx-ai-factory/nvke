@@ -51,10 +51,166 @@ spec:
             type: object
           spec:
             description: NVKEControlPlaneSpec is the desired state of an NVKEControlPlane.
+            properties:
+              controlPlaneEndpoint:
+                description: |-
+                  ControlPlaneEndpoint is the API server endpoint. Cluster API copies it to
+                  the Cluster. It may be empty until the provider knows the endpoint.
+                minProperties: 1
+                properties:
+                  host:
+                    description: host is the hostname on which the API server is serving.
+                    maxLength: 512
+                    minLength: 1
+                    type: string
+                  port:
+                    description: port is the port on which the API server is serving.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                type: object
+              lifecycle:
+                default: {}
+                description: Lifecycle tunes how quickly the provider changes the
+                  control plane.
+                properties:
+                  provisioning:
+                    default: {}
+                    description: Provisioning paces the creation of new hosts.
+                    properties:
+                      maxInFlight:
+                        default: 1
+                        description: MaxInFlight is the number of new hosts provisioned
+                          at once.
+                        format: int32
+                        minimum: 1
+                        type: integer
+                    type: object
+                type: object
+              machineTemplate:
+                description: MachineTemplate describes the Machines created for each
+                  replica.
+                properties:
+                  metadata:
+                    description: ObjectMeta is propagated to the Machines in place.
+                    minProperties: 1
+                    properties:
+                      annotations:
+                        additionalProperties:
+                          type: string
+                        description: Annotations is an unstructured key value map
+                          stored with a resource that may be set by external tools.
+                        type: object
+                      labels:
+                        additionalProperties:
+                          type: string
+                        description: Labels is a map of string keys and values that
+                          can be used to organize and categorize objects.
+                        type: object
+                    type: object
+                  spec:
+                    description: Spec is the Machine configuration.
+                    properties:
+                      deletion:
+                        description: Deletion holds the timeouts applied when a Machine
+                          is deleted.
+                        minProperties: 1
+                        properties:
+                          nodeDeletionTimeoutSeconds:
+                            description: |-
+                              nodeDeletionTimeoutSeconds defines how long the controller will attempt to delete the Node that the Machine
+                              hosts after the Machine is marked for deletion. A duration of 0 will retry deletion indefinitely.
+                              Defaults to 10 seconds.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          nodeDrainTimeoutSeconds:
+                            description: |-
+                              nodeDrainTimeoutSeconds is the total amount of time that the controller will spend on draining a node.
+                              The default value is 0, meaning that the node can be drained without any time limitations.
+                              NOTE: nodeDrainTimeoutSeconds is different from `kubectl drain --timeout`
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          nodeVolumeDetachTimeoutSeconds:
+                            description: |-
+                              nodeVolumeDetachTimeoutSeconds is the total amount of time that the controller will spend on waiting for all volumes
+                              to be detached. The default value is 0, meaning that the volumes can be detached without any time limitations.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                        type: object
+                      infrastructureRef:
+                        description: |-
+                          InfrastructureRef is the infrastructure machine template cloned for each
+                          replica.
+                        properties:
+                          apiGroup:
+                            description: |-
+                              apiGroup is the group of the resource being referenced.
+                              apiGroup must be fully qualified domain name.
+                              The corresponding version for this reference will be looked up from the contract
+                              labels of the corresponding CRD of the resource being referenced.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                          kind:
+                            description: |-
+                              kind of the resource being referenced.
+                              kind must consist of alphanumeric characters or '-', start with an alphabetic character, and end with an alphanumeric character.
+                            maxLength: 63
+                            minLength: 1
+                            pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                            type: string
+                          name:
+                            description: |-
+                              name of the resource being referenced.
+                              name must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character.
+                            maxLength: 253
+                            minLength: 1
+                            pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                            type: string
+                        required:
+                        - apiGroup
+                        - kind
+                        - name
+                        type: object
+                    required:
+                    - infrastructureRef
+                    type: object
+                required:
+                - spec
+                type: object
+              replicas:
+                default: 3
+                description: |-
+                  Replicas is the number of control plane Machines. It is a pointer so that an
+                  explicit 0 survives serialization instead of being defaulted.
+                format: int32
+                minimum: 0
+                type: integer
+              version:
+                description: |-
+                  Version is the Kubernetes version of the control plane, copied to each
+                  Machine's spec.version.
+                maxLength: 256
+                minLength: 1
+                pattern: ^v\d+\.\d+\.\d+([-+].*)?$
+                type: string
+            required:
+            - machineTemplate
+            - version
             type: object
           status:
             description: NVKEControlPlaneStatus is the observed state of an NVKEControlPlane.
             properties:
+              availableReplicas:
+                description: AvailableReplicas is the number of control plane Machines
+                  that are available.
+                format: int32
+                type: integer
               conditions:
                 description: Conditions describes the current state of the control
                   plane.
@@ -116,12 +272,56 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              externalManagedControlPlane:
+                description: |-
+                  ExternalManagedControlPlane is true when the control plane hosts do not
+                  register Node objects in the cluster, as with a standalone kubelet. Cluster
+                  API reads it to skip the control plane node logic.
+                type: boolean
+              initialization:
+                description: Initialization reports the Cluster API contract's initialization
+                  signal.
+                minProperties: 1
+                properties:
+                  controlPlaneInitialized:
+                    description: ControlPlaneInitialized is true once the control
+                      plane can accept requests.
+                    type: boolean
+                type: object
               observedGeneration:
                 description: ObservedGeneration is the generation last observed by
                   a reconciler.
                 format: int64
                 minimum: 0
                 type: integer
+              readyReplicas:
+                description: ReadyReplicas is the number of control plane Machines
+                  that are ready.
+                format: int32
+                type: integer
+              replicas:
+                description: Replicas is the number of non-terminated control plane
+                  Machines.
+                format: int32
+                type: integer
+              selector:
+                description: |-
+                  Selector is the label selector, in string form, that matches the control
+                  plane Machines. The scale subresource reads it.
+                maxLength: 4096
+                minLength: 1
+                type: string
+              upToDateReplicas:
+                description: UpToDateReplicas is the number of control plane Machines
+                  that match the spec.
+                format: int32
+                type: integer
+              version:
+                description: Version is the lowest Kubernetes version among the control
+                  plane Machines.
+                maxLength: 256
+                minLength: 1
+                type: string
             type: object
         required:
         - spec
@@ -129,4 +329,8 @@ spec:
     served: true
     storage: true
     subresources:
+      scale:
+        labelSelectorPath: .status.selector
+        specReplicasPath: .spec.replicas
+        statusReplicasPath: .status.replicas
       status: {}
