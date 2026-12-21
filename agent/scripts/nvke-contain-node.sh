@@ -66,17 +66,22 @@ contain_kubelet() {
 	# between the link and the remove, so finish the removal; a different file stays.
 	if [ -f "$kubelet_unit_file" ] && [ ! -L "$kubelet_unit_file" ]; then
 		# shellcheck disable=SC3013 # -ef is in dash, bash and busybox
-		if ln "$kubelet_unit_file" "$kubelet_unit_file.nvke-contained" >/dev/null 2>&1 ||
-			[ "$kubelet_unit_file" -ef "$kubelet_unit_file.nvke-contained" ]; then
+		if ln "$kubelet_unit_file" "$kubelet_unit_file.nvke-contained" >/dev/null 2>&1; then
+			rm -f "$kubelet_unit_file"
+		elif [ "$kubelet_unit_file" -ef "$kubelet_unit_file.nvke-contained" ] &&
+			[ -f "$kubelet_unit_file" ] && [ ! -L "$kubelet_unit_file" ]; then
+			# An overlapping run may have masked the unit since the first look; the
+			# re-check keeps this from removing a mask.
 			rm -f "$kubelet_unit_file"
 		fi
 	fi
-	systemctl mask "$kubelet_unit" >/dev/null 2>&1 || true
 
 	enabled=
 	active=
 	i=1
 	while [ "$i" -le "$attempts" ]; do
+		# Every attempt, so a mask that failed or went missing is put back.
+		systemctl mask "$kubelet_unit" >/dev/null 2>&1 || true
 		systemctl kill --kill-whom=all --signal=SIGKILL "$kubelet_unit" >/dev/null 2>&1 || true
 
 		# These exit non-zero for the states looked for, so only the output is read.

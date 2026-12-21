@@ -85,10 +85,11 @@ func (s *NodeAgentServer) containKubelet(ctx context.Context, runner nvkeutils.C
 	step := &pb.ContainNodeStep{Name: containStepKubelet}
 
 	s.parkKubeletUnit(ctx)
-	bestEffort(ctx, runner, "systemctl", "mask", kubeletServiceName)
 
 	var enabledState, activeState string
 	for attempt := 1; attempt <= containAttempts; attempt++ {
+		// Every attempt, so a mask that failed or went missing is put back.
+		bestEffort(ctx, runner, "systemctl", "mask", kubeletServiceName)
 		bestEffort(ctx, runner, "systemctl", "kill", "--kill-whom=all", "--signal=SIGKILL", kubeletServiceName)
 
 		enabledState = systemctlState(runner, "is-enabled", kubeletServiceName)
@@ -126,8 +127,14 @@ func (s *NodeAgentServer) parkKubeletUnit(ctx context.Context) {
 	if err := os.Link(path, backup); err != nil {
 		// A run that stopped between the link and the remove left both names on one
 		// file: finish its removal. A backup that is a different file stays untouched.
-		if saved, statErr := os.Lstat(backup); statErr != nil || !os.SameFile(info, saved) {
+		saved, statErr := os.Lstat(backup)
+		if statErr != nil || !os.SameFile(info, saved) {
 			slog.WarnContext(ctx, "could not save the kubelet unit before masking it", "path", path, "err", err)
+			return
+		}
+		// An overlapping call may have parked and masked the unit since the first look:
+		// never remove a mask.
+		if now, nowErr := os.Lstat(path); nowErr != nil || !now.Mode().IsRegular() || !os.SameFile(now, saved) {
 			return
 		}
 	}

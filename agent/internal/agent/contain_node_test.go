@@ -36,6 +36,8 @@ type containRunner struct {
 	// unitFile is where the kubelet unit lives; like systemd, mask fails while a
 	// regular file is there.
 	unitFile string
+	// maskFailures is how many systemctl mask calls fail before one succeeds.
+	maskFailures int
 
 	containers map[string][]string
 	survivors  map[string]bool
@@ -67,6 +69,10 @@ func (r *containRunner) Run(name string, args []string, _ *nvkeutils.CommandOpti
 	r.record(name, args)
 	switch {
 	case name == "systemctl" && len(args) > 0 && args[0] == "mask":
+		if r.maskFailures > 0 {
+			r.maskFailures--
+			return nil, errors.New("Failed to mask unit")
+		}
 		if info, err := os.Lstat(r.unitFile); r.unitFile != "" && err == nil && info.Mode().IsRegular() {
 			return nil, errors.New("Failed to mask unit: File '" + r.unitFile + "' already exists")
 		}
@@ -450,4 +456,18 @@ func TestContainNodeFinishesAnInterruptedParking(t *testing.T) {
 	saved, err := os.ReadFile(unit + containedUnitSuffix)
 	require.NoError(t, err)
 	assert.Equal(t, "[Unit]\n", string(saved), "the saved copy survives")
+}
+
+// A mask that failed, or that an overlapping call removed, is put back by the next
+// attempt, so the node ends masked instead of reporting a stale result.
+func TestContainNodePutsBackAMaskThatFailed(t *testing.T) {
+	fastContain(t)
+	runner := newContainRunner()
+	runner.maskFailures = 1
+	server := containTestServer(t, WorkerRole, runner)
+
+	response, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
+
+	require.NoError(t, err)
+	assert.True(t, response.GetContained(), "%v", response.GetSteps())
 }

@@ -28,6 +28,8 @@ const systemctlStub = `#!/bin/sh
 echo "systemctl $*" >> "$STUB_DIR/calls"
 case $1 in
 mask)
+	# A mask that fails once, then works.
+	if [ -f "$STUB_DIR/mask-fails-once" ]; then rm "$STUB_DIR/mask-fails-once"; exit 1; fi
 	# Like systemd, refuse to replace a regular file where the unit lives.
 	if [ -f "$NVKE_CONTAIN_KUBELET_UNIT_FILE" ] && [ ! -L "$NVKE_CONTAIN_KUBELET_UNIT_FILE" ]; then
 		echo "Failed to mask unit: File '$NVKE_CONTAIN_KUBELET_UNIT_FILE' already exists" >&2
@@ -390,4 +392,16 @@ func TestContainRemoteKillsATransportThatIgnoresTerm(t *testing.T) {
 	assert.Equal(t, 1, rc, out)
 	assert.Regexp(t, `stubborn-b\s+TIMED OUT`, out)
 	assert.Less(t, time.Since(start), 25*time.Second, "the run waited for a transport that ignores SIGTERM")
+}
+
+// A mask that failed, or that an overlapping run removed, is put back by the next
+// attempt, so the node ends masked instead of reporting a stale result.
+func TestContainNodeScriptPutsBackAMaskThatFailed(t *testing.T) {
+	f := newContainFixture(t)
+	f.write("mask-fails-once", "")
+
+	out, rc := f.run("sh", nodeScriptPath)
+
+	assert.Equal(t, 0, rc, out)
+	assert.Contains(t, out, "kubelet\tverified")
 }
