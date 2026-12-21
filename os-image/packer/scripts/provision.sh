@@ -194,8 +194,17 @@ if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
   nvke_closure=(nvke-node-base ${nvke_roots[@]+"${nvke_roots[@]}"})
   # Every package is auto, so only the base and the roots survive the autoremove.
   dpkg-query -W -f='${Package}\n' | sudo xargs apt-mark auto >/dev/null
+  # The build disk is small and each install below can bring a second kernel, so
+  # empty apt's download cache before every one: it holds the previous install's
+  # debs, which nothing needs again. The df lines show the room each one had.
+  df -h / /var/cache/apt/archives
+  sudo apt-get clean
   sudo env DEBIAN_FRONTEND=noninteractive NKE_AGENT_SKIP_START=1 apt-get install -y --allow-downgrades doca-openvswitch-switch
+  sudo apt-get clean
+  df -h / /var/cache/apt/archives
   sudo env DEBIAN_FRONTEND=noninteractive NKE_AGENT_SKIP_START=1 apt-get install -y --allow-downgrades "${nvke_closure[@]}"
+  sudo apt-get clean
+  df -h /
   # An install marks a new package manual but leaves an upgraded one auto.
   sudo apt-mark manual "${nvke_closure[@]}" doca-openvswitch-switch >/dev/null
   build_packages=()
