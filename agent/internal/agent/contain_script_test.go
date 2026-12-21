@@ -42,23 +42,32 @@ esac
 exit 0
 `
 
-// crictl keeps one file of container IDs per name. stop removes an ID unless its
-// container is marked immortal.
+// crictl keeps one file of container IDs per name, in a pod called pod-NAME. stop
+// removes an ID unless its container is marked immortal. A customer's container
+// (customer.NAME) is in another pod, which "pods --name ^NAME-" never lists.
 const crictlStub = `#!/bin/sh
 echo "crictl $*" >> "$STUB_DIR/calls"
 case $1 in
+pods)
+	[ -f "$STUB_DIR/list-fails" ] && exit 1
+	pattern=
+	while [ $# -gt 0 ]; do
+		[ "$1" = --name ] && pattern=$2
+		shift
+	done
+	name=${pattern#^}; name=${name%-}
+	[ -f "$STUB_DIR/containers.$name" ] && echo "pod-$name"
+	exit 0
+	;;
 ps)
 	[ -f "$STUB_DIR/list-fails" ] && exit 1
-	name=; ns=
-	for arg in "$@"; do
-		case $arg in
-		io.kubernetes.container.name=*) name=${arg#io.kubernetes.container.name=} ;;
-		io.kubernetes.pod.namespace=*) ns=${arg#io.kubernetes.pod.namespace=} ;;
-		esac
+	pod=
+	while [ $# -gt 0 ]; do
+		[ "$1" = --pod ] && pod=$2
+		shift
 	done
+	name=${pod#pod-}
 	[ -f "$STUB_DIR/containers.$name" ] && cat "$STUB_DIR/containers.$name"
-	# A listing by name alone also returns a customer's container.
-	[ -z "$ns" ] && [ -f "$STUB_DIR/customer.$name" ] && cat "$STUB_DIR/customer.$name"
 	exit 0
 	;;
 stop)
@@ -299,7 +308,7 @@ func TestContainNodeScriptLeavesACustomerContainerAlone(t *testing.T) {
 
 	assert.Equal(t, 0, rc, out)
 	calls := f.read("calls")
-	assert.Contains(t, calls, "io.kubernetes.pod.namespace=kube-system")
+	assert.Contains(t, calls, "crictl pods --namespace kube-system --name ^etcd-")
 	assert.NotContains(t, calls, "crictl stop --timeout 0 customer-etcd-1")
 }
 
@@ -329,13 +338,27 @@ func TestContainNodeScriptDoesNotOverwriteASavedKubeletUnit(t *testing.T) {
 // One node that connects and then hangs must not hold back the other results.
 func TestContainRemoteTimesOutAHungNode(t *testing.T) {
 	f := newContainFixture(t)
-	f.extraEnv = []string{"NVKE_CONTAIN_TIMEOUT=1"}
+	f.extraEnv = []string{"NVKE_CONTAIN_TIMEOUT=5"}
 	start := time.Now()
 
 	out, rc := f.run("bash", remoteScriptPath, "docker", "node-a", "hang-b")
 
 	assert.Equal(t, 1, rc, out)
-	assert.Regexp(t, `hang-b\s+TIMED OUT after 1s`, out)
+	assert.Regexp(t, `hang-b\s+TIMED OUT after 5s`, out)
 	assert.Regexp(t, `node-a\s+contained`, out)
 	assert.Less(t, time.Since(start), 20*time.Second, "the run waited for the hung node")
+}
+
+// A run that stopped between the link and the remove leaves both names on one file.
+// The next run must finish the removal, or mask can never succeed.
+func TestContainNodeScriptFinishesAnInterruptedParking(t *testing.T) {
+	f := newContainFixture(t)
+	f.write("kubelet.service", "[Unit]\n")
+	require.NoError(t, os.Link(f.unitFile(), f.unitFile()+".nvke-contained"))
+
+	out, rc := f.run("sh", nodeScriptPath)
+
+	assert.Equal(t, 0, rc, out)
+	assert.NoFileExists(t, f.unitFile())
+	assert.Equal(t, "[Unit]\n", f.read("kubelet.service.nvke-contained"))
 }

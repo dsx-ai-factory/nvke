@@ -122,9 +122,14 @@ func (s *NodeAgentServer) parkKubeletUnit(ctx context.Context) {
 	if err != nil || !info.Mode().IsRegular() {
 		return
 	}
-	if err := os.Link(path, path+containedUnitSuffix); err != nil {
-		slog.WarnContext(ctx, "could not save the kubelet unit before masking it", "path", path, "err", err)
-		return
+	backup := path + containedUnitSuffix
+	if err := os.Link(path, backup); err != nil {
+		// A run that stopped between the link and the remove left both names on one
+		// file: finish its removal. A backup that is a different file stays untouched.
+		if saved, statErr := os.Lstat(backup); statErr != nil || !os.SameFile(info, saved) {
+			slog.WarnContext(ctx, "could not save the kubelet unit before masking it", "path", path, "err", err)
+			return
+		}
 	}
 	if err := os.Remove(path); err != nil {
 		slog.WarnContext(ctx, "could not remove the kubelet unit after saving it", "path", path, "err", err)

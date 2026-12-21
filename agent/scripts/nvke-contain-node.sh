@@ -48,12 +48,26 @@ report() {
 	fi
 }
 
+# list_container_ids prints the running containers named $1 in kubeadm's static
+# pods: pods in kube-system named "$1-<node>". A customer pod can have a container
+# with the same name, and containment must not kill it. Fails if the runtime cannot
+# be listed.
+list_container_ids() {
+	pods=$(crictl pods --namespace kube-system --name "^$1-" -q) || return 1
+	for pod in $pods; do
+		crictl ps --pod "$pod" --name "^$1\$" -q || return 1
+	done
+}
+
 contain_kubelet() {
 	# mask will not replace a regular file, and --force would destroy the only copy.
 	# A hard link fails if the backup exists, so an overlapping run cannot overwrite
-	# it the way mv would.
+	# it the way mv would. A backup that is the same file means an earlier run stopped
+	# between the link and the remove, so finish the removal; a different file stays.
 	if [ -f "$kubelet_unit_file" ] && [ ! -L "$kubelet_unit_file" ]; then
-		if ln "$kubelet_unit_file" "$kubelet_unit_file.nvke-contained" >/dev/null 2>&1; then
+		# shellcheck disable=SC3013 # -ef is in dash, bash and busybox
+		if ln "$kubelet_unit_file" "$kubelet_unit_file.nvke-contained" >/dev/null 2>&1 ||
+			[ "$kubelet_unit_file" -ef "$kubelet_unit_file.nvke-contained" ]; then
 			rm -f "$kubelet_unit_file"
 		fi
 	fi
@@ -96,7 +110,7 @@ contain_container() {
 	i=1
 	while [ "$i" -le "$attempts" ]; do
 		# A failed listing is not an empty one.
-		if ! ids=$(crictl ps --label "io.kubernetes.container.name=$name" --label io.kubernetes.pod.namespace=kube-system -q 2>/dev/null); then
+		if ! ids=$(list_container_ids "$name" 2>/dev/null); then
 			ids=
 			listed=false
 		else
@@ -114,7 +128,7 @@ contain_container() {
 	done
 
 	# The last attempt ends in a kill, so look once more.
-	if ids=$(crictl ps --label "io.kubernetes.container.name=$name" --label io.kubernetes.pod.namespace=kube-system -q 2>/dev/null) && [ -z "$ids" ]; then
+	if ids=$(list_container_ids "$name" 2>/dev/null) && [ -z "$ids" ]; then
 		report "$name" verified
 		return
 	fi

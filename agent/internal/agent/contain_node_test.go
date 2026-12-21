@@ -426,3 +426,28 @@ func TestContainNodeDoesNotOverwriteASavedKubeletUnit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "original", string(saved))
 }
+
+// A run that stopped between the link and the remove leaves both names on one
+// file. The next run must finish the removal, or mask can never succeed.
+func TestContainNodeFinishesAnInterruptedParking(t *testing.T) {
+	fastContain(t)
+	root := t.TempDir()
+	unit := filepath.Join(root, kubeletUnitPath)
+	require.NoError(t, os.MkdirAll(filepath.Dir(unit), 0o755))
+	require.NoError(t, os.WriteFile(unit, []byte("[Unit]\n"), 0o644))
+	require.NoError(t, os.Link(unit, unit+containedUnitSuffix))
+	runner := newContainRunner()
+	runner.unitFile = unit
+	server := containTestServer(t, WorkerRole, runner)
+	server.RootPath = root
+
+	response, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
+
+	require.NoError(t, err)
+	assert.True(t, response.GetContained(), "%v", response.GetSteps())
+	_, statErr := os.Lstat(unit)
+	assert.True(t, errors.Is(statErr, os.ErrNotExist), "the regular unit is removed so mask can proceed")
+	saved, err := os.ReadFile(unit + containedUnitSuffix)
+	require.NoError(t, err)
+	assert.Equal(t, "[Unit]\n", string(saved), "the saved copy survives")
+}
