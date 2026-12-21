@@ -131,6 +131,10 @@ type bootstrapSiteOptions struct {
 	// cluster. Nil builds it from the kubeconfig of that cluster; tests replace it.
 	bootstrapKubeClient func(kubeconfigPath string) (kubernetes.Interface, error)
 
+	// deployManagementPlane overrides the deploy of the management-plane bundle
+	// on the site cluster. Nil uses nvkedeploy.BundleDeployer.Deploy.
+	deployManagementPlane func(context.Context, nvkedeploy.BundleDeployer) error
+
 	// lookPath finds the host binaries the command requires. Nil uses exec.LookPath; tests replace it.
 	lookPath func(string) (string, error)
 
@@ -739,6 +743,20 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	}
 	if err := makeControlPlaneSchedulable(ctx, inv, kubeconfigPath, opts, logger); err != nil {
 		return err
+	}
+
+	// Step 5: deploy the management-plane bundle on the site cluster, when one is selected.
+	if managementPlaneBundle, ok := bundles[installmanifest.ManagementPlaneBundle]; ok {
+		logger.Info("deploying the management-plane bundle onto the site cluster", "cluster", inv.ClusterName, "kubeconfig", kubeconfigPath)
+		siteNVKEDeployer := nvkedeploy.BundleDeployer{Bundle: managementPlaneBundle, Kubeconfig: kubeconfigPath, Diagnostics: os.Stderr}
+		deploy := siteNVKEDeployer.Deploy
+		if opts.deployManagementPlane != nil {
+			deploy = func(ctx context.Context) error { return opts.deployManagementPlane(ctx, siteNVKEDeployer) }
+		}
+		if err := deploy(ctx); err != nil {
+			return &recoveryError{fmt.Errorf("deploying the management-plane bundle: %w; site cluster %q is up and its kubeconfig is at %s",
+				err, inv.ClusterName, kubeconfigPath)}
+		}
 	}
 
 	// Nico mode does not list the allocated nodes here; kubectl get nodes shows them.
