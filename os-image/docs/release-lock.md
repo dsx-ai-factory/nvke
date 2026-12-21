@@ -247,7 +247,7 @@ spec edit never drags in upstream churn.
 
 | Exit | Code | When |
 |---|---|---|
-| 41 | `LOCK-STALE` | `--check` found a difference |
+| 41 | `LOCK-STALE` | `--check` found a difference, or publish found a deb of ours with a locked Ubuntu name; either way, relock |
 | 42 | `SNAPSHOT-EXPIRED` | The snapshot is gone |
 | 43 | `LOCK-UNRESOLVABLE` | apt cannot satisfy an (arch, layout) or a stream |
 | 44 | `LOCK-SCHEMA` | The lock is malformed, has an unknown major version, or a committed lock is sealed |

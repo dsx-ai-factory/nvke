@@ -102,7 +102,9 @@ func locked(ctx context.Context, deps Deps, log *slog.Logger, opts Options, ours
 		if e.Component == catalog.Component {
 			continue
 		}
-		// reprepro would refuse a repeated name too, but not naming the entries.
+		// entries is the lock's list for opts.Arch, so a name locked once per
+		// architecture is not a repeat. reprepro would refuse one too, but not
+		// naming the entries.
 		if prev, dup := listed[e.Name]; dup {
 			return nil, fmt.Errorf("%w: the lock lists %s twice for %s: %s %s (%s) and %s %s (%s)", aptrepo.ErrInvalidInput,
 				e.Name, opts.Arch, prev.Arch, prev.Version, prev.Origin, e.Arch, e.Version, e.Origin)
@@ -277,15 +279,12 @@ func download(ctx context.Context, client *http.Client, stall time.Duration, url
 	timer.Reset(stall)
 	switch resp.StatusCode {
 	case http.StatusOK:
-	case http.StatusRequestTimeout, http.StatusTooManyRequests:
-		return true, fmt.Errorf("%w: the archive answers %s", ErrUnavailable, resp.Status)
-	default:
-		if resp.StatusCode >= 500 {
-			return true, fmt.Errorf("%w: the archive answers %s", ErrUnavailable, resp.Status)
-		}
-		// 404 or 410 is a snapshot without what the lock names; 401 or 403 will
-		// not pass on a retry either.
+	case http.StatusNotFound, http.StatusGone:
+		// The snapshot does not hold what the lock names.
 		return false, fmt.Errorf("%w: the archive answers %s", aptrepo.ErrInvalidInput, resp.Status)
+	default:
+		// Anything else, a CDN's brief 403 included, may pass on a retry.
+		return true, fmt.Errorf("%w: the archive answers %s", ErrUnavailable, resp.Status)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".fetch-")
 	if err != nil {

@@ -651,6 +651,17 @@ func TestPublishErrors(t *testing.T) {
 
 // lockYAML is a lock that lists the fixture's amd64 main debs and one Ubuntu
 // package, bash, served from archive with the given sha256.
+// staleLockYAML is lockYAML with spire-agent, which our debs hold, locked from
+// Ubuntu; it fails if lockYAML no longer has the entry it replaces.
+func staleLockYAML(t *testing.T, archive, sum string) string {
+	t.Helper()
+	lock := lockYAML(archive, sum)
+	ours := "{name: spire-agent, arch: amd64, origin: lock/spire-agent}"
+	require.Contains(t, lock, ours)
+	return strings.Replace(lock, ours,
+		`{name: spire-agent, arch: amd64, version: "1", origin: ubuntu, size: 1, sha256: "`+sum+`", filename: pool/spire-agent.deb}`, 1)
+}
+
 func lockYAML(archive, sum string) string {
 	return `apiVersion: nvke.dev/v1
 kind: Lock
@@ -688,12 +699,7 @@ func TestPublishLock(t *testing.T) {
 	}{
 		{name: "the locked set", lock: lockYAML(srv.URL, good)},
 		{name: "a checksum mismatch", lock: lockYAML(srv.URL, strings.Repeat("0", 64)), wantExit: 47, wantCode: "NVKE-OS-E-CHECKSUM"},
-		{
-			name: "a stale lock",
-			lock: strings.Replace(lockYAML(srv.URL, good), "{name: spire-agent, arch: amd64, origin: lock/spire-agent}",
-				`{name: spire-agent, arch: amd64, version: "1", origin: ubuntu, size: 1, sha256: "`+good+`", filename: pool/spire-agent.deb}`, 1),
-			wantExit: 41, wantCode: "NVKE-OS-E-LOCK-STALE",
-		},
+		{name: "a stale lock", lock: staleLockYAML(t, srv.URL, good), wantExit: 41, wantCode: "NVKE-OS-E-LOCK-STALE"},
 		{name: "a missing lock", wantExit: 48, wantCode: "NVKE-OS-E-INPUT-MISSING"},
 		{name: "a lock of another kind", lock: "apiVersion: nvke.dev/v1\nkind: Release\n", wantExit: 44, wantCode: "NVKE-OS-E-LOCK-SCHEMA"},
 		{name: "an Ubuntu entry without a sha256", lock: lockYAML(srv.URL, ""), wantExit: 44, wantCode: "NVKE-OS-E-LOCK-SCHEMA"},
