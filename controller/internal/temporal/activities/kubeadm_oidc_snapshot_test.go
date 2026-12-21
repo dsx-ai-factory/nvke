@@ -296,6 +296,8 @@ func snapshotCluster() db.Cluster {
 		ServiceCIDR:       "10.96.0.0/12",
 		OIDCAuthEnabled:   true,
 		ProviderType:      db.ProviderTypeNico,
+		// Legacy, so these snapshots keep the --certificate-key join path.
+		SharedMaterialMode: db.SharedMaterialModeLegacy,
 	}
 }
 

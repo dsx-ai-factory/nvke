@@ -45,6 +45,7 @@ type options struct {
 	nodeAgentClient                  agent.Client
 	authorize                        api.StrictMiddlewareFunc
 	pki                              *controllerconfig.PKIConfig
+	sharedMaterialDefaultMode        db.SharedMaterialMode
 }
 
 // WithFleetOIDC sets the nvke-controller-config OIDC section new clusters are pinned from.
@@ -56,6 +57,12 @@ func WithFleetOIDC(oidc *controllerconfig.OIDCConfig) Option {
 // Existing Calico clusters stay manageable either way. The default is false.
 func WithAllowLegacyCalicoClusterCreation(allow bool) Option {
 	return func(o *options) { o.allowLegacyCalicoClusterCreation = allow }
+}
+
+// WithSharedMaterialDefaultMode sets the mode a cluster create with no
+// sharedMaterialMode stores: sealed or legacy. The default is sealed.
+func WithSharedMaterialDefaultMode(mode db.SharedMaterialMode) Option {
+	return func(o *options) { o.sharedMaterialDefaultMode = mode }
 }
 
 // WithNodeAgentClient sets the node-agent client handlers use to read live node
@@ -316,6 +323,7 @@ func NewServerImpl(
 	clusterService.machineAllowlistedAnnotationKeys = cfg.MachineMetadataAllowlistedAnnotationKeys
 	clusterService.fleetOIDC = o.fleetOIDC
 	clusterService.nodeAgentClient = o.nodeAgentClient
+	clusterService.sharedMaterialDefaultMode = o.sharedMaterialDefaultMode
 	clusterService.allowControlPlaneWithoutVIP = cfg.AllowControlPlaneWithoutVIP
 	clusterService.releaseReader = k8sReader
 	clusterService.k8sClient = k8sReader
