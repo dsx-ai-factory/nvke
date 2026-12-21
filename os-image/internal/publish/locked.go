@@ -29,6 +29,9 @@ import (
 // ErrChecksum is a deb whose size or sha256 is not the lock's.
 var ErrChecksum = errors.New("deb does not match the lock")
 
+// ErrStaleLock is a lock that no longer matches the debs it is published with.
+var ErrStaleLock = errors.New("the lock is stale")
+
 // ErrUnavailable is an archive that stayed unreachable after every retry.
 var ErrUnavailable = errors.New("archive unavailable")
 
@@ -91,7 +94,7 @@ func locked(ctx context.Context, deps Deps, log *slog.Logger, opts Options, ours
 		}
 		byName[d.Package] = d
 	}
-	listed := map[string]bool{}
+	listed := map[string]release.LockedPackage{}
 	var main []aptrepo.Deb
 	var fetch []release.LockedPackage
 	for _, e := range entries {
@@ -99,12 +102,19 @@ func locked(ctx context.Context, deps Deps, log *slog.Logger, opts Options, ours
 		if e.Component == catalog.Component {
 			continue
 		}
-		listed[e.Name] = true
+		// entries is the lock's list for opts.Arch, so a name locked once per
+		// architecture is not a repeat. reprepro would refuse one too, but not
+		// naming the entries.
+		if prev, dup := listed[e.Name]; dup {
+			return nil, fmt.Errorf("%w: the lock lists %s twice for %s: %s %s (%s) and %s %s (%s)", aptrepo.ErrInvalidInput,
+				e.Name, opts.Arch, prev.Arch, prev.Version, prev.Origin, e.Arch, e.Version, e.Origin)
+		}
+		listed[e.Name] = e
 		d, have := byName[e.Name]
 		switch {
 		case have && e.Origin == ubuntuOrigin:
 			// The rendered base pins Ubuntu's version, which our deb would not meet.
-			return nil, fmt.Errorf("%w: %s holds %s, which the lock takes from Ubuntu; run nvke-os lock", ErrChecksum, d.Path, e.Name)
+			return nil, fmt.Errorf("%w: %s holds %s, which the lock takes from Ubuntu; run nvke-os lock", ErrStaleLock, d.Path, e.Name)
 		case have:
 			if err := matchLock(d, e); err != nil {
 				return nil, err
@@ -118,7 +128,7 @@ func locked(ctx context.Context, deps Deps, log *slog.Logger, opts Options, ours
 		}
 	}
 	for _, d := range ours {
-		if !listed[d.Package] {
+		if _, ok := listed[d.Package]; !ok {
 			log.InfoContext(ctx, "leaving out a deb the lock does not list", "package", d.Package)
 		}
 	}
@@ -273,6 +283,7 @@ func download(ctx context.Context, client *http.Client, stall time.Duration, url
 		// The snapshot does not hold what the lock names.
 		return false, fmt.Errorf("%w: the archive answers %s", aptrepo.ErrInvalidInput, resp.Status)
 	default:
+		// Anything else, a CDN's brief 403 included, may pass on a retry.
 		return true, fmt.Errorf("%w: the archive answers %s", ErrUnavailable, resp.Status)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".fetch-")

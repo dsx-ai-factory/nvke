@@ -242,12 +242,12 @@ Steps 3 and 4 still cover every architecture.
 `nvke-os lock` keeps the pinned snapshot. Only `--snapshot <id>` moves it, so a
 spec edit never drags in upstream churn.
 
-**Exit codes (41–48).** 40 is publish's `REPOSITORY`, and 47 is publish's
-too.
+**Exit codes (41–48).** 40 is publish's `REPOSITORY` and 47 is publish's
+`CHECKSUM`. Publish also uses 41 for a deb of ours with a locked Ubuntu name.
 
 | Exit | Code | When |
 |---|---|---|
-| 41 | `LOCK-STALE` | `--check` found a difference |
+| 41 | `LOCK-STALE` | `--check` found a difference, or publish found a deb of ours with a locked Ubuntu name; either way, relock |
 | 42 | `SNAPSHOT-EXPIRED` | The snapshot is gone |
 | 43 | `LOCK-UNRESOLVABLE` | apt cannot satisfy an (arch, layout) or a stream |
 | 44 | `LOCK-SCHEMA` | The lock is malformed, has an unknown major version, or a committed lock is sealed |

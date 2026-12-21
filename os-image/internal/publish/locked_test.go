@@ -186,6 +186,19 @@ func TestPublishLockedSet(t *testing.T) {
 	}
 }
 
+func TestPublishLockedOncePerArch(t *testing.T) {
+	a := newArchive(t, "bash")
+	bash := a.ubuntu("bash")
+	l := lockOf(a, append(slices.Clone(ours), bash)...)
+	other := bash
+	other.Arch = "arm64"
+	l.Packages["arm64"] = []release.LockedPackage{other}
+
+	_, _, err := lockedRun(t, l, "")
+
+	require.NoError(t, err, "a name locked once for each architecture is not a repeat")
+}
+
 func TestPublishLockedFailures(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -250,7 +263,26 @@ func TestPublishLockedFailures(t *testing.T) {
 				}
 				return e
 			},
-			wantErr: publish.ErrChecksum,
+			wantErr: publish.ErrStaleLock,
+		},
+		{
+			name: "one Ubuntu package locked twice",
+			edit: func(_ *archive, bash *release.LockedPackage, e []release.LockedPackage) []release.LockedPackage {
+				again := *bash
+				again.Arch = "all"
+				return append(e, again)
+			},
+			wantErr: aptrepo.ErrInvalidInput,
+		},
+		{
+			name:    "archive refuses access for a while",
+			fail:    func(string, int) int { return http.StatusForbidden },
+			wantErr: publish.ErrUnavailable, hits: 4,
+		},
+		{
+			name:    "archive rate-limits",
+			fail:    func(string, int) int { return http.StatusTooManyRequests },
+			wantErr: publish.ErrUnavailable, hits: 4,
 		},
 		{
 			name:    "two debs of one package",
