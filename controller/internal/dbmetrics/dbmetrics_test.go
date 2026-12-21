@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
@@ -71,7 +72,6 @@ func (te *collectorTestEnv) createNodePool(ctx context.Context, t *testing.T, cl
 			InstanceTypeID: uuid.New(),
 			SSHKeyGroupIDs: []uuid.UUID{},
 			Release:        "test-os",
-			ConfigProfile:  "test-config",
 		},
 	}
 	created, err := te.database.CreateNodePool(ctx, &np)
@@ -87,10 +87,9 @@ func (te *collectorTestEnv) createNodeSet(ctx context.Context, t *testing.T, np 
 		SystemReservedMemory: "16Gi",
 		KubeReservedMemory:   "250Mi",
 		Nico: &db.NicoNodePoolProvider{
-			Release:       "test-os",
-			ConfigProfile: "test-config",
-			SubnetIDs:     []uuid.UUID{uuid.New()},
-			VpcPrefixIDs:  []uuid.UUID{uuid.New()},
+			Release:      "test-os",
+			SubnetIDs:    []uuid.UUID{uuid.New()},
+			VpcPrefixIDs: []uuid.UUID{uuid.New()},
 		},
 	}
 	created, err := te.database.CreateNodeSet(ctx, &ns)
@@ -183,17 +182,43 @@ func TestUnit_Collector_ClusterNodePoolNodeSetInfo(t *testing.T) {
 		require.NotNil(t, f)
 		require.Len(t, f.GetMetric(), 1)
 
-		labels := labelsAsMap(f.GetMetric()[0])
-		assert.Equal(t, "pool-a", labels["name"])
-		assert.Equal(t, "np-cluster", labels["tenant_cluster"])
-		assert.Equal(t, np.ID.String(), labels["id"])
-		assert.Equal(t, cluster.ID.String(), labels["cluster_id"])
 		nicoProvider, err := cluster.NicoProvider()
 		require.NoError(t, err)
-		assert.Equal(t, nicoProvider.OrgID, labels["org_id"])
-		assert.Equal(t, nicoProvider.SiteID.String(), labels["site_id"])
-		assert.Equal(t, nicoProvider.VpcID.String(), labels["vpc_id"])
-		assert.Equal(t, "250Mi", labels["kube_reserved_memory"])
+		assert.InDelta(t, 1, f.GetMetric()[0].GetGauge().GetValue(), 0)
+		assert.Equal(t, map[string]string{
+			"id":                          np.ID.String(),
+			"cluster_id":                  cluster.ID.String(),
+			"name":                        "pool-a",
+			"tenant_cluster":              "np-cluster",
+			"org_id":                      "test-org",
+			"site_id":                     nicoProvider.SiteID.String(),
+			"vpc_id":                      nicoProvider.VpcID.String(),
+			"node_name_prefix":            "n",
+			"subnet_ids":                  np.Nico.SubnetIDs[0].String(),
+			"vpc_prefix_ids":              np.Nico.VpcPrefixIDs[0].String(),
+			"instance_type_id":            np.Nico.InstanceTypeID.String(),
+			"description":                 "",
+			"infiniband_partition_id":     "",
+			"nvlink_logical_partition_id": "",
+			"ssh_key_group_ids":           "",
+			"release":                     "test-os",
+			"system_reserved_memory":      "16Gi",
+			"kube_reserved_memory":        "250Mi",
+			"control_plane":               "false",
+			"node_labels":                 "",
+			"status":                      "unknown",
+			"created_at":                  np.CreatedAt.UTC().Format(time.RFC3339),
+			"updated_at":                  np.UpdatedAt.UTC().Format(time.RFC3339),
+			"kubernetes_version":          "",
+			"desired_count":               "0",
+			"auto_provision_disabled":     "false",
+			"max_surge":                   "0",
+			"current_node_set_id":         "",
+			"auto_mode_disabled":          "false",
+			"recycle_budget":              "0",
+			"teleport_enabled":            "false",
+			"disk_selection_strategy":     "",
+		}, labelsAsMap(f.GetMetric()[0]))
 	})
 
 	t.Run("emits one nvke_controller_nodeset_info per node set with cluster and node pool names", func(t *testing.T) {
@@ -213,12 +238,24 @@ func TestUnit_Collector_ClusterNodePoolNodeSetInfo(t *testing.T) {
 		require.NotNil(t, f)
 		require.Len(t, f.GetMetric(), 1)
 
-		labels := labelsAsMap(f.GetMetric()[0])
-		assert.Equal(t, "ns-cluster", labels["tenant_cluster"])
-		assert.Equal(t, "ns-pool", labels["node_pool_name"])
-		assert.Equal(t, ns.ID.String(), labels["id"])
-		assert.Equal(t, np.ID.String(), labels["node_pool_id"])
-		assert.Equal(t, "250Mi", labels["kube_reserved_memory"])
+		assert.InDelta(t, 1, f.GetMetric()[0].GetGauge().GetValue(), 0)
+		assert.Equal(t, map[string]string{
+			"tenant_cluster":          "ns-cluster",
+			"node_pool_name":          "ns-pool",
+			"id":                      ns.ID.String(),
+			"node_pool_id":            np.ID.String(),
+			"desired_count":           "0",
+			"release":                 "test-os",
+			"kubernetes_version":      "",
+			"system_reserved_memory":  "16Gi",
+			"kube_reserved_memory":    "250Mi",
+			"subnet_ids":              ns.Nico.SubnetIDs[0].String(),
+			"vpc_prefix_ids":          ns.Nico.VpcPrefixIDs[0].String(),
+			"created_at":              ns.CreatedAt.UTC().Format(time.RFC3339),
+			"updated_at":              ns.UpdatedAt.UTC().Format(time.RFC3339),
+			"teleport_enabled":        "false",
+			"disk_selection_strategy": "",
+		}, labelsAsMap(f.GetMetric()[0]))
 	})
 
 	t.Run("emits correct count of info metrics for multiple clusters pools and sets", func(t *testing.T) {
@@ -430,7 +467,7 @@ func TestUnit_Collector_NodeInfoIncludesControlPlaneNodes(t *testing.T) {
 	cpConfig, err := te.database.CreateControlPlaneConfiguration(ctx, &db.ControlPlaneConfiguration{
 		ClusterID: cluster.ID,
 		Config: db.ControlPlaneConfigSpec{
-			Nico: &db.NicoControlPlaneProvider{Release: "cp-os", ConfigProfile: "cp-config"},
+			Nico: &db.NicoControlPlaneProvider{Release: "cp-os"},
 		},
 	})
 	require.NoError(t, err)
@@ -442,6 +479,8 @@ func TestUnit_Collector_NodeInfoIncludesControlPlaneNodes(t *testing.T) {
 		NodeSetID:              ns.ID,
 		Name:                   "tenant-a-w-1",
 		IP:                     "10.0.0.10",
+		AgentVersion:           "v1.2.3",
+		SpiffeEnabled:          true,
 		SpireAttestationMethod: db.SpireAttestationMethodTPM,
 	}
 	worker.SetNico(db.NicoNodeProvider{ForgeMachineID: "fm-worker"})
@@ -455,6 +494,8 @@ func TestUnit_Collector_NodeInfoIncludesControlPlaneNodes(t *testing.T) {
 		ControlPlaneConfigurationID: cpConfig.ID,
 		Name:                        "tenant-a-cp-1",
 		IP:                          "10.0.0.20",
+		AgentVersion:                "v2.3.4",
+		SpiffeEnabled:               true,
 		SpireAttestationMethod:      db.SpireAttestationMethodTPM,
 	}
 	controlPlane.SetNico(db.NicoNodeProvider{ForgeMachineID: "fm-cp"})
@@ -472,52 +513,53 @@ func TestUnit_Collector_NodeInfoIncludesControlPlaneNodes(t *testing.T) {
 
 	byNode := map[string]map[string]string{}
 	for _, m := range nodeInfo.GetMetric() {
+		assert.InDelta(t, 1, m.GetGauge().GetValue(), 0)
 		labels := labelsAsMap(m)
 		byNode[labels["node"]] = labels
 	}
 	require.Len(t, byNode, 2)
 
-	tests := []struct {
-		name string
+	type parameters struct {
 		node string
 		want map[string]string
-	}{
-		{
-			name: "worker node keeps its node pool and node set labels",
+	}
+	tests := map[string]parameters{
+		"worker node keeps its node pool and node set labels": {
 			node: "tenant-a-w-1",
 			want: map[string]string{
 				"tenant_cluster":   "tenant-a",
 				"node_pool":        "workers",
 				"node_set_id":      ns.ID.String(),
+				"node":             "tenant-a-w-1",
 				"ip":               "10.0.0.10",
 				"control_plane":    "false",
 				"forge_machine_id": "fm-worker",
 				"release":          "test-os",
-				"config_profile":   "test-config",
+				"agent_version":    "v1.2.3",
+				"spiffe_enabled":   "true",
 			},
 		},
-		{
-			name: "control-plane node without a node pool takes release and profile from its configuration",
+		"control-plane node without a node pool takes release from its configuration": {
 			node: "tenant-a-cp-1",
 			want: map[string]string{
 				"tenant_cluster":   "tenant-a",
 				"node_pool":        "",
 				"node_set_id":      uuid.Nil.String(),
+				"node":             "tenant-a-cp-1",
 				"ip":               "10.0.0.20",
 				"control_plane":    "true",
 				"forge_machine_id": "fm-cp",
 				"release":          "cp-os",
-				"config_profile":   "cp-config",
+				"agent_version":    "v2.3.4",
+				"spiffe_enabled":   "true",
 			},
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			labels, ok := byNode[tt.node]
-			require.True(t, ok, "node %s missing from nvke_controller_node_info", tt.node)
-			for k, v := range tt.want {
-				assert.Equal(t, v, labels[k], "label %s", k)
-			}
+	for name, params := range tests {
+		t.Run(name, func(t *testing.T) {
+			labels, ok := byNode[params.node]
+			require.True(t, ok, "node %s missing from nvke_controller_node_info", params.node)
+			assert.Equal(t, params.want, labels)
 		})
 	}
 }

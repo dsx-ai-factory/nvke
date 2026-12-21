@@ -64,7 +64,6 @@ const (
 	labelNodePoolID        = "node_pool_id"
 	labelNodePoolName      = "node_pool_name"
 	labelRelease           = "release"
-	labelConfigProfile     = "config_profile"
 	labelKubernetesVersion = "kubernetes_version"
 	labelTeleportEnabled   = "teleport_enabled"
 	labelCreatedAt         = "created_at"
@@ -144,7 +143,6 @@ func NewCollector(logger *slog.Logger, db db.DB) *Collector {
 				"spiffe_enabled",
 				"forge_machine_id",
 				labelRelease,
-				labelConfigProfile,
 			},
 			nil,
 		),
@@ -189,7 +187,6 @@ func NewCollector(logger *slog.Logger, db db.DB) *Collector {
 				"nvlink_logical_partition_id",
 				"ssh_key_group_ids",
 				labelRelease,
-				labelConfigProfile,
 				"system_reserved_memory",
 				"kube_reserved_memory",
 				"control_plane",
@@ -220,7 +217,6 @@ func NewCollector(logger *slog.Logger, db db.DB) *Collector {
 				labelNodePoolID,
 				"desired_count",
 				labelRelease,
-				labelConfigProfile,
 				labelKubernetesVersion,
 				"system_reserved_memory",
 				"kube_reserved_memory",
@@ -364,7 +360,6 @@ func (c *Collector) collectNodeInfo(ctx context.Context, ch chan<- prometheus.Me
 			strconv.FormatBool(info.SpiffeEnabled),
 			info.ForgeMachineID,
 			info.Release,
-			info.ConfigProfile,
 		)
 	}
 }
@@ -471,7 +466,6 @@ func (c *Collector) emitNodePoolInfo(ch chan<- prometheus.Metric, ctx *clusterIn
 	nvLinkLogicalPartitionID := ""
 	sshKeyGroupIDs := ""
 	release := ""
-	configProfile := ""
 	diskSelectionStrategy := ""
 
 	if nicoNodePoolProvider, err := nodePool.NicoProvider(); err == nil {
@@ -482,7 +476,6 @@ func (c *Collector) emitNodePoolInfo(ch chan<- prometheus.Metric, ctx *clusterIn
 		nvLinkLogicalPartitionID = optionalUUID(nicoNodePoolProvider.NvLinkLogicalPartitionID)
 		sshKeyGroupIDs = uuidSliceToString(nicoNodePoolProvider.SSHKeyGroupIDs)
 		release = nicoNodePoolProvider.Release
-		configProfile = nicoNodePoolProvider.ConfigProfile
 		diskSelectionStrategy = string(nicoNodePoolProvider.DiskSelectionStrategy)
 	}
 
@@ -506,7 +499,6 @@ func (c *Collector) emitNodePoolInfo(ch chan<- prometheus.Metric, ctx *clusterIn
 		nvLinkLogicalPartitionID,
 		sshKeyGroupIDs,
 		release,
-		configProfile,
 		nodePool.SystemReservedMemory,
 		nodePool.KubeReservedMemory,
 		strconv.FormatBool(nodePool.ControlPlane),
@@ -530,14 +522,12 @@ func (c *Collector) emitNodeSetInfo(ch chan<- prometheus.Metric, ctx *nodeSetPar
 	subnetIDs := ""
 	vpcPrefixIDs := ""
 	release := ""
-	configProfile := ""
 	diskSelectionStrategy := ""
 
 	if nicoNodeSetProvider, err := nodeSet.NicoProvider(); err == nil {
 		subnetIDs = uuidSliceToString(nicoNodeSetProvider.SubnetIDs)
 		vpcPrefixIDs = uuidSliceToString(nicoNodeSetProvider.VpcPrefixIDs)
 		release = nicoNodeSetProvider.Release
-		configProfile = nicoNodeSetProvider.ConfigProfile
 		diskSelectionStrategy = string(nicoNodeSetProvider.DiskSelectionStrategy)
 	}
 
@@ -551,7 +541,6 @@ func (c *Collector) emitNodeSetInfo(ch chan<- prometheus.Metric, ctx *nodeSetPar
 		nodeSet.NodePoolID.String(),
 		strconv.Itoa(nodeSet.DesiredCount),
 		release,
-		configProfile,
 		nodeSet.KubernetesVersion,
 		nodeSet.SystemReservedMemory,
 		nodeSet.KubeReservedMemory,
