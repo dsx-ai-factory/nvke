@@ -197,6 +197,10 @@ if [[ "${INSTALL_FROM_SUITE:-0}" == 1 ]]; then
   sudo env DEBIAN_FRONTEND=noninteractive NKE_AGENT_SKIP_START=1 apt-get install -y --allow-downgrades "${nvke_closure[@]}"
   # An install marks a new package manual but leaves an upgraded one auto.
   sudo apt-mark manual "${nvke_closure[@]}" doca-openvswitch-switch >/dev/null
+  # The install keeps a dependency the installer put in at a newer version than
+  # the lock's; under the 1001 pin, dist-upgrade moves every package the suite
+  # serves to the locked version.
+  sudo env DEBIAN_FRONTEND=noninteractive NKE_AGENT_SKIP_START=1 apt-get dist-upgrade -y --allow-downgrades
   build_packages=()
 else
 build_packages=(nvke-agent nvke-node-identity spire-agent doca-openvswitch-switch)
