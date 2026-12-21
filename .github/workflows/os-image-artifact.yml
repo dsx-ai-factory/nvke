@@ -112,9 +112,9 @@ on:
           - archive
           - snapshot
       install_from_suite:
-        description: "Bake with INSTALL_FROM_SUITE=1 (#2211). This only applies to a manual run."
+        description: "Bake with INSTALL_FROM_SUITE=1 (#2211). Untick it to bake the image as it was before. This only applies to a manual run."
         required: false
-        default: false
+        default: true
         type: boolean
       upload_images:
         description: "Upload each leg's qcow2 as a run artifact, for the #2211 A/B comparison. This only applies to a manual run."
@@ -154,9 +154,9 @@ env:
   # default to the live archive, so it adds no -var to a branch or main run.
   UBUNTU_SOURCE: ${{ github.event.inputs.ubuntu_source || (startsWith(github.ref, 'refs/tags/') && 'snapshot' || '') }}
   # INSTALL_FROM_SUITE=1 (#2211) makes the image the closure of nvke-node-base.
-  # A manual run's input and otherwise empty, which the packer Makefile reads as
-  # off, so a tag, a main push and a mirror-branch push build as before.
-  INSTALL_FROM_SUITE: ${{ github.event.inputs.install_from_suite == 'true' && '1' || '' }}
+  # It is on for every run: a manual run's install_from_suite input turns it off,
+  # and no other trigger has that input.
+  INSTALL_FROM_SUITE: ${{ github.event.inputs.install_from_suite == 'false' && '0' || '1' }}
   BUILD_CACHE_ISO_PREFIX: nvke/os-image/iso
 
 jobs:
@@ -919,7 +919,7 @@ jobs:
         if: github.event.inputs.upload_images == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qcow2-${{ github.event.inputs.install_from_suite == 'true' && 'on' || 'off' }}-${{ matrix.arch }}${{ matrix.tag_suffix }}-${{ matrix.variant }}
+          name: qcow2-${{ github.event.inputs.install_from_suite == 'false' && 'off' || 'on' }}-${{ matrix.arch }}${{ matrix.tag_suffix }}-${{ matrix.variant }}
           path: dist/${{ steps.disks.outputs.disk }}
           compression-level: 0
           retention-days: 3

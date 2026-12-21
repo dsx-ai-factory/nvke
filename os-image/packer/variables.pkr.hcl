@@ -273,6 +273,6 @@ variable "ubuntu_source" {
 
 variable "install_from_suite" {
   type        = bool
-  default     = false
-  description = "Install the node's packages from the build's signed suite (#2211): provision.sh installs nvke-node-base and the kernel, bootloader and layout packages beside it, then removes everything else, and the installer installs only what it needs. Off, the image is built as before. The suite must hold the release lock's set, so fetch-artifacts.sh has to run with PUBLISH_LOCKED=1; the Makefile's INSTALL_FROM_SUITE=1 sets both."
+  default     = true
+  description = "Install the node's packages from the build's signed suite (#2211): provision.sh installs nvke-node-base and the kernel, bootloader and layout packages beside it, then removes everything else, and the installer installs only what it needs. Set false to build the image as it was before. The suite must hold the release lock's set, so fetch-artifacts.sh has to run with PUBLISH_LOCKED=1; the Makefile's INSTALL_FROM_SUITE sets both."
 }

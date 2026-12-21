@@ -190,7 +190,7 @@ timeout 30 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
     -o ConnectTimeout=5 -o BatchMode=yes \
     ubuntu@127.0.0.1 bash -s -- "$(printf '%q ' "${ROOT_FS_LABEL}" "${target_disk_bytes}" "${UBUNTU_SOURCE:-archive}" \
         "${expected_console}" "${UBUNTU_SNAPSHOT_URI:-}" "${published_agent_version}" "${published_streams}" \
-        "${INSTALL_FROM_SUITE:-0}")" <<'EOF'
+        "${INSTALL_FROM_SUITE:-1}")" <<'EOF'
 set -euo pipefail
 root_fs_label=$1
 target_disk_bytes=$2

@@ -114,8 +114,10 @@ overrides the ID for one build, and `UBUNTU_SNAPSHOT_BASE_URL` points the
 build at a mirror of the service. See
 [docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md).
 
-`INSTALL_FROM_SUITE=1` (#2211) makes the image the closure of `nvke-node-base`,
-installed from the build's signed suite. It is off by default. On, the suite
+`INSTALL_FROM_SUITE` (#2211) makes the image the closure of `nvke-node-base`,
+installed from the build's signed suite. It is on by default; `INSTALL_FROM_SUITE=0`
+(the `install_from_suite` Packer variable, and the manual run's input of that
+name) builds the image as it was before, until #2213 removes that path. The suite
 holds the release lock's set (`fetch-artifacts.sh` runs with `PUBLISH_LOCKED=1`),
 and `provision.sh` marks every installed package auto, installs `nvke-node-base`,
 which is built for the image's architecture and names its kernel and
@@ -124,10 +126,9 @@ layout's own packages, which the base cannot name), marks them manual, purges th
 lets the final autoremove remove the rest. The autoinstall then installs only
 `lvm2` and, on FDE, the LUKS packages. Bake with `UBUNTU_SOURCE=snapshot`: at the
 snapshot the lock names, the suite and the Ubuntu source serve the same versions.
-Run `boot-smoke` with `INSTALL_FROM_SUITE=1` for such an image, so it fails if
-`nvke-node-base` is missing instead of skipping its checks.
-This is the install path only; the A/B comparison with the switch off that
-defaults it on is not recorded yet.
+`boot-smoke` follows the same default, so it fails if `nvke-node-base` is missing
+instead of skipping its checks. Defaulting the switch on rests on the A/B
+comparison below; the pull request that did it links the results.
 
 `packer/scripts/compare-images.sh [--expected FILE] <off.qcow2> <on.qcow2> <out-dir>`
 is that comparison: bake one commit twice at the lock's snapshot, switch off
@@ -145,8 +146,8 @@ matches one.
 
 In CI, dispatch `os-image-artifact.yml` twice on the same ref, with
 `dry_run=true`, `ubuntu_source=snapshot` and `upload_images=true`: once with
-`install_from_suite=false` and once with `true`. Both inputs are off by default
-and apply to a manual run only. Each leg uploads its disk as
+`install_from_suite=false` and once with `true` (the default).
+`upload_images` is off by default, and both inputs apply to a manual run only. Each leg uploads its disk as
 `qcow2-<off|on>-<arch><suffix>-<variant>`; download both sides and run the
 script on each pair. The two runs share a concurrency group, so a push to the
 pull request's mirror branch cancels one that is still running.
@@ -198,7 +199,7 @@ much slower. Image builds accept `kvm`, `hvf` or `tcg` and nothing else;
 the nico-sim VM backend, not a release path: they default `KERNEL_PACKAGE` to
 `linux-generic`, because Apple silicon has no 64K page granule and the
 `linux-nvidia-64k` kernel cannot boot there. Release images keep the
-architecture default kernel. With `INSTALL_FROM_SUITE=1` the base also brings the
+architecture default kernel. With the suite install, which is the default, the base also brings the
 NVIDIA kernel, so the bake keeps both and pins the generic one as grub's top-level
 entry (`GRUB_TOP_LEVEL` in `/etc/default/grub.d/90-nvke-default-kernel.cfg`). See
 [Full NVKE stack on macOS](../controller/nico-sim/README.md#full-nvke-stack-on-macos).

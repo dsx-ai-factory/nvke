@@ -165,8 +165,9 @@ if [[ -n "${OVN_STREAMS:-}" ]]; then
 fi
 # PUBLISH_LOCKED=1 publishes the release lock's set (#2611): the rendered
 # metapackages join our debs, and main holds exactly the lock's set, its Ubuntu
-# packages fetched from the snapshot. It is the switch of #2211: on, the build installs
-# the base from the suite. LOCK_DEB_CACHE keeps those debs across runs.
+# packages fetched from the snapshot. The Makefile sets it with INSTALL_FROM_SUITE
+# (#2211, on by default): the build installs the base from the suite.
+# LOCK_DEB_CACHE keeps those debs across runs.
 if [[ "${PUBLISH_LOCKED:-0}" == 1 ]]; then
   spec="${repo_root}/os-image/release/${UBUNTU_SERIES}.yaml"
   make -C "${repo_root}/os-image" nfpm

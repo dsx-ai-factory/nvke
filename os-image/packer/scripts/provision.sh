@@ -18,10 +18,11 @@ case "${UBUNTU_SOURCE}" in
   *) echo "UBUNTU_SOURCE is ${UBUNTU_SOURCE}, not snapshot or archive" >&2; exit 1 ;;
 esac
 
-# INSTALL_FROM_SUITE=1 is the switch of #2211: the image holds the closure of
-# nvke-node-base, installed from the build's suite, and nothing else. LAYOUT
+# INSTALL_FROM_SUITE is the switch of #2211, on by default: the image holds the
+# closure of nvke-node-base, installed from the build's suite, and nothing else.
+# 0 builds the image as it was before, until #2213 removes that path. LAYOUT
 # names the release spec's layout, whose packages are installed beside the base.
-INSTALL_FROM_SUITE="${INSTALL_FROM_SUITE:-0}"
+INSTALL_FROM_SUITE="${INSTALL_FROM_SUITE:-1}"
 case "${INSTALL_FROM_SUITE}" in
   0) ;;
   1) LAYOUT="${LAYOUT:?LAYOUT is required when INSTALL_FROM_SUITE=1}" ;;
@@ -168,7 +169,7 @@ printf 'deb [signed-by=/usr/share/keyrings/nvke-archive-keyring.gpg] %s %s main\
   "${nvke_build_source_uri}" "${nvke_suite}" >"${SRC}/nvke-build.list"
 sudo install -m 0644 "${SRC}/nvke-build.list" /etc/apt/sources.list.d/nvke-build.list
 sudo apt-get update
-if [[ "${INSTALL_FROM_SUITE:-0}" == 1 ]]; then
+if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
   printf '%s\n' 'Package: *' "Pin: release n=${nvke_suite},c=main" 'Pin-Priority: 1001' >"${SRC}/91-nvke-build.pref"
   sudo install -m 0644 "${SRC}/91-nvke-build.pref" /etc/apt/preferences.d/91-nvke-build.pref
   # The base names this architecture's kernel and bootloader. The roots are the

@@ -28,7 +28,7 @@ class ProvisionSeriesGateTest(unittest.TestCase):
         sudo.write_text('#!/usr/bin/env bash\necho reached-sudo >&2\nexit 97\n')
         sudo.chmod(0o755)
         env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
-               "ROOT_FS_LABEL": "root", "UBUNTU_SERIES": requested,
+               "ROOT_FS_LABEL": "root", "UBUNTU_SERIES": requested, "LAYOUT": "lvm",
                "OS_RELEASE": str(release_file)}
         # A manual run with install_from_suite exports the switch to every step.
         for name in ("INSTALL_FROM_SUITE", "LAYOUT"):
@@ -80,7 +80,7 @@ BOOT_SMOKE = SCRIPT.with_name("boot-smoke.sh")
 
 
 class ProvisionSuiteSwitchTest(unittest.TestCase):
-    """INSTALL_FROM_SUITE is the switch of #2211: 0 or 1, and 1 names the layout."""
+    """INSTALL_FROM_SUITE is the switch of #2211, on by default: 0 or 1, and 1 names the layout."""
 
     def invoke(self, root, **overrides):
         release_file = root / "os-release"
@@ -96,9 +96,16 @@ class ProvisionSuiteSwitchTest(unittest.TestCase):
         env.update(overrides)
         return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, check=False)
 
-    def test_off_by_default(self):
+    def test_on_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(self.invoke(Path(tmp)).returncode, 97)
+            result = self.invoke(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("LAYOUT", result.stderr)
+            self.assertNotIn("reached-sudo", result.stderr)
+
+    def test_off_needs_no_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.invoke(Path(tmp), INSTALL_FROM_SUITE="0").returncode, 97)
 
     def test_unknown_value_fails_before_provisioning(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -553,11 +560,11 @@ class BootSmokeGuestHandoffTest(unittest.TestCase):
             with self.subTest(UBUNTU_SOURCE=source, UBUNTU_SNAPSHOT_URI=snapshot_uri):
                 args, stdin = self.run_handoff(snapshot_uri, source)
                 self.assertEqual(args, ["-s", "--", "cloudimg-rootfs", "21474836480", expected_source, "ttyS0",
-                                        snapshot_uri or "", "1.2.3-1", self.STREAMS, "0"])
+                                        snapshot_uri or "", "1.2.3-1", self.STREAMS, "1"])
                 self.assertEqual(stdin, script)
 
     def test_the_guest_is_told_whether_the_build_installed_from_the_suite(self):
-        for from_suite, expected in ((None, "0"), ("0", "0"), ("1", "1")):
+        for from_suite, expected in ((None, "1"), ("0", "0"), ("1", "1")):
             with self.subTest(INSTALL_FROM_SUITE=from_suite):
                 args, _ = self.run_handoff(None, None, from_suite)
                 self.assertEqual(args[-1], expected)
