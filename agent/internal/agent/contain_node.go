@@ -93,7 +93,7 @@ func (s *NodeAgentServer) containKubelet(ctx context.Context, runner nvkeutils.C
 
 		enabledState = systemctlState(runner, "is-enabled", kubeletServiceName)
 		activeState = systemctlState(runner, "is-active", kubeletServiceName)
-		if strings.HasPrefix(enabledState, "masked") && !kubeletUnitRunning(activeState) {
+		if strings.HasPrefix(enabledState, "masked") && kubeletUnitStopped(activeState) {
 			step.Verified = true
 			return step
 		}
@@ -112,26 +112,29 @@ func bestEffort(ctx context.Context, runner nvkeutils.CommandRunner, name string
 	}
 }
 
-// parkKubeletUnit renames a regular kubelet unit, which systemctl mask will not
-// replace. mask --force would destroy the only copy, which recovery needs.
+// parkKubeletUnit saves a regular kubelet unit, which systemctl mask will not
+// replace; mask --force would destroy the only copy, which recovery needs. A hard
+// link fails if the backup exists, so an overlapping run cannot overwrite it where
+// a rename would.
 func (s *NodeAgentServer) parkKubeletUnit(ctx context.Context) {
 	path := s.resolveFilePath(kubeletUnitPath)
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return
 	}
-	if err := os.Rename(path, path+containedUnitSuffix); err != nil {
-		slog.WarnContext(ctx, "could not park the kubelet unit before masking it", "path", path, "err", err)
+	if err := os.Link(path, path+containedUnitSuffix); err != nil {
+		slog.WarnContext(ctx, "could not save the kubelet unit before masking it", "path", path, "err", err)
+		return
+	}
+	if err := os.Remove(path); err != nil {
+		slog.WarnContext(ctx, "could not remove the kubelet unit after saving it", "path", path, "err", err)
 	}
 }
 
-func kubeletUnitRunning(state string) bool {
-	switch state {
-	case "active", "activating", "reloading", "deactivating":
-		return true
-	default:
-		return false
-	}
+// kubeletUnitStopped accepts only states that prove the unit stopped. Empty or
+// unknown output, such as a failed systemctl, must not verify.
+func kubeletUnitStopped(state string) bool {
+	return state == "inactive" || state == "failed"
 }
 
 // systemctlState reads only the output: these queries exit non-zero for the very
@@ -149,7 +152,7 @@ func containStaticPod(ctx context.Context, runner nvkeutils.CommandRunner, conta
 	var ids []string
 	var err error
 	for attempt := 1; attempt <= containAttempts; attempt++ {
-		if ids, err = listStaticPodContainerIDs(runner, containerName); err == nil {
+		if ids, err = listControlPlaneContainerIDs(runner, containerName); err == nil {
 			if len(ids) == 0 {
 				step.Verified = true
 				return step
@@ -164,7 +167,7 @@ func containStaticPod(ctx context.Context, runner nvkeutils.CommandRunner, conta
 	}
 
 	// The last attempt ends in a kill, so look once more.
-	if ids, err = listStaticPodContainerIDs(runner, containerName); err == nil && len(ids) == 0 {
+	if ids, err = listControlPlaneContainerIDs(runner, containerName); err == nil && len(ids) == 0 {
 		step.Verified = true
 		return step
 	}
@@ -185,4 +188,22 @@ func waitContainInterval(ctx context.Context) bool {
 	case <-timer.C:
 		return true
 	}
+}
+
+// listControlPlaneContainerIDs lists the running containers of a kubeadm static
+// pod, not every container with that name: a customer pod can have a container
+// named etcd, and containment must not kill it.
+func listControlPlaneContainerIDs(runner nvkeutils.CommandRunner, containerName string) ([]string, error) {
+	containers, err := listStaticPodContainers(runner, containerName)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, container := range containers {
+		if container.Labels["io.kubernetes.pod.namespace"] == "kube-system" &&
+			strings.HasPrefix(container.Labels["io.kubernetes.pod.name"], containerName+"-") {
+			ids = append(ids, container.ID)
+		}
+	}
+	return ids, nil
 }

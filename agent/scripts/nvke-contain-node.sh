@@ -50,8 +50,12 @@ report() {
 
 contain_kubelet() {
 	# mask will not replace a regular file, and --force would destroy the only copy.
+	# A hard link fails if the backup exists, so an overlapping run cannot overwrite
+	# it the way mv would.
 	if [ -f "$kubelet_unit_file" ] && [ ! -L "$kubelet_unit_file" ]; then
-		mv "$kubelet_unit_file" "$kubelet_unit_file.nvke-contained" >/dev/null 2>&1 || true
+		if ln "$kubelet_unit_file" "$kubelet_unit_file.nvke-contained" >/dev/null 2>&1; then
+			rm -f "$kubelet_unit_file"
+		fi
 	fi
 	systemctl mask "$kubelet_unit" >/dev/null 2>&1 || true
 
@@ -67,8 +71,7 @@ contain_kubelet() {
 		case $enabled in
 		masked*)
 			case $active in
-			active | activating | reloading | deactivating) ;;
-			*)
+			inactive | failed)
 				report kubelet verified
 				return
 				;;
@@ -93,7 +96,7 @@ contain_container() {
 	i=1
 	while [ "$i" -le "$attempts" ]; do
 		# A failed listing is not an empty one.
-		if ! ids=$(crictl ps --label "io.kubernetes.container.name=$name" -q 2>/dev/null); then
+		if ! ids=$(crictl ps --label "io.kubernetes.container.name=$name" --label io.kubernetes.pod.namespace=kube-system -q 2>/dev/null); then
 			ids=
 			listed=false
 		else
@@ -111,7 +114,7 @@ contain_container() {
 	done
 
 	# The last attempt ends in a kill, so look once more.
-	if ids=$(crictl ps --label "io.kubernetes.container.name=$name" -q 2>/dev/null) && [ -z "$ids" ]; then
+	if ids=$(crictl ps --label "io.kubernetes.container.name=$name" --label io.kubernetes.pod.namespace=kube-system -q 2>/dev/null) && [ -z "$ids" ]; then
 		report "$name" verified
 		return
 	fi

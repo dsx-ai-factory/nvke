@@ -40,6 +40,8 @@ type containRunner struct {
 	containers map[string][]string
 	survivors  map[string]bool
 	listErr    error
+	// customerContainers are other tenants' containers that share a static pod's name.
+	customerContainers map[string][]string
 }
 
 func newContainRunner() *containRunner {
@@ -118,13 +120,22 @@ func (r *containRunner) RunSplitOutput(name string, args []string, _ *nvkeutils.
 			}
 		}
 		type container struct {
-			ID string `json:"id"`
+			ID     string            `json:"id"`
+			Labels map[string]string `json:"labels"`
 		}
 		var out struct {
 			Containers []container `json:"containers"`
 		}
 		for _, id := range r.containers[containerName] {
-			out.Containers = append(out.Containers, container{ID: id})
+			out.Containers = append(out.Containers, container{ID: id, Labels: map[string]string{
+				"io.kubernetes.pod.namespace": "kube-system", "io.kubernetes.pod.name": containerName + "-node-1",
+			}})
+		}
+		// The listing is by container name only, so it also returns a customer's.
+		for _, id := range r.customerContainers[containerName] {
+			out.Containers = append(out.Containers, container{ID: id, Labels: map[string]string{
+				"io.kubernetes.pod.namespace": "customer", "io.kubernetes.pod.name": containerName + "-0",
+			}})
 		}
 		body, err := json.Marshal(out)
 		return nvkeutils.CommandOutput{Stdout: body}, err
@@ -161,8 +172,11 @@ func fastContain(t *testing.T) {
 	t.Cleanup(func() { containPollInterval = previous })
 }
 
-func containTestServer(role string, runner nvkeutils.CommandRunner) *NodeAgentServer {
-	return &NodeAgentServer{Runner: runner, NodeStatus: &NodeStatus{Role: role}}
+// containTestServer roots the server in a temporary directory, so parking the kubelet
+// unit can never touch the host's real unit file.
+func containTestServer(t *testing.T, role string, runner nvkeutils.CommandRunner) *NodeAgentServer {
+	t.Helper()
+	return &NodeAgentServer{Runner: runner, NodeStatus: &NodeStatus{Role: role}, RootPath: t.TempDir()}
 }
 
 func stepsByName(response *pb.ContainNodeResponse) map[string]*pb.ContainNodeStep {
@@ -184,7 +198,7 @@ func stepNames(response *pb.ContainNodeResponse) []string {
 func TestContainNodeControlPlane(t *testing.T) {
 	fastContain(t)
 	runner := newContainRunner()
-	server := containTestServer(ControlPlaneRole, runner)
+	server := containTestServer(t, ControlPlaneRole, runner)
 
 	response, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{RequestedBy: "admin", Reason: "key leaked"})
 
@@ -212,7 +226,7 @@ func TestContainNodeControlPlane(t *testing.T) {
 func TestContainNodeWorkerStopsOnlyTheKubelet(t *testing.T) {
 	fastContain(t)
 	runner := newContainRunner()
-	server := containTestServer(WorkerRole, runner)
+	server := containTestServer(t, WorkerRole, runner)
 
 	response, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
 
@@ -224,12 +238,16 @@ func TestContainNodeWorkerStopsOnlyTheKubelet(t *testing.T) {
 
 func TestContainNodeWithoutARecordedRoleGetsTheSuperset(t *testing.T) {
 	fastContain(t)
-	for name, server := range map[string]*NodeAgentServer{
-		"empty role":    containTestServer("", newContainRunner()),
-		"no node state": {Runner: newContainRunner()},
+	for name, build := range map[string]func(*testing.T) *NodeAgentServer{
+		"empty role": func(t *testing.T) *NodeAgentServer { return containTestServer(t, "", newContainRunner()) },
+		"no node state": func(t *testing.T) *NodeAgentServer {
+			server := containTestServer(t, "", newContainRunner())
+			server.NodeStatus = nil
+			return server
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			response, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
+			response, err := build(t).ContainNode(context.Background(), &pb.ContainNodeRequest{})
 
 			require.NoError(t, err)
 			assert.True(t, response.GetContained())
@@ -241,7 +259,7 @@ func TestContainNodeWithoutARecordedRoleGetsTheSuperset(t *testing.T) {
 func TestContainNodeIsIdempotent(t *testing.T) {
 	fastContain(t)
 	runner := newContainRunner()
-	server := containTestServer(ControlPlaneRole, runner)
+	server := containTestServer(t, ControlPlaneRole, runner)
 
 	first, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
 	require.NoError(t, err)
@@ -259,7 +277,7 @@ func TestContainNodeReportsAKubeletThatWillNotDieAndStillKillsTheRest(t *testing
 	fastContain(t)
 	runner := newContainRunner()
 	runner.kubeletSurvivesKill = true
-	server := containTestServer(ControlPlaneRole, runner)
+	server := containTestServer(t, ControlPlaneRole, runner)
 
 	response, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
 
@@ -276,7 +294,7 @@ func TestContainNodeReportsAContainerThatSurvives(t *testing.T) {
 	fastContain(t)
 	runner := newContainRunner()
 	runner.survivors = map[string]bool{"etcd": true}
-	server := containTestServer(ControlPlaneRole, runner)
+	server := containTestServer(t, ControlPlaneRole, runner)
 
 	response, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
 
@@ -292,7 +310,7 @@ func TestContainNodeReportsAnUnreachableRuntime(t *testing.T) {
 	fastContain(t)
 	runner := newContainRunner()
 	runner.listErr = errors.New("exit status 1")
-	server := containTestServer(ControlPlaneRole, runner)
+	server := containTestServer(t, ControlPlaneRole, runner)
 
 	response, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
 
@@ -305,7 +323,7 @@ func TestContainNodeReportsAnUnreachableRuntime(t *testing.T) {
 }
 
 func TestContainNodeRejectsANilRequest(t *testing.T) {
-	_, err := containTestServer(ControlPlaneRole, newContainRunner()).ContainNode(context.Background(), nil)
+	_, err := containTestServer(t, ControlPlaneRole, newContainRunner()).ContainNode(context.Background(), nil)
 
 	require.Error(t, err)
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
@@ -314,7 +332,7 @@ func TestContainNodeRejectsANilRequest(t *testing.T) {
 // Containment must not queue behind operations that hold this lock for minutes.
 func TestContainNodeDoesNotWaitForTheStaticPodMutationLock(t *testing.T) {
 	fastContain(t)
-	server := containTestServer(ControlPlaneRole, newContainRunner())
+	server := containTestServer(t, ControlPlaneRole, newContainRunner())
 	server.staticPodMutationMu.Lock()
 	defer server.staticPodMutationMu.Unlock()
 
@@ -341,7 +359,7 @@ func TestContainNodeParksAKubeletUnitThatIsARegularFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(unit, []byte("[Unit]\nDescription=kubelet\n"), 0o644))
 	runner := newContainRunner()
 	runner.unitFile = unit
-	server := containTestServer(ControlPlaneRole, runner)
+	server := containTestServer(t, ControlPlaneRole, runner)
 	server.RootPath = root
 
 	response, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
@@ -357,4 +375,54 @@ func TestContainNodeParksAKubeletUnitThatIsARegularFile(t *testing.T) {
 	again, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
 	require.NoError(t, err)
 	assert.True(t, again.GetContained())
+}
+
+// A customer pod can have a container named etcd; containment must not kill it.
+func TestContainNodeLeavesACustomerContainerNamedLikeAControlPlaneOneAlone(t *testing.T) {
+	fastContain(t)
+	runner := newContainRunner()
+	runner.customerContainers = map[string][]string{"etcd": {"customer-etcd-1"}, "kube-apiserver": {"customer-api-1"}}
+	server := containTestServer(t, ControlPlaneRole, runner)
+
+	response, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
+
+	require.NoError(t, err)
+	assert.True(t, response.GetContained(), "%v", response.GetSteps())
+	assert.True(t, runner.hasCall("crictl stop --timeout 0 etcd-1"))
+	assert.False(t, runner.hasCall("crictl stop --timeout 0 customer-"), "a customer container was stopped")
+}
+
+// Empty or unknown is-active output, such as a failed systemctl, must not verify.
+func TestContainNodeDoesNotVerifyAnUnknownKubeletState(t *testing.T) {
+	fastContain(t)
+	runner := newContainRunner()
+	runner.kubeletActive = ""
+	runner.kubeletSurvivesKill = true
+	server := containTestServer(t, WorkerRole, runner)
+
+	response, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
+
+	require.NoError(t, err)
+	assert.False(t, response.GetContained())
+}
+
+// A second run must never replace the saved unit, which recovery needs.
+func TestContainNodeDoesNotOverwriteASavedKubeletUnit(t *testing.T) {
+	fastContain(t)
+	root := t.TempDir()
+	unit := filepath.Join(root, kubeletUnitPath)
+	require.NoError(t, os.MkdirAll(filepath.Dir(unit), 0o755))
+	require.NoError(t, os.WriteFile(unit, []byte("new"), 0o644))
+	require.NoError(t, os.WriteFile(unit+containedUnitSuffix, []byte("original"), 0o644))
+	runner := newContainRunner()
+	runner.unitFile = unit
+	server := containTestServer(t, WorkerRole, runner)
+	server.RootPath = root
+
+	_, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
+
+	require.NoError(t, err)
+	saved, err := os.ReadFile(unit + containedUnitSuffix)
+	require.NoError(t, err)
+	assert.Equal(t, "original", string(saved))
 }

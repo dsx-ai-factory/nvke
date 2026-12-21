@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,11 +49,16 @@ echo "crictl $*" >> "$STUB_DIR/calls"
 case $1 in
 ps)
 	[ -f "$STUB_DIR/list-fails" ] && exit 1
-	name=
+	name=; ns=
 	for arg in "$@"; do
-		case $arg in io.kubernetes.container.name=*) name=${arg#io.kubernetes.container.name=} ;; esac
+		case $arg in
+		io.kubernetes.container.name=*) name=${arg#io.kubernetes.container.name=} ;;
+		io.kubernetes.pod.namespace=*) ns=${arg#io.kubernetes.pod.namespace=} ;;
+		esac
 	done
 	[ -f "$STUB_DIR/containers.$name" ] && cat "$STUB_DIR/containers.$name"
+	# A listing by name alone also returns a customer's container.
+	[ -z "$ns" ] && [ -f "$STUB_DIR/customer.$name" ] && cat "$STUB_DIR/customer.$name"
 	exit 0
 	;;
 stop)
@@ -76,15 +82,17 @@ const dockerStub = `#!/bin/sh
 echo "docker $*" >> "$STUB_DIR/transport-calls"
 case $3 in
 down*) cat > /dev/null; echo "no route to host" >&2; exit 255 ;;
+hang*) cat > /dev/null; exec sleep 30 ;;
 esac
 exec sh -s
 `
 
 type containFixture struct {
-	t    *testing.T
-	dir  string
-	bin  string
-	path string
+	extraEnv []string
+	t        *testing.T
+	dir      string
+	bin      string
+	path     string
 }
 
 func newContainFixture(t *testing.T) *containFixture {
@@ -128,6 +136,7 @@ func (f *containFixture) run(name string, args ...string) (string, int) {
 	cmd.Env = append(os.Environ(),
 		"PATH="+f.path, "STUB_DIR="+f.dir, "NVKE_CONTAIN_INTERVAL=0", "NVKE_CONTAIN_ATTEMPTS=3",
 		"NVKE_CONTAIN_KUBELET_UNIT_FILE="+f.unitFile())
+	cmd.Env = append(cmd.Env, f.extraEnv...)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
@@ -279,4 +288,54 @@ func TestContainRemoteUsageErrors(t *testing.T) {
 			assert.Contains(t, out, "usage:")
 		})
 	}
+}
+
+// A customer pod can have a container named etcd; the script must not kill it.
+func TestContainNodeScriptLeavesACustomerContainerAlone(t *testing.T) {
+	f := newContainFixture(t)
+	f.write("customer.etcd", "customer-etcd-1\n")
+
+	out, rc := f.run("sh", nodeScriptPath)
+
+	assert.Equal(t, 0, rc, out)
+	calls := f.read("calls")
+	assert.Contains(t, calls, "io.kubernetes.pod.namespace=kube-system")
+	assert.NotContains(t, calls, "crictl stop --timeout 0 customer-etcd-1")
+}
+
+// Empty is-active output, such as a failed systemctl, must not verify.
+func TestContainNodeScriptDoesNotVerifyAnUnknownKubeletState(t *testing.T) {
+	f := newContainFixture(t)
+	f.write("active", "")
+	f.write("kubelet-survives", "")
+
+	out, rc := f.run("sh", nodeScriptPath)
+
+	assert.Equal(t, 1, rc, out)
+	assert.Contains(t, out, "kubelet\tFAILED")
+}
+
+// A second run must never replace the saved unit, which recovery needs.
+func TestContainNodeScriptDoesNotOverwriteASavedKubeletUnit(t *testing.T) {
+	f := newContainFixture(t)
+	f.write("kubelet.service", "new")
+	f.write("kubelet.service.nvke-contained", "original")
+
+	_, _ = f.run("sh", nodeScriptPath)
+
+	assert.Equal(t, "original", f.read("kubelet.service.nvke-contained"))
+}
+
+// One node that connects and then hangs must not hold back the other results.
+func TestContainRemoteTimesOutAHungNode(t *testing.T) {
+	f := newContainFixture(t)
+	f.extraEnv = []string{"NVKE_CONTAIN_TIMEOUT=1"}
+	start := time.Now()
+
+	out, rc := f.run("bash", remoteScriptPath, "docker", "node-a", "hang-b")
+
+	assert.Equal(t, 1, rc, out)
+	assert.Regexp(t, `hang-b\s+TIMED OUT after 1s`, out)
+	assert.Regexp(t, `node-a\s+contained`, out)
+	assert.Less(t, time.Since(start), 20*time.Second, "the run waited for the hung node")
 }

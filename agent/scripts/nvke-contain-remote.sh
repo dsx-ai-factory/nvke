@@ -14,10 +14,11 @@
 #   ssh     --jump is passed to ssh -J. The login needs passwordless sudo.
 #   docker  CONTAINER is a container name; used for CAPD nodes in CI.
 #
-# Exit status: 0 when every node reported itself contained; 1 when any did not or was
-# unreachable; 2 on a usage error, including no nodes. An unreachable node is named,
-# never skipped: it may still be serving, so deal with it by hand (console, power
-# off, network quarantine).
+# Exit status: 0 when every node reported itself contained; 1 when any did not, was
+# unreachable or timed out; 2 on a usage error, including no nodes. A node that is
+# unreachable or timed out is named, never skipped: it may still be serving, so deal
+# with it by hand (console, power off, network quarantine). Each node gets
+# NVKE_CONTAIN_TIMEOUT seconds (default 60).
 
 set -u
 
@@ -74,42 +75,62 @@ ssh | docker)
 *) usage ;;
 esac
 
-run_one() {
-	local target=$1
-	case $transport in
-	ssh)
-		local dest=$target
-		[ -n "$login" ] && dest=$login@$target
-		local jump_args=()
-		[ -n "$jump" ] && jump_args=(-J "$jump")
-		# The "+" form keeps an empty array from tripping set -u on bash 3.2 (macOS).
-		ssh -o BatchMode=yes -o ConnectTimeout=10 ${jump_args[@]+"${jump_args[@]}"} "$dest" sudo sh -s <"$node_script"
-		;;
-	docker)
-		docker exec -i "$target" sh -s <"$node_script"
-		;;
-	esac
-}
+timeout=${NVKE_CONTAIN_TIMEOUT:-60}
 
 results=$(mktemp -d)
 trap 'rm -rf "$results"' EXIT
 
+# Each transport runs in a subshell that execs it, so the background pid is the
+# transport itself and the watchdog below can kill it.
 pids=()
 for i in "${!targets[@]}"; do
+	target=${targets[$i]}
 	(
-		run_one "${targets[$i]}" >"$results/$i.out" 2>&1
-		echo $? >"$results/$i.rc"
-	) &
+		case $transport in
+		ssh)
+			dest=$target
+			[ -n "$login" ] && dest=$login@$target
+			jump_args=()
+			[ -n "$jump" ] && jump_args=(-J "$jump")
+			# The "+" form keeps an empty array from tripping set -u on bash 3.2 (macOS).
+			exec ssh -o BatchMode=yes -o ConnectTimeout=10 ${jump_args[@]+"${jump_args[@]}"} "$dest" sudo sh -s
+			;;
+		docker)
+			exec docker exec -i "$target" sh -s
+			;;
+		esac
+	) <"$node_script" >"$results/$i.out" 2>&1 &
 	pids+=($!)
 done
-wait "${pids[@]}"
+
+# One node that connects and then hangs must not hold back the other results.
+(
+	sleep "$timeout"
+	touch "$results/timed-out"
+	kill "${pids[@]}" 2>/dev/null
+) >/dev/null 2>&1 &
+watchdog=$!
+
+rcs=()
+for i in "${!pids[@]}"; do
+	wait "${pids[$i]}"
+	rcs+=($?)
+done
+kill "$watchdog" 2>/dev/null
 
 failed=0
 for i in "${!targets[@]}"; do
-	rc=$(cat "$results/$i.rc" 2>/dev/null || echo "?")
+	rc=${rcs[$i]}
 	case $rc in
 	0) state="contained" ;;
 	1) state="NOT CONTAINED" ;;
+	143)
+		if [ -e "$results/timed-out" ]; then
+			state="TIMED OUT after ${timeout}s (not confirmed)"
+		else
+			state="UNREACHABLE (exit $rc)"
+		fi
+		;;
 	*) state="UNREACHABLE (exit $rc)" ;;
 	esac
 	[ "$rc" = 0 ] || failed=$((failed + 1))
