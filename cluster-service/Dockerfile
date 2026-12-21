@@ -3,7 +3,7 @@
 
 # The Go base is named in an ARG so a build can pull it from a mirror.
 # Dependabot does not read an ARG default. See hack/base-image-check.sh.
-ARG GOLANG_IMAGE=docker.io/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+ARG GOLANG_IMAGE=docker.io/golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a
 
 # Share dependencies and source across the manager and REST builds.
 FROM ${GOLANG_IMAGE} AS builder
