@@ -495,3 +495,59 @@ func TestContainersLocked(t *testing.T) {
 		})
 	}
 }
+
+// TestContainersWithoutCalico exercises both publication paths with signed apt indexes.
+func TestContainersWithoutCalico(t *testing.T) {
+	rt := containertest.Runtime(t)
+	bin := containertest.Binary(t, nvkeOSPackage)
+	arch := runtime.GOARCH
+	want := lockedFixtures(t, arch)
+	want.kubernetes = slices.DeleteFunc(want.kubernetes, func(p string) bool { return strings.HasPrefix(p, "nvke-cni-calico-") })
+	for _, base := range containertest.Bases {
+		for _, locked := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/locked=%t", containertest.BaseName(base), locked), func(t *testing.T) {
+				c := containertest.Start(t, rt, containertest.ToolImage(t, rt, base))
+				c.CopyIn(t, bin, ctrNVKEOS)
+				for _, kind := range []string{"kubeadm-distro", "cni-ovn"} {
+					c.CopyIn(t, filepath.Join(hostPackages, kind, "lock"), path.Join(ctrPackages, kind, "lock"))
+				}
+				var deb string
+				var ovn string
+				for _, pkg := range slices.Concat(mainFixtures, want.kubernetes) {
+					deb = c.BuildDeb(t, containertest.Deb{Package: pkg, Version: fixtureVersion, Architecture: arch, Files: map[string]string{fixtureFile(pkg): fixtureContent(pkg)}})
+					if strings.HasPrefix(pkg, "nvke-cni-ovn-charts-") {
+						ovn = pkg
+					}
+				}
+				require.NotEmpty(t, ovn)
+				out := ctrDir + "/repo"
+				args := []string{ctrNVKEOS, "publish", "--debs", path.Dir(deb), "--out", out, "--version", imageVersion, "--arch", arch, "--packages-dir", ctrPackages, "--without-calico", "--format", "json"}
+				if locked {
+					entries := []string{}
+					for _, pkg := range mainFixtures {
+						entries = append(entries, fmt.Sprintf("{name: %s, arch: %s, origin: local/nvke}", pkg, arch))
+					}
+					lock := fmt.Sprintf("apiVersion: nvke.dev/v1\nkind: Lock\ninputs:\n  ubuntu: {archive: %q, snapshot: %q}\npackages:\n  %s:\n    - %s\n", "https://example.invalid", "20260101T000000Z", arch, strings.Join(entries, "\n    - "))
+					host := filepath.Join(t.TempDir(), "lock.yaml")
+					require.NoError(t, os.WriteFile(host, []byte(lock), 0o644))
+					c.CopyIn(t, host, ctrDir+"/lock.yaml")
+					args = append(args, "--lock", ctrDir+"/lock.yaml")
+				}
+				r := c.Exec(t, args...)
+				require.Equal(t, 0, r.Code, "stdout=%s stderr=%s", r.Stdout, r.Stderr)
+				suite := "nvke-" + imageVersion
+				for _, component := range []string{"main", "kubernetes"} {
+					index := c.MustExec(t, "cat", path.Join(out, "dists", suite, component, "binary-"+arch, "Packages"))
+					assert.NotContains(t, index, "nvke-cni-calico-")
+				}
+				assert.NotContains(t, c.MustExec(t, "find", path.Join(out, "pool"), "-type", "f"), "nvke-cni-calico-")
+				setSource(t, c, sourceLine(out+"/"+keyringName, c.Serve(t, out), suite))
+				update := c.Exec(t, "apt-get", "update")
+				require.Equal(t, 0, update.Code, "stdout=%s stderr=%s", update.Stdout, update.Stderr)
+				assert.Empty(t, warningsNaming(update, suite))
+				sim := c.Exec(t, "apt-get", "install", "--simulate", ovn)
+				require.Equal(t, 0, sim.Code, "stdout=%s stderr=%s", sim.Stdout, sim.Stderr)
+			})
+		}
+	}
+}
