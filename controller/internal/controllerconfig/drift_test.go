@@ -138,6 +138,7 @@ var configMapOnly = []string{
 	"controlPlaneFailureDomainFallback.gracePeriod",
 	"kubeVip.localASN",
 	"kubeVip.staticPeerASN",
+	"sharedMaterial.defaultMode",
 	// External PKI started in nvke-controller-config, and config.Config does
 	// not carry it: the controller reads it from the file.
 	"pki.enabled",

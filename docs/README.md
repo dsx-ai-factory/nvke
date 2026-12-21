@@ -34,6 +34,7 @@ the site-bootstrap and tenant-cluster pages below, which it will replace.
 | [workload-clusters/node-pools.md](workload-clusters/node-pools.md) | Adding, scaling and removing node pools |
 | [workload-clusters/upgrade.md](workload-clusters/upgrade.md) | Upgrading a workload cluster's Kubernetes version: control plane, then node pools |
 | [Workload cluster Kubernetes certificate renewal](../controller/docs/certificate-renewal.md) | Scheduled and forced leaf certificate renewal, failure diagnostics and ownership-checked recovery |
+| [Control-plane shared material](../controller/docs/shared-material.md) | How each control-plane node gets the cluster's CA and service-account keys: the `sharedMaterialMode` modes, the cluster-ID pin, failures and limits |
 | [operate/observe.md](operate/observe.md) | Metrics, dashboards, logs and status for NVKE and its clusters |
 | [operate/troubleshoot.md](operate/troubleshoot.md) | Symptoms, causes and fixes for common failures |
 | [operate/cis-benchmark.md](operate/cis-benchmark.md) | Which CIS Kubernetes Benchmark checks NVKE adopts, the settings it renders for them, the exception register, and what workload cluster customers own |

@@ -95,7 +95,7 @@ prefix checks, network segmentation, unary RPC audit logging, and
 operation-specific validation. The SPIRE control plane and authorized controller
 identities are therefore critical security dependencies.
 
-The shared-material relay requests
+The [shared-material relay](../../controller/docs/shared-material.md) requests
 are `BeginSharedMaterialReceive`, `ExportSharedMaterial`,
 `InstallSharedMaterial` and `GetKubeadmJoinCommand`. An authorized caller
 can get a control-plane node's CA and service-account keys from
