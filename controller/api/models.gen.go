@@ -870,8 +870,10 @@ type EtcdKeyRotationStatusState string
 // server endpoint and does not configure kube-vip. This mode permits scaling up above
 // one node, upgrades, and node replacement.
 type ExternalLoadBalancer struct {
-	// Host IPv4 address of the endpoint. Must be a routable unicast address, so not loopback, unspecified,
-	// multicast, link-local or broadcast, and must not fall inside the pod or service CIDR.
+	// Host IPv4 address or DNS name of the endpoint. An address must be a routable unicast address, so not
+	// loopback, unspecified, multicast, link-local or broadcast, and must not fall inside the pod or
+	// service CIDR. A name must be a lowercase DNS subdomain, other than `localhost` or a `*.localhost`
+	// name, that every node can resolve.
 	Host string `json:"host"`
 }
 

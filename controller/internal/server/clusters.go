@@ -420,7 +420,10 @@ func (s *clusterService) preflightCheckCreateClusterRequest(
 		return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
 	}
 	if apiEndpoint != "" {
-		if err := network.validateAPIEndpoint(apiEndpoint); err != nil {
+		// Only an external load balancer may be named; a kube-vip VIP is an address NVKE advertises.
+		external := req.ControlPlaneConfig != nil && req.ControlPlaneConfig.LoadBalancer != nil &&
+			req.ControlPlaneConfig.LoadBalancer.External != nil
+		if err := network.validateAPIEndpoint(apiEndpoint, external); err != nil {
 			return resolvedClusterNetwork{}, newBadRequestErrorf("%s", err)
 		}
 	}

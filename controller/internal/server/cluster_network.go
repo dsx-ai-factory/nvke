@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/util/validation"
+
 	"github.com/dsx-ai-factory/nvke/controller/api"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
 )
@@ -213,9 +215,14 @@ func isContainedInPrivateAddressSpace(prefix netip.Prefix) bool {
 	return false
 }
 
-func (n resolvedClusterNetwork) validateAPIEndpoint(apiEndpoint string) error {
+// validateAPIEndpoint checks a control-plane endpoint address. allowDNSName also
+// accepts a DNS name, which NVKE does not resolve, so no network rule applies to it.
+func (n resolvedClusterNetwork) validateAPIEndpoint(apiEndpoint string, allowDNSName bool) error {
 	addr, err := netip.ParseAddr(apiEndpoint)
 	if err != nil {
+		if allowDNSName {
+			return validateAPIEndpointDNSName(apiEndpoint)
+		}
 		return fmt.Errorf("invalid control-plane endpoint %q: %w", apiEndpoint, err)
 	}
 	if !addr.Is4() {
@@ -241,6 +248,21 @@ func (n resolvedClusterNetwork) validateAPIEndpoint(apiEndpoint string) error {
 			"network.serviceCIDR",
 			n.serviceCIDR,
 		)
+	}
+	return nil
+}
+
+func validateAPIEndpointDNSName(name string) error {
+	if errs := validation.IsDNS1123Subdomain(name); len(errs) > 0 {
+		return newBadRequestErrorf("invalid control-plane endpoint %q: must be an IPv4 address or a DNS name: %s", name, strings.Join(errs, "; "))
+	}
+	// An all-numeric last label is a mistyped address, not a name.
+	labels := strings.Split(name, ".")
+	if strings.Trim(labels[len(labels)-1], "0123456789") == "" {
+		return newBadRequestErrorf("invalid control-plane endpoint %q: not a valid IPv4 address or DNS name", name)
+	}
+	if name == "localhost" || strings.HasSuffix(name, ".localhost") {
+		return newBadRequestErrorf("invalid control-plane endpoint %q: must not be a localhost name", name)
 	}
 	return nil
 }
