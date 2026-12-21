@@ -2947,7 +2947,7 @@ func TestRunBootstrapSiteDeploysTheSeedBundle(t *testing.T) {
 	bundles := t.TempDir()
 	t.Setenv("TMPDIR", bundles)
 
-	kind := &recordingRunner{next: seedKindRunner{api: nvkedeploytest.ServeKubernetesAPI(t)}}
+	kind := &recordingRunner{next: seedKindRunner{api: nvkedeploytest.ServeKubernetesAPI(t, func() {})}}
 	cwe := &recordingCWERunner{next: newFakeCWERunner(t)}
 	kubeconfigOut := filepath.Join(t.TempDir(), "nvke-site.kubeconfig")
 	err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
@@ -3001,7 +3001,7 @@ func TestRunBootstrapSiteDeploysTheManagementPlaneBundle(t *testing.T) {
 			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
 			t.Setenv("TMPDIR", t.TempDir())
 
-			kind := &recordingRunner{next: seedKindRunner{api: nvkedeploytest.ServeKubernetesAPI(t)}}
+			kind := &recordingRunner{next: seedKindRunner{api: nvkedeploytest.ServeKubernetesAPI(t, func() {})}}
 			kubeconfigOut := filepath.Join(t.TempDir(), "nvke-site.kubeconfig")
 			var events []string
 			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
