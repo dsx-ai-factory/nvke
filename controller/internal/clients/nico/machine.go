@@ -121,8 +121,9 @@ func (*Client) renderInfraMachine(ipxeScriptTemplate, namespace string, node db.
 // CreateMachine seeds a control-plane instance type if needed, renders and
 // applies the NicoMachine, renders and applies the bootstrap secret, and
 // applies the generic CAPI Machine pointing at the NicoMachine. A node set with
-// bootstrap inputs boots from them; any other reads its release. There's no NICo-equivalent of a SPIRE join token: this path never
-// calls deps.CreateSpireJoinToken.
+// bootstrap inputs boots from them; any other reads its release. Only the
+// release path mints a SPIRE join token: a node set with bootstrap inputs
+// rejects that attestation method.
 func (c *Client) CreateMachine(ctx context.Context, deps shared.MachineCreateDeps, node db.Node, nodeSet db.NodeSet, nodePool db.NodePool, cluster db.Cluster) error {
 	nodePool, err := deps.SeedControlPlaneInstanceType(ctx, node, nodePool)
 	if err != nil {
@@ -168,11 +169,19 @@ func (c *Client) CreateMachine(ctx context.Context, deps shared.MachineCreateDep
 		return fmt.Errorf("failed to apply NicoMachine %s: %w", nicoMachine.Name, err)
 	}
 
+	var spireJoinToken string
+	var spireAgentAlternateIDPath string
 	var userData string
 	if config.IpxeScript != "" {
 		userData, err = renderBootstrapUserData(ctx, deps, node, config)
 	} else {
-		userData, err = c.renderBootstrapUserDataFromTemplate(ctx, deps, resolved.userDataTemplate, node, nodeSet, nodePool, cluster)
+		if node.SpireAttestationMethod == db.SpireAttestationMethodJoinToken {
+			spireJoinToken, spireAgentAlternateIDPath, err = deps.CreateSpireJoinToken(ctx, node)
+			if err != nil {
+				return fmt.Errorf("failed to create SPIRE join token: %w", err)
+			}
+		}
+		userData, err = c.renderBootstrapUserDataFromTemplate(ctx, deps, resolved.userDataTemplate, spireJoinToken, node, nodeSet, nodePool, cluster)
 	}
 	if err != nil {
 		return err
@@ -189,6 +198,12 @@ func (c *Client) CreateMachine(ctx context.Context, deps shared.MachineCreateDep
 	})
 	if err != nil {
 		return err
+	}
+	if spireAgentAlternateIDPath != "" {
+		if machine.Annotations == nil {
+			machine.Annotations = map[string]string{}
+		}
+		machine.Annotations[keys.MachineSpireAgentSpiffeIDPath.String()] = spireAgentAlternateIDPath
 	}
 	if err := shared.ApplyMachine(ctx, deps.K8sClient, deps.FieldManagerName, machine); err != nil {
 		return err
