@@ -8,8 +8,10 @@
 #   sudo test/install.sh <path-to-built.deb>
 #
 # It stands in for nvke-agent and spire-agent with minimal units, because what
-# is under test is how systemd merges the packaged drop-in with a unit that
-# lives in /etc, as the agent's does.
+# is under test is how systemd merges the packaged drop-ins with a unit that
+# lives in /etc, as the agent's does. It does not start the metadata service
+# guard: os-image/files/test/imds-guard-functional.sh exercises it, installed
+# from this package, in a disposable container.
 set -euo pipefail
 
 deb="${1:?pass the absolute path to the built Debian package}"
@@ -25,10 +27,23 @@ if [ -e /etc/systemd/system/nvke-agent.service ] || [ -e /etc/systemd/system/spi
   echo "Refusing to replace an existing nvke-agent or spire-agent unit outside the test fixture" >&2
   exit 1
 fi
+if ! dpkg-query -W -f='${db:Status-Status}' nftables 2>/dev/null | grep -qx installed; then
+  echo "The package Depends on nftables; install it first (apt-get install nftables)" >&2
+  exit 1
+fi
 
 script=/usr/lib/nvke/wait-spiffe-socket.sh
 dropin=/lib/systemd/system/nvke-agent.service.d/50-nvke-identity.conf
 etc_dir=/etc/systemd/system/nvke-agent.service.d
+guard=/lib/systemd/system/nvke-imds-guard.service
+guard_files=(
+  /usr/lib/nvke/imds-guard.sh
+  "${guard}"
+  /lib/systemd/system/nvke-imds-guard-watch.service
+  /lib/systemd/system/kubepods.slice.d/50-nvke-imds-guard.conf
+  /lib/systemd/system/spire-agent.service.d/50-nvke-imds-guard.conf
+  /lib/systemd/system/nvke-agent.service.d/50-nvke-imds-guard.conf
+)
 
 fail() {
   echo "FAIL: $*" >&2
@@ -42,6 +57,7 @@ fail() {
 cleanup() {
   status=$?
   dpkg -P nvke-node-identity >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/sysinit.target.wants/nvke-imds-guard.service
   rm -f /etc/systemd/system/nvke-agent.service /etc/systemd/system/spire-agent.service
   rm -rf "${etc_dir}"
   systemctl daemon-reload >/dev/null 2>&1 || true
@@ -57,9 +73,10 @@ assert_ordered_after_spire() {
   for path in "${script}" "${dropin}"; do
     test "$(dpkg-query -S "${path}" | cut -d: -f1)" = nvke-node-identity || fail "${path} is not owned by nvke-node-identity"
   done
-  # systemd merges the drop-in in /lib with a unit in /etc, and it is the only
-  # one. It reports the canonical path, /usr/lib on a merged-/usr system.
-  test "$(show -p DropInPaths --value)" = "$(readlink -f "${dropin}")" || fail "DropInPaths is '$(show -p DropInPaths --value)', not just ${dropin}"
+  # systemd merges the drop-ins in /lib with a unit in /etc, and they are the
+  # only ones. It reports canonical paths, /usr/lib on a merged-/usr system.
+  want_dropins="$(readlink -f "${dropin}") $(readlink -f /lib/systemd/system/nvke-agent.service.d/50-nvke-imds-guard.conf)"
+  test "$(show -p DropInPaths --value)" = "${want_dropins}" || fail "DropInPaths is '$(show -p DropInPaths --value)', not ${want_dropins}"
   # spire-agent is in the ordering. The unit's own After=multi-user.target
   # stays, so this does not assert that it is gone.
   after="$(show -p After --value)"
@@ -70,6 +87,26 @@ assert_ordered_after_spire() {
   # Exactly once.
   # systemctl show prints each command as path=... ; argv[]=..., so count path=.
   test "$(show -p ExecStartPre | grep -o "path=${script}" | wc -l)" = 1 || fail "ExecStartPre does not run ${script} exactly once"
+  assert_guarded
+}
+
+# Both agents require the metadata service guard and start after it; the guard
+# is enabled for the next boot, and installing the package did not start it.
+assert_guarded() {
+  for path in "${guard_files[@]}"; do
+    test -e "${path}" || fail "${path} is missing"
+    test "$(dpkg-query -S "${path}" | cut -d: -f1)" = nvke-node-identity || fail "${path} is not owned by nvke-node-identity"
+  done
+  test -x /usr/lib/nvke/imds-guard.sh || fail "imds-guard.sh is not executable"
+  for unit in nvke-agent.service spire-agent.service; do
+    case " $(systemctl show "${unit}" -p Requires --value) " in *" nvke-imds-guard.service "*) ;; *) fail "${unit} does not require nvke-imds-guard.service" ;; esac
+    case " $(systemctl show "${unit}" -p After --value) " in *" nvke-imds-guard.service "*) ;; *) fail "${unit} is not ordered after nvke-imds-guard.service" ;; esac
+  done
+  test "$(systemctl is-enabled nvke-imds-guard.service || true)" = enabled || fail "nvke-imds-guard.service is not enabled"
+  test -L /etc/systemd/system/sysinit.target.wants/nvke-imds-guard.service || fail "nvke-imds-guard.service is not linked into sysinit.target"
+  test "$(systemctl is-active nvke-imds-guard.service || true)" = inactive || fail "installing the package started the guard"
+  deny="$(systemctl show kubepods.slice -p IPAddressDeny --value)"
+  case " ${deny} " in *" 169.254.169.254/32 "*) ;; *) fail "kubepods.slice does not deny the metadata service: ${deny}" ;; esac
 }
 
 # 1. The image: the agent unit, from its package, in /etc with
@@ -109,17 +146,23 @@ rm -rf "${etc_dir}"
 systemctl daemon-reload
 assert_ordered_after_spire
 
-# 5. Remove: the files are gone and systemd no longer orders the agent after spire.
+# 5. Remove: the files are gone and systemd no longer orders the agent after
+#    spire, nor requires the guard; the guard's boot link is gone.
 dpkg -r nvke-node-identity
-for path in "${script}" "${dropin}"; do
+for path in "${script}" "${dropin}" "${guard_files[@]}"; do
   test ! -e "${path}" || fail "${path} survived remove"
 done
 case " $(show -p After --value) " in *" spire-agent.service "*) fail "nvke-agent is still ordered after spire-agent after remove" ;; *) ;; esac
+for unit in nvke-agent.service spire-agent.service; do
+  case " $(systemctl show "${unit}" -p Requires --value) " in *" nvke-imds-guard.service "*) fail "${unit} still requires the guard after remove" ;; *) ;; esac
+done
+test ! -L /etc/systemd/system/sysinit.target.wants/nvke-imds-guard.service || fail "the guard's sysinit.target link survived remove"
 
 # 6. Install again, then purge.
 DEBIAN_FRONTEND=noninteractive dpkg -i "${deb}"
 assert_ordered_after_spire
 dpkg -P nvke-node-identity
 test ! -e "${dropin}" || fail "${dropin} survived purge"
+test ! -e "${guard}" || fail "${guard} survived purge"
 
 echo "PASS: nvke-node-identity install and remove"

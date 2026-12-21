@@ -2,12 +2,24 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# dpkg has installed the drop-in; make systemd read it. Nothing is restarted: a
-# running nvke-agent keeps the ordering it started with until its next start.
+# dpkg has installed the drop-ins and the metadata service guard; enable the
+# guard for the next boot and make systemd read the files. Nothing is started
+# or restarted: a running nvke-agent or spire-agent keeps the ordering it
+# started with until its next start, which then starts the guard first.
 set -e
 
 case "$1" in
 configure)
+  # The way debhelper does it: deb-systemd-helper enables the unit on first
+  # install and on a reinstall after remove, and leaves it disabled on a
+  # reinstall if the operator disabled it since. It writes the links itself,
+  # so it works in the image build and a chroot alike. The watcher has no
+  # [Install]: the guard starts it.
+  if deb-systemd-helper --quiet was-enabled nvke-imds-guard.service; then
+    deb-systemd-helper enable nvke-imds-guard.service >/dev/null
+  else
+    deb-systemd-helper update-state nvke-imds-guard.service >/dev/null
+  fi
   if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || true
   fi

@@ -814,6 +814,50 @@ keys, higher or lower. `boot-smoke.sh` and
 `demo-fde.sh` run `packer/scripts/check-conntrack.sh` against each built
 image.
 
+## Instance metadata service guard
+
+Only root and the `spire` user can reach the metadata service at
+`169.254.169.254` and `fd00:76b9::254`, and no pod process can through a
+socket. On some platforms the service issues a token that identifies the node,
+so it must not be open to every process on it.
+`nvke-imds-guard.service` loads an nftables table for host processes and keeps
+it loaded, and a `kubepods.slice` drop-in denies both addresses to every pod;
+see [SPEC.md](SPEC.md#instance-metadata-service). The
+[`nvke-node-identity`](packages/nvke-node-identity/) package ships it, and both
+agents require it.
+
+To check a node:
+
+```bash
+systemctl status nvke-imds-guard
+sudo nft list table inet nvke_imds_guard      # counters show rejected connections
+systemctl show kubepods.slice -p IPAddressDeny
+journalctl -u nvke-imds-guard -u nvke-imds-guard-watch   # loads, retries, and repairs
+sudo journalctl -k | grep nvke-imds-guard:    # who was turned away
+```
+
+If the table is missing, `sudo systemctl reload nvke-imds-guard` loads it at
+once without restarting `spire-agent` or `nvke-agent`;
+`nvke-imds-guard-watch.service` also loads it again within 5 seconds. `systemctl restart nvke-imds-guard` restarts
+both agents. If the guard failed at boot, the agents did not start: fix the
+cause, then `sudo systemctl start spire-agent nvke-agent`.
+
+The guard does not cover a host-network pod with `CAP_NET_RAW` writing raw
+packets, a VM's or Kata guest's tap traffic, OVN shared-gateway pod egress
+(which bypasses the host's forward hook), user-data served at
+`carbide-pxe.forge`, or a metadata endpoint configured at another address.
+Restrict `NET_RAW` and `hostNetwork` at admission, and use an OVN-level
+policy for pod egress; see SPEC.md for the full list.
+
+`boot-smoke.sh` and `demo-fde.sh` run `packer/scripts/check-imds-guard.sh`
+against each built image: the table is loaded, a non-root connection is
+reset, a connection from `kubepods.slice` is actually blocked, and it warns
+about a node configured with a metadata endpoint the guard does not cover.
+`make test-imds-guard` (needs Docker) builds the `nvke-node-identity` deb,
+installs it in a disposable systemd container (`IMAGE=ubuntu:24.04` for the
+other series) and exercises the guard: who can reach a metadata service over
+IPv4 and IPv6, removal and repair, the guard at boot, and failure at start.
+
 ## Optional APT acquisition capture
 
 Direct Packer callers can set `capture_apt_acquisitions=true` to download the

@@ -9,8 +9,9 @@
 # Scope: os-image/ Linux host disk encryption only. Kubernetes Secrets/etcd
 # encryption-at-rest is a separate controller/agent concern and is not
 # covered by this script. The first boot also runs
-# packer/scripts/check-conntrack.sh, since the FDE image gets the same
-# conntrack tuning as the non-FDE one.
+# packer/scripts/check-conntrack.sh and packer/scripts/check-imds-guard.sh,
+# since the FDE image gets the same conntrack tuning and metadata service
+# guard as the non-FDE one.
 #
 # Usage: ./demo-fde.sh [--help]
 #
@@ -342,6 +343,13 @@ else
     report "conntrack-limits-sized-to-node" "PASS" "${CONNTRACK##*check-conntrack: }"
   else
     report "conntrack-limits-sized-to-node" "FAIL" "${CONNTRACK##*check-conntrack: }"
+  fi
+
+  # The same metadata service guard, checked with the same script.
+  if IMDS_GUARD="$(ssh_guest bash -s <"${ROOT}/packer/scripts/check-imds-guard.sh" 2>&1)"; then
+    report "metadata-service-guarded" "PASS" "${IMDS_GUARD##*check-imds-guard: }"
+  else
+    report "metadata-service-guarded" "FAIL" "${IMDS_GUARD##*check-imds-guard: }"
   fi
 fi
 stop_vm
