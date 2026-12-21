@@ -521,6 +521,7 @@ google.golang.org/appengine v1.6.8 h1:IhEN5q69dyKagZPYMSdIjS2HqprW324FRQZJcGqPAs
 google.golang.org/genproto v0.0.0-20260810153831-ec0a7760b754 h1:Kj7g/XOpdB2mzcVV92AFeNKvYR5WRNpxfX5Mj3wQ2SM=
 google.golang.org/genproto/googleapis/bytestream v0.0.0-20261202194610-22e8acf14972 h1:WG9k+5zbF4YKUi+xgOdAxbhbRwAinkPlFjss4EsR1ig=
 google.golang.org/genproto/googleapis/bytestream v0.0.0-20261202194610-22e8acf14972/go.mod h1:zsm93elX6OkZVAV8sw4N7j6qSMbMJ7fTjBmngBFoxUc=
+google.golang.org/genproto/googleapis/bytestream v0.0.0-20261208174415-ec42e8b014cb/go.mod h1:zsm93elX6OkZVAV8sw4N7j6qSMbMJ7fTjBmngBFoxUc=
 google.golang.org/grpc/cmd/protoc-gen-go-grpc v1.3.0 h1:rNBFJjBCOgVr9pWD7rs/knKL4FRTKgpZmsRfV214zcA=
 google.golang.org/grpc/gcp/observability v1.0.1 h1:2IQ7szW1gobfZaS/sDSAu2uxO0V/aTryMZvlcyqKqQA=
 google.golang.org/grpc/security/advancedtls v1.0.0 h1:/KQ7VP/1bs53/aopk9QhuPyFAp9Dm9Ejix3lzYkCrDA=
