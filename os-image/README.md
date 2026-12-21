@@ -115,9 +115,13 @@ build at a mirror of the service. See
 [docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md).
 
 `INSTALL_FROM_SUITE` (#2211) makes the image the closure of `nvke-node-base`,
-installed from the build's signed suite. It is on by default; `INSTALL_FROM_SUITE=0`
-(the `install_from_suite` Packer variable, and the manual run's input of that
-name) builds the image as it was before, until #2213 removes that path. The suite
+installed from the build's signed suite. The Makefile turns it on by default
+and passes it to Packer as `install_from_suite`, so NVKE's own builds switch
+over; `INSTALL_FROM_SUITE=0` (and the manual run's input of that name) builds the
+image as it was before, until #2213 removes that path. The Packer variable itself
+defaults to off: NVKR runs `packer build` on this project directly, and its image
+inputs carry no locked suite and no `roots/<layout>`, so it stays on the previous
+path until its switch-over (phase 6 of #2677). The suite
 holds the release lock's set (`fetch-artifacts.sh` runs with `PUBLISH_LOCKED=1`),
 and `provision.sh` marks every installed package auto, installs `nvke-node-base`,
 which is built for the image's architecture and names its kernel and
