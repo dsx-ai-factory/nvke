@@ -2009,5 +2009,21 @@ stage_images
                 )
 
 
+class InstallFromSuiteDefaultTest(unittest.TestCase):
+    """NVKR runs Packer on this project directly and cannot supply the locked
+    suite yet, so the Packer variable stays off while the Makefile turns it on."""
+
+    def test_packer_variable_defaults_to_off(self):
+        text = (PACKER_DIR / "variables.pkr.hcl").read_text(encoding="utf-8")
+        block = re.search(r'variable "install_from_suite" \{(.*?)\n\}', text, re.S)
+        self.assertIsNotNone(block, "variables.pkr.hcl declares install_from_suite")
+        self.assertRegex(block.group(1), r"(?m)^\s*default\s*=\s*false\s*$")
+
+    def test_makefile_passes_the_value_explicitly(self):
+        text = (PACKER_DIR / "Makefile").read_text(encoding="utf-8")
+        self.assertRegex(text, r"(?m)^INSTALL_FROM_SUITE \?= 1$")
+        self.assertEqual(text.count('-var "install_from_suite=$(if $(filter 1,$(INSTALL_FROM_SUITE)),true,false)"'), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

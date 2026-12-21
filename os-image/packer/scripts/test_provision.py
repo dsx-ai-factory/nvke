@@ -33,6 +33,8 @@ class ProvisionSeriesGateTest(unittest.TestCase):
         # A manual run with install_from_suite exports the switch to every step.
         for name in ("INSTALL_FROM_SUITE", "LAYOUT"):
             env.pop(name, None)
+        # The switch defaults on, which names a layout; set it after the pop.
+        env["LAYOUT"] = "lvm"
         for name, value in (("UBUNTU_SOURCE", source), ("UBUNTU_SNAPSHOT_URI", snapshot_uri)):
             env.pop(name, None)
             if value is not None:
@@ -80,7 +82,7 @@ BOOT_SMOKE = SCRIPT.with_name("boot-smoke.sh")
 
 
 class ProvisionSuiteSwitchTest(unittest.TestCase):
-    """INSTALL_FROM_SUITE is the switch of #2211: 0 or 1, and 1 names the layout."""
+    """INSTALL_FROM_SUITE is the switch of #2211, on by default: 0 or 1, and 1 names the layout."""
 
     def invoke(self, root, **overrides):
         release_file = root / "os-release"
@@ -96,9 +98,16 @@ class ProvisionSuiteSwitchTest(unittest.TestCase):
         env.update(overrides)
         return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, check=False)
 
-    def test_off_by_default(self):
+    def test_on_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(self.invoke(Path(tmp)).returncode, 97)
+            result = self.invoke(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("LAYOUT", result.stderr)
+            self.assertNotIn("reached-sudo", result.stderr)
+
+    def test_off_needs_no_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.invoke(Path(tmp), INSTALL_FROM_SUITE="0").returncode, 97)
 
     def test_unknown_value_fails_before_provisioning(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -553,11 +562,11 @@ class BootSmokeGuestHandoffTest(unittest.TestCase):
             with self.subTest(UBUNTU_SOURCE=source, UBUNTU_SNAPSHOT_URI=snapshot_uri):
                 args, stdin = self.run_handoff(snapshot_uri, source)
                 self.assertEqual(args, ["-s", "--", "cloudimg-rootfs", "21474836480", expected_source, "ttyS0",
-                                        snapshot_uri or "", "1.2.3-1", self.STREAMS, "0"])
+                                        snapshot_uri or "", "1.2.3-1", self.STREAMS, "1"])
                 self.assertEqual(stdin, script)
 
     def test_the_guest_is_told_whether_the_build_installed_from_the_suite(self):
-        for from_suite, expected in ((None, "0"), ("0", "0"), ("1", "1")):
+        for from_suite, expected in ((None, "1"), ("0", "0"), ("1", "1")):
             with self.subTest(INSTALL_FROM_SUITE=from_suite):
                 args, _ = self.run_handoff(None, None, from_suite)
                 self.assertEqual(args[-1], expected)
@@ -632,6 +641,29 @@ class PackerUploadsTheImageTestsTest(unittest.TestCase):
                 self.assertIn('"UBUNTU_SNAPSHOT_URI=${local.ubuntu_snapshot_uri}"', provision)
                 self.assertIn('"UBUNTU_SOURCE=${var.ubuntu_source}"', provision)
                 self.assertIn("ubuntu_source             = var.ubuntu_source", text)
+
+
+class ClosureOrderTest(unittest.TestCase):
+    """The suite's closure step installs, marks, then moves every package to the
+    suite's version, with the cache emptied between installs."""
+
+    def test_closure_installs_marks_then_dist_upgrades(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        steps = [
+            "apt-get install -y --allow-downgrades doca-openvswitch-switch",
+            'apt-get install -y --allow-downgrades "${nvke_closure[@]}"',
+            "apt-mark manual",
+            "apt-get -y --allow-downgrades dist-upgrade",
+        ]
+        positions = [text.index(step) for step in steps]
+        self.assertEqual(positions, sorted(positions), "the closure steps run in this order")
+
+    def test_cache_is_emptied_before_each_closure_install(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        for install in ("doca-openvswitch-switch", '"${nvke_closure[@]}"'):
+            line = f"apt-get install -y --allow-downgrades {install}"
+            preceding = text[: text.index(line)].splitlines()[-3:]
+            self.assertTrue(any("apt-get clean" in l for l in preceding), f"apt-get clean before {install}")
 
 
 if __name__ == "__main__":

@@ -96,7 +96,7 @@ func Packages(spec *release.Release, l *release.Lock, version, arch string) ([]P
 	base := Package{
 		Name: s.Packages.Base.Name, Version: deb, Arch: arch, Section: "metapackages",
 		Description: "NVKE node OS\nThe metapackage whose closure is the NVKE node OS, rendered by nvke-os render from the release lock.",
-		Depends:     pin(slices.Concat(s.Packages.Base.Depends, []string{s.Kernel[arch]}, s.Bootloader[arch]), archPins),
+		Depends:     pin(slices.Concat(s.Packages.Base.Depends, []string{s.Kernel[arch]}, s.Bootloader[arch], s.KernelTools[arch]), archPins),
 		Conflicts:   slices.Clone(s.Packages.Base.Conflicts),
 	}
 	for _, g := range groups {

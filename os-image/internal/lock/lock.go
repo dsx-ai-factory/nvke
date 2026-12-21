@@ -293,6 +293,7 @@ func Render(spec *release.Release, arch string) []string {
 	depends := slices.Clone(s.Packages.Base.Depends)
 	depends = append(depends, s.Kernel[arch])
 	depends = append(depends, s.Bootloader[arch]...)
+	depends = append(depends, s.KernelTools[arch]...)
 	groups := make([]string, 0, len(s.Metapackages))
 	for g := range s.Metapackages {
 		groups = append(groups, g)

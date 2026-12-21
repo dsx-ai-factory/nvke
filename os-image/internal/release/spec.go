@@ -61,6 +61,10 @@ type Spec struct {
 	Patch        Patch               `json:"patch"`
 	Verify       Verify              `json:"verify"`
 	Layouts      []Layout            `json:"layouts"`
+	// KernelTools maps an architecture to the packages that carry its kernel's
+	// tools (perf, cpupower, turbostat), which the kernel metapackage does not
+	// depend on. The base depends on them beside the kernel; optional.
+	KernelTools map[string][]string `json:"kernelTools,omitempty"`
 }
 
 // Inputs are where a release's packages come from.

@@ -18,10 +18,11 @@ case "${UBUNTU_SOURCE}" in
   *) echo "UBUNTU_SOURCE is ${UBUNTU_SOURCE}, not snapshot or archive" >&2; exit 1 ;;
 esac
 
-# INSTALL_FROM_SUITE=1 is the switch of #2211: the image holds the closure of
-# nvke-node-base, installed from the build's suite, and nothing else. LAYOUT
+# INSTALL_FROM_SUITE is the switch of #2211, on by default: the image holds the
+# closure of nvke-node-base, installed from the build's suite, and nothing else.
+# 0 builds the image as it was before, until #2213 removes that path. LAYOUT
 # names the release spec's layout, whose packages are installed beside the base.
-INSTALL_FROM_SUITE="${INSTALL_FROM_SUITE:-0}"
+INSTALL_FROM_SUITE="${INSTALL_FROM_SUITE:-1}"
 case "${INSTALL_FROM_SUITE}" in
   0) ;;
   1) LAYOUT="${LAYOUT:?LAYOUT is required when INSTALL_FROM_SUITE=1}" ;;
@@ -168,7 +169,7 @@ printf 'deb [signed-by=/usr/share/keyrings/nvke-archive-keyring.gpg] %s %s main\
   "${nvke_build_source_uri}" "${nvke_suite}" >"${SRC}/nvke-build.list"
 sudo install -m 0644 "${SRC}/nvke-build.list" /etc/apt/sources.list.d/nvke-build.list
 sudo apt-get update
-if [[ "${INSTALL_FROM_SUITE:-0}" == 1 ]]; then
+if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
   printf '%s\n' 'Package: *' "Pin: release n=${nvke_suite},c=main" 'Pin-Priority: 1001' >"${SRC}/91-nvke-build.pref"
   sudo install -m 0644 "${SRC}/91-nvke-build.pref" /etc/apt/preferences.d/91-nvke-build.pref
   # The base names this architecture's kernel and bootloader. The roots are the
@@ -193,10 +194,27 @@ if [[ "${INSTALL_FROM_SUITE:-0}" == 1 ]]; then
   nvke_closure=(nvke-node-base ${nvke_roots[@]+"${nvke_roots[@]}"})
   # Every package is auto, so only the base and the roots survive the autoremove.
   dpkg-query -W -f='${Package}\n' | sudo xargs apt-mark auto >/dev/null
+  # The build disk is small and each install below can bring a second kernel, so
+  # empty apt's download cache before every one: it holds the previous install's
+  # debs, which nothing needs again. The df lines show the room each one had.
+  df -h / /var/cache/apt/archives
+  sudo apt-get clean
   sudo env DEBIAN_FRONTEND=noninteractive NKE_AGENT_SKIP_START=1 apt-get install -y --allow-downgrades doca-openvswitch-switch
+  sudo apt-get clean
+  df -h / /var/cache/apt/archives
   sudo env DEBIAN_FRONTEND=noninteractive NKE_AGENT_SKIP_START=1 apt-get install -y --allow-downgrades "${nvke_closure[@]}"
+  sudo apt-get clean
+  df -h /
   # An install marks a new package manual but leaves an upgraded one auto.
   sudo apt-mark manual "${nvke_closure[@]}" doca-openvswitch-switch >/dev/null
+  # The installer can leave a package newer than the lock names (the live archive
+  # is ahead of the lock's snapshot, and the ISO ships point-release versions),
+  # and an unversioned dependency is satisfied by it, so the installs above leave
+  # it be. With the suite pinned at 1001, dist-upgrade moves every package the
+  # suite serves to the suite's version: the image holds the locked set whatever
+  # the installer pulled.
+  sudo env DEBIAN_FRONTEND=noninteractive NKE_AGENT_SKIP_START=1 apt-get -y --allow-downgrades dist-upgrade
+  sudo apt-get clean
   build_packages=()
 else
 build_packages=(nvke-agent nvke-node-identity spire-agent doca-openvswitch-switch)

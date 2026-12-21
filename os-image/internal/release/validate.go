@@ -59,6 +59,7 @@ func (r *Release) Validate() error {
 	v.inputs(&s.Inputs)
 	v.kernel(s.Kernel, s.Architectures)
 	v.bootloader(s.Bootloader, s.Architectures)
+	v.kernelTools(s.KernelTools, s.Architectures)
 	if s.Pointer != nil {
 		v.pointer(s.Pointer)
 	}
@@ -204,6 +205,13 @@ func (v *validator) bootloader(boot map[string][]string, archs []string) {
 	}
 }
 
+func (v *validator) kernelTools(tools map[string][]string, archs []string) {
+	for _, a := range sortedKeys(tools) {
+		v.check(slices.Contains(archs, a), "spec.kernelTools: %q is not one of the spec's architectures", a)
+		v.relations("spec.kernelTools."+a, tools[a], true)
+	}
+}
+
 func (v *validator) pointer(p *Pointer) {
 	v.check(debName.MatchString(p.Name), "spec.pointer.name: %q is not a package name", p.Name)
 	v.check(path.IsAbs(p.Sources.MirrorList), "spec.pointer.sources.mirrorList: %q is not an absolute path", p.Sources.MirrorList)
@@ -267,6 +275,11 @@ func (v *validator) groups(s *Spec) {
 		}
 	}
 	for _, pkgs := range s.Bootloader {
+		for _, d := range pkgs {
+			taken[relationName(d)] = true
+		}
+	}
+	for _, pkgs := range s.KernelTools {
 		for _, d := range pkgs {
 			taken[relationName(d)] = true
 		}

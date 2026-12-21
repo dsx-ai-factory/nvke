@@ -118,8 +118,8 @@ variable "ssh_public_key_file" {
 
 variable "disk_size" {
   type        = string
-  default     = "12G"
-  description = "Build-time disk size shared by both variants, with headroom for the installer and FDE overhead. The deployed disk grows on first boot."
+  default     = "16G"
+  description = "Build-time disk size shared by both variants, with headroom for the installer, FDE overhead and, on 26.04, the lock's kernel installed beside the installer's before the closure step removes it. The deployed disk grows on first boot."
 }
 
 variable "serial_console" {
@@ -271,8 +271,12 @@ variable "ubuntu_source" {
   }
 }
 
+# NVKR runs `packer build` on this project itself, not through the Makefile, and
+# its image inputs carry no locked suite and no roots/<layout>. The default stays
+# false so NVKR keeps the old path until its switch-over (phase 6 of #2677); the
+# Makefile passes the value explicitly, so NVKE's own builds are on.
 variable "install_from_suite" {
   type        = bool
   default     = false
-  description = "Install the node's packages from the build's signed suite (#2211): provision.sh installs nvke-node-base and the kernel, bootloader and layout packages beside it, then removes everything else, and the installer installs only what it needs. Off, the image is built as before. The suite must hold the release lock's set, so fetch-artifacts.sh has to run with PUBLISH_LOCKED=1; the Makefile's INSTALL_FROM_SUITE=1 sets both."
+  description = "Install the node's packages from the build's signed suite (#2211): provision.sh installs nvke-node-base and the kernel, bootloader and layout packages beside it, then removes everything else, and the installer installs only what it needs. The suite must hold the release lock's set, so fetch-artifacts.sh has to run with PUBLISH_LOCKED=1; the Makefile's INSTALL_FROM_SUITE (on by default) sets both. The default is false because NVKR runs Packer directly and stays on the previous path until it can supply the locked suite."
 }
