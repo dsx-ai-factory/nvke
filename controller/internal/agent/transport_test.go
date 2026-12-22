@@ -96,3 +96,41 @@ func TestUnit_DialHostReadsThePublishedMachineAnnotation(t *testing.T) {
 		})
 	}
 }
+
+// Only a node with nothing to dial is a no-address failure. Failing to read its
+// Machine is not, and says nothing about the node's credentials either.
+func TestUnit_DialClassifiesMachineAddressFailures(t *testing.T) {
+	t.Parallel()
+	node := db.Node{Name: "worker-0", IP: "10.0.0.10", NodeAgent: &db.NodeAgentSettings{
+		DialAddress: &db.NodeAgentDialAddress{
+			MachineAnnotation: &db.NodeAgentMachineAnnotationDial{Key: "nvke.nvidia.com/agent-dial-address"},
+		},
+	}}
+	tests := map[string]struct {
+		machineName string
+		wantCause   ProbeCause
+	}{
+		"machine without the annotation": {machineName: "worker-0", wantCause: ProbeCauseNoAddress},
+		"machine cannot be read":         {machineName: "another-worker", wantCause: ProbeCauseUnknown},
+	}
+	for name, params := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			scheme := runtime.NewScheme()
+			require.NoError(t, clusterv1.AddToScheme(scheme))
+			machine := &clusterv1.Machine{ObjectMeta: metav1.ObjectMeta{
+				Name: params.machineName, Namespace: "nke-system",
+			}}
+			transport := &Transport{
+				cfg:      config.Config{ManagementNamespace: "nke-system"},
+				machines: fake.NewClientBuilder().WithScheme(scheme).WithObjects(machine).Build(),
+			}
+
+			conn, cleanup, err := transport.Dial(t.Context(), node)
+			require.Error(t, err)
+			require.Nil(t, conn)
+			require.Nil(t, cleanup)
+			require.Equal(t, params.wantCause, CauseOf(err))
+		})
+	}
+}
