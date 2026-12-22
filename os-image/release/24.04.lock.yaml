@@ -6,7 +6,7 @@ kind: Lock
 metadata:
   name: nvke-node
   series: noble
-  spec: "sha256:d9181b8891b742f9409a40570c3230ae571bccc1c764a533a14767d86a41864f"
+  spec: "sha256:74904c12e0ea8ab818e34c6758a8ddd87f0b5eec264dc50984077fdcee37ba1f"
   resolver: {name: apt, version: "2.8.4", image: "docker.io/library/ubuntu@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"}
 inputs:
   ubuntu:
@@ -515,6 +515,7 @@ packages:
     - {name: linux-nvidia-tools-6.8.0-1067, arch: amd64, version: "6.8.0-1067.70", origin: ubuntu, size: 5641986, sha256: "2df587a054beac7535c8ba85e82db9d5b3592bbb0de91b04221cc09eae34b193", filename: pool/main/l/linux-nvidia/linux-nvidia-tools-6.8.0-1067_6.8.0-1067.70_amd64.deb}
     - {name: linux-tools-6.8.0-1067-nvidia, arch: amd64, version: "6.8.0-1067.70", origin: ubuntu, size: 1045052, sha256: "8671521d9e1f5c83534b6e1c4ba758451460e28f9c6e498b5f76207cdc778f96", filename: pool/main/l/linux-nvidia/linux-tools-6.8.0-1067-nvidia_6.8.0-1067.70_amd64.deb}
     - {name: linux-tools-common, arch: all, version: "6.8.0-149.149", origin: ubuntu, size: 537686, sha256: "e4e50ac074b033e2a3ebe7c1ba1d960697464ec82de0bb2ba9aad3ed6fb707a4", filename: pool/main/l/linux/linux-tools-common_6.8.0-149.149_all.deb}
+    - {name: linux-tools-nvidia, arch: amd64, version: "6.8.0-1067.70", origin: ubuntu, size: 10746, sha256: "60c14c8b835db4e611f8b43e612da249309e1e3b3b06bc7d33b1be7004291634", filename: pool/main/l/linux-meta-nvidia/linux-tools-nvidia_6.8.0-1067.70_amd64.deb}
     - {name: locales, arch: all, version: "2.39-0ubuntu8.12", origin: ubuntu, size: 4231592, sha256: "0047f997c3799818514d1d08fece7cf2614a61e5505678bcf0c9558587a85d1d", filename: pool/main/g/glibc/locales_2.39-0ubuntu8.12_all.deb}
     - {name: login, arch: amd64, version: "1:4.13+dfsg1-4ubuntu3.2", origin: ubuntu, size: 201680, sha256: "393cb0ed5c12e5a6c0f8e1f0c035fbc5781c19321f43c7d10733c917fb17e01b", filename: pool/main/s/shadow/login_4.13+dfsg1-4ubuntu3.2_amd64.deb}
     - {name: logrotate, arch: amd64, version: "3.21.0-2build1", origin: ubuntu, size: 52212, sha256: "e609ad80a9cec135b404a84f99d9d87bc304800eb212702444a985527edba70c", filename: pool/main/l/logrotate/logrotate_3.21.0-2build1_amd64.deb}
@@ -1248,6 +1249,7 @@ packages:
     - {name: linux-nvidia-tools-6.8.0-1067, arch: arm64, version: "6.8.0-1067.70", origin: ubuntu, size: 4683760, sha256: "169fca80997a1e6049519dcde1f571a2c197271f7b0b6563e11d6fc5057e9501", filename: pool/main/l/linux-nvidia/linux-nvidia-tools-6.8.0-1067_6.8.0-1067.70_arm64.deb}
     - {name: linux-tools-6.8.0-1067-nvidia-64k, arch: arm64, version: "6.8.0-1067.70", origin: ubuntu, size: 1045066, sha256: "c40bdd69295fb7cd84307830812b46ef11ddde5aec39d38607cf0cb3bbc6680c", filename: pool/main/l/linux-nvidia/linux-tools-6.8.0-1067-nvidia-64k_6.8.0-1067.70_arm64.deb}
     - {name: linux-tools-common, arch: all, version: "6.8.0-149.149", origin: ubuntu, size: 537686, sha256: "e4e50ac074b033e2a3ebe7c1ba1d960697464ec82de0bb2ba9aad3ed6fb707a4", filename: pool/main/l/linux/linux-tools-common_6.8.0-149.149_all.deb}
+    - {name: linux-tools-nvidia-64k, arch: arm64, version: "6.8.0-1067.70", origin: ubuntu, size: 10760, sha256: "2016fe3c1981a6b34e92a788d931129768f63a4b545f540ce3d6194b8a13767c", filename: pool/main/l/linux-meta-nvidia/linux-tools-nvidia-64k_6.8.0-1067.70_arm64.deb}
     - {name: locales, arch: all, version: "2.39-0ubuntu8.12", origin: ubuntu, size: 4231592, sha256: "0047f997c3799818514d1d08fece7cf2614a61e5505678bcf0c9558587a85d1d", filename: pool/main/g/glibc/locales_2.39-0ubuntu8.12_all.deb}
     - {name: login, arch: arm64, version: "1:4.13+dfsg1-4ubuntu3.2", origin: ubuntu, size: 200432, sha256: "952c8adeadb03dd8a837b17de6b47c22b96a468d6ca3b44231ef821270fed978", filename: pool/main/s/shadow/login_4.13+dfsg1-4ubuntu3.2_arm64.deb}
     - {name: logrotate, arch: arm64, version: "3.21.0-2build1", origin: ubuntu, size: 50866, sha256: "7e9b29e0d7e4da187aae4d6fe117ee5c8b53d0b789f76b61fd8b8d0d67b3fe9b", filename: pool/main/l/logrotate/logrotate_3.21.0-2build1_arm64.deb}

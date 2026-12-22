@@ -6,7 +6,7 @@ kind: Lock
 metadata:
   name: nvke-node
   series: resolute
-  spec: "sha256:0ac19284420fa3b808acda894066a6de1b4993bd17f909801b1567f351a98e4f"
+  spec: "sha256:373164486fbdd3d1689cb15a5a25b1b85cdfac318ca0831dc548b065ba46f108"
   resolver: {name: apt, version: "3.2.1", image: "docker.io/library/ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"}
 inputs:
   ubuntu:
@@ -520,6 +520,7 @@ packages:
     - {name: linux-sysctl-defaults, arch: all, version: "4.15ubuntu5", origin: ubuntu, size: 6208, sha256: "6c414e68e23b82fd62df9ce4d75b427071219bf4e80ce85fcbab57eade4eed7d", filename: pool/main/l/linux-base/linux-sysctl-defaults_4.15ubuntu5_all.deb}
     - {name: linux-tools-7.0.0-1025-nvidia, arch: amd64, version: "7.0.0-1025.26", origin: ubuntu, size: 192130, sha256: "1d4815779c8248c49f6a3c0b94b19618adbbfe150413f63d5dd9e561f153d561", filename: pool/main/l/linux-nvidia/linux-tools-7.0.0-1025-nvidia_7.0.0-1025.26_amd64.deb}
     - {name: linux-tools-common, arch: all, version: "7.0.0-43.43", origin: ubuntu, size: 373600, sha256: "3f81070f02722d5beb212d24f7e827abedb9325d595627c0c8de12786b26ae01", filename: pool/main/l/linux/linux-tools-common_7.0.0-43.43_all.deb}
+    - {name: linux-tools-nvidia, arch: amd64, version: "7.0.0-1025.26", origin: ubuntu, size: 2858, sha256: "bb7318c7e5490e3981432824f396085b7a85e06927942bac3e0f9d01cee5ecb3", filename: pool/main/l/linux-meta-nvidia/linux-tools-nvidia_7.0.0-1025.26_amd64.deb}
     - {name: locales, arch: all, version: "2.43-2ubuntu2.7", origin: ubuntu, size: 4225768, sha256: "0526da2cefd0cb496155110fe8d4e0f2add71b4e6d0f5682da3b7c8a8930e746", filename: pool/main/g/glibc/locales_2.43-2ubuntu2.7_all.deb}
     - {name: login, arch: amd64, version: "1:4.16.0-2+really2.41.3-3ubuntu2.2", origin: ubuntu, size: 85932, sha256: "111fc79f9da4f281d8a4cf367e0e29a30f94365b00621ae57686453dc3ab031c", filename: pool/main/u/util-linux/login_4.16.0-2+really2.41.3-3ubuntu2.2_amd64.deb}
     - {name: login.defs, arch: all, version: "1:4.17.4-2ubuntu3", origin: ubuntu, size: 65080, sha256: "3331efa0bfbf0caeed828beddb179e32719f744891359bd28beb489f8f7a9fbd", filename: pool/main/s/shadow/login.defs_4.17.4-2ubuntu3_all.deb}
@@ -1280,6 +1281,7 @@ packages:
     - {name: linux-sysctl-defaults, arch: all, version: "4.15ubuntu5", origin: ubuntu, size: 6208, sha256: "6c414e68e23b82fd62df9ce4d75b427071219bf4e80ce85fcbab57eade4eed7d", filename: pool/main/l/linux-base/linux-sysctl-defaults_4.15ubuntu5_all.deb}
     - {name: linux-tools-7.0.0-2024-nvidia-bos-64k, arch: arm64, version: "7.0.0-2024.25", origin: ubuntu, size: 201766, sha256: "31e04c7a811e5c80db2e56c8ccc2c5b6c96da7cda54e6de5ec153e312d23d8f0", filename: pool/main/l/linux-nvidia-bos/linux-tools-7.0.0-2024-nvidia-bos-64k_7.0.0-2024.25_arm64.deb}
     - {name: linux-tools-common, arch: all, version: "7.0.0-43.43", origin: ubuntu, size: 373600, sha256: "3f81070f02722d5beb212d24f7e827abedb9325d595627c0c8de12786b26ae01", filename: pool/main/l/linux/linux-tools-common_7.0.0-43.43_all.deb}
+    - {name: linux-tools-nvidia-64k-hwe-26.04, arch: arm64, version: "7.0.0-2024.25", origin: ubuntu, size: 2894, sha256: "7a36393337568c97e76cf88455f45ecc79daf8dd728dc243cee9b29e76056c7b", filename: pool/main/l/linux-meta-nvidia-bos/linux-tools-nvidia-64k-hwe-26.04_7.0.0-2024.25_arm64.deb}
     - {name: locales, arch: all, version: "2.43-2ubuntu2.7", origin: ubuntu, size: 4225768, sha256: "0526da2cefd0cb496155110fe8d4e0f2add71b4e6d0f5682da3b7c8a8930e746", filename: pool/main/g/glibc/locales_2.43-2ubuntu2.7_all.deb}
     - {name: login, arch: arm64, version: "1:4.16.0-2+really2.41.3-3ubuntu2.2", origin: ubuntu, size: 85922, sha256: "7cef4d2f3b29fbdfa74112ee1eb3e1f0fee79b853321afaaa72a866d59c987d7", filename: pool/main/u/util-linux/login_4.16.0-2+really2.41.3-3ubuntu2.2_arm64.deb}
     - {name: login.defs, arch: all, version: "1:4.17.4-2ubuntu3", origin: ubuntu, size: 65080, sha256: "3331efa0bfbf0caeed828beddb179e32719f744891359bd28beb489f8f7a9fbd", filename: pool/main/s/shadow/login.defs_4.17.4-2ubuntu3_all.deb}
