@@ -301,6 +301,13 @@ linters:
       - text: 'unused-parameter.*\br\b'
         linters:
           - revive
+      # kubebuilder-generated Ginkgo suites dot-import ginkgo and gomega. Keeping
+      # them as generated lets new kinds be copied in without edits; see
+      # control-plane/AGENTS.md.
+      - path: 'control-plane/controllers/.*_test\.go'
+        text: 'dot-imports'
+        linters:
+          - revive
       # Allow unexported return types - internal implementation pattern
       - text: 'unexported-return'
         linters:

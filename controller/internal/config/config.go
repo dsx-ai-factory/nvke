@@ -211,6 +211,10 @@ type Config struct {
 	// KubeletServingCSRApprovalEnabled enables Machine-scoped approval for kubelet serving CSRs.
 	KubeletServingCSRApprovalEnabled bool `controllerconfig:"kubeletServingCSRApprovalEnabled"`
 
+	// ClusterAPIControlPlaneEnabled enables the cluster-api-control-plane
+	// reconciler for NVKEControlPlane.
+	ClusterAPIControlPlaneEnabled bool `controllerconfig:"clusterApiControlPlaneEnabled"`
+
 	// KubeVipFMDSEndpoint is the full Forge Metadata Service URL used to resolve
 	// the per-node DPU ASN on native-networking sites. When empty, CAPI and
 	// subnet-based NICo pools use the static Forge peer ASN.

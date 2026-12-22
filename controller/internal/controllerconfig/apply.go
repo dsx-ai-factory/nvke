@@ -112,6 +112,7 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 	cfg.KubeVirtController.Enabled = c.KubeVirtController.Enabled
 	cfg.KubeVirtController.SPIFFEIDClassName = c.KubeVirtController.SPIFFEIDClassName
 	cfg.KubeVirtController.AddressPool = c.KubeVirtController.AddressPool
+	cfg.ClusterAPIControlPlaneEnabled = c.ClusterAPIControlPlaneEnabled
 	cfg.ProfilesDir = c.ProfilesDir
 	cfg.TenantAccessEnabled = c.TenantAccessEnabled
 
