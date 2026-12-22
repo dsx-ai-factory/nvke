@@ -5,12 +5,9 @@ package runbook
 
 import (
 	"embed"
-	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -23,39 +20,15 @@ const (
 	runbookNamePattern = `^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`
 )
 
-// Script returns the shell-script contents for the named runbook. Profile-owned
-// scripts in runbooksDir take precedence over controller-owned embedded scripts.
-func Script(runbooksDir, name string) (string, error) {
+// Script returns the controller-owned embedded script for the named runbook.
+func Script(name string) (string, error) {
 	if err := validateName(name); err != nil {
 		return "", err
-	}
-
-	if runbooksDir != "" {
-		script, err := externalScript(runbooksDir, name)
-		if err == nil {
-			return script, nil
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return "", err
-		}
 	}
 
 	b, err := scriptsFS.ReadFile(path.Join("scripts", name+".sh"))
 	if err != nil {
-		return "", fmt.Errorf("runbook %q not found in %q or embedded scripts: %w", name, runbooksDir, err)
-	}
-	return string(b), nil
-}
-
-func externalScript(runbooksDir, name string) (string, error) {
-	if err := validateName(name); err != nil {
-		return "", err
-	}
-
-	runbookPath := filepath.Join(runbooksDir, name+".sh")
-	b, err := os.ReadFile(runbookPath)
-	if err != nil {
-		return "", fmt.Errorf("failed to read runbook %q from %q: %w", name, runbooksDir, err)
+		return "", fmt.Errorf("embedded runbook %q not found: %w", name, err)
 	}
 	return string(b), nil
 }

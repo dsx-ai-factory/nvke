@@ -76,7 +76,7 @@ func (a *Activities) ValidateEtcdRotationMembership(ctx context.Context, input V
 		}
 		names = append(names, node.Name)
 	}
-	script, err := runbook.Script("", "etcd-rotation-membership")
+	script, err := runbook.Script("etcd-rotation-membership")
 	if err != nil {
 		return errors.New("cannot load rotation membership probe")
 	}

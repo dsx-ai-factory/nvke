@@ -222,7 +222,7 @@ func TestLegacyCertificateAuditPersistsFailedAttemptBeforeSuccessfulRetry(t *tes
 		return &nvkeproto.ExecuteScriptResponse{Output: "RENEWAL_OUTCOME=renewed\n"}, nil
 	}}
 	a := &Activities{
-		db: database, nodeAgentClient: fakeAgent, cfg: config.Config{RunbooksDir: t.TempDir()},
+		db: database, nodeAgentClient: fakeAgent, cfg: config.Config{},
 		credentialAudit: credentialaudit.NewRecorder(store, slog.New(slog.DiscardHandler), func(result string) {
 			observations = append(observations, result)
 		}),
@@ -284,7 +284,7 @@ func TestLegacyCertificateAuditDoesNotAssignOutcomeToTransportFailure(t *testing
 				return nil, agentErr
 			}}
 			a := &Activities{
-				db: database, nodeAgentClient: fakeAgent, cfg: config.Config{RunbooksDir: t.TempDir()},
+				db: database, nodeAgentClient: fakeAgent, cfg: config.Config{},
 				credentialAudit: credentialaudit.NewRecorder(store, slog.New(slog.DiscardHandler), nil),
 			}
 			var suite testsuite.WorkflowTestSuite

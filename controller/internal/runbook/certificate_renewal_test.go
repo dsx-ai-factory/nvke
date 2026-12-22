@@ -1026,7 +1026,7 @@ func newCertificateRenewalHarness(t *testing.T) *certificateRenewalHarness {
 		require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
 	}
 
-	script, err := Script("", "k8s-cert-renewal")
+	script, err := Script("k8s-cert-renewal")
 	require.NoError(t, err)
 	scriptPath := filepath.Join(root, "k8s-cert-renewal.sh")
 	require.NoError(t, os.WriteFile(scriptPath, []byte(script), 0o700))

@@ -99,7 +99,6 @@ data:
       spiffeIDClassName: {{ trim .Values.controllers.kubeVirt.spiffeIDClassName | quote }}
       addressPool: {{ trim .Values.controllers.kubeVirt.addressPool | quote }}
     profilesDir: {{ .Values.profiles.path | default "./profiles" | quote }}
-    runbooksDir: {{ include "controller.runbooksDir" . | quote }}
     tenantAccessEnabled: {{ .Values.tenantAccess.enabled }}
     nodeAgent:
       updateMethod: {{ .Values.nodeAgent.updateMethod | quote }}

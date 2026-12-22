@@ -110,7 +110,6 @@ installCNIAfterInit: false
 allowLegacyCalicoClusterCreation: true
 nicoControllersEnabled: true
 profilesDir: ./profiles
-runbooksDir: ""
 tenantAccessEnabled: false
 nodeAgent:
   spireAttestationMethod: dsxImds

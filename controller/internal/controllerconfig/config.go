@@ -59,7 +59,6 @@ type Config struct {
 	KubeletServingCSRApprovalEnabled         bool                       `json:"kubeletServingCSRApprovalEnabled"`
 	KubeVirtController                       KubeVirtControllerConfig   `json:"kubeVirtController"`
 	ProfilesDir                              string                     `json:"profilesDir"`
-	RunbooksDir                              string                     `json:"runbooksDir"`
 	TenantAccessEnabled                      bool                       `json:"tenantAccessEnabled"`
 	NodeAgent                                NodeAgentConfig            `json:"nodeAgent"`
 	OIDC                                     OIDCConfig                 `json:"oidc"`

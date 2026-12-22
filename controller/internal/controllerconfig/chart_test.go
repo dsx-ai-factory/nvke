@@ -410,7 +410,6 @@ var localOnly = map[string]string{
 	"metricsListenAddress":       "a host-local controller keeps metrics on the loopback",
 	"nicoControllersEnabled":     "host-local runs do not install CAPNICo, so the NICo controllers stay off",
 	"profilesDir":                "host-local runs use the fixture profiles",
-	"runbooksDir":                "host-local runs use the fixture runbooks",
 	"spire.serverPort":           "the local SPIRE server port-forward, not the site's NodePort",
 	"spire.spiffeEndpointSocket": "the socket the local SPIRE agent opens, not the CSI driver's",
 	"temporal.hostPort":          "the local Temporal dev server",

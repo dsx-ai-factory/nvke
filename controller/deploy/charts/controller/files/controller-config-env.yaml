@@ -24,7 +24,6 @@ CNI_IMAGE_REGISTRY: cniImageRegistry
 INSTALL_CNI_AFTER_INIT: installCNIAfterInit
 NICO_CONTROLLERS_ENABLED: nicoControllersEnabled
 PROFILES_DIR: profilesDir
-RUNBOOKS_DIR: runbooksDir
 TENANT_ACCESS_ENABLED: tenantAccessEnabled
 
 NODE_AGENT_UPDATE_METHOD: nodeAgent.updateMethod
