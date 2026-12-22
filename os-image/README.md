@@ -118,10 +118,15 @@ build at a mirror of the service. See
 installed from the build's signed suite. The Makefile turns it on by default
 and passes it to Packer as `install_from_suite`, so NVKE's own builds switch
 over; `INSTALL_FROM_SUITE=0` (and the manual run's input of that name) builds the
-image as it was before, until #2213 removes that path. The Packer variable itself
+image as it was before, until NVKR's switch-over removes that path. The Packer variable itself
 defaults to off: NVKR runs `packer build` on this project directly, and its image
 inputs carry no locked suite and no `roots/<layout>`, so it stays on the previous
-path until its switch-over (phase 6 of #2677). The suite
+path until its switch-over (phase 6 of #2677). With the switch on, the suite is
+also the build's only apt origin (#2213): `provision.sh` removes the installer's
+Ubuntu sources (`/etc/apt/sources.list` and everything in `sources.list.d` but
+the catalog's `nke-local.list`) before it installs anything, so the finished image
+keeps one apt source, the signed Kubernetes catalog. The installer itself still
+reads the snapshot or the archive; that half is the follow-up. The suite
 holds the release lock's set (`fetch-artifacts.sh` runs with `PUBLISH_LOCKED=1`),
 and `provision.sh` marks every installed package auto, installs `nvke-node-base`,
 which is built for the image's architecture and names its kernel and
@@ -447,8 +452,9 @@ build to one `snapshot.ubuntu.com` snapshot
 installer aborts and
 Packer reports only "Timeout waiting for SSH" once `ssh_timeout` (60 minutes
 by default) passes; the reason is in the installer's serial log. Provisioning
-uploads `image-tests/test_ubuntu_snapshot.py`, so a caller that stages the
-project must include it.
+uploads `image-tests/test_ubuntu_snapshot.py` and `image-tests/test_suite_origin.py`
+(the one `INSTALL_FROM_SUITE=1` runs), so a caller that stages the project must
+include both.
 
 The Make targets accept `SSH_PRIVATE_KEY_FILE` and `SSH_PUBLIC_KEY_FILE` as an
 optional pair. When both are set, they must be absolute paths. Make verifies
@@ -684,7 +690,11 @@ that:
 - no apt source carries `trusted`, `allow-insecure`, `allow-weak` or
   `allow-downgrade-to-insecure`, and `file:/usr/lib/nvke/debs/` is a
   source `signed-by` `/usr/share/keyrings/nvke-archive-keyring.gpg`;
-- `/var/tmp/test_ubuntu_snapshot.py`, the image test provisioning ran, is gone.
+- `/var/tmp/test_ubuntu_snapshot.py` and `/var/tmp/test_suite_origin.py`, the image
+  tests provisioning ran, are gone;
+- with `INSTALL_FROM_SUITE=1`, `/etc/apt/sources.list.d` holds `nke-local.list`
+  alone, `/etc/apt/sources.list` is empty, and apt's one source is
+  `file:/usr/lib/nvke/debs/`.
 
 ## Interactive VM
 

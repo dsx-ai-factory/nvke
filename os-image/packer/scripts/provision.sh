@@ -20,8 +20,9 @@ esac
 
 # INSTALL_FROM_SUITE is the switch of #2211, on by default: the image holds the
 # closure of nvke-node-base, installed from the build's suite, and nothing else.
-# 0 builds the image as it was before, until #2213 removes that path. LAYOUT
-# names the release spec's layout, whose packages are installed beside the base.
+# 0 builds the image as it was before, until NVKR's switch-over removes that
+# path. LAYOUT names the release spec's layout, whose packages are installed
+# beside the base.
 INSTALL_FROM_SUITE="${INSTALL_FROM_SUITE:-1}"
 case "${INSTALL_FROM_SUITE}" in
   0) ;;
@@ -165,6 +166,17 @@ while True:
         time.sleep(0.2)
 print(uri)
 ' "${SRC}/nvke-build-source.port" "${SRC}/nvke-build-source.log")
+# BEGIN nvke-ubuntu-sources
+# INSTALL_FROM_SUITE=1: the installer installed Ubuntu from the snapshot or the
+# archive and wrote that source into the image. From here the suite is the only
+# origin (#2213): remove every apt source but the catalog's, before apt reads
+# anything, so no install below can resolve from Ubuntu and no node carries an
+# Ubuntu source. INSTALL_FROM_SUITE=0 keeps them, as it did before.
+if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
+  sudo rm -f /etc/apt/sources.list
+  sudo find /etc/apt/sources.list.d -mindepth 1 -maxdepth 1 ! -name nke-local.list -delete
+fi
+# END nvke-ubuntu-sources
 printf 'deb [signed-by=/usr/share/keyrings/nvke-archive-keyring.gpg] %s %s main\n' \
   "${nvke_build_source_uri}" "${nvke_suite}" >"${SRC}/nvke-build.list"
 sudo install -m 0644 "${SRC}/nvke-build.list" /etc/apt/sources.list.d/nvke-build.list
@@ -486,19 +498,54 @@ done
 # ("Converting hard drive...") actually has free space to reclaim. Must run
 # last: any write after this leaves blocks un-trimmed again.
 echo "Cleaning up package cache and trimming filesystem..."
+if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
+  # The suite and the catalog are the only sources, so a package they do not
+  # serve has only dpkg's own status as a source. The installer leaves a few: apt keeps them because
+  # an installed package Depends on them by name (lsb-base, which the lock
+  # satisfies with sysvinit-utils' Provides) or Suggests them (squashfs-tools),
+  # and the lock never names them. Stop honouring Suggests, then purge what is
+  # still unserved; a package the lock needs is served, so it stays.
+  sudo apt-get -y --purge -o APT::AutoRemove::SuggestsImportant=false autoremove
+  # python3-apt, as test_suite_origin.py asks it: an installed version no index
+  # lists has no uri, so only dpkg's status holds it.
+  unserved=()
+  while IFS= read -r pkg; do
+    [[ -n "${pkg}" ]] && unserved+=("${pkg}")
+  done < <(python3 -c '
+import apt
+for pkg in apt.Cache():
+    if pkg.is_installed and not pkg.installed.uris:
+        print(pkg.fullname)
+')
+  # The installer leaves a handful. Hundreds mean the lookup is wrong, and
+  # purging them would take the system with it.
+  if ((${#unserved[@]} > 20)); then
+    echo "refusing to purge ${#unserved[@]} unserved packages: ${unserved[*]}" >&2
+    exit 1
+  fi
+  if ((${#unserved[@]})); then
+    echo "Purging packages neither the suite nor the catalog serves: ${unserved[*]}"
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get -y --purge remove "${unserved[@]}"
+  fi
+fi
 sudo apt-get -y --purge autoremove
 sudo apt-get clean
 
 # BEGIN image-tests
-# Image tests: every Ubuntu package came from the snapshot, and every other one
-# from the catalog or the build source (#2206). They read the indexes removed
-# below, and the build source the cleanup below stops. The live archive pins
-# nothing to test against, so an archive build skips them; boot-smoke still
+# Image tests. They read the indexes removed below, and the build source the
+# cleanup below stops.
+# INSTALL_FROM_SUITE=1: apt reads only the suite and the catalog, and every
+# installed package is at a version one of them serves (#2213).
+# INSTALL_FROM_SUITE=0: every Ubuntu package came from the snapshot, and every
+# other one from the catalog or the build source (#2206). The live archive pins
+# nothing to test against, so an archive build skips that test; boot-smoke still
 # checks its sources.
-if [[ "${UBUNTU_SOURCE}" == snapshot ]]; then
+if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
+  NVKE_BUILD_SOURCE_URI="${nvke_build_source_uri}" python3 /var/tmp/test_suite_origin.py
+elif [[ "${UBUNTU_SOURCE}" == snapshot ]]; then
   NVKE_BUILD_SOURCE_URI="${nvke_build_source_uri}" python3 /var/tmp/test_ubuntu_snapshot.py
 fi
-sudo rm -f /var/tmp/test_ubuntu_snapshot.py
+sudo rm -f /var/tmp/test_ubuntu_snapshot.py /var/tmp/test_suite_origin.py
 # END image-tests
 
 # BEGIN nvke-build-source-cleanup

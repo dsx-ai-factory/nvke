@@ -100,7 +100,7 @@ func TestFullProvisioning(t *testing.T) {
 		"set -euo pipefail\nsudo() { \"$@\"; }\nexpected_agent_version=$1\nexpected_streams=$2\n",
 		block(t, hostBootSmoke, "catalog-check"),
 	}
-	sourcesCheck := []string{"set -euo pipefail\nubuntu_source=snapshot\nexpected_snapshot=$1\n", block(t, hostBootSmoke, "apt-sources-check")}
+	sourcesCheck := []string{"set -euo pipefail\nubuntu_source=snapshot\ninstall_from_suite=0\nexpected_snapshot=$1\n", block(t, hostBootSmoke, "apt-sources-check")}
 
 	for _, base := range containertest.Bases {
 		t.Run(containertest.BaseName(base), func(t *testing.T) {
@@ -327,6 +327,42 @@ func TestOneStream(t *testing.T) {
 			pkg := one[0].pkg
 			assert.Equal(t, "install ok installed", c.MustExec(t, "dpkg-query", "-W", "-f=${Status}", pkg), pkg)
 			assert.Equal(t, fixtureContent(pkg), c.MustExec(t, "cat", fixtureFile(pkg)), "the file %s installs", pkg)
+		})
+	}
+}
+
+// TestUbuntuSources runs the block that removes the installer's Ubuntu sources
+// (#2213): with the switch on, only the catalog's list is left; with it off,
+// every source stays.
+func TestUbuntuSources(t *testing.T) {
+	rt := containertest.Runtime(t)
+	t.Parallel()
+	bin := containertest.Binary(t, nvkeOSPackage)
+	sourcesBlock := block(t, hostProvision, "nvke-ubuntu-sources")
+
+	for _, base := range containertest.Bases {
+		t.Run(containertest.BaseName(base), func(t *testing.T) {
+			t.Parallel()
+			c := start(t, rt, base, bin)
+			for _, tc := range []struct {
+				name, fromSuite string
+				want            string
+			}{
+				{"switch on keeps only the catalog", "1", "nke-local.list\n"},
+				{"switch off keeps every source", "0", "nke-local.list\nubuntu.sources\nubuntu.sources.curtin.orig\n"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					c.MustExec(t, "sh", "-c", `mkdir -p /etc/apt/sources.list.d &&
+  echo '# Ubuntu sources' >/etc/apt/sources.list &&
+  rm -f /etc/apt/sources.list.d/* &&
+  for f in nke-local.list ubuntu.sources ubuntu.sources.curtin.orig; do echo x >/etc/apt/sources.list.d/$f; done`)
+					c.MustExec(t, "bash", script(t, c, "nvke-ubuntu-sources.sh", provisionPrelude, "INSTALL_FROM_SUITE="+tc.fromSuite+"\n", sourcesBlock))
+					got := c.MustExec(t, "sh", "-c", "ls -A /etc/apt/sources.list.d | sort")
+					assert.Equal(t, strings.TrimSpace(tc.want), strings.TrimSpace(got), tc.name)
+					exists := c.Exec(t, "test", "-e", "/etc/apt/sources.list")
+					assert.Equal(t, tc.fromSuite == "0", exists.Code == 0, "/etc/apt/sources.list exists after the block")
+				})
+			}
 		})
 	}
 }

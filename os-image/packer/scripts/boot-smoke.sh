@@ -342,6 +342,7 @@ fi
 # image tests provision.sh ran.
 test ! -e /var/tmp/nke-image
 test ! -e /var/tmp/test_ubuntu_snapshot.py
+test ! -e /var/tmp/test_suite_origin.py
 
 # An image installed from the suite (#2211) holds nvke-node-base, which only that
 # build installs. INSTALL_FROM_SUITE=1 names such a build, so the base missing
@@ -360,6 +361,12 @@ if [[ "${base_installed}" -eq 1 ]]; then
     apt-mark showmanual | grep -Fxq nvke-node-base
     test ! -e /etc/apt/sources.list.d/nvke-build.list
     test ! -e /etc/apt/preferences.d/91-nvke-build.pref
+    if [[ "${install_from_suite}" == 1 ]]; then
+        # The suite was the build's only origin (#2213): the catalog's list is
+        # the only apt source file, and no Ubuntu list is left.
+        test "$(ls -A /etc/apt/sources.list.d)" = nke-local.list
+        test ! -s /etc/apt/sources.list
+    fi
     if grep -rEiq 'trusted[=:] *(yes|true)' /etc/apt/sources.list /etc/apt/sources.list.d; then
         echo "an apt source sets trusted=yes" >&2
         exit 1
@@ -390,7 +397,8 @@ systemctl is-active openvswitch-switch.service
 sudo ovs-vsctl show >/dev/null
 
 # BEGIN apt-sources-check (test_provision.BootSmokeSourcesTest runs this block)
-# After first boot, apt still reads the live archive, or an Ubuntu snapshot
+# INSTALL_FROM_SUITE=1: after first boot apt reads the signed catalog and nothing
+# else (#2213). INSTALL_FROM_SUITE=0: apt still reads the live archive, or an Ubuntu snapshot
 # (exactly UBUNTU_SNAPSHOT_URI when the caller sets it) after a
 # UBUNTU_SOURCE=snapshot build, the local repo and nothing else (#2206). apt's
 # own parser lists them, so they count exactly as apt counts them.
@@ -402,7 +410,10 @@ apt_pkg.init()
 sources = apt_pkg.SourceList()
 sources.read_main_list()
 print("\n".join(sorted({index.uri for index in sources.list})))')
-if [[ "${ubuntu_source}" == archive ]]; then
+if [[ "${install_from_suite}" == 1 ]]; then
+    want="the signed catalog"
+    ubuntu=()
+elif [[ "${ubuntu_source}" == archive ]]; then
     want="the live Ubuntu archive"
     ubuntu=(-E -x -e 'http://(archive|security)\.ubuntu\.com/ubuntu/' -e 'http://ports\.ubuntu\.com/ubuntu-ports/')
 elif [[ -n "${expected_snapshot}" ]]; then
@@ -412,14 +423,26 @@ else
     want="the Ubuntu snapshot"
     ubuntu=(-E -x -e 'https?://[^[:space:]]+/[0-9]{8}T[0-9]{6}Z/')
 fi
-foreign=$(grep -Fvx -e 'file:/usr/lib/nvke/debs/' <<<"${apt_uris}" | grep -v "${ubuntu[@]}" || true)
+if [[ "${install_from_suite}" == 1 ]]; then
+    foreign=$(grep -Fvx -e 'file:/usr/lib/nvke/debs/' <<<"${apt_uris}" || true)
+    ubuntu_found=1
+else
+    foreign=$(grep -Fvx -e 'file:/usr/lib/nvke/debs/' <<<"${apt_uris}" | grep -v "${ubuntu[@]}" || true)
+    ubuntu_found=0
+    ! grep -q "${ubuntu[@]}" <<<"${apt_uris}" || ubuntu_found=1
+fi
 if [[ -n "${foreign}" ]]; then
     echo "apt sources other than ${want} and the local repo:" >&2
     echo "${foreign}" >&2
     exit 1
 fi
-grep -q "${ubuntu[@]}" <<<"${apt_uris}" ||
-    { echo "no apt source is ${want}; they are:" >&2; echo "${apt_uris}" >&2; exit 1; }
+if [[ "${ubuntu_found}" -eq 0 ]]; then
+    echo "no apt source is ${want}; they are:" >&2; echo "${apt_uris}" >&2; exit 1
+fi
+if [[ "${install_from_suite}" == 1 ]]; then
+    grep -Fxq 'file:/usr/lib/nvke/debs/' <<<"${apt_uris}" ||
+        { echo "no apt source is the signed catalog; they are:" >&2; echo "${apt_uris}" >&2; exit 1; }
+fi
 # apt_pkg has no field for a source's options, so read them from the files apt
 # reads, as apt reads them: the main list and the parts directory apt is
 # configured with, .sources files as deb822 stanzas and every other file as

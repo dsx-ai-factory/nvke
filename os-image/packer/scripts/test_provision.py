@@ -297,7 +297,7 @@ def python_apt():
 class BootSmokeSourcesTest(unittest.TestCase):
     """boot-smoke's apt-sources block, with this host's python3-apt reading fixture sources (#2206)."""
 
-    def run_block(self, files, expected="", source="snapshot"):
+    def run_block(self, files, expected="", source="snapshot", install_from_suite="0"):
         block = boot_smoke_block("apt-sources-check")
         with tempfile.TemporaryDirectory() as tmp:
             etc = Path(tmp) / "apt"
@@ -307,8 +307,8 @@ class BootSmokeSourcesTest(unittest.TestCase):
             config = Path(tmp) / "apt.conf"
             config.write_text(f'Dir::Etc::sourcelist "{etc}/sources.list";\n'
                               f'Dir::Etc::sourceparts "{etc}/sources.list.d";\n')
-            script = "set -euo pipefail\nexpected_snapshot=$1\nubuntu_source=$2\n" + block
-            return subprocess.run(["bash", "-c", script, "boot-smoke", expected, source],
+            script = "set -euo pipefail\nexpected_snapshot=$1\nubuntu_source=$2\ninstall_from_suite=$3\n" + block
+            return subprocess.run(["bash", "-c", script, "boot-smoke", expected, source, install_from_suite],
                                   env={**os.environ, "APT_CONFIG": str(config)},
                                   capture_output=True, text=True, check=False)
 
@@ -331,6 +331,30 @@ class BootSmokeSourcesTest(unittest.TestCase):
             with self.subTest(expected=expected):
                 result = self.run_block(self.image(), expected)
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_suite_only_image_passes_with_the_catalog_alone(self):
+        # INSTALL_FROM_SUITE=1 (#2213): provision.sh removed every Ubuntu source.
+        files = {"sources.list": "", "sources.list.d/nke-local.list": CATALOG}
+        result = self.run_block(files, install_from_suite="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_suite_only_image_fails_on_an_ubuntu_source(self):
+        # Each iteration carries the source its UBUNTU_SOURCE names, so the
+        # failure is for that source and not for the other's leftovers.
+        cases = (
+            ("snapshot", SNAPSHOT, self.image(), SNAPSHOT.rstrip("/")),
+            ("archive", "", self.image(**{"sources.list.d/ubuntu.sources": ARCHIVE_SOURCES["amd64"]}),
+             "http://archive.ubuntu.com/ubuntu"),
+        )
+        for name, expected, files, uri in cases:
+            with self.subTest(source=name):
+                result = self.run_block(files, expected, source=name, install_from_suite="1")
+                self.assertFailsNaming(result, uri)
+
+    def test_suite_only_image_fails_without_the_catalog(self):
+        result = self.run_block({"sources.list": ""}, install_from_suite="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("signed catalog", result.stderr)
 
     def test_disabled_stanza_passes(self):
         # Neither its URI nor its options count: apt does not read it.
