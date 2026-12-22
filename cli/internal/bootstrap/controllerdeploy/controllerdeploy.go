@@ -401,8 +401,8 @@ func DefaultConfig() Config {
 		CWEImage: envOr("NVKECTL_NVKE_CONTROLLER_IMAGE", defaultImage(manifest.ComponentController, manifest.ImageController)),
 		// No cluster-name variable of its own: the bootstrap cluster has one
 		// name, NVKECTL_BOOTSTRAP_CLUSTER_NAME, and SPIRE is told that one.
-		// Callers set SPIFFEClusterName; an empty trust domain is derived from
-		// it below.
+		// Callers set SPIFFEClusterName, and SPIFFETrustDomain when the
+		// variable is unset.
 		SPIFFETrustDomain: getenv("NVKECTL_SPIFFE_TRUST_DOMAIN"),
 
 		ProvisionedProviderImage: envOr("NVKECTL_CAPI_PROVISIONED_IMAGE", defaultImage(manifest.ComponentProvisioned, manifest.ImageManager)),
