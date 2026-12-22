@@ -498,6 +498,27 @@ done
 # ("Converting hard drive...") actually has free space to reclaim. Must run
 # last: any write after this leaves blocks un-trimmed again.
 echo "Cleaning up package cache and trimming filesystem..."
+if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
+  # The suite and the catalog are the only sources, so a package they do not
+  # serve has only dpkg's own status as a source. The installer leaves a few: apt keeps them because
+  # an installed package Depends on them by name (lsb-base, which the lock
+  # satisfies with sysvinit-utils' Provides) or Suggests them (squashfs-tools),
+  # and the lock never names them. Stop honouring Suggests, then purge what is
+  # still unserved; a package the lock needs is served, so it stays.
+  sudo apt-get -y --purge -o APT::AutoRemove::SuggestsImportant=false autoremove
+  unserved=()
+  while IFS= read -r pkg; do
+    [[ -n "${pkg}" ]] && unserved+=("${pkg}")
+  done < <(apt-cache policy $(dpkg-query -W -f='${Package}\n') 2>/dev/null |
+    awk 'function flush() { if (name != "" && !served) print name }
+      /^[^ ]/ {flush(); name = $1; sub(/:$/, "", name); served = 0}
+      /^ {8}[0-9]+ / && $0 !~ /dpkg\/status/ {served = 1}
+      END {flush()}')
+  if ((${#unserved[@]})); then
+    echo "Purging packages neither the suite nor the catalog serves: ${unserved[*]}"
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get -y --purge remove "${unserved[@]}"
+  fi
+fi
 sudo apt-get -y --purge autoremove
 sudo apt-get clean
 
