@@ -163,6 +163,7 @@ func TestValidateInvalidInputs(t *testing.T) {
 	}{
 		{"missing clusterName", func(i *SiteSpec) { i.ClusterName = "" }, pathClusterName},
 		{"bad clusterName", func(i *SiteSpec) { i.ClusterName = "Nvke_Site" }, pathClusterName},
+		{"clusterName longer than a DNS label", func(i *SiteSpec) { i.ClusterName = strings.Repeat("a", 64) }, pathClusterName},
 		{"missing nodes", func(i *SiteSpec) { i.Cluster.Nodes = nil }, pathNodes},
 		{"even node count", func(i *SiteSpec) {
 			i.Cluster.Nodes = append(i.Cluster.Nodes, Node{Name: "node2", IP: "10.0.0.2"})

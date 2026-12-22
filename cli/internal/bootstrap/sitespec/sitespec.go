@@ -638,8 +638,8 @@ func (v *validator) checkClusterName(name string) {
 	switch {
 	case name == "":
 		v.addf("clusterName is required")
-	case !dnsLabelRE.MatchString(name):
-		v.addf("clusterName %q must be a lowercase RFC 1123 label (letters, digits, hyphens)", name)
+	case len(name) > 63 || !dnsLabelRE.MatchString(name):
+		v.addf("clusterName %q must be a lowercase RFC 1123 label (letters, digits, hyphens, at most 63 characters)", name)
 	}
 }
 
