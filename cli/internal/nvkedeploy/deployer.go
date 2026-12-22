@@ -5,6 +5,7 @@
 package nvkedeploy
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -36,7 +38,7 @@ type BundleDeployer struct {
 }
 
 // Deploy creates the cluster's database Secrets and runs the bundle's deployment tool.
-// A later deploy reuses existing credentials.
+// A later deploy reuses existing credentials. Deploy masks them in the tool output.
 func (d BundleDeployer) Deploy(ctx context.Context) error {
 	if d.Kubeconfig == "" || d.Diagnostics == nil {
 		return errors.New("bundle deploy requires an explicit kubeconfig and diagnostics")
@@ -63,7 +65,45 @@ func (d BundleDeployer) Deploy(ctx context.Context) error {
 	if err := ensureDatabaseSecrets(ctx, client.CoreV1()); err != nil {
 		return fmt.Errorf("ensure database Secrets: %w", err)
 	}
-	return tool.Deploy(ctx, d.Bundle.Directory, d.Kubeconfig, d.Diagnostics)
+	output := &redactedLines{out: d.Diagnostics}
+	err = tool.Deploy(ctx, d.Bundle.Directory, d.Kubeconfig, output)
+	return errors.Join(err, output.flush())
+}
+
+// redactedLines writes each complete line to out with credentials masked.
+// It holds an unfinished line, so a credential split across two writes is masked too.
+type redactedLines struct {
+	mu         sync.Mutex
+	out        io.Writer
+	unfinished []byte
+}
+
+func (w *redactedLines) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.unfinished = append(w.unfinished, p...)
+	end := bytes.LastIndexByte(w.unfinished, '\n') + 1
+	if end == 0 {
+		return len(p), nil
+	}
+	lines := redact.Text(string(w.unfinished[:end]))
+	w.unfinished = append(w.unfinished[:0], w.unfinished[end:]...)
+	_, err := io.WriteString(w.out, lines)
+	return len(p), err
+}
+
+// flush writes the unfinished line. It writes nothing while out still blocks a Write.
+func (w *redactedLines) flush() error {
+	if !w.mu.TryLock() {
+		return nil
+	}
+	defer w.mu.Unlock()
+	if len(w.unfinished) == 0 {
+		return nil
+	}
+	_, err := io.WriteString(w.out, redact.Text(string(w.unfinished)))
+	w.unfinished = nil
+	return err
 }
 
 // The stack's charts read their database credentials from these names.
