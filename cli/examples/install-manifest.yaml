@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Schema: ../schemas/v1alpha1/install-manifest.schema.yaml
+
+apiVersion: nvke.nvidia.com/v1alpha1
+kind: InstallManifest
+metadata:
+  name: nvke
+spec:
+  bootstrapInfraProvider: provisioned
+  seedBundle:
+    deploymentTool: helmfile
+    location: oci://172.26.0.1:5123/nvke/install-seed
+    digest: sha256:0855c957525cbd3e2c708d586634477ccb80cbc45145a7117a0b6ac034fe90e3
+    installTimeSettings:
+      - from: builtin.seed.name
+        to:
+          component: spire
+          path: global.spire.clusterName
+      - from: spire.trustDomain
+        to:
+          component: spire
+          path: global.spire.trustDomain
+      - from: spire.trustDomain
+        to:
+          component: nvke-controller
+          path: spiffe.trustDomain
+      - from: spire.upstreamCA
+        to:
+          component: spire
+          path: spire-server.upstreamAuthority.disk.enabled
+      - from: builtin.seed.tpmAttestorEnabled
+        to:
+          component: spire
+          path: spire-server.nodeAttestor.tpmDirect.enabled
+      - from: builtin.managementPlane.tpmEkThumbprints
+        to:
+          component: spire
+          path: spire-server.nodeAttestor.tpmDirect.hashes
+      - from: cluster.nodeAgentPort
+        to:
+          component: nvke-controller
+          path: env[name=NODE_AGENT_PORT].value
+      - from: cluster.oidcProviders
+        to:
+          component: nvke-controller
+          path: oidc.providers
+  managementPlaneBundle:
+    deploymentTool: helmfile
+    location: oci://172.26.0.1:5123/nvke/install-site
+    digest: sha256:56983510bde6ba403022b950defef3548cc0fb1ef98a1a69e79f3d83d35a0533
+    installTimeSettings:
+      - from: builtin.managementPlane.name
+        to:
+          component: spire
+          path: global.spire.clusterName
+      - from: spire.trustDomain
+        to:
+          component: spire
+          path: global.spire.trustDomain
+      - from: spire.trustDomain
+        to:
+          component: nvke-controller
+          path: spiffe.trustDomain
+      - from: literal
+        type: quantity
+        value: 250m
+        to:
+          component: nvke-controller
+          path: resources.requests.cpu
+      - from: builtin.managementPlane.controlPlaneEndpoint
+        to:
+          component: nvke-controller
+          path: spiffe.spire.serverAddress
+      - from: spire.upstreamCA
+        to:
+          component: spire
+          path: spire-server.upstreamAuthority.disk.enabled

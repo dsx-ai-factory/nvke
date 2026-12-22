@@ -1,0 +1,325 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+$schema: https://json-schema.org/draft/2020-12/schema
+title: NVKE management plane v1alpha1
+description: The operator describes the Kubernetes cluster that will host the NVKE management plane
+  and pins the install manifest that identifies the bundles to install. Bootstrap checks the node inventory
+  and the infrastructure settings against the provider selected in that manifest.
+$comment: Validators must enable format assertions to check IPv4 and IPv6 addresses.
+type: object
+additionalProperties: false
+required: [apiVersion, kind, metadata, spec]
+properties:
+  apiVersion:
+    description: NVKE schema version.
+    const: nvke.nvidia.com/v1alpha1
+  kind:
+    description: Type of NVKE object described by this document.
+    const: ManagementPlane
+  metadata:
+    description: Management plane metadata.
+    type: object
+    additionalProperties: false
+    required: [name]
+    properties:
+      name:
+        description: Name of the management plane cluster. Bootstrap uses this name to derive Kubernetes resource names.
+        $ref: '#/$defs/dnsLabel'
+        maxLength: 55
+  spec:
+    description: Management plane configuration and bootstrap settings.
+    type: object
+    additionalProperties: false
+    required: [cluster, installManifestRef]
+    properties:
+      cluster:
+        description: Kubernetes settings for the management plane cluster.
+        $ref: '#/$defs/cluster'
+      infra:
+        description: Infrastructure settings for provisioning nodes in the management plane cluster.
+        $ref: '#/$defs/infra'
+      spire:
+        description: Workload identity configuration.
+        type: object
+        additionalProperties: false
+        properties:
+          trustDomain:
+            description: SPIFFE trust domain used by SPIRE. When omitted, the default is <metadata.name>.nvke.local.
+            type: string
+            maxLength: 253
+            pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
+            examples: [local-site.nvke.local]
+          upstreamCA:
+            description: Set true to chain SPIRE to your certificate authority. Supply its certificate and key through
+              NVKECTL_SPIRE_CA_CERT_FILE and NVKECTL_SPIRE_CA_KEY_FILE. With false, SPIRE uses a self-signed root.
+            type: boolean
+            default: false
+          externalAddress:
+            description: IP address or DNS name at which NICo nodes can reach the seed cluster's SPIRE server.
+              Only NICo supports this setting. It is required when bootstrap uses NICo with mutual TLS.
+            type: string
+      installManifestRef:
+        description: Fill in any literal values in the install manifest, then pin that exact version here.
+          The reference to the fully populated install manifest is immutable. For
+          file:./path@sha256:<hex>, the path is relative to this file's directory and the
+          digest covers the YAML bytes. For oci://registry/repository@sha256:<hex>, use the OCI
+          manifest digest of the YAML artifact.
+        type: string
+        anyOf:
+          - pattern: '^oci://([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*|\[[0-9A-Fa-f:]+\])(:[0-9]+)?(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)+@sha256:[0-9a-f]{64}$'
+          - pattern: '^file:\./([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$'
+            not:
+              pattern: '(^file:\./|/)\.{1,2}(/|@)'
+$defs:
+  dnsLabel:
+    type: string
+    maxLength: 63
+    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+  cluster:
+    type: object
+    additionalProperties: false
+    required: [k8sVersion, podCidr, serviceCidr]
+    properties:
+      nodes:
+        description: Supply an odd number of nodes when the install manifest selects the `provisioned` provider.
+          Each node must have a distinct name and IP address. Leave empty when the install manifest selects
+          the `nico` provider. NICo allocates the nodes for the cluster.
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [name, ip]
+          properties:
+            name:
+              description: Unique DNS-compatible name identifying this pre-provisioned host within the
+                node inventory.
+              $ref: '#/$defs/dnsLabel'
+            ip:
+              description: IPv4 or IPv6 address through which bootstrap can reach this host's node agent.
+              type: string
+              anyOf:
+                - format: ipv4
+                - format: ipv6
+            tpmEkThumbprint:
+              description: SHA-256 of the node's TPM endorsement public key. SPIRE admits provisioned nodes
+                with listed thumbprints when using TPM attestation.
+              type: string
+              pattern: '^[0-9a-f]{64}$'
+      k8sVersion:
+        description: Kubernetes version to install on the cluster.
+        type: string
+        pattern: ^[0-9]+\.[0-9]+\.[0-9]+$
+      cniName:
+        description: CNI plugin installed on the cluster for pod networking.
+        const: ovn-kubernetes
+        default: ovn-kubernetes
+      cniVersion:
+        description: OVN-Kubernetes version to install. Omitting it selects the default version
+          built into the node agent.
+        type: string
+      controlPlaneVIP:
+        description: Routable IPv4 address advertised by kube-vip for the Kubernetes API. Multi-node control
+          planes require a VIP outside the pod and service CIDRs. A single pre-provisioned node can use
+          its own IP as the endpoint when this field is omitted.
+        type: string
+        format: ipv4
+      podCidr:
+        description: CIDR used for pod addresses. Supply multiple ranges as a
+          comma-separated string. Each range must be disjoint from the service range.
+        type: string
+        minLength: 1
+      serviceCidr:
+        description: CIDR from which to allocate Service IPs. It must be disjoint
+          from the pod ranges.
+        type: string
+        minLength: 1
+      nodeAgentPort:
+        description: TCP port on which bootstrap contacts the node agent over gRPC.
+        default: '15005'
+        oneOf:
+          - type: string
+            pattern: '^0*([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$'
+          - type: integer
+            minimum: 1
+            maximum: 65535
+      etcdEncryption:
+        description: Enables encryption at rest for Kubernetes API data stored in etcd. Choose at bootstrap.
+          A cluster created with encryption disabled cannot enable it later through nvkectl.
+        type: boolean
+        default: true
+      kubeletConfig:
+        description: Kubelet resource reservations applied to cluster nodes during bootstrap.
+        type: object
+        additionalProperties: false
+        properties:
+          systemReservedMemory:
+            description: Memory the kubelet reserves for operating-system processes, expressed as a Kubernetes quantity.
+            type: string
+            default: 16Gi
+      oidcProviders:
+        description: OpenID Connect providers trusted by the cluster's Kubernetes API servers.
+          Configure up to five at creation on Kubernetes 1.34 or later.
+        type: array
+        default: []
+        maxItems: 5
+        items:
+          $ref: '#/$defs/oidcProvider'
+  oidcProvider:
+    type: object
+    additionalProperties: false
+    required: [name, issuerURL, audiences, usernameClaim, usernamePrefix, caBundle]
+    properties:
+      name:
+        description: Unique name for this identity provider in the cluster's API server
+          configuration.
+        type: string
+        minLength: 1
+      issuerURL:
+        description: Unique HTTPS issuer URL. It must match the iss claim of tokens issued by this provider.
+        type: string
+        pattern: ^https://
+      audiences:
+        description: Audience values the API server accepts in the token's aud claim.
+        type: array
+        minItems: 1
+        items:
+          type: string
+          minLength: 1
+      usernameClaim:
+        description: Token claim used to determine the Kubernetes username.
+        type: string
+        minLength: 1
+      usernamePrefix:
+        description: Prefix applied to the username claim. Supply an empty string to use the claim unchanged.
+          Bootstrap rejects reserved identity prefixes.
+        type: string
+      groupsClaim:
+        description: Token claim from which the API server reads the user's groups.
+        type: string
+      groupsPrefix:
+        description: Prefix applied to each group name obtained from groupsClaim. Reserved identity
+          prefixes are rejected.
+        type: string
+        default: ''
+      requiredClaims:
+        description: Map of additional token claim names to the exact string values the API server requires
+          for authentication.
+        type: object
+        default: {}
+        additionalProperties:
+          type: string
+      caBundle:
+        description: Inline PEM-encoded CA certificate bundle that the API server trusts when contacting
+          the provider.
+        type: string
+        minLength: 1
+      discoveryURL:
+        description: Full HTTPS URL of the OpenID discovery document when it is served separately.
+          By default the API server uses the issuer's standard discovery path.
+        type: string
+  infra:
+    type: object
+    additionalProperties: false
+    properties:
+      nico:
+        description: NICo configuration for allocating the management plane cluster's nodes. Required when
+          the install manifest selects `nico`. Tenant clusters supply their own provider configuration.
+        type: object
+        additionalProperties: false
+        required: [orgID, remote, controlPlane, releases]
+        properties:
+          orgID:
+            description: NICo organization in which CAPNICo requests the cluster's control-plane machines.
+            type: string
+            minLength: 1
+          releases:
+            description: File or directory containing the ClusterRelease named by controlPlane.release and the
+              MachineImage it references. Supply an absolute path or a path relative to this file's directory.
+            type: string
+            minLength: 1
+          remote:
+            description: Remote NICo API details required to make provider calls.
+            type: object
+            additionalProperties: false
+            required: [endpoint, siteID, vpcID]
+            properties:
+              endpoint:
+                description: Base URL of the existing NICo API. Use HTTPS for deployment. A local simulator
+                  using HTTP requires NVKECTL_NICO_ALLOW_INSECURE_ENDPOINT=1.
+                type: string
+                pattern: ^https?://
+              siteID:
+                description: UUID of the NICo site that will supply the machines.
+                $ref: '#/$defs/nonNilUUID'
+              vpcID:
+                description: UUID of the NICo virtual private cloud in which the machines will be allocated.
+                $ref: '#/$defs/nonNilUUID'
+              apiName:
+                description: Name used in NICo REST request paths. Set this when a self-hosted endpoint uses a different API name.
+                $ref: '#/$defs/dnsLabel'
+                default: forge
+          controlPlane:
+            description: Number, machine types, networking and operating-system release to request for
+              the cluster's control plane.
+            type: object
+            additionalProperties: false
+            required: [count, instanceTypePreference, release, sshKeyGroupIDs]
+            properties:
+              count:
+                description: Desired number of control-plane machines for NICo to allocate. Must be a positive
+                  odd number.
+                type: integer
+                minimum: 1
+                not:
+                  multipleOf: 2
+              instanceTypePreference:
+                description: One or more NICo instance-type UUIDs in preference order. The first entry is
+                  the preferred machine type.
+                $ref: '#/$defs/nonemptyIDs'
+              vpcPrefixIDs:
+                description: VPC prefix UUIDs for NICo native networking. Supply one or more
+                  here when subnetIDs is empty or omitted.
+                $ref: '#/$defs/ids'
+              subnetIDs:
+                description: Subnet UUIDs for NICo subnet-based networking. Supply one or more
+                  here when vpcPrefixIDs is empty or omitted.
+                $ref: '#/$defs/ids'
+              release:
+                description: Name of the ClusterRelease that selects the machine image and cloud-init configuration
+                  for these nodes. Include the named release in infra.nico.releases.
+                type: string
+                minLength: 1
+              configProfile:
+                description: NICo configuration profile to apply to control-plane nodes. The bootstrap controller
+                  loads profiles from the image supplied through NVKECTL_NVKE_CONTROLLER_PROFILES_IMAGE.
+                deprecated: true
+                type: string
+              sshKeyGroupIDs:
+                description: UUIDs of the NICo SSH key groups that authorize login to the allocated nodes.
+                $ref: '#/$defs/nonemptyIDs'
+            oneOf:
+              - required: [vpcPrefixIDs]
+                properties:
+                  vpcPrefixIDs:
+                    minItems: 1
+                  subnetIDs:
+                    maxItems: 0
+              - required: [subnetIDs]
+                properties:
+                  subnetIDs:
+                    minItems: 1
+                  vpcPrefixIDs:
+                    maxItems: 0
+  nonNilUUID:
+    type: string
+    format: uuid
+    pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    not:
+      const: '00000000-0000-0000-0000-000000000000'
+  ids:
+    type: array
+    items:
+      $ref: '#/$defs/nonNilUUID'
+  nonemptyIDs:
+    $ref: '#/$defs/ids'
+    minItems: 1

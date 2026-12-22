@@ -1,0 +1,227 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+$schema: https://json-schema.org/draft/2020-12/schema
+title: NVKE install manifest v1alpha1
+description: NVKE install manifest tells nvkectl what to install during bootstrap. The release producer
+  lists the bundle for the temporary seed cluster. A second, optional bundle from the same release
+  contains the software for the new management plane cluster. The manifest specifies whether bootstrap
+  uses existing nodes or asks NICo to allocate them. Each install-time setting tells nvkectl where to
+  get a value and which component and field to apply it to.
+type: object
+additionalProperties: false
+required: [apiVersion, kind, metadata, spec]
+properties:
+  apiVersion:
+    description: NVKE schema version.
+    const: nvke.nvidia.com/v1alpha1
+  kind:
+    description: Type of NVKE object described by this document.
+    const: InstallManifest
+  metadata:
+    description: Install manifest metadata.
+    type: object
+    additionalProperties: false
+    required: [name]
+    properties:
+      name:
+        description: Name of this install manifest. Use lowercase letters, digits and internal hyphens.
+        $ref: '#/$defs/dnsLabel'
+  spec:
+    description: Infrastructure provider and bundles nvkectl uses during bootstrap.
+    type: object
+    additionalProperties: false
+    required: [bootstrapInfraProvider, seedBundle]
+    properties:
+      bootstrapInfraProvider:
+        description: How the management plane cluster gets its nodes. Use `provisioned` for machines you already have,
+          or `nico` for machines NICo allocates.
+        enum: [provisioned, nico]
+      seedBundle:
+        description: Bundle installed on the temporary seed cluster. Its controllers provision the management plane cluster.
+        $ref: '#/$defs/bundle'
+        properties:
+          installTimeSettings:
+            items:
+              properties:
+                from:
+                  $ref: '#/$defs/seedSources'
+      managementPlaneBundle:
+        description: Bundle installed on the newly provisioned management plane cluster.
+          Omit it if the management plane software will be installed through a separate process.
+        $ref: '#/$defs/bundle'
+        properties:
+          installTimeSettings:
+            items:
+              properties:
+                from:
+                  $ref: '#/$defs/managementPlaneSources'
+    if:
+      properties:
+        bootstrapInfraProvider: {const: nico}
+    then:
+      properties:
+        seedBundle:
+          properties:
+            installTimeSettings:
+              items:
+                properties:
+                  from:
+                    not: {const: builtin.managementPlane.tpmEkThumbprints}
+    else:
+      properties:
+        seedBundle:
+          properties:
+            installTimeSettings:
+              items:
+                properties:
+                  from:
+                    not: {const: spire.externalAddress}
+$defs:
+  dnsLabel:
+    type: string
+    maxLength: 63
+    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+  digest:
+    type: string
+    pattern: ^sha256:[0-9a-f]{64}$
+  bundle:
+    description: Set of deployment artifacts assembled to be installed together on one cluster.
+    type: object
+    additionalProperties: false
+    required: [deploymentTool, location, digest]
+    properties:
+      deploymentTool:
+        description: Deployment tool that nvkectl invokes to install the bundle on its target cluster.
+        const: helmfile
+      location:
+        description: OCI registry and repository without a tag or digest. For local development, use
+          file:./ followed by the path to a .tar.gz archive relative to the install manifest file's directory.
+        type: string
+        anyOf:
+          - pattern: '^oci://([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*|\[[0-9A-Fa-f:]+\])(:[0-9]+)?(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)+$'
+          - pattern: '^file:\./([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.tar\.gz$'
+            not:
+              pattern: '(^file:\./|/)\.{1,2}/'
+      digest:
+        description: SHA-256 digest of the OCI manifest for a published bundle or of the exact archive bytes for a local bundle.
+        $ref: '#/$defs/digest'
+      installTimeSettings:
+        description: Install-time settings that nvkectl applies to components in this bundle.
+          nvkectl must reject two settings in the same bundle with the same to.component and to.path,
+          even when their sources or values differ.
+        type: array
+        default: []
+        uniqueItems: true
+        items:
+          oneOf:
+            - $ref: '#/$defs/literalSetting'
+            - $ref: '#/$defs/resolvedSetting'
+  literalSetting:
+    description: Install-time setting whose value is written directly in the install manifest. The release producer can
+      supply the value or leave it to be filled in before bootstrap.
+    type: object
+    additionalProperties: false
+    required: [from, type, to]
+    properties:
+      from:
+        description: Takes the value from this setting's value field.
+        const: literal
+      type:
+        description: Type of the literal value. For a quantity, nvkectl requires a positive Kubernetes resource
+          quantity such as 250m or 512Mi. A boolean is true or false. A fraction is a number from 0 to 1.
+          A string accepts up to 128 letters, digits, dots, underscores or hyphens.
+        enum: [quantity, boolean, fraction, string]
+      value:
+        description: Literal passed to the component. Bootstrap requires a non-null value.
+      to:
+        $ref: '#/$defs/settingDestination'
+    oneOf:
+      - properties:
+          type: {const: quantity}
+          value: {type: [string, 'null']}
+      - properties:
+          type: {const: boolean}
+          value: {type: [boolean, 'null']}
+      - properties:
+          type: {const: fraction}
+          value: {type: [number, 'null'], minimum: 0, maximum: 1}
+      - properties:
+          type: {const: string}
+          value: {type: [string, 'null'], pattern: '^[a-zA-Z0-9._-]{0,128}$'}
+  resolvedSetting:
+    description: Install-time setting whose value nvkectl resolves from a named source.
+      The value keeps the source's type, including booleans and lists.
+    type: object
+    additionalProperties: false
+    required: [from, to]
+    properties:
+      from:
+        description: >-
+          A name without the builtin prefix is a field path under spec in the management plane document.
+          nvkectl uses the value set in that field, or the field's default when the field is omitted.
+          A name with the builtin prefix is a value that nvkectl provides during bootstrap.
+          builtin.managementPlane.name is metadata.name of the management plane document.
+          builtin.managementPlane.controlPlaneEndpoint is the IP address of the Kubernetes API of the management plane cluster.
+          It is the control plane VIP when one is set, or the node's own IP for a single node without one.
+          builtin.managementPlane.tpmEkThumbprints lists the configured node thumbprints in inventory order.
+          builtin.seed.name is the name of the seed cluster.
+          builtin.seed.tpmAttestorEnabled is true when mutual TLS is on and either a node has a thumbprint
+          or NICo allocates the nodes.
+        enum:
+          - spire.trustDomain
+          - spire.upstreamCA
+          - spire.externalAddress
+          - cluster.nodeAgentPort
+          - cluster.oidcProviders
+          - builtin.managementPlane.name
+          - builtin.managementPlane.controlPlaneEndpoint
+          - builtin.managementPlane.tpmEkThumbprints
+          - builtin.seed.name
+          - builtin.seed.tpmAttestorEnabled
+      to:
+        $ref: '#/$defs/settingDestination'
+  seedSources:
+    enum: [literal, spire.trustDomain, spire.upstreamCA, spire.externalAddress, cluster.nodeAgentPort,
+      cluster.oidcProviders, builtin.managementPlane.name, builtin.seed.name, builtin.managementPlane.tpmEkThumbprints,
+      builtin.seed.tpmAttestorEnabled]
+  managementPlaneSources:
+    enum: [literal, spire.trustDomain, spire.upstreamCA, builtin.managementPlane.name, builtin.managementPlane.controlPlaneEndpoint]
+  settingDestination:
+    description: Component and field that the release producer has qualified for install-time configuration.
+    type: object
+    additionalProperties: false
+    required: [component, path]
+    properties:
+      component:
+        description: Name of the component in this bundle that receives the setting.
+          For Helmfile bundles, use the release name from releases[].name.
+        $ref: '#/$defs/dnsLabel'
+      path:
+        description: For Helmfile bundles, use dot-separated keys in the chart values. A key starts with
+          a letter or underscore and may also contain digits and hyphens. For a Kubernetes environment list, the suffix
+          [name=VARIABLE].value sets one literal string entry by name and preserves the other entries.
+        type: string
+        pattern: '^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*(\[name=[A-Za-z_][A-Za-z0-9_]*\]\.value)?$'
+  bootstrap:
+    $anchor: bootstrap
+    description: Fully populated install manifest accepted by bootstrap. Every literal setting must have a non-null value.
+    $ref: '#'
+    properties:
+      spec:
+        properties:
+          seedBundle:
+            $ref: '#/$defs/populatedBundle'
+          managementPlaneBundle:
+            $ref: '#/$defs/populatedBundle'
+  populatedBundle:
+    description: Bundle with a value supplied for every literal setting. A string setting may use an empty string.
+    properties:
+      installTimeSettings:
+        items:
+          if:
+            properties:
+              from: {const: literal}
+          then:
+            required: [value]
+            properties:
+              value: {not: {type: 'null'}}

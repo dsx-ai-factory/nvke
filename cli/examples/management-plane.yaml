@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Schema: ../schemas/v1alpha1/management-plane.schema.yaml
+
+apiVersion: nvke.nvidia.com/v1alpha1
+kind: ManagementPlane
+metadata:
+  name: local-site
+spec:
+  cluster:
+    nodes:
+      - name: node1
+        ip: 172.26.0.10
+        tpmEkThumbprint: c19764f1ed594749cc2bea71aee44aed45a9cf5aa2653c150e142089376381be
+      - name: node2
+        ip: 172.26.0.11
+        tpmEkThumbprint: 0263e61b62b7f366c2e27b1161a0706ded446660da47bd2e72d3574ed5cae7d0
+      - name: node3
+        ip: 172.26.0.12
+        tpmEkThumbprint: 4048c0d4c007856f05244cbae74a697a6ca6c3bbfb0b46ba58338f10fd21d536
+    k8sVersion: 1.34.8
+    cniName: ovn-kubernetes
+    podCidr: 10.244.0.0/16
+    serviceCidr: 10.96.0.0/12
+    controlPlaneVIP: 172.26.1.1
+    kubeletConfig:
+      systemReservedMemory: 512Mi
+  spire:
+    # Supply the signing CA through NVKECTL_SPIRE_CA_CERT_FILE and NVKECTL_SPIRE_CA_KEY_FILE.
+    upstreamCA: true
+  installManifestRef: file:./install-manifest.yaml@sha256:35de1bef338911428e149d60ba42162c84ba697a600fa754a5d52da14a22a477
