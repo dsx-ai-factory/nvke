@@ -63,6 +63,7 @@ make test
 NVKE_OS_CONTAINER_RUNTIME=podman make test   # also runs the container tier; unset, the tier skips
 make lint
 make lock SERIES=26.04  # relock release/26.04.yaml in its pinned ubuntu image (Docker; debs from a bake)
+# or dispatch os-image-relock.yml on the PR's mirror branch to relock both architectures in CI
 make lock-check SERIES=26.04
 ```
 

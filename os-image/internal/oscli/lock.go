@@ -37,6 +37,7 @@ func LockCommand() *cli.Command {
 			&cli.StringFlag{Name: "resolver-image", EnvVars: []string{"NVKE_OS_RESOLVER_IMAGE"}, Usage: "digest-pinned image apt runs in (required)"},
 			&cli.StringSliceFlag{Name: "arch", Usage: "resolve only this architecture, keeping the committed lock's others; repeatable"},
 			&cli.BoolFlag{Name: "check", Usage: "fail unless resolving again reproduces the committed lock"},
+			&cli.StringSliceFlag{Name: "merge", Usage: "arch=lock: write --out from per-architecture relocks instead of resolving; repeat for each architecture"},
 		},
 		Action: runLock,
 	}
@@ -46,6 +47,9 @@ func runLock(c *cli.Context) error {
 	specPath := c.String("spec")
 	if specPath == "" {
 		return oserr.New(oserr.CodeUsage, "--spec is required")
+	}
+	if c.IsSet("merge") {
+		return runLockMerge(c, specPath)
 	}
 	image := c.String("resolver-image")
 	if image == "" {
@@ -125,6 +129,63 @@ func runLock(c *cli.Context) error {
 		if pkgs, ok := fresh.Packages[arch]; ok {
 			counts = append(counts, fmt.Sprintf("%d %s", len(pkgs), arch))
 		}
+	}
+	_, err = fmt.Fprintf(c.App.Writer, "wrote %s: %s packages\n", out, strings.Join(counts, ", "))
+	return err
+}
+
+// runLockMerge writes the lock from per-architecture relocks, each resolved on
+// its own host, without resolving anything itself.
+func runLockMerge(c *cli.Context, specPath string) error {
+	for _, f := range []string{"check", "debs", "arch", "snapshot", "archive"} {
+		if c.IsSet(f) {
+			return oserr.New(oserr.CodeUsage, "--%s has no effect with --merge", f)
+		}
+	}
+	spec, err := release.Load(specPath)
+	if err != nil {
+		return oserr.Wrap(oserr.CodeUsage, err, "loading the spec")
+	}
+	paths := map[string]string{}
+	for _, arg := range c.StringSlice("merge") {
+		arch, path, ok := strings.Cut(arg, "=")
+		if !ok || arch == "" || path == "" {
+			return oserr.New(oserr.CodeUsage, "--merge %q: want arch=lock, such as arm64=out/26.04.lock.yaml", arg)
+		}
+		if _, dup := paths[arch]; dup {
+			return oserr.New(oserr.CodeUsage, "--merge names %s twice", arch)
+		}
+		paths[arch] = path
+	}
+	parts := map[string]*release.Lock{}
+	for arch, path := range paths {
+		l, err := readLock(path)
+		if err != nil {
+			return err
+		}
+		if l == nil {
+			return oserr.New(oserr.CodeInputMissing, "%s does not exist", path)
+		}
+		parts[arch] = l
+	}
+	l, err := lock.Combine(spec, parts)
+	if err != nil {
+		return err
+	}
+	out := c.String("out")
+	if out == "" {
+		out = strings.TrimSuffix(specPath, ".yaml") + ".lock.yaml"
+	}
+	var buf bytes.Buffer
+	if err := release.WriteLock(&buf, l); err != nil {
+		return oserr.Wrap(oserr.CodeInternal, err, "writing the lock")
+	}
+	if err := writeFile(out, buf.Bytes()); err != nil {
+		return oserr.Wrap(oserr.CodeInternal, err, "writing %s", out)
+	}
+	var counts []string
+	for _, arch := range spec.Spec.Architectures {
+		counts = append(counts, fmt.Sprintf("%d %s", len(l.Packages[arch]), arch))
 	}
 	_, err = fmt.Fprintf(c.App.Writer, "wrote %s: %s packages\n", out, strings.Join(counts, ", "))
 	return err
