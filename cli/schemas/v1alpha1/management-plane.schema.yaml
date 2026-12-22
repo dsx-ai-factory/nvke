@@ -58,6 +58,7 @@ properties:
             description: IP address or DNS name at which NICo nodes can reach the seed cluster's SPIRE server.
               Only NICo supports this setting. It is required when bootstrap uses NICo with mutual TLS.
             type: string
+            minLength: 1
       installManifestRef:
         description: Fill in any literal values in the install manifest, then pin that exact version here.
           The reference to the fully populated install manifest is immutable. For
@@ -165,7 +166,8 @@ $defs:
         type: string
         minLength: 1
       nodeAgentPort:
-        description: TCP port on which bootstrap contacts the node agent over gRPC.
+        description: TCP port on which bootstrap contacts the node agent over gRPC. Write it as a string or
+          an integer. nvkectl passes it to a component as a decimal string.
         default: '15005'
         oneOf:
           - type: string
@@ -208,7 +210,7 @@ $defs:
       issuerURL:
         description: Unique HTTPS issuer URL. It must match the iss claim of tokens issued by this provider.
         type: string
-        pattern: ^https://
+        pattern: '^https://[^\s/?#]+\S*$'
       audiences:
         description: Audience values the API server accepts in the token's aud claim.
         type: array
@@ -248,7 +250,7 @@ $defs:
         description: Full HTTPS URL of the OpenID discovery document when it is served separately.
           By default the API server uses the issuer's standard discovery path.
         type: string
-        pattern: ^https://
+        pattern: '^https://[^\s/?#]+\S*$'
   infra:
     type: object
     additionalProperties: false
@@ -279,7 +281,7 @@ $defs:
                 description: Base URL of the existing NICo API. Use HTTPS for deployment. A local simulator
                   using HTTP requires NVKECTL_NICO_ALLOW_INSECURE_ENDPOINT=1.
                 type: string
-                pattern: ^https?://
+                pattern: '^https?://[^\s/?#]+\S*$'
               siteID:
                 description: UUID of the NICo site that supplies the machines.
                 $ref: '#/$defs/nonNilUUID'
@@ -321,11 +323,6 @@ $defs:
                   for these nodes. Include the named release in infra.nico.releases.
                 type: string
                 minLength: 1
-              configProfile:
-                description: NICo configuration profile to apply to control-plane nodes. The bootstrap controller
-                  loads profiles from the image supplied through NVKECTL_NVKE_CONTROLLER_PROFILES_IMAGE.
-                deprecated: true
-                type: string
               sshKeyGroupIDs:
                 description: UUIDs of the NICo SSH key groups that authorize login to the allocated nodes.
                 $ref: '#/$defs/nonemptyIDs'

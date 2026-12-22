@@ -117,6 +117,9 @@ func TestInstallContracts(t *testing.T) {
 		}
 		wrongValueType := map[string]any{"from": "literal", "type": "quantity", "value": true, "to": cpu}
 		unknownProperty := map[string]any{"from": "literal", "type": "quantity", "value": "250m", "to": cpu, "unit": "cores"}
+		quantity := func(value string) map[string]any {
+			return map[string]any{"from": "literal", "type": "quantity", "value": value, "to": cpu}
+		}
 		emptyPathSegment := map[string]any{
 			"from": "spire.trustDomain",
 			"to":   map[string]any{"component": "spire", "path": "global..trustDomain"},
@@ -134,6 +137,11 @@ func TestInstallContracts(t *testing.T) {
 			{"nested local archive", "spec.seedBundle.location", "file:./bundles/seed.tar.gz", true},
 			{"local archive traverses parent", "spec.seedBundle.location", "file:./bundles/../seed.tar.gz", false},
 			{"unknown source name", "spec.managementPlaneBundle.installTimeSettings", []any{unknownSource}, false},
+			{"quantity with a binary suffix", settings, []any{quantity("512Mi")}, true},
+			{"fractional quantity", settings, []any{quantity("0.5")}, true},
+			{"quantity that is not a number", settings, []any{quantity("abc")}, false},
+			{"zero quantity", settings, []any{quantity("0")}, false},
+			{"negative quantity", settings, []any{quantity("-1")}, false},
 		}, publish, bootstrap)
 	})
 
@@ -149,6 +157,11 @@ func TestInstallContracts(t *testing.T) {
 			if discoveryURL != "" {
 				provider["discoveryURL"] = discoveryURL
 			}
+			return provider
+		}
+		issuer := func(issuerURL string) map[string]any {
+			provider := oidcProvider("")
+			provider["issuerURL"] = issuerURL
 			return provider
 		}
 		oidcProviders := func(count int) []any {
@@ -188,6 +201,9 @@ func TestInstallContracts(t *testing.T) {
 			{"load balancer without a mode", "spec.cluster.loadBalancer", map[string]any{}, false},
 			{"two load balancer modes", "spec.cluster.loadBalancer", twoModes, false},
 			{"control plane VIP outside the load balancer", "spec.cluster.controlPlaneVIP", "192.0.2.10", false},
+			{"empty SPIRE external address", "spec.spire.externalAddress", "", false},
+			{"issuer URL without a host", "spec.cluster.oidcProviders", []any{issuer("https://")}, false},
+			{"issuer URL with a space", "spec.cluster.oidcProviders", []any{issuer("https://not a host")}, false},
 			{"empty node agent port", "spec.cluster.nodeAgentPort", "", false},
 			{"zero node agent port", "spec.cluster.nodeAgentPort", "0", false},
 			{"lowest node agent port", "spec.cluster.nodeAgentPort", 1, true},
