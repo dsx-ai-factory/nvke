@@ -102,7 +102,6 @@ the site-bootstrap and tenant-cluster pages below, which it will replace.
 | [design/byo-os.md](design/byo-os.md) | Proposal: bringing your own OS image |
 | [design/multi-oidc-provider-support-design.md](design/multi-oidc-provider-support-design.md) | Design: multiple OIDC providers |
 | [design/kubernetes-feature-gates.md](design/kubernetes-feature-gates.md) | Proposal: operator-set Kubernetes feature gates on workload clusters, with its [ADR](../controller/docs/adrs/20261102-workload-cluster-feature-gates.md) |
-| [design/tenant-condition-public-view.md](design/tenant-condition-public-view.md) | Proposal: an opt-in public view of tenant cluster conditions, with its [ADR](../cluster-service/docs/adrs/20261215-tenant-condition-public-view.md) |
 
 ## Operating a site
 
