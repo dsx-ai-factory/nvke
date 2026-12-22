@@ -72,7 +72,7 @@ of the bootstrap flow will be updated to:
     - `nvkectl` makes no trust assertion, this is left to the operator
     - this will validate all `installTimeSettings` from the manifest file
       - all settings that rewrite artifact selection will be rejected
-      - nvkectl rejects any install-time mapping that names an unknown management plane field
+      - `nvkectl` rejects any install-time mapping that names an unknown management plane field
       - `--nvke-controller-image`, `--provisioned-provider-image` and their
         `NVKECTL_*` or `NVECTL_*` variables are rejected when an install manifest is
         used
