@@ -91,7 +91,7 @@ func TestInstallContracts(t *testing.T) {
 		}
 	})
 
-	t.Run("Colima examples", func(t *testing.T) {
+	t.Run("examples", func(t *testing.T) {
 		manifest := readYAML(t, manifestFile)
 		require.NoError(t, publish.Validate(manifest))
 		require.NoError(t, bootstrap.Validate(manifest))
@@ -106,17 +106,34 @@ func TestInstallContracts(t *testing.T) {
 	})
 
 	t.Run("InstallManifest fields", func(t *testing.T) {
-		oldLiteral := map[string]any{
+		unknownSource := map[string]any{
 			"from": "constant", "value": "250m", "type": "quantity",
 			"to": map[string]any{"component": "nvke-controller", "path": "resources.requests.cpu"},
 		}
+		cpu := map[string]any{"component": "nvke-controller", "path": "resources.requests.cpu"}
+		trustDomain := map[string]any{
+			"from": "spire.trustDomain",
+			"to":   map[string]any{"component": "spire", "path": "global.spire.trustDomain"},
+		}
+		wrongValueType := map[string]any{"from": "literal", "type": "quantity", "value": true, "to": cpu}
+		unknownProperty := map[string]any{"from": "literal", "type": "quantity", "value": "250m", "to": cpu, "unit": "cores"}
+		emptyPathSegment := map[string]any{
+			"from": "spire.trustDomain",
+			"to":   map[string]any{"component": "spire", "path": "global..trustDomain"},
+		}
+		settings := "spec.managementPlaneBundle.installTimeSettings"
 		checkExampleFields(t, manifestFile, []fieldCase{
-			{"old kind", "kind", "NVKEInstallManifest", false},
+			{"single setting", settings, []any{trustDomain}, true},
+			{"repeated setting", settings, []any{trustDomain, trustDomain}, false},
+			{"literal value of the wrong type", settings, []any{wrongValueType}, false},
+			{"literal with an unknown property", settings, []any{unknownProperty}, false},
+			{"empty path segment", settings, []any{emptyPathSegment}, false},
+			{"unknown kind", "kind", "NVKEInstallManifest", false},
 			{"tagged bundle", "spec.seedBundle.location", "oci://registry.example/nvke/seed:latest", false},
 			{"tag inside repository path", "spec.seedBundle.location", "oci://registry.example/nvke:tag/seed", false},
 			{"nested local archive", "spec.seedBundle.location", "file:./bundles/seed.tar.gz", true},
 			{"local archive traverses parent", "spec.seedBundle.location", "file:./bundles/../seed.tar.gz", false},
-			{"old literal source", "spec.managementPlaneBundle.installTimeSettings", []any{oldLiteral}, false},
+			{"unknown source name", "spec.managementPlaneBundle.installTimeSettings", []any{unknownSource}, false},
 		}, publish, bootstrap)
 	})
 
@@ -124,8 +141,32 @@ func TestInstallContracts(t *testing.T) {
 		pin := "@sha256:" + strings.Repeat("a", 64)
 		badIP := map[string]any{"name": "node1", "ip": "invalid"}
 		emptyThumbprint := map[string]any{"name": "node1", "ip": "192.0.2.1", "tpmEkThumbprint": ""}
+		oidcProvider := func(discoveryURL string) map[string]any {
+			provider := map[string]any{
+				"name": "example", "issuerURL": "https://idp.example", "audiences": []any{"nvke"},
+				"usernameClaim": "sub", "usernamePrefix": "", "caBundle": "certificate",
+			}
+			if discoveryURL != "" {
+				provider["discoveryURL"] = discoveryURL
+			}
+			return provider
+		}
+		oidcProviders := func(count int) []any {
+			providers := make([]any, count)
+			for i := range providers {
+				providers[i] = oidcProvider("")
+			}
+			return providers
+		}
 		checkExampleFields(t, planeFile, []fieldCase{
-			{"old kind", "kind", "NVKEManagementPlane", false},
+			{"name of 55 characters", "metadata.name", strings.Repeat("a", 55), true},
+			{"name longer than 55 characters", "metadata.name", strings.Repeat("a", 56), false},
+			{"trust domain with an underscore", "spec.spire.trustDomain", "bad_domain.example", false},
+			{"five OIDC providers", "spec.cluster.oidcProviders", oidcProviders(5), true},
+			{"six OIDC providers", "spec.cluster.oidcProviders", oidcProviders(6), false},
+			{"HTTPS discovery URL", "spec.cluster.oidcProviders", []any{oidcProvider("https://idp.example/discovery")}, true},
+			{"HTTP discovery URL", "spec.cluster.oidcProviders", []any{oidcProvider("http://idp.example/discovery")}, false},
+			{"unknown kind", "kind", "NVKEManagementPlane", false},
 			{"nested local manifest", "spec.installManifestRef", "file:./manifests/install.yaml" + pin, true},
 			{"manifest path traverses parent", "spec.installManifestRef", "file:./manifests/../install.yaml" + pin, false},
 			{"missing Kubernetes version", "spec.cluster.k8sVersion", nil, false},

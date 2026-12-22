@@ -91,11 +91,10 @@ $defs:
           required: [name, ip]
           properties:
             name:
-              description: Unique DNS-compatible name identifying this pre-provisioned host within the
-                node inventory.
+              description: Name of the node. It is unique within the node inventory.
               $ref: '#/$defs/dnsLabel'
             ip:
-              description: IPv4 or IPv6 address through which bootstrap can reach this host's node agent.
+              description: IPv4 or IPv6 address through which bootstrap can reach this node's node agent.
               type: string
               anyOf:
                 - format: ipv4
@@ -119,7 +118,7 @@ $defs:
         type: string
       controlPlaneVIP:
         description: Routable IPv4 address advertised by kube-vip for the Kubernetes API. Multi-node control
-          planes require a VIP outside the pod and service CIDRs. A single pre-provisioned node can use
+          planes require a VIP outside the pod and service CIDRs. A single provisioned node can use
           its own IP as the endpoint when this field is omitted.
         type: string
         format: ipv4
@@ -197,8 +196,8 @@ $defs:
         description: Token claim from which the API server reads the user's groups.
         type: string
       groupsPrefix:
-        description: Prefix applied to each group name obtained from groupsClaim. Reserved identity
-          prefixes are rejected.
+        description: Prefix applied to each group name obtained from groupsClaim. Bootstrap rejects
+          reserved identity prefixes.
         type: string
         default: ''
       requiredClaims:
@@ -217,13 +216,14 @@ $defs:
         description: Full HTTPS URL of the OpenID discovery document when it is served separately.
           By default the API server uses the issuer's standard discovery path.
         type: string
+        pattern: ^https://
   infra:
     type: object
     additionalProperties: false
     properties:
       nico:
         description: NICo configuration for allocating the management plane cluster's nodes. Required when
-          the install manifest selects `nico`. Tenant clusters supply their own provider configuration.
+          the install manifest selects the `nico` provider. Tenant clusters supply their own provider configuration.
         type: object
         additionalProperties: false
         required: [orgID, remote, controlPlane, releases]
@@ -249,10 +249,10 @@ $defs:
                 type: string
                 pattern: ^https?://
               siteID:
-                description: UUID of the NICo site that will supply the machines.
+                description: UUID of the NICo site that supplies the machines.
                 $ref: '#/$defs/nonNilUUID'
               vpcID:
-                description: UUID of the NICo virtual private cloud in which the machines will be allocated.
+                description: UUID of the NICo virtual private cloud in which the machines are allocated.
                 $ref: '#/$defs/nonNilUUID'
               apiName:
                 description: Name used in NICo REST request paths. Set this when a self-hosted endpoint uses a different API name.

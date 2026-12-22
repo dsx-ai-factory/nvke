@@ -107,7 +107,7 @@ $defs:
         $ref: '#/$defs/digest'
       installTimeSettings:
         description: Install-time settings that nvkectl applies to components in this bundle.
-          nvkectl must reject two settings in the same bundle with the same to.component and to.path,
+          nvkectl rejects two settings in the same bundle that have the same `to.component` and `to.path`,
           even when their sources or values differ.
         type: array
         default: []
@@ -127,9 +127,9 @@ $defs:
         description: Takes the value from this setting's value field.
         const: literal
       type:
-        description: Type of the literal value. For a quantity, nvkectl requires a positive Kubernetes resource
-          quantity such as 250m or 512Mi. A boolean is true or false. A fraction is a number from 0 to 1.
-          A string accepts up to 128 letters, digits, dots, underscores or hyphens.
+        description: Type of the literal value. `quantity` is a positive Kubernetes resource quantity
+          such as 250m or 512Mi. `boolean` is true or false. `fraction` is a number from 0 to 1.
+          `string` holds up to 128 letters, digits, dots, underscores or hyphens.
         enum: [quantity, boolean, fraction, string]
       value:
         description: Literal passed to the component. Bootstrap requires a non-null value.
@@ -160,12 +160,12 @@ $defs:
           A name without the builtin prefix is a field path under spec in the management plane document.
           nvkectl uses the value set in that field, or the field's default when the field is omitted.
           A name with the builtin prefix is a value that nvkectl provides during bootstrap.
-          builtin.managementPlane.name is metadata.name of the management plane document.
-          builtin.managementPlane.controlPlaneEndpoint is the IP address of the Kubernetes API of the management plane cluster.
+          `builtin.managementPlane.name` is `metadata.name` of the management plane document.
+          `builtin.managementPlane.controlPlaneEndpoint` is the IP address of the Kubernetes API of the management plane cluster.
           It is the control plane VIP when one is set, or the node's own IP for a single node without one.
-          builtin.managementPlane.tpmEkThumbprints lists the configured node thumbprints in inventory order.
-          builtin.seed.name is the name of the seed cluster.
-          builtin.seed.tpmAttestorEnabled is true when mutual TLS is on and either a node has a thumbprint
+          `builtin.managementPlane.tpmEkThumbprints` lists the configured node thumbprints in inventory order.
+          `builtin.seed.name` is the name of the seed cluster.
+          `builtin.seed.tpmAttestorEnabled` is true when mutual TLS is on and either a node has a thumbprint
           or NICo allocates the nodes.
         enum:
           - spire.trustDomain
