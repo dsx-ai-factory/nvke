@@ -4,6 +4,7 @@
 package nvkedeploy
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"os"
@@ -20,6 +21,7 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy/nvkedeploytest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/redact"
 )
 
@@ -41,6 +43,37 @@ func TestDeployRejectsItsInputs(t *testing.T) {
 			require.ErrorContains(t, tc.deployer.Deploy(t.Context()), tc.want)
 		})
 	}
+}
+
+func TestDeployMasksTheDatabasePasswordInToolOutput(t *testing.T) {
+	tools := t.TempDir()
+	// The last line has no newline.
+	script := "#!/bin/sh\nprintf 'connecting with example-password\\nstopped at postgres://postgres:other@db/nvke'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "helmfile"), []byte(script), 0o700))
+	t.Setenv("PATH", tools)
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, nvkedeploytest.WriteKubeconfig(kubeconfig, nvkedeploytest.ServeKubernetesAPI(t)))
+	var output bytes.Buffer
+	deployer := BundleDeployer{
+		Bundle:      installmanifest.FetchedBundle{Directory: t.TempDir(), DeploymentTool: installmanifest.Helmfile},
+		Kubeconfig:  kubeconfig,
+		Diagnostics: &output,
+	}
+	require.NoError(t, deployer.Deploy(t.Context()))
+	require.Equal(t, "connecting with "+redact.Placeholder+"\nstopped at postgres://postgres:"+redact.Placeholder+"@db/nvke", output.String())
+}
+
+func TestRedactedLinesMasksACredentialSplitAcrossWrites(t *testing.T) {
+	redact.RegisterSecret("split-example-credential")
+	var output bytes.Buffer
+	lines := &redactedLines{out: &output}
+	for _, part := range []string{"using split-exam", "ple-credential now\nnext"} {
+		_, err := lines.Write([]byte(part))
+		require.NoError(t, err)
+	}
+	require.Equal(t, "using "+redact.Placeholder+" now\n", output.String())
+	require.NoError(t, lines.flush())
+	require.Equal(t, "using "+redact.Placeholder+" now\nnext", output.String())
 }
 
 func TestDatabaseSecretsOnANewCluster(t *testing.T) {
