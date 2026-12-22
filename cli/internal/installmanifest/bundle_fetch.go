@@ -70,7 +70,7 @@ type SignerPolicy struct {
 }
 
 // FetchedBundle is a bundle that was downloaded, checked and unpacked into Directory.
-// The directory exists until WithFetchedBundles returns.
+// The remove function that FetchBundles returns deletes the directory.
 // Verified is false for an unsigned local archive.
 type FetchedBundle struct {
 	Directory      string
@@ -78,7 +78,7 @@ type FetchedBundle struct {
 	DeploymentTool DeploymentTool
 }
 
-// selectedBundle is one bundle on its way through WithFetchedBundles.
+// selectedBundle is one bundle on its way through FetchBundles.
 type selectedBundle struct {
 	bundleType BundleType
 	descriptor BundleDescriptor
@@ -86,23 +86,22 @@ type selectedBundle struct {
 	archive    []byte
 }
 
-// WithFetchedBundles downloads every bundle in selected, verifies the signature of each registry bundle
-// and unpacks each bundle with its deployment tool. It calls use with the fetched bundle of each type
-// and removes the unpacked files on return. diagnostics receives the output of Cosign and a warning
-// for each unsigned bundle.
-func (f BundleFetcher) WithFetchedBundles(
+// FetchBundles downloads every bundle in selected, verifies the signature of each registry bundle
+// and unpacks each bundle with its deployment tool. It returns the fetched bundle of each type
+// and a function that removes the unpacked files. diagnostics receives the output of Cosign and
+// a warning for each unsigned bundle.
+func (f BundleFetcher) FetchBundles(
 	ctx context.Context,
 	selected map[BundleType]BundleDescriptor,
 	diagnostics io.Writer,
-	use func(map[BundleType]FetchedBundle) error,
-) (err error) {
-	if diagnostics == nil || use == nil {
-		return errors.New("bundle fetch requires diagnostics and a fetched bundle callback")
+) (fetched map[BundleType]FetchedBundle, remove func() error, err error) {
+	if diagnostics == nil {
+		return nil, nil, errors.New("bundle fetch requires diagnostics")
 	}
 	// Reject every unusable descriptor before reading any bundle.
 	bundles, err := f.checkSelection(selected)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	parent := f.TempDir
 	if parent == "" {
@@ -110,35 +109,40 @@ func (f BundleFetcher) WithFetchedBundles(
 	}
 	parent, err = filepath.Abs(parent)
 	if err != nil {
-		return fmt.Errorf("resolve bundle temporary directory: %w", err)
+		return nil, nil, fmt.Errorf("resolve bundle temporary directory: %w", err)
 	}
 	root, err := os.MkdirTemp(parent, "nvke-bundles-")
 	if err != nil {
-		return fmt.Errorf("create bundle temporary directory: %w", err)
+		return nil, nil, fmt.Errorf("create bundle temporary directory: %w", err)
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(root)) }()
+	// A failed fetch leaves no files.
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(root))
+		}
+	}()
 
 	// Download every bundle before trusting any of them.
 	for i, b := range bundles {
 		bundles[i].archive, err = f.download(ctx, b)
 		if err != nil {
-			return fmt.Errorf("download %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
+			return nil, nil, fmt.Errorf("download %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
 		}
 	}
-	fetched := make(map[BundleType]FetchedBundle)
+	fetched = make(map[BundleType]FetchedBundle)
 	for _, b := range bundles {
 		fetched[b.bundleType], err = f.verifyAndUnpack(ctx, root, b, diagnostics)
 		if err != nil {
-			return fmt.Errorf("verify and unpack %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
+			return nil, nil, fmt.Errorf("verify and unpack %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, nil, err
 	}
-	return use(fetched)
+	return fetched, func() error { return os.RemoveAll(root) }, nil
 }
 
-// CheckDescriptors rejects a selection that WithFetchedBundles cannot fetch. It reads no bundle.
+// CheckDescriptors rejects a selection that FetchBundles cannot fetch. It reads no bundle.
 func (f BundleFetcher) CheckDescriptors(selected map[BundleType]BundleDescriptor) error {
 	_, err := f.checkSelection(selected)
 	return err

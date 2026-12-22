@@ -43,6 +43,7 @@ show-versions: ## Print every pinned tool version.
 		"KUBECONFORM_VERSION"    "$(KUBECONFORM_VERSION)" \
 		"HELM_VERSION"           "$(HELM_VERSION)" \
 		"HELMFILE_VERSION"       "$(HELMFILE_VERSION)" \
+		"COSIGN_VERSION"         "$(COSIGN_VERSION)" \
 		"PROMTOOL_VERSION"       "$(PROMTOOL_VERSION)" \
 		"OPENBAO_VERSION"        "$(OPENBAO_VERSION)" \
 		"KIND_VERSION"           "$(KIND_VERSION)" \

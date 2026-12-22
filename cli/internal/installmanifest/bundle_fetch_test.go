@@ -40,14 +40,7 @@ func unsignedFetcher(t *testing.T) installmanifest.BundleFetcher {
 	return installmanifest.BundleFetcher{TempDir: t.TempDir(), Policy: installmanifest.SignerPolicy{AllowUnsignedLocal: true}}
 }
 
-type (
-	selectedBundles = map[installmanifest.BundleType]installmanifest.BundleDescriptor
-	fetchedBundles  = map[installmanifest.BundleType]installmanifest.FetchedBundle
-)
-
-func unexpectedUse(t *testing.T) func(fetchedBundles) error {
-	return func(fetchedBundles) error { t.Fatal("unexpected use of invalid bundles"); return nil }
-}
+type selectedBundles = map[installmanifest.BundleType]installmanifest.BundleDescriptor
 
 func requireEmptyTempDir(t *testing.T, dir string) {
 	t.Helper()
@@ -95,16 +88,15 @@ func TestFetchManagementPlaneOnly(t *testing.T) {
 	fetcher := unsignedFetcher(t)
 	site := localBundle(t, helmfiletest.BundleMembers("chart"))
 	var diagnostics bytes.Buffer
-	err := fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.ManagementPlaneBundle: site}, &diagnostics, func(fetched fetchedBundles) error {
-		require.Len(t, fetched, 1)
-		managementPlane := fetched[installmanifest.ManagementPlaneBundle]
-		require.False(t, managementPlane.Verified)
-		require.Equal(t, installmanifest.Helmfile, managementPlane.DeploymentTool)
-		require.FileExists(t, filepath.Join(managementPlane.Directory, helmfile.Entrypoint))
-		require.NoDirExists(t, filepath.Join(filepath.Dir(managementPlane.Directory), "seed"))
-		return nil
-	})
+	fetched, remove, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.ManagementPlaneBundle: site}, &diagnostics)
 	require.NoError(t, err)
+	require.Len(t, fetched, 1)
+	managementPlane := fetched[installmanifest.ManagementPlaneBundle]
+	require.False(t, managementPlane.Verified)
+	require.Equal(t, installmanifest.Helmfile, managementPlane.DeploymentTool)
+	require.FileExists(t, filepath.Join(managementPlane.Directory, helmfile.Entrypoint))
+	require.NoDirExists(t, filepath.Join(filepath.Dir(managementPlane.Directory), "seed"))
+	require.NoError(t, remove())
 	require.Equal(t, "management-plane bundle "+site.Digest+" is unsigned; install is unverified\n", diagnostics.String())
 	requireEmptyTempDir(t, fetcher.TempDir)
 }
@@ -146,7 +138,7 @@ func TestRejectsSelectionBeforeDownload(t *testing.T) {
 				t.Fatal("unexpected repository access")
 				return nil, nil
 			}
-			err := fetcher.WithFetchedBundles(t.Context(), tc.selected, io.Discard, unexpectedUse(t))
+			_, _, err := fetcher.FetchBundles(t.Context(), tc.selected, io.Discard)
 			require.ErrorContains(t, err, tc.want)
 			if len(tc.selected) == 2 {
 				require.ErrorContains(t, err, "management-plane bundle")
@@ -156,7 +148,7 @@ func TestRejectsSelectionBeforeDownload(t *testing.T) {
 	}
 }
 
-func TestRejectsMissingDiagnosticsCallbackAndOpener(t *testing.T) {
+func TestRejectsMissingDiagnosticsAndOpener(t *testing.T) {
 	local := selectedBundles{installmanifest.SeedBundle: localBundle(t, helmfiletest.BundleMembers("chart"))}
 	inRegistry := selectedBundles{installmanifest.SeedBundle: {
 		Repository: "example.org/nvke/seed", Digest: digest.FromString("manifest").String(), DeploymentTool: installmanifest.Helmfile,
@@ -165,17 +157,15 @@ func TestRejectsMissingDiagnosticsCallbackAndOpener(t *testing.T) {
 		name        string
 		selected    selectedBundles
 		diagnostics io.Writer
-		use         func(fetchedBundles) error
 		want        string
 	}{
-		{"no diagnostics", local, nil, unexpectedUse(t), "requires diagnostics and a fetched bundle callback"},
-		{"no callback", local, io.Discard, nil, "requires diagnostics and a fetched bundle callback"},
-		{"no repository opener", inRegistry, io.Discard, unexpectedUse(t), "requires a repository opener"},
+		{"no diagnostics", local, nil, "requires diagnostics"},
+		{"no repository opener", inRegistry, io.Discard, "requires a repository opener"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fetcher := unsignedFetcher(t)
 			fetcher.Policy.PublicKey = "operator.pub"
-			err := fetcher.WithFetchedBundles(t.Context(), tc.selected, tc.diagnostics, tc.use)
+			_, _, err := fetcher.FetchBundles(t.Context(), tc.selected, tc.diagnostics)
 			require.ErrorContains(t, err, tc.want)
 			requireEmptyTempDir(t, fetcher.TempDir)
 		})
@@ -201,7 +191,7 @@ func TestInvalidSecondBundleStopsBeforeUse(t *testing.T) {
 			first := localBundle(t, helmfiletest.BundleMembers("chart"))
 			second := localBundle(t, tc.change(helmfiletest.BundleMembers("chart")))
 			selected := selectedBundles{installmanifest.SeedBundle: first, installmanifest.ManagementPlaneBundle: second}
-			err := fetcher.WithFetchedBundles(t.Context(), selected, io.Discard, unexpectedUse(t))
+			_, _, err := fetcher.FetchBundles(t.Context(), selected, io.Discard)
 			require.ErrorContains(t, err, "verify and unpack management-plane bundle")
 			require.ErrorContains(t, err, tc.want)
 			requireEmptyTempDir(t, fetcher.TempDir)
@@ -222,7 +212,7 @@ func TestCancelDuringSecondBundle(t *testing.T) {
 	first := localBundle(t, helmfiletest.BundleMembers("chart"))
 	second := installmanifest.BundleDescriptor{Repository: "example.org/bundles/site", Digest: first.Digest, DeploymentTool: installmanifest.Helmfile}
 	selected := selectedBundles{installmanifest.SeedBundle: first, installmanifest.ManagementPlaneBundle: second}
-	err := fetcher.WithFetchedBundles(ctx, selected, io.Discard, unexpectedUse(t))
+	_, _, err := fetcher.FetchBundles(ctx, selected, io.Discard)
 	require.ErrorIs(t, err, context.Canceled)
 	requireEmptyTempDir(t, fetcher.TempDir)
 }
@@ -254,7 +244,7 @@ func TestCancelAfterSeedFetched(t *testing.T) {
 			if tc.withSecondBundle {
 				selected[installmanifest.ManagementPlaneBundle] = localBundle(t, helmfiletest.BundleMembers("chart"))
 			}
-			err := fetcher.WithFetchedBundles(ctx, selected, diagnostics, unexpectedUse(t))
+			_, _, err := fetcher.FetchBundles(ctx, selected, diagnostics)
 			require.ErrorIs(t, err, context.Canceled)
 			requireEmptyTempDir(t, fetcher.TempDir)
 		})
@@ -294,22 +284,19 @@ func TestRegistryBundleTypeAndSignature(t *testing.T) {
 				Policy:         installmanifest.SignerPolicy{PublicKey: "operator.pub", AllowUnsignedLocal: true},
 			}
 			seed := installmanifest.BundleDescriptor{Repository: repo, Digest: pin, DeploymentTool: installmanifest.Helmfile}
-			used := false
 			var diagnostics bytes.Buffer
-			err := fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, &diagnostics, func(fetched fetchedBundles) error {
-				used = true
-				require.True(t, fetched[installmanifest.SeedBundle].Verified)
-				return nil
-			})
-			requireEmptyTempDir(t, tempDir)
-			require.Empty(t, diagnostics.String())
+			fetched, remove, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, &diagnostics)
 			if tc.want == "" {
 				require.NoError(t, err)
-				require.True(t, used)
+				require.True(t, fetched[installmanifest.SeedBundle].Verified)
+				require.NoError(t, remove())
 			} else {
 				require.ErrorContains(t, err, tc.want)
-				require.False(t, used)
+				require.Nil(t, fetched)
+				require.Nil(t, remove)
 			}
+			requireEmptyTempDir(t, tempDir)
+			require.Empty(t, diagnostics.String())
 			if tc.want == "expected artifact type" {
 				require.NoFileExists(t, log, "Cosign must not run for an unexpected artifact")
 				return
@@ -347,8 +334,9 @@ func TestCosignArgumentsFollowSignerPolicy(t *testing.T) {
 				Policy:         tc.policy,
 			}
 			seed := installmanifest.BundleDescriptor{Repository: repo, Digest: pin, DeploymentTool: installmanifest.Helmfile}
-			err := fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, io.Discard, func(fetchedBundles) error { return nil })
+			_, remove, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, io.Discard)
 			require.NoError(t, err)
+			require.NoError(t, remove())
 
 			recorded, err := os.ReadFile(log)
 			require.NoError(t, err)
@@ -384,7 +372,7 @@ wait
 	diagnostics := writerFunc(func(p []byte) (int, error) { cancel(); return len(p), nil })
 
 	start := time.Now()
-	err := fetcher.WithFetchedBundles(ctx, selectedBundles{installmanifest.SeedBundle: seed}, diagnostics, unexpectedUse(t))
+	_, _, err := fetcher.FetchBundles(ctx, selectedBundles{installmanifest.SeedBundle: seed}, diagnostics)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Less(t, time.Since(start), 10*time.Second)
 	requireEmptyTempDir(t, fetcher.TempDir)
@@ -405,7 +393,7 @@ func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fetcher := unsignedFetcher(t)
 			local := installmanifest.BundleDescriptor{LocalArchive: tc.path, Digest: digest.FromString("bundle").String(), DeploymentTool: installmanifest.Helmfile}
-			err := fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
+			_, _, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard)
 			require.ErrorContains(t, err, "local bundle must be a regular file of at most 150 MiB")
 			requireEmptyTempDir(t, fetcher.TempDir)
 		})
@@ -415,11 +403,11 @@ func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
 func TestUnsignedLocalRequiresOptInAndPin(t *testing.T) {
 	local := localBundle(t, helmfiletest.BundleMembers("chart"))
 	fetcher := installmanifest.BundleFetcher{TempDir: t.TempDir()}
-	err := fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
+	_, _, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard)
 	require.ErrorContains(t, err, "operator opt-in")
 	local.Digest = digest.FromString("other archive").String()
 	fetcher.Policy.AllowUnsignedLocal = true
-	err = fetcher.WithFetchedBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard, unexpectedUse(t))
+	_, _, err = fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard)
 	require.ErrorContains(t, err, "local bundle digest is")
 	requireEmptyTempDir(t, fetcher.TempDir)
 }
