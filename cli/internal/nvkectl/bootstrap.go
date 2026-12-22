@@ -38,6 +38,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath"
 	"github.com/dsx-ai-factory/nvke/cli/internal/envalias"
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
 )
 
@@ -299,6 +300,9 @@ func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDes
 		}
 		selected[bundle.bundleType] = installmanifest.BundleDescriptor{Repository: repository, Digest: pin, DeploymentTool: installmanifest.Helmfile}
 	}
+	if _, ok := selected[installmanifest.SeedBundle]; len(selected) > 0 && !ok {
+		return nil, fmt.Errorf("%s must be set when %s is set", seedBundleEnv, managementPlaneBundleEnv)
+	}
 	if len(selected) > 0 && os.Getenv(bundleSignerKeyEnv) == "" {
 		return nil, fmt.Errorf("%s must name the Cosign public key that signed the bundles", bundleSignerKeyEnv)
 	}
@@ -406,10 +410,18 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	}
 
 	// Fetch and verify the bundles before the cluster name is taken and Kind runs.
+	var bundles map[installmanifest.BundleType]installmanifest.FetchedBundle
 	if len(selected) > 0 {
-		return fetcher.WithFetchedBundles(ctx, selected, os.Stderr, func(map[installmanifest.BundleType]installmanifest.FetchedBundle) error {
-			return errors.New("the bundles are verified; bootstrapping a site from bundles is not implemented")
-		})
+		var removeBundles func() error
+		bundles, removeBundles, err = fetcher.FetchBundles(ctx, selected, os.Stderr)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if removeErr := removeBundles(); removeErr != nil {
+				logger.Warn("could not remove the fetched bundles", "err", removeErr)
+			}
+		}()
 	}
 
 	// Before anything is stood up: the whole command runs on
@@ -586,7 +598,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// cluster and wait for the controller to report healthy on /readyz before going any
 	// further — there is nothing to dispatch a workflow to otherwise.
 	ctx = phases.enter(phaseEngineDeploy, nil)
-	if err := deployAndWaitForCWE(ctx, engine, cluster, cweCfg, opts.cweRunner, logger); err != nil {
+	if err := deployAndWaitForCWE(ctx, engine, cluster, cweCfg, bundles, opts.cweRunner, logger); err != nil {
 		return err
 	}
 
@@ -1248,7 +1260,7 @@ func cweDeployConfig(inv *sitespec.SiteSpec, clusterName string, disableMTLS boo
 // deployAndWaitForCWE installs Postgres, Temporal, SPIRE, Cluster API, and the controller onto cluster
 // and polls the controller's /readyz until it reports healthy or a bounded timeout
 // elapses. What to install is decided by cweDeployConfig; this only carries it
-// out.
+// out. With a seed bundle in bundles, it deploys the bundle instead.
 //
 // The controller and provisioned-provider images are loaded into the kind cluster
 // from the host's image store (Engine.LoadImage) rather than pulled from
@@ -1264,6 +1276,7 @@ func deployAndWaitForCWE(
 	engine *bootstrapengine.Engine,
 	cluster *bootstrapengine.Cluster,
 	cweCfg controllerdeploy.Config,
+	bundles map[installmanifest.BundleType]installmanifest.FetchedBundle,
 	cweRunner controllerdeploy.CommandRunner,
 	logger *slog.Logger,
 ) error {
@@ -1274,9 +1287,17 @@ func deployAndWaitForCWE(
 	}
 
 	cwe := controllerdeploy.New(cweRunner, logger)
-	logger.Info("deploying the controller onto bootstrap kind cluster", "bootstrap_kind_cluster", cluster.Name, "image", cweCfg.CWEImage)
-	if err := cwe.Deploy(ctx, cluster.KubeconfigPath, cweCfg); err != nil {
-		return fmt.Errorf("deploying the controller: %w", err)
+	if seedBundle, ok := bundles[installmanifest.SeedBundle]; ok {
+		logger.Info("deploying the seed bundle onto bootstrap kind cluster", "bootstrap_kind_cluster", cluster.Name)
+		seedNVKEDeployer := nvkedeploy.BundleDeployer{Bundle: seedBundle, Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr}
+		if err := seedNVKEDeployer.Deploy(ctx); err != nil {
+			return fmt.Errorf("deploying the seed bundle: %w", err)
+		}
+	} else {
+		logger.Info("deploying the controller onto bootstrap kind cluster", "bootstrap_kind_cluster", cluster.Name, "image", cweCfg.CWEImage)
+		if err := cwe.Deploy(ctx, cluster.KubeconfigPath, cweCfg); err != nil {
+			return fmt.Errorf("deploying the controller: %w", err)
+		}
 	}
 
 	logger.Info("waiting for the controller to report healthy", "timeout", cweCfg.ReadyTimeout)
