@@ -116,12 +116,42 @@ $defs:
         description: OVN-Kubernetes version to install. Omitting it selects the default version
           built into the node agent.
         type: string
-      controlPlaneVIP:
-        description: Routable IPv4 address advertised by kube-vip for the Kubernetes API. Multi-node control
-          planes require a VIP outside the pod and service CIDRs. A single provisioned node can use
-          its own IP as the endpoint when this field is omitted.
-        type: string
-        format: ipv4
+      loadBalancer:
+        description: How the Kubernetes API endpoint of the cluster is provided. Set exactly one of `external`,
+          `kubeVIP` or `firstMachineIP`. A cluster with more than one control-plane node requires `external`
+          or `kubeVIP`. A single provisioned node can omit this field and use its own IP as the endpoint.
+        type: object
+        additionalProperties: false
+        minProperties: 1
+        maxProperties: 1
+        properties:
+          external:
+            description: Address that already forwards traffic to the Kubernetes API on each control-plane node.
+              NVKE uses it as the endpoint and runs no kube-vip.
+            type: object
+            additionalProperties: false
+            required: [host]
+            properties:
+              host:
+                description: Routable IPv4 address outside the pod and service CIDRs.
+                type: string
+                format: ipv4
+          kubeVIP:
+            description: Virtual IP that NVKE uses as the endpoint. NVKE runs kube-vip on each control-plane node
+              and advertises the address over BGP.
+            type: object
+            additionalProperties: false
+            required: [vip]
+            properties:
+              vip:
+                description: Routable IPv4 address outside the pod and service CIDRs.
+                type: string
+                format: ipv4
+          firstMachineIP:
+            description: Uses the IP of the first control-plane node as the endpoint and runs no kube-vip.
+              For development with one control-plane node. Write it as an empty mapping.
+            type: object
+            additionalProperties: false
       podCidr:
         description: CIDR used for pod addresses. Supply multiple ranges as a
           comma-separated string. Each range must be disjoint from the service range.

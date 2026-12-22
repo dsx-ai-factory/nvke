@@ -22,7 +22,9 @@ spec:
     cniName: ovn-kubernetes
     podCidr: 10.244.0.0/16
     serviceCidr: 10.96.0.0/12
-    controlPlaneVIP: 172.26.1.1
+    loadBalancer:
+      kubeVIP:
+        vip: 172.26.1.1
     kubeletConfig:
       systemReservedMemory: 512Mi
   spire:

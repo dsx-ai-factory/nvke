@@ -162,7 +162,7 @@ $defs:
           A name with the builtin prefix is a value that nvkectl provides during bootstrap.
           `builtin.managementPlane.name` is `metadata.name` of the management plane document.
           `builtin.managementPlane.controlPlaneEndpoint` is the IP address of the Kubernetes API of the management plane cluster.
-          It is the control plane VIP when one is set, or the node's own IP for a single node without one.
+          It is the `external` or `kubeVIP` address of `cluster.loadBalancer` when one is set, or the node's own IP for a single node without one.
           `builtin.managementPlane.tpmEkThumbprints` lists the configured node thumbprints in inventory order.
           `builtin.seed.name` is the name of the seed cluster.
           `builtin.seed.tpmAttestorEnabled` is true when mutual TLS is on and either a node has a thumbprint

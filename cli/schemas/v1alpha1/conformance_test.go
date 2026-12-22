@@ -158,6 +158,11 @@ func TestInstallContracts(t *testing.T) {
 			}
 			return providers
 		}
+		loadBalancer := func(mode, field, address string) map[string]any {
+			return map[string]any{mode: map[string]any{field: address}}
+		}
+		twoModes := loadBalancer("kubeVIP", "vip", "192.0.2.10")
+		twoModes["firstMachineIP"] = map[string]any{}
 		checkExampleFields(t, planeFile, []fieldCase{
 			{"name of 55 characters", "metadata.name", strings.Repeat("a", 55), true},
 			{"name longer than 55 characters", "metadata.name", strings.Repeat("a", 56), false},
@@ -175,8 +180,14 @@ func TestInstallContracts(t *testing.T) {
 			{"empty CNI", "spec.cluster.cniName", "", false},
 			{"invalid node IP", "spec.cluster.nodes", []any{badIP}, false},
 			{"empty thumbprint", "spec.cluster.nodes", []any{emptyThumbprint}, false},
-			{"empty control plane VIP", "spec.cluster.controlPlaneVIP", "", false},
-			{"IPv6 control plane VIP", "spec.cluster.controlPlaneVIP", "2001:db8::1", false},
+			{"external load balancer", "spec.cluster.loadBalancer", loadBalancer("external", "host", "192.0.2.10"), true},
+			{"first machine IP", "spec.cluster.loadBalancer", map[string]any{"firstMachineIP": map[string]any{}}, true},
+			{"empty kube-vip address", "spec.cluster.loadBalancer", loadBalancer("kubeVIP", "vip", ""), false},
+			{"IPv6 kube-vip address", "spec.cluster.loadBalancer", loadBalancer("kubeVIP", "vip", "2001:db8::1"), false},
+			{"external load balancer without a host", "spec.cluster.loadBalancer", map[string]any{"external": map[string]any{}}, false},
+			{"load balancer without a mode", "spec.cluster.loadBalancer", map[string]any{}, false},
+			{"two load balancer modes", "spec.cluster.loadBalancer", twoModes, false},
+			{"control plane VIP outside the load balancer", "spec.cluster.controlPlaneVIP", "192.0.2.10", false},
 			{"empty node agent port", "spec.cluster.nodeAgentPort", "", false},
 			{"zero node agent port", "spec.cluster.nodeAgentPort", "0", false},
 			{"lowest node agent port", "spec.cluster.nodeAgentPort", 1, true},
@@ -186,11 +197,11 @@ func TestInstallContracts(t *testing.T) {
 		}, managementPlane)
 	})
 
-	t.Run("single provisioned node without a VIP", func(t *testing.T) {
+	t.Run("single provisioned node without a load balancer", func(t *testing.T) {
 		plane := readYAML(t, planeFile)
 		cluster := objectField(t, objectField(t, plane, "spec"), "cluster")
 		cluster["nodes"] = []any{map[string]any{"name": "node1", "ip": "192.0.2.1"}}
-		delete(cluster, "controlPlaneVIP")
+		delete(cluster, "loadBalancer")
 		require.NoError(t, managementPlane.Validate(plane))
 	})
 
