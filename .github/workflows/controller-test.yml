@@ -116,6 +116,12 @@ jobs:
             run: make test
           - module: controller/k8s-apis
             run: make test
+          # The reconciler suite runs against a real API server. Without its
+          # assets the suite skips itself, so `make test` in controller never
+          # exercises it. The setup is retried on its own so a failed asset
+          # download is not a red lane, while a test failure is not retried.
+          - module: controller/control-plane
+            run: ../../hack/retry.sh make setup-envtest && make test-envtest
           - module: auth
             run: make test
           # Every module here has a Makefile with a `test` target, so all of
