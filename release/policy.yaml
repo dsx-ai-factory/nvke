@@ -108,11 +108,11 @@ spec:
   # two streams that differ only in GPU model do not share a name. A stream
   # that declares no gpu omits that segment rather than inventing a value for
   # it --- a `none` there would read as a capability no stream selects on. A
-  # stream that declares a machineType takes that segment in the gpu's place,
-  # because the machine type is a capability the stream selects machines by:
-  # the perf stream below is named forge-cpu-amd64-... A stream with a profile
-  # ends its name with it. The name is the key of everything recorded for a
-  # stream.
+  # stream that declares a machineType and no gpu takes that segment in the
+  # gpu's place, because the machine type is a capability the stream selects
+  # machines by: the perf stream below is named forge-cpu-amd64-... A stream
+  # with a profile ends its name with it. The name is the key of everything
+  # recorded for a stream.
   #
   # `parameters` are the settings of a stream's run: the environment file it
   # runs against, the workers its tenant gets, the suite's timeout, the
