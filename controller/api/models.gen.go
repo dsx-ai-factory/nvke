@@ -396,12 +396,6 @@ type Condition struct {
 // ConditionStatus Condition status.
 type ConditionStatus string
 
-// ConfigProfile A config profile available to the management plane.
-type ConfigProfile struct {
-	// Name The name of the config profile
-	Name string `json:"name"`
-}
-
 // ControlPlaneComponentConfig Arguments for one control-plane component.
 type ControlPlaneComponentConfig struct {
 	// ExtraArgs Flags for this component, as a map from flag name without the leading "--" to its value. A flag NVKE sets on the component is rejected. feature-gates is merged with the gates NVKE sets, and a gate that contradicts NVKE's is rejected, as are AllAlpha and AllBeta. Flags and gates are not checked against the Kubernetes version. A caller can set any flag NVKE doesn't set, including authentication and authorization flags.
@@ -424,6 +418,9 @@ type ControlPlaneConfig struct {
 
 	// DesiredCount The desired number of cluster-level control plane nodes. Creating a cluster with or increasing this count above 1 requires an API endpoint on the cluster (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredCount int `json:"desiredCount,omitempty"`
+
+	// HostCustomization Files written and commands run on control-plane nodes before kubeadm starts.
+	HostCustomization *HostCustomization `json:"hostCustomization,omitempty"`
 
 	// Infra Infra provider control plane fields.
 	Infra *InfraControlPlaneProvider `json:"infra,omitempty"`
@@ -606,6 +603,9 @@ type CreateClusterControlPlaneConfig struct {
 
 	// DesiredCount The desired number of cluster-level control plane nodes. Must be at least 1. Values above 1 require an API endpoint on the cluster (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredCount int `json:"desiredCount"`
+
+	// HostCustomization Allows writing files and executing commands during control-plane node provisioning
+	HostCustomization *HostCustomization `json:"hostCustomization,omitempty"`
 
 	// Infra Infra provider fields for cluster-level control plane configuration. Mutually exclusive with `nico`.
 	Infra *InfraControlPlaneProvider `json:"infra,omitempty"`
@@ -886,6 +886,48 @@ type FirstMachineIPLoadBalancer = map[string]interface{}
 type GenericError struct {
 	// Message What went wrong.
 	Message string `json:"message"`
+}
+
+// HostCustomization Allows writing files and executing commands during control-plane node provisioning
+type HostCustomization struct {
+	// PreBootstrap Files written and commands run on a control-plane node before kubeadm
+	// starts. Files are written first before commands run in order. Commands
+	// run as root. Failure to write a file or a non-zero exit code from a
+	// command will fail the node's bootstrap. These settings are not
+	// re-applied to existing nodes which had already successfully
+	// bootstrapped.
+	PreBootstrap *HostCustomizationStep `json:"preBootstrap,omitempty"`
+}
+
+// HostCustomizationFile A file written to the control-plane node's filesystem.
+type HostCustomizationFile struct {
+	// Content The content of the file.
+	Content string `json:"content"`
+
+	// Owner File ownership as user:group.
+	Owner string `json:"owner"`
+
+	// Path Absolute path on disk. The API rejects a path that NVKE itself writes.
+	Path string `json:"path"`
+
+	// Permissions File permissions as octal.
+	Permissions string `json:"permissions"`
+}
+
+// HostCustomizationStep Files written and commands run on a control-plane node before kubeadm
+// starts. Files are written first before commands run in order. Commands
+// run as root. Failure to write a file or a non-zero exit code from a
+// command will fail the node's bootstrap. These settings are not
+// re-applied to existing nodes which had already successfully
+// bootstrapped.
+type HostCustomizationStep struct {
+	// Commands Shell commands to run in order. A failed bootstrap attempt is retried,
+	// which reruns the commands, so they must be idempotent and safe to run
+	// concurrently.
+	Commands []string `json:"commands,omitempty"`
+
+	// Files Files to write to the control-plane node's filesystem.
+	Files []HostCustomizationFile `json:"files,omitempty"`
 }
 
 // InfraClusterProvider CAPI infrastructure fields for a cluster: the caller supplies the CAPI manifests
@@ -1170,12 +1212,6 @@ type ListClustersResponse struct {
 	Clusters []Cluster `json:"clusters"`
 }
 
-// ListConfigProfilesResponse A list of config profiles.
-type ListConfigProfilesResponse struct {
-	// ConfigProfiles The list of config profiles
-	ConfigProfiles []ConfigProfile `json:"configProfiles"`
-}
-
 // ListNodePoolsResponse A list of node pools.
 type ListNodePoolsResponse struct {
 	// NodePools Node pools.
@@ -1382,9 +1418,6 @@ type NicoNodePoolProvider struct {
 	// BootstrapFiles Files written before any command runs.
 	BootstrapFiles []CloudInitFile `json:"bootstrapFiles,omitempty"`
 
-	// ConfigProfile Deprecated: Config profile name for the pool's nodes. Optional; when omitted, no config profile hooks run on the nodes.
-	ConfigProfile string `json:"configProfile,omitempty"`
-
 	// DiskSelectionStrategy Which disk the OS is installed on. Default smallest.
 	DiskSelectionStrategy DiskSelectionStrategyCreate `json:"diskSelectionStrategy,omitempty"`
 
@@ -1429,10 +1462,6 @@ type NicoNodePoolProvider struct {
 type NicoNodePoolProviderUpdate struct {
 	// BootstrapFiles Replaces the list; [] clears it. Files written before any command runs.
 	BootstrapFiles *[]CloudInitFile `json:"bootstrapFiles,omitempty"`
-
-	// ConfigProfile Deprecated: Config profile name for the pool's nodes. An empty string clears it; a pool
-	// may have no config profile.
-	ConfigProfile *string `json:"configProfile,omitempty"`
 
 	// DiskSelectionStrategy Which disk the OS is installed on. Default smallest.
 	DiskSelectionStrategy *DiskSelectionStrategy `json:"diskSelectionStrategy,omitempty"`
@@ -1481,9 +1510,6 @@ type NicoNodeProvider struct {
 type NicoNodeSetProvider struct {
 	// BootstrapFiles Files written before any command runs.
 	BootstrapFiles []CloudInitFile `json:"bootstrapFiles,omitempty"`
-
-	// ConfigProfile Deprecated: Config profile name for the pool's nodes. Optional; when omitted, no config profile hooks run on the nodes.
-	ConfigProfile string `json:"configProfile,omitempty"`
 
 	// DiskSelectionStrategy Which disk the OS is installed on. Default smallest.
 	DiskSelectionStrategy DiskSelectionStrategyCreate `json:"diskSelectionStrategy,omitempty"`
@@ -2055,6 +2081,11 @@ type UpdateClusterControlPlaneConfig struct {
 	// DesiredCount The desired number of cluster-level control plane nodes. Must be at least 1.
 	// Increasing the count above 1 requires an API endpoint on the cluster (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`) unless the development-only allowControlPlaneWithoutVIP setting is enabled.
 	DesiredCount *int `json:"desiredCount,omitempty"`
+
+	// HostCustomization Replaces the current value. Omitting it retains the current value and
+	// passing an empty object clears it. This setting is only applied to
+	// new nodes bootstrapped after the update.
+	HostCustomization *HostCustomization `json:"hostCustomization,omitempty"`
 
 	// Infra The mutable infra provider control plane fields. Every field carries three states: omitted
 	// leaves the stored value alone, a value replaces it, and an empty value clears it.

@@ -56,9 +56,6 @@ func validateClusterConfig(test *tenantTest) {
 		workerPool := expectWorkerPool(ctx, test)
 		workerSpec := test.spec.Workers[0]
 		Expect(workerPool.ControlPlane).To(BeFalse())
-		if workerPool.Nico != nil {
-			Expect(workerPool.Nico.ConfigProfile).To(Equal(workerSpec.ConfigProfile))
-		}
 		Expect(workerPool.KubernetesVersion).To(Equal(test.spec.KubernetesVersion))
 		Expect(workerPool.DesiredNodeCount).To(Equal(workerSpec.DesiredNodeCount))
 	}, Label("lifecycle", "nodepool", "config"), NodeTimeout(5*time.Minute))
@@ -264,7 +261,7 @@ func workerNodePoolRequest(test *tenantTest, name, nodeNamePrefix string) (api.C
 	}
 	if test.spec.Backend == nvke.BackendNicoVMS {
 		base.InstanceTypeID = nicoVMSLargeInstanceID
-		spec := nicoVMSNodePoolSpec(base, name, nodeNamePrefix, nicoVMSRelease, nicoVMSWConfigProfile)
+		spec := nicoVMSNodePoolSpec(base, name, nodeNamePrefix, nicoVMSRelease)
 		return nvke.NicoVMSNodePoolRequest(test.cluster.ID, spec)
 	}
 	if test.spec.Backend == nvke.BackendNicoContainers {

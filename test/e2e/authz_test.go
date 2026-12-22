@@ -192,16 +192,15 @@ var authzRequests = map[string]func() string{
 	"createNodePool": func() string {
 		return fmt.Sprintf(`{"clusterID":%q,"name":"authz-e2e-probe","nodeNamePrefix":"p","desiredNodeCount":0,"nico":{}}`, uuid.NewString())
 	},
-	"getNodePool":        nil,
-	"updateNodePool":     func() string { return `{}` },
-	"deleteNodePool":     nil,
-	"listNodeSets":       nil,
-	"getNodeSet":         nil,
-	"listNodes":          nil,
-	"getNode":            nil,
-	"deleteNode":         nil,
-	"listReleases":       nil,
-	"listConfigProfiles": nil,
+	"getNodePool":    nil,
+	"updateNodePool": func() string { return `{}` },
+	"deleteNodePool": nil,
+	"listNodeSets":   nil,
+	"getNodeSet":     nil,
+	"listNodes":      nil,
+	"getNode":        nil,
+	"deleteNode":     nil,
+	"listReleases":   nil,
 }
 
 // authzOperations reads every operation from spec, an OpenAPI description, the

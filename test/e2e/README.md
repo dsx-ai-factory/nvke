@@ -1370,6 +1370,45 @@ Run the nico-vms multi-pod-CIDR scenario and its pod-CIDR validation:
 ginkgo run -v --label-filter="multi-pod-cidrs && (pod-cidr || lifecycle)" ./test/e2e
 ```
 
+## External PKI
+
+Scope: qualify external PKI through the management API on CAPD with a disposable Vault-compatible backend.
+
+The `external-pki` entries need the `openbao` Tilt provider, which runs the
+backend and enables `pki` in the NVKE controller. See
+[the provider guide](../../controller/hack/openbao/README.md). The CAPD external
+PKI workflow runs the same suite on vetted `pull-request/<number>` mirror
+branches, `main`, twice a day, and on demand. The lane is advisory.
+
+| Criterion from #2566 | CI evidence |
+|---|---|
+| Root pin, chain and intermediate-only files | CAPD reads all three CA files and compares them with the pinned root. Agent unit tests reject the wrong root before installation. |
+| HA joins | The three-control-plane entry compares all three CAs on every node. |
+| Default behavior | The entry without the option on a PKI-enabled site uses self-signed CAs and creates no Vault role, policy or issuance records. |
+| CA-name isolation | Two real clusters supply node JWT-SVIDs. Each node logs into its own role, signs its own three names, and receives HTTP 403 for the peer's three names. The required controller suite also tests changed and missing signing parameters against a real backend. |
+| Controller namespace and prefix limits | `make -C controller test-vault-pki` uses the controller role and requires HTTP 403 for root and sibling namespaces and names outside the prefix. This suite runs in the required controller PR gate. |
+| Offline renewal | With Vault sealed, the production renewal workflow changes seven leaf serials. The test compares signatures, keeps all three CAs unchanged, and waits for Ready components. |
+| Creation outage and duplicate issuance | Vault is sealed before the create request. The provisioning condition must show an availability failure, and the cluster must remain unprovisioned. After unseal, the same cluster becomes ready. Backend records must contain exactly one of each CA, identical to the installed files. |
+| Teardown | The cluster's role and policy disappear after deletion. |
+| OpenSSL client | `s_client` succeeds with `-partial_chain` and reports missing issuer code 2 or 20 without it. |
+
+These scenarios require fresh clusters and reject `lifecycle.reuseCluster`.
+The fault scenarios run serially because they seal the shared test backend.
+They require `NVKE_E2E_EXTERNAL_PKI_OUTAGE=true` before setup. The dedicated
+CI lane sets this flag automatically. Other lanes leave it off.
+The server keeps its data in memory, so the tests seal it instead of restarting
+it. Cleanup unseals it with its dev-mode key before cluster deletion. Credentials
+travel through stdin and are excluded from test output.
+
+The creation-outage scenario exercises the controller's retry before CA signing.
+Agent tests separately cover a retry after partial issuance and reuse of saved
+responses. This CAPD lane does not qualify NVault infrastructure or hardware.
+
+```bash
+NVKE_E2E_EXTERNAL_PKI_OUTAGE=true ginkgo run -v --label-filter="external-pki" ./test/e2e
+NVKE_E2E_EXTERNAL_PKI_OUTAGE=true ginkgo run -v --label-filter="external-pki-outage" ./test/e2e
+```
+
 ## Brownfield OIDC enablement e2e
 
 `validateBrownfieldOIDC` (label `oidc-enable`) creates an OIDC-off cluster and turns

@@ -27,6 +27,7 @@ func TestExitCodeContract(t *testing.T) {
 		CodeLockSchema:       44,
 		CodeInputMoved:       45,
 		CodeLockConflict:     46,
+		CodeChecksum:         47,
 		CodeInputMissing:     48,
 	}
 	if len(AllCodes) != len(snapshot) || len(exitCodes) != len(snapshot) {

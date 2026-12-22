@@ -58,7 +58,6 @@ data:
     installCNIAfterInit: false
     nicoControllersEnabled: true
     profilesDir: ./profiles
-    runbooksDir: ""
     tenantAccessEnabled: false
     nodeAgent:
       spireAttestationMethod: tpm
@@ -274,7 +273,7 @@ Reading the moved settings from the mounted file instead needs the same one-time
 - **A staged rollout.** First the chart renders and mounts the file, and the controller loads and validates it at startup while every setting still comes from its environment variable, so nothing changes yet. Then the controller reads the migrated settings from the file and the chart stops setting their variables, in the same release: upgrading one without the other leaves a controller that cannot find its configuration. Rolling back across that release means rolling back the chart and the image together. A host-local run without `CONTROLLER_CONFIG_PATH` skips the file in the first step; once settings come from the file, it uses a checked-in sample.
 - **A way to notice a change at all.** An env var only ever changed at pod (re)creation anyway, so there was nothing to watch. A ConfigMap can change under a running pod, so `nke-controller-config` needs the same `configmap.reloader.stakater.com/reload` annotation `nke-auth-config` already carries, restarting the controller whenever the content changes (see Proposed solution).
 
-One more consequence worth accepting up front rather than discovering during rollout: an operator who sets any of these through the chart's `env:` list rather than its values gets an error from `helm template` or `helm upgrade`, naming the `config.yaml` key that replaces the variable, instead of an override that silently stops working. `files/controller-config-env.yaml` in the chart lists those variables, and both the chart and the drift tests read it. `RUNBOOKS_DIR`, the one migrated setting without a chart value of its own, gains `profiles.runbooksPath`.
+One more consequence worth accepting up front rather than discovering during rollout: an operator who sets any of these through the chart's `env:` list rather than its values gets an error from `helm template` or `helm upgrade`, naming the `config.yaml` key that replaces the variable, instead of an override that silently stops working. `files/controller-config-env.yaml` in the chart lists those variables, and both the chart and the drift tests read it.
 
 Tracing is the one place an environment variable stays meaningful: the OpenTelemetry Operator injects `OTEL_EXPORTER_OTLP_*` into the pod. When the file sets no `tracing.endpoint`, the controller leaves the exporter to the OpenTelemetry SDK, which reads those standard variables itself.
 

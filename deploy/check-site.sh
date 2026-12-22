@@ -153,15 +153,17 @@ binary="$(clusterctl version -o short 2>/dev/null || true)"
 # the NICo endpoint and org.
 site_valid=""
 site_read=""
+site_warning=""
 stack_valid=""
 stack_problem=""
 unset STACK_NICO_ENDPOINT STACK_NICO_ORG_ID
 if [[ -n "${HAVE_NVKECTL}" ]]; then
   if "${NVKECTL}" validate sitespec -f "${SITESPEC}" >/dev/null 2>&1; then
     site_valid=1
-    if site_vars="$("${NVKECTL}" inspect sitespec "${SITESPEC}" 2>/dev/null)"; then
+    if site_vars="$("${NVKECTL}" inspect sitespec "${SITESPEC}" 2>"${KREAD_ERR}")"; then
       eval "${site_vars}"
       site_read=1
+      site_warning="$(sed -n 's/^warning: //p' "${KREAD_ERR}" | head -n 1)"
     fi
   fi
   # inspect stack-config checks the file and the NVKECTL_* credentials.
@@ -191,6 +193,7 @@ else
     check_fail "site spec: cannot read ${SITESPEC}; run: $(q "${NVKECTL}") inspect sitespec $(q "${SITESPEC}")"
   else
     check_pass "site spec: ${SITESPEC} is valid"
+    [[ -z "${site_warning}" ]] || check_warn "site spec: ${site_warning}"
   fi
   if [[ -n "${stack_valid}" ]]; then
     check_pass "stack config: ${STACK_CONFIG}"

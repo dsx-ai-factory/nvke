@@ -75,6 +75,7 @@ const (
 	NodeAgent_ConfigureAptRepo_FullMethodName                             = "/proto.NodeAgent/ConfigureAptRepo"
 	NodeAgent_RemoveAptRepo_FullMethodName                                = "/proto.NodeAgent/RemoveAptRepo"
 	NodeAgent_PatchAPIServerManifest_FullMethodName                       = "/proto.NodeAgent/PatchAPIServerManifest"
+	NodeAgent_ContainNode_FullMethodName                                  = "/proto.NodeAgent/ContainNode"
 	NodeAgent_BeginSharedMaterialReceive_FullMethodName                   = "/proto.NodeAgent/BeginSharedMaterialReceive"
 	NodeAgent_ExportSharedMaterial_FullMethodName                         = "/proto.NodeAgent/ExportSharedMaterial"
 	NodeAgent_InstallSharedMaterial_FullMethodName                        = "/proto.NodeAgent/InstallSharedMaterial"
@@ -386,6 +387,23 @@ type NodeAgentClient interface {
 	//	                     non-canonical file path, content over 1 MiB, or a
 	//	                     malformed flag op).
 	PatchAPIServerManifest(ctx context.Context, in *PatchAPIServerManifestRequest, opts ...grpc.CallOption) (*PatchAPIServerManifestResponse, error)
+	// ContainNode forcibly takes this node's Kubernetes components out of service,
+	// for a leaked cluster CA key. It sacrifices availability on purpose: no drain,
+	// no graceful shutdown, no readiness gate.
+	//
+	// Every node: the kubelet is masked, so a reboot or any restart of the unit
+	// cannot bring it back, and then killed. Control-plane nodes, and a node whose
+	// role is not recorded, also kill the kube-apiserver and etcd containers through
+	// the CRI. The kubelet goes first so nothing restarts the static pods.
+	//
+	// It does not take the static-pod mutation lock, so it never queues behind a
+	// graceful shutdown, defragmentation or certificate renewal. It is idempotent:
+	// each step is judged by the state it leaves, not by a command's exit status.
+	//
+	// Two-lane contract: whether the node is contained, and what each step found,
+	// ride on the response with a NIL gRPC error, so a partial containment is not
+	// mistaken for success. A gRPC error means the request could not be attempted.
+	ContainNode(ctx context.Context, in *ContainNodeRequest, opts ...grpc.CallOption) (*ContainNodeResponse, error)
 	// BeginSharedMaterialReceive creates a one-time key on a joining
 	// control-plane node for cluster_id, replacing any pending key, and returns
 	// its public half. The node records cluster_id, and InstallSharedMaterial
@@ -1001,6 +1019,16 @@ func (c *nodeAgentClient) PatchAPIServerManifest(ctx context.Context, in *PatchA
 	return out, nil
 }
 
+func (c *nodeAgentClient) ContainNode(ctx context.Context, in *ContainNodeRequest, opts ...grpc.CallOption) (*ContainNodeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ContainNodeResponse)
+	err := c.cc.Invoke(ctx, NodeAgent_ContainNode_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *nodeAgentClient) BeginSharedMaterialReceive(ctx context.Context, in *BeginSharedMaterialReceiveRequest, opts ...grpc.CallOption) (*BeginSharedMaterialReceiveResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(BeginSharedMaterialReceiveResponse)
@@ -1346,6 +1374,23 @@ type NodeAgentServer interface {
 	//	                     non-canonical file path, content over 1 MiB, or a
 	//	                     malformed flag op).
 	PatchAPIServerManifest(context.Context, *PatchAPIServerManifestRequest) (*PatchAPIServerManifestResponse, error)
+	// ContainNode forcibly takes this node's Kubernetes components out of service,
+	// for a leaked cluster CA key. It sacrifices availability on purpose: no drain,
+	// no graceful shutdown, no readiness gate.
+	//
+	// Every node: the kubelet is masked, so a reboot or any restart of the unit
+	// cannot bring it back, and then killed. Control-plane nodes, and a node whose
+	// role is not recorded, also kill the kube-apiserver and etcd containers through
+	// the CRI. The kubelet goes first so nothing restarts the static pods.
+	//
+	// It does not take the static-pod mutation lock, so it never queues behind a
+	// graceful shutdown, defragmentation or certificate renewal. It is idempotent:
+	// each step is judged by the state it leaves, not by a command's exit status.
+	//
+	// Two-lane contract: whether the node is contained, and what each step found,
+	// ride on the response with a NIL gRPC error, so a partial containment is not
+	// mistaken for success. A gRPC error means the request could not be attempted.
+	ContainNode(context.Context, *ContainNodeRequest) (*ContainNodeResponse, error)
 	// BeginSharedMaterialReceive creates a one-time key on a joining
 	// control-plane node for cluster_id, replacing any pending key, and returns
 	// its public half. The node records cluster_id, and InstallSharedMaterial
@@ -1538,6 +1583,9 @@ func (UnimplementedNodeAgentServer) RemoveAptRepo(context.Context, *RemoveAptRep
 }
 func (UnimplementedNodeAgentServer) PatchAPIServerManifest(context.Context, *PatchAPIServerManifestRequest) (*PatchAPIServerManifestResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method PatchAPIServerManifest not implemented")
+}
+func (UnimplementedNodeAgentServer) ContainNode(context.Context, *ContainNodeRequest) (*ContainNodeResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ContainNode not implemented")
 }
 func (UnimplementedNodeAgentServer) BeginSharedMaterialReceive(context.Context, *BeginSharedMaterialReceiveRequest) (*BeginSharedMaterialReceiveResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method BeginSharedMaterialReceive not implemented")
@@ -2529,6 +2577,24 @@ func _NodeAgent_PatchAPIServerManifest_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NodeAgent_ContainNode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ContainNodeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeAgentServer).ContainNode(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeAgent_ContainNode_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeAgentServer).ContainNode(ctx, req.(*ContainNodeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NodeAgent_BeginSharedMaterialReceive_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(BeginSharedMaterialReceiveRequest)
 	if err := dec(in); err != nil {
@@ -2811,6 +2877,10 @@ var NodeAgent_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PatchAPIServerManifest",
 			Handler:    _NodeAgent_PatchAPIServerManifest_Handler,
+		},
+		{
+			MethodName: "ContainNode",
+			Handler:    _NodeAgent_ContainNode_Handler,
 		},
 		{
 			MethodName: "BeginSharedMaterialReceive",

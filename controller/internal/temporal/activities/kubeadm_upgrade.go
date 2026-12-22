@@ -13,6 +13,7 @@ import (
 	"go.temporal.io/sdk/activity"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"k8s.io/utils/ptr"
 
 	nvkeproto "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 
@@ -40,7 +41,7 @@ func (a *Activities) KubeadmUpgradeApply(
 ) (KubeadmUpgradeApplyResult, error) {
 	controlPlaneNodes, err := a.db.ListNodes(ctx, db.NodeFilters{
 		ClusterID:    &input.ClusterID,
-		ControlPlane: pointerTo(true),
+		ControlPlane: ptr.To(true),
 	})
 	if err != nil {
 		return KubeadmUpgradeApplyResult{}, fmt.Errorf("failed to list control plane nodes: %w", err)

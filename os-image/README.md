@@ -114,6 +114,48 @@ overrides the ID for one build, and `UBUNTU_SNAPSHOT_BASE_URL` points the
 build at a mirror of the service. See
 [docs/ubuntu-snapshot.md](docs/ubuntu-snapshot.md).
 
+`INSTALL_FROM_SUITE` (#2211) makes the image the closure of `nvke-node-base`,
+installed from the build's signed suite. The Makefile turns it on by default
+and passes it to Packer as `install_from_suite`, so NVKE's own builds switch
+over; `INSTALL_FROM_SUITE=0` (and the manual run's input of that name) builds the
+image as it was before, until #2213 removes that path. The Packer variable itself
+defaults to off: NVKR runs `packer build` on this project directly, and its image
+inputs carry no locked suite and no `roots/<layout>`, so it stays on the previous
+path until its switch-over (phase 6 of #2677). The suite
+holds the release lock's set (`fetch-artifacts.sh` runs with `PUBLISH_LOCKED=1`),
+and `provision.sh` marks every installed package auto, installs `nvke-node-base`,
+which is built for the image's architecture and names its kernel and
+bootloader, and the roots `nvke-os roots` lists for the image's layout (the
+layout's own packages, which the base cannot name), marks them manual, purges the installer's kernel when the lock replaced it, and
+lets the final autoremove remove the rest. The autoinstall then installs only
+`lvm2` and, on FDE, the LUKS packages. Bake with `UBUNTU_SOURCE=snapshot`: at the
+snapshot the lock names, the suite and the Ubuntu source serve the same versions.
+`boot-smoke` follows the same default, so it fails if `nvke-node-base` is missing
+instead of skipping its checks. Defaulting the switch on rests on the A/B
+comparison below; the pull request that did it links the results.
+
+`packer/scripts/compare-images.sh [--expected FILE] <off.qcow2> <on.qcow2> <out-dir>`
+is that comparison: bake one commit twice at the lock's snapshot, switch off
+and on (`dry_run=true`, `ubuntu_source=snapshot`), then run it on each pair of
+images. It reads both with libguestfs, as `extract-image-sbom.sh` does (the FDE
+variant needs `LUKS_PASSPHRASE`), and writes a diff per section into
+`<out-dir>`: the installed packages, `/etc` (less `machine-id`, SSH host keys and
+the like), unit enablement, the grub defaults and `linux` lines, each
+initramfs's file list, package-owned files that no longer match their md5sums,
+and files no package owns. A kernel version is replaced by `KVER`, so the kernel
+moving to the locked version shows only in the packages. `summary.md` is the
+table for the pull request. `--expected` takes one regular expression per line
+for the differences you can name; the run exits 0 only if every changed line
+matches one.
+
+In CI, dispatch `os-image-artifact.yml` twice on the same ref, with
+`dry_run=true`, `ubuntu_source=snapshot` and `upload_images=true`: once with
+`install_from_suite=false` and once with `true` (the default).
+`upload_images` is off by default, and both inputs apply to a manual run only. Each leg uploads its disk as
+`qcow2-<off|on>-<arch><suffix>-<variant>`; download both sides and run the
+script on each pair. The two runs share a concurrency group, so a push to the
+pull request's mirror branch cancels one that is still running.
+
 `SERIAL_CONSOLE` selects the UART the **installed** system sends kernel output
 to. Empty (the default) keeps the architecture default — `ttyS0` on amd64,
 `ttyAMA0` on arm64 — so Forge and tenant nodes are unaffected. CSC
@@ -161,7 +203,9 @@ much slower. Image builds accept `kvm`, `hvf` or `tcg` and nothing else;
 the nico-sim VM backend, not a release path: they default `KERNEL_PACKAGE` to
 `linux-generic`, because Apple silicon has no 64K page granule and the
 `linux-nvidia-64k` kernel cannot boot there. Release images keep the
-architecture default kernel. See
+architecture default kernel. With the suite install, which is the default, the base also brings the
+NVIDIA kernel, so the bake keeps both and pins the generic one as grub's top-level
+entry (`GRUB_TOP_LEVEL` in `/etc/default/grub.d/90-nvke-default-kernel.cfg`). See
 [Full NVKE stack on macOS](../controller/nico-sim/README.md#full-nvke-stack-on-macos).
 Make stages artifacts in its owned `packer/artifacts/`
 directory; Packer uploads them to `/var/tmp/nke-image`, which the provisioner removes before
@@ -892,15 +936,23 @@ nvke-os publish \
 | `--arch` | yes | `amd64` or `arm64`, the suite's one architecture. |
 | `--packages-dir` | yes | Directory holding the stream locks, `os-image/packages`. |
 | `--k8s-versions` | no | Kubernetes streams. Each `<x>`, with or without a leading `v`, selects `kubeadm-distro/lock/<arch>/v<x>.lock`. |
+| `--without-calico` | no | Exclude Calico locks and packages. Conflicts with nonempty `--calico-versions` and rejects Calico debs and selected-architecture lock entries. |
 | `--calico-versions` | no | Calico streams. Each `<x>`, with or without a leading `v`, selects `cni-calico/lock/<arch>/v<x>.lock`. |
 | `--ovn-streams` | no | OVN-Kubernetes streams. Each `<s>` selects `cni-ovn/lock/<arch>/<s>.lock`. |
+| `--lock` | no | A release lock. `main` then holds exactly its set for `--arch`; see [The locked set](#the-locked-set). |
+| `--cache` | no | Directory that keeps the Ubuntu debs `--lock` fetches, by sha256, across runs. Needs `--lock`. |
 | `--format` | no | `text` (the default) or `json`. |
 
 Each stream flag takes a LIST separated by spaces or commas, such as
 `--k8s-versions 1.36.3,1.37.2`. An absent or empty LIST selects every lock of
-that kind for `--arch`. A stream with no lock is an input error, and so is a
+that kind for `--arch`, except Calico when `--without-calico` is set. A stream
+with no lock is an input error, and so is a
 catalog deb in `--debs` that no selected lock names, so narrow `--debs` with
-the streams.
+the streams. With `--without-calico`, no Calico lock directory is needed;
+Kubernetes and OVN locks and debs remain required. Calico debs in `--debs`
+and Calico packages in the selected architecture's release lock are rejected,
+not silently omitted. This flag affects publishing only: the current image
+composer and bake still require Calico.
 
 `--version` must start with a letter or a digit and hold only letters, digits,
 `.`, `+`, `~` and `-` (`^[A-Za-z0-9][A-Za-z0-9.+~-]*$`). `git describe` output
@@ -920,7 +972,7 @@ The suite `nvke-<version>`, which is also its codename, has the architecture
 - `kubernetes` is the Kubernetes catalog, which `internal/catalog` selects
   from the stream locks: `nvke-kubeadm-distro-<x>` for each Kubernetes lock
   `v<x>.lock`; `nvke-cni-calico-manifests-<x>` and `nvke-cni-calico-images-<x>`
-  for each Calico lock `v<x>.lock`; and `nvke-cni-ovn-charts-<s>` and
+  for each Calico lock `v<x>.lock` unless Calico is excluded; and `nvke-cni-ovn-charts-<s>` and
   `nvke-cni-ovn-images-<s>` for each OVN lock `<s>.lock`, less any leading `v`.
   Each needs exactly one deb whose `Architecture` is `--arch`, not `all`: the
   locks are per architecture. Only the locks' file names are read.
@@ -929,7 +981,7 @@ The suite `nvke-<version>`, which is also its codename, has the architecture
   ([SPEC.md](SPEC.md)), while `kubernetes` holds each Calico stream whole,
   manifests and images, for `nvke-agent` to install on request.
 
-publish neither filters nor removes duplicates. Two debs of one `Package` in a
+Without `--lock`, publish neither filters nor removes duplicates. Two debs of one `Package` in a
 component, or a deb whose `Architecture` is neither `--arch` nor `all`, is an
 input error.
 
@@ -946,6 +998,33 @@ input error.
 ```
 
 Every directory is 0755 and every file 0644, whatever the umask.
+
+### The locked set
+
+With `--lock`, `main` holds exactly what the lock lists for `--arch` (#2611),
+and `kubernetes` is chosen as above:
+
+- Each of our debs in `--debs` that the lock lists, such as `nvke-agent`, DOCA
+  and the metapackages `nvke-os render` built. Where the lock pins a version,
+  or a sha256, the deb must match it. A deb the lock does not list is left out,
+  and a locked one that `--debs` lacks is an input error.
+- Every package the lock lists from `ubuntu`, kernel, bootloader and layout
+  packages included. publish fetches each from
+  `<inputs.ubuntu.archive>/<snapshot>/<filename>` and checks its size and
+  sha256 against the lock. It retries a failed fetch three times, and never a
+  404 or 410. A fetch that gets no headers, or no body bytes, for a minute
+  counts as failed.
+- A deb of ours with the name of a locked Ubuntu package fails with
+  `LOCK-STALE` (41): lock refuses that collision unless `inputs.prefer` names
+  our deb, and then records ours, so the lock is stale. Two debs of ours with
+  one package name fail with `INPUT` (11), as without `--lock`, and so does a
+  lock that lists one name twice for an architecture.
+
+`fetch-artifacts.sh` does this when `PUBLISH_LOCKED=1`: it renders the
+metapackages from `release/<series>.yaml` and publishes with that spec's lock.
+The switch is off by default, so the suite stays what it was until the build
+installs from it (#2211). Each architecture's locked Ubuntu set is about
+1.2 GB. `LOCK_DEB_CACHE` keeps it between builds.
 
 publish builds the tree in a new `.nvke-publish-*` directory in `--out`'s
 parent and renames it to `--out` only once it is complete. An existing
@@ -992,9 +1071,14 @@ A failure prints `nvke-os: [<code>] <message>` on stderr and exits:
 | 0 | | The repository is at `--out`. |
 | 1 | `NVKE-OS-E-INTERNAL` | An unexpected internal failure. |
 | 2 | `NVKE-OS-E-USAGE` | A required flag is missing, `--version`, `--arch` or `--format` is invalid, or the command line has an unknown flag or a stray argument. |
-| 11 | `NVKE-OS-E-INPUT` | Input the run cannot use; retrying unchanged fails the same way. `--out` exists or cannot be checked; `--out`'s parent is missing, is not a directory or cannot be checked; `--debs` is missing or holds no deb; `dpkg-deb` cannot read a deb, or the deb lacks `Package`, `Version` or `Architecture`; any catalog error: a missing lock, a locked package with no deb or more than one, a locked package's deb for another architecture, or a catalog deb that no selected lock names; a duplicate `Package` or a wrong `Architecture` in a component; a deb reprepro refuses, such as one with no `Section` or `Priority`; or `dpkg-deb`, `reprepro`, `gpg` or `gpgconf` is not on `PATH`. |
+| 11 | `NVKE-OS-E-INPUT` | Input the run cannot use; retrying unchanged fails the same way. `--out` exists or cannot be checked; `--out`'s parent is missing, is not a directory or cannot be checked; `--debs` is missing or holds no deb; `dpkg-deb` cannot read a deb, or the deb lacks `Package`, `Version` or `Architecture`; any catalog error: a missing lock, a locked package with no deb or more than one, a locked package's deb for another architecture, or a catalog deb that no selected lock names; a duplicate `Package` or a wrong `Architecture` in a component; a deb reprepro refuses, such as one with no `Section` or `Priority`; or `dpkg-deb`, `reprepro`, `gpg` or `gpgconf` is not on `PATH`. With `--lock`, also: a lock with no packages for `--arch`, a locked deb of ours that `--debs` lacks, a lock that lists one name twice for `--arch`, or a locked Ubuntu package the snapshot answers 404 or 410 for. |
+| 30 | `NVKE-OS-E-UNAVAILABLE` | With `--lock`, the Ubuntu snapshot stayed unreachable after every retry. Retrying may succeed. |
 | 31 | `NVKE-OS-E-TIMEOUT` | The run was cancelled, as by SIGINT or SIGTERM. Retrying may succeed. |
 | 40 | `NVKE-OS-E-REPOSITORY` | Any other failure of dpkg-deb, reprepro, gpg or the host, building, signing or writing the repository from accepted input, such as a dpkg-deb or reprepro killed by a signal. |
+| 41 | `NVKE-OS-E-LOCK-STALE` | With `--lock`, a deb of ours has the name of a locked Ubuntu package. `nvke-os lock --check` exits 41 too, when the lock differs from the spec. Either way, run `nvke-os lock`. |
+| 44 | `NVKE-OS-E-LOCK-SCHEMA` | `--lock` is not a lock, or it lacks the snapshot, or an Ubuntu entry lacks its version, size, sha256 or filename. Checked before any fetch. |
+| 47 | `NVKE-OS-E-CHECKSUM` | With `--lock`, a fetched deb's size or sha256, or one of our debs' version or sha256, is not the lock's. |
+| 48 | `NVKE-OS-E-INPUT-MISSING` | `--lock` does not exist. |
 
 ### Signing
 

@@ -50,14 +50,13 @@ type NodePoolSpec struct {
 	// SubnetIDs, and SSHKeyGroupIDs; Nico Forge uses the same, with
 	// VpcPrefixIDs in place of SubnetIDs at a site that attaches by prefix;
 	// NICo VMs use InstanceTypeID, VpcPrefixIDs, SSHKeyGroupIDs, and the
-	// profile/disk fields.
+	// release/disk fields.
 	InstanceTypeID        string
 	SubnetIDs             []string
 	VpcPrefixIDs          []string
 	AutoNetwork           bool // a FLAT VPC: NICo attaches the machine, and no subnet or prefix is named
 	SSHKeyGroupIDs        []string
 	Release               string
-	ConfigProfile         string
 	DiskSelectionStrategy string // "smallest" | "largest"
 	// NodeLabels are applied to the pool's nodes at creation by every builder but NICo VMs.
 	NodeLabels map[string]string
@@ -107,6 +106,7 @@ type ControlPlaneConfigSpec struct {
 	BootstrapFiles        []api.CloudInitFile
 	PreBootstrapCommands  []string
 	PostBootstrapCommands []string
+	HostCustomization     *api.HostCustomization
 }
 
 // ClusterNetworkSpec describes the non-default network configuration to pass
@@ -147,6 +147,10 @@ type ClusterSpec struct {
 	// NicoFailureDomainLabelKey is the NicoCluster's failureDomainLabelKey. Empty
 	// leaves it unset, so CAPNICo publishes no failure domains.
 	NicoFailureDomainLabelKey string
+
+	// CertificateAuthorities is the create request's certificateAuthorities. Nil
+	// leaves the field out, so the cluster's CAs are self-signed.
+	CertificateAuthorities *api.CertificateAuthorities
 }
 
 // NodePayloads are the two things that turn a bare machine into an NVKE node:
@@ -236,6 +240,10 @@ func BuildCreateRequest(spec ClusterSpec) (api.CreateClusterRequest, error) {
 	if spec.EnableCPNodeRecycling {
 		enable := true
 		req.EnableCPNodeRecycling = &enable
+	}
+	if spec.CertificateAuthorities != nil {
+		authorities := *spec.CertificateAuthorities
+		req.CertificateAuthorities = &authorities
 	}
 	return req, nil
 }
@@ -425,6 +433,7 @@ func buildNicoControlPlaneConfig(clusterName string, vpcID uuid.UUID, spec Clust
 		LoadBalancer:         kubeVIPLoadBalancer(spec.ControlPlane.ControlPlaneVIP),
 		SystemReservedMemory: pool.SystemReservedMemory,
 		NodeLabels:           cp.NodeLabels,
+		HostCustomization:    cp.HostCustomization,
 		Infra: &api.InfraControlPlaneProvider{
 			PreKubeadmCommands: pool.Infra.PreKubeadmCommands,
 			MachineTemplate:    pool.Infra.MachineTemplate,
@@ -598,6 +607,7 @@ func buildCAPDControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControlPla
 		cfg.SystemReservedMemory = spec.ControlPlane.Config.SystemReservedMemory
 	}
 	cfg.NodeLabels = spec.ControlPlane.Config.NodeLabels
+	cfg.HostCustomization = spec.ControlPlane.Config.HostCustomization
 	if cfg.Infra == nil {
 		return nil, fmt.Errorf("CAPD control plane config skeleton is missing infra.machineTemplate")
 	}
@@ -749,6 +759,7 @@ func buildNicoVMSControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControl
 		SystemReservedMemory: systemReserved,
 		TeleportEnabled:      &teleportDisabled,
 		NodeLabels:           cp.NodeLabels,
+		HostCustomization:    cp.HostCustomization,
 	}, nil
 }
 
@@ -793,7 +804,6 @@ func buildNicoVMSNodePool(spec NodePoolSpec) (api.NodePoolCreateConfig, error) {
 			VpcPrefixIDs:          vpcPrefixIDs,
 			SSHKeyGroupIDs:        &sshKeyGroupIDs,
 			Release:               spec.Release,
-			ConfigProfile:         spec.ConfigProfile,
 			DiskSelectionStrategy: api.DiskSelectionStrategyCreate(spec.DiskSelectionStrategy),
 			IpxeScript:            spec.IpxeScript,
 			BootstrapFiles:        spec.BootstrapFiles,

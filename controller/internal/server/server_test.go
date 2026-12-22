@@ -611,7 +611,7 @@ func TestOpenAPIValidator_CreateRequiresExactlyOneProvider(t *testing.T) {
 			`"apiVersion":"infrastructure.cluster.x-k8s.io/v1beta1",` +
 			`"kind":"DockerMachineTemplate","metadata":{"name":"cp"}}}`
 		poolNico = `"nico":{"instanceTypeID":"550e8400-e29b-41d4-a716-446655440004",` +
-			`"release":"ubuntu","configProfile":"default"}`
+			`"release":"ubuntu"}`
 		poolInfra = `"infra":{"machineTemplate":{"apiVersion":"infrastructure.cluster.x-k8s.io/v1beta1",` +
 			`"kind":"DockerMachineTemplate","metadata":{"name":"worker"}}}`
 	)
@@ -720,6 +720,10 @@ func TestOpenAPIValidator_CreateRequiresExactlyOneProvider(t *testing.T) {
 // NicoControlPlaneProviderUpdate and the validator rejects it.
 func TestOpenAPIValidator_UpdateClusterControlPlaneConfig(t *testing.T) {
 	clusterID := uuid.MustParse("550e8400-e29b-41d4-a716-446655440000")
+	const hostCustomizationFile = `{"path":"/etc/a","content":"x","owner":"root:root","permissions":"0644"}`
+	hostCustomizationBody := func(preBootstrap string) string {
+		return `{"controlPlaneConfig":{"hostCustomization":{"preBootstrap":{` + preBootstrap + `}}}}`
+	}
 
 	tests := []struct {
 		name         string
@@ -734,6 +738,45 @@ func TestOpenAPIValidator_UpdateClusterControlPlaneConfig(t *testing.T) {
 		{
 			name:         "nico.diskSelectionStrategy is rejected",
 			body:         `{"controlPlaneConfig":{"nico":{"diskSelectionStrategy":"largest"}}}`,
+			expectReject: true,
+		},
+		{
+			name: "hostCustomization with files and commands is accepted",
+			body: hostCustomizationBody(`"files":[` + hostCustomizationFile + `],"commands":["echo hi"]`),
+		},
+		{
+			name:         "an unknown key under preBootstrap is rejected",
+			body:         hostCustomizationBody(`"postBootstrap":["echo hi"]`),
+			expectReject: true,
+		},
+		{
+			name:         "a file without an owner is rejected",
+			body:         hostCustomizationBody(`"files":[{"path":"/etc/a","content":"x","permissions":"0644"}]`),
+			expectReject: true,
+		},
+		{
+			name:         "a file without permissions is rejected",
+			body:         hostCustomizationBody(`"files":[{"path":"/etc/a","content":"x","owner":"root:root"}]`),
+			expectReject: true,
+		},
+		{
+			name:         "permissions that are not octal digits are rejected",
+			body:         hostCustomizationBody(`"files":[{"path":"/etc/a","content":"x","owner":"root:root","permissions":"rw-r--r--"}]`),
+			expectReject: true,
+		},
+		{
+			name:         "33 files are rejected",
+			body:         hostCustomizationBody(`"files":[` + strings.Repeat(hostCustomizationFile+",", 32) + hostCustomizationFile + `]`),
+			expectReject: true,
+		},
+		{
+			name:         "a command over 4096 characters is rejected",
+			body:         hostCustomizationBody(`"commands":["` + strings.Repeat("a", 4097) + `"]`),
+			expectReject: true,
+		},
+		{
+			name:         "an empty command is rejected",
+			body:         hostCustomizationBody(`"commands":[""]`),
 			expectReject: true,
 		},
 	}
@@ -791,7 +834,7 @@ func TestOpenAPIValidator_UpdateNodePool(t *testing.T) {
 	}{
 		{
 			name:         "mutable nested fields are accepted",
-			body:         `{"nico":{"subnetIDs":["550e8400-e29b-41d4-a716-446655440001"],"release":"ubuntu","configProfile":"default"}}`,
+			body:         `{"nico":{"subnetIDs":["550e8400-e29b-41d4-a716-446655440001"],"release":"ubuntu"}}`,
 			expectReject: false,
 		},
 		{
@@ -816,7 +859,7 @@ func TestOpenAPIValidator_UpdateNodePool(t *testing.T) {
 		},
 		{
 			name:         "a full nico object echoed from GET is rejected",
-			body:         `{"nico":{"subnetIDs":[],"vpcPrefixIDs":[],"instanceTypeID":"550e8400-e29b-41d4-a716-446655440002","sshKeyGroupIDs":[],"release":"ubuntu","configProfile":"default"}}`,
+			body:         `{"nico":{"subnetIDs":[],"vpcPrefixIDs":[],"instanceTypeID":"550e8400-e29b-41d4-a716-446655440002","sshKeyGroupIDs":[],"release":"ubuntu"}}`,
 			expectReject: true,
 		},
 	}

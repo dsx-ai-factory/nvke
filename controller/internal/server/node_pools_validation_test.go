@@ -73,7 +73,6 @@ func TestValidateCreateNodePoolRequest_NicoRejectsInfraPayloadWhateverItCarries(
 				Nico: &api.NicoNodePoolProvider{
 					InstanceTypeID: uuid.New(),
 					Release:        "ubuntu",
-					ConfigProfile:  "default",
 				},
 				Infra: tc.infra,
 			})
@@ -110,7 +109,6 @@ func TestValidateCreateNodePoolRequest_RejectsUnsupportedParentProvider(t *testi
 				SubnetIDs:      []uuid.UUID{uuid.New()},
 				InstanceTypeID: uuid.New(),
 				Release:        "ubuntu",
-				ConfigProfile:  "default",
 			},
 		})
 

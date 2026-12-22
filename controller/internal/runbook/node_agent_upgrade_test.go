@@ -13,7 +13,7 @@ import (
 )
 
 func TestAgentUpgradePruningIgnoresCorruptAndMismatchedRecords(t *testing.T) {
-	script, err := Script("", "node-agent-upgrade")
+	script, err := Script("node-agent-upgrade")
 	require.NoError(t, err)
 	_, python, found := strings.Cut(script, "<<'PY'\n")
 	require.True(t, found)
@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as temporary:
 }
 
 func TestAgentUpgradeBootstrapAcrossPackageRename(t *testing.T) {
-	script, err := Script("", "node-agent-upgrade")
+	script, err := Script("node-agent-upgrade")
 	require.NoError(t, err)
 	_, python, found := strings.Cut(script, "<<'PY'\n")
 	require.True(t, found)
@@ -142,7 +142,7 @@ for previous_name, target_name in [('nke-agent', 'nvke-agent'), ('nvke-agent', '
 }
 
 func TestAgentUpgradeBootstrapVersionValidation(t *testing.T) {
-	script, err := Script("", "node-agent-upgrade")
+	script, err := Script("node-agent-upgrade")
 	require.NoError(t, err)
 	_, python, found := strings.Cut(script, "<<'PY'\n")
 	require.True(t, found)

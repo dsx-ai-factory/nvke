@@ -100,7 +100,7 @@ func TestRenewK8sCertsV2SelectsLegacyAfterTypedRetry(t *testing.T) {
 					return &nvkeproto.ExecuteScriptResponse{Output: "RENEWAL_OUTCOME=renewed\n"}, nil
 				},
 			}
-			a := activities.NewActivities(config.Config{RunbooksDir: t.TempDir(), CertRenewalInterval: 12 * time.Hour}, database, nil, fakeAgent, "", nil, "")
+			a := activities.NewActivities(config.Config{CertRenewalInterval: 12 * time.Hour}, database, nil, fakeAgent, "", nil, "")
 			env.RegisterActivity(a.BeginCertificateRenewal)
 			env.RegisterActivity(a.ListControlPlaneNodes)
 			env.RegisterActivity(a.RenewKubernetesCertificates)

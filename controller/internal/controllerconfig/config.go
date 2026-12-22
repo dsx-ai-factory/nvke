@@ -60,7 +60,6 @@ type Config struct {
 	KubeVirtController                       KubeVirtControllerConfig   `json:"kubeVirtController"`
 	ClusterAPIControlPlaneEnabled            bool                       `json:"clusterApiControlPlaneEnabled"`
 	ProfilesDir                              string                     `json:"profilesDir"`
-	RunbooksDir                              string                     `json:"runbooksDir"`
 	TenantAccessEnabled                      bool                       `json:"tenantAccessEnabled"`
 	NodeAgent                                NodeAgentConfig            `json:"nodeAgent"`
 	OIDC                                     OIDCConfig                 `json:"oidc"`

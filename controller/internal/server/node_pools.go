@@ -693,9 +693,6 @@ func applyUpdateNodePoolRequest(cluster db.Cluster, dbNodePool *db.NodePool, req
 		if req.Nico.Release != nil {
 			nico.Release = *req.Nico.Release
 		}
-		if req.Nico.ConfigProfile != nil {
-			nico.ConfigProfile = *req.Nico.ConfigProfile
-		}
 		if req.Nico.DiskSelectionStrategy != nil {
 			nico.DiskSelectionStrategy = db.DiskSelectionStrategy(*req.Nico.DiskSelectionStrategy)
 		}
@@ -1091,7 +1088,6 @@ func apiNicoNodePoolProviderFromDB(nicoNodePoolProvider *db.NicoNodePoolProvider
 		NvLinkLogicalPartitionID: clonePtr(nicoNodePoolProvider.NvLinkLogicalPartitionID),
 		SSHKeyGroupIDs:           cloneUUIDSlicePtr(nicoNodePoolProvider.SSHKeyGroupIDs),
 		Release:                  nicoNodePoolProvider.Release,
-		ConfigProfile:            nicoNodePoolProvider.ConfigProfile,
 		DiskSelectionStrategy:    api.DiskSelectionStrategyCreate(nicoNodePoolProvider.DiskSelectionStrategy),
 		IpxeScript:               nicoNodePoolProvider.IpxeScript,
 		PreBootstrapCommands:     append([]string(nil), nicoNodePoolProvider.PreBootstrapCommands...),
@@ -1259,7 +1255,6 @@ func dbNodePoolFromAPI(
 			NvLinkLogicalPartitionID: req.Nico.NvLinkLogicalPartitionID,
 			SSHKeyGroupIDs:           sshKeyGroupIDs,
 			Release:                  req.Nico.Release,
-			ConfigProfile:            req.Nico.ConfigProfile,
 			DiskSelectionStrategy:    db.DiskSelectionStrategy(req.Nico.DiskSelectionStrategy),
 			IpxeScript:               req.Nico.IpxeScript,
 			BootstrapFiles:           dbCloudInitFilesFromAPI(req.Nico.BootstrapFiles),

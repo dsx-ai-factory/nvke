@@ -99,6 +99,20 @@ updates:
       # still updates the group PR. Nothing here requires cel-go directly.
       - dependency-name: "github.com/google/cel-go"
 
+      # v1.6.0 unexported TraceErr.Traces and dropped remote traces. The pinned
+      # github.com/gravitational/teleport/api (ignored above, bumped by hand)
+      # still uses that field in trail/trail.go, so the controller stops
+      # compiling:
+      #
+      #   teleport/api@v0.0.0-20251224210154-05b9362bd4d6/trail/trail.go:184:33:
+      #     unknown field Traces in struct literal of type trace.TraceErr
+      #
+      # NVKE's own code calls only trace.Is*, which is unaffected. Take
+      # trace >= 1.6 by hand, in the same change that bumps teleport/api to a
+      # version built against it, then drop this entry. Seen on #2872.
+      - dependency-name: "github.com/gravitational/trace"
+        versions: [">=1.6.0"]
+
   # Dockerfiles anywhere in the tree (controller/, controller/hack/*, agent/, ...).
   #
   # This only reaches an image named on a FROM. Two forms in this tree are

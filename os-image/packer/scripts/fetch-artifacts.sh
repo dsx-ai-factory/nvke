@@ -163,10 +163,42 @@ fi
 if [[ -n "${OVN_STREAMS:-}" ]]; then
   publish_args+=(--ovn-streams "${OVN_STREAMS}")
 fi
+# PUBLISH_LOCKED=1 publishes the release lock's set (#2611): the rendered
+# metapackages join our debs, and main holds exactly the lock's set, its Ubuntu
+# packages fetched from the snapshot. The Makefile sets it with INSTALL_FROM_SUITE
+# (#2211, on by default): the build installs the base from the suite.
+# LOCK_DEB_CACHE keeps those debs across runs.
+if [[ "${PUBLISH_LOCKED:-0}" == 1 ]]; then
+  spec="${repo_root}/os-image/release/${UBUNTU_SERIES}.yaml"
+  make -C "${repo_root}/os-image" nfpm
+  nfpm_bin="${repo_root}/os-image/bin/nfpm-v$(make -s --no-print-directory -C "${repo_root}" print-NFPM_VERSION)/nfpm"
+  echo "rendering the metapackages (${spec})"
+  "${scratch}/nvke-os" render --spec "${spec}" --arch "${ARCH}" --version "${version}" --out "${scratch}/render" --nfpm "${nfpm_bin}"
+  # ${scratch} is publish's --debs, so the rendered debs join ours there; the
+  # nvke-os binary beside them is not a deb, and publish ignores it.
+  mv -- "${scratch}/render"/*.deb "${scratch}/"
+  publish_args+=(--lock "${spec%.yaml}.lock.yaml")
+  if [[ -n "${LOCK_DEB_CACHE:-}" ]]; then
+    publish_args+=(--cache "${LOCK_DEB_CACHE}")
+  fi
+  # The base is built for ${ARCH} and names its kernel and bootloader, but not a
+  # layout's packages, which differ between images of one architecture.
+  # provision.sh installs those by name beside it, one list per layout, or the
+  # closure step removes them (#2768).
+  install -d -m 0755 "${scratch}/roots"
+  for layout in lvm lvm-luks; do
+    "${scratch}/nvke-os" roots --spec "${spec}" --layout "${layout}" >"${scratch}/roots/${layout}"
+  done
+fi
 rm -rf -- "${ARTIFACTS_DIR}/debs" "${ARTIFACTS_DIR}/nvke-agent.deb"
 echo "publishing suite nvke-${version} (${ARTIFACTS_DIR}/debs)"
 "${scratch}/nvke-os" publish "${publish_args[@]}"
 
 files_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../files" && pwd)"
+if [[ -d "${scratch}/roots" ]]; then
+  # Replace the lists of an earlier run: moving onto a directory nests inside it.
+  rm -rf -- "${ARTIFACTS_DIR}/roots"
+  mv -- "${scratch}/roots" "${ARTIFACTS_DIR}/roots"
+fi
 install -m 0644 "${files_dir}/00-dhcp-all.yaml" "${ARTIFACTS_DIR}/00-dhcp-all.yaml"
 install -m 0644 "${files_dir}/99-disable-network-config.cfg" "${ARTIFACTS_DIR}/99-disable-network-config.cfg"

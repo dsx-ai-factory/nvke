@@ -60,7 +60,7 @@ packages:
     - {name: nvke-agent, arch: amd64, origin: local/nvke}
     - {name: nvke-cni-ovn-images-2.4.2, arch: amd64, version: "1", origin: lock/cni-ovn, component: kubernetes, stream: ovn/2.4.2}
     - {name: nvke-kubeadm-distro-1.37.2, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.37.2}
-    - {name: nvke-node-base, arch: all, origin: render}
+    - {name: nvke-node-base, arch: amd64, origin: render}
     - {name: nvke-node-sysconfig, arch: all, origin: local/nvke}
     - {name: spire-agent, arch: amd64, version: "1.14.1+tpm1.9.0-5", origin: lock/spire-agent}
     # …
@@ -242,12 +242,12 @@ Steps 3 and 4 still cover every architecture.
 `nvke-os lock` keeps the pinned snapshot. Only `--snapshot <id>` moves it, so a
 spec edit never drags in upstream churn.
 
-**Exit codes (41–48).** 40 is publish's `REPOSITORY`, and 47 is reserved for
-publish.
+**Exit codes (41–48).** 40 is publish's `REPOSITORY` and 47 is publish's
+`CHECKSUM`. Publish also uses 41 for a deb of ours with a locked Ubuntu name.
 
 | Exit | Code | When |
 |---|---|---|
-| 41 | `LOCK-STALE` | `--check` found a difference |
+| 41 | `LOCK-STALE` | `--check` found a difference, or publish found a deb of ours with a locked Ubuntu name; either way, relock |
 | 42 | `SNAPSHOT-EXPIRED` | The snapshot is gone |
 | 43 | `LOCK-UNRESOLVABLE` | apt cannot satisfy an (arch, layout) or a stream |
 | 44 | `LOCK-SCHEMA` | The lock is malformed, has an unknown major version, or a committed lock is sealed |
@@ -305,28 +305,34 @@ make -C os-image lock-check SERIES=26.04            # what CI runs
 
 ## Render
 
-`nvke-os render` (#2207) builds the `render` entries of a lock: `nvke-node-base`
-and one `nvke-node-<group>` per `spec.metapackages` group, all
-`Architecture: all`, with the pinned nfpm (`make -C os-image nfpm`).
+`nvke-os render` (#2207) builds the `render` entries of a lock for one
+architecture: `nvke-node-base`, built for that architecture, and one
+`nvke-node-<group>` per `spec.metapackages` group, `Architecture: all`, with the
+pinned nfpm (`make -C os-image nfpm`). The base depends on that architecture's
+kernel and bootloader, so each architecture's base pins its own versions, the
+kernel among them (#2211).
 
 ```bash
-nvke-os render --spec os-image/release/26.04.yaml --version "$(git describe --tags --always --dirty --match 'v*')" \
+nvke-os render --spec os-image/release/26.04.yaml --arch amd64 --version "$(git describe --tags --always --dirty --match 'v*')" \
   --out out/render --nfpm os-image/bin/nfpm-v2.47.0/nfpm
 ```
 
-- **Depends.** The base depends on the spec's `depends`, then on every group.
-  A group depends on its members. Each dependency is pinned as the lock pins
-  it:
-  - an entry with a version, one version on every architecture, becomes
-    `name (= version)`, replacing the spec's own constraint, which apt already
+- **Depends.** The base depends on the spec's `depends`, the architecture's
+  `kernel` and `bootloader`, then every group. A group depends on its members.
+  Each dependency is pinned as the lock pins it. The base reads the lock for its
+  own architecture; a group is one deb for all of them, so it reads every
+  architecture:
+  - an entry with a version, one version on every architecture a deb covers,
+    becomes `name (= version)`, replacing the spec's own constraint, which apt already
     met. Today that is every Ubuntu and `lock/*` dependency of both specs. A
     dependency can only be an entry with no alternatives (`a | b`), which spec
     validation rejects;
   - a `local/*` entry, built per commit, stays a bare name, even when a sealed
     lock records its version, and so does a name another architecture takes
     from one;
-  - a name the architectures lock at different versions keeps the spec's
-    entry, since an `all` package has one `Depends`;
+  - in a group, a name the architectures lock at different versions keeps the
+    spec's entry, since an `all` package has one `Depends`; in the base it is
+    pinned to the version its own architecture locks;
   - each group is pinned to the render's own version, so the base never
     upgrades without its groups.
 - **Conflicts** are the spec's `conflicts`, as written.
@@ -350,6 +356,10 @@ nvke-os render --spec os-image/release/26.04.yaml --version "$(git describe --ta
   are not exactly the rendered packages (by name: they carry no version until
   the lock is sealed), is `LOCK-STALE` (41): relock first.
   A missing lock is `INPUT-MISSING` (48), and a missing nfpm `INPUT` (11).
+
+`nvke-os publish --lock` then puts the rendered debs, our locked debs and every
+locked Ubuntu package into the suite's `main`, and nothing else (see the
+README's "The locked set").
 
 Tests compare each control file with a golden file under
 `internal/render/testdata`, render twice to compare bytes, and, in the

@@ -29,6 +29,7 @@ type Client interface {
 	GetAgentVersion(ctx context.Context, node db.Node) (string, error)
 	GetEtcdEncryptionKeyIdentity(ctx context.Context, node db.Node, digest string) (string, error)
 	SupportsKubeadmFiles(ctx context.Context, node db.Node) (bool, error)
+	SupportsHostCustomization(ctx context.Context, node db.Node) (bool, error)
 	GetKubeadmStatus(ctx context.Context, node db.Node) (*nvkeproto.KubeadmStatusResponse, error)
 	ScheduleNodeReboot(ctx context.Context, node db.Node) (*nvkeproto.ScheduleNodeRebootResponse, error)
 	GetNodeBootInfo(ctx context.Context, node db.Node) (*nvkeproto.GetNodeBootInfoResponse, error)

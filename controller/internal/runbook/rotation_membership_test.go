@@ -32,7 +32,7 @@ func TestRotationMembershipProbeMatchesExactVotersAndHealth(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
-			script, err := Script("", "etcd-rotation-membership")
+			script, err := Script("etcd-rotation-membership")
 			require.NoError(t, err)
 			path := filepath.Join(dir, "probe.sh")
 			require.NoError(t, os.WriteFile(path, []byte(script), 0o700))

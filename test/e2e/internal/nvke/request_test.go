@@ -56,6 +56,58 @@ func TestUnit_CAPDRequestPublishesFailureDomains(t *testing.T) {
 	}
 }
 
+func TestUnit_RequestCarriesHostCustomization(t *testing.T) {
+	hostCustomization := &api.HostCustomization{PreBootstrap: &api.HostCustomizationStep{Commands: []string{"true"}}}
+	nicoVMSControlPlane := &ControlPlaneConfigSpec{
+		DesiredCount:   1,
+		InstanceTypeID: "a1b2c3d4-0005-4000-8000-000000000003",
+		Release:        "nvke-nico-vms-24.04-amd64-fde",
+		ConfigProfile:  "nico-vms-cp",
+		VpcPrefixIDs:   []string{"a1b2c3d4-0004-4000-8000-000000000001"},
+	}
+
+	tests := []struct {
+		name  string
+		build func(*ControlPlaneConfigSpec) (api.CreateClusterRequest, error)
+		base  *ControlPlaneConfigSpec
+	}{
+		{
+			name: "CAPD",
+			build: func(cp *ControlPlaneConfigSpec) (api.CreateClusterRequest, error) {
+				return buildCAPDRequest(ClusterSpec{KubernetesVersion: "1.34.2", CAPDNodeImage: "node-image:local", ControlPlane: ControlPlane{Config: cp}})
+			},
+			base: &ControlPlaneConfigSpec{DesiredCount: 1},
+		},
+		{
+			name: "nico-vms",
+			build: func(cp *ControlPlaneConfigSpec) (api.CreateClusterRequest, error) {
+				return buildNicoVMSRequest(ClusterSpec{
+					KubernetesVersion: "1.34.2",
+					OrgID:             "org-1",
+					SiteID:            "a1b2c3d4-0001-4000-8000-000000000001",
+					VpcID:             "a1b2c3d4-0002-4000-8000-000000000001",
+					ControlPlane:      ControlPlane{Config: cp},
+				})
+			},
+			base: nicoVMSControlPlane,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withCustomization := *tt.base
+			withCustomization.HostCustomization = hostCustomization
+
+			req, err := tt.build(&withCustomization)
+			require.NoError(t, err)
+			require.Equal(t, hostCustomization, req.ControlPlaneConfig.HostCustomization)
+
+			req, err = tt.build(tt.base)
+			require.NoError(t, err)
+			require.Nil(t, req.ControlPlaneConfig.HostCustomization)
+		})
+	}
+}
+
 func TestUnit_ContainerCAPIReadyCommandsPreserveBundleSource(t *testing.T) {
 	t.Setenv("NKE_E2E_BUNDLE_SERVER_URL", "http://bundle-mirror/")
 	commands := ContainerCAPIReadyCommands()
@@ -158,6 +210,42 @@ func TestUnit_ContainerCAPIReadyCommandsReplaceBundleSource(t *testing.T) {
 	}
 }
 
+func TestUnit_BuildCreateRequestCertificateAuthorities(t *testing.T) {
+	tests := []struct {
+		name        string
+		authorities *api.CertificateAuthorities
+		want        *api.CertificateAuthorities
+	}{
+		{name: "unset leaves the field out"},
+		{
+			name:        "vault is sent as given",
+			authorities: &api.CertificateAuthorities{Signer: api.CertificateAuthoritySignerVault},
+			want:        &api.CertificateAuthorities{Signer: api.CertificateAuthoritySignerVault},
+		},
+		{
+			name:        "selfSigned is sent as given",
+			authorities: &api.CertificateAuthorities{Signer: api.CertificateAuthoritySignerSelfSigned},
+			want:        &api.CertificateAuthorities{Signer: api.CertificateAuthoritySignerSelfSigned},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := BuildCreateRequest(ClusterSpec{
+				Backend:                BackendCAPD,
+				KubernetesVersion:      "1.34.2",
+				CAPDNodeImage:          "node-image:local",
+				ControlPlane:           ControlPlane{Config: &ControlPlaneConfigSpec{DesiredCount: 1}},
+				CertificateAuthorities: tt.authorities,
+			})
+			require.NoError(t, err)
+			require.Equal(t, tt.want, req.CertificateAuthorities)
+			if tt.authorities != nil {
+				require.NotSame(t, tt.authorities, req.CertificateAuthorities, "the request must not alias the spec")
+			}
+		})
+	}
+}
+
 func TestApplyNetworkConfig(t *testing.T) {
 	tests := []struct {
 		name string
@@ -190,7 +278,6 @@ func TestBuildNicoVMSNodePoolKubeReservedMemory(t *testing.T) {
 		VpcPrefixIDs:       []string{uuid.NewString()},
 		SSHKeyGroupIDs:     []string{uuid.NewString()},
 		Release:            "nvke-test",
-		ConfigProfile:      "test-config",
 		KubeReservedMemory: "250Mi",
 	}
 
@@ -213,7 +300,6 @@ func TestBuildNicoVMSNodePoolBootstrapInputs(t *testing.T) {
 		InstanceTypeID:        uuid.NewString(),
 		VpcPrefixIDs:          []string{uuid.NewString()},
 		SSHKeyGroupIDs:        []string{uuid.NewString()},
-		ConfigProfile:         "test-config",
 		IpxeScript:            "#!ipxe\nboot\n",
 		BootstrapFiles:        files,
 		PreBootstrapCommands:  []string{"set -eu"},
@@ -397,7 +483,6 @@ func TestUnit_BuildNicoVMSRequestControlPlaneConfig(t *testing.T) {
 			VpcPrefixIDs:          []string{"a1b2c3d4-0004-4000-8000-000000000001"},
 			SSHKeyGroupIDs:        []string{"a1b2c3d4-0006-4000-8000-000000000001"},
 			Release:               "nvke-nico-vms-24.04-amd64-fde",
-			ConfigProfile:         "nico-vms-worker",
 			DiskSelectionStrategy: "smallest",
 		}},
 	}

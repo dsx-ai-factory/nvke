@@ -57,7 +57,6 @@ bootstrapControllersEnabled: false
 kubeletServingCSRApprovalEnabled: false
 clusterApiControlPlaneEnabled: false
 profilesDir: test/fixtures/profiles
-runbooksDir: test/fixtures/runbooks
 tenantAccessEnabled: false
 nodeAgent:
   updateMethod: ""

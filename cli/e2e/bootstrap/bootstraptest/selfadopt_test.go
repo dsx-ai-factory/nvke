@@ -73,9 +73,8 @@ const (
 	nicoSSHKeyGroupID  = "00000000-0000-0000-0000-000000000004"
 	nicoInstanceTypeID = "00000000-0000-0000-0000-000000000005"
 	// workerRelease is the ClusterRelease run.sh applies from the releases
-	// fixture, and workerConfigProfile a profile in the profiles fixture.
-	workerRelease       = "nvke-local-dev-kindest-arm64"
-	workerConfigProfile = "dev-only-empty"
+	// fixture.
+	workerRelease = "nvke-local-dev-kindest-arm64"
 )
 
 // siteUnderTest is the site cluster the bootstrap built and the NVKE
@@ -778,7 +777,7 @@ func (s *siteUnderTest) checkWorkerPool() {
 		"clusterID": s.clusterID, "name": "workers", "nodeNamePrefix": "wk", "desiredNodeCount": 1, "systemReservedMemory": "1Gi",
 		"nico": map[string]any{
 			"instanceTypeID": nicoInstanceTypeID, "subnetIDs": []string{nicoSubnetID}, "sshKeyGroupIDs": []string{nicoSSHKeyGroupID},
-			"release": workerRelease, "configProfile": workerConfigProfile, "diskSelectionStrategy": "smallest",
+			"release": workerRelease, "diskSelectionStrategy": "smallest",
 		},
 	})
 	var pool struct {

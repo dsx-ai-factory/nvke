@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -239,7 +237,7 @@ func TestRenewKubernetesCertificatesFallbackOutcomes(t *testing.T) {
 					return &nvkeproto.ExecuteScriptResponse{Output: tt.output, ErrorMessage: "diagnostic stderr"}, nil
 				},
 			}
-			a := &Activities{cfg: config.Config{RunbooksDir: t.TempDir()}, db: database, nodeAgentClient: fakeAgent}
+			a := &Activities{cfg: config.Config{}, db: database, nodeAgentClient: fakeAgent}
 			input := KubernetesCertificateRenewalInput{
 				NodeID: node.ID, OperationID: "stable-operation", ThresholdDays: 14, ExpectedEtcdMembers: 3, Force: !tt.v1,
 			}
@@ -495,7 +493,7 @@ func TestRenewalReservationAfterFailedStart(t *testing.T) {
 					return test.script()
 				},
 			}
-			a := &Activities{cfg: config.Config{RunbooksDir: t.TempDir()}, db: database, nodeAgentClient: fakeAgent}
+			a := &Activities{cfg: config.Config{}, db: database, nodeAgentClient: fakeAgent}
 			input := KubernetesCertificateRenewalInput{NodeID: node.ID, OperationID: "new-operation", ThresholdDays: 14}
 			if test.v2 {
 				input.ExpectedEtcdMembers = 3
@@ -802,9 +800,8 @@ func TestResolveKubernetesCertificateRenewalRetriesTransientStatusErrors(t *test
 	}
 }
 
-// TestResolveLegacyKubernetesCertificateRenewalUsesOnlyEmbeddedStatusMode keeps
-// cleanup away from configured overrides that might ignore STATUS_ONLY. Only the
-// exact terminal marker from the selected legacy executor is usable evidence.
+// TestResolveLegacyKubernetesCertificateRenewalUsesOnlyEmbeddedStatusMode requires
+// status-only execution and the exact terminal marker from the legacy executor.
 func TestResolveLegacyKubernetesCertificateRenewalUsesOnlyEmbeddedStatusMode(t *testing.T) {
 	for _, tt := range []struct {
 		name, output string
@@ -826,8 +823,6 @@ func TestResolveLegacyKubernetesCertificateRenewalUsesOnlyEmbeddedStatusMode(t *
 			node := pooledCertificateRenewalTestNode() // releases no cluster reservation
 			database := &testutil.MockDB{}
 			database.On("GetNode", mock.Anything, node.ID).Return(node, nil).Once()
-			overrides := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(overrides, legacyKubernetesCertificateRenewalRunbook+".sh"), []byte("unsafe override without status mode"), 0o600))
 			fakeAgent := &agenttest.FakeClient{
 				// A V1-only agent may support GetStatus yet have no typed record of the legacy operation.
 				GetKubernetesCertificateRenewalHook: func(db.Node, *nvkeproto.GetKubernetesCertificateRenewalStatusRequest) (*nvkeproto.GetKubernetesCertificateRenewalStatusResponse, error) {
@@ -839,11 +834,10 @@ func TestResolveLegacyKubernetesCertificateRenewalUsesOnlyEmbeddedStatusMode(t *
 					require.Contains(t, script, "export OPERATION_ID='stable-operation'")
 					require.Contains(t, script, "export LOCK_TIMEOUT='240'")
 					require.Contains(t, script, `exec 9>>"$LOCK_FILE"`)
-					require.NotContains(t, script, "unsafe override")
 					return &nvkeproto.ExecuteScriptResponse{Output: tt.output, ExitCode: tt.exitCode}, tt.err
 				},
 			}
-			a := &Activities{cfg: config.Config{RunbooksDir: overrides}, db: database, nodeAgentClient: fakeAgent}
+			a := &Activities{cfg: config.Config{}, db: database, nodeAgentClient: fakeAgent}
 			suite := &testsuite.WorkflowTestSuite{}
 			env := suite.NewTestActivityEnvironment()
 			env.RegisterActivity(a.ResolveKubernetesCertificateRenewal)
@@ -890,7 +884,7 @@ func TestRenewKubernetesCertificatesV1AuditsOnlyExplicitOutcomeMarker(t *testing
 				},
 			}
 			a := &Activities{
-				cfg: config.Config{RunbooksDir: t.TempDir()}, db: database, nodeAgentClient: fakeAgent,
+				cfg: config.Config{}, db: database, nodeAgentClient: fakeAgent,
 				credentialAudit: credentialaudit.NewRecorder(store, slog.New(slog.DiscardHandler), nil),
 			}
 
@@ -931,17 +925,13 @@ func testRenewLegacyKubernetesCertificatesRejectsReceiptUnawareSuccess(t *testin
 	database := &testutil.MockDB{}
 	database.On("GetNode", mock.Anything, node.ID).Return(node, nil).Times(3)
 	database.On("GetCluster", mock.Anything, node.ClusterID).Return(db.Cluster{ID: node.ClusterID}, nil).Once()
-	overrides := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(overrides, legacyKubernetesCertificateRenewalRunbook+".sh"),
-		[]byte("#!/bin/bash\necho unsafe override\n"), 0o600))
 	fakeAgent := &agenttest.FakeClient{ExecuteScriptHook: func(_ db.Node, _, script string) (*nvkeproto.ExecuteScriptResponse, error) {
 		if strings.Contains(script, "export STATUS_ONLY='true'") {
 			return statusResponse, nil
 		}
-		require.NotContains(t, script, "unsafe override")
 		return &nvkeproto.ExecuteScriptResponse{Output: "RENEWAL_OUTCOME=renewed\n", ErrorMessage: "original diagnostic"}, nil
 	}}
-	a := &Activities{cfg: config.Config{RunbooksDir: overrides}, db: database, nodeAgentClient: fakeAgent}
+	a := &Activities{cfg: config.Config{}, db: database, nodeAgentClient: fakeAgent}
 	suite := &testsuite.WorkflowTestSuite{}
 	env := suite.NewTestActivityEnvironment()
 	env.RegisterActivity(a.RenewLegacyKubernetesCertificates)
@@ -964,16 +954,15 @@ func testRenewLegacyKubernetesCertificatesRejectsReceiptUnawareSuccess(t *testin
 	database.AssertExpectations(t)
 }
 
-// TestLegacyKubernetesCertificateRenewalOverrideSelection keeps V2 mutation on
-// the embedded receipt-aware runbook while preserving V1's configured override.
-func TestLegacyKubernetesCertificateRenewalOverrideSelection(t *testing.T) {
+// TestLegacyKubernetesCertificateRenewalUsesEmbeddedRunbook checks both agent
+// protocol paths execute the embedded script while retaining V2 receipt checks.
+func TestLegacyKubernetesCertificateRenewalUsesEmbeddedRunbook(t *testing.T) {
 	for _, tt := range []struct {
-		name         string
-		v2           bool
-		wantOverride bool
+		name string
+		v2   bool
 	}{
 		{name: "v2 uses embedded runbook", v2: true},
-		{name: "v1 keeps configured override", wantOverride: true},
+		{name: "v1 uses embedded runbook"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			node := pooledCertificateRenewalTestNode()
@@ -984,9 +973,6 @@ func TestLegacyKubernetesCertificateRenewalOverrideSelection(t *testing.T) {
 			}
 			database.On("GetNode", mock.Anything, node.ID).Return(node, nil).Times(getNodeCalls)
 			database.On("GetCluster", mock.Anything, node.ClusterID).Return(db.Cluster{ID: node.ClusterID, Name: "test"}, nil).Once()
-			overrides := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(overrides, legacyKubernetesCertificateRenewalRunbook+".sh"),
-				[]byte("#!/bin/bash\necho unsafe override\n"), 0o600))
 			var mutationScript string
 			fakeAgent := &agenttest.FakeClient{
 				StartKubernetesCertificateRenewalHook: func(db.Node, *nvkeproto.StartKubernetesCertificateRenewalRequest) (*nvkeproto.StartKubernetesCertificateRenewalResponse, error) {
@@ -1002,7 +988,7 @@ func TestLegacyKubernetesCertificateRenewalOverrideSelection(t *testing.T) {
 					return &nvkeproto.ExecuteScriptResponse{Output: "RENEWAL_OUTCOME=renewed\n"}, nil
 				},
 			}
-			a := &Activities{cfg: config.Config{RunbooksDir: overrides}, db: database, nodeAgentClient: fakeAgent}
+			a := &Activities{cfg: config.Config{}, db: database, nodeAgentClient: fakeAgent}
 			input := KubernetesCertificateRenewalInput{NodeID: node.ID, OperationID: "stable-operation", ThresholdDays: 14}
 
 			var err error
@@ -1017,14 +1003,13 @@ func TestLegacyKubernetesCertificateRenewalOverrideSelection(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			if tt.wantOverride {
-				require.Contains(t, mutationScript, "unsafe override")
-				require.Len(t, fakeAgent.ExecuteScriptNames, 1)
-			} else {
-				require.NotContains(t, mutationScript, "unsafe override")
+			require.Contains(t, mutationScript, "RENEWAL_OUTCOME=")
+			if tt.v2 {
 				require.Contains(t, mutationScript, `exec 9>"$LOCK_FILE"`)
 				require.Contains(t, mutationScript, "export EXPECTED_ETCD_MEMBERS='3'")
 				require.Len(t, fakeAgent.ExecuteScriptNames, 2)
+			} else {
+				require.Len(t, fakeAgent.ExecuteScriptNames, 1)
 			}
 			database.AssertExpectations(t)
 		})
@@ -1111,7 +1096,7 @@ func TestRenewLegacyKubernetesCertificatesAdmission(t *testing.T) {
 				}
 				return &nvkeproto.ExecuteScriptResponse{Output: "RENEWAL_OUTCOME=renewed\n"}, nil
 			}}
-			a := &Activities{cfg: config.Config{RunbooksDir: t.TempDir()}, db: legacyAdmissionDatabase{database}, nodeAgentClient: fake}
+			a := &Activities{cfg: config.Config{}, db: legacyAdmissionDatabase{database}, nodeAgentClient: fake}
 			suite := &testsuite.WorkflowTestSuite{}
 			env := suite.NewTestActivityEnvironment()
 			env.RegisterActivity(a.RenewLegacyKubernetesCertificates)
@@ -1246,17 +1231,14 @@ func TestCheckKubernetesCertificateRenewalRequiredUsesEmbeddedReadOnlyMode(t *te
 			node := certificateRenewalTestNode()
 			database := &testutil.MockDB{}
 			database.On("GetNode", mock.Anything, node.ID).Return(node, nil).Once()
-			overrides := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(overrides, legacyKubernetesCertificateRenewalRunbook+".sh"), []byte("unsafe override"), 0o600))
 			fake := &agenttest.FakeClient{ExecuteScriptHook: func(_ db.Node, name, script string) (*nvkeproto.ExecuteScriptResponse, error) {
 				require.Equal(t, legacyKubernetesCertificateRenewalRunbook, name)
 				require.Contains(t, script, "export CHECK_ONLY='true'")
 				require.Contains(t, script, fmt.Sprintf("export FORCE='%t'", test.force))
 				require.Contains(t, script, "export THRESHOLD_DAYS='14'")
-				require.NotContains(t, script, "unsafe override")
 				return test.response, test.rpcErr
 			}}
-			a := &Activities{cfg: config.Config{RunbooksDir: overrides}, db: database, nodeAgentClient: fake}
+			a := &Activities{cfg: config.Config{}, db: database, nodeAgentClient: fake}
 			result, err := a.CheckKubernetesCertificateRenewalRequired(t.Context(), KubernetesCertificateRenewalInput{NodeID: node.ID, ThresholdDays: 14, Force: test.force})
 			require.Equal(t, test.wantErr, err != nil)
 			require.Equal(t, test.want, result)
@@ -1412,7 +1394,7 @@ func TestV2RenewalRefusesUnfencedReservationOnSameNode(t *testing.T) {
 			database := &agentAdmissionDatabase{node: node, cluster: db.Cluster{ID: node.ClusterID, CertificateRenewal: v1}}
 			flaky := &flakyReleaseDatabase{legacyAdmissionDatabase: legacyAdmissionDatabase{database}, fail: map[int]bool{1: test.retry}}
 			fake := &agenttest.FakeClient{}
-			a := &Activities{cfg: config.Config{RunbooksDir: t.TempDir()}, db: flaky, nodeAgentClient: fake}
+			a := &Activities{cfg: config.Config{}, db: flaky, nodeAgentClient: fake}
 			renew := a.RenewKubernetesCertificates
 			if test.legacy {
 				renew = a.RenewLegacyKubernetesCertificates
@@ -1503,7 +1485,7 @@ func TestLegacyRenewalSuccessRetriesRelease(t *testing.T) {
 				},
 			}
 			a := &Activities{
-				cfg: config.Config{RunbooksDir: t.TempDir()}, db: database, nodeAgentClient: fake, certificateRenewalReleaseBackoff: time.Millisecond,
+				cfg: config.Config{}, db: database, nodeAgentClient: fake, certificateRenewalReleaseBackoff: time.Millisecond,
 			}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
 			renew := a.RenewKubernetesCertificates

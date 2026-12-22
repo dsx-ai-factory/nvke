@@ -56,7 +56,7 @@ spec:
 `
 
 // fixture is specYAML and a lock resolved from it. libfoo differs by
-// architecture, so it stays as the spec writes it.
+// architecture, which each architecture's base pins for itself.
 func fixture(t *testing.T) (*release.Release, *release.Lock) {
 	t.Helper()
 	spec, err := release.Parse([]byte(specYAML))
@@ -66,14 +66,18 @@ func fixture(t *testing.T) (*release.Release, *release.Lock) {
 	l := &release.Lock{Metadata: release.LockMetadata{Spec: digest}, Packages: map[string][]release.LockedPackage{}}
 	for _, arch := range spec.Spec.Architectures {
 		foo := map[string]string{"amd64": "1.0-1", "arm64": "1.1-1"}[arch]
+		kernel := map[string]string{"amd64": "linux-nvidia", "arm64": "linux-nvidia-64k"}[arch]
+		grub := map[string]string{"amd64": "grub-efi-amd64-signed", "arm64": "grub-efi-arm64-signed"}[arch]
 		l.Packages[arch] = []release.LockedPackage{
 			{Name: "erofs-utils", Arch: arch, Version: "1.9.1-1", Origin: "ubuntu"},
+			{Name: grub, Arch: arch, Version: "2.14-1", Origin: "ubuntu"},
+			{Name: kernel, Arch: arch, Version: "7.0.0.1010." + arch, Origin: "ubuntu"},
 			{Name: "libfoo", Arch: arch, Version: foo, Origin: "ubuntu"},
 			{Name: "lvm2", Arch: arch, Version: "2.03.31-2ubuntu3", Origin: "ubuntu"},
 			{Name: "mawk", Arch: arch, Version: "1.3.4.20250131-1", Origin: "ubuntu"},
 			{Name: "nvke-agent", Arch: arch, Origin: "local/nvke"},
 			{Name: "nvke-kubeadm-distro-1.37.4", Arch: arch, Version: "2", Origin: "lock/kubeadm-distro", Component: "kubernetes", Stream: "kubernetes/1.37.4"},
-			{Name: "nvke-node-base", Arch: "all", Origin: "render"},
+			{Name: "nvke-node-base", Arch: arch, Origin: "render"},
 			{Name: "nvke-node-kata", Arch: "all", Origin: "render"},
 			{Name: "nvke-node-tools", Arch: "all", Origin: "render"},
 			{Name: "ubuntu-minimal", Arch: arch, Version: "1.570.4", Origin: "ubuntu"},
@@ -84,19 +88,23 @@ func fixture(t *testing.T) (*release.Release, *release.Lock) {
 
 func TestPackages(t *testing.T) {
 	spec, l := fixture(t)
-	pkgs, err := render.Packages(spec, l, version)
+	pkgs, err := render.Packages(spec, l, version, "amd64")
 	require.NoError(t, err)
 	require.Len(t, pkgs, 3)
 
 	base, kata, tools := pkgs[0], pkgs[1], pkgs[2]
 	assert.Equal(t, "nvke-node-base", base.Name)
 	assert.Equal(t, "1.2.3-4-gabcdef0", base.Version)
+	assert.Equal(t, "amd64", base.Arch)
+	assert.Equal(t, "all", kata.Arch)
 	assert.Equal(t, "metapackages", base.Section)
 	assert.Equal(t, []string{
 		"ubuntu-minimal (= 1.570.4)",
 		"nvke-agent", // built per commit: named only
 		"mawk (= 1.3.4.20250131-1)",
-		"libfoo (>= 1)", // the architectures disagree
+		"libfoo (= 1.0-1)", // this architecture's own version, though arm64 differs
+		"linux-nvidia (= 7.0.0.1010.amd64)",
+		"grub-efi-amd64-signed (= 2.14-1)",
 		"nvke-node-kata (= 1.2.3-4-gabcdef0)",
 		"nvke-node-tools (= 1.2.3-4-gabcdef0)",
 	}, base.Depends)
@@ -117,7 +125,7 @@ func TestPackagesPinsACatalogDependency(t *testing.T) {
 	require.NoError(t, err)
 	l.Metadata.Spec, err = release.SpecDigest(spec)
 	require.NoError(t, err)
-	pkgs, err := render.Packages(spec, l, version)
+	pkgs, err := render.Packages(spec, l, version, "amd64")
 	require.NoError(t, err)
 	assert.Contains(t, pkgs[0].Depends, "nvke-kubeadm-distro-1.37.4 (= 2)")
 }
@@ -133,14 +141,15 @@ func TestPackagesFromASealedLock(t *testing.T) {
 			}
 		}
 	}
-	pkgs, err := render.Packages(spec, l, version)
+	pkgs, err := render.Packages(spec, l, version, "amd64")
 	require.NoError(t, err)
 	assert.Contains(t, pkgs[0].Depends, "nvke-agent")
 	assert.Contains(t, pkgs[0].Depends, "nvke-node-kata (= 1.2.3-4-gabcdef0)")
 }
 
-// TestPackagesMixedOrigins keeps a name bare when one architecture takes it
-// from a local deb, whose version the shared Depends could not meet.
+// TestPackagesMixedOrigins keeps a name bare in the base of the architecture
+// that takes it from a local deb, whose version a pin could not meet, and pins
+// it in the base of the other.
 func TestPackagesMixedOrigins(t *testing.T) {
 	spec, l := fixture(t)
 	for i, p := range l.Packages["arm64"] {
@@ -148,9 +157,65 @@ func TestPackagesMixedOrigins(t *testing.T) {
 			l.Packages["arm64"][i] = release.LockedPackage{Name: "mawk", Arch: "arm64", Origin: "local/nvke"}
 		}
 	}
-	pkgs, err := render.Packages(spec, l, version)
+	arm, err := render.Packages(spec, l, version, "arm64")
 	require.NoError(t, err)
-	assert.Contains(t, pkgs[0].Depends, "mawk")
+	assert.Contains(t, arm[0].Depends, "mawk")
+	amd, err := render.Packages(spec, l, version, "amd64")
+	require.NoError(t, err)
+	assert.Contains(t, amd[0].Depends, "mawk (= 1.3.4.20250131-1)")
+}
+
+// TestPackagesNameMissingOnOneArch keeps a name bare where the architecture
+// locks no package of that name, as when another provides it, and pins it on
+// the other. A group, one deb for both, pins only what both hold.
+func TestPackagesNameMissingOnOneArch(t *testing.T) {
+	spec, l := fixture(t)
+	l.Packages["arm64"] = slices.DeleteFunc(l.Packages["arm64"], func(p release.LockedPackage) bool { return p.Name == "mawk" || p.Name == "lvm2" })
+	arm, err := render.Packages(spec, l, version, "arm64")
+	require.NoError(t, err)
+	assert.Contains(t, arm[0].Depends, "mawk")
+	amd, err := render.Packages(spec, l, version, "amd64")
+	require.NoError(t, err)
+	assert.Contains(t, amd[0].Depends, "mawk (= 1.3.4.20250131-1)")
+	assert.Equal(t, []string{"lvm2"}, amd[2].Depends, "a group is shared, so lvm2 stays bare when arm64 lacks it")
+}
+
+// TestPackagesPerArchitecture gives each architecture its own base: its own
+// kernel and bootloader, pinned to its own versions, built for it.
+func TestPackagesPerArchitecture(t *testing.T) {
+	spec, l := fixture(t)
+	arm, err := render.Packages(spec, l, version, "arm64")
+	require.NoError(t, err)
+	assert.Equal(t, "arm64", arm[0].Arch)
+	assert.Equal(t, "nvke-node-base_1.2.3-4-gabcdef0_arm64.deb", arm[0].Filename())
+	assert.Contains(t, arm[0].Depends, "linux-nvidia-64k (= 7.0.0.1010.arm64)")
+	assert.Contains(t, arm[0].Depends, "grub-efi-arm64-signed (= 2.14-1)")
+	assert.Contains(t, arm[0].Depends, "libfoo (= 1.1-1)")
+	assert.NotContains(t, arm[0].Depends, "linux-nvidia (= 7.0.0.1010.amd64)")
+	assert.Equal(t, "nvke-node-kata_1.2.3-4-gabcdef0_all.deb", arm[1].Filename())
+
+	_, err = render.Packages(spec, l, version, "riscv64")
+	assertCode(t, err, oserr.CodeUsage, `no architecture "riscv64"`)
+}
+
+func TestPackagesDependOnTheKernelTools(t *testing.T) {
+	spec, l := fixture(t)
+	before, err := render.Packages(spec, l, version, "arm64")
+	require.NoError(t, err)
+	beforeAmd, err := render.Packages(spec, l, version, "amd64")
+	require.NoError(t, err)
+
+	spec.Spec.KernelTools = map[string][]string{"arm64": {"libfoo"}}
+	digest, err := release.SpecDigest(spec)
+	require.NoError(t, err)
+	l.Metadata.Spec = digest // the edit changed the spec the lock must name
+	arm, err := render.Packages(spec, l, version, "arm64")
+	require.NoError(t, err)
+	assert.Len(t, arm[0].Depends, len(before[0].Depends)+1, "the arm64 base names its kernel tools")
+	assert.Contains(t, arm[0].Depends, "libfoo (= 1.1-1)", "pinned to the lock's version")
+	amd, err := render.Packages(spec, l, version, "amd64")
+	require.NoError(t, err)
+	assert.Len(t, amd[0].Depends, len(beforeAmd[0].Depends), "an architecture without tools is unchanged")
 }
 
 // TestSpecRejectsAlternatives guards pin, which reads a dependency's first
@@ -191,12 +256,12 @@ func TestPackagesRefusesAStaleLock(t *testing.T) {
 		"another spec": {func(l *release.Lock) { l.Metadata.Spec = "sha256:" + strings.Repeat("0", 64) }, "resolved from another spec"},
 		"a group the lock lacks": {func(l *release.Lock) {
 			l.Packages["arm64"] = slices.DeleteFunc(l.Packages["arm64"], func(p release.LockedPackage) bool { return p.Name == "nvke-node-tools" })
-		}, "arm64 render entries are [nvke-node-base nvke-node-kata]"},
+		}, "arm64 render entries are [nvke-node-base:arm64 nvke-node-kata:all]"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			spec, l := fixture(t)
 			tt.edit(l)
-			_, err := render.Packages(spec, l, version)
+			_, err := render.Packages(spec, l, version, "arm64")
 			assertCode(t, err, oserr.CodeLockStale, tt.want)
 		})
 	}
@@ -213,12 +278,14 @@ func TestCommittedReleasesRender(t *testing.T) {
 			require.NoError(t, err)
 			l, err := release.ParseLock(raw)
 			require.NoError(t, err)
-			pkgs, err := render.Packages(spec, l, version)
-			require.NoError(t, err)
-			for _, p := range pkgs {
-				for _, dep := range p.Depends {
-					if !strings.HasPrefix(dep, "nvke-agent") && !strings.HasPrefix(dep, "nvke-node-") {
-						assert.Contains(t, dep, " (= ", "%s: %s is not pinned", p.Name, dep)
+			for _, arch := range spec.Spec.Architectures {
+				pkgs, err := render.Packages(spec, l, version, arch)
+				require.NoError(t, err)
+				for _, p := range pkgs {
+					for _, dep := range p.Depends {
+						if !strings.HasPrefix(dep, "nvke-agent") && !strings.HasPrefix(dep, "nvke-node-") {
+							assert.Contains(t, dep, " (= ", "%s (%s): %s is not pinned", p.Name, arch, dep)
+						}
 					}
 				}
 			}
@@ -241,7 +308,7 @@ func nfpmBin(t *testing.T) string {
 func TestBuild(t *testing.T) {
 	nfpm := nfpmBin(t)
 	spec, l := fixture(t)
-	pkgs, err := render.Packages(spec, l, version)
+	pkgs, err := render.Packages(spec, l, version, "amd64")
 	require.NoError(t, err)
 
 	first := filepath.Join(t.TempDir(), "debs")
@@ -249,7 +316,7 @@ func TestBuild(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, paths, len(pkgs))
 	for i, p := range pkgs {
-		assert.Equal(t, filepath.Join(first, p.Name+"_1.2.3-4-gabcdef0_all.deb"), paths[i])
+		assert.Equal(t, filepath.Join(first, p.Name+"_1.2.3-4-gabcdef0_"+p.Arch+".deb"), paths[i])
 		golden := filepath.Join("testdata", p.Name+".control")
 		got := control(t, paths[i])
 		if *update {
@@ -275,7 +342,7 @@ func TestBuild(t *testing.T) {
 
 func TestBuildRefuses(t *testing.T) {
 	spec, l := fixture(t)
-	pkgs, err := render.Packages(spec, l, version)
+	pkgs, err := render.Packages(spec, l, version, "amd64")
 	require.NoError(t, err)
 
 	t.Run("an existing out", func(t *testing.T) {

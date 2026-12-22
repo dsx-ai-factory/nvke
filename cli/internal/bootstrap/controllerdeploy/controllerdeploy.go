@@ -256,7 +256,7 @@ type Config struct {
 	SPIFFEClusterName string
 
 	// SPIFFETrustDomain is the trust domain used for the controller's workload identity.
-	// Empty defaults to <SPIFFEClusterName>.nke.local.
+	// Required. The site spec supplies it.
 	SPIFFETrustDomain string
 
 	// SPIFFEUpstreamCACertPath and SPIFFEUpstreamCAKeyPath are a CA the
@@ -401,8 +401,8 @@ func DefaultConfig() Config {
 		CWEImage: envOr("NVKECTL_NVKE_CONTROLLER_IMAGE", defaultImage(manifest.ComponentController, manifest.ImageController)),
 		// No cluster-name variable of its own: the bootstrap cluster has one
 		// name, NVKECTL_BOOTSTRAP_CLUSTER_NAME, and SPIRE is told that one.
-		// Callers set SPIFFEClusterName; an empty trust domain is derived from
-		// it below.
+		// Callers set SPIFFEClusterName, and SPIFFETrustDomain when the
+		// variable is unset.
 		SPIFFETrustDomain: getenv("NVKECTL_SPIFFE_TRUST_DOMAIN"),
 
 		ProvisionedProviderImage: envOr("NVKECTL_CAPI_PROVISIONED_IMAGE", defaultImage(manifest.ComponentProvisioned, manifest.ImageManager)),
@@ -502,6 +502,9 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 		return errors.New("controllerdeploy: Config.CWEImage is required " +
 			"(e.g. nvcr.io/<org>/nvke-controller:edge -- see .github/workflows/image-nvcr.yml)")
 	}
+	if cfg.SPIFFETrustDomain == "" {
+		return errors.New("controllerdeploy: Config.SPIFFETrustDomain is required; the site spec supplies it")
+	}
 	if cfg.NicoInfrastructure && !cfg.DisableMTLS && cfg.SPIREExternalAddress == "" {
 		return errors.New("controllerdeploy: Config.SPIREExternalAddress is required with NicoInfrastructure; " +
 			"nodes created by CAPNICo read the SPIRE server's address from their userdata, " +
@@ -564,9 +567,6 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 		spireClusterName = sitespec.DefaultBootstrapClusterName
 	}
 	spireTrustDomain := cfg.SPIFFETrustDomain
-	if spireTrustDomain == "" {
-		spireTrustDomain = spireClusterName + ".nke.local"
-	}
 	cwePort := effectiveCWEPort(cfg)
 
 	// No version flag: the chart's version is the binary's. The chart carries

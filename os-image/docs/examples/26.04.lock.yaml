@@ -43,7 +43,7 @@ packages:
     - {name: nvke-kubeadm-distro-1.35.3, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.35.3}
     - {name: nvke-kubeadm-distro-1.36.3, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.36.3}
     - {name: nvke-kubeadm-distro-1.37.2, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.37.2}
-    - {name: nvke-node-base, arch: all, origin: render}
+    - {name: nvke-node-base, arch: amd64, origin: render}
     - {name: nvke-node-kata, arch: all, origin: render}
     - {name: nvke-node-sysconfig, arch: all, origin: local/nvke}
     - {name: shim-signed, arch: amd64, version: "1.59+15.8-0ubuntu2", origin: ubuntu, size: 667236, sha256: "f8ed71ce2d91a304b6d5eb84997f846f331b554578bc02dbfe78e13ad8ac81a9", filename: pool/main/s/shim-signed/shim-signed_1.59+15.8-0ubuntu2_amd64.deb}
@@ -65,7 +65,7 @@ packages:
     - {name: nvke-kubeadm-distro-1.35.3, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.35.3}
     - {name: nvke-kubeadm-distro-1.36.3, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.36.3}
     - {name: nvke-kubeadm-distro-1.37.2, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.37.2}
-    - {name: nvke-node-base, arch: all, origin: render}
+    - {name: nvke-node-base, arch: arm64, origin: render}
     - {name: nvke-node-kata, arch: all, origin: render}
     - {name: nvke-node-sysconfig, arch: all, origin: local/nvke}
     - {name: shim-signed, arch: arm64, version: "1.59+15.8-0ubuntu2", origin: ubuntu, size: 562704, sha256: "48f6301b173cf306cb2ae52aee0b290ded10d01c782fec4b29d73cd5621a5cc4", filename: pool/main/s/shim-signed/shim-signed_1.59+15.8-0ubuntu2_arm64.deb}

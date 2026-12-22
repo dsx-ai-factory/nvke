@@ -2,8 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # OpenBao for NVKE external PKI development: a dev-mode server with an HTTPS
-# NodePort, prepared by deploy/setup-vault-pki.sh in the namespace nvke. The
-# controller is not configured to use it.
+# NodePort, prepared by deploy/setup-vault-pki.sh in the namespace nvke, and
+# the controller's pki settings pointed at it.
+#
+# The root issuer's ID and the root's fingerprint exist only once openbao-setup
+# has run, long after this file is loaded, so they cannot be chart flags with
+# values. The controller's Helm release reads them with --set-file from the
+# files openbao-setup writes instead: helm opens those files when the release
+# is applied, which is after openbao-setup because the controller depends on
+# it. The files are also deps of the release, so a rerun of openbao-setup that
+# changes them (a restarted dev server has a new root) redeploys the
+# controller. openbao-setup rewrites a file only when its content changes, so
+# a rerun that changes nothing redeploys nothing.
 
 # Same release as OPENBAO_VERSION in make/tool-versions.mk; the digest is the
 # multi-arch index of the v2.7.2 image.
@@ -11,6 +21,8 @@ OPENBAO_IMAGE = "openbao/openbao:2.7.2@sha256:5046911075e137e154ce49ab051502f4ec
 OPENBAO_NAMESPACE = "spire-server"
 OPENBAO_NODE_PORT = 30446
 OPENBAO_TOKEN_SECRET = "openbao-root-token"
+# The namespace setup.sh runs deploy/setup-vault-pki.sh in.
+OPENBAO_VAULT_NAMESPACE = "nvke"
 
 # The issuer of the SPIRE OIDC discovery provider: NKE_OIDC_ISSUER_URL in controller/Tiltfile.
 SPIRE_OIDC_ISSUER = "https://nke.site-controller.internal"
@@ -21,6 +33,11 @@ def register(ctx):
     if vip == "":
         fail("Provider 'openbao' needs the site-controller VIP; set site_controller_vip in tilt_config.json.")
     out_dir = os.path.join(ctx.main_dir, ".local/openbao")
+    # Where the controller and the tenants' agents reach the server.
+    vault_address = "https://%s:%d" % (vip, OPENBAO_NODE_PORT)
+    # The JWT auth mount trusts SPIRE's issuer only, so node agents that log in with DSX Identity tokens cannot use it.
+    if "dsx-imds-attestation" in ctx.provider_names and "dsx-identity-exchange" in ctx.provider_names and ctx.cfg.get("dsx_imds_tls_jwt", True):
+        fail("Provider 'openbao' needs node agents that log in with SPIRE JWT-SVIDs; set dsx_imds_tls_jwt to false in tilt_config.json.")
 
     dns_names = ["localhost", "openbao.%s.svc" % OPENBAO_NAMESPACE, "openbao.%s.svc.cluster.local" % OPENBAO_NAMESPACE]
     ip_addresses = ["127.0.0.1"]
@@ -86,8 +103,11 @@ def register(ctx):
     jwks_url = "https://%s:30443/keys" % vip
     issuer = SPIRE_OIDC_ISSUER
     # The ClusterSPIFFEID nvke-service (deploy/k8s/spire-nvke-services-spiffe-id.yaml)
-    # for the nvke-controller service account.
+    # for the nvke-controller service account. controller/Tiltfile rewrites its
+    # template with the dsx-identity-exchange provider.
     controller_subject = "spiffe://%s/nvke-service/nvke-controller" % ctx.spire_trust_domain
+    if "dsx-identity-exchange" in ctx.provider_names:
+        controller_subject = "spiffe://%s/tenant/nke/service/nvke-controller/bm/cwe" % ctx.spire_trust_domain
     jwks_deps = ["spire-oidc-provider-nodeport"]
     if ctx.tenant_gateway_ip:
         jwks_deps.append("port-forward-spire-oidc-kind-gw")
@@ -101,9 +121,11 @@ def register(ctx):
           set -euo pipefail
           out_dir="%s"
           mkdir -p "${out_dir}"
+          # Replaced only when it changes: the controller's release watches it.
           kubectl -n spire-server get secret oidc-provider-upstream-ca \
-            -o go-template='{{ index .data "ca.crt" | base64decode }}' >"${out_dir}/ca.crt"
-          test -s "${out_dir}/ca.crt"
+            -o go-template='{{ index .data "ca.crt" | base64decode }}' >"${out_dir}/ca.crt.new"
+          test -s "${out_dir}/ca.crt.new"
+          if cmp -s "${out_dir}/ca.crt.new" "${out_dir}/ca.crt"; then rm "${out_dir}/ca.crt.new"; else mv "${out_dir}/ca.crt.new" "${out_dir}/ca.crt"; fi
           VAULT_TOKEN="$(kubectl -n %s get secret %s -o go-template='{{ .data.token | base64decode }}')"
           export VAULT_TOKEN VAULT_ADDR="https://localhost:%d" VAULT_CACERT="${out_dir}/ca.crt"
           "%s" "${out_dir}" \
@@ -111,24 +133,40 @@ def register(ctx):
             --jwt-bound-issuer "%s" \
             --jwt-subject-for-nvke-controller "%s" \
             --jwks-ca-file "${out_dir}/ca.crt"
-          echo "https://%s:%d" >"${out_dir}/addr"
-          echo "OpenBao address:     https://%s:%d (CA: ${out_dir}/ca.crt)"
+          echo "%s" >"${out_dir}/addr"
+          echo "OpenBao address:     %s (CA: ${out_dir}/ca.crt)"
         """ % (
             out_dir,
             OPENBAO_NAMESPACE, OPENBAO_TOKEN_SECRET,
             OPENBAO_NODE_PORT,
             setup_script,
             jwks_url, issuer, controller_subject,
-            vip, OPENBAO_NODE_PORT,
-            vip, OPENBAO_NODE_PORT,
+            vault_address,
+            vault_address,
         )],
         deps=[setup_script, os.path.join(ctx.main_dir, "../deploy/setup-vault-pki.sh")],
         resource_deps=["openbao", "oidc-upstream-ca-ready"] + jwks_deps,
     )
 
+    # The files openbao-setup writes, which the controller's release reads.
+    ca_file = os.path.join(out_dir, "ca.crt")
+    issuer_id_file = os.path.join(out_dir, "root-issuer-id")
+    fingerprint_file = os.path.join(out_dir, "root-ca.sha384")
+    chart_flags = [
+        "--set", "pki.enabled=true",
+        "--set-string", "pki.vault.address=%s" % vault_address,
+        "--set-string", "pki.vault.namespace=%s" % OPENBAO_VAULT_NAMESPACE,
+        # The chart trims the trailing newline from the ID and the fingerprint.
+        "--set-file", "pki.vault.caBundle=%s" % ca_file,
+        "--set-file", "pki.rootIssuerID=%s" % issuer_id_file,
+        "--set-file", "pki.rootCertSHA384=%s" % fingerprint_file,
+    ]
+
     return struct(
-        controller_resource_deps=[],
+        controller_resource_deps=["openbao-setup"],
         controller_env_overrides={},
+        controller_chart_flags=chart_flags,
+        controller_deps=[ca_file, issuer_id_file, fingerprint_file],
     )
 
 def _looks_like_ipv4(value):

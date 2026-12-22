@@ -65,12 +65,12 @@ commands are not listed, because they are not distributed.
 | [github.com/prometheus/client_model/go](https://pkg.go.dev/github.com/prometheus/client_model@v0.6.3) | Apache-2.0 | github.com/prometheus/client_model@v0.6.3 |
 | [github.com/prometheus/common](https://pkg.go.dev/github.com/prometheus/common@v0.74.0) | Apache-2.0 | github.com/prometheus/common@v0.74.0 |
 | [github.com/spf13/pflag](https://pkg.go.dev/github.com/spf13/pflag@v1.1.0) | BSD-3-Clause | github.com/spf13/pflag@v1.1.0 |
-| [github.com/spiffe/go-spiffe/v2](https://pkg.go.dev/github.com/spiffe/go-spiffe/v2@v2.10.0) | Apache-2.0 | github.com/spiffe/go-spiffe/v2@v2.10.0 |
+| [github.com/spiffe/go-spiffe/v2](https://pkg.go.dev/github.com/spiffe/go-spiffe/v2@v2.11.0) | Apache-2.0 | github.com/spiffe/go-spiffe/v2@v2.11.0 |
 | [github.com/sqids/sqids-go](https://pkg.go.dev/github.com/sqids/sqids-go@v0.4.1) | MIT | github.com/sqids/sqids-go@v0.4.1 |
 | [github.com/x448/float16](https://pkg.go.dev/github.com/x448/float16@v0.8.4) | MIT | github.com/x448/float16@v0.8.4 |
-| [go.etcd.io/etcd/api/v3](https://pkg.go.dev/go.etcd.io/etcd/api/v3@v3.7.4) | Apache-2.0 | go.etcd.io/etcd/api/v3@v3.7.4 |
-| [go.etcd.io/etcd/client/pkg/v3](https://pkg.go.dev/go.etcd.io/etcd/client/pkg/v3@v3.7.4) | Apache-2.0 | go.etcd.io/etcd/client/pkg/v3@v3.7.4 |
-| [go.etcd.io/etcd/client/v3](https://pkg.go.dev/go.etcd.io/etcd/client/v3@v3.7.4) | Apache-2.0 | go.etcd.io/etcd/client/v3@v3.7.4 |
+| [go.etcd.io/etcd/api/v3](https://pkg.go.dev/go.etcd.io/etcd/api/v3@v3.7.5) | Apache-2.0 | go.etcd.io/etcd/api/v3@v3.7.5 |
+| [go.etcd.io/etcd/client/pkg/v3](https://pkg.go.dev/go.etcd.io/etcd/client/pkg/v3@v3.7.5) | Apache-2.0 | go.etcd.io/etcd/client/pkg/v3@v3.7.5 |
+| [go.etcd.io/etcd/client/v3](https://pkg.go.dev/go.etcd.io/etcd/client/v3@v3.7.5) | Apache-2.0 | go.etcd.io/etcd/client/v3@v3.7.5 |
 | [go.opentelemetry.io/auto/sdk](https://pkg.go.dev/go.opentelemetry.io/auto/sdk@v1.2.2) | Apache-2.0 | go.opentelemetry.io/auto/sdk@v1.2.2 |
 | [go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc](https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc@v0.73.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc@v0.73.0 |
 | [go.opentelemetry.io/otel](https://pkg.go.dev/go.opentelemetry.io/otel@v1.48.0) | Apache-2.0 / BSD-3-Clause | go.opentelemetry.io/otel@v1.48.0 |

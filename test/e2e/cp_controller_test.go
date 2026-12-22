@@ -13,6 +13,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -92,11 +94,8 @@ func validateControllerManagedControlPlaneUpdate(test *tenantTest) {
 }
 
 // controlPlaneControllerRollKubernetesVersion is the version the rolling update
-// spec upgrades a CAPI control plane to, and the version the no-VIP spec asks for
-// and expects refused. The control-plane controller treats only
-// kubernetesVersion, release and configProfile as replacing fields, and the
-// latter two are Nico-only, so the version is the sole roll trigger a CAPI caller
-// can reach.
+// spec uses for CAPI backends; nico-vms changes its release instead. It is also
+// the version the no-VIP spec asks for and expects refused.
 //
 // It must not be newer than the kubeadm in the CAPD node image, which the CAPD and
 // nico-containers rows boot: CAPD_KUBEADM_VERSION in make/tool-versions.mk, or the
@@ -109,12 +108,16 @@ const controlPlaneControllerRollKubernetesVersion = "1.37.4"
 // upgrade to the roll target. It must stay below the roll target.
 const controlPlaneControllerStartKubernetesVersion = "1.37.2"
 
+// controlPlaneControllerRollReleasePrefix names a copy of the installed release
+// for each rollout attempt, reusing its image and provisioning template.
+const controlPlaneControllerRollReleasePrefix = "nvke-cp-roll-"
+
 // validateControllerManagedControlPlaneRollingUpdate bumps the control-plane
 // config revision and asserts the controller rolls the old nodes onto new ones at
 // the same desired count, Ready in both the controller and the tenant API (mirrors the
 // node-pool baseline in upgrade_test.go, but via the cluster-level config
-// revision). The field it bumps depends on the provider, since the replacing
-// fields differ. Runs after the desiredCount update so quorum survives a
+// revision). It changes the release for nico-vms and the Kubernetes version for
+// other backends. Runs after the desiredCount update so quorum survives a
 // one-at-a-time roll.
 func validateControllerManagedControlPlaneRollingUpdate(test *tenantTest) {
 	It("rolls the controller-managed control plane on a control-plane config revision", func(ctx context.Context) {
@@ -127,10 +130,37 @@ func validateControllerManagedControlPlaneRollingUpdate(test *tenantTest) {
 		Expect(desired).To(BeNumerically(">=", 3),
 			"a config-revision roll needs a multi-node control plane to keep etcd quorum while rolling")
 
+		var releaseConfig *api.ControlPlaneConfig
 		if test.spec.Backend == nvke.BackendNicoVMS {
-			By("Changing the control-plane config profile to bump the configuration revision")
-			// Forge requires a real config profile; nico-vms-cp is what create uses.
-			expectSucceed(test.nvke.UpdateControlPlaneConfigProfile(ctx, test.cluster.ID, nicoVMSWConfigProfile))
+			By("Copying the installed control-plane release under a new name")
+			before := expectSucceed(test.nvke.GetClusterControlPlane(ctx, test.cluster.ID)).Config
+			Expect(before.ConfigurationID).NotTo(Equal(uuid.Nil))
+			Expect(before.Nico).NotTo(BeNil())
+			source := &unstructured.Unstructured{}
+			source.SetGroupVersionKind(schema.GroupVersionKind{Group: "internal.nvke.nvidia.com", Version: "v1", Kind: "ClusterRelease"})
+			Expect(test.k8sClient.Get(ctx, client.ObjectKey{Name: before.Nico.Release}, source)).To(Succeed())
+			releaseSpec, found, err := unstructured.NestedMap(source.Object, "spec")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(found).To(BeTrue(), "the installed ClusterRelease should have a spec")
+			alias := &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": source.GetAPIVersion(), "kind": source.GetKind(), "spec": releaseSpec,
+			}}
+			alias.SetName(controlPlaneControllerRollReleasePrefix + uuid.NewString())
+			alias.SetLabels(source.GetLabels())
+			alias.SetAnnotations(source.GetAnnotations())
+			test.controlPlaneRolloutRelease = alias
+			Expect(test.k8sClient.Create(ctx, alias)).To(Succeed())
+
+			By("Changing the control-plane release to bump the configuration revision")
+			updated := expectSucceed(test.nvke.UpdateControlPlaneNico(ctx, test.cluster.ID, api.NicoControlPlaneProviderUpdate{
+				Release: ptr.To(alias.GetName()),
+			}))
+			releaseConfig = updated.ControlPlaneConfig
+			Expect(releaseConfig).NotTo(BeNil())
+			Expect(releaseConfig.ConfigurationID).NotTo(Equal(uuid.Nil))
+			Expect(releaseConfig.ConfigurationID).NotTo(Equal(before.ConfigurationID))
+			Expect(releaseConfig.Nico).NotTo(BeNil())
+			Expect(releaseConfig.Nico.Release).To(Equal(alias.GetName()))
 		} else {
 			By("Upgrading the control-plane Kubernetes version to bump the configuration revision")
 			expectSucceed(test.nvke.UpgradeClusterControlPlane(ctx, test.cluster.ID, controlPlaneControllerRollKubernetesVersion))
@@ -144,6 +174,17 @@ func validateControllerManagedControlPlaneRollingUpdate(test *tenantTest) {
 		rollBudget := time.Duration(desired) * test.timeouts.Provision
 		Expect(test.nvke.WaitForControlPlaneNodesRolled(ctx, test.cluster.ID, desired, oldNodeIDs, rollBudget)).To(Succeed(),
 			"control plane should roll onto new nodes at the same desired count")
+
+		if releaseConfig != nil {
+			By("Verifying every replacement control-plane node pins the new release configuration")
+			nodes := expectSucceed(test.nvke.ListClusterNodesByControlPlane(ctx, test.cluster.ID, true))
+			Expect(nodes).To(HaveLen(desired))
+			for _, node := range nodes {
+				Expect(node.ControlPlaneRollout).NotTo(BeNil(), "node %s should report its pinned configuration", node.ID)
+				Expect(node.ControlPlaneRollout.PinnedConfigurationID).To(Equal(releaseConfig.ConfigurationID),
+					"node %s should use release %s", node.ID, releaseConfig.Nico.Release)
+			}
+		}
 
 		By("Asserting the tenant cluster reports Ready for the rolled control-plane nodes")
 		assertControlPlaneNodesReadyInTenant(ctx, test, desired)

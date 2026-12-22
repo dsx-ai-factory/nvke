@@ -46,9 +46,19 @@ vault namespace lookup nvke >/dev/null 2>&1 || vault namespace create nvke >/dev
 VAULT_NAMESPACE=nvke "${repo_root}/deploy/setup-vault-pki.sh" "$@"
 
 mkdir -p "${out_dir}"
-VAULT_NAMESPACE=nvke vault read -field=issuer_id nvke-pki/issuer/nvke-root >"${out_dir}/root-issuer-id"
-VAULT_NAMESPACE=nvke vault read -field=certificate nvke-pki/issuer/nvke-root >"${out_dir}/root-ca.crt"
-openssl x509 -in "${out_dir}/root-ca.crt" -outform DER | openssl dgst -sha384 -r | cut -d' ' -f1 >"${out_dir}/root-ca.sha384"
+# The controller's Tilt release watches these files, so each is replaced only
+# when its content changes: a rerun against the same root redeploys nothing.
+VAULT_NAMESPACE=nvke vault read -field=issuer_id nvke-pki/issuer/nvke-root >"${out_dir}/root-issuer-id.new"
+VAULT_NAMESPACE=nvke vault read -field=certificate nvke-pki/issuer/nvke-root >"${out_dir}/root-ca.crt.new"
+openssl x509 -in "${out_dir}/root-ca.crt.new" -outform DER | openssl dgst -sha384 -r | cut -d' ' -f1 >"${out_dir}/root-ca.sha384.new"
+for file in root-issuer-id root-ca.crt root-ca.sha384; do
+  test -s "${out_dir}/${file}.new"
+  if cmp -s "${out_dir}/${file}.new" "${out_dir}/${file}"; then
+    rm -f "${out_dir}/${file}.new"
+  else
+    mv "${out_dir}/${file}.new" "${out_dir}/${file}"
+  fi
+done
 
 echo "OpenBao namespace:   nvke"
 echo "Root issuer ID:      $(cat "${out_dir}/root-issuer-id")"

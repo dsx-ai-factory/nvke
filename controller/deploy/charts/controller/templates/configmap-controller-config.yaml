@@ -100,7 +100,6 @@ data:
       addressPool: {{ trim .Values.controllers.kubeVirt.addressPool | quote }}
     clusterApiControlPlaneEnabled: {{ include "controller.controllerConfig.orGoDefault" (list .Values.controllers.clusterApiControlPlane.enabled false) }}
     profilesDir: {{ .Values.profiles.path | default "./profiles" | quote }}
-    runbooksDir: {{ include "controller.runbooksDir" . | quote }}
     tenantAccessEnabled: {{ .Values.tenantAccess.enabled }}
     nodeAgent:
       updateMethod: {{ .Values.nodeAgent.updateMethod | quote }}

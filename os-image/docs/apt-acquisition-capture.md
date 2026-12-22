@@ -36,7 +36,7 @@ consumes VM workspace storage; insufficient storage or unavailable exact package
 metadata fails the build. Budget at least twice the captured bytes for the hook's
 copies and export tar, plus the installed OS, staged image inputs and any APT
 cache still retained. The 7 GiB recorder limit is not a reservation and can exceed
-the default 12G build disk; increase `disk_size` for larger closures. A hook
+the default 16G build disk; increase `disk_size` for larger closures. A hook
 failure such as ENOSPC aborts installation and is diagnosed through the installer
 serial log, even when Packer reports an SSH timeout. The guest recorder never
 replaces an existing guest archive output.

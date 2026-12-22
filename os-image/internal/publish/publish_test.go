@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/os-image/internal/aptrepo/aptrepotest"
 	"github.com/dsx-ai-factory/nvke/os-image/internal/catalog"
 	"github.com/dsx-ai-factory/nvke/os-image/internal/publish"
+	"github.com/dsx-ai-factory/nvke/os-image/internal/release"
 	"github.com/dsx-ai-factory/nvke/os-image/internal/runner"
 )
 
@@ -40,9 +42,14 @@ func layout(t *testing.T, packages ...string) (debs, packagesDir string, run run
 	debs, packagesDir = t.TempDir(), t.TempDir()
 	fields := map[string]string{}
 	for _, p := range packages {
-		path := filepath.Join(debs, p+".deb")
+		// file=package names a deb whose file is not its package's name.
+		file, pkg, ok := strings.Cut(p, "=")
+		if !ok {
+			pkg = file
+		}
+		path := filepath.Join(debs, file+".deb")
 		require.NoError(t, os.WriteFile(path, nil, 0o644))
-		fields[path] = fmt.Sprintf("Package: %s\nVersion: 1.0-test\nArchitecture: amd64\n", p)
+		fields[path] = fmt.Sprintf("Package: %s\nVersion: 1.0-test\nArchitecture: amd64\n", pkg)
 	}
 	for kind, lock := range map[string]string{"kubeadm-distro": "v0.91.1.lock", "cni-calico": "v0.81.1.lock", "cni-ovn": "0.71.1.lock"} {
 		dir := filepath.Join(packagesDir, kind, "lock", "amd64")
@@ -159,6 +166,38 @@ func TestPublishClosesEngineAndSigner(t *testing.T) {
 				return
 			}
 			require.ErrorIs(t, err, tc.wantErr)
+			requireNothingAt(t, out)
+		})
+	}
+}
+
+func TestPublishWithoutCalicoRejectsConflicts(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		streams catalog.Streams
+		lock    *release.Lock
+		debs    []string
+	}{
+		{name: "streams", streams: catalog.Streams{WithoutCalico: true, Calico: []string{"0.81.1"}}},
+		{name: "locked main", streams: catalog.Streams{WithoutCalico: true}, lock: &release.Lock{Packages: map[string][]release.LockedPackage{"amd64": {{Name: "nvke-cni-calico-manifests-0.81.1"}}}}},
+		{name: "locked catalog", streams: catalog.Streams{WithoutCalico: true}, lock: &release.Lock{Packages: map[string][]release.LockedPackage{"amd64": {{Name: "nvke-cni-calico-images-0.81.1", Component: catalog.Component}}}}},
+		{name: "misleading deb", streams: catalog.Streams{WithoutCalico: true}, debs: []string{"innocent=nvke-cni-calico-images-0.81.1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			packages := []string{"nvke-agent", "nvke-kubeadm-distro-0.91.1", "nvke-cni-ovn-charts-0.71.1", "nvke-cni-ovn-images-0.71.1"}
+			debs, dir, run := layout(t, append(packages, tc.debs...)...)
+			out := filepath.Join(t.TempDir(), "repo")
+			calls := 0
+			counted := runner.Func(func(ctx context.Context, cmd runner.Cmd) ([]byte, error) {
+				calls++
+				return run(ctx, cmd)
+			})
+			_, err := publish.Publish(context.Background(), publish.Deps{Run: counted, Log: slog.New(slog.DiscardHandler)}, publish.Options{Debs: debs, Out: out, Arch: "amd64", PackagesDir: dir, Streams: tc.streams, Lock: tc.lock})
+			require.ErrorIs(t, err, aptrepo.ErrInvalidInput)
+			if tc.lock != nil {
+				require.Contains(t, err.Error(), "Calico excluded but lock contains "+tc.lock.Packages["amd64"][0].Name)
+				require.Zero(t, calls, "the lock must be rejected before reading debs")
+			}
 			requireNothingAt(t, out)
 		})
 	}

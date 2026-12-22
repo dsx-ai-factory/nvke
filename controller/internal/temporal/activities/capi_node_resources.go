@@ -97,7 +97,6 @@ func (a *Activities) CreateCAPIInfraMachineForNode(ctx context.Context, input Cr
 	deps := shared.MachineCreateDeps{
 		K8sClient:                    a.k8sClient,
 		FieldManagerName:             a.cfg.FieldManagerName,
-		ProfilesDir:                  a.cfg.ProfilesDir,
 		Namespace:                    a.cfg.ManagementNamespaceOrDefault(),
 		Config:                       a.cfg,
 		ControllerClientCABundle:     a.controllerClientCABundle,

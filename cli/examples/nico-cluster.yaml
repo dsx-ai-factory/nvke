@@ -18,7 +18,7 @@
 # file. List what a site accepts with the API's /api/releases, which serves
 # every release that is not deprecated.
 # Config profile content is maintained outside this repository and supplied at
-# deploy time; /api/configProfiles lists what your site serves.
+# deploy time.
 #
 # The cluster's top-level `nico` or `infra` sets its provider, and the control
 # plane and every node pool must carry that same payload; any other is rejected.
@@ -70,4 +70,3 @@ nodePools:
       sshKeyGroupIDs:
         - 00000000-0000-0000-0000-000000000000
       release: nke-260625-24.04-x86-fde
-      configProfile: default-worker

@@ -96,21 +96,25 @@ question 3 asks who does.
 Checked in the repository: the three places above, the default `ubuntu_source`, that Packer serves the
 autoinstall from `http_content`, and that `provision.sh` already serves the
 suite's `main` component on loopback. Question 2 was checked against the Packer
-SDK. The others are not checked, and each can change the design:
+SDK. Questions 1, 2 and 6 were also run, on Ubuntu 24.04.5 arm64 only (section
+"What the installer experiment showed"). The others are not checked, and each can
+change the design:
 
 1. **Can the installer's apt verify the suite?** The suite is signed with a key
    made for the build. The installer has no copy of it. `Signed-By` can carry an
    inline key in newer apt: an inline armored `Signed-By:` in a deb822 `.sources`
    file verified a gpg-signed `InRelease` on apt 2.8.4 and 3.2.2. What is unknown
-   is whether curtin and subiquity carry `apt.sources` with a `key:`, or a raw
-   `sources_list`, intact to the installer's own `apt-get update`, on both series
-   and both architectures.
+   was whether curtin and subiquity carry a raw `sources_list` with that key
+   intact to the installer's own `apt-get update`. On 24.04.5 arm64 they do. Not
+   run: 26.04, amd64, and `apt.sources` with a `key:`.
 2. **Packer cannot serve a directory beside `http_content`.** The suite is
    gigabytes of debs, and `http_content` holds its files in memory. The Packer
    SDK documents `http_content` as conflicting with `http_directory`, and
    rejects a template that sets both. Option A needs `http_directory` with
    `user-data` rendered to disk, the autoinstall on `cd_content`, or a separate
-   host server.
+   host server. A separate host server, serving `user-data` and the suite
+   together, installed from the suite in the experiment. The other two routes
+   were not tried.
 3. **Who brings the installed system to the locked versions?** The ISO and
    `updates: all` can leave a package at a version newer than the suite's. Tried
    in `ubuntu:24.04` and `ubuntu:26.04` containers, with xpkg 2 installed and the
@@ -157,15 +161,54 @@ SDK. The others are not checked, and each can change the design:
    at the suite asks for four dists that do not exist, and `fallback: abort`
    stops the install. Option A has to rewrite `sources_list` to
    `Suites: nvke-<version>` with `Components: main`, drop `security`, and confirm
-   the installer's mirror check accepts a URI that is not an archive.
+   the installer's mirror check accepts a URI that is not an archive. In the
+   experiment it did, with a `sources_list` of that shape. The default
+   four-dist `sources_list` against the suite was not run, so its failure is
+   inferred.
 
 ## Sequence
 
-1. #2611 publishes the locked set. Nothing here can be built or tested before it.
+1. #2611 publishes the locked set. It landed in #2809.
 2. #2211 installs the base from the suite. Without it there is no closure to
    verify against.
 3. This ticket switches the sources, drops the variables, replaces the tests and
    changes the `boot-smoke` assertion.
 
-Questions 1 and 2 can be answered now, with a small Packer build that serves a
-signed suite to the installer and reads its serial log.
+## What the installer experiment showed
+
+Run on 2026-12-18 on Apple silicon, with the pinned `ubuntu-24.04.5-live-server-arm64.iso`
+(digest from `make/tool-versions.mk`). It did not use Packer. QEMU booted the
+ISO's kernel and initrd with `autoinstall ds=nocloud-net;s=...`, the same
+mechanism as the template, and a host HTTP server served `user-data` and a
+signed suite together.
+
+The suite had the layout of the real one: one dist, `nvke-test`, with component
+`main` and a clearsigned `InRelease`, signed with a throwaway key. It held one
+trivial package, `nvke-hello`, that exists nowhere else. The autoinstall set
+`apt.primary` and `apt.security` to the suite, and a hand-written deb822
+`sources_list` with `Suites: nvke-test`, `Components: main` and the armored
+public key inline in `Signed-By:`.
+
+| Run | Result |
+|---|---|
+| Inline key matches the suite | The installer fetched `InRelease` and `Packages.gz`, installed `nvke-hello` from the suite, and finished. |
+| Inline key from an unrelated key pair, same suite | The install aborts before it starts: `aborting install since no mirror is usable`. |
+
+So the signature is enforced, and by the installer's mirror check, which runs
+first. A suite served over plain HTTP from the host is acceptable to the
+installer, and no key has to be on the ISO.
+
+What the run does not show:
+
+- **A full install.** The suite held one package, and the kernel came from the
+  ISO. It shows verification and the source rewrite, not that a suite holding
+  the whole locked set satisfies every `packages:` entry and the closure.
+- **The installed system.** The sources file the installer left in the target
+  was not inspected.
+- **26.04 and amd64.** Not run. amd64 cannot use Hypervisor.framework on this
+  host.
+- **Packer.** `http_content` and the template's other settings were not
+  exercised. Option A still needs one of the routes in question 2.
+
+Option A is viable for the installer on 24.04.5 arm64. Before building on it,
+repeat the run on 26.04 and amd64, and with the locked set in the suite.

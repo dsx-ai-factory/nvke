@@ -30,6 +30,11 @@ class ProvisionSeriesGateTest(unittest.TestCase):
         env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
                "ROOT_FS_LABEL": "root", "UBUNTU_SERIES": requested,
                "OS_RELEASE": str(release_file)}
+        # A manual run with install_from_suite exports the switch to every step.
+        for name in ("INSTALL_FROM_SUITE", "LAYOUT"):
+            env.pop(name, None)
+        # The switch defaults on, which names a layout; set it after the pop.
+        env["LAYOUT"] = "lvm"
         for name, value in (("UBUNTU_SOURCE", source), ("UBUNTU_SNAPSHOT_URI", snapshot_uri)):
             env.pop(name, None)
             if value is not None:
@@ -74,6 +79,182 @@ class ProvisionSeriesGateTest(unittest.TestCase):
 
 
 BOOT_SMOKE = SCRIPT.with_name("boot-smoke.sh")
+
+
+class ProvisionSuiteSwitchTest(unittest.TestCase):
+    """INSTALL_FROM_SUITE is the switch of #2211, on by default: 0 or 1, and 1 names the layout."""
+
+    def invoke(self, root, **overrides):
+        release_file = root / "os-release"
+        release_file.write_text('ID=ubuntu\nVERSION_ID="26.04"\n')
+        tools = root / "tools"
+        tools.mkdir()
+        sudo = tools / "sudo"
+        sudo.write_text('#!/usr/bin/env bash\necho reached-sudo >&2\nexit 97\n')
+        sudo.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if k not in ("INSTALL_FROM_SUITE", "LAYOUT")}
+        env.update(PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", ROOT_FS_LABEL="root", UBUNTU_SERIES="26.04",
+                   OS_RELEASE=str(release_file), UBUNTU_SOURCE="archive")
+        env.update(overrides)
+        return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, check=False)
+
+    def test_on_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.invoke(Path(tmp))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("LAYOUT", result.stderr)
+            self.assertNotIn("reached-sudo", result.stderr)
+
+    def test_off_needs_no_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.invoke(Path(tmp), INSTALL_FROM_SUITE="0").returncode, 97)
+
+    def test_unknown_value_fails_before_provisioning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.invoke(Path(tmp), INSTALL_FROM_SUITE="yes")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("INSTALL_FROM_SUITE", result.stderr)
+            self.assertNotIn("reached-sudo", result.stderr)
+
+    def test_on_needs_a_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.invoke(Path(tmp), INSTALL_FROM_SUITE="1")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("LAYOUT", result.stderr)
+            self.assertNotIn("reached-sudo", result.stderr)
+
+    def test_on_with_a_layout_proceeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.invoke(Path(tmp), INSTALL_FROM_SUITE="1", LAYOUT="lvm").returncode, 97)
+
+
+def provision_block(name):
+    text = SCRIPT.read_text()
+    match = re.search(rf"^# BEGIN {name}\n(.*?)^# END {name}\n", text, re.S | re.M)
+    assert match, name
+    return match.group(1)
+
+
+class InstallerKernelPurgeTest(unittest.TestCase):
+    """The installer's running kernel goes when the lock does not need it, and stays when it does."""
+
+    # The kernel packages the installer left, by running release.
+    KERNELS = {
+        "amd64": ("6.8.0-1030-nvidia", [
+            "linux-image-6.8.0-1030-nvidia", "linux-modules-6.8.0-1030-nvidia", "linux-headers-6.8.0-1030",
+            "linux-nvidia-headers-6.8.0-1030", "linux-nvidia-tools-6.8.0-1030"]),
+        # Two words of flavor: the headers and tools are named by the ABI alone.
+        "arm64": ("7.0.0-1025-nvidia-64k", [
+            "linux-image-7.0.0-1025-nvidia-64k", "linux-modules-7.0.0-1025-nvidia-64k", "linux-headers-7.0.0-1025",
+            "linux-nvidia-64k-headers-7.0.0-1025", "linux-nvidia-64k-tools-7.0.0-1025"]),
+    }
+    # Not the running kernel's, so never candidates.
+    OTHERS = ["linux-image-nvidia", "linux-image-6.8.0-1031-nvidia", "linux-nvidia-headers-6.8.0-1031", "bash"]
+
+    def run_block(self, arch, needed):
+        running, kernel = self.KERNELS[arch]
+        listed = [*kernel, *self.OTHERS]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / "tools"
+            tools.mkdir()
+            rows = "".join(f"{name}\tinstall ok installed\n" for name in listed)
+            rows += "linux-headers-" + running + "\tdeinstall ok config-files\n"
+            stubs = {
+                "uname": f"echo {running}",
+                "dpkg-query": f"printf '%b' {shlex.quote(rows)}",
+                "apt-mark": 'printf "nvke-node-base\\nlinux-nvidia\\n"',
+                # Purging the running kernel drags the manual root out only when the root depends on it.
+                "apt-get": ('if [ "$1 $2" = "-s purge" ]; then echo "Purg $3 [1]"; '
+                            '[ "$NEEDED" = 1 ] && echo "Purg linux-nvidia [1]"; exit 0; fi; echo "unexpected: $*" >&2; exit 9'),
+            }
+            for name, body in stubs.items():
+                (tools / name).write_text(f"#!/usr/bin/env bash\n{body}\n")
+                (tools / name).chmod(0o755)
+            log = root / "sudo.log"
+            script = root / "run.sh"
+            script.write_text(
+                "set -euo pipefail\n"
+                f"sudo() {{ echo \"$*\" >>{shlex.quote(str(log))}; }}\n"
+                + provision_block("nvke-installer-kernel") + "purge_installer_kernel\n"
+            )
+            env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "NEEDED": "1" if needed else "0"}
+            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return log.read_text() if log.exists() else ""
+
+    def test_a_kernel_the_lock_replaced_is_purged_non_interactively_through_sudo(self):
+        for arch, (_, kernel) in self.KERNELS.items():
+            with self.subTest(arch=arch):
+                self.assertEqual(self.run_block(arch, needed=False),
+                                 "env DEBIAN_FRONTEND=noninteractive apt-get -y purge " + " ".join(kernel) + "\n")
+
+    def test_a_kernel_the_lock_needs_stays(self):
+        for arch in self.KERNELS:
+            with self.subTest(arch=arch):
+                self.assertEqual(self.run_block(arch, needed=True), "")
+
+
+class RootsReadTest(unittest.TestCase):
+    """read_roots turns a layout's list into the packages to install beside the base."""
+
+    def roots(self, content):
+        with tempfile.TemporaryDirectory() as tmp:
+            listing = Path(tmp) / "roots"
+            listing.write_text(content)
+            script = Path(tmp) / "run.sh"
+            script.write_text("set -euo pipefail\n" + provision_block("nvke-roots")
+                              + f'read_roots {shlex.quote(str(listing))}\nprintf "[%s]\\n" "${{nvke_roots[@]+"${{nvke_roots[@]}}"}}"\n')
+            result = subprocess.run(["bash", str(script)], capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.splitlines()
+
+    def test_a_layout_with_no_packages_has_no_roots(self):
+        # lvm has no depends: the list is one newline, which is not a package named "".
+        self.assertEqual(self.roots("\n"), ["[]"])
+
+    def test_each_line_is_a_root(self):
+        self.assertEqual(self.roots("cryptsetup\n\ncryptsetup-initramfs\n"), ["[cryptsetup]", "[cryptsetup-initramfs]"])
+
+
+class GenericKernelPinTest(unittest.TestCase):
+    """A linux-generic build starts the generic kernel whatever the other kernels' versions (#2211)."""
+
+    def run_block(self, kernels):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            boot = root / "boot"
+            boot.mkdir()
+            for name in kernels:
+                (boot / f"vmlinuz-{name}").write_text("")
+            tools = root / "tools"
+            tools.mkdir()
+            (root / "src").mkdir()
+            log = root / "sudo.log"
+            script = root / "run.sh"
+            block = provision_block("nvke-generic-kernel-pin").replace("/boot", str(boot))
+            script.write_text(
+                "set -euo pipefail\n"
+                f"SRC={shlex.quote(str(root / 'src'))}\n"
+                f"sudo() {{ echo \"$*\" >>{shlex.quote(str(log))}; }}\n"
+                + block + "pin_generic_kernel\n"
+            )
+            result = subprocess.run(["bash", str(script)], capture_output=True, text=True, check=False)
+            conf = root / "src/90-nvke-default-kernel.cfg"
+            return result, (conf.read_text() if conf.exists() else ""), (log.read_text() if log.exists() else "")
+
+    def test_the_newest_generic_kernel_is_the_top_level_entry_even_beside_a_newer_nvidia_one(self):
+        result, conf, log = self.run_block(["6.8.0-31-generic", "6.8.0-9-generic", "7.0.0-1025-nvidia-64k"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(conf, r"^GRUB_TOP_LEVEL=.*/vmlinuz-6\.8\.0-31-generic\n$")
+        self.assertIn("/etc/default/grub.d/90-nvke-default-kernel.cfg", log)
+        self.assertTrue(log.rstrip().endswith("update-grub"), log)
+
+    def test_no_generic_kernel_fails_the_build(self):
+        result, conf, _ = self.run_block(["7.0.0-1025-nvidia-64k"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no generic kernel", result.stderr)
+        self.assertEqual(conf, "")
 
 
 def boot_smoke_block(name):
@@ -325,13 +506,13 @@ class PublishedExpectationsTest(unittest.TestCase):
 
 
 class BootSmokeGuestHandoffTest(unittest.TestCase):
-    """boot-smoke's ssh hand-off: the guest's bash gets its seven arguments intact, and the script on stdin."""
+    """boot-smoke's ssh hand-off: the guest's bash gets its eight arguments intact, and the script on stdin."""
 
     # Resolved before a test puts the guest's bash stub first on PATH.
     BASH = shutil.which("bash")
     STREAMS = "nvke-kubeadm-distro-1.35.3 nvke-kubeadm-distro-1.36.3"
 
-    def run_handoff(self, snapshot_uri, source=None):
+    def run_handoff(self, snapshot_uri, source=None, from_suite=None):
         with tempfile.TemporaryDirectory() as tmp:
             args, stdin, tools = Path(tmp) / "args", Path(tmp) / "stdin", Path(tmp) / "tools"
             tools.mkdir()
@@ -360,6 +541,9 @@ class BootSmokeGuestHandoffTest(unittest.TestCase):
             env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
             env.pop("UBUNTU_SNAPSHOT_URI", None)
             env.pop("UBUNTU_SOURCE", None)
+            env.pop("INSTALL_FROM_SUITE", None)
+            if from_suite is not None:
+                env["INSTALL_FROM_SUITE"] = from_suite
             if snapshot_uri is not None:
                 env["UBUNTU_SNAPSHOT_URI"] = snapshot_uri
             if source is not None:
@@ -378,8 +562,14 @@ class BootSmokeGuestHandoffTest(unittest.TestCase):
             with self.subTest(UBUNTU_SOURCE=source, UBUNTU_SNAPSHOT_URI=snapshot_uri):
                 args, stdin = self.run_handoff(snapshot_uri, source)
                 self.assertEqual(args, ["-s", "--", "cloudimg-rootfs", "21474836480", expected_source, "ttyS0",
-                                        snapshot_uri or "", "1.2.3-1", self.STREAMS])
+                                        snapshot_uri or "", "1.2.3-1", self.STREAMS, "1"])
                 self.assertEqual(stdin, script)
+
+    def test_the_guest_is_told_whether_the_build_installed_from_the_suite(self):
+        for from_suite, expected in ((None, "1"), ("0", "0"), ("1", "1")):
+            with self.subTest(INSTALL_FROM_SUITE=from_suite):
+                args, _ = self.run_handoff(None, None, from_suite)
+                self.assertEqual(args[-1], expected)
 
 
 class BootSmokeArgumentsTest(unittest.TestCase):
@@ -451,6 +641,29 @@ class PackerUploadsTheImageTestsTest(unittest.TestCase):
                 self.assertIn('"UBUNTU_SNAPSHOT_URI=${local.ubuntu_snapshot_uri}"', provision)
                 self.assertIn('"UBUNTU_SOURCE=${var.ubuntu_source}"', provision)
                 self.assertIn("ubuntu_source             = var.ubuntu_source", text)
+
+
+class ClosureOrderTest(unittest.TestCase):
+    """The suite's closure step installs, marks, then moves every package to the
+    suite's version, with the cache emptied between installs."""
+
+    def test_closure_installs_marks_then_dist_upgrades(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        steps = [
+            "apt-get install -y --allow-downgrades doca-openvswitch-switch",
+            'apt-get install -y --allow-downgrades "${nvke_closure[@]}"',
+            "apt-mark manual",
+            "apt-get -y --allow-downgrades dist-upgrade",
+        ]
+        positions = [text.index(step) for step in steps]
+        self.assertEqual(positions, sorted(positions), "the closure steps run in this order")
+
+    def test_cache_is_emptied_before_each_closure_install(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        for install in ("doca-openvswitch-switch", '"${nvke_closure[@]}"'):
+            line = f"apt-get install -y --allow-downgrades {install}"
+            preceding = text[: text.index(line)].splitlines()[-3:]
+            self.assertTrue(any("apt-get clean" in l for l in preceding), f"apt-get clean before {install}")
 
 
 if __name__ == "__main__":

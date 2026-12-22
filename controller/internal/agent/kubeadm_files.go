@@ -23,21 +23,33 @@ import (
 // SupportsKubeadmFiles reports whether the node agent accepts staged files on
 // both kubeadm init and kubeadm join requests.
 func (c *NodeAgentClient) SupportsKubeadmFiles(ctx context.Context, node db.Node) (bool, error) {
+	return c.supportsRequestField(ctx, node, "files", "kubeadm file")
+}
+
+// SupportsHostCustomization reports whether the node agent accepts pre-kubeadm
+// commands on both kubeadm init and kubeadm join requests. Host customization
+// files travel in the requests' files, which every agent that has this field accepts.
+func (c *NodeAgentClient) SupportsHostCustomization(ctx context.Context, node db.Node) (bool, error) {
+	return c.supportsRequestField(ctx, node, "pre_kubeadm_commands", "host customization")
+}
+
+func (c *NodeAgentClient) supportsRequestField(ctx context.Context, node db.Node, field, capability string) (bool, error) {
 	conn, cleanup, err := c.getGRPCConnection(ctx, node)
 	if err != nil {
-		return false, fmt.Errorf("failed to connect to node agent for kubeadm file capability on node %s: %w", node.Name, err)
+		return false, fmt.Errorf("failed to connect to node agent for %s capability on node %s: %w", capability,
+			node.Name, err)
 	}
 	defer cleanup()
 
-	supported, err := supportsKubeadmFiles(ctx, conn)
+	supported, err := supportsRequestField(ctx, conn, field)
 	if err != nil {
-		return false, fmt.Errorf("failed to inspect kubeadm file capability on node %s: %w", node.Name, err)
+		return false, fmt.Errorf("failed to inspect %s capability on node %s: %w", capability, node.Name, err)
 	}
 	return supported, nil
 }
 
-func supportsKubeadmFiles(ctx context.Context, conn grpc.ClientConnInterface) (bool, error) {
-	symbols, err := kubeadmFilesFieldSymbols()
+func supportsRequestField(ctx context.Context, conn grpc.ClientConnInterface, field string) (bool, error) {
+	symbols, err := requestFieldSymbols(field)
 	if err != nil {
 		return false, err
 	}
@@ -95,16 +107,16 @@ func supportsSymbols(ctx context.Context, conn grpc.ClientConnInterface, symbols
 	return true, nil
 }
 
-func kubeadmFilesFieldSymbols() ([]string, error) {
+func requestFieldSymbols(fieldName string) ([]string, error) {
 	messages := []protoreflect.MessageDescriptor{
 		(&nvkeproto.KubeadmInitRequest{}).ProtoReflect().Descriptor(),
 		(&nvkeproto.KubeadmJoinRequest{}).ProtoReflect().Descriptor(),
 	}
 	symbols := make([]string, 0, len(messages))
 	for _, message := range messages {
-		field := message.Fields().ByName("files")
+		field := message.Fields().ByName(protoreflect.Name(fieldName))
 		if field == nil {
-			return nil, fmt.Errorf("local protobuf descriptor %s has no files field", message.FullName())
+			return nil, fmt.Errorf("local protobuf descriptor %s has no %s field", message.FullName(), fieldName)
 		}
 		symbols = append(symbols, string(field.FullName()))
 	}

@@ -93,7 +93,7 @@ func startNodeAgentUpgrade(ctx context.Context, rpc pb.NodeAgentClient, request 
 }
 
 func (c *NodeAgentClient) convergeNodeAgentFallback(ctx context.Context, node db.Node, target, method, version string) (string, bool, error) {
-	script, err := runbook.Script("", "node-agent-upgrade")
+	script, err := runbook.Script("node-agent-upgrade")
 	if err != nil {
 		return version, false, err
 	}

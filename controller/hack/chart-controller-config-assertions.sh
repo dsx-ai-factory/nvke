@@ -398,14 +398,6 @@ fi
 [[ "${refusal}" == *"oidc.providers has 6 entries"* ]] || { echo "six oidc.providers failed for another reason: ${refusal}" >&2; exit 1; }
 printf '  oidc.providers render as given, and more than five are refused\n'
 
-# A separate hooks directory, with and without the profiles image.
-render runbooks-path --set-string profiles.runbooksPath=/opt/nke/hooks
-render runbooks-path-with-profiles-image \
-  --set profiles.image.enabled=true \
-  --set-string profiles.image.tag=test \
-  --set-string profiles.path=/opt/nke/profiles \
-  --set-string profiles.runbooksPath=/opt/nke/hooks
-
 # env stays open to what nvke-controller-config does not carry, such as what
 # Tilt and nvkectl bootstrap pass, and refuses what it does.
 render env-passthrough \

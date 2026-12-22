@@ -16,37 +16,27 @@ import (
 )
 
 func TestScript(t *testing.T) {
-	script, err := Script("", "reboot")
+	workingDir := t.TempDir()
+	t.Chdir(workingDir)
+	require.NoError(t, os.Mkdir("runbooks", 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join("runbooks", "reboot.sh"), []byte("external override"), 0o600))
+	require.NoError(t, os.WriteFile("reboot.sh", []byte("external override"), 0o600))
+
+	script, err := Script("reboot")
 
 	require.NoError(t, err)
 	require.Contains(t, script, "Rebooting the system now")
-}
-
-func TestScriptPrefersExternalRunbook(t *testing.T) {
-	runbooksDir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(runbooksDir, "reboot.sh"), []byte("external reboot\n"), 0o644))
-
-	script, err := Script(runbooksDir, "reboot")
-
-	require.NoError(t, err)
-	require.Equal(t, "external reboot\n", script)
-}
-
-func TestScriptFallsBackToEmbeddedRunbook(t *testing.T) {
-	script, err := Script(t.TempDir(), "reboot")
-
-	require.NoError(t, err)
-	require.Contains(t, script, "Rebooting the system now")
+	require.NotContains(t, script, "external override")
 }
 
 func TestScriptRejectsInvalidName(t *testing.T) {
-	_, err := Script(t.TempDir(), "../reboot")
+	_, err := Script("../reboot")
 
 	require.EqualError(t, err, `invalid runbook name "../reboot"`)
 }
 
 func TestScriptReportsMissingRunbook(t *testing.T) {
-	_, err := Script(t.TempDir(), "missing-runbook")
+	_, err := Script("missing-runbook")
 
 	require.ErrorContains(t, err, `runbook "missing-runbook" not found`)
 }
@@ -65,7 +55,7 @@ func TestNames(t *testing.T) {
 
 func TestKubeadmFilesScriptStagesExactContentsAndModes(t *testing.T) {
 	tempDir := t.TempDir()
-	script, err := Script("", "kubeadm-files")
+	script, err := Script("kubeadm-files")
 	require.NoError(t, err)
 	scriptPath := filepath.Join(tempDir, "kubeadm-files.sh")
 	require.NoError(t, os.WriteFile(scriptPath, []byte(script), 0o700))
@@ -99,7 +89,7 @@ func TestKubeadmFilesScriptStagesExactContentsAndModes(t *testing.T) {
 
 func TestKubeadmPatchesScriptWritesConfiguredMemoryReservations(t *testing.T) {
 	tempDir := t.TempDir()
-	script, err := Script("", "kubeadm-patches")
+	script, err := Script("kubeadm-patches")
 	require.NoError(t, err)
 	scriptPath := filepath.Join(tempDir, "kubeadm-patches.sh")
 	require.NoError(t, os.WriteFile(scriptPath, []byte(script), 0o700))

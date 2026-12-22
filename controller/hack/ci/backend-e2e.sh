@@ -113,6 +113,18 @@ if jq -e 'index("nico") != null' <<<"${NKE_E2E_PROVIDERS}" >/dev/null; then
 else
   NICO_PROVIDER_ENABLED=false
 fi
+# The openbao provider is a Tilt resource only: the deploy path runs no OpenBao
+# and leaves the controller's pki settings off, so the external-pki specs it is
+# for would fail there far from the cause.
+if jq -e 'index("openbao") != null' <<<"${NKE_E2E_PROVIDERS}" >/dev/null; then
+  OPENBAO_PROVIDER_ENABLED=true
+  if [[ "${NKE_E2E_USE_STACK:-false}" == "true" ]]; then
+    log "the openbao provider needs the Tilt deploy; set use-nke-stack false for this lane"
+    exit 1
+  fi
+else
+  OPENBAO_PROVIDER_ENABLED=false
+fi
 
 # Which deploy path nvke-deploy.sh installs, one per backend. The trees are not
 # interchangeable: capd-e2e carries the reboot test double, the controller's RBAC over
@@ -393,6 +405,7 @@ ci_e2e_exec() {
     "NVKE_CONTROLLER_NAMESPACE=${CONTROLLER_NAME}" \
     "NVKE_CONTROLLER_SERVICE=${CONTROLLER_NAME}" \
     "NKE_E2E_DSX_IDENTITY_EXCHANGE=${DSX_IDENTITY_EXCHANGE_ENABLED}" \
+    "NVKE_E2E_EXTERNAL_PKI_OUTAGE=${NVKE_E2E_EXTERNAL_PKI_OUTAGE:-false}" \
     "NKE_E2E_BUNDLE_SERVER_URL=${e2e_bundle_server_url}" \
     "E2E_BGP_CONTAINER_NAME=${BGP_CONTAINER_NAME}" \
     "NKE_E2E_SPIRE_RELEASE=${NKE_E2E_SPIRE_RELEASE:-}" \
@@ -1031,6 +1044,22 @@ runner_exec mkdir -p /workspace
 runner_exec tar -xzf /state/cwe-source.tgz -C /workspace
 # Existing runner commands and release fixtures use this path for controller/.
 runner_exec ln -s /workspace/controller /workspace/cloud-workflow-engine
+
+# The openbao provider reaches outside controller/ and cluster-service/, which
+# is all the source archive carries: its setup runs deploy/setup-vault-pki.sh
+# and installs the pinned bao CLI with hack/install-openbao.sh, which reads
+# make/tool-versions.mk.
+# The Tiltfile and setup.sh find them from the controller directory's parent,
+# which in the runner is /workspace, so stage them there.
+if [[ "${OPENBAO_PROVIDER_ENABLED}" == true ]]; then
+  log "staging the OpenBao setup scripts"
+  runner_exec mkdir -p /workspace/deploy /workspace/hack /workspace/make
+  docker cp "${WORKSPACE_ROOT}/deploy/setup-vault-pki.sh" "${RUNNER_NAME}:/workspace/deploy/setup-vault-pki.sh"
+  for script in install-openbao.sh read-tool-version.sh; do
+    docker cp "${WORKSPACE_ROOT}/hack/${script}" "${RUNNER_NAME}:/workspace/hack/${script}"
+  done
+  docker cp "${WORKSPACE_ROOT}/make/tool-versions.mk" "${RUNNER_NAME}:/workspace/make/tool-versions.mk"
+fi
 
 # Stage the deploy executor and its helpers when the stack path is selected.
 if [[ "${NKE_E2E_USE_STACK:-false}" == "true" ]]; then

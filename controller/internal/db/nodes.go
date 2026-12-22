@@ -294,7 +294,6 @@ type NodeInfo struct {
 	SpiffeEnabled  bool      `bun:"spiffe_enabled"`
 	ForgeMachineID string    `bun:"forge_machine_id"`
 	Release        string    `bun:"release"`
-	ConfigProfile  string    `bun:"config_profile"`
 }
 
 func (n *Node) NicoProvider() (NicoNodeProvider, error) {
@@ -537,7 +536,7 @@ func (q *queriesImpl) ListNodeInfo(ctx context.Context) ([]NodeInfo, error) {
 	var results []NodeInfo
 	// Control-plane nodes managed by the control-plane controller have no node
 	// set or node pool, so those joins are LEFT JOINs and the cluster comes from
-	// the node itself. Their release and config profile come from the node's
+	// the node itself. Their release comes from the node's
 	// control-plane configuration.
 	err := q.db.NewRaw(`
 		SELECT 
@@ -550,8 +549,7 @@ func (q *queriesImpl) ListNodeInfo(ctx context.Context) ([]NodeInfo, error) {
 			n.agent_version,
 			n.spiffe_enabled,
 			COALESCE(n.nico->>'forge_machine_id', '') as forge_machine_id,
-			COALESCE(ns.nico->>'release', cpc.config->'nico'->>'release', '') as release,
-			COALESCE(ns.nico->>'config_profile', cpc.config->'nico'->>'config_profile', '') as config_profile
+			COALESCE(ns.nico->>'release', cpc.config->'nico'->>'release', '') as release
 		FROM nodes n
 		JOIN clusters c ON c.id = n.cluster_id
 		LEFT JOIN node_sets ns ON ns.id = n.node_set_id

@@ -82,7 +82,7 @@ notices-check` verifies it is up to date.
 | `github.com/nexus-rpc/sdk-go/nexus` | MIT | `github.com/nexus-rpc/sdk-go@v0.8.0` | https://github.com/nexus-rpc/sdk-go/blob/v0.8.0/LICENSE |
 | `github.com/oapi-codegen/nethttp-middleware` | Apache-2.0 | `github.com/oapi-codegen/nethttp-middleware@v1.3.1` | https://github.com/oapi-codegen/nethttp-middleware/blob/v1.3.1/LICENSE |
 | `github.com/oapi-codegen/runtime` | Apache-2.0 | `github.com/oapi-codegen/runtime@v1.8.0` | https://github.com/oapi-codegen/runtime/blob/v1.8.0/LICENSE |
-| `github.com/onsi/gomega` | MIT | `github.com/onsi/gomega@v1.45.0` | https://github.com/onsi/gomega/blob/v1.45.0/LICENSE |
+| `github.com/onsi/gomega` | MIT | `github.com/onsi/gomega@v1.46.0` | https://github.com/onsi/gomega/blob/v1.46.0/LICENSE |
 | `github.com/pandatix/go-abnf` | MIT | `github.com/pandatix/go-abnf@v0.5.5` | https://github.com/pandatix/go-abnf/blob/v0.5.5/LICENSE |
 | `github.com/pkg/errors` | BSD-2-Clause | `github.com/pkg/errors@v0.9.1` | https://github.com/pkg/errors/blob/v0.9.1/LICENSE |
 | `github.com/pmezard/go-difflib/difflib` | BSD-3-Clause | `github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2` | https://github.com/pmezard/go-difflib/blob/5d4384ee4fb2/LICENSE |
@@ -98,7 +98,7 @@ notices-check` verifies it is up to date.
 | `github.com/santhosh-tekuri/jsonschema/v6` | Apache-2.0 | `github.com/santhosh-tekuri/jsonschema/v6@v6.0.3` | https://github.com/santhosh-tekuri/jsonschema/blob/v6.0.3/LICENSE |
 | `github.com/spf13/cobra` | Apache-2.0 | `github.com/spf13/cobra@v1.10.2` | https://github.com/spf13/cobra/blob/v1.10.2/LICENSE.txt |
 | `github.com/spf13/pflag` | BSD-3-Clause | `github.com/spf13/pflag@v1.1.0` | https://github.com/spf13/pflag/blob/v1.1.0/LICENSE |
-| `github.com/spiffe/go-spiffe/v2` | Apache-2.0 | `github.com/spiffe/go-spiffe/v2@v2.10.0` | https://github.com/spiffe/go-spiffe/blob/v2.10.0/LICENSE |
+| `github.com/spiffe/go-spiffe/v2` | Apache-2.0 | `github.com/spiffe/go-spiffe/v2@v2.11.0` | https://github.com/spiffe/go-spiffe/blob/v2.11.0/LICENSE |
 | `github.com/spiffe/k8s-spiffe-workload-jwt-exec-auth/cmd` | Apache-2.0 | `github.com/spiffe/k8s-spiffe-workload-jwt-exec-auth@v1.0.1` | https://github.com/spiffe/k8s-spiffe-workload-jwt-exec-auth/blob/v1.0.1/LICENSE |
 | `github.com/spiffe/spire-api-sdk/proto/spire/api` | Apache-2.0 | `github.com/spiffe/spire-api-sdk@v1.16.1` | https://github.com/spiffe/spire-api-sdk/blob/v1.16.1/LICENSE |
 | `github.com/spiffe/spire-controller-manager` | Apache-2.0 | `github.com/spiffe/spire-controller-manager@v0.8.1` | https://github.com/spiffe/spire-controller-manager/blob/v0.8.1/LICENSE |
@@ -141,7 +141,7 @@ notices-check` verifies it is up to date.
 | `go.yaml.in/yaml/v2` | Apache-2.0 | `go.yaml.in/yaml/v2@v2.4.5` | https://github.com/yaml/go-yaml/blob/v2.4.5/LICENSE |
 | `go.yaml.in/yaml/v3` | MIT | `go.yaml.in/yaml/v3@v3.0.6` | https://github.com/yaml/go-yaml/blob/v3.0.6/LICENSE |
 | `go.yaml.in/yaml/v4` | Apache-2.0 | `go.yaml.in/yaml/v4@v4.0.0` | https://github.com/yaml/go-yaml/blob/v4.0.0/LICENSE |
-| `golang.org/x/crypto` | BSD-3-Clause | `golang.org/x/crypto@v0.61.0` | https://cs.opensource.google/go/x/crypto/+/v0.61.0:LICENSE |
+| `golang.org/x/crypto` | BSD-3-Clause | `golang.org/x/crypto@v0.62.0` | https://cs.opensource.google/go/x/crypto/+/v0.62.0:LICENSE |
 | `golang.org/x/exp/constraints` | BSD-3-Clause | `golang.org/x/exp@v0.0.0-20261113113407-e3970619a1a4` | https://cs.opensource.google/go/x/exp/+/e3970619:LICENSE |
 | `golang.org/x/net` | BSD-3-Clause | `golang.org/x/net@v0.65.0` | https://cs.opensource.google/go/x/net/+/v0.65.0:LICENSE |
 | `golang.org/x/oauth2` | BSD-3-Clause | `golang.org/x/oauth2@v0.38.0` | https://cs.opensource.google/go/x/oauth2/+/v0.38.0:LICENSE |
@@ -7693,7 +7693,7 @@ _Apache-2.0 — github.com/oapi-codegen/runtime@v1.8.0_
 
 ### github.com/onsi/gomega
 
-_MIT — github.com/onsi/gomega@v1.45.0_
+_MIT — github.com/onsi/gomega@v1.46.0_
 
 #### LICENSE
 
@@ -9782,7 +9782,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### github.com/spiffe/go-spiffe/v2
 
-_Apache-2.0 — github.com/spiffe/go-spiffe/v2@v2.10.0_
+_Apache-2.0 — github.com/spiffe/go-spiffe/v2@v2.11.0_
 
 #### LICENSE
 
@@ -14830,7 +14830,7 @@ http://www.apache.org/licenses/LICENSE-2.0
 
 ### golang.org/x/crypto
 
-_BSD-3-Clause — golang.org/x/crypto@v0.61.0_
+_BSD-3-Clause — golang.org/x/crypto@v0.62.0_
 
 #### LICENSE
 

@@ -229,7 +229,7 @@ func requireKubeadmConfig(t *testing.T, c config) {
 		}
 	case provisionApt:
 		if c.kubeadmDeb == "" {
-			missing = append(missing, "NKE_BRINGUP_KUBEADM_DEB (e.g. nvke-kubeadm-distro-1.36.8)")
+			missing = append(missing, "NKE_BRINGUP_KUBEADM_DEB (e.g. nvke-kubeadm-distro-1.37.4)")
 		}
 		if c.kubeadmDebVersion == "" {
 			missing = append(missing, "NKE_BRINGUP_KUBEADM_VERSION (pinned apt version, e.g. 6)")

@@ -18,6 +18,17 @@ case "${UBUNTU_SOURCE}" in
   *) echo "UBUNTU_SOURCE is ${UBUNTU_SOURCE}, not snapshot or archive" >&2; exit 1 ;;
 esac
 
+# INSTALL_FROM_SUITE is the switch of #2211, on by default: the image holds the
+# closure of nvke-node-base, installed from the build's suite, and nothing else.
+# 0 builds the image as it was before, until #2213 removes that path. LAYOUT
+# names the release spec's layout, whose packages are installed beside the base.
+INSTALL_FROM_SUITE="${INSTALL_FROM_SUITE:-1}"
+case "${INSTALL_FROM_SUITE}" in
+  0) ;;
+  1) LAYOUT="${LAYOUT:?LAYOUT is required when INSTALL_FROM_SUITE=1}" ;;
+  *) echo "INSTALL_FROM_SUITE is ${INSTALL_FROM_SUITE}, not 0 or 1" >&2; exit 1 ;;
+esac
+
 # autoinstall chose its release-specific packages from the caller's
 # ubuntu_series; refuse an image whose installed release disagrees.
 # shellcheck disable=SC1090 # Tests point OS_RELEASE at a fixture.
@@ -112,6 +123,16 @@ sudo install -m 0644 "${SRC}/90-nvke-catalog.pref" /etc/apt/preferences.d/90-nvk
 #   when main offers one.
 # A missing nvke-node-identity, spire-agent or doca-openvswitch-switch fails
 # apt, and the build.
+# INSTALL_FROM_SUITE=1 installs none of that by name. The suite then holds the
+# release lock's set, and nvke-node-base, built for this architecture, brings the
+# lot, its kernel and bootloader included, so the closure step marks every
+# installed package auto, installs the base and the layout's packages by name
+# (roots, which the base cannot name), marks them manual, and leaves the autoremove at the end of this script
+# to remove the rest. The suite is pinned at 1001 so apt takes the locked version
+# of a package the ISO ships newer, with --allow-downgrades.
+# DOCA goes first, in an install of its own: nvke-node-sysconfig masks
+# ovs-exporter.service, and the mask has to follow DOCA's postinst, as it does
+# in the build above.
 # The server binds port 0 and writes the port it got to a file; its output
 # goes to a log, so the Packer SSH session does not wait on it.
 python3 -c '
@@ -126,7 +147,7 @@ server.serve_forever()
 ' "${SRC}/debs" "${SRC}/nvke-build-source.port" </dev/null >"${SRC}/nvke-build-source.log" 2>&1 &
 nvke_build_server_pid=$!
 # A failed bake must not leave a source that points at a dead port.
-trap 'kill "${nvke_build_server_pid}" 2>/dev/null || true; sudo rm -f /etc/apt/sources.list.d/nvke-build.list' EXIT
+trap 'kill "${nvke_build_server_pid}" 2>/dev/null || true; sudo rm -f /etc/apt/sources.list.d/nvke-build.list /etc/apt/preferences.d/91-nvke-build.pref' EXIT
 nvke_build_source_uri=$(python3 -c '
 import sys, time, urllib.request
 port_file, log = sys.argv[1:]
@@ -148,6 +169,54 @@ printf 'deb [signed-by=/usr/share/keyrings/nvke-archive-keyring.gpg] %s %s main\
   "${nvke_build_source_uri}" "${nvke_suite}" >"${SRC}/nvke-build.list"
 sudo install -m 0644 "${SRC}/nvke-build.list" /etc/apt/sources.list.d/nvke-build.list
 sudo apt-get update
+if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
+  printf '%s\n' 'Package: *' "Pin: release n=${nvke_suite},c=main" 'Pin-Priority: 1001' >"${SRC}/91-nvke-build.pref"
+  sudo install -m 0644 "${SRC}/91-nvke-build.pref" /etc/apt/preferences.d/91-nvke-build.pref
+  # The base names this architecture's kernel and bootloader. The roots are the
+  # layout's packages, which it cannot, installed beside it by name. A
+  # KERNEL_PACKAGE=linux-generic build (Apple-silicon HVF) wants the generic
+  # kernel booted, so it is a root too and the image holds both kernels.
+# BEGIN nvke-roots
+  read_roots() {
+    nvke_roots=()
+    local root
+    while IFS= read -r root; do
+      # A layout with no packages of its own (lvm) has an empty list: one newline.
+      [[ -n "${root}" ]] || continue
+      nvke_roots+=("${root}")
+    done <"$1"
+  }
+# END nvke-roots
+  read_roots "${SRC}/roots/${LAYOUT:?LAYOUT is required when INSTALL_FROM_SUITE=1}"
+  if [[ "${KERNEL_PACKAGE:-}" == linux-generic ]]; then
+    nvke_roots+=(linux-generic)
+  fi
+  nvke_closure=(nvke-node-base ${nvke_roots[@]+"${nvke_roots[@]}"})
+  # Every package is auto, so only the base and the roots survive the autoremove.
+  dpkg-query -W -f='${Package}\n' | sudo xargs apt-mark auto >/dev/null
+  # The build disk is small and each install below can bring a second kernel, so
+  # empty apt's download cache before every one: it holds the previous install's
+  # debs, which nothing needs again. The df lines show the room each one had.
+  df -h / /var/cache/apt/archives
+  sudo apt-get clean
+  sudo env DEBIAN_FRONTEND=noninteractive NKE_AGENT_SKIP_START=1 apt-get install -y --allow-downgrades doca-openvswitch-switch
+  sudo apt-get clean
+  df -h / /var/cache/apt/archives
+  sudo env DEBIAN_FRONTEND=noninteractive NKE_AGENT_SKIP_START=1 apt-get install -y --allow-downgrades "${nvke_closure[@]}"
+  sudo apt-get clean
+  df -h /
+  # An install marks a new package manual but leaves an upgraded one auto.
+  sudo apt-mark manual "${nvke_closure[@]}" doca-openvswitch-switch >/dev/null
+  # The installer can leave a package newer than the lock names (the live archive
+  # is ahead of the lock's snapshot, and the ISO ships point-release versions),
+  # and an unversioned dependency is satisfied by it, so the installs above leave
+  # it be. With the suite pinned at 1001, dist-upgrade moves every package the
+  # suite serves to the suite's version: the image holds the locked set whatever
+  # the installer pulled.
+  sudo env DEBIAN_FRONTEND=noninteractive NKE_AGENT_SKIP_START=1 apt-get -y --allow-downgrades dist-upgrade
+  sudo apt-get clean
+  build_packages=()
+else
 build_packages=(nvke-agent nvke-node-identity spire-agent doca-openvswitch-switch)
 calico_manifests=$(awk '$1 == "Package:" && index($2, "nvke-cni-calico-manifests-") == 1 { print $2 }' \
   "${SRC}/debs/dists/${nvke_suite}/main/binary-$(dpkg --print-architecture)/Packages" | LC_ALL=C sort -V | sed -n '$p')
@@ -155,6 +224,7 @@ if [[ -n "${calico_manifests}" ]]; then
   build_packages+=("${calico_manifests}")
 fi
 sudo env DEBIAN_FRONTEND=noninteractive NKE_AGENT_SKIP_START=1 apt-get install -y "${build_packages[@]}"
+fi
 # END nvke-build-source
 
 # Ubuntu's package enables openvswitch-switch.service; DOCA's postinst does not.
@@ -295,6 +365,74 @@ else
   purge_generic_kernel
 fi
 
+# The installer's NVIDIA kernel is the one this VM booted, so apt kept it when
+# the base replaced it with the locked version (docs/closure-proof.md). Purge it
+# when the lock does not need it: its packages are those of the running release
+# and its ABI, and one that purging would drag a manual package (the base or a root) out with
+# stays, which is the case when the running kernel is the locked one. linux-base
+# refuses to remove the running kernel unless DEBIAN_FRONTEND=noninteractive
+# reaches its prerm, and sudo strips it, so it goes through env. Last among the
+# package steps: the purge removes /lib/modules/<release>.
+# BEGIN nvke-installer-kernel
+purge_installer_kernel() {
+  local running base candidates cand removed keep purge=()
+  running="$(uname -r)"
+  # The ABI is the version and the build number, whatever the flavor after them
+  # (-nvidia, -nvidia-64k): the headers and tools packages are named by it.
+  if [[ "${running}" =~ ^[0-9.]+-[0-9]+ ]]; then
+    base="${BASH_REMATCH[0]}"
+  else
+    base="${running}"
+  fi
+  candidates="$(dpkg-query -W -f='${Package}\t${Status}\n' |
+    awk -F'\t' -v running="${running}" -v base="${base}" '
+      function ends(s, suffix) { return length(s) > length(suffix) && substr(s, length(s) - length(suffix) + 1) == suffix }
+      $2 == "install ok installed" && $1 ~ /^linux-/ && (ends($1, "-" running) || ends($1, "-" base)) { print $1 }')"
+  local manual
+  manual="$(apt-mark showmanual)"
+  for cand in ${candidates}; do
+    keep=0
+    removed="$(apt-get -s purge "${cand}" | awk '$1 == "Purg" || $1 == "Remv" { print $2 }')"
+    for pkg in ${removed}; do
+      if [[ "${pkg}" != "${cand}" ]] && grep -qxF "${pkg}" <<<"${manual}"; then
+        keep=1
+      fi
+    done
+    if [[ "${keep}" -eq 0 ]]; then
+      purge+=("${cand}")
+    fi
+  done
+  if [[ "${#purge[@]}" -gt 0 ]]; then
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get -y purge "${purge[@]}"
+  fi
+}
+# END nvke-installer-kernel
+# A KERNEL_PACKAGE=linux-generic build keeps the NVIDIA kernel the base names
+# beside the generic one, and grub starts the newest version by default, which
+# can be the NVIDIA kernel that does not boot under HVF. GRUB_TOP_LEVEL puts the
+# generic kernel first, so the default entry no longer depends on version order.
+# BEGIN nvke-generic-kernel-pin
+pin_generic_kernel() {
+  local generic
+  generic="$({ compgen -G '/boot/vmlinuz-*-generic' || true; } | sed 's|.*/||' | LC_ALL=C sort -V | sed -n '$p')"
+  if [[ -z "${generic}" ]]; then
+    echo "provision: KERNEL_PACKAGE=linux-generic but no generic kernel is installed in /boot" >&2
+    return 1
+  fi
+  printf 'GRUB_TOP_LEVEL=/boot/%s\n' "${generic}" >"${SRC}/90-nvke-default-kernel.cfg"
+  sudo install -d -m 0755 /etc/default/grub.d
+  sudo install -m 0644 "${SRC}/90-nvke-default-kernel.cfg" /etc/default/grub.d/90-nvke-default-kernel.cfg
+  sudo update-grub
+}
+# END nvke-generic-kernel-pin
+if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
+  if [[ "${KERNEL_PACKAGE:-}" == linux-generic ]]; then
+    pin_generic_kernel
+  else
+    purge_installer_kernel
+  fi
+fi
+
 # Ubuntu splits linux-firmware into one binary package per hardware vendor,
 # but the linux-firmware meta-package hard-Depends on all of them, and
 # linux-image-nvidia (the kernel this image actually boots) hard-Depends on
@@ -369,7 +507,7 @@ sudo rm -f /var/tmp/test_ubuntu_snapshot.py
 # the build.
 kill "${nvke_build_server_pid}" || true
 wait "${nvke_build_server_pid}" || true
-sudo rm -f /etc/apt/sources.list.d/nvke-build.list
+sudo rm -f /etc/apt/sources.list.d/nvke-build.list /etc/apt/preferences.d/91-nvke-build.pref
 trap - EXIT
 # END nvke-build-source-cleanup
 

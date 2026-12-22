@@ -267,9 +267,13 @@ func writeFile(t *testing.T, p, content string) {
 
 // provisionPrelude is the shell provision.sh's blocks run in: provision.sh's
 // own options and SRC, and a sudo that runs its arguments, since the tool
-// images have no sudo and the tests run as root.
+// images have no sudo and the tests run as root. provision.sh defaults
+// INSTALL_FROM_SUITE on at its top, which the blocks do not include, so the
+// prelude names the value: these tests exercise the per-package path, which
+// stays until #2213 removes it.
 const provisionPrelude = `set -euo pipefail
 SRC=` + src + `
+INSTALL_FROM_SUITE=0
 sudo() { "$@"; }
 `
 

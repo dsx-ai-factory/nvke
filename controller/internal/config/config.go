@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -232,11 +231,6 @@ type Config struct {
 	// may set under the reserved Kubernetes domains (kubernetes.io, k8s.io). Empty, no
 	// keys in those domains are allowed. It does not apply to taints.
 	NodeMetadataAllowlistedLabelKeys []string `controllerconfig:"nodeMetadataAllowlistedLabelKeys"`
-
-	// RunbooksDir is the optional directory containing config-profile hook scripts.
-	// When omitted, hook execution looks under ProfilesDir/runbooks before falling
-	// back to controller-owned embedded runbooks.
-	RunbooksDir string `controllerconfig:"runbooksDir"`
 
 	// NodeRebootInitialTimeout is the initial reboot verification timeout. Soft
 	// verification uses this duration capped at 30 minutes, without retry increments.
@@ -682,14 +676,6 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("SPIRE_SERVER_API_ADDRESS is required")
 	}
 	return nil
-}
-
-// EffectiveRunbooksDir returns the configured profile-hook runbook directory.
-func (c Config) EffectiveRunbooksDir() string {
-	if c.RunbooksDir != "" {
-		return c.RunbooksDir
-	}
-	return filepath.Join(c.ProfilesDir, "runbooks")
 }
 
 // ParseConfigFromEnv parses the fields with an env tag. It does not validate:

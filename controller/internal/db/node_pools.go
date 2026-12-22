@@ -249,7 +249,6 @@ type LaunchLayerNodePoolProvider struct {
 // SubnetIDs and VpcPrefixIDs are compared as sets (order-independent).
 func (n NicoNodePoolProvider) Equal(other NicoNodePoolProvider) bool {
 	return n.Release == other.Release &&
-		n.ConfigProfile == other.ConfigProfile &&
 		n.DiskSelectionStrategy == other.DiskSelectionStrategy &&
 		uuidSlicesSetEqual(n.SubnetIDs, other.SubnetIDs) &&
 		uuidSlicesSetEqual(n.VpcPrefixIDs, other.VpcPrefixIDs) &&

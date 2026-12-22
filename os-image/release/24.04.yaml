@@ -32,6 +32,12 @@ spec:
     amd64: linux-nvidia
     arm64: linux-nvidia-64k
 
+  # perf, cpupower and turbostat: the kernel metapackages do not depend on them,
+  # and the installer's selection put them on the image before the closure.
+  kernelTools:
+    amd64: [linux-tools-nvidia]
+    arm64: [linux-tools-nvidia-64k]
+
   # Installed by the installer for UEFI boot, so they are content too.
   bootloader:
     amd64: [grub-efi-amd64, grub-efi-amd64-signed, shim-signed, efibootmgr, mokutil]

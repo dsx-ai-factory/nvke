@@ -7,8 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
@@ -34,17 +32,6 @@ func mustParse(s string) uuid.UUID {
 	return uuid.MustParse(s)
 }
 
-// setupProfilesDir creates a temp dir with a configProfiles entry so
-// isConfigProfileDeprecated returns false for the test profile name.
-func setupProfilesDir(t *testing.T, configProfile string) string {
-	t.Helper()
-	dir := t.TempDir()
-	configPath := filepath.Join(dir, "configProfiles", configProfile+".yaml")
-	require.NoError(t, os.MkdirAll(filepath.Dir(configPath), 0o755))
-	require.NoError(t, os.WriteFile(configPath, []byte(""), 0o644))
-	return dir
-}
-
 func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 	ctx := context.Background()
 	release := "test-os-profile"
@@ -58,8 +45,7 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 		mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
 		mockTx.On("GetNodePool", mock.Anything, poolID).Return(db.NodePool{}, db.ErrNotFound)
 
-		profilesDir := setupProfilesDir(t, configProfile)
-		cfg := config.Config{ProfilesDir: profilesDir}
+		cfg := config.Config{}
 		npc := nodepool.NewController(cfg, slog.Default(), dbwrapper.New(mockDB, slog.Default()))
 
 		_, err := npc.Reconcile(ctx, dbreconcile.NodePoolKey(poolID))
@@ -124,8 +110,7 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			return ns.ID == newNodeSetID && ns.DesiredCount == 2
 		})).Return(newNodeSet, nil)
 
-		profilesDir := setupProfilesDir(t, configProfile)
-		cfg := config.Config{ProfilesDir: profilesDir}
+		cfg := config.Config{}
 		npc := nodepool.NewController(cfg, slog.Default(), dbwrapper.New(mockDB, slog.Default()))
 
 		_, err := npc.Reconcile(ctx, dbreconcile.NodePoolKey(poolID))
@@ -156,8 +141,7 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 		mockTx.On("GetNodePool", mock.Anything, poolID).Return(pool, nil).Maybe()
 		mockTx.On("GetNodePoolForUpdate", mock.Anything, poolID).Return(pool, nil)
 
-		profilesDir := setupProfilesDir(t, configProfile)
-		cfg := config.Config{ProfilesDir: profilesDir}
+		cfg := config.Config{}
 		npc := nodepool.NewController(cfg, slog.Default(), dbwrapper.New(mockDB, slog.Default()))
 
 		_, err := npc.Reconcile(ctx, dbreconcile.NodePoolKey(poolID))
@@ -190,8 +174,7 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 		mockTx.On("GetNodePool", mock.Anything, poolID).Return(pool, nil).Maybe()
 		mockTx.On("GetNodePoolForUpdate", mock.Anything, poolID).Return(pool, nil)
 
-		profilesDir := setupProfilesDir(t, configProfile)
-		cfg := config.Config{ProfilesDir: profilesDir}
+		cfg := config.Config{}
 		npc := nodepool.NewController(cfg, slog.Default(), dbwrapper.New(mockDB, slog.Default()))
 
 		_, err := npc.Reconcile(ctx, dbreconcile.NodePoolKey(poolID))
@@ -201,66 +184,77 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 		mockTx.AssertNotCalled(t, "CreateNodeSet", mock.Anything, mock.Anything)
 	})
 
-	t.Run("no_new_node_set_when_config_unchanged", func(t *testing.T) {
-		poolID := mustParse("550e8400-e29b-41d4-a716-446655440001")
-		currentNodeSetID := mustParse("550e8400-e29b-41d4-a716-446655440002")
-		subnetID := mustParse("550e8400-e29b-41d4-a716-446655440003")
-		pool := db.NodePool{
-			ID:                   poolID,
-			ClusterID:            mustParse("550e8400-e29b-41d4-a716-446655440004"),
-			Name:                 "worker",
-			DesiredCount:         3,
-			CurrentNodeSetID:     &currentNodeSetID,
-			SystemReservedMemory: "16Gi",
-			KubernetesVersion:    "",
-			Conditions:           db.NodePoolConditions{},
+	t.Run("matching_rollout_configuration", func(t *testing.T) {
+		type parameters struct{ poolProfile, snapshotProfile string }
+		tests := map[string]parameters{
+			"unchanged":                       {"legacy", "legacy"},
+			"different legacy profiles":       {"new", "old"},
+			"legacy profile only in snapshot": {"", "old"},
+			"legacy profile only in pool":     {"old", ""},
 		}
-		pool.SetNico(db.NicoNodePoolProvider{
-			Release:       release,
-			ConfigProfile: configProfile,
-			SubnetIDs:     []uuid.UUID{subnetID},
-			VpcPrefixIDs:  []uuid.UUID{},
-		})
-		nicoNodePoolProvider, _ := pool.NicoProvider()
-		// Current NodeSet matches pool config exactly — no drift expected.
-		currentNodeSet := db.NodeSet{
-			ID:                   currentNodeSetID,
-			NodePoolID:           poolID,
-			DesiredCount:         0,
-			SystemReservedMemory: "16Gi",
-			KubernetesVersion:    "",
+		for name, params := range tests {
+			t.Run(name, func(t *testing.T) {
+				poolID := mustParse("550e8400-e29b-41d4-a716-446655440001")
+				currentNodeSetID := mustParse("550e8400-e29b-41d4-a716-446655440002")
+				subnetID := mustParse("550e8400-e29b-41d4-a716-446655440003")
+				pool := db.NodePool{
+					ID:                   poolID,
+					ClusterID:            mustParse("550e8400-e29b-41d4-a716-446655440004"),
+					Name:                 "worker",
+					DesiredCount:         3,
+					CurrentNodeSetID:     &currentNodeSetID,
+					SystemReservedMemory: "16Gi",
+					KubernetesVersion:    "",
+					Conditions:           db.NodePoolConditions{},
+				}
+				pool.SetNico(db.NicoNodePoolProvider{
+					Release:       release,
+					ConfigProfile: params.poolProfile,
+					SubnetIDs:     []uuid.UUID{subnetID},
+					VpcPrefixIDs:  []uuid.UUID{},
+				})
+				nicoNodePoolProvider, _ := pool.NicoProvider()
+				// The active configuration still matches when only a legacy profile differs.
+				currentNodeSet := db.NodeSet{
+					ID:                   currentNodeSetID,
+					NodePoolID:           poolID,
+					DesiredCount:         0,
+					SystemReservedMemory: "16Gi",
+					KubernetesVersion:    "",
+				}
+				currentNodeSet.SetNico(nicoNodePoolProvider)
+				currentNodeSet.Nico.ConfigProfile = params.snapshotProfile
+
+				mockDB := &testutil.MockDB{}
+				mockTx := &testutil.MockTx{}
+				mockDB.MockTx = mockTx
+
+				mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
+
+				mockTx.On("GetNodePool", mock.Anything, poolID).Return(pool, nil).Maybe()
+
+				mockTx.On("GetNodePoolForUpdate", mock.Anything, poolID).Return(pool, nil)
+				mockTx.On("GetCluster", mock.Anything, pool.ClusterID).Return(db.Cluster{ID: pool.ClusterID, ProviderType: db.ProviderTypeNico}, nil)
+				mockTx.On("GetNodeSet", mock.Anything, currentNodeSetID).Return(currentNodeSet, nil)
+				mockTx.On("ListNodeSets", mock.Anything, mock.Anything).Return([]db.NodeSet{currentNodeSet}, nil).Once()
+				// ListNodes is only called for non-current node sets; with a single (current) set it is not called
+				updatedSet := currentNodeSet
+				updatedSet.DesiredCount = 3
+				mockTx.On("UpdateNodeSet", mock.Anything, mock.MatchedBy(func(ns *db.NodeSet) bool {
+					return ns.ID == currentNodeSetID && ns.DesiredCount == 3
+				})).Return(updatedSet, nil)
+
+				cfg := config.Config{}
+				npc := nodepool.NewController(cfg, slog.Default(), dbwrapper.New(mockDB, slog.Default()))
+
+				_, err := npc.Reconcile(ctx, dbreconcile.NodePoolKey(poolID))
+				require.NoError(t, err)
+				mockDB.AssertExpectations(t)
+				mockTx.AssertExpectations(t)
+				mockTx.AssertNotCalled(t, "CreateNodeSet", mock.Anything, mock.Anything)
+				mockTx.AssertNotCalled(t, "UpdateNodePool", mock.Anything, mock.Anything)
+			})
 		}
-		currentNodeSet.SetNico(nicoNodePoolProvider)
-
-		mockDB := &testutil.MockDB{}
-		mockTx := &testutil.MockTx{}
-		mockDB.MockTx = mockTx
-
-		mockDB.On("RunInTx", mock.Anything, mock.Anything).Return(nil)
-
-		mockTx.On("GetNodePool", mock.Anything, poolID).Return(pool, nil).Maybe()
-
-		mockTx.On("GetNodePoolForUpdate", mock.Anything, poolID).Return(pool, nil)
-		mockTx.On("GetCluster", mock.Anything, pool.ClusterID).Return(db.Cluster{ID: pool.ClusterID, ProviderType: db.ProviderTypeNico}, nil)
-		mockTx.On("GetNodeSet", mock.Anything, currentNodeSetID).Return(currentNodeSet, nil)
-		mockTx.On("ListNodeSets", mock.Anything, mock.Anything).Return([]db.NodeSet{currentNodeSet}, nil).Once()
-		// ListNodes is only called for non-current node sets; with a single (current) set it is not called
-		updatedSet := currentNodeSet
-		updatedSet.DesiredCount = 3
-		mockTx.On("UpdateNodeSet", mock.Anything, mock.MatchedBy(func(ns *db.NodeSet) bool {
-			return ns.ID == currentNodeSetID && ns.DesiredCount == 3
-		})).Return(updatedSet, nil)
-
-		profilesDir := setupProfilesDir(t, configProfile)
-		cfg := config.Config{ProfilesDir: profilesDir}
-		npc := nodepool.NewController(cfg, slog.Default(), dbwrapper.New(mockDB, slog.Default()))
-
-		_, err := npc.Reconcile(ctx, dbreconcile.NodePoolKey(poolID))
-		require.NoError(t, err)
-		mockDB.AssertExpectations(t)
-		mockTx.AssertExpectations(t)
-		mockTx.AssertNotCalled(t, "CreateNodeSet", mock.Anything, mock.Anything)
-		mockTx.AssertNotCalled(t, "UpdateNodePool", mock.Anything, mock.Anything)
 	})
 
 	t.Run("creates_new_node_set_when_subnet_changed", func(t *testing.T) {
@@ -337,8 +331,7 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			return ns.ID == newNodeSetID && ns.DesiredCount == 2
 		})).Return(updatedNewSet, nil)
 
-		profilesDir := setupProfilesDir(t, configProfile)
-		cfg := config.Config{ProfilesDir: profilesDir}
+		cfg := config.Config{}
 		npc := nodepool.NewController(cfg, slog.Default(), dbwrapper.New(mockDB, slog.Default()))
 
 		mockDB.GetTx = func() db.Tx { return mockTx }
@@ -426,8 +419,7 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			return ns.ID == newNodeSetID && ns.DesiredCount == 2
 		})).Return(updatedNewSet, nil)
 
-		profilesDir := setupProfilesDir(t, configProfile)
-		cfg := config.Config{ProfilesDir: profilesDir}
+		cfg := config.Config{}
 		npc := nodepool.NewController(cfg, slog.Default(), dbwrapper.New(mockDB, slog.Default()))
 
 		_, err := npc.Reconcile(ctx, dbreconcile.NodePoolKey(poolID))
@@ -496,8 +488,7 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			return ns.ID == currentNodeSetID && ns.DesiredCount == 2
 		})).Return(updatedCurrentSet, nil)
 
-		profilesDir := setupProfilesDir(t, configProfile)
-		cfg := config.Config{ProfilesDir: profilesDir}
+		cfg := config.Config{}
 		npc := nodepool.NewController(cfg, slog.Default(), dbwrapper.New(mockDB, slog.Default()))
 
 		_, err := npc.Reconcile(ctx, dbreconcile.NodePoolKey(poolID))
@@ -556,8 +547,7 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			return ns.ID == currentNodeSetID && ns.DesiredCount == 5
 		})).Return(updatedSet, nil)
 
-		profilesDir := setupProfilesDir(t, configProfile)
-		cfg := config.Config{ProfilesDir: profilesDir}
+		cfg := config.Config{}
 		npc := nodepool.NewController(cfg, slog.Default(), dbwrapper.New(mockDB, slog.Default()))
 
 		_, err := npc.Reconcile(ctx, dbreconcile.NodePoolKey(poolID))
@@ -627,8 +617,7 @@ func TestUnit_NodePoolControllerReconcileCAPIInfraTemplateChange(t *testing.T) {
 		return ns.ID == newNodeSetID && ns.DesiredCount == 2
 	})).Return(updatedNewSet, nil)
 
-	profilesDir := setupProfilesDir(t, "test-config-profile")
-	npc := nodepool.NewController(config.Config{ProfilesDir: profilesDir}, slog.Default(), dbwrapper.New(mockDB, slog.Default()))
+	npc := nodepool.NewController(config.Config{}, slog.Default(), dbwrapper.New(mockDB, slog.Default()))
 	mockDB.GetTx = func() db.Tx { return mockTx }
 
 	_, err = npc.Reconcile(ctx, dbreconcile.NodePoolKey(poolID))

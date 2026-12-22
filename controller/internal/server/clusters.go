@@ -1136,6 +1136,15 @@ func (s *clusterService) applyClusterControlPlaneConfigUpdate(ctx context.Contex
 	if err := applyControlPlaneExtraArgsUpdate(cluster.ControlPlaneConfig.ControlPlaneConfigSpec, &controlPlaneConfigSpec, req); err != nil {
 		return err
 	}
+	if req.HostCustomization != nil {
+		if cluster.IsAdopted() {
+			return newBadRequestErrorf("cannot change controlPlaneConfig.hostCustomization on an adopted control plane: NVKE does not bootstrap its nodes")
+		}
+		controlPlaneConfigSpec.HostCustomization = dbHostCustomizationFromAPI(req.HostCustomization)
+		if err := validateHostCustomization(controlPlaneConfigSpec.HostCustomization, cluster.HasManagedKubeVIP()); err != nil {
+			return newBadRequestErrorf("controlPlaneConfig.%s", err)
+		}
+	}
 
 	// A PATCH must not clear a required field or persist a spec that create would
 	// reject (Forge instanceTypePreference/release or the CAPI
@@ -1510,6 +1519,7 @@ func apiControlPlaneConfigFromDB(cfg db.ControlPlaneConfig) *api.ControlPlaneCon
 		ControllerManager:           apiComponentConfigFromDB(cfg.ControllerManagerExtraArgs),
 		Scheduler:                   apiComponentConfigFromDB(cfg.SchedulerExtraArgs),
 		LoadBalancer:                apiLoadBalancerFromDB(cfg.LoadBalancer),
+		HostCustomization:           apiHostCustomizationFromDB(cfg.HostCustomization),
 	}
 }
 

@@ -41,7 +41,7 @@ func provisionCAPINodeTestWorkflow(ctx workflow.Context, nodeID uuid.UUID) error
 
 // setupLabelNodeEnv builds a focused test env that registers the real DB
 // activities labelNode needs and a capturing mock for LabelNode.
-func setupLabelNodeEnv(t *testing.T, database db.DB, profilesDir string) (
+func setupLabelNodeEnv(t *testing.T, database db.DB) (
 	env *testsuite.TestWorkflowEnvironment,
 	captured *activities.LabelNodeInput,
 	called *bool,
@@ -52,7 +52,7 @@ func setupLabelNodeEnv(t *testing.T, database db.DB, profilesDir string) (
 	env = testSuite.NewTestWorkflowEnvironment()
 	env.SetWorkerOptions(worker.Options{DeadlockDetectionTimeout: 5 * time.Second})
 
-	a := activities.NewActivities(config.Config{ProfilesDir: profilesDir}, database, nil, nil, "", nil, "")
+	a := activities.NewActivities(config.Config{}, database, nil, nil, "", nil, "")
 
 	env.RegisterActivity(a.GetNode)
 	env.RegisterActivity(a.GetClusterForNode)
@@ -114,7 +114,7 @@ func TestLabelNode(t *testing.T) {
 				t.Helper()
 
 				database, res := setupTestDB(t, seedOpts{forgeMachineID: "machine-abc123"})
-				env, captured, called := setupLabelNodeEnv(t, database, res.profilesDir)
+				env, captured, called := setupLabelNodeEnv(t, database)
 				return labelNodeEnv{env: env, captured: captured, called: called, nodeID: res.nodeID}
 			},
 			wantCalled: true,
@@ -154,7 +154,7 @@ func TestLabelNode(t *testing.T) {
 				t.Helper()
 
 				database, res := setupTestDB(t, seedOpts{forgeMachineID: ""})
-				env, captured, called := setupLabelNodeEnv(t, database, res.profilesDir)
+				env, captured, called := setupLabelNodeEnv(t, database)
 				return labelNodeEnv{env: env, captured: captured, called: called, nodeID: res.nodeID}
 			},
 			wantCalled: false,
@@ -443,9 +443,6 @@ func TestUnit_ProvisionNodeCoreSetup(t *testing.T) {
 			} else {
 				require.NoError(t, env.GetWorkflowError())
 			}
-			// Any profile, runbook or reboot dispatch is unexpected in this environment.
-			env.AssertNotCalled(t, "GetNodeConfigProfile", mock.Anything, mock.Anything)
-			env.AssertNotCalled(t, "ExecuteNodeRunbookHook", mock.Anything, mock.Anything)
 			env.AssertExpectations(t)
 		})
 	}
@@ -516,8 +513,6 @@ func TestUnit_JoinProvisionedNodeCoreSetup(t *testing.T) {
 			})
 
 			require.NoError(t, env.GetWorkflowError())
-			env.AssertNotCalled(t, "GetNodeConfigProfile", mock.Anything, mock.Anything)
-			env.AssertNotCalled(t, "ExecuteNodeRunbookHook", mock.Anything, mock.Anything)
 			if params.alreadyJoined {
 				env.AssertNotCalled(t, "KubeadmJoin", mock.Anything, mock.Anything)
 				env.AssertNotCalled(t, "KubeadmReset", mock.Anything, mock.Anything)

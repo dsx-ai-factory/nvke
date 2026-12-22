@@ -272,7 +272,7 @@ write it (see [SPIRE with NICo nodes](docs/sitespec.md#spire-with-nico-nodes)). 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `NVKECTL_SPIFFE_TRUST_DOMAIN` | `<cluster>.nke.local` | Trust domain for the identities issued; the controller stack install defaults to the same value for the default cluster name |
+| `NVKECTL_SPIFFE_TRUST_DOMAIN` | `<clusterName>.nvke.local` | Overrides `spire.trustDomain`. Unset, the site spec's value applies, or `<clusterName>.nvke.local` when that is unset too; the controller stack install uses the same value |
 | `NVKECTL_SPIRE_EXTERNAL_ADDRESS` | unset | Overrides `spire.externalAddress`: the address nodes created by CAPNICo use to reach the bootstrap SPIRE server on NodePort 30081. Required with `infra.provider: nico` unless `--disable-mtls`, and rejected with `provisioned`. |
 | `NVKECTL_SPIRE_CA_CERT_FILE` | unset | Certificate of a CA for SPIRE to chain its own to, so a node given that certificate when it was provisioned verifies the server on first contact. Set with `NVKECTL_SPIRE_CA_KEY_FILE` and `spire.upstreamCA: true` in the site spec; without them, SPIRE is self-signed. |
 | `NVKECTL_SPIRE_CA_KEY_FILE` | unset | Private key of that CA. Set with `NVKECTL_SPIRE_CA_CERT_FILE`. |
@@ -342,21 +342,20 @@ registries (`NVKECTL_BOOTSTRAP_DOCKERHUB_MIRROR` covers Docker Hub), and
 ## When a bootstrap fails
 
 `bootstrap site` removes the ephemeral Kind cluster on every exit path except
-these: `--keep-bootstrap-cluster`; a failure after CWE has accepted the site
+these: `--keep-bootstrap-cluster`; and a failure after CWE has accepted the site
 cluster, or with `nico` a create request that got no answer, so CWE may have
 accepted it, when the cluster is retained for recovery and the error says what to do
 next (the `KIND_EXPERIMENTAL_PROVIDER=nerdctl kind delete cluster` command, preceded
 with `nico`, for a failure before every control-plane node joined, by the steps that
 release the NICo instances CAPNICo allocated, and, after they joined, by saying to
 delete only the Kind cluster, because the site cluster is working; or, when the etcd
-encryption key was not saved, the command that saves it first);
-and a `kind create cluster` that succeeded but whose kubeconfig export or mirror
-configuration failed, which is left for you to delete. In the ordinary failure
+encryption key was not saved, the command that saves it first). In the ordinary failure
 case, then, by the time the error reaches you there is nothing left to ask. To
 keep the evidence, a failed run collects a `kubectl cluster-info dump` — every
 namespace's objects and pod logs — plus the events, object state and helm
 releases that explain a pod which never started, and writes it out *before* the
-teardown.
+teardown. A run that fails before the Kind cluster is ready to use writes the
+node container's report, `bootstrap-cluster-create-failure.txt`, instead.
 
 It lands in `cluster-diagnostics/`, overridable with `--diagnostics-dir` or
 `NVKECTL_BOOTSTRAP_DIAGNOSTICS_DIR`. A successful run writes nothing. CI uploads

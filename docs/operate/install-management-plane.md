@@ -219,6 +219,7 @@ The controller chart admits the NVKE API only from pods in the management cluste
 
 Changing a management plane setting later, such as API authentication, telemetry or the controller image, means running the same `deploy/nvke-deploy.sh install` command again. Each item is upgraded in place. To change the controller or profile image, stage the new build on every node under a new tag first, as in [Stage the controller images](#stage-the-controller-images-on-the-management-nodes), then name the new tag in the stack config.
 
+- Keep the trust domain the nodes carry. Run `nvkectl inspect sitespec ../sitespec.yaml` and read `SITE_TRUST_DOMAIN`. If it differs from the nodes' trust domain, set `spire.trustDomain` in the site spec to the nodes' value before you install, or the nodes fail attestation. A site spec without `spire.trustDomain` uses `<clusterName>.nvke.local`, and `NVKECTL_SPIFFE_TRUST_DOMAIN` overrides the site spec.
 - Export the same `NVKECTL_*` values, including the same `NVKECTL_DATABASE_PASSWORD`.
 - Pass the same flags, and every `--values-for <ITEM>=<FILE>` you used before. A file you leave out stops applying, so a later install without `--values-for controller=<FILE>` turns off the settings that file carried.
 

@@ -246,6 +246,10 @@ func TestClusterService_CreateCluster(t *testing.T) {
 	clusterID := uuid.MustParse("550e8400-e29b-41d4-a716-446655440000")
 	// Use a real orgID from the tenant list so findTenantByOrgID works
 	orgID := testOrgID
+	kubeVIPManifestConfig := nicoCreateControlPlaneConfig(1, false)
+	kubeVIPManifestConfig.HostCustomization = &api.HostCustomization{PreBootstrap: &api.HostCustomizationStep{
+		Files: []api.HostCustomizationFile{{Path: "/etc/kubernetes/manifests/kube-vip.yaml", Content: "x", Owner: "root:root", Permissions: "0644"}},
+	}}
 	tests := []struct {
 		name                  string
 		request               api.CreateClusterRequest
@@ -278,7 +282,6 @@ func TestClusterService_CreateCluster(t *testing.T) {
 							InstanceTypeID: uuid.MustParse("550e8400-e29b-41d4-a716-446655440004"),
 							SSHKeyGroupIDs: &[]uuid.UUID{uuid.MustParse("550e8400-e29b-41d4-a716-446655440004")},
 							Release:        "ubuntu",
-							ConfigProfile:  "default",
 						},
 						NodeLabels:         map[string]string{"label1": "value1", "label2": "value2"},
 						MachineAnnotations: map[string]string{"example.com/profiles": "gpu,network"},
@@ -353,7 +356,6 @@ func TestClusterService_CreateCluster(t *testing.T) {
 							InstanceTypeID: uuid.MustParse("550e8400-e29b-41d4-a716-446655440004"),
 							SSHKeyGroupIDs: &[]uuid.UUID{uuid.MustParse("550e8400-e29b-41d4-a716-446655440004")},
 							Release:        "ubuntu",
-							ConfigProfile:  "default",
 						},
 						NodeLabels:       map[string]string{"label1": "value1", "label2": "value2"},
 						NodeTaints:       []api.NodeTaint{{Key: "nvidia.com/dedicated", Value: "gpu", Effect: api.NodeTaintEffectNoSchedule}},
@@ -488,6 +490,32 @@ func TestClusterService_CreateCluster(t *testing.T) {
 					return ok && m["clusterID"] == clusterID
 				})).Return(db.WorkflowOutbox{}, nil)
 				expectControlPlaneConfigCreateWithLoadBalancer(tx, clusterID, &db.LoadBalancer{FirstMachineIP: &db.FirstMachineIPLoadBalancer{}})
+			},
+			responseStatus: http.StatusCreated,
+		},
+		{
+			name: "hostCustomization may provide the kube-vip manifest when NVKE does not run kube-vip",
+			request: api.CreateClusterRequest{
+				Name:                          "test-cluster-host-customization",
+				Nico:                          nicoClusterProvider(siteID, uuid.MustParse("550e8400-e29b-41d4-a716-446655440002")),
+				CniPlugin:                     "calico",
+				ControlPlaneKubernetesVersion: "1.29.0",
+				ControlPlaneConfig:            kubeVIPManifestConfig,
+				NodePools:                     &[]api.NodePoolCreateConfig{},
+			},
+			setupMockCalls: func(tx *mockTx) {
+				tx.On("CreateCluster", mock.Anything, mock.MatchedBy(func(c *db.Cluster) bool {
+					return c.Name == "test-cluster-host-customization"
+				})).Return(forgeDBCluster(db.Cluster{
+					ID:   clusterID,
+					Name: "test-cluster-host-customization",
+					Nico: &db.NicoClusterProvider{OrgID: orgID, SiteID: siteID},
+				}), nil)
+				tx.On("CreateWorkflowOutboxEntry", mock.Anything, "ProvisionCluster", mock.Anything, mock.MatchedBy(func(input interface{}) bool {
+					m, ok := input.(map[string]interface{})
+					return ok && m["clusterID"] == clusterID
+				})).Return(db.WorkflowOutbox{}, nil)
+				expectControlPlaneConfigCreate(tx, clusterID)
 			},
 			responseStatus: http.StatusCreated,
 		},
@@ -2409,6 +2437,55 @@ func TestClusterService_CreateClusterRejectsExtraArgsBeforeTransaction(t *testin
 			badRequest, ok := resp.(api.CreateCluster400JSONResponse)
 			require.True(t, ok, "expected CreateCluster400JSONResponse, got %T", resp)
 			assert.Equal(t, tt.wantErr, badRequest.Message)
+			mockDB.AssertNotCalled(t, "RunInTx", mock.Anything, mock.Anything)
+		})
+	}
+}
+
+func TestClusterService_CreateClusterRejectsHostCustomization(t *testing.T) {
+	file := func(path string) api.HostCustomizationFile {
+		return api.HostCustomizationFile{Path: path, Content: "x", Owner: "root:root", Permissions: "0644"}
+	}
+
+	tests := []struct {
+		name    string
+		vip     string
+		step    api.HostCustomizationStep
+		wantErr string
+	}{
+		{
+			name:    "a SPIRE path",
+			step:    api.HostCustomizationStep{Files: []api.HostCustomizationFile{file("/etc/spire-agent/agent.conf")}},
+			wantErr: "controlPlaneConfig.hostCustomization.preBootstrap.files[0]",
+		},
+		{
+			name:    "the kube-vip manifest while NVKE runs kube-vip",
+			vip:     "172.31.0.10",
+			step:    api.HostCustomizationStep{Files: []api.HostCustomizationFile{file("/etc/kubernetes/manifests/kube-vip.yaml")}},
+			wantErr: "controlPlaneConfig.hostCustomization.preBootstrap.files[0]",
+		},
+		{
+			name:    "a blank command",
+			step:    api.HostCustomizationStep{Commands: []string{" "}},
+			wantErr: "commands[0] must not be blank",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockDB := &mockDB{}
+			svc := server.NewClusterService(discardLogger(), mockDB, nil, config.TeleportConfig{}, false, nil, false, "")
+			req := baseNicoClusterCreateRequest()
+			req.CniPlugin = api.CreateClusterRequestCniPluginOvnKubernetes
+			req.ControlPlaneVIP = tt.vip
+			req.ControlPlaneConfig.HostCustomization = &api.HostCustomization{PreBootstrap: &tt.step}
+
+			resp, err := svc.CreateCluster(context.Background(), api.CreateClusterRequestObject{Body: req})
+
+			require.NoError(t, err)
+			badRequest, ok := resp.(api.CreateCluster400JSONResponse)
+			require.True(t, ok, "expected CreateCluster400JSONResponse, got %T", resp)
+			assert.Contains(t, badRequest.Message, tt.wantErr)
 			mockDB.AssertNotCalled(t, "RunInTx", mock.Anything, mock.Anything)
 		})
 	}

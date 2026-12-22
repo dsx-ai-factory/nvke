@@ -33,8 +33,24 @@ SPIRE JWT-SVIDs either way, and the mount trusts one issuer. It writes to
 | `root-ca.crt` | The root certificate |
 | `root-ca.sha384` | The SHA-384 of the root certificate's DER, in hex |
 
+The provider also turns on the controller's `pki` settings and points them at
+this server: `pki.vault.address` is OpenBao at the site-controller VIP,
+`pki.vault.namespace` is `nvke`, and `pki.vault.caBundle`, `pki.rootIssuerID` and
+`pki.rootCertSHA384` are read with `--set-file` from `ca.crt`,
+`root-issuer-id` and `root-ca.sha384` above. The controller logs in with its
+SPIRE JWT-SVID, with or without the `dsx-identity-exchange` provider, and
+`pki.controllerLogin.exchangeURL` stays empty. The node agents must log in with
+SPIRE JWT-SVIDs too: with `dsx-imds-attestation` and `dsx-identity-exchange`
+together, set `dsx_imds_tls_jwt` to `false`, or Tilt stops with an error. The `nvke-controller` resource waits for `openbao-setup`, and redeploys when
+one of those three files changes; `openbao-setup` rewrites a file only when its
+content changes. Clusters created with
+`certificateAuthorities: {signer: vault}` then have their CAs signed by the
+root in this server.
+
 Dev mode keeps everything in memory. After the OpenBao pod restarts, trigger
 `openbao-setup` again: it creates a new root, so the issuer ID and the
-fingerprint change.
+fingerprint change, and the controller is redeployed with them. A cluster
+created under the old root keeps it, and that root is gone.
 
-Nothing points the controller at this server yet.
+The e2e entries labelled `external-pki`, and the `external-pki-outage` spec,
+need this provider; see [test/e2e/README.md](../../../test/e2e/README.md#external-pki).

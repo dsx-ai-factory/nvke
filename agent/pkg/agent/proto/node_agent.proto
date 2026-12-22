@@ -362,6 +362,24 @@ service NodeAgent {
   //                        malformed flag op).
   rpc PatchAPIServerManifest(PatchAPIServerManifestRequest) returns (PatchAPIServerManifestResponse) {}
 
+  // ContainNode forcibly takes this node's Kubernetes components out of service,
+  // for a leaked cluster CA key. It sacrifices availability on purpose: no drain,
+  // no graceful shutdown, no readiness gate.
+  //
+  // Every node: the kubelet is masked, so a reboot or any restart of the unit
+  // cannot bring it back, and then killed. Control-plane nodes, and a node whose
+  // role is not recorded, also kill the kube-apiserver and etcd containers through
+  // the CRI. The kubelet goes first so nothing restarts the static pods.
+  //
+  // It does not take the static-pod mutation lock, so it never queues behind a
+  // graceful shutdown, defragmentation or certificate renewal. It is idempotent:
+  // each step is judged by the state it leaves, not by a command's exit status.
+  //
+  // Two-lane contract: whether the node is contained, and what each step found,
+  // ride on the response with a NIL gRPC error, so a partial containment is not
+  // mistaken for success. A gRPC error means the request could not be attempted.
+  rpc ContainNode(ContainNodeRequest) returns (ContainNodeResponse) {}
+
   // BeginSharedMaterialReceive creates a one-time key on a joining
   // control-plane node for cluster_id, replacing any pending key, and returns
   // its public half. The node records cluster_id, and InstallSharedMaterial
@@ -552,6 +570,11 @@ message KubeadmInitRequest {
   // requires it: the node pins it, and ExportSharedMaterial then serves only
   // requests for it.
   string cluster_id = 26;
+  // Shell commands run as root, in order, after files are written and before
+  // kubeadm init. A command that fails stops the run, kubeadm does not run and
+  // the status is set to error. Commands must be idempotent because they may be
+  // re-executed during provisioning retries.
+  repeated string pre_kubeadm_commands = 27;
 }
 
 message KubeadmInitStatusRequest {}
@@ -573,6 +596,12 @@ message KubeadmJoinRequest {
   string certificate_key = 4;
   repeated File files = 5;
   string api_encryption_key_name = 6;
+  // Shell commands run as root, in order, after files are written and before
+  // kubeadm join. A command that fails stops the run, kubeadm does not run and
+  // the status is set to error. Commands must be idempotent because they may be
+  // re-executed during provisioning retries. This is only supported when joining
+  // a control-plane node.
+  repeated string pre_kubeadm_commands = 7;
 }
 
 message KubeadmJoinStatusRequest {}
@@ -1598,4 +1627,28 @@ message GetKubeadmJoinCommandRequest {}
 message GetKubeadmJoinCommandResponse {
   // kubeadm join <endpoint> --token <token> --discovery-token-ca-cert-hash <hash>
   string join_command = 1;
+}
+
+message ContainNodeRequest {
+  // Who asked, and why. Both go to the agent's audit log before it acts. Neither is
+  // an authorization decision: the caller is already authenticated by mTLS.
+  string requested_by = 1;
+  string reason = 2;
+}
+
+message ContainNodeResponse {
+  // True only when every step was verified. False means the node may still be
+  // serving; treat it as not contained.
+  bool contained = 1;
+  // One entry per step, in the order the agent ran them.
+  repeated ContainNodeStep steps = 2;
+}
+
+message ContainNodeStep {
+  // "kubelet", "kube-apiserver" or "etcd".
+  string name = 1;
+  // True when the state the step is meant to leave was verified.
+  bool verified = 2;
+  // What the step found when it could not verify; empty when verified.
+  string detail = 3;
 }

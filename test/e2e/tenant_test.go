@@ -96,6 +96,8 @@ type tenantTest struct {
 	toleratedUnreadyWorkers map[string]bool
 	// replacements counts the node-pool nodes the controller replaces, from the create on, when -e2e.node-provisioning-timeout is set.
 	replacements nodeReplacements
+	// Retained through later specs; removed only after the tenant is deleted.
+	controlPlaneRolloutRelease client.Object
 }
 
 var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
@@ -127,10 +129,10 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 		options:  nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
 		validate: validations{provisioningOnly: true, mokkaGPU: true, cisBenchmark: true, loadBalancerKubeVIP: true},
 	}),
-	Entry("CAPD", Ordered, ContinueOnFailure, Label("capd", "happy-path", "kube-vip-route-withdrawal", "cert-renewal"), testSpec{
+	Entry("CAPD", Ordered, ContinueOnFailure, Label("capd", "happy-path", "kube-vip-route-withdrawal", "cert-renewal", "host-customization"), testSpec{
 		buildSpec: capdSpec,
 		shape: clusterShape{
-			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3, HostCustomization: hostCustomizationFixture()},
 			workerPools:        []nvke.NodePoolSpec{{DesiredNodeCount: 1}},
 		},
 		options: nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
@@ -143,6 +145,8 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 			nodePoolCascade: true, nodeReplacement: true,
 			manualScaleDown: true, clusterConfig: true,
 			kubeVipRouteWithdrawal: true,
+			// With three control-plane nodes, we are testing host customization for init and join
+			hostCustomization: true,
 		},
 	}),
 	// The CLI row: the same CAPD lifecycle as the rows above, driven through the
@@ -188,6 +192,39 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1},
 		},
 		options: nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
+	}),
+	// External PKI (#2566): the cluster's CAs are intermediates the root in
+	// OpenBao signs. Both rows need the openbao Tilt provider, which turns pki
+	// on in the controller, so neither carries "capd": the CAPD deploy-path runs
+	// have no OpenBao. "external-pki" selects both, and the CAPD external PKI
+	// E2E workflow runs them; a run can leave the three-node row out with
+	// !external-pki-ha.
+	Entry("CAPD with external PKI", Ordered, ContinueOnFailure, Serial, Label("external-pki"), testSpec{
+		buildSpec: capdSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1},
+			certificateSigner:  api.CertificateAuthoritySignerVault,
+		},
+		options:  nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{provisioningOnly: true, externalPKI: true},
+	}),
+	Entry("CAPD without external PKI on a PKI-enabled site", Ordered, ContinueOnFailure, Serial, Label("external-pki"), testSpec{
+		buildSpec: capdSpec,
+		shape:     clusterShape{controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 1}},
+		options:   nvke.Options{Provision: 10 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
+		validate:  validations{provisioningOnly: true, defaultPKI: true},
+	}),
+	// Three control-plane nodes, so two of them join: kubeadm's upload-certs has
+	// to carry the first node's intermediates to them rather than either joining
+	// node minting its own.
+	Entry("CAPD HA with external PKI", Ordered, ContinueOnFailure, Serial, Label("external-pki", "external-pki-ha"), testSpec{
+		buildSpec: capdSpec,
+		shape: clusterShape{
+			controlPlaneConfig: &nvke.ControlPlaneConfigSpec{DesiredCount: 3},
+			certificateSigner:  api.CertificateAuthoritySignerVault,
+		},
+		options:  nvke.Options{Provision: 15 * time.Minute, Delete: 5 * time.Minute, Poll: 5 * time.Second},
+		validate: validations{provisioningOnly: true, externalPKI: true},
 	}),
 	// Opt-in via the "cp-controller" label: it exercises cluster-level
 	// control-plane-controller provisioning (no control-plane node pool) and its
@@ -725,6 +762,12 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 				validateOIDCPostCreate(&test)
 			}
 			validateNodeReadinessPostCreate(&test, provision)
+			if spec.validate.externalPKI {
+				validateExternalPKIPostCreate(&test)
+			}
+			if spec.validate.defaultPKI {
+				validateDefaultPKIPostCreate(&test)
+			}
 			if spec.validate.cisBenchmark {
 				validateCISBenchmark(&test, "after creation")
 			}
@@ -755,6 +798,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			}
 			if spec.validate.csrApproval {
 				validateKubeletServingCSRApproval(&test)
+			}
+			if spec.validate.hostCustomization {
+				validateHostCustomization(&test)
 			}
 			if spec.validate.etcdEncryption {
 				validateEtcdEncryption(&test)
@@ -909,6 +955,9 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			if spec.validate.etcdEncryption {
 				validateEtcdEncryptionPostDelete(&test)
 			}
+			if spec.validate.externalPKI {
+				validateExternalPKIPostDelete(&test)
+			}
 		})
 
 		AfterAll(func(ctx context.Context) {
@@ -976,6 +1025,13 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 					"cluster", test.cluster.ID)
 			default:
 				deleted = test.deleteClusterAndWait(ctx, &deleteAccepted)
+			}
+			if test.controlPlaneRolloutRelease != nil {
+				if deleted {
+					Expect(client.IgnoreNotFound(test.k8sClient.Delete(ctx, test.controlPlaneRolloutRelease))).To(Succeed())
+				} else {
+					GinkgoLogr.Info("retaining rollout release while its tenant remains", "release", test.controlPlaneRolloutRelease.GetName())
+				}
 			}
 			if dir := test.cfg.Lifecycle.NodeKeyDir; keepCluster && dir != "" && test.cluster != nil && test.tenantClients != nil {
 				keepTenantKubeconfig(ctx, &test, dir)
@@ -1089,6 +1145,10 @@ type clusterShape struct {
 	// upgradeTo lists the versions the upgrade moves the control plane to, in
 	// order. When it is empty, the upgrade uses upgradeHops.
 	upgradeTo []string
+	// certificateSigner is the create request's certificateAuthorities.signer.
+	// Empty leaves certificateAuthorities out, so the CAs are self-signed. Only
+	// capdSpec reads it.
+	certificateSigner api.CertificateAuthoritySigner
 }
 
 type validations struct {
@@ -1125,6 +1185,9 @@ type validations struct {
 	// csrApproval rotates a Ready worker's kubelet serving certificate and
 	// verifies that the tenant CSR controller approves and obtains a new one.
 	csrApproval bool
+	// hostCustomization verifies the entry's controlPlaneConfig.hostCustomization
+	// ran on every control-plane node before kubeadm.
+	hostCustomization bool
 	// scale exercises worker node pool scale-up and scale-down.
 	scale bool
 	// bootstrapInputs verifies a control plane and a worker pool built from
@@ -1175,8 +1238,8 @@ type validations struct {
 	// access through the VIP, and the node advertises the VIP route to BGP.
 	loadBalancerKubeVIP bool
 	// controlPlaneControllerRollingUpdate PATCHes the cluster-level
-	// controlPlaneConfig with a new config profile to bump the control-plane
-	// configuration revision and asserts the controller-managed control-plane
+	// controlPlaneConfig release for nico-vms, or the Kubernetes version for other
+	// backends, to bump the control-plane configuration revision and asserts the controller-managed control-plane
 	// nodes are rolled onto new nodes at the same desired count in the controller and the
 	// tenant API. Ordered after controlPlaneControllerUpdate so the control plane
 	// has enough nodes to keep quorum while rolling.
@@ -1207,7 +1270,7 @@ type validations struct {
 	// instanceTypePreference, which only the nico-vms control-plane provider
 	// carries, so only that entry sets it. The spec carries the "rebalance" label,
 	// which is in no CI lane, so it runs only when selected. Ordered after
-	// controlPlaneControllerUpdate so the control plane is already at three nodes,
+	// controlPlaneControllerRollingUpdate so the control plane is already at three nodes,
 	// which the quorum floor requires for the shed.
 	controlPlaneControllerRebalance bool
 	// controlPlaneNodeLabels asserts the control plane's configured node labels
@@ -1232,6 +1295,14 @@ type validations struct {
 	// again. The entry must run with ContinueOnFailure, so that the mode is
 	// restored when the scan does not report the change.
 	cisBenchmarkDrift bool
+	// externalPKI asserts a cluster created with certificateAuthorities.signer
+	// vault: every control-plane node's CAs are intermediates of the root in the
+	// openbao provider's OpenBao and its trust files hold nothing else, OpenSSL
+	// verifies the API server only with partial-chain trust, and the cluster's
+	// Vault role and policy exist while it does and are gone after it is
+	// deleted. See external_pki_test.go.
+	externalPKI bool
+	defaultPKI  bool
 }
 
 // managementCluster is the cluster the controller runs on, which a tenant test reaches
@@ -1405,6 +1476,7 @@ func (t *tenantTest) initCluster(ctx context.Context, b testSpec) {
 	// flag goes through `nvkectl create cluster`. validateNvkectlPostCreate checks it.
 	t.spec.EnableCPNodeRecycling = b.createVia == clientNvkectl
 	Expect(validateCAPDFailureDomainReuse(t.spec, b.validate.controlPlaneController, t.cfg.Lifecycle.ReuseCluster)).To(Succeed())
+	Expect(validateExternalPKIReuse(b.validate.externalPKI || b.validate.defaultPKI, t.cfg.Lifecycle.ReuseCluster)).To(Succeed())
 	if b.validate.controlPlaneController && t.spec.Backend == nvke.BackendCAPD {
 		Expect(t.spec.CAPDFailureDomains).NotTo(BeEmpty(), "CAPD control-plane-controller rows must advertise failure domains")
 	}
@@ -1690,6 +1762,10 @@ func nicoVMSControlPlaneConfig(cfg *nvke.ControlPlaneConfigSpec) *nvke.ControlPl
 
 // capdSpec builds a CAPD topology with the requested cluster shape.
 func capdSpec(cfg config.Config, name string, shape clusterShape) nvke.ClusterSpec {
+	var authorities *api.CertificateAuthorities
+	if shape.certificateSigner != "" {
+		authorities = &api.CertificateAuthorities{Signer: shape.certificateSigner}
+	}
 	return nvke.ClusterSpec{
 		Name:              name,
 		Backend:           nvke.BackendCAPD,
@@ -1702,7 +1778,8 @@ func capdSpec(cfg config.Config, name string, shape clusterShape) nvke.ClusterSp
 			ControlPlaneVIP: shape.controlPlaneVIP,
 			Config:          capdControlPlaneConfig(shape.controlPlaneConfig),
 		},
-		Workers: capdNodePoolSpecs(shape.workerPools, "worker", "w"),
+		Workers:                capdNodePoolSpecs(shape.workerPools, "worker", "w"),
+		CertificateAuthorities: authorities,
 	}
 }
 
@@ -2248,7 +2325,6 @@ const (
 	nicoVMSPreferredInstanceID = "a1b2c3d4-0005-4000-8000-000000000006"
 	nicoVMSSSHKeyGroupID       = "a1b2c3d4-0006-4000-8000-000000000001"
 	nicoVMSCPConfigProfile     = "nico-vms-cp"
-	nicoVMSWConfigProfile      = "nico-vms-worker"
 	nicoVMSControlPlaneVIP     = "172.31.0.10"
 )
 
@@ -2301,7 +2377,7 @@ func nicoVMSSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterS
 			EtcdEncrypted:   shape.etcdEncrypted,
 			Config:          nicoVMSControlPlaneConfig(shape.controlPlaneConfig),
 		},
-		Workers: nicoVMSNodePoolSpecs(shape.workerPools, "worker", "w", nicoVMSRelease, nicoVMSWConfigProfile),
+		Workers: nicoVMSNodePoolSpecs(shape.workerPools, "worker", "w", nicoVMSRelease),
 	}
 	if shape.bootstrapInputs {
 		withNicoVMSBootstrapInputs(&spec)
@@ -2309,15 +2385,15 @@ func nicoVMSSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterS
 	return spec
 }
 
-func nicoVMSNodePoolSpecs(pools []nvke.NodePoolSpec, defaultName, defaultNodeNamePrefix, defaultRelease, defaultConfigProfile string) []nvke.NodePoolSpec {
+func nicoVMSNodePoolSpecs(pools []nvke.NodePoolSpec, defaultName, defaultNodeNamePrefix, defaultRelease string) []nvke.NodePoolSpec {
 	out := make([]nvke.NodePoolSpec, 0, len(pools))
 	for _, pool := range pools {
-		out = append(out, nicoVMSNodePoolSpec(pool, defaultName, defaultNodeNamePrefix, defaultRelease, defaultConfigProfile))
+		out = append(out, nicoVMSNodePoolSpec(pool, defaultName, defaultNodeNamePrefix, defaultRelease))
 	}
 	return out
 }
 
-func nicoVMSNodePoolSpec(pool nvke.NodePoolSpec, defaultName, defaultNodeNamePrefix, defaultRelease, defaultConfigProfile string) nvke.NodePoolSpec {
+func nicoVMSNodePoolSpec(pool nvke.NodePoolSpec, defaultName, defaultNodeNamePrefix, defaultRelease string) nvke.NodePoolSpec {
 	return nvke.NodePoolSpec{
 		Name:                  cmp.Or(pool.Name, defaultName),
 		NodeNamePrefix:        cmp.Or(pool.NodeNamePrefix, defaultNodeNamePrefix),
@@ -2328,7 +2404,6 @@ func nicoVMSNodePoolSpec(pool nvke.NodePoolSpec, defaultName, defaultNodeNamePre
 		VpcPrefixIDs:          defaultStrings(pool.VpcPrefixIDs, nicoVMSVpcPrefixID),
 		SSHKeyGroupIDs:        defaultStrings(pool.SSHKeyGroupIDs, nicoVMSSSHKeyGroupID),
 		Release:               cmp.Or(pool.Release, defaultRelease),
-		ConfigProfile:         cmp.Or(pool.ConfigProfile, defaultConfigProfile),
 		DiskSelectionStrategy: cmp.Or(pool.DiskSelectionStrategy, "smallest"),
 	}
 }
