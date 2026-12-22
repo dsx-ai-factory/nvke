@@ -158,10 +158,16 @@ build {
     ]
   }
 
-  # Image tests that provision.sh runs against the image it builds (#2206).
+  # Image tests that provision.sh runs against the image it builds: the snapshot
+  # test of #2206, and the suite-origin test of #2213 for INSTALL_FROM_SUITE=1.
   provisioner "file" {
     source      = "${local.project_root}/image-tests/test_ubuntu_snapshot.py"
     destination = "/var/tmp/test_ubuntu_snapshot.py"
+  }
+
+  provisioner "file" {
+    source      = "${local.project_root}/image-tests/test_suite_origin.py"
+    destination = "/var/tmp/test_suite_origin.py"
   }
 
   provisioner "shell" {

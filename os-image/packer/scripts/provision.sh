@@ -165,6 +165,17 @@ while True:
         time.sleep(0.2)
 print(uri)
 ' "${SRC}/nvke-build-source.port" "${SRC}/nvke-build-source.log")
+# BEGIN nvke-ubuntu-sources
+# INSTALL_FROM_SUITE=1: the installer installed Ubuntu from the snapshot or the
+# archive and wrote that source into the image. From here the suite is the only
+# origin (#2213): remove every apt source but the catalog's, before apt reads
+# anything, so no install below can resolve from Ubuntu and no node carries an
+# Ubuntu source. INSTALL_FROM_SUITE=0 keeps them, as it did before.
+if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
+  sudo rm -f /etc/apt/sources.list
+  sudo find /etc/apt/sources.list.d -mindepth 1 -maxdepth 1 ! -name nke-local.list -delete
+fi
+# END nvke-ubuntu-sources
 printf 'deb [signed-by=/usr/share/keyrings/nvke-archive-keyring.gpg] %s %s main\n' \
   "${nvke_build_source_uri}" "${nvke_suite}" >"${SRC}/nvke-build.list"
 sudo install -m 0644 "${SRC}/nvke-build.list" /etc/apt/sources.list.d/nvke-build.list
@@ -490,15 +501,20 @@ sudo apt-get -y --purge autoremove
 sudo apt-get clean
 
 # BEGIN image-tests
-# Image tests: every Ubuntu package came from the snapshot, and every other one
-# from the catalog or the build source (#2206). They read the indexes removed
-# below, and the build source the cleanup below stops. The live archive pins
-# nothing to test against, so an archive build skips them; boot-smoke still
+# Image tests. They read the indexes removed below, and the build source the
+# cleanup below stops.
+# INSTALL_FROM_SUITE=1: apt reads only the suite and the catalog, and every
+# installed package is at a version one of them serves (#2213).
+# INSTALL_FROM_SUITE=0: every Ubuntu package came from the snapshot, and every
+# other one from the catalog or the build source (#2206). The live archive pins
+# nothing to test against, so an archive build skips that test; boot-smoke still
 # checks its sources.
-if [[ "${UBUNTU_SOURCE}" == snapshot ]]; then
+if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
+  NVKE_BUILD_SOURCE_URI="${nvke_build_source_uri}" python3 /var/tmp/test_suite_origin.py
+elif [[ "${UBUNTU_SOURCE}" == snapshot ]]; then
   NVKE_BUILD_SOURCE_URI="${nvke_build_source_uri}" python3 /var/tmp/test_ubuntu_snapshot.py
 fi
-sudo rm -f /var/tmp/test_ubuntu_snapshot.py
+sudo rm -f /var/tmp/test_ubuntu_snapshot.py /var/tmp/test_suite_origin.py
 # END image-tests
 
 # BEGIN nvke-build-source-cleanup

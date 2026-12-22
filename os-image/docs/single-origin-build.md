@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Ubuntu in the suite: one origin for the build
 
-**Status:** draft, for [#2213](https://github.com/dsx-ai-factory/nvke/issues/2213)
+**Status:** draft, for [#2213](https://github.com/dsx-ai-factory/nvke/issues/2213). The image half is implemented behind `INSTALL_FROM_SUITE=1`: provisioning from the suite alone, one Ubuntu-free source in the image, `test_suite_origin.py`. The switch-off path stays until NVKR's switch-over (phase 6 of #2677). The installer still reads the snapshot (option B), and option A is the follow-up.
 **Date:** 2026-12-15
 
 #2213 makes the build's signed suite its only apt source, and the image's only

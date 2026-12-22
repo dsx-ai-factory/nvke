@@ -269,8 +269,9 @@ func writeFile(t *testing.T, p, content string) {
 // own options and SRC, and a sudo that runs its arguments, since the tool
 // images have no sudo and the tests run as root. provision.sh defaults
 // INSTALL_FROM_SUITE on at its top, which the blocks do not include, so the
-// prelude names the value: these tests exercise the per-package path, which
-// stays until #2213 removes it.
+// prelude names the value: most tests exercise the per-package path, which
+// stays until NVKR's switch-over (#2677). A test of the switch-on path assigns
+// INSTALL_FROM_SUITE=1 after the prelude.
 const provisionPrelude = `set -euo pipefail
 SRC=` + src + `
 INSTALL_FROM_SUITE=0
