@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# e2e coverage for `nvkectl bootstrap site`, in two suites that share this job's
+# e2e coverage for `nvkectl bootstrap site`, in three suites that share this job's
 # host setup and run side by side:
 #
 #   provisioned   cli/e2e/bootstrap/run.sh, `infra.provider: provisioned`: the
@@ -12,6 +12,10 @@
 #                 (TestE2E_SelfAdopt).
 #   nico          cli/e2e/bootstrap/run-nico.sh, `infra.provider: nico`: CAPNICo
 #                 allocates the machines from nico-sim.
+#   provisioned-bundle
+#                 The provisioned suite with NVKECTL_E2E_SEED_BUNDLE=1: run.sh
+#                 stages a seed bundle and the command deploys the seed stack
+#                 from it. It runs on arm64 only and skips the self-adoption.
 #
 # Separate from the `cli` unit-test lane, which is plain `go test ./...`.
 #
@@ -160,6 +164,10 @@ jobs:
             # VOLUME /var/lib/containerd, and nerdctl put that anonymous
             # volume on the pod's own overlayfs root, where overlay cannot
             # mount an upperdir. Fixed by pinning nerdctl's data root.
+            runner: arc-arm64-vtpm
+          # A suite of its own, on one architecture: the Helmfile pin is for arm64.
+          - arch: arm64
+            suite: provisioned-bundle
             runner: arc-arm64-vtpm
     # A full run takes 12-17 minutes on this pool for either suite, most of it
     # the node image build and the controller's three sequential control-plane
@@ -425,6 +433,34 @@ jobs:
         working-directory: cli
         run: make check-no-docker
 
+      # run.sh stages the seed bundle with yq and nvkectl deploys it with
+      # Helmfile. shasum comes with perl.
+      - name: Set up Helmfile and yq
+        if: matrix.suite == 'provisioned-bundle'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          helmfile_version=$(make --no-print-directory print-HELMFILE_VERSION)
+          helmfile_sha256=$(make --no-print-directory print-HELMFILE_SHA256_LINUX_ARM64)
+          yq_version=$(make --no-print-directory print-YQ_VERSION)
+          yq_sha256=$(make --no-print-directory print-YQ_SHA256_LINUX_ARM64)
+          : "${helmfile_version:?missing HELMFILE_VERSION}" "${helmfile_sha256:?missing HELMFILE_SHA256_LINUX_ARM64}"
+          : "${yq_version:?missing YQ_VERSION}" "${yq_sha256:?missing YQ_SHA256_LINUX_ARM64}"
+          command -v shasum >/dev/null 2>&1 || sudo apt-get install -y perl
+          bin=$(mktemp -d "$RUNNER_TEMP/install-tools.XXXXXXXX")
+          cd "$bin"
+
+          curl -fsSL --retry 8 --retry-all-errors --retry-max-time 240 -o helmfile.tar.gz \
+            "https://github.com/helmfile/helmfile/releases/download/${helmfile_version}/helmfile_${helmfile_version#v}_linux_arm64.tar.gz"
+          printf '%s  helmfile.tar.gz\n' "$helmfile_sha256" | sha256sum -c -
+          tar -xzf helmfile.tar.gz helmfile
+
+          curl -fsSL --retry 8 --retry-all-errors --retry-max-time 240 -o yq \
+            "https://github.com/mikefarah/yq/releases/download/${yq_version}/yq_linux_arm64"
+          printf '%s  yq\n' "$yq_sha256" | sha256sum -c -
+          chmod +x yq
+          echo "$bin" >> "$GITHUB_PATH"
+
       # run.sh scans the bootstrap log and the diagnostics bundle for
       # credentials, on success and on failure, so a change that starts printing
       # a secret turns this lane red. Pinned and checksum-verified, on both
@@ -445,6 +481,18 @@ jobs:
           # still pass, and the check would protect nothing.
           NVKECTL_E2E_REQUIRE_SECRET_SCAN: "1"
           NVKECTL_E2E_SELF_ADOPT: "1"
+        run: sudo -E env "PATH=$PATH" ./e2e/bootstrap/run.sh
+
+      # The provisioned suite with the seed stack from a bundle. No self-adoption:
+      # the provisioned suite covers it.
+      - name: Run nvkectl bootstrap e2e (provisioned, seed bundle)
+        if: matrix.suite == 'provisioned-bundle'
+        working-directory: cli
+        env:
+          NVKECTL_NVKE_CONTROLLER_IMAGE: ${{ env.NVKE_CONTROLLER_IMAGE }}
+          OCI_BIN: nerdctl
+          NVKECTL_E2E_REQUIRE_SECRET_SCAN: "1"
+          NVKECTL_E2E_SEED_BUNDLE: "1"
         run: sudo -E env "PATH=$PATH" ./e2e/bootstrap/run.sh
 
       # Three control-plane nodes, as run.sh builds, so the two suites cover the
