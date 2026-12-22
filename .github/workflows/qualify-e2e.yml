@@ -1006,7 +1006,7 @@ jobs:
       # that has no release to download from.
       - name: Set up ORAS
         if: env.SITE_CLI_REF != ''
-        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
         with:
           version: ${{ steps.oras.outputs.version }}
 
@@ -1642,7 +1642,7 @@ jobs:
       # out for every labelled PR leg.
       - name: Authenticate to GCP (TestGrid)
         if: always() && env.DRY_RUN != 'true' && env.QUALIFY_PUBLISH_TRUSTED == 'true'
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           # dsx-oss-github-<env>/dsx-oss-nvke, not aicr's own pool/provider --
           # testgrid repo's wif-nvke.tf gives nvke its own pool so the
