@@ -62,8 +62,10 @@ properties:
         description: Fill in any literal values in the install manifest, then pin that exact version here.
           The reference to the fully populated install manifest is immutable. For
           file:./path@sha256:<hex>, the path is relative to this file's directory and the
-          digest covers the YAML bytes. For oci://registry/repository@sha256:<hex>, use the OCI
-          manifest digest of the YAML artifact.
+          digest covers the YAML bytes. For oci://registry/repository@sha256:<hex>, the digest is the
+          OCI manifest digest of an artifact with one layer that holds the YAML bytes. An install manifest
+          pinned with oci:// uses oci:// bundle locations. Filling in a literal value changes the YAML bytes.
+          Pin the filled-in file by its path, or publish it again.
         type: string
         anyOf:
           - pattern: '^oci://([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*|\[[0-9A-Fa-f:]+\])(:[0-9]+)?(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)+@sha256:[0-9a-f]{64}$'
