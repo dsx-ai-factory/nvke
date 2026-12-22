@@ -322,7 +322,6 @@ func TestDbNodePoolFromAPI_TeleportDefault(t *testing.T) {
 				SubnetIDs:      []uuid.UUID{uuid.New()},
 				InstanceTypeID: uuid.New(),
 				Release:        "ubuntu",
-				ConfigProfile:  "default",
 			},
 			DesiredNodeCount: 1,
 			TeleportEnabled:  teleport,

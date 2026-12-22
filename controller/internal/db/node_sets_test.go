@@ -117,13 +117,13 @@ func TestNodePoolNeedsNewNodeSet(t *testing.T) {
 			pool.MaxSurge = 1
 			return pool
 		}()},
-		{name: "config profile changed", pool: func() db.NodePool {
+		{name: "legacy config profile ignored", pool: func() db.NodePool {
 			pool := basePool
 			provider := *pool.Nico
 			provider.ConfigProfile = "cfg-v2"
 			pool.Nico = &provider
 			return pool
-		}(), want: true},
+		}()},
 		{name: "nvlink logical partition set", pool: func() db.NodePool {
 			pool := basePool
 			provider := *pool.Nico
@@ -198,7 +198,6 @@ func TestNodePoolMatchesNodeSet(t *testing.T) {
 		change func(*db.NicoNodePoolProvider)
 	}{
 		{"release", func(p *db.NicoNodePoolProvider) { p.Release = "old" }},
-		{"config profile", func(p *db.NicoNodePoolProvider) { p.ConfigProfile = "old" }},
 		{"ipxe script", func(p *db.NicoNodePoolProvider) { p.IpxeScript = "#!ipxe\nboot\n" }},
 		{"bootstrap files", func(p *db.NicoNodePoolProvider) {
 			p.BootstrapFiles = []db.CloudInitFile{{Path: "/etc/example", Content: "old"}}

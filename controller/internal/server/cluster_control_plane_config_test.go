@@ -60,7 +60,6 @@ func validForgeNodePoolCreateConfig(name string) api.NodePoolCreateConfig {
 			SubnetIDs:      []uuid.UUID{uuid.New()},
 			InstanceTypeID: uuid.New(),
 			Release:        "ubuntu",
-			ConfigProfile:  "default",
 		},
 		DesiredNodeCount: 1,
 	}
@@ -773,8 +772,7 @@ func TestCreateNodePool_RejectsControlPlanePoolWhenControllerEnabled(t *testing.
 			Name:           "cp",
 			NodeNamePrefix: "cp",
 			Nico: &api.NicoNodePoolProvider{
-				Release:       "ubuntu",
-				ConfigProfile: "default",
+				Release: "ubuntu",
 			},
 			ControlPlane:     true,
 			DesiredNodeCount: 1,

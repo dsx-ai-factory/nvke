@@ -50,14 +50,13 @@ type NodePoolSpec struct {
 	// SubnetIDs, and SSHKeyGroupIDs; Nico Forge uses the same, with
 	// VpcPrefixIDs in place of SubnetIDs at a site that attaches by prefix;
 	// NICo VMs use InstanceTypeID, VpcPrefixIDs, SSHKeyGroupIDs, and the
-	// profile/disk fields.
+	// release/disk fields.
 	InstanceTypeID        string
 	SubnetIDs             []string
 	VpcPrefixIDs          []string
 	AutoNetwork           bool // a FLAT VPC: NICo attaches the machine, and no subnet or prefix is named
 	SSHKeyGroupIDs        []string
 	Release               string
-	ConfigProfile         string
 	DiskSelectionStrategy string // "smallest" | "largest"
 	// NodeLabels are applied to the pool's nodes at creation by every builder but NICo VMs.
 	NodeLabels map[string]string
@@ -805,7 +804,6 @@ func buildNicoVMSNodePool(spec NodePoolSpec) (api.NodePoolCreateConfig, error) {
 			VpcPrefixIDs:          vpcPrefixIDs,
 			SSHKeyGroupIDs:        &sshKeyGroupIDs,
 			Release:               spec.Release,
-			ConfigProfile:         spec.ConfigProfile,
 			DiskSelectionStrategy: api.DiskSelectionStrategyCreate(spec.DiskSelectionStrategy),
 			IpxeScript:            spec.IpxeScript,
 			BootstrapFiles:        spec.BootstrapFiles,

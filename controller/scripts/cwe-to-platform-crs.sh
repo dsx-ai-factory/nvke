@@ -268,7 +268,6 @@ ${cluster_spec}
         np_prefix=$(echo "$np" | jq -r '.nodeNamePrefix // empty')
         np_instance_type=$(uuid_from_json "$(echo "$np" | jq -c '.nico.instanceTypeID // empty')")
         np_release=$(echo "$np" | jq -r '.nico.release // empty')
-        np_config_profile=$(echo "$np" | jq -r '.nico.configProfile // empty')
         np_desired=$(echo "$np" | jq -r '.desiredNodeCount // 1')
         np_control_plane=$(echo "$np" | jq -r '.controlPlane // false')
         np_node_type="Worker"
@@ -306,9 +305,6 @@ ${cluster_spec}
         np_ib=$(uuid_from_json "$(echo "$np" | jq -c '.nico.infinibandPartitionID // empty')")
         if [[ -n "$np_ib" ]] && [[ "$np_ib" != "null" ]] && [[ "$np_ib" != "$ZERO_UUID" ]]; then
             extra_spec="${extra_spec}  infinibandPartitionID: ${np_ib}"$'\n'
-        fi
-        if [[ -n "$np_config_profile" ]]; then
-            extra_spec="${extra_spec}  configProfile: ${np_config_profile}"$'\n'
         fi
         # Optional CRD fields (match platform CRD defaults when not set)
         extra_spec="${extra_spec}  autoProvisionDisabled: ${np_auto_provision_disabled}"$'\n'

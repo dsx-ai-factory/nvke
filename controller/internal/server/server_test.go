@@ -611,7 +611,7 @@ func TestOpenAPIValidator_CreateRequiresExactlyOneProvider(t *testing.T) {
 			`"apiVersion":"infrastructure.cluster.x-k8s.io/v1beta1",` +
 			`"kind":"DockerMachineTemplate","metadata":{"name":"cp"}}}`
 		poolNico = `"nico":{"instanceTypeID":"550e8400-e29b-41d4-a716-446655440004",` +
-			`"release":"ubuntu","configProfile":"default"}`
+			`"release":"ubuntu"}`
 		poolInfra = `"infra":{"machineTemplate":{"apiVersion":"infrastructure.cluster.x-k8s.io/v1beta1",` +
 			`"kind":"DockerMachineTemplate","metadata":{"name":"worker"}}}`
 	)
@@ -834,7 +834,7 @@ func TestOpenAPIValidator_UpdateNodePool(t *testing.T) {
 	}{
 		{
 			name:         "mutable nested fields are accepted",
-			body:         `{"nico":{"subnetIDs":["550e8400-e29b-41d4-a716-446655440001"],"release":"ubuntu","configProfile":"default"}}`,
+			body:         `{"nico":{"subnetIDs":["550e8400-e29b-41d4-a716-446655440001"],"release":"ubuntu"}}`,
 			expectReject: false,
 		},
 		{
@@ -859,7 +859,7 @@ func TestOpenAPIValidator_UpdateNodePool(t *testing.T) {
 		},
 		{
 			name:         "a full nico object echoed from GET is rejected",
-			body:         `{"nico":{"subnetIDs":[],"vpcPrefixIDs":[],"instanceTypeID":"550e8400-e29b-41d4-a716-446655440002","sshKeyGroupIDs":[],"release":"ubuntu","configProfile":"default"}}`,
+			body:         `{"nico":{"subnetIDs":[],"vpcPrefixIDs":[],"instanceTypeID":"550e8400-e29b-41d4-a716-446655440002","sshKeyGroupIDs":[],"release":"ubuntu"}}`,
 			expectReject: true,
 		},
 	}

@@ -60,21 +60,6 @@ func TestValidateCreateNodePoolRequest_CAPICloudInitInputs(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestValidateCreateNodePoolRequest_CAPIAllowsMissingConfigProfile(t *testing.T) {
-	service := NewNodePoolService(slog.Default(), nil, config.TeleportConfig{}, nil)
-
-	req := &api.CreateNodePoolRequest{
-		Name:             "worker",
-		NodeNamePrefix:   "worker",
-		DesiredNodeCount: 1,
-		Infra: &api.InfraNodePoolProvider{
-			MachineTemplate: map[string]interface{}{"apiVersion": "infrastructure.cluster.x-k8s.io/v1beta1", "kind": "ExampleMachineTemplate"},
-		},
-	}
-	err := service.validateCreateNodePoolRequest(capiCluster(), req)
-	require.NoError(t, err)
-}
-
 func TestValidateCreateNodePoolRequest_CAPIRejectsNicoPayload(t *testing.T) {
 	service := NewNodePoolService(slog.Default(), nil, config.TeleportConfig{}, nil)
 
@@ -97,7 +82,6 @@ func TestValidateCreateNodePoolRequest_ForgeRejectsCAPICloudInitInputs(t *testin
 		Nico: &api.NicoNodePoolProvider{
 			InstanceTypeID: uuid.New(),
 			Release:        "ubuntu",
-			ConfigProfile:  "default",
 		},
 		Infra: &api.InfraNodePoolProvider{
 			BootstrapFiles:     []api.CloudInitFile{{Path: "/etc/custom.conf", Content: "hello"}},
@@ -105,23 +89,6 @@ func TestValidateCreateNodePoolRequest_ForgeRejectsCAPICloudInitInputs(t *testin
 		},
 	})
 	require.EqualError(t, err, "infra is not supported, please provide nico")
-}
-
-func TestValidateCreateNodePoolRequest_ForgeConfigProfileIsOptional(t *testing.T) {
-	service := NewNodePoolService(slog.Default(), nil, config.TeleportConfig{}, nil)
-
-	req := &api.CreateNodePoolRequest{
-		Name:             "worker",
-		NodeNamePrefix:   "worker",
-		DesiredNodeCount: 1,
-		Nico: &api.NicoNodePoolProvider{
-			InstanceTypeID: uuid.New(),
-			Release:        "ubuntu",
-			SubnetIDs:      []uuid.UUID{uuid.New()},
-		},
-	}
-	err := service.validateCreateNodePoolRequest(forgeCluster(), req)
-	require.NoError(t, err)
 }
 
 func TestValidateCreateNodePoolRequest_NicoReleaseOrIpxeScript(t *testing.T) {
@@ -161,7 +128,6 @@ func TestValidateCreateNodePoolRequest_NicoReleaseOrIpxeScript(t *testing.T) {
 			nico:    api.NicoNodePoolProvider{PreBootstrapCommands: []string{"echo pre"}},
 			wantErr: "nico: cannot set bootstrapFiles, preBootstrapCommands or postBootstrapCommands without ipxeScript",
 		},
-		{name: "config profile with an iPXE script", nico: api.NicoNodePoolProvider{IpxeScript: ipxeScript, ConfigProfile: "default"}},
 		{
 			name:    "invalid iPXE script",
 			nico:    api.NicoNodePoolProvider{IpxeScript: "boot\n"},
@@ -438,7 +404,6 @@ func TestDbNodePoolFromAPI_EveryNestedNicoFieldReachesTheStoredPool(t *testing.T
 			NvLinkLogicalPartitionID: &nv,
 			SSHKeyGroupIDs:           &[]uuid.UUID{ssh},
 			Release:                  "os",
-			ConfigProfile:            "cfg",
 			DiskSelectionStrategy:    api.DiskSelectionStrategyCreateLargest,
 		},
 	}
@@ -458,7 +423,6 @@ func TestDbNodePoolFromAPI_EveryNestedNicoFieldReachesTheStoredPool(t *testing.T
 	assert.Equal(t, nv, *nico.NvLinkLogicalPartitionID)
 	assert.Equal(t, []uuid.UUID{ssh}, nico.SSHKeyGroupIDs)
 	assert.Equal(t, "os", nico.Release)
-	assert.Equal(t, "cfg", nico.ConfigProfile)
 	assert.Equal(t, db.DiskSelectionStrategy(api.DiskSelectionStrategyCreateLargest), nico.DiskSelectionStrategy)
 
 	got := apiNodePoolFromDB(&pool, db.NodePoolCounts{})
@@ -520,7 +484,6 @@ func TestApplyUpdateNodePoolRequest_NestedNicoPatch(t *testing.T) {
 			InstanceTypeID:        uuid.New(),
 			SSHKeyGroupIDs:        []uuid.UUID{},
 			Release:               "os",
-			ConfigProfile:         "cfg",
 			DiskSelectionStrategy: db.DiskSelectionStrategySmallest,
 		})
 		return pool
@@ -560,12 +523,12 @@ func TestApplyUpdateNodePoolRequest_NestedNicoPatch(t *testing.T) {
 	t.Run("an omitted field leaves the stored one alone", func(t *testing.T) {
 		pool := newForgePool()
 		req := &api.UpdateNodePoolRequest{
-			Nico: &api.NicoNodePoolProviderUpdate{ConfigProfile: ptrString("cfg-v2")},
+			Nico: &api.NicoNodePoolProviderUpdate{DiskSelectionStrategy: ptr.To(api.DiskSelectionStrategyLargest)},
 		}
 		require.NoError(t, applyUpdateNodePoolRequest(forgeCluster(), pool, req))
 
 		require.NotNil(t, pool.Nico)
-		assert.Equal(t, "cfg-v2", pool.Nico.ConfigProfile)
+		assert.Equal(t, db.DiskSelectionStrategyLargest, pool.Nico.DiskSelectionStrategy)
 		assert.Equal(t, "os", pool.Nico.Release)
 		assert.Equal(t, []uuid.UUID{subnetA}, pool.Nico.SubnetIDs)
 	})
@@ -611,7 +574,6 @@ func TestApiNodePoolFromDB_EmitsNestedWhenPayloadPresent(t *testing.T) {
 			InstanceTypeID:        uuid.New(),
 			SSHKeyGroupIDs:        []uuid.UUID{},
 			Release:               "os",
-			ConfigProfile:         "cfg",
 			SubnetIDs:             []uuid.UUID{uuid.New()},
 			VpcPrefixIDs:          []uuid.UUID{},
 			DiskSelectionStrategy: db.DiskSelectionStrategySmallest,
@@ -644,7 +606,6 @@ func TestNodePoolGetThenPatchNestedMutableOnly(t *testing.T) {
 		InstanceTypeID:        uuid.New(),
 		SSHKeyGroupIDs:        []uuid.UUID{uuid.New()},
 		Release:               "os",
-		ConfigProfile:         "cfg",
 		DiskSelectionStrategy: db.DiskSelectionStrategySmallest,
 	})
 	got := apiNodePoolFromDB(pool, db.NodePoolCounts{})
@@ -676,7 +637,7 @@ func TestNodePool_MachineMetadataRoundTrip(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			req := api.CreateNodePoolRequest{
 				MachineAnnotations: params.annotations, MachineLabels: params.labels,
-				Nico: &api.NicoNodePoolProvider{Release: "test-release", ConfigProfile: "legacy-profile"},
+				Nico: &api.NicoNodePoolProvider{Release: "test-release"},
 			}
 			stored, err := dbNodePoolFromAPI(&req, "1.32.1")
 			require.NoError(t, err)
@@ -686,7 +647,6 @@ func TestNodePool_MachineMetadataRoundTrip(t *testing.T) {
 			response := apiNodePoolFromDB(&loaded, db.NodePoolCounts{})
 			require.Equal(t, db.CloneStringMap(params.annotations), response.MachineAnnotations)
 			require.Equal(t, db.CloneStringMap(params.labels), response.MachineLabels)
-			require.Equal(t, "legacy-profile", response.Nico.ConfigProfile)
 			response.MachineAnnotations["example.com/response-only"] = "value"
 			require.NotContains(t, loaded.MachineAnnotations, "example.com/response-only")
 		})

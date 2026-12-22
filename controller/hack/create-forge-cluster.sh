@@ -32,7 +32,6 @@ CNI_PLUGIN="${CNI_PLUGIN:-ovn-kubernetes}"
 CONTROL_PLANE_DESIRED_COUNT="${CONTROL_PLANE_DESIRED_COUNT:-1}"
 WORKER_DESIRED_COUNT="${WORKER_DESIRED_COUNT:-0}"
 RELEASE="${RELEASE:-nvke-local-dev-kindest-arm64}"
-CONFIG_PROFILE="${CONFIG_PROFILE:-dev-only-empty}"
 SYSTEM_RESERVED_MEMORY="${SYSTEM_RESERVED_MEMORY:-1Gi}"
 
 BODY=$(cat <<EOF
@@ -55,8 +54,7 @@ BODY=$(cat <<EOF
         "subnetIDs": ["${MOCK_SUBNET_ID}"],
         "instanceTypeID": "${MOCK_INSTANCE_TYPE_ID}",
         "sshKeyGroupIDs": ["${MOCK_SSH_KEY_GROUP_ID}"],
-        "release": "${RELEASE}",
-        "configProfile": "${CONFIG_PROFILE}"
+        "release": "${RELEASE}"
       },
       "systemReservedMemory": "${SYSTEM_RESERVED_MEMORY}",
       "controlPlane": true,
@@ -73,8 +71,7 @@ BODY=$(cat <<EOF
         "subnetIDs": ["${MOCK_SUBNET_ID}"],
         "instanceTypeID": "${MOCK_INSTANCE_TYPE_ID}",
         "sshKeyGroupIDs": ["${MOCK_SSH_KEY_GROUP_ID}"],
-        "release": "${RELEASE}",
-        "configProfile": "${CONFIG_PROFILE}"
+        "release": "${RELEASE}"
       },
       "systemReservedMemory": "${SYSTEM_RESERVED_MEMORY}",
       "controlPlane": false,

@@ -101,24 +101,30 @@ waivers:
   - change: "object_removed"
     path: "$.components.schemas['NicoNodePoolProvider']"
     property: "properties"
-    reason: "osProfile renamed to release. Send nico.release; still required."
-    owner: "Miancheng Lin"
-    review: "2027-01-11"
-    baseline: "controller/api/v0.0.39"
+    reason: >
+      Remove configProfile from worker-pool and NodeSet APIs. Callers must omit
+      the field from worker requests and regenerate clients for the new schema.
+    owner: "Vivin Wilson"
+    review: "2027-03-21"
+    baseline: "controller/api/v0.0.91"
   - change: "object_removed"
     path: "$.components.schemas['NicoNodePoolProviderUpdate']"
     property: "properties"
-    reason: "osProfile renamed to release. PATCH nico.release to roll the pool."
-    owner: "Miancheng Lin"
-    review: "2027-01-11"
-    baseline: "controller/api/v0.0.39"
+    reason: >
+      Remove configProfile from worker-pool and NodeSet APIs. Callers must omit
+      the field from worker requests and regenerate clients for the new schema.
+    owner: "Vivin Wilson"
+    review: "2027-03-21"
+    baseline: "controller/api/v0.0.91"
   - change: "object_removed"
     path: "$.components.schemas['NicoNodeSetProvider']"
     property: "properties"
-    reason: "osProfile renamed to release. Read nico.release instead."
-    owner: "Miancheng Lin"
-    review: "2027-01-11"
-    baseline: "controller/api/v0.0.39"
+    reason: >
+      Remove configProfile from worker-pool and NodeSet APIs. Callers must omit
+      the field from worker requests and regenerate clients for the new schema.
+    owner: "Vivin Wilson"
+    review: "2027-03-21"
+    baseline: "controller/api/v0.0.91"
   - change: "property_removed"
     path: "$.components.schemas['UpdateClusterControlPlaneConfig'].not"
     property: "required"
