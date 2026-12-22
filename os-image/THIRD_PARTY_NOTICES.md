@@ -21,7 +21,7 @@ notices-check` verifies it is up to date.
 | `github.com/go-jose/go-jose/v4` | Apache-2.0 | `github.com/go-jose/go-jose/v4@v4.1.9` | https://github.com/go-jose/go-jose/blob/v4.1.9/LICENSE |
 | `github.com/go-jose/go-jose/v4/json` | BSD-3-Clause | `github.com/go-jose/go-jose/v4@v4.1.9` | https://github.com/go-jose/go-jose/blob/v4.1.9/json/LICENSE |
 | `github.com/russross/blackfriday/v2` | BSD-2-Clause | `github.com/russross/blackfriday/v2@v2.1.0` | https://github.com/russross/blackfriday/blob/v2.1.0/LICENSE.txt |
-| `github.com/spiffe/go-spiffe/v2` | Apache-2.0 | `github.com/spiffe/go-spiffe/v2@v2.10.0` | https://github.com/spiffe/go-spiffe/blob/v2.10.0/LICENSE |
+| `github.com/spiffe/go-spiffe/v2` | Apache-2.0 | `github.com/spiffe/go-spiffe/v2@v2.11.0` | https://github.com/spiffe/go-spiffe/blob/v2.11.0/LICENSE |
 | `github.com/urfave/cli/v2` | MIT | `github.com/urfave/cli/v2@v2.27.7` | https://github.com/urfave/cli/blob/v2.27.7/LICENSE |
 | `github.com/xrash/smetrics` | MIT | `github.com/xrash/smetrics@v0.0.0-20240521201337-686a1a2994c1` | https://github.com/xrash/smetrics/blob/686a1a2994c1/LICENSE |
 | `go.yaml.in/yaml/v2` | Apache-2.0 | `go.yaml.in/yaml/v2@v2.4.5` | https://github.com/yaml/go-yaml/blob/v2.4.5/LICENSE |
@@ -357,7 +357,7 @@ Blackfriday is distributed under the Simplified BSD License:
 
 ### github.com/spiffe/go-spiffe/v2
 
-_Apache-2.0 — github.com/spiffe/go-spiffe/v2@v2.10.0_
+_Apache-2.0 — github.com/spiffe/go-spiffe/v2@v2.11.0_
 
 #### LICENSE
 
