@@ -175,19 +175,6 @@ at another file, or at none.
 {{- end }}
 {{- end }}
 
-{{/*
-runbooksDir in nvke-controller-config: profiles.runbooksPath when set, else the
-runbooks/ directory the profiles image provides, else empty, which leaves the
-controller its own default of profilesDir/runbooks.
-*/}}
-{{- define "controller.runbooksDir" -}}
-{{- if .Values.profiles.runbooksPath -}}
-{{- .Values.profiles.runbooksPath -}}
-{{- else if .Values.profiles.image.enabled -}}
-{{- printf "%s/runbooks" .Values.profiles.path -}}
-{{- end -}}
-{{- end }}
-
 {{/* Render uint32 ASNs as decimal integers, including Helm's float64 values. */}}
 {{- define "controller.kubeVipASN" -}}
 {{- $value := index . 0 -}}

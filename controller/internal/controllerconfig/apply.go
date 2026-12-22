@@ -113,7 +113,6 @@ func (c *Config) ApplyTo(cfg *config.Config) {
 	cfg.KubeVirtController.SPIFFEIDClassName = c.KubeVirtController.SPIFFEIDClassName
 	cfg.KubeVirtController.AddressPool = c.KubeVirtController.AddressPool
 	cfg.ProfilesDir = c.ProfilesDir
-	cfg.RunbooksDir = c.RunbooksDir
 	cfg.TenantAccessEnabled = c.TenantAccessEnabled
 
 	cfg.NodeAgent.UpdateMethod = c.NodeAgent.UpdateMethod

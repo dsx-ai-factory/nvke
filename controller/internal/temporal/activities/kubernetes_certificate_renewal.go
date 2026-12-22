@@ -117,7 +117,7 @@ func (a *Activities) CheckKubernetesCertificateRenewalRequired(
 	if err != nil {
 		return KubernetesCertificateRenewalCheckResult{}, fmt.Errorf("failed to get node for certificate expiry check: %w", err)
 	}
-	script, err := runbook.Script("", legacyKubernetesCertificateRenewalRunbook)
+	script, err := runbook.Script(legacyKubernetesCertificateRenewalRunbook)
 	if err != nil {
 		return KubernetesCertificateRenewalCheckResult{}, err
 	}
@@ -361,13 +361,7 @@ func (a *Activities) RenewLegacyKubernetesCertificates(ctx context.Context, inpu
 		RunbookName: legacyKubernetesCertificateRenewalRunbook,
 		RunbookEnv:  runbookEnv,
 	}
-	var legacy ExecuteHostRunbookResult
-	var legacyErr error
-	if input.ExpectedEtcdMembers > 0 {
-		legacy, legacyErr = a.runHostRunbook(ctx, legacyInput, "")
-	} else {
-		legacy, legacyErr = a.ExecuteHostRunbook(ctx, legacyInput)
-	}
+	legacy, legacyErr := a.ExecuteHostRunbook(ctx, legacyInput)
 	if legacyErr != nil {
 		return KubernetesCertificateRenewalResult{}, fmt.Errorf("failed to execute legacy certificate renewal on node %s: %w", input.NodeID, legacyErr)
 	}
@@ -587,7 +581,7 @@ func waitForCertificateRenewalStatusPoll(ctx context.Context) error {
 func (a *Activities) resolveLegacyKubernetesCertificateRenewal(ctx context.Context, node db.Node, operationID string, acceptAbandoned bool) error {
 	// Always use the embedded status-only implementation: an older configured
 	// runbook override might ignore STATUS_ONLY and start renewal instead.
-	script, err := runbook.Script("", legacyKubernetesCertificateRenewalRunbook)
+	script, err := runbook.Script(legacyKubernetesCertificateRenewalRunbook)
 	if err != nil {
 		return err
 	}
