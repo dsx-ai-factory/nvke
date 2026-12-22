@@ -409,21 +409,6 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		return nil
 	}
 
-	// Fetch and verify the bundles before the cluster name is taken and Kind runs.
-	var bundles map[installmanifest.BundleType]installmanifest.FetchedBundle
-	if len(selected) > 0 {
-		var removeBundles func() error
-		bundles, removeBundles, err = fetcher.FetchBundles(ctx, selected, os.Stderr)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			if removeErr := removeBundles(); removeErr != nil {
-				logger.Warn("could not remove the fetched bundles", "err", removeErr)
-			}
-		}()
-	}
-
 	// Before anything is stood up: the whole command runs on
 	// nerdctl/containerd, and the first thing to reach for it is kind, which
 	// execs it internally. That failure surfaces as kind's own "failed to list
@@ -431,6 +416,11 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// error can say what is actually wrong.
 	if err := requireContainerRuntime(opts.lookPath); err != nil {
 		return err
+	}
+	if _, ok := selected[installmanifest.SeedBundle]; ok {
+		if err := requireHelmfile(opts.lookPath); err != nil {
+			return err
+		}
 	}
 
 	// Step 2: stand up the ephemeral bootstrap Kind cluster the controller will run on.
@@ -456,6 +446,21 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// own address, because that address is not routable from the host on
 	// every platform this runs on.
 	cfg.ExtraPortMappings = append(cfg.ExtraPortMappings, bootstrapPortMappings(cweCfg)...)
+
+	// Fetch and verify the bundles before the cluster name is taken and Kind runs.
+	var bundles map[installmanifest.BundleType]installmanifest.FetchedBundle
+	if len(selected) > 0 {
+		var removeBundles func() error
+		bundles, removeBundles, err = fetcher.FetchBundles(ctx, selected, os.Stderr)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if removeErr := removeBundles(); removeErr != nil {
+				logger.Warn("could not remove the fetched bundles", "err", removeErr)
+			}
+		}()
+	}
 
 	engine := bootstrapengine.New(opts.bootstrapRunner, logger)
 
@@ -1429,6 +1434,18 @@ func requireContainerRuntime(lookPath func(string) (string, error)) error {
 		return fmt.Errorf("%s is required to bootstrap a site but was not found on PATH: %w\n"+
 			"the bootstrap cluster runs on nerdctl/containerd; Docker is not supported",
 			bootstrapengine.RuntimeCLI, err)
+	}
+	return nil
+}
+
+// requireHelmfile reports a missing helmfile before the Kind cluster exists.
+// The seed bundle deploy runs helmfile once the cluster is up.
+func requireHelmfile(lookPath func(string) (string, error)) error {
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	if _, err := lookPath("helmfile"); err != nil {
+		return fmt.Errorf("helmfile is required to deploy the seed bundle but was not found on PATH: %w", err)
 	}
 	return nil
 }

@@ -2843,6 +2843,7 @@ func pushSeedBundle(t *testing.T) (*memory.Store, string) {
 
 func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 	const repository = seedBundleRepository
+	setBootstrapEnv(t)
 	store, pin := pushSeedBundle(t)
 
 	tests := []struct {
@@ -2880,10 +2881,42 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 				siteSpec:        writeSiteSpec(t, validSiteSpec),
 				dryRun:          tt.dryRun,
 				bootstrapRunner: kind,
+				lookPath:        runtimeOnPath,
 				openRepository:  func(string) (oras.ReadOnlyTarget, error) { return store, nil },
 			})
 			require.ErrorContains(t, err, tt.want)
 			require.Empty(t, kind.calls, "Kind ran before the bundles were fetched")
+		})
+	}
+}
+
+func TestRunBootstrapSiteChecksTheHostBeforeFetchingBundles(t *testing.T) {
+	_, pin := pushSeedBundle(t)
+	for _, tt := range []struct{ name, missingTool, want string }{
+		{"no container runtime", bootstrapengine.RuntimeCLI, "is required to bootstrap a site"},
+		{"no helmfile", "helmfile", "helmfile is required to deploy the seed bundle"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setBootstrapEnv(t)
+			t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+pin)
+			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
+			kind := &recordingRunner{next: fakeBootstrapRunner{}}
+			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
+				siteSpec:        writeSiteSpec(t, validSiteSpec),
+				bootstrapRunner: kind,
+				lookPath: func(name string) (string, error) {
+					if name == tt.missingTool {
+						return "", exec.ErrNotFound
+					}
+					return runtimeOnPath(name)
+				},
+				openRepository: func(string) (oras.ReadOnlyTarget, error) {
+					t.Fatal("the bundle was fetched before the host checks")
+					return nil, nil
+				},
+			})
+			require.ErrorContains(t, err, tt.want)
+			require.Empty(t, kind.calls, "Kind ran after a failed host check")
 		})
 	}
 }
