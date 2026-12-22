@@ -460,9 +460,7 @@ nvkectl get clusters
 Start from [`cli/examples/nico-cluster.yaml`](../cli/examples/nico-cluster.yaml).
 Replace every UUID and `orgID` — a leftover placeholder returns 500 rather than
 a validation error. Every `release` has to name a release already published on
-the site — the one from step 7. Every `configProfile` has to name a config
-profile the management plane already holds, and that content is maintained
-outside this repository.
+the site — the one from step 7.
 
 ### Decommissioning
 
@@ -522,7 +520,6 @@ controlPlaneConfig:
     sshKeyGroupIDs:
       - 00000000-0000-0000-0000-000000000000
     release: nke-260625-24.04-x86-fde
-    configProfile: default-cp
 ```
 
 `controlPlaneConfig` takes exactly one provider payload, `nico` or `infra`,

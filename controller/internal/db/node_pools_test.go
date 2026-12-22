@@ -34,7 +34,6 @@ func TestNodePoolProviderGettersAndSetters(t *testing.T) {
 		NvLinkLogicalPartitionID: &nvlinkPartitionID,
 		SSHKeyGroupIDs:           []uuid.UUID{sshKeyGroupID},
 		Release:                  "nke-260318",
-		ConfigProfile:            "gpu",
 		DiskSelectionStrategy:    db.DiskSelectionStrategyLargest,
 	})
 
@@ -46,7 +45,6 @@ func TestNodePoolProviderGettersAndSetters(t *testing.T) {
 	require.Equal(t, nvlinkPartitionID, *nodePool.Nico.NvLinkLogicalPartitionID)
 	require.Equal(t, []uuid.UUID{sshKeyGroupID}, nodePool.Nico.SSHKeyGroupIDs)
 	require.Equal(t, "nke-260318", nodePool.Nico.Release)
-	require.Equal(t, "gpu", nodePool.Nico.ConfigProfile)
 	require.Equal(t, db.DiskSelectionStrategyLargest, nodePool.Nico.DiskSelectionStrategy)
 
 	nicoNodePoolProvider, err := nodePool.NicoProvider()
@@ -82,12 +80,10 @@ func TestNodePoolProviderGettersAndSetters(t *testing.T) {
 		SubnetIDs:             []uuid.UUID{nextSubnetID},
 		InstanceTypeID:        nextInstanceTypeID,
 		Release:               "next-os",
-		ConfigProfile:         "next-config",
 		DiskSelectionStrategy: db.DiskSelectionStrategySmallest,
 	})
 	require.Equal(t, nextInstanceTypeID, nodePool.Nico.InstanceTypeID)
 	require.Equal(t, "next-os", nodePool.Nico.Release)
-	require.Equal(t, "next-config", nodePool.Nico.ConfigProfile)
 	require.Equal(t, "32Gi", nodePool.SystemReservedMemory)
 
 	files := []db.CloudInitFile{{Path: "/etc/example", Content: "v1"}}

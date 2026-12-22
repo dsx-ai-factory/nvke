@@ -48,11 +48,10 @@ func makeCPControllerNode(name string, configID uuid.UUID) db.Node {
 }
 
 // nicoCPSpec builds the control-plane snapshot a stored Nico cluster carries.
-// The os and config profiles live in the nested nico payload, so a spec written
-// as a bare literal with root-level profiles would compare as having none.
-func nicoCPSpec(release, configProfile, kubernetesVersion string) db.ControlPlaneConfigSpec {
+// The release lives in the nested NICo payload.
+func nicoCPSpec(release, kubernetesVersion string) db.ControlPlaneConfigSpec {
 	spec := db.ControlPlaneConfigSpec{KubernetesVersion: kubernetesVersion}
-	spec.SetNico(db.NicoControlPlaneProvider{Release: release, ConfigProfile: configProfile})
+	spec.SetNico(db.NicoControlPlaneProvider{Release: release})
 	return spec
 }
 
@@ -86,8 +85,8 @@ func TestReadControlPlane_PreloadsControlPlaneConfigs(t *testing.T) {
 	clusterID := uuid.New()
 	configA := uuid.New()
 	configB := uuid.New()
-	specA := nicoCPSpec("nvke-1.34.2", "", "1.34.2")
-	specB := nicoCPSpec("nvke-1.33.6", "", "1.33.6")
+	specA := nicoCPSpec("nvke-1.34.2", "1.34.2")
+	specB := nicoCPSpec("nvke-1.33.6", "1.33.6")
 
 	// Two nodes share configA (dedup expected), one uses configB.
 	nodes := []db.Node{
@@ -141,8 +140,8 @@ func TestIsK8sVersionUpgradeNeeded_CPController(t *testing.T) {
 	oldConfigID := uuid.New()
 	currentConfigID := uuid.New()
 
-	currentSpec := nicoCPSpec("nvke-1.34.2", "cfg", "1.34.2")
-	oldSpec := nicoCPSpec("nvke-1.33.6", "cfg", "1.33.6")
+	currentSpec := nicoCPSpec("nvke-1.34.2", "1.34.2")
+	oldSpec := nicoCPSpec("nvke-1.33.6", "1.33.6")
 	configs := map[uuid.UUID]db.ControlPlaneConfigSpec{oldConfigID: oldSpec, currentConfigID: currentSpec}
 
 	tests := []struct {
@@ -173,7 +172,7 @@ func TestIsK8sVersionUpgradeNeeded_CPController(t *testing.T) {
 func TestNodesNeedingRollout_TemplateVsLabelOnly(t *testing.T) {
 	t.Parallel()
 
-	currentSpec := nicoCPSpec("nvke-1.34.2", "cfg", "1.34.2")
+	currentSpec := nicoCPSpec("nvke-1.34.2", "1.34.2")
 	// Same replacing template as current, but a non-replacing (label-only) delta.
 	labelOnlySpec := currentSpec
 	labelOnlySpec.NodeLabels = map[string]string{"role": "cp"}
@@ -205,7 +204,7 @@ func TestNodesNeedingRollout_TemplateVsLabelOnly(t *testing.T) {
 func TestNodesNeedingRollout_IncludesInFlightSkipsMissingSnapshot(t *testing.T) {
 	t.Parallel()
 
-	currentSpec := nicoCPSpec("nvke-1.34.2", "", "1.34.2")
+	currentSpec := nicoCPSpec("nvke-1.34.2", "1.34.2")
 	replacingSpec := staleCPSpec(t, currentSpec)
 	replacingID := uuid.New()
 
@@ -233,7 +232,7 @@ func TestNodesNeedingRollout_IncludesInFlightSkipsMissingSnapshot(t *testing.T) 
 func TestIsControlPlaneUpgradeComplete_CPController(t *testing.T) {
 	t.Parallel()
 
-	currentSpec := nicoCPSpec("nvke-1.34.2", "", "1.34.2")
+	currentSpec := nicoCPSpec("nvke-1.34.2", "1.34.2")
 	replacingSpec := staleCPSpec(t, currentSpec)
 	replacingID := uuid.New()
 	currentID := uuid.New()
@@ -304,7 +303,7 @@ func TestIsControlPlaneUpgradeComplete_CPController(t *testing.T) {
 func TestExpectedControlPlaneCount_CPController(t *testing.T) {
 	t.Parallel()
 
-	currentSpec := nicoCPSpec("nvke-1.34.2", "", "1.34.2")
+	currentSpec := nicoCPSpec("nvke-1.34.2", "1.34.2")
 	replacingSpec := staleCPSpec(t, currentSpec)
 	replacingID := uuid.New()
 	currentID := uuid.New()

@@ -165,7 +165,6 @@ type NicoControlPlaneProvider struct {
 	VpcPrefixIDs           []uuid.UUID           `json:"vpc_prefix_ids,omitempty"`
 	Release                string                `json:"release,omitempty"`
 	DiskSelectionStrategy  DiskSelectionStrategy `json:"disk_selection_strategy,omitempty"`
-	ConfigProfile          string                `json:"config_profile,omitempty"`
 	SSHKeyGroupIDs         []uuid.UUID           `json:"ssh_key_group_ids,omitempty"`
 	IpxeScript             string                `json:"ipxe_script,omitempty"`
 	BootstrapFiles         []CloudInitFile       `json:"bootstrap_files,omitempty"`
@@ -361,7 +360,6 @@ func cloneNicoControlPlaneProvider(provider *NicoControlPlaneProvider) *NicoCont
 		VpcPrefixIDs:           append([]uuid.UUID(nil), provider.VpcPrefixIDs...),
 		Release:                provider.Release,
 		DiskSelectionStrategy:  provider.DiskSelectionStrategy,
-		ConfigProfile:          provider.ConfigProfile,
 		SSHKeyGroupIDs:         append([]uuid.UUID(nil), provider.SSHKeyGroupIDs...),
 		IpxeScript:             provider.IpxeScript,
 		BootstrapFiles:         append([]CloudInitFile(nil), provider.BootstrapFiles...),
@@ -445,7 +443,7 @@ func ComputeControlPlaneRolloutChanges(pinned, desired ControlPlaneConfigSpec) [
 		}
 	}
 	// A CAPI cluster has no nico payload on either side, so both read as the
-	// zero value and the profile comparisons below are a no-op for it.
+	// zero value and the provider comparisons below are a no-op for it.
 	if pinnedNico, err := pinned.NicoProvider(); err == nil {
 		desiredNico, err := desired.NicoProvider()
 		if err != nil {
@@ -453,9 +451,6 @@ func ComputeControlPlaneRolloutChanges(pinned, desired ControlPlaneConfigSpec) [
 		}
 		if pinnedNico.Release != desiredNico.Release {
 			changes = append(changes, ControlPlaneRolloutChange{Field: "release", From: pinnedNico.Release, To: desiredNico.Release})
-		}
-		if pinnedNico.ConfigProfile != desiredNico.ConfigProfile {
-			changes = append(changes, ControlPlaneRolloutChange{Field: "configProfile", From: pinnedNico.ConfigProfile, To: desiredNico.ConfigProfile})
 		}
 		if pinnedNico.IpxeScript != desiredNico.IpxeScript {
 			changes = append(changes, ControlPlaneRolloutChange{Field: "ipxeScript", From: "previous script", To: "updated script"})
@@ -553,8 +548,8 @@ func ExtraArgsJSON(args map[string]string) string {
 
 // IsControlPlaneRolloutRequired reports whether two control-plane config snapshots
 // differ in a field that requires replacing (recycling) a control-plane node: the
-// Kubernetes version, a component's extraArgs, the release, the config profile,
-// or the bootstrap inputs. It is a thin predicate over ComputeControlPlaneRolloutChanges, so the
+// Kubernetes version, a component's extraArgs, the release, or the bootstrap
+// inputs. It is a thin predicate over ComputeControlPlaneRolloutChanges, so the
 // boolean and the reported diff can never disagree. The common (unchanged) case
 // allocates nothing, since ComputeControlPlaneRolloutChanges returns a nil slice
 // when the snapshots match.

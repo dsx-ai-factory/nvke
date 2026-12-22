@@ -59,7 +59,6 @@ func TestGetNodeContext_NoNodePoolControlPlane(t *testing.T) {
 	// when populating the synthetic NodeSet Nico payload.
 	snapshotCfg.SetNico(db.NicoControlPlaneProvider{
 		Release:               "os",
-		ConfigProfile:         "cfg",
 		DiskSelectionStrategy: "",
 	})
 	snapshot, err := database.CreateControlPlaneConfiguration(ctx, &db.ControlPlaneConfiguration{
@@ -109,7 +108,6 @@ func TestControlPlaneConfigNodeContext_UsesSnapshotDiskStrategyOverride(t *testi
 	snapshotCfg.KubeReservedMemory = "250Mi"
 	snapshotCfg.SetNico(db.NicoControlPlaneProvider{
 		Release:               "os",
-		ConfigProfile:         "cfg",
 		DiskSelectionStrategy: db.DiskSelectionStrategyLargest,
 	})
 	cluster := db.Cluster{
@@ -143,7 +141,6 @@ func TestControlPlaneConfigNodeContext_PreservesNicoProviderPayload(t *testing.T
 	var snapshotCfg db.ControlPlaneConfigSpec
 	snapshotCfg.SetNico(db.NicoControlPlaneProvider{
 		Release:               "os",
-		ConfigProfile:         "cfg",
 		DiskSelectionStrategy: db.DiskSelectionStrategyLargest,
 		SubnetIDs:             []uuid.UUID{subnetID},
 		SSHKeyGroupIDs:        []uuid.UUID{sshKeyGroupID},
@@ -155,7 +152,6 @@ func TestControlPlaneConfigNodeContext_PreservesNicoProviderPayload(t *testing.T
 	nicoNodeSetProvider, err := nodeSet.NicoProvider()
 	require.NoError(t, err)
 	assert.Equal(t, "os", nicoNodeSetProvider.Release)
-	assert.Equal(t, "cfg", nicoNodeSetProvider.ConfigProfile)
 	assert.Equal(t, db.DiskSelectionStrategyLargest, nicoNodeSetProvider.DiskSelectionStrategy)
 	assert.Equal(t, []uuid.UUID{subnetID}, nicoNodeSetProvider.SubnetIDs)
 
@@ -163,7 +159,6 @@ func TestControlPlaneConfigNodeContext_PreservesNicoProviderPayload(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, node.NicoInstanceTypeID(), nicoNodePoolProvider.InstanceTypeID)
 	assert.Equal(t, "os", nicoNodePoolProvider.Release)
-	assert.Equal(t, "cfg", nicoNodePoolProvider.ConfigProfile)
 	assert.Equal(t, db.DiskSelectionStrategyLargest, nicoNodePoolProvider.DiskSelectionStrategy)
 	assert.Equal(t, []uuid.UUID{subnetID}, nicoNodePoolProvider.SubnetIDs)
 	assert.Equal(t, []uuid.UUID{sshKeyGroupID}, nicoNodePoolProvider.SSHKeyGroupIDs)
@@ -208,7 +203,6 @@ func TestControlPlaneConfigNodeContext_DefaultsDiskStrategy(t *testing.T) {
 	var snapshotCfg db.ControlPlaneConfigSpec
 	snapshotCfg.SetNico(db.NicoControlPlaneProvider{
 		Release:               "os",
-		ConfigProfile:         "cfg",
 		DiskSelectionStrategy: "",
 	})
 	cluster := db.Cluster{ID: uuid.New(), ProviderType: db.ProviderTypeNico}

@@ -35,8 +35,8 @@
 #     fixtures. `bootstrap site` applies them before it creates the cluster.
 # One thing it does not supply, which this script hands it through an env hook:
 #   - NVKECTL_NVKE_CONTROLLER_PROFILES_IMAGE: an OCI image reference whose /profiles
-#     tree supplies the config profile a cluster request names. Without it the
-#     controller deploys with an empty profiles directory.
+#     tree supplies legacy catalog files for the profile-label backfill. Without
+#     it the controller deploys with an empty profiles directory.
 #
 # Beyond building the cluster the lane checks what the bootstrap promises around
 # it: the binary refuses a bad token file, an http endpoint without the opt-in
@@ -97,10 +97,8 @@ NICO_VPC_ID="00000000-0000-0000-0000-000000000002"
 NICO_SUBNET_ID="00000000-0000-0000-0000-000000000003"
 NICO_SSH_KEY_GROUP_ID="00000000-0000-0000-0000-000000000004"
 NICO_INSTANCE_TYPE_ID="00000000-0000-0000-0000-000000000005"
-# The OS profile is a ClusterRelease from the releases fixture, so it names a
-# file pair there; the config profile comes from the profiles image.
+# The release is a ClusterRelease from the releases fixture.
 OS_PROFILE="${NVKECTL_E2E_NICO_OS_PROFILE:-nvke-local-dev-kindest-arm64}"
-CONFIG_PROFILE="${NVKECTL_E2E_NICO_CONFIG_PROFILE:-dev-only-empty}"
 # The controller's API port on the bootstrap host, and the isolated nvkectl
 # config the teardown check writes its site entry to.
 CWE_PORT=30080
@@ -427,7 +425,6 @@ infra:
       sshKeyGroupIDs:
         - ${NICO_SSH_KEY_GROUP_ID}
       release: ${OS_PROFILE}
-      configProfile: ${CONFIG_PROFILE}
     releases: ${RELEASES_DIR}
 cluster:
 ${vip_line}

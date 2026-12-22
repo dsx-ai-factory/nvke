@@ -28,7 +28,6 @@ type deprecatedControlPlaneNodeSet struct {
 	ClusterID         uuid.UUID `bun:"cluster_id"`
 	CurrentConfigID   uuid.UUID `bun:"current_config_id"`
 	Release           string    `bun:"release"`
-	ConfigProfile     string    `bun:"config_profile"`
 	KubernetesVersion string    `bun:"kubernetes_version"`
 }
 
@@ -117,7 +116,6 @@ func MigrateControlPlaneToController(ctx context.Context, bunDB *bun.DB, logger 
 		       p.cluster_id          AS cluster_id,
 		       c.configuration_id    AS current_config_id,
 		       COALESCE(ns.nico->>'release', '') AS release,
-		       COALESCE(ns.nico->>'config_profile', '') AS config_profile,
 		       ns.kubernetes_version AS kubernetes_version
 		FROM node_sets ns
 		JOIN node_pools p ON p.id = ns.node_pool_id
@@ -150,15 +148,14 @@ func MigrateControlPlaneToController(ctx context.Context, bunDB *bun.DB, logger 
 			         || CASE WHEN jsonb_typeof(cur.config->'nico') = 'object'
 			                 THEN jsonb_build_object('nico',
 			                        cur.config->'nico' || jsonb_build_object(
-			                            'release', ?::text,
-			                            'config_profile', ?::text))
+			                            'release', ?::text))
 			                 ELSE '{}'::jsonb
 			            END,
 			       ?
 			FROM control_plane_configurations cur
 			WHERE cur.id = ?
 			RETURNING id
-		`, d.ClusterID, d.KubernetesVersion, d.Release, d.ConfigProfile,
+		`, d.ClusterID, d.KubernetesVersion, d.Release,
 			"control-plane migration: preserve deprecated node generation for rollout",
 			d.CurrentConfigID).Scan(ctx, &newConfigID); err != nil {
 			return fmt.Errorf("snapshot deprecated control-plane node set %s: %w", d.NodeSetID, err)

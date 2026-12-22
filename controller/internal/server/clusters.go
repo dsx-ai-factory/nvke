@@ -1207,7 +1207,7 @@ func applyControlPlaneExtraArgsUpdate(current db.ControlPlaneConfigSpec, spec *d
 
 // rejectAdoptedControlPlaneReplacement refuses a control-plane change on an
 // adopted control plane, whose operator manages it outside NVKE. A change to
-// any rollout field (the Kubernetes version, release, configProfile, the infra
+// any rollout field (the Kubernetes version, release, the infra
 // template or bootstrap) or a desiredCount increase would build control-plane
 // nodes through the provider, which on a cluster hosting NICo is the NICo that
 // runs on it. A decrease would let scale-down pick an adopted node once
@@ -1311,7 +1311,6 @@ func hasNestedNicoControlPlanePatch(n *api.NicoControlPlaneProviderUpdate) bool 
 		n.VpcPrefixIDs != nil ||
 		n.SSHKeyGroupIDs != nil ||
 		n.Release != nil ||
-		n.ConfigProfile != nil ||
 		n.IpxeScript != nil ||
 		n.BootstrapFiles != nil ||
 		n.PreBootstrapCommands != nil ||
@@ -1409,9 +1408,6 @@ func (s *clusterService) applyClusterLevelControlPlaneSpecUpdate(
 		}
 		if req.Nico.Release != nil {
 			nico.Release = *req.Nico.Release
-		}
-		if req.Nico.ConfigProfile != nil {
-			nico.ConfigProfile = *req.Nico.ConfigProfile
 		}
 		if req.Nico.SSHKeyGroupIDs != nil {
 			nico.SSHKeyGroupIDs = uuidSliceDedupe(uuidSliceFromAPI(req.Nico.SSHKeyGroupIDs))

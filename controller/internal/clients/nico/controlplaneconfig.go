@@ -29,7 +29,6 @@ func (*Client) ApplyControlPlaneConfigPayloads(node db.Node, snapshotCfg db.Cont
 		SubnetIDs:             append([]uuid.UUID(nil), snapshotCfg.Nico.SubnetIDs...),
 		VpcPrefixIDs:          append([]uuid.UUID(nil), snapshotCfg.Nico.VpcPrefixIDs...),
 		Release:               snapshotCfg.Nico.Release,
-		ConfigProfile:         snapshotCfg.Nico.ConfigProfile,
 		DiskSelectionStrategy: diskSelectionStrategy,
 		IpxeScript:            snapshotCfg.Nico.IpxeScript,
 		BootstrapFiles:        append([]db.CloudInitFile(nil), snapshotCfg.Nico.BootstrapFiles...),
@@ -42,7 +41,6 @@ func (*Client) ApplyControlPlaneConfigPayloads(node db.Node, snapshotCfg db.Cont
 		VpcPrefixIDs:          append([]uuid.UUID(nil), snapshotCfg.Nico.VpcPrefixIDs...),
 		SSHKeyGroupIDs:        append([]uuid.UUID(nil), snapshotCfg.Nico.SSHKeyGroupIDs...),
 		Release:               snapshotCfg.Nico.Release,
-		ConfigProfile:         snapshotCfg.Nico.ConfigProfile,
 		DiskSelectionStrategy: diskSelectionStrategy,
 	})
 }
