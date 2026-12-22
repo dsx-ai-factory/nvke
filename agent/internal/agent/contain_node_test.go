@@ -5,7 +5,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -39,20 +38,25 @@ type containRunner struct {
 	// maskFailures is how many systemctl mask calls fail before one succeeds.
 	maskFailures int
 
-	containers map[string][]string
-	survivors  map[string]bool
-	listErr    error
-	// customerContainers are other tenants' containers that share a static pod's name.
-	customerContainers map[string][]string
+	containers []fakeContainer
+	// immortal containers, by ID, never leave the listing, whatever is done to them.
+	immortal map[string]bool
+	listErr  error
+}
+
+// fakeContainer is a running container and the pod it belongs to. component and tier
+// are the pod's labels, which kubeadm sets on its control-plane static pods.
+type fakeContainer struct {
+	id, name, pod, namespace, component, tier string
 }
 
 func newContainRunner() *containRunner {
 	return &containRunner{
 		kubeletEnabled: "enabled",
 		kubeletActive:  "active",
-		containers: map[string][]string{
-			"kube-apiserver": {"api-1"},
-			"etcd":           {"etcd-1"},
+		containers: []fakeContainer{
+			{"api-1", "kube-apiserver", "pod-api", "kube-system", "kube-apiserver", "control-plane"},
+			{"etcd-1", "etcd", "pod-etcd", "kube-system", "etcd", "control-plane"},
 		},
 	}
 }
@@ -86,18 +90,16 @@ func (r *containRunner) Run(name string, args []string, _ *nvkeutils.CommandOpti
 		}
 	case name == "crictl" && len(args) >= 4 && args[0] == "stop":
 		id := args[len(args)-1]
-		for containerName, ids := range r.containers {
-			if r.survivors[containerName] {
-				continue
-			}
-			kept := ids[:0:0]
-			for _, existing := range ids {
-				if existing != id {
-					kept = append(kept, existing)
-				}
-			}
-			r.containers[containerName] = kept
+		if r.immortal[id] {
+			break
 		}
+		kept := r.containers[:0:0]
+		for _, c := range r.containers {
+			if c.id != id {
+				kept = append(kept, c)
+			}
+		}
+		r.containers = kept
 	}
 	return nil, nil
 }
@@ -115,36 +117,38 @@ func (r *containRunner) RunSplitOutput(name string, args []string, _ *nvkeutils.
 			return nvkeutils.CommandOutput{Stdout: []byte(r.kubeletActive + "\n")}, errors.New("exit status 3")
 		}
 	}
-	if name == "crictl" && len(args) > 0 && args[0] == "ps" {
+	if name == "crictl" && len(args) > 0 && (args[0] == "pods" || args[0] == "ps") {
 		if r.listErr != nil {
 			return nvkeutils.CommandOutput{Stderr: []byte("cannot connect to containerd")}, r.listErr
 		}
-		var containerName string
+		flags := map[string]string{}
+		labels := map[string]string{}
+		// Flags come as "--flag value" or "--flag=value".
 		for i, arg := range args {
-			if arg == "--label" && i+1 < len(args) {
-				containerName = strings.TrimPrefix(args[i+1], "io.kubernetes.container.name=")
+			flag, value, hasValue := strings.Cut(arg, "=")
+			if !hasValue && i+1 < len(args) {
+				value = args[i+1]
+			}
+			switch flag {
+			case "--namespace", "--pod", "--name":
+				flags[flag] = value
+			case "--label":
+				if k, v, ok := strings.Cut(value, "="); ok {
+					labels[k] = v
+				}
 			}
 		}
-		type container struct {
-			ID     string            `json:"id"`
-			Labels map[string]string `json:"labels"`
+		var lines []string
+		for _, c := range r.containers {
+			if args[0] == "pods" {
+				if c.namespace == flags["--namespace"] && labels["component"] == c.component && labels["tier"] == c.tier {
+					lines = append(lines, c.pod)
+				}
+			} else if c.pod == flags["--pod"] && c.name == strings.TrimSuffix(strings.TrimPrefix(flags["--name"], "^"), "$") {
+				lines = append(lines, c.id)
+			}
 		}
-		var out struct {
-			Containers []container `json:"containers"`
-		}
-		for _, id := range r.containers[containerName] {
-			out.Containers = append(out.Containers, container{ID: id, Labels: map[string]string{
-				"io.kubernetes.pod.namespace": "kube-system", "io.kubernetes.pod.name": containerName + "-node-1",
-			}})
-		}
-		// The listing is by container name only, so it also returns a customer's.
-		for _, id := range r.customerContainers[containerName] {
-			out.Containers = append(out.Containers, container{ID: id, Labels: map[string]string{
-				"io.kubernetes.pod.namespace": "customer", "io.kubernetes.pod.name": containerName + "-0",
-			}})
-		}
-		body, err := json.Marshal(out)
-		return nvkeutils.CommandOutput{Stdout: body}, err
+		return nvkeutils.CommandOutput{Stdout: []byte(strings.Join(lines, "\n"))}, nil
 	}
 	return nvkeutils.CommandOutput{}, nil
 }
@@ -165,6 +169,17 @@ func (r *containRunner) callIndex(prefix string) int {
 		}
 	}
 	return -1
+}
+
+func (r *containRunner) running(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.containers {
+		if c.id == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *containRunner) hasCall(prefix string) bool {
@@ -299,7 +314,7 @@ func TestContainNodeReportsAKubeletThatWillNotDieAndStillKillsTheRest(t *testing
 func TestContainNodeReportsAContainerThatSurvives(t *testing.T) {
 	fastContain(t)
 	runner := newContainRunner()
-	runner.survivors = map[string]bool{"etcd": true}
+	runner.immortal = map[string]bool{"etcd-1": true}
 	server := containTestServer(t, ControlPlaneRole, runner)
 
 	response, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
@@ -383,11 +398,17 @@ func TestContainNodeParksAKubeletUnitThatIsARegularFile(t *testing.T) {
 	assert.True(t, again.GetContained())
 }
 
-// A customer pod can have a container named etcd; containment must not kill it.
-func TestContainNodeLeavesACustomerContainerNamedLikeAControlPlaneOneAlone(t *testing.T) {
+// Containment must kill only kubeadm's control-plane static pods. A customer pod can
+// have a container named etcd, and so can another kube-system pod, even one whose
+// name starts with the static pod's.
+func TestContainNodeLeavesLookalikeContainersAlone(t *testing.T) {
 	fastContain(t)
 	runner := newContainRunner()
-	runner.customerContainers = map[string][]string{"etcd": {"customer-etcd-1"}, "kube-apiserver": {"customer-api-1"}}
+	runner.containers = append(runner.containers,
+		fakeContainer{"customer-etcd-1", "etcd", "app-0", "default", "", ""},
+		fakeContainer{"backup-etcd-1", "etcd", "etcd-backup", "kube-system", "", ""},
+		fakeContainer{"customer-api-1", "kube-apiserver", "kube-apiserver-clone", "default", "kube-apiserver", "control-plane"},
+	)
 	server := containTestServer(t, ControlPlaneRole, runner)
 
 	response, err := server.ContainNode(context.Background(), &pb.ContainNodeRequest{})
@@ -395,7 +416,11 @@ func TestContainNodeLeavesACustomerContainerNamedLikeAControlPlaneOneAlone(t *te
 	require.NoError(t, err)
 	assert.True(t, response.GetContained(), "%v", response.GetSteps())
 	assert.True(t, runner.hasCall("crictl stop --timeout 0 etcd-1"))
-	assert.False(t, runner.hasCall("crictl stop --timeout 0 customer-"), "a customer container was stopped")
+	assert.True(t, runner.hasCall("crictl stop --timeout 0 api-1"))
+	for _, id := range []string{"customer-etcd-1", "backup-etcd-1", "customer-api-1"} {
+		assert.False(t, runner.hasCall("crictl stop --timeout 0 "+id), "%s was stopped", id)
+		assert.True(t, runner.running(id), "%s is gone", id)
+	}
 }
 
 // Empty or unknown is-active output, such as a failed systemctl, must not verify.

@@ -44,43 +44,53 @@ esac
 exit 0
 `
 
-// crictl keeps one file of container IDs per name, in a pod called pod-NAME. stop
-// removes an ID unless its container is marked immortal. A customer's container
-// (customer.NAME) is in another pod, which "pods --name ^NAME-" never lists.
+// crictl reads a table of running containers, one per line in containers.db:
+//
+//	ID CONTAINER POD NAMESPACE COMPONENT TIER
+//
+// COMPONENT and TIER are the pod's labels ("-" for none). pods and ps apply the
+// filters they are given, as the real crictl does. stop removes a container unless its
+// ID is listed in the file immortal.
 const crictlStub = `#!/bin/sh
 echo "crictl $*" >> "$STUB_DIR/calls"
+db=$STUB_DIR/containers.db
 case $1 in
 pods)
 	[ -f "$STUB_DIR/list-fails" ] && exit 1
-	pattern=
+	ns=; component=; tier=
 	while [ $# -gt 0 ]; do
-		[ "$1" = --name ] && pattern=$2
+		case $1 in
+		--namespace) ns=$2 ;;
+		--label)
+			case $2 in
+			component=*) component=${2#component=} ;;
+			tier=*) tier=${2#tier=} ;;
+			esac
+			;;
+		esac
 		shift
 	done
-	name=${pattern#^}; name=${name%-}
-	[ -f "$STUB_DIR/containers.$name" ] && echo "pod-$name"
+	awk -v ns="$ns" -v c="$component" -v t="$tier" '$4==ns && $5==c && $6==t {print $3}' "$db" | sort -u
 	exit 0
 	;;
 ps)
 	[ -f "$STUB_DIR/list-fails" ] && exit 1
-	pod=
+	pod=; name=
 	while [ $# -gt 0 ]; do
-		[ "$1" = --pod ] && pod=$2
+		case $1 in
+		--pod) pod=$2 ;;
+		--name) name=${2#^}; name=${name%\$} ;;
+		esac
 		shift
 	done
-	name=${pod#pod-}
-	[ -f "$STUB_DIR/containers.$name" ] && cat "$STUB_DIR/containers.$name"
+	awk -v p="$pod" -v n="$name" '$3==p && $2==n {print $1}' "$db"
 	exit 0
 	;;
 stop)
 	for last; do :; done
-	for f in "$STUB_DIR"/containers.*; do
-		[ -f "$f" ] || continue
-		name=${f##*containers.}
-		[ -f "$STUB_DIR/immortal.$name" ] && continue
-		grep -vx "$last" "$f" > "$f.new"
-		mv "$f.new" "$f"
-	done
+	[ -f "$STUB_DIR/immortal" ] && grep -qx "$last" "$STUB_DIR/immortal" && exit 0
+	grep -v "^$last " "$db" > "$db.new"
+	mv "$db.new" "$db"
 	exit 0
 	;;
 esac
@@ -118,8 +128,8 @@ func newContainFixture(t *testing.T) *containFixture {
 	}
 	f.write("enabled", "enabled\n")
 	f.write("active", "active\n")
-	f.write("containers.kube-apiserver", "api-1\n")
-	f.write("containers.etcd", "etcd-1\n")
+	f.write("containers.db", "api-1 kube-apiserver pod-api kube-system kube-apiserver control-plane\n"+
+		"etcd-1 etcd pod-etcd kube-system etcd control-plane\n")
 	f.path = f.bin + string(os.PathListSeparator) + "/usr/bin:/bin"
 	return f
 }
@@ -184,7 +194,7 @@ func TestContainNodeScriptContainsEverything(t *testing.T) {
 	assert.Less(t, mask, kill, "the kubelet is masked before it is killed")
 	assert.Less(t, kill, crictlStop, "the kubelet goes before any container")
 	assert.Contains(t, calls, "crictl stop --timeout 0 etcd-1")
-	assert.Empty(t, strings.TrimSpace(f.read("containers.kube-apiserver")))
+	assert.NotContains(t, f.read("containers.db"), "api-1 ")
 }
 
 func TestContainNodeScriptParksAKubeletUnitThatIsARegularFile(t *testing.T) {
@@ -228,7 +238,7 @@ func TestContainNodeScriptReportsAKubeletThatWillNotDieAndStillKillsTheRest(t *t
 
 func TestContainNodeScriptReportsAContainerThatSurvives(t *testing.T) {
 	f := newContainFixture(t)
-	f.write("immortal.etcd", "")
+	f.write("immortal", "etcd-1\n")
 
 	out, rc := f.run("sh", nodeScriptPath)
 
@@ -276,7 +286,7 @@ func TestContainRemoteDocker(t *testing.T) {
 
 	t.Run("a node that is not fully contained fails the run and shows why", func(t *testing.T) {
 		f := newContainFixture(t)
-		f.write("immortal.etcd", "")
+		f.write("immortal", "etcd-1\n")
 
 		out, rc := f.run("bash", remoteScriptPath, "docker", "node-a")
 
@@ -303,17 +313,27 @@ func TestContainRemoteUsageErrors(t *testing.T) {
 	}
 }
 
-// A customer pod can have a container named etcd; the script must not kill it.
-func TestContainNodeScriptLeavesACustomerContainerAlone(t *testing.T) {
+// Containment must kill only kubeadm's control-plane static pods. A customer pod can
+// have a container named etcd, and so can another kube-system pod, even one whose
+// name starts with the static pod's.
+func TestContainNodeScriptLeavesLookalikeContainersAlone(t *testing.T) {
 	f := newContainFixture(t)
-	f.write("customer.etcd", "customer-etcd-1\n")
+	f.write("containers.db", f.read("containers.db")+
+		"customer-etcd-1 etcd app-0 default - -\n"+
+		"backup-etcd-1 etcd etcd-backup kube-system - -\n"+
+		"customer-api-1 kube-apiserver kube-apiserver-clone default kube-apiserver control-plane\n")
 
 	out, rc := f.run("sh", nodeScriptPath)
 
 	assert.Equal(t, 0, rc, out)
 	calls := f.read("calls")
-	assert.Contains(t, calls, "crictl pods --namespace kube-system --name ^etcd-")
-	assert.NotContains(t, calls, "crictl stop --timeout 0 customer-etcd-1")
+	assert.Contains(t, calls, "crictl stop --timeout 0 etcd-1")
+	assert.Contains(t, calls, "crictl stop --timeout 0 api-1")
+	db := f.read("containers.db")
+	for _, id := range []string{"customer-etcd-1", "backup-etcd-1", "customer-api-1"} {
+		assert.NotContains(t, calls, "crictl stop --timeout 0 "+id, "%s was stopped", id)
+		assert.Contains(t, db, id+" ", "%s is gone", id)
+	}
 }
 
 // Empty is-active output, such as a failed systemctl, must not verify.

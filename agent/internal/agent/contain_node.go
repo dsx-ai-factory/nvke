@@ -202,20 +202,26 @@ func waitContainInterval(ctx context.Context) bool {
 	}
 }
 
-// listControlPlaneContainerIDs lists the running containers of a kubeadm static
-// pod, not every container with that name: a customer pod can have a container
-// named etcd, and containment must not kill it.
+// listControlPlaneContainerIDs lists the running containers of a kubeadm
+// control-plane static pod. kubeadm labels those pods component=<name> and
+// tier=control-plane in kube-system. A customer pod, or another kube-system pod that
+// merely shares the container's name or the pod name's prefix, does not carry both,
+// and containment must not kill it. Matching on the labels avoids needing the node
+// name, which can differ from the hostname.
 func listControlPlaneContainerIDs(runner nvkeutils.CommandRunner, containerName string) ([]string, error) {
-	containers, err := listStaticPodContainers(runner, containerName)
+	pods, err := runner.RunSplitOutput("crictl", []string{
+		"pods", "--namespace=kube-system", "--label=component=" + containerName, "--label=tier=control-plane", "-q",
+	}, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("crictl pods %s: %w: %s", containerName, err, strings.TrimSpace(string(pods.Stderr)))
 	}
 	var ids []string
-	for _, container := range containers {
-		if container.Labels["io.kubernetes.pod.namespace"] == "kube-system" &&
-			strings.HasPrefix(container.Labels["io.kubernetes.pod.name"], containerName+"-") {
-			ids = append(ids, container.ID)
+	for _, pod := range strings.Fields(string(pods.Stdout)) {
+		out, err := runner.RunSplitOutput("crictl", []string{"ps", "--pod", pod, "--name", "^" + containerName + "$", "-q"}, nil)
+		if err != nil {
+			return nil, fmt.Errorf("crictl ps %s: %w: %s", containerName, err, strings.TrimSpace(string(out.Stderr)))
 		}
+		ids = append(ids, strings.Fields(string(out.Stdout))...)
 	}
 	return ids, nil
 }

@@ -48,12 +48,13 @@ report() {
 	fi
 }
 
-# list_container_ids prints the running containers named $1 in kubeadm's static
-# pods: pods in kube-system named "$1-<node>". A customer pod can have a container
-# with the same name, and containment must not kill it. Fails if the runtime cannot
-# be listed.
+# list_container_ids prints the running containers named $1 in kubeadm's control-plane
+# static pods: pods in kube-system labeled component=$1 and tier=control-plane. A
+# customer pod, or another kube-system pod that merely shares the container's name or
+# the pod name's prefix, does not carry both, and containment must not kill it. Fails
+# if the runtime cannot be listed.
 list_container_ids() {
-	pods=$(crictl pods --namespace kube-system --name "^$1-" -q) || return 1
+	pods=$(crictl pods --namespace kube-system --label "component=$1" --label tier=control-plane -q) || return 1
 	for pod in $pods; do
 		crictl ps --pod "$pod" --name "^$1\$" -q || return 1
 	done
