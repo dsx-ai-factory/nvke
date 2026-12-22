@@ -267,10 +267,10 @@ func TestDeploy_RequiresKubeconfigAndImage(t *testing.T) {
 	if err := e.Deploy(context.Background(), "/tmp/kubeconfig", Config{}); err == nil {
 		t.Fatal("expected an error for a missing Config.CWEImage")
 	}
-	if err := e.Deploy(context.Background(), "/tmp/kubeconfig", Config{
-		CWEImage: "nvcr.io/org/controller:edge",
-	}); err == nil {
-		t.Fatal("expected an error for a missing Config.ProvisionedProviderImage")
+	noProvider := testConfig(t)
+	noProvider.ProvisionedProviderImage = ""
+	if err := e.Deploy(context.Background(), "/tmp/kubeconfig", noProvider); err == nil || !strings.Contains(err.Error(), "ProvisionedProviderImage") {
+		t.Fatalf("expected an error for a missing Config.ProvisionedProviderImage, got %v", err)
 	}
 	noTrustDomain := testConfig(t)
 	noTrustDomain.SPIFFETrustDomain = ""
