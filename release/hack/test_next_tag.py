@@ -171,6 +171,106 @@ class NextTagTest(unittest.TestCase):
         self.git("tag", "v0.23.0-rc.1")
         self.assert_next_tag("v0.23.0-rc.2", "main", "rc")
 
+    def cut(self, name, ref="HEAD"):
+        """Cut a release branch at ref, leaving main checked out."""
+        self.git("branch", name, ref)
+
+    def on_branch(self, name, *subjects):
+        """Commit subjects on a branch and return to main."""
+        self.git("switch", "--quiet", name)
+        sha = self.commit(*subjects)
+        self.git("switch", "--quiet", "main")
+        return sha
+
+    def test_main_moves_past_a_cut_release_branch(self):
+        self.commit("feat: a")
+        self.cut("release-0.23")
+        self.commit("fix: b")
+        self.assert_next_tag("v0.24.0", "main")
+        self.assert_next_tag("v0.24.0-beta.1", "main", "beta")
+
+    def test_main_moves_past_a_cut_release_branch_with_only_fixes(self):
+        self.commit("fix: a")
+        self.cut("release-0.22")
+        self.commit("fix: b")
+        self.assert_next_tag("v0.23.0", "main")
+
+    def test_main_moves_past_every_cut_release_branch(self):
+        self.commit("feat: a")
+        for name in ("release-0.23", "release-0.24", "release-0.26"):
+            self.cut(name)
+        self.commit("fix: b")
+        self.assert_next_tag("v0.25.0", "main")
+
+    def test_a_remote_tracking_release_branch_counts(self):
+        self.commit("feat: a")
+        self.git("update-ref", "refs/remotes/upstream/release-0.23", "HEAD")
+        self.commit("fix: b")
+        self.assert_next_tag("v0.24.0", "main")
+        self.assert_next_tag("v0.23.0", "upstream/release-0.23")
+
+    def test_a_branch_that_only_resembles_a_release_branch_does_not_count(self):
+        self.commit("feat: a")
+        for name in ("release-0.23.1", "release-v0.23", "fix/release-0.23", "release-0.23-hotfix"):
+            self.cut(name)
+        self.git("update-ref", "refs/remotes/upstream/fix/release-0.23", "HEAD")
+        self.assert_next_tag("v0.23.0", "main")
+
+    def test_a_cut_release_branch_does_not_make_main_releasable(self):
+        self.cut("release-0.22")
+        self.commit("docs: a")
+        self.assert_nothing_releasable("main")
+
+    def test_a_frozen_release_branch_keeps_its_version_before_ga(self):
+        self.commit("feat: a")
+        self.cut("release-0.23")
+        self.commit("feat: b")
+        frozen = self.on_branch("release-0.23", "fix: c", "docs: d")
+        self.git("tag", "v0.23.0-beta.2", frozen)
+        self.assert_next_tag("v0.23.0-beta.3", "release-0.23", "beta")
+        self.assert_next_tag("v0.23.0-rc.1", "release-0.23", "rc")
+        self.assert_next_tag("v0.23.0", "release-0.23")
+        self.assert_next_tag("v0.24.0-beta.1", "main", "beta")
+
+    def test_the_branch_point_belongs_to_the_release_branch(self):
+        point = self.commit("feat: a")
+        self.cut("release-0.23")
+        self.assert_next_tag("v0.23.0", point)
+        self.assert_next_tag("v0.23.0", "main")
+        self.commit("fix: b")
+        self.assert_next_tag("v0.23.0", point)
+        self.assert_next_tag("v0.24.0", "main")
+
+    def test_a_release_branch_patches_after_its_ga(self):
+        self.commit("feat: a")
+        self.cut("release-0.23")
+        self.git("tag", "v0.23.0", "release-0.23")
+        self.commit("feat: b")
+        self.git("tag", "v0.24.0")
+        self.on_branch("release-0.23", "feat: c")
+        self.assert_next_tag("v0.23.1", "release-0.23")
+        self.on_branch("release-0.23", "fix: d")
+        self.git("tag", "v0.23.1", "release-0.23")
+        self.on_branch("release-0.23", "fix: e")
+        self.assert_next_tag("v0.23.2-rc.1", "release-0.23", "rc")
+
+    def test_a_release_branch_with_nothing_since_its_ga_has_nothing_releasable(self):
+        self.commit("feat: a")
+        self.cut("release-0.23")
+        self.git("tag", "v0.23.0", "release-0.23")
+        self.on_branch("release-0.23", "docs: b")
+        result = self.next_tag("release-0.23")
+        self.assertEqual(result.returncode, NOTHING_RELEASABLE, result.stdout + result.stderr)
+        self.assertIn("nothing releasable since v0.23.0", result.stderr)
+
+    def test_a_commit_takes_the_oldest_release_branch_that_contains_it(self):
+        point = self.commit("feat: a")
+        self.cut("release-0.23")
+        self.commit("feat: b")
+        self.cut("release-0.24")
+        self.assert_next_tag("v0.23.0", point)
+        self.assert_next_tag("v0.24.0", "release-0.24")
+
     def test_a_commit_the_latest_ga_already_released_has_nothing_releasable(self):
         beta = self.commit("feat: a")
         self.git("tag", "v0.23.0-beta.1")

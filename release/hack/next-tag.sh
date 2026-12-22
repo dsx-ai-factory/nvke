@@ -13,6 +13,18 @@ set -euo pipefail
 # hand. With neither, nothing is releasable, and the script exits 3 having
 # printed nothing on stdout.
 #
+# A release-<MAJOR>.<MINOR> branch, local or remote-tracking, freezes that
+# version: it may be cut before the version has any GA, and the version's betas,
+# candidates, GA and patches come from the branch while main moves on.
+#
+# - A commit on main, in no release branch, is numbered as above, then its minor
+#   is bumped past every cut release branch, so main never claims a frozen
+#   version.
+# - A commit in a release branch takes the version of the oldest release branch
+#   that contains it. Before that version's first GA the commit is
+#   <MAJOR>.<MINOR>.0; after it, a feat or fix since the latest GA of that
+#   version bumps the patch, and with neither the script exits 3.
+#
 # next_version prints the next release tag for a branch or commit.
 # Args:
 #   $1 - branch or other committish to inspect
@@ -22,12 +34,65 @@ function next_version() {
     local prerelease="$2"
 
     local prefix="v"
-    local latest_ga="$(git tag -l | grep "^${prefix}[0-9]\+\.[0-9]\+\.[0-9]\+$" | sort -V | tail -1)"
-    local range="${latest_ga}..${branch}"
+    local major minor patch
+    local line latest_ga change
+    line="$(release_line "${branch}")"
+    if [[ -n "${line}" ]]; then
+        major="${line%%.*}"
+        minor="${line#*.}"
+        latest_ga="$(git tag -l | grep "^${prefix}${major}\.${minor}\.[0-9]\+$" | sort -V | tail -1 || true)"
+        if [[ -z "${latest_ga}" ]]; then
+            patch=0
+        else
+            patch="$(cut -d. -f3 <<< "${latest_ga}")"
+            change="$(change_kind "${latest_ga}..${branch}")"
+            if [[ -z "${change}" ]]; then
+                echo "nothing releasable since ${latest_ga}: no feat or fix commit" >&2
+                exit 3
+            fi
+            patch=$((patch+1))
+        fi
+    else
+        latest_ga="$(git tag -l | grep "^${prefix}[0-9]\+\.[0-9]\+\.[0-9]\+$" | sort -V | tail -1)"
+        major="$(cut -d. -f1 <<< "${latest_ga#"${prefix}"}")"
+        minor="$(cut -d. -f2 <<< "${latest_ga#"${prefix}"}")"
+        patch="$(cut -d. -f3 <<< "${latest_ga#"${prefix}"}")"
+        change="$(change_kind "${latest_ga}..${branch}")"
+        case "${change}" in
+            minor) minor=$((minor+1)); patch=0 ;;
+            patch) patch=$((patch+1)) ;;
+            *)
+                echo "nothing releasable since ${latest_ga}: no feat or fix commit" >&2
+                exit 3
+                ;;
+        esac
+        while release_branch_exists "${major}" "${minor}"; do
+            minor=$((minor+1))
+            patch=0
+        done
+    fi
 
-    local major="$(cut -d. -f1 <<< "${latest_ga#"${prefix}"}")"
-    local minor="$(cut -d. -f2 <<< "${latest_ga#"${prefix}"}")"
-    local patch="$(cut -d. -f3 <<< "${latest_ga#"${prefix}"}")"
+    local base="${prefix}${major}.${minor}.${patch}"
+    if [[ -z "${prerelease}" ]]; then
+        echo "${base}"
+        return
+    fi
+
+    local latest_prerelease=$(git tag -l | grep "^${base}-${prerelease}\\.[0-9]\+$" | sort -V | tail -1)
+    local n=1
+    if [[ -n "${latest_prerelease}" ]]; then
+        n=$(( $(cut -d. -f4 <<< "${latest_prerelease}") + 1 ))
+    fi
+
+    echo "${base}-${prerelease}.${n}"
+}
+
+# change_kind prints "minor" when a range holds a feat or a breaking change,
+# "patch" when it holds a fix, and nothing when it holds neither.
+# Args:
+#   $1 - revision range to inspect
+function change_kind() {
+    local range="$1"
 
     # Read into variables rather than piped: grep -q exits on the first match,
     # and git log, killed by SIGPIPE, would fail the pipeline under pipefail.
@@ -57,28 +122,29 @@ function next_version() {
         !fenced')"
     if grep -Eq '^(feat(\([^)]*\))?!?|[a-z]+(\([^)]*\))?!):' <<< "${subjects}" \
         || grep -Eq '^BREAKING[ -]CHANGE: ' <<< "${bodies}"; then
-        minor=$((minor+1))
-        patch=0
+        echo minor
     elif grep -Eq '^fix(\([^)]*\))?:' <<< "${subjects}"; then
-        patch=$((patch+1))
-    else
-        echo "nothing releasable since ${latest_ga}: no feat or fix commit" >&2
-        exit 3
+        echo patch
     fi
+}
 
-    local base="${prefix}${major}.${minor}.${patch}"
-    if [[ -z "${prerelease}" ]]; then
-        echo "${base}"
-        return
-    fi
+# release_line prints <MAJOR>.<MINOR> of the oldest release branch, local or
+# remote-tracking, that contains a committish, and nothing when none does.
+# Args:
+#   $1 - committish to inspect
+function release_line() {
+    git for-each-ref --contains "$1" --format='%(refname:lstrip=-1)' 'refs/heads/release-*' 'refs/remotes/*/release-*' \
+        | sed -n 's/^release-\([0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' | sort -uV | awk 'NR == 1'
+}
 
-    local latest_prerelease=$(git tag -l | grep "^${base}-${prerelease}\\.[0-9]\+$" | sort -V | tail -1)
-    local n=1
-    if [[ -n "${latest_prerelease}" ]]; then
-        n=$(( $(cut -d. -f4 <<< "${latest_prerelease}") + 1 ))
-    fi
-
-    echo "${base}-${prerelease}.${n}"
+# release_branch_exists succeeds when release-<MAJOR>.<MINOR> is a local branch
+# or a remote-tracking branch of any remote.
+# Args:
+#   $1 - major version
+#   $2 - minor version
+function release_branch_exists() {
+    local name="release-$1.$2"
+    [[ -n "$(git for-each-ref --format='%(refname)' "refs/heads/${name}" "refs/remotes/*/${name}")" ]]
 }
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
