@@ -506,14 +506,23 @@ if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
   # and the lock never names them. Stop honouring Suggests, then purge what is
   # still unserved; a package the lock needs is served, so it stays.
   sudo apt-get -y --purge -o APT::AutoRemove::SuggestsImportant=false autoremove
+  # python3-apt, as test_suite_origin.py asks it: an installed version no index
+  # lists has no uri, so only dpkg's status holds it.
   unserved=()
   while IFS= read -r pkg; do
     [[ -n "${pkg}" ]] && unserved+=("${pkg}")
-  done < <(apt-cache policy $(dpkg-query -W -f='${Package}\n') 2>/dev/null |
-    awk 'function flush() { if (name != "" && !served) print name }
-      /^[^ ]/ {flush(); name = $1; sub(/:$/, "", name); served = 0}
-      /^ {8}[0-9]+ / && $0 !~ /dpkg\/status/ {served = 1}
-      END {flush()}')
+  done < <(python3 -c '
+import apt
+for pkg in apt.Cache():
+    if pkg.is_installed and not pkg.installed.uris:
+        print(pkg.fullname)
+')
+  # The installer leaves a handful. Hundreds mean the lookup is wrong, and
+  # purging them would take the system with it.
+  if ((${#unserved[@]} > 20)); then
+    echo "refusing to purge ${#unserved[@]} unserved packages: ${unserved[*]}" >&2
+    exit 1
+  fi
   if ((${#unserved[@]})); then
     echo "Purging packages neither the suite nor the catalog serves: ${unserved[*]}"
     sudo env DEBIAN_FRONTEND=noninteractive apt-get -y --purge remove "${unserved[@]}"
