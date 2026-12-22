@@ -21,7 +21,7 @@ func newInspectSiteSpecCmd() *cobra.Command {
 per line, each single-quoted for eval. SITE_VIP is the control-plane VIP, or
 the only node's address. SITE_TRUST_DOMAIN is spire.trustDomain, or the
 default the bootstrap and the stack install share when the spec does not
-set it.`,
+set it. The command then writes a warning to standard error.`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -33,7 +33,10 @@ set it.`,
 			if err != nil {
 				return err
 			}
-			trustDomain, _ := spec.TrustDomain()
+			trustDomain, defaulted := spec.TrustDomain()
+			if defaulted {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: spire.trustDomain is not set; using %s. A site bootstrapped with another trust domain needs spire.trustDomain set to that value.\n", trustDomain)
+			}
 			for _, kv := range [][2]string{{"SITE_NAME", spec.ClusterName}, {"SITE_VIP", vip}, {"SITE_TRUST_DOMAIN", trustDomain}} {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s=%s\n", kv[0], shellQuote(kv[1]))
 			}

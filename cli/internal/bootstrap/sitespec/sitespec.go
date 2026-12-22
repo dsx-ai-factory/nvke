@@ -638,8 +638,8 @@ func (v *validator) checkClusterName(name string) {
 	switch {
 	case name == "":
 		v.addf("clusterName is required")
-	case !dnsLabelRE.MatchString(name):
-		v.addf("clusterName %q must be a lowercase RFC 1123 label (letters, digits, hyphens)", name)
+	case len(name) > 63 || !dnsLabelRE.MatchString(name):
+		v.addf("clusterName %q must be a lowercase RFC 1123 label (letters, digits, hyphens, at most 63 characters)", name)
 	}
 }
 
@@ -1110,28 +1110,20 @@ func (v *validator) checkSpireCA(s Spire) {
 
 // DefaultBootstrapClusterName is the cluster name `nvkectl bootstrap site`
 // gives its bootstrap cluster unless NVKECTL_BOOTSTRAP_CLUSTER_NAME says
-// otherwise. The default trust domain derives from it.
+// otherwise.
 const DefaultBootstrapClusterName = "nvkectl-bootstrap"
 
-// EffectiveTrustDomain returns the SPIFFE trust domain the bootstrap used:
-// spire.trustDomain when set, else <bootstrapClusterName>.nke.local, the
-// default `nvkectl bootstrap site` derives from its cluster name.
-func (inv *SiteSpec) EffectiveTrustDomain(bootstrapClusterName string) string {
-	if inv.Spire.TrustDomain != "" {
-		return inv.Spire.TrustDomain
-	}
-	return bootstrapClusterName + ".nke.local"
-}
+// defaultTrustDomainSuffix is appended to clusterName when spire.trustDomain
+// is unset.
+const defaultTrustDomainSuffix = ".nvke.local"
 
-// TrustDomain returns spire.trustDomain, or the trust domain a bootstrap with
-// the default cluster name derives, and whether that default was used. The
-// bootstrap and the controller stack install share it, so a site spec that
-// sets nothing still joins both to one domain.
+// TrustDomain returns spire.trustDomain, or <clusterName>.nvke.local when it
+// is unset, and whether the default was used.
 func (inv *SiteSpec) TrustDomain() (domain string, defaulted bool) {
 	if inv.Spire.TrustDomain != "" {
 		return inv.Spire.TrustDomain, false
 	}
-	return inv.EffectiveTrustDomain(DefaultBootstrapClusterName), true
+	return inv.ClusterName + defaultTrustDomainSuffix, true
 }
 
 // ControllerEndpoint returns the address the site controller is reached at:
