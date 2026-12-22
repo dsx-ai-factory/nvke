@@ -453,6 +453,14 @@ for the controller stack install. It must be a lowercase DNS name. If it is
 absent, both use `<clusterName>.nvke.local`. The site SPIRE server that
 replaces the bootstrap server uses the same value.
 
+The nodes of a bootstrapped site carry the trust domain of that bootstrap.
+A site whose nodes carry another domain, such as `nvkectl-bootstrap.nke.local`
+or `<bootstrap cluster name>.nke.local`, needs `spire.trustDomain` set to that
+value before any `nvkectl` command or install stage reads the site spec.
+Otherwise the install renders `<clusterName>.nvke.local` and the nodes fail
+attestation. `validate sitespec`, `inspect sitespec` and `render deploy-path`
+report the domain they use and say when it is the default.
+
 `NVKECTL_SPIRE_CA_CERT_FILE` and `NVKECTL_SPIRE_CA_KEY_FILE` name a CA the
 operator brings to the bootstrap, on the machine that runs `bootstrap site` or
 the stack install. `nvkectl` configures SPIRE to

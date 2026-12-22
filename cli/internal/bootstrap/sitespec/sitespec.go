@@ -1113,9 +1113,9 @@ func (v *validator) checkSpireCA(s Spire) {
 // otherwise.
 const DefaultBootstrapClusterName = "nvkectl-bootstrap"
 
-// DefaultTrustDomainSuffix is appended to clusterName when spire.trustDomain
+// defaultTrustDomainSuffix is appended to clusterName when spire.trustDomain
 // is unset.
-const DefaultTrustDomainSuffix = ".nvke.local"
+const defaultTrustDomainSuffix = ".nvke.local"
 
 // TrustDomain returns spire.trustDomain, or <clusterName>.nvke.local when it
 // is unset, and whether the default was used.
@@ -1123,7 +1123,7 @@ func (inv *SiteSpec) TrustDomain() (domain string, defaulted bool) {
 	if inv.Spire.TrustDomain != "" {
 		return inv.Spire.TrustDomain, false
 	}
-	return inv.ClusterName + DefaultTrustDomainSuffix, true
+	return inv.ClusterName + defaultTrustDomainSuffix, true
 }
 
 // ControllerEndpoint returns the address the site controller is reached at:

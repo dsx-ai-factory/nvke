@@ -254,6 +254,7 @@ func testConfig(t *testing.T) Config {
 		CWEImage:                 "nvcr.io/org/controller:edge",
 		ProvisionedProviderImage: "cluster-api-provider-provisioned:latest",
 		PostgresPassword:         "test-password",
+		SPIFFETrustDomain:        "test-site.nvke.local",
 	}
 }
 
@@ -270,6 +271,11 @@ func TestDeploy_RequiresKubeconfigAndImage(t *testing.T) {
 		CWEImage: "nvcr.io/org/controller:edge",
 	}); err == nil {
 		t.Fatal("expected an error for a missing Config.ProvisionedProviderImage")
+	}
+	noTrustDomain := testConfig(t)
+	noTrustDomain.SPIFFETrustDomain = ""
+	if err := e.Deploy(context.Background(), "/tmp/kubeconfig", noTrustDomain); err == nil || !strings.Contains(err.Error(), "SPIFFETrustDomain") {
+		t.Fatalf("expected an error for a missing Config.SPIFFETrustDomain, got %v", err)
 	}
 }
 
