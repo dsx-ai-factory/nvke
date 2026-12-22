@@ -66,6 +66,20 @@ cluster:
   #   kubeVIP:
   #     vip: "10.0.0.100"
 
+  # Optional: files written and commands run on each control-plane node before
+  # kubeadm starts. Files are written first, then the commands run in order as
+  # root. A retry runs the commands again, so they must be idempotent.
+  # hostCustomization:
+  #   preBootstrap:
+  #     files:
+  #       - path: /etc/example.conf
+  #         owner: root:root
+  #         permissions: "0644"
+  #         content: |
+  #           example
+  #     commands:
+  #       - "true"
+
   # Optional: gRPC port nvke-agent listens on. Defaults to "15005".
   # nodeAgentPort: "15005"
 

@@ -263,6 +263,39 @@ func TestPatchClusterSendsControlPlaneBootstrapInputs(t *testing.T) {
 	}
 }
 
+func TestPatchClusterCarriesTheHostCustomization(t *testing.T) {
+	tests := []struct {
+		name  string
+		patch string
+		want  any
+	}{
+		{name: "set", patch: "controlPlaneConfig:\n" + hostCustomizationBlock, want: hostCustomizationWire},
+		{name: "clear", patch: "controlPlaneConfig: {hostCustomization: {}}", want: map[string]any{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			seed := seedCluster("my-cluster")
+			fake, clientFn := newFakeCWE(t, seed)
+
+			if _, err := run(t, NewPatchCmd(clientFn), "my-cluster", "--patch", tc.patch); err != nil {
+				t.Fatalf("patch cluster: %v", err)
+			}
+
+			var body map[string]any
+			if err := json.Unmarshal(fake.lastRequestBody(), &body); err != nil {
+				t.Fatalf("decoding the PATCH body: %v", err)
+			}
+			config, ok := body["controlPlaneConfig"].(map[string]any)
+			if !ok {
+				t.Fatalf("controlPlaneConfig missing from the body: %v", body)
+			}
+			if got := config["hostCustomization"]; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("controlPlaneConfig.hostCustomization = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestPatchClusterSurfacesServerRejection verifies that a PATCH the server
 // rejects surfaces the server's error, after the name resolves successfully
 // — GET/list aren't blocked by an in-progress mutation on the controller, only a new

@@ -119,6 +119,118 @@ func TestValidateSiteSpec_Problems(t *testing.T) {
 	}
 }
 
+func TestValidateSiteSpec_HostCustomization(t *testing.T) {
+	tests := []struct {
+		name    string
+		block   string
+		wantErr []string
+	}{
+		{
+			name: "files and commands",
+			block: `  hostCustomization:
+    preBootstrap:
+      files:
+        - path: /etc/example.conf
+          content: "x"
+          owner: root:root
+          permissions: "0644"
+      commands:
+        - "true"
+`,
+		},
+		{
+			name: "a relative path",
+			block: `  hostCustomization:
+    preBootstrap:
+      files:
+        - path: etc/example.conf
+          content: "x"
+          owner: root:root
+          permissions: "0644"
+`,
+			wantErr: []string{"cluster.hostCustomization.preBootstrap.files[0].path", "must be absolute"},
+		},
+		{
+			name: "an owner without a group",
+			block: `  hostCustomization:
+    preBootstrap:
+      files:
+        - path: /etc/example.conf
+          content: "x"
+          owner: root
+          permissions: "0644"
+`,
+			wantErr: []string{"cluster.hostCustomization.preBootstrap.files[0].owner"},
+		},
+		{
+			name: "a path NVKE manages while it configures kube-vip",
+			block: `  hostCustomization:
+    preBootstrap:
+      files:
+        - path: /etc/kubernetes/manifests/kube-vip.yaml
+          content: "x"
+          owner: root:root
+          permissions: "0644"
+`,
+			wantErr: []string{"files[0].path", "is managed by NVKE"},
+		},
+		{
+			name: "a blank command",
+			block: `  hostCustomization:
+    preBootstrap:
+      commands:
+        - "  "
+`,
+			wantErr: []string{"cluster.hostCustomization.preBootstrap.commands[0] must not be blank"},
+		},
+		{
+			name: "an unknown key",
+			block: `  hostCustomization:
+    postBootstrap:
+      commands:
+        - "true"
+`,
+			wantErr: []string{"invalid keys", "postbootstrap"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := siteSpecWithTrustDomain(t)
+			body, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := strings.Replace(string(body), "\ncluster:\n", "\ncluster:\n"+tc.block, 1)
+			if text == string(body) {
+				t.Fatal("the generated site spec has no cluster: section to add the block to")
+			}
+			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			stdout, _, err := runGenerate(t, "validate", "sitespec", "-f", path)
+
+			if len(tc.wantErr) == 0 {
+				if err != nil {
+					t.Fatalf("validate sitespec: %v\n%s", err, stdout)
+				}
+				if !strings.HasSuffix(stdout, "valid\n") {
+					t.Errorf("the output does not end with valid:\n%s", stdout)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("validate sitespec accepted the spec:\n%s", stdout)
+			}
+			for _, want := range tc.wantErr {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
 // TestValidateSiteSpec_NicoNeedsTheSpireAddressUnlessMTLSIsOff: validate applies
 // the check bootstrap site applies, so a file it passes is one that command
 // accepts, and --disable-mtls lifts it in both.

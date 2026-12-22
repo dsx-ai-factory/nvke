@@ -284,6 +284,7 @@ applies every file in `infra.nico.releases`.
 | `cluster.etcdEncryption` | bool | no | Encrypt the Kubernetes API's etcd data at rest. Defaults to `true`. Decided at bootstrap only: a cluster built with it `false` cannot be encrypted afterwards. See below. |
 | `cluster.kubeletConfig.systemReservedMemory` | string | no | e.g. `16Gi`. |
 | `cluster.oidcProviders` | list | no | OIDC providers for site cluster. Cannot be modified afterwards. Ignored when absent. Rejected when `cluster.k8sVersion` is older than `1.34.0`. Each entry needs `name`, `issuerURL`, `audiences`, `usernameClaim`, `usernamePrefix`, and `caBundle` (inline PEM). Optional: `groupsClaim`, `groupsPrefix`, `requiredClaims`, `discoveryURL`.|
+| `cluster.hostCustomization.preBootstrap` | map | no | Files written and commands run on each control-plane node before kubeadm. A change reaches control-plane nodes created after it. See below. |
 | `spire.upstreamCA` | bool | no | `true` when the site's SPIRE chains to a CA you bring. Every `bootstrap site`, `validate sitespec` and install run then requires `NVKECTL_SPIRE_CA_CERT_FILE` and `NVKECTL_SPIRE_CA_KEY_FILE`, and the variables are refused without it. See "The SPIRE CA". |
 | `spire.trustDomain` | string | no | SPIFFE trust domain, shared by the bootstrap and the controller stack install. Set it once, before the bootstrap, or leave it unset: both then use `<clusterName>.nvke.local`, and the install says so. |
 
@@ -503,6 +504,36 @@ discoveryURL: https://identity.example.com/.well-known/openid-configuration
 ```
 
 The discovery document's `issuer` and the token's `iss` must still match `issuerURL`.
+
+## Host customization
+
+`cluster.hostCustomization.preBootstrap` writes files and runs commands on each control-plane node. `bootstrap site` copies it into the create request's `controlPlaneConfig.hostCustomization`. For what happens on each node, the paths NVKE rejects and how to update it, see [Control-plane host customization](../../docs/workload-clusters/host-customization.md).
+
+| Field | Required | Description |
+|---|---|---|
+| `files` | no | At most 32 files, with distinct absolute paths. |
+| `files[].path` | yes | Absolute path, up to 512 characters. A path NVKE writes itself is rejected. |
+| `files[].content` | yes | The file's contents, up to 10,240 characters. |
+| `files[].owner` | yes | Written as `user:group`. |
+| `files[].permissions` | yes | Octal permission bits, such as `0644`. |
+| `commands` | no | At most 32 commands, each 1 to 4,096 characters. |
+
+Example `cluster.hostCustomization`:
+
+```yaml
+cluster:
+  hostCustomization:
+    preBootstrap:
+      files:
+        - path: /etc/nvke-e2e/host-customization.conf
+          content: "test-stage=written\n"
+          owner: root:root
+          permissions: "0644"
+      commands:
+        - "sed -i 's/test-stage=written/test-stage=edited/' /etc/nvke-e2e/host-customization.conf"
+```
+
+NVKE does not redact file content, commands, or command output, so do not put secrets in a file or a command, or let a command print them.
 
 ## etcd encryption at rest
 

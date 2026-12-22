@@ -96,6 +96,7 @@ The cluster spec is a YAML file that describes the cluster, its control plane an
    | `controlPlaneConfig.maxSurge` | `0` | Extra control-plane nodes allowed during a rollout: `0` or `1`. |
    | `controlPlaneConfig.systemReservedMemory` | `16Gi` | Memory the kubelet reserves for system daemons. |
    | `controlPlaneConfig.nodeLabels` | None | Labels applied to each control-plane node after it joins. Set at creation; updating them is not supported, see [Preview status and known limitations](../overview/preview-status.md#workload-clusters-and-node-pools). Control-plane nodes take no custom taints. |
+   | `controlPlaneConfig.hostCustomization.preBootstrap` | None | Files written and commands run on each control-plane node before kubeadm. Worker nodes are not affected. To update it on an existing cluster, see [Control-plane host customization](host-customization.md). |
    | `controlPlaneConfig.nico.configProfile` | None | Optional. Without one, the nodes run no config profile hooks. |
    | `nodePools[].nodeNamePrefix` | None, required | Node names are `<WORKLOAD_CLUSTER>-<nodeNamePrefix>-<NNNN>` and must fit in 63 characters. |
    | `nodePools[].systemReservedMemory` | `16Gi` | `kubeReservedMemory` defaults to `2Gi`. |

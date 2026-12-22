@@ -358,6 +358,156 @@ func TestCreateClusterRejectsUnknownLoadBalancerKeys(t *testing.T) {
 	}
 }
 
+func TestCreateClusterCarriesTheHostCustomization(t *testing.T) {
+	tests := []struct {
+		name  string
+		block string
+		want  any
+	}{
+		{
+			name:  "files and commands",
+			block: hostCustomizationBlock,
+			want:  hostCustomizationWire,
+		},
+		{
+			name: "files only",
+			block: `  hostCustomization:
+    preBootstrap:
+      files:
+        - path: /etc/example.conf
+          content: "x"
+          owner: root:root
+          permissions: "0600"
+`,
+			want: map[string]any{"preBootstrap": map[string]any{"files": []any{
+				map[string]any{"path": "/etc/example.conf", "content": "x", "owner": "root:root", "permissions": "0600"},
+			}}},
+		},
+		{
+			name: "commands only",
+			block: `  hostCustomization:
+    preBootstrap:
+      commands:
+        - "true"
+        - "echo hi"
+`,
+			want: map[string]any{"preBootstrap": map[string]any{"commands": []any{"true", "echo hi"}}},
+		},
+		{
+			name: "left out",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fake, clientFn := newFakeCWE(t)
+
+			cmd := NewCreateCmd(clientFn)
+			cmd.SetIn(strings.NewReader(hostCustomizationCreateSpec(tc.block)))
+			if _, err := run(t, cmd, "-f", "-"); err != nil {
+				t.Fatalf("create cluster: %v", err)
+			}
+			if seen := fake.seen(); len(seen) != 1 || seen[0] != "POST /api/clusters" {
+				t.Fatalf("requests = %v, want one POST /api/clusters", seen)
+			}
+
+			var body map[string]any
+			if err := json.Unmarshal(fake.lastRequestBody(), &body); err != nil {
+				t.Fatalf("decoding the create body: %v", err)
+			}
+			config, ok := body["controlPlaneConfig"].(map[string]any)
+			if !ok {
+				t.Fatalf("controlPlaneConfig missing from the body: %v", body)
+			}
+			if got := config["hostCustomization"]; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("controlPlaneConfig.hostCustomization = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCreateClusterRejectsUnknownHostCustomizationKeys(t *testing.T) {
+	tests := []struct {
+		name    string
+		block   string
+		wantKey string
+	}{
+		{
+			name: "an unsupported step",
+			block: `  hostCustomization:
+    postBootstrap:
+      commands:
+        - "true"
+`,
+			wantKey: "postBootstrap",
+		},
+		{
+			name: "under a file",
+			block: `  hostCustomization:
+    preBootstrap:
+      files:
+        - path: /etc/example.conf
+          content: "x"
+          owner: root:root
+          permissions: "0644"
+          mode: "0644"
+`,
+			wantKey: "mode",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fake, clientFn := newFakeCWE(t)
+
+			cmd := NewCreateCmd(clientFn)
+			cmd.SetIn(strings.NewReader(hostCustomizationCreateSpec(tc.block)))
+			_, err := run(t, cmd, "-f", "-")
+			if err == nil {
+				t.Fatal("create cluster accepted an unknown hostCustomization key; want error")
+			}
+			if !strings.Contains(err.Error(), tc.wantKey) {
+				t.Errorf("error %q does not name the unknown key %q", err, tc.wantKey)
+			}
+			if seen := fake.seen(); len(seen) != 0 {
+				t.Errorf("requests = %v, want none: the spec must fail before reaching the API", seen)
+			}
+		})
+	}
+}
+
+const hostCustomizationBlock = `  hostCustomization:
+    preBootstrap:
+      files:
+        - path: /etc/nvke-e2e/host-customization.conf
+          content: "test-stage=written\n"
+          owner: root:root
+          permissions: "0644"
+      commands:
+        - "sed -i 's/written/edited/' /etc/nvke-e2e/host-customization.conf"
+`
+
+var hostCustomizationWire = map[string]any{
+	"preBootstrap": map[string]any{
+		"files": []any{map[string]any{
+			"path":        "/etc/nvke-e2e/host-customization.conf",
+			"content":     "test-stage=written\n",
+			"owner":       "root:root",
+			"permissions": "0644",
+		}},
+		"commands": []any{"sed -i 's/written/edited/' /etc/nvke-e2e/host-customization.conf"},
+	},
+}
+
+func hostCustomizationCreateSpec(block string) string {
+	return `
+name: my-cluster
+controlPlaneKubernetesVersion: "1.30.0"
+cniPlugin: calico
+etcdEncrypted: false
+controlPlaneConfig:
+  desiredCount: 3
+` + block
+}
+
 func createSpec(vip, block string) string {
 	spec := "\nname: my-cluster\ncontrolPlaneKubernetesVersion: \"1.30.0\"\ncniPlugin: calico\netcdEncrypted: false\n"
 	if vip != "" {
