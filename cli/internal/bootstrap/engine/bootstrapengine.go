@@ -163,12 +163,12 @@ type Config struct {
 	// going to Docker Hub directly.
 	DockerHubMirror string
 
-	// DiagnosticsDir is where a failed `kind create cluster` leaves what the
-	// half-built node container had to say. Empty skips the collection.
+	// DiagnosticsDir is where a failed Create leaves what the node container
+	// had to say. Empty skips the collection.
 	DiagnosticsDir string
 
-	// KeepFailedCluster leaves the node container of a failed create in place
-	// instead of deleting it once diagnostics are collected.
+	// KeepFailedCluster leaves the cluster of a failed Create in place instead
+	// of deleting it once diagnostics are collected.
 	KeepFailedCluster bool
 }
 
@@ -240,7 +240,8 @@ func New(runner CommandRunner, log *slog.Logger) *Engine {
 }
 
 // Create stands up the ephemeral Kind cluster described by cfg and waits for
-// it to be Ready. The caller must Delete it.
+// it to be Ready. The caller must Delete it. A failed Create collects
+// diagnostics and deletes what it created, unless cfg.KeepFailedCluster is set.
 func (e *Engine) Create(ctx context.Context, cfg Config) (*Cluster, error) {
 	if cfg.ClusterName == "" {
 		return nil, fmt.Errorf("bootstrapengine: Config.ClusterName is required")
@@ -282,40 +283,21 @@ func (e *Engine) Create(ctx context.Context, cfg Config) (*Cluster, error) {
 
 	e.log.Info("creating bootstrap kind cluster", "bootstrap_kind_cluster", cfg.ClusterName)
 	if out, err := e.Runner.Run(ctx, kindEnv(), "kind", args...); err != nil {
-		// A SIGINT during `kind create` cancels ctx, and the runner execs
-		// through exec.CommandContext, so reusing ctx would skip the
-		// diagnostics and the delete and leave the retained node container
-		// standing. Detach from the cancellation, and give the diagnostics and
-		// the delete a bound each so slow diagnostics cannot eat the delete's
-		// budget.
-		diagnosticsCtx, cancelDiagnostics := context.WithTimeout(context.WithoutCancel(ctx), createCleanupTimeout)
-		e.dumpCreateFailure(diagnosticsCtx, cfg)
-		cancelDiagnostics()
-		deleteCtx, cancelDelete := context.WithTimeout(context.WithoutCancel(ctx), createCleanupTimeout)
-		defer cancelDelete()
-		if cfg.KeepFailedCluster {
-			e.log.Warn("--keep-bootstrap-cluster set: leaving the failed bootstrap kind cluster in place",
-				"bootstrap_kind_cluster", cfg.ClusterName)
-		} else if deleteErr := e.Delete(deleteCtx, cfg.ClusterName); deleteErr != nil {
-			e.log.Error("could not clean up after a failed create",
-				"bootstrap_kind_cluster", cfg.ClusterName, "err", deleteErr)
-		}
+		e.cleanUpFailedCreate(ctx, cfg)
 		return nil, fmt.Errorf("kind create cluster %s: %w\n%s", cfg.ClusterName, err, out)
 	}
 
-	// Before anything pulls: the cluster exists from here on, so a failure
-	// leaves it for the caller's Delete, like a failed kubeconfig fetch does.
+	// The mirror is configured before the node pulls an image.
 	if cfg.DockerHubMirror != "" {
 		if err := e.configureDockerHubMirror(ctx, cfg); err != nil {
+			e.cleanUpFailedCreate(ctx, cfg)
 			return nil, fmt.Errorf("bootstrap kind cluster %s created but the docker.io mirror was not configured: %w", cfg.ClusterName, err)
 		}
 	}
 
 	kubeconfigPath, err := e.Kubeconfig(ctx, cfg.ClusterName)
 	if err != nil {
-		// The cluster came up but we could not retrieve its kubeconfig —
-		// leave it running rather than silently deleting state the caller
-		// might want to inspect; they can Delete explicitly once notified.
+		e.cleanUpFailedCreate(ctx, cfg)
 		return nil, fmt.Errorf("bootstrap kind cluster %s created but kubeconfig fetch failed: %w", cfg.ClusterName, err)
 	}
 
@@ -324,6 +306,26 @@ func (e *Engine) Create(ctx context.Context, cfg Config) (*Cluster, error) {
 		Name:           cfg.ClusterName,
 		KubeconfigPath: kubeconfigPath,
 	}, nil
+}
+
+// cleanUpFailedCreate collects diagnostics from the cluster a failed Create left.
+// It deletes the cluster unless cfg.KeepFailedCluster is set.
+func (e *Engine) cleanUpFailedCreate(ctx context.Context, cfg Config) {
+	// A SIGINT during Create cancels ctx, and the runner execs through
+	// exec.CommandContext, so each step runs detached from ctx. Each has its
+	// own bound, so slow diagnostics cannot use up the delete's.
+	diagnosticsCtx, cancelDiagnostics := context.WithTimeout(context.WithoutCancel(ctx), createCleanupTimeout)
+	e.dumpCreateFailure(diagnosticsCtx, cfg)
+	cancelDiagnostics()
+	deleteCtx, cancelDelete := context.WithTimeout(context.WithoutCancel(ctx), createCleanupTimeout)
+	defer cancelDelete()
+	if cfg.KeepFailedCluster {
+		e.log.Warn("--keep-bootstrap-cluster set: leaving the failed bootstrap kind cluster in place",
+			"bootstrap_kind_cluster", cfg.ClusterName)
+	} else if deleteErr := e.Delete(deleteCtx, cfg.ClusterName); deleteErr != nil {
+		e.log.Error("could not clean up after a failed create",
+			"bootstrap_kind_cluster", cfg.ClusterName, "err", deleteErr)
+	}
 }
 
 // Delete tears down the named cluster. Deleting a cluster that does not
@@ -384,6 +386,7 @@ func (e *Engine) Kubeconfig(ctx context.Context, clusterName string) (string, er
 	out, err := e.Runner.Run(ctx, kindEnv(),
 		"kind", "export", "kubeconfig", "--name", clusterName, "--kubeconfig", path)
 	if err != nil {
+		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("kind export kubeconfig %s: %w\n%s", clusterName, err, out)
 	}
 	return path, nil

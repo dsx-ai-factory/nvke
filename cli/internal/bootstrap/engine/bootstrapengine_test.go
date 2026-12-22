@@ -135,6 +135,75 @@ func TestCreate_PropagatesKindError(t *testing.T) {
 	}
 }
 
+func TestCreate_CleansUpWhenALaterStepFails(t *testing.T) {
+	const deleteCall = "delete cluster --name test-cluster"
+	exportFails := []fakeOutput{
+		{},                                 // get clusters
+		{},                                 // create cluster
+		{err: errors.New("export failed")}, // export kubeconfig
+		{},                                 // diagnostics probes, then delete cluster
+	}
+	tests := []struct {
+		name       string
+		cfg        Config
+		outputs    []fakeOutput
+		wantDelete bool
+	}{
+		{
+			name: "mirror setup fails",
+			cfg:  Config{ClusterName: "test-cluster", DockerHubMirror: "mirror.example.com"},
+			outputs: []fakeOutput{
+				{},                                      // get clusters
+				{},                                      // create cluster
+				{err: errors.New("mirror unavailable")}, // exec: docker.io hosts.toml
+				{},                                      // diagnostics probes, then delete cluster
+			},
+			wantDelete: true,
+		},
+		{
+			name:       "kubeconfig export fails",
+			cfg:        Config{ClusterName: "test-cluster"},
+			outputs:    exportFails,
+			wantDelete: true,
+		},
+		{
+			name:    "kubeconfig export fails and the cluster is kept",
+			cfg:     Config{ClusterName: "test-cluster", KeepFailedCluster: true},
+			outputs: exportFails,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := &fakeRunner{outputs: tt.outputs}
+			tt.cfg.DiagnosticsDir = t.TempDir()
+			kubeconfigs := t.TempDir()
+			t.Setenv("TMPDIR", kubeconfigs)
+			if _, err := New(runner, nil).Create(t.Context(), tt.cfg); err == nil {
+				t.Fatal("Create succeeded")
+			}
+			if _, err := os.Stat(filepath.Join(tt.cfg.DiagnosticsDir, createFailureReport)); err != nil {
+				t.Errorf("no diagnostics were collected: %v", err)
+			}
+			if left, err := os.ReadDir(kubeconfigs); err != nil || len(left) != 0 {
+				t.Errorf("kubeconfig directory left behind: %v, %v", left, err)
+			}
+			deletes := 0
+			for _, call := range runner.calls {
+				if joinArgs(call.args) == deleteCall {
+					deletes++
+				}
+			}
+			last := joinArgs(runner.calls[len(runner.calls)-1].args)
+			switch {
+			case tt.wantDelete && (deletes != 1 || last != deleteCall):
+				t.Errorf("delete calls = %d, last call = %q, want one delete after the diagnostics", deletes, last)
+			case !tt.wantDelete && deletes != 0:
+				t.Errorf("delete calls = %d, want the cluster kept", deletes)
+			}
+		})
+	}
+}
+
 func TestDelete_IsSafeWhenNothingWasCreated(t *testing.T) {
 	runner := &fakeRunner{outputs: []fakeOutput{{output: "Deleted clusters: [\"test-cluster\"]\n"}}}
 	e := New(runner, nil)
