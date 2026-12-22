@@ -204,7 +204,6 @@ type NicoNodePoolProvider struct {
 	NvLinkLogicalPartitionID *uuid.UUID            `json:"nvlink_logical_partition_id,omitempty"`
 	SSHKeyGroupIDs           []uuid.UUID           `json:"ssh_key_group_ids,omitempty"`
 	Release                  string                `json:"release,omitempty"`
-	ConfigProfile            string                `json:"config_profile,omitempty"`
 	DiskSelectionStrategy    DiskSelectionStrategy `json:"disk_selection_strategy,omitempty"`
 	IpxeScript               string                `json:"ipxe_script,omitempty"`
 	BootstrapFiles           []CloudInitFile       `json:"bootstrap_files,omitempty"`
@@ -488,7 +487,6 @@ func cloneNicoNodePoolProvider(provider NicoNodePoolProvider) *NicoNodePoolProvi
 		NvLinkLogicalPartitionID: cloneUUIDPtr(provider.NvLinkLogicalPartitionID),
 		SSHKeyGroupIDs:           append([]uuid.UUID(nil), provider.SSHKeyGroupIDs...),
 		Release:                  provider.Release,
-		ConfigProfile:            provider.ConfigProfile,
 		DiskSelectionStrategy:    provider.DiskSelectionStrategy,
 		IpxeScript:               provider.IpxeScript,
 		BootstrapFiles:           append([]CloudInitFile(nil), provider.BootstrapFiles...),

@@ -1296,9 +1296,6 @@ type NicoControlPlaneProvider struct {
 	// BootstrapFiles Files written before any command runs.
 	BootstrapFiles []CloudInitFile `json:"bootstrapFiles,omitempty"`
 
-	// ConfigProfile Deprecated: Config profile name for the control-plane nodes.
-	ConfigProfile string `json:"configProfile,omitempty"`
-
 	// DiskSelectionStrategy Always smallest for control-plane nodes. Not configurable through the API.
 	DiskSelectionStrategy *DiskSelectionStrategyCreate `json:"diskSelectionStrategy,omitempty"`
 
@@ -1337,9 +1334,6 @@ type NicoControlPlaneProviderCreate struct {
 	// BootstrapFiles Files written before any command runs.
 	BootstrapFiles []CloudInitFile `json:"bootstrapFiles,omitempty"`
 
-	// ConfigProfile Deprecated: Config profile name for the control-plane nodes. Optional; when omitted, no config profile hooks run on the nodes.
-	ConfigProfile string `json:"configProfile,omitempty"`
-
 	// InstanceTypePreference Ordered list of acceptable NICo instance types; index 0 is the highest priority.
 	InstanceTypePreference []openapi_types.UUID `json:"instanceTypePreference,omitempty"`
 
@@ -1376,9 +1370,6 @@ type NicoControlPlaneProviderUpdate struct {
 	// BootstrapFiles Replaces the list; [] clears it. Files written before any command runs.
 	// Changing it starts a control-plane rollout.
 	BootstrapFiles *[]CloudInitFile `json:"bootstrapFiles,omitempty"`
-
-	// ConfigProfile Deprecated: Config profile name for the control-plane nodes.
-	ConfigProfile *string `json:"configProfile,omitempty"`
 
 	// InstanceTypePreference Ordered list of acceptable NICo instance types; index 0 is the highest priority.
 	InstanceTypePreference []openapi_types.UUID `json:"instanceTypePreference,omitempty"`

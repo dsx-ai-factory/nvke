@@ -72,7 +72,6 @@ func (te *collectorTestEnv) createNodePool(ctx context.Context, t *testing.T, cl
 			InstanceTypeID: uuid.New(),
 			SSHKeyGroupIDs: []uuid.UUID{},
 			Release:        "test-os",
-			ConfigProfile:  "test-config",
 		},
 	}
 	created, err := te.database.CreateNodePool(ctx, &np)
@@ -88,8 +87,7 @@ func (te *collectorTestEnv) createNodeSet(ctx context.Context, t *testing.T, np 
 		SystemReservedMemory: "16Gi",
 		TeleportEnabled:      teleportEnabled,
 		Nico: &db.NicoNodePoolProvider{
-			Release:       "test-os",
-			ConfigProfile: "test-config",
+			Release: "test-os",
 		},
 	}
 	created, err := te.database.CreateNodeSet(ctx, &ns)

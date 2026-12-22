@@ -23,7 +23,6 @@ func TestNodeSetProviderSetters(t *testing.T) {
 		SubnetIDs:             []uuid.UUID{subnetID},
 		VpcPrefixIDs:          []uuid.UUID{vpcPrefixID},
 		Release:               "nke-260318",
-		ConfigProfile:         "gpu",
 		DiskSelectionStrategy: db.DiskSelectionStrategyLargest,
 	})
 
@@ -31,7 +30,6 @@ func TestNodeSetProviderSetters(t *testing.T) {
 	require.Nil(t, nodeSet.Capi)
 	require.Equal(t, []uuid.UUID{vpcPrefixID}, nodeSet.Nico.VpcPrefixIDs)
 	require.Equal(t, "nke-260318", nodeSet.Nico.Release)
-	require.Equal(t, "gpu", nodeSet.Nico.ConfigProfile)
 	require.Equal(t, db.DiskSelectionStrategyLargest, nodeSet.Nico.DiskSelectionStrategy)
 
 	// Setting one provider clears the other, so a node set never carries both.
@@ -75,8 +73,7 @@ func TestNodePoolNeedsNewNodeSet(t *testing.T) {
 		KubeReservedMemory:   "512Mi",
 		TeleportEnabled:      true,
 		Nico: &db.NicoNodePoolProvider{
-			Release:       "os-v1",
-			ConfigProfile: "cfg-v1",
+			Release: "os-v1",
 		},
 	}
 	current := db.NodeSet{
@@ -86,8 +83,7 @@ func TestNodePoolNeedsNewNodeSet(t *testing.T) {
 		KubeReservedMemory:   "512Mi",
 		TeleportEnabled:      true,
 		Nico: &db.NicoNodePoolProvider{
-			Release:       "os-v1",
-			ConfigProfile: "cfg-v1",
+			Release: "os-v1",
 		},
 	}
 
@@ -115,13 +111,6 @@ func TestNodePoolNeedsNewNodeSet(t *testing.T) {
 		{name: "max surge alone", pool: func() db.NodePool {
 			pool := basePool
 			pool.MaxSurge = 1
-			return pool
-		}()},
-		{name: "legacy config profile ignored", pool: func() db.NodePool {
-			pool := basePool
-			provider := *pool.Nico
-			provider.ConfigProfile = "cfg-v2"
-			pool.Nico = &provider
 			return pool
 		}()},
 		{name: "nvlink logical partition set", pool: func() db.NodePool {
@@ -206,7 +195,7 @@ func TestNodePoolMatchesNodeSet(t *testing.T) {
 		{"post-bootstrap commands", func(p *db.NicoNodePoolProvider) { p.PostBootstrapCommands = []string{"echo old"} }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			pool.SetNico(db.NicoNodePoolProvider{Release: "new", ConfigProfile: "new"})
+			pool.SetNico(db.NicoNodePoolProvider{Release: "new"})
 			snapshot.SetNico(*pool.Nico)
 			require.True(t, db.NodePoolMatchesNodeSet(pool, snapshot))
 			tt.change(snapshot.Nico)

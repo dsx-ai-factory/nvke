@@ -280,7 +280,6 @@ func ControlPlaneConfigFromNodePool(np *NodePool) *ControlPlaneConfig {
 			VpcPrefixIDs:           nicoNodePoolProvider.VpcPrefixIDs,
 			Release:                nicoNodePoolProvider.Release,
 			DiskSelectionStrategy:  nicoNodePoolProvider.DiskSelectionStrategy,
-			ConfigProfile:          nicoNodePoolProvider.ConfigProfile,
 			SSHKeyGroupIDs:         nicoNodePoolProvider.SSHKeyGroupIDs,
 		})
 	}
@@ -307,7 +306,7 @@ func ControlPlaneConfigFromNodePool(np *NodePool) *ControlPlaneConfig {
 
 // MergeControlPlaneConfigFromNodePools builds one cluster-level control_plane_config from every
 // control-plane node pool in the cluster. The function sorts pools by CreatedAt descending
-// (newest first); the newest control-plane pool supplies scalar fields like OS/config profile
+// (newest first); the newest control-plane pool supplies scalar fields like release
 // and CAPI settings, while counts and list-like fields aggregate across all pools.
 func MergeControlPlaneConfigFromNodePools(pools []NodePool) *ControlPlaneConfig {
 	if len(pools) == 0 {
@@ -388,7 +387,7 @@ func MergeControlPlaneConfigFromNodePools(pools []NodePool) *ControlPlaneConfig 
 	}
 
 	// Rebuild provider payloads with aggregated list fields, preserving scalar
-	// fields (Release, ConfigProfile, etc.) already set from the primary pool.
+	// fields already set from the primary pool.
 	if cfg.Nico != nil {
 		cfg.SetNico(NicoControlPlaneProvider{
 			InstanceTypePreference: instPref,
@@ -397,7 +396,6 @@ func MergeControlPlaneConfigFromNodePools(pools []NodePool) *ControlPlaneConfig 
 			SSHKeyGroupIDs:         sshKeys,
 			Release:                cfg.Nico.Release,
 			DiskSelectionStrategy:  cfg.Nico.DiskSelectionStrategy,
-			ConfigProfile:          cfg.Nico.ConfigProfile,
 		})
 	}
 	if cfg.Capi != nil {

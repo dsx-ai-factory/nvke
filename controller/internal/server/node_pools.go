@@ -939,7 +939,7 @@ func validateUpdateNicoNodePoolRequest(_ db.Cluster, req *api.UpdateNodePoolRequ
 	// A request that moves a pool from a release to bootstrap inputs, or back,
 	// must clear one and set the other. Checking this here rather than after
 	// the merge leaves a pool stored with neither patchable in every other
-	// respect. The config profile is optional and may be cleared.
+	// respect.
 	if req.Nico != nil {
 		clearsRelease := req.Nico.Release != nil && *req.Nico.Release == ""
 		clearsIpxeScript := req.Nico.IpxeScript != nil && *req.Nico.IpxeScript == ""

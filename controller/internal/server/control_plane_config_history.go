@@ -59,8 +59,8 @@ func (s *clusterService) GetClusterControlPlaneConfigHistory(
 }
 
 // controlPlaneConfigDiff returns the config fields that changed between prev and
-// curr. It reports the rollout-relevant fields (release, config profile,
-// Kubernetes version) plus the flat scheduling/behavior knobs, and deliberately
+// curr. It reports the rollout-relevant fields (release, Kubernetes version)
+// plus the flat scheduling/behavior knobs, and deliberately
 // omits provider blobs (bootstrap files, pre-kubeadm commands, machine
 // templates) so the history stays a safe, readable summary. Returns an empty
 // slice when prev is nil (the initial snapshot).
@@ -81,11 +81,10 @@ func controlPlaneConfigDiff(prev, curr *db.ControlPlaneConfigSpec) []api.Control
 	}
 
 	// A CAPI cluster has no nico payload on either side, so both read as the zero
-	// value and the profile comparisons are a no-op for it.
+	// value and the provider comparisons are a no-op for it.
 	prevNico, _ := prev.NicoProvider()
 	currNico, _ := curr.NicoProvider()
 	addIfChanged("release", prevNico.Release, currNico.Release)
-	addIfChanged("configProfile", prevNico.ConfigProfile, currNico.ConfigProfile)
 	addIfChanged("kubernetesVersion", prev.KubernetesVersion, curr.KubernetesVersion)
 	addIfChanged("systemReservedMemory", prev.SystemReservedMemory, curr.SystemReservedMemory)
 	addIfChanged("kubeReservedMemory", prev.KubeReservedMemory, curr.KubeReservedMemory)

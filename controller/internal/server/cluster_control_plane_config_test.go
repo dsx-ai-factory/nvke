@@ -32,7 +32,6 @@ func validForgeControlPlaneConfig() *api.CreateClusterControlPlaneConfig {
 		Nico: &api.NicoControlPlaneProviderCreate{
 			InstanceTypePreference: []uuid.UUID{uuid.New()},
 			Release:                "ubuntu",
-			ConfigProfile:          "default",
 		},
 	}
 }
@@ -507,7 +506,6 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 			currentSpec.SetNico(db.NicoControlPlaneProvider{
 				InstanceTypePreference: []uuid.UUID{instanceTypeID},
 				Release:                "os-v1",
-				ConfigProfile:          "cfg-v1",
 			})
 			cluster := &db.Cluster{
 				ID:                uuid.New(),
@@ -520,7 +518,7 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 					ControlPlaneConfigSpec: testutil.WithKubeVIP(currentSpec, tc.controlPlaneVIP),
 				},
 			}
-			newProfile := "cfg-v2"
+			newRelease := "os-v2"
 			tx := &testutil.MockTx{}
 			currentConfigCall := tx.On("GetControlPlaneConfiguration", mock.Anything, oldConfigID).Return(db.ControlPlaneConfiguration{
 				ID: oldConfigID, ClusterID: cluster.ID, Config: currentSpec,
@@ -529,7 +527,7 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 			createConfigCall := tx.On("CreateControlPlaneConfiguration", mock.Anything, mock.MatchedBy(func(row *db.ControlPlaneConfiguration) bool {
 				provider, err := row.Config.NicoProvider()
 				created = row
-				return err == nil && provider.ConfigProfile == newProfile
+				return err == nil && provider.Release == newRelease
 			})).Return(db.ControlPlaneConfiguration{
 				ID: newConfigID, ClusterID: cluster.ID,
 			}, nil)
@@ -544,7 +542,7 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 
 			svc := clusterService{allowControlPlaneWithoutVIP: tc.allowWithoutVIP}
 			err := svc.applyClusterControlPlaneConfigUpdate(context.Background(), tx, cluster, &api.UpdateClusterControlPlaneConfig{
-				Nico: &api.NicoControlPlaneProviderUpdate{ConfigProfile: &newProfile},
+				Nico: &api.NicoControlPlaneProviderUpdate{Release: &newRelease},
 			})
 			if tc.wantBadRequest {
 				require.Error(t, err)
@@ -554,7 +552,7 @@ func TestApplyClusterControlPlaneConfigUpdate_RolloutRequiresVIP(t *testing.T) {
 			}
 			require.NoError(t, err)
 			tx.AssertExpectations(t)
-			require.NotNil(t, created, "the changed config profile should create a new config row")
+			require.NotNil(t, created, "the changed release should create a new config row")
 			assert.Equal(t, tc.wantLoadBalancer, created.Config.LoadBalancer, "the new row carries the stored load balancer unchanged")
 		})
 	}
@@ -684,7 +682,7 @@ func TestApplyClusterControlPlaneConfigUpdate_ExtraArgs(t *testing.T) {
 // adopted control plane refuses every rollout change, the Kubernetes version
 // included, and any desiredCount change.
 func TestApplyClusterControlPlaneConfigUpdate_AdoptedControlPlane(t *testing.T) {
-	newProfile, newRelease := "cfg-v2", "os-v2"
+	newRelease := "os-v2"
 	for _, tc := range []struct {
 		name       string
 		req        api.UpdateClusterControlPlaneConfig
@@ -694,7 +692,6 @@ func TestApplyClusterControlPlaneConfigUpdate_AdoptedControlPlane(t *testing.T) 
 		wantBad    string
 	}{
 		{name: "kubernetesVersion change", version: "1.37.0", wantBad: "kubernetesVersion"},
-		{name: "configProfile change", req: api.UpdateClusterControlPlaneConfig{Nico: &api.NicoControlPlaneProviderUpdate{ConfigProfile: &newProfile}}, wantBad: "configProfile"},
 		{name: "release change", req: api.UpdateClusterControlPlaneConfig{Nico: &api.NicoControlPlaneProviderUpdate{Release: &newRelease}}, wantBad: "release"},
 		{
 			name:    "extraArgs change",
@@ -703,7 +700,7 @@ func TestApplyClusterControlPlaneConfigUpdate_AdoptedControlPlane(t *testing.T) 
 		},
 		{name: "desiredCount increase", req: api.UpdateClusterControlPlaneConfig{DesiredCount: ptr.To(5)}, wantBad: "desiredCount"},
 		{name: "desiredCount decrease", req: api.UpdateClusterControlPlaneConfig{DesiredCount: ptr.To(1)}, wantBad: "desiredCount"},
-		{name: "configProfile change on a cluster that was not adopted", req: api.UpdateClusterControlPlaneConfig{Nico: &api.NicoControlPlaneProviderUpdate{ConfigProfile: &newProfile}}, notAdopted: true},
+		{name: "release change on a cluster that was not adopted", req: api.UpdateClusterControlPlaneConfig{Nico: &api.NicoControlPlaneProviderUpdate{Release: &newRelease}}, notAdopted: true},
 		// The record POST /clusters/self-adopt writes: no machine settings and no VIP.
 		{name: "as adopted: teleportEnabled", req: api.UpdateClusterControlPlaneConfig{TeleportEnabled: ptr.To(true)}, asAdopted: true},
 		{name: "as adopted: desiredCount increase", req: api.UpdateClusterControlPlaneConfig{DesiredCount: ptr.To(5)}, asAdopted: true, wantBad: "desiredCount"},
@@ -712,7 +709,7 @@ func TestApplyClusterControlPlaneConfigUpdate_AdoptedControlPlane(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			configID := uuid.New()
 			spec := db.ControlPlaneConfigSpec{KubernetesVersion: "1.36.4"}
-			spec.SetNico(db.NicoControlPlaneProvider{InstanceTypePreference: []uuid.UUID{uuid.New()}, Release: "os-v1", ConfigProfile: "cfg-v1", SubnetIDs: []uuid.UUID{uuid.New()}})
+			spec.SetNico(db.NicoControlPlaneProvider{InstanceTypePreference: []uuid.UUID{uuid.New()}, Release: "os-v1", SubnetIDs: []uuid.UUID{uuid.New()}})
 			version := tc.version
 			if version == "" {
 				version = "1.36.4"
@@ -812,7 +809,6 @@ func TestGetClusterControlPlane(t *testing.T) {
 		cluster.ControlPlaneConfig.SetNico(db.NicoControlPlaneProvider{
 			InstanceTypePreference: []uuid.UUID{instanceType},
 			Release:                "ubuntu",
-			ConfigProfile:          "default",
 		})
 		return cluster
 	}
@@ -892,9 +888,9 @@ func TestGetClusterControlPlane(t *testing.T) {
 		desiredCfgID := uuid.MustParse("aaaaaaaa-0000-0000-0000-0000000000d1")
 		driftedCfgID := uuid.MustParse("aaaaaaaa-0000-0000-0000-0000000000d2")
 		desiredSpec := db.ControlPlaneConfigSpec{KubernetesVersion: "1.34.2"}
-		desiredSpec.SetNico(db.NicoControlPlaneProvider{Release: "os-v2", ConfigProfile: "cfg-v2"})
+		desiredSpec.SetNico(db.NicoControlPlaneProvider{Release: "os-v2"})
 		driftedSpec := db.ControlPlaneConfigSpec{KubernetesVersion: "1.34.2"}
-		driftedSpec.SetNico(db.NicoControlPlaneProvider{Release: "os-v1", ConfigProfile: "cfg-v2"})
+		driftedSpec.SetNico(db.NicoControlPlaneProvider{Release: "os-v1"})
 
 		cluster := newCluster()
 		cluster.EnableCPNodeRecycling = true
@@ -1009,7 +1005,6 @@ func TestApplyClusterControlPlaneConfigUpdate_RejectsClearingRequiredField(t *te
 		cluster.ControlPlaneConfig.SetNico(db.NicoControlPlaneProvider{
 			InstanceTypePreference: []uuid.UUID{uuid.New()},
 			Release:                "ubuntu",
-			ConfigProfile:          "default",
 		})
 		return cluster
 	}
@@ -1064,7 +1059,6 @@ func TestControlPlaneConfigSpecFromCreateAPI_NestedProviders(t *testing.T) {
 				InstanceTypePreference: prefs,
 				SubnetIDs:              []uuid.UUID{subnet},
 				Release:                "os",
-				ConfigProfile:          "cfg",
 				SSHKeyGroupIDs:         []uuid.UUID{uuid.New()},
 			},
 		}
@@ -1076,7 +1070,6 @@ func TestControlPlaneConfigSpecFromCreateAPI_NestedProviders(t *testing.T) {
 		assert.Equal(t, prefs, spec.Nico.InstanceTypePreference)
 		assert.Equal(t, []uuid.UUID{subnet}, spec.Nico.SubnetIDs)
 		assert.Equal(t, "os", spec.Nico.Release)
-		assert.Equal(t, "cfg", spec.Nico.ConfigProfile)
 		// The control plane always installs to the smallest disk; it is not
 		// configurable through the API.
 		assert.Equal(t, db.DiskSelectionStrategy(api.DiskSelectionStrategyCreateSmallest), spec.Nico.DiskSelectionStrategy)
@@ -1132,30 +1125,6 @@ func TestApiCapiControlPlaneProviderFromDB_ExposesOnlyFirstPreference(t *testing
 		"kind":     "DockerMachineTemplate",
 		"metadata": map[string]interface{}{"name": "current"},
 	}, got.MachineTemplate)
-}
-
-// TestNicoControlPlaneConfigProfileIsOptional proves a nico control plane may
-// omit the config profile on create and may clear it on update. A node with no
-// config profile runs no config-profile hooks.
-func TestNicoControlPlaneConfigProfileIsOptional(t *testing.T) {
-	t.Run("create without configProfile is accepted", func(t *testing.T) {
-		err := validateCreateForgeControlPlaneConfigFields(&api.CreateClusterControlPlaneConfig{
-			Nico: &api.NicoControlPlaneProviderCreate{
-				InstanceTypePreference: []uuid.UUID{uuid.New()},
-				Release:                "ubuntu",
-			},
-		})
-		require.NoError(t, err)
-	})
-
-	t.Run("merged spec without configProfile is accepted", func(t *testing.T) {
-		var spec db.ControlPlaneConfigSpec
-		spec.SetNico(db.NicoControlPlaneProvider{
-			InstanceTypePreference: []uuid.UUID{uuid.New()},
-			Release:                "ubuntu",
-		})
-		require.NoError(t, validateMergedForgeControlPlaneSpec(spec))
-	})
 }
 
 func TestControlPlaneConfig_MachineMetadata(t *testing.T) {

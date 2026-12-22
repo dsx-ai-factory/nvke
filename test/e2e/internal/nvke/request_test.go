@@ -62,7 +62,6 @@ func TestUnit_RequestCarriesHostCustomization(t *testing.T) {
 		DesiredCount:   1,
 		InstanceTypeID: "a1b2c3d4-0005-4000-8000-000000000003",
 		Release:        "nvke-nico-vms-24.04-amd64-fde",
-		ConfigProfile:  "nico-vms-cp",
 		VpcPrefixIDs:   []string{"a1b2c3d4-0004-4000-8000-000000000001"},
 	}
 
@@ -323,7 +322,6 @@ func TestBuildNicoVMSControlPlaneConfigBootstrapInputs(t *testing.T) {
 		DesiredCount:          1,
 		InstanceTypeID:        uuid.NewString(),
 		VpcPrefixIDs:          []string{uuid.NewString()},
-		ConfigProfile:         "test-config",
 		IpxeScript:            "#!ipxe\nboot\n",
 		BootstrapFiles:        files,
 		PreBootstrapCommands:  []string{"set -eu"},
@@ -341,7 +339,7 @@ func TestBuildNicoVMSControlPlaneConfigBootstrapInputs(t *testing.T) {
 
 	spec.ControlPlane.Config.IpxeScript = ""
 	_, err = buildNicoVMSControlPlaneConfig(spec)
-	require.EqualError(t, err, "control plane config requires release or ipxeScript, and configProfile")
+	require.EqualError(t, err, "control plane config requires release or ipxeScript")
 }
 
 func TestCAPDNodePoolRequest(t *testing.T) {
@@ -409,7 +407,6 @@ func TestUnit_BuildNicoVMSRequestControlPlaneVIP(t *testing.T) {
 				DesiredCount:         1,
 				InstanceTypeID:       "a1b2c3d4-0005-4000-8000-000000000001",
 				Release:              "nvke-nico-vms-24.04-amd64-fde",
-				ConfigProfile:        "nico-vms-cp",
 				VpcPrefixIDs:         []string{"a1b2c3d4-0004-4000-8000-000000000001"},
 				SSHKeyGroupIDs:       []string{"a1b2c3d4-0006-4000-8000-000000000001"},
 				SystemReservedMemory: "1Gi",
@@ -469,7 +466,6 @@ func TestUnit_BuildNicoVMSRequestControlPlaneConfig(t *testing.T) {
 				DesiredCount:         1,
 				InstanceTypeID:       "a1b2c3d4-0005-4000-8000-000000000003",
 				Release:              "nvke-nico-vms-24.04-amd64-fde",
-				ConfigProfile:        "nico-vms-cp",
 				VpcPrefixIDs:         []string{"a1b2c3d4-0004-4000-8000-000000000001"},
 				SSHKeyGroupIDs:       []string{"a1b2c3d4-0006-4000-8000-000000000001"},
 				SystemReservedMemory: "1Gi",

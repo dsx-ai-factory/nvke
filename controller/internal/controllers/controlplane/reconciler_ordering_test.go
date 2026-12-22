@@ -44,7 +44,7 @@ func TestReconcileEndsThePassWhenRemediationRecordsADelete(t *testing.T) {
 	clusterID := uuid.New()
 	currentConfigID := uuid.New()
 	staleConfigID := uuid.New()
-	currentSpec := nicoCPSpec("nvke-1.34.2", "", "1.34.2")
+	currentSpec := nicoCPSpec("nvke-1.34.2", "1.34.2")
 	staleSpec := staleCPSpec(t, currentSpec)
 
 	cluster := db.Cluster{
