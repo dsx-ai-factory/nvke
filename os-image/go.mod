@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/dsx-ai-factory/nvke/agent v0.0.0-00010101000000-000000000000
-	github.com/spiffe/go-spiffe/v2 v2.10.0
+	github.com/spiffe/go-spiffe/v2 v2.11.0
 	github.com/stretchr/testify v1.12.1
 	github.com/urfave/cli/v2 v2.27.7
 	go.yaml.in/yaml/v3 v3.0.6
