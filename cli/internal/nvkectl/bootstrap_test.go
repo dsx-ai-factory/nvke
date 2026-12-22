@@ -6,6 +6,7 @@ package nvkectl
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -2845,12 +2846,15 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 	const repository = seedBundleRepository
 	setBootstrapEnv(t)
 	store, pin := pushSeedBundle(t)
+	otherArchive := filepath.Join(t.TempDir(), "seed.tar.gz")
+	require.NoError(t, os.WriteFile(otherArchive, []byte("another archive"), 0o600))
 
 	tests := []struct {
 		name            string
 		seed            string
 		signerKey       string
 		cosignExit      string
+		allowUnsigned   string
 		dryRun          bool
 		want            string
 		managementPlane string
@@ -2862,6 +2866,9 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 		{name: "tag in a dry run", seed: repository + ":latest@" + pin, signerKey: "operator.pub", dryRun: true, want: "without a tag or digest"},
 		{name: "registry host without a dot in a dry run", seed: "registry/nvke/seed@" + pin, signerKey: "operator.pub", dryRun: true, want: "must contain a dot or a port"},
 		{name: "no signer key", seed: repository + "@" + pin, want: "NVKECTL_BUNDLE_SIGNER_KEY must name"},
+		{name: "local archive without the opt-in", seed: "file:/bundles/seed.tar.gz@" + pin, want: "set NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE=1"},
+		{name: "relative local archive in a dry run", seed: "file:seed.tar.gz@" + pin, allowUnsigned: "1", dryRun: true, want: "must be absolute"},
+		{name: "local archive with another digest", seed: "file:" + otherArchive + "@" + pin, allowUnsigned: "1", want: "local bundle digest is"},
 		{
 			name: "management-plane bundle without a seed bundle in a dry run", signerKey: "operator.pub", dryRun: true,
 			want: "NVKECTL_SEED_BUNDLE must be set", managementPlane: repository + "@" + pin,
@@ -2876,6 +2883,7 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 			t.Setenv("NVKECTL_SEED_BUNDLE", tt.seed)
 			t.Setenv("NVKECTL_MANAGEMENT_PLANE_BUNDLE", tt.managementPlane)
 			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", tt.signerKey)
+			t.Setenv("NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE", tt.allowUnsigned)
 			kind := &recordingRunner{next: fakeBootstrapRunner{}}
 			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
 				siteSpec:        writeSiteSpec(t, validSiteSpec),
@@ -2932,17 +2940,33 @@ func (r seedKindRunner) Run(ctx context.Context, env map[string]string, name str
 }
 
 func TestRunBootstrapSiteDeploysTheSeedBundle(t *testing.T) {
+	store, pin := pushSeedBundle(t)
+	t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+pin)
+	t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
+	bootstrapSiteFromTheSeedBundle(t, store)
+}
+
+func TestRunBootstrapSiteDeploysALocalSeedBundle(t *testing.T) {
+	archive := helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...)
+	path := filepath.Join(t.TempDir(), "seed.tar.gz")
+	require.NoError(t, os.WriteFile(path, archive, 0o600))
+	t.Setenv("NVKECTL_SEED_BUNDLE", fmt.Sprintf("file:%s@sha256:%x", path, sha256.Sum256(archive)))
+	t.Setenv("NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE", "1")
+	bootstrapSiteFromTheSeedBundle(t, nil)
+}
+
+// bootstrapSiteFromTheSeedBundle runs bootstrap site with the seed bundle that the bundle variables name.
+// It checks that the bundle replaces the controller stack install. store serves a bundle from a registry.
+func bootstrapSiteFromTheSeedBundle(t *testing.T, store *memory.Store) {
+	t.Helper()
 	setBootstrapEnv(t)
 	startFakeCWEAPI(t, true)
-	store, pin := pushSeedBundle(t)
 	tools := t.TempDir()
 	syncs := filepath.Join(tools, "syncs")
 	require.NoError(t, os.WriteFile(filepath.Join(tools, "cosign"), []byte("#!/bin/sh\nexit 0\n"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(tools, "helmfile"), []byte("#!/bin/sh\necho \"$*\" >> \"$SYNCS\"\n"), 0o700))
 	t.Setenv("PATH", tools)
 	t.Setenv("SYNCS", syncs)
-	t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+pin)
-	t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
 	bundles := t.TempDir()
 	t.Setenv("TMPDIR", bundles)
 

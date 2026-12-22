@@ -272,17 +272,20 @@ func bootstrapSettings() []string {
 	return names
 }
 
-// The bundle variables select the bundles to bootstrap from. Each bundle is <registry>/<repository>@sha256:<digest>.
+// The bundle variables select the bundles to bootstrap from. Each bundle is <registry>/<repository>@sha256:<digest>,
+// or file:<absolute path>@sha256:<digest> for a local archive.
 const (
-	seedBundleEnv            = "NVKECTL_SEED_BUNDLE"
-	managementPlaneBundleEnv = "NVKECTL_MANAGEMENT_PLANE_BUNDLE"
-	bundleSignerKeyEnv       = "NVKECTL_BUNDLE_SIGNER_KEY" // Path of the Cosign public key.
+	seedBundleEnv               = "NVKECTL_SEED_BUNDLE"
+	managementPlaneBundleEnv    = "NVKECTL_MANAGEMENT_PLANE_BUNDLE"
+	bundleSignerKeyEnv          = "NVKECTL_BUNDLE_SIGNER_KEY"           // Path of the Cosign public key.
+	allowUnsignedLocalBundleEnv = "NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE" // "1" accepts a local archive, which has no signature.
 )
 
 // selectedBundles returns the bundles that the bundle variables name.
 // It is a placeholder until nvkectl reads an install manifest. The variables are subject to change.
 func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
 	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{}
+	signed := false
 	for _, bundle := range []struct {
 		bundleType installmanifest.BundleType
 		variable   string
@@ -294,16 +297,26 @@ func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDes
 		if value == "" {
 			continue
 		}
-		repository, pin, ok := strings.Cut(value, "@")
+		source, pin, ok := strings.Cut(value, "@")
 		if !ok {
-			return nil, fmt.Errorf("%s must be <registry>/<repository>@sha256:<digest>, got %q", bundle.variable, value)
+			return nil, fmt.Errorf("%s must be <registry>/<repository>@sha256:<digest> or file:<path>@sha256:<digest>, got %q", bundle.variable, value)
 		}
-		selected[bundle.bundleType] = installmanifest.BundleDescriptor{Repository: repository, Digest: pin, DeploymentTool: installmanifest.Helmfile}
+		descriptor := installmanifest.BundleDescriptor{Digest: pin, DeploymentTool: installmanifest.Helmfile}
+		if archive, local := strings.CutPrefix(source, "file:"); local {
+			if os.Getenv(allowUnsignedLocalBundleEnv) != "1" {
+				return nil, fmt.Errorf("%s names a local archive, which is unsigned; set %s=1 to accept it", bundle.variable, allowUnsignedLocalBundleEnv)
+			}
+			descriptor.LocalArchive = archive
+		} else {
+			descriptor.Repository = source
+			signed = true
+		}
+		selected[bundle.bundleType] = descriptor
 	}
 	if _, ok := selected[installmanifest.SeedBundle]; len(selected) > 0 && !ok {
 		return nil, fmt.Errorf("%s must be set when %s is set", seedBundleEnv, managementPlaneBundleEnv)
 	}
-	if len(selected) > 0 && os.Getenv(bundleSignerKeyEnv) == "" {
+	if signed && os.Getenv(bundleSignerKeyEnv) == "" {
 		return nil, fmt.Errorf("%s must name the Cosign public key that signed the bundles", bundleSignerKeyEnv)
 	}
 	return selected, nil
@@ -394,7 +407,9 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	if err != nil {
 		return err
 	}
-	fetcher := installmanifest.BundleFetcher{OpenRepository: opts.openRepository, Policy: installmanifest.SignerPolicy{PublicKey: os.Getenv(bundleSignerKeyEnv)}}
+	fetcher := installmanifest.BundleFetcher{OpenRepository: opts.openRepository, Policy: installmanifest.SignerPolicy{
+		PublicKey: os.Getenv(bundleSignerKeyEnv), AllowUnsignedLocal: os.Getenv(allowUnsignedLocalBundleEnv) == "1",
+	}}
 	if fetcher.OpenRepository == nil {
 		fetcher.OpenRepository = deploypath.Registries(nil)
 	}
