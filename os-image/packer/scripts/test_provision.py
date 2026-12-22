@@ -339,10 +339,17 @@ class BootSmokeSourcesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_suite_only_image_fails_on_an_ubuntu_source(self):
-        for name, expected in (("snapshot", SNAPSHOT), ("archive", "")):
+        # Each iteration carries the source its UBUNTU_SOURCE names, so the
+        # failure is for that source and not for the other's leftovers.
+        cases = (
+            ("snapshot", SNAPSHOT, self.image(), SNAPSHOT.rstrip("/")),
+            ("archive", "", self.image(**{"sources.list.d/ubuntu.sources": ARCHIVE_SOURCES["amd64"]}),
+             "http://archive.ubuntu.com/ubuntu"),
+        )
+        for name, expected, files, uri in cases:
             with self.subTest(source=name):
-                result = self.run_block(self.image(), expected, source=name, install_from_suite="1")
-                self.assertFailsNaming(result, "ubuntu.com" if name == "archive" else SNAPSHOT.rstrip("/"))
+                result = self.run_block(files, expected, source=name, install_from_suite="1")
+                self.assertFailsNaming(result, uri)
 
     def test_suite_only_image_fails_without_the_catalog(self):
         result = self.run_block({"sources.list": ""}, install_from_suite="1")
