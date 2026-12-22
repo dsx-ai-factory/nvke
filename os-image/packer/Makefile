@@ -85,8 +85,9 @@ UBUNTU_SOURCE ?=
 
 # INSTALL_FROM_SUITE is the switch of #2211, on by default: the build installs
 # nvke-node-base from its signed suite, which holds the release lock's set.
-# INSTALL_FROM_SUITE=0 builds the image as it was before, until #2213 removes
-# that path. Packer, fetch-artifacts.sh and provision.sh all follow this value.
+# INSTALL_FROM_SUITE=0 builds the image as it was before, until NVKR's
+# switch-over removes that path. Packer, fetch-artifacts.sh and provision.sh all
+# follow this value.
 INSTALL_FROM_SUITE ?= 1
 
 # amd64 or arm64. Drives the ISO default, source package preparation, and the

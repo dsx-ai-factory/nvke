@@ -20,8 +20,9 @@ esac
 
 # INSTALL_FROM_SUITE is the switch of #2211, on by default: the image holds the
 # closure of nvke-node-base, installed from the build's suite, and nothing else.
-# 0 builds the image as it was before, until #2213 removes that path. LAYOUT
-# names the release spec's layout, whose packages are installed beside the base.
+# 0 builds the image as it was before, until NVKR's switch-over removes that
+# path. LAYOUT names the release spec's layout, whose packages are installed
+# beside the base.
 INSTALL_FROM_SUITE="${INSTALL_FROM_SUITE:-1}"
 case "${INSTALL_FROM_SUITE}" in
   0) ;;
