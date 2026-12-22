@@ -3617,12 +3617,6 @@ components:
           example: example-ubuntu-24.04-amd64
           x-go-name: Release
           x-go-type-skip-optional-pointer: true
-        configProfile:
-          x-fern-ignore: true
-          type: string
-          description: |
-            Deprecated: Config profile name for the pool's nodes. Optional; when omitted, no config profile hooks run on the nodes.
-          x-go-type-skip-optional-pointer: true
         diskSelectionStrategy:
           $ref: "#/components/schemas/DiskSelectionStrategyCreate"
         ipxeScript:
@@ -3683,12 +3677,6 @@ components:
             Name of a release. Changing it rolls the pool's nodes to the new release. An
             empty string clears it, which requires ipxeScript in the same request.
           x-go-name: Release
-        configProfile:
-          x-fern-ignore: true
-          type: string
-          description: |
-            Deprecated: Config profile name for the pool's nodes. An empty string clears it; a pool
-            may have no config profile.
         diskSelectionStrategy:
           $ref: "#/components/schemas/DiskSelectionStrategy"
         nvLinkLogicalPartitionID:
@@ -3747,12 +3735,6 @@ components:
           description: Name of a release the Operator has supplied to the management plane.
           example: example-ubuntu-24.04-amd64
           x-go-name: Release
-          x-go-type-skip-optional-pointer: true
-        configProfile:
-          x-fern-ignore: true
-          type: string
-          description: |
-            Deprecated: Config profile name for the pool's nodes. Optional; when omitted, no config profile hooks run on the nodes.
           x-go-type-skip-optional-pointer: true
         diskSelectionStrategy:
           $ref: "#/components/schemas/DiskSelectionStrategyCreate"

@@ -37,7 +37,6 @@ func testNicoNodePoolProvider() *api.NicoNodePoolProvider {
 		InstanceTypeID: uuid.MustParse("550e8400-e29b-41d4-a716-446655440003"),
 		SSHKeyGroupIDs: &[]uuid.UUID{uuid.MustParse("550e8400-e29b-41d4-a716-446655440004")},
 		Release:        "ubuntu",
-		ConfigProfile:  "default",
 	}
 }
 
@@ -73,7 +72,6 @@ func TestNodePoolService_ListNodePools(t *testing.T) {
 						InstanceTypeID: uuid.MustParse("550e8400-e29b-41d4-a716-446655440003"),
 						SSHKeyGroupIDs: []uuid.UUID{uuid.MustParse("550e8400-e29b-41d4-a716-446655440004")},
 						Release:        "ubuntu",
-						ConfigProfile:  "default",
 					},
 				},
 			},
@@ -112,7 +110,6 @@ func TestNodePoolService_ListNodePools(t *testing.T) {
 						InstanceTypeID: uuid.MustParse("550e8400-e29b-41d4-a716-446655440003"),
 						SSHKeyGroupIDs: []uuid.UUID{uuid.MustParse("550e8400-e29b-41d4-a716-446655440004")},
 						Release:        "ubuntu",
-						ConfigProfile:  "default",
 					},
 				},
 			},
@@ -153,7 +150,6 @@ func TestNodePoolService_ListNodePools(t *testing.T) {
 						InstanceTypeID: uuid.MustParse("550e8400-e29b-41d4-a716-446655440003"),
 						SSHKeyGroupIDs: []uuid.UUID{uuid.MustParse("550e8400-e29b-41d4-a716-446655440004")},
 						Release:        "ubuntu",
-						ConfigProfile:  "default",
 					},
 				},
 			},
@@ -195,7 +191,6 @@ func TestNodePoolService_ListNodePools(t *testing.T) {
 						InstanceTypeID: uuid.MustParse("550e8400-e29b-41d4-a716-446655440003"),
 						SSHKeyGroupIDs: []uuid.UUID{uuid.MustParse("550e8400-e29b-41d4-a716-446655440004")},
 						Release:        "ubuntu",
-						ConfigProfile:  "default",
 					},
 				},
 			},
@@ -303,7 +298,6 @@ func TestNodePoolService_CreateNodePool(t *testing.T) {
 						NvLinkLogicalPartitionID: &nvLinkLogicalPartitionID,
 						SSHKeyGroupIDs:           &[]uuid.UUID{uuid.MustParse("550e8400-e29b-41d4-a716-446655440004")},
 						Release:                  "ubuntu",
-						ConfigProfile:            "default",
 					},
 					NodeLabels:         map[string]string{"label1": "value1", "label2": "value2"},
 					MachineAnnotations: map[string]string{"example.com/profiles": "gpu,network"},
@@ -443,7 +437,6 @@ func TestNodePoolService_CreateNodePool(t *testing.T) {
 					InstanceTypeID: uuid.MustParse("550e8400-e29b-41d4-a716-446655440003"),
 					SSHKeyGroupIDs: &[]uuid.UUID{uuid.MustParse("550e8400-e29b-41d4-a716-446655440004")},
 					Release:        "ubuntu",
-					ConfigProfile:  "default",
 				},
 				NodeLabels:       map[string]string{"label1": "value1", "label2": "value2"},
 				NodeTaints:       []api.NodeTaint{{Key: "nvidia.com/dedicated", Value: "gpu", Effect: api.NodeTaintEffectNoSchedule}},
@@ -577,7 +570,6 @@ func TestNodePoolService_GetNodePool(t *testing.T) {
 					InstanceTypeID: uuid.MustParse("550e8400-e29b-41d4-a716-446655440003"),
 					SSHKeyGroupIDs: []uuid.UUID{uuid.MustParse("550e8400-e29b-41d4-a716-446655440004")},
 					Release:        "ubuntu",
-					ConfigProfile:  "default",
 				},
 			},
 			wantNodePool: api.GetNodePool200JSONResponse{

@@ -278,7 +278,6 @@ func TestBuildNicoVMSNodePoolKubeReservedMemory(t *testing.T) {
 		VpcPrefixIDs:       []string{uuid.NewString()},
 		SSHKeyGroupIDs:     []string{uuid.NewString()},
 		Release:            "nvke-test",
-		ConfigProfile:      "test-config",
 		KubeReservedMemory: "250Mi",
 	}
 
@@ -301,7 +300,6 @@ func TestBuildNicoVMSNodePoolBootstrapInputs(t *testing.T) {
 		InstanceTypeID:        uuid.NewString(),
 		VpcPrefixIDs:          []string{uuid.NewString()},
 		SSHKeyGroupIDs:        []string{uuid.NewString()},
-		ConfigProfile:         "test-config",
 		IpxeScript:            "#!ipxe\nboot\n",
 		BootstrapFiles:        files,
 		PreBootstrapCommands:  []string{"set -eu"},
@@ -485,7 +483,6 @@ func TestUnit_BuildNicoVMSRequestControlPlaneConfig(t *testing.T) {
 			VpcPrefixIDs:          []string{"a1b2c3d4-0004-4000-8000-000000000001"},
 			SSHKeyGroupIDs:        []string{"a1b2c3d4-0006-4000-8000-000000000001"},
 			Release:               "nvke-nico-vms-24.04-amd64-fde",
-			ConfigProfile:         "nico-vms-worker",
 			DiskSelectionStrategy: "smallest",
 		}},
 	}

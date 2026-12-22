@@ -108,7 +108,6 @@ if [[ "${NICO_VMS_STAGE_OS_IMAGE:-true}" == "true" ]]; then
 fi
 RELEASE="${RELEASE:-nvke-nico-vms-24.04-${PROFILE_ARCH}-fde}"
 CP_CONFIG_PROFILE="${CP_CONFIG_PROFILE:-nico-vms-cp}"
-WORKER_CONFIG_PROFILE="${WORKER_CONFIG_PROFILE:-nico-vms-worker}"
 SYSTEM_RESERVED_MEMORY="${SYSTEM_RESERVED_MEMORY:-1Gi}"
 ETCD_ENCRYPTED="${ETCD_ENCRYPTED:-false}"
 
@@ -162,8 +161,7 @@ BODY=$(cat <<EOF
       "nico": {
         "vpcPrefixIDs": ["${VPC_PREFIX_ID}"],
         "instanceTypeID": "${WORKER_INSTANCE_TYPE_ID}",
-        "release": "${RELEASE}",
-        "configProfile": "${WORKER_CONFIG_PROFILE}"
+        "release": "${RELEASE}"
       },
       "systemReservedMemory": "${SYSTEM_RESERVED_MEMORY}",
       "controlPlane": false,

@@ -153,7 +153,6 @@ func apiNicoNodeSetProviderFromDB(nicoNodeSetProvider *db.NicoNodePoolProvider) 
 		SubnetIDs:                append([]uuid.UUID(nil), nicoNodeSetProvider.SubnetIDs...),
 		VpcPrefixIDs:             append([]uuid.UUID(nil), nicoNodeSetProvider.VpcPrefixIDs...),
 		Release:                  nicoNodeSetProvider.Release,
-		ConfigProfile:            nicoNodeSetProvider.ConfigProfile,
 		DiskSelectionStrategy:    api.DiskSelectionStrategyCreate(nicoNodeSetProvider.DiskSelectionStrategy),
 		NvLinkLogicalPartitionID: clonePtr(nicoNodeSetProvider.NvLinkLogicalPartitionID),
 		IpxeScript:               nicoNodeSetProvider.IpxeScript,

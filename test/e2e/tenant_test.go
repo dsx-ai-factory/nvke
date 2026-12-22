@@ -96,6 +96,8 @@ type tenantTest struct {
 	toleratedUnreadyWorkers map[string]bool
 	// replacements counts the node-pool nodes the controller replaces, from the create on, when -e2e.node-provisioning-timeout is set.
 	replacements nodeReplacements
+	// Retained through later specs; removed only after the tenant is deleted.
+	controlPlaneRolloutRelease client.Object
 }
 
 var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
@@ -1024,6 +1026,13 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			default:
 				deleted = test.deleteClusterAndWait(ctx, &deleteAccepted)
 			}
+			if test.controlPlaneRolloutRelease != nil {
+				if deleted {
+					Expect(client.IgnoreNotFound(test.k8sClient.Delete(ctx, test.controlPlaneRolloutRelease))).To(Succeed())
+				} else {
+					GinkgoLogr.Info("retaining rollout release while its tenant remains", "release", test.controlPlaneRolloutRelease.GetName())
+				}
+			}
 			if dir := test.cfg.Lifecycle.NodeKeyDir; keepCluster && dir != "" && test.cluster != nil && test.tenantClients != nil {
 				keepTenantKubeconfig(ctx, &test, dir)
 			}
@@ -1229,8 +1238,8 @@ type validations struct {
 	// access through the VIP, and the node advertises the VIP route to BGP.
 	loadBalancerKubeVIP bool
 	// controlPlaneControllerRollingUpdate PATCHes the cluster-level
-	// controlPlaneConfig with a new config profile to bump the control-plane
-	// configuration revision and asserts the controller-managed control-plane
+	// controlPlaneConfig release for nico-vms, or the Kubernetes version for other
+	// backends, to bump the control-plane configuration revision and asserts the controller-managed control-plane
 	// nodes are rolled onto new nodes at the same desired count in the controller and the
 	// tenant API. Ordered after controlPlaneControllerUpdate so the control plane
 	// has enough nodes to keep quorum while rolling.
@@ -1261,7 +1270,7 @@ type validations struct {
 	// instanceTypePreference, which only the nico-vms control-plane provider
 	// carries, so only that entry sets it. The spec carries the "rebalance" label,
 	// which is in no CI lane, so it runs only when selected. Ordered after
-	// controlPlaneControllerUpdate so the control plane is already at three nodes,
+	// controlPlaneControllerRollingUpdate so the control plane is already at three nodes,
 	// which the quorum floor requires for the shed.
 	controlPlaneControllerRebalance bool
 	// controlPlaneNodeLabels asserts the control plane's configured node labels
@@ -2316,7 +2325,6 @@ const (
 	nicoVMSPreferredInstanceID = "a1b2c3d4-0005-4000-8000-000000000006"
 	nicoVMSSSHKeyGroupID       = "a1b2c3d4-0006-4000-8000-000000000001"
 	nicoVMSCPConfigProfile     = "nico-vms-cp"
-	nicoVMSWConfigProfile      = "nico-vms-worker"
 	nicoVMSControlPlaneVIP     = "172.31.0.10"
 )
 
@@ -2369,7 +2377,7 @@ func nicoVMSSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterS
 			EtcdEncrypted:   shape.etcdEncrypted,
 			Config:          nicoVMSControlPlaneConfig(shape.controlPlaneConfig),
 		},
-		Workers: nicoVMSNodePoolSpecs(shape.workerPools, "worker", "w", nicoVMSRelease, nicoVMSWConfigProfile),
+		Workers: nicoVMSNodePoolSpecs(shape.workerPools, "worker", "w", nicoVMSRelease),
 	}
 	if shape.bootstrapInputs {
 		withNicoVMSBootstrapInputs(&spec)
@@ -2377,15 +2385,15 @@ func nicoVMSSpec(_ config.Config, name string, shape clusterShape) nvke.ClusterS
 	return spec
 }
 
-func nicoVMSNodePoolSpecs(pools []nvke.NodePoolSpec, defaultName, defaultNodeNamePrefix, defaultRelease, defaultConfigProfile string) []nvke.NodePoolSpec {
+func nicoVMSNodePoolSpecs(pools []nvke.NodePoolSpec, defaultName, defaultNodeNamePrefix, defaultRelease string) []nvke.NodePoolSpec {
 	out := make([]nvke.NodePoolSpec, 0, len(pools))
 	for _, pool := range pools {
-		out = append(out, nicoVMSNodePoolSpec(pool, defaultName, defaultNodeNamePrefix, defaultRelease, defaultConfigProfile))
+		out = append(out, nicoVMSNodePoolSpec(pool, defaultName, defaultNodeNamePrefix, defaultRelease))
 	}
 	return out
 }
 
-func nicoVMSNodePoolSpec(pool nvke.NodePoolSpec, defaultName, defaultNodeNamePrefix, defaultRelease, defaultConfigProfile string) nvke.NodePoolSpec {
+func nicoVMSNodePoolSpec(pool nvke.NodePoolSpec, defaultName, defaultNodeNamePrefix, defaultRelease string) nvke.NodePoolSpec {
 	return nvke.NodePoolSpec{
 		Name:                  cmp.Or(pool.Name, defaultName),
 		NodeNamePrefix:        cmp.Or(pool.NodeNamePrefix, defaultNodeNamePrefix),
@@ -2396,7 +2404,6 @@ func nicoVMSNodePoolSpec(pool nvke.NodePoolSpec, defaultName, defaultNodeNamePre
 		VpcPrefixIDs:          defaultStrings(pool.VpcPrefixIDs, nicoVMSVpcPrefixID),
 		SSHKeyGroupIDs:        defaultStrings(pool.SSHKeyGroupIDs, nicoVMSSSHKeyGroupID),
 		Release:               cmp.Or(pool.Release, defaultRelease),
-		ConfigProfile:         cmp.Or(pool.ConfigProfile, defaultConfigProfile),
 		DiskSelectionStrategy: cmp.Or(pool.DiskSelectionStrategy, "smallest"),
 	}
 }

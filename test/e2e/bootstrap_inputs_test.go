@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -182,6 +183,8 @@ func validateBootstrapInputs(test *tenantTest) {
 	}, Label("lifecycle", "bootstrap-inputs", "rollout"), NodeTimeout(time.Hour))
 
 	It("rolls the control plane onto a release", func(ctx context.Context) {
+		before := expectSucceed(test.nvke.GetClusterControlPlane(ctx, test.cluster.ID)).Config.ConfigurationID
+		Expect(before).NotTo(Equal(uuid.Nil), "control plane should have a persisted configuration revision")
 		release, ipxeScript := nicoVMSRelease, ""
 		rollControlPlane(ctx, test, api.NicoControlPlaneProviderUpdate{
 			Release:               &release,
@@ -190,7 +193,11 @@ func validateBootstrapInputs(test *tenantTest) {
 			PreBootstrapCommands:  &[]string{},
 			PostBootstrapCommands: &[]string{},
 		})
-		nico := expectControlPlaneNico(ctx, test)
+		after := expectSucceed(test.nvke.GetClusterControlPlane(ctx, test.cluster.ID))
+		Expect(after.Config.ConfigurationID).NotTo(Equal(uuid.Nil))
+		Expect(after.Config.ConfigurationID).NotTo(Equal(before), "changing the release should create a new configuration revision")
+		Expect(after.Config.Nico).NotTo(BeNil())
+		nico := after.Config.Nico
 		Expect(nico.Release).To(Equal(nicoVMSRelease))
 		Expect(nico.IpxeScript).To(BeEmpty())
 		expectBootstrapMarkers(ctx, test, expectControlPlaneNodeNames(ctx, test), bootstrapMarkerAbsent+"\n", bootstrapMarkerAbsent+"\n")

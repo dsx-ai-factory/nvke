@@ -174,32 +174,6 @@ func (c *Client) DisableControlPlaneRebalance(ctx context.Context, id openapi_ty
 	return resp.JSON200, nil
 }
 
-// UpdateControlPlaneConfigProfile patches the cluster-level control-plane config
-// profile and enables control-plane node recycling, returning the updated
-// cluster. Changing the config profile bumps the control-plane configuration
-// revision, which the control-plane controller rolls onto replacement nodes; the
-// rolling teardown only runs when control-plane node recycling is enabled. It is
-// used by control-plane-controller provisioning, where the control plane has no
-// owning node pool and so cannot be rolled through the node pool API.
-func (c *Client) UpdateControlPlaneConfigProfile(ctx context.Context, id openapi_types.UUID, configProfile string) (*api.Cluster, error) {
-	enableRecycling := true
-	resp, err := c.api.UpdateClusterWithResponse(ctx, id, api.UpdateClusterRequest{
-		EnableCPNodeRecycling: &enableRecycling,
-		ControlPlaneConfig: &api.UpdateClusterControlPlaneConfig{
-			Nico: &api.NicoControlPlaneProviderUpdate{
-				ConfigProfile: &configProfile,
-			},
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("updating cluster %s control-plane config profile to %q: %w", id, configProfile, err)
-	}
-	if resp.StatusCode() != 200 || resp.JSON200 == nil {
-		return nil, fmt.Errorf("updating cluster %s control-plane config profile to %q: unexpected status %s: %s", id, configProfile, resp.Status(), resp.Body)
-	}
-	return resp.JSON200, nil
-}
-
 // UpdateControlPlaneNico patches the cluster-level control-plane NICo settings
 // and enables control-plane node recycling, so a change that bumps the
 // configuration revision rolls the control plane.

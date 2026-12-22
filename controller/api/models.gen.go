@@ -1418,9 +1418,6 @@ type NicoNodePoolProvider struct {
 	// BootstrapFiles Files written before any command runs.
 	BootstrapFiles []CloudInitFile `json:"bootstrapFiles,omitempty"`
 
-	// ConfigProfile Deprecated: Config profile name for the pool's nodes. Optional; when omitted, no config profile hooks run on the nodes.
-	ConfigProfile string `json:"configProfile,omitempty"`
-
 	// DiskSelectionStrategy Which disk the OS is installed on. Default smallest.
 	DiskSelectionStrategy DiskSelectionStrategyCreate `json:"diskSelectionStrategy,omitempty"`
 
@@ -1465,10 +1462,6 @@ type NicoNodePoolProvider struct {
 type NicoNodePoolProviderUpdate struct {
 	// BootstrapFiles Replaces the list; [] clears it. Files written before any command runs.
 	BootstrapFiles *[]CloudInitFile `json:"bootstrapFiles,omitempty"`
-
-	// ConfigProfile Deprecated: Config profile name for the pool's nodes. An empty string clears it; a pool
-	// may have no config profile.
-	ConfigProfile *string `json:"configProfile,omitempty"`
 
 	// DiskSelectionStrategy Which disk the OS is installed on. Default smallest.
 	DiskSelectionStrategy *DiskSelectionStrategy `json:"diskSelectionStrategy,omitempty"`
@@ -1517,9 +1510,6 @@ type NicoNodeProvider struct {
 type NicoNodeSetProvider struct {
 	// BootstrapFiles Files written before any command runs.
 	BootstrapFiles []CloudInitFile `json:"bootstrapFiles,omitempty"`
-
-	// ConfigProfile Deprecated: Config profile name for the pool's nodes. Optional; when omitted, no config profile hooks run on the nodes.
-	ConfigProfile string `json:"configProfile,omitempty"`
 
 	// DiskSelectionStrategy Which disk the OS is installed on. Default smallest.
 	DiskSelectionStrategy DiskSelectionStrategyCreate `json:"diskSelectionStrategy,omitempty"`
