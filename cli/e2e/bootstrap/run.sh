@@ -85,6 +85,9 @@ NODE_NETWORK="${NVKECTL_E2E_NETWORK:-nvkectl-e2e-nodes}"
 NODE_SUBNET="${NVKECTL_E2E_SUBNET:-172.26.0.0/24}"
 # Stage 6, the self-adoption, runs only with NVKECTL_E2E_SELF_ADOPT=1.
 SELF_ADOPT="${NVKECTL_E2E_SELF_ADOPT:-0}"
+# With NVKECTL_E2E_SEED_BUNDLE=1, `bootstrap site` deploys the seed stack from a
+# bundle this run stages, not from its built-in install.
+SEED_BUNDLE="${NVKECTL_E2E_SEED_BUNDLE:-0}"
 NODE1="nvkectl-e2e-${NODE_PREFIX}1"
 # The port nvke-agent listens on, as the site spec's nodeAgentPort defaults it.
 NODE_AGENT_PORT=15005
@@ -140,6 +143,11 @@ if [ "${SELF_ADOPT}" = 1 ]; then
     command -v "${tool}" >/dev/null 2>&1 || { printf 'FAIL: %s is required with NVKECTL_E2E_SELF_ADOPT=1\n' "${tool}" >&2; exit 1; }
   done
 fi
+if [ "${SEED_BUNDLE}" = 1 ]; then
+  for tool in clusterctl curl helm helmfile jq shasum yq; do
+    command -v "${tool}" >/dev/null 2>&1 || { printf 'FAIL: %s is required with NVKECTL_E2E_SEED_BUNDLE=1\n' "${tool}" >&2; exit 1; }
+  done
+fi
 if [ -n "${CONTROL_PLANE_VIP}" ] && ! command -v jq >/dev/null 2>&1; then
   printf 'FAIL: jq is required for the control-plane VIP checks\n' >&2
   exit 1
@@ -177,6 +185,8 @@ export NVKECTL_BOOTSTRAP_DIAGNOSTICS_DIR="${DIAGNOSTICS_DIR}"
 KUBECONFIG_DIR="$(mktemp -d)"
 export KUBECONFIG="${KUBECONFIG_DIR}/config"
 CNI_BUNDLE_DIR="$(mktemp -d)"
+# Holds the staged seed bundle, which carries the lane's CA key.
+SEED_BUNDLE_DIR="$(mktemp -d)"
 
 # KUBECONFIG alone is not enough: helm caches API discovery under ~/.kube/cache
 # and creates ~/.kube mode 0750 to do it, root-owned under `sudo -E`.
@@ -497,6 +507,71 @@ scan_known_secrets() {
   log "PASS: no known secret value in the bootstrap output or its diagnostics"
 }
 
+# stage_seed_bundle builds the seed bundle archive and exports the variables
+# that make `bootstrap site` deploy it. nvkectl passes no site settings to a
+# bundle yet, so the bundle carries this lane's SPIRE settings as literals.
+stage_seed_bundle() {
+  local fixture="${CLI_DIR}/e2e/bootstrap-with-manifest"
+  local controllerdeploy="${CLI_DIR}/internal/bootstrap/controllerdeploy"
+  local bundle="${SEED_BUNDLE_DIR}/bundle" archive="${SEED_BUNDLE_DIR}/seed.tar.gz"
+  local chart="${SEED_BUNDLE_DIR}/spire-server-external"
+  local arch checksum thumbprints digest
+
+  : "${NVKECTL_SPIRE_CA_CERT_FILE:?the seed bundle needs the bootstrap CA certificate}"
+  : "${NVKECTL_SPIRE_CA_KEY_FILE:?the seed bundle needs the bootstrap CA key}"
+
+  log "staging the seed bundle in ${bundle}"
+  "${fixture}/stage-seed.sh" "${bundle}" "${NVKECTL_CAPI_PROVISIONED_IMAGE}" "${NVKECTL_NVKE_CONTROLLER_IMAGE}"
+
+  # The TPM attestor plugin checksum is pinned next to the built-in install.
+  case "$(uname -m)" in
+    x86_64) arch=AMD64 ;;
+    aarch64 | arm64) arch=ARM64 ;;
+    *) fail "no TPM attestor plugin checksum for $(uname -m)" ;;
+  esac
+  checksum="$(sed -n "s/^[[:space:]]*spireTPMDirect${arch}Checksum = \"\([0-9a-f]\{64\}\)\"\$/\1/p" \
+    "${controllerdeploy}/controllerdeploy.go")"
+  [ -n "${checksum}" ] || fail "could not read spireTPMDirect${arch}Checksum from ${controllerdeploy}/controllerdeploy.go"
+  thumbprints="$(yq -o=json -I=0 '[.. | select(tag == "!!map") | .tpmEkThumbprint | select(. != null) | . tag = "!!str"]' \
+    "${RENDERED_SITESPEC}")"
+
+  # The value paths are the ones an install manifest names for these settings.
+  jq -n --arg trustDomain "${SPIRE_TRUST_DOMAIN}" --arg checksum "${checksum}" --argjson hashes "${thumbprints}" \
+    --rawfile certificate "${NVKECTL_SPIRE_CA_CERT_FILE}" --rawfile key "${NVKECTL_SPIRE_CA_KEY_FILE}" '{
+      global: {spire: {$trustDomain}},
+      "spire-server": {
+        nodeAttestor: {tpmDirect: {enabled: true, $checksum, $hashes}},
+        upstreamAuthority: {disk: {enabled: true, secret: {data: {$certificate, $key, bundle: $certificate}}}}
+      }
+    }' >"${bundle}/values/site-spire.yaml"
+  jq -n --arg trustDomain "${SPIRE_TRUST_DOMAIN}" '{spiffe: {$trustDomain}}' >"${bundle}/values/site-controller.yaml"
+
+  # The fake nodes reach the SPIRE server on a fixed NodePort. A bundle holds
+  # only charts, so the Service the built-in install applies goes in as one.
+  mkdir -p "${chart}/templates"
+  printf 'apiVersion: v2\nname: spire-server-external\nversion: 0.0.0\n' >"${chart}/Chart.yaml"
+  cp "${controllerdeploy}/manifests/spire-server-nodeport.yaml" "${chart}/templates/service.yaml"
+  helm package "${chart}" --destination "${SEED_BUNDLE_DIR}"
+  mv "${SEED_BUNDLE_DIR}/spire-server-external-0.0.0.tgz" "${bundle}/charts/spire-server-external.tgz"
+
+  yq -i '
+    (.releases[] | select(.name == "spire") | .values) += ["values/site-spire.yaml"] |
+    (.releases[] | select(.name == "nvke-controller") | .values) += ["values/site-controller.yaml"] |
+    .releases += [{
+      "name": "spire-server-external", "namespace": "spire-server",
+      "chart": "./charts/spire-server-external.tgz", "needs": ["spire-server/spire"]
+    }]
+  ' "${bundle}/helmfile.yaml"
+  (cd "${bundle}" && shasum -a 256 charts/*.tgz >charts.sha256)
+
+  # COPYFILE_DISABLE avoids macOS adding extended attributes as extra tar entries.
+  COPYFILE_DISABLE=1 tar -czf "${archive}" -C "${bundle}" .
+  digest="$(shasum -a 256 "${archive}" | cut -d' ' -f1)"
+  export NVKECTL_SEED_BUNDLE="file:${archive}@sha256:${digest}"
+  export NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE=1
+  log "bootstrap site deploys the seed bundle ${NVKECTL_SEED_BUNDLE}"
+}
+
 # defer registers a command for the EXIT trap, which runs registrations in
 # reverse order. Register the teardown *before* the operation it undoes: under
 # `set -e` an operation can fail partway and exit on the spot, so the teardown
@@ -537,7 +612,7 @@ cleanup() {
   fi
 
   rm -f "${TENANT_KUBECONFIG}" "${ETCD_KEY_FILE}" "${BOOTSTRAP_LOG}" "${KNOWN_SECRETS_FILE}"
-  rm -rf "${KUBECONFIG_DIR}" "${CNI_BUNDLE_DIR}" "${BGP_RENDER_DIR}" "${SIM_STATE_DIR}"
+  rm -rf "${KUBECONFIG_DIR}" "${CNI_BUNDLE_DIR}" "${SEED_BUNDLE_DIR}" "${BGP_RENDER_DIR}" "${SIM_STATE_DIR}"
   if [ "${scan_failed}" -ne 0 ] && [ "${status}" -eq 0 ]; then
     exit 1
   fi
@@ -866,6 +941,9 @@ if [ -n "${CONTROL_PLANE_VIP}" ]; then
 fi
 log "allowlisting ${expected_nodes} EK thumbprint(s)"
 
+if [ "${SEED_BUNDLE}" = 1 ]; then
+  stage_seed_bundle
+fi
 
 if [ -n "${CONTROL_PLANE_VIP}" ]; then
   log "starting the FRR BGP speaker for control-plane VIP ${CONTROL_PLANE_VIP}"
