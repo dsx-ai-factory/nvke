@@ -27,6 +27,8 @@ installed_kind_version="$(kind version | awk 'NR == 1 { print $2 }')"
 
 helmfile_version=$("${MAKE:-make}" -s -C "$repo_root" print-HELMFILE_VERSION)
 [[ "$(helmfile --version)" == "helmfile version ${helmfile_version#v}" ]] || { echo "Expected Helmfile $helmfile_version." >&2; exit 1; }
+cosign_version=$("${MAKE:-make}" -s -C "$repo_root" print-COSIGN_VERSION)
+[[ "$(cosign version 2>&1 | awk '$1 == "GitVersion:" { print $2 }')" == "$cosign_version" ]] || { echo "Expected Cosign $cosign_version." >&2; exit 1; }
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/nvke-helmfile.XXXXXXXX")"
 cluster="nvke-helmfile-$(basename "$tmp" | cut -d. -f2 | tr '[:upper:]' '[:lower:]')"

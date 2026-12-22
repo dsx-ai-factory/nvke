@@ -6,8 +6,10 @@
 package nvkedeploy_test
 
 import (
+	"bytes"
 	"context"
 	"flag"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -73,8 +75,11 @@ func TestRegistryToKind(t *testing.T) {
 	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{
 		installmanifest.SeedBundle: {Repository: *registryHost + "/nvke/seed", Digest: *seedDigest, DeploymentTool: installmanifest.Helmfile},
 	}
-	_, _, err := fetcher.FetchBundles(ctx, selected, os.Stderr)
-	require.ErrorContains(t, err, "verify signature")
+	var cosignOutput bytes.Buffer
+	_, _, err := fetcher.FetchBundles(ctx, selected, io.MultiWriter(os.Stderr, &cosignOutput))
+	require.ErrorContains(t, err, "verify signature for "+*registryHost+"/nvke/seed@"+*seedDigest)
+	// Cosign found the signature and rejected it for this key.
+	require.Contains(t, cosignOutput.String(), "failed to verify signature")
 	requireEmptyDir(t, *tempDir)
 
 	fetcher.Policy.PublicKey = *signerKey
