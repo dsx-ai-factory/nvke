@@ -21,11 +21,10 @@ func controlPlaneNode(clusterName string) string {
 	return clusterName + "-control-plane"
 }
 
-// dumpCreateFailure collects what a failed `kind create cluster` left inside
-// the node container, into one file under cfg.DiagnosticsDir.
+// dumpCreateFailure collects what a failed create left inside the node
+// container, into one file under cfg.DiagnosticsDir.
 //
-// This runs against a cluster that never reached Ready, so kubectl is not an
-// option — the API server is exactly what is missing. Everything here goes
+// The API server may not be up, so kubectl is not an option. Everything here goes
 // through the container runtime instead, and reads the node's own view: the
 // kubelet journal, the runtime's container and pod lists, and the logs of the
 // control-plane static pods kubeadm was waiting on.
