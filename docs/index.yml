@@ -99,6 +99,8 @@ navigation:
             path: site-operations/certificate-renewal.md
           - page: OSS alpha credential operations
             path: operations/credential-lifecycle.md
+          - page: CA rotation
+            path: operations/ca-rotation.md
           - page: Renew tenant Kubernetes leaf certificates
             path: tenant-clusters/certificate-renewal.md
           - page: Kubelet serving certificate renewal and troubleshooting
