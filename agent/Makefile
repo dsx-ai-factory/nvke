@@ -140,7 +140,7 @@ push-builder-image: setup-buildx ## Build and push the CI/CD builder image for a
 
 .PHONY: buf
 buf: ## Install buf if not present or wrong version
-	@$(GOBIN)/buf version 2>/dev/null | grep -q $(BUF_VERSION) || \
+	@"$(GOBIN)/buf" --version 2>/dev/null | grep -Fxq '$(patsubst v%,%,$(BUF_VERSION))' || \
 		go install github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
 
 # One definition of where the generated Go lands. PROTO_GEN_FILES expands when
@@ -151,15 +151,15 @@ PROTO_GEN_FILES := $(wildcard $(PROTO_DIR)/*.pb.go)
 
 .PHONY: protos
 protos: buf clean-proto ## Generate proto files using buf
-	$(GOBIN)/buf generate
+	"$(GOBIN)/buf" generate
 
 .PHONY: proto-fmt
 proto-fmt: buf ## Format proto files using buf
-	$(GOBIN)/buf format -w
+	"$(GOBIN)/buf" format -w
 
 .PHONY: check-protos
 check-protos: buf ## Check proto formatting, and that *.pb.go matches the .proto
-	@$(GOBIN)/buf format --diff --exit-code \
+	@"$(GOBIN)/buf" format --diff --exit-code \
  || \
 		(echo "❌ Proto files need formatting. Run 'make proto-fmt' to fix." && false)
 	@# Regenerate and diff, the shape controller/Makefile:126-134 uses for the
