@@ -234,7 +234,7 @@ replace them.
 | [`pkg/qualification/`](pkg/qualification/) | Reading and checking the three files, and turning them into a plan. Importable from other modules |
 | [`pkg/resolve/`](pkg/resolve/) | The resolution strategies, which a caller can add to. Of this repository it takes only `internal/artifact` |
 | [`internal/artifact/`](internal/artifact/) | Asking whether a location holds something, over HTTPS or a registry, and waiting for one that is still publishing |
-| [`hack/next-tag.sh`](hack/next-tag.sh) | The version the next beta or release candidate tag gets, from the commits since the latest GA tag. [`test_next_tag.py`](hack/test_next_tag.py) tests it against fixture repositories |
+| [`hack/next-tag.sh`](hack/next-tag.sh) | The version the next beta or release candidate tag gets, from the commits since the latest GA tag, skipping any minor that already has a `release-<MAJOR>.<MINOR>` branch; a commit in a release branch keeps that branch's version, before and after its GA. [`test_next_tag.py`](hack/test_next_tag.py) tests it against fixture repositories |
 
 Each file has one concern. A component that is qualified on its own would carry
 its own `<component>/qualification.yaml` next to its code, using the same
