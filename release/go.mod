@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	cloud.google.com/go/storage v1.72.0
-	github.com/onsi/ginkgo/v2 v2.38.0
+	github.com/onsi/ginkgo/v2 v2.39.1
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/crypto v0.62.0
 	golang.org/x/mod v0.44.0
@@ -36,7 +36,7 @@ require (
 	github.com/googleapis/enterprise-certificate-proxy v0.3.26 // indirect
 	github.com/googleapis/gax-go/v2 v2.27.1 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
-	github.com/onsi/gomega v1.46.0 // indirect
+	github.com/onsi/gomega v1.47.1 // indirect
 	github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.11.0 // indirect
