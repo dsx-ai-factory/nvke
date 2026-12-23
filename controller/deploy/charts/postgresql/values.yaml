@@ -51,6 +51,9 @@ initdb:
 # Off by default: the management plane's Postgres is a development and test
 # instance, and every consumer that runs a real one (nke-site-controller uses
 # CloudNativePG) disables this component outright. Enable to bind a PVC.
+# There is no persistent seed yet. A volume that already holds a database at
+# its root (from before PGDATA pointed at the pgdata subdirectory) is not
+# reused; start from a fresh PVC.
 persistence:
   enabled: false
   size: 1Gi
