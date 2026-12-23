@@ -7,16 +7,27 @@ on:
   push:
     # The repository mirrors vetted fork PRs here for self-hosted CI.
     branches: ["pull-request/[0-9]+"]
-    paths: [.github/workflows/nkx-arc-runner-pilot.yml]
+    paths:
+      - .github/workflows/nkx-arc-runner-pilot.yml
+      - .github/workflows/e2e-pr-path-filter.yml
+      - hack/e2e-path-filter.py
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
+  changes:
+    uses: ./.github/workflows/e2e-pr-path-filter.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
   controller-api-unit-test:
-    if: github.repository_id == '1323115536' && startsWith(github.ref, 'refs/heads/pull-request/')
+    needs: changes
+    if: github.repository_id == '1323115536' && needs.changes.outputs.run_e2e == 'true'
     runs-on: arc-nkx-nvke-pilot
     timeout-minutes: 10
+    permissions:
+      contents: read
     env:
       GOMAXPROCS: "2"
       GOTOOLCHAIN: local
