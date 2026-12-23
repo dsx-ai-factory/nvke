@@ -26,6 +26,7 @@ self-hosted-runner:
     # node the CAPD lanes run on, since a TPM there makes swtpm emit an EK
     # certificate SPIRE refuses. nvkectl-bootstrap-e2e is the only consumer.
     - arc-arm64-vtpm
+    - arc-nkx-nvke-pilot
 
 paths:
   .github/workflows/agent-deb-publish.yml:

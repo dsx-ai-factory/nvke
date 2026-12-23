@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: NKX ARC runner pilot
+
+on:
+  push:
+    # The repository mirrors vetted fork PRs here for self-hosted CI.
+    branches: ["pull-request/[0-9]+"]
+    paths: [.github/workflows/nkx-arc-runner-pilot.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  controller-api-unit-test:
+    if: github.repository_id == '1323115536' && startsWith(github.ref, 'refs/heads/pull-request/')
+    runs-on: arc-nkx-nvke-pilot
+    timeout-minutes: 10
+    env:
+      GOMAXPROCS: "2"
+      GOTOOLCHAIN: local
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: false
+      - name: Run one existing controller API unit test
+        run: |
+          test "$(id -u)" -ne 0
+          test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token
+          go -C controller/api test -count=1 -v -run '^TestServerPublishesHTTPSDiscoveryAndSignsWithJWKSKey$' ./testutil/oidc
