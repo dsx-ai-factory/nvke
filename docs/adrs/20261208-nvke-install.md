@@ -64,16 +64,15 @@ by `bootstrapInfraProvider`.
 The first consumer of this workflow will be the bootstrap flow.  The design
 of the bootstrap flow will be updated to:
 
-- create site configuration
-  - `nvkectl create sitespec --install-manifest <file>`
-    - new subcommand added alongside existing `generate sitespec`
-  - manually set any sitespec fields as needed, e.g. pre-existing nodes
-- `nvkectl bootstrap site -f sitespec.yaml`
+- create the management plane document
+  - pin the install manifest by digest with `spec.installManifestRef`
+  - set the management plane fields as needed, e.g. pre-existing nodes
+- `nvkectl bootstrap site -f management-plane.yaml`
   - semantic validation of manifest
     - `nvkectl` makes no trust assertion, this is left to the operator
     - this will validate all `installTimeSettings` from the manifest file
       - all settings that rewrite artifact selection will be rejected
-      - nvkectl rejects any install-time mapping that names an unknown sitespec field
+      - `nvkectl` rejects any install-time mapping that names an unknown management plane field
       - `--nvke-controller-image`, `--provisioned-provider-image` and their
         `NVKECTL_*` or `NVECTL_*` variables are rejected when an install manifest is
         used
@@ -86,7 +85,7 @@ of the bootstrap flow will be updated to:
   - create KinD cluster
   - install necessary secrets in cluster
   - install minimal nvke stack onto KinD as specified by install manifest
-  - use values from site configuration to call nvke API for cluster creation
+  - use values from the management plane document to call nvke API for cluster creation
   - wait for cluster to be created
   - write out site admin kubeconfig
   - optionally destroy KinD seed cluster
