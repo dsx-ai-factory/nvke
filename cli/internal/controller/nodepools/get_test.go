@@ -235,6 +235,29 @@ func TestGetNodePoolsOutputFormats(t *testing.T) {
 	}
 }
 
+func TestGetNodePoolsRejectsAnEmptyClusterFilter(t *testing.T) {
+	for _, args := range [][]string{
+		{"--cluster="},
+		{"gpu-workers", "--cluster", "", "-o", "json"},
+		{"-c", ""},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			fake, clientFn := newFakeCWE(t,
+				seed{clusterName: "alpha", name: "gpu-workers"},
+				seed{clusterName: "beta", name: "gpu-workers"},
+			)
+
+			_, err := run(t, NewGetCmd(clientFn), args...)
+			if err == nil || !strings.Contains(err.Error(), "--cluster") {
+				t.Errorf("error = %v, want an error naming --cluster", err)
+			}
+			if seen := fake.seen(); len(seen) != 0 {
+				t.Errorf("requests = %v, want none", seen)
+			}
+		})
+	}
+}
+
 func TestGetNodePoolsRejectsAnUnknownFormat(t *testing.T) {
 	fake, clientFn := newFakeCWE(t, seed{clusterName: "alpha", name: "gpu-workers", desiredNodeCount: 8})
 
