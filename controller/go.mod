@@ -23,12 +23,12 @@ require (
 	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/oapi-codegen/nethttp-middleware v1.3.1
 	github.com/oapi-codegen/runtime v1.8.0
-	github.com/onsi/ginkgo/v2 v2.38.0
-	github.com/onsi/gomega v1.46.0
+	github.com/onsi/ginkgo/v2 v2.39.1
+	github.com/onsi/gomega v1.47.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/spiffe/go-spiffe/v2 v2.11.0
-	github.com/spiffe/spire-api-sdk v1.16.1
+	github.com/spiffe/spire-api-sdk v1.17.0
 	github.com/spiffe/spire-controller-manager v0.8.1
 	github.com/stretchr/testify v1.12.1
 	github.com/swaggest/swgui v1.8.9
