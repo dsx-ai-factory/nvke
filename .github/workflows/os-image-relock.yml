@@ -1,0 +1,173 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: OS Image Relock
+
+# Regenerates os-image/release/<series>.lock.yaml after a spec, component lock
+# or snapshot change (#2876). Our debs build only on their own architecture, so
+# each (architecture, series) job builds them on its own runner and relocks that
+# architecture; the merge job assembles one lock per series from the parts and
+# uploads it as release-locks, ready to commit. No image is baked, so a stale
+# lock, which fails os-image-artifact.yml's validate-packer, does not stop it.
+#
+# Manual only. It pushes nothing and publishes nothing: commit the uploaded
+# locks to the pull request yourself, so review sees the diff.
+on:
+  workflow_dispatch:
+    inputs:
+      series:
+        description: "Which release locks to regenerate."
+        required: false
+        default: both
+        type: choice
+        options:
+          - both
+          - "24.04"
+          - "26.04"
+      snapshot:
+        description: "Move the Ubuntu snapshot to this ID (such as 20261201T000000Z). Empty keeps the committed lock's."
+        required: false
+        default: ""
+        type: string
+
+permissions: {}
+
+concurrency:
+  # A literal name, NOT ${{ github.workflow }}; see os-image-artifact.yml.
+  group: OS Image Relock-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  relock:
+    if: github.repository_id == '1323115536'
+    name: Relock (${{ matrix.arch }}, ubuntu ${{ matrix.series }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        series: ${{ fromJSON(github.event.inputs.series == 'both' && '["24.04","26.04"]' || format('["{0}"]', github.event.inputs.series)) }}
+    # Matching Linux hosts build our debs (kubeadm-distro runs kubeadm), and
+    # lock.sh needs Docker: the KVM runners the bakes use have both.
+    runs-on: arc-${{ matrix.arch }}-kvm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      CNI_DOCKERHUB_MIRROR: mirror.gcr.io
+      SERIES: ${{ matrix.series }}
+      ARCH: ${{ matrix.arch }}
+      LOCK_SNAPSHOT: ${{ github.event.inputs.snapshot }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: true
+          cache-dependency-path: |
+            go.work.sum
+            **/go.sum
+
+      - name: Install make
+        run: |
+          command -v make >/dev/null || {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq make
+          }
+
+      # The release each series bakes; keep in step with os-image-artifact.yml's flavors.
+      - name: Resolve the Ubuntu release
+        id: release
+        run: |
+          case "${SERIES}" in
+            24.04) echo "ubuntu_release=24.04.5" >> "$GITHUB_OUTPUT" ;;
+            26.04) echo "ubuntu_release=26.04.1" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::unknown series ${SERIES}"; exit 1 ;;
+          esac
+
+      # Our debs only, as a bake stages them in packer/artifacts. The switch is
+      # off so fetch-artifacts.sh does not render from the lock this run replaces.
+      - name: Build our debs
+        env:
+          UBUNTU_RELEASE: ${{ steps.release.outputs.ubuntu_release }}
+        run: |
+          make -C os-image/packer prepare-artifacts \
+            ARCH="${ARCH}" ACCELERATOR=tcg UBUNTU_RELEASE="${UBUNTU_RELEASE}" INSTALL_FROM_SUITE=0
+
+      - name: Relock this architecture
+        run: make -C os-image lock SERIES="${SERIES}" LOCK_ARCHS="${ARCH}" LOCK_SNAPSHOT="${LOCK_SNAPSHOT}"
+
+      - name: Upload this architecture's lock
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relock-${{ matrix.series }}-${{ matrix.arch }}
+          path: os-image/release/${{ matrix.series }}.lock.yaml
+          if-no-files-found: error
+          retention-days: 7
+
+  merge:
+    needs: relock
+    if: github.repository_id == '1323115536'
+    name: Merge the release locks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      WANT: ${{ github.event.inputs.series }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: true
+          cache-dependency-path: |
+            go.work.sum
+            **/go.sum
+
+      - name: Download the per-architecture locks
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: relock-*
+          path: relock
+
+      # nvke-os lock --merge refuses parts resolved from different inputs, and
+      # a lock missing an architecture the spec builds.
+      - name: Merge each series
+        working-directory: os-image
+        run: |
+          set -euo pipefail
+          series=(24.04 26.04)
+          [[ "${WANT}" == both ]] || series=("${WANT}")
+          for s in "${series[@]}"; do
+            go run ./cmd/nvke-os lock --spec "release/${s}.yaml" \
+              --merge "amd64=../relock/relock-${s}-amd64/${s}.lock.yaml" \
+              --merge "arm64=../relock/relock-${s}-arm64/${s}.lock.yaml"
+          done
+          {
+            echo "### Regenerated release locks"
+            echo
+            echo '```'
+            git diff --stat -- release/ || true
+            echo '```'
+            echo
+            echo "Download \`release-locks\` and copy its files into \`os-image/release/\` on the pull request."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the release locks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-locks
+          path: os-image/release/*.lock.yaml
+          if-no-files-found: error
+          retention-days: 7

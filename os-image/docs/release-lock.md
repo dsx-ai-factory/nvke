@@ -300,8 +300,22 @@ make -C os-image lock-check SERIES=26.04            # what CI runs
   lock refreshes only the leg's architecture: copy it into `release/` and
   relock the other architecture locally to finish it.
 - A spec or component lock change never reaches that step. The gate tests in
-  `validate-packer` fail first and no leg builds, so relock it locally with
-  `make -C os-image lock SERIES=<ver>` on each architecture's host.
+  `validate-packer` fail first and no leg builds. Relock it with the manual
+  `OS Image Relock` workflow (`os-image-relock.yml`) instead, dispatched on the
+  pull request's `pull-request/<N>` branch:
+
+  ```bash
+  gh workflow run os-image-relock.yml --ref pull-request/<N> -f series=both
+  ```
+
+  Each (architecture, series) job builds our debs on its own runner, without a
+  bake, and runs `make lock LOCK_ARCHS=<arch>`. The merge job then assembles one
+  lock per series with `nvke-os lock --merge amd64=<lock> --merge arm64=<lock>`,
+  which refuses parts resolved from different inputs and a lock missing an
+  architecture, and uploads them as `release-locks`. Copy those files into
+  `release/` and commit them. The `snapshot` input moves the snapshot, as
+  `LOCK_SNAPSHOT` does. Relocking locally with `make -C os-image lock
+  SERIES=<ver>` on each architecture's host still works.
 
 ## Render
 

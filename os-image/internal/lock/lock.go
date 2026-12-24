@@ -136,6 +136,50 @@ func Merge(spec *release.Release, base, fresh *release.Lock) (*release.Lock, []s
 	return &out, kept, missing, nil
 }
 
+// Combine assembles one lock from per-architecture relocks, each run on its own
+// host: parts maps an architecture to the lock that resolved it. Every part must
+// be resolved from the same spec, inputs and resolver, and together they must
+// cover every architecture spec builds.
+func Combine(spec *release.Release, parts map[string]*release.Lock) (*release.Lock, error) {
+	var first *release.Lock
+	for _, arch := range slices.Sorted(maps.Keys(parts)) {
+		l := parts[arch]
+		if !slices.Contains(spec.Spec.Architectures, arch) {
+			return nil, oserr.New(oserr.CodeUsage, "%s is not an architecture the spec builds", arch)
+		}
+		if _, ok := l.Packages[arch]; !ok {
+			return nil, oserr.New(oserr.CodeLockStale, "the %s lock has no %s packages", arch, arch)
+		}
+		if first == nil {
+			first = l
+			continue
+		}
+		if !sameResolution(first, l) {
+			return nil, oserr.New(oserr.CodeLockStale, "the %s lock was resolved from other inputs than the others; relock them together", arch)
+		}
+	}
+	if first == nil {
+		return nil, oserr.New(oserr.CodeUsage, "no locks to combine")
+	}
+	out := *first
+	out.Packages = map[string][]release.LockedPackage{}
+	for arch, l := range parts {
+		out.Packages[arch] = l.Packages[arch]
+	}
+	for _, arch := range spec.Spec.Architectures {
+		if _, ok := out.Packages[arch]; !ok {
+			return nil, oserr.New(oserr.CodeLockStale, "no lock for %s, which the spec builds", arch)
+		}
+	}
+	if err := sameAllEverywhere(&out); err != nil {
+		return nil, err
+	}
+	if err := out.Validate(); err != nil {
+		return nil, oserr.Wrap(oserr.CodeInternal, err, "the combined lock does not validate")
+	}
+	return &out, nil
+}
+
 // sameResolution reports whether a and b were resolved from the same spec,
 // inputs and resolver.
 func sameResolution(a, b *release.Lock) bool {
