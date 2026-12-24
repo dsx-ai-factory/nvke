@@ -125,6 +125,22 @@ func TestApplySetFlagOnCommand(t *testing.T) {
 			want:  []string{"kube-apiserver", "--allow-privileged=true", "--profiling=false"},
 		},
 		{
+			// #2482: "-" is a value, not the next flag, so a re-run is a no-op
+			// instead of leaving a stray "-" behind.
+			name:  "split form set to a lone dash",
+			cmd:   []string{"kube-apiserver", "--advertise-address=10.0.0.1", "--custom-flag", "initial"},
+			flag:  "custom-flag",
+			value: "-",
+			want:  []string{"kube-apiserver", "--advertise-address=10.0.0.1", "--custom-flag", "-"},
+		},
+		{
+			name:  "split form set to a negative number",
+			cmd:   []string{"kube-apiserver", "--custom-flag", "3", "--allow-privileged=true"},
+			flag:  "custom-flag",
+			value: "-1",
+			want:  []string{"kube-apiserver", "--custom-flag", "-1", "--allow-privileged=true"},
+		},
+		{
 			name:  "idempotent re-run after add",
 			cmd:   []string{"kube-apiserver", "--authentication-config=/x"},
 			flag:  "authentication-config",
@@ -170,6 +186,18 @@ func TestRemoveFlag(t *testing.T) {
 			cmd:  []string{"kube-apiserver", "--allow-privileged=true"},
 			flag: "authentication-config",
 			want: []string{"kube-apiserver", "--allow-privileged=true"},
+		},
+		{
+			name: "split form whose value is a lone dash drops both tokens",
+			cmd:  []string{"kube-apiserver", "--custom-flag", "-", "--allow-privileged=true"},
+			flag: "custom-flag",
+			want: []string{"kube-apiserver", "--allow-privileged=true"},
+		},
+		{
+			name: "bare boolean flag keeps a following short flag",
+			cmd:  []string{"kube-apiserver", "--profiling", "-v=2"},
+			flag: "profiling",
+			want: []string{"kube-apiserver", "-v=2"},
 		},
 		{
 			name: "multiple occurrences all removed",
@@ -391,6 +419,35 @@ func TestPatchAPIServerManifest_Unchanged(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, pb.PatchAPIServerManifestResponse_OUTCOME_UNCHANGED, resp.GetOutcome())
 	assert.Empty(t, resp.GetBackupManifestPath())
+	assert.Empty(t, listPatchBackups(t, srv), "UNCHANGED must not snapshot the manifest")
+}
+
+// #2482: setting a split-form flag to "-" twice must leave the second call a
+// no-op, not report APPLIED and add a stray "-" positional argument.
+func TestPatchAPIServerManifest_DashValueIsUnchangedOnRetry(t *testing.T) {
+	srv := newPatchTestServer(t, okReadyzHandler(http.StatusOK))
+	seedPatchManifest(t, srv, `apiVersion: v1
+kind: Pod
+metadata:
+  name: kube-apiserver
+  namespace: kube-system
+spec:
+  containers:
+  - name: kube-apiserver
+    image: registry.k8s.io/kube-apiserver:v1.30.0
+    command:
+    - kube-apiserver
+    - --advertise-address=10.0.0.1
+    - --custom-flag
+    - "-"
+`)
+
+	req := &pb.PatchAPIServerManifestRequest{
+		FlagOps: []*pb.FlagOp{{Op: &pb.FlagOp_Set{Set: &pb.SetFlag{Name: "custom-flag", Value: "-"}}}},
+	}
+	resp, err := srv.PatchAPIServerManifest(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, pb.PatchAPIServerManifestResponse_OUTCOME_UNCHANGED, resp.GetOutcome())
 	assert.Empty(t, listPatchBackups(t, srv), "UNCHANGED must not snapshot the manifest")
 }
 

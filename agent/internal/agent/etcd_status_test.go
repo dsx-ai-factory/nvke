@@ -121,6 +121,45 @@ spec:
 			wantFound: true,
 		},
 		{
+			name: "split form whose value is a lone dash is read as that value",
+			manifest: `apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: etcd
+      command: ["etcd", "--some-flag", "-", "--other=1"]
+`,
+			flag:      "some-flag",
+			wantValue: "-",
+			wantFound: true,
+		},
+		{
+			name: "split form whose value is negative is read as that value",
+			manifest: `apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: etcd
+      command: ["etcd", "--some-flag", "-1"]
+`,
+			flag:      "some-flag",
+			wantValue: "-1",
+			wantFound: true,
+		},
+		{
+			name: "bare boolean flag followed by a short flag is found with an empty value",
+			manifest: `apiVersion: v1
+kind: Pod
+spec:
+  containers:
+    - name: etcd
+      command: ["etcd", "--some-toggle", "-v=2"]
+`,
+			flag:      "some-toggle",
+			wantValue: "",
+			wantFound: true,
+		},
+		{
 			name:      "absent flag is reported as not found",
 			manifest:  etcdManifestWithFlags,
 			flag:      "nonexistent-flag",
