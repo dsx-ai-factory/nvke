@@ -562,7 +562,7 @@ func TestOpenAPIValidator_CreateClusterControlPlaneConfig(t *testing.T) {
 	}{
 		{
 			name: "settable nested fields are accepted",
-			nico: `{"release":"ubuntu","configProfile":"default"}`,
+			nico: `{"release":"ubuntu"}`,
 		},
 		{
 			name:         "nico.diskSelectionStrategy is rejected",
@@ -606,7 +606,7 @@ func TestOpenAPIValidator_CreateRequiresExactlyOneProvider(t *testing.T) {
 		clusterInfra = `"infra":{"cluster":{"apiVersion":"infrastructure.cluster.x-k8s.io/v1beta1",` +
 			`"kind":"DockerCluster","metadata":{"name":"test-cluster"}}}`
 		cpNico = `"nico":{"instanceTypePreference":["550e8400-e29b-41d4-a716-446655440003"],` +
-			`"release":"ubuntu","configProfile":"default"}`
+			`"release":"ubuntu"}`
 		cpInfra = `"infra":{"machineTemplate":{` +
 			`"apiVersion":"infrastructure.cluster.x-k8s.io/v1beta1",` +
 			`"kind":"DockerMachineTemplate","metadata":{"name":"cp"}}}`
@@ -732,7 +732,7 @@ func TestOpenAPIValidator_UpdateClusterControlPlaneConfig(t *testing.T) {
 	}{
 		{
 			name:         "configurable nested fields are accepted",
-			body:         `{"controlPlaneConfig":{"nico":{"release":"ubuntu","configProfile":"default"}}}`,
+			body:         `{"controlPlaneConfig":{"nico":{"release":"ubuntu"}}}`,
 			expectReject: false,
 		},
 		{

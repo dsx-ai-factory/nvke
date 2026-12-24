@@ -80,7 +80,6 @@ func TestSyncMissingControlPlaneConfigsFromCPNodePools(t *testing.T) {
 	assert.Equal(t, 1, healed.ControlPlaneConfig.DesiredCount)
 	require.NotNil(t, healed.ControlPlaneConfig.Nico)
 	assert.Equal(t, "nvke-sc-os", healed.ControlPlaneConfig.Nico.Release)
-	assert.Equal(t, "nvke-sc-cp", healed.ControlPlaneConfig.Nico.ConfigProfile)
 	assert.Equal(t, "10.0.0.11", healed.ControlPlaneConfig.APIEndpoint())
 	assert.True(t, healed.ControlPlaneConfig.HasManagedKubeVIP())
 
@@ -115,7 +114,6 @@ func importedControlPlanePool(clusterID uuid.UUID, desired int) db.NodePool {
 	}
 	pool.SetNico(db.NicoNodePoolProvider{
 		Release:               "nvke-sc-os",
-		ConfigProfile:         "nvke-sc-cp",
 		InstanceTypeID:        uuid.MustParse("00000000-0000-4000-8000-000000000008"),
 		SubnetIDs:             []uuid.UUID{uuid.MustParse("00000000-0000-4000-8000-000000000003")},
 		DiskSelectionStrategy: db.DiskSelectionStrategySmallest,

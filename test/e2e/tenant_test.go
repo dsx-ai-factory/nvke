@@ -304,7 +304,6 @@ var _ = DescribeTableSubtree("NVKE with backend", withNicoVMSReleaseEntries(
 				DesiredCount:         1,
 				InstanceTypeID:       nicoVMSLargeInstanceID,
 				Release:              nicoVMSRelease,
-				ConfigProfile:        nicoVMSCPConfigProfile,
 				VpcPrefixIDs:         []string{nicoVMSVpcPrefixID},
 				SSHKeyGroupIDs:       []string{nicoVMSSSHKeyGroupID},
 				SystemReservedMemory: "1Gi",
@@ -1753,7 +1752,6 @@ func nicoVMSControlPlaneConfig(cfg *nvke.ControlPlaneConfigSpec) *nvke.ControlPl
 	out := *cfg
 	out.InstanceTypeID = cmp.Or(out.InstanceTypeID, nicoVMSLargeInstanceID)
 	out.Release = cmp.Or(out.Release, nicoVMSRelease)
-	out.ConfigProfile = cmp.Or(out.ConfigProfile, nicoVMSCPConfigProfile)
 	out.VpcPrefixIDs = defaultStrings(out.VpcPrefixIDs, nicoVMSVpcPrefixID)
 	out.SSHKeyGroupIDs = defaultStrings(out.SSHKeyGroupIDs, nicoVMSSSHKeyGroupID)
 	out.SystemReservedMemory = cmp.Or(out.SystemReservedMemory, "250Mi")
@@ -1843,7 +1841,6 @@ func TestUnit_ControlPlaneConfigDefaults(t *testing.T) {
 				DesiredCount:         3,
 				InstanceTypeID:       nicoVMSLargeInstanceID,
 				Release:              nicoVMSRelease,
-				ConfigProfile:        nicoVMSCPConfigProfile,
 				VpcPrefixIDs:         []string{nicoVMSVpcPrefixID},
 				SSHKeyGroupIDs:       []string{nicoVMSSSHKeyGroupID},
 				SystemReservedMemory: "250Mi",
@@ -1881,7 +1878,6 @@ func TestUnit_ControlPlaneConfigDefaults(t *testing.T) {
 					DesiredCount:         1,
 					InstanceTypeID:       nicoVMSPreferredInstanceID,
 					Release:              "custom-release",
-					ConfigProfile:        "custom-profile",
 					VpcPrefixIDs:         []string{"vpc-prefix"},
 					SSHKeyGroupIDs:       []string{"ssh-group"},
 					SystemReservedMemory: "1Gi",
@@ -1892,7 +1888,6 @@ func TestUnit_ControlPlaneConfigDefaults(t *testing.T) {
 				DesiredCount:         1,
 				InstanceTypeID:       nicoVMSPreferredInstanceID,
 				Release:              "custom-release",
-				ConfigProfile:        "custom-profile",
 				VpcPrefixIDs:         []string{"vpc-prefix"},
 				SSHKeyGroupIDs:       []string{"ssh-group"},
 				SystemReservedMemory: "1Gi",
@@ -2324,7 +2319,6 @@ const (
 	// more-preferred type a control plane on nicoVMSLargeInstanceID migrates to.
 	nicoVMSPreferredInstanceID = "a1b2c3d4-0005-4000-8000-000000000006"
 	nicoVMSSSHKeyGroupID       = "a1b2c3d4-0006-4000-8000-000000000001"
-	nicoVMSCPConfigProfile     = "nico-vms-cp"
 	nicoVMSControlPlaneVIP     = "172.31.0.10"
 )
 

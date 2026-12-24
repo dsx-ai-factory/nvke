@@ -112,7 +112,7 @@ The management plane holds no site-wide NICo settings. Each workload cluster req
 | `infinibandPartitionID` | Node pool `nico` | Optional. An InfiniBand partition. Fixed when the node pool is created. |
 | `nvLinkLogicalPartitionID` | Node pool `nico` | Optional. An NVLink logical partition. A node pool update can set or replace it, but not clear it; see [Change a node pool's NVLink partition](change-nvlink-partition.md). |
 
-The `orgID`, `siteID` and `vpcID` of a cluster are fixed when the cluster is created. The control plane and each node pool select one of the releases you created in [Register the image for provisioning](build-node-images.md#create-the-objects-on-the-management-cluster) with `nico.release`. The control plane also accepts an optional config profile with `controlPlaneConfig.nico.configProfile`. [Create a workload cluster](../workload-clusters/create.md) shows a full request.
+The `orgID`, `siteID` and `vpcID` of a cluster are fixed when the cluster is created. The control plane and each node pool select one of the releases you created in [Register the image for provisioning](build-node-images.md#create-the-objects-on-the-management-cluster) with `nico.release`. [Create a workload cluster](../workload-clusters/create.md) shows a full request.
 
 ## Verify
 

@@ -283,7 +283,6 @@ func setupNodePreflightRequestTest(
 		InstanceTypeID:        uuid.New(),
 		SSHKeyGroupIDs:        []uuid.UUID{},
 		Release:               "os",
-		ConfigProfile:         "config",
 		DiskSelectionStrategy: db.DiskSelectionStrategySmallest,
 	}
 	capiPool := db.CAPINodePoolProvider{

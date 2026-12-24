@@ -99,7 +99,7 @@ func TestReconcileRemediatesWhenFailureDomainDiscoveryFails(t *testing.T) {
 
 			clusterID := uuid.New()
 			configID := uuid.New()
-			spec := nicoCPSpec("nvke-1.34.2", "", "1.34.2")
+			spec := nicoCPSpec("nvke-1.34.2", "1.34.2")
 			cluster := db.Cluster{
 				ID:                    clusterID,
 				Name:                  clusterName,
@@ -169,7 +169,7 @@ func TestReconcileDoesNotScaleUpWhenFailureDomainDiscoveryFails(t *testing.T) {
 
 			clusterID := uuid.New()
 			configID := uuid.New()
-			spec := nicoCPSpec("nvke-1.34.2", "", "1.34.2")
+			spec := nicoCPSpec("nvke-1.34.2", "1.34.2")
 			cluster := db.Cluster{
 				ID:                clusterID,
 				Name:              clusterName,

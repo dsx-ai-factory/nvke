@@ -166,7 +166,7 @@ const (
 	readyzPath = "/readyz"
 	cweSvcPort = "http"
 
-	// profilesPath is where the controller reads OS and config profiles from
+	// profilesPath is where the controller reads legacy profile content from
 	// (profilesDir). Set explicitly rather than left to the chart's empty
 	// default, so profilesDir names the empty /profiles the controller image
 	// ships rather than resolving somewhere else. nvkectl deploys no profiles
@@ -278,11 +278,9 @@ type Config struct {
 	// attest are outside the cluster, and a ClusterIP is not a route they have.
 	TPMEKFingerprints []string
 
-	// ProfilesImage is an OCI content image holding the OS and config profiles
-	// CWE reads, mounted at PROFILES_DIR by the chart's init container. Empty
-	// deploys CWE with the controller image's empty /profiles, which is enough
-	// for hosts that already exist and not for nodes CAPNICo creates: those need
-	// the profiles a cluster request names.
+	// ProfilesImage is an OCI content image supplying legacy catalog files for
+	// the controller's profile-label backfill. The chart's init container copies
+	// its /profiles tree into profilesDir. Empty leaves that directory empty.
 	//
 	// A reference without a registry is side-loaded from the local image store,
 	// like CWEImage. The chart sets no pull policy on it, so it has to carry a

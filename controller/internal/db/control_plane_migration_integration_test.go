@@ -86,7 +86,7 @@ func (f *cpMigrationFixture) setSnapshot(cluster *db.Cluster, release, k8sVersio
 		ClusterID: cluster.ID,
 		Config: db.ControlPlaneConfigSpec{
 			KubernetesVersion: k8sVersion,
-			Nico:              &db.NicoControlPlaneProvider{Release: release, ConfigProfile: "cp-config"},
+			Nico:              &db.NicoControlPlaneProvider{Release: release},
 		},
 		ChangeReason: "test",
 	}
@@ -251,7 +251,6 @@ func TestMigrateControlPlaneToController(t *testing.T) {
 		assert.Equal(t, upgrading.ID, snap.ClusterID)
 		assert.Equal(t, "1.34.2", snap.Config.KubernetesVersion)
 		assert.Equal(t, "old-os", snap.Config.Nico.Release)
-		assert.Equal(t, "nvke-sc-cp", snap.Config.Nico.ConfigProfile)
 	})
 
 	t.Run("emptied control-plane pools and node sets are deleted", func(t *testing.T) {

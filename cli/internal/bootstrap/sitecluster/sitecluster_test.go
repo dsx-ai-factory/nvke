@@ -333,7 +333,6 @@ func nicoSiteSpec() *sitespec.SiteSpec {
 				VpcPrefixIDs:           []openapi_types.UUID{{15: 4}},
 				SSHKeyGroupIDs:         []openapi_types.UUID{{15: 5}},
 				Release:                "example-os-profile",
-				ConfigProfile:          "example-config-profile",
 			},
 		},
 	}
@@ -378,8 +377,8 @@ func TestClusterRequest_NicoIsAForgeCluster(t *testing.T) {
 		t.Errorf("instanceTypePreference[0] = %s, want the first listed type to stay first",
 			cp.Nico.InstanceTypePreference[0])
 	}
-	if cp.Nico.Release != "example-os-profile" || cp.Nico.ConfigProfile != "example-config-profile" {
-		t.Errorf("profiles = %q/%q, want the spec's", cp.Nico.Release, cp.Nico.ConfigProfile)
+	if cp.Nico.Release != "example-os-profile" {
+		t.Errorf("release = %q, want the spec's", cp.Nico.Release)
 	}
 	if cp.SystemReservedMemory != "512Mi" {
 		t.Errorf("systemReservedMemory = %q, want the shared kubelet setting", cp.SystemReservedMemory)

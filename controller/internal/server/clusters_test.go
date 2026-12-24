@@ -205,7 +205,6 @@ func nicoCreateControlPlaneConfig(desiredCount int, vpcPrefixes bool) *api.Creat
 	nico := &api.NicoControlPlaneProviderCreate{
 		InstanceTypePreference: []uuid.UUID{uuid.New()},
 		Release:                "ubuntu",
-		ConfigProfile:          "default",
 	}
 	if vpcPrefixes {
 		nico.VpcPrefixIDs = []uuid.UUID{uuid.New()}
@@ -1893,7 +1892,7 @@ func TestClusterService_UpdateCluster_ControlPlaneConfig(t *testing.T) {
 		ControlPlaneConfig: db.ControlPlaneConfig{
 			MaxSurge: 0,
 			ControlPlaneConfigSpec: db.ControlPlaneConfigSpec{
-				Nico: &db.NicoControlPlaneProvider{Release: "ubuntu", ConfigProfile: "default"},
+				Nico: &db.NicoControlPlaneProvider{Release: "ubuntu"},
 			},
 		},
 		Nico: &db.NicoClusterProvider{

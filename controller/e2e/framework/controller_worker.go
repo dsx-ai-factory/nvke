@@ -263,7 +263,6 @@ func seedControllerGofailDBTx(ctx context.Context, database db.Tx) error {
 	nodePool.SetNico(db.NicoNodePoolProvider{
 		InstanceTypeID:        controllerGofailInstanceID,
 		Release:               "test",
-		ConfigProfile:         "test",
 		SubnetIDs:             []uuid.UUID{},
 		VpcPrefixIDs:          []uuid.UUID{},
 		SSHKeyGroupIDs:        []uuid.UUID{},
@@ -282,7 +281,6 @@ func seedControllerGofailDBTx(ctx context.Context, database db.Tx) error {
 	}
 	nodeSet.SetNico(db.NicoNodePoolProvider{
 		Release:               "test",
-		ConfigProfile:         "test",
 		SubnetIDs:             []uuid.UUID{},
 		VpcPrefixIDs:          []uuid.UUID{},
 		DiskSelectionStrategy: db.DiskSelectionStrategySmallest,
