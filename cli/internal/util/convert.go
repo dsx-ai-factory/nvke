@@ -11,6 +11,7 @@ import (
 	"io"
 
 	"go.yaml.in/yaml/v3"
+	kjson "sigs.k8s.io/json"
 )
 
 // ErrNotMapping is returned when a YAML document is not a mapping at the top
@@ -31,12 +32,20 @@ func YAMLToRequest[T any](data []byte) (T, error) {
 		return *new(T), fmt.Errorf("marshal json: %w", err)
 	}
 	var req T
-	dec := json.NewDecoder(bytes.NewReader(j))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	if err := DecodeRequestJSON(j, &req); err != nil {
 		return *new(T), fmt.Errorf("unmarshal request: %w", err)
 	}
 	return req, nil
+}
+
+// DecodeRequestJSON requires exact JSON field names on typed controller requests.
+// Keys in user-defined maps keep their original spelling.
+func DecodeRequestJSON(data []byte, dst any) error {
+	strictErrs, err := kjson.UnmarshalStrict(data, dst)
+	if err != nil {
+		return err
+	}
+	return errors.Join(strictErrs...)
 }
 
 // keepTimestampText makes every scalar that YAML would read as a timestamp, such

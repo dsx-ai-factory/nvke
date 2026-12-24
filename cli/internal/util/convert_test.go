@@ -147,3 +147,13 @@ func TestYAMLToGenericMap_TimestampsStayText(t *testing.T) {
 		t.Errorf("got %#v, want %#v", got, want)
 	}
 }
+
+func TestYAMLToRequestPreservesCaseInMapKeys(t *testing.T) {
+	type request struct {
+		Labels map[string]string `json:"labels"`
+	}
+	got, err := YAMLToRequest[request]([]byte("labels: {Pool: GPU, pool: cpu}"))
+	if err != nil || !reflect.DeepEqual(got.Labels, map[string]string{"Pool": "GPU", "pool": "cpu"}) {
+		t.Fatalf("got %#v, err %v", got, err)
+	}
+}
