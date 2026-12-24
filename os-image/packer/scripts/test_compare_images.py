@@ -4,7 +4,7 @@
 """compare-images.sh: what it reads from two images and what it reports as a difference.
 
 libguestfs is faked: a "disk" is a file naming a directory that holds the guest's
-filesystem under fs/ and the output of the commands the script runs in the guest.
+filesystem under fs/ and the output of the commands the script runs in the appliance.
 """
 
 import os
@@ -30,10 +30,16 @@ case "$1" in
   download) cp "$(cat "${state}")/fs$2" "$3" ;;
   cat) cat "$(cat "${state}")/fs$2" ;;
   tar-out) tar -cf "$3" -C "$(cat "${state}")/fs$2" . ;;
-  initrd-list) cat "$(cat "${state}")/fs$2.list" ;;
-  sh)
+  initrd-list) echo "fake guestfish: initrd-list cannot read an early cpio archive" >&2; exit 1 ;;
+  # The guest's own programs must not run: sh and command would need a host of
+  # the image's architecture.
+  sh | sh-lines | command | command-lines) echo "fake guestfish: $1 runs the guest's programs" >&2; exit 1 ;;
+  debug)
+    [[ "$2" == sh && "$3" =~ ^echo\ ([A-Za-z0-9+/=]+)\ \|\ base64\ -d\ \|\ sh$ ]] || { echo "fake guestfish: unexpected debug $2 $3" >&2; exit 1; }
+    command="$(echo "${BASH_REMATCH[1]}" | base64 -d)"
+    [[ "${command}" == "cd /sysroot && "* ]] || { echo "fake guestfish: not run from /sysroot: ${command}" >&2; exit 1; }
     root="$(cat "${state}")"
-    case "$2" in
+    case "${command}" in
       *"-type l -printf"*) cat "${root}/unit-links" ;;
       *"-maxdepth 1"*) cat "${root}/unit-files" ;;
       *md5sum*) cat "${root}/owned" ;;
@@ -60,8 +66,8 @@ def make_image(root, *, kernel="6.8.0-1030", packages=(("bash", "5.2"),), etc=No
     (fs / "boot/grub").mkdir(parents=True)
     (fs / "boot/grub/grub.cfg").write_text(f"menuentry x {{\n    linux /boot/vmlinuz-{kernel} root=LABEL=r ro\n    initrd /boot/initrd.img-{kernel}\n}}\n")
     (fs / f"boot/vmlinuz-{kernel}").write_text("k")
-    (fs / f"boot/initrd.img-{kernel}").write_text("i")
-    (fs / f"boot/initrd.img-{kernel}.list").write_text("".join(f"{f}\n" for f in (*initrd, f"lib/modules/{kernel}/x.ko")))
+    # The fake lsinitramfs prints the fake initramfs, which is its file list.
+    (fs / f"boot/initrd.img-{kernel}").write_text("".join(f"{f}\n" for f in (*initrd, f"lib/modules/{kernel}/x.ko")))
     (root / "unit-links").write_text(links)
     (root / "unit-files").write_text("ssh.service\n")
     (root / "owned").write_text(owned)
@@ -80,6 +86,8 @@ class CompareImagesTest(unittest.TestCase):
         tools.mkdir()
         (tools / "guestfish").write_text(GUESTFISH)
         (tools / "guestfish").chmod(0o755)
+        (tools / "lsinitramfs").write_text("#!/usr/bin/env bash\ncat \"$1\"\n")
+        (tools / "lsinitramfs").chmod(0o755)
         self.env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "FAKE_STATE": str(self.dir / "state")}
         # A copy of the script beside a stub for the helper that needs the runner's /boot.
         scripts = self.dir / "scripts"
