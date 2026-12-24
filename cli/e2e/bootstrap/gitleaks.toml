@@ -107,10 +107,9 @@ regexes = [
   '''^(?i:true|false|null|none|nil)$''',
 ]
 
-# A shell command that reads the password from elsewhere, not the password. The
-# Bitnami postgresql chart's install notes print
-# export POSTGRES_PASSWORD=$(kubectl get secret ...), which the attribute rule
-# reads as the value "$(kubectl".
+# A shell command that reads the password from elsewhere, not the password. Chart
+# install notes print export POSTGRES_PASSWORD=$(kubectl get secret ...), which
+# the attribute rule reads as the value "$(kubectl".
 [[allowlists]]
 description = "a shell command substitution where a password value is expected"
 targetRules = ["nvkectl-password-attribute"]
