@@ -1,0 +1,60 @@
+---
+items:
+- apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+  kind: NVKEConfig
+  metadata:
+    creationTimestamp: null
+    generation: 1
+    name: nvkeconfig-1
+    namespace: default
+    ownerReferences:
+    - apiVersion: cluster.x-k8s.io/v1beta2
+      kind: Machine
+      name: machine-1
+      uid: 00000000-0000-0000-0000-000000000000
+  spec:
+    bootstrapIdentity:
+      spire:
+        nodeAttestor:
+          type: TPM
+        serverAddress: spire-server.spire-system.svc
+        trustDomain: example.org
+      type: SPIRE
+  status:
+    conditions:
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: unsupported bootstrapIdentity.type "SPIRE"
+      observedGeneration: 1
+      reason: InvalidConfiguration
+      status: "False"
+      type: DataSecretAvailable
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: ""
+      observedGeneration: 1
+      reason: NotDeleting
+      status: "False"
+      type: Deleting
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: ""
+      observedGeneration: 1
+      reason: NotPaused
+      status: "False"
+      type: Paused
+    - lastTransitionTime: "1970-01-01T00:00:00Z"
+      message: '* DataSecretAvailable: unsupported bootstrapIdentity.type "SPIRE"'
+      observedGeneration: 1
+      reason: NotReady
+      status: "False"
+      type: Ready
+    observedGeneration: 1
+metadata: {}
+---
+items:
+- data:
+    tls.crt: ZXhhbXBsZS1jbHVzdGVyLWNhLWNlcnQ=
+  metadata:
+    creationTimestamp: null
+    name: cluster-1-ca
+    namespace: default
+  type: cluster.x-k8s.io/secret
+metadata: {}

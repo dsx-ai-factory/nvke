@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cluster-1-ca
+  namespace: default
+type: cluster.x-k8s.io/secret
+stringData:
+  tls.crt: |
+    example-cluster-ca-cert
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: cluster-1
+  namespace: default
+spec:
+  paused: true
+  controlPlaneEndpoint:
+    host: 10.0.0.10
+    port: 6443
+  clusterNetwork:
+    services:
+      cidrBlocks:
+        - 10.96.0.0/12
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Machine
+metadata:
+  name: machine-1
+  namespace: default
+  labels:
+    cluster.x-k8s.io/cluster-name: cluster-1
+spec:
+  clusterName: cluster-1
+  version: v1.36.0
+  bootstrap:
+    configRef:
+      apiGroup: bootstrap.cluster.x-k8s.io
+      kind: NVKEConfig
+      name: nvkeconfig-1
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: DockerMachine
+    name: worker-1
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+kind: NVKEConfig
+metadata:
+  name: nvkeconfig-1
+  namespace: default
+  ownerReferences:
+    - apiVersion: cluster.x-k8s.io/v1beta2
+      kind: Machine
+      name: machine-1
+      uid: 00000000-0000-0000-0000-000000000000
+spec:
+  bootstrapIdentity:
+    type: External
+    external:
+      bootstrapKubeconfigPath: /etc/nvke/bootstrap/external.kubeconfig
