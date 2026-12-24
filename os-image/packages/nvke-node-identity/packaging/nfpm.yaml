@@ -7,7 +7,7 @@
 # The files are read straight out of ../../../files/, next to the other files the
 # image build owns, and the .deb installs them.
 #
-# Both land in a vendor directory (/usr/lib, /lib), never /etc, so nothing here
+# Every file lands in a vendor directory (/usr/lib, /lib), never /etc, so nothing here
 # is a conffile. systemd merges drop-ins from /lib/systemd/system with those in
 # /etc/systemd/system, and a same-named file in /etc replaces the packaged one,
 # so an operator can still override it.
@@ -18,6 +18,10 @@
 # with --disable-mtls, and the attestation marker's directory does not exist.
 # The image build installs both packages, and the package declares no Depends so
 # that install order stays free.
+#
+# nftables is a Depends: the metadata service guard runs nft at every boot,
+# and it is a system dependency from the Ubuntu archive, not one of the agents.
+# Without it the guard fails, and both agents with it.
 
 name: "nvke-node-identity"
 arch: "all"
@@ -37,8 +41,16 @@ description: |
   the SPIFFE workload API socket before the agent starts. Kept apart from the
   nvke-agent package so an agent upgrade does not touch the image's ordering.
 
+  It also guards the node's identity token: nvke-imds-guard.service lets only
+  root and the SPIRE agent's user reach the instance metadata service, and a
+  kubepods.slice drop-in keeps every pod off it. Both agents require the guard.
+
+depends:
+  - nftables
+
 scripts:
   postinstall: "postinst"
+  preremove: "prerm"
   postremove: "postrm"
 
 contents:
@@ -47,4 +59,24 @@ contents:
     file_info: { mode: 0755 }
   - src: "../../../files/50-nvke-identity.conf"
     dst: "/lib/systemd/system/nvke-agent.service.d/50-nvke-identity.conf"
+    file_info: { mode: 0644 }
+  # The instance metadata service guard: the script, its two units, the pod
+  # drop-in, and the drop-in under which each agent requires it.
+  - src: "../../../files/imds-guard.sh"
+    dst: "/usr/lib/nvke/imds-guard.sh"
+    file_info: { mode: 0755 }
+  - src: "../../../files/nvke-imds-guard.service"
+    dst: "/lib/systemd/system/nvke-imds-guard.service"
+    file_info: { mode: 0644 }
+  - src: "../../../files/nvke-imds-guard-watch.service"
+    dst: "/lib/systemd/system/nvke-imds-guard-watch.service"
+    file_info: { mode: 0644 }
+  - src: "../../../files/kubepods-imds-guard.conf"
+    dst: "/lib/systemd/system/kubepods.slice.d/50-nvke-imds-guard.conf"
+    file_info: { mode: 0644 }
+  - src: "../../../files/50-nvke-imds-guard.conf"
+    dst: "/lib/systemd/system/spire-agent.service.d/50-nvke-imds-guard.conf"
+    file_info: { mode: 0644 }
+  - src: "../../../files/50-nvke-imds-guard.conf"
+    dst: "/lib/systemd/system/nvke-agent.service.d/50-nvke-imds-guard.conf"
     file_info: { mode: 0644 }

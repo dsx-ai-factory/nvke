@@ -36,6 +36,7 @@ not the only allowed one.
 | First-boot renderer | `/usr/lib/nvke/spire-configure.sh`, driven by `nvke-spire-configure.service`. Renders `/etc/spire-agent/agent.conf` from instance identity. Does nothing unless `/etc/nke/spire.env` exists. |
 | Plugin checksum | `/etc/spire-agent/spire-agent.env` holds `TPM_PLUGIN_CHECKSUM` and, when the optional IMDS executable is present, `DSX_IMDS_PLUGIN_CHECKSUM`, written by the .deb's postinst from the plugin it installed. `spire-agent.service` runs with `-expandEnv`, so an `agent.conf` that cloud-init wrote with the literal `${TPM_PLUGIN_CHECKSUM}` resolves against this image's own plugin. The two config paths are exclusive: a profile supplies `agent.conf` and no `/etc/nke/spire.env`, or it supplies `/etc/nke/spire.env` and the renderer writes `agent.conf`. |
 | Conntrack limits | `conntrack-tune.service` **enabled** (`WantedBy=sysinit.target`), ordered after `systemd-modules-load.service` and before `systemd-sysctl.service`. At every boot `/usr/lib/nvke/configure-conntrack.sh` writes `/run/sysctl.d/50-nvke-conntrack.conf`, raising `net.netfilter.nf_conntrack_max` and `nf_conntrack_buckets` to `min(max(RAM_MiB × 64, 1024), 600000)` wherever that is above the kernel's value, and `systemd-sysctl` applies it. `/usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf` sets `nf_conntrack_tcp_timeout_time_wait` to 60s. `/usr/lib/modules-load.d/50-nvke-conntrack.conf` loads `nf_conntrack` at boot. The `nvke-node-sysconfig` package owns the unit, the script and both files. See [Conntrack limits](#conntrack-limits). |
+| Instance metadata service | Only root and the `spire` user can open a TCP connection to `169.254.169.254` or `fd00:76b9::254`, on any port, and no pod process can reach either through a socket. `nvke-imds-guard.service` (**enabled**, `WantedBy=sysinit.target`, before `network-pre.target`) loads the `inet nvke_imds_guard` nftables table from `/usr/lib/nvke/imds-guard.sh`, retrying a failed load, and starts `nvke-imds-guard-watch.service`, which keeps it loaded; `/lib/systemd/system/kubepods.slice.d/50-nvke-imds-guard.conf` sets `IPAddressDeny` for both addresses on `kubepods.slice`. `spire-agent.service` and `nvke-agent.service` require the unit through `50-nvke-imds-guard.conf` drop-ins, so neither runs until the table is loaded. The [`nvke-node-identity`](packages/nvke-node-identity/) .deb owns every file and `Depends: nftables`. Raw packet sockets and traffic with no socket on the node are not covered. See [Instance metadata service](#instance-metadata-service). |
 
 ### Conntrack limits
 
@@ -94,6 +95,133 @@ Anything that re-applies `sysctl.d` after kube-proxy starts, such as the
 change, sets `nf_conntrack_max` back to the image's value until kube-proxy
 next restarts. On Calico nodes with 18 or fewer CPUs that is a raise; on
 nodes with 19 or more it is a reduction.
+
+### Instance metadata service
+
+On some platforms the metadata service issues a token that identifies the
+node (`GET /latest/meta-data/identity?aud=...` with `Metadata: true`), at
+`169.254.169.254` and, where the node's network has IPv6, at
+`fd00:76b9::254`. The SPIRE agent can attest with it (`dsx_imds`), and the
+node agent can authenticate with it. The metadata service does not tell
+callers apart, so the node restricts who can reach it.
+
+| Caller | Port | Runs as | Reaches the service |
+|---|---|---|---|
+| cloud-init (datasource, user-data, phone-home) | 7777 | root | Yes |
+| `nvke-agent`: kube-vip BGP peer ASN, identity token | 7777, 80 | root | Yes |
+| SPIRE `dsx_imds` attestor, a child of `spire-agent` | 80 | `spire` | Yes |
+| Any other host process | any TCP port | non-root | No: TCP reset |
+| A pod process, through a socket: host network and root included | any | any | No: dropped |
+| A packet the host's own routing forwards to the addresses | any | any | No: ICMP admin-prohibited |
+
+No pod needs the service. kube-vip gets its BGP peer ASN as a static setting
+in the manifest the node agent writes, and NVKE runs no cloud controller
+manager.
+
+There are two layers, because neither covers both cases:
+
+- **Host processes.** `nvke-imds-guard.service` loads the nftables table
+  `inet nvke_imds_guard`. Its output chain sends a TCP reset for any new
+  connection to either address whose socket owner is neither uid 0 nor the
+  `spire` user. It covers every TCP port: the same address serves user-data
+  on 7777, and the SPIRE attestor's endpoint is a site setting. UDP is left
+  alone. The `spire` uid is looked up each time the table is loaded, because
+  the `spire-agent` package creates the user with a dynamic system uid. The forward chain
+  rejects anything the host routes to the addresses itself. Rejections are
+  logged, rate-limited, with the prefix `nvke-imds-guard:`.
+- **Pods.** The kubelet and containerd use the systemd cgroup driver, so every
+  pod, static and host-network pods included, runs under `kubepods.slice`. The
+  drop-in's `IPAddressDeny` makes systemd attach a cgroup BPF filter to the
+  slice, which drops packets to and from both addresses for every socket
+  opened below it, whatever its uid or network namespace. A socket-owner
+  match cannot do this: a pod's traffic from its own namespace has no socket
+  on the host, and a host-network pod can run as root. A pod serving on the
+  addresses in its own namespace, as a VM metadata sidecar may, still
+  can: only packets the pod sends to them, or receives from them, are dropped.
+
+`nvke-imds-guard-watch.service`, which the guard starts, keeps the table
+loaded. Anything with `CAP_NET_ADMIN` in the host's network namespace can
+delete or change it, and `nft flush ruleset` removes it; so do
+`nftables.service`'s start, stop and reload, through `/etc/nftables.conf` and
+`ExecStop`. The watcher compares the loaded table
+with the one it loaded every 5 seconds and loads it again if it is missing or
+changed, logging which. A reload of `nftables.service` also reloads the guard
+at once (`ReloadPropagatedFrom=`). The guard is not `PartOf=nftables.service`:
+that would carry a stop or restart of nftables to the guard, and through
+`Requires=` to both agents. This bounds an accidental removal to 5 seconds;
+it does not stop a process with `CAP_NET_ADMIN` that removes the table and
+connects at once. `systemctl reload nvke-imds-guard` loads the table at once
+without touching either agent.
+
+The guard is a oneshot that runs with `DefaultDependencies=no` before
+`network-pre.target` and `sysinit.target`, and finishes only once the table
+is loaded. Every unit with default dependencies, which includes containerd,
+the kubelet and so every pod, starts after that. A few early services, such as
+`systemd-resolved` and `systemd-timesyncd`, are not ordered after it; none of
+them reads the metadata service.
+
+Fail closed for identity, with a retry. `spire-agent.service` and
+`nvke-agent.service` require the unit and are ordered after it, through the
+`50-nvke-imds-guard.conf` drop-in the package installs for each, so they never
+start before the table is loaded. A failed load is
+retried 10 times, 3 seconds apart, so a passing failure delays the node
+instead of keeping it from joining. If the table never loads, both agents
+stay down and the node does not join; the rest of boot carries on, so the
+node can still be reached on its console or over SSH. Running the agents
+unguarded would hand the token to any process on the node, which is the
+failure this guard exists to prevent. The watcher is a separate unit that
+nothing requires, so when it dies systemd starts it again (`Restart=always`)
+without restarting either agent; it loads the table first, so a table changed
+while it was down is replaced.
+
+What it does not stop:
+
+- **Root on the host,** including a privileged pod that escapes to the host
+  or changes the host's nftables or cgroups. Root on the host already owns
+  the node. Root daemons can also be used to make requests on a pod's behalf:
+  a kubelet `httpGet` probe pointed at the address, for example, though the
+  pod never sees the response.
+- **Raw packet sockets.** A host-network pod with `CAP_NET_RAW`, which
+  containerd grants root containers by default, can write a TCP handshake to
+  an `AF_PACKET` socket. Packet sockets bypass both the cgroup filter and the
+  nftables output hook, and `PACKET_QDISC_BYPASS` skips netdev egress too.
+  The control belongs in admission: drop `NET_RAW`, and restrict
+  `hostNetwork`.
+- **Traffic with no socket on the node.** A KubeVirt VM's or Kata guest's
+  packets leave through a tap device, so the cgroup filter never sees them.
+  On OVN-Kubernetes in shared gateway mode, the default
+  (`agent/internal/agent/cni.go`), pod egress goes from `br-int` to `br-ex` in
+  Open vSwitch and never reaches the host's forward hook, so the forward chain
+  does not see it either. A metadata service that answers identity requests
+  with an IPv4 TTL or IPv6 hop limit of 1 stops a routed client. NICo's user-data on
+  7777 has no such limit, and user-data is also served by name, at
+  `carbide-pxe.forge`, which the guard does not cover. Closing this needs an
+  OVN-level control, such as an ACL, an egress firewall or an
+  AdminNetworkPolicy; that is outside the image.
+- **A metadata endpoint at another address.** `nodeAgent.dsxImds.endpoint`
+  (the SPIRE attestor) and the node agent's `--dsx-identity-metadata-url` are
+  site settings; the guard covers only `169.254.169.254` and
+  `fd00:76b9::254`. `check-imds-guard.sh` warns when a node is configured
+  otherwise. The addresses are `IMDS_IPV4` and `IMDS_IPV6` in `imds-guard.sh`
+  and `IPAddressDeny` in the drop-in; the unit tests fail if the two differ.
+- **Any process running as the `spire` user,** not only the SPIRE agent.
+- **Pods on a node whose kubelet uses the `cgroupfs` driver.** The pod layer
+  needs `kubepods.slice`; NVKE configures the systemd driver.
+- **Nodes without `nvke-node-identity` 0.2.0 or later.** The guard ships in
+  that package. Installing it starts nothing: on a node that gets it by
+  upgrade, the table is loaded at the next boot, or when either agent next
+  starts, since an agent's start pulls the guard in first.
+
+The [`nvke-node-identity`](packages/nvke-node-identity/) .deb ships the
+script, both units and the three drop-ins, all under `/usr/lib` and `/lib`, and
+`Depends: nftables`. Its postinst enables `nvke-imds-guard.service` with
+`deb-systemd-helper`, so the guard loads at boot even on a node where neither
+agent is enabled. A same-named drop-in in `/etc/systemd/system` replaces a
+packaged one, so an operator can still override it.
+
+`IPAddressDeny` blocks every protocol for pods, so a DNS or NTP server on one
+of the addresses would break for them; none is in use. Operators who query
+the service from a shell on the node need `sudo`.
 
 ## Must not bake (instance identity)
 
@@ -189,6 +317,7 @@ server, not this image.
 | Agent env | `/etc/default/nvke-agent` (`AGENT_ARGS`) |
 | SPIRE config | `/etc/spire-agent/agent.conf` (rendered, not a baked secret) |
 | SPIRE data | `/var/lib/spire-agent` |
+| Metadata service guard | `/usr/lib/nvke/imds-guard.sh` loads `inet nvke_imds_guard` and keeps it loaded (logs to `journalctl -u nvke-imds-guard`; `systemctl reload nvke-imds-guard` loads it at once); pods: `/lib/systemd/system/kubepods.slice.d/50-nvke-imds-guard.conf` |
 | Conntrack tuning | `/usr/lib/nvke/configure-conntrack.sh` writes `/run/sysctl.d/50-nvke-conntrack.conf` (logs to `journalctl -u conntrack-tune`); TIME_WAIT in `/usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf` |
 
 ## Out of scope for this image

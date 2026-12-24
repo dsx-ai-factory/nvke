@@ -5,8 +5,9 @@
 # Smoke test: boot a qcow2 the non-FDE build produced and confirm it comes up
 # clean (cloud-init completes, SSH answers, nvke-agent and spire-agent units
 # are installed and enabled, conntrack-tune.service sized the conntrack
-# limits; see check-conntrack.sh). Does not exercise SPIRE/nvke-agent against a
-# real server -- just proves the image boots on its own.
+# limits; see check-conntrack.sh; the metadata service guard is loaded and
+# enforced; see check-imds-guard.sh). Does not exercise SPIRE/nvke-agent
+# against a real server -- just proves the image boots on its own.
 #
 # The image's signed apt catalog is compared with the repository the bake
 # published, which NVKE_PUBLISHED_REPO names. It defaults to artifacts/debs,
@@ -254,15 +255,20 @@ test -x /usr/local/lib/spire-agent/tpm_attestor_agent
 test -x /usr/local/bin/get_tpm_pubhash
 test -x /usr/lib/nvke/spire-configure.sh
 test -x /usr/lib/nvke/wait-spiffe-socket.sh
-# The identity ordering comes from nvke-node-identity: dpkg owns the script and
-# the drop-in, and systemd merges that drop-in (and only that one) into the
-# agent's unit. DropInPaths is the canonical path, /usr/lib on a merged-/usr image.
+# The identity ordering and the metadata service guard come from
+# nvke-node-identity: dpkg owns the scripts, units and drop-ins, and systemd
+# merges its two drop-ins (and only those) into the agent's unit. DropInPaths
+# are canonical paths, /usr/lib on a merged-/usr image.
 dpkg-query -W -f='${Status}\n' nvke-node-identity | grep -Fxq 'install ok installed'
 identity_dropin=/lib/systemd/system/nvke-agent.service.d/50-nvke-identity.conf
-for path in /usr/lib/nvke/wait-spiffe-socket.sh "${identity_dropin}"; do
+guard_dropin=/lib/systemd/system/nvke-agent.service.d/50-nvke-imds-guard.conf
+for path in /usr/lib/nvke/wait-spiffe-socket.sh "${identity_dropin}" "${guard_dropin}" \
+  /usr/lib/nvke/imds-guard.sh /lib/systemd/system/nvke-imds-guard.service \
+  /lib/systemd/system/nvke-imds-guard-watch.service /lib/systemd/system/kubepods.slice.d/50-nvke-imds-guard.conf \
+  /lib/systemd/system/spire-agent.service.d/50-nvke-imds-guard.conf; do
   test "$(dpkg-query -S "${path}" | cut -d: -f1)" = nvke-node-identity
 done
-test "$(systemctl show nvke-agent.service -p DropInPaths --value)" = "$(readlink -f "${identity_dropin}")"
+test "$(systemctl show nvke-agent.service -p DropInPaths --value)" = "$(readlink -f "${identity_dropin}") $(readlink -f "${guard_dropin}")"
 systemctl show nvke-agent.service -p After --value | tr ' ' '\n' | grep -Fxq spire-agent.service
 systemctl show nvke-agent.service -p Wants --value | tr ' ' '\n' | grep -Fxq spire-agent.service
 test "$(systemctl show nvke-agent.service -p ExecStartPre | grep -o 'path=/usr/lib/nvke/wait-spiffe-socket.sh' | wc -l)" = 1
@@ -574,5 +580,12 @@ timeout 60 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o ConnectTimeout=5 -o BatchMode=yes \
     ubuntu@127.0.0.1 bash -s <"${ROOT}/scripts/check-conntrack.sh"
+
+# Instance metadata service guard: loaded, required by spire-agent and
+# nvke-agent, rejecting a non-root user, and enforced on kubepods.slice.
+timeout 60 ssh -i "${SSH_KEY}" -p "${SSH_PORT}" \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o ConnectTimeout=5 -o BatchMode=yes \
+    ubuntu@127.0.0.1 bash -s <"${ROOT}/scripts/check-imds-guard.sh"
 
 echo "boot-smoke: image contract and root-filesystem growth are satisfied"
