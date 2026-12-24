@@ -38,6 +38,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath"
 	"github.com/dsx-ai-factory/nvke/cli/internal/envalias"
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
 )
 
@@ -119,6 +120,10 @@ type bootstrapSiteOptions struct {
 	// untaintControlPlane overrides the control-plane untaint. Nil uses a
 	// client built from the cluster's kubeconfig; tests replace it.
 	untaintControlPlane func(ctx context.Context, kubeconfigPath string, logger *slog.Logger) ([]string, error)
+
+	// deployManagementPlane overrides the deploy of the management-plane bundle
+	// on the site cluster. Nil uses nvkedeploy.BundleDeployer.Deploy.
+	deployManagementPlane func(context.Context, nvkedeploy.BundleDeployer) error
 
 	// lookPath resolves the container runtime binary. Nil uses exec.LookPath;
 	// tests substitute it so they do not require a real nerdctl installation,
@@ -299,6 +304,9 @@ func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDes
 		}
 		selected[bundle.bundleType] = installmanifest.BundleDescriptor{Repository: repository, Digest: pin, DeploymentTool: installmanifest.Helmfile}
 	}
+	if _, ok := selected[installmanifest.SeedBundle]; len(selected) > 0 && !ok {
+		return nil, fmt.Errorf("%s must be set when %s is set", seedBundleEnv, managementPlaneBundleEnv)
+	}
 	if len(selected) > 0 && os.Getenv(bundleSignerKeyEnv) == "" {
 		return nil, fmt.Errorf("%s must name the Cosign public key that signed the bundles", bundleSignerKeyEnv)
 	}
@@ -398,13 +406,6 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		return nil
 	}
 
-	// Fetch and verify the bundles before the cluster name is taken and Kind runs.
-	if len(selected) > 0 {
-		return fetcher.WithFetchedBundles(ctx, selected, os.Stderr, func(map[installmanifest.BundleType]installmanifest.FetchedBundle) error {
-			return errors.New("the bundles are verified; bootstrapping a site from bundles is not implemented")
-		})
-	}
-
 	// Before anything is stood up: the whole command runs on
 	// nerdctl/containerd, and the first thing to reach for it is kind, which
 	// execs it internally. That failure surfaces as kind's own "failed to list
@@ -412,6 +413,11 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// error can say what is actually wrong.
 	if err := requireContainerRuntime(opts.lookPath); err != nil {
 		return err
+	}
+	if _, ok := selected[installmanifest.SeedBundle]; ok {
+		if err := requireHelmfile(opts.lookPath); err != nil {
+			return err
+		}
 	}
 
 	// Step 2: stand up the ephemeral bootstrap Kind cluster the controller will run on.
@@ -437,6 +443,21 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// own address, because that address is not routable from the host on
 	// every platform this runs on.
 	cfg.ExtraPortMappings = append(cfg.ExtraPortMappings, bootstrapPortMappings(cweCfg)...)
+
+	// Fetch and verify the bundles before the cluster name is taken and Kind runs.
+	var bundles map[installmanifest.BundleType]installmanifest.FetchedBundle
+	if len(selected) > 0 {
+		var removeBundles func() error
+		bundles, removeBundles, err = fetcher.FetchBundles(ctx, selected, os.Stderr)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if removeErr := removeBundles(); removeErr != nil {
+				logger.Warn("could not remove the fetched bundles", "err", removeErr)
+			}
+		}()
+	}
 
 	engine := bootstrapengine.New(opts.bootstrapRunner, logger)
 
@@ -579,7 +600,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// cluster and wait for the controller to report healthy on /readyz before going any
 	// further — there is nothing to dispatch a workflow to otherwise.
 	ctx = phases.enter(phaseEngineDeploy, nil)
-	if err := deployAndWaitForCWE(ctx, engine, cluster, cweCfg, opts.cweRunner, logger); err != nil {
+	if err := deployAndWaitForCWE(ctx, engine, cluster, cweCfg, bundles, opts.cweRunner, logger); err != nil {
 		return err
 	}
 
@@ -627,6 +648,19 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	}
 	if err := makeControlPlaneSchedulable(ctx, inv, kubeconfigPath, opts, logger); err != nil {
 		return err
+	}
+
+	// Step 5: deploy the management-plane bundle on the site cluster, when one is selected.
+	if managementPlaneBundle, ok := bundles[installmanifest.ManagementPlaneBundle]; ok {
+		logger.Info("deploying the management-plane bundle onto the site cluster", "cluster", inv.ClusterName, "kubeconfig", kubeconfigPath)
+		siteNVKEDeployer := nvkedeploy.BundleDeployer{Bundle: managementPlaneBundle, Kubeconfig: kubeconfigPath, Diagnostics: os.Stderr}
+		deploy := siteNVKEDeployer.Deploy
+		if opts.deployManagementPlane != nil {
+			deploy = func(ctx context.Context) error { return opts.deployManagementPlane(ctx, siteNVKEDeployer) }
+		}
+		if err := deploy(ctx); err != nil {
+			return fmt.Errorf("install management-plane stack using kubeconfig %q: %w", kubeconfigPath, err)
+		}
 	}
 
 	// Nico mode does not list the allocated nodes here; kubectl get nodes shows them.
@@ -1239,7 +1273,7 @@ func cweDeployConfig(inv *sitespec.SiteSpec, clusterName string, disableMTLS boo
 // deployAndWaitForCWE installs Postgres, Temporal, SPIRE, Cluster API, and the controller onto cluster
 // and polls the controller's /readyz until it reports healthy or a bounded timeout
 // elapses. What to install is decided by cweDeployConfig; this only carries it
-// out.
+// out. With a seed bundle in bundles, it deploys the bundle instead.
 //
 // The controller and provisioned-provider images are loaded into the kind cluster
 // from the host's image store (Engine.LoadImage) rather than pulled from
@@ -1255,6 +1289,7 @@ func deployAndWaitForCWE(
 	engine *bootstrapengine.Engine,
 	cluster *bootstrapengine.Cluster,
 	cweCfg controllerdeploy.Config,
+	bundles map[installmanifest.BundleType]installmanifest.FetchedBundle,
 	cweRunner controllerdeploy.CommandRunner,
 	logger *slog.Logger,
 ) error {
@@ -1265,9 +1300,17 @@ func deployAndWaitForCWE(
 	}
 
 	cwe := controllerdeploy.New(cweRunner, logger)
-	logger.Info("deploying the controller onto bootstrap kind cluster", "bootstrap_kind_cluster", cluster.Name, "image", cweCfg.CWEImage)
-	if err := cwe.Deploy(ctx, cluster.KubeconfigPath, cweCfg); err != nil {
-		return fmt.Errorf("deploying the controller: %w", err)
+	if seedBundle, ok := bundles[installmanifest.SeedBundle]; ok {
+		logger.Info("deploying the seed bundle onto bootstrap kind cluster", "bootstrap_kind_cluster", cluster.Name)
+		seedNVKEDeployer := nvkedeploy.BundleDeployer{Bundle: seedBundle, Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr}
+		if err := seedNVKEDeployer.Deploy(ctx); err != nil {
+			return fmt.Errorf("deploying the seed bundle: %w", err)
+		}
+	} else {
+		logger.Info("deploying the controller onto bootstrap kind cluster", "bootstrap_kind_cluster", cluster.Name, "image", cweCfg.CWEImage)
+		if err := cwe.Deploy(ctx, cluster.KubeconfigPath, cweCfg); err != nil {
+			return fmt.Errorf("deploying the controller: %w", err)
+		}
 	}
 
 	logger.Info("waiting for the controller to report healthy", "timeout", cweCfg.ReadyTimeout)
@@ -1399,6 +1442,18 @@ func requireContainerRuntime(lookPath func(string) (string, error)) error {
 		return fmt.Errorf("%s is required to bootstrap a site but was not found on PATH: %w\n"+
 			"the bootstrap cluster runs on nerdctl/containerd; Docker is not supported",
 			bootstrapengine.RuntimeCLI, err)
+	}
+	return nil
+}
+
+// requireHelmfile reports a missing helmfile before the Kind cluster exists.
+// The seed bundle deploy runs helmfile once the cluster is up.
+func requireHelmfile(lookPath func(string) (string, error)) error {
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	if _, err := lookPath("helmfile"); err != nil {
+		return fmt.Errorf("helmfile is required to deploy the seed bundle but was not found on PATH: %w", err)
 	}
 	return nil
 }
