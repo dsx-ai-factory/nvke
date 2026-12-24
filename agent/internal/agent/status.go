@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/Masterminds/semver/v3"
 )
@@ -18,6 +19,7 @@ type RealPersister struct{}
 
 type JSONFilePersister struct {
 	Path string
+	mu   sync.Mutex
 }
 
 type NodeStatus struct {
@@ -60,6 +62,10 @@ type NodeStatus struct {
 	// InstalledPackages is the dpkg list of installed packages, refreshed after InstallPackages
 	// and RemovePackages succeed (same source as ListPackages).
 	InstalledPackages []InstalledDebPackage `json:"installedPackages"`
+
+	// PersistGeneration orders status writes. A snapshot taken earlier must not
+	// replace a state file that a later writer has already saved.
+	PersistGeneration uint64 `json:"persistGeneration,omitempty"`
 }
 
 func cloneNodeStatus(status *NodeStatus) NodeStatus {
@@ -201,6 +207,7 @@ type Script struct {
 func (s *NodeAgentServer) flushStatus(ns *NodeStatus) {
 	s.mu.Lock()
 	*s.NodeStatus = cloneNodeStatus(ns)
+	s.NodeStatus.PersistGeneration++
 	statusCopy := cloneNodeStatus(s.NodeStatus)
 	s.mu.Unlock()
 	s.Persister.Persist(&statusCopy) //nolint:errcheck
@@ -272,7 +279,24 @@ func (p *JSONFilePersister) LoadFromStateFile() (*NodeStatus, error) {
 }
 
 func (p *JSONFilePersister) Persist(status *NodeStatus) error {
-	data, err := json.MarshalIndent(status, "", "  ")
+	if status == nil {
+		return fmt.Errorf("node status is nil")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	stored, err := p.readStoredStatus()
+	if err != nil {
+		return err
+	}
+	toWrite := status
+	if stored != nil && stored.PersistGeneration > status.PersistGeneration {
+		merged := cloneNodeStatus(stored)
+		applyUnfinishedOperations(&merged, status)
+		toWrite = &merged
+	}
+
+	data, err := json.MarshalIndent(toWrite, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal JSON: %w", err)
 	}
@@ -313,8 +337,49 @@ func (p *JSONFilePersister) Persist(status *NodeStatus) error {
 	return nil
 }
 
+// readStoredStatus returns the status file. A missing or empty file is not an error.
+func (p *JSONFilePersister) readStoredStatus() (*NodeStatus, error) {
+	data, err := os.ReadFile(p.Path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read state file: %w", err)
+	}
+	if len(data) == 0 {
+		return nil, nil
+	}
+	var status NodeStatus
+	if err := json.Unmarshal(data, &status); err != nil {
+		return nil, fmt.Errorf("parse state file: %w", err)
+	}
+	return &status, nil
+}
+
+// applyUnfinishedOperations copies operations from older onto newer when newer
+// does not already record them as finished. The rest of newer stays as saved.
+func applyUnfinishedOperations(newer, older *NodeStatus) {
+	if newer == nil || older == nil {
+		return
+	}
+	if newer.NodeAgentOperations == nil {
+		newer.NodeAgentOperations = map[string]NodeAgentOperation{}
+	}
+	for id, op := range older.NodeAgentOperations {
+		current, ok := newer.NodeAgentOperations[id]
+		if ok && nodeAgentOperationTerminal(current.Phase) {
+			continue
+		}
+		newer.NodeAgentOperations[id] = op
+	}
+}
+
 func (s *NodeAgentServer) PersistNodeStatus() {
 	s.mu.Lock()
+	if s.NodeStatus == nil {
+		s.NodeStatus = &NodeStatus{}
+	}
+	s.NodeStatus.PersistGeneration++
 	statusCopy := cloneNodeStatus(s.NodeStatus)
 	s.mu.Unlock()
 
