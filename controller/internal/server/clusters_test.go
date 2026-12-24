@@ -468,6 +468,34 @@ func TestClusterService_CreateCluster(t *testing.T) {
 			responseStatus: http.StatusCreated,
 		},
 		{
+			name: "loadBalancer.external accepts a DNS name",
+			request: api.CreateClusterRequest{
+				Name:                          "test-cluster-lb-external-dns",
+				Nico:                          nicoClusterProvider(siteID, uuid.MustParse("550e8400-e29b-41d4-a716-446655440002")),
+				CniPlugin:                     "calico",
+				ControlPlaneKubernetesVersion: "1.29.0",
+				ControlPlaneConfig: nicoCreateControlPlaneConfigWithLoadBalancer(&api.LoadBalancer{
+					External: &api.ExternalLoadBalancer{Host: "api.lb.example.internal"},
+				}),
+				NodePools: &[]api.NodePoolCreateConfig{},
+			},
+			setupMockCalls: func(tx *mockTx) {
+				tx.On("CreateCluster", mock.Anything, mock.MatchedBy(func(c *db.Cluster) bool {
+					return c.Name == "test-cluster-lb-external-dns" && c.LegacyControlPlaneVIP == ""
+				})).Return(forgeDBCluster(db.Cluster{
+					ID:   clusterID,
+					Name: "test-cluster-lb-external-dns",
+					Nico: &db.NicoClusterProvider{OrgID: orgID, SiteID: siteID},
+				}), nil)
+				tx.On("CreateWorkflowOutboxEntry", mock.Anything, "ProvisionCluster", mock.Anything, mock.MatchedBy(func(input interface{}) bool {
+					m, ok := input.(map[string]interface{})
+					return ok && m["clusterID"] == clusterID
+				})).Return(db.WorkflowOutbox{}, nil)
+				expectControlPlaneConfigCreateWithLoadBalancer(tx, clusterID, &db.LoadBalancer{External: &db.ExternalLoadBalancer{Host: "api.lb.example.internal"}})
+			},
+			responseStatus: http.StatusCreated,
+		},
+		{
 			name: "no endpoint settings stores loadBalancer.firstMachineIP and leaves the old column empty",
 			request: api.CreateClusterRequest{
 				Name:                          "test-cluster-lb-default",

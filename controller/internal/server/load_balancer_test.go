@@ -101,6 +101,11 @@ func TestGetAPIEndpointFromCreateRequest(t *testing.T) {
 			wantErr: "controlPlaneVIP cannot be combined with controlPlaneConfig.loadBalancer.firstMachineIP",
 		},
 		{
+			name:    "external DNS name with a matching controlPlaneVIP",
+			req:     lbRequest(&api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: "api.lb.example.internal"}}, "api.lb.example.internal"),
+			wantErr: `controlPlaneVIP "api.lb.example.internal" must be an IPv4 address`,
+		},
+		{
 			name:    "empty external host",
 			req:     lbRequest(&api.LoadBalancer{External: &api.ExternalLoadBalancer{Host: ""}}, ""),
 			wantErr: "controlPlaneConfig.loadBalancer.external.host must not be empty",

@@ -6,6 +6,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"github.com/dsx-ai-factory/nvke/controller/api"
@@ -75,6 +76,11 @@ func resolveLoadBalancerFromCreateRequest(req *api.CreateClusterRequest) (*api.L
 					"controlPlaneVIP is deprecated, use controlPlaneConfig.loadBalancer instead",
 				deprecatedVIP, endpointAddress,
 			)
+		}
+		// controlPlaneVIP is an address, even when it repeats an external host.
+		// kubeVIP's address is checked with the cluster network.
+		if _, err := netip.ParseAddr(deprecatedVIP); err != nil && out.External != nil {
+			return nil, fmt.Errorf("controlPlaneVIP %q must be an IPv4 address: omit it when controlPlaneConfig.loadBalancer.external.host is a DNS name", deprecatedVIP)
 		}
 	}
 	return out, nil
