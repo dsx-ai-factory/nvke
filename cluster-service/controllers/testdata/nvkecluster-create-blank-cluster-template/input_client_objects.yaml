@@ -2,6 +2,19 @@
 # SPDX-License-Identifier: Apache-2.0
 
 apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-a
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: infra-template
+  namespace: tenant-a
+data:
+  clusterTmpl: "tenant-local template must not be used"
+---
+apiVersion: v1
 kind: ConfigMap
 metadata:
   name: infra-template
@@ -15,7 +28,7 @@ apiVersion: service.nvke.nvidia.com/v1
 kind: NVKECluster
 metadata:
   name: cluster-1
-  namespace: default
+  namespace: tenant-a
 spec:
   clusterNetwork:
     pods:
