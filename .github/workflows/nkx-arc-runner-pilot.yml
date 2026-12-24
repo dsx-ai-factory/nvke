@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: NKX ARC runner pilot
+
+on:
+  push:
+    # The repository mirrors vetted fork PRs here for self-hosted CI.
+    branches: ["pull-request/[0-9]+"]
+    paths:
+      - .github/workflows/nkx-arc-runner-pilot.yml
+      - .github/workflows/e2e-pr-path-filter.yml
+      - hack/e2e-path-filter.py
+
+permissions: {}
+
+jobs:
+  changes:
+    uses: ./.github/workflows/e2e-pr-path-filter.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
+  controller-api-unit-test:
+    needs: changes
+    if: github.repository_id == '1323115536' && needs.changes.outputs.run_e2e == 'true'
+    runs-on: arc-nkx-nvke-pilot
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CGO_ENABLED: "1"
+      GOMAXPROCS: "2"
+      GOTOOLCHAIN: local
+      GOPROXY: https://proxy.golang.org|direct
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.work
+          cache: false
+      - name: Verify runner isolation
+        run: |
+          test "$(id -u)" -ne 0
+          test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token
+      - name: Download Go modules
+        working-directory: controller/api
+        run: '"${GITHUB_WORKSPACE}/hack/retry.sh" go list -deps -test ./... >/dev/null'
+      - name: Run the controller API unit suite
+        working-directory: controller/api
+        env:
+          GO_TEST_FLAGS: -race -count=1
+        run: make test
