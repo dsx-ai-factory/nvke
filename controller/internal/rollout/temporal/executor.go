@@ -423,8 +423,9 @@ func (l *nodeLoop) applyToNode(node rollout.Node) (ApplyToNodeResponse, error) {
 }
 
 // handlePreApplyFailure unwinds the opened node guards after a PreApply
-// failure. Unwind succeeded → FailedRestored, halt. Unwind failed →
-// FailedNotRestored + cascade: leftover guard state may have touched disk.
+// failure. Unwind succeeded → FailedRestored, which halts, or cascades under
+// HaltOnAnyFailure like classifyOutcome. Unwind failed → FailedNotRestored +
+// cascade: leftover guard state may have touched disk.
 func (l *nodeLoop) handlePreApplyFailure(
 	node rollout.Node, openedGuards []openedNodeGuardRecord, guardName string, preApplyErr error,
 ) bool {
@@ -440,9 +441,12 @@ func (l *nodeLoop) handlePreApplyFailure(
 		Outcome:  nodeOutcome,
 		Err:      nodeErr.Error(),
 	})
-	if nodeOutcome == rollout.OutcomeFailedNotRestored {
+	switch {
+	case nodeOutcome == rollout.OutcomeFailedNotRestored:
 		l.cascade(fmt.Sprintf("node guard unwind failed on node %s", node.Name()))
-	} else {
+	case l.spec.RollbackPolicy == rollout.RollbackHaltOnAnyFailure:
+		l.cascade("halt-on-any-failure policy")
+	default:
 		l.result.Status = rollout.ResultFailed
 	}
 	return true
