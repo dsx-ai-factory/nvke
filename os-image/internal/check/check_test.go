@@ -31,6 +31,18 @@ func TestNormalizeEndpoint(t *testing.T) {
 		{name: "empty", in: "  ", wantErr: "endpoint is required"},
 		{name: "ipv6 with port", in: "[2001:db8::1]:15005", want: "[2001:db8::1]:15005"},
 		{name: "bare ipv6 rejected", in: "2001:db8::1", wantErr: "IPv6"},
+		{name: "bracketed ipv6 uses default port", in: "[2001:db8::1]", want: "[2001:db8::1]:15005"},
+		{name: "port without host", in: ":15005", wantErr: "host is required"},
+		{name: "host with empty port", in: "host:", wantErr: "port must be 1-65535"},
+		{name: "lone open bracket", in: "[", wantErr: "host is required"},
+		{name: "unclosed ipv6 bracket", in: "[::1", wantErr: "IPv6"},
+		{name: "empty brackets", in: "[]", wantErr: "host is required"},
+		{name: "bracketed ipv6 with empty port", in: "[::1]:", wantErr: "port must be 1-65535"},
+		{name: "port zero", in: "host:0", wantErr: "port must be 1-65535"},
+		{name: "port out of range", in: "host:99999", wantErr: "port must be 1-65535"},
+		{name: "stray close bracket", in: "a]", wantErr: "host is required"},
+		{name: "space inside brackets is trimmed", in: "[ a ]:80", want: "a:80"},
+		{name: "blank host inside brackets", in: "[ ]", wantErr: "host is required"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
