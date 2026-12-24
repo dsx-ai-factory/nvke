@@ -565,6 +565,9 @@ one per Calico stream.
 `--source-files-dir` supplies the checkout's image-owned provisioning files:
 `99-disable-network-config.cfg` and `00-dhcp-all.yaml`. Both are required,
 copied unchanged, and staged with the same modes as the Make build.
+An optional `--cloud-init-datasource-file` adds the site's
+[discovery settings](#site-specific-datasource-discovery) to the same archive.
+Include this input in the runner's authentication checks when supplied.
 
 The runner must authenticate these files before calling the composer and keep
 the authenticated bytes immutable until composition returns. The composer
@@ -772,6 +775,47 @@ The baked `nvke-agent` is built from the tagged commit's `agent/` source, so
 the agent version is fixed by the ref the workflow runs on.
 
 ## First boot (cloud-init)
+
+### Site-specific datasource discovery
+
+Both image variants keep Ubuntu's default discovery unless you supply
+`CLOUD_INIT_DATASOURCE_FILE`. Use a trusted cloud-init configuration file
+containing only datasource settings. Provisioning copies it verbatim to
+`/etc/cloud/cloud.cfg.d/99-site-datasource.cfg` and sets `policy: enabled`
+in `/etc/cloud/ds-identify.cfg` after cleaning the installer seed. The file
+is world-readable. Keep secrets and instance user-data out of it.
+
+#### NICo example
+
+When the imager cannot write a seed to the encrypted root, cloud-init can
+fetch instance user-data from NICo's EC2-compatible metadata service (FMDS).
+This example tries a local NoCloud seed first, then FMDS. Run from the
+repository root with your usual build inputs:
+
+```sh
+site_cfg=$(mktemp)
+cat > "$site_cfg" <<'EOF'
+datasource_list: [ NoCloud, Ec2 ]
+datasource:
+  Ec2:
+    metadata_urls: [ "http://169.254.169.254" ]
+    strict_id: false
+    timeout: 5
+    max_wait: 20
+EOF
+make -C os-image/packer os-image-fde ARCH=arm64 CLOUD_INIT_DATASOURCE_FILE="$site_cfg"
+```
+
+Use `strict_id: false` only on a network where you trust the service at
+that address. FMDS must remain reachable after tenant networking starts
+so cloud-init can check the instance identity on reboot.
+
+Point the NICo provisioning profile at the resulting QCOW2 and supply
+user-data through the profile. On a host without a local seed, verify that
+`cloud-id` reports `ec2` and `cloud-init query instance_id` matches the
+NICo assignment. With a local seed, expect `nocloud`.
+
+### Instance user-data
 
 Do **not** bake SPIRE server, trust domain, bundle, or join token. Pass them
 as instance user-data, for example:

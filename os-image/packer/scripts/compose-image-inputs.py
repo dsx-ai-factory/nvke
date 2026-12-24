@@ -42,6 +42,7 @@ TOOLS = {
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--materials-dir", type=pathlib.Path, required=True)
+    parser.add_argument("--cloud-init-datasource-file", type=pathlib.Path)
     parser.add_argument("--source-files-dir", type=pathlib.Path, required=True)
     parser.add_argument("--output", type=pathlib.Path, required=True)
     parser.add_argument("--source-date-epoch", type=int, required=True)
@@ -293,6 +294,10 @@ def main() -> None:
             ("00-dhcp-all.yaml", 0o644),
         ):
             install_file(args.source_files_dir / name, stage / name, mode)
+
+        if args.cloud_init_datasource_file is not None:
+            if not install_file(args.cloud_init_datasource_file, stage / "99-site-datasource.cfg", 0o644):
+                raise SystemExit("--cloud-init-datasource-file must be nonempty")
 
         names = {AGENT_DEB}
         for binding in ARCHIVE_BINDINGS:

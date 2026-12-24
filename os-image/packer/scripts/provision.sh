@@ -298,6 +298,11 @@ sudo rm -f /home/ubuntu/.ssh/authorized_keys
 
 sudo install -d -m 0755 /etc/cloud/cloud.cfg.d /etc/netplan
 sudo install -m 0644 "${SRC}/99-disable-network-config.cfg" /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
+# Set discovery policy after cloud-init clean removes ds-identify.cfg.
+if [[ -f "${SRC}/99-site-datasource.cfg" ]]; then
+  sudo install -m 0644 "${SRC}/99-site-datasource.cfg" /etc/cloud/cloud.cfg.d/99-site-datasource.cfg
+  printf '%s\n' 'policy: enabled' | sudo tee /etc/cloud/ds-identify.cfg >/dev/null
+fi
 sudo install -m 0600 "${SRC}/00-dhcp-all.yaml" /etc/netplan/00-dhcp-all.yaml
 # Remove the installer config so DHCP cannot also run on a bridged physical NIC.
 sudo rm -f /etc/netplan/50-cloud-init.yaml
