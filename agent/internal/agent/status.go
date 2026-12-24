@@ -203,14 +203,47 @@ type Script struct {
 	Output     string `json:"output"`
 }
 
-// flushStatus persists/logs a *snapshot only* (NO WRITES here).
+// flushStatus saves the handler snapshot. When the live status is newer, the
+// handler still wins the outcome fields below, and bundles, scripts, operations,
+// and installed packages stay with the newer status. The saved generation is one
+// past the newer value, so this write is not dropped and later saves are not
+// left behind the file.
 func (s *NodeAgentServer) flushStatus(ns *NodeStatus) {
 	s.mu.Lock()
-	*s.NodeStatus = cloneNodeStatus(ns)
+	incoming := cloneNodeStatus(ns)
+	if s.NodeStatus == nil || incoming.PersistGeneration >= s.NodeStatus.PersistGeneration {
+		s.NodeStatus = &incoming
+	} else {
+		applyHandlerOutcome(s.NodeStatus, &incoming)
+	}
 	s.NodeStatus.PersistGeneration++
 	statusCopy := cloneNodeStatus(s.NodeStatus)
 	s.mu.Unlock()
 	s.Persister.Persist(&statusCopy) //nolint:errcheck
+}
+
+// applyHandlerOutcome copies a long-running handler's outcome onto a newer
+// status. The handler wins these fields when both changed them. Collections
+// on the newer status are left alone.
+func applyHandlerOutcome(newer, handler *NodeStatus) {
+	if newer == nil || handler == nil {
+		return
+	}
+	newer.Status = handler.Status
+	newer.ErrorMessage = handler.ErrorMessage
+	newer.CurrentMessage = handler.CurrentMessage
+	newer.Phase = handler.Phase
+	newer.Role = handler.Role
+	newer.IsMaster = handler.IsMaster
+	newer.ListenStatus = handler.ListenStatus
+	newer.KubeadmStatus = handler.KubeadmStatus
+	newer.KubeadmErrorMessage = handler.KubeadmErrorMessage
+	newer.KubeadmVersion = handler.KubeadmVersion
+	newer.CNIPlugin = handler.CNIPlugin
+	newer.CNIPluginVersion = handler.CNIPluginVersion
+	newer.CNIPluginStatus = handler.CNIPluginStatus
+	newer.JoinInfo = handler.JoinInfo
+	newer.CompletedPhases = cloneStringSlice(handler.CompletedPhases)
 }
 
 func (s *NodeAgentServer) UpdateState() {

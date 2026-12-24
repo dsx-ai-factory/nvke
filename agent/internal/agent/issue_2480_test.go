@@ -61,3 +61,45 @@ func TestCompletionWritePreservesNewerBundleStatus(t *testing.T) {
 		t.Fatalf("operation phase = %v, present = %v", finished.Phase, ok)
 	}
 }
+
+func TestFlushStatusKeepsNewerBundlesAndWritesHandlerOutcome(t *testing.T) {
+	p := &JSONFilePersister{Path: filepath.Join(t.TempDir(), "state.json")}
+	server := &NodeAgentServer{
+		Persister: p,
+		NodeStatus: &NodeStatus{
+			PersistGeneration: 12,
+			Status:            ReadyStatus,
+			Bundles:           []Bundle{{Name: "bundle-1"}},
+		},
+	}
+	handler := &NodeStatus{
+		PersistGeneration: 10,
+		Status:            ErrorStatus,
+		ErrorMessage:      "kubeadm init failed",
+		Phase:             InitPhase,
+		KubeadmStatus:     "init failed",
+		CNIPluginStatus:   ErrorStatus,
+	}
+
+	server.flushStatus(handler)
+
+	if server.NodeStatus.PersistGeneration <= 12 {
+		t.Fatalf("live generation = %d, want above 12", server.NodeStatus.PersistGeneration)
+	}
+	if len(server.NodeStatus.Bundles) != 1 || server.NodeStatus.Bundles[0].Name != "bundle-1" {
+		t.Fatalf("live bundles = %+v", server.NodeStatus.Bundles)
+	}
+	loaded, err := p.LoadFromStateFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Status != ErrorStatus || loaded.ErrorMessage != "kubeadm init failed" {
+		t.Fatalf("stored outcome = %s %q", loaded.Status, loaded.ErrorMessage)
+	}
+	if loaded.KubeadmStatus != "init failed" || loaded.CNIPluginStatus != ErrorStatus {
+		t.Fatalf("stored kubeadm/cni = %s %s", loaded.KubeadmStatus, loaded.CNIPluginStatus)
+	}
+	if len(loaded.Bundles) != 1 || loaded.PersistGeneration <= 12 {
+		t.Fatalf("stored bundles=%d generation=%d", len(loaded.Bundles), loaded.PersistGeneration)
+	}
+}
