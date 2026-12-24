@@ -201,7 +201,7 @@ func (s *NodeAgentServer) PatchAPIServerManifest(
 		// Stage files just before the manifest write. A staging failure here has
 		// not rewritten the manifest, so roll the files back and re-verify (no
 		// manifest restore needed).
-		if err := s.commitFileStaging(staging); err != nil {
+		if err := s.commitFileStaging(&staging); err != nil {
 			slog.Error("failed to stage files for PatchAPIServerManifest", "err", err)
 			return s.buildPatchRestoreResponse(ctx, false, backupPath, manifestPath, manifestRaw, staging, fmt.Sprintf("stage files: %v", err)), nil
 		}
@@ -238,7 +238,7 @@ func (s *NodeAgentServer) PatchAPIServerManifest(
 		// reports the config that it had before the write, or the file that
 		// the rollback wrote back.
 		staging.authnReload = s.planAuthenticationConfigReload(ctx, origJSON, staging)
-		if err := s.commitFileStaging(staging); err != nil {
+		if err := s.commitFileStaging(&staging); err != nil {
 			slog.Error("failed to stage files for PatchAPIServerManifest", "err", err)
 			return s.buildPatchRestoreResponse(ctx, false, "", manifestPath, manifestRaw, staging, fmt.Sprintf("stage files: %v", err)), nil
 		}
@@ -286,15 +286,13 @@ type priorFile struct {
 	gid     int
 }
 
-// fileStaging is the plan/undo record for a PatchAPIServerManifest file stage:
-// the files to write, the resolved paths of those that did not previously exist
-// (removed on rollback), and the prior state of those overwritten in place
-// (restored on rollback).
+// fileStaging tracks the planned writes and how many succeeded. A planned
+// path absent from overwritten is new. Rollback removes it only if written.
 type fileStaging struct {
-	toWrite      []*pb.File
-	newlyCreated []string
-	overwritten  map[string]priorFile
-	toRemove     []string // resolved remove_files paths that currently exist
+	toWrite     []*pb.File
+	written     int // committed prefix of toWrite, including on a partial failure
+	overwritten map[string]priorFile
+	toRemove    []string // resolved remove_files paths that currently exist
 	// authnReload is set by a files-only change when a staged file is the
 	// authentication config of the apiserver and the apiserver reports which
 	// config it has loaded. The wait after the write and the wait after a
@@ -371,9 +369,7 @@ func (s *NodeAgentServer) planFileStaging(files []*pb.File, removeFiles []string
 				return staging, false, fmt.Errorf("capturing prior state of %s: %w", resolved, perr)
 			}
 			staging.overwritten[resolved] = prior
-		case os.IsNotExist(readErr):
-			staging.newlyCreated = append(staging.newlyCreated, resolved)
-		default:
+		case !os.IsNotExist(readErr):
 			return staging, false, fmt.Errorf("reading %s: %w", resolved, readErr)
 		}
 		staging.toWrite = append(staging.toWrite, f)
@@ -394,24 +390,31 @@ func (s *NodeAgentServer) planFileStaging(files []*pb.File, removeFiles []string
 
 // commitFileStaging writes the planned files to disk. On error some files may
 // already have been written; the caller rolls them back via rollbackFileStaging.
-func (s *NodeAgentServer) commitFileStaging(staging fileStaging) error {
-	if len(staging.toWrite) == 0 {
-		return nil
-	}
-	return s.writeFilesToDisk(staging.toWrite)
+func (s *NodeAgentServer) commitFileStaging(staging *fileStaging) error {
+	var err error
+	staging.written, err = s.writeFilesWithProgress(staging.toWrite)
+	return err
 }
 
-// rollbackFileStaging undoes commitFileStaging best-effort: newly-created files
-// are removed and overwritten files are restored to their captured prior state
-// (content, mode, ownership).
-func (s *NodeAgentServer) rollbackFileStaging(staging fileStaging) {
-	removeFilesBestEffort(staging.newlyCreated)
-	for path, prior := range staging.overwritten {
+// rollbackFileStaging attempts every undo even when one fails. A ready
+// apiserver cannot confirm that the files on disk were restored.
+func (s *NodeAgentServer) rollbackFileStaging(staging fileStaging) error {
+	var failures []error
+	for _, file := range staging.toWrite[:staging.written] {
+		path := s.resolveFilePath(file.GetPath())
+		prior, overwritten := staging.overwritten[path]
+		if !overwritten {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				failures = append(failures, fmt.Errorf("remove staged file %s: %w", path, err))
+			}
+			continue
+		}
 		spec := fileSpec{path: path, content: prior.content, mode: prior.mode, uid: prior.uid, gid: prior.gid}
 		if err := atomicWriteFileWithOwnership(spec, s.kubeadmFileOps); err != nil {
-			slog.Warn("PatchAPIServerManifest: failed to restore overwritten file during rollback (best-effort)", "path", path, "err", err)
+			failures = append(failures, fmt.Errorf("restore overwritten file %s: %w", path, err))
 		}
 	}
+	return errors.Join(failures...)
 }
 
 // capturePriorFile records an existing file's content, mode, and ownership so a
@@ -483,7 +486,10 @@ func (s *NodeAgentServer) restoreNode(
 		waitReady = func() error { return s.waitForAPIServerReadyAfterMutation(ctx, preMutationUID) }
 	}
 
-	s.rollbackFileStaging(staging)
+	if err := s.rollbackFileStaging(staging); err != nil {
+		slog.Error("restoreNode: failed to roll back staged files", "err", err)
+		return false, err
+	}
 
 	if err := s.waitForAuthenticationConfigRestore(ctx, staging.authnReload); err != nil {
 		slog.Error("restoreNode: apiserver did not return to its previous authentication config after rollback; reporting unconfirmed recovery", "err", err)
@@ -496,19 +502,6 @@ func (s *NodeAgentServer) restoreNode(
 	return true, nil
 }
 
-// removeFilesBestEffort unlinks each path, ignoring not-exist. Used to clean up
-// files a failed call created.
-func removeFilesBestEffort(paths []string) {
-	for _, p := range paths {
-		if p == "" {
-			continue
-		}
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-			slog.Warn("PatchAPIServerManifest: failed to remove staged file (best-effort)", "path", p, "err", err)
-		}
-	}
-}
-
 // validatePatchAPIServerManifestRequest enforces the request contract: at least
 // one of the four mutation inputs is present; every staged/removed file path is
 // validated by the same validateKubeadmFilePath the init/join file-write RPCs
@@ -516,7 +509,7 @@ func removeFilesBestEffort(paths []string) {
 // <= 1 MiB; and every flag op carries a well-formed Set or Remove whose name is
 // a single bare token. Staged files are additionally checked by
 // validateKubeadmFileDestination (rejecting symlinked destinations) at write
-// time via writeFilesToDisk, so file handling matches init/join end to end.
+// time via writeFilesWithProgress, so file handling matches init/join end to end.
 func validatePatchAPIServerManifestRequest(req *pb.PatchAPIServerManifestRequest) error {
 	if req == nil {
 		return errors.New("request is required")
