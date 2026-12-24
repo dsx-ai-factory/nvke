@@ -131,6 +131,24 @@ notifications:
     severity: warning
     message_template: |
       {{.Event.reason}} The qualification is left to a person. <{{.Event.os_run_url}}|the OS image run>
+
+  - name: performance-passed
+    title: "✅ Performance tests passed"
+    severity: success
+    message_template: &performance |
+      {{.Event.details}}
+      {{if .Event.kpi_url}}<{{.Event.kpi_url}}|KPI Results> · {{end}}{{if .Event.metrics_url}}<{{.Event.metrics_url}}|Performance Metrics> · {{end}}{{if .Event.grid_url}}<{{.Event.grid_url}}|TestGrid> · {{end}}<{{.Context.run_url}}{{if .Context.run_attempt}}/attempts/{{.Context.run_attempt}}{{end}}|GitHub Run #{{.Context.run_number}}>
+
+  - name: performance-failed
+    title: "❌ Performance tests failed"
+    severity: error
+    message_template: *performance
+
+  - name: performance-incomplete
+    title: "⚠️ Performance tests incomplete"
+    severity: warning
+    message_template: *performance
+
   # kaps-insight's review of a stream's kaps-bench runs, when one failed or its
   # KPI verdict is fail or incomplete. `qualify review-note` gives every value
   # but the stream. A diagnosis, like a triage finding: it mentions nobody.
@@ -191,6 +209,10 @@ subscriptions:
         notification: triage-image-wait
       - name: "qualification:triage-image-stopped"
         notification: triage-image-stopped
+      - name: "qualification:performance-passed"
+        notification: performance-passed
+      - name: "qualification:performance-incomplete"
+        notification: performance-incomplete
       - name: "qualification:kpi-review"
         notification: kpi-review
       - name: "qualification:passed"
@@ -203,6 +225,8 @@ subscriptions:
     events:
       - name: "qualification:artifacts-timeout"
         notification: artifacts-timeout
+      - name: "qualification:performance-failed"
+        notification: performance-failed
       - name: "qualification:stream-failed"
         notification: stream-failed
       - name: "qualification:failed"

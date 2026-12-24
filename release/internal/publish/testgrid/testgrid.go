@@ -19,8 +19,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strings"
 
+	"github.com/dsx-ai-factory/nvke/release/internal/testgridpath"
 	"github.com/dsx-ai-factory/nvke/release/pkg/qualification"
 )
 
@@ -279,7 +279,7 @@ func (d *Destination) buildPrefix(result *qualification.Result) (string, error) 
 
 	group := cmp.Or(stream.Parameters.TestGridGroup, result.Spec.Subject)
 	dashboard := stream.Name
-	tab := slug(stream.Suite)
+	tab := testgridpath.SuiteSlug(stream.Suite)
 
 	build := fmt.Sprintf("%019d-%s", result.Spec.FinishedAt.UTC().UnixNano(), result.Spec.Identity.RunID)
 	if result.Spec.Identity.RunAttempt != "" {
@@ -288,26 +288,6 @@ func (d *Destination) buildPrefix(result *qualification.Result) (string, error) 
 	build += "-" + shortHash(combo.ID)
 
 	return fmt.Sprintf("groups/%s/%s/%s/%s/", group, dashboard, tab, build), nil
-}
-
-// slug lowercases s and replaces every run of characters that are not
-// lowercase letters, digits, or hyphens with a single hyphen, so a Ginkgo
-// SuiteDescription like "NVKE E2E Suite" becomes a valid GCS path segment:
-// "nvke-e2e-suite".
-func slug(s string) string {
-	var b strings.Builder
-	lastHyphen := false
-	for _, r := range strings.ToLower(s) {
-		switch {
-		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
-			b.WriteRune(r)
-			lastHyphen = false
-		case !lastHyphen:
-			b.WriteByte('-')
-			lastHyphen = true
-		}
-	}
-	return strings.Trim(b.String(), "-")
 }
 
 // shortHash is the first 8 hex characters of the SHA-256 of s -- enough to

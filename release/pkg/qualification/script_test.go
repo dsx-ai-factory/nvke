@@ -269,8 +269,8 @@ func TestStreamEnvEmitsTheStreamsParameters(t *testing.T) {
 
 // The job's timeout follows from the suite's: the default suite timeout gives
 // the job timeout the workflow always had, the GPU runtime adds its 65
-// minutes to either, and a stream with kaps-bench recipes adds the 20 its
-// review after the suite may take, which every entry carries as that step's own.
+// minutes to either, and a stream with kaps-bench recipes adds 20 minutes
+// for review and 15 for notifications.
 func TestMatrixDerivesTheJobTimeout(t *testing.T) {
 	p := plan(t)
 	for _, sh := range shells(t) {
@@ -300,7 +300,7 @@ func TestMatrixDerivesTheJobTimeout(t *testing.T) {
 		want := map[string]entry{
 			"forge-l40s-amd64":     {"", "", "", "", 335, 400, 20},
 			"dsx-cpu-arm64":        {"", "", "", "", 335, 400, 20},
-			"forge-cpu-amd64-perf": {"forge-perf", "3", "1", "3", 430, 495, 20},
+			"forge-cpu-amd64-perf": {"forge-perf", "3", "1", "3", 435, 500, 20},
 		}
 		for _, e := range matrix.Include {
 			got := entry{e.Environment, e.TenantWorkers, e.MonitoringWorkers, e.TenantControlPlaneNodes, e.JobTimeoutMinutes, e.JobTimeoutMinutesGPURuntime, e.KapsInsightTimeoutMinutes}
