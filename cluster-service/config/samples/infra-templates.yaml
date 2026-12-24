@@ -6,7 +6,7 @@ kind: ConfigMap
 metadata:
   name: infra-templates
 data:
-  clusterTmpl: |
+  cluster.tpl: |
     {
       "cluster": {
         "apiVersion": "infrastructure.cluster.x-k8s.io/v1beta2",
@@ -14,7 +14,7 @@ data:
         "spec": {}
       }
     }
-  controlplaneTmpl: |
+  controlplane.tpl: |
     {
       "bootstrapFiles": {{ .BootstrapFilesJSON }},
       "preKubeadmCommands": {{ .PreBootstrapCommandsJSON }},
@@ -37,7 +37,7 @@ data:
         }
       }
     }
-  nodepoolTmpl: |
+  nodepool.tpl: |
     {
       "bootstrapFiles": {{ .BootstrapFilesJSON }},
       "preKubeadmCommands": {{ .PreBootstrapCommandsJSON }},

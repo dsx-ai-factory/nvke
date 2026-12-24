@@ -33,6 +33,7 @@ spec:
         - /manager
         args:
           - --leader-elect
+          - --infra-template-dir=/etc/cluster-service-infra
           - --leader-election-namespace=$(STATE_NAMESPACE)
           - --kubeconfig=/etc/cluster-service/kubeconfig
           - --health-probe-bind-address=:8081
@@ -79,11 +80,17 @@ spec:
             cpu: 10m
             memory: 64Mi
         volumeMounts:
+        - name: infrastructure-templates
+          mountPath: /etc/cluster-service-infra
+          readOnly: true
         - name: cluster-service-datastore
           mountPath: /etc/cluster-service
           readOnly: true
       automountServiceAccountToken: false
       volumes:
+      - name: infrastructure-templates
+        configMap:
+          name: infra-templates
       - name: cluster-service-datastore
         secret:
           secretName: cluster-service-state-client

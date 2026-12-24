@@ -40,7 +40,7 @@ def register(ctx):
     # Use the same Docker infrastructure templates as the development provider, with the runner's node image.
     templates = read_yaml(os.path.join(service_dir, "config/dev/infra-templates.yaml"))["data"]
     node_image = os.getenv("CAPD_NODE_IMAGE", "cwe-capd-kindest-node:local")
-    for key in ["controlplaneTmpl", "nodepoolTmpl"]:
+    for key in ["controlplane.tpl", "nodepool.tpl"]:
         old = '"cwe-capd-kindest-node:local"'
         if old not in templates[key]:
             fail("Missing CAPD customImage in " + key)

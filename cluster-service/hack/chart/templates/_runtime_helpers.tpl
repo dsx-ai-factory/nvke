@@ -13,7 +13,7 @@ SPDX-License-Identifier: Apache-2.0
         - --kubeconfig=/etc/cluster-service/kubeconfig
         {{- end }}
         {{- if .Values.manager.infrastructureTemplateConfigMap }}
-        - {{ printf "--infra-template-configmap=%s" .Values.manager.infrastructureTemplateConfigMap | quote }}
+        - --infra-template-dir=/etc/cluster-service-infra
         {{- end }}
         {{- range .Values.manager.args }}
         - {{ . | quote }}
@@ -35,6 +35,9 @@ SPDX-License-Identifier: Apache-2.0
 {{ end }}
 
 {{ define "cluster-service.managedMounts" }}
+        - mountPath: /etc/cluster-service-infra
+          name: infrastructure-templates
+          readOnly: true
         {{- if eq .Values.manager.stateAccess.mode "remote" }}
         - mountPath: /etc/cluster-service
           name: cluster-service-datastore
@@ -48,6 +51,9 @@ SPDX-License-Identifier: Apache-2.0
 {{ end }}
 
 {{ define "cluster-service.managedVolumes" }}
+      - name: infrastructure-templates
+        configMap:
+          name: {{ .Values.manager.infrastructureTemplateConfigMap | quote }}
       {{- if eq .Values.manager.stateAccess.mode "remote" }}
       - name: cluster-service-datastore
         secret:
@@ -67,3 +73,11 @@ SPDX-License-Identifier: Apache-2.0
             path: token
       {{- end }}
 {{ end }}
+
+{{- define "cluster-service.infraTemplateChecksum" -}}
+{{- range .Values.state.configMaps -}}
+{{- if and (eq .name $.Values.manager.infrastructureTemplateConfigMap) (eq .namespace $.Release.Namespace) }}
+        checksum/infrastructure-template: {{ toJson .data | sha256sum | quote }}
+{{- end -}}
+{{- end -}}
+{{- end -}}

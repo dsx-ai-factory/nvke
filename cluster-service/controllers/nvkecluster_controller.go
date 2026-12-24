@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -66,17 +65,15 @@ type NVKEControllerClient interface {
 // NVKEClusterReconciler coordinates cluster provisioning from declarative intent.
 type NVKEClusterReconciler struct {
 	client.Client
-	NVKEController             NVKEControllerClient
-	PollInterval               time.Duration
-	InfraTemplateConfigMapName string
-	ControllerNamespace        string
+	NVKEController          NVKEControllerClient
+	PollInterval            time.Duration
+	InfrastructureTemplates map[string]string
 }
 
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=delete
 // +kubebuilder:rbac:groups=service.nvke.nvidia.com,resources=nvkeclusters,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=service.nvke.nvidia.com,resources=nvkeclusters/status,verbs=update;patch
 // +kubebuilder:rbac:groups=service.nvke.nvidia.com,resources=controlplaneclasses;clusterreleases;clusterreleasechannels;machineimages;nodeprofiles,verbs=get;list;watch
-// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch
 
 func (r *NVKEClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ctrl.Result, retErr error) {
 	log := ctrl.LoggerFrom(ctx)
@@ -137,53 +134,9 @@ func (r *NVKEClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 }
 
 func (r *NVKEClusterReconciler) reconcileCluster(ctx context.Context, cluster *internalv1.NVKECluster) (ctrl.Result, error) {
-	var infraTemplate corev1.ConfigMap
-	key := client.ObjectKey{Namespace: r.ControllerNamespace, Name: r.InfraTemplateConfigMapName}
-	if err := r.Get(ctx, key, &infraTemplate); err != nil {
-		err = fmt.Errorf("get infrastructure template ConfigMap %s: %w", key, err)
-		conditions.Set(cluster, metav1.Condition{
-			Type:    internalv1.ClusterReconciledCondition,
-			Status:  metav1.ConditionFalse,
-			Reason:  internalv1.ReconcileFailedReason,
-			Message: err.Error(),
-		})
-		return ctrl.Result{}, err
-	}
-
-	clusterTemplate := infraTemplate.Data[clusterTemplateKey]
-	if strings.TrimSpace(clusterTemplate) == "" {
-		err := fmt.Errorf("infrastructure template ConfigMap %s must contain non-empty data.%s", key, clusterTemplateKey)
-		conditions.Set(cluster, metav1.Condition{
-			Type:    internalv1.ClusterReconciledCondition,
-			Status:  metav1.ConditionFalse,
-			Reason:  internalv1.ReconcileFailedReason,
-			Message: err.Error(),
-		})
-		return ctrl.Result{}, err
-	}
-	nodePoolTemplate := infraTemplate.Data[nodePoolTemplateKey]
-	if strings.TrimSpace(nodePoolTemplate) == "" {
-		err := fmt.Errorf("infrastructure template ConfigMap %s must contain non-empty data.%s", key, nodePoolTemplateKey)
-		conditions.Set(cluster, metav1.Condition{
-			Type:    internalv1.ClusterReconciledCondition,
-			Status:  metav1.ConditionFalse,
-			Reason:  internalv1.ReconcileFailedReason,
-			Message: err.Error(),
-		})
-		return ctrl.Result{}, err
-	}
-
-	controlPlaneTemplate := infraTemplate.Data[controlPlaneTemplateKey]
-	if strings.TrimSpace(controlPlaneTemplate) == "" {
-		err := fmt.Errorf("infrastructure template ConfigMap %s must contain non-empty data.%s", key, controlPlaneTemplateKey)
-		conditions.Set(cluster, metav1.Condition{
-			Type:    internalv1.ClusterReconciledCondition,
-			Status:  metav1.ConditionFalse,
-			Reason:  internalv1.ReconcileFailedReason,
-			Message: err.Error(),
-		})
-		return ctrl.Result{}, err
-	}
+	clusterTemplate := r.InfrastructureTemplates["cluster.tpl"]
+	nodePoolTemplate := r.InfrastructureTemplates["nodepool.tpl"]
+	controlPlaneTemplate := r.InfrastructureTemplates["controlplane.tpl"]
 
 	release, err := r.resolveClusterRelease(ctx, cluster)
 	if err == nil {
