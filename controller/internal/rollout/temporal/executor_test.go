@@ -933,9 +933,18 @@ func TestTemporalExecute_RollbackFailureLeavesResultFailed(t *testing.T) {
 	var result rollout.Result
 	require.NoError(t, env.GetWorkflowResult(&result))
 	assert.Equal(t, rollout.ResultFailed, result.Status)
+
+	require.Len(t, result.Nodes, 2, "each node must appear exactly once")
 	require.Len(t, result.Failed(), 2)
-	assert.Equal(t, node0ID, result.Failed()[1].NodeID)
-	assert.Contains(t, result.Failed()[1].Err, "rollback")
+
+	assert.Equal(t, node0ID, result.Failed()[0].NodeID)
+	assert.Equal(t, rollout.OutcomeFailedNotRestored,
+		result.Failed()[0].Outcome)
+	assert.Contains(t, result.Failed()[0].Err, "rollback")
+
+	assert.Equal(t, node0ID, result.Nodes[0].NodeID)
+	assert.Equal(t, "cp-0", result.Nodes[0].NodeName)
+
 }
 
 // rollbackTestOp is a minimal Operation that advertises a RollbackHandler

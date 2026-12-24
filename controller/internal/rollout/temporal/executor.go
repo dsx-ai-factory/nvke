@@ -752,12 +752,28 @@ func cascadeRollback(
 			allSucceeded = false
 			log.Error("Rollout: rollback failed; continuing cascade",
 				"operation", op.Name(), "node", a.Name, "err", rerr)
-			result.Nodes = append(result.Nodes, rollout.NodeResult{
-				NodeID:   a.ID,
-				NodeName: a.Name,
-				Outcome:  rollout.OutcomeFailedNotRestored,
-				Err:      fmt.Sprintf("rollback: %v", rerr),
-			})
+
+			updated := false
+
+			for i := range result.Nodes {
+				if result.Nodes[i].NodeID != a.ID {
+					continue
+				}
+
+				result.Nodes[i].Outcome = rollout.OutcomeFailedNotRestored
+				result.Nodes[i].Err = fmt.Sprintf("rollback: %v", rerr)
+				updated = true
+				break
+			}
+
+			if !updated {
+				result.Nodes = append(result.Nodes, rollout.NodeResult{
+					NodeID:   a.ID,
+					NodeName: a.Name,
+					Outcome:  rollout.OutcomeFailedNotRestored,
+					Err:      fmt.Sprintf("rollback: %v", rerr),
+				})
+			}
 		}
 	}
 	return allSucceeded
