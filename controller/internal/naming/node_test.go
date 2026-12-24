@@ -30,6 +30,44 @@ func TestValidateNodeNamePrefix(t *testing.T) {
 		require.EqualError(t, err, "nodeNamePrefix must not be empty")
 	})
 
+	t.Run("rejects whitespace-padded prefix that exceeds the limit untrimmed", func(t *testing.T) {
+		longClusterName := "0000000000"
+		padded := "   " + strings.Repeat("0", 42) + "   "
+		err := ValidateNodeNamePrefix(longClusterName, padded)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "too long")
+	})
+
+	t.Run("rejects prefixes that are not RFC 1123 subdomain material", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			prefix string
+		}{
+			{name: "colon", prefix: ":"},
+			{name: "leading space", prefix: " cp"},
+			{name: "trailing space", prefix: "cp "},
+			{name: "inner space", prefix: "c p"},
+			{name: "uppercase", prefix: "CP"},
+			{name: "underscore", prefix: "c_p"},
+			{name: "trailing dot", prefix: "cp."},
+			{name: "empty label", prefix: "c..p"},
+			{name: "non-ASCII letter", prefix: "cp\u00e9"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				err := ValidateNodeNamePrefix("mycluster", tt.prefix)
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "RFC 1123")
+			})
+		}
+	})
+
+	t.Run("accepts RFC 1123 prefixes", func(t *testing.T) {
+		for _, prefix := range []string{"cp", "w", "gpu-1", "0", "a.b", "7"} {
+			require.NoError(t, ValidateNodeNamePrefix("mycluster", prefix), prefix)
+		}
+	})
+
 	t.Run("rejects cluster name that leaves no room for prefix", func(t *testing.T) {
 		err := ValidateNodeNamePrefix(strings.Repeat("a", MaxGeneratedNodeNameLength), "cp")
 		require.Error(t, err)
