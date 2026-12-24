@@ -100,10 +100,19 @@ func TestContainerRequestsDispatchAcrossAPIAliases(t *testing.T) {
 		t.Fatalf("NICo-only requested IP was lost: got %q", got)
 	}
 
-	response = performJSONRequest(t, handler, nethttp.MethodGet,
-		"/v2/org/"+dispatchTestOrgID+"/carbide/instance/"+containers.lastID, nil)
-	if response.Code != nethttp.StatusOK {
-		t.Fatalf("carbide get status = %d, body=%s", response.Code, response.Body.String())
+	for _, alias := range []string{"carbide", "nico"} {
+		response = performJSONRequest(t, handler, nethttp.MethodGet,
+			"/v2/org/"+dispatchTestOrgID+"/"+alias+"/instance/"+containers.lastID, nil)
+		if response.Code != nethttp.StatusOK {
+			t.Fatalf("%s get status = %d, body=%s", alias, response.Code, response.Body.String())
+		}
+		var instance nicosdk.Instance
+		if err := json.Unmarshal(response.Body.Bytes(), &instance); err != nil {
+			t.Fatalf("%s get: decode instance: %v", alias, err)
+		}
+		if got := instance.GetId(); got != containers.lastID {
+			t.Fatalf("%s get instance ID = %q, want %q", alias, got, containers.lastID)
+		}
 	}
 
 	response = performJSONRequest(t, handler, nethttp.MethodPatch,
