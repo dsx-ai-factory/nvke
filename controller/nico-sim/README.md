@@ -59,6 +59,9 @@ The server starts on `:18080` by default. Hit the API with the CLI:
 
 The CLI defaults (`--base-url http://localhost:18080 --org novxwn552ssc --token nico-simctl-token`) match the server defaults, so you can usually omit them during local dev.
 
+The simulator accepts `/v2/org/{org}/nico/...` from the NICo CLI. The `carbide`
+and `forge` paths access the same inventory.
+
 A web dashboard is available at `http://localhost:18080/ui/`. It shows VMs and
 containers in separate tables; VM diagnostics and console logs remain available
 from the VM table.

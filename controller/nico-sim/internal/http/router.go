@@ -67,11 +67,10 @@ func NewHandler(store *state.Store, containers ContainerService, logger *slog.Lo
 
 	mux := nethttp.NewServeMux()
 
-	// registerV2 registers a handler under both "carbide" and "forge" API
-	// names so that the NCX SDK's /v2/org/{org}/carbide/... paths are served
-	// alongside the existing /v2/org/{org}/forge/... paths.
+	// The NICo CLI uses "nico". Keep the older SDK and simulator paths
+	// on the same handlers so clients can share the simulated inventory.
 	registerV2 := func(mux *nethttp.ServeMux, method, suffix string, handler nethttp.HandlerFunc) {
-		for _, apiName := range []string{"carbide", "forge"} {
+		for _, apiName := range []string{"nico", "carbide", "forge"} {
 			mux.HandleFunc(method+" /v2/org/{org}/"+apiName+"/"+suffix, handler)
 		}
 	}
@@ -86,7 +85,7 @@ func NewHandler(store *state.Store, containers ContainerService, logger *slog.Lo
 	mux.HandleFunc("PATCH /v1/orgs/{orgId}/instances/{instanceId}", s.handlePatchInstance)
 	mux.HandleFunc("DELETE /v1/orgs/{orgId}/instances/{instanceId}", s.handleDeleteInstance)
 
-	// ── Instance CRUD ── v2 paths (carbide + forge) ──────────────────────
+	// ── Instance CRUD ── v2 paths (nico, carbide, forge) ──────────────────────
 	registerV2(mux, "GET", "instance", s.handleListInstances)
 	registerV2(mux, "GET", "instance/{instanceId}", s.handleGetInstance)
 	registerV2(mux, "POST", "instance", s.handleCreateInstance)
@@ -109,7 +108,7 @@ func NewHandler(store *state.Store, containers ContainerService, logger *slog.Lo
 	mux.HandleFunc("GET /v1/orgs/{orgId}/infiniband-partitions", s.handleListInfiniBandPartitions)
 	mux.HandleFunc("GET /v1/orgs/{orgId}/nvlink-logical-partitions", s.handleEmptyList)
 
-	// ── Static data endpoints ── v2 paths (carbide + forge) ──────────────
+	// ── Static data endpoints ── v2 paths (nico, carbide, forge) ──────────────
 	registerV2(mux, "GET", "site", s.handleListSites)
 	registerV2(mux, "GET", "site/{siteId}", s.handleGetSite)
 	registerV2(mux, "GET", "vpc", s.handleListVPCs)
@@ -125,7 +124,7 @@ func NewHandler(store *state.Store, containers ContainerService, logger *slog.Lo
 	registerV2(mux, "GET", "infiniband-partition", s.handleListInfiniBandPartitions)
 	registerV2(mux, "GET", "nvlink-logical-partition", s.handleEmptyList)
 
-	// ── Tenant endpoints ── v2 paths (carbide + forge) ───────────────────
+	// ── Tenant endpoints ── v2 paths (nico, carbide, forge) ───────────────────
 	// CAPNICo resolves its tenant ID here before creating any instance.
 	registerV2(mux, "GET", "tenant/current", s.handleGetCurrentTenant)
 	// ── Diagnostics endpoints ───────────────────────────────────────────

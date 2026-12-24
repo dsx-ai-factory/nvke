@@ -157,8 +157,16 @@ func TestHandleGetCurrentTenant(t *testing.T) {
 
 func TestHandleGetInstanceType(t *testing.T) {
 	h := newTestHandler(t)
+	for _, alias := range []string{"forge", "carbide", "nico"} {
+		t.Run(alias, func(t *testing.T) {
+			checkInstanceType(t, h, alias)
+		})
+	}
+}
 
-	rw := authedGet(t, h, "/v2/org/"+testOrgID+"/forge/instance/type/"+testInstanceTypeID)
+func checkInstanceType(t *testing.T, h nethttp.Handler, alias string) {
+	t.Helper()
+	rw := authedGet(t, h, "/v2/org/"+testOrgID+"/"+alias+"/instance/type/"+testInstanceTypeID)
 	if rw.Code != nethttp.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rw.Code, rw.Body.String())
 	}
@@ -255,6 +263,8 @@ func TestTenantAndInstanceTypeRequireAuth(t *testing.T) {
 
 	paths := []string{
 		"/v2/org/" + testOrgID + "/forge/tenant/current",
+		"/v2/org/" + testOrgID + "/nico/tenant/current",
+		"/v2/org/" + testOrgID + "/nico/instance/type/" + testInstanceTypeID,
 		"/v2/org/" + testOrgID + "/forge/instance/type/" + testInstanceTypeID,
 	}
 	for _, p := range paths {
