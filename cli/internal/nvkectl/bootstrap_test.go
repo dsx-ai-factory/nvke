@@ -6,6 +6,7 @@ package nvkectl
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -52,6 +53,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath/stackconfig"
 	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
 	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile/helmfiletest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy/nvkedeploytest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
 )
@@ -2822,8 +2824,12 @@ func TestControllerTracing(t *testing.T) {
 	assert.Equal(t, controllerdeploy.TracingConfig{}, controllerTracing(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil))))
 }
 
-func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
-	const repository = "registry.example.com/nvke/seed"
+// seedBundleRepository is where the tests' registry serves the seed bundle.
+const seedBundleRepository = "registry.example.com/nvke/seed"
+
+// pushSeedBundle returns a registry that holds a seed bundle, and the bundle's digest.
+func pushSeedBundle(t *testing.T) (*memory.Store, string) {
+	t.Helper()
 	store := memory.New()
 	archive := helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...)
 	layer, err := oras.PushBytes(t.Context(), store, helmfile.BundleMediaType, archive)
@@ -2833,16 +2839,26 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 	require.NoError(t, err)
 	pin := manifest.Digest.String()
 	require.NoError(t, store.Tag(t.Context(), manifest, pin))
+	return store, pin
+}
+
+func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
+	const repository = seedBundleRepository
+	setBootstrapEnv(t)
+	store, pin := pushSeedBundle(t)
+	otherArchive := filepath.Join(t.TempDir(), "seed.tar.gz")
+	require.NoError(t, os.WriteFile(otherArchive, []byte("another archive"), 0o600))
 
 	tests := []struct {
-		name       string
-		seed       string
-		signerKey  string
-		cosignExit string
-		dryRun     bool
-		want       string
+		name            string
+		seed            string
+		signerKey       string
+		cosignExit      string
+		allowUnsigned   string
+		dryRun          bool
+		want            string
+		managementPlane string
 	}{
-		{name: "verified bundle", seed: repository + "@" + pin, signerKey: "operator.pub", cosignExit: "0", want: "bootstrapping a site from bundles is not implemented"},
 		{name: "rejected signature", seed: repository + "@" + pin, signerKey: "operator.pub", cosignExit: "1", want: "verify signature"},
 		{name: "bundle without a digest", seed: repository, signerKey: "operator.pub", want: "NVKECTL_SEED_BUNDLE must be"},
 		{name: "bundle without a digest in a dry run", seed: repository, signerKey: "operator.pub", dryRun: true, want: "NVKECTL_SEED_BUNDLE must be"},
@@ -2850,6 +2866,13 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 		{name: "tag in a dry run", seed: repository + ":latest@" + pin, signerKey: "operator.pub", dryRun: true, want: "without a tag or digest"},
 		{name: "registry host without a dot in a dry run", seed: "registry/nvke/seed@" + pin, signerKey: "operator.pub", dryRun: true, want: "must contain a dot or a port"},
 		{name: "no signer key", seed: repository + "@" + pin, want: "NVKECTL_BUNDLE_SIGNER_KEY must name"},
+		{name: "local archive without the opt-in", seed: "file:/bundles/seed.tar.gz@" + pin, want: "set NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE=1"},
+		{name: "relative local archive in a dry run", seed: "file:seed.tar.gz@" + pin, allowUnsigned: "1", dryRun: true, want: "must be absolute"},
+		{name: "local archive with another digest", seed: "file:" + otherArchive + "@" + pin, allowUnsigned: "1", want: "local bundle digest is"},
+		{
+			name: "management-plane bundle without a seed bundle in a dry run", signerKey: "operator.pub", dryRun: true,
+			want: "NVKECTL_SEED_BUNDLE must be set", managementPlane: repository + "@" + pin,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2858,16 +2881,121 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 			t.Setenv("PATH", cosign)
 			t.Setenv("COSIGN_EXIT", tt.cosignExit)
 			t.Setenv("NVKECTL_SEED_BUNDLE", tt.seed)
+			t.Setenv("NVKECTL_MANAGEMENT_PLANE_BUNDLE", tt.managementPlane)
 			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", tt.signerKey)
+			t.Setenv("NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE", tt.allowUnsigned)
 			kind := &recordingRunner{next: fakeBootstrapRunner{}}
 			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
 				siteSpec:        writeSiteSpec(t, validSiteSpec),
 				dryRun:          tt.dryRun,
 				bootstrapRunner: kind,
+				lookPath:        runtimeOnPath,
 				openRepository:  func(string) (oras.ReadOnlyTarget, error) { return store, nil },
 			})
 			require.ErrorContains(t, err, tt.want)
 			require.Empty(t, kind.calls, "Kind ran before the bundles were fetched")
 		})
 	}
+}
+
+func TestRunBootstrapSiteChecksTheHostBeforeFetchingBundles(t *testing.T) {
+	_, pin := pushSeedBundle(t)
+	for _, tt := range []struct{ name, missingTool, want string }{
+		{"no container runtime", bootstrapengine.RuntimeCLI, "is required to bootstrap a site"},
+		{"no helmfile", "helmfile", "helmfile is required to deploy the seed bundle"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setBootstrapEnv(t)
+			t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+pin)
+			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
+			kind := &recordingRunner{next: fakeBootstrapRunner{}}
+			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
+				siteSpec:        writeSiteSpec(t, validSiteSpec),
+				bootstrapRunner: kind,
+				lookPath: func(name string) (string, error) {
+					if name == tt.missingTool {
+						return "", exec.ErrNotFound
+					}
+					return runtimeOnPath(name)
+				},
+				openRepository: func(string) (oras.ReadOnlyTarget, error) {
+					t.Fatal("the bundle was fetched before the host checks")
+					return nil, nil
+				},
+			})
+			require.ErrorContains(t, err, tt.want)
+			require.Empty(t, kind.calls, "Kind ran after a failed host check")
+		})
+	}
+}
+
+// seedKindRunner answers as fakeBootstrapRunner does and writes a kubeconfig for api when Kind exports one.
+type seedKindRunner struct{ api string }
+
+func (r seedKindRunner) Run(ctx context.Context, env map[string]string, name string, args ...string) (string, error) {
+	if i := slices.Index(args, "--kubeconfig"); name == "kind" && args[0] == "export" && i >= 0 {
+		return "", nvkedeploytest.WriteKubeconfig(args[i+1], r.api)
+	}
+	return fakeBootstrapRunner{}.Run(ctx, env, name, args...)
+}
+
+func TestRunBootstrapSiteDeploysTheSeedBundle(t *testing.T) {
+	store, pin := pushSeedBundle(t)
+	t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+pin)
+	t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
+	bootstrapSiteFromTheSeedBundle(t, store)
+}
+
+func TestRunBootstrapSiteDeploysALocalSeedBundle(t *testing.T) {
+	archive := helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...)
+	path := filepath.Join(t.TempDir(), "seed.tar.gz")
+	require.NoError(t, os.WriteFile(path, archive, 0o600))
+	t.Setenv("NVKECTL_SEED_BUNDLE", fmt.Sprintf("file:%s@sha256:%x", path, sha256.Sum256(archive)))
+	t.Setenv("NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE", "1")
+	bootstrapSiteFromTheSeedBundle(t, nil)
+}
+
+// bootstrapSiteFromTheSeedBundle runs bootstrap site with the seed bundle that the bundle variables name.
+// It checks that the bundle replaces the controller stack install. store serves a bundle from a registry.
+func bootstrapSiteFromTheSeedBundle(t *testing.T, store *memory.Store) {
+	t.Helper()
+	setBootstrapEnv(t)
+	startFakeCWEAPI(t, true)
+	tools := t.TempDir()
+	syncs := filepath.Join(tools, "syncs")
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "cosign"), []byte("#!/bin/sh\nexit 0\n"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(tools, "helmfile"), []byte("#!/bin/sh\necho \"$*\" >> \"$SYNCS\"\n"), 0o700))
+	t.Setenv("PATH", tools)
+	t.Setenv("SYNCS", syncs)
+	bundles := t.TempDir()
+	t.Setenv("TMPDIR", bundles)
+
+	kind := &recordingRunner{next: seedKindRunner{api: nvkedeploytest.ServeKubernetesAPI(t)}}
+	cwe := &recordingCWERunner{next: newFakeCWERunner(t)}
+	kubeconfigOut := filepath.Join(t.TempDir(), "nvke-site.kubeconfig")
+	err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
+		siteSpec:            writeSiteSpec(t, validSiteSpec),
+		bootstrapRunner:     kind,
+		cweRunner:           cwe,
+		kubeconfigOut:       kubeconfigOut,
+		lookPath:            runtimeOnPath,
+		dialContext:         refuseDial,
+		untaintControlPlane: skipUntaint,
+		dumpSpireEntries:    func(context.Context, string, string) (int, error) { return 1, nil },
+		encryptionKeyOut:    filepath.Join(t.TempDir(), "key.json"),
+		openRepository:      func(string) (oras.ReadOnlyTarget, error) { return store, nil },
+	})
+	require.NoError(t, err)
+
+	synced, err := os.ReadFile(syncs)
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(string(synced), "\n"), "the seed bundle is synced once")
+	require.Contains(t, string(synced), "--file helmfile.yaml sync")
+	require.False(t, cwe.saw("helm "), "the bundle replaces the controller stack install: %v", cwe.calls)
+	require.True(t, cwe.saw("readyz"), "the run waits for the controller of the bundle")
+	require.FileExists(t, kubeconfigOut, "the site cluster is created after the seed bundle is deployed")
+	require.True(t, kind.sawArgs("delete", "cluster"))
+	left, err := filepath.Glob(filepath.Join(bundles, "nvke-bundles-*"))
+	require.NoError(t, err)
+	require.Empty(t, left, "the fetched bundles are removed")
 }

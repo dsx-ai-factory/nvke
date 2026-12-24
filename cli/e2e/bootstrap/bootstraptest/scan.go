@@ -31,6 +31,8 @@ const (
 	// EnvGoTestLog names the file the Go test's own output goes to, which only
 	// a later run can search.
 	EnvGoTestLog = "NVKECTL_E2E_GO_TEST_LOG"
+	// EnvSeedBundle says the run deploys the seed bundle.
+	EnvSeedBundle = "NVKECTL_E2E_SEED_BUNDLE"
 )
 
 // clusterPollInterval is how often the run looks for the bootstrap cluster.
@@ -57,6 +59,9 @@ type SecretScan struct {
 	LogFile, DiagnosticsDir, KeyFile string
 	// Controller is the controller's Deployment name and namespace.
 	Controller string
+	// SeedBundle is true when the run deploys the seed bundle. The bundle keeps
+	// the Postgres password in its own Secret and gives the controller no OTLP headers.
+	SeedBundle bool
 	// Connect returns a client for the bootstrap cluster, and fails when it
 	// cannot be reached.
 	Connect func(ctx context.Context) (kubernetes.Interface, error)
@@ -90,6 +95,10 @@ func NewSecretScanFromEnv(opts BootstrapOptions) (*SecretScan, error) {
 	case opts.DiagnosticsDir == "":
 		return nil, fmt.Errorf("%s is set but %s is not: there is no diagnostics bundle to search", EnvKnownSecretsFile, EnvDiagnosticsDir)
 	}
+	seedBundle, err := boolEnv(EnvSeedBundle)
+	if err != nil {
+		return nil, err
+	}
 	otlp, err := NewOTLPSettings()
 	if err != nil {
 		return nil, err
@@ -102,6 +111,7 @@ func NewSecretScanFromEnv(opts BootstrapOptions) (*SecretScan, error) {
 		DiagnosticsDir: opts.DiagnosticsDir,
 		KeyFile:        opts.EncryptionKeyOut,
 		Controller:     controller,
+		SeedBundle:     seedBundle,
 		Connect:        KindCluster{Name: cluster}.Connect,
 	}, nil
 }
@@ -162,7 +172,7 @@ func (s *SecretScan) Finish(ctx context.Context, bootstrapErr error) error {
 		problems = append(problems, errors.New("the generated secrets could not be read, so the search for them proves nothing"))
 		problems = append(problems, incomplete...)
 	}
-	if passed {
+	if passed && !s.SeedBundle {
 		if err := s.verifyController(ctx, kube, connErr); err != nil {
 			problems = append(problems, err)
 		}
@@ -189,9 +199,13 @@ func (s *SecretScan) Finish(ctx context.Context, bootstrapErr error) error {
 // for each it could not, wrapping ErrNotGenerated or ErrUnreadable.
 func (s *SecretScan) learn(ctx context.Context, kube kubernetes.Interface, connErr error) []error {
 	var errs []error
+	secretName := postgresSecretName
+	if s.SeedBundle {
+		secretName = seedBundlePostgresSecretName
+	}
 	switch {
 	case connErr == nil:
-		password, err := PostgresPassword(ctx, kube)
+		password, err := PostgresPassword(ctx, kube, secretName)
 		if err != nil {
 			errs = append(errs, err)
 		} else {
