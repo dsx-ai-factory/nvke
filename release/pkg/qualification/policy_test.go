@@ -559,3 +559,27 @@ func TestShippedPolicyGoldenPathIsGB200AndGB300(t *testing.T) {
 		t.Errorf("golden-path selects %v, want %v", selected, want)
 	}
 }
+
+// Each stream's name must match its capabilities, by the rule in release/policy.yaml.
+func TestShippedPolicyNamesEachStreamFromItsCapabilities(t *testing.T) {
+	p, err := LoadPolicy("../../policy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range p.Spec.Streams {
+		c := s.Capabilities
+		parts := []string{c["provider"]}
+		if c["gpu"] != "" {
+			parts = append(parts, c["gpu"])
+		} else if c["machineType"] != "" {
+			parts = append(parts, c["machineType"])
+		}
+		parts = append(parts, c["arch"], "ubuntu", c["ubuntu"], "kube", c["kube"])
+		if c["profile"] != "" {
+			parts = append(parts, c["profile"])
+		}
+		if want := strings.Join(parts, "-"); s.Name != want {
+			t.Errorf("stream %s declares %v, so its name should be %s", s.Name, c, want)
+		}
+	}
+}
