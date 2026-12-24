@@ -43,7 +43,7 @@ nvkectl get nodepools [name ...] [flags]
 ### Options
 
 ```
-  -c, --cluster string      Filter output to node pools of the named cluster
+  -c, --cluster string      Filter output to node pools of the named cluster. Must not be empty
   -h, --help[=true|false]   help for nodepools
   -o, --output string       Output format: json or yaml (default: table)
 ```

@@ -50,6 +50,9 @@ Example — one pool, as YAML:
 			if err != nil {
 				return err
 			}
+			if cmd.Flags().Changed("cluster") && clusterName == "" {
+				return fmt.Errorf("--cluster must not be empty")
+			}
 			c, err := clientFn()
 			if err != nil {
 				return err
@@ -79,7 +82,7 @@ Example — one pool, as YAML:
 	}
 
 	cmd.Flags().StringVarP(&outputFormat, "output", "o", "", "Output format: json or yaml (default: table)")
-	cmd.Flags().StringVarP(&clusterName, "cluster", "c", "", "Filter output to node pools of the named cluster")
+	cmd.Flags().StringVarP(&clusterName, "cluster", "c", "", "Filter output to node pools of the named cluster. Must not be empty")
 	return cmd
 }
 
