@@ -513,3 +513,89 @@ kubernetesVersion: v1.30.9
 	_, _, err = SetKubernetesVersionInClusterConfiguration([]byte(input), "v1.31")
 	require.ErrorContains(t, err, "expected X.Y.Z")
 }
+
+func TestMergeOIDCIntoClusterConfiguration_DeduplicatesTrailingArgAndVolumes(t *testing.T) {
+	t.Run("v1beta4 duplicate extraArgs and extraVolumes", func(t *testing.T) {
+		input := `apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+kubernetesVersion: v1.34.0
+apiServer:
+  extraArgs:
+  - name: enable-admission-plugins
+    value: NodeRestriction
+  - name: authentication-config
+    value: /etc/kubernetes/oidc/auth-config.yaml
+  - name: audit-log-maxage
+    value: "30"
+  - name: authentication-config
+    value: /stale/second.yaml
+  extraVolumes:
+  - name: oidc-auth-config
+    hostPath: /etc/kubernetes/oidc
+    mountPath: /etc/kubernetes/oidc
+    pathType: DirectoryOrCreate
+    readOnly: true
+  - name: custom-vol
+    hostPath: /var/lib/custom
+    mountPath: /var/lib/custom
+  - name: oidc-auth-config
+    hostPath: /stale/oidc
+    mountPath: /stale/oidc
+`
+		merged, changed, err := MergeOIDCIntoClusterConfiguration([]byte(input))
+		require.NoError(t, err)
+		assert.True(t, changed, "removing trailing duplicates must report changed=true")
+
+		args := apiServerField(t, merged, "extraArgs").([]any)
+		require.Len(t, args, 3, "duplicate authentication-config must be removed while preserving unrelated args")
+		assert.Equal(t, "enable-admission-plugins", args[0].(map[string]any)["name"])
+		assert.Equal(t, "authentication-config", args[1].(map[string]any)["name"])
+		assert.Equal(t, OIDCAuthConfigPath, args[1].(map[string]any)["value"])
+		assert.Equal(t, "audit-log-maxage", args[2].(map[string]any)["name"])
+
+		vols := apiServerField(t, merged, "extraVolumes").([]any)
+		require.Len(t, vols, 2, "duplicate oidc-auth-config volume must be removed while preserving unrelated volumes")
+		assert.Equal(t, AuthConfigVolumeName, vols[0].(map[string]any)["name"])
+		assert.Equal(t, "custom-vol", vols[1].(map[string]any)["name"])
+
+		second, secondChanged, err := MergeOIDCIntoClusterConfiguration(merged)
+		require.NoError(t, err)
+		assert.False(t, secondChanged, "second call after deduplication must be idempotent")
+		assert.Equal(t, string(merged), string(second))
+	})
+
+	t.Run("v1beta3 duplicate extraVolumes", func(t *testing.T) {
+		input := `apiVersion: kubeadm.k8s.io/v1beta3
+kind: ClusterConfiguration
+kubernetesVersion: v1.31.4
+apiServer:
+  extraArgs:
+    authentication-config: /etc/kubernetes/oidc/auth-config.yaml
+  extraVolumes:
+  - name: oidc-auth-config
+    hostPath: /etc/kubernetes/oidc
+    mountPath: /etc/kubernetes/oidc
+    pathType: DirectoryOrCreate
+    readOnly: true
+  - name: custom-vol
+    hostPath: /var/lib/custom
+    mountPath: /var/lib/custom
+  - name: oidc-auth-config
+    hostPath: /stale/oidc
+    mountPath: /stale/oidc
+`
+		merged, changed, err := MergeOIDCIntoClusterConfiguration([]byte(input))
+		require.NoError(t, err)
+		assert.True(t, changed, "removing trailing v1beta3 duplicate volume must report changed=true")
+
+		vols := apiServerField(t, merged, "extraVolumes").([]any)
+		require.Len(t, vols, 2)
+		assert.Equal(t, AuthConfigVolumeName, vols[0].(map[string]any)["name"])
+		assert.Equal(t, "custom-vol", vols[1].(map[string]any)["name"])
+
+		second, secondChanged, err := MergeOIDCIntoClusterConfiguration(merged)
+		require.NoError(t, err)
+		assert.False(t, secondChanged)
+		assert.Equal(t, string(merged), string(second))
+	})
+}

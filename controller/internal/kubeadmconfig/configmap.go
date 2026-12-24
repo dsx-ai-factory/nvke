@@ -486,50 +486,75 @@ func setArgV1beta3(args map[string]string, name, value string) (map[string]strin
 	return args, true
 }
 
-// upsertArgV1beta4 sets name=value in a v1beta4 extraArgs list: it replaces a
-// same-named entry in place (so the merge is idempotent) or appends a new one.
-// Reports whether the list changed.
-func upsertArgV1beta4(args []kubeadmv1beta4.Arg, name, value string) ([]kubeadmv1beta4.Arg, bool) {
-	for i := range args {
-		if args[i].Name == name {
-			if args[i].Value == value {
-				return args, false
+// upsertNamed ensures desired appears once in items (at the first matching
+// name, or appended if absent) and drops any trailing duplicates. Reports
+// whether items changed.
+func upsertNamed[T any](items []T, desired T, nameOf func(T) string, equal func(T, T) bool) ([]T, bool) {
+	targetName := nameOf(desired)
+	firstIdx := -1
+	dupCount := 0
+	for i, item := range items {
+		if nameOf(item) == targetName {
+			if firstIdx == -1 {
+				firstIdx = i
+			} else {
+				dupCount++
 			}
-			args[i].Value = value
-			return args, true
 		}
 	}
-	return append(args, kubeadmv1beta4.Arg{Name: name, Value: value}), true
+	if firstIdx == -1 {
+		return append(items, desired), true
+	}
+	if dupCount == 0 {
+		if equal(items[firstIdx], desired) {
+			return items, false
+		}
+		items[firstIdx] = desired
+		return items, true
+	}
+	out := make([]T, 0, len(items)-dupCount)
+	for i, item := range items {
+		if i == firstIdx {
+			out = append(out, desired)
+		} else if nameOf(item) != targetName {
+			out = append(out, item)
+		}
+	}
+	return out, true
 }
 
-// upsertVolumeV1beta3 ensures desired is present in a v1beta3 extraVolumes list,
-// replacing a same-named entry so the desired fields win. Reports whether the
-// list changed.
+// upsertArgV1beta4 sets name=value in a v1beta4 extraArgs list: it replaces the
+// first matching entry in place, drops any trailing duplicates, or appends a
+// new one. Reports whether the list changed.
+func upsertArgV1beta4(args []kubeadmv1beta4.Arg, name, value string) ([]kubeadmv1beta4.Arg, bool) {
+	return upsertNamed(
+		args,
+		kubeadmv1beta4.Arg{Name: name, Value: value},
+		func(a kubeadmv1beta4.Arg) string { return a.Name },
+		func(a, b kubeadmv1beta4.Arg) bool { return a == b },
+	)
+}
+
+// upsertVolumeV1beta3 ensures desired is present once in a v1beta3 extraVolumes
+// list, replacing the first matching entry and dropping trailing duplicates.
+// Reports whether the list changed.
 func upsertVolumeV1beta3(vols []kubeadmv1beta3.HostPathMount, desired kubeadmv1beta3.HostPathMount) ([]kubeadmv1beta3.HostPathMount, bool) {
-	for i := range vols {
-		if vols[i].Name == desired.Name {
-			if vols[i] == desired {
-				return vols, false
-			}
-			vols[i] = desired
-			return vols, true
-		}
-	}
-	return append(vols, desired), true
+	return upsertNamed(
+		vols,
+		desired,
+		func(v kubeadmv1beta3.HostPathMount) string { return v.Name },
+		func(a, b kubeadmv1beta3.HostPathMount) bool { return a == b },
+	)
 }
 
 // upsertVolumeV1beta4 is upsertVolumeV1beta3 for the v1beta4 HostPathMount type.
 func upsertVolumeV1beta4(vols []kubeadmv1beta4.HostPathMount, desired kubeadmv1beta4.HostPathMount) ([]kubeadmv1beta4.HostPathMount, bool) {
-	for i := range vols {
-		if vols[i].Name == desired.Name {
-			if vols[i] == desired {
-				return vols, false
-			}
-			vols[i] = desired
-			return vols, true
-		}
-	}
-	return append(vols, desired), true
+	return upsertNamed(
+		vols,
+		desired,
+		func(v kubeadmv1beta4.HostPathMount) string { return v.Name },
+		func(a, b kubeadmv1beta4.HostPathMount) bool { return a == b },
+	)
 }
 
 // authenticationConfigVolumeV1beta4 mirrors authenticationConfigVolume() (the
