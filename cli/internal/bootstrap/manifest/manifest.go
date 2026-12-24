@@ -3,8 +3,9 @@
 
 // Package manifest holds the bootstrap manifest: the charts
 // `nvkectl bootstrap site` fetches and installs with Helm, and the images the
-// bootstrap runs. nvkectl pins each chart's version. The digests are recorded
-// for mirroring; the bootstrap does not verify them.
+// bootstrap runs. nvkectl pins each chart's version and runs each image that
+// has a digest at that digest. The chart digests are recorded for mirroring;
+// the bootstrap does not verify them.
 package manifest
 
 import (
