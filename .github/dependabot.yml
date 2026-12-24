@@ -133,10 +133,23 @@ updates:
     commit-message:
       prefix: "build"
     groups:
+      os-image-test-bases:
+        patterns:
+          - "library/ubuntu"
       docker-images:
         patterns:
           - "*"
+        exclude-patterns:
+          - "library/ubuntu"
     ignore:
+      # Keep the 24.04 and 26.04 test series separate; refresh their
+      # digests without replacing one series with the other. If apt rejects
+      # a newer base package, move the snapshot in
+      # os-image/packer/variables.pkr.hcl in the same PR.
+      - dependency-name: "library/ubuntu"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
       # registry.k8s.io images: Dependabot cannot query that registry anonymously.
       - dependency-name: "dns/k8s-dns-node-cache"
       - dependency-name: "kube-state-metrics/kube-state-metrics"
