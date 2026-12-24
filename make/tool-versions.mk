@@ -71,6 +71,10 @@ HELM_VERSION         ?= v4.2.4
 HELMFILE_VERSION ?= v1.8.4
 HELMFILE_SHA256_LINUX_ARM64 ?= 96f898a9faf236e06c5e65bf39a7f4ca727f5e911be1b28e2c2f80adabc132ed
 
+# Cosign used by the nvkectl install manifest E2E workflow on Linux ARM64.
+COSIGN_VERSION ?= v3.1.3
+COSIGN_SHA256_LINUX_ARM64 ?= c5d324e091826b0d7a78eb16fef316450b4eb9aaec045611c08ba06f5e73220a
+
 # promtool comes from the Prometheus release archive, installed on demand by
 # chart-credential-alerts-assertions.sh for both chart-check and local use.
 PROMTOOL_VERSION ?= 3.2.1
