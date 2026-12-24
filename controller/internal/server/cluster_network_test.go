@@ -279,6 +279,8 @@ func TestResolvedClusterNetworkValidateAPIEndpointDNSName(t *testing.T) {
 		{name: "name with a port", endpoint: "api.example.internal:6443", allowDNSName: true, want: "must be an IPv4 address or a DNS name"},
 		{name: "name with a scheme", endpoint: "https://api.example.internal", allowDNSName: true, want: "must be an IPv4 address or a DNS name"},
 		{name: "mistyped address", endpoint: "10.0.0.300", allowDNSName: true, want: "not a valid IPv4 address or DNS name"},
+		{name: "63-character label", endpoint: strings.Repeat("a", 63) + ".example.internal", allowDNSName: true},
+		{name: "64-character label", endpoint: strings.Repeat("a", 64) + ".example.internal", allowDNSName: true, want: "must be no more than 63 characters"},
 		{name: "localhost", endpoint: "localhost", allowDNSName: true, want: "localhost"},
 		{name: "localhost subdomain", endpoint: "api.localhost", allowDNSName: true, want: "localhost"},
 		{name: "address rules still apply", endpoint: "10.233.0.10", allowDNSName: true, want: "network.serviceCIDR"},

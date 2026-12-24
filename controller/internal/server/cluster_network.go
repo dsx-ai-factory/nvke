@@ -256,8 +256,13 @@ func validateAPIEndpointDNSName(name string) error {
 	if errs := validation.IsDNS1123Subdomain(name); len(errs) > 0 {
 		return newBadRequestErrorf("invalid control-plane endpoint %q: must be an IPv4 address or a DNS name: %s", name, strings.Join(errs, "; "))
 	}
-	// An all-numeric last label is a mistyped address, not a name.
 	labels := strings.Split(name, ".")
+	for _, label := range labels {
+		if errs := validation.IsDNS1123Label(label); len(errs) > 0 {
+			return newBadRequestErrorf("invalid control-plane endpoint %q: label %q: %s", name, label, strings.Join(errs, "; "))
+		}
+	}
+	// An all-numeric last label is a mistyped address, not a name.
 	if strings.Trim(labels[len(labels)-1], "0123456789") == "" {
 		return newBadRequestErrorf("invalid control-plane endpoint %q: not a valid IPv4 address or DNS name", name)
 	}
