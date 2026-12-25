@@ -499,7 +499,7 @@ func TestTeardownNodeWorkerPoolSkipsEtcdRemoval(t *testing.T) {
 	require.NotContains(t, activityNames, "RemoveEtcdMember")
 	require.Contains(t, activityNames, "DrainKubeNode")
 	require.Contains(t, activityNames, "DeleteKubeNode")
-	require.True(t, drainInput.ForceDrainOnFailure, "worker drains must preserve force-delete fallback")
+	require.False(t, drainInput.ForceDrainOnFailure, "worker drains must not force-delete pods by default")
 }
 
 func TestTeardownNodeDeletesInfrastructureBeforeKubeNode(t *testing.T) {
@@ -900,6 +900,7 @@ func TestNodeDeletionStopsOnCleanupFailureWithoutForceUnreachable(t *testing.T) 
 	for _, test := range []struct {
 		name              string
 		opts              workflowEnvOpts
+		workerNodePool    bool
 		wantError         string
 		wantDrainAttempts int
 	}{
@@ -910,14 +911,21 @@ func TestNodeDeletionStopsOnCleanupFailureWithoutForceUnreachable(t *testing.T) 
 			wantDrainAttempts: 1,
 		},
 		{
-			name:              "drain fails with a non-retryable error",
+			name:              "worker drain fails with a non-retryable error",
+			workerNodePool:    true,
+			opts:              workflowEnvOpts{drainErr: temporal.NewNonRetryableApplicationError("node not found in database", "db.ErrNotFound", nil)},
+			wantError:         "node not found in database",
+			wantDrainAttempts: 1,
+		},
+		{
+			name:              "control-plane drain fails with a non-retryable error",
 			opts:              workflowEnvOpts{drainErr: temporal.NewNonRetryableApplicationError("node not found in database", "db.ErrNotFound", nil)},
 			wantError:         "node not found in database",
 			wantDrainAttempts: 1,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			database, res := setupTestDB(t, seedOpts{clusterProvisioned: true, cpNodeJoined: true})
+			database, res := setupTestDB(t, seedOpts{clusterProvisioned: true, cpNodeJoined: true, workerNodePool: test.workerNodePool})
 			env, _ := setupWorkflowEnv(t, database, test.opts)
 			var activityNames []string
 			env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
@@ -974,7 +982,6 @@ func TestTeardownNodeDrainRetryBudget(t *testing.T) {
 		forceUnreachable bool
 		wantDrains       int
 		wantForceDrain   bool
-		wantError        string
 	}{
 		{
 			name:       "control-plane drain retries until the PodDisruptionBudget allows the eviction",
@@ -987,11 +994,16 @@ func TestTeardownNodeDrainRetryBudget(t *testing.T) {
 			wantForceDrain:   true,
 		},
 		{
-			name:           "worker drain gives up and the teardown fails",
+			name:           "worker drain retries until the PodDisruptionBudget allows the eviction",
 			workerNodePool: true,
-			wantDrains:     forceDrainMaxAttempts,
-			wantForceDrain: true,
-			wantError:      "failed to drain node",
+			wantDrains:     blockedDrains + 1,
+		},
+		{
+			name:             "force-unreachable worker drain gives up and the teardown continues",
+			workerNodePool:   true,
+			forceUnreachable: true,
+			wantDrains:       forceDrainMaxAttempts,
+			wantForceDrain:   true,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1022,11 +1034,7 @@ func TestTeardownNodeDrainRetryBudget(t *testing.T) {
 			})
 
 			require.True(t, env.IsWorkflowCompleted())
-			if test.wantError != "" {
-				require.ErrorContains(t, env.GetWorkflowError(), test.wantError)
-			} else {
-				require.NoError(t, env.GetWorkflowError())
-			}
+			require.NoError(t, env.GetWorkflowError())
 			require.Len(t, drainInputs, test.wantDrains)
 			for _, input := range drainInputs {
 				require.Equal(t, test.wantForceDrain, input.ForceDrainOnFailure)
