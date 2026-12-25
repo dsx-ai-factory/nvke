@@ -166,12 +166,13 @@ Deleting a worker node removes it from the cluster and returns the machine to NI
      -d '{"machineHealthIssue": {"category": "Hardware", "summary": "Node reports 7 of 8 GPUs"}}'
    ```
 
-   If the node no longer responds, add `"forceUnreachable": true` to the body so that NVKE tolerates failures while it shuts the node down.
+   If the node no longer responds, include `"forceUnreachable": true` in the initial delete request. Repeating the request with this option after deletion starts does not change the drain in progress.
 
-Before it removes a worker, NVKE cordons the node and evicts its pods through the Kubernetes eviction API, which honors PodDisruptionBudgets. NVKE also evicts pods that have no controller. It does not evict DaemonSet pods, static pods, or pods in the phase `Succeeded` or `Failed`. Each pod stops in its own termination grace period. NVKE deletes all pods on the node with no grace period if one of these is true:
+Before it removes a worker, NVKE cordons the node and evicts its pods through the Kubernetes eviction API, which honors PodDisruptionBudgets. NVKE also evicts pods that have no controller. It does not evict DaemonSet pods, static pods, or pods in the phase `Succeeded` or `Failed`. Each pod stops in its own termination grace period.
 
-- A pod that NVKE must evict is still on the node 100 seconds after the evictions start.
-- The eviction of the pods stops because of an error.
+If a PodDisruptionBudget blocks eviction or the drain encounters another retryable error, NVKE retries without a time limit. The 100-second timeout ends one attempt. Between attempts, the node's `deleting` condition reports the last error. For steps to unblock a drain, see [Troubleshoot](../operate/troubleshoot.md#a-node-removal-does-not-complete).
+
+With `"forceUnreachable": true`, NVKE still tries to evict pods first. If eviction fails or times out, NVKE deletes all pods on the worker with no grace period, including pods that a PodDisruptionBudget protects.
 
 Schedule the delete when the customer's disruption policy allows it.
 
