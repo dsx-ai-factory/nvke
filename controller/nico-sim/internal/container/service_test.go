@@ -185,7 +185,7 @@ func TestUnit_CreateInstanceUsesDefaultSnapshotter(t *testing.T) {
 	inspect := `[{"Config":{"Labels":{"nvidia.com/nico-containers.instance-id":"instance","nvidia.com/nico-containers.site-id":"site","nvidia.com/nico-containers.vpc-id":"vpc","nvidia.com/nico-containers.instance-type-id":"instance-type","nvidia.com/nico-containers.tenant-id":"tenant","nvidia.com/nico-containers.spire-attestation-method":"tpm"}},"State":{"Running":true},"NetworkSettings":{"Networks":{"kind":{"IPAddress":"192.0.2.10"}}}}]`
 	fakeDocker := fmt.Sprintf(`#!/bin/sh
 case "$1" in
-  create) printf '%%s\n' "$@" > '%s'; printf 'container' ;;
+  create) printf '%%s\n' "$@" > "$(dirname "$0")/create-args"; printf 'container' ;;
   inspect) printf '%%s' '%s' ;;
   exec)
     case "$5" in
@@ -194,7 +194,7 @@ case "$1" in
     cat >/dev/null
     ;;
 esac
-`, createArgs, inspect, systemdControlSocketPath)
+`, inspect, systemdControlSocketPath)
 	require.NoError(t, os.WriteFile(docker, []byte(fakeDocker), 0o755))
 	service, err := New(Config{
 		OrgID: "org", TenantID: "tenant", SiteID: "site", VPCID: "vpc", SubnetID: "subnet",
