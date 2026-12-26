@@ -40,6 +40,7 @@ var _ = Describe("NVKEControlPlane Controller", func() {
 						Name:      resourceName,
 						Namespace: "default",
 					},
+					Spec: validSpec(),
 				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
 			}
