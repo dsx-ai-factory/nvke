@@ -18,6 +18,7 @@ import (
 
 	nvkeproto "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 
+	"github.com/dsx-ai-factory/nvke/controller/internal/agent"
 	"github.com/dsx-ai-factory/nvke/controller/internal/agent/agenttest"
 	"github.com/dsx-ai-factory/nvke/controller/internal/config"
 	"github.com/dsx-ai-factory/nvke/controller/internal/db"
@@ -246,4 +247,16 @@ func TestCAPIMachineDeletionReservesTeardownEvenBeforeJoin(t *testing.T) {
 			require.Error(t, beginFenceOwner(t, a, store, owner))
 		})
 	}
+}
+
+func TestKubeadmReset_NoAddressIsNoOp(t *testing.T) {
+	store := preJoinCleanupStore()
+	resetAgent := &cleanupAgent{resetError: agent.ErrNoAddress}
+	a := activities.NewActivities(config.Config{}, store, nil, resetAgent, "", nil, "")
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	env.RegisterActivity(a.KubeadmReset)
+
+	_, err := env.ExecuteActivity(a.KubeadmReset, activities.KubeadmResetInput{NodeID: store.nodes[1].ID})
+	require.NoError(t, err)
 }

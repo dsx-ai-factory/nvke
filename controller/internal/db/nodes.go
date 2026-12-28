@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"time"
 
 	"github.com/google/uuid"
@@ -406,12 +405,6 @@ type NodeQueries interface {
 	UpdateNodeCertificateInspection(ctx context.Context, node *Node) error
 	DeleteNode(ctx context.Context, id uuid.UUID) error
 
-	// TryAcquireNodeProvisioningLock tries to acquire a transaction-level advisory lock for a specific node.
-	// This lock should be held during node provisioning operations to prevent race conditions
-	// between the auto-provisioner and provision workflows.
-	// It will return false if the lock is already held.
-	TryAcquireNodeProvisioningLock(ctx context.Context, nodeID uuid.UUID) (bool, error)
-
 	// ListNodesEligibleForRecycling returns nodes from deprecated NodeSets that haven't yet been
 	// marked for recycling. Results are ordered by node creation time (oldest first) so that
 	// older nodes are recycled before newer ones.
@@ -683,28 +676,6 @@ func (q *queriesImpl) ListTeleportRegisteredNodes(ctx context.Context, siteID uu
 
 	err := query.Scan(ctx)
 	return nodes, err
-}
-
-// nodeProvisioningLockKey generates a consistent lock key for a node.
-// We use a hash of the UUID to convert it to an int64 for PostgreSQL advisory locks.
-func nodeProvisioningLockKey(nodeID uuid.UUID) int64 {
-	h := fnv.New64a()
-	h.Write(nodeID[:])
-	return int64(h.Sum64()) //nolint:gosec // Intentional overflow to use full int64 range for advisory locks
-}
-
-func (q *queriesImpl) TryAcquireNodeProvisioningLock(ctx context.Context, nodeID uuid.UUID) (bool, error) {
-	lockKey := nodeProvisioningLockKey(nodeID)
-
-	// Use pg_try_advisory_xact_lock which returns true if the lock was acquired, false if it was not.
-	// It automatically releases the lock at transaction end.
-	var acquired bool
-	err := q.db.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(?)", lockKey).Scan(&acquired)
-	if err != nil {
-		return false, fmt.Errorf("failed to try to acquire advisory lock for node %s: %w", nodeID, err)
-	}
-
-	return acquired, nil
 }
 
 // ListNodesEligibleForRecycling returns nodes from deprecated NodeSets that haven't yet been
