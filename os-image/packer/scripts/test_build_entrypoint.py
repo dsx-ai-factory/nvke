@@ -31,6 +31,7 @@ class BuildEntrypointTest(unittest.TestCase):
         make_dir.mkdir()
         shutil.copy(REPO_ROOT / "make/tool-versions.mk", make_dir)
         self.env = os.environ.copy()
+        self.env.pop("CLOUD_INIT_DATASOURCE_FILE", None)
         # os-image-artifact.yml exports UBUNTU_SOURCE; each test sets its own.
         for name in ("UBUNTU_SNAPSHOT", "UBUNTU_SNAPSHOT_BASE_URL", "UBUNTU_SOURCE"):
             self.env.pop(name, None)
@@ -265,6 +266,21 @@ Path(os.environ['PACKER_ARGS']).write_text(json.dumps(sys.argv[1:]))
         result = self.make("check-deps", "NKE_PACKAGE_BUILDER=invalid")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("NKE_PACKAGE_BUILDER", result.stderr)
+
+    def test_datasource_is_only_staged_when_requested(self):
+        script = self.packer_dir / "scripts/fetch-artifacts.sh"
+        script.write_text("#!/bin/sh\nexit 0\n")
+        script.chmod(0o755)
+        source = self.root / "site policy.cfg"
+        staged = self.packer_dir / "artifacts/99-site-datasource.cfg"
+        args = ("prepare-artifacts", "-o", "preflight")
+        source.write_text("datasource_list: [ NoCloud, Ec2 ]\n")
+        result = self.make(*args, f"CLOUD_INIT_DATASOURCE_FILE={source}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(staged.read_bytes(), source.read_bytes())
+        result = self.make(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(staged.exists())
 
     def test_make_exports_optional_imds_input_to_artifact_preparation(self):
         script = self.packer_dir / "scripts/fetch-artifacts.sh"

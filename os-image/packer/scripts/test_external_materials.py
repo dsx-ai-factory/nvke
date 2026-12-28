@@ -150,7 +150,8 @@ class ComposeImageInputsTest(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def run_compose(self, output: Path, umask: int = -1, architecture: str = "amd64", version: str | None = VERSION):
+    def run_compose(self, output: Path, umask: int = -1, architecture: str = "amd64", version: str | None = VERSION,
+                    datasource: Path | None = None):
         arguments = [
             sys.executable,
             str(SCRIPTS / "compose-image-inputs.py"),
@@ -160,6 +161,8 @@ class ComposeImageInputsTest(unittest.TestCase):
             "--output", str(output),
             "--source-date-epoch", str(EPOCH),
         ]
+        if datasource is not None:
+            arguments += ["--cloud-init-datasource-file", str(datasource)]
         if version is not None:
             arguments += ["--version", version]
         # Only the stubs, so a real tool on the host never masks a missing one.
@@ -169,6 +172,7 @@ class ComposeImageInputsTest(unittest.TestCase):
 
     def arguments(self, output: Path) -> SimpleNamespace:
         return SimpleNamespace(architecture="amd64", materials_dir=self.materials, source_files_dir=self.source_files,
+                               cloud_init_datasource_file=None,
                                output=output, source_date_epoch=EPOCH, version=VERSION)
 
     def assert_published(self, output: Path, agent: bytes, architecture: str = "amd64") -> None:
@@ -220,6 +224,15 @@ class ComposeImageInputsTest(unittest.TestCase):
                 with self.subTest(name=name):
                     self.assertEqual(archive.getmember(name).mode, mode)
                     self.assertEqual(archive.extractfile(name).read(), (self.source_files / name).read_bytes())
+
+    def test_optional_datasource_file(self):
+        policy = self.root / "site policy.cfg"
+        policy.write_text("datasource_list: [ NoCloud, Ec2 ]\n")
+        output = self.root / "site.tar"
+        result = self.run_compose(output, datasource=policy)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with tarfile.open(output) as archive:
+            self.assertEqual(archive.extractfile("99-site-datasource.cfg").read(), policy.read_bytes())
 
     def test_directory_modes_are_independent_of_umask(self):
         outputs = [self.root / "permissive.tar", self.root / "restrictive.tar"]
