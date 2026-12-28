@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -277,6 +278,9 @@ const (
 	bundleSignerKeyEnv       = "NVKECTL_BUNDLE_SIGNER_KEY" // Path of the Cosign public key.
 )
 
+// capnicoComponent is the seed bundle component that installs CAPNICo, the NICo infrastructure provider.
+const capnicoComponent = "capnico"
+
 // selectedBundles returns the bundles that the bundle variables name.
 // It is a placeholder until nvkectl reads an install manifest. The variables are subject to change.
 func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
@@ -385,9 +389,6 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	if err != nil {
 		return err
 	}
-	if _, ok := selected[installmanifest.SeedBundle]; ok && inv.IsNico() {
-		return fmt.Errorf("%s cannot be set with infra.provider %s: a seed bundle does not install the NICo provider", seedBundleEnv, sitespec.ProviderNico)
-	}
 	fetcher := installmanifest.BundleFetcher{OpenRepository: opts.openRepository, Policy: installmanifest.SignerPolicy{PublicKey: os.Getenv(bundleSignerKeyEnv)}}
 	if fetcher.OpenRepository == nil {
 		fetcher.OpenRepository = deploypath.Registries(nil)
@@ -454,6 +455,9 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 				logger.Warn("could not remove the fetched bundles", "err", removeErr)
 			}
 		}()
+		if inv.IsNico() && !slices.Contains(bundles[installmanifest.SeedBundle].Components, capnicoComponent) {
+			return fmt.Errorf("the seed bundle has no %q component, which infra.provider %s requires", capnicoComponent, sitespec.ProviderNico)
+		}
 	}
 
 	engine := bootstrapengine.New(opts.bootstrapRunner, logger)

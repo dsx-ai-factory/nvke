@@ -2829,8 +2829,14 @@ const seedBundleRepository = "registry.example.com/nvke/seed"
 // pushSeedBundle returns a registry that holds a seed bundle, and the bundle's digest.
 func pushSeedBundle(t *testing.T) (*memory.Store, string) {
 	t.Helper()
+	return pushSeedBundleOf(t, helmfiletest.BundleMembers("chart"))
+}
+
+// pushSeedBundleOf returns a registry that holds a seed bundle made of members, and the bundle's digest.
+func pushSeedBundleOf(t *testing.T, members []helmfiletest.TarMember) (*memory.Store, string) {
+	t.Helper()
 	store := memory.New()
-	archive := helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...)
+	archive := helmfiletest.BundleArchive(t, members...)
 	layer, err := oras.PushBytes(t.Context(), store, helmfile.BundleMediaType, archive)
 	require.NoError(t, err)
 	manifest, err := oras.PackManifest(t.Context(), store, oras.PackManifestVersion1_1, "application/vnd.nvke.install.v1",
@@ -2854,7 +2860,6 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 		dryRun          bool
 		want            string
 		managementPlane string
-		siteSpec        func(*testing.T) string
 	}{
 		{name: "rejected signature", seed: repository + "@" + pin, signerKey: "operator.pub", cosignExit: "1", want: "verify signature"},
 		{name: "bundle without a digest", seed: repository, signerKey: "operator.pub", want: "NVKECTL_SEED_BUNDLE must be"},
@@ -2863,10 +2868,6 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 		{name: "tag in a dry run", seed: repository + ":latest@" + pin, signerKey: "operator.pub", dryRun: true, want: "without a tag or digest"},
 		{name: "registry host without a dot in a dry run", seed: "registry/nvke/seed@" + pin, signerKey: "operator.pub", dryRun: true, want: "must contain a dot or a port"},
 		{name: "no signer key", seed: repository + "@" + pin, want: "NVKECTL_BUNDLE_SIGNER_KEY must name"},
-		{
-			name: "NICo site spec in a dry run", seed: repository + "@" + pin, signerKey: "operator.pub", dryRun: true,
-			want: "NVKECTL_SEED_BUNDLE cannot be set with infra.provider nico", siteSpec: nicoSiteSpecFile,
-		},
 		{
 			name: "management-plane bundle without a seed bundle in a dry run", signerKey: "operator.pub", dryRun: true,
 			want: "NVKECTL_SEED_BUNDLE must be set", managementPlane: repository + "@" + pin,
@@ -2882,12 +2883,8 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 			t.Setenv("NVKECTL_MANAGEMENT_PLANE_BUNDLE", tt.managementPlane)
 			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", tt.signerKey)
 			kind := &recordingRunner{next: fakeBootstrapRunner{}}
-			siteSpec := writeSiteSpec(t, validSiteSpec)
-			if tt.siteSpec != nil {
-				siteSpec = tt.siteSpec(t)
-			}
 			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
-				siteSpec:        siteSpec,
+				siteSpec:        writeSiteSpec(t, validSiteSpec),
 				dryRun:          tt.dryRun,
 				bootstrapRunner: kind,
 				lookPath:        runtimeOnPath,
@@ -2895,6 +2892,44 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 			})
 			require.ErrorContains(t, err, tt.want)
 			require.Empty(t, kind.calls, "Kind ran before the bundles were fetched")
+		})
+	}
+}
+
+func TestRunBootstrapSiteRequiresCAPNICoInTheSeedBundleOfANICoSite(t *testing.T) {
+	withoutCAPNICo := helmfiletest.BundleMembers("chart")
+	withCAPNICo := slices.Clone(withoutCAPNICo)
+	withCAPNICo[0].Data += "  - name: capnico\n    namespace: capnico-system\n    chart: ./charts/postgres.tgz\n"
+	for _, tt := range []struct {
+		name    string
+		members []helmfiletest.TarMember
+		want    string
+		kindRan bool
+	}{
+		{"bundle without CAPNICo", withoutCAPNICo, `the seed bundle has no "capnico" component, which infra.provider nico requires`, false},
+		// The run passes the check and stops at the cluster that an earlier run left.
+		{"bundle with CAPNICo", withCAPNICo, "from an earlier run is still running", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setBootstrapEnv(t)
+			store, pin := pushSeedBundleOf(t, tt.members)
+			cosign := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(cosign, "cosign"), []byte("#!/bin/sh\nexit 0\n"), 0o700))
+			t.Setenv("PATH", cosign)
+			t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+pin)
+			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
+			kind := &recordingRunner{next: leftoverKindRunner{}}
+			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
+				siteSpec:         nicoSiteSpecFile(t),
+				bootstrapRunner:  kind,
+				cweRunner:        newFakeCWERunner(t),
+				encryptionKeyOut: filepath.Join(t.TempDir(), "key.json"),
+				lookPath:         runtimeOnPath,
+				dialContext:      refuseDial,
+				openRepository:   func(string) (oras.ReadOnlyTarget, error) { return store, nil },
+			})
+			require.ErrorContains(t, err, tt.want)
+			require.Equal(t, tt.kindRan, len(kind.calls) > 0, "Kind runs only after the seed bundle passed the check")
 		})
 	}
 }

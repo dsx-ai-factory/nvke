@@ -72,10 +72,12 @@ type SignerPolicy struct {
 // FetchedBundle is a bundle that was downloaded, checked and unpacked into Directory.
 // The remove function that FetchBundles returns deletes the directory.
 // Verified is false for an unsigned local archive.
+// Components names what the bundle installs. A Helmfile bundle lists its release names.
 type FetchedBundle struct {
 	Directory      string
 	Verified       bool
 	DeploymentTool DeploymentTool
+	Components     []string
 }
 
 // selectedBundle is one bundle on its way through FetchBundles.
@@ -280,13 +282,14 @@ func (f BundleFetcher) verifyAndUnpack(ctx context.Context, root string, b selec
 		}
 	}
 	dir := filepath.Join(root, string(b.bundleType))
-	if err := b.tool.Unpack(ctx, b.archive, dir); err != nil {
+	components, err := b.tool.Unpack(ctx, b.archive, dir)
+	if err != nil {
 		return FetchedBundle{}, err
 	}
 	if !signed {
 		fmt.Fprintf(diagnostics, "%s bundle %s is unsigned; install is unverified\n", b.bundleType, d.Digest)
 	}
-	return FetchedBundle{Directory: dir, Verified: signed, DeploymentTool: d.DeploymentTool}, nil
+	return FetchedBundle{Directory: dir, Verified: signed, DeploymentTool: d.DeploymentTool, Components: components}, nil
 }
 
 // emptyTrustedRoot is a Sigstore trusted root with no CA and no transparency log.

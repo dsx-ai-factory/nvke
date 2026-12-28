@@ -23,8 +23,8 @@ const Helmfile DeploymentTool = "helmfile"
 type DeploymentToolFuncs struct {
 	// BundleMediaType is the OCI layer media type of the tool's bundle archive.
 	BundleMediaType string
-	// Unpack checks archive and extracts it into the new directory dir.
-	Unpack func(ctx context.Context, archive []byte, dir string) error
+	// Unpack checks archive, extracts it into the new directory dir and returns the names of the bundle's components.
+	Unpack func(ctx context.Context, archive []byte, dir string) (components []string, err error)
 	// Deploy deploys the unpacked bundle in dir on the cluster selected by kubeconfig.
 	Deploy func(ctx context.Context, dir, kubeconfig string, diagnostics io.Writer) error
 }

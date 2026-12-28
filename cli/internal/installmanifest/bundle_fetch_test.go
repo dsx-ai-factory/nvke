@@ -94,6 +94,7 @@ func TestFetchManagementPlaneOnly(t *testing.T) {
 	managementPlane := fetched[installmanifest.ManagementPlaneBundle]
 	require.False(t, managementPlane.Verified)
 	require.Equal(t, installmanifest.Helmfile, managementPlane.DeploymentTool)
+	require.Equal(t, []string{"postgres"}, managementPlane.Components)
 	require.FileExists(t, filepath.Join(managementPlane.Directory, helmfile.Entrypoint))
 	require.NoDirExists(t, filepath.Join(filepath.Dir(managementPlane.Directory), "seed"))
 	require.NoError(t, remove())
