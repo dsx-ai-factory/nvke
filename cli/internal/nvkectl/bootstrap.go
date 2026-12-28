@@ -121,9 +121,7 @@ type bootstrapSiteOptions struct {
 	// client built from the cluster's kubeconfig; tests replace it.
 	untaintControlPlane func(ctx context.Context, kubeconfigPath string, logger *slog.Logger) ([]string, error)
 
-	// lookPath resolves the container runtime binary. Nil uses exec.LookPath;
-	// tests substitute it so they do not require a real nerdctl installation,
-	// the same seam bootstrapRunner and cweRunner provide for the commands.
+	// lookPath finds the host binaries the command requires. Nil uses exec.LookPath; tests replace it.
 	lookPath func(string) (string, error)
 
 	// dialContext is how the pre-create probe reaches each site spec host.
@@ -387,6 +385,9 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	if err != nil {
 		return err
 	}
+	if _, ok := selected[installmanifest.SeedBundle]; ok && inv.IsNico() {
+		return fmt.Errorf("%s cannot be set with infra.provider %s: a seed bundle does not install the NICo provider", seedBundleEnv, sitespec.ProviderNico)
+	}
 	fetcher := installmanifest.BundleFetcher{OpenRepository: opts.openRepository, Policy: installmanifest.SignerPolicy{PublicKey: os.Getenv(bundleSignerKeyEnv)}}
 	if fetcher.OpenRepository == nil {
 		fetcher.OpenRepository = deploypath.Registries(nil)
@@ -411,7 +412,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		return err
 	}
 	if _, ok := selected[installmanifest.SeedBundle]; ok {
-		if err := requireHelmfile(opts.lookPath); err != nil {
+		if err := requireBundleTools(opts.lookPath); err != nil {
 			return err
 		}
 	}
@@ -1429,14 +1430,19 @@ func requireContainerRuntime(lookPath func(string) (string, error)) error {
 	return nil
 }
 
-// requireHelmfile reports a missing helmfile before the Kind cluster exists.
-// The seed bundle deploy runs helmfile once the cluster is up.
-func requireHelmfile(lookPath func(string) (string, error)) error {
+// requireBundleTools reports a missing cosign or helmfile before the bundles are fetched.
+// The fetch verifies each signature with cosign. The seed bundle deploy runs helmfile.
+func requireBundleTools(lookPath func(string) (string, error)) error {
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
-	if _, err := lookPath("helmfile"); err != nil {
-		return fmt.Errorf("helmfile is required to deploy the seed bundle but was not found on PATH: %w", err)
+	for _, tool := range []struct{ name, use string }{
+		{"cosign", "verify the bundle signatures"},
+		{"helmfile", "deploy the seed bundle"},
+	} {
+		if _, err := lookPath(tool.name); err != nil {
+			return fmt.Errorf("%s is required to %s but was not found on PATH: %w", tool.name, tool.use, err)
+		}
 	}
 	return nil
 }

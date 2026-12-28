@@ -2854,6 +2854,7 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 		dryRun          bool
 		want            string
 		managementPlane string
+		siteSpec        func(*testing.T) string
 	}{
 		{name: "rejected signature", seed: repository + "@" + pin, signerKey: "operator.pub", cosignExit: "1", want: "verify signature"},
 		{name: "bundle without a digest", seed: repository, signerKey: "operator.pub", want: "NVKECTL_SEED_BUNDLE must be"},
@@ -2862,6 +2863,10 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 		{name: "tag in a dry run", seed: repository + ":latest@" + pin, signerKey: "operator.pub", dryRun: true, want: "without a tag or digest"},
 		{name: "registry host without a dot in a dry run", seed: "registry/nvke/seed@" + pin, signerKey: "operator.pub", dryRun: true, want: "must contain a dot or a port"},
 		{name: "no signer key", seed: repository + "@" + pin, want: "NVKECTL_BUNDLE_SIGNER_KEY must name"},
+		{
+			name: "NICo site spec in a dry run", seed: repository + "@" + pin, signerKey: "operator.pub", dryRun: true,
+			want: "NVKECTL_SEED_BUNDLE cannot be set with infra.provider nico", siteSpec: nicoSiteSpecFile,
+		},
 		{
 			name: "management-plane bundle without a seed bundle in a dry run", signerKey: "operator.pub", dryRun: true,
 			want: "NVKECTL_SEED_BUNDLE must be set", managementPlane: repository + "@" + pin,
@@ -2877,8 +2882,12 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 			t.Setenv("NVKECTL_MANAGEMENT_PLANE_BUNDLE", tt.managementPlane)
 			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", tt.signerKey)
 			kind := &recordingRunner{next: fakeBootstrapRunner{}}
+			siteSpec := writeSiteSpec(t, validSiteSpec)
+			if tt.siteSpec != nil {
+				siteSpec = tt.siteSpec(t)
+			}
 			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
-				siteSpec:        writeSiteSpec(t, validSiteSpec),
+				siteSpec:        siteSpec,
 				dryRun:          tt.dryRun,
 				bootstrapRunner: kind,
 				lookPath:        runtimeOnPath,
@@ -2894,6 +2903,7 @@ func TestRunBootstrapSiteChecksTheHostBeforeFetchingBundles(t *testing.T) {
 	_, pin := pushSeedBundle(t)
 	for _, tt := range []struct{ name, missingTool, want string }{
 		{"no container runtime", bootstrapengine.RuntimeCLI, "is required to bootstrap a site"},
+		{"no cosign", "cosign", "cosign is required to verify the bundle signatures"},
 		{"no helmfile", "helmfile", "helmfile is required to deploy the seed bundle"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
