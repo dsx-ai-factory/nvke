@@ -17,6 +17,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath/stackconfig"
+	"github.com/dsx-ai-factory/nvke/cli/schemas/v1alpha1"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
 )
 
@@ -2043,4 +2044,114 @@ func TestNicoVIPWarning_LoadBalancer(t *testing.T) {
 			}
 		})
 	}
+}
+
+// decodeManagementPlane reads a management plane document, with change applied to the example.
+func decodeManagementPlane(t *testing.T, old, replacement string) v1alpha1.ManagementPlane {
+	t.Helper()
+	example, err := os.ReadFile("../../../examples/management-plane.yaml")
+	require.NoError(t, err)
+	document := strings.Replace(string(example), old, replacement, 1)
+	if old != "" {
+		require.NotEqual(t, string(example), document, "the example no longer holds %q", old)
+	}
+	plane, err := v1alpha1.DecodeManagementPlane([]byte(document))
+	require.NoError(t, err)
+	return plane
+}
+
+func TestFromManagementPlane(t *testing.T) {
+	cert, key, _ := spireCAFiles(t)
+	t.Setenv(EnvSpireCACertFile, cert)
+	t.Setenv(EnvSpireCAKeyFile, key)
+	// A site spec file takes its name from this variable. A management plane does not.
+	t.Setenv("CLUSTER_NAME", "from-the-environment")
+	path := filepath.Join(t.TempDir(), "management-plane.yaml")
+
+	inv, err := FromManagementPlane(decodeManagementPlane(t, "", ""), ProviderProvisioned, path)
+	require.NoError(t, err)
+	require.Equal(t, "local-site", inv.ClusterName)
+	require.Equal(t, ProviderProvisioned, inv.Infra.Provider)
+	require.Len(t, inv.Cluster.Nodes, 3)
+	require.Len(t, inv.Cluster.TPMEKThumbprints(), 3)
+	require.Equal(t, "172.26.1.1", inv.Cluster.ControlPlaneEndpoint())
+	require.Equal(t, DefaultNodeAgentPort, inv.Cluster.NodeAgentPort)
+	require.True(t, inv.Spire.UpstreamCA)
+	require.Equal(t, cert, inv.Spire.CACertFile)
+	require.Equal(t, filepath.Join(filepath.Dir(path), "releases"), inv.ResolvePath("releases"))
+
+	for _, tc := range []struct{ name, port string }{
+		{"node agent port written as a number", "15006"},
+		{"node agent port written as a string", `"15006"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plane := decodeManagementPlane(t, "    podCidr:", "    nodeAgentPort: "+tc.port+"\n    podCidr:")
+			inv, err := FromManagementPlane(plane, ProviderProvisioned, path)
+			require.NoError(t, err)
+			require.Equal(t, "15006", inv.Cluster.NodeAgentPort)
+		})
+	}
+
+	t.Run("a document that the site spec checks reject", func(t *testing.T) {
+		plane := decodeManagementPlane(t, "podCidr: 10.244.0.0/16", "podCidr: 10.96.0.0/12")
+		_, err := FromManagementPlane(plane, ProviderProvisioned, path)
+		require.ErrorContains(t, err, "management plane file "+path)
+		require.ErrorContains(t, err, pathPodCidr)
+	})
+}
+
+func TestFromManagementPlaneWithNico(t *testing.T) {
+	t.Setenv(NicoEnableEnv, "1")
+	nico := `  infra:
+    nico:
+      orgID: example-org
+      releases: releases
+      remote:
+        endpoint: https://nico.example
+        siteID: 00000000-0000-0000-0000-000000000001
+        vpcID: 00000000-0000-0000-0000-000000000002
+      controlPlane:
+        count: 3
+        instanceTypePreference: [00000000-0000-0000-0000-000000000003]
+        vpcPrefixIDs: [00000000-0000-0000-0000-000000000004]
+        sshKeyGroupIDs: [00000000-0000-0000-0000-000000000005]
+        release: example-os-profile
+  spire:
+    externalAddress: 192.0.2.10
+  installManifestRef:`
+	example, err := os.ReadFile("../../../examples/management-plane.yaml")
+	require.NoError(t, err)
+	head, tail, found := strings.Cut(string(example), "    nodes:\n")
+	require.True(t, found)
+	_, tail, found = strings.Cut(tail, "    k8sVersion:")
+	require.True(t, found)
+	document := head + "    k8sVersion:" + tail
+	spire := document[strings.Index(document, "  spire:\n"):strings.Index(document, "  installManifestRef:")]
+	document = strings.Replace(document, spire+"  installManifestRef:", nico, 1)
+	plane, err := v1alpha1.DecodeManagementPlane([]byte(document))
+	require.NoError(t, err)
+
+	inv, err := FromManagementPlane(plane, ProviderNico, filepath.Join(t.TempDir(), "management-plane.yaml"))
+	require.NoError(t, err)
+	require.True(t, inv.IsNico())
+	want := &NicoInfra{
+		OrgID:  "example-org",
+		Remote: validNico().Remote,
+		ControlPlane: NicoControlPlane{
+			Count: 3,
+			NicoControlPlaneProviderCreate: api.NicoControlPlaneProviderCreate{
+				InstanceTypePreference: []openapi_types.UUID{uid(3)},
+				VpcPrefixIDs:           []openapi_types.UUID{uid(4)},
+				SSHKeyGroupIDs:         []openapi_types.UUID{uid(5)},
+				Release:                "example-os-profile",
+			},
+		},
+		Releases: "releases",
+	}
+	gotJSON, err := json.Marshal(inv.Infra.Nico)
+	require.NoError(t, err)
+	wantJSON, err := json.Marshal(want)
+	require.NoError(t, err)
+	require.JSONEq(t, string(wantJSON), string(gotJSON))
+	require.Equal(t, "192.0.2.10", inv.Spire.ExternalAddress)
 }

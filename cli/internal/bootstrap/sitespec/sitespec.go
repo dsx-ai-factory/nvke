@@ -21,6 +21,7 @@
 package sitespec
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -36,11 +37,13 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/spf13/viper"
+	"go.yaml.in/yaml/v3"
 	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/client-go/util/cert"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath/stackconfig"
 	"github.com/dsx-ai-factory/nvke/cli/internal/envalias"
+	"github.com/dsx-ai-factory/nvke/cli/schemas/v1alpha1"
 )
 
 const (
@@ -449,12 +452,55 @@ func load(path string, withCA bool, options ...LoadOption) (*SiteSpec, error) {
 		return nil, fmt.Errorf("site spec file %s: %w", path, err)
 	}
 
-	var inv SiteSpec
-	if err := v.Unmarshal(&inv, useYAMLTags, decodeTextValues, rejectUnknownFields); err != nil {
+	inv, err := decodeAndValidate(v, path, withCA, opts)
+	if err != nil {
 		return nil, fmt.Errorf("site spec file %s: %w", path, err)
 	}
+	return inv, nil
+}
+
+// FromManagementPlane returns the site spec that a management plane document describes.
+// provider comes from the install manifest. path names the file that holds the document.
+// It applies the defaults and the checks of Load. The environment does not override a field.
+func FromManagementPlane(plane v1alpha1.ManagementPlane, provider Provider, path string, options ...LoadOption) (*SiteSpec, error) {
+	var opts loadOptions
+	for _, option := range options {
+		option(&opts)
+	}
+	infra := map[string]any{"provider": string(provider)}
+	if nico, ok := plane.Spec.Infra["nico"]; ok {
+		infra["nico"] = nico
+	}
+	document, err := yaml.Marshal(map[string]any{
+		"clusterName": plane.Metadata.Name,
+		"infra":       infra,
+		"cluster":     plane.Spec.Cluster,
+		"spire":       plane.Spec.Spire,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("management plane file %s: %w", path, err)
+	}
+	v := viper.New()
+	v.SetConfigType("yaml")
+	if err := v.ReadConfig(bytes.NewReader(document)); err != nil {
+		return nil, fmt.Errorf("management plane file %s: %w", path, err)
+	}
+	inv, err := decodeAndValidate(v, path, true, opts)
+	if err != nil {
+		return nil, fmt.Errorf("management plane file %s: %w", path, err)
+	}
+	return inv, nil
+}
+
+// decodeAndValidate reads the site spec that v holds, applies defaults and validates it.
+// path names the file that relative paths are resolved from.
+func decodeAndValidate(v *viper.Viper, path string, withCA bool, opts loadOptions) (*SiteSpec, error) {
+	var inv SiteSpec
+	if err := v.Unmarshal(&inv, useYAMLTags, decodeTextValues, rejectUnknownFields); err != nil {
+		return nil, err
+	}
 	if err := normalizeLoadBalancer(v, &inv.Cluster); err != nil {
-		return nil, fmt.Errorf("site spec file %s: %w", path, err)
+		return nil, err
 	}
 	if abs, err := filepath.Abs(path); err == nil {
 		inv.dir = filepath.Dir(abs)
@@ -473,7 +519,7 @@ func load(path string, withCA bool, options ...LoadOption) (*SiteSpec, error) {
 		inv.appendReferenceChecks(checks)
 	}
 	if err := checks.err(); err != nil {
-		return nil, fmt.Errorf("site spec file %s: %w", path, err)
+		return nil, err
 	}
 	return &inv, nil
 }
