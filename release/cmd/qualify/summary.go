@@ -249,6 +249,9 @@ func parameters(b *strings.Builder, p qualification.Parameters) {
 	if p.EarlyReplaceAfterMinutes != 0 {
 		parts = append(parts, "early replace after "+code(strconv.Itoa(p.EarlyReplaceAfterMinutes)+"m"))
 	}
+	if p.WorkerTerminatingTimeoutMinutes != 0 {
+		parts = append(parts, "worker terminating timeout "+code(strconv.Itoa(p.WorkerTerminatingTimeoutMinutes)+"m"))
+	}
 	if p.SuiteTimeoutMinutes != 0 {
 		parts = append(parts, "suite timeout "+code(strconv.Itoa(p.SuiteTimeoutMinutes)+"m"))
 	}

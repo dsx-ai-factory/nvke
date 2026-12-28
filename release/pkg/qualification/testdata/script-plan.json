@@ -132,6 +132,7 @@
             "nodeProvisioningTimeoutMinutes": 40,
             "tenantTerminatingTimeoutMinutes": 120,
             "earlyReplaceAfterMinutes": 20,
+            "workerTerminatingTimeoutMinutes": 15,
             "suiteTimeoutMinutes": 215,
             "kapsBenchRecipes": [
               "nvke-scale/cluster-density-v2",

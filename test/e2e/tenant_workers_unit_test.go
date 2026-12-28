@@ -6,6 +6,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"strconv"
 	"strings"
@@ -35,6 +36,36 @@ func (c *capacityRecorder) RequireCapacity(_ context.Context, _ map[string]strin
 	c.cpu, c.workers, c.monitoring = cpu, workers, monitoring
 	return nil
 }
+
+// fakeInstances is a provider whose WaitTerminating calls return waitErrs in turn and then nil.
+type fakeInstances struct {
+	released   []string
+	releaseErr error
+	waitErrs   []error
+	waits      [][]string
+	deadlines  []time.Duration
+	releases   int
+}
+
+func (f *fakeInstances) WaitTerminating(ctx context.Context, ids []string) error {
+	deadline, _ := ctx.Deadline()
+	f.waits = append(f.waits, ids)
+	f.deadlines = append(f.deadlines, time.Until(deadline))
+	if len(f.waitErrs) == 0 {
+		return nil
+	}
+	err := f.waitErrs[0]
+	f.waitErrs = f.waitErrs[1:]
+	return err
+}
+
+func (f *fakeInstances) ReleaseInstances(context.Context, []string) ([]string, error) {
+	f.releases++
+	return f.released, f.releaseErr
+}
+
+// waiterOnly is a provider that can wait for instances but not release them.
+type waiterOnly struct{ terminationWaiter }
 
 func TestTenantWorkers(t *testing.T) {
 	t.Log("Testing: -e2e.tenant-workers defaults to the one worker the lanes always created")
@@ -462,6 +493,157 @@ func TestTenantTerminatingTimeout(t *testing.T) {
 	t.Log("Testing: a zero or negative timeout is refused, naming the flag")
 	require.ErrorContains(t, validateTenantTerminatingTimeout(0), "-e2e.tenant-terminating-timeout")
 	require.ErrorContains(t, validateTenantTerminatingTimeout(-time.Minute), "-e2e.tenant-terminating-timeout")
+}
+
+func TestDeleteNodeTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		tenant, worker time.Duration
+		want           time.Duration
+	}{
+		{name: "a stream without the worker timeout keeps its tenant wait plus 35 minutes", tenant: 120 * time.Minute, want: 155 * time.Minute},
+		{name: "the perf stream adds both of its worker-bounded waits", tenant: 120 * time.Minute, worker: 15 * time.Minute, want: 185 * time.Minute},
+		{name: "a short tenant wait keeps the 80 minute floor", tenant: 30 * time.Minute, want: 80 * time.Minute},
+		{name: "a negative worker timeout is off and does not shorten the deadline", tenant: 120 * time.Minute, worker: -30 * time.Minute, want: 155 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Log("Testing: the delete spec outlasts every wait the delete can take")
+			require.Equal(t, tc.want, deleteNodeTimeout(tc.tenant, tc.worker))
+		})
+	}
+}
+
+func TestWorkerTerminatingTimeout(t *testing.T) {
+	t.Log("Testing: a run that sets no timeout waits for every instance, so only a stream that sets it changes the delete")
+	require.Equal(t, "0s", flag.Lookup("e2e.worker-terminating-timeout").DefValue)
+}
+
+func TestControlPlaneReleaser(t *testing.T) {
+	workers := []string{"w-1"}
+	for _, tc := range []struct {
+		name      string
+		instances terminationWaiter
+		timeout   time.Duration
+		workers   []string
+		want      bool
+	}{
+		{name: "a releasing provider with the timeout set and workers to wait for", instances: &fakeInstances{}, timeout: 15 * time.Minute, workers: workers, want: true},
+		{name: "the timeout unset", instances: &fakeInstances{}, timeout: 0, workers: workers},
+		{name: "no workers to wait for", instances: &fakeInstances{}, timeout: 15 * time.Minute},
+		{name: "a provider that cannot release", instances: waiterOnly{}, timeout: 15 * time.Minute, workers: workers},
+		{name: "no provider", timeout: 15 * time.Minute, workers: workers},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Log("Testing: the suite releases the control planes itself only when all three hold")
+			_, got := controlPlaneReleaser(tc.instances, tc.timeout, tc.workers)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestSplitInstances(t *testing.T) {
+	t.Log("Doing: a tenant with one control-plane node, one worker and one monitoring node")
+	nodes := []api.Node{
+		{Name: "cp-1", ControlPlane: true, Nico: &api.NicoNodeProvider{InstanceID: "3f9c1e2a-7b4d-4c61-9e08-5a2d6b7c8f10"}},
+		{Name: "w-1", Nico: &api.NicoNodeProvider{InstanceID: "8b2e4d61-0c3a-4f75-b9e2-1d6a7c3f5e04"}},
+		{Name: "m-1", Nico: &api.NicoNodeProvider{InstanceID: "c41d7e90-2a6b-4f38-8d15-6e0b9a3c7f22"}},
+	}
+
+	t.Log("Testing: the control plane is split from the worker and monitoring nodes")
+	controlPlanes, workers, err := splitInstances(nodes)
+	require.NoError(t, err)
+	require.Equal(t, []string{"3f9c1e2a-7b4d-4c61-9e08-5a2d6b7c8f10"}, controlPlanes)
+	require.Equal(t, []string{"8b2e4d61-0c3a-4f75-b9e2-1d6a7c3f5e04", "c41d7e90-2a6b-4f38-8d15-6e0b9a3c7f22"}, workers)
+
+	t.Log("Testing: a node naming no instance returns neither list and names the node")
+	controlPlanes, workers, err = splitInstances(append(nodes, api.Node{Name: "w-2"}))
+	require.ErrorContains(t, err, "w-2")
+	require.Nil(t, controlPlanes)
+	require.Nil(t, workers)
+}
+
+func TestReleaseControlPlanes(t *testing.T) {
+	cp := []string{"3f9c1e2a-7b4d-4c61-9e08-5a2d6b7c8f10", "8b2e4d61-0c3a-4f75-b9e2-1d6a7c3f5e04"}
+	workers := []string{"c41d7e90-2a6b-4f38-8d15-6e0b9a3c7f22"}
+	notTerminating := errors.New("forge: instances not terminating: 8b2e4d61-0c3a-4f75-b9e2-1d6a7c3f5e04 (last Ready): context deadline exceeded")
+	refused := errors.New("deleting instance 8b2e4d61-0c3a-4f75-b9e2-1d6a7c3f5e04: 409 Conflict")
+	for _, tc := range []struct {
+		name         string
+		instances    *fakeInstances
+		wantWaits    int
+		wantFallback bool
+		wantSummary  string
+		wantErr      string
+	}{
+		{
+			name:        "the runner releases both control planes",
+			instances:   &fakeInstances{released: cp},
+			wantWaits:   2,
+			wantSummary: "tenant delete: workers Terminating after 0s; control planes released by the runner: " + cp[0] + ", " + cp[1],
+		},
+		{
+			name:        "the controller had already released them",
+			instances:   &fakeInstances{},
+			wantWaits:   2,
+			wantSummary: "tenant delete: workers Terminating after 0s; control planes released by the controller",
+		},
+		{
+			name:         "a refused delete falls back to waiting for the controller",
+			instances:    &fakeInstances{released: cp[:1], releaseErr: refused},
+			wantWaits:    2,
+			wantFallback: true,
+			wantSummary: "tenant delete: workers Terminating after 0s; control planes released by the runner: " + cp[0] +
+				"; waited for the controller to release the rest after: " + refused.Error(),
+		},
+		{
+			name:         "control planes not yet Terminating fall back to waiting for the controller",
+			instances:    &fakeInstances{released: cp, waitErrs: []error{nil, notTerminating}},
+			wantWaits:    3,
+			wantFallback: true,
+			wantSummary: "tenant delete: workers Terminating after 0s; control planes released by the runner: " + cp[0] + ", " + cp[1] +
+				"; waited for the controller to release the rest after: " + notTerminating.Error(),
+		},
+		{
+			name:         "a fallback that runs out fails, naming the control planes",
+			instances:    &fakeInstances{releaseErr: refused, waitErrs: []error{nil, notTerminating}},
+			wantWaits:    2,
+			wantFallback: true,
+			wantSummary:  "tenant delete: workers Terminating after 0s; waited for the controller to release the control planes after: " + refused.Error(),
+			wantErr:      cp[1],
+		},
+		{
+			name:      "workers that never go Terminating fail before any release",
+			instances: &fakeInstances{waitErrs: []error{notTerminating}},
+			wantWaits: 1,
+			wantErr:   "waiting for the workers",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Log("Doing: a delete that waits 15 minutes for the workers and 120 for a fallback")
+			summary, err := releaseControlPlanes(t.Context(), tc.instances, tc.instances, cp, workers, 15*time.Minute, 120*time.Minute)
+
+			t.Log("Testing: the waits taken, the summary and the error")
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.wantSummary, summary)
+			require.Len(t, tc.instances.waits, tc.wantWaits)
+			require.Equal(t, workers, tc.instances.waits[0])
+			require.LessOrEqual(t, tc.instances.deadlines[0], 15*time.Minute)
+			last := len(tc.instances.waits) - 1
+			if tc.wantFallback {
+				require.Equal(t, cp, tc.instances.waits[last])
+				require.Greater(t, tc.instances.deadlines[last], 100*time.Minute, "the fallback waits under the tenant terminating timeout")
+			} else {
+				require.LessOrEqual(t, tc.instances.deadlines[last], 15*time.Minute)
+			}
+			if tc.wantWaits == 1 {
+				require.Zero(t, tc.instances.releases, "no release once the workers fail")
+			}
+		})
+	}
 }
 
 func TestForgeMonitoringPool(t *testing.T) {

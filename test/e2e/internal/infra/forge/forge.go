@@ -592,6 +592,32 @@ func (p *Provider) WaitTerminating(ctx context.Context, ids []string) error {
 	}
 }
 
+// ReleaseInstances releases each of ids not already Terminating or gone and returns the ones it released.
+func (p *Provider) ReleaseInstances(ctx context.Context, ids []string) ([]string, error) {
+	actx, err := p.authorize(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var released []string
+	for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
+		inst, resp, err := p.client.InstanceAPI.GetInstance(actx, p.opts.Env.Org.ID, id).Execute()
+		closeBody(resp)
+		switch {
+		case resp != nil && resp.StatusCode == http.StatusNotFound:
+			continue
+		case err != nil:
+			return released, fmt.Errorf("reading instance %s: %w", id, apiError(err))
+		case inst.GetStatus() == standard.INSTANCESTATUS_TERMINATING:
+			continue
+		}
+		if err := p.release(ctx, id); err != nil {
+			return released, err
+		}
+		released = append(released, id)
+	}
+	return released, nil
+}
+
 func (p *Provider) release(ctx context.Context, id string) error {
 	ctx, err := p.authorize(ctx)
 	if err != nil {

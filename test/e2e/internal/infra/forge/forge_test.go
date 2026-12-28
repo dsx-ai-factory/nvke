@@ -654,6 +654,76 @@ func TestWaitTerminating(t *testing.T) {
 	}
 }
 
+func TestReleaseInstances(t *testing.T) {
+	t.Log("Doing: a Forge with one Ready, one Terminating and one gone instance")
+	var mu sync.Mutex
+	status := map[string]string{"cp-ready": "Ready", "cp-terminating": "Terminating"}
+	var deleted []string
+	failDelete := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v2/org/{org}/forge/instance/{id}", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		s, ok := status[r.PathValue("id")]
+		mu.Unlock()
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"` + r.PathValue("id") + `","status":"` + s + `"}`))
+	})
+	mux.HandleFunc("DELETE /v2/org/{org}/forge/instance/{id}", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if failDelete {
+			http.Error(w, `{"message":"instance is locked"}`, http.StatusConflict)
+			return
+		}
+		deleted = append(deleted, r.PathValue("id"))
+		w.WriteHeader(http.StatusAccepted)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	p, err := New(Options{
+		Env:      testEnv(),
+		APIKey:   "nvapi-test",
+		Endpoint: srv.URL,
+		JumpHost: testJumpHost,
+		Images: func(string, string) (string, string, error) {
+			return "https://example.invalid/imager.efi", "https://example.invalid/node.qcow2", nil
+		},
+		Dialer:       &fakeDialer{},
+		Tools:        provision.HostTools{NerdctlVersion: "2.3.5", KindVersion: "v0.32.0", ClusterctlVersion: "v1.12.3"},
+		HTTPClient:   srv.Client(),
+		PollInterval: 10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("new provider: %v", err)
+	}
+	ids := []string{"cp-terminating", "cp-gone", "cp-ready", "cp-ready"}
+
+	t.Log("Testing: only the Ready instance is released, once")
+	released, err := p.ReleaseInstances(t.Context(), ids)
+	if err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	mu.Lock()
+	if want := []string{"cp-ready"}; !slices.Equal(released, want) || !slices.Equal(deleted, want) {
+		t.Errorf("released %q and deleted %q, want %q for both", released, deleted, want)
+	}
+	failDelete = true
+	mu.Unlock()
+
+	t.Log("Testing: a delete Forge refuses is returned naming the instance")
+	released, err = p.ReleaseInstances(t.Context(), ids)
+	if err == nil || !strings.Contains(err.Error(), "cp-ready") {
+		t.Fatalf("a refused delete returned %v, want an error naming cp-ready", err)
+	}
+	if len(released) != 0 {
+		t.Errorf("a refused delete reported %q released", released)
+	}
+}
+
 func TestNewRequiresJumpHost(t *testing.T) {
 	_, err := New(Options{
 		Env: testEnv(), APIKey: "nvapi-test", Tools: provision.HostTools{NerdctlVersion: "2.3.5", KindVersion: "v0.32.0", ClusterctlVersion: "v1.12.3"},

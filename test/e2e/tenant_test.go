@@ -932,7 +932,7 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			} else {
 				deleted = test.deleteClusterAndWait(ctx, &deleteAccepted)
 			}
-		}, Label("lifecycle"), NodeTimeout(max(80*time.Minute, tenantTerminatingTimeout+35*time.Minute)))
+		}, Label("lifecycle"), NodeTimeout(deleteNodeTimeout(tenantTerminatingTimeout, workerTerminatingTimeout)))
 
 		Describe("after cluster deletion", func() {
 			BeforeEach(func() {
@@ -1335,6 +1335,11 @@ type terminationWaiter interface {
 	WaitTerminating(ctx context.Context, ids []string) error
 }
 
+// instanceReleaser is the part of the Forge provider that releases a tenant's control planes directly.
+type instanceReleaser interface {
+	ReleaseInstances(ctx context.Context, ids []string) ([]string, error)
+}
+
 // tenantTerminatingTimeout budgets the wait for Forge to take a deleted tenant's
 // machines out of service. CAPI deletes the workers first and a control-plane
 // Machine only once they are gone, and CAPNICo does not let a worker go until
@@ -1346,12 +1351,20 @@ type terminationWaiter interface {
 // never waits this long.
 var tenantTerminatingTimeout time.Duration
 
+// workerTerminatingTimeout bounds a delete wait for the workers alone, and zero waits for every instance.
+var workerTerminatingTimeout time.Duration
+
 // validateTenantTerminatingTimeout refuses a wait that could not see a single poll.
 func validateTenantTerminatingTimeout(d time.Duration) error {
 	if d <= 0 {
 		return fmt.Errorf("-e2e.tenant-terminating-timeout is %s, must be positive", d)
 	}
 	return nil
+}
+
+// deleteNodeTimeout bounds the delete spec: both worker-bounded waits, the tenant wait and 35 minutes for the rest.
+func deleteNodeTimeout(tenant, worker time.Duration) time.Duration {
+	return max(80*time.Minute, tenant+2*max(worker, 0)+35*time.Minute)
 }
 
 // Every bare-metal provider must satisfy terminationWaiter. The assertion in
@@ -1363,6 +1376,7 @@ func validateTenantTerminatingTimeout(d time.Duration) error {
 var (
 	_ terminationWaiter = (*forge.Provider)(nil)
 	_ terminationWaiter = (*dsx.Provider)(nil)
+	_ instanceReleaser  = (*forge.Provider)(nil)
 )
 
 // terminatingTenants are the tenant clusters whose machines Forge has already
@@ -1603,16 +1617,29 @@ func validateTenantAccessSecretGCPostDelete(test *tenantTest) {
 // behind, have nothing to assert yet. The instance IDs are read before the
 // delete is sent, because the controller drops its node records within
 // seconds of taking it.
+//
+// With -e2e.worker-terminating-timeout set it waits for the workers only and releases the control planes itself.
 func (t *tenantTest) deleteClusterAndWait(ctx context.Context, accepted *bool) bool {
 	GinkgoHelper()
-	var instances []string
+	var controlPlanes, workers []string
 	if t.mgmt.Instances != nil {
-		instances = t.tenantInstances(ctx)
+		controlPlanes, workers = t.tenantInstances(ctx)
 	}
 	By("Deleting the tenant cluster")
 	Expect(t.lifecycle.DeleteCluster(ctx, t.cluster.ID)).To(Succeed())
 	*accepted = true
-	if len(instances) > 0 {
+	if releaser, ok := controlPlaneReleaser(t.mgmt.Instances, workerTerminatingTimeout, workers); ok {
+		By("Waiting for Forge to report the tenant's workers Terminating, then releasing its control planes")
+		summary, err := releaseControlPlanes(ctx, t.mgmt.Instances, releaser, controlPlanes, workers, workerTerminatingTimeout, tenantTerminatingTimeout)
+		if summary != "" {
+			t.log.Info(summary, "cluster", t.cluster.ID)
+			AddReportEntry(tenantDeleteEntry, summary)
+		}
+		Expect(err).NotTo(HaveOccurred())
+		terminatingTenants[t.cluster.ID] = true
+		return false
+	}
+	if instances := slices.Concat(controlPlanes, workers); len(instances) > 0 {
 		By("Waiting for Forge to report the tenant's instances Terminating")
 		waitCtx, cancel := context.WithTimeout(ctx, tenantTerminatingTimeout)
 		defer cancel()
@@ -1626,25 +1653,84 @@ func (t *tenantTest) deleteClusterAndWait(ctx context.Context, accepted *bool) b
 	return true
 }
 
-// tenantInstances is the Forge instance behind every node of the tenant, or
-// nil when any node does not name one. Nil falls back to waiting for the
-// cluster itself, which is slower but cannot pass while a machine is still
-// in service.
-func (t *tenantTest) tenantInstances(ctx context.Context) []string {
+// tenantInstances is the Forge instance behind every control-plane node and every other node of the
+// tenant, or nil for both when any node does not name one. Nil falls back to waiting for the cluster
+// itself, which is slower but cannot pass while a machine is still in service.
+func (t *tenantTest) tenantInstances(ctx context.Context) ([]string, []string) {
 	nodes, err := t.nvke.ListClusterNodes(ctx, t.cluster.ID)
 	if err != nil {
 		t.log.Info("could not list the tenant's nodes; waiting for the cluster to be deleted instead", "error", err.Error())
-		return nil
+		return nil, nil
 	}
-	ids := make([]string, 0, len(nodes))
+	controlPlanes, workers, err := splitInstances(nodes)
+	if err != nil {
+		t.log.Info("a tenant node names no Forge instance; waiting for the cluster to be deleted instead", "error", err.Error())
+		return nil, nil
+	}
+	return controlPlanes, workers
+}
+
+// splitInstances returns the Forge instances behind the control-plane nodes and behind every other node.
+func splitInstances(nodes []api.Node) ([]string, []string, error) {
+	var controlPlanes, workers []string
 	for _, node := range nodes {
 		if node.Nico == nil || node.Nico.InstanceID == "" {
-			t.log.Info("a tenant node names no Forge instance; waiting for the cluster to be deleted instead", "node", node.Name)
-			return nil
+			return nil, nil, fmt.Errorf("node %s names no Forge instance", node.Name)
 		}
-		ids = append(ids, node.Nico.InstanceID)
+		if node.ControlPlane {
+			controlPlanes = append(controlPlanes, node.Nico.InstanceID)
+		} else {
+			workers = append(workers, node.Nico.InstanceID)
+		}
 	}
-	return ids
+	return controlPlanes, workers, nil
+}
+
+// controlPlaneReleaser returns instances as a releaser when the suite should release the control planes itself.
+func controlPlaneReleaser(instances terminationWaiter, timeout time.Duration, workers []string) (instanceReleaser, bool) {
+	releaser, ok := instances.(instanceReleaser)
+	return releaser, ok && timeout > 0 && len(workers) > 0
+}
+
+// releaseControlPlanes waits for the workers, releases the control planes and returns the tenant-delete summary.
+func releaseControlPlanes(ctx context.Context, waiter terminationWaiter, releaser instanceReleaser, controlPlanes, workers []string,
+	workerTimeout, tenantTimeout time.Duration,
+) (string, error) {
+	start := time.Now()
+	workerCtx, cancel := context.WithTimeout(ctx, workerTimeout)
+	defer cancel()
+	if err := waiter.WaitTerminating(workerCtx, workers); err != nil {
+		return "", fmt.Errorf("waiting for the workers: %w", err)
+	}
+	summary := fmt.Sprintf("tenant delete: workers Terminating after %s", time.Since(start).Round(time.Second))
+
+	releaseCtx, cancelRelease := context.WithTimeout(ctx, workerTimeout)
+	defer cancelRelease()
+	released, err := releaser.ReleaseInstances(releaseCtx, controlPlanes)
+	if err == nil {
+		err = waiter.WaitTerminating(releaseCtx, controlPlanes)
+	}
+	if len(released) > 0 {
+		summary += "; control planes released by the runner: " + strings.Join(released, ", ")
+	}
+	switch {
+	case err == nil && len(released) == 0:
+		return summary + "; control planes released by the controller", nil
+	case err == nil:
+		return summary, nil
+	}
+	rest := "the rest"
+	if len(released) == 0 {
+		rest = "the control planes"
+	}
+	summary += fmt.Sprintf("; waited for the controller to release %s after: %v", rest, err)
+	// A control plane left Ready leaks once the site is released, so it gets the full tenant wait.
+	fallbackCtx, cancelFallback := context.WithTimeout(ctx, tenantTimeout)
+	defer cancelFallback()
+	if err := waiter.WaitTerminating(fallbackCtx, controlPlanes); err != nil {
+		return summary, fmt.Errorf("waiting for control planes %s: %w", strings.Join(controlPlanes, ", "), err)
+	}
+	return summary, nil
 }
 
 // Cluster shape is a property of the test, not the environment, so it lives in

@@ -491,6 +491,28 @@ func TestSummarizeGinkgoReportNamesReplacedNodes(t *testing.T) {
 	}
 }
 
+func TestSummarizeGinkgoReportNamesTheTenantDelete(t *testing.T) {
+	t.Log("Doing: a report whose delete spec carries both the replaced-nodes and the tenant-delete entries")
+	replaced := "replaced nodes: 0"
+	deleted := "tenant delete: workers Terminating after 52s; control planes released by the runner: 3f9c1e2a-7b4d-4c61-9e08-5a2d6b7c8f10"
+	report := types.Report{
+		PreRunStats: types.PreRunStats{SpecsThatWillRun: 1},
+		SpecReports: types.SpecReports{{
+			LeafNodeType: types.NodeTypeIt,
+			State:        types.SpecStatePassed,
+			ReportEntries: types.ReportEntries{
+				{Name: replacedNodesEntry, Value: types.WrapEntryValue(replaced)},
+				{Name: tenantDeleteEntry, Value: types.WrapEntryValue(deleted)},
+			},
+		}},
+	}
+
+	t.Log("Testing: the summary names both, in the order the suite reported them")
+	if got, want := summarizeGinkgoReport(report), "1/1 passed; "+replaced+"; "+deleted; got != want {
+		t.Errorf("summarizeGinkgoReport = %q, want %q", got, want)
+	}
+}
+
 // A re-run keeps the run's ID, and the bare run URL opens on the latest
 // attempt, so a result has to link the attempt that produced it or it can
 // land on another attempt's green jobs. Outside a run there is nothing to link.

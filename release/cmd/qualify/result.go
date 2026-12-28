@@ -19,6 +19,9 @@ import (
 // replacedNodesEntry is the report entry the e2e suite writes naming the tenant nodes the controller replaced.
 const replacedNodesEntry = "replaced-nodes"
 
+// tenantDeleteEntry is the report entry the e2e suite writes saying how the tenant's instances were released.
+const tenantDeleteEntry = "tenant-delete"
+
 // resultCmd builds the result command, which records what one stream of one
 // combination qualified from the plan it ran from and the Ginkgo report it
 // wrote.
@@ -194,7 +197,7 @@ func summarizeGinkgoReport(report types.Report) string {
 	summary := fmt.Sprintf("%d/%d passed", passed, total)
 	for _, spec := range report.SpecReports {
 		for _, entry := range spec.ReportEntries {
-			if entry.Name == replacedNodesEntry {
+			if entry.Name == replacedNodesEntry || entry.Name == tenantDeleteEntry {
 				summary += "; " + entry.StringRepresentation()
 			}
 		}
