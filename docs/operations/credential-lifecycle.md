@@ -9,8 +9,7 @@ restart can interrupt the services that orchestrate T2 maintenance.
 
 The supported alpha profiles use kubeadm static control-plane pods, stacked local
 etcd, the default `/etc/kubernetes` and `/var/lib/kubelet/pki` paths, and existing
-local kubeadm CAs. These names describe implementation requirements; they are
-not config-profile filenames. Fleet profiles are supplied by the deployer, so
+local kubeadm CAs. Fleet OS profiles are supplied by the deployer, so
 verify the actual node layout before selecting a procedure.
 
 ## Credential and implementation inventory

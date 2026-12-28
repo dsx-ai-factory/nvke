@@ -5,7 +5,7 @@ This page describes how to run the NVIDIA Kubernetes Engine (NVKE) operator flow
 The setup has three parts on your machine:
 
 - A container with a software TPM and the node agent, which `nvkectl bootstrap site` turns into the management cluster.
-- A workspace, `~/nvke-local-site`, with what an operator is handed: the node's `hosts.csv` and SPIRE certificate authority (CA), the stack config naming the controller and profile images built from this checkout, the release set, a tenant request, and `env.sh` with the flow's environment and credentials.
+- A workspace, `~/nvke-local-site`, with what an operator is handed: the node's `hosts.csv` and SPIRE certificate authority (CA), the stack config naming the controller image built from this checkout, the release set, a tenant request, and `env.sh` with the flow's environment and credentials.
 - mock-NICo (the `nico-sim` process), which answers the NICo API and starts each workload cluster node as a Docker container.
 
 The example credentials, the simulated NICo and the single-node site are for local evaluation only. Do not reuse this setup for a real installation. [Plan your installation](../operate/plan-installation.md) starts the real one; each step below links the page an operator follows there.
@@ -66,7 +66,7 @@ Install the other tools in the machine with its package manager and from each to
    make local-site-setup
    ```
 
-   The command builds the bootstrap images, builds the OVN and Helm packages the node image carries, starts the container node and records its `hosts.csv` and CA, connects the networks the bootstrap's seed cluster and the node use, builds the controller and profile images from the checkout and stages them into the node, writes the workspace, and starts mock-NICo. The first run takes about twenty minutes, most of it the OVN packages and the node image; a rerun skips what is there. It ends with the first two commands of the flow and a list of what the workspace holds.
+   The command builds the bootstrap images, builds the OVN and Helm packages the node image carries, starts the container node and records its `hosts.csv` and CA, connects the networks the bootstrap's seed cluster and the node use, builds the controller image from the checkout and stages it into the node, writes the workspace, and starts mock-NICo. The first run takes about twenty minutes, most of it the OVN packages and the node image; a rerun skips what is there. It ends with the first two commands of the flow and a list of what the workspace holds.
 
    A node image built by an earlier version of this command has no OVN packages, and the command stops on it. Remove that image and the node image derived from it, which is cached under its own tag, and run the command again:
 

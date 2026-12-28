@@ -137,12 +137,11 @@ All metric names use the `nvke_controller_` prefix — never `cwe_` (legacy) (e.
 │   ├── controllers/        # Background controllers (auto-provisioner, health checks)
 │   ├── db/                 # Database layer (Bun ORM, migrations)
 │   │   └── migrations/     # Database migration files
+│   ├── runbook/            # Controller-owned embedded runbook scripts
 │   ├── server/             # HTTP server and API handlers
 │   └── temporal/
 │       ├── activities/     # Temporal activity implementations
 │       └── workflows/      # Temporal workflow implementations
-├── profiles/
-│   └── configProfiles/     # Kubernetes config profiles (YAML)
 └── integration-test/       # End-to-end integration tests
 ```
 
@@ -212,7 +211,6 @@ Settings in the file that local work most often changes:
 | Key | Description |
 |-----|-------------|
 | `temporal.hostPort` | Temporal server for controller workflows |
-| `profilesDir` | Directory for config profiles and the runbooks their hooks reference. Fleet profile content is maintained outside this repository and supplied at deploy time; this repo ships only example profiles. The directory may be empty: the controller starts without a profiles tree, and one is needed to provision a node, not to come up. |
 | `spire.spiffeEnabled`, `spire.spiffeEndpointSocket` | SPIFFE identity, from the SPIRE agent socket (for example `unix:///tmp/spire-agent/agent.sock`) |
 | `apiAuth` | API authentication, and its only source: `enabled`, `permissive`, `audiences`, `issuers` (the `auth/authn` issuer schema). The section is required, and the chart always renders it; a file without it does not start. `enabled: false` with both lists empty is off, which is what `make run` gets. |
 | `apiAuth.permissive` | Requires `apiAuth.enabled`; `true` while it is false is a startup failure. `true` evaluates, logs and counts every request, then serves it anyway — nothing is rejected. It replaces the top-level `permissiveMode`, which the controller now refuses at startup. |

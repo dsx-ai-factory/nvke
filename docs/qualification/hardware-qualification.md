@@ -657,7 +657,7 @@ over what it runs, to debug a spec or develop the suite.
 | Choose versions | `qualify plan`, or `--plan`, `--version` or `--overrides` | you write the `-e2e.versions` string |
 | Choose the machine | the stream's capabilities, from the plan | you write `-e2e.capabilities` |
 | Checks before a machine is taken | the tools are on `PATH`, the plan's inputs are set, `tsh status`, and every artifact the plan names that `--build` does not build is published, the OS image included (asked through the jump host) | none; a missing artifact or a lapsed login fails partway through, with a machine already taken |
-| Build what the node needs | the lane's `resolve`, `controller-image` and `site-inputs` steps: the controller and capi-provisioned archives, the profiles, and nvkectl for the node's architecture | you build each archive and nvkectl, and put them where the config points |
+| Build what the node needs | the lane's `resolve`, `controller-image` and `site-inputs` steps: the controller and capi-provisioned archives, and nvkectl for the node's architecture | you build each archive and nvkectl, and put them where the config points |
 | E2E config | written by the lane's `config` step | you write it: the nvkectl binary, the image archives and repositories, `deployPathRef`, the lifecycle |
 | Environment and tenants | from the stream's provider, with the other provider's tenant entries excluded | you pick `-e2e.environment`, and a label filter that excludes the other provider's tenant |
 | Suite flags | CI's: label `site-controller`, `-timeout 220m`, `-ginkgo.timeout=150m`, the JUnit and JSON reports | whatever you pass |
@@ -740,7 +740,7 @@ bash $SCRIPT controller-image
 bash $SCRIPT site-inputs
 #    which runs
 make -C test/e2e site-inputs SITE_NVKE_CONTROLLER_VERSION=<commit> SITE_NVKE_CONTROLLER_BUILD=1 SITE_NVKE_CONTROLLER_REPOSITORY=nvke-controller SITE_ARCH=amd64 SITE_CLI_BUILD=1 SITE_CLI_VERSION=<commit> SITE_IMAGE_REGISTRY=localhost/nvke SITE_PROVISIONED_VERSION=<commit> SITE_PROVISIONED_BUILD=1 SITE_INPUTS=$RUN/site-inputs
-#    -> $RUN/site-inputs/controller.tar, capi-provisioned.tar, profiles.tar,
+#    -> $RUN/site-inputs/controller.tar, capi-provisioned.tar,
 #       and cli/dist/nvkectl-linux-amd64
 
 bash $SCRIPT config
@@ -778,10 +778,6 @@ site:
     capi-provisioned:
       repository: localhost/nvke/cluster-api-provider-provisioned
       archive: <run dir>/site-inputs/capi-provisioned.tar
-    profiles:
-      repository: nke-e2e-profiles
-      tag: local
-      archive: <run dir>/site-inputs/profiles.tar
 ```
 
 Without `--from-source`, each component `--build` does not name keeps the

@@ -46,9 +46,8 @@ What the node needs, all present on the reference instance type:
   trust domain, the stack config (`deploy/examples/stack-config.json`,
   filled in) the NICo API and the optional images and mirror. The render
   lives in a private scratch directory and is removed when the script
-  exits, so no rendered credential is left behind. Without a release, the
-  stack config sets `images.profiles`: this deploy path enables the
-  profiles content image without naming it
+  exits, so no rendered credential is left behind. Without a release, set
+  `images.controller` to the controller image staged on the management nodes.
 - a checkout laid out so that `deploy/` and `controller/` are siblings --
   `controller/release.yaml` reaches its chart as
   `../../controller/deploy/charts/controller`
@@ -70,7 +69,7 @@ What the node needs, all present on the reference instance type:
   release decides the version of a chart it carries, with a warning when
   the item pins another; the pin decides only for a chart the release
   lacks. Each item's `release.yaml` names its artifacts: `chart.artifact`
-  (default: the item name), `chart.imageArtifact`, `chart.profilesArtifact`,
+  (default: the item name), `chart.imageArtifact`,
   or a manifest item's `artifact`. Artifacts are selected for the
   architecture the cluster's nodes report, which the executor reads and
   passes to the render as `--arch`. The render refuses, naming every problem,
@@ -92,12 +91,12 @@ be true before it runs and one after, all of them outside the deploy path:
 2. **`clusterctl init` has run**, bringing cert-manager, CAPI core and the
    kubeadm providers. cert-manager first because CAPI's manifests embed an
    Issuer and a Certificate.
-3. **The CWE and profiles images are in the node's containerd.** The
+3. **The NVKE controller image is in the node's containerd.** The
    controller overlay sets `imagePullPolicy: IfNotPresent` and this path
-   supplies no pull secret for them -- deliberately, because the node's
+   supplies no pull secret for it -- deliberately, because the node's
    containerd IS the cluster's containerd, so an imported image resolves
-   without one. A deploy path rendered against a release sets the two images
-   by digest from the release's `cwe` and `controller-profiles` artifacts,
+   without one. A deploy path rendered against a release sets the controller image
+   by digest from the release's `cwe` artifact,
    and the CAPNICo image from `capnico-controller`; the nodes then pull them
    from the registries the release names, so those registries need to be
    reachable from the nodes, with a containerd registry config or a pull
@@ -183,7 +182,6 @@ rendered path, after `site-values.yaml`.
 | Postgres / Temporal password | `NVKECTL_DATABASE_PASSWORD`, written into the `nvke-database` Secret of the postgres, temporal and nvke-controller namespaces by the `site-credentials` item the render adds; every chart reads it from there and no values file carries it | generated per run |
 | SPIRE upstream CA | `NVKECTL_SPIRE_CA_CERT_FILE` and `NVKECTL_SPIRE_CA_KEY_FILE`, written into the `spire-upstream-ca` Secret in spire-server by the same item, when `spire.upstreamCA` is set | self-signed |
 | controller image | the release, or the stack config's `images.controller` | built per run |
-| profiles image | the release, or the stack config's `images.profiles` | built per run |
 | telemetry backend | `--values-for nktp=<file>`, else the chart's bundled development backend | not installed |
 | telemetry `k8s.cluster.name` | `clusterName`, through the `nvke-base-config` template | not installed |
 

@@ -248,7 +248,7 @@ The install stops at the component that failed. Fix the cause and run the same c
 
 ### The install refuses the release
 
-- **Symptom:** The install stops before it changes the cluster with `<ITEM>: <ROLE> <ARTIFACT> is not in the release`, for example for `controller-profiles` or `capnico-controller`.
+- **Symptom:** The install stops before it changes the cluster with `<ITEM>: <ROLE> <ARTIFACT> is not in the release`, for example for `cwe` or `capnico-controller`.
 - **Cause:** The release description does not carry an artifact that the deploy path names, for the management nodes' CPU architecture.
 - **Fix:** Use a release that carries the artifact, or install without `--release` and name the images in the stack config's `images`, as described in [Set the install inputs](install-management-plane.md#set-the-install-inputs).
 

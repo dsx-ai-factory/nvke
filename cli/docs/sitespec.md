@@ -159,16 +159,6 @@ passed, since nothing reads it without SPIRE. `--dry-run` applies the same check
 Setting `spire.externalAddress` with `provisioned` is rejected: those hosts were
 given their SPIRE address when they were provisioned.
 
-### Profiles
-
-The profiles image supplies legacy catalog files used by the controller's
-profile-label backfill. Set
-`NVKECTL_NVKE_CONTROLLER_PROFILES_IMAGE` to an OCI content image whose `/profiles`
-tree is copied into place; it needs a tag other than `latest`, or a digest, and
-the README's [variable table](../README.md#bootstrap-cluster-and-cwe) has the
-rest. The release the nodes boot is separate: it comes from
-`infra.nico.releases`, below.
-
 ### NICo credentials
 
 The token is not in the site spec. `NVKECTL_NICO_CREDENTIALS` names a file that
