@@ -495,6 +495,24 @@ func TestTenantTerminatingTimeout(t *testing.T) {
 	require.ErrorContains(t, validateTenantTerminatingTimeout(-time.Minute), "-e2e.tenant-terminating-timeout")
 }
 
+func TestDeleteNodeTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		tenant, worker time.Duration
+		want           time.Duration
+	}{
+		{name: "a stream without the worker timeout keeps its tenant wait plus 35 minutes", tenant: 120 * time.Minute, want: 155 * time.Minute},
+		{name: "the perf stream adds both of its worker-bounded waits", tenant: 120 * time.Minute, worker: 15 * time.Minute, want: 185 * time.Minute},
+		{name: "a short tenant wait keeps the 80 minute floor", tenant: 30 * time.Minute, want: 80 * time.Minute},
+		{name: "a negative worker timeout is off and does not shorten the deadline", tenant: 120 * time.Minute, worker: -30 * time.Minute, want: 155 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Log("Testing: the delete spec outlasts every wait the delete can take")
+			require.Equal(t, tc.want, deleteNodeTimeout(tc.tenant, tc.worker))
+		})
+	}
+}
+
 func TestWorkerTerminatingTimeout(t *testing.T) {
 	t.Log("Testing: a run that sets no timeout waits for every instance, so only a stream that sets it changes the delete")
 	require.Equal(t, "0s", flag.Lookup("e2e.worker-terminating-timeout").DefValue)

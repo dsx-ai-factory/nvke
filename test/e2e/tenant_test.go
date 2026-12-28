@@ -933,7 +933,7 @@ func tenantSubtree(resolve managementResolver) func(spec testSpec) {
 			} else {
 				deleted = test.deleteClusterAndWait(ctx, &deleteAccepted)
 			}
-		}, Label("lifecycle"), NodeTimeout(max(80*time.Minute, tenantTerminatingTimeout+35*time.Minute)))
+		}, Label("lifecycle"), NodeTimeout(deleteNodeTimeout(tenantTerminatingTimeout, workerTerminatingTimeout)))
 
 		Describe("after cluster deletion", func() {
 			BeforeEach(func() {
@@ -1361,6 +1361,11 @@ func validateTenantTerminatingTimeout(d time.Duration) error {
 		return fmt.Errorf("-e2e.tenant-terminating-timeout is %s, must be positive", d)
 	}
 	return nil
+}
+
+// deleteNodeTimeout bounds the delete spec: both worker-bounded waits, the tenant wait and 35 minutes for the rest.
+func deleteNodeTimeout(tenant, worker time.Duration) time.Duration {
+	return max(80*time.Minute, tenant+2*max(worker, 0)+35*time.Minute)
 }
 
 // Every bare-metal provider must satisfy terminationWaiter. The assertion in

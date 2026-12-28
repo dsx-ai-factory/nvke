@@ -161,8 +161,9 @@ spec:
     # Of those minutes, up to 15 install Prometheus on the tenant when it has
     # none, and up to 30 run kaps-bench's cluster-density-v2 recipe, leaving
     # 405 for the stream's own steps.
-    # Its delete waits up to 120 minutes for the tenant's instances to reach
-    # Terminating, since control planes go only after the workers' bare-metal release.
+    # Its delete waits up to 15 minutes for the workers to reach Terminating and up
+    # to 15 more for the control planes it releases itself, then up to 120 for any
+    # control plane that release missed, so at most 150 minutes.
     # Perf waits for every worker: the site controller replaces a worker
     # still provisioning after 50 minutes, so a stuck machine costs time, not a
     # worker. Its tenant create wait grows with the node count, 90 minutes at 55
