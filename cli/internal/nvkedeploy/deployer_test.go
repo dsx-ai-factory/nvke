@@ -20,7 +20,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 
-	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy/nvkedeploytest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/redact"
 )
@@ -28,16 +28,15 @@ import (
 func TestDeployRejectsItsInputs(t *testing.T) {
 	empty := filepath.Join(t.TempDir(), "kubeconfig")
 	require.NoError(t, os.WriteFile(empty, nil, 0o600))
-	helmfileBundle := installmanifest.FetchedBundle{DeploymentTool: installmanifest.Helmfile}
 	for _, tc := range []struct {
 		name     string
 		deployer BundleDeployer
 		want     string
 	}{
-		{"no kubeconfig", BundleDeployer{Bundle: helmfileBundle, Diagnostics: io.Discard}, "requires an explicit kubeconfig and diagnostics"},
-		{"no diagnostics", BundleDeployer{Bundle: helmfileBundle, Kubeconfig: empty}, "requires an explicit kubeconfig and diagnostics"},
-		{"unsupported deployment tool", BundleDeployer{Bundle: installmanifest.FetchedBundle{DeploymentTool: "argocd"}, Kubeconfig: empty, Diagnostics: io.Discard}, `unsupported deployment tool "argocd"`},
-		{"empty kubeconfig", BundleDeployer{Bundle: helmfileBundle, Kubeconfig: empty, Diagnostics: io.Discard}, "load stack kubeconfig " + empty},
+		{"no kubeconfig", BundleDeployer{DeploymentTool: helmfile.Sync, Diagnostics: io.Discard}, "requires a deployment tool, an explicit kubeconfig and diagnostics"},
+		{"no diagnostics", BundleDeployer{DeploymentTool: helmfile.Sync, Kubeconfig: empty}, "requires a deployment tool, an explicit kubeconfig and diagnostics"},
+		{"no deployment tool", BundleDeployer{Kubeconfig: empty, Diagnostics: io.Discard}, "requires a deployment tool, an explicit kubeconfig and diagnostics"},
+		{"empty kubeconfig", BundleDeployer{DeploymentTool: helmfile.Sync, Kubeconfig: empty, Diagnostics: io.Discard}, "load stack kubeconfig " + empty},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.ErrorContains(t, tc.deployer.Deploy(t.Context()), tc.want)
@@ -55,9 +54,10 @@ func TestDeployMasksTheDatabasePasswordInToolOutput(t *testing.T) {
 	require.NoError(t, nvkedeploytest.WriteKubeconfig(kubeconfig, nvkedeploytest.ServeKubernetesAPI(t)))
 	var output bytes.Buffer
 	deployer := BundleDeployer{
-		Bundle:      installmanifest.FetchedBundle{Directory: t.TempDir(), DeploymentTool: installmanifest.Helmfile},
-		Kubeconfig:  kubeconfig,
-		Diagnostics: &output,
+		BundleDir:      t.TempDir(),
+		Kubeconfig:     kubeconfig,
+		Diagnostics:    &output,
+		DeploymentTool: helmfile.Sync,
 	}
 	require.NoError(t, deployer.Deploy(t.Context()))
 	require.Equal(t, "connecting with "+redact.Placeholder+"\nstopped at postgres://postgres:"+redact.Placeholder+"@db/nvke", output.String())

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package nvkedeploy deploys the NVKE stack from a fetched bundle on an explicit Kubernetes cluster.
+// Package nvkedeploy deploys the NVKE stack from an unpacked bundle on an explicit Kubernetes cluster.
 package nvkedeploy
 
 import (
@@ -23,29 +23,26 @@ import (
 	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/redact"
 )
 
 // requestTimeout bounds each Kubernetes API request.
 const requestTimeout = 30 * time.Second
 
-// BundleDeployer deploys a fetched NVKE bundle on the cluster selected by Kubeconfig.
+// BundleDeployer deploys the unpacked NVKE bundle in BundleDir on the cluster selected by Kubeconfig.
 type BundleDeployer struct {
-	Bundle      installmanifest.FetchedBundle
+	BundleDir   string
 	Kubeconfig  string
 	Diagnostics io.Writer
+	// DeploymentTool deploys the unpacked bundle in dir on the cluster selected by kubeconfig.
+	DeploymentTool func(ctx context.Context, dir, kubeconfig string, diagnostics io.Writer) error
 }
 
 // Deploy creates the cluster's database Secrets and runs the bundle's deployment tool.
 // A later deploy reuses existing credentials. Deploy masks them in the tool output.
 func (d BundleDeployer) Deploy(ctx context.Context) error {
-	if d.Kubeconfig == "" || d.Diagnostics == nil {
-		return errors.New("bundle deploy requires an explicit kubeconfig and diagnostics")
-	}
-	tool, err := installmanifest.LookupDeploymentTool(d.Bundle.DeploymentTool)
-	if err != nil {
-		return err
+	if d.DeploymentTool == nil || d.Kubeconfig == "" || d.Diagnostics == nil {
+		return errors.New("bundle deploy requires a deployment tool, an explicit kubeconfig and diagnostics")
 	}
 	rules := &clientcmd.ClientConfigLoadingRules{ExplicitPath: d.Kubeconfig}
 	kubeconfig, err := rules.Load()
@@ -66,7 +63,7 @@ func (d BundleDeployer) Deploy(ctx context.Context) error {
 		return fmt.Errorf("ensure database Secrets: %w", err)
 	}
 	output := &redactedLines{out: d.Diagnostics}
-	err = tool.Deploy(ctx, d.Bundle.Directory, d.Kubeconfig, output)
+	err = d.DeploymentTool(ctx, d.BundleDir, d.Kubeconfig, output)
 	return errors.Join(err, output.flush())
 }
 

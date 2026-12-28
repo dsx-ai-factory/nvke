@@ -101,7 +101,11 @@ func TestRegistryToKind(t *testing.T) {
 
 	t.Logf("Loading local Docker images %s and %s into %s", *providerImage, *controllerImage, cluster.Name)
 	require.NoError(t, run(ctx, "kind", "load", "docker-image", *providerImage, *controllerImage, "--name", cluster.Name))
-	seed := nvkedeploy.BundleDeployer{Bundle: fetched[installmanifest.SeedBundle], Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr}
+	tool, err := installmanifest.LookupDeploymentTool(fetched[installmanifest.SeedBundle].DeploymentTool)
+	require.NoError(t, err)
+	seed := nvkedeploy.BundleDeployer{
+		BundleDir: fetched[installmanifest.SeedBundle].Directory, Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr, DeploymentTool: tool.Deploy,
+	}
 	defer func() {
 		if t.Failed() {
 			_ = run(context.WithoutCancel(ctx), "kubectl", "--kubeconfig", seed.Kubeconfig, "--request-timeout=5s", "get", "pods", "-A")
