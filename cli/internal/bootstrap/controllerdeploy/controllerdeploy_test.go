@@ -624,10 +624,10 @@ func TestDeploy_InstallsPostgresTemporalSPIREThenCWEInOrder(t *testing.T) {
 	if !strings.Contains(cwe, "image.repository=nvcr.io/org/controller") || !strings.Contains(cwe, "image.tag=edge") {
 		t.Errorf("controller call = %q, want the image split into repository/tag", cwe)
 	}
-	// profilesDir only. nvkectl deploys no profiles content, so the chart's
+	// nvkectl deploys no profiles content by default, so the chart's
 	// profiles.image stays disabled and nothing should turn it on.
 	if !strings.Contains(cwe, "profiles.path="+profilesPath) {
-		t.Errorf("controller call = %q, want profilesDir pointed at %s", cwe, profilesPath)
+		t.Errorf("controller call = %q, want profiles mount pointed at %s", cwe, profilesPath)
 	}
 	if strings.Contains(cwe, "profiles.image") {
 		t.Errorf("controller call = %q, want no profiles.image setting", cwe)

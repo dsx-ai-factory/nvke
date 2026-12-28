@@ -1392,35 +1392,6 @@ _controller_build_script = """
       retry() { "$@" || { echo "docker build failed, retrying once in 15s" >&2; sleep 15; "$@"; }; }; retry docker build --platform linux/%s --tag "$EXPECTED_REF" "${tmp_dir}"
 """ % (_controller_tilt_goarch, _controller_tilt_goarch)
 
-if not _controller_profiles_image_enabled:
-    _controller_build_script = """
-      set -euo pipefail
-
-      if [ "$(uname -s)" = "Darwin" ] && [ -z "${DOCKER_HOST:-}" ]; then
-        export DOCKER_HOST="${COLIMA_DOCKER_HOST:-unix://${HOME}/.colima/default/docker.sock}"
-      fi
-
-      mkdir -p bin
-      # nvke-controller-compile owns bin/controller. Compiling here too rewrote a file this
-      # build watches, so every build queued the next one.
-      [ -x bin/controller ] || CGO_ENABLED=0 GOOS=linux GOARCH="%s" make build
-      tmp_dir="$(mktemp -d)"
-      trap 'rm -rf "${tmp_dir}"' EXIT
-      # Copy by reading, not with cp: macOS cp clones on APFS, which reports
-      # an event on the source, and this build watches its sources.
-      cat hack/Dockerfile.controller.tilt > "${tmp_dir}/Dockerfile"
-      # Bake profiles into the image when profiles.image materialize is off.
-      awk '1; /^RUN mkdir -p [/]profiles$/ {print "COPY ./profiles /profiles"}' \
-        "${tmp_dir}/Dockerfile" > "${tmp_dir}/Dockerfile.new"
-      mv "${tmp_dir}/Dockerfile.new" "${tmp_dir}/Dockerfile"
-      mkdir -p "${tmp_dir}/bin"
-      cat bin/controller > "${tmp_dir}/bin/controller"
-      chmod +x "${tmp_dir}/bin/controller"
-      mkdir -p "${tmp_dir}/profiles"
-      tar -C "%s" -cf - . | tar -C "${tmp_dir}/profiles" -xf -
-      retry() { "$@" || { echo "docker build failed, retrying once in 15s" >&2; sleep 15; "$@"; }; }; retry docker build --platform linux/%s --tag "$EXPECTED_REF" "${tmp_dir}"
-""" % (_controller_tilt_goarch, _controller_profiles_dir, _controller_tilt_goarch)
-
 if not CONTROLLER_IMAGE and not _controller_local_debug_active:
     local_resource(
         "nvke-controller-compile",
@@ -1507,9 +1478,6 @@ helm_resource(
 )
 
 if not CONTROLLER_IMAGE and not _controller_local_debug_active:
-    # When profiles.image is enabled, /profiles is an emptyDir filled by the
-    # materialize initContainer (read-only on the app container). Do not
-    # live_update sync into that mount.
     _controller_live_update = [
       fall_back_on(["hack/Dockerfile.controller.tilt", "go.mod", "go.sum", "Makefile", "Makefile.dev"]),
       sync("bin/controller", "/usr/local/bin/controller"),
@@ -1522,9 +1490,6 @@ if not CONTROLLER_IMAGE and not _controller_local_debug_active:
       "go.mod",
       "go.sum",
     ]
-    if not _controller_profiles_image_enabled:
-        _controller_live_update.insert(-1, sync(_controller_profiles_dir, "/profiles"))
-        _controller_build_deps.append(_controller_profiles_dir)
 
     custom_build_with_restart(
         ref="docker.local/cwe:tilt",

@@ -166,12 +166,7 @@ const (
 	readyzPath = "/readyz"
 	cweSvcPort = "http"
 
-	// profilesPath is where the controller reads legacy profile content from
-	// (profilesDir). Set explicitly rather than left to the chart's empty
-	// default, so profilesDir names the empty /profiles the controller image
-	// ships rather than resolving somewhere else. nvkectl deploys no profiles
-	// into it unless Config.ProfilesImage is set, which copies that image's
-	// /profiles tree in; a site otherwise gets them from its deploy repository.
+	// profilesPath is the mount destination for the optional legacy profiles image.
 	profilesPath = "/profiles"
 
 	// otlpHeadersEnv is the variable the controller's OpenTelemetry SDK reads
@@ -278,9 +273,8 @@ type Config struct {
 	// attest are outside the cluster, and a ClusterIP is not a route they have.
 	TPMEKFingerprints []string
 
-	// ProfilesImage is an OCI content image supplying legacy catalog files for
-	// the controller's profile-label backfill. The chart's init container copies
-	// its /profiles tree into profilesDir. Empty leaves that directory empty.
+	// ProfilesImage is an optional legacy OCI content image copied into the
+	// controller pod's profiles volume by the chart's init container.
 	//
 	// A reference without a registry is side-loaded from the local image store,
 	// like CWEImage. The chart sets no pull policy on it, so it has to carry a

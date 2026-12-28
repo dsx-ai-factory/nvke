@@ -134,7 +134,6 @@ func TestServerHealthEndpoints(t *testing.T) {
 	mockDB.On("Ping", mock.Anything).Return(nil).Once()
 	cfg := config.Config{
 		ManagedByK8sPlatform: false,
-		ProfilesDir:          "./profiles",
 	}
 	srv, err := NewServer(cfg, logger, mockDB, nil, nil, nil)
 	require.NoError(t, err)

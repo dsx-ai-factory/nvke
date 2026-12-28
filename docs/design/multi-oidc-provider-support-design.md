@@ -57,7 +57,6 @@ data:
     cniImageRegistry: ""
     installCNIAfterInit: false
     nicoControllersEnabled: true
-    profilesDir: ./profiles
     tenantAccessEnabled: false
     nodeAgent:
       spireAttestationMethod: tpm

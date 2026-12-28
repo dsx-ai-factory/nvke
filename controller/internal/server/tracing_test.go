@@ -34,7 +34,7 @@ func requestLogs(t *testing.T, exportEnabled bool, traceparent, userAgent string
 	t.Helper()
 	var buf bytes.Buffer
 	logger := slog.New(otelx.LogHandler{Handler: slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})})
-	cfg := config.Config{ProfilesDir: "./profiles", Tracing: config.TracingConfig{Enabled: exportEnabled}}
+	cfg := config.Config{Tracing: config.TracingConfig{Enabled: exportEnabled}}
 	srv, err := server.NewServer(cfg, logger, &testutil.MockDB{}, nil, nil, nil)
 	require.NoError(t, err)
 
@@ -70,7 +70,7 @@ func createClusterRequestLogs(
 
 	var buf bytes.Buffer
 	logger := slog.New(otelx.LogHandler{Handler: slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})})
-	srv, err := server.NewServer(config.Config{ProfilesDir: "./profiles"}, logger, database, nil, nil, nil)
+	srv, err := server.NewServer(config.Config{}, logger, database, nil, nil, nil)
 	require.NoError(t, err)
 
 	body, err := json.Marshal(request)
@@ -160,7 +160,7 @@ func TestRequestSpanUsesMatchedRoute(t *testing.T) {
 func TestVersionProbeDoesNotCreateSpan(t *testing.T) {
 	recorder := installTracerProvider(t)
 
-	srv, err := server.NewServer(config.Config{ProfilesDir: "./profiles"}, slog.Default(), &testutil.MockDB{}, nil, nil, nil)
+	srv, err := server.NewServer(config.Config{}, slog.Default(), &testutil.MockDB{}, nil, nil, nil)
 	require.NoError(t, err)
 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/version", nil)
