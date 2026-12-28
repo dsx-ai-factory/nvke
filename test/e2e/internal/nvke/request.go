@@ -93,7 +93,6 @@ type ControlPlaneConfigSpec struct {
 
 	InstanceTypeID       string
 	Release              string
-	ConfigProfile        string
 	VpcPrefixIDs         []string
 	SubnetIDs            []string
 	AutoNetwork          bool
@@ -732,8 +731,8 @@ func buildNicoVMSControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControl
 	if len(vpcPrefixIDs) == 0 {
 		return nil, fmt.Errorf("control plane config requires vpcPrefixIDs")
 	}
-	if (cp.Release == "" && cp.IpxeScript == "") || cp.ConfigProfile == "" {
-		return nil, fmt.Errorf("control plane config requires release or ipxeScript, and configProfile")
+	if cp.Release == "" && cp.IpxeScript == "" {
+		return nil, fmt.Errorf("control plane config requires release or ipxeScript")
 	}
 
 	teleportDisabled := false
@@ -750,7 +749,6 @@ func buildNicoVMSControlPlaneConfig(spec ClusterSpec) (*api.CreateClusterControl
 			VpcPrefixIDs:           vpcPrefixIDs,
 			SSHKeyGroupIDs:         sshKeyGroupIDs,
 			Release:                cp.Release,
-			ConfigProfile:          cp.ConfigProfile,
 			IpxeScript:             cp.IpxeScript,
 			BootstrapFiles:         cp.BootstrapFiles,
 			PreBootstrapCommands:   cp.PreBootstrapCommands,

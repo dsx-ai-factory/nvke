@@ -32,7 +32,6 @@ func TestControlPlaneConfigSpecProviderSettersMirrorFlatFields(t *testing.T) {
 		VpcPrefixIDs:           []uuid.UUID{vpcPrefixID},
 		Release:                "nke-260318",
 		DiskSelectionStrategy:  db.DiskSelectionStrategyLargest,
-		ConfigProfile:          "gpu",
 		SSHKeyGroupIDs:         []uuid.UUID{sshKeyGroupID},
 	})
 
@@ -43,7 +42,6 @@ func TestControlPlaneConfigSpecProviderSettersMirrorFlatFields(t *testing.T) {
 	assert.Equal(t, []uuid.UUID{vpcPrefixID}, nicoCfg.Nico.VpcPrefixIDs)
 	assert.Equal(t, "nke-260318", nicoCfg.Nico.Release)
 	assert.Equal(t, db.DiskSelectionStrategyLargest, nicoCfg.Nico.DiskSelectionStrategy)
-	assert.Equal(t, "gpu", nicoCfg.Nico.ConfigProfile)
 	assert.Equal(t, []uuid.UUID{sshKeyGroupID}, nicoCfg.Nico.SSHKeyGroupIDs)
 
 	var capiCfg db.ControlPlaneConfigSpec
@@ -110,7 +108,6 @@ func TestCreateControlPlaneConfigRowIfChanged_StoresProviderPayload(t *testing.T
 		InstanceTypePreference: []uuid.UUID{instanceTypeID},
 		SubnetIDs:              []uuid.UUID{subnetID},
 		Release:                "nke-260318",
-		ConfigProfile:          "gpu",
 	})
 
 	require.NoError(t, db.CreateControlPlaneConfigRowIfChanged(ctx, dbImpl, &createdCluster, snapshotCfg, db.CreateControlPlaneConfigRowOpts{
@@ -126,18 +123,16 @@ func TestCreateControlPlaneConfigRowIfChanged_StoresProviderPayload(t *testing.T
 	assert.Equal(t, []uuid.UUID{instanceTypeID}, row.Config.Nico.InstanceTypePreference)
 	assert.Equal(t, []uuid.UUID{subnetID}, row.Config.Nico.SubnetIDs)
 	assert.Equal(t, "nke-260318", row.Config.Nico.Release)
-	assert.Equal(t, "gpu", row.Config.Nico.ConfigProfile)
 }
 
-// withNicoProfiles returns spec with the nico payload's OS and config profiles
-// replaced, which is where the rollout diff reads them from.
-func withNicoProfiles(spec db.ControlPlaneConfigSpec, release, configProfile string) db.ControlPlaneConfigSpec {
-	spec.SetNico(db.NicoControlPlaneProvider{Release: release, ConfigProfile: configProfile})
+// withNicoRelease returns spec with the NICo release replaced.
+func withNicoRelease(spec db.ControlPlaneConfigSpec, release string) db.ControlPlaneConfigSpec {
+	spec.SetNico(db.NicoControlPlaneProvider{Release: release})
 	return spec
 }
 
 func TestIsControlPlaneRolloutRequired(t *testing.T) {
-	base := withNicoProfiles(db.ControlPlaneConfigSpec{KubernetesVersion: "1.34.2"}, "os-v1", "cfg-v1")
+	base := withNicoRelease(db.ControlPlaneConfigSpec{KubernetesVersion: "1.34.2"}, "os-v1")
 
 	tests := []struct {
 		name string
@@ -160,14 +155,7 @@ func TestIsControlPlaneRolloutRequired(t *testing.T) {
 		{
 			name: "release differs",
 			mut: func(s db.ControlPlaneConfigSpec) db.ControlPlaneConfigSpec {
-				return withNicoProfiles(s, "os-v2", "cfg-v1")
-			},
-			want: true,
-		},
-		{
-			name: "config profile differs",
-			mut: func(s db.ControlPlaneConfigSpec) db.ControlPlaneConfigSpec {
-				return withNicoProfiles(s, "os-v1", "cfg-v2")
+				return withNicoRelease(s, "os-v2")
 			},
 			want: true,
 		},
@@ -193,7 +181,7 @@ func TestIsControlPlaneRolloutRequired(t *testing.T) {
 }
 
 func TestComputeControlPlaneRolloutChanges(t *testing.T) {
-	base := withNicoProfiles(db.ControlPlaneConfigSpec{KubernetesVersion: "1.34.2"}, "os-v1", "cfg-v1")
+	base := withNicoRelease(db.ControlPlaneConfigSpec{KubernetesVersion: "1.34.2"}, "os-v1")
 
 	tests := []struct {
 		name string
@@ -216,27 +204,19 @@ func TestComputeControlPlaneRolloutChanges(t *testing.T) {
 		{
 			name: "release differs",
 			mut: func(s db.ControlPlaneConfigSpec) db.ControlPlaneConfigSpec {
-				return withNicoProfiles(s, "os-v2", "cfg-v1")
+				return withNicoRelease(s, "os-v2")
 			},
 			want: []db.ControlPlaneRolloutChange{{Field: "release", From: "os-v1", To: "os-v2"}},
-		},
-		{
-			name: "config profile differs",
-			mut: func(s db.ControlPlaneConfigSpec) db.ControlPlaneConfigSpec {
-				return withNicoProfiles(s, "os-v1", "cfg-v2")
-			},
-			want: []db.ControlPlaneRolloutChange{{Field: "configProfile", From: "cfg-v1", To: "cfg-v2"}},
 		},
 		{
 			name: "all rollout fields differ, in stable order",
 			mut: func(s db.ControlPlaneConfigSpec) db.ControlPlaneConfigSpec {
 				s.KubernetesVersion = "1.34.3"
-				return withNicoProfiles(s, "os-v2", "cfg-v2")
+				return withNicoRelease(s, "os-v2")
 			},
 			want: []db.ControlPlaneRolloutChange{
 				{Field: "kubernetesVersion", From: "1.34.2", To: "1.34.3"},
 				{Field: "release", From: "os-v1", To: "os-v2"},
-				{Field: "configProfile", From: "cfg-v1", To: "cfg-v2"},
 			},
 		},
 		{

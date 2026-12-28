@@ -130,11 +130,11 @@ func TestGetClusterControlPlaneConfigHistory(t *testing.T) {
 		cluster.ControlPlaneConfig.ConfigurationID = cfg2
 
 		cfg1Spec := db.ControlPlaneConfigSpec{KubernetesVersion: "1.33.6"}
-		cfg1Spec.SetNico(db.NicoControlPlaneProvider{Release: "os-v1", ConfigProfile: "cfg-v1"})
+		cfg1Spec.SetNico(db.NicoControlPlaneProvider{Release: "os-v1"})
 		cfg2Spec := db.ControlPlaneConfigSpec{KubernetesVersion: "1.34.2"}
-		cfg2Spec.SetNico(db.NicoControlPlaneProvider{Release: "os-v1", ConfigProfile: "cfg-v1"})
+		cfg2Spec.SetNico(db.NicoControlPlaneProvider{Release: "os-v1"})
 		cfg3Spec := db.ControlPlaneConfigSpec{KubernetesVersion: "1.34.2", TeleportEnabled: true, SchedulerExtraArgs: map[string]string{"v": "4"}}
-		cfg3Spec.SetNico(db.NicoControlPlaneProvider{Release: "os-v2", ConfigProfile: "cfg-v1"})
+		cfg3Spec.SetNico(db.NicoControlPlaneProvider{Release: "os-v2"})
 
 		mockDB := &testutil.MockDB{}
 		mockDB.On("GetCluster", mock.Anything, clusterID).Return(cluster, nil)

@@ -3994,12 +3994,6 @@ components:
           description: Always smallest for control-plane nodes. Not configurable through the API.
           allOf:
             - $ref: "#/components/schemas/DiskSelectionStrategyCreate"
-        configProfile:
-          x-fern-ignore: true
-          type: string
-          description: |
-            Deprecated: Config profile name for the control-plane nodes.
-          x-go-type-skip-optional-pointer: true
         sshKeyGroupIDs:
           type: array
           items:
@@ -4068,12 +4062,6 @@ components:
           description: Name of a release the Operator has supplied to the management plane.
           example: example-ubuntu-24.04-amd64
           x-go-name: Release
-          x-go-type-skip-optional-pointer: true
-        configProfile:
-          x-fern-ignore: true
-          type: string
-          description: |
-            Deprecated: Config profile name for the control-plane nodes. Optional; when omitted, no config profile hooks run on the nodes.
           x-go-type-skip-optional-pointer: true
         sshKeyGroupIDs:
           type: array
@@ -4147,11 +4135,6 @@ components:
             Name of a release. Changing it starts a control-plane rollout. An empty
             string clears it, which requires ipxeScript in the same request.
           x-go-name: Release
-        configProfile:
-          x-fern-ignore: true
-          type: string
-          description: |
-            Deprecated: Config profile name for the control-plane nodes.
         sshKeyGroupIDs:
           type: array
           items:

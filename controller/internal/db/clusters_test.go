@@ -231,7 +231,6 @@ func TestControlPlaneConfigFromNodePool(t *testing.T) {
 			VpcPrefixIDs:          []uuid.UUID{},
 			SSHKeyGroupIDs:        []uuid.UUID{},
 			Release:               "nvke-test-os",
-			ConfigProfile:         "nvke-test-cfg",
 			DiskSelectionStrategy: db.DiskSelectionStrategyLargest,
 		})
 
@@ -246,7 +245,6 @@ func TestControlPlaneConfigFromNodePool(t *testing.T) {
 		// Typed Nico provider carries all provider-specific fields.
 		require.NotNil(t, cfg.Nico)
 		assert.Equal(t, "nvke-test-os", cfg.Nico.Release)
-		assert.Equal(t, "nvke-test-cfg", cfg.Nico.ConfigProfile)
 		assert.Equal(t, db.DiskSelectionStrategyLargest, cfg.Nico.DiskSelectionStrategy)
 		assert.Equal(t, []uuid.UUID{sub}, cfg.Nico.SubnetIDs)
 		assert.Equal(t, []uuid.UUID{inst}, cfg.Nico.InstanceTypePreference)
@@ -317,7 +315,6 @@ func TestMergeControlPlaneConfigFromNodePools(t *testing.T) {
 		SubnetIDs:             []uuid.UUID{sub1},
 		VpcPrefixIDs:          []uuid.UUID{},
 		Release:               "os-a",
-		ConfigProfile:         "cfg-a",
 		DiskSelectionStrategy: db.DiskSelectionStrategySmallest,
 	})
 	p2 := db.NodePool{
@@ -336,7 +333,6 @@ func TestMergeControlPlaneConfigFromNodePools(t *testing.T) {
 		SubnetIDs:             []uuid.UUID{sub1, sub2},
 		VpcPrefixIDs:          []uuid.UUID{},
 		Release:               "os-b",
-		ConfigProfile:         "cfg-b",
 		DiskSelectionStrategy: db.DiskSelectionStrategyLargest,
 	})
 
@@ -351,7 +347,6 @@ func TestMergeControlPlaneConfigFromNodePools(t *testing.T) {
 	// Typed Nico provider in the merged snapshot has the aggregated fields.
 	require.NotNil(t, cfg.Nico)
 	assert.Equal(t, "os-b", cfg.Nico.Release)
-	assert.Equal(t, "cfg-b", cfg.Nico.ConfigProfile)
 	assert.Equal(t, db.DiskSelectionStrategyLargest, cfg.Nico.DiskSelectionStrategy)
 	assert.Equal(t, []uuid.UUID{sub1, sub2}, cfg.Nico.SubnetIDs)
 	assert.Equal(t, []uuid.UUID{instA, instB}, cfg.Nico.InstanceTypePreference)
@@ -373,10 +368,10 @@ func TestMergeControlPlaneConfigFromNodePools_InstanceTypeOrderOldestFirst(t *te
 
 	// Newest first (required contract); resulting instance preference must be oldest-first.
 	pools := []db.NodePool{
-		{ControlPlane: true, Name: "mixed", DesiredCount: 1, Nico: &db.NicoNodePoolProvider{InstanceTypeID: instOther, Release: "os", ConfigProfile: "cfg"}, CreatedAt: now.Add(3 * time.Second)},
-		{ControlPlane: true, Name: "cpu-cp", DesiredCount: 1, Nico: &db.NicoNodePoolProvider{InstanceTypeID: instCPU, Release: "os", ConfigProfile: "cfg"}, CreatedAt: now.Add(2 * time.Second)},
-		{ControlPlane: true, Name: "storage-cp", DesiredCount: 1, Nico: &db.NicoNodePoolProvider{InstanceTypeID: instStorage, Release: "os", ConfigProfile: "cfg"}, CreatedAt: now.Add(time.Second)},
-		{ControlPlane: true, Name: "gpu-cp", DesiredCount: 1, Nico: &db.NicoNodePoolProvider{InstanceTypeID: instGPU, Release: "os", ConfigProfile: "cfg"}, CreatedAt: now},
+		{ControlPlane: true, Name: "mixed", DesiredCount: 1, Nico: &db.NicoNodePoolProvider{InstanceTypeID: instOther, Release: "os"}, CreatedAt: now.Add(3 * time.Second)},
+		{ControlPlane: true, Name: "cpu-cp", DesiredCount: 1, Nico: &db.NicoNodePoolProvider{InstanceTypeID: instCPU, Release: "os"}, CreatedAt: now.Add(2 * time.Second)},
+		{ControlPlane: true, Name: "storage-cp", DesiredCount: 1, Nico: &db.NicoNodePoolProvider{InstanceTypeID: instStorage, Release: "os"}, CreatedAt: now.Add(time.Second)},
+		{ControlPlane: true, Name: "gpu-cp", DesiredCount: 1, Nico: &db.NicoNodePoolProvider{InstanceTypeID: instGPU, Release: "os"}, CreatedAt: now},
 	}
 	cfg := db.MergeControlPlaneConfigFromNodePools(pools)
 	require.NotNil(t, cfg)
@@ -497,7 +492,6 @@ func TestSyncClusterControlPlaneConfigFromCPNodePools_NoActiveCPPools(t *testing
 					InstanceTypeID:        uuid.Nil,
 					SSHKeyGroupIDs:        []uuid.UUID{},
 					Release:               "",
-					ConfigProfile:         "",
 					DiskSelectionStrategy: "",
 				},
 			}
@@ -587,7 +581,6 @@ func TestSyncClusterControlPlaneConfigFromCPNodePools_PreservesClusterOverrides(
 		InstanceTypeID:        poolInst,
 		SSHKeyGroupIDs:        []uuid.UUID{},
 		Release:               "os",
-		ConfigProfile:         "cfg",
 		SubnetIDs:             []uuid.UUID{},
 		VpcPrefixIDs:          []uuid.UUID{},
 		DiskSelectionStrategy: "",
@@ -628,7 +621,6 @@ func TestLoadClusterControlPlaneConfig_LoadsSnapshotConfig(t *testing.T) {
 		Nico: &db.NicoControlPlaneProvider{
 			Release:                "ubuntu-24",
 			DiskSelectionStrategy:  db.DiskSelectionStrategyLargest,
-			ConfigProfile:          "cp-default",
 			InstanceTypePreference: []uuid.UUID{uuid.MustParse("aaaaaaaa-0000-0000-0000-000000000001")},
 		},
 	}
@@ -661,7 +653,6 @@ func TestLoadClusterControlPlaneConfig_LoadsSnapshotConfig(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ubuntu-24", gotNico.Release)
 	assert.Equal(t, db.DiskSelectionStrategyLargest, gotNico.DiskSelectionStrategy)
-	assert.Equal(t, "cp-default", gotNico.ConfigProfile)
 	assert.True(t, got.ControlPlaneConfig.ProvisioningMonitorDisabled)
 }
 
@@ -684,7 +675,6 @@ func TestCreateControlPlaneConfigRowIfChanged_NoOpWhenUnchanged(t *testing.T) {
 		Nico: &db.NicoControlPlaneProvider{
 			Release:               "ubuntu-24",
 			DiskSelectionStrategy: db.DiskSelectionStrategySmallest,
-			ConfigProfile:         "cp-default",
 		},
 	}
 	require.NoError(t, db.CreateControlPlaneConfigRowIfChanged(ctx, dbImpl, &cluster, snapshotCfg, db.CreateControlPlaneConfigRowOpts{
@@ -721,7 +711,6 @@ func TestCreateControlPlaneConfigRowIfChanged_CreatesRowWhenDiskStrategyChanges(
 	initial := db.ControlPlaneConfigSpec{
 		Nico: &db.NicoControlPlaneProvider{
 			Release:               "ubuntu-24",
-			ConfigProfile:         "cp-default",
 			DiskSelectionStrategy: db.DiskSelectionStrategySmallest,
 		},
 	}

@@ -2540,8 +2540,8 @@ func TestDumpSiteSpecNamesTheNicoControlPlaneAsDocumented(t *testing.T) {
 			t.Errorf("the dump lacks %q:\n%s", want, out)
 		}
 	}
-	// The example sets vpcPrefixIDs and no subnetIDs, and leaves configProfile out.
-	for _, reject := range []string{"sshkeygroupids", "vpcprefixids", "instancetypepreference", "configprofile", "subnetids", "subnetIDs", "configProfile"} {
+	// The example sets vpcPrefixIDs and no subnetIDs.
+	for _, reject := range []string{"sshkeygroupids", "vpcprefixids", "instancetypepreference", "subnetids", "subnetIDs"} {
 		if strings.Contains(out, reject) {
 			t.Errorf("the dump has %q, which is lower-cased or unset:\n%s", reject, out)
 		}

@@ -113,12 +113,13 @@ var removedSpireCAEnv = [][2]string{
 	{"SPIRE_CA_KEY_FILE", EnvSpireCAKeyFile},
 }
 
-// removedFields maps each removed field to what replaced it.
+// removedFields maps each removed field to guidance for updating the site spec.
 var removedFields = map[string]string{
-	"registry":          "the bootstrap takes its images from --nvke-controller-image and --provisioned-provider-image; log in to a private registry with nerdctl login",
-	"spire.caCertFile":  "set " + EnvSpireCACertFile + " and spire.upstreamCA: true",
-	"spire.caKeyFile":   "set " + EnvSpireCAKeyFile + " and spire.upstreamCA: true",
-	"infra.nico.tenant": "set " + stackconfig.EnvNodeUser + " and " + stackconfig.EnvNodePassword,
+	"registry":                              "the bootstrap takes its images from --nvke-controller-image and --provisioned-provider-image; log in to a private registry with nerdctl login",
+	"spire.caCertFile":                      "set " + EnvSpireCACertFile + " and spire.upstreamCA: true",
+	"spire.caKeyFile":                       "set " + EnvSpireCAKeyFile + " and spire.upstreamCA: true",
+	"infra.nico.tenant":                     "set " + stackconfig.EnvNodeUser + " and " + stackconfig.EnvNodePassword,
+	pathNicoControlPlane + ".configProfile": "config profiles are no longer supported; remove this field",
 }
 
 var (

@@ -411,7 +411,6 @@ func controlPlaneConfigSpecFromCreateAPI(
 			nicoControlPlaneProvider.SubnetIDs = uuidSliceDedupe(uuidSliceFromAPI(c.Nico.SubnetIDs))
 			nicoControlPlaneProvider.VpcPrefixIDs = uuidSliceDedupe(uuidSliceFromAPI(c.Nico.VpcPrefixIDs))
 			nicoControlPlaneProvider.Release = c.Nico.Release
-			nicoControlPlaneProvider.ConfigProfile = c.Nico.ConfigProfile
 			nicoControlPlaneProvider.SSHKeyGroupIDs = uuidSliceDedupe(uuidSliceFromAPI(c.Nico.SSHKeyGroupIDs))
 			nicoControlPlaneProvider.IpxeScript = c.Nico.IpxeScript
 			nicoControlPlaneProvider.BootstrapFiles = dbCloudInitFilesFromAPI(c.Nico.BootstrapFiles)
@@ -490,7 +489,6 @@ func apiNicoControlPlaneProviderFromDB(nicoControlPlaneProvider *db.NicoControlP
 		SubnetIDs:              append([]openapi_types.UUID(nil), nicoControlPlaneProvider.SubnetIDs...),
 		VpcPrefixIDs:           append([]openapi_types.UUID(nil), nicoControlPlaneProvider.VpcPrefixIDs...),
 		Release:                nicoControlPlaneProvider.Release,
-		ConfigProfile:          nicoControlPlaneProvider.ConfigProfile,
 		SSHKeyGroupIDs:         append([]openapi_types.UUID(nil), nicoControlPlaneProvider.SSHKeyGroupIDs...),
 		IpxeScript:             nicoControlPlaneProvider.IpxeScript,
 		PreBootstrapCommands:   append([]string(nil), nicoControlPlaneProvider.PreBootstrapCommands...),

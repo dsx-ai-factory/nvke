@@ -26,7 +26,7 @@ import (
 func TestIsControlPlaneHealthy_WithSurgeThreshold(t *testing.T) {
 	t.Parallel()
 
-	currentSpec := nicoCPSpec("nvke-1.34.2", "", "1.34.2")
+	currentSpec := nicoCPSpec("nvke-1.34.2", "1.34.2")
 	currentID, staleID := uuid.New(), uuid.New()
 	configs := map[uuid.UUID]db.ControlPlaneConfigSpec{currentID: currentSpec, staleID: staleCPSpec(t, currentSpec)}
 
@@ -299,7 +299,7 @@ func TestReconcileNodesNeedingRolloutSkipsWhenReplacementNotJoined(t *testing.T)
 func TestReconcileNodesNeedingRolloutSkipsWhenDeleteInFlight(t *testing.T) {
 	t.Parallel()
 
-	currentSpec := nicoCPSpec("nvke-1.34.2", "", "1.34.2")
+	currentSpec := nicoCPSpec("nvke-1.34.2", "1.34.2")
 	currentID, staleID := uuid.New(), uuid.New()
 	configs := map[uuid.UUID]db.ControlPlaneConfigSpec{currentID: currentSpec, staleID: staleCPSpec(t, currentSpec)}
 
@@ -367,7 +367,7 @@ func TestReconcileNodesNeedingRolloutSkipsWhenDeleteInFlight(t *testing.T) {
 func TestReconcileNodesNeedingRolloutSurgeDomain(t *testing.T) {
 	t.Parallel()
 
-	currentSpec := nicoCPSpec("nvke-1.34.2", "", "1.34.2")
+	currentSpec := nicoCPSpec("nvke-1.34.2", "1.34.2")
 	currentID, staleID := uuid.New(), uuid.New()
 	configs := map[uuid.UUID]db.ControlPlaneConfigSpec{currentID: currentSpec, staleID: staleCPSpec(t, currentSpec)}
 	snapshot := &failuredomains.Snapshot{Eligible: []string{"fd-a", "fd-b", "fd-c"}}

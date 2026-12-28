@@ -106,7 +106,6 @@ func setupTestEnv(ctx context.Context, t *testing.T) *testEnv {
 		InstanceTypeID: uuid.New(),
 		SSHKeyGroupIDs: []uuid.UUID{},
 		Release:        "test-os",
-		ConfigProfile:  "test-config",
 	})
 	_, err = database.CreateNodePool(ctx, &nodePool)
 	require.NoError(t, err)
@@ -118,8 +117,7 @@ func setupTestEnv(ctx context.Context, t *testing.T) *testEnv {
 		TeleportEnabled:      true,
 	}
 	nodeSet.SetNico(db.NicoNodePoolProvider{
-		Release:       "test-os",
-		ConfigProfile: "test-config",
+		Release: "test-os",
 	})
 	_, err = database.CreateNodeSet(ctx, &nodeSet)
 	require.NoError(t, err)
@@ -794,7 +792,6 @@ func TestCreateTokenForNode(t *testing.T) {
 			SubnetIDs:      []uuid.UUID{uuid.New()},
 			VpcPrefixIDs:   []uuid.UUID{uuid.New()},
 			Release:        "test-os",
-			ConfigProfile:  "test-config",
 		})
 		_, err := te.bunDB.NewInsert().Model(&orphanPool).Exec(ctx)
 		require.NoError(t, err)
@@ -1198,8 +1195,7 @@ func TestTeleportDependencyKeyMappers(t *testing.T) {
 		SystemReservedMemory: "16Gi",
 		TeleportEnabled:      true,
 		Nico: &db.NicoNodePoolProvider{
-			Release:       "test-os",
-			ConfigProfile: "test-config",
+			Release: "test-os",
 		},
 	}
 	_, err := te.database.CreateNodeSet(ctx, &otherNodeSet)

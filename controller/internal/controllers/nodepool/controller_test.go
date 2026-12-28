@@ -35,7 +35,6 @@ func mustParse(s string) uuid.UUID {
 func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 	ctx := context.Background()
 	release := "test-os-profile"
-	configProfile := "test-config-profile"
 
 	t.Run("node_pool_not_found", func(t *testing.T) {
 		poolID := mustParse("550e8400-e29b-41d4-a716-446655440001")
@@ -67,10 +66,9 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			Conditions:   db.NodePoolConditions{},
 		}
 		pool.SetNico(db.NicoNodePoolProvider{
-			Release:       release,
-			ConfigProfile: configProfile,
-			SubnetIDs:     []uuid.UUID{subnetID},
-			VpcPrefixIDs:  []uuid.UUID{},
+			Release:      release,
+			SubnetIDs:    []uuid.UUID{subnetID},
+			VpcPrefixIDs: []uuid.UUID{},
 		})
 		nicoNodePoolProvider, _ := pool.NicoProvider()
 		newNodeSet := db.NodeSet{
@@ -95,7 +93,7 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 		mockTx.On("GetCluster", mock.Anything, clusterID).Return(db.Cluster{ID: clusterID, ProviderType: db.ProviderTypeNico}, nil)
 		mockTx.On("CreateNodeSet", mock.Anything, mock.MatchedBy(func(ns *db.NodeSet) bool {
 			nico, err := ns.NicoProvider()
-			return err == nil && ns.NodePoolID == poolID && nico.Release == release && nico.ConfigProfile == configProfile
+			return err == nil && ns.NodePoolID == poolID && nico.Release == release
 		})).Return(newNodeSet, nil)
 		mockTx.On("GetNodePool", mock.Anything, poolID).Return(pool, nil)
 		mockTx.On("UpdateNodePool", mock.Anything, mock.MatchedBy(func(np *db.NodePool) bool {
@@ -129,8 +127,7 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			Conditions:            db.NodePoolConditions{},
 		}
 		pool.SetNico(db.NicoNodePoolProvider{
-			Release:       release,
-			ConfigProfile: configProfile,
+			Release: release,
 		})
 
 		mockDB := &testutil.MockDB{}
@@ -162,8 +159,7 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			},
 		}
 		pool.SetNico(db.NicoNodePoolProvider{
-			Release:       release,
-			ConfigProfile: configProfile,
+			Release: release,
 		})
 
 		mockDB := &testutil.MockDB{}
@@ -208,10 +204,9 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 					Conditions:           db.NodePoolConditions{},
 				}
 				pool.SetNico(db.NicoNodePoolProvider{
-					Release:       release,
-					ConfigProfile: params.poolProfile,
-					SubnetIDs:     []uuid.UUID{subnetID},
-					VpcPrefixIDs:  []uuid.UUID{},
+					Release:      release,
+					SubnetIDs:    []uuid.UUID{subnetID},
+					VpcPrefixIDs: []uuid.UUID{},
 				})
 				nicoNodePoolProvider, _ := pool.NicoProvider()
 				// The active configuration still matches when only a legacy profile differs.
@@ -223,7 +218,8 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 					KubernetesVersion:    "",
 				}
 				currentNodeSet.SetNico(nicoNodePoolProvider)
-				currentNodeSet.Nico.ConfigProfile = params.snapshotProfile
+				require.NoError(t, json.Unmarshal([]byte(`{"config_profile":"`+params.poolProfile+`"}`), pool.Nico))
+				require.NoError(t, json.Unmarshal([]byte(`{"config_profile":"`+params.snapshotProfile+`"}`), currentNodeSet.Nico))
 
 				mockDB := &testutil.MockDB{}
 				mockTx := &testutil.MockTx{}
@@ -272,10 +268,9 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			Conditions:       db.NodePoolConditions{},
 		}
 		pool.SetNico(db.NicoNodePoolProvider{
-			Release:       release,
-			ConfigProfile: configProfile,
-			SubnetIDs:     []uuid.UUID{newSubnet},
-			VpcPrefixIDs:  []uuid.UUID{},
+			Release:      release,
+			SubnetIDs:    []uuid.UUID{newSubnet},
+			VpcPrefixIDs: []uuid.UUID{},
 		})
 		nicoNodePoolProvider, _ := pool.NicoProvider()
 		// Old NodeSet has the previous subnet — this is what triggers drift.
@@ -286,10 +281,9 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			SystemReservedMemory: "16Gi",
 		}
 		oldNodeSet.SetNico(db.NicoNodePoolProvider{
-			Release:       release,
-			ConfigProfile: configProfile,
-			SubnetIDs:     []uuid.UUID{oldSubnet},
-			VpcPrefixIDs:  []uuid.UUID{},
+			Release:      release,
+			SubnetIDs:    []uuid.UUID{oldSubnet},
+			VpcPrefixIDs: []uuid.UUID{},
 		})
 		// New NodeSet matches the pool's current Nico provider.
 		newNodeSet := db.NodeSet{
@@ -357,10 +351,9 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			Conditions:       db.NodePoolConditions{},
 		}
 		pool.SetNico(db.NicoNodePoolProvider{
-			Release:       release,
-			ConfigProfile: configProfile,
-			SubnetIDs:     []uuid.UUID{subnetID},
-			VpcPrefixIDs:  []uuid.UUID{newVpcPrefix},
+			Release:      release,
+			SubnetIDs:    []uuid.UUID{subnetID},
+			VpcPrefixIDs: []uuid.UUID{newVpcPrefix},
 		})
 		nicoNodePoolProvider, _ := pool.NicoProvider()
 		// Old NodeSet has the previous VPC prefix — this is what triggers drift.
@@ -372,10 +365,9 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			KubernetesVersion:    "",
 		}
 		oldNodeSet.SetNico(db.NicoNodePoolProvider{
-			Release:       release,
-			ConfigProfile: configProfile,
-			SubnetIDs:     []uuid.UUID{subnetID},
-			VpcPrefixIDs:  []uuid.UUID{oldVpcPrefix},
+			Release:      release,
+			SubnetIDs:    []uuid.UUID{subnetID},
+			VpcPrefixIDs: []uuid.UUID{oldVpcPrefix},
 		})
 		// New NodeSet matches the pool's current Nico provider.
 		newNodeSet := db.NodeSet{
@@ -444,10 +436,9 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			Conditions:           db.NodePoolConditions{},
 		}
 		pool.SetNico(db.NicoNodePoolProvider{
-			Release:       release,
-			ConfigProfile: configProfile,
-			SubnetIDs:     []uuid.UUID{subnetID},
-			VpcPrefixIDs:  []uuid.UUID{},
+			Release:      release,
+			SubnetIDs:    []uuid.UUID{subnetID},
+			VpcPrefixIDs: []uuid.UUID{},
 		})
 		nicoNodePoolProvider, _ := pool.NicoProvider()
 		// Both NodeSets share the same Nico config; only KubernetesVersion differs.
@@ -512,10 +503,9 @@ func TestUnit_NodePoolControllerReconcile(t *testing.T) {
 			Conditions:           db.NodePoolConditions{},
 		}
 		pool.SetNico(db.NicoNodePoolProvider{
-			Release:       release,
-			ConfigProfile: configProfile,
-			SubnetIDs:     []uuid.UUID{subnetID},
-			VpcPrefixIDs:  []uuid.UUID{},
+			Release:      release,
+			SubnetIDs:    []uuid.UUID{subnetID},
+			VpcPrefixIDs: []uuid.UUID{},
 		})
 		nicoNodePoolProvider, _ := pool.NicoProvider()
 		// Current NodeSet matches pool config exactly — only DesiredCount needs updating.
@@ -831,7 +821,7 @@ func TestControlPlaneNodePoolResumesDeferredDesiredCountAfterCredentialOperation
 		t.Run(string(owner), func(t *testing.T) {
 			clusterID, poolID, setID := uuid.New(), uuid.New(), uuid.New()
 			pool := db.NodePool{ID: poolID, ClusterID: clusterID, ControlPlane: true, DesiredCount: 1, CurrentNodeSetID: &setID}
-			pool.SetNico(db.NicoNodePoolProvider{Release: "ubuntu", ConfigProfile: "default"})
+			pool.SetNico(db.NicoNodePoolProvider{Release: "ubuntu"})
 			set := db.NodeSet{ID: setID, NodePoolID: poolID}
 			set.SetNico(*pool.Nico)
 			tx := &testutil.MockTx{}

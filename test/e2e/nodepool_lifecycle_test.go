@@ -43,9 +43,6 @@ func validateClusterConfig(test *tenantTest) {
 		cpSpec := test.spec.ControlPlane.Config
 		Expect(cpSpec).NotTo(BeNil(), "the cluster must be created with a control-plane config")
 		controlPlane := expectSucceed(test.nvke.GetClusterControlPlane(ctx, test.cluster.ID))
-		if controlPlane.Config.Nico != nil {
-			Expect(controlPlane.Config.Nico.ConfigProfile).To(Equal(cpSpec.ConfigProfile))
-		}
 		Expect(controlPlane.Status.KubernetesVersion).To(Equal(test.spec.KubernetesVersion))
 		Expect(controlPlane.Config.DesiredCount).To(Equal(cpSpec.DesiredCount))
 		for _, pool := range expectSucceed(test.nvke.ListNodePools(ctx, test.cluster.ID)) {

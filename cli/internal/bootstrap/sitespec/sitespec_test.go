@@ -980,7 +980,6 @@ infra:
       sshKeyGroupIDs:
         - 00000000-0000-0000-0000-000000000005
       release: example-os-profile
-      configProfile: example-config-profile
     releases: releases
 cluster:
   controlPlaneVIP: "10.0.0.100"
@@ -1175,17 +1174,6 @@ func TestValidate_NicoNeedsTheFeatureFlag(t *testing.T) {
 	}
 }
 
-// TestValidate_NicoConfigProfileIsOptional: the bootstrap controller serves no
-// config profiles, so a spec that names none is complete.
-func TestValidate_NicoConfigProfileIsOptional(t *testing.T) {
-	inv := minimalValid()
-	makeNico(inv)
-	inv.Infra.Nico.ControlPlane.ConfigProfile = ""
-	if err := inv.Validate(); err != nil {
-		t.Fatalf("Validate rejected a nico spec with no configProfile: %v", err)
-	}
-}
-
 // uid returns the UUID 00000000-0000-0000-0000-00000000000n.
 func uid(n byte) openapi_types.UUID { return openapi_types.UUID{15: n} }
 
@@ -1206,7 +1194,6 @@ func validNico() *NicoInfra {
 				VpcPrefixIDs:           []openapi_types.UUID{uid(4)},
 				SSHKeyGroupIDs:         []openapi_types.UUID{uid(5)},
 				Release:                "example-os-profile",
-				ConfigProfile:          "example-config-profile",
 			},
 		},
 		Releases: "releases",

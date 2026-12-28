@@ -57,9 +57,6 @@ infra:
       # The name of the ClusterRelease in releases below, the name
       # examples/clusterrelease.yaml gives it.
       release: "example-ubuntu-24.04-amd64"
-      # Optional. The bootstrap controller serves no config profiles, so a name
-      # here is accepted but its hooks and labels never reach the nodes.
-      # configProfile: "example-cp-profile"
 
     # MachineImage and ClusterRelease manifests (a file or a directory) applied to the
     # bootstrap cluster before the site cluster is created. They must include the
