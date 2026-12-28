@@ -283,6 +283,7 @@ const capnicoComponent = "capnico"
 
 // selectedBundles returns the bundles that the bundle variables name.
 // It is a placeholder until nvkectl reads an install manifest. The variables are subject to change.
+// A selection always holds the seed bundle, which bootstraps the cluster.
 func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
 	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{}
 	for _, bundle := range []struct {
@@ -303,7 +304,7 @@ func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDes
 		selected[bundle.bundleType] = installmanifest.BundleDescriptor{Repository: repository, Digest: pin, DeploymentTool: installmanifest.Helmfile}
 	}
 	if _, ok := selected[installmanifest.SeedBundle]; len(selected) > 0 && !ok {
-		return nil, fmt.Errorf("%s must be set when %s is set", seedBundleEnv, managementPlaneBundleEnv)
+		return nil, fmt.Errorf("%s must be set: the seed bundle bootstraps the cluster", seedBundleEnv)
 	}
 	if len(selected) > 0 && os.Getenv(bundleSignerKeyEnv) == "" {
 		return nil, fmt.Errorf("%s must name the Cosign public key that signed the bundles", bundleSignerKeyEnv)
