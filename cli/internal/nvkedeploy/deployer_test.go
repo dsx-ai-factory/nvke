@@ -76,6 +76,18 @@ func TestRedactedLinesMasksACredentialSplitAcrossWrites(t *testing.T) {
 	require.Equal(t, "using "+redact.Placeholder+" now\nnext", output.String())
 }
 
+// blockedWriter never takes a write.
+type blockedWriter struct{}
+
+func (blockedWriter) Write([]byte) (int, error) { select {} }
+
+func TestRedactedLinesFlushGivesUpOnABlockedWriter(t *testing.T) {
+	lines := &redactedLines{out: blockedWriter{}}
+	_, err := lines.Write([]byte("no newline"))
+	require.NoError(t, err)
+	require.ErrorContains(t, lines.flush(), "did not finish within 1s")
+}
+
 func TestDatabaseSecretsOnANewCluster(t *testing.T) {
 	ctx := t.Context()
 	client := fake.NewClientset()

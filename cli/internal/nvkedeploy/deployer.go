@@ -92,18 +92,33 @@ func (w *redactedLines) Write(p []byte) (int, error) {
 	return len(p), err
 }
 
-// flush writes the unfinished line. It writes nothing while out still blocks a Write.
+// flushWait bounds the write of the unfinished line.
+const flushWait = time.Second
+
+// flush writes the unfinished line. It writes nothing while out still blocks a Write,
+// and fails when out does not take the line within flushWait.
 func (w *redactedLines) flush() error {
 	if !w.mu.TryLock() {
 		return nil
 	}
-	defer w.mu.Unlock()
 	if len(w.unfinished) == 0 {
+		w.mu.Unlock()
 		return nil
 	}
-	_, err := io.WriteString(w.out, redact.Text(string(w.unfinished)))
+	line := redact.Text(string(w.unfinished))
 	w.unfinished = nil
-	return err
+	written := make(chan error, 1)
+	go func() {
+		defer w.mu.Unlock()
+		_, err := io.WriteString(w.out, line)
+		written <- err
+	}()
+	select {
+	case err := <-written:
+		return err
+	case <-time.After(flushWait):
+		return fmt.Errorf("write of the last output line did not finish within %s", flushWait)
+	}
 }
 
 // The stack's charts read their database credentials from these names.
