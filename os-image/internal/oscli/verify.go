@@ -20,7 +20,8 @@ import (
 )
 
 // VerifyCommand compares the packages of an image root or this node with a
-// release lock. It runs in observe mode: it reports missing, foreign and
+// release lock, and with --acquisitions matches the archives apt consumed with
+// the lock by sha256 and size. It runs in observe mode: it reports missing, foreign and
 // drifted packages and exits success whatever it finds. Only a run that cannot
 // compare at all fails. The gate that turns findings into an exit status is a
 // later change (#2214).
@@ -35,6 +36,7 @@ func VerifyCommand() *cli.Command {
 			&cli.StringFlag{Name: "spec", Usage: "release spec whose verify policy applies; without it, foreign packages fail and the installed Kubernetes stream is checked"},
 			&cli.StringFlag{Name: "arch", Usage: "architecture of the lock list; default is the architecture of the root's dpkg package"},
 			&cli.StringFlag{Name: "layout", Usage: "disk layout whose packages are expected; default is every layout's"},
+			&cli.StringFlag{Name: "acquisitions", Usage: "apt acquisition capture tar whose archives must be the locked bytes; without it, origin is not checked"},
 		},
 		Action: runVerify,
 	}
@@ -71,6 +73,13 @@ func runVerify(c *cli.Context) error {
 		return oserr.New(oserr.CodeUsage, "--layout %q is not a layout of the spec", layout)
 	}
 
+	var capture *verify.Capture
+	if p := c.String("acquisitions"); p != "" {
+		if capture, err = readCapture(p); err != nil {
+			return err
+		}
+	}
+
 	manifest, err := dpkg.ReadRoot(root)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -86,13 +95,13 @@ func runVerify(c *cli.Context) error {
 		}
 	}
 
-	opts := verify.Options{Arch: arch, Layout: layout}
+	opts := verify.Options{Arch: arch, Layout: layout, Acquisitions: capture}
 	if spec != nil {
 		opts.Policy = &spec.Spec.Verify
 	}
 	report, err := verify.Compare(lock, manifest, opts)
 	switch {
-	case errors.Is(err, verify.ErrNoArch):
+	case errors.Is(err, verify.ErrNoArch), errors.Is(err, verify.ErrCaptureArch):
 		return oserr.Wrap(oserr.CodeInput, err, "comparing with the lock %s", lockPath)
 	case err != nil:
 		return oserr.Wrap(oserr.CodeInternal, err, "comparing with the lock %s", lockPath)
@@ -101,6 +110,20 @@ func runVerify(c *cli.Context) error {
 		report.Warnings = lockSpecWarnings(lock, spec)
 	}
 	return writeResult(c, report, verifyText(report))
+}
+
+// readCapture reads and hashes the capture tar at path.
+func readCapture(path string) (*verify.Capture, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, oserr.Wrap(oserr.CodeInput, err, "reading the capture %s", path)
+	}
+	defer f.Close()
+	capture, err := verify.ReadCapture(f)
+	if err != nil {
+		return nil, oserr.Wrap(oserr.CodeInput, err, "reading the capture %s", path)
+	}
+	return capture, nil
 }
 
 // lockSpecWarnings names the ways the lock was not resolved from the spec it is
@@ -139,6 +162,9 @@ func verifyText(r *verify.Report) string {
 	if r.Layout != "" {
 		fmt.Fprintf(&b, ", layout %s", r.Layout)
 	}
+	if a := r.Acquisitions; a != nil {
+		fmt.Fprintf(&b, ", origin from %d captured archives", a.Archives)
+	}
 	b.WriteString(", observe mode\n")
 	for _, w := range r.Warnings {
 		fmt.Fprintf(&b, "warn %s\n", w)
@@ -147,13 +173,22 @@ func verifyText(r *verify.Report) string {
 		fmt.Fprintf(&b, "%-4s %-10s %s:%s%s\n", f.Severity, f.Kind, f.Package, f.Arch, findingDetail(f))
 	}
 	s := r.Summary
-	fmt.Fprintf(&b, "%d missing, %d drift, %d incomplete, %d foreign (%d allowed), %d other-layout, %d held; %d expected, %d installed; %d would fail",
-		s.Missing, s.Drift, s.Incomplete, s.Foreign, s.AllowedForeign, s.OtherLayout, s.Held, s.Expected, s.Installed, r.Failing())
+	fmt.Fprintf(&b, "%d missing, %d drift, %d incomplete, %d foreign (%d allowed), %d other-layout, %d held; %d expected, %d installed; ",
+		s.Missing, s.Drift, s.Incomplete, s.Foreign, s.AllowedForeign, s.OtherLayout, s.Held, s.Expected, s.Installed)
+	// The summary stays one line: CI quotes the last line of the text report.
+	if a := r.Acquisitions; a != nil {
+		fmt.Fprintf(&b, "%d unlocked-bytes, %d unlocked-archive (%d allowed), %d unpinned-bytes; %d of %d captured archives locked; ",
+			s.UnlockedBytes, s.UnlockedArchive, s.AllowedUnlockedArchive, s.UnpinnedBytes, a.Matched, a.Archives)
+	}
+	fmt.Fprintf(&b, "%d would fail", r.Failing())
 	return b.String()
 }
 
 func findingDetail(f verify.Finding) string {
 	var parts []string
+	if f.Acquired != "" {
+		return acquiredDetail(f)
+	}
 	switch {
 	case f.Locked != "" && f.Installed != "":
 		parts = append(parts, f.Installed+" installed, "+f.Locked+" locked")
@@ -170,6 +205,24 @@ func findingDetail(f verify.Finding) string {
 	}
 	if len(parts) == 0 {
 		return ""
+	}
+	return " " + strings.Join(parts, ", ")
+}
+
+// acquiredDetail describes a captured archive and the lock entry it was matched with.
+func acquiredDetail(f verify.Finding) string {
+	parts := []string{f.Acquired + " acquired"}
+	if f.Locked != "" {
+		parts = append(parts, f.Locked+" locked")
+	}
+	if f.LockedSHA256 != "" && f.LockedSHA256 != f.AcquiredSHA256 {
+		parts = append(parts, "sha256 "+f.AcquiredSHA256+" acquired, "+f.LockedSHA256+" locked")
+	}
+	if f.Origin != "" {
+		parts = append(parts, "origin "+f.Origin)
+	}
+	if f.Allowed {
+		parts = append(parts, "allowed")
 	}
 	return " " + strings.Join(parts, ", ")
 }

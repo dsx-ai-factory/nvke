@@ -31,6 +31,11 @@ captured bytes and metadata, including the elected mirror. A URI is a descriptiv
 candidate location; a consumer must verify bytes fetched from it against the
 recorded digest.
 
+`nvke-os verify --acquisitions <apt-acquisitions.tar>` is such a consumer: it
+hashes every member against the manifest, then matches each archive with the
+release lock by version, sha256 and size
+([README](../README.md#origin)).
+
 Limits are 16,384 captured files, 1 GiB per file and 7 GiB captured bytes. Capture
 consumes VM workspace storage; insufficient storage or unavailable exact package
 metadata fails the build. Budget at least twice the captured bytes for the hook's

@@ -6,6 +6,11 @@
 // is apt's own answer, so alternatives, virtual packages and Provides are
 // already resolved into the concrete names the lock lists, and a manifest
 // either holds those names or it does not.
+//
+// dpkg records no origin. Given an apt acquisition capture, verify also
+// matches each archive apt consumed with the lock by version, sha256 and size:
+// the captured bytes are the locked bytes. That is provenance by content, not
+// by source, and it covers only what the capture holds.
 package verify
 
 import (
@@ -43,6 +48,16 @@ const (
 	// and the image carries. It is neither expected nor foreign, so it is its
 	// own kind: a clean report must not hide it.
 	KindOtherLayout Kind = "other-layout"
+	// KindUnlockedBytes is a captured archive of a locked package whose version,
+	// sha256 or size is not the locked one: apt consumed bytes the lock does not pin.
+	KindUnlockedBytes Kind = "unlocked-bytes"
+	// KindUnlockedArchive is a captured archive of a package the lock does not
+	// hold. It is rated like a foreign package.
+	KindUnlockedArchive Kind = "unlocked-archive"
+	// KindUnpinnedBytes is a captured archive of a locked package whose entry
+	// pins no sha256, as for one built from the commit in an unsealed lock: its
+	// bytes cannot be checked.
+	KindUnpinnedBytes Kind = "unpinned-bytes"
 )
 
 // Severity is how the spec's verify policy rates a finding.
@@ -69,8 +84,13 @@ type Finding struct {
 	// Origin and Stream come from the lock entry.
 	Origin string `json:"origin,omitempty"`
 	Stream string `json:"stream,omitempty"`
-	// Allowed marks a foreign package the spec's allowForeign lists.
+	// Allowed marks a foreign package or unlocked archive the spec's allowForeign lists.
 	Allowed bool `json:"allowed,omitempty"`
+	// Acquired, AcquiredSHA256 and LockedSHA256 describe a captured archive
+	// and the lock entry it was matched with.
+	Acquired       string `json:"acquired,omitempty"`
+	AcquiredSHA256 string `json:"acquiredSha256,omitempty"`
+	LockedSHA256   string `json:"lockedSha256,omitempty"`
 }
 
 // Summary counts findings by kind. Allowed foreign packages are counted under
@@ -87,6 +107,22 @@ type Summary struct {
 	// Installed the number of packages dpkg counts as present.
 	Expected  int `json:"expected"`
 	Installed int `json:"installed"`
+	// The acquisition kinds, counted only when a capture was compared.
+	UnlockedBytes          int `json:"unlockedBytes,omitempty"`
+	UnlockedArchive        int `json:"unlockedArchive,omitempty"`
+	AllowedUnlockedArchive int `json:"allowedUnlockedArchive,omitempty"`
+	UnpinnedBytes          int `json:"unpinnedBytes,omitempty"`
+}
+
+// AcquisitionCheck records that a capture was compared with the lock. Its
+// absence means the report says nothing about where the bytes came from.
+type AcquisitionCheck struct {
+	// Scope is the capture's scope, apt-pre-install-pkgs.
+	Scope string `json:"scope"`
+	// Archives is the number of captured archives, and Matched those whose
+	// version, sha256 and size are the lock's.
+	Archives int `json:"archives"`
+	Matched  int `json:"matched"`
 }
 
 // Report is the result of one comparison.
@@ -105,6 +141,8 @@ type Report struct {
 	Warnings []string  `json:"warnings,omitempty"`
 	Findings []Finding `json:"findings"`
 	Summary  Summary   `json:"summary"`
+	// Acquisitions is set when an apt acquisition capture was compared.
+	Acquisitions *AcquisitionCheck `json:"acquisitions,omitempty"`
 }
 
 // Options select what to compare and under which policy.
@@ -117,6 +155,9 @@ type Options struct {
 	// Policy is the spec's verify policy. The zero value means fail on foreign
 	// packages, allow none, and check the installed Kubernetes stream only.
 	Policy *release.Verify
+	// Acquisitions is an apt acquisition capture to match with the lock by
+	// sha256 and size. Nil checks no bytes.
+	Acquisitions *Capture
 }
 
 // ErrNoArch reports a lock that holds nothing for the requested architecture.
@@ -284,6 +325,12 @@ func Compare(l *release.Lock, m dpkg.Manifest, opts Options) (*Report, error) {
 		r.add(f)
 	}
 
+	if opts.Acquisitions != nil {
+		if err := r.compareAcquisitions(locked, opts.Acquisitions, opts.Arch, policy); err != nil {
+			return nil, err
+		}
+	}
+
 	slices.SortFunc(r.Findings, func(a, b Finding) int {
 		return cmp.Or(cmp.Compare(kindOrder(a.Kind), kindOrder(b.Kind)), cmp.Compare(a.Package, b.Package), cmp.Compare(a.Arch, b.Arch))
 	})
@@ -306,6 +353,45 @@ func installedStreams(locked []release.LockedPackage, lookup func(key) (dpkg.Pac
 	return streams
 }
 
+// compareAcquisitions matches every captured archive with the lock entry for
+// its (name, arch) in any layout or stream: the bytes are the same wherever the
+// package is expected, and whether it should be installed is the manifest's question.
+func (r *Report) compareAcquisitions(locked []release.LockedPackage, c *Capture, arch string, policy release.Verify) error {
+	if c.Architecture != arch {
+		return fmt.Errorf("%w: %s, not %s", ErrCaptureArch, c.Architecture, arch)
+	}
+	entries := map[key]release.LockedPackage{}
+	for _, p := range locked {
+		entries[key{p.Name, p.Arch}] = p
+	}
+	r.Acquisitions = &AcquisitionCheck{Scope: c.Scope, Archives: len(c.Packages)}
+	for _, a := range c.Packages {
+		f := Finding{Package: a.Name, Arch: a.Architecture, Acquired: a.Version, AcquiredSHA256: a.SHA256()}
+		p, ok := entries[key{a.Name, a.Architecture}]
+		if !ok {
+			f.Kind, f.Severity = KindUnlockedArchive, Severity(policy.ForeignPackages)
+			if allowed(policy.AllowForeign, a.Name) {
+				f.Allowed, f.Severity = true, SeverityInfo
+			}
+			r.add(f)
+			continue
+		}
+		f.Locked, f.LockedSHA256, f.Origin, f.Stream = p.Version, p.SHA256, p.Origin, p.Stream
+		switch {
+		case p.Version != "" && p.Version != a.Version,
+			p.SHA256 != "" && (p.SHA256 != f.AcquiredSHA256 || (p.Size > 0 && p.Size != a.Size)):
+			f.Kind, f.Severity = KindUnlockedBytes, SeverityFail
+		case p.SHA256 == "":
+			f.Kind, f.Severity = KindUnpinnedBytes, SeverityWarn
+		default:
+			r.Acquisitions.Matched++
+			continue
+		}
+		r.add(f)
+	}
+	return nil
+}
+
 func allowed(globs []string, name string) bool {
 	return slices.ContainsFunc(globs, func(g string) bool {
 		ok, err := path.Match(g, name)
@@ -314,7 +400,10 @@ func allowed(globs []string, name string) bool {
 }
 
 func kindOrder(k Kind) int {
-	return slices.Index([]Kind{KindMissing, KindDrift, KindIncomplete, KindForeign, KindOtherLayout, KindHeld}, k)
+	return slices.Index([]Kind{
+		KindMissing, KindDrift, KindIncomplete, KindForeign, KindOtherLayout, KindHeld,
+		KindUnlockedBytes, KindUnlockedArchive, KindUnpinnedBytes,
+	}, k)
 }
 
 func (r *Report) add(f Finding) {
@@ -336,6 +425,16 @@ func (r *Report) add(f Finding) {
 		} else {
 			r.Summary.Foreign++
 		}
+	case KindUnlockedBytes:
+		r.Summary.UnlockedBytes++
+	case KindUnlockedArchive:
+		if f.Allowed {
+			r.Summary.AllowedUnlockedArchive++
+		} else {
+			r.Summary.UnlockedArchive++
+		}
+	case KindUnpinnedBytes:
+		r.Summary.UnpinnedBytes++
 	}
 }
 

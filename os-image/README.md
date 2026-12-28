@@ -1154,6 +1154,7 @@ spec, not to chase upstream churn. A later change (#2214) makes verify a gate.
 | `--arch` | Which of the lock's package lists to use. Default: the architecture of the root's `dpkg` package. |
 | `--layout` | A disk layout from the spec, such as `lvm` or `lvm-luks`. Needs `--spec`, which names the layouts: the lock cannot tell a mistyped layout from one whose packages are all shared. Default: every layout's packages are expected. |
 | `--root` | Filesystem root holding `var/lib/dpkg/status`. Default `/`. |
+| `--acquisitions` | The build's `apt-acquisitions.tar` ([apt-acquisition-capture.md](docs/apt-acquisition-capture.md)). Each captured archive must be the locked bytes; see [Origin](#origin). Without it, origin is not checked. |
 | `--format` | `text` (default) or `json`. |
 
 ### What it reports
@@ -1170,6 +1171,9 @@ apt would do: the lock is apt's own answer, so alternatives, virtual packages an
 | `foreign` | The image holds a package the lock does not. | the spec's `verify.foreignPackages`, `fail` or `warn`; `info` when `verify.allowForeign` lists it |
 | `other-layout` | The image holds a package the lock lists only for another disk layout, such as `clevis` on a non-FDE image. It is neither expected nor foreign, so it gets its own kind. | `warn` |
 | `held` | A locked package is on hold. It is reported, not judged. | `warn` |
+| `unlocked-bytes` | With `--acquisitions`: apt consumed an archive of a locked package at another version, or with a sha256 or size the lock does not pin. | `fail` |
+| `unlocked-archive` | With `--acquisitions`: apt consumed an archive of a package the lock does not hold. | as `foreign` |
+| `unpinned-bytes` | With `--acquisitions`: the lock entry pins no sha256, as for a package built from the commit in a lock that is not sealed, so the bytes cannot be checked. A pinned version is still compared. | `warn` |
 
 `allowForeign` entries are globs on the package name. With `verify.components`
 set to `kubernetes: installed-stream`, a Kubernetes stream is expected only when
@@ -1194,9 +1198,37 @@ fail foreign    snapd:amd64 2.68 installed
 With `--format json` the result is one object, the report, with
 `schemaVersion` `os.nvke.dev/verify-report/v1`, the `lock`, `series`, `snapshot`,
 `arch` and `layout` compared, the installed `streams`, any `warnings`, the
-`findings` and a `summary` of counts. With `--spec`, a warning says when the
+`findings` and a `summary` of counts. With `--acquisitions` it adds an
+`acquisitions` object (`scope`, `archives`, `matched`), the acquisition kinds'
+counts in `summary`, and on those findings the `acquired` version,
+`acquiredSha256` and `lockedSha256`. Without it none of these appear. With `--spec`, a warning says when the
 lock's `metadata.spec` digest or series is not the spec's: the lock is stale for
 that spec, and the report compares against the wrong set. A breaking change to the shape moves `schemaVersion`.
+
+### Origin
+
+dpkg's status database records no origin, so the manifest comparison cannot say
+where a package came from. With `--acquisitions`, verify reads the capture tar,
+hashes every member against its `manifest.json`, and matches each captured
+archive with the lock entry for its name and architecture, in any layout or
+stream: version, `sha256` and `size` must all be the lock's.
+
+What a clean result proves: every archive apt consumed during the capture
+window is byte for byte a locked deb. What it does not prove:
+
+- **Which source served the bytes.** The capture's repository URIs are
+  candidate locations, not observed ones. Matching bytes is provenance by
+  content.
+- **Anything outside the capture.** The base system from the ISO, non-apt
+  downloads, and packages installed after the export, such as DOCA's Open
+  vSwitch, are not in it ([apt-acquisition-capture.md](docs/apt-acquisition-capture.md)).
+- **That the capture belongs to this image.** The caller binds the tar to the
+  build it came from.
+
+The report's `acquisitions` object, and the text header's "origin from N
+captured archives", say that origin was checked. A report without them is
+clean on names and versions only. CI does not pass `--acquisitions` yet: the
+capture is off by default.
 
 ### Exit codes
 
@@ -1204,7 +1236,7 @@ that spec, and the report compares against the wrong set. A breaking change to t
 |---|---|---|
 | 0 | | The comparison ran, with or without findings. |
 | 2 | `NVKE-OS-E-USAGE` | `--lock` is missing, the root has no dpkg status database, `--arch` cannot be inferred, or `--layout` is not a layout of the spec. |
-| 11 | `NVKE-OS-E-INPUT` | The lock or spec cannot be read or is invalid, or the lock holds nothing for the architecture. |
+| 11 | `NVKE-OS-E-INPUT` | The lock, spec or capture cannot be read or is invalid, a captured member is not the bytes its manifest records, the lock holds nothing for the architecture, or the capture is for another architecture. |
 | 1 | `NVKE-OS-E-INTERNAL` | The dpkg status database is malformed. |
 
 ### In CI

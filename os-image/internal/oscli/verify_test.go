@@ -4,8 +4,11 @@
 package oscli_test
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -124,6 +127,72 @@ func TestVerifyCommandJSON(t *testing.T) {
 	require.Equal(t, 2, report.Summary.Foreign, "dpkg is not in this fixture lock")
 }
 
+// writeCapture writes the apt acquisition capture tar the recorder exports,
+// with one archive per "name version content".
+func writeCapture(t *testing.T, arch string, debs ...[3]string) string {
+	t.Helper()
+	type archive struct {
+		Name           string   `json:"name"`
+		Version        string   `json:"version"`
+		Architecture   string   `json:"architecture"`
+		Digest         string   `json:"digest"`
+		Size           int      `json:"size"`
+		Path           string   `json:"path"`
+		RepositoryURIs []string `json:"repositoryUris"`
+	}
+	var pkgs []archive
+	for _, d := range debs {
+		s := sha256.Sum256([]byte(d[2]))
+		sum := hex.EncodeToString(s[:])
+		pkgs = append(pkgs, archive{d[0], d[1], arch, "sha256:" + sum, len(d[2]), "packages/" + sum + ".deb", []string{"https://example.invalid/" + d[0]}})
+	}
+	raw, err := json.Marshal(map[string]any{"schemaVersion": verify.CaptureSchema, "architecture": arch, "scope": "apt-pre-install-pkgs", "packages": pkgs})
+	require.NoError(t, err)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	members := [][2]string{{"manifest.json", string(raw)}}
+	for i, p := range pkgs {
+		members = append(members, [2]string{p.Path, debs[i][2]})
+	}
+	for _, m := range members {
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: m[0], Mode: 0o444, Size: int64(len(m[1])), Typeflag: tar.TypeReg}))
+		_, err := tw.Write([]byte(m[1]))
+		require.NoError(t, err)
+	}
+	require.NoError(t, tw.Close())
+	return writeFile(t, "apt-acquisitions.tar", buf.String())
+}
+
+func TestVerifyCommandChecksOriginByBytes(t *testing.T) {
+	bash := sha256.Sum256([]byte("bash"))
+	lockYAML := strings.Replace(verifyLock,
+		`{name: bash, arch: amd64, version: "5.2", origin: ubuntu}`,
+		`{name: bash, arch: amd64, version: "5.2", origin: ubuntu, size: 4, sha256: "`+hex.EncodeToString(bash[:])+`"}`, 1)
+	lock := writeFile(t, "lock.yaml", lockYAML)
+	root := writeRoot(t, verifyStatus)
+	capture := writeCapture(t, "amd64", [3]string{"bash", "5.2", "bash"}, [3]string{"socat", "1.8", "socat"}, [3]string{"snapd", "2.68", "snapd"})
+
+	code, stdout, stderr := runVerify(t, "--root", root, "--lock", lock, "--acquisitions", capture)
+	require.Equal(t, 0, code, "observe mode exits success whatever it finds; stderr=%q", stderr)
+	require.Contains(t, stdout, "origin from 3 captured archives, observe mode")
+	require.Contains(t, stdout, "warn unpinned-bytes socat:amd64 1.8 acquired, 1.8 locked, origin ubuntu")
+	require.Contains(t, stdout, "fail unlocked-archive snapd:amd64 2.68 acquired")
+	require.Contains(t, stdout, "0 unlocked-bytes, 1 unlocked-archive (0 allowed), 1 unpinned-bytes; 1 of 3 captured archives locked; 5 would fail")
+
+	code, stdout, stderr = runVerify(t, "--root", root, "--lock", lock, "--acquisitions", capture, "--format", "json")
+	require.Equal(t, 0, code, stderr)
+	var report verify.Report
+	dec := json.NewDecoder(bytes.NewBufferString(stdout))
+	dec.DisallowUnknownFields()
+	require.NoError(t, dec.Decode(&report))
+	require.Equal(t, &verify.AcquisitionCheck{Scope: "apt-pre-install-pkgs", Archives: 3, Matched: 1}, report.Acquisitions)
+	require.Equal(t, 1, report.Summary.UnlockedArchive)
+	require.Equal(t, 1, report.Summary.UnpinnedBytes)
+
+	_, plain, _ := runVerify(t, "--root", root, "--lock", lock)
+	require.NotContains(t, plain, "captured", "without --acquisitions the report is unchanged")
+}
+
 func TestVerifyCommandErrors(t *testing.T) {
 	root := writeRoot(t, verifyStatus)
 	lock := writeFile(t, "lock.yaml", verifyLock)
@@ -143,6 +212,9 @@ func TestVerifyCommandErrors(t *testing.T) {
 		{"architecture cannot be inferred", []string{"--root", noDpkg, "--lock", lock}, 2, "pass --arch"},
 		{"layout without a spec", []string{"--root", root, "--lock", lock, "--layout", "lvm"}, 2, "--layout needs --spec"},
 		{"unknown layout", []string{"--root", root, "--lock", lock, "--spec", filepath.Join("..", "..", "release", "26.04.yaml"), "--layout", "zfs"}, 2, "not a layout of the spec"},
+		{"unreadable capture", []string{"--root", root, "--lock", lock, "--acquisitions", filepath.Join(t.TempDir(), "none")}, 11, "reading the capture"},
+		{"not a capture", []string{"--root", root, "--lock", lock, "--acquisitions", writeFile(t, "x.tar", "{}")}, 11, "invalid apt acquisition capture"},
+		{"capture for another architecture", []string{"--root", root, "--lock", lock, "--acquisitions", writeCapture(t, "arm64", [3]string{"bash", "5.2", "bash"})}, 11, "capture is for another architecture"},
 		{"unreadable spec", []string{"--root", root, "--lock", lock, "--spec", filepath.Join(t.TempDir(), "none")}, 11, "loading the spec"},
 	}
 	for _, tc := range tests {
