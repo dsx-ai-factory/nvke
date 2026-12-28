@@ -134,6 +134,48 @@ for good in ttyS0 ttyS1 ttyAMA0 ""; do
   }
 done
 
+# The installer reads the suite only with install_from_suite, which fills it
+# with the locked set (#2213).
+printf '%s\n' '-----BEGIN PGP PUBLIC KEY BLOCK-----' '' 'fixture' '-----END PGP PUBLIC KEY BLOCK-----' >"${work}/installer-suite.asc"
+installer_suite_vars=(
+  -var "installer_suite_uri=http://10.0.2.2:8080/"
+  -var "installer_suite=nvke-v0.0.0"
+  -var "installer_suite_key_file=${work}/installer-suite.asc"
+)
+for selector in nvke-node-fde.qemu.nvke-fde nvke-node-non-fde.qemu.nvke-non-fde; do
+  "${packer_bin}" validate \
+    -only="${selector}" \
+    -var "architecture=amd64" \
+    -var "ubuntu_series=26.04" \
+    -var "material_manifest=${work}/amd64/material-manifest.json" \
+    -var "output_directory=${work}/amd64/output" \
+    -var "build_log_directory=${work}/amd64/logs" \
+    -var "ssh_private_key_file=${work}/id_ed25519" \
+    -var "ssh_public_key_file=${work}/id_ed25519.pub" \
+    -var "install_from_suite=true" \
+    "${installer_suite_vars[@]}" \
+    "${project_root}" >/dev/null
+done
+if output="$("${packer_bin}" validate \
+  -only=nvke-node-non-fde.qemu.nvke-non-fde \
+  -var "architecture=amd64" \
+  -var "ubuntu_series=26.04" \
+  -var "material_manifest=${work}/amd64/material-manifest.json" \
+  -var "output_directory=${work}/amd64/output" \
+  -var "build_log_directory=${work}/amd64/logs" \
+  -var "ssh_private_key_file=${work}/id_ed25519" \
+  -var "ssh_public_key_file=${work}/id_ed25519.pub" \
+  "${installer_suite_vars[@]}" \
+  "${project_root}" 2>&1)"; then
+  echo "Packer accepted installer_suite_uri without install_from_suite" >&2
+  exit 1
+fi
+grep -F "Invalid index" <<<"${output}" >/dev/null || {
+  printf '%s\n' "${output}" >&2
+  echo "Packer rejected installer_suite_uri without the install_from_suite guard" >&2
+  exit 1
+}
+
 # Direct runners supply an authenticated plugin closure and must be able to
 # validate the project without packer init or any write beneath the source.
 readonly_source="${work}/read-only-source"

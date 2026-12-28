@@ -42,6 +42,11 @@ class BuildEntrypointTest(unittest.TestCase):
         )
         for name in ("code.fd", "vars.fd"):
             (self.root / name).touch()
+        # INSTALL_FROM_SUITE=1, the default, serves the published suite to the installer.
+        suite = self.packer_dir / "artifacts/debs"
+        (suite / "dists/nvke-test").mkdir(parents=True)
+        (suite / "dists/nvke-test/InRelease").write_text("signed release\n")
+        (suite / "nvke-archive-keyring.gpg").write_bytes(b"binary key")
         self.script("uname", '#!/bin/sh\ncase "$1" in -m) echo aarch64;; -s) echo Linux;; esac\n')
         # nvke_qemu_env resolves the QEMU binary by name off PATH; check-deps
         # looks for qemu-img, which the macOS CI runner lacks.
@@ -86,8 +91,10 @@ output.mkdir(parents=True, exist_ok=True)
                 for value in ("accelerator=tcg", "cpu_model=max,pauth-impdef=on", "ssh_timeout=180m",
                               "root_fs_label=cloudimg-rootfs", f"material_manifest={self.packer_dir / '.packer-inputs/material-manifest.json'}",
                               f"efi_firmware_code={self.env['OVMF_CODE']}",
-                              f"efi_firmware_vars={self.env['OVMF_VARS_TEMPLATE']}"):
+                              f"efi_firmware_vars={self.env['OVMF_VARS_TEMPLATE']}",
+                              "install_from_suite=true", "installer_suite=nvke-test"):
                     self.assertIn(value, args)
+                self.assertTrue(any(a.startswith("installer_suite_uri=http://10.0.2.2:") for a in args))
 
     def test_snapshot_variables_pass_through_only_when_set(self):
         # The Packer default is the one place the snapshot ID lives; Make adds

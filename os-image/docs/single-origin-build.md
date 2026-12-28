@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Ubuntu in the suite: one origin for the build
 
-**Status:** draft, for [#2213](https://github.com/dsx-ai-factory/nvke/issues/2213). The image half is implemented behind `INSTALL_FROM_SUITE=1`: provisioning from the suite alone, one Ubuntu-free source in the image, `test_suite_origin.py`. The switch-off path stays until NVKR's switch-over (phase 6 of #2677). The installer still reads the snapshot (option B), and option A is the follow-up.
+**Status:** draft, for [#2213](https://github.com/dsx-ai-factory/nvke/issues/2213). The image half is implemented behind `INSTALL_FROM_SUITE=1`: the installer installs from the suite (option A, section "Option A, as built"), provisioning installs from the suite alone, the image keeps one Ubuntu-free source, and `test_suite_origin.py` checks it. The switch-off path stays until NVKR's switch-over (phase 6 of #2677). Option A has not yet run in a full bake.
 **Date:** 2026-12-15
 
 #2213 makes the build's signed suite its only apt source, and the image's only
@@ -19,10 +19,11 @@ and what is not.
 
 ## Where Ubuntu packages come from today
 
-Three places read an Ubuntu source, all set by #2206. `ubuntu_source` picks it:
-the default, `archive`, takes the live archive, and `snapshot` (what a release
-builds with) takes the pinned `snapshot.ubuntu.com` snapshot. Everything below
-that names the snapshot is the `ubuntu_source=snapshot` build.
+Before option A, three places read an Ubuntu source, all set by #2206.
+`ubuntu_source` picks it: the default, `archive`, takes the live archive, and
+`snapshot` (what a release builds with) takes the pinned `snapshot.ubuntu.com`
+snapshot. Everything below that names the snapshot is the
+`ubuntu_source=snapshot` build.
 
 1. **The installer.** `packer/cidata/autoinstall-lvm.pkrtpl` points curtin's
    `apt.primary` and `apt.security` at the snapshot (in an `archive` build it
@@ -83,8 +84,8 @@ There are three ways to deal with it:
 | **C. The ISO pool only** | `fallback: offline-install`, no mirror, `updates` off. | The ISO's versions are not the locked ones, so everything the installer installs is drift until provision replaces it. |
 
 The recommendation is **A**, with **B** as the fallback if the installer's apt
-cannot verify the suite. #2213 reads as A: "the build installs only from the
-suite". Its "the installer's generated sources are disabled" fits A and B alike.
+cannot verify the suite. A is what `INSTALL_FROM_SUITE=1` builds. #2213 reads
+as A: "the build installs only from the suite". Its "the installer's generated sources are disabled" fits A and B alike.
 
 Whichever is picked, the ISO's base system is not at the locked versions. The
 closure step, which #2768 tests (not yet merged), removes packages the base
@@ -114,7 +115,8 @@ change the design:
    `user-data` rendered to disk, the autoinstall on `cd_content`, or a separate
    host server. A separate host server, serving `user-data` and the suite
    together, installed from the suite in the experiment. The other two routes
-   were not tried.
+   were not tried. The build takes a separate host server for the suite alone
+   and keeps `user-data` on `http_content` (section "Option A, as built").
 3. **Who brings the installed system to the locked versions?** The ISO and
    `updates: all` can leave a package at a version newer than the suite's. Tried
    in `ubuntu:24.04` and `ubuntu:26.04` containers, with xpkg 2 installed and the
@@ -153,7 +155,11 @@ change the design:
    only that kernel in the suite. `provision.sh` calls the extra kernel "the live
    ISO's default linux-generic", which suggests it comes from the ISO and not the
    mirror. That is not confirmed. If it holds, the suite needs no second kernel.
-   It is a #2611 question.
+   It is a #2611 question. With option A, `kernel.package` is the spec's kernel
+   for the architecture and series (`nvidia_kernel_package` in
+   `locals.pkr.hcl` matches the specs' `kernel:`), and the lock holds it, so the
+   installer installs it from the suite. A `kernel_package` override such as an
+   HVF bake's `linux-generic` is not in the lock.
 6. **The suite is not shaped like an Ubuntu mirror.** It is one dist,
    `nvke-<version>`, with the components `main` and `kubernetes`. The installer's
    `sources_list` (`autoinstall-lvm.pkrtpl`) asks `$PRIMARY` and `$SECURITY` for
@@ -165,6 +171,36 @@ change the design:
    experiment it did, with a `sources_list` of that shape. The default
    four-dist `sources_list` against the suite was not run, so its failure is
    inferred.
+
+## Option A, as built
+
+With `INSTALL_FROM_SUITE=1` the Make targets run Packer under
+`packer/scripts/serve-installer-suite.py`. It serves `artifacts/debs`, the
+published suite, from the host's loopback on a free port for as long as Packer
+runs, armors the suite's binary key, and passes three Packer variables in front
+of the template:
+
+- `installer_suite_uri`, `http://10.0.2.2:<port>/`. QEMU user networking
+  forwards the guest's `10.0.2.2`, Packer's `HTTPIP`, to the host's loopback.
+- `installer_suite`, the suite's one dist, `nvke-<version>`.
+- `installer_suite_key_file`, the armored public key.
+
+Set, the autoinstall points `apt.primary` and `apt.security` at the suite and
+writes a deb822 `sources_list` with `Suites: nvke-<version>`,
+`Components: main` and the key inline in `Signed-By:`, the shape the experiment
+below installed from. `user-data` stays on `http_content`: the suite has its
+own server, so the two do not conflict. Unset, which is Packer's default and
+what NVKR passes, the autoinstall renders byte for byte as before. Setting the
+URI without `install_from_suite`, the suite or the key fails validation.
+
+The server runs for the whole build, so the FDE variant's `configure-fde.sh`,
+whose `apt-get install` of clevis runs before `provision.sh` with the
+installer's sources, reads the suite too: the `lvm-luks` layout puts clevis in
+the lock. What `provision.sh` does is unchanged: it removes the sources the installer
+wrote, which now name the host's server, before it installs anything.
+
+Not shown by a bake yet: the full locked set satisfying every `packages:` entry
+and `updates: all`, 26.04, and amd64.
 
 ## Sequence
 

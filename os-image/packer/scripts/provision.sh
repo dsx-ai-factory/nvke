@@ -167,11 +167,11 @@ while True:
 print(uri)
 ' "${SRC}/nvke-build-source.port" "${SRC}/nvke-build-source.log")
 # BEGIN nvke-ubuntu-sources
-# INSTALL_FROM_SUITE=1: the installer installed Ubuntu from the snapshot or the
-# archive and wrote that source into the image. From here the suite is the only
-# origin (#2213): remove every apt source but the catalog's, before apt reads
-# anything, so no install below can resolve from Ubuntu and no node carries an
-# Ubuntu source. INSTALL_FROM_SUITE=0 keeps them, as it did before.
+# INSTALL_FROM_SUITE=1: the installer wrote its source into the image, the suite
+# on the build host or, without installer_suite_uri, Ubuntu's. From here the
+# suite is the only origin (#2213): remove every apt source but the catalog's,
+# before apt reads anything, so no install below can resolve from Ubuntu and no
+# node carries an installer source. INSTALL_FROM_SUITE=0 keeps them, as it did before.
 if [[ "${INSTALL_FROM_SUITE}" == 1 ]]; then
   sudo rm -f /etc/apt/sources.list
   sudo find /etc/apt/sources.list.d -mindepth 1 -maxdepth 1 ! -name nke-local.list -delete

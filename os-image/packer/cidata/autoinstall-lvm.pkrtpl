@@ -63,6 +63,23 @@ autoinstall:
     preserve_sources_list: false
     geoip: false
     fallback: abort  # rather than install from the ISO alone
+%{ if installer_suite_uri != "" ~}
+    # The build's signed suite, served from the host for the install, is the
+    # only network source (#2213): one dist, main, and its key inline.
+    primary:
+      - arches: [default]
+        uri: ${installer_suite_uri}
+    security:
+      - arches: [default]
+        uri: ${installer_suite_uri}
+    sources_list: |
+      Types: deb
+      URIs: $PRIMARY
+      Suites: ${installer_suite}
+      Components: main
+      Signed-By:
+      ${indent(6, installer_suite_key)}
+%{ else ~}
 %{ if ubuntu_source == "snapshot" ~}
     primary:
       - arches: [default]
@@ -95,6 +112,7 @@ autoinstall:
       Suites: $RELEASE-security
       Components: main restricted universe multiverse
       Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+%{ endif ~}
 %{ if capture_apt_acquisitions ~}
     # Capture real archives before APT cache cleanup. Repository metadata is
     # checked after autoinstall, when python3-apt is available in the target.

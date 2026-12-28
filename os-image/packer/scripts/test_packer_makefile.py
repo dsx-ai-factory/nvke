@@ -157,6 +157,7 @@ class PackerMakefileTest(unittest.TestCase):
         scripts.mkdir()
         shutil.copy2(PACKER_DIR / "scripts" / "qemu-arch.sh", scripts / "qemu-arch.sh")
         shutil.copy2(PACKER_DIR / "scripts" / "run-packer-build.sh", scripts / "run-packer-build.sh")
+        shutil.copy2(PACKER_DIR / "scripts" / "serve-installer-suite.py", scripts / "serve-installer-suite.py")
         shutil.copy2(PACKER_DIR / "scripts" / "package-builder.sh", scripts / "package-builder.sh")
         events = root / "events.log"
         artifacts = workspace / "artifacts"
@@ -182,6 +183,9 @@ if [ "${FETCH_FAIL:-0}" = "1" ]; then
   exit 42
 fi
 touch "${ARTIFACTS_DIR}/ready"
+mkdir -p "${ARTIFACTS_DIR}/debs/dists/nvke-test"
+printf 'signed release\n' > "${ARTIFACTS_DIR}/debs/dists/nvke-test/InRelease"
+printf 'binary key' > "${ARTIFACTS_DIR}/debs/nvke-archive-keyring.gpg"
 """,
         )
         self.write_executable(
@@ -212,6 +216,11 @@ if [ "$1" = "build" ] && [ "${PACKER_BUILD_FAIL:-0}" = "1" ]; then
   exit 1
 fi
 if [ "$1" = "build" ]; then
+  for argument in "$@"; do
+    case "${argument}" in
+      installer_suite_key_file=*) grep -q 'BEGIN PGP PUBLIC KEY BLOCK' "${argument#installer_suite_key_file=}" && printf 'installer-suite-key:armored\n' >> "${EVENT_LOG}" ;;
+    esac
+  done
   test -f "${EXPECTED_ARTIFACTS_DIR:?}/ready"
   test ! -e "${EXPECTED_ARTIFACTS_DIR}/stale"
   output_directory=""
@@ -310,6 +319,7 @@ printf '%s\n' 'ssh-ed25519 generated-key generated' > "${key}.pub"
         guest_memory_mib=None,
         packer_kvm_denied_once=False,
         packer_build_fails=False,
+        install_from_suite=None,
     ):
         workspace, source, tools, packer, events, artifacts = (
             self.create_image_build_fixture(
@@ -381,6 +391,8 @@ printf '%s\n' 'ssh-ed25519 generated-key generated' > "${key}.pub"
             variables.append(f"ARTIFACTS={artifacts_override}")
         if guest_memory_mib is not None:
             variables.append(f"GUEST_MEMORY_MIB={guest_memory_mib}")
+        if install_from_suite is not None:
+            variables.append(f"INSTALL_FROM_SUITE={install_from_suite}")
         if ssh_key_files is not None:
             private_key, public_key = ssh_key_files
             if private_key is not None:
@@ -762,6 +774,9 @@ exec "${REAL_MV:?}" "$@"
                     build,
                 )
                 self.assertTrue(build.endswith(str(artifacts.parent)))
+                self.assertRegex(build, r"-var installer_suite_uri=http://10\.0\.2\.2:[0-9]+/ ")
+                self.assertIn("-var installer_suite=nvke-test ", build)
+                self.assertIn("installer-suite-key:armored", events)
 
                 output_name = (
                     f"nvke-node-{variant}-ubuntu-26.04.1-{arch}.qcow2"
@@ -811,6 +826,17 @@ exec "${REAL_MV:?}" "$@"
                 builds = [event for event in events if event.startswith("packer-args|build ")]
                 self.assertEqual(len(builds), 1)
                 self.assertIn("-var guest_memory_mib=16384", builds[0])
+
+    def test_install_from_suite_off_leaves_the_installer_sources_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, events, _, _ = self.run_image_build(
+                "os-image-non-fde", "amd64", Path(tmp), install_from_suite=0
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            builds = [event for event in events if event.startswith("packer-args|build ")]
+            self.assertEqual(len(builds), 1)
+            self.assertIn("-var install_from_suite=false", builds[0])
+            self.assertNotIn("installer_suite", builds[0])
 
     def test_packer_build_retries_once_when_qemu_cannot_open_kvm(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2018,6 +2044,14 @@ class InstallFromSuiteDefaultTest(unittest.TestCase):
         block = re.search(r'variable "install_from_suite" \{(.*?)\n\}', text, re.S)
         self.assertIsNotNone(block, "variables.pkr.hcl declares install_from_suite")
         self.assertRegex(block.group(1), r"(?m)^\s*default\s*=\s*false\s*$")
+
+    def test_installer_suite_defaults_to_unset(self):
+        text = (PACKER_DIR / "variables.pkr.hcl").read_text(encoding="utf-8")
+        for name in ("installer_suite_uri", "installer_suite", "installer_suite_key_file"):
+            with self.subTest(name=name):
+                block = re.search(rf'variable "{name}" \{{(.*?)\n\}}', text, re.S)
+                self.assertIsNotNone(block, f"variables.pkr.hcl declares {name}")
+                self.assertRegex(block.group(1), r'(?m)^\s*default\s*=\s*""\s*$')
 
     def test_makefile_passes_the_value_explicitly(self):
         text = (PACKER_DIR / "Makefile").read_text(encoding="utf-8")

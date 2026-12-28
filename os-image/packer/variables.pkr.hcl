@@ -280,3 +280,39 @@ variable "install_from_suite" {
   default     = false
   description = "Install the node's packages from the build's signed suite (#2211): provision.sh installs nvke-node-base and the kernel, bootloader and layout packages beside it, then removes everything else, and the installer installs only what it needs. The suite must hold the release lock's set, so fetch-artifacts.sh has to run with PUBLISH_LOCKED=1; the Makefile's INSTALL_FROM_SUITE (on by default) sets both. The default is false because NVKR runs Packer directly and stays on the previous path until it can supply the locked suite."
 }
+
+# The Makefile serves the suite from the host for the install
+# (scripts/serve-installer-suite.py) and sets these three. Unset, the installer
+# reads ubuntu_source as before.
+variable "installer_suite_uri" {
+  type        = string
+  default     = ""
+  description = "URI, as the guest sees it, of the build's signed suite served from the host during the install. Set, the installer reads that suite and nothing else (#2213); it needs install_from_suite, installer_suite and installer_suite_key_file."
+
+  validation {
+    condition     = var.installer_suite_uri == "" || can(regex("^http://[^ ]+/$", var.installer_suite_uri))
+    error_message = "The installer_suite_uri value must be empty or an http URL ending in a slash."
+  }
+}
+
+variable "installer_suite" {
+  type        = string
+  default     = ""
+  description = "The suite's one dist, nvke-<version>, for installer_suite_uri."
+
+  validation {
+    condition     = var.installer_suite == "" || can(regex("^nvke-[A-Za-z0-9.+~_-]+$", var.installer_suite))
+    error_message = "The installer_suite value must be empty or a suite name such as nvke-v0.1.0."
+  }
+}
+
+variable "installer_suite_key_file" {
+  type        = string
+  default     = ""
+  description = "Absolute path to the suite's ASCII-armored public key, which the installer's sources carry inline for installer_suite_uri."
+
+  validation {
+    condition     = var.installer_suite_key_file == "" || (startswith(var.installer_suite_key_file, "/") && fileexists(var.installer_suite_key_file))
+    error_message = "The installer_suite_key_file value must be empty or name an existing absolute file."
+  }
+}
