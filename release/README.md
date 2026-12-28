@@ -360,7 +360,8 @@ controller the suite builds lets a worker provision before it replaces the worke
 (`nodeProvisioningTimeoutMinutes`), how long the suite waits for a deleted tenant's
 instances to reach Terminating (`tenantTerminatingTimeoutMinutes`), how long a worker
 may provision without its node agent answering before the suite replaces it, new node
-first (`earlyReplaceAfterMinutes`, shorter than `nodeProvisioningTimeoutMinutes`), the
+first (`earlyReplaceAfterMinutes`, shorter than `nodeProvisioningTimeoutMinutes`),
+how long the suite waits for a deleted tenant's workers alone before it releases the control planes itself (`workerTerminatingTimeoutMinutes`), the
 suite's timeout in
 minutes, the TestGrid group it publishes to in place of the
 subject's (`testGridGroup`) and the kaps-bench recipes the suite runs on the

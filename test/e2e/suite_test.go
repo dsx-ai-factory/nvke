@@ -84,6 +84,7 @@ func init() {
 	flag.DurationVar(&workerReadinessGrace, "e2e.worker-readiness-grace", 15*time.Minute, "time to keep waiting for 100% worker readiness after -e2e.min-worker-ready-percent is met before accepting partial readiness")
 	flag.DurationVar(&nodeProvisioningTimeout, "e2e.node-provisioning-timeout", 0, "how long the site controller the suite builds lets a worker provision before it replaces the worker; 0 keeps the controller's default")
 	flag.DurationVar(&tenantTerminatingTimeout, "e2e.tenant-terminating-timeout", 45*time.Minute, "how long the suite waits for a deleted tenant's Forge instances to reach Terminating")
+	flag.DurationVar(&workerTerminatingTimeout, "e2e.worker-terminating-timeout", 0, "how long the suite waits for a deleted tenant's workers to reach Terminating before it releases the control planes itself; 0 waits for every instance")
 	flag.DurationVar(&earlyReplaceAfter, "e2e.early-replace-after", 0, "how long a worker may provision without its node agent answering before the readiness wait replaces it, new node first; shorter than -e2e.node-provisioning-timeout, and 0 never replaces")
 	flag.StringVar(&artifactsDir, "e2e.artifacts-dir", "", "directory specs write artifacts to, such as kube-bench scan results; empty writes none")
 	flag.Func("e2e.kaps-bench-recipes", "comma separated kaps-bench recipes to run on the hardware tenant after its checks, e.g. nvke-scale/cluster-density-v2",

@@ -1536,6 +1536,8 @@ after a tenant delete for Forge to report the tenant's instances Terminating. Co
 planes get there only after the workers' bare-metal release, so a stream on
 hardware that releases slowly raises it. It must be positive.
 
+`-e2e.worker-terminating-timeout=D`, 0 by default, waits up to D for the workers alone, then releases the control planes through Forge and adds a `tenant-delete` entry naming who released them; 0 waits for every instance.
+
 With both flags set, a run handles a stuck worker in this order. First the
 controller replaces it after D, and the readiness check waits for the
 replacement. Only once `-e2e.worker-readiness-grace` has passed since P% of the

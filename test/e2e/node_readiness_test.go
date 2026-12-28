@@ -30,6 +30,9 @@ import (
 // replacedNodesEntry is the report entry naming the tenant nodes the controller replaced; qualify result reads it.
 const replacedNodesEntry = "replaced-nodes"
 
+// tenantDeleteEntry is the report entry saying who released the tenant's control planes; qualify result reads it.
+const tenantDeleteEntry = "tenant-delete"
+
 // earlyReplacementWait is how long an early replacement waits for a new node to be claimed before the pool shrinks back.
 const earlyReplacementWait = 10 * time.Minute
 

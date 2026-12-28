@@ -846,7 +846,7 @@ through `minWorkerReadyPercent` and `workerReadinessGraceMinutes`, naming the fa
 and below 95% it fails), how long the suite waits for a deleted tenant's instances to reach Terminating
 (`tenantTerminatingTimeoutMinutes`, 45 when unset and 120 on the perf stream), how long a worker may provision
 without its node agent answering before the suite replaces it, new node first (`earlyReplaceAfterMinutes`, 30 on
-the perf stream), the suite's timeout, the TestGrid group it
+the perf stream), how long the suite waits for a deleted tenant's workers alone before it releases the control planes itself (`workerTerminatingTimeoutMinutes`, 15 on the perf stream), the suite's timeout, the TestGrid group it
 publishes to, which is `nvke-scale` for the perf stream, and the kaps-bench
 recipes (`kapsBenchRecipes`, such as `nvke-scale/cluster-density-v2`) the suite runs on the
 tenant once its checks pass, after it installs Prometheus in `monitoring` on a
