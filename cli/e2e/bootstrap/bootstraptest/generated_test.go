@@ -52,7 +52,7 @@ func TestPostgresPassword(t *testing.T) {
 					return true, nil, errors.New("connection refused")
 				})
 			}
-			got, err := PostgresPassword(context.Background(), kube)
+			got, err := PostgresPassword(context.Background(), kube, postgresSecretName)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
 				assert.Empty(t, got)

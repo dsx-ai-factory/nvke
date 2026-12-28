@@ -25,12 +25,13 @@ import (
 )
 
 // The generated secrets bootstrap site makes, and where it puts them. The
-// Postgres password is in the chart's Secret; the etcd key is in the file named
-// by --encryption-key-out.
+// Postgres password is in the chart's Secret, or in the seed bundle's own; the
+// etcd key is in the file named by --encryption-key-out.
 const (
-	postgresNamespace   = "postgres"
-	postgresSecretName  = "postgres-postgresql"
-	postgresPasswordKey = "password"
+	postgresNamespace            = "postgres"
+	postgresSecretName           = "postgres-postgresql"
+	seedBundlePostgresSecretName = "nvke-database"
+	postgresPasswordKey          = "password"
 
 	// otlpHeadersEnv is the controller's environment variable that carries the
 	// OTLP headers.
@@ -50,11 +51,12 @@ var (
 // appear in as a log field.
 var printableKey = regexp.MustCompile(`^[[:print:]]{16,}$`)
 
-// PostgresPassword reads the password bootstrap site generated for Postgres.
-// It returns ErrNotGenerated when the Secret is not in the cluster, and
-// ErrUnreadable for any other failure, including a Secret with no password.
-func PostgresPassword(ctx context.Context, kube kubernetes.Interface) (string, error) {
-	secret, err := kube.CoreV1().Secrets(postgresNamespace).Get(ctx, postgresSecretName, metav1.GetOptions{})
+// PostgresPassword reads the password bootstrap site generated for Postgres
+// from the Secret secretName. It returns ErrNotGenerated when the Secret is not
+// in the cluster, and ErrUnreadable for any other failure, including a Secret
+// with no password.
+func PostgresPassword(ctx context.Context, kube kubernetes.Interface, secretName string) (string, error) {
+	secret, err := kube.CoreV1().Secrets(postgresNamespace).Get(ctx, secretName, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
 		return "", fmt.Errorf("the Postgres password: %w", ErrNotGenerated)
@@ -64,7 +66,7 @@ func PostgresPassword(ctx context.Context, kube kubernetes.Interface) (string, e
 	password := secret.Data[postgresPasswordKey]
 	if len(password) == 0 {
 		return "", fmt.Errorf("the Postgres password: %w: Secret %s/%s has no %s",
-			ErrUnreadable, postgresNamespace, postgresSecretName, postgresPasswordKey)
+			ErrUnreadable, postgresNamespace, secretName, postgresPasswordKey)
 	}
 	return string(password), nil
 }

@@ -175,6 +175,27 @@ func TestSecretScanFinish(t *testing.T) {
 		f.objects[1] = controllerDeployment()
 		assert.NoError(t, f.scan.Finish(context.Background(), errBootstrapFailed))
 	})
+
+	t.Run("a passing seed bundle run reads the bundle's Secret and needs no headers", func(t *testing.T) {
+		f := newScanFixture(t)
+		f.scan.SeedBundle = true
+		bundleSecret := postgresSecret(map[string][]byte{"password": []byte(pgPassword)})
+		bundleSecret.Name = "nvke-database"
+		f.objects = []runtime.Object{bundleSecret, controllerDeployment()}
+		f.writeDiag(t, "v="+pgPassword)
+		err := f.scan.Finish(context.Background(), nil)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), filepath.Join(f.diag, "nvke", "all-resources.txt"))
+
+		f.writeDiag(t, "ok")
+		require.NoError(t, f.scan.Finish(context.Background(), nil))
+	})
+
+	t.Run("a passing seed bundle run does not read the chart's Secret", func(t *testing.T) {
+		f := newScanFixture(t)
+		f.scan.SeedBundle = true
+		require.ErrorIs(t, f.scan.Finish(context.Background(), nil), ErrNotGenerated)
+	})
 }
 
 func TestSecretScanFinishUnreadable(t *testing.T) {
@@ -331,6 +352,7 @@ func TestNewSecretScanFromEnv(t *testing.T) {
 		t.Setenv(EnvKnownSecretsFile, "/tmp/known.json")
 		t.Setenv(EnvBootstrapCluster, "nvkectl-bootstrap")
 		t.Setenv(EnvControllerName, "nvke-controller")
+		t.Setenv(EnvSeedBundle, "")
 	}
 
 	t.Run("off when the lane did not ask", func(t *testing.T) {
@@ -348,7 +370,21 @@ func TestNewSecretScanFromEnv(t *testing.T) {
 		assert.Equal(t, "/tmp/key.json", scan.KeyFile)
 		assert.Equal(t, "/tmp/diag", scan.DiagnosticsDir)
 		assert.Equal(t, "nvke-controller", scan.Controller)
+		assert.False(t, scan.SeedBundle)
 		assert.Contains(t, scan.Env(), "OTEL_EXPORTER_OTLP_HEADERS="+scan.OTLP.Headers())
+	})
+	t.Run("on with the seed bundle", func(t *testing.T) {
+		setAll(t)
+		t.Setenv(EnvSeedBundle, "1")
+		scan, err := NewSecretScanFromEnv(opts)
+		require.NoError(t, err)
+		assert.True(t, scan.SeedBundle)
+	})
+	t.Run("asked for with a seed bundle value that is not a boolean", func(t *testing.T) {
+		setAll(t)
+		t.Setenv(EnvSeedBundle, "bundle")
+		_, err := NewSecretScanFromEnv(opts)
+		assert.Error(t, err)
 	})
 	for name, unset := range map[string]string{"the cluster": EnvBootstrapCluster, "the controller": EnvControllerName} {
 		t.Run("asked for without "+name, func(t *testing.T) {
