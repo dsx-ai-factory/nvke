@@ -76,17 +76,19 @@ func TestRegistryToKind(t *testing.T) {
 		installmanifest.SeedBundle: {Repository: *registryHost + "/nvke/seed", Digest: *seedDigest, DeploymentTool: installmanifest.Helmfile},
 	}
 	var cosignOutput bytes.Buffer
-	_, _, err := fetcher.FetchBundles(ctx, selected, io.MultiWriter(os.Stderr, &cosignOutput))
+	_, err := fetcher.FetchBundles(ctx, selected, io.MultiWriter(os.Stderr, &cosignOutput))
 	require.ErrorContains(t, err, "verify signature for "+*registryHost+"/nvke/seed@"+*seedDigest)
 	// Cosign found the signature and rejected it for this key.
 	require.Contains(t, cosignOutput.String(), "failed to verify signature")
 	requireEmptyDir(t, *tempDir)
 
 	fetcher.Policy.PublicKey = *signerKey
-	fetched, removeBundles, err := fetcher.FetchBundles(ctx, selected, os.Stderr)
+	fetched, err := fetcher.FetchBundles(ctx, selected, os.Stderr)
 	require.NoError(t, err)
 	defer func() {
-		require.NoError(t, removeBundles())
+		for _, bundle := range fetched {
+			require.NoError(t, bundle.Remove())
+		}
 		requireEmptyDir(t, *tempDir)
 	}()
 	kind := engine.New(dockerRunner{}, nil)

@@ -446,14 +446,15 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// Fetch and verify the bundles before the cluster name is taken and Kind runs.
 	var bundles map[installmanifest.BundleType]installmanifest.FetchedBundle
 	if len(selected) > 0 {
-		var removeBundles func() error
-		bundles, removeBundles, err = fetcher.FetchBundles(ctx, selected, os.Stderr)
+		bundles, err = fetcher.FetchBundles(ctx, selected, os.Stderr)
 		if err != nil {
 			return err
 		}
 		defer func() {
-			if removeErr := removeBundles(); removeErr != nil {
-				logger.Warn("could not remove the fetched bundles", "err", removeErr)
+			for bundleType, bundle := range bundles {
+				if removeErr := bundle.Remove(); removeErr != nil {
+					logger.Warn("could not remove the fetched bundle", "bundle", bundleType, "err", removeErr)
+				}
 			}
 		}()
 		if inv.IsNico() && !slices.Contains(bundles[installmanifest.SeedBundle].Components, capnicoComponent) {

@@ -3016,7 +3016,7 @@ func TestRunBootstrapSiteDeploysTheSeedBundle(t *testing.T) {
 	require.True(t, cwe.saw("readyz"), "the run waits for the controller of the bundle")
 	require.FileExists(t, kubeconfigOut, "the site cluster is created after the seed bundle is deployed")
 	require.True(t, kind.sawArgs("delete", "cluster"))
-	left, err := filepath.Glob(filepath.Join(bundles, "nvke-bundles-*"))
+	left, err := filepath.Glob(filepath.Join(bundles, "nvke-bundle-*"))
 	require.NoError(t, err)
 	require.Empty(t, left, "the fetched bundles are removed")
 }

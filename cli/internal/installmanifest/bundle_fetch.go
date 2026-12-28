@@ -70,7 +70,6 @@ type SignerPolicy struct {
 }
 
 // FetchedBundle is a bundle that was downloaded, checked and unpacked into Directory.
-// The remove function that FetchBundles returns deletes the directory.
 // Verified is false for an unsigned local archive.
 // Components names what the bundle installs. A Helmfile bundle lists its release names.
 type FetchedBundle struct {
@@ -78,6 +77,12 @@ type FetchedBundle struct {
 	Verified       bool
 	DeploymentTool DeploymentTool
 	Components     []string
+	tempDir        string // Holds Directory and the files of the signature check.
+}
+
+// Remove deletes the unpacked files of the bundle.
+func (b FetchedBundle) Remove() error {
+	return os.RemoveAll(b.tempDir)
 }
 
 // selectedBundle is one bundle on its way through FetchBundles.
@@ -89,21 +94,21 @@ type selectedBundle struct {
 }
 
 // FetchBundles downloads every bundle in selected, verifies the signature of each registry bundle
-// and unpacks each bundle with its deployment tool. It returns the fetched bundle of each type
-// and a function that removes the unpacked files. diagnostics receives the output of Cosign and
+// and unpacks each bundle with its deployment tool. It returns the fetched bundle of each type.
+// The caller removes each one with Remove. diagnostics receives the output of Cosign and
 // a warning for each unsigned bundle.
 func (f BundleFetcher) FetchBundles(
 	ctx context.Context,
 	selected map[BundleType]BundleDescriptor,
 	diagnostics io.Writer,
-) (fetched map[BundleType]FetchedBundle, remove func() error, err error) {
+) (_ map[BundleType]FetchedBundle, err error) {
 	if diagnostics == nil {
-		return nil, nil, errors.New("bundle fetch requires diagnostics")
+		return nil, errors.New("bundle fetch requires diagnostics")
 	}
 	// Reject every unusable descriptor before reading any bundle.
 	bundles, err := f.checkSelection(selected)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	parent := f.TempDir
 	if parent == "" {
@@ -111,16 +116,15 @@ func (f BundleFetcher) FetchBundles(
 	}
 	parent, err = filepath.Abs(parent)
 	if err != nil {
-		return nil, nil, fmt.Errorf("resolve bundle temporary directory: %w", err)
+		return nil, fmt.Errorf("resolve bundle temporary directory: %w", err)
 	}
-	root, err := os.MkdirTemp(parent, "nvke-bundles-")
-	if err != nil {
-		return nil, nil, fmt.Errorf("create bundle temporary directory: %w", err)
-	}
+	fetched := make(map[BundleType]FetchedBundle)
 	// A failed fetch leaves no files.
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, os.RemoveAll(root))
+			for _, b := range fetched {
+				err = errors.Join(err, b.Remove())
+			}
 		}
 	}()
 
@@ -128,20 +132,21 @@ func (f BundleFetcher) FetchBundles(
 	for i, b := range bundles {
 		bundles[i].archive, err = f.download(ctx, b)
 		if err != nil {
-			return nil, nil, fmt.Errorf("download %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
+			return nil, fmt.Errorf("download %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
 		}
 	}
-	fetched = make(map[BundleType]FetchedBundle)
 	for _, b := range bundles {
-		fetched[b.bundleType], err = f.verifyAndUnpack(ctx, root, b, diagnostics)
+		var bundle FetchedBundle
+		bundle, err = f.verifyAndUnpack(ctx, parent, b, diagnostics)
 		if err != nil {
-			return nil, nil, fmt.Errorf("verify and unpack %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
+			return nil, fmt.Errorf("verify and unpack %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
 		}
+		fetched[b.bundleType] = bundle
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return fetched, func() error { return os.RemoveAll(root) }, nil
+	return fetched, nil
 }
 
 // CheckDescriptors rejects a selection that FetchBundles cannot fetch. It reads no bundle.
@@ -273,7 +278,16 @@ func readLocalArchive(ctx context.Context, path string, pin digest.Digest) ([]by
 	return raw, nil
 }
 
-func (f BundleFetcher) verifyAndUnpack(ctx context.Context, root string, b selectedBundle, diagnostics io.Writer) (FetchedBundle, error) {
+func (f BundleFetcher) verifyAndUnpack(ctx context.Context, parent string, b selectedBundle, diagnostics io.Writer) (_ FetchedBundle, err error) {
+	root, err := os.MkdirTemp(parent, "nvke-bundle-")
+	if err != nil {
+		return FetchedBundle{}, fmt.Errorf("create bundle temporary directory: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(root))
+		}
+	}()
 	d := b.descriptor
 	signed := d.LocalArchive == ""
 	if signed {
@@ -289,7 +303,7 @@ func (f BundleFetcher) verifyAndUnpack(ctx context.Context, root string, b selec
 	if !signed {
 		fmt.Fprintf(diagnostics, "%s bundle %s is unsigned; install is unverified\n", b.bundleType, d.Digest)
 	}
-	return FetchedBundle{Directory: dir, Verified: signed, DeploymentTool: d.DeploymentTool, Components: components}, nil
+	return FetchedBundle{Directory: dir, Verified: signed, DeploymentTool: d.DeploymentTool, Components: components, tempDir: root}, nil
 }
 
 // emptyTrustedRoot is a Sigstore trusted root with no CA and no transparency log.

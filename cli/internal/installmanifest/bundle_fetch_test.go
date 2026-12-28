@@ -88,7 +88,7 @@ func TestFetchManagementPlaneOnly(t *testing.T) {
 	fetcher := unsignedFetcher(t)
 	site := localBundle(t, helmfiletest.BundleMembers("chart"))
 	var diagnostics bytes.Buffer
-	fetched, remove, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.ManagementPlaneBundle: site}, &diagnostics)
+	fetched, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.ManagementPlaneBundle: site}, &diagnostics)
 	require.NoError(t, err)
 	require.Len(t, fetched, 1)
 	managementPlane := fetched[installmanifest.ManagementPlaneBundle]
@@ -97,7 +97,7 @@ func TestFetchManagementPlaneOnly(t *testing.T) {
 	require.Equal(t, []string{"postgres"}, managementPlane.Components)
 	require.FileExists(t, filepath.Join(managementPlane.Directory, helmfile.Entrypoint))
 	require.NoDirExists(t, filepath.Join(filepath.Dir(managementPlane.Directory), "seed"))
-	require.NoError(t, remove())
+	require.NoError(t, managementPlane.Remove())
 	require.Equal(t, "management-plane bundle "+site.Digest+" is unsigned; install is unverified\n", diagnostics.String())
 	requireEmptyTempDir(t, fetcher.TempDir)
 }
@@ -139,7 +139,7 @@ func TestRejectsSelectionBeforeDownload(t *testing.T) {
 				t.Fatal("unexpected repository access")
 				return nil, nil
 			}
-			_, _, err := fetcher.FetchBundles(t.Context(), tc.selected, io.Discard)
+			_, err := fetcher.FetchBundles(t.Context(), tc.selected, io.Discard)
 			require.ErrorContains(t, err, tc.want)
 			if len(tc.selected) == 2 {
 				require.ErrorContains(t, err, "management-plane bundle")
@@ -166,7 +166,7 @@ func TestRejectsMissingDiagnosticsAndOpener(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fetcher := unsignedFetcher(t)
 			fetcher.Policy.PublicKey = "operator.pub"
-			_, _, err := fetcher.FetchBundles(t.Context(), tc.selected, tc.diagnostics)
+			_, err := fetcher.FetchBundles(t.Context(), tc.selected, tc.diagnostics)
 			require.ErrorContains(t, err, tc.want)
 			requireEmptyTempDir(t, fetcher.TempDir)
 		})
@@ -192,7 +192,7 @@ func TestInvalidSecondBundleStopsBeforeUse(t *testing.T) {
 			first := localBundle(t, helmfiletest.BundleMembers("chart"))
 			second := localBundle(t, tc.change(helmfiletest.BundleMembers("chart")))
 			selected := selectedBundles{installmanifest.SeedBundle: first, installmanifest.ManagementPlaneBundle: second}
-			_, _, err := fetcher.FetchBundles(t.Context(), selected, io.Discard)
+			_, err := fetcher.FetchBundles(t.Context(), selected, io.Discard)
 			require.ErrorContains(t, err, "verify and unpack management-plane bundle")
 			require.ErrorContains(t, err, tc.want)
 			requireEmptyTempDir(t, fetcher.TempDir)
@@ -213,7 +213,7 @@ func TestCancelDuringSecondBundle(t *testing.T) {
 	first := localBundle(t, helmfiletest.BundleMembers("chart"))
 	second := installmanifest.BundleDescriptor{Repository: "example.org/bundles/site", Digest: first.Digest, DeploymentTool: installmanifest.Helmfile}
 	selected := selectedBundles{installmanifest.SeedBundle: first, installmanifest.ManagementPlaneBundle: second}
-	_, _, err := fetcher.FetchBundles(ctx, selected, io.Discard)
+	_, err := fetcher.FetchBundles(ctx, selected, io.Discard)
 	require.ErrorIs(t, err, context.Canceled)
 	requireEmptyTempDir(t, fetcher.TempDir)
 }
@@ -245,7 +245,7 @@ func TestCancelAfterSeedFetched(t *testing.T) {
 			if tc.withSecondBundle {
 				selected[installmanifest.ManagementPlaneBundle] = localBundle(t, helmfiletest.BundleMembers("chart"))
 			}
-			_, _, err := fetcher.FetchBundles(ctx, selected, diagnostics)
+			_, err := fetcher.FetchBundles(ctx, selected, diagnostics)
 			require.ErrorIs(t, err, context.Canceled)
 			requireEmptyTempDir(t, fetcher.TempDir)
 		})
@@ -286,15 +286,14 @@ func TestRegistryBundleTypeAndSignature(t *testing.T) {
 			}
 			seed := installmanifest.BundleDescriptor{Repository: repo, Digest: pin, DeploymentTool: installmanifest.Helmfile}
 			var diagnostics bytes.Buffer
-			fetched, remove, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, &diagnostics)
+			fetched, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, &diagnostics)
 			if tc.want == "" {
 				require.NoError(t, err)
 				require.True(t, fetched[installmanifest.SeedBundle].Verified)
-				require.NoError(t, remove())
+				require.NoError(t, fetched[installmanifest.SeedBundle].Remove())
 			} else {
 				require.ErrorContains(t, err, tc.want)
 				require.Nil(t, fetched)
-				require.Nil(t, remove)
 			}
 			requireEmptyTempDir(t, tempDir)
 			require.Empty(t, diagnostics.String())
@@ -335,9 +334,9 @@ func TestCosignArgumentsFollowSignerPolicy(t *testing.T) {
 				Policy:         tc.policy,
 			}
 			seed := installmanifest.BundleDescriptor{Repository: repo, Digest: pin, DeploymentTool: installmanifest.Helmfile}
-			_, remove, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, io.Discard)
+			fetched, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, io.Discard)
 			require.NoError(t, err)
-			require.NoError(t, remove())
+			require.NoError(t, fetched[installmanifest.SeedBundle].Remove())
 
 			recorded, err := os.ReadFile(log)
 			require.NoError(t, err)
@@ -373,7 +372,7 @@ wait
 	diagnostics := writerFunc(func(p []byte) (int, error) { cancel(); return len(p), nil })
 
 	start := time.Now()
-	_, _, err := fetcher.FetchBundles(ctx, selectedBundles{installmanifest.SeedBundle: seed}, diagnostics)
+	_, err := fetcher.FetchBundles(ctx, selectedBundles{installmanifest.SeedBundle: seed}, diagnostics)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Less(t, time.Since(start), 10*time.Second)
 	requireEmptyTempDir(t, fetcher.TempDir)
@@ -394,7 +393,7 @@ func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fetcher := unsignedFetcher(t)
 			local := installmanifest.BundleDescriptor{LocalArchive: tc.path, Digest: digest.FromString("bundle").String(), DeploymentTool: installmanifest.Helmfile}
-			_, _, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard)
+			_, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard)
 			require.ErrorContains(t, err, "local bundle must be a regular file of at most 150 MiB")
 			requireEmptyTempDir(t, fetcher.TempDir)
 		})
@@ -404,11 +403,11 @@ func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
 func TestUnsignedLocalRequiresOptInAndPin(t *testing.T) {
 	local := localBundle(t, helmfiletest.BundleMembers("chart"))
 	fetcher := installmanifest.BundleFetcher{TempDir: t.TempDir()}
-	_, _, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard)
+	_, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard)
 	require.ErrorContains(t, err, "operator opt-in")
 	local.Digest = digest.FromString("other archive").String()
 	fetcher.Policy.AllowUnsignedLocal = true
-	_, _, err = fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard)
+	_, err = fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: local}, io.Discard)
 	require.ErrorContains(t, err, "local bundle digest is")
 	requireEmptyTempDir(t, fetcher.TempDir)
 }
