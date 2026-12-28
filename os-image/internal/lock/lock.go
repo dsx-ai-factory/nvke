@@ -141,6 +141,10 @@ func Merge(spec *release.Release, base, fresh *release.Lock) (*release.Lock, []s
 // be resolved from the same spec, inputs and resolver, and together they must
 // cover every architecture spec builds.
 func Combine(spec *release.Release, parts map[string]*release.Lock) (*release.Lock, error) {
+	digest, err := release.SpecDigest(spec)
+	if err != nil {
+		return nil, oserr.Wrap(oserr.CodeInternal, err, "digesting the spec")
+	}
 	var first *release.Lock
 	for _, arch := range slices.Sorted(maps.Keys(parts)) {
 		l := parts[arch]
@@ -149,6 +153,10 @@ func Combine(spec *release.Release, parts map[string]*release.Lock) (*release.Lo
 		}
 		if _, ok := l.Packages[arch]; !ok {
 			return nil, oserr.New(oserr.CodeLockStale, "the %s lock has no %s packages", arch, arch)
+		}
+		// Same-resolution parts can still come from another series' spec.
+		if l.Metadata.Spec != digest {
+			return nil, oserr.New(oserr.CodeLockStale, "the %s lock was resolved from another spec; relock it from this one", arch)
 		}
 		if first == nil {
 			first = l

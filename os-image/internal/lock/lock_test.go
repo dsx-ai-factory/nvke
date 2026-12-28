@@ -314,13 +314,22 @@ func TestCombine(t *testing.T) {
 
 	stale := arm64()
 	stale.Metadata.Spec = "sha256:" + sumB
+	bothStale := func(l *release.Lock) *release.Lock {
+		c := *l
+		c.Metadata.Spec = "sha256:" + sumB
+		return &c
+	}
+	otherResolver := arm64()
+	otherResolver.Metadata.Resolver.Version += "-other"
 	empty := arm64()
 	empty.Packages = map[string][]release.LockedPackage{}
 	for name, tc := range map[string]struct {
 		parts map[string]*release.Lock
 		want  string
 	}{
-		"another spec":            {map[string]*release.Lock{"amd64": amd64, "arm64": stale}, "resolved from other inputs"},
+		"another spec":            {map[string]*release.Lock{"amd64": amd64, "arm64": stale}, "arm64 lock was resolved from another spec"},
+		"both from another spec":  {map[string]*release.Lock{"amd64": bothStale(amd64), "arm64": stale}, "amd64 lock was resolved from another spec"},
+		"another resolver":        {map[string]*release.Lock{"amd64": amd64, "arm64": otherResolver}, "resolved from other inputs"},
 		"an architecture missing": {map[string]*release.Lock{"amd64": amd64}, "no lock for arm64"},
 		"a part without its arch": {map[string]*release.Lock{"amd64": amd64, "arm64": empty}, "has no arm64 packages"},
 		"an unknown architecture": {map[string]*release.Lock{"amd64": amd64, "arm64": arm64(), "riscv64": arm64()}, "riscv64 is not an architecture"},

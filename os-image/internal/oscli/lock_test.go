@@ -25,6 +25,7 @@ func TestLockCommandRefusesBeforeResolving(t *testing.T) {
 	broken := filepath.Join(t.TempDir(), "26.04.lock.yaml")
 	require.NoError(t, os.WriteFile(broken, []byte("apiVersion: nvke.dev/v2\nkind: Lock\n"), 0o600))
 	sealed := filepath.Join(t.TempDir(), "26.04.lock.yaml")
+	other := filepath.Join("..", "..", "release", "24.04.lock.yaml")
 	example, err := os.ReadFile(filepath.Join("..", "..", "docs", "examples", "26.04.lock.yaml"))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(sealed, sealedCopy(t, example), 0o600))
@@ -52,6 +53,7 @@ func TestLockCommandRefusesBeforeResolving(t *testing.T) {
 		{"merge one architecture twice", []string{"--spec", spec, "--out", missing, "--merge", "amd64=" + sealed, "--merge", "amd64=" + sealed}, 2, "names amd64 twice"},
 		{"merge a missing lock", []string{"--spec", spec, "--out", missing, "--merge", "amd64=" + missing}, 48, "does not exist"},
 		{"merge a sealed lock", []string{"--spec", spec, "--out", missing, "--merge", "amd64=" + sealed}, 44, "is sealed"},
+		{"merge another series' locks", []string{"--spec", spec, "--out", missing, "--merge", "amd64=" + other, "--merge", "arm64=" + other}, 41, "resolved from another spec"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

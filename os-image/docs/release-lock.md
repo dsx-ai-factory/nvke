@@ -311,9 +311,12 @@ make -C os-image lock-check SERIES=26.04            # what CI runs
   Each (architecture, series) job builds our debs on its own runner, without a
   bake, and runs `make lock LOCK_ARCHS=<arch>`. The merge job then assembles one
   lock per series with `nvke-os lock --merge amd64=<lock> --merge arm64=<lock>`,
-  which refuses parts resolved from different inputs and a lock missing an
-  architecture, and uploads them as `release-locks`. Copy those files into
-  `release/` and commit them. The `snapshot` input moves the snapshot, as
+  which refuses parts resolved from another spec or other inputs and a lock
+  missing an architecture, and uploads only the series it merged as
+  `release-locks`. A series whose leg failed is left out and fails the run; the
+  other still merges. The check job then runs `make lock-check` on each
+  architecture against the merged lock, from the debs that relocked it. Once it
+  passes, copy those files into `release/` and commit them. The `snapshot` input moves the snapshot, as
   `LOCK_SNAPSHOT` does. Relocking locally with `make -C os-image lock
   SERIES=<ver>` on each architecture's host still works.
 
