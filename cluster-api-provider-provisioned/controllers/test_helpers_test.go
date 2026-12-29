@@ -95,6 +95,7 @@ func newMachineReconcilerForTest(t *testing.T, objects ...client.Object) (*Machi
 	t.Helper()
 	k8sClient := fake.NewClientBuilder().
 		WithScheme(newTestScheme(t)).
+		WithIndex(&infrav1.ProvisionedMachine{}, machineInventoryIndex, machineInventory).
 		WithObjects(objects...).
 		WithStatusSubresource(&infrav1.ProvisionedMachine{}, &infrav1.ProvisionedCluster{}).
 		Build()
