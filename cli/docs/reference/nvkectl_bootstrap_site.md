@@ -46,11 +46,6 @@ on the finished cluster.
 See the bundled examples/sitespec.yaml and docs/sitespec.md for the
 site spec file format.
 
--f also takes a management plane document, which pins an install manifest
-with spec.installManifestRef. The install manifest selects the bundles to
-bootstrap from. This input is a work in progress and is off by default. See
-the bundled examples/management-plane.yaml and examples/install-manifest.yaml.
-
 ```
 nvkectl bootstrap site [flags]
 ```
