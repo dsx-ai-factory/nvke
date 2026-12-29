@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+// The programs that nvkectl runs.
+const (
+	KubectlProgram    = "kubectl"
+	HelmProgram       = "helm"
+	HelmfileProgram   = "helmfile"
+	ClusterctlProgram = "clusterctl"
+	KindProgram       = "kind"
+	CosignProgram     = "cosign"
+)
+
 // RunFunc runs a program with arguments and returns its stdout and stderr, also on failure.
 // A package passes its command runner here, so its tests replace the programs below.
 type RunFunc func(ctx context.Context, name string, args ...string) (string, error)
@@ -87,7 +97,7 @@ func (k Kubectl) output(ctx context.Context, args ...string) (string, error) {
 	if k.Namespace != "" {
 		full = append(full, "-n", k.Namespace)
 	}
-	return output(ctx, k.Run, "kubectl", append(full, args...)...)
+	return output(ctx, k.Run, KubectlProgram, append(full, args...)...)
 }
 
 func (k Kubectl) run(ctx context.Context, args ...string) error {
@@ -200,12 +210,12 @@ type Helm struct {
 
 // Command runs helm with args.
 func (h Helm) Command(ctx context.Context, args ...string) error {
-	return run(ctx, h.Run, "helm", append([]string{"--kubeconfig", h.Kubeconfig}, args...)...)
+	return run(ctx, h.Run, HelmProgram, append([]string{"--kubeconfig", h.Kubeconfig}, args...)...)
 }
 
 // ListAllNamespaces lists the releases of every namespace.
 func (h Helm) ListAllNamespaces(ctx context.Context) (string, error) {
-	return output(ctx, h.Run, "helm", "--kubeconfig", h.Kubeconfig, "list", "-A")
+	return output(ctx, h.Run, HelmProgram, "--kubeconfig", h.Kubeconfig, "list", "-A")
 }
 
 // Clusterctl runs clusterctl.
@@ -215,7 +225,7 @@ type Clusterctl struct {
 
 // Init installs Cluster API core and the kubeadm providers at version and waits for them.
 func (c Clusterctl) Init(ctx context.Context, kubeconfig, version string) error {
-	return run(ctx, c.Run, "clusterctl", "init",
+	return run(ctx, c.Run, ClusterctlProgram, "init",
 		"--kubeconfig", kubeconfig,
 		"--core", "cluster-api:"+version,
 		"--bootstrap", "kubeadm:"+version,
@@ -225,7 +235,7 @@ func (c Clusterctl) Init(ctx context.Context, kubeconfig, version string) error 
 
 // Move moves the Cluster API objects of namespace from one cluster to another.
 func (c Clusterctl) Move(ctx context.Context, fromKubeconfig, toKubeconfig, namespace string) error {
-	return run(ctx, c.Run, "clusterctl", "move", "--kubeconfig", fromKubeconfig, "--to-kubeconfig", toKubeconfig, "--namespace", namespace)
+	return run(ctx, c.Run, ClusterctlProgram, "move", "--kubeconfig", fromKubeconfig, "--to-kubeconfig", toKubeconfig, "--namespace", namespace)
 }
 
 // Kind runs kind.
@@ -252,17 +262,17 @@ func (k Kind) CreateCluster(ctx context.Context, cluster KindCluster) error {
 	if cluster.Wait > 0 {
 		args = append(args, "--wait", cluster.Wait.String())
 	}
-	return run(ctx, k.Run, "kind", args...)
+	return run(ctx, k.Run, KindProgram, args...)
 }
 
 // DeleteCluster deletes the cluster name.
 func (k Kind) DeleteCluster(ctx context.Context, name string) error {
-	return run(ctx, k.Run, "kind", "delete", "cluster", "--name", name)
+	return run(ctx, k.Run, KindProgram, "delete", "cluster", "--name", name)
 }
 
 // Clusters returns the names of the clusters.
 func (k Kind) Clusters(ctx context.Context) ([]string, error) {
-	out, err := output(ctx, k.Run, "kind", "get", "clusters")
+	out, err := output(ctx, k.Run, KindProgram, "get", "clusters")
 	if err != nil {
 		// kind exits with 1 and this message when there is no cluster.
 		if strings.Contains(OutputOf(err), "No kind clusters found") {
@@ -275,12 +285,12 @@ func (k Kind) Clusters(ctx context.Context) ([]string, error) {
 
 // ExportKubeconfig writes the kubeconfig of the cluster name to path.
 func (k Kind) ExportKubeconfig(ctx context.Context, name, path string) error {
-	return run(ctx, k.Run, "kind", "export", "kubeconfig", "--name", name, "--kubeconfig", path)
+	return run(ctx, k.Run, KindProgram, "export", "kubeconfig", "--name", name, "--kubeconfig", path)
 }
 
 // LoadImageArchive loads the image archive at path into the nodes of the cluster name.
 func (k Kind) LoadImageArchive(ctx context.Context, name, path string) error {
-	return run(ctx, k.Run, "kind", "load", "image-archive", path, "--name", name)
+	return run(ctx, k.Run, KindProgram, "load", "image-archive", path, "--name", name)
 }
 
 // ContainerRuntime runs the container runtime command line Program, such as nerdctl.

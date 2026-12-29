@@ -16,9 +16,6 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 )
 
-// Program is the program that Sync runs.
-const Program = "helmfile"
-
 // Sync runs helmfile sync for the unpacked bundle in directory against kubeconfig and streams tool output to diagnostics.
 // A relative kubeconfig is resolved from the caller's directory. After the sync stops, Sync waits
 // at most one second for diagnostics to take the remaining output and fails past that.
@@ -30,7 +27,7 @@ func Sync(ctx context.Context, directory, kubeconfig string, diagnostics io.Writ
 	if err != nil {
 		return fmt.Errorf("resolve kubeconfig: %w", err)
 	}
-	cmd := extcmd.New(Program, "--kubeconfig", target, "--file", Entrypoint, "sync", "--skip-deps").
+	cmd := extcmd.New(extcmd.HelmfileProgram, "--kubeconfig", target, "--file", Entrypoint, "sync", "--skip-deps").
 		Dir(directory).
 		// In the environment passed to Helmfile, remove inherited namespace overrides
 		// so releases use the bundle's namespaces. Remove inherited connection overrides

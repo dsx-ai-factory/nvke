@@ -257,9 +257,6 @@ func readLocalArchive(ctx context.Context, path string, pin digest.Digest) ([]by
 	return raw, nil
 }
 
-// CosignProgram is the program that verifies bundle signatures.
-const CosignProgram = "cosign"
-
 const trustedRootFile = "key-trusted-root.json"
 
 // emptyTrustedRoot is a Sigstore trusted root with no CA and no transparency log.
@@ -267,7 +264,7 @@ const emptyTrustedRoot = `{"mediaType":"application/vnd.dev.sigstore.trustedroot
 
 // verifySignature runs cosign verify for the pinned manifest. It removes the files it writes under tempDir.
 func (p SignerPolicy) verifySignature(ctx context.Context, tempDir string, d BundleDescriptor, diagnostics io.Writer) (err error) {
-	cmd := extcmd.New(CosignProgram, "verify", "--key", p.PublicKey)
+	cmd := extcmd.New(extcmd.CosignProgram, "verify", "--key", p.PublicKey)
 	if p.OfflineKey {
 		// An empty trusted root keeps Cosign from initializing the public Sigstore trust store.
 		var dir string
