@@ -4,6 +4,7 @@
 package redact
 
 import (
+	"bytes"
 	"fmt"
 	"log/slog"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // fakeValue stands in for a credential. It is deliberately plain.
@@ -36,6 +39,31 @@ func TestText(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLineWriterMasksACredentialSplitAcrossWrites(t *testing.T) {
+	RegisterSecret("split-example-credential")
+	var output bytes.Buffer
+	lines := NewLineWriter(&output)
+	for _, part := range []string{"using split-exam", "ple-credential now\nnext"} {
+		_, err := lines.Write([]byte(part))
+		require.NoError(t, err)
+	}
+	require.Equal(t, "using "+Placeholder+" now\n", output.String())
+	require.NoError(t, lines.Flush())
+	require.Equal(t, "using "+Placeholder+" now\nnext", output.String())
+}
+
+// blockedWriter never takes a write.
+type blockedWriter struct{}
+
+func (blockedWriter) Write([]byte) (int, error) { select {} }
+
+func TestLineWriterFlushGivesUpOnABlockedWriter(t *testing.T) {
+	lines := NewLineWriter(blockedWriter{})
+	_, err := lines.Write([]byte("no newline"))
+	require.NoError(t, err)
+	require.ErrorContains(t, lines.Flush(), "did not finish within 1s")
 }
 
 func write(t *testing.T, path, body string) {

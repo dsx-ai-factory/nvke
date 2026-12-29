@@ -6,7 +6,6 @@
 package nvkedeploy
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -15,7 +14,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -113,60 +111,9 @@ func (d BundleDeployer) Deploy(ctx context.Context) error {
 	if err := ensureDatabaseSecrets(ctx, client.CoreV1()); err != nil {
 		return fmt.Errorf("ensure database Secrets: %w", err)
 	}
-	output := &redactedLines{out: d.Diagnostics}
+	output := redact.NewLineWriter(d.Diagnostics)
 	err = d.Bundle.sync(ctx, d.Kubeconfig, output)
-	return errors.Join(err, output.flush())
-}
-
-// redactedLines writes each complete line to out with credentials masked.
-// It holds an unfinished line, so a credential split across two writes is masked too.
-type redactedLines struct {
-	mu         sync.Mutex
-	out        io.Writer
-	unfinished []byte
-}
-
-func (w *redactedLines) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.unfinished = append(w.unfinished, p...)
-	end := bytes.LastIndexByte(w.unfinished, '\n') + 1
-	if end == 0 {
-		return len(p), nil
-	}
-	lines := redact.Text(string(w.unfinished[:end]))
-	w.unfinished = append(w.unfinished[:0], w.unfinished[end:]...)
-	_, err := io.WriteString(w.out, lines)
-	return len(p), err
-}
-
-// flushWait bounds the write of the unfinished line.
-const flushWait = time.Second
-
-// flush writes the unfinished line. It writes nothing while out still blocks a Write,
-// and fails when out does not take the line within flushWait.
-func (w *redactedLines) flush() error {
-	if !w.mu.TryLock() {
-		return nil
-	}
-	if len(w.unfinished) == 0 {
-		w.mu.Unlock()
-		return nil
-	}
-	line := redact.Text(string(w.unfinished))
-	w.unfinished = nil
-	written := make(chan error, 1)
-	go func() {
-		defer w.mu.Unlock()
-		_, err := io.WriteString(w.out, line)
-		written <- err
-	}()
-	select {
-	case err := <-written:
-		return err
-	case <-time.After(flushWait):
-		return fmt.Errorf("write of the last output line did not finish within %s", flushWait)
-	}
+	return errors.Join(err, output.Flush())
 }
 
 // The stack's charts read their database credentials from these names.

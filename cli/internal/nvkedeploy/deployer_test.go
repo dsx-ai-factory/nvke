@@ -103,31 +103,6 @@ func TestDeployMasksTheDatabasePasswordInToolOutput(t *testing.T) {
 	require.Equal(t, "connecting with "+redact.Placeholder+"\nstopped at postgres://postgres:"+redact.Placeholder+"@db/nvke", output.String())
 }
 
-func TestRedactedLinesMasksACredentialSplitAcrossWrites(t *testing.T) {
-	redact.RegisterSecret("split-example-credential")
-	var output bytes.Buffer
-	lines := &redactedLines{out: &output}
-	for _, part := range []string{"using split-exam", "ple-credential now\nnext"} {
-		_, err := lines.Write([]byte(part))
-		require.NoError(t, err)
-	}
-	require.Equal(t, "using "+redact.Placeholder+" now\n", output.String())
-	require.NoError(t, lines.flush())
-	require.Equal(t, "using "+redact.Placeholder+" now\nnext", output.String())
-}
-
-// blockedWriter never takes a write.
-type blockedWriter struct{}
-
-func (blockedWriter) Write([]byte) (int, error) { select {} }
-
-func TestRedactedLinesFlushGivesUpOnABlockedWriter(t *testing.T) {
-	lines := &redactedLines{out: blockedWriter{}}
-	_, err := lines.Write([]byte("no newline"))
-	require.NoError(t, err)
-	require.ErrorContains(t, lines.flush(), "did not finish within 1s")
-}
-
 func TestDatabaseSecretsOnANewCluster(t *testing.T) {
 	ctx := t.Context()
 	client := fake.NewClientset()
