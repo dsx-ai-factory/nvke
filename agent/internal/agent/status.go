@@ -389,8 +389,8 @@ func (p *JSONFilePersister) readStoredStatus() (*NodeStatus, error) {
 	return &status, nil
 }
 
-// applyUnfinishedOperations copies operations from older onto newer when newer
-// does not already record them as finished. The rest of newer stays as saved.
+// applyUnfinishedOperations copies an older operation onto newer when newer
+// does not have it, or when the older operation finished and newer has not.
 func applyUnfinishedOperations(newer, older *NodeStatus) {
 	if newer == nil || older == nil {
 		return
@@ -400,7 +400,7 @@ func applyUnfinishedOperations(newer, older *NodeStatus) {
 	}
 	for id, op := range older.NodeAgentOperations {
 		current, ok := newer.NodeAgentOperations[id]
-		if ok && nodeAgentOperationTerminal(current.Phase) {
+		if ok && (nodeAgentOperationTerminal(current.Phase) || !nodeAgentOperationTerminal(op.Phase)) {
 			continue
 		}
 		newer.NodeAgentOperations[id] = op

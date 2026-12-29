@@ -103,3 +103,62 @@ func TestFlushStatusKeepsNewerBundlesAndWritesHandlerOutcome(t *testing.T) {
 		t.Fatalf("stored bundles=%d generation=%d", len(loaded.Bundles), loaded.PersistGeneration)
 	}
 }
+
+func TestPersistKeepsNewerRunningOperationProgress(t *testing.T) {
+	tests := []struct {
+		name  string
+		newer NodeAgentOperation
+		older NodeAgentOperation
+		want  NodeAgentOperation
+	}{
+		{
+			name:  "both running",
+			newer: NodeAgentOperation{ID: "op-1", Type: "bundle", Phase: NodeAgentOperationPhaseRunning, Step: "configuring", Result: "partial"},
+			older: NodeAgentOperation{ID: "op-1", Type: "bundle", Phase: NodeAgentOperationPhaseRunning, Step: "installing", Result: "stale"},
+			want:  NodeAgentOperation{ID: "op-1", Type: "bundle", Phase: NodeAgentOperationPhaseRunning, Step: "configuring", Result: "partial"},
+		},
+		{
+			name:  "older finished",
+			newer: NodeAgentOperation{ID: "op-1", Type: "bundle", Phase: NodeAgentOperationPhaseRunning, Step: "configuring", Result: "partial"},
+			older: NodeAgentOperation{ID: "op-1", Type: "bundle", Phase: NodeAgentOperationPhaseSucceeded, Step: "succeeded", Result: "done"},
+			want:  NodeAgentOperation{ID: "op-1", Type: "bundle", Phase: NodeAgentOperationPhaseSucceeded, Step: "succeeded", Result: "done"},
+		},
+		{
+			name:  "newer finished",
+			newer: NodeAgentOperation{ID: "op-1", Type: "bundle", Phase: NodeAgentOperationPhaseSucceeded, Step: "succeeded", Result: "done"},
+			older: NodeAgentOperation{ID: "op-1", Type: "bundle", Phase: NodeAgentOperationPhaseRunning, Step: "installing", Result: "stale"},
+			want:  NodeAgentOperation{ID: "op-1", Type: "bundle", Phase: NodeAgentOperationPhaseSucceeded, Step: "succeeded", Result: "done"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			persister := &JSONFilePersister{Path: filepath.Join(t.TempDir(), "state.json")}
+			err := persister.Persist(&NodeStatus{
+				PersistGeneration:   4,
+				Bundles:             []Bundle{{Name: "bundle-1"}},
+				NodeAgentOperations: map[string]NodeAgentOperation{tt.newer.ID: tt.newer},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = persister.Persist(&NodeStatus{
+				PersistGeneration:   2,
+				NodeAgentOperations: map[string]NodeAgentOperation{tt.older.ID: tt.older},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := persister.LoadFromStateFile()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, ok := loaded.NodeAgentOperations["op-1"]
+			if !ok || got != tt.want {
+				t.Fatalf("operation = %+v, present = %v", got, ok)
+			}
+			if len(loaded.Bundles) != 1 || loaded.Bundles[0].Name != "bundle-1" || loaded.PersistGeneration != 4 {
+				t.Fatalf("bundles=%+v generation=%d", loaded.Bundles, loaded.PersistGeneration)
+			}
+		})
+	}
+}
