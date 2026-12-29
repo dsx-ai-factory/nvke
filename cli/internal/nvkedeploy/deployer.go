@@ -66,6 +66,17 @@ func UnpackBundle(ctx context.Context, bundleType, deploymentTool string, archiv
 	}
 }
 
+// SetValues sets values on components of the bundle, by component and then by field path.
+// A set value replaces the bundle's own value of the field. SetValues fails for a component that the bundle does not have.
+func (b UnpackedBundle) SetValues(values map[string]map[string]any) error {
+	switch b.deploymentTool {
+	case helmfileTool:
+		return helmfile.SetValues(b.Directory, values)
+	default:
+		return unsupportedDeploymentTool(b.deploymentTool)
+	}
+}
+
 func unsupportedDeploymentTool(name string) error {
 	return fmt.Errorf("unsupported deployment tool %q, expected %q", name, helmfileTool)
 }

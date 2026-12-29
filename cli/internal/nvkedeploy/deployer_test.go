@@ -60,6 +60,16 @@ func TestUnpackBundleSelectsTheDeploymentTool(t *testing.T) {
 	}
 }
 
+func TestSetValuesSelectsTheDeploymentTool(t *testing.T) {
+	archive := helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...)
+	bundle, err := UnpackBundle(t.Context(), "seed", "helmfile", archive, filepath.Join(t.TempDir(), "seed"))
+	require.NoError(t, err)
+	values := map[string]map[string]any{"temporal": {"server.replicaCount": 3}}
+	require.ErrorContains(t, bundle.SetValues(values), `the bundle has no release "temporal"`)
+	bundle.deploymentTool = "argocd"
+	require.ErrorContains(t, bundle.SetValues(values), `unsupported deployment tool "argocd"`)
+}
+
 func TestDeployRejectsItsInputs(t *testing.T) {
 	empty := filepath.Join(t.TempDir(), "kubeconfig")
 	require.NoError(t, os.WriteFile(empty, nil, 0o600))

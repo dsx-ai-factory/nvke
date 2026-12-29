@@ -85,3 +85,58 @@ func TestReadPinnedManifestFromARegistry(t *testing.T) {
 	require.Equal(t, "oci://172.26.0.1:5123/nvke/install-seed", manifest.Spec.SeedBundle.Location)
 	require.Empty(t, manifestDir)
 }
+
+func TestResolveSettings(t *testing.T) {
+	manifest, err := v1alpha1.DecodeInstallManifest(exampleManifest(t))
+	require.NoError(t, err)
+	sources := map[string]any{
+		"builtin.managementPlane.name":                 "local-site",
+		"builtin.managementPlane.controlPlaneEndpoint": "172.26.1.1",
+		"spire.trustDomain":                            "local-site.nvke.local",
+		"spire.upstreamCA":                             true,
+	}
+	values, err := installmanifest.ResolveSettings(manifest.Spec.ManagementPlaneBundle.InstallTimeSettings, sources)
+	require.NoError(t, err)
+	require.Equal(t, installmanifest.ComponentValues{
+		"spire": {
+			"global.spire.clusterName":                    "local-site",
+			"global.spire.trustDomain":                    "local-site.nvke.local",
+			"spire-server.upstreamAuthority.disk.enabled": true,
+		},
+		"nvke-controller": {
+			"spiffe.trustDomain":         "local-site.nvke.local",
+			"resources.requests.cpu":     "250m",
+			"spiffe.spire.serverAddress": "172.26.1.1",
+		},
+	}, values)
+
+	setting := func(from, component, path string) v1alpha1.InstallTimeSetting {
+		return v1alpha1.InstallTimeSetting{From: from, To: v1alpha1.SettingDestination{Component: component, Path: path}}
+	}
+	for _, tc := range []struct {
+		name     string
+		settings []v1alpha1.InstallTimeSetting
+		want     string
+	}{
+		{
+			"two settings for one field",
+			[]v1alpha1.InstallTimeSetting{setting("spire.trustDomain", "spire", "a.b"), setting("builtin.managementPlane.name", "spire", "a.b")},
+			"installTimeSettings[1]: another setting already sets a.b of component spire",
+		},
+		{
+			"a setting that selects an image",
+			[]v1alpha1.InstallTimeSetting{setting("builtin.managementPlane.name", "nvke-controller", "image.tag")},
+			"installTimeSettings[0]: image.tag of component nvke-controller selects an artifact",
+		},
+		{
+			"a source that nvkectl has no value for",
+			[]v1alpha1.InstallTimeSetting{setting("cluster.nodeAgentPort", "nvke-controller", "env[name=NODE_AGENT_PORT].value")},
+			"installTimeSettings[0]: nvkectl has no value for source cluster.nodeAgentPort",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := installmanifest.ResolveSettings(tc.settings, sources)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
