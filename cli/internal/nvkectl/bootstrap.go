@@ -45,6 +45,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
+	"github.com/dsx-ai-factory/nvke/cli/schemas/v1alpha1"
 )
 
 const (
@@ -202,7 +203,12 @@ names and addresses are not printed; read them with "kubectl get nodes -o wide"
 on the finished cluster.
 
 See the bundled examples/sitespec.yaml and docs/sitespec.md for the
-site spec file format.`,
+site spec file format.
+
+-f also takes a management plane document, which pins an install manifest
+with spec.installManifestRef. The install manifest selects the bundles to
+bootstrap from. This input is a work in progress and is off by default. See
+the bundled examples/management-plane.yaml and examples/install-manifest.yaml.`,
 		Example: `  # Validate and bootstrap from a site spec file
   nvkectl bootstrap site -f sitespec.yaml
 
@@ -294,15 +300,19 @@ func bootstrapSettings() []string {
 	return names
 }
 
-// The bundle variables select the bundles to bootstrap from. Each bundle is <registry>/<repository>@sha256:<digest>.
+// The bundle variables select the bundles to bootstrap from a site spec file. Each bundle is <registry>/<repository>@sha256:<digest>.
 const (
-	seedBundleEnv            = "NVKECTL_SEED_BUNDLE"
-	managementPlaneBundleEnv = "NVKECTL_MANAGEMENT_PLANE_BUNDLE"
-	bundleSignerKeyEnv       = "NVKECTL_BUNDLE_SIGNER_KEY" // Path of the Cosign public key.
+	seedBundleEnv               = "NVKECTL_SEED_BUNDLE"
+	managementPlaneBundleEnv    = "NVKECTL_MANAGEMENT_PLANE_BUNDLE"
+	bundleSignerKeyEnv          = "NVKECTL_BUNDLE_SIGNER_KEY"           // Path of the Cosign public key.
+	allowUnsignedLocalBundleEnv = "NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE" // "1" accepts a local archive, which has no signature.
 )
 
 // capnicoComponent is the seed bundle component that installs CAPNICo, the NICo infrastructure provider.
 const capnicoComponent = "capnico"
+
+// installManifestEnableEnv gates the management plane document, which is a work in progress.
+const installManifestEnableEnv = "NVKECTL_ENABLE_INSTALL_MANIFEST"
 
 // selectedBundles returns the bundles that the bundle variables name. A non-empty selection holds the seed bundle.
 // It is a placeholder until nvkectl reads an install manifest. The variables are subject to change.
@@ -332,6 +342,40 @@ func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDes
 		return nil, fmt.Errorf("%s must name the Cosign public key that signed the bundles", bundleSignerKeyEnv)
 	}
 	return selected, nil
+}
+
+// loadManagementPlane reads the management plane document in raw, which the file at path holds, and the install manifest it pins.
+// It returns the site spec that the document describes and the bundles that the manifest selects.
+func loadManagementPlane(
+	ctx context.Context,
+	path string,
+	raw []byte,
+	opts *bootstrapSiteOptions,
+	openRepository func(string) (oras.ReadOnlyTarget, error),
+) (*sitespec.SiteSpec, map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
+	if os.Getenv(installManifestEnableEnv) != "1" {
+		return nil, nil, fmt.Errorf("%s is a management plane document, which is a work in progress and not available yet; set %s=1 to enable it",
+			path, installManifestEnableEnv)
+	}
+	for _, variable := range []string{seedBundleEnv, managementPlaneBundleEnv} {
+		if os.Getenv(variable) != "" {
+			return nil, nil, fmt.Errorf("%s must not be set with a management plane document: its install manifest selects the bundles", variable)
+		}
+	}
+	plane, err := v1alpha1.DecodeManagementPlane(raw)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	manifest, selected, err := installmanifest.ReadPinnedManifest(ctx, plane.Spec.InstallManifestRef, filepath.Dir(path), openRepository)
+	if err != nil {
+		return nil, nil, fmt.Errorf("management plane file %s: %w", path, err)
+	}
+	inv, err := sitespec.FromManagementPlane(plane, sitespec.Provider(manifest.Spec.BootstrapInfraProvider), path,
+		sitespec.WithAllowControlPlaneWithoutVIP(opts.allowControlPlaneWithoutVIP))
+	if err != nil {
+		return nil, nil, err
+	}
+	return inv, selected, nil
 }
 
 // cleanupTimeout bounds each post-failure cleanup step. The steps run on a
@@ -369,17 +413,42 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		logger.Warn(s.Warning(), "deprecated", s.Old, "replacement", s.New)
 	}
 
+	openRepository := opts.openRepository
+	if openRepository == nil {
+		openRepository = deploypath.Registries(nil)
+	}
 	// Step 1: load and validate the sitespec. Fail fast on any problem.
-	inv, err := sitespec.Load(opts.siteSpec, sitespec.WithAllowControlPlaneWithoutVIP(opts.allowControlPlaneWithoutVIP))
+	// The file is a site spec, or a management plane document that pins an install manifest.
+	var (
+		inv      *sitespec.SiteSpec
+		selected map[installmanifest.BundleType]installmanifest.BundleDescriptor
+		fileKind = "site spec"
+	)
+	var document struct {
+		Kind string `yaml:"kind"`
+	}
+	// The site spec loader reports a file that cannot be read or decoded.
+	raw, _ := os.ReadFile(opts.siteSpec)
+	isManagementPlane := yaml.Unmarshal(raw, &document) == nil && document.Kind == v1alpha1.ManagementPlaneKind
+	if isManagementPlane {
+		fileKind = "management plane"
+		path, absErr := filepath.Abs(opts.siteSpec)
+		if absErr != nil {
+			return absErr
+		}
+		inv, selected, err = loadManagementPlane(ctx, path, raw, opts, openRepository)
+	} else {
+		inv, err = sitespec.Load(opts.siteSpec, sitespec.WithAllowControlPlaneWithoutVIP(opts.allowControlPlaneWithoutVIP))
+	}
 	if err != nil {
 		return err
 	}
 	run.SetLogFields(operationBootstrapSite, inv.ClusterName)
-	logger.Info("loaded site spec", "path", opts.siteSpec, "cluster", inv.ClusterName)
+	logger.Info("loaded "+fileKind, "path", opts.siteSpec, "cluster", inv.ClusterName)
 	// Checked before the dry-run return so --dry-run is the complete pre-flight,
 	// and together so one run reports every problem.
 	if err := errors.Join(inv.CheckBootstrapMode(opts.disableMTLS), inv.ValidateBootstrapReferences()); err != nil {
-		return fmt.Errorf("site spec file %s: %w", opts.siteSpec, err)
+		return fmt.Errorf("%s file %s: %w", fileKind, opts.siteSpec, err)
 	}
 	if warning := inv.NicoVIPWarning(); warning != "" {
 		logger.Warn(warning)
@@ -408,14 +477,15 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	}
 
 	// Before the dry-run return, so a bundle variable that a real run rejects fails the dry run.
-	selected, err := selectedBundles()
-	if err != nil {
-		return err
+	if !isManagementPlane {
+		selected, err = selectedBundles()
+		if err != nil {
+			return err
+		}
 	}
-	fetcher := installmanifest.BundleFetcher{OpenRepository: opts.openRepository, Policy: installmanifest.SignerPolicy{PublicKey: os.Getenv(bundleSignerKeyEnv)}}
-	if fetcher.OpenRepository == nil {
-		fetcher.OpenRepository = deploypath.Registries(nil)
-	}
+	fetcher := installmanifest.BundleFetcher{OpenRepository: openRepository, Policy: installmanifest.SignerPolicy{
+		PublicKey: os.Getenv(bundleSignerKeyEnv), AllowUnsignedLocal: os.Getenv(allowUnsignedLocalBundleEnv) == "1",
+	}}
 	if len(selected) > 0 {
 		if err := fetcher.CheckDescriptors(selected); err != nil {
 			return err
@@ -423,7 +493,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	}
 
 	if opts.dryRun {
-		fmt.Fprintln(out, "\nDry run: site spec is valid. No workflow dispatched.")
+		fmt.Fprintf(out, "\nDry run: %s is valid. No workflow dispatched.\n", fileKind)
 		return nil
 	}
 
