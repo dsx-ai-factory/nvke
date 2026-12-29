@@ -63,7 +63,7 @@ commands are not listed, because they are not distributed.
 | [github.com/opencontainers/image-spec/specs-go](https://pkg.go.dev/github.com/opencontainers/image-spec@v1.1.1) | Apache-2.0 | github.com/opencontainers/image-spec@v1.1.1 |
 | [github.com/pandatix/go-abnf](https://pkg.go.dev/github.com/pandatix/go-abnf@v0.5.5) | MIT | github.com/pandatix/go-abnf@v0.5.5 |
 | [github.com/prometheus/client_model/go](https://pkg.go.dev/github.com/prometheus/client_model@v0.6.3) | Apache-2.0 | github.com/prometheus/client_model@v0.6.3 |
-| [github.com/prometheus/common](https://pkg.go.dev/github.com/prometheus/common@v0.74.0) | Apache-2.0 | github.com/prometheus/common@v0.74.0 |
+| [github.com/prometheus/common](https://pkg.go.dev/github.com/prometheus/common@v0.75.0) | Apache-2.0 | github.com/prometheus/common@v0.75.0 |
 | [github.com/spf13/pflag](https://pkg.go.dev/github.com/spf13/pflag@v1.1.0) | BSD-3-Clause | github.com/spf13/pflag@v1.1.0 |
 | [github.com/spiffe/go-spiffe/v2](https://pkg.go.dev/github.com/spiffe/go-spiffe/v2@v2.11.0) | Apache-2.0 | github.com/spiffe/go-spiffe/v2@v2.11.0 |
 | [github.com/sqids/sqids-go](https://pkg.go.dev/github.com/sqids/sqids-go@v0.4.1) | MIT | github.com/sqids/sqids-go@v0.4.1 |

@@ -25,7 +25,7 @@ notices-check` verifies it is up to date.
 | `github.com/beorn7/perks/quantile` | MIT | `github.com/beorn7/perks@v1.0.1` | https://github.com/beorn7/perks/blob/v1.0.1/LICENSE |
 | `github.com/blang/semver/v4` | MIT | `github.com/blang/semver/v4@v4.0.0` | https://github.com/blang/semver/blob/v4.0.0/LICENSE |
 | `github.com/caarlos0/env/v11` | MIT | `github.com/caarlos0/env/v11@v11.4.2` | https://github.com/caarlos0/env/blob/v11.4.2/LICENSE.md |
-| `github.com/cedar-policy/cedar-go` | Apache-2.0 | `github.com/cedar-policy/cedar-go@v1.9.4` | https://github.com/cedar-policy/cedar-go/blob/v1.9.4/LICENSE |
+| `github.com/cedar-policy/cedar-go` | Apache-2.0 | `github.com/cedar-policy/cedar-go@v1.9.5` | https://github.com/cedar-policy/cedar-go/blob/v1.9.5/LICENSE |
 | `github.com/cenkalti/backoff/v7` | MIT | `github.com/cenkalti/backoff/v7@v7.0.3` | https://github.com/cenkalti/backoff/blob/v7.0.3/LICENSE |
 | `github.com/cespare/xxhash/v2` | MIT | `github.com/cespare/xxhash/v2@v2.3.0` | https://github.com/cespare/xxhash/blob/v2.3.0/LICENSE.txt |
 | `github.com/charlievieth/strcase` | MIT | `github.com/charlievieth/strcase@v0.0.6` | https://github.com/charlievieth/strcase/blob/v0.0.6/LICENSE |
@@ -82,14 +82,14 @@ notices-check` verifies it is up to date.
 | `github.com/nexus-rpc/sdk-go/nexus` | MIT | `github.com/nexus-rpc/sdk-go@v0.8.0` | https://github.com/nexus-rpc/sdk-go/blob/v0.8.0/LICENSE |
 | `github.com/oapi-codegen/nethttp-middleware` | Apache-2.0 | `github.com/oapi-codegen/nethttp-middleware@v1.3.1` | https://github.com/oapi-codegen/nethttp-middleware/blob/v1.3.1/LICENSE |
 | `github.com/oapi-codegen/runtime` | Apache-2.0 | `github.com/oapi-codegen/runtime@v1.8.0` | https://github.com/oapi-codegen/runtime/blob/v1.8.0/LICENSE |
-| `github.com/onsi/gomega` | MIT | `github.com/onsi/gomega@v1.47.1` | https://github.com/onsi/gomega/blob/v1.47.1/LICENSE |
+| `github.com/onsi/gomega` | MIT | `github.com/onsi/gomega@v1.47.2` | https://github.com/onsi/gomega/blob/v1.47.2/LICENSE |
 | `github.com/pandatix/go-abnf` | MIT | `github.com/pandatix/go-abnf@v0.5.5` | https://github.com/pandatix/go-abnf/blob/v0.5.5/LICENSE |
 | `github.com/pkg/errors` | BSD-2-Clause | `github.com/pkg/errors@v0.9.1` | https://github.com/pkg/errors/blob/v0.9.1/LICENSE |
 | `github.com/pmezard/go-difflib/difflib` | BSD-3-Clause | `github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2` | https://github.com/pmezard/go-difflib/blob/5d4384ee4fb2/LICENSE |
 | `github.com/prometheus/client_golang/internal/github.com/golang/gddo/httputil` | BSD-3-Clause | `github.com/prometheus/client_golang@v1.25.0` | https://github.com/prometheus/client_golang/blob/v1.25.0/internal/github.com/golang/gddo/LICENSE |
 | `github.com/prometheus/client_golang/prometheus` | Apache-2.0 | `github.com/prometheus/client_golang@v1.25.0` | https://github.com/prometheus/client_golang/blob/v1.25.0/LICENSE |
 | `github.com/prometheus/client_model/go` | Apache-2.0 | `github.com/prometheus/client_model@v0.6.3` | https://github.com/prometheus/client_model/blob/v0.6.3/LICENSE |
-| `github.com/prometheus/common` | Apache-2.0 | `github.com/prometheus/common@v0.74.0` | https://github.com/prometheus/common/blob/v0.74.0/LICENSE |
+| `github.com/prometheus/common` | Apache-2.0 | `github.com/prometheus/common@v0.75.0` | https://github.com/prometheus/common/blob/v0.75.0/LICENSE |
 | `github.com/prometheus/procfs` | Apache-2.0 | `github.com/prometheus/procfs@v0.22.0` | https://github.com/prometheus/procfs/blob/v0.22.0/LICENSE |
 | `github.com/puzpuzpuz/xsync/v3` | Apache-2.0 | `github.com/puzpuzpuz/xsync/v3@v3.5.1` | https://github.com/puzpuzpuz/xsync/blob/v3.5.1/LICENSE |
 | `github.com/robfig/cron` | MIT | `github.com/robfig/cron@v1.2.0` | https://github.com/robfig/cron/blob/v1.2.0/LICENSE |
@@ -381,7 +381,7 @@ SOFTWARE.
 
 ### github.com/cedar-policy/cedar-go
 
-_Apache-2.0 — github.com/cedar-policy/cedar-go@v1.9.4_
+_Apache-2.0 — github.com/cedar-policy/cedar-go@v1.9.5_
 
 #### LICENSE
 
@@ -7693,7 +7693,7 @@ _Apache-2.0 — github.com/oapi-codegen/runtime@v1.8.0_
 
 ### github.com/onsi/gomega
 
-_MIT — github.com/onsi/gomega@v1.47.1_
+_MIT — github.com/onsi/gomega@v1.47.2_
 
 #### LICENSE
 
@@ -8318,7 +8318,7 @@ SoundCloud Ltd. (http://soundcloud.com/).
 
 ### github.com/prometheus/common
 
-_Apache-2.0 — github.com/prometheus/common@v0.74.0_
+_Apache-2.0 — github.com/prometheus/common@v0.75.0_
 
 #### LICENSE
 
