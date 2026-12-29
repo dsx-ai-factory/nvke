@@ -77,7 +77,8 @@ infra:
       #     permissions: "0644"
       #     content: |
       #       net.ipv4.ip_forward = 1
-      #   # SSH login as ubuntu; see Node access in docs/sitespec.md.
+      #   # SSH login as ubuntu, the reference image's account; the owner
+      #   # must exist on your image. See Node access in docs/sitespec.md.
       #   - path: /home/ubuntu/.ssh/authorized_keys
       #     owner: ubuntu:ubuntu
       #     permissions: "0600"
