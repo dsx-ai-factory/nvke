@@ -6,6 +6,7 @@ package extcmd_test
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
+	"github.com/dsx-ai-factory/nvke/cli/internal/redact"
 )
 
 func TestCombinedOutputReturnsOutputOfAFailedCommand(t *testing.T) {
@@ -84,6 +86,25 @@ func TestCommandArguments(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "always added twice\n", out)
 	require.Equal(t, []string{"-c", `echo "$@"`, "sh"}, first, "the caller's slice stays as it is")
+}
+
+func TestCommandLineIsLoggedWithCredentialsMasked(t *testing.T) {
+	const credential = "extcmd-test-credential"
+	redact.RegisterSecret(credential)
+	var records bytes.Buffer
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&records, &slog.HandlerOptions{Level: slog.LevelDebug, ReplaceAttr: redact.ReplaceAttr})))
+
+	_, err := extcmd.New("sh", "-c", "exit 0", "sh", "--password", credential).CombinedOutput(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, extcmd.New("sh", "-c", "exit 0").Env("EXTCMD_TOKEN", "from-environment").Run(t.Context()))
+
+	logged := records.String()
+	require.Contains(t, logged, `program=sh args="-c exit 0 sh --password `+redact.Placeholder+`"`)
+	require.Equal(t, 2, strings.Count(logged, "running external program"))
+	require.NotContains(t, logged, credential)
+	require.NotContains(t, logged, "from-environment")
 }
 
 func TestRunReportsFailureAndCancellation(t *testing.T) {

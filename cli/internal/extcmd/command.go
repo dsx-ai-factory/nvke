@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"slices"
@@ -114,7 +115,10 @@ func (c *Command) CombinedOutput(ctx context.Context) (string, error) {
 	return string(out), err
 }
 
+// build returns the exec.Cmd of the command and logs the command line at debug level.
+// The log handler masks credentials; the environment is not logged.
 func (c *Command) build(ctx context.Context) *exec.Cmd {
+	slog.DebugContext(ctx, "running external program", "program", c.name, "args", strings.Join(c.args, " "), "dir", c.dir)
 	cmd := exec.CommandContext(ctx, c.name, c.args...)
 	cmd.Dir = c.dir
 	if c.dropEnv != nil || len(c.env) > 0 {
