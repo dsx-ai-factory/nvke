@@ -309,7 +309,9 @@ func TestRender_FromSiteSpec(t *testing.T) {
 	tp := readValues(t, filepath.Join(out, "temporal", SiteValuesFile))
 	if dig(pg, "auth", "existingSecret") != "nvke-database" || dig(pg, "auth", "password") != nil ||
 		dig(tp, "server", "config", "persistence", "default", "sql", "existingSecret") != "nvke-database" ||
-		dig(tp, "server", "config", "persistence", "visibility", "sql", "existingSecret") != "nvke-database" {
+		dig(tp, "server", "config", "persistence", "visibility", "sql", "existingSecret") != "nvke-database" ||
+		dig(tp, "server", "config", "persistence", "default", "sql", "user") != "postgres" ||
+		dig(tp, "server", "config", "persistence", "visibility", "sql", "user") != "postgres" {
 		t.Errorf("database Secret references: %v %v", pg["auth"], dig(tp, "server", "config", "persistence"))
 	}
 	// The Secrets themselves are an item of their own, right after the
@@ -519,6 +521,43 @@ func TestRender_LaunchLayerPath(t *testing.T) {
 	}
 	if matches, _ := filepath.Glob(filepath.Join(opts.Out, "nvke-base-config", "*nico*")); len(matches) != 0 {
 		t.Errorf("NICo credentials rendered on the LaunchLayer path: %v", matches)
+	}
+}
+
+// TestRender_DatabaseUserFollowsAppDb checks that Temporal connects as the
+// role the postgresql chart creates, which is appDb.postgresUser.
+func TestRender_DatabaseUserFollowsAppDb(t *testing.T) {
+	copied := filepath.Join(t.TempDir(), "deploy", "nico")
+	if err := copyTree(nico, copied); err != nil {
+		t.Fatal(err)
+	}
+	overlay := filepath.Join(copied, "controller", "overlay.yaml")
+	data, err := os.ReadFile(overlay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte("postgresUser: postgres\n")) {
+		t.Fatal("controller/overlay.yaml no longer sets postgresUser: postgres; update this test")
+	}
+	if err := os.WriteFile(overlay, bytes.Replace(data, []byte("postgresUser: postgres\n"), []byte("postgresUser: nvke\n"), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec, stack := filledInputs(t, false, nil)
+	out := filepath.Join(t.TempDir(), "rendered")
+	opts := siteRender(spec, stack, out)
+	opts.DeployPath = copied
+	if _, err := Render(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	tp := readValues(t, filepath.Join(out, "temporal", SiteValuesFile))
+	for _, store := range []string{"default", "visibility"} {
+		if got := dig(tp, "server", "config", "persistence", store, "sql", "user"); got != "nvke" {
+			t.Errorf("temporal %s sql.user = %v, want nvke", store, got)
+		}
+	}
+	secrets := readSecrets(t, filepath.Join(out, "site-credentials", "secrets.yaml"))
+	if got := secrets["postgres/nvke-database"]["username"]; got != "nvke" {
+		t.Errorf("postgresql Secret username = %q, want nvke", got)
 	}
 }
 

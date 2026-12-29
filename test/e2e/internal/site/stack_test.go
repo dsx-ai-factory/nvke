@@ -175,6 +175,7 @@ func TestSBOMRender(t *testing.T) {
 		keys []string
 	}{
 		{"postgresql.yaml", []string{"auth", "password"}},
+		{"postgresql.yaml", []string{"auth", "postgresPassword"}},
 		{"temporal.yaml", []string{"server", "config", "persistence", "default", "sql", "password"}},
 		{"temporal.yaml", []string{"server", "config", "persistence", "visibility", "sql", "password"}},
 	} {

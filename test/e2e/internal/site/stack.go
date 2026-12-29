@@ -565,8 +565,9 @@ func (d Stack) render(t DeployTarget, spireOverlay []byte) (map[string][]byte, e
 	for _, k := range sortedKeys(d.ControllerEnv) {
 		env = append(env, envVar{Name: k, Value: d.ControllerEnv[k]})
 	}
-	// One value, three places, under two different keys: Temporal's datastores
-	// take sql.password, the postgresql chart auth.password.
+	// One value, three places: Temporal's datastores take sql.password, the
+	// in-repo postgresql chart auth.password. auth.postgresPassword is for the
+	// Bitnami chart that deploy paths from earlier release tags still install.
 	sqlPassword := map[string]any{"password": d.DatabasePassword}
 
 	controllerValues := map[string]any{
@@ -598,7 +599,7 @@ func (d Stack) render(t DeployTarget, spireOverlay []byte) (map[string][]byte, e
 			},
 		},
 		valuesFile(releasePostgreSQL): map[string]any{
-			"auth": map[string]any{"password": d.DatabasePassword},
+			"auth": map[string]any{"password": d.DatabasePassword, "postgresPassword": d.DatabasePassword},
 		},
 		valuesFile(releaseTemporal): map[string]any{
 			"server": map[string]any{"config": map[string]any{"persistence": map[string]any{

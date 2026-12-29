@@ -217,9 +217,17 @@ func (r *renderer) site() {
 		postgresql["image"] = map[string]any{"repository": cs.Mirror + "/library/postgres"}
 	}
 	r.siteValues("postgresql", postgresql)
+	// Temporal connects as the role the postgresql chart creates from the
+	// Secret's username, which is the controller's appDb.postgresUser.
+	temporalSQL := map[string]any{"existingSecret": databaseSecret}
+	if r.hasItem("controller", TypeHelm) {
+		if app, ok := r.controllerAppDb(); ok {
+			temporalSQL["user"] = app["postgresUser"]
+		}
+	}
 	temporal := map[string]any{"server": map[string]any{"config": map[string]any{"persistence": map[string]any{
-		"default":    map[string]any{"sql": map[string]any{"existingSecret": databaseSecret}},
-		"visibility": map[string]any{"sql": map[string]any{"existingSecret": databaseSecret}},
+		"default":    map[string]any{"sql": temporalSQL},
+		"visibility": map[string]any{"sql": maps.Clone(temporalSQL)},
 	}}}}
 	if cs.Mirror != "" {
 		for key, repo := range temporalImages {
@@ -750,23 +758,37 @@ func (r *renderer) expected(meta secretMeta) {
 // with the database user it names. An empty password gives the shape, with
 // <password> in its place.
 func (r *renderer) controllerConnectionString(password string) (string, string, bool) {
+	app, ok := r.controllerAppDb()
+	if !ok {
+		return "", "", false
+	}
+	userinfo := url.UserPassword(app["postgresUser"], password).String()
+	if password == "" {
+		userinfo = url.User(app["postgresUser"]).String() + ":<password>"
+	}
+	return fmt.Sprintf("postgresql://%s@%s/%s?sslmode=%s", userinfo, app["url"], app["dbName"], url.QueryEscape(app["sslMode"])), app["postgresUser"], true
+}
+
+// controllerAppDb reads the controller's committed appDb values over their
+// defaults, and requires appDb.postgresUser.
+func (r *renderer) controllerAppDb() (map[string]string, bool) {
 	app := map[string]string{"url": "postgresql:5432", "dbName": "cloud-workflow", "postgresUser": "", "sslMode": "disable"}
 	rel, err := ReadRelease(filepath.Join(r.opts.DeployPath, "controller"))
 	if err != nil {
 		r.problem("controller: %v", err)
-		return "", "", false
+		return nil, false
 	}
 	for _, file := range rel.Values {
 		data, err := os.ReadFile(filepath.Join(r.opts.DeployPath, "controller", file))
 		if err != nil {
 			r.problem("controller: %v", err)
-			return "", "", false
+			return nil, false
 		}
 		// A node walk: helm tolerates a repeated key, a strict decode does not.
 		var doc yaml.Node
 		if err := yaml.Unmarshal(data, &doc); err != nil {
 			r.problem("controller: %s: %v", file, err)
-			return "", "", false
+			return nil, false
 		}
 		root := &doc
 		if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
@@ -782,11 +804,7 @@ func (r *renderer) controllerConnectionString(password string) (string, string, 
 	}
 	if app["postgresUser"] == "" {
 		r.problem("controller: appDb.postgresUser is not set in the deploy path's values")
-		return "", "", false
+		return nil, false
 	}
-	userinfo := url.UserPassword(app["postgresUser"], password).String()
-	if password == "" {
-		userinfo = url.User(app["postgresUser"]).String() + ":<password>"
-	}
-	return fmt.Sprintf("postgresql://%s@%s/%s?sslmode=%s", userinfo, app["url"], app["dbName"], url.QueryEscape(app["sslMode"])), app["postgresUser"], true
+	return app, true
 }
