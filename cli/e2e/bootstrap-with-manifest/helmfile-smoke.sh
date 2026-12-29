@@ -80,4 +80,4 @@ go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/nvkedeploy.test" ./in
 TMPDIR="$tmp/state" "$tmp/nvkedeploy.test" -test.v -test.run '^TestRegistryToKind$' -test.timeout 45m \
   -registry "$host" -seed-digest "$seed_digest" -signer "$tmp/signer.pub" -wrong-signer "$tmp/other.pub" \
   -temp-dir "$tmp/consumer" -cluster "$cluster" -provider-image "$1" -controller-image "$2" \
-  -check "$script_dir/check-stack.sh"
+  -check "$script_dir/check-nvke-stack.sh"

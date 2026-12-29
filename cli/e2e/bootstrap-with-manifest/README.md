@@ -28,7 +28,7 @@ On macOS use `MAKE=gmake`. For a render alone, run `./stage-seed.sh <new-directo
 
 The smoke publishes the staged seed as one signed bundle in a disposable loopback registry. It signs the manifest digest with a temporary Cosign key. It removes the staged files before the deploy.
 
-The test rejects a bundle signed with another key before it creates the Kind cluster. With the trusted key, it loads the two local images into the cluster and deploys the bundle twice. After each deploy, `check-stack.sh` checks the ten Helm releases, the workloads, the controller's SPIRE entry and the database login. The second deploy must leave the database Secrets unchanged. The test deletes the cluster at the end.
+The test rejects a bundle signed with another key before it creates the Kind cluster. With the trusted key, it loads the two local images into the cluster and deploys the bundle twice. After each deploy, `check-nvke-stack.sh` checks the ten Helm releases, the workloads, the controller's SPIRE entry and the database login. The second deploy must leave the database Secrets unchanged. The test deletes the cluster at the end.
 
 ## Bundle archive
 

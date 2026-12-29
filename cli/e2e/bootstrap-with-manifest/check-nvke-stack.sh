@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Check a live stack and preserve its first observed credentials for the retry.
+# Check a live NVKE stack and preserve its first observed credentials for the retry.
 set -euo pipefail
 umask 077
 if [[ $# -ne 4 ]]; then
