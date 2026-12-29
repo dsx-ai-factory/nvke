@@ -21,7 +21,6 @@
 package sitespec
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -37,7 +36,6 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/spf13/viper"
-	"go.yaml.in/yaml/v3"
 	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/client-go/util/cert"
 
@@ -471,18 +469,13 @@ func FromManagementPlane(plane v1alpha1.ManagementPlane, provider Provider, path
 	if nico, ok := plane.Spec.Infra["nico"]; ok {
 		infra["nico"] = nico
 	}
-	document, err := yaml.Marshal(map[string]any{
+	v := viper.New()
+	if err := v.MergeConfigMap(map[string]any{
 		"clusterName": plane.Metadata.Name,
 		"infra":       infra,
 		"cluster":     plane.Spec.Cluster,
 		"spire":       plane.Spec.Spire,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("management plane file %s: %w", path, err)
-	}
-	v := viper.New()
-	v.SetConfigType("yaml")
-	if err := v.ReadConfig(bytes.NewReader(document)); err != nil {
+	}); err != nil {
 		return nil, fmt.Errorf("management plane file %s: %w", path, err)
 	}
 	inv, err := decodeAndValidate(v, path, true, opts)
