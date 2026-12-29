@@ -282,13 +282,51 @@ func (p SignerPolicy) verifySignature(ctx context.Context, tempDir string, d Bun
 	}
 	subject := d.Repository + "@" + d.Digest
 	cmd := exec.CommandContext(ctx, "cosign", append(args, subject)...)
-	cmd.Stderr = diagnostics
 	// A process that keeps the output open must not hold a cancelled check.
 	cmd.WaitDelay = time.Second
-	if err := cmd.Run(); err != nil {
+	// Cosign writes straight to a file. Any other writer gets a copy with a bounded wait.
+	if _, isFile := diagnostics.(*os.File); isFile {
+		cmd.Stderr = diagnostics
+		err = cmd.Run()
+	} else {
+		err = runWithCopiedOutput(cmd, diagnostics)
+	}
+	if err != nil {
 		return fmt.Errorf("verify signature for %s: %w", subject, errors.Join(ctx.Err(), err))
 	}
 	return nil
+}
+
+// runWithCopiedOutput runs cmd and copies its error output to diagnostics. It waits for the copy
+// for cmd.WaitDelay after cmd exits, so a writer that blocks cannot hold a cancelled check.
+func runWithCopiedOutput(cmd *exec.Cmd, diagnostics io.Writer) error {
+	output, childOutput, err := os.Pipe()
+	if err != nil {
+		return fmt.Errorf("create output pipe: %w", err)
+	}
+	defer output.Close()
+	cmd.Stderr = childOutput
+	err = cmd.Start()
+	_ = childOutput.Close()
+	if err != nil {
+		return err
+	}
+	copied := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(diagnostics, output)
+		copied <- err
+		if err != nil {
+			// Keep reading after a failed write. A full pipe would block Cosign.
+			_, _ = io.Copy(io.Discard, output)
+		}
+	}()
+	err = cmd.Wait()
+	select {
+	case copyErr := <-copied:
+		return errors.Join(err, copyErr)
+	case <-time.After(cmd.WaitDelay):
+		return errors.Join(err, fmt.Errorf("copy of Cosign output did not finish within %s of the check stopping", cmd.WaitDelay))
+	}
 }
 
 type contextReader struct {

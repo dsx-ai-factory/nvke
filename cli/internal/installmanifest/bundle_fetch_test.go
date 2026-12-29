@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -343,6 +344,50 @@ wait
 	require.ErrorIs(t, err, context.Canceled)
 	require.Less(t, time.Since(start), 10*time.Second)
 	requireEmptyTempDir(t, fetcher.TempDir)
+}
+
+func TestCancelledSignatureCheckDoesNotWaitForBlockedDiagnostics(t *testing.T) {
+	store, pin := pushBundle(t, artifactType, helmfileLayerMediaType, chartBundle(t))
+	fakeCosign(t, "#!/bin/sh\necho started >&2\nexec /bin/sleep 20\n")
+	// The writer blocks in its first Write until the test ends.
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	var once sync.Once
+	diagnostics := writerFunc(func(p []byte) (int, error) {
+		once.Do(func() { close(entered) })
+		<-release
+		return len(p), nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	fetcher := installmanifest.BundleFetcher{
+		TempDir:        t.TempDir(),
+		OpenRepository: func(string) (oras.ReadOnlyTarget, error) { return store, nil },
+		Policy:         installmanifest.SignerPolicy{PublicKey: "operator.pub", OfflineKey: true},
+	}
+	seed := installmanifest.BundleDescriptor{Repository: "example.org/nvke/seed", Digest: pin, DeploymentTool: installmanifest.Helmfile}
+	done := make(chan error, 1)
+	go func() {
+		_, err := fetcher.FetchBundles(ctx, selectedBundles{installmanifest.SeedBundle: seed}, diagnostics)
+		done <- err
+	}()
+
+	select {
+	case <-entered:
+	case err := <-done:
+		require.FailNow(t, "the check returned before writing output", "%v", err)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the check wrote no output")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorContains(t, err, "copy of Cosign output did not finish")
+		requireEmptyTempDir(t, fetcher.TempDir)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the check did not return while the diagnostics writer was blocked")
+	}
 }
 
 func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
