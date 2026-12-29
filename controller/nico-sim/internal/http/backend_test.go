@@ -14,6 +14,7 @@ import (
 	nethttp "net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -270,6 +271,49 @@ func TestMixedInstanceListUsesStoreOrderingAndPagination(t *testing.T) {
 	if len(instances) != 1 || instances[0].GetId() != containerID {
 		t.Fatalf("first page = %+v, want container %s", instances, containerID)
 	}
+}
+
+func TestInstanceListScope(t *testing.T) {
+	store := newUnifiedTestStore(t)
+	containers := &fakeContainerService{instances: map[string]nicosdk.Instance{}}
+	handler := newDispatchHandler(t, store, containers)
+	path := "/v2/org/" + dispatchTestOrgID + "/forge/instance"
+	created := performJSONRequest(t, handler, nethttp.MethodPost, path, containerCreateRequest(testContainerInstanceType))
+	if created.Code != nethttp.StatusOK {
+		t.Fatalf("create returned %d: %s", created.Code, created.Body.String())
+	}
+	id := containers.lastID
+	checkVisible := func() {
+		t.Helper()
+		response := performJSONRequest(t, handler, nethttp.MethodGet, path, nil)
+		var instances []nicosdk.Instance
+		if response.Code != nethttp.StatusOK {
+			t.Fatalf("list returned %d: %s", response.Code, response.Body.String())
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &instances); err != nil {
+			t.Fatalf("decode list: %v", err)
+		}
+		if len(instances) != 1 || instances[0].GetId() != id {
+			t.Fatalf("expected instance %s, got %d: %s", id, response.Code, response.Body.String())
+		}
+	}
+	checkVisible()
+	other := "/v2/org/unknown-org/forge/instance"
+	for _, url := range []string{
+		other,
+		path + "?tenantId=00000000-0000-0000-0000-000000000098",
+		path + "?siteId=00000000-0000-0000-0000-000000000099",
+	} {
+		response := performJSONRequest(t, handler, nethttp.MethodGet, url, nil)
+		if response.Code != nethttp.StatusOK || strings.TrimSpace(response.Body.String()) != "[]" {
+			t.Errorf("GET %s returned %d: %s, want 200 []", url, response.Code, response.Body.String())
+		}
+	}
+	response := performJSONRequest(t, handler, nethttp.MethodGet, other+"/"+id, nil)
+	if response.Code != nethttp.StatusNotFound {
+		t.Errorf("foreign lookup returned %d, want 404", response.Code)
+	}
+	checkVisible()
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
