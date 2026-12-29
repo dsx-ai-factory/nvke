@@ -39,6 +39,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/config"
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath"
 	"github.com/dsx-ai-factory/nvke/cli/internal/envalias"
+	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
@@ -1469,8 +1470,8 @@ func requireBundleTools(lookPath func(string) (string, error)) error {
 		lookPath = exec.LookPath
 	}
 	for _, tool := range []struct{ name, use string }{
-		{"cosign", "verify the bundle signatures"},
-		{"helmfile", "deploy the seed bundle"},
+		{installmanifest.CosignProgram, "verify the bundle signatures"},
+		{helmfile.Program, "deploy the seed bundle"},
 	} {
 		if _, err := lookPath(tool.name); err != nil {
 			return fmt.Errorf("%s is required to %s but was not found on PATH: %w", tool.name, tool.use, err)

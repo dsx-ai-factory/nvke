@@ -11,17 +11,16 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/opencontainers/go-digest"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry"
 
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 	"github.com/dsx-ai-factory/nvke/cli/internal/ocifile"
 )
 
@@ -258,6 +257,9 @@ func readLocalArchive(ctx context.Context, path string, pin digest.Digest) ([]by
 	return raw, nil
 }
 
+// CosignProgram is the program that verifies bundle signatures.
+const CosignProgram = "cosign"
+
 const trustedRootFile = "key-trusted-root.json"
 
 // emptyTrustedRoot is a Sigstore trusted root with no CA and no transparency log.
@@ -265,7 +267,7 @@ const emptyTrustedRoot = `{"mediaType":"application/vnd.dev.sigstore.trustedroot
 
 // verifySignature runs cosign verify for the pinned manifest. It removes the files it writes under tempDir.
 func (p SignerPolicy) verifySignature(ctx context.Context, tempDir string, d BundleDescriptor, diagnostics io.Writer) (err error) {
-	args := []string{"verify", "--key", p.PublicKey}
+	cmd := extcmd.New(CosignProgram, "verify", "--key", p.PublicKey)
 	if p.OfflineKey {
 		// An empty trusted root keeps Cosign from initializing the public Sigstore trust store.
 		var dir string
@@ -278,59 +280,15 @@ func (p SignerPolicy) verifySignature(ctx context.Context, tempDir string, d Bun
 		if err := os.WriteFile(trustedRoot, []byte(emptyTrustedRoot), 0o600); err != nil {
 			return fmt.Errorf("write Cosign trusted root: %w", err)
 		}
-		args = append(args, "--insecure-ignore-tlog", "--offline", "--trusted-root", trustedRoot)
+		cmd.Args("--insecure-ignore-tlog", "--offline", "--trusted-root", trustedRoot)
 	}
 	host, _, _ := strings.Cut(d.Repository, "/")
-	if slices.Contains(p.PlainHTTP, host) {
-		args = append(args, "--allow-http-registry")
-	}
 	subject := d.Repository + "@" + d.Digest
-	cmd := exec.CommandContext(ctx, "cosign", append(args, subject)...)
-	// A process that keeps the output open must not hold a cancelled check.
-	cmd.WaitDelay = time.Second
-	// Cosign writes straight to a file. Any other writer gets a copy with a bounded wait.
-	if _, isFile := diagnostics.(*os.File); isFile {
-		cmd.Stderr = diagnostics
-		err = cmd.Run()
-	} else {
-		err = runWithCopiedOutput(cmd, diagnostics)
-	}
-	if err != nil {
-		return fmt.Errorf("verify signature for %s: %w", subject, errors.Join(ctx.Err(), err))
+	cmd.ArgsIf(slices.Contains(p.PlainHTTP, host), "--allow-http-registry").Args(subject).Stderr(diagnostics)
+	if err := cmd.Run(ctx); err != nil {
+		return fmt.Errorf("verify signature for %s: %w", subject, err)
 	}
 	return nil
-}
-
-// runWithCopiedOutput runs cmd and copies its error output to diagnostics. It waits for the copy
-// for cmd.WaitDelay after cmd exits, so a writer that blocks cannot hold a cancelled check.
-func runWithCopiedOutput(cmd *exec.Cmd, diagnostics io.Writer) error {
-	output, childOutput, err := os.Pipe()
-	if err != nil {
-		return fmt.Errorf("create output pipe: %w", err)
-	}
-	defer output.Close()
-	cmd.Stderr = childOutput
-	err = cmd.Start()
-	_ = childOutput.Close()
-	if err != nil {
-		return err
-	}
-	copied := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(diagnostics, output)
-		copied <- err
-		if err != nil {
-			// Keep reading after a failed write. A full pipe would block Cosign.
-			_, _ = io.Copy(io.Discard, output)
-		}
-	}()
-	err = cmd.Wait()
-	select {
-	case copyErr := <-copied:
-		return errors.Join(err, copyErr)
-	case <-time.After(cmd.WaitDelay):
-		return errors.Join(err, fmt.Errorf("copy of Cosign output did not finish within %s of the check stopping", cmd.WaitDelay))
-	}
 }
 
 type contextReader struct {

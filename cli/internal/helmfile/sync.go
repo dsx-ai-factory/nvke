@@ -27,7 +27,7 @@ func Sync(ctx context.Context, directory, kubeconfig string, diagnostics io.Writ
 	if err != nil {
 		return fmt.Errorf("resolve kubeconfig: %w", err)
 	}
-	cmd := extcmd.New("helmfile", "--kubeconfig", target, "--file", Entrypoint, "sync", "--skip-deps").
+	cmd := extcmd.New(Program, "--kubeconfig", target, "--file", Entrypoint, "sync", "--skip-deps").
 		Dir(directory).
 		// In the environment passed to Helmfile, remove inherited namespace overrides
 		// so releases use the bundle's namespaces. Remove inherited connection overrides

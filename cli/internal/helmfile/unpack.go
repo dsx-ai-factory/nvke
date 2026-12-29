@@ -24,6 +24,9 @@ import (
 )
 
 const (
+	// Program is the program that deploys a bundle.
+	Program = "helmfile"
+
 	// Entrypoint is the file at the root of a bundle that lists its Helm releases.
 	Entrypoint = "helmfile.yaml"
 

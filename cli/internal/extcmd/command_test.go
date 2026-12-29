@@ -67,6 +67,25 @@ func TestRunWritesOutput(t *testing.T) {
 	})
 }
 
+func TestRunWritesStderrOnly(t *testing.T) {
+	var output bytes.Buffer
+	require.NoError(t, extcmd.New("sh", "-c", "echo to-stdout; echo to-stderr >&2").Stderr(&output).Run(t.Context()))
+	require.Equal(t, "to-stderr\n", output.String())
+}
+
+func TestCommandArguments(t *testing.T) {
+	first := []string{"-c", `echo "$@"`, "sh"}
+	out, err := extcmd.New("sh", first...).
+		Args("always").
+		ArgsIf(false, "skipped").
+		ArgsIf(true, "added", "twice").
+		CombinedOutput(t.Context())
+
+	require.NoError(t, err)
+	require.Equal(t, "always added twice\n", out)
+	require.Equal(t, []string{"-c", `echo "$@"`, "sh"}, first, "the caller's slice stays as it is")
+}
+
 func TestRunReportsFailureAndCancellation(t *testing.T) {
 	var exitErr *exec.ExitError
 	require.ErrorAs(t, extcmd.New("sh", "-c", "exit 9").Run(t.Context()), &exitErr)

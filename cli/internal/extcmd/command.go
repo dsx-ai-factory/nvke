@@ -28,13 +28,28 @@ type Command struct {
 	env        []string
 	dropEnv    func(name string) bool
 	output     io.Writer
+	stderrOnly bool
 	stopGroup  bool
 	groupGrace time.Duration
 }
 
 // New returns a command that runs the program name with args.
 func New(name string, args ...string) *Command {
-	return &Command{name: name, args: args}
+	return &Command{name: name, args: slices.Clone(args)}
+}
+
+// Args appends arguments.
+func (c *Command) Args(args ...string) *Command {
+	c.args = append(c.args, args...)
+	return c
+}
+
+// ArgsIf appends arguments when condition holds.
+func (c *Command) ArgsIf(condition bool, args ...string) *Command {
+	if condition {
+		c.args = append(c.args, args...)
+	}
+	return c
 }
 
 // Dir sets the working directory.
@@ -57,7 +72,13 @@ func (c *Command) DropEnv(drop func(name string) bool) *Command {
 
 // Output sends stdout and stderr to w. Run discards them when w is nil.
 func (c *Command) Output(w io.Writer) *Command {
-	c.output = w
+	c.output, c.stderrOnly = w, false
+	return c
+}
+
+// Stderr sends stderr to w. Run discards stdout.
+func (c *Command) Stderr(w io.Writer) *Command {
+	c.output, c.stderrOnly = w, true
 	return c
 }
 
@@ -76,7 +97,7 @@ func (c *Command) Run(ctx context.Context) error {
 	var err error
 	// The child writes straight to a file. Any other writer gets a copy with a bounded wait.
 	if _, isFile := c.output.(*os.File); isFile || c.output == nil {
-		cmd.Stdout, cmd.Stderr = c.output, c.output
+		c.setOutput(cmd, c.output)
 		err = cmd.Run()
 	} else {
 		err = c.runWithCopiedOutput(cmd)
@@ -113,6 +134,13 @@ func (c *Command) build(ctx context.Context) *exec.Cmd {
 	return cmd
 }
 
+func (c *Command) setOutput(cmd *exec.Cmd, w io.Writer) {
+	cmd.Stderr = w
+	if !c.stderrOnly {
+		cmd.Stdout = w
+	}
+}
+
 // runWithCopiedOutput runs cmd and copies its output to the writer. It waits for the copy
 // for cmd.WaitDelay after cmd exits, so a writer that blocks cannot hold a cancelled command.
 func (c *Command) runWithCopiedOutput(cmd *exec.Cmd) error {
@@ -121,7 +149,7 @@ func (c *Command) runWithCopiedOutput(cmd *exec.Cmd) error {
 		return fmt.Errorf("create output pipe: %w", err)
 	}
 	defer output.Close()
-	cmd.Stdout, cmd.Stderr = childOutput, childOutput
+	c.setOutput(cmd, childOutput)
 	err = cmd.Start()
 	_ = childOutput.Close()
 	if err != nil {
