@@ -130,3 +130,62 @@ func (k Kind) ExportKubeconfig(ctx context.Context, name, path string) (string, 
 func (k Kind) LoadImageArchive(ctx context.Context, name, path string) (string, error) {
 	return k.Run(ctx, "kind", "load", "image-archive", path, "--name", name)
 }
+
+// ContainerRuntime runs the container runtime command line Program, such as nerdctl.
+type ContainerRuntime struct {
+	Run     RunFunc
+	Program string
+}
+
+// Command runs the container runtime with args.
+func (r ContainerRuntime) Command(ctx context.Context, args ...string) (string, error) {
+	return r.Run(ctx, r.Program, args...)
+}
+
+// InspectImage describes image as it is in the local image store. It fails when the image is not there.
+func (r ContainerRuntime) InspectImage(ctx context.Context, image string) (string, error) {
+	return r.Command(ctx, "image", "inspect", image)
+}
+
+// InspectNativeImage prints the containerd record of image through the Go template format.
+func (r ContainerRuntime) InspectNativeImage(ctx context.Context, image, format string) (string, error) {
+	return r.Command(ctx, "image", "inspect", "--mode=native", "--format", format, image)
+}
+
+// Pull pulls image for the platform of this host.
+func (r ContainerRuntime) Pull(ctx context.Context, image string) (string, error) {
+	return r.Command(ctx, "pull", image)
+}
+
+// PullAllPlatforms pulls every platform of image.
+func (r ContainerRuntime) PullAllPlatforms(ctx context.Context, image string) (string, error) {
+	return r.Command(ctx, "pull", "--all-platforms", image)
+}
+
+// Tag names the image source as target.
+func (r ContainerRuntime) Tag(ctx context.Context, source, target string) (string, error) {
+	return r.Command(ctx, "tag", source, target)
+}
+
+// ImageArchive is the input of ContainerRuntime.Save.
+type ImageArchive struct {
+	Path   string
+	Images []string
+	// AllPlatforms saves every platform of the images, not only the platform of this host.
+	AllPlatforms bool
+}
+
+// Save writes the images of archive to its path.
+func (r ContainerRuntime) Save(ctx context.Context, archive ImageArchive) (string, error) {
+	args := []string{"save"}
+	if archive.AllPlatforms {
+		args = append(args, "--all-platforms")
+	}
+	args = append(args, "-o", archive.Path)
+	return r.Command(ctx, append(args, archive.Images...)...)
+}
+
+// Exec runs command in container.
+func (r ContainerRuntime) Exec(ctx context.Context, container string, command ...string) (string, error) {
+	return r.Command(ctx, append([]string{"exec", container}, command...)...)
+}

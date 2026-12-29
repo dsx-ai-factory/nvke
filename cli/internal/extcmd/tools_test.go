@@ -24,6 +24,7 @@ func TestToolsBuildTheirCommandLines(t *testing.T) {
 	helm := extcmd.Helm{Run: record, Kubeconfig: "seed.kubeconfig"}
 	clusterctl := extcmd.Clusterctl{Run: record}
 	kind := extcmd.Kind{Run: record}
+	nerdctl := extcmd.ContainerRuntime{Run: record, Program: "nerdctl"}
 	ctx := t.Context()
 
 	for _, tc := range []struct {
@@ -31,6 +32,55 @@ func TestToolsBuildTheirCommandLines(t *testing.T) {
 		run  func() (string, error)
 		want string
 	}{
+		{
+			name: "container runtime command",
+			run:  func() (string, error) { return nerdctl.Command(ctx, "ps", "-a") },
+			want: "nerdctl ps -a",
+		},
+		{
+			name: "inspect an image",
+			run:  func() (string, error) { return nerdctl.InspectImage(ctx, "nvke:dev") },
+			want: "nerdctl image inspect nvke:dev",
+		},
+		{
+			name: "inspect the containerd record of an image",
+			run:  func() (string, error) { return nerdctl.InspectNativeImage(ctx, "nvke:dev", "{{.Image.Target.Digest}}") },
+			want: "nerdctl image inspect --mode=native --format {{.Image.Target.Digest}} nvke:dev",
+		},
+		{
+			name: "pull an image",
+			run:  func() (string, error) { return nerdctl.Pull(ctx, "nvke:dev") },
+			want: "nerdctl pull nvke:dev",
+		},
+		{
+			name: "pull every platform of an image",
+			run:  func() (string, error) { return nerdctl.PullAllPlatforms(ctx, "nvke:dev") },
+			want: "nerdctl pull --all-platforms nvke:dev",
+		},
+		{
+			name: "tag an image",
+			run:  func() (string, error) { return nerdctl.Tag(ctx, "nvke@sha256:abc", "nvke:dev") },
+			want: "nerdctl tag nvke@sha256:abc nvke:dev",
+		},
+		{
+			name: "save images",
+			run: func() (string, error) {
+				return nerdctl.Save(ctx, extcmd.ImageArchive{Path: "images.tar", Images: []string{"nvke:dev", "nvke:pinned"}})
+			},
+			want: "nerdctl save -o images.tar nvke:dev nvke:pinned",
+		},
+		{
+			name: "save every platform of an image",
+			run: func() (string, error) {
+				return nerdctl.Save(ctx, extcmd.ImageArchive{Path: "images.tar", Images: []string{"nvke:dev"}, AllPlatforms: true})
+			},
+			want: "nerdctl save --all-platforms -o images.tar nvke:dev",
+		},
+		{
+			name: "run a command in a container",
+			run:  func() (string, error) { return nerdctl.Exec(ctx, "seed-control-plane", "sh", "-c", "crictl pods") },
+			want: "nerdctl exec seed-control-plane sh -c crictl pods",
+		},
 		{
 			name: "kubectl command",
 			run:  func() (string, error) { return kubectl.Command(ctx, "get", "pods") },

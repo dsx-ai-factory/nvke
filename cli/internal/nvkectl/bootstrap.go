@@ -1521,7 +1521,7 @@ func ensureImageAvailable(
 	image string,
 	logger *slog.Logger,
 ) error {
-	if out, err := engine.Runner.Run(ctx, nil, bootstrapengine.RuntimeCLI, "image", "inspect", image); err != nil {
+	if out, err := engine.ContainerRuntime().InspectImage(ctx, image); err != nil {
 		// An absent binary is not a cache miss, and pulling cannot fix it.
 		// requireContainerRuntime catches this before any of it runs; this is
 		// defence in depth for a runtime that leaves PATH mid-bootstrap, and
@@ -1535,7 +1535,7 @@ func ensureImageAvailable(
 			return missingLocalImageError(image, err, out)
 		}
 		logger.Info("image not cached locally; pulling", "image", image, "runtime", bootstrapengine.RuntimeCLI)
-		if out, err := engine.Runner.Run(ctx, nil, bootstrapengine.RuntimeCLI, "pull", image); err != nil {
+		if out, err := engine.ContainerRuntime().Pull(ctx, image); err != nil {
 			return fmt.Errorf("%s pull %s: %w\n%s\n"+
 				"if this is an authentication failure, log in to the image's registry "+
 				"(e.g. `%s login nvcr.io`) and re-run", bootstrapengine.RuntimeCLI, image, err, out, bootstrapengine.RuntimeCLI)
@@ -1565,7 +1565,7 @@ func requireLocalImages(ctx context.Context, engine *bootstrapengine.Engine, ima
 		if hasRegistryHost(image) {
 			continue
 		}
-		if out, err := engine.Runner.Run(ctx, nil, bootstrapengine.RuntimeCLI, "image", "inspect", image); err != nil {
+		if out, err := engine.ContainerRuntime().InspectImage(ctx, image); err != nil {
 			return missingLocalImageError(image, err, out)
 		}
 	}
