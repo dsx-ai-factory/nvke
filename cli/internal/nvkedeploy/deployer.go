@@ -34,11 +34,11 @@ const requestTimeout = 30 * time.Second
 // helmfileTool is the name of the Helmfile deployment tool. It is the only supported tool.
 const helmfileTool = "helmfile"
 
-// UnpackedBundle is a bundle that its deployment tool unpacked into Directory.
+// UnpackedBundle is a bundle that UnpackBundle unpacked into Directory with its deployment tool.
 // Components names what the bundle installs. A Helmfile bundle lists its release names.
 type UnpackedBundle struct {
 	Directory      string
-	DeploymentTool string
+	deploymentTool string
 	Components     []string
 }
 
@@ -51,7 +51,7 @@ func UnpackBundle(ctx context.Context, deploymentTool string, archive []byte, di
 		if err != nil {
 			return UnpackedBundle{}, err
 		}
-		return UnpackedBundle{Directory: dir, DeploymentTool: deploymentTool, Components: releases}, nil
+		return UnpackedBundle{Directory: dir, deploymentTool: deploymentTool, Components: releases}, nil
 	default:
 		return UnpackedBundle{}, unsupportedDeploymentTool(deploymentTool)
 	}
@@ -59,6 +59,16 @@ func UnpackBundle(ctx context.Context, deploymentTool string, archive []byte, di
 
 func unsupportedDeploymentTool(name string) error {
 	return fmt.Errorf("unsupported deployment tool %q, expected %q", name, helmfileTool)
+}
+
+// sync syncs the bundle with its deployment tool to the cluster selected by kubeconfig.
+func (b UnpackedBundle) sync(ctx context.Context, kubeconfig string, diagnostics io.Writer) error {
+	switch b.deploymentTool {
+	case helmfileTool:
+		return helmfile.Sync(ctx, b.Directory, kubeconfig, diagnostics)
+	default:
+		return unsupportedDeploymentTool(b.deploymentTool)
+	}
 }
 
 // BundleDeployer deploys Bundle with its deployment tool on the cluster selected by Kubeconfig.
@@ -71,15 +81,8 @@ type BundleDeployer struct {
 // Deploy creates the cluster's database Secrets and syncs the bundle with its deployment tool.
 // A later deploy reuses existing credentials. Deploy masks them in the tool output.
 func (d BundleDeployer) Deploy(ctx context.Context) error {
-	if d.Kubeconfig == "" || d.Diagnostics == nil {
-		return errors.New("bundle deploy requires an explicit kubeconfig and diagnostics")
-	}
-	var syncBundle func(ctx context.Context, directory, kubeconfig string, diagnostics io.Writer) error
-	switch d.Bundle.DeploymentTool {
-	case helmfileTool:
-		syncBundle = helmfile.Sync
-	default:
-		return unsupportedDeploymentTool(d.Bundle.DeploymentTool)
+	if d.Bundle.deploymentTool == "" || d.Kubeconfig == "" || d.Diagnostics == nil {
+		return errors.New("bundle deploy requires an unpacked bundle, an explicit kubeconfig and diagnostics")
 	}
 	rules := &clientcmd.ClientConfigLoadingRules{ExplicitPath: d.Kubeconfig}
 	kubeconfig, err := rules.Load()
@@ -100,7 +103,7 @@ func (d BundleDeployer) Deploy(ctx context.Context) error {
 		return fmt.Errorf("ensure database Secrets: %w", err)
 	}
 	output := &redactedLines{out: d.Diagnostics}
-	err = syncBundle(ctx, d.Bundle.Directory, d.Kubeconfig, output)
+	err = d.Bundle.sync(ctx, d.Kubeconfig, output)
 	return errors.Join(err, output.flush())
 }
 
