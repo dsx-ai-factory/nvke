@@ -320,6 +320,8 @@ func (p *JSONFilePersister) LoadFromStateFile() (*NodeStatus, error) {
 	return &status, nil
 }
 
+// Persist writes status atomically. A newer file on disk keeps its fields.
+// An unreadable file is moved aside so this snapshot can replace it.
 func (p *JSONFilePersister) Persist(status *NodeStatus) error {
 	if status == nil {
 		return fmt.Errorf("node status is nil")
@@ -331,9 +333,11 @@ func (p *JSONFilePersister) Persist(status *NodeStatus) error {
 	if err != nil {
 		var parseErr *stateFileParseError
 		if !errors.As(err, &parseErr) {
+			slog.Error("failed to read state file", "path", p.Path, "err", err)
 			return err
 		}
 		if err := moveUnreadableStateFile(p.Path); err != nil {
+			slog.Error("failed to move unreadable state file", "path", p.Path, "err", err)
 			return err
 		}
 		stored = nil
