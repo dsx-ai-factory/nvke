@@ -296,9 +296,6 @@ func bootstrapSettings() []string {
 }
 
 const (
-	// These two select the bundles to bootstrap from a site spec file. Each bundle is <registry>/<repository>@sha256:<digest>.
-	seedBundleEnv               = "NVKECTL_SEED_BUNDLE"
-	managementPlaneBundleEnv    = "NVKECTL_MANAGEMENT_PLANE_BUNDLE"
 	bundleSignerKeyEnv          = "NVKECTL_BUNDLE_SIGNER_KEY"           // Path of the Cosign public key.
 	allowUnsignedLocalBundleEnv = "NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE" // "1" accepts a local archive, which has no signature.
 )
@@ -308,36 +305,6 @@ const capnicoComponent = "capnico"
 
 // installManifestEnableEnv gates the management plane document, which is a work in progress.
 const installManifestEnableEnv = "NVKECTL_ENABLE_INSTALL_MANIFEST"
-
-// selectedBundles returns the bundles that the bundle variables name for a site spec file. A non-empty selection holds the seed bundle.
-// The variables are subject to change.
-func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
-	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{}
-	for _, bundle := range []struct {
-		bundleType installmanifest.BundleType
-		variable   string
-	}{
-		{installmanifest.SeedBundle, seedBundleEnv},
-		{installmanifest.ManagementPlaneBundle, managementPlaneBundleEnv},
-	} {
-		value := os.Getenv(bundle.variable)
-		if value == "" {
-			continue
-		}
-		repository, pin, ok := strings.Cut(value, "@")
-		if !ok {
-			return nil, fmt.Errorf("%s must be <registry>/<repository>@sha256:<digest>, got %q", bundle.variable, value)
-		}
-		selected[bundle.bundleType] = installmanifest.BundleDescriptor{Repository: repository, Digest: pin, DeploymentTool: installmanifest.Helmfile}
-	}
-	if _, ok := selected[installmanifest.SeedBundle]; len(selected) > 0 && !ok {
-		return nil, fmt.Errorf("%s must be set: the seed bundle bootstraps the cluster", seedBundleEnv)
-	}
-	if len(selected) > 0 && os.Getenv(bundleSignerKeyEnv) == "" {
-		return nil, fmt.Errorf("%s must name the Cosign public key that signed the bundles", bundleSignerKeyEnv)
-	}
-	return selected, nil
-}
 
 // managementPlaneDocument returns the bytes of the file at path and whether it holds a management plane document.
 // It reads a regular file only, because the site spec loader reads the file again and a pipe yields its bytes once.
@@ -365,11 +332,6 @@ func loadManagementPlane(
 	if os.Getenv(installManifestEnableEnv) != "1" {
 		return nil, nil, fmt.Errorf("%s is a management plane document, which is a work in progress and not available yet; set %s=1 to enable it",
 			path, installManifestEnableEnv)
-	}
-	for _, variable := range []string{seedBundleEnv, managementPlaneBundleEnv} {
-		if os.Getenv(variable) != "" {
-			return nil, nil, fmt.Errorf("%s must not be set with a management plane document: its install manifest selects the bundles", variable)
-		}
 	}
 	plane, err := v1alpha1.DecodeManagementPlane(raw)
 	if err != nil {
@@ -428,6 +390,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	}
 	// Step 1: load and validate the sitespec. Fail fast on any problem.
 	// The file is a site spec, or a management plane document that pins an install manifest.
+	// Only an install manifest selects bundles.
 	var (
 		inv      *sitespec.SiteSpec
 		selected map[installmanifest.BundleType]installmanifest.BundleDescriptor
@@ -480,13 +443,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		return err
 	}
 
-	// Before the dry-run return, so a bundle variable that a real run rejects fails the dry run.
-	if !isManagementPlane {
-		selected, err = selectedBundles()
-		if err != nil {
-			return err
-		}
-	}
+	// Before the dry-run return, so a bundle that a real run rejects fails the dry run.
 	fetcher := installmanifest.BundleFetcher{OpenRepository: openRepository, Policy: installmanifest.SignerPolicy{
 		PublicKey: os.Getenv(bundleSignerKeyEnv), AllowUnsignedLocal: os.Getenv(allowUnsignedLocalBundleEnv) == "1",
 	}}
