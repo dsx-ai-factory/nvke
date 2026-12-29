@@ -66,6 +66,7 @@ func TestDecodeRejectsWhatTheSchemaRejects(t *testing.T) {
 		{"management plane with an unknown field", "    podCidr:", "    controlPlaneVIP: 172.26.1.1\n    podCidr:", "controlPlaneVIP"},
 		{"management plane with a node address that is not an IP", "ip: 172.26.0.10", "ip: node1.example", "/spec/cluster/nodes/0/ip"},
 		{"management plane with an unpinned install manifest", "@sha256:", "@sha1:", "/spec/installManifestRef"},
+		{"management plane with a duplicate key", "metadata:\n", "metadata:\n  name: other\n", "name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			document := strings.Replace(string(plane), tc.old, tc.replacement, 1)
@@ -74,4 +75,17 @@ func TestDecodeRejectsWhatTheSchemaRejects(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
+}
+
+func TestDecodeRejectsASecondDocument(t *testing.T) {
+	const second = "\n---\nkind: Other\n"
+	manifest, err := os.ReadFile("../../examples/install-manifest.yaml")
+	require.NoError(t, err)
+	_, err = v1alpha1.DecodeInstallManifest(append(manifest, second...))
+	require.ErrorContains(t, err, "more than one YAML document")
+
+	plane, err := os.ReadFile("../../examples/management-plane.yaml")
+	require.NoError(t, err)
+	_, err = v1alpha1.DecodeManagementPlane(append(plane, second...))
+	require.ErrorContains(t, err, "more than one YAML document")
 }

@@ -5,18 +5,19 @@
 package v1alpha1
 
 import (
+	"bytes"
 	"embed"
+	"errors"
 	"fmt"
+	"io"
 	"sync"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	yamlv3 "go.yaml.in/yaml/v3"
 	"sigs.k8s.io/yaml"
 )
 
 const (
-	// APIVersion is the apiVersion of both documents.
-	APIVersion = "nvke.nvidia.com/v1alpha1"
-	// ManagementPlaneKind is the kind of a management plane document.
 	ManagementPlaneKind = "ManagementPlane"
 
 	// LiteralSource is the source of an install-time setting whose value is written in the install manifest.
@@ -41,7 +42,6 @@ type InstallManifest struct {
 	Spec       InstallManifestSpec `json:"spec"`
 }
 
-// Metadata holds the name of a document.
 type Metadata struct {
 	Name string `json:"name"`
 }
@@ -142,6 +142,12 @@ var compiledSchemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, err
 
 // decode validates data against the named schema and reads it into document.
 func decode(data []byte, schema string, document any) error {
+	// The decoders below read the first YAML document only.
+	documents := yamlv3.NewDecoder(bytes.NewReader(data))
+	var first, second yamlv3.Node
+	if err := documents.Decode(&first); err == nil && !errors.Is(documents.Decode(&second), io.EOF) {
+		return errors.New("the file holds more than one YAML document")
+	}
 	var untyped any
 	if err := yaml.UnmarshalStrict(data, &untyped); err != nil {
 		return err
