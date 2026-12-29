@@ -22,13 +22,14 @@ import (
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry"
 
-	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
 	"github.com/dsx-ai-factory/nvke/cli/internal/ocifile"
 )
 
 const (
-	artifactType    = "application/vnd.nvke.install.v1"
-	maxArchiveBytes = 150 << 20 // 150 MiB. Bounds the bytes held in memory before the signature check.
+	artifactType = "application/vnd.nvke.install.v1"
+	// helmfileLayerMediaType is the OCI layer media type of a bundle archive that Helmfile deploys.
+	helmfileLayerMediaType = "application/vnd.nvke.helmfile.v1+gzip"
+	maxArchiveBytes        = 150 << 20 // 150 MiB. Bounds the bytes of one archive held in memory.
 )
 
 // BundleType names a bundle of an install manifest by the cluster it is installed on.
@@ -57,11 +58,11 @@ type BundleDescriptor struct {
 	DeploymentTool DeploymentTool
 }
 
-// BundleFetcher downloads, verifies and unpacks bundles. OpenRepository carries the caller's credentials
+// BundleFetcher downloads and verifies bundles. OpenRepository carries the caller's credentials
 // and transport policy for downloads only. Cosign checks signatures with its own registry client,
 // which reads credentials from the Docker config.
 type BundleFetcher struct {
-	TempDir        string // Directory that holds the temporary bundle files. Empty uses the system temp directory.
+	TempDir        string // Directory that holds the temporary files of the signature check. Empty uses the system temp directory.
 	OpenRepository func(string) (oras.ReadOnlyTarget, error)
 	Policy         SignerPolicy
 }
@@ -76,19 +77,12 @@ type SignerPolicy struct {
 	PlainHTTP []string
 }
 
-// FetchedBundle is a bundle that was downloaded, checked and unpacked into Directory.
+// FetchedBundle is a bundle archive that was downloaded and checked. DeploymentTool unpacks and deploys it.
 // Verified is false for an unsigned local archive.
-// Components names what the bundle installs. A Helmfile bundle lists its release names.
 type FetchedBundle struct {
-	Directory  string
-	Verified   bool
-	Components []string
-	tempDir    string // Holds Directory and the files of the signature check.
-}
-
-// Remove deletes the unpacked files of the bundle.
-func (b FetchedBundle) Remove() error {
-	return os.RemoveAll(b.tempDir)
+	Archive        []byte
+	DeploymentTool DeploymentTool
+	Verified       bool
 }
 
 // selectedBundle is one bundle on its way through FetchBundles.
@@ -98,15 +92,14 @@ type selectedBundle struct {
 	archive    []byte
 }
 
-// FetchBundles downloads every bundle in selected, verifies the signature of each registry bundle
-// and unpacks each bundle. It returns the fetched bundle of each type.
-// The caller removes each one with Remove. diagnostics receives the output of Cosign and
-// a warning for each unsigned bundle.
+// FetchBundles downloads every bundle in selected and verifies the signature of each registry bundle.
+// It returns the fetched bundle of each type and leaves no files.
+// diagnostics receives the output of Cosign and a warning for each unsigned bundle.
 func (f BundleFetcher) FetchBundles(
 	ctx context.Context,
 	selected map[BundleType]BundleDescriptor,
 	diagnostics io.Writer,
-) (_ map[BundleType]FetchedBundle, err error) {
+) (map[BundleType]FetchedBundle, error) {
 	if diagnostics == nil {
 		return nil, errors.New("bundle fetch requires diagnostics")
 	}
@@ -115,23 +108,6 @@ func (f BundleFetcher) FetchBundles(
 	if err != nil {
 		return nil, err
 	}
-	parent := f.TempDir
-	if parent == "" {
-		parent = os.TempDir()
-	}
-	parent, err = filepath.Abs(parent)
-	if err != nil {
-		return nil, fmt.Errorf("resolve bundle temporary directory: %w", err)
-	}
-	fetched := make(map[BundleType]FetchedBundle)
-	// A failed fetch leaves no files.
-	defer func() {
-		if err != nil {
-			for _, b := range fetched {
-				err = errors.Join(err, b.Remove())
-			}
-		}
-	}()
 
 	// Download every bundle before trusting any of them.
 	for i, b := range bundles {
@@ -140,16 +116,21 @@ func (f BundleFetcher) FetchBundles(
 			return nil, fmt.Errorf("download %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
 		}
 	}
+	fetched := make(map[BundleType]FetchedBundle)
 	for _, b := range bundles {
-		var bundle FetchedBundle
-		bundle, err = f.verifyAndUnpack(ctx, parent, b, diagnostics)
-		if err != nil {
-			return nil, fmt.Errorf("verify and unpack %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
+		d := b.descriptor
+		signed := d.LocalArchive == ""
+		if signed {
+			if err := f.Policy.verifySignature(ctx, f.TempDir, d, diagnostics); err != nil {
+				return nil, fmt.Errorf("verify %s bundle %s: %w", b.bundleType, d.Digest, err)
+			}
+		} else {
+			fmt.Fprintf(diagnostics, "%s bundle %s is unsigned; install is unverified\n", b.bundleType, d.Digest)
 		}
-		fetched[b.bundleType] = bundle
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+		fetched[b.bundleType] = FetchedBundle{Archive: b.archive, DeploymentTool: d.DeploymentTool, Verified: signed}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	return fetched, nil
 }
@@ -249,8 +230,8 @@ func (f BundleFetcher) download(ctx context.Context, b selectedBundle) ([]byte, 
 	if err != nil {
 		return nil, fmt.Errorf("read bundle from %s: %w", d.Repository, err)
 	}
-	if got, layer := file.Manifest.ArtifactType, file.Manifest.Layers[0].MediaType; got != artifactType || layer != helmfile.BundleMediaType {
-		return nil, fmt.Errorf("expected artifact type %s with a %s layer, got %s with a %s layer", artifactType, helmfile.BundleMediaType, got, layer)
+	if got, layer := file.Manifest.ArtifactType, file.Manifest.Layers[0].MediaType; got != artifactType || layer != helmfileLayerMediaType {
+		return nil, fmt.Errorf("expected artifact type %s with a %s layer, got %s with a %s layer", artifactType, helmfileLayerMediaType, got, layer)
 	}
 	return file.Bytes, nil
 }
@@ -282,42 +263,21 @@ func readLocalArchive(ctx context.Context, path string, pin digest.Digest) ([]by
 	return raw, nil
 }
 
-func (f BundleFetcher) verifyAndUnpack(ctx context.Context, parent string, b selectedBundle, diagnostics io.Writer) (_ FetchedBundle, err error) {
-	root, err := os.MkdirTemp(parent, "nvke-bundle-")
-	if err != nil {
-		return FetchedBundle{}, fmt.Errorf("create bundle temporary directory: %w", err)
-	}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, os.RemoveAll(root))
-		}
-	}()
-	d := b.descriptor
-	signed := d.LocalArchive == ""
-	if signed {
-		if err := f.Policy.verifySignature(ctx, root, d, diagnostics); err != nil {
-			return FetchedBundle{}, err
-		}
-	}
-	dir := filepath.Join(root, string(b.bundleType))
-	components, err := helmfile.Unpack(ctx, b.archive, dir)
-	if err != nil {
-		return FetchedBundle{}, err
-	}
-	if !signed {
-		fmt.Fprintf(diagnostics, "%s bundle %s is unsigned; install is unverified\n", b.bundleType, d.Digest)
-	}
-	return FetchedBundle{Directory: dir, Verified: signed, Components: components, tempDir: root}, nil
-}
-
 // emptyTrustedRoot is a Sigstore trusted root with no CA and no transparency log.
 const emptyTrustedRoot = `{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1","tlogs":[],"certificateAuthorities":[],"ctlogs":[],"timestampAuthorities":[]}`
 
-func (p SignerPolicy) verifySignature(ctx context.Context, root string, d BundleDescriptor, diagnostics io.Writer) error {
+// verifySignature runs cosign verify for the pinned manifest. It removes the files it writes under tempDir.
+func (p SignerPolicy) verifySignature(ctx context.Context, tempDir string, d BundleDescriptor, diagnostics io.Writer) (err error) {
 	args := []string{"verify", "--key", p.PublicKey}
 	if p.OfflineKey {
 		// An empty trusted root keeps Cosign from initializing the public Sigstore trust store.
-		trustedRoot := filepath.Join(root, "key-trusted-root.json")
+		var dir string
+		dir, err = os.MkdirTemp(tempDir, "nvke-cosign-")
+		if err != nil {
+			return fmt.Errorf("create Cosign temporary directory: %w", err)
+		}
+		defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
+		trustedRoot := filepath.Join(dir, "key-trusted-root.json")
 		if err := os.WriteFile(trustedRoot, []byte(emptyTrustedRoot), 0o600); err != nil {
 			return fmt.Errorf("write Cosign trusted root: %w", err)
 		}

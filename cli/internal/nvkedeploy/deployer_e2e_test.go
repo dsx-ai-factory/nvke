@@ -85,10 +85,12 @@ func TestRegistryToKind(t *testing.T) {
 	fetcher.Policy.PublicKey = *signerKey
 	fetched, err := fetcher.FetchBundles(ctx, selected, os.Stderr)
 	require.NoError(t, err)
+	requireEmptyDir(t, *tempDir)
+	fetchedSeed := fetched[installmanifest.SeedBundle]
+	seedBundle, err := nvkedeploy.UnpackBundle(ctx, string(fetchedSeed.DeploymentTool), fetchedSeed.Archive, filepath.Join(*tempDir, "seed"))
+	require.NoError(t, err)
 	defer func() {
-		for _, bundle := range fetched {
-			require.NoError(t, bundle.Remove())
-		}
+		require.NoError(t, os.RemoveAll(seedBundle.Directory))
 		requireEmptyDir(t, *tempDir)
 	}()
 	kind := engine.New(dockerRunner{}, nil)
@@ -103,7 +105,7 @@ func TestRegistryToKind(t *testing.T) {
 
 	t.Logf("Loading local Docker images %s and %s into %s", *providerImage, *controllerImage, cluster.Name)
 	require.NoError(t, run(ctx, "kind", "load", "docker-image", *providerImage, *controllerImage, "--name", cluster.Name))
-	seed := nvkedeploy.BundleDeployer{BundleDir: fetched[installmanifest.SeedBundle].Directory, Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr}
+	seed := nvkedeploy.BundleDeployer{Bundle: seedBundle, Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr}
 	defer func() {
 		if t.Failed() {
 			_ = run(context.WithoutCancel(ctx), "kubectl", "--kubeconfig", seed.Kubeconfig, "--request-timeout=5s", "get", "pods", "-A")

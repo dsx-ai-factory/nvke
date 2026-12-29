@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package nvkedeploy deploys the NVKE stack from an unpacked bundle on an explicit Kubernetes cluster.
+// Package nvkedeploy unpacks a bundle with its deployment tool and deploys the NVKE stack from it
+// on an explicit Kubernetes cluster.
 package nvkedeploy
 
 import (
@@ -30,18 +31,55 @@ import (
 // requestTimeout bounds each Kubernetes API request.
 const requestTimeout = 30 * time.Second
 
-// BundleDeployer deploys the unpacked Helmfile bundle in BundleDir on the cluster selected by Kubeconfig.
+// helmfileTool is the name of the Helmfile deployment tool. It is the only supported tool.
+const helmfileTool = "helmfile"
+
+// UnpackedBundle is a bundle that its deployment tool unpacked into Directory.
+// Components names what the bundle installs. A Helmfile bundle lists its release names.
+type UnpackedBundle struct {
+	Directory      string
+	DeploymentTool string
+	Components     []string
+}
+
+// UnpackBundle unpacks and checks a bundle archive with the deployment tool that its install manifest names.
+// It creates dir, which must not exist, and removes it when the bundle is rejected.
+func UnpackBundle(ctx context.Context, deploymentTool string, archive []byte, dir string) (UnpackedBundle, error) {
+	switch deploymentTool {
+	case helmfileTool:
+		releases, err := helmfile.Unpack(ctx, archive, dir)
+		if err != nil {
+			return UnpackedBundle{}, err
+		}
+		return UnpackedBundle{Directory: dir, DeploymentTool: deploymentTool, Components: releases}, nil
+	default:
+		return UnpackedBundle{}, unsupportedDeploymentTool(deploymentTool)
+	}
+}
+
+func unsupportedDeploymentTool(name string) error {
+	return fmt.Errorf("unsupported deployment tool %q, expected %q", name, helmfileTool)
+}
+
+// BundleDeployer deploys Bundle with its deployment tool on the cluster selected by Kubeconfig.
 type BundleDeployer struct {
-	BundleDir   string
+	Bundle      UnpackedBundle
 	Kubeconfig  string
 	Diagnostics io.Writer
 }
 
-// Deploy creates the cluster's database Secrets and syncs the bundle with Helmfile.
+// Deploy creates the cluster's database Secrets and syncs the bundle with its deployment tool.
 // A later deploy reuses existing credentials. Deploy masks them in the tool output.
 func (d BundleDeployer) Deploy(ctx context.Context) error {
 	if d.Kubeconfig == "" || d.Diagnostics == nil {
 		return errors.New("bundle deploy requires an explicit kubeconfig and diagnostics")
+	}
+	var syncBundle func(ctx context.Context, directory, kubeconfig string, diagnostics io.Writer) error
+	switch d.Bundle.DeploymentTool {
+	case helmfileTool:
+		syncBundle = helmfile.Sync
+	default:
+		return unsupportedDeploymentTool(d.Bundle.DeploymentTool)
 	}
 	rules := &clientcmd.ClientConfigLoadingRules{ExplicitPath: d.Kubeconfig}
 	kubeconfig, err := rules.Load()
@@ -62,7 +100,7 @@ func (d BundleDeployer) Deploy(ctx context.Context) error {
 		return fmt.Errorf("ensure database Secrets: %w", err)
 	}
 	output := &redactedLines{out: d.Diagnostics}
-	err = helmfile.Sync(ctx, d.BundleDir, d.Kubeconfig, output)
+	err = syncBundle(ctx, d.Bundle.Directory, d.Kubeconfig, output)
 	return errors.Join(err, output.flush())
 }
 

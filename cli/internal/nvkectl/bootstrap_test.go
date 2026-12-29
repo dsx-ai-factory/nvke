@@ -50,7 +50,6 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/clients"
 	"github.com/dsx-ai-factory/nvke/cli/internal/config"
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath/stackconfig"
-	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
 	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile/helmfiletest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy/nvkedeploytest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
@@ -2837,7 +2836,7 @@ func pushSeedBundleOf(t *testing.T, members []helmfiletest.TarMember) (*memory.S
 	t.Helper()
 	store := memory.New()
 	archive := helmfiletest.BundleArchive(t, members...)
-	layer, err := oras.PushBytes(t.Context(), store, helmfile.BundleMediaType, archive)
+	layer, err := oras.PushBytes(t.Context(), store, "application/vnd.nvke.helmfile.v1+gzip", archive)
 	require.NoError(t, err)
 	manifest, err := oras.PackManifest(t.Context(), store, oras.PackManifestVersion1_1, "application/vnd.nvke.install.v1",
 		oras.PackManifestOptions{Layers: []ocispec.Descriptor{layer}})
@@ -2934,6 +2933,34 @@ func TestRunBootstrapSiteRequiresCAPNICoInTheSeedBundleOfANICoSite(t *testing.T)
 	}
 }
 
+func TestRunBootstrapSiteUnpacksBundlesBeforeKind(t *testing.T) {
+	setBootstrapEnv(t)
+	members := helmfiletest.BundleMembers("chart")
+	members[len(members)-1].Data = "changed"
+	store, pin := pushSeedBundleOf(t, members)
+	cosign := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cosign, "cosign"), []byte("#!/bin/sh\nexit 0\n"), 0o700))
+	t.Setenv("PATH", cosign)
+	t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+pin)
+	t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
+	bundles := t.TempDir()
+	t.Setenv("TMPDIR", bundles)
+
+	kind := &recordingRunner{next: fakeBootstrapRunner{}}
+	err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
+		siteSpec:        writeSiteSpec(t, validSiteSpec),
+		bootstrapRunner: kind,
+		lookPath:        runtimeOnPath,
+		openRepository:  func(string) (oras.ReadOnlyTarget, error) { return store, nil },
+	})
+	require.ErrorContains(t, err, "unpack seed bundle")
+	require.ErrorContains(t, err, "chart digest mismatch")
+	require.Empty(t, kind.calls, "Kind ran before the bundles were unpacked")
+	left, err := filepath.Glob(filepath.Join(bundles, "nvke-bundle-*"))
+	require.NoError(t, err)
+	require.Empty(t, left, "a rejected bundle leaves no files")
+}
+
 func TestRunBootstrapSiteChecksTheHostBeforeFetchingBundles(t *testing.T) {
 	_, pin := pushSeedBundle(t)
 	for _, tt := range []struct{ name, missingTool, want string }{
@@ -3018,5 +3045,5 @@ func TestRunBootstrapSiteDeploysTheSeedBundle(t *testing.T) {
 	require.True(t, kind.sawArgs("delete", "cluster"))
 	left, err := filepath.Glob(filepath.Join(bundles, "nvke-bundle-*"))
 	require.NoError(t, err)
-	require.Empty(t, left, "the fetched bundles are removed")
+	require.Empty(t, left, "the unpacked bundles are removed")
 }

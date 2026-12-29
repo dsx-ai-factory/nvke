@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -443,20 +444,23 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// every platform this runs on.
 	cfg.ExtraPortMappings = append(cfg.ExtraPortMappings, bootstrapPortMappings(cweCfg)...)
 
-	// Fetch and verify the bundles before the cluster name is taken and Kind runs.
-	var bundles map[installmanifest.BundleType]installmanifest.FetchedBundle
+	// Fetch, verify and unpack the bundles before the cluster name is taken and Kind runs.
+	var bundles map[installmanifest.BundleType]nvkedeploy.UnpackedBundle
 	if len(selected) > 0 {
-		bundles, err = fetcher.FetchBundles(ctx, selected, os.Stderr)
+		var bundlesDir string
+		bundlesDir, err = os.MkdirTemp("", "nvke-bundle-")
+		if err != nil {
+			return fmt.Errorf("create bundle temporary directory: %w", err)
+		}
+		defer func() {
+			if removeErr := os.RemoveAll(bundlesDir); removeErr != nil {
+				logger.Warn("could not remove the unpacked bundles", "dir", bundlesDir, "err", removeErr)
+			}
+		}()
+		bundles, err = fetchAndUnpackBundles(ctx, fetcher, selected, bundlesDir)
 		if err != nil {
 			return err
 		}
-		defer func() {
-			for bundleType, bundle := range bundles {
-				if removeErr := bundle.Remove(); removeErr != nil {
-					logger.Warn("could not remove the fetched bundle", "bundle", bundleType, "err", removeErr)
-				}
-			}
-		}()
 		if inv.IsNico() && !slices.Contains(bundles[installmanifest.SeedBundle].Components, capnicoComponent) {
 			return fmt.Errorf("the seed bundle has no %q component, which infra.provider %s requires", capnicoComponent, sitespec.ProviderNico)
 		}
@@ -1279,7 +1283,7 @@ func deployAndWaitForCWE(
 	engine *bootstrapengine.Engine,
 	cluster *bootstrapengine.Cluster,
 	cweCfg controllerdeploy.Config,
-	bundles map[installmanifest.BundleType]installmanifest.FetchedBundle,
+	bundles map[installmanifest.BundleType]nvkedeploy.UnpackedBundle,
 	cweRunner controllerdeploy.CommandRunner,
 	logger *slog.Logger,
 ) error {
@@ -1292,7 +1296,7 @@ func deployAndWaitForCWE(
 	cwe := controllerdeploy.New(cweRunner, logger)
 	if seedBundle, ok := bundles[installmanifest.SeedBundle]; ok {
 		logger.Info("deploying the seed bundle onto bootstrap kind cluster", "bootstrap_kind_cluster", cluster.Name)
-		seedNVKEDeployer := nvkedeploy.BundleDeployer{BundleDir: seedBundle.Directory, Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr}
+		seedNVKEDeployer := nvkedeploy.BundleDeployer{Bundle: seedBundle, Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr}
 		if err := seedNVKEDeployer.Deploy(ctx); err != nil {
 			return fmt.Errorf("deploying the seed bundle: %w", err)
 		}
@@ -1434,6 +1438,29 @@ func requireContainerRuntime(lookPath func(string) (string, error)) error {
 			bootstrapengine.RuntimeCLI, err)
 	}
 	return nil
+}
+
+// fetchAndUnpackBundles fetches every bundle in selected and unpacks each one
+// with its deployment tool into its own directory under dir.
+func fetchAndUnpackBundles(
+	ctx context.Context,
+	fetcher installmanifest.BundleFetcher,
+	selected map[installmanifest.BundleType]installmanifest.BundleDescriptor,
+	dir string,
+) (map[installmanifest.BundleType]nvkedeploy.UnpackedBundle, error) {
+	fetched, err := fetcher.FetchBundles(ctx, selected, os.Stderr)
+	if err != nil {
+		return nil, err
+	}
+	bundles := make(map[installmanifest.BundleType]nvkedeploy.UnpackedBundle, len(fetched))
+	for _, bundleType := range slices.Sorted(maps.Keys(fetched)) {
+		bundle := fetched[bundleType]
+		bundles[bundleType], err = nvkedeploy.UnpackBundle(ctx, string(bundle.DeploymentTool), bundle.Archive, filepath.Join(dir, string(bundleType)))
+		if err != nil {
+			return nil, fmt.Errorf("unpack %s bundle: %w", bundleType, err)
+		}
+	}
+	return bundles, nil
 }
 
 // requireBundleTools reports a missing cosign or helmfile before the bundles are fetched.

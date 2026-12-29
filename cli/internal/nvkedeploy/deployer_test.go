@@ -20,13 +20,42 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 
+	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
+	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile/helmfiletest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy/nvkedeploytest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/redact"
 )
 
+func TestUnpackBundleSelectsTheDeploymentTool(t *testing.T) {
+	archive := helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...)
+	for _, tc := range []struct {
+		name, tool string
+		archive    []byte
+		want       string
+	}{
+		{name: "helmfile", tool: "helmfile", archive: archive},
+		{name: "helmfile rejects the archive", tool: "helmfile", archive: []byte("not an archive"), want: "gzip"},
+		{name: "unsupported tool", tool: "argocd", archive: archive, want: `unsupported deployment tool "argocd", expected "helmfile"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "seed")
+			bundle, err := UnpackBundle(t.Context(), tc.tool, tc.archive, dir)
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+				require.NoDirExists(t, dir)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, UnpackedBundle{Directory: dir, DeploymentTool: "helmfile", Components: []string{"postgres"}}, bundle)
+			require.FileExists(t, filepath.Join(dir, helmfile.Entrypoint))
+		})
+	}
+}
+
 func TestDeployRejectsItsInputs(t *testing.T) {
 	empty := filepath.Join(t.TempDir(), "kubeconfig")
 	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	helmfileBundle := UnpackedBundle{DeploymentTool: "helmfile"}
 	for _, tc := range []struct {
 		name     string
 		deployer BundleDeployer
@@ -34,7 +63,8 @@ func TestDeployRejectsItsInputs(t *testing.T) {
 	}{
 		{"no kubeconfig", BundleDeployer{Diagnostics: io.Discard}, "requires an explicit kubeconfig and diagnostics"},
 		{"no diagnostics", BundleDeployer{Kubeconfig: empty}, "requires an explicit kubeconfig and diagnostics"},
-		{"empty kubeconfig", BundleDeployer{Kubeconfig: empty, Diagnostics: io.Discard}, "load stack kubeconfig " + empty},
+		{"unsupported deployment tool", BundleDeployer{Bundle: UnpackedBundle{DeploymentTool: "argocd"}, Kubeconfig: empty, Diagnostics: io.Discard}, `unsupported deployment tool "argocd"`},
+		{"empty kubeconfig", BundleDeployer{Bundle: helmfileBundle, Kubeconfig: empty, Diagnostics: io.Discard}, "load stack kubeconfig " + empty},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.ErrorContains(t, tc.deployer.Deploy(t.Context()), tc.want)
@@ -52,7 +82,7 @@ func TestDeployMasksTheDatabasePasswordInToolOutput(t *testing.T) {
 	require.NoError(t, nvkedeploytest.WriteKubeconfig(kubeconfig, nvkedeploytest.ServeKubernetesAPI(t)))
 	var output bytes.Buffer
 	deployer := BundleDeployer{
-		BundleDir:   t.TempDir(),
+		Bundle:      UnpackedBundle{Directory: t.TempDir(), DeploymentTool: "helmfile"},
 		Kubeconfig:  kubeconfig,
 		Diagnostics: &output,
 	}
