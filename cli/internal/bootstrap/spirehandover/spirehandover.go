@@ -97,6 +97,8 @@ type cluster struct {
 	kubeconfig string
 	kube       kubernetes.Interface
 	dyn        dynamic.Interface
+	// kubectl runs in the SPIRE namespace.
+	kubectl extcmd.Kubectl
 }
 
 type handover struct {
@@ -166,6 +168,9 @@ func newHandover(cfg Config, seed, site *cluster) *handover {
 	if h.runner == nil {
 		h.runner = execRunner{}
 	}
+	for _, c := range []*cluster{seed, site} {
+		c.kubectl = extcmd.Kubectl{Run: h.runner.Run, Kubeconfig: c.kubeconfig, Namespace: cfg.Namespace}
+	}
 	if h.log == nil {
 		h.log = slog.Default()
 	}
@@ -219,13 +224,4 @@ func (h *handover) run(ctx context.Context) error {
 	}
 	h.log.Info("SPIRE handover complete")
 	return nil
-}
-
-// kubectl runs kubectl against c in the SPIRE namespace.
-func (h *handover) kubectl(ctx context.Context, c *cluster, args ...string) (string, error) {
-	out, err := extcmd.Kubectl{Run: h.runner.Run, Kubeconfig: c.kubeconfig}.Command(ctx, append([]string{"-n", h.cfg.Namespace}, args...)...)
-	if err != nil {
-		return out, fmt.Errorf("%s: kubectl %v: %w\n%s", c.name, args, err, out)
-	}
-	return out, nil
 }

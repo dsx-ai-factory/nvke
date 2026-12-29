@@ -1438,7 +1438,7 @@ func TestHelmRetriesChartDownloadServerErrors(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := &fakeRunner{outputs: tc.outputs}
-			_, err := New(runner, nil).helm(context.Background(), "/tmp/kubeconfig",
+			err := New(runner, nil).helm(context.Background(), "/tmp/kubeconfig",
 				"upgrade", "--install", spireCRDsReleaseName, "spire-crds", "--repo", "https://spiffe.github.io/helm-charts-hardened/")
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("helm returned error %v, want error %v", err, tc.wantErr)
@@ -1626,7 +1626,7 @@ func TestHelm_MasksARegisteredCredentialInAnArgument(t *testing.T) {
 	redact.RegisterSecret(fakeValue)
 	runner := &failingHelmRunner{fakeRunner: &fakeRunner{}, failAt: 0}
 
-	_, err := New(runner, nil).helm(context.Background(), "/tmp/kubeconfig",
+	err := New(runner, nil).helm(context.Background(), "/tmp/kubeconfig",
 		"upgrade", "--install", "demo", "chart", "--set", "a=1,db.pw="+fakeValue, "--set-json=x="+fakeValue)
 	if err == nil {
 		t.Fatal("expected helm to fail")

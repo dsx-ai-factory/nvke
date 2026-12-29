@@ -77,6 +77,7 @@ type cluster struct {
 	kubeconfig string
 	kube       kubernetes.Interface
 	dyn        dynamic.Interface
+	kubectl    extcmd.Kubectl
 }
 
 type pivot struct {
@@ -133,6 +134,9 @@ func newPivot(cfg Config, seed, site *cluster) *pivot {
 	if p.runner == nil {
 		p.runner = execRunner{}
 	}
+	for _, c := range []*cluster{seed, site} {
+		c.kubectl = extcmd.Kubectl{Run: p.runner.Run, Kubeconfig: c.kubeconfig}
+	}
 	if p.log == nil {
 		p.log = slog.Default()
 	}
@@ -162,15 +166,6 @@ func (p *pivot) run(ctx context.Context) error {
 	}
 	p.log.Info("pivot complete: the site manages itself")
 	return nil
-}
-
-// kubectl runs kubectl against c.
-func (p *pivot) kubectl(ctx context.Context, c *cluster, args ...string) (string, error) {
-	out, err := extcmd.Kubectl{Run: p.runner.Run, Kubeconfig: c.kubeconfig}.Command(ctx, args...)
-	if err != nil {
-		return out, fmt.Errorf("%s: kubectl %v: %w\n%s", c.name, args, err, out)
-	}
-	return out, nil
 }
 
 // poll calls done every PollInterval until it reports true, returns an error, or timeout passes.

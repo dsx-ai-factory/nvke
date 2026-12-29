@@ -53,7 +53,7 @@ func (e *Engine) dumpCreateFailure(ctx context.Context, cfg Config) {
 		out, err := e.ContainerRuntime().Command(ctx, probe.args...)
 		report.WriteString(out)
 		if err != nil {
-			report.WriteString("\n" + err.Error() + "\n")
+			report.WriteString(err.Error() + "\n")
 		}
 		report.WriteString("\n")
 	}

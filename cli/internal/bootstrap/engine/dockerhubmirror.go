@@ -47,9 +47,8 @@ func (e *Engine) configureDockerHubMirror(ctx context.Context, cfg Config) error
 		dir := "/etc/containerd/certs.d/" + registry
 		// hostsTOML holds no single quote, so the literal is safe.
 		script := fmt.Sprintf("mkdir -p %s && printf '%%s' '%s' > %s/hosts.toml", dir, hostsTOML, dir)
-		out, err := e.ContainerRuntime().Exec(ctx, node, "sh", "-c", script)
-		if err != nil {
-			return fmt.Errorf("configuring the docker.io mirror %s on %s: %w\n%s", cfg.DockerHubMirror, node, err, out)
+		if err := e.ContainerRuntime().Exec(ctx, node, "sh", "-c", script); err != nil {
+			return fmt.Errorf("configuring the docker.io mirror %s on %s: %w", cfg.DockerHubMirror, node, err)
 		}
 	}
 	return nil

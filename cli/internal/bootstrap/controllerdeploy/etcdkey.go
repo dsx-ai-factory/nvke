@@ -6,11 +6,13 @@ package controllerdeploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/etcdkey"
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 )
 
 // EtcdEncryptionKey reads the etcd encryption key the controller holds for clusterID and
@@ -24,9 +26,12 @@ func (e *Engine) EtcdEncryptionKey(
 	clusterID uuid.UUID,
 ) (map[string][]byte, error) {
 	name := etcdkey.SecretName(clusterID)
-	out, err := e.kubectl(kubeconfigPath).Command(ctx,
-		"-n", cweNamespace, "get", "secret", name, "-o", "json")
+	out, err := e.kubectl(kubeconfigPath).In(cweNamespace).GetSecret(ctx, name)
 	if err != nil {
+		var failed *extcmd.Error
+		if errors.As(err, &failed) {
+			err = failed.Err
+		}
 		return nil, fmt.Errorf("controllerdeploy: reading %s/%s: %w", cweNamespace, name, err)
 	}
 

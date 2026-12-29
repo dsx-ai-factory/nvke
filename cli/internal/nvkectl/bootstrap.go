@@ -1521,7 +1521,7 @@ func ensureImageAvailable(
 	image string,
 	logger *slog.Logger,
 ) error {
-	if out, err := engine.ContainerRuntime().InspectImage(ctx, image); err != nil {
+	if err := engine.ContainerRuntime().InspectImage(ctx, image); err != nil {
 		// An absent binary is not a cache miss, and pulling cannot fix it.
 		// requireContainerRuntime catches this before any of it runs; this is
 		// defence in depth for a runtime that leaves PATH mid-bootstrap, and
@@ -1532,13 +1532,13 @@ func ensureImageAvailable(
 				bootstrapengine.RuntimeCLI, err)
 		}
 		if !hasRegistryHost(image) {
-			return missingLocalImageError(image, err, out)
+			return missingLocalImageError(image, err)
 		}
 		logger.Info("image not cached locally; pulling", "image", image, "runtime", bootstrapengine.RuntimeCLI)
-		if out, err := engine.ContainerRuntime().Pull(ctx, image); err != nil {
-			return fmt.Errorf("%s pull %s: %w\n%s\n"+
+		if err := engine.ContainerRuntime().Pull(ctx, image); err != nil {
+			return fmt.Errorf("%w\n"+
 				"if this is an authentication failure, log in to the image's registry "+
-				"(e.g. `%s login nvcr.io`) and re-run", bootstrapengine.RuntimeCLI, image, err, out, bootstrapengine.RuntimeCLI)
+				"(e.g. `%s login nvcr.io`) and re-run", err, bootstrapengine.RuntimeCLI)
 		}
 	}
 	return engine.LoadImage(ctx, cluster.Name, image)
@@ -1565,8 +1565,8 @@ func requireLocalImages(ctx context.Context, engine *bootstrapengine.Engine, ima
 		if hasRegistryHost(image) {
 			continue
 		}
-		if out, err := engine.ContainerRuntime().InspectImage(ctx, image); err != nil {
-			return missingLocalImageError(image, err, out)
+		if err := engine.ContainerRuntime().InspectImage(ctx, image); err != nil {
+			return missingLocalImageError(image, err)
 		}
 	}
 	return nil
@@ -1575,18 +1575,18 @@ func requireLocalImages(ctx context.Context, engine *bootstrapengine.Engine, ima
 // missingLocalImageError names the build command and the flags and variables
 // that replace a local build, and keeps the inspect failure. The profiles image
 // is not one `make -C cli images` builds, and only its own variable sets it.
-func missingLocalImageError(image string, err error, out string) error {
+func missingLocalImageError(image string, err error) error {
 	if image == os.Getenv(controllerdeploy.ProfilesImageEnv) {
-		return fmt.Errorf("the profiles image %s is not in the local image store (%w\n%s) and names no registry to pull it from; "+
+		return fmt.Errorf("the profiles image %s is not in the local image store (%w) and names no registry to pull it from; "+
 			"build it and tag it with something other than latest, or name an image the runtime can pull in %s "+
 			"(for Docker Hub, write docker.io/<org>/<name>)",
-			image, err, strings.TrimSpace(out), controllerdeploy.ProfilesImageEnv)
+			image, err, controllerdeploy.ProfilesImageEnv)
 	}
-	return fmt.Errorf("image %s is not in the local image store (%w\n%s) and names no registry to pull it from; "+
+	return fmt.Errorf("image %s is not in the local image store (%w) and names no registry to pull it from; "+
 		"build it with `make -C cli images`, or name an image the runtime can pull with "+
 		"--nvke-controller-image / --provisioned-provider-image or NVKECTL_NVKE_CONTROLLER_IMAGE / NVKECTL_CAPI_PROVISIONED_IMAGE "+
 		"(for Docker Hub, write docker.io/<org>/<name>)",
-		image, err, strings.TrimSpace(out))
+		image, err)
 }
 
 // dumpSiteSpec prints the loaded, defaulted site spec as YAML so the operator

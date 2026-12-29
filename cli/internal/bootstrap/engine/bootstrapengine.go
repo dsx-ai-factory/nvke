@@ -20,7 +20,6 @@
 package engine
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +27,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -284,9 +284,9 @@ func (e *Engine) Create(ctx context.Context, cfg Config) (*Cluster, error) {
 	}
 
 	e.log.Info("creating bootstrap kind cluster", "bootstrap_kind_cluster", cfg.ClusterName)
-	if out, err := e.kind().CreateCluster(ctx, cluster); err != nil {
+	if err := e.kind().CreateCluster(ctx, cluster); err != nil {
 		e.cleanUpFailedCreate(ctx, cfg)
-		return nil, fmt.Errorf("kind create cluster %s: %w\n%s", cfg.ClusterName, err, out)
+		return nil, err
 	}
 
 	// The mirror is configured before the node pulls an image.
@@ -339,11 +339,7 @@ func (e *Engine) Delete(ctx context.Context, clusterName string) error {
 	}
 
 	e.log.Info("deleting bootstrap kind cluster", "bootstrap_kind_cluster", clusterName)
-	out, err := e.kind().DeleteCluster(ctx, clusterName)
-	if err != nil {
-		return fmt.Errorf("kind delete cluster %s: %w\n%s", clusterName, err, out)
-	}
-	return nil
+	return e.kind().DeleteCluster(ctx, clusterName)
 }
 
 // Exists reports whether a kind cluster named clusterName is currently
@@ -351,22 +347,8 @@ func (e *Engine) Delete(ctx context.Context, clusterName string) error {
 // created it, the same way create/delete/load are, so this only sees clusters
 // created through containerd.
 func (e *Engine) Exists(ctx context.Context, clusterName string) (bool, error) {
-	out, err := e.kind().Clusters(ctx)
-	if err != nil {
-		// kind returns exit code 1 with "No kind clusters found." on stderr
-		// when none exist — that is not a failure of the query itself.
-		if strings.Contains(out, "No kind clusters found") {
-			return false, nil
-		}
-		return false, fmt.Errorf("kind get clusters: %w\n%s", err, out)
-	}
-	scanner := bufio.NewScanner(strings.NewReader(out))
-	for scanner.Scan() {
-		if strings.TrimSpace(scanner.Text()) == clusterName {
-			return true, nil
-		}
-	}
-	return false, nil
+	clusters, err := e.kind().Clusters(ctx)
+	return slices.Contains(clusters, clusterName), err
 }
 
 // Kubeconfig returns the path to a kubeconfig file for clusterName.
@@ -385,10 +367,9 @@ func (e *Engine) Kubeconfig(ctx context.Context, clusterName string) (string, er
 	}
 	path := filepath.Join(dir, "config")
 
-	out, err := e.kind().ExportKubeconfig(ctx, clusterName, path)
-	if err != nil {
+	if err := e.kind().ExportKubeconfig(ctx, clusterName, path); err != nil {
 		_ = os.RemoveAll(dir)
-		return "", fmt.Errorf("kind export kubeconfig %s: %w\n%s", clusterName, err, out)
+		return "", err
 	}
 	return path, nil
 }
@@ -422,9 +403,8 @@ func (e *Engine) LoadImage(ctx context.Context, clusterName, image string) error
 	}
 	defer cleanup()
 
-	out, err := e.kind().LoadImageArchive(ctx, clusterName, archivePath)
-	if err != nil {
-		return fmt.Errorf("kind load image-archive %s into %s: %w\n%s", image, clusterName, err, out)
+	if err := e.kind().LoadImageArchive(ctx, clusterName, archivePath); err != nil {
+		return fmt.Errorf("loading %s into %s: %w", image, clusterName, err)
 	}
 	return nil
 }
@@ -449,9 +429,9 @@ func saveImageArchive(ctx context.Context, containers extcmd.ContainerRuntime, l
 	cleanup = func() { _ = os.Remove(archivePath) }
 
 	archive := extcmd.ImageArchive{Path: archivePath, Images: names, AllPlatforms: allPlatforms}
-	if out, err := containers.Save(ctx, archive); err != nil {
+	if err := containers.Save(ctx, archive); err != nil {
 		cleanup()
-		return "", nil, fmt.Errorf("%s save %s: %w\n%s", containers.Program, image, err, out)
+		return "", nil, err
 	}
 	return archivePath, cleanup, nil
 }
@@ -500,14 +480,14 @@ func flattenToHostPlatform(ctx context.Context, containers extcmd.ContainerRunti
 	// digests, so this only fetches the small manifest JSON, not the image
 	// again -- which the following tag can then find.
 	digestRef := repo + "@" + manifest
-	if out, err := containers.Pull(ctx, digestRef); err != nil {
-		return fmt.Errorf("%s pull %s: %w\n%s", containers.Program, digestRef, err, out)
+	if err := containers.Pull(ctx, digestRef); err != nil {
+		return err
 	}
 
 	// Retag image itself, not a new name: the node must end up holding the
 	// reference the pod spec asks for.
-	if out, err := containers.Tag(ctx, digestRef, image); err != nil {
-		return fmt.Errorf("%s tag %s %s: %w\n%s", containers.Program, digestRef, image, err, out)
+	if err := containers.Tag(ctx, digestRef, image); err != nil {
+		return err
 	}
 	return nil
 }
@@ -533,8 +513,8 @@ func prepareDigestRef(ctx context.Context, containers extcmd.ContainerRuntime, l
 	if target != manifest {
 		log.Info("pulling every platform of the pinned image index; kind imports them all",
 			"image", image, "index", target)
-		if out, err := containers.PullAllPlatforms(ctx, image); err != nil {
-			return false, nil, fmt.Errorf("%s pull --all-platforms %s: %w\n%s", containers.Program, image, err, out)
+		if err := containers.PullAllPlatforms(ctx, image); err != nil {
+			return false, nil, err
 		}
 		allPlatforms = true
 	}
@@ -545,8 +525,8 @@ func prepareDigestRef(ctx context.Context, containers extcmd.ContainerRuntime, l
 	// creating the container fails with "failed to check if this is a
 	// checkpoint image". A tagged name always sorts first.
 	log.Info("tagging the digest-pinned image so the node can resolve it", "image", image, "tag", tag)
-	if out, err := containers.Tag(ctx, image, tag); err != nil {
-		return false, nil, fmt.Errorf("%s tag %s %s: %w\n%s", containers.Program, image, tag, err, out)
+	if err := containers.Tag(ctx, image, tag); err != nil {
+		return false, nil, err
 	}
 	return allPlatforms, []string{image, tag}, nil
 }
@@ -557,7 +537,7 @@ func prepareDigestRef(ctx context.Context, containers extcmd.ContainerRuntime, l
 func inspectTargetAndManifest(ctx context.Context, containers extcmd.ContainerRuntime, image string) (target, manifest string, err error) {
 	out, err := containers.InspectNativeImage(ctx, image, "{{.Image.Target.Digest}} {{.ManifestDesc.Digest}}")
 	if err != nil {
-		return "", "", fmt.Errorf("%s image inspect %s: %w\n%s", containers.Program, image, err, out)
+		return "", "", err
 	}
 	// One line per store entry matching image, all the same pair.
 	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")

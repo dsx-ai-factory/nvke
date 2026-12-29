@@ -338,9 +338,9 @@ func findManager(d providers.Provider, deployments []deployment) (deployment, bo
 // least one version. A CRD that exists but is terminating, or has no served
 // version, is not usable and is left out.
 func establishedCRDs(ctx context.Context, r Runner, kubeconfig string) (map[string]bool, error) {
-	out, err := extcmd.Kubectl{Run: r.Run, Kubeconfig: kubeconfig}.Command(ctx, "get", "crd", "-o", "json")
+	out, err := extcmd.Kubectl{Run: r.Run, Kubeconfig: kubeconfig}.ListCRDs(ctx)
 	if err != nil {
-		return nil, clusterError("listing CRDs", out, err)
+		return nil, clusterError("listing CRDs", err)
 	}
 
 	var list struct {
@@ -391,10 +391,9 @@ func establishedCRDs(ctx context.Context, r Runner, kubeconfig string) (map[stri
 // app.kubernetes.io/name label, which is the set the providers' managers are
 // drawn from.
 func managerDeployments(ctx context.Context, r Runner, kubeconfig string) ([]deployment, error) {
-	out, err := extcmd.Kubectl{Run: r.Run, Kubeconfig: kubeconfig}.Command(ctx,
-		"get", "deployments", "--all-namespaces", "-l", "app.kubernetes.io/name", "-o", "json")
+	out, err := extcmd.Kubectl{Run: r.Run, Kubeconfig: kubeconfig}.ListDeploymentsWithLabel(ctx, "app.kubernetes.io/name")
 	if err != nil {
-		return nil, clusterError("listing manager deployments", out, err)
+		return nil, clusterError("listing manager deployments", err)
 	}
 
 	var list struct {
@@ -466,27 +465,26 @@ func managerDeployments(ctx context.Context, r Runner, kubeconfig string) ([]dep
 // secretPresent reports whether the named Secret exists. --ignore-not-found
 // makes absence an empty success, so any error is a real failure to look.
 func secretPresent(ctx context.Context, r Runner, kubeconfig, namespace, name string) (bool, error) {
-	out, err := extcmd.Kubectl{Run: r.Run, Kubeconfig: kubeconfig}.Command(ctx,
-		"-n", namespace, "get", "secret", name, "--ignore-not-found", "-o", "name")
+	present, err := extcmd.Kubectl{Run: r.Run, Kubeconfig: kubeconfig, Namespace: namespace}.SecretExists(ctx, name)
 	if err != nil {
-		return false, firstLine(out)
+		return false, firstLine(extcmd.OutputOf(err))
 	}
-	return strings.TrimSpace(out) != "", nil
+	return present, nil
 }
 
 // clusterError turns a failed kubectl call into something that names the
 // restriction rather than the symptom. A kubeconfig scoped to one namespace
 // cannot list cluster-scoped resources, and that reads nothing like an outage.
-func clusterError(what, out string, err error) error {
-	lower := strings.ToLower(out)
+func clusterError(what string, err error) error {
+	lower := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(lower, "forbidden"):
 		return fmt.Errorf("%s: the site kubeconfig may not list CRDs and Deployments cluster-wide, "+
-			"which this command needs: %w\n%s", what, err, strings.TrimSpace(out))
+			"which this command needs: %w", what, err)
 	case strings.Contains(lower, "executable file not found"):
 		return fmt.Errorf("%s: kubectl was not found on PATH; nvkectl needs it to read the management cluster: %w", what, err)
 	default:
-		return fmt.Errorf("%s: %w\n%s", what, err, strings.TrimSpace(out))
+		return fmt.Errorf("%s: %w", what, err)
 	}
 }
 
