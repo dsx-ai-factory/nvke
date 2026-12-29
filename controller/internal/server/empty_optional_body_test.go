@@ -48,7 +48,7 @@ func TestEmptyOptionalBodyReachesTheHandler(t *testing.T) {
 				Conditions: db.NodeConditions{Adopted: db.Condition{Status: db.ConditionStatusTrue}},
 			}, nil).Maybe()
 
-			srv, err := server.NewServer(config.Config{ProfilesDir: "./profiles"},
+			srv, err := server.NewServer(config.Config{},
 				slog.New(slog.DiscardHandler), mockDB, nil, nil, nil)
 			require.NoError(t, err)
 

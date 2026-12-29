@@ -943,7 +943,6 @@ func newTestServerWithValidator(t *testing.T, mockDB *testutil.MockDB) http.Hand
 
 	cfg := config.Config{
 		ManagedByK8sPlatform: false,
-		ProfilesDir:          "./profiles",
 	}
 
 	srv, err := server.NewServer(cfg, logger, mockDB, nil, nil, nil)

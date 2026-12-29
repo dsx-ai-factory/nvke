@@ -92,7 +92,7 @@ func TestUpdateNodePoolMaxSurge(t *testing.T) {
 				call.ReturnArguments = mock.Arguments{n, nil}
 			}).Return(db.NodePool{}, nil)
 
-			srv, err := server.NewServer(config.Config{ProfilesDir: "./profiles"},
+			srv, err := server.NewServer(config.Config{},
 				slog.New(slog.DiscardHandler), mockDB, nil, nil, nil)
 			require.NoError(t, err)
 

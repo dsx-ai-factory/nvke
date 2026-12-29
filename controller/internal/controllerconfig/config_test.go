@@ -109,7 +109,6 @@ cniImageRegistry: ""
 installCNIAfterInit: false
 allowLegacyCalicoClusterCreation: true
 nicoControllersEnabled: true
-profilesDir: ./profiles
 tenantAccessEnabled: false
 nodeAgent:
   spireAttestationMethod: dsxImds
@@ -310,6 +309,11 @@ func TestLoadRejectsUnknownFields(t *testing.T) {
 		yaml    string
 		wantErr string
 	}{
+		{
+			name:    "retired profiles directory",
+			yaml:    minimalConfig + "\nprofilesDir: /profiles\n",
+			wantErr: `unknown field "profilesDir"`,
+		},
 		{
 			name:    "unknown top-level field",
 			yaml:    minimalConfig + "\nmetricsListenAdress: \"typo\"\n",

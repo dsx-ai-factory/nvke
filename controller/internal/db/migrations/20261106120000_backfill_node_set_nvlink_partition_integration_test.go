@@ -107,6 +107,6 @@ func newMigratedDatabase(ctx context.Context, t *testing.T) *bun.DB {
 		_, _ = cleanup.ExecContext(context.Background(), fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", name))
 	})
 
-	require.NoError(t, Migrate(ctx, bunDB, ""))
+	require.NoError(t, Migrate(ctx, bunDB))
 	return bunDB
 }

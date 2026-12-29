@@ -56,7 +56,6 @@ nicoControllersEnabled: false
 bootstrapControllersEnabled: false
 kubeletServingCSRApprovalEnabled: false
 clusterApiControlPlaneEnabled: false
-profilesDir: test/fixtures/profiles
 tenantAccessEnabled: false
 nodeAgent:
   updateMethod: ""

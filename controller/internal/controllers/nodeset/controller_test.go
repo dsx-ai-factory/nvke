@@ -6,8 +6,6 @@ package nodeset_test
 import (
 	"context"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
@@ -25,17 +23,6 @@ import (
 	"github.com/dsx-ai-factory/nvke/controller/internal/testutil"
 )
 
-// setupProfilesDir creates a temp dir with a configProfiles entry so
-// isConfigProfileDeprecated returns false for the test profile name.
-func setupProfilesDir(t *testing.T, configProfile string) string {
-	t.Helper()
-	dir := t.TempDir()
-	configPath := filepath.Join(dir, "configProfiles", configProfile+".yaml")
-	require.NoError(t, os.MkdirAll(filepath.Dir(configPath), 0o755))
-	require.NoError(t, os.WriteFile(configPath, []byte(""), 0o644))
-	return dir
-}
-
 func TestUnit_Reconcile(t *testing.T) {
 	t.Parallel()
 
@@ -44,7 +31,6 @@ func TestUnit_Reconcile(t *testing.T) {
 	nodePoolID := uuid.New()
 	nodeSetID := uuid.New()
 	instanceTypeID := uuid.New()
-	configProfile := "test-config-profile"
 
 	baseNodePool := db.NodePool{
 		ID:                    nodePoolID,
@@ -462,7 +448,6 @@ func TestUnit_Reconcile(t *testing.T) {
 			mockDB := &testutil.MockDB{}
 			mockTx := &testutil.MockTx{}
 			params.setup(mockDB, mockTx, params.nodeSet)
-			params.cfg.ProfilesDir = setupProfilesDir(t, configProfile)
 			controller := nodeset.NewController(params.cfg, slog.Default(), dbwrapper.New(mockDB, slog.Default()))
 
 			result, err := controller.Reconcile(ctx, dbreconcile.NodeSetKey(params.nodeSet.ID))

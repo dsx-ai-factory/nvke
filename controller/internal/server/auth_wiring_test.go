@@ -70,7 +70,6 @@ func newEnforcingTestServer(t *testing.T) http.Handler {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	cfg := config.Config{
 		ManagedByK8sPlatform: false,
-		ProfilesDir:          "./profiles",
 	}
 
 	verifier, err := auth.NewVerifier(testAuthConfig(), map[string]auth.KeySource{"test-kubernetes": stubKeySource{}})
@@ -119,7 +118,6 @@ func newPermissiveTestServer(t *testing.T) (http.Handler, *decisions) {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError}))
 	cfg := config.Config{
 		ManagedByK8sPlatform: false,
-		ProfilesDir:          "./profiles",
 	}
 
 	verifier, err := auth.NewVerifier(testAuthConfig(), map[string]auth.KeySource{"test-kubernetes": stubKeySource{}})
@@ -280,7 +278,6 @@ func TestDisabledServerLogsTheManagedByRejection(t *testing.T) {
 
 	cfg := config.Config{
 		ManagedByK8sPlatform: true,
-		ProfilesDir:          "./profiles",
 	}
 	mockDB := &testutil.MockDB{}
 	// nil authenticator: authentication is absent from the chain entirely.

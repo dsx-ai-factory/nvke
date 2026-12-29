@@ -37,9 +37,6 @@ ARG GIT_VERSION=""
 WORKDIR /workspace/controller
 RUN echo "BUILD_VERSION=${BUILD_VERSION} GIT_VERSION=${GIT_VERSION} TARGETOS=${TARGETOS} TARGETARCH=${TARGETARCH}"
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} BUILD_VERSION=${BUILD_VERSION} GIT_VERSION=${GIT_VERSION} make build
-# The runtime image has no shell to run mkdir in, so the empty mount point for
-# operator-supplied profiles is made here and copied across.
-RUN mkdir -p /out/profiles
 # The SPIFFE JWT exec-auth plugin is third-party code, built here from the
 # version pinned by the `tool` directive in controller/go.mod (hash-verified in
 # go.sum, bumped by Dependabot's gomod ecosystem) rather than copied from the
@@ -61,10 +58,6 @@ FROM ${RUNTIME_IMAGE}
 WORKDIR /
 COPY --from=builder /workspace/controller/bin/controller /usr/local/bin/controller
 COPY --from=builder /out/k8s-spiffe-workload-jwt-exec-auth /opt/spiffe/bin/k8s-spiffe-workload-jwt-exec-auth
-
-# OS/config profiles are operator-supplied at runtime (profilesDir), not baked
-# into the image.
-COPY --from=builder /out/profiles /profiles
 
 # Include both the project license and generated dependency notices.
 COPY LICENSE NOTICE /licenses/

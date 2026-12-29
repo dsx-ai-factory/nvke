@@ -35,7 +35,7 @@ func listClusters(t *testing.T, mode authn.Mode, role string) (*httptest.Respons
 	}
 	mockDB := &testutil.MockDB{}
 	mockDB.On("ListClusters", mock.Anything, mock.Anything).Return([]db.Cluster{{Name: "c1"}}, nil).Maybe()
-	srv, err := server.NewServer(config.Config{ProfilesDir: "./profiles"}, logger, mockDB, nil, nil, nil, opts...)
+	srv, err := server.NewServer(config.Config{}, logger, mockDB, nil, nil, nil, opts...)
 	require.NoError(t, err)
 
 	w := httptest.NewRecorder()

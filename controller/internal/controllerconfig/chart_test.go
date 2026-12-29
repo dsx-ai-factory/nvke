@@ -348,7 +348,6 @@ func TestLoadStartupConfig(t *testing.T) {
 		require.NotNil(t, file)
 		require.Equal(t, "debug", cfg.LogLevel, "from the environment")
 		require.Equal(t, "localhost:7233", cfg.TemporalHostPort, "from the file")
-		require.Equal(t, file.ProfilesDir, cfg.ProfilesDir)
 	})
 
 	t.Run("older config without kubeVip uses defaults", func(t *testing.T) {
@@ -409,7 +408,6 @@ func TestLoadStartupConfig(t *testing.T) {
 var localOnly = map[string]string{
 	"metricsListenAddress":       "a host-local controller keeps metrics on the loopback",
 	"nicoControllersEnabled":     "host-local runs do not install CAPNICo, so the NICo controllers stay off",
-	"profilesDir":                "host-local runs use the fixture profiles",
 	"spire.serverPort":           "the local SPIRE server port-forward, not the site's NodePort",
 	"spire.spiffeEndpointSocket": "the socket the local SPIRE agent opens, not the CSI driver's",
 	"temporal.hostPort":          "the local Temporal dev server",

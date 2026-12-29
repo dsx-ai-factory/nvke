@@ -220,9 +220,6 @@ type Config struct {
 	// subnet-based NICo pools use the static Forge peer ASN.
 	KubeVipFMDSEndpoint string `env:"KUBE_VIP_FMDS_ENDPOINT"`
 
-	// ProfilesDir is the directory from which to read configProfiles
-	ProfilesDir string `controllerconfig:"profilesDir"`
-
 	// SupportedInfraProviders is the list of provider payload keys this controller
 	// deployment advertises for cluster specs.
 	SupportedInfraProviders []string `controllerconfig:"supportedInfraProviders"`

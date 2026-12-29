@@ -123,17 +123,12 @@ func StartControllerWorkerBinary(t testing.TB, cfg ControllerWorkerBinaryConfig)
 	require.NotEmpty(t, cfg.DBConnectionString)
 	require.NotEmpty(t, cfg.KubeconfigPath)
 	require.NotEmpty(t, cfg.NodeAgent.Port)
-	// Config profiles come from the sanitized fixtures tree; runbooks are embedded.
-	profilesDir := filepath.Join(RepoRoot(t), "test", "fixtures", "profiles")
-	_, err := os.Stat(filepath.Join(profilesDir, "configProfiles"))
-	require.NoError(t, err, "expected fixture config profiles under %s", profilesDir)
 
 	settings, err := controllerconfig.Load(filepath.Join(RepoRoot(t), "hack", "local-controller-config.yaml"))
 	require.NoError(t, err)
 	settings.Temporal.HostPort = cfg.TemporalHostPort
 	settings.Temporal.Namespace = cfg.Namespace
 	settings.Temporal.TaskQueue = cfg.TaskQueue
-	settings.ProfilesDir = profilesDir
 	settings.Spire.SpiffeEnabled = false
 	settings.Teleport.Enabled = false
 	encoded, err := yaml.Marshal(settings)
