@@ -1,15 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package redact masks credentials in text, files and log records that nvkectl
-// prints, saves or exports.
+// Package redact masks credentials in text, output streams, files and log records
+// that nvkectl prints, saves or exports.
 //
 // Credentials are registered as the process generates them, so every caller
 // masks the same values even when they are in different engines.
 package redact
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -18,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Placeholder replaces a credential wherever it would otherwise be printed or saved.
@@ -64,6 +67,63 @@ func Text(text string) string {
 		text = strings.ReplaceAll(text, v, Placeholder)
 	}
 	return connectionURLPassword.ReplaceAllString(text, "${1}"+Placeholder+"${2}")
+}
+
+// LineWriter writes each complete line to out with credentials masked.
+// It holds an unfinished line, so a credential split across two writes is masked too.
+type LineWriter struct {
+	mu         sync.Mutex
+	out        io.Writer
+	unfinished []byte
+}
+
+// NewLineWriter returns a LineWriter that writes to out.
+func NewLineWriter(out io.Writer) *LineWriter {
+	return &LineWriter{out: out}
+}
+
+// Write masks and writes the complete lines of p. It holds the rest for the next Write or Flush.
+func (w *LineWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.unfinished = append(w.unfinished, p...)
+	end := bytes.LastIndexByte(w.unfinished, '\n') + 1
+	if end == 0 {
+		return len(p), nil
+	}
+	lines := Text(string(w.unfinished[:end]))
+	w.unfinished = append(w.unfinished[:0], w.unfinished[end:]...)
+	_, err := io.WriteString(w.out, lines)
+	return len(p), err
+}
+
+// flushWait bounds the write of the unfinished line.
+const flushWait = time.Second
+
+// Flush writes the unfinished line. It writes nothing while out still blocks a Write,
+// and fails when out does not take the line within flushWait.
+func (w *LineWriter) Flush() error {
+	if !w.mu.TryLock() {
+		return nil
+	}
+	if len(w.unfinished) == 0 {
+		w.mu.Unlock()
+		return nil
+	}
+	line := Text(string(w.unfinished))
+	w.unfinished = nil
+	written := make(chan error, 1)
+	go func() {
+		defer w.mu.Unlock()
+		_, err := io.WriteString(w.out, line)
+		written <- err
+	}()
+	select {
+	case err := <-written:
+		return err
+	case <-time.After(flushWait):
+		return fmt.Errorf("write of the last output line did not finish within %s", flushWait)
+	}
 }
 
 // Tree rewrites, in place, every file under dir that holds a credential.

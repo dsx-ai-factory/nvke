@@ -28,13 +28,15 @@ func TestUnpack(t *testing.T) {
 	members[1].Data += "    values: [values/spire.yaml, values/spire.yaml]\n"
 	members = append(members, helmfiletest.TarMember{Name: "values/spire.yaml", Data: "id: \"spiffe://{{ .TrustDomain }}\"\n", Type: tar.TypeReg})
 	dir := filepath.Join(t.TempDir(), "bundle")
-	require.NoError(t, helmfile.Unpack(t.Context(), helmfiletest.BundleArchive(t, members...), dir))
+	releases, err := helmfile.Unpack(t.Context(), helmfiletest.BundleArchive(t, members...), dir)
+	require.NoError(t, err)
+	require.Equal(t, []string{"postgres"}, releases)
 	require.FileExists(t, filepath.Join(dir, helmfile.Entrypoint))
 	chart, err := os.ReadFile(filepath.Join(dir, "charts", "postgres.tgz"))
 	require.NoError(t, err)
 	require.Equal(t, "chart", string(chart))
 
-	err = helmfile.Unpack(t.Context(), helmfiletest.BundleArchive(t, members...), dir)
+	_, err = helmfile.Unpack(t.Context(), helmfiletest.BundleArchive(t, members...), dir)
 	require.ErrorIs(t, err, os.ErrExist)
 	require.FileExists(t, filepath.Join(dir, helmfile.Entrypoint), "a rejected call must keep a directory it did not create")
 }
@@ -112,7 +114,8 @@ func TestUnpackRejects(t *testing.T) {
 				archive = helmfiletest.BundleArchive(t, tc.members(helmfiletest.BundleMembers("chart"))...)
 			}
 			dir := filepath.Join(t.TempDir(), "bundle")
-			require.ErrorContains(t, helmfile.Unpack(t.Context(), archive, dir), tc.want)
+			_, err := helmfile.Unpack(t.Context(), archive, dir)
+			require.ErrorContains(t, err, tc.want)
 			require.NoDirExists(t, dir)
 		})
 	}

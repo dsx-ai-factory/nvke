@@ -24,8 +24,6 @@ import (
 )
 
 const (
-	// BundleMediaType is the OCI layer media type of a Helmfile bundle archive.
-	BundleMediaType = "application/vnd.nvke.helmfile.v1+gzip"
 	// Entrypoint is the file at the root of a bundle that lists its Helm releases.
 	Entrypoint = "helmfile.yaml"
 
@@ -44,13 +42,13 @@ var (
 // It also matches secretref+.
 const valsReference = "ref+"
 
-// Unpack extracts a gzip-compressed Helmfile bundle archive into the new private directory dir.
+// Unpack extracts a gzip-compressed Helmfile bundle archive into the new private directory dir and returns the name of each release.
 // It accepts only the bundle layout and a helmfile.yaml without templates or vals references.
 // Every chart must match charts.sha256. Every chart and every values file must be used by a release.
 // dir must not exist. Unpack removes it when the bundle is rejected.
-func Unpack(ctx context.Context, archive []byte, dir string) (err error) {
+func Unpack(ctx context.Context, archive []byte, dir string) (releases []string, err error) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		return err
+		return nil, err
 	}
 	defer func() {
 		if err != nil {
@@ -58,13 +56,19 @@ func Unpack(ctx context.Context, archive []byte, dir string) (err error) {
 		}
 	}()
 	if err := extract(ctx, archive, dir); err != nil {
-		return err
+		return nil, err
 	}
 	config, err := readHelmfileConfig(ctx, dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return verifyCharts(ctx, dir, config)
+	if err := verifyCharts(ctx, dir, config); err != nil {
+		return nil, err
+	}
+	for _, release := range config.Releases {
+		releases = append(releases, release.Name)
+	}
+	return releases, nil
 }
 
 func extract(ctx context.Context, archive []byte, dir string) error {

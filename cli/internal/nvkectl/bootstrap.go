@@ -10,12 +10,14 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,6 +40,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath"
 	"github.com/dsx-ai-factory/nvke/cli/internal/envalias"
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
 )
 
@@ -120,9 +123,7 @@ type bootstrapSiteOptions struct {
 	// client built from the cluster's kubeconfig; tests replace it.
 	untaintControlPlane func(ctx context.Context, kubeconfigPath string, logger *slog.Logger) ([]string, error)
 
-	// lookPath resolves the container runtime binary. Nil uses exec.LookPath;
-	// tests substitute it so they do not require a real nerdctl installation,
-	// the same seam bootstrapRunner and cweRunner provide for the commands.
+	// lookPath finds the host binaries the command requires. Nil uses exec.LookPath; tests replace it.
 	lookPath func(string) (string, error)
 
 	// dialContext is how the pre-create probe reaches each site spec host.
@@ -278,7 +279,10 @@ const (
 	bundleSignerKeyEnv       = "NVKECTL_BUNDLE_SIGNER_KEY" // Path of the Cosign public key.
 )
 
-// selectedBundles returns the bundles that the bundle variables name.
+// capnicoComponent is the seed bundle component that installs CAPNICo, the NICo infrastructure provider.
+const capnicoComponent = "capnico"
+
+// selectedBundles returns the bundles that the bundle variables name. A non-empty selection holds the seed bundle.
 // It is a placeholder until nvkectl reads an install manifest. The variables are subject to change.
 func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
 	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{}
@@ -298,6 +302,9 @@ func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDes
 			return nil, fmt.Errorf("%s must be <registry>/<repository>@sha256:<digest>, got %q", bundle.variable, value)
 		}
 		selected[bundle.bundleType] = installmanifest.BundleDescriptor{Repository: repository, Digest: pin, DeploymentTool: installmanifest.Helmfile}
+	}
+	if _, ok := selected[installmanifest.SeedBundle]; len(selected) > 0 && !ok {
+		return nil, fmt.Errorf("%s must be set: the seed bundle bootstraps the cluster", seedBundleEnv)
 	}
 	if len(selected) > 0 && os.Getenv(bundleSignerKeyEnv) == "" {
 		return nil, fmt.Errorf("%s must name the Cosign public key that signed the bundles", bundleSignerKeyEnv)
@@ -398,13 +405,6 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		return nil
 	}
 
-	// Fetch and verify the bundles before the cluster name is taken and Kind runs.
-	if len(selected) > 0 {
-		return fetcher.WithFetchedBundles(ctx, selected, os.Stderr, func(map[installmanifest.BundleType]installmanifest.FetchedBundle) error {
-			return errors.New("the bundles are verified; bootstrapping a site from bundles is not implemented")
-		})
-	}
-
 	// Before anything is stood up: the whole command runs on
 	// nerdctl/containerd, and the first thing to reach for it is kind, which
 	// execs it internally. That failure surfaces as kind's own "failed to list
@@ -412,6 +412,11 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// error can say what is actually wrong.
 	if err := requireContainerRuntime(opts.lookPath); err != nil {
 		return err
+	}
+	if _, ok := selected[installmanifest.SeedBundle]; ok {
+		if err := requireBundleTools(opts.lookPath); err != nil {
+			return err
+		}
 	}
 
 	// Step 2: stand up the ephemeral bootstrap Kind cluster the controller will run on.
@@ -437,6 +442,28 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// own address, because that address is not routable from the host on
 	// every platform this runs on.
 	cfg.ExtraPortMappings = append(cfg.ExtraPortMappings, bootstrapPortMappings(cweCfg)...)
+
+	// Fetch, verify and unpack the bundles before the cluster name is taken and Kind runs.
+	var bundles map[installmanifest.BundleType]nvkedeploy.UnpackedBundle
+	if len(selected) > 0 {
+		var bundlesDir string
+		bundlesDir, err = os.MkdirTemp("", "nvke-bundle-")
+		if err != nil {
+			return fmt.Errorf("create bundle temporary directory: %w", err)
+		}
+		defer func() {
+			if removeErr := os.RemoveAll(bundlesDir); removeErr != nil {
+				logger.Warn("could not remove the unpacked bundles", "dir", bundlesDir, "err", removeErr)
+			}
+		}()
+		bundles, err = fetchAndUnpackBundles(ctx, fetcher, selected, bundlesDir)
+		if err != nil {
+			return err
+		}
+		if inv.IsNico() && !slices.Contains(bundles[installmanifest.SeedBundle].Components, capnicoComponent) {
+			return fmt.Errorf("the seed bundle has no %q component, which infra.provider %s requires", capnicoComponent, sitespec.ProviderNico)
+		}
+	}
 
 	engine := bootstrapengine.New(opts.bootstrapRunner, logger)
 
@@ -579,7 +606,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// cluster and wait for the controller to report healthy on /readyz before going any
 	// further — there is nothing to dispatch a workflow to otherwise.
 	ctx = phases.enter(phaseEngineDeploy, nil)
-	if err := deployAndWaitForCWE(ctx, engine, cluster, cweCfg, opts.cweRunner, logger); err != nil {
+	if err := deployAndWaitForCWE(ctx, engine, cluster, cweCfg, bundles, opts.cweRunner, logger); err != nil {
 		return err
 	}
 
@@ -1239,7 +1266,7 @@ func cweDeployConfig(inv *sitespec.SiteSpec, clusterName string, disableMTLS boo
 // deployAndWaitForCWE installs Postgres, Temporal, SPIRE, Cluster API, and the controller onto cluster
 // and polls the controller's /readyz until it reports healthy or a bounded timeout
 // elapses. What to install is decided by cweDeployConfig; this only carries it
-// out.
+// out. With a seed bundle in bundles, it deploys the bundle instead.
 //
 // The controller and provisioned-provider images are loaded into the kind cluster
 // from the host's image store (Engine.LoadImage) rather than pulled from
@@ -1255,6 +1282,7 @@ func deployAndWaitForCWE(
 	engine *bootstrapengine.Engine,
 	cluster *bootstrapengine.Cluster,
 	cweCfg controllerdeploy.Config,
+	bundles map[installmanifest.BundleType]nvkedeploy.UnpackedBundle,
 	cweRunner controllerdeploy.CommandRunner,
 	logger *slog.Logger,
 ) error {
@@ -1265,9 +1293,17 @@ func deployAndWaitForCWE(
 	}
 
 	cwe := controllerdeploy.New(cweRunner, logger)
-	logger.Info("deploying the controller onto bootstrap kind cluster", "bootstrap_kind_cluster", cluster.Name, "image", cweCfg.CWEImage)
-	if err := cwe.Deploy(ctx, cluster.KubeconfigPath, cweCfg); err != nil {
-		return fmt.Errorf("deploying the controller: %w", err)
+	if seedBundle, ok := bundles[installmanifest.SeedBundle]; ok {
+		logger.Info("deploying the seed bundle onto bootstrap kind cluster", "bootstrap_kind_cluster", cluster.Name)
+		seedNVKEDeployer := nvkedeploy.BundleDeployer{Bundle: seedBundle, Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr}
+		if err := seedNVKEDeployer.Deploy(ctx); err != nil {
+			return fmt.Errorf("deploying the seed bundle: %w", err)
+		}
+	} else {
+		logger.Info("deploying the controller onto bootstrap kind cluster", "bootstrap_kind_cluster", cluster.Name, "image", cweCfg.CWEImage)
+		if err := cwe.Deploy(ctx, cluster.KubeconfigPath, cweCfg); err != nil {
+			return fmt.Errorf("deploying the controller: %w", err)
+		}
 	}
 
 	logger.Info("waiting for the controller to report healthy", "timeout", cweCfg.ReadyTimeout)
@@ -1399,6 +1435,46 @@ func requireContainerRuntime(lookPath func(string) (string, error)) error {
 		return fmt.Errorf("%s is required to bootstrap a site but was not found on PATH: %w\n"+
 			"the bootstrap cluster runs on nerdctl/containerd; Docker is not supported",
 			bootstrapengine.RuntimeCLI, err)
+	}
+	return nil
+}
+
+// fetchAndUnpackBundles fetches every bundle in selected and unpacks each one
+// with its deployment tool into its own directory under dir.
+func fetchAndUnpackBundles(
+	ctx context.Context,
+	fetcher installmanifest.BundleFetcher,
+	selected map[installmanifest.BundleType]installmanifest.BundleDescriptor,
+	dir string,
+) (map[installmanifest.BundleType]nvkedeploy.UnpackedBundle, error) {
+	fetched, err := fetcher.FetchBundles(ctx, selected, os.Stderr)
+	if err != nil {
+		return nil, err
+	}
+	bundles := make(map[installmanifest.BundleType]nvkedeploy.UnpackedBundle, len(fetched))
+	for _, bundleType := range slices.Sorted(maps.Keys(fetched)) {
+		bundle := fetched[bundleType]
+		unpackDir := filepath.Join(dir, string(bundleType))
+		bundles[bundleType], err = nvkedeploy.UnpackBundle(ctx, string(bundleType), string(bundle.DeploymentTool), bundle.Archive, unpackDir)
+		if err != nil {
+			return nil, fmt.Errorf("unpack %s bundle %s: %w", bundleType, selected[bundleType].Digest, err)
+		}
+	}
+	return bundles, nil
+}
+
+// requireBundleTools reports a missing cosign or helmfile before the bundles are fetched.
+func requireBundleTools(lookPath func(string) (string, error)) error {
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	for _, tool := range []struct{ name, use string }{
+		{"cosign", "verify the bundle signatures"},
+		{"helmfile", "deploy the seed bundle"},
+	} {
+		if _, err := lookPath(tool.name); err != nil {
+			return fmt.Errorf("%s is required to %s but was not found on PATH: %w", tool.name, tool.use, err)
+		}
 	}
 	return nil
 }
