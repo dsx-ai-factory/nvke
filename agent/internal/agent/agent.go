@@ -529,7 +529,9 @@ func NewNodeAgentServer(doMlx5Rescan bool, bundleServerURL, indexFileURL, cniIma
 		server.NodeStatus.MLX5ResetStatus = false
 	}
 
-	// Persist any updates/changes back to the state file
+	// Persist any updates/changes back to the state file. When the file on
+	// disk is not valid JSON, LoadFromStateFile already logged the failure
+	// and this save moves that file aside.
 	if err := server.Persister.Persist(server.NodeStatus); err != nil {
 		slog.Error("failed to persist initial status", "err", err)
 	}
