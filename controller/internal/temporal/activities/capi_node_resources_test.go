@@ -181,6 +181,33 @@ func TestActivities_CreateCAPIInfraMachineForNode_TemplatelessNico_Idempotent(t 
 	assert.Contains(t, string(secretList.Items[0].Data["value"]), "worker-0")
 }
 
+func TestActivities_CreateCAPIInfraMachineForNode_DeletingNodeIsNonRetryable(t *testing.T) {
+	nodeID := uuid.MustParse("70000000-0000-0000-0000-000000000099")
+	deletingNode := db.Node{
+		ID:   nodeID,
+		Name: "worker-deleting",
+		Conditions: db.NodeConditions{
+			Deleting: db.NewCondition(true, "Node deletion in progress"),
+		},
+	}
+
+	mockDB := &testutil.MockDB{}
+	mockDB.On("GetNode", mock.Anything, nodeID).Return(deletingNode, nil).Once()
+
+	a := &Activities{db: mockDB}
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestActivityEnvironment()
+	env.RegisterActivity(a.CreateCAPIInfraMachineForNode)
+
+	_, err := env.ExecuteActivity(a.CreateCAPIInfraMachineForNode, CreateCAPIInfraMachineForNodeInput{NodeID: nodeID})
+	require.Error(t, err)
+	var applicationErr *temporal.ApplicationError
+	require.ErrorAs(t, err, &applicationErr)
+	assert.True(t, applicationErr.NonRetryable())
+	assert.Equal(t, "NodeDeleting", applicationErr.Type())
+	mockDB.AssertExpectations(t)
+}
+
 func TestActivities_WaitForCAPIMachineReady_RetryBehavior(t *testing.T) {
 	nodeID := uuid.MustParse("71000000-0000-0000-0000-000000000001")
 	clusterID := uuid.MustParse("71000000-0000-0000-0000-000000000002")

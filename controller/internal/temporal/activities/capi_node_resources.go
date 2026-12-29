@@ -79,6 +79,9 @@ func (a *Activities) CreateCAPIInfraMachineForNode(ctx context.Context, input Cr
 	if err != nil {
 		return nonRetryableIfNotFound("failed to get node", err)
 	}
+	if node.Conditions.Deleting.Status == db.ConditionStatusTrue {
+		return temporal.NewNonRetryableApplicationError("node is deleting", "NodeDeleting", nil)
+	}
 	nodeSet, nodePool, err := nodes.GetNodeContext(ctx, a.db, node)
 	if err != nil {
 		return err

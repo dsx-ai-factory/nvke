@@ -352,8 +352,8 @@ func waitForCAPIMachine(ctx workflow.Context, nodeID uuid.UUID) error {
 	activityOptions := workflow.ActivityOptions{
 		StartToCloseTimeout: 10 * time.Minute,
 		RetryPolicy: &temporal.RetryPolicy{
-			InitialInterval:    1 * time.Second,
-			MaximumInterval:    10 * time.Second,
+			InitialInterval:    5 * time.Second,
+			MaximumInterval:    1 * time.Minute,
 			BackoffCoefficient: 2,
 			MaximumAttempts:    0, // Retry indefinitely
 		},

@@ -5,11 +5,15 @@ package activities
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
+	"go.temporal.io/sdk/activity"
 
 	nvkeproto "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
+
+	"github.com/dsx-ai-factory/nvke/controller/internal/agent"
 )
 
 type KubeadmResetInput struct {
@@ -52,6 +56,10 @@ func (a *Activities) kubeadmReset(ctx context.Context, input KubeadmResetInput) 
 	_, err = a.nodeAgentClient.ExecuteKubeadmReset(ctx, node, &nvkeproto.KubeadmResetRequest{
 		SkipPhases: input.SkipPhases,
 	})
+	if errors.Is(err, agent.ErrNoAddress) {
+		activity.GetLogger(ctx).Info("Node has no address, skipping kubeadm reset", "nodeID", input.NodeID, "nodeName", node.Name)
+		return KubeadmResetResult{}, nil
+	}
 	if err != nil {
 		return KubeadmResetResult{}, fmt.Errorf("failed to execute kubeadm reset on node %s: %w", node.Name, err)
 	}
